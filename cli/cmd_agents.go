@@ -9,9 +9,10 @@
 //	                                  QD-1380), a change of today's no-task search, which a search flag still asks for
 //	ur agents send|broadcast|inbox|reply
 //	                                  cmd_agents_send.go
+//	ur agents revoke <name>           ends the agent's registration on this device: cmd_agents_revoke.go
 //	ur agents <task>                  search_agents through the daemon's control method search.agents, its groups by
 //	                                  (network, sidecar, agent label) with their runs and claims, active groups first,
-//	                                  in ur search's formats (search_format.go); ls, send, broadcast, inbox and reply are
+//	                                  in ur search's formats (search_format.go); ls, send, broadcast, inbox, reply and revoke are
 //	                                  subcommands, never a task
 //
 // The search: --since and --until take what ur search's do; the daemon's search_agents looks back 30 d where no
@@ -46,9 +47,10 @@ func init() {
 			"  ur agents broadcast <text> [--team] [--subject=<subject>] [--json] [--network=<network>]",
 			"  ur agents inbox [--thread=<thread>] [--untrusted=<untrusted>] [--json] [--network=<network>]",
 			"  ur agents reply <thread> <text> [--to=<name>] [--json] [--network=<network>]",
+			"  ur agents revoke <name> [--json] [--network=<network>]",
 			"  ur agents [<task>] [--scope=<scope>] [--repo=<repo>]... [--network=<network>] [--since=<time>] [--until=<time>] [--more] [--untrusted=<untrusted>] [--limit=<n>] [--wait=<duration>] [--format=<format>]",
 		}, "\n"),
-		summary: "your agents: what they are doing, messages to them and their replies, or which agents work on a task",
+		summary: "your agents: what they are doing, messages to them and their replies, ending one's registration, or which agents work on a task",
 		run:     runUrAgents,
 	})
 }
@@ -60,6 +62,7 @@ var urAgentsSubcommands = map[string]func(ctx context.Context, cli *urCli, optio
 	"broadcast": runUrAgentsBroadcast,
 	"inbox":     runUrAgentsInbox,
 	"reply":     runUrAgentsReply,
+	"revoke":    runUrAgentsRevoke,
 }
 
 // The flags only the search takes: given with no task, they ask for a no-task search, as ur agents did before ls.
@@ -302,6 +305,9 @@ func urAgentsLsLines(agent *sidecar.AgentListEntry) []string {
 	}
 	if agent.Task != "" {
 		lines = append(lines, "  task: "+agent.Task)
+	}
+	if clock := sidecar.AgentClockText(agent.Deadline, agent.FirstPass, time.Local); clock != "" {
+		lines = append(lines, "  "+clock)
 	}
 	if agent.Check.Told() {
 		lines = append(lines, "  "+agent.Check.Text())

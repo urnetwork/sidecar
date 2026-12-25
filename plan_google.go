@@ -179,12 +179,18 @@ func (self *GooglePlanOffer) exit() ModelEgress {
 	return ModelEgressDevice
 }
 
+// How old the offer is on this device's clock. The machine wrote the time by its own, which may run ahead, so one from
+// ahead is as old as it is far from now: a list and a task then judge it alike.
+func (self *GooglePlanOffer) age(now time.Time) time.Duration {
+	return now.Sub(time.UnixMilli(self.UpdatedAtMs)).Abs()
+}
+
 // Check a signed offer again before using it. A stale row stays visible
 // but cannot authorize moving a task to another machine.
 func (self *GooglePlanOffer) eligible(now time.Time, minimum string, settings *GooglePlanSettings) error {
 	if self == nil || self.Session != GooglePlanSession || self.Kind != "managed" || self.Harness != "agy" || self.MachineId == (Id{}) ||
-		self.Account == "" || self.ManagedHost == "" || self.UpdatedAtMs <= 0 || self.UpdatedAtMs > now.UnixMilli() ||
-		self.Enclave && self.Incarnation == (Id{}) || self.Unavailable != "" || now.Sub(time.UnixMilli(self.UpdatedAtMs)) >= settings.GreyAfter {
+		self.Account == "" || self.ManagedHost == "" || self.UpdatedAtMs <= 0 ||
+		self.Enclave && self.Incarnation == (Id{}) || self.Unavailable != "" || self.age(now) >= settings.GreyAfter {
 		return ErrGooglePlanMachine
 	}
 	if !googlePlanAtLeast(self.Version, minimum) {
@@ -387,7 +393,7 @@ func (self *Sidecar) appendGooglePlanModels(ctx context.Context, filter *InferMo
 	settings := DefaultGooglePlanSettings()
 	now := self.clock.Now()
 	for _, offer := range offers {
-		if offer == nil || now.Sub(time.UnixMilli(offer.UpdatedAtMs)) >= settings.DropAfter {
+		if offer == nil || offer.age(now) >= settings.DropAfter {
 			continue
 		}
 		for _, model := range offer.Models {

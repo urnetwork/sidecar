@@ -127,6 +127,8 @@ var (
 	errUrTunYield = errors.New("ur tun yields to the app's bridge")
 	// The tun is closed.
 	errUrTunClosed = errors.New("ur tun is down")
+	// A dial to an address of the network that ur tun has no route for on this host.
+	errUrTunCarriesNot = errors.New("ur tun has no route on this host for the address")
 	// A read dropped segments its batch had no room for; the read goes on.
 	errUrTunSegmentsDropped = errors.New("segments dropped")
 	// The default route stays off the tun where the plan takes it, for the reason it wraps; the sync tries again.
@@ -338,6 +340,15 @@ type urTunSystem interface {
 	LocalAddresses(name string, exclude []netip.Addr) ([]netip.Addr, error)
 	// Calls changed on each change of addresses or routes the platform reports, until ctx ends. changed never blocks.
 	WatchLocal(ctx context.Context, changed func()) error
+}
+
+// A platform whose resolver keeps the zones outside the tun's device, so that they outlive a tun whose daemon was killed
+// or lost its power: macOS's files and Windows' rule. Until they go, every name under the network's zone, a published
+// app's among them, asks an address nothing answers at. Linux's go with the device's link.
+type urTunPastEndSystem interface {
+	// Takes off what the resolver still holds of a tun of the device name; nothing held is no error. For a name whose
+	// tun is not open.
+	ClearPastEnd(name string)
 }
 
 // The platform's half where ur tun runs: tun_linux.go sets it at M4, tun_darwin.go and tun_windows.go at M6. Nil

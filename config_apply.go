@@ -311,12 +311,13 @@ type ConfigLog struct {
 	// reader goes through keptEntries
 	kept     []*configKeptEntry
 	keptFrom uint64
-	// the rows of the current and previous bases, by rows_sha256
+	// the rows of the current and previous bases, by rows_sha256, written and read as kept is (setBaseRows, keptRows):
+	// a map once here is replaced whole, never changed
 	baseRows map[[sha256.Size]byte][]byte
 	// A transient keyless verifier for a retained run already indexed on disk.
 	// Its rows source provides private buffers, and the run owns their storage.
 	indexedReplay bool
-	// guards fork, which the follower records while other goroutines read it through Fork, and kept
+	// guards fork, which the follower records while other goroutines read it through Fork, kept and baseRows
 	stateLock sync.Mutex
 	// once set, every Apply returns it. The follower alone writes it, under stateLock, so its own reads may skip the
 	// lock; every other reader goes through Fork
@@ -715,6 +716,22 @@ func (self *ConfigLog) setKept(kept []*configKeptEntry, from uint64) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.kept, self.keptFrom = kept, from
+}
+
+// Replaces the rows of the current and previous bases. The follower's alone.
+func (self *ConfigLog) setBaseRows(baseRows map[[sha256.Size]byte][]byte) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.baseRows = baseRows
+}
+
+// The rows this log keeps for a base, false for one whose rows it doesn't, for a reader that waits for no follow, as
+// keptEntries'.
+func (self *ConfigLog) keptRows(rowsSha256 [sha256.Size]byte) ([]byte, bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	rows, kept := self.baseRows[rowsSha256]
+	return rows, kept
 }
 
 // The kept entries as they stand, for a reader that waits for no follow, as a person's list of devices does while the

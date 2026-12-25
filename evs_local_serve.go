@@ -10,6 +10,7 @@
 //	<repo>     id:<repo_id>, the id dashed or as 32 hex digits, or the display name the network's config gives a repo
 //	           (config_repo_names.go), as it is or percent-encoded as in a URL. A name two repos have is refused, the
 //	           message naming both ids: a name decides nothing, so git is never given one of them by a guess
+//	fronts     a mount's own http and ssh fronts replay the same before git reads it (replayForFront)
 //	mount      the first use creates an implicit mount under <state>, with no working directory and no listener, and
 //	           replays the repo's followed refs, and the refs the store lists that it does not follow yet, before
 //	           the service starts, so a clone needs no prior mount and a fetch shows another device's new branch
@@ -182,12 +183,7 @@ func (self *EvsClient) ServeGit(ctx context.Context, session *DaemonGitSession) 
 			return refuseDaemonGit(session.Stream, "ur: the repo cannot be mounted")
 		}
 	}
-	err = mount.sync.ReplayFollowed(ctx)
-	if IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_MOVED) {
-		// the network's store went elsewhere, which a device learns from its first such answer: this one had the client
-		// turn to the store it went to (FollowStoreMoved), so git is served from there and not told of it
-		err = mount.sync.ReplayFollowed(ctx)
-	}
+	err = mount.sync.replayForGit(ctx)
 	if err != nil && (self.checkNotOut() != nil || !mount.sync.servesAway(session.Service, err)) {
 		self.log.Warningf("[evs]git is served nothing of repo %s: %v", repoId, err)
 		words := evsGitReadRefusal(err)
@@ -269,13 +265,16 @@ func (self *EvsGitSyncEngine) servesAway(service string, err error) bool {
 // Why git is served nothing where the repo's newest history could not be read: what no later try mends by itself, and
 // anything else, evs out of reach above all, as what may pass.
 func evsGitReadRefusal(err error) string {
+	offline, away := EvsHolderOfflineOf(err)
 	switch {
-	case errors.Is(err, ErrEvsHeadForked):
+	case EvsForkFound(err):
 		// the device has alarmed
 		return "evs shows another history of the repo than the one this device read, so nothing of it is taken"
 	case storeDiskFull(err):
 		// the state directory's own write, or that of a git the daemon ran
 		return "this computer's disk is full: no space left on device for the repo's newest history"
+	case away && offline.Moving:
+		return "this repo is still moving to the hosted store from the device that kept it; try again once it has moved"
 	case errors.Is(err, ErrEvsHolderOffline):
 		return "the device that keeps this repo is offline, and this computer has read nothing of the repo yet"
 	case errors.Is(err, ErrEvsFirstKeyWaits):
@@ -305,6 +304,30 @@ func (self *EvsGitSyncEngine) ReplayFollowed(ctx context.Context) error {
 		}
 	}
 	return self.replayListed(ctx, refIds)
+}
+
+// ReplayFollowed before git reads or writes the mount. Where the network's store went elsewhere, which a device learns
+// from its first such answer, the client has turned to the store it went to (FollowStoreMoved), so git is served from
+// there and not told of it.
+func (self *EvsGitSyncEngine) replayForGit(ctx context.Context) error {
+	err := self.ReplayFollowed(ctx)
+	if IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_MOVED) {
+		err = self.ReplayFollowed(ctx)
+	}
+	return err
+}
+
+// Brings the mount up to the store before one of its own fronts, http or ssh, serves git, so a fetch there shows
+// another device's new branch as one over ur:// does. The person bound this mount to its folder, which was read from evs
+// then, so where evs is not read now git is served what the mount holds, and the answer says why that may be old, empty
+// for what is new.
+func (self *EvsGitSyncEngine) replayForFront(ctx context.Context) string {
+	err := self.replayForGit(ctx)
+	if err == nil || ctx.Err() != nil {
+		return ""
+	}
+	self.client.log.Warningf("[evs]a front of repo %s serves git what this device last read: %v", self.mount.RepoId, err)
+	return "served as this computer last read it: " + evsGitReadRefusal(err)
 }
 
 // Replays the refs the store lists as moved since the engine's last listing, less those in replayed. A listing the

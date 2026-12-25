@@ -961,7 +961,19 @@ func mailSendAddress(row NetworkLabelRow, address string) string {
 	return address
 }
 
-// The distinct delivery addresses in list order, each a bare RFC 5322 address within settings' bounds.
+// Whether mail reaches a canonical recipient's form: this network's address by its deposit, and any other by §14's
+// transaction, whose RCPT carries no quoted, non-ASCII or over-long local part, no address literal and nothing else
+// SplitSmtpEnvelopeAddress refuses. One it cannot carry is refused where it is typed: queued, no host could send it.
+func mailSendAddressCarried(row NetworkLabelRow, address string) bool {
+	if _, own := mailSendOwnRecipient(row, address); own {
+		return true
+	}
+	_, _, ok := SplitSmtpEnvelopeAddress(address)
+	return ok
+}
+
+// The distinct delivery addresses in list order, each a bare RFC 5322 address within settings' bounds that mail from
+// here can reach (mailSendAddressCarried).
 func mailSendAddressList(row NetworkLabelRow, settings *MailSendSettings, lists ...[]string) ([]string, error) {
 	recipients := []string{}
 	for _, list := range lists {
@@ -973,6 +985,9 @@ func mailSendAddressList(row NetworkLabelRow, settings *MailSendSettings, lists 
 			parsed, err := mail.ParseAddress(address)
 			if err != nil || parsed.Address != address || parsed.Name != "" {
 				return nil, fmt.Errorf("%w: a recipient that is no address", ErrMailSendInvalid)
+			}
+			if !mailSendAddressCarried(row, address) {
+				return nil, fmt.Errorf("%w: a recipient internet mail from here cannot reach", ErrMailSendInvalid)
 			}
 			if !slices.Contains(recipients, address) {
 				recipients = append(recipients, address)

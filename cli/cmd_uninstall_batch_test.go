@@ -108,7 +108,7 @@ func TestUninstallChecklistSix(t *testing.T) {
 // and other projects and the user install keep all their files.
 func TestUninstallChecklistProjects(t *testing.T) {
 	cli, tty, home, state, _ := testInstallBatch(t, "", "yes")
-	current, peer, missing := t.TempDir(), t.TempDir(), t.TempDir()
+	current, peer, missing := syncedTestDirectory(t), syncedTestDirectory(t), syncedTestDirectory(t)
 	if exit := cli.main(t.Context(), []string{"ur", "install", "claude", "--yes"}); exit != 0 {
 		t.Fatalf("user install %d: %s", exit, cli.stderr)
 	}

@@ -81,8 +81,11 @@ token    {scp_<C>}tok projects sidecar_push_token at the revision {scp_<C>}tokre
 rate     per client, one wake per 10 s, plus one at the window's end if a hint arrived inside it; per APNs
          device 3 an hour (§18.7), per FCM device and topic 1 a minute; §6's hourly key for POST /sidecar/wake;
          counters under {wake_<C>}, each expiring within 1 h
-errors   429 and 5xx: at most 3 retries with backoff; APNs 410 or FCM UNREGISTERED tombstones the row only
-         while its revision equals the tokrev read with that token, then applies the tombstone (§18.7)
+errors   429 and 5xx: at most 3 retries with backoff, or after the vendor's Retry-After where that is longer, and
+         none past the entry's 60 s; an entry waits for its retry in the heap and never at a worker, so no vendor's
+         wait keeps another device's wake, and its window and cap are taken once; APNs 410 or FCM UNREGISTERED
+         tombstones the row only while its revision equals the tokrev read with that token, then applies the
+         tombstone (§18.7)
 metrics  by platform, topic and result, never ids or tokens; sized for twice Y2's 6,000 hints/s
 ```
 
@@ -813,6 +816,13 @@ sockets, its Redis, or     streams continue; new edge, mail and evs/store      r
                            so a Community device finds no holder or
                            receiver anew, working from its cache (owner
                            decision 816's answer 23); senders retry for days
+connect's Redis            device traffic stops within 5 s, since no message   fail over
+                           passes without a contract it shows; streams outlast
+                           about 35 s of it, and past 45 s of silence reset
+                           PEER_TIMEOUT (§6.7), opens and calls failing until
+                           it answers; where it comes back empty, open streams
+                           go on within the same bound, and traffic without one
+                           within connect's 60 s
 gkm                        reads, deposits and gated writes continue; joins    restart
                            and removals wait (§10 KF7)
 evs killed with v1         evacuation's sweep deletes them within ~26 h        none
@@ -968,7 +978,9 @@ api        api            next, behind restore_hold, before api's public routes,
                           CreateContract reopen, its end clearing the hold:
                           verifies each network's proj/ entries past its restored network_acl_head as §7.9's
                           readers do, advancing the head (n, A_n, has_document), so a first policy document
-                          filed after the dumps holds; re-applies §7.10's api effects, idempotent (§7.9), for
+                          filed after the dumps holds; lists each restored head whose log the store does not
+                          hold (network-log-gone), an account or a hosted store deleted after the dump, which ops
+                          deletes again; re-applies §7.10's api effects, idempotent (§7.9), for
                           every removal or revocation recorded after the older dump's snapshot, in proj/
                           (behind the head too), projrows/' revoked_at, the restored network_admin_event rows
                           or a restored client's deactivate_time (server/db_migrations.go:3481), their DKIM and

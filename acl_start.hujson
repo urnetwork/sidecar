@@ -1,0 +1,64 @@
+// What your network allows until it has a policy of its own: who may do what on which device, and what may be asked
+// for. Save it as it is and nothing changes. From then on the network follows this document alone, so a rule you
+// change or take out here is changed or gone for every device.
+//
+//   ur acl test <file>   runs its tests and saves nothing
+//   ur acl push <file>   shows what it changes and saves it once you say yes
+{
+  "grants": [
+    // +standing_publishes
+    // your devices and the apps on them reach everything in the network
+    { "src": ["autogroup:member", "autogroup:untagged"], "dst": ["*"], "allow": ["*"] },
+    // -standing_publishes
+    // +no_standing_publishes
+    // your devices and the apps on them reach everything in the network. Publishing to the internet is not among these:
+    // on Community it is asked for each time, by the first of the requests below
+    { "src": ["autogroup:member", "autogroup:untagged"], "dst": ["*"],
+      "allow": ["dial", "listen", "route", "read", "write", "admin", "deposit", "send"] },
+    // -no_standing_publishes
+    // your devices write and manage the network's files
+    { "src": ["autogroup:member"], "dst": ["evs:*"], "allow": ["write", "admin"] },
+    // an agent with a tag leaves files in them and reads none it was not given
+    { "src": ["autogroup:tagged"], "dst": ["evs:*"], "allow": ["deposit"] },
+    // and reaches the devices of the person who runs it on port 443
+    { "src": ["autogroup:tagged"], "dst": ["autogroup:self"], "allow": ["dial"], "ip": ["tcp:443"] },
+    // for mail addresses on your devices, take the slashes off the next two lines
+    // { "src": ["autogroup:member"], "dst": ["mail:*"], "allow": ["listen", "send"] },
+    // { "src": ["autogroup:member"], "dst": ["sock:smtp/25/mx"], "allow": ["listen"] },
+    // +agent_repos
+    // every device and agent leaves files in an agent's inbox and reads nothing there
+    { "src": ["autogroup:sidecar"], "dst": ["evs:kind:agent"], "allow": ["deposit"] },
+    // -agent_repos
+    // +compute_policy
+    // your devices and the agents on them use any remote model and search the web, within the budgets
+    { "src": ["autogroup:member"], "dst": ["model:*"], "allow": ["infer"] },
+    { "src": ["autogroup:member"], "dst": ["compute:search"], "allow": ["query"] },
+    // -compute_policy
+    // +compute_policy+enclaves
+    // and ask for an enclave, each approved on its own
+    { "src": ["autogroup:member"], "dst": ["compute:enclave"], "allow": ["create"] },
+    // -compute_policy+enclaves
+    // +listeners
+    // an agent with a tag reaches each port a device lists, unless its person hides it
+    { "src": ["autogroup:tagged"], "dst": ["listener:*"], "allow": ["dial"] },
+    // -listeners
+  ],
+  "requests": [
+    // publishing to the internet, for a week at most
+    { "src": ["autogroup:network"], "dst": ["dns:*", "sock:tls/*", "sock:smtp/*"], "allow": ["publish", "listen"],
+      "approver": ["autogroup:admin"], "maxExpiry": "7d" },
+    // what an agent asks the person who runs it for
+    { "src": ["autogroup:tagged"], "dst": ["*", "sock:*", "evs:*", "mail:*"],
+      "allow": ["dial", "route", "listen", "read", "write", "send"],
+      "approver": ["autogroup:self"], "maxExpiry": "30d" },
+    // +network_shares
+    // what another network's people ask an admin for
+    { "src": ["network:*"], "dst": ["*"], "allow": ["dial", "route"],
+      "approver": ["autogroup:admin"], "maxExpiry": "30d" },
+    // -network_shares
+    // reaching somebody else's device or agent, which its own person approves
+    { "src": ["autogroup:member", "autogroup:tagged"],
+      "dst": ["autogroup:member", "autogroup:tagged", "sock:*"], "allow": ["dial"],
+      "approver": ["autogroup:dst-owner"], "evidence": ["device", "presence"], "maxExpiry": "30d" },
+  ],
+}

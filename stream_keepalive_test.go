@@ -12,6 +12,7 @@
 package sidecar
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
@@ -102,6 +103,50 @@ func TestStreamPeerTimeoutResets(t *testing.T) {
 	// once the wake that reset them has armed its next wait: none, with no stream left
 	testAwaitStreamKeepaliveArmed(t, a, time.Time{})
 	testStreamsSettled(t, a)
+}
+
+// A peer that is simply off, with a thousand streams open toward it: the asks for a new contract go by the peer and not by
+// the stream, two in all, and end with its streams at the bound, however long it stays away.
+func TestStreamSilenceAsksForAContractByThePeer(t *testing.T) {
+	const streamCount = 1000
+	pair, a, b := newTestStreamSides(t, func(settings *SidecarProtocolSettings) {
+		// small windows, so that a peer's credit holds this many
+		settings.StreamInitialWindowByteCount = 1024
+		settings.StreamMinWindowByteCount = settings.StreamPeerCreditByteCount / (2 * streamCount)
+	})
+	incomings := testStreamAccepting(t, a, testStreamTarget)
+	accepted := make([]*SubprotocolStream, streamCount)
+	for i := range accepted {
+		_, accepted[i] = testStreamOpen(t, b, a, incomings, nil)
+	}
+	start := a.clock.Now()
+	testAwaitStreamKeepaliveArmed(t, a, start.Add(a.settings.PingTimeout))
+	testPartition(pair, b)
+
+	at := time.Duration(0)
+	for _, next := range []time.Duration{
+		a.settings.PingTimeout,
+		a.settings.PingTimeout + a.settings.ContractRenewTimeout,
+		a.settings.PingTimeout + 2*a.settings.ContractRenewTimeout,
+		a.settings.PeerSilenceTimeout,
+	} {
+		testAwaitStreamKeepaliveArmed(t, a, start.Add(next))
+		a.clock.Advance(next - at)
+		at = next
+	}
+	var resetErr *StreamResetError
+	for i, stream := range accepted {
+		if _, err := stream.Read(make([]byte, 8)); !errors.As(err, &resetErr) || resetErr.Code != protocol.StreamResetCode_RST_PEER_TIMEOUT {
+			t.Fatalf("stream %d with a peer that is off reads %v", i, err)
+		}
+	}
+	// nothing more is due with it
+	testAwaitStreamKeepaliveArmed(t, a, time.Time{})
+	a.clock.Advance(time.Hour)
+	testAwaitStreamKeepaliveArmed(t, a, time.Time{})
+	if stats := a.subprotocol.StreamStats(); stats.ContractRenewCount != 2 || stats.PingCount != 1 || stats.PeerTimeoutResetCount != streamCount {
+		t.Errorf("stats %+v, want 2 asks for a contract, 1 Ping and %d resets", stats, streamCount)
+	}
 }
 
 // WEB-4's loss of Redis: the platform forgets the pair's open contract and drops what either side sends, until a new
@@ -278,4 +323,51 @@ func TestStreamRevokedSideResetsItsOwnStreams(t *testing.T) {
 	}
 	testAwaitStreamKeepaliveArmed(t, b, time.Time{})
 	testStreamsSettled(t, b)
+}
+
+// A peer let go with streams open reaches the store's pre-admission target over a restricted session, and the keepalive's
+// next wake, which that very open brings on, resets the streams of the session that ended and leaves the new one, which
+// it goes on pinging: a device that was on as its store let it go could not read there that it was let go
+// (TestE2eUserHome6OlderThanTheLaptopRead).
+func TestStreamRevokedPeerKeepsItsRestrictedStream(t *testing.T) {
+	_, authority, a, b := newTestRestrictedPair(t, true)
+	authority.admit(a.sidecarId, a.identitySeed, nil)
+	_, accepted := testStreamOpen(t, a, b, testStreamAccepting(t, b, testStreamTarget), nil)
+	if accepted.identity == nil || accepted.identity.Restricted || !accepted.admitted() {
+		t.Fatalf("the first stream's peer: %+v", accepted.identity)
+	}
+	open := make(chan *StreamIncoming, 4)
+	const openTarget = "examplenet:evs/store"
+	if _, err := b.subprotocol.Listen(openTarget, func(ctx context.Context, incoming *StreamIncoming) error {
+		open <- incoming
+		return nil
+	}, StreamListenOptions{AcceptsRestricted: true}); err != nil {
+		t.Fatal(err)
+	}
+	revokedAt := authority.Pin().GetVersion() + 1
+	authority.edit(a.sidecarId, func(row *bridge.SidecarRow) { row.RevokedAt = revokedAt })
+
+	stream, err := a.subprotocol.OpenStream(t.Context(), Id(b.clientId), &StreamOpenRequest{Target: openTarget, Restricted: true})
+	if err != nil {
+		t.Fatalf("the store of the peer that let it go: %v", err)
+	}
+	incoming := testAwait(t, open, "the store's accept")
+	var resetErr *StreamResetError
+	if _, err := accepted.Read(make([]byte, 8)); !errors.As(err, &resetErr) || resetErr.Code != protocol.StreamResetCode_RST_REVOKED || !resetErr.Local {
+		t.Errorf("the stream of the session that ended reads %v", err)
+	}
+	// a wake after the one that reset it: the peer still has a stream, so it is pinged
+	before := len(testSentTypes(b))
+	b.clock.Advance(b.settings.PingTimeout)
+	testAwaitSent(t, b, func(sent []*protocol.Envelope) bool {
+		return testFirstSent(sent[before:], protocol.MessageType_PING) != nil
+	})
+	if _, err := incoming.Stream.Write([]byte("let go")); err != nil {
+		t.Fatalf("the restricted stream: %v", err)
+	}
+	if got := testStreamReadFull(t, stream, 6); string(got) != "let go" {
+		t.Errorf("read %q", got)
+	}
+	stream.Close()
+	incoming.Stream.Close()
 }

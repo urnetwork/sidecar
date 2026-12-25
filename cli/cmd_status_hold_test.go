@@ -33,6 +33,19 @@ func TestStatusNamesAHeldLog(t *testing.T) {
 	}
 }
 
+// A floor api raised past this release asks its person for the update under the network it came from, and a network with
+// none says nothing of it (§6.4).
+func TestStatusAsksForTheUpdateARaisedFloorNeeds(t *testing.T) {
+	for _, due := range []bool{false, true} {
+		stdout := &bytes.Buffer{}
+		printUrStatus(&urCli{stdout: stdout}, &urStatusReply{Networks: []urNetworkStatus{{State: "online", SecureUpdateDue: due}}})
+		screen := stdout.String()
+		if asked := strings.Contains(screen, "asks for a newer ur than this one, for security; run ur update"); asked != due {
+			t.Errorf("due %t reads %q", due, screen)
+		}
+	}
+}
+
 // A device that refuses a recovery says where it stands, what it waits for and which device to revoke, not that it
 // follows on (§7.9's precedence row).
 func TestStatusNamesARefusedRecovery(t *testing.T) {
@@ -54,6 +67,26 @@ func TestStatusNamesARefusedRecovery(t *testing.T) {
 			if screen := stdout.String(); !strings.Contains(screen, want) {
 				t.Errorf("%+v reads %q, want %q in it", test.refusal, screen, want)
 			}
+		}
+	}
+}
+
+// A device an Admin alone let in says under its network what its person has yet to approve, and the number to compare
+// there, until they have (DESIGN §8.5).
+func TestStatusNamesTheApprovalADeviceWaitsFor(t *testing.T) {
+	network := &urNetworkStatus{Config: string(sidecar.SidecarConfigFollowerStanding), ConfigPin: 40}
+	stdout := &bytes.Buffer{}
+	printUrNetworkConfig(&urCli{stdout: stdout}, network)
+	if screen := stdout.String(); strings.Contains(screen, "approval:") {
+		t.Errorf("a device that waits for nobody reads %q", screen)
+	}
+	number := strings.Repeat("12345", 12)
+	network.ApproveSafetyNumber = number
+	stdout.Reset()
+	printUrNetworkConfig(&urCli{stdout: stdout}, network)
+	for _, want := range []string{"  approval: ", sidecar.ErrDeviceUnconsented.Error(), "none of their agents, mail or model settings open here", sidecar.FormatSafetyNumber(number)} {
+		if screen := stdout.String(); !strings.Contains(screen, want) {
+			t.Errorf("a waiting device reads %q, want %q in it", screen, want)
 		}
 	}
 }

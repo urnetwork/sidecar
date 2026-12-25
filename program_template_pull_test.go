@@ -48,6 +48,7 @@ func (self *testImportRepositoryWorld) status(state string) {
 	}
 }
 
+// The files of the pull request the tests look at.
 func testTemplatePullFiles() map[string]string {
 	return map[string]string{"rates.go": "package api\n", "docs/plan.md": "plan\n"}
 }

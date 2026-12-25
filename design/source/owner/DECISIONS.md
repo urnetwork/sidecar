@@ -6026,6 +6026,19 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 - **`ur proxy`: "Not until its spec is in"**, as recommended. It has no command and no test in version 0 unless the owner's command sketch is added (owner decision 265). Not taken: adding the sketch now; dropping it.
 - **Not asked:** the Team price the tests follow, which UI-16 had settled (2026-11-26), and where the tests live, which "end to end tests are in go only" settles: `server/sidecare2e`.
 
+## The owner's answers of 2026-12-22 and 2026-12-23 during the end-to-end build
+
+These answer questions that building and running the tests of INTEGRATION.md's section 10 raised. The owner answered the first ones one at a time, each by the option in quotation marks, and then gave a standing word for the rest. They apply decisions already in this document, so they carry no number. INTEGRATION.md's section 10.9 lists all 77 questions of the build, what holds for each, where it stands, and which still ask for the owner's own word.
+
+- **An auth key kept in `admin_token_use.result`: "Accept as designed".** The result of an admin command may keep a key only once it is used or expired (§7).
+- **A Community run while its store's holder is away: "Let the run go on".** The run goes on and queues its writes, and stops only if another device has taken the session once the holder is back (QD-2094).
+- **Unsubscribe on a phone: "Yes, cover Unsubscribe".** QD-2025's private gate for one call also covers the one unsubscribe the person tapped and confirmed. The signature and destination checks stay, and there is no general gate (QD-1753).
+- **Attaching between a person's own devices under a written policy: "Keep it, unless turned off".** One setting of the policy turns it off. It gives no other member, shell, general SSH, forwarding or approval authority (QD-2006).
+- **A Pro network that stores at home: "Same rules as Community".** Its devices enforce, and the server checks only that both ends are the network's clients and holds no membership log. Hosted Pro and Team keep the server's checks (D-TEAM-38).
+- **Agents' own repos in an agents' enclave: "Enclave, for its own agents only".** An enclave its sponsor approved may create repos for the agents it runs, always bound to the sponsor, and gains no other admin right (DESIGN-COMPUTE.md §16.6).
+- **Hook events during `ur update`: "Accept the new hooks".** The old daemon takes hook events of the other release and nothing else of it (DESIGN-COMPUTE.md §45, D-UPD-9).
+- **The standing word: "Accept default and recommended choices from here on out, until i say otherwise"** (2026-12-22), and again **"Accept the default/recommended answer to all questions until i say otherwise."** (2026-12-23). What the build took under it is marked *Taken* in INTEGRATION.md's section 10.9. It covers no push, no download, no live account and no release copy, which stay the owner's own act.
+
 ## Compute and second-pass decisions
 
 935. **CO-52 · Where can an attached model run?**

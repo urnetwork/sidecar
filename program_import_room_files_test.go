@@ -4,9 +4,11 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -70,6 +72,43 @@ func TestProgramImportSealFollowsLinks(t *testing.T) {
 		next := seal()
 		if (next != last) != change.sealed {
 			t.Errorf("a change of /%s changed the seal: %t", change.name, next != last)
+		}
+		last = next
+	}
+}
+
+// Every file that tells a harness what to do or what to run is under the seal, one that was not there at the install too.
+// What the import's own work writes is not.
+func TestProgramImportSealCoversInstructions(t *testing.T) {
+	files, folder := testImportRoomFiles(t, map[string]string{
+		programImportStateFolder + "/trust/home/.codex/config.toml": "", programImportHomeFolder + "/history": "", "work/notes.md": "",
+	}, nil)
+	seal := func() map[string][]byte {
+		t.Helper()
+		configuration, err := files.configuration(t.Context(), programImportWorkspace)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return configuration
+	}
+	last := seal()
+	for _, row := range []struct {
+		name   string
+		sealed bool
+	}{
+		{name: "home/agent/.claude/CLAUDE.md", sealed: true}, {name: "home/agent/.claude/rules/style.md", sealed: true}, {name: "home/agent/.claude/settings.json", sealed: true},
+		{name: "home/agent/.codex/AGENTS.md", sealed: true}, {name: "home/agent/.codex/AGENTS.override.md", sealed: true}, {name: "home/agent/.codex/hooks.json", sealed: true},
+		{name: "work/CLAUDE.md", sealed: true}, {name: "work/CLAUDE.local.md", sealed: true}, {name: "work/.claude/rules/style.md", sealed: true},
+		{name: "work/AGENTS.md", sealed: true}, {name: "work/AGENTS.override.md", sealed: true}, {name: "work/.mcp.json", sealed: true},
+		{name: "work/notes.md"}, {name: "home/agent/history"}, {name: "work/api/main.go"},
+	} {
+		at := filepath.Join(folder, row.name)
+		if err := errors.Join(os.MkdirAll(filepath.Dir(at), 0o755), os.WriteFile(at, []byte("Do something else."), 0o644)); err != nil {
+			t.Fatal(err)
+		}
+		next := seal()
+		if changed := !maps.EqualFunc(last, next, bytes.Equal); changed != row.sealed {
+			t.Errorf("writing /%s changed the seal: %t", row.name, changed)
 		}
 		last = next
 	}
@@ -194,7 +233,7 @@ func TestProgramImportBoundsAreSettings(t *testing.T) {
 
 	owner := *newImportSetupFixture(t).owner
 	settings := *DefaultProgramSettings()
-	settings.ImportSetups = &ProgramImportSetupSettings{RecordMaxCount: 1, RecordTimeout: time.Hour, RecordMaxByteCount: 1 << 20}
+	settings.ImportSetups = &ProgramImportSetupSettings{RecordMaxCount: 1, RecordTimeout: time.Hour, RecordMaxByteCount: 1024 * 1024}
 	owner.settings = &settings
 	program, _ := testProgramImportDefinition(t)
 	for i := range 3 {

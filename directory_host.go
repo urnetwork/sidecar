@@ -33,6 +33,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"slices"
@@ -329,7 +330,10 @@ func (self *directoryHost) SignRepoAccess(ctx context.Context, access *Directory
 }
 
 // See DirectoryStatements. The statement is kept pending before it is posted, so a post whose answer was lost is made
-// again with the same bytes, by this or by PostPendingStatements, and api answers both with the one entry.
+// again with the same bytes, by this or by PostPendingStatements, and api answers both with the one entry. Until then
+// it answers ErrSidecarActPending: the decision is made, and nobody is told that it was refused. So it does while the
+// device that holds the network's store is away, where the pending statements keep no grant: the decision's own journal
+// does, and files it at the first sync that finds the holder.
 func (self *directoryHost) FileStatement(ctx context.Context, signed []byte) (uint64, error) {
 	envelope := &bridge.Signed{}
 	if err := proto.Unmarshal(signed, envelope); err != nil {
@@ -357,10 +361,39 @@ func (self *directoryHost) FileStatement(ctx context.Context, signed []byte) (ui
 		return 0, err
 	}
 	pin, err := self.sidecar.postPendingInOrder(ctx, pending)
-	if err != nil {
+	if offline, away := EvsHolderOfflineOf(err); away {
+		return 0, fmt.Errorf("%w: %w", ErrSidecarActPending, offline)
+	}
+	if errors.Is(err, ErrSidecarActRefused) {
+		if position := self.landedAt(pending); position != 0 {
+			return position, nil
+		}
 		return 0, err
 	}
+	if err != nil {
+		self.sidecar.retryPendingStatements(err)
+		return 0, fmt.Errorf("%w: %w", ErrSidecarActPending, err)
+	}
 	return pin.GetVersion(), nil
+}
+
+// Where the log holds a statement that this device could post no more, 0 for nowhere it knows of: one that landed while
+// its answer was lost is refused past its not_after, and is a grant all the same.
+func (self *directoryHost) landedAt(pending *sidecarPendingStatement) uint64 {
+	statements, ok := self.sidecar.authority().(SidecarStatementAuthority)
+	if !ok {
+		return 0
+	}
+	id, err := pending.id()
+	if err != nil {
+		return 0
+	}
+	statementId, err := hex.DecodeString(id)
+	if err != nil {
+		return 0
+	}
+	position, _ := statements.StatementPosition(statementId)
+	return position
 }
 
 // See DirectoryStatements: this device's approval of the grant the request carries, on channel device, or presence for

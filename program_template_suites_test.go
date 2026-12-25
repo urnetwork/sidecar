@@ -99,10 +99,13 @@ const templateTestGoTool = `case "$*" in
   exit 0 ;;
 esac`
 
+// The check the gate makes of a Go repository's own tests.
 func templateTestGoCheck() ProgramTemplateCheck {
 	return ProgramTemplateCheck{Tool: "Go", Reader: "test2json", Command: []string{"go", "test", "-json", "-shuffle=on", "-count=1", "./..."}, Whole: true, Holds: true}
 }
 
+// The gate holds a pull request that loses or skips a test the base passed, unless the base's list approves it with a
+// reason. An approval the pull request brings itself counts for nothing.
 func TestTemplateGateHoldsLostAndSkippedTests(t *testing.T) {
 	base := map[string]string{"results.txt": "pass TestAdd\npass TestDrop\npass TestQuiet\nskip TestOld\n"}
 	change := map[string]string{"results.txt": "pass TestAdd\nskip TestQuiet\nskip TestOld\n"}
@@ -243,6 +246,7 @@ esac`
 	}
 }
 
+// A quarantined test's failure is a notice until its day passes, and hides no other failure.
 func TestTemplateGateReadsTheQuarantine(t *testing.T) {
 	row := func(expires string) string {
 		return "[\n" + `  {"test": "acme/store.TestTimer", "owner": "dana", "reason": "waits on a timer", "expires": "` + expires + `"}` + "\n]\n"
@@ -269,6 +273,7 @@ func TestTemplateGateReadsTheQuarantine(t *testing.T) {
 	}
 }
 
+// The packages of a pull request's new tests run five times over, so a flaky one is held. A push has no change to hold.
 func TestTemplateGateRunsNewTestsFiveTimes(t *testing.T) {
 	base := map[string]string{"results.txt": "pass TestAdd\n", "store/store_test.go": "package store\n", "api/api_test.go": "package api\n"}
 	change := map[string]string{"results.txt": "pass TestAdd\npass TestNew\n", "store/store_test.go": "package store // changed\n"}
@@ -288,6 +293,8 @@ func TestTemplateGateRunsNewTestsFiveTimes(t *testing.T) {
 	}
 }
 
+// The gate reads a JUnit report as it reads a tool's own, and holds an action named by its tag and not its commit, its
+// own install's pull request apart.
 func TestTemplateGateReadsJunitAndPinsActions(t *testing.T) {
 	const pin = "11bd71901bbe5b1630ceea73d27597364c9af683"
 	tool := `case "$*" in

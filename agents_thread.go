@@ -47,6 +47,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -395,7 +396,7 @@ func (self *AgentsClient) prepareSend(ctx context.Context, args *AgentSendArgs, 
 			// across members the thread lives, on this side, in the sender's own repo
 			return nil, fmt.Errorf("%w: %s is not in the sender's own repo", ErrAgentThreadAbsent, args.Thread)
 		}
-		message.Thread, message.Seq, prepared.repoId = args.Thread, thread.HighestSeq+1, args.ThreadRepoId
+		message.Thread, message.Seq, prepared.repoId = args.Thread, agentThreadSeqAfter(thread.HighestSeq), args.ThreadRepoId
 	} else if args.teamInboxId == (Id{}) {
 		message.Thread, err = NewAgentThreadId()
 		if err != nil {
@@ -405,8 +406,18 @@ func (self *AgentsClient) prepareSend(ctx context.Context, args *AgentSendArgs, 
 	return prepared, nil
 }
 
+// The seq of the message after highest, a thread's highest seq: one more, but for the last number there is. A writer picks
+// its own seq, and one that wrote that number would leave the thread none to answer or close it by: the next takes it
+// too, equal seqs ordered by id.
+func agentThreadSeqAfter(highest uint64) uint64 {
+	if highest == math.MaxUint64 {
+		return highest
+	}
+	return highest + 1
+}
+
 // Lands a prepared send under id (see the file header): kept in the outbox, then deposited where it crosses members,
-// then written, create-only.
+// then written, create-only. A message left in the outbox answers ErrAgentMessageWaits.
 func (self *AgentsClient) landPrepared(ctx context.Context, prepared *agentPreparedSend, id AgentMessageId) (*AgentSendResult, error) {
 	prepared.bindId(id)
 	message := prepared.message
@@ -418,22 +429,23 @@ func (self *AgentsClient) landPrepared(ctx context.Context, prepared *agentPrepa
 	if repo == nil {
 		return nil, ErrAgentsUnavailable
 	}
+	defer self.holdOutbox(id)()
 	if err := self.outboxPutDeposit(prepared.repoId, prepared.depositRepoId, message, data, prepared.agentId, prepared.tainted); err != nil {
 		return nil, err
 	}
 	if prepared.crossMember() {
 		testHookBarrier("agents_thread.deposit.before", "")
 		if err := self.depositMessage(ctx, prepared.depositRepoId, data); err != nil {
-			return nil, err
+			return nil, self.outboxLeft(message, err)
 		}
 		testHookBarrier("agents_thread.deposit.after", "")
 		if err := self.outboxDeposited(prepared.repoId, message, data, prepared.agentId, prepared.tainted); err != nil {
-			return nil, err
+			return nil, self.outboxLeft(message, err)
 		}
 	}
 	duplicate, err := self.landMessage(ctx, prepared.repoId, repo, message, data, prepared.agentId, prepared.tainted)
 	if err != nil {
-		return nil, err
+		return nil, self.outboxLeft(message, err)
 	}
 	// across members the thread lives, on this side, in the sender's own repo, which holds the copy
 	result := &AgentSendResult{Message: message, RepoId: prepared.repoId, Path: message.Path(), Duplicate: duplicate,
@@ -521,9 +533,10 @@ func (self *AgentsClient) landMessage(ctx context.Context, repoId Id, repo Agent
 			landed, err := landedAlready()
 			if landed || errors.Is(err, ErrAgentMessageIdTaken) {
 				if landed {
-					return true, self.outboxRemove(message.Id)
+					self.outboxLanded(repoId, message)
+					return true, nil
 				}
-				self.outboxRemove(message.Id)
+				self.outboxDrop(agentsOutboxName(repoId, message))
 				return false, err
 			}
 		}
@@ -539,22 +552,24 @@ func (self *AgentsClient) landMessage(ctx context.Context, repoId Id, repo Agent
 			Tainted: tainted,
 		})
 		if err == nil {
-			return false, self.outboxRemove(message.Id)
+			self.outboxLanded(repoId, message)
+			return false, nil
 		}
 		lastErr = err
 		if agentsWriteConflict(err) {
 			landed, err := landedAlready()
 			if landed {
-				return true, self.outboxRemove(message.Id)
+				self.outboxLanded(repoId, message)
+				return true, nil
 			}
 			if errors.Is(err, ErrAgentMessageIdTaken) {
-				self.outboxRemove(message.Id)
+				self.outboxDrop(agentsOutboxName(repoId, message))
 			}
 			return false, err
 		}
 		if errors.Is(err, ErrEvsInboxMessagesOnly) {
 			// refused for good: never retried from the outbox
-			self.outboxRemove(message.Id)
+			self.outboxDrop(agentsOutboxName(repoId, message))
 			return false, err
 		}
 		if ctx.Err() != nil {
@@ -655,6 +670,10 @@ func (self *AgentsClient) readMessage(ctx context.Context, place *agentsPlace, r
 		read.Rewritten = append(read.Rewritten, later.Version)
 		self.alarmReason(repoId, later, SidecarRecordAlarmPathRule)
 	}
+	if _, err := self.followState(place); err != nil {
+		return nil, err
+	}
+	judge.authority = place.authority
 	if agentMessageIngested(place.authority, place.memberId, repoId, message, first.version.SignerSidecarId, first.provenance) {
 		// an ingest wrote it: its ingester's word for its depositor (agents_deposit.go)
 		read.Trust, err = judge.judgeDeposited(message)
@@ -692,6 +711,10 @@ func (self *AgentsClient) threadJudge(ctx context.Context, place *agentsPlace, r
 	readLabel := self.labelReader(ctx, place)
 	return &agentMessageJudge{authority: place.authority, memberId: place.memberId,
 		labeled: func(memberId Id, name AgentName, repoId Id) (bool, error) {
+			if repoId == (Id{}) {
+				// an agent with no repo of its own has no label: nothing asks for the key, and so nothing ends the wait for it
+				return false, nil
+			}
 			labeled, err := readLabel(memberId, name, repoId)
 			key := agentsUnreadKey{repoId: place.agentsRepoId, what: agentsUnreadLabelKey}
 			if err == nil {

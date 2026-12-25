@@ -76,6 +76,8 @@ type urcliSettings struct {
 	// The longest answer to a command that only reads, a page of a directory, a log or a compute view: 2 MiB, half of
 	// what one request to the daemon holds.
 	ReadResponseMaxByteCount int64
+	// The longest error code taken from a refusal: 64 bytes. A longer one is no code, and none is shown.
+	ErrorCodeMaxByteCount int
 }
 
 func defaultUrcliSettings() *urcliSettings {
@@ -85,6 +87,7 @@ func defaultUrcliSettings() *urcliSettings {
 		CommandAttemptCount:      3,
 		ResponseMaxByteCount:     64 * 1024,
 		ReadResponseMaxByteCount: 2 * 1024 * 1024,
+		ErrorCodeMaxByteCount:    64,
 	}
 }
 
@@ -115,7 +118,7 @@ var newUrcliEnv = func(cli *urCli) (*urcliEnv, error) {
 	}
 	env := &urcliEnv{
 		settings:    defaultUrcliSettings(),
-		httpClient:  sidecar.HttpClientWithoutRedirects(&http.Client{}),
+		httpClient:  sidecar.HttpClientWithoutRedirects(urServiceHttpClient(0)),
 		openBrowser: openUrcliBrowser,
 		random:      rand.Reader,
 		now:         time.Now,
@@ -224,7 +227,7 @@ func (self *urcliEnv) readResponseWithin(response *http.Response, maxByteCount i
 		code := ""
 		// only a code's characters, so nothing the server wrote reaches the terminal
 		for _, text := range []string{oauthError.Error, refusal.Code} {
-			if code == "" && len(text) <= 64 && strings.Trim(text, "abcdefghijklmnopqrstuvwxyz_") == "" {
+			if code == "" && len(text) <= self.settings.ErrorCodeMaxByteCount && strings.Trim(text, "abcdefghijklmnopqrstuvwxyz_") == "" {
 				code = text
 			}
 		}

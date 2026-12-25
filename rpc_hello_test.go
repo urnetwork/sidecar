@@ -28,6 +28,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1360,6 +1361,116 @@ func TestEnsureHelloRunsOneHelloAtATime(t *testing.T) {
 	if helloCount := len(testSentMessages(a.sent(), protocol.MessageType_HELLO)); helloCount != 1 {
 		t.Errorf("%d Hellos", helloCount)
 	}
+}
+
+// A ctx that tells when its holder first waits on it, which a caller that joins a Hello in flight does only once it has
+// joined.
+type testWaitedContext struct {
+	context.Context
+	waited     chan struct{}
+	waitedOnce sync.Once
+}
+
+func newTestWaitedContext() *testWaitedContext {
+	return &testWaitedContext{Context: context.Background(), waited: make(chan struct{})}
+}
+
+func (self *testWaitedContext) Done() <-chan struct{} {
+	self.waitedOnce.Do(func() {
+		close(self.waited)
+	})
+	return self.Context.Done()
+}
+
+// A Hello that ends because the caller that ran it cancelled, or was given less time, fails no other caller that waits
+// on it: the one that joined runs another in its place and passes.
+func TestHelloGoesOnWithoutTheCallerThatRanIt(t *testing.T) {
+	for _, cancels := range []bool{true, false} {
+		pair := newTestRpcPair(t)
+		a := pair.add(nil, nil)
+		b := pair.add(nil, nil)
+		// the first Hello is lost
+		var lost atomic.Bool
+		a.setDeliver(func(from *testRpcSide, to *testRpcSide, envelope *protocol.Envelope) *protocol.Envelope {
+			if from == a && envelope.Type == uint32(protocol.MessageType_HELLO) && lost.CompareAndSwap(false, true) {
+				return nil
+			}
+			return envelope
+		})
+		ownerCtx, cancelOwner := context.WithCancel(context.Background())
+		defer cancelOwner()
+		ownerDeadline := a.clock.Now().Add(time.Second)
+		waitCount, _ := a.clock.waitCount.Get()
+		owners := make(chan error, 1)
+		go func() {
+			owners <- a.subprotocol.ensurePeerVerifiedWithin(ownerCtx, b.clientId, ownerDeadline)
+		}()
+		a.clock.awaitWaitDue(waitCount, ownerDeadline)
+		joinerCtx := newTestWaitedContext()
+		joiners := make(chan error, 1)
+		go func() {
+			joiners <- a.subprotocol.EnsureHello(joinerCtx, Id(b.clientId))
+		}()
+		testAwait(t, joinerCtx.waited, "second caller waiting on the first's Hello")
+		wantCode := protocol.ErrorCode_ERR_DEADLINE_EXCEEDED
+		if cancels {
+			wantCode = protocol.ErrorCode_ERR_CANCELLED
+			cancelOwner()
+		} else {
+			a.clock.Advance(time.Second)
+		}
+		if code, _ := SubprotocolErrorCode(testAwait(t, owners, "end of the first caller's wait")); code != wantCode {
+			t.Errorf("cancels %t: the first caller got %s", cancels, code)
+		}
+		if err := testAwait(t, joiners, "end of the second caller's wait"); err != nil {
+			t.Errorf("cancels %t: the second caller, with time left, got %v", cancels, err)
+		}
+		if helloCount := len(testSentMessages(a.sent(), protocol.MessageType_HELLO)); helloCount != 2 {
+			t.Errorf("cancels %t: %d Hellos", cancels, helloCount)
+		}
+		if !a.subprotocol.peerVerified(b.clientId) {
+			t.Errorf("cancels %t: no Hello stands", cancels)
+		}
+	}
+}
+
+// A caller that joined another's Hello ends at its own deadline, however long the Hello runs, and the Hello goes on.
+func TestHelloJoinerEndsAtItsOwnDeadline(t *testing.T) {
+	pair := newTestRpcPair(t)
+	a := pair.add(nil, nil)
+	b := pair.add(nil, nil)
+	a.setDeliver(func(from *testRpcSide, to *testRpcSide, envelope *protocol.Envelope) *protocol.Envelope {
+		if from == a && envelope.Type == uint32(protocol.MessageType_HELLO) {
+			return nil
+		}
+		return envelope
+	})
+	ownerCtx, cancelOwner := context.WithCancel(context.Background())
+	defer cancelOwner()
+	start := a.clock.Now()
+	waitCount, _ := a.clock.waitCount.Get()
+	owners := make(chan error, 1)
+	go func() {
+		owners <- a.subprotocol.EnsureHello(ownerCtx, Id(b.clientId))
+	}()
+	a.clock.awaitWaitDue(waitCount, start.Add(a.settings.DefaultCallTimeout))
+	joinerCtx := newTestWaitedContext()
+	joiners := make(chan error, 1)
+	go func() {
+		joiners <- a.subprotocol.ensurePeerVerifiedWithin(joinerCtx, b.clientId, start.Add(time.Second))
+	}()
+	testAwait(t, joinerCtx.waited, "second caller waiting on the first's Hello")
+	a.clock.Advance(time.Second)
+	if code, _ := SubprotocolErrorCode(testAwait(t, joiners, "end of the second caller's wait at its own deadline")); code != protocol.ErrorCode_ERR_DEADLINE_EXCEEDED {
+		t.Errorf("the second caller got %s", code)
+	}
+	select {
+	case err := <-owners:
+		t.Errorf("the Hello ended with the caller that joined it: %v", err)
+	default:
+	}
+	cancelOwner()
+	testAwait(t, owners, "end of the first caller's wait")
 }
 
 // A send's ack error ends the peer's Hello (reading 1).

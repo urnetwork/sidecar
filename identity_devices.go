@@ -50,7 +50,8 @@ type SidecarRevokeAuthority interface {
 	RevokeSignatures(targetId Id) int
 	// Every presence or SSH key the sidecar registered that is still registered (KeyRow.signer), by key_id.
 	RegisteredKeys(sidecarId Id) []*bridge.KeyRow
-	// api's time for entry n, from the retained entries; false for one not retained.
+	// api's time for entry n, from the retained entries, and the Genesis's for 0, where the network's first device was
+	// admitted; false for one not retained.
 	EntryTime(n uint64) (time.Time, bool)
 }
 
@@ -205,9 +206,21 @@ func (self *ConfigAuthority) RegisteredKeys(sidecarId Id) []*bridge.KeyRow {
 	return keys
 }
 
+// When the network was founded, by its Genesis: the admission time of its first device, whose row carries none. False
+// before a state stands.
+func (self *ConfigState) genesisTime() (time.Time, bool) {
+	if self == nil || self.genesis.GetTimeMs() == 0 {
+		return time.Time{}, false
+	}
+	return time.UnixMilli(self.genesis.GetTimeMs()), true
+}
+
 // SidecarRevokeAuthority over the client's retained entries: api's time for entry n. It waits for no follow, so the list
 // of devices shows while the log's holder is away.
 func (self *ConfigAuthority) EntryTime(n uint64) (time.Time, bool) {
+	if n == 0 {
+		return self.state().genesisTime()
+	}
 	log := self.client.configLog.Load()
 	if log == nil {
 		return time.Time{}, false

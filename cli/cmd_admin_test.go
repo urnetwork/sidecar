@@ -361,6 +361,22 @@ func TestAdminMembersRemoveIsHeldForAnInboxsKeys(t *testing.T) {
 	if code := cli.main(context.Background(), remove); code != urExitOk || !slices.Equal(target.loses, []bool{true, false}) {
 		t.Fatalf("a removal with nothing to hold it: exit %d, signed with %v", code, target.loses)
 	}
+
+	// held for a repo alone: no word of an inbox that nobody named
+	moved := &sidecar.InboxKeys{RepoId: sidecar.NewId(), Moved: true, Keys: sidecar.InboxKeysNobody}
+	target.plan.Inboxes = []*sidecar.InboxKeys{moved}
+	stderr.Reset()
+	tty = &testTty{lines: []string{"yes"}}
+	if code := cli.main(context.Background(), remove); code == urExitOk || !slices.Equal(target.loses, []bool{true, false}) {
+		t.Fatalf("a removal held for a repo: exit %d, signed with %v", code, target.loses)
+	}
+	if !strings.Contains(tty.written.String(), moved.Notice()) || !strings.Contains(stderr.String(), "a repo what they moved into it") {
+		t.Errorf("a removal held for a repo says:\n%s\n%s", tty.written.String(), stderr.String())
+	}
+	tty = &testTty{lines: []string{"yes"}}
+	if code := cli.main(context.Background(), append(slices.Clone(remove), "--lose-inboxes")); code != urExitOk || strings.Contains(tty.written.String(), "these inboxes") {
+		t.Errorf("a repo's loss confirmed: exit %d: %s", code, tty.written.String())
+	}
 }
 
 // A device that can't read the team's log to its end, its store away or gone for good, can't say what a removal takes
@@ -388,7 +404,7 @@ func TestAdminMembersRemoveWhileTheLogCantBeRead(t *testing.T) {
 	if code := cli.main(t.Context(), remove); code == urExitOk || len(*runs) != 0 || len(target.signs) != 0 {
 		t.Fatalf("a log not read: exit %d, %d runs, signs %v", code, len(*runs), target.signs)
 	}
-	for _, words := range []string{"nothing changed", "--lose-inboxes", away.Error()} {
+	for _, words := range []string{"nothing changed", "a shared inbox would lose its keys", "a repo what they moved into it", "--lose-inboxes", away.Error()} {
 		if !strings.Contains(stderr.String(), words) {
 			t.Errorf("the refusal lacks %q: %s", words, stderr.String())
 		}
@@ -404,7 +420,7 @@ func TestAdminMembersRemoveWhileTheLogCantBeRead(t *testing.T) {
 	if code := cli.main(t.Context(), remove); code == urExitOk || len(*runs) != 1 || !slices.Equal(target.loses, []bool{true}) {
 		t.Errorf("a removal all the same: exit %d, %d runs, signed with %v: %s", code, len(*runs), target.loses, stderr.String())
 	}
-	for _, words := range []string{away.Error(), "lose", sidecar.MemberRemovalNotice, "the server denies the member at once", "is owed until"} {
+	for _, words := range []string{away.Error(), "a shared inbox may lose its keys", "a repo what they moved into it", "lose what may go with them?", sidecar.MemberRemovalNotice, "the server denies the member at once", "is owed until"} {
 		if shown := tty.written.String(); !strings.Contains(shown, words) {
 			t.Errorf("what the person reads before the question lacks %q: %s", words, shown)
 		}
@@ -519,7 +535,7 @@ func TestAdminIdpDomainAndAuditCommandsAreOneTokensCommand(t *testing.T) {
 			next := `{"idp_id":"` + nextIdpId.String() + `","issuer":"https://next.example","client_id":"next-client"}`
 			if strings.Contains(string(command.Body), "idp_id") {
 				if strings.Contains(string(command.Body), `"plan":true`) {
-					return `{"removed":false,"providers":[` + next + `],"sso_required":true,"scim_removed":true,"freed_member_count":1,"members":[` + freed + `]}`
+					return `{"removed":false,"providers":[` + next + `],"sso_required":true,"scim_removed":true,"freed_member_count":2,"members":[` + freed + `],"more_members":true}`
 				}
 				return `{"removed":true,"providers":[` + next + `],"sso_required":true,"scim_removed":true,"unlinked_member_count":3,"freed_member_count":1,"lapsed_member_count":2,` +
 					`"members":[` + freed + `,` + unlinked + `],"more_members":true}`
@@ -612,7 +628,8 @@ func TestAdminIdpDomainAndAuditCommandsAreOneTokensCommand(t *testing.T) {
 		"whose access no longer ends by itself: 1; ur admin members remove takes out whoever the IdP had ended\n  " +
 			freedMemberId.String() + " riley@corp.example member, whose sign-in there held to 2026-12-26T08:00:00Z\n",
 		"who stay out: 2",
-		"more people than are named here",
+		"more people than are named here: ur admin members reads everybody page by page, with the deadline of each who still has one",
+		"more people than are named here: ur admin members reads everybody page by page, each with the day their sign-in there holds to",
 		"nothing is removed yet. Without " + idpId.String() + ":\nthe SCIM bearer goes with it",
 		nextIdpId.String() + " https://next.example, client_id next-client, where the team's domains lead, required\n",
 		"the team takes only its IdP's sign-ins from now on",
@@ -627,6 +644,36 @@ func TestAdminIdpDomainAndAuditCommandsAreOneTokensCommand(t *testing.T) {
 	} {
 		if !strings.Contains(stdout.String(), want) {
 			t.Errorf("the output does not say %q:\n%s", want, stdout.String())
+		}
+	}
+}
+
+// A removal that bears on more people than its answer names says where the rest of each kind is read: whoever it freed has
+// no deadline any more and stands in the admin events, and whoever kept one is in no event and stands in the members' list.
+func TestAdminIdpRemoveSaysWhereTheRestIsRead(t *testing.T) {
+	const events, members = "more people than are named here: the team's admin events name each", "more people than are named here: ur admin members reads everybody"
+	member := func(access string) string {
+		return `{"member_id":"` + sidecar.NewId().String() + `","role":"member","access":"` + access + `","reauth_deadline":"2026-12-26T08:00:00Z"}`
+	}
+	for _, c := range []struct {
+		answer string
+		events bool
+		listed bool
+	}{
+		{answer: `"freed_member_count":3,"members":[` + member("open") + `],"more_members":true`, events: true},
+		{answer: `"freed_member_count":1,"unlinked_member_count":2,"members":[` + member("open") + `,` + member("bounded") + `],"more_members":true`, listed: true},
+		{answer: `"unlinked_member_count":1,"lapsed_member_count":2,"members":[` + member("bounded") + `,` + member("over") + `],"more_members":true`, listed: true},
+		{answer: `"freed_member_count":2,"lapsed_member_count":1,"members":[` + member("open") + `],"more_members":true`, events: true, listed: true},
+		{answer: `"freed_member_count":1,"lapsed_member_count":1,"members":[` + member("open") + `,` + member("over") + `]`},
+	} {
+		installTestUrAdminRun(t, func(command *sidecar.AdminCommand) string { return `{"removed":true,"providers":[],` + c.answer + `}` })
+		cli, stdout, _ := newTestUrCli("")
+		if code := cli.main(context.Background(), []string{"ur", "admin", "idp", "remove", sidecar.NewId().String()}); code != urExitOk {
+			t.Fatalf("%s: exit %d: %s", c.answer, code, stdout.String())
+		}
+		if text := stdout.String(); strings.Contains(text, events) != c.events || strings.Contains(text, members) != c.listed {
+			t.Errorf("%s: the events named %t, want %t, the members' list %t, want %t:\n%s", c.answer,
+				strings.Contains(text, events), c.events, strings.Contains(text, members), c.listed, text)
 		}
 	}
 }

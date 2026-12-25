@@ -259,6 +259,8 @@ type smtpDomainPlan struct {
 type smtpSendPlan struct {
 	message *SmtpOutboundMessage
 	domains []*smtpDomainPlan
+	// the recipients no RCPT carries, each once in the order named: a DSN tells the person of them, and the others go
+	unsendable []string
 	// nil when assembly refused the message, assembleErr saying why
 	wire        *SmtpWireMessage
 	assembleErr error
@@ -356,7 +358,10 @@ func (self *SmtpSender) plan(message *SmtpOutboundMessage) (*smtpSendPlan, error
 	for _, recipient := range message.Recipients {
 		local, domain, ok := SplitSmtpEnvelopeAddress(recipient)
 		if !ok {
-			return nil, fmt.Errorf("%w: a recipient", ErrSmtpSendInvalid)
+			if !slices.Contains(plan.unsendable, recipient) {
+				plan.unsendable = append(plan.unsendable, recipient)
+			}
+			continue
 		}
 		address := local + "@" + domain
 		if seen[address] {
@@ -370,7 +375,7 @@ func (self *SmtpSender) plan(message *SmtpOutboundMessage) (*smtpSendPlan, error
 		}
 		plan.domains[index].recipients = append(plan.domains[index].recipients, address)
 	}
-	if len(plan.domains) == 0 {
+	if len(plan.domains) == 0 && len(plan.unsendable) == 0 {
 		return nil, fmt.Errorf("%w: no recipient", ErrSmtpSendInvalid)
 	}
 	// the header alone, at most mailHeaderMaxByteCount, which is all these read
@@ -384,6 +389,11 @@ func (self *SmtpSender) plan(message *SmtpOutboundMessage) (*smtpSendPlan, error
 		plan.dsnTo = message.Sender
 	}
 	plan.dsnHeaders = smtpDsnHeaders(header)
+	if len(plan.domains) == 0 {
+		// nothing to assemble for: every recipient's end is a DSN
+		plan.assembleErr = fmt.Errorf("%w: no recipient a transaction carries", ErrSmtpSendInvalid)
+		return plan, nil
+	}
 	plan.wire, plan.assembleErr = AssembleSmtpMessage(&SmtpAssembleArgs{
 		Source:           message.source(),
 		Store:            self.args.Store,
@@ -442,6 +452,16 @@ func (self *SmtpSender) replay(earlier *SmtpDomainOutcome, now time.Time) (keep 
 	return false, false
 }
 
+// Whether an earlier outcome that left its domain to a host whose cap fits stands as it is: this host's own cap still does
+// not fit it, and another's does, so asking the domain's MX again would only find the same.
+func (self *SmtpSender) leavesStanding(message *SmtpOutboundMessage, earlier *SmtpDomainOutcome) bool {
+	if earlier == nil || !smtpCapDeferred(earlier) || message.leavesTooLarge == nil {
+		return false
+	}
+	measure := self.localMeasure()
+	return measure != nil && measure.DataProofBytes < earlier.ByteCount && message.leavesTooLarge(earlier.ByteCount)
+}
+
 // Sends message: see the file header. An error is the whole send's: an invalid message, a mailbox that cannot
 // answer (the send is held), or a closed sender. Otherwise every domain has its outcome in the answer, in the
 // order each domain first appears among the recipients.
@@ -461,6 +481,10 @@ func (self *SmtpSender) sendClaimed(ctx context.Context, message *SmtpOutboundMe
 	plan, err := self.plan(message)
 	if err != nil {
 		return nil, err
+	}
+	if len(plan.domains) == 0 {
+		// no transaction for it: endUnsendable ends it
+		return nil, plan.assembleErr
 	}
 	// the wire body's blobs, which every connection of this send reads
 	defer plan.wire.Close()
@@ -505,7 +529,7 @@ func (self *SmtpSender) sendClaimed(ctx context.Context, message *SmtpOutboundMe
 	for _, domainPlan := range plan.domains {
 		earlier := earlierByDomain[domainPlan.domain]
 		keep, resend := self.replay(earlier, now)
-		if keep {
+		if keep || self.leavesStanding(message, earlier) {
 			outcomes.keep(earlier)
 			continue
 		}
@@ -532,6 +556,10 @@ func (self *SmtpSender) sendClaimed(ctx context.Context, message *SmtpOutboundMe
 		if err := write(ctx); err != nil {
 			return nil, err
 		}
+	}
+	if len(earlierOutcomes) == 0 {
+		// told once, by the send that starts the entry, whose record of or/ stands by now
+		self.refuseUnsendable(ctx, plan)
 	}
 	stopProgress := outcomes.progress(ctx)
 	for _, domainPlan := range toSend {
@@ -702,6 +730,9 @@ func (self *SmtpSender) sendDomain(ctx context.Context, plan *smtpSendPlan, doma
 		}
 		return end(SmtpOutcomeRefused, nil)
 	}
+	if message.givenUp {
+		return hold(time.Time{}, false, "URnetwork held this network's outside mail through that time.")
+	}
 	// a retry's units: at most RetryUnitsPerMessagePerDay a UTC day
 	isRetry := earlier != nil
 	if isRetry {
@@ -855,6 +886,13 @@ func (self *SmtpSender) sendDomain(ctx context.Context, plan *smtpSendPlan, doma
 		}
 
 		if refusal := connectionResult.TlsRefusal; refusal != nil {
+			if refusal.MxUnanswered {
+				// this device's own lookup had no answer, which says nothing against the MX: no data, and the schedule's
+				// next try asks again, until the message's end gives the DSN (§14.4)
+				if next, held := self.retry.Next(message.CreateTime, self.clock.Now()); held {
+					return hold(next, held, "")
+				}
+			}
 			return end(SmtpOutcomeTlsRefused, &SmtpDsn{
 				Outcome:    SmtpOutcomeTlsRefused,
 				Recipients: self.dsnRecipients(remaining(), SmtpTlsRefusalStatus, 0),
@@ -876,6 +914,13 @@ func (self *SmtpSender) sendDomain(ctx context.Context, plan *smtpSendPlan, doma
 		case proof.TooLarge:
 			byteCount, _ := plan.wire.SignedByteCount(SmtpModeData, connectionResult.DkimSelector)
 			outcome.ByteCount = byteCount
+			if message.leavesTooLarge != nil && message.leavesTooLarge(byteCount) {
+				// another host of the member's proves it: no end, so no DSN, which would have the person send again what
+				// arrives. Deferred with its bytes and no cap is what tells the hosts so (smtpCapDeferredByteCount)
+				outcome.Outcome = SmtpOutcomeDeferred
+				outcome.UpdateTime = self.clock.Now()
+				return outcome
+			}
 			outcome.CapByteCount = proof.DataProofByteCount
 			return end(SmtpOutcomeTooLarge, &SmtpDsn{
 				Outcome:      SmtpOutcomeTooLarge,
@@ -976,6 +1021,42 @@ func (self *SmtpSender) sendDomain(ctx context.Context, plan *smtpSendPlan, doma
 	}
 }
 
+// Tells the person of each recipient no RCPT carries, one DSN a domain as it was written: false where one was not
+// deposited.
+func (self *SmtpSender) refuseUnsendable(ctx context.Context, plan *smtpSendPlan) bool {
+	domains := []string{}
+	domainRecipients := map[string][]string{}
+	for _, recipient := range plan.unsendable {
+		domain := strings.ToLower(recipient[strings.LastIndexByte(recipient, '@')+1:])
+		if domainRecipients[domain] == nil {
+			domains = append(domains, domain)
+		}
+		domainRecipients[domain] = append(domainRecipients[domain], recipient)
+	}
+	deposited := true
+	for _, domain := range domains {
+		if !self.depositDsn(ctx, plan, domain, &SmtpDsn{
+			Outcome:    SmtpOutcomeFailed,
+			Recipients: self.dsnRecipients(domainRecipients[domain], smtpDsnStatusBadAddress, 0),
+			Reason: "Internet mail from URnetwork cannot carry an address of this form: one with a quoted part, a letter outside " +
+				"ASCII, a % or a !, or an IP address for its domain.",
+		}) {
+			deposited = false
+		}
+	}
+	return deposited
+}
+
+// Ends a message none of whose recipients a transaction carries: its DSNs deposited. False where they were not, or
+// where a recipient of it can still be sent to.
+func (self *SmtpSender) endUnsendable(ctx context.Context, message *SmtpOutboundMessage) bool {
+	plan, err := self.plan(message)
+	if err != nil || len(plan.domains) != 0 {
+		return false
+	}
+	return self.refuseUnsendable(ctx, plan)
+}
+
 // One DSN recipient a recipient, all under status.
 func (self *SmtpSender) dsnRecipients(recipients []string, status string, replyCode uint32) []*SmtpDsnRecipient {
 	dsnRecipients := make([]*SmtpDsnRecipient, 0, len(recipients))
@@ -1012,11 +1093,11 @@ func smtpDurationText(duration time.Duration) string {
 var smtpDsnBase32 = base32.NewEncoding("abcdefghijklmnopqrstuvwxyz234567").WithPadding(base32.NoPadding)
 
 // Fills dsn's common facts and deposits it to the sending mailbox. A DSN that cannot be made or deposited is
-// logged with no name and dropped: the outcome in or/ still says what happened.
-func (self *SmtpSender) depositDsn(ctx context.Context, plan *smtpSendPlan, domain string, dsn *SmtpDsn) {
+// logged with no name and dropped, and answers false: the outcome in or/ still says what happened.
+func (self *SmtpSender) depositDsn(ctx context.Context, plan *smtpSendPlan, domain string, dsn *SmtpDsn) bool {
 	random := make([]byte, 32)
 	if _, err := cryptorand.Read(random); err != nil {
-		return
+		return false
 	}
 	dsn.ReportingDomain = plan.envelopeDomain
 	dsn.To = plan.dsnTo
@@ -1032,9 +1113,10 @@ func (self *SmtpSender) depositDsn(ctx context.Context, plan *smtpSendPlan, doma
 	}
 	if err != nil {
 		self.log.Warningf("[smtp]send %s: a dsn was not deposited: %v\n", hex.EncodeToString(plan.message.EffectKey), err)
-		return
+		return false
 	}
 	self.NoteDsn(dsn.Outcome != SmtpOutcomeTooLarge)
+	return true
 }
 
 // §16.8's receipt notes for the recipients an MX took. A note the receipts refuse is logged and holds nothing

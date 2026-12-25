@@ -2,6 +2,8 @@
 
 package sidecar
 
+// What a parent hears of a child that ended with no answer.
+
 import (
 	"context"
 	"strings"

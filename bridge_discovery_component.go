@@ -11,8 +11,9 @@
 //	          viewer asks only a host §8.10's reach(viewer, host) admits; the answer holds while the view equals since,
 //	          up to the asked hold and WatchHoldTimeout, and carries what the hook passes for the viewer
 //	viewer    while this device runs ur tun or the advertising proxy (Viewing), each generation watches the hosts its
-//	          own rules reach, its own member's first, at most WatchHostCount, calling again at once after each answer,
-//	          but no sooner than WatchMinInterval after the last call to that host began;
+//	          own rules reach, its own member's first, at most WatchHostCount, each at the client its links reach now,
+//	          calling again at once after each answer, but no sooner than WatchMinInterval after the last call to that
+//	          host began;
 //	          it keeps an instance only at an address its host serves by the config, a /32 of the host or a prefix or
 //	          exposed prefix it advertises, and only where its own router sends that address to the host, a LAN prefix
 //	          of its own winning; it withdraws a host's instances once its watch has failed for HostLossTimeout, at
@@ -151,6 +152,9 @@ type BridgeDiscoveryComponent struct {
 	reportedPublishing bool
 	// removes the routes callback
 	removeRoutesCallback func()
+	// held, by a value in it, across a share's filing and across paying owed withdrawals, so a route shared again is
+	// never withdrawn behind its share (bridge_discovery_share.go); buffered one
+	withdrawTurn chan struct{}
 
 	stateLock sync.Mutex
 	// the sealed settings, nil until the first generation's store reads; the store
@@ -162,6 +166,11 @@ type BridgeDiscoveryComponent struct {
 	watchDemandEnd time.Time
 	viewDemandEnd  time.Time
 	gatherRunning  bool
+	// whether the host loop's pass over the owed withdrawals runs now; whether the last one left any, so a failure that
+	// lasts is logged once; and when the next may start after one that did, zero for at once
+	withdrawing     bool
+	withdrawFailed  bool
+	withdrawRetryAt time.Time
 	// each host's last answer, and how many of its instances the checks dropped
 	answers      map[Id]*bridgeDiscoveryHostAnswer
 	droppedCount map[Id]int
@@ -199,6 +208,7 @@ func NewBridgeDiscoveryComponent(args *BridgeDiscoveryArgs) (*BridgeDiscoveryCom
 		cancel:       cancel,
 		done:         make(chan struct{}),
 		wake:         make(chan struct{}, 1),
+		withdrawTurn: make(chan struct{}, 1),
 		viewWake:     connect.NewMonitor(),
 		hostView:     connect.NewMonitorValue[*bridgeDiscoveryHostView](&bridgeDiscoveryHostView{version: 1}),
 		answers:      map[Id]*bridgeDiscoveryHostAnswer{},
@@ -386,6 +396,7 @@ func (self *BridgeDiscoveryComponent) run() {
 		now := self.clock.Now()
 		input, serving, published := self.refresh(now)
 		self.upkeepShares(input, now)
+		self.upkeepWithdrawals(now)
 
 		// the gatherer runs while a watch of a serving host asked, the person's own view asked, or the viewer keeps
 		// remote instances whose names the advertising proxy holds against the LAN's (Q-BRIDGE-11)
@@ -425,6 +436,9 @@ func (self *BridgeDiscoveryComponent) run() {
 				if now.Before(end) {
 					next = bridgeDiscoveryEarlier(next, end)
 				}
+			}
+			if now.Before(self.withdrawRetryAt) {
+				next = bridgeDiscoveryEarlier(next, self.withdrawRetryAt)
 			}
 		}()
 		if self.ctx.Err() != nil {
@@ -568,8 +582,9 @@ func (self *BridgeDiscoveryComponent) handleWatch(ctx context.Context, request *
 // The viewer (the file's viewer row) on one generation's dispatcher: a watch per host while Viewing, until ctx ends.
 func (self *BridgeDiscoveryComponent) viewer(ctx context.Context, dispatcher bridgeDiscoveryDispatcher) {
 	type watching struct {
-		host   BridgeDiscoveryHost
-		cancel context.CancelFunc
+		// the host's client the watch asks
+		clientId Id
+		cancel   context.CancelFunc
 	}
 	watchers := map[Id]*watching{}
 	defer func() {
@@ -591,14 +606,19 @@ func (self *BridgeDiscoveryComponent) viewer(ctx context.Context, dispatcher bri
 				self.withdrawHost(hostId)
 				continue
 			}
-			watcher.host = hosts[index]
+			if hosts[index].ClientId != watcher.clientId {
+				// the sidecar runs under a new client, enrolled again or paired (§5.8): it is asked there from now on,
+				// and what it answered under the last one stands until it answers or is lost
+				watcher.cancel()
+				delete(watchers, hostId)
+			}
 		}
 		for _, host := range hosts {
 			if _, held := watchers[host.SidecarId]; held {
 				continue
 			}
 			watchCtx, cancel := context.WithCancel(ctx)
-			watchers[host.SidecarId] = &watching{host: host, cancel: cancel}
+			watchers[host.SidecarId] = &watching{clientId: host.ClientId, cancel: cancel}
 			go self.watch(watchCtx, dispatcher, host)
 		}
 		// the checks again: a route the router no longer sends to a host withdraws what it held there

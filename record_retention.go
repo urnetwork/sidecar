@@ -26,7 +26,9 @@
 //	           search leave it out. Every reader marks these at each sync, from the policies it reads
 //	expiry     once a UTC day on each log admin's daemon, ExpiryDelay's 0 to 10 min after it first syncs the work:
 //	           the expired entries are erased by the record's eraser, reason 2, every copy of each, one erasure entry
-//	           a batch; a pass that finds nothing is done. Another admin's daemon that ran first leaves this one
+//	           a batch, in smaller batches where the log's search index has no room for one of them all; an entry too
+//	           large for it by itself stays, with the others of its run, and holds up no other: the next pass tries it
+//	           again. A pass that finds nothing is done. Another admin's daemon that ran first leaves this one
 //	           nothing, since an erased entry is not expired again. A preservation hold pauses only §11.13's GC, so
 //	           nothing here asks for one. The directory's pass is its erasure runner's (RECORD-M6-20), through Expire
 //	base       weekly, an admin BASE through the seam SetBase binds (EvsRepo.Base) removes from each stream the files
@@ -154,8 +156,10 @@ type RecordRetentionPass struct {
 	LogId Id
 	// The entries it erased, every copy's key gone.
 	Expired []Id
-	// One a batch.
+	// One a batch, or several where the log's search index had no room for one of them all.
 	Erasures []*RecordEraseResult
+	// Entries past their time that stay until a later pass: the search index has no room for their run's erasure.
+	Refused []Id
 	// The entries that read archived after it.
 	Archived []Id
 }
@@ -719,15 +723,12 @@ func (self *RecordRetention) expire(ctx context.Context, args *RecordRetentionEx
 	if batchCount <= 0 {
 		return nil, fmt.Errorf("%w: an expiry batch of no entries", ErrRecordRetentionInvalid)
 	}
+	refusedRunIds := map[Id]bool{}
 	for start := 0; start < len(expired); start += batchCount {
 		batch := expired[start:min(start+batchCount, len(expired))]
-		testHookBarrier("record.retention.erase.before", recordChainIdText(args.LogId))
-		result, err := eraser.Erase(ctx, &RecordEraseArgs{LogId: args.LogId, EntryIds: batch, Reason: RecordErasureReasonRetention})
-		if err != nil {
+		if err := self.expireBatch(ctx, eraser, batch, pass, refusedRunIds); err != nil {
 			return pass, fmt.Errorf("record retention: expiry of %s: %w", args.LogId, err)
 		}
-		pass.Erasures = append(pass.Erasures, result)
-		pass.Expired = append(pass.Expired, result.Erased...)
 	}
 	// Each batch can sync again. Keep completed erasures and existing
 	// archive marks if the final snapshot fails.
@@ -737,6 +738,61 @@ func (self *RecordRetention) expire(ctx context.Context, args *RecordRetentionEx
 	}
 	pass.Archived = observer.applyMark(args.LogId, policies)
 	return pass, nil
+}
+
+// Expires entryIds of pass's log as one erasure, or as several of fewer entries each where one of them all is more than the
+// log's search index has room for. The run of an entry that is too large by itself joins refusedRunIds: every erasure of an entry
+// of it lists the same turns, so each of the others stays too.
+func (self *RecordRetention) expireBatch(ctx context.Context, eraser *RecordEraser, entryIds []Id, pass *RecordRetentionPass, refusedRunIds map[Id]bool) error {
+	if 0 < len(refusedRunIds) {
+		left := make([]Id, 0, len(entryIds))
+		for _, entryId := range entryIds {
+			if runId, ok := self.runOf(pass.LogId, entryId); ok && refusedRunIds[runId] {
+				pass.Refused = append(pass.Refused, entryId)
+			} else {
+				left = append(left, entryId)
+			}
+		}
+		entryIds = left
+	}
+	if len(entryIds) == 0 {
+		return nil
+	}
+	testHookBarrier("record.retention.erase.before", recordChainIdText(pass.LogId))
+	result, err := eraser.Erase(ctx, &RecordEraseArgs{LogId: pass.LogId, EntryIds: entryIds, Reason: RecordErasureReasonRetention})
+	switch {
+	case err == nil:
+		pass.Erasures = append(pass.Erasures, result)
+		pass.Expired = append(pass.Expired, result.Erased...)
+		return nil
+	case !errors.Is(err, ErrRecordEraseTooLarge):
+		return err
+	case len(entryIds) == 1:
+		if runId, ok := self.runOf(pass.LogId, entryIds[0]); ok {
+			refusedRunIds[runId] = true
+		}
+		pass.Refused = append(pass.Refused, entryIds[0])
+		self.record.writer.log.Warningf("[record]an entry past its time stays: %s", err)
+		return nil
+	}
+	half := len(entryIds) / 2
+	if err := self.expireBatch(ctx, eraser, entryIds[:half], pass, refusedRunIds); err != nil {
+		return err
+	}
+	return self.expireBatch(ctx, eraser, entryIds[half:], pass, refusedRunIds)
+}
+
+// The run of an entry of logId, false for one of none.
+func (self *RecordRetention) runOf(logId Id, entryId Id) (Id, bool) {
+	entry, ok := self.record.reader.Entry(logId, entryId)
+	if !ok || entry.Header == nil || entry.Header.Header == nil {
+		return Id{}, false
+	}
+	runId := entry.Header.Header.GetRunId()
+	if len(runId) != len(Id{}) {
+		return Id{}, false
+	}
+	return Id(runId), true
 }
 
 // The file of logId's mark.
@@ -966,7 +1022,9 @@ func (self *RecordRetention) rebase(ctx context.Context, logId Id) (int, error) 
 type recordRetentionBasePaths map[Id]map[string]struct{}
 
 // The paths of logId's erased entries' copies, by stream, that a base pass removes; log-class entries and those pending
-// names are left out, and a redacted entry, whose header holds the place its replacement is shown in.
+// names are left out, and a redacted entry, whose header holds the place its replacement is shown in. So are the entries
+// of an erasure whoever began that is not complete, and one a late copy of which still opens: the device that goes on with
+// it lists the search index's documents by those copies, and would find none to list (DESIGN-DETAILS 15.2.10's BASE).
 func (self *RecordReader) retentionBasePaths(logId Id, pending map[Id]bool) recordRetentionBasePaths {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -974,9 +1032,16 @@ func (self *RecordReader) retentionBasePaths(logId Id, pending map[Id]bool) reco
 	if log == nil {
 		return nil
 	}
+	open := map[Id]bool{}
+	for _, erasure := range log.erasuresOpenWithLock() {
+		for _, entryId := range erasure.entryIds {
+			open[entryId] = true
+		}
+	}
 	streams := recordRetentionBasePaths{}
 	for _, entry := range log.ordered {
-		if !entry.State.KeyGone() || entry.State == RecordEntryRedacted || entry.Kind().Class() == RecordClassLog || pending[entry.EntryId] {
+		if !entry.State.KeyGone() || entry.State == RecordEntryRedacted || entry.Kind().Class() == RecordClassLog || pending[entry.EntryId] ||
+			open[entry.EntryId] || log.copyStandsWithLock(entry) {
 			continue
 		}
 		for _, entryCopy := range entry.Copies {

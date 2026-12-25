@@ -212,7 +212,7 @@ func beginInferTeeAdmission(ctx context.Context, call *InferCall, sharedVerifier
 	if err := scope.checkPolicy(verifier); err != nil {
 		return nil, err
 	}
-	if !verifier.clock.Now().Before(evidenceExpires) {
+	if !clockBeforeEnd(verifier.clock.Now(), evidenceExpires) {
 		return nil, inferTeeRefuse(SupportLogTeeRefusalExpired, newInferError(InferErrorTeeUnverified, "the device's TEE evidence challenge expired"))
 	}
 	return newInferTeeAdmission(scope, &inferTeeAdmissionState{
@@ -285,7 +285,7 @@ type inferTeeSelection struct {
 func (self *inferTeeSelection) covered(now time.Time) bool {
 	current := 0
 	for _, expires := range self.expires {
-		if now.Before(expires) {
+		if clockBeforeEnd(now, expires) {
 			current += 1
 		}
 	}
@@ -331,10 +331,10 @@ func (self *inferTeeAdmission) takeScopedInvocation(ctx context.Context, prepare
 	if err := scope.checkPolicy(state.verifier); err != nil {
 		return nil, err
 	}
-	if !state.verifier.clock.Now().Before(state.evidenceExpires) {
+	if !clockBeforeEnd(state.verifier.clock.Now(), state.evidenceExpires) {
 		return nil, inferTeeRefuse(SupportLogTeeRefusalExpired, newInferError(InferErrorTeeUnverified, "the device's TEE evidence challenge expired"))
 	}
-	if !noncesExpire.IsZero() && !state.verifier.clock.Now().Before(noncesExpire) {
+	if !noncesExpire.IsZero() && !clockBeforeEnd(state.verifier.clock.Now(), noncesExpire) {
 		return nil, inferTeeRefuse(SupportLogTeeRefusalExpired, newInferError(InferErrorTeeUnverified, "prepare's one-use nonces expired before the device verified them"))
 	}
 	relayed := state.assignment != nil
@@ -493,7 +493,7 @@ func (self *inferTeeAdmission) takeScopedInvocation(ctx context.Context, prepare
 	if !relayed {
 		self.assignments.keep(scope, state.assign(listed, passing))
 	}
-	if !now.Before(selected.expires) || len(inferTeeCurrentCandidates(passing, now)) < required {
+	if !clockBeforeEnd(now, selected.expires) || len(inferTeeCurrentCandidates(passing, now)) < required {
 		return nil, inferTeeRefuse(SupportLogTeeRefusalExpired, newInferError(InferErrorTeeUnverified, "the TEE selection expired before sealing"))
 	}
 	return invocation, nil
@@ -516,7 +516,7 @@ func (self *inferTeeScope) matchesPass(pass *AttestPass, candidate inferTeePrepa
 // Drops candidates at the first expiry of their evidence, profile, pass, policy, beacon round or prepare's nonces.
 func inferTeeCurrentCandidates(candidates []inferTeeVerifiedCandidate, now time.Time) []inferTeeVerifiedCandidate {
 	return slices.DeleteFunc(candidates, func(candidate inferTeeVerifiedCandidate) bool {
-		return !now.Before(candidate.expires)
+		return !clockBeforeEnd(now, candidate.expires)
 	})
 }
 

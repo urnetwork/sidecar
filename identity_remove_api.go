@@ -47,6 +47,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -220,6 +221,11 @@ func (self *Sidecar) readPendingRemoves(prefix string) ([]*sidecarPendingRemove,
 	if secrets == nil {
 		return nil, ErrSidecarNoIdentity
 	}
+	return readSidecarPendingRemoves(secrets, prefix)
+}
+
+// readPendingRemoves of the keychain secrets reads.
+func readSidecarPendingRemoves(secrets SidecarSecrets, prefix string) ([]*sidecarPendingRemove, error) {
 	names, err := secrets.List(prefix)
 	if err != nil {
 		return nil, err
@@ -262,6 +268,22 @@ func sidecarRemoveAnswered(err error) bool {
 func sidecarBearerRefused(err error) bool {
 	apiErr := &SidecarApiError{}
 	return errors.As(err, &apiErr) && apiErr.Status == http.StatusUnauthorized
+}
+
+// Whether err, of a token's refresh, says that api ended the token's client: a 401, or an answer that holds an error, which
+// api gives for a client it holds no more. Its restore_required ends none: a restored api asks for the token again
+// (D-CORE-8).
+func sidecarRefreshEndsClient(err error) bool {
+	apiErr := &SidecarApiError{}
+	return errors.As(err, &apiErr) && apiErr.Code != SidecarApiCodeRestoreRequired &&
+		(apiErr.Status == http.StatusUnauthorized || apiErr.Status == http.StatusOK)
+}
+
+// Whether err, of the removal of this device's own client, may say that the client is gone: api refused the client's token,
+// or took it and answered in a 200 that it holds no such client, as where the removal of an earlier logout landed and its
+// answer was lost.
+func sidecarOwnRemoveRefused(err error) bool {
+	return sidecarBearerRefused(err) || sidecarRefreshEndsClient(err)
 }
 
 // Posts one pending remove to api, dropping it once api answers; a stale revocation's is re-checked first, and dropped
@@ -336,11 +358,11 @@ func (self *Sidecar) removeReplacedClient(ctx context.Context, byJwt string) err
 	return nil
 }
 
-// Whether api ended this device's own client, whose removal it answered with a 401 for byJwt while the log holds the
-// device removed. On hosted it did, by that entry. Off hosted only a signed removal ends it, which may have reached api
+// Whether api ended this device's own client, whose removal it refused for byJwt (sidecarOwnRemoveRefused) while the log
+// holds the device removed. On hosted it did, by that entry. Off hosted only a signed removal ends it, which may have reached api
 // or not, and a live client's token meets a 401 too, at a host of api's whose clock runs behind its issue or that does
-// not hold its key yet. So there it is what ends a generation, api's 401 for the token's refresh (D-CORE-8): taken for
-// ended, a live client would lose both its token and the signed removal to the wipe.
+// not hold its key yet. So there it is what ends a generation, api's refusal of the token's refresh (D-CORE-8,
+// sidecarRefreshEndsClient): taken for ended, a live client would lose both its token and the signed removal to the wipe.
 func (self *Sidecar) ownClientEnded(ctx context.Context, keys *sidecarIdentityKeys, byJwt string) bool {
 	if mode, _, _ := self.knownStorageModeAndHolder(); mode == StorageModeHosted {
 		return true
@@ -351,7 +373,7 @@ func (self *Sidecar) ownClientEnded(ctx context.Context, keys *sidecarIdentityKe
 		return false
 	}
 	api.setDpopSigner(signer)
-	if _, err = api.Refresh(ctx); sidecarBearerRefused(err) {
+	if _, err = api.Refresh(ctx); sidecarRefreshEndsClient(err) {
 		return true
 	}
 	self.log.Infof("[identity]api refused this device's token for the removal of its client and not for its refresh, so nothing is wiped: %v", err)
@@ -405,12 +427,31 @@ func (self *Sidecar) postRemoves(ctx context.Context, removes []*sidecarPendingR
 }
 
 // Posts every replaced client's removal once more before a logout's wipe takes their tokens, whatever comes of it, and
-// all of them in one removal's time, so however many api leaves hanging, the logout has the rest of its caller's.
-func (self *Sidecar) postReplacedRemovesBeforeWipe(ctx context.Context) {
+// all of them side by side in one removal's time: one that api leaves hanging takes no other's, whose token goes with the
+// wipe, and the logout has the rest of its caller's. From the logout's own secrets: a Sidecar whose pending binding does
+// not finish holds no identity, and so none of its own.
+func (self *Sidecar) postReplacedRemovesBeforeWipe(ctx context.Context, secrets SidecarSecrets) {
 	replacedCtx, cancel := context.WithTimeout(ctx, self.settings.replacedRemoveTimeout())
 	defer cancel()
-	if _, err := self.postKeptRemoves(replacedCtx, self.pendingReplacedRemoves); err != nil {
-		self.log.Infof("[identity]a replaced client's removal did not reach api before the wipe: %s", err)
+	removes, err := readSidecarPendingRemoves(secrets, sidecarPendingReplacedPrefix)
+	if err != nil {
+		self.log.Infof("[identity]the replaced clients' removals did not read before the wipe: %s", err)
+		return
+	}
+	errs := make([]error, len(removes))
+	var posts sync.WaitGroup
+	for i, remove := range removes {
+		posts.Go(func() { errs[i] = self.removeReplacedClient(replacedCtx, remove.replacedByJwt) })
+	}
+	posts.Wait()
+	for i, remove := range removes {
+		err := errs[i]
+		if err == nil {
+			err = secrets.Delete(remove.recordName())
+		}
+		if err != nil {
+			self.log.Infof("[identity]a replaced client's removal did not end before the wipe: %s", err)
+		}
 	}
 }
 
@@ -462,7 +503,7 @@ func (self *Sidecar) repostPendingRemoves(ctx context.Context, read func() ([]*s
 // The retry interval of a pending remove.
 func (self *SidecarSettings) pendingRemoveRetryInterval() time.Duration {
 	if self.PendingRemoveRetryInterval <= 0 {
-		return 30 * time.Second
+		return DefaultSidecarSettings().PendingRemoveRetryInterval
 	}
 	return self.PendingRemoveRetryInterval
 }
@@ -470,7 +511,7 @@ func (self *SidecarSettings) pendingRemoveRetryInterval() time.Duration {
 // The time one removal of a replaced client has.
 func (self *SidecarSettings) replacedRemoveTimeout() time.Duration {
 	if self.ReplacedRemoveTimeout <= 0 {
-		return 10 * time.Second
+		return DefaultSidecarSettings().ReplacedRemoveTimeout
 	}
 	return self.ReplacedRemoveTimeout
 }

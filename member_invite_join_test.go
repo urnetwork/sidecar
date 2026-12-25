@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A member's invite link, from its making to the invitee's first device (member_invite_join.go).
+
 import (
 	"bytes"
 	"context"
@@ -325,9 +327,13 @@ func TestInviteJoinThatDoesNotVerifyAsksNobody(t *testing.T) {
 	}
 }
 
-// An invite's join secret goes a month past the invite's end, when the next one is issued.
+// An invite's join secret goes, when the next one is issued, as long past the invite's end as the settings say.
 func TestEndedMemberInvitesAreDropped(t *testing.T) {
 	world := newTestInviteJoin(t, bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	if age := world.sidecar.settings.memberInviteJoinAge(); age != 30*24*time.Hour || (&SidecarSettings{}).memberInviteJoinAge() != age {
+		t.Fatalf("by default an invite's join secret is kept %s", age)
+	}
+	world.sidecar.settings.MemberInviteJoinAge = 48 * time.Hour
 	first := world.invite.InviteId()
 	issue := func() {
 		t.Helper()
@@ -342,7 +348,7 @@ func TestEndedMemberInvitesAreDropped(t *testing.T) {
 			t.Fatalf("the first invite is kept %t, not %t: %v", kept, want, err)
 		}
 	}
-	world.clock.advance(7*24*time.Hour + defaultMemberInviteKeepSettings().JoinAge - time.Minute)
+	world.clock.advance(7*24*time.Hour + world.sidecar.settings.MemberInviteJoinAge - time.Minute)
 	issue()
 	keeps(true)
 	world.clock.advance(2 * time.Minute)

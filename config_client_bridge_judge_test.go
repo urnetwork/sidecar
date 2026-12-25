@@ -1,5 +1,7 @@
 package sidecar
 
+// When a device judges a bridge rule's approval: at its entry, or once the rule's key arrives.
+
 import (
 	"sync"
 	"testing"

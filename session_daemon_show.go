@@ -136,12 +136,7 @@ func (self *Sidecar) HarnessShow(ctx context.Context, params *HarnessShowParams)
 		if !ok {
 			return nil, fmt.Errorf("the run made %d model calls, not %d", len(view.Calls), params.Call)
 		}
-		rebuilt, err = SessionRebuild(ctx, &SessionRebuildArgs{
-			Run: view, Call: call,
-			OtherRun: func(ctx context.Context, otherRunId Id) (*SessionRunView, error) {
-				return reader.Open(ctx, vaultId, otherRunId)
-			},
-		})
+		rebuilt, err = SessionRebuild(ctx, self.harnessShowRebuildArgs(reader, vaultId, view, call))
 		if err != nil {
 			return nil, err
 		}
@@ -157,6 +152,21 @@ func (self *Sidecar) HarnessShow(ctx context.Context, params *HarnessShowParams)
 		}
 	}
 	return reply, nil
+}
+
+// What a call of view's rebuild reads beside it: the vault's other runs, and whether the mail the call read still stands
+// (§24.9), asked of this Sidecar's mailbox. With no mail tools here a mail node reads by its reference alone.
+func (self *Sidecar) harnessShowRebuildArgs(reader *SessionReader, vaultId Id, view *SessionRunView, call *SessionReadCall) *SessionRebuildArgs {
+	args := &SessionRebuildArgs{
+		Run: view, Call: call,
+		OtherRun: func(ctx context.Context, otherRunId Id) (*SessionRunView, error) {
+			return reader.Open(ctx, vaultId, otherRunId)
+		},
+	}
+	if tools, err := self.HarnessMailTools(); err == nil {
+		args.Mail = NewHarnessMailPresence(tools)
+	}
+	return args
 }
 
 // Each value the person's list redacts as its marker: what was sealed before the redaction still holds it as written

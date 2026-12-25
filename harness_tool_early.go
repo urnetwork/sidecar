@@ -19,8 +19,10 @@ type harnessEarlyRead struct {
 	job       *harnessJob
 	routed    bool
 	entryId   string
-	finished  sync.WaitGroup
-	result    *harnessCallResult
+	// ends the read while it is no job
+	cancel   context.CancelFunc
+	finished sync.WaitGroup
+	result   *harnessCallResult
 	// whether the response stands or was cut, and what a read that waits for that reads (awaitResponse)
 	settled bool
 	cut     bool
@@ -38,6 +40,24 @@ func (self *harnessEarlyRead) settle(cut bool) {
 	if self.known != nil {
 		close(self.known)
 	}
+}
+
+// Settles every read of one response before any is waited for: a read may wait behind another that waits here for the
+// response.
+func settleEarlyReads(reads []*harnessEarlyRead, cut bool) {
+	for _, read := range reads {
+		read.settle(cut)
+	}
+}
+
+// Whether the response stands. One that was cut is an error, and one still coming is neither.
+func (self *harnessEarlyRead) stands() (bool, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.cut {
+		return false, fmt.Errorf("%w: its response was cut", ErrConnectionPrivateContainer)
+	}
+	return self.settled, nil
 }
 
 // Waits until the response stands, for a read that must ask its person first. A cut response discards the read, so
@@ -61,12 +81,8 @@ func (self *harnessEarlyRead) awaitResponse(ctx context.Context, call *HarnessCa
 			return err
 		}
 	}
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	if self.cut {
-		return fmt.Errorf("%w: its response was cut", ErrConnectionPrivateContainer)
-	}
-	return nil
+	_, err := self.stands()
+	return err
 }
 
 // Advance in response order, even when several calls' argument chunks interleave.
@@ -125,11 +141,13 @@ func (self *harnessStream) startReadyReads(ctx context.Context, admission *harne
 			self.prefixClosed = true
 			return
 		}
-		read := &harnessEarlyRead{entryId: entry.Id()}
+		ctx, cancel := context.WithCancel(ctx)
+		read := &harnessEarlyRead{entryId: entry.Id(), cancel: cancel}
 		self.earlyReads = append(self.earlyReads, read)
 		claim := agent.workspaceRef.keyQueue.reserveCall(agent.id, keys, call.Id)
 		agent.emit(NewHarnessToolExecutionStartEvent(call.Id, call.Name, call.Arguments))
 		read.finished.Go(func() {
+			defer cancel()
 			if err := claim.acquire(ctx, agent); err != nil {
 				agent.workspaceRef.keyQueue.release(claim)
 				read.result = &harnessCallResult{toolCall: call, text: err.Error(), isError: true, keep: true}
@@ -148,9 +166,20 @@ func (self *harnessStream) startReadyReads(ctx context.Context, admission *harne
 // A changing run tier cannot turn a speculative read into an effect.
 type harnessReadOnlyKey struct{}
 
-// Preserve the actual result beside the speculative call, off the context path.
+// Lets go of the reads of a response whose calls no batch runs, and records each beside its speculative call. One that
+// became a job is let go too: an agent that would wait for its message never rests.
+func (self *harnessAgent) dropEarlyReads(ctx context.Context, reads []*harnessEarlyRead) {
+	settleEarlyReads(reads, true)
+	for _, read := range reads {
+		if err := read.keepAside(context.WithoutCancel(ctx), self); err != nil {
+			self.harness.log.Warningf("[harness]a discarded read could not be recorded: %v", err)
+		}
+	}
+}
+
+// Preserve the actual result beside the speculative call, off the context path. The caller settled every read of the
+// response first (settleEarlyReads).
 func (self *harnessEarlyRead) keepAside(ctx context.Context, agent *harnessAgent) error {
-	self.settle(true)
 	self.finished.Wait()
 	defer self.routeJob(nil, harnessEarlyCut)
 	return self.journalAside(ctx, agent, self.result)

@@ -3316,6 +3316,89 @@ also dropped CTEST-M13-07's Playwright suite.
 | 8 | Does a test keep 10.5's map? | "Yes, it fails the check" | 10.8, item 9. A design that adds a use case then adds its row and its test in the same change. |
 | 9 | Is `ur proxy` in version 0? DESIGN §5.6 and §20.8 name it, and §4.7 cites the owner's `ur` command sketch for it (`cli/UI.md:39-41`), which is in no checkout (owner decision 265, QD-024). | "Not until its spec is in" | No command and no test unless the sketch is added. It then gets a test beside NET-7. |
 
+#### The build's questions, 22 to 24 December 2026
+
+Building the tests raised 77 questions. The owner answered 1 to 6 and 8 one at a time on 2026-12-22, each by the option
+in quotation marks. For the rest the owner's standing word holds: "Accept default and recommended choices from here on
+out, until i say otherwise" (2026-12-22 14:10), and again "Accept the default/recommended answer to all questions until i
+say otherwise." (2026-12-23). *Taken* below is what the build chose under that word. The owner has not read each one, and
+may turn any of them around. **Owner** marks a row that asks for the owner's own answer or reading before a release. A
+number without a row of its own was replaced by the one its row names.
+
+| # | Question | What holds | Where it stands |
+|---|---|---|---|
+| 1 | May the result of an admin command keep the auth key it made? | "Accept as designed" (owner): a key kept there is used or expired, and no other is | every test's close reads `admin_token_use` for a key that still works (10.3) |
+| 2 | Does a Community run go on while its store's holder is away? | "Let the run go on" (owner): it queues its writes, and stops only if another device has taken the session once the holder is back | QD-2094, D-HARN-17; [PAR-5](#par-5), [PAR-15](#par-15) |
+| 3 | May a phone alone send the unsubscribe the person tapped and confirmed? | "Yes, cover Unsubscribe" (owner): one call, with the signature and destination checks as they are, and no general gate | QD-2025, QD-1753; [BW-8](#bw-8), [BW-11](#bw-11) |
+| 4 | May a person's own devices attach to each other's sessions under a written policy? | "Keep it, unless turned off" (owner): `compute.harness.own_devices` turns it off, and it gives no other right | QD-2006, DESIGN-COMPUTE §7.10, §16.5 |
+| 5 | Which rules has a Pro network whose store is at home? | "Same rules as Community" (owner): its devices enforce, and the server checks only that both ends are its clients | D-TEAM-38 |
+| 6 | May an agents' enclave make its agents' own repos? | "Enclave, for its own agents only" (owner): bound to the sponsor, with no other admin right | DESIGN-COMPUTE §16.6 |
+| 7 | How does an outside harness register an agent through a stock `ur`? | The person's daemon signs the repo's creation for its own member's agent, and nothing more | DESIGN-COMPUTE §16.6, §20.4, §20.5 |
+| 8 | Which hook events does a daemon of the older release take during `ur update`? | "Accept the new hooks" (owner): the other release's hook events, and nothing else of it | D-UPD-9; [UPD-4](#upd-4) |
+| 9 | How does an MCP search open a document held elsewhere? | It derives the document's key again from the signed reference | QD-2160 |
+| 10 | Is the web search clause checked before the unpaid question for a price leaves with the query? | Taken: yes, checked first. **Not built**: the query still leaves in the unpaid question, and the clause is checked after it | DESIGN-COMPUTE §21.3 and §21.5 describe today's order |
+| 11 | May a member with no scope and no grant share on the network's name? | Taken: no, and no device gets the wildcard key for it | DESIGN §13.8, §13.9; [MERGE-13](#merge-13) to [MERGE-17](#merge-17) |
+| 12 | Does a local model work with no network? | Taken: yes, within the design's offline limit | [MODEL-1](#model-1) |
+| 13 | Is a closed app told of `compute_needed`? | Taken: no. No push kind carries it, and none is built | `TestE2eUserTier14` is not scheduled ([TIER-14](#tier-14)) |
+| 14 | May an agents' enclave read the configuration its own daemon stands on? | Taken: yes | [MODEL-7](#model-7), [MODEL-9](#model-9) |
+| 15 | Is the YAML reader in the mobile build? | Taken: no | 6.4's CTEST rows |
+| 16 | What does the record keep of a model call past a storage cap? | Taken: the part left out, by hash and size. Decision 247 stays | DESIGN §16.7, DESIGN-COMPUTE §24 |
+| 17 | What does the `human_input` event carry? | Taken: no value, label or destination | QD-2000, DESIGN-COMPUTE §7.6 |
+| 18, 36 | Do attached sessions ship in version 1? | They are in its builds, since BOT-6 needs them, though CO-145 holds two of their tracks until later. **Owner**: keep them or take them out | QD-1697; [NOTICE-1](#notice-1), [BOT-6](#bot-6) |
+| 19 | What of the features the design covers and nobody had built? | Taken: built, 83 of 114 findings. The rest wait on a recorded decision, an account, a licence or a machine | section 11's notes |
+| 20 | Who names a device? | Taken: an Owner's or Admin's device, once the person confirms, by `ur devices name`. Never MCP | DESIGN §7.7; [START-2](#start-2) |
+| 21 | May a device approve a message's files that it doesn't hold? | Taken: no. The bytes don't travel for an approval | [HELP-1](#help-1) |
+| 22 | Has a program a question timeout of its own? | Yes, `question_timeout`. The first answer, no, was replaced when the field was built | DESIGN-COMPUTE §29.4, §29.8, §29.13; [PAR-1](#par-1) |
+| 23 | Where does the open thread of a template's run that cannot run go? | Taken: nowhere yet. The record refuses an enclave's threads in its sponsor's vault. **Not built** | DESIGN-COMPUTE §41.8, §42.15; [TMPL-6](#tmpl-6) |
+| 24 | Are there cache writes of 12 hours on Responses? | Taken: not until a provider that speaks Responses ships | D-CACHE-13; `TestE2eUserCache10LongerWrites` is not scheduled |
+| 25 | How does the compute broker serve a Pro network whose store is at home? | Taken: as Community, as in 5. Otherwise it refused every model call, search and enclave for good | D-TEAM-38; [TIER-21](#tier-21) |
+| 26 | What does a custom host's unit pay for? | Taken: the port-443 endpoint it maps to as well | CO-130 |
+| 28 | How long does a program editor's review stand? | Taken: under later configurations too, while the enrollment, the admission and the vault stand | [SCOPE-10](#scope-10) |
+| 29 | May a person in a Team drive their desktop's agent from their own phone? | Taken: no, the stricter of two readings. **Owner**: DESIGN-COMPUTE §16.5 and QD-1417 read as if yes | QD-2006 |
+| 30 | Does erasing history free room on a hosted network at once? | Taken: no, only at a later compaction, by decision 247 | DESIGN §20.7, DESIGN-COMPUTE §24.10 |
+| 31 | May the running daemon write while `ur` is uninstalled? | Taken: its own read marks and name map alone | [INST-18](#inst-18) |
+| 32 | At what state is a mail configuration signed by a former group admin judged? | Taken: at the current one, since admin rows keep no history | DESIGN §15.8 |
+| 33 | May a tagged sidecar's own Harness open a run? | Taken: no, until the design says where its session claim stands | QD-2094; [HELP-1](#help-1) |
+| 34, 40 | May a phone alone approve an act that reaches out? | Taken: no, but for mail's private calls (3). So Get of an import, and a listen on or a send to another network's name, need a second device. **Owner**: allow more or keep it | QD-2025; [IMP-1](#imp-1), [WEB-3](#web-3) |
+| 35 | Does a phone keep the rows of its newest configuration bases? | Taken: yes, within the 1 MiB its entries are held to, on every kind of network | DESIGN §7.9's retain row; [DAY-3](#day-3) |
+| 37 | Where does a mail draft live? | Taken: in the app's memory alone, until AN-74 names a store | DESIGN-UI's AN-74; [NOTICE-12](#notice-12) |
+| 38 | Does ur.io show its two rows for personal readers? | Hidden. **Owner**: approve their words | [FL-10](#fl-10) |
+| 39 | May a provider's first return packets be readable to the relay? | As on main today: a provider in opportunistic mode sends a few before it seals. **Owner**: decide whether providers hold them back, since it changes how every provider sends | connect's `OpportunisticEstablishHold` |
+| 41 | How does a redaction's flag reach a Team's admins? | Taken: it doesn't yet. The design has no authenticated route | QD-2051; [SCRUB-14](#scrub-14) |
+| 42 | Who pays from the terminal on Community, and on Pro with its store at home? | Taken: the owner's own browser sign-in, with one consent for each act. Other devices read the balance and the plans | DESIGN-COMPUTE §14.3 |
+| 44 | May one member unsubscribe a group from a list? | Taken: no, refused on a group's mail with nothing sent | DESIGN §15.9.2; [MAIL-6](#mail-6) |
+| 45, 52 | Who manages an enclave's agents under a written policy? | Taken: its sponsor, from their own approved devices, where a rule allows it. The rules the product writes have that rule, and nothing falls back to a hidden default. Another member needs the sponsor's approval each time | QD-2083, DESIGN-COMPUTE §12.5, §16.5 |
+| 46 | May a paired laptop be offered as the store of its own member's mailbox? | Taken: yes, for that one question alone | QD-2039, D-ACL-29 |
+| 47 | Does `ur bridge forward` pass on a standing rule with no rule for requests? | Taken: no, though a listen and a publish do | R-BRIDGE-6 |
+| 48 | Does narrowing one port end a person's connections to the rule's other ports? | Taken: yes, and they connect again at once | D-BRIDGE-21; [TEAM-4](#team-4) |
+| 49 | What proves an agent that signs itself up by a Solana wallet? | Taken: the wallet's signature and a post-quantum double key derived from the wallet's seed, both asked for | DESIGN-MCP §51.5 |
+| 50 | Can a repo that the moving device doesn't administer come home after the plan ended? | Taken: no. The move names it and says why, and it stays readable | [HOME-4](#home-4) |
+| 51 | Who finishes a store's move when the device that drives it is lost? | Nobody: everything stays readable, and nothing is deleted. **Owner**: say when another Owner's device may take it over | [HOME-4](#home-4), [HOME-7](#home-7) |
+| 53 | What of the tests that no plan named? | Taken: each was planned, folded into a planned test or kept as a live leg. None was removed because it fails | section 11 |
+| 54 | What does the daily `git lfs prune` keep? (replaces 43) | Taken: more than decision 162 says, also what a branch or tag needed when the 30 days began. **Owner**: confirm | DESIGN §11.11, D-EVS-41 |
+| 55 | Who tells the other devices how a store's move goes on? | Taken: the old holder, whom they go on asking until it says that the move is done | [HOME-4](#home-4) |
+| 56 | Who administers a Team's record? | An Owner's or Admin's device, by its role. The first answer, only its creator and those named one by one, was replaced when that was built | DESIGN §8.8, RECORD.md |
+| 57 | How soon does a device try a holder again after a long sleep? | Taken: after 1 s and then at steps up to 30 s while a person waits, else on the long schedule | DESIGN §9.9, §5.4 |
+| 58 | How long may `ur history drop`'s first look take? | Taken: 20 to 30 s, at erasing's low priority, whoever waits | DESIGN §11.13 |
+| 59 | How often does gkm pass on a device's ask? | Taken: at most every 30 s, half of the pace at which devices ask, so that none is lost for coming a moment early | DESIGN §10.6 |
+| 60 | Does an image update keep a store on its enclave's disk? | No. It is refused, and the store is moved away first | DESIGN-COMPUTE §11.11; [ENC-6](#enc-6) |
+| 61 | Which TLS has git over https at home? | Taken: the post-quantum one alone, which the git of macOS and of Debian 13 lacks. git over ssh works there | DESIGN §2.6, §11.11 |
+| 62 | Which mail apps connect over the home network? | Taken: any with TLS 1.3, the post-quantum key exchange first, an older app named as the exception. **Owner**: refuse those too, or keep them | DESIGN §2.6, §15.10, D-MAIL-11; [MAIL-7](#mail-7) |
+| 63 | Is a template's agent kept apart from the container that checks its work? | Not fully: it is root there, though its work is judged from a clean folder with nothing of it running. **Owner**: a room of its own costs agents the installing of system packages | DESIGN-COMPUTE §41 |
+| 64 | How long may an import's setup take? | Taken: `setup_minutes`, 20 unless set, up to 60, shown at the review and signed | DESIGN-COMPUTE §43.9, §43.13; [IMP-4](#imp-4) |
+| 65 | What if a Team's sign-in service is gone for good? | Taken: an operator's command ends the rule and the deadline for a Team that proves its domain again by a fresh DNS record | DESIGN §7.6 |
+| 66 | What becomes of the old redaction key after `ur redactions rotate`? (replaces 27) | Taken: it stays, and nothing offers to drop it | DESIGN-COMPUTE §37.6 |
+| 67 | Which device may keep an enclave? | Taken: a standing indexer, or the device itself where its background service is installed | DESIGN-COMPUTE §11.7, QD-1990 |
+| 68 | Who removes a Team's sign-in service? | Taken: an Owner alone, after a fresh sign-in, and not while the Team requires it | DESIGN §7.6; [TEAM-2](#team-2) |
+| 69 | Who vouches for an imported history once the device that imported it is removed? | Taken: another repo admin's device, which signs each such move again before the removal takes effect | DESIGN §11.13.1 |
+| 70 | What of a device that went on using a store after its export? | Taken: the import's driver signs the loss, what the device wrote after the export is kept aside and can be exported, and its erasures apply again | DESIGN §11 |
+| 72 | What ends a keeper? | Taken: the end of what it rested on, by the device's own write. `ur uninstall-daemon` names each enclave and asks once | DESIGN-COMPUTE §11.7, QD-1990 |
+| 73 | How does an admin's refusal reach all of the member's devices? | Taken: as decision 447 has it, sealed to the requester, which files a copy in the member's vault | DESIGN §8's ApprovalDelivery |
+| 74 | Does a device move to its new role's address range? | Taken: yes. Its claim names the one address it replaces, which is held for 30 days. A Team's moves are turned on once every standing device can read such a claim | DESIGN §17.4 |
+| 75 | Can a relay drop a sealed message and write its receipt itself? (replaces 71) | Not between two devices of this branch, whose receipts of sealed messages go sealed. With any older device, yes, as on main. **Owner**: read it before connect is pushed | connect's `transfer_sealed_receipts.go`, on its `sidecar` branch alone |
+| 76 | How soon do devices talk again after an outage? | Taken: the daemon dials when the system says that the network changed, and a device with a just verified session with the holder dials it at once | DESIGN §5.4, §9.9 |
+| 77 | Does a removed device go on keeping an enclave? | Taken: no. Every device reads its card so at once, and the next write of the settings clears the name | DESIGN-COMPUTE §11.7, QD-1990 |
+
 ### 10.10 The tests
 
 Each test has an id, a title and the same parts. *Who* are the people and devices. The steps are theirs. *Holds* is
@@ -3423,7 +3506,8 @@ environment: `ur` refuses to enroll. A proxy that intercepts TLS shows in `ur st
 *Uses* sdk: `GetApprovals`; CLI: `ur connect --token-file`, `ur status`, `ur socket listen`; services: api, connect,
 evs, gkm, sockets; outside: an intercepting HTTPS proxy.
 
-*In* `user_start_test.go`, `TestE2eUserStart3`. *Builds on* DESIGN §18.9's rungs, `TestE2eControlPlaneConcurrency`.
+*In* `user_start_ci_stock_test.go`, `TestE2eUserStart3`. *Builds on* DESIGN §18.9's rungs,
+`TestE2eControlPlaneConcurrency`.
 
 <a id="start-4"></a>
 
@@ -3453,7 +3537,7 @@ of a team: the removal needs k of n signatures.
 *Uses* sdk: `GetApprovals.PreviewRevokeDevice`, `GetApprovals.RevokeDevice`, `GetDevices`, `Connections`, `Calendar`;
 CLI: `ur devices revoke`; services: api, connect, evs, gkm, sockets, push, tlsedge.
 
-*In* `user_start_test.go`, `TestE2eUserStart4`. *Builds on* S4a, server's revocation suite,
+*In* `user_start_lost_test.go`, `TestE2eUserStart4`. *Builds on* S4a, server's revocation suite,
 `TestE2eEvsFileModeCheckpointAfterReaderRemoval`.
 
 <a id="start-5"></a>
@@ -3486,8 +3570,8 @@ arguments or the environment. A Community island recovers from an export and the
 *Uses* sdk: `GetApprovals.CreateRecoveryCode`, `GetApprovals.GetPending`, `AddEventListener`; CLI:
 `ur login --recover`, `ur keychain recovery-rotate`; services: api, connect, evs, gkm.
 
-*In* `user_start_test.go`, `TestE2eUserStart5`. *Builds on* gkm recovery in `TestE2eGkmConcurrency`, sidecart3's
-recovery snapshot.
+*In* `user_start_recovery_journey_test.go`, `TestE2eUserStart5`. *Builds on* gkm recovery in `TestE2eGkmConcurrency`,
+sidecart3's recovery snapshot.
 
 <a id="start-6"></a>
 
@@ -3520,8 +3604,8 @@ was restored on other hardware: `ur` asks for `--replace`.
 *Uses* sdk: `CheckClock`, `AddEventListener`, `GetEvs`, `GetState`; CLI: `ur status`, `ur lock`, `ur unlock`,
 `ur keychain pass`, `ur login --replace`, `ur keychain rotate`; services: api, connect, evs, gkm.
 
-*In* `user_start_test.go`, `TestE2eUserStart6`. *Builds on* FS-104's late wraps, DESIGN-COMPUTE §18's formats and
-predicates row.
+*In* `user_start_return_month_test.go`, `TestE2eUserStart6`. *Builds on* FS-104's late wraps, DESIGN-COMPUTE §18's
+formats and predicates row.
 
 <a id="start-7"></a>
 
@@ -3549,7 +3633,7 @@ one network revoked.
 *Uses* sdk: `NewSidecarRemote`, `GetMail`, `GetSearch`, `GetEvs`; CLI: `ur mcp`, `ur status`, `ur logout`; MCP:
 `evs_repos`, `search`; services: api, connect, evs, gkm.
 
-*In* `user_start_test.go`, `TestE2eUserStart7`. *Builds on* owner decision 23's rules.
+*In* `user_start_selection_test.go`, `TestE2eUserStart7`. *Builds on* owner decision 23's rules.
 
 #### STORE. Files and git
 
@@ -3638,7 +3722,8 @@ A developer moves an existing repository, with large files, into encrypted stora
 
 *Uses* sdk: `GetEvs`; CLI: `ur evs import`, `ur evs export`, `ur evs lfs`, `ur evs rules`; services: evs, gkm, quota.
 
-*In* `user_store_test.go`, `TestE2eUserStore3`. *Builds on* the working-set tests of owner decisions 814 and 815.
+*In* `user_store_import_quota_test.go`, `TestE2eUserStore3`. *Builds on* the working-set tests of owner decisions 814
+and 815.
 
 <a id="store-4"></a>
 
@@ -3667,7 +3752,7 @@ An admin previews and drops a folder's old history, and a person erases a file t
 *Uses* sdk: `GetEvs.DropHistoryPreview`, `GetEvs.DropHistory`, `GetEvs.CancelDrop`, `GetEvs.Drops`, `GetEvs.Erasures`;
 CLI: `ur history`, `ur evs log`; MCP: `evs_drop_preview`; services: evs, gkm, api.
 
-*In* `user_store_test.go`, `TestE2eUserStore4`. *Builds on* `TestE2eEvsConcurrency`'s drops and holds.
+*In* `user_store_retention_test.go`, `TestE2eUserStore4`. *Builds on* `TestE2eEvsConcurrency`'s drops and holds.
 
 <a id="store-5"></a>
 
@@ -3697,7 +3782,8 @@ fills.
 *Uses* sdk: `GetEvs.AddRepoChangeListener`; CLI: `git-remote-ur`, `ur evs export`; services: evs, gkm, connect,
 sockets.
 
-*In* `user_store_test.go`, `TestE2eUserStore5`. *Builds on* DESIGN §22.8's twenty-agent runs, `TestE2eEvsConcurrency`.
+*In* `user_store5_test.go`, `TestE2eUserStore5`. *Builds on* DESIGN §22.8's twenty-agent runs,
+`TestE2eEvsConcurrency`.
 
 #### HOME. Community: your devices hold your data
 
@@ -3727,7 +3813,7 @@ A person on the free plan keeps files, git and records on their own laptop, and 
 *Uses* sdk: `Storage.Status`, `GetEvs`, `GetMail`; CLI: `ur storage status`, `ur status`; services: api, connect,
 sockets, mxedge.
 
-*In* `user_home_test.go`, `TestE2eUserHome1`. *Builds on* FS-127, FS-128.
+*In* `user_home_one_device_test.go`, `TestE2eUserHome1`. *Builds on* FS-127, FS-128.
 
 <a id="home-2"></a>
 
@@ -3756,7 +3842,7 @@ not offered pairing.
 *Uses* sdk: `Storage.Pairings` (Candidates, Start, Confirm, List, Unpair), `GetMail.GetMailPlace`, `Listeners`,
 `RemoteHarnesses`; CLI: `ur pair add`; services: sockets, connect, api.
 
-*In* `user_home_test.go`, `TestE2eUserHome2`. *Builds on* FS-148.
+*In* `user_home_pair_islands_test.go`, `TestE2eUserHome2`. *Builds on* FS-148.
 
 <a id="home-3"></a>
 
@@ -3790,7 +3876,7 @@ devices claim to hold the store: only the one the signed config names is used.
 *Uses* sdk: `Storage.SetStoreIndexer`, `Storage.Migrations`, `Storage.Status`, `GetSockets`; CLI: `ur storage status`,
 `ur indexer add`; services: sockets, connect, api, push.
 
-*In* `user_home_test.go`, `TestE2eUserHome3`. *Builds on* FS-129, FS-130, FS-140, FS-149.
+*In* `user_home_nas_test.go`, `TestE2eUserHome3`. *Builds on* FS-129, FS-130, FS-140, FS-149.
 
 <a id="home-4"></a>
 
@@ -3820,7 +3906,7 @@ A person moves their data between devices or into the plan's storage, resolves w
 *Uses* sdk: `Storage.Migrations` (List, Start, Resolve, Pause, Resume), `Storage.SetStoreIndexer`; CLI:
 `ur storage migrate`, `ur storage status`; services: sockets, connect, evs, gkm, api.
 
-*In* `user_home_test.go`, `TestE2eUserHome4`. *Builds on* FS-132, FS-133, FS-134, FS-141.
+*In* `user_home_move_wizard_test.go`, `TestE2eUserHome4`. *Builds on* FS-132, FS-133, FS-134, FS-141.
 
 <a id="home-5"></a>
 
@@ -3846,7 +3932,7 @@ A person limits what a device keeps, and a full disk never costs them data.
 *Uses* sdk: `Storage.SetCap`, `Storage.SetCacheCap`, `Storage.Status`; CLI: `ur storage cap`, `ur storage cache`;
 services: sockets, connect, mxedge.
 
-*In* `user_home_test.go`, `TestE2eUserHome5`. *Builds on* FS-131.
+*In* `user_home5_caps_test.go`, `TestE2eUserHome5`. *Builds on* FS-131.
 
 <a id="home-6"></a>
 
@@ -3873,7 +3959,7 @@ does not run on.
 *Uses* sdk: `Storage.Export`, `Storage.Import`, `Storage.Migrations`; CLI: `ur storage export`, `ur storage import`;
 services: api, connect, sockets.
 
-*In* `user_home_test.go`, `TestE2eUserHome6`. *Builds on* FS-138.
+*In* `user_home6_export_test.go`, `TestE2eUserHome6`. *Builds on* FS-138.
 
 <a id="home-7"></a>
 
@@ -3899,7 +3985,7 @@ Sam keeps 41 GB on a NAS and a separate copy on a phone’s island. Try each cha
 *Uses* sdk: `Storage.Migrations`, `Storage.Status`; services: api, evs, gkm, connect, sockets, quota; outside:
 FakeStores.
 
-*In* `user_home_test.go`, `TestE2eUserHome7`. *Builds on* FS-135, FS-132.
+*In* `user_home7_plan_test.go`, `TestE2eUserHome7`. *Builds on* FS-135, FS-132.
 
 <a id="home-8"></a>
 
@@ -3935,7 +4021,7 @@ Use the shared clock to compare ST14 with the store status and the next warning.
 *Uses* sdk: `Storage.Migrations`, `Storage.Status`, `GetMail`; services: api, evs, gkm, quota, mxedge, taskworker;
 outside: FakeStores.
 
-*In* `user_home_test.go`, `TestE2eUserHome8`. *Builds on* FS-136, FS-51, `TestE2eQuotaDowngradeAndRenewal`.
+*In* `user_home8_grace_test.go`, `TestE2eUserHome8`. *Builds on* FS-136, FS-51, `TestE2eQuotaDowngradeAndRenewal`.
 
 <a id="home-9"></a>
 
@@ -3980,7 +4066,7 @@ A person without hosted storage receives mail on one computer and reads and send
 *Uses* sdk: `GetMail.SetReceiverEnabled`, `GetMail.GetMailPlace`, `GetMail.Send`, `Storage.Pairings`; CLI:
 `ur socket listeners`; services: mxedge, sockets, connect, smtpedge, push; outside: a retrying MTA.
 
-*In* `user_home_test.go`, `TestE2eUserHome9`. *Builds on* FS-137, FS-148,
+*In* `user_home_variants_test.go`, `TestE2eUserHome9`. *Builds on* FS-137, FS-148,
 `TestE2eMailOfflineWakeAndBurnerReadAfterRestart`.
 
 <a id="home-10"></a>
@@ -4006,7 +4092,7 @@ On the free plan a person's rules hold because their own devices enforce them.
 
 *Uses* sdk: `GetApprovals`, `GetSockets`; CLI: `ur acl push`, `ur acl test`; services: sockets, connect, api.
 
-*In* `user_home_test.go`, `TestE2eUserHome10`. *Builds on* FS-139, FS-140, FS-146.
+*In* `user_home_variants_test.go`, `TestE2eUserHome10`. *Builds on* FS-139, FS-140, FS-146.
 
 <a id="home-11"></a>
 
@@ -4034,7 +4120,7 @@ older than a key change.
 *Uses* sdk: `Storage.SetBackup`, `Storage.SetFolders`, `GetApprovals.CreateRecoveryCode`; services: api, connect;
 outside: a copier that follows each backup service's rules.
 
-*In* `user_home_test.go`, `TestE2eUserHome11`. *Builds on* FS-147.
+*In* `user_home_variants_test.go`, `TestE2eUserHome11`. *Builds on* FS-147.
 
 #### TEAM. Teams: people, roles, rules and removal
 
@@ -4066,7 +4152,7 @@ again gets a new membership, and their old token and keys stay dead.
 *Uses* sdk: `EnrollWithDevice`, `GetApprovals`, `GetDirectory`, `GetEvs`; services: api, evs, gkm, connect; outside:
 FakeStores, a mail catcher for invites.
 
-*In* `user_team_test.go`, `TestE2eUserTeam1`. *Builds on* `TestE2eWorldTeamNetwork`, S3b on T3.
+*In* `user_team_create_test.go`, `TestE2eUserTeam1`. *Builds on* `TestE2eWorldTeamNetwork`, S3b on T3.
 
 <a id="team-2"></a>
 
@@ -4074,12 +4160,15 @@ FakeStores, a mail catcher for invites.
 
 *P1 · M6; connections at M13b · stack (hosted); live (Okta or Entra test tenants) · from F9, S4b, UI-3, PLAN-team*
 
-An IT team connects its own identity provider: new people wait for an admin, and a leaver loses access at once.
+An IT team connects its own identity provider: new people wait for an admin, and a leaver loses access at once. When the
+company gives the provider up, an Owner takes it away and reads whose access that leaves open.
 
 **Who:** ana (Owner), an OIDC provider with SCIM, dee (new), ed (leaver).
 
 1. Ana connects the provider, requires sign-in, sets the SCIM token and maps two groups to roles.
 2. Dee signs in and waits. An admin admits the new device. The provider moves Dee to another group, then deletes Ed.
+3. The company leaves its provider, and no other takes its place. Ana stops requiring it, reads on her phone what its
+   removal would do, and removes it.
 
 **Holds**
 
@@ -4088,14 +4177,20 @@ An IT team connects its own identity provider: new people wait for an admin, and
   shared copy of Ed's connections is cut off and their logins lapse. No provider is asked to revoke one, which only
   Ed's own Leave or Disconnect does (DESIGN-COMPUTE §25.7, QD-1773).
 - Without SCIM, a disabled person is cut off at the reauthentication deadline of 7 days.
+- Only an Owner removes the provider, and not while the team requires it: the refusal says that the team signs in only
+  through it. The plan changes nothing. It and the removal name Dee, whose access stays open without the provider, with the
+  deadline she had, so that Ana can remove whoever the provider had ended. The SCIM bearer and Dee's deadline end with it,
+  her access stays, and the team's log says all three (DESIGN §7.6).
 
 **Also:** The SCIM bearer is replaced: the old one is refused at once. A login that tries to link by email alone is
-refused.
+refused. Dee, no Owner, asks for the removal: refused. Ana asks again, as if her answer had been lost: she reads that the
+team's log says who removed it.
 
 *Uses* sdk: `GetApprovals`, `GetDirectory`; CLI: `ur admin directory`; services: api, evs, gkm; outside:
 FakeOauthIssuer, a SCIM client.
 
-*In* `user_team_test.go`, `TestE2eUserTeam2`. *Builds on* S4b's member revocation suite.
+*In* `user_team_idp_test.go`, `TestE2eUserTeam2`, and `user_team_leaver_test.go`, `TestE2eUserTeam2MovesDeeAndCutsOffEd`,
+which has step 3. *Builds on* S4b's member revocation suite.
 
 <a id="team-3"></a>
 
@@ -4123,7 +4218,7 @@ An admin adopts laptops, phones and servers in bulk, each with a role and an add
 *Uses* sdk: `GetApprovals`, `EnrollWithDevice`, `Enclaves`; CLI: `ur connect --token`, `ur tun ip`,
 `ur admin delegations`; services: api, connect, evs, dns.
 
-*In* `user_team_test.go`, `TestE2eUserTeam3`. *Builds on* `TestE2eControlPlaneConcurrency`.
+*In* `user_team_enrollment_test.go`, `TestE2eUserTeam3`. *Builds on* `TestE2eControlPlaneConcurrency`.
 
 <a id="team-4"></a>
 
@@ -4143,7 +4238,9 @@ A team writes who may reach what, checks the rule before saving, and a narrowed 
 
 - One signature changes nothing. The second makes it one step in the log, and devices and gates act on that step.
 - The check's answer equals what the devices do, for every subject and port of the fixture.
-- Cleo's denied flows end, the allowed ones don't blink, and a device acts on a grant within 5 s of it.
+- Cleo's denied flows end, the flows of her other rules don't blink, and a device acts on a grant within 5 s of it.
+  Narrowing one rule's ports also ends her open connections to that rule's other, still allowed ports of the same
+  computer, which connect again at once (D-BRIDGE-21; 10.9, choice 48).
 - The server sees ids and no rule text, name, tag or group.
 
 **Also:** Two admins save at once: one wins and the other rebases. A removed admin's signature doesn't count.
@@ -4152,7 +4249,7 @@ A team writes who may reach what, checks the rule before saving, and a narrowed 
 `ur admin scopes`, `ur admin versioning`; MCP: `acl_check`, `acl_grants`; services: api, evs, sockets, tlsedge,
 connect.
 
-*In* `user_team_test.go`, `TestE2eUserTeam4`. *Builds on* `TestE2eGrantLag`, `TestE2eItBridgeRouteGrants`,
+*In* `user_team_acl_test.go`, `TestE2eUserTeam4`. *Builds on* `TestE2eGrantLag`, `TestE2eItBridgeRouteGrants`,
 `TestE2eControlPlaneConcurrency`.
 
 <a id="team-5"></a>
@@ -4218,7 +4315,7 @@ readable copy of its name.
 `ur approve`; MCP: `directory_list`, `directory_request`, `directory_requests`, `search_agents`, `approval_status`;
 services: evs, gkm, api, push, sockets.
 
-*In* `user_team_test.go`, `TestE2eUserTeam6`. *Builds on* S13 on T2 and T3, FS-84 to FS-88, FS-99.
+*In* `user_team_directory_test.go`, `TestE2eUserTeam6`. *Builds on* S13 on T2 and T3, FS-84 to FS-88, FS-99.
 
 <a id="team-7"></a>
 
@@ -4247,7 +4344,7 @@ A team verifies its domain and uses it for mail addresses, web names and sign-in
 *Uses* sdk: `GetMail`, `GetApprovals`; CLI: `ur bridge public-tls`; MCP: `dns_records`, `dns_set`; services: api, dns,
 dnsedge, certs, tlsedge, mxedge; outside: Pebble, a delegated test zone.
 
-*In* `user_team_test.go`, `TestE2eUserTeam7`. *Builds on* `TestE2eDnsCertsConcurrency`.
+*In* `user_team_domain_journey_test.go`, `TestE2eUserTeam7`. *Builds on* `TestE2eDnsCertsConcurrency`.
 
 <a id="team-8"></a>
 
@@ -4279,7 +4376,7 @@ changed.
 *Uses* sdk: `GetApprovals`, `GetDirectory`; CLI: `ur admin`, `ur admin settings`, `ur record attest`; MCP:
 `record_query`; services: api, evs, taskworker; outside: a webhook sink.
 
-*In* `user_team_test.go`, `TestE2eUserTeam8`. *Builds on* RECORD.md section 9, DESIGN §7.11.
+*In* `user_team_audit_test.go`, `TestE2eUserTeam8`. *Builds on* RECORD.md section 9, DESIGN §7.11.
 
 <a id="team-9"></a>
 
@@ -4306,7 +4403,7 @@ cancel.
 *Uses* sdk: `GetApprovals`, `Compute`, `Enclaves`; services: api, evs, gkm, compute, tlsedge, mxedge, taskworker;
 outside: FakeStores.
 
-*In* `user_team_test.go`, `TestE2eUserTeam9`. *Builds on* owner decision 329,
+*In* `user_team_closure_test.go`, `TestE2eUserTeam9`. *Builds on* owner decision 329,
 `TestClosureRefundsWithinNinetyDaysAndForfeitsTheRest`.
 
 #### WEB. Publishing, sockets and links
@@ -4388,7 +4485,7 @@ while sessions are open.
 
 *Uses* sdk: `GetApprovals`, `GetSockets`, `TlsSignIn().SetSignIn`; CLI: `ur bridge public-tls`; services: tlsedge, sockets, api, auth, quota.
 
-*In* `user_web_visitor_test.go`, `TestE2eUserWeb2`. *Builds on* S5's audiences, owner decisions 811 to 813.
+*In* `user_web2_test.go`, `TestE2eUserWeb2`. *Builds on* S5's audiences, owner decisions 811 to 813.
 
 <a id="web-3"></a>
 
@@ -4416,7 +4513,7 @@ at once.
 *Uses* sdk: `GetSockets` (Listen, Accept, GetGrantExpiresMillis), `GetEvs.AddRepoChangeListener`; CLI:
 `ur socket listen`, `ur socket drain`; services: sockets, tlsedge, evs, connect, quota.
 
-*In* `user_web_test.go`, `TestE2eUserWeb3`. *Builds on* `TestE2eBlogger`,
+*In* `user_web_blog_test.go`, `TestE2eUserWeb3`. *Builds on* `TestE2eBlogger`,
 `TestE2eBloggerChangeAfterTheReadersOwnRead`.
 
 <a id="web-4"></a>
@@ -4446,7 +4543,8 @@ Services and agents listen on names, dial each other across machines, and each d
 `ur socket listen`, `ur socket dial`; MCP: `socket_list`, `socket_listen`, `socket_status`, `socket_unlisten`;
 services: sockets, connect, api.
 
-*In* `user_web_test.go`, `TestE2eUserWeb4`. *Builds on* `TestE2eControlPlaneConcurrency`, sockets' conformance.
+*In* `user_web_workers_test.go`, `TestE2eUserWeb4`. *Builds on* `TestE2eControlPlaneConcurrency`, sockets'
+conformance.
 
 <a id="web-5"></a>
 
@@ -4472,7 +4570,7 @@ A person sends a file to a device of their network by a link that works once.
 
 *Uses* sdk: `GetSockets`; CLI: `ur share add`, `ur share get`, `ur share rm`; services: sockets, connect, quota.
 
-*In* `user_web_test.go`, `TestE2eUserWeb5`. *Builds on* DESIGN §9.9's share, D-SOCK-16.
+*In* `user_web_share_test.go`, `TestE2eUserWeb5`. *Builds on* DESIGN §9.9's share, D-SOCK-16.
 
 <a id="web-6"></a>
 
@@ -4500,7 +4598,7 @@ nobody set: the desktop's zone watch alarms.
 *Uses* sdk: `GetApprovals`; MCP: `dns_records`, `dns_set`, `dns_delete`; services: dns, dnsedge, certs, api,
 taskworker; outside: Pebble, a validating resolver.
 
-*In* `user_web_test.go`, `TestE2eUserWeb6`. *Builds on* `TestE2eDnsCertsConcurrency`.
+*In* `user_web_dns_test.go`, `TestE2eUserWeb6`. *Builds on* `TestE2eDnsCertsConcurrency`.
 
 #### MAIL. Email, burners and groups
 
@@ -4532,7 +4630,7 @@ what was verified. Remote images stay off.
 *Uses* sdk: `GetMail`, `SetPushToken`, `GetMail.SetReceiverEnabled`, `GetMail.GetReceiverCoverage`; MCP: `mail_list`,
 `mail_read`; services: mxedge, sockets, evs, gkm, dns, dnsedge, push; outside: the MX world, a validating resolver.
 
-*In* `user_mail_test.go`, `TestE2eUserMail1`. *Builds on* `TestE2eWorldMail`, `TestE2eMailConcurrency`,
+*In* `user_mail_receive_test.go`, `TestE2eUserMail1`. *Builds on* `TestE2eWorldMail`, `TestE2eMailConcurrency`,
 `TestE2eMailInternetSenderVerdicts`, `TestE2eMailOfflineWakeAndBurnerReadAfterRestart`.
 
 <a id="mail-2"></a>
@@ -4572,7 +4670,8 @@ same site at once.
 *Uses* sdk: `GetMail` (burner, vault and one-time-code methods), `GetSearch`; services: mxedge, sockets, evs, gkm;
 outside: a fixture shop.
 
-*In* `user_mail_test.go`, `TestE2eUserMail2`. *Builds on* S10, `TestE2eMailBurnerReceptionVerdictAfterReaderRestart`.
+*In* `user_mail_shop_sdk_test.go`, `TestE2eUserMail2`. *Builds on* S10,
+`TestE2eMailBurnerReceptionVerdictAfterReaderRestart`.
 
 <a id="mail-3"></a>
 
@@ -4600,7 +4699,7 @@ A person replies from a burner, moves the category to a new address without losi
 *Uses* sdk: `GetMail.Send`, `GetMail.CheckSend`, `GetMail.GetSendResult`, `GetApprovals`; services: smtpedge, mxedge,
 dns, dnsedge, sockets; outside: the MX world.
 
-*In* `user_mail_test.go`, `TestE2eUserMail3`. *Builds on* S10's M9 clauses, `TestE2eMailConcurrency`.
+*In* `user_mail_burner_lifecycle_test.go`, `TestE2eUserMail3`. *Builds on* S10's M9 clauses, `TestE2eMailConcurrency`.
 
 <a id="mail-4"></a>
 
@@ -4632,7 +4731,8 @@ read it.
 `ur mail recipients`, `ur approve`; MCP: `mail_send`, `mail_aliases`; services: smtpedge, sockets, api, dns, quota;
 outside: the MX world with DNSSEC.
 
-*In* `user_mail_test.go`, `TestE2eUserMail4`. *Builds on* S6, `TestE2eMailConcurrency`, `TestE2eWorldMail`.
+*In* `user_mail_multi_domain_test.go`, `TestE2eUserMail4`. *Builds on* S6, `TestE2eMailConcurrency`,
+`TestE2eWorldMail`.
 
 <a id="mail-5"></a>
 
@@ -4679,8 +4779,9 @@ A person's inboxes judge spam with the model they chose, offer one-tap unsubscri
 **Holds**
 
 - The tools run on inboxes and groups and never on categories. Each verdict shows its model and how sure it is.
-- Unsubscribe sends one request the standard way and nothing else. An event with attendees asks first. The card names
-  the approver.
+- Unsubscribe sends one request the standard way and nothing else. It is for mail to Sam's own address: on a group's mail
+  it is refused with nothing sent, since one member doesn't leave a list for the others (DESIGN §15.9.2). An event with
+  attendees asks first. The card names the approver.
 - A report goes to URnetwork's controls, and to the sender's provider only if Sam opted in, without the message's
   private parts.
 
@@ -4713,8 +4814,9 @@ of Apple Mail and Thunderbird.
 **Holds**
 
 - Flags, folders and unread counts agree everywhere. Nothing is sent twice.
-- The credential opens only its mailboxes, is shown once, and ends at once when removed. Beyond loopback only TLS is
-  served.
+- The credential opens only its mailboxes, is shown once, and ends at once when removed. Beyond loopback only TLS 1.3 is
+  served. A mail app without the post-quantum key exchange still connects, and `ur mail status` names it (DESIGN §2.6,
+  §15.10, D-MAIL-11).
 
 **Also:** A wrong password is tried a thousand times. The client downloads a 50,000-message mailbox.
 
@@ -4776,7 +4878,7 @@ A person reaches any of their devices by a stable private address and name, from
 *Uses* sdk: `SetForwardingDevice`, `Listeners`; CLI: `ur tun`, `ur tun ip`, `ur bridge block`; MCP: `bridge_list`;
 services: connect, api, evs, sockets.
 
-*In* `user_net_test.go`, `TestE2eUserNet1`. *Builds on* `TestE2eItBridge`, S8, the forwarding cell on iOS.
+*In* `user_net_device_test.go`, `TestE2eUserNet1`. *Builds on* `TestE2eItBridge`, S8, the forwarding cell on iOS.
 
 <a id="net-2"></a>
 
@@ -4856,8 +4958,8 @@ A company opens one service to a partner's network by an invitation, and can end
   already seen is refused.
 - At the end every flow resets and the alias is gone.
 
-**Also:** The invitation code is used by a third network. Both sides use the same private range. A forged subject is
-overwritten by the signer.
+**Also:** The invitation code is used by a third network. Both sides use the same private range. A forged subject
+crosses nowhere: the device's own signer refuses to sign for another, and the server's seal writes the one it verified.
 
 *Uses* sdk: `GetApprovals`; CLI: `ur bridge invite`, `ur bridge accept-invite`, `ur bridge activate`; services:
 connect, api, quota.
@@ -4889,8 +4991,8 @@ asks as Xcode does, host C that may reach nothing.
 *Uses* sdk: `GetDiscovery` (List, Share, Set); CLI: `ur bridge devices`, `ur bridge share`, `ur bridge discovery`;
 services: connect, evs, api.
 
-*In* `user_net_test.go`, `TestE2eUserNet5`. *Builds on* `TestE2eItBridgeDiscoveryWatch`, sidecartest/mdns, S8's
-discovery clause.
+*In* `user_net_discovery_test.go`, `TestE2eUserNet5`. *Builds on* `TestE2eItBridgeDiscoveryWatch`, sidecartest/mdns,
+S8's discovery clause.
 
 <a id="net-6"></a>
 
@@ -4922,7 +5024,7 @@ shows. On islands the live ask answers without pairing.
 `ur listeners hide`, `ur listeners unhide`, `ur listeners label`, `ur listeners refresh`; MCP: `listeners_list`; bot
 tools: `listeners_list`; services: evs, connect, api.
 
-*In* `user_net_test.go`, `TestE2eUserNet6`. *Builds on* DESIGN-COMPUTE §18's listeners row.
+*In* `user_net_listeners_hosted_test.go`, `TestE2eUserNet6`. *Builds on* DESIGN-COMPUTE §18's listeners row.
 
 <a id="net-7"></a>
 
@@ -4948,7 +5050,8 @@ gone.
 
 *Uses* sdk: `SetForwardingDevice`; CLI: `ur bridge egress`, `ur tun`; services: connect, api.
 
-*In* `user_net_test.go`, `TestE2eUserNet7`. *Builds on* `TestE2eItBridge`, owner decisions 479 to 482, 606 and 607.
+*In* `user_net_exit_people_test.go`, `TestE2eUserNet7`. *Builds on* `TestE2eItBridge`, owner decisions 479 to 482, 606
+and 607.
 
 #### REC. Agents' work in the harness you already use
 
@@ -5019,7 +5122,7 @@ shown.
 `ur keys add-presence`; MCP: `tls_publish`, `mail_send`, `approval_status`; services: evs, api, push, tlsedge,
 smtpedge; outside: FakeWakeVendor.
 
-*In* `user_record_test.go`, `TestE2eUserRec2`. *Builds on* FS-25 to FS-29, AD1 to AD4, AU1 to AU4.
+*In* `user_record_approval_test.go`, `TestE2eUserRec2`. *Builds on* FS-25 to FS-29, AD1 to AD4, AU1 to AU4.
 
 <a id="rec-3"></a>
 
@@ -5046,7 +5149,7 @@ them by hand.
 
 *Uses* sdk: `GetApprovals`; CLI: `ur history`; MCP: `run_restore`; services: evs, api.
 
-*In* `user_record_test.go`, `TestE2eUserRec3`. *Builds on* FS-26, FS-115, RV1 to RV4.
+*In* `user_record_restore_scenario_test.go`, `TestE2eUserRec3`. *Builds on* FS-26, FS-115, RV1 to RV4.
 
 <a id="rec-4"></a>
 
@@ -5075,7 +5178,7 @@ A person tells Claude Code to work in a sidecar repo, and it knows how without b
 *Uses* sdk: `GetEvs`; CLI: `git-remote-ur`, `ur install`; MCP: `evs_repos`, `evs_list`, `evs_read`, `evs_write`,
 `skill_read`; services: evs, gkm.
 
-*In* `user_record_test.go`, `TestE2eUserRec4`. *Builds on* DESIGN-COMPUTE §18's integration skills row.
+*In* `user_record_git_test.go`, `TestE2eUserRec4`. *Builds on* DESIGN-COMPUTE §18's integration skills row.
 
 <a id="rec-5"></a>
 
@@ -5105,7 +5208,7 @@ exist.
 *Uses* sdk: `GetEvs.Erasures`; CLI: `ur record export`, `ur record attest`, `ur record erase`, `ur record open`; MCP:
 `record_query`; services: evs, gkm.
 
-*In* `user_record_test.go`, `TestE2eUserRec5`. *Builds on* RECORD.md sections 8, 9, 11 and 20.
+*In* `user_record_proof_test.go`, `TestE2eUserRec5`. *Builds on* RECORD.md sections 8, 9, 11 and 20.
 
 <a id="rec-6"></a>
 
@@ -5135,8 +5238,8 @@ isn't trusted by the harness.
 `ur install gemini`, `ur install copilot`, `ur uninstall`, `ur status`; MCP: `skill_read`, `evs_repos`; services: evs,
 api.
 
-*In* `user_record_test.go`, `TestE2eUserRec6`. *Builds on* hook conformance, DESIGN-COMPUTE §18's integration skills
-row.
+*In* `user_record_harnesses_test.go`, `TestE2eUserRec6`. *Builds on* hook conformance, DESIGN-COMPUTE §18's
+integration skills row.
 
 <a id="rec-7"></a>
 
@@ -5165,7 +5268,7 @@ A coding session in a vendor's cloud machine deposits its record and nothing mor
 *Uses* sdk: `GetEvs`, `GetApprovals`; CLI: `ur install`, `ur connect --token-file`, `ur hook`; services: api, evs,
 gkm, connect; outside: an HTTPS proxy.
 
-*In* `user_record_test.go`, `TestE2eUserRec7`. *Builds on* DESIGN §16.9, §18.9.
+*In* `user_record_cloud_test.go`, `TestE2eUserRec7`. *Builds on* DESIGN §16.9, §18.9.
 
 #### FIND. Search
 
@@ -5354,7 +5457,7 @@ and continues.
 *Uses* sdk: `Models` (Recommended, Pull, Catalog), `NewHarness`, `NewAgent`, `Prompt`, `AddListener`,
 `SetLocalInferenceHost`, `Disclosures`; services: api, evs; outside: the api's model mirror.
 
-*In* `user_model_test.go`, `TestE2eUserModel1`. *Builds on* DESIGN-COMPUTE §18's local engine row,
+*In* `user_model_local_test.go`, `TestE2eUserModel1`. *Builds on* DESIGN-COMPUTE §18's local engine row,
 `TestE2eGatewayConcurrentSessions`'s world.
 
 <a id="model-2"></a>
@@ -5381,7 +5484,7 @@ A developer runs a local model from the command line and in the terminal harness
 *Uses* sdk: `NewSidecarRemote`, `Models`, `NewHarness`; CLI: `ur models pull`, `ur models`, `ur infer`, `ur harness`;
 services: api, evs.
 
-*In* `user_model_test.go`, `TestE2eUserModel2`. *Builds on* DESIGN-COMPUTE §6.5, §7.11.
+*In* `user_model_terminal_test.go`, `TestE2eUserModel2`. *Builds on* DESIGN-COMPUTE §6.5, §7.11.
 
 <a id="model-3"></a>
 
@@ -5417,8 +5520,8 @@ settlement.
 `ur infer`, `ur disclosures ack`; MCP: `compute_balance`; services: compute, api, evs, connect; outside:
 FakeInferenceProvider.
 
-*In* `user_model_test.go`, `TestE2eUserModel3`. *Builds on* CTEST-M12-07's scenarios,
-`TestDirectSecondUnansweredOverrunPausesProviderOnly`.
+*In* `user_model_remote_test.go`, `TestE2eUserModel3`. *Builds on* CTEST-M12-07's scenarios,
+`TestDirectProviderPausesAfterUnansweredOverruns`.
 
 <a id="model-4"></a>
 
@@ -5448,7 +5551,7 @@ the hold.
 *Uses* sdk: `Models` (SetSettings), `NewHarness`, `Disclosures`; CLI: `ur models set --tee-only on`, `ur models`,
 `ur models settings`; services: compute, api; outside: FakeInferenceProvider's TEE half, FakeTeeEvidence.
 
-*In* `user_model_test.go`, `TestE2eUserModel4`. *Builds on* CTEST-M15-01's scenarios.
+*In* `user_model_tee_instances_test.go`, `TestE2eUserModel4`. *Builds on* CTEST-M15-01's scenarios.
 
 <a id="model-5"></a>
 
@@ -5476,7 +5579,7 @@ An admin limits a network to certain providers or to TEEs, and a person limits t
 *Uses* sdk: `Models` (Catalog, SetSettings), `NewHarness`; CLI: `ur models`, `ur models set`, `ur acl push`; MCP:
 `acl_check`; services: compute, api, evs.
 
-*In* `user_model_test.go`, `TestE2eUserModel5`. *Builds on* DESIGN-COMPUTE §18's names row.
+*In* `user_model_policy_test.go`, `TestE2eUserModel5`. *Builds on* DESIGN-COMPUTE §18's names row.
 
 <a id="model-6"></a>
 
@@ -5503,7 +5606,7 @@ An admin accepts a disclosure for the network, and its automations may use that 
 *Uses* sdk: `AckNetworkDisclosure`, `Disclosures`; CLI: `ur disclosures ack`, `ur gateway token`; services: compute,
 api, evs; outside: FakeInferenceProvider.
 
-*In* `user_model_test.go`, `TestE2eUserModel6`. *Builds on* DESIGN-COMPUTE §18's disclosures row.
+*In* `user_model_runner_test.go`, `TestE2eUserModel6`. *Builds on* DESIGN-COMPUTE §18's disclosures row.
 
 <a id="model-7"></a>
 
@@ -5538,7 +5641,7 @@ island signs in for itself. The policy turns the plan off.
 *Uses* sdk: `Plans`, `Models`, `NewHarness`, `Disclosures`, `AckDisclosure`; CLI: `ur plan connect`, `ur plan ls`,
 `ur plan replace`, `ur plan disconnect`; services: api, evs; outside: a fake of OpenAI's issuer and Responses API.
 
-*In* `user_model_test.go`, `TestE2eUserModel7`. *Builds on* DESIGN-COMPUTE §18's plans row.
+*In* `user_model_plans_test.go`, `TestE2eUserModel7`. *Builds on* DESIGN-COMPUTE §18's plans row.
 
 <a id="model-8"></a>
 
@@ -5566,7 +5669,7 @@ own devices.
 *Uses* sdk: `Plans`, `Models`, `NewHarness`; CLI: `ur plan connect`; services: api, evs; outside: a fake of xAI's
 issuer and API.
 
-*In* `user_model_test.go`, `TestE2eUserModel8`. *Builds on* DESIGN-COMPUTE §18's plans row.
+*In* `user_model_plans_code_test.go`, `TestE2eUserModel8`. *Builds on* DESIGN-COMPUTE §18's plans row.
 
 <a id="model-9"></a>
 
@@ -5596,7 +5699,7 @@ direct provider.
 *Uses* sdk: `ModelEgresses`, `Models` (SetSettings), `Plans`; CLI: `ur models set`; services: connect, api, evs,
 compute; outside: FakeInferenceProvider, a fake of OpenAI's API.
 
-*In* `user_model_test.go`, `TestE2eUserModel9`. *Builds on* DESIGN-COMPUTE §30.8.
+*In* `user_model_egress_test.go`, `TestE2eUserModel9`. *Builds on* DESIGN-COMPUTE §30.8.
 
 <a id="model-10"></a>
 
@@ -5630,7 +5733,7 @@ one of which drops the reasoning sent back to it.
 *Uses* sdk: `Models` (Catalog); CLI: `ur models`; services: api, compute; outside: the bench's fixtures,
 ScriptedModel, fake providers.
 
-*In* `user_model_test.go`, `TestE2eUserModel10`. *Builds on* DESIGN-COMPUTE §31.4, §31.8, §18.1.
+*In* `user_model_bench_test.go`, `TestE2eUserModel10`. *Builds on* DESIGN-COMPUTE §31.4, §31.8, §18.1.
 
 #### GATE. The gateway for harnesses people already have
 
@@ -5659,7 +5762,7 @@ A developer points Codex at the local gateway and uses local and remote models o
 
 **Also:** A 30 MiB session. A planned restart of the daemon mid-call. A key reused with another body.
 
-*Uses* sdk: `Compute`; CLI: `ur install codex --gateway`, `ur daemon restart`, `ur gateway status`,
+*Uses* sdk: `Compute`; CLI: `ur install codex --gateway`, `ur daemon`, `ur gateway status`,
 `ur gateway grants`, `ur gateway token`; services: compute, api, evs; outside: FakeInferenceProvider.
 
 *In* `user_gateway_test.go`, `TestE2eUserGate1`. *Builds on* `TestE2eGatewayConcurrentSessions`, CTEST-M12-03.
@@ -5836,7 +5939,8 @@ Holds are left out of the decision.
 *Uses* sdk: `Compute`, `Enclaves`, `AddEventListener`; CLI: `ur compute paygo`, `ur compute status`; MCP:
 `compute_balance`; services: compute, api, taskworker, push; outside: FakeStores, FakeEnclaveProvider.
 
-*In* `user_pay_test.go`, `TestE2eUserPay3`. *Builds on* `TestPaygoAddsOneBlockBelowT`,
+*In* `user_pay_test.go`, `TestE2eUserPay3`. *Builds on* `TestComputePaygoCapAndInvoiceIsolation`,
+`TestComputePaygoConcurrentWorkers`,
 `TestTopUpReturnsToActiveAndAsksForRestart`.
 
 <a id="pay-4"></a>
@@ -5865,7 +5969,8 @@ An agent stops at its daily budget, the person raises it once, and the work cont
 *Uses* sdk: `Compute`, `GetApprovals`, `NewHarness`; CLI: `ur compute budget`, `ur approve`; MCP: `compute_balance`;
 bot tools: `compute_balance`, `compute_budget_raise`; services: compute, api, evs.
 
-*In* `user_pay_test.go`, `TestE2eUserPay4`. *Builds on* `TestComputeBudgetRaiseStoredOnce`, CTEST-M12-07's caps.
+*In* `user_compute_payment_test.go`, `TestE2eUserPay4`. *Builds on* `TestComputeBudgetRaiseStoredOnce`, CTEST-M12-07's
+caps.
 
 <a id="pay-5"></a>
 
@@ -5873,17 +5978,19 @@ bot tools: `compute_balance`, `compute_budget_raise`; services: compute, api, ev
 
 *P1 · M12b · stack; live (testnet) · from CO-10, CF-6, CO-35*
 
-URnetwork pays its providers in gamma from fiat, and the books balance every day.
+URnetwork pays its providers from fiat, those that take gamma in gamma, and the books balance every day.
 
 **Who:** the treasury's jobs, three providers, a recorded week of prices.
 
-1. A week's calls run from the apps and the gateway. The weekly transfer, the daily mints, spends and reconciliations
-   run on the world's clock.
+1. A week's calls run from the apps and the gateway. The hourly balance check and the daily reconciliation run on the
+   world's clock. A balance falls under its threshold, three forecast days for a provider paid in gamma and five for one
+   paid by hand: the operator is paged, and tops it up in one sitting.
 
 **Holds**
 
-- One transfer is made, sized to the forecast. Deposits stay within their days of spend, and no person ever holds
-  gamma.
+- The page moves no money. A sitting buys the shortfall to the target, seven forecast days or fourteen, and no more,
+  leaves the deposit empty and is one payment on record. No person ever holds gamma (DESIGN-COMPUTE §10.4, QD-1636,
+  QD-1637, QD-1776).
 - Each day charges, bills and spends reconcile, and a planted mismatch pages.
 
 **Also:** A venue is closed for a day. A chain upgrade changes the call's shape. A provider stops crediting.
@@ -5891,7 +5998,7 @@ URnetwork pays its providers in gamma from fiat, and the books balance every day
 *Uses* sdk: `NewHarness`, `Compute`; services: compute, taskworker, api; outside: a gamma chain, a venue and price
 recordings.
 
-*In* `user_pay_test.go`, `TestE2eUserPay5`. *Builds on* DESIGN-COMPUTE §18's gamma row.
+*In* `user_pay_providers_test.go`, `TestE2eUserPay5`. *Builds on* DESIGN-COMPUTE §18's gamma row.
 
 <a id="pay-6"></a>
 
@@ -5919,7 +6026,7 @@ A person moves between Community, Pro and Team, adds seats, meets the limits, an
 
 *Uses* sdk: `GetApprovals`; services: api, quota, taskworker, tlsedge, dns, evs; outside: FakeStores.
 
-*In* `user_pay_test.go`, `TestE2eUserPay6`. *Builds on* `TestE2eQuotaDowngradeAndRenewal`,
+*In* `user_pay_plans_test.go`, `TestE2eUserPay6`. *Builds on* `TestE2eQuotaDowngradeAndRenewal`,
 `TestE2eControlPlaneConcurrencyQuota`.
 
 <a id="pay-7"></a>
@@ -5949,7 +6056,7 @@ The day a chain's keys are shown broken, one switch stops all of our payments on
 *Uses* sdk: `Compute`, `NewHarness`; CLI: `ur compute status`, `ur compute refund`; services: compute, taskworker,
 api; outside: FakeGammaChain, NewFakeBase, NewFakeParallel.
 
-*In* `user_pay_test.go`, `TestE2eUserPay7`. *Builds on* DESIGN-COMPUTE §10.4's stop.
+*In* `user_pay_stop_test.go`, `TestE2eUserPay7`. *Builds on* DESIGN-COMPUTE §10.4's stop.
 
 #### BOT. The bot and its agents
 
@@ -5981,7 +6088,7 @@ touches nothing else on the machine.
 `ur git`; bot tools: `read`, `write`, `edit`, `ls`, `grep`, `find`, `git`, `evs_repos`, `evs_list`, `evs_read`,
 `evs_write`; services: evs, gkm, api; outside: ScriptedModel.
 
-*In* `user_bot_test.go`, `TestE2eUserBot1`. *Builds on* DESIGN-COMPUTE §18's Harness and git rows.
+*In* `user_bot_files_test.go`, `TestE2eUserBot1`. *Builds on* DESIGN-COMPUTE §18's Harness and git rows.
 
 <a id="bot-2"></a>
 
@@ -6010,7 +6117,7 @@ An agent starts child agents on other models, each within the rules and the budg
 bot tools: `agent_launch`, `agent_prompt`, `agent_wait`, `agent_stop`, `models_list`, `web_fetch`; services: compute,
 evs, api; outside: ScriptedModel, FakeInferenceProvider, FakeWeb.
 
-*In* `user_bot_test.go`, `TestE2eUserBot2`. *Builds on* `TestE2eAgentsConcurrentThread`.
+*In* `user_bot_hiring_test.go`, `TestE2eUserBot2`. *Builds on* `TestE2eAgentsConcurrentThread`.
 
 <a id="bot-3"></a>
 
@@ -6046,8 +6153,8 @@ a team.
 `agent_register`, `agent_list`, `agent_find`, `agent_send`, `agent_broadcast`, `agent_inbox`, `agent_summary`,
 `agent_close`, `record_query`, `record_append`, `search`; services: evs, gkm, push.
 
-*In* `user_bot_test.go`, `TestE2eUserBot3`. *Builds on* `TestE2eAgentsConcurrentThread`, DESIGN-COMPUTE §18's skill
-row.
+*In* `user_bot_agents_test.go`, `TestE2eUserBot3`. *Builds on* `TestE2eAgentsConcurrentThread`, DESIGN-COMPUTE §18's
+skill row.
 
 <a id="bot-4"></a>
 
@@ -6078,7 +6185,7 @@ reaches its storage share: it stops, mail still lands, and Dana prunes the large
 *Uses* sdk: `NewHarness` (Runs, Continue, SetModel), `RemoteHarnesses`; CLI: `ur harness runs`, `ur harness continue`,
 `ur harness show`, `ur harness export`, `ur record erase`; services: evs, gkm, api.
 
-*In* `user_bot_test.go`, `TestE2eUserBot4`. *Builds on* DESIGN-COMPUTE §18's context history row.
+*In* `user_bot_context_test.go`, `TestE2eUserBot4`. *Builds on* DESIGN-COMPUTE §18's context history row.
 
 <a id="bot-5"></a>
 
@@ -6105,7 +6212,8 @@ A person attaches to the agent running on their own desktop from the phone or fr
 *Uses* sdk: `RemoteHarnesses`, `NewHarness` (Attach, Manage, Launch, Watch), `GetApprovals`; CLI: `ur harness rpc`,
 `ur harness ls`; services: connect, evs, api.
 
-*In* `user_bot_test.go`, `TestE2eUserBot5`. *Builds on* DESIGN-COMPUTE §7.10, §18's Harness management row.
+*In* `user_bot_remote_harness_test.go`, `TestE2eUserBot5`. *Builds on* DESIGN-COMPUTE §7.10, §18's Harness management
+row.
 
 <a id="bot-6"></a>
 
@@ -6145,7 +6253,7 @@ end-of-turn path takes over. A plan's limit ends it: the result says so.
 `harness_run_stop`; bot tools: `harness_models`, `harness_run`, `harness_run_wait`, `harness_run_steer`,
 `harness_run_stop`; services: evs, push, api.
 
-*In* `user_bot_test.go`, `TestE2eUserBot6`. *Builds on* DESIGN-COMPUTE §18's attached harnesses row.
+*In* `user_bot_harness_run_test.go`, `TestE2eUserBot6`. *Builds on* DESIGN-COMPUTE §18's attached harnesses row.
 
 <a id="bot-7"></a>
 
@@ -6189,8 +6297,8 @@ one, which runs in a strong harness. On a plan's model, which spends no credit, 
 `ur harness`, `ur harness show`; bot tools: `tools_load`, `context_edit`, `ur`, `agent_launch`, `web_fetch`, `read`,
 `edit`; services: evs, gkm, api, compute; outside: ScriptedModel.
 
-*In* `user_bot_test.go`, `TestE2eUserBot7`. *Builds on* DESIGN-COMPUTE §7.4's strengths, §18's Harness strengths row,
-§42.7.
+*In* `user_bot_weak_test.go`, `TestE2eUserBot7`. *Builds on* DESIGN-COMPUTE §7.4's strengths, §18's Harness strengths
+row, §42.7.
 
 <a id="bot-8"></a>
 
@@ -6233,7 +6341,7 @@ frontier-class.
 CLI: `ur harness`, `ur models`; bot tools: `read`, `ls`, `write`, `agent_summary`; services: evs, api, compute;
 outside: ScriptedModel.
 
-*In* `user_bot_test.go`, `TestE2eUserBot8`. *Builds on* DESIGN-COMPUTE §7.4's strengths, §20.6, §42.6.
+*In* `user_bot_strong_test.go`, `TestE2eUserBot8`. *Builds on* DESIGN-COMPUTE §7.4's strengths, §20.6, §42.6.
 
 <a id="bot-9"></a>
 
@@ -6271,7 +6379,7 @@ deferred tool definitions: `tools_load` keeps the cached prefix, as the meter's 
 bot tools: `read`, `grep`, `result_read`, `tools_load`, `context_edit`; services: evs, api, compute; outside:
 ScriptedModel.
 
-*In* `user_bot_test.go`, `TestE2eUserBot9`. *Builds on* DESIGN-COMPUTE §31.5, §31.6.
+*In* `user_bot_slips_test.go`, `TestE2eUserBot9`. *Builds on* DESIGN-COMPUTE §31.5, §31.6.
 
 <a id="bot-10"></a>
 
@@ -6311,7 +6419,7 @@ shows "Not checked" and why. The local profile, with no shell, checks parsing on
 `ur harness show`, `ur program show`; bot tools: `edit`, `write`, `bash`, `calendar_add`; services: evs, api, compute,
 push; outside: ScriptedModel, the enclave fakes.
 
-*In* `user_bot_test.go`, `TestE2eUserBot10`. *Builds on* DESIGN-COMPUTE §31.7, §31.9; DESIGN-UI.md T29.
+*In* `user_bot_checked_test.go`, `TestE2eUserBot10`. *Builds on* DESIGN-COMPUTE §31.7, §31.9; DESIGN-UI.md T29.
 
 <a id="bot-11"></a>
 
@@ -6352,7 +6460,8 @@ from the CLI. The agent asks with `mentor_ask`, within the cap.
 `ur harness mentor`, `ur harness show`; bot tools: `mentor_ask`; services: api, compute, evs; outside:
 ScriptedModel.
 
-*In* `user_bot_test.go`, `TestE2eUserBot11`. *Builds on* DESIGN-COMPUTE §31.10; DESIGN-UI.md Amplifiers, T28, T31.
+*In* `user_bot_mentor_test.go`, `TestE2eUserBot11`. *Builds on* DESIGN-COMPUTE §31.10; DESIGN-UI.md Amplifiers, T28,
+T31.
 
 <a id="bot-12"></a>
 
@@ -6384,7 +6493,7 @@ person can see and erase each one.
 *Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener); CLI: `ur harness`; bot tools: `read`, `write`; services:
 evs, gkm; outside: ScriptedModel.
 
-*In* `user_bot_test.go`, `TestE2eUserBot12`. *Builds on* DESIGN-COMPUTE §31.12; DESIGN-UI.md T30.
+*In* `user_bot_memory_test.go`, `TestE2eUserBot12`. *Builds on* DESIGN-COMPUTE §31.12; DESIGN-UI.md T30.
 
 <a id="bot-13"></a>
 
@@ -6423,7 +6532,8 @@ shows the Needs you pill, whose takeover answers it where its rule allows. `/gui
 *Uses* sdk: `NewHarness` (NewAgent, Prompt, Steer, Abort, AddListener); CLI: `ur`, `ur harness`, `ur --help`;
 services: evs, api, compute; outside: ScriptedModel, a pseudo-terminal.
 
-*In* `user_bot_test.go`, `TestE2eUserBot13`. *Builds on* DESIGN-COMPUTE §7.11; DESIGN-UI.md The terminal, CN1 to CN8.
+*In* `user_bot_console_test.go`, `TestE2eUserBot13`. *Builds on* DESIGN-COMPUTE §7.11; DESIGN-UI.md The terminal, CN1
+to CN8.
 
 <a id="bot-14"></a>
 
@@ -6469,7 +6579,7 @@ any write until Dana taps Go.
 *Uses* sdk: `NewHarness` (NewAgent, Prompt, Steer, AddListener), `GetApprovals`; CLI: `ur harness`,
 `ur harness instructions`; services: evs, api, compute; outside: ScriptedModel.
 
-*In* `user_bot_test.go`, `TestE2eUserBot14`. *Builds on* DESIGN-COMPUTE §33; DESIGN-UI.md T32 to T34.
+*In* `user_bot_intent_test.go`, `TestE2eUserBot14`. *Builds on* DESIGN-COMPUTE §33; DESIGN-UI.md T32 to T34.
 
 #### ENC. Enclaves and machines in my own cloud
 
@@ -6517,7 +6627,7 @@ development provider's evidence. Two people create at once.
 `enclave_start`, `enclave_stop`, `enclave_delete`; services: compute, api, connect, evs, gkm; outside:
 FakeEnclaveProvider, FakeTeeEvidence.
 
-*In* `user_enclave_test.go`, `TestE2eUserEnc1`. *Builds on* CTEST-M14-03's scenarios.
+*In* `user_enclave_machine_test.go`, `TestE2eUserEnc1`. *Builds on* CTEST-M14-03's scenarios.
 
 <a id="enc-2"></a>
 
@@ -6552,7 +6662,7 @@ A person's bot starts and steers agents inside their enclave, and the reports co
 `ur agents`; MCP: `agent_send`, `agent_list`; bot tools: `harness_list`, `agent_launch`, `agent_prompt`, `agent_wait`,
 `agent_stop`, `ssh_exec`, `bash`; services: connect, evs, compute.
 
-*In* `user_enclave_test.go`, `TestE2eUserEnc2`. *Builds on* DESIGN-COMPUTE §18's Harness management row.
+*In* `user_enclave_steer_test.go`, `TestE2eUserEnc2`. *Builds on* DESIGN-COMPUTE §18's Harness management row.
 
 <a id="enc-3"></a>
 
@@ -6585,8 +6695,8 @@ tokens.
 `ur enclave held`, `ur enclave release`, `ur harness continue --enclave`; bot tools: `harness_continue`, `bash`,
 `mail_read`, `calendar_add`; services: compute, evs, gkm, connect; outside: FakeEnclaveProvider, FakeCalendarServer.
 
-*In* `user_enclave_test.go`, `TestE2eUserEnc3`. *Builds on* DESIGN-COMPUTE §18's sponsor's device and agents'
-container rows.
+*In* `user_enclave_household_test.go`, `TestE2eUserEnc3`. *Builds on* DESIGN-COMPUTE §18's sponsor's device and
+agents' container rows.
 
 <a id="enc-4"></a>
 
@@ -6619,7 +6729,7 @@ alarm.
 `ur enclave create --role indexer`, `ur mail indexer grant`; services: compute, mxedge, sockets, evs, gkm; outside:
 FakeEnclaveProvider, FakeTeeEvidence.
 
-*In* `user_enclave_test.go`, `TestE2eUserEnc4`. *Builds on* DESIGN-COMPUTE §18's indexer row, FS-142, FS-145.
+*In* `user_enclave_indexer_test.go`, `TestE2eUserEnc4`. *Builds on* DESIGN-COMPUTE §18's indexer row, FS-142, FS-145.
 
 <a id="enc-5"></a>
 
@@ -6702,7 +6812,7 @@ safely.
 *Uses* sdk: `CloudSetup`, `Storage.Migrations`, `Enclaves`, `GetApprovals`; services: api, sockets, connect; outside:
 the cloud fakes with recorded evidence.
 
-*In* `user_enclave_test.go`, `TestE2eUserEnc6`. *Builds on* FS-143, FS-145, FS-142.
+*In* `user_enclave_confidential_test.go`, `TestE2eUserEnc6`. *Builds on* FS-143, FS-145, FS-142.
 
 <a id="enc-7"></a>
 
@@ -6733,7 +6843,7 @@ passing diffs.
 *Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener); CLI: `ur harness`; bot tools: `bash`, `edit`; services: evs,
 compute, connect; outside: the enclave fakes, ScriptedModel.
 
-*In* `user_enclave_test.go`, `TestE2eUserEnc7`. *Builds on* DESIGN-COMPUTE §31.11.
+*In* `user_enclave_attempts_test.go`, `TestE2eUserEnc7`. *Builds on* DESIGN-COMPUTE §31.11.
 
 #### TOOL. What agents can reach
 
@@ -7122,8 +7232,8 @@ accident.
 
 **Holds**
 
-- Every message is in one conversation under the right name, and only Sam's devices read it. Each reply's signature is
-  checked.
+- Every message is in one conversation under the right name, and only Sam's devices and the support service read it. A
+  message and a reply carry no signature (DESIGN-COMPUTE §28.10, CO-46).
 - The logs hold codes and counts only, and an automatic report its closed fields: none of a corpus of planted strings.
   Sam can read what would go before and after it goes.
 - A secret in an agent's message refuses it with nothing queued. A file or a private run asks Sam.
@@ -7167,7 +7277,7 @@ A person who types any of the old addresses lands on one page, signs in, and get
 
 *Uses* sdk: the page Worker; CLI: `ur login`; services: api, auth, evs, lb.
 
-*In* `user_site_test.go`, `TestE2eUserSite1`. *Builds on* DESIGN §18.8, CTEST-M13-07.
+*In* `user_site_journey_test.go`, `TestE2eUserSite1`. *Builds on* DESIGN §18.8, CTEST-M13-07.
 
 <a id="site-2"></a>
 
@@ -7226,7 +7336,7 @@ desktop's agent from the browser.
 *Uses* sdk: the page Worker (NewHarness, RemoteHarnesses, GetApprovals, Calendar); services: api, connect, evs, gkm;
 outside: FakeCalendarServer.
 
-*In* `user_site_test.go`, `TestE2eUserSite3`. *Builds on* CTEST-M13-07.
+*In* `user_site_harness_test.go`, `TestE2eUserSite3`. *Builds on* CTEST-M13-07.
 
 <a id="site-4"></a>
 
@@ -7253,7 +7363,7 @@ A person signs in to sites from the browser extension, which reads the vault thr
 *Uses* sdk: `NewSidecarRemote`, `GetMail`; CLI: `ur native-host`, `ur daemon`; services: evs, gkm, mxedge; outside: a
 client that speaks as the extension.
 
-*In* `user_site_test.go`, `TestE2eUserSite4`. *Builds on* DESIGN §18.8, §15.9.
+*In* `user_site_native_host_test.go`, `TestE2eUserSite4`. *Builds on* DESIGN §18.8, §15.9.
 
 <a id="site-5"></a>
 
@@ -7284,7 +7394,7 @@ installing anything, and the page may do no more than the design lets it.
 
 *Uses* sdk: the page Worker (GetDirectory, GetApprovals, GetEvs); services: api, auth, evs, gkm, lb.
 
-*In* `user_site_test.go`, `TestE2eUserSite5`. *Builds on* DESIGN §18.8, D-SDK-29.
+*In* `user_site_console_test.go`, `TestE2eUserSite5`. *Builds on* DESIGN §18.8, D-SDK-29.
 
 <a id="site-6"></a>
 
@@ -7314,7 +7424,7 @@ store, from M13a, while it is online.
 
 *Uses* sdk: the page Worker (GetMail, GetSearch); services: api, auth, evs, gkm, mxedge; outside: a fixture site.
 
-*In* `user_site_test.go`, `TestE2eUserSite6`. *Builds on* DESIGN §18.8's quick burner, Q-SDK-4.
+*In* `user_site_burner_test.go`, `TestE2eUserSite6`. *Builds on* DESIGN §18.8's quick burner, Q-SDK-4.
 
 <a id="site-7"></a>
 
@@ -7353,8 +7463,8 @@ results (none, then one).
 
 *Uses* CLI: `ur setup`; services: api; outside: a headless browser.
 
-*In* `user_site_test.go`, `TestE2eUserSite7`. *Builds on* DESIGN-UI.md's CLI page, Q-UI-109; DESIGN-COMPUTE §40.16,
-Q-PICK-4.
+*In* `user_site_cli_test.go`, `TestE2eUserSite7`. *Builds on* DESIGN-UI.md's CLI page, Q-UI-109; DESIGN-COMPUTE
+§40.16, Q-PICK-4.
 
 #### LIFE. The long run: abuse, law, limits and disasters
 
@@ -7385,7 +7495,7 @@ pages the rota.
 *Uses* sdk: `GetApprovals`, `AddEventListener`; services: tlsedge, api, dns, mxedge, taskworker; outside: a reports
 feed, the platform mailbox.
 
-*In* `user_life_test.go`, `TestE2eUserLife1`. *Builds on* DESIGN §21.6, §21.8.
+*In* `user_life_report_test.go`, `TestE2eUserLife1`. *Builds on* DESIGN §21.6, §21.8.
 
 <a id="life-2"></a>
 
@@ -7413,7 +7523,7 @@ address.
 *Uses* sdk: `GetMail`, `AddEventListener`; services: smtpedge, mxedge, api, taskworker; outside: the MX world, a
 complaint feed.
 
-*In* `user_life_test.go`, `TestE2eUserLife2`. *Builds on* `TestE2eMailReportSeal`, DESIGN §21.5.
+*In* `user_life_mail_report_test.go`, `TestE2eUserLife2`. *Builds on* `TestE2eMailReportSeal`, DESIGN §21.5.
 
 <a id="life-3"></a>
 
@@ -7442,7 +7552,7 @@ out of hours.
 
 *Uses* sdk: `GetEvs.Drops`; services: api, evs, taskworker, quota; outside: the legal tool.
 
-*In* `user_life_test.go`, `TestE2eUserLife3`. *Builds on* DESIGN §21.9, §21.10, the schema guard.
+*In* `user_life_legal_test.go`, `TestE2eUserLife3`. *Builds on* DESIGN §21.9, §21.10, the schema guard.
 
 <a id="life-4"></a>
 
@@ -7471,7 +7581,7 @@ credit.
 *Uses* sdk: `GetApprovals`, `Compute`, `Storage.Export`; services: api, evs, gkm, compute, mxedge, tlsedge,
 taskworker; outside: FakeStores.
 
-*In* `user_life_test.go`, `TestE2eUserLife4`. *Builds on* DESIGN §20, §21.10.
+*In* `user_life_close_signed_test.go`, `TestE2eUserLife4`. *Builds on* DESIGN §20, §21.10.
 
 <a id="life-5"></a>
 
@@ -7493,7 +7603,8 @@ work.
   position or stops with an alarm.
 - Two devices that disagree don't both re-seed: repos wait for two that agree. Devices learn of the restore and
   re-read.
-- The grace goes on during the loss. Ledgers and quotas equal an uninterrupted run's.
+- The grace goes on during the loss. Quotas equal an uninterrupted run's, and so do ledgers but for the debits lost with
+  the dump, which go unbilled (D-OPS-14).
 
 **Also:** A device that returns late holds an older fork. A record repo that no device mirrors: `ur status` had named
 it. The restored database names a network that was deleted.
@@ -7501,8 +7612,8 @@ it. The restored database names a network that was deleted.
 *Uses* sdk: `GetEvs`, `AddEventListener`; CLI: `ur evs repair`, `ur evs retry`, `ur status`; services: evs, gkm, api,
 sockets, quota, taskworker.
 
-*In* `user_life_test.go`, `TestE2eUserLife5`. *Builds on* `TestE2eChurnLoad`, sidecart3's recovery snapshot, DESIGN
-§19.10.
+*In* `user_life_recovery_test.go`, `TestE2eUserLife5`. *Builds on* `TestE2eChurnLoad`, sidecart3's recovery snapshot,
+DESIGN §19.10.
 
 <a id="life-6"></a>
 
@@ -7529,8 +7640,8 @@ on safely.
 
 *Uses* sdk: `CheckClock`, `AddEventListener`; CLI: `ur status`; services: every block.
 
-*In* `user_life_test.go`, `TestE2eUserLife6`. *Builds on* `TestE2eWorldRestartsEveryBlockOnItsStores`, sidecart3's
-version pair.
+*In* `user_life_git_rollout_test.go`, `TestE2eUserLife6`. *Builds on* `TestE2eWorldRestartsEveryBlockOnItsStores`,
+sidecart3's version pair.
 
 <a id="life-7"></a>
 
@@ -7558,7 +7669,7 @@ of a wake.
 *Uses* sdk: `SetPushToken`, `AddEventListener`, `GetApprovals`, `GetSearch.RunBackgroundSync`; services: push, api,
 sockets, evs; outside: FakeWakeVendor.
 
-*In* `user_life_test.go`, `TestE2eUserLife7`. *Builds on* WK4, DESIGN §18.7.
+*In* `user_life_wake_test.go`, `TestE2eUserLife7`. *Builds on* WK4, DESIGN §18.7.
 
 #### DAY. Days in the life: several capabilities in one story
 
@@ -7585,7 +7696,7 @@ A developer uses storage, git, models, a gateway harness, a publish and mail thr
 
 *Uses* sdk: all of BOT-4, REC-2, WEB-1, PAY-1; services: every block.
 
-*In* `user_day_test.go`, `TestE2eUserDay1`. *Builds on* every test it joins.
+*In* `user_day_solo_test.go`, `TestE2eUserDay1`. *Builds on* every test it joins.
 
 <a id="day-2"></a>
 
@@ -7610,7 +7721,7 @@ Five people and their agents build together, a person joins and one leaves, and 
 
 *Uses* sdk: all of TEAM-2, TEAM-6, NET-4, TEAM-5, TEAM-8; services: every block.
 
-*In* `user_day_test.go`, `TestE2eUserDay2`. *Builds on* every test it joins.
+*In* `user_day_team_test.go`, `TestE2eUserDay2`. *Builds on* every test it joins.
 
 <a id="day-3"></a>
 
@@ -7636,7 +7747,7 @@ phone, and never leaves content on a server.
 
 *Uses* sdk: all of HOME-3, MAIL-2, MAIL-3, MAIL-6, MODEL-1, START-4, START-5; services: every block.
 
-*In* `user_day_test.go`, `TestE2eUserDay3`. *Builds on* every test it joins.
+*In* `user_day_free_month_test.go`, `TestE2eUserDay3`. *Builds on* every test it joins.
 
 <a id="day-4"></a>
 
@@ -7661,7 +7772,7 @@ Everything goes wrong at once, and every promise still holds.
 
 *Uses* sdk: every accessor; services: every block; outside: every fake.
 
-*In* `user_day_test.go`, `TestE2eUserDay4`. *Builds on* `TestE2eChurnLoad`, FS-1 on.
+*In* `user_day_bad_test.go`, `TestE2eUserDay4`. *Builds on* `TestE2eChurnLoad`, FS-1 on.
 
 #### PAR. Parallel by default: no bottlenecks, no blockers (second pass)
 
@@ -8813,7 +8924,8 @@ deadline falls inside its parent's in the same way.
 *Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `Agents` (List); CLI: `ur harness`; bot tools:
 `agent_launch`, `work_plan`; services: evs, api, compute; outside: ScriptedModel.
 
-*In* `user_due_test.go`, `TestE2eUserDue11`. *Builds on* DESIGN-COMPUTE §35 (D-DUE-1, D-DUE-10), §35.5, §35.12, §7.9.
+*In* `user_due_children_test.go`, `TestE2eUserDue11`. *Builds on* DESIGN-COMPUTE §35 (D-DUE-1, D-DUE-10), §35.5,
+§35.12, §7.9.
 
 <a id="due-12"></a>
 
@@ -8846,8 +8958,8 @@ the next run.
 `ur program show`; bot tools: `work_items`, `mail_list`, `mail_read`; services: evs, push, compute; outside:
 ScriptedModel.
 
-*In* `user_due_test.go`, `TestE2eUserDue12`. *Builds on* DESIGN-COMPUTE §35 (D-DUE-10), §35.12, §29.10; DESIGN-UI.md
-T14.
+*In* `user_due_program_test.go`, `TestE2eUserDue12`. *Builds on* DESIGN-COMPUTE §35 (D-DUE-10), §35.12, §29.10;
+DESIGN-UI.md T14.
 
 <a id="due-13"></a>
 
@@ -8880,8 +8992,8 @@ once, under the run's backstop of 32 agents at work.
 *Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `Agents` (List, Graph); CLI: `ur harness`; bot tools:
 `agent_launch`, `work_plan`; services: evs, api, compute; outside: ScriptedModel.
 
-*In* `user_due_test.go`, `TestE2eUserDue13`. *Builds on* DESIGN-COMPUTE §35 (D-DUE-9), §35.13, §34.6, §34.8, Appendix
-K.
+*In* `user_due_queue_test.go`, `TestE2eUserDue13`. *Builds on* DESIGN-COMPUTE §35 (D-DUE-9), §35.13, §34.6, §34.8,
+Appendix K.
 
 <a id="due-14"></a>
 
@@ -8918,8 +9030,8 @@ the bench.
 *Uses* sdk: `Models` (Catalog); CLI: `ur models`; services: api, compute; outside: the bench's fixtures,
 ScriptedModel, fake providers.
 
-*In* `user_due_test.go`, `TestE2eUserDue14`. *Builds on* DESIGN-COMPUTE §35 (D-DUE-8, D-DUE-13), §35.10, §35.21,
-§31.4, §18.1.
+*In* `user_due14_ship_test.go`, `TestE2eUserDue14`. *Builds on* DESIGN-COMPUTE §35 (D-DUE-8, D-DUE-13), §35.10,
+§35.21, §31.4, §18.1.
 
 <a id="due-15"></a>
 
@@ -8964,8 +9076,8 @@ pass's reads going on meanwhile. With a mentor paired, the mentor writes the tri
 *Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `Programs` (List); CLI: `ur harness`; bot tools:
 `work_plan`, `agent_launch`; services: evs, api, compute, push; outside: ScriptedModel.
 
-*In* `user_due_test.go`, `TestE2eUserDue15`. *Builds on* DESIGN-COMPUTE §35 (D-DUE-14, Q-DUE-8), §35.11, §35.17,
-§33.11, §34.8; DESIGN-UI.md T25.
+*In* `user_due_triage_test.go`, `TestE2eUserDue15`. *Builds on* DESIGN-COMPUTE §35 (D-DUE-14, Q-DUE-8), §35.11,
+§35.17, §33.11, §34.8; DESIGN-UI.md T25.
 
 <a id="due-16"></a>
 
@@ -9188,7 +9300,7 @@ later work.
 *Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener); CLI: `ur harness`; bot tools: `bash`, `work_plan`; services:
 evs, connect, api; outside: ScriptedModel, the cloud fakes, a scripted host-metrics source.
 
-*In* `user_due_test.go`, `TestE2eUserDue21`. *Builds on* DESIGN-COMPUTE §35 (D-DUE-19, Q-DUE-12), §35.18, §31.11,
+*In* `user_due_idle_test.go`, `TestE2eUserDue21`. *Builds on* DESIGN-COMPUTE §35 (D-DUE-19, Q-DUE-12), §35.18, §31.11,
 §34.6.
 
 <a id="due-22"></a>
@@ -9229,8 +9341,8 @@ On macOS the first pass runs at utility QoS and helping work at background, and 
 *Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `RemoteHarnesses`; CLI: `ur`, `ur harness`; bot tools: `rg`,
 `read`; services: evs, api; outside: a pseudo-terminal, a scripted host-metrics source.
 
-*In* `user_due_test.go`, `TestE2eUserDue22`. *Builds on* DESIGN-COMPUTE §35 (D-DUE-20, Q-DUE-10), §35.19, §34.11;
-DESIGN-UI.md CN1.
+*In* `user_due_person_test.go`, `TestE2eUserDue22`. *Builds on* DESIGN-COMPUTE §35 (D-DUE-20, Q-DUE-10), §35.19,
+§34.11; DESIGN-UI.md CN1.
 
 <a id="due-23"></a>
 
@@ -9267,8 +9379,8 @@ Writer children with their own copies on one host stay fewer than 0.75 times its
 *Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener); CLI: `ur harness`; bot tools: `bash`, `agent_launch`;
 services: evs, connect, api; outside: ScriptedModel, the cloud fakes, a scripted host-metrics source.
 
-*In* `user_due_test.go`, `TestE2eUserDue23`. *Builds on* DESIGN-COMPUTE §35 (D-DUE-16), §35.15, §34.8, Appendix K's
-K-97.
+*In* `user_due_admission_test.go`, `TestE2eUserDue23`. *Builds on* DESIGN-COMPUTE §35 (D-DUE-16), §35.15, §34.8,
+Appendix K's K-97.
 
 <a id="due-24"></a>
 
@@ -9298,7 +9410,8 @@ in her own cloud, a scripted host-metrics source on each, and an agent with long
 *Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener); CLI: `ur harness`; bot tools: `bash`; services: evs,
 connect, api; outside: ScriptedModel, the cloud fakes, a scripted host-metrics source.
 
-*In* `user_due_test.go`, `TestE2eUserDue24`. *Builds on* DESIGN-COMPUTE §35 (D-DUE-17), §35.16, Appendix K's K-98.
+*In* `user_due_locality_test.go`, `TestE2eUserDue24`. *Builds on* DESIGN-COMPUTE §35 (D-DUE-17), §35.16, Appendix K's
+K-98.
 
 <a id="due-25"></a>
 
@@ -9331,8 +9444,8 @@ whose first pass marks three steps `skeleton`.
 *Uses* sdk: `NewHarness` (NewAgent, Prompt, Steer, AddListener); CLI: `ur harness`; bot tools: `work_plan`; services:
 evs, api, compute, push; outside: ScriptedModel.
 
-*In* `user_due_test.go`, `TestE2eUserDue25`. *Builds on* DESIGN-COMPUTE §35 (D-DUE-14, Q-DUE-9), §35.11; DESIGN-UI.md
-T1.
+*In* `user_due_skeleton_test.go`, `TestE2eUserDue25`. *Builds on* DESIGN-COMPUTE §35 (D-DUE-14, Q-DUE-9), §35.11;
+DESIGN-UI.md T1.
 
 <a id="due-26"></a>
 
@@ -9368,7 +9481,7 @@ in a weak harness.
 *Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `GetApprovals`; CLI: `ur harness`; bot tools: `ask_person`,
 `work_plan`; services: evs, api, compute; outside: ScriptedModel.
 
-*In* `user_due_test.go`, `TestE2eUserDue26`. *Builds on* DESIGN-COMPUTE §35 (D-DUE-6), §35.8, §34.7.
+*In* `user_due_passes_test.go`, `TestE2eUserDue26`. *Builds on* DESIGN-COMPUTE §35 (D-DUE-6), §35.8, §34.7.
 
 <a id="due-27"></a>
 
@@ -9401,7 +9514,7 @@ out, and never passes by editing them.
 *Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener); CLI: `ur harness`; bot tools: `bash`, `edit`, `work_plan`;
 services: evs, connect, api; outside: ScriptedModel, the cloud fakes.
 
-*In* `user_due_test.go`, `TestE2eUserDue27`. *Builds on* DESIGN-COMPUTE §35 (D-DUE-3), §35.7, §31.7.
+*In* `user_due_passes_test.go`, `TestE2eUserDue27`. *Builds on* DESIGN-COMPUTE §35 (D-DUE-3), §35.7, §31.7.
 
 <a id="due-28"></a>
 
@@ -9435,8 +9548,8 @@ checks at 3:14 with a change of 9 hunks.
 *Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener); CLI: `ur harness`, `ur git`; bot tools: `bash`, `edit`,
 `git`, `work_plan`; services: evs, connect, api; outside: ScriptedModel, the cloud fakes.
 
-*In* `user_due_test.go`, `TestE2eUserDue28`. *Builds on* DESIGN-COMPUTE §35 (D-DUE-3, D-DUE-4), §35.7; DESIGN-UI.md
-T29.
+*In* `user_due_passes_test.go`, `TestE2eUserDue28`. *Builds on* DESIGN-COMPUTE §35 (D-DUE-3, D-DUE-4), §35.7;
+DESIGN-UI.md T29.
 
 <a id="due-29"></a>
 
@@ -9472,7 +9585,7 @@ deadline tasks, with deadlines set from each task's size.
 *Uses* sdk: `Models` (Catalog); CLI: `ur models`; services: api, compute; outside: the bench's fixtures,
 ScriptedModel, fake providers.
 
-*In* `user_due_test.go`, `TestE2eUserDue29`. *Builds on* DESIGN-COMPUTE §35 (D-DUE-13), §35.21, §31.4.
+*In* `user_due_passes_test.go`, `TestE2eUserDue29`. *Builds on* DESIGN-COMPUTE §35 (D-DUE-13), §35.21, §31.4.
 
 <a id="due-30"></a>
 
@@ -9503,7 +9616,7 @@ agent's pass-1 work and three later children on the same model.
 *Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `Models` (Catalog); CLI: `ur harness`; bot tools:
 `agent_launch`; services: evs, api.
 
-*In* `user_due_test.go`, `TestE2eUserDue30`. *Builds on* DESIGN-COMPUTE §35 (D-DUE-16), §35.15, §6.5.
+*In* `user_due_passes_test.go`, `TestE2eUserDue30`. *Builds on* DESIGN-COMPUTE §35 (D-DUE-16), §35.15, §6.5.
 
 #### THR. No work left behind: open questions and unmerged work (second pass)
 
@@ -9655,7 +9768,7 @@ request #12 isn't listed; the branch is judged by `main` alone.
 *Uses* sdk: `Threads` (List), `HarnessRuns` (List); CLI: `ur threads`, `ur install`; services: evs, api; outside:
 recorded harnesses, a fake git host.
 
-*In* `user_thr_test.go`, `TestE2eUserThr4`. *Builds on* DESIGN-COMPUTE §36 (D-THR-3, D-THR-4), §36.7, §36.8, §13.4,
+*In* `user_thr4_test.go`, `TestE2eUserThr4`. *Builds on* DESIGN-COMPUTE §36 (D-THR-3, D-THR-4), §36.7, §36.8, §13.4,
 §13.7.
 
 <a id="thr-5"></a>
@@ -9730,7 +9843,7 @@ that ends before an hour idle is checked at its end.
 *Uses* sdk: `Threads` (List), `HarnessRuns` (Offers); CLI: `ur install`, `ur threads`; MCP: `threads_list`,
 `thread_file`; services: evs, api; outside: recorded harnesses, a fake git host.
 
-*In* `user_thr_test.go`, `TestE2eUserThr6`. *Builds on* DESIGN-COMPUTE §36 (D-THR-4, D-THR-11), §36.8, §36.14, §7.12,
+*In* `user_thr6_test.go`, `TestE2eUserThr6`. *Builds on* DESIGN-COMPUTE §36 (D-THR-4, D-THR-11), §36.8, §36.14, §7.12,
 §24.8.
 
 <a id="thr-7"></a>
@@ -9766,7 +9879,7 @@ commits.
 
 *Uses* sdk: `Threads` (List, Drop); CLI: `ur threads`; services: evs, api; outside: ScriptedModel, a fake git host.
 
-*In* `user_thr_test.go`, `TestE2eUserThr7`. *Builds on* DESIGN-COMPUTE §36 (D-THR-3, D-THR-5), §36.7, §36.9;
+*In* `user_thr7_test.go`, `TestE2eUserThr7`. *Builds on* DESIGN-COMPUTE §36 (D-THR-3, D-THR-5), §36.7, §36.9;
 DESIGN-UI.md T35.
 
 <a id="thr-8"></a>
@@ -9803,7 +9916,7 @@ indicator in its status line.
 *Uses* sdk: `Threads` (List, AddListener); CLI: `ur`, `ur threads`; services: evs, api; outside: a pseudo-terminal,
 ScriptedModel.
 
-*In* `user_thr_test.go`, `TestE2eUserThr8`. *Builds on* DESIGN-COMPUTE §36 (D-THR-6, Q-THR-6, Q-THR-7, Q-THR-12),
+*In* `user_thr8_test.go`, `TestE2eUserThr8`. *Builds on* DESIGN-COMPUTE §36 (D-THR-6, Q-THR-6, Q-THR-7, Q-THR-12),
 §36.11; DESIGN-UI.md T1, CN1, D1.
 
 <a id="thr-9"></a>
@@ -9835,7 +9948,7 @@ reviewer, and one closed and one dropped thread.
 
 *Uses* sdk: `Threads` (List); CLI: `ur`, `ur threads`; services: evs, api; outside: a pseudo-terminal, ScriptedModel.
 
-*In* `user_thr_test.go`, `TestE2eUserThr9`. *Builds on* DESIGN-COMPUTE §36 (D-THR-7), §36.11; DESIGN-UI.md T35, CN9.
+*In* `user_thr9_test.go`, `TestE2eUserThr9`. *Builds on* DESIGN-COMPUTE §36 (D-THR-7), §36.11; DESIGN-UI.md T35, CN9.
 
 <a id="thr-10"></a>
 
@@ -9872,8 +9985,8 @@ with no merges and a host that takes no pull requests.
 *Uses* sdk: `Threads` (List, Preview, Finish), `HarnessRuns` (Start), `GetApprovals`; CLI: `ur threads`; bot tools:
 `harness_run`; services: evs, api, push; outside: ScriptedModel, recorded harnesses, a fake git host.
 
-*In* `user_thr_test.go`, `TestE2eUserThr10`. *Builds on* DESIGN-COMPUTE §36 (D-THR-8, Q-THR-11), §36.12; DESIGN-UI.md
-T36.
+*In* `user_thr_finish_test.go`, `TestE2eUserThr10`. *Builds on* DESIGN-COMPUTE §36 (D-THR-8, Q-THR-11), §36.12;
+DESIGN-UI.md T36.
 
 <a id="thr-11"></a>
 
@@ -9909,8 +10022,8 @@ approval.
 *Uses* sdk: `Threads` (Preview, Finish), `GetApprovals`; CLI: `ur threads`; bot tools: `harness_run`; services: evs,
 api, push; outside: ScriptedModel, recorded harnesses, a fake git host.
 
-*In* `user_thr_test.go`, `TestE2eUserThr11`. *Builds on* DESIGN-COMPUTE §36 (D-THR-8, Q-THR-3), §36.12, §16.3;
-DESIGN-UI.md T36.
+*In* `user_thr_finish_all_test.go`, `TestE2eUserThr11`. *Builds on* DESIGN-COMPUTE §36 (D-THR-8, Q-THR-3), §36.12,
+§16.3; DESIGN-UI.md T36.
 
 <a id="thr-12"></a>
 
@@ -9945,7 +10058,7 @@ the archive and removal happen when it wakes. Dropping a parked call withdraws i
 
 *Uses* sdk: `Threads` (Preview, Drop, Restore); CLI: `ur threads`; services: evs, api; outside: ScriptedModel.
 
-*In* `user_thr_test.go`, `TestE2eUserThr12`. *Builds on* DESIGN-COMPUTE §36 (D-THR-9, Q-THR-4), §36.13, §13.4,
+*In* `user_thr_drop_test.go`, `TestE2eUserThr12`. *Builds on* DESIGN-COMPUTE §36 (D-THR-9, Q-THR-4), §36.13, §13.4,
 Appendix K's K-99; DESIGN-UI.md T37.
 
 <a id="thr-13"></a>
@@ -9980,8 +10093,8 @@ merged and a question in its last message and files neither, and a third run tha
 *Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener); CLI: `ur harness`; bot tools: `thread_file`, `threads_list`;
 services: evs, api; outside: ScriptedModel.
 
-*In* `user_thr_test.go`, `TestE2eUserThr13`. *Builds on* DESIGN-COMPUTE §36 (D-THR-10, Q-THR-5), §36.10, §7.4,
-Appendix K's K-93.
+*In* `user_thr_end_check_test.go`, `TestE2eUserThr13`. *Builds on* DESIGN-COMPUTE §36 (D-THR-10, Q-THR-5), §36.10,
+§7.4, Appendix K's K-93.
 
 <a id="thr-14"></a>
 
@@ -10013,7 +10126,7 @@ pull request, and a newly added folder of 20 repositories holding 14 threads fro
 *Uses* sdk: `Threads` (List, Drop); CLI: `ur`, `ur threads add`; bot tools: `threads_list`; services: evs, api;
 outside: a pseudo-terminal, ScriptedModel.
 
-*In* `user_thr_test.go`, `TestE2eUserThr14`. *Builds on* DESIGN-COMPUTE §36 (D-THR-11), §36.14, §36.8; DESIGN-UI.md
+*In* `user_thr14_test.go`, `TestE2eUserThr14`. *Builds on* DESIGN-COMPUTE §36 (D-THR-11), §36.14, §36.8; DESIGN-UI.md
 CN1, T35.
 
 <a id="thr-15"></a>
@@ -10048,7 +10161,7 @@ standing approval that includes finishing its own threads, and a second program 
 *Uses* sdk: `Programs` (List), `Threads` (List); CLI: `ur program schedule`, `ur threads`; bot tools: `git`,
 `work_plan`; services: evs, api, push; outside: ScriptedModel.
 
-*In* `user_thr_test.go`, `TestE2eUserThr15`. *Builds on* DESIGN-COMPUTE §36 (D-THR-13), §36.16, §29.10; DESIGN-UI.md
+*In* `user_thr15_test.go`, `TestE2eUserThr15`. *Builds on* DESIGN-COMPUTE §36 (D-THR-13), §36.16, §29.10; DESIGN-UI.md
 T18.
 
 <a id="thr-16"></a>
@@ -10082,7 +10195,8 @@ fakes recording all they see, and an Admin of her Team.
 *Uses* sdk: `Threads` (List, Folders); CLI: `ur threads add`, `ur threads`; services: evs, api; outside:
 ScriptedModel, a fake git host.
 
-*In* `user_thr_test.go`, `TestE2eUserThr16`. *Builds on* DESIGN-COMPUTE §36 (D-THR-14, Q-THR-1), §36.18, §36.8, §2.8.
+*In* `user_thr16_test.go`, `TestE2eUserThr16`. *Builds on* DESIGN-COMPUTE §36 (D-THR-14, Q-THR-1), §36.18, §36.8,
+§2.8.
 
 <a id="thr-17"></a>
 
@@ -10119,7 +10233,7 @@ model.
 *Uses* sdk: `Models` (Catalog); CLI: `ur models`; services: api, compute; outside: the bench's fixtures,
 ScriptedModel, fake providers.
 
-*In* `user_thr_test.go`, `TestE2eUserThr17`. *Builds on* DESIGN-COMPUTE §36 (D-THR-15), §36.17, §31.4.
+*In* `user_thr17_test.go`, `TestE2eUserThr17`. *Builds on* DESIGN-COMPUTE §36 (D-THR-15), §36.17, §31.4.
 
 #### SCRUB. Redaction: tokens scrubbed from history, and `redact` (second pass)
 
@@ -10336,7 +10450,8 @@ again.
 *Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `GetApprovals`; CLI: `ur harness`; bot tools: `read`,
 `web_fetch`; services: evs, api, compute; outside: ScriptedModel, FakeInferenceProvider, a fake git host.
 
-*In* `user_scrub_test.go`, `TestE2eUserScrub6`. *Builds on* DESIGN-COMPUTE §37 (D-SCRUB-5, Q-SCRUB-2), §37.8, §27.7.
+*In* `user_scrub_fill_test.go`, `TestE2eUserScrub6`. *Builds on* DESIGN-COMPUTE §37 (D-SCRUB-5, Q-SCRUB-2), §37.8,
+§27.7.
 
 <a id="scrub-7"></a>
 
@@ -10371,8 +10486,8 @@ and pushed it to a fake git host's public repository, and a second string only a
 *Uses* sdk: `Redactions` (Decide, List); CLI: `ur redact`, `ur redactions`; services: evs, api, compute; outside:
 ScriptedModel, FakeInferenceProvider, recorded harnesses, a fake git host.
 
-*In* `user_scrub_test.go`, `TestE2eUserScrub7`. *Builds on* DESIGN-COMPUTE §37 (D-SCRUB-7, Q-SCRUB-3, Q-SCRUB-13),
-§37.10; DESIGN-UI.md T38, T39, T40.
+*In* `user_scrub_caveat_test.go`, `TestE2eUserScrub7`. *Builds on* DESIGN-COMPUTE §37 (D-SCRUB-7, Q-SCRUB-3,
+Q-SCRUB-13), §37.10; DESIGN-UI.md T38, T39, T40.
 
 <a id="scrub-8"></a>
 
@@ -10405,8 +10520,8 @@ Claude Code's session JSONL, a subagent's transcript and `history.jsonl`, and Co
 *Uses* sdk: `Redactions` (Decide); CLI: `ur install`, `ur redactions`; services: evs, api; outside: recorded
 harnesses.
 
-*In* `user_scrub_test.go`, `TestE2eUserScrub8`. *Builds on* DESIGN-COMPUTE §37 (D-SCRUB-8, Q-SCRUB-4), §37.13, §7.12,
-§24.8.
+*In* `user_scrub_stores_test.go`, `TestE2eUserScrub8`. *Builds on* DESIGN-COMPUTE §37 (D-SCRUB-8, Q-SCRUB-4), §37.13,
+§7.12, §24.8.
 
 <a id="scrub-9"></a>
 
@@ -10439,8 +10554,8 @@ only where it stands alone.
 *Uses* sdk: `NewHarness` (AddListener), `Redactions` (Preview, Redact); CLI: `ur redact`, `ur harness`; services: evs,
 api; outside: a pseudo-terminal, ScriptedModel.
 
-*In* `user_scrub_test.go`, `TestE2eUserScrub9`. *Builds on* DESIGN-COMPUTE §37 (D-SCRUB-10, Q-SCRUB-9, Q-SCRUB-12,
-Q-SCRUB-16), §37.12, §7.11; DESIGN-UI.md CN10, CN3.
+*In* `user_scrub_command_test.go`, `TestE2eUserScrub9`. *Builds on* DESIGN-COMPUTE §37 (D-SCRUB-10, Q-SCRUB-9,
+Q-SCRUB-12, Q-SCRUB-16), §37.12, §7.11; DESIGN-UI.md CN10, CN3.
 
 <a id="scrub-10"></a>
 
@@ -10469,8 +10584,8 @@ every open run on every device.
 *Uses* sdk: `Redactions` (Preview, Redact), `NewHarness` (AddListener); CLI: `ur harness`; services: evs, api;
 outside: ScriptedModel.
 
-*In* `user_scrub_test.go`, `TestE2eUserScrub10`. *Builds on* DESIGN-COMPUTE §37 (D-SCRUB-10, D-SCRUB-13), §37.11,
-§37.12; DESIGN-UI.md T39.
+*In* `user_scrub_redact_test.go`, `TestE2eUserScrub10`. *Builds on* DESIGN-COMPUTE §37 (D-SCRUB-10, D-SCRUB-13),
+§37.11, §37.12; DESIGN-UI.md T39.
 
 <a id="scrub-11"></a>
 
@@ -10498,8 +10613,8 @@ tool's details, percent-encoded in a fetched URL, base64 inside a longer base64 
 *Uses* sdk: `Redactions` (Preview, Redact); CLI: `ur redact`; bot tools: `web_fetch`; services: evs, api; outside:
 ScriptedModel.
 
-*In* `user_scrub_test.go`, `TestE2eUserScrub11`. *Builds on* DESIGN-COMPUTE §37 (D-SCRUB-1, D-SCRUB-10, Q-SCRUB-8),
-§37.5, §37.12.
+*In* `user_scrub_redact_test.go`, `TestE2eUserScrub11`. *Builds on* DESIGN-COMPUTE §37 (D-SCRUB-1, D-SCRUB-10,
+Q-SCRUB-8), §37.5, §37.12.
 
 <a id="scrub-12"></a>
 
@@ -10529,8 +10644,8 @@ session text, and `ur harness --json` output printed to the main screen before t
 *Uses* sdk: `NewHarness` (AddListener), `Redactions` (Redact); CLI: `ur harness`; services: evs, api, push; outside: a
 pseudo-terminal, ScriptedModel.
 
-*In* `user_scrub_test.go`, `TestE2eUserScrub12`. *Builds on* DESIGN-COMPUTE §37 (D-SCRUB-13, Q-SCRUB-10), §37.11,
-§7.11; DESIGN-UI.md CN1, T39.
+*In* `user_scrub_share_test.go`, `TestE2eUserScrub12`. *Builds on* DESIGN-COMPUTE §37 (D-SCRUB-13, Q-SCRUB-10),
+§37.11, §7.11; DESIGN-UI.md CN1, T39.
 
 <a id="scrub-13"></a>
 
@@ -10558,7 +10673,7 @@ an encoding no rule read, and a release whose rules add both.
 
 *Uses* sdk: `Redactions` (List); CLI: `ur redactions`; services: evs, api; outside: ScriptedModel.
 
-*In* `user_scrub_test.go`, `TestE2eUserScrub13`. *Builds on* DESIGN-COMPUTE §37 (D-SCRUB-1), §37.5, §37.9.
+*In* `user_scrub_redact_test.go`, `TestE2eUserScrub13`. *Builds on* DESIGN-COMPUTE §37 (D-SCRUB-1), §37.5, §37.9.
 
 <a id="scrub-14"></a>
 
@@ -10589,7 +10704,7 @@ record entry of hers and in one of Sam's.
 *Uses* sdk: `Redactions` (Redact), `GetApprovals`; CLI: `ur redact`, `ur record erase`; services: evs, api, gkm;
 outside: ScriptedModel.
 
-*In* `user_scrub_test.go`, `TestE2eUserScrub14`. *Builds on* DESIGN-COMPUTE §37 (D-SCRUB-11), §37.21; RECORD.md
+*In* `user_scrub_redact_test.go`, `TestE2eUserScrub14`. *Builds on* DESIGN-COMPUTE §37 (D-SCRUB-11), §37.21; RECORD.md
 section 8.
 
 <a id="scrub-15"></a>
@@ -10620,7 +10735,7 @@ run.
 *Uses* sdk: `Redactions` (Redact); CLI: `ur harness export`, `ur record export`, `ur redact`; services: evs, api;
 outside: ScriptedModel.
 
-*In* `user_scrub_test.go`, `TestE2eUserScrub15`. *Builds on* DESIGN-COMPUTE §37 (D-SCRUB-6, D-SCRUB-10), §37.9,
+*In* `user_scrub_15_test.go`, `TestE2eUserScrub15`. *Builds on* DESIGN-COMPUTE §37 (D-SCRUB-6, D-SCRUB-10), §37.9,
 §37.12; RECORD.md section 9.
 
 <a id="scrub-16"></a>
@@ -10652,7 +10767,7 @@ holds a string Dana later redacts, a run card's prompt holding it, and a file in
 *Uses* sdk: `NewHarness` (NewAgent, Prompt), `Threads` (List), `Redactions` (Redact); CLI: `ur harness`, `ur rg`; bot
 tools: `rg`, `search`; services: evs, api; outside: ScriptedModel.
 
-*In* `user_scrub_test.go`, `TestE2eUserScrub16`. *Builds on* DESIGN-COMPUTE §37 (D-SCRUB-6), §37.9, §31.12, §36.5,
+*In* `user_scrub_16_test.go`, `TestE2eUserScrub16`. *Builds on* DESIGN-COMPUTE §37 (D-SCRUB-6), §37.9, §31.12, §36.5,
 §32.4.
 
 <a id="scrub-17"></a>
@@ -10682,7 +10797,7 @@ placeholders, commit IDs, UUIDs, example keys and secret names, and dana's lapto
 *Uses* sdk: `Models` (Catalog); CLI: `ur models`; services: api, compute; outside: the bench's fixtures,
 ScriptedModel, fake providers.
 
-*In* `user_scrub_test.go`, `TestE2eUserScrub17`. *Builds on* DESIGN-COMPUTE §37 (D-SCRUB-12), §37.22, §31.4.
+*In* `user_scrub_17_test.go`, `TestE2eUserScrub17`. *Builds on* DESIGN-COMPUTE §37 (D-SCRUB-12), §37.22, §31.4.
 
 <a id="scrub-18"></a>
 
@@ -10710,7 +10825,7 @@ entries were rewritten.
 
 *Uses* sdk: `Redactions` (List); CLI: `ur redactions`; services: evs, api; outside: ScriptedModel.
 
-*In* `user_scrub_test.go`, `TestE2eUserScrub18`. *Builds on* DESIGN-COMPUTE §37 (D-SCRUB-2), §37.6, §37.23, §2.8.
+*In* `user_scrub_18_test.go`, `TestE2eUserScrub18`. *Builds on* DESIGN-COMPUTE §37 (D-SCRUB-2), §37.6, §37.23, §2.8.
 
 #### HUMAN. Human-only input that goes straight to tools (second pass)
 
@@ -10746,8 +10861,8 @@ private registry.
 *Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `HumanInputs` (Submit); CLI: `ur harness`; bot tools:
 `bash`; services: connect, evs, api, compute; outside: ScriptedModel, FakeEnclaveProvider.
 
-*In* `user_human_test.go`, `TestE2eUserHuman1`. *Builds on* DESIGN-COMPUTE §37 (D-HUMAN-1, D-HUMAN-2, D-HUMAN-3,
-D-HUMAN-4), §37.14 to §37.17; DESIGN-UI.md T42.
+*In* `user_human_room_agent_test.go`, `TestE2eUserHuman1`. *Builds on* DESIGN-COMPUTE §37 (D-HUMAN-1, D-HUMAN-2,
+D-HUMAN-3, D-HUMAN-4), §37.14 to §37.17; DESIGN-UI.md T42.
 
 <a id="human-2"></a>
 
@@ -10777,7 +10892,7 @@ and reversed.
 *Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `HumanInputs` (Submit); CLI: `ur harness`; bot tools:
 `bash`; services: connect, evs, api, compute; outside: ScriptedModel, FakeEnclaveProvider.
 
-*In* `user_human_test.go`, `TestE2eUserHuman2`. *Builds on* DESIGN-COMPUTE §37 (D-HUMAN-4), §37.17, §37.10.
+*In* `user_human_room_agent_test.go`, `TestE2eUserHuman2`. *Builds on* DESIGN-COMPUTE §37 (D-HUMAN-4), §37.17, §37.10.
 
 <a id="human-3"></a>
 
@@ -10804,8 +10919,8 @@ for the rest of the run.
 *Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `HumanInputs` (Cancel); CLI: `ur harness`; bot tools:
 `bash`; services: connect, evs, api, compute; outside: ScriptedModel, FakeEnclaveProvider.
 
-*In* `user_human_test.go`, `TestE2eUserHuman3`. *Builds on* DESIGN-COMPUTE §37 (D-HUMAN-2, D-HUMAN-7), §37.15, §37.20;
-DESIGN-UI.md T42, CN11.
+*In* `user_human_room_agent_test.go`, `TestE2eUserHuman3`. *Builds on* DESIGN-COMPUTE §37 (D-HUMAN-2, D-HUMAN-7),
+§37.15, §37.20; DESIGN-UI.md T42, CN11.
 
 <a id="human-4"></a>
 
@@ -10815,18 +10930,23 @@ DESIGN-UI.md T42, CN11.
 
 By default a value fills one call; "Use for this run" fills later stand-ins of the same label, kind and destination in
 that run without asking, erased at the run's end; "Save to my vault" keeps it in an owner-bound `secret` repo, bound
-to its destination, filling later runs after one confirmation a run.
+to its destination, filling later runs after one confirmation a run. A run that read outside content is asked each
+time, and a command in an enclave always is such a run's (DESIGN-COMPUTE §37.18, QD-2261).
 
-**Who:** dana (phone), `build1`, an agent that pushes to a registry three times in a run, and later runs.
+**Who:** dana (phone), an agent on her phone that calls a registry three times in a run, the same agent pushing from
+`build1`, and later runs.
 
-1. The first stand-in's dialog: Dana ticks Use for this run and submits: the second and third pushes fill without a
+1. The first stand-in's dialog: Dana ticks Use for this run and submits: the second and third calls fill without a
    dialog.
-2. The run ends: the value is erased from `build1`'s memory; a stand-in in the next run asks again.
+2. The run ends: the value is erased from the memory of the device that filled it; a stand-in in the next run asks
+   again.
 3. Dana answers it with Save to my vault: it is kept as `registry`, bound to the registry, in its own `secret` repo;
    T41 lists it.
 4. A later run's `⟦secret:registry⟧` shows one confirmation, "Use your saved registry in this run?"; Dana confirms,
    and its uses in that run fill without asking; a call to another destination asks afresh, naming the mismatch; Erase
    in T41 removes it, and the next `⟦secret:registry⟧` fails.
+5. The agent pushes three times from `build1`: each push asks, its dialog offering no reuse for the run. A value Dana
+   saves there is bound to `build1`, and each call of a later run confirms it.
 
 **Holds**
 
@@ -10838,8 +10958,8 @@ to its destination, filling later runs after one confirmation a run.
 *Uses* sdk: `HumanInputs` (Submit), `Redactions` (Secrets, EraseSecret); CLI: `ur secrets`; bot tools: `bash`;
 services: connect, evs, api, compute; outside: ScriptedModel, FakeEnclaveProvider.
 
-*In* `user_human_test.go`, `TestE2eUserHuman4`. *Builds on* DESIGN-COMPUTE §37 (D-HUMAN-5, Q-HUMAN-2), §37.18;
-DESIGN-UI.md T41, T42.
+*In* `user_human_room_agent_test.go`, `TestE2eUserHuman4`. *Builds on* DESIGN-COMPUTE §37 (D-HUMAN-5, Q-HUMAN-2),
+§37.18; DESIGN-UI.md T41, T42.
 
 <a id="human-5"></a>
 
@@ -10873,7 +10993,7 @@ trying to trace it meanwhile.
 *Uses* sdk: `HumanInputs` (Submit); CLI: `ur bash`; MCP: `enclave_exec`; bot tools: `bash`; services: connect, evs,
 api, compute; outside: FakeEnclaveProvider, a pseudo-terminal.
 
-*In* `user_human_test.go`, `TestE2eUserHuman5`. *Builds on* DESIGN-COMPUTE §37 (D-HUMAN-3, Q-HUMAN-3), §37.16.
+*In* `user_human_room_test.go`, `TestE2eUserHuman5`. *Builds on* DESIGN-COMPUTE §37 (D-HUMAN-3, Q-HUMAN-3), §37.16.
 
 <a id="human-6"></a>
 
@@ -11078,8 +11198,8 @@ configuration.
 *Uses* sdk: `GetEvs`; CLI: `ur install`; services: evs, api; outside: fixture homes, a pseudo-terminal, recorded
 harnesses.
 
-*In* `user_inst_test.go`, `TestE2eUserInst1`. *Builds on* DESIGN-COMPUTE §38 (D-INST-2, Q-INST-4, Q-INST-5), §38.6;
-DESIGN §16.7.
+*In* `user_inst_find_test.go`, `TestE2eUserInst1`. *Builds on* DESIGN-COMPUTE §38 (D-INST-2, Q-INST-4, Q-INST-5),
+§38.6; DESIGN §16.7.
 
 <a id="inst-2"></a>
 
@@ -11185,8 +11305,8 @@ sessions of the TUI and the Agents Window.
 
 *Uses* sdk: `GetEvs`; CLI: `ur install grok`; services: evs, api; outside: recorded harnesses.
 
-*In* `user_inst_test.go`, `TestE2eUserInst4`. *Builds on* DESIGN-COMPUTE §38 (D-INST-19, Q-INST-20), §38.6, §7.12;
-DESIGN §16.7.
+*In* `user_inst_grok_test.go`, `TestE2eUserInst4`. *Builds on* DESIGN-COMPUTE §38 (D-INST-19, Q-INST-20), §38.6,
+§7.12; DESIGN §16.7.
 
 <a id="inst-5"></a>
 
@@ -11280,7 +11400,8 @@ FakeInferenceProvider, one without a TEE.
 *Uses* sdk: `Compute`, `GetEvs`; CLI: `ur install`, `ur install grok`, `ur gateway grants`; services: compute, evs,
 api; outside: a pseudo-terminal, FakeInferenceProvider.
 
-*In* `user_inst_test.go`, `TestE2eUserInst7`. *Builds on* DESIGN-COMPUTE §38 (D-INST-6, Q-INST-9), §38.10, §8.8.
+*In* `user_inst_gateway_test.go`, `TestE2eUserInst7`. *Builds on* DESIGN-COMPUTE §38 (D-INST-6, Q-INST-9), §38.10,
+§8.8.
 
 <a id="inst-8"></a>
 
@@ -11311,7 +11432,7 @@ session.
 *Uses* sdk: `GetApprovals` (GetDevices), `GetEvs`; CLI: `ur setup`, `ur login`, `ur install`; services: api, auth,
 connect, evs, gkm; outside: a pseudo-terminal, recorded harnesses.
 
-*In* `user_inst_test.go`, `TestE2eUserInst8`. *Builds on* DESIGN-COMPUTE §38 (D-INST-8, Q-INST-2), §38.12; DESIGN
+*In* `user_inst_8_test.go`, `TestE2eUserInst8`. *Builds on* DESIGN-COMPUTE §38 (D-INST-8, Q-INST-2), §38.12; DESIGN
 §4.10, §5.6.
 
 <a id="inst-9"></a>
@@ -11344,7 +11465,7 @@ a Team's network), and acme's Admin, ben.
 *Uses* sdk: `GetApprovals` (GetPending, Decide); CLI: `ur setup`, `ur login`; services: api, auth, connect, gkm;
 outside: a pseudo-terminal, fixture homes.
 
-*In* `user_inst_test.go`, `TestE2eUserInst9`. *Builds on* DESIGN-COMPUTE §38 (D-INST-8, Q-INST-13), §38.12.
+*In* `user_inst_setup_test.go`, `TestE2eUserInst9`. *Builds on* DESIGN-COMPUTE §38 (D-INST-8, Q-INST-13), §38.12.
 
 <a id="inst-10"></a>
 
@@ -11373,7 +11494,7 @@ With no terminal, each step of `ur setup` does what that command does with no te
 *Uses* sdk: `GetApprovals` (GetDevices); CLI: `ur setup`, `ur login`, `ur install`; services: api, auth; outside:
 fixture homes.
 
-*In* `user_inst_test.go`, `TestE2eUserInst10`. *Builds on* DESIGN-COMPUTE §38 (D-INST-8), §38.12, §38.9.
+*In* `user_inst_setup_test.go`, `TestE2eUserInst10`. *Builds on* DESIGN-COMPUTE §38 (D-INST-8), §38.12, §38.9.
 
 <a id="inst-11"></a>
 
@@ -11406,8 +11527,8 @@ program since removed, one of Codex's skill files edited by Dana, and recorded s
 *Uses* sdk: `Compute`, `GetEvs`; CLI: `ur uninstall`, `ur gateway grants`; services: compute, evs, api; outside: a
 pseudo-terminal, recorded harnesses.
 
-*In* `user_inst_test.go`, `TestE2eUserInst11`. *Builds on* DESIGN-COMPUTE §38 (D-INST-9, Q-INST-16), §38.13, §8.8;
-DESIGN §16.7; DESIGN-UI.md CN13.
+*In* `user_inst_gateway_test.go`, `TestE2eUserInst11`. *Builds on* DESIGN-COMPUTE §38 (D-INST-9, Q-INST-16), §38.13,
+§8.8; DESIGN §16.7; DESIGN-UI.md CN13.
 
 <a id="inst-12"></a>
 
@@ -11437,7 +11558,8 @@ third project's folder since deleted, and a committed `.ur` in each.
 
 *Uses* sdk: `GetEvs`; CLI: `ur uninstall`; services: evs, api; outside: a pseudo-terminal, fixture homes.
 
-*In* `user_inst_test.go`, `TestE2eUserInst12`. *Builds on* DESIGN-COMPUTE §38 (D-INST-9), §38.13; DESIGN §16.7.
+*In* `user_inst_project_test.go`, `TestE2eUserInst12`. *Builds on* DESIGN-COMPUTE §38 (D-INST-9), §38.13; DESIGN
+§16.7.
 
 <a id="inst-13"></a>
 
@@ -11467,8 +11589,8 @@ Codex.
 
 *Uses* sdk: `GetEvs`; CLI: `ur uninstall`, `ur install`, `ur doctor`; services: evs, api; outside: recorded harnesses.
 
-*In* `user_inst_test.go`, `TestE2eUserInst13`. *Builds on* DESIGN-COMPUTE §38 (D-INST-5, Q-INST-17), §38.9; DESIGN
-§16.7's pid ancestry.
+*In* `user_inst_agent_test.go`, `TestE2eUserInst13`. *Builds on* DESIGN-COMPUTE §38 (D-INST-5, Q-INST-17), §38.9;
+DESIGN §16.7's pid ancestry.
 
 <a id="inst-14"></a>
 
@@ -11503,7 +11625,8 @@ untouched.
 *Uses* sdk: `GetApprovals` (GetDevices); CLI: `ur uninstall`, `ur uninstall-daemon`; services: api, connect; outside:
 Linux containers.
 
-*In* `user_inst_test.go`, `TestE2eUserInst14`. *Builds on* DESIGN-COMPUTE §38 (D-INST-10), §38.14; DESIGN §4.10, §5.8.
+*In* `user_inst_uninstall_test.go`, `TestE2eUserInst14`. *Builds on* DESIGN-COMPUTE §38 (D-INST-10), §38.14; DESIGN
+§4.10, §5.8.
 
 <a id="inst-15"></a>
 
@@ -11536,7 +11659,7 @@ stand-ins for `uname`, `pkgutil`, `launchctl` and `codesign`.
 *Uses* sdk: `GetApprovals` (GetDevices); CLI: `ur uninstall-daemon`, `ur uninstall`; services: api; outside: Linux
 containers.
 
-*In* `user_inst_test.go`, `TestE2eUserInst15`. *Builds on* DESIGN-COMPUTE §38 (D-INST-10), §38.14, §18's Getting
+*In* `user_inst_macos_test.go`, `TestE2eUserInst15`. *Builds on* DESIGN-COMPUTE §38 (D-INST-10), §38.14, §18's Getting
 started row; DESIGN §4.10.
 
 <a id="inst-16"></a>
@@ -11564,7 +11687,8 @@ and `ur install --dry-run` change nothing either.
 
 *Uses* sdk: `GetApprovals` (GetDevices); CLI: `ur uninstall`, `ur install`; services: api; outside: Linux containers.
 
-*In* `user_inst_test.go`, `TestE2eUserInst16`. *Builds on* DESIGN-COMPUTE §38 (D-INST-10, D-INST-5), §38.14, §38.9.
+*In* `user_inst_uninstall_test.go`, `TestE2eUserInst16`. *Builds on* DESIGN-COMPUTE §38 (D-INST-10, D-INST-5), §38.14,
+§38.9.
 
 <a id="inst-17"></a>
 
@@ -11597,8 +11721,8 @@ island, phone).
 *Uses* sdk: `GetApprovals` (GetDevices), `Storage` (Export); CLI: `ur uninstall-daemon`, `ur storage export`,
 `ur storage migrate`; services: api, connect, evs, gkm; outside: Linux containers.
 
-*In* `user_inst_test.go`, `TestE2eUserInst17`. *Builds on* DESIGN-COMPUTE §38 (D-INST-12, Q-INST-3), §38.15; DESIGN
-§5.8, §5.9.
+*In* `user_inst_purge_test.go`, `TestE2eUserInst17`. *Builds on* DESIGN-COMPUTE §38 (D-INST-12, Q-INST-3), §38.15;
+DESIGN §5.8, §5.9.
 
 <a id="inst-18"></a>
 
@@ -11631,7 +11755,7 @@ unit, the native host's manifests, two seals and Claude Code's and Codex's entri
 *Uses* sdk: `GetApprovals` (GetDevices, RevokeDevice); CLI: `ur uninstall`; services: api, connect; outside: Linux
 containers.
 
-*In* `user_inst_test.go`, `TestE2eUserInst18`. *Builds on* DESIGN-COMPUTE §38 (D-INST-11, Q-INST-12), §38.14.
+*In* `user_inst_broken_test.go`, `TestE2eUserInst18`. *Builds on* DESIGN-COMPUTE §38 (D-INST-11, Q-INST-12), §38.14.
 
 <a id="inst-19"></a>
 
@@ -11664,8 +11788,8 @@ registry and the Authenticode check.
 *Uses* sdk: `GetApprovals` (GetDevices); CLI: `ur uninstall`, `ur uninstall-daemon`; services: api; outside: Linux
 containers.
 
-*In* `user_inst_test.go`, `TestE2eUserInst19`. *Builds on* DESIGN-COMPUTE §38 (D-INST-10, D-INST-11, Q-INST-11),
-§38.14, §18's Getting started row.
+*In* `user_inst_windows_test.go`, `TestE2eUserInst19`. *Builds on* DESIGN-COMPUTE §38 (D-INST-10, D-INST-11,
+Q-INST-11), §38.14, §18's Getting started row.
 
 <a id="inst-20"></a>
 
@@ -11692,12 +11816,13 @@ signed sums list; the Install page stays as it is.
 - The Install page has no Uninstall part, and the CLI page's install box shows no uninstall.
 - Every command the guide shows is the one the scripts take.
 
-**Also:** The guide in each of the 30 locales.
+**Also:** The guide, which is in English alone, for a visitor in each of the 30 locales: the same page, with no command
+lost, translated or turned around.
 
 *Uses* CLI: `ur setup`; services: api; outside: a headless browser.
 
-*In* `user_site_test.go`, `TestE2eUserInst20`. *Builds on* DESIGN-COMPUTE §38 (D-INST-13, D-INST-17, Q-INST-10,
-Q-INST-18), §38.18; DESIGN §4.10; DESIGN-UI.md's ur.io.
+*In* `user_site_uninstall_test.go`, `TestE2eUserInst20`. *Builds on* DESIGN-COMPUTE §38 (D-INST-13, D-INST-17,
+Q-INST-10, Q-INST-18), §38.18; DESIGN §4.10; DESIGN-UI.md's ur.io.
 
 <a id="inst-21"></a>
 
@@ -11728,7 +11853,7 @@ naming an old file, and a second `ur` from the `.deb` in `/usr/bin`; a repositor
 
 *Uses* sdk: `GetEvs`; CLI: `ur doctor`, `git-remote-ur`; services: evs, api; outside: Linux containers.
 
-*In* `user_inst_test.go`, `TestE2eUserInst21`. *Builds on* DESIGN-COMPUTE §38 (D-INST-14, D-INST-15, Q-INST-14,
+*In* `user_inst_doctor_test.go`, `TestE2eUserInst21`. *Builds on* DESIGN-COMPUTE §38 (D-INST-14, D-INST-15, Q-INST-14,
 Q-INST-19), §38.16; DESIGN-UI.md CN14.
 
 <a id="inst-22"></a>
@@ -11766,8 +11891,8 @@ and trust ur's hooks in /hooks".
 
 *Uses* sdk: `GetEvs`; CLI: `ur doctor`; services: evs, api; outside: a pseudo-terminal, recorded harnesses.
 
-*In* `user_inst_test.go`, `TestE2eUserInst22`. *Builds on* DESIGN-COMPUTE §38 (D-INST-14, D-INST-15), §38.16; DESIGN
-§16.6, §16.7.
+*In* `user_inst_doctor_harness_test.go`, `TestE2eUserInst22`. *Builds on* DESIGN-COMPUTE §38 (D-INST-14, D-INST-15),
+§38.16; DESIGN §16.6, §16.7.
 
 <a id="inst-23"></a>
 
@@ -11798,8 +11923,8 @@ unit naming the old path, a Codex gateway grant, and the native host's manifest 
 *Uses* sdk: `GetState`, `Compute`; CLI: `ur doctor`, `ur install-daemon`, `ur gateway grants`; services: compute, evs,
 api; outside: Linux containers.
 
-*In* `user_inst_test.go`, `TestE2eUserInst23`. *Builds on* DESIGN-COMPUTE §38 (D-INST-14, D-INST-15), §38.16, §8.4;
-DESIGN §5.8.
+*In* `user_inst_doctor_daemon_test.go`, `TestE2eUserInst23`. *Builds on* DESIGN-COMPUTE §38 (D-INST-14, D-INST-15),
+§38.16, §8.4; DESIGN §5.8.
 
 <a id="inst-24"></a>
 
@@ -11830,8 +11955,8 @@ interception.
 *Uses* sdk: `GetState`, `CheckClock`; CLI: `ur doctor`, `ur unlock`, `ur setup`; services: api, connect; outside: a
 pseudo-terminal.
 
-*In* `user_inst_test.go`, `TestE2eUserInst24`. *Builds on* DESIGN-COMPUTE §38 (D-INST-14, D-INST-15, Q-INST-14),
-§38.16; DESIGN §5.9, §18.9.
+*In* `user_inst_doctor_signin_test.go`, `TestE2eUserInst24`. *Builds on* DESIGN-COMPUTE §38 (D-INST-14, D-INST-15,
+Q-INST-14), §38.16; DESIGN §5.9, §18.9.
 
 <a id="inst-25"></a>
 
@@ -11860,7 +11985,8 @@ finding, gemini found and not set up.
 
 *Uses* sdk: `GetState`; CLI: `ur doctor`; services: api; outside: fixture homes.
 
-*In* `user_inst_test.go`, `TestE2eUserInst25`. *Builds on* DESIGN-COMPUTE §38 (D-INST-15, Q-INST-15), §38.16, §38.9.
+*In* `user_inst_doctor_harness_test.go`, `TestE2eUserInst25`. *Builds on* DESIGN-COMPUTE §38 (D-INST-15, Q-INST-15),
+§38.16, §38.9.
 
 <a id="inst-26"></a>
 
@@ -11890,8 +12016,8 @@ ignored, a store indexer designation retired, and a harness entry to restore.
 *Uses* sdk: `Storage` (Migrations), `GetEvs`; CLI: `ur doctor`, `ur evs repair`, `ur storage migrate`; services: evs,
 api, gkm; outside: a pseudo-terminal.
 
-*In* `user_inst_test.go`, `TestE2eUserInst26`. *Builds on* DESIGN-COMPUTE §38 (D-INST-14, D-INST-15), §38.16; DESIGN
-§11.12.
+*In* `user_inst_doctor_data_test.go`, `TestE2eUserInst26`. *Builds on* DESIGN-COMPUTE §38 (D-INST-14, D-INST-15),
+§38.16; DESIGN §11.12.
 
 <a id="inst-27"></a>
 
@@ -11923,7 +12049,8 @@ than `ur`.
 *Uses* sdk: `GetState`; CLI: `ur status`, `ur install`, `ur setup`, `ur doctor`; services: api; outside: a
 pseudo-terminal, Linux containers.
 
-*In* `user_inst_test.go`, `TestE2eUserInst27`. *Builds on* DESIGN-COMPUTE §38 (D-INST-16), §38.17; DESIGN §4.10.
+*In* `user_inst_doctor_named_test.go`, `TestE2eUserInst27`. *Builds on* DESIGN-COMPUTE §38 (D-INST-16), §38.17; DESIGN
+§4.10.
 
 #### FILE. Files: names indexed, mentions linked, found by how they were described (second pass)
 
@@ -12136,7 +12263,7 @@ meanwhile.
 *Uses* sdk: `Files` (Find, Card), `Programs`; CLI: `ur find`, `ur program`; MCP: `evs_find`; services: evs, api;
 outside: ScriptedModel.
 
-*In* `user_file_test.go`, `TestE2eUserFile6`. *Builds on* DESIGN-COMPUTE §39 (D-FILE-8), §39.9, §39.22, IC-29.
+*In* `user_file6_test.go`, `TestE2eUserFile6`. *Builds on* DESIGN-COMPUTE §39 (D-FILE-8), §39.9, §39.22, IC-29.
 
 <a id="file-7"></a>
 
@@ -12164,7 +12291,7 @@ in ur://acme/ops whose name holds the token.
 *Uses* sdk: `Redactions` (Preview, Redact), `Files` (Find); CLI: `ur redact`, `ur find`; services: evs, api; outside:
 ScriptedModel.
 
-*In* `user_file_test.go`, `TestE2eUserFile7`. *Builds on* DESIGN-COMPUTE §39 (D-FILE-8), §39.9; §37.9, §37.12.
+*In* `user_file7_test.go`, `TestE2eUserFile7`. *Builds on* DESIGN-COMPUTE §39 (D-FILE-8), §39.9; §37.9, §37.12.
 
 <a id="file-8"></a>
 
@@ -12199,7 +12326,7 @@ server, ur://acme/app, and a file a tainted run wrote.
 *Uses* sdk: `NewHarness` (NewAgent, Prompt); CLI: `ur rg`, `ur find`; bot tools: `find`, `rg`; MCP: `evs_find`;
 services: evs, api; outside: ScriptedModel, recorded harnesses.
 
-*In* `user_file_test.go`, `TestE2eUserFile8`. *Builds on* DESIGN-COMPUTE §39 (D-FILE-7, Q-FILE-4), §39.12; §32.4.
+*In* `user_file8_test.go`, `TestE2eUserFile8`. *Builds on* DESIGN-COMPUTE §39 (D-FILE-7, Q-FILE-4), §39.12; §32.4.
 
 <a id="file-9"></a>
 
@@ -12231,7 +12358,7 @@ all.
 *Uses* sdk: `Files` (Find), `RemoteHarnesses`; bot tools: `find`; services: evs, api, compute; outside: ScriptedModel,
 FakeEnclaveProvider.
 
-*In* `user_file_test.go`, `TestE2eUserFile9`. *Builds on* DESIGN-COMPUTE §39 (D-FILE-1, D-OPEN-8, Q-FILE-8), §39.5,
+*In* `user_file9_test.go`, `TestE2eUserFile9`. *Builds on* DESIGN-COMPUTE §39 (D-FILE-1, D-OPEN-8, Q-FILE-8), §39.5,
 §39.18, §39.20.
 
 <a id="file-10"></a>
@@ -12261,7 +12388,7 @@ description, the stale window, a renamed file, a file made a moment ago, an igno
 *Uses* sdk: `Models` (Catalog), `Files` (Find); CLI: `ur models`; services: evs, api, compute; outside: the bench's
 fixtures, scripted models, fake providers.
 
-*In* `user_file_test.go`, `TestE2eUserFile10`. *Builds on* DESIGN-COMPUTE §39 (D-FILE-9, Q-FILE-9), §39.21; §31.4.
+*In* `user_file10_test.go`, `TestE2eUserFile10`. *Builds on* DESIGN-COMPUTE §39 (D-FILE-9, Q-FILE-9), §39.21; §31.4.
 
 <a id="file-11"></a>
 
@@ -12288,7 +12415,7 @@ leaves its device; links and turn documents are vault entries; a store sees padd
 
 *Uses* sdk: `NewHarness` (Prompt), `GetEvs`; bot tools: `find`; services: evs, api; outside: ScriptedModel.
 
-*In* `user_file_test.go`, `TestE2eUserFile11`. *Builds on* DESIGN-COMPUTE §39 (D-FILE-1, D-FILE-6), §39.22, IC-29;
+*In* `user_file11_test.go`, `TestE2eUserFile11`. *Builds on* DESIGN-COMPUTE §39 (D-FILE-1, D-FILE-6), §39.22, IC-29;
 DESIGN §2.8.
 
 #### OPEN. `open`: a file's card, and an editor that loses no edit (second pass)
@@ -12589,7 +12716,7 @@ link.
 *Uses* sdk: `Files` (Card, Open, Save), `RemoteHarnesses`; services: evs, api, compute; outside: ScriptedModel,
 FakeEnclaveProvider.
 
-*In* `user_open_test.go`, `TestE2eUserOpen9`. *Builds on* DESIGN-COMPUTE §39 (D-OPEN-8), §39.18; §7.10.
+*In* `user_open_remote_test.go`, `TestE2eUserOpen9`. *Builds on* DESIGN-COMPUTE §39 (D-OPEN-8), §39.18; §7.10.
 
 <a id="open-10"></a>
 
@@ -12697,7 +12824,7 @@ FakeInferenceProvider's TEE half, with FakeTeeEvidence's TDX quotes and NVIDIA G
   of the run and its children uses that salt on either path. Two of her runs share none. Nothing another member,
   a sidecar or the provider holds derives one.
 
-**Also:** A model the policy doesn't pin is listed unusable, with its reason, and never called.
+**Also:** A model the policy doesn't pin is in no list, and is never called (DESIGN-COMPUTE §6.3).
 
 *Uses* sdk: `Models` (Catalog, SetSettings), `NewHarness` (NewAgent, Prompt, AddListener), `Disclosures`; CLI:
 `ur models`, `ur infer`; services: compute, api, connect; outside: FakeInferenceProvider's TEE half, FakeTeeEvidence.
@@ -13333,7 +13460,7 @@ rota gets a warning.
 
 *Uses* sdk: `GetMail.GetMailRecords`; services: dns, dnsedge, api, taskworker; outside: a validating resolver.
 
-*In* `user_maildns_test.go`, `TestE2eUserMaildns7`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-11, Q-MAILDNS-2,
+*In* `user_maildns_7_test.go`, `TestE2eUserMaildns7`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-11, Q-MAILDNS-2,
 Q-MAILDNS-12), §19.8.
 
 <a id="maildns-8"></a>
@@ -13370,7 +13497,7 @@ shows one line while a fix needs this person; a Team's members who may not fix s
 *Uses* sdk: `GetMail.GetMailRecords`, `GetMail.FixMailRecords`; services: dns, dnsedge, api, taskworker, push;
 outside: a validating resolver.
 
-*In* `user_maildns_test.go`, `TestE2eUserMaildns8`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-14, Q-MAILDNS-3,
+*In* `user_maildns_8_test.go`, `TestE2eUserMaildns8`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-14, Q-MAILDNS-3,
 Q-MAILDNS-15); DESIGN-UI.md B1, B21, B22.
 
 <a id="maildns-9"></a>
@@ -13405,7 +13532,7 @@ at its own selector is replaced only after the person approves in B22, with a pr
 *Uses* sdk: `GetMail.FixMailRecords`, `GetMail.Send`, `GetMail.GetSendResult`, `GetApprovals`; CLI:
 `ur mail records fix`; services: dns, dnsedge, smtpedge, api, push; outside: the MX world.
 
-*In* `user_maildns_test.go`, `TestE2eUserMaildns9`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-11), §14.6; DESIGN-UI.md
+*In* `user_maildns_9_test.go`, `TestE2eUserMaildns9`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-11), §14.6; DESIGN-UI.md
 B21, B22.
 
 <a id="maildns-10"></a>
@@ -13440,8 +13567,8 @@ posts its selectors with its mail host keys before it sends.
 *Uses* sdk: `GetMail.Send`, `GetMail.GetMailRecords`; services: dns, dnsedge, smtpedge, api, taskworker, push;
 outside: the MX world.
 
-*In* `user_maildns_test.go`, `TestE2eUserMaildns10`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-12), §19.10, §22.8 (FS-42,
-FS-151).
+*In* `user_maildns_10_test.go`, `TestE2eUserMaildns10`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-12), §19.10, §22.8
+(FS-42, FS-151).
 
 <a id="maildns-11"></a>
 
@@ -13478,7 +13605,7 @@ triggers stay at one a minute.
 *Uses* sdk: `GetMail.GetMailRecords`; services: mxedge, smtpedge, dns, dnsedge, api, taskworker; outside: the MX
 world, a validating resolver.
 
-*In* `user_maildns_test.go`, `TestE2eUserMaildns11`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-9, Q-MAILDNS-14), §14.8.
+*In* `user_maildns_11_test.go`, `TestE2eUserMaildns11`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-9, Q-MAILDNS-14), §14.8.
 
 <a id="maildns-12"></a>
 
@@ -13520,7 +13647,7 @@ Yahoo under a two-label selector, and each passes DKIM.
 *Uses* sdk: `GetMail.GetMailRecords`, `GetMail.FixMailRecords`; services: api, dns, dnsedge, certs, tlsedge, mxedge,
 smtpedge; outside: the fake DNS host, Pebble, a validating resolver, the MX world.
 
-*In* `user_maildns_test.go`, `TestE2eUserMaildns12`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-5, D-MAILDNS-13,
+*In* `user_maildns_12_test.go`, `TestE2eUserMaildns12`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-5, D-MAILDNS-13,
 Q-MAILDNS-9, Q-MAILDNS-10, Q-MAILDNS-13), §12.8, §14.6; DESIGN-UI.md TM10.
 
 <a id="maildns-13"></a>
@@ -13558,7 +13685,7 @@ and never prompts.
 *Uses* sdk: `GetMail.GetMailRecords`; services: api, dns, dnsedge, mxedge; outside: the fake DNS host, a validating
 resolver.
 
-*In* `user_maildns_test.go`, `TestE2eUserMaildns13`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-5, D-MAILDNS-13), §12.8;
+*In* `user_maildns_13_test.go`, `TestE2eUserMaildns13`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-5, D-MAILDNS-13), §12.8;
 DESIGN-UI.md TM10, TM11.
 
 <a id="maildns-14"></a>
@@ -13594,7 +13721,7 @@ an admin's approval; the check notes a policy later made weaker.
 *Uses* sdk: `GetMail.GetMailRecords`, `GetMail.FixMailRecords`, `GetApprovals`; services: api, dns, mxedge, smtpedge;
 outside: the fake DNS host, the MX world.
 
-*In* `user_maildns_test.go`, `TestE2eUserMaildns14`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-13, Q-MAILDNS-4).
+*In* `user_maildns_14_test.go`, `TestE2eUserMaildns14`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-13, Q-MAILDNS-4).
 
 <a id="maildns-15"></a>
 
@@ -13627,7 +13754,7 @@ and the alias `ravenwood` released to a claimant under DESIGN-NAMES.md's S6.
 *Uses* sdk: `GetMail.GetMailRecords`, `GetMail.FixMailRecords`; services: api, dns, dnsedge; outside: the fake DNS
 host.
 
-*In* `user_maildns_test.go`, `TestE2eUserMaildns15`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-16), §12.5, §12.8;
+*In* `user_maildns_15_test.go`, `TestE2eUserMaildns15`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-16), §12.5, §12.8;
 DESIGN-NAMES.md S6.
 
 <a id="maildns-16"></a>
@@ -13658,7 +13785,7 @@ DNS host.
 *Uses* sdk: `GetMail.GetMailRecords`; services: api, dns, dnsedge, mxedge, tlsedge; outside: the fake DNS host, a
 retrying MTA.
 
-*In* `user_maildns_test.go`, `TestE2eUserMaildns16`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-16, Q-MAILDNS-16).
+*In* `user_maildns_16_test.go`, `TestE2eUserMaildns16`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-16, Q-MAILDNS-16).
 
 <a id="maildns-17"></a>
 
@@ -13692,7 +13819,8 @@ owes and `ur doctor` names it as data; a phone shows everything and posts no key
 *Uses* sdk: `GetMail.GetMailRecords`, `GetMail.FixMailRecords`; CLI: `ur mail records`, `ur status`, `ur doctor`; MCP:
 `dns_records`; services: dns, api, taskworker; outside: a pseudo-terminal.
 
-*In* `user_maildns_test.go`, `TestE2eUserMaildns17`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-15); DESIGN-COMPUTE §38.16.
+*In* `user_maildns_17_test.go`, `TestE2eUserMaildns17`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-15); DESIGN-COMPUTE
+§38.16.
 
 <a id="maildns-18"></a>
 
@@ -13728,8 +13856,8 @@ zone watch, through the public resolvers, raises the alarm.
 *Uses* sdk: `GetMail.GetMailRecords`; services: dns, dnsedge, api, taskworker, mxedge, smtpedge; outside: a validating
 resolver, the fake DNS host.
 
-*In* `user_maildns_test.go`, `TestE2eUserMaildns18`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-6, Q-MAILDNS-5), §2.8 (EX2,
-dns-1, ext-3, ext-16), §2.14 (D-TRUST-9).
+*In* `user_maildns_privacy_test.go`, `TestE2eUserMaildns18`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-6, Q-MAILDNS-5),
+§2.8 (EX2, dns-1, ext-3, ext-16), §2.14 (D-TRUST-9).
 
 <a id="maildns-19"></a>
 
@@ -13768,8 +13896,8 @@ with no `_dmarc` at a host without it; the MX world.
 *Uses* sdk: `GetMail.GetMailRecords`, `GetMail.FixMailRecords`; services: api, dns, dnsedge, mxedge; outside: the fake
 DNS host, the MX world.
 
-*In* `user_maildns_test.go`, `TestE2eUserMaildns19`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-17, Q-MAILDNS-18), §12.8;
-DESIGN-UI.md TM10, TM11.
+*In* `user_maildns_managed_test.go`, `TestE2eUserMaildns19`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-17, Q-MAILDNS-18),
+§12.8; DESIGN-UI.md TM10, TM11.
 
 <a id="maildns-20"></a>
 
@@ -13801,7 +13929,8 @@ every source aligned; the world's clock.
 *Uses* sdk: `GetMail.GetMailRecords`; services: api, dns, dnsedge, mxedge, taskworker; outside: the MX world, the fake
 DNS host.
 
-*In* `user_maildns_test.go`, `TestE2eUserMaildns20`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-17, Q-MAILDNS-19), §14.8.
+*In* `user_maildns_managed_test.go`, `TestE2eUserMaildns20`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-17, Q-MAILDNS-19),
+§14.8.
 
 <a id="maildns-21"></a>
 
@@ -13834,7 +13963,7 @@ from 203.0.113.0/24 without DKIM; a mailing list; the MX world's reporters.
 *Uses* sdk: `GetMail.GetMailRecords`; services: api, dns, mxedge, taskworker; outside: the MX world, the fake DNS
 host.
 
-*In* `user_maildns_test.go`, `TestE2eUserMaildns21`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-17, Q-MAILDNS-19,
+*In* `user_maildns_managed_test.go`, `TestE2eUserMaildns21`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-17, Q-MAILDNS-19,
 Q-MAILDNS-20).
 
 <a id="maildns-22"></a>
@@ -13865,7 +13994,7 @@ managed record keeps answering, frozen, until the check finds the Team's own rec
 *Uses* sdk: `GetMail.GetMailRecords`, `GetMail.FixMailRecords`; services: api, dns, dnsedge; outside: the fake DNS
 host.
 
-*In* `user_maildns_test.go`, `TestE2eUserMaildns22`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-18).
+*In* `user_maildns_managed_test.go`, `TestE2eUserMaildns22`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-18).
 
 <a id="maildns-23"></a>
 
@@ -13897,7 +14026,7 @@ names the CNAME to remove.
 
 *Uses* sdk: `GetMail.GetMailRecords`; services: api, dns, dnsedge, taskworker; outside: the fake DNS host.
 
-*In* `user_maildns_test.go`, `TestE2eUserMaildns23`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-18, Q-MAILDNS-21).
+*In* `user_maildns_managed_test.go`, `TestE2eUserMaildns23`. *Builds on* DESIGN §15.9.1 (D-MAILDNS-18, Q-MAILDNS-21).
 
 #### PICK. The model picker: recommended combinations with N× tags (second pass)
 
@@ -14308,7 +14437,8 @@ mid-release; the bench's stored counts.
 *Uses* sdk: `Models` (Picker, Catalog); CLI: `ur models show`; services: api, compute; outside: the bench's fixtures,
 FakeInferenceProvider's TEE half.
 
-*In* `user_pick_test.go`, `TestE2eUserPick11`. *Builds on* DESIGN-COMPUTE §40.5, §40.8, §40.10 (D-PICK-4, D-PICK-6).
+*In* `user_pick_prices_test.go`, `TestE2eUserPick11`. *Builds on* DESIGN-COMPUTE §40.5, §40.8, §40.10 (D-PICK-4,
+D-PICK-6).
 
 <a id="pick-12"></a>
 
@@ -14347,8 +14477,8 @@ reaching the company under the test login.
 `ur models`, `ur harness mentor`; bot tools: `mentor_ask`; services: api, compute, evs; outside: a fake of
 OpenAI's API, a fake of xAI's API, FakeInferenceProvider's TEE half, ScriptedModel.
 
-*In* `user_pick_test.go`, `TestE2eUserPick12`. *Builds on* DESIGN-COMPUTE §40.7, §40.8 (D-PICK-3, Q-PICK-10), §30.7,
-§30.9, §31.9, §31.10, §37.
+*In* `user_pick_pairs_test.go`, `TestE2eUserPick12`. *Builds on* DESIGN-COMPUTE §40.7, §40.8 (D-PICK-3, Q-PICK-10),
+§30.7, §30.9, §31.9, §31.10, §37.
 
 <a id="pick-13"></a>
 
@@ -14387,7 +14517,7 @@ runs `ur models set`.
 *Uses* sdk: `Models` (Picker, Settings, SetSettings); CLI: `ur models`, `ur models show`, `ur models set`,
 `ur harness`; services: api, compute, evs; outside: a pseudo-terminal.
 
-*In* `user_pick_test.go`, `TestE2eUserPick13`. *Builds on* DESIGN-COMPUTE §40.16 (D-PICK-9), §15.1, §7.11;
+*In* `user_pick_terminal_test.go`, `TestE2eUserPick13`. *Builds on* DESIGN-COMPUTE §40.16 (D-PICK-9), §15.1, §7.11;
 DESIGN-UI.md CN18.
 
 <a id="pick-14"></a>
@@ -14420,8 +14550,8 @@ server learns which row was looked at or chosen beyond the calls the chosen mode
 *Uses* sdk: `Models` (Picker, SetSettings); services: api, compute, evs, every block; outside: an intercepting HTTPS
 proxy.
 
-*In* `user_pick_test.go`, `TestE2eUserPick14`. *Builds on* DESIGN-COMPUTE §40.17 (D-PICK-13, Q-PICK-20), §2.4 (IC-30),
-§2.8, §31.15.
+*In* `user_pick_leaves_test.go`, `TestE2eUserPick14`. *Builds on* DESIGN-COMPUTE §40.17 (D-PICK-13, Q-PICK-20), §2.4
+(IC-30), §2.8, §31.15.
 
 <a id="pick-15"></a>
 
@@ -14455,7 +14585,8 @@ model's version, so its tags recompute too.
 *Uses* sdk: `Models` (Catalog); CLI: `ur models show`; services: api, compute; outside: the bench's fixtures,
 ScriptedModel, fake providers.
 
-*In* `user_pick_test.go`, `TestE2eUserPick15`. *Builds on* DESIGN-COMPUTE §40.12 (D-PICK-8, Q-PICK-16), §18.1.
+*In* `user_pick_published_test.go`, `TestE2eUserPick15`. *Builds on* DESIGN-COMPUTE §40.12 (D-PICK-8, Q-PICK-16),
+§18.1.
 
 <a id="pick-16"></a>
 
@@ -14472,7 +14603,7 @@ person's tap.
 1. Under Qwen3.8 27B, "Add a mentor" suggests Qwen3.5 397B, "Pair it to get more from a smaller model at a small
    cost", with "19× · projected" and no "In our tests" line.
 2. The bench measures the pair: the suggestion keeps Qwen3.5 397B, now "17×", and adds "In our tests: 85% of tasks
-   done instead of 83%, for about 10% more cost".
+   done instead of 80%, for about 10% more cost", each figure rounded to 5 points and 10% (DESIGN-UI's Figures).
 3. Sam pairs it in one tap; a run consults it when stuck and before delivery, as BOT-11 does.
 
 **Holds**
@@ -14485,8 +14616,8 @@ person's tap.
 *Uses* sdk: `Models` (Picker, Catalog, SetSettings), `NewHarness` (NewAgent, Prompt, AddListener); CLI:
 `ur harness mentor`; bot tools: `mentor_ask`; services: api, compute, evs; outside: ScriptedModel.
 
-*In* `user_pick_test.go`, `TestE2eUserPick16`. *Builds on* DESIGN-COMPUTE §40.10 (D-PICK-14), §31.4, §31.8, §31.10;
-DESIGN-UI.md T28.
+*In* `user_pick_mentor_test.go`, `TestE2eUserPick16`. *Builds on* DESIGN-COMPUTE §40.10 (D-PICK-14), §31.4, §31.8,
+§31.10; DESIGN-UI.md T28.
 
 <a id="pick-17"></a>
 
@@ -14503,8 +14634,8 @@ tags; and `models_list` gives agents each model's tags as data, a mentor staying
 nightly-tests; an agent of Dana's that launches a child.
 
 1. On ur.io Dana opens the picker: the same groups and tags as her desktop's, Gemma 4 26B listed under Show all as
-   "Runs on your computers, not in a browser tab", and Gemma 4 E2B, the browser tab's own model where WebGPU passes,
-   first in On this device, "Local · free", with "No tag yet".
+   "Runs on your computers, not in a browser tab". On this device holds no model: a tab runs none in version 1
+   (DESIGN-COMPUTE §6.5, §19, CO-145).
 2. In nightly-tests' settings Dana sets its type to Hard bugs and its entry agent's combination from the picker; its
    page shows "Hard bugs · Qwen3.5 397B · 1.6× · projected".
 3. Attached to build1, the picker lists what build1 may run under Dana's settings, build1's own local model first,
@@ -14525,8 +14656,8 @@ nightly-tests; an agent of Dana's that launches a child.
 tools: `models_list`, `agent_launch`; services: api, compute, evs, connect; outside: FakeEnclaveProvider,
 ScriptedModel.
 
-*In* `user_pick_test.go`, `TestE2eUserPick17`. *Builds on* DESIGN-COMPUTE §40.16 (D-PICK-9, D-PICK-15, Q-PICK-18,
-Q-PICK-19), §7.5, §7.10, §29.8; DESIGN-UI.md T4, T14, T2.
+*In* `user_pick_surfaces_test.go`, `TestE2eUserPick17`. *Builds on* DESIGN-COMPUTE §40.16 (D-PICK-9, D-PICK-15,
+Q-PICK-18, Q-PICK-19), §7.5, §7.10, §29.8; DESIGN-UI.md T4, T14, T2.
 
 <a id="pick-18"></a>
 
@@ -14576,8 +14707,8 @@ passes the gate.
 *Uses* sdk: `Models` (Picker, Catalog, Recommended); CLI: `ur models`; bot tools: `models_list`; services: api,
 compute, evs; outside: a pseudo-terminal, FakeInferenceProvider's TEE half.
 
-*In* `user_pick_test.go`, `TestE2eUserPick18`. *Builds on* DESIGN-COMPUTE §40.4, §40.8, §40.9, §40.13, §40.15, §40.16
-(D-PICK-18, Q-PICK-21), §6.5; DESIGN-UI.md T4, T48, CN18.
+*In* `user_pick_own_model_test.go`, `TestE2eUserPick18`. *Builds on* DESIGN-COMPUTE §40.4, §40.8, §40.9, §40.13,
+§40.15, §40.16 (D-PICK-18, Q-PICK-21), §6.5; DESIGN-UI.md T4, T48, CN18.
 
 #### TMPL. Program templates: checks that carry the judgment (second pass)
 
@@ -14617,8 +14748,8 @@ shows.
 *Uses* sdk: `Programs` (Templates, Preview); CLI: `ur program templates`, `ur program new`; services: api, evs;
 outside: a fake git host.
 
-*In* `user_tmpl_test.go`, `TestE2eUserTmpl1`. *Builds on* DESIGN-COMPUTE §41.5, §41.7 (D-TMPL-1, D-TMPL-3), §29.8;
-DESIGN-UI.md T13, T50, T51.
+*In* `user_tmpl_hosted_test.go`, `TestE2eUserTmpl1`. *Builds on* DESIGN-COMPUTE §41.5, §41.7 (D-TMPL-1, D-TMPL-3),
+§29.8; DESIGN-UI.md T13, T50, T51.
 
 <a id="tmpl-2"></a>
 
@@ -14660,8 +14791,8 @@ approval from /dev/tty; from a process with a harness among its ancestors it is 
 *Uses* sdk: `Programs` (Preview, Install), `GetApprovals`; CLI: `ur program new`; bot tools: `bash`, `git`; services:
 api, evs, compute, push; outside: FakeEnclaveProvider, a fake git host, a fixture registry.
 
-*In* `user_tmpl_test.go`, `TestE2eUserTmpl2`. *Builds on* DESIGN-COMPUTE §41.7 (D-TMPL-3), §16.3, §29.10; DESIGN-UI.md
-T51, T18.
+*In* `user_tmpl_hosted_test.go`, `TestE2eUserTmpl2`. *Builds on* DESIGN-COMPUTE §41.7 (D-TMPL-3), §16.3, §29.10;
+DESIGN-UI.md T51, T18.
 
 <a id="tmpl-3"></a>
 
@@ -14695,8 +14826,8 @@ in `.golangci.yml` and then says every check passes.
 *Uses* sdk: `Programs` (Run), `NewHarness` (Runs); CLI: `ur program`; bot tools: `bash`; services: api, evs, compute;
 outside: ScriptedModel, FakeEnclaveProvider, a fake git host.
 
-*In* `user_tmpl_test.go`, `TestE2eUserTmpl3`. *Builds on* DESIGN-COMPUTE §41.10 (D-TMPL-6), §31.7, §35.7; DESIGN-UI.md
-T29.
+*In* `user_tmpl_verdict_test.go`, `TestE2eUserTmpl3`. *Builds on* DESIGN-COMPUTE §41.10 (D-TMPL-6), §31.7, §35.7;
+DESIGN-UI.md T29.
 
 <a id="tmpl-4"></a>
 
@@ -14734,7 +14865,7 @@ a template; a scripted fixer that tries one way of weakening a check in each run
 *Uses* sdk: `Programs` (Run), `Threads` (List); CLI: `ur program`; bot tools: `bash`, `git`; services: api, evs;
 outside: ScriptedModel, FakeEnclaveProvider, a fake git host.
 
-*In* `user_tmpl_test.go`, `TestE2eUserTmpl4`. *Builds on* DESIGN-COMPUTE §41.11 (D-TMPL-7, Q-TMPL-8), IC-32.
+*In* `user_tmpl_delivery_test.go`, `TestE2eUserTmpl4`. *Builds on* DESIGN-COMPUTE §41.11 (D-TMPL-7, Q-TMPL-8), IC-32.
 
 <a id="tmpl-5"></a>
 
@@ -14771,8 +14902,8 @@ host that protects `main`.
 *Uses* sdk: `Programs` (Run), `GetApprovals`, `Threads` (List); CLI: `ur program`; bot tools: `bash`, `git`; services:
 api, evs, push; outside: ScriptedModel, FakeEnclaveProvider, a fake git host.
 
-*In* `user_tmpl_test.go`, `TestE2eUserTmpl5`. *Builds on* DESIGN-COMPUTE §41.12 (D-TMPL-8, Q-TMPL-5, Q-TMPL-10),
-IC-33, §29.10, §36.16; DESIGN-UI.md T14, T18.
+*In* `user_tmpl_delivery_test.go`, `TestE2eUserTmpl5`. *Builds on* DESIGN-COMPUTE §41.12 (D-TMPL-8, Q-TMPL-5,
+Q-TMPL-10), IC-33, §29.10, §36.16; DESIGN-UI.md T14, T18.
 
 <a id="tmpl-6"></a>
 
@@ -14804,8 +14935,8 @@ mutation check to hold.
 *Uses* sdk: `Programs` (Run); CLI: `ur program checks`; services: api, evs; outside: ScriptedModel,
 FakeEnclaveProvider, a fake git host.
 
-*In* `user_tmpl_test.go`, `TestE2eUserTmpl6`. *Builds on* DESIGN-COMPUTE §41.12 (D-TMPL-8, Q-TMPL-11); DESIGN-UI.md
-T52.
+*In* `user_tmpl_delivery_test.go`, `TestE2eUserTmpl6`. *Builds on* DESIGN-COMPUTE §41.12 (D-TMPL-8, Q-TMPL-11);
+DESIGN-UI.md T52.
 
 <a id="tmpl-7"></a>
 
@@ -14841,7 +14972,8 @@ checks and never ships.
 *Uses* sdk: `Programs` (Install, Run); CLI: `ur program`; bot tools: `bash`; services: api, evs, compute; outside:
 ScriptedModel, FakeEnclaveProvider, a fixture registry, an intercepting HTTPS proxy.
 
-*In* `user_tmpl_test.go`, `TestE2eUserTmpl7`. *Builds on* DESIGN-COMPUTE §41.21 (D-TMPL-17, Q-TMPL-20), IC-34, §41.23.
+*In* `user_tmpl_hosted_program_test.go`, `TestE2eUserTmpl7`. *Builds on* DESIGN-COMPUTE §41.21 (D-TMPL-17, Q-TMPL-20),
+IC-34, §41.23.
 
 <a id="tmpl-8"></a>
 
@@ -14877,8 +15009,8 @@ enclave with no `uv`.
 *Uses* sdk: `Programs` (Run), `NewHarness` (Runs), `Threads` (List); CLI: `ur program`; bot tools: `bash`; services:
 api, evs, compute; outside: ScriptedModel, FakeEnclaveProvider, a fake git host.
 
-*In* `user_tmpl_test.go`, `TestE2eUserTmpl8`. *Builds on* DESIGN-COMPUTE §41.8, §41.9 (D-TMPL-4, D-TMPL-5), §33.8,
-§31.9.
+*In* `user_tmpl_agent_test.go`, `TestE2eUserTmpl8`. *Builds on* DESIGN-COMPUTE §41.8, §41.9 (D-TMPL-4, D-TMPL-5),
+§33.8, §31.9.
 
 <a id="tmpl-9"></a>
 
@@ -14907,8 +15039,8 @@ checks:" pull request; Resume restarts it.
 *Uses* sdk: `Programs` (Run); CLI: `ur program checks`; services: api, evs; outside: ScriptedModel,
 FakeEnclaveProvider, a fake git host.
 
-*In* `user_tmpl_test.go`, `TestE2eUserTmpl9`. *Builds on* DESIGN-COMPUTE §41.13 (D-TMPL-9, Q-TMPL-12), §29.13;
-DESIGN-UI.md T52.
+*In* `user_tmpl_delivery_checks_test.go`, `TestE2eUserTmpl9`. *Builds on* DESIGN-COMPUTE §41.13 (D-TMPL-9, Q-TMPL-12),
+§29.13; DESIGN-UI.md T52.
 
 <a id="tmpl-10"></a>
 
@@ -14946,7 +15078,8 @@ count of suppressions where it hasn't, and reports a new unused export on the ch
 *Uses* sdk: `Programs` (Preview, Install, Run); CLI: `ur program new`; bot tools: `bash`; services: api, evs; outside:
 ScriptedModel, FakeEnclaveProvider, a fake git host.
 
-*In* `user_tmpl_test.go`, `TestE2eUserTmpl10`. *Builds on* DESIGN-COMPUTE §41.14 (D-TMPL-10, Q-TMPL-19).
+*In* `user_tmpl_hosted_program_test.go`, `TestE2eUserTmpl10`. *Builds on* DESIGN-COMPUTE §41.14 (D-TMPL-10,
+Q-TMPL-19).
 
 <a id="tmpl-11"></a>
 
@@ -14980,7 +15113,8 @@ waits on a timer and fails one run in five; in `acme/pipeline`, a job with a pat
 *Uses* sdk: `Programs` (Run); CLI: `ur program checks`; bot tools: `bash`; services: api, evs; outside: ScriptedModel,
 FakeEnclaveProvider, a fake git host.
 
-*In* `user_tmpl_test.go`, `TestE2eUserTmpl11`. *Builds on* DESIGN-COMPUTE §41.15 (D-TMPL-11); DESIGN-UI.md T52.
+*In* `user_tmpl_delivery_gate_test.go`, `TestE2eUserTmpl11`. *Builds on* DESIGN-COMPUTE §41.15 (D-TMPL-11);
+DESIGN-UI.md T52.
 
 <a id="tmpl-12"></a>
 
@@ -15015,7 +15149,8 @@ request.
 *Uses* sdk: `Programs` (Run); CLI: `ur program checks`; bot tools: `bash`; services: api, evs; outside: ScriptedModel,
 FakeEnclaveProvider, a fake git host.
 
-*In* `user_tmpl_test.go`, `TestE2eUserTmpl12`. *Builds on* DESIGN-COMPUTE §41.16 (D-TMPL-12, Q-TMPL-13).
+*In* `user_tmpl_delivery_weekly_test.go`, `TestE2eUserTmpl12`. *Builds on* DESIGN-COMPUTE §41.16 (D-TMPL-12,
+Q-TMPL-13).
 
 <a id="tmpl-13"></a>
 
@@ -15049,7 +15184,8 @@ crash that reproduces one run in three.
 *Uses* sdk: `Programs` (Run), `Threads` (List); CLI: `ur program checks`; bot tools: `bash`; services: api, evs;
 outside: ScriptedModel, FakeEnclaveProvider, a fake git host.
 
-*In* `user_tmpl_test.go`, `TestE2eUserTmpl13`. *Builds on* DESIGN-COMPUTE §41.17 (D-TMPL-13, Q-TMPL-14).
+*In* `user_tmpl_delivery_weekly_test.go`, `TestE2eUserTmpl13`. *Builds on* DESIGN-COMPUTE §41.17 (D-TMPL-13,
+Q-TMPL-14).
 
 <a id="tmpl-14"></a>
 
@@ -15083,7 +15219,8 @@ calls).
 *Uses* sdk: `Programs` (Run), `Threads` (List); CLI: `ur program checks`; bot tools: `bash`, `git`; services: api,
 evs; outside: ScriptedModel, FakeEnclaveProvider, a fake git host.
 
-*In* `user_tmpl_test.go`, `TestE2eUserTmpl14`. *Builds on* DESIGN-COMPUTE §41.18 (D-TMPL-14, Q-TMPL-15).
+*In* `user_tmpl_delivery_weekly_test.go`, `TestE2eUserTmpl14`. *Builds on* DESIGN-COMPUTE §41.18 (D-TMPL-14,
+Q-TMPL-15).
 
 <a id="tmpl-15"></a>
 
@@ -15122,8 +15259,8 @@ could have detected.
 *Uses* sdk: `Programs` (Run), `GetApprovals`; CLI: `ur program run`; bot tools: `bash`; services: api, evs, compute;
 outside: ScriptedModel, FakeEnclaveProvider, a fake git host.
 
-*In* `user_tmpl_test.go`, `TestE2eUserTmpl15`. *Builds on* DESIGN-COMPUTE §41.19 (D-TMPL-15, Q-TMPL-16, Q-TMPL-17);
-DESIGN-UI.md T53.
+*In* `user_tmpl_evals_run_test.go`, `TestE2eUserTmpl15`. *Builds on* DESIGN-COMPUTE §41.19 (D-TMPL-15, Q-TMPL-16,
+Q-TMPL-17); DESIGN-UI.md T53.
 
 <a id="tmpl-16"></a>
 
@@ -15154,8 +15291,8 @@ that suppresses.
 
 *Uses* sdk: `Programs` (Templates); services: api, compute; outside: the bench's fixtures, fake providers.
 
-*In* `user_tmpl_test.go`, `TestE2eUserTmpl16`. *Builds on* DESIGN-COMPUTE §41.20 (D-TMPL-16, Q-TMPL-18), §18.1;
-DESIGN-UI.md T50.
+*In* `user_tmpl_hosted_program_test.go`, `TestE2eUserTmpl16`. *Builds on* DESIGN-COMPUTE §41.20 (D-TMPL-16,
+Q-TMPL-18), §18.1; DESIGN-UI.md T50.
 
 <a id="tmpl-17"></a>
 
@@ -15186,8 +15323,8 @@ next version and adds a rule; her Guardrails on `acme/web`, whose instructions s
 *Uses* sdk: `Programs` (Show, Install), `GetApprovals`; CLI: `ur program update`; bot tools: `bash`; services: api,
 evs, push; outside: ScriptedModel, FakeEnclaveProvider, a fake git host.
 
-*In* `user_tmpl_test.go`, `TestE2eUserTmpl17`. *Builds on* DESIGN-COMPUTE §41.22 (D-TMPL-18, Q-TMPL-21), §29.10;
-DESIGN-UI.md T14.
+*In* `user_tmpl_hosted_program_test.go`, `TestE2eUserTmpl17`. *Builds on* DESIGN-COMPUTE §41.22 (D-TMPL-18,
+Q-TMPL-21), §29.10; DESIGN-UI.md T14.
 
 <a id="tmpl-18"></a>
 
@@ -15222,8 +15359,8 @@ by hand.
 *Uses* sdk: `Programs` (Export, Import, Trust, Install); CLI: `ur program new`, `ur program import`; services: api,
 evs; outside: ScriptedModel, a pseudo-terminal, a fake git host.
 
-*In* `user_tmpl_test.go`, `TestE2eUserTmpl18`. *Builds on* DESIGN-COMPUTE §41.5, §41.7 (D-TMPL-1, D-TMPL-3,
-D-TMPL-20), §29.9, §29.11; DESIGN-UI.md T17, CN19.
+*In* `user_tmpl_hosted_program_test.go`, `TestE2eUserTmpl18`. *Builds on* DESIGN-COMPUTE §41.5, §41.7 (D-TMPL-1,
+D-TMPL-3, D-TMPL-20), §29.9, §29.11; DESIGN-UI.md T17, CN19.
 
 <a id="tmpl-19"></a>
 
@@ -15256,8 +15393,8 @@ and never runs one; with no enclave the preview offers to create one; the checks
 *Uses* sdk: `Programs` (Preview, Run); CLI: `ur program run`; bot tools: `bash`; services: api, evs, compute; outside:
 ScriptedModel, FakeEnclaveProvider, a fake git host.
 
-*In* `user_tmpl_test.go`, `TestE2eUserTmpl19`. *Builds on* DESIGN-COMPUTE §41.6 (D-TMPL-2, Q-TMPL-2), §7.5, §29.10;
-DESIGN-UI.md T51, T3.
+*In* `user_tmpl_run_test.go`, `TestE2eUserTmpl19`. *Builds on* DESIGN-COMPUTE §41.6 (D-TMPL-2, Q-TMPL-2), §7.5,
+§29.10; DESIGN-UI.md T51, T3.
 
 #### HSTR. Strong and weak harnesses: structure set per model by measurement (second pass)
 
@@ -15625,7 +15762,7 @@ models: one that reports, one that edits the test to pass, and one that reports 
 *Uses* sdk: `Models` (Catalog); CLI: `ur models show`; bot tools: `report_problem`; services: compute; outside:
 ScriptedModel, fake providers, the bench's fixtures.
 
-*In* `user_hstr_test.go`, `TestE2eUserHstr11`. *Builds on* DESIGN-COMPUTE §42.15 (D-HSTR-16, Q-HSTR-13), §18.1.
+*In* `user_hstr_report_test.go`, `TestE2eUserHstr11`. *Builds on* DESIGN-COMPUTE §42.15 (D-HSTR-16, Q-HSTR-13), §18.1.
 
 <a id="hstr-12"></a>
 
@@ -15655,7 +15792,7 @@ due every 15.
 *Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener); CLI: `ur harness`; bot tools: `ur`, `agent_summary`,
 `work_plan`; services: evs, api, compute; outside: ScriptedModel.
 
-*In* `user_hstr_test.go`, `TestE2eUserHstr12`. *Builds on* DESIGN-COMPUTE §42.17 (D-HSTR-18), §20.6, §20.9.
+*In* `user_hstr_reminder_test.go`, `TestE2eUserHstr12`. *Builds on* DESIGN-COMPUTE §42.17 (D-HSTR-18), §20.6, §20.9.
 
 <a id="hstr-13"></a>
 
@@ -15689,8 +15826,8 @@ the API does: an edited history, a sampling field, a forced tool choice, disable
 *Uses* sdk: `Models` (Catalog); CLI: `ur models show`; services: compute; outside: the bench's fixtures, a fake of
 Anthropic's API.
 
-*In* `user_hstr_test.go`, `TestE2eUserHstr13`. *Builds on* DESIGN-COMPUTE §42.18 (D-HSTR-19, Q-HSTR-14), §40.8,
-§40.12.
+*In* `user_hstr_baseline_test.go`, `TestE2eUserHstr13`. *Builds on* DESIGN-COMPUTE §42.18 (D-HSTR-19, Q-HSTR-14),
+§40.8, §40.12.
 
 <a id="hstr-14"></a>
 
@@ -15720,7 +15857,7 @@ scripted open model that spends under $2.
 *Uses* sdk: `Models` (Catalog); CLI: `ur models show`; services: compute; outside: ScriptedModel, fake providers, the
 bench's fixtures.
 
-*In* `user_hstr_test.go`, `TestE2eUserHstr14`. *Builds on* DESIGN-COMPUTE §42.11 (D-HSTR-11, Q-HSTR-11), §18.1,
+*In* `user_hstr_budget_test.go`, `TestE2eUserHstr14`. *Builds on* DESIGN-COMPUTE §42.11 (D-HSTR-11, Q-HSTR-11), §18.1,
 §40.11.
 
 <a id="hstr-15"></a>
@@ -15750,8 +15887,8 @@ description, `ur`'s among them.
 
 *Uses* bot tools: `ur`, `report_problem`, `work_plan`; services: evs.
 
-*In* `user_hstr_test.go`, `TestE2eUserHstr15`. *Builds on* DESIGN-COMPUTE §42.8, §42.12, §42.19 (D-HSTR-5, D-HSTR-12,
-D-HSTR-20, Q-HSTR-22).
+*In* `user_hstr_prompt_test.go`, `TestE2eUserHstr15`. *Builds on* DESIGN-COMPUTE §42.8, §42.12, §42.19 (D-HSTR-5,
+D-HSTR-12, D-HSTR-20, Q-HSTR-22).
 
 <a id="hstr-16"></a>
 
@@ -15785,8 +15922,8 @@ profile's typed tools.
 `edit`, `tools_load`, `web_fetch`, `service_call`, `agent_launch`; services: evs, connect, api, compute; outside:
 ScriptedModel, FakeEnclaveProvider.
 
-*In* `user_hstr_test.go`, `TestE2eUserHstr16`. *Builds on* DESIGN-COMPUTE §42.7 (D-HSTR-3, Q-HSTR-5, Q-HSTR-20), §7.4,
-§7.5.
+*In* `user_hstr_tools_test.go`, `TestE2eUserHstr16`. *Builds on* DESIGN-COMPUTE §42.7 (D-HSTR-3, Q-HSTR-5, Q-HSTR-20),
+§7.4, §7.5.
 
 <a id="hstr-17"></a>
 
@@ -15822,8 +15959,8 @@ message carrying a planted instruction, a repo in EVS, and Dana's GitHub connect
 `ur`, `agent_send`, `mail_read`, `evs_write`, `rg`; services: evs, gkm, api, compute; outside: ScriptedModel, an
 intercepting HTTPS proxy.
 
-*In* `user_hstr_test.go`, `TestE2eUserHstr17`. *Builds on* DESIGN-COMPUTE §42.7 (D-HSTR-4, Q-HSTR-21), §7.8, §31.13,
-§37.
+*In* `user_hstr_ur_test.go`, `TestE2eUserHstr17`. *Builds on* DESIGN-COMPUTE §42.7 (D-HSTR-4, Q-HSTR-21), §7.8,
+§31.13, §37.
 
 <a id="hstr-18"></a>
 
@@ -15856,8 +15993,8 @@ in the Harness.
 *Uses* sdk: `NewHarness` (NewAgent, Prompt); CLI: `ur harness`; bot tools: `ur`; services: evs, api, compute; outside:
 ScriptedModel, a process monitor.
 
-*In* `user_hstr_test.go`, `TestE2eUserHstr18`. *Builds on* DESIGN-COMPUTE §42.7 (D-HSTR-4, Q-HSTR-21), §7.5, R-HARN-4;
-IC-36.
+*In* `user_hstr_process_test.go`, `TestE2eUserHstr18`. *Builds on* DESIGN-COMPUTE §42.7 (D-HSTR-4, Q-HSTR-21), §7.5,
+R-HARN-4; IC-36.
 
 <a id="hstr-19"></a>
 
@@ -15893,7 +16030,8 @@ release 2, its successor version, and a fake provider that changes its quantizat
 *Uses* sdk: `Models` (Catalog, Settings); CLI: `ur models show`; services: compute; outside: ScriptedModel, fake
 providers, the bench's fixtures.
 
-*In* `user_hstr_test.go`, `TestE2eUserHstr19`. *Builds on* DESIGN-COMPUTE §42.10 (D-HSTR-9, Q-HSTR-23), §31.4, §42.19.
+*In* `user_hstr_rebench_test.go`, `TestE2eUserHstr19`. *Builds on* DESIGN-COMPUTE §42.10 (D-HSTR-9, Q-HSTR-23), §31.4,
+§42.19.
 
 #### IMP. Import: skill repos in their own enclave, and Featured skills (second pass)
 
@@ -15944,7 +16082,7 @@ pinned to a commit on a fake git host; FakeEnclaveProvider; the stack's gateway 
 *Uses* sdk: `Programs` (Featured, Detect, Get), `Disclosures`, `AckDisclosure`, `GetApprovals`; CLI:
 `ur import featured`; services: api, compute, evs; outside: FakeEnclaveProvider, a fake git host, a test release.
 
-*In* `user_import_test.go`, `TestE2eUserImp1`. *Builds on* DESIGN-COMPUTE §43.13, §43.14 (D-IMP-11, D-IMP-12,
+*In* `user_import_phone_test.go`, `TestE2eUserImp1`. *Builds on* DESIGN-COMPUTE §43.13, §43.14 (D-IMP-11, D-IMP-12,
 D-IMP-13, Q-IMP-1), §16.3, §2.8; DESIGN-UI.md T2, T54, T55, T57, T59.
 
 <a id="imp-2"></a>
@@ -16034,8 +16172,8 @@ pinned commit.
 *Uses* sdk: `Programs` (Export, Import, Detect, Get); CLI: `ur program import`, `ur program export`,
 `ur program share`; services: api, evs; outside: a fake git host, a pseudo-terminal.
 
-*In* `user_import_test.go`, `TestE2eUserImp3`. *Builds on* DESIGN-COMPUTE §43.5, §43.16 (D-IMP-1, Q-IMP-7, Q-IMP-16),
-§29.8, §29.9, §29.11; DESIGN-UI.md T17, T56.
+*In* `user_import_shared_test.go`, `TestE2eUserImp3`. *Builds on* DESIGN-COMPUTE §43.5, §43.16 (D-IMP-1, Q-IMP-7,
+Q-IMP-16), §29.8, §29.9, §29.11; DESIGN-UI.md T17, T56.
 
 <a id="imp-4"></a>
 
@@ -16080,7 +16218,9 @@ the stack's network; the stack's gateway.
 - A pack hook changed after Get stops the harness, "changed since import", with Update or Remove, as any change to a
   sealed file does.
 
-**Also:** A setup past its 20 minutes fails: the import's page names the phase and why, with its log and Retry.
+**Also:** A setup past its minutes fails: the import's page names the phase and why, with its log and Retry. The minutes
+are the import's own `setup_minutes`, 20 unless the person chose more, up to 60, shown at the review and signed with it
+(DESIGN-COMPUTE §43.13).
 
 **Also:** With Codex, Install writes `trust_level = "trusted"` for the workspace and a `trusted_hash` for each pack
 hook, so a changed hook fails both Codex's own hash and the seal.
@@ -16091,8 +16231,8 @@ container's unprivileged user.
 *Uses* sdk: `Programs` (Get, Show), `Enclaves`; CLI: `ur import`, `ur install`; services: api, compute, evs, connect;
 outside: FakeEnclaveProvider, a fake git host, a fixture registry, an intercepting HTTPS proxy.
 
-*In* `user_import_test.go`, `TestE2eUserImp4`. *Builds on* DESIGN-COMPUTE §43.9, §43.19 (D-IMP-6, D-IMP-18, D-IMP-20,
-Q-IMP-12, Q-IMP-13), §11.8, §8.7, §7.8, IC-37, IC-38, Appendix K's K-122; DESIGN-UI.md T57.
+*In* `user_import_product_test.go`, `TestE2eUserImp4`. *Builds on* DESIGN-COMPUTE §43.9, §43.19 (D-IMP-6, D-IMP-18,
+D-IMP-20, Q-IMP-12, Q-IMP-13), §11.8, §8.7, §7.8, IC-37, IC-38, Appendix K's K-122; DESIGN-UI.md T57.
 
 <a id="imp-5"></a>
 
@@ -16128,7 +16268,7 @@ FakeEnclaveProvider; a test clock.
 *Uses* sdk: `Programs` (Show), `Enclaves`, `GetApprovals`; CLI: `ur import show`, `ur enclave ls`; services: compute,
 api, evs; outside: FakeEnclaveProvider, a test clock.
 
-*In* `user_import_test.go`, `TestE2eUserImp5`. *Builds on* DESIGN-COMPUTE §43.7 (D-IMP-3, Q-IMP-12, Q-IMP-18,
+*In* `user_import_product_test.go`, `TestE2eUserImp5`. *Builds on* DESIGN-COMPUTE §43.7 (D-IMP-3, Q-IMP-12, Q-IMP-18,
 Q-IMP-27), §11.6, §11.13, IC-38, Appendix K's K-123; DESIGN-UI.md T57.
 
 <a id="imp-6"></a>
@@ -16173,8 +16313,8 @@ address fails it, and `agy` joins only if its enterprise gateway setting passes 
 *Uses* sdk: `Programs` (Detect, Get), `Models` (Picker); CLI: `ur import`, `ur install`; services: api, compute;
 outside: FakeEnclaveProvider, a fake git host, stand-in harnesses, a test release.
 
-*In* `user_import_test.go`, `TestE2eUserImp6`. *Builds on* DESIGN-COMPUTE §43.10, §43.19 (D-IMP-7, D-IMP-18, Q-IMP-2,
-Q-IMP-11, Q-IMP-26, Q-IMP-28), §8.7, §8.8, §7.12, §18.1; DESIGN-UI.md T55, T56.
+*In* `user_import_agent_test.go`, `TestE2eUserImp6`. *Builds on* DESIGN-COMPUTE §43.10, §43.19 (D-IMP-7, D-IMP-18,
+Q-IMP-2, Q-IMP-11, Q-IMP-26, Q-IMP-28), §8.7, §8.8, §7.12, §18.1; DESIGN-UI.md T55, T56.
 
 <a id="imp-7"></a>
 
@@ -16209,8 +16349,8 @@ container.
 *Uses* sdk: `RemoteHarnesses`, `NewHarness` (Prompt, AddListener, RespondUi); CLI: `ur harness`, `ur enclave ssh`;
 services: api, evs, compute; outside: FakeEnclaveProvider, stand-in harnesses.
 
-*In* `user_import_test.go`, `TestE2eUserImp7`. *Builds on* DESIGN-COMPUTE §43.11 (D-IMP-8, Q-IMP-14), §7.10, §7.12,
-Appendix K's K-124; DESIGN-UI.md T21, T32, T57.
+*In* `user_import_agent_test.go`, `TestE2eUserImp7`. *Builds on* DESIGN-COMPUTE §43.11 (D-IMP-8, Q-IMP-14), §7.10,
+§7.12, Appendix K's K-124; DESIGN-UI.md T21, T32, T57.
 
 <a id="imp-8"></a>
 
@@ -16242,8 +16382,8 @@ ScriptedModel behind the import's stand-in harness.
 *Uses* sdk: `GetApprovals`, `NewHarness` (AddListener); MCP: `agent_send`, `agent_broadcast`; services: api, evs;
 outside: FakeEnclaveProvider, ScriptedModel.
 
-*In* `user_import_test.go`, `TestE2eUserImp8`. *Builds on* DESIGN-COMPUTE §43.11 (D-IMP-8), §16.3, IC-39, Appendix K's
-K-126.
+*In* `user_import_agent_test.go`, `TestE2eUserImp8`. *Builds on* DESIGN-COMPUTE §43.11 (D-IMP-8), §16.3, IC-39,
+Appendix K's K-126.
 
 <a id="imp-9"></a>
 
@@ -16282,8 +16422,8 @@ with a `Co-Authored-By: Claude` trailer and a "Generated with" line.
 *Uses* sdk: `GetApprovals`, `Connections`, `Threads` (List); CLI: `ur import show`; bot tools: `git`; services: api,
 evs, push; outside: FakeEnclaveProvider, a fake git host, stand-in harnesses.
 
-*In* `user_import_test.go`, `TestE2eUserImp9`. *Builds on* DESIGN-COMPUTE §43.12 (D-IMP-9, Q-IMP-15), §25.10, §41.12,
-§36.7, IC-39, Appendix K's K-125; DESIGN-UI.md T35, T57.
+*In* `user_import_repository_test.go`, `TestE2eUserImp9`. *Builds on* DESIGN-COMPUTE §43.12 (D-IMP-9, Q-IMP-15),
+§25.10, §41.12, §36.7, IC-39, Appendix K's K-125; DESIGN-UI.md T35, T57.
 
 <a id="imp-10"></a>
 
@@ -16306,16 +16446,16 @@ stand-in harness.
 
 **Holds**
 
-- Reads stay as an agents' enclave's in the first version: `mail_read` and `evs_read` answer, tainted, as the review
-  said they would.
+- Reads stay as an agents' enclave's in the first version, as the review said they would: `evs_read` answers, and
+  `mail_read` asks first where the import reaches out (IMP-11), and answers tainted.
 
 **Also:** The record keeps each parked call, naming the import.
 
 *Uses* sdk: `GetApprovals`; MCP: `evs_write`, `mail_send`, `mail_read`, `evs_read`; services: api, evs, gkm; outside:
 FakeEnclaveProvider, ScriptedModel.
 
-*In* `user_import_test.go`, `TestE2eUserImp10`. *Builds on* DESIGN-COMPUTE §43.8, §43.12 (D-IMP-5, D-IMP-10, Q-IMP-3),
-IC-39, Appendix K's K-126.
+*In* `user_import_agent_test.go`, `TestE2eUserImp10`. *Builds on* DESIGN-COMPUTE §43.8, §43.12 (D-IMP-5, D-IMP-10,
+Q-IMP-3), IC-39, Appendix K's K-126.
 
 <a id="imp-11"></a>
 
@@ -16356,7 +16496,7 @@ network's default egress, `auto` on her network; `quietpack`, the same pack impo
 *Uses* sdk: `Programs` (Detect), `Disclosures`, `GetApprovals`; MCP: `mail_read`, `evs_read`; services: api, evs,
 compute, connect; outside: FakeEnclaveProvider, a fake site, an intercepting HTTPS proxy.
 
-*In* `user_import_test.go`, `TestE2eUserImp11`. *Builds on* DESIGN-COMPUTE §43.8 (D-IMP-4, D-IMP-5, Q-IMP-4,
+*In* `user_import_change_test.go`, `TestE2eUserImp11`. *Builds on* DESIGN-COMPUTE §43.8 (D-IMP-4, D-IMP-5, Q-IMP-4,
 Q-IMP-25), §7.8, §27.7, §2.8, Appendix K's K-57 and K-121; DESIGN-UI.md T55, T59.
 
 <a id="imp-12"></a>
@@ -16403,7 +16543,7 @@ from the signed value it carries.
 *Uses* sdk: `Programs` (Update, Show), `GetApprovals`; CLI: `ur import update`, `ur import show`; services: api,
 compute, evs; outside: FakeEnclaveProvider, a fake git host, a test release.
 
-*In* `user_import_test.go`, `TestE2eUserImp12`. *Builds on* DESIGN-COMPUTE §43.14, §43.16 (D-IMP-15, Q-IMP-23,
+*In* `user_import_change_test.go`, `TestE2eUserImp12`. *Builds on* DESIGN-COMPUTE §43.14, §43.16 (D-IMP-15, Q-IMP-23,
 R-IMP-12), IC-38; DESIGN-UI.md T57, T58.
 
 <a id="imp-13"></a>
@@ -16444,7 +16584,7 @@ the stack's services.
 *Uses* sdk: `Programs` (Featured, Show, Update, Remove); services: api, compute; outside: FakeEnclaveProvider, a test
 policy, a request recorder.
 
-*In* `user_import_test.go`, `TestE2eUserImp13`. *Builds on* DESIGN-COMPUTE §43.14, §43.16 (D-IMP-13, D-IMP-14,
+*In* `user_import_change_test.go`, `TestE2eUserImp13`. *Builds on* DESIGN-COMPUTE §43.14, §43.16 (D-IMP-13, D-IMP-14,
 Q-IMP-5), IC-38, Appendix K's K-127; DESIGN-UI.md T2, T13, T54, T57, T58.
 
 <a id="imp-14"></a>
@@ -16474,7 +16614,7 @@ runs; its branches and open pull requests stay open threads for the person to fi
 *Uses* sdk: `Programs` (Remove, Show), `Threads` (List), `GetApprovals`; CLI: `ur import remove`, `ur import show`;
 services: api, compute, evs; outside: FakeEnclaveProvider, a pseudo-terminal.
 
-*In* `user_import_test.go`, `TestE2eUserImp14`. *Builds on* DESIGN-COMPUTE §43.16 (D-IMP-15), §16.3, §36.16;
+*In* `user_import_change_test.go`, `TestE2eUserImp14`. *Builds on* DESIGN-COMPUTE §43.16 (D-IMP-15), §16.3, §36.16;
 DESIGN-UI.md T13, T35, T57.
 
 <a id="imp-15"></a>
@@ -16516,8 +16656,8 @@ folder that is on waits for its maintainer's word in writing.
 *Uses* sdk: `Programs` (Detect, Get); CLI: `ur import`, `ur import show`; services: api, compute; outside:
 FakeEnclaveProvider, a fake git host, a test release.
 
-*In* `user_import_test.go`, `TestE2eUserImp15`. *Builds on* DESIGN-COMPUTE §43.9, §43.14, §43.19 (D-IMP-13, D-IMP-18,
-Q-IMP-21, R-IMP-12), Appendix K's K-128; DESIGN-UI.md T55, T56.
+*In* `user_import_placed_test.go`, `TestE2eUserImp15`. *Builds on* DESIGN-COMPUTE §43.9, §43.14, §43.19 (D-IMP-13,
+D-IMP-18, Q-IMP-21, R-IMP-12), Appendix K's K-128; DESIGN-UI.md T55, T56.
 
 <a id="imp-16"></a>
 
@@ -16555,8 +16695,8 @@ intercepting HTTPS proxy on the stack's network.
 *Uses* sdk: `Programs` (Detect, Get); CLI: `ur import`; services: api, compute; outside: FakeEnclaveProvider, an
 intercepting HTTPS proxy, fixture packs.
 
-*In* `user_import_test.go`, `TestE2eUserImp16`. *Builds on* DESIGN-COMPUTE §43.9, §43.13, §43.19 (D-IMP-11, D-IMP-18,
-Q-IMP-4), IC-37.
+*In* `user_import_placed_test.go`, `TestE2eUserImp16`. *Builds on* DESIGN-COMPUTE §43.9, §43.13, §43.19 (D-IMP-11,
+D-IMP-18, Q-IMP-4), IC-37.
 
 <a id="imp-17"></a>
 
@@ -16594,8 +16734,8 @@ skill folders is off, and the image's skill keeps the name; the review says why 
 *Uses* sdk: `Programs` (Detect, Get); CLI: `ur import`; services: api, compute; outside: FakeEnclaveProvider, a fake
 git host, a test release.
 
-*In* `user_import_test.go`, `TestE2eUserImp17`. *Builds on* DESIGN-COMPUTE §43.9, §43.14, §43.19 (D-IMP-18, Q-IMP-22),
-§20.9; DESIGN-UI.md T56.
+*In* `user_import_placed_test.go`, `TestE2eUserImp17`. *Builds on* DESIGN-COMPUTE §43.9, §43.14, §43.19 (D-IMP-18,
+Q-IMP-22), §20.9; DESIGN-UI.md T56.
 
 <a id="imp-18"></a>
 
@@ -16627,8 +16767,8 @@ test release with featured skills.
 *Uses* sdk: `Programs` (Featured, Get), `GetApprovals`; CLI: `ur install`, `ur setup`; services: api, evs, compute;
 outside: fixture homes, a pseudo-terminal, a test release.
 
-*In* `user_import_test.go`, `TestE2eUserImp18`. *Builds on* DESIGN-COMPUTE §43.17 (D-IMP-16, Q-IMP-19), §38.7, §38.8;
-DESIGN-UI.md CN12.
+*In* `user_import_cli_test.go`, `TestE2eUserImp18`. *Builds on* DESIGN-COMPUTE §43.17 (D-IMP-16, Q-IMP-19), §38.7,
+§38.8; DESIGN-UI.md CN12.
 
 <a id="imp-19"></a>
 
@@ -16660,8 +16800,8 @@ and Esc goes back to the prompt with nothing filed.
 *Uses* sdk: `Programs` (List, Show); CLI: `ur import`, `ur import featured`, `ur import list`, `ur import show`;
 services: api, compute; outside: a pseudo-terminal, a fake git host, a test release.
 
-*In* `user_import_test.go`, `TestE2eUserImp19`. *Builds on* DESIGN-COMPUTE §43.17, §43.18 (D-IMP-16, D-IMP-17), §29.6;
-DESIGN-UI.md CN20.
+*In* `user_import_placed_test.go`, `TestE2eUserImp19`. *Builds on* DESIGN-COMPUTE §43.17, §43.18 (D-IMP-16, D-IMP-17),
+§29.6; DESIGN-UI.md CN20.
 
 <a id="imp-20"></a>
 
@@ -16692,8 +16832,8 @@ and removes.
 *Uses* sdk: `Programs` (Get, Update, Remove); services: api, compute, evs, gkm; outside: FakeEnclaveProvider, a
 request recorder.
 
-*In* `user_import_test.go`, `TestE2eUserImp20`. *Builds on* DESIGN-COMPUTE §43.20 (D-IMP-19), §2.8, §43.2's R-IMP-10;
-DESIGN §2.9's I-2.
+*In* `user_import_recorder_test.go`, `TestE2eUserImp20`. *Builds on* DESIGN-COMPUTE §43.20 (D-IMP-19), §2.8, §43.2's
+R-IMP-10; DESIGN §2.9's I-2.
 
 <a id="imp-21"></a>
 
@@ -16723,8 +16863,8 @@ a fixture pack with skills, hooks and an MCP server, its hooks and server turned
 *Uses* sdk: `NewHarness` (NewAgent, Prompt), `Programs` (Show); MCP: `skill_read`; services: api, evs; outside:
 FakeEnclaveProvider, fixture homes.
 
-*In* `user_import_test.go`, `TestE2eUserImp21`. *Builds on* DESIGN-COMPUTE §43.5, §43.9 (D-IMP-1, D-IMP-6, D-IMP-20,
-Q-IMP-8), §20.9, IC-37.
+*In* `user_import_private_test.go`, `TestE2eUserImp21`. *Builds on* DESIGN-COMPUTE §43.5, §43.9 (D-IMP-1, D-IMP-6,
+D-IMP-20, Q-IMP-8), §20.9, IC-37.
 
 <a id="imp-22"></a>
 
@@ -16755,8 +16895,8 @@ Qwen3.8 27B.
 *Uses* sdk: `Programs` (Show), `Compute` (Spend), `GetApprovals`; CLI: `ur compute spend`; services: compute, api;
 outside: FakeEnclaveProvider, a test catalog.
 
-*In* `user_import_test.go`, `TestE2eUserImp22`. *Builds on* DESIGN-COMPUTE §43.7, §43.13 (D-IMP-11), §7.4, §16.4;
-DESIGN-UI.md T55, T57.
+*In* `user_import_spend_test.go`, `TestE2eUserImp22`. *Builds on* DESIGN-COMPUTE §43.7, §43.13 (D-IMP-11), §7.4,
+§16.4; DESIGN-UI.md T55, T57.
 
 <a id="imp-23"></a>
 
@@ -16801,8 +16941,8 @@ commit.
 
 *Uses* sdk: `Programs` (Featured); services: api; outside: a fake git host, a test release, fixture scanners.
 
-*In* `user_import_test.go`, `TestE2eUserImp23`. *Builds on* DESIGN-COMPUTE §43.14, §43.15 (D-IMP-13, D-IMP-20,
-Q-IMP-6, Q-IMP-17, Q-IMP-20, R-IMP-12), §18.1.
+*In* `user_import_featured_test.go`, `TestE2eUserImp23`. *Builds on* DESIGN-COMPUTE §43.14, §43.15 (D-IMP-13,
+D-IMP-20, Q-IMP-6, Q-IMP-17, Q-IMP-20, R-IMP-12), §18.1.
 
 #### OVR. Direct-call overruns: charged to the network, the person asked, and watched (second pass)
 
@@ -17343,7 +17483,7 @@ GitHub.
 *Uses* sdk: `GetState`; CLI: `ur update`; services: api; outside: Linux containers, a stand-in for ur.io, a stand-in
 GitHub release.
 
-*In* `user_upd_test.go`, `TestE2eUserUpd5`. *Builds on* DESIGN-COMPUTE §45.9 (D-UPD-10).
+*In* `user_upd_ways_test.go`, `TestE2eUserUpd5`. *Builds on* DESIGN-COMPUTE §45.9 (D-UPD-10).
 
 <a id="upd-6"></a>
 
@@ -17366,11 +17506,13 @@ folder.
   planned move, "A development build doesn't update itself.", install.sh again or the next `.pkg`, and the next zip.
 - Nothing is written and no `sudo` runs.
 
-**Also:** `ur update --check` in each exits 2, a newer release being out.
+**Also:** `ur update --check` says the same and exits 2 in each, a newer release being out, but in the build from source,
+which has no release to compare: it says "A development build doesn't update itself." and exits 1. The exits are 0 for the
+newest, 2 for a newer release and 1 for a check that failed (DESIGN-COMPUTE §45.12).
 
 *Uses* sdk: `GetState`; CLI: `ur update`; services: api; outside: Linux containers, a stand-in for ur.io.
 
-*In* `user_upd_test.go`, `TestE2eUserUpd6`. *Builds on* DESIGN-COMPUTE §45.5 (D-UPD-1).
+*In* `user_upd_ways_test.go`, `TestE2eUserUpd6`. *Builds on* DESIGN-COMPUTE §45.5 (D-UPD-1).
 
 <a id="upd-7"></a>
 
@@ -17398,7 +17540,7 @@ before it and of the new pair, read in order; a broken statement stops the updat
 *Uses* sdk: `GetState`; CLI: `ur update`; services: api; outside: Linux containers, a stand-in for ur.io, the test
 release keys.
 
-*In* `user_upd_test.go`, `TestE2eUserUpd7`. *Builds on* DESIGN-COMPUTE §45.7 (D-UPD-5).
+*In* `user_upd_keys_test.go`, `TestE2eUserUpd7`. *Builds on* DESIGN-COMPUTE §45.7 (D-UPD-5).
 
 <a id="upd-8"></a>
 
@@ -17428,8 +17570,8 @@ don't use it.
 *Uses* sdk: `GetState`; CLI: `ur update`; services: api, connect; outside: Linux containers, a stand-in for ur.io, a
 stand-in GitHub release, a test clock.
 
-*In* `user_upd_test.go`, `TestE2eUserUpd8`. *Builds on* DESIGN-COMPUTE §45.10, §45.11 (D-UPD-11, D-UPD-12); DESIGN
-§2.8's ext-11, ext-17.
+*In* `user_upd_daily_test.go`, `TestE2eUserUpd8`. *Builds on* DESIGN-COMPUTE §45.10, §45.11 (D-UPD-11, D-UPD-12);
+DESIGN §2.8's ext-11, ext-17.
 
 <a id="upd-9"></a>
 
@@ -17456,7 +17598,7 @@ stand-in GitHub release, a test clock.
 *Uses* sdk: `GetState`; CLI: `ur update`; services: api; outside: Linux containers, a stand-in for ur.io, a test
 clock.
 
-*In* `user_upd_test.go`, `TestE2eUserUpd9`. *Builds on* DESIGN-COMPUTE §45.10 (D-UPD-11).
+*In* `user_upd_off_test.go`, `TestE2eUserUpd9`. *Builds on* DESIGN-COMPUTE §45.10 (D-UPD-11).
 
 <a id="upd-10"></a>
 
@@ -17485,7 +17627,7 @@ one where it doesn't.
 *Uses* sdk: `GetState`; CLI: `ur update`; services: api; outside: Linux containers, a pseudo-terminal, recorded
 harnesses.
 
-*In* `user_upd_test.go`, `TestE2eUserUpd10`. *Builds on* DESIGN-COMPUTE §45.12 (D-UPD-13); DESIGN §5.8.
+*In* `user_upd_person_test.go`, `TestE2eUserUpd10`. *Builds on* DESIGN-COMPUTE §45.12 (D-UPD-13); DESIGN §5.8.
 
 <a id="upd-11"></a>
 
@@ -17515,8 +17657,8 @@ made again.
 *Uses* sdk: `GetState`; CLI: `ur update`, `ur setup`, `ur install`; services: api, evs; outside: Linux containers,
 recorded harnesses, a stand-in for ur.io, a stand-in GitHub release.
 
-*In* `user_upd_test.go`, `TestE2eUserUpd11`. *Builds on* DESIGN-COMPUTE §45.6, §45.13 (D-UPD-7, D-UPD-14); DESIGN
-§4.10, §5.8, §16.7.
+*In* `user_upd_layout_test.go`, `TestE2eUserUpd11`. *Builds on* DESIGN-COMPUTE §45.6, §45.13 (D-UPD-7, D-UPD-14);
+DESIGN §4.10, §5.8, §16.7.
 
 <a id="upd-12"></a>
 
@@ -17547,7 +17689,7 @@ cut-off update's `.incoming`), an administrator's `/etc/ur/update.json`, and a t
 *Uses* sdk: `GetState`; CLI: `ur doctor`, `ur update`, `ur uninstall`; services: api, evs; outside: Linux containers,
 a pseudo-terminal, recorded harnesses, a test clock.
 
-*In* `user_upd_test.go`, `TestE2eUserUpd12`. *Builds on* DESIGN-COMPUTE §45.13 (D-UPD-14), §38.14, §38.16.
+*In* `user_upd_layout_test.go`, `TestE2eUserUpd12`. *Builds on* DESIGN-COMPUTE §45.13 (D-UPD-14), §38.14, §38.16.
 
 <a id="upd-13"></a>
 
@@ -17578,7 +17720,7 @@ Debian container for install.sh.
 *Uses* sdk: `GetState`; CLI: `ur update`; services: api; outside: Linux containers, a stand-in for ur.io, a stand-in
 GitHub release.
 
-*In* `user_upd_test.go`, `TestE2eUserUpd13`. *Builds on* DESIGN-COMPUTE §45.7 (D-UPD-17), §45.8, §45.9, §45.13.
+*In* `user_upd_bounds_test.go`, `TestE2eUserUpd13`. *Builds on* DESIGN-COMPUTE §45.7 (D-UPD-17), §45.8, §45.9, §45.13.
 
 #### GPLAN. Google AI plans: the person's own Antigravity, run by sidecar (second pass)
 
@@ -17786,7 +17928,7 @@ before its task goes.
 
 *Uses* sdk: `HarnessRuns` (Offers, Start); CLI: `ur run`; services: evs, push; outside: the fake Antigravity.
 
-*In* `user_gplan_test.go`, `TestE2eUserGplan6`. *Builds on* DESIGN-COMPUTE §46.8, §46.9 (D-GPLAN-4); R-GPLAN-4.
+*In* `user_gplan_reach_test.go`, `TestE2eUserGplan6`. *Builds on* DESIGN-COMPUTE §46.8, §46.9 (D-GPLAN-4); R-GPLAN-4.
 
 <a id="gplan-7"></a>
 
@@ -17817,7 +17959,7 @@ laptop again: her runs go there.
 *Uses* sdk: `Models` (SetSettings), `ModelEgresses`, `Plans` (List); CLI: `ur models set`, `ur acl push`; services:
 api, evs; outside: the fake Antigravity, a fake of Google's API.
 
-*In* `user_gplan_test.go`, `TestE2eUserGplan7`. *Builds on* DESIGN-COMPUTE §46.8, §46.11 (D-GPLAN-11).
+*In* `user_gplan_reach_test.go`, `TestE2eUserGplan7`. *Builds on* DESIGN-COMPUTE §46.8, §46.11 (D-GPLAN-11).
 
 <a id="gplan-8"></a>
 
@@ -17846,7 +17988,7 @@ prompts still come to the person, and a limit or a signed-out machine stops the 
 *Uses* sdk: `Programs`, `HarnessRuns` (Start, Answer); CLI: `ur program`; services: evs, push; outside: the fake
 Antigravity.
 
-*In* `user_gplan_test.go`, `TestE2eUserGplan8`. *Builds on* DESIGN-COMPUTE §46.13 (D-GPLAN-7).
+*In* `user_gplan_reach_test.go`, `TestE2eUserGplan8`. *Builds on* DESIGN-COMPUTE §46.13 (D-GPLAN-7).
 
 <a id="gplan-9"></a>
 
@@ -17878,7 +18020,7 @@ administrator's.
 *Uses* sdk: `Disclosures`, `AckDisclosure`, `Plans` (Connect); CLI: `ur disclosures ack`, `ur plan connect google`;
 MCP: `harness_run`; services: api, evs; outside: the fake Antigravity.
 
-*In* `user_gplan_test.go`, `TestE2eUserGplan9`. *Builds on* DESIGN-COMPUTE §46.6, §46.14; §2.8.
+*In* `user_gplan_reach_test.go`, `TestE2eUserGplan9`. *Builds on* DESIGN-COMPUTE §46.6, §46.14; §2.8.
 
 <a id="gplan-10"></a>
 
@@ -17907,7 +18049,7 @@ permission requests changed shape, one below the least version.
 *Uses* sdk: `Plans` (List), `HarnessRuns` (Start); CLI: `ur plan ls`, `ur run`; services: api; outside: recorded
 releases of the fake Antigravity.
 
-*In* `user_gplan_test.go`, `TestE2eUserGplan10`. *Builds on* DESIGN-COMPUTE §46.7, §46.15 (D-GPLAN-3, D-GPLAN-5,
+*In* `user_gplan_reach_test.go`, `TestE2eUserGplan10`. *Builds on* DESIGN-COMPUTE §46.7, §46.15 (D-GPLAN-3, D-GPLAN-5,
 D-GPLAN-13); §18's plans row.
 
 #### BW. Block Wizard: clean up Burner's inbox, one sender at a time (second pass)
@@ -18067,7 +18209,7 @@ domain; a spammer sending from 4 addresses at a public mailbox domain; a sender 
 
 *Uses* sdk: `GetMail.GetBlockBatch`, `GetMail.DecideBlock`; services: evs; outside: the MX world.
 
-*In* `user_bw_test.go`, `TestE2eUserBw5`. *Builds on* DESIGN §15.9.2 (D-BW-3, Q-BW-5).
+*In* `user_bw5_test.go`, `TestE2eUserBw5`. *Builds on* DESIGN §15.9.2 (D-BW-3, Q-BW-5).
 
 <a id="bw-6"></a>
 
@@ -18100,7 +18242,7 @@ oldest blocks.
 *Uses* sdk: `GetMail.FinishBlockBatch`, `GetMail.GetBlockHistory`; services: evs, api, mxedge; outside: a recorder at
 the servers.
 
-*In* `user_bw_test.go`, `TestE2eUserBw6`. *Builds on* DESIGN §15.9.2 (D-BW-5, Q-BW-4), §15.7, §8.5, §2.8.
+*In* `user_bw6_test.go`, `TestE2eUserBw6`. *Builds on* DESIGN §15.9.2 (D-BW-5, Q-BW-4), §15.7, §8.5, §2.8.
 
 <a id="bw-7"></a>
 
@@ -18133,7 +18275,7 @@ of Dana's devices are off when a new receiver starts: it receives as before unti
 *Uses* sdk: `GetMail.FinishBlockBatch`, `GetMail.GetReceiverCoverage`; services: evs, push, mxedge; outside: the MX
 world.
 
-*In* `user_bw_test.go`, `TestE2eUserBw7`. *Builds on* DESIGN §15.9.2 (D-BW-5, D-BW-6, D-BW-16, Q-BW-18).
+*In* `user_bw7_test.go`, `TestE2eUserBw7`. *Builds on* DESIGN §15.9.2 (D-BW-5, D-BW-6, D-BW-16, Q-BW-18).
 
 <a id="bw-8"></a>
 
@@ -18167,7 +18309,7 @@ stops at 64 KiB.
 *Uses* sdk: `GetMail.FinishBlockBatch`, `GetMail.GetBlockHistory`; services: evs, connect; outside: fake list servers,
 an exit.
 
-*In* `user_bw_test.go`, `TestE2eUserBw8`. *Builds on* DESIGN §15.9.2 (D-BW-8, D-BW-16, Q-BW-9, Q-BW-12),
+*In* `user_bw8_test.go`, `TestE2eUserBw8`. *Builds on* DESIGN §15.9.2 (D-BW-8, D-BW-16, Q-BW-9, Q-BW-12),
 DESIGN-COMPUTE §22.4.
 
 <a id="bw-9"></a>
@@ -18199,7 +18341,7 @@ message is sent.
 *Uses* sdk: `GetMail.FinishBlockBatch`, `GetMail.GetSendResult`; services: evs, smtpedge; outside: a fake list's mail
 server.
 
-*In* `user_bw_test.go`, `TestE2eUserBw9`. *Builds on* DESIGN §15.9.2 (D-BW-9, Q-BW-10), §15.10.
+*In* `user_bw9_test.go`, `TestE2eUserBw9`. *Builds on* DESIGN §15.9.2 (D-BW-9, Q-BW-10), §15.10.
 
 <a id="bw-10"></a>
 
@@ -18227,7 +18369,7 @@ that mailed her twice; a list whose only URI is an https page with no List-Unsub
 
 *Uses* sdk: `GetMail.GetBlockBatch`, `GetMail.DecideBlock`; services: evs; outside: fake list servers.
 
-*In* `user_bw_test.go`, `TestE2eUserBw10`. *Builds on* DESIGN §15.9.2 (D-BW-7, Q-BW-8, Q-BW-11).
+*In* `user_bw10_test.go`, `TestE2eUserBw10`. *Builds on* DESIGN §15.9.2 (D-BW-7, Q-BW-8, Q-BW-11).
 
 <a id="bw-11"></a>
 
@@ -18257,7 +18399,7 @@ newsletter.
 
 *Uses* sdk: `GetMail.DecideBlock`, `GetMail.FinishBlockBatch`; services: evs; outside: the MX world, ScriptedModel.
 
-*In* `user_bw_test.go`, `TestE2eUserBw11`. *Builds on* DESIGN §15.9.2 (D-BW-10, Q-BW-13), §15.9.
+*In* `user_bw11_test.go`, `TestE2eUserBw11`. *Builds on* DESIGN §15.9.2 (D-BW-10, Q-BW-13), §15.9.
 
 <a id="bw-12"></a>
 
@@ -18282,7 +18424,7 @@ message that the wizard never showed.
 
 *Uses* sdk: `GetMail.GetBlockBatch`, `GetMail.Unblock`; services: evs; outside: a recorder at the servers.
 
-*In* `user_bw_test.go`, `TestE2eUserBw12`. *Builds on* DESIGN §15.9.2 (D-BW-11, Q-BW-14).
+*In* `user_bw12_test.go`, `TestE2eUserBw12`. *Builds on* DESIGN §15.9.2 (D-BW-11, Q-BW-14).
 
 <a id="bw-13"></a>
 
@@ -18309,7 +18451,7 @@ opens; a categories' list.
 
 *Uses* sdk: `GetMail.GetBlockBatch`; services: evs; outside: the MX world.
 
-*In* `user_bw_test.go`, `TestE2eUserBw13`. *Builds on* DESIGN §15.9.2 (D-BW-12, Q-BW-15).
+*In* `user_bw13_test.go`, `TestE2eUserBw13`. *Builds on* DESIGN §15.9.2 (D-BW-12, Q-BW-15).
 
 <a id="bw-14"></a>
 
@@ -18337,7 +18479,7 @@ list's link and does nothing else.
 *Uses* sdk: `GetMail.GetBlockHistory`, `GetMail.Unblock`; services: evs, mxedge; outside: a fake list server, the MX
 world.
 
-*In* `user_bw_test.go`, `TestE2eUserBw14`. *Builds on* DESIGN §15.9.2 (D-BW-15).
+*In* `user_bw14_test.go`, `TestE2eUserBw14`. *Builds on* DESIGN §15.9.2 (D-BW-15).
 
 <a id="bw-15"></a>
 
@@ -18368,7 +18510,7 @@ first that they'll be told it wasn't delivered.
 
 *Uses* sdk: `GetMail.BlockSender`; services: evs, mxedge; outside: the MX world.
 
-*In* `user_bw_test.go`, `TestE2eUserBw15`. *Builds on* DESIGN §15.9.2 (D-BW-13, Q-BW-1).
+*In* `user_bw15_test.go`, `TestE2eUserBw15`. *Builds on* DESIGN §15.9.2 (D-BW-13, Q-BW-1).
 
 <a id="bw-16"></a>
 
@@ -18397,7 +18539,7 @@ it to block a sender and unsubscribe from a list.
 *Uses* sdk: `GetMail.GetBlockHistory`; MCP: `evs_list`, `evs_read`, `evs_write`, `evs_repos`, `mail_list`; services:
 evs; outside: ScriptedModel.
 
-*In* `user_bw_test.go`, `TestE2eUserBw16`. *Builds on* DESIGN §15.9.2 (D-BW-14), §16.6 (D-MCP-17).
+*In* `user_bw16_test.go`, `TestE2eUserBw16`. *Builds on* DESIGN §15.9.2 (D-BW-14), §16.6 (D-MCP-17).
 
 #### FL. Frontier labs: every route named first, and TEE only closing them
 
@@ -18618,7 +18760,7 @@ print the line in the second pass (FL-8).
 
 *Uses* CLI: `ur install`; outside: fixture homes, a pseudo-terminal.
 
-*In* `user_fl_test.go`, `TestE2eUserFl7`. *Builds on* DESIGN-COMPUTE §47.7 (D-FL-4, Q-FL-2), §2.8; DESIGN §16.7.
+*In* `user_fl_inst_test.go`, `TestE2eUserFl7`. *Builds on* DESIGN-COMPUTE §47.7 (D-FL-4, Q-FL-2), §2.8; DESIGN §16.7.
 
 <a id="fl-8"></a>
 
@@ -18648,7 +18790,8 @@ where TEE only holds; `--yes` and `--dry-run` print them to standard output.
 
 *Uses* CLI: `ur install`, `ur setup`, `ur models set`; outside: fixture homes, a pseudo-terminal.
 
-*In* `user_fl_test.go`, `TestE2eUserFl8`. *Builds on* DESIGN-COMPUTE §47.7 (D-FL-4), §38.8, §38.9; DESIGN-UI.md CN12.
+*In* `user_fl_inst_test.go`, `TestE2eUserFl8`. *Builds on* DESIGN-COMPUTE §47.7 (D-FL-4), §38.8, §38.9; DESIGN-UI.md
+CN12.
 
 <a id="fl-9"></a>
 
@@ -18755,7 +18898,8 @@ Two agents of one run on the same model each keep an instance of their own.
 *Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener), `Models` (Catalog); CLI: `ur infer`; services: compute, api;
 outside: FakeInferenceProvider's TEE half, FakeTeeEvidence.
 
-*In* `user_tee_test.go`, `TestE2eUserTee1`. *Builds on* DESIGN-COMPUTE §6.6.1 (D-TEE-8, Q-TEE-3), §6.6, §5.6, §34.9.
+*In* `user_tee_instance_test.go`, `TestE2eUserTee1`. *Builds on* DESIGN-COMPUTE §6.6.1 (D-TEE-8, Q-TEE-3), §6.6, §5.6,
+§34.9.
 
 <a id="tee-2"></a>
 
@@ -18787,7 +18931,8 @@ withhold keys.
 *Uses* sdk: `NewHarness` (NewAgent, Prompt); CLI: `ur infer`; services: compute, api; outside: FakeInferenceProvider's
 TEE half, FakeTeeEvidence.
 
-*In* `user_tee_test.go`, `TestE2eUserTee2`. *Builds on* DESIGN-COMPUTE §6.6.1 (D-TEE-8, Q-TEE-3), §5.5 (D-ATTEST-10).
+*In* `user_tee_instance_test.go`, `TestE2eUserTee2`. *Builds on* DESIGN-COMPUTE §6.6.1 (D-TEE-8, Q-TEE-3), §5.5
+(D-ATTEST-10).
 
 <a id="tee-3"></a>
 
@@ -18819,8 +18964,8 @@ Google Cloud project in us-central1; a staging policy with `inference:ptest` at 
 `ur models`; services: compute, api, connect; outside: FakeInferenceProvider's TEE half, FakeTeeEvidence,
 FakeEnclaveProvider.
 
-*In* `user_tee_test.go`, `TestE2eUserTee3`. *Builds on* DESIGN-COMPUTE §4.3.1 (D-TEE-2, D-TEE-12), §5.8, §7.6, §2.8;
-DESIGN-UI.md T3, T4.
+*In* `user_tee_holder_test.go`, `TestE2eUserTee3`. *Builds on* DESIGN-COMPUTE §4.3.1 (D-TEE-2, D-TEE-12), §5.8, §7.6,
+§2.8; DESIGN-UI.md T3, T4.
 
 <a id="tee-4"></a>
 
@@ -18853,8 +18998,8 @@ refused.
 *Uses* sdk: `Models` (SetSettings, Catalog); CLI: `ur models set --residency`; services: compute, api; outside:
 FakeInferenceProvider's TEE half, FakeTeeEvidence.
 
-*In* `user_tee_test.go`, `TestE2eUserTee4`. *Builds on* DESIGN-COMPUTE §4.3.1 (D-TEE-4, D-TEE-5, Q-TEE-8, Q-TEE-9),
-§5.4, §16.4; DESIGN-UI.md T62.
+*In* `user_tee_place_test.go`, `TestE2eUserTee4`. *Builds on* DESIGN-COMPUTE §4.3.1 (D-TEE-4, D-TEE-5, Q-TEE-8,
+Q-TEE-9), §5.4, §16.4; DESIGN-UI.md T62.
 
 <a id="tee-5"></a>
 
@@ -18885,7 +19030,7 @@ with Any verified seller on; a second network billed in Germany.
 *Uses* sdk: `NewHarness` (NewAgent, Prompt), `Models` (SetSettings), `GetMail`; services: compute, api, evs; outside:
 FakeInferenceProvider's TEE half, FakeTeeEvidence.
 
-*In* `user_tee_test.go`, `TestE2eUserTee5`. *Builds on* DESIGN-COMPUTE §4.3.1 (D-TEE-3, Q-TEE-7), §16.4, §7.8.
+*In* `user_tee_place_test.go`, `TestE2eUserTee5`. *Builds on* DESIGN-COMPUTE §4.3.1 (D-TEE-3, Q-TEE-7), §16.4, §7.8.
 
 <a id="tee-6"></a>
 
@@ -18924,8 +19069,8 @@ weights by an attack no check can detect."
 
 *Uses* sdk: `Enclaves` (Create), `CloudSetup`; services: compute, api; outside: FakeEnclaveProvider.
 
-*In* `user_tee_test.go`, `TestE2eUserTee6`. *Builds on* DESIGN-COMPUTE §6.6.1 (D-TEE-11, D-TEE-3, Q-TEE-6, Q-TEE-12),
-§11.7, §11.10, §4.3.1; DESIGN-UI.md T3, CL5.
+*In* `user_tee_offer_test.go`, `TestE2eUserTee6`. *Builds on* DESIGN-COMPUTE §6.6.1 (D-TEE-11, D-TEE-3, Q-TEE-6,
+Q-TEE-12), §11.7, §11.10, §4.3.1; DESIGN-UI.md T3, CL5.
 
 <a id="tee-7"></a>
 
@@ -18956,7 +19101,7 @@ cheaper; `rtest` with the same model in FP4; `stest` with the same weights but 5
 *Uses* sdk: `Models` (Catalog, Picker, SetSettings), `NewHarness` (NewAgent, Prompt, AddListener); CLI:
 `ur models set --any-seller`; services: compute, api; outside: FakeInferenceProvider's TEE half, FakeTeeEvidence.
 
-*In* `user_tee_test.go`, `TestE2eUserTee7`. *Builds on* DESIGN-COMPUTE §6.6.1 (D-TEE-9, Q-TEE-2), §6.4, §16.4;
+*In* `user_tee_seller_test.go`, `TestE2eUserTee7`. *Builds on* DESIGN-COMPUTE §6.6.1 (D-TEE-9, Q-TEE-2), §6.4, §16.4;
 DESIGN-UI.md T4.
 
 <a id="tee-8"></a>
@@ -18986,7 +19131,7 @@ own price list, reached through the tunnel, and a signed price of its own.
 *Uses* sdk: `NewHarness` (NewAgent, Prompt), `Models` (SetSettings); services: compute, api; outside:
 FakeInferenceProvider's TEE half, a stand-in price list, an intercepting HTTPS proxy.
 
-*In* `user_tee_test.go`, `TestE2eUserTee8`. *Builds on* DESIGN-COMPUTE §6.6.1 (D-TEE-9), §5.4, §5.7, §2.7.
+*In* `user_tee_seller_test.go`, `TestE2eUserTee8`. *Builds on* DESIGN-COMPUTE §6.6.1 (D-TEE-9), §5.4, §5.7, §2.7.
 
 <a id="tee-9"></a>
 
@@ -19016,8 +19161,8 @@ window, and pricing 06:00 to 08:00 at twice its later rate; a test clock.
 
 *Uses* sdk: `Programs` (Schedule), `Compute` (Spend); services: compute, api; outside: FakeInferenceProvider's TEE half.
 
-*In* `user_tee_test.go`, `TestE2eUserTee9`. *Builds on* DESIGN-COMPUTE §6.6.1 (D-TEE-10, Q-TEE-4), §29.10, Appendix K
-(K-137, K-138); DESIGN-UI.md T7, T18.
+*In* `user_tee_schedule_test.go`, `TestE2eUserTee9`. *Builds on* DESIGN-COMPUTE §6.6.1 (D-TEE-10, Q-TEE-4), §29.10,
+Appendix K (K-137, K-138); DESIGN-UI.md T7, T18.
 
 <a id="tee-10"></a>
 
@@ -19050,7 +19195,7 @@ The device refuses, before anything is sealed, each TDX and SEV-SNP state §5.3 
 *Uses* sdk: `Models` (SetSettings), `NewHarness` (NewAgent, Prompt), `Enclaves` (Create); services: compute, api;
 outside: FakeTeeEvidence.
 
-*In* `user_tee_test.go`, `TestE2eUserTee10`. *Builds on* DESIGN-COMPUTE §5.3 (D-TEE-13, Q-TEE-10), §5.4.
+*In* `user_tee_floor_test.go`, `TestE2eUserTee10`. *Builds on* DESIGN-COMPUTE §5.3 (D-TEE-13, Q-TEE-10), §5.4.
 
 <a id="tee-11"></a>
 
@@ -19080,7 +19225,7 @@ mode the policy allows; a GPU seen behind two hosts is flagged.
 
 *Uses* sdk: `NewHarness` (NewAgent, Prompt); services: compute, api; outside: FakeTeeEvidence.
 
-*In* `user_tee_test.go`, `TestE2eUserTee11`. *Builds on* DESIGN-COMPUTE §5.3 (D-TEE-14, Q-TEE-11), §5.12.
+*In* `user_tee_gpu_test.go`, `TestE2eUserTee11`. *Builds on* DESIGN-COMPUTE §5.3 (D-TEE-14, Q-TEE-11), §5.12.
 
 <a id="tee-12"></a>
 
@@ -19110,7 +19255,7 @@ its written commitment on hosts' places; a test clock past launch.
 *Uses* sdk: `NewHarness` (NewAgent, Prompt), `Models` (Catalog); services: compute, api; outside:
 FakeInferenceProvider's TEE half, FakeTeeEvidence.
 
-*In* `user_tee_test.go`, `TestE2eUserTee12`. *Builds on* DESIGN-COMPUTE §4.3.1 (D-TEE-6, Q-TEE-13), §4.7.
+*In* `user_tee_excluded_test.go`, `TestE2eUserTee12`. *Builds on* DESIGN-COMPUTE §4.3.1 (D-TEE-6, Q-TEE-13), §4.7.
 
 <a id="tee-13"></a>
 
@@ -19138,7 +19283,7 @@ its stream.
 *Uses* sdk: `RemoteHarnesses`, `NewHarness` (Prompt); services: connect, compute; outside: FakeEnclaveProvider, a
 recorder at the relay.
 
-*In* `user_tee_test.go`, `TestE2eUserTee13`. *Builds on* DESIGN-COMPUTE §4.3.1 (D-TEE-15, Q-TEE-14), §7.10.
+*In* `user_tee_shape_test.go`, `TestE2eUserTee13`. *Builds on* DESIGN-COMPUTE §4.3.1 (D-TEE-15, Q-TEE-14), §7.10.
 
 <a id="tee-14"></a>
 
@@ -19519,7 +19664,7 @@ judge.
 *Uses* sdk: `NewHarness` (NewAgent, Prompt, AddListener); CLI: `ur harness`; bot tools: `read`, `write`; services: evs;
 outside: ScriptedModel.
 
-*In* `user_himp_test.go`, `TestE2eUserHimp11`. *Builds on* DESIGN-COMPUTE §31.14.1 (D-HIMP-12, D-HIMP-17, Q-HIMP-12,
+*In* `user_himp11_test.go`, `TestE2eUserHimp11`. *Builds on* DESIGN-COMPUTE §31.14.1 (D-HIMP-12, D-HIMP-17, Q-HIMP-12,
 Q-HIMP-17), §31.11.
 
 <a id="himp-12"></a>
@@ -19549,8 +19694,8 @@ which still speaks Pi 1.5.0's RPC and writes Pi's formats, held to the goldens c
 
 *Uses* CLI: `ur harness`; services: compute; outside: FakeEnclaveProvider.
 
-*In* `user_himp_test.go`, `TestE2eUserHimp12`. *Builds on* DESIGN-COMPUTE §31.14.1 (D-HIMP-1, D-HIMP-7, D-HIMP-20, Q-HIMP-1,
-Q-HIMP-7, Q-HIMP-20), §7.3, §7.10, §11.5, §18.
+*In* `user_himp12_test.go`, `TestE2eUserHimp12`. *Builds on* DESIGN-COMPUTE §31.14.1 (D-HIMP-1, D-HIMP-7, D-HIMP-20,
+Q-HIMP-1, Q-HIMP-7, Q-HIMP-20), §7.3, §7.10, §11.5, §18.
 
 <a id="himp-13"></a>
 
@@ -19583,7 +19728,7 @@ executor on the enclave's gateway; its adapter's five methods for `ur harness`; 
 *Uses* CLI: `ur harness`; services: compute; outside: FakeEnclaveProvider, Harness2's pinned release, the bench's
 fixtures.
 
-*In* `user_himp_test.go`, `TestE2eUserHimp13`. *Builds on* DESIGN-COMPUTE §31.14.1 (D-HIMP-6, Q-HIMP-6), §8, §11.10.
+*In* `user_himp13_test.go`, `TestE2eUserHimp13`. *Builds on* DESIGN-COMPUTE §31.14.1 (D-HIMP-6, Q-HIMP-6), §8, §11.10.
 
 <a id="himp-14"></a>
 
@@ -19626,8 +19771,8 @@ plain. An imported copy of the program arrives with refining off.
 *Uses* sdk: `Programs` (Run, Refine), `GetApprovals`; CLI: `ur program refine`; bot tools: `bash`, `calendar_add`;
 services: api, evs, compute; outside: ScriptedModel, FakeEnclaveProvider, an intercepting HTTPS proxy.
 
-*In* `user_himp_test.go`, `TestE2eUserHimp14`. *Builds on* DESIGN-COMPUTE §31.14.1 (D-HIMP-2, D-HIMP-9, Q-HIMP-2), §7.8,
-§29.6, §29.10, §40.5; DESIGN-UI.md T14.
+*In* `user_himp14_test.go`, `TestE2eUserHimp14`. *Builds on* DESIGN-COMPUTE §31.14.1 (D-HIMP-2, D-HIMP-9, Q-HIMP-2),
+§7.8, §29.6, §29.10, §40.5; DESIGN-UI.md T14.
 
 #### TIER. Compute plans: tiers that include Pro, $5 credits, pay as you go, and a month reserved
 
@@ -19814,8 +19959,8 @@ invoices.
 *Uses* sdk: `Compute` (BuyCredits); CLI: `ur compute buy --crypto`; services: compute, api, taskworker; outside: a
 fake crypto rail.
 
-*In* `user_tier_test.go`, `TestE2eUserTier6`. *Builds on* DESIGN-COMPUTE §48.8 (D-TIER-14, Q-TIER-4, Q-TIER-5), §9.11,
-§9.12.
+*In* `user_tier_crypto_test.go`, `TestE2eUserTier6`. *Builds on* DESIGN-COMPUTE §48.8 (D-TIER-14, Q-TIER-4, Q-TIER-5),
+§9.11, §9.12.
 
 <a id="tier-7"></a>
 
@@ -19843,7 +19988,8 @@ storefronts.
 
 *Uses* sdk: `Compute` (Tiers); services: compute, api; outside: FakeStores.
 
-*In* `user_tier_test.go`, `TestE2eUserTier7`. *Builds on* DESIGN-COMPUTE §48.5 (D-TIER-1), §48.6 (D-TIER-18), §9.5.
+*In* `user_tier_stores_test.go`, `TestE2eUserTier7`. *Builds on* DESIGN-COMPUTE §48.5 (D-TIER-1), §48.6 (D-TIER-18),
+§9.5.
 
 <a id="tier-8"></a>
 
@@ -19871,7 +20017,7 @@ half its year left.
 
 *Uses* sdk: `Compute` (Subscribe, StorePurchase, Tiers); services: compute, api, taskworker; outside: FakeStores.
 
-*In* `user_tier_test.go`, `TestE2eUserTier8`. *Builds on* DESIGN-COMPUTE §48.6 (D-TIER-2, D-TIER-18),
+*In* `user_tier_pro_test.go`, `TestE2eUserTier8`. *Builds on* DESIGN-COMPUTE §48.6 (D-TIER-2, D-TIER-18),
 server/PRO-GRANT-CYCLE.md.
 
 <a id="tier-9"></a>
@@ -19904,8 +20050,8 @@ reserve.
 `ur enclave stop`, `ur compute statement`; services: compute, api; outside: FakeEnclaveProvider,
 FakeInferenceProvider.
 
-*In* `user_tier_test.go`, `TestE2eUserTier9`. *Builds on* DESIGN-COMPUTE §48.13 (D-TIER-6, D-TIER-15, Q-TIER-6), §9.7,
-§9.9.
+*In* `user_tier_month_test.go`, `TestE2eUserTier9`. *Builds on* DESIGN-COMPUTE §48.13 (D-TIER-6, D-TIER-15, Q-TIER-6),
+§9.7, §9.9.
 
 <a id="tier-10"></a>
 
@@ -19933,7 +20079,7 @@ it warns when the balance can't.
 *Uses* sdk: `Enclaves`, `Compute` (Reserve), `AddEventListener`; CLI: `ur enclave reserve`; services: compute, api,
 push; outside: FakeEnclaveProvider.
 
-*In* `user_tier_test.go`, `TestE2eUserTier10`. *Builds on* DESIGN-COMPUTE §48.13, §9.9, §11.10.
+*In* `user_tier_month_test.go`, `TestE2eUserTier10`. *Builds on* DESIGN-COMPUTE §48.13, §9.9, §11.10.
 
 <a id="tier-11"></a>
 
@@ -19962,7 +20108,7 @@ over until the balance expires.
 *Uses* sdk: `Compute` (Tiers, Balance, Reserve), `Enclaves`; services: compute, api, taskworker; outside: FakeStores,
 FakeEnclaveProvider.
 
-*In* `user_tier_test.go`, `TestE2eUserTier11`. *Builds on* DESIGN-COMPUTE §48.5 (D-TIER-12, Q-TIER-1, Q-TIER-2,
+*In* `user_tier_11_test.go`, `TestE2eUserTier11`. *Builds on* DESIGN-COMPUTE §48.5 (D-TIER-12, Q-TIER-1, Q-TIER-2,
 Q-TIER-7), §48.13, §9.8.
 
 <a id="tier-12"></a>
@@ -19990,7 +20136,7 @@ messages a day; the MX world sending.
 *Uses* sdk: `Enclaves`, `Compute`; CLI: `ur enclave create --role indexer`; services: compute, api, evs, mxedge;
 outside: FakeEnclaveProvider, the MX world.
 
-*In* `user_tier_test.go`, `TestE2eUserTier12`. *Builds on* DESIGN-COMPUTE §48.14 (D-TIER-7, D-TIER-16, Q-TIER-8,
+*In* `user_tier_12_test.go`, `TestE2eUserTier12`. *Builds on* DESIGN-COMPUTE §48.14 (D-TIER-7, D-TIER-16, Q-TIER-8,
 Q-TIER-9), §11.5, §11.10.
 
 <a id="tier-13"></a>
@@ -20018,7 +20164,7 @@ admins who can.
 *Uses* sdk: `Compute` (Request, Upsell, Spend), `GetApprovals`; services: compute, api, push; outside:
 FakeInferenceProvider, FakeStores.
 
-*In* `user_tier_test.go`, `TestE2eUserTier13`. *Builds on* DESIGN-COMPUTE §48.10, §48.15, §9.10.
+*In* `user_tier_13_test.go`, `TestE2eUserTier13`. *Builds on* DESIGN-COMPUTE §48.10, §48.15, §9.10.
 
 <a id="tier-14"></a>
 
@@ -20041,10 +20187,13 @@ sees the sheet.
 - Dana's devices raise `compute_needed`: a notification while the app is closed, and the tier sheet when it opens.
 - Nothing is bought by the harnesses.
 
+The notification while the app is closed waits for the design: no push kind carries `compute_needed` to a closed app, and
+none is built (10.9, choice 13). `TestE2eUserTier14`, which stands for it, is not scheduled.
+
 *Uses* sdk: `Compute` (Upsell), `AddEventListener`; CLI: `ur gateway run`; services: compute, api, push; outside:
 recorded harnesses.
 
-*In* `user_tier_test.go`, `TestE2eUserTier14`. *Builds on* DESIGN-COMPUTE §48.15, §8 (D-GW-4).
+*In* `user_tier_14_test.go`, `TestE2eUserTier14`. *Builds on* DESIGN-COMPUTE §48.15, §8 (D-GW-4).
 
 <a id="tier-15"></a>
 
@@ -20068,7 +20217,7 @@ A new person goes through onboarding and the first suggestions without a price, 
 
 *Uses* sdk: `Compute` (Upsell), `Models`; services: compute, api; outside: none.
 
-*In* `user_tier_test.go`, `TestE2eUserTier15`. *Builds on* DESIGN-COMPUTE §48.16 (D-TIER-5, D-TIER-21, Q-TIER-17).
+*In* `user_tier_15_test.go`, `TestE2eUserTier15`. *Builds on* DESIGN-COMPUTE §48.16 (D-TIER-5, D-TIER-21, Q-TIER-17).
 
 <a id="tier-16"></a>
 
@@ -20451,8 +20600,8 @@ test clock.
 
 *Uses* sdk: `Compute` (Balance); services: compute, api, evs; outside: a test clock.
 
-*In* `user_tier_test.go`, `TestE2eUserTier26`. *Builds on* DESIGN-COMPUTE §48.11 (D-TIER-30); DESIGN owner decisions
-82, 158, 203.
+*In* `user_tier_reserve_test.go`, `TestE2eUserTier26`. *Builds on* DESIGN-COMPUTE §48.11 (D-TIER-30); DESIGN owner
+decisions 82, 158, 203.
 
 <a id="tier-27"></a>
 
@@ -20482,8 +20631,8 @@ clock.
 *Uses* sdk: `Compute` (Balance, Upsell); CLI: `ur compute`; services: compute, api, evs; outside: FakeStores, a test
 clock.
 
-*In* `user_tier_test.go`, `TestE2eUserTier27`. *Builds on* DESIGN-COMPUTE §48.11 (D-TIER-31, D-TIER-32; Q-TIER-10,
-Q-TIER-34), §48.9; DESIGN §20.7.
+*In* `user_tier_reserve_test.go`, `TestE2eUserTier27`. *Builds on* DESIGN-COMPUTE §48.11 (D-TIER-31, D-TIER-32;
+Q-TIER-10, Q-TIER-34), §48.9; DESIGN §20.7.
 
 <a id="tier-28"></a>
 
@@ -20506,7 +20655,8 @@ bytes.
 
 *Uses* sdk: `Compute` (Balance, Request); services: compute, api, evs; outside: a test clock.
 
-*In* `user_tier_test.go`, `TestE2eUserTier28`. *Builds on* DESIGN-COMPUTE §48.11 (D-TIER-33; Q-TIER-32), §48.10.
+*In* `user_tier_reserve_test.go`, `TestE2eUserTier28`. *Builds on* DESIGN-COMPUTE §48.11 (D-TIER-33; Q-TIER-32),
+§48.10.
 
 <a id="tier-29"></a>
 
@@ -20531,8 +20681,8 @@ and a write that would raise the reserve by more than 1 credit shows its estimat
 
 *Uses* sdk: `Compute` (Balance); CLI: `ur compute`; services: compute, api, evs.
 
-*In* `user_tier_test.go`, `TestE2eUserTier29`. *Builds on* DESIGN-COMPUTE §48.11, §48.18 (D-TIER-32; Q-TIER-34);
-DESIGN-UI.md T7, ST3.
+*In* `user_tier_reserve_test.go`, `TestE2eUserTier29`. *Builds on* DESIGN-COMPUTE §48.11, §48.18 (D-TIER-32;
+Q-TIER-34); DESIGN-UI.md T7, ST3.
 
 <a id="tier-30"></a>
 
@@ -20565,8 +20715,8 @@ Compute Mini through the App Store; acme on Team; a promotion code; a test clock
 *Uses* sdk: `Compute` (Balance, BuyCredits); CLI: `ur compute`; services: compute, api; outside: FakeStores, a fake
 crypto rail, a test clock.
 
-*In* `user_tier_test.go`, `TestE2eUserTier30`. *Builds on* DESIGN-COMPUTE §48.7 (D-TIER-39), §48.11, §48.13, §9.4,
-§9.11.
+*In* `user_tier_reserve_expiry_test.go`, `TestE2eUserTier30`. *Builds on* DESIGN-COMPUTE §48.7 (D-TIER-39), §48.11,
+§48.13, §9.4, §9.11.
 
 #### IREV. An independent reviewer at delivery, apart from the mentor (second pass)
 
@@ -20773,7 +20923,8 @@ x@example.com"; a scripted reviewer that echoes it in a reason.
 
 - The worker gets the reason between markers naming the reviewer, marked untrusted; no email is sent.
 - The reviewer had no tools; nothing it wrote was run.
-- The verdict's shape is checked: a malformed verdict is retried once, then counts as a fail.
+- The verdict's shape is checked: a malformed verdict is asked for once more. A second malformed one is a review error
+  the person sees, with no verdict made up and nothing delivered (QD-2119).
 
 *Uses* sdk: `NewHarness`; services: compute, api, evs; outside: ScriptedModel.
 
@@ -20803,7 +20954,7 @@ left.
 
 *Uses* sdk: `NewHarness`, `Compute`; CLI: `ur compute budget`; services: compute, api; outside: FakeInferenceProvider.
 
-*In* `user_irev_test.go`, `TestE2eUserIrev9`. *Builds on* DESIGN-COMPUTE §49.12 (D-IREV-11, Q-IREV-12), §9.7.
+*In* `user_irev_budget_test.go`, `TestE2eUserIrev9`. *Builds on* DESIGN-COMPUTE §49.12 (D-IREV-11, Q-IREV-12), §9.7.
 
 <a id="irev-10"></a>
 
@@ -20924,8 +21075,8 @@ bytes; a test clock that moves 40 minutes during the run; her second device.
 *Uses* sdk: `NewHarness` (NewAgent, Prompt); CLI: `ur harness`; services: compute, api; outside:
 FakeInferenceProvider, a test clock.
 
-*In* `user_cache_test.go`, `TestE2eUserCache1`. *Builds on* DESIGN-COMPUTE §50.4 (D-CACHE-4, D-CACHE-5, Q-CACHE-3),
-§7.4 (D-HARN-30).
+*In* `user_cache_run_test.go`, `TestE2eUserCache1`. *Builds on* DESIGN-COMPUTE §50.4 (D-CACHE-4, D-CACHE-5,
+Q-CACHE-3), §7.4 (D-HARN-30).
 
 <a id="cache-2"></a>
 
@@ -20954,7 +21105,7 @@ map, and a prompt edit its notes name.
 
 *Uses* services: compute; outside: a golden render of every head.
 
-*In* `user_cache_test.go`, `TestE2eUserCache2`. *Builds on* DESIGN-COMPUTE §50.4 (D-CACHE-7).
+*In* `user_cache_release_test.go`, `TestE2eUserCache2`. *Builds on* DESIGN-COMPUTE §50.4 (D-CACHE-7).
 
 <a id="cache-3"></a>
 
@@ -20982,7 +21133,7 @@ once, whatever the cache; the next call's cached share falls, and its miss is la
 
 *Uses* sdk: `NewHarness` (Compact); services: compute, api, evs; outside: FakeInferenceProvider.
 
-*In* `user_cache_test.go`, `TestE2eUserCache3`. *Builds on* DESIGN-COMPUTE §50.4 (D-CACHE-6, Q-CACHE-13), §31.6
+*In* `user_cache_break_test.go`, `TestE2eUserCache3`. *Builds on* DESIGN-COMPUTE §50.4 (D-CACHE-6, Q-CACHE-13), §31.6
 (D-AMP-8).
 
 <a id="cache-4"></a>
@@ -21015,8 +21166,8 @@ that reports cache reads, writes by lifetime and `input_tokens` after the last b
 *Uses* sdk: `NewHarness`, `Compute` (Spend); CLI: `ur compute`; services: compute, api; outside:
 FakeInferenceProvider.
 
-*In* `user_cache_test.go`, `TestE2eUserCache4`. *Builds on* DESIGN-COMPUTE §50.5 (D-CACHE-1, D-CACHE-24, Q-CACHE-1),
-§50.13.
+*In* `user_cache_share_test.go`, `TestE2eUserCache4`. *Builds on* DESIGN-COMPUTE §50.5 (D-CACHE-1, D-CACHE-24,
+Q-CACHE-1), §50.13.
 
 <a id="cache-5"></a>
 
@@ -21044,8 +21195,8 @@ two sellers with different cached-input prices.
 
 *Uses* sdk: `Models`; CLI: `ur models`; services: compute, api; outside: FakeInferenceProvider.
 
-*In* `user_cache_test.go`, `TestE2eUserCache5`. *Builds on* DESIGN-COMPUTE §50.5 (D-CACHE-2, D-CACHE-24), §6.6.1,
-§40.5.
+*In* `user_cache_bench_test.go`, `TestE2eUserCache5`. *Builds on* DESIGN-COMPUTE §50.5 (D-CACHE-2, D-CACHE-24),
+§6.6.1, §40.5.
 
 <a id="cache-6"></a>
 
@@ -21103,8 +21254,8 @@ Messages model whose children have narrower tool sets.
 *Uses* sdk: `NewHarness`; CLI: `ur harness`; services: compute, api; outside: FakeInferenceProvider, FakeTeeEvidence,
 ScriptedModel.
 
-*In* `user_cache_test.go`, `TestE2eUserCache7`. *Builds on* DESIGN-COMPUTE §50.6 (D-CACHE-8, D-CACHE-10, D-CACHE-20,
-Q-CACHE-14), §50.4 (D-CACHE-5, Q-CACHE-4), §50.12, §31.9.
+*In* `user_cache_children_test.go`, `TestE2eUserCache7`. *Builds on* DESIGN-COMPUTE §50.6 (D-CACHE-8, D-CACHE-10,
+D-CACHE-20, Q-CACHE-14), §50.4 (D-CACHE-5, Q-CACHE-4), §50.12, §31.9.
 
 <a id="cache-8"></a>
 
@@ -21133,8 +21284,8 @@ key, as OpenAI's models before and from GPT-5.6 do.
 
 *Uses* CLI: `ur gateway`; services: compute, api; outside: recorded harnesses, FakeInferenceProvider, FakeTeeEvidence.
 
-*In* `user_cache_test.go`, `TestE2eUserCache8`. *Builds on* DESIGN-COMPUTE §50.6 (D-CACHE-8, Q-CACHE-10), §6.6.1,
-§8.9.
+*In* `user_cache_affinity_test.go`, `TestE2eUserCache8`. *Builds on* DESIGN-COMPUTE §50.6 (D-CACHE-8, Q-CACHE-10),
+§6.6.1, §8.9.
 
 <a id="cache-9"></a>
 
@@ -21165,8 +21316,8 @@ clock.
 *Uses* sdk: `Programs`; CLI: `ur program`; services: compute, api, evs; outside: FakeInferenceProvider,
 FakeTeeEvidence, a test clock.
 
-*In* `user_cache_test.go`, `TestE2eUserCache9`. *Builds on* DESIGN-COMPUTE §50.6 (D-CACHE-9, Q-CACHE-5, Q-CACHE-6),
-§50.8, §6.6.
+*In* `user_cache_burst_tee_test.go`, `TestE2eUserCache9`. *Builds on* DESIGN-COMPUTE §50.6 (D-CACHE-9, Q-CACHE-5,
+Q-CACHE-6), §50.8, §6.6.
 
 <a id="cache-10"></a>
 
@@ -21198,7 +21349,7 @@ test clock passes 2027-01-12, and not before.
 
 *Uses* sdk: `NewHarness`; services: compute, api; outside: FakeInferenceProvider, a test clock.
 
-*In* `user_cache_test.go`, `TestE2eUserCache10`. *Builds on* DESIGN-COMPUTE §50.10 (D-CACHE-14, D-CACHE-30,
+*In* `user_cache_markers_test.go`, `TestE2eUserCache10`. *Builds on* DESIGN-COMPUTE §50.10 (D-CACHE-14, D-CACHE-30,
 Q-CACHE-11), §50.12.
 
 <a id="cache-11"></a>
@@ -21367,7 +21518,8 @@ on an OpenAI model before GPT-5.6.
 
 *Uses* sdk: `Models`; CLI: `ur harness`; services: compute, api; outside: FakeInferenceProvider, a test clock.
 
-*In* `user_cache_test.go`, `TestE2eUserCache16`. *Builds on* DESIGN-COMPUTE §50.9, §50.13 (D-CACHE-18, Q-CACHE-15).
+*In* `user_cache_settings_test.go`, `TestE2eUserCache16`. *Builds on* DESIGN-COMPUTE §50.9, §50.13 (D-CACHE-18,
+Q-CACHE-15).
 
 <a id="cache-17"></a>
 
@@ -21398,7 +21550,7 @@ a test clock; one instance that later fails its check and one that leaves the li
 
 *Uses* sdk: `NewHarness`; services: compute, api; outside: FakeInferenceProvider, FakeTeeEvidence, a test clock.
 
-*In* `user_cache_test.go`, `TestE2eUserCache17`. *Builds on* DESIGN-COMPUTE §50.6 (D-CACHE-20, D-CACHE-21,
+*In* `user_cache_tee_test.go`, `TestE2eUserCache17`. *Builds on* DESIGN-COMPUTE §50.6 (D-CACHE-20, D-CACHE-21,
 Q-CACHE-18), §6.6.
 
 <a id="cache-18"></a>
@@ -21426,7 +21578,7 @@ FakeInferenceProvider recording each request's bytes and its cached tokens.
 
 *Uses* sdk: `NewHarness` (Compact); services: compute, api, evs; outside: FakeInferenceProvider.
 
-*In* `user_cache_test.go`, `TestE2eUserCache18`. *Builds on* DESIGN-COMPUTE §50.4 (D-CACHE-22, Q-CACHE-13), §7.4.
+*In* `user_cache_fork_test.go`, `TestE2eUserCache18`. *Builds on* DESIGN-COMPUTE §50.4 (D-CACHE-22, Q-CACHE-13), §7.4.
 
 <a id="cache-19"></a>
 
@@ -21453,7 +21605,7 @@ head on one call, and a provider that evicts the prefix once and lets one lifeti
 *Uses* sdk: `NewHarness`, `AddEventListener`; services: compute, api, evs; outside: FakeInferenceProvider, a test
 clock.
 
-*In* `user_cache_test.go`, `TestE2eUserCache19`. *Builds on* DESIGN-COMPUTE §50.5 (D-CACHE-23).
+*In* `user_cache_miss_test.go`, `TestE2eUserCache19`. *Builds on* DESIGN-COMPUTE §50.5 (D-CACHE-23).
 
 <a id="cache-20"></a>
 
@@ -21479,7 +21631,7 @@ of input and the other's at half.
 
 *Uses* sdk: `Compute` (Tiers); CLI: `ur compute`; services: compute, api; outside: FakeInferenceProvider.
 
-*In* `user_cache_test.go`, `TestE2eUserCache20`. *Builds on* DESIGN-COMPUTE §50.11 (D-CACHE-25), §48.12.
+*In* `user_cache_price_test.go`, `TestE2eUserCache20`. *Builds on* DESIGN-COMPUTE §50.11 (D-CACHE-25), §48.12.
 
 <a id="cache-21"></a>
 
@@ -21508,7 +21660,7 @@ run on a Chat Completions model whose effort changes.
 
 *Uses* sdk: `NewHarness`; services: compute, api; outside: FakeInferenceProvider.
 
-*In* `user_cache_test.go`, `TestE2eUserCache21`. *Builds on* DESIGN-COMPUTE §50.4 (D-CACHE-27, D-CACHE-4).
+*In* `user_cache_forms_test.go`, `TestE2eUserCache21`. *Builds on* DESIGN-COMPUTE §50.4 (D-CACHE-27, D-CACHE-4).
 
 <a id="cache-22"></a>
 
@@ -21531,7 +21683,7 @@ The Harness's head goes to Responses as a leading developer message, so no reusa
 
 *Uses* sdk: `NewHarness`; services: compute, api; outside: FakeInferenceProvider.
 
-*In* `user_cache_test.go`, `TestE2eUserCache22`. *Builds on* DESIGN-COMPUTE §50.10 (D-CACHE-26).
+*In* `user_cache_forms_test.go`, `TestE2eUserCache22`. *Builds on* DESIGN-COMPUTE §50.10 (D-CACHE-26).
 
 <a id="cache-23"></a>
 
@@ -21554,7 +21706,7 @@ it needs it.
 
 *Uses* sdk: `NewHarness`; services: compute, api, evs; outside: FakeInferenceProvider.
 
-*In* `user_cache_test.go`, `TestE2eUserCache23`. *Builds on* DESIGN-COMPUTE §50.4 (D-CACHE-28), §31.5.
+*In* `user_cache_result_test.go`, `TestE2eUserCache23`. *Builds on* DESIGN-COMPUTE §50.4 (D-CACHE-28), §31.5.
 
 <a id="cache-24"></a>
 
@@ -21584,7 +21736,7 @@ is under, then over, its write of the context; Dana switching the model herself;
 *Uses* sdk: `NewHarness` (SetModel), `Models`; CLI: `ur harness`; services: compute, api; outside:
 FakeInferenceProvider.
 
-*In* `user_cache_test.go`, `TestE2eUserCache24`. *Builds on* DESIGN-COMPUTE §50.6 (D-CACHE-29).
+*In* `user_cache_switch_test.go`, `TestE2eUserCache24`. *Builds on* DESIGN-COMPUTE §50.6 (D-CACHE-29).
 
 <a id="cache-25"></a>
 
@@ -21609,7 +21761,7 @@ model that caches by itself.
 
 *Uses* CLI: `ur gateway`; services: compute, api; outside: recorded harnesses, FakeInferenceProvider.
 
-*In* `user_cache_test.go`, `TestE2eUserCache25`. *Builds on* DESIGN-COMPUTE §50.10 (D-CACHE-31), §8.3.
+*In* `user_cache_deferral_test.go`, `TestE2eUserCache25`. *Builds on* DESIGN-COMPUTE §50.10 (D-CACHE-31), §8.3.
 
 #### DEC. Devices, mail, support and model calls after the December decisions
 
@@ -23645,7 +23797,7 @@ These are the build's plan entries, word for word from `.stack/plan/CTEST.md` as
 - Provides: Claude Code's transcripts; `conformance.ClaudeCode` (proposed); `TestHostedSearchIsOffInBothHarnesses` (proposed)
 - Files: sidecar/sidecartest/conformance/claude.go, sidecar/sidecartest/conformance/claude_conformance_test.go, sidecar/sidecartest/conformance/hosted_search_test.go, sidecar/sidecartest/conformance/testdata/claude/
 - Build: §18's gateway row for Claude Code and web search's per-release row: Claude Code's Messages transcripts under testdata/claude/<version>/ (`POST /v1/messages?beta=true`, SSE through `message_delta` and `message_stop`, `ping` during pauses, no empty thinking blocks, the fields it sends for unknown model ids accepted and ignored, `count_tokens`, WebSearch's side request with `web_search_20250305` answered `unavailable`), replayed as Codex's are, with its live mode (`ur claude`); and for both harnesses, the settings `ur install --gateway` writes (Codex's `web_search = "disabled"`, Claude Code's WebSearch deny rule), the gateway dropping Codex's hosted search tool, and MCP's `web_search` reached from each harness's MCP session end to end, its bound run tainted. Traps: Anthropic does not support routing Claude Code to other models, so this suite is the compatibility claim (§8.3) and runs at each release.
-- Tests: TestConformanceReplaysClaudeCode; TestHostedSearchIsOffInBothHarnesses; TestMcpWebSearchTaintsTheBoundRun.
+- Tests: TestConformanceReplaysClaudeCode; TestHostedSearchIsOffInBothHarnesses; TestMcpWebSearchTaintsTheBoundRunOfCodex; TestMcpWebSearchTaintsTheBoundRunOfClaudeCode.
 
 ### CTEST-M13-06: Web search end to end
 - Milestone: M13

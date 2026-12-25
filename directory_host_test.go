@@ -10,10 +10,93 @@ import (
 	"errors"
 	"net/http"
 	"testing"
+	"time"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
+
+// A grant whose post api did not answer is signed and goes again, so its decision is pending and never refused; one that
+// api refuses is refused.
+func TestDirectoryHostStatementAnswerLost(t *testing.T) {
+	for answer, want := range map[string]error{"lost": ErrSidecarActPending, "refused": ErrSidecarActRefused} {
+		sidecar, _, api := newActTestSidecar(t)
+		api.answersNext(answer)
+		body, err := proto.Marshal(&protocol.RepoGrant{Header: &bridge.StatementHeader{NotAfterMs: sidecar.clock.Now().Add(time.Hour).UnixMilli()}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		signed, err := proto.Marshal(&bridge.Signed{Type: uint32(bridge.SignedType_SIGNED_REPO_GRANT), Body: body})
+		if err != nil {
+			t.Fatal(err)
+		}
+		position, err := (&directoryHost{sidecar: sidecar}).FileStatement(t.Context(), signed)
+		if position != 0 || !errors.Is(err, want) || errors.Is(err, ErrSidecarActPending) == errors.Is(err, ErrSidecarActRefused) {
+			t.Errorf("a grant whose answer was %s stands at %d with %v, want %v", answer, position, err, want)
+		}
+		pending, err := sidecar.pendingStatements()
+		if err != nil || (len(pending) == 1) != (want == ErrSidecarActPending) {
+			t.Errorf("a grant whose answer was %s leaves %d statements to post again: %v", answer, len(pending), err)
+		}
+	}
+}
+
+// A grant that meets the store's holder away is no refusal: the decision's journal files the same bytes once the holder
+// answers, so its person is told that it goes again, and nothing of it waits among the pending statements.
+func TestDirectoryHostStatementHolderAway(t *testing.T) {
+	sidecar, _, api := newActTestSidecar(t)
+	api.answersNext("away")
+	body, err := proto.Marshal(&protocol.RepoGrant{Header: &bridge.StatementHeader{NotAfterMs: sidecar.clock.Now().Add(time.Hour).UnixMilli()}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	signed, err := proto.Marshal(&bridge.Signed{Type: uint32(bridge.SignedType_SIGNED_REPO_GRANT), Body: body})
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := &directoryHost{sidecar: sidecar}
+	if position, err := host.FileStatement(t.Context(), signed); position != 0 || !errors.Is(err, ErrSidecarActPending) || errors.Is(err, ErrSidecarActRefused) {
+		t.Fatalf("a grant with the holder away stands at %d with %v", position, err)
+	}
+	if pending, err := sidecar.pendingStatements(); err != nil || len(pending) != 0 {
+		t.Fatalf("%d statements wait with the holder away: %v", len(pending), err)
+	}
+	if position, err := host.FileStatement(t.Context(), signed); err != nil || position == 0 {
+		t.Fatalf("filed once the holder answers: %d, %v", position, err)
+	}
+	if posts := api.postsSoFar(); len(posts) != 2 || !bytes.Equal(posts[0], signed) || !bytes.Equal(posts[1], signed) {
+		t.Fatalf("%d posts, not the signed bytes twice", len(posts))
+	}
+}
+
+// A grant that landed while its answer was lost is held by the log at the entry it took, however late this device asks
+// again; past its not_after one that the log does not hold is refused.
+func TestDirectoryHostStatementLandedBeforeItsAnswerWasLost(t *testing.T) {
+	for _, landedAt := range []uint64{0, 41} {
+		sidecar, authority, api := newActTestSidecar(t)
+		t.Cleanup(sidecar.InstallAuthority(&ownProposalProgress{SidecarAuthority: authority, landedAt: landedAt}))
+		api.answersNext("lost")
+		body, err := proto.Marshal(&protocol.RepoGrant{Header: &bridge.StatementHeader{NotAfterMs: sidecar.clock.Now().Add(time.Hour).UnixMilli()}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		signed, err := proto.Marshal(&bridge.Signed{Type: uint32(bridge.SignedType_SIGNED_REPO_GRANT), Body: body})
+		if err != nil {
+			t.Fatal(err)
+		}
+		host := &directoryHost{sidecar: sidecar}
+		if position, err := host.FileStatement(t.Context(), signed); position != 0 || !errors.Is(err, ErrSidecarActPending) {
+			t.Fatalf("a grant whose answer was lost stands at %d with %v", position, err)
+		}
+		sidecar.clock.(*identityTestClock).advance(2 * time.Hour)
+		position, err := host.FileStatement(t.Context(), signed)
+		if position != landedAt || errors.Is(err, ErrSidecarActRefused) != (landedAt == 0) || (err == nil) != (landedAt != 0) {
+			t.Fatalf("past its not_after a grant that landed at %d stands at %d with %v", landedAt, position, err)
+		}
+	}
+}
 
 // A second host takes the directory over from the first, whose end then ends nothing of the second's; with the last
 // one gone the directory reads as unavailable, and a host with no log or no evs client is refused.

@@ -344,7 +344,12 @@ func (self *MailClient) trainBlock(ctx context.Context, book *mailBlockBook, rec
 		if err != nil {
 			return err
 		}
-		if _, err := self.SetMessageFlags(ctx, []MailMessageRef{ref}, &MailInboxFlags{Verdict: verdict, fromBlock: true}); err != nil {
+		_, err = self.SetMessageFlags(ctx, []MailMessageRef{ref}, &MailInboxFlags{Verdict: verdict, fromBlock: true})
+		if errors.Is(err, ErrMailViewEntryAbsent) {
+			// erased since her choice: it teaches nothing, and the card's others still do
+			continue
+		}
+		if err != nil {
 			return err
 		}
 	}

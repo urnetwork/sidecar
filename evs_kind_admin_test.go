@@ -1,5 +1,7 @@
 package sidecar
 
+// Who administers a repo by its kind.
+
 import (
 	"testing"
 
@@ -9,7 +11,7 @@ import (
 
 // A re-seed's statement over the config repo, a team's directory or a Team's record stands by whoever may re-seed it: api
 // gives every config writer `admin` there, at the last two each that its person consented to (owner decisions 303 and
-// 352, D-ACL-24), and none of these repos holds a row that says so (LIFE-5).
+// 352, D-ACL-24), whatever row the repo holds (LIFE-5).
 func TestEvsRepoAdminsByKindAreItsConfigWriters(t *testing.T) {
 	net := newTestConfigNetOf(t, "repo admins by kind")
 	memberId, member := net.consentedMember("a member")

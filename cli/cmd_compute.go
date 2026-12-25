@@ -368,10 +368,7 @@ func runUrComputeStatus(ctx context.Context, cli *urCli, options docopt.Opts) er
 	if err := callUrCompute(ctx, cli, sidecar.DaemonMethodComputeBalance, &sidecar.DaemonComputeParams{Network: urOptionString(options, "--network")}, false, balance); err != nil {
 		return err
 	}
-	if deadline := balance.StorageDeleteTime; deadline != nil &&
-		(balance.State != sidecar.ComputeAccountStateSuspended || !balance.MayBuy || !urComputeNow().Before(*deadline)) {
-		balance.StorageDeleteTime = nil
-	}
+	balance.StorageDeleteTime = urComputeStorageDeleteTime(balance)
 	if on, _ := options["--json"].(bool); on {
 		return printUrComputeJson(cli, balance)
 	}
@@ -419,18 +416,40 @@ func runUrComputeStatus(ctx context.Context, cli *urCli, options docopt.Opts) er
 	if balance.IndexerDaysLeft != nil {
 		cli.printf("indexer    %d days of reserve and grace left\n", *balance.IndexerDaysLeft)
 	}
-	if deadline := balance.StorageDeleteTime; deadline != nil {
-		cli.printf("storage    Hosted files are read-only and due for deletion on %s.\n", deadline.UTC().Format(time.RFC3339))
-		if balance.SalesOpen {
-			cli.printf("           Add credits or move your files to local islands with ur storage migrate.\n")
-		} else {
-			cli.printf("           Move your files to local islands with ur storage migrate.\n")
+	for i, line := range urComputeStorageDeleteLines(balance) {
+		label := ""
+		if i == 0 {
+			label = "storage"
 		}
+		cli.printf("%-10s %s\n", label, line)
 	}
 	if !balance.UpdateTime.IsZero() {
 		cli.printf("as of      %s, the last settlement\n", balance.UpdateTime.UTC().Format(time.RFC3339))
 	}
 	return nil
+}
+
+// The day a suspended network's hosted files are deleted, for a person who may do something about it and while it is
+// ahead; nil for none (QD-1998).
+func urComputeStorageDeleteTime(balance *sidecar.ComputeBalance) *time.Time {
+	deadline := balance.StorageDeleteTime
+	if deadline == nil || balance.State != sidecar.ComputeAccountStateSuspended || !balance.MayBuy || !urComputeNow().Before(*deadline) {
+		return nil
+	}
+	return deadline
+}
+
+// What a suspension does to the hosted files, by when, and the way out of it; none where no such day stands.
+func urComputeStorageDeleteLines(balance *sidecar.ComputeBalance) []string {
+	deadline := urComputeStorageDeleteTime(balance)
+	if deadline == nil {
+		return nil
+	}
+	way := "Move your files to local islands with ur storage migrate."
+	if balance.SalesOpen {
+		way = "Add credits or move your files to local islands with ur storage migrate."
+	}
+	return []string{fmt.Sprintf("Hosted files are read-only and due for deletion on %s.", deadline.UTC().Format(time.RFC3339)), way}
 }
 
 // The names this person gave their enclaves. Another member's enclave, or a list that does not read, keeps its id.
@@ -516,6 +535,11 @@ func printUrComputeCheckout(cli *urCli, checkout *sidecar.ComputeCheckout, tier 
 			}
 		}
 		cli.printf("changed    %s on Stripe, prorated; its grant lands once the invoice is paid\n", tier.Name())
+		if review != nil {
+			if line := review.EndingLine(); line != "" {
+				cli.printf("ending     %s\n", line)
+			}
+		}
 		return
 	}
 	cli.printf("checkout   %s\n", checkout.Url)

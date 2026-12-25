@@ -98,7 +98,7 @@ func TestPersonWatchTellsOfACardLeftOutAndGivenAgain(t *testing.T) {
 	world := env.world
 	watch := &AgentPersonWatch{client: env.phone, ctx: world.ctx, args: &AgentPersonWatchArgs{}}
 	started := world.now()
-	if watch.noteWithout(started) {
+	if watch.noteWithout(started, true) {
 		t.Error("the view changed with every card read")
 	}
 	away := loseTestAgentCard(t, world, env.phone, "orchestrator")
@@ -107,8 +107,26 @@ func TestPersonWatchTellsOfACardLeftOutAndGivenAgain(t *testing.T) {
 		if _, err := env.phone.Cards(world.ctx, true); err != nil {
 			t.Fatal(err)
 		}
-		if changed := watch.noteWithout(started); changed != (i%2 == 0) {
+		if changed := watch.noteWithout(started, true); changed != (i%2 == 0) {
 			t.Errorf("read %d, the card given %t: the view changed %t", i, given, changed)
+		}
+	}
+}
+
+// A card that nobody asks for any more, as one of a repo the member left, is waited for no more: the first whole pass that
+// does not ask for it ends that, and one that failed, which may have asked for nothing, does not.
+func TestPersonWatchEndsTheWaitForACardNobodyAsksFor(t *testing.T) {
+	env := newTestAgentThreadEnv(t)
+	world := env.world
+	watch := &AgentPersonWatch{client: env.phone, ctx: world.ctx, args: &AgentPersonWatchArgs{}}
+	loseTestAgentCard(t, world, env.phone, "orchestrator")
+	if !watch.noteWithout(world.now(), true) || len(watch.without) != 1 {
+		t.Fatalf("the watch goes on without %+v", watch.without)
+	}
+	world.clock.Set(world.now().Add(world.settings.WatchRetryWait))
+	for i, whole := range []bool{false, true, true} {
+		if changed := watch.noteWithout(world.now(), whole); changed != (i == 1) || (len(watch.without) == 0) != whole {
+			t.Errorf("pass %d, whole %t: the view changed %t, and the watch goes on without %+v", i, whole, changed, watch.without)
 		}
 	}
 }

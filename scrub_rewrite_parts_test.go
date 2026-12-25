@@ -94,6 +94,7 @@ func (self *testShareDevice) pieces() []*sidecar.RecordReadEntry {
 	return pieces
 }
 
+// The piece of a shared session that the entry holds.
 func testSharePiece(t *testing.T, entry *sidecar.RecordReadEntry) *protocol.SessionBlobBody {
 	t.Helper()
 	piece := &protocol.SessionBlobBody{}

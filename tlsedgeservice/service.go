@@ -185,7 +185,7 @@ func NewTlsEdgeServiceWithDeps(
 		records:                newTlsConnectionRecords(store, settings, clock, metrics),
 		names:                  NewTlsEdgeNames(settings.Root, clock),
 		kills:                  NewTlsKillSet(clock),
-		negativeCache:          newTlsNegativeCache(settings.NegativeCacheTtl, settings.NegativeCacheMaxCount, clock),
+		negativeCache:          newTlsNegativeCache(settings.NegativeCacheTtl, settings.NegativeCacheMaxCount, settings.NegativeAnsweredTimeout, clock),
 		visitorKeys:            visitorKeys,
 		caps:                   NewTlsEdgeCaps(settings, clock, visitorKeys),
 		limits:                 newTlsEndpointLimitsCache(settings, host.Quota, clock),

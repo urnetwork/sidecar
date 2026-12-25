@@ -321,6 +321,33 @@ func (self *TlsCustomKeyFile) KeyFor(account *TlsCustomAccount) (*ecdsa.PrivateK
 	return nil, 0
 }
 
+// The file under account's own numbering, nil where neither of its keys is the one the row names. A row made anew for a
+// domain begins at key sequence 1, and the file it was made from is written with that number only after it
+// (CreateAccount), so a run that ended between the two leaves the row's key at another number. The thumbprint says that
+// it is the row's key; a next key the row does not record is left out.
+func (self *TlsCustomKeyFile) numberedFor(account *TlsCustomAccount) *TlsCustomKeyFile {
+	if self.AccountUri != account.AccountUri {
+		return nil
+	}
+	matches := func(der []byte, thumbprint []byte) bool {
+		key, err := tlsCustomParseKey(der)
+		return err == nil && bytes.Equal(TlsCustomKeyThumbprint(&key.PublicKey), thumbprint)
+	}
+	numbered := *self
+	numbered.KeySeq, numbered.Next = account.KeySeq, nil
+	switch {
+	case matches(self.Key, account.KeyThumbprint):
+		if self.Next != nil && matches(self.Next.Key, account.NextKeyThumbprint) {
+			numbered.Next = &TlsCustomKeyFileNext{KeySeq: account.KeySeq + 1, Key: self.Next.Key}
+		}
+	case self.Next != nil && matches(self.Next.Key, account.KeyThumbprint):
+		numbered.Key = self.Next.Key
+	default:
+		return nil
+	}
+	return &numbered
+}
+
 // The desktop's own verified view (§8, the config projection): never a server's answer.
 type TlsCustomDevices interface {
 	// The identity key the projection admits sidecarId under in this network, and whether that sidecar holds an
@@ -335,7 +362,8 @@ type TlsCustomDevices interface {
 
 // The key files this desktop can read: a secret repo's, through evs, and its local copy (17.2.3).
 type TlsCustomKeyStore interface {
-	// The key file of domain in repoId's secret repo. ErrTlsCustomKeyUnavailable when this desktop cannot read it.
+	// The key file of domain in repoId's secret repo. ErrTlsCustomKeyUnavailable when this desktop cannot read it, and
+	// ErrTlsCustomKeyFileAbsent, which is one, when it read that the repo holds none.
 	ReadKeyFile(ctx context.Context, repoId Id, domain string) ([]byte, error)
 	// Writes the key file to repoId's secret repo and returns once the push has committed.
 	WriteKeyFile(ctx context.Context, repoId Id, domain string, data []byte) error
@@ -346,6 +374,10 @@ type TlsCustomKeyStore interface {
 
 // A key file this desktop cannot read.
 var ErrTlsCustomKeyUnavailable = errors.New("tls custom account key unavailable")
+
+// The secret repo was read and holds no key file for the domain. A repo that could not be read, its store's holder away
+// say, is ErrTlsCustomKeyUnavailable alone: a file may stand there.
+var ErrTlsCustomKeyFileAbsent = fmt.Errorf("%w: the secret repo holds no key file", ErrTlsCustomKeyUnavailable)
 
 // The TLS-ALPN-01 path through the desktop's own front and registration (17.2.9).
 type TlsCustomAlpnPath interface {
@@ -498,18 +530,24 @@ func (self *TlsCustomDomainOrderer) wait(ctx context.Context, timeout time.Durat
 // against the row (17.2.3); the local copy is replaced after each read that passes.
 func (self *TlsCustomDomainOrderer) accountKey(ctx context.Context, account *TlsCustomAccount) (*TlsCustomKeyFile, *ecdsa.PrivateKey, uint64, error) {
 	candidates := [][]byte{}
+	// the file of the repo the row names, where that is another account's
+	var other *TlsCustomKeyFile
 	for _, repoId := range []Id{account.KeyRepoId, account.NextKeyRepoId} {
 		if repoId == (Id{}) {
 			continue
 		}
 		if data, err := self.deps.Keys.ReadKeyFile(ctx, repoId, account.Domain); err == nil {
 			candidates = append(candidates, data)
+			if file, err := ParseTlsCustomKeyFile(data, account.Domain); err == nil && repoId == account.KeyRepoId && file.AccountUri != "" && file.AccountUri != account.AccountUri {
+				other = file
+			}
 		}
 	}
+	repoCount := len(candidates)
 	if local := self.deps.Keys.LocalKeyFile(account.Domain); local != nil {
 		candidates = append(candidates, local)
 	}
-	for _, data := range candidates {
+	for index, data := range candidates {
 		file, err := ParseTlsCustomKeyFile(data, account.Domain)
 		if err != nil {
 			continue
@@ -526,12 +564,43 @@ func (self *TlsCustomDomainOrderer) accountKey(ctx context.Context, account *Tls
 					}
 				}
 			}
-			continue
+			numbered := file.numberedFor(account)
+			if numbered == nil {
+				continue
+			}
+			if key, err = tlsCustomParseKey(numbered.Key); err != nil {
+				continue
+			}
+			file, keySeq, data = numbered, numbered.KeySeq, mustMarshalTlsCustomKeyFile(numbered)
 		}
 		self.deps.Keys.SetLocalKeyFile(account.Domain, data)
+		if other != nil && repoCount <= index {
+			self.restoreKeyFile(ctx, account, other, key, data)
+		}
 		return file, key, keySeq, nil
 	}
 	return nil, nil, 0, ErrTlsCustomKeyUnavailable
+}
+
+// Puts data, this desktop's copy of account's key file whose key is key, back in the repo the row names, where other
+// stands in its place: two of an admin's desktops that create the domain's account at once write one path, and the one
+// whose account the row does not name may write last, which leaves every other desktop without the key. Only this user's
+// own repo is written, and only once the CA answers that key is account's and that other's keys are no account's, so the
+// server's word alone replaces no key. What fails is tried again at the next read.
+func (self *TlsCustomDomainOrderer) restoreKeyFile(ctx context.Context, account *TlsCustomAccount, other *TlsCustomKeyFile, key *ecdsa.PrivateKey, data []byte) {
+	if self.deps.Repos == nil {
+		return
+	}
+	if targetRepoId, _, err := self.deps.Repos.RollTarget(ctx, account.KeyRepoId); err != nil || targetRepoId != account.KeyRepoId {
+		return
+	}
+	if err := self.deps.Acme.Account(ctx, key, account.AccountUri); err != nil {
+		return
+	}
+	if live, err := self.liveKeyOf(ctx, other); live != nil || err != nil {
+		return
+	}
+	self.deps.Keys.WriteKeyFile(ctx, account.KeyRepoId, account.Domain, data)
 }
 
 // The challenge path this desktop has for row: TLS-ALPN-01 when its host is ready and this desktop holds port 443's
@@ -611,6 +680,8 @@ type tlsCustomHold struct {
 	// when the order's attempt began, which lasts at most OrderDeadline (17.2.7); zero outside one
 	attemptStart time.Time
 	lost         bool
+	// a key change the CA did not answer, which it may make yet (rollChange)
+	unsettled bool
 }
 
 // Takes the claim, answering the hold or the claim's refusal.
@@ -1484,28 +1555,27 @@ type TlsCustomKeyRepos interface {
 
 // Makes the account (17.2.13's creation) for a verified domain with no account row, with this admin's own secret
 // repo repoId, whose holders_shrunk_at is shrunkAt: the key file before the CA hears of the key, the account URI in
-// it before the row, and the row last. A file with no URI from a run that crashed after newAccount is resumed with
-// onlyReturnExisting. 409 exists answers ErrTlsCustomAccountExists after this account is deactivated.
+// it before the row, and the row last. A key file an earlier run left there, or this desktop's own copy of one, is gone
+// on from (resumeKeyFile), one with no URI, from a crash after newAccount, with onlyReturnExisting. 409 exists answers
+// the account when it is this one, which an earlier run made, and ErrTlsCustomAccountExists when it is another's, this
+// one deactivated.
 func (self *TlsCustomDomainOrderer) CreateAccount(ctx context.Context, domain string, repoId Id, shrunkAt uint64) (*TlsCustomAccount, error) {
-	var file *TlsCustomKeyFile
-	if data, err := self.deps.Keys.ReadKeyFile(ctx, repoId, domain); err == nil {
-		if existing, err := ParseTlsCustomKeyFile(data, domain); err == nil && existing.KeySeq == 1 && existing.Next == nil {
-			file = existing
-		}
+	file, key, err := self.resumeKeyFile(ctx, domain, repoId)
+	if err != nil {
+		return nil, err
 	}
 	if file == nil {
-		key, err := NewTlsCustomAccountKey()
+		der, err := NewTlsCustomAccountKey()
 		if err != nil {
 			return nil, err
 		}
-		file = &TlsCustomKeyFile{Format: tlsCustomKeyFileFormat, Domain: domain, Ca: "letsencrypt", KeySeq: 1, Key: key, ShrunkAt: shrunkAt}
+		if key, err = tlsCustomParseKey(der); err != nil {
+			return nil, err
+		}
+		file = &TlsCustomKeyFile{Format: tlsCustomKeyFileFormat, Domain: domain, Ca: "letsencrypt", KeySeq: 1, Key: der, ShrunkAt: shrunkAt}
 		if err := self.writeKeyFile(ctx, repoId, file); err != nil {
 			return nil, err
 		}
-	}
-	key, err := tlsCustomParseKey(file.Key)
-	if err != nil {
-		return nil, err
 	}
 	if file.AccountUri == "" {
 		// a crash after newAccount left the file with no URI: the key's own account answers
@@ -1529,16 +1599,119 @@ func (self *TlsCustomDomainOrderer) CreateAccount(ctx context.Context, domain st
 		KeyRepoId:     repoId,
 	})
 	var refusal *TlsCustomError
-	if errors.As(err, &refusal) && refusal.Refusal.Reason == TlsCustomRefusalExists {
-		// another admin won: this account goes, and its file with it
-		self.deps.Acme.Deactivate(ctx, key, file.AccountUri)
-		return nil, ErrTlsCustomAccountExists
+	existed := errors.As(err, &refusal) && refusal.Refusal.Reason == TlsCustomRefusalExists
+	if existed {
+		account, err = self.existingAccount(ctx, domain, key, file.AccountUri)
 	}
 	if err != nil {
 		return nil, err
 	}
+	if held, _ := file.KeyFor(account); held == nil || !existed && file.Next != nil {
+		// a new row begins at key sequence 1, whatever the file's was under the row before it, and a run may have ended
+		// between that row and this
+		numbered := file.numberedFor(account)
+		if numbered == nil {
+			// the row went on to a key this file does not hold
+			return account, nil
+		}
+		if err := self.writeKeyFile(ctx, repoId, numbered); err != nil {
+			return nil, err
+		}
+		file = numbered
+	}
 	self.deps.Keys.SetLocalKeyFile(domain, mustMarshalTlsCustomKeyFile(file))
 	return account, nil
+}
+
+// The key file in repoId a creation goes on from, and the key of it the CA takes for its account: a run's that ended
+// before its row, or the domain's own where its row is one this desktop is not shown, whose keys a new file would
+// overwrite. With none of use there, this desktop's own copy of one (17.2.3), which a new file would overwrite as well
+// and which may be all that is left of the account's keys, once its repo went with its owner say: it is put in repoId
+// first, where the row will name it. nil for no file, and for one whose account takes neither of its keys, a creation's
+// that lost to another admin say. A CA that does not say, a repo that does not read and a file this build does not, a
+// later one's say, are the error: the file may hold the only keys of a live account.
+func (self *TlsCustomDomainOrderer) resumeKeyFile(ctx context.Context, domain string, repoId Id) (*TlsCustomKeyFile, *ecdsa.PrivateKey, error) {
+	data, err := self.deps.Keys.ReadKeyFile(ctx, repoId, domain)
+	switch {
+	case err == nil:
+		file, err := ParseTlsCustomKeyFile(data, domain)
+		if err != nil {
+			return nil, nil, fmt.Errorf("your secret repo's key file for the domain may hold a live account's keys: %w", err)
+		}
+		key, err := self.liveKeyOf(ctx, file)
+		if key != nil || err != nil {
+			return file, key, err
+		}
+	case !errors.Is(err, ErrTlsCustomKeyFileAbsent):
+		return nil, nil, fmt.Errorf("whether your secret repo holds a key file of the domain's already isn't known: %w", err)
+	}
+	local := self.deps.Keys.LocalKeyFile(domain)
+	if local == nil || bytes.Equal(local, data) {
+		return nil, nil, nil
+	}
+	file, err := ParseTlsCustomKeyFile(local, domain)
+	if err != nil || file.AccountUri == "" {
+		// a creation's that ended before its account was named, whose repo file is gone or another's
+		return nil, nil, nil
+	}
+	key, err := self.liveKeyOf(ctx, file)
+	if key == nil || err != nil {
+		return nil, nil, err
+	}
+	if err := self.deps.Keys.WriteKeyFile(ctx, repoId, domain, local); err != nil {
+		return nil, nil, err
+	}
+	return file, key, nil
+}
+
+// The key of file's the CA takes for its account, the current one or the next, or the current one of a file that names
+// no account yet. nil where the CA refuses both.
+func (self *TlsCustomDomainOrderer) liveKeyOf(ctx context.Context, file *TlsCustomKeyFile) (*ecdsa.PrivateKey, error) {
+	ders := [][]byte{file.Key}
+	if file.Next != nil {
+		ders = append(ders, file.Next.Key)
+	}
+	for _, der := range ders {
+		key, err := tlsCustomParseKey(der)
+		if err != nil {
+			return nil, err
+		}
+		if file.AccountUri == "" {
+			return key, nil
+		}
+		err = self.deps.Acme.Account(ctx, key, file.AccountUri)
+		if err == nil {
+			return key, nil
+		}
+		if !tlsAcmeAccountRefused(err) {
+			return nil, err
+		}
+	}
+	return nil, nil
+}
+
+// What a creation refused for the domain's existing account answers. That account is accountUri itself after a run
+// whose answer was lost, and at any later run: deactivating it would end the domain's own account for good, with every
+// CAA record that names it. Only one the work list names as another ends accountUri, its key key.
+func (self *TlsCustomDomainOrderer) existingAccount(ctx context.Context, domain string, key *ecdsa.PrivateKey, accountUri string) (*TlsCustomAccount, error) {
+	existing, err := self.Account(ctx, domain)
+	if err != nil {
+		return nil, err
+	}
+	if existing != nil && existing.AccountUri == accountUri {
+		return existing, nil
+	}
+	if existing != nil {
+		self.deps.Acme.Deactivate(ctx, key, accountUri)
+	}
+	return nil, ErrTlsCustomAccountExists
+}
+
+// Whether the CA answered that a key is no account's, or not the account's it was asked for. A rate limit, a CA's own
+// failure and a lost answer say nothing of the key.
+func tlsAcmeAccountRefused(err error) bool {
+	problem := tlsAcmeProblemOf(err)
+	return problem != nil && (problem.Type == TlsAcmeProblemUnauthorized || problem.Type == TlsAcmeProblemAccountDoesNotExist)
 }
 
 // Another admin made the domain's account first.
@@ -1565,11 +1738,15 @@ func (self *TlsCustomDomainOrderer) writeKeyFile(ctx context.Context, repoId Id,
 	return self.deps.Keys.SetLocalKeyFile(file.Domain, data)
 }
 
+// The row moved between this desktop's read of it and its claim: the next pass reads it anew.
+var errTlsCustomRollMoved = errors.New("another desktop changed the account's key since this one read it")
+
 // 17.2.13's key change R1 to R7, with its resume, for account whose current key file this desktop holds: the new
 // key committed where the remaining holders read it before the CA is asked to require it, and the row's key_seq
 // moved last. ErrTlsCustomKeyUnavailable when neither key is the account's: tls_account_lost, which nothing on our
-// side recovers.
-func (self *TlsCustomDomainOrderer) RollAccount(ctx context.Context, account *TlsCustomAccount, repos TlsCustomKeyRepos) error {
+// side recovers. A change that ends on an error frees its claim, under which no desktop orders for the account: each
+// poll takes it again, before the lease of the last one ends.
+func (self *TlsCustomDomainOrderer) RollAccount(ctx context.Context, account *TlsCustomAccount, repos TlsCustomKeyRepos) (returnErr error) {
 	file, _, _, err := self.accountKey(ctx, account)
 	if err != nil {
 		return err
@@ -1584,6 +1761,21 @@ func (self *TlsCustomDomainOrderer) RollAccount(ctx context.Context, account *Tl
 	if err != nil {
 		return err
 	}
+	defer func() {
+		if returnErr != nil && !hold.lost && !hold.unsettled {
+			hold.progress(ctx, &TlsCustomProgressArgs{Event: TlsCustomEventRelease})
+		}
+	}()
+	// under the claim nobody else moves the row. What the work list said of it may be from before another desktop began a
+	// change, whose next key a change begun here would write over
+	standing, err := self.Account(ctx, account.Domain)
+	if err != nil {
+		return err
+	}
+	if standing == nil || standing.KeySeq != s {
+		return errTlsCustomRollMoved
+	}
+	account = standing
 	accountOp := func(op string, thumbprint []byte, repoId Id) (*TlsCustomAccount, error) {
 		return self.deps.Api.Account(ctx, &TlsCustomAccountArgs{
 			Domain:        account.Domain,
@@ -1602,7 +1794,10 @@ func (self *TlsCustomDomainOrderer) RollAccount(ctx context.Context, account *Tl
 	}
 	// resume: what the CA and the files say of a change in flight
 	if file.Next != nil || account.NextKeyThumbprint != nil {
-		state, nextKey := self.rollState(ctx, account, file)
+		state, nextKey, err := self.rollState(ctx, account, file)
+		if err != nil {
+			return err
+		}
 		switch state {
 		case tlsCustomRollLost:
 			self.alarm(TlsCustomAlarmAccountLost)
@@ -1661,11 +1856,16 @@ func (self *TlsCustomDomainOrderer) RollAccount(ctx context.Context, account *Tl
 }
 
 // R5 to R7: the CA asked to require K', then the file at s + 1, then the row.
+//
+// A CA that does not answer may still make the change: the claim is then kept until its lease ends, by when it did or
+// did not, and nobody else gives the key up meanwhile.
 func (self *TlsCustomDomainOrderer) rollChange(ctx context.Context, hold *tlsCustomHold, account *TlsCustomAccount, accountOp func(op string, thumbprint []byte, repoId Id) (*TlsCustomAccount, error), currentKey *ecdsa.PrivateKey, nextKey *ecdsa.PrivateKey, targetRepoId Id, shrunkAt uint64) error {
 	if !hold.renew(ctx) {
 		return errors.New("the rollover claim was lost before the key change")
 	}
 	if err := self.deps.Acme.KeyChange(ctx, account.AccountUri, currentKey, nextKey); err != nil {
+		problem := tlsAcmeProblemOf(err)
+		hold.unsettled = problem == nil || http.StatusInternalServerError <= problem.Status
 		return err
 	}
 	return self.rollFinish(ctx, account, accountOp, targetRepoId, nextKey, shrunkAt)
@@ -1693,26 +1893,80 @@ func (self *TlsCustomDomainOrderer) rollFinish(ctx context.Context, account *Tls
 	return err
 }
 
-// Whether a change in flight was made at the CA (17.2.13's resume): K_s still the account's is not made; K' the
-// account's is made; neither is lost.
-func (self *TlsCustomDomainOrderer) rollState(ctx context.Context, account *TlsCustomAccount, file *TlsCustomKeyFile) (tlsCustomRollState, *ecdsa.PrivateKey) {
+// Whether a change in flight was made at the CA (17.2.13's resume), and the next key where the file holds the one the
+// row records: K_s still the account's is not made; K' the account's is made; the CA refusing both is lost. A CA that
+// does not say, and a repo that may hold a K' the file lacks and does not read, are the error, and the next pass asks
+// again.
+func (self *TlsCustomDomainOrderer) rollState(ctx context.Context, account *TlsCustomAccount, file *TlsCustomKeyFile) (tlsCustomRollState, *ecdsa.PrivateKey, error) {
 	currentKey, err := tlsCustomParseKey(file.Key)
 	if err != nil {
-		return tlsCustomRollLost, nil
+		return tlsCustomRollLost, nil, nil
 	}
 	var nextKey *ecdsa.PrivateKey
 	if file.Next != nil {
 		nextKey, _ = tlsCustomParseKey(file.Next.Key)
 	}
-	if self.deps.Acme.Account(ctx, currentKey, account.AccountUri) == nil {
-		return tlsCustomRollNotMade, nextKey
+	if nextKey != nil && account.NextKeyThumbprint != nil && !bytes.Equal(TlsCustomKeyThumbprint(&nextKey.PublicKey), account.NextKeyThumbprint) {
+		// another change's: the CA asked to require it would leave the row naming a key nobody holds
+		nextKey = nil
 	}
-	if nextKey != nil {
-		if accountUri, err := self.deps.Acme.NewAccount(ctx, nextKey, true); err == nil && accountUri == account.AccountUri {
-			return tlsCustomRollMade, nextKey
+	err = self.deps.Acme.Account(ctx, currentKey, account.AccountUri)
+	switch {
+	case err == nil:
+		return tlsCustomRollNotMade, nextKey, nil
+	case !tlsAcmeAccountRefused(err):
+		return tlsCustomRollNotMade, nil, err
+	case nextKey == nil && account.NextKeyThumbprint != nil:
+		// this file is an older copy, and the change was made with a key another desktop put in the repo
+		if nextKey, err = self.recordedNextKey(ctx, account); err != nil {
+			return tlsCustomRollNotMade, nil, err
 		}
 	}
-	return tlsCustomRollLost, nil
+	if nextKey == nil {
+		return tlsCustomRollLost, nil, nil
+	}
+	accountUri, err := self.deps.Acme.NewAccount(ctx, nextKey, true)
+	switch {
+	case err == nil && accountUri == account.AccountUri:
+		return tlsCustomRollMade, nextKey, nil
+	case err != nil && !tlsAcmeAccountRefused(err):
+		return tlsCustomRollNotMade, nil, err
+	}
+	return tlsCustomRollLost, nil, nil
+}
+
+// The next key the row records, from each place its key file may stand: the repos the row names and this desktop's own
+// copy. nil when all were read and none holds it. A repo that did not read is the error, since the key may be there.
+func (self *TlsCustomDomainOrderer) recordedNextKey(ctx context.Context, account *TlsCustomAccount) (*ecdsa.PrivateKey, error) {
+	var unread error
+	candidates := [][]byte{}
+	for _, repoId := range []Id{account.NextKeyRepoId, account.KeyRepoId} {
+		if repoId == (Id{}) {
+			continue
+		}
+		data, err := self.deps.Keys.ReadKeyFile(ctx, repoId, account.Domain)
+		if err == nil {
+			candidates = append(candidates, data)
+		} else if !errors.Is(err, ErrTlsCustomKeyFileAbsent) {
+			unread = err
+		}
+	}
+	for _, data := range append(candidates, self.deps.Keys.LocalKeyFile(account.Domain)) {
+		file, err := ParseTlsCustomKeyFile(data, account.Domain)
+		if err != nil {
+			continue
+		}
+		ders := [][]byte{file.Key}
+		if file.Next != nil {
+			ders = append(ders, file.Next.Key)
+		}
+		for _, der := range ders {
+			if key, err := tlsCustomParseKey(der); err == nil && bytes.Equal(TlsCustomKeyThumbprint(&key.PublicKey), account.NextKeyThumbprint) {
+				return key, nil
+			}
+		}
+	}
+	return nil, unread
 }
 
 // 17.2.7's loop until ctx ends: a pass, then PollInterval moved by up to PollJitter of it either way after a pass that
@@ -1797,7 +2051,8 @@ func (self *TlsCustomDomainOrderer) Account(ctx context.Context, domain string) 
 // The secret repos' key files as the host reaches evs: TlsCustomKeyStore's repo half, which cli/ gives the orderer
 // (DESIGN-DETAILS 17.2.3). Safe for concurrent use.
 type TlsCustomRepoFiles interface {
-	// The key file of domain in repoId. ErrTlsCustomKeyUnavailable when this desktop cannot read it.
+	// The key file of domain in repoId. ErrTlsCustomKeyUnavailable when this desktop cannot read it, and
+	// ErrTlsCustomKeyFileAbsent only when it read that the repo holds none, after which a creation writes one there.
 	ReadKeyFile(ctx context.Context, repoId Id, domain string) ([]byte, error)
 	// Writes it, returning once the push has committed.
 	WriteKeyFile(ctx context.Context, repoId Id, domain string, data []byte) error
@@ -2097,28 +2352,66 @@ func (self *sidecarTlsCustomDevices) RollTarget(ctx context.Context, repoId Id) 
 // A key change that would move the key into another repo, which waits on EvsShare filing (17.2.13's R2).
 var ErrTlsCustomRollTarget = errors.New("the key change moves the key into another secret repo, which waits on EvsShare filing")
 
-// This member's own secret repo in the verified state, the first by id that is not deleted (17.2.13's creation step
-// 1). A zero RepoId when the member has none yet, which the host creates; a zero MemberId while this sidecar's
-// admission names no member or no state stands.
-func (self *sidecarTlsCustomDevices) secretRepo() *TlsCustomSecretRepo {
+// The member's own secret repo that holds account key files and nothing else, the first by id (17.2.13's creation step
+// 1). A zero RepoId when there is none yet, which the host creates; a zero MemberId while this sidecar's admission names
+// no member or no state stands.
+func (self *sidecarTlsCustomDevices) secretRepo(ctx context.Context) (*TlsCustomSecretRepo, error) {
 	secret := &TlsCustomSecretRepo{MemberId: self.memberId()}
 	state := self.state()
 	if state == nil || secret.MemberId == (Id{}) {
-		return &TlsCustomSecretRepo{}
+		return &TlsCustomSecretRepo{}, nil
 	}
-	for _, repoId := range state.RepoIds() {
-		repo := state.Repo(repoId)
-		deletion := repo.GetDeletion()
-		if repo.GetKind() != protocol.RepoKind_REPO_KIND_SECRET || (deletion != nil && deletion.GetDeletedAt() != 0 && deletion.GetRestoredAt() == 0) {
+	settings := DefaultDeviceSealSettings()
+	if self.sidecar.settings != nil && self.sidecar.settings.Oauth != nil && self.sidecar.settings.Oauth.Seal != nil {
+		settings = self.sidecar.settings.Oauth.Seal
+	}
+	repoId, err := tlsCustomKeyRepo(ctx, &deviceSealSidecarStore{sidecar: self.sidecar}, secret.MemberId, settings)
+	if err != nil {
+		return nil, err
+	}
+	if repoId != (Id{}) {
+		secret.RepoId, secret.ShrunkAt = repoId, state.Repo(repoId).GetHoldersShrunkAt()
+	}
+	return secret, nil
+}
+
+// The first of the member's secret repos that holds account key files and no other record, zero for none. A connection's
+// or a calendar link's repo is deleted with it, which would take the account's key along, and the block set's is shared
+// with every device that receives the member's mail, so a key goes into none of them. Nor does it go into an empty repo,
+// which another flow may have made this moment for a record of its own.
+func tlsCustomKeyRepo(ctx context.Context, store deviceSealStore, memberId Id, settings *DeviceSealSettings) (Id, error) {
+	repoIds, err := store.secretRepos(memberId)
+	if err != nil {
+		return Id{}, err
+	}
+	for _, repoId := range repoIds {
+		if err := ctx.Err(); err != nil {
+			return Id{}, err
+		}
+		// the read finishes a repo of this device's own that stopped halfway, which a listing does not
+		file, err := store.readFile(ctx, repoId, connectionFileName, settings.RecordMaxByteCount)
+		if file != nil || errors.Is(err, errDeviceSealFormat) || connectionRepoHoldsNone(err) || connectionRepoUnsettled(err) {
 			continue
 		}
-		if ownerId, err := IdFromBytes(repo.GetOwnerMemberId()); err == nil && ownerId == secret.MemberId {
-			secret.RepoId = repoId
-			secret.ShrunkAt = repo.GetHoldersShrunkAt()
-			return secret
+		if err != nil {
+			return Id{}, err
+		}
+		keys, err := store.listFiles(ctx, repoId, strings.TrimSuffix(tlsCustomKeyFilePathPrefix, "/"))
+		if err != nil {
+			return Id{}, err
+		}
+		if len(keys) == 0 {
+			continue
+		}
+		records, err := store.listFiles(ctx, repoId, "")
+		if err != nil {
+			return Id{}, err
+		}
+		if len(records) == 0 {
+			return repoId, nil
 		}
 	}
-	return secret
+	return Id{}, nil
 }
 
 // What an ordering desktop's orderer takes from this Sidecar (DESIGN-DETAILS 17.2.7): the custom routes under a
@@ -2174,15 +2467,21 @@ type TlsCustomSecretRepo struct {
 	ShrunkAt uint64
 }
 
-// This sidecar's member's own secret repo in its verified view (17.2.13's creation step 1).
-func (self *Sidecar) TlsCustomSecretRepo() *TlsCustomSecretRepo {
+// The secret repo of this sidecar's member that a new account's key file goes to (17.2.13's creation step 1).
+func (self *Sidecar) TlsCustomSecretRepo(ctx context.Context) (*TlsCustomSecretRepo, error) {
 	networkId := self.enrolledNetworkId()
 	identity := self.currentIdentity()
 	if networkId == nil || identity == nil {
-		return &TlsCustomSecretRepo{}
+		return &TlsCustomSecretRepo{}, nil
 	}
 	devices := &sidecarTlsCustomDevices{sidecar: self, networkId: *networkId, sidecarId: identity.SidecarId}
-	return devices.secretRepo()
+	return devices.secretRepo(ctx)
+}
+
+// Makes the member's secret repo for account key files on client, confirmed being the person's confirmation of the
+// command that asks for it. One that stops halfway is finished by a later read, as every secret repo is.
+func (self *Sidecar) CreateTlsCustomSecretRepo(ctx context.Context, client *EvsClient, memberId Id, confirmed bool) (Id, error) {
+	return self.createSecretRepo(ctx, client, EvsCreateRepoArgs{OwnerMemberId: &memberId, Confirmed: confirmed})
 }
 
 // 17.2.13's change in a pass, due when the key file's repo's holders shrank since the key was made or its owner left

@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The standing instructions an enclave's agents start with.
+
 import (
 	"context"
 	"errors"

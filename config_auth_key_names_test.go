@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The auth keys' names in the config's names file (config_auth_key_names.go).
+
 import (
 	"errors"
 	"maps"

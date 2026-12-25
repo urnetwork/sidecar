@@ -465,6 +465,10 @@ type MailIngestArgs struct {
 	UsedAt func(ctx context.Context, address string, domain string, at time.Time) error
 	// Called with each message this device's push wrote, on the pass's goroutine.
 	Message func(message *MailMessage)
+	// Called with each new message before the push that writes it, on the pass's goroutine: what must be known of it even
+	// where the push's answer is lost, or the process ends right after it, and Message is never called. A merged message
+	// and a blocked one never reach it.
+	filing func(message *MailMessage)
 	// Called with each alarm, on the pass's goroutine. MAIL-M7-25 raises them as mail_receiver_alarm events.
 	Alarm func(alarm *MailIngestAlarm)
 	// Whether the repo is read-only for now, as the hosted mail repos are in a downgrade's grace until the wizard
@@ -1145,6 +1149,13 @@ func (self *MailIngestor) ingestDeposit(ctx context.Context, depositorId Id, dep
 			return false, err
 		}
 	}
+	ingested := &MailMessage{
+		RepoId: self.repoId, Id: messageId, Month: prepared.month, Entry: entry, Label: prepared.label, DepositorId: depositorId,
+		Untrusted: MailEntryUntrusted(entry), ByteCount: uint64(max(prepared.messageByteCount, 0)), Merged: prepared.merged,
+	}
+	if self.args.filing != nil && !prepared.blocked && !prepared.merged {
+		self.args.filing(ingested)
+	}
 	testHookBarrier("mail.ingest.push.before", "")
 	// the m/ write's mark: where the search index is on, its rows of the message carry the outside bit (search's)
 	_, err = self.index.Append(ctx, entry, &mailStoreWrite{Path: prepared.path, Source: prepared.content, Outside: MailEntryUntrusted(entry)})
@@ -1174,10 +1185,6 @@ func (self *MailIngestor) ingestDeposit(ctx context.Context, depositorId Id, dep
 		return true, nil
 	}
 
-	ingested := &MailMessage{
-		RepoId: self.repoId, Id: messageId, Month: prepared.month, Entry: entry, Label: prepared.label, DepositorId: depositorId,
-		Untrusted: MailEntryUntrusted(entry), ByteCount: uint64(max(prepared.messageByteCount, 0)), Merged: prepared.merged,
-	}
 	if !prepared.merged {
 		ingested.ReceiverDeposit = mailReceiverDeposit(prepared.effective)
 		ingested.Sni = dnsAsciiLower(prepared.effective.GetIngress().GetSni())
