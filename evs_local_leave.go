@@ -136,7 +136,8 @@ func (self *EvsLocalRepo) carryBranch(ctx context.Context, to *EvsRepo, branch [
 
 // git fsck ends with a set of what it found, by bit. This one is an object that is missing or does not read, though what
 // it was asked about needs it. The others name an odd commit of a time before git checked them, a pack, a ref or an index
-// of git's own, none of which says that the branch cannot be read, and not every git gives them the same bits.
+// of git's own, and not every git gives them the same bits. A pack's is no word on any branch: it stands for whatever
+// object in it is broken.
 const evsGitFsckUnreadable = 2
 
 // The first exit code that is no such set: git gave up, or something else answered in its place.
@@ -152,28 +153,64 @@ func (self *EvsLocalRepo) damaged(ctx context.Context, name string, tip EvsGitOi
 		return false, err
 	}
 	defer release()
-	_, err = self.git.RunWith(ctx, &EvsGitRunArgs{
-		Dir: self.BareDir, SilentTimeout: self.git.settings.GitFetchSilentMaxTimeout,
-		Args: []string{"-c", "core.commitGraph=false", "-c", "core.multiPackIndex=false", "fsck", "--no-dangling", "--progress", tip.String()},
-	})
-	if !evsGitRefused(err) {
+	return self.damagedWithLock(ctx, name, tip)
+}
+
+// damaged, with no gc of the mount meanwhile.
+func (self *EvsLocalRepo) damagedWithLock(ctx context.Context, name string, tip EvsGitOid) (bool, error) {
+	found, err := self.fsck(ctx, tip)
+	if err != nil || found == 0 {
 		return false, err
 	}
-	if code, _ := EvsGitExitCode(err); evsGitFsckEnd <= code {
-		// as at a tip that does not read, and for want of memory
-		if _, err := self.localRef(ctx, name); err != nil {
+	// as where the repository itself does not answer
+	if _, err := self.localRef(ctx, name); err != nil {
+		return false, err
+	}
+	whole, err := self.readsWhole(ctx, tip)
+	if err != nil {
+		return false, err
+	}
+	unreadable := func() bool { return found < evsGitFsckEnd && found&evsGitFsckUnreadable != 0 }
+	if whole && unreadable() {
+		// a disk that failed a read for a moment, or a loose object that is another than its name says, which fsck alone
+		// compares and finds again
+		if found, err = self.fsck(ctx, tip); err != nil {
 			return false, err
 		}
-		if _, err := self.Git(ctx, "cat-file", "commit", tip.String()); !evsGitRefused(err) {
-			return false, err
-		}
-	} else if code&evsGitFsckUnreadable == 0 {
+	}
+	if whole && !unreadable() {
 		return false, nil
 	}
 	if err := self.openObjectFiles(); err != nil {
 		return false, err
 	}
 	return true, nil
+}
+
+// What git fsck finds amiss in the bare repository as it is asked about tips, 0 for nothing.
+func (self *EvsLocalRepo) fsck(ctx context.Context, tips ...EvsGitOid) (int, error) {
+	_, err := self.git.RunWith(ctx, &EvsGitRunArgs{
+		Dir: self.BareDir, SilentTimeout: self.git.settings.GitFetchSilentMaxTimeout,
+		Args: append([]string{"-c", "core.commitGraph=false", "-c", "core.multiPackIndex=false", "fsck", "--no-dangling", "--progress"},
+			evsGitOidHexes(tips)...),
+	})
+	if !evsGitRefused(err) {
+		return 0, err
+	}
+	code, _ := EvsGitExitCode(err)
+	return code, nil
+}
+
+// Whether git reads every object that tip reaches, a pack's against its checksum too.
+func (self *EvsLocalRepo) readsWhole(ctx context.Context, tip EvsGitOid) (bool, error) {
+	_, err := self.git.RunWith(ctx, &EvsGitRunArgs{
+		Dir: self.BareDir, SilentTimeout: self.git.settings.GitFetchSilentMaxTimeout,
+		Args: []string{"-c", "core.commitGraph=false", "-c", "core.multiPackIndex=false", "rev-list", "--quiet", "--verify-objects", "--progress=Reading", tip.String()},
+	})
+	if evsGitRefused(err) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // Opens each file of the bare repository's objects. git calls an object missing whose file it may not open, one that
