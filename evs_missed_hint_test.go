@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !ios_extension
+//go:build !sidecar_http && !ios_extension && !js
 
 // The commits a subscriber would otherwise hear of only by its hourly resync, since the push client keeps a version as
 // applied before the read it asks for runs: one applied before the evs component attached, one the last run was ended
