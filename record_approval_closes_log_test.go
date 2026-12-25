@@ -387,3 +387,59 @@ func TestRecordAnswerGoesByTheVaultBehindAnothersRequest(t *testing.T) {
 		}
 	}
 }
+
+// A request that asks an admin alone stands in the team record and never in its author's vault. Another that the author's
+// other device filed there under the same id keeps its requester from neither the admin's decision nor their cancel.
+func TestRecordRequesterLooksPastAnothersRequestInItsVault(t *testing.T) {
+	for _, cancels := range []bool{false, true} {
+		world := newTestTeamWorld(t)
+		admin, requester, other := world.adminDevice(), world.roleAdminDevice(), world.memberDevice(true)
+		adminRecord, requesterRecord, otherRecord := admin.open(), requester.open(), other.open()
+		request := testRecordParsedRequest(t, world.approvalRequest(requester, testRecordDnsSet(t, "198.51.100.7").Bytes, "set it",
+			[][]byte{world.fixture.Members[admin.sidecarId].Bytes()}))
+		for _, filed := range []struct {
+			record  *sidecar.SidecarRecord
+			request *sidecar.StoredApprovalRequest
+		}{{record: otherRecord, request: testRecordSameId(world.testRecordWorld, other, request, nil)}, {record: requesterRecord, request: request}} {
+			if _, err := filed.record.Approvals().FileRequest(filed.request); err != nil {
+				t.Fatal(err)
+			}
+			if err := filed.record.Flush(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			world.ingest(adminRecord)
+		}
+		if _, err := requesterRecord.Approvals().Decision(t.Context(), request.ApprovalId()); !errors.Is(err, sidecar.ErrRecordApprovalPending) {
+			t.Fatalf("before any answer: %v", err)
+		}
+		answer := admin.decide(request)
+		var err error
+		if cancels {
+			answer = admin.cancel(request)
+			_, err = adminRecord.Approvals().FileCancel(t.Context(), world.teamRecordId, answer)
+		} else {
+			_, err = adminRecord.Approvals().FileDecision(t.Context(), world.teamRecordId, answer, nil)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := adminRecord.Flush(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if cancels {
+			cancel, err := requesterRecord.Approvals().Cancel(t.Context(), request.ApprovalId())
+			if err != nil || !bytes.Equal(cancel, answer) {
+				t.Errorf("the requester reads no cancel of the admin's: %v", err)
+			}
+			continue
+		}
+		want, err := sidecar.ParseStoredApprovalDecision(answer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		decision, err := requesterRecord.Approvals().Decision(t.Context(), request.ApprovalId())
+		if err != nil || !proto.Equal(decision.Signed, want.Signed) {
+			t.Errorf("the requester reads %+v and not the admin's decision: %v", decision, err)
+		}
+	}
+}
