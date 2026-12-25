@@ -151,6 +151,8 @@ func TestUrStartsALogOnItsOwnClientOrInItsOwnStore(t *testing.T) {
 // in starts its log there as anywhere.
 func TestAPairedDeviceInAnAppsDaemonWaitsForItsPerson(t *testing.T) {
 	paired := newNetworkStartWorld(t)
+	// an ask for a store of the device's own counts only where the network keeps its storage on its own devices
+	paired.sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
 	follower := paired.follower(paired.sidecar)
 	follower.args.BootstrapFirstOwner, follower.args.PairedWaits = true, true
 	for _, mode := range []StorageMode{StorageModeIsland, StorageModeHosted, StorageModeNetwork} {
