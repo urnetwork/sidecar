@@ -52,9 +52,9 @@ type urHarnessHistoryTarget interface {
 	harnessExport(ctx context.Context, params *sidecar.HarnessExportParams, pid int, confirmed bool) (*sidecar.HarnessExportReply, error)
 }
 
-// The network's continuer.
-func (self *urDaemonNetwork) sessionContinue() (*sidecar.Sidecar, *sidecar.SessionContinue, error) {
-	running, err := self.onlySidecar()
+// The network's continuer, once its log stands: before that the vault a run is read from has no name.
+func (self *urDaemonNetwork) sessionContinue(ctx context.Context) (*sidecar.Sidecar, *sidecar.SessionContinue, error) {
+	running, _, err := self.standingRecord(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -66,7 +66,7 @@ func (self *urDaemonNetwork) sessionContinue() (*sidecar.Sidecar, *sidecar.Sessi
 }
 
 func (self *urDaemonNetwork) harnessContinuePlan(ctx context.Context, params *sidecar.HarnessContinueParams) (*sidecar.SessionContinuePlan, error) {
-	_, continues, err := self.sessionContinue()
+	_, continues, err := self.sessionContinue(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -75,7 +75,7 @@ func (self *urDaemonNetwork) harnessContinuePlan(ctx context.Context, params *si
 
 // The person's act alone: confirmed, with no harness process among the caller's ancestors.
 func (self *urDaemonNetwork) harnessContinue(ctx context.Context, params *sidecar.HarnessContinueParams, pid int, confirmed bool) (*sidecar.SessionContinued, error) {
-	running, continues, err := self.sessionContinue()
+	running, continues, err := self.sessionContinue(ctx)
 	if err != nil {
 		return nil, err
 	}

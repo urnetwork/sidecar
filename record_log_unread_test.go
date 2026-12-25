@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -29,6 +30,11 @@ func TestRecordLogNameWaitsForTheNetworksLog(t *testing.T) {
 		}
 		if err := recordNotReader(record.writer.auth(), logId); !errors.Is(err, ErrRecordNotReader) || !errors.Is(err, ErrRecordLogUnread) {
 			t.Errorf("the read of a log named by its id: %v", err)
+		}
+		if refs, err := record.Attest(t.Context(), &RecordAttestArgs{
+			Statement: RecordStatementReviewed, Commits: []string{strings.Repeat("1", 40)}, Confirmed: true,
+		}); !errors.Is(err, ErrRecordLogUnread) || errors.Is(err, ErrRecordAttestNoMember) || len(refs) != 0 {
+			t.Errorf("a person's statement with no state read: %d entries, %v", len(refs), err)
 		}
 		projection := &RecordProjection{record: record}
 		for _, name := range []string{"", RecordProjectionLogVault, RecordProjectionLogTeam, RecordProjectionLogDirectory, recordChainIdText(logId)} {
