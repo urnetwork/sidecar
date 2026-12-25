@@ -254,3 +254,50 @@ func (self *testEnrollWorld) bindAgain(gone bool, byJwt string) {
 		self.api.goneBearers = map[string]bool{byJwt: true}
 	}
 }
+
+// A device that ran on its old client beside a pairing that got no answer runs on it after a restart too, once api refuses
+// the child: api never bound the child, so the old client is the device's still. The next pairing goes past the child. Where
+// api had bound it, the old client is no longer the device's, and it waits for the person.
+func TestStartRunsTheOldClientWhereACandidatesClientIsGone(t *testing.T) {
+	for _, landed := range []bool{false, true} {
+		world := newPairTestWorld(t)
+		first := world.sidecar.currentIdentity()
+		goneByJwt := testPairChildToken(world.api.networkId, NewId(), true)
+		world.loseBind(landed)
+		if err := world.sidecar.Pair(t.Context(), goneByJwt); !errors.Is(err, ErrSidecarBindingPending) {
+			t.Fatalf("landed %t: a bind with no answer: %v", landed, err)
+		}
+		if err := world.sidecar.CloseAndWait(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		world.instance.Close()
+		world.bindAgain(true, goneByJwt)
+		instance := newInstanceOn(t, world.backend, newFakeKeyStore())
+		running := newTestRunningSidecar(t, instance, &world.api.networkId, testSidecarSettings(newTestSidecarPlatform()))
+		running.sidecarApi.setTransport(world.api)
+		if err := instance.Unlock(testPass); err != nil {
+			t.Fatal(err)
+		}
+		generation := int64(2)
+		if landed {
+			generation = 3
+			awaitSidecarStatus(t, running, atStatus(SidecarStateUnenrolled, 0))
+			if running.runningGeneration() != nil {
+				t.Error("the client a bound child replaced runs again")
+			}
+		} else {
+			awaitSidecarStatus(t, running, atStatus(SidecarStateOffline, 1))
+			if identity := running.Identity(); identity == nil || identity.ClientId != first.ClientId || running.Paired() {
+				t.Errorf("the device runs as %+v, not as %+v", identity, first)
+			}
+		}
+		childId := NewId()
+		if err := running.Pair(t.Context(), testPairChildToken(world.api.networkId, childId, true)); err != nil {
+			t.Fatalf("landed %t: the next pairing: %v", landed, err)
+		}
+		awaitSidecarStatus(t, running, atStatus(SidecarStateOffline, generation))
+		if identity := running.Identity(); identity == nil || identity.ClientId != childId {
+			t.Errorf("landed %t: paired as %+v", landed, identity)
+		}
+	}
+}

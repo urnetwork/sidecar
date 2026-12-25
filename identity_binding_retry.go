@@ -263,6 +263,26 @@ func (self *Sidecar) resumeBinding(ctx context.Context, networkId *Id, replace b
 	return VerifySidecarIdentityBinding(pending.Signed)
 }
 
+// Whether api's newest binding of this device is still the one secrets holds, asked with that one's own token. A candidate
+// whose client api refuses was never bound then, so the device goes on as before it, and the next enrollment goes past the
+// candidate. False where api bound it, refuses this token too or does not say.
+func (self *Sidecar) committedBindingStands(ctx context.Context, secrets SidecarSecrets) bool {
+	record, err := loadSidecarIdentity(secrets)
+	if err != nil {
+		return false
+	}
+	defer record.keys.erase()
+	byJwt, err := loadSidecarByJwt(secrets)
+	if err != nil {
+		return false
+	}
+	// the run loop waits for this, and no transport of api's bounds an answer that never comes
+	askCtx, cancel := context.WithTimeout(ctx, self.settings.replacedRemoveTimeout())
+	defer cancel()
+	held, err := self.sidecarApi.withByJwt(byJwt).GetIdentity(askCtx, record.identity.SidecarId, 0)
+	return err == nil && bytes.Equal(held.Binding, record.binding)
+}
+
 // Checks whether this caller can resume the journaled operation, using the client id to distinguish legacy pairs.
 func (self *sidecarPendingBinding) matches(operation sidecarBindingOperation, expected *Id) bool {
 	if self.Operation == bindingRecovery {
