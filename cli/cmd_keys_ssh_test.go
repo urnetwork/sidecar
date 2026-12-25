@@ -42,7 +42,8 @@ func (self *testUrSshKeysTarget) sshKeys() ([]*sidecar.SidecarSshKey, error) {
 	return self.sshList, nil
 }
 
-func (self *testUrSshKeysTarget) addSshKey(ctx context.Context, publicKeyFile []byte) (*sidecar.SidecarSshKey, error) {
+func (self *testUrSshKeysTarget) addSshKey(ctx context.Context, call *sidecar.DaemonCall, publicKeyFile []byte) (*sidecar.SidecarSshKey, error) {
+	time.Sleep(self.promptTime)
 	key, err := sidecar.ParseSshSigningKey(publicKeyFile)
 	if err != nil {
 		return nil, err
@@ -106,6 +107,21 @@ func testUrSshRsaLine(t *testing.T, label string, bitCount int) string {
 // One SSH wire string.
 func testUrSshWireString(field []byte) []byte {
 	return append(binary.BigEndian.AppendUint32(nil, uint32(len(field))), field...)
+}
+
+// The person may take longer at the prompt that approves the key than a call takes.
+func TestKeysAddSshWaitsForThePersonAtThePrompt(t *testing.T) {
+	target := &testUrSshKeysTarget{}
+	target.promptTime = 2 * time.Second
+	daemon := startTestControlDaemon(t, target, nil)
+	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+	cli.settings.CallTimeout = time.Second
+	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"yes"}}, nil }
+	line, _ := testUrSshEd25519Line(t, "slow")
+	code := cli.main(t.Context(), []string{"ur", "keys", "add-ssh", testUrSshKeyFile(t, "id_ed25519.pub", line)})
+	if code != urExitOk || target.registered() != 1 || !strings.Contains(stdout.String(), " registered, ") {
+		t.Errorf("exit %d, %d registered: %q, %q", code, target.registered(), stdout.String(), stderr.String())
+	}
 }
 
 // ur keys add-ssh shows the key and registers it on a yes alone, refuses a key §16.6 does not take before asking, and

@@ -37,8 +37,8 @@ func init() {
 type urKeysSshTarget interface {
 	// The member's live sshsig keys.
 	sshKeys() ([]*sidecar.SidecarSshKey, error)
-	// A confirmed call's new key, from its public key file's text.
-	addSshKey(ctx context.Context, publicKeyFile []byte) (*sidecar.SidecarSshKey, error)
+	// The new key of call, which the person confirmed, from its public key file's text.
+	addSshKey(ctx context.Context, call *sidecar.DaemonCall, publicKeyFile []byte) (*sidecar.SidecarSshKey, error)
 }
 
 func (self *urDaemonNetwork) sshKeys() ([]*sidecar.SidecarSshKey, error) {
@@ -49,12 +49,12 @@ func (self *urDaemonNetwork) sshKeys() ([]*sidecar.SidecarSshKey, error) {
 	return running.SshKeys()
 }
 
-func (self *urDaemonNetwork) addSshKey(ctx context.Context, publicKeyFile []byte) (*sidecar.SidecarSshKey, error) {
+func (self *urDaemonNetwork) addSshKey(ctx context.Context, call *sidecar.DaemonCall, publicKeyFile []byte) (*sidecar.SidecarSshKey, error) {
 	running, err := self.onlySidecar()
 	if err != nil {
 		return nil, err
 	}
-	return running.RegisterSshKey(ctx, publicKeyFile, sidecar.SidecarActConfirmed, self.daemon.PresencePrompt(running))
+	return running.RegisterSshKey(ctx, publicKeyFile, sidecar.SidecarActConfirmed, urPresenceCheckOfCall(ctx, call, self.daemon.PresencePrompt(running)))
 }
 
 // One SSH key as keys.list and keys.add_ssh answer it: ids, its fingerprint, positions and times.
@@ -110,7 +110,7 @@ func urKeysSshMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err := decodeUrParams(call, params); err != nil || params.PublicKeyFile == "" {
 					return nil, errors.New("an SSH key's registration takes its public key file's text")
 				}
-				key, err := keys.addSshKey(ctx, []byte(params.PublicKeyFile))
+				key, err := keys.addSshKey(ctx, call, []byte(params.PublicKeyFile))
 				if err != nil {
 					return nil, err
 				}
@@ -165,7 +165,7 @@ func runUrKeysAddSsh(ctx context.Context, cli *urCli, options docopt.Opts) error
 		return nil
 	}
 	item := &urSshKeyItem{}
-	if err := cli.callDaemon(ctx, urMethodKeysAddSsh, &urKeysAddSshParams{PublicKeyFile: string(file)}, true, item); err != nil {
+	if err := cli.callDaemonWithin(ctx, urPresenceCheckTimeout()+cli.settings.CallTimeout, urMethodKeysAddSsh, &urKeysAddSshParams{PublicKeyFile: string(file)}, true, item); err != nil {
 		return err
 	}
 	cli.printf("ssh key %s registered, %s, %s%s\n", item.KeyId, item.Alg, item.Fingerprint, urSshKeyCurveNote(item.RestsOn256BitCurve))
