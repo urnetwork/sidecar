@@ -769,14 +769,14 @@ func TestEgressOnlyExitIsRemembered(t *testing.T) {
 
 	// a country's only exit is left by at once, and the last session's exit is still avoided beside it
 	world.links.exits, world.links.country = []sidecar.Id{exitA}, "US"
-	if asked, exit := open(&sidecar.SidecarEgressSessionArgs{Country: "US", Avoid: &exitA}); asked != 2 || exit != exitA {
+	if asked, exit := open(&sidecar.SidecarEgressSessionArgs{Country: "us", Avoid: &exitA}); asked != 2 || exit != exitA {
 		t.Fatalf("a country with one exit: %d links, left by %s", asked, exit)
 	}
 	world.links.exits = []sidecar.Id{exitB, exitA}
 	if _, exit := open(&sidecar.SidecarEgressSessionArgs{}); exit != exitB {
 		t.Fatalf("a session of any country left by %s", exit)
 	}
-	if asked, exit := open(&sidecar.SidecarEgressSessionArgs{Country: "US", Avoid: &exitA, Fresh: true}); asked != 1 || exit != exitA {
+	if asked, exit := open(&sidecar.SidecarEgressSessionArgs{Country: "us", Avoid: &exitA, Fresh: true}); asked != 1 || exit != exitA {
 		t.Fatalf("a fresh session beside the country's only exit asked for %d links and left by %s", asked, exit)
 	}
 }
