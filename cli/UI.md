@@ -497,6 +497,28 @@ ur mail keep <sender> [--undo] [--network=<net>]
 - `block` asks on /dev/tty. If the card of the sender changes before the answer, nobody is blocked. The apps' review of
   many senders at once has no command.
 
+## ur burner: a login's life (§15.8, §15.9; DESIGN-UI.md B7)
+
+```
+ur burner logins [--json] [--network=<net>]
+ur burner password <login> --new [--length=<n>] [--network=<net>]
+ur burner rotate <burner> [--stop-now] [--network=<net>]
+ur burner done <login> [--network=<net>]
+ur burner trash [--json] [--network=<net>]
+ur burner put-back <login> [--network=<net>]
+```
+
+- They call the daemon methods the apps call, so what a person may see and change is decided there.
+- `logins` says which of password, code, notes and passkey a login holds, and never a value.
+- `password --new` asks on /dev/tty, saves a drawn password and shows it on the terminal alone. The old one goes into the
+  login's notes with the day. Changing it at the site stays the person's to do, which `ur` says.
+- `rotate` gives a category a new address. The old one receives for a while longer, or with `--stop-now` bounces at once.
+  A new address may wait for an approval, as `create`'s does.
+- `done` shows what it will do before it asks: leave the site's lists, burn the address where no other login uses it, and
+  put the login in Trash. It is done after the computer's unlock. A step that failed makes the command exit 1, and running
+  it again goes on with it. The account at the site stays, which `ur` says.
+- `put-back` takes a login out of Trash by its id, name or address. An address that was burned stays burned.
+
 ## ur uninstall (§16.7; DESIGN-COMPUTE §8.8)
 
 What `ur install` wrote into a harness, taken out again (owner decision 819), each harness named by its executable

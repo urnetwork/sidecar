@@ -104,39 +104,6 @@ func urMailUnsubscribeError(err error) error {
 	return err
 }
 
-// Asks for the unsubscribe, and once more after the person approved it here. where says how to approve it where it still
-// waits, "" where the list was asked.
-func callUrMailUnsubscribe(ctx context.Context, cli *urCli, params *urMailUnsubscribeParams) (reply *urMailUnsubscribeReply, where string, err error) {
-	reply = &urMailUnsubscribeReply{}
-	if err := cli.callDaemon(ctx, urMethodMailUnsubscribe, params, true, reply); err != nil || reply.ApprovalId == nil {
-		return reply, "", err
-	}
-	approvalId := *reply.ApprovalId
-	if where, err = urApproveInPlace(ctx, cli, approvalId); err != nil || where != "" {
-		return reply, where, err
-	}
-	// the approval reaches what the daemon reads a moment after it was given
-	waitCtx, cancel := context.WithTimeout(ctx, cli.settings.ApprovalSeenWait)
-	defer cancel()
-	for {
-		reply = &urMailUnsubscribeReply{}
-		if err := cli.callDaemon(ctx, urMethodMailUnsubscribe, params, true, reply); err != nil || reply.ApprovalId == nil {
-			return reply, "", err
-		}
-		if *reply.ApprovalId != approvalId {
-			return reply, urApproveWhere(ctx, cli, *reply.ApprovalId), nil
-		}
-		select {
-		case <-waitCtx.Done():
-			if ctx.Err() != nil {
-				return reply, "", ctx.Err()
-			}
-			return reply, "", errUrApprovalUnseen
-		case <-time.After(cli.settings.ApprovalSeenInterval):
-		}
-	}
-}
-
 func runUrMailUnsubscribe(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	network := urOptionString(options, "--network")
 	message, err := readUrMail(ctx, cli, network, urMailMessageId(options))
@@ -155,7 +122,12 @@ func runUrMailUnsubscribe(ctx context.Context, cli *urCli, options docopt.Opts) 
 		cli.printf("nothing changed\n")
 		return nil
 	}
-	reply, where, err := callUrMailUnsubscribe(ctx, cli, &urMailUnsubscribeParams{Network: network, Id: message.Id})
+	reply := &urMailUnsubscribeReply{}
+	where, err := callUrApproved(ctx, cli, func() (*sidecar.Id, error) {
+		*reply = urMailUnsubscribeReply{}
+		err := cli.callDaemon(ctx, urMethodMailUnsubscribe, &urMailUnsubscribeParams{Network: network, Id: message.Id}, true, reply)
+		return reply.ApprovalId, err
+	})
 	if err != nil {
 		return urMailUnsubscribeError(err)
 	}
