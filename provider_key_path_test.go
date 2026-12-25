@@ -252,7 +252,7 @@ func TestProviderKeyCallRefused(t *testing.T) {
 		reason string
 	}{
 		"allow leaves it out": {change: func(t *testing.T, world *testProviderKeyCallWorld) { world.key.read.Key.Allow = []string{"engy-*"} }, code: InferErrorModelRefused, reason: "allow"},
-		"TEE only":            {change: func(t *testing.T, world *testProviderKeyCallWorld) { world.key.read.Key.TeeOnly = true }, code: InferErrorModelRefused, reason: "tee_only"},
+		"TEE only":            {change: func(t *testing.T, world *testProviderKeyCallWorld) { world.key.read.Key.TeeOnly = true }, code: InferErrorModelRefused, reason: "tier"},
 		"the network's floor": {change: func(t *testing.T, world *testProviderKeyCallWorld) { world.block.network.Floor = ComputeLabelAp }, code: InferErrorModelRefused, reason: "floor"},
 		"a list without keys": {change: func(t *testing.T, world *testProviderKeyCallWorld) {
 			world.block.network.Providers = []string{"engy", "anthropic"}

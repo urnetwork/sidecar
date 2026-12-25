@@ -287,7 +287,7 @@ func TestPlanRefusalsRuleByRule(t *testing.T) {
 		{sidecar.InferErrorModelRefused, "provider", "", func() { network.Providers = []string{"*"} }},
 		{sidecar.InferErrorModelRefused, string(sidecar.ComputeModelRuleProviderStopped), "", func() { network.DirectStopped = nil }},
 		{sidecar.InferErrorModelRefused, string(sidecar.ComputeModelRuleProviderPaused), "", func() { network.DirectPaused = nil }},
-		{sidecar.InferErrorModelRefused, "tee_only", "", func() { key.TeeOnly = false }},
+		{sidecar.InferErrorModelRefused, "tier", "", func() { key.TeeOnly = false }},
 		{sidecar.InferErrorModelRefused, "egress", "the selected exit is no longer allowed", func() { network.Egress = "" }},
 		{sidecar.InferErrorModelRefused, "marks", "", func() { router.Broken("marks", false) }},
 		{sidecar.InferErrorDisclosureRequired, "", "", func() { router.Broken("disclosure", false) }},

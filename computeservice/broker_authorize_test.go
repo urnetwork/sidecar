@@ -661,6 +661,10 @@ func TestAuthorizeRefusesPastTheNetworksFloorAndProviders(t *testing.T) {
 			reason: string(sidecar.ComputeModelRuleFloor)},
 		{name: "providers", rows: &protocol.AclComputeRows{AssuranceFloor: protocol.ComputeAssurance_COMPUTE_ASSURANCE_NONE, Providers: []string{"chutes"}},
 			reason: string(sidecar.ComputeModelRuleProvider)},
+		{name: "not private off", rows: &protocol.AclComputeRows{Providers: []string{"*"}, Tiers: []string{"enterprise", "light"}},
+			reason: string(sidecar.ComputeModelRuleTier)},
+		{name: "a tier of a later release", rows: &protocol.AclComputeRows{Providers: []string{"*"}, Tiers: []string{"later"}},
+			reason: string(sidecar.ComputeModelRuleTier)},
 	} {
 		world := newTestDirectWorld(t, func(world *testDirectWorld) { world.rows = c.rows })
 		requireDirectRefusal(t, world.authorize(world.request(testComputeId("request-1"), "{}")), ComputeRefusalModelRefused, c.reason)

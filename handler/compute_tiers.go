@@ -77,6 +77,8 @@ func computeNetworkPlanSettings() *ComputeNetworkPlanSettings {
 type ComputePublicTiers struct {
 	Plans     []*sidecar.ComputePlan  `json:"plans"`
 	PriceList *model.ComputePriceList `json:"price_list"`
+	// The privacy tiers' page as the signed policy has it, for ur.io; left out where it has none.
+	PrivacyTiers *sidecar.ComputePublicModelTiers `json:"privacy_tiers,omitempty"`
 }
 
 // The signed-in seller picker includes every verified retail quote and
@@ -199,7 +201,7 @@ func ComputePublicTiersOf(env operator.Env, ctx context.Context, list *model.Com
 		IncludedSeats: settings.TeamIncludedSeats, SeatMonthNanoUsd: settings.TeamSeatMonthNanoUsd,
 		SeatYearNanoUsd: settings.TeamSeatYearNanoUsd, TransferTibNanoUsd: settings.TeamTransferTibNanoUsd,
 	})
-	return &ComputePublicTiers{Plans: plans, PriceList: list}, nil
+	return &ComputePublicTiers{Plans: plans, PriceList: list, PrivacyTiers: list.PrivacyTiers}, nil
 }
 
 // A failed catalog read never publishes a partial or hardcoded list.

@@ -374,7 +374,7 @@ func urGatewayTierChoices(listing *sidecar.InferModelsListing, settings *sidecar
 		if entry == nil || entry.Kind == sidecar.InferCatalogKindAttached || entry.Attached != nil || entry.Unavailable != "" || !entry.Tools {
 			continue
 		}
-		if !slices.Contains(settings.Tiers, entry.Tier) {
+		if settings.Tiers != nil && !slices.Contains(settings.Tiers, entry.Tier) {
 			continue
 		}
 		for _, name := range entry.Names {
