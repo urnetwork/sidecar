@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"strings"
 	"testing"
@@ -236,6 +237,42 @@ func TestUrTlsKeyFileIsAbsentOnlyWhereNoneStands(t *testing.T) {
 		if !errors.Is(answer, sidecar.ErrTlsCustomKeyUnavailable) || errors.Is(answer, sidecar.ErrTlsCustomKeyFileAbsent) != row.absent || strings.Contains(answer.Error(), path) {
 			t.Errorf("%v answers %v", row.err, answer)
 		}
+	}
+}
+
+// A secret repo whose store's holder is away, as sidecar.EvsRepo answers one: a read that does not ask not to wait waits
+// for that device until its context ends, and a write is kept in this device's queue.
+type testTlsCustomRepoAway struct {
+	readCount int
+}
+
+func (self *testTlsCustomRepoAway) ReadHead(ctx context.Context, args *sidecar.EvsReadArgs, out io.Writer) (*sidecar.EvsFileInfo, error) {
+	self.readCount += 1
+	if !args.NoWait {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	return nil, &sidecar.EvsHolderOfflineError{}
+}
+
+func (self *testTlsCustomRepoAway) Write(ctx context.Context, args *sidecar.EvsWriteArgs) (*sidecar.EvsWriteResult, error) {
+	return &sidecar.EvsWriteResult{Queued: &sidecar.EvsQueued{QueueId: sidecar.NewId(), Count: 1}}, nil
+}
+
+// While the device that holds the network's store is away, a read of a key file answers at once that it cannot be read, so
+// an ordering desktop's pass goes on from its own copy (17.2.3), and says neither that there is none nor that one it wrote
+// has committed.
+func TestUrTlsKeyFileWaitsForNoHolder(t *testing.T) {
+	repo := &testTlsCustomRepoAway{}
+	files := &urTlsCustomRepoFiles{repo: func(sidecar.Id) urTlsCustomRepo { return repo }, settings: sidecar.DefaultTlsCustomSettings()}
+	ctx, cancel := context.WithTimeout(t.Context(), urTestTimeout)
+	defer cancel()
+	_, err := files.ReadKeyFile(ctx, sidecar.NewId(), "customer.example")
+	if ctx.Err() != nil || !errors.Is(err, sidecar.ErrTlsCustomKeyUnavailable) || errors.Is(err, sidecar.ErrTlsCustomKeyFileAbsent) || repo.readCount != 1 {
+		t.Fatalf("after %d reads: %v", repo.readCount, err)
+	}
+	if err := files.WriteKeyFile(ctx, sidecar.NewId(), "customer.example", []byte("{}")); !errors.Is(err, errUrTlsKeyFileQueued) {
+		t.Fatalf("a queued write answers %v", err)
 	}
 }
 

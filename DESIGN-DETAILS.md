@@ -14783,7 +14783,7 @@ The lock is never waited on inside the server: a refused claim returns at once w
 
 #### 17.2.7 The order
 
-`TlsCustomDomainOrderer` runs this loop on a desktop that holds a key file, at once after it frees a lock, every `PollInterval` (jittered by a fifth) while its last answer listed work, and every `IdlePollInterval` otherwise. `acme` is the injected client (17.7); every request retries a `badNonce` with the fresh nonce up to `NonceRetryCount` times, which is one request to the CA's limits, not several.
+`TlsCustomDomainOrderer` runs this loop on a desktop that holds a key file, at once after it frees a lock, every `PollInterval` (jittered by a fifth) while its last answer listed work, and every `IdlePollInterval` otherwise, a loop that broke among it: what the desktop publishes stands meanwhile. A read of a key file waits for no store holder that is away, so a pass goes on from the desktop's own copy. `acme` is the injected client (17.7); every request retries a `badNonce` with the fresh nonce up to `NonceRetryCount` times, which is one request to the CA's limits, not several.
 
 ```text
 run once:
