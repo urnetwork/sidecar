@@ -3049,7 +3049,7 @@ The events are Pi's, so a component that renders a Pi or PiG session renders the
 | `calendar_event` | sidecar | one event read, proposed, waiting, written or declined, with its state and source message (§23.11) | an event card, with the approver and a link to the calendar app or, for a proposal, the phone's add sheet |
 | `connection` | sidecar | a connection made, a feature added, rejected, replaced or removed, or an agent's request waiting: its label, service, account, features and state; never a token (§25.11) | the Connected services screen's row; in the bot tab, the request's card, or Reconnect where rejected |
 | `enclave_status` | sidecar | an enclave's state, with why it stopped or failed (the person, a run, named, the balance, the provider, attestation) and whether it is unreachable (§11.11), its role, address, label and cost (§11.6, §9.9) | the enclave card, with its provider's disclosure line (§2.8) |
-| `attach_status` | sidecar | attached, detached, reconnecting, with the remote Harness's name and the link's mode: one session, or the whole Harness (7.10) | the remote session's header |
+| `attach_status` | sidecar | attached, detached, reconnecting, with the remote Harness's name and the link's mode: one session, or the whole Harness (7.10); `gap` where that Harness no longer keeps all that its agents did while the link was down | the remote session's header |
 | `ui_request`, `ui_response` | Pi's `extension_ui_request` | select, confirm, input; the model-failure choice (7.4); `connect`, an agent's request to connect a service or to use a connection on this device (§25.7), which only the person's own input answers (§25.5); `disclosure`, naming an id and version alone (§2.8) | a dialog; one relayed from a remote Harness is labeled with its enclave and agent, and only a `select` or `confirm` among choices the local Harness knows (7.4's) is relayed, a remote `input` refused (7.10); a `disclosure` shows the signed policy's text for its id and version, never text the event carries, and only the person's acknowledgment answers it (`AckDisclosure` from the app's UI, or `ur harness` reading /dev/tty), never a `ui_response`, which may only decline it ("Not now"), failing the call that waits on it; one from a remote Harness is relayed by id and version alone, and the enclave reads the sponsor's acknowledgment from the vault (§11.4) |
 | `support_update` | sidecar | an item of the member's support conversation changed: product, entry, seq, the event's type, status, `fixed_in`, final; enumerated, never a reply's text (§28.9) | the support conversation's item and chip; in the bot tab, a card for an agent's item, which opens it |
 | `question`, `question_answered` | sidecar | an agent's questions, their choices and the recommended one, its enclave and agent, and the run's trust; the answer, the person's or "decided for you", or its withdrawal, with why (§33.5, §34.7) | a question card in the run and an item in Needs you; in the console, the Needs you pill's takeover (DESIGN-UI.md T32, CN6); one still waiting when its run ends stays, an open thread (§36.6); one from a remote Harness labeled with its enclave and agent, never shown as a local dialog |
@@ -3166,14 +3166,19 @@ commands   Pi's prompt, steer, follow_up, abort, get_state and get_messages, eac
                                            depth counted along the cards' parent chain, and tainted from
                                            the start when the origin is; answers the registered name (§20.5)
                                            and the agent id
-           ur_subscribe {from?: {<agent>: seq}, agents?, level?}
+           ur_subscribe {from?: {<agent>: seq}, agents?, level?, resume?}
                                            the events of every agent, or of those named, each carrying its
                                            "agent", replayed from the incarnation's journal of each run past
                                            the seq given for it; level status sends state changes only, so
                                            a phone watching several enclaves takes no deltas
                                            its success names the seq each agent's events begin after,
                                            {from: {<agent>: seq}}, so a client whose link ends before the
-                                           first event resumes from there
+                                           first event resumes from there; a client whose link ended asks
+                                           with resume, "named", or "all" for the whole Harness: an agent
+                                           launched since is then read from its first event, one that ended
+                                           since to its end, and one whose journal no longer reaches back to
+                                           the cursor from what it still has, named in {lost: [<agent>]},
+                                           which the view says, so no watch is refused at every dial
            ur_hosts {}                     this host's resources, at once and then every 5 s while
                                            the caller has a run with work here: physical and logical
                                            cores, model and load; memory total, available and pressure;
