@@ -460,3 +460,30 @@ func TestTlsCustomKeyFileLeftAtAnotherSequenceStillOrders(t *testing.T) {
 		}
 	}
 }
+
+// A desktop with an older copy of the key file finds the change made at the CA while the repo does not read: the next key
+// may stand there, so nothing is lost yet, and once the repo reads the change goes on to its end.
+func TestTlsCustomKeyChangeIsNotLostWhileTheNextKeyIsUnread(t *testing.T) {
+	ctx := context.Background()
+	world := newTlsCustomKeyChangeWorld(t)
+	older := world.file(t)
+	older.Next = nil
+	data, err := older.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.keys.locals[tlsCustomAccountTestDomain] = data
+	world.ca.accounts[world.api.row.AccountUri] = world.api.row.NextKeyThumbprint
+	world.keys.unread = ErrTlsCustomKeyUnavailable
+	if err := world.orderer.RollAccount(ctx, world.api.row, &tlsCustomTestRepos{}); !errors.Is(err, ErrTlsCustomKeyUnavailable) || 0 < len(world.alarms) || 0 < len(world.api.ops) {
+		t.Fatalf("with the repo away: %v, alarms %q, account operations %q", err, world.alarms, world.api.ops)
+	}
+	world.keys.unread = nil
+	world.keys.locals = map[string][]byte{}
+	if err := world.orderer.RollAccount(ctx, world.api.row, &tlsCustomTestRepos{}); err != nil || !slices.Equal(world.api.ops, []string{TlsCustomAccountRollEnd}) {
+		t.Fatalf("with the repo back: %v, account operations %q", err, world.api.ops)
+	}
+	if held := world.file(t); held.KeySeq != 2 || held.Next != nil || 0 < len(world.alarms) {
+		t.Errorf("the change ended at key sequence %d, alarms %q", held.KeySeq, world.alarms)
+	}
+}

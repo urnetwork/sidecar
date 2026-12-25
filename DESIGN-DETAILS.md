@@ -15155,6 +15155,8 @@ resume, by any admin's ordering desktop that reads a `next` in the file or in th
         the change was made. Go on at R6
     the file is at s + 1 and the row at s with that key's thumbprint as next: R6 was done. Go on at R7
     neither key is the account's: raise tls_account_lost. Nothing on our side recovers it (17.5)
+    K_s is refused and this desktop cannot read K': the change may be made. It asks again at the next poll while a
+        repo the row names does not read, and only once both read and hold no K' is the account lost
 ```
 
 The order is the point. K' is durable in a repo the remaining holders read (R3) before the CA is asked to require it (R5), so at every instant some holder can read whichever key the CA accepts. The row's `key_seq` moves last (R7), so a desktop that reads `s + 1` finds a file with `s + 1` in the repo the row names. Between R5 and R6 an orderer's key file still passes 17.2.3's check, at `s`, and 17.2.7's table sends its request again under `next`; between R6 and R7 the file passes at `s + 1`. Either way an order in flight resumes under the new key, since orders belong to the account (A12). Two rollers cannot both reach R5: the lock admits one, and `roll_begin` refuses a second `next`.

@@ -1839,7 +1839,8 @@ func (self *TlsCustomDomainOrderer) rollFinish(ctx context.Context, account *Tls
 
 // Whether a change in flight was made at the CA (17.2.13's resume), and the next key where the file holds the one the
 // row records: K_s still the account's is not made; K' the account's is made; the CA refusing both is lost. A CA that
-// does not say is the error, and the next pass asks again.
+// does not say, and a repo that may hold a K' the file lacks and does not read, are the error, and the next pass asks
+// again.
 func (self *TlsCustomDomainOrderer) rollState(ctx context.Context, account *TlsCustomAccount, file *TlsCustomKeyFile) (tlsCustomRollState, *ecdsa.PrivateKey, error) {
 	currentKey, err := tlsCustomParseKey(file.Key)
 	if err != nil {
@@ -1859,7 +1860,13 @@ func (self *TlsCustomDomainOrderer) rollState(ctx context.Context, account *TlsC
 		return tlsCustomRollNotMade, nextKey, nil
 	case !tlsAcmeAccountRefused(err):
 		return tlsCustomRollNotMade, nil, err
-	case nextKey == nil:
+	case nextKey == nil && account.NextKeyThumbprint != nil:
+		// this file is an older copy, and the change was made with a key another desktop put in the repo
+		if nextKey, err = self.recordedNextKey(ctx, account); err != nil {
+			return tlsCustomRollNotMade, nil, err
+		}
+	}
+	if nextKey == nil {
 		return tlsCustomRollLost, nil, nil
 	}
 	accountUri, err := self.deps.Acme.NewAccount(ctx, nextKey, true)
@@ -1870,6 +1877,40 @@ func (self *TlsCustomDomainOrderer) rollState(ctx context.Context, account *TlsC
 		return tlsCustomRollNotMade, nil, err
 	}
 	return tlsCustomRollLost, nil, nil
+}
+
+// The next key the row records, from each place its key file may stand: the repos the row names and this desktop's own
+// copy. nil when all were read and none holds it. A repo that did not read is the error, since the key may be there.
+func (self *TlsCustomDomainOrderer) recordedNextKey(ctx context.Context, account *TlsCustomAccount) (*ecdsa.PrivateKey, error) {
+	var unread error
+	candidates := [][]byte{}
+	for _, repoId := range []Id{account.NextKeyRepoId, account.KeyRepoId} {
+		if repoId == (Id{}) {
+			continue
+		}
+		data, err := self.deps.Keys.ReadKeyFile(ctx, repoId, account.Domain)
+		if err == nil {
+			candidates = append(candidates, data)
+		} else if !errors.Is(err, ErrTlsCustomKeyFileAbsent) {
+			unread = err
+		}
+	}
+	for _, data := range append(candidates, self.deps.Keys.LocalKeyFile(account.Domain)) {
+		file, err := ParseTlsCustomKeyFile(data, account.Domain)
+		if err != nil {
+			continue
+		}
+		ders := [][]byte{file.Key}
+		if file.Next != nil {
+			ders = append(ders, file.Next.Key)
+		}
+		for _, der := range ders {
+			if key, err := tlsCustomParseKey(der); err == nil && bytes.Equal(TlsCustomKeyThumbprint(&key.PublicKey), account.NextKeyThumbprint) {
+				return key, nil
+			}
+		}
+	}
+	return nil, unread
 }
 
 // 17.2.7's loop until ctx ends: a pass, then PollInterval moved by up to PollJitter of it either way after a pass that
