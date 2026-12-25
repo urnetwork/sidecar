@@ -196,6 +196,59 @@ func TestMigratePriorWitnessRequiresTheExactFrozenGroupFloor(t *testing.T) {
 	}
 }
 
+// The device that once merged the repo in is gone by the time its store moves whole, and a base has passed its form. The
+// source took the form while that device might sign one, so the move still activates over the form's exact ladder, and over
+// no other ladder and no form under another key.
+func TestMigrateWholeWitnessActivatesOnceTheEarlierMergesDeviceIsGone(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		change func(world *mergeArrivalFixture)
+		opens  bool
+	}{
+		{name: "its form and ladder as they were", change: func(*mergeArrivalFixture) {}, opens: true},
+		{name: "a form of another ladder", change: func(world *mergeArrivalFixture) {
+			world.putGroupForm(sha256.Sum256([]byte("another ladder")))
+		}},
+		{name: "a form under another key", change: func(world *mergeArrivalFixture) {
+			key := world.check.otherKey
+			world.check.otherKey = world.check.signingKey
+			world.retainGroupForm()
+			world.check.otherKey = key
+		}},
+	} {
+		func() {
+			world := newMergeArrivalFixture(t)
+			check := world.check
+			c.change(world)
+			formed := check.auth.Pin()
+			world.appendState(check.signingKey, []sidecar.Id{check.signerId}, check.signerId)
+			check.authLog.Retain(check.auth.Pin().GetVersion())
+			if _, err := check.auth.At(formed); !errors.Is(err, sidecar.ErrGkmAuthNotRetained) {
+				t.Fatalf("%s: the form's pin: %v", c.name, err)
+			}
+			world.auth.grant(check.signerId, check.repoId, sidecar.AclEvsAdmin)
+			world.token = world.pushFixture.token(check.signerId, "admin")
+			world.migrationId = testId("whole move after the merge's device is gone")
+			world.wholeArriving()
+			world.bindWhole("/migrate?migration="+sidecar.EvsKeyId(world.migrationId), 1)
+			response := world.activateWhole()
+			if c.opens {
+				if response.Code != http.StatusOK {
+					t.Fatalf("%s: activate: %d %s", c.name, response.Code, refusalOf(t, response).GetCode())
+				}
+				if repo := world.repoObject(); repo.GetState() != protocol.EvsRepoState_EVS_REPO_ACTIVE || repo.GetMovedGkmFloor() != 1 {
+					t.Fatalf("%s: the repo stands as %v", c.name, repo)
+				}
+				return
+			}
+			requireRefusal(t, response, http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_GROUP_NOT_READY)
+			if state := world.repoObject().GetState(); state != protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING {
+				t.Fatalf("%s: the repo reached %s", c.name, state)
+			}
+		}()
+	}
+}
+
 func TestMigrateWholeWitnessReadsOnlyTheMatchingArrivalLadder(t *testing.T) {
 	world := newMergeArrivalFixture(t)
 	world.migrationId = testId("whole generation replay")
