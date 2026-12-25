@@ -392,8 +392,8 @@ const scrubEncodedByteCount = 8
 
 // checked's part that can hold no half value, checked being a cut text after its check, which knows whole values alone: as
 // much of its end goes as the longest value of list takes in any form the check decodes, and one of ur's own tokens its
-// end began.
-func scrubUncut(list *RedactionList, checked string) string {
+// end began, as written or in such a form. settings are the check's where list does not read.
+func scrubUncut(list *RedactionList, settings *ScrubSettings, checked string) string {
 	if list != nil {
 		held := 0
 		func() {
@@ -401,6 +401,7 @@ func scrubUncut(list *RedactionList, checked string) string {
 			defer list.stateLock.Unlock()
 			if list.loadWithLock() == nil {
 				held = list.longestWithLock() * scrubEncodedByteCount
+				settings = list.decodeSettingsWithLock()
 			}
 		}()
 		cut := max(len(checked)-held, 0)
@@ -409,29 +410,76 @@ func scrubUncut(list *RedactionList, checked string) string {
 		}
 		checked = checked[:cut]
 	}
+	prefixes := scrubBegunPrefixes()
 	last := strings.LastIndexAny(checked, " \r\n\t") + 1
-	for _, rule := range redactRules {
-		if !scrubAlwaysRuleIds[rule.id] {
-			continue
-		}
-		for _, prefix := range rule.keywords {
-			// a key block that has begun is marked without its end
-			if at := strings.Index(checked[last:], prefix); 0 <= at && !strings.HasPrefix(prefix, "-") {
-				checked = checked[:last+at]
-			}
+	for _, prefix := range prefixes {
+		if at := strings.Index(checked[last:], prefix); 0 <= at {
+			checked = checked[:last+at]
 		}
 	}
-	return checked
+	start := scrubWrapStart(checked, settings.decodeMinRun())
+	reads := *settings
+	for _, prefix := range prefixes {
+		// so that the first characters of a token's encoding are read before they are a whole run
+		reads.includeLength(len(prefix))
+	}
+	cut := len(checked)
+	for _, decoded := range scrubDecodeAll([]byte(checked[start:]), &reads) {
+		if at := scrubBegunToken(decoded.data, prefixes); at < len(decoded.data) {
+			cut = min(cut, start+int(decoded.startAt(at)))
+		}
+	}
+	return checked[:cut]
+}
+
+// What ur's own tokens begin with. A key block that has begun is marked without its end.
+func scrubBegunPrefixes() []string {
+	prefixes := []string{}
+	for _, rule := range redactRules {
+		if scrubAlwaysRuleIds[rule.id] {
+			prefixes = append(prefixes, slices.DeleteFunc(slices.Clone(rule.keywords), func(prefix string) bool { return strings.HasPrefix(prefix, "-") })...)
+		}
+	}
+	return prefixes
+}
+
+// Where one of ur's own tokens, which begin with prefixes, begins that data ends in the middle of, no other character after
+// it; len(data) for none.
+func scrubBegunToken(data []byte, prefixes []string) int {
+	start := len(data)
+	for 0 < start && (data[start-1] == '#' || data[start-1] != '+' && data[start-1] != '/' && scrubIsBase64(data[start-1])) {
+		start -= 1
+	}
+	begun := len(data)
+	for _, prefix := range prefixes {
+		if at := bytes.Index(data[start:], []byte(prefix)); 0 <= at {
+			begun = min(begun, start+at)
+		}
+	}
+	return begun
+}
+
+// Where the value begins that text may end in the middle of: at its last word, or, where that stands after lines that a
+// value is printed over, at the run that ends the first of them.
+func scrubWrapStart(text string, minRun int) int {
+	start := strings.LastIndexAny(text, " \r\n\t") + 1
+	for scrubWrapsAfter(text[:start], minRun) {
+		start = strings.LastIndexAny(strings.TrimRight(text[:start], " \r\n\t"), " \r\n\t") + 1
+	}
+	return start
 }
 
 // checked's part that can hold no half value, checked being the text of a cut source after RedactText.
 func (self *ScrubLiveCheck) uncut(checked string) string {
-	return scrubUncut(self.activeList(), checked)
+	if self == nil {
+		return scrubUncut(nil, DefaultScrubSettings(), checked)
+	}
+	return scrubUncut(self.activeList(), self.settings, checked)
 }
 
 // redacted without the end that may be the beginning of a value, for a text its source cut before this redactor read it.
 func (self *Redactor) WithoutCutEnd(redacted []byte) []byte {
-	return redacted[:len(scrubUncut(self.activeList(), string(redacted)))]
+	return redacted[:len(scrubUncut(self.activeList(), self.scrub, string(redacted)))]
 }
 
 // text[start:end], a part about to show alone, narrowed so that it holds no part of a value the list hides, only whole ones,

@@ -223,23 +223,6 @@ func (self *harnessScrubStream) withhold() {
 	self.receive(&InferEvent{Kind: self.kind, Text: "[REDACTED]"})
 }
 
-// Whether text ends in a line that ends in one run of at least minRun bytes, as base64 and xxd print a long value: the
-// next line may go on with it, and a value across the two shows in neither alone. A line ends at its "\r" too, whose "\n"
-// may come only with the next delta.
-func scrubWrapsAfter(text string, minRun int) bool {
-	body := strings.TrimRight(text, " \t")
-	line := strings.TrimSuffix(strings.TrimSuffix(body, "\n"), "\r")
-	if len(line) == len(body) || len(line) < minRun {
-		return false
-	}
-	for _, b := range []byte(line[len(line)-minRun:]) {
-		if !scrubIsBase64(b) {
-			return false
-		}
-	}
-	return true
-}
-
 // scrubWrapsAfter for what waits, with next after it, read no further back than it takes: to the word that went ahead of
 // what waits, which begins its line's run.
 func (self *harnessScrubStream) wraps(next string) bool {
