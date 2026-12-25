@@ -3,7 +3,7 @@
 // flag refused for another kind, on a deny, naming no event or one past the batch's, before the person is asked.
 // Synthetic values only.
 
-package main
+package cli
 
 import (
 	"bytes"

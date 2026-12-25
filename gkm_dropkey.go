@@ -46,7 +46,9 @@ import (
 // The newest generation's drop key, under §10.5's depositor rule. See the file header.
 func (self *GkmGroupClient) DropKey(ctx context.Context, repoId Id) (*GkmDropKey, error) {
 	manager := self.manager(repoId)
-	manager.flowLock.Lock()
+	if err := recordLockContext(ctx, &manager.flowLock); err != nil {
+		return nil, err
+	}
 	defer manager.flowLock.Unlock()
 	state, err := self.currentState()
 	if err != nil {
@@ -108,6 +110,9 @@ func (self *GkmGroupClient) DropKey(ctx context.Context, repoId Id) (*GkmDropKey
 // that already holds the repo's generations as a reader takes them as a reader does.
 func (self *gkmGroupManager) newestDropGenerationInFlow(ctx context.Context, state GkmAuthView) (*gkmHeldGeneration, error) {
 	client := self.client
+	if err := self.startRecordsLog(state); err != nil {
+		return nil, err
+	}
 	pins, err := client.repoPins(self.repoId)
 	switch {
 	case err == nil && 0 < pins.generation:

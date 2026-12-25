@@ -9,12 +9,18 @@
 //	           Anthropic's {"type": "error", "error": {"type", "message"}}, the code leading its message, since that
 //	           shape has no code member
 //	router     the router's codes (§6.4) map to each API's words: insufficient_quota a 429 insufficient_quota (Codex
-//	           does not retry it) and Messages' 402 billing_error; context_length Responses' and Chat Completions'
+//	           does not retry it) and Messages' 402 billing_error, but a call that only waits for another of its
+//	           network's to end (InferQuotaReasonHeld) a 429 that is retried, with Retry-After; context_length Responses' and Chat Completions'
 //	           context_length_exceeded and Messages' "prompt is too long" (gatewayMessagesOverflow); tee_unverified a
 //	           503 naming the model; disclosure_required a 403 naming the disclosure, its summary line and the fix
 //	           (Messages' permission_error); model_refused and service_model 403s; capacity a 503 with Retry-After where
 //	           the router gave a time; engine_failed a 502. Nothing here sends a call to another model, provider or
 //	           label (R-GW-5)
+//	own key    a person's own provider key that reached a limit answers as a quota does, and one its provider refused as
+//	           a model that may not be used: never a 401, which a harness takes for its own login's (THIRD-PASS §56.10)
+//	charged    a call that may have been paid though it failed (InferError.MaybeCharged) answers a 400 of the code
+//	           Codex does not retry, before the stream as within it: a harness sends a 502, a 503 and any other 5xx
+//	           again by itself, and only the person decides to pay twice (decision 1246)
 //	in stream  once a stream has carried any of the model's output, a failure is its terminal event with a code
 //	           Codex does not retry (insufficient_quota, context_length_exceeded, else invalid_prompt), so a harness
 //	           never re-runs a call that ran, and was charged, on its own; before any output it keeps the router's code
@@ -52,6 +58,8 @@ const (
 	GatewayErrorCodeInsufficientQuota = "insufficient_quota"
 	GatewayErrorCodeContextLength     = "context_length_exceeded"
 	gatewayErrorCodeNotRetried        = "invalid_prompt"
+	// A call that waits for an open one of its network's to end: OpenAI's word for a wait, which harnesses retry.
+	gatewayErrorCodeHeld = "rate_limit_exceeded"
 
 	// The gateway's own refusals, beside the router's codes (InferErrorCode).
 	GatewayErrorCodeUnsupportedParameter = "unsupported_parameter"
@@ -155,10 +163,21 @@ type gatewayDisclosureNetwork interface {
 	ComputeDisclosureCheck() (*ComputeDisclosureCheck, error)
 }
 
+// The router's error in the gateway's words, as one that no harness sends again by itself where the call may have been
+// paid (see the file header's charged row).
+func gatewayErrorOfInfer(ctx context.Context, inferError *InferError, network any, now time.Time) *gatewayError {
+	failure := gatewayErrorOfCode(ctx, inferError, network, now)
+	if !inferError.MaybeCharged() || failure.Status < http.StatusInternalServerError {
+		return failure
+	}
+	return gatewayInvalidRequest(gatewayErrorCodeNotRetried, "",
+		"%s. The call may have been charged, so it is only made again when you send it again", failure.Message)
+}
+
 // The router's error in the gateway's words (see the file header's router row). network gives a disclosure's summary
 // line where it can; nil names the id and the fix alone. now is the gateway's clock, which capacity's retry time is
 // counted from.
-func gatewayErrorOfInfer(ctx context.Context, inferError *InferError, network any, now time.Time) *gatewayError {
+func gatewayErrorOfCode(ctx context.Context, inferError *InferError, network any, now time.Time) *gatewayError {
 	if inferError == nil {
 		return gatewayUnavailable(GatewayErrorCodeRouterUnavailable, "the call failed")
 	}
@@ -168,6 +187,15 @@ func gatewayErrorOfInfer(ctx context.Context, inferError *InferError, network an
 	}
 	switch inferError.Code {
 	case InferErrorInsufficientQuota:
+		if inferError.Reason == InferQuotaReasonHeld {
+			// the network can pay, once an open call has ended: a wait, never the word a harness gives up on (§6.6)
+			held := &gatewayError{Status: http.StatusTooManyRequests, Type: "rate_limit_error", MessagesType: "rate_limit_error",
+				Code: gatewayErrorCodeHeld, Message: message}
+			if 0 < inferError.RetryAtMs {
+				held.RetryAfter = time.UnixMilli(inferError.RetryAtMs).Sub(now)
+			}
+			return held
+		}
 		quota := &gatewayError{
 			Status:         http.StatusTooManyRequests,
 			Type:           gatewayErrorTypeInsufficientQuota,
@@ -209,7 +237,25 @@ func gatewayErrorOfInfer(ctx context.Context, inferError *InferError, network an
 	case InferErrorPlanLimit:
 		return &gatewayError{Status: http.StatusTooManyRequests, Type: "rate_limit_error", MessagesType: "rate_limit_error",
 			Code: string(InferErrorPlanLimit), Message: message, RetryAfter: time.UnixMilli(inferError.RetryAtMs).Sub(now)}
-	case InferErrorModelRefused, InferErrorServiceModel, InferErrorPlanNotAllowed:
+	case InferErrorKeyLimit:
+		// a harness that waited for a month's end would hang, and a code it doesn't know it would send again
+		return &gatewayError{
+			Status:         http.StatusTooManyRequests,
+			Type:           gatewayErrorTypeInsufficientQuota,
+			Code:           GatewayErrorCodeInsufficientQuota,
+			MessagesType:   gatewayErrorTypeBilling,
+			MessagesStatus: http.StatusPaymentRequired,
+			Message:        message,
+		}
+	case InferErrorRequestRefused:
+		return &gatewayError{
+			Status:       http.StatusBadRequest,
+			Type:         gatewayErrorTypeInvalidRequest,
+			Code:         string(InferErrorRequestRefused),
+			MessagesType: gatewayErrorTypeInvalidRequest,
+			Message:      message,
+		}
+	case InferErrorModelRefused, InferErrorServiceModel, InferErrorPlanNotAllowed, InferErrorKeyRefused, InferErrorKeyRegion, InferErrorModelUnavailable:
 		return &gatewayError{
 			Status:       http.StatusForbidden,
 			Type:         gatewayErrorTypeInvalidRequest,

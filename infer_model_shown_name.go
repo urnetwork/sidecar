@@ -7,7 +7,6 @@ package sidecar
 // and the apps never name a model differently.
 
 import (
-	"regexp"
 	"strings"
 )
 
@@ -27,11 +26,11 @@ var inferModelWords = map[string]string{"it": "IT", "vl": "VL", "moe": "MoE"}
 var inferModelGptWords = map[string]string{"mini": "mini", "nano": "nano"}
 
 var (
-	inferModelLineVersion = regexp.MustCompile(`^([a-z]+)([0-9][0-9.]*)$`)
-	inferModelVersion     = regexp.MustCompile(`^[0-9][0-9.]*[a-z]?$`)
+	inferModelLineVersion = &lazyRegexp{expression: `^([a-z]+)([0-9][0-9.]*)$`}
+	inferModelVersion     = &lazyRegexp{expression: `^[0-9][0-9.]*[a-z]?$`}
 	// 27b, a3b, e4b, v4.1, k3
-	inferModelSize      = regexp.MustCompile(`^([0-9][0-9.]*[bmt]|[ae][0-9]+b|[a-z][0-9][0-9.]*)$`)
-	inferModelClaudeOne = regexp.MustCompile(`^claude-([a-z]+)-([0-9]+)(?:-([0-9]{1,2}))?(?:-[0-9]{8})?$`)
+	inferModelSize      = &lazyRegexp{expression: `^([0-9][0-9.]*[bmt]|[ae][0-9]+b|[a-z][0-9][0-9.]*)$`}
+	inferModelClaudeOne = &lazyRegexp{expression: `^claude-([a-z]+)-([0-9]+)(?:-([0-9]{1,2}))?(?:-[0-9]{8})?$`}
 )
 
 // The model's name without its provider, its effort and the enclave it runs in. A model of no known line keeps its

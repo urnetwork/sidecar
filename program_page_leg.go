@@ -10,6 +10,8 @@
 //	program_run             {program, inputs?}: Run again, in the page's own Harness, from the program's manifest
 //	                        (ProgramRun.Start); a refusal before anything started names its agent or input and why
 //	program_stop            {program}: aborts the program's agents the page's Harness runs (ProgramList.Stop)
+//	program_keep            {program, version, models?}: saves a text of a program whose newest was not checked as the
+//	                        person's own (ProgramList.Keep), one the page's keep list names
 //	program_favorite        {program, favorite}: the star (ProgramList.Favorite)
 //	program_export_review   {program, history?}: T15's sheet (ProgramExport.Review)
 //	program_export          {review}: exactly what that sheet showed, written to memory, which the page Worker hands
@@ -83,7 +85,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"regexp"
 	"slices"
 	"sync"
 	"time"
@@ -97,6 +98,7 @@ const (
 	ProgramPageOpShow           = "program_show"
 	ProgramPageOpRun            = "program_run"
 	ProgramPageOpStop           = "program_stop"
+	ProgramPageOpKeep           = "program_keep"
 	ProgramPageOpFavorite       = "program_favorite"
 	ProgramPageOpExportReview   = "program_export_review"
 	ProgramPageOpExport         = "program_export"
@@ -167,7 +169,7 @@ const (
 const programPageCompressedRule = "compressed archive bytes"
 
 // A request's correlation id's letters: what the page Worker takes, letters, digits, _ and -.
-var programPageRequestIdPattern = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+var programPageRequestIdPattern = &lazyRegexp{expression: `^[A-Za-z0-9_-]+$`}
 
 var (
 	// The page host has closed with its page.
@@ -379,7 +381,7 @@ func (self *Sidecar) programDevicesForRunner(runner Id) (*ProgramPageDevices, er
 // Whether op is one of the page host's.
 func ProgramPageOperation(op string) bool {
 	switch op {
-	case ProgramPageOpList, ProgramPageOpShow, ProgramPageOpRun, ProgramPageOpStop, ProgramPageOpFavorite,
+	case ProgramPageOpList, ProgramPageOpShow, ProgramPageOpRun, ProgramPageOpStop, ProgramPageOpKeep, ProgramPageOpFavorite,
 		ProgramPageOpExportReview, ProgramPageOpExport, ProgramPageOpImportReview, ProgramPageOpImport,
 		ProgramPageOpTrustReview, ProgramPageOpTrust, ProgramPageOpScheduleReview, ProgramPageOpSchedule,
 		ProgramPageOpShareReview, ProgramPageOpShare, ProgramPageOpUnshare, ProgramPageOpUnshareAll, ProgramPageOpShareNarrow,
@@ -395,6 +397,7 @@ var programPageFields = map[string][]string{
 	ProgramPageOpShow:           {"program"},
 	ProgramPageOpRun:            {"program", "inputs"},
 	ProgramPageOpStop:           {"program"},
+	ProgramPageOpKeep:           {"program", "version", "models"},
 	ProgramPageOpFavorite:       {"program", "favorite"},
 	ProgramPageOpExportReview:   {"program", "history"},
 	ProgramPageOpExport:         {"review"},
@@ -491,7 +494,10 @@ type ProgramPageRunner struct {
 // program_schedule_review's answer: the approval as kind 29's card shows it, with its review id.
 type ProgramPageScheduleReview struct {
 	// The person may confirm narrower terms under the existing approval.
-	Narrows  bool                     `json:"narrows,omitempty"`
+	Narrows bool `json:"narrows,omitempty"`
+	// With Narrows: the terms are the approval's as they are, which is how a person sets a paused schedule going again.
+	Unchanged bool `json:"unchanged,omitempty"`
+
 	ReviewId string                   `json:"review_id"`
 	Expires  time.Time                `json:"expires"`
 	Approval *ProgramStandingApproval `json:"approval"`
@@ -799,6 +805,16 @@ func (self *ProgramPageHost) operate(ctx context.Context, request *programPageRe
 			return nil, err
 		}
 		return list.Stop(ctx, id, true)
+	case ProgramPageOpKeep:
+		id, list, err := self.programAndList(request)
+		if err != nil {
+			return nil, err
+		}
+		version, err := programPageId(request.Version)
+		if err != nil {
+			return nil, err
+		}
+		return list.Keep(ctx, id, version, request.Models, true)
 	case ProgramPageOpFavorite:
 		if request.Favorite == nil {
 			return nil, fmt.Errorf("%w: favorite is required", errProgramPageRequest)

@@ -108,7 +108,8 @@ func TestComputeTiersNetworkPlansAtTheServersPrices(t *testing.T) {
 	computeNetworkPlans = nil
 	settings := &ComputeNetworkPlanSettings{
 		ProMonthNanoUsd: 6_000_000_000, ProYearNanoUsd: 48_500_000_000,
-		TeamMonthNanoUsd: 11_000_000_000, TeamIncludedSeats: 4, TeamSeatMonthNanoUsd: 7_000_000_000,
+		TeamMonthNanoUsd: 11_000_000_000, TeamYearNanoUsd: 88_000_000_000, TeamIncludedSeats: 4,
+		TeamSeatMonthNanoUsd: 7_000_000_000, TeamSeatYearNanoUsd: 56_000_000_000, TeamTransferTibNanoUsd: 2_500_000_000,
 	}
 	RegisterComputeNetworkPlans(func() *ComputeNetworkPlanSettings { return settings })
 	plans := func() map[string]string {
@@ -140,7 +141,7 @@ func TestComputeTiersNetworkPlansAtTheServersPrices(t *testing.T) {
 	check(map[string]string{
 		"community":   `{"plan":"community","name":"Community","month_nano_usd":0}`,
 		"network_pro": `{"plan":"network_pro","name":"Pro","month_nano_usd":6000000000,"year_nano_usd":48500000000}`,
-		"team":        `{"plan":"team","name":"Team","month_nano_usd":11000000000,"included_seats":4,"seat_month_nano_usd":7000000000}`,
+		"team":        `{"plan":"team","name":"Team","month_nano_usd":11000000000,"year_nano_usd":88000000000,"included_seats":4,"seat_month_nano_usd":7000000000,"seat_year_nano_usd":56000000000,"transfer_tib_nano_usd":2500000000}`,
 	})
 	settings = &ComputeNetworkPlanSettings{TeamMonthNanoUsd: 12_000_000_000}
 	check(map[string]string{

@@ -1,4 +1,4 @@
-package main
+package cli
 
 // ur directory's person acts (cmd_directory_confirm.go): a Confirm method goes only after a yes on /dev/tty, never
 // with no terminal or a no, and a wider claims value takes the person's yes before its confirming call.

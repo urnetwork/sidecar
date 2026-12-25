@@ -10,7 +10,7 @@
 // The bridge's resolver passes the names its zone does not hold to this host's own resolvers, those of
 // /etc/resolv.conf, which configd keeps for the primary service, never an address routed into the tun.
 
-package main
+package cli
 
 import (
 	"bufio"

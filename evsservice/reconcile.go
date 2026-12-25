@@ -7,7 +7,11 @@
 //	       keeps, or never held, still reaches deleted and its shred's start; and a projected RepoRestore of the
 //	       deletion repo/ shows as restore would (decideRestore), each P0 lifecycle
 //	queue  each deleted repo's start, 7 d 10 min after its RepoDelete's entry, and each shredding repo's shred, under
-//	       the shred's once keys (shred.go)
+//	       the shred's once keys (shred.go); and a moved repo's frees while the store still holds an object of it or
+//	       they have not written their end, since a kill or a queue that did not answer between the move's completion
+//	       and its queueing leaves them unqueued
+//	held   the final pass of every removal of which held/ keeps something (held.go), which deletes that once no hold
+//	       covers the repo: evacuation's records come there with no pass queued
 //
 // The walk lists repo/ a page at a time and reads each object from the cluster. A repo/ that names no network is
 // held to plan-EVSB-repo-network: nothing is applied to it, though a shred it already shows is queued, which keeps
@@ -93,7 +97,7 @@ func RunReconcile(ctx context.Context, host *sidecar.ServiceHost, deps *EvsRecon
 					continue
 				}
 				counts.Repos += 1
-				if err := reconcileRepo(ctx, host, deps.Deletions, settings, priceTable, repos, cluster, repoId, counts); err != nil {
+				if err := reconcileRepo(ctx, host, deps.Deletions, settings, priceTable, repos, blobs, cluster, repoId, counts); err != nil {
 					counts.Failed += 1
 					log.Warningf("[evs] reconcile of repo %s: %v", sidecar.EvsKeyId(repoId), err)
 				}
@@ -104,11 +108,66 @@ func RunReconcile(ctx context.Context, host *sidecar.ServiceHost, deps *EvsRecon
 			startAfter = infos[len(infos)-1].Key
 		}
 	}
-	return counts, nil
+	return counts, reconcileHeld(ctx, host, log, repos, blobs, counts)
+}
+
+// Queues the final pass for each folder under held/, but for a repo still being shredded, whose own passes come to it.
+func reconcileHeld(ctx context.Context, host *sidecar.ServiceHost, log sidecar.Logger, repos *RepoCache, blobs sidecar.BlobStore, counts *EvsReconcileCounts) error {
+	segmentCluster, err := blobs.SegmentCluster()
+	if err != nil {
+		return err
+	}
+	startAfter := ""
+	for {
+		// one key a folder: the next listing starts past every key of the last one's
+		infos, _, err := segmentCluster.List(ctx, heldKeyPrefix, startAfter, 1)
+		if err != nil || len(infos) == 0 {
+			return err
+		}
+		folder, repoId, removalId, ok := parseHeldFolder(infos[0].Key)
+		if !ok {
+			startAfter = infos[0].Key
+			continue
+		}
+		startAfter = strings.TrimSuffix(folder, "/") + "0"
+		if err := reconcileHeldFolder(ctx, host, repos, blobs, repoId, removalId, counts); err != nil {
+			counts.Failed += 1
+			log.Warningf("[evs] reconcile of repo %s: %v", sidecar.EvsKeyId(repoId), err)
+		}
+	}
+}
+
+// Queues one folder's final pass.
+func reconcileHeldFolder(ctx context.Context, host *sidecar.ServiceHost, repos *RepoCache, blobs sidecar.BlobStore, repoId sidecar.Id, removalId sidecar.Id, counts *EvsReconcileCounts) error {
+	firstCluster, err := blobs.FirstCluster()
+	if err != nil {
+		return err
+	}
+	place, err := sidecar.ReadEvsRepoPlace(ctx, firstCluster, repoId)
+	if err != nil {
+		return err
+	}
+	cluster, err := blobs.Cluster(place.ClusterId)
+	if err != nil {
+		return err
+	}
+	read, err := repos.ReadFresh(ctx, cluster, repoId)
+	if err != nil {
+		return err
+	}
+	if read.Object.GetState() == protocol.EvsRepoState_EVS_REPO_SHREDDING && evsRepoNamesDeletion(read.Object, removalId) ||
+		evsRepoMovedUnder(read.Object, removalId) && read.Object.GetMovedFrees() != protocol.EvsMovedFrees_EVS_MOVED_FREES_DONE {
+		return nil
+	}
+	if err := host.Tasks.Schedule(ctx, evsShredTaskRequest(repoId, removalId, true, host.ClockOrReal().Now())); err != nil {
+		return err
+	}
+	counts.Queued += 1
+	return nil
 }
 
 // One repo: apply what the projection holds that repo/ lacks, then queue what its state leaves due.
-func reconcileRepo(ctx context.Context, host *sidecar.ServiceHost, deletions EvsRepoDeletionSource, settings *EvsSettings, priceTable *PriceTable, repos *RepoCache, cluster sidecar.BlobCluster, repoId sidecar.Id, counts *EvsReconcileCounts) error {
+func reconcileRepo(ctx context.Context, host *sidecar.ServiceHost, deletions EvsRepoDeletionSource, settings *EvsSettings, priceTable *PriceTable, repos *RepoCache, blobs sidecar.BlobStore, cluster sidecar.BlobCluster, repoId sidecar.Id, counts *EvsReconcileCounts) error {
 	read, err := repos.ReadFresh(ctx, cluster, repoId)
 	if err != nil {
 		return err
@@ -145,7 +204,18 @@ func reconcileRepo(ctx context.Context, host *sidecar.ServiceHost, deletions Evs
 	}
 	request, ok := evsShredRequest(repoId, object, host.ClockOrReal().Now())
 	if !ok {
-		return nil
+		if request, ok = evsMovedFreeRequest(repoId, object, host.ClockOrReal().Now()); !ok {
+			return nil
+		}
+		// a finished move's tombstone stays for good and queues nothing; one whose frees never wrote their end would
+		// keep the repo from coming back
+		left, err := EvsMovedRepoLeft(ctx, blobs, cluster, repoId)
+		if err != nil {
+			return err
+		}
+		if !left && object.GetMovedFrees() == protocol.EvsMovedFrees_EVS_MOVED_FREES_DONE {
+			return nil
+		}
 	}
 	if err := host.Tasks.Schedule(ctx, request); err != nil {
 		return err

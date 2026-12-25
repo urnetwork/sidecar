@@ -62,6 +62,40 @@ func (self *storageOsFs) OpenStorageRoot(directory string) (StorageRoot, error) 
 	return &storageOsRoot{root: root}, nil
 }
 
+// See StorageFsStores.
+func (self *storageOsFs) StorageRoots() ([]string, error) {
+	entries, err := os.ReadDir(self.directory)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, storageFsError(err)
+	}
+	names := []string{}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			names = append(names, entry.Name())
+		}
+	}
+	return names, nil
+}
+
+// See StorageFsStores.
+func (self *storageOsFs) RemoveStorageRoot(directory string) error {
+	if !filepath.IsLocal(directory) || filepath.Base(directory) != directory || directory == "." {
+		return fmt.Errorf("storage: %q names no store directory", directory)
+	}
+	stores, err := os.OpenRoot(self.directory)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return storageFsError(err)
+	}
+	defer stores.Close()
+	if err := stores.RemoveAll(directory); err != nil {
+		return storageFsError(err)
+	}
+	return self.directorySync(self.directory)
+}
+
 // Checks that the platform can open the directory with the access its sync operation needs.
 func probeStorageOsDirectory(directory string) error {
 	file, err := os.Open(directory)

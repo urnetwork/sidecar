@@ -19,6 +19,11 @@ import (
 func newTestScheduleSheet(t *testing.T) (*testStandingWorld, *sidecar.ProgramSchedules, *sidecar.ProgramPageScheduleRequest, *bridge.SidecarRow) {
 	t.Helper()
 	w := newTestStandingWorld(t)
+	sheet, draft, row := testScheduleSheetOf(w)
+	return w, sheet, draft, row
+}
+
+func testScheduleSheetOf(w *testStandingWorld) (*sidecar.ProgramSchedules, *sidecar.ProgramPageScheduleRequest, *bridge.SidecarRow) {
 	request := w.request()
 	row := &bridge.SidecarRow{SidecarId: w.device.sidecarId.Bytes(), MemberId: w.records.memberId.Bytes()}
 	sheet := sidecar.NewProgramSchedules(w.standing, w.records.clock, func() (*sidecar.ProgramPageDevices, error) {
@@ -33,7 +38,7 @@ func newTestScheduleSheet(t *testing.T) (*testStandingWorld, *sidecar.ProgramSch
 	})
 	draft := &sidecar.ProgramPageScheduleRequest{Trigger: request.Trigger, Zone: request.Zone, Runner: w.device.sidecarId.String(), RunnerName: request.RunnerName,
 		Tools: request.Tools, Scope: &request.Scope, RunBudgetNanoUsd: request.RunBudgetNanoUsd, MonthBudgetNanoUsd: request.MonthBudgetNanoUsd}
-	return w, sheet, draft, row
+	return sheet, draft, row
 }
 
 // Editing the displayed object cannot alter the sealed action. A pending
@@ -239,16 +244,19 @@ func TestProgramScheduleSheetNarrowThenWiden(t *testing.T) {
 	before := draft.Tools
 	draft.Tools = []string{"fetch"}
 	smaller, err := sheet.Review(t.Context(), w.program.Id, draft)
-	if err != nil || !smaller.Narrows || len(smaller.Approval.Widens) != 0 {
+	if err != nil || !smaller.Narrows || smaller.Unchanged || len(smaller.Approval.Widens) != 0 {
 		t.Fatalf("narrower review = %+v, %v", smaller, err)
 	}
 	second, err := sheet.Schedule(t.Context(), smaller.ReviewId)
 	if err != nil || *second.ScheduleId != *first.ScheduleId || *second.ScheduleEntryId == *first.ScheduleEntryId || len(w.gate.presented) != 1 {
 		t.Fatalf("narrowing = %+v, %v", second, err)
 	}
+	if same, err := sheet.Review(t.Context(), w.program.Id, draft); err != nil || !same.Narrows || !same.Unchanged {
+		t.Fatalf("the same terms again = %+v, %v", same, err)
+	}
 	draft.Tools = before
 	wider, err := sheet.Review(t.Context(), w.program.Id, draft)
-	if err != nil || wider.Narrows || len(wider.Approval.Widens) == 0 {
+	if err != nil || wider.Narrows || wider.Unchanged || len(wider.Approval.Widens) == 0 {
 		t.Fatalf("widening = %+v, %v", wider, err)
 	}
 }

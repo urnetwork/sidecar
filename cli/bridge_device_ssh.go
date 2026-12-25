@@ -1,7 +1,7 @@
 // The daemon's SSH client takes only the selected network's verified
 // overlay route. A changed route never hands back a live connection.
 
-package main
+package cli
 
 import (
 	"context"

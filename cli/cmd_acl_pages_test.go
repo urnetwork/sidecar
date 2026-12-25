@@ -4,7 +4,7 @@
 // out of member_id order or one that holds no member while more are said to follow; and ur admin members list
 // --after reads the page past a member the same way. Synthetic values only.
 
-package main
+package cli
 
 import (
 	"context"

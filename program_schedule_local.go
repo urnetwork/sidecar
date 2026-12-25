@@ -1,40 +1,46 @@
-//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios)) && !ios_extension && !sidecar_http
 
-// The daemon checks the approved model on the actual running host.
+// The host checks the approved model on the device that runs it.
 // A schedule cannot switch to a different machine, account or model.
 
 package sidecar
 
 import (
 	"context"
-	"strings"
+	"fmt"
 )
 
-// Register after the network enters the daemon. A previously detached
-// network cannot replace the provider during installation.
-func (self *Daemon) HostLocalProgramSchedules(networkId Id) (func(), error) {
-	local, ok := self.SidecarForNetwork(networkId)
-	if !ok || local == nil {
+// Hosts the schedules of the network this Sidecar is enrolled in, for an
+// app that runs it itself with no daemon (§18.4; owner decision 1227), until
+// the answer is called or the Sidecar closes. Refused before its config
+// follower runs.
+func (self *Sidecar) HostLocalProgramSchedules() (func(), error) {
+	if self == nil || self.ctx == nil {
 		return nil, ErrProgramScheduleRefused
 	}
-	host := local.localProgramScheduleHost()
-	remove, err := self.HostProgramSchedules(networkId, host)
-	if err != nil {
-		return nil, err
-	}
-	if current, ok := self.SidecarForNetwork(networkId); !ok || current != local {
-		remove()
+	identity := self.Identity()
+	if identity == nil {
 		return nil, ErrProgramScheduleRefused
 	}
-	return remove, nil
+	return self.hostProgramSchedules(self.ctx, identity.NetworkId, self.localProgramScheduleHost(), func() bool { return !self.isClosed() })
 }
 
 // Notify the local UI without passing an opaque error, any model text or
 // the signed terms. Views read the runner's committed outcomes themselves.
+// The person is told of a schedule's failure or pause as of a program's finish.
 func (self *Sidecar) localProgramScheduleHost() *ProgramScheduleHost {
 	return &ProgramScheduleHost{
 		CheckModel: self.checkProgramScheduledModel,
-		Report: func(ProgramScheduleNotice) {
+		Report: func(notice ProgramScheduleNotice) {
+			if notice.Tell != "" {
+				finishes, err := self.ProgramFinishNotifier()
+				if err == nil {
+					err = finishes.TellSchedule(notice.ProgramId, notice.Result.RunId, notice.Tell)
+				}
+				if err != nil {
+					self.log.Warningf("[programs]a schedule's failure was not told: %v", err)
+				}
+			}
 			if standing, err := self.ProgramStanding(); err == nil && standing != nil {
 				for _, changed := range standing.notices.Get() {
 					changed()
@@ -59,13 +65,14 @@ func (self *Sidecar) checkProgramScheduledModel(ctx context.Context, model Progr
 		return ErrProgramScheduleRefused
 	}
 	current, err := standing.models.StandingModel(model.Model)
-	if err != nil || current == nil || current.Label == "" || string(current.Label) != model.Label {
+	if err != nil || current == nil || current.Label == "" {
 		return ErrProgramScheduleRefused
 	}
+	if string(current.Label) != model.Label {
+		return fmt.Errorf("%w: %w", ErrProgramScheduleRefused, ErrProgramStandingNotCovered)
+	}
 	ctx = origin.modelContext(ctx, model.Model)
-	provider, _, _ := strings.Cut(model.Model, "-")
-	switch provider {
-	case "chatgpt", "grok", "google":
+	if ProgramPlanModel(model.Model) {
 		return self.checkProgramScheduledPlan(ctx, model)
 	}
 	router, err := self.InferRouter()

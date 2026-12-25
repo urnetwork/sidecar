@@ -9,17 +9,20 @@
 //	                           this device's cache of a store another device holds, at once (storage.cache)
 //	ur storage export|import|migrate
 //	                           the store's export, an export's check and the migration wizard (cmd_storage_migrate.go)
+//	ur storage restore         an export brought back with the 12 words where no other device is left
+//	                           (cmd_storage_restore.go)
 //
 // A size is a whole number of bytes with an optional unit: B, KiB, MiB, GiB, TiB (powers of 1,024) or KB, MB, GB, TB
 // (powers of 1,000), case aside, with or without a space before the unit.
 
-package main
+package cli
 
 import (
 	"context"
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -38,9 +41,12 @@ func init() {
 			"  ur storage cache <size> [--network=<name>]",
 			"  ur storage export <dir> [--network=<name>]",
 			"  ur storage import <dir> [--network=<name>]",
+			"  ur storage restore [<dir>] [--device] [--network=<name>]",
+			"  ur storage restore (--cancel | --give-up | --start-new) [--network=<name>]",
 			"  ur storage migrate [--resolve=<clash>] [<choice>] [--network=<name>]",
+			"  ur storage kept [delete <id>]",
 		}, "\n"),
-		summary: "show where the network's content lives, cap or export the store this device holds, set this device's cache, or move the store",
+		summary: "show where the network's content lives, cap, export or restore the store this device holds, set this device's cache, or move the store",
 		run:     runUrStorage,
 	})
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urStorageMethods)
@@ -53,8 +59,8 @@ func urStorageMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 		return nil
 	}
 	daemon := devices.devicesDaemon()
-	// the migration, export and import methods beside them (storage-daemon-migrate)
-	return append(sidecar.DaemonStorageMethods(daemon), sidecar.DaemonStorageMigrateMethods(daemon)...)
+	// the migration, export and import methods beside them (storage-daemon-migrate), and the restore's
+	return slices.Concat(sidecar.DaemonStorageMethods(daemon), sidecar.DaemonStorageMigrateMethods(daemon), sidecar.DaemonStorageRestoreMethods(daemon))
 }
 
 // Runs the part of ur storage its first word names.
@@ -79,8 +85,12 @@ func runUrStorage(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return runUrStorageCache(ctx, cli, network, urOptionString(options, "<size>"))
 	case urOptionBool(options, "export"):
 		return runUrStorageExport(ctx, cli, network, urOptionString(options, "<dir>"))
+	case urOptionBool(options, "restore"):
+		return runUrStorageRestore(ctx, cli, options)
 	case urOptionBool(options, "import"):
 		return runUrStorageImport(ctx, cli, network, urOptionString(options, "<dir>"))
+	case urOptionBool(options, "kept"):
+		return runUrStorageKept(ctx, cli, urOptionString(options, "<network_id>"))
 	default:
 		return runUrStorageMigrate(ctx, cli, network, urOptionString(options, "--resolve"), urOptionString(options, "<choice>"))
 	}
@@ -259,6 +269,19 @@ func urStorageWhereLines(state *sidecar.DaemonStorageState) []string {
 	}
 }
 
+// What a person reads while this device changes over to the network's store and its reads and saves fail, "" else.
+func urStorageMovingText(state *sidecar.DaemonStorageState) string {
+	switch {
+	case !state.Switching:
+		return ""
+	case state.SwitchingWaits:
+		return "Your storage is still moving. It continues when " + urStorageHolderText(state) + " is online."
+	case state.FinishingWrites:
+		return "Your storage is moving. The last upload is being finished."
+	}
+	return "Your storage is moving. Try again in a moment."
+}
+
 // The mode, or that it isn't known: api hasn't told the plan yet.
 func urStorageModeText(state *sidecar.DaemonStorageState) string {
 	if state.Mode == "" {
@@ -283,11 +306,14 @@ func urStorageStatusLines(state *sidecar.DaemonStorageState) []string {
 	if !state.HolderThis {
 		if state.HolderReachable {
 			holder += ", online"
-		} else {
+		} else if !state.Switching || state.SwitchingWaits {
 			holder += ", offline"
 		}
 	}
 	lines = append(lines, "holder:     "+holder)
+	if moving := urStorageMovingText(state); moving != "" {
+		lines = append(lines, "moving:     "+moving)
+	}
 	store := fmt.Sprintf("store:      %s", urStorageSizeText(state.StoreBytes))
 	if 0 < state.CapBytes {
 		store += " of a " + urStorageSizeText(state.CapBytes) + " cap"

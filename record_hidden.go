@@ -1,0 +1,150 @@
+// What an ERASE this device can't judge does to a log here (evs_erase_judged.go; RECORD.md section 5.5's hidden row). It
+// may be the person's own, signed on a device since removed, or that device's key in other hands, and nothing tells the
+// two apart. So it hides, and no device goes on from there: the entries it names keep their keys and files, a copy of
+// one that is still a deposit is taken in, and no late pass, take-over, base, merge or index build counts it erased.
+//
+//	hidden   an entry that holds text, whose key it names or whose id its note names, reads hidden: its header stands
+//	         and its body is held back from every reader, search and agent
+//	kept     an entry something acts on (an approval, a schedule, a policy, an accounting row) reads as it did: to hide
+//	         one could start what it stopped, and nobody deletes one to stop it
+//	erased   an entry whose key is gone reads erased, whatever named it; and an ERASE that counts, or the person's own
+//	         erasure of a hidden entry, erases it as any other
+//	listed   HiddenCounts names each such eraser once, with what it hides
+//
+// An erasure entry of a writer removed as compromised hides in the same way: its pin is the writer's to pick.
+// A log read into reserved storage (record_payload_generation.go) drops the text of a hidden entry as of an erased one.
+// Every leg.
+
+package sidecar
+
+import (
+	"maps"
+	"slices"
+)
+
+// Whether an ERASE that nobody can vouch for hides an entry of the kind: one that holds text. A kind this build does
+// not know is shown generically, so it is text here.
+func (self RecordKind) hides() bool {
+	switch self {
+	case RecordKindContext, RecordKindChange, RecordKindSupportMessage:
+		return true
+	}
+	if _, ok := recordKindRows[self]; !ok {
+		return true
+	}
+	switch self.Class() {
+	case RecordClassCapture, RecordClassBulk, RecordClassCoordination:
+		return true
+	}
+	return false
+}
+
+// Whether the entry's text is not to be shown: its key is gone, or an ERASE nobody can vouch for hides it.
+func (self RecordEntryState) TextGone() bool {
+	return self.KeyGone() || self == RecordEntryHidden
+}
+
+// What the ERASEs a device can't vouch for name in one log, each by the first eraser.
+type recordHidden struct {
+	keys     map[RecordSlotKey]Id
+	entryIds map[Id]Id
+}
+
+// Takes what an ERASE by eraserId names. A key or an entry named twice stays its first eraser's.
+func (self *recordReadLog) hideNamedWithLock(eraserId Id, keys []*RecordSlotKey, entryIds [][]byte) {
+	if self.hidden == nil {
+		self.hidden = &recordHidden{keys: map[RecordSlotKey]Id{}, entryIds: map[Id]Id{}}
+	}
+	for _, key := range keys {
+		if _, held := self.hidden.keys[*key]; !held {
+			self.hidden.keys[*key] = eraserId
+		}
+	}
+	for _, entryId := range entryIds {
+		if len(entryId) != len(Id{}) {
+			continue
+		}
+		if _, held := self.hidden.entryIds[Id(entryId)]; !held {
+			self.hidden.entryIds[Id(entryId)] = eraserId
+		}
+	}
+}
+
+// The eraser of an ERASE that names entry, by its id or by a copy's key.
+func (self *recordHidden) eraserOf(entry *RecordReadEntry) (Id, bool) {
+	if eraserId, ok := self.entryIds[entry.EntryId]; ok {
+		return eraserId, true
+	}
+	for _, entryCopy := range entry.Copies {
+		if eraserId, ok := self.keys[RecordSlotKey{SlotId: entryCopy.SlotId, KeyIndex: entryCopy.KeyIndex}]; ok {
+			return eraserId, true
+		}
+	}
+	return Id{}, false
+}
+
+// Hides entry where such an ERASE names it, and says whether it changed. An entry whose key is gone, or whose place a
+// checkpoint alone holds, stays as it is.
+func (self *recordReadLog) hideWithLock(entry *RecordReadEntry) bool {
+	if self.hidden == nil || entry.State.TextGone() || entry.State == RecordEntryLost || !entry.Kind().hides() {
+		return false
+	}
+	eraserId, named := self.hidden.eraserOf(entry)
+	if !named {
+		return false
+	}
+	recordEraseEntryWithLock(entry)
+	if self.withdrawWithLock == nil {
+		entry.State = RecordEntryHidden
+	}
+	entry.HiddenBy = eraserId
+	return true
+}
+
+// What the ERASEs of one device, none of which this device can vouch for, hide in a log.
+type RecordHiddenCount struct {
+	EraserSidecarId Id
+	// The entries hidden, whose keys stand.
+	EntryIds []Id
+	// The entries they name that are shown all the same, since something acts on them.
+	ShownEntryIds []Id
+}
+
+// Who hides what in logId, by eraser in id order, empty where nobody does: the person may erase the entries, which is
+// an erasure of this device's own, or be shown them.
+func (self *RecordReader) HiddenCounts(logId Id) []*RecordHiddenCount {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	log := self.logs[logId]
+	if log == nil || log.hidden == nil {
+		return nil
+	}
+	eraserIdCounts := map[Id]*RecordHiddenCount{}
+	for _, entry := range log.shownWithLock() {
+		eraserId, hides := entry.HiddenBy, entry.HiddenBy != (Id{})
+		if !hides {
+			named := false
+			if eraserId, named = log.hidden.eraserOf(entry); !named || entry.State.KeyGone() || entry.State == RecordEntryLost {
+				continue
+			}
+		}
+		count := eraserIdCounts[eraserId]
+		if count == nil {
+			count = &RecordHiddenCount{EraserSidecarId: eraserId}
+			eraserIdCounts[eraserId] = count
+		}
+		if hides {
+			count.EntryIds = append(count.EntryIds, entry.EntryId)
+		} else {
+			count.ShownEntryIds = append(count.ShownEntryIds, entry.EntryId)
+		}
+	}
+	return slices.SortedFunc(maps.Values(eraserIdCounts), func(a *RecordHiddenCount, b *RecordHiddenCount) int {
+		return a.EraserSidecarId.Cmp(b.EraserSidecarId)
+	})
+}
+
+// The ERASEs among erasures that count in full: what a device may go on from with its own signature.
+func recordErasuresJudged(erasures []*RecordStreamErasure) []*RecordStreamErasure {
+	return slices.DeleteFunc(slices.Clone(erasures), func(erasure *RecordStreamErasure) bool { return erasure.Unchecked })
+}

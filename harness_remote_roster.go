@@ -89,11 +89,12 @@ type HarnessLinkRefusal struct {
 // Before the reason of the computer's unlock (person_unlock.go) in a HarnessLinkRefusal.
 const HarnessLinkUnlockPrefix = "unlock_"
 
-// The reasons of an unlock that a link itself finds: this computer has none to ask with, and what the person was asked
-// for changed while they were asked.
+// The reasons of an unlock that a link itself finds: this computer has none to ask with, what the person was asked for
+// changed while they were asked, and a network on this computer has lost its keys, for which a listing is refused too.
 const (
 	HarnessLinkUnlockUnsupported = HarnessLinkUnlockPrefix + "unsupported"
 	HarnessLinkUnlockChanged     = HarnessLinkUnlockPrefix + "changed"
+	HarnessLinkUnlockKeysLost    = HarnessLinkUnlockPrefix + "keys_lost"
 )
 
 // Before the reason in a refusal's text, which is all of it that ur daemon answers.
@@ -191,7 +192,7 @@ type RemoteHarnessListEntry struct {
 type RemoteHarnessList struct {
 	Harnesses []*RemoteHarnessListEntry `json:"harnesses"`
 	NotBuilt  []string                  `json:"not_built"`
-	// Which setting of the network keeps all of the member's devices apart, a RemoteHarnessDeniedBy id, "" for none.
+	// What keeps this device from all of the member's others, a RemoteHarnessDeniedBy id, "" for nothing.
 	// Before a network turns on enclaves no device can register its key there, so none is listed and this alone says why.
 	// ur daemon answers HarnessLinkUnlockUnsupported on a computer with no unlock to ask for, which opens none of them.
 	DevicesDeniedBy string `json:"devices_denied_by,omitempty"`
@@ -253,7 +254,8 @@ func (self *Sidecar) remoteHarnessListFor(ctx context.Context, capture memberTea
 	host := component.current()
 	list := &RemoteHarnessList{Harnesses: make([]*RemoteHarnessListEntry, 0, len(rows)), NotBuilt: []string{}}
 	if acl, err := state.Acl(); err == nil {
-		list.DevicesDeniedBy = acl.deviceHarnessDeniedBy()
+		now := time.UnixMilli(max(state.TimeMs(), clockOrReal(self.clock).Now().UnixMilli()))
+		list.DevicesDeniedBy = acl.deviceHarnessDeniedBy(AclSidecarSubject(identity.SidecarId), now)
 	}
 	targets := map[string]RemoteHarnessTarget{}
 	// All copies from this discovery check the same pinned enrollment.
@@ -325,7 +327,7 @@ func (self *Sidecar) remoteHarnessListFor(ctx context.Context, capture memberTea
 				if err != nil || !acl.AllowsDeviceHarnessAttach(AclSidecarSubject(target.CallerId), AclSidecarSubject(target.DeviceId), "agent", now) {
 					row.Reach = "denied"
 					if err == nil {
-						row.DeniedBy = acl.deviceHarnessDeniedBy()
+						row.DeniedBy = acl.deviceHarnessTargetDeniedBy(AclSidecarSubject(target.CallerId), AclSidecarSubject(target.DeviceId), now)
 					}
 					continue
 				}

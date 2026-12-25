@@ -19,7 +19,7 @@
 // Only the person redacts: the daemon refuses every one of these from a process with a harness among its ancestors,
 // and no agent tool, MCP tool or classifier reaches them.
 
-package main
+package cli
 
 import (
 	"context"

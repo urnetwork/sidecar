@@ -176,6 +176,10 @@ func (self *gkmGroupManager) rotateInFlow(ctx context.Context, cause GkmCause) (
 			// delivery brings its key
 			return nil, fmt.Errorf("%w: generation %d is held without its key", ErrGkmKeyMissing, top.generation.Rotate.GetGeneration())
 		}
+		// the new generation's link opens the one below it to every holder at this state
+		if err := self.checkRecordsLog(state); err != nil {
+			return nil, err
+		}
 		parent := top.generation.Rotate
 		// R1, R2: this state is at or past the generation it rotates from, or, for a moved repo's ladder generation,
 		// whose pin lies in the source store's log, at or past the form's pin (movedFloor)
@@ -676,7 +680,8 @@ func (self *gkmGroupManager) openGenerationKey(state GkmAuthView, groupId Id, ge
 	}
 	if client.args.HeldKey != nil {
 		if held := client.args.HeldKey(self.repoId, generation.Rotate.GetGeneration()); held != nil {
-			if opened, err := OpenEvsRepoKey(generation, held.repoKey); err == nil {
+			// another log can state the same C_g, under a pin of its own
+			if opened, err := OpenEvsRepoKey(generation, held.repoKey); err == nil && opened.groupId == held.groupId && proto.Equal(opened.auth, held.auth) {
 				return opened, refusedDeliveries, nil
 			}
 		}

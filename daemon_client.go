@@ -20,6 +20,7 @@ package sidecar
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -109,7 +110,8 @@ type DaemonRpcError struct {
 // A failure's reason by its fixed id.
 type DaemonRpcErrorData struct {
 	// RecordVaultWaitingReason's: vault_not_ready, vault_other_device, vault_key_waiting, vault_key_no_device,
-	// storage_switching or storage_switching_waits.
+	// storage_switching or storage_switching_waits; SidecarDeletionRefusalReason's: account_stands, deletion_unheard or
+	// deletion_no_sign_in; or SidecarTakeBackRefusalReason's.
 	Reason string `json:"reason"`
 	// The device that storage_switching_waits waits for, nil where there is none to name.
 	HolderId *Id `json:"holder_id,omitempty"`
@@ -117,7 +119,7 @@ type DaemonRpcErrorData struct {
 
 // What the daemon's answer to a call that failed with err tells beside its message, nil for nothing.
 func newDaemonRpcErrorData(err error) *DaemonRpcErrorData {
-	reason := RecordVaultWaitingReason(err)
+	reason := cmp.Or(RecordVaultWaitingReason(err), SidecarDeletionRefusalReason(err), SidecarTakeBackRefusalReason(err))
 	if reason == "" {
 		return nil
 	}
@@ -144,6 +146,17 @@ func (self *DaemonRpcError) Unwrap() error {
 		return ErrRecordVaultKeyNoDevice
 	case StorageSwitching, StorageSwitchingWaits:
 		return &StorageSwitchingError{Waits: self.Data.Reason == StorageSwitchingWaits, HolderId: self.Data.HolderId}
+	case SidecarAccountStands:
+		return ErrSidecarAccountStands
+	case SidecarDeletionUnheard:
+		return ErrSidecarDeletionUnheard
+	case SidecarDeletionWithoutSignIn:
+		return ErrSidecarDeletionNoSignIn
+	}
+	for _, refusal := range sidecarTakeBackRefusals {
+		if refusal.reason == self.Data.Reason {
+			return refusal.err
+		}
 	}
 	return nil
 }
@@ -157,6 +170,8 @@ func (self *DaemonRpcError) Error() string {
 type DaemonHelloRefusal struct {
 	Code    string
 	Version string
+	// It runs in the URnetwork app, which is what to update or quit.
+	InApp bool
 }
 
 // The refusal's code, which holds nothing of the hello.
@@ -246,7 +261,7 @@ func startDaemonClient(conn net.Conn, hello *DaemonHello, settings *DaemonClient
 		return nil, errors.New("daemon hello: not an answer")
 	}
 	if answer.Error != "" {
-		return nil, &DaemonHelloRefusal{Code: answer.Error, Version: answer.Version}
+		return nil, &DaemonHelloRefusal{Code: answer.Error, Version: answer.Version, InApp: answer.InApp}
 	}
 	return &DaemonClient{settings: settings, conn: conn, reader: reader}, nil
 }
@@ -261,7 +276,8 @@ func WithDaemonQuiet(ctx context.Context) context.Context {
 
 // Calls method with params, JSON-encoded, and decodes the result into result when it is not nil. confirmed says the
 // person confirmed this call on /dev/tty or in an app's UI (D-CORE-13), which only a control session carries. A
-// refusal is a *DaemonRpcError. ctx's end closes the session, since an answer still on its way cannot be framed.
+// refusal is a *DaemonRpcError. ctx's end closes the session, since an answer still on its way cannot be framed. The bytes
+// that carried the call are cleared once they are sent; params stays the caller's.
 func (self *DaemonClient) Call(ctx context.Context, method string, params any, confirmed bool, result any) error {
 	return self.CallNotified(ctx, method, params, confirmed, result, nil)
 }
@@ -288,7 +304,15 @@ func (self *DaemonClient) CallNotified(ctx context.Context, method string, param
 		self.conn.Close()
 	})
 	defer stop()
-	if _, err := self.conn.Write(append(encoded, '\n')); err != nil {
+	line := append(encoded, '\n')
+	_, err = self.conn.Write(line)
+	// Any request may hold what a person typed, a recovery code's words or a new secret. Two copies stay that no code
+	// here reaches: the JSON encoder's own buffer, which it keeps for later calls, and the text that a typed recovery
+	// code is parsed from, which is a string.
+	clear(line)
+	clear(encoded)
+	clear(request.Params)
+	if err != nil {
 		return err
 	}
 	var response *daemonRpcResponse
@@ -398,7 +422,14 @@ func readDaemonLine(reader *bufio.Reader, maxByteCount int64) ([]byte, error) {
 		if int64(len(line)+len(chunk)) > maxByteCount+1 {
 			return nil, errDaemonLineTooLong
 		}
-		line = append(line, chunk...)
+		grown := append(line, chunk...)
+		if cap(grown) != cap(line) {
+			// moved to a larger array: what it left goes too
+			clear(line)
+		}
+		line = grown
+		// the reader's buffer keeps what it handed out until later bytes take its place
+		clear(chunk)
 		if err == nil {
 			return line[:len(line)-1], nil
 		}

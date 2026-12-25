@@ -2,7 +2,7 @@
 
 // The network's authorization log over a store handle's transport (STORAGE-814 T13; §7.9's routes row; I-7): GET and
 // POST /network/config/projection, POST /network/config/delta and POST /network/config/reseed, with the bodies and
-// answers SidecarApi's routes take and give, and no credential. The store judges the caller by the peer its stream
+// answers SidecarApi's routes take and give, POST /network/config/handoff, and no credential. The store judges the caller by the peer its stream
 // carries; the api jwt and DPoP proof never reach a store a device holds. A refusal is a *SidecarApiError with the
 // body's code, as SidecarApi's are, so the callers' handling of 403, 409 and restore_required is one path for both
 // backends. Every answer is read under ReplyMaxByteCount.
@@ -53,6 +53,12 @@ const storageLogMovedCode = "local_store_moved"
 
 // The code of api's 409 for a network whose log a local store holds, which names no holder.
 const storageLogLocalCode = "local_store"
+
+// The code of the log's 409 where its holder runs no move of the store to the device that asks for the log.
+const configHandoffNotStartedCode = "handoff_not_started"
+
+// No whole move to that device runs on the log's holder.
+var ErrConfigHandoffNotStarted = errors.New("no move of this store to that device was started")
 
 const storageLogProjectionRoute = "GET /network/config/projection"
 
@@ -276,6 +282,45 @@ func (self *StorageLogClient) PostConfigProjection(ctx context.Context, base *Co
 // ConfigBasePublisher.
 func (self *StorageLogClient) PublishConfigBase(ctx context.Context, base *ConfigBasePublish) (*bridge.AuthPin, error) {
 	return self.PostConfigProjection(ctx, base)
+}
+
+// POST /network/config/handoff's body, and its answer: the last entry the log is held at there.
+type sidecarConfigHandoffWire struct {
+	Tip *sidecarConfigPinReply `json:"tip"`
+}
+
+// POST /network/config/handoff (storage_log_handoff.go): asks the log's holder to stop at tip, which this device has
+// written. ErrConfigTipMoved where the log went on meanwhile, ErrConfigHandoffNotStarted where no move to this device
+// runs there, and a *StorageLogMovedError where the log went to another.
+func (self *StorageLogClient) PostConfigHandoff(ctx context.Context, tip *bridge.AuthPin) error {
+	route := "POST /network/config/handoff"
+	if len(tip.GetChain()) != sha256.Size {
+		return fmt.Errorf("storage log %s: %w", route, ErrSidecarApiArgs)
+	}
+	reply := &sidecarConfigPinReply{}
+	err := self.send(ctx, route, http.MethodPost, "/network/config/handoff", &sidecarConfigHandoffWire{
+		Tip: &sidecarConfigPinReply{N: tip.GetVersion(), Chain: tip.GetChain()},
+	}, reply)
+	if err != nil {
+		apiError := &SidecarApiError{}
+		if errors.As(err, &apiError) && apiError.Status == http.StatusConflict {
+			switch apiError.Code {
+			case "config_tip_moved":
+				return fmt.Errorf("%w: %w", ErrConfigTipMoved, err)
+			case configHandoffNotStartedCode:
+				return fmt.Errorf("%w: %w", ErrConfigHandoffNotStarted, err)
+			}
+		}
+		return err
+	}
+	stopped, err := storageLogPin(route, reply)
+	if err != nil {
+		return err
+	}
+	if !equalConfigAdoptionPin(stopped, tip) {
+		return fmt.Errorf("storage log %s: %w", route, ErrSidecarApiReply)
+	}
+	return nil
 }
 
 // POST /network/config/reseed.

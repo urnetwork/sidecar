@@ -136,6 +136,10 @@ func (self *ApprovalApprover) unlockTakes(waiting *RecordPendingApproval, identi
 	if err := approvalUnlockTakes(request.Action, identity.SidecarId); err != nil {
 		return err
 	}
+	if request.Request.GetEarlier() != nil {
+		// the prompt doesn't say it, and an unlock is refused as the decision too (ApprovalInbox.intake)
+		return fmt.Errorf("%w: it may already have been done", ErrApprovalUnlockLasting)
+	}
 	if uses, named := request.Uses(); !named || uses != 1 {
 		return fmt.Errorf("%w: a request for %d uses", ErrApprovalUnlockLasting, uses)
 	}
@@ -173,6 +177,11 @@ func (self *ApprovalApprover) unlockAsk(ctx context.Context, waiting *RecordPend
 		return nil, err
 	}
 	render.Flagged = waiting.Flagged
+	if render.Kind == SidecarActionDeliveryReview &&
+		self.ForHost(ApprovalHostAppRemote).deliveryBinding(waiting, render, identity, own, ApprovalChannelUnlock) == "" {
+		// a review whose time is over, or whose stored request is not the one it shows, has no card to approve either
+		return nil, ErrApprovalUnshown
+	}
 	act, domain, err := self.unlockAct(waiting.Request, identity.SidecarId)
 	if err != nil {
 		return nil, err

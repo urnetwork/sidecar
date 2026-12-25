@@ -1,7 +1,7 @@
 // A VM's first boot reads one enrollment key from its cloud's metadata service (D-CORE-26, D-TEAM-40).
 // The first-start decision and the enrollment stay with the daemon.
 
-package main
+package cli
 
 import (
 	"bytes"

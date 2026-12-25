@@ -32,7 +32,9 @@
 //	                the write ends at step 2 with that refusal and seals nothing from the keychain
 //	                (gkmTokenRefused), so a revoked device's own lagging state never carries its write
 //	ForgetRepo      §11.12's shred: every record of the repo in the keychain, its RK_g, GenRotates, draft, pins,
-//	                pending and sync records, and its group's MLS state
+//	                pending and sync records, the copies a move's clients keep of them under gkm/migrate/, and its
+//	                group's MLS state. Each device runs it by itself for a repo its state shows deleted with now
+//	                (forgetShredded), once hints are attached
 //
 // §11.7's checkpoint signal is EvsRepoKey.Cause: a REMOVE generation's first write to each file is a full
 // checkpoint (R-KEYS-3).
@@ -411,6 +413,10 @@ func (self *GkmGroupClient) ForgetRepo(ctx context.Context, repoId Id) error {
 			return err
 		}
 	}
+	// a move's copies first: a shred cut short there still has the pins, and runs again
+	if err := self.records.forgetMoved(repoId); err != nil {
+		return err
+	}
 	if err := self.records.forget(repoId); err != nil {
 		return err
 	}
@@ -419,6 +425,33 @@ func (self *GkmGroupClient) ForgetRepo(ctx context.Context, repoId Id) error {
 	delete(self.repoIdHeads, repoId)
 	delete(self.repoIdWantAskedAt, repoId)
 	return nil
+}
+
+// Whether nothing brings the repo back (§8.8): deleted with now. A restorable deletion's 7 days end by an entry's time,
+// which a state doesn't show, and a device whose own clock is wrong would drop the keys of a repo that can still return.
+func gkmRepoShredded(repo *protocol.AclRepo) bool {
+	return repo.GetDeletion().GetNow() && repo.GetDeletion().GetRestoredAt() == 0
+}
+
+// Forgets each repo this device holds a group of that state shows shredded. One that fails goes again at the next state
+// and at the next start: its pins, which name it here, go last.
+func (self *GkmGroupClient) forgetShredded(ctx context.Context, state GkmAuthView) {
+	if !self.holdsState() || self.authForked() {
+		return
+	}
+	repoIds, err := self.heldRepoIds()
+	if err != nil {
+		self.logFlowError("shredded repos", err)
+		return
+	}
+	for _, repoId := range repoIds {
+		if ctx.Err() != nil {
+			return
+		}
+		if gkmRepoShredded(state.Repo(repoId)) {
+			self.logFlowError("forget a shredded repo", self.ForgetRepo(ctx, repoId))
+		}
+	}
 }
 
 // Rotates before a write when the adopted moved form or a legacy local mark requires it. A retry keeps its

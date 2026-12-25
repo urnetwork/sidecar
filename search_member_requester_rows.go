@@ -185,7 +185,7 @@ func (self *recordReadLog) remoteRecordClass(kind protocol.RepoKind, hit SearchH
 		}
 		for _, leaf := range pushes[i].Leaves {
 			entry := self.leafEntries[leaf.Leaf]
-			if entry == nil || entry.Header == nil || entry.State != RecordEntryLive || entry.BodyInvalid || entry.BodyGeneric ||
+			if entry == nil || entry.Header == nil || entry.State != RecordEntryLive || entry.Right != RecordEntryRightJudged || entry.BodyInvalid || entry.BodyGeneric ||
 				!indexRecordIndexesEntry(kind, entry.Kind()) || recordIdOf(entry.Header.Header.GetWriterSidecarId()) != hit.Signer {
 				continue
 			}

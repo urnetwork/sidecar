@@ -164,7 +164,7 @@ func configCheckDelegation(state *ConfigState, statement *configStatement) error
 	case state.delegations[string(statement.id[:])] != nil:
 		return fmt.Errorf("%w: a delegation_id declared before", ErrConfigRule)
 	}
-	acl, err := state.Acl()
+	acl, err := state.aclOf(statement.signers)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrConfigRule, err)
 	}
@@ -175,7 +175,7 @@ func configCheckDelegation(state *ConfigState, statement *configStatement) error
 			return false
 		}
 		for _, tagId := range tagIds {
-			if !acl.CanApplyTag(signerId, tagId) {
+			if !state.canApplyTag(acl, signerId, tagId) {
 				return false
 			}
 		}
@@ -217,7 +217,7 @@ func configApplyDelegation(next *configStateBuilder, statement *configStatement)
 // Whether the signer may revoke the Delegation: an admin's device, the device that signed it, or a Network admin's
 // that may apply each of its tags; each a standing member device, not read_only.
 func (self *ConfigState) delegationRevokeSigner(signers []ConfigSigner, delegation *bridge.DelegationRow, timeMs int64) bool {
-	acl, err := self.Acl()
+	acl, err := self.aclOf(signers)
 	if err != nil {
 		return false
 	}
@@ -230,7 +230,7 @@ func (self *ConfigState) delegationRevokeSigner(signers []ConfigSigner, delegati
 		case role == bridge.MemberRole_MEMBER_ROLE_NETWORK_ADMIN:
 			for _, tagBytes := range delegation.GetTagAtoms() {
 				tagId, err := IdFromBytes(tagBytes)
-				if err != nil || !acl.CanApplyTag(signerId, tagId) {
+				if err != nil || !self.canApplyTag(acl, signerId, tagId) {
 					return false
 				}
 			}

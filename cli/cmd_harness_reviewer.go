@@ -1,7 +1,7 @@
 // A delivery reviewer sees only the task, result and evidence. Ask the
 // registered daemon to quote the current model, disclosure and budget before
 // confirming on the controlling terminal. Only that exact quote is saved.
-package main
+package cli
 
 import (
 	"context"

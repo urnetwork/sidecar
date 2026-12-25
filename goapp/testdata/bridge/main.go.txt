@@ -1,0 +1,85 @@
+// Every kind of wait on the bridge, by the ur package that the library carries: calls one after another and at once,
+// one that is given up, and a server whose connections come over it. host.mjs answers. The file isn't named .go since a
+// release would rewrite the path of ur, which Go apps import by this one.
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"net/http"
+	"strconv"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/urnetwork/sidecar/ur"
+)
+
+func main() {
+	ctx := context.Background()
+	info, err := ur.Info(ctx)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(info.Name, info.Device, info.CanListen, info.BridgeVersion)
+
+	_, version, err := ur.ReadFile("notes/a.txt")
+	fmt.Println("no file:", version == "", errors.Is(err, fs.ErrNotExist))
+	version, err = ur.WriteFile("notes/a.txt", []byte("one"), version)
+	fmt.Println("written:", version, err)
+	_, err = ur.WriteFile("notes/a.txt", []byte("two"), "")
+	fmt.Println("on an old version:", errors.Is(err, ur.ErrConflict))
+
+	waiting, cancel := context.WithTimeout(ctx, 30*time.Millisecond)
+	defer cancel()
+	_, _, err = ur.OpenFolder("notes").ReadFile(waiting, "never.txt")
+	fmt.Println("given up:", errors.Is(err, context.DeadlineExceeded))
+
+	waitGroup := sync.WaitGroup{}
+	readCount := atomic.Int32{}
+	for i := range 200 {
+		waitGroup.Go(func() {
+			name := "many/" + strconv.Itoa(i)
+			if _, err := ur.WriteFile(name, []byte(name), ""); err != nil {
+				panic(err)
+			}
+			if content, _, err := ur.ReadFile(name); err != nil || string(content) != name {
+				panic(fmt.Sprint(name, " has ", string(content), " ", err))
+			}
+			readCount.Add(1)
+		})
+	}
+	waitGroup.Wait()
+	entries, err := ur.ReadDir("many")
+	fmt.Println("at once:", readCount.Load(), len(entries), err)
+
+	listener, err := ur.ListenTls("tls/443/notes")
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println("published:", listener.Url(), listener.Audience())
+	answered := make(chan struct{})
+	server := &http.Server{ReadTimeout: 10 * time.Second, Handler: http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		time.Sleep(10 * time.Millisecond)
+		content, _, err := ur.ReadFile("notes/a.txt")
+		if err != nil {
+			panic(err)
+		}
+		writer.Header()["Date"] = nil
+		fmt.Fprintf(writer, "%s %s: %s", request.Method, request.URL.Path, content)
+		close(answered)
+	})}
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		<-answered
+		if err := server.Shutdown(ctx); err != nil {
+			panic(err)
+		}
+	}()
+	err = server.Serve(listener)
+	<-stopped
+	fmt.Println("stopped:", errors.Is(err, http.ErrServerClosed))
+}

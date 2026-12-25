@@ -1,5 +1,5 @@
 // The console uses the same daemon views and person-only question answers as the line commands.
-package main
+package cli
 
 import (
 	"context"
@@ -18,6 +18,11 @@ func (self *urHarnessLiveScreen) open(ctx context.Context, pill urHarnessConsole
 		if err := self.threadOpen(ctx); err != nil {
 			input.frame.hint = err.Error()
 		}
+		return
+	}
+	if strings.HasPrefix(pill.subject, urHarnessHumanSubject) {
+		input.prompt()
+		input.beginHuman(input.privacy)
 		return
 	}
 	input.focus = urHarnessFocusTakeover

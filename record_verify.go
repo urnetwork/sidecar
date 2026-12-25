@@ -27,6 +27,8 @@ type RecordAlarm struct {
 	LogId Id
 	// The writer or signer it names, nil where none is known.
 	SidecarId *Id
+	// The other device whose signed word SidecarId's entries contradict (record_judged_word.go), nil for none.
+	WordSidecarId *Id
 }
 
 // An entry fails section 5.5's header or right step: a reader ignores it and alarms bad_entry, an ingester consumes
@@ -42,6 +44,9 @@ type RecordEntryArrival struct {
 	// A push pin before what the state retains is judged at the state itself, its chain value taken as §11.9's first
 	// pin (RecordReaderArgs.UnretainedAtHead); false refuses such an entry.
 	UnretainedAtHead bool
+	// A pin before what the state retains is judged by the state's rows, which may leave the writer's right unchecked
+	// (record_unchecked.go): the answer's RightUnchecked says so. False refuses such an entry.
+	RowsPastRetention bool
 }
 
 // The header of an entry that passed steps 2 and 3, with its stored Signed.
@@ -50,6 +55,10 @@ type RecordVerifiedHeader struct {
 	Signed *bridge.Signed
 	// The Signed's bytes as stored, which header_sha256 covers.
 	SignedBytes []byte
+	// Its writer's right at a pin before what the state retains is not checked (record_unchecked.go).
+	RightUnchecked bool
+	// what the rows say of its writer at its position, nil for an entry a retained state judged
+	past *recordPastEntry
 }
 
 // Steps 2 and 3 of RECORD.md section 5.5 for one entry of logId, given the state now: the header's Signed verifies
@@ -59,7 +68,7 @@ type RecordVerifiedHeader struct {
 // writes or deposits, the ingester having judged the deposit's own pin (section 5.4's right step); the ingester itself
 // writes at its push's pin. Either way no compromise revocation of the writer from a since_n at or before that
 // position stands. ErrRecordAuthAhead is a pin this state has not reached: the caller waits, rather than judges. A pin
-// before what the state retains is refused, unless arrival asks for it to be judged at the state itself.
+// before what the state retains is refused, unless arrival asks for it to be judged at the state itself or by its rows.
 func VerifyRecordEntry(auth RecordAuthView, logId Id, signedBytes []byte, arrival *RecordEntryArrival) (*RecordVerifiedHeader, error) {
 	return verifyRecordEntry(auth, logId, signedBytes, arrival, nil)
 }
@@ -83,38 +92,16 @@ func verifyRecordEntry(auth RecordAuthView, logId Id, signedBytes []byte, arriva
 	if arrival == nil || arrival.PushPin == nil {
 		return nil, fmt.Errorf("%w: no push pin", ErrRecordEntryRefused)
 	}
-	pushView, err := auth.At(arrival.PushPin)
-	if errors.Is(err, ErrRecordAuthNotRetained) && arrival.UnretainedAtHead {
-		// a position older than the reader's retention point: judged by the history the state keeps, as §16.11's
-		// repo file row judges one, rather than refused at every device that started after it
-		pushView, err = auth, nil
+	judged, position, err := judgeRecordRight(auth, logId, writerId, header.Header.GetPolicyVersion(), arrival)
+	var past *recordPastEntry
+	if errors.Is(err, ErrRecordAuthNotRetained) && arrival.RowsPastRetention {
+		past, err = judgeRecordPast(auth, logId, writerId, header.Header.GetPolicyVersion(), arrival)
+		if past != nil {
+			judged, position = auth, past.position
+		}
 	}
 	if err != nil {
 		return nil, recordAuthRefusal(err)
-	}
-	var judged RecordAuthView
-	var position uint64
-	if arrival.StreamSidecarId == writerId {
-		if !pushView.Writes(logId, writerId) {
-			return nil, fmt.Errorf("%w: its writer writes no stream here", ErrRecordEntryRefused)
-		}
-		judged = pushView
-		position = arrival.PushPin.GetVersion()
-	} else {
-		if !pushView.Writes(logId, arrival.StreamSidecarId) {
-			return nil, fmt.Errorf("%w: its ingester writes no stream here", ErrRecordEntryRefused)
-		}
-		position = header.Header.GetPolicyVersion()
-		if arrival.PushPin.GetVersion() < position {
-			return nil, fmt.Errorf("%w: policy_version past the ingester's pin", ErrRecordEntryRefused)
-		}
-		judged, err = auth.AtPosition(position)
-		if err != nil {
-			return nil, recordAuthRefusal(err)
-		}
-		if !judged.Writes(logId, writerId) && !judged.Deposits(logId, writerId) {
-			return nil, fmt.Errorf("%w: its writer neither writes nor deposits here at its policy_version", ErrRecordEntryRefused)
-		}
 	}
 	if since, compromised := auth.CompromisedSince(writerId); compromised && since <= position {
 		return nil, fmt.Errorf("%w: its writer's compromise revocation reaches it", ErrRecordEntryRefused)
@@ -134,7 +121,7 @@ func verifyRecordEntry(auth RecordAuthView, logId Id, signedBytes []byte, arriva
 		vault, ok := recordProgramVault(judged, writerId)
 		row := header.Header
 		source := RecordSource(row.GetSource())
-		if arrival.UnretainedAtHead || arrival.StreamSidecarId != writerId || !ok || vault != logId ||
+		if arrival.UnretainedAtHead || past != nil || arrival.StreamSidecarId != writerId || !ok || vault != logId ||
 			len(row.GetAgentId()) != 0 || row.GetAgentSource() != 0 || len(row.GetActionId()) != 0 ||
 			source != RecordSourceApprover && source != RecordSourceObserved {
 			return nil, ErrRecordEntryRefused
@@ -142,6 +129,9 @@ func verifyRecordEntry(auth RecordAuthView, logId Id, signedBytes []byte, arriva
 	}
 	if recordProgramKind(header.Kind()) {
 		vaultId, ok := recordProgramVault(judged, writerId)
+		if past != nil {
+			vaultId, ok = logId, past.ownVault == recordPastYes
+		}
 		if !ok && recordProgramRunnerHeader(header) {
 			_, vaultId, ok = recordProgramRunnerVault(judged, writerId)
 			header.programRunner = ok
@@ -150,12 +140,50 @@ func verifyRecordEntry(auth RecordAuthView, logId Id, signedBytes []byte, arriva
 			return nil, fmt.Errorf("%w: a program record outside its member's own vault stream", ErrRecordEntryRefused)
 		}
 	}
-	return &RecordVerifiedHeader{Header: header, Signed: signed, SignedBytes: bytes.Clone(signedBytes)}, nil
+	verified := &RecordVerifiedHeader{Header: header, Signed: signed, SignedBytes: bytes.Clone(signedBytes)}
+	if past != nil {
+		verified.RightUnchecked, verified.past = past.unchecked, past
+	}
+	return verified, nil
+}
+
+// Step 3's right where a state the reader keeps judges it: that state and the position it judged, or the state's own
+// refusal of the pin.
+func judgeRecordRight(auth RecordAuthView, logId Id, writerId Id, policyVersion uint64, arrival *RecordEntryArrival) (RecordAuthView, uint64, error) {
+	pushView, err := auth.At(arrival.PushPin)
+	if errors.Is(err, ErrRecordAuthNotRetained) && arrival.UnretainedAtHead {
+		// a position older than the reader's retention point: judged by the history the state keeps, as §16.11's
+		// repo file row judges one, rather than refused at every device that started after it
+		pushView, err = auth, nil
+	}
+	if err != nil {
+		return nil, 0, err
+	}
+	if arrival.StreamSidecarId == writerId {
+		if !pushView.Writes(logId, writerId) {
+			return nil, 0, fmt.Errorf("%w: its writer writes no stream here", ErrRecordEntryRefused)
+		}
+		return pushView, arrival.PushPin.GetVersion(), nil
+	}
+	if !pushView.Writes(logId, arrival.StreamSidecarId) {
+		return nil, 0, fmt.Errorf("%w: its ingester writes no stream here", ErrRecordEntryRefused)
+	}
+	if arrival.PushPin.GetVersion() < policyVersion {
+		return nil, 0, fmt.Errorf("%w: policy_version past the ingester's pin", ErrRecordEntryRefused)
+	}
+	judged, err := auth.AtPosition(policyVersion)
+	if err != nil {
+		return nil, 0, err
+	}
+	if !judged.Writes(logId, writerId) && !judged.Deposits(logId, writerId) {
+		return nil, 0, fmt.Errorf("%w: its writer neither writes nor deposits here at its policy_version", ErrRecordEntryRefused)
+	}
+	return judged, policyVersion, nil
 }
 
 // A state's refusal to judge a pin: ahead waits, and every other one refuses the entry.
 func recordAuthRefusal(err error) error {
-	if errors.Is(err, ErrRecordAuthAhead) {
+	if errors.Is(err, ErrRecordAuthAhead) || errors.Is(err, ErrRecordEntryRefused) {
 		return err
 	}
 	return fmt.Errorf("%w: %v", ErrRecordEntryRefused, err)

@@ -53,6 +53,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -121,6 +122,9 @@ func (self *programStandingRegistryModels) StandingModel(model string) (*Program
 	id := inferDisclosurePrefix + name.Provider
 	if ProgramPlanModel(model) {
 		id = PlanDisclosureId(name.Provider)
+		if programKeyModel(model) {
+			id = providerKeyDisclosureIdOfSlug(name.Provider)
+		}
 	}
 	disclosure, err := registry.Disclosure(id)
 	if err != nil {
@@ -238,6 +242,8 @@ type ProgramStandingStart struct {
 	// For Proceed from Check, the scope the run holds to, as ProgramStandingEffective answers it: the approval's, with
 	// the version's windows and its narrowed tools, scope and budgets where it has them. Nil otherwise.
 	Scope *ProgramStandingApproval
+	// for Unproved, the history isn't whole on this device yet: more of it may say otherwise
+	partial bool
 }
 
 // What a ProgramStanding runs on, which newSidecarProgramStanding fills from its Sidecar and a test from fakes.
@@ -261,6 +267,7 @@ type ProgramStanding struct {
 	// Nil until compatible readers and a real seller contract exist.
 	timing           programTimingSource
 	changes          programScheduleChanges
+	runs             programScheduleRuns
 	notices          CallbackList[func()]
 	schedules        *ProgramSchedules
 	reviewers        programReviewers
@@ -954,6 +961,12 @@ type programScheduleVersion struct {
 	// starts in their UTC day, independently of delayed due times.
 	writtenMillis int64
 	entryId       Id
+	// When it reached the vault, past every other for one still in the writer's journal.
+	pushTimeMillis int64
+	// Its writer's right was not judged: it may stop its schedule and never runs it (record_unchecked.go).
+	unchecked bool
+	// Of a head heads turned off because a version or its approval was not judged, that entry's writer; else zero.
+	uncheckedWriter Id
 	// nil where the version is erased or expired, or its body does not read: its header alone stands
 	body     *protocol.ProgramScheduleBody
 	leaf     [sha256.Size]byte
@@ -1026,7 +1039,7 @@ func programSchedulePending(record *SidecarRecord, vaultId Id, journal *programJ
 		versions = append(versions, &programScheduleVersion{
 			writer: writer.sidecarId, enclaveWriter: !ordinary,
 			entryId: sealed.EntryId, body: body, leaf: sealed.Leaf, writtenMillis: header.Header.GetTimeMillis(),
-			actionId: bytes.Clone(header.Header.GetActionId()),
+			pushTimeMillis: math.MaxInt64, actionId: bytes.Clone(header.Header.GetActionId()),
 		})
 	}
 	return versions, nil
@@ -1185,7 +1198,7 @@ func (self *ProgramStanding) check(ctx context.Context, store *ProgramStore, app
 		return nil, self.logReadFailure(approvalId, err)
 	}
 	if reason := view.unproved(schedule.ProgramEntryId); reason != "" {
-		return &ProgramStandingStart{Verdict: ProgramStandingUnproved, Reason: reason}, nil
+		return &ProgramStandingStart{Verdict: ProgramStandingUnproved, Reason: reason, partial: !view.complete}, nil
 	}
 	keeps := func(version *ProgramVersion) bool {
 		digest, err := ProgramManifestSha256(version.Program)
@@ -1231,6 +1244,8 @@ type programStandingView struct {
 	successors map[Id][]Id
 	// the version ProgramStore.Get selects
 	current *ProgramVersion
+	// the program's newest version was not checked: no text of it runs (ErrProgramUnchecked)
+	unchecked bool
 }
 
 // Syncs the vault and reads programId's history, the current version selected as versions() selects it.
@@ -1267,7 +1282,9 @@ func (self *ProgramStore) standingView(ctx context.Context, programId Id) (*prog
 		}
 	}
 	byWriter := map[Id]*ProgramVersion{}
-	for id, entry := range programVersionLineage(history) {
+	lineage := programVersionLineage(history)
+	view.unchecked = history.uncheckedPrograms(lineage)[programId] != nil
+	for id, entry := range lineage {
 		version := entry.version
 		if version.Program.Id != programId {
 			continue
@@ -1336,6 +1353,8 @@ func (self *programStandingView) unproved(entryId Id) string {
 		return "the vault's view of the program's history is not whole"
 	case self.unknown:
 		return "the vault holds a program entry whose program cannot be told"
+	case self.unchecked:
+		return "the program's newest version is from a device whose right was not checked"
 	case self.versions[entryId] == nil:
 		return "the version the approval names is unavailable"
 	}

@@ -1,6 +1,6 @@
 // evs_repos over the stdio relay and the production MCP catalog, hosted on an admitted Sidecar with its own EVS client
 // (§16.5's evs_repos row, owner decision 819 (c), QD-1758).
-package main
+package cli
 
 import (
 	"encoding/json"
@@ -30,7 +30,8 @@ type testUrMcpEvsRepoRow struct {
 func TestUrMcpEvsReposNameUrlAndRefMode(t *testing.T) {
 	world := newTestUrFollowWorld(t, 1)
 	network := world.networks[0]
-	engines := enginenet.NewEngines(t, world.net, nil)
+	// a reader of the new repo waits for the gate, not for the Net's clock (testUrHostedEnginesSettings)
+	engines := enginenet.NewEngines(t, world.net, testUrHostedEnginesSettings())
 	engines.OpenNetwork(network.NetworkId())
 	running := world.host(network, nil)
 	world.standing(running, network)

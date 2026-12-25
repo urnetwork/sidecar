@@ -469,6 +469,7 @@ enum AclAction {                          // §8.4; AclRule.actions and AclReque
   // DESIGN-COMPUTE.md §16.2's, in §8.4's order, each under its feature (§7.9): infer on model:, create on
   // compute:enclave, buy on compute:buy, query on compute:search, ssh on a subject (owner decisions 750, 774, 775)
   ACL_ACTION_INFER = 10; ACL_ACTION_CREATE = 11; ACL_ACTION_BUY = 12; ACL_ACTION_QUERY = 13; ACL_ACTION_SSH = 14;
+  ACL_ACTION_ATTACH = 15;
 }
 enum AclComputeResource {                 // DESIGN-COMPUTE.md §16.2's compute: resources, AclTarget's kind 12
   ACL_COMPUTE_RESOURCE_UNSPECIFIED = 0; ACL_COMPUTE_RESOURCE_ENCLAVE = 1; ACL_COMPUTE_RESOURCE_BUY = 2;
