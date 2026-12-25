@@ -410,6 +410,28 @@ func TestStorageFollowWritesNoKeysOnTheHostedStoresEarlierWord(t *testing.T) {
 	}
 }
 
+// The app has just started, and the hosted evs cannot be asked yet where a group's repo is: the hosted gkm's 403, which it
+// gives for the group of any repo it does not hold, is not handed on as a refusal of this device.
+func TestStorageFollowTakesNoRefusalOfKeysWhereItCouldNotAsk(t *testing.T) {
+	world := newStorageFollowTestWorld(t)
+	repoId, groupId := NewId(), NewId()
+	world.keys.SetRepoScopes([]GkmRepoScope{{RepoId: repoId, Role: GkmScopeRoleAdmin}})
+	yes, no := true, false
+	world.hosted.gkm = storageFollowTestGkm("hosted", repoId, groupId, &no, &no)
+	world.left.gkm = storageFollowTestGkm("left", repoId, groupId, &yes, &yes)
+	commit := func() error {
+		return world.keys.CommitEpoch(t.Context(), repoId, groupId, 1, &protocol.GkmEpochRequest{})
+	}
+	away := errors.New("the hosted store does not answer")
+	world.serve(repoId, away)
+	if err := commit(); !errors.Is(err, away) || !gkmUnreachable(t.Context(), err) {
+		t.Fatalf("the first commit, the hosted store not to be asked: %v", err)
+	}
+	if calls := append(world.left.took(), world.hosted.took()...); len(calls) != 0 {
+		t.Fatalf("calls went out with nobody to say where the repo is: %v", calls)
+	}
+}
+
 // A repo that comes to the hosted store in the middle of a call, after that store said that it is not there: the call is
 // answered by the store that has it, body and all, and does not say that the repo is not there.
 func TestStorageFollowAnswersACallThatARepoMovedUnder(t *testing.T) {
@@ -623,7 +645,7 @@ func TestStorageFollowSendsAKeyGroupsCallsWhereItsRepoIs(t *testing.T) {
 
 	// where evs does not say, a refusal of the hosted gkm's stands, and a repo that is not there is asked of the holder
 	deniedId := NewId()
-	world.serve(deniedId, errors.New("no right to read there"))
+	world.serve(deniedId, &EvsError{Status: http.StatusForbidden, Code: protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE})
 	world.keys.SetRepoScopes([]GkmRepoScope{{RepoId: deniedId, Role: GkmScopeRoleAdmin}})
 	no := false
 	world.hosted.gkm = storageFollowTestGkm("hosted", deniedId, groupId, &no, &no)

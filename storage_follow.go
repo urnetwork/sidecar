@@ -229,9 +229,11 @@ func (self *storageFollowTransport) keysRoundTrip(sidecar *Sidecar, store Storag
 		return self.hosted.RoundTrip(request)
 	case err == nil:
 		follow.setBehind(store, key, true)
-	case follow.asksFirst(store, key) && !storageFollowedAnswered(err):
-		// evs said so before and cannot be asked now. The repo may have come since, so nothing is written to its keys at the
-		// holder, and the hosted gkm's refusal would read as one of no right
+	case !storageFollowedAnswered(err):
+		// evs cannot be asked now. It may have said before that the repo is not there, but the repo may have come since, so
+		// nothing is written to its keys at the holder. Nor does the hosted gkm's answer tell, on an app's first call too:
+		// its refusal of a repo still to come would read as one of no right
+		closeRequestBody(request)
 		return nil, err
 	default:
 		follow.setBehind(store, key, false)
