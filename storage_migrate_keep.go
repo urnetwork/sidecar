@@ -30,6 +30,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 )
 
 // What a store removal needs beside the whole move.
@@ -165,6 +166,14 @@ func (self *storageMigrationRun) keepRemoval(ctx context.Context) error {
 		return errors.Join(errStorageMigrateRetryPending, err)
 	}
 	return err
+}
+
+// Whether state holds a naming of a store indexer newer than the one at namedAt. A naming and the end of the designation
+// before it land one after the other, and until the second the older one still is the store indexer.
+func storeNamedSince(state *ConfigState, namedAt uint64) bool {
+	return slices.ContainsFunc(state.Indexers(), func(indexer ConfigIndexer) bool {
+		return indexer.Store && namedAt < indexer.At
+	})
 }
 
 // Whether indexer, which names the device this removal keeps the store at, is a person's word since the removal began.

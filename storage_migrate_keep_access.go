@@ -355,6 +355,12 @@ func (self *Sidecar) keepStoreRemoval(ctx context.Context, destination StorageSt
 	if err := self.settleStoreNaming(ctx); err != nil {
 		return err
 	}
+	// a naming from here on would land behind what the rounds go by: its person is refused, and told
+	if component := self.storageComponent(); component != nil {
+		if service := component.Service(); service != nil {
+			defer service.holdStoreNamings()()
+		}
+	}
 	for {
 		identity, state, err := self.storageRemovalState(ctx, destination)
 		if err != nil {
@@ -368,7 +374,7 @@ func (self *Sidecar) keepStoreRemoval(ctx context.Context, destination StorageSt
 		if !named {
 			return errStorageWholeNotNamed
 		}
-		if indexer.SidecarId != identity.SidecarId || indexer.At != namedAt {
+		if indexer.SidecarId != identity.SidecarId || indexer.At != namedAt || storeNamedSince(state, namedAt) {
 			return errStorageRemovalGivenUp
 		}
 		if err := self.storageRemovalRefusal(state, identity); err != nil {

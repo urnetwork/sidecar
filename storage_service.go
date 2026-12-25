@@ -310,8 +310,10 @@ type StorageService struct {
 	purgeTurnOnOwed bool
 	migrations      map[Id]*storageServiceMigration
 	landed          func()
-	closeOnce       sync.Once
-	closeErr        error
+	// the runs of a store removal's last step under way, which the log takes no naming of a store indexer beside
+	namingHolds atomic.Int32
+	closeOnce   sync.Once
+	closeErr    error
 }
 
 // Opens the store and its service. See the file header.
@@ -508,7 +510,9 @@ func (self *StorageService) open(args *StorageServiceArgs, storageFs StorageFs) 
 	if sequencerSettings.SigningKeyFetcher == nil && args.SigningKeys != nil {
 		sequencerSettings.SigningKeyFetcher = func(networkId Id) SigningKeyFetcher { return args.SigningKeys }
 	}
-	self.sequencer = NewConfigSequencer(cluster, sequencerSettings, &ConfigSequencerHooks{Landed: self.logLanded, Took: self.logLanded})
+	self.sequencer = NewConfigSequencer(cluster, sequencerSettings, &ConfigSequencerHooks{
+		CheckStatement: self.checkStatement, Landed: self.logLanded, Took: self.logLanded,
+	})
 	tickSettings := tuning.LogTick
 	if tickSettings == nil {
 		tickSettings = DefaultStorageLogTickSettings()
@@ -556,6 +560,23 @@ func closeStorageEngines(evs HttpEngine, gkm HttpEngine) {
 	if evs != nil {
 		evs.Close()
 	}
+}
+
+// Has the log refuse each naming of a store indexer until release, for the holder that reads the log and ends the store on
+// what it read (storage_migrate_keep.go): one that landed between the two would name a device and leave it no store. The
+// log checks a statement and lands it under the lock it is read under, so a read after this holds each one that passed.
+func (self *StorageService) holdStoreNamings() (release func()) {
+	self.namingHolds.Add(1)
+	self.log.Infof("[storage]the network's storage is taken back here: its log takes no naming of a holder meanwhile")
+	return sync.OnceFunc(func() { self.namingHolds.Add(-1) })
+}
+
+// The held log's CheckStatement hook, for a statement the log does not hold yet (holdStoreNamings).
+func (self *StorageService) checkStatement(ctx context.Context, networkId Id, state *ConfigState, signed []byte, verdict ConfigVerdict, timeMs int64) error {
+	if networkId == self.networkId && 0 < self.namingHolds.Load() && (&sidecarPendingStatement{signed: signed}).namesStore() {
+		return fmt.Errorf("%w: the device that holds the network's storage is taking it back into its own", ErrConfigRule)
+	}
+	return nil
 }
 
 // The held log's Landed hook: the gate holds the entry before the append answers and before any device hears of it (the
