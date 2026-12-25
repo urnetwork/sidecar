@@ -485,7 +485,8 @@ enums     ref_kind 1 shared, 2 owned, 3 deposit, 4 erasure; EvsEntryVersion.kind
           deleted, 4 shredding, 5 shredded, a migration's 6 arriving, 7 moving and 8 moved (11.12's Migration;
           QD-1580), a merge's hidden copy 9 merge arriving and 10 merge sealed (QD-1555) and a whole arrival's 11
           whole arriving and 12 whole sealed (11.13.1's boundary row); a moved repo's destination mode
-          EvsStoreMode 1 hosted, 2 network, 3 island
+          EvsStoreMode 1 hosted, 2 network, 3 island, and its frees EvsMovedFrees none until they delete its history, 1
+          begun, 2 done
 codes     EvsRefusal.code is an EvsRefusalCode, each with a fixed status: 1 SCOPE 403, 2 TIME_STALE 409, 3
           REPO_KEYING 409, 4 REPO_DELETED 409, 5 QUOTA_PAYMENT 402, 6 QUOTA_LIMIT 403, 7 CLUSTER_FULL 507, 8
           GATE_CLOSED 412, 9 INDEX_EPOCH 409, 10 MAP_PARTS 409, 11 EPOCH_SOURCES_FULL 412, 12 PATH_EPOCH_DUE 412, 13
@@ -506,7 +507,8 @@ objects   proto3: EvsRepoObject {repo_id 1, kind 2, owner_member_id 3, state 4, 
           migration_group_forms 17, the frozen source's GroupForm count and digest once bound;
           migration_activation_receipt 18, an active cross-log arrival's migration id and expectation, Genesis,
           GroupForm and signed boundary digests; and migration_source_cut 19, a cross-log source cut's random
-          identity (QD-1555)}; EvsRepoPlacement {cluster_id 1,
+          identity (QD-1555); and moved_frees 20, an EvsMovedFrees, how far a moved repo's frees have come (11.12's
+          Migration)}; EvsRepoPlacement {cluster_id 1,
           creator_sidecar_id 2}; EvsSlotObject {keys 1} with EvsSlotKey {key_index 1, generation 2, wrapped 3}, an
           erased key leaving the list and no index shifting; EvsIndexEntry {versions 1, names 2, names_through 3,
           marker 4, drop_mark 5}, with 11.7's leaf places (owner decisions 200, 233)
@@ -1036,6 +1038,11 @@ hold/<network_id>/<case_id>/_              §21.9's preservation hold, written b
                                            scope "network" or 1 to 16 repo ids, each
                                            covering its repo's objects on every cluster and
                                            its gkm group (owner decision 527)
+held/<repo>/<removal>/<name>               segment cluster; what a hold covers of a repo    If-None-Match       as the     until no hold
+                                           whose copy here is removed: the object's bytes                       original's covers the repo
+                                           and metadata, <name> its key without <repo>/,
+                                           or record/<place> for a batch's record;
+                                           <removal> the migration or deletion (11.12)
 drops/<repo>/_                             the repo's drop table, each drop with the time   If-Match; created   <= 64 KiB  the repo; an entry
                                            evs saw it committed, the running drop job with  If-None-Match                  at most 30 d after
                                            its round and horizon, and dry runs (11.13)                                     its drop or dry run
@@ -2411,7 +2418,9 @@ log first  the device files §8.8's RepoDelete{repo_id, deletion_id, now} or Rep
            the access log, then calls the route, which requires that statement in evs's newest projection
            (AclRepo) and takes deletion_id, now and time from its entry, else 409 STATEMENT_MISSING; taskworker's
            reconciler applies a projected statement repo/ lacks, so a device killed between the two leaves a
-           state the log records, and a re-seed after a site loss can trust the log (§19.10)
+           state the log records, and a re-seed after a site loss can trust the log (§19.10); it also queues a
+           moved repo's frees again until they have written done, and the last pass of each folder under held/
+           (Migration, below)
 delete     DELETE /evs/v1/repos/<id> (admin; ur evs delete): active -> deleted; members get a hint and stop syncing,
            and stored bytes count until the shred (§20.7); with now (?now=1, --now): active, or deleted under a
            newer RepoDelete{now}, -> shredding at once, never restorable
@@ -2474,9 +2483,9 @@ drops      a drop's job pauses while repo/ shows deleted, resumes at a restore a
 
 **A mailbox's `vault/` family is closed to the general reader.** Whatever opens a file's version by its path, a head, an older version, the offline cache, a change waiting for its store's holder, a search or an export, first asks what the path is: one under a mailbox's `vault/` opens to `MailVault`, to the merge of two stores' mailboxes and to a write that rewrites the same path (the planner, a rekey, a history drop's kept version, a prefix repair, a change of versioning), and to nothing else, whichever process asked and through whichever call. A file of a mailbox whose path the reader does not know is refused alike, a deposit under its random id aside. So a new call is closed until it is named a reader. What stays sealed, the store export, a replica and a backup, is untouched, and names, versions and sizes stay readable: a login's file is named by a random id. The gate stops a call from handing a login out; a program that reads `ur`'s own keys and store files as the same user is past it (owner decision 47).
 
-**Migration and the store export (owner decision 816).** A repo changes stores only by a migration through the wizard (11.13.1), keeping its id, kind, owner and keys, its readers under the destination's config receiving RK_g by LATE deliveries (§10.5). It gains three states beside the deletion states above, each an If-Match CAS on `repo/<repo>` (D-EVS-77): in the destination it is placed `arriving{migration_id}`, which refuses every route but the migration's, as `keying` does, and turns active through the activate row once its group and history have landed and verified; in the source a cut-over takes it from active to `moving{migration_id}`, which answers pushes 409 MOVING, the device's write queue holding them (11.11), and serves reads as before, and, once the destination has verified every object, to `moved{migration_id, destination}`, which answers every route 409 MOVED naming the destination's mode (hosted, network or island), the source then freeing its objects by the shred's phases 1 to 6, a hold stopping that as it stops a shred, and keeping `moved` as its tombstone for the store's life in phase 7's place; its keys live on in the destination's slots. A deleted repo moves deleted, its restore window running on, and a shredding one does not move. The migration routes, which the hosted services and a holder's service answer alike (11.20; §9.9 carries them on `evs/store`):
+**Migration and the store export (owner decision 816).** A repo changes stores only by a migration through the wizard (11.13.1), keeping its id, kind, owner and keys, its readers under the destination's config receiving RK_g by LATE deliveries (§10.5). It gains three states beside the deletion states above, each an If-Match CAS on `repo/<repo>` (D-EVS-77): in the destination it is placed `arriving{migration_id}`, which refuses every route but the migration's, as `keying` does, and turns active through the activate row once its group and history have landed and verified; in the source a cut-over takes it from active to `moving{migration_id}`, which answers pushes 409 MOVING, the device's write queue holding them (11.11), and serves reads as before, and, once the destination has verified every object, to `moved{migration_id, destination}`, which answers every route 409 MOVED naming the destination's mode (hosted, network or island), the source then freeing its objects by the shred's phases 1 to 6, which no hold stops, and keeping `moved` as its tombstone for the store's life in phase 7's place; its keys live on in the destination's slots. Before the first of phase 5's deletes the frees write `begun` into `repo/`, and their final pass writes `done`: a repo that moves back meanwhile gets 429 BUSY until `done`, so it arrives either with every head, log page and index entry it left or with none, and it waits for no hold: what a hold covers of phase 5's families is copied into `held/<repo>/<migration>/` before it is deleted, and the copies go once no hold covers the repo. No route serves them and no count takes them. Its records in shared batches go with the frees (11.13). A deleted repo moves deleted, its restore window running on, and a shredding one does not move. The migration routes, which the hosted services and a holder's service answer alike (11.20; §9.9 carries them on `evs/store`):
 
-**What a hold keeps moves aside (owner decision 1284; not built yet, 2026-12-24).** Before moving a network's storage to its own devices is switched on, a removal that meets a preservation hold (§21.9) on its way no longer stops. It copies each object that is left into `held/`, which no route serves and no quota counts, deletes the original and goes to its end. So a repo that moves back waits no longer than for any removal. The copies are deleted when the hold ends. Until then the removal stops, and the return waits as long as the hold stands (owner decision 1279).
+**What a hold keeps moves aside (owner decision 1284; in the core, its tests not run yet, and moving home isn't switched on, 2026-12-25).** The removal of a repo that moved away doesn't stop at a preservation hold (§21.9). It copies each object that is left into `held/`, which no route serves and no quota counts, deletes the original and goes to its end. So a repo that moves back waits no longer than for any removal, where it once waited as long as the hold stood (owner decision 1279). Hourly evacuation puts the repo's last batch records there too. The copies are deleted when the hold ends. The last batch records of a held repo that was deleted for good are to go there as well. Until counsel has answered (§21.9) a setting that is off keeps them where they are, and such a batch, which holds other repos' records too, waits for the hold's end (owner decision 1293). *Not built yet, and needed before moving home is switched on:* where a repo leaves and comes back within about a day under a hold, the last batch records of the history that left aren't kept yet.
 
 ```text
 place     PUT /evs/v1/repos/<id>?migration=<migration_id> (admin, destination): places the repo arriving, with the
@@ -2777,7 +2786,7 @@ when      hourly (so each day everything older than 24 h leaves the batches; own
           except while P0 holds the write budget's bucket empty, when evacuation waits with every class but P0 and
           batches pass 26 h within the hour; it restarts as the P0 storm ends, oldest minute first, while the bucket
           refills (owner decisions 186, 190; 11.21); a run passes over at most 1,440 minutes that wait, and a minute
-          that waits only for a preservation hold isn't one of them (owner decision 1279; not joined yet)
+          that waits only for a preservation hold isn't one of them (owner decision 1279)
 resolve   per batch, GET it whole; per record, Resolve its push id on its ref (11.8): committed at this place ->
           keep; committed at another place -> drop; dead -> drop, deleting of the slots its record lists only
           those whose origin, read by a HEAD after the repo recheck, is that record's statement and whose
@@ -2807,11 +2816,16 @@ move      per repo, the kept records, one pack or parcel per repo a run across a
           the next pass
 delete    once every repo of a minute directory is moved, DELETE each of its batches, whole (I-EVS-7)
 skip      every P2 write for a repo (folds, moves, packing, copies) rereads repo/ when issued, not when queued (cached
-          at most 5 s), and proceeds only while it shows active or deleted, or, for moves and packing, shredding
-          while a hold/ has the repo in scope (§21.9); so an unheld repo in shredding or shredded loses its batched
-          records here, and no write re-creates its objects after its shred; a deleted, restorable repo keeps them;
-          a held network's records, a shredding repo's included, are moved as usual and nothing deletes them while
-          the hold stands; phases 5-6 remove a shredding repo's once it ends (11.12)
+          at most 5 s), and proceeds only while it shows active or deleted, or, for moves and packing, a migration's
+          arrival or cut-over (11.12), or shredding while a hold/ has the repo in scope (§21.9); so an unheld repo in
+          shredding or shredded loses its batched records here, a moved one once its frees have begun on its history,
+          its minutes waiting until then, and no write re-creates its objects after its shred; a deleted, restorable
+          repo keeps them; a held network's records, a shredding repo's included, are moved as usual and nothing
+          deletes them while the hold stands; phases 5-6 remove a shredding repo's once it ends (11.12). Where a
+          held repo's removal has taken its history or may have, nothing tells what committed: a moved one's record,
+          its removal begun, goes to held/ as it stands (11.8), and its batch waits for no hold; a shredded one's,
+          or a shredding one's whose ref has no head any more, stays in its batch as long as the hold stands, and
+          minutes that wait for a hold alone end no run, so those after them are still taken
 index     pidx/<repo>/<ref>/<v_first>-<id> (v_first zero-padded to 20 digits, <id> the container's pack_id or
           parcel_id, the first 16 B of SHA-256 over its bytes; nothing extends it, and containers never share a
           key): {container kind, versions v_first..v_last with each record's kind, offset and length and the 20 B

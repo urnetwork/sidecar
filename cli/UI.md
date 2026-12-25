@@ -388,7 +388,7 @@ ur mail search <query> [--older] [--limit=<n>] [--json] [--network=<net>]
                                     recent mail, or all of it
 ur mail send [--to=<address>]... [--cc=<address>]... [--bcc=<address>]... [--from=<address>] [--subject=<text>]
              [--file=<path>] [--network=<net>]
-                                    says before it reads the text when mail can't go to the internet yet, and from when
+                                    says before it reads the text when mail can't go to the internet, and why
 ur mail reply <message> [--from=<address>] [--subject=<text>] [--file=<path>] [--network=<net>]
 ur mail delete <message>... [--undo] [--network=<net>]
                                     into Trash, or out of it
@@ -406,8 +406,11 @@ ur mail unblock <sender> [--network=<net>]
 - A receiver whose listen waits on a person shows `ur approve <id>`, on this computer where its own unlock may approve
   it, and on another approval-capable device elsewhere.
 - The sender line says whether this device sends the member's internet mail (§14), and where it does not, why: a gate
-  it does not pass, such as being no prover host or mail enabled on another device alone, or the error its
-  composition answered. A daemon from before the line prints none.
+  it does not pass, such as mail enabled on another device alone, or the error its composition answered. A daemon from
+  before the line prints none.
+- A `ur` with no prover (§14.9) says so in plain words, and that mail inside the network works: in the sender line, in
+  `ur mail --help`, and in `send` and `reply` before they read the text. A message that would only go outside is refused
+  there; one that also goes to somebody inside names who won't get it. This comes before the `internet:` line's day.
 - The `internet:` line, only while the network can't mail the internet, says from when it can (§21.7, §14.7): a network
   7 days old, its mail on for 24 hours, and an account with a verified email address or phone number or a payment. The
   time is the api's; an older api gives none, and the line then states the rule. A send that is refused for this prints
@@ -442,9 +445,9 @@ ur mail unblock <sender> [--network=<net>]
   the disk keeps no such mark, the file stays and `ur` says so.
 - `search` is `ur search` held to mail. It withholds sign-in mail by the person's own switch, as `ur search` does.
 - `send` and `reply` take the text from `--file`, or from stdin, typed or piped. They ask on /dev/tty, naming everybody
-  who gets it. Mail to an address outside the network waits for an approval; `ur` waits with it, the message goes out
-  once it is given, and Ctrl-C takes it back. A recipient that got nothing makes the command exit 1. A message to the
-  internet that no computer has sent yet is shown as not sent.
+  who gets it. Where `ur` can send outside the network, such a message waits for an approval; `ur` waits with it, the
+  message goes out once it is given, and Ctrl-C takes it back. A recipient that got nothing makes the command exit 1. A
+  message to the internet that no computer has sent yet is shown as not sent.
 - `reply` goes to the message's Reply-To, else to its sender, from the address it arrived at, quotes it and names it and
   the messages before it (In-Reply-To, References), so that the answer lands in the same conversation. Where the
   Reply-To isn't the sender's own address, the question names both first: "The sender is X, but asks for answers at Y."
@@ -593,6 +596,21 @@ ur admin team seats <seats> [--device]  what the change costs, a question on /de
 - `seats` sends the quote's own words back, so the server charges the amount the person read or refuses.
 - The sentences are the apps' own. A command whose answer was lost isn't sent again by itself, since the seats may have
   changed: it says to read `ur admin team` first.
+
+## ur threads: "Nothing left behind" (DESIGN-UI.md T1; owner decision 1273)
+
+A person may wipe the computer on this word, so `ur threads`, `/threads` and the full screen's pill say it only where three
+things were read and none is there: open threads, folders of sessions with unsaved work on this computer, and messages that a
+run would send and that wait for the person's yes. Otherwise a line names what there is, or what couldn't be read, with the
+command that shows it: `ur threads unsaved` or `ur approve`. An agent's shell is told of neither, and never that nothing is
+left. `ur status` names unsaved work under each network and never says that there is none.
+
+## ur program ls: a schedule that waits (DESIGN-COMPUTE §29.10; owner decision 1256)
+
+A schedule that stopped until the person changes something has a line of its own below its program, in `ls` and `show`: why it
+waits, in the apps' words, and the whole command that sets it again, with its times, zone and device. The command shows the
+schedule and asks before anything changes. One that goes on says what became of its last run where that failed or was skipped.
+`--json` keeps the core's own words (`waits_on`, `last_reason`, `last_outcome`).
 
 ## ur support (DESIGN-COMPUTE §28.4)
 
