@@ -13,19 +13,33 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
+// The api of a daemon whose config client follows for itself: what it took is served to that client's next read.
+type testSecretRepoApi struct {
+	*testBridgeFileApi
+	world *testConfigClientWorld
+}
+
+// Serves the client what the post added before the daemon hears of it.
+func (self *testSecretRepoApi) RoundTrip(request *http.Request) (*http.Response, error) {
+	response, err := self.testBridgeFileApi.RoundTrip(request)
+	self.world.publish()
+	return response, err
+}
+
 // A daemon's evs client files nothing by itself, so a connection, a plan's login, a calendar link, a saved value and a
 // custom domain's account each make and delete their secret repo by the yes of the person who asked. A creation that
 // nobody confirmed still files nothing there.
 func TestSecretRepoIsMadeByThePersonsYesOnADaemon(t *testing.T) {
 	ctx := t.Context()
-	net := newTestConfigNet(t)
+	world := newTestConfigClientWorld(t)
+	net := world.net
 	laptopId := testConfigId("a laptop's daemon")
 	running := newTestBridgeFileSidecar(t, net.networkId, laptopId)
 	clock := newIdentityTestClock()
 	clock.current = time.UnixMilli(net.timeMs)
 	running.clock = clock
 	api := &testBridgeFileApi{net: net}
-	sidecarApi, err := newSidecarApi(running.settings, api, clock.Now)
+	sidecarApi, err := newSidecarApi(running.settings, &testSecretRepoApi{testBridgeFileApi: api, world: world}, clock.Now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,10 +49,11 @@ func TestSecretRepoIsMadeByThePersonsYesOnADaemon(t *testing.T) {
 	})
 	running.sidecarApi = sidecarApi
 	t.Cleanup(running.InstallAuthority(&testBridgeFileAuthority{testActAuthority: newTestActAuthority(), net: net}))
-	testEnclaveDaemonFollow(t, running, net)
+	running.configFollower.Store(&SidecarConfigFollower{client: world.client(nil), state: NewMonitorValue(SidecarConfigFollowerStanding)})
 	admit := net.admission(net.device("a laptop's daemon", net.ownerMemberId), nil, false, 0, 0)
 	admit.IdentityPublicKey = slices.Clone(running.currentIdentity().IdentityPublicKey)
 	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, admit)
+	world.publish()
 	clock.current = time.UnixMilli(net.timeMs)
 
 	routes := []string{}
