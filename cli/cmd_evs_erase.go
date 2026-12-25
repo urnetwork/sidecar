@@ -289,7 +289,7 @@ func printUrEvsErasePreview(out io.Writer, preview *urEvsErasePreviewReply) {
 	if preview.Removed {
 		standing = "the removed file's history"
 	}
-	fmt.Fprintf(out, "%s: %s, %d version(s), destroyed for good\n", preview.Path, standing, preview.VersionCount)
+	fmt.Fprintf(out, "%s: %s, %d version(s), destroyed for good\n", urTypedName(preview.Path), standing, preview.VersionCount)
 	if preview.Route == string(sidecar.EvsFileEraseHistory) {
 		fmt.Fprintf(out, "no version is served from a few seconds after the erasure; %d bytes are deleted from the store a day later, and %d bytes stay sealed and unserved until the store next compacts them\n",
 			preview.FreedBytes, preview.SealedBytes)
@@ -316,7 +316,7 @@ func runUrEvsErase(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return err
 	}
 	if urOptionBool(options, "--dry-run") {
-		printUrEvsErasePreview(cli.stdout, preview)
+		printUrEvsErasePreview(cli.printed(), preview)
 		return nil
 	}
 	tty, err := cli.openTty()
@@ -329,7 +329,7 @@ func runUrEvsErase(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	if err != nil {
 		return err
 	}
-	if typed != preview.Path {
+	if typed != preview.Path && typed != urTypedName(preview.Path) {
 		return errors.New("the typed path is not the file's: nothing was erased")
 	}
 	word, err := readLineOnTty(cli, fmt.Sprintf("this cannot be undone; type %s to go on: ", sidecar.EvsFileEraseConfirmWord))
@@ -340,11 +340,11 @@ func runUrEvsErase(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return errors.New("nothing was erased")
 	}
 	erased := &urEvsErasure{}
-	erase := &urEvsEraseParams{RepoId: params.RepoId, PreviewId: preview.PreviewId, ConfirmPath: typed, ConfirmWord: word}
+	erase := &urEvsEraseParams{RepoId: params.RepoId, PreviewId: preview.PreviewId, ConfirmPath: preview.Path, ConfirmWord: word}
 	if err := cli.awaitDaemon(ctx, urMethodEvsErase, erase, true, erased); err != nil {
 		return err
 	}
-	cli.printf("%s is erased, erasure %s: %s\n", preview.Path, erased.ErasureId, urEvsErasureState(erased))
+	cli.printf("%s is erased, erasure %s: %s\n", urTypedName(preview.Path), erased.ErasureId, urEvsErasureState(erased))
 	cli.printf("ur evs erasures %s lists the devices that have not synced since\n", params.RepoId)
 	return nil
 }
@@ -357,7 +357,7 @@ func urEvsErasureState(erasure *urEvsErasure) string {
 	case sidecar.SidecarErasureStalled:
 		if erasure.Path == "" {
 			// a message's, a card's or a record's: its own feature takes it up from what evs holds, and there is no path to erase
-			return "stalled; a repo admin's device ends it by itself once one is online"
+			return "stalled; a device of the person who erased it ends it by itself once one is online, as does any other device that may finish it"
 		}
 		// an admin's device that lists it takes it up, but for one that destroyed nothing, whose path was written again
 		return "stalled; ur evs erasures on a repo admin's device goes on with it; if it stays stalled there, erase the path again, which erases the file there now too"
@@ -396,7 +396,7 @@ func runUrEvsErasures(ctx context.Context, cli *urCli, options docopt.Opts) erro
 	for _, erasure := range reply.Erasures {
 		what := "erasure " + erasure.ErasureId
 		if erasure.Path != "" {
-			what = erasure.Path + ", " + what
+			what = urTypedName(erasure.Path) + ", " + what
 		}
 		if erasure.ErasedAtMs != 0 {
 			what += ", " + urEvsEraseTime(erasure.ErasedAtMs)

@@ -83,6 +83,6 @@ func printUrStatusContext(ctx context.Context, cli *urCli) {
 // The reply's lines as the daemon gave them.
 func printUrStatusContextReply(cli *urCli, reply *urStatusContextReply) {
 	for _, line := range reply.Lines {
-		fmt.Fprintf(cli.stdout, "%s\n", line)
+		cli.printf("%s\n", line)
 	}
 }

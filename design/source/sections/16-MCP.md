@@ -572,7 +572,9 @@ retry       the same action, through a fresh MCP session too, returns the record
             uncertain one under its effect_key; a different action never takes a reserved use; an uncertain
             use stays consumed
 cancel      an approver signs ApprovalCancel{approval_id}, delivered like a decision; the daemon appends
-            Cancel; for a server-gated decision, POST /approval/cancel {the cancel, the decision} inserts each
+            Cancel, and takes one of any member the request asks while its rule still asks for another
+            approver, as it takes a denial;
+            for a server-gated decision, POST /approval/cancel {the cancel, the decision} inserts each
             use_index in 0 .. uses-1 that no row holds, state cancelled, effect_key and result NULL and the
             decision's not_after, each ON CONFLICT DO NOTHING, so a racing gate's insert conflicts on the
             primary key, finds no use left and answers 409 SPENT by step 2, and many cancelled rows fit
