@@ -693,6 +693,21 @@ func (self *Sidecar) EnsureTlsCertificate(ctx context.Context) (*tls.Certificate
 	return component.manager.EnsureTlsCertificate(ctx)
 }
 
+// A new TLS key for this device at its person's word (§13.8's Key row): on suspicion, which has the old key's
+// certificates revoked with keyCompromise once the new one serves, or on request (TlsCertManager.RotateTlsKey). The old
+// key serves until the new one's certificate is installed. ErrTlsComponentAbsent on a Sidecar that runs no tls component.
+func (self *Sidecar) RotateTlsKey(ctx context.Context, suspected bool) error {
+	component := self.tlsComponent()
+	if component == nil {
+		return ErrTlsComponentAbsent
+	}
+	reason := TlsKeyRotationRequest
+	if suspected {
+		reason = TlsKeyRotationSuspicion
+	}
+	return component.manager.RotateTlsKey(ctx, reason)
+}
+
 // Every certificate this device holds for the network, the network's own first, then each custom host's. Public
 // values only. Empty on a Sidecar that runs no tls component.
 func (self *Sidecar) TlsCertificates() []*TlsCertificateInfo {

@@ -19,14 +19,24 @@ import (
 // Stands for an object that the repository's other refs hold.
 var errThreadDropHeld = errors.New("the repository holds this object")
 
-// More work than one archive takes, which Drop never removes.
+// More work than one archive takes, or a file larger than one holds, which Drop never removes.
 type threadDropTooLarge struct {
 	limit int64
+	file  int64
 }
 
-// The limit, and what the person can do instead.
+// err, or where it says that the work or one file of it is past its limit, the refusal that a person reads.
+func threadDropRefused(err error, settings *ThreadSettings) error {
+	if errors.Is(err, ErrGitWorkspaceFull) || errors.Is(err, ErrGitFileTooLarge) {
+		return &threadDropTooLarge{limit: settings.ArchiveByteCount, file: settings.Scan.Git.FileByteCount}
+	}
+	return err
+}
+
+// The limits, and what the person can do instead.
 func (self *threadDropTooLarge) Error() string {
-	return fmt.Sprintf("this is more work than an archive takes, %d MB at most: remove it with Git, and this thread closes", self.limit/(1024*1024))
+	return fmt.Sprintf("this is more work than an archive takes, %d MB at most and %d MB a file: remove it with Git, and this thread closes",
+		self.limit/(1024*1024), self.file/(1024*1024))
 }
 
 // The error that a full git workspace gives.

@@ -318,8 +318,9 @@ func init() {
 			"  ur tls account status [<domain>] [--network=<name>]",
 			"  ur tls account create <domain> [--agree-tos] [--network=<name>]",
 			"  ur tls account roll <domain> [--network=<name>]",
+			"  ur tls key rotate [--suspected] [--network=<name>]",
 		}, "\n"),
-		summary: "a Team custom domain's ACME account: show it, make it, change its key",
+		summary: "a Team custom domain's ACME account, and a new TLS key for this device",
 		run:     runUrTls,
 	})
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urTlsAccountMethods)
@@ -546,7 +547,13 @@ func urTlsAccountMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if !reply.Due || !reply.MayRoll {
 					return reply, nil
 				}
-				if err := host.orderer.RollAccount(ctx, status.Account, host.repos); err != nil {
+				// where the key's owner left the network, the person's yes makes this desktop's member the next owner
+				// of the key and files the shares its other holders read it by (R2)
+				repos, err := call.Sidecar.TlsCustomConfirmedKeyRepos(host.evs)
+				if err != nil {
+					return nil, err
+				}
+				if err := host.orderer.RollAccount(ctx, status.Account, repos); err != nil {
 					return nil, err
 				}
 				reply.Rolled = true
@@ -566,10 +573,13 @@ var errUrTlsTermsNotAgreed = errors.New("the CA's terms are not agreed: pass --a
 var errUrTlsNoAccount = errors.New("the domain has no account")
 
 func runUrTls(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	network := urOptionString(options, "--network")
+	if urOptionBool(options, "key") && urOptionBool(options, "rotate") {
+		return runUrTlsKeyRotate(ctx, cli, network, urOptionBool(options, "--suspected"))
+	}
 	if !urOptionBool(options, "account") {
 		return errUrTlsUsage
 	}
-	network := urOptionString(options, "--network")
 	domain := strings.ToLower(strings.TrimSuffix(urOptionString(options, "<domain>"), "."))
 	switch {
 	case urOptionBool(options, "status"):
@@ -692,7 +702,8 @@ func runUrTlsAccountRoll(ctx context.Context, cli *urCli, network string, domain
 	if domain == "" {
 		return errUrTlsUsage
 	}
-	confirmed, err := confirmOnTty(cli, fmt.Sprintf("change the ACME account key of %s, if a change is due?", domain))
+	confirmed, err := confirmOnTty(cli, fmt.Sprintf("change the ACME account key of %s, if a change is due? "+
+		"Where the member who held it left, it goes to your secret repo, shared with those who read it now.", domain))
 	if err != nil {
 		return err
 	}

@@ -250,6 +250,8 @@ type evsImporter struct {
 	result    *EvsImportResult
 	// what uploadLfs stored or found, nil for a tip that needs no git-lfs object and in a repo no prune takes from
 	lfs *evsImportLfs
+	// whether <dir>'s own git-lfs store holds more than the tip needs
+	lfsLeft bool
 }
 
 // See the file header.
@@ -310,7 +312,8 @@ func (self *evsImporter) importRepo(ctx context.Context, args *EvsImportArgs) (*
 		cuts = append(cuts, cut)
 	}
 	if !args.StoreExport {
-		// the objects the imported tip requires that <dir>'s own git-lfs store holds go first (evs_lfs_tipcheck.go)
+		// the objects the imported tip requires that <dir>'s own git-lfs store holds go first, and they alone: ur/lfs keeps
+		// no older commit's (evs_lfs_tipcheck.go)
 		if err := self.uploadLfs(ctx, append([]string{self.record.Dir}, args.LfsDirs...), sourceTip); err != nil {
 			if fresh && errors.Is(err, ErrEvsImportRefused) {
 				// refused as begin refuses, so the next run takes the source as it stands then, its objects perhaps gone
@@ -336,6 +339,7 @@ func (self *evsImporter) importRepo(ctx context.Context, args *EvsImportArgs) (*
 	if state.Tip != nil {
 		self.result.Tip = *state.Tip
 	}
+	self.result.LfsLeft = self.lfsLeft
 	return self.result, self.finish(ctx)
 }
 

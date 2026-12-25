@@ -2664,8 +2664,8 @@ func (self *sidecarTlsCustomDevices) RolloverDue(repoId Id, shrunkAt uint64) (bo
 }
 
 // See TlsCustomKeyRepos: repoId when this desktop's member owns it. Moving the key into this user's own secret repo,
-// shared by EvsShare with repoId's standing subjects (R2), waits on EvsShare filing from the ordering desktop, so it
-// is refused, the closed direction: such a change is left due.
+// shared by EvsShare with repoId's standing subjects (R2), signs statements that only a person confirms, so a pass is
+// refused and leaves such a change due: ur tls account roll makes it (tlsCustomConfirmedRepos).
 func (self *sidecarTlsCustomDevices) RollTarget(ctx context.Context, repoId Id) (Id, uint64, error) {
 	state := self.state()
 	if state == nil {
@@ -2682,8 +2682,8 @@ func (self *sidecarTlsCustomDevices) RollTarget(ctx context.Context, repoId Id) 
 	return repoId, repo.GetHoldersShrunkAt(), nil
 }
 
-// A key change that would move the key into another repo, which waits on EvsShare filing (17.2.13's R2).
-var ErrTlsCustomRollTarget = errors.New("the key change moves the key into another secret repo, which waits on EvsShare filing")
+// A key change that would move the key into another repo, whose shares a person confirms (17.2.13's R2).
+var ErrTlsCustomRollTarget = errors.New("the key change moves the key into another secret repo, whose shares a person confirms with ur tls account roll")
 
 // The member's own secret repo that holds account key files and nothing else, the first by id (17.2.13's creation step
 // 1). A zero RepoId when there is none yet, which the host creates; a zero MemberId while this sidecar's admission names

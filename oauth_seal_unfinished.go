@@ -20,8 +20,13 @@ import (
 
 // CreateRepo of a secret repo of the member's by args, whose id a failure answers too, for the repo may stand in the log
 // half made: the next read of it on this device finishes it (finishRepo). An id that another creator placed first is
-// given up for another, as placeRepo does, and withdrawn (withdrawSecretRepo); the zero Id once every try's was.
+// given up for another, as placeRepo does, and withdrawn (withdrawSecretRepo); the zero Id once every try's was. A
+// daemon's evs client files nothing by itself, so there the person's yes that args carry files the statements
+// (ConfirmedStatements); neither RepoCreate nor RepoDelete is an act the presence row covers (config_presence.go).
 func (self *Sidecar) createSecretRepo(ctx context.Context, client *EvsClient, args EvsCreateRepoArgs) (Id, error) {
+	if args.Confirmed && args.statements(client) == nil {
+		args.FileStatement = self.ConfirmedStatements(nil)
+	}
 	for retryCount := 0; ; retryCount += 1 {
 		repoId := NewEvsRepoId()
 		err := self.createSecretRepoAt(ctx, client, repoId, args)
@@ -45,6 +50,17 @@ func (self *Sidecar) withdrawSecretRepo(ctx context.Context, client *EvsClient, 
 	if _, _, err := client.Repo(repoId).FiledBy(args.statements(client)).fileDelete(ctx, true); err != nil {
 		client.log.Warningf("[evs]repo %s, placed by another creator, was not withdrawn: %v", repoId, err)
 	}
+}
+
+// Deletes a secret repo of the member's now, as part of what its person confirmed: the end of a connection, a plan's
+// login, a calendar link or a saved value, or of one whose making failed. Their yes files the statements where the evs
+// client files none by itself, as it does for createSecretRepo.
+func (self *Sidecar) deleteSecretRepo(ctx context.Context, client *EvsClient, repoId Id) error {
+	repo := client.Repo(repoId)
+	if repo.statements() == nil {
+		repo = repo.FiledBy(self.ConfirmedStatements(nil))
+	}
+	return repo.DeleteOwned(ctx, true)
 }
 
 // CreateRepo of a secret repo of the member's under repoId, an id drawn for it, which no read finishes meanwhile.

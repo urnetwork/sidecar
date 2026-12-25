@@ -1056,7 +1056,7 @@ func (self *deviceSealSidecarStore) deleteRepo(ctx context.Context, repoId Id) e
 	if err != nil {
 		return err
 	}
-	return client.Repo(repoId).DeleteOwned(ctx, true)
+	return self.sidecar.deleteSecretRepo(ctx, client, repoId)
 }
 
 // See deviceSealStore.

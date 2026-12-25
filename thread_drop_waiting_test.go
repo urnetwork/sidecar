@@ -239,6 +239,67 @@ func TestThreadWaitingDropStandsBesideAScanOfItsHolder(t *testing.T) {
 	}
 }
 
+// The person drops a worktree on their phone, and a file in it is larger than an archive holds. The laptop removes nothing
+// and says why, instead of leaving the thread to wait for it on every sweep.
+func TestThreadWaitingDropOfALargeFileAsksAgain(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo, linked := filepath.Join(root, "repo"), filepath.Join(root, "feature")
+	threadTestGit(t, root, "init", "-q", "-b", "main", repo)
+	threadTestGit(t, repo, "commit", "-q", "--allow-empty", "-m", "Initial")
+	threadTestGit(t, repo, "worktree", "add", "-qb", "feature", linked)
+	threadTestWrite(t, linked, "capture.bin", strings.Repeat("0123456789abcdef", 256))
+	h, store, evs := threadDropFixture(t, root)
+	ctx, drops, log := t.Context(), h.threads.work.drops, store.log.(*threadTestLog)
+	laptop, phone := evs.place.Holder, NewId()
+	drops.name = func(device Id) string { return map[Id]string{laptop: "sam-laptop", phone: "sam-phone"}[device] }
+	drops.asker = func(device Id) bool { return device == phone }
+	scan, err := ThreadScanRepository(ctx, &ThreadScanArgs{Path: repo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	finding := threadTestFindings(scan)["worktree:feature"]
+	if finding == nil {
+		t.Fatalf("the scan found %+v", scan.Findings)
+	}
+	finding.Source = ThreadSource{Kind: ThreadSourceFolder, Folder: root}
+	filed := threadActionFixture(t, store, finding)
+
+	log.writer, evs.place.Holder = phone, phone
+	choice := &ThreadChoice{Id: threadReviewId(filed.Thread.Id), Verb: ThreadDrop}
+	sheet, err := h.PreviewThread(ctx, choice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.ApplyThread(ctx, choice, sheet.Digest, SidecarActConfirmed); err != nil {
+		t.Fatal(err)
+	}
+
+	log.writer, evs.place.Holder = laptop, laptop
+	settings := store.Settings()
+	settings.Scan.Git.FileByteCount = 1024
+	if err := h.threads.work.carryDrops(ctx); err != nil {
+		t.Errorf("the drop goes on waiting: %v", err)
+	}
+	after, err := store.Get(ctx, filed.Thread.Id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// the sentence, with the limits that people have, is whole in the thread's next step
+	why := threadDropRefused(ErrGitFileTooLarge, DefaultThreadSettings()).Error()
+	if !strings.Contains(why, "128 MB at most and 50 MB a file") || settings.NextMaxCharCount < len(why) {
+		t.Errorf("%d characters of %d: %q", len(why), settings.NextMaxCharCount, why)
+	}
+	if after.Thread.State != ThreadStateOpen || after.Thread.DropMillis != 0 || !strings.Contains(after.Thread.Next, "more work than an archive takes") {
+		t.Errorf("the thread %+v", after.Thread)
+	}
+	if _, err := os.Lstat(filepath.Join(linked, "capture.bin")); err != nil || len(evs.body) != 0 {
+		t.Errorf("the file %v, archived %d bytes", err, len(evs.body))
+	}
+}
+
 // The sheet reads the folder again where the work moved on since the last scan, so what it lists is what is there. It does
 // so too for a thread the vault has yet to take (THR-12).
 func TestThreadDropSheetShowsTheWorkAsItIsNow(t *testing.T) {

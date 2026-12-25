@@ -113,6 +113,30 @@ func TestEvsLocalImportWaitsForTheGateBeforeItsLfsObjects(t *testing.T) {
 	importing.checkWhole(t, result, err)
 }
 
+// An import brings the objects its tip needs and says that the source holds others, as an older commit's, so that a person
+// does not delete the only copy of them unawares.
+func TestEvsLocalImportSaysWhatLfsObjectsStayInTheSource(t *testing.T) {
+	for _, older := range []bool{false, true} {
+		importing := newEvsTestLfsImport(t, 0)
+		importing.giveSourceObject(t)
+		if older {
+			_, oid := evsTestLfsPointerOf([]byte("the large object as it was"))
+			folder := filepath.Join(importing.dir, "lfs", "objects", oid.String()[0:2], oid.String()[2:4])
+			if err := os.MkdirAll(folder, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(folder, oid.String()), []byte("the large object as it was"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		result, err := importing.run()
+		importing.checkWhole(t, result, err)
+		if result.LfsLeft != older {
+			t.Errorf("an import whose source holds an older object (%t) says %t", older, result.LfsLeft)
+		}
+	}
+}
+
 // An import whose gate stays unknown ends at ImportGateWaitTimeout with nothing pushed, and the same command goes
 // through once the device is online.
 func TestEvsLocalImportStopsWhileTheGateIsUnknown(t *testing.T) {

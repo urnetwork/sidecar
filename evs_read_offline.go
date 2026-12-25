@@ -129,6 +129,7 @@ func evsCacheBeginRead(repo *EvsRepo) evsReadCacheFunction {
 	if !ok {
 		return nil
 	}
+	unreadCount := client.mirrorCache().unreadCount.Load()
 	erasurePin, _, err := client.pins.Pin(repo.repoId, EvsErasureRefId(repo.repoId))
 	if err != nil {
 		client.log.Warningf("[evs]a read of repo %s left uncached: %v", repo.repoId, err)
@@ -145,7 +146,7 @@ func evsCacheBeginRead(repo *EvsRepo) evsReadCacheFunction {
 			result.head == nil, result.searchReceipt != nil, result.objects == nil:
 			return
 		}
-		if err := client.cacheRead(ctx, repo.repoId, result, verified, args, info, store, erasurePin, swapped); err != nil {
+		if err := client.cacheRead(ctx, repo.repoId, result, verified, args, info, store, erasurePin, swapped, unreadCount); err != nil {
 			client.log.Warningf("[evs]a read of repo %s left uncached: %v", repo.repoId, err)
 		}
 	}
