@@ -323,6 +323,12 @@ func TestARemovalSaysWhatNobodyWouldSignFor(t *testing.T) {
 	requireRow("the one device that may sign, which never read it", net.owner.sidecarId, &member, InboxKeysWaiting, true)
 	store.proofErr, store.lookErr = nil, errTestMovedAgainAway
 	requireRow("a store that is away", net.owner.sidecarId, &member, InboxKeysWaiting, true)
+	// and where the caller's time is over the repo is still named
+	ended, cancel := context.WithCancel(t.Context())
+	cancel()
+	if rows, err := client.movedRowsAfter(ended, net.log.State(), net.owner.sidecarId, leavingIds, &member); !errors.Is(err, context.Canceled) || len(rows) != 1 || rows[0].Keys != InboxKeysWaiting {
+		t.Errorf("a plan whose time is over names %d repos, %v", len(rows), err)
+	}
 	store.lookErr = nil
 
 	// the removal's own signing, before it: the member's plan is held where the store takes none
