@@ -19,7 +19,8 @@
 //	          whether it stands, and goes on with one that is unplaced or keying: the placement and activation as its
 //	          creator would, the group where none is formed, else once this device holds the formed one's key. Where the
 //	          creator formed the group and died before it delivered the key, no device can finish it: this goes on
-//	          asking, TeamRepoMaxRetryWait apart, and a person deletes the record and has a new one filed (ur admin record new)
+//	          asking, TeamRepoMaxRetryWait apart, and a person deletes it and has a new one filed (ur admin directory
+//	          new, ur admin record new)
 //	when      as the log moves and as api answers the limits, which it is asked every LimitsRefreshInterval
 //	          (storage_limits.go). Where the log shows more than one member, which only a team's does, and api's last word
 //	          is another tier, a move of the log asks again, TeamRepoTierWait apart, and so does an ask that failed. A
@@ -187,14 +188,31 @@ func (self *EvsClient) repoPastCreation(ctx context.Context, repoId Id) (bool, e
 	return err == nil, err
 }
 
-// The Team holds a live team record, so none is filed beside it.
-var ErrTeamRecordStands = errors.New("the team has a team record")
+var (
+	// The Team holds a live team record, so none is filed beside it.
+	ErrTeamRecordStands = errors.New("the team has a team record")
+	// The Team holds a live directory, so none is filed beside it.
+	ErrTeamDirectoryStands = errors.New("the team has a directory")
+)
 
 // A person's own word for a team record once the Team's stands deleted, or was never filed (§7.5; owner decision 303):
 // files it by statements, which carry the person's yes, and places, keys and activates it, on an Owner's or Admin's
 // consented device. The deleted one goes on to its shredding, and is restored no more once this one stands. A run cut
 // short after its RepoCreate is finished by this device's own runs (runTeamRepos).
 func (self *Sidecar) FileNewTeamRecord(ctx context.Context, client *EvsClient, statements EvsFileStatementFunction) (Id, error) {
+	return self.fileNewTeamRepo(ctx, client, protocol.RepoKind_REPO_KIND_TEAM_RECORD, statements)
+}
+
+// FileNewTeamRecord for the Team's directory (§8.8, §16.11), on a consented config writer's device: the way on from one
+// whose first key died with the device that made it, which no device can finish and a person deleted. What the deleted
+// one held is gone with it, the marks that kept repos private among it, so no device announces a repo that stood before
+// the new one unasked (DirectoryClient.MaintainRepos).
+func (self *Sidecar) FileNewTeamDirectory(ctx context.Context, client *EvsClient, statements EvsFileStatementFunction) (Id, error) {
+	return self.fileNewTeamRepo(ctx, client, protocol.RepoKind_REPO_KIND_DIRECTORY, statements)
+}
+
+// FileNewTeamRecord and FileNewTeamDirectory, by the repo's kind.
+func (self *Sidecar) fileNewTeamRepo(ctx context.Context, client *EvsClient, kind protocol.RepoKind, statements EvsFileStatementFunction) (Id, error) {
 	authority, ok := self.authority().(*ConfigAuthority)
 	identity := self.currentIdentity()
 	if client == nil || statements == nil || !ok || identity == nil {
@@ -205,7 +223,7 @@ func (self *Sidecar) FileNewTeamRecord(ctx context.Context, client *EvsClient, s
 		return Id{}, err
 	}
 	defer unlock()
-	return fileNewTeamRecord(ctx, &TeamDirectoryArgs{
+	return fileNewTeamRepo(ctx, kind, &TeamDirectoryArgs{
 		SidecarId: identity.SidecarId, State: authority.client.State, CatchUp: authority.client.CatchUp, FileStatement: statements,
 		CreateRepo: func(ctx context.Context, args *EvsCreateRepoArgs) (*EvsRepo, error) {
 			filed := *args
@@ -215,8 +233,8 @@ func (self *Sidecar) FileNewTeamRecord(ctx context.Context, client *EvsClient, s
 	})
 }
 
-// FileNewTeamRecord over args, this device's filing held.
-func fileNewTeamRecord(ctx context.Context, args *TeamDirectoryArgs) (Id, error) {
+// FileNewTeamRecord or FileNewTeamDirectory over args, this device's filing held.
+func fileNewTeamRepo(ctx context.Context, kind protocol.RepoKind, args *TeamDirectoryArgs) (Id, error) {
 	// what another device filed since is found first
 	if err := args.CatchUp(ctx); err != nil {
 		return Id{}, err
@@ -229,19 +247,24 @@ func fileNewTeamRecord(ctx context.Context, args *TeamDirectoryArgs) (Id, error)
 	if err != nil {
 		return Id{}, fmt.Errorf("%w: %w", ErrTeamDirectoryNoState, err)
 	}
-	if !acl.TeamRecordRoleAdmin(args.SidecarId) {
-		return Id{}, fmt.Errorf("%w: a new team record is an Owner's or Admin's device's to file", ErrTeamDirectoryNotWriter)
+	// only a device that administers the repo once it is filed can finish it
+	files, whose, stands := acl.TeamRecordRoleAdmin(args.SidecarId), "an Owner's or Admin's device's", ErrTeamRecordStands
+	if kind == protocol.RepoKind_REPO_KIND_DIRECTORY {
+		files, whose, stands = state.IsConfigWriter(args.SidecarId) && acl.Consented(args.SidecarId), "a consented admin device's", ErrTeamDirectoryStands
 	}
-	if standing := state.teamRepo(protocol.RepoKind_REPO_KIND_TEAM_RECORD); standing != nil && !teamRepoDeleted(standing) {
-		return Id{}, fmt.Errorf("%w: %x", ErrTeamRecordStands, standing.GetRepoId())
+	if !files {
+		return Id{}, fmt.Errorf("%w: a new %s is %s to file", ErrTeamDirectoryNotWriter, teamRepoName(kind), whose)
+	}
+	if standing := state.teamRepo(kind); standing != nil && !teamRepoDeleted(standing) {
+		return Id{}, fmt.Errorf("%w: %x", stands, standing.GetRepoId())
 	}
 	args.InPlaceOfDeleted = true
-	result, err := FileTeamRecord(ctx, args)
+	result, err := fileTeamRepo(ctx, args, kind)
 	if err != nil {
 		return Id{}, err
 	}
 	if !result.Filed {
-		return Id{}, fmt.Errorf("%w: %s, which another device filed just now", ErrTeamRecordStands, result.RepoId)
+		return Id{}, fmt.Errorf("%w: %s, which another device filed just now", stands, result.RepoId)
 	}
 	return result.RepoId, nil
 }
