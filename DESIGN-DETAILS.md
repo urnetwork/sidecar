@@ -12999,6 +12999,35 @@ Each place is marked "(amended 2026-11-12, section 15)" where it stands.
 1.8     the proposed I-EVS-18, in I1's amended wording
 ```
 
+#### 15.2.13 An erasure of more documents than one CUT lists
+
+An erasure set is one staged file of at most 16,208 B, room for about 700 documents, and every pending erasure of its ref shares it. So an eraser keeps at most 256 documents of one erasure in it at once (a settings field). A run gives a document a turn and a file one per 1 MiB of its text, so an erasure can have more. It then goes out in parts:
+
+```text
+the documents  those of the erasure, by doc_key: 256 to a CUT, the last CUT taking what is left
+a part's id    SHA-256("UR evs 1.0 erasure part" || erasure_id)[:12] || the first 4 bytes of the last doc_key
+               it lists: whoever holds the erasure's id knows its parts, and each part says how far it reaches
+a part         a CUT under its id, then its files' CLOSUREs and ERASEs under its id to its end, as 15.2.5's
+the next CUT   goes only after the part before it ended, and drops that part in the same push, raising
+               listed_since. A CUT that meets a part whose end nobody showed joins its documents to its own
+the last CUT   under the erasure's own id. The re-entry (15.2.4) follows it once, for every card; then the
+               erasure's own files, and the ERASE that says complete
+the state      evs's alone: a part the set lists, or the furthest part an ERASE completed since the last ERASE
+               of the erasure's own that was not complete. A device that takes the erasure up goes on there
+the bound      64 parts (a settings field), so 16,384 documents. An erasure of more is refused in words that name
+               the bound, before anything is erased
+```
+
+**No byte of the wire changes.** A part is an erasure like any other to evs and to a build that does not know parts. Such a build reads the erasure rewriting until its own last ERASE, never done early, and lists its parts as erasures of their own. Where it takes the erasure up itself it lists every document in one CUT if the set has room, and waits as on a full set if not.
+
+**What a reader sees meanwhile.** A document of a later part is masked only from that part's CUT on. Its entry's key is gone from the first ERASE on, as for every erasure whose index files wait (§11.12's closure row).
+
+**A card folds without the erased entries from the first part's CUT on** (15.2.8's erased at E): the set lists a part of the erasure, or an ERASE completed one.
+
+**The turns that began in an erased entry.** The eraser destroys an entry's key before its CUT, and the entry's body is what tells which turns began in it. So the eraser keeps the turns' doc_keys in its journal before it drops the body. A device that never read the body, one that takes the erasure up or one that meets a late copy, reads the index instead for the documents of the run's turns, by the names in their rows, and lists each it finds, also one the parts before passed by.
+
+**Settings.** `RecordEraserSettings.CutDocumentCount` 256 and `CutPartCount` 64; `EvsSettings.FileEraseDocumentMaxCount` 256 and `FileErasePartMaxCount` 64. A mail message has at most 200 documents, so mail erasures keep one CUT each.
+
 ### 15.3 Invariants and why they hold
 
 ```text
