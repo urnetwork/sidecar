@@ -181,6 +181,10 @@ func mcpServiceEnv(call *McpCall, result *McpResult) *sidecar.ServiceToolEnv {
 			if definition == nil {
 				return errMcpServiceUnavailable
 			}
+			// a service's answer is the person's own mail, files or calendar: under the floor as every read is (§47.6)
+			if err := result.UnderReadFloor(ctx, nil); err != nil {
+				return err
+			}
 			if definition.ModelRule == sidecar.ServiceModelAny {
 				return nil
 			}

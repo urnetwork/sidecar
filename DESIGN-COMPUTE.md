@@ -2674,7 +2674,7 @@ A dispute is a claim only the device can check, so disputes alone never change t
 
 **Recording exits (QD-1775).** Keep the plan route and §30.8’s selected exit on the usage entry as RECORD §12 specifies, pending C-26.
 
-Each call, from the Harness or the gateway, is a `model_call` entry in its run (RECORD.md section 12's `ModelCallBody`) with the charge as `reported_micro_usd`, and for a TEE call the `AttestationResult` (§5.8) in a new field; a direct call records `route: "direct"`, the label `none` and the provider's usage, with no attestation. RECORD.md's reserved evidence level 4, `attested`, goes on a new `platform` field, naming the policy profile the TEE booted, only when §5 passed for that call; the model's name stays at level 2, `reported`, since no provider's evidence covers the serving code or the weights (§4.5) and D-RECORD-11 forbids presenting weaker evidence as attested. The receipt reads "attested platform (AP: Chutes trusted), model as the provider names it".
+Each call, from the Harness or the gateway, is a `model_call` entry in its run (RECORD.md section 12's `ModelCallBody`) with the charge as `reported_micro_usd`, and for a TEE call the `AttestationResult` (§5.8) in a new field; a direct call records `route: "direct"`, the label `none` and the provider's usage, with no attestation. The entry of a TEE or direct call names the call's own request id, the `subject_ref` of its charge (§9.4), so a person can get from a charge to the run it paid for and back; the gateway's names its front's response id instead, which joins it to the harness's own hooks. RECORD.md's reserved evidence level 4, `attested`, goes on a new `platform` field, naming the policy profile the TEE booted, only when §5 passed for that call; the model's name stays at level 2, `reported`, since no provider's evidence covers the serving code or the weights (§4.5) and D-RECORD-11 forbids presenting weaker evidence as attested. The receipt reads "attested platform (AP: Chutes trusted), model as the provider names it".
 
 ```proto
 message ModelCallBody {                     // RECORD.md section 12, extended
@@ -10794,10 +10794,16 @@ secrets     the record's redaction patterns (DESIGN §16.7) with the person's re
             its secret: a repository's page, a line or a comment of it and a documentation page carry none. A list that
             cannot be read sends nothing, whoever wrote the message and whatever they confirm, and both are told so. A
             message that waited is scanned once more as it leaves, and one with what its person hid meanwhile stays
-            not_sent, hold secret_in_message, until they send it again themselves. A
-            match refuses an agent's message, secret_in_message, naming the pattern's class and the span, never the
-            match, nothing sent or queued; a person's own message is warned and the person decides, as FB section 10.1
-            has it
+            not_sent, hold secret_in_message, until they send it again themselves.
+            What they decided to send goes while no more of it is hidden than they were told of.
+            A person's enumerated report has no words, and goes unscanned.
+            One an earlier try may have brought to support, its answer lost, is asked about there by its client_ref and
+            taken as posted where support holds it; only what a file of it holds is refused then.
+            While the scan cannot be made the message waits, hold scan_unavailable.
+            Before the scan of what waited a minute the list takes what the person decided on their other devices, from a
+            read of their vault that began within ShareRetryTimeout, waiting HistorySyncTimeout at most.
+            A match refuses an agent's message, secret_in_message, naming the pattern's class and the span, never the match,
+            nothing sent or queued; a person's own message is warned and the person decides, as FB section 10.1 has it
 gate        W, or kind 27 (28.8)
 limits      28.14's
 outbox      the body, SupportBody (28.10), its attachments and the client_ref kept in the device's state before
@@ -12875,7 +12881,9 @@ fields    ask: the person's request in their words, at most 300 characters; goal
 when      a strong harness: on each new prompt, never a steer or follow-up, the agent's first plan comes before its
           first W tool, which until then answers "write what you understood first: work_plan's goal, done,
           first_pass and deadline", deadline unless the run has none (§35.6);
-          it may read first, with R tools; a weak harness: the fields are offered and never required, unless the
+          it may read first, with R tools; agent_summary, the agent's own account of its work, which the Harness
+          asks for whatever the prompt is (§20.6), and the filing the end check asks for (§36.7) wait for no
+          plan; a weak harness: the fields are offered and never required, unless the
           bench finds the model gains from them (Q-INTENT-2)
 prompt    the strong harness's prompt asks for it in one paragraph: say what the person wants, beyond the words, and what
           they would expect done with it; prefer the person's words, their instructions and the record to
@@ -13213,7 +13221,10 @@ ahead     any call may start as one with background: true, an argument every too
           becomes a job only once it has started, so its approval and keys hold as for any call
 tools     job_read(id, from?, lines?): its output so far, or its result once it ended
           job_wait(ids, any|all, timeout): returns when one or all have ended, or at the timeout with those
-          ended so far, for an agent with nothing else to do
+          ended so far, for an agent with nothing else to do; the ended jobs' own messages come with its answer,
+          never as one more turn after it
+once      a job's message whose whole result a job tool's answer in the same run already gave names the job, its
+          call, how it ended and the tool that gave it, and not the result again
           job_stop(id): ends it as its tool's own stop does, keeping its output so far
 limits    the hosts' capacity admits each job (§35.15), and a backstop stops runaway launches: 8 jobs at once
           per agent, or the logical cores of the hosts the agent may place work on if that is more (Q-PAR-6);
@@ -17368,7 +17379,8 @@ export    a copy saved to another place or app: Save to Files and Open in… on 
           picker on Android, a save panel on desktops, Downloads on ur.io
 console   Export writes a copy to a path the person types, the current folder and the file's name offered,
           never over an existing file without asking; Share isn't offered at a terminal, which has no share
-          sheet (Q-OPEN-9)
+          sheet (Q-OPEN-9); on the card of an image or an archive, which no editor shows (39.14), Enter exports
+          it, and `ur open` of one asks at once where the copy goes
 line      under both, "Exported files are no longer protected by sidecar.": the plaintext leaves sidecar's
           encrypted storage, so no redaction, erasure or access rule reaches the copy
 who       the person's own acts, in the app's UI or the console, never an agent's; each is recorded, an
@@ -19867,7 +19879,7 @@ failed       a phase failed, or a start did: the import's page says which and wh
 - `hosts` as an import's own egress is refused on the review until an enclave can narrow its default to named hosts for an import; `none` and the network's default work.
 - Model calls of the room are charged under the import's billing agent, as its machine's time is. The device that got the import names that agent as it opens its link, before any turn, and an enclave takes one such agent for its whole life.
 
-**Idle, and what the device does.** The enclave alone knows whether it is idle, and says so to the device that got the import, which stops it: the broker is never told. Idle time runs from the first look that finds neither a turn nor the person attached, so it is never counted early; the device looks once a minute, and looks again after the stop is claimed, when no turn can start any more. The stop is the person's own standing choice, which their Get approved, and is recorded as theirs. While that device is off, no turn can start in the enclave and nothing stops it but the person's Stop on the Enclaves page or the broker's limits, the network's balance among them. The same look gives a room whose link ended a new one, puts an import back into an enclave that something else started, the keeper, the Enclaves page or a run its person said yes to, and stops one whose harness ended by itself, "The import's harness ended by itself.", with Retry. A start that is under way, or an enclave with nothing restored in it yet, reads `waking`.
+**Idle, and what the device does.** The enclave alone knows whether it is idle, and says so to the device that got the import, which stops it: the broker is never told. Idle time runs from the first look that finds neither a turn nor the person attached, so it is never counted early; the device looks once a minute, and looks again after the stop is claimed, when no turn can start any more. The stop is the person's own standing choice, which their Get approved, and is recorded as theirs. While that device is off, no turn can start in the enclave and nothing stops it but the person's Stop on the Enclaves page or the broker's limits, the network's balance among them. The same look gives a room whose link ended a new one, puts an import back into an enclave that something else started, the keeper, the Enclaves page or a run its person said yes to, and stops one whose harness ended by itself, "The import's harness ended by itself.", with Retry. One whose device went away while it restored has no harness: it is stopped too, and its page says "The import's start was cut off before its files were back.", with Retry. A start that is under way, or an enclave with nothing restored in it yet, reads `waking`.
 
 A stop that failed, a lost connection's too, may be asked for again at once, by the person and by the next look, since it names one incarnation and can end nothing else. A Start whose answer was lost is settled by the next look: where the enclave is still stopped and may start, the person may start it again, and that asks for the same incarnation.
 
@@ -22985,6 +22997,7 @@ The safety classifier's decision (K-60) is no such pause. It takes seconds and t
 2. one after the latest compaction summary;
 3. one at the tail, moving with each call;
 4. a fourth, where a turn added more blocks than the lookback reaches, at the previous request's tail, so this call still finds it.
+5. where the four leave one, one at the end of a program run's system text, at the head's lifetime: that text is all of its head that an agent it launches shares (D-CACHE-5, D-CACHE-12), and a marked cache keeps entries only at markers.
 
 Lifetimes fall from earlier markers to later ones, as Messages requires. A marker that an API refuses where it would go goes at the first place after it.
 

@@ -326,9 +326,14 @@ func daemonInferRun(ctx context.Context, host *daemonInferRunHost, params *Daemo
 		reply.RecordError = fmt.Sprintf("%v: attestation does not match the resolved TEE model", ErrInferModelCallInvalid)
 		return reply, nil
 	}
+	// a remote call's charge names the id its usage carries; a call no broker charges gets one here
+	requestId := ""
+	if reply.Usage == nil || reply.Usage.requestId == (Id{}) {
+		requestId = NewId().String()
+	}
 	body, err := InferModelCall(&InferModelCallArgs{
 		Call:        resolved,
-		RequestId:   NewId().String(),
+		RequestId:   requestId,
 		Usage:       reply.Usage,
 		Attestation: attestation,
 		StartedAt:   startedAt,

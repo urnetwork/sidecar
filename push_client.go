@@ -152,6 +152,12 @@ func (self *PushClient) SetUnhinted(unhinted bool) {
 	self.feed.setUnhinted(unhinted)
 }
 
+// Tells the client whether its resident can push to it. False until told, and told before SetUnhinted: the hints it
+// brings need no page, and those of a time it did not come, which api may have forgotten since, do (push_state.go).
+func (self *PushClient) SetReached(reached bool) {
+	self.feed.setReached(reached)
+}
+
 // The version applied for topic, 0 when none.
 func (self *PushClient) Version(topic string) uint64 {
 	return self.feed.version(topic)

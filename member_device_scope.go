@@ -324,6 +324,8 @@ func (self *MemberDeviceScope) Devices(ctx context.Context) (*MemberDeviceInvent
 		}
 		if admittedMillis := row.GetAdmittedTimeMs(); admittedMillis > 0 {
 			device.AdmittedAt = time.UnixMilli(admittedMillis)
+		} else if row.GetAdmittedAt() == 0 {
+			device.AdmittedAt, _ = state.genesisTime()
 		}
 		if !device.This {
 			inventory.offers[id] = admission
