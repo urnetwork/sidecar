@@ -116,6 +116,15 @@ func (self *configRecordAuth) Member(sidecarId Id) (Id, bool) {
 	return (&configDirectoryAuth{state: self.state}).MemberOf(sidecarId)
 }
 
+// See recordApproverDevices: what ConfigSpendState.onceApprovalCapable judges a requester's answers by.
+func (self *configRecordAuth) approverMember(sidecarId Id) (Id, bool) {
+	sidecar := self.acl.sidecarState(sidecarId)
+	if !aclConfigSignerAdmission(sidecar) || sidecar.memberId == (Id{}) {
+		return Id{}, false
+	}
+	return sidecar.memberId, true
+}
+
 // Whether the sidecar's admission stands at this view's time. Member and Sponsor go on naming whose a revoked or lapsed
 // one was, for what it signed; one that is suspended or parked may come back.
 func (self *configRecordAuth) WriterStands(sidecarId Id) bool {

@@ -291,6 +291,15 @@ func (self *programTemplateAgent) close() {
 	}
 }
 
+// What broke under a stop's words, for the device's own log; err itself where it is no stop.
+func templateStopCause(err error) error {
+	var stop *templateRunStop
+	if errors.As(err, &stop) && stop.err != nil {
+		return stop.err
+	}
+	return err
+}
+
 // The words of a prompt that ended before its work was finished; nil for one that ended by itself.
 func templateAgentStop(agent *harnessAgent, reason string) error {
 	switch reason {

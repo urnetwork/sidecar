@@ -170,6 +170,10 @@ type OauthSettings struct {
 	// How far a connecting device's clock may stand from the log's: a connection made within a day of a device's
 	// revocation stood while the device was admitted, so it is offered for Replace.
 	ReplaceClockMargin time.Duration
+	// How long the listing of what a revoked device could read waits before it goes again where it failed, a minute,
+	// doubled up to 15 while it fails (oauth_lifecycle.go), a reading. Positive.
+	ReplaceListRetryWait    time.Duration
+	ReplaceListRetryMaxWait time.Duration
 	// The offers a device keeps: at most 256, the 16 connections a member keeps times 16 devices, each 90 days, past which
 	// what the lost device held of a rotating token has lapsed (RotatingTokenLapse).
 	ReplaceOfferMaxCount    int
@@ -309,6 +313,8 @@ func DefaultOauthSettings() *OauthSettings {
 		RunRequestDayWindow:            24 * time.Hour,
 
 		ReplaceClockMargin:      24 * time.Hour,
+		ReplaceListRetryWait:    time.Minute,
+		ReplaceListRetryMaxWait: 15 * time.Minute,
 		ReplaceOfferMaxCount:    256,
 		ReplaceOfferKeepTimeout: 90 * 24 * time.Hour,
 

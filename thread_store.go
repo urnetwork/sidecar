@@ -211,7 +211,8 @@ func (self *ThreadStore) redactWords(thread *Thread) {
 	redact(&thread.Why, settings.WhyMaxCharCount)
 	redact(&thread.Next, settings.NextMaxCharCount)
 	redact(&thread.DefaultChoice, settings.DefaultMaxCharCount)
-	if thread.Kind == ThreadKindQuestion {
+	if thread.Kind == ThreadKindQuestion || thread.What == ThreadWhatStash {
+		// a stash's own words, which name nothing: its commit does
 		redact(&thread.Where.Message, settings.WhereMaxCharCount)
 	}
 	if thread.Close != nil {

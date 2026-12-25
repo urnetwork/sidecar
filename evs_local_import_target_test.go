@@ -80,11 +80,13 @@ func TestEvsLocalImportTakesNobodysPushOffItsTarget(t *testing.T) {
 		{pushes: 1, owned: true, force: true}, {pushes: 3, whole: true, owned: true, force: true},
 	} {
 		publisher, sync := newEvsTestImporter(t)
+		// three commits, a push for each
+		publisher.writer.test.client.settings.ImportCommitEstimate = int64(DefaultEvsFormatSettings().PartMaxByteCount)
 		name := "main"
 		if c.owned {
 			name = string(EvsOwnedRefName(publisher.writer.test.client.args.Identity().SidecarId, "work"))
 		}
-		args := &EvsImportArgs{Dir: publisher.sourceRepository(publisher.foreignLine(40, "lib.c", nil)), Target: []byte(name), Force: c.force}
+		args := &EvsImportArgs{Dir: publisher.sourceRepository(publisher.foreignLine(3, "lib.c", nil)), Target: []byte(name), Force: c.force}
 		resume := evsTestStopImportAfter(t, c.pushes)
 		if _, err := publisher.writer.repo.Import(t.Context(), args); err == nil {
 			t.Fatalf("the import went on past push %d", c.pushes)

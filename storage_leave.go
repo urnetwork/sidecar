@@ -19,6 +19,8 @@
 //	keeps    the files in its folders, and the changes of files it holds waiting, which become the island's first
 //	         content (evs_queue_leave.go). It pairs with the others again as any two islands do, once both sides
 //	         compared the numbers
+//	named    its person can name the island the network's store before all of that came, which changes its mode in place:
+//	         the rest comes onto it as it would have, with what the merges row says (takeLeftNamed)
 //	frees    a device that held that store itself, before it went to the one that keeps it, opens it again as a source
 //	         alone, since the jobs that free what went run longer than the move (storage_component_source.go)
 //	merges   what an island it had before had not given to the store left yet, or its person had left there, goes into
@@ -343,13 +345,45 @@ func (follower *SidecarConfigFollower) beginOwnIsland() error {
 	return err
 }
 
+// Whether inUse, the store in use, is an island this device began once a store left it, which its person has named the
+// network's store since.
+func (self *Sidecar) storageNamedOwnIsland(inUse StorageStoreRef) bool {
+	identity := self.currentIdentity()
+	if identity == nil || inUse.Mode != StorageModeNetwork || inUse.HolderId == nil || *inUse.HolderId != identity.SidecarId {
+		return false
+	}
+	record, err := self.storageStateRecord()
+	return err == nil && record.beganOwnStore(inUse.GenesisSha256)
+}
+
+// Whether the store in use takes what waited for one that left this device: its own island, by either name.
+func (self *Sidecar) storageTakesLeft() bool {
+	if self.storageJoinHoldsIsland() {
+		return true
+	}
+	inUse, initialized := self.storageJoinInUse()
+	return initialized && self.storageNamedOwnIsland(inUse)
+}
+
+// Brings what waited for this device's own island onto it once it is the network's store (the file header's named row),
+// true where nothing of it waits any more and on every other store.
+func (self *Sidecar) takeLeftNamed(ctx context.Context) bool {
+	inUse, initialized := self.storageJoinInUse()
+	if !initialized || !self.storageNamedOwnIsland(inUse) {
+		return true
+	}
+	carried, taken := self.carryLeftMerges(), self.takeQueueLeft(ctx)
+	return carried && taken
+}
+
 // Has each unfinished merge into the store that left this device go into the island it uses since, true once none is
 // left that does not.
 func (self *Sidecar) carryLeftMerges() bool {
 	engine := self.StorageMigrations()
 	inUse, initialized := self.storageJoinInUse()
 	record, err := self.storageStateRecord()
-	if engine == nil || !initialized || err != nil || inUse.Mode != StorageModeIsland || len(inUse.GenesisSha256) != sha256.Size {
+	if engine == nil || !initialized || err != nil || len(inUse.GenesisSha256) != sha256.Size ||
+		inUse.Mode != StorageModeIsland && !self.storageNamedOwnIsland(inUse) {
 		return true
 	}
 	for _, own := range record.StoresOwn {

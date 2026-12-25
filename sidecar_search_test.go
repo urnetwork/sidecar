@@ -69,6 +69,20 @@ func searchAppHost(settings *SidecarSettings) {
 	settings.Search.RemoteServe = false
 }
 
+// The cap on all is the settings' until the host gives one, then the host's last, 0 for none (§18.4's caps row).
+func TestSearchAllCacheByteCountFollowsTheHost(t *testing.T) {
+	sidecar := newSearchTestSidecar(t, func(settings *SidecarSettings) { settings.Search.AllCacheByteCount = 7 }).sidecar
+	if got := sidecar.SearchAllCacheByteCount(); got != 7 {
+		t.Errorf("before a report the cap is %d", got)
+	}
+	for _, c := range [][2]int64{{3, 3}, {0, 0}, {-1, 0}, {9, 9}} {
+		sidecar.SetSearchAllCacheByteCount(c[0])
+		if got := sidecar.SearchAllCacheByteCount(); got != c[1] {
+			t.Errorf("given %d the cap is %d, not %d", c[0], got, c[1])
+		}
+	}
+}
+
 // The events raised so far.
 func (self *searchTestSidecar) raised() []SidecarEvent {
 	self.stateLock.Lock()
