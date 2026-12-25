@@ -574,3 +574,12 @@ func TestCosignRevokeProposalRefusals(t *testing.T) {
 		t.Errorf("a cosign api refuses: %v", err)
 	}
 }
+
+// The ordinary removal of the device that the network's storage still comes from is refused with its own code, beside the
+// reply and never as an error's text.
+func TestDaemonNamesTheRefusalOfAMovingDevice(t *testing.T) {
+	refusal := daemonDeviceRefusal(fmt.Errorf("devices: %w", &DeviceRevokeError{Code: DeviceRevokeCodeMoving}))
+	if refusal == nil || refusal.Code != "REVOKE_MOVING" {
+		t.Errorf("%+v", refusal)
+	}
+}

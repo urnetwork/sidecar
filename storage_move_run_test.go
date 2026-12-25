@@ -94,7 +94,7 @@ func (self *testStorageMover) Next(ctx context.Context) (next *SidecarMigration,
 	return
 }
 
-func (self *testStorageMover) ApproveSecondStorage(ctx context.Context, migrationId Id) error {
+func (self *testStorageMover) ApproveSecondStorage(ctx context.Context, migrationId Id, names StorageSecondNames) error {
 	self.act(ctx, "approve_second")
 	return self.step(migrationId, StorageMoveStageWait)
 }
@@ -369,7 +369,8 @@ func TestAMoveIsUnpaidOnlyOnceOurServersSaidSo(t *testing.T) {
 }
 
 // The person's second device brings nothing in before their own yes on it: no step runs and our servers hear nothing of it.
-// The yes is a confirmed one with their presence key where they have one, and a second yes does nothing more.
+// The yes is a confirmed one with their presence key where they have one, and a second yes does nothing more. One to other
+// names than the record has is none: it signs nothing, and the move still asks.
 func TestTheSecondDeviceWaitsForItsOwnYes(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
@@ -377,6 +378,8 @@ func TestTheSecondDeviceWaitsForItsOwnYes(t *testing.T) {
 		moves, mover, served := newTestStorageMoves(t, ctx)
 		ran := 0
 		part := testStorageMove(StorageMoveStageAsk)
+		names := StorageSecondNames{ReaderNames: []string{"backup agent"}, DepositingNames: []string{"scanner"}}
+		part.ReaderNames, part.DepositingNames = names.ReaderNames, names.DepositingNames
 		mover.set(func() {
 			mover.next = part.clone()
 			mover.goOn = func(ctx context.Context, migrationId Id) error {
@@ -397,14 +400,24 @@ func TestTheSecondDeviceWaitsForItsOwnYes(t *testing.T) {
 		if !moves.Asks(part.MigrationId) || moves.View(part.MigrationId).Active || moves.Open() || moves.sidecar.StorageStatus().MoveVersion == version {
 			t.Error("the page isn't told that it asks")
 		}
-		if _, err := moves.ApproveSecond(t.Context(), part.MigrationId, SidecarActUnconfirmed, mover.check); err == nil || len(mover.actsTaken()) != 0 {
+		if _, err := moves.ApproveSecond(t.Context(), part.MigrationId, names, SidecarActUnconfirmed, mover.check); err == nil || len(mover.actsTaken()) != 0 {
 			t.Fatalf("without the person's confirmation: %v", err)
 		}
-		if _, err := moves.ApproveSecond(t.Context(), NewId(), SidecarActConfirmed, mover.check); !errors.Is(err, ErrStorageMigrationUnknown) {
+		if _, err := moves.ApproveSecond(t.Context(), NewId(), names, SidecarActConfirmed, mover.check); !errors.Is(err, ErrStorageMigrationUnknown) {
 			t.Fatalf("of another move: %v", err)
 		}
+		// the person read a page without a name that it has by now
+		for _, read := range []StorageSecondNames{{}, {ReaderNames: names.ReaderNames}, {DepositingNames: names.DepositingNames}} {
+			migration, err := moves.ApproveSecond(t.Context(), part.MigrationId, read, SidecarActConfirmed, mover.check)
+			if err != nil || migration.Stage != StorageMoveStageAsk || !names.in(migration) || len(mover.actsTaken()) != 0 || mover.checked != 0 || moves.AsksWith(part.MigrationId, read) {
+				t.Fatalf("a yes to %+v: %+v, %v", read, migration, err)
+			}
+		}
+		if !moves.AsksWith(part.MigrationId, names) {
+			t.Error("it doesn't ask with its own names")
+		}
 		for range 2 {
-			migration, err := moves.ApproveSecond(t.Context(), part.MigrationId, SidecarActConfirmed, mover.check)
+			migration, err := moves.ApproveSecond(t.Context(), part.MigrationId, names, SidecarActConfirmed, mover.check)
 			if err != nil || migration.Stage != StorageMoveStageWait {
 				t.Fatalf("%+v, %v", migration, err)
 			}

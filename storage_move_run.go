@@ -227,9 +227,9 @@ type StorageTeamMover interface {
 	// This device's part of a move that was agreed to on another device (owner decision 1339): the record that has to run
 	// here, as the log says, running and without a new yes; nil for none. It asks nobody.
 	Next(ctx context.Context) (*SidecarMigration, error)
-	// The person's yes on this device to bring in what it stores (owner decision 1357): the record goes on from
-	// StorageMoveStageAsk.
-	ApproveSecondStorage(ctx context.Context, migrationId Id) error
+	// The person's yes on this device to bring in what it stores (owner decision 1357), once they read names: the record
+	// goes on from StorageMoveStageAsk. ErrStorageMigrationState where it names others by now.
+	ApproveSecondStorage(ctx context.Context, migrationId Id, names StorageSecondNames) error
 	// The person's answer to a *StorageMoveRemovedDeviceError: the device leaves the network, or stays in it.
 	AnswerRemovedDevice(ctx context.Context, migrationId Id, remove bool) error
 	// Ends the answer of the session that a *StorageMoveSessionError names, as Stop does in the session. The person can go
@@ -699,8 +699,23 @@ func (self *StorageMoves) Start(ctx context.Context, migrationId Id, origin Side
 	return migration, nil
 }
 
-// The person's yes, on their second device, to bring in what it stores (owner decision 1357), and the move goes on.
-func (self *StorageMoves) ApproveSecond(ctx context.Context, migrationId Id, origin SidecarActOrigin, check SidecarPresenceCheck) (*SidecarMigration, error) {
+// Whom the ask of a second device named to the person, as its record had them (owner decision 1394).
+type StorageSecondNames struct {
+	// SidecarMigration.ReaderNames.
+	ReaderNames []string
+	// SidecarMigration.DepositingNames.
+	DepositingNames []string
+}
+
+// Whether migration names the same.
+func (self StorageSecondNames) in(migration *SidecarMigration) bool {
+	return slices.Equal(self.ReaderNames, migration.ReaderNames) && slices.Equal(self.DepositingNames, migration.DepositingNames)
+}
+
+// The person's yes, on their second device, to bring in what it stores (owner decision 1357), and the move goes on. names
+// are those that the person read. Where the record names others by now the yes is none: the answer is the record, still at
+// StorageMoveStageAsk, for the person to read.
+func (self *StorageMoves) ApproveSecond(ctx context.Context, migrationId Id, names StorageSecondNames, origin SidecarActOrigin, check SidecarPresenceCheck) (*SidecarMigration, error) {
 	engine, err := self.engineFor(origin)
 	if err != nil {
 		return nil, err
@@ -715,7 +730,10 @@ func (self *StorageMoves) ApproveSecond(ctx context.Context, migrationId Id, ori
 		return nil, err
 	}
 	if migration.Stage == StorageMoveStageAsk {
-		if err := self.mover.ApproveSecondStorage(withStorageMoveCheck(ctx, check), migrationId); err != nil {
+		if !names.in(migration) {
+			return migration, nil
+		}
+		if err := self.mover.ApproveSecondStorage(withStorageMoveCheck(ctx, check), migrationId, names); err != nil {
 			return nil, err
 		}
 		if migration, err = engine.Get(migrationId); err != nil {
@@ -726,6 +744,16 @@ func (self *StorageMoves) ApproveSecond(ctx context.Context, migrationId Id, ori
 	self.goOnHeld()
 	self.changed()
 	return migration, nil
+}
+
+// Whether the move asks for the person's yes on this device and names just names, so a yes to them is taken.
+func (self *StorageMoves) AsksWith(migrationId Id, names StorageSecondNames) bool {
+	engine := self.sidecar.StorageMigrations()
+	if engine == nil {
+		return false
+	}
+	migration, err := engine.Get(migrationId)
+	return err == nil && migration.Stage == StorageMoveStageAsk && names.in(migration)
 }
 
 // Whether the move asks for the person's yes on this device.

@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -74,7 +75,8 @@ func urStorageMoveAsks(migration *sidecar.DaemonStorageMigration) bool {
 // What a move on this device asks the person, "" for nothing: the same text is the same question.
 func urStorageMoveQuestion(migration *sidecar.DaemonStorageMigration) string {
 	if urStorageMoveAsks(migration) {
-		return urStorageMoveAskWords
+		// with whom it names, so one that names others is asked again
+		return strings.Join(slices.Concat([]string{urStorageMoveAskWords}, migration.ReaderNames, []string{""}, migration.DepositingNames), "\n")
 	}
 	switch sidecar.StorageMoveWait(migration.WaitsFor) {
 	case sidecar.StorageMoveWaitSession, sidecar.StorageMoveWaitRemovedDevice:
@@ -186,8 +188,8 @@ func urStorageMoveLines(migration *sidecar.DaemonStorageMigration) []string {
 	if trash := urStorageMoveTrashLine(migration); trash != "" {
 		lines = append(lines, trash)
 	}
-	if migration.Stage == string(sidecar.StorageMoveStageAsk) && 0 < len(migration.ReaderNames) {
-		lines = append(lines, fmt.Sprintf("By the network's rules these can read the folders of this computer once they're there: %s.", urStorageMoveNames(migration.ReaderNames)))
+	if readers := urStorageMoveReadersLine(migration); readers != "" {
+		lines = append(lines, readers)
 	}
 	lines = append(lines, urStorageMoveReconnectLines(migration)...)
 	return append(lines, urStorageMoveDeviceLines(migration)...)
@@ -201,6 +203,14 @@ func urStorageMoveTrashLine(migration *sidecar.DaemonStorageMigration) string {
 	return fmt.Sprintf("These are still in the trash on this computer and can't be restored once it has changed over: %s. Restore now what you want to keep.", urStorageMoveNames(migration.TrashNames))
 }
 
+// Who can read the folders of this computer with the person's yes and couldn't before, "" for nobody.
+func urStorageMoveReadersLine(migration *sidecar.DaemonStorageMigration) string {
+	if migration.Stage != string(sidecar.StorageMoveStageAsk) || len(migration.ReaderNames) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("By the network's rules these can read the folders of this computer once they're there: %s.", urStorageMoveNames(migration.ReaderNames))
+}
+
 // Which agents and servers the person connects again once this computer has changed over, and which of them can't deliver
 // into its folders until then, nil for none.
 func urStorageMoveReconnectLines(migration *sidecar.DaemonStorageMigration) []string {
@@ -208,10 +218,17 @@ func urStorageMoveReconnectLines(migration *sidecar.DaemonStorageMigration) []st
 	if 0 < len(migration.ReconnectNames) {
 		lines = append(lines, "Connect these again: "+urStorageMoveNames(migration.ReconnectNames))
 	}
-	if 0 < len(migration.DepositingNames) {
-		lines = append(lines, fmt.Sprintf("These can't deliver into the folders of this computer until you've connected them again: %s.", urStorageMoveNames(migration.DepositingNames)))
+	if depositing := urStorageMoveDepositingLine(migration); depositing != "" {
+		lines = append(lines, depositing)
 	}
 	return lines
+}
+
+func urStorageMoveDepositingLine(migration *sidecar.DaemonStorageMigration) string {
+	if len(migration.DepositingNames) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("These can't deliver into the folders of this computer until you've connected them again: %s.", urStorageMoveNames(migration.DepositingNames))
 }
 
 func urStorageMoveNames(names []string) string {
@@ -468,8 +485,14 @@ func (self *urStorageWizard) agreeHere(ctx context.Context, migration *sidecar.D
 	if trash := urStorageMoveTrashLine(migration); trash != "" {
 		lines = append(lines, trash)
 	}
+	if readers := urStorageMoveReadersLine(migration); readers != "" {
+		lines = append(lines, readers)
+	}
 	if 0 < len(migration.ReconnectNames) {
 		lines = append(lines, "Connect these again afterwards: "+urStorageMoveNames(migration.ReconnectNames))
+	}
+	if depositing := urStorageMoveDepositingLine(migration); depositing != "" {
+		lines = append(lines, depositing)
 	}
 	self.cli.printf("%s\n", strings.Join(append(lines, urStorageMoveRunsLines(self.cli, migration)...), "\n"))
 	confirmed, err := confirmOnTty(self.cli, "Move this computer's storage to URnetwork too?")
@@ -480,7 +503,9 @@ func (self *urStorageWizard) agreeHere(ctx context.Context, migration *sidecar.D
 		self.cli.printf("stopped; nothing on this computer moved, and it works as before\n")
 		return nil, nil
 	}
-	return self.act(ctx, sidecar.DaemonMethodStorageApproveSecond, &sidecar.DaemonStorageMigrationParams{Network: self.network, Migration: migration.MigrationId.String()})
+	return self.act(ctx, sidecar.DaemonMethodStorageApproveSecond, &sidecar.DaemonStorageApproveSecondParams{
+		Network: self.network, Migration: migration.MigrationId.String(), ReaderNames: migration.ReaderNames, DepositingNames: migration.DepositingNames,
+	})
 }
 
 // Asks what a move waits to hear from the person; nil where they gave no answer, and the move goes on waiting.

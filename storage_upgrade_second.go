@@ -352,7 +352,7 @@ func (self *storageTeamMover) nameReconnects(migration *SidecarMigration, look *
 
 // See StorageTeamMover. The yes counts for what the record names and nothing else: what turns out different later asks
 // again (storage_second_enter.go).
-func (self *storageTeamMover) ApproveSecondStorage(ctx context.Context, migrationId Id) error {
+func (self *storageTeamMover) ApproveSecondStorage(ctx context.Context, migrationId Id, names StorageSecondNames) error {
 	engine := self.sidecar.StorageMigrations()
 	if engine == nil {
 		return ErrStorageMoveAway
@@ -381,7 +381,7 @@ func (self *storageTeamMover) ApproveSecondStorage(ctx context.Context, migratio
 	}
 	approved := false
 	if _, err := engine.updateRecord(migrationId, func(current *SidecarMigration) {
-		if current.Stage == StorageMoveStageAsk && slices.Equal(current.ReaderNames, migration.ReaderNames) {
+		if current.Stage == StorageMoveStageAsk && names.in(current) {
 			current.Stage, approved = next, true
 		}
 	}); err != nil {

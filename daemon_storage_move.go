@@ -10,8 +10,9 @@
 //	storage.go_on_without   Confirm: {migration}, going on without the device that did the moving (owner decision 1292)
 //	storage.answer_removed_device   Confirm: {migration, remove}, the answer to waits_for removed_device
 //	storage.pause_session   Confirm: {migration}, ends the answer of the session that waits_for session names
-//	storage.approve_second  Confirm: {migration}, the person's yes at the stage ask, on their second device, to bring in what
-//	                        it stores (owner decision 1357)
+//	storage.approve_second  Confirm: {migration, reader_names, depositing_names}, the person's yes at the stage ask, on their
+//	                        second device, to bring in what it stores (owner decision 1357), with the names that they
+//	                        read. Where the migration names others by now, the answer is the migration, which still asks
 //
 // A confirmation is any program's to send. So the person unlocks this computer before the yes to a move, the second
 // device's own yes and going on without a device, as a phone asks for its lock. A computer that can't ask begins a move
@@ -50,6 +51,15 @@ type DaemonStorageLeft struct {
 	RepoId Id `json:"repo_id"`
 	// Only that device could read it. Else it stays closed with the hosted store.
 	Keyless bool `json:"keyless,omitempty"`
+}
+
+// storage.approve_second's params.
+type DaemonStorageApproveSecondParams struct {
+	Network   string `json:"network,omitempty"`
+	Migration string `json:"migration"`
+	// The migration's own, as the person read them beside the question.
+	ReaderNames     []string `json:"reader_names,omitempty"`
+	DepositingNames []string `json:"depositing_names,omitempty"`
 }
 
 // storage.answer_removed_device's params.
@@ -103,7 +113,7 @@ func (self *daemonStorageJobs) moveMethods() []*DaemonMethod {
 			Network: true,
 			Confirm: true,
 			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
-				params := &DaemonStorageMigrationParams{}
+				params := &DaemonStorageApproveSecondParams{}
 				if err := decodeDaemonStorageParams(call, params); err != nil {
 					return nil, err
 				}
@@ -227,7 +237,7 @@ func (self *daemonStorageJobs) goOnWithout(ctx context.Context, call *DaemonCall
 }
 
 // storage.approve_second.
-func (self *daemonStorageJobs) approveSecond(ctx context.Context, call *DaemonCall, params *DaemonStorageMigrationParams) (*DaemonStorageMigrateReply, error) {
+func (self *daemonStorageJobs) approveSecond(ctx context.Context, call *DaemonCall, params *DaemonStorageApproveSecondParams) (*DaemonStorageMigrateReply, error) {
 	if _, err := daemonStorageEngine(call.Sidecar); err != nil {
 		return nil, err
 	}
@@ -235,13 +245,13 @@ func (self *daemonStorageJobs) approveSecond(ctx context.Context, call *DaemonCa
 	if err != nil {
 		return nil, errDaemonStorageParams
 	}
-	moves := call.Sidecar.StorageMoves()
-	if moves.Asks(migrationId) {
+	moves, names := call.Sidecar.StorageMoves(), StorageSecondNames{ReaderNames: params.ReaderNames, DepositingNames: params.DepositingNames}
+	if moves.AsksWith(migrationId, names) {
 		if err := call.askPerson(ctx, &PersonUnlockPrompt{Purpose: PersonUnlockStorageMove, Network: call.promptNetwork()}); err != nil {
 			return self.moveReply(call.Sidecar, nil, err)
 		}
 	}
-	migration, err := moves.ApproveSecond(ctx, migrationId, daemonStorageOrigin(call), daemonStorageMoveCheck(ctx, call))
+	migration, err := moves.ApproveSecond(ctx, migrationId, names, daemonStorageOrigin(call), daemonStorageMoveCheck(ctx, call))
 	return self.moveReply(call.Sidecar, migration, err)
 }
 

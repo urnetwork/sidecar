@@ -315,7 +315,8 @@ func testASecondDevicesStorageIsBroughtIn(t *testing.T, loses bool) {
 			t.Fatalf("the move ended at %s: %s", migration.Stage, migration.Error)
 		case migration.Stage == sidecar.StorageMoveStageAsk:
 			// the person's yes on this device, and again for whoever could read more there
-			_, last = running.StorageMoves().ApproveSecond(ctx, migration.MigrationId, sidecar.SidecarActConfirmed, nil)
+			_, last = running.StorageMoves().ApproveSecond(ctx, migration.MigrationId,
+				sidecar.StorageSecondNames{ReaderNames: migration.ReaderNames, DepositingNames: migration.DepositingNames}, sidecar.SidecarActConfirmed, nil)
 		}
 		pause("the merge")
 	}

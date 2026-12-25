@@ -303,6 +303,7 @@ func TestUrStorageMoveAsksOnTheSecondDevice(t *testing.T) {
 	scene := newTestUrMigrationScene()
 	asks := scene.move(sidecar.SidecarMigrationRunning, false, "")
 	asks.Stage, asks.TrashNames, asks.ReconnectNames = string(sidecar.StorageMoveStageAsk), []string{"old\nnotes"}, []string{"calendar"}
+	asks.ReaderNames, asks.DepositingNames = []string{"backup agent"}, []string{"calendar"}
 	asks.Devices = []*sidecar.StorageMoveDevice{{This: true, State: sidecar.StorageMoveDeviceWaiting}, {Name: "sam-phone", State: sidecar.StorageMoveDeviceMoving, ByteCount: 1 << 20}}
 	files, done := scene.move(sidecar.SidecarMigrationRunning, true, ""), scene.move(sidecar.SidecarMigrationDone, false, "")
 	for _, test := range []struct {
@@ -317,15 +318,28 @@ func TestUrStorageMoveAsksOnTheSecondDevice(t *testing.T) {
 		out, asked := testUrMove(t, startTestMigrationsDaemon(t, migrations), test.answer)
 		acts := migrations.actsTaken()
 		if !strings.HasPrefix(out, "What's on this computer (3 MiB) then joins what's already with URnetwork") || strings.Count(out, "changed over: old notes. Restore now") != 1 ||
-			!strings.Contains(out, "\nConnect these again afterwards: calendar\n"+urStorageMoveRunsWords+"\n") || !strings.Contains(out, test.says) ||
+			!strings.Contains(out, "can read the folders of this computer once they're there: backup agent.\nConnect these again afterwards: calendar\nThese can't deliver into the folders of this computer until you've connected them again: calendar.\n"+urStorageMoveRunsWords+"\n") || !strings.Contains(out, test.says) ||
 			asked != "Move this computer's storage to URnetwork too? [y/N] " || len(acts) != test.acts {
 			t.Errorf("%q: %d acts, asked %q, said:\n%s", test.answer, len(acts), asked, out)
 		}
 		for _, act := range acts {
-			if act.method != sidecar.DaemonMethodStorageApproveSecond || !act.confirmed || testUrParams(t, act)["migration"] != scene.migrationId.String() {
-				t.Errorf("act %+v", act)
+			if act.method != sidecar.DaemonMethodStorageApproveSecond || !act.confirmed || !strings.Contains(string(act.params), scene.migrationId.String()) ||
+				!strings.Contains(string(act.params), `"reader_names":["backup agent"],"depositing_names":["calendar"]`) {
+				t.Errorf("act %+v: %s", act, act.params)
 			}
 		}
+	}
+
+	// it asks again where it names another reader by then
+	more := *asks
+	more.ReaderNames = []string{"backup agent", "indexer"}
+	again := &testUrMigrations{
+		lists: [][]*sidecar.DaemonStorageMigration{{asks}, {files}, {done}},
+		acts:  []*sidecar.DaemonStorageMigrateReply{{Migration: &more}, {Migration: files}},
+	}
+	out, asked := testUrMove(t, startTestMigrationsDaemon(t, again), "y", "y")
+	if acts := again.actsTaken(); len(acts) != 2 || !strings.Contains(out, "backup agent, indexer.") || strings.Count(asked, "[") != 2 || !strings.Contains(string(acts[len(acts)-1].params), `"indexer"`) {
+		t.Errorf("a second reader: %d acts, asked %q, said:\n%s", len(acts), asked, out)
 	}
 
 	migrations := &testUrMigrations{lists: [][]*sidecar.DaemonStorageMigration{{asks}}, status: testUrStorageIsland()}

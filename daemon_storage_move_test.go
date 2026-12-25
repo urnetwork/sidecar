@@ -60,7 +60,7 @@ func TestDaemonAsksForTheUnlockOfAMove(t *testing.T) {
 				if err := mover.engine.save(part); err != nil {
 					t.Fatal(err)
 				}
-				params = &DaemonStorageMigrationParams{Migration: part.MigrationId.String()}
+				params = &DaemonStorageApproveSecondParams{Migration: part.MigrationId.String()}
 			case DaemonMethodStorageGoOnWithout:
 				params, purpose = &DaemonStorageMigrationParams{Migration: migrationId.String()}, PersonUnlockStorageMoveWithout
 			}
@@ -88,6 +88,42 @@ func TestDaemonAsksForTheUnlockOfAMove(t *testing.T) {
 				t.Errorf("the prompts %+v", prompts)
 			}
 		})
+	}
+}
+
+// A yes to a page that didn't name who can read the folders yet isn't one: nothing is unlocked for it, and the answer is the
+// migration, which names them and still asks.
+func TestDaemonAsksAgainForTheNamesOfTheSecondDevice(t *testing.T) {
+	moves, mover, _ := newTestStorageMoves(t, nil)
+	part := testStorageMove(StorageMoveStageAsk)
+	part.ReaderNames, part.DepositingNames = []string{"backup agent"}, []string{"scanner"}
+	if err := mover.engine.save(part); err != nil {
+		t.Fatal(err)
+	}
+	daemon := newDispatchTestDaemon(t)
+	unlock := &testRecoveryUnlock{}
+	unlock.setAnswer(nil)
+	daemon.SetPersonUnlock(unlock)
+	params := &DaemonStorageApproveSecondParams{Migration: part.MigrationId.String(), DepositingNames: part.DepositingNames}
+	for _, taken := range []bool{false, true} {
+		raw, err := json.Marshal(params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := daemonStorageMigrateMethodsByName(daemon)[DaemonMethodStorageApproveSecond].Handler(t.Context(), &DaemonCall{
+			daemon: daemon, Hello: &DaemonHello{Mode: DaemonModeControl}, Params: raw, Sidecar: moves.sidecar, NetworkId: testNetworkId, Confirmed: true,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		reply := result.(*DaemonStorageMigrateReply)
+		if reply.Refusal != nil || reply.Migration == nil {
+			t.Fatalf("%+v", reply)
+		}
+		if asks := reply.Migration.Stage == string(StorageMoveStageAsk); asks == taken || (len(unlock.shown()) == 1) != taken || (len(mover.actsTaken()) == 1) != taken {
+			t.Errorf("the yes to %v: stage %q, %d prompts, acts %v", params.ReaderNames, reply.Migration.Stage, len(unlock.shown()), mover.actsTaken())
+		}
+		params.ReaderNames = reply.Migration.ReaderNames
 	}
 }
 
