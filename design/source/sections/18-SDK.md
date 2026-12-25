@@ -260,8 +260,6 @@ func (self *Sidecar) SignEdgeLogin(origin string, nonceBase64 string, callback S
 	// the app's UI; an unconfirmed call signs nothing (owner decision 489)
 func (self *Sidecar) CheckClock() // never blocks; at the app's foreground and at a clock change, the core's check
 	// ends the role's streams whose grants lapsed while the device slept (§13.17, §17.8; owner decision 803)
-func (self *Sidecar) ClockSkew() (string, error) // JSON {known, device_ahead_ms, uncertainty_ms, wrong}: how far this
-	// device's clock is off api's, by the answers already got; an app says a wrong one (R-AG-29)
 func (self *Sidecar) GetSidecarId() *Id
 func (self *Sidecar) GetEvs() *SidecarEvs   // nil unless registered
 func (self *Sidecar) Storage() *SidecarStorage // nil unless evs is registered: where this network's store lives, its

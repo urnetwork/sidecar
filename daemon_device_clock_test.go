@@ -77,18 +77,3 @@ func TestDaemonDeviceClockSkewReadsTheNewestAnswer(t *testing.T) {
 		t.Fatalf("the network left has a right clock, read as %+v", skew)
 	}
 }
-
-// An app's Sidecar measures its own phone's clock by its network's api, with no daemon beside it.
-func TestSidecarDeviceClockSkewReadsItsOwnApi(t *testing.T) {
-	world := newTestApiClockWorld(t, 3*time.Hour)
-	app := &Sidecar{sidecarApi: world.api, settings: DefaultSidecarSettings()}
-	if skew := app.DeviceClockSkew(); skew != (DeviceClockSkew{}) {
-		t.Fatalf("an app that heard no api knows %+v of its clock", skew)
-	}
-	if err := world.api.RemoveClient(t.Context(), NewId()); err != nil {
-		t.Fatal(err)
-	}
-	if skew := app.DeviceClockSkew(); !skew.Known || !skew.Wrong || skew.DeviceAheadMillis != (3*time.Hour).Milliseconds() {
-		t.Fatalf("three hours ahead read as %+v", skew)
-	}
-}
