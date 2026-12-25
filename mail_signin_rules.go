@@ -286,3 +286,24 @@ func (self *mailSignInMaskedCode) each(text string, visit func(start int, end in
 		visit(span[0], span[1])
 	}
 }
+
+// Whether text is a start of the code and no more: at least its first character, its characters in order whatever
+// spaces and punctuation stand between them, as mask reads the whole code.
+func (self *mailSignInMaskedCode) start(text string) bool {
+	code := []rune(mailCodeLower(self.code))
+	matched, separators := 0, 0
+	for _, r := range mailCodeLower(text) {
+		if !unicode.IsLetter(r) && !unicode.IsNumber(r) {
+			separators += 1
+			if matched == 0 || mailSignInRules.CodeSeparatorMaxCharacterCount < separators {
+				return false
+			}
+			continue
+		}
+		if matched == len(code) || r != code[matched] {
+			return false
+		}
+		matched, separators = matched+1, 0
+	}
+	return 0 < matched && matched < len(code)
+}

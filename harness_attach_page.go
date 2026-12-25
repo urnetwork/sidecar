@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/netip"
 	"sync"
@@ -266,12 +267,32 @@ func (self *pageHarnessRemote) Call(ctx context.Context, raw json.RawMessage) (a
 		return nil, ErrHarnessRpcRefused
 	}
 	if err != nil {
+		if input.Operation == "register_key_preview" || input.Operation == "register_key" {
+			if message := pageHarnessKeyRefusal(err); message != "" {
+				return nil, &harnessPageRefusal{message: message, err: err}
+			}
+		}
 		return nil, err
 	}
 	if request.Err() != nil {
 		return nil, request.Err()
 	}
 	return reply, nil
+}
+
+// What the page is told of a refused registration of this browser's SSH key: the words that were written for a person,
+// and never those of an error they came with. Empty for any other error.
+func pageHarnessKeyRefusal(err error) string {
+	var refusal *sshKeyRefusal
+	if errors.As(err, &refusal) {
+		return refusal.Error()
+	}
+	for _, told := range []error{ErrSshDeviceKeyRefused, ErrSidecarActPresence, ErrSidecarActPending} {
+		if errors.Is(err, told) {
+			return told.Error()
+		}
+	}
+	return ""
 }
 
 // Reject duplicate fields, alternative case spellings and null values
