@@ -15166,7 +15166,8 @@ resume, by any admin's ordering desktop that reads a `next` in the file or in th
     acme.Account(K_s) answers the account: the change was not made. Go on at R4 if the row has no next,
         else R5. If this desktop cannot read K' (the row names a next the file lacks): roll_abort, then R2
     it answers unauthorized, and acme.NewAccount(K', onlyReturnExisting) returns this account's URI:
-        the change was made. Go on at R6
+        the change was made. Go on at R6. Where the row records no next, a restored database's say, `repair` moves it
+        to K' in place of R7
     the file is at s + 1 and the row at s with that key's thumbprint as next: R6 was done. Go on at R7
     neither key is the account's: raise tls_account_lost. Nothing on our side recovers it (17.5)
     K_s is refused and this desktop cannot read K': the change may be made. It asks again at the next poll while a

@@ -132,6 +132,8 @@ func (self *tlsCustomAccountApi) Account(ctx context.Context, args *TlsCustomAcc
 	case TlsCustomAccountRollEnd:
 		self.row.KeySeq, self.row.KeyThumbprint, self.row.KeyRepoId = self.row.KeySeq+1, self.row.NextKeyThumbprint, self.row.NextKeyRepoId
 		self.row.NextKeyThumbprint, self.row.NextKeyRepoId = nil, Id{}
+	case TlsCustomAccountRepair:
+		self.row.KeySeq, self.row.KeyThumbprint, self.row.KeyRepoId = self.row.KeySeq+1, args.KeyThumbprint, args.KeyRepoId
 	case TlsCustomAccountRollAbort:
 		self.row.NextKeyThumbprint = nil
 		self.row.NextKeyRepoId = Id{}
@@ -416,6 +418,27 @@ func TestTlsCustomKeyChangeBegunIsOwedUntilItIsMade(t *testing.T) {
 		if report, err := world.orderer.RunOnce(ctx); err != nil || 0 < len(report.Rolled) || world.ca.keyChanges != 1 {
 			t.Errorf("the file at %d: the pass after it %+v, %v, %d key changes at the CA", keySeq, report, err, world.ca.keyChanges)
 		}
+	}
+}
+
+// A database restored to before a key change leaves the row at the key before it, with no next, while the CA takes the
+// next key of the file: the pass moves the row to that key, rather than ordering under one the CA refuses.
+func TestTlsCustomKeyChangeMovesARestoredRowToTheKeyTheCaTakes(t *testing.T) {
+	ctx := context.Background()
+	world := newTlsCustomKeyChangeWorld(t)
+	world.orderer.deps.Repos = tlsCustomOwnRepos{}
+	row := world.api.row
+	next := row.NextKeyThumbprint
+	row.NextKeyThumbprint, row.NextKeyRepoId = nil, Id{}
+	world.ca.accounts[row.AccountUri] = next
+	if report, err := world.orderer.RunOnce(ctx); err != nil || len(report.Rolled) != 1 {
+		t.Fatalf("%+v, %v", report, err)
+	}
+	if !slices.Equal(world.api.ops, []string{TlsCustomAccountRepair}) || !bytes.Equal(row.KeyThumbprint, next) || row.KeySeq != 2 || world.api.held {
+		t.Errorf("account operations %q, the row at key sequence %d, the lock held %t", world.api.ops, row.KeySeq, world.api.held)
+	}
+	if key, _ := world.file(t).KeyFor(row); key == nil || world.ca.keyChanges != 0 {
+		t.Errorf("the file does not hold the row's key, or the CA made %d key changes", world.ca.keyChanges)
 	}
 }
 

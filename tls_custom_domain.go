@@ -1809,7 +1809,16 @@ func (self *TlsCustomDomainOrderer) RollAccount(ctx context.Context, account *Tl
 			if targetRepoId == (Id{}) {
 				targetRepoId = account.KeyRepoId
 			}
-			return self.rollFinish(ctx, account, accountOp, targetRepoId, nextKey, file.ShrunkAt)
+			if len(account.NextKeyThumbprint) == 0 {
+				// the row is from before the change, a database restored behind it say: it is moved to the key the CA
+				// takes, which frees no lock
+				if err := self.rollFinish(ctx, account, accountOp, TlsCustomAccountRepair, targetRepoId, nextKey, file.ShrunkAt); err != nil {
+					return err
+				}
+				hold.progress(ctx, &TlsCustomProgressArgs{Event: TlsCustomEventRelease})
+				return nil
+			}
+			return self.rollFinish(ctx, account, accountOp, TlsCustomAccountRollEnd, targetRepoId, nextKey, file.ShrunkAt)
 		}
 		if nextKey == nil || account.NextKeyThumbprint == nil {
 			// the row names a next the file lacks, or the file one the row lacks: start again
@@ -1870,11 +1879,11 @@ func (self *TlsCustomDomainOrderer) rollChange(ctx context.Context, hold *tlsCus
 		hold.unsettled = problem == nil || http.StatusInternalServerError <= problem.Status
 		return err
 	}
-	return self.rollFinish(ctx, account, accountOp, targetRepoId, nextKey, shrunkAt)
+	return self.rollFinish(ctx, account, accountOp, TlsCustomAccountRollEnd, targetRepoId, nextKey, shrunkAt)
 }
 
-// R6 and R7.
-func (self *TlsCustomDomainOrderer) rollFinish(ctx context.Context, account *TlsCustomAccount, accountOp func(op string, thumbprint []byte, repoId Id) (*TlsCustomAccount, error), targetRepoId Id, nextKey *ecdsa.PrivateKey, shrunkAt uint64) error {
+// R6, and R7 by op: roll_end, or repair where the row records no next key.
+func (self *TlsCustomDomainOrderer) rollFinish(ctx context.Context, account *TlsCustomAccount, accountOp func(op string, thumbprint []byte, repoId Id) (*TlsCustomAccount, error), op string, targetRepoId Id, nextKey *ecdsa.PrivateKey, shrunkAt uint64) error {
 	nextDer, err := x509.MarshalPKCS8PrivateKey(nextKey)
 	if err != nil {
 		return err
@@ -1891,7 +1900,7 @@ func (self *TlsCustomDomainOrderer) rollFinish(ctx context.Context, account *Tls
 	if err := self.writeKeyFile(ctx, targetRepoId, finished); err != nil {
 		return err
 	}
-	_, err = accountOp(TlsCustomAccountRollEnd, TlsCustomKeyThumbprint(&nextKey.PublicKey), targetRepoId)
+	_, err = accountOp(op, TlsCustomKeyThumbprint(&nextKey.PublicKey), targetRepoId)
 	return err
 }
 
