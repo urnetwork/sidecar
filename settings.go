@@ -334,6 +334,9 @@ type SidecarKeychainSettings struct {
 	// the owner sets it, and the same bound as IdleExitTimeout. Zero never locks, which a host running
 	// a daemon that must keep serving with no person present sets on purpose.
 	AutoLockTimeout time.Duration `settings:"zero"`
+	// How long after a key store was locked or failed before the daemon, or a request to it, reads the key store again:
+	// 5 s, soon after a person unlocks it, and seldom enough that a store that answers slowly holds up few requests.
+	StoreRetryInterval time.Duration
 }
 
 // The daemon's local IPC (§5.8). §5.4 names sockets, idle exit and a request bound without values, so
@@ -1413,6 +1416,7 @@ func DefaultSidecarSettings() *SidecarSettings {
 			PassAttemptCount:      5,
 			PassAttemptInterval:   10 * time.Minute,
 			AutoLockTimeout:       10 * time.Minute,
+			StoreRetryInterval:    5 * time.Second,
 		},
 		LocalSettings: &SidecarLocalSettings{
 			IdleExitTimeout:        10 * time.Minute,

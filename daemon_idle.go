@@ -187,6 +187,27 @@ func (self *Daemon) ServeKeychain(instance *SidecarInstance, unlockMethod string
 			return with != ""
 		},
 	})
+	go self.awaitKeyStore(instance)
+}
+
+// Reads the key store again each StoreRetryInterval while it is locked or failed, so an instance whose key store the
+// person unlocks once the daemon runs, as a desktop's keyring after an automatic sign-in, opens with nothing asked of ur
+// and nothing restarted (D-CORE-15: once the store unlocks, the host calls Unlock(nil)).
+func (self *Daemon) awaitKeyStore(instance *SidecarInstance) {
+	for {
+		refusal, changed := instance.StoreRefusal()
+		var retry <-chan time.Time
+		if refusal != SidecarKeyStoreOk {
+			retry = self.clock.After(instance.settings.StoreRetryInterval)
+		}
+		select {
+		case <-self.ctx.Done():
+			return
+		case <-changed:
+		case <-retry:
+			self.reopenKeychain("")
+		}
+	}
 }
 
 // The last time the daemon was asked for anything: now, while it answers a request or runs the steps of a confirmed cloud
@@ -216,8 +237,8 @@ func (self *Daemon) answerRequest() func() {
 	}
 }
 
-// Opens a keychain that locked itself, before a request that reads it runs, and waits for the hosted Sidecars to see it, so
-// the request finds none of them locked.
+// Opens a keychain that locked itself, or whose key store was locked or failed, before a request that reads it runs, and
+// waits for the hosted Sidecars to see it, so the request finds none of them locked.
 func (self *Daemon) reopenKeychain(method string) {
 	keychain, unlockMethod := func() (*SidecarInstance, string) {
 		self.stateLock.Lock()

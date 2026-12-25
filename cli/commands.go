@@ -95,6 +95,10 @@ type urSettings struct {
 	// and a little more, so the daemon's own bound answers first, and so past an events call's wait, which the daemon
 	// caps at EventWaitTimeout's 25 s.
 	CallTimeout time.Duration
+	// The most connecting to Linux's Secret Service, and each read, write or delete of its, may take: 4 s, past the
+	// start of a keyring the bus starts on the first call, and under SpawnWaitTimeout, since a daemon reads it before
+	// it answers.
+	KeyStoreOperationTimeout time.Duration
 	// How long ur status's host probes run, all at once, each a dial and a tls handshake: 10 s, past a cold dial
 	// through a proxy on a slow link (cmd_status_hosts.go).
 	HostProbeTimeout time.Duration
@@ -179,10 +183,11 @@ type urSettings struct {
 // The defaults, a fresh value each call.
 func defaultUrSettings() *urSettings {
 	return &urSettings{
-		SpawnWaitTimeout:   10 * time.Second,
-		SpawnRetryInterval: 50 * time.Millisecond,
-		CallTimeout:        35 * time.Second,
-		HostProbeTimeout:   10 * time.Second,
+		SpawnWaitTimeout:         10 * time.Second,
+		SpawnRetryInterval:       50 * time.Millisecond,
+		CallTimeout:              35 * time.Second,
+		KeyStoreOperationTimeout: 4 * time.Second,
+		HostProbeTimeout:         10 * time.Second,
 		// the daemon's own request bound, so nothing the daemon would refuse is read whole
 		NativeHostRequestByteCount: sidecar.DefaultSidecarSettings().LocalSettings.RequestByteCount,
 		NativeHostChunkByteCount:   512 * 1024,
@@ -307,7 +312,10 @@ func newUrCli() *urCli {
 		unitRunner:       execUnitRunner,
 		stateDirectory:   sidecar.SidecarStateDirectory,
 		systemKeyStore: func(stateDirectory string) (sidecar.SidecarKeyStore, error) {
-			store, _, err := newOsKeyStore(&osKeyStoreArgs{Directory: filepath.Join(stateDirectory, urKeyStoreDirectoryName)})
+			store, _, err := newOsKeyStore(&osKeyStoreArgs{
+				Directory:        filepath.Join(stateDirectory, urKeyStoreDirectoryName),
+				OperationTimeout: defaultUrSettings().KeyStoreOperationTimeout,
+			})
 			return store, err
 		},
 		getenv:          os.Getenv,

@@ -378,7 +378,8 @@ func newMemorySecretService() *memorySecretService {
 
 func (self *memorySecretService) get(name string) ([]byte, bool, bool, error) {
 	value, ok := self.items[name]
-	return value, ok, false, nil
+	// a copy, as the bus gives one: the instance zeroes what it read
+	return append([]byte{}, value...), ok, false, nil
 }
 
 func (self *memorySecretService) put(name string, value []byte) (bool, error) {

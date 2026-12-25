@@ -120,6 +120,11 @@ func printUrStatus(cli *urCli, reply *urStatusReply) {
 	if keyStore == string(osKeyStoreKeyFile) {
 		keyStore += " (warning: a 0600 key file wraps the unlock key, which any process of this user can read)"
 	}
+	if keyStore == string(osKeyStoreUnavailable) {
+		keyStore += " (which store holds the unlock key cannot be read: the daemon's log says why)"
+	} else if reply.KeyStoreRefusal != "" {
+		keyStore += " (" + urKeyStoreRefusalText(reply.KeyStoreRefusal) + ")"
+	}
 	fmt.Fprintf(out, "key store:  %s\n", keyStore)
 	if reply.ClockSkew != nil {
 		// the clock named as the cause, in the apps' approved words (DESIGN-MCP.md §51.27)
