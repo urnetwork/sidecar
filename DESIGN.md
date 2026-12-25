@@ -5434,10 +5434,12 @@ reasons   lost: SidecarRevoke{reason: lost}, no cascade, what the device signed 
           repo the device read rotates as cause REMOVE with a path epoch due within 24 h, as every
           due is (§10.8, §11.6; owner decision 585)
 plan      PreviewDeviceRevoke derives at the tip: since_n as above, the first entry timed at or after
-          the loss time or, where that time is past but later than the log's newest entry, the tip, the
-          largest since_n §7.9's verifier accepts for a revocation landing at the next position
-          (0 < since_n < n), the plan then showing what that voids, the tip entry itself where the
-          target signed it; a compromise with neither a loss time nor a position answers REVOKE_SINCE,
+          the loss time, or, where this device keeps no entry back to that time (§7.9's retain row), the
+          position after the newest entry it knows to be older, a base's or one that admitted a sidecar,
+          so what a thief signed is never left standing for a since_n later than the loss; or, where that
+          time is past but later than the log's newest entry, the tip, the largest since_n §7.9's
+          verifier accepts for a revocation landing at the next position (0 < since_n < n), the plan
+          then showing what that voids, the tip entry itself where the target signed it; a compromise with neither a loss time nor a position answers REVOKE_SINCE,
           since nothing says where P starts and no default is guessed, least of all the target's
           admission entry (owner decision 292); never later than proposed, and
           after a compromise rebind at r clamped to r + 1 for the rebind's signer and for any device
@@ -35145,7 +35147,7 @@ Every statement in sidecar/design/PLAN.md (381 lines), traced to the sections th
 
 ## Appendix G. Server-visible metadata list
 
-§2.8 holds `metadata_list.yml` (v102, updated 2026-12-24 for one payment for one change of a compute tier), the list the product promises: URnetwork's servers never receive plaintext content or keys, in any mode, and see only the values it names (D-TRUST-4), with two bounded exceptions, the platform report listener and the support conversation (§2.8). This appendix no longer copies it, so the two cannot drift. The list has 121 rows, 5 of them withdrawn: connect-1 to connect-5, api-1 to api-15 and api-17, sock-1 to sock-5, evs-1 to evs-30, gkm-1 to gkm-10, tls-1 to tls-5, cert-1 and cert-2, dns-1 and dns-2, smtp-1 to smtp-7, mx-1 to mx-4, ops-1 to ops-3, ext-1 to ext-17, compute-1 to compute-12 and support-1 to support-3; api-12, evs-20, gkm-3, ext-2 and ext-9 are withdrawn and keep their ids, so citations resolve.
+§2.8 holds `metadata_list.yml` (v103, updated 2026-12-24 for an import older than what a device has read), the list the product promises: URnetwork's servers never receive plaintext content or keys, in any mode, and see only the values it names (D-TRUST-4), with two bounded exceptions, the platform report listener and the support conversation (§2.8). This appendix no longer copies it, so the two cannot drift. The list has 121 rows, 5 of them withdrawn: connect-1 to connect-5, api-1 to api-15 and api-17, sock-1 to sock-5, evs-1 to evs-30, gkm-1 to gkm-10, tls-1 to tls-5, cert-1 and cert-2, dns-1 and dns-2, smtp-1 to smtp-7, mx-1 to mx-4, ops-1 to ops-3, ext-1 to ext-17, compute-1 to compute-12 and support-1 to support-3; api-12, evs-20, gkm-3, ext-2 and ext-9 are withdrawn and keep their ids, so citations resolve.
 
 ## Appendix H. Research sources
 

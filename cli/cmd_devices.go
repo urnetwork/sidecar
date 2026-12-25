@@ -317,6 +317,8 @@ func runUrDevicesRevoke(ctx context.Context, cli *urCli, options docopt.Opts) er
 		fmt.Fprintf(tty, ", from entry %d", plan.SinceN)
 		if plan.SinceTimeMs != 0 {
 			fmt.Fprintf(tty, " (%s)", time.UnixMilli(plan.SinceTimeMs).UTC().Format(time.RFC3339))
+		} else {
+			fmt.Fprint(tty, " (older than the entries this device keeps, so its time is not known)")
 		}
 	}
 	fmt.Fprintln(tty)

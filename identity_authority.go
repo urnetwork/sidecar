@@ -144,7 +144,8 @@ type SidecarAuthority interface {
 	// What a compromise revocation of targetId from sinceN parks and voids, and what stands: ConfigState's cascade
 	// closure and CascadePlan, as DeviceRevokePlan's items.
 	Cascade(targetId Id, sinceN uint64) ([]DeviceRevokeItem, error)
-	// The first entry timed at or after lostAt, and its time, from the retained entries; false when none is.
+	// The first entry timed at or after lostAt, and its time, from the retained entries; false when none is. Where they
+	// don't reach back to lostAt, a position no later than that entry's, with no time.
 	ProposedSince(lostAt time.Time) (n uint64, at time.Time, ok bool)
 	// Calls callback with each entry applied from now on; the answer removes it.
 	AddEntryCallback(callback SidecarAuthorityEntryFunction) func()
