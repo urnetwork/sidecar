@@ -1,0 +1,257 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+// The outbox past its send (§20.7's ids row, R2-05): what a send could not land is written by the device itself, once,
+// after a restart too, and its sender is told so; a run's message is left to its session, and goes with its offer.
+
+package sidecar
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"sync/atomic"
+	"testing"
+)
+
+// evs not answering, as a write meets it.
+var errTestAgentsAway = errors.New("evs does not answer")
+
+// The thread env, the laptop's client on a clock whose timers the test fires.
+func newTestAgentOutboxEnv(t *testing.T) *testAgentThreadEnv {
+	t.Helper()
+	env := newTestAgentThreadEnv(t)
+	timers := newHarnessTestClock()
+	timers.now = env.world.clock.Now()
+	env.world.timers = timers
+	env.laptop = env.world.client(env.world.laptop)
+	return env
+}
+
+// Has each write of the next sendCount sends and flushes of one message fail.
+func (self *testAgentThreadEnv) away(sendCount int) {
+	self.world.stateLock.Lock()
+	defer self.world.stateLock.Unlock()
+	self.world.nextWriteErrs = slices.Repeat([]error{errTestAgentsAway}, sendCount*self.world.settings.MessageWriteAttemptCount)
+}
+
+// The bodies standing in fix's inbox, by thread and seq.
+func (self *testAgentThreadEnv) fixInbox(t *testing.T) []string {
+	t.Helper()
+	threads, err := self.phone.Threads(self.world.ctx, self.fix.InboxRepoId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bodies := []string{}
+	for _, id := range threads {
+		thread, err := self.phone.Thread(self.world.ctx, self.fix.InboxRepoId, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, message := range thread.Messages {
+			bodies = append(bodies, message.Message.Body)
+		}
+	}
+	return bodies
+}
+
+// Runs client's outbox until the answer is called, each write into fix's inbox told on the channel.
+func (self *testAgentThreadEnv) runOutbox(t *testing.T, client *AgentsClient) (written chan struct{}, stop func()) {
+	t.Helper()
+	written = make(chan struct{}, 8)
+	func() {
+		self.world.stateLock.Lock()
+		defer self.world.stateLock.Unlock()
+		self.world.watchers[self.fix.InboxRepoId] = append(self.world.watchers[self.fix.InboxRepoId], &testAgentsWatcher{
+			prefixes: []string{agentInboxDirectory}, changes: func(change *EvsRepoChange) { written <- struct{}{} }})
+	}()
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		client.runOutbox(ctx)
+	}()
+	return written, func() {
+		cancel()
+		<-done
+	}
+}
+
+// Waits for one write, the outbox's next try let through where it waits for one.
+func (self *testAgentThreadEnv) awaitWrite(t *testing.T, written <-chan struct{}) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), sidecarTestTimeout)
+	defer cancel()
+	armed := make(chan error, 1)
+	go func() { armed <- self.world.timers.AwaitTimers(ctx, 1) }()
+	select {
+	case <-written:
+		return
+	case err := <-armed:
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	self.world.timers.Advance(self.world.settings.OutboxRetryWait)
+	select {
+	case <-written:
+	case <-ctx.Done():
+		t.Fatal("the outbox never wrote its message")
+	}
+}
+
+func TestOutboxLandsWhatASendLeft(t *testing.T) {
+	env := newTestAgentOutboxEnv(t)
+	world := env.world
+	send := func(client *AgentsClient, body string) {
+		t.Helper()
+		env.away(1)
+		_, err := client.Send(world.ctx, &AgentSendArgs{From: "orchestrator", To: "fix", Body: body})
+		if !errors.Is(err, ErrAgentMessageWaits) || !errors.Is(err, errTestAgentsAway) {
+			t.Fatalf("a send evs did not answer: %v", err)
+		}
+	}
+	send(env.laptop, "before the restart")
+	if standing := env.fixInbox(t); len(standing) != 0 {
+		t.Fatalf("the inbox holds %q", standing)
+	}
+	// the host starts again over the same store, evs still away at first
+	restarted := world.client(world.laptop)
+	env.away(1)
+	written, stop := env.runOutbox(t, restarted)
+	env.awaitWrite(t, written)
+	// a send that fails later is written by itself too
+	send(restarted, "after it")
+	env.awaitWrite(t, written)
+	stop()
+	standing := env.fixInbox(t)
+	slices.Sort(standing)
+	if !slices.Equal(standing, []string{"after it", "before the restart"}) {
+		t.Fatalf("the inbox holds %q", standing)
+	}
+	if waiting, err := restarted.outboxList(); err != nil || len(waiting) != 0 {
+		t.Fatalf("%d messages still wait: %v", len(waiting), err)
+	}
+}
+
+// A run's thread takes each seq once, so its session alone writes its messages; once the offer it came by has expired no
+// session does, and what it left takes no place in the outbox any more.
+func TestOutboxLeavesARunsMessageToItsSession(t *testing.T) {
+	env := newTestAgentThreadEnv(t)
+	world := env.world
+	sent, err := env.laptop.Send(world.ctx, &AgentSendArgs{From: "orchestrator", To: "fix", Body: "one"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := NewAgentMessageId()
+	if err != nil {
+		t.Fatal(err)
+	}
+	message := &AgentMessage{Id: id, Thread: sent.Message.Thread, Seq: 2, From: sent.Message.From, To: sent.Message.To,
+		Kind: AgentMessageKindRun, Run: &AgentAttachedRun{Op: "stop"}, Created: world.now()}
+	data, err := EncodeAgentMessage(message, world.settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := env.laptop.outboxPut(sent.RepoId, message, data, &env.boss.AgentId, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct {
+		name  string
+		after bool
+		left  int
+	}{
+		{name: "within its offer's life", left: 1},
+		{name: "past it", after: true},
+	} {
+		if step.after {
+			world.clock.Set(world.now().Add(world.settings.Attached.OfferExpiry))
+		}
+		landed, err := env.laptop.FlushOutbox(world.ctx)
+		if err != nil || len(landed) != 0 || env.fileCount(sent.RepoId, sent.Message.Thread) != 1 {
+			t.Fatalf("%s: the flush landed %d messages: %v", step.name, len(landed), err)
+		}
+		if waiting, err := env.laptop.outboxList(); err != nil || len(waiting) != step.left {
+			t.Fatalf("%s: %d messages wait: %v", step.name, len(waiting), err)
+		}
+	}
+}
+
+// A device's store that drops nothing while keeps holds.
+type testAgentsKeepingStore struct {
+	SidecarStore
+	keeps *atomic.Bool
+}
+
+func (self *testAgentsKeepingStore) Remove(name string) error {
+	if self.keeps.Load() {
+		return errors.New("the store takes no change")
+	}
+	return self.SidecarStore.Remove(name)
+}
+
+func (self *testAgentsKeepingStore) Directory(name string, class string) (SidecarStore, error) {
+	store, err := self.SidecarStore.Directory(name, class)
+	if err != nil {
+		return nil, err
+	}
+	return &testAgentsKeepingStore{SidecarStore: store, keeps: self.keeps}, nil
+}
+
+// A message that landed is sent, whatever the device's store says of the copy it kept: its sender would send it twice
+// otherwise. The copy goes at a later flush, which writes nothing.
+func TestSendThatLandedIsNoFailure(t *testing.T) {
+	env := newTestAgentThreadEnv(t)
+	world := env.world
+	keeps := &atomic.Bool{}
+	keeps.Store(true)
+	store := &testAgentsKeepingStore{SidecarStore: newTestAgentsStore(), keeps: keeps}
+	env.laptop.args.Store = func() (SidecarStore, error) { return store, nil }
+	sent, err := env.laptop.Send(world.ctx, &AgentSendArgs{From: "orchestrator", To: "fix", Body: "once"})
+	if err != nil {
+		t.Fatalf("a send whose message landed: %v", err)
+	}
+	keeps.Store(false)
+	if landed, err := env.laptop.FlushOutbox(world.ctx); err != nil || len(landed) != 1 {
+		t.Fatalf("the flush settled %d messages: %v", len(landed), err)
+	}
+	if waiting, err := env.laptop.outboxList(); err != nil || len(waiting) != 0 || env.fileCount(sent.RepoId, sent.Message.Thread) != 1 {
+		t.Fatalf("%d messages wait, %d files stand: %v", len(waiting), env.fileCount(sent.RepoId, sent.Message.Thread), err)
+	}
+}
+
+// A Sidecar runs its agents' outbox for its lifetime, and has it flush once its network's authority is installed.
+func TestSidecarRunsItsAgentsOutbox(t *testing.T) {
+	agentsOf := func(ctx context.Context) (*Sidecar, *AgentsClient) {
+		t.Helper()
+		core := testComputeSidecar()
+		core.ctx = ctx
+		core.compute.Store(newSidecarComputeComponents(core, slices.DeleteFunc(slices.Clone(sidecarComputeRegistrations),
+			func(registration *sidecarComputeRegistration) bool { return registration.name != agentsComponentName })))
+		client, err := core.AgentsClient()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return core, client
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), sidecarTestTimeout)
+	defer cancel()
+	_, running := agentsOf(ctx)
+	for range 3 {
+		// the second wake has room only once the outbox's loop took the first
+		select {
+		case running.outboxWake <- struct{}{}:
+		case <-ctx.Done():
+			t.Fatal("nothing takes the outbox's wakes")
+		}
+	}
+	ended, end := context.WithCancel(context.Background())
+	end()
+	core, client := agentsOf(ended)
+	defer core.InstallAuthority(newTestActAuthority())()
+	select {
+	case <-client.outboxWake:
+	default:
+		t.Fatal("an authority's installation woke no outbox")
+	}
+}
