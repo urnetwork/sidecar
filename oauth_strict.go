@@ -582,7 +582,7 @@ func (self *ConnectionClient) lost(ctx context.Context, attempt *ConnectionRefre
 // attempt's time have passed (rejected for a lost refresh).
 func (self *ConnectionClient) awaitAttempt(ctx context.Context, store *ConnectionStore, notes SidecarStore, entry *ConnectionEntry, definition *ServiceDefinition) (*ConnectionAccess, bool, error) {
 	attempt := &ConnectionRefreshAttempt{client: self, store: store, notes: notes, repoId: entry.RepoId, definition: definition, Refresh: entry.Connection.Refresh}
-	lostAt := attempt.At().Add(max(self.settings.StrictAttemptWait, definition.Rotation.Grace()))
+	lostAt := attempt.Refresh.lostAt(self.clock.Now(), max(self.settings.StrictAttemptWait, definition.Rotation.Grace()))
 	notify := make(chan struct{}, 1)
 	if self.watch != nil {
 		remove := self.watch(entry.RepoId, func() {

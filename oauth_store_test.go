@@ -1096,3 +1096,30 @@ func TestConnectionSaveWaitsToHearWhetherTheLoginCanBeKept(t *testing.T) {
 		t.Errorf("the saved login opened as %q", opened)
 	}
 }
+
+// An attempt is given up its wait after its time, and where its device's clock runs ahead, its wait after the reader's
+// own: a day ahead held a connection up for a day.
+func TestConnectionRefreshIsGivenUpWithinItsWait(t *testing.T) {
+	now, wait := time.UnixMilli(1_800_000_000_000), 30*time.Second
+	for _, row := range []struct {
+		what     string
+		at       time.Duration
+		lost     time.Duration
+		underWay bool
+	}{
+		{what: "just written", lost: wait, underWay: true},
+		{what: "a while ago", at: -10 * time.Second, lost: 20 * time.Second, underWay: true},
+		{what: "its wait ago", at: -wait},
+		{what: "long ago", at: -time.Hour, lost: wait - time.Hour},
+		{what: "by a clock a little ahead", at: 5 * time.Second, lost: wait, underWay: true},
+		{what: "by a clock a day ahead", at: 24 * time.Hour, lost: wait},
+	} {
+		refresh := &ConnectionRefresh{AtMs: now.Add(row.at).UnixMilli()}
+		if lost := refresh.lostAt(now, wait).Sub(now); lost != row.lost {
+			t.Errorf("written %s, given up after %v and not %v", row.what, lost, row.lost)
+		}
+		if underWay := refresh.underWay(now, wait); underWay != row.underWay {
+			t.Errorf("written %s, under way: %t", row.what, underWay)
+		}
+	}
+}

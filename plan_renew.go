@@ -30,8 +30,8 @@
 //	           stopped never costs them a sign-in
 //	another's  a device that finds another device's attempt and no current access token presents nothing: it waits for
 //	           the attempt's write, reading the record at each change its watch reports and at least every
-//	           StrictAttemptPollInterval, up to StrictAttemptWait (30 s) from the attempt's time, past which it rejects
-//	           the login for a lost renewal
+//	           StrictAttemptPollInterval, up to StrictAttemptWait (30 s) from the attempt's time, or from now where
+//	           that device's clock runs ahead, past which it rejects the login for a lost renewal
 //	401        a call's 401 with the shared token makes that token stale, so the next call renews once; a 401 with a
 //	           token this call's own renewal brought rejects the login (§30.6, §30.7)
 //	idle       nothing renews a plan no call is using: a renewal runs only inside a call's PlanToken
@@ -635,7 +635,7 @@ func (self *PlanRenewer) lost(ctx context.Context, attempt *ConnectionRefreshAtt
 // from the attempt's time has passed (rejected for a lost renewal).
 func (self *PlanRenewer) await(ctx context.Context, notes SidecarStore, entry *ConnectionEntry, definition *PlanDefinition) (*PlanAccess, bool, error) {
 	attempt := &ConnectionRefreshAttempt{store: self.store.connections, notes: notes, repoId: entry.RepoId, Refresh: entry.Connection.Refresh}
-	lostAt := time.UnixMilli(attempt.Refresh.AtMs).Add(self.oauth().StrictAttemptWait)
+	lostAt := attempt.Refresh.lostAt(self.clock.Now(), self.oauth().StrictAttemptWait)
 	notify := make(chan struct{}, 1)
 	if self.watch != nil {
 		remove := self.watch(entry.RepoId, func() {
