@@ -79,6 +79,15 @@ func (self *ComputeEngine) RecoverTeeCharge(ctx context.Context, opKey sidecar.I
 	if errors.Is(err, errComputeTeeUnserved) {
 		return nil
 	}
+	if err != nil && !self.clock.Now().Before(op.grant.issued.Add(operations.settings.OpReleaseAfter)) {
+		// nobody will say any more what it used, and no one is charged by a guess (§9.7): what it cost is URnetwork's,
+		// and the account's next balance shows it
+		if broker.release(ctx, op, true) != nil {
+			return errComputeTeePending
+		}
+		self.log.Warningf("[compute] a TEE call whose usage never became known was given up at no charge: %s", opKey)
+		return nil
+	}
 	return err
 }
 

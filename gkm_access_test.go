@@ -519,3 +519,47 @@ func TestAProcessWithoutTheStateRunsNoFlow(t *testing.T) {
 		t.Errorf("the holder's CurrentRepoKey: %v", err)
 	}
 }
+
+// A repo that somebody deletes for good is forgotten by each device that held its keys, with nobody asking it to: as the
+// deletion reaches it, and at its next start where it was cut off before that.
+func TestADeviceForgetsARepoThatWasDeletedForGood(t *testing.T) {
+	for _, starts := range []bool{false, true} {
+		world := newGkmEngineWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+		b := world.flows[world.b]
+		if _, err := b.client.RepoKey(world.ctx, world.repoId, 1); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(world.ctx)
+		defer cancel()
+		hints, err := sidecar.NewGkmHints(ctx, &sidecar.GkmHintsArgs{Clock: world.clock})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer hints.Close()
+		if !starts {
+			b.client.AttachHints(ctx, hints)
+		}
+		world.repo.Deletion = &protocol.AclRepoDeletionRow{
+			DeletionId: sidecar.NewId().Bytes(), Now: true, DeletedAt: world.nextPosition(), DeletedTimeMs: world.now.UnixMilli(), Signer: world.a.id.Bytes(),
+		}
+		world.stateFor()
+		if starts {
+			if names, err := b.secrets.List(""); err != nil || len(names) == 0 {
+				t.Fatalf("nothing held before the start: %v", err)
+			}
+			b.client.AttachHints(ctx, hints)
+		}
+		for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(time.Millisecond) {
+			names, err := b.secrets.List("")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(names) == 0 {
+				break
+			}
+			if deadline.Before(time.Now()) {
+				t.Fatalf("starts %t: still held: %v", starts, names)
+			}
+		}
+	}
+}

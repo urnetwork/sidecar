@@ -585,6 +585,49 @@ func TestFidoRegistrationRefusesANamedFormatWithNoStatement(t *testing.T) {
 	}
 }
 
+// A page says why a security key made or signed nothing: the provider names what a person can act on, and leaves any other
+// error as it is.
+func TestFidoNamesWhatRefused(t *testing.T) {
+	refusedAs := func(err error) string {
+		var refusal *urPresenceRefusal
+		if errors.As(err, &refusal) {
+			return refusal.id
+		}
+		return ""
+	}
+	device := newTestFidoDevice(t)
+	provider := newTestFidoProvider(t, device)
+	handle, err := provider.Register(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for status, id := range map[byte]string{
+		urFidoStatusOperationDenied: "refused", urFidoStatusUserActionTimeout: "refused", urFidoStatusUvInvalid: "refused",
+		urFidoStatusUvBlocked: "locked_out", urFidoStatusPinRequired: "unsupported", urFidoStatusUnsupportedOption: "unsupported",
+		0x01: "",
+	} {
+		func() {
+			device.stateLock.Lock()
+			defer device.stateLock.Unlock()
+			device.status = status
+		}()
+		if _, err := provider.Register(t.Context()); !errors.Is(err, errUrFido) || refusedAs(err) != id {
+			t.Errorf("status %#x at registration: %q, want %q: %v", status, refusedAs(err), id, err)
+		}
+		if _, err := provider.Assert(t.Context(), handle.KeyId, []byte("m")); !errors.Is(err, errUrFido) || refusedAs(err) != id {
+			t.Errorf("status %#x at assertion: %q, want %q: %v", status, refusedAs(err), id, err)
+		}
+	}
+	// none is plugged in
+	provider.devices = func() ([]urFidoDevice, error) { return nil, nil }
+	if _, err := provider.Register(t.Context()); !errors.Is(err, sidecar.ErrPresenceUnavailable) || refusedAs(err) != "unsupported" {
+		t.Errorf("no key at registration: %v", err)
+	}
+	if _, err := provider.Assert(t.Context(), handle.KeyId, []byte("m")); !errors.Is(err, sidecar.ErrPresenceUnavailable) || refusedAs(err) != "unsupported" {
+		t.Errorf("no key at assertion: %v", err)
+	}
+}
+
 // An authenticator that verifies no user, or verifies one only by a PIN, which CTAP2's clientPIN would need, registers
 // and signs nothing; a device that holds no such credential is passed over.
 func TestFidoRefusesWithoutUserVerification(t *testing.T) {

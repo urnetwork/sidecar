@@ -149,6 +149,7 @@ func newTestSessionActHost(t *testing.T, world *testRecordWorld, act *testSessio
 		t.Fatal(err)
 	}
 	t.Cleanup(harness.Close)
+	harness.SetSingleWorkerForTest()
 	sources.Bind(harness)
 	harness.SetHost(&testSessionHost{directory: t.TempDir()})
 	continues, err := sidecar.NewSessionContinue(&sidecar.SessionContinueArgs{Reader: host.record.SessionReader(), Harness: harness, Live: host.live})

@@ -8221,7 +8221,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Answer: Only when it is true of the folders on this device too. While the device keeps a folder with unsaved work, the indicator says “Unsaved work”. Where the folders can’t be read, it says so.
     - The words are “Unsaved work” and “Couldn’t check for unsaved work” (DESIGN-UI.md, T1).
     - The desktop menu follows the same rule, and a message that a run would send and that waits for the person’s yes counts as something left (DESIGN-UI.md, D1).
-    - It is a condition of the first release. Written in the core and the sdk, in no app yet. Not tested and not joined yet (2026-12-24).
+    - It is a condition of the first release. Tested in the core and the sdk. The apps’ parts are written and not tested (2026-12-24).
 
 1274. **Do the forms of Git and sign-ins and of Unsaved work stand as built?**
     - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-24, “Accept the default/recommended answer to all questions until i say otherwise.”, and told them. They can change it.
@@ -8274,7 +8274,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
     - Answer: No, 1246 holds for a tuning’s runs too. On the compute balance and on the person’s own key, a run with a call that may have been paid isn’t played again by itself, neither after the person left the app on a phone nor after an outage. The tuning pauses, says what may have been charged, and waits for Go on.
     - On a plan and with a free model it goes on by itself, as in 1207.
-    - Not joined yet (2026-12-24).
+    - Written, not tested in the joined code yet (2026-12-24).
 
 1283. **What does a stopped answer from a private model cost?**
     - Statement: the owner’s own, 2026-12-24. Asked what an answer from a private model costs the person who stops it halfway, since we have to pay for it and its price is known only once it has ended: “Charge what was made (Recommended)”.
