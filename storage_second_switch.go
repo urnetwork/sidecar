@@ -89,8 +89,12 @@ func (self *storageSecondRun) changeOver(ctx context.Context) error {
 	self.component.merge.judgeLock.Lock()
 	defer self.component.merge.judgeLock.Unlock()
 	home, err := self.component.judgeMergeWithLock(ctx, self.service, self.network)
+	if self.migration.Second.Closed && !self.sent() {
+		// a change-over that was cut. The store here opens first, with a connection or without, and the next call begins anew
+		return self.reopenHome(ctx)
+	}
 	if err != nil {
-		return storageUpgradeMissing(err)
+		return err
 	}
 	switch home {
 	case storageMergeHomeInUse:
@@ -100,6 +104,9 @@ func (self *storageSecondRun) changeOver(ctx context.Context) error {
 		}
 		if !storageSecondDesignated(look) {
 			return self.begin(StorageMoveStageWait)
+		}
+		if err := self.checkRemoved(look); err != nil {
+			return err
 		}
 		goesOn, err := self.giveOver(ctx)
 		if err != nil || !goesOn {
@@ -139,10 +146,6 @@ func (self *storageSecondRun) giveOver(ctx context.Context) (goesOn bool, err er
 	if err := self.open(ctx); err != nil {
 		return false, err
 	}
-	// a change-over that was cut left them closed
-	if err := self.reopenHome(ctx); err != nil {
-		return false, err
-	}
 	for _, repo := range self.migration.Repos {
 		if repo.Finished() {
 			continue
@@ -159,6 +162,11 @@ func (self *storageSecondRun) giveOver(ctx context.Context) (goesOn bool, err er
 				return false, err
 			}
 		}
+	}
+	// the record says so first, so that no cut leaves something closed that nobody opens again
+	self.migration.Second.Closed = true
+	if err := self.save(); err != nil {
+		return false, err
 	}
 	closeCtx, cancel := context.WithTimeout(ctx, storageSecondCloseTimeout)
 	openWrites, err := self.service.writes.close(closeCtx)
@@ -204,7 +212,6 @@ func (self *storageSecondRun) giveClosed(ctx context.Context) (goesOn bool, err 
 		if repo.Finished() {
 			continue
 		}
-		// the record says so before the repo is closed, so that no cut leaves one closed that nobody opens again
 		repo.Step = SidecarMigrationStepCut
 		if err := self.save(); err != nil {
 			return false, err
@@ -289,21 +296,30 @@ func (self *storageSecondRun) compareClosed(ctx context.Context, repo *SidecarMi
 	return fmt.Errorf("%w: repo %s: %s", ErrStorageMigrateMismatch, repo.RepoId, key)
 }
 
-// Opens the repos here again that a change-over closed, before anything was sent. The store's log is taken back by the
-// judgement (settleMergedLog).
+// Opens the repos here again that a change-over closed, before anything was sent. It needs no connection. The store's log
+// is taken back by the judgement (settleMergedLog).
 func (self *storageSecondRun) reopenHome(ctx context.Context) error {
 	if self.migration.Second.Given || self.sent() {
 		return fmt.Errorf("%w: a store that was given over is never opened again", ErrStorageMigrationState)
 	}
-	if err := self.open(ctx); err != nil {
-		return err
+	var home *EvsClient
+	if self.move != nil {
+		home = self.move.source
+	} else {
+		clients, err := self.mover.sidecar.openStorageMergeSource(ctx, self.migration.Source.clone())
+		if err != nil {
+			return err
+		}
+		defer clients.Close()
+		home = clients.Evs
 	}
+	const unspecified = protocol.EvsStoreMode_EVS_STORE_MODE_UNSPECIFIED
 	for _, repo := range self.migration.Repos {
 		if repo.Step != SidecarMigrationStepCut && repo.Step != SidecarMigrationStepVerified {
 			continue
 		}
 		if repo.SourceCutId == nil {
-			object, err := self.move.source.Repo(repo.RepoId).object(ctx)
+			object, err := home.Repo(repo.RepoId).object(ctx)
 			if err != nil {
 				return err
 			}
@@ -315,11 +331,13 @@ func (self *storageSecondRun) reopenHome(ctx context.Context) error {
 				continue
 			}
 			// closed by a call whose answer was lost: the same call names its cut
-			if err := self.move.cutOver(ctx, repo); err != nil {
+			cutId, err := home.Repo(repo.RepoId).moveProtectedSource(ctx, self.migration.MigrationId, Id{}, protocol.EvsRepoState_EVS_REPO_MOVING, unspecified)
+			if err != nil {
 				return err
 			}
+			repo.SourceCutId = &cutId
 		}
-		if err := self.move.move(ctx, self.move.source, repo.RepoId, protocol.EvsRepoState_EVS_REPO_ACTIVE, protocol.EvsStoreMode_EVS_STORE_MODE_UNSPECIFIED); err != nil {
+		if _, err := home.Repo(repo.RepoId).moveProtectedSource(ctx, self.migration.MigrationId, *repo.SourceCutId, protocol.EvsRepoState_EVS_REPO_ACTIVE, unspecified); err != nil {
 			return err
 		}
 		repo.Step, repo.SourceCutId = SidecarMigrationStepCopied, nil
@@ -327,7 +345,8 @@ func (self *storageSecondRun) reopenHome(ctx context.Context) error {
 			return err
 		}
 	}
-	return nil
+	self.migration.Second.Closed = false
+	return self.save()
 }
 
 // Files the merge entry, with the writers of this device's sessions that the network's log doesn't know.

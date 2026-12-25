@@ -46,6 +46,8 @@ type SidecarMigrationSecond struct {
 	AskedSessionId *Id `json:"asked_session_id,omitempty"`
 	// Those of ReaderNames, as the person's yes was asked for them.
 	ReaderIds []Id `json:"reader_ids,omitempty"`
+	// The change-over began to close the store here, and it wasn't opened again since.
+	Closed bool `json:"closed,omitempty"`
 	// The merge entry stands: the store here is never opened again.
 	Given bool `json:"given,omitempty"`
 }
@@ -139,6 +141,10 @@ func (self *storageTeamMover) goOnSecond(ctx context.Context, engine *StorageMig
 		err = run.bringTogether(ctx)
 	default:
 		err = ErrStorageMigrationState
+	}
+	if err != nil && migration.Second.Given && ctx.Err() == nil {
+		// it only waits from now on, so this is the one place that says why
+		self.sidecar.log.Warningf("[storage]this device's storage isn't all with our servers yet: %s", err)
 	}
 	return storageUpgradeMissing(err)
 }

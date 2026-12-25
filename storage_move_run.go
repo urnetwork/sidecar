@@ -1081,6 +1081,13 @@ func (self *StorageMoves) await(job *storageMoveJob, interval time.Duration) {
 
 // The next step of the move, or what it waits for. An error ends the move as failed.
 func (self *StorageMoves) step(job *storageMoveJob, engine *StorageMigrationEngine, migration *SidecarMigration) (wait StorageMoveWait, needNanoUsd int64, err error) {
+	if migration.Stage == StorageMoveStageSwitch && migration.Second != nil && migration.Second.Closed {
+		// what a change-over closed on this device opens again, here or with our servers, whatever the files wait for
+		self.show(job, StorageMoveWaitNone, 0)
+		self.told(job.ctx, job, migration, false)
+		wait, err := self.runStep(job, engine, false)
+		return wait, 0, err
+	}
 	switch migration.Stage {
 	case StorageMoveStageAsk:
 		// it asks once more (storage_second_enter.go), and nothing runs until the person said yes
