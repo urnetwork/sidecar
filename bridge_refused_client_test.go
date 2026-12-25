@@ -106,8 +106,8 @@ type testBridgeIdentities struct {
 	stateLock sync.Mutex
 	current   map[Id][]byte
 	byClient  map[Id]testBridgeIdentityAnswer
-	// the asks api fails before it answers one
-	failures int
+	// how often api fails an ask before it answers it, by the ask's event
+	failures map[string]int
 }
 
 type testBridgeIdentityAnswer struct {
@@ -132,14 +132,24 @@ func (self *testBridgeIdentities) pair(t *testing.T, networkId Id, device testCo
 	return clientId
 }
 
+// Has api fail the next two asks of ask, "read" with the sidecar or "lookup" with the client, and no other's: each pass
+// of the binding fetcher asks for every binding its compile waits for too, the network owner's among them.
+func (self *testBridgeIdentities) failTwice(ask string) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.failures = map[string]int{ask: 2}
+}
+
 func (self *testBridgeIdentities) RoundTrip(request *http.Request) (*http.Response, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	unavailable := func() bool {
-		if self.failures == 0 {
+	// records the ask, and answers whether api fails it
+	unavailable := func(ask string) bool {
+		self.events.add(ask)
+		if self.failures[ask] == 0 {
 			return false
 		}
-		self.failures -= 1
+		self.failures[ask] -= 1
 		return true
 	}
 	answer := testBridgeIdentityAnswer{}
@@ -148,8 +158,7 @@ func (self *testBridgeIdentities) RoundTrip(request *http.Request) (*http.Respon
 		if err != nil {
 			return nil, err
 		}
-		self.events.add("read " + sidecarId.String())
-		if unavailable() {
+		if unavailable("read " + sidecarId.String()) {
 			return syntheticResponse(request, http.StatusServiceUnavailable, `{"error":"unavailable"}`, nil), nil
 		}
 		answer = testBridgeIdentityAnswer{sidecarId: sidecarId, signed: self.current[sidecarId]}
@@ -158,8 +167,7 @@ func (self *testBridgeIdentities) RoundTrip(request *http.Request) (*http.Respon
 		if err != nil {
 			return nil, err
 		}
-		self.events.add("lookup " + clientId.String())
-		if unavailable() {
+		if unavailable("lookup " + clientId.String()) {
 			return syntheticResponse(request, http.StatusServiceUnavailable, `{"error":"unavailable"}`, nil), nil
 		}
 		answer = self.byClient[clientId]
@@ -259,11 +267,7 @@ func TestADevicePairedAgainIsBoundAtItsFirstRefusal(t *testing.T) {
 	thirdClientId := identities.pair(t, world.net.networkId, world.peer, "the peer's third client", 3)
 	want = append(want, thirdClientId)
 	slices.SortFunc(want, Id.Cmp)
-	func() {
-		identities.stateLock.Lock()
-		defer identities.stateLock.Unlock()
-		identities.failures = 2
-	}()
+	identities.failTwice("lookup " + thirdClientId.String())
 	for 0 < len(world.clock.armed) {
 		<-world.clock.armed
 	}
@@ -331,13 +335,17 @@ func TestALinkTargetPairedAgainIsReadAtItsFirstRefusal(t *testing.T) {
 		return testBridgeEventCount(world, "read "+peerId.String())
 	}
 
+	// a pass of the compile before the peer's first client was known reads the peer too: it has, once this lookup is seen,
+	// and each later pass is of the compile that knows it
+	world.awaitRunTurn(component)
+	sink.refuse(firstClientId, peerId)
+	world.events.waitFor(t, "a lookup of the peer's first client", func(event string) bool {
+		return event == "lookup "+firstClientId.String()
+	})
+
 	// the peer paired again, with an api that is away twice
 	pairedClientId := identities.pair(t, world.net.networkId, world.peer, "the peer's second client", 2)
-	func() {
-		identities.stateLock.Lock()
-		defer identities.stateLock.Unlock()
-		identities.failures = 2
-	}()
+	identities.failTwice("read " + peerId.String())
 	for 0 < len(world.clock.armed) {
 		<-world.clock.armed
 	}
