@@ -26864,8 +26864,11 @@ token    {scp_<C>}tok projects sidecar_push_token at the revision {scp_<C>}tokre
 rate     per client, one wake per 10 s, plus one at the window's end if a hint arrived inside it; per APNs
          device 3 an hour (§18.7), per FCM device and topic 1 a minute; §6's hourly key for POST /sidecar/wake;
          counters under {wake_<C>}, each expiring within 1 h
-errors   429 and 5xx: at most 3 retries with backoff; APNs 410 or FCM UNREGISTERED tombstones the row only
-         while its revision equals the tokrev read with that token, then applies the tombstone (§18.7)
+errors   429 and 5xx: at most 3 retries with backoff, or after the vendor's Retry-After where that is longer, and
+         none past the entry's 60 s; an entry waits for its retry in the heap and never at a worker, so no vendor's
+         wait keeps another device's wake, and its window and cap are taken once; APNs 410 or FCM UNREGISTERED
+         tombstones the row only while its revision equals the tokrev read with that token, then applies the
+         tombstone (§18.7)
 metrics  by platform, topic and result, never ids or tokens; sized for twice Y2's 6,000 hints/s
 ```
 
