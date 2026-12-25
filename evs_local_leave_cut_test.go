@@ -638,7 +638,8 @@ func (self *evsTestPublisher) mainKeepsFiles(sync *evsTestSync) {
 // The same where the import had begun, and a stop came before its first push.
 func TestEvsQueueOfALeftDeviceKeepsABranchWhoseRefCameToKeepFiles(t *testing.T) {
 	own, sync := newEvsTestImporter(t)
-	own.mount.repo.git = evsTestGitFailingOnce(t, "rev-list", "kill -9 $$")
+	// the listing of the first push's commits: the one of the source's trees runs before the import begins
+	own.mount.repo.git = evsTestGitFailingOnce(t, "--first-parent", "kill -9 $$")
 	left := newEvsTestLeftPush(t, map[string]string{"edit.txt": "waiting"}, own)
 	left.leave(t)
 	if taken, stays, err := left.take(t); err == nil || taken || stays != 0 {

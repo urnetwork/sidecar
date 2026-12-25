@@ -80,11 +80,13 @@ func TestEvsLocalReplaySettlesOnceAConflictBranchWent(t *testing.T) {
 		local = publisher.commit(map[string]string{"a.txt": name + " local\n"}, tip)
 		device.hold(local)
 		device.moveLocal("refs/heads/main", &local)
-		tip = publisher.commit(map[string]string{"a.txt": name + "\n"}, tip)
-		if _, err := publisher.publish("main", &tip); err != nil {
+		// the publisher keeps the tip it is given, which the next round's commit must not write over
+		published := publisher.commit(map[string]string{"a.txt": name + "\n"}, tip)
+		if _, err := publisher.publish("main", &published); err != nil {
 			t.Fatal(err)
 		}
 		device.replay("main")
+		tip = published
 	}
 	if at := device.local("refs/heads/main"); at == nil || *at != local || !device.ref("main").SettleStopped {
 		t.Fatalf("main at the bound is %v", at)
