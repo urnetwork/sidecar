@@ -324,7 +324,8 @@ func (self *TlsCustomKeyFile) KeyFor(account *TlsCustomAccount) (*ecdsa.PrivateK
 // The file under account's own numbering, nil where neither of its keys is the one the row names. A row made anew for a
 // domain begins at key sequence 1, and the file it was made from is written with that number only after it
 // (CreateAccount), so a run that ended between the two leaves the row's key at another number. The thumbprint says that
-// it is the row's key; a next key the row does not record is left out.
+// it is the row's key. A next key after the row's stays after it, the row recording it or not: a change of the row's key
+// is owed while the file holds one (tlsCustomRolloverDue).
 func (self *TlsCustomKeyFile) numberedFor(account *TlsCustomAccount) *TlsCustomKeyFile {
 	if self.AccountUri != account.AccountUri {
 		return nil
@@ -337,7 +338,7 @@ func (self *TlsCustomKeyFile) numberedFor(account *TlsCustomAccount) *TlsCustomK
 	numbered.KeySeq, numbered.Next = account.KeySeq, nil
 	switch {
 	case matches(self.Key, account.KeyThumbprint):
-		if self.Next != nil && matches(self.Next.Key, account.NextKeyThumbprint) {
+		if self.Next != nil {
 			numbered.Next = &TlsCustomKeyFileNext{KeySeq: account.KeySeq + 1, Key: self.Next.Key}
 		}
 	case self.Next != nil && matches(self.Next.Key, account.KeyThumbprint):
@@ -548,6 +549,8 @@ func (self *TlsCustomDomainOrderer) accountKey(ctx context.Context, account *Tls
 		candidates = append(candidates, local)
 	}
 	for index, data := range candidates {
+		// the local copy is the file as it was read: numbered for the row, it may lack a key that the CA still takes
+		read := data
 		file, err := ParseTlsCustomKeyFile(data, account.Domain)
 		if err != nil {
 			continue
@@ -573,7 +576,7 @@ func (self *TlsCustomDomainOrderer) accountKey(ctx context.Context, account *Tls
 			}
 			file, keySeq, data = numbered, numbered.KeySeq, mustMarshalTlsCustomKeyFile(numbered)
 		}
-		self.deps.Keys.SetLocalKeyFile(account.Domain, data)
+		self.deps.Keys.SetLocalKeyFile(account.Domain, read)
 		if other != nil && repoCount <= index {
 			self.restoreKeyFile(ctx, account, other, key, data)
 		}
@@ -1599,14 +1602,13 @@ func (self *TlsCustomDomainOrderer) CreateAccount(ctx context.Context, domain st
 		KeyRepoId:     repoId,
 	})
 	var refusal *TlsCustomError
-	existed := errors.As(err, &refusal) && refusal.Refusal.Reason == TlsCustomRefusalExists
-	if existed {
+	if errors.As(err, &refusal) && refusal.Refusal.Reason == TlsCustomRefusalExists {
 		account, err = self.existingAccount(ctx, domain, key, file.AccountUri)
 	}
 	if err != nil {
 		return nil, err
 	}
-	if held, _ := file.KeyFor(account); held == nil || !existed && file.Next != nil {
+	if held, _ := file.KeyFor(account); held == nil {
 		// a new row begins at key sequence 1, whatever the file's was under the row before it, and a run may have ended
 		// between that row and this
 		numbered := file.numberedFor(account)
@@ -2031,7 +2033,7 @@ func (self *TlsCustomDomainOrderer) AccountStatus(ctx context.Context, domain st
 		if file, _, keySeq, err := self.accountKey(ctx, account); err == nil {
 			status.KeySeq = keySeq
 			if repos != nil {
-				status.RolloverDue, status.MayRoll = repos.RolloverDue(account.KeyRepoId, file.ShrunkAt)
+				status.RolloverDue, status.MayRoll = tlsCustomRolloverDue(repos, account, file)
 			}
 		}
 		statuses = append(statuses, status)
@@ -2489,16 +2491,27 @@ func (self *Sidecar) CreateTlsCustomSecretRepo(ctx context.Context, client *EvsC
 	return self.createSecretRepo(ctx, client, EvsCreateRepoArgs{OwnerMemberId: &memberId, Confirmed: confirmed})
 }
 
+// Whether a change of the key file gives account is due (17.2.13), and whether this desktop may make it: due in repos'
+// view, or begun and not made, where the file holds a next key and the row records none. The run that wrote the next key
+// ended before the row recorded it, or the change was given up. The file's shrunk_at is then the next key's already, so
+// it no longer says that a removed holder knows the key the CA takes.
+func tlsCustomRolloverDue(repos TlsCustomKeyRepos, account *TlsCustomAccount, file *TlsCustomKeyFile) (bool, bool) {
+	due, mayRoll := repos.RolloverDue(account.KeyRepoId, file.ShrunkAt)
+	begun := file.Next != nil && len(account.NextKeyThumbprint) == 0
+	return due || begun, mayRoll
+}
+
 // 17.2.13's change in a pass, due when the key file's repo's holders shrank since the key was made or its owner left
-// (owner decision 425): made now when this desktop may make it, so the first admin desktop online makes it within one
-// poll, a change in flight resumed the same way, and a due change it may not make, or may make only by moving the key
-// into another repo (ErrTlsCustomRollTarget), reported once a key sequence as rollover_due, which the server raises as
-// tls_account_rollover_due. Whether the account's key moved, so the pass orders nothing more under the old one.
+// (owner decision 425), or when one was begun and not made (tlsCustomRolloverDue): made now when this desktop may make
+// it, so the first admin desktop online makes it within one poll, a change in flight resumed the same way, and a due
+// change it may not make, or may make only by moving the key into another repo (ErrTlsCustomRollTarget), reported once
+// a key sequence as rollover_due, which the server raises as tls_account_rollover_due. Whether the account's key moved,
+// so the pass orders nothing more under the old one.
 func (self *TlsCustomDomainOrderer) rollover(ctx context.Context, report *TlsCustomPassReport, account *TlsCustomAccount, file *TlsCustomKeyFile) bool {
 	if self.deps.Repos == nil {
 		return false
 	}
-	due, mayRoll := self.deps.Repos.RolloverDue(account.KeyRepoId, file.ShrunkAt)
+	due, mayRoll := tlsCustomRolloverDue(self.deps.Repos, account, file)
 	inFlight := 0 < len(account.NextKeyThumbprint)
 	if !due && !inFlight {
 		return false

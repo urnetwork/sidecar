@@ -127,6 +127,11 @@ func (self *tlsCustomAccountApi) Account(ctx context.Context, args *TlsCustomAcc
 			return nil, &TlsCustomError{Status: http.StatusConflict, Refusal: TlsCustomRefusal{Reason: TlsCustomRefusalExists}}
 		}
 		self.row = &TlsCustomAccount{Domain: args.Domain, Ca: "letsencrypt", AccountUri: args.AccountUri, KeySeq: 1, KeyThumbprint: args.KeyThumbprint, KeyRepoId: args.KeyRepoId}
+	case TlsCustomAccountRollBegin:
+		self.row.NextKeyThumbprint, self.row.NextKeyRepoId = args.KeyThumbprint, args.KeyRepoId
+	case TlsCustomAccountRollEnd:
+		self.row.KeySeq, self.row.KeyThumbprint, self.row.KeyRepoId = self.row.KeySeq+1, self.row.NextKeyThumbprint, self.row.NextKeyRepoId
+		self.row.NextKeyThumbprint, self.row.NextKeyRepoId = nil, Id{}
 	case TlsCustomAccountRollAbort:
 		self.row.NextKeyThumbprint = nil
 		self.row.NextKeyRepoId = Id{}
@@ -273,7 +278,8 @@ func TestTlsCustomAccountLostToAnotherAdminEndsItsOwnAlone(t *testing.T) {
 
 // A creation finds the domain's own key file, at a later key sequence, where the row is not shown to it. The CA not
 // answering leaves the file as it is, since it may hold a live account's only keys. The CA answering for a key of it,
-// the current one or the next, keeps that account and that key, at key sequence 1 under the new row.
+// the current one or the next, keeps that account and that key, at key sequence 1 under the new row, and the next key
+// after a current one that the CA still takes, whose change is owed.
 func TestTlsCustomAccountCreateNeverOverwritesALiveKey(t *testing.T) {
 	for _, moved := range []bool{false, true} {
 		world := newTlsCustomAccountWorld(t)
@@ -305,8 +311,8 @@ func TestTlsCustomAccountCreateNeverOverwritesALiveKey(t *testing.T) {
 			t.Fatalf("next made %t: %+v, %v", moved, account, err)
 		}
 		file := world.file(t)
-		if file.KeySeq != 1 || file.Next != nil || !bytes.Equal(file.Key, liveDer) || file.ShrunkAt != 7 {
-			t.Errorf("next made %t: the file at key sequence %d does not hold the account's key alone", moved, file.KeySeq)
+		if file.KeySeq != 1 || (file.Next == nil) != moved || !bytes.Equal(file.Key, liveDer) || file.ShrunkAt != 7 {
+			t.Errorf("next made %t: the file at key sequence %d does not hold the account's key, and a next one only while it is owed", moved, file.KeySeq)
 		}
 		if key, keySeq := file.KeyFor(account); key == nil || keySeq != 1 {
 			t.Errorf("next made %t: the file's key is not the row's", moved)
@@ -373,6 +379,43 @@ func TestTlsCustomKeyChangeNeverMovesToAKeyTheRowDoesNotRecord(t *testing.T) {
 	}
 	if world.ca.keyChanges != 0 || !slices.Equal(world.api.ops, []string{TlsCustomAccountRollAbort}) {
 		t.Errorf("%d key changes at the CA, account operations %q", world.ca.keyChanges, world.api.ops)
+	}
+	world.orderer.deps.Repos = tlsCustomOwnRepos{}
+	if report, err := world.orderer.RunOnce(context.Background()); err != nil || len(report.Rolled) != 1 || world.ca.keyChanges != 1 {
+		t.Errorf("the pass after it: %+v, %v, %d key changes at the CA", report, err, world.ca.keyChanges)
+	}
+}
+
+// A key change whose run ended once the next key was in the file, before the row recorded it, is owed until it is made,
+// though the file's shrunk_at is the next key's already and nothing else says that it is due: at whatever number the file
+// stands, the account's status shows it and the next pass of a desktop that may make it does, once.
+func TestTlsCustomKeyChangeBegunIsOwedUntilItIsMade(t *testing.T) {
+	ctx := context.Background()
+	for _, keySeq := range []uint64{1, 3} {
+		world := newTlsCustomKeyChangeWorld(t)
+		world.orderer.deps.Repos = tlsCustomOwnRepos{}
+		row := world.api.row
+		row.NextKeyThumbprint, row.NextKeyRepoId = nil, Id{}
+		file := world.file(t)
+		file.KeySeq, file.Next.KeySeq = keySeq, keySeq+1
+		world.put(t, file)
+		known := slices.Clone(row.KeyThumbprint)
+		statuses, err := world.orderer.AccountStatus(ctx, tlsCustomAccountTestDomain, tlsCustomOwnRepos{})
+		if err != nil || len(statuses) != 1 || !statuses[0].RolloverDue || !statuses[0].MayRoll || statuses[0].KeySeq != 1 {
+			t.Fatalf("the file at %d: %+v, %v", keySeq, statuses, err)
+		}
+		if report, err := world.orderer.RunOnce(ctx); err != nil || !slices.Equal(report.Rolled, []string{tlsCustomAccountTestDomain}) {
+			t.Fatalf("the file at %d: %+v, %v", keySeq, report, err)
+		}
+		if row.KeySeq != 2 || bytes.Equal(row.KeyThumbprint, known) || !bytes.Equal(world.ca.accounts[row.AccountUri], row.KeyThumbprint) {
+			t.Errorf("the file at %d: the row at key sequence %d and the CA do not name one new key", keySeq, row.KeySeq)
+		}
+		if key, _ := world.file(t).KeyFor(row); key == nil || world.file(t).Next != nil {
+			t.Errorf("the file at %d: it does not hold the new key alone", keySeq)
+		}
+		if report, err := world.orderer.RunOnce(ctx); err != nil || 0 < len(report.Rolled) || world.ca.keyChanges != 1 {
+			t.Errorf("the file at %d: the pass after it %+v, %v, %d key changes at the CA", keySeq, report, err, world.ca.keyChanges)
+		}
 	}
 }
 
@@ -459,8 +502,11 @@ func TestTlsCustomKeyFileLeftAtAnotherSequenceStillOrders(t *testing.T) {
 			t.Fatalf("the file is at key sequence %d before the row is known", held.KeySeq)
 		}
 		file, key, keySeq, err := world.orderer.accountKey(ctx, world.api.row)
-		if err != nil || keySeq != 1 || file.KeySeq != 1 || file.Next != nil || !bytes.Equal(TlsCustomKeyThumbprint(&key.PublicKey), thumbprint) {
+		if err != nil || keySeq != 1 || file.KeySeq != 1 || (file.Next == nil) != moved || !bytes.Equal(TlsCustomKeyThumbprint(&key.PublicKey), thumbprint) {
 			t.Fatalf("next made %t: the file answers key sequence %d, %v", moved, keySeq, err)
+		}
+		if !bytes.Equal(world.keys.LocalKeyFile(tlsCustomAccountTestDomain), world.keys.files[world.repoId]) {
+			t.Errorf("next made %t: the local copy is not the file as it was read", moved)
 		}
 		if account, err := world.create(); err != nil || account.AccountUri != uri {
 			t.Fatalf("next made %t: the next run %+v, %v", moved, account, err)
