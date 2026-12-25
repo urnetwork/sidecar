@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -355,5 +356,54 @@ func TestHarnessReviewAttendedSendAnyway(t *testing.T) {
 	other := &HarnessAuthorizeRequest{Kind: SidecarActionDeliveryReview, Action: request.Action, Effect: request.Effect}
 	if err := call.releaseDelivery(t.Context(), other); !errors.Is(err, ErrHarnessReviewBlocked) {
 		t.Fatalf("another action was released as the one the person saw: %v", err)
+	}
+}
+
+// §49.5. The delivery that makes the run's first pass shows its reviewer all of it, against what the person asked: also what a
+// step's child or a prompt before it wrote, whose turns these are not. A file of these that is no text is named, and one that
+// is gone is none. The turns after it show what they wrote.
+func TestHarnessReviewShowsTheWholeFirstPass(t *testing.T) {
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	agent, ctx := world.agent(t, nil).(*harnessAgent), t.Context()
+	agent.startAmplifier()
+	for name, text := range map[string]string{"report.txt": "ready", "totals.txt": "12", "chart.png": "\xff\xfe"} {
+		if _, err := agent.workspace.WriteFile(name, []byte(text)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	agent.amplifier.files = map[string]bool{"report.txt": true}
+	d := &agent.delivery
+	d.asked, d.checkpoint, d.firstInHand = "Prepare the report", "first", true
+	d.first = map[string]bool{"report.txt": true, "totals.txt": true, "chart.png": true, "gone.txt": true}
+	reviewer := &harnessDeliveryReviewer{agent: agent}
+	agent.reviewer = reviewer
+	reviewer.task.Task.Request = "The totals are done."
+	names := func(input harnessReviewInput) []string {
+		names := []string{}
+		for _, file := range input.Result.Files {
+			names = append(names, file.Name)
+		}
+		return names
+	}
+	input, err := reviewer.input(ctx, "It is ready.", nil)
+	if err != nil || input.Task.Request != "Prepare the report" || !slices.Equal(names(input), []string{"report.txt", "totals.txt"}) || !strings.Contains(input.Evidence.Cut, "chart.png") ||
+		strings.Contains(input.Evidence.Cut, "gone.txt") {
+		t.Fatalf("the first pass is judged on %+v, %v", input, err)
+	}
+	if reviewer.files = input.reviewedFiles(); !reviewer.sameFiles(ctx) {
+		t.Fatal("the same first pass needs another check")
+	}
+
+	// the end check's answer is of the same turns
+	agent.followDelivery()
+	if input, err = reviewer.input(ctx, "It is filed.", nil); err != nil || input.Task.Request != "Prepare the report" || !slices.Equal(names(input), []string{"report.txt", "totals.txt"}) {
+		t.Fatalf("the end check's answer is judged on %+v, %v", input, err)
+	}
+
+	agent.followDelivery()
+	agent.startAmplifier()
+	agent.amplifier.files["report.txt"] = true
+	if input, err = reviewer.input(ctx, "It is noted.", nil); err != nil || input.Task.Request != "The totals are done." || !slices.Equal(names(input), []string{"report.txt"}) {
+		t.Fatalf("the turns after it are judged on %+v, %v", input, err)
 	}
 }

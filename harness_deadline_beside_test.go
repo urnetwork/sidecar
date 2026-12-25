@@ -288,8 +288,8 @@ func TestHarnessDeadlineLaterItemOfAWakeIsReviewed(t *testing.T) {
 }
 
 // §49.6. A first pass made over a prompt, a step's child and a wake is held whole, so an item that changes any of it is
-// reviewed as it is kept. A follow-up queued while the run worked adds to what the person asked, and its own answer shows
-// nothing of the item.
+// reviewed as it is kept. The answer that makes the pass is judged on all of it, against what the person asked. Each
+// follow-up queued while the run worked adds to that, also behind a wake, and its own answer shows nothing of the item.
 func TestHarnessDeadlineLaterItemIsHeldToTheWholeFirstPass(t *testing.T) {
 	const plan = `{"goal":"Prepare the report","done":"Every part parses","first_pass":["a","b","c"],"estimate":9,"deadline":"40 minutes","steps":[{"id":"a","title":"Totals","state":"doing","makes":["a.json"],"estimate":3},{"id":"b","title":"Charts","state":"todo","makes":["b.json"],"estimate":3},{"id":"c","title":"Summary","state":"todo","makes":["c.json"],"estimate":3}]}`
 	const asked = "Prepare the report in 40 minutes"
@@ -324,6 +324,18 @@ func TestHarnessDeadlineLaterItemIsHeldToTheWholeFirstPass(t *testing.T) {
 	log, release := harnessCollect(t, agent), make(chan struct{})
 	answer := harnessTextCall("The report is ready.")
 	answer.release = release
+	selection, err := agent.harness.modelEntry(ctx, agent.currentModel())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// each reviewer that a prompt starts without, as this host's model catalog names none
+	delivered := []string{}
+	agent.harness.turnHooks = append(agent.harness.turnHooks, testTurnStartHook(func(agent *harnessAgent) {
+		if agent.reviewer == nil {
+			agent.reviewer = &harnessDeliveryReviewer{agent: agent, model: selection, budget: &harnessReviewBudget{}, dispatch: testReviewDispatch(&delivered, pass)}
+			agent.reviewer.task.Task.Request = "The charts are done."
+		}
+	}))
 	world.router.script(harnessToolsCall([3]string{"c", "write", `{"path":"c.json","content":"{}"}`}), answer, harnessTextCall("They are rounded."))
 	if err := agent.deliverLater(ctx, "The charts are done.", true); err != nil {
 		t.Fatal(err)
@@ -341,12 +353,11 @@ func TestHarnessDeadlineLaterItemIsHeldToTheWholeFirstPass(t *testing.T) {
 		if !agent.delivery.first[name] {
 			t.Errorf("the first pass lacks %s: %v", name, agent.delivery.first)
 		}
+		if len(delivered) != 2 || !strings.Contains(delivered[0], `"request":"`+asked+`"`) || !strings.Contains(delivered[0], `"name":"`+name+`","content":"{}"`) || strings.Contains(delivered[1], name) {
+			t.Fatalf("with %s the deliveries were judged on %q", name, delivered)
+		}
 	}
 
-	selection, err := agent.harness.modelEntry(ctx, agent.currentModel())
-	if err != nil {
-		t.Fatal(err)
-	}
 	shown := []string{}
 	agent.reviewer = &harnessDeliveryReviewer{agent: agent, model: selection, budget: &harnessReviewBudget{}, dispatch: func(ctx context.Context, request *InferRequest, expected *InferCatalogResolution, receive func(*InferEvent)) error {
 		shown = append(shown, request.Messages[1].Text())

@@ -22588,7 +22588,7 @@ It changes no amplifier's rule but §42.13's: the mentor's delivery consult is s
 
 The Harness builds the reviewer's one call from three things and nothing else (D-IREV-2; Q-IREV-1):
 - **The task.** The person's request, as the run's first message holds it, and the program's goal, from its manifest (§29.4); a schedule's task as it was set.
-- **The result.** What the run would report done: its answer, and each file it wrote or changed, whole.
+- **The result.** What the run would report done: its answer, and each file it wrote or changed, whole. The delivery that makes §35.7's first pass shows all of that pass, also what a step's sub-agent or a turn before it wrote, against what the person asked, follow-ups included.
 - **The evidence.** The deterministic checks' output (§31.7): the diff, the test command and its output, the build's result; the sources a research result cites, fetched again by the Harness, not the run's copies; and the preview of each outward action the run would take, the message with its recipients, the pull request's diff and target, the payment's amount and payee, the share's scope.
 
 Never the transcript, the run's reasoning, its plan, its tool calls, the mentor's advice or criteria, its memory notes or the person's earlier sessions. §37's redactor runs over the call before it leaves, as over any model call, so a secret reaches it as its marker. Evidence past the reviewer's context is cut, with a line saying what was cut, and a reviewer may fail a result for missing evidence.
