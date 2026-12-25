@@ -18,7 +18,7 @@ func TestEvsAnswerLostInABrowser(t *testing.T) {
 	cut := func(cause error) error {
 		return failed(fmt.Errorf("%w: read: %w", ErrEvsReplyCut, cause))
 	}
-	fetch := errors.New(storeFetchFailed + "Failed to fetch")
+	fetch := errors.New("net/http: fetch() failed: TypeError: Failed to fetch")
 	for _, test := range []struct {
 		name          string
 		err           error
@@ -35,10 +35,10 @@ func TestEvsAnswerLostInABrowser(t *testing.T) {
 		{name: "a fetch that is no call to the store", err: fetch},
 		{name: "a refusal", err: &EvsError{Status: 503}},
 	} {
-		if lost := storeAnswerLostOn("darwin", test.err); lost != test.native {
+		if lost := (&evsHttp{}).answerLost(test.err); lost != test.native {
 			t.Errorf("%s is a lost answer on a Mac: %t", test.name, lost)
 		}
-		if lost := storeAnswerLostOn("js", test.err); lost != test.onWeb {
+		if lost := (&evsHttp{fetches: true}).answerLost(test.err); lost != test.onWeb {
 			t.Errorf("%s is a lost answer on a page: %t", test.name, lost)
 		}
 	}

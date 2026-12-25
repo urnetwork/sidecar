@@ -119,7 +119,7 @@ func (self *MailClient) readView() (*MailView, error) {
 
 // The view of one mailbox over the bound repos.
 func (self *MailClient) viewOf(mailboxId Id) (*MailView, error) {
-	_, parts, err := self.bound()
+	binding, parts, err := self.bound()
 	if err != nil {
 		return nil, err
 	}
@@ -137,7 +137,9 @@ func (self *MailClient) viewOf(mailboxId Id) (*MailView, error) {
 		PassAway: true,
 		Settings: self.settings.Store,
 	})
-	self.views[mailboxId] = view
+	if self.standsWithLock(binding) {
+		self.views[mailboxId] = view
+	}
 	return view, nil
 }
 

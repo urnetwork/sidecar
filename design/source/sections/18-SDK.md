@@ -481,8 +481,8 @@ type SidecarStorageStatus struct { // json in the C ABI and js; §5.4's SidecarS
 	CacheCapByteCount  int64  // 0 none
 	QueuedCount        int32  // the write queue: pushes waiting for the holder
 	QueuedByteCount    int64
-	LeftCount          int32  // changes made for a store that left this device, which its own cannot take; ExportLeft
-	                          // writes them out
+	LeftCount          int32  // changes made for a store that left this device, which the storage it uses now
+	                          // does not hold; ExportLeft writes them out
 	MigrationPending   bool   // the bar: local content outside the network's current store that this device holds,
 	                          // or whose holder it drives
 	MigrationCount     int32

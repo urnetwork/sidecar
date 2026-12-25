@@ -31,6 +31,7 @@ type storageEngineLogger struct {
 	Logger
 }
 
+// log for a held store's engines.
 func newStorageEngineLogger(log Logger) Logger {
 	return storageEngineLogger{Logger: log}
 }
