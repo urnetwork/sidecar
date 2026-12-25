@@ -30,14 +30,6 @@ var (
 	testHoldRepoId3   = mustTestHoldId("00000000-0000-0000-0000-0000000e0003")
 )
 
-func mustTestHoldId(idStr string) sidecar.Id {
-	id, err := sidecar.ParseId(idStr)
-	if err != nil {
-		panic(err)
-	}
-	return id
-}
-
 // A FakeBlobs and a HoldSet on one fake clock, with the default 5 s reread.
 func newTestHoldSet() (*sidecartest.FakeClock, *sidecartest.FakeBlobs, *sidecar.HoldSet) {
 	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
