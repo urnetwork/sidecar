@@ -314,6 +314,13 @@ func TestLogoutReadsARefusedRemovalInItsAnswer(t *testing.T) {
 		} else {
 			world.installAuthority(t, nil)
 		}
+		if !c.community {
+			// only a mode the device knows says that api ended the client by the log's entry
+			world.sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierTeam})
+			if mode := world.sidecar.PairedBridgeStorageMode(); mode != StorageModeHosted {
+				t.Fatalf("%s: the device's storage mode is %q", c.name, mode)
+			}
+		}
 		gone := map[string]string{"message": "Client does not exist."}
 		func() {
 			world.api.stateLock.Lock()
