@@ -116,7 +116,7 @@ var testMailMessageFields = map[string][]string{
 		"1 bytes entry_id", "2 string address", "3 string title", "4 string username", "5 string password",
 		"6 repeated string password_history", "7 VaultTotp totp", "8 repeated string urls", "9 string notes",
 		"10 repeated VaultUsedAt used_at", "11 uint64 created", "12 uint64 updated", "13 VaultEntryState state",
-		"14 VaultPasskey passkey",
+		"14 VaultPasskey passkey", "15 uint64 trashed",
 	},
 	// AN-8's passkeys (sdk-ui-mail-passkeys)
 	"VaultPasskey": {
@@ -510,7 +510,8 @@ func TestMailEnumNumbersStable(t *testing.T) {
 			want: map[string]int32{
 				"MAIL_OUTCOME_KIND_UNSPECIFIED": 0, "MAIL_OUTCOME_SENT": 1, "MAIL_OUTCOME_QUEUED": 2,
 				"MAIL_OUTCOME_DEFERRED": 3, "MAIL_OUTCOME_TOO_LARGE": 4, "MAIL_OUTCOME_REFUSED": 5,
-				"MAIL_OUTCOME_TLS_REFUSED": 6, "MAIL_OUTCOME_FAILED": 7, "MAIL_OUTCOME_UNCONFIRMED": 9,
+				"MAIL_OUTCOME_TLS_REFUSED": 6, "MAIL_OUTCOME_FAILED": 7, "MAIL_OUTCOME_CANCELLED": 8,
+				"MAIL_OUTCOME_UNCONFIRMED": 9,
 			},
 		},
 	}

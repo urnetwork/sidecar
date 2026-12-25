@@ -59,6 +59,16 @@ func newTestLoginEndWorld(t *testing.T) *testLoginEndWorld {
 	return world
 }
 
+// Gives the world's device its member's outbox, as a consented device has it: the burner's world binds no policy.
+func (self *testLoginEndWorld) mayQueue() {
+	self.client.stateLock.Lock()
+	defer self.client.stateLock.Unlock()
+	self.client.partsOverride = &testMailBurnerReplyParts{
+		mailSendTestParts: &mailSendTestParts{mailClientTestParts: self.parts.mailClientTestParts},
+		vaultParts:        self.parts,
+	}
+}
+
 // One message of shape to the burner, its sender's domain the one that passed at reception.
 func (self *testLoginEndWorld) deposit(shape *testMailUnsubscribeShape, subject string, domain string) {
 	self.t.Helper()
@@ -358,7 +368,9 @@ func TestLoginDoneABurnThatFailsKeepsTheLogin(t *testing.T) {
 func TestLoginDoneMailsAListThatTakesNoPost(t *testing.T) {
 	for _, sends := range []bool{true, false} {
 		world := newTestLoginEndWorld(t)
-		testMailSendBindOutbox(world.mailClientTestWorld, newTestMailOutboxSigner(world.device), testMailOutboxStanding(AbuseStandingStandard, true))
+		signer := newTestMailOutboxSigner(world.device)
+		world.mayQueue()
+		testMailSendBindOutbox(world.mailClientTestWorld, signer, testMailOutboxStanding(AbuseStandingStandard, true))
 		settings := *world.client.inboxSettings()
 		settings.LoginEnd = DefaultMailLoginEndSettings()
 		if !sends {
@@ -396,7 +408,7 @@ func TestLoginDoneMailsAListThatTakesNoPost(t *testing.T) {
 				if err != nil {
 					continue
 				}
-				verified, err := VerifySmtpOutboxEntry(file, func(sidecarId Id) []byte { return newTestMailOutboxSigner(world.device).publicKey() })
+				verified, err := VerifySmtpOutboxEntry(file, func(sidecarId Id) []byte { return signer.publicKey() })
 				if err == nil {
 					recipients = append(recipients, verified.Message.Recipients...)
 				} else {
