@@ -1,8 +1,8 @@
 //go:build !ios_extension && !sidecar_http && !js
 
 // What keeps a redaction open though no scan finds its value any more (DESIGN-COMPUTE §37.9; RECORD.md section 6.4): an
-// erasure the person made before, whose words the search index still lists; a copy of an erased entry that landed late; and
-// a device that has the rest to do and is away. Every value is made up.
+// erasure the person made before, whose words the search index still lists; one a device slept through; a copy of an erased
+// entry that landed late; and a device that has the rest to do and is away. Every value is made up.
 
 package sidecar_test
 
@@ -127,6 +127,61 @@ func TestRedactionWaitsForALateCopyThatStillOpens(t *testing.T) {
 	}
 	world.requireGone("violet key", laptop, desktop, phone)
 	testShareAlarms(t, laptop.testRecordDevice, desktop.testRecordDevice, phone.testRecordDevice)
+}
+
+// A tablet confirms a redaction, and sleeps. Before a device looks through the history the person erases the entry that
+// held the value, so no scan finds it. The tablet read no word of that erasure and shows the entry still, so the redaction
+// waits for it.
+func TestRedactionWaitsForAHolderThatSleptThroughThePersonsErasure(t *testing.T) {
+	world, _, devices, _ := testShareIndexed(t)
+	laptop, desktop := devices[0], devices[1]
+	phone, tablet := world.shareDevice(7, nil), world.shareDevice(9, nil)
+	for _, device := range []*testShareDevice{phone, tablet} {
+		if err := device.list.JoinKeysForTest(laptop.list); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ref := laptop.write(testRecordNote(nil, "the violet key"))[0]
+	// the phone decides, which may not rewrite, and no device that may is there yet
+	phone.redact("violet key")
+	for range 2 {
+		phone.attempt(1)
+		tablet.attempt(1)
+	}
+	if text := testShareNote(t, tablet.shown(ref.EntryId)); text != "the violet key" {
+		t.Fatalf("the tablet shows %q before it sleeps", text)
+	}
+	result, err := laptop.record.Eraser().Erase(t.Context(), &sidecar.RecordEraseArgs{
+		LogId: world.vaultId, EntryIds: []sidecar.Id{ref.EntryId}, Reason: sidecar.RecordErasureReasonPerson, Confirmed: true,
+	})
+	if err != nil || result.Index == nil || !result.Index.Completed {
+		t.Fatalf("the person's erasure: %+v, %v", result, err)
+	}
+	for range 8 {
+		laptop.attempt(1)
+		desktop.attempt(1)
+		phone.attempt(1)
+	}
+	waits := "Redacting: waits for " + tablet.sidecarId.String()[:8]
+	for _, device := range []*testShareDevice{laptop, desktop, phone} {
+		if said := device.progress().Text(); device.done() || said != waits {
+			t.Fatalf("while the tablet sleeps the person reads %q, want %q", said, waits)
+		}
+	}
+	for range 4 {
+		tablet.attempt(1)
+		laptop.attempt(1)
+		desktop.attempt(1)
+		phone.attempt(1)
+	}
+	if !laptop.done() || !desktop.done() || !phone.done() || !tablet.done() {
+		t.Fatalf("the redaction ends as %+v", laptop.progress())
+	}
+	if entry := tablet.shown(ref.EntryId); entry.State != sidecar.RecordEntryErased || len(entry.Body) != 0 {
+		t.Fatalf("the tablet has the entry as %v with %d bytes", entry.State, len(entry.Body))
+	}
+	world.requireGone("violet key", laptop, desktop, phone, tablet)
+	testShareAlarms(t, laptop.testRecordDevice, desktop.testRecordDevice, phone.testRecordDevice, tablet.testRecordDevice)
 }
 
 // Every device confirmed, and the one that rewrites the history went away before it was through. On a phone, which may not

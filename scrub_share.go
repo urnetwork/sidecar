@@ -36,6 +36,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"maps"
+	"math"
 	"slices"
 	"sync"
 	"time"
@@ -826,9 +827,9 @@ func (self *scrubShare) say(ctx context.Context, vault Id, body *protocol.Redact
 }
 
 // Confirms what device applied and the vault does not know yet: of applied, the values its list redacts, and every
-// erasure of a redaction its reader read, whose bodies went as it read them, or that a whole read since its name came
-// passed. Of refused, the values its full list cannot take, it says that instead, so the person reads why their redaction
-// waits for this device.
+// erasure of a redaction, or of another reason a sweep names, that its reader read, whose bodies went as it read them, or
+// that a whole read since its name came passed. Of refused, the values its full list cannot take, it says that instead, so
+// the person reads why their redaction waits for this device.
 func (self *scrubShare) confirm(ctx context.Context, vault Id, applied []*scrubShareValue, refused []*scrubShareValue) error {
 	id := self.record.writer.sidecarId
 	unread, passed := map[Id]uint64{}, []Id{}
@@ -841,7 +842,7 @@ func (self *scrubShare) confirm(ctx context.Context, vault Id, applied []*scrubS
 			at = self.syncCount
 		}
 		unread[erasureId] = at
-		if at < self.syncCount {
+		if at < self.syncCount || self.record.reader.otherErased(vault, erasureId) {
 			passed = append(passed, erasureId)
 		}
 	}
@@ -962,6 +963,8 @@ func (self *scrubShare) rewriteHistory(ctx context.Context, list *RedactionList,
 	uncovered := map[string][]Id{}
 	// when the last thing the vault waits for the rewrite of was said, and up to when the oldest finished scan read
 	waitedMillis, sinceMillis := int64(0), int64(-1)
+	// since when an entry erased for any other reason may have held a value of uncovered on a device that was away since
+	erasedMillis := int64(math.MaxInt64)
 	for id, entry := range values {
 		value := redacted[id]
 		if value == nil {
@@ -988,6 +991,8 @@ func (self *scrubShare) rewriteHistory(ctx context.Context, list *RedactionList,
 			for _, holder := range holders {
 				if confirm, ok := self.confirms.confirmed(holder.id, value); ok {
 					waitedMillis = max(waitedMillis, confirm.sinceMillis)
+					// what was there at the last finished scan, or erased before it, that scan read or named
+					erasedMillis = min(erasedMillis, max(swept, confirm.sinceMillis))
 				}
 			}
 		}
@@ -1074,21 +1079,21 @@ func (self *scrubShare) rewriteHistory(ctx context.Context, list *RedactionList,
 		// copy of an erased entry does; and the search index lists what was erased until its files are written again
 		return ErrRedactionHistoryLeft
 	}
-	return self.sweep(ctx, vault, redacted, uncovered, holders, made, result)
+	// no scan reads an entry erased before it, and a holder that read the vault last before the erasure has it still
+	var others []Id
+	if erasedMillis != math.MaxInt64 {
+		others = self.record.reader.othersErasedSince(vault, erasedMillis-settings.RewriteScanOverlapTimeout.Milliseconds())
+	}
+	return self.sweep(ctx, vault, redacted, uncovered, holders, slices.Concat(made, self.confirms.unconfirmed(holders, others)), result)
 }
 
 // Says, for each value of uncovered, that a whole scan found it nowhere: past which confirmations, which are its ids,
-// and which erasures the holders have still to confirm, made among them.
+// and that the holders have still to confirm erasureIds, each named once.
 func (self *scrubShare) sweep(ctx context.Context, vault Id, redacted map[string]*scrubShareValue, uncovered map[string][]Id,
-	holders []scrubHolder, made []Id, result *scrubRewritten) error {
+	holders []scrubHolder, erasureIds []Id, result *scrubRewritten) error {
 	limits := DefaultRecordBodySettings()
-	erasureIds := self.confirms.unconfirmed(holders)
-	for _, id := range made {
-		if !slices.Contains(erasureIds, id) {
-			erasureIds = append(erasureIds, id)
-		}
-	}
-	chunks := slices.Collect(slices.Chunk(erasureIds, limits.RedactionConfirmCount))
+	slices.SortFunc(erasureIds, Id.Cmp)
+	chunks := slices.Collect(slices.Chunk(slices.Compact(erasureIds), limits.RedactionConfirmCount))
 	if len(chunks) == 0 {
 		chunks = [][]Id{nil}
 	}

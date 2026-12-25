@@ -540,9 +540,10 @@ type recordReadLog struct {
 	entryIds      map[Id]*RecordReadEntry
 	// the erased entries an erasure of reason 2 named: they read expired (record_retention.go)
 	expiredEntryIds map[Id]bool
-	// the redactions' erasures read, by id, and every erasure whose newest ERASE says that more of it is to come, the
-	// search index's part (erasuresOpen)
+	// the redactions' erasures read, by id; those of any other reason that named entries, each with its first ERASE's time;
+	// and every erasure whose newest ERASE says that more of it is to come, the search index's part (erasuresOpen)
 	redactionErasureIds map[Id]bool
+	otherErasureMillis  map[Id]int64
 	openErasures        map[Id]*recordOpenErasure
 	// each stream's ref id and verified pushes, in version order
 	streamRefIds map[Id]Id
@@ -670,7 +671,7 @@ func (self *RecordReader) readLog(logId Id) *recordReadLog {
 			erasedEntryIds:  map[Id]bool{},
 			expiredEntryIds: map[Id]bool{},
 
-			redactionErasureIds: map[Id]bool{}, openErasures: map[Id]*recordOpenErasure{},
+			redactionErasureIds: map[Id]bool{}, otherErasureMillis: map[Id]int64{}, openErasures: map[Id]*recordOpenErasure{},
 
 			streamRefIds: map[Id]Id{},
 			streamPushes: map[Id][]*RecordReadPush{},

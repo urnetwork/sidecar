@@ -261,10 +261,10 @@ func (self *RedactionProgress) waits(open []recordOpenErasure, holders []scrubHo
 	}
 }
 
-// The erasures not every holder confirmed yet.
-func (self *scrubConfirms) unconfirmed(holders []scrubHolder) []Id {
+// The erasures not every holder confirmed yet: the redactions', and those among others.
+func (self *scrubConfirms) unconfirmed(holders []scrubHolder, others []Id) []Id {
 	ids := []Id{}
-	for _, erasureId := range self.redactions {
+	for _, erasureId := range slices.Concat(self.redactions, others) {
 		if slices.ContainsFunc(holders, func(holder scrubHolder) bool { return !self.erasures[holder.id][erasureId] }) {
 			ids = append(ids, erasureId)
 		}

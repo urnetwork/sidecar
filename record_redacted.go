@@ -520,6 +520,8 @@ func (self *recordReadLog) takeErasureWithLock(erasure *RecordStreamErasure, bod
 	}
 	if body.GetReason() == recordErasureReasonRedaction {
 		self.redactionErasureIds[id] = true
+	} else if _, held := self.otherErasureMillis[id]; !held && len(body.GetEntryIds()) != 0 {
+		self.otherErasureMillis[id] = erasure.TimeMillis
 	}
 	for _, key := range erasure.destroyedKeys() {
 		for _, open := range self.openErasures {
@@ -606,6 +608,38 @@ func (self *RecordReader) redactionsTaken(logId Id) []Id {
 		return nil
 	}
 	return slices.SortedFunc(maps.Keys(log.redactionErasureIds), Id.Cmp)
+}
+
+// The erasures of any reason but a redaction's that began in logId after sinceMillis, by id: a device that last read the
+// log before that may hold what they took.
+func (self *RecordReader) othersErasedSince(logId Id, sinceMillis int64) []Id {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	log := self.logs[logId]
+	if log == nil {
+		return nil
+	}
+	ids := []Id{}
+	for id, timeMillis := range log.otherErasureMillis {
+		if sinceMillis < timeMillis {
+			ids = append(ids, id)
+		}
+	}
+	slices.SortFunc(ids, Id.Cmp)
+	return ids
+}
+
+// Whether this reader read an ERASE in logId of erasureId, one of any reason but a redaction's: the bodies it names went
+// as it was read.
+func (self *RecordReader) otherErased(logId Id, erasureId Id) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	log := self.logs[logId]
+	if log == nil {
+		return false
+	}
+	_, read := log.otherErasureMillis[erasureId]
+	return read
 }
 
 // keys without those an ERASE of logId took already, as this reader read them.
