@@ -6355,6 +6355,8 @@ listener:<selector>      dial: each listed socket and map entry of the subjects 
 
 **Amended by the owner 2026-11-24 (QD-1389, a question the build raised).** What action word does a rule on `compute:buy` take, which §16.2 names none for? *Answer:* `buy`, as acl.proto declares it (`ACL_ACTION_BUY` = 12): `{"src": [...], "dst": ["compute:buy"], "allow": ["buy"]}`, one word for buying credits, redeeming a code and setting auto-renew. Why: one word covers §16.2's one row, and the value is already numbered in its place. DESIGN.md's §8.4 names it since the tenth fold (track dr18-compute-fences).
 
+**A rule's shapes (QD-1890, QD-2124).** A `compute:enclave` rule that names `shapes` lets its subjects create those alone, and holds back no `admin`; one that names none creates every shape the block's `enclave_shapes` allows (§16.4). Where several rules let a member create, each gives its own shapes. The shapes are in the signed rows, sorted, as `AclRule.enclave_shapes` at field 15 (DESIGN §8.8), as well as in the device's local policy, so the broker, which reads the rows alone, refuses a create of another shape as the device does. api sees them as it sees the block's list (api-7). The field joins `compute_policy` before that feature's first release, with no new bit, as `programs_share` did: a document that names no shapes compiles the rows it did, and a reader built before the field stops on the first base whose document names some, since the rows it compiles differ (§16.6).
+
 ### 16.3 Outward actions
 
 **Attached requests.** For kind 24, rule 17 covers both tainted starts and steers, counting MCP sends as tainted. Bind the full review in §7.12 with `DeviceActionFields`, including follow-ups (mode 3).

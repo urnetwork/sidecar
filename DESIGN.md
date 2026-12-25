@@ -9522,6 +9522,8 @@ message AclRule {
   repeated AclTarget via = 12;            // a route rule's via subjects (Via subjects; owner decision 344)
   bool open_routes = 13;                  // a publish has an optional or public route
   AclVisitorPays visitor_pays = 14;       // a publish's (§13.7)
+  repeated string enclave_shapes = 15;    // a compute:enclave rule's shapes, sorted; none for every shape
+                                          // (DESIGN-COMPUTE.md §16.2, §16.6)
 }
 message AclPortRange {                    // a grant's port range on the device alone, never in rows
   uint32 protocol = 1;                    // the IP protocol number; 0 any
