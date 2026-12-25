@@ -38,6 +38,7 @@ type testEraseTurnsWorld struct {
 	index           *sidecar.RecordEraseTestIndex
 	laptop, desktop *sidecar.SidecarRecord
 	tap             *testEraseIndexTap
+	runId           sidecar.Id
 	entry, note     *sidecar.RecordEntryRef
 	turns           [][16]byte
 }
@@ -52,6 +53,7 @@ func newTestEraseTurnsWorld(t *testing.T, turnCount int, documentCount int) *tes
 	world.tap = testEraseIndexTapOn(laptop, world.index)
 	testEraseIndexTapOn(desktop, world.index)
 	runId := sidecar.NewId()
+	world.runId = runId
 	world.runs.StartRun(runId)
 	world.laptop, world.desktop = testEraseIndexOpen(laptop, world.index), testEraseIndexOpen(desktop, world.index)
 	settings := sidecar.DefaultRecordEraserSettings()
@@ -184,22 +186,31 @@ func TestRecordEraseInPartsTakenUpByAnotherDevice(t *testing.T) {
 	}
 }
 
-// A run erased whole, an erasure an entry here: the first one's re-entry gives the index each turn back, for the entry
-// that still holds them, and the last one takes them all.
+// A run erased whole, an erasure an entry here. The note's lists the note alone, since no card folds a note (RECORD.md
+// 7.4's sources). The change's lists the card and each turn, and its re-entry gives the index all of them back, for the
+// transcript that still holds them. The transcript's takes them all.
 func TestRecordEraseOfARunOfMoreTurnsThanTheSetHolds(t *testing.T) {
+	ctx := t.Context()
 	world := newTestEraseTurnsWorld(t, 11, 3)
 	settings := sidecar.DefaultRecordEraserSettings()
 	settings.CutDocumentCount, settings.CutPartCount, settings.EntryCount = 3, 6, 1
 	world.laptop.SetEraserSettingsForTest(settings)
+	change := testRecordAppend(t, world.laptop, testEraseVaultRunDrafts(&world.runId, "internal/quokkazebra.go")[1])
+	if err := world.laptop.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
 	args := world.args()
-	args.EntryIds = []sidecar.Id{world.note.EntryId, world.entry.EntryId}
-	results, err := world.laptop.Eraser().EraseAll(t.Context(), args)
-	if err != nil || len(results) != 2 {
+	args.EntryIds = []sidecar.Id{world.note.EntryId, change.EntryId, world.entry.EntryId}
+	results, err := world.laptop.Eraser().EraseAll(ctx, args)
+	if err != nil || len(results) != 3 {
 		t.Fatalf("%d erasures: %v", len(results), err)
 	}
-	for _, result := range results {
-		if result.Index == nil || !result.Index.Completed || result.Index.DocumentCount < 12 {
-			t.Fatalf("an erasure of the run: %+v", result.Index)
+	for i, want := range []struct {
+		documentCount, enteredCount int
+	}{{documentCount: 1}, {documentCount: 12, enteredCount: 12}, {documentCount: 12}} {
+		index := results[i].Index
+		if index == nil || !index.Completed || index.DocumentCount != want.documentCount || index.EnteredCount != want.enteredCount {
+			t.Fatalf("erasure %d of the run, want %+v: %+v", i, want, index)
 		}
 	}
 	if held := world.held(); held != 0 {
