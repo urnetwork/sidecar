@@ -12,7 +12,10 @@
 //
 //	skip         an end is a platform client (urnetwork-edge) or the control id, or the network the rule reads has
 //	             no head row, or keeps its log in a local store while its head row still stands, as a downgrade does
-//	             until the grace pass reaches it (D-ACL-26): today's path, untouched, class data (R-ACL-8)
+//	             until the grace pass reaches it (D-ACL-26): today's path, untouched, class data (R-ACL-8), but that a
+//	             hosted device gets no Network contract to a sidecar there either, a refusal that is no policy
+//	             (§8.10's Community paragraph, I-10); toward a client no sidecar acts through, a hosted proxy keeps
+//	             what it had before sidecars
 //	Network a→b  both ends in one network with a head row:
 //	  hosted     a is §18's hosted device: refused (I-10)
 //	  self       a and b act as one subject (D-ACL-3): data, a subject reaching itself
@@ -459,7 +462,7 @@ func (self *AclContractGate) decide(request *AclContractRequest, now time.Time) 
 	networkId := source.NetworkId
 	nowMs := now.UnixMilli()
 	if _, found := (*heads)[networkId]; !found {
-		return self.withShareRow(request, nil, *heads, nowMs, aclContractSkip(AclContractReasonNoHead))
+		return self.withShareRow(request, nil, *heads, nowMs, aclContractNoPolicy(request))
 	}
 	snapshot, status := self.states.State(networkId)
 	if status == AclGateLocalStore {
@@ -468,7 +471,7 @@ func (self *AclContractGate) decide(request *AclContractRequest, now time.Time) 
 		// alone (D-ACL-26), or its devices would reach nothing until the pass. The load asked here takes a network that
 		// has just come back to api's log
 		self.states.Changed(networkId)
-		return self.withShareRow(request, nil, *heads, nowMs, aclContractSkip(AclContractReasonNoHead))
+		return self.withShareRow(request, nil, *heads, nowMs, aclContractNoPolicy(request))
 	}
 	if status != AclGateLoaded || snapshot == nil || snapshot.Acl == nil {
 		self.states.Changed(networkId)
@@ -482,6 +485,16 @@ func (self *AclContractGate) decide(request *AclContractRequest, now time.Time) 
 		return verdict
 	}
 	return self.withShareRow(request, snapshot.Acl, *heads, nowMs, snapshot.Acl.contractPublic(networkId, request, nowMs))
+}
+
+// The verdict of a source network whose policy no gate holds (D-ACL-26): membership alone, so today's path, but for the
+// refusal of a hosted device's Network contract to a sidecar (I-10), which is no policy and holds in every network.
+func aclContractNoPolicy(request *AclContractRequest) AclContractVerdict {
+	source, destination := &request.Source, &request.Destination
+	if source.Hosted && destination.NetworkId == source.NetworkId && (destination.SidecarId != (Id{}) || destination.SidecarHeld) {
+		return aclContractRefuse(source.NetworkId, AclContractReasonHosted, AclDecision{})
+	}
+	return aclContractSkip(AclContractReasonNoHead)
 }
 
 // The rule for a Network contract, both ends in networkId.
