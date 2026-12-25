@@ -100,8 +100,10 @@ type checkRun struct {
 	// Application records in each direction, in order.
 	clientRecords [][]byte
 	serverRecords [][]byte
-	closed        bool
-	parts         []*acceptedPart
+	// 1.2's explicit nonces in the server's protected records so far.
+	serverNonces map[string]bool
+	closed       bool
+	parts        []*acceptedPart
 	// The edge's state over parts (DESIGN-DETAILS 3.2.5): the next record a part opens, the server
 	// records covered, the replies proven and commands opened, the mode, k, the carry the next scan
 	// opens and DATA's octets so far.
@@ -184,6 +186,10 @@ func (self *checkRun) step(event *Event) {
 		case err != nil:
 			self.fail("E1", 0, err)
 		case recordType == recordApplicationData:
+			if shake.version == versionTls12 && self.repeatsNonce(event.ServerRecord) {
+				self.fail("E3", 0, errors.New("a server record under a nonce the server used before"))
+				return
+			}
 			self.serverRecords = append(self.serverRecords, event.ServerRecord)
 		case recordType == recordAlert && shake.version == versionTls12:
 			self.closed = true
@@ -209,6 +215,23 @@ func (self *checkRun) step(event *Event) {
 			self.release()
 		}
 	}
+}
+
+// Notes a 1.2 server record's explicit nonce, and says whether the server's Finished or an earlier record had it.
+func (self *checkRun) repeatsNonce(record []byte) bool {
+	const end = recordHeaderBytes + explicitNonceBytes
+	if len(record) < end {
+		return false
+	}
+	if self.serverNonces == nil {
+		self.serverNonces = map[string]bool{string(self.shake.serverFinished12[recordHeaderBytes:end]): true}
+	}
+	nonce := string(record[recordHeaderBytes:end])
+	if self.serverNonces[nonce] {
+		return true
+	}
+	self.serverNonces[nonce] = true
+	return false
 }
 
 // Server records the 1.3 flight check found after the server's Finished are application records.
