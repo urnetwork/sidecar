@@ -65,6 +65,9 @@ type DnsClientSettings struct {
 	ResyncInterval time.Duration
 	// The least time between two refetches hints ask for, so a burst of hints costs one fetch.
 	HintRefetchMinInterval time.Duration
+	// How long the hint loop waits after a fetch that failed before it fetches again, twice as long after each further
+	// one and never past ResyncInterval: 1 minute. Non-positive waits the whole ResyncInterval.
+	FailedRefetchInterval time.Duration
 	// How many times one call asks for its service token again after a failure that may change, as
 	// sidecarServiceTokenRefusalOf reads §7.8's answers: no answer from api, its 429 or 5xx, a keychain still locked,
 	// no api yet. 3, as gkm's client asks (GkmSettings.ExchangeRetryCount). Each waits the exchange's retry_after,
@@ -86,6 +89,7 @@ func DefaultDnsClientSettings() *DnsClientSettings {
 		ReplyMaxByteCount:      4 * 1024 * 1024,
 		ResyncInterval:         time.Hour,
 		HintRefetchMinInterval: time.Second,
+		FailedRefetchInterval:  time.Minute,
 		ExchangeRetryCount:     3,
 		ExchangeRetryWait:      time.Second,
 		ExchangeRetryMaxWait:   10 * time.Second,

@@ -478,6 +478,64 @@ func TestDnsClientHintLoopReadsTheZoneAfterAWrite(t *testing.T) {
 	}
 }
 
+// A fetch the hint loop could not finish is made again by the loop, a minute on and then twice as long each time, never
+// past the resync: a hint brings no second wake, and until the zone is read the receiver's custom mail policies rest. A
+// fetch that lands ends the waits at the hour again.
+func TestDnsClientHintLoopRefetchesAfterAFailedFetch(t *testing.T) {
+	networkId := NewId()
+	block := newTestDnsBlock(testDnsClientZone(networkId, 3))
+	clock := newTokenTestClock()
+	client := newTestDnsClient(t, block, clock, networkId)
+	failing := &testDnsZoneFailure{block: block, failCount: 7}
+	client.transport = failing
+	var callback PushNoticeFunction
+	err := client.SubscribeHints(context.Background(), func(topic string, function PushNoticeFunction) (func(), error) {
+		callback = function
+		return func() {}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// the loop's wait, then for each fetch its request's timeout, the pause after it and the loop's next wait
+	armed := 1
+	if wait := clock.awaitArmed(t, armed); wait != time.Hour {
+		t.Fatalf("with no fetch yet the loop waits %s", wait)
+	}
+	callback(PushNotice{Topic: PushTopicDns, Version: 4, Kind: uint32(protocol.MessageType_DNS_ZONE_CHANGED)})
+	block.setZoneVersion(4)
+	for index, want := range []time.Duration{1, 2, 4, 8, 16, 32, 60, 60} {
+		armed += 3
+		if wait := clock.awaitArmed(t, armed); wait != want*time.Minute {
+			t.Fatalf("after fetch %d the loop waits %s, want %s", index+1, wait, want*time.Minute)
+		}
+		if (client.Version() == 4) != (index == 7) {
+			t.Fatalf("after fetch %d the zone is at %d", index+1, client.Version())
+		}
+		clock.Advance(want * time.Minute)
+	}
+}
+
+// A transport whose first failCount requests get no answer.
+type testDnsZoneFailure struct {
+	block *testDnsBlock
+
+	stateLock sync.Mutex
+	failCount int
+}
+
+func (self *testDnsZoneFailure) RoundTrip(request *http.Request) (*http.Response, error) {
+	fails := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.failCount -= 1
+		return 0 <= self.failCount
+	}()
+	if fails {
+		return nil, errors.New("connection refused")
+	}
+	return self.block.RoundTrip(request)
+}
+
 // A dns_set action of value at owner.
 func testDnsClientAction(t *testing.T, owner string, value string) *StoredCanonicalAction {
 	t.Helper()
