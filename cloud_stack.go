@@ -357,6 +357,16 @@ func (self *cloudVaultStackStore) judge(place *enclaveSettingsPlace, stackId Id)
 		}
 		return claim, nil
 	}
+	judge.join = func(newer any, older any) any {
+		newerClaim, _ := newer.(CloudStackClaim)
+		olderClaim, _ := older.(CloudStackClaim)
+		if newerClaim.Record != nil {
+			return newerClaim
+		}
+		// what stands above the older record says it was taken away
+		olderClaim.Removed = olderClaim.Removed || newerClaim.Removed
+		return olderClaim
+	}
 	return judge
 }
 
