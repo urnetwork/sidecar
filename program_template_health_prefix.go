@@ -7,6 +7,7 @@ package sidecar
 
 import (
 	"bytes"
+	"slices"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -60,6 +61,9 @@ func (self templateHealthPosition) before(next templateHealthPosition) bool {
 // stream and header checks. Retain the actual request and decision bytes.
 type templateHealthPrefix struct {
 	schedule programScheduleCatalog
+	// Every request the observation saw under the approval's id, and the one it rests on: the first, until
+	// verifiedObservation settles it.
+	requests []*RecordReadEntry
 	request  *RecordReadEntry
 	// Every decision and cancel of the request that the observation saw, whoever filed it, and the decision it rests on:
 	// the first, until approved settles it.
@@ -148,8 +152,7 @@ func (self *templateHealthOrigin) prefix(log *recordReadLog, pins *recordPins, a
 			continue
 		}
 		position, part := templateHealthPositionOf(entry, log.logId)
-		answers := entry.Kind() == RecordKindApprovalCancel || entry.Kind() == RecordKindApprovalDecision
-		if part == nil && !(answers && templateHealthReads(entry)) {
+		if part == nil && (entry.Kind() == RecordKindProgramSchedule || !templateHealthReads(entry)) {
 			return nil, ErrProgramStandingHistoryUnproved
 		}
 		if at.before(position) {
@@ -176,10 +179,17 @@ func (self *templateHealthOrigin) prefix(log *recordReadLog, pins *recordPins, a
 				entryId: entry.EntryId, leaf: entry.Leaf, actionId: entry.Header.Header.GetActionId(), writtenMillis: entry.Header.Header.GetTimeMillis(),
 			})
 		case RecordKindApproval:
-			if !included || prefix.request != nil || proto.Unmarshal(entry.Body, &protocol.ApprovalRequest{}) != nil {
+			if proto.Unmarshal(entry.Body, &protocol.ApprovalRequest{}) != nil {
 				return nil, ErrProgramStandingHistoryUnproved
 			}
-			prefix.request = entry
+			if !included {
+				// another's under the same id, deposited or filed later: the member's approval binds the bytes it answered
+				continue
+			}
+			prefix.requests = append(prefix.requests, entry)
+			if prefix.request == nil {
+				prefix.request = entry
+			}
 		case RecordKindApprovalCancel, RecordKindApprovalDecision:
 			if _, ok := recordAnswerApprovalId(entry); !ok {
 				return nil, ErrProgramStandingHistoryUnproved
@@ -408,23 +418,27 @@ func (self programHistory) verifiedObservation(log *recordReadLog, pins *recordP
 	if err != nil {
 		return false
 	}
-	request, _ := templateHealthPositionOf(prefix.request, vault)
 	activation, _ := templateHealthPositionOf(records[active.entryId], vault)
 	claim, _ := templateHealthPositionOf(records[proof.ClaimId], vault)
 	// Exact committed references, never version numbers, link an activation
 	// to a different writer's decision or a claim to its activation.
-	if !proof.contains(request) || !proof.contains(activation) || !proof.contains(claim) ||
-		request.writer == activation.writer && !request.before(activation) ||
+	if !proof.contains(activation) || !proof.contains(claim) ||
 		activation.writer == claim.writer && !activation.before(claim) || !claim.before(at) ||
 		claim.writer != entry.writer || claim.sequence >= at.sequence {
 		return false
 	}
-	return prefix.approved(state, func(answer *RecordReadEntry) bool {
-		decision, _ := templateHealthPositionOf(answer, vault)
-		if !proof.contains(decision) || decision.writer == activation.writer && !decision.before(activation) {
-			return false
-		}
-		approval, err := prefix.approval(state, member, time.UnixMilli(part.TimeMillis), active, head)
-		return err == nil && self.coveredTemplate(previous, approval)
+	stands := func(entry *RecordReadEntry) bool {
+		position, _ := templateHealthPositionOf(entry, vault)
+		return proof.contains(position) && (position.writer != activation.writer || position.before(activation))
+	}
+	return slices.ContainsFunc(prefix.requests, func(request *RecordReadEntry) bool {
+		prefix.request = request
+		return stands(request) && prefix.approved(state, func(decision *RecordReadEntry) bool {
+			if !stands(decision) {
+				return false
+			}
+			approval, err := prefix.approval(state, member, time.UnixMilli(part.TimeMillis), active, head)
+			return err == nil && self.coveredTemplate(previous, approval)
+		})
 	})
 }
