@@ -76,7 +76,8 @@ func (self *goAppTestDevice) follow(args map[string]any) (ask func() []*wire.Wat
 	}, sha256
 }
 
-// Runs the file with leave to read and write everything in the repo.
+// Runs the file with leave to read and write everything in the repo. The leave is this very file's, so nothing is kept of
+// one before it.
 func (self *goAppTestDevice) runWithLeave(sha256 string) {
 	t := self.world.t
 	t.Helper()
@@ -86,7 +87,7 @@ func (self *goAppTestDevice) runWithLeave(sha256 string) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	self.run("all")
+	self.run()
 }
 
 func (self *goAppTestDevice) liveRun() *goAppRun {
@@ -277,7 +278,7 @@ func TestGoAppGoesOnFromTheVersionItHandled(t *testing.T) {
 
 	// it handled the first of the two, and stopped in the second
 	args["since"] = events[0].Version
-	device.run("all")
+	device.run()
 	if got, want := goAppWatchText(ask()), []string{"created b", "created c"}; !slices.Equal(got, want) {
 		t.Errorf("it was told %v, want %v", got, want)
 	}
@@ -285,7 +286,7 @@ func TestGoAppGoesOnFromTheVersionItHandled(t *testing.T) {
 	world.storage.stateLock.Lock()
 	world.storage.forgotten = len(world.storage.changes)
 	world.storage.stateLock.Unlock()
-	device.run("all")
+	device.run()
 	if got, want := goAppWatchText(ask()), []string{"rescan"}; !slices.Equal(got, want) {
 		t.Errorf("a log that doesn't reach back told %v, want %v", got, want)
 	}
