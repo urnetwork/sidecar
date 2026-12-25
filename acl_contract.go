@@ -27,7 +27,9 @@
 //	share a→b    a's network and a sidecar b's both have head rows, and a non-companion's two halves hold, each in
 //	             its own network's state: a reaches network:b's and network:a's reaches b (§8.11, acl_share.go): data,
 //	             Reason share, which CreateContract settles as FriendsAndFamily; read before the Public rule, since a
-//	             share is no Public contract
+//	             share is no Public contract. Where the policy of either network is its own devices' (D-ACL-26), nothing
+//	             here holds that half: the verdict is the one without a share, and NeedsShareRow asks CreateContract
+//	             whether api's share row binds the two (ShareRow)
 //	Public a→b   a's network has a head row: a non-companion from a declared no-egress client (§20.8), from a sidecar
 //	             §8.6 hard-denies or a suspended client, or from a subject in exits or none (§17.8, D-BRIDGE-13) is
 //	             refused; anything else is data
@@ -247,6 +249,8 @@ type AclContractVerdict struct {
 	// a reply's verdict should no origin stand
 	noOrigin       AclContractOutcome
 	noOriginReason AclContractReason
+	// whether the pair is a share's should api's share row bind its two networks (NeedsShareRow)
+	shareRow bool
 }
 
 // Whether the contract may go on as the verdict stands: a skip or an allow. A reply first needs Origin.
@@ -453,8 +457,9 @@ func (self *AclContractGate) decide(request *AclContractRequest, now time.Time) 
 	}
 	// a Network contract is its network's to judge, and a Public one its source network's egress rules'
 	networkId := source.NetworkId
+	nowMs := now.UnixMilli()
 	if _, found := (*heads)[networkId]; !found {
-		return aclContractSkip(AclContractReasonNoHead)
+		return self.withShareRow(request, nil, *heads, nowMs, aclContractSkip(AclContractReasonNoHead))
 	}
 	snapshot, status := self.states.State(networkId)
 	if status == AclGateLocalStore {
@@ -463,13 +468,12 @@ func (self *AclContractGate) decide(request *AclContractRequest, now time.Time) 
 		// alone (D-ACL-26), or its devices would reach nothing until the pass. The load asked here takes a network that
 		// has just come back to api's log
 		self.states.Changed(networkId)
-		return aclContractSkip(AclContractReasonNoHead)
+		return self.withShareRow(request, nil, *heads, nowMs, aclContractSkip(AclContractReasonNoHead))
 	}
 	if status != AclGateLoaded || snapshot == nil || snapshot.Acl == nil {
 		self.states.Changed(networkId)
 		return aclContractRefuse(networkId, AclContractReasonNotLoaded, AclDecision{})
 	}
-	nowMs := now.UnixMilli()
 	if destination.NetworkId == networkId {
 		return snapshot.Acl.contractNetwork(networkId, request, nowMs)
 	}
@@ -477,7 +481,7 @@ func (self *AclContractGate) decide(request *AclContractRequest, now time.Time) 
 	if verdict, shared := self.decideShare(request, snapshot.Acl, *heads, nowMs); shared {
 		return verdict
 	}
-	return snapshot.Acl.contractPublic(networkId, request, nowMs)
+	return self.withShareRow(request, snapshot.Acl, *heads, nowMs, snapshot.Acl.contractPublic(networkId, request, nowMs))
 }
 
 // The rule for a Network contract, both ends in networkId.
