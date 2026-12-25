@@ -15792,13 +15792,13 @@ vouch     a device that starts at a newer base than an EvsMoved's pin takes it o
                     inbox's keys (§10.6), and the person may go on all the same. A device's sign-out names them too
           lost      the revocation of a lost or stolen device waits for nothing: its plan names those repos, it is
                     signed at once, and the device that signed it signs for them as soon as it has read it, before the
-                    base its bridge block takes
+                    base its bridge block takes. The plan asks the store within MovedAgainWait in all; where it can't,
+                    it names the repos whose rows alone make the device an admin
           keep      every device looks once a start at each repo it may sign in, remembers who signed each EvsMoved
                     there, and looks again once one of them administers it no more, by any road, a RepoAdmin{remove}, a
                     change of role or of the policy among them, or any device ended. What is owed it signs: the devices
-                    that may in id order,
-                    MovedAgainTurnWait, 1 min, apart, a failure going again after 10 s, doubled to 10 min, until it
-                    stands. A signer who goes in turn is signed for the same way
+                    that may in id order, MovedAgainTurnWait, 1 min, apart, a failure going again after 10 s, doubled
+                    to 10 min, until it stands. A signer who goes in turn is signed for the same way
           base      a config writer signs, or sees it signed, before a base that passes the end of a repo admin: it
                     holds a base over an owed one, its own loop's for up to MovedAgainHold, 1 h, and one a person's
                     change or a removal waits for for MovedAgainSaveHold, 1 min, trying again meanwhile. It asks again
