@@ -32,8 +32,8 @@
 //	queue     step 4: the internet recipients at o/<h>/<effect_key> under the use's effect key (mail_outbox.go), the
 //	          envelope sender the mailbox's bounce address (mail_bounce.go), each answered queued, with SMTP's
 //	          outcomes following in or/. A probation, suspended or unverified network queues nothing: its internet
-//	          recipients answer internet_refused (§21.7, D-SMTP-14). On the sidecar_http leg, which sends no mail, they
-//	          answer internet_waits
+//	          recipients answer internet_refused (§21.7, D-SMTP-14). On the sidecar_http leg, which sends no mail, and on
+//	          a device with no outbox of its member's, they answer internet_waits, no person asked for a send to them alone
 //	community on Community, where another device holds the member's store, one internet send's copy, o/ entry
 //	          and queued or/ share a push. While the holder is away they wait in this device's write queue.
 //	          After a conflict the send watch replans the copy at the holder. A separate deposit requires a
@@ -220,6 +220,9 @@ type MailSendResult struct {
 	EffectKey []byte
 	// A previous presentation supplied a committed delivery receipt, including a member-only send's.
 	replayed bool
+	// Of a replayed send: some recipient of it was neither reached nor queued for (mailSendCheckpoint.Missed), or nothing
+	// says that it went to anyone.
+	missed bool
 	// Only a comparison with the original message can verify a sent copy.
 	sentCopyCheck string
 }
@@ -590,14 +593,16 @@ func (self *MailClient) deliverSend(ctx context.Context, plan *mailSendPlan, con
 		if origin != nil && checkpoint == nil && replay != nil {
 			return nil, ErrMailRemoteRefused
 		}
-		return replay, err
+		return replay.missing(checkpoint), err
 	}
 	if checkpointName != "" {
 		if checkpoint != nil && checkpoint.Complete {
-			if checkpoint.Queued {
-				return content.replayedSend(checkpoint.EffectRef, effectKey)
+			key := effectKey
+			if !checkpoint.Queued {
+				key = nil
 			}
-			return content.replayedSend(checkpoint.EffectRef, nil)
+			replay, err := content.replayedSend(checkpoint.EffectRef, key)
+			return replay.missing(checkpoint), err
 		}
 		// Once an intent stands, a later error cannot establish that the first presentation did nothing.
 		defer func() {
@@ -775,6 +780,8 @@ func (self *MailClient) deliverSend(ctx context.Context, plan *mailSendPlan, con
 			checkpoint = &mailSendCheckpoint{
 				SendId: result.SendId, Time: now, Expires: mailSendCheckpointExpiry(ctx, plan.binding.Gate, now),
 				OpaqueId: opaqueId, PlanDigest: digest, Remote: origin,
+				// those with no repo to deposit to and no queue to wait in
+				Missed: len(targetIndexes)+len(outside) < len(result.Recipients),
 			}
 			if err := self.writeSendCheckpoint(checkpointName, checkpoint); err != nil {
 				return nil, err
@@ -852,11 +859,15 @@ func (self *MailClient) deliverSend(ctx context.Context, plan *mailSendPlan, con
 				}
 			}
 			if !queued.Created {
-				return content.replayedSend(queued.SendId, queued.EffectKey)
+				replay, err := content.replayedSend(queued.SendId, queued.EffectKey)
+				return replay.missing(checkpoint), err
 			}
 			result.EffectKey = queued.EffectKey
 			result.SendId = queued.SendId
 			return result, nil
+		}
+		if checkpoint != nil {
+			checkpoint.Missed = true
 		}
 	}
 	if checkpoint != nil {
@@ -898,6 +909,14 @@ func (self *mailSendContent) replayedSend(sendId Id, effectKey []byte) (*MailSen
 		return nil, fmt.Errorf("%w: %w", ErrMailSendUncertain, errMailSendNamesNone)
 	}
 	return &MailSendResult{SendId: sendId, EffectKey: effectKey, replayed: true}, nil
+}
+
+// A replayed send with what checkpoint says of its recipients; either may be nil.
+func (self *MailSendResult) missing(checkpoint *mailSendCheckpoint) *MailSendResult {
+	if self != nil && checkpoint != nil && checkpoint.Missed {
+		self.missed = true
+	}
+	return self
 }
 
 // The Message-ID an internet send names, <id>@<domain>: id the lowercase base32 of the send's 16 bytes, which a

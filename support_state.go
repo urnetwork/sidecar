@@ -101,8 +101,10 @@ type supportOutboxItem struct {
 	// The policy's recipient scope when the draft was prepared, separate from its approved bytes.
 	Scope string      `json:"scope,omitempty"`
 	Hold  SupportHold `json:"hold,omitempty"`
-	// The person sent it knowing that it holds what they hide, at the warning or by Resend: no pass scans it anew.
-	SecretConfirmed bool `json:"secret_confirmed,omitempty"`
+	// The person sent it knowing that it holds what they hide, at the warning or by Resend: it goes while the scan finds
+	// nothing beside SecretPlaces, the places they were told of (supportScanner.places).
+	SecretConfirmed bool   `json:"secret_confirmed,omitempty"`
+	SecretPlaces    []byte `json:"secret_places,omitempty"`
 	// An automatic report's sender and code (support_auto.go); nil for every message a person or an agent sent.
 	Auto *supportOutboxAuto `json:"auto,omitempty"`
 }

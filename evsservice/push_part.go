@@ -171,12 +171,10 @@ func (self *EvsEngine) newPartAttempt(request *EvsRequest, body *protocol.EvsPar
 	return attempt, true
 }
 
-// The part's step 6: its record, paid at P1 in the token network's queue, appended to the open batch with the head
-// version it was checked at; then 200 {place}. Nothing reaches the head.
+// The part's step 6: its record, held to what a batch takes (push_staged.go), then paid at P1 in the token network's
+// queue and appended to the open batch with the head version it was checked at; then 200 {place}. Nothing reaches the
+// head.
 func (self *pushAttempt) appendPart() *pushOutcome {
-	if outcome := self.admitPart(); outcome != nil {
-		return outcome
-	}
 	record := &sidecar.EvsBatchRecord{
 		Type:            protocol.EvsBatchRecordType_EVS_BATCH_PART,
 		RepoId:          self.repoId,
@@ -195,6 +193,12 @@ func (self *pushAttempt) appendPart() *pushOutcome {
 		if tail, err = evsRecordTail(self.staged, self.purge); err != nil {
 			return self.unavailableOn(err)
 		}
+	}
+	if outcome := self.refuseOversized(record, tail); outcome != nil {
+		return outcome
+	}
+	if outcome := self.admitPart(); outcome != nil {
+		return outcome
 	}
 	barrierKey := barrierRefKey(self.repoId, self.refId)
 	testHookBarrier(BarrierPartAppendBefore, barrierKey)

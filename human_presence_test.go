@@ -403,7 +403,7 @@ func TestHumanInputDeviceAsksAgain(t *testing.T) {
 		typed = append(typed, value)
 		return &HumanInputAnswer{Uses: []string{""}, Values: [][]byte{value}}, nil
 	}
-	var host HumanInputHost = &humanInputAppDevice{&humanInputDevice{owner: world.sidecar, dialog: dialog, check: check}}
+	var host HumanInputHost = &humanInputAppDevice{humanInputDevice: &humanInputDevice{owner: world.sidecar, dialog: dialog, check: check}}
 	answer, err := host.Prompt(t.Context(), request)
 	if err != nil || string(answer.Values[0]) != "synthetic-try-4" || !slices.Equal(unverified, []bool{false, true, true, true}) || request.Unverified {
 		t.Fatalf("after three failed checks the dialogs were %v, the caller's request %t: %v", unverified, request.Unverified, err)
@@ -446,7 +446,7 @@ func TestHumanInputDeviceTriesEnd(t *testing.T) {
 			}
 			return nil, errors.New("the person dismissed the check")
 		}
-		host := &humanInputAppDevice{device}
+		host := &humanInputAppDevice{humanInputDevice: device}
 		answer, err := host.Prompt(ctx, request)
 		cancel()
 		if answer != nil || !errors.Is(err, ErrHumanInputDeclined) || errors.Is(err, errHumanInputUnverified) || dialogCount != 2 {

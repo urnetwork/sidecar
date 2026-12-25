@@ -10,8 +10,11 @@
 //	sign    ChangeMemberRole, on a person's confirmation alone: the statement, or at k > 1 its AuthorityProposal, which
 //	        other admins' devices cosign (config_member_cosign.go), through CORE's sidecarAct, so each is kept before it
 //	        is posted; under the presence check wherever §7.9's presence row covers it. The plan is read once more after
-//	        that check: where another change to the admins landed while the person took it, nothing is signed, since this
-//	        AdminSet's lists would undo that one
+//	        that check, from the log read to its end: where another change to the admins landed that the person was not
+//	        shown, nothing is signed, since this AdminSet's lists would undo that one
+//	again   an AdminSet whose post got no answer goes again for as long as it can land, days where the device was off, so
+//	        it goes only while the admins stand as they did when it was signed (recheckAdminSet); else it is dropped and
+//	        its person told, as of one the network refused
 //	inbox   a role that ends the member's reading of the admin inbox may take its keys along, as a removal may: the
 //	        plan waits a moment for them on this device, and the change is held while they are not here, unless the
 //	        person read that and changes the role all the same (config_inbox_keys.go)
@@ -30,7 +33,11 @@ package sidecar
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -54,6 +61,8 @@ var (
 	ErrMemberRolePending   = errors.New("another change to the team's admins waits for signatures: it lands or expires first")
 	// Another change landed between the plan and the signature, while the person took the presence check.
 	ErrMemberRoleChanged = errors.New("the team's admins changed meanwhile: read the change again")
+	// The admins may have changed since what this device holds of the log, and it can't tell.
+	ErrMemberRoleBehind = errors.New("this device could not read the team's log to its end, so it can't tell whether the admins changed: try again")
 )
 
 // The role word names, as api and the plans spell it: owner, admin, network_admin, it_admin, billing_admin, auditor or
@@ -193,6 +202,20 @@ func (self *ConfigState) MemberRolePlan(signerId Id, memberId Id, role bridge.Me
 	return plan, nil
 }
 
+// Whether other's AdminSet is this state's: the same members in its four roles, under the same threshold.
+func (self *ConfigState) sameAdminSet(other *ConfigState) bool {
+	roles := func(state *ConfigState) map[Id]bridge.MemberRole {
+		roles := map[Id]bridge.MemberRole{}
+		for memberId, member := range state.members {
+			if configRoleInAdminSet(member.GetRole()) {
+				roles[memberId] = member.GetRole()
+			}
+		}
+		return roles
+	}
+	return self.threshold == other.threshold && maps.Equal(roles(self), roles(other))
+}
+
 // Whether a proposal that changes who is in the AdminSet is open at this state.
 func (self *ConfigState) adminSetChangePending() bool {
 	for _, proposal := range self.proposals {
@@ -205,6 +228,59 @@ func (self *ConfigState) adminSetChangePending() bool {
 		}
 	}
 	return false
+}
+
+// The verified state at the log's end: another admin's change may be in the log and not here yet, as on a device no push
+// reaches. ErrMemberRoleBehind where the end can't be read. An authority that follows no log answers the state it holds.
+func (self *Sidecar) newestMemberState(ctx context.Context) (*ConfigState, error) {
+	follower, ok := self.authority().(interface {
+		newestState(ctx context.Context) (*ConfigState, error)
+	})
+	if !ok {
+		return self.memberRevokeState()
+	}
+	state, err := follower.newestState(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrMemberRoleBehind, err)
+	}
+	return state, nil
+}
+
+// Refuses a kept change of the AdminSet, itself or as the proposal it went as, once another change to the admins landed
+// after it was signed: it carries the whole set, so it would undo what its person was never shown. One the log holds
+// already goes on, for its entry. An error but ErrSidecarActRefused leaves it kept, unjudged.
+func (self *Sidecar) recheckAdminSet(ctx context.Context, pending *sidecarPendingStatement) error {
+	adminSet := pending.adminSet()
+	if adminSet == nil {
+		return nil
+	}
+	state, err := self.newestMemberState(ctx)
+	if err != nil {
+		return err
+	}
+	id, err := pending.id()
+	if err != nil {
+		return err
+	}
+	statementId, err := hex.DecodeString(id)
+	if err != nil {
+		return err
+	}
+	if _, landed := state.ringFind(state.n+1, [sha256.Size]byte(statementId)); landed {
+		return nil
+	}
+	signedAt, err := state.StateAt(adminSet.GetHeader().GetAt())
+	if errors.Is(err, ErrConfigPinAhead) {
+		return fmt.Errorf("%w: %w", ErrMemberRoleBehind, err)
+	}
+	if err != nil {
+		// signed at a state this device no longer keeps: whether the admins changed since can't be told
+		return fmt.Errorf("%w: %w: %w", ErrSidecarActRefused, ErrMemberRoleChanged, err)
+	}
+	if !signedAt.sameAdminSet(state) {
+		return fmt.Errorf("%w: %w", ErrSidecarActRefused, ErrMemberRoleChanged)
+	}
+	return nil
 }
 
 // The plan of a role change at the newest verified state, for a person to read before confirming it, having waited a
@@ -254,8 +330,9 @@ func (self *MemberRolePlan) move() MemberRoleMove {
 // Signs and posts a member's role change as the person confirmed it, re-planned at the newest verified state. Refused
 // through MCP, a hook or an unconfirmed call (D-CORE-13); a covered act with no presence check is ErrSidecarActPresence,
 // nothing signed, and one that would lose the admin inbox's keys, or what was moved into a repo, is an *InboxKeysError,
-// unless args says to lose them. ErrMemberRoleChanged means the admins changed while the person took the presence check,
-// nothing signed, and ErrSidecarActPending that it is signed and its post goes again.
+// unless args says to lose them. ErrMemberRoleChanged means the admins changed since what the person was shown and
+// ErrMemberRoleBehind that this device can't tell, nothing signed, and ErrSidecarActPending that it is signed and its
+// post goes again.
 func (self *Sidecar) ChangeMemberRole(ctx context.Context, args *MemberRoleArgs) (*MemberRoleChange, error) {
 	if args == nil || args.Origin != SidecarActConfirmed {
 		return nil, ErrSidecarActMode
@@ -294,6 +371,11 @@ func (self *Sidecar) ChangeMemberRole(ctx context.Context, args *MemberRoleArgs)
 		return nil, ErrSidecarActPresence
 	}
 	act.recheck = func() error {
+		if plan.AdminSet {
+			if _, err := self.newestMemberState(ctx); err != nil {
+				return err
+			}
+		}
 		newest, err := self.planMemberRole(ctx, args.MemberId, args.Role, false)
 		if err != nil {
 			return err

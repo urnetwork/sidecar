@@ -84,7 +84,8 @@ type DnsReadyStore interface {
 
 // plan-DNS-canary-route-state's clean rule at now: the site's verdict ok and younger than fresh, and no
 // outside verdict younger than fresh failing. No site verdict reads as failing; a stale outside one
-// alone holds nothing.
+// alone holds nothing. A verdict from after now, which another API block took on a clock ahead of this one's,
+// holds as a failing one does and clears nothing: each the closed direction.
 func DnsCanaryClean(verdicts []DnsCanaryVerdict, now time.Time, fresh time.Duration) bool {
 	siteClean := false
 	for _, verdict := range verdicts {
@@ -94,7 +95,7 @@ func DnsCanaryClean(verdicts []DnsCanaryVerdict, now time.Time, fresh time.Durat
 		case DnsCanarySourceSite:
 			siteClean = siteClean || (verdict.Ok && young)
 		case DnsCanarySourceOutside:
-			if !verdict.Ok && young {
+			if !verdict.Ok && age < fresh {
 				return false
 			}
 		}

@@ -109,6 +109,8 @@ type searchRankSource struct {
 	companion bool
 	mask      *searchMask
 	confirmer *searchConfirmer
+	// What the search's caller may learn of, nil for every document.
+	admission searchRankAdmission
 }
 
 // One partition's candidates, as SEARCH-M10-23's match gave them.
@@ -400,12 +402,16 @@ func (self *searchRanker) phaseDone() bool {
 		len(self.matches) == 0 && len(self.possible) == 0 && len(self.nearHits) == 0
 }
 
-// Masks and checks one candidate, adding what it is to its tier. near says it is a corrected query's.
+// Masks and checks one candidate, adding what it is to its tier; one the search's caller may not learn of adds to no
+// count. near says it is a corrected query's.
 func (self *searchRanker) check(ctx context.Context, candidate *searchRankCandidate, near bool) error {
 	source := candidate.source
 	row, err := candidate.row()
 	if err != nil {
 		return err
+	}
+	if source.admission != nil && !source.admission.admitsRow(source.repoId, int(row.docKind), row.locator) {
+		return nil
 	}
 	verdict, err := source.mask.judge(&searchMaskCandidate{
 		key:         candidate.key,
@@ -473,6 +479,9 @@ func (self *searchRanker) check(ctx context.Context, candidate *searchRankCandid
 		trigramCount: candidate.candidate.trigramCount,
 		inHeader:     confirmation.inHeader,
 		density:      confirmation.density,
+	}
+	if source.admission != nil && !source.admission.admitsHit(ctx, hit) {
+		return nil
 	}
 	switch {
 	case near:
