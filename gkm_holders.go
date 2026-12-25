@@ -11,8 +11,8 @@
 //	               is parked or suspended), no cascade voiding it, and s reading the config at t
 //	covered(s, R)  s was admitted under a Delegation d with delegation(d) in KeyHolders(R, S, t)
 //	reach(d)       the config, in a team network the directory, and each repo a read or write grant naming one of
-//	               d's tags reads (ACL's ReposGrantedToAtoms); a forwarding Delegation's is the config alone, which
-//	               is why it is no delegation(d)
+//	               d's tags reads (ACL's ReposGrantedToAtoms); a Go app's Delegation reaches the granted general
+//	               repos alone, while its device reads them too and Go apps are on; a forwarding Delegation's is the config alone, which is why it is no delegation(d)
 //	live(d)        d has not ended, its key has not dropped (key_dropped_at, which TEAM writes at the first Suspend
 //	               or revocation but a reap of one of its agents, and no Unsuspend clears), no compromise cascade
 //	               voids it, and t < its not_after
@@ -200,7 +200,13 @@ func GkmDelegationReaches(view GkmAuthView, delegation *bridge.DelegationRow, re
 	}
 	switch repo.GetKind() {
 	case protocol.RepoKind_REPO_KIND_CONFIG, protocol.RepoKind_REPO_KIND_DIRECTORY:
-		return true
+		// a Go app's sidecars read neither (acl_go_app.go)
+		return !configDelegationRowGoApp(delegation)
+	case protocol.RepoKind_REPO_KIND_GENERAL:
+	default:
+		if configDelegationRowGoApp(delegation) {
+			return false
+		}
 	}
 	atoms := make([]Id, 0, len(delegation.GetTagAtoms()))
 	for _, atomBytes := range delegation.GetTagAtoms() {
@@ -212,7 +218,20 @@ func GkmDelegationReaches(view GkmAuthView, delegation *bridge.DelegationRow, re
 		return false
 	}
 	_, found := slices.BinarySearchFunc(view.ReposGrantedToAtoms(atoms, at), repoId, Id.Cmp)
+	if found && configDelegationRowGoApp(delegation) {
+		return gkmGoAppReaches(view, delegation, repoId, at)
+	}
 	return found
+}
+
+// Whether the device that runs a Go app reads the repo itself, with Go apps on: past either, no new key is sealed to
+// the Go app's Delegation. The readers are asked of the rows alone, never of a key holder.
+func gkmGoAppReaches(view GkmAuthView, delegation *bridge.DelegationRow, repoId Id, at time.Time) bool {
+	if switched, tells := view.(interface{ GoAppsOn() bool }); tells && !switched.GoAppsOn() {
+		return false
+	}
+	deviceId, err := IdFromBytes(delegation.GetSigner())
+	return err == nil && slices.Contains(view.RepoReadersAt(repoId, at), deviceId)
 }
 
 // covered(s, R) (§10.5): the sidecar was admitted under a Delegation that is live and whose reach holds the repo.
@@ -249,7 +268,9 @@ func KeyHolders(view GkmAuthView, repoId Id, at time.Time) (GkmHolders, error) {
 			return false
 		}
 		newest := bindings[0]
-		return bytes.Equal(newest.GetKeySha256(), inEffect) && !view.CascadeVoids(newest.GetSigner(), newest.GetAt())
+		// an Owner's that a cascade left in effect: one that voids it later leaves none in effect
+		kept := newest.GetKeptAt() != 0
+		return bytes.Equal(newest.GetKeySha256(), inEffect) && (kept || !view.CascadeVoids(newest.GetSigner(), newest.GetAt()))
 	}
 	holders := GkmHolders{}
 

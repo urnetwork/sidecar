@@ -51,6 +51,34 @@ type SidecarAuthorityRecovery interface {
 	RecoverySettings() *ConfigRecoverySettings
 }
 
+// Cascade by who signs the revocation, since one that no Owner signs leaves an Owner's recovery code in effect. Optional
+// beside SidecarAuthority; one without it is read as if an Owner signed.
+type SidecarAuthorityCascadeBy interface {
+	CascadeBy(signerIds []Id, targetId Id, sinceN uint64) ([]DeviceRevokeItem, error)
+}
+
+// CascadeBy of an authority, or its Cascade where it knows no signers.
+func sidecarAuthorityCascadeBy(authority SidecarAuthority, signerIds []Id, targetId Id, sinceN uint64) ([]DeviceRevokeItem, error) {
+	if by, ok := authority.(SidecarAuthorityCascadeBy); ok {
+		return by.CascadeBy(signerIds, targetId, sinceN)
+	}
+	return authority.Cascade(targetId, sinceN)
+}
+
+// Who may stop a waiting recovery and whether it needs nobody else (ConfigState.RecoveryRule). Optional beside
+// SidecarAuthority; one without it can't say so.
+type SidecarAuthorityRecoveryRule interface {
+	RecoveryRule(proposalId []byte) (stopBy string, alone bool)
+}
+
+// RecoveryRule of an authority, both zero where it can't say.
+func sidecarAuthorityRecoveryRule(authority SidecarAuthority, proposalId []byte) (stopBy string, alone bool) {
+	if rule, ok := authority.(SidecarAuthorityRecoveryRule); ok {
+		return rule.RecoveryRule(proposalId)
+	}
+	return "", false
+}
+
 // The Recovery values of an authority: its own, or the defaults where it names none.
 func sidecarAuthorityRecoverySettings(authority SidecarAuthority) *ConfigRecoverySettings {
 	if recovery, ok := authority.(SidecarAuthorityRecovery); ok {
@@ -75,6 +103,9 @@ var (
 	_ SidecarAuthorityRecovery  = (*ConfigAuthority)(nil)
 	_ SidecarAuthorityEntries   = (*ConfigAuthority)(nil)
 	_ SidecarAdmissionAuthority = (*ConfigAuthority)(nil)
+
+	_ SidecarAuthorityRecoveryRule = (*ConfigAuthority)(nil)
+	_ SidecarAuthorityCascadeBy    = (*ConfigAuthority)(nil)
 )
 
 // The authority over this client's verified state, which a host installs with Sidecar.InstallAuthority.
@@ -229,13 +260,36 @@ func (self *ConfigAuthority) LiveMemberKeys(memberId Id, purpose bridge.KeyPurpo
 	return keys
 }
 
-// What a compromise revocation of targetId from sinceN parks and voids, and what stands: the state's CascadePlan.
+// The state's RecoveryRule.
+func (self *ConfigAuthority) RecoveryRule(proposalId []byte) (stopBy string, alone bool) {
+	state := self.client.State()
+	if state == nil {
+		return "", false
+	}
+	return state.RecoveryRule(proposalId)
+}
+
+// What a compromise revocation of targetId from sinceN parks and voids, and what stands, where an Owner signs it: the
+// state's CascadePlan.
 func (self *ConfigAuthority) Cascade(targetId Id, sinceN uint64) ([]DeviceRevokeItem, error) {
 	state := self.client.State()
 	if state == nil {
 		return nil, ErrConfigClientClosed
 	}
 	plan, err := state.CascadePlan(targetId, sinceN)
+	if err != nil {
+		return nil, err
+	}
+	return plan.Items(), nil
+}
+
+// Cascade where these devices sign it: the state's CascadePlanBy.
+func (self *ConfigAuthority) CascadeBy(signerIds []Id, targetId Id, sinceN uint64) ([]DeviceRevokeItem, error) {
+	state := self.client.State()
+	if state == nil {
+		return nil, ErrConfigClientClosed
+	}
+	plan, err := state.CascadePlanBy(signerIds, targetId, sinceN)
 	if err != nil {
 		return nil, err
 	}

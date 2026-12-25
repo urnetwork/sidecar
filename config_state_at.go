@@ -156,6 +156,16 @@ func (self *configStateHistory) push(state *ConfigState, kept *configKeptEntry) 
 	self.view.Store(next)
 }
 
+// Keeps the newest state in the window whatever the interval says, so that a rebuild of a later one starts there and
+// applies no entry before it. For the log's one applying goroutine.
+func (self *configStateHistory) keepTip() {
+	view := self.view.Load()
+	next := *view
+	next.states = slices.Clone(view.states)
+	next.states[len(next.states)-1] = view.tip
+	self.view.Store(&next)
+}
+
 // S(k) from the window, false when k is outside it or a rebuild cannot reach it.
 func (self *configStateHistory) stateAt(k uint64) (*ConfigState, bool) {
 	view := self.view.Load()

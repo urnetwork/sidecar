@@ -104,6 +104,10 @@ type storageComponent struct {
 	stateLock sync.Mutex
 	networkId *Id
 	service   StorageHeld
+	// this generation's api
+	api *SidecarApi
+	// ends the held store's reading on where its log went, and waits for it (storage_log_hosted_follow.go)
+	stopFollow func()
 	// the store held is the network store
 	network      bool
 	releaseHold  func()
@@ -161,6 +165,7 @@ func init() {
 	sidecarStorageAppOpen = func(sidecar *Sidecar) {
 		if storage := sidecar.storageComponent(); storage != nil {
 			storage.syncAppOpen()
+			sidecar.wakeStorageMoves()
 		}
 	}
 }
@@ -189,6 +194,13 @@ func (self *storageComponent) Name() string {
 // Asks api for the limits on the generation's api, then each refresh interval, opening or closing the store as the
 // mode moves.
 func (self *storageComponent) Attach(env *SidecarEnv) error {
+	self.stateLock.Lock()
+	self.api = env.SidecarApi
+	service := self.service
+	self.stateLock.Unlock()
+	if service != nil {
+		service.WakeHosted()
+	}
 	go self.sidecar.runStorageLimits(env.Ctx, env.SidecarApi, self.limitsAnswered)
 	return nil
 }
@@ -287,6 +299,8 @@ func (self *storageComponent) limitsAnswered() {
 			self.sidecar.log.Warningf("[storage]the designated move was not recorded: %s", err)
 		}
 	}
+	// the Team may be paid since, and a move that the last process left goes on
+	self.sidecar.wakeStorageMoves()
 }
 
 // Starts the downgrade grace's source and warnings for the open instance, once an Open transition: on an Owner's
@@ -509,6 +523,16 @@ func (self *storageComponent) openStore(networkId Id, network bool) error {
 	self.releaseHold = releaseHold
 	self.removeSource = removeSource
 	self.closeDriver = closeDriver
+	followCtx, cancelFollow := context.WithCancel(context.Background())
+	followed := make(chan struct{})
+	self.stopFollow = func() {
+		cancelFollow()
+		<-followed
+	}
+	go func() {
+		defer close(followed)
+		self.followHostedLog(followCtx, service)
+	}()
 	self.stateLock.Unlock()
 	// one that ends on its own, with the program that has it (storage_program.go), opens again
 	openedAt := self.sidecar.clock.Now()
@@ -549,6 +573,8 @@ func (self *storageComponent) closeStore() {
 	removeSource := self.removeSource
 	closeDriver := self.closeDriver
 	pairingListener := self.pairingListener
+	stopFollow := self.stopFollow
+	self.stopFollow = nil
 	self.service = nil
 	self.network = false
 	self.releaseHold = nil
@@ -562,6 +588,9 @@ func (self *storageComponent) closeStore() {
 	}
 	if service == nil {
 		return
+	}
+	if stopFollow != nil {
+		stopFollow()
 	}
 	if removeSource != nil {
 		removeSource()

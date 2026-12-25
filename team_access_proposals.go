@@ -56,7 +56,11 @@ type TeamAccessProposal struct {
 	ProposedAt uint64 `json:"proposed_at"`
 	NotAfterMs int64  `json:"not_after_ms"`
 	// Whether a recovery key signed it, so §7.9's window holds it however many sign.
-	Window  bool                `json:"window,omitempty"`
+	Window bool `json:"window,omitempty"`
+	// With Window: who may stop it, SidecarStopByOwner or SidecarStopByAdmin, and whether nobody else has to sign it, as an
+	// Owner's own recovery (config_recovery_owner.go).
+	StopBy  string              `json:"stop_by,omitempty"`
+	Alone   bool                `json:"alone,omitempty"`
 	Signers []*TeamAccessSigner `json:"signers"`
 	// How many signatures count now, and how many it takes.
 	Counted int `json:"counted"`
@@ -99,6 +103,9 @@ type TeamAccessProposal struct {
 	RightsBefore []string                  `json:"rights_before,omitempty"`
 	RightsAfter  []string                  `json:"rights_after,omitempty"`
 	People       []*TeamAccessRightsChange `json:"people,omitempty"`
+	// Those whom the change gives more, a new member among them: a signature carries the address that was shown for each
+	// (identity_team_address.go).
+	Gaining []Id `json:"gaining,omitempty"`
 	// SHA-256 of what this says the statement does and whether this device's signature puts it into effect, in hex:
 	// what a signature names, so nobody signs another change than the one they read.
 	Digest string `json:"digest"`
@@ -164,7 +171,8 @@ func (self *TeamAccessProposal) gaining() []Id {
 			memberIds = append(memberIds, change.MemberId)
 		}
 	}
-	if self.Change == TeamAccessChangeMemberAdmit && self.MemberId != nil && configRoleGivesMore(TeamAccessRoleOf(self.RoleBefore), TeamAccessRoleOf(self.Role)) {
+	if self.Change == TeamAccessChangeMemberAdmit && self.MemberId != nil &&
+		(self.RoleBefore == "" || configRoleGivesMore(TeamAccessRoleOf(self.RoleBefore), TeamAccessRoleOf(self.Role))) {
 		memberIds = append(memberIds, *self.MemberId)
 	}
 	return memberIds
@@ -201,12 +209,16 @@ func (self *TeamAccessView) proposal(held *configProposal) *TeamAccessProposal {
 		proposal.Kind = TeamAccessProposalAuthority
 		proposal.Needed, _ = state.Threshold()
 		proposal.Counted = len(state.countedAt(held.statement.signers, targets, self.nowMs))
+		if proposal.StopBy, proposal.Alone = state.recoveryRule(held); proposal.Alone {
+			proposal.Needed = 1
+		}
 	}
 	for _, signer := range held.statement.signers {
 		proposal.Signers = append(proposal.Signers, self.signer(signer))
 		proposal.Signed = proposal.Signed || signer.Kind == ConfigSignerSidecar && signer.SidecarId == self.source.SidecarId
 	}
 	self.describe(proposal, held.statement)
+	proposal.Gaining = proposal.gaining()
 	timeMs := max(state.TimeMs(), self.nowMs)
 	signed := *held.statement
 	signed.timeMs = timeMs
@@ -229,7 +241,7 @@ func (self *TeamAccessView) proposal(held *configProposal) *TeamAccessProposal {
 			with.signers = append(slices.Clone(signed.signers), cosign.signers...)
 			proposal.NeedsOwner = state.lacksOwner(&with)
 			proposal.OwnerFirst = proposal.NeedsOwner && cosign.completes != nil
-			proposal.MaySign = proposal.Shown && !proposal.Superseded && !proposal.Locking && !proposal.NoDevice && !proposal.OwnerFirst
+			proposal.MaySign = proposal.Shown && !proposal.Alone && !proposal.Superseded && !proposal.Locking && !proposal.NoDevice && !proposal.OwnerFirst
 			proposal.Completes = proposal.MaySign && cosign.completes != nil
 		}
 	}

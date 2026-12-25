@@ -4,8 +4,9 @@
 //	go run ./cmd/gotoolchain copy -out <folder>    the source of go-tool: Go's compiler and linker, the wasm backend alone
 //	go run ./cmd/gotoolchain build -out <folder>   that source built natively and as wasm, the standard library with the
 //	                                               ur package, manifest.json and Go's license
-//	go run ./cmd/gotoolchain pack -toolchain <folder> -out <folder>
-//	                                               what build made, as the files beside ur in a release (pack.go)
+//	go run ./cmd/gotoolchain embed -toolchain <folder> -into cli/gotool -out <folder>
+//	                                               the overlay that a release's ur is built with, which puts that source
+//	                                               and the library inside it (embed.go)
 //	go run ./cmd/gotoolchain sum -out <file>       writes toolchain.sum anew, for a new Go release or a changed patch
 //
 // The copied source is a module of its own in a temporary folder, so no build of this repository sees it. The output is
@@ -44,9 +45,6 @@ var ownFiles embed.FS
 //go:embed inferno.txt
 var infernoLicense string
 
-// The desktops the apps and ur run on (§4.10's six targets).
-const defaultNativeTargets = "darwin/amd64,darwin/arm64,linux/amd64,linux/arm64,windows/amd64,windows/arm64"
-
 // One file of the output.
 type manifestFile struct {
 	// the path in the output directory, with forward slashes
@@ -74,8 +72,8 @@ type manifestPackage struct {
 type toolchainManifest struct {
 	FormatVersion int    `json:"formatVersion"`
 	GoVersion     string `json:"goVersion"`
-	// the hash of everything that decides what a build gives: the wasm tool and the library. The native tools are the
-	// same source and give the same files (WASM-3), and a macOS release signs its own, so they aren't in it
+	// the hash of everything that decides what a build gives: the wasm tool and the library. The native tools, and the one
+	// inside ur, are the same source and give the same files (WASM-3), so they aren't in it
 	Id          string               `json:"id"`
 	WasmTool    manifestFile         `json:"wasmTool"`
 	NativeTools []manifestNativeTool `json:"nativeTools"`
@@ -97,20 +95,18 @@ func main() {
 
 func run(arguments []string) error {
 	if len(arguments) == 0 {
-		return errors.New("usage: go run ./cmd/gotoolchain copy|build|pack|sum -out <path>")
+		return errors.New("usage: go run ./cmd/gotoolchain copy|build|embed|sum -out <path>")
 	}
 	flags := flag.NewFlagSet(arguments[0], flag.ContinueOnError)
 	outputPath := flags.String("out", "", "an empty or absent folder for the output, or sum's file")
-	nativeTargets := flags.String("native", defaultNativeTargets, "the desktops to build go-tool for, as goos/goarch, separated by commas; empty for none")
+	nativeTargets := flags.String("native", "", "the desktops to build go-tool for, as goos/goarch, separated by commas; no release needs one")
 	bridgeDirectory := flags.String("bridge", "", "the folder of the ur package, which Go apps call sidecar with; empty leaves it out")
 	driverDirectory := flags.String("driver", "", "the folder of the driver's program for ur.io; empty leaves it out")
-	toolchainPath := flags.String("toolchain", "", "the folder that build made, for pack")
+	toolchainPath := flags.String("toolchain", "", "the folder that build made, for embed")
+	embedDirectory := flags.String("into", "", "the folder of ur's package gotool, for embed")
 	goRoot := flags.String("goroot", "", "the pinned Go release, by default the one that go.mod selects")
 	if err := flags.Parse(arguments[1:]); err != nil {
 		return err
-	}
-	if arguments[0] == "pack" && *outputPath != "" {
-		return packDirectories(*toolchainPath, *outputPath)
 	}
 	if *goRoot == "" {
 		selected, err := selectedGoRoot()
@@ -126,7 +122,7 @@ func run(arguments []string) error {
 		return errors.New("-out is missing")
 	}
 	switch arguments[0] {
-	case "copy", "build":
+	case "copy", "build", "embed":
 		absoluteDirectory, err := filepath.Abs(*outputPath)
 		if err != nil {
 			return err
@@ -134,6 +130,9 @@ func run(arguments []string) error {
 		sums, err := readSums(ownFiles)
 		if err != nil {
 			return err
+		}
+		if arguments[0] == "embed" {
+			return embedInUr(*goRoot, &embedFolders{toolchain: *toolchainPath, into: *embedDirectory, output: absoluteDirectory}, sums)
 		}
 		if arguments[0] == "copy" {
 			copyFiles, nameHashes, err := makeCopy(*goRoot)
@@ -354,9 +353,7 @@ func buildTool(goRoot string, copyDirectory string, goos string, goarch string, 
 	if err := os.MkdirAll(filepath.Dir(outputPath), 0o755); err != nil {
 		return manifestFile{}, err
 	}
-	// compiler_bootstrap is the tag Go builds this same copy with: the tools report nothing to Go's telemetry
-	command := goCommand(goRoot, copyDirectory, goos, goarch, "build", "-trimpath", "-buildvcs=false", "-tags=compiler_bootstrap",
-		"-ldflags=-s -w -buildid=", "-o", outputPath, ".")
+	command := goCommand(goRoot, copyDirectory, goos, goarch, "build", "-trimpath", "-buildvcs=false", "-ldflags=-s -w -buildid=", "-o", outputPath, ".")
 	if err := command.Run(); err != nil {
 		return manifestFile{}, commandError(command, err)
 	}

@@ -196,8 +196,7 @@ func (self *computeTeeAdmission) authorize(ctx context.Context, request computeT
 		return refused, errComputeTeeRefused
 	}
 	label, err := sidecar.ParseComputeLabel(entry.GetLabel())
-	if err != nil || label == sidecar.ComputeLabelNone ||
-		sidecar.NewComputeModelGate(computeDirectNetworkModels(rows), nil, sidecar.DefaultInferSettings()).Allows(request.model, label) != nil {
+	if err != nil || label == sidecar.ComputeLabelNone || computeTeeNetworkAllows(rows, self.policy, name, request.model, label) != nil {
 		return refused, errComputeTeeRefused
 	}
 	quote, err := self.installation.Authority.Quote(ctx, self.route.modelId, version.Version)
@@ -221,6 +220,16 @@ func (self *computeTeeAdmission) authorize(ctx context.Context, request computeT
 		priceRead: version.PublishedTime.UnixMilli(), memberId: caller.MemberId, tagged: caller.Tagged(),
 		policyNamesBudgets: len(rows.GetBudgets()) > 0,
 	}, nil
+}
+
+// The network's floor, providers and tiers over one TEE model. The tier is the most the signed policy lets that model
+// show; what the device checked may only lower it, and the device refuses that itself.
+func computeTeeNetworkAllows(rows *protocol.AclComputeRows, policy *sidecar.ComputePolicy, name *sidecar.InferModelName, model string, label sidecar.ComputeLabel) error {
+	gate := sidecar.NewComputeModelGate(computeDirectNetworkModels(rows), nil, sidecar.DefaultInferSettings())
+	if err := gate.Allows(model, label); err != nil {
+		return err
+	}
+	return gate.AllowsTier(policy.TeeModelTier(name.Provider, name.Model))
 }
 
 // Only opaque operation and provider identifiers are required to recover a dispatch.

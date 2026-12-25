@@ -50,6 +50,14 @@ type StorageHeld interface {
 	// repeat is no error.
 	FilePairingRevoke(ctx context.Context, holderId Id, peerId Id, signed []byte) error
 
+	// Reads on where the store's log went once that is the hosted store (storage_log_hosted_follow.go): whether it went
+	// there, the question where it is, one read, and what wakes the reader, WakeHosted or the store itself.
+	LogAtHosted() bool
+	AskHostedLog(ctx context.Context) error
+	FollowHostedLog(ctx context.Context, args *ConfigLogFollowArgs) error
+	HostedWoken() <-chan struct{}
+	WakeHosted()
+
 	// Which device the store's lock-down waits for, nil where none stands (storage_recover_alone.go).
 	AloneWaitsFor(ctx context.Context) (*StorageRecoverAlone, error)
 	AloneStatus(ctx context.Context) (*StorageAloneStatus, error)

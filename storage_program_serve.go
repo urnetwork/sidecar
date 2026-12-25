@@ -106,11 +106,16 @@ func (self *StorageProgramStore) addKeeperCalls() {
 		served := &storageProgramServed{service: held.(*StorageService), host: host, closed: make(chan struct{})}
 		self.stores.set(args.Id, served)
 		tell.held(held.Directory())
-		select {
-		case <-ctx.Done():
-			// the page let go of it, or ended
-			err = served.close()
-		case <-served.closed:
+		for open := true; open; {
+			select {
+			case <-ctx.Done():
+				// the page let go of it, or ended
+				err, open = served.close(), false
+			case <-served.closed:
+				open = false
+			case <-held.HostedWoken():
+				_ = self.side.call(ctx, "hosted_wake", &storageProgramAsk{StoreId: args.Id}, nil, nil)
+			}
 		}
 		self.stores.remove(args.Id)
 		return nil, err
@@ -245,6 +250,30 @@ func (self *StorageProgramStore) addStoreCalls() {
 	calls["log_state"] = onStore(func(ctx context.Context, service *StorageService, args *storageProgramStoreCall, tell *storageProgramTell) (any, error) {
 		return service.programLog(ctx, args.Version, args.Chain)
 	})
+	calls["log_at_hosted"] = onStore(func(ctx context.Context, service *StorageService, args *storageProgramStoreCall, tell *storageProgramTell) (any, error) {
+		return service.LogAtHosted(), nil
+	})
+	calls["ask_hosted_log"] = onStore(func(ctx context.Context, service *StorageService, args *storageProgramStoreCall, tell *storageProgramTell) (any, error) {
+		return nil, service.AskHostedLog(ctx)
+	})
+	calls["follow_hosted_log"] = storageProgramCallOf(func(ctx context.Context, args *storageProgramFollow, tell *storageProgramTell) (any, error) {
+		served, err := self.stores.get(args.StoreId)
+		if err != nil {
+			return nil, err
+		}
+		return nil, served.service.FollowHostedLog(ctx, &ConfigLogFollowArgs{
+			Source: &storageProgramHostedLog{side: self.side, id: args.Id}, GenesisSha256: args.GenesisSha256, Floor: args.Floor,
+			ConfigPushes: func(ctx context.Context, after uint64, base *bridge.ProjectionHeader) ([][]byte, error) {
+				body, err := proto.Marshal(base)
+				if err != nil {
+					return nil, err
+				}
+				var pushes [][]byte
+				err = self.side.call(ctx, "read_config_pushes", &storageProgramFollow{Id: args.Id, After: after, Base: body}, &pushes, nil)
+				return pushes, err
+			},
+		})
+	})
 	calls["file_pairing_revoke"] = onStore(func(ctx context.Context, service *StorageService, args *storageProgramStoreCall, tell *storageProgramTell) (any, error) {
 		return nil, service.FilePairingRevoke(ctx, args.SidecarId, args.PeerId, args.Signed)
 	})
@@ -284,6 +313,21 @@ func (self *StorageProgramStore) addStoreCalls() {
 			return err == nil && needed
 		})
 	})
+}
+
+// The hosted store's log, read by the page's side.
+type storageProgramHostedLog struct {
+	side *storageProgramSide
+	id   Id
+}
+
+// See ConfigProjectionReader.
+func (self *storageProgramHostedLog) ReadConfigProjection(ctx context.Context, after uint64) (*ConfigProjection, error) {
+	projection := &ConfigProjection{}
+	if err := self.side.call(ctx, "read_projection", &storageProgramFollow{Id: self.id, After: after}, projection, nil); err != nil {
+		return nil, err
+	}
+	return projection, nil
 }
 
 // The log as LogState reads it on the page's side, which has it at n with chain already where that is above 0.

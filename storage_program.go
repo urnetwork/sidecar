@@ -46,6 +46,13 @@ const (
 	storageProgramIdleStreamCount = 8
 )
 
+var (
+	// The store's program isn't in this browser yet and can't be fetched now.
+	ErrStorageProgramOffline = errors.New("storage: the storage's program could not be loaded")
+	// The site has a newer release than this page, which has to be loaded again.
+	ErrStorageProgramOutdated = errors.New("storage: the page has to be loaded again")
+)
+
 // Opens a stream to the other program. Its error says why there is none.
 type StorageProgramDial func(ctx context.Context) (net.Conn, error)
 
@@ -75,14 +82,16 @@ var storageProgramErrors = []error{
 	ErrStorageRecoverMembers, ErrStorageRecoverIndexer, ErrStorageRecoverInUse, ErrStorageRecoverKnown, ErrStorageRecoverNoCode,
 	ErrStorageRecoverCodeReplaced, ErrStorageRecoverCodeUnknown, ErrStorageRecoverUnfiled, ErrStorageRecoverWaits,
 	ErrConfigReplay, ErrConfigHeadUnavailable, ErrConfigRunRefused, ErrConfigRefused, ErrConfigSequencerGenesisMissing,
-	errIslandPairingUnpairExpired, ErrSidecarActState, ErrSidecarApiNoToken, ErrMailRemoteWakeNoIsland, errInvalidSettings,
+	ErrConfigFork, ErrConfigHandoffNotStarted, ErrConfigHandoffLog, ErrConfigHostedLog, ErrConfigNotYetHosted, ErrConfigHostedNotConnected,
+	errStorageGateBehind, errIslandPairingUnpairExpired, ErrSidecarActState, ErrSidecarApiNoToken, ErrMailRemoteWakeNoIsland, errInvalidSettings,
 }
 
 // An error as it crosses: its text, and which of storageProgramErrors it is.
 type storageProgramError struct {
-	Text string           `json:"text"`
-	Is   []int            `json:"is,omitempty"`
-	Api  *SidecarApiError `json:"api,omitempty"`
+	Text string                 `json:"text"`
+	Is   []int                  `json:"is,omitempty"`
+	Api  *SidecarApiError       `json:"api,omitempty"`
+	Fork *ConfigHostedForkError `json:"fork,omitempty"`
 }
 
 func newStorageProgramError(err error) *storageProgramError {
@@ -96,6 +105,7 @@ func newStorageProgramError(err error) *storageProgramError {
 		}
 	}
 	errors.As(err, &crossing.Api)
+	errors.As(err, &crossing.Fork)
 	return crossing
 }
 
@@ -112,6 +122,9 @@ func (self *storageProgramError) err() error {
 	}
 	if self.Api != nil {
 		failure.is = append(failure.is, self.Api)
+	}
+	if self.Fork != nil {
+		failure.is = append(failure.is, self.Fork)
 	}
 	return failure
 }

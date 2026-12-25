@@ -346,6 +346,9 @@ func (self *AclState) sidecarEvsAccess(sidecar *aclSidecarState, repoId Id, audi
 		// default, grant, share or rule gives it an evs right
 		return AclEvsAccess{AclDecision: aclDeny(AclReasonNoGrant)}
 	}
+	if sidecar.goApp {
+		return self.goAppEvsAccess(sidecar, repoId, repo, audience, nowMs)
+	}
 	if repo.deleted {
 		return self.deletedRepoAccess(sidecar, repo)
 	}

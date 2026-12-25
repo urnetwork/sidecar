@@ -114,8 +114,10 @@ type AclPolicyEditPlan struct {
 	ProgramsShare string `json:"programs_share,omitempty"`
 	// the config head that the change goes onto, and who saved its policy
 	ConfigVersion uint64 `json:"config_version"`
-	// the records of that head which the save leaves out, their signers not ones who may sign them
+	// what of that head the save leaves out, its signers or pushers not ones who may change it, and what others may change
+	// and pushed, which the save publishes with its own (AclSavePlan)
 	LeftOut []*ConfigLeftOutRecord `json:"left_out,omitempty"`
+	Pending []*ConfigLeftOutRecord `json:"pending,omitempty"`
 }
 
 // The ids of what the validator refuses, by the first words of its reason. A reason not here is other, with its words.
@@ -218,7 +220,7 @@ func (self *Sidecar) SaveAclPolicyEdits(ctx context.Context, editing *AclPolicyE
 	if origin != SidecarActConfirmed {
 		return nil, ErrSidecarActMode
 	}
-	return self.aclSaveAsked(ctx, func() (*ConfigWriter, *AclSavePlan, error) {
+	return self.aclSaveAsked(ctx, HarnessSaveAccessRules, func() (*ConfigWriter, *AclSavePlan, error) {
 		writer, save, plan, err := self.aclPolicyEditPlan(ctx, editing, false)
 		if err != nil {
 			return nil, nil, err
@@ -260,7 +262,7 @@ func (self *Sidecar) aclPolicyEditPlan(ctx context.Context, editing *AclPolicyEd
 		if edited, err = ApplyAclPolicyEdits(source, editing.Edits); err != nil {
 			return nil, nil, nil, err
 		}
-		plan.Conflicts, plan.Refusals = edited.Conflicts, edited.Refusals
+		plan.Conflicts, plan.Refusals = edited.Conflicts, append(edited.Refusals, aclPolicyEditRoleRights(state, editing.Edits)...)
 		if edited.Document == nil {
 			return nil, nil, plan, nil
 		}
@@ -302,7 +304,7 @@ func (self *Sidecar) aclPolicyEditPlan(ctx context.Context, editing *AclPolicyEd
 	if !bytes.Equal(planned, source) {
 		return nil, nil, nil, ErrAclSaveStale
 	}
-	plan.PreviewOnly, plan.LeftOut, plan.ConfigVersion = save.PreviewOnly, save.LeftOut, save.ref.Version
+	plan.PreviewOnly, plan.LeftOut, plan.Pending, plan.ConfigVersion = save.PreviewOnly, save.LeftOut, save.Pending, save.ref.Version
 	plan.RepoCount, plan.ProgramsShare = len(save.Preview.Readers), save.Preview.ProgramsShare
 	for _, resolution := range save.Preview.Resolutions {
 		if resolution.Kind == "user" {
@@ -430,7 +432,7 @@ func aclPolicyFailedChecks(source []byte, edited *AclPolicyEdited, save *AclSave
 func (self *Sidecar) aclPolicyEditEffects(state *ConfigState, save *AclSavePlan, plan *AclPolicyEditPlan) error {
 	rows := ConfigCompileRowsOf(state)
 	numbers := map[Id]int{}
-	before, err := newAclPolicyEffectSideOf(state, save.BaseHead, rows, nil, nil, numbers)
+	before, err := newAclPolicyEffectSideOf(state, save.ref.published, rows, nil, nil, numbers)
 	if err != nil {
 		return err
 	}

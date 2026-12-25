@@ -8,6 +8,8 @@
 //	one device alone     a mail to a server with CHUNKING, one without, and one past the DATA limit
 //	near the limit       a mail of close to 100 KiB to a server without CHUNKING
 //	a broken upload      starts over from nothing, and the server gets the mail once
+//	an answer lost       the server gets the mail once, and it's never sent again
+//	many breaks          before the last record, and still one mail
 //	side by side         as many networks' sends at once as -send-count says (100 for EDGE-1), under the edge's defaults
 
 package smtpproof_test
@@ -37,8 +39,8 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/sidecartest"
 	"github.com/urnetwork/sidecar/smtpedgeservice"
-	"github.com/urnetwork/sidecar/smtpedgeservice/proofprocess"
 	"github.com/urnetwork/sidecar/smtpproof"
+	"github.com/urnetwork/sidecar/smtpproof/proofprocess"
 )
 
 var testSendCount = flag.Int("send-count", 4, "how many mails TestTheEdgeTakesSendsSideBySide sends at once")
@@ -83,7 +85,7 @@ func newTestCheckingVerifier(t testing.TB, partMaxByteCount int) *testCheckingVe
 		t.Fatal(err)
 	}
 	settings := proofprocess.DefaultSettings()
-	settings.Path, settings.Args = path, []string{smtpproof.ExportTestCheckProgramArg}
+	settings.Path, settings.Args = path, []string{testCheckProgramArg}
 	settings.ProofMaxByteCount = int64(partMaxByteCount)
 	checker := proofprocess.NewChecker(settings)
 	self := &testCheckingVerifier{}
@@ -134,6 +136,15 @@ func (self *testSendStream) Write(p []byte) (int, error) {
 		return 0, errTestSendBroken
 	}
 	return self.Conn.Write(p)
+}
+
+func (self *testSendStream) Read(p []byte) (int, error) {
+	n, err := self.Conn.Read(p)
+	if lost := self.dialer.world.answerLost; err == nil && lost != nil && lost() {
+		self.Conn.Close()
+		return 0, errTestSendBroken
+	}
+	return n, err
 }
 
 func (self *testSendStream) SendOutcome(ctx context.Context, outcome *protocol.SmtpOutcome) error {
@@ -200,6 +211,8 @@ type testSendEdgeWorld struct {
 	writtenByteCount atomic.Int64
 	// Set before a send: the next stream breaks once the device wrote so many octets on it. 0 breaks none.
 	breakAfterByteCount int64
+	// Set before a send: every stream breaks at the first read after it says so. Nil breaks none.
+	answerLost func() bool
 }
 
 func newTestSendEdgeWorld(t testing.TB) *testSendEdgeWorld {
@@ -416,6 +429,93 @@ func TestABrokenUploadStartsOverAndArrivesOnce(t *testing.T) {
 	if third.Outcome != sidecar.SmtpOutcomeSent || len(mx.Transactions()) != 1 {
 		t.Errorf("sent again: %+v, and the server has %d", third, len(mx.Transactions()))
 	}
+}
+
+// The connection ends after the server took the mail and before its answer came, whoever cut it: the send ends
+// unconfirmed, the person is told once, and neither this device nor another sends the mail again.
+func TestAMailWhoseAnswerIsLostIsNeverSentAgain(t *testing.T) {
+	world := newTestSendEdgeWorld(t)
+	device, other := world.addDevice(), world.addDevice()
+	for i, vector := range []struct {
+		domain string
+		script *sidecartest.MxScript
+		mode   sidecar.SmtpMode
+	}{
+		{domain: "pieces.example", mode: sidecar.SmtpModeBdat},
+		{domain: "whole.example", script: sidecartest.SmtpDataOnlyMxScript(), mode: sidecar.SmtpModeData},
+	} {
+		mx := world.sends.AddDomain(vector.domain, "mx."+vector.domain, netip.AddrFrom4([4]byte{192, 0, 2, byte(25 + i)}), vector.script, true)
+		message := world.sends.Message([]string{"bob@" + vector.domain}, nil, "", "a subject", "a line\r\n")
+		told := len(world.sends.Mailbox.Dsns())
+		world.answerLost = func() bool { return len(mx.Transactions()) != 0 }
+		outcome, err := testSend(t.Context(), device, message, vector.domain)
+		world.answerLost = nil
+		if err != nil {
+			t.Fatal(err)
+		}
+		if outcome.Outcome != sidecar.SmtpOutcomeUnconfirmed || outcome.RetryAfter != 0 {
+			t.Fatalf("%s: %+v", vector.domain, outcome)
+		}
+		testOneTransaction(t, mx, "bob@"+vector.domain, vector.mode, "a line\r\n")
+		dials := world.dialCount.Load()
+		world.sends.Clock.Advance(24 * time.Hour)
+		for _, sender := range []*sidecartest.SmtpSendHost{device, other} {
+			outcome, err := testSend(t.Context(), sender, message, vector.domain)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if outcome.Outcome != sidecar.SmtpOutcomeUnconfirmed {
+				t.Errorf("%s: a day later: %+v", vector.domain, outcome)
+			}
+		}
+		if len(mx.Transactions()) != 1 || world.dialCount.Load() != dials || len(world.sends.Mailbox.Dsns()) != told+1 {
+			t.Errorf("%s: the server has %d, %d more connections, the person was told %d times", vector.domain, len(mx.Transactions()),
+				world.dialCount.Load()-dials, len(world.sends.Mailbox.Dsns())-told)
+		}
+	}
+}
+
+// The connection breaks again and again before the mail's last record, each time later in the send: each try starts from
+// nothing, the server has nothing until one gets through, and then has the mail once.
+func TestManyBreaksBeforeTheLastRecordLeaveOneMail(t *testing.T) {
+	world := newTestSendEdgeWorld(t)
+	device := world.addDevice()
+	const first, domain = "first.example", "recipient.example"
+	world.sends.AddDomain(first, "mx."+first, netip.MustParseAddr("192.0.2.25"), nil, true)
+	mx := world.sends.AddDomain(domain, "mx."+domain, netip.MustParseAddr("192.0.2.26"), nil, true)
+	// what a whole send of this size writes
+	outcome, err := testSend(t.Context(), device, world.sends.Message([]string{"bob@" + first}, nil, "", "a subject", "a line\r\n"), first)
+	if err != nil || outcome.Outcome != sidecar.SmtpOutcomeSent {
+		t.Fatalf("%+v, %v", outcome, err)
+	}
+	whole := world.writtenByteCount.Load()
+	message := world.sends.Message([]string{"bob@" + domain}, nil, "", "a subject", "a line\r\n")
+	for _, eighths := range []int64{1, 4, 7} {
+		world.breakAfterByteCount = whole * eighths / 8
+		dials := world.dialCount.Load()
+		outcome, err := testSend(t.Context(), device, message, domain)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if outcome.Outcome != sidecar.SmtpOutcomeDeferred || len(mx.Transactions()) != 0 || world.dialCount.Load() == dials {
+			t.Fatalf("broken after %d/8 of a send: %+v, and the server has %d", eighths, outcome, len(mx.Transactions()))
+		}
+		world.sends.Clock.Advance(outcome.RetryAfter)
+	}
+	// a day's tries may be used up by now, so the next may have to wait for the day after
+	for range 3 {
+		if outcome, err = testSend(t.Context(), device, message, domain); err != nil {
+			t.Fatal(err)
+		}
+		if outcome.Outcome != sidecar.SmtpOutcomeDeferred {
+			break
+		}
+		world.sends.Clock.Advance(outcome.RetryAfter)
+	}
+	if outcome.Outcome != sidecar.SmtpOutcomeSent {
+		t.Fatalf("the last try: %+v", outcome)
+	}
+	testOneTransaction(t, mx, "bob@"+domain, sidecar.SmtpModeBdat, "a line\r\n")
 }
 
 // EDGE-1 (plan/PHONE-PROVER.md): sends side by side, each a network's of its own, under the edge's default limits. The engine's clock follows the wall

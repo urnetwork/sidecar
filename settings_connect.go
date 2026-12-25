@@ -25,9 +25,9 @@ type SidecarConnectSettings struct {
 	PlatformTransportSettings *connect.PlatformTransportSettings
 	// SmtpSender's schedule and limits (§14.4, §14.5).
 	SmtpSender *SmtpSenderSettings
-	// The prover a desktop build injects from the nested module smtpproof, which the root never
-	// requires (D-SMTP-11). Nil, the default and every phone's: this host queues its internet mail
-	// to the member's outbox for a prover host, and never sends it itself (D-SMTP-18).
+	// The prover, from the nested module smtpproof, which the root never requires (D-SMTP-11): ur, each
+	// app and ur.io's page set it (owner decision 1214). Nil, the default and an ephemeral host's: this
+	// host queues its internet mail to the member's outbox for a prover host, and never sends it itself.
 	SmtpProver SmtpProver
 	// How a client generation reaches the platform. Nil, the default: connect's own, an
 	// ApiOutOfBandControl and a PlatformTransport (sidecar_new_connect.go). sidecartest's Net sets

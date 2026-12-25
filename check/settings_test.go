@@ -248,6 +248,9 @@ func defaultCheckSettings() *checkSettings {
 		thirdPartyCgoFiles: map[string]string{
 			"github.com/wlynxg/anet/android_api_level_cgo.go": "reads the Android API level; " +
 				"through connect's pion stack on the gomobile android leg, which needs CGO_ENABLED=1 anyway",
+			"github.com/ebitengine/purego/internal/cgo/dlfcn_cgo_unix.go": "opens the local engine's library, which the " +
+				"Android app carries (infer_engine_litert.go): purego has no way to dlopen on Android without cgo. It holds " +
+				"dlopen, dlsym, dlclose and dlerror alone, on the gomobile android legs, which need CGO_ENABLED=1 anyway",
 		},
 		govulncheckVersion:            "v1.9.0",
 		vulnDatabase:                  "https://vuln.go.dev",
@@ -339,6 +342,10 @@ func defaultCheckSettings() *checkSettings {
 			},
 		},
 		realTimeWaitExceptions: map[string]testRuleException{
+			"infer_engine_end_windows_test.go time.Sleep": {
+				since: "2026-12-25",
+				why:   "a stand-in helper process whose whole work is to stay, so that only its starter's end can end it; the sleep's end clears a leftover and proves nothing",
+			},
 			"evs_heap_probe_test.go time.After": {
 				since: "2026-12-02",
 				why:   "the heap probe waits a millisecond of real time between two stopped-world collections, so the call it measures runs between its samples; the firing only takes the next sample and proves nothing",
@@ -464,6 +471,10 @@ func defaultCheckSettings() *checkSettings {
 			"enclave_stream_rpc_test.go ur.io": {
 				since: "2026-12-19",
 				why:   "QD-2165 (D-TEE-15) fixes the SSH request names origin@ur.io and origin-shaped-v1@ur.io for ordinary and verified enclave connections. The suffix identifies the request type and is never dialed.",
+			},
+			"infer_manifest_test.go huggingface.co": {
+				since: "2026-12-25",
+				why:   "the release's own manifest names where each model file came from, and the test holds that to this publisher and one commit; nothing asks the host",
 			},
 			"mxedgeservice/caps_test.go 203.0.114.1": {
 				since: "2026-11-09",

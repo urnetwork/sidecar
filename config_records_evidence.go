@@ -168,6 +168,7 @@ func (self *configRecordsReplay) takesBackRepo(next *configStateBuilder, stateme
 	self.state = configCopyState(self.state)
 	self.state.aclRows = aclRows
 	next.setAclRows(aclRows)
+	self.tookBack = true
 	return true
 }
 
@@ -250,6 +251,9 @@ func (self *configRecordsReplay) rowEvidence(statement *configStatement, n uint6
 		return repoEvidence(base.aclRows.GetRepos(), body.GetRepoId(), n, statement.timeMs)
 	case *protocol.IndexerSet:
 		key := configIndexerKey{sidecarId: configIdOrZero(body.GetSidecarId()), scope: body.GetScope(), enclaveId: configIdOrZero(body.GetEnclaveId())}
+		if merge := body.GetMerge(); merge != nil {
+			return configEvidenceOf(base.hostedMergeTook(body, n))
+		}
 		row, held := base.indexers[key], self.state.indexers[key]
 		switch {
 		case row.GetAt() == n:

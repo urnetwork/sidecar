@@ -1821,12 +1821,13 @@ func (x *MailBurner) GetEnds() uint64 {
 
 type MailBurned struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	//   device's identity key, in POST /mail/burned (15.9): what api publishes a null
-	//   MX at. It holds no site, name, category or time, and api keeps none of it but
-	//   the records
+	//   identity key, in POST /mail/burned (15.9): what api publishes a null MX at, or
+	//   takes one back from. It holds no site, name, category or time, and api keeps of
+	//   it the records, and which device burned which label and when
 	NetworkId     []byte   `protobuf:"bytes,1,opt,name=network_id,json=networkId,proto3" json:"network_id,omitempty"`
-	SidecarId     []byte   `protobuf:"bytes,2,opt,name=sidecar_id,json=sidecarId,proto3" json:"sidecar_id,omitempty"` // the signer
-	Labels        []string `protobuf:"bytes,3,rep,name=labels,proto3" json:"labels,omitempty"`                        // word-number labels, sorted, none twice
+	SidecarId     []byte   `protobuf:"bytes,2,opt,name=sidecar_id,json=sidecarId,proto3" json:"sidecar_id,omitempty"`  // the signer
+	Labels        []string `protobuf:"bytes,3,rep,name=labels,proto3" json:"labels,omitempty"`                         // word-number labels, sorted, none twice
+	TakenBack     bool     `protobuf:"varint,4,opt,name=taken_back,json=takenBack,proto3" json:"taken_back,omitempty"` // the labels are not burned: DNS takes mail at them again
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1880,6 +1881,13 @@ func (x *MailBurned) GetLabels() []string {
 		return x.Labels
 	}
 	return nil
+}
+
+func (x *MailBurned) GetTakenBack() bool {
+	if x != nil {
+		return x.TakenBack
+	}
+	return false
 }
 
 type IndexEntry struct {
@@ -3886,14 +3894,16 @@ const file_protocol_mail_proto_rawDesc = "" +
 	"\tsuccessor\x18\b \x01(\tR\tsuccessor\x12\x18\n" +
 	"\arotated\x18\t \x01(\x04R\arotated\x12\x12\n" +
 	"\x04ends\x18\n" +
-	" \x01(\x04R\x04ends\"b\n" +
+	" \x01(\x04R\x04ends\"\x81\x01\n" +
 	"\n" +
 	"MailBurned\x12\x1d\n" +
 	"\n" +
 	"network_id\x18\x01 \x01(\fR\tnetworkId\x12\x1d\n" +
 	"\n" +
 	"sidecar_id\x18\x02 \x01(\fR\tsidecarId\x12\x16\n" +
-	"\x06labels\x18\x03 \x03(\tR\x06labels\"\xff\x04\n" +
+	"\x06labels\x18\x03 \x03(\tR\x06labels\x12\x1d\n" +
+	"\n" +
+	"taken_back\x18\x04 \x01(\bR\ttakenBack\"\xff\x04\n" +
 	"\n" +
 	"IndexEntry\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\fR\x02id\x12\x18\n" +

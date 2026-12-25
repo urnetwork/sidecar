@@ -1,0 +1,184 @@
+// An Owner's own recovery (owner decisions 1343, 1350 and 1355; DESIGN §7.9's Recovery). An Owner who lost every device
+// comes back by their recovery code, and no Admin can keep them out:
+//
+//	alone     their recovery key alone lets in one new device of theirs, 72 h after it signed, without a second signature.
+//	          Every other statement that a recovery key signs still takes its k of n, and so does every other member's
+//	          recovery
+//	veto      only an Owner's device stops it, the person's own among them, each one its person agreed to
+//	          (config_recovery_veto.go)
+//	newest    of several that wait with one Owner's code, the last signed goes in alone and closes the others: a person
+//	          who starts again on another device gets in with that one, and somebody else with the code is held off for as
+//	          long as its owner signs after them. An older one still goes in by its k signatures
+//	voids     a changed set of admins leaves it open while they are an Owner before and after. A rebind of the code, which
+//	          takes the person's own device, and their removal or their leaving the role, which takes an Owner's signature,
+//	          close it
+//	cascade   a compromise that no Owner signed voids no Owner's recovery code, whatever its since_n, and parks no device
+//	          that one let in (config_cascade.go)
+//	after     the device it let in is revoked or suspended only with an Owner's signature, as long as that person is an
+//	          Owner: otherwise the admins would end each recovery an hour late instead. That holds from the proposal on
+//	          for the device it names, whose id nobody else admits meanwhile, and for a suspension of an Owner as a person
+//
+// Everything here holds from the team_roles feature on, since older readers judge a recovery by the old rules. In a
+// network without it an Owner's recovery takes its k signatures as before; there api takes, and a device signs, none of
+// what this file keeps from the admins (ConfigState.CheckOwnerSigned).
+
+package sidecar
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"slices"
+
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// Who may stop a recovery, as SidecarApprovalItem.StopBy and TeamAccessProposal.StopBy say it.
+const (
+	// an Owner's device, the person's own among them
+	SidecarStopByOwner = "owner"
+	// an Owner's or Admin's device, or another member's of the AdminSet
+	SidecarStopByAdmin = "admin"
+)
+
+// Whose device the proposal lets back in by their own recovery key, where that person is an Owner at this state. False
+// for every other proposal, one that an Owner's key only helped sign among them.
+func (self *ConfigState) ownerRecovery(proposal *configProposal) (Id, bool) {
+	if proposal == nil || proposal.statement == nil || !proposal.windowed() {
+		return Id{}, false
+	}
+	admit, ok := proposal.statement.body.(*protocol.SidecarAdmit)
+	if !ok {
+		return Id{}, false
+	}
+	admission, err := configSidecarAdmission(admit)
+	if err != nil || admission.tagged || admission.ephemeral || !self.isOwner(admission.memberId) {
+		return Id{}, false
+	}
+	return admission.memberId, slices.ContainsFunc(proposal.statement.signers, func(signer ConfigSigner) bool {
+		return signer.Kind == ConfigSignerRecovery && signer.MemberId == admission.memberId
+	})
+}
+
+// Whether the member is an Owner at this state.
+func (self *ConfigState) isOwner(memberId Id) bool {
+	return self.members[memberId].GetRole() == bridge.MemberRole_MEMBER_ROLE_OWNER
+}
+
+// Whether the proposal's recovery key alone lets its device in at timeMs, once the window ran: an Owner's own recovery,
+// under their code in effect, and the last one signed of those of theirs that wait.
+func (self *ConfigState) recoversAlone(proposal *configProposal, timeMs int64) bool {
+	memberId, owners := self.ownerRecovery(proposal)
+	if !owners || !self.recordedFeatureOn(AuthFeatureTeamRoles) {
+		return false
+	}
+	if !slices.ContainsFunc(proposal.statement.signers, func(signer ConfigSigner) bool {
+		return signer.Kind == ConfigSignerRecovery && signer.MemberId == memberId && self.recoveryKeyCurrent(signer)
+	}) {
+		return false
+	}
+	for proposalId, other := range self.proposals {
+		if proposalId == proposal.id || !other.open(timeMs) || other.row.GetWindowEntry() <= proposal.row.GetWindowEntry() {
+			continue
+		}
+		if otherId, owners := self.ownerRecovery(other); owners && otherId == memberId {
+			return false
+		}
+	}
+	return true
+}
+
+// Whether the signers may veto the proposal as far as an Owner's recovery asks it: one is an Owner's device that its
+// person agreed to. True for every other proposal.
+func (self *ConfigState) ownerVetoes(proposal *configProposal, signers []ConfigSigner, timeMs int64) bool {
+	if _, owners := self.ownerRecovery(proposal); !owners {
+		return true
+	}
+	acl, err := self.aclOf(signers)
+	if err != nil {
+		return false
+	}
+	_, ok := self.anyMemberDevice(signers, timeMs, func(signerId Id, memberId Id, role bridge.MemberRole) bool {
+		return role == bridge.MemberRole_MEMBER_ROLE_OWNER && acl.ConsentedFor(signerId, memberId)
+	})
+	return ok
+}
+
+// Whose waiting recovery names the device, where they are an Owner.
+func (self *ConfigState) ownerRecovering(sidecarId Id, timeMs int64) (Id, bool) {
+	for _, proposal := range self.proposals {
+		if !proposal.open(timeMs) {
+			continue
+		}
+		memberId, owners := self.ownerRecovery(proposal)
+		if owners && bytes.Equal(proposal.statement.body.(*protocol.SidecarAdmit).GetSidecarId(), sidecarId[:]) {
+			return memberId, true
+		}
+	}
+	return Id{}, false
+}
+
+// Whether the row is a device of an Owner's that their own recovery key let in, and it wasn't revoked since.
+func (self *ConfigState) ownerRecovered(row *bridge.SidecarRow) bool {
+	memberId, untagged := configRowMember(row)
+	if !untagged || row.GetEphemeral() || row.GetRevokedAt() != 0 || !self.isOwner(memberId) {
+		return false
+	}
+	return slices.ContainsFunc(row.GetAdmissionSigners(), func(signer []byte) bool {
+		return len(signer) == sha256.Size && slices.ContainsFunc(self.members[memberId].GetBindings(), func(binding *bridge.RecoveryBindingRow) bool {
+			return bytes.Equal(binding.GetKeySha256(), signer)
+		})
+	})
+}
+
+// Whether a revocation or suspension of the subject would end an Owner's recovery: the device it let in or is about to,
+// or an Owner as a person, whose devices then stand no more.
+func (self *ConfigState) endsOwnerRecovery(subjectId Id) bool {
+	if self.isOwner(subjectId) || self.ownerRecovered(self.sidecars[subjectId]) {
+		return true
+	}
+	_, recovering := self.ownerRecovering(subjectId, self.timeMs)
+	return recovering
+}
+
+// Whether the statement would let in, otherwise than by that recovery itself, the device that an Owner's waiting one
+// names. The log admits a sidecar_id once, so whoever read it there could end the recovery by admitting it themselves.
+func (self *ConfigState) admitsRecovering(statement *configStatement) bool {
+	admit, ok := statement.body.(*protocol.SidecarAdmit)
+	if !ok {
+		return false
+	}
+	memberId, recovering := self.ownerRecovering(configIdOrZero(admit.GetSidecarId()), statement.timeMs)
+	return recovering && !(statement.activated && bytes.Equal(admit.GetMemberId(), memberId[:]))
+}
+
+// Closes, as voided at n, the other recoveries that wait with the code of the Owner whose device it just let in.
+func configVoidOwnerRecoveries(next *configStateBuilder, memberId Id, n uint64) {
+	if !next.state.recordedFeatureOn(AuthFeatureTeamRoles) {
+		return
+	}
+	configVoidProposals(next, n, func(proposal *configProposal) bool {
+		otherId, owners := next.state.ownerRecovery(proposal)
+		return owners && otherId == memberId
+	})
+}
+
+// What decides a recovery that waits, for the pages that show it: who may stop it, one of the values above, and whether
+// it needs no signature beside the recovery key's. Both zero for a proposal this state doesn't hold or no window holds.
+func (self *ConfigState) RecoveryRule(proposalId []byte) (stopBy string, alone bool) {
+	if len(proposalId) != sha256.Size {
+		return "", false
+	}
+	return self.recoveryRule(self.proposals[[sha256.Size]byte(proposalId)])
+}
+
+// RecoveryRule of a held proposal.
+func (self *ConfigState) recoveryRule(proposal *configProposal) (stopBy string, alone bool) {
+	if proposal == nil || !proposal.windowed() {
+		return "", false
+	}
+	if _, owners := self.ownerRecovery(proposal); owners {
+		return SidecarStopByOwner, self.recoversAlone(proposal, self.timeMs)
+	}
+	return SidecarStopByAdmin, false
+}

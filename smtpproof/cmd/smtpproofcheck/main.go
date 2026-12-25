@@ -1,5 +1,5 @@
 // smtpproofcheck checks one part of a send's proof and answers whether it holds: the program that ur smtpedge starts for
-// each part (smtpedgeservice/proofprocess, which says what it reads and writes and puts its limits on it). It takes no
+// each part (smtpproof/proofprocess, which says what it reads and writes and puts its limits on it). It takes no
 // argument, file, environment or network, and prints nothing a sender wrote.
 package main
 
@@ -8,8 +8,8 @@ import (
 	"io"
 	"os"
 
-	"github.com/urnetwork/sidecar/smtpedgeservice/proofprocess"
 	"github.com/urnetwork/sidecar/smtpproof"
+	"github.com/urnetwork/sidecar/smtpproof/proofprocess"
 )
 
 func main() {

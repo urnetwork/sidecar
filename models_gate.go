@@ -1,7 +1,8 @@
 //go:build !ios_extension && !sidecar_http
 
 // ComputeModelGate (DESIGN-COMPUTE §16.4, D-CACL-4; CACL-M11-01): which inference may run on this device, by the four
-// limits D-CACL-4 names, the network's assurance_floor and providers and the person's tee_only and allow, the one check
+// limits D-CACL-4 names, the network's assurance_floor and providers and the person's tee_only and allow, and by the
+// privacy tiers that both have on (§59.5, which replaced tee_only: Not private off), the one check
 // the router and the gateway ask before a call (INFER §6.4, GW §8.6):
 //
 //	local   passes the floor, the providers and tee_only whatever they say, since nothing leaves the device (CO-9,
@@ -38,8 +39,10 @@ const (
 	ComputeModelRuleProvider        ComputeModelRule = "provider"
 	ComputeModelRuleProviderStopped ComputeModelRule = "provider_stopped"
 	ComputeModelRuleProviderPaused  ComputeModelRule = "provider_paused"
-	// The person's tee_only, a floor of AP.
-	ComputeModelRuleTeeOnly ComputeModelRule = "tee_only"
+	// The person's tiers or the network's, one of which has the model's tier off (§59.5).
+	ComputeModelRuleTier ComputeModelRule = "tier"
+	// The older name of that rule, from when Not private off was tee_only.
+	ComputeModelRuleTeeOnly = ComputeModelRuleTier
 	// The person's allow.
 	ComputeModelRuleAllow ComputeModelRule = "allow"
 	// The person's settings, which a device that counts no longer wrote last and which aren't known to their end: they
@@ -68,8 +71,12 @@ func (self *ComputeModelRefusedError) Unwrap() error {
 
 // The network's part of the gate: its assurance_floor and providers, as its compute block gives them.
 type ComputeNetworkModels struct {
-	Residency        ComputeResidency
-	AnonymousPrivate bool
+	Residency ComputeResidency
+	// The tiers its members may use; nil is every one.
+	Tiers []ModelTier
+	// The network said anonymous_private false and nobody has set its tiers since: a private run takes no machine whose
+	// holder isn't named.
+	PrivateNamedOnly bool
 	// The signed policy's request alone grants no exception. Both
 	// proofs are device-local and supplied only by the trusted source
 	// for the current auth pin. Missing proof keeps the rule in force.
@@ -102,7 +109,9 @@ type ComputeModelGate struct {
 	providers            []string
 	directStopped        []string
 	directPaused         []string
-	teeOnly              bool
+	// the tiers the person and the network both have on, and the network's own
+	tiers        []ModelTier
+	networkTiers []ModelTier
 	// nil allows every model
 	allow []string
 	// the key did not read, and nothing is allowed; or it waits for the person's answer, and why
@@ -123,6 +132,7 @@ func NewComputeModelGate(network *ComputeNetworkModels, key *HarnessModelsKeyRea
 		infer = DefaultInferSettings()
 	}
 	gate := &ComputeModelGate{floor: network.Floor, providers: slices.Clone(network.Providers), directStopped: slices.Clone(network.DirectStopped), directPaused: slices.Clone(network.DirectPaused), infer: infer}
+	gate.tiers, gate.networkTiers = modelTiersOnOf(nil, network.Tiers), network.Tiers
 	gate.residency = network.Residency != ""
 	gate.unsupportedResidency = gate.residency && !network.ResidencyEnforced
 	if key != nil {
@@ -131,7 +141,7 @@ func NewComputeModelGate(network *ComputeNetworkModels, key *HarnessModelsKeyRea
 			gate.toConfirm, gate.localRuns = key.Reason, key.LocalRuns
 		}
 		if key.Key != nil {
-			gate.teeOnly = key.Key.TeeOnly
+			gate.tiers = modelTiersOnOf(key.Key.TiersOn(), network.Tiers)
 			gate.residency = gate.residency || key.Key.Residency != ""
 			if key.Key.Allow != nil {
 				gate.allow = slices.Clone(key.Key.Allow)
@@ -141,10 +151,29 @@ func NewComputeModelGate(network *ComputeNetworkModels, key *HarnessModelsKeyRea
 	return gate
 }
 
-// The network's floor and providers with the person's tee_only, as INFER's catalog limits its list by them
+// The network's floor and providers, and whether Not private is off, as INFER's catalog limits its list by them
 // (InferCatalog.Limit); allow, which names models rather than labels, it checks through Allows.
 func (self *ComputeModelGate) Assurance() *ComputeAssurance {
-	return &ComputeAssurance{Floor: self.floor, Providers: slices.Clone(self.providers), TeeOnly: self.teeOnly}
+	return &ComputeAssurance{Floor: self.floor, Providers: slices.Clone(self.providers), TeeOnly: !slices.Contains(self.tiers, ModelTierNotPrivate)}
+}
+
+// Nil where a use of tier is on for the person and their network; else the refusal, naming whose switch it is. tier is
+// this device's own word (modelTierOf and its like), never a server's.
+func (self *ComputeModelGate) AllowsTier(tier ModelTier) error {
+	switch {
+	case !tier.Valid():
+		return &ComputeModelRefusedError{Rule: ComputeModelRuleTier, Reason: "it has no privacy tier"}
+	case !modelTierOn(self.networkTiers, tier):
+		return &ComputeModelRefusedError{Rule: ComputeModelRuleTier, Reason: "your network turned " + tier.Words() + " off"}
+	case !slices.Contains(self.tiers, tier):
+		return &ComputeModelRefusedError{Rule: ComputeModelRuleTier, Reason: tier.Words() + " is off in your model settings"}
+	}
+	return nil
+}
+
+// Whether the tier is off by the network's own choice.
+func (self *ComputeModelGate) networkTierOff(tier ModelTier) bool {
+	return !modelTierOn(self.networkTiers, tier)
 }
 
 // Nil where a model named name, of label, may run here; else a *ComputeModelRefusedError naming the rule, or a name
@@ -181,11 +210,20 @@ func (self *ComputeModelGate) Allows(name string, label ComputeLabel) error {
 			return refuse(ComputeModelRuleProviderPaused, parsed.Provider+" is paused for your network")
 		}
 	}
+	// what this device can say from the label alone: a model outside protected hardware is Not private whatever its
+	// provider is listed as, and one on this device is Enterprise privacy. The caller holds the rest to AllowsTier
+	tierRefusal := error(nil)
+	switch label {
+	case ComputeLabelNone:
+		tierRefusal = self.AllowsTier(ModelTierNotPrivate)
+	case ComputeLabelLocal:
+		tierRefusal = self.AllowsTier(ModelTierEnterprise)
+	}
 	switch {
 	case self.toConfirm != "" && !(local && self.localRuns):
 		return refuse(ComputeModelRuleToConfirm, self.toConfirm)
-	case !local && self.teeOnly && !label.Meets(ComputeLabelAp):
-		return refuse(ComputeModelRuleTeeOnly, "tee_only allows TEE models alone")
+	case tierRefusal != nil:
+		return tierRefusal
 	case self.unreadable:
 		return refuse(ComputeModelRuleAllow, "the models key does not read")
 	case self.allow == nil:

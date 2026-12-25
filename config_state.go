@@ -234,13 +234,20 @@ type ConfigState struct {
 	// writer's next head signs again once its signer no longer stands, whichever base carried it (WithBridgeBlock;
 	// QD-1205).
 	bridgeBlockRecordSha256 []byte
-	proposals               map[[sha256.Size]byte]*configProposal
+	// SHA-256 over the policy files of the base's config head (ConfigHead.policySha256), and over the bridge's that an
+	// admin alone changes (bridgeAdminSha256), whether readers hold its block or not; both nil where no head was opened.
+	// What the next base's head is compared with where its signer may change neither (config_base_changes.go).
+	headPolicySha256      []byte
+	headBridgeAdminSha256 []byte
+	proposals             map[[sha256.Size]byte]*configProposal
 	// the IndexerSet designations that hold, by subject and scope
 	indexers map[configIndexerKey]*bridge.IndexerRow
 	// each enclave tag's claim by its first admission, by tag id (DESIGN-COMPUTE §11.4; config_enclave.go)
 	tagClaims map[Id]*bridge.TagClaimRow
 	// what each of the network's own roles lets its people manage, by role id (config_rights.go)
 	roleRights map[Id]*bridge.RoleRightsRow
+	// each store given over to the hosted store, by its Genesis, for the network's life (config_hosted_merge.go)
+	hostedMerges map[[sha256.Size]byte]*bridge.HostedMergeRow
 	// §17.8's bridge statements that took effect since the newest base's folded_through, nil for none
 	// (bridge_statement.go). Rows carry none of them, so a base empties it and its tail re-applies.
 	bridge *BridgeLog
@@ -796,6 +803,7 @@ func (self *ConfigState) logRows() *bridge.ProjectionRows {
 	}
 	rows.TagClaims = self.tagClaimRows()
 	rows.RoleRights = self.roleRightsRows()
+	rows.HostedMerges = self.hostedMergeRows()
 	return rows
 }
 
@@ -978,6 +986,7 @@ func configCopyState(state *ConfigState) *ConfigState {
 		indexers:            state.indexers,
 		tagClaims:           state.tagClaims,
 		roleRights:          state.roleRights,
+		hostedMerges:        state.hostedMerges,
 		bridge:              state.bridge,
 		ring:                state.ring,
 		chains:              state.chains,
@@ -992,6 +1001,8 @@ func configCopyState(state *ConfigState) *ConfigState {
 		headSettingsRecordSha256:        state.headSettingsRecordSha256,
 		headVersioningRulesRecordSha256: state.headVersioningRulesRecordSha256,
 		bridgeBlockRecordSha256:         state.bridgeBlockRecordSha256,
+		headPolicySha256:                state.headPolicySha256,
+		headBridgeAdminSha256:           state.headBridgeAdminSha256,
 	}
 }
 

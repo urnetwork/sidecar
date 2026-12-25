@@ -57,6 +57,15 @@ const mailComponentName = "mail"
 // The sealed directory's file that says mail is on for this device's network.
 const mailEnabledFileName = "enabled.json"
 
+// POST /mail/burned's answer.
+type MailBurnedResult struct {
+	// The statement's labels that DNS refuses mail at now, in the statement's order.
+	Published []string `json:"published"`
+	// Those DNS takes mail at because their burn was taken back: by this statement, or before it and for good where this
+	// device's own burn was.
+	TakenBack []string `json:"taken_back,omitempty"`
+}
+
 // What it holds: one of the two times, the other 0.
 type mailEnabledRecord struct {
 	EnabledTimeMillis int64 `json:"enabled_time_ms,omitempty"`
@@ -149,23 +158,23 @@ type MailBinding struct {
 	// Retires a burner's DKIM selector at its burn (SmtpDkimKeys.Retire, MAIL-M9-03): nil retires nothing here, and
 	// the device that published the selector retires its own once it reads the burn.
 	BurnerSelectors MailBurnerSelectors
-	// Has DNS refuse mail at burned labels for good, answering those it now refuses at (mail_burner_bounce.go): at most
-	// MailBurnedLabelsMaxCount a call. Nil publishes none.
-	PublishBurned func(ctx context.Context, labels []string) ([]string, error)
+	// Has DNS refuse mail at burned labels for good, or with takenBack take it at labels that aren't burned
+	// (mail_burner_bounce.go): at most MailBurnedLabelsMaxCount a call. Nil publishes none.
+	PublishBurned func(ctx context.Context, labels []string, takenBack bool) (*MailBurnedResult, error)
 	// The labels the zone read at this binding refuses mail at, those it shows this device.
 	BouncingLabels []string
 	// §5.4's search, which *Sidecar answers on its installed engine (Sidecar.Search): nil searches nothing, so a mail
 	// search and IMAP's text terms answer unavailable (mail_search.go).
 	Search func(ctx context.Context, request *SearchRequest) (*SearchStream, error)
 	// The sender this host sends the member's internet mail with (§14's SmtpSender, a host's composition of it), whose
-	// Check prices a send at this host's own cap and measure where it proves (CheckSend). Nil, as on a phone or any
-	// host that composes no sender: CheckSend checks through the member's p/ records instead (mail_send_result.go).
+	// Check prices a send at this host's own cap and measure where it proves (CheckSend). Nil, as on any host that
+	// composes no sender: CheckSend checks through the member's p/ records instead (mail_send_result.go).
 	Sender MailSendChecker
 	// Remote mail on a Community device whose store holds no mail repos (mail_remote.go): where the place is read and
 	// how a call reaches the receiver. Nil takes the Sidecar's on the legs that dial evs/store, and elsewhere every
 	// place is local.
 	Remote MailRemoteBinding
-	// What a paired desktop proves its own internet sends with where the receiver is a phone (paired_proves;
+	// What a paired desktop proves its own internet sends with where the receiver is a phone or a page (paired_proves;
 	// mail_remote_prover.go), made once over the receiver's filing. Nil takes the Sidecar's composition on a host with
 	// a prover, and elsewhere this device proves nothing.
 	RemoteSender func(filing MailRemoteFiling) (MailRemoteSender, error)
@@ -474,10 +483,11 @@ type MailClient struct {
 	// the receiver's wake for its paired devices' closed apps, on the legs that run a component, made at first use and
 	// closed with the client (mail_remote_wake.go)
 	pairedWake any
-	// when api last answered that DNS refuses mail at a burned label, and until when the next publish waits, under
-	// stateLock (mail_burner_bounce.go)
+	// when api last answered that DNS refuses mail at a burned label, and until when the next publish and the next
+	// take-back wait, under stateLock (mail_burner_bounce.go)
 	burnedKnownTimes map[string]time.Time
 	burnedWaitTime   time.Time
+	takeBackWaitTime time.Time
 }
 
 // The unsubscribe requests this device sends (mail_unsubscribe.go).
@@ -1484,8 +1494,8 @@ func (self *MailClient) Status(ctx context.Context) (*MailClientStatus, error) {
 // The check of the message Send would make of args (§14.5's Check, §18.5's CheckSend; QD-1122): per recipient domain
 // of its internet recipients, in the order each first appears, its mode, the message's encoded bytes, the DATA cap, the
 // expected delay and ok, too_large or unknown. The bound sender (MailBinding.Sender) checks it at this host's own cap
-// where it proves; a host with none checks through the member's p/ records, as a phone prices a send on its prover
-// hosts' (mail_send_result.go). It signs, keeps, deposits and queues nothing and asks no gate, so an app may call it on
+// where it proves; a host with none checks through the p/ records of the member's hosts that do
+// (mail_send_result.go). It signs, keeps, deposits and queues nothing and asks no gate, so an app may call it on
 // each change of a draft; a draft Send would refuse is refused alike, and mail to the network's own addresses alone
 // answers no domain, since none of it goes through §14. ErrMailSendUnavailable on the page Worker's leg, which sends
 // no mail.

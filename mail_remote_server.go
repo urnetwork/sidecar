@@ -20,8 +20,8 @@
 //	sends    an outward send, an internet recipient or a tainted run's, carries the mail_send use's key the paired
 //	         device's gate reserved, and runs as that device's act through this device's own Send or Reply under it,
 //	         this device's gate asked nothing (owner decision 816's answer 25; STORAGE-814.md T77). Its route is
-//	         mailRemoteSendModeFor's alone, from whether this device proves (provesSends) and whether the paired one
-//	         does: receiver_outbox, send, queues an o/ entry this device signs; paired_proves, file_sent, keeps the
+//	         mailRemoteSendModeFor's alone, from whether this device proves (provesSends) and stays on, and whether the
+//	         paired one proves: receiver_outbox, send, queues an o/ entry this device signs; paired_proves, file_sent, keeps the
 //	         sent copy and deposits the member part as any send does, files or/ queued under the key naming the send,
 //	         and answers the message as it leaves for the paired desktop to prove, which then files each outcome
 //	         (file_outcomes) and DSN (file_dsn) for that key alone, never an o/ entry's. A send whose route is no
@@ -802,7 +802,7 @@ func (self *MailClient) serveRemoteSend(ctx context.Context, request *mailRemote
 			return nil, fmt.Errorf("%w: a proved send with no internet recipient", ErrMailClientInvalid)
 		}
 		if 0 < len(outside) {
-			mode, err := mailRemoteSendModeFor(self.provesSends(), filing != nil)
+			mode, err := self.remoteSendMode(filing != nil)
 			want := MailRemoteSendReceiverOutbox
 			if filing != nil {
 				want = MailRemoteSendPairedProves
@@ -907,9 +907,13 @@ func (self *Sidecar) judgeMailRemote(ctx context.Context, peer *StoragePeer, cal
 	return ErrMailRemoteRefused
 }
 
+// The route of a paired device's internet send with this device as the receiver.
+func (self *MailClient) remoteSendMode(pairedProves bool) (MailRemoteSendMode, error) {
+	return mailRemoteSendModeFor(self.provesSends(), !self.Profile().ForegroundOnly(), pairedProves)
+}
+
 // Whether this device proves internet mail itself, the input mailRemoteSendModeFor reads of the receiver: a sender is
-// bound (MailBinding.Sender, a prover host's composition), or its host injects a prover (a desktop). A phone does
-// neither, so a paired desktop proves its sends (QD-1683).
+// bound (MailBinding.Sender, a prover host's composition), or its host injects a prover.
 func (self *MailClient) provesSends() bool {
 	if binding, _, err := self.bound(); err == nil && binding.Sender != nil {
 		return true
@@ -927,7 +931,7 @@ func (self *MailClient) serveRemoteSendCall(ctx context.Context, call string, bo
 		if err := mailRemoteUnjsonRequest(body, request); err != nil {
 			return nil, nil, ErrMailClientInvalid
 		}
-		mode, err := mailRemoteSendModeFor(self.provesSends(), request.Proves)
+		mode, err := self.remoteSendMode(request.Proves)
 		if err != nil {
 			return nil, nil, err
 		}

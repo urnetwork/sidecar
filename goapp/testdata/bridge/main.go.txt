@@ -60,7 +60,7 @@ func main() {
 		panic(err)
 	}
 	for event := range watcher.Events {
-		fmt.Println("changed:", event.Path, event.Op, event.Version)
+		fmt.Println("changed:", event.Path, event.Op, event.Version, event.Own)
 	}
 	fmt.Println("taken back:", errors.Is(watcher.Err(), ur.ErrRefused))
 

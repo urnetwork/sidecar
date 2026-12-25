@@ -80,6 +80,9 @@ type ConfigHeadCheck struct {
 	Previous *ConfigState
 	// The base's header, verified.
 	Header *bridge.ProjectionHeader
+	// With Previous, the device that signed the base, whose member's role says what of the head may differ from the head
+	// before it (config_base_changes.go).
+	SignerId Id
 	// With Previous, exactly the records in (the previous base's folded_through, folded_through]; without, the
 	// entries this reader holds in [FoldedFrom, folded_through]. FoldedKnown false checks only the chain.
 	Folded      []ConfigFoldRecord
@@ -132,6 +135,10 @@ type ConfigHeadFacts struct {
 	// base gives holds beside the records, so the next base's check knows a record it carries (QD-1207)
 	settingsRecordSha256        []byte
 	versioningRulesRecordSha256 []byte
+	// SHA-256 over the head's policy files (ConfigHead.policySha256) and over the bridge's that an admin alone changes
+	// (bridgeAdminSha256), which the next base's head is compared with (config_base_changes.go)
+	policySha256      []byte
+	bridgeAdminSha256 []byte
 	// SHA-256 of the Signed BridgeBlock readers hold from this base on (configBridgeBlockRecordHeld), nil for none: what
 	// the state the base gives holds, which a block's refusal never forks (D-BRIDGE-16; QD-1205)
 	bridgeBlockRecordSha256 []byte
@@ -234,10 +241,11 @@ func (self *ConfigLog) applyBase(state *ConfigState, kept *configKeptEntry, rows
 
 	facts := &ConfigHeadFacts{}
 	if self.rowsOnly {
+		var acl *protocol.AclRows
 		if indexed != nil {
-			rows = indexed.logRows
+			rows, acl = indexed.logRows, indexed.acl
 		}
-		if err := self.checkBaseLogPart(state, header, rows); err != nil {
+		if err := self.checkBaseLogPart(state, signerId, header, rows, acl); err != nil {
 			return nil, self.baseFork(kept, "%v", err)
 		}
 	} else {
@@ -256,6 +264,7 @@ func (self *ConfigLog) applyBase(state *ConfigState, kept *configKeptEntry, rows
 		facts, err = checkConfigLogHead(rowsSource, folded, nil, &ConfigHeadCheck{
 			Previous:        state,
 			Header:          header,
+			SignerId:        signerId,
 			FoldedKnown:     true,
 			Rows:            rows,
 			CompileRows:     compileRows,
@@ -320,17 +329,10 @@ func (self *ConfigLog) applyBase(state *ConfigState, kept *configKeptEntry, rows
 		private = page.private
 	}
 	self.retainBase(result, rowsDigest, rows, private)
-	return result, nil
-}
-
-// Refuses, at a reader that opens no head, a base whose rows hold another log part than this log at the base's fold
-// (configCheckLogPart).
-func (self *ConfigLog) checkBaseLogPart(state *ConfigState, header *bridge.ProjectionHeader, rows []byte) error {
-	held, err := self.foldLogRows(state, header)
-	if err != nil {
-		return fmt.Errorf("the rows at folded_through %d: %w", header.GetFoldedThrough(), err)
+	if indexed != nil {
+		self.indexedAcl = indexed.acl
 	}
-	return configCheckLogPart(rows, held)
+	return result, nil
 }
 
 // A base entry's Signed and its header, of the one type a base carries.
@@ -470,22 +472,34 @@ func (self *ConfigLog) foldRows(state *ConfigState, header *bridge.ProjectionHea
 	return compileRows, nil
 }
 
-// foldRows without the acl, which can be most of a base and which no reader that opens no head compares
-// (checkBaseLogPart).
-func (self *ConfigLog) foldLogRows(state *ConfigState, header *bridge.ProjectionHeader) (*ConfigCompileRows, error) {
+// foldRows for a reader that opens no head (checkBaseLogPart), and the time of the newest record the fold holds, 0 where
+// the fold did not move and so its base before dropped already what that time ends. The acl statements can be most of a
+// base, so they are the log's own and not a copy: the caller must not change them.
+func (self *ConfigLog) foldLogRows(state *ConfigState, header *bridge.ProjectionHeader) (*ConfigCompileRows, int64, error) {
 	if state.base == nil {
-		return configGenesisCompileRows(state.genesis, state.genesisChain), nil
+		return configGenesisCompileRows(state.genesis, state.genesisChain), 0, nil
 	}
 	rows, folded, err := self.foldSource(state, header.GetFoldedThrough())
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	if folded != nil {
-		rows = folded.logRows()
+	var acl *protocol.AclRows
+	headTimeMs := int64(0)
+	switch {
+	case folded != nil:
+		rows, acl, headTimeMs = folded.logRows(), folded.aclRows, folded.timeMs
+	case self.indexedReplay:
+		acl = self.indexedAcl
+	default:
+		if acl, err = configRowsAcl(rows); err != nil {
+			return nil, 0, err
+		}
 	}
+	retentionPoint := configRetentionPointAt(state.base, header.GetFoldedThrough())
 	compileRows := configCompileLogRows(rows)
-	compileRows.Delegations = configKeptDelegationRows(compileRows.Delegations, configRetentionPointAt(state.base, header.GetFoldedThrough()))
-	return compileRows, nil
+	compileRows.Delegations = configKeptDelegationRows(compileRows.Delegations, retentionPoint)
+	compileRows.AclStatements = aclRowsKeptAt(acl, retentionPoint)
+	return compileRows, headTimeMs, nil
 }
 
 // What a base after state's newest one folds through foldedThrough: that base's own rows where the fold did not move,
@@ -555,6 +569,7 @@ func (self *ConfigLog) stateFromProjection(previous *ConfigState, kept *configKe
 	}
 	state.headSettings, state.headSettingsKnown, state.headVersioningRules = nil, false, nil
 	state.headSettingsRecordSha256, state.headVersioningRulesRecordSha256, state.bridgeBlockRecordSha256 = nil, nil, nil
+	state.headPolicySha256, state.headBridgeAdminSha256 = nil, nil
 	next.membersOwned, next.sidecarsOwned, next.delegationsOwned, next.keysOwned, next.proposalsOwned = true, true, true, true, true
 	next.indexersOwned = true
 	next.tagClaimsOwned = true
@@ -581,6 +596,7 @@ func (self *ConfigLog) holdHeadFacts(state *ConfigState, rows *bridge.Projection
 	if self.rowsOnly {
 		state.headSettings, state.headSettingsKnown, state.headVersioningRules = nil, false, nil
 		state.headSettingsRecordSha256, state.headVersioningRulesRecordSha256, state.bridgeBlockRecordSha256 = nil, nil, nil
+		state.headPolicySha256, state.headBridgeAdminSha256 = nil, nil
 		return nil
 	}
 	if facts == nil {
@@ -595,6 +611,7 @@ func (self *ConfigLog) holdHeadFacts(state *ConfigState, rows *bridge.Projection
 	state.headSettingsRecordSha256 = bytes.Clone(facts.settingsRecordSha256)
 	state.headVersioningRulesRecordSha256 = bytes.Clone(facts.versioningRulesRecordSha256)
 	state.bridgeBlockRecordSha256 = bytes.Clone(facts.bridgeBlockRecordSha256)
+	state.headPolicySha256, state.headBridgeAdminSha256 = bytes.Clone(facts.policySha256), bytes.Clone(facts.bridgeAdminSha256)
 	return nil
 }
 
@@ -718,7 +735,15 @@ func configLoadRowsWithAcl(state *ConfigState, rows *bridge.ProjectionRows, acl 
 	state.indexers = make(map[configIndexerKey]*bridge.IndexerRow, len(rows.GetIndexers()))
 	for i, row := range rows.GetIndexers() {
 		scope := protocol.IndexerScope(row.GetScope())
-		if scope != protocol.IndexerScope_INDEXER_SCOPE_NETWORK && scope != protocol.IndexerScope_INDEXER_SCOPE_MEMBER {
+		switch scope {
+		case protocol.IndexerScope_INDEXER_SCOPE_NETWORK, protocol.IndexerScope_INDEXER_SCOPE_MEMBER:
+		case protocol.IndexerScope_INDEXER_SCOPE_HOSTED:
+			// where the storage comes from (config_indexer.go's file header): nothing but its device
+			if _, err := IdFromBytes(row.GetSigner()); row.GetStore() || len(row.GetEnclaveId()) != 0 ||
+				len(row.GetSealedServices()) != 0 || row.GetAt() == 0 || err != nil {
+				return fmt.Errorf("rows: indexers[%d]: a hosted designation out of form", i)
+			}
+		default:
 			return fmt.Errorf("rows: indexers[%d].scope %d", i, row.GetScope())
 		}
 		if row.GetStore() {
@@ -757,7 +782,10 @@ func configLoadRowsWithAcl(state *ConfigState, rows *bridge.ProjectionRows, acl 
 		}
 		state.tagClaims[tagId] = row
 	}
-	return configLoadRoleRights(state, rows.GetRoleRights())
+	if err := configLoadRoleRights(state, rows.GetRoleRights()); err != nil {
+		return err
+	}
+	return configLoadHostedMerges(state, rows.GetHostedMerges())
 }
 
 // tail_verdicts' bytes for the verdicts of the entries folded_through+1.. in order: entry folded_through+1+j at bits 2j

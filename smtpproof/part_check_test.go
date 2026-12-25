@@ -6,13 +6,8 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
-	"os"
-	"runtime"
 	"testing"
-	"time"
 
-	"github.com/urnetwork/sidecar"
-	"github.com/urnetwork/sidecar/smtpedgeservice/proofprocess"
 	"github.com/urnetwork/sidecar/zk/vole"
 )
 
@@ -20,8 +15,8 @@ import (
 func testCheckedPart(t *testing.T) (*partStatement, []byte, []byte) {
 	t.Helper()
 	capture := testBdatCapture(t, testTlsLegs()[0])
-	statement, witness := testHashed(capture.statements[0], capture.witnesses[0])
-	statement.session.sendId = []byte("synthetic-id")
+	statement, witness := testCloneProven(capture.statements[0], capture.witnesses[0])
+	statement.session.sendId = []byte(ExportCheckedPartSendId)
 	var proof bytes.Buffer
 	encoded, err := provePartF2(context.Background(), vole.DefaultProveSettings(), statement, witness, &proof)
 	if err != nil {
@@ -107,47 +102,16 @@ func testHeadWitnessBits(t *testing.T, proof []byte) int {
 	return 0
 }
 
-// The edge's verifier over the check program itself, as ur smtpedge runs it: it holds the one proof version, a true
-// proof passes, a false one is refused, and a program that can't run says nothing of the proof.
-func TestPartVerifierChecksInAProcessOfItsOwn(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Fatalf("the edge's check runs on linux, not %s", runtime.GOOS)
-	}
-	path, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	processSettings := proofprocess.DefaultSettings()
-	processSettings.Path, processSettings.Args = path, []string{testCheckProgramArg}
-	verifier, err := NewPartVerifier(DefaultVerifierSettings(), proofprocess.NewChecker(processSettings).Check)
-	if err != nil {
-		t.Fatal(err)
-	}
-	version := PartProofVersion()
-	if !verifier.HoldsKeySet(version[:]) || verifier.HoldsKeySet(nil) || verifier.HoldsKeySet(make([]byte, 32)) {
-		t.Error("the verifier holds another proof version than this build's")
-	}
-	backend := verifier.keySet(version[:]).backend
-	if !backendHashCommitments(backend) {
-		t.Error("the verifier's parts carry no hash commitments")
-	}
+// The send id of ExportCheckedPart's honest part.
+const ExportCheckedPartSendId = "synthetic-id"
+
+// For the package's external tests: one honest part, as what a verifier says of its proof under a send's id.
+func ExportCheckedPart(t *testing.T) func(verifier *Verifier, sendId string) error {
+	t.Helper()
 	statement, _, proof := testCheckedPart(t)
-	start := time.Now()
-	if err := backend.verifyPart(context.Background(), statement, proof); err != nil {
-		t.Fatalf("the honest proof: %v", err)
-	}
-	t.Logf("%d proof octets checked in %v", len(proof), time.Since(start))
-	other := testCloneStatement(statement)
-	other.session.sendId = []byte("another-id")
-	if err := backend.verifyPart(context.Background(), other, proof); err == nil || errors.Is(err, sidecar.ErrSmtpPartUnchecked) {
-		t.Errorf("the proof under another send: %v", err)
-	}
-	processSettings.Path = path + ".missing"
-	broken, err := NewPartVerifier(DefaultVerifierSettings(), proofprocess.NewChecker(processSettings).Check)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := broken.keySet(version[:]).backend.verifyPart(context.Background(), statement, proof); !errors.Is(err, sidecar.ErrSmtpPartUnchecked) {
-		t.Errorf("with no program: %v", err)
+	return func(verifier *Verifier, sendId string) error {
+		under := testCloneStatement(statement)
+		under.session.sendId = []byte(sendId)
+		return verifier.backend.verifyPart(context.Background(), under, proof)
 	}
 }

@@ -87,7 +87,9 @@ type configRecordsReplay struct {
 	doubtedProposals map[[sha256.Size]byte]bool
 	// repos taken as created without it
 	doubtedRepos map[Id]bool
-	decided      []*ConfigBaseDecided
+	// whether the entry at hand took one of them back
+	tookBack bool
+	decided  []*ConfigBaseDecided
 	// what the head holds under a signature of its own, nil before holdHead
 	headRecords []*configReplayHeadRecord
 
@@ -301,8 +303,12 @@ func (self *configRecordsReplay) applyEntry(kind uint32, timeMs int64, body []by
 	} else {
 		self.log.history.push(self.state, kept)
 	}
-	if self.log.history.checkpoint(self.state, kept) {
-		self.built = nil
+	if self.tookBack {
+		// the kept creation taken back would apply again in a rebuild that starts below
+		self.log.history.keepTip()
+	}
+	if self.tookBack || self.log.history.checkpoint(self.state, kept) {
+		self.tookBack, self.built = false, nil
 	}
 	if kind == bridge.AuthEntryKindBase && self.save != nil && self.saveEvery <= n-self.savedAt {
 		self.savedAt = n

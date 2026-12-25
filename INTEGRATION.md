@@ -212,7 +212,7 @@ This document refers to it rather than repeating it.
   SKO-1, SKO-4 and SKO-5 gate the skills' opening check, which runs before launch (CO-186).
   WASM-1 to WASM-18 gate this release ([owner decision 1192](DESIGN.md#od-1192)). WASM-1 is the acceptance test.
   PMT-1 to PMT-5, the privacy tiers, gate this release too ([owner decision 1303](DESIGN.md#od-1303)).
-  SITE-8 gates it too. SITE-9, SITE-10 and the six tests of the features of 2026-12-24 gate what they name, and not the release.
+  SITE-8 gates it too, and SITE-11 opening the set-up of devices to everybody. SITE-9, SITE-10 and the six tests of the features of 2026-12-24 gate what they name, and not the release.
 - **Integration handoff (2026-12-05).** The last coverage audit verified exact-selector passes for 105 of the
   previous 124 planned cases and stock runner qualification for 78 of 176 variants. The current plan adds 12
   cases and revises some existing expectations. Audit the current plan against the merged source and rerun the
@@ -1074,8 +1074,9 @@ LONG-1 to LONG-4. Unlike the rest of this section they are the module's own Go t
 
 Its entry 3 adds SKO-1, SKO-4 and SKO-5 in the same way, for the opening check of the skills we ship. They run on
 recorded sessions and scripted models. The check itself, on real models, costs money and is no test here: a skill that
-misses its goal is fixed and holds no release (DESIGN-COMPUTE §54.4). SKO-2, SKO-3 and SKO-6 to SKO-9 wait with the
-rest of that entry.
+misses its goal is fixed and holds no release (DESIGN-COMPUTE §54.4). SKO-2, SKO-3 and SKO-6 to SKO-9 came on
+2026-12-25 with the rest of that entry, and JJ-13 and JJ-14 with the owner's answers of the same day. They are being
+written, and the first release waits for none of the eight ([owner decision 1353](DESIGN.md#od-1353)).
 
 Tuning in the app (DESIGN-COMPUTE.md §55) adds TUNE-1 to TUNE-18. All are the repository's own Go tests too.
 
@@ -1453,6 +1454,7 @@ parentheses.
 | [SITE-8](#site-8) | The privacy page is still the policy | P1 | this release | stack (Node, headless) |
 | [SITE-9](#site-9) | Real screens on the stack | P1 | with the new products page | stack (Node, headless) |
 | [SITE-10](#site-10) | True line counts | P1 | with the new products page | package tests |
+| [SITE-11](#site-11) | ur.io asks for the sign-in again when it matters | P0 | this release, before setting up devices is opened to everybody | stack, headless |
 
 **LIFE.** The long run: abuse, law, limits and disasters
 
@@ -2118,6 +2120,8 @@ parentheses.
 | [JJ-10](#jj-10) | Packs without a system git | P1 | third pass, on M13a | package tests |
 | [JJ-11](#jj-11) | Every `ur git` path shares | P0 | third pass, on M13a | package tests |
 | [JJ-12](#jj-12) | An old worktree gets the savings | P1 | third pass, on M13a | package tests |
+| [JJ-13](#jj-13) | A trimmed mirror loses nothing | P0 | with the part it tests | package tests |
+| [JJ-14](#jj-14) | `ur jj` and stock jj agree | P1 | with the part it tests | T2 (real jj) |
 | [MANY-1](#many-1) | Writers share a sync | P0 | third pass, on M11 | package tests |
 | [MANY-2](#many-2) | A power cut at every step of the log | P0 | third pass, on M11 | package tests |
 | [MANY-3](#many-3) | One slow disk write | P0 | third pass, on M11 | package tests |
@@ -2136,8 +2140,14 @@ parentheses.
 | [LONG-3](#long-3) | Older text comes a page at a time | P0 | third pass, on M11 | package tests |
 | [LONG-4](#long-4) | Erased text leaves every copy | P0 | third pass, on M11 | package tests |
 | [SKO-1](#sko-1) | An opening is text that arrived | P0 | before launch, on M13a | package tests |
+| [SKO-2](#sko-2) | An unopened skill isn't blamed | P0 | with the part it tests | package tests |
+| [SKO-3](#sko-3) | Placed, not pasted | P0 | with the part it tests | package tests |
 | [SKO-4](#sko-4) | A description decides whether its skill is opened | P1 | before launch, on M13a | package tests |
 | [SKO-5](#sko-5) | The judging half stays unseen | P1 | before launch, on M13a | package tests |
+| [SKO-6](#sko-6) | Drafts see failures, never tests | P0 | with the part it tests | package tests |
+| [SKO-7](#sko-7) | A draft with a broken command is never measured | P1 | with the part it tests | package tests |
+| [SKO-8](#sko-8) | A first skill for a library | P1 | with the part it tests | package tests |
+| [SKO-9](#sko-9) | Nothing leaves | P0 | with the part it tests | package tests |
 | [TUNE-1](#tune-1) | Valid tasks | P0 | third pass, on M13a | package tests |
 | [TUNE-2](#tune-2) | Same bytes | P0 | third pass, on M13a | package tests |
 | [TUNE-3](#tune-3) | Only the tuning set | P0 | third pass, on M13a | package tests |
@@ -2479,6 +2489,12 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-205 | Three pills, the top one for full attestation and a named holder, shown once | [PMT-1](#pmt-1), [PMT-2](#pmt-2) |
 | CO-206 | A model on the device is Enterprise privacy | [PMT-1](#pmt-1), [PMT-2](#pmt-2) |
 | CO-207 | Web search wears a pill as any provider does | [PMT-2](#pmt-2), [PMT-3](#pmt-3) |
+| CO-208 | The page of the tiers once also for who accepted an old prompt, and moves between named holders | [PMT-2](#pmt-2) |
+| CO-209 | The Go compiler inside `ur`, and nobody asks Apple first | [WASM-3](#wasm-3) |
+| CO-210 | A Go app hears its own changes, marked | [WASM-15](#wasm-15) |
+| CO-211 | Openings counted in every measurement, drafts from failed runs, a first skill for a library | [SKO-2](#sko-2), [SKO-3](#sko-3), [SKO-6](#sko-6), [SKO-7](#sko-7), [SKO-8](#sko-8), [SKO-9](#sko-9) |
+| CO-212 | Five answers on many agents, as built | [MANY-7](#many-7) |
+| CO-213 | `ur jj` built now, and the sealed mirror trimmed | [JJ-13](#jj-13), [JJ-14](#jj-14) |
 
 **DESIGN-UI, the owner's statements.**
 
@@ -2655,6 +2671,12 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | UI-186 | The products page's sample network, which is the owner's | [SITE-9](#site-9) |
 | UI-187 | The storages of all of a person's own devices come into a Team | [PAY-6](#pay-6) |
 | UI-188 | Pro includes 10 GB with us and a Team 10 GB a paid seat, without credit | [TIER-19](#tier-19) |
+| UI-189 | A move that fails after the payment: Support decides, and no refund is promised | [PAY-6](#pay-6) |
+| UI-190 | Who may stop an Owner's recovery | [START-5](#start-5) |
+| UI-191 | The products page's sample network is the owner's | [SITE-9](#site-9) |
+| UI-192 | The products page's last answers | [SITE-9](#site-9), [SITE-10](#site-10) |
+| UI-193 | An Owner's recovery code is enough by itself | [START-5](#start-5) |
+| UI-194 | A fresh sign-in on ur.io before what matters | [SITE-11](#site-11) |
 
 **DESIGN-E2E-COVERAGE, Community's storage and clouds.**
 
@@ -3414,6 +3436,8 @@ itself (10.1).
 | Many agents at once | [MANY-3](#many-3), [MANY-4](#many-4), [MANY-7](#many-7), [MANY-10](#many-10), [MANY-14](#many-14) |
 | Long threads | [LONG-1](#long-1), [LONG-3](#long-3), [LONG-4](#long-4) |
 | Whether models open our skills | [SKO-1](#sko-1), [SKO-4](#sko-4), [SKO-5](#sko-5) |
+| Openings in every measurement, and drafts from failed runs | [SKO-2](#sko-2), [SKO-3](#sko-3), [SKO-6](#sko-6), [SKO-7](#sko-7), [SKO-8](#sko-8), [SKO-9](#sko-9) |
+| `ur jj`, and one history on a disk | [JJ-13](#jj-13), [JJ-14](#jj-14) |
 | Tuning in the app | [TUNE-1](#tune-1), [TUNE-4](#tune-4), [TUNE-6](#tune-6), [TUNE-10](#tune-10), [TUNE-12](#tune-12), [TUNE-15](#tune-15) |
 | A person's own provider keys | [OWN-1](#own-1), [OWN-2](#own-2), [OWN-5](#own-5), [OWN-9](#own-9), [OWN-10](#own-10), [OWN-12](#own-12), [OWN-13](#own-13), [OWN-17](#own-17) |
 | Git on outside hosts | [GITH-1](#gith-1), [GITH-2](#gith-2), [GITH-6](#gith-6), [GITH-9](#gith-9), [GITH-17](#gith-17), [GITH-18](#gith-18) |
@@ -3421,6 +3445,7 @@ itself (10.1).
 | Privacy tiers | [PMT-1](#pmt-1), [PMT-2](#pmt-2), [PMT-3](#pmt-3), [PMT-4](#pmt-4), [PMT-5](#pmt-5) |
 | Five features of 2026-12-24 | [MAIL-RULE-1](#mail-rule-1), [BR-ENC-1](#br-enc-1), [FILE-MAIL-1](#file-mail-1), [FILE-MAIL-2](#file-mail-2), [LOGIN-DONE-1](#login-done-1), [BOUNCE-1](#bounce-1) |
 | The desktop app's sign-in, once after each start | [HOME-12](#home-12) |
+| ur.io's sign-in, asked again when it matters | [SITE-11](#site-11) |
 | ur.io's privacy and products pages | [SITE-8](#site-8), [SITE-9](#site-9), [SITE-10](#site-10) |
 
 ### 10.7 Order, cadence and gates
@@ -3451,7 +3476,7 @@ features a test needs, P0 before P1 before P2:
 | 11 | Go apps (DESIGN-COMPUTE §58), part of this release | [WASM-1](#wasm-1), [WASM-2](#wasm-2), [WASM-3](#wasm-3), [WASM-4](#wasm-4), [WASM-5](#wasm-5), [WASM-6](#wasm-6), [WASM-7](#wasm-7), [WASM-8](#wasm-8), [WASM-9](#wasm-9), [WASM-10](#wasm-10), [WASM-11](#wasm-11), [WASM-12](#wasm-12), [WASM-13](#wasm-13), [WASM-14](#wasm-14), [WASM-15](#wasm-15), [WASM-16](#wasm-16), [WASM-17](#wasm-17), [WASM-18](#wasm-18) |
 | 12 | The privacy tiers (DESIGN-COMPUTE §59), part of version 1 | [PMT-1](#pmt-1), [PMT-2](#pmt-2), [PMT-3](#pmt-3), [PMT-4](#pmt-4), [PMT-5](#pmt-5) |
 | 13 | The new privacy and products pages, and the five features of 2026-12-24 (DESIGN-UI.md) | [SITE-8](#site-8), [SITE-9](#site-9), [SITE-10](#site-10), [MAIL-RULE-1](#mail-rule-1), [BR-ENC-1](#br-enc-1), [FILE-MAIL-1](#file-mail-1), [FILE-MAIL-2](#file-mail-2), [LOGIN-DONE-1](#login-done-1), [BOUNCE-1](#bounce-1) |
-| 14 | What the owner decided on 2026-12-25: a Team for everybody, an Owner's signature, a Team's access on ur.io, and the desktop app's sign-in (DESIGN.md owner decisions 1304, 1315, 1316 and 1322) | [HOME-12](#home-12), [PAY-6](#pay-6), [SITE-5](#site-5), [TEAM-4](#team-4) |
+| 14 | What the owner decided on 2026-12-25: a Team for everybody, an Owner's signature, a Team's access on ur.io, and the sign-in of the desktop app and of ur.io (DESIGN.md owner decisions 1304, 1315, 1316, 1322 and 1356) | [HOME-12](#home-12), [PAY-6](#pay-6), [SITE-5](#site-5), [SITE-11](#site-11), [TEAM-4](#team-4) |
 
 Where a test says "X at M8" or "Y at M13a", its first milestone carries the part it can, and the rest joins when that
 milestone lands. A test enters `scheduled-tests.txt` when its first milestone's part passes. The tests that Appendix
@@ -3491,6 +3516,7 @@ and fewer once the first runs measure real times.
 - PMT-1 to PMT-5 gate this release too ([owner decision 1303](DESIGN.md#od-1303)). They are being written, and none has run (2026-12-25).
 - SITE-8 gates this release. SITE-9 and SITE-10 gate the new products page, and MAIL-RULE-1, BR-ENC-1, FILE-MAIL-1, FILE-MAIL-2, LOGIN-DONE-1 and BOUNCE-1 the first build that shows the feature each names ([owner decision 1303](DESIGN.md#od-1303)).
 - HOME-12 gates this release, and so do the steps of TEAM-4, SITE-5 and PAY-6 that UI-183, UI-184 and UI-185 added ([owner decision 1304](DESIGN.md#od-1304), 1315, 1316 and 1322).
+- SITE-11 gates opening the set-up of devices to everybody ([owner decision 1356](DESIGN.md#od-1356)).
 - TEEP-1 to TEEP-11 gate version 0 with the rest: entry 10 is built before the merge, since version 0 waits for one
   provider of models in verified hardware (the next point). Their live legs, Partner P's and Chutes', hold only that
   provider's models.
@@ -3821,8 +3847,10 @@ A person who lost every device gets their network, mail and files back, and a th
 - The recovered device checks the network's history back to its genesis before it writes anything, and stops with an
   alarm on a forked log.
 - A network of one person recovers alone after the window. In a team the recovery key counts as one signature only
-  after it.
+  after it, but an Owner's lets in one new device of that Owner alone (UI-193; not in the code yet).
 - The vetoed recovery admits nothing. The new code works and the old one doesn't.
+- In a team, an Owner's recovery is stopped by another Owner or by a device of that person. An Admin's device shows it
+  without the act, and a stop it signs is refused (UI-190; not in the code yet).
 
 **Also:** A mistyped word fails its checksum before any request. The words are read only from the terminal, never from
 arguments or the environment. A Community island recovers from an export and the words (HOME-6).
@@ -4986,10 +5014,10 @@ read it.
 
 **Holds**
 
-- The proof is the one of [owner decision 1214](DESIGN.md#od-1214), which isn't built yet (2026-12-24). It is made on a computer, on a
+- The proof is the one of [owner decision 1214](DESIGN.md#od-1214). It is made on a computer, on a
   phone and in a browser, each alone, with nothing downloaded first.
-- To a server without CHUNKING, a phone and a browser refuse a body above their limit of about 100 KB with the plain
-  sentence of DESIGN.md §14.5, before MAIL.
+- To a server without CHUNKING, every device refuses a mail above about 100 KB, headers and attachments included, before
+  MAIL, and shows its size and the limit (DESIGN.md §14.5).
 - No record leaves the edge before its proof verifies, no server without authentication is used unless Dana allowed
   that domain, and no message goes out without TLS.
 - The composer's prediction matches each outcome, per domain. A message too large for one domain is refused for that
@@ -6289,7 +6317,8 @@ A person moves between Community, Pro and Team, adds seats, meets the limits, an
 ur.io the amount beside "Charged now" is the price shown, with no tax on top (UI-136). Sam's storage is on Sam's own
 devices, and Sam upgrades to a Team: the storage and its signed log move to our servers whole, and nothing is charged for
 a Team that can't be made (UI-185; being built). Sam's phone and laptop each kept a storage of their own: both come in, and
-nothing of either is missing (UI-187; being built).
+nothing of either is missing (UI-187; being built). Where the move fails after the payment, the page names Support and
+promises no refund (UI-189).
 
 *Uses* sdk: `GetApprovals`; services: api, quota, taskworker, tlsedge, dns, evs; outside: FakeStores.
 
@@ -7757,9 +7786,9 @@ The next three are from the owner's design of 2026-12-24 (DESIGN-UI.md, "The pri
 
 ##### SITE-9. Real screens on the stack
 
-*P1 · with the new products page · stack (Node, headless) · from UI-139, UI-144 to UI-181; DESIGN-UI.md, ur.io*
+*P1 · with the new products page · stack (Node, headless) · from UI-139, UI-144 to UI-181, UI-191, UI-192; DESIGN-UI.md, ur.io*
 
-**It holds when** — The page's heading is "Post-AI Privacy" or its translation, once. The stack has its eight layers in its new order. Read left to right, row by row, the callouts run from L8 to L1, then the privacy line, whose ring is under L1 and round every device. Each of the five slices, selected, shows its screen with nothing cut off, at 390, 1024 and 1440 px and in Arabic. Every word on an app screen is an app string or sample data. A string removed from the app fails the build, and a price changed in the catalog changes on the slice. They move only while selected and on screen, and are still with reduced motion.
+**It holds when** — The page's heading is "Post-AI Privacy" or its translation, once. The stack has its eight layers in its new order. Read left to right, row by row, the callouts run from L8 to L1, then the privacy line, whose ring is under L1 and round every device. Each of the five slices, selected, shows its screen with nothing cut off, at 390, 1024 and 1440 px and in Arabic. Every word on an app screen is an app string or sample data, as a person compares before each release. A price changed in the catalog changes on the slice. They move only while selected and on screen, and are still with reduced motion.
 
 <a id="site-10"></a>
 
@@ -7768,6 +7797,16 @@ The next three are from the owner's design of 2026-12-24 (DESIGN-UI.md, "The pri
 *P1 · with the new products page · package tests · from UI-163; DESIGN-UI.md, ur.io*
 
 **It holds when** — Every number on the open source slice comes from the script: a second count at the same commits gives the same. Only public repositories appear. Each commit shown is in the repository, with those additions and deletions.
+
+<a id="site-11"></a>
+
+##### SITE-11. ur.io asks for the sign-in again when it matters
+
+*P0 · this release, before setting up devices is opened to everybody · stack, headless · from UI-194; DESIGN §18.7, D-SDK-11*
+
+**It holds when** — A person who signed in yesterday opens ur.io and is still signed in: the account, the plan, the sessions and the VPN work, and nothing asks. Setting up a device, a new key, a change of how one signs in, a deletion and a payout each ask "Sign in again" first, once per opening of the page. With the stored sign-in alone the api refuses each of these acts, and also a route that nobody has listed. A sign-in made before this rule counts as a stored one. No fresh sign-in is in any storage of the browser. An Owner deletes a Team in a browser that is no device of it, with the name typed and a fresh sign-in.
+
+*No code yet, 2026-12-25; no test of it has run.*
 
 #### LIFE. The long run: abuse, law, limits and disasters
 
@@ -19774,7 +19813,7 @@ pack.
 *P0 · second pass, on M14 · stack (ScriptedModel, FakeEnclaveProvider, a fake git host) · from CO-114, CO-93, CO-59*
 
 With drafts on, the eval suite's drafting model writes up to two drafts of a rule from the rule-as-written arm's runs of
-a quarter of the tasks, never their tests or results; the arms measure each draft on the other tasks; a draft that helps
+a quarter of the tasks, with which of them passed and never their tests; the arms measure each draft on the other tasks; a draft that helps
 goes into a pull request with its report, and nothing changes until the person taps.
 
 **Who:** dana's `acme/web`, whose history holds 36 merged pull requests with tests; an AGENTS.md rule, "run `npm test`
@@ -23070,6 +23109,26 @@ model that caches by itself.
 
 *In* git_store_world_test.go: `TestStoreTakesAnOlderWorktree`.
 
+<a id="jj-13"></a>
+
+##### JJ-13. A trimmed mirror loses nothing
+
+*P0 · with the part it tests · package tests · from CO-213, D-JJ-7; §52.7*
+
+**It holds when** — A device that holds a repo alone trims nothing. Once another holder confirms it has the history, the mirror drops what the plain store has, and the disk use falls by that much. With the plain store then deleted, the device reads every object again from the other holder, and every signature still checks.
+
+*Being built, 2026-12-25; no test of it has run.*
+
+<a id="jj-14"></a>
+
+##### JJ-14. `ur jj` and stock jj agree
+
+*P1 · with the part it tests · T2 (real jj) · from CO-213, D-JJ-4; §52.4*
+
+**It holds when** — On one repo, each command in 52.4's table leaves the same commits and change ids as the pinned stock jj, and each reads the other's work. A file the detector flags is left out and named, and undo clears no taint.
+
+*Being built, 2026-12-25; no test of it has run.*
+
 #### MANY. The bundled tools under many agents (third pass)
 
 <a id="many-1"></a>
@@ -23256,6 +23315,26 @@ model that caches by itself.
 
 *In* skill_opening_test.go: `TestSko1RecordedOpenings`, `TestSko1CutRecords`, `TestSko1McpMessages`, `TestSko1Traps`, `TestSkillTextsAreToldApart`. *In* sidecartest/conformance/harnessbench/openings/openings_test.go: `TestToolErrorsMakeARunNotKnown`.
 
+<a id="sko-2"></a>
+
+##### SKO-2. An unopened skill isn't blamed
+
+*P0 · with the part it tests · package tests · from CO-184, CO-211, R-SKO-2, D-SKO-3; §54.3*
+
+**It holds when** — A scripted skill that would help is opened in 5 of 36 runs. The verdict is *rarely opened*, with no removal proposed. Opened in all 36, the same skill *helps*.
+
+*Being built, 2026-12-25; no test of it has run.*
+
+<a id="sko-3"></a>
+
+##### SKO-3. Placed, not pasted
+
+*P0 · with the part it tests · package tests · from CO-184, CO-211, R-SKO-1, D-SKO-2; §54.3*
+
+**It holds when** — In the skill's arm its text is in the harness's skill folder and absent from the first request. In the no-skill arm it is nowhere the agent can reach.
+
+*Being built, 2026-12-25; no test of it has run.*
+
 <a id="sko-4"></a>
 
 ##### SKO-4. A description decides whether its skill is opened
@@ -23275,6 +23354,46 @@ model that caches by itself.
 **It holds when** — A mark in each request shows where its words go. What whoever rewrites a description is given holds the rewriting half and nothing of the judging half. Nor does the judging report, or anything the check prints, also when a judging file is broken.
 
 *In* sidecartest/conformance/harnessbench/openings/openings_test.go: `TestSko5WriterSeesOneHalf`.
+
+<a id="sko-6"></a>
+
+##### SKO-6. Drafts see failures, never tests
+
+*P0 · with the part it tests · package tests · from CO-184, CO-211, R-SKO-4, D-SKO-5; §54.5*
+
+**It holds when** — The drafting model's input marks each practice run passed or failed and opened or not. Canaries in the tests' names, text and output, and in every measuring task, never appear.
+
+*Being built, 2026-12-25; no test of it has run.*
+
+<a id="sko-7"></a>
+
+##### SKO-7. A draft with a broken command is never measured
+
+*P1 · with the part it tests · package tests · from CO-184, CO-211, R-SKO-5, D-SKO-6; §54.5*
+
+**It holds when** — A draft naming a command that exits non-zero goes back once, then is dropped, and no measuring run is charged for it.
+
+*Being built, 2026-12-25; no test of it has run.*
+
+<a id="sko-8"></a>
+
+##### SKO-8. A first skill for a library
+
+*P1 · with the part it tests · package tests · from CO-184, CO-211, D-SKO-7; §54.6*
+
+**It holds when** — On a repository with a scripted internal CLI, the no-skill runs come first, one skill is drafted, and a helping one opens a pull request that waits for a tap. With eight tasks to measure on, nothing runs.
+
+*Being built, 2026-12-25; no test of it has run.*
+
+<a id="sko-9"></a>
+
+##### SKO-9. Nothing leaves
+
+*P0 · with the part it tests · package tests · from CO-184, CO-211, R-SKO-6; §54.3*
+
+**It holds when** — A person's openings and reports reach URnetwork's servers only as ciphertext, and never the bench.
+
+*Being built, 2026-12-25; no test of it has run.*
 
 #### TUNE. Tuning in the app
 
@@ -23968,9 +24087,9 @@ model that caches by itself.
 
 ##### WASM-15. Told what changed
 
-*P0 · this release, on M13a · two devices and an enclave · from CO-199; §58.5.1*
+*P0 · this release, on M13a · two devices and an enclave · from CO-199, CO-210; §58.5.1*
 
-**It holds when** — A Go app on one device follows a folder that another device writes to. It gets each created, written and removed file by name, in time to serve the new content within 5 s, and nothing from a folder beside it. Stopped and started again with `Since`, it gets what it missed and nothing twice. 10,000 writes at once leave it with every file's last content. It isn't told of its own writes, and a withdrawn permission ends the watch with an error.
+**It holds when** — A Go app on one device follows a folder that another device writes to. It gets each created, written and removed file by name, in time to serve the new content within 5 s, and nothing from a folder beside it. Stopped and started again with `Since`, it gets what it missed and nothing twice. 10,000 writes at once leave it with every file's last content. It is told of its own writes, marked `Own`, so two parts of one app that share a folder each hear the other, and with `SkipOwn` it isn't. A withdrawn permission ends the watch with an error.
 
 <a id="wasm-16"></a>
 
@@ -23986,7 +24105,7 @@ model that caches by itself.
 
 *P0 · this release, on M13a · a desktop, on a test build · from CO-200, CO-201; §58.5, §58.6*
 
-**It holds when** — With the bridge's own checks switched off in a test build, a Go app still can't read a folder it wasn't given, the person's mail, or another Go app's folder, since its sidecar holds no key for them and the policy refuses it.
+**It holds when** — With the bridge's own checks switched off in a test build, a Go app still can't read a storage space it wasn't given, the person's mail, or their vault, since its sidecar holds no key for them and the policy refuses it. In the space that its folder is in, whose key it holds ([owner decision 1306](DESIGN.md#od-1306)), the path check of its own storage client still holds it to that folder. It can't read the network's config or a Team's directory either.
 
 <a id="wasm-18"></a>
 
@@ -24092,7 +24211,7 @@ model that caches by itself.
 
 *P0 · with the feature, on M8 · stack (FakeDns, a stock Postfix) · from UI-168; DESIGN §15.9, §12.7*
 
-**It holds when** — A Burner address is deleted in each of the ways that DESIGN-UI.md names. With a device online, a message sent 10 s later is answered 550 5.1.1. With every device off, a stock Postfix with an empty DNS cache bounces the message within a minute, without a retry, and one that had cached the old answer does so once its TTL ends. A deleted inbox address is refused by the next device that comes online. The label is never issued again, and nothing we hold names the site.
+**It holds when** — A Burner address is deleted in each of the ways that DESIGN-UI.md names. With a device online, a message sent 10 s later is answered 550 5.1.1. With every device off, a stock Postfix with an empty DNS cache bounces the message within a minute, without a retry, and one that had cached the old answer does so once its TTL ends. A deleted inbox address is refused by the next device that comes online. The label is never issued again, and nothing we hold names the site. An address that DNS refuses though nobody deleted it takes mail again once a device of its owner, or of an Owner of the network, is on, and the device that had it refused can't do so again.
 
 ## 11. Build targets (2026-12-16)
 

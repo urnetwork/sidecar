@@ -203,6 +203,9 @@ func (self *StorageService) serveHints(ctx context.Context, conn net.Conn, peer 
 		if err != nil {
 			return err
 		}
+		if !self.hostedLogServes(peer) {
+			return errStorageHostedLogStale
+		}
 		var message proto.Message = frame.Hint
 		if frame.Reset != nil {
 			message = frame.Reset

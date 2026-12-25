@@ -79,6 +79,24 @@ func testInferEngineWindowsChildren(t *testing.T, processId uint32) []uint32 {
 }
 
 func TestEngineHelperEndsWithItsStarterWindows(t *testing.T) {
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	testInferEngineEndsWithItsStarter(t, executable)
+}
+
+func TestEngineHelperEndsWithItsStarterWindowsBuilt(t *testing.T) {
+	helper := os.Getenv("UR_TEST_LOCAL_ENGINE")
+	if helper == "" {
+		t.Skip("UR_TEST_LOCAL_ENGINE names no engine")
+	}
+	testInferEngineEndsWithItsStarter(t, helper)
+}
+
+// Starts the helper at helperPath through a starter, ends the starter the hard way, and waits for the helper's end.
+func testInferEngineEndsWithItsStarter(t *testing.T, helperPath string) {
+	t.Helper()
 	if err := inferEngineConfineAvailable(); err != nil {
 		t.Skipf("this Windows makes no AppContainer: %s", err)
 	}
@@ -86,51 +104,41 @@ func TestEngineHelperEndsWithItsStarterWindows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, c := range []struct{ name, helper string }{
-		{name: "a helper that never reads its input", helper: executable},
-		{name: "the built ur-engine", helper: os.Getenv("UR_TEST_LOCAL_ENGINE")},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			if c.helper == "" {
-				t.Skip("UR_TEST_LOCAL_ENGINE names no engine")
-			}
-			starter := exec.Command(executable, "-test.run=^TestInferEngineWindowsStarter$")
-			starter.Env = append(os.Environ(), testInferEngineWindowsStarterVariable+"="+c.helper)
-			starter.Stderr = os.Stderr
-			output, err := starter.StdoutPipe()
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := starter.Start(); err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() {
-				starter.Process.Kill()
-				starter.Wait()
-			})
-			if line, err := bufio.NewReader(output).ReadString('\n'); strings.TrimSpace(line) != "started" {
-				t.Fatalf("the starter said %q: %v", line, err)
-			}
-			children := testInferEngineWindowsChildren(t, uint32(starter.Process.Pid))
-			if len(children) != 1 {
-				t.Fatalf("the starter has %d processes, not its one helper", len(children))
-			}
-			helper, err := windows.OpenProcess(windows.SYNCHRONIZE, false, children[0])
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer windows.CloseHandle(helper)
-			// still at work, so what ends it is the end of its starter
-			if event, err := windows.WaitForSingleObject(helper, 500); err != nil || event != uint32(windows.WAIT_TIMEOUT) {
-				t.Fatalf("the helper did not stay: %d, %v", event, err)
-			}
-			if err := starter.Process.Kill(); err != nil {
-				t.Fatal(err)
-			}
-			event, err := windows.WaitForSingleObject(helper, uint32(testInferEngineWindowsEndWait.Milliseconds()))
-			if err != nil || event != windows.WAIT_OBJECT_0 {
-				t.Fatalf("the helper outlived its starter by %s: %d, %v", testInferEngineWindowsEndWait, event, err)
-			}
-		})
+	starter := exec.Command(executable, "-test.run=^TestInferEngineWindowsStarter$")
+	starter.Env = append(os.Environ(), testInferEngineWindowsStarterVariable+"="+helperPath)
+	starter.Stderr = os.Stderr
+	output, err := starter.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := starter.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		starter.Process.Kill()
+		starter.Wait()
+	})
+	if line, err := bufio.NewReader(output).ReadString('\n'); strings.TrimSpace(line) != "started" {
+		t.Fatalf("the starter said %q: %v", line, err)
+	}
+	children := testInferEngineWindowsChildren(t, uint32(starter.Process.Pid))
+	if len(children) != 1 {
+		t.Fatalf("the starter has %d processes, not its one helper", len(children))
+	}
+	helper, err := windows.OpenProcess(windows.SYNCHRONIZE, false, children[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer windows.CloseHandle(helper)
+	// still at work, so what ends it is the end of its starter
+	if event, err := windows.WaitForSingleObject(helper, 500); err != nil || event != uint32(windows.WAIT_TIMEOUT) {
+		t.Fatalf("the helper did not stay: %d, %v", event, err)
+	}
+	if err := starter.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	event, err := windows.WaitForSingleObject(helper, uint32(testInferEngineWindowsEndWait.Milliseconds()))
+	if err != nil || event != windows.WAIT_OBJECT_0 {
+		t.Fatalf("the helper outlived its starter by %s: %d, %v", testInferEngineWindowsEndWait, event, err)
 	}
 }

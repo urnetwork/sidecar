@@ -19,6 +19,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The program that has the stores, as this one reaches it. One is enough for every Sidecar here. Safe for concurrent use.
@@ -28,17 +29,15 @@ type StorageProgramPage struct {
 	log   Logger
 
 	hosts   storageProgramHeld[*storageProgramHeldStore]
+	follows storageProgramHeld[*ConfigLogFollowArgs]
 	folders storageProgramHeld[*storageProgramFolder]
 	mounts  storageProgramHeld[http.Handler]
 }
 
 // dial opens a stream to the other program, starting that where it doesn't run. A nil clock is the real one, and a nil
-// log drops the other program's lines.
+// log connect's default, which the other program's lines go to.
 func NewStorageProgramPage(dial StorageProgramDial, clock Clock, log Logger) *StorageProgramPage {
-	if log == nil {
-		log = NewNoopLogger()
-	}
-	self := &StorageProgramPage{side: newStorageProgramSide(dial), clock: clockOrReal(clock), log: log}
+	self := &StorageProgramPage{side: newStorageProgramSide(dial), clock: clockOrReal(clock), log: loggerOrDefault(log)}
 	self.side.serveOther = http.HandlerFunc(self.serveOther)
 	addStorageProgramFolderCalls(self.side, &self.folders)
 	self.addHostCalls()
@@ -116,6 +115,28 @@ func (self *StorageProgramPage) addHostCalls() {
 	self.side.calls["hint_needed"] = ask(func(ctx context.Context, store *storageProgramHeldStore, args *storageProgramAsk) (any, error) {
 		return store.hintNeeded(args.SidecarId, args.Version), nil
 	})
+	self.side.calls["hosted_wake"] = ask(func(ctx context.Context, store *storageProgramHeldStore, args *storageProgramAsk) (any, error) {
+		store.WakeHosted()
+		return nil, nil
+	})
+	self.side.calls["read_projection"] = storageProgramCallOf(func(ctx context.Context, args *storageProgramFollow, tell *storageProgramTell) (any, error) {
+		follow, err := self.follows.get(args.Id)
+		if err != nil {
+			return nil, err
+		}
+		return follow.Source.ReadConfigProjection(ctx, args.After)
+	})
+	self.side.calls["read_config_pushes"] = storageProgramCallOf(func(ctx context.Context, args *storageProgramFollow, tell *storageProgramTell) (any, error) {
+		follow, err := self.follows.get(args.Id)
+		if err != nil {
+			return nil, err
+		}
+		base := &bridge.ProjectionHeader{}
+		if err := proto.Unmarshal(args.Base, base); err != nil {
+			return nil, err
+		}
+		return follow.ConfigPushes(ctx, args.After, base)
+	})
 	self.side.calls["log"] = storageProgramCallOf(func(ctx context.Context, args *[]*storageProgramLogLine, tell *storageProgramTell) (any, error) {
 		for _, line := range *args {
 			switch line.Level {
@@ -168,7 +189,7 @@ func newStorageProgramHostNow(storeId Id, host StorageHeldHost) *storageProgramH
 func (self *storageProgramKeeper) OpenHeld(ctx context.Context, args *StorageHeldArgs) (StorageHeld, error) {
 	settings := *args.Settings
 	store := &storageProgramHeldStore{
-		page: self.page, id: NewId(), networkId: args.NetworkId, settings: &settings, host: args.Host,
+		page: self.page, id: NewId(), networkId: args.NetworkId, settings: &settings, host: args.Host, hostedWoken: make(chan struct{}, 1),
 	}
 	// the store asks its host as it opens
 	self.page.hosts.set(store.id, store)
@@ -383,6 +404,8 @@ type storageProgramHeldStore struct {
 	directory string
 	settings  *SidecarStorageSettings
 	host      StorageHeldHost
+	// holds one waiting wake
+	hostedWoken chan struct{}
 
 	// one report of the host at a time, so the last one sent is the newest
 	hostLock sync.Mutex
@@ -657,6 +680,48 @@ func (self *storageProgramLog) state(networkId Id) (*ConfigState, error) {
 		return nil, err
 	}
 	return log.State(), nil
+}
+
+// One read on where a store's log went: what the store's side is asked with, and what it asks the page's.
+type storageProgramFollow struct {
+	Id            Id              `json:"id"`
+	StoreId       Id              `json:"store_id,omitzero"`
+	GenesisSha256 []byte          `json:"genesis_sha256,omitempty"`
+	Floor         *bridge.AuthPin `json:"floor,omitempty"`
+	After         uint64          `json:"after,omitempty"`
+	Base          []byte          `json:"base,omitempty"`
+}
+
+// See StorageHeld. False for a store that doesn't answer, which is asked again.
+func (self *storageProgramHeldStore) LogAtHosted() bool {
+	away := false
+	return self.call(self.hold.ctx, "log_at_hosted", &storageProgramStoreCall{}, &away) == nil && away
+}
+
+// See StorageHeld.
+func (self *storageProgramHeldStore) AskHostedLog(ctx context.Context) error {
+	return self.call(ctx, "ask_hosted_log", &storageProgramStoreCall{}, nil)
+}
+
+// See StorageHeld. The hosted log is read here, where this device's sign-in is.
+func (self *storageProgramHeldStore) FollowHostedLog(ctx context.Context, args *ConfigLogFollowArgs) error {
+	follow := &storageProgramFollow{Id: NewId(), StoreId: self.id, GenesisSha256: args.GenesisSha256, Floor: args.Floor}
+	self.page.follows.set(follow.Id, args)
+	defer self.page.follows.remove(follow.Id)
+	return self.page.side.call(ctx, "follow_hosted_log", follow, nil, nil)
+}
+
+// See StorageHeld.
+func (self *storageProgramHeldStore) HostedWoken() <-chan struct{} {
+	return self.hostedWoken
+}
+
+// See StorageHeld.
+func (self *storageProgramHeldStore) WakeHosted() {
+	select {
+	case self.hostedWoken <- struct{}{}:
+	default:
+	}
 }
 
 // See StorageHeld.

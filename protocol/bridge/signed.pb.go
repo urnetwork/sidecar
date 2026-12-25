@@ -109,8 +109,8 @@ const (
 	// 0x16xx §14: §15.7's o/ entry, purpose smtp-outbox, by the composing device's identity key (D-SMTP-18, owner
 	// decision 445), its body SmtpOutboxEntry. 0x1Bxx §12
 	SignedType_SIGNED_SMTP_OUTBOX SignedType = 5633
-	// 0x17xx §15: the burned labels a device asks DNS to refuse mail at for good (§15.9's Burn), purpose mail-burned, by
-	// its identity key, its body MailBurned.
+	// 0x17xx §15: the burned labels a device asks DNS to refuse mail at for good (§15.9's Burn), or to take mail at again
+	// where its mailcfg says that they aren't burned, purpose mail-burned, by its identity key, its body MailBurned.
 	SignedType_SIGNED_MAIL_BURNED SignedType = 5889
 	// 0x1Axx §5: the identity binding (plan-CORE-binding-wire #1), purposes binding-client by the ClientKey and
 	// binding-identity by the identity key over one SignedSidecarIdentityBinding's body; then a Hello's session proof,

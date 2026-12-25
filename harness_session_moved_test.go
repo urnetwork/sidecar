@@ -7,8 +7,11 @@ package sidecar
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"slices"
 	"testing"
 	"time"
@@ -59,13 +62,13 @@ func (self *testOfflineSession) die(t *testing.T) {
 // The app starts again over the register and the journal of its last life.
 func (self *testKilledApp) start(t *testing.T) (*Harness, []HarnessAgent, error) {
 	t.Helper()
-	harness := self.startAsleep(t)
+	harness := self.restarted(t)
 	opened, err := harness.Reopen(t.Context())
 	return harness, opened, err
 }
 
-// The app starts again and opens no run.
-func (self *testKilledApp) startAsleep(t *testing.T) *Harness {
+// The Harness of the app's next start, before it opens its runs again.
+func (self *testKilledApp) restarted(t *testing.T) *Harness {
 	t.Helper()
 	harness, err := NewHarness(&HarnessArgs{
 		Router: self.world.router, Journal: self.world.journal, Skill: self.world.skill, Runs: self.world.runs, RunBudgets: self.world.runBudgets,
@@ -187,6 +190,33 @@ func TestSessionKilledWhileSwitching(t *testing.T) {
 	}
 }
 
+// Started where nothing says who has the session, as behind a sign-in page: it opens by itself once the claim can be read.
+func TestSessionKilledThenStartedWithoutAnAnswer(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		fault func(request *http.Request) (*http.Response, error)
+	}{
+		{name: "a certificate nobody vouches for", fault: testLinkFails(&tls.CertificateVerificationError{Err: x509.UnknownAuthorityError{}})},
+		{name: "a gateway's page", fault: testLinkRefuses(t, http.StatusBadGateway, 0)},
+	} {
+		func() {
+			t.Log(c.name)
+			app := newTestKilledApp(t)
+			app.link.set(c.fault)
+			harness, opened, err := app.start(t)
+			if !errors.Is(err, ErrSessionClaimUnavailable) || errors.Is(err, ErrSessionClaimHeld) || len(opened) != 0 || !app.isRegistered() {
+				t.Fatalf("%d agents, %v", len(opened), err)
+			}
+			app.link.set(nil)
+			testAwaitSteps(t, "the agent", app.clock, app.first.settings.SessionClaimAskAgainAfter, func() bool {
+				_, isOpen := harness.agentOf(app.agentId)
+				return isOpen
+			})
+			app.wantNoWork(t)
+		}()
+	}
+}
+
 // Nobody took the session: the app has it again at once, also from the claim that its last life left.
 func TestSessionKilledComesBack(t *testing.T) {
 	app := newTestKilledApp(t)
@@ -206,65 +236,6 @@ func TestSessionKilledComesBack(t *testing.T) {
 	app.world.router.script(harnessTextCall("Here."))
 	if reason, _ := testPromptEnd(t, agent, "Hello again."); reason != HarnessStopEnded || len(app.world.router.made()) != 2 {
 		t.Fatalf("the prompt ended with %q after %d calls of the model", reason, len(app.world.router.made()))
-	}
-}
-
-// A start that opens no run asks who has its session all the same: the run ends where the session went on elsewhere, and else the session
-// is given up, so that another device has it at once and in no doubt about this one.
-func TestSessionKilledAndLeftAsleep(t *testing.T) {
-	for _, c := range []struct {
-		name string
-		// the other device took the session, and its run stands
-		isTaken, stands bool
-		isOffline       bool
-		want            error
-	}{
-		{name: "nobody took it"},
-		{name: "it went on elsewhere", isTaken: true, stands: true},
-		{name: "another device takes it just now", isTaken: true, want: ErrSessionClaimHeld},
-		{name: "offline", isOffline: true, want: ErrSessionClaimUnavailable},
-	} {
-		func() {
-			t.Log(c.name)
-			app := newTestKilledApp(t)
-			var taken *harnessSessionLease
-			if c.isTaken {
-				taken = app.take(t)
-			}
-			if c.stands {
-				taken.release()
-			}
-			if c.isOffline {
-				app.link.set(testLinkFails(errTestNoRoute))
-			}
-			harness := app.startAsleep(t)
-			runs, _ := app.registry.List()
-			if len(runs) != 1 {
-				t.Fatalf("%d runs are registered", len(runs))
-			}
-			if err := harness.settleSleeping(t.Context(), runs[0]); !errors.Is(err, c.want) || c.want == nil && err != nil {
-				t.Fatalf("%v, want %v", err, c.want)
-			}
-			if c.stands {
-				app.wantEnded(t, harness, taken.claim.Holder)
-				return
-			}
-			app.wantNoWork(t)
-			if !app.isRegistered() || len(app.movedTo(t)) != 0 {
-				t.Fatal("the run ended")
-			}
-			if c.want != nil {
-				return
-			}
-			lease, err := app.second.acquire(t.Context(), app.runId)
-			if err != nil {
-				t.Fatal("not free at once:", err)
-			}
-			defer lease.release()
-			if sessionWriterAway(lease.prior, app.writer.world.signer.sidecarId, lease.claim.Holder) {
-				t.Fatal("this device counts as away")
-			}
-		}()
 	}
 }
 
