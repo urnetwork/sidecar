@@ -458,6 +458,9 @@ type evsQueue struct {
 	picked     *Id
 	pickedDone chan struct{}
 
+	// the store had no room for the oldest change at its last try (noteRoom)
+	waitsForRoom atomic.Bool
+
 	// a change was queued, or the holder's state moved: the delivery loop's wake
 	wake chan struct{}
 	// one delivery round at a time, across a generation's end and the next one's start
@@ -591,6 +594,12 @@ func (self *evsQueue) wakeDelivery() {
 	case self.wake <- struct{}{}:
 	default:
 	}
+}
+
+// Notes how the oldest change's delivery ended: a git ref behind one the store has no room for asks for no try of it.
+func (self *evsQueue) noteRoom(err error) {
+	refusal, ok := EvsErrorOf(err)
+	self.waitsForRoom.Store(ok && refusal.storeFull())
 }
 
 // Raises the queue's change to the composition, never under a lock.
