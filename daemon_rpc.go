@@ -220,6 +220,7 @@ func daemonCallNetwork(params json.RawMessage) string {
 	return withNetwork.Network
 }
 
+// Overwrites a call's params once they are done with.
 func (self *Daemon) endParams(params json.RawMessage) {
 	for i := range params {
 		params[i] = self.settings.EndedParamsFill
@@ -348,10 +349,12 @@ type daemonRefusal struct {
 	err  error
 }
 
+// The wrapped error's text.
 func (self *daemonRefusal) Error() string {
 	return self.err.Error()
 }
 
+// Gives the wrapped error to errors.Is and errors.As.
 func (self *daemonRefusal) Unwrap() error {
 	return self.err
 }

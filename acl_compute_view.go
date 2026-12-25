@@ -268,7 +268,7 @@ func (self *ComputePolicyView) Calendar() *ComputeRoutePolicy {
 	return computeRoutePolicyOf(self.block.Calendar)
 }
 
-// Git hosts outside URnetwork (DESIGN-THIRD-PASS.md §57): on, through auto egress, unless the block says.
+// The route to git hosts outside URnetwork (DESIGN-THIRD-PASS.md §57): on, through auto egress, unless the block says.
 func (self *ComputePolicyView) Git() *ComputeRoutePolicy {
 	if self.block == nil {
 		return computeRoutePolicyOf(nil)

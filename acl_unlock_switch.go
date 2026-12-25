@@ -232,6 +232,7 @@ func (self *Sidecar) SaveApprovalUnlockSwitch(ctx context.Context, on bool, dige
 	return AclSave(ctx, writer, plan)
 }
 
+// Plans the unlock switch against the access document as it stands now, and says whether that changes nothing.
 func (self *Sidecar) aclUnlockPlanAtRef(ctx context.Context, on bool, allowPreviewOnly bool) (*ConfigWriter, *AclSavePlan, bool, error) {
 	writer, state, tip, err := self.aclSaveContext(ctx, allowPreviewOnly)
 	if err != nil {
