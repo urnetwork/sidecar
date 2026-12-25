@@ -746,6 +746,8 @@ ur admin team seats <seats> [--device]  what the change costs, a question on /de
 - `ur admin team` says how much storage with URnetwork the paid seats include, and `seats` with fewer seats from when on it
   is less (owner decision 1341).
 - `buy` charges nothing: a person pays on the payment page. An answer that names no price gives no link.
+- A team that nobody has paid for takes no first device: `ur login` and `ur connect --token` say so and name `buy`, which
+  needs no device on this computer.
 - `seats` sends the quote's own words back, so the server charges the amount the person read or refuses.
 - The sentences are the apps' own. A command whose answer was lost isn't sent again by itself, since the seats may have
   changed: it says to read `ur admin team` first.
