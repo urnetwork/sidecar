@@ -19,8 +19,8 @@
 //	                                            signs, which is the removal (§7.10): an AdminSet member's as a
 //	                                            proposal its cosigns complete. Held before the server is asked for
 //	                                            anything where a shared inbox would lose its keys with the member's
-//	                                            devices, or this device can't tell, unless --lose-inboxes says to
-//	                                            lose it
+//	                                            devices, or a repo what they moved into it, or this device can't tell,
+//	                                            unless --lose-inboxes says to lose it
 //	ur admin members role <member_id> <role>    the role change's plan from the verified log, confirmed on /dev/tty,
 //	                                            then the statement the daemon signs, or proposes for the other admins'
 //	                                            ur approve; api is asked for nothing (cmd_admin_member_role.go). Held as a
@@ -428,7 +428,8 @@ func (self *urDaemonNetwork) signMemberRevoke(ctx context.Context, memberId side
 // admin.members.plan's and admin.members.act's params.
 type urMemberRevokeParams struct {
 	MemberId sidecar.Id `json:"member_id"`
-	// The act's alone: the person read which shared inboxes lose their keys and removes the member all the same.
+	// The act's alone: the person read which shared inboxes lose their keys, and which repos what was moved into them, and
+	// removes the member all the same.
 	LoseInboxes bool `json:"lose_inboxes,omitempty"`
 }
 
@@ -441,16 +442,17 @@ type urMemberRevokePlanReply struct {
 	DeviceIds     []sidecar.Id `json:"device_ids"`
 	AgentIds      []sidecar.Id `json:"agent_ids"`
 	ReposRotating []sidecar.Id `json:"repos_rotating"`
-	// The shared inboxes whose keys may go with the devices, none in most removals.
+	// The shared inboxes whose keys may go with the devices, and the repos that may lose what those moved into them, none in
+	// most removals.
 	Inboxes []*urMemberRevokeInbox `json:"inboxes,omitempty"`
 }
 
-// One shared inbox a removal may lose the keys of (sidecar.InboxKeys).
+// One shared inbox a removal may lose the keys of, or one repo it may lose a move into (sidecar.InboxKeys).
 type urMemberRevokeInbox struct {
 	RepoId sidecar.Id `json:"repo_id"`
-	// group or admin
+	// group or admin, or moved for a repo
 	Inbox string `json:"inbox"`
-	// waiting, nobody or others
+	// waiting, nobody or others; of a moved repo unread too
 	Keys   string `json:"keys"`
 	Notice string `json:"notice"`
 	// The removal is held for it.
@@ -564,8 +566,8 @@ func urAdminMemberMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	}
 }
 
-// A removal nothing was done for: the plan's lines name the inboxes and what to do first.
-var errUrMemberInboxesHeld = errors.New("nothing changed: a shared inbox named above would lose its keys with the member's devices; do what its line says and run this again, or remove the member all the same with --lose-inboxes")
+// A removal nothing was done for: the plan's lines name the inboxes and the moved repos, and what to do first.
+var errUrMemberInboxesHeld = errors.New("nothing changed: a shared inbox named above would lose its keys with the member's devices, or a repo what they moved into it; do what its line says and run this again, or remove the member all the same with --lose-inboxes")
 
 // A removal nothing was done for: this computer's device could not say what goes with the member.
 var errUrMemberUnread = errors.New("nothing changed: this device can't tell now whether a shared inbox would lose its keys for good with the member's devices; run this again later, or remove the member all the same with --lose-inboxes")
@@ -654,7 +656,7 @@ func runUrAdminMemberRemove(ctx context.Context, cli *urCli, options docopt.Opts
 			return errUrMemberInboxesHeld
 		}
 		params.LoseInboxes = true
-		question = "remove the member and lose what these inboxes hold?"
+		question = "remove the member and lose what the lines above name?"
 	}
 	confirmed, err := confirmOnTty(cli, question)
 	if err != nil {
