@@ -671,6 +671,7 @@ func (self *inferSourceChecker) limit(ctx context.Context, catalog *InferCatalog
 	ctx = inferCheckReadingOnce(inferCheckWithoutAsking(ctx))
 	refusals := map[string]string{}
 	remoteReasons := []string{}
+	remoteRefused := []string{}
 	policyChanged := false
 	for _, entry := range entries {
 		policyChanged = policyChanged || entry.policyChanged(facts.policy)
@@ -712,6 +713,9 @@ func (self *inferSourceChecker) limit(ctx context.Context, catalog *InferCatalog
 		if entry.remote() && !slices.Contains(remoteReasons, refused.Message) {
 			remoteReasons = append(remoteReasons, refused.Message)
 		}
+		if entry.Kind == InferCatalogKindTee || entry.Kind == InferCatalogKindDirect {
+			remoteRefused = append(remoteRefused, refused.Reason)
+		}
 	}
 	remoteUnavailable := "no remote model passes the policy, the network's floor and providers, and the person's tee_only and allow"
 	if len(remoteReasons) == 1 {
@@ -720,6 +724,7 @@ func (self *inferSourceChecker) limit(ctx context.Context, catalog *InferCatalog
 	limited := catalog.Refuse(func(entry *InferCatalogEntry) string {
 		return refusals[inferCatalogEntryKey(entry)]
 	}, remoteUnavailable)
+	limited.remoteRefused = remoteRefused
 	if needsConnection {
 		return limited.derive(func(entry *InferCatalogEntry) *InferCatalogEntry {
 			if entry.Unavailable != inferNeedsConnectionMessage {
