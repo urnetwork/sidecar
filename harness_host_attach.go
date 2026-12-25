@@ -79,11 +79,23 @@ func (self *HarnessHostPool) attach(source HarnessHostSource) (func(), error) {
 		defer stop()
 		timer := ClockAfterFuncAtAsync(self.clock, self.clock.Now().Add(self.settings.SampleInterval), end)
 		defer timer()
+		asked := self.clock.Now()
 		result, err := sample(call)
 		if call.Err() != nil {
 			return nil, call.Err()
 		}
-		return result, err
+		if err != nil || result == nil || result.At.IsZero() {
+			return result, err
+		}
+		// The host measured between the question and this answer, and dated it by its own clock. One a second ahead or
+		// ten behind was out of date on every read, so nothing was ever placed there.
+		dated := result.clone()
+		if answered := self.clock.Now(); dated.At.After(answered) {
+			dated.At = answered
+		} else if dated.At.Before(asked) {
+			dated.At = asked
+		}
+		return &dated, nil
 	}
 	self.stateLock.Lock()
 	if self.links == nil {

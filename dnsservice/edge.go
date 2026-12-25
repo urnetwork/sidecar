@@ -265,8 +265,27 @@ func dnsMalformedReply(packet []byte) *dns.Msg {
 	return reply
 }
 
+// Whether RRL keeps a reply over UDP from going to source as it is, and then the packet that goes in its
+// place: the reply cut to TC with nothing in it for a slip, or nil for a drop.
+func (self *DnsEdge) rateLimited(reply *dns.Msg, source netip.Addr, now time.Time) (packet []byte, limited bool) {
+	class := dnsRrlClass(reply)
+	switch action := self.rrl.decide(source, class, now); action {
+	case dnsRrlDrop:
+		self.metrics.rrlLimited.Add(1, class, action.label())
+		return nil, true
+	case dnsRrlSlip:
+		self.metrics.rrlLimited.Add(1, class, action.label())
+		reply.Answer = nil
+		reply.Ns = nil
+		reply.Truncated = true
+		return self.pack(reply), true
+	}
+	return nil, false
+}
+
 // The answer to one packet from source, packed, or nil for none. Over UDP RRL decides before anything
-// is signed, so a flood it drops costs no signature.
+// is signed, so a flood it drops costs no signature, and it decides every reply, a FORMERR to a packet
+// that does not parse included.
 func (self *DnsEdge) answer(packet []byte, source netip.Addr, tcp bool) []byte {
 	return self.answerWithContext(self.ctx, packet, source, tcp)
 }
@@ -281,6 +300,11 @@ func (self *DnsEdge) answerWithContext(ctx context.Context, packet []byte, sourc
 		if reply == nil {
 			self.metrics.dropped.Add(1, dnsDroppedMalformed)
 			return nil
+		}
+		if !tcp {
+			if limitedPacket, limited := self.rateLimited(reply, source, now); limited {
+				return limitedPacket
+			}
 		}
 	} else {
 		serving, known := self.servingFor(request)
@@ -315,17 +339,8 @@ func (self *DnsEdge) answerWithContext(ctx context.Context, packet []byte, sourc
 			return nil
 		}
 		if !tcp {
-			class := dnsRrlClass(reply)
-			switch action := self.rrl.decide(source, class, now); action {
-			case dnsRrlDrop:
-				self.metrics.rrlLimited.Add(1, class, action.label())
-				return nil
-			case dnsRrlSlip:
-				self.metrics.rrlLimited.Add(1, class, action.label())
-				reply.Answer = nil
-				reply.Ns = nil
-				reply.Truncated = true
-				return self.pack(reply)
+			if limitedPacket, limited := self.rateLimited(reply, source, now); limited {
+				return limitedPacket
 			}
 		}
 		if !unsigned {

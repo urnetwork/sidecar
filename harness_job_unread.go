@@ -11,7 +11,6 @@ import (
 	"slices"
 )
 
-// Marks the job's result as in the conversation, for the run to record what it did: nil where the run has already.
 // A live read of partial output never acknowledges the eventual result.
 // A completed invocation is immutable once the job publishes it.
 func (self *harnessJobs) consume(id string) *harnessCallResult {
@@ -20,67 +19,11 @@ func (self *harnessJobs) consume(id string) *harnessCallResult {
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	job := self.idJobs[id]
-	if job == nil || job.result == nil {
-		return nil
-	}
-	job.consumed = true
-	if job.recorded {
-		return nil
-	}
-	job.recorded = true
-	return job.result
-}
-
-// job_read or job_wait answered with the ended job, so its notice has nothing left to tell. The run records what the job
-// did at its next boundary (takeHanded), since the tool may run beside others.
-func (self *harnessJobs) handOver(id string) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
 	if job := self.idJobs[id]; job != nil && job.result != nil {
 		job.consumed = true
+		return job.result
 	}
-}
-
-// Whether the job's result is in the conversation already. False for no job.
-func (self *harnessJobs) handed(id string) bool {
-	if id == "" {
-		return false
-	}
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	job := self.idJobs[id]
-	return job != nil && job.consumed
-}
-
-// Whether the model has answered since the job's result came into the conversation. False for no job.
-func (self *harnessJobs) readByModel(id string) bool {
-	if id == "" {
-		return false
-	}
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	job := self.idJobs[id]
-	return job != nil && job.read
-}
-
-// The results a tool handed over whose doings the run has not recorded, in the order of their ids. Each is taken once.
-func (self *harnessJobs) takeHanded() []*harnessCallResult {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	ids := []string{}
-	for id, job := range self.idJobs {
-		if job.consumed && !job.recorded && job.result != nil {
-			ids = append(ids, id)
-		}
-	}
-	slices.Sort(ids)
-	results := make([]*harnessCallResult, 0, len(ids))
-	for _, id := range ids {
-		self.idJobs[id].recorded = true
-		results = append(results, self.idJobs[id].result)
-	}
-	return results
+	return nil
 }
 
 // The model has answered, so it read every result handed over before that.

@@ -756,6 +756,39 @@ func TestInviteSealsItsTargetsAndKeepsItsKey(t *testing.T) {
 	}
 }
 
+// One address of the network's block is a target only at the device that holds it: another device's, and one nobody holds,
+// are refused before anything is posted, since the device named would answer there with its own ports.
+func TestInviteTakesNoOtherDevicesAddress(t *testing.T) {
+	world := newTestBridgeShareWorld(t, true)
+	world.withSharesRule()
+	ctx := context.Background()
+	own, err := world.filer.ClaimAddress(ctx, world.confirmed(), netip.Addr{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	laptop, err := world.filer.AssignAddress(ctx, world.confirmed(), world.laptop.sidecarId, netip.Addr{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	free := netip.MustParseAddr("100.80.77.7")
+	if own.Address == free || laptop.Address == free {
+		t.Fatal("the free address was drawn")
+	}
+	for _, test := range []struct {
+		address netip.Addr
+		invites bool
+	}{{address: laptop.Address}, {address: free}, {address: own.Address, invites: true}} {
+		shares := len(world.server.rows)
+		_, err := world.filer.Invite(ctx, world.confirmed(), &BridgeShareInviteRequest{Targets: []*BridgeShareTargetRequest{
+			{Host: world.hostId, Prefix: netip.PrefixFrom(test.address, 32)},
+		}})
+		posted := len(world.server.rows) - shares
+		if test.invites && (err != nil || posted != 1) || !test.invites && (!errors.Is(err, ErrBridgeFileRefused) || posted != 0) {
+			t.Errorf("a share of %s at the device that holds %s: %v, %d posted", test.address, own.Address, err, posted)
+		}
+	}
+}
+
 // A policy that could grant the hosts to no other network refuses the invite with the reason, before a code is made or
 // anything is posted: the other network's admin would else accept a share that no activation can grant (§8.11). A rule
 // naming one network lets an invite go out, since nobody knows yet who accepts; the activation asks for that network.

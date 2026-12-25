@@ -163,6 +163,26 @@ func TestApprovalLapsedInUseAsksAfresh(t *testing.T) {
 	}
 }
 
+// A request that a second member's approval holds up once the first one's device is revoked is shown approved by the second
+// alone, beside the one channel its status counts.
+func TestShownApproversAreThoseThatStand(t *testing.T) {
+	world := newTestApprovalWorld(t)
+	world.states.rule.named = []Id{world.spend.member, world.spend.other}
+	request := world.pendingRequest(world.gate.Authorize(t.Context(), world.action(world.mailAction("someone@example.com")), nil))
+	world.answers(request, world.spend.phone, 1)
+	world.revokePhone()
+	if _, err := world.inbox.Receive(t.Context(), testQuorumDecision(t, world.spend, request, world.spend.other, world.spend.otherDevice, protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE)); err != nil {
+		t.Fatal(err)
+	}
+	row, err := (&RecordProjection{inbox: world.inbox}).ledgerApprovalRow(t.Context(), request.ApprovalId(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.State != ApprovalStatusApproved || len(row.Channels) != 1 || !slices.Equal(row.ApproverMemberIds, []Id{world.spend.other}) || row.RunId == nil || *row.RunId != world.runId {
+		t.Errorf("the approval is shown as %+v", row)
+	}
+}
+
 // What a person took away from a device revoked since stays away, though the requester read it only then: a denial, a
 // cancel after the phone's own approval, and a cancel of the tablet's. Their lists hold the request no more, so a
 // requester that did not take it would wait for nobody. A device that never was the approver's takes nothing away.
@@ -363,6 +383,59 @@ func TestRevokedApproversOtherDevicesAreTold(t *testing.T) {
 		polls("the tablet revoked", ApprovalStatusPending, 2)
 		if slices.ContainsFunc(log.asked, func(asked Id) bool { return asked != approvalId }) {
 			t.Errorf("kept before %t: another request was asked again", keptBefore)
+		}
+	}
+}
+
+// An approver whose approval the requester read only once its device was revoked is told too where another's is kept, and
+// nobody is told of a request that the log already holds the answer to.
+func TestRevokedApproversAreToldOfWhatTheLogLacks(t *testing.T) {
+	approve := protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE
+	for _, test := range []struct {
+		approverCount int
+		// the tablet approved in the phone's place before the requester read of the phone
+		answered   bool
+		want       ApprovalStatusState
+		askedCount int
+	}{
+		{approverCount: 2, want: ApprovalStatusPending, askedCount: 1},
+		{approverCount: 2, answered: true, want: ApprovalStatusApproved},
+		{approverCount: 1, answered: true, want: ApprovalStatusApproved},
+	} {
+		world := newTestApprovalWorld(t)
+		member, other := world.spend.member, world.spend.other
+		world.states.rule.count = test.approverCount
+		world.states.rule.named = []Id{member, other}
+		world.states.approvers = []Id{member, other}
+		log := &testAgainLog{testQuorumAnswers: &testQuorumAnswers{testApprovalLog: world.log, approvalIdLater: map[Id][][]byte{}}}
+		world.args.Approvals = log
+		request := world.pendingRequest(world.gate.Authorize(t.Context(), world.action(world.mailAction("someone@example.com")), nil))
+		approvalId := request.ApprovalId()
+		approves := func(memberId Id, signerId Id) {
+			log.approvalIdLater[approvalId] = append(log.approvalIdLater[approvalId], testQuorumDecision(t, world.spend, request, memberId, signerId, approve))
+		}
+		polls := func() {
+			if err := world.inbox.Poll(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if 1 < test.approverCount {
+			approves(other, world.spend.otherDevice)
+			polls()
+			approves(member, world.spend.phone)
+		} else {
+			approves(member, world.spend.phone)
+			polls()
+		}
+		tablet := world.admitTablet()
+		world.revokePhone()
+		if test.answered {
+			approves(member, tablet)
+		}
+		polls()
+		polls()
+		if got := world.status(approvalId); got != test.want || len(log.asked) != test.askedCount {
+			t.Errorf("%+v: status %s, told %d times", test, got, len(log.asked))
 		}
 	}
 }

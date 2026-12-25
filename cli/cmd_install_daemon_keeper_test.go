@@ -317,6 +317,29 @@ func TestDaemonUnitInstalled(t *testing.T) {
 		if installed, err := daemonUnitInstalled(t.Context(), cli); err != nil || !installed {
 			t.Fatalf("%s with XDG_CONFIG_HOME moved: %t, %v", env.goos, installed, err)
 		}
+		// and what installs one where none is leaves it at that
+		ran := len(runner.ran())
+		if installed, err := installDaemonUnitIfAbsent(t.Context(), cli); err != nil || installed || len(runner.ran()) != ran {
+			t.Errorf("%s installed a second unit with XDG_CONFIG_HOME moved: %t, %v", env.goos, installed, err)
+		}
+		// and an uninstall run from there takes it away, its socket unit with it, or it would read as installed for good
+		if err := installDaemonUnit(t.Context(), env, runner.run, "work", executable, 21234); err != nil {
+			t.Fatal(err)
+		}
+		if err := uninstallDaemonUnit(t.Context(), &moved, runner.run, "work", executable); err != nil {
+			t.Fatal(err)
+		}
+		if plan, err = unitPlanFor(env, "work", executable, 21234); err != nil {
+			t.Fatal(err)
+		}
+		for _, path := range []string{plan.path, plan.socketPath} {
+			if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("%s stayed after an uninstall with XDG_CONFIG_HOME moved: %v", path, err)
+			}
+		}
+		if installed, err := daemonUnitInstalled(t.Context(), cli); err != nil || installed {
+			t.Errorf("%s uninstalled with XDG_CONFIG_HOME moved: %t, %v", env.goos, installed, err)
+		}
 	}
 }
 

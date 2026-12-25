@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -44,6 +45,40 @@ func TestUrOpenSelection(t *testing.T) {
 	}
 	if urFileCommand(get, func(string) (string, error) { return "", os.ErrNotExist }) != "" {
 		t.Fatal("expected built-in editor")
+	}
+}
+
+// A person who stands in a folder through a link opens its files by their own paths. The path as typed comes first, and
+// no name that only looks like the file's is searched for.
+func TestUrOpenThroughALinkedFolder(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, link := filepath.Join(root, "project"), filepath.Join(root, "link")
+	if err := os.MkdirAll(filepath.Join(project, "docs"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(project, link); err != nil {
+		t.Skip("this system makes no links")
+	}
+	file := filepath.ToSlash(filepath.Join(project, "docs", "notes.md"))
+	var asked []string
+	editor := &urFileEditor{call: func(_ context.Context, method string, args *sidecar.FileEditorCall) (*sidecar.FileEditorAnswer, error) {
+		asked = append(asked, args.Path+args.Query)
+		if method != "files.card" || args.Path != file {
+			return nil, errors.New("not allowed")
+		}
+		return &sidecar.FileEditorAnswer{Card: &sidecar.FileCardResult{Cards: []*sidecar.FileCard{{Path: file}}}}, nil
+	}}
+	typed := filepath.ToSlash(filepath.Join(link, "docs", "notes.md"))
+	card, err := editor.selectFile(t.Context(), link, "docs/notes.md")
+	if err != nil || card.Path != file || !slices.Equal(asked, []string{typed, file}) {
+		t.Fatalf("asked for %q and opened %v, %v", asked, card, err)
+	}
+	asked = nil
+	if _, err := editor.selectFile(t.Context(), project, "docs/other.md"); err == nil || len(asked) != 1 {
+		t.Fatalf("a file that is not there was asked for as %q, %v", asked, err)
 	}
 }
 

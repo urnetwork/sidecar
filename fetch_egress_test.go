@@ -681,6 +681,51 @@ func TestEgressFreshExit(t *testing.T) {
 	}
 }
 
+// Where an exit is the only one, a session that avoids it waits for another once and then, for a while, takes it at once;
+// a second exit is looked for again after that while, in another country and beside an exclusion, and ends it once found.
+func TestEgressOnlyExitIsRemembered(t *testing.T) {
+	world := newTestEgressWorld(t)
+	exitA, exitB := sidecar.NewId(), sidecar.NewId()
+	world.links.exits = []sidecar.Id{exitA}
+	egress := world.egress(nil, nil)
+	// how many links one session asked for, and the exit it left by
+	open := func(args *sidecar.SidecarEgressSessionArgs) (int, sidecar.Id) {
+		t.Helper()
+		before := len(world.links.askedArgs())
+		session, err := egress.Session(context.Background(), args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer session.Close()
+		clientId, _ := session.Exit()
+		return len(world.links.askedArgs()) - before, clientId
+	}
+	avoiding := &sidecar.SidecarEgressSessionArgs{Avoid: &exitA}
+	for i, want := range []int{2, 1, 1} {
+		if asked, exit := open(avoiding); asked != want || exit != exitA {
+			t.Fatalf("session %d asked for %d links and left by %s", i, asked, exit)
+		}
+	}
+	if asked, _ := open(&sidecar.SidecarEgressSessionArgs{Fresh: true}); asked != 1 {
+		t.Fatalf("a fresh session asked for %d links", asked)
+	}
+	// what another exclusion leaves isn't known
+	if asked, _ := open(&sidecar.SidecarEgressSessionArgs{Avoid: &exitA, Exclude: []sidecar.Id{exitB}}); asked != 2 {
+		t.Fatalf("a session with an exclusion asked for %d links", asked)
+	}
+	world.clock.Advance(egress.Settings().EgressOnlyExitKeepTimeout)
+	if asked, _ := open(avoiding); asked != 2 {
+		t.Fatalf("once that is old a session asked for %d links", asked)
+	}
+	world.links.exits = []sidecar.Id{exitB, exitA}
+	if _, exit := open(&sidecar.SidecarEgressSessionArgs{}); exit != exitB {
+		t.Fatalf("a session with both exits left by %s", exit)
+	}
+	if asked, exit := open(avoiding); asked != 1 || exit != exitB {
+		t.Fatalf("with a second exit found, a session asked for %d links and left by %s", asked, exit)
+	}
+}
+
 // Nothing falls back to a dial from the device's own stack: direct is refused with no link opened; a link that does not
 // open, or names no exit within the window's bound on the egress's clock, refuses the session and closes what it
 // started; and a closed session dials nothing more.

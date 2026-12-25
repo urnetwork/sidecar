@@ -482,6 +482,24 @@ func TestDnsSetAfterADeleteIsANewAct(t *testing.T) {
 	}
 }
 
+// A value the zone would hold only a part of, as a DKIM key given with no quotes, asks nobody and writes nothing; between
+// quotes it is asked for as any other.
+func TestDnsSetAsksForNoValueTheZoneWouldCut(t *testing.T) {
+	env := newTestDnsToolEnv(t)
+	conn := env.conn("2025-06-18")
+	arguments := func(value string) map[string]any {
+		return map[string]any{"name": "mail._domainkey.acme.example.test", "type": "TXT", "value": value}
+	}
+	response := env.callTool(conn, "2025-06-18", "dns_set", arguments("v=DKIM1; k=rsa; p=AAAA"))
+	wantMcpError(t, response, McpCodeInvalidArguments, "only a part of this value")
+	if pending := testDnsWriteOf(t, env.callTool(conn, "2025-06-18", "dns_set", arguments(`"v=DKIM1; k=rsa; p=AAAA"`))); pending.Status != "approval_pending" {
+		t.Errorf("a quoted value: %+v", pending)
+	}
+	if writes := env.block.writes(); len(writes) != 0 {
+		t.Errorf("%d writes", len(writes))
+	}
+}
+
 // §22.7's AD4 capture: what the gate at the dns block sees of an approved write. Its body, its headers, the action
 // and each decision hold no run id, no agent id, no recipient and no preview, and the action passes the server
 // column's check; the request this daemon filed holds the run, where no server reads it.

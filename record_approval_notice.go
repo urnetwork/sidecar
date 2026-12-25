@@ -236,6 +236,35 @@ type approvalNoticeRequest struct {
 	// a decision of it in the log, and a cancel
 	decided   bool
 	cancelled bool
+	// What judge reads, nil where no denial or cancel names the request: its stored bytes, and those answers. approved
+	// says that decided stands without them.
+	stored   []byte
+	closings []*RecordReadEntry
+	approved bool
+}
+
+// Says by auth which denials and cancels close the request, as its approvers' lists do (recordAnswerCloses): a log holds
+// whatever its writers file, and one that closes nothing leaves the request its pending notice, which wakes the phones.
+func (self *approvalNoticeRequest) judge(auth RecordAuthView) {
+	if len(self.closings) == 0 {
+		return
+	}
+	closings := self.closings
+	self.closings, self.decided, self.cancelled = nil, self.approved, false
+	request, err := ParseStoredApprovalRequest(self.stored)
+	if err != nil {
+		return
+	}
+	for _, answer := range closings {
+		if !recordAnswerCloses(auth, request, answer) {
+			continue
+		}
+		if answer.Kind() == RecordKindApprovalCancel {
+			self.cancelled = true
+		} else {
+			self.decided = true
+		}
+	}
 }
 
 // The notice this request has, in state.
@@ -255,7 +284,9 @@ func (self *RecordReader) approvalNoticesSupported(logId Id) bool {
 
 // Two passes over one snapshot. Keep the first request that fully parses
 // for each id and count answers even when read earlier. Neither parser
-// calls out or reads storage. Only values needed by notices escape the lock.
+// calls out or reads storage. Only values needed by notices escape the lock:
+// a request with a denial or a cancel takes copies of both along for judge,
+// which checks their signatures once the lock is free.
 func (self *RecordReader) approvalNoticeRequests(logId Id) (map[Id]*approvalNoticeRequest, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -268,28 +299,41 @@ func (self *RecordReader) approvalNoticeRequests(logId Id) (map[Id]*approvalNoti
 		return nil, errRecordPayloadMode
 	}
 	entries := log.ordered
+	stored := map[Id][]byte{}
 	for _, entry := range entries {
-		approvalNoticeTakeRequest(requests, entry)
+		if approvalId, ok := approvalNoticeTakeRequest(requests, entry); ok {
+			stored[approvalId] = entry.Body
+		}
 	}
 	for _, entry := range entries {
-		approvalNoticeTakeAnswer(requests, entry)
+		request := approvalNoticeTakeAnswer(requests, entry)
+		switch {
+		case request == nil:
+		case recordEntryApproves(entry):
+			request.approved = true
+		default:
+			if request.stored == nil {
+				request.stored = bytes.Clone(stored[request.approvalId])
+			}
+			request.closings = append(request.closings, &RecordReadEntry{Header: entry.Header, Body: bytes.Clone(entry.Body)})
+		}
 	}
 	return requests, nil
 }
 
-// Files an approval entry's request into requests; an entry of another kind, without a body or that does not parse
-// adds nothing.
-func approvalNoticeTakeRequest(requests map[Id]*approvalNoticeRequest, entry *RecordReadEntry) {
+// Files an approval entry's request into requests, and says which; an entry of another kind, without a body, that does
+// not parse or whose request is there adds nothing.
+func approvalNoticeTakeRequest(requests map[Id]*approvalNoticeRequest, entry *RecordReadEntry) (Id, bool) {
 	if entry.Kind() != RecordKindApproval || entry.Body == nil {
-		return
+		return Id{}, false
 	}
 	request, err := ParseStoredApprovalRequest(entry.Body)
 	if err != nil {
-		return
+		return Id{}, false
 	}
 	approvalId := request.ApprovalId()
 	if _, ok := requests[approvalId]; ok {
-		return
+		return Id{}, false
 	}
 	requests[approvalId] = &approvalNoticeRequest{
 		approvalId:     approvalId,
@@ -298,17 +342,19 @@ func approvalNoticeTakeRequest(requests map[Id]*approvalNoticeRequest, entry *Re
 		notAfterMillis: request.Request.GetNotAfterMillis(),
 		kind:           request.Action.Action.GetKind(),
 	}
+	return approvalId, true
 }
 
-// Marks the request an answer entry names as decided or cancelled; an answer to no request in requests changes nothing.
-func approvalNoticeTakeAnswer(requests map[Id]*approvalNoticeRequest, entry *RecordReadEntry) {
+// Marks the request an answer entry names as decided or cancelled and answers it; an answer to no request in requests
+// changes nothing.
+func approvalNoticeTakeAnswer(requests map[Id]*approvalNoticeRequest, entry *RecordReadEntry) *approvalNoticeRequest {
 	approvalId, ok := recordAnswerApprovalId(entry)
 	if !ok {
-		return
+		return nil
 	}
 	request := requests[approvalId]
 	if request == nil {
-		return
+		return nil
 	}
 	switch entry.Kind() {
 	case RecordKindApprovalDecision:
@@ -316,6 +362,7 @@ func approvalNoticeTakeAnswer(requests map[Id]*approvalNoticeRequest, entry *Rec
 	case RecordKindApprovalCancel:
 		request.cancelled = true
 	}
+	return request
 }
 
 // Whether the rules take file as request's notice (the file header's rules row), and the notice it holds.
@@ -443,7 +490,15 @@ func (self *ApprovalNotices) requests(ctx context.Context, logId Id) (map[Id]*ap
 	if err := self.approvals.reader.Sync(ctx, logId); err != nil {
 		return nil, err
 	}
-	return self.approvals.reader.approvalNoticeRequests(logId)
+	requests, err := self.approvals.reader.approvalNoticeRequests(logId)
+	if err != nil {
+		return nil, err
+	}
+	auth := self.approvals.writer.auth()
+	for _, request := range requests {
+		request.judge(auth)
+	}
+	return requests, nil
 }
 
 // The record's notices part, made at the first call: from then its loop writes what the approval family's filings owe

@@ -269,10 +269,11 @@ type evsPinAuthority struct {
 	// take (evs_imported.go)
 	repoIdImports     map[Id][]*EvsImportTaken
 	repoIdImportAsked map[Id]bool
-	// per repo, in memory only, the last ask that had no answer, and since when reads are withheld for its import, not
-	// judged yet
+	// per repo, in memory only, the last ask that had no answer; and until its import is judged, since when that is signed
+	// above this device's log, and how long the asks that ended with their callers stood open in all
 	repoIdImportUnanswered map[Id]*evsImportUnanswered
-	repoIdImportWithheld   map[Id]time.Time
+	repoIdImportAhead      map[Id]time.Time
+	repoIdImportLeft       map[Id]time.Duration
 	// how often a client reached another store: what an ask under way then learns is not noted
 	importStoreCount uint64
 	// per repo, a channel that holds one while a read settles the repo's import, made on first use
@@ -330,7 +331,8 @@ func newEvsPinAuthority() *evsPinAuthority {
 		repoIdImportAsked: map[Id]bool{},
 
 		repoIdImportUnanswered: map[Id]*evsImportUnanswered{},
-		repoIdImportWithheld:   map[Id]time.Time{},
+		repoIdImportAhead:      map[Id]time.Time{},
+		repoIdImportLeft:       map[Id]time.Duration{},
 		repoIdImportTurn:       map[Id]chan struct{}{},
 
 		repoIdHeldErasures: map[Id]map[string]bool{},
