@@ -188,6 +188,8 @@ func (self *testSshLaunch) end(t *testing.T, got *harnessChildRegistration) *har
 	}
 }
 
+// An agent starts one child on another device: the link takes no other command, an offer needs a deadline and shares no
+// workspace, and the host checks the parent's card before it starts anything.
 func TestSshDeviceLaunchOneChild(t *testing.T) {
 	launch := newTestSshLaunch(t)
 	world, source, left, right, parent := launch.world, launch.source, launch.left, launch.right, launch.parent

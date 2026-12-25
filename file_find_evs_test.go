@@ -82,6 +82,7 @@ func newFileNamesTestReader(t *testing.T) (*evsTestWriter, *fileNamesTestConfig,
 	}
 }
 
+// The paths of the files among names, sorted, with the folders left out.
 func fileNamesTestPaths(names *FileNames) []string {
 	paths := []string{}
 	for _, file := range names.Files {

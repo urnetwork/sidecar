@@ -9,7 +9,9 @@
 //	        names all four lists and the later one would undo the earlier
 //	sign    ChangeMemberRole, on a person's confirmation alone: the statement, or at k > 1 its AuthorityProposal, which
 //	        other admins' devices cosign (config_member_cosign.go), through CORE's sidecarAct, so each is kept before it
-//	        is posted; under the presence check wherever §7.9's presence row covers it
+//	        is posted; under the presence check wherever §7.9's presence row covers it. The plan is read once more after
+//	        that check: where another change to the admins landed while the person took it, nothing is signed, since this
+//	        AdminSet's lists would undo that one
 //	inbox   a role that ends the member's reading of the admin inbox may take its keys along, as a removal may: the
 //	        plan waits a moment for them on this device, and the change is held while they are not here, unless the
 //	        person read that and changes the role all the same (config_inbox_keys.go)
@@ -47,6 +49,8 @@ var (
 	ErrMemberRoleLastOwner = errors.New("the team's last Owner stays one: make another member Owner first")
 	ErrMemberRoleSigners   = errors.New("too few other Owners and Admins to sign this change")
 	ErrMemberRolePending   = errors.New("another change to the team's admins waits for signatures: it lands or expires first")
+	// Another change landed between the plan and the signature, while the person took the presence check.
+	ErrMemberRoleChanged = errors.New("the team's admins changed meanwhile: read the change again")
 )
 
 // The role word names, as api and the plans spell it: owner, admin, network_admin, it_admin, billing_admin, auditor or
@@ -233,7 +237,8 @@ func (self *Sidecar) planMemberRole(ctx context.Context, memberId Id, role bridg
 // Signs and posts a member's role change as the person confirmed it, re-planned at the newest verified state. Refused
 // through MCP, a hook or an unconfirmed call (D-CORE-13); a covered act with no presence check is ErrSidecarActPresence,
 // nothing signed, and one that would lose the admin inbox's keys is an *InboxKeysError, unless args says to lose them.
-// ErrSidecarActPending means it is signed and its post goes again.
+// ErrMemberRoleChanged means the admins changed while the person took the presence check, nothing signed, and
+// ErrSidecarActPending that it is signed and its post goes again.
 func (self *Sidecar) ChangeMemberRole(ctx context.Context, args *MemberRoleArgs) (*MemberRoleChange, error) {
 	if args == nil || args.Origin != SidecarActConfirmed {
 		return nil, ErrSidecarActMode
@@ -264,6 +269,16 @@ func (self *Sidecar) ChangeMemberRole(ctx context.Context, args *MemberRoleArgs)
 		return nil, err
 	} else if covered && args.Check == nil {
 		return nil, ErrSidecarActPresence
+	}
+	act.recheck = func() error {
+		newest, err := self.planMemberRole(ctx, args.MemberId, args.Role, false)
+		if err != nil {
+			return err
+		}
+		if newest.signedType != plan.signedType || newest.Signatures != plan.Signatures || !proto.Equal(newest.statement, plan.statement) {
+			return ErrMemberRoleChanged
+		}
+		return nil
 	}
 	change := &MemberRoleChange{Plan: plan}
 	if proposal {
