@@ -35,8 +35,9 @@
 //	          on the log's ur/index lists each copy RECORD.md 7.1 makes a document, at its path's entry version, and
 //	          the card of each stream holding a copy of a run card's source entry, through the epoch the CUT names
 //	          (QD-779, QD-781). No ERASE of steps 2 and 3 then says complete: an erasure is complete only after its
-//	          CUT. A full erasure set makes the erasure wait RetryInterval, its bodies gone already, and one whose CUT
-//	          would list more than CutDocumentCount documents is refused before anything is erased. An erasure none of
+//	          CUT. A full erasure set makes the erasure wait RetryInterval, its bodies gone already. One of more than
+//	          CutDocumentCount documents takes a CUT for each so many, one ended before the next (evs_index_parts.go),
+//	          and one of more than CutPartCount such CUTs is refused before anything is erased. An erasure none of
 //	          whose entries is a document or a card's source lists nothing, takes none of steps 4 to 6, and its last
 //	          ERASE says complete, as in format 1
 //	journaled an erasure whose caller journals steps of its own that follow under the same erasure id and end it
