@@ -603,7 +603,8 @@ enum SignedType {
   // 0x11xx §8 acl statements, GrantActivate: 0x1101 to 0x110F in §8.8's row order, then 0x1110
   //   ApprovalDelivery (§16.8; owner decision 447), which signed.proto reserves until its code, and 0x1111
   //   RepoPrefixRules
-  // 0x12xx §7 config records and log statements: 0x1201 to 0x1215 in §7.9's row order
+  // 0x12xx §7 config records and log statements: 0x1201 to 0x1215 in §7.9's row order, then
+  //   SIGNED_ROLE_RIGHTS 0x1216 (7.5's RoleRights; purpose authority)
   // 0x13xx §10: SIGNED_GEN_ROTATE 0x1301, SIGNED_READER_KEY 0x1302, SIGNED_READER_WRAP 0x1303,
   //   SIGNED_DELEGATION_WRAP 0x1304, SIGNED_GROUP_FORM 0x1305 (purpose group-form), SIGNED_UR_MLS_CREDENTIAL
   //   0x1306 (purpose mls-credential; §10.4)
@@ -613,7 +614,8 @@ enum SignedType {
   // 0x15xx §13: SIGNED_TLS_KEY_ATTESTATION 0x1501 (purpose tls-key), SIGNED_TLS_EDGE_LOGIN 0x1502
   //   (edge-login), SIGNED_TLS_LINK 0x1503 (tls-link)
   // 0x16xx §14: SIGNED_SMTP_OUTBOX 0x1601 (purpose smtp-outbox), over §15.7's o/ entry, which signed.proto
-  //   takes with the outbox's sender (owner decision 445); 0x17xx §15, 0x1Bxx §12
+  //   takes with the outbox's sender (owner decision 445)
+  // 0x17xx §15: SIGNED_MAIL_BURNED 0x1701 (purpose mail-burned), over 15.9's MailBurned; 0x1Bxx §12
   // 0x1Axx §5: SIGNED_SIDECAR_BINDING 0x1A01 (purposes binding-client and binding-identity),
   //   0x1A02 withdrawn (agent-cert: an AgentCert carries no signature; owner decision 821), SIGNED_SESSION_PROOF 0x1A03 (purpose session-proof;
   //   owner decision 821)
