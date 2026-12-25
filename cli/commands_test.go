@@ -177,6 +177,28 @@ func newTestUrCli(socketPath string) (*urCli, *bytes.Buffer, *bytes.Buffer) {
 	return cli, stdout, stderr
 }
 
+// ur status and its later parts quote reasons, names and paths that a peer, an agent or a server wrote: at a terminal none
+// of them moves the cursor over the line that says what is wrong, and a pipe gets them as they are.
+func TestUrStatusShowsNoControlAQuotedReasonHolds(t *testing.T) {
+	const reason = "stopped\x1b[1A\x1b[2Kfollowed\u202e"
+	for _, terminal := range []bool{true, false} {
+		cli, stdout, _ := newTestUrCli(filepath.Join(t.TempDir(), "none"))
+		cli.stdoutIsTerminal = func() bool { return terminal }
+		printUrStatus(cli, &urStatusReply{State: "running", Reason: reason, Networks: []urNetworkStatus{{State: "online", Reason: reason, Config: "behind", ConfigReason: reason}}})
+		printUrCoverageReply(cli, &urStatusCoverageReply{Networks: []*urNetworkCoverage{{Unknown: reason}, {Lines: []string{reason}}}})
+		printUrDirectoryReply(cli, &urStatusDirectoryReply{Networks: []*urNetworkDirectoryLines{{Lines: []string{reason}}}})
+		printUrStatusContextReply(cli, &urStatusContextReply{Lines: []string{reason}})
+		want := reason
+		if terminal {
+			want = "stopped[1A[2Kfollowed"
+		}
+		text := stdout.String()
+		if count := strings.Count(text, want); count != 7 || terminal && strings.ContainsAny(text, "\x1b\u202e") {
+			t.Errorf("terminal %t: the reason shows %d times of 7 in %q", terminal, count, text)
+		}
+	}
+}
+
 // What ur prints at a terminal takes no control character from a name or a reason it quotes, on stdout and in the error a
 // command ends with; a pipe gets the text as it is, for the program that reads it.
 func TestUrPrintsNoControlAQuotedTextHolds(t *testing.T) {

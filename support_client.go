@@ -979,14 +979,15 @@ func (self *SupportClient) logQueued(args *SupportSendArgs, item *supportOutboxI
 }
 
 // §28.14's limits for a message of agentName ("" the person's), from what this device sent and holds: the refusal, or
-// nil.
+// nil. What it holds as sent later than now went while the clock ran ahead, and counts against no limit: it would keep
+// a person from support until that date came.
 func (self *SupportClient) limitRefusal(state *supportState, agentName string, logs bool) *SupportRefusalError {
 	now := self.clock.Now()
 	hourAgo, dayAgo := now.Add(-time.Hour).UnixMilli(), now.Add(-24*time.Hour).UnixMilli()
 	hourCount, dayCount, deviceDayCount, waiting, deviceWaiting := 0, 0, 0, 0, 0
 	oldestInHour, oldestInDay := int64(0), int64(0)
 	for _, sent := range state.Sends {
-		if sent.Millis < dayAgo {
+		if sent.Millis < dayAgo || now.UnixMilli() < sent.Millis {
 			continue
 		}
 		if sent.Agent != "" {
@@ -1032,7 +1033,8 @@ func (self *SupportClient) limitRefusal(state *supportState, agentName string, l
 		return refusal
 	case agentName != "" && self.settings.OutboxAgentMaxCount <= waiting, self.settings.OutboxDeviceMaxCount <= deviceWaiting:
 		return supportRefused(SupportRefusalQueueFull)
-	case logs && state.LastBundleMillis != 0 && now.Sub(time.UnixMilli(state.LastBundleMillis)) < self.settings.BundleMinInterval:
+	case logs && state.LastBundleMillis != 0 && state.LastBundleMillis <= now.UnixMilli() &&
+		now.Sub(time.UnixMilli(state.LastBundleMillis)) < self.settings.BundleMinInterval:
 		refusal := supportRefused(SupportRefusalRateLimited)
 		refusal.RetryAfter = time.UnixMilli(state.LastBundleMillis).Add(self.settings.BundleMinInterval).Sub(now)
 		return refusal

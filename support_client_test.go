@@ -1029,6 +1029,30 @@ func TestSupportLimitsAnAgentsMessagesAndTheOutbox(t *testing.T) {
 	}
 }
 
+// Messages sent while the clock ran ahead keep nobody from support once it is right: the hour's and the day's counts
+// begin anew, and hold from there.
+func TestSupportLimitsCountNoMessageOfAClockThatRanAhead(t *testing.T) {
+	world := newTestSupportWorld(t)
+	const ahead = 400 * 24 * time.Hour
+	world.clock.advance(ahead)
+	for i := range 5 {
+		if _, err := world.send(world.harnessArgs("message", testSupportCleanRun(fmt.Sprint("ahead-", i)))); err != nil {
+			t.Fatal(err)
+		}
+		world.pass()
+	}
+	world.clock.advance(-ahead)
+	for i := range 5 {
+		if _, err := world.send(world.harnessArgs("message", testSupportCleanRun(fmt.Sprint("right-", i)))); err != nil {
+			t.Fatalf("message %d once the clock was right: %v", i+1, err)
+		}
+		world.pass()
+	}
+	if _, err := world.send(world.harnessArgs("message", testSupportCleanRun("right-5"))); SupportRefusalOf(err) != SupportRefusalRateLimited {
+		t.Fatalf("a sixth in the right hour: %v", err)
+	}
+}
+
 func TestSupportEventsAreReceivedOnceRecordedAndNotifiedWithoutText(t *testing.T) {
 	world := newTestSupportWorld(t)
 	if _, err := world.send(world.harnessArgs("ur git push fails", testSupportCleanRun("call-1"))); err != nil {
