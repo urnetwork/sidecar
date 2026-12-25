@@ -21,6 +21,21 @@ import (
 // The wire name of an explicit Responses marker.
 const inferCacheBreakpointMember = "prompt_cache_breakpoint"
 
+// Responses' shortest lifetime, and a breakpoint that asks for it.
+const (
+	inferCacheBreakpointTtl    = "30m"
+	inferCacheBreakpointMarker = `{"ttl":"` + inferCacheBreakpointTtl + `"}`
+)
+
+// Whether a harness's own breakpoint asks for more than the shortest lifetime.
+// One that does not read counts as one that does.
+func inferCacheBreakpointLonger(marker string) bool {
+	breakpoint := struct {
+		Ttl string `json:"ttl"`
+	}{}
+	return json.Unmarshal([]byte(marker), &breakpoint) != nil || breakpoint.Ttl != "" && breakpoint.Ttl != inferCacheBreakpointTtl
+}
+
 // Limits and dates pinned by the provider's API.
 type InferCacheFormSettings struct {
 	// At most four writes, including an automatic top-level marker. Zero disables writes.
@@ -107,6 +122,9 @@ func (self *InferCacheForm) mark(args *InferProviderRequestArgs, blocks []*infer
 	// the system text's last block
 	shared := -1
 	selected := make(map[int]bool)
+	// On an account URnetwork pays for, a harness's own breakpoint keeps its place and not a lifetime whose price the
+	// usage would not show (§50.10).
+	shortest := gateway && self.Api == InferApiResponses && !self.PersonalAccount && !inferQuoteCache(args.Call.Entry, false, true).settlesLonger(self.Api)
 	if !gateway {
 		if tail-prior < self.Settings.LookbackBlockCount {
 			prior = -1
@@ -141,7 +159,7 @@ func (self *InferCacheForm) mark(args *InferProviderRequestArgs, blocks []*infer
 		value := json.RawMessage(`{"type":"ephemeral"}`)
 		if self.Api == InferApiResponses {
 			member = inferCacheBreakpointMember
-			value = json.RawMessage(`{"ttl":"30m"}`)
+			value = json.RawMessage(inferCacheBreakpointMarker)
 		}
 		// a lifetime may not rise from one marker to a later one, so the system text's is the head's
 		if !gateway && (index == head || index == shared) {
@@ -152,7 +170,7 @@ func (self *InferCacheForm) mark(args *InferProviderRequestArgs, blocks []*infer
 				value = json.RawMessage(`{"ttl":"12h"}`)
 			}
 		}
-		if gateway && self.Api == request.gatewayForm {
+		if gateway && self.Api == request.gatewayForm && (!shortest || !inferCacheBreakpointLonger(block.marker)) {
 			value = json.RawMessage(block.marker)
 		}
 		block.fields[member] = value
@@ -222,7 +240,7 @@ func (self *InferCacheForm) BuildRequest(args *InferProviderRequestArgs) (*Infer
 		}
 		body["prompt_cache_key"] = key
 		if marked {
-			body["prompt_cache_options"] = map[string]string{"mode": "explicit", "ttl": "30m"}
+			body["prompt_cache_options"] = map[string]string{"mode": "explicit", "ttl": inferCacheBreakpointTtl}
 		} else {
 			body["prompt_cache_retention"] = "in_memory"
 			if args.Call.cacheRetention == 24*time.Hour && request.Binding == nil && request.gatewayForm == "" {

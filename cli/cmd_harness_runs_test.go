@@ -255,3 +255,32 @@ func TestUrHarnessRunsSearchReadsSelectedMemberVault(t *testing.T) {
 		t.Fatalf("another selected network returned %v", err)
 	}
 }
+
+// A prune or its plan that waits for the network's log gets no record once its caller has left, so it goes no further.
+func TestUrHarnessRunsRecordAnswersNoCallerThatLeft(t *testing.T) {
+	world := newTestUrFollowWorldWithSettings(t, 1, func() *sidecar.SidecarSettings {
+		return testUrHostedDaemonSettings(sidecar.DefaultSidecarSettings())
+	})
+	api, err := world.net.Api()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// the log is not read while the test runs
+	held := make(chan struct{})
+	defer close(held)
+	api.SetRouteGate(func(method string, path string) bool {
+		if strings.HasPrefix(path, "/network/config/") {
+			select {
+			case <-held:
+			case <-world.ctx.Done():
+			}
+		}
+		return true
+	})
+	running := world.host(world.networks[0], nil)
+	ctx, leave := context.WithCancel(t.Context())
+	leave()
+	if record, err := urHarnessRunsRecord(ctx, running); record != nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("a caller that left has the record %t: %v", record != nil, err)
+	}
+}

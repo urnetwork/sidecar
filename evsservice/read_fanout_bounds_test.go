@@ -344,21 +344,19 @@ func (self *parkedStoreReads) requireWithin(bound int, parkedCount int) {
 
 // Lets the parked reads on in turns until total have gone on, each turn once as many are parked as bound lets in
 // flight or as remain. More than bound parked at any park fails the test, as does done closing first, and so do reads
-// made one after another, which never fill a turn.
+// that come one after another, which never fill a turn.
 func (self *parkedStoreReads) deliverInTurns(bound int, total int, done <-chan struct{}) {
 	self.t.Helper()
 	delivered := 0
+	deadline := time.After(sidecartest.Scaled(time.Minute))
 	for delivered < total {
 		select {
 		case parkedCount := <-self.parks:
 			self.requireWithin(bound, parkedCount)
 		case <-done:
 			self.t.Fatalf("done with %d of %d reads let on", delivered, total)
-		case <-time.After(sidecartest.Scaled(30 * time.Second)):
-			parkedCount := self.blobs.DelayedCount()
-			self.stop()
-			<-done
-			self.t.Fatalf("%d of %d reads let on, and %d at the store fill no turn of %d", delivered, total, parkedCount, min(bound, total-delivered))
+		case <-deadline:
+			self.t.Fatalf("no full turn of %d reads parked with %d of %d let on", bound, delivered, total)
 		}
 		parkedCount := self.blobs.DelayedCount()
 		self.requireWithin(bound, parkedCount)

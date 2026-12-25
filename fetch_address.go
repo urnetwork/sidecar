@@ -63,6 +63,10 @@ const (
 // Every refusal the egress answers wraps this, so a caller tells the egress's refusals from its own.
 var ErrSidecarEgress = errors.New("sidecar egress")
 
+// Wrapped by the refusal of a lookup in whose time nothing from beyond the exit came: the exit carries nothing, where a
+// refusal without it is of an exit that answered and a name that did not resolve.
+var ErrSidecarEgressExitSilent = errors.New("nothing beyond the exit answered")
+
 // A refusal of the egress, by its code. Its message names no host, path or address (I-13).
 type SidecarEgressError struct {
 	Code    SidecarEgressCode

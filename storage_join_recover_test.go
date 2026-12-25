@@ -350,3 +350,89 @@ func TestAnEndedRecoveryAtAStoreIsFiledAgain(t *testing.T) {
 		t.Fatalf("the kept recovery: %+v, %v", kept, err)
 	}
 }
+
+// A recovery whose post never reached the store, and whose code a rebind there then retired: the newer words have its
+// statement posted once more, which the store refuses, and file their own in its place. A refusal of that one keeps the
+// recovery it would replace, so the device never signs on the word of a log that no anchor has checked.
+func TestARebindAtAStoreLetsTheNewCodeRecover(t *testing.T) {
+	world := newStorageJoinTestWorld(t)
+	memberId := world.net.ownerMemberId
+	retired, words := recoverTestWords(t, 0x40), recoverTestWords(t, 0x41)
+	keySha256 := func(words string) []byte {
+		keys := recoverTestKeys(t, words)
+		defer keys.Erase()
+		return keys.KeySha256()
+	}
+	sealed := []byte("sealed body: opened only by a reader holding RK_g")
+	world.net.mustPost(world.net.owner, bridge.SignedType_SIGNED_RECOVERY_BIND, &protocol.RecoveryBind{
+		Header: world.net.header(), MemberId: memberId.Bytes(), SigningKeySha256: keySha256(retired), SealedBody: sealed,
+	})
+	store := &storageJoinRecoverTestStore{storageJoinTestStore: world.store, net: world.net}
+	store.publish(world.net)
+	phone := world.net.device("replacement phone", memberId)
+	device := newStorageJoinTestDevice(t, world.net.networkId, phone)
+	// what the holder answers each post with, 0 for its log's own answer
+	statuses := []int{http.StatusServiceUnavailable, 0, http.StatusForbidden, 0, 0}
+	posts := [][]byte{}
+	device.holders.serveHandler(world.holder.sidecarId, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.Method == http.MethodPost {
+			body, err := io.ReadAll(request.Body)
+			if err != nil || len(statuses) == 0 {
+				writer.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			posts = append(posts, body)
+			status := statuses[0]
+			statuses = statuses[1:]
+			if status != 0 {
+				writer.WriteHeader(status)
+				return
+			}
+			request.Body = io.NopCloser(bytes.NewReader(body))
+		}
+		store.ServeHTTP(writer, request)
+	}))
+	device.listing.set(storageJoinTestEntry(world.holder, SocketStoreAppModeNetwork, storageJoinTestGenesis(world.net)))
+	secrets := device.instance.secrets(world.net.networkId, sidecarCoreSecretsNamespace)
+	byJwt := testClientJwt(fmt.Sprintf(`{"network_id":%q,"client_id":%q,"user_id":%q}`, world.net.networkId, NewId(), memberId))
+	if err := persistSidecarByJwt(secrets, byJwt); err != nil {
+		t.Fatal(err)
+	}
+	device.sidecar.clock = &identityTestClock{current: time.UnixMilli(world.net.timeMs)}
+	device.sidecar.setIdentity(secrets, &SidecarIdentity{
+		NetworkId: world.net.networkId, SidecarId: phone.sidecarId, IdentityPublicKey: phone.publicKey(),
+	})
+	recover := func(words string) (*SidecarRecovery, error) {
+		return device.sidecar.RecoverWithCode(t.Context(), recoverTestCode(t, words), SidecarActConfirmed)
+	}
+	candidate := device.pass().Candidate(world.holder.sidecarId)
+	if err := device.sidecar.ConfirmStoreJoin(world.holder.sidecarId, candidate.SafetyNumber, SidecarActConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	device.pass()
+
+	filed, err := recover(retired)
+	if err != nil || filed.Phase != SidecarRecoveryPending || filed.Entry != nil {
+		t.Fatalf("with the holder away: %+v, %v", filed, err)
+	}
+	world.net.mustPost(world.net.owner, bridge.SignedType_SIGNED_RECOVERY_REBIND, &protocol.RecoveryRebind{
+		Header: world.net.header(), MemberId: memberId.Bytes(), PrevSha256: keySha256(retired), SigningKeySha256: keySha256(words),
+		Reason: bridge.RecoveryRebindReason_RECOVERY_REBIND_REASON_ROUTINE, SealedBody: sealed,
+	})
+	store.publish(world.net)
+
+	if result, err := recover(words); !errors.Is(err, ErrSidecarActRefused) {
+		t.Fatalf("the newer words' own statement refused: %+v, %v", result, err)
+	}
+	if kept, err := device.sidecar.Recovery(); err != nil || kept == nil || !bytes.Equal(kept.StatementId, filed.StatementId) || !device.sidecar.RecoveryAwaitingAnchor() {
+		t.Fatalf("the recovery after a refused refiling: %+v, %v", kept, err)
+	}
+	result, err := recover(words)
+	if err != nil || result.Phase != SidecarRecoveryPending || result.Entry == nil || result.ActivatesAfter.IsZero() ||
+		bytes.Equal(result.StatementId, filed.StatementId) || !strings.HasPrefix(result.Waiting, recoveryEndRefused) {
+		t.Fatalf("the newer words: %+v, %v", result, err)
+	}
+	if len(posts) != 5 || !bytes.Equal(posts[0], posts[1]) || bytes.Equal(posts[1], posts[2]) || !bytes.Equal(posts[1], posts[3]) {
+		t.Fatalf("%d posts", len(posts))
+	}
+}

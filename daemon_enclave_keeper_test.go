@@ -129,6 +129,36 @@ func TestEnclaveKeeperDaemonPass(t *testing.T) {
 	}
 }
 
+// A start that surely started nothing is asked for again at the next
+// pass, before the room was asked for as after the broker refused it for
+// the moment. One whose answer is not known never is.
+func TestEnclaveKeeperDaemonStartsAgainWhereNothingStarted(t *testing.T) {
+	world, lifecycle, _ := testEnclaveHousekeeping(t)
+	world.facts.View.State = protocol.EnclaveState_ENCLAVE_STATE_FAILED
+	world.facts.ProviderLost, world.facts.Revoked = true, true
+	host := &daemonEnclaveKeeper{}
+	ctx := host.housekeeping(t.Context(), func() bool { return true })
+	starts := []error{
+		&enclaveStartUnaskedError{cause: ErrEnclaveSettingsUnavailable},
+		&EnclaveCapacityError{},
+		&EnclaveLimitError{Reason: EnclaveLimitReasonEnclaves},
+		ErrEnclaveLaunchPending,
+	}
+	asked := 0
+	world.keeper.StartNext = func(context.Context, EnclaveLifecycleTarget, bool) error {
+		asked++
+		return starts[asked-1]
+	}
+	for i, want := range starts {
+		if err := lifecycle.Housekeep(ctx); !errors.Is(err, want) || asked != i+1 {
+			t.Fatalf("pass %d after a start that answered %v: %v, %d starts", i+1, starts[max(i-1, 0)], err, asked)
+		}
+	}
+	if err := lifecycle.Housekeep(ctx); !errors.Is(err, ErrEnclaveLaunchPending) || asked != len(starts) {
+		t.Fatalf("after a start whose answer is not known: %v, %d starts", err, asked)
+	}
+}
+
 // Suppress both repeated claims and identity substitution, while
 // allowing each new signed incarnation one fresh claim of its own.
 func TestEnclaveKeeperDaemonClaims(t *testing.T) {

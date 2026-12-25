@@ -429,6 +429,39 @@ func TestGkmUpkeepWaitsForNoTimeAClockThatRanAheadKept(t *testing.T) {
 	}
 }
 
+// A leaf's last path is the later of what its credential and this device's record show, and neither where a clock that
+// ran ahead dated it, so the next path never waits for that date; a time within gkm's skew of now still counts, and
+// before anything has set the clock a time ahead of it counts too, since the clock may run behind.
+func TestGkmLastPathLeavesOutAClockThatRanAhead(t *testing.T) {
+	now := time.Date(2026, time.November, 8, 9, 10, 11, 0, time.UTC)
+	const day = 24 * time.Hour
+	at := func(offset time.Duration) time.Time { return now.Add(offset) }
+	for _, c := range []struct {
+		leafChange, committedAt, want time.Time
+	}{
+		{leafChange: at(-3 * day), committedAt: at(-2 * day), want: at(-2 * day)},
+		{leafChange: at(-2 * day), committedAt: at(-3 * day), want: at(-2 * day)},
+		{leafChange: at(-2 * day), want: at(-2 * day)},
+		{committedAt: at(400 * day)},
+		{leafChange: at(400 * day), committedAt: at(400 * day)},
+		{leafChange: at(400 * day), committedAt: at(-2 * day), want: at(-2 * day)},
+		{leafChange: at(-2 * day), committedAt: at(400 * day), want: at(-2 * day)},
+		{leafChange: at(GkmClockSkew), committedAt: at(-2 * day), want: at(GkmClockSkew)},
+		{leafChange: at(GkmClockSkew + time.Millisecond), committedAt: at(-2 * day), want: at(-2 * day)},
+	} {
+		if got := gkmLastPath(c.leafChange, c.committedAt, now, true); !got.Equal(c.want) {
+			t.Errorf("a leaf of %s with a path recorded at %s: last path %s, want %s", c.leafChange, c.committedAt, got, c.want)
+		}
+		later := c.leafChange
+		if later.Before(c.committedAt) {
+			later = c.committedAt
+		}
+		if got := gkmLastPath(c.leafChange, c.committedAt, now, false); !got.Equal(later) {
+			t.Errorf("by a clock nothing has set, a leaf of %s with a path recorded at %s: last path %s, want %s", c.leafChange, c.committedAt, got, later)
+		}
+	}
+}
+
 // The upkeep built again over the same keychain, as at a restart, its clock's reading of api as read says.
 func (self *gkmUpkeepFixture) restart(read *bool) {
 	self.t.Helper()

@@ -23,6 +23,7 @@ type testUrMailAttachmentClient struct {
 	directories []string
 }
 
+// See urMailAttachmentClient; it keeps what it was asked.
 func (self *testUrMailAttachmentClient) SaveAttachment(ctx context.Context, args *sidecar.MailAttachmentArgs, directory string) (*sidecar.MailAttachmentSaved, error) {
 	self.args, self.directories = append(self.args, args), append(self.directories, directory)
 	return self.saved, self.err
@@ -36,6 +37,7 @@ type testUrMailAttachmentTarget struct {
 	checked   []testUrMailFlagCall
 }
 
+// See urMailFlagsTarget; it keeps who was checked.
 func (self *testUrMailAttachmentTarget) mailFlagsClient(_ context.Context, network string, pid int) (urMailInboxClient, error) {
 	self.checked = append(self.checked, testUrMailFlagCall{network: network, pid: pid})
 	if self.callerErr != nil {
@@ -44,6 +46,8 @@ func (self *testUrMailAttachmentTarget) mailFlagsClient(_ context.Context, netwo
 	return self.client, nil
 }
 
+// The method saves for a confirmed caller outside every harness alone, asks the core for just what it was sent, and refuses
+// params it does not know before the mail is opened.
 func TestUrMailAttachmentSavesForAPersonAlone(t *testing.T) {
 	saved := &sidecar.MailAttachmentSaved{Path: "/synthetic/report.pdf", Name: "report.pdf", Type: "application/pdf", ByteCount: 7}
 	client := &testUrMailAttachmentClient{saved: saved}
