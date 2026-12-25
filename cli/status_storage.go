@@ -45,6 +45,9 @@ func urStatusStorageLine(state *sidecar.DaemonStorageState) string {
 		if text := urStorageMovingText(state); text != "" {
 			line += "\n            " + text
 		}
+	} else if text := urStorageNotOpenText(state); text != "" {
+		// a store of before the plan serves until it has moved (D-EVS-80)
+		line += "\n            the storage on this device, in use until it has moved, is not open: " + text
 	}
 	if text := urStorageRefusedText(state); text != "" {
 		line += "\n            " + text
@@ -60,7 +63,7 @@ func urStorageNotOpenText(state *sidecar.DaemonStorageState) string {
 	case sidecar.StorageNotOpenDiskFull:
 		return "this device's disk is full. Make room, and it opens by itself"
 	default:
-		return "opening it failed, which is tried again (ur support logs says why)"
+		return "opening it failed, which is tried again: the daemon's log says why"
 	}
 }
 
