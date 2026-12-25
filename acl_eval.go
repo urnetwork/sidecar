@@ -244,9 +244,15 @@ func (self *AclState) resolve(subject *AclSubject, nowMs int64) aclResolved {
 
 // The hard deny the state shows for a sidecar at nowMs, or zero.
 func (self *aclSidecarState) hardDeny(nowMs int64) AclReason {
-	switch {
-	case !self.valid || self.memberGone:
+	if !self.valid || self.memberGone {
 		return AclReasonUnadmitted
+	}
+	return self.standingDeny(nowMs)
+}
+
+// What ended or stopped an admission at nowMs, or zero. It takes the row's shape as judged by the caller.
+func (self *aclSidecarState) standingDeny(nowMs int64) AclReason {
+	switch {
 	case self.revoked:
 		return AclReasonRevoked
 	case self.notAfterMs != 0 && self.notAfterMs <= nowMs:
