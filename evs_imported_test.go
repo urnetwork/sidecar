@@ -524,6 +524,10 @@ func TestEvsImportAskHeldOpenLeavesTheAlarm(t *testing.T) {
 	device.clock.advance(10 * 365 * 24 * time.Hour)
 	ctx, cancel := context.WithDeadline(t.Context(), device.clock.Now().Add(4*time.Second))
 	defer cancel()
+	// an ask that is never ended fails the checks below in place of holding up the tests after it
+	guard, end := context.WithTimeout(t.Context(), 30*time.Second)
+	defer end()
+	defer context.AfterFunc(guard, cancel)()
 	device.client.clock = &evsImportedTestClock{evsTestClock: device.clock, ends: 2 * time.Second}
 	_, err := device.client.Repo(check.world.repoId).ReadHead(ctx, &EvsReadArgs{Path: "a.txt"}, io.Discard)
 	if !errors.Is(err, ErrEvsHeadForked) || evsImportedTestAlarms(device) == 0 {
@@ -835,5 +839,69 @@ func TestEvsImportGoesOnAfterAStop(t *testing.T) {
 	}
 	if evsImportedTestAlarms(device) != 0 {
 		t.Error("a stop raised an alarm")
+	}
+}
+
+// A whole move of the store takes a repo's import along as its driver signed it, so a device that was away since its export
+// reads the repo in the store it moved to; a repo with none files none; and a store that refuses the statement gets the repo
+// without it, where any other failure stops the move at that step.
+func TestEvsImportGoesAlongAWholeMove(t *testing.T) {
+	check := newEvsImportedTestCase(t)
+	world := check.world
+	device := check.device(t, newEvsTestStore(t))
+	mover := evsTestReaderThrough(t, world, check.site, newEvsTestStore(t), world.gkm, evsTestId("mover")).client
+	moveId := evsTestId("the whole move")
+	carry := func(refusal *evsTestRefusal) ([]*protocol.EvsImported, error) {
+		t.Helper()
+		var stateLock sync.Mutex
+		filed := []*protocol.EvsImported{}
+		destination := newEvsTestClient(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			body, _ := io.ReadAll(request.Body)
+			migrate := &protocol.EvsMigrateRequest{}
+			if err := proto.Unmarshal(body, migrate); err != nil || request.Method != http.MethodPost || migrate.GetImported() == nil ||
+				request.URL.Path != "/evs/v1/repos/"+evsUrlId(world.repoId)+"/migrate" || request.URL.RawQuery != "migration="+evsUrlId(moveId) {
+				t.Errorf("%s %s: %v", request.Method, request.URL, err)
+			}
+			if refusal != nil {
+				evsTestRefuse(writer, refusal)
+				return
+			}
+			stateLock.Lock()
+			defer stateLock.Unlock()
+			filed = append(filed, migrate.GetImported())
+			reply, _ := proto.Marshal(&protocol.EvsPushReply{})
+			writer.Write(reply)
+		}), newEvsTestStore(t)).client
+		err := carryEvsImported(t.Context(), mover, destination.Repo(world.repoId), world.refId, moveId)
+		stateLock.Lock()
+		defer stateLock.Unlock()
+		return filed, err
+	}
+
+	check.bringBack(t, nil)
+	if filed, err := carry(nil); err != nil || len(filed) != 0 {
+		t.Errorf("a repo that came by no import: %d filed, %v", len(filed), err)
+	}
+	check.bringBack(t, check.admin)
+	signed := check.site.imported
+	filed, err := carry(nil)
+	if err != nil || len(filed) != 1 || !proto.Equal(filed[0], signed) {
+		t.Fatalf("the import carried: %d filed, %v", len(filed), err)
+	}
+	refuse := func(status int, code protocol.EvsRefusalCode) error {
+		_, err := carry(&evsTestRefusal{status: status, reply: &protocol.EvsRefusalReply{Code: code}})
+		return err
+	}
+	if err := refuse(http.StatusBadRequest, protocol.EvsRefusalCode_EVS_REFUSAL_INVALID); err != nil {
+		t.Errorf("a store that refuses the statement stops the move: %v", err)
+	}
+	if err := refuse(http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE); err == nil {
+		t.Error("a move goes on past a store that did not take the import, nor refuse it")
+	}
+
+	// the store it moved to serves what was carried
+	check.site.serve(check.site.moved, filed[0])
+	if got, _, err := evsTestRead(t, device, world, "a.txt"); err != nil || string(got) != "a 2" || evsImportedTestAlarms(device) != 0 {
+		t.Errorf("a device that was away since the export: %q %v, %d alarms", got, err, evsImportedTestAlarms(device))
 	}
 }
