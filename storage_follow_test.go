@@ -1271,6 +1271,15 @@ func (self *storageFollowTestWorld) named(t *testing.T, network *testConfigNet) 
 	return repoId
 }
 
+// Has the device be one that is admitted to network only now.
+func (self *storageFollowTestWorld) joins(t *testing.T, network *testConfigNet) {
+	t.Helper()
+	joined := network.device("joined since", network.owner.memberId)
+	network.admitDevice(network.owner, joined, 0)
+	self.device.authorities.authority = &storageJoinTestAuthority{state: network.log.State()}
+	self.device.setIdentity(nil, &SidecarIdentity{SidecarId: joined.sidecarId, IdentityPublicKey: joined.publicKey()})
+}
+
 // A device that joined network, whose log names a repo and no store indexer, as an island's does.
 func (self *storageFollowTestWorld) joinsIsland(t *testing.T, network *testConfigNet) Id {
 	t.Helper()
@@ -1552,9 +1561,11 @@ func TestStorageFollowTakesNoOtherRefusalForAnArrival(t *testing.T) {
 func TestStorageFollowSaysThatARepoStillMovesToADeviceItsHolderDoesNotAdmit(t *testing.T) {
 	for _, keysStatus := range []int{http.StatusUnauthorized, http.StatusForbidden} {
 		world := newStorageFollowTestWorld(t)
-		repoId := world.named(t, newTestConfigNet(t))
+		network := newTestConfigNet(t)
+		repoId := world.named(t, network)
 		path := "/evs/v1/repos/" + evsUrlId(repoId)
 		// it joined since the move began
+		world.joins(t, network)
 		world.record(t, func(record *StorageStateRecord) { record.StoreFollowed, record.StoreFollowedHeardMs = nil, 0 })
 		world.device.storageFollow().beginAgain()
 		world.keys.SetRepoScopes([]GkmRepoScope{{RepoId: repoId, Role: GkmScopeRoleAdmin}})
@@ -1576,6 +1587,41 @@ func TestStorageFollowSaysThatARepoStillMovesToADeviceItsHolderDoesNotAdmit(t *t
 		world.left.set(path, protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED)
 		if err := world.keys.CommitEpoch(t.Context(), repoId, repoId, 1, &protocol.GkmEpochRequest{}); !IsGkmStatus(err, http.StatusForbidden) {
 			t.Fatalf("a commit that the holder's gkm refuses to a device it admits: %v", err)
+		}
+	}
+}
+
+// A repo that another device made once this one had joined was never at a holder whose log does not admit this device. What
+// the hosted store says of it stands, or a repo whose creation was cut off, or is under way, reads as one that still moves.
+func TestStorageFollowTakesNoRepoMadeSinceItsDeviceJoinedForOneToCome(t *testing.T) {
+	for _, keysStatus := range []int{http.StatusUnauthorized, http.StatusForbidden} {
+		world := newStorageFollowTestWorld(t)
+		network := newTestConfigNet(t)
+		olderId := world.named(t, network)
+		world.joins(t, network)
+		madeId := network.createRepo("made since")
+		world.device.authorities.authority = &storageJoinTestAuthority{state: network.log.State()}
+		older, made := "/evs/v1/repos/"+evsUrlId(olderId), "/evs/v1/repos/"+evsUrlId(madeId)
+		world.keys.SetRepoScopes([]GkmRepoScope{{RepoId: olderId, Role: GkmScopeRoleRead}, {RepoId: madeId, Role: GkmScopeRoleRead}})
+		world.hosted.gkm = func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusForbidden) }
+		world.left.gkm = func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(keysStatus) }
+		for _, path := range []string{older, made} {
+			world.left.set(path, protocol.EvsRefusalCode_EVS_REFUSAL_UNAUTHENTICATED)
+		}
+		for i := range 2 {
+			var offline *EvsHolderOfflineError
+			if status, _, err := world.call(t, http.MethodGet, older+"/refs", ""); !errors.As(err, &offline) || !offline.Moving {
+				t.Fatalf("read %d of the repo that is to come: %d, %v", i, status, err)
+			}
+			if _, err := world.keys.Generations(t.Context(), olderId, olderId, 0); !errors.As(err, &offline) || !offline.Moving {
+				t.Fatalf("read %d of the keys to come, at a holder whose gkm answers %d: %v", i, keysStatus, err)
+			}
+			if status, _, err := world.call(t, http.MethodGet, made+"/refs", ""); err != nil || status != http.StatusNotFound {
+				t.Fatalf("read %d of the repo made since: %d, %v", i, status, err)
+			}
+			if _, err := world.keys.Generations(t.Context(), madeId, madeId, 0); !IsGkmStatus(err, http.StatusForbidden) {
+				t.Fatalf("read %d of the keys of the repo made since, at a holder whose gkm answers %d: %v", i, keysStatus, err)
+			}
 		}
 	}
 }

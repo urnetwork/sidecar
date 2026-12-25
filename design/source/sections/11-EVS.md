@@ -579,8 +579,9 @@ http      bodies are evs.proto messages, application/x-protobuf, but a segment P
           bytes as received, a seal setting part_places and slot_bodies and no payload (owner decision 400);
           EvsPartRequest {statement 1, part 2, receipts 3, staged 4}; EvsLeaseRequest {ref_id 1, base_version 2, ms
           3}; EvsPushReply {version 1, place 2, deposit_head 3}; EvsRefusalReply {push_id 1, code 2, recorded 3,
-          retry_after_ms 4, paths 5, outcome 6, needs_format 7, quota 8, deposit_head 9}; the read reply is a stream
-          of u32 length | EvsReadFrame (11.9)
+          retry_after_ms 4, paths 5, outcome 6, needs_format 7, quota 8, deposit_head 9, moved_to 10, arriving 11,
+          set on the REPO_KEYING of a repo that the move of its whole store brings (11.13.1's reserve row)}; the read
+          reply is a stream of u32 length | EvsReadFrame (11.9)
 ```
 
 ```proto
@@ -4043,6 +4044,11 @@ order     a repo's history is read to the mover's mirror while the store still t
           its arrival reserved and bound to the frozen source's generation floor and group forms, its key objects
           copied, its last history copied, and it is verified by its objects' hashes, activated and freed. Its
           writes wait in each device's queue from the cut until that device uses the hosted store
+reserve   an island's mover places each repo it has yet to move at the hosted evs as soon as the log is handed over, so
+          that evs answers its other routes 409 REPO_KEYING with arriving set. A repo the island holds nothing of gets no
+          place, since its own device creates it at the hosted store. One that the move leaves behind has its place given
+          back, as moved to the island, before the clients switch, and a later whole move can bring it. A place that
+          cannot be kept now is opened at the repo's arrival and holds nothing up
 switch    the mover's clients take the hosted store once every repo is freed or left behind. Another device takes it
           at the held store's moved answer, or once api serves the log of the Genesis that device already trusts,
           never on the holder's silence alone: api's log reaches what that device verified, and evs serves it the
@@ -4075,8 +4081,12 @@ joined    a device that joined the network in the middle of the move never used 
           not hold, 404 or arriving there, the device keeps that store in its storage.state and goes on as one that went
           over, unless it knows that store's move to be over. The holder judges by its own log, which stopped as the move began, and so refuses
           a device admitted since: such a call says EVS_HOLDER_OFFLINE, as while the holder is away, and that the repo is
-          still moving, never that it is not there. An island's log names no store indexer, so a device that joins while
-          an island moves up is still told that a repo to come is not there
+          still moving, never that it is not there. A repo that the log shows made after this device's admission never
+          was in a store that refuses the device for that admission, so the hosted store's word on it stands. An
+          island's log names no store indexer, so no device but the mover can be asked: the hosted evs says of each repo
+          that the island has yet to bring that it is arriving (the reserve row), and the device says as above that the
+          repo is still moving, naming no holder. The hosted gkm refuses such a repo's keys as any it does not serve, so
+          evs is asked then
 bar       the same device goes on asking the old holder for its migrations and sends it the Owner's acts, so the bar,
           the questions and Done stay as the holder reports them (ST1, ST12). It asks on its own every
           HolderRetryInterval, and up to HolderRetryMaxInterval apart while no answer comes, sooner while a person
