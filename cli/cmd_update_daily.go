@@ -5,8 +5,9 @@
 //	          lock, update.lock beside their update state in $XDG_STATE_HOME/ur, reads the state and checks when the
 //	          drawn time has come, and the others read its result, so one check runs for all their instances; a check
 //	          that passes draws the next at a random minute of the next period (CheckPeriod, a day)
-//	first     a person who never checked, or whose last check is more than StaleCheckAfter old, checks at a minute
-//	          drawn within StaleCheckWithin, an hour; `--daily on` draws within the period
+//	first     a person who never checked, whose last check is more than StaleCheckAfter old, or whose schedule was kept
+//	          under a clock that ran ahead and has been set right since, checks at a minute drawn within
+//	          StaleCheckWithin, an hour; `--daily on` draws within the period
 //	retry     a failed check is tried again after each of CheckRetryDelays, 1 h and 3 h, then at the next period's
 //	          drawn minute
 //	off       `ur update --daily off` keeps "daily": "off" in the person's state; /etc/ur/update.json's
@@ -242,7 +243,10 @@ func (self *urUpdater) dailyStepAt(ctx context.Context, now time.Time) *urUpdate
 		return &urUpdateDailyStep{}
 	}
 	due := state.NextCheckAt
-	stale := state.CheckedAt.IsZero() || self.settings.StaleCheckAfter < now.Sub(state.CheckedAt)
+	// a last check still to come, and a next one past any draw's reach, were kept while the computer's clock ran ahead,
+	// and say nothing once it has been set right: no wrong clock holds the checks off (§45.7's schedule)
+	ahead := now.Before(state.CheckedAt) && now.Add(2*self.settings.CheckPeriod).Before(due)
+	stale := ahead || state.CheckedAt.IsZero() || self.settings.StaleCheckAfter < now.Sub(state.CheckedAt)
 	switch {
 	// A timer normally wakes slightly after its deadline. Redrawing at every late wake could
 	// leave a first check waiting forever.
