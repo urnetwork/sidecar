@@ -86,7 +86,7 @@ func testMailForwardIngested(t *testing.T, world *mailClientTestWorld, address s
 func TestMailForwardConfirmsItsAddressByCode(t *testing.T) {
 	world, _, _, label := newTestMailBurnerReplyWorld(t)
 	ctx := context.Background()
-	for _, address := range []string{"ada@acme.root.example", "x@other.root.example", "x@root.example", "not an address"} {
+	for _, address := range []string{"ada@acme.root.example", "x@other.root.example", "x@root.example", "not an address", "a%b@personal.example"} {
 		if _, err := world.client.SetForward(ctx, &MailSetForwardArgs{Address: address, Burners: []string{label}}); !errors.Is(err, ErrMailForwardAddressRefused) {
 			t.Errorf("a forward to %q: %v", address, err)
 		}

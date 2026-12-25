@@ -523,6 +523,18 @@ func (self *SmtpOutboxRunner) passEntry(ctx context.Context, effectKey []byte, r
 	}
 	now := self.clock.Now()
 	domainCount := smtpDomainCount(message.Recipients)
+	if domainCount == 0 {
+		// no recipient a transaction carries: the person is told of each before the entry goes, never after
+		if pass.Away || !self.takes(message, outcomes, records, now) || !self.args.Sender.endUnsendable(ctx, message) {
+			pass.Left += 1
+			return nil
+		}
+		if err := self.args.Mailbox.RemoveOutbox(ctx, effectKey); err != nil {
+			return err
+		}
+		pass.Removed += 1
+		return nil
+	}
 	if smtpOutcomesEnded(outcomes, domainCount) {
 		if message.ApprovalNotAfter.IsZero() || !now.Before(message.ApprovalNotAfter) {
 			removed, err := self.removeCompleted(ctx, file, message.SendId, domainCount)

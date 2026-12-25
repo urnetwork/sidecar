@@ -453,6 +453,57 @@ func TestSmtpOutboxTwoHostsRacingSendAtMostTwice(t *testing.T) {
 	}
 }
 
+// An entry an older device queued to an address no transaction carries never waits for ever, nor goes without a word: the
+// recipients that can be sent to are, once, and one DSN tells the person of the other; an entry with no such recipient
+// ends with its DSN, and a DSN the mailbox did not take keeps the entry for the next pass.
+func TestSmtpOutboxTellsOfARecipientNoTransactionCarries(t *testing.T) {
+	world := newTestSenderWorld(t, &testSenderOptions{noProver: true})
+	member := &testOutboxMember{devices: map[sidecar.Id][]byte{}}
+	host := world.addHost(member, 1024*1024, nil)
+	phone := newTestOutboxDevice()
+	member.admit(phone)
+	mixed := world.message([]string{"bob@" + testTlsDomain}, nil, "body\r\n")
+	mixed.Recipients = append(mixed.Recipients, "a%b@"+testTlsDomain)
+	world.queue(phone, mixed)
+	if pass := world.runOnce(host); pass.Sent != 1 || len(world.mx.Transactions()) != 1 {
+		t.Fatalf("the mixed entry: %+v, %d transactions", pass, len(world.mx.Transactions()))
+	}
+	if recipients := world.mx.Transactions()[0].Recipients; len(recipients) != 1 || !strings.Contains(recipients[0], "bob@") {
+		t.Errorf("the transaction named %v", recipients)
+	}
+	told := func(address string) int {
+		count := 0
+		for _, dsn := range world.mailbox.Dsns() {
+			if bytes.Contains(dsn.Dsn, []byte("Final-Recipient: rfc822; "+address+"\r\n")) && bytes.Contains(dsn.Dsn, []byte("Status: 5.1.3\r\n")) {
+				count += 1
+			}
+		}
+		return count
+	}
+	if count := told("a%b@" + testTlsDomain); count != 1 || len(world.mailbox.Dsns()) != 1 {
+		t.Errorf("the other recipient told of %d times: %s", count, testDsnText(world.mailbox.Dsns()))
+	}
+	if pass := world.runOnce(host); pass.Removed != 1 || len(world.mailbox.Dsns()) != 1 {
+		t.Errorf("the ended entry: %+v, %d DSNs", pass, len(world.mailbox.Dsns()))
+	}
+
+	alone := world.message([]string{"bob@" + testTlsDomain}, nil, "body\r\n")
+	alone.Recipients = []string{"c!d@other.example"}
+	world.queue(phone, alone)
+	if _, err := world.faults.Add(&sidecartest.FaultPlan{Op: sidecartest.FaultOpHost, KeyPrefix: "smtpmailbox.DepositDsn", Result: sidecartest.FailBeforeApply}); err != nil {
+		t.Fatal(err)
+	}
+	if pass := world.runOnce(host); pass.Removed != 0 || pass.Left != 1 || told("c!d@other.example") != 0 {
+		t.Errorf("a DSN the mailbox did not take: %+v", pass)
+	}
+	if pass := world.runOnce(host); pass.Removed != 1 || told("c!d@other.example") != 1 {
+		t.Errorf("an entry no host can send: %+v, %s", pass, testDsnText(world.mailbox.Dsns()))
+	}
+	if entries, err := world.mailbox.ListOutbox(context.Background()); err != nil || len(entries) != 0 || len(world.mx.Transactions()) != 1 {
+		t.Errorf("%d entries and %d transactions, %v", len(entries), len(world.mx.Transactions()), err)
+	}
+}
+
 // An entry with an approval stays in o/ after it is sent until the approval's not_after has passed.
 func TestSmtpOutboxKeepsAnEntryThroughItsApprovalWindow(t *testing.T) {
 	world := newTestSenderWorld(t, &testSenderOptions{noProver: true})

@@ -120,8 +120,9 @@ func mailForwardAddressAllowed(root string, address string) bool {
 	if err != nil || parsed.Address != address || parsed.Name != "" {
 		return false
 	}
-	_, domain, found := strings.Cut(address, "@")
-	if !found || domain == "" {
+	// one §14 can carry: a forward's only way there
+	_, domain, found := SplitSmtpEnvelopeAddress(address)
+	if !found {
 		return false
 	}
 	root = canonicalNetworkLabelRoot(root)

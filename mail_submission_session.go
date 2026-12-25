@@ -145,6 +145,10 @@ func (self *mailSubmissionSession) Rcpt(to string, opts *smtp.RcptOptions) error
 	if err != nil || parsed.Address != address || parsed.Name != "" || strings.ContainsAny(address, "\r\n<>,") {
 		return mailSubmitReplyBadAddress
 	}
+	if _, _, ok := SplitSmtpEnvelopeAddress(address); !ok {
+		// refused for its own recipient, so a mail client's others still go (mailSendAddressCarried)
+		return mailSubmitReplyBadAddress
+	}
 	ctx, done := self.server.submitContext()
 	defer done()
 	if err := account.Submitter.CheckSubmitRecipient(ctx, address); err != nil {

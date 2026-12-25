@@ -370,6 +370,38 @@ func TestMailSubmissionDeliversToMembersAndRefusesAnUnknownOne(t *testing.T) {
 	}
 }
 
+// An outside recipient no RCPT of §14's carries is refused at its own RCPT, 501 5.1.3, so the mail app names it to the
+// person, and the transaction's other recipients still go.
+func TestMailSubmissionRefusesARecipientInternetMailCannotCarry(t *testing.T) {
+	world := newTestMailSubmissionWorld(t, nil)
+	client := world.signedIn()
+	if err := client.Mail(testMailSendFrom, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, address := range []string{"a%b@outside.example", "bob@under_score.example", strings.Repeat("a", 65) + "@outside.example"} {
+		var smtpErr *smtp.SMTPError
+		if err := client.Rcpt(address, nil); !errors.As(err, &smtpErr) || smtpErr.Code != 501 {
+			t.Errorf("RCPT %q: %v", address, err)
+		}
+	}
+	if err := client.Rcpt("someone@outside.example", nil); err != nil {
+		t.Fatal(err)
+	}
+	writer, err := client.Data()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writer.Write([]byte(testMailSubmissionMessage(testMailSendFrom, "Plans"))); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatalf("the other recipient's message: %v", err)
+	}
+	if count := len(testMailSendOutbox(t, world.send)); count != 1 {
+		t.Fatalf("%d entries", count)
+	}
+}
+
 // A tainted run's send needs a fresh decision, mail to members included: it waits on the gate, and an untainted
 // run's same send goes at once (I-9).
 func TestMailSendTaintedRunNeedsAFreshDecision(t *testing.T) {
