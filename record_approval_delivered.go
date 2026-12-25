@@ -9,7 +9,8 @@
 //	          was revoked since, an approval does not
 //	first     a poll takes what was delivered before what its log holds, so an admin's refusal stands before the
 //	          member's approval that came after it. One kept is a ledger row, so no restart and no later answer undoes it
-//	cancel    one on a request nobody decided yet closes it in the ledger too, where a log's is read again at each poll
+//	cancel    one on a request nobody decided yet closes it in the ledger too, where a log's is read again at each poll;
+//	          and so does one of the person this sidecar works for, whom the request need not name
 //	copy      an answer another member gave than the one this sidecar works for is filed, as signed, in that person's
 //	          vault with source observed, once: their other devices look there, find the request answered and drop its
 //	          card. An answer of the person's own is in that vault already. Only one the ledger kept is copied
@@ -146,7 +147,7 @@ func (self *ApprovalInbox) receiveDelivered(ctx context.Context, request *Stored
 		}
 		// one whose device was revoked since stands, as a denial's does (record_approval_quorum.go)
 		return approvalCancelNames(signed, approvalId) && approvalByFormerDevice(signed, bridge.SignedType_SIGNED_APPROVAL_CANCEL, approverId, states)
-	}) {
+	}) && !(approvalCancelNames(signed, approvalId) && approvalByRequesterMember(signed, self.args.SidecarId, states)) {
 		return refused
 	}
 	written, err := self.keepCancel(approvalId, signed)

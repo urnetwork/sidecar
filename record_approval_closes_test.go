@@ -243,6 +243,41 @@ func TestAskedMembersCancelEndsARequestThatLacksAnApprover(t *testing.T) {
 	}
 }
 
+// A person who cancels what a tagged sidecar of theirs asked of an admin alone does so in their own vault, which it does
+// not read: the cancel sealed to it ends its wait, as it takes the request off every list. A third member's does not.
+func TestDeliveredCancelOfTheRequestersMemberEndsItsWait(t *testing.T) {
+	world := newTestDeliveredWorld(t)
+	spend := world.spend
+	world.states.approvers, world.states.rule.named = []Id{spend.other}, []Id{spend.other}
+	world.args.States = func() (ApprovalStates, error) {
+		return &testRequesterStates{testApprovalStates: world.states, memberIds: map[Id]Id{spend.laptop: spend.member}}, nil
+	}
+	world.request = world.pendingRequest(world.gate.Authorize(t.Context(), world.action(world.mailAction("another@example.com")), nil))
+	approvalId := world.request.ApprovalId()
+	for _, test := range []struct {
+		signerId Id
+		want     ApprovalStatusState
+	}{
+		{signerId: spend.adminDevice, want: ApprovalStatusPending},
+		{signerId: spend.phone, want: ApprovalStatusCancelled},
+	} {
+		world.deliver(world.cancel(world.request, test.signerId), true)
+		world.poll()
+		if got := world.status(approvalId); got != test.want {
+			t.Errorf("after the cancel of %s: %s, want %s", test.signerId, got, test.want)
+		}
+	}
+	// a cancel of another request of the same sidecar says nothing of this one
+	other := world.pendingRequest(world.gate.Authorize(t.Context(), world.action(world.mailAction("third@example.com")), nil))
+	cancel := world.cancel(world.request, spend.phone)
+	world.request = other
+	world.deliver(cancel, true)
+	world.poll()
+	if got := world.status(other.ApprovalId()); got != ApprovalStatusPending {
+		t.Errorf("after a cancel of another request: %s", got)
+	}
+}
+
 // A schedule's approval ends with a cancel of a member who may give one, and not with one a sidecar that writes into the
 // vault files in another's name.
 func TestScheduleEndsWithItsMembersCancelAlone(t *testing.T) {
