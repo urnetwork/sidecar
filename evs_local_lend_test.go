@@ -208,6 +208,20 @@ func TestEvsMovedCloneIsFollowed(t *testing.T) {
 	if err != nil || len(registered) != 3 {
 		t.Fatalf("%d clones are registered, not the old folder and the two that stand: %v", len(registered), err)
 	}
+	// one the store forgot while it was away is known again where it stood
+	for _, registration := range registered {
+		if err := os.Remove(filepath.Join(mount.BareDir, "ur", "worktrees", registration.Name())); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, dir := range []string{moved, copied} {
+		if err := FollowLentClone(context.Background(), filepath.Join(dir, ".git")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if registered, err = os.ReadDir(filepath.Join(mount.BareDir, "ur", "worktrees")); err != nil || len(registered) != 2 {
+		t.Fatalf("%d clones are registered after the store forgot them, not 2: %v", len(registered), err)
+	}
 	run(mount.BareDir, "update-ref", "refs/heads/main", run(mount.BareDir, "rev-list", "--max-parents=0", "refs/heads/main"))
 	settings := *mount.sync.client.gitSettings()
 	settings.StorePruneAge, settings.StoreForgetAge, settings.Clock = -time.Hour, 0, nil

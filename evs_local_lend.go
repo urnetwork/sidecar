@@ -123,8 +123,9 @@ func enrollLentClone(ctx context.Context, storeDirectory string, directory strin
 	if err != nil {
 		return false, err
 	}
+	line := gitAlternatesLine(path.Join(filepath.ToSlash(storeDirectory), "objects"))
 	if registered {
-		if _, err := fileSystem.Lstat(gitAlternatesName); err == nil {
+		if held, err := gitReadFile(fileSystem, gitAlternatesName, settings.StateFileByteCount); err == nil && string(held) == line {
 			return true, nil
 		}
 	}
@@ -142,12 +143,12 @@ func enrollLentClone(ctx context.Context, storeDirectory string, directory strin
 	if err := fileSystem.MkdirAll(gitObjectsDirectory+"/info", 0o755); err != nil {
 		return false, err
 	}
-	line := gitAlternatesLine(path.Join(filepath.ToSlash(storeDirectory), "objects"))
 	return false, gitWriteFileAtomic(fileSystem, gitUrDirectory, gitAlternatesName, []byte(line), 0o644, true)
 }
 
-// Registers a clone with the store it borrows again where it isn't at the directory the store knows, as after the person
-// moved or copied it: git-remote-ur asks at each fetch and push. Nothing for any other clone.
+// Registers a clone with the store it borrows again where the store doesn't know it at its directory: after the person
+// moved or copied it, or once it was away past StoreForgetAge. git-remote-ur asks at each fetch and push. Nothing for any
+// other clone.
 func FollowLentClone(ctx context.Context, gitDirectory string) error {
 	gitDirectory, err := filepath.Abs(gitDirectory)
 	if err != nil || filepath.Base(gitDirectory) != ".git" {
@@ -162,7 +163,7 @@ func FollowLentClone(ctx context.Context, gitDirectory string) error {
 		return gitPathlessError(err)
 	}
 	state := &gitBorrowState{}
-	if err := json.Unmarshal(content, state); err != nil || gitSameFile(filepath.Join(state.Directory, ".git"), gitDirectory) {
+	if err := json.Unmarshal(content, state); err != nil {
 		return nil
 	}
 	held, err := os.ReadFile(filepath.Join(directory, filepath.FromSlash(gitAlternatesName)))
@@ -176,11 +177,17 @@ func FollowLentClone(ctx context.Context, gitDirectory string) error {
 	if string(held) != gitAlternatesLine(path.Join(filepath.ToSlash(storeDirectory), "objects")) {
 		return nil
 	}
-	// the store must have lent to a clone by this id
-	content, err = os.ReadFile(filepath.Join(storeDirectory, "ur", "worktrees", filepath.Base(state.Id)))
-	worktree := &gitStoreWorktree{}
-	if err != nil || json.Unmarshal(content, worktree) != nil || !worktree.Stock {
+	registrations := filepath.Join(storeDirectory, "ur", "worktrees")
+	if info, err := os.Lstat(registrations); err != nil || !info.IsDir() {
+		// no store of ours
 		return nil
+	}
+	if gitSameFile(filepath.Join(state.Directory, ".git"), gitDirectory) {
+		if _, err := os.Lstat(filepath.Join(registrations, filepath.Base(state.Id))); err == nil {
+			return nil
+		}
+		// forgotten while its disk was away; under the name the store knew it by
+		directory = state.Directory
 	}
 	_, err = enrollLentClone(ctx, storeDirectory, directory, DefaultGitSettings())
 	return err
