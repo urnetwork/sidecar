@@ -55,6 +55,8 @@ const (
 	TeamAccessRoleBuiltIn = "built_in"
 	TeamAccessRoleGroup   = "group"
 	TeamAccessRoleTag     = "tag"
+	// one of the network's own (acl_policy_roles.go)
+	TeamAccessRoleOwn = "own"
 )
 
 // Which list of the document a rule is in.
@@ -126,6 +128,7 @@ type TeamAccess struct {
 	// Whether the network's own roles are turned on (the team_roles feature), and what each lets its people manage, by
 	// role id, those without rights left out (config_rights.go).
 	OwnRolesOn bool                    `json:"own_roles_on"`
+	OwnRoles   []*AclOwnRole           `json:"own_roles,omitempty"`
 	RoleRights []*TeamAccessRoleRights `json:"role_rights"`
 	// The rights this device's person may sign for, an Admin's billing among the ones they can't alone; empty for one who
 	// is no Owner or Admin. And those nobody is left to complete a change of.
@@ -151,17 +154,25 @@ type TeamAccessRoleRights struct {
 
 // One role.
 type TeamAccessRole struct {
-	// What a question names it by, the policy's own selector but for a built-in one: built_in:owner, group:design,
-	// tag:db.
+	// What a question names it by, the policy's own selector but for a built-in one and an own one: built_in:owner,
+	// group:design, tag:db, role:<its id>.
 	Key  string `json:"key"`
 	Kind string `json:"kind"`
 	// A built-in role's name in §7.5's table, or the group's or tag's own.
 	Name string `json:"name"`
 	// Whether a directory keeps the group: SCIM's group:<name>@<domain> (§7.6).
 	Directory bool `json:"directory,omitempty"`
-	// The directory's group that an own role follows, empty for none.
-	DirectoryGroup string              `json:"directory_group,omitempty"`
-	People         []*TeamAccessPerson `json:"people"`
+	// An own role's id, and the keys of its group and its tag, empty for none: People are its group's, DeviceIds theirs
+	// and its tag's, Reach both's.
+	RoleId *Id    `json:"role_id,omitempty"`
+	Group  string `json:"group,omitempty"`
+	Tag    string `json:"tag,omitempty"`
+	// The directory's group that an own role is compared with, empty for none.
+	DirectoryGroup string `json:"directory_group,omitempty"`
+	// The part of the block that its devices take their addresses from, <c>.<d>/<n> after the block's first two numbers,
+	// empty for none. An own role's or a built-in one's.
+	Range  string              `json:"range,omitempty"`
+	People []*TeamAccessPerson `json:"people"`
 	// Its people's standing devices, or the standing devices that carry the tag, in id order.
 	DeviceIds []Id `json:"device_ids"`
 	// The selectors a tag's tagOwners entry names, which may apply it.
@@ -235,6 +246,10 @@ type TeamAccessDevice struct {
 	// Its address in the block, empty for none or one this device cannot read.
 	Address string `json:"address,omitempty"`
 	State   string `json:"state,omitempty"`
+	// The key of the role whose range its address is drawn from, empty for none, and whether the address lies outside it,
+	// as one drawn before the range was set does. It says nothing about who has the device.
+	RangeRole    string `json:"range_role,omitempty"`
+	OutsideRange bool   `json:"outside_range,omitempty"`
 	// Whose device let it in, nil for one a recovery key or an auth key did; and whether its person agreed to it: a device
 	// that others let in under somebody's name isn't theirs until one of their own confirms it.
 	LetInBy *Id  `json:"let_in_by,omitempty"`
@@ -305,6 +320,7 @@ func NewTeamAccessView(source *TeamAccessSource) (*TeamAccessView, error) {
 	if err := self.probe(); err != nil {
 		return nil, err
 	}
+	self.openOwnRoles()
 	return self, nil
 }
 
@@ -495,6 +511,48 @@ func (self *TeamAccessView) openTags(tagDevices map[Id][]Id) {
 	}
 }
 
+// The network's own roles after the built-in ones, in the document's order, each its group's and its tag's together, and
+// the ranges. A question about one asks for its group's holder, or for its tag's where it has no group.
+func (self *TeamAccessView) openOwnRoles() {
+	byKey := map[string]*TeamAccessRole{}
+	for _, role := range self.roles {
+		byKey[role.Key] = role
+	}
+	own := []*TeamAccessRole{}
+	for _, entry := range self.compiler.policy.Roles {
+		if entry.BuiltIn != "" {
+			if role := byKey[TeamAccessRoleBuiltIn+":"+entry.BuiltIn]; role != nil {
+				role.Range = entry.Range
+			}
+			continue
+		}
+		roleId := entry.Id
+		role := &TeamAccessRole{Key: teamAccessOwnRoleKey(roleId), Kind: TeamAccessRoleOwn, Name: entry.Name, RoleId: &roleId, Group: entry.Group, Tag: entry.Tag,
+			DirectoryGroup: entry.Directory, Range: entry.Range, People: []*TeamAccessPerson{}, DeviceIds: []Id{}, Reach: []int{}}
+		for _, key := range []string{entry.Group, entry.Tag} {
+			part := byKey[key]
+			if part == nil {
+				continue
+			}
+			role.People = append(role.People, part.People...)
+			role.DeviceIds = append(role.DeviceIds, part.DeviceIds...)
+			role.Reach = append(role.Reach, part.Reach...)
+			if _, found := self.holders[role.Key]; !found {
+				self.holders[role.Key] = self.holders[key]
+			}
+		}
+		slices.SortFunc(role.DeviceIds, Id.Cmp)
+		slices.Sort(role.Reach)
+		role.DeviceIds, role.Reach = slices.Compact(role.DeviceIds), slices.Compact(role.Reach)
+		own = append(own, role)
+	}
+	self.roles = slices.Insert(self.roles, len(teamAccessBuiltInRoles), own...)
+}
+
+func teamAccessOwnRoleKey(roleId Id) string {
+	return "role:" + roleId.String()
+}
+
 // A tag role's key by its atom, empty for a tag the head's table does not hold.
 func (self *TeamAccessView) tagKey(tagBytes []byte) string {
 	for name, tagId := range self.compiler.tagIds {
@@ -590,6 +648,11 @@ func (self *TeamAccessView) rights(access *TeamAccess) {
 	state := self.source.State
 	access.OwnRolesOn = state.AuthFeatureOn(AuthFeatureTeamRoles)
 	access.RoleRights, access.MayGiveRights = []*TeamAccessRoleRights{}, []string{}
+	for _, role := range self.compiler.policy.Roles {
+		if role.BuiltIn == "" {
+			access.OwnRoles = append(access.OwnRoles, role)
+		}
+	}
 	for _, row := range state.RoleRights() {
 		if row.GetRights() == 0 {
 			continue
@@ -683,6 +746,12 @@ func (self *TeamAccessView) devices(plan *BridgeAddressPlan) []*TeamAccessDevice
 		if plan != nil {
 			if address, found := plan.Address(sidecarId); found {
 				device.Address = bridgeAddressOf(address).String()
+				if role := aclRoleOfDevice(state, self.compiler.local.Roles, sidecarId); role != nil {
+					device.RangeRole, device.OutsideRange = TeamAccessRoleBuiltIn+":"+role.BuiltIn, !role.hosts.has(address&0xffff)
+					if role.BuiltIn == "" {
+						device.RangeRole = teamAccessOwnRoleKey(role.Id)
+					}
+				}
 			}
 		}
 		devices = append(devices, device)
