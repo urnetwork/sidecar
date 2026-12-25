@@ -280,6 +280,8 @@ type AgentInboxWatch struct {
 	// The messages the pass under way found waiting, and those the pass before it did: the pass's goroutine's alone.
 	held     map[agentInboxReceiptKey]*HarnessWaitRecord
 	heldLast map[agentInboxReceiptKey]*HarnessWaitRecord
+	// its alone too: the cards it keeps between its passes
+	cards *agentCardsKept
 }
 
 // Keeps key's message as waiting, since the first pass that found it so.
@@ -335,7 +337,7 @@ func (self *AgentsClient) Watch(ctx context.Context, args *AgentWatchArgs) (*Age
 	watch := &AgentInboxWatch{
 		client: self, args: args, taken: args.Taken, limiter: args.Limiter, ctx: watchCtx, cancel: cancel,
 		wake: make(chan struct{}, 1), done: make(chan struct{}), settings: self.settings, clock: self.clock,
-		subscriptions: map[Id]*EvsSubscription{},
+		subscriptions: map[Id]*EvsSubscription{}, cards: newAgentCardsKept(self),
 	}
 	if watch.taken == nil {
 		watch.taken = &agentsStoreTaken{client: self}
@@ -577,7 +579,7 @@ func (self *AgentInboxWatch) pass() error {
 		return err
 	}
 	// each card once a pass: every open agent's names its parent, and the member's repos are named by all of them
-	readCard := self.client.cardReader(ctx, place)
+	readCard := self.cards.cardReader(ctx, place)
 	targets, firstErr := self.targets(place, readCard)
 	if len(targets) == 0 {
 		return firstErr

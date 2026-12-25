@@ -1280,3 +1280,19 @@ func TestHostKeyCosignsByTwoCalls(t *testing.T) {
 	}
 	presenceActTestCountersignedBy(t, posts, hostRow)
 }
+
+// The second call of a cleanup's revoke answers what others must still sign, with a post's answer lost too, and any
+// other decision answers as before.
+func TestDaemonDecideAnswersWhatACleanupLeavesWaiting(t *testing.T) {
+	workerId := NewId()
+	revocation := &SidecarCleanupRevocation{Revoked: []Id{NewId(), workerId}, Proposals: map[Id][]byte{workerId: {0xab}}, NotAfter: time.Unix(1800000000, 0)}
+	for _, err := range []error{nil, fmt.Errorf("%w: lost", ErrSidecarActPending)} {
+		reply, replyErr := newDaemonApprovalsDecideReply(revocation, err)
+		if replyErr != nil || reply.Pending != (err != nil) || !slices.Equal(reply.ProposalIds, []string{"ab"}) || reply.Text != revocation.Text() || reply.Text == "" {
+			t.Errorf("after %v: %+v %v", err, reply, replyErr)
+		}
+	}
+	if reply, err := newDaemonApprovalsDecideReply(nil, nil); err != nil || reply.Text != "" || len(reply.ProposalIds) != 0 {
+		t.Errorf("another decision: %+v %v", reply, err)
+	}
+}

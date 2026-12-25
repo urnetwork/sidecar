@@ -215,6 +215,24 @@ func urPrintMovedRepoNote(tty io.Writer, items []*sidecar.DaemonDeviceRevokeItem
 	}
 }
 
+// What a plan's rows of shared inboxes mean, after them, since confirming the plan loses them. Nothing for a plan with none.
+func urPrintInboxNote(tty io.Writer, items []*sidecar.DaemonDeviceRevokeItem) {
+	rows := func(keys string) bool {
+		return slices.ContainsFunc(items, func(item *sidecar.DaemonDeviceRevokeItem) bool {
+			return item.Kind == sidecar.DeviceRevokeKindInbox && strings.HasSuffix(item.Name, " "+keys)
+		})
+	}
+	if rows(sidecar.InboxKeysNobody) {
+		fmt.Fprintln(tty, "  nobody else reads an inbox named nobody: its mail becomes unreadable for everyone")
+	}
+	if rows(sidecar.InboxKeysWaiting) {
+		fmt.Fprintln(tty, "  the keys of an inbox named waiting have not reached this device, or the key server did not answer: its mail may become unreadable for everyone")
+	}
+	if rows(sidecar.InboxKeysOthers) {
+		fmt.Fprintln(tty, "  this device doesn't read an inbox named others: it can't tell whether those who do have its keys")
+	}
+}
+
 // One row of a plan as the terminal shows it.
 func urDeviceRevokeItemLine(item *sidecar.DaemonDeviceRevokeItem) string {
 	effect := map[string]string{
@@ -334,6 +352,7 @@ func runUrDevicesRevoke(ctx context.Context, cli *urCli, options docopt.Opts) er
 		fmt.Fprintln(tty, line)
 	}
 	urPrintVoidedBindingNote(tty, plan.Items)
+	urPrintInboxNote(tty, plan.Items)
 	urPrintMovedRepoNote(tty, plan.Items)
 	// D-SDK-30's words: a revocation ends what comes next, and takes nothing back
 	fmt.Fprintln(tty, "  it will get nothing new from this network, and keeps what it had already downloaded")

@@ -53,7 +53,10 @@ func (self *testNetworkReads) DefaultRoutes() ([]urDefaultRoute, error) {
 
 // The kernel's own notices, in a namespace with no network: a network that comes, another address, a lost carrier's return
 // each reach connect once, and a tunnel's default route and a second address do not. Each step waits for the reading its
-// notices bring.
+// notices bring. It runs in tun_linux_test.go's isolated container, for which it needs no /dev/net/tun:
+//
+//	docker run --rm --name sidecar-test-tun-isolated --network none --cap-add NET_ADMIN -e UR_TUN_TEST_DEVICE=isolated \
+//	    -v <dir>:/t:ro alpine:3.22 /t/cli.test -test.run TestNetworkChangeLinux -test.v
 func TestNetworkChangeLinuxHearsTheKernel(t *testing.T) {
 	requireTunContainer(t, "isolated")
 	system := newUrTunLinuxSystem(testUrTunSettings(), nil).(*urTunLinuxSystem)

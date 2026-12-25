@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The header SSH's server would hand the Harness: the statement signed through a calling sidecar's identity key (the
@@ -132,6 +133,42 @@ func TestHarnessManageListsSeveralAgentsOnOneLink(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatalf("the receiver did not drain after the caller closed: %v", err)
 	}
+}
+
+// A view asks which agents stand at each event of any of them. That waits for no count of what they are at work on,
+// which every agent of a run would otherwise make and hold up at each event of one.
+func TestHarnessManageRowsCountNoWork(t *testing.T) {
+	h := &Harness{settings: DefaultHarnessSettings(), clock: newHarnessTestClock(), agents: map[Id]*harnessAgent{}}
+	root := testHarnessManageAgent(h, Id{2}, Id{11}, "root", "fixture/example")
+	child := testHarnessManageAgent(h, Id{3}, Id{12}, "child", "fixture/child")
+	child.parent = root
+	h.agents[root.id], h.agents[child.id] = root, child
+	listed := make(chan []HarnessManageAgent, 1)
+	func() {
+		root.workActivity.stateLock.Lock()
+		defer root.workActivity.stateLock.Unlock()
+		go func() {
+			rows, err := h.manageAgentRows(nil)
+			if err != nil {
+				t.Error(err)
+			}
+			listed <- rows
+		}()
+		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		defer cancel()
+		select {
+		case rows := <-listed:
+			runs := map[Id]Id{}
+			for _, row := range rows {
+				runs[row.Id] = row.Run
+			}
+			if want := map[Id]Id{root.id: root.run.Id(), child.id: child.run.Id()}; !reflect.DeepEqual(runs, want) {
+				t.Errorf("agents and runs %v, want %v", runs, want)
+			}
+		case <-ctx.Done():
+			t.Error("the rows waited for the run's work")
+		}
+	}()
 }
 
 func TestHarnessManageRequiresCarriedPersonAndListGrant(t *testing.T) {

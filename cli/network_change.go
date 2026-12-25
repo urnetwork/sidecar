@@ -81,8 +81,7 @@ func urReadNetworkLink(index int) (urNetworkLink, error) {
 	if err != nil {
 		return urNetworkLink{}, err
 	}
-	const carrying = net.FlagUp | net.FlagRunning
-	read := urNetworkLink{carries: link.Flags&carrying == carrying && !urTunnelLinkName(link.Name)}
+	read := urNetworkLink{carries: urNetworkLinkCarries(link.Name, link.Flags)}
 	addresses, err := link.Addrs()
 	if err != nil {
 		return urNetworkLink{}, err
@@ -93,6 +92,12 @@ func urReadNetworkLink(index int) (urNetworkLink, error) {
 		}
 	}
 	return read, nil
+}
+
+// Whether the daemon's lines may leave by the interface: up, with its carrier, and no tunnel's.
+func urNetworkLinkCarries(name string, flags net.Flags) bool {
+	const carrying = net.FlagUp | net.FlagRunning
+	return flags&carrying == carrying && !urTunnelLinkName(name)
 }
 
 // Whether name is a tunnel's: ur tun's, whose device is ur-<instance> where the platform lets it choose, or one connect

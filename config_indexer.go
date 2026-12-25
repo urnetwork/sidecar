@@ -1037,10 +1037,11 @@ func (self *Sidecar) RetireIndexerScope(ctx context.Context, scope protocol.Inde
 	if err := act.Add(bridge.SignedType_SIGNED_INDEXER_SET, &protocol.IndexerSet{SidecarId: identity.SidecarId.Bytes(), Scope: scope, Retire: true}); err != nil {
 		return err
 	}
-	if _, err := act.Run(ctx, check); err != nil {
+	pins, err := act.Run(ctx, check)
+	if err != nil {
 		return err
 	}
 	// an enclave this device kept as an indexer alone has no keeper from here on
-	self.endRetiredEnclaveKeeping(ctx, scope)
+	self.endRetiredEnclaveKeeping(ctx, pins, scope)
 	return nil
 }

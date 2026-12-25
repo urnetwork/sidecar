@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net"
 	"net/netip"
 	"slices"
 	"strings"
@@ -323,9 +324,21 @@ func TestNetworkWatchTellsConnect(t *testing.T) {
 	if urTunPlatform != nil && urNetworkPlatform(sidecar.NewNoopLogger()) == nil {
 		t.Fatal("this platform's half answers no watch")
 	}
-	for name, tunnel := range map[string]bool{"ur-default": true, "utun4": true, "wg0": true, "en0": false, "eth0": false, "wlp3s0": false} {
-		if urTunnelLinkName(name) != tunnel {
-			t.Errorf("%s: a tunnel %v", name, !tunnel)
+}
+
+// A tunnel's interface never carries the daemon's lines, nor does one that is down or has lost its carrier.
+func TestNetworkWatchReadsWhatCarries(t *testing.T) {
+	const up, down, pulled = net.FlagUp | net.FlagRunning | net.FlagBroadcast, net.FlagBroadcast, net.FlagUp | net.FlagBroadcast
+	for _, link := range []struct {
+		name    string
+		flags   net.Flags
+		carries bool
+	}{
+		{"en0", up, true}, {"eth0", up, true}, {"wlp3s0", up, true}, {"en0", down, false}, {"eth0", pulled, false},
+		{"ur-default", up, false}, {"utun4", up, false}, {"wg0", up, false}, {"URnetwork", up, false},
+	} {
+		if urNetworkLinkCarries(link.name, link.flags) != link.carries {
+			t.Errorf("%s with %s: carries %v", link.name, link.flags, !link.carries)
 		}
 	}
 }

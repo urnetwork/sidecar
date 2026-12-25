@@ -80,6 +80,13 @@ var (
 	ErrEvsVersionRule = errors.New("evs: version off the rule")
 )
 
+// Whether err holds the finding that a store showed two histories of a ref, or an older one than this device has seen. An
+// error may join it with a cut or late answer, or with a cancel, which a store that lies can cause: what a person is told
+// asks this first.
+func EvsForkFound(err error) bool {
+	return errors.Is(err, ErrEvsPinLower) || errors.Is(err, ErrEvsPinFork) || errors.Is(err, ErrEvsChainBroken) || errors.Is(err, ErrEvsHeadForked)
+}
+
 // Format 2's verdicts on a version (evs_verify_format2.go).
 var (
 	// A version whose versioning §11.7's refused row does not allow where it sits: refused, with an alarm.
@@ -429,7 +436,7 @@ func (self *EvsVerifier) VerifyStatement(ctx context.Context, statementBytes []b
 	if len(identityKey) == 0 {
 		return nil, fmt.Errorf("%w: a signer the state never admitted", ErrEvsStatementRefused)
 	}
-	if err := statement.Verify(identityKey); err != nil {
+	if err := self.client.signatures.verify(statement, identityKey); err != nil {
 		return nil, fmt.Errorf("%w: its signature: %w", ErrEvsStatementRefused, err)
 	}
 	if unsupported != nil {

@@ -56,7 +56,8 @@ func (self *Sidecar) sshEnclaveRoster(ctx context.Context, member Id) ([]RemoteH
 	if errors.Is(err, ErrEnclaveSettingsWriter) {
 		return nil, ctx.Err()
 	}
-	if errors.Is(err, ErrEnclaveSettingsUnavailable) {
+	if _, offline := EvsHolderOfflineOf(err); offline || errors.Is(err, ErrEnclaveSettingsUnavailable) {
+		// the walk reads the directory as it stands now, so evs answers a holder that is away as an error
 		return nil, errRemoteHarnessUnread
 	}
 	if err != nil {

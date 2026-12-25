@@ -288,8 +288,8 @@ func TestHarnessDeadlineLaterItemOfAWakeIsReviewed(t *testing.T) {
 }
 
 // §49.6. A first pass made over a prompt, a step's child and a wake is held whole, so an item that changes any of it is
-// reviewed as it is kept. A follow-up queued while the run worked adds to what the person asked, and its own answer shows
-// nothing of the item.
+// reviewed as it is kept. The answer that makes the pass is judged on all of it, against what the person asked. Each
+// follow-up queued while the run worked adds to that, also behind a wake, and its own answer shows nothing of the item.
 func TestHarnessDeadlineLaterItemIsHeldToTheWholeFirstPass(t *testing.T) {
 	const plan = `{"goal":"Prepare the report","done":"Every part parses","first_pass":["a","b","c"],"estimate":9,"deadline":"40 minutes","steps":[{"id":"a","title":"Totals","state":"doing","makes":["a.json"],"estimate":3},{"id":"b","title":"Charts","state":"todo","makes":["b.json"],"estimate":3},{"id":"c","title":"Summary","state":"todo","makes":["c.json"],"estimate":3}]}`
 	const asked = "Prepare the report in 40 minutes"
@@ -324,12 +324,28 @@ func TestHarnessDeadlineLaterItemIsHeldToTheWholeFirstPass(t *testing.T) {
 	log, release := harnessCollect(t, agent), make(chan struct{})
 	answer := harnessTextCall("The report is ready.")
 	answer.release = release
+	selection, err := agent.harness.modelEntry(ctx, agent.currentModel())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// each reviewer that a prompt starts without, as this host's model catalog names none
+	delivered := []string{}
+	agent.harness.turnHooks = append(agent.harness.turnHooks, testTurnStartHook(func(agent *harnessAgent) {
+		if agent.reviewer == nil {
+			agent.reviewer = &harnessDeliveryReviewer{agent: agent, model: selection, budget: &harnessReviewBudget{}, dispatch: testReviewDispatch(&delivered, pass)}
+			agent.reviewer.task.Task.Request = "The charts are done."
+		}
+	}))
 	world.router.script(harnessToolsCall([3]string{"c", "write", `{"path":"c.json","content":"{}"}`}), answer, harnessTextCall("They are rounded."))
 	if err := agent.deliverLater(ctx, "The charts are done.", true); err != nil {
 		t.Fatal(err)
 	}
 	log.until(t, HarnessEventFirstPass)
+	if err := agent.deliverWake(ctx, &harnessQueued{wake: true, followUp: true, origin: HarnessRunOrigin(agent.run.Id(), agent.id, false), text: "A job ended."}); err != nil {
+		t.Fatal(err)
+	}
 	agent.FollowUp("Round the totals")
+	agent.FollowUp("Sort the rows")
 	close(release)
 	log.until(t, HarnessEventAgentSettled)
 	settled()
@@ -337,12 +353,11 @@ func TestHarnessDeadlineLaterItemIsHeldToTheWholeFirstPass(t *testing.T) {
 		if !agent.delivery.first[name] {
 			t.Errorf("the first pass lacks %s: %v", name, agent.delivery.first)
 		}
+		if len(delivered) != 2 || !strings.Contains(delivered[0], `"request":"`+asked+`"`) || !strings.Contains(delivered[0], `"name":"`+name+`","content":"{}"`) || strings.Contains(delivered[1], name) {
+			t.Fatalf("with %s the deliveries were judged on %q", name, delivered)
+		}
 	}
 
-	selection, err := agent.harness.modelEntry(ctx, agent.currentModel())
-	if err != nil {
-		t.Fatal(err)
-	}
 	shown := []string{}
 	agent.reviewer = &harnessDeliveryReviewer{agent: agent, model: selection, budget: &harnessReviewBudget{}, dispatch: func(ctx context.Context, request *InferRequest, expected *InferCatalogResolution, receive func(*InferEvent)) error {
 		shown = append(shown, request.Messages[1].Text())
@@ -362,9 +377,71 @@ func TestHarnessDeadlineLaterItemIsHeldToTheWholeFirstPass(t *testing.T) {
 	if results := agent.delivery.results; results[len(results)-1].Stage != "kept" {
 		t.Fatalf("the item came to %+v", results[len(results)-1])
 	}
-	if len(shown) != 1 || !strings.Contains(shown[0], `"request":"`+asked+`\n\nRound the totals"`) || !strings.Contains(shown[0], `"name":"b.json","content":"[]"`) ||
+	if len(shown) != 1 || !strings.Contains(shown[0], `"request":"`+asked+`\n\nRound the totals\n\nSort the rows"`) || !strings.Contains(shown[0], `"name":"b.json","content":"[]"`) ||
 		!strings.Contains(shown[0], `"name":"a.json"`) {
 		t.Fatalf("the reviewer was shown %q", shown)
+	}
+}
+
+// §49.12. The two checks held for the run are all it has: an agreed item that starts after the delivery goes on under them and
+// holds none of its own, so it can neither buy a third nor end the run for want of room for more.
+func TestHarnessDeadlineItemsShareTheRunsChecks(t *testing.T) {
+	const plan = `{"goal":"Prepare the index","done":"The index parses","first_pass":["index"],"estimate":5,"deadline":"40 minutes","later":[{"text":"Sort it","kind":"do","why":"faster lookups"},{"text":"Archive it","kind":"do","why":"backup"}],"steps":[{"id":"index","title":"Index","state":"doing","makes":["index.json"],"estimate":5},{"id":"sort","title":"Sort it","state":"todo","pass":"later","estimate":1,"makes":["index.json"]},{"id":"archive","title":"Archive it","state":"todo","pass":"later","estimate":1,"makes":["archive.json"]}]}`
+	world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{
+		"write": harnessToolSpecs["write"], AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan],
+	}, nil)
+	t.Cleanup(func() { world.clock.Advance(time.Second) })
+	agent := world.agent(t, nil).(*harnessAgent)
+	selection, err := agent.harness.modelEntry(t.Context(), agent.currentModel())
+	if err != nil {
+		t.Fatal(err)
+	}
+	shown, reviewers := []string{}, []*harnessDeliveryReviewer{}
+	agent.harness.turnHooks = append(agent.harness.turnHooks, testTurnStartHook(func(agent *harnessAgent) {
+		if agent.reviewer == nil {
+			agent.reviewer = &harnessDeliveryReviewer{agent: agent, model: selection, budget: &harnessReviewBudget{},
+				dispatch: testReviewDispatch(&shown, `{"pass":true,"severity":"none","criteria":["Right?"],"reasons":[]}`)}
+			agent.reviewer.task.Task.Request = "Prepare the index in 40 minutes"
+			reviewers = append(reviewers, agent.reviewer)
+		}
+	}))
+	log := harnessCollect(t, agent)
+	world.router.script(
+		harnessToolsCall([3]string{"plan", AgentToolWorkPlan, plan}),
+		harnessToolsCall([3]string{"write-index", "write", `{"path":"index.json","content":"[]"}`}),
+		harnessToolsCall([3]string{"done", AgentToolWorkPlan, strings.Replace(plan, `"state":"doing"`, `"state":"done"`, 1)}),
+		harnessTextCall("The index is ready."),
+		harnessToolsCall([3]string{"write-sorted", "write", `{"path":"index.json","content":"[1]"}`}),
+		harnessTextCall("The index is sorted."),
+		harnessToolsCall([3]string{"write-archive", "write", `{"path":"archive.json","content":"{}"}`}),
+		harnessTextCall("The archive is ready."),
+	)
+	harnessPromptIdle(t, agent, "Prepare the index in 40 minutes")
+	log.until(t, HarnessEventAgentSettled)
+	if err := agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	results := agent.delivery.results
+	if len(results) != 3 || results[1].Stage != "kept" || results[2].Stage != "kept" {
+		t.Fatalf("the run came to %+v", results)
+	}
+	if len(reviewers) != 1 || len(shown) != 2 || !strings.Contains(shown[1], `"content":"[1]"`) {
+		t.Fatalf("%d reviewers judged %q", len(reviewers), shown)
+	}
+	if checks, _ := agent.reviewer.spent(); agent.reviewer != reviewers[0] || checks != 2 {
+		t.Fatalf("the run's reviews came to %d checks", checks)
+	}
+}
+
+// A reviewer that answers each check with reply, and keeps what it was shown.
+func testReviewDispatch(shown *[]string, replies ...string) harnessReviewDispatch {
+	return func(ctx context.Context, request *InferRequest, expected *InferCatalogResolution, receive func(*InferEvent)) error {
+		reply := replies[min(len(*shown), len(replies)-1)]
+		*shown = append(*shown, request.Messages[1].Text())
+		receive(&InferEvent{Kind: InferEventText, Text: reply})
+		receive(&InferEvent{Kind: InferEventUsage, Usage: &InferUsage{}})
+		receive(&InferEvent{Kind: InferEventEnd})
+		return nil
 	}
 }
 

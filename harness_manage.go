@@ -15,6 +15,27 @@ type HarnessManageListReply struct {
 
 // Copies the live metadata owned by this Harness. No record or directory read is needed.
 func (self *Harness) manageListAgents() (HarnessManageListReply, error) {
+	at := clockOrReal(self.clock).Now()
+	rows, err := self.manageAgentRows(func(agent *harnessAgent, row *HarnessManageAgent) {
+		member, _, _ := agent.workMember(at)
+		row.Status = member.Busy
+	})
+	if err != nil {
+		return HarnessManageListReply{}, err
+	}
+	slices.SortFunc(rows, func(a, b HarnessManageAgent) int {
+		if order := cmp.Compare(a.Name, b.Name); order != 0 {
+			return order
+		}
+		return bytes.Compare(a.Id[:], b.Id[:])
+	})
+	return HarnessManageListReply{Agents: rows}, nil
+}
+
+// The open agents' rows in no order, each given to fill, nil for none. What an agent is at work on is counted from all
+// that its run does, so a caller that asks only which agents stand, as a view does at each event of any of them, leaves
+// it out.
+func (self *Harness) manageAgentRows(fill func(agent *harnessAgent, row *HarnessManageAgent)) ([]HarnessManageAgent, error) {
 	agents, err := func() ([]*harnessAgent, error) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -30,24 +51,18 @@ func (self *Harness) manageListAgents() (HarnessManageListReply, error) {
 		return agents, nil
 	}()
 	if err != nil {
-		return HarnessManageListReply{}, err
+		return nil, err
 	}
 	rows := make([]HarnessManageAgent, 0, len(agents))
-	at := clockOrReal(self.clock).Now()
 	for _, agent := range agents {
 		if row, open := agent.manageListRow(); open {
-			member, _, _ := agent.workMember(at)
-			row.Status = member.Busy
+			if fill != nil {
+				fill(agent, &row)
+			}
 			rows = append(rows, row)
 		}
 	}
-	slices.SortFunc(rows, func(a, b HarnessManageAgent) int {
-		if order := cmp.Compare(a.Name, b.Name); order != 0 {
-			return order
-		}
-		return bytes.Compare(a.Id[:], b.Id[:])
-	})
-	return HarnessManageListReply{Agents: rows}, nil
+	return rows, nil
 }
 
 // Samples the open agent's current model and immutable metadata under its state lock.

@@ -222,14 +222,18 @@ func (self *Sidecar) dropRefusedStatement(pending *sidecarPendingStatement) erro
 	if err != nil {
 		return err
 	}
-	if err := self.dropPendingStatement(pending); err != nil {
-		return err
-	}
-	self.pairingAdmissionPosted(pending, false)
+	// told before the statement goes, for the same reason: what is told is kept once
 	self.ownProposalPosted(pending, nil)
 	if !asked {
 		self.ownActDropped(pending)
 	}
+	if err := self.pairingAdmissionDropping(pending); err != nil {
+		return err
+	}
+	if err := self.dropPendingStatement(pending); err != nil {
+		return err
+	}
+	self.pairingAdmissionPosted(pending, false)
 	return nil
 }
 
@@ -474,6 +478,9 @@ func (self *Sidecar) postPendingStatement(ctx context.Context, pending *sidecarP
 				return nil, keepErr
 			}
 			if !keeps {
+				if dropErr := self.pairingAdmissionDropping(pending); dropErr != nil {
+					return nil, dropErr
+				}
 				if dropErr := self.dropPendingAct(pending); dropErr != nil {
 					return nil, dropErr
 				}

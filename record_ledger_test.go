@@ -254,6 +254,31 @@ func TestLedgerFailedRefusesToSpend(t *testing.T) {
 	}
 }
 
+// The approvals a use sets aside are read back from its row, and a row that names one by anything but a SHA-256 is no
+// Reserve.
+func TestReserveKeepsWhatItSetAside(t *testing.T) {
+	_, _, ledger, _ := newTestLedger(t)
+	reserves := func(approvalId Id, setAside []byte) error {
+		hold := ledger.Hold(approvalId)
+		defer hold.Release()
+		_, _, err := hold.reserveUse(nil, ledgerTestHash("action"), ledgerTestHash("payload"), ledgerTestHash("effect"), 1, [][]byte{setAside})
+		return err
+	}
+	approvalId, badId := NewId(), NewId()
+	if err := reserves(approvalId, ledgerTestHash("the phone's approval")); err != nil {
+		t.Fatal(err)
+	}
+	if state, err := ledger.State(approvalId); err != nil || len(state.SetAside) != 1 || !bytes.Equal(state.SetAside[0], ledgerTestHash("the phone's approval")) {
+		t.Errorf("read back: %+v, %v", state, err)
+	}
+	if err := reserves(badId, []byte("the phone's approval")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ledger.State(badId); !errors.Is(err, errApprovalLedgerRow) {
+		t.Errorf("a row that sets aside no SHA-256 answered %v", err)
+	}
+}
+
 // A row of a kind this build does not know, as RECORD's Decide, is kept and read back whole.
 type ledgerTestDecideRow struct {
 	RequestId      Id    `json:"request_id"`
