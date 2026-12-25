@@ -329,6 +329,8 @@ func TestStorageMigrateKeysPlansAnewForALaterCut(t *testing.T) {
 	}
 }
 
+// A key carry whose source group was formed again since this device's pins is refused, writes no form at the
+// destination and gives up its fence.
 func TestStorageMigrateKeysRejectsAReformedSourceWithStaleLocalPins(t *testing.T) {
 	for _, atCutover := range []bool{false, true} {
 		func(t *testing.T) {

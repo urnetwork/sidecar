@@ -680,6 +680,12 @@ func TestUrStorageMigrateImportAsksFirst(t *testing.T) {
 	if code := cli.main(context.Background(), []string{"ur", "storage", "import", dir}); code != urExitOk || !strings.Contains(stdout.String(), "ur login --recover") {
 		t.Fatalf("a store brought back: exit %d, %q", code, stdout.String())
 	}
+	// the export's own directory given, as an export prints it: said as it was typed
+	migrations.imported = &sidecar.DaemonStorageImportReply{Import: &sidecar.DaemonStorageImportCheck{NetworkId: networkId}, Restored: sidecar.StorageRestoredWords}
+	cli, stdout, _, _ = newTestMigrateUrCli(daemon.socketPath, "y")
+	if code := cli.main(context.Background(), []string{"ur", "storage", "import", dir}); code != urExitOk || !strings.Contains(stdout.String(), "checked whole: "+dir+", network") {
+		t.Fatalf("the export's own directory: exit %d, %q", code, stdout.String())
+	}
 	migrations.imported = &sidecar.DaemonStorageImportReply{}
 	cli, stdout, _, _ = newTestMigrateUrCli(daemon.socketPath, "y")
 	if code := cli.main(context.Background(), []string{"ur", "storage", "import", "--give-up"}); code != urExitOk || !strings.Contains(stdout.String(), "deleted") {

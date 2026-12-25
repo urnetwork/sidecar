@@ -101,6 +101,8 @@ type Daemon struct {
 	methods     map[string]*DaemonMethod
 	modes       map[string]DaemonModeHandler
 	sessions    map[net.Conn]bool
+	// what ended Run other than a close
+	err error
 	// Confirmed background creates count as activity and finish before the instance lock is released.
 	cloudCreateCount int
 	cloudCreates     sync.WaitGroup
@@ -262,6 +264,12 @@ func (self *Daemon) Addr() net.Addr {
 func (self *Daemon) Run() error {
 	defer self.shutdown()
 	go self.idle()
+	failed := func(err error) error {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.err = err
+		return err
+	}
 	for {
 		conn, err := self.listener.Accept()
 		if err != nil {
@@ -272,7 +280,7 @@ func (self *Daemon) Run() error {
 			if errors.As(err, &netErr) && netErr.Timeout() {
 				continue
 			}
-			return err
+			return failed(err)
 		}
 		if !self.openSession(conn) {
 			conn.Close()
@@ -280,6 +288,13 @@ func (self *Daemon) Run() error {
 		}
 		go self.serve(conn)
 	}
+}
+
+// The error Run returns, nil for an idle exit or a close: for BeforeUnlock, which runs before Run has returned it.
+func (self *Daemon) Err() error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.err
 }
 
 // Stops serving. Safe to call again.

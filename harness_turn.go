@@ -466,7 +466,11 @@ func (self *harnessAgent) settle(ctx context.Context, newMessages []*HarnessPiMe
 // run was tainted when it was queued).
 func (self *harnessAgent) deliver(ctx context.Context, queued []*harnessQueued, newMessages *[]*HarnessPiMessage, followUp bool) error {
 	for i, item := range queued {
-		message := NewHarnessPiUserMessage(item.text, nil, self.harness.clock.Now().UnixMilli())
+		text := item.text
+		if given := self.jobs.givenNotice(item.job, *newMessages); given != "" {
+			text = given
+		}
+		message := NewHarnessPiUserMessage(text, nil, self.harness.clock.Now().UnixMilli())
 		message.decisions = item.decisions
 		harnessStampPerson(message, item.origin)
 		startsPrompt := followUp && i == 0
@@ -646,6 +650,11 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 			}
 
 			if end := self.deadlineBoundary(ctx); end != nil {
+				// none of the response's calls runs, and the run's end waits for none that started ahead of it
+				for _, read := range message.earlyReads {
+					read.cancel()
+				}
+				self.dropEarlyReads(ctx, message.earlyReads)
 				return end
 			}
 			toolCtx, reopenedQuestion := harnessQuestionBatchTurn(ctx, message, self.questionPrompt, self.contextStrength(), self.controls.QuestionCap, turnCount, recoveredQuestion, self.programQuestionTimeout)
@@ -1224,14 +1233,7 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 	stream := &harnessStream{agent: self, receipt: receipt, model: model, provider: resolution.Entry.Provider, label: resolution.Entry.Label,
 		maxOutput: maxOutput, toolIndexes: map[string]int{}}
 	// Until ownership passes to runTools, failed calls must join and record reads they started.
-	defer func() {
-		settleEarlyReads(stream.earlyReads, true)
-		for _, read := range stream.earlyReads {
-			if err := read.keepAside(context.WithoutCancel(ctx), self); err != nil {
-				self.harness.log.Warningf("[harness]a discarded read could not be recorded: %v", err)
-			}
-		}
-	}()
+	defer func() { self.dropEarlyReads(ctx, stream.earlyReads) }()
 	var failure *InferError
 	// the bytes the call sends, which its cache miss label compares with the last call's (harness_cache_miss.go)
 	watchedCtx, cacheBody := harnessWatchCacheBody(ctx)

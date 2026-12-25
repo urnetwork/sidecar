@@ -31,6 +31,17 @@ func readDaemonEnclavesKept(ctx context.Context, cli *urCli) ([]*sidecar.Enclave
 	return kept.Enclaves, nil
 }
 
+// The enclaves that lose their keeper with this device's designation. A daemon of an earlier release, which can't tell,
+// stops nothing.
+func readIndexerEnclavesKept(ctx context.Context, cli *urCli, params *sidecar.DaemonEnclavesKeptByIndexerParams) ([]*sidecar.EnclaveKept, error) {
+	kept := &sidecar.DaemonEnclavesKept{}
+	if err := cli.callDaemon(ctx, sidecar.DaemonMethodEnclavesKeptByIndexer, params, false, kept); err != nil && !sidecar.IsDaemonMethodMissing(err) {
+		return nil, err
+	}
+	printKeepingUnread(cli, kept)
+	return kept.Enclaves, nil
+}
+
 // Says where to look when no answer can be read here.
 func printKeepingUnread(cli *urCli, kept *sidecar.DaemonEnclavesKept) {
 	if kept.Unread {

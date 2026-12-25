@@ -380,7 +380,7 @@ func (self *Harness) lookThreadContainer(ctx context.Context, container threadCo
 		}
 	}
 	tips, all := threadContainerTips(versions, device)
-	scans, err := threadContainerScans(ctx, container, thread.Where.Repository, tips, all, settings, store.Now().UnixMilli())
+	scans, err := threadContainerScans(ctx, container, thread.Where.Repository, tips, all, settings, store.Now().UnixMilli(), threadScanWords(store, nil))
 	if err != nil {
 		return nil, err
 	}

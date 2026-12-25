@@ -75,14 +75,11 @@ func cloudRefusal(code string, reason string) error {
 	return &CloudError{Code: code, Reason: reason}
 }
 
-// The most bytes of a cloud's own words a status carries.
-const cloudWordsMaxByteCount = 256
-
-// A cloud's own words as one line of printable text within cloudWordsMaxByteCount, "" for words that hold a control
-// or an unprintable character or are longer, so a console's text never reaches a screen's layout or a log's lines.
-func cloudWords(words string) string {
+// A cloud's own words as one line of printable text within maxByteCount, "" for words that hold a control or an
+// unprintable character or are longer, so a console's text never reaches a screen's layout or a log's lines.
+func cloudWords(words string, maxByteCount int) string {
 	words = strings.TrimSpace(words)
-	if cloudWordsMaxByteCount < len(words) || !utf8.ValidString(words) {
+	if maxByteCount < len(words) || !utf8.ValidString(words) {
 		return ""
 	}
 	for _, letter := range words {

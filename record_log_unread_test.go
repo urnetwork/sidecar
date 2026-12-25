@@ -2,6 +2,8 @@
 
 package sidecar
 
+// What a command says while its device has not read the network's log yet.
+
 import (
 	"errors"
 	"testing"
@@ -36,6 +38,10 @@ func TestRecordLogNameWaitsForTheNetworksLog(t *testing.T) {
 		}
 		if _, err := projection.ResolveLog("mail"); !errors.Is(err, ErrRecordProjectionLog) || errors.Is(err, ErrRecordLogUnread) {
 			t.Errorf("a tool's log of no known form with no state read: %v", err)
+		}
+		// a page with no run would tell ur doctor that a restart interrupts none
+		if page, err := projection.Coverage(t.Context(), nil); page != nil || !errors.Is(err, ErrRecordLogUnread) {
+			t.Errorf("the runs with no state read: %+v, %v", page, err)
 		}
 		if log, _, err := projection.AppendLog(RecordKindNote); log != nil || !errors.Is(err, ErrRecordLogUnread) || errors.Is(err, ErrRecordProjectionLog) {
 			t.Errorf("the log a tool's note goes to with no state read: %+v, %v", log, err)

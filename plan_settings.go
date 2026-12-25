@@ -79,10 +79,6 @@ type PlanSettings struct {
 	// How long a model call may run, its whole answer: 9 minutes, what a direct call has (Appendix K's K-6), since a
 	// model that reasons streams for minutes. Non-positive disables calls.
 	ResponseMaxDuration time.Duration
-	// How long a renewal whose call ended goes on, once its token may have left the device: 45 s, past the exit's wait
-	// and the token request's own bound. The company takes each renewal token once, so an answer given up is a login
-	// lost on every device (plan_renew.go). Non-positive gives it up with its call.
-	RenewalFinishWait time.Duration
 
 	// A device's host id (§30.5's step 2, ext_agent_host_id): 16 random bytes it makes once and keeps, a format size
 	// the registration sends as hex (plan_store.go).
@@ -122,7 +118,6 @@ func DefaultPlanSettings() *PlanSettings {
 		ModelListRetryInterval:       time.Minute,
 		CallTimeout:                  2 * time.Minute,
 		ResponseMaxDuration:          9 * time.Minute,
-		RenewalFinishWait:            45 * time.Second,
 		HostIdByteCount:              16,
 		RenewalReadMaxCount:          8,
 	}

@@ -40,7 +40,7 @@ const (
 	gammaBtauthSignatureByteCount = 64 // Sr25519 and Ed25519 both return 64 raw bytes.
 )
 
-// GammaSignerSettings bounds what each provider's K_P signs in one process. The rates are generous for honest use and
+// Bounds on what each provider's K_P signs in one process. The rates are generous for honest use and
 // bound a broker that is not: what a leaked signature may cost stays the prepaid credit (§10.5).
 type GammaSignerSettings struct {
 	// The most calls, and apart from them the most account reads, signed for one provider in a RateWindow: 6,000 each. The
@@ -70,7 +70,7 @@ func (self *GammaSignerSettings) Validate() error {
 	return nil
 }
 
-// GammaBtauthBinding associates one provider's public hotkey and rate settings with its signing backend.
+// One provider's public hotkey and rate settings with its signing backend.
 type GammaBtauthBinding struct {
 	PublicKey     GammaAccountId
 	Scheme        string
@@ -78,24 +78,24 @@ type GammaBtauthBinding struct {
 	// The account reads' own cap, over the same RateWindow.
 	MaxReads   int
 	RateWindow time.Duration
-	// Sign signs the canonical btauth/1 bytes with this binding's key and scheme. It returns a caller-owned raw
+	// Signs the canonical btauth/1 bytes with this binding's key and scheme. It returns a caller-owned raw
 	// signature and is safe for concurrent use.
 	Sign func(context.Context, []byte) ([]byte, error)
 }
 
 type GammaHotkeySignerArgs struct {
 	TreasuryConfig *GammaTreasuryConfig
-	// Policy returns the newest verified policy, as ComputeEngineDeps.Policy does. Each version has one immutable
+	// The newest verified policy, as ComputeEngineDeps.Policy answers it. Each version has one immutable
 	// snapshot.
 	Policy   func() *sidecar.ComputePolicy
 	Bindings map[ComputeProviderId]GammaBtauthBinding
 	Clock    sidecar.Clock
-	// NonceMaxSkew matches the broker's DirectNonceMaxSkew.
+	// The broker's DirectNonceMaxSkew.
 	NonceMaxSkew        time.Duration
 	MessageMaxByteCount int
 }
 
-// GammaSignerRefusal is a bounded diagnostic class safe for counting or reporting.
+// A bounded diagnostic class safe for counting or reporting.
 type GammaSignerRefusal uint8
 
 const (
@@ -133,7 +133,7 @@ func (self GammaSignerRefusal) Error() string {
 	}
 }
 
-// GammaHotkeySigner implements the broker's btauth/1 seam (GAMMA-M12-03, QD-1636). The backend owns K_P.
+// Implements the broker's btauth/1 seam (GAMMA-M12-03, QD-1636). The backend owns K_P.
 // The broker owns admission and nonce replay protection. The signer checks the exact policy-pinned method,
 // target and receiver before passing a canonical message to the backend. Safe for concurrent use.
 type GammaHotkeySigner struct {
@@ -160,13 +160,13 @@ type gammaBtauthProvider struct {
 
 // One rolling window of signing attempts.
 type gammaBtauthRate struct {
-	lock        sync.Mutex
+	stateLock   sync.Mutex
 	attempts    []time.Time
 	nextAttempt int
 	lastAttempt time.Time
 }
 
-// NewGammaHotkeySigner binds each backend to K_P in compute_gamma.yml. The providers support Sr25519 and
+// Binds each backend to K_P in compute_gamma.yml. The providers support Sr25519 and
 // Ed25519, with one explicit positive signing cap per provider. A provider with no binding cannot sign.
 func NewGammaHotkeySigner(args GammaHotkeySignerArgs) (*GammaHotkeySigner, error) {
 	if args.TreasuryConfig == nil || args.Policy == nil || args.Clock == nil ||
@@ -198,7 +198,7 @@ func NewGammaHotkeySigner(args GammaHotkeySignerArgs) (*GammaHotkeySigner, error
 	return signer, nil
 }
 
-// Hotkey returns a copy of the public metadata. Settlement may need it after the policy changes.
+// Returns a copy of the public metadata. Settlement may need it after the policy changes.
 func (self *GammaHotkeySigner) Hotkey(provider ComputeProviderId) (*ComputeHotkey, error) {
 	binding := self.provider(provider)
 	if binding == nil {
@@ -211,12 +211,12 @@ func (self *GammaHotkeySigner) Hotkey(provider ComputeProviderId) (*ComputeHotke
 	}, nil
 }
 
-// SignBtauth checks the current policy and the canonical eight lines, then reserves one signing attempt.
+// Checks the current policy and the canonical eight lines, then reserves one signing attempt.
 func (self *GammaHotkeySigner) SignBtauth(ctx context.Context, provider ComputeProviderId, message []byte) ([]byte, error) {
 	return self.sign(ctx, provider, message, false)
 }
 
-// SignAccountRead signs as SignBtauth does, but an account read alone: a direct or relayed call is refused by policy, so
+// Signs as SignBtauth does, but an account read alone: a direct or relayed call is refused by policy, so
 // what reaches the signer only through this can start no paid call.
 func (self *GammaHotkeySigner) SignAccountRead(ctx context.Context, provider ComputeProviderId, message []byte) ([]byte, error) {
 	return self.sign(ctx, provider, message, true)
@@ -289,7 +289,7 @@ func (self *GammaHotkeySigner) sign(ctx context.Context, provider ComputeProvide
 	return bytes.Clone(signature), nil
 }
 
-// RefusalCount returns the count for one diagnostic class. The counter has no request or provider labels.
+// The count for one diagnostic class. The counter has no request or provider labels.
 func (self *GammaHotkeySigner) RefusalCount(reason GammaSignerRefusal) uint64 {
 	if self == nil || reason == 0 || reason >= gammaSignerRefusalCount {
 		return 0
@@ -421,11 +421,11 @@ func (self *gammaBtauthProvider) allows(policy *sidecar.ComputePolicy, provider 
 	})
 }
 
-// takeAttempt reserves a slot in a rolling window of maxCount. Once full, the oldest slot is the next one to replace.
+// Reserves a slot in a rolling window of maxCount. Once full, the oldest slot is the next one to replace.
 // Backend failures keep their slot so a retry cannot exceed the attempt cap.
 func (self *gammaBtauthRate) takeAttempt(clock sidecar.Clock, maxCount int, window time.Duration) (time.Time, bool) {
-	self.lock.Lock()
-	defer self.lock.Unlock()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
 	now := clock.Now()
 	if now.Before(self.lastAttempt) {
 		return time.Time{}, false

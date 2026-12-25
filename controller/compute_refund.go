@@ -9,7 +9,11 @@
 //	                     idempotent by the lot, so a retry answers its first result and refunds nothing twice. Whole
 //	                     cents go back; a part of a cent stays in the lot to spend. A store's lot, a promotion, an
 //	                     operator's credit, a reversed lot and one past 30 days are refused not_refundable: a store's
-//	                     refunds are the store's, which reverse the lot (§9.12)
+//	                     refunds are the store's, which reverse the lot (§9.12). What the reserves and the charges and
+//	                     holds in flight take of the balance is no unspent credit and stays (§9.9, §9.12). A
+//	                     pay-as-you-go block has no PaymentIntent of its own: its part goes back on the invoice that
+//	                     paid it, or off the next one before any billed it, and while an unpaid invoice asks for the
+//	                     block it is not refundable
 //	ComputeRefundCharge  a charge's credit back (§9.6): `sidecarctl compute adjust --refund` and an upheld dispute write
 //	                     a negative charge of the refunded kind, its subject the refunded charge, carrying its member,
 //	                     agent, model, provider and enclave, under the refunded charge's UUIDv5 key and its first
@@ -70,6 +74,9 @@ type ComputeStripeLotRefund struct {
 	AmountCents     int64
 	// self_serve or closure.
 	Reason string
+	// A pay-as-you-go block's customer and invoice, nil for every other lot: PaymentIntentId then names the block's
+	// metered usage, which Stripe holds no payment under.
+	Block *model.ComputePaygoBlock
 }
 
 // The host's Stripe refunds (server's ComputeServerStripe). Implementations are safe for concurrent use.
@@ -113,6 +120,30 @@ func computeLotStripePaid(lot *model.ComputeLot) bool {
 	return lot.Market == model.ComputeMarketStripe && lot.Kind.Paid() && lot.ReversedTime == nil
 }
 
+// Whether Stripe can give lot's unspent part back, and a pay-as-you-go block's customer and invoice, by which it does
+// (§9.12). A block whose invoice stands unpaid gives nothing back until it is paid or written off, since that invoice
+// asks for all of it; nor does one with no usage recorded.
+func computeLotStripeRefundInTx(ctx context.Context, tx operator.DbTx, lot *model.ComputeLot) (bool, *model.ComputePaygoBlock, error) {
+	if !computeLotStripePaid(lot) {
+		return false, nil, nil
+	}
+	if lot.Kind != model.ComputeLotKindPaygoBlock {
+		return true, nil, nil
+	}
+	block, err := model.ComputePaygoBlockInTx(ctx, tx, lot.NetworkId, lot.MarketRef)
+	if err != nil || block == nil {
+		return false, nil, err
+	}
+	return block.Paid || block.InvoiceId == "", block, nil
+}
+
+// lot's refund as the host is asked for it.
+func computeLotStripeRefundOf(lot *model.ComputeLot, block *model.ComputePaygoBlock, amountNanoUsd int64, reason string) *ComputeStripeLotRefund {
+	return &ComputeStripeLotRefund{
+		PaymentIntentId: lot.MarketRef, LotId: lot.LotId, AmountCents: computeWholeCents(amountNanoUsd), Reason: reason, Block: block,
+	}
+}
+
 // One self-serve refund (POST api/compute/refund), as the route reads it.
 type ComputeRefundLotRequest struct {
 	NetworkId operator.Id
@@ -150,8 +181,10 @@ func ComputeRefundLot(env operator.Env, ctx context.Context, settings *model.Com
 	}
 	now := clock.Now()
 	answer := &ComputeRefundLotAnswer{}
+	var block *model.ComputePaygoBlock
 	err = db.Tx(ctx, func(tx operator.DbTx) error {
 		*answer = ComputeRefundLotAnswer{}
+		block = nil
 		if err := model.ComputeFenceInTx(env, ctx, tx, request.NetworkId); err != nil {
 			return err
 		}
@@ -164,12 +197,25 @@ func ComputeRefundLot(env operator.Env, ctx context.Context, settings *model.Com
 			return nil
 		}
 		answer.Lot = lot
+		refundable := false
+		if refundable, block, err = computeLotStripeRefundInTx(ctx, tx, lot); err != nil {
+			return err
+		}
 		if lot.RefundedNanoUsd != nil {
 			// a retry: the first result, whose Stripe refund is asked again below, once a lot
 			answer.RefundedNanoUsd = *lot.RefundedNanoUsd
 			return nil
 		}
-		amount := computeWholeCents(lot.RemainingNanoUsd) * (model.ComputeCreditNanoUsd / 100)
+		if !refundable {
+			answer.Refusal = ComputeRefundRefusalNotRefundable
+			return nil
+		}
+		// what a reserve set aside, a charge not yet booked or an open hold takes is spent or promised already
+		available, err := computeEnclaveReserveAvailableInTx(env, ctx, tx, settings, request.NetworkId)
+		if err != nil {
+			return err
+		}
+		amount := computeWholeCents(min(lot.RemainingNanoUsd, available)) * (model.ComputeCreditNanoUsd / 100)
 		if amount <= 0 || !now.Before(lot.CreateTime.Add(settings.RefundWindow)) {
 			answer.Refusal = ComputeRefundRefusalNotRefundable
 			return nil
@@ -201,10 +247,7 @@ func ComputeRefundLot(env operator.Env, ctx context.Context, settings *model.Com
 		computeStateReview(env, ctx, settings, request.NetworkId)
 	}
 	// the money back to the card, after the ledger holds it: a failure is answered, and a retry asks again
-	if err := refunds.RefundLot(ctx, &ComputeStripeLotRefund{
-		PaymentIntentId: answer.Lot.MarketRef, LotId: answer.Lot.LotId, AmountCents: computeWholeCents(answer.RefundedNanoUsd),
-		Reason: ComputeRefundReasonSelfServe,
-	}); err != nil {
+	if err := refunds.RefundLot(ctx, computeLotStripeRefundOf(answer.Lot, block, answer.RefundedNanoUsd, ComputeRefundReasonSelfServe)); err != nil {
 		return nil, err
 	}
 	return answer, nil

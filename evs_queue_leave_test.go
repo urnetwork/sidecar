@@ -2,6 +2,9 @@
 
 package sidecar
 
+// The changes that a device the store left still holds queued, on their way onto its own island, and how they are
+// counted.
+
 import (
 	"context"
 	"errors"
@@ -115,10 +118,12 @@ func TestEvsQueueCountsWhatIsOnItsWayApartFromWhatStays(t *testing.T) {
 	counted := func(when string, going int, stays int) {
 		t.Helper()
 		client := writer.test.client
-		state := &SidecarStorageState{Mode: string(StorageModeIsland)}
-		client.fillQueueStatus(state)
-		if state.Queued != going || state.Left != stays {
-			t.Errorf("%s the status counts %d on their way and %d left, not %d and %d", when, state.Queued, state.Left, going, stays)
+		// the island by either name: its own, and the network's store's, which its person gave it in place
+		for _, state := range []*SidecarStorageState{{Mode: string(StorageModeIsland)}, {Mode: string(StorageModeNetwork), HolderThis: true, takesLeft: true}} {
+			client.fillQueueStatus(state)
+			if state.Queued != going || state.Left != stays {
+				t.Errorf("%s the status of a store named %s counts %d on their way and %d left, not %d and %d", when, state.Mode, state.Queued, state.Left, going, stays)
+			}
 		}
 		if records, _, err := client.writeQueue().leftBehind(own, true); err != nil || len(records) != stays {
 			t.Errorf("%s %d changes are listed, not %d, %v", when, len(records), stays, err)
@@ -204,6 +209,9 @@ func TestEvsQueueOnAnotherNetworksStoreCountsWhatWaitsForTheOneLeft(t *testing.T
 		if client.fillQueueStatus(state); state.Queued != queued || state.Left != stays {
 			t.Errorf("%s the status counts %d queued and %d left, not %d and %d", when, state.Queued, state.Left, queued, stays)
 		}
+		if status, err := client.QueueStatus(); err != nil || status.Count != queued || (status.Text == "") != (queued == 0) {
+			t.Errorf("%s the sync status says %+v, not %d waiting: %v", when, status, queued, err)
+		}
 		if records, names, err := queue().leftBehind(joined, false); err != nil || len(records) != stays || names[writer.world.repoId.String()] != "notes" {
 			t.Errorf("%s %d changes are listed, not %d, of the repos %v, %v", when, len(records), stays, names, err)
 		}
@@ -218,7 +226,9 @@ func TestEvsQueueOnAnotherNetworksStoreCountsWhatWaitsForTheOneLeft(t *testing.T
 	}
 	counted("once an import set them aside", 1, 2)
 	writer.holder.comeBack()
-	writer.deliverAll(t, 4, false)
+	if err := writer.test.client.DeliverQueue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	writer.requireCommitted(t, change)
 	counted("once its own is delivered", 0, 2)
 }

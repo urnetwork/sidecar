@@ -32,6 +32,8 @@ func newTestListenersRootSession(t *testing.T) (*listenersSshRootSession, *testS
 	}, route, incarnationId
 }
 
+// A port map's command runs as root in the incarnation the session was opened for. Another incarnation, a route no
+// longer current and a word that holds a line's end run nothing.
 func TestListenersRootSessionRunsTheMapsCommandAsRoot(t *testing.T) {
 	session, route, incarnationId := newTestListenersRootSession(t)
 	argv := ListenersMapArgv(protocol.ListenersProtocol_LISTENERS_PROTOCOL_UDP, 53, netip.MustParseAddr("10.88.0.2"))
@@ -118,6 +120,7 @@ func TestListenersRootSessionEndsWithItsAuthority(t *testing.T) {
 	}
 }
 
+// Each word of a command reaches the shell as itself, whatever it holds, and no words are no command.
 func TestListenersShellCommandQuotesEachWord(t *testing.T) {
 	for _, row := range []struct {
 		argv []string

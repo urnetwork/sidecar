@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The branches, files and messages that a device the store left still holds, on their way onto its own island.
+
 import (
 	"context"
 	"encoding/json"

@@ -25,7 +25,7 @@ import (
 
 // The prefilter's bits: 128 KiB at least, and as many more as keep 8 a pattern. A key sets three bits of one word, so that
 // what holds no pattern passes one time in thirty at most, for one look into memory. A repo of 120,000 files hooks as
-// many keys, and with one bit each the scan of a small world took four minutes.
+// many keys, and with one bit each the scan of a small world takes minutes.
 const (
 	privacyPrefilterMinWordBits      = 14
 	privacyPrefilterWordPatternCount = 8

@@ -338,6 +338,9 @@ type InferUsage struct {
 	modelExit     ModelEgress
 	// The broker's catalog version a TEE or direct call named, for its model_call (§6.8).
 	catalogVersion uint64
+	// The device's own request id of a TEE or direct call, which the network's charge for it names (§9.4's subject_ref),
+	// for its model_call; zero for a local or plan call, which no broker charges.
+	requestId Id
 	// See ChargeUnknown.
 	chargeUnknown bool
 	// The provider's own word that the answer stopped at its output limit, where its API gives one.

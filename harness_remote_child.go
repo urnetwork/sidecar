@@ -136,6 +136,19 @@ func (self *harnessAgent) childWindow(now, deadline time.Time) bool {
 	return true
 }
 
+// Why a child whose link this device ended gave no answer, for this device's own log: its time ran out while its parent
+// goes on. Nil where the parent or the person ended it, which each of them knows.
+func (self *HarnessRemoteChild) outOfTime() error {
+	self.stateLock.Lock()
+	stopped := self.stopped
+	self.stateLock.Unlock()
+	deadline := self.offer.Deadline
+	if stopped || self.parent.lifeCtx.Err() != nil || deadline.IsZero() || self.parent.harness.clock.Now().Before(deadline) {
+		return nil
+	}
+	return errors.New("its time ran out")
+}
+
 // This also rechecks the exact original parent after link closure,
 // before an answer can enter a model or be displayed as verified.
 func (self *HarnessRemoteChild) current(ctx context.Context) bool {
@@ -518,8 +531,14 @@ func (self *Harness) launchRemoteOnce(ctx context.Context, parent *harnessAgent,
 		return nil, ErrHarnessRpcRefused
 	}
 	attempt.step = "the host's answer"
-	attempt.sent = true
 	response, err := remote.call(life, cmd, HarnessRpcLaunchAgent)
+	var unsent *harnessRemoteUnsent
+	if errors.As(err, &unsent) {
+		// the parent's run was tainted, or the link ended, since the look at it above
+		attempt.step = "the link as the launch was to go"
+		return nil, ErrHarnessRpcRefused
+	}
+	attempt.sent = true
 	child.currentGrant = reaches(grant.stands)
 	if err != nil || !response.Success || jsonv2.Unmarshal(response.Data, &child.registration, jsonv2.RejectUnknownMembers(true)) != nil ||
 		!child.registration.valid() || !child.current(life) {
@@ -556,7 +575,10 @@ func (self *Harness) launchRemoteOnce(ctx context.Context, parent *harnessAgent,
 		unwatch()
 		if life.Err() != nil {
 			text, checked = "", false
-		} else if err != nil && self.log != nil {
+			// the end of its link is no reason by itself
+			err = child.outOfTime()
+		}
+		if err != nil && self.log != nil {
 			// the parent is told only that no usable answer came
 			self.log.Warningf("[harness]an agent on another device gave no answer: %v", err)
 		}

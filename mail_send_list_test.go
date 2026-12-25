@@ -67,6 +67,8 @@ func TestMailListSendsShowsAMailAppsOwn(t *testing.T) {
 	}
 }
 
+// The list shows each send with what became of every copy, the same on the device that composed it and on another, a
+// page at a time in one order.
 func TestMailListSendsShowsWhatBecameOfEachCopy(t *testing.T) {
 	world := newMailSendResultTestWorld(t)
 	ctx := context.Background()
@@ -145,6 +147,8 @@ func TestMailListSendsShowsWhatBecameOfEachCopy(t *testing.T) {
 	}
 }
 
+// The open sends are those still on their way and those their person has to act on. One that was delivered leaves the
+// list and is not read again.
 func TestMailListOpenSendsKeepsWhatIsOnItsWayOrNeedsThePerson(t *testing.T) {
 	world := newMailSendResultTestWorld(t)
 	ctx := context.Background()

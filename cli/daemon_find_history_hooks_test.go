@@ -14,8 +14,8 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
-// The find waits the sync out, and so looks in what the person said. It used to answer without it, saying that the
-// history was unavailable.
+// The find waits the sync out, and so looks in what the person said: an answer given beside a sync would leave that out
+// and say that the history was unavailable.
 func TestDaemonFindWaitsOutAVaultSync(t *testing.T) {
 	world, running, _, record, vault, _ := hostedRecordNote(t, false)
 	if err := record.Reader().Sync(world.ctx, vault); err != nil {

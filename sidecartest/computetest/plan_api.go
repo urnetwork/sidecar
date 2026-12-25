@@ -174,7 +174,7 @@ func (self *FakePlanApi) Requests() []FakePlanRequest {
 	return self.recorder.Requests()
 }
 
-// RefuseTogether holds the next count requests whose token is not honored until all of them have come, then refuses
+// Holds the next count requests whose token is not honored until all of them have come, then refuses
 // them at once: callers that each presented a token as it lapsed, before any of them could renew it.
 func (self *FakePlanApi) RefuseTogether(count int) error {
 	self.stateLock.Lock()

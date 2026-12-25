@@ -149,10 +149,13 @@ func IsNativeHarnessRunName(name string) bool {
 }
 
 // §16.6's run file, with the harness process's identity (MCP.md's reading 6). Local only: none of it is shown or
-// leaves the device.
+// leaves the device, but for the harness's name and version in a report the person's grant covers (support_report.go).
 type RunFile struct {
 	RunId   Id     `json:"run_id"`
 	Harness string `json:"harness"`
+	// The version the harness gave of itself, "" until one did. With its name, what an agent's report of a failure says
+	// of it, in the report's format (§28.4).
+	HarnessVersion string `json:"harness_version,omitempty"`
 	// Set at creation by the embedded Harness, independently of the name.
 	NativeHarness bool `json:"native_harness,omitempty"`
 	// The program a native run is of and its agent's name in the definition, set at creation by the embedded Harness.
@@ -316,6 +319,9 @@ type RunStore struct {
 	stateLock sync.Mutex
 	// runs tainted in this process, with their reasons, set before their file is written: never cleared
 	taintedRunIdReasons map[Id][]RunTaintReason
+	// runs whose newest taint's write failed, so their file may read untainted at a restart, until a later write takes
+	// it (RewriteTaint)
+	unwrittenTaintRunIds map[Id]bool
 	// runs marked in this process, with their marks, set before their file is written: never cleared
 	markedRunIdMarks map[Id][]string
 	// one rewrite of a run's file at a time
@@ -325,6 +331,9 @@ type RunStore struct {
 	witnessedRunIds map[Id]bool
 	// how many times Taint was asked to taint each run with untrusted data in this process
 	untrustedTaintRunIdCounts map[Id]int
+	// runs whose file this process read or wrote: one of these with no file has lost it, where any other id never had
+	// one. Never cleared.
+	filedRunIds map[Id]bool
 	// runs flagged in this process, set before their file is written: never cleared
 	autoFlaggedRunIds map[Id]bool
 	// names this store, as one process has it, in the private inputs it counts as waiting (record_run_private.go)
@@ -345,10 +354,12 @@ func NewRunStore(localStore SidecarStore, settings *SidecarMcpSettings, clock Cl
 		settings:                  settings,
 		clock:                     clockOrReal(clock),
 		taintedRunIdReasons:       map[Id][]RunTaintReason{},
+		unwrittenTaintRunIds:      map[Id]bool{},
 		markedRunIdMarks:          map[Id][]string{},
 		runIdLocks:                map[Id]*sync.Mutex{},
 		witnessedRunIds:           map[Id]bool{},
 		untrustedTaintRunIdCounts: map[Id]int{},
+		filedRunIds:               map[Id]bool{},
 		autoFlaggedRunIds:         map[Id]bool{},
 		storeId:                   NewId(),
 		countedCallbacks:          map[int]func(runId Id){},
@@ -360,6 +371,20 @@ func (self *RunStore) witness(runId Id) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.witnessedRunIds[runId] = true
+}
+
+// Notes that runId has a file.
+func (self *RunStore) filed(runId Id) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.filedRunIds[runId] = true
+}
+
+// Whether this process read or wrote a file of runId.
+func (self *RunStore) wasFiled(runId Id) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.filedRunIds[runId]
 }
 
 // Before runId's first taint in this process: a run neither tainted here nor seen untainted yet is seen so now if its
@@ -517,6 +542,7 @@ func (self *RunStore) Get(runId Id) (*RunFile, error) {
 	if err := json.Unmarshal(encoded, run); err != nil || run.RunId != runId {
 		return nil, fmt.Errorf("%w: a run file that does not decode", ErrSidecarStoreFailed)
 	}
+	self.filed(runId)
 	return run, nil
 }
 
@@ -537,7 +563,53 @@ func (self *RunStore) write(run *RunFile) error {
 	if _, err := writer.Write(encoded); err != nil {
 		return err
 	}
-	return writer.Commit()
+	if err := writer.Commit(); err != nil {
+		return err
+	}
+	self.filed(run.RunId)
+	return nil
+}
+
+// What the file of a run that lost its file says beside the run's identity: what a missing file reads as (§16.6's rejoin
+// row, Marks, AutoFlagged), written down, so writing the file anew opens nothing the loss had closed. It is tainted
+// whatever the old bit was, carries every mark, sends its automatic approvals to the person, and names the loss for its
+// Coverage.
+func (self *RunFile) lost() {
+	self.Tainted = true
+	if !slices.Contains(self.TaintReasons, RunTaintFileMissing) {
+		self.TaintReasons = append(self.TaintReasons, RunTaintFileMissing)
+	}
+	for _, mark := range harnessMarkAll.Names() {
+		if !slices.Contains(self.Marks, mark) {
+			self.Marks = append(self.Marks, mark)
+		}
+	}
+	self.AutoFlagged = true
+	self.Gaps = addRunGap(self.Gaps, RecordCoverageGapRunFileMissing)
+}
+
+// Writes anew the file of a run whose session binds again after the file was lost (RECORD.md section 4.3's binding row),
+// run giving its identity. ErrRunExists when the run has a file.
+func (self *RunStore) CreateLost(ctx context.Context, run *RunFile) error {
+	lost := run.clone()
+	lost.lost()
+	return self.Create(ctx, lost)
+}
+
+// Notes a session of a run whose file holds none, as one a taint wrote anew does, with the harness and the worktree
+// where the file has none, so a restart finds the run by its session again.
+func (self *RunStore) Rejoin(ctx context.Context, runId Id, harness string, sessionId string, worktree string) error {
+	return self.update(ctx, runId, func(run *RunFile) {
+		if run.Harness == "" {
+			run.Harness = harness
+		}
+		if run.Worktree == "" {
+			run.Worktree = worktree
+		}
+		if !slices.Contains(run.SessionIds, sessionId) {
+			run.SessionIds = append(run.SessionIds, sessionId)
+		}
+	})
 }
 
 // Records a new run. Its file must not exist: a run tainted, or created, before keeps its file, and the caller reads
@@ -642,8 +714,8 @@ func (self *RunStore) Covered(ctx context.Context, runId Id, firstSeq uint64, la
 
 // Taints the run for good, write-ahead (D-MCP-16): the flag in memory first, then tainted = true and reason fsynced
 // before this returns. An error means the file may not say so, and the caller fails the call that taints, so no
-// untrusted data leaves; the run reads tainted here all the same. A run with no file gets one, tainted. A file that
-// already holds the taint and the reason is not written again.
+// untrusted data leaves; the run reads tainted here all the same. A run with no file gets one, tainted; one that lost its
+// file gets one that says so (lost). A file that already holds the taint and the reason is not written again.
 func (self *RunStore) Taint(ctx context.Context, runId Id, reason RunTaintReason) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -658,17 +730,28 @@ func (self *RunStore) Taint(ctx context.Context, runId Id, reason RunTaintReason
 	self.markTainted(runId, reason)
 	key := runId.String()
 	testHookBarrier("record.taint.before", key)
+	err := self.writeTaint(runId, []RunTaintReason{reason})
+	testHookBarrier("record.taint.after", key)
+	return err
+}
+
+// Writes the taint memory holds for runId into its file, unless the file holds it with each of reasons, and notes
+// whether the write is still owed.
+func (self *RunStore) writeTaint(runId Id, reasons []RunTaintReason) error {
+	lock := self.runLock(runId)
+	lock.Lock()
+	defer lock.Unlock()
 	err := func() error {
-		lock := self.runLock(runId)
-		lock.Lock()
-		defer lock.Unlock()
 		run, err := self.Get(runId)
 		if errors.Is(err, ErrSidecarStoreAbsent) {
 			run = &RunFile{RunId: runId}
+			if self.wasFiled(runId) {
+				run.lost()
+				self.markTainted(runId, run.TaintReasons...)
+			}
 		} else if err != nil {
 			return err
-		}
-		if run.Tainted && slices.Contains(run.TaintReasons, reason) {
+		} else if run.Tainted && !slices.ContainsFunc(reasons, func(reason RunTaintReason) bool { return !slices.Contains(run.TaintReasons, reason) }) {
 			return nil
 		}
 		tainted := run.clone()
@@ -676,8 +759,33 @@ func (self *RunStore) Taint(ctx context.Context, runId Id, reason RunTaintReason
 		self.applyMemoryMarks(tainted)
 		return self.write(tainted)
 	}()
-	testHookBarrier("record.taint.after", key)
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if err != nil {
+		self.unwrittenTaintRunIds[runId] = true
+	} else {
+		delete(self.unwrittenTaintRunIds, runId)
+	}
 	return err
+}
+
+// Writes again a taint whose own write failed, so that a restart reads the run tainted too: a hook whose ack failed
+// is passed over by its harness, so the web tool it reported ran all the same. Nil where no write is owed. An error
+// leaves it owed, the run reading tainted in this process as before.
+func (self *RunStore) RewriteTaint(ctx context.Context, runId Id) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	owed := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.unwrittenTaintRunIds[runId]
+	}()
+	if !owed {
+		return nil
+	}
+	_, reasons := self.taintedInMemory(runId)
+	return self.writeTaint(runId, reasons)
 }
 
 // Whether the run is tainted: true when this process tainted it, when its file says so, and when its file is

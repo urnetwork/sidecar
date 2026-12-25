@@ -22,6 +22,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -1166,5 +1167,118 @@ func TestRecordLogWitnessHttpClient(t *testing.T) {
 	plain := strings.Replace(server.URL, "https://", "http://", 1)
 	if _, err := client.AddCheckpoint(t.Context(), plain+"/log", request); !errors.Is(err, sidecar.ErrRecordLogSettings) {
 		t.Fatalf("a plain http witness: %v", err)
+	}
+}
+
+// Witnesses reached through one client, of which one accepts the call and never answers.
+type testLogHungWitness struct {
+	witnesses []*testLogWitness
+	hung      *testLogWitness
+	// one receive once the hung witness is asked, and once any other has answered
+	asked    chan struct{}
+	answered chan struct{}
+}
+
+func (self *testLogHungWitness) AddCheckpoint(ctx context.Context, url string, request []byte) (*sidecar.RecordLogWitnessAnswer, error) {
+	if url == self.hung.args().Url {
+		self.asked <- struct{}{}
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	for _, witness := range self.witnesses {
+		if url == witness.args().Url {
+			answer, err := witness.AddCheckpoint(ctx, url, request)
+			self.answered <- struct{}{}
+			return answer, err
+		}
+	}
+	return nil, errors.New("no such witness")
+}
+
+// A witness that accepts the call and never answers spends the step's time alone: the witness named after it cosigns the
+// same note, so no one witness decides whether the log has a cosignature.
+func TestRecordLogHungWitnessKeepsNoOtherAway(t *testing.T) {
+	world := newTestLogWorld(t)
+	admin := world.admin()
+	hung, prompt := newTestLogWitness(t, "auditor-a"), newTestLogWitness(t, "auditor-b")
+	client := &testLogHungWitness{witnesses: []*testLogWitness{hung, prompt}, hung: hung, asked: make(chan struct{}, 1), answered: make(chan struct{}, 1)}
+	record := admin.openWith(client)
+	testLogOn(t, world, record, hung, prompt)
+
+	type checkpointed struct {
+		result *sidecar.RecordLogCheckpointResult
+		err    error
+	}
+	done := make(chan checkpointed, 1)
+	go func() {
+		result, err := record.Log().Checkpoint(t.Context(), world.teamRecordId, true)
+		done <- checkpointed{result: result, err: err}
+	}()
+	select {
+	case <-client.asked:
+	case end := <-done:
+		t.Fatalf("the checkpoint ended before the first witness was asked: %+v, %v", end.result, end.err)
+	}
+	select {
+	case <-client.answered:
+	case <-time.After(10 * time.Second):
+		t.Error("the witness after the hung one was not asked while that one held its call")
+	}
+	world.clock.Advance(admin.settings.WitnessTimeout)
+	end := <-done
+	if end.err != nil || end.result == nil || !slices.Equal(end.result.CosignedNames, []string{"auditor-b"}) {
+		t.Fatalf("the checkpoint: %+v, %v", end.result, end.err)
+	}
+	status := testLogStatus(t, world, record)
+	if len(status.Witnesses) != 2 || status.Witnesses[0].MissCount != 1 || status.Witnesses[0].Refusal != "not reached" || status.Witnesses[1].MissCount != 0 {
+		t.Fatalf("the witnesses: %+v, %+v", status.Witnesses[0], status.Witnesses[1])
+	}
+}
+
+// A clock that ran a year ahead as the last batch was cut, and was set back since, holds no batch back: what waits is
+// due at once, and the next batch keeps its interval again.
+func TestRecordLogGoesOnOnceTheClockIsSetBack(t *testing.T) {
+	world := newTestLogWorld(t)
+	admin := world.admin()
+	record := admin.openWith(testLogNoWitness{t: t})
+	testLogOn(t, world, record)
+	testLogCheckpoint(t, world, record)
+	name := "log/" + hex.EncodeToString(world.teamRecordId[:])
+	content, _ := admin.files.Contents("record/" + name)
+	state := map[string]json.RawMessage{}
+	if err := json.Unmarshal(content, &state); err != nil {
+		t.Fatal(err)
+	}
+	if len(state["last_checkpoint_millis"]) == 0 {
+		t.Fatal("the state holds no time of the last batch")
+	}
+	state["last_checkpoint_millis"] = json.RawMessage(strconv.FormatInt(world.clock.Now().AddDate(1, 0, 0).UnixMilli(), 10))
+	rewritten, err := json.Marshal(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer, err := admin.store.Create(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writer.Write(rewritten); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Commit(); err != nil {
+		t.Fatal(err)
+	}
+
+	testLogEntry(t, record)
+	result, err := record.Log().Checkpoint(t.Context(), world.teamRecordId, false)
+	if err != nil || result == nil || result.Batch != 2 {
+		t.Fatalf("no batch after the clock was set back: %v %v", result, err)
+	}
+	testLogEntry(t, record)
+	result, err = record.Log().Checkpoint(t.Context(), world.teamRecordId, false)
+	if err != nil || result != nil {
+		t.Fatalf("a batch inside its interval: %v %v", result, err)
 	}
 }

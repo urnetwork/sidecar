@@ -43,7 +43,8 @@
 // waits for the rounds running on the refs it drops, drops with their rounds and loads held off, and resets each ref's
 // manifest, plan and version table in memory, so the next round loads the emptied cache and fetches what the drop
 // removed rather than counting it held. The caps' eviction (SearchCache.Evict) and SearchPolicy.EvictUnused tell the
-// sync nothing; a review-phase check (SEARCH-M10-19's note) asks whether they leave the same gap.
+// sync nothing: a round and "search more" judge what a manifest's files lost from the cache itself (lackingRecords), so
+// an evicted all is fetched again at the next "search more", and a lost bucket at the next round that has room for it.
 //
 // Barriers (testHookBarrier), keyed <repo>:<ref>: search.sync.replayed, .fetched (a file), .tables (the version table
 // merged), .swapped, .retired, and .drop.waiting (a cache drop waiting for the round running on the ref); and

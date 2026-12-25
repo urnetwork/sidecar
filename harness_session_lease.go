@@ -58,8 +58,10 @@ func (self *harnessSessionClaims) acquire(ctx context.Context, runId Id) (*harne
 			unwatch := context.AfterFunc(self.owner, cancel)
 			defer unwatch()
 		}
-		if self.makeVault(makeCtx) == nil {
+		if made := self.makeVault(makeCtx); made == nil {
 			vault, err = self.openCurrent()
+		} else if errors.Is(made, ErrEvsNoStatementPoster) {
+			err = errSessionClaimNoVault
 		}
 	}
 	if err != nil {

@@ -34,6 +34,9 @@ type HarnessDrivenSettings struct {
 	// The longest line the harness may write on its interface: 32 MiB, above a turn's largest attachment. A longer one
 	// ends the harness. Non-positive takes none.
 	LineMaxByteCount int
+	// How many answers to the harness's own requests may wait for it to read them before nothing more of its output is
+	// read, so one that asks and reads nothing takes no more of this side's memory: 64. Below one is one.
+	AnswerMaxCount int
 	// What is kept of the end of the harness's error output, for the error a failed one ends with: 4 KiB.
 	ErrorMaxByteCount int
 }
@@ -45,6 +48,7 @@ func DefaultHarnessDrivenSettings() *HarnessDrivenSettings {
 		StartTimeout:      2 * time.Minute,
 		StopTimeout:       10 * time.Second,
 		LineMaxByteCount:  32 * 1024 * 1024,
+		AnswerMaxCount:    64,
 		ErrorMaxByteCount: 4 * 1024,
 	}
 }
@@ -468,6 +472,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 			ReminderPercent: 20, DriftTurns: 3, SkeletonPercent: 20, ReviewPercent: 25, ReviewTimePercent: 10,
 			BufferPercent: 40, MinimumBufferPercent: 25, HistoryCount: 20, HistoryByteCount: 1024 * 1024, NotifyFirstPass: true, NoticeTimeout: 30 * time.Second, CheckReservePercent: 10, LaterItemCount: 4, IdleWait: 15 * time.Second, IdleTestCount: 4,
 			PinnedTestByteCount: 1024 * 1024, CheckedFileCount: 32,
+			JournalNameByteCount: 2 * 1024, CheckedPartByteCount: 32 * 1024 * 1024,
 		},
 		RotationCompactionCount:     2,
 		RubricEvidenceByteCount:     16384,
