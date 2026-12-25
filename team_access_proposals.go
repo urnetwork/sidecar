@@ -56,7 +56,11 @@ type TeamAccessProposal struct {
 	ProposedAt uint64 `json:"proposed_at"`
 	NotAfterMs int64  `json:"not_after_ms"`
 	// Whether a recovery key signed it, so §7.9's window holds it however many sign.
-	Window  bool                `json:"window,omitempty"`
+	Window bool `json:"window,omitempty"`
+	// With Window: who may stop it, SidecarStopByOwner or SidecarStopByAdmin, and whether nobody else has to sign it, as an
+	// Owner's own recovery (config_recovery_owner.go).
+	StopBy  string              `json:"stop_by,omitempty"`
+	Alone   bool                `json:"alone,omitempty"`
 	Signers []*TeamAccessSigner `json:"signers"`
 	// How many signatures count now, and how many it takes.
 	Counted int `json:"counted"`
@@ -205,6 +209,9 @@ func (self *TeamAccessView) proposal(held *configProposal) *TeamAccessProposal {
 		proposal.Kind = TeamAccessProposalAuthority
 		proposal.Needed, _ = state.Threshold()
 		proposal.Counted = len(state.countedAt(held.statement.signers, targets, self.nowMs))
+		if proposal.StopBy, proposal.Alone = state.recoveryRule(held); proposal.Alone {
+			proposal.Needed = 1
+		}
 	}
 	for _, signer := range held.statement.signers {
 		proposal.Signers = append(proposal.Signers, self.signer(signer))
@@ -234,7 +241,7 @@ func (self *TeamAccessView) proposal(held *configProposal) *TeamAccessProposal {
 			with.signers = append(slices.Clone(signed.signers), cosign.signers...)
 			proposal.NeedsOwner = state.lacksOwner(&with)
 			proposal.OwnerFirst = proposal.NeedsOwner && cosign.completes != nil
-			proposal.MaySign = proposal.Shown && !proposal.Superseded && !proposal.Locking && !proposal.NoDevice && !proposal.OwnerFirst
+			proposal.MaySign = proposal.Shown && !proposal.Alone && !proposal.Superseded && !proposal.Locking && !proposal.NoDevice && !proposal.OwnerFirst
 			proposal.Completes = proposal.MaySign && cosign.completes != nil
 		}
 	}

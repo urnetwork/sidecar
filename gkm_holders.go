@@ -249,7 +249,9 @@ func KeyHolders(view GkmAuthView, repoId Id, at time.Time) (GkmHolders, error) {
 			return false
 		}
 		newest := bindings[0]
-		return bytes.Equal(newest.GetKeySha256(), inEffect) && !view.CascadeVoids(newest.GetSigner(), newest.GetAt())
+		// an Owner's that a cascade left in effect: one that voids it later leaves none in effect
+		kept := newest.GetKeptAt() != 0
+		return bytes.Equal(newest.GetKeySha256(), inEffect) && (kept || !view.CascadeVoids(newest.GetSigner(), newest.GetAt()))
 	}
 	holders := GkmHolders{}
 

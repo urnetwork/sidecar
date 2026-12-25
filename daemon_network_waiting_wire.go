@@ -59,6 +59,7 @@ type DaemonWaitingRecovery struct {
 	// The bridge.ProposalKind.
 	ProposalKind     int32 `json:"proposal_kind,omitempty"`
 	ActivatesAfterMs int64 `json:"activates_after_ms,omitempty"`
+	Alone            bool  `json:"alone,omitempty"`
 }
 
 // nil for nil.
@@ -92,6 +93,7 @@ func newDaemonNetworkWaitingReply(waiting SidecarWaiting) *DaemonNetworkWaitingR
 	if recovery := waiting.Recovery; recovery != nil {
 		reply.Recovery = &DaemonWaitingRecovery{
 			Phase: string(recovery.Phase), Ended: string(recovery.Ended), Proposal: recovery.Proposal, ProposalKind: int32(recovery.ProposalKind),
+			Alone: recovery.Alone,
 		}
 		if !recovery.ActivatesAfter.IsZero() {
 			reply.Recovery.ActivatesAfterMs = recovery.ActivatesAfter.UnixMilli()
@@ -109,7 +111,7 @@ func (self *DaemonNetworkWaitingReply) Waiting() SidecarWaiting {
 	if recovery := self.Recovery; recovery != nil {
 		waiting.Recovery = &SidecarRecovery{
 			Phase: SidecarRecoveryPhase(recovery.Phase), Ended: SidecarRecoveryEnd(recovery.Ended),
-			Proposal: recovery.Proposal, ProposalKind: bridge.ProposalKind(recovery.ProposalKind),
+			Proposal: recovery.Proposal, ProposalKind: bridge.ProposalKind(recovery.ProposalKind), Alone: recovery.Alone,
 		}
 		if recovery.ActivatesAfterMs != 0 {
 			waiting.Recovery.ActivatesAfter = time.UnixMilli(recovery.ActivatesAfterMs)

@@ -206,6 +206,8 @@ type configStatement struct {
 	proposalKind bridge.ProposalKind
 	// whether it takes effect at an ApiTick's activation, Recovery's window having held it (§7.9's activation row)
 	activated bool
+	// whether the recovery key alone lets its device in there (recoversAlone)
+	alone bool
 }
 
 // One proposal an ApiTick activates, and its statement as it takes effect at the tick.
@@ -959,6 +961,12 @@ func (self *ConfigState) verifySigner(signed *bridge.Signed, purpose string, sig
 // The type's rule at state: 0x11xx by ACL's rules, the rest by the table, a type with no rule refused.
 func configCheckStatement(state *ConfigState, statement *configStatement) error {
 	if statement.signedType>>8 == 0x11 {
+		if statement.signedType == bridge.SignedType_SIGNED_SUSPEND {
+			// one that would end an Owner's recovery (config_recovery_owner.go)
+			if err := configCheckOwnerSigned(state, statement); err != nil {
+				return err
+			}
+		}
 		return configAcl.check(state, statement)
 	}
 	rule := configStatementRules[statement.signedType]
