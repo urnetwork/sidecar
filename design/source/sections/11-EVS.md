@@ -1939,8 +1939,10 @@ hint     §6.8's PushHint{topic "evs:<repo_id>", version: the push sequence, del
          PushHint.version is the repo's push sequence, coalesced to 10 per second per repo
 gap      hints are lossy (§6): a client catches up at once on repos whose versions moved in §6.8's PushReset,
          reading the window or GET .../log?ref=&since= (<= 1,000 versions a page); its full resync of every
-         subscribed ref, fresh, runs hourly at a random offset, and after an incomplete reset a background daemon
-         first waits a random 0-10 min
+         subscribed ref, fresh, runs hourly at a random offset, and once more as its process starts, after an
+         incomplete reset and after a notice its queue dropped, when a background daemon first waits a random
+         0-10 min: a client keeps a version as applied when it hears it (§6.8), not once it read what moved, so no
+         page names again what an app that was closed in between had yet to read
 loss     leases and the sequence are soft state outside the rdb bundles (owner decision 136); after a loss or
          expiry the sequence restarts above every earlier value, which clients see as a gap, provided the new
          master's clock trails the old one's by less than the lost family's age less 1 µs per 1,000 raises
@@ -3820,7 +3822,10 @@ older     an import merges a store as old as its export, so a device that went o
           chain is another history: nothing falls, and the head is refused as forked. The device keeps the migration
           as settled, also where it lowered nothing or held no pin, and never lowers a pin by it again, so a later
           head below a pin is a rollback as ever. Nobody files one for an active repo, and nothing but an import
-          does. What the device had read past the export it
+          does. A whole move of the store takes the statement along: its driver files it as it was signed once the
+          repo's copy is verified, and evs keeps it whoever signed it, judged at its own pin of the log that comes
+          along; one the destination refuses stays behind, and the move goes on. What the device had read past the
+          export it
           keeps aside before any pin falls, from its cache: each file's newest version, and each change that waited
           for the old store, listed and exported as a left device's changes are (`ur storage left`), merged nowhere
           and never dropped unsaid. A git mount keeps the tip each ref had, as a push of that list, and applies the ref

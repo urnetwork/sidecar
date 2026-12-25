@@ -519,9 +519,11 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 	for turn := 1; ; turn++ {
 		tree := maps.Clone(self.guard.base)
 		var candidate []*templateMachineReport
+		// whether the agent had its attempts, or two of its changes were refused, and is asked no more
+		spent := result.attempts == attempts || 2 <= len(result.refusals)
 		// whether this is the tools' own work, which no agent touched
-		alone := tools != nil && (len(left) == 0 || result.attempts == attempts)
-		if !alone && (result.attempts == attempts || turn != 1 && len(open) == 0 && proposal == "") {
+		alone := tools != nil && (len(left) == 0 || spent)
+		if !alone && (spent || turn != 1 && len(open) == 0 && proposal == "") {
 			// where every finding had the person's yes, there is no agent to try again
 			break
 		}
@@ -623,10 +625,11 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 		if refusal != nil {
 			request.Failure, request.Reviewer = refusal.Error(), ""
 			result.refusals = append(result.refusals, request.Failure)
-			if len(result.refusals) >= 2 {
+			if len(result.refusals) >= 2 && tools == nil {
 				// The run's end names both refused attempts (§41.11).
 				return result, fmt.Errorf("%s\n%w", result.refusals[0], refusal)
 			}
+			// what the tools fixed still goes on alone after a second one
 			continue
 		}
 		if _, _, err := self.meter(ctx); err != nil {
@@ -766,7 +769,7 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 			return result, err
 		}
 		counts := templateRunChecks(self.checks, found, counted, paused)
-		again := result.review == nil && result.attempts < attempts && (len(open) != 0 || proposal != "")
+		again := result.review == nil && result.attempts < attempts && len(result.refusals) < 2 && (len(open) != 0 || proposal != "")
 		given := request
 		if given.Failure == "" || alone {
 			// every finding had its person's yes, or the tools fixed what is gone, and no agent did any of it
