@@ -311,7 +311,9 @@ func TestSlowPartEndsAtItsLimit(t *testing.T) {
 		}
 		w.clock.Advance(41 * time.Second)
 	}()
-	splice := w.splice(sidecartest.NewFakeSmtpProver(nil), testSpliceMessage("x"), nil)
+	settings := sidecartest.DefaultFakeSmtpProverSettings()
+	settings.ProofByteCount = proofByteCount
+	splice := w.splice(sidecartest.NewFakeSmtpProver(settings), testSpliceMessage("x"), &testProofChannel{partRecordByteCount: proofByteCount / 2})
 	<-advanced
 	var hold *sidecar.SmtpProofHold
 	if !errors.As(splice.err, &hold) || hold.Quota || hold.PartIndex != 1 {
@@ -401,7 +403,7 @@ func TestHundredSendsSideBySideKeepTheLimits(t *testing.T) {
 		})
 		w.gate.SetMailSend(one.networkId, one.sidecarId, true)
 		w.host.Quota.SetLimits(connect.Id(one.networkId), haltLimits("pro"))
-		w.host.Gates.OpenService(sidecar.ServiceGateSmtpedge, connect.Id(one.networkId))
+		w.host.Gates.AddServiceNetworks(sidecar.ServiceGateSmtpedge, connect.Id(one.networkId))
 		w.host.Quota.SetBalance(connect.Id(one.networkId), 1024*1024*1024)
 		senders = append(senders, one)
 	}
@@ -421,7 +423,7 @@ func TestHundredSendsSideBySideKeepTheLimits(t *testing.T) {
 	w.world.Wait()
 	for i, splice := range splices {
 		if splice.err != nil || splice.proofResult == nil || !splice.proofResult.Accepted {
-			t.Fatalf("send %d: %+v, %v", i, splice.proofResult, splice.err)
+			t.Fatalf("send %d: preamble %v, %+v, %v", i, splice.result, splice.proofResult, splice.err)
 		}
 	}
 	transactions := w.mx.Transactions()

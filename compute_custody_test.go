@@ -461,7 +461,7 @@ func TestComputeCustodyTableRows(t *testing.T) {
 		}
 	}
 	want := []string{
-		"provider API keys", "K_P", "compute mint coldkey", "Prime account", "compute-policy key",
+		"provider API keys", "K_P", "compute mint coldkey", "Prime account", "The compute policy's signature",
 		"Unreleased freshness tickets", "x402 payer key", "treasury's USDC",
 	}
 	if !slices.Equal(offDevice, want) {

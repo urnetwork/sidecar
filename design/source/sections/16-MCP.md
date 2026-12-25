@@ -286,7 +286,7 @@ control mode       (CLI, apps) authority statements, admissions, OwnerConfirm, K
 | `auto` (owner decision 772) | channel 4, for DESIGN-COMPUTE.md's kinds 23 and 24 and the tainted cases of 25 and 26, whose action says basis taint and names no rule: the requesting device's own safety classifier, in the person's auto mode, the default, under `auto_ok` (DESIGN-COMPUTE.md §27.9); the decision's signer is its spender, its action version 5 with basis taint and no rule, its request tainted, spendable only by its signer and never at a server gate or for a grant, TS1 taking it as a decision on a tainted request; recorded with its `auto_verdict` entry and never presented as a person's approval; `evidenceDefault`, every channel, admits `auto`, and a document or rule that lists channels without it forces ask |
 | `unlock` (owner decision 1151) | channel 6, for the requesting computer's own request alone: after the person unlocked that computer for this one request, below; its identity key. It is weaker than `device` and `presence` and never recorded or shown as either; `evidenceDefault`, where the document writes none, admits `unlock`, and a document or rule that lists channels without it refuses it |
 
-**The computer's own unlock (owner decision 1151; not built, 2026-12-23).** On Windows, Linux and the Mac a person may approve what an agent on that same computer asks for with the computer's own unlock: Windows Hello, Touch ID or their password. The desktop apps and `ur` both offer it. The prompt names what is asked, the agent and a short code. It approves that one request and never gives a lasting permission, with one exception, which is the lead's reading and not the owner's words: it may allow receiving mail on that computer for the person's own address. That lasts until mail is turned off (owner decision 1152); the prompt says so and how to turn it off, and it never allows sending. The evidence is a kind of its own, `unlock`, not `presence`. A Team's admins can turn it off, by a policy key of its own, `evidenceUnlock`, so that doing so doesn't stop automatic approvals (owner decision 1209). It also approves the two repeated questions about an outside git repository that is already on the person's list: that the session has read text from outside, and that a scheduled program didn't name the repository. That yes ends with the session or the run (owner decision 1212; DESIGN-COMPUTE.md §57.2). On a Linux computer without our service there is no such prompt, so the app offers to install the service instead (owner decision 1233). Until this is built, another device of the person's approves, a registered presence key does, or the harness's prompt where `harness_ok` allows it. In every app Approve is to stay dimmed until the end of the request has been on the screen, as is every other button that decides for the person, “I understand” under a notice among them; Deny, No and “Don't send” always work (owner decisions 1155, 1156; DESIGN-UI.md; not built, 2026-12-24).
+**The computer's own unlock (owner decision 1151; not built, 2026-12-23).** On Windows, Linux and the Mac a person may approve what an agent on that same computer asks for with the computer's own unlock: Windows Hello, Touch ID or their password. The desktop apps and `ur` both offer it. The prompt names what is asked, the agent and a short code. It approves that one request and never gives a lasting permission, with one exception, which is the lead's reading and not the owner's words: it may allow receiving mail on that computer for the person's own address. That lasts until mail is turned off (owner decision 1152); the prompt says so and how to turn it off, and it never allows sending. It never allows a device to receive a Team's mail (owner decision 1296). The evidence is a kind of its own, `unlock`, not `presence`. A Team's admins can turn it off, by a policy key of its own, `evidenceUnlock`, so that doing so doesn't stop automatic approvals (owner decision 1209). It also approves the two repeated questions about an outside git repository that is already on the person's list: that the session has read text from outside, and that a scheduled program didn't name the repository. That yes ends with the session or the run (owner decision 1212; DESIGN-COMPUTE.md §57.2). On a Linux computer without our service there is no such prompt, so the app offers to install the service instead (owner decision 1233). Until this is built, another device of the person's approves, a registered presence key does, or the harness's prompt where `harness_ok` allows it. In every app Approve is to stay dimmed until the end of the request has been on the screen, as is every other button that decides for the person, “I understand” under a notice among them; Deny, No and “Don't send” always work (owner decisions 1155, 1156; DESIGN-UI.md; not built, 2026-12-24).
 
 **Where there is no `ur` (owner decision 1269; a condition of the first release, not joined yet, 2026-12-24).** Each desktop app runs the sidecar inside itself and asks for the computer's unlock itself. What the unlock can't approve by the rules above is said before the person tries.
 
@@ -452,8 +452,10 @@ multi-use    a decision with uses > 1 binds a template, a CanonicalAction with s
              daemon-built fields, and the approver signs that count as uses: an app's Decide (§18.5) approves
              the request as shown, and ur approve --uses defaults to it, another count refused or narrowed as
              before, above 1 only for a template and never above the request's; the field is
-             ApprovalRequest.uses = 18 at the request's default version 2. The sole exception is version 3
-             (QD-2011), with the same fields and exactly one use, when a person opts in to completing a
+             ApprovalRequest.uses = 18 at the request's default version 2. Version 4 has the same fields and
+             names in earlier (19) an act that the run began and that may already have been done: only a
+             person's answer to a request that names it lets the new act go. Version 3
+             (QD-2011) has version 2's fields and exactly one use, when a person opts in to completing a
              mail send or creating a personal address on approval. No group, template, agent or run qualifies.
              The trusted display says before approval that approving sends the message or creates the address.
              Only the live action on the requesting device may spend that device or presence decision, once.
@@ -1242,7 +1244,9 @@ message ApprovalRequest {                   // body of an approval entry
   string summary = 7;                       // agent text, shown as untrusted
   uint32 risk = 8;                          // SidecarRisk: 1 normal for every action (owner decision 279)
   bytes requester_sidecar_id = 9; bool tainted = 10; repeated bytes approvers = 11; int64 not_after_millis = 12;
-  uint32 version = 13;                      // 1, or 2, which adds uses (18) and always sets it; an approver
+  uint32 version = 13;                      // 1; 2, which adds uses (18) and always sets it; 3, 2's fields for
+                                            // a mail or an address that a person's yes completes (QD-2011); 4,
+                                            // 2's fields and earlier (19), which it always sets; an approver
                                             // that does not know a version refuses it (owner decision 574)
   uint32 local_port = 14; int32 weight = 15; repeated string alpn = 16;  // daemon-built and rendered by
                                             // approvers, under request_sha256: the local port a socket_listen,
@@ -1256,6 +1260,23 @@ message ApprovalRequest {                   // body of an approval entry
                                             // as ApprovalDecision.uses, or for a template a smaller count of 2
                                             // or more, never a larger one; a version-1 request sets none
                                             // (16.6's multi-use row; owner decision 574)
+  ApprovalEarlierAct earlier = 19;          // version 4's: an act that the same run began, and that may already
+                                            // have been done, daemon-built and rendered as the fields above are
+}
+// An act of the same kind as the request's, which its run began and whose outcome isn't known
+// (DESIGN-COMPUTE.md §7.10). It names no text of that act: the run keeps none.
+message ApprovalEarlierAct {
+  bytes sidecar_id = 1;                     // the device that began it, or may have
+  int64 began_millis = 2;                   // when it began, 0 with evidence device_away
+  uint32 evidence = 3;                      // ApprovalEarlierEvidence
+  bool same = 4;                            // it is the request's action to the byte, and not only of its kind
+}
+enum ApprovalEarlierEvidence {
+  APPROVAL_EARLIER_EVIDENCE_UNSPECIFIED = 0;
+  APPROVAL_EARLIER_EVIDENCE_NO_RESULT = 1;  // the act's result isn't in the run's record
+  APPROVAL_EARLIER_EVIDENCE_UNCERTAIN = 2;  // it ended without an answer that says whether it was done
+  APPROVAL_EARLIER_EVIDENCE_DEVICE_AWAY = 3;  // the device didn't give the session up, so any act may be missing
+  APPROVAL_EARLIER_EVIDENCE_DONE = 4;       // it was done, and the run that asks learned of it only later
 }
 message ApprovalDecision {                  // inside §6 Signed, purpose approval; holds no run or agent id
   bytes approval_id = 1;
@@ -1337,6 +1358,8 @@ enum SidecarActionKind {                    // §5.4's order, new kinds appendin
   SIDECAR_ACTION_KIND_MAIL_UNSUBSCRIBE = 30;   // §15.9's confirmed one-click unsubscribe (QD-1753, QD-1861)
   SIDECAR_ACTION_KIND_DELIVERY_REVIEW = 31;   // DESIGN-COMPUTE.md §49.8, QD-1675, QD-1923
   SIDECAR_ACTION_KIND_THREADS_FINISH = 32;    // DESIGN-COMPUTE.md §36.12, QD-1923
+  SIDECAR_ACTION_KIND_GIT_REPOSITORY_USE = 33;  // an agent's use of an outside repository (DESIGN-COMPUTE.md §57.3)
+  SIDECAR_ACTION_KIND_GIT_PUSH = 34;          // one push to an outside git host (DESIGN-COMPUTE.md §57.3)
 }
 enum SidecarRisk { SIDECAR_RISK_UNSPECIFIED = 0; SIDECAR_RISK_NORMAL = 1; SIDECAR_RISK_HIGH = 2; }
 enum ApprovalVerdict { APPROVAL_VERDICT_UNSPECIFIED = 0; APPROVAL_VERDICT_APPROVE = 1; APPROVAL_VERDICT_DENY = 2; }

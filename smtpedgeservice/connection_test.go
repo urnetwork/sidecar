@@ -40,6 +40,27 @@ type testProofChannel struct {
 	change func(part *sidecar.SmtpProofPart)
 	// runs before a part goes when set; its error stands for the part's answer
 	before func(ctx context.Context, part *sidecar.SmtpProofPart) error
+	// How many octets of its parts' records the sender writes before it stops, 0 for all of them.
+	partRecordByteCount int
+}
+
+// A sender's end that stops in the middle of a part: past left octets of part records nothing more goes out, and the
+// stream stays open, so the prover waits for the edge's answer.
+type testStoppingConn struct {
+	net.Conn
+	left int
+}
+
+func (self *testStoppingConn) Write(p []byte) (int, error) {
+	if len(p) == 0 || p[0] != sidecar.SmtpProofRecordPart {
+		return self.Conn.Write(p)
+	}
+	if self.left < len(p) {
+		self.left = 0
+		return 0, errors.New("the sender stopped")
+	}
+	self.left -= len(p)
+	return self.Conn.Write(p)
 }
 
 func (self *testProofChannel) DiscloseShts(ctx context.Context, shts []byte) error {
@@ -140,7 +161,11 @@ func (self *edgeWorld) spliceFrom(networkId sidecar.Id, clientId sidecar.Id, sid
 		}
 		channel.w = self
 		channel.conn = sidecarEnd
-		channel.stream = sidecar.NewSmtpProofStream(sidecarEnd, result.GetSendId(), sidecar.DefaultSmtpSenderSettings(), nil)
+		var conn net.Conn = sidecarEnd
+		if 0 < channel.partRecordByteCount {
+			conn = &testStoppingConn{Conn: sidecarEnd, left: channel.partRecordByteCount}
+		}
+		channel.stream = sidecar.NewSmtpProofStream(conn, result.GetSendId(), sidecar.DefaultSmtpSenderSettings(), nil)
 		splice.proofResult, splice.err = prover.SendSmtp(self.ctx, channel.stream, job, channel)
 	}()
 	<-served

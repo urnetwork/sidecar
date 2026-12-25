@@ -242,6 +242,9 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 				// RECORD.md section 18
 				DepositInterval:            5 * time.Minute,
 				DepositByteCount:           1024 * 1024,
+				RefusedEntryCount:          1024,
+				RefusedByteCount:           64 * 1024 * 1024,
+				RefusedAge:                 30 * 24 * time.Hour,
 				ReadBodyByteCount:          1024 * 1024,
 				ReadBodyWholeByteCount:     2 * 1024 * 1024,
 				ReadAgentVersion2ByteCount: 8*1024*1024 + 64*1024,
@@ -471,6 +474,7 @@ func TestDefaultSettingsTheDesignLeavesOpen(t *testing.T) {
 	wantLocal := SidecarLocalSettings{
 		AppGroupLookInterval:   time.Minute,
 		IdleExitTimeout:        10 * time.Minute,
+		UnfinishedEnclaveHold:  24 * time.Hour,
 		RequestByteCount:       4 * 1024 * 1024,
 		RequestTimeout:         30 * time.Second,
 		FirstPort:              17000,

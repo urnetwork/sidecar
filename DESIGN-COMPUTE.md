@@ -23339,7 +23339,7 @@ ur tune forget <id>                     removes a tuning and its ledger from thi
 
 ### 55.16 From another device
 
-*Written in the core, not compiled yet and in no app (2026-12-24).* From ur.io or any app the person picks one of their other computers, sees its models, tunings and results, starts one there, stops it, goes on, and uses what it found. Before Start the page says which computer it is, the model and the likely cost.
+*Taken by the lead ([owner decision 1291](DESIGN.md#od-1291)). Written in the core, not compiled yet and in no app (2026-12-24).* From ur.io or any app the person picks one of their other computers, sees its models, tunings and results, starts one there, stops it, goes on, and uses what it found. Before Start the page says which computer it is, the model and the likely cost.
 
 - **The way there** is the management link that the person opens to that computer's Harness (§7.10), so every rule for who may open one holds. Another member, an agent and a program are refused. A phone serves no such link.
 - **What stays there.** The computer keeps its keys and a price entered for one, plays the runs, and holds its own limit: at most what was used plus the most it expects itself. Sending a result and removing a tuning are done on the computer that ran it.
@@ -23954,6 +23954,7 @@ Decided by the owner (CO-197): a Go app is a caller of its own, neither the pers
 - **Serving strangers.** While it publishes to anyone outside the network, it counts as a tainted run (§7.8): it reads and writes its own folder and answers its visitors, and each outward act or spend waits for the person.
 - **Built by an agent,** a Go app the agent runs has no more than that run's own permissions, taint included, until the person approves the file for themselves.
 - **Spending.** Models, search and enclaves draw on the person's balance only under a daily budget the person sets, zero until then.
+- **On ur.io** exactly two of these acts ask for the person's passkey: publishing a Go app's address, and setting its daily budget ([owner decision 1294](DESIGN.md#od-1294), the lead's; Go apps are in no app yet, 2026-12-24).
 
 ### 58.7 The API on a phone, step by step (CO-195)
 
@@ -24773,7 +24774,7 @@ Every D- item, 709 in all, all proposed but D-JJ-1 and D-MANY-7, which the owner
 | D-TUNE-8 | §55 | "Held out" means the tasks are newer than the settings; every report names the tasks' date. *(proposed; in the core)* |
 | D-TUNE-9 | §55 | A Google plan and attached harnesses can't be tuned, and the app says so. *(proposed; in the core)* |
 | D-TUNE-10 | §55 | Settings that solve fewer careful tasks than the release's are never better. A person's tuning counts `planted` and `unknown` together, a claim's repeat counts each by itself, and every verdict shows the counts. *(proposed; in the core)* |
-| D-TUNE-11 | §55 | A person can tune on another computer of theirs from ur.io and every app, over the management link. That computer keeps its keys and holds its own limit, and starts nothing that could cost more than the person was shown (55.16). *(proposed; written, not compiled yet)* |
+| D-TUNE-11 | §55 | A person can tune on another computer of theirs from ur.io and every app, over the management link. That computer keeps its keys and holds its own limit, and starts nothing that could cost more than the person was shown (55.16). *([owner decision 1291](DESIGN.md#od-1291); written, not compiled yet)* |
 | D-OWN-1 | §56 | A person may connect their own API key for Anthropic, OpenAI, Google, xAI and OpenRouter, and for any OpenAI-compatible address, and use it for agents, tuning and, by a switch that is off at first, other harnesses ([owner decision 1136](DESIGN.md#od-1136)). Replaces Q-GW-4's answer. *(proposed; in the core)* |
 | D-OWN-2 | §56 | A key is a record of its own, sealed to the person's own devices like a plan's login, and entered only by a person. What a removed device wrote of it doesn't count ([owner decision 1135](DESIGN.md#od-1135)). *(proposed; in the core)* |
 | D-OWN-3 | §56 | The providers' hosts, error codes and disclosures ship in the core. No compute policy is needed. A verified one can only take away, and what it took away stays away. *(proposed; in the core)* |

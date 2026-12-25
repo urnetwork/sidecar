@@ -87,6 +87,11 @@ func HeaderStateFromBits(bits []Bit, literalCount int) *HeaderState {
 	return state
 }
 
+// H1's printable octets, SP through ~.
+var headerPrintable = NewOctetSet(func(value byte) bool {
+	return ' ' <= value && value <= '~'
+})
+
 // Indicators of the octets the scan reads, made once per octet.
 type headerOctet struct {
 	decoder *OctetDecoder
@@ -116,6 +121,34 @@ func headerOctets(builder Builder, content []Octet) []*headerOctet {
 		octets[i] = entry
 	}
 	return octets
+}
+
+// Whether a name starts at start and holds literal's first count octets there: BitAndAll of the name start
+// and each octet's match, every match made first as headerMatches makes them, the private ones gathered
+// in scratch, which it returns for the next call.
+func headerLiteralAt(builder Builder, scratch []Wire, nameStart Bit, octets []*headerOctet, start int, literal *HeaderLiteral, count int) (Bit, []Wire) {
+	private := scratch[:0]
+	zero := nameStart.isZero()
+	if !zero && !nameStart.isOne() {
+		private = append(private, nameStart.wire)
+	}
+	for j := range count {
+		bit := octets[start+j].decoder.Matches(builder, literal.Octets[j], literal.Folded)
+		switch {
+		case bit.isZero():
+			zero = true
+		case bit.isOne():
+		default:
+			private = append(private, bit.wire)
+		}
+	}
+	switch {
+	case zero:
+		return PublicBit(false), private
+	case len(private) == 0:
+		return PublicBit(true), private
+	}
+	return PrivateBit(AndAll(builder, private...)), private
 }
 
 // Whether content from start holds literal's first count octets, as the scan compares them.
@@ -169,9 +202,7 @@ func ScanHeaderRecord(builder Builder, rules *HeaderRules, content []Octet, in *
 	inLf := headerPosIs(builder, in.Pos, HeaderPosLf)
 	for i, octet := range octets {
 		// H1: HTAB, SP through ~, CR or LF; printable is rows 2 to 7 less DEL
-		printable := octet.decoder.In(builder, func(value byte) bool {
-			return ' ' <= value && value <= '~'
-		})
+		printable := octet.decoder.InSet(builder, headerPrintable)
 		AssertBitOne(builder, BitXorAll(builder, octet.tab, printable, octet.cr, octet.lf))
 		// H2: LF exactly after CR, across the boundary by in's pos
 		previousCr := inCr
@@ -219,6 +250,7 @@ func ScanHeaderRecord(builder Builder, rules *HeaderRules, content []Octet, in *
 	// H5: each literal at each name start, whole inside the record or running off its end
 	full := make([][]Bit, literalCount)
 	partial := make([][]Bit, literalCount)
+	var scratch []Wire
 	for l := range rules.Literals {
 		literal := &rules.Literals[l]
 		full[l] = make([]Bit, n)
@@ -232,9 +264,9 @@ func ScanHeaderRecord(builder Builder, rules *HeaderRules, content []Octet, in *
 			count := len(literal.Octets)
 			if n < i+count {
 				count = n - i
-				partial[l][i] = BitAndAll(builder, append([]Bit{nameStart[i]}, headerMatches(builder, octets, i, literal, count)...)...)
+				partial[l][i], scratch = headerLiteralAt(builder, scratch, nameStart[i], octets, i, literal, count)
 			} else {
-				full[l][i] = BitAndAll(builder, append([]Bit{nameStart[i]}, headerMatches(builder, octets, i, literal, count)...)...)
+				full[l][i], scratch = headerLiteralAt(builder, scratch, nameStart[i], octets, i, literal, count)
 			}
 		}
 	}
@@ -392,30 +424,53 @@ func assertFormAt(builder Builder, content []Octet, match []Bit, form string) {
 			AssertBitZero(builder, match[i])
 		}
 	}
-	for k := range n {
-		active := PublicBit(false)
-		var expected [8]Bit
-		for b := range expected {
-			expected[b] = PublicBit(false)
+	// each sum on a wire with its public part beside it, so the inner loop is plain XORs of wires
+	type sum struct {
+		wire    Wire
+		private bool
+		public  uint64
+	}
+	bitOf := func(s *sum) Bit {
+		switch {
+		case !s.private:
+			return Bit{public: true, value: s.public}
+		case s.public == 1:
+			return PrivateBit(Not(builder, s.wire))
 		}
-		for j := 0; j < m && j <= k; j += 1 {
-			i := k - j
-			if n < i+m || match[i].isZero() {
+		return PrivateBit(s.wire)
+	}
+	for k := range n {
+		var active sum
+		var expected [8]sum
+		for i := max(0, k-m+1); i <= k; i += 1 {
+			bit := match[i]
+			if n < i+m || bit.isZero() {
 				continue
 			}
-			active = BitXor(builder, active, match[i])
+			octet := form[k-i]
+			if bit.public {
+				active.public ^= 1
+				for b := range expected {
+					expected[b].public ^= uint64(octet>>b) & 1
+				}
+				continue
+			}
+			active.wire = Xor(active.wire, bit.wire)
+			active.private = true
 			for b := range expected {
-				if form[j]>>b&1 == 1 {
-					expected[b] = BitXor(builder, expected[b], match[i])
+				if octet>>b&1 == 1 {
+					expected[b].wire = Xor(expected[b].wire, bit.wire)
+					expected[b].private = true
 				}
 			}
 		}
-		if active.isZero() {
+		activeBit := bitOf(&active)
+		if activeBit.isZero() {
 			continue
 		}
 		bits := content[k].Bits(builder)
 		for b := range bits {
-			AssertBitsNand(builder, active, BitXor(builder, bits[b], expected[b]))
+			AssertBitsNand(builder, activeBit, BitXor(builder, bits[b], bitOf(&expected[b])))
 		}
 	}
 }
@@ -429,6 +484,7 @@ func scanFromLine(builder Builder, rules *HeaderRules, content []Octet, octets [
 	assertFormAt(builder, content, match, rules.FromPrefix)
 	// whether octet k is at or past the value's start, prefix octets after the match: a sum, there being one
 	// match at most
+	localSet := NewOctetSet(rules.Local)
 	started := make([]Bit, n)
 	sum := PublicBit(false)
 	for k := range n {
@@ -454,7 +510,7 @@ func scanFromLine(builder Builder, rules *HeaderRules, content []Octet, octets [
 
 		lt := octet.decoder.Is(builder, '<')
 		at := octet.decoder.Is(builder, '@')
-		local := octet.decoder.In(builder, rules.Local)
+		local := octet.decoder.InSet(builder, localSet)
 		// the phrase: before the first "<", of SP and the local set
 		phrase := BitAnd(builder, value, BitNot(builder, ltSeen))
 		AssertBitImplies(builder, phrase, BitXorAll(builder, octet.space, local, lt))

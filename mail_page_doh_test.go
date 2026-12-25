@@ -113,6 +113,7 @@ func TestMailPageDohTakesOnlyAnAnswerToTheQuestion(t *testing.T) {
 				testMailPageReply(w, testMailPageAnswer(t, query, nil))
 			})
 			settings := DefaultMailPageDohSettings()
+			settings.Client = &http.Client{}
 			// a clock nothing advances: the next resolver is asked because the one before failed, never for its time
 			clock := newMailReceiverTestClock()
 			ask := func(urls ...string) ([]byte, bool) {
@@ -144,6 +145,7 @@ func TestMailPageDohAsksTheNextResolverBesideASilentOne(t *testing.T) {
 		testMailPageReply(w, testMailPageAnswer(t, query, nil))
 	})
 	settings := DefaultMailPageDohSettings()
+	settings.Client = &http.Client{}
 	settings.Urls = []string{silent.URL, second.URL}
 	clock := newMailReceiverTestClock()
 	start := clock.Now()
