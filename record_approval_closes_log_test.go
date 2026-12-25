@@ -332,8 +332,12 @@ func TestRecordDecisionFindsItsRequestBehindAnothers(t *testing.T) {
 	if !ok || !bytes.Equal(entry.Header.Header.GetActionId(), request.Request.GetActionId()) {
 		t.Errorf("the decision is not filed under its request's action: %+v", entry)
 	}
+	want, err := sidecar.ParseStoredApprovalDecision(decision)
+	if err != nil {
+		t.Fatal(err)
+	}
 	decided, err := requesterRecord.Approvals().Decision(t.Context(), request.ApprovalId())
-	if err != nil || !bytes.Equal(decided.Bytes, decision) {
+	if err != nil || !proto.Equal(decided.Signed, want.Signed) || !bytes.Equal(decided.Bytes, want.Bytes) {
 		t.Errorf("the requester reads %+v, %v", decided, err)
 	}
 }
