@@ -214,7 +214,9 @@ func TestWhatWaitedComesOntoAnIslandNamedTheNetworksStore(t *testing.T) {
 		// the world's log names this device the holder, as the person did on the island
 		device := newStorageJoinTestDevice(t, world.net.networkId, world.holder)
 		device.ownIsland(world.net)
+		device.sidecar.installStorageJoinHolder()
 		if err := device.sidecar.updateStorageStateRecord(func(record *StorageStateRecord) {
+			record.StoreInUse = &storageStateStoreRef{Mode: StorageModeNetwork, HolderId: &thisId, GenesisSha256: genesis}
 			if began {
 				record.StoresOwn = []storageStateOwnStore{{Directory: bytes.Repeat([]byte{2}, 32), GenesisSha256: genesis, LeftSha256: leftGenesis}}
 			}
@@ -223,6 +225,7 @@ func TestWhatWaitedComesOntoAnIslandNamedTheNetworksStore(t *testing.T) {
 		}
 		device.sidecar.RefreshCurrentStore()
 		device.sidecar.SetCurrentStoreGenesis(genesis)
+		device.sidecar.RefreshCurrentStore()
 		merge, err := device.sidecar.StorageMigrations().Propose(t.Context(), &StorageMigrationProposal{
 			MigrationId: NewId(), Reason: SidecarMigrationDesignated,
 			Source:       StorageStoreRef{Mode: StorageModeIsland, HolderId: &thisId, GenesisSha256: bytes.Repeat([]byte{3}, 32)},
