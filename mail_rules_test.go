@@ -26,10 +26,10 @@ func TestMailRulesHeldByWhoHasAnAddress(t *testing.T) {
 		{name: "a document that says nothing of mail", features: AuthFeatureMailRules, policy: `{ "grants": [
 			{ "src": ["autogroup:member"], "dst": ["*"], "allow": ["*"] } ] }`},
 		{name: "a document that gives dana one name", policy: `{ "grants": [
-			{ "src": ["dana@team.example"], "dst": ["mail:hello"], "allow": ["send", "listen"] } ] }`, dana: true},
+			{ "src": ["user:dana@team.example"], "dst": ["mail:hello"], "allow": ["send", "listen"] } ] }`, dana: true},
 		{name: "a document that lets all send as a name and dana alone have it", policy: `{ "grants": [
 			{ "src": ["autogroup:member"], "dst": ["mail:hello"], "allow": ["send"] },
-			{ "src": ["dana@team.example"], "dst": ["mail:hello"], "allow": ["listen"] } ] }`, dana: true},
+			{ "src": ["user:dana@team.example"], "dst": ["mail:hello"], "allow": ["listen"] } ] }`, dana: true},
 	} {
 		world := newAclCompileWorld("who has an address")
 		world.authFeatures = c.features
