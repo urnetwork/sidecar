@@ -3,7 +3,8 @@
 // BOUNCE-1's part on the device (DESIGN-THIRD-PASS.md entry 5, part G) on MAIL-M8-01's burner world: each act that
 // deletes a Burner address has DNS refuse its label's mail, a pause none; what is sent is a statement a server can
 // verify that holds the label and never the site or the name; a burn made offline, by another device or before a
-// server lost its records is published by a later pass; and api's pace is kept. Every name is synthetic.
+// server lost its records is published by a later pass; api's pace is kept; and a label refused at the word of a device
+// whose address it isn't is taken back by one of its member's or an Owner's. Every name is synthetic.
 
 package sidecar
 
@@ -34,6 +35,8 @@ type testMailBurnedApi struct {
 	stateLock  sync.Mutex
 	statements [][]byte
 	published  map[string]bool
+	// the labels whose burn by this device was taken back, which it can't burn again
+	refused map[string]bool
 	// what the next calls answer in place of publishing; nil publishes
 	err error
 	// how many new labels there is room for, below zero for no bound
@@ -47,6 +50,7 @@ func newTestMailBurnedApi(t *testing.T, world *mailBurnerTestWorld) *testMailBur
 		networkId: world.client.networkId,
 		signer:    newTestMailOutboxSigner(world.device),
 		published: map[string]bool{},
+		refused:   map[string]bool{},
 		room:      -1,
 	}
 	binding, _, err := world.client.bound()
@@ -59,8 +63,8 @@ func newTestMailBurnedApi(t *testing.T, world *mailBurnerTestWorld) *testMailBur
 	return api
 }
 
-func (self *testMailBurnedApi) publish(ctx context.Context, labels []string) ([]string, error) {
-	statement, err := SignMailBurned(self.networkId, self.signer.sidecarId, labels, self.signer.sign)
+func (self *testMailBurnedApi) publish(ctx context.Context, labels []string, takenBack bool) (*MailBurnedResult, error) {
+	statement, err := SignMailBurned(self.networkId, self.signer.sidecarId, labels, takenBack, self.signer.sign)
 	if err != nil {
 		return nil, err
 	}
@@ -70,13 +74,22 @@ func (self *testMailBurnedApi) publish(ctx context.Context, labels []string) ([]
 	if self.err != nil {
 		return nil, self.err
 	}
-	verified, err := VerifyMailBurned(statement, self.signer.publicKey(), self.networkId, self.signer.sidecarId)
-	if err != nil {
+	verified, verifiedTakenBack, err := VerifyMailBurned(statement, self.signer.publicKey(), self.networkId, self.signer.sidecarId)
+	if err != nil || verifiedTakenBack != takenBack {
 		self.t.Errorf("the server refuses the statement: %v", err)
 		return nil, err
 	}
-	answer := []string{}
+	answer := &MailBurnedResult{Published: []string{}}
 	for _, label := range verified {
+		if takenBack {
+			delete(self.published, label)
+			answer.TakenBack = append(answer.TakenBack, label)
+			continue
+		}
+		if self.refused[label] {
+			answer.TakenBack = append(answer.TakenBack, label)
+			continue
+		}
 		if !self.published[label] {
 			if self.room == 0 {
 				continue
@@ -84,7 +97,7 @@ func (self *testMailBurnedApi) publish(ctx context.Context, labels []string) ([]
 			self.room -= 1
 			self.published[label] = true
 		}
-		answer = append(answer, label)
+		answer.Published = append(answer.Published, label)
 	}
 	return answer, nil
 }
@@ -205,7 +218,7 @@ func TestMailBurnedStatementHoldsNoSite(t *testing.T) {
 		}
 	}
 	// its fields, so one added later is looked at here
-	if fields := (&protocol.MailBurned{}).ProtoReflect().Descriptor().Fields(); fields.Len() != 3 {
+	if fields := (&protocol.MailBurned{}).ProtoReflect().Descriptor().Fields(); fields.Len() != 4 {
 		t.Errorf("MailBurned has %d fields", fields.Len())
 	}
 	for _, line := range world.log.snapshot() {
@@ -331,25 +344,159 @@ func TestMailBurnedKeepsTheServersPace(t *testing.T) {
 	}
 }
 
+// Binds the labels the zone shows refused, as a pass that read it does.
+func testMailBounceShown(t *testing.T, world *mailBurnerTestWorld, labels ...string) {
+	t.Helper()
+	binding, _, err := world.client.bound()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bound := *binding
+	bound.BouncingLabels = labels
+	world.client.Bind(&bound)
+}
+
+// A label DNS refuses mail at though its member deleted nothing takes mail again at the next pass; one that is burned,
+// and one no record holds, stay as they are. A burn of that label later is published again.
+func TestMailLabelNobodyBurnedTakesMailAgain(t *testing.T) {
+	world := newMailBurnerTestWorld(t)
+	api := newTestMailBurnedApi(t, world)
+	ctx := context.Background()
+	live := testMailBounceBurner(t, world, "shop.example.org")
+	paused := testMailBounceBurner(t, world, "news.example.net")
+	burned := testMailBounceBurner(t, world, "old.example.com")
+	if err := world.client.PauseBurner(ctx, paused.Address, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := world.client.Burn(ctx, burned.Address); err != nil {
+		t.Fatal(err)
+	}
+	// another device of the network has DNS refuse the first two, and a label nobody has
+	refused := []string{live.Label, paused.Label, burned.Label, "zebra-9999"}
+	api.stateLock.Lock()
+	for _, label := range refused {
+		api.published[label] = true
+	}
+	api.stateLock.Unlock()
+	testMailBounceShown(t, world, refused...)
+	if count, err := world.client.TakeBackUnburnedLabels(ctx); err != nil || count != 2 {
+		t.Fatalf("took back %d: %v", count, err)
+	}
+	left := []string{burned.Label, "zebra-9999"}
+	slices.Sort(left)
+	if _, published := api.state(); !slices.Equal(published, left) {
+		t.Fatalf("dns still refuses %v", published)
+	}
+	if !world.resolve(live.Address).Known {
+		t.Fatal("the live label stopped receiving")
+	}
+
+	// the zone shows what is left, and nothing more is asked
+	testMailBounceShown(t, world, left...)
+	calls, _ := api.state()
+	if count, err := world.client.TakeBackUnburnedLabels(ctx); err != nil || count != 0 {
+		t.Fatalf("the next pass took back %d: %v", count, err)
+	}
+	if again, _ := api.state(); again != calls {
+		t.Fatal("the next pass asked again")
+	}
+	if err := world.client.Burn(ctx, live.Address); err != nil {
+		t.Fatal(err)
+	}
+	if _, published := api.state(); !slices.Contains(published, live.Label) {
+		t.Fatalf("a burn after a take-back: %v", published)
+	}
+}
+
+// A refusal holds the next take-back for an hour and no burn; and a label whose burn by this device was taken back isn't
+// asked for at every pass.
+func TestMailTakeBackWaitsAloneAndEnds(t *testing.T) {
+	world := newMailBurnerTestWorld(t)
+	api := newTestMailBurnedApi(t, world)
+	ctx := context.Background()
+	live := testMailBounceBurner(t, world, "shop.example.org")
+	burned := testMailBounceBurner(t, world, "old.example.com")
+	testMailBounceShown(t, world, live.Label)
+	api.set(&SidecarApiError{Route: sidecarMailBurnedRoute, Status: http.StatusForbidden, Code: "mail_burned_refused"}, -1)
+	if _, err := world.client.TakeBackUnburnedLabels(ctx); err == nil {
+		t.Fatal("no refusal")
+	}
+	api.set(nil, -1)
+	if count, err := world.client.TakeBackUnburnedLabels(ctx); err != nil || count != 0 {
+		t.Fatalf("took back %d within the hour: %v", count, err)
+	}
+	api.stateLock.Lock()
+	api.refused[burned.Label] = true
+	api.stateLock.Unlock()
+	if err := world.client.Burn(ctx, burned.Address); err != nil {
+		t.Fatal(err)
+	}
+	calls, published := api.state()
+	if calls != 2 || len(published) != 0 {
+		t.Fatalf("%d calls published %v", calls, published)
+	}
+	if count, err := world.client.PublishBurnedLabels(ctx); err != nil || count != 0 {
+		t.Fatalf("the next pass published %d: %v", count, err)
+	}
+	if again, _ := api.state(); again != calls {
+		t.Fatal("asked again for a label it may not burn")
+	}
+	world.clock.now = world.clock.now.Add(DefaultMailBurnerSettings().BounceRefusedInterval)
+	if count, err := world.client.TakeBackUnburnedLabels(ctx); err != nil || count != 1 {
+		t.Fatalf("an hour later: %d, %v", count, err)
+	}
+}
+
+// What an agent's mail_alias_delete calls reaches no Burner address, however it names one, and asks DNS for nothing.
+func TestMailAliasDeletionReachesNoBurnerAddress(t *testing.T) {
+	world := newMailBurnerTestWorld(t)
+	api := newTestMailBurnedApi(t, world)
+	ctx := context.Background()
+	created := testMailBounceBurner(t, world, "shop.example.org")
+	localPart, _, _ := strings.Cut(created.Address, "@")
+	for _, name := range []string{created.Address, created.Label, localPart, localPart + "@" + created.Label, "@" + created.Label, localPart + "." + created.Label} {
+		world.gate.forgetUses()
+		if err := world.client.DeleteAlias(ctx, name, MailConfigActionArgs{}); err == nil {
+			t.Errorf("%q deleted an address", name)
+		}
+	}
+	if !world.resolve(created.Address).Known {
+		t.Error("the burner no longer receives")
+	}
+	if _, err := world.client.PublishBurnedLabels(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if calls, published := api.state(); calls != 0 || len(published) != 0 {
+		t.Errorf("%d calls published %v", calls, published)
+	}
+}
+
 // A verifier takes the signer's own statement for its own network and nothing else.
 func TestVerifyMailBurnedRefusesWhatIsNoStatement(t *testing.T) {
 	networkId, sidecarId, other := NewId(), NewId(), NewId()
 	signer := newTestMailOutboxSigner(sidecarId)
-	statement, err := SignMailBurned(networkId, sidecarId, []string{"otter-4821", "heron-0007", "otter-4821"}, signer.sign)
+	statement, err := SignMailBurned(networkId, sidecarId, []string{"otter-4821", "heron-0007", "otter-4821"}, false, signer.sign)
 	if err != nil {
 		t.Fatal(err)
 	}
-	labels, err := VerifyMailBurned(statement, signer.publicKey(), networkId, sidecarId)
-	if err != nil || !slices.Equal(labels, []string{"heron-0007", "otter-4821"}) {
-		t.Fatalf("%v: %v", labels, err)
+	labels, takenBack, err := VerifyMailBurned(statement, signer.publicKey(), networkId, sidecarId)
+	if err != nil || takenBack || !slices.Equal(labels, []string{"heron-0007", "otter-4821"}) {
+		t.Fatalf("%v, %t: %v", labels, takenBack, err)
 	}
-	if _, err := VerifyMailBurned(statement, signer.publicKey(), other, sidecarId); !errors.Is(err, ErrMailBurnedMismatch) {
+	statementBack, err := SignMailBurned(networkId, sidecarId, []string{"otter-4821"}, true, signer.sign)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if labels, takenBack, err := VerifyMailBurned(statementBack, signer.publicKey(), networkId, sidecarId); err != nil || !takenBack || len(labels) != 1 {
+		t.Errorf("a take-back: %v, %t: %v", labels, takenBack, err)
+	}
+	if _, _, err := VerifyMailBurned(statement, signer.publicKey(), other, sidecarId); !errors.Is(err, ErrMailBurnedMismatch) {
 		t.Errorf("another network: %v", err)
 	}
-	if _, err := VerifyMailBurned(statement, signer.publicKey(), networkId, other); !errors.Is(err, ErrMailBurnedMismatch) {
+	if _, _, err := VerifyMailBurned(statement, signer.publicKey(), networkId, other); !errors.Is(err, ErrMailBurnedMismatch) {
 		t.Errorf("another sidecar: %v", err)
 	}
-	if _, err := VerifyMailBurned(statement, newTestMailOutboxSigner(sidecarId).publicKey(), networkId, sidecarId); err == nil {
+	if _, _, err := VerifyMailBurned(statement, newTestMailOutboxSigner(sidecarId).publicKey(), networkId, sidecarId); err == nil {
 		t.Error("another key")
 	}
 	tooMany := []string{}
@@ -366,7 +513,7 @@ func TestVerifyMailBurnedRefusesWhatIsNoStatement(t *testing.T) {
 		"the mail host":      {"mx"},
 		"a five digit label": {"otter-48211"},
 	} {
-		if _, err := SignMailBurned(networkId, sidecarId, labels, signer.sign); !errors.Is(err, ErrMailBurnedMalformed) {
+		if _, err := SignMailBurned(networkId, sidecarId, labels, false, signer.sign); !errors.Is(err, ErrMailBurnedMalformed) {
 			t.Errorf("signed %s: %v", name, err)
 		}
 		// a device that signs it all the same
@@ -382,7 +529,7 @@ func TestVerifyMailBurnedRefusesWhatIsNoStatement(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := VerifyMailBurned(encoded, signer.publicKey(), networkId, sidecarId); !errors.Is(err, ErrMailBurnedMalformed) {
+		if _, _, err := VerifyMailBurned(encoded, signer.publicKey(), networkId, sidecarId); !errors.Is(err, ErrMailBurnedMalformed) {
 			t.Errorf("verified %s: %v", name, err)
 		}
 	}
