@@ -344,11 +344,9 @@ func (self *GoApps) reconcileApp(ctx context.Context, deviceId Id, record *goApp
 			}
 		}
 		if live.run.agent == nil {
-			grants, err := self.grants(ctx, record.Key, live.file.Sha256)
-			if err != nil {
+			if err := self.readLiveGrants(ctx, record.Key, live); err != nil {
 				return err
 			}
-			self.applyGrants(ctx, live, grants)
 		}
 	}
 	if keep == nil || last != nil && last.kept != nil && last.kept.AtMillis == keep.AtMillis || last != nil && last.kept == nil && keep.AtMillis <= last.startedMillis {
