@@ -270,7 +270,9 @@ func TestUrProgramSaysWhatAScheduleWaitsFor(t *testing.T) {
 	note := func(schedule sidecar.ProgramListSchedule) string {
 		schedule.Trigger, schedule.Zone, schedule.Runner, schedule.LastTime = "daily 07:00", "America/Chicago", runner.String(), last
 		row := &sidecar.ProgramListRow{Id: id, Name: "Digest", Trusted: true, Schedule: &schedule}
-		if text := urProgramRowText(row); schedule.Paused && !strings.Contains(text, "  paused") || schedule.WaitsOn != "" && strings.Contains(text, schedule.WaitsOn) {
+		// one that was turned off while it was paused is off, and its row says that alone
+		isPaused := schedule.Paused && schedule.State != sidecar.ProgramStateOff
+		if text := urProgramRowText(row); strings.Contains(text, "  paused") != isPaused || schedule.WaitsOn != "" && strings.Contains(text, schedule.WaitsOn) {
 			t.Errorf("the row of %+v: %q", schedule, text)
 		}
 		return urProgramScheduleNote(row)

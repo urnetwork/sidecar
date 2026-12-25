@@ -60,6 +60,8 @@ type EnclaveSummary struct {
 	// Its pill, empty where no policy is current, and that its switch is off: it then takes no new task.
 	Tier    ModelTier `json:"tier,omitempty"`
 	TierOff bool      `json:"tier_off,omitempty"`
+	// The settings don't say yet that this incarnation runs (FinishEnclaveStarts).
+	unsaved bool
 }
 
 // The saved cards for this member only. A nonempty name must resolve uniquely.
@@ -148,6 +150,7 @@ func (self *EnclaveSettingsStore) summaries(ctx context.Context, name string, lo
 		if len(file.Incarnations) > 0 {
 			last := file.Incarnations[len(file.Incarnations)-1]
 			card.Incarnation, card.SidecarId = last.Incarnation, last.SidecarId
+			card.unsaved = last.Step != EnclaveStepRunning
 			hash := EnclaveBootstrapSha256(last.Bootstrap)
 			hashes[file.EnclaveId] = hash[:]
 		}

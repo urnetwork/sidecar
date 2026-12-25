@@ -603,12 +603,23 @@ func (self *EvsRepo) Restore(ctx context.Context) error {
 }
 
 // §11.12's shred: Delete with now, never restorable, then the repo's keys, MLS state and pins here go (§10.8:
-// members drop its keys).
+// members drop its keys). Keys of the repo in another log than the deletion went to stay.
 func (self *EvsRepo) Shred(ctx context.Context) error {
+	// read first: this device may follow another log by the time evs has taken the deletion
+	var log []byte
+	if self.client.args.Config != nil {
+		log = gkmStateLog(self.client.args.Config())
+	}
 	if err := self.Delete(ctx, true); err != nil {
 		return err
 	}
-	if err := self.client.args.Gkm.ForgetRepo(ctx, self.repoId); err != nil {
+	var err error
+	if forgetter, ok := self.client.args.Gkm.(GkmLogForgetter); ok && log != nil {
+		err = forgetter.ForgetRepoIn(ctx, self.repoId, log)
+	} else {
+		err = self.client.args.Gkm.ForgetRepo(ctx, self.repoId)
+	}
+	if err != nil {
 		return fmt.Errorf("evs: the repo's keys: %w", err)
 	}
 	return self.client.pins.Forget(self.repoId)
