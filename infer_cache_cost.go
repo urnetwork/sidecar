@@ -72,6 +72,14 @@ func inferQuoteCache(entry *InferCatalogEntry, off bool, measuredTee bool) infer
 	return quote
 }
 
+// Whether what this device settles names a write at the longer lifetime for
+// what it cost. Messages' usage counts each lifetime's writes. The other forms
+// give one count for all, which prices them right only where both cost the
+// same; the broker takes nobody's word for the rest (§50.9).
+func (self inferCacheQuote) settlesLonger(api InferApiForm) bool {
+	return api == InferApiMessages || self.long > 0 && self.extended <= self.write
+}
+
 // Use the first history that has observations. Measure every gap
 // start-to-start. Never mix program and run samples in the same estimate.
 func (self inferCacheQuote) estimate(run, program []time.Duration, prior inferCacheFrequency) inferCacheFrequency {
