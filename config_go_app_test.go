@@ -108,7 +108,7 @@ func TestAGoAppsDelegationIsAMembersOwn(t *testing.T) {
 		t.Error("a Go app's sidecar signed a Delegation")
 	}
 	net.fold(net.owner, net.n, net.log.State().Base().GetConfigVersion()+1)
-	if again := net.startGoApp(delegation, "notes 2"); net.log.State().Delegation(delegation.id).GetAdmissions() != 2 || !net.log.State().aclGoAppAdmission(again.sidecarId) {
+	if again := net.startGoApp(delegation, "notes 2"); net.log.State().Delegation(delegation.id).GetAdmissions() != 2 || !net.log.State().GoAppAdmitted(again.sidecarId) {
 		t.Error("the Delegation is another one after a base")
 	}
 	net.everyReaderAgrees()
@@ -195,6 +195,52 @@ func TestAGoAppHoldsItsGrantsAlone(t *testing.T) {
 	}
 	if deviceId, ok := acl.GoAppDevice(second.sidecarId); !ok || deviceId != net.owner.sidecarId || !acl.IsGoAppSidecar(second.sidecarId) || acl.IsGoAppSidecar(net.owner.sidecarId) {
 		t.Errorf("the device it runs on: %s, %v", deviceId, ok)
+	}
+	net.everyReaderAgrees()
+}
+
+// A person who loses a repo loses it for their Go apps, though the grant to the Go app's tag stands; and while the device
+// is suspended, or Go apps are off, no new key is sealed to the Delegation either.
+func TestAGoAppLosesWhatItsPersonLoses(t *testing.T) {
+	net := newTestConfigNet(t)
+	repoId := net.createGeneralRepo("shared")
+	member, laptop := net.consentedMember("m")
+	give := func(subject Id) {
+		net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_GRANT, &protocol.RepoGrant{Header: net.header(), RepoId: repoId.Bytes(), Subject: subject.Bytes(), Role: protocol.RepoGrantRole_REPO_GRANT_ROLE_WRITER})
+	}
+	delegation := net.allowGoApp(laptop, "notes", member, 4)
+	process := net.startGoApp(delegation, "notes 1")
+	expect := func(label string, reads bool) {
+		t.Helper()
+		if rights := net.goAppRights(process, repoId); (rights != 0) != reads {
+			t.Errorf("%s: rights %b", label, rights)
+		}
+		holders, err := KeyHolders(net.log.State(), repoId, time.UnixMilli(net.timeMs))
+		if err != nil || holders.Contains(GkmHolderDelegation, delegation.id) != reads || holders.Contains(GkmHolderAgent, process.sidecarId.Bytes()) {
+			t.Errorf("%s: the holders %v, %v", label, holders, err)
+		}
+	}
+	give(delegation.tagIds[0])
+	expect("the Go app's grant alone", false)
+	give(member)
+	expect("the person's too", true)
+
+	suspendId := aclTestSuspendId("go app's device")
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SUSPEND, &bridge.Suspend{Header: net.header(), Subject: laptop.sidecarId.Bytes(), SuspendId: suspendId})
+	expect("suspended", false)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_UNSUSPEND, &bridge.Unsuspend{Header: net.header(), Subject: laptop.sidecarId.Bytes(), SuspendId: suspendId})
+	expect("not suspended any more", true)
+	for _, mode := range []protocol.GoAppsMode{protocol.GoAppsMode_GO_APPS_MODE_OFF, protocol.GoAppsMode_GO_APPS_MODE_ON} {
+		version := net.log.State().Base().GetConfigVersion() + 1
+		net.source.settings[[sha256.Size]byte(testConfigHeadSha256(version))] = &protocol.ServiceSettings{GoApps: mode}
+		net.fold(net.owner, net.n, version)
+		expect(mode.String(), mode == protocol.GoAppsMode_GO_APPS_MODE_ON)
+	}
+
+	revoked := net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_REVOKE, &protocol.RepoRevoke{Header: net.header(), RepoId: repoId.Bytes(), Subject: member.Bytes()})
+	expect("taken from the person", false)
+	if shrunk := net.log.State().ShrunkAt(repoId); shrunk != revoked.Pin.GetVersion() {
+		t.Errorf("the repo shrank at %d, and the person lost it at %d", shrunk, revoked.Pin.GetVersion())
 	}
 	net.everyReaderAgrees()
 }
