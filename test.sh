@@ -44,6 +44,9 @@
 
 set -u
 
+# an agent that runs this marks the programs it starts, and ur takes what carries a mark for that agent's (agent_mark.go)
+unset UR_AGENT CLAUDE_CODE_CHILD_SESSION CODEX_THREAD_ID GEMINI_CLI COPILOT_CLI OPENCODE_SESSION_ID QWEN_CODE CURSOR_AGENT
+
 here=$(cd "$(dirname "$0")" && pwd)
 GO=${GO:-go}
 MAKE=${MAKE:-make}

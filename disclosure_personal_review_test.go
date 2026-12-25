@@ -395,7 +395,7 @@ func TestPersonalDisclosureReviewRefusesAChangedProviderLabel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	signed, err := world.policy.Offer(document, testAttestSign(t, world.attest.keys.policy, ComputePolicyNamespace, document))
+	signed, err := world.policy.Offer(document, testAttestSign(t, world.attest.keys.release, ComputePolicyNamespace, document))
 	if err != nil {
 		t.Fatal(err)
 	}

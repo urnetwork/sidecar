@@ -240,6 +240,6 @@ func (self *sshRunDaemon) handle(ctx context.Context, call *DaemonCall) (any, er
 // Register on the ordinary desktop daemon only. The same binder sees
 // each agent's shell calls and MCP sessions.
 func (self *Daemon) SshRunMethod(ingest *SidecarIngestSettings, bound func(context.Context, *Sidecar, int) (*Id, error)) *DaemonMethod {
-	host := &sshRunDaemon{hosted: self.Sidecars, bound: bound, table: SystemProcessTable(), depth: ingest.AncestorDepthCount}
+	host := &sshRunDaemon{hosted: self.Sidecars, bound: bound, table: ingest.processTable(), depth: ingest.AncestorDepthCount}
 	return &DaemonMethod{Name: DaemonMethodSshRun, Network: true, Handler: host.handle}
 }

@@ -86,9 +86,11 @@ func TestDaemonPeerThatEndedAtOnceIsNobody(t *testing.T) {
 func TestDaemonDispatchKeepsTheCallersProcess(t *testing.T) {
 	withoutTestDaemonRules(t)
 	_, runs, _ := newTestRunStoreOn(t, NewSidecarMemoryBackend())
-	daemon := newDaemonOn(t.Context(), &DaemonSettings{Local: DefaultSidecarSettings().LocalSettings}, nil, nil)
+	settings := cheapKeychainSettings()
+	ingest := settings.Ingest
+	daemon := newDaemonOn(t.Context(), &DaemonSettings{Local: settings.LocalSettings, Ingest: ingest}, nil, nil)
 	if err := daemon.RegisterMethod(&DaemonMethod{Name: "synthetic.person", Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
-		return !harnessAncestorOn(ctx, runs, SystemProcessTable(), DefaultSidecarSettings().Ingest, int(call.Hello.PeerPid)), nil
+		return !harnessAncestorOn(ctx, runs, ingest.processTable(), ingest, int(call.Hello.PeerPid)), nil
 	}}); err != nil {
 		t.Fatal(err)
 	}

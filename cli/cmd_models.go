@@ -456,14 +456,45 @@ func urModelsListingLines(listing *sidecar.InferModelsListing) []string {
 			lines = append(lines, "    "+sidecar.HarnessSanitizeLine(entry.DisclosureLine))
 		}
 	}
-	if len(listing.Entries) == 0 {
+	if len(listing.Entries) == 0 && listing.NoModel == nil {
 		lines = append(lines, "no model is offered here")
 	}
 	if listing.LocalUnavailable != "" {
 		lines = append(lines, "no local model: "+sidecar.HarnessSanitizeLine(listing.LocalUnavailable))
 	}
-	if listing.RemoteUnavailable != "" {
+	if listing.RemoteUnavailable != "" && (listing.NoModel == nil || listing.NoModel.Why == sidecar.InferNoModelRules) {
 		lines = append(lines, "no remote model: "+sidecar.HarnessSanitizeLine(listing.RemoteUnavailable))
+	}
+	return append(lines, urNoModelLines(listing.NoModel)...)
+}
+
+// What a person without a model reads: why, and the command for each way to one. None for nil.
+func urNoModelLines(state *sidecar.InferNoModel) []string {
+	if state == nil {
+		return nil
+	}
+	why := "URnetwork has no models of its own to offer yet."
+	switch {
+	case state.Why == sidecar.InferNoModelRules && state.Rules == sidecar.InferNoModelRulesPerson:
+		why = "Your own settings leave none of URnetwork's models: ur models settings"
+	case state.Why == sidecar.InferNoModelRules:
+		why = "Your network's rules leave none of URnetwork's models."
+	case state.Why == sidecar.InferNoModelUnread:
+		why = "URnetwork's models can't be read right now. Try again later."
+	}
+	lines := []string{"", why}
+	if 0 < len(state.Ways) {
+		lines = append(lines, "What you can use now:")
+	}
+	for _, way := range state.Ways {
+		switch way.Way {
+		case sidecar.InferNoModelWayDownload:
+			lines = append(lines, "  A model on this device, "+urModelsSize(way.ByteCount)+": ur models pull "+urModelsName(way.Model, true))
+		case sidecar.InferNoModelWayPlans:
+			lines = append(lines, "  Your own plan: ur plan connect chatgpt (or grok, google)", "  Your own provider's key: ur provider-key add <provider>")
+		case sidecar.InferNoModelWayComputer:
+			lines = append(lines, "  Another computer of yours: ur harness ls shows them")
+		}
 	}
 	return lines
 }

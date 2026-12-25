@@ -10,7 +10,7 @@ func TestPartBitBoundHoldsOverRealParts(t *testing.T) {
 	for _, leg := range testTlsLegs() {
 		for _, capture := range []*testCapturedParts{testBdatCapture(t, leg), testDataCapture(t, leg), testTwoRecordHeaderCapture(t, leg)} {
 			for i, statement := range capture.statements {
-				hashedStatement, hashedWitness := testHashed(statement, capture.witnesses[i])
+				hashedStatement, hashedWitness := testClonePart(statement, capture.witnesses[i])
 				accepted, evaluator, circuit := testRunPartCircuit(hashedStatement, hashedWitness)
 				if !accepted {
 					t.Fatalf("%s: %s: %v", leg.name, testFormat(statement), evaluator.Err())

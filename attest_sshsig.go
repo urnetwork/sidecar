@@ -1,10 +1,9 @@
 //go:build !ios_extension && !sidecar_http
 
-// OpenSSH's SSHSIG (PROTOCOL.sshsig), the signature `ssh-keygen -Y sign` writes, which signs the compute policy and its
-// freshness tickets (DESIGN-COMPUTE §5.4, compute-plan-policy-signature-format, QD-1256): one signature over the exact
-// bytes, detached and armored, under a namespace, by a key whose OpenSSH certificate the release key signs. This file
-// is the framing alone, the armor, the blob and the signed data, in both directions; what may sign and under which
-// namespace is the verifier's (attest_policy_verify.go).
+// OpenSSH's SSHSIG (PROTOCOL.sshsig), the signature `ssh-keygen -Y sign` writes: one signature over the exact bytes, detached and
+// armored, under a namespace. An operator's statements are signed so (attest_release.go), and no compute policy is any
+// more (attest_policy_signature.go). This file is the framing alone, the armor, the blob and the signed data, in both
+// directions; what may sign and under which namespace is its caller's.
 //
 //	armor     "-----BEGIN SSH SIGNATURE-----\n", the blob in base64 in lines, "\n-----END SSH SIGNATURE-----\n";
 //	          the final newline optional, nothing before or after, every line ended by \n alone
@@ -159,8 +158,7 @@ func computeSshsigSignedData(namespace string, hashAlgorithm string, message []b
 
 // An armored SSHSIG over message under namespace, as `ssh-keygen -Y sign -n <namespace>` writes it: SHA-512, an RSA
 // key signing with rsa-sha2-512, and the signer's public key, which a signer from ssh.NewCertSigner makes its
-// certificate. For tests, CTEST's fakes and the policy pipeline's software keys; the holders sign with ssh-keygen on
-// their tokens, so no private key of theirs touches a tool (§14.10). random feeds the signer where its algorithm
+// certificate. For tests, whose software keys stand in for an operator's. random feeds the signer where its algorithm
 // draws.
 func ComputeSshsigSign(random io.Reader, signer ssh.Signer, namespace string, message []byte) ([]byte, error) {
 	if signer == nil || namespace == "" {

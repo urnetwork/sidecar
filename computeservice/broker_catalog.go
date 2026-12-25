@@ -1003,12 +1003,19 @@ func (self *ComputeEngine) computeCatalogAt(ctx context.Context, version uint64)
 	return nil, NewComputeRefusal(ComputeRefusalCatalogStale)
 }
 
-// GET /v1/catalog filters a copy of the current version, preserving the stored version for pricing.
+// GET /v1/catalog filters a copy of the current version, preserving the stored version for pricing; an empty catalog
+// before any version is published.
 func serveComputeCatalog(request *ComputeRequest) {
 	engine := request.Engine()
 	versions, err := engine.catalog.newest(request.Ctx, 0)
-	if err != nil || len(versions) == 0 {
+	if err != nil {
 		request.Unavailable()
+		return
+	}
+	if len(versions) == 0 {
+		// nothing is for sale here yet, which is an answer and no fault: the device tells a person their other ways to a
+		// model (sidecar's InferNoModel). Its version 0 names no selection, and every published one is newer.
+		request.Reply(&protocol.InferCatalogAnswer{BrokerTimeMs: request.Now().UnixMilli()})
 		return
 	}
 	answer := proto.Clone(versions[0].Answer).(*protocol.InferCatalogAnswer)

@@ -102,6 +102,8 @@ func GatewayRunEnvironment(baseUrl string, key string) []string {
 		gatewayRunOpenaiHostVariable + "=" + host,
 		gatewayRunOpenaiKeyVariable + "=" + key,
 		gatewayRunZedKeyVariable + "=" + key,
+		// the harness and what it starts are an agent's (agent_mark.go)
+		AgentMarkEnvironment,
 	}
 }
 
@@ -110,7 +112,8 @@ func GatewayRunEnvironment(baseUrl string, key string) []string {
 func GatewayRunEnvironmentSets(entry string) bool {
 	name, _, _ := strings.Cut(entry, "=")
 	return slices.Contains([]string{GatewayRunBaseUrlVariable, GatewayRunKeyVariable, gatewayRunOpenaiBaseUrlVariable,
-		gatewayRunOpenaiApiBaseVariable, gatewayRunOpenaiHostVariable, gatewayRunOpenaiKeyVariable, gatewayRunZedKeyVariable}, name)
+		gatewayRunOpenaiApiBaseVariable, gatewayRunOpenaiHostVariable, gatewayRunOpenaiKeyVariable, gatewayRunZedKeyVariable,
+		agentMarkVariable}, name)
 }
 
 // A token the runner holds, as gateway.run_token answers it.

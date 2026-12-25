@@ -132,5 +132,6 @@ func urClaudeEnvironment(base []string) []string {
 			environment = append(environment, entry)
 		}
 	}
-	return environment
+	// what Claude Code starts is an agent's
+	return append(environment, sidecar.AgentMarkEnvironment)
 }

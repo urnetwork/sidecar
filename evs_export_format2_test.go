@@ -19,6 +19,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -181,6 +184,64 @@ func TestEvsExportFormat2DropListsAVersionTheRulesPassOver(t *testing.T) {
 	for _, rev := range []string{"main~3", "main~2", "main~1"} {
 		if content := evsTestGit(t, dir, "show", rev+":src/main.go"); !strings.HasPrefix(content, stub) {
 			t.Errorf("%s exported %q", rev, content)
+		}
+	}
+}
+
+// A cancel counts where its signer might drop, at the state it was signed at, and otherwise not: a member's device that
+// is no admin can't bring back what an admin dropped.
+func TestEvsExportFormat2CountsACancelOnlyOfOneWhoMayDrop(t *testing.T) {
+	for _, isAdmin := range []bool{true, false} {
+		writer, server, _ := newEvsTestDropPusher(t)
+		evsTestDropHistory(t, writer, server, "a.md", 2000, 3)
+		preview, err := writer.repo.DropHistoryPreview(t.Context(), &EvsDropPreviewArgs{Paths: []string{"a.md"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		dropped, err := writer.repo.DropHistory(t.Context(), &EvsDropHistoryArgs{PreviewId: preview.PreviewId, ConfirmPath: "a.md"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		pushed := dropped.Pushes[0]
+		server.stateLock.Lock()
+		server.drops = []*protocol.EvsDropStatus{{
+			DropId: pushed.DropId.Bytes(), RefId: writer.world.refId.Bytes(), PushId: pushed.PushId.Bytes(), Version: pushed.Version,
+			NotBeforeMs: pushed.NotBefore.UnixMilli(), State: protocol.EvsDropState_EVS_DROP_PENDING,
+		}}
+		server.stateLock.Unlock()
+		config := writer.world.config
+		config.setPin(2)
+		if _, err := writer.repo.CancelDrop(t.Context(), &EvsCancelDropArgs{DropId: pushed.DropId}); err != nil {
+			t.Fatal(err)
+		}
+		server.stateLock.Lock()
+		server.drops = nil
+		server.stateLock.Unlock()
+		if !isAdmin {
+			config.stateLock.Lock()
+			repo := proto.Clone(config.repo).(*protocol.AclRepo)
+			repo.Admins = nil
+			config.states = map[uint64]GkmAuthView{2: &evsTestConfig{
+				identityKeys: config.identityKeys, writers: slices.Clone(config.writers), readers: slices.Clone(config.readers), repo: repo, pinVersion: 2,
+			}}
+			config.stateLock.Unlock()
+			config.setPin(3)
+		}
+
+		reader := writer.world.reader(t, evsTestId("exporter"))
+		reader.client.args.Gkm = writer.gkm
+		reader.client.args.Transport = &evsTestTransport{handler: writer.server}
+		reader.client.http.transport = wrapSidecarApiTransport(reader.client.args.Transport)
+		reader.client.EnableFormat2Reader()
+		reader.clock.advance(pushed.NotBefore.Sub(reader.clock.Now()) + time.Hour)
+		dir := filepath.Join(t.TempDir(), "cancelled.git")
+		if _, err := reader.client.Repo(writer.world.repoId).Export(t.Context(), &EvsExportArgs{Dir: dir}); err != nil {
+			t.Fatal(err)
+		}
+		stub := "ur-dropped " + hex.EncodeToString(pushed.DropId.Bytes()) + " "
+		oldest := strings.TrimSpace(evsTestGit(t, dir, "rev-list", "--max-parents=0", "main"))
+		if content := evsTestGit(t, dir, "show", oldest+":a.md"); strings.HasPrefix(content, stub) == isAdmin {
+			t.Errorf("admin %t: the first version exported %.60q", isAdmin, content)
 		}
 	}
 }

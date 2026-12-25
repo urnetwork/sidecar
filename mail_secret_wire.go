@@ -33,56 +33,6 @@ var (
 	ErrMailSecretInvalid = errors.New("a login's secret is asked for by one login and one field")
 )
 
-// Why the person was not asked, or did not unlock. A caller shows words for it.
-type PersonUnlockReason string
-
-const (
-	// The person turned the prompt down, or their unlock failed.
-	PersonUnlockDeclined PersonUnlockReason = "declined"
-	// Nobody answered in time.
-	PersonUnlockTimedOut PersonUnlockReason = "timed_out"
-	// Another program asked while this prompt was open, so both ended.
-	PersonUnlockOtherAsked PersonUnlockReason = "other_asked"
-	// An earlier prompt, which nobody waits for any more, is still on the screen.
-	PersonUnlockStillOpen PersonUnlockReason = "still_open"
-	// Too many prompts, or too many turned down, in a short time.
-	PersonUnlockTooMany PersonUnlockReason = "too_many"
-	// The caller left, or the app, the account or the daemon was locked, signed out or closed.
-	PersonUnlockEnded PersonUnlockReason = "ended"
-	// The login's site or account changed while the prompt was open, so the person allowed another.
-	PersonUnlockChanged PersonUnlockReason = "changed"
-	// Nobody is at a screen the system could ask on.
-	PersonUnlockNoDisplay PersonUnlockReason = "no_display"
-	// Linux: the session has no polkit agent to ask the person.
-	PersonUnlockNoAgent PersonUnlockReason = "no_agent"
-	// The account has no password, passcode or device to unlock with.
-	PersonUnlockNotSetUp PersonUnlockReason = "not_set_up"
-	// Linux: the system's part of ur that asks is not installed.
-	PersonUnlockNotInstalled PersonUnlockReason = "not_installed"
-	// The system would say yes without asking the person.
-	PersonUnlockNeverAsks PersonUnlockReason = "never_asks"
-	// ur asks for no unlock on this system.
-	PersonUnlockUnsupported PersonUnlockReason = "unsupported"
-	// The system's prompt failed.
-	PersonUnlockFailed PersonUnlockReason = "failed"
-	// A network the daemon hosts lost its keys on this computer, so the daemon cannot tell that network's sessions from
-	// the person's own programs and asks for no unlock. The reply names the network, which the person recovers or starts
-	// over first.
-	PersonUnlockKeysLost PersonUnlockReason = "keys_lost"
-)
-
-// Whether this computer could not ask the person at all, or its prompt failed. Every other reason is of an asking that
-// went on the screen, or that another asking or the limit on them kept off it, and may come out otherwise next time, or
-// of a network whose keys are lost, which the person can mend.
-func (self PersonUnlockReason) Unavailable() bool {
-	switch self {
-	case PersonUnlockNoDisplay, PersonUnlockNoAgent, PersonUnlockNotSetUp, PersonUnlockNotInstalled, PersonUnlockNeverAsks, PersonUnlockUnsupported,
-		PersonUnlockFailed:
-		return true
-	}
-	return false
-}
-
 // mail.secret.reveal's params: the enrollment and the member of the app that asks, which must be the daemon's own, and
 // the one field of the one login the person opened.
 type DaemonMailSecretRevealParams struct {

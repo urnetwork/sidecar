@@ -115,6 +115,11 @@ type InferTeeSettings struct {
 	// The most of one relayed answer the client takes: a buffered call's answer decoded, or a streamed call's provider
 	// frames together: 64 MiB, the broker's AnswerMaxByteCount. A longer one fails the answer's read.
 	RelayAnswerMaxByteCount int64
+	// How long the broker may give no sign of life while the call goes to it and while its answer comes: 90 s, six of the
+	// broker's 15-second keep-alives, which it writes for as long as it holds the call, itself for five minutes at most.
+	// Past it the connection is taken for dead and the call ends as one whose stream broke, so that the answer so far
+	// stays and nothing repeats a call that may have been charged. 0 or less waits for good.
+	RelayIdleTimeout time.Duration
 	// The most runs whose TEE instance the path keeps in memory (the TEE pin, infer_tee_pin.go; DESIGN-SECOND-PASS.md
 	// entry 25 §50.6, D-CACHE-20): past it, the run whose pin was used longest ago is forgotten, and its next call draws
 	// anew. 0 or less keeps none, so every call draws.
@@ -143,6 +148,7 @@ func DefaultInferTeeSettings() *InferTeeSettings {
 		NonceRecordMaxCount:     4096,
 		RelayFrameMaxByteCount:  1024 * 1024,
 		RelayAnswerMaxByteCount: 64 * 1024 * 1024,
+		RelayIdleTimeout:        90 * time.Second,
 		PinMaxCount:             1024,
 		AheadTimeout:            30 * time.Second,
 	}

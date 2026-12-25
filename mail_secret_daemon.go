@@ -68,14 +68,14 @@ type DaemonMailSecretArgs struct {
 	Clock    Clock
 	Log      Logger
 	// the prompts of the daemon the methods are for, which its other methods ask through too; nil is one of their own
-	desk *personUnlockDesk
+	desk *PersonUnlockDesk
 }
 
 // The methods of one daemon.
 type mailSecretDaemon struct {
 	args *DaemonMailSecretArgs
 	log  Logger
-	desk *personUnlockDesk
+	desk *PersonUnlockDesk
 }
 
 // The methods of this daemon: a harness of any network it hosts counts as the caller's.
@@ -316,41 +316,10 @@ func mailSecretOpen(call *DaemonCall) bool {
 		return false
 	default:
 	}
-	if call.Sidecar.instance == nil || call.Sidecar.isClosed() {
-		return false
-	}
-	state, _ := call.Sidecar.instance.State()
-	return state == SidecarInstanceOpen
+	return personUnlockStands(call.Sidecar)
 }
 
 // ctx, ending too once mailSecretOpen does not hold, until end is called.
 func mailSecretWhileOpen(ctx context.Context, call *DaemonCall) (open context.Context, end func()) {
-	open, cancel := context.WithCancel(ctx)
-	var closed <-chan struct{}
-	if call.Sidecar.ctx != nil {
-		closed = call.Sidecar.ctx.Done()
-	}
-	var changed chan struct{}
-	if call.Sidecar.instance != nil {
-		_, changed = call.Sidecar.instance.State()
-	}
-	if !mailSecretOpen(call) {
-		cancel()
-	}
-	go func() {
-		defer cancel()
-		for open.Err() == nil && mailSecretOpen(call) {
-			select {
-			case <-changed:
-				_, changed = call.Sidecar.instance.State()
-			case <-closed:
-				return
-			case <-call.SessionDone:
-				return
-			case <-open.Done():
-				return
-			}
-		}
-	}()
-	return open, cancel
+	return personUnlockWhileOpen(ctx, call.Sidecar, call.SessionDone)
 }

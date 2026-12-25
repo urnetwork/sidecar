@@ -117,10 +117,9 @@ func (self *computeTeeBroker) capacity() *ComputeRefusal {
 	return &ComputeRefusal{Code: ComputeRefusalCapacity, RetryAfter: self.account.settings.CapacityRetryAfter}
 }
 
-// The refusal of a call of a network whose last ones the provider couldn't use (computeTeeRefusals), nil where it need
-// not wait.
-func (self *computeTeeBroker) refusedBefore(engine *ComputeEngine, networkId sidecar.Id) *ComputeRefusal {
-	wait := engine.teeRefusals.wait(networkId, self.now(), self.settings.RefusedCallMaxCount)
+// The refusal of a call of a network whose last ones cost nothing (computeTeeUnpaid), nil where it need not wait.
+func (self *computeTeeBroker) unpaidBefore(engine *ComputeEngine, networkId sidecar.Id) *ComputeRefusal {
+	wait := engine.teeUnpaid.wait(networkId, self.now(), self.settings.UnpaidCallMaxCount)
 	if wait <= 0 {
 		return nil
 	}
@@ -181,7 +180,7 @@ func serveComputeInferPrepare(request *ComputeRequest) {
 		request.Refuse(stale)
 		return
 	}
-	if refusal := broker.refusedBefore(engine, tee.networkId); refusal != nil {
+	if refusal := broker.unpaidBefore(engine, tee.networkId); refusal != nil {
 		request.Refuse(refusal)
 		return
 	}
@@ -278,7 +277,7 @@ func serveComputeInferTee(request *ComputeRequest) {
 		request.Refuse(broker.capacity())
 		return
 	}
-	if refusal := broker.refusedBefore(engine, tee.networkId); refusal != nil {
+	if refusal := broker.unpaidBefore(engine, tee.networkId); refusal != nil {
 		request.Refuse(refusal)
 		return
 	}
@@ -310,7 +309,7 @@ func serveComputeInferTee(request *ComputeRequest) {
 		var refusal *computeTeeRefusal
 		if errors.As(err, &refusal) {
 			if computeTeeBodyRefused(refusal.status) {
-				engine.teeRefusals.note(tee.networkId, broker.now(), broker.settings.RefusedCallWindow)
+				engine.teeUnpaid.note(tee.networkId, broker.now(), broker.settings.UnpaidCallWindow)
 			}
 			return stream.Send(computeInferRefusedEvent, []byte(strconv.Itoa(refusal.deviceStatus())))
 		}

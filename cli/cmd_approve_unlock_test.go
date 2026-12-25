@@ -78,7 +78,7 @@ func TestUrApproveSaysWhyTheUnlockApprovedNothing(t *testing.T) {
 		sidecar.PersonUnlockDeclined, sidecar.PersonUnlockTimedOut, sidecar.PersonUnlockOtherAsked, sidecar.PersonUnlockStillOpen,
 		sidecar.PersonUnlockTooMany, sidecar.PersonUnlockEnded, sidecar.PersonUnlockChanged, sidecar.PersonUnlockNoDisplay, sidecar.PersonUnlockNoAgent,
 		sidecar.PersonUnlockNotSetUp, sidecar.PersonUnlockNotInstalled, sidecar.PersonUnlockNeverAsks, sidecar.PersonUnlockUnsupported,
-		sidecar.PersonUnlockFailed, sidecar.PersonUnlockKeysLost,
+		sidecar.PersonUnlockFailed, sidecar.PersonUnlockKeysLost, sidecar.PersonUnlockNoKey, sidecar.PersonUnlockKeyLocked,
 	} {
 		words := urApproveRefusalWords(&sidecar.DaemonApprovalsUnlockReply{Refused: reason})
 		if words == string(reason) || words == "" {

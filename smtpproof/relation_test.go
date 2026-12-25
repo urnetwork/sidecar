@@ -24,7 +24,6 @@ func testCapture(t *testing.T, leg *testTlsLeg, mxSettings *testMxSettings, sett
 	t.Helper()
 	send := testRunSend(t, leg, mxSettings, settings, job)
 	testExpectOneTransaction(t, leg, send, job)
-	testRegisterHashOpenings(t, send.backend.statements, send.backend.proved)
 	return &testCapturedParts{leg: leg, statements: send.backend.statements, witnesses: send.backend.proved}
 }
 
@@ -75,6 +74,11 @@ func testCloneWitness(witness *partWitness) *partWitness {
 	clone.clientPlaintexts = testClonePlaintexts(witness.clientPlaintexts)
 	clone.serverPlaintexts = testClonePlaintexts(witness.serverPlaintexts)
 	return &clone
+}
+
+// A statement and witness a test may change without the capture's changing.
+func testClonePart(statement *partStatement, witness *partWitness) (*partStatement, *partWitness) {
+	return testCloneStatement(statement), testCloneWitness(witness)
 }
 
 // Rewrites a record so that it opens to plaintext under key and iv, as its author can. The tag is

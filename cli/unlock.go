@@ -18,7 +18,6 @@ package cli
 import (
 	"context"
 	"errors"
-	"fmt"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -26,31 +25,6 @@ import (
 // A refusal for reason, nil err for none of the system's own.
 func urUnlockRefusal(reason sidecar.PersonUnlockReason, err error) error {
 	return &sidecar.PersonUnlockRefusal{Reason: reason, Err: err}
-}
-
-// What LocalAuthentication's error codes come to (LAError.h). A code that is not here is the system's failure.
-var urLaErrorReasons = map[int64]sidecar.PersonUnlockReason{
-	// authenticationFailed, userCancel, userFallback
-	-1: sidecar.PersonUnlockDeclined,
-	-2: sidecar.PersonUnlockDeclined,
-	-3: sidecar.PersonUnlockDeclined,
-	// systemCancel: the screen was locked or another program's dialog took over
-	-4: sidecar.PersonUnlockEnded,
-	// passcodeNotSet
-	-5: sidecar.PersonUnlockNotSetUp,
-	// appCancel and invalidContext: this process took the prompt back
-	-9:  sidecar.PersonUnlockEnded,
-	-10: sidecar.PersonUnlockEnded,
-	// notInteractive
-	-1004: sidecar.PersonUnlockNoDisplay,
-}
-
-// The refusal for an LAError's code.
-func urLaErrorRefusal(code int64) error {
-	if reason, ok := urLaErrorReasons[code]; ok {
-		return urUnlockRefusal(reason, nil)
-	}
-	return urUnlockRefusal(sidecar.PersonUnlockFailed, fmt.Errorf("LAError %d", code))
 }
 
 // What urCredentialCalls answer beside a result.

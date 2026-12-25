@@ -49,6 +49,8 @@ type sidecarEraseBackend interface {
 	eraseNetworkStores(networkId Id, inUse []Id) error
 	// the one at placeId's place (storePlaceName), and nil where there is none
 	eraseNetworkStoreAt(networkId Id, placeId Id) error
+	// whether the one at placeId's place holds a byte, and an error where that can't be read
+	hasNetworkStoreAt(networkId Id, placeId Id) (bool, error)
 	// what the files of its stores take, those that can't be read left out
 	networkStoresByteCount(networkId Id, inUse []Id) int64
 	networkStoreByteCountAt(networkId Id, placeId Id) int64

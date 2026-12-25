@@ -15,8 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/crypto/ssh"
-
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/model"
 	"github.com/urnetwork/sidecar/protocol"
@@ -28,12 +26,12 @@ var testEnclaveImageDigest = strings.Repeat("0", 64)
 // A verified policy whose optional enclaves line pins Cathedral's host, chip and images; without one for no line.
 func testEnclavePolicy(t *testing.T, now time.Time, line string) *sidecar.ComputePolicy {
 	t.Helper()
-	release, key := newTestChutesUsdcPolicySigner(t), newTestChutesUsdcPolicySigner(t)
-	verifier := sidecar.NewComputePolicyVerifierForTest(sidecar.DefaultAttestSettings(), []ssh.PublicKey{release.PublicKey()}, false)
-	document, signature := testSignedChutesUsdcPolicy(t, now, verifier, release, key, true)
+	release := newTestChutesUsdcPolicyKeys(t)
+	verifier := sidecar.NewComputePolicyVerifierForTest(sidecar.DefaultAttestSettings(), release.Public(), false)
+	document, signature := testSignedChutesUsdcPolicy(t, now, verifier, release, true)
 	if line != "" {
 		document = append([]byte(`{"optional":{"enclaves":`+line+`},`), bytes.TrimPrefix(document, []byte("{"))...)
-		signature = testSignComputePolicy(t, now, verifier, release, key, document)
+		signature = testSignComputePolicy(t, now, verifier, release, document)
 	}
 	policy, err := verifier.Verify(document, signature, now)
 	if err != nil {

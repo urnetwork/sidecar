@@ -159,7 +159,7 @@ func TestComputeTeeCallsChutesCantUseMakeTheNetworkWait(t *testing.T) {
 		t.Fatal(err)
 	}
 	relay.broker.adapter = &testChutesTeeRecorded{adapter: adapter, relay: relay}
-	relay.broker.settings.RefusedCallMaxCount = 1
+	relay.broker.settings.UnpaidCallMaxCount = 1
 	client := newTestTeeDeviceClient(t, routes)
 	request := relay.terms.request
 	agentId := request.agentId
@@ -199,16 +199,16 @@ func TestComputeTeeCallsChutesCantUseMakeTheNetworkWait(t *testing.T) {
 	if len(api.requests()) != sent {
 		t.Fatal("a call of a network that has to wait reached Chutes")
 	}
-	refusals := &routes.fixture.engine.teeRefusals
-	if wait := refusals.wait(request.networkId, relay.broker.now().Add(relay.broker.settings.RefusedCallWindow), 1); wait != 0 {
+	refusals := &routes.fixture.engine.teeUnpaid
+	if wait := refusals.wait(request.networkId, relay.broker.now().Add(relay.broker.settings.UnpaidCallWindow), 1); wait != 0 {
 		t.Fatalf("the network waits %v past the window", wait)
 	}
 }
 
-// The count of refused calls: one network's never makes another wait, the window runs from the first of them, and a
+// The count of calls that cost nothing: one network's never makes another wait, the window runs from the first of them, and a
 // window that is over leaves nothing behind.
-func TestComputeTeeRefusalsCountOneNetworkAWindow(t *testing.T) {
-	refusals := &computeTeeRefusals{}
+func TestComputeTeeUnpaidCallsCountOneNetworkAWindow(t *testing.T) {
+	refusals := &computeTeeUnpaid{}
 	now := time.Unix(1_800_000_000, 0)
 	network, other := sidecar.NewId(), sidecar.NewId()
 	for i := range 3 {

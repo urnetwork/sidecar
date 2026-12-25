@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"io"
 )
 
@@ -37,6 +38,8 @@ var (
 	errComputeInferSseFormat      = errors.New("provider SSE must use LF endings and omit the leading BOM")
 	errComputeInferSseUnsupported = errors.New("unsupported provider SSE wire format")
 	errComputeInferPastLimits     = errors.New("the answer goes past what the call was admitted for")
+	errComputeInferUncounted      = errors.New("the answer's text came before any count")
+	errComputeInferBrokenOff      = errors.New("the provider broke the answer off")
 )
 
 // Takes ownership of the provider's body. Its Close must unblock a concurrent Read. The caller supplies the pinned
@@ -156,9 +159,10 @@ func computeInferRelayable(stream *ComputeStream, body io.ReadCloser, wireFormat
 // relayComputeInferBody for an answer whose own clear frames say what the call used: each frame goes to meter, then to
 // the device while it listens. The provider runs the call to its end and is paid for it whether the device stays or
 // not, so a device that leaves ends what it is sent and nothing else: the answer is read on to its EOF, for the counts
-// at its end, until ctx ends, which must not be the request's own. An answer that goes past maxInput or maxOutput, which
-// only a changed app can ask the instance for, ends there: that frame is not sent on, and closing the body ends the
-// provider's call.
+// at its end, until ctx ends, which must not be the request's own. An answer that goes past maxInput or maxOutput, or
+// that no count comes before, ends there, since only a changed app can ask the instance for one: that frame is not sent
+// on, and closing the body ends the provider's call. A body that fails, or ends inside a frame, while ctx lives is
+// errComputeInferBrokenOff.
 func relayComputeInferMetered(ctx context.Context, stream *ComputeStream, body io.ReadCloser, wireFormat computeInferSseWireFormat,
 	maxFrameByteCount int, meter computeTeeMeter, maxInput uint64, maxOutput uint64) error {
 	if err := computeInferRelayable(stream, body, wireFormat, maxFrameByteCount); err != nil {
@@ -178,11 +182,16 @@ func relayComputeInferMetered(ctx context.Context, stream *ComputeStream, body i
 			return nil
 		}
 		if err != nil {
-			return err
+			for _, own := range []error{errComputeInferFrameTooLarge, errComputeInferReservedEvent, errComputeInferSseFormat, errComputeTeePending} {
+				if errors.Is(err, own) {
+					// this side refuses the frame, or the answer's length
+					return err
+				}
+			}
+			return fmt.Errorf("%w: %w", errComputeInferBrokenOff, err)
 		}
-		meter.frame(frameBytes)
-		if meter.over(maxInput, maxOutput) {
-			return errComputeInferPastLimits
+		if err := meter.frame(frameBytes, maxInput, maxOutput); err != nil {
+			return err
 		}
 		if listening {
 			listening = stream.sendFrame(ctx, frameBytes) == nil

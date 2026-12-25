@@ -18,6 +18,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/urnetwork/sidecar"
@@ -47,6 +48,13 @@ const testUrProcessChildVariable = "UR_TEST_PROCESS_CHILD"
 
 // A file that such a ur and the daemons it starts, which have no stdio, add what they say on stderr to.
 const testUrProcessErrorsVariable = "UR_TEST_PROCESS_ERRORS"
+
+// The pid of the test that such a ur runs for: its daemon reads its callers' ancestry up to it
+// (sidecartest.ProcessesFrom), so that an agent which runs the test is no part of it.
+const testUrProcessTopVariable = "UR_TEST_PROCESS_TOP"
+
+// A named pipe into which the daemon of such a ur puts the environment of a program it starts, ended by a NUL.
+const testUrProcessStartsVariable = "UR_TEST_PROCESS_STARTS"
 
 const testUrClosedAddress = "127.0.0.1:1"
 
@@ -84,6 +92,18 @@ func newTestUrProcessCli() *urCli {
 	cli.settings.UnitRetryInterval = 50 * time.Millisecond
 	cli.serviceUrls = func(settings *sidecar.SidecarSettings) error {
 		closed := "http://" + testUrClosedAddress
+		if pid, err := strconv.Atoi(os.Getenv(testUrProcessTopVariable)); err == nil {
+			settings.Ingest.Processes = sidecartest.ProcessesFrom(pid)
+		}
+		if path := os.Getenv(testUrProcessStartsVariable); path != "" {
+			environment, err := exec.Command("env").Output()
+			if err != nil {
+				return err
+			}
+			if err := os.WriteFile(path, append(environment, 0), 0o600); err != nil {
+				return err
+			}
+		}
 		settings.ApiUrl, settings.AuthUrl, settings.PlatformUrl = api, api, "ws://"+testUrClosedAddress
 		settings.EvsUrl, settings.GkmUrl, settings.SocketsUrl, settings.DnsUrl = closed, closed, closed, closed
 		return nil

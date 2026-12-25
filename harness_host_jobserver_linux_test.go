@@ -29,7 +29,7 @@ func TestHarnessHostsSharedJobserver(t *testing.T) {
 		t.Fatalf("first token %v, %v", ok, err)
 	}
 	env := harnessBuildEnvironment(pipe)
-	if !slices.Contains(env, "MAKEFLAGS= -j --jobserver-auth=fifo:"+pipe) || !slices.Contains(env, "GOMAXPROCS=1") {
+	if !slices.Contains(env, "MAKEFLAGS= -j --jobserver-auth=fifo:"+pipe) || !slices.Contains(env, "GOMAXPROCS=1") || !slices.Contains(env, "UR_AGENT=1") {
 		t.Fatal(env)
 	}
 	path := filepath.Join(string(root), pipe)

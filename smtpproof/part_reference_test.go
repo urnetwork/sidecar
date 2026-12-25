@@ -103,7 +103,7 @@ func TestCircuitSetDigestIsPinned(t *testing.T) {
 		for _, leg := range testTlsLegs() {
 			for _, capture := range []*testCapturedParts{testBdatCapture(t, leg), testDataCapture(t, leg), testTwoRecordHeaderCapture(t, leg)} {
 				for i, statement := range capture.statements {
-					hashed, _ := testHashed(statement, capture.witnesses[i])
+					hashed, _ := testClonePart(statement, capture.witnesses[i])
 					reference := testReferenceStatement(hashed)
 					circuit := newF2PartCircuit(reference)
 					if circuit.refusal != nil {

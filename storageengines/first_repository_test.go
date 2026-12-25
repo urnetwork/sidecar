@@ -22,6 +22,30 @@ func TestAFreeNetworkOfOneDeviceStoresItsFirstRepositoryAndReadsItBack(t *testin
 	world.requireFirstFile("the first thing this person keeps")
 }
 
+// The same person with a phone alone, whose app holds the storage and runs only while it is in front: the first repository
+// is stored there. Put away, the app stops; back in front it reads what it stored and takes a second file.
+func TestAFreeNetworkOnAPhoneAloneStoresItsFirstRepositoryAndGoesOnAfterAPause(t *testing.T) {
+	world := newTestFreeNetworkOn(t, 0, sidecar.SidecarForegroundSettings{ForegroundOnly: true, PauseGrace: time.Second})
+	world.writeFirstFile("the first thing this phone keeps")
+	world.requireFirstFile("the first thing this phone keeps")
+
+	world.until("the app runs in front", func() bool { return world.running.Status().State == sidecar.SidecarStateOnline })
+	world.running.SetForeground(false)
+	world.until("the app stopped", func() bool { return world.running.Status().State == sidecar.SidecarStateOffline })
+	world.running.SetForeground(true)
+	world.until("the app runs again", func() bool { return world.running.Status().State == sidecar.SidecarStateOnline })
+	world.until("the device has its file client again", func() bool {
+		world.evs = world.replica.Evs()
+		return world.evs != nil
+	})
+	world.repo = world.evs.Repo(world.repo.RepoId())
+	world.requireFirstFile("the first thing this phone keeps")
+	text := "written after the pause"
+	if _, err := world.repo.Write(world.ctx, &sidecar.EvsWriteArgs{Path: "later.txt", Content: strings.NewReader(text), Size: int64(len(text))}); err != nil {
+		t.Fatalf("a file after the pause: %v", err)
+	}
+}
+
 // A free network of one device, which holds its storage, started and with its file client open.
 type testFreeNetwork struct {
 	t         *testing.T
@@ -29,6 +53,7 @@ type testFreeNetwork struct {
 	net       *sidecartest.Net
 	networkId sidecar.Id
 	running   *sidecar.Sidecar
+	replica   *sidecar.MemberReplica
 	evs       *sidecar.EvsClient
 	repo      *sidecar.EvsRepo
 }
@@ -70,6 +95,12 @@ func (self *testFreeNetwork) requireFirstFile(text string) {
 // The network, its device asking for its plan each planRefresh, the default for 0.
 func newTestFreeNetwork(t *testing.T, planRefresh time.Duration) *testFreeNetwork {
 	t.Helper()
+	return newTestFreeNetworkOn(t, planRefresh, sidecar.SidecarForegroundSettings{})
+}
+
+// The same on a host whose app runs by foreground's rule.
+func newTestFreeNetworkOn(t *testing.T, planRefresh time.Duration, foreground sidecar.SidecarForegroundSettings) *testFreeNetwork {
+	t.Helper()
 	directory := t.TempDir()
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Second)
 	t.Cleanup(cancel)
@@ -86,7 +117,7 @@ func newTestFreeNetwork(t *testing.T, planRefresh time.Duration) *testFreeNetwor
 		t.Fatal(err)
 	}
 	instance, err := net.StartInstance("only device", &sidecartest.TestInstanceArgs{
-		Backend: state,
+		Backend: state, Foreground: foreground,
 		Settings: func() *sidecar.SidecarSettings {
 			settings := sidecar.DefaultSidecarSettings()
 			sidecar.ApplyAppHostStorageSettings(settings.Storage)
@@ -154,6 +185,7 @@ func newTestFreeNetwork(t *testing.T, planRefresh time.Duration) *testFreeNetwor
 		t.Fatalf("the network's start: %v (%+v, %+v)", err, running.ConfigFollower().Status(), running.StorageStatus())
 	}
 
+	world.replica = replica
 	world.until("the device has its file client", func() bool {
 		world.evs = replica.Evs()
 		return world.evs != nil

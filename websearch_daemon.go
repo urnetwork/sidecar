@@ -129,6 +129,11 @@ func webSearchAncestorRunsOn(ctx context.Context, runs *RunStore, table ProcessT
 		distances[file.RunId] = distance
 		bound = append(bound, file)
 	}
+	if len(bound) == 0 {
+		if err := agentRunUntold(ctx, ancestors); err != nil {
+			return nil, err
+		}
+	}
 	slices.SortFunc(bound, func(a *RunFile, b *RunFile) int {
 		if distances[a.RunId] != distances[b.RunId] {
 			return distances[a.RunId] - distances[b.RunId]
@@ -174,7 +179,7 @@ func DaemonWebSearchMethods(backends *DaemonWebSearchBackends) []*DaemonMethod {
 			if err != nil {
 				return nil, err
 			}
-			return webSearchAncestorRunsOn(ctx, runs, SystemProcessTable(), call.Sidecar.settings.Ingest, int(call.Hello.PeerPid))
+			return webSearchAncestorRunsOn(ctx, runs, call.Sidecar.settings.Ingest.processTable(), call.Sidecar.settings.Ingest, int(call.Hello.PeerPid))
 		}
 	}
 	taint := backends.Taint
