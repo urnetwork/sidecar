@@ -39,12 +39,12 @@
 //	  that already answer the end after their select (api_service_token_retry.go, tls_custom_domain.go wait,
 //	  gkm_rekey.go take, the CT watch's and the certificate manager's loops)
 //	no context case, or no timer: enclave_container.go kill, infer_engine_process.go Generate,
-//	  smtpedgeservice/connection.go watch, mxedgeservice/splice.go run, gkm_recovery.go followRecoveryBinding,
-//	  mcp/resources.go run, mcp/limits.go run, device/bridge_reach.go runReach, tlsedgeservice/splice.go admitChunk and
+//	  smtpedgeservice/connection.go watch, mxedgeservice/splice.go run, mcp/resources.go run,
+//	  mcp/limits.go run, device/bridge_reach.go runReach, tlsedgeservice/splice.go admitChunk and
 //	  splice (its done is the copies'), pushservice's wake sender dispatcher, socketsservice's runRemovals
-//	the step past the end checks the context first: acl_gate.go's loader, evsservice/purge.go run (next answers
-//	  stop), bridge_forward.go's Forwarder run (the loop's top reads the hint and checks the context before any step,
-//	  and a request is handed only while the loop lives, onRun selecting on the same end), socket_registrar.go run
+//	the step past the end checks the context first: acl_gate.go's loader, gkm_recovery.go followRecoveryBinding,
+//	  evsservice/purge.go run (next answers stop), bridge_forward.go's Forwarder run (the loop's top reads the hint and
+//	  checks the context before any step, and a request is handed only while the loop lives, onRun selecting on the same end), socket_registrar.go run
 //	  (the loop's top), search_member_host.go run (open refuses an ended host), acl_contract.go run (loadHeads),
 //	  sidecar_core.go run, envelope_reassembly.go run (its expire gives back reservations, and close waits for it),
 //	  cli/daemon_desktop_tls.go's two loops, mail_direct.go runAssigned and bridge_discovery_component.go watch (each

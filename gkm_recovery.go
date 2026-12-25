@@ -48,6 +48,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -1056,22 +1057,66 @@ func (self *GkmGroupClient) CompleteRecoveryBinding(ctx context.Context, expecte
 	return self.rebindRecoveryWithLock(ctx, work)
 }
 
-// Rechecks the member's effective binding and its wrap coverage on each recovery wake.
+// Rechecks the member's effective binding and its wrap coverage on each recovery wake. A code is bound in the log before
+// gkm has read of it, and until its wraps stand it opens nothing, so a try that failed goes again after
+// RecoveryRetryInterval, each one in a row twice as long after the last, up to ResyncInterval, where the resync's own
+// wake takes over. A wake in between is one more try and moves no wait; another binding, or a pass that completed,
+// starts over.
 func (self *GkmGroupClient) followRecoveryBinding(ctx context.Context) {
+	var retry <-chan time.Time
+	var delay time.Duration
+	// the binding whose tries delay counts, nil for none
+	var waiting []byte
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-self.rebindWake:
-			if !self.runHintItem(ctx, func() {
-				if err := self.CompleteRecoveryBinding(ctx, nil); err != nil && !errors.Is(err, ErrGkmNotWriter) && self.log.V(1).Enabled() {
-					self.log.Infof("[gkm]recovery wraps wait: %s", err)
-				}
-			}) {
-				return
-			}
+		case <-retry:
+			retry = nil
+		}
+		// select takes either of its ready cases at random
+		if ctx.Err() != nil {
+			return
+		}
+		var err error
+		if !self.runHintItem(ctx, func() { err = self.CompleteRecoveryBinding(ctx, nil) }) {
+			return
+		}
+		binding := self.ownRecoveryBinding()
+		if err == nil || errors.Is(err, ErrGkmNotWriter) || len(binding) == 0 {
+			retry, delay, waiting = nil, 0, nil
+			continue
+		}
+		if self.log.V(1).Enabled() {
+			self.log.Infof("[gkm]recovery wraps wait: %s", err)
+		}
+		switch {
+		case !bytes.Equal(binding, waiting):
+			waiting, delay = binding, self.settings.RecoveryRetryInterval
+		case retry != nil:
+			continue
+		case delay < self.settings.ResyncInterval:
+			delay *= 2
+		}
+		retry = nil
+		if 0 < delay && delay < self.settings.ResyncInterval {
+			retry = self.clock.After(delay)
 		}
 	}
+}
+
+// The recovery binding in effect of this device's member at the newest state, nil for none and before the first state.
+func (self *GkmGroupClient) ownRecoveryBinding() []byte {
+	state, err := self.currentState()
+	if err != nil {
+		return nil
+	}
+	memberId, err := IdFromBytes(state.SidecarRow(self.args.SidecarId).GetMemberId())
+	if err != nil {
+		return nil
+	}
+	return state.Member(memberId).GetRecoveryKeySha256()
 }
 
 // The rebind's steps from phase.
