@@ -3,7 +3,8 @@
 // The retirement of cards whose agents ended (DESIGN-COMPUTE §20.5): nobody asks for it, so each Sidecar's client does it
 // for its lifetime, once every SkillSettings.RetireCheckInterval and as soon as its network's authority is installed.
 //
-//	own    the cards of this sidecar's agents whose subkey AgentRevoke tombstoned (AgentsClient.RetireRevoked)
+//	own    the cards of this sidecar's agents whose subkey AgentRevoke tombstoned (AgentsClient.RetireRevoked), at once
+//	       where it is called on this Sidecar
 //	idle   on an untagged consented device of the member, every card of the member's with no status for
 //	       SkillSettings.RetireAfterIdle (AgentsClient.RetireIdle). None on a device whose clock is measured wrong
 //	       (device_clock.go): one running a month fast would retire every agent at work

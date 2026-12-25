@@ -2,7 +2,7 @@
 
 // The retirement of ended agents' cards that a Sidecar runs by itself (agents_retire.go, DESIGN-COMPUTE §20.5): what is
 // retired and what is not, a card that fails beside others or that a list has no room for, an agent that runs again
-// meanwhile, and a wrong clock.
+// meanwhile, a wrong clock, and a registration that ends.
 
 package sidecar
 
@@ -275,6 +275,35 @@ func TestClockFoundWrongInAPassRetiresNoIdleAgent(t *testing.T) {
 	}
 	if names := world.standingNames(laptop); !slices.Equal(names, []string{"at-work"}) {
 		t.Fatalf("a device a month fast, found so in its first pass, left %q", names)
+	}
+}
+
+// AgentRevoke has the agent's card retire now, not at the next day's check: the person who ended the registration is told
+// that it does, and until then every device shows the agent and sends it messages.
+func TestAgentRevokeHasTheCardRetire(t *testing.T) {
+	core, _, _ := newAgentTestSidecar(t)
+	core.compute.Store(newSidecarComputeComponents(core, []*sidecarComputeRegistration{
+		newSidecarComputeRegistration(agentsComponentName, newSidecarAgents, nil)}))
+	client, err := core.AgentsClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	agentId, err := core.ResolveAgentId("fix")
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-client.retireWake:
+		t.Fatal("a registration that stands has its card retire")
+	default:
+	}
+	if err := core.AgentRevoke(agentId); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-client.retireWake:
+	default:
+		t.Fatal("the ended registration's card waits for the next check")
 	}
 }
 

@@ -161,7 +161,7 @@ func NewAgentsClient(args *AgentsClientArgs) (*AgentsClient, error) {
 
 // Registers the client on every Sidecar of a compute leg, and has it land what its outbox still holds, and retire what
 // ended, once the network's authority is installed, the first time after a start that the store opens and the repos are
-// reached.
+// reached. An agent's registration that ends has its card retire at once.
 func init() {
 	registerComputeComponent(agentsComponentName, newSidecarAgentsRunning, nil)
 	registerSidecarEntryListener(func(sidecar *Sidecar, entry *SidecarAuthorityEntry) {
@@ -170,6 +170,11 @@ func init() {
 		}
 		if client, err := sidecar.AgentsClient(); err == nil {
 			client.wakeOutbox()
+			client.wakeRetire()
+		}
+	})
+	registerSidecarAgentRevokeListener(func(sidecar *Sidecar) {
+		if client, err := sidecar.AgentsClient(); err == nil {
 			client.wakeRetire()
 		}
 	})
