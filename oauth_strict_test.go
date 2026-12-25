@@ -420,12 +420,19 @@ func TestStrictRefreshTwoDevicesRaceKeepGrant(t *testing.T) {
 type testConnectOutage struct {
 	sidecar.ServiceEgressDialer
 	out atomic.Bool
+	// opening a window makes a request of its own, as the write of the exit it chose is one
+	writes atomic.Bool
 	// a dial during the outage says on it that it waits, then fails once the test receives from it again; nil fails at once
 	waits atomic.Pointer[chan struct{}]
 }
 
 // See sidecar.ServiceEgressDialer.
 func (self *testConnectOutage) Session(ctx context.Context, args *sidecar.ServiceEgressDialArgs) (sidecar.ServiceEgressDialSession, error) {
+	if self.writes.Load() {
+		if err := sidecar.DialsOwnRequestForTest(ctx); err != nil {
+			return nil, err
+		}
+	}
 	session, err := self.ServiceEgressDialer.Session(ctx, args)
 	if err != nil {
 		return nil, err
@@ -491,6 +498,23 @@ func TestStrictRefreshOfAnUnreachedProviderKeepsTheConnection(t *testing.T) {
 	}
 	if notes := desktop.Notes.Everything(); len(notes) != 0 {
 		t.Fatalf("%d notes of resolved attempts stay", len(notes))
+	}
+}
+
+// A strict provider that is down while the refresh's exit is chosen anew: the exit's own write reached its store, the
+// refresh's request reached nobody, and the connection stands.
+func TestStrictRefreshThatOnlyChoseAnExitKeepsTheConnection(t *testing.T) {
+	connect := newTestConnect(t, nil)
+	outage := connect.outage()
+	desktop := connect.world.Device(nil)
+	repoId := connect.connectOwn(desktop).Entry.RepoId
+	outage.writes.Store(true)
+	outage.out.Store(true)
+	if _, err := desktop.Client.Token(testConnectContext(t), &sidecar.ConnectionTokenArgs{RepoId: repoId}); sidecar.ServiceErrorCodeOf(err) != sidecar.ServiceCodeUnreachable {
+		t.Fatalf("a refresh with the provider down: %v", err)
+	}
+	if connection := connect.world.Connection(repoId); connection.State != sidecar.ConnectionStateActive || connection.Refresh != nil {
+		t.Fatalf("the record: %s %s %+v", connection.State, connection.Reason, connection.Refresh)
 	}
 }
 
