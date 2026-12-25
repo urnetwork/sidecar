@@ -151,10 +151,11 @@ func TestEvsQueueOfALeftDeviceGoesOnWhileABranchComes(t *testing.T) {
 	own.writer.test.client.writeQueue().leftWake.Store(&wake)
 	left := newEvsTestLeftPush(t, map[string]string{"edit.txt": "waiting"}, own)
 	left.leave(t)
+	wait := DefaultEvsSettings().GitLeftPassTimeout
+	own.writer.test.client.settings.GitLeftPassTimeout = wait
 	var fetch *evsLeftFetch
 	for range 2 {
 		waits, _ := clock.waitCount.Get()
-		wait := island.git.settings.GitLeftPassTimeout
 		go func() {
 			clock.awaitWaitDue(waits, clock.Now().Add(wait))
 			clock.Advance(wait)

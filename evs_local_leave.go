@@ -153,7 +153,7 @@ func (self *EvsRepo) fetchLeft(ctx context.Context, dir string, branches [][]byt
 	case <-fetch.done:
 	case <-ctx.Done():
 		return nil, ctx.Err()
-	case <-mount.git.clock.After(mount.git.settings.GitLeftPassTimeout):
+	case <-mount.git.clock.After(self.client.settings.GitLeftPassTimeout):
 		return nil, errEvsQueueLeftMoves
 	}
 	mount.leftLock.Lock()

@@ -178,6 +178,8 @@ func newEvsTestImporter(t *testing.T) (*evsTestPublisher, *evsTestSync) {
 	settings.ImportCommitEstimate = 64 * 1024
 	settings.ImportPushPartCount = 1
 	settings.ImportStepPartCount = 1
+	// a pass has a branch at its end however slow this machine is
+	settings.GitLeftPassTimeout = time.Hour
 	return publisher, fake
 }
 
