@@ -217,7 +217,8 @@ func TestChangeMemberRoleIsHeldForTheTeamRecordsKeys(t *testing.T) {
 // ones. A member who only deposits in it takes nothing.
 func TestInboxesLosingDevicesNamesTheTeamRecord(t *testing.T) {
 	net := newTestConfigNet(t)
-	maker := net.admitAdmin("the record's maker")
+	// the maker's own row in the record counts while its device writes the config and is consented
+	maker := aclTestConsentedAdmin(net, "the record's maker")
 	recordId := testConsentRowsRepo(net, maker, "the Team's record", protocol.RepoKind_REPO_KIND_TEAM_RECORD)
 	_, depositor := net.consentedMember("a member who deposits")
 	state := net.log.State()

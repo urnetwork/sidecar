@@ -616,9 +616,14 @@ func TestCloudEnclaveStartAfterTheCloudBootedItsVm(t *testing.T) {
 	first := world.finished(t, CloudKindAgentsEnclave)
 	world.enrollNext(t, "second")
 	wizard := world.currentWizard()
+	// the daemon's launch, whose steps keep the progress Status answers from, run to their end here
+	launch := func(run func(context.Context)) bool {
+		run(t.Context())
+		return true
+	}
 	start := func() {
 		t.Helper()
-		if err := wizard.start(t.Context(), first.StackId, nil); err != nil {
+		if err := wizard.start(t.Context(), first.StackId, launch); err != nil {
 			t.Fatal(err)
 		}
 	}

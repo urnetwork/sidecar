@@ -617,8 +617,9 @@ func TestTlsPublishStandingRawLinkKeepsItsKeyPastItsPublish(t *testing.T) {
 	}
 }
 
-// A daemon started again an hour later publishes the name under the grant its first publish left, with nothing asked. The
-// publish names that grant and its end, not the end a grant asked now would have, and its unpublish revokes the grant.
+// A daemon started again within the grant's hour publishes the name under the grant its first publish left, with nothing
+// asked. The publish names that grant and its end, not the end a grant asked now would have, and its unpublish revokes
+// the grant.
 func TestTlsPublishAfterARestartNamesItsGrant(t *testing.T) {
 	for _, settings := range []*TlsPublishSettings{
 		{Host: "db"},
@@ -635,7 +636,7 @@ func TestTlsPublishAfterARestartNamesItsGrant(t *testing.T) {
 		}
 
 		publisher.close()
-		world.advance(time.Hour)
+		world.advance(30 * time.Minute)
 		again := newTlsPublisher(backend, nil)
 		second, err := again.publish(t.Context(), settings)
 		if err != nil || world.approvals.filedCount() != 1 {

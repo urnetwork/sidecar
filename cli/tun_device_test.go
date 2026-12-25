@@ -1329,8 +1329,10 @@ func TestTunIpAssignsAnotherDevicesAddress(t *testing.T) {
 		{Device: "laptop", Address: "100.71.1.9"}, {Device: "laptop", Address: "100.70.200.9"}, {Device: "laptop", Address: "100.70.0.9"},
 		{Device: "laptop", Address: "100.70.1.255"}, {Device: "laptop", Address: "fd00::1"}, {Device: "laptop", Address: "nonsense"},
 	} {
-		if reply, err := call(refused); err == nil || reply != nil {
-			t.Errorf("%+v was taken: %+v", refused, reply)
+		// the handler hands on its command's own reply, nil beside an error
+		reply, err := call(refused)
+		if assigned, _ := reply.(*urTunIpAssignReply); err == nil || assigned != nil {
+			t.Errorf("%+v was taken: %+v, %v", refused, reply, err)
 		}
 	}
 	if len(assigner.assignments) != 0 {

@@ -88,8 +88,10 @@ func TestAnAgentPlanNamesItsThreeCapabilitiesApart(t *testing.T) {
 // admitted then parks, and the one from before stands. From the first entry kept, both would stand with nobody told.
 func TestALeakedDelegationsTimeReachesPastWhatTheLogKeeps(t *testing.T) {
 	net, delegation, first, second, _ := newTestConfigAgentNet(t)
-	for version := range uint64(3) {
-		net.fold(net.owner, net.n, version+2)
+	for range 3 {
+		if verdict := net.fold(net.owner, net.n, net.log.State().Base().GetConfigVersion()+1); !verdict.Accepted() {
+			t.Fatalf("the base: %v", verdict.Refusal)
+		}
 	}
 	state := net.log.State()
 	before, leaked := state.SidecarRow(first.sidecarId), state.SidecarRow(second.sidecarId)

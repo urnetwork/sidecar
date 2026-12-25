@@ -65,11 +65,13 @@ func TestEnrollGoesPastACandidateWhoseClientApiRefuses(t *testing.T) {
 			}
 			world.api.onBind = bindOf(c.landed)
 		}()
-		credential, candidateId := &SidecarEnrollCredential{AuthKey: testAuthKeyBearer()}, NewId()
-		if c.child {
-			credential = testChildCredential(world.api.networkId, NewId(), candidateId)
-		}
+		candidateId := NewId()
 		for range c.landed {
+			// a credential for each try, since Enroll erases the one it takes
+			credential := &SidecarEnrollCredential{AuthKey: testAuthKeyBearer()}
+			if c.child {
+				credential = testChildCredential(world.api.networkId, NewId(), candidateId)
+			}
 			if err := world.sidecar.Enroll(t.Context(), credential); !errors.Is(err, ErrSidecarBindingPending) {
 				t.Fatalf("%s: a bind with no answer: %v", c.name, err)
 			}

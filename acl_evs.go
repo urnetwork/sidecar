@@ -401,6 +401,13 @@ func (self *AclState) sidecarEvsAccess(sidecar *aclSidecarState, repoId Id, audi
 		}
 	}
 	if reason := sidecar.hardDeny(nowMs); reason != 0 {
+		if reason == AclReasonUnadmitted && self.agentsEnclaveAdmission(sidecar) {
+			// its row names a member beside its tags, which is no ordinary admission's shape: what stopped the
+			// incarnation is the reason, its sponsor's Suspend among them
+			if stopped := sidecar.standingDeny(nowMs); stopped != 0 {
+				reason = stopped
+			}
+		}
 		return AclEvsAccess{AclDecision: aclDeny(reason)}
 	}
 	repo := self.repos[repoId]

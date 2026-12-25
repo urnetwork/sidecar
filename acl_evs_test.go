@@ -186,7 +186,7 @@ func TestAclEvsAccessConfigAdminIsEveryConfigWriters(t *testing.T) {
 }
 
 // The directory: every admitted sidecar reads it and every one not read_only writes its own paths, a read_only one
-// holding r alone; admin only for its consented, not read_only admins, its creator and config writers (D-ACL-24,
+// holding r alone; admin only for its consented, not read_only config writers, its creator while it is one (D-ACL-24,
 // §8.8).
 func TestAclEvsAccessDirectory(t *testing.T) {
 	fixture := newAclTestFixture()
@@ -194,6 +194,7 @@ func TestAclEvsAccessDirectory(t *testing.T) {
 	member := fixture.member(bridge.MemberRole_MEMBER_ROLE_MEMBER)
 	tagId := fixture.tag(owner)
 	creator := fixture.invitedDevice(owner)
+	fixture.view.configWriters[creator] = true
 	writer := fixture.device(owner, creator.Bytes())
 	fixture.view.configWriters[writer] = true
 	unconsentedWriter := fixture.device(member, NewId().Bytes())
@@ -226,6 +227,11 @@ func TestAclEvsAccessDirectory(t *testing.T) {
 		if rights := aclTestRights(state, c.sidecarId, directoryId, AclTokenAudienceEvs); rights != c.rights {
 			t.Errorf("case %d: %b, want %b", i, rights, c.rights)
 		}
+	}
+	// its creator administers it no more once that device writes no config, whatever the repo's admin row says
+	fixture.view.configWriters[creator] = false
+	if rights := aclTestRights(fixture.state(t), creator, directoryId, AclTokenAudienceEvs); rights != AclEvsRead|AclEvsWrite {
+		t.Errorf("a creator that writes no config: %b", rights)
 	}
 }
 

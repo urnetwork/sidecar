@@ -38,6 +38,12 @@ func TestCloudEnclaveAdmittedAfterItsDeleteIsRevoked(t *testing.T) {
 
 	world.logAdmission(t, posts[len(posts)-1])
 	device, revoked := world.admit.sidecar, []Id{}
+	func() {
+		// the fixture's device enrolled in a network of its own, and the pass goes by the log of the device's network
+		device.stateLock.Lock()
+		defer device.stateLock.Unlock()
+		device.identity.NetworkId = world.admit.net.networkId
+	}()
 	provisioner := &EnclaveProvisioner{
 		device: device, store: world.files,
 		stops: &EnclaveStopReader{Entries: func(ctx context.Context) ([]*RecordReadEntry, func(writer Id) bool, error) {
