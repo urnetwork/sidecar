@@ -373,7 +373,7 @@ rows:
       - {name: FuzzScreenName, package: ".", seeds: [testdata/fuzz/FuzzScreenName]}
 
   - id: record-actions
-    spec: "MCP-M3-02's and MCP-M3-08's Tests lines: the canonical action and the presence attestation"
+    spec: "MCP-M3-02's and MCP-M3-08's Tests lines: the canonical action and a presence key's attestation object"
     owner: MCP-M3-02
     milestone: M3
     targets:
