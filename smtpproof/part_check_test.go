@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar"
-	"github.com/urnetwork/sidecar/smtpedgeservice/proofprocess"
+	"github.com/urnetwork/sidecar/smtpproof/proofprocess"
 	"github.com/urnetwork/sidecar/zk/vole"
 )
 
