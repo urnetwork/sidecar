@@ -1142,7 +1142,9 @@ func (self *GkmGroupClient) rebindRecovery(ctx context.Context, args *GkmRecover
 			if err != nil {
 				// Another device may hold this group's latest key. Contribute to the remaining groups
 				// before asking the service to verify the member's complete set of winners.
-				if self.args.RecoveryKeyAt != nil && (gkmLeafWaits(err) || IsGkmStatus(err, http.StatusNotFound)) {
+				// So it does past a repo still on its way to this store, whose rotation below waits.
+				offline, away := EvsHolderOfflineOf(err)
+				if self.args.RecoveryKeyAt != nil && (gkmLeafWaits(err) || IsGkmStatus(err, http.StatusNotFound) || away && offline.Moving) {
 					continue
 				}
 				return err

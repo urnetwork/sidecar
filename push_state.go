@@ -1108,7 +1108,8 @@ func (self *pushFeed) turnedTo(askedAt time.Time, unhinted bool) bool {
 // The resync loop: a versions refetch at start, at each resync asked for and each SyncRefetchInterval, and
 // sooner while pages stand in for hints (awaitRefetch), a failed one tried again after a wait that doubles from
 // RetryMinInterval to RetryMaxInterval, which only a reconnect, or a person who turns to a client no push
-// reaches, ends early, as the file header says.
+// reaches, ends early, as the file header says. One who turns to it sooner after the last request than
+// UnhintedRefetchInterval ends the wait at that interval.
 func (self *pushFeed) run() {
 	defer close(self.done)
 	retryInterval := time.Duration(0)
@@ -1131,6 +1132,8 @@ func (self *pushFeed) run() {
 				self.log.Infof("[push]versions refetch = %s\n", err)
 			}
 			retry := self.clock.After(retryInterval)
+			// when a person who turned here is asked for, nil while nobody did
+			var turned <-chan time.Time
 			// a reconnect asked, or a person turned here, since the refetch began ends the wait; any other ask is kept
 			// for its end
 			for waiting := true; waiting; {
@@ -1143,10 +1146,16 @@ func (self *pushFeed) run() {
 					var nextAsks pushAsks
 					nextAsks, notify = self.asks.Get()
 					waiting = nextAsks.reconnectCount == asks.reconnectCount
+				case <-turned:
+					waiting = false
 				case <-moved:
 					var unhinted bool
 					unhinted, moved = self.unhinted.Get()
 					waiting = !self.turnedTo(askedAt, unhinted)
+					turned = nil
+					if waiting && unhinted && 0 < self.settings.UnhintedRefetchInterval {
+						turned = ClockAfterAt(self.clock, askedAt.Add(self.settings.UnhintedRefetchInterval))
+					}
 				}
 			}
 			continue

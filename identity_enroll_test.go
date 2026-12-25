@@ -92,6 +92,8 @@ type testEnrollApi struct {
 	// answers
 	adminRefused  bool
 	removeRefusal *testApiRefusal
+	// remove-client answers 200 with this error
+	removeError map[string]string
 	// remove-client answers 503 to this bearer alone, empty for none
 	removeRefusedBearer string
 	// remove-client answers this bearer once removeHeld is closed, or its request has ended
@@ -280,6 +282,9 @@ func (self *testEnrollApi) RoundTrip(request *http.Request) (*http.Response, err
 	case "/network/remove-client":
 		if self.removeRefusal != nil {
 			return testApiAnswer(self.removeRefusal.status, map[string]string{"error": "synthetic refusal", "code": self.removeRefusal.code})
+		}
+		if self.removeError != nil {
+			return testApiAnswer(http.StatusOK, map[string]any{"error": self.removeError})
 		}
 		if self.removeRefusedBearer != "" && bearer == self.removeRefusedBearer {
 			return testApiAnswer(http.StatusServiceUnavailable, map[string]string{"error": "synthetic refusal", "code": "unavailable"})
