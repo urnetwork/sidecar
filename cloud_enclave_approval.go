@@ -72,6 +72,9 @@ func (self *cloudCreateRun) reviewEnclave(ctx context.Context, record *CloudStac
 		return nil, err
 	}
 	if verdict == nil || verdict.Id != id || !verdict.Asks || verdict.Scope != ComputeDisclosureScopePerson || verdict.Version == 0 || !verdict.Covered || verdict.Acknowledged < verdict.Version {
+		if verdict != nil && verdict.Id == id && !verdict.Covered {
+			return nil, verdict.Required("")
+		}
 		return nil, ErrDisclosureRequired
 	}
 	policy, err := provider.args.Policy()

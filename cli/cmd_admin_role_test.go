@@ -176,6 +176,14 @@ func TestUrAdminChangesSayWhatTheyDo(t *testing.T) {
 	if ids := urTeamProposalGains(rights); len(ids) != 1 || ids[0] != member {
 		t.Errorf("who gains rights: %v", ids)
 	}
+	// whoever the core says gains is looked up too, once
+	if ids := urTeamProposalGains(&sidecar.TeamAccessProposal{Change: "later", Gaining: []sidecar.Id{member}}); len(ids) != 1 || ids[0] != member {
+		t.Errorf("who gains by the core's word: %v", ids)
+	}
+	rights.Gaining = []sidecar.Id{member}
+	if ids := urTeamProposalGains(rights); len(ids) != 1 {
+		t.Errorf("who gains, named twice: %v", ids)
+	}
 	lines, _ := names.proposalLines(rights, map[sidecar.Id]string{member: "lee@team.example"}, true)
 	text := strings.Join(lines, "\n")
 	for _, want := range []string{role.String(), "  + may let devices in and remove them (devices)\n", "  - may make and end the team's auth keys, API keys and OAuth clients (keys)\n",

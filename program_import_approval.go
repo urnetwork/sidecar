@@ -95,9 +95,12 @@ func (self *programImportOwner) RequireDisclosure(ctx context.Context, id string
 		id != "import:enclave" && id != "enclave:"+attempt.review.Provider {
 		return ErrDisclosureRequired
 	}
-	verdict, err := self.provider.launcher.check(ctx, id)
+	verdict, err := self.provider.launcher.check(ctx, id, attempt.review.Label)
 	if err != nil {
 		return err
+	}
+	if verdict != nil && verdict.Page != nil && !verdict.Covered {
+		return verdict.Required("")
 	}
 	if !programImportDisclosure(id, verdict) {
 		return ErrDisclosureRequired

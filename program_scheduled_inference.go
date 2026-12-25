@@ -40,8 +40,9 @@ func (self *programScheduledRun) currentInference(ctx context.Context) bool {
 }
 
 // A preflight may check a declared child before creating it. An actual
-// call also needs its own registered agent, run and unchanged model.
-func (self *programScheduledRun) coversInference(ctx context.Context, call *InferCall, disclosure *ComputePolicyDisclosure) bool {
+// call also needs its own registered agent, run and unchanged model. onPage
+// says that the tiers' page asks for the provider, not its own disclosure.
+func (self *programScheduledRun) coversInference(ctx context.Context, call *InferCall, disclosure *ComputePolicyDisclosure, onPage bool) bool {
 	if self == nil || self.program == (Id{}) || self.schedule == (Id{}) || self.approval == (Id{}) ||
 		self.root == (Id{}) || self.version == (Id{}) || ctx.Err() != nil || call == nil || call.Entry == nil ||
 		call.Request == nil || call.Request.Binding != nil || disclosure == nil || disclosure.Version == 0 ||
@@ -59,7 +60,12 @@ func (self *programScheduledRun) coversInference(ctx context.Context, call *Infe
 		}
 	}
 	if !found || model == "" || approved.Model != model || approved.Label != string(ComputeLabelNone) ||
-		approved.DisclosureId != disclosure.Id || approved.DisclosureVersion != disclosure.Version {
+		approved.DisclosureId != disclosure.Id {
+		return false
+	}
+	// the approval names who reads the work. Once one page asks for them all, a new wording of the provider's text pauses
+	// nothing
+	if approved.DisclosureVersion != disclosure.Version && !onPage {
 		return false
 	}
 	// An alias denotes only the catalog's default resolution here. A
