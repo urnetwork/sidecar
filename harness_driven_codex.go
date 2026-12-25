@@ -282,7 +282,7 @@ func (self *harnessCodexLink) open(ctx context.Context) ([]*harnessDrivenCommand
 			}
 		}
 	}
-	return harnessDrivenCommands(listed), nil
+	return harnessDrivenCommands(listed, self.driven.settings.CommandAboutCharCount), nil
 }
 
 // See harnessDrivenLink.

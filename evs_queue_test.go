@@ -163,6 +163,20 @@ func (self *evsQueueTestWriter) hold(t *testing.T) {
 	}
 }
 
+// This device holds the store of genesis itself from here on, the same evs behind it, and answers its link to it.
+func (self *evsQueueTestWriter) takeOver(t *testing.T, genesis [32]byte) *evsQueueTestHolder {
+	t.Helper()
+	client := self.test.client
+	own := &evsQueueTestHolder{next: self.holder.next, holderId: client.args.Identity().SidecarId, genesis: genesis}
+	if err := client.SetStoreEndpoint(StorageEndpoint{Url: "https://evs.example", Transport: own, PeerAuthenticated: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := client.cacheHolder(); ok {
+		t.Fatal("the writer's own store is another device's")
+	}
+	return own
+}
+
 // D killed and started again over the same store: a new client on the same clock, nothing of the old one's memory
 // kept but what its store holds.
 func (self *evsQueueTestWriter) restart(t *testing.T) {
@@ -444,6 +458,53 @@ func TestEvsQueueWritesBehindAWaitingChange(t *testing.T) {
 		t.Fatal("the removed path still reads")
 	}
 	writer.requireRead(t, "order/b.txt", []byte("b"))
+}
+
+// A device that takes the store over itself, whole, has what it queued for the store's last holder in its own store: a push
+// whose answer was lost once, and the rest in the order made, what it writes meanwhile behind them. A store with another
+// Genesis, as its island is, gets none of it. With nothing left to wait the device writes to its store at once (§11.11's
+// queue row).
+func TestEvsQueueDeliversToItsOwnStoreWhatWaitedForTheLastHolder(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	client := writer.test.client
+	ctx := context.Background()
+	writer.commit(t, "order/seed.txt", []byte("seed"))
+	writer.holder.dropAfterApplying(1)
+	lostId := writer.queue(t, "order/lost.txt", []byte("lost"), 1, nil)
+	firstId := writer.queue(t, "order/a.txt", []byte("a"), 2, nil)
+	posted := writer.postedStatementCount()
+
+	writer.takeOver(t, [32]byte{2})
+	if err := client.DeliverQueue(ctx); !errors.Is(err, errEvsQueueStoreChanged) || writer.postedStatementCount() != posted {
+		t.Fatalf("a store with another Genesis: %v, %d statements", err, writer.postedStatementCount()-posted)
+	}
+	if client.queueWhereHeld() != nil {
+		t.Fatal("a store that nothing waits for queues")
+	}
+
+	writer.takeOver(t, [32]byte{1})
+	out := &bytes.Buffer{}
+	if _, err := writer.repo.ReadQueued(ctx, &EvsReadArgs{Path: "order/a.txt"}, out); err != nil || out.String() != "a" {
+		t.Fatalf("a change that waits for this device's own store reads as %q: %v", out, err)
+	}
+	secondId := writer.queue(t, "order/a.txt", []byte("a again"), 3, func(args *EvsWriteArgs) { args.IfQueued = &firstId })
+	removalId := writer.queue(t, "order/seed.txt", nil, 4, nil)
+	if writer.postedStatementCount() != posted {
+		t.Fatal("a write behind a waiting change was sent ahead of it")
+	}
+	if err := client.DeliverQueue(ctx); err != nil {
+		t.Fatal(err)
+	}
+	writer.requireCommittedOnceInOrder(t, lostId, firstId, secondId, removalId)
+	writer.requireRead(t, "order/lost.txt", []byte("lost"))
+	writer.requireRead(t, "order/a.txt", []byte("a again"))
+	if _, _, err := writer.read(t, "order/seed.txt"); err == nil {
+		t.Fatal("the removed path still reads")
+	}
+	if client.QueueCount() != 0 || client.queueWhereHeld() != nil {
+		t.Fatalf("%d changes wait for this device's own store", client.QueueCount())
+	}
+	writer.commit(t, "order/b.txt", []byte("b"))
 }
 
 // The base row: a write naming the path's newest queued change (`queued:<id>`) waits behind it and is held to the

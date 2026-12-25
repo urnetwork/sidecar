@@ -70,7 +70,7 @@ func (self *RecordEvsStreams) bindRecordOrder(ctx context.Context, plan *recordP
 		if journal == nil {
 			return ctx, nil
 		}
-		if err := journal.checkSource(source); err != nil {
+		if err := self.checkJournal(ctx, journal, source); err != nil {
 			return ctx, err
 		}
 		if source != nil {
@@ -83,7 +83,10 @@ func (self *RecordEvsStreams) bindRecordOrder(ctx context.Context, plan *recordP
 		}
 		return ctx, nil
 	}
-	if source == nil || !source.sameStore(evsCacheStoreRef(plan.Order.Source)) || plan.Order.QueueId == (Id{}) {
+	// where this device took the store over itself, its clients have no source, and what waits for it is sent here
+	planned := evsCacheStoreRef(plan.Order.Source)
+	stands := source != nil && source.sameStore(planned) || source == nil && self.heldHere(ctx, planned)
+	if !stands || plan.Order.QueueId == (Id{}) {
 		return ctx, errEvsQueueStoreChanged
 	}
 	return ctx, nil
@@ -551,9 +554,13 @@ func (self *evsQueue) resumeRecord(
 }
 
 // The store this attempt is sent to. A deposit seals on the head kept of the store as the device that holds it now, so
-// the head an answer names is kept of that one: a plan made before the store moved whole still names its first holder.
+// the head an answer names is kept of that one: a plan made before the store moved whole still names its first holder. Nil
+// where that is this device itself, whose heads are kept as those of a deposit it makes there (evs_deposit.go).
 func (self *evsQueue) answeringSource(ctx context.Context) (*evsCacheStoreRef, error) {
 	_, endpoint := self.client.http.withQueueEndpoint(ctx)
+	if _, own := self.client.ownHolderOf(endpoint); own {
+		return nil, nil
+	}
 	source, err := self.client.queueSource(endpoint)
 	if err != nil {
 		return nil, err
