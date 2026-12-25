@@ -18,7 +18,9 @@
 //	         write is held to the version the queue itself wrote last, none for a path it has not written, and one that
 //	         finds another stays, while a removal has nothing left to do. A change made after one that stays, of its path,
 //	         stays with it, a removal too, so the store left gets either all of what the person did there last or none
-//	kind     a change that the island takes at no try stays too, as a file below a path where the person keeps a file
+//	kind     a change that the island takes at no try stays too, as a file below a path where the person keeps a file, or
+//	         one that the island's store refuses for good at QueueFailureCount tries, with a file more than its directory
+//	         takes, say: it would hold back every later change of its repo
 //	again    a device that a second store leaves goes to one more island: what waited for the second goes there, and so does
 //	         what an earlier one still had on its way or had stay, each repo of each store made there anew
 //	refused  a repo that cannot be made or written yet keeps none of the others back. One the person deletes on the island
@@ -574,7 +576,8 @@ func (self *evsQueue) passLeft(store SidecarStore, record *evsQueueRecord, why s
 	err := func() error {
 		self.lock.Lock()
 		defer self.lock.Unlock()
-		record.Passed = true
+		// a store it goes to later counts its own refusals
+		record.Passed, record.Failures = true, 0
 		if err := self.writeRecord(store, record); err != nil {
 			self.loaded = false
 			return err
@@ -702,7 +705,21 @@ func (self *evsQueue) pushLeft(ctx context.Context, store SidecarStore, genesis 
 	if slices.ContainsFunc(evsQueueInvalidErrors, func(invalid error) bool { return errors.Is(err, invalid) }) {
 		return self.passLeft(store, record, "its path takes no such change here")
 	}
+	if evsQueueLeftRefused(err) {
+		// one refusal may be of a race with what the person writes, which the next try is planned past
+		if record.Failures += 1; record.Failures < self.client.settings.QueueFailureCount {
+			return errors.Join(err, self.keep(record))
+		}
+		return self.passLeft(store, record, "the island's store refused it each time")
+	}
 	return err
+}
+
+// Whether err is the island's store refusing a change for good. One that is full, moving or busy says nothing of the change.
+func evsQueueLeftRefused(err error) bool {
+	refusal, ok := EvsErrorOf(err)
+	return ok && !refusal.OutcomeUnknown && !refusal.RefusesNothing() && !refusal.storeFull() && !evsQueueStoreCutover(err) &&
+		refusal.Code != protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED
 }
 
 // The write queue as store keeps it, for a device no evs client stands on. It delivers nothing.
