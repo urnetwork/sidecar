@@ -65,6 +65,10 @@ type HarnessSettings struct {
 	RotationCompactionCount int
 	// Bounded file or page evidence for one rubric. Non-positive omits the judge.
 	RubricEvidenceByteCount int
+	// The most bytes of a program's plan its run journals as a plan: 8 KiB, half the session record's item
+	// (RecordBodySettings.SessionItemByteCount). A plan is many small strings, which the journal can't set apart, so a
+	// longer one is journaled as one text.
+	ProgramPlanByteCount int
 	// Maximum criteria a single jury can evaluate. Non-positive omits the judge.
 	RubricCriterionCount int
 	// Maximum bytes of repository instructions. Non-positive disables loading.
@@ -463,6 +467,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 		},
 		RotationCompactionCount:     2,
 		RubricEvidenceByteCount:     16384,
+		ProgramPlanByteCount:        8 * 1024,
 		RubricCriterionCount:        8,
 		RepositoryGuidanceByteCount: 8192,
 		MemoryRecallCount:           3,

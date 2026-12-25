@@ -7,6 +7,7 @@ package sidecar
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -130,6 +131,46 @@ func TestProgramRunStartsFromDeclaredWork(t *testing.T) {
 		}
 		if view := replayed.work.snapshot(world.clock.Now(), settings); view == nil || view.Counts.Done != 4 {
 			t.Fatalf("the journal replays to %+v", view)
+		}
+	}
+}
+
+// The device's own journal takes a program's plan of any length its settings allow, and a restart replays it. The journal
+// keeps an entry past 16 KiB only by setting its largest strings apart, and a plan's are all small.
+func TestProgramRunRecordsALongDeclaredPlan(t *testing.T) {
+	for _, count := range []int{4, 100} {
+		world := newHarnessRecordTestWorld(t, nil, nil)
+		agent := world.agent(t, nil).(*harnessAgent)
+		plan := &AgentWorkPlan{Goal: "Cut a release"}
+		for i := range count {
+			step := AgentWorkStep{Id: fmt.Sprintf("step-%03d", i), State: AgentWorkTodo, Estimate: 2,
+				Title: fmt.Sprintf("Bring service %03d over to the new release and take its old one down", i),
+				Note:  fmt.Sprintf("Service %03d answers its health check on the new release before the old one goes, and its owner knows", i)}
+			if i != 0 {
+				step.After = []string{fmt.Sprintf("step-%03d", i-1)}
+			}
+			plan.Steps = append(plan.Steps, step)
+		}
+		agent.programWork = plan
+		log := harnessCollect(t, agent)
+		world.router.script(harnessTextCall("The release is under way."))
+		harnessPromptIdle(t, agent, "Cut a release")
+		events := log.until(t, HarnessEventAgentSettled)
+		if end := events[len(events)-1]; harnessStopReason(end) != HarnessStopEnded || len(world.router.made()) == 0 {
+			message := ""
+			end.Decode("errorMessage", &message)
+			t.Fatalf("%d steps: the run ended %q after %d calls: %s", count, harnessStopReason(end), len(world.router.made()), message)
+		}
+		if err := agent.WaitForIdle(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		replayed := &HarnessRun{runId: agent.run.Id()}
+		if _, err := replayed.replayWork(t.Context(), testPinsRecordedNodes(t, world), 1, world.harness.workSettings()); err != nil {
+			t.Fatalf("%d steps: %v", count, err)
+		}
+		held, _ := replayed.work.deadlinePlan()
+		if held == nil || len(held.Steps) != count || held.Steps[count-1].Title != plan.Steps[count-1].Title || held.Goal != plan.Goal {
+			t.Fatalf("%d steps: the restart holds %+v", count, held)
 		}
 	}
 }
