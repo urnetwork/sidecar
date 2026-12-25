@@ -1642,7 +1642,7 @@ func (self *RecordReader) publishArrival(ctx context.Context, log *recordReadLog
 // coverage and body files still use the ids, sequence, state, leaf and locations. Keep a spilled blob until
 // the usual erasure or end-of-sync cleanup so its removal and error handling stay in the same order.
 func (self *RecordReader) applyReadEntry(log *recordReadLog, writerId Id, entry *RecordReadEntry) {
-	if entry.Kind() == RecordKindErasure && entry.Body != nil {
+	if entry.Kind() == RecordKindErasure && entry.Body != nil && self.erasureStands(log.logId, entry) {
 		self.applyErasureEntry(log, entry)
 	}
 	if entry.Kind() == RecordKindCoverage && entry.Body != nil {
@@ -2807,6 +2807,36 @@ func (self *RecordReader) noteErased(logId Id, entryIds []Id, keys []*RecordSlot
 	}
 	log.refreshRedactedWithLock()
 	log.markExpiredWithLock()
+}
+
+// Whether an erasure entry stands: a copy sits in its writer's own stream, pushed while the writer administered the log
+// (RECORD.md section 8's who erases), at auth's own state for a push from before what that retains. An eraser always
+// writes its own stream, so one that came by deposit names nothing, whatever position its header states: a depositor
+// would else have every reader of the Team record show an entry as gone, and its ingester refuse one, that no admin
+// erased. What an admin did erase its ERASE's note names as well (readErasures), which evs takes from an admin alone.
+func recordErasureStands(auth RecordAuthView, logId Id, entry *RecordReadEntry) bool {
+	writerId := recordIdOf(entry.Header.Header.GetWriterSidecarId())
+	for _, copied := range entry.Copies {
+		if copied.StreamSidecarId != writerId || copied.AuthPin == nil {
+			continue
+		}
+		pushed, err := auth.At(copied.AuthPin)
+		if errors.Is(err, ErrRecordAuthNotRetained) {
+			pushed, err = auth, nil
+		}
+		if err == nil && pushed.Admins(logId, writerId) {
+			return true
+		}
+	}
+	return false
+}
+
+// recordErasureStands by the authorization state now. One a vault merge brought was judged in its source.
+func (self *RecordReader) erasureStands(logId Id, entry *RecordReadEntry) bool {
+	if _, merged := entry.SourceLogId(); merged {
+		return true
+	}
+	return recordErasureStands(self.authNow(), logId, entry)
 }
 
 // An erasure entry's named entries: erased here, and refused by an ingester (section 5.4's erased step). A merged
