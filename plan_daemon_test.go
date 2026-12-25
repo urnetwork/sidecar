@@ -57,6 +57,7 @@ func TestPlanControlErrorSaysWhatTheCompanyAnswered(t *testing.T) {
 		{err: planRefusal(PlanCodeNotAllowed, PlanIdGrok, secret, "a tier"), want: ErrPlanTierRefused},
 		{err: planRefusal(PlanCodeUnreachable, PlanIdGrok, secret, "no answer"), want: ErrPlanSigninUnanswered},
 		{err: fmt.Errorf("%w: %w", ErrPlanSigninUnkept, errConnectionVersionless), want: ErrPlanSigninUnkept},
+		{err: fmt.Errorf("%w: %w", ErrPlanSigninUnheard, ErrEvsFormat2GateUnknown), want: ErrPlanSigninUnheard},
 		{err: fmt.Errorf("%w: another", ErrPlanAccountMismatch), want: ErrPlanAccountMismatch},
 		{err: planRefusal(PlanCodeOff, PlanIdGrok, secret, "off"), want: ErrPlanSigninRefused},
 	} {
