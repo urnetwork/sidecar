@@ -159,7 +159,7 @@ func newTestAgentsManualWatch(t *testing.T, client *AgentsClient, args *AgentWat
 	t.Cleanup(cancel)
 	watch := &AgentInboxWatch{client: client, args: args, taken: &agentsStoreTaken{client: client}, limiter: NewAgentWakeLimiter(client.settings),
 		ctx: ctx, cancel: cancel, wake: make(chan struct{}, 1), done: make(chan struct{}), settings: client.settings, clock: client.clock,
-		subscriptions: map[Id]*EvsSubscription{}}
+		subscriptions: map[Id]*EvsSubscription{}, cards: newAgentCardsKept(client)}
 	return watch
 }
 

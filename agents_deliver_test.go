@@ -320,7 +320,7 @@ func TestWatchDeliversPastAnUnreadCard(t *testing.T) {
 	delivery := newTestAgentsDelivery("fix", "orchestrator")
 	watch := &AgentInboxWatch{client: env.laptop, args: &AgentWatchArgs{Agents: []AgentName{"orchestrator", "fix"}, Delivery: delivery},
 		taken: &agentsStoreTaken{client: env.laptop}, limiter: NewAgentWakeLimiter(world.settings), ctx: world.ctx,
-		settings: world.settings, clock: world.clock, subscriptions: map[Id]*EvsSubscription{}}
+		settings: world.settings, clock: world.clock, subscriptions: map[Id]*EvsSubscription{}, cards: newAgentCardsKept(env.laptop)}
 	delivered := map[string]time.Duration{}
 	start := world.now()
 	for elapsed := time.Duration(0); elapsed <= 2*world.settings.CardUnreadTimeout; elapsed += world.settings.WatchRetryWait {
