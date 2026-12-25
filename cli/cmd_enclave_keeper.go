@@ -24,7 +24,7 @@ func init() {
 		usage: "  ur enclave keeper (<name> <device> | <device>) [--network=<net>]",
 		run:   runUrEnclaveKeeper,
 	})
-	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urEnclaveKeeperMethods)
+	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urEnclaveKeeperMethods, urEnclavesKeptMethods)
 }
 
 // Device controls for this keeper choice.

@@ -202,15 +202,14 @@ func (self *ConfigAuthority) RegisteredKeys(sidecarId Id) []*bridge.KeyRow {
 	return keys
 }
 
-// SidecarRevokeAuthority over the client's retained entries: api's time for entry n.
+// SidecarRevokeAuthority over the client's retained entries: api's time for entry n. It waits for no follow, so the list
+// of devices shows while the log's holder is away.
 func (self *ConfigAuthority) EntryTime(n uint64) (time.Time, bool) {
-	self.client.followLock.Lock()
-	defer self.client.followLock.Unlock()
 	log := self.client.configLog.Load()
 	if log == nil {
 		return time.Time{}, false
 	}
-	for _, kept := range log.kept {
+	for _, kept := range log.keptEntries() {
 		if kept.n == n {
 			return time.UnixMilli(kept.entry.GetTimeMs()), true
 		}

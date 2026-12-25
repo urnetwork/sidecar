@@ -204,12 +204,12 @@ func (self *EvsGitReceiver) lfsTipCheck(ctx context.Context, old *EvsGitOid, new
 	return EvsLfsTipCheck(ctx, &EvsLfsTipCheckArgs{Mount: self.mount, Store: self.lfsStore(), Old: old, New: *new})
 }
 
-// An import's uploads (§11.11's import row): each object the imported tip requires that dir's own git-lfs store holds,
+// An import's uploads (§11.11's import row): each object the imported tip requires that one of dirs' git-lfs stores holds,
 // stored or touched before the first push. An object neither store holds refuses the import by its name, as the tip check
 // refuses a push. An import is run once and its source is then put away, so one that needs objects waits to know the
 // gate, and is refused outside it, where no store takes them: pushed without them it would read as whole, and the
 // person could delete the only copy. A locked repo's objects are versioned, so it takes them there too.
-func (self *evsImporter) uploadLfs(ctx context.Context, dir string, tip EvsGitOid) error {
+func (self *evsImporter) uploadLfs(ctx context.Context, dirs []string, tip EvsGitOid) error {
 	required, err := EvsLfsRequired(ctx, &EvsLfsGitRepo{Git: self.mount.git, Dir: self.mount.BareDir, Settings: self.settings}, tip)
 	if err != nil {
 		return err
@@ -232,7 +232,10 @@ func (self *evsImporter) uploadLfs(ctx context.Context, dir string, tip EvsGitOi
 				ErrEvsFormatUnsupported, len(required))
 		}
 	}
-	objectsDirs := []string{filepath.Join(dir, ".git", "lfs", "objects"), filepath.Join(dir, "lfs", "objects")}
+	objectsDirs := []string{}
+	for _, dir := range dirs {
+		objectsDirs = append(objectsDirs, filepath.Join(dir, ".git", "lfs", "objects"), filepath.Join(dir, "lfs", "objects"))
+	}
 	store := NewEvsLfsStore(self.repo)
 	elsewhere := []*EvsLfsRequirement{}
 	for _, requirement := range required {
@@ -243,7 +246,12 @@ func (self *evsImporter) uploadLfs(ctx context.Context, dir string, tip EvsGitOi
 			if _, err := os.Stat(path); err != nil {
 				continue
 			}
-			if _, err := store.UploadFile(ctx, requirement.Oid, requirement.Size, path); err != nil {
+			_, err := store.UploadFile(ctx, requirement.Oid, requirement.Size, path)
+			if errors.Is(err, ErrEvsLfsObjectInvalid) {
+				// a broken copy: another place may hold it whole
+				continue
+			}
+			if err != nil {
 				return err
 			}
 			held = true

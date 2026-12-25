@@ -306,7 +306,9 @@ type ConfigLog struct {
 
 	state atomic.Pointer[ConfigState]
 
-	// entries from the retention point on, kept[i] at position keptFrom + i
+	// entries from the retention point on, kept[i] at position keptFrom + i. The follower alone writes them, under
+	// stateLock (setKept), so its own reads, and those under its client's followLock, may skip the lock; every other
+	// reader goes through keptEntries
 	kept     []*configKeptEntry
 	keptFrom uint64
 	// the rows of the current and previous bases, by rows_sha256
@@ -314,7 +316,7 @@ type ConfigLog struct {
 	// A transient keyless verifier for a retained run already indexed on disk.
 	// Its rows source provides private buffers, and the run owns their storage.
 	indexedReplay bool
-	// guards fork, which the follower records while other goroutines read it through Fork
+	// guards fork, which the follower records while other goroutines read it through Fork, and kept
 	stateLock sync.Mutex
 	// once set, every Apply returns it. The follower alone writes it, under stateLock, so its own reads may skip the
 	// lock; every other reader goes through Fork
@@ -701,10 +703,26 @@ func (self *ConfigLog) applied(state *ConfigState, entry *bridge.AuthEntry, entr
 
 // Keeps an applied entry and its verdict. The replay ring is the state's (config_state.go), a function of the log.
 func (self *ConfigLog) keep(kept *configKeptEntry) {
+	from := self.keptFrom
 	if len(self.kept) == 0 {
-		self.keptFrom = kept.n
+		from = kept.n
 	}
-	self.kept = append(self.kept, kept)
+	self.setKept(append(self.kept, kept), from)
+}
+
+// Replaces the kept entries, the first at position from. The follower's alone.
+func (self *ConfigLog) setKept(kept []*configKeptEntry, from uint64) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.kept, self.keptFrom = kept, from
+}
+
+// The kept entries as they stand, for a reader that waits for no follow, as a person's list of devices does while the
+// log's holder answers nothing. An entry in it never changes its position or its time, and later ones are not in it.
+func (self *ConfigLog) keptEntries() []*configKeptEntry {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.kept
 }
 
 // A statement entry: judged at state, then applied, or refused at its position.

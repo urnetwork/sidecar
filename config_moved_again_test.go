@@ -70,14 +70,13 @@ func TestMovedSignersAreWhoCouldSignAMoveThere(t *testing.T) {
 	net.repoAdmin(leaving, repoId, reader.sidecarId, protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD)
 	requireSigners("another admin stands", leavingIds, reader.sidecarId)
 
-	if ended := net.log.State().endedRepoAdmins(nil); len(ended) != 0 {
-		t.Errorf("an admin ended before anything did: %+v", ended[0])
+	if gone, at := net.log.State().movedRowAdminsGone(repoId, nil); len(gone) != 0 || at != 0 {
+		t.Errorf("%v are gone before anybody is, at %d", gone, at)
 	}
 	net.revokeLost(net.owner, leaving.sidecarId)
 	revokedAt := net.log.State().Pin().GetVersion()
-	ended := net.log.State().endedRepoAdmins(nil)
-	if len(ended) != 1 || ended[0].repoId != repoId || ended[0].endedAt != revokedAt || ended[0].leaving {
-		t.Fatalf("after the revocation: %d rows", len(ended))
+	if gone, at := net.log.State().movedRowAdminsGone(repoId, nil); !slices.Equal(gone, leavingIds) || at != revokedAt || net.log.State().movedNewestEnd(repoId) != revokedAt {
+		t.Fatalf("after the revocation at %d: %v are gone, at %d", revokedAt, gone, at)
 	}
 	if EvsRepoAdminStands(net.log.State(), repoId, leaving.sidecarId) {
 		t.Error("a revoked device administers the repo still")
@@ -87,10 +86,42 @@ func TestMovedSignersAreWhoCouldSignAMoveThere(t *testing.T) {
 // What a store that is away answers.
 var errTestMovedAgainAway = errors.New("the store is away")
 
-// A client that answers what is owed as sign does.
-func newTestMovedAgainClient(sign func(ctx context.Context, repoId Id) error) *EvsClient {
-	client := &EvsClient{settings: DefaultEvsSettings()}
-	client.movedAgain.sign = sign
+// A store that holds one merged repo, whose EvsMoved signerId signed.
+type testMovedAgainStore struct {
+	repoId    Id
+	signerId  Id
+	state     func() *ConfigState
+	lookErr   error
+	proofErr  error
+	signErr   error
+	lookCount int
+	signCount int
+}
+
+// The client of ownId over the store: what it signs again it then stands for.
+func (self *testMovedAgainStore) client(ownId Id) *EvsClient {
+	client := &EvsClient{settings: DefaultEvsSettings(), log: NewNoopLogger()}
+	client.movedAgain.look = func(ctx context.Context, repoId Id, leavingIds []Id) (*evsMovedLook, error) {
+		if repoId != self.repoId {
+			return &evsMovedLook{}, nil
+		}
+		self.lookCount += 1
+		if self.lookErr != nil {
+			return nil, self.lookErr
+		}
+		look := &evsMovedLook{merged: true, signerIds: []Id{self.signerId}}
+		if slices.Contains(leavingIds, self.signerId) || !EvsRepoAdminStands(self.state(), repoId, self.signerId) {
+			look.owed = []*EvsMovedOwed{{RefId: testConfigId("a ref"), Version: 1, SignerId: self.signerId, Err: self.proofErr}}
+		}
+		return look, nil
+	}
+	client.movedAgain.sign = func(ctx context.Context, repoId Id, owed []*EvsMovedOwed) error {
+		self.signCount += 1
+		if self.signErr == nil {
+			self.signerId = ownId
+		}
+		return self.signErr
+	}
 	return client
 }
 
@@ -101,21 +132,16 @@ func TestABaseWaitsForWhatARemovedDeviceMovedIn(t *testing.T) {
 	phone := net.admitAdmin("lost phone")
 	repoId := net.movedRepo(net.owner, "a repo moved in")
 	net.repoAdmin(net.owner, repoId, phone.sidecarId, protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD)
-	net.revokeLost(net.owner, phone.sidecarId)
-	state := net.log.State()
-	start := time.UnixMilli(state.TimeMs())
-
-	signErr, signCount := errTestMovedAgainAway, 0
-	client := newTestMovedAgainClient(func(ctx context.Context, signedId Id) error {
-		if signedId != repoId {
-			t.Errorf("signs for %s", signedId)
-		}
-		signCount += 1
-		return signErr
-	})
+	store := &testMovedAgainStore{repoId: repoId, signerId: phone.sidecarId, state: net.log.State, signErr: errTestMovedAgainAway}
+	client := store.client(net.owner.sidecarId)
+	start := time.UnixMilli(net.log.State().TimeMs())
 	hold := func(own bool, after time.Duration) error {
-		return client.holdBaseMovedOwed(t.Context(), state, net.owner.sidecarId, own, start.Add(after))
+		return client.holdBaseMovedOwed(t.Context(), net.log.State(), net.owner.sidecarId, own, start.Add(after))
 	}
+	if err := hold(true, 0); err != nil || store.lookCount != 0 {
+		t.Errorf("a base before anybody is gone asks the store %d times: %v", store.lookCount, err)
+	}
+	net.revokeLost(net.owner, phone.sidecarId)
 	for i, row := range []struct {
 		own   bool
 		after time.Duration
@@ -133,24 +159,30 @@ func TestABaseWaitsForWhatARemovedDeviceMovedIn(t *testing.T) {
 			t.Errorf("row %d: %v", i, err)
 		}
 	}
-	if signCount != 5 {
-		t.Errorf("each held base tries to sign first, not %d times", signCount)
+	if store.signCount != 5 {
+		t.Errorf("each held base tries to sign first, not %d times", store.signCount)
 	}
 	if !client.movedAgain.swapHeld(false) {
 		t.Error("nobody saves what the held base was for")
 	}
 
-	signErr = ErrEvsMovedAgainUnsupported
+	store.lookErr = errTestMovedAgainAway
+	if err := hold(false, 0); !errors.Is(err, ErrConfigBaseMovedOwed) {
+		t.Errorf("a store that is away, which can't say that nothing is owed: %v", err)
+	}
+	store.lookErr, store.signErr = nil, ErrEvsMovedAgainUnsupported
 	if err := hold(false, 0); err != nil {
 		t.Errorf("a store that takes none holds the log: %v", err)
 	}
-	signErr = nil
-	if err := hold(false, 0); err != nil {
-		t.Errorf("signed again: %v", err)
+	store.signErr = nil
+	for range 2 {
+		if err := hold(false, 0); err != nil || store.signerId != net.owner.sidecarId {
+			t.Errorf("signed again: %v", err)
+		}
 	}
-	signCount, signErr = 0, errTestMovedAgainAway
-	if err := hold(true, 0); err != nil || signCount != 0 {
-		t.Errorf("what is signed is asked about %d times more: %v", signCount, err)
+	looks := store.lookCount
+	if err := hold(true, 0); err != nil || store.lookCount != looks {
+		t.Errorf("what is signed is asked about %d times more: %v", store.lookCount-looks, err)
 	}
 }
 
@@ -163,10 +195,8 @@ func TestABaseOfAWriterThatDoesNotReadTheRepoWaitsInItsLoopAlone(t *testing.T) {
 	net.admitDevice(net.owner, laptop, 0)
 	net.repoAdmin(phone, repoId, laptop.sidecarId, protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD)
 	net.revokeLost(net.owner, phone.sidecarId)
-	client := newTestMovedAgainClient(func(ctx context.Context, repoId Id) error {
-		t.Error("a device signs for a repo it does not read")
-		return nil
-	})
+	store := &testMovedAgainStore{repoId: repoId, signerId: phone.sidecarId, state: net.log.State}
+	client := store.client(net.owner.sidecarId)
 	hold := func(own bool) error {
 		state := net.log.State()
 		return client.holdBaseMovedOwed(t.Context(), state, net.owner.sidecarId, own, time.UnixMilli(state.TimeMs()))
@@ -181,10 +211,14 @@ func TestABaseOfAWriterThatDoesNotReadTheRepoWaitsInItsLoopAlone(t *testing.T) {
 	if err := hold(true); err != nil {
 		t.Errorf("held after a base passed: %v", err)
 	}
+	if store.lookCount != 0 || store.signCount != 0 {
+		t.Errorf("a device looks %d times at a repo it does not read, and signs %d times", store.lookCount, store.signCount)
+	}
 }
 
 // The keeper's turns: the first of the admins that stand signs at once and the next after MovedAgainTurnWait, a removal's
-// own device whatever its turn; what is signed is never asked about again.
+// own device whatever its turn. What stands is not asked about again until a device ends; whoever signed for the phone
+// and goes in turn is signed for the same way.
 func TestMovedAgainIsSignedInTurn(t *testing.T) {
 	net := newTestConfigNet(t)
 	phone, second := net.admitAdmin("lost phone"), net.admitAdmin("second admin")
@@ -192,48 +226,116 @@ func TestMovedAgainIsSignedInTurn(t *testing.T) {
 	for _, device := range []testConfigDevice{phone, second} {
 		net.repoAdmin(net.owner, repoId, device.sidecarId, protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD)
 	}
+	store := &testMovedAgainStore{repoId: repoId, signerId: phone.sidecarId, state: net.log.State}
+	pass := func(client *EvsClient, ownId Id, at time.Time, atOnce bool) time.Duration {
+		t.Helper()
+		wait, err := client.signMovedAgainPass(t.Context(), net.log.State(), ownId, at, atOnce)
+		if err != nil {
+			t.Errorf("a pass: %v", err)
+		}
+		return wait
+	}
+	start := time.UnixMilli(net.log.State().TimeMs())
+	keeper := store.client(net.owner.sidecarId)
+	for range 2 {
+		if wait := pass(keeper, net.owner.sidecarId, start, false); wait != 0 || store.lookCount != 1 || store.signCount != 0 {
+			t.Fatalf("while everybody stands: %d looks, signed %d times, waits %s", store.lookCount, store.signCount, wait)
+		}
+	}
 	net.revokeLost(net.owner, phone.sidecarId)
-	state := net.log.State()
-	start := time.UnixMilli(state.TimeMs())
-	signers := state.movedSigners(repoId, nil)
+	signers := net.log.State().movedSigners(repoId, nil)
 	if len(signers) != 2 {
 		t.Fatalf("%d devices may sign", len(signers))
 	}
 	for turn, ownId := range signers {
-		signCount := 0
-		client := newTestMovedAgainClient(func(ctx context.Context, repoId Id) error {
-			signCount += 1
-			return nil
-		})
+		store.signerId, store.signCount = phone.sidecarId, 0
+		client := store.client(ownId)
 		due := time.Duration(turn) * client.settings.MovedAgainTurnWait
-		if wait, err := client.signMovedAgainPass(t.Context(), state, ownId, start, false); err != nil || wait != due || signCount != 1-turn {
-			t.Errorf("turn %d: signed %d times, waits %s, %v", turn, signCount, wait, err)
+		if wait := pass(client, ownId, start, false); wait != due || store.signCount != 1-turn {
+			t.Errorf("turn %d: signed %d times, waits %s", turn, store.signCount, wait)
 		}
 		for range 2 {
-			if wait, err := client.signMovedAgainPass(t.Context(), state, ownId, start.Add(due), false); err != nil || wait != 0 || signCount != 1 {
-				t.Errorf("turn %d when due: signed %d times, waits %s, %v", turn, signCount, wait, err)
+			if wait := pass(client, ownId, start.Add(due), false); wait != 0 || store.signCount != 1 {
+				t.Errorf("turn %d when due: signed %d times, waits %s", turn, store.signCount, wait)
 			}
 		}
-		atOnce := newTestMovedAgainClient(client.movedAgain.sign)
-		if _, err := atOnce.signMovedAgainPass(t.Context(), state, ownId, start, true); err != nil || signCount != 2 {
-			t.Errorf("turn %d, at once: signed %d times, %v", turn, signCount, err)
+		store.signerId = phone.sidecarId
+		if pass(store.client(ownId), ownId, start, true); store.signCount != 2 {
+			t.Errorf("turn %d, at once: signed %d times", turn, store.signCount)
 		}
 	}
 
-	// whoever signed for the phone goes in turn: that is looked at anew
-	signCount := 0
-	client := newTestMovedAgainClient(func(ctx context.Context, repoId Id) error {
-		signCount += 1
-		return nil
-	})
-	for ends := 1; ends <= 2; ends += 1 {
-		if _, err := client.signMovedAgainPass(t.Context(), net.log.State(), net.owner.sidecarId, start, true); err != nil || signCount != ends {
-			t.Errorf("after %d admins ended: signed %d times, %v", ends, signCount, err)
+	store.signerId, store.signCount = second.sidecarId, 0
+	pass(keeper, net.owner.sidecarId, start, true)
+	if store.signCount != 0 {
+		t.Error("signed over the second admin, who stands")
+	}
+	net.revokeLost(net.owner, second.sidecarId)
+	pass(keeper, net.owner.sidecarId, start, true)
+	if store.signCount != 1 || store.signerId != net.owner.sidecarId {
+		t.Errorf("the second admin gone in turn: signed %d times", store.signCount)
+	}
+}
+
+// What a removal's review says of a repo the leaving phone moved in, as the device that asks sees it, and that the
+// removal of a member is held for it: nothing where this device signs for it, and otherwise who could.
+func TestARemovalSaysWhatNobodyWouldSignFor(t *testing.T) {
+	net := newTestConfigNet(t)
+	member, phone := net.consentedMember("leaving member")
+	repoId := net.movedRepo(phone, "a repo moved in")
+	leavingIds := []Id{phone.sidecarId}
+	store := &testMovedAgainStore{repoId: repoId, signerId: phone.sidecarId, state: net.log.State}
+	client := store.client(net.owner.sidecarId)
+	requireRow := func(name string, ownId Id, memberId *Id, want string, holds bool) {
+		t.Helper()
+		rows, err := client.movedRowsAfter(t.Context(), net.log.State(), ownId, leavingIds, memberId)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
 		}
-		if ends == 1 {
-			net.revokeLost(net.owner, second.sidecarId)
+		if want == "" {
+			if len(rows) != 0 {
+				t.Errorf("%s: %s", name, rows[0].Notice())
+			}
+			return
+		}
+		if len(rows) != 1 || rows[0].RepoId != repoId || !rows[0].Moved || rows[0].Keys != want || (inboxKeysHold(rows) != nil) != holds {
+			t.Errorf("%s: %d rows, want one %s", name, len(rows), want)
 		}
 	}
+	// nobody else reads it: it goes with the member
+	requireRow("a repo of the leaving member's alone", net.owner.sidecarId, &member, "", false)
+
+	staying, reader := net.consentedMember("staying member")
+	grant := func(memberId Id) {
+		net.mustPost(phone, bridge.SignedType_SIGNED_REPO_GRANT, &protocol.RepoGrant{
+			Header: net.header(), RepoId: repoId.Bytes(), Subject: memberId.Bytes(), Role: protocol.RepoGrantRole_REPO_GRANT_ROLE_READER,
+		})
+	}
+	grant(staying)
+	requireRow("a device that does not read it", net.owner.sidecarId, &member, InboxKeysUnread, false)
+	requireRow("a reader who may not sign", reader.sidecarId, &member, InboxKeysNobody, true)
+
+	grant(net.owner.memberId)
+	requireRow("a reader, where a config writer may sign", reader.sidecarId, &member, InboxKeysOthers, false)
+	requireRow("the one device that may sign", net.owner.sidecarId, &member, "", false)
+	store.proofErr = ErrEvsMovedUnproven
+	requireRow("the one device that may sign, which never read it", net.owner.sidecarId, &member, InboxKeysWaiting, true)
+	store.proofErr = nil
+
+	// the removal's own signing, before it: the member's plan is held where the store takes none
+	store.signErr = errTestMovedAgainAway
+	held, err := client.signMovedAgainLeaving(t.Context(), net.log.State(), net.owner.sidecarId, leavingIds)
+	if err != nil || len(held) != 1 || inboxKeysHold(held) == nil {
+		t.Errorf("a removal goes on over a signing that did not stand: %v", err)
+	}
+	store.signErr = nil
+	held, err = client.signMovedAgainLeaving(t.Context(), net.log.State(), net.owner.sidecarId, leavingIds)
+	if err != nil || len(held) != 0 || store.signerId != net.owner.sidecarId {
+		t.Errorf("signed before the removal: %d held, %v", len(held), err)
+	}
+	// which its own RepoAdmin{add} went ahead of
+	net.repoAdmin(net.owner, repoId, net.owner.sidecarId, protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD)
+	requireRow("once signed for", reader.sidecarId, &member, "", false)
 }
 
 // Every notice says what is lost, and a name reaches the person alone, never an error.

@@ -282,7 +282,8 @@ func (self *harnessStoreOpenRuns) mentorUpdate(runId Id, mentor string, standIn 
 	return err
 }
 
-// Keeps whether the run waits for its person's Go, so a reopened run writes nothing ahead of it.
+// Keeps whether the run waits for its person's Go, so a reopened run writes nothing ahead of it. A run with no record is
+// never reopened, so it has nothing to keep.
 func (self *harnessStoreOpenRuns) planningUpdate(runId Id, planning *harnessOpenPlanning) error {
 	store, err := self.store()
 	if err != nil {
@@ -291,11 +292,17 @@ func (self *harnessStoreOpenRuns) planningUpdate(runId Id, planning *harnessOpen
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	run, err := readHarnessOpenRun(store, harnessOpenRunName(runId))
+	if errors.Is(err, ErrSidecarStoreAbsent) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
 	if run.RunId != runId {
 		return fmt.Errorf("%w: the open run changed", ErrHarnessRunInvalid)
+	}
+	if held := run.Planning; held == planning || held != nil && planning != nil && *held == *planning {
+		return nil
 	}
 	run.Planning = planning
 	_, err = self.putWithLock(store, run)
@@ -404,24 +411,18 @@ func (self *Harness) openRunMentorUpdate(agent *harnessAgent) {
 	}
 }
 
-// Records with agent's open run whether it waits for its person's Go to a plan.
-func (self *Harness) openRunPlanningUpdate(agent *harnessAgent, planning harnessPlanning) {
+// Records with agent's open run the plan it waits with for its person's Go, nil for none.
+func (self *Harness) openRunPlanningUpdate(agent *harnessAgent, planning *harnessOpenPlanning) error {
 	if agent.spec.attemptDir != "" || agent.spec.itemDir != "" {
-		return
+		return nil
 	}
 	store, ok := self.openRuns.(interface {
 		planningUpdate(runId Id, planning *harnessOpenPlanning) error
 	})
 	if !ok {
-		return
+		return nil
 	}
-	var held *harnessOpenPlanning
-	if planning.required {
-		held = &harnessOpenPlanning{Revision: planning.revision}
-	}
-	if err := store.planningUpdate(agent.run.Id(), held); err != nil {
-		self.log.Warningf("[harness]an open run's wait for a plan's Go was not recorded: %v", err)
-	}
+	return store.planningUpdate(agent.run.Id(), planning)
 }
 
 // Removes from the registry the run of an agent its person, its parent or its schedule closed.

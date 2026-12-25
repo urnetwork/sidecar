@@ -15,6 +15,102 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
+// A source that turns its key while its history is copied has its mover form the arrival again with the longer ladder: gkm
+// takes the later form of the same move over its first and that form's ladder, and refuses one of another move, one that
+// leaves out a generation the form before it carries, and one that follows a form no move made.
+func TestGkmMovedFormFollowsTheSameMovesForm(t *testing.T) {
+	world := newGkmGroupWorld(t)
+	fixture := world.fixture
+	fixture.settings.DraftMls = false
+	fixture.start()
+	migrationId, otherMigrationId := testId("the move"), testId("another move")
+	genesis := sha256.Sum256([]byte("source authorization log"))
+	sourceGroup := testId("the source's group")
+	sourceSigner := &gkmTestSidecar{sidecarId: testId("source signer"), privateKey: bridge.TestSigningKey("synthetic source key")}
+	key, first := world.firstGeneration(sourceSigner, sourceGroup, fixture.clock.Now(), fakeGkmPin(900))
+	_, second := world.nextGenerationIn(sourceGroup, key)
+	arriving := func(migrationId sidecar.Id) {
+		t.Helper()
+		cluster := fixture.cluster("meta-2")
+		info, err := cluster.Head(fixture.ctx, GkmEvsRepoKey(world.repoId))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := cluster.PutIfMatch(fixture.ctx, GkmEvsRepoKey(world.repoId), info.Etag, fixture.marshal(&protocol.EvsRepoObject{
+			RepoId: world.repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL, Format: 1, NetworkId: sidecar.Id(fixture.networkId).Bytes(),
+			State:       protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING,
+			MigrationId: migrationId.Bytes(), MigrationSourceGenesis: genesis[:],
+		}), nil); err != nil {
+			t.Fatal(err)
+		}
+		fixture.clock.Advance(fixture.settings.RepoCacheTtl)
+	}
+	form := func(migrationId sidecar.Id, groupId sidecar.Id, previousGroupId sidecar.Id, generations ...*bridge.Signed) []byte {
+		t.Helper()
+		ladder := sidecar.NewGkmMovedLadderFold(world.repoId)
+		for _, generation := range generations {
+			if err := ladder.Add(fixture.marshal(generation)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		move := &sidecar.GkmMovedLadder{MigrationId: migrationId, SourceGenesis: genesis, Digest: ladder.Digest(), Cause: sidecar.GkmCauseRequest}
+		signed, err := world.admin.sign(gkmGroupFormPurpose, bridge.SignedType_SIGNED_GROUP_FORM, fixture.marshal(&protocol.GroupForm{
+			RepoId: world.repoId.Bytes(), GroupId: groupId.Bytes(), PreviousGroupId: previousGroupId.Bytes(),
+			Generation: uint64(len(generations)), Auth: fakeGkmPin(10), Moved: move.Bytes(),
+		}), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fixture.marshal(&protocol.GkmGroupReformRequest{Form: signed})
+	}
+	post := func(body []byte) int {
+		t.Helper()
+		return fixture.serve(http.MethodPost, "/gkm/repos/"+sidecar.EvsKeyId(world.repoId)+"/forms", world.adminToken, body).Code
+	}
+	ladder := func(groupId sidecar.Id, generations ...*bridge.Signed) int {
+		t.Helper()
+		path := "/gkm/groups/" + sidecar.EvsKeyId(groupId) + "/ladder"
+		return fixture.serve(http.MethodPost, path, world.adminToken, fixture.marshal(&protocol.GkmLadderRequest{Generations: generations})).Code
+	}
+
+	arriving(migrationId)
+	firstGroup, secondGroup := testId("the first formed group"), testId("the second formed group")
+	if code := post(form(migrationId, firstGroup, sourceGroup, first)); code != http.StatusOK {
+		t.Fatalf("the move's first form: %d", code)
+	}
+	if code := ladder(firstGroup, first); code != http.StatusOK {
+		t.Fatalf("the first form's ladder: %d", code)
+	}
+	again := form(migrationId, secondGroup, firstGroup, first, second)
+	for range 2 {
+		// the second time as after a lost answer
+		if code := post(again); code != http.StatusOK {
+			t.Fatalf("the same move's later form: %d", code)
+		}
+	}
+	if code := ladder(secondGroup, first, second); code != http.StatusOK {
+		t.Fatalf("the later form's ladder: %d", code)
+	}
+	if code := post(form(migrationId, testId("a shorter group"), secondGroup, first)); code != http.StatusForbidden {
+		t.Errorf("a form that leaves out a generation: %d", code)
+	}
+	arriving(otherMigrationId)
+	if code := post(form(otherMigrationId, testId("another move's group"), secondGroup, first, second)); code != http.StatusForbidden {
+		t.Errorf("a form of another move over this one's: %d", code)
+	}
+
+	// a form no move made
+	unmoved := newGkmGroupWorld(t)
+	unmoved.createAndActivate()
+	world, fixture = unmoved, unmoved.fixture
+	key, first = world.firstGeneration(sourceSigner, sourceGroup, fixture.clock.Now(), fakeGkmPin(900))
+	_, second = world.nextGenerationIn(sourceGroup, key)
+	arriving(migrationId)
+	if code := post(form(migrationId, testId("a moved group"), world.groupId, first, second)); code != http.StatusForbidden {
+		t.Errorf("a moved form over a group of the destination's own: %d", code)
+	}
+}
+
 func TestGkmMovedFormAndRecoveryUseTheDestinationPolicy(t *testing.T) {
 	world := newGkmGroupWorld(t)
 	fixture := world.fixture
