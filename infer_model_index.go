@@ -12,9 +12,8 @@
 // with chunk n covering [n × chunk_byte_count, min((n + 1) × chunk_byte_count, byte_count)), so every chunk but the
 // last is chunk_byte_count long, the last is that or shorter, and a file of no bytes has no chunk.
 //
-// InferModelIndexBuild is the one encoder: the release tooling computes each file's index with it from the api's
-// mirrored bytes before the manifest is signed (CSRV-M11-02), the mirror's check uses it, and testdata/infer/index/'s
-// vectors are its output, which the browser's engine Worker's tests read too (INFER-M13-02). ParseInferModelIndex is
+// InferModelIndexBuild is the one encoder: each file's index is computed with it before the manifest pins it, and
+// config keeps it beside the file (owner, 1278); testdata/infer/index/'s vectors are its output, which the browser's engine Worker's tests read too (INFER-M13-02). ParseInferModelIndex is
 // the one reader: it hashes the bytes as received and checks the pin before anything else, then parses strictly, so
 // an index is trusted only through its pin, never because the api, a cache or a kept copy answered it. Both are total
 // and bounded by the format's limits, ModelIndexMaxByteCount, ModelChunkMinByteCount and ModelChunkMaxByteCount, which

@@ -1,7 +1,7 @@
 # The release's copy of the compute policy
 
 Each `ur` release carries the compute policy current at its build (DESIGN-COMPUTE §5.4). `sidecarctl compute
-policy publish` writes a document and its detached SSHSIG here before a release, beside the serving tree's copy.
+policy publish` writes a document and its detached signature here before a release, beside the serving tree's copy.
 The build tag selects which pair is embedded.
 
 - `compute-policy.json` and `compute-policy.json.sig` in a production build.

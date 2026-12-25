@@ -19,7 +19,7 @@
 // The or/ scan reads every kept outcome record, which the 30 days or/ keeps bound (a reading: §15.7 gives no index
 // by domain). Nothing here logs.
 //
-// Off the sidecar_http leg: a page Worker sends no mail (§18.10).
+// Off the sidecar_http leg, whose Worker sends no mail (§18.10).
 
 package sidecar
 

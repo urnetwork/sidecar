@@ -82,7 +82,7 @@ func (self *testListedGrant) list() *StandingApprovals {
 	approvals := &StandingApprovals{
 		settings: DefaultStandingApprovalsSettings(), clock: &recordTestClock{at: aclTestNow},
 		facts:    func(ctx context.Context) ([]*standingApprovalFact, error) { return self.facts, nil },
-		standing: func() error { return nil },
+		standing: func() (Id, error) { return NewId(), nil },
 		names:    func() map[Id]string { return nil },
 		cancel: func(ctx context.Context, approvalId Id) error {
 			self.cancelled = append(self.cancelled, approvalId)
@@ -142,7 +142,7 @@ func (self *testListedGrant) requireTakenBack(want *StandingApproval) {
 	}
 	row := self.row()
 	if row.Id != standingApprovalId(want.Kind, hex.EncodeToString(self.grantId())) || row.Kind != want.Kind || row.Name != want.Name ||
-		row.SidecarId != want.SidecarId || row.ExpiresMs <= aclTestNow.UnixMilli() || row.EndsOn != nil || row.AdminEnds ||
+		row.SidecarId != want.SidecarId || row.ExpiresMs <= aclTestNow.UnixMilli() || row.EndsOn != nil || row.AdminEnds || row.ApproverEnds ||
 		(row.TargetId == nil) != (want.TargetId == nil) || row.TargetId != nil && *row.TargetId != *want.TargetId ||
 		(row.NetworkId == nil) != (want.NetworkId == nil) || row.NetworkId != nil && *row.NetworkId != *want.NetworkId ||
 		row.ApprovedOn == nil || *row.ApprovedOn != self.selfId || row.ApprovedMs != aclTestNow.UnixMilli() {
@@ -352,7 +352,7 @@ func TestStandingApprovalsDeviceAccess(t *testing.T) {
 	approvals := &StandingApprovals{
 		settings: DefaultStandingApprovalsSettings(), clock: &recordTestClock{at: at},
 		facts:    func(ctx context.Context) ([]*standingApprovalFact, error) { return nil, nil },
-		standing: func() error { return nil }, names: func() map[Id]string { return nil },
+		standing: func() (Id, error) { return NewId(), nil }, names: func() map[Id]string { return nil },
 	}
 	approvals.sources = []*standingApprovalSource{approvals.grants(net.owner.sidecarId, func() (*AclEngine, error) { return engine, nil },
 		func(ctx context.Context, revoked []byte, check SidecarPresenceCheck) error {
@@ -431,7 +431,7 @@ func TestStandingApprovalsListenAsksAgain(t *testing.T) {
 			return []*standingApprovalFact{{kind: kind, request: request, key: standingFactKey(kind, request), decision: decision,
 				decidedOn: world.laptop.sidecarId, decidedMs: world.clock.Now().UnixMilli()}}, nil
 		},
-		standing: func() error { return nil }, names: func() map[Id]string { return nil },
+		standing: func() (Id, error) { return NewId(), nil }, names: func() map[Id]string { return nil },
 		cancel: func(ctx context.Context, approvalId Id) error {
 			cancelled = append(cancelled, approvalId)
 			return nil

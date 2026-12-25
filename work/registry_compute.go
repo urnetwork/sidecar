@@ -10,7 +10,6 @@
 //	compute_auto_renew        BAL    MG-C1  every minute
 //	compute_enclave_meter     ENC    MG-C3  every 10 minutes
 //	compute_provider_prices   INFER  MG-C2  hourly
-//	compute_model_mirror      CSRV          when a manifest adds a file, once-keyed by its SHA-256 (CO-49)
 //	compute_direct_topup      GAMMA  MG-C2  hourly once installed (QD-1797)
 //	compute_provider_balance  GAMMA  MG-C2  hourly once installed (CA-152)
 //	compute_reconcile         GAMMA  MG-C2  daily at 04:00 UTC, web search's part with §10.7's
@@ -34,14 +33,12 @@
 //
 // The jobs whose logic landed before this registry are registered here: BAL's compute_settle (one run a shard, its
 // args the shard's number), compute_op_recover, compute_rollup_day (its args the cursor a run stopped at, so a
-// continuation resumes there), compute_promo_lapse and compute_credit_expiry, and CSRV-M11-02's compute_model_mirror (its args the manifest's
-// file, its copy ComputeModelMirror.Copy over the store taskworker installs).
+// continuation resumes there), compute_promo_lapse and compute_credit_expiry.
 
 package work
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -62,7 +59,6 @@ const (
 	ComputeJobAutoRenew       = "compute_auto_renew"
 	ComputeJobEnclaveMeter    = "compute_enclave_meter"
 	ComputeJobProviderPrices  = "compute_provider_prices"
-	ComputeJobModelMirror     = "compute_model_mirror"
 	ComputeJobProviderBalance = "compute_provider_balance"
 	ComputeJobDirectTopUp     = "compute_direct_topup"
 	ComputeJobChainStopWatch  = "compute_chain_stop_watch"
@@ -88,7 +84,6 @@ const (
 	computeJobOwnerProv       = "PROV"
 	computeJobOwnerGamma      = "GAMMA"
 	computeJobOwnerSrch       = "SRCH"
-	computeJobOwnerCsrv       = "CSRV"
 	ComputeJobGroupLedger     = "MG-C1"
 	ComputeJobGroupProviders  = "MG-C2"
 	ComputeJobGroupEnclaves   = "MG-C3"
@@ -138,8 +133,6 @@ type ComputeJobSettings struct {
 	// compute_promo_lapse's, compute_storage's and compute_credit_expiry's intervals, and compute_rollup_day's time of
 	// day.
 	Ledger *model.ComputeLedgerSettings
-	// compute_model_mirror's copy, whose CopyTimeout bounds a run.
-	ModelMirror *model.ComputeModelMirrorSettings
 	// compute_enclave_meter: every 10 minutes (§9.6, §14.5).
 	EnclaveMeterInterval time.Duration
 	// The provider price and balance reads run hourly (§14.5 and CA-152). Non-positive balance
@@ -172,7 +165,6 @@ type ComputeJobSettings struct {
 func DefaultComputeJobSettings() *ComputeJobSettings {
 	return &ComputeJobSettings{
 		Ledger:                  model.DefaultComputeLedgerSettings(),
-		ModelMirror:             model.DefaultComputeModelMirrorSettings(),
 		EnclaveMeterInterval:    10 * time.Minute,
 		ProviderPricesInterval:  1 * time.Hour,
 		ProviderBalanceInterval: time.Hour,
@@ -205,10 +197,6 @@ func ComputeJobDesign(settings *ComputeJobSettings) []*ComputeJob {
 	ledger := settings.Ledger
 	if ledger == nil {
 		ledger = model.DefaultComputeLedgerSettings()
-	}
-	mirror := settings.ModelMirror
-	if mirror == nil {
-		mirror = model.DefaultComputeModelMirrorSettings()
 	}
 	every := func(name string, owner string, group string, interval time.Duration) *ComputeJob {
 		return &ComputeJob{Name: name, Owner: owner, Group: group, Cadence: ComputeJobCadenceEvery, Interval: interval}
@@ -248,7 +236,6 @@ func ComputeJobDesign(settings *ComputeJobSettings) []*ComputeJob {
 		every(ComputeJobAutoRenew, computeJobOwnerBal, ComputeJobGroupLedger, ledger.AutoRenewInterval),
 		every(ComputeJobEnclaveMeter, computeJobOwnerEnc, ComputeJobGroupEnclaves, settings.EnclaveMeterInterval),
 		every(ComputeJobProviderPrices, computeJobOwnerInfer, ComputeJobGroupProviders, settings.ProviderPricesInterval),
-		{Name: ComputeJobModelMirror, Owner: computeJobOwnerCsrv, Cadence: ComputeJobCadenceQueued, MaxTime: mirror.CopyTimeout},
 		balance,
 		topUp,
 		watch,
@@ -302,19 +289,6 @@ func computeSettleJobShard(args []byte) (int16, error) {
 	return int16(shard), nil
 }
 
-// A compute_model_mirror run's args, the manifest's file, and the key its requests coalesce under, its SHA-256, so
-// the job runs once a file however often a manifest names it.
-func ComputeModelMirrorJobArgs(file *sidecar.InferManifestModelFile) (args []byte, onceKey string, err error) {
-	if file == nil || file.Sha256 == "" {
-		return nil, "", fmt.Errorf("%w: compute_model_mirror takes a file with its SHA-256", ErrComputeJobArgs)
-	}
-	args, err = json.Marshal(file)
-	if err != nil {
-		return nil, "", err
-	}
-	return args, ComputeJobModelMirror + "." + file.Sha256, nil
-}
-
 // A run's args its job does not take.
 var ErrComputeJobArgs = errors.New("work: a compute job's args")
 
@@ -328,11 +302,6 @@ type ComputeJobDeps struct {
 	TeeRecoverRun func(context.Context) error
 	// The settings the runs read; nil for the defaults.
 	Settings *ComputeJobSettings
-	// The api's model mirror's objects, server's ComputeModelBlobStore over its blob store; nil where the process holds
-	// none, and compute_model_mirror's runs fail and wait.
-	ModelMirrorStore model.ComputeModelMirrorStore
-	// The hub compute_model_mirror copies from; nil for Hugging Face's, through model.NewComputeModelHubFetcher.
-	ModelMirrorFetcher model.ComputeModelFetcher
 	// The hourly provider balance check and delivery. The host owns the providers and monitoring sink.
 	ProviderBalanceRun func(ctx context.Context) error
 	// The wallet count check, without a payment method.
@@ -411,35 +380,4 @@ func init() {
 	RegisterJob(&Job{Name: ComputeJobCreditExpiry, Run: func(ctx context.Context, args []byte) ([]byte, error) {
 		return nil, ComputeCreditExpiryTask(ctx, computeJobSettings().Ledger)
 	}})
-	RegisterJob(&Job{Name: ComputeJobModelMirror, Run: func(ctx context.Context, args []byte) ([]byte, error) {
-		return nil, computeModelMirrorRun(ctx, args)
-	}})
-}
-
-// One compute_model_mirror run: the file of args copied into the mirror unless the mirror holds it already, through
-// the store the process installed and the hub.
-func computeModelMirrorRun(ctx context.Context, args []byte) error {
-	file := &sidecar.InferManifestModelFile{}
-	if err := json.Unmarshal(args, file); err != nil || file.Sha256 == "" {
-		return fmt.Errorf("%w: compute_model_mirror's file", ErrComputeJobArgs)
-	}
-	deps := computeJobDeps.Load()
-	if deps == nil || deps.ModelMirrorStore == nil {
-		return fmt.Errorf("%w: no model mirror store", ErrComputeJobDepsNotInstalled)
-	}
-	settings := computeJobSettings()
-	var fetcher model.ComputeModelFetcher = deps.ModelMirrorFetcher
-	if fetcher == nil {
-		fetcher = model.NewComputeModelHubFetcher(settings.ModelMirror, nil, nil)
-	}
-	mirror := model.NewComputeModelMirror(
-		deps.ModelMirrorStore,
-		fetcher,
-		settings.ModelMirror,
-		nil,
-		nil,
-		deps.Log,
-	)
-	_, _, err := mirror.Copy(ctx, file)
-	return err
 }

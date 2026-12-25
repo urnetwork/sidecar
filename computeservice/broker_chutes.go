@@ -85,14 +85,11 @@ type ComputeChutesTeeSettings struct {
 	InvocationIdHeader string
 	// The longest provider invocation id taken, in bytes: 512, the broker's IdMaxByteCount. It must be positive.
 	InvocationIdMaxByteCount int
-	// How the sealed pieces of an answer are measured (computeChutesMeter), all of it on the person's side and all
-	// positive. The shortest piece that can hold a token: 100 bytes, less than the JSON around one, so an end mark or a
-	// comment counts nothing. How much longer than the answer's shortest a piece of one token gets: 16 bytes. How many more
-	// bytes make a further token: 4. And how many pieces of an answer may hold none: 32.
-	PieceMinByteCount   int
-	PieceSlackByteCount int
-	PieceBytesPerToken  float64
-	PieceSpareCount     uint64
+	// How the sealed pieces of an answer are read (computeChutesMeter), both positive: the shortest one that can hold
+	// text, 100 bytes, less than the JSON around a token, so an end mark or a comment is none; and how many of those an
+	// answer may have past its tokens, 32.
+	PieceMinByteCount int
+	PieceSpareCount   uint64
 }
 
 // ComputeChutesTeeSettings.Usage's one word, as compute_gamma.yml writes it.
@@ -106,8 +103,6 @@ func DefaultComputeChutesTeeSettings() *ComputeChutesTeeSettings {
 		InvocationIdHeader:       "",
 		InvocationIdMaxByteCount: 512,
 		PieceMinByteCount:        100,
-		PieceSlackByteCount:      16,
-		PieceBytesPerToken:       4,
 		PieceSpareCount:          32,
 	}
 }
@@ -118,8 +113,8 @@ func (self *ComputeChutesTeeSettings) Validate() error {
 	switch {
 	case self == nil || self.InstanceListMaxByteCount <= 0 || self.NonceLifetime <= 0 || self.InvocationIdMaxByteCount <= 0:
 		return errors.New("chutes TEE adapter: every bound and the nonce lifetime must be positive")
-	case self.PieceMinByteCount <= 0 || self.PieceSlackByteCount <= 0 || !(1 <= self.PieceBytesPerToken) || self.PieceSpareCount == 0:
-		return errors.New("chutes TEE adapter: an answer without a count has no measure")
+	case self.PieceMinByteCount <= 0 || self.PieceSpareCount == 0:
+		return errors.New("chutes TEE adapter: the bounds on an answer's pieces must be positive")
 	case self.Usage != "" && self.Usage != ComputeChutesUsageStream:
 		return errors.New("chutes TEE adapter: usage is told in a way this build does not know")
 	case self.InvocationIdHeader == "" && self.Usage == "":
@@ -376,20 +371,25 @@ type computeChutesUsage struct {
 
 // Reads Chutes' running usage lines, data: {"usage": ...}, out of a streamed answer. The last one that reads and adds up
 // is the call's count, whatever came before it, since Chutes bills by its last one too: a count may fall where a changed
-// app asked for several answers at once, each of which counts for itself until the last line gives the sum. For one relay.
+// app asked for several answers at once, each of which counts for itself until the last line gives the sum. For one
+// relay.
+//
+// An instance writes a count before every piece that holds text. A changed app can make it hide them: the instance
+// takes any "stream" that isn't empty for a stream, the model behind it may read the same word as no stream, and the
+// whole answer then comes as one piece with no count, for which Chutes bills nothing. So text that no count came before
+// never reaches the device, and nobody has to guess what it cost.
 type computeChutesMeter struct {
 	settings *ComputeChutesTeeSettings
 	last     ComputeUsage
-	// the pieces that came, their tokens by their bytes, and the shortest one's length
-	pieces   uint64
-	tokens   uint64
-	shortest int
+	// the pieces that came and may hold text
+	pieces uint64
 }
 
 var _ computeTeeMeter = (*computeChutesMeter)(nil)
 
-// See computeTeeMeter.
-func (self *computeChutesMeter) frame(frame []byte) {
+// See computeTeeMeter. A piece holds a token or more, so the pieces tell of several answers at once too, whose running
+// counts are each one's own; PieceSpareCount of them may hold none, as an answer's first and last do.
+func (self *computeChutesMeter) frame(frame []byte, maxInput uint64, maxOutput uint64) error {
 	for line := range bytes.Lines(frame) {
 		data, ok := bytes.CutPrefix(line, []byte("data:"))
 		if !ok {
@@ -402,31 +402,33 @@ func (self *computeChutesMeter) frame(frame []byte) {
 		if json.Unmarshal(data, &read) != nil {
 			continue
 		}
-		if read.Chunk != nil {
-			self.piece(read.Chunk)
-		} else if usage, ok := computeChutesUsageOf(read.Usage); ok {
+		if usage, ok := computeChutesUsageOf(read.Usage); ok {
 			self.last = usage
 		}
+		if self.settings.PieceMinByteCount <= computeChutesPieceByteCount(read.Chunk) {
+			if self.last.State == 0 {
+				return errComputeInferUncounted
+			}
+			self.pieces += 1
+		}
 	}
+	if maxInput < self.last.InputTokens || maxOutput < self.last.OutputTokens || maxOutput+self.settings.PieceSpareCount < self.pieces {
+		return errComputeInferPastLimits
+	}
+	return nil
 }
 
-// Measures one sealed piece: base64 of a nonce, the instance's own text and a tag. A piece is a token, and more where it
-// is longer than the answer's shortest; one too short to hold a token is an end mark or a comment.
-func (self *computeChutesMeter) piece(text json.RawMessage) {
+// How long the instance's own text in one sealed piece is, which is base64 of a nonce, the text and a tag: 0 for no
+// piece, and the whole text's length for one of another form.
+func computeChutesPieceByteCount(text json.RawMessage) int {
 	var sealed string
+	if len(text) == 0 {
+		return 0
+	}
 	if json.Unmarshal(text, &sealed) != nil {
-		return
+		return len(text)
 	}
-	byteCount := base64.RawStdEncoding.DecodedLen(len(strings.TrimRight(sealed, "="))) - chacha20poly1305.NonceSize - chacha20poly1305.Overhead
-	if byteCount < self.settings.PieceMinByteCount {
-		return
-	}
-	if self.shortest == 0 || byteCount < self.shortest {
-		self.shortest = byteCount
-	}
-	more := max(0, byteCount-self.shortest-self.settings.PieceSlackByteCount)
-	self.pieces += 1
-	self.tokens += 1 + uint64(float64(more)/self.settings.PieceBytesPerToken)
+	return max(0, base64.RawStdEncoding.DecodedLen(len(strings.TrimRight(sealed, "=")))-chacha20poly1305.NonceSize-chacha20poly1305.Overhead)
 }
 
 // The counts of one usage line: false for one that doesn't read, doesn't add up or counts a part past its whole.
@@ -451,31 +453,19 @@ func computeChutesUsageOf(text json.RawMessage) (ComputeUsage, bool) {
 	return usage, true
 }
 
-// See computeTeeMeter. A piece holds a token or more, so the pieces tell of several answers at once too, whose running
-// counts are each one's own; PieceSpareCount of them may hold none, as an answer's first and last do.
-func (self *computeChutesMeter) over(maxInput uint64, maxOutput uint64) bool {
-	return maxInput < self.last.InputTokens || maxOutput < self.last.OutputTokens || maxOutput+self.settings.PieceSpareCount < self.pieces
-}
-
 // See computeTeeMeter.
-func (self *computeChutesMeter) counted() (ComputeUsage, error) {
-	if self.last.State == 0 {
-		return ComputeUsage{}, errors.New("Chutes' answer carried no usage")
-	}
-	return self.last, nil
+func (self *computeChutesMeter) counted() (ComputeUsage, bool) {
+	return self.last, self.last.State != 0
 }
 
 // See computeTeeMeter. An answer cut off while it is several at once has one of their counts last, so its pieces count
-// where they are clearly more. Without a count only what came is measured: nothing tells what the prompt was.
-func (self *computeChutesMeter) passed() (ComputeUsage, bool) {
-	if self.last.State == 0 {
-		return ComputeUsage{State: ComputeUsageFinished, OutputTokens: self.tokens}, 0 < self.pieces
-	}
+// where they are clearly more.
+func (self *computeChutesMeter) made() (ComputeUsage, bool) {
 	usage := self.last
 	if usage.OutputTokens+self.settings.PieceSpareCount < self.pieces {
 		usage.OutputTokens = self.pieces - self.settings.PieceSpareCount
 	}
-	return usage, true
+	return usage, self.last.State != 0
 }
 
 // Send exactly the policy route and body, for the call spend names or as a read, under btauth/1, or under the explicitly approved fallback's API key.

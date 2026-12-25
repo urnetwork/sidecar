@@ -69,7 +69,7 @@ type urRequestsTarget interface {
 }
 
 func (self *urDaemonNetwork) pendingRequests(ctx context.Context) ([]*sidecar.SidecarRequestItem, error) {
-	running, err := self.onlySidecar()
+	running, err := self.approveSidecar(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -82,7 +82,7 @@ func (self *urDaemonNetwork) pendingRequests(ctx context.Context) ([]*sidecar.Si
 
 // A confirmed control call, the person having answered on /dev/tty; an own request takes the daemon's presence prompt.
 func (self *urDaemonNetwork) decideRequest(ctx context.Context, approvalId sidecar.Id, decision *sidecar.SidecarRequestDecision) error {
-	running, err := self.onlySidecar()
+	running, err := self.approveSidecar(ctx)
 	if err != nil {
 		return err
 	}
@@ -104,7 +104,7 @@ func (self *urDaemonNetwork) presenceCheck(running *sidecar.Sidecar) sidecar.Sid
 
 // A confirmed control call.
 func (self *urDaemonNetwork) cancelApproval(ctx context.Context, approvalId sidecar.Id) error {
-	running, err := self.onlySidecar()
+	running, err := self.approveSidecar(ctx)
 	if err != nil {
 		return err
 	}
@@ -137,6 +137,8 @@ type urRequestItem struct {
 	Decisions []string `json:"decisions"`
 	// A calendar write's event count, the indexes its cards number from 0; 0 for every other kind.
 	EventCount int `json:"event_count,omitempty"`
+	// ur approve's own: the network it was read from, "" where the call named none (approve_networks.go)
+	network string
 }
 
 // approvals.requests' reply.
@@ -146,6 +148,7 @@ type urRequestsReply struct {
 
 // approvals.request's params.
 type urRequestDecideParams struct {
+	Network    string     `json:"network,omitempty"`
 	ApprovalId sidecar.Id `json:"approval_id"`
 	// the item's, for the request that was printed
 	RequestSha256 string `json:"request_sha256"`
@@ -158,6 +161,7 @@ type urRequestDecideParams struct {
 
 // approvals.cancel's params.
 type urApprovalCancelParams struct {
+	Network    string     `json:"network,omitempty"`
 	ApprovalId sidecar.Id `json:"approval_id"`
 }
 
@@ -180,7 +184,7 @@ func urApproveRequestMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	if !ok {
 		return nil
 	}
-	return []*sidecar.DaemonMethod{
+	return urApproveNetworkMethods([]*sidecar.DaemonMethod{
 		{
 			Name: urMethodApprovalsRequests,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
@@ -242,16 +246,22 @@ func urApproveRequestMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				return nil, requests.cancelApproval(ctx, params.ApprovalId)
 			},
 		},
-	}
+	})
 }
 
-// The requests waiting for this device, or an error a daemon without the methods answers.
-func urPendingRequests(ctx context.Context, cli *urCli) ([]*urRequestItem, error) {
-	reply := &urRequestsReply{}
-	if err := cli.callDaemon(ctx, urMethodApprovalsRequests, nil, false, reply); err != nil {
-		return nil, err
-	}
-	return reply.Items, nil
+// The requests waiting for this device in networks, beside an error where one can't be asked or the daemon has not the
+// methods.
+func urPendingRequests(ctx context.Context, cli *urCli, networks []string) ([]*urRequestItem, error) {
+	return urOfEachNetwork(networks, func(network string) ([]*urRequestItem, error) {
+		reply := &urRequestsReply{}
+		if err := cli.callDaemon(ctx, urMethodApprovalsRequests, &urApprovalsListParams{Network: network}, false, reply); err != nil {
+			return nil, err
+		}
+		for _, item := range reply.Items {
+			item.network = network
+		}
+		return reply.Items, nil
+	})
 }
 
 // Prints one line per request to stdout for ur approve's list: printable, what this device may answer last.
@@ -291,12 +301,12 @@ func runUrApproveRequest(ctx context.Context, cli *urCli, approvalId sidecar.Id,
 var errUrRequestLeft = errors.New("nothing was approved")
 
 func decideUrRequest(ctx context.Context, cli *urCli, approvalId sidecar.Id, options docopt.Opts) error {
-	items, err := urPendingRequests(ctx, cli)
-	if err != nil {
-		return err
-	}
+	items, err := urPendingRequests(ctx, cli, urApproveNetworks(ctx, cli))
 	index := slices.IndexFunc(items, func(item *urRequestItem) bool { return item.ApprovalId != nil && *item.ApprovalId == approvalId })
 	if index < 0 {
+		if err != nil {
+			return err
+		}
 		return errors.New("no such approval waits for this device")
 	}
 	item := items[index]
@@ -348,6 +358,7 @@ func decideUrRequest(ctx context.Context, cli *urCli, approvalId sidecar.Id, opt
 	if err != nil {
 		return fmt.Errorf("%w: %w", errUrNoTty, err)
 	}
+	printUrApproveNetwork(tty, item.network)
 	for _, line := range strings.Split(item.Text, "\n") {
 		fmt.Fprintln(tty, sidecar.ApprovalPrintable(line))
 	}
@@ -387,7 +398,7 @@ func decideUrRequest(ctx context.Context, cli *urCli, approvalId sidecar.Id, opt
 	if !confirmed {
 		return errUrRequestLeft
 	}
-	params := &urRequestDecideParams{ApprovalId: approvalId, RequestSha256: item.RequestSha256, Decision: decision, Uses: uses, Events: events}
+	params := &urRequestDecideParams{Network: item.network, ApprovalId: approvalId, RequestSha256: item.RequestSha256, Decision: decision, Uses: uses, Events: events}
 	if err := cli.callDaemon(ctx, urMethodApprovalsRequest, params, true, nil); err != nil {
 		return err
 	}
@@ -395,11 +406,10 @@ func decideUrRequest(ctx context.Context, cli *urCli, approvalId sidecar.Id, opt
 	return nil
 }
 
-// Approves item, which the terminal shows, once the person unlocked this computer for it. A network the daemon shares
-// with others is the one the request methods act on, its only one.
+// Approves item, which the terminal shows, once the person unlocked this computer for it.
 func urApproveWithUnlock(ctx context.Context, cli *urCli, item *urRequestItem, events *[]uint32) error {
 	reply := &sidecar.DaemonApprovalsUnlockReply{}
-	params := &sidecar.DaemonApprovalsUnlockParams{ApprovalId: *item.ApprovalId, Review: item.Review, Selected: events}
+	params := &sidecar.DaemonApprovalsUnlockParams{Network: item.network, ApprovalId: *item.ApprovalId, Review: item.Review, Selected: events}
 	if err := cli.callDaemonUnlocking(ctx, sidecar.DaemonMethodApprovalsUnlock, params, reply); err != nil {
 		return err
 	}
@@ -518,9 +528,15 @@ func runUrApproveCancel(ctx context.Context, cli *urCli, options docopt.Opts) er
 		cli.printf("nothing changed\n")
 		return nil
 	}
-	if err := cli.callDaemon(ctx, urMethodApprovalsCancel, &urApprovalCancelParams{ApprovalId: approvalId}, true, nil); err != nil {
-		return err
+	errs := []error{}
+	for _, network := range urApproveNetworks(ctx, cli) {
+		// one that doesn't hold the approval refuses, and changes nothing
+		err := cli.callDaemon(ctx, urMethodApprovalsCancel, &urApprovalCancelParams{Network: network, ApprovalId: approvalId}, true, nil)
+		if err == nil {
+			cli.printf("%s: cancelled\n", approvalId)
+			return nil
+		}
+		errs = append(errs, urApproveNetworkError(network, err))
 	}
-	cli.printf("%s: cancelled\n", approvalId)
-	return nil
+	return errors.Join(errs...)
 }

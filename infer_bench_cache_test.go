@@ -25,8 +25,8 @@ func TestBenchCacheSignedRateReachesPlacementAndPicker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	signature := testAttestSign(t, keys.policy, ComputePolicyNamespace, build.Document)
-	policy, err := builder.Verify(build.Document, signature, testAttestCertificateOf(t, keys.policy))
+	signature := testAttestSign(t, keys.release, ComputePolicyNamespace, build.Document)
+	policy, err := builder.Verify(build.Document, signature)
 	if err != nil {
 		t.Fatal(err)
 	}
