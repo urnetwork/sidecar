@@ -506,7 +506,9 @@ AuthorityProposal{statement_type, statement}                           the first
 AuthorityCosign{proposal_id}                                           each further counted signer; a recovery
                                                                          key's restarts the window (Recovery)
 RecoveryVeto{proposal_id}                                              an AdminSet member's admitted device,
-                                                                         the subject's others included; never
+                                                                         the subject's others included; of an
+                                                                         Owner's recovery only another Owner's
+                                                                         or the person's own (Recovery); never
                                                                          the proposed device or a read_only
                                                                          one; countersigned as presence asks
 ProjectionHeader (below)                                               a config writer at S(n-1)
@@ -1869,6 +1871,9 @@ activation  the first ApiTick naming it with time_ms >= T_p + 72 h, once it hold
             effective at the tick's position a, unless a valid veto exists; admins thus always get 72 h to veto
             the last recovery signature, and a proposal whose p lands under 72 h before its not_after_ms expires
             unactivated
+an Owner's  a RecoveryVeto of an Owner's recovery counts only from another Owner's device or from a device of the
+            person whose recovery key it is; Admins' devices show the window without the act (owner decision
+            1343, the owner's own; not in the code yet, 2026-12-25)
 valid veto  a RecoveryVeto whose entry lies between o and a, or one a device holds (signed, or verified in
             HeadCheck) whose at.version is >= o and < a, either carrying the countersignature the presence
             row asks of its signer (owner decision 187)
@@ -2249,6 +2254,7 @@ All three rename routes (server/controller/account_controller.go:13,160-256) cal
 | An admin's leaked recovery code signs authority statements, alone at k = 1 | Low | Critical | the 72 h window from the newest recovery signature, a late cosign included, on every member device; any admin device vetoes; a `RecoveryRebind` of the code's member voids every pending proposal the code signed or cosigned; a server hiding that signature from every admin device defeats the veto, detected on first sight |
 | A stolen recovery code admits a device under a non-admin member at once | Low | High | the member's devices alarm (owner decision 126); `RecoveryRebind` |
 | A compromised AdminSet device gossips a veto backdated before a recovery activation | Low | Medium | devices that applied the activation only alarm; those still before it fork until the log reverses it, by a compromise revocation of the recovered device, whose member then recovers again; admins revoke the vetoing device (7.9) |
+| The only Owner has lost every device, and a thief has their recovery code: nobody can stop the thief's recovery (owner decision 1343) | Low | High | accepted by the owner; Admins are told, so they can reach the Owner; a second Owner can stop it |
 | An admin admits a device as a new member's first, consented under §8.5 or JIT | Low | High | the member's real device, parked, alarms; admins re-invite the member |
 | SCIM deprovisioning waits for an admin's signature | Medium | Medium | server denial at once; the console's unsigned-removal list; `scim_signer` on an admin's indexer |
 | No admin device online to sign a member's revocation, or no admitting device online after a reap | Medium | Medium | server denial; own-device revocations commit at once (owner decision 128); the gate refuses writes (412) |
