@@ -402,7 +402,8 @@ merge     a migration into a store with a log of its own (§7.9's merge) keeps e
           copy round, between reading the source's history and sending it, and the last round after the cut,
           holds the newest form to the source's ladder again. Where the ladder grew, or the cause became
           REMOVE, the migrating device signs another GroupForm, which re-forms the group of the one before
-          over the whole ladder, and members follow the forms to the newest. The
+          over the whole ladder, and members follow the forms to the newest. The gkm takes a carried form over
+          one of the same migration and source Genesis that carries no more generations, and over no other. The
           migrating device then delivers RK_g to each destination holder lacking it, a LATE
           delivery judged at the destination's state, the late row comparing its auth with the form's for g
           at or below the form's generation, as the delivery row compares the group_id. Each reading member's
