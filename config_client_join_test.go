@@ -327,6 +327,7 @@ func TestAJoiningDeviceReadsItsBaseAgainSoonOnceItHoldsTheKey(t *testing.T) {
 	}
 }
 
+// One way of the join above: noticed says whether a notice wakes the follower, and not the key itself.
 func testAJoiningDeviceReadsItsBaseAgainSoon(t *testing.T, noticed bool) {
 	t.Helper()
 	world := newTestConfigClientWorld(t)

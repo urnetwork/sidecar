@@ -302,6 +302,8 @@ func TestProgramEditorRegistrationMovesTheConfig(t *testing.T) {
 	}
 }
 
+// A registration in another repo moves the config between the review and the person's accept. With ended the enrollment
+// the review was read under is over as well, and the accept is refused.
 func testProgramEditorConfigMoves(t *testing.T, ended bool) {
 	world := newTestProgramEditor(t)
 	fixed := world.controller.read

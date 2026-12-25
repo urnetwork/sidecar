@@ -203,6 +203,7 @@ func (self *templateTestRepository) reader() *templateObjects {
 	return &templateObjects{guest: self, settings: DefaultProgramTemplateDeliverySettings()}
 }
 
+// The files of the repository at the base commit.
 func templateTestTree() map[string]string {
 	return map[string]string{"run.sh": "go test ./...\n", "api/user.go": "one\ntwo\nthree\nfour\nfive\n", "api/item.go": "item\n", "web/page.ts": "page\n"}
 }

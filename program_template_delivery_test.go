@@ -120,6 +120,7 @@ func (self *templateTestHost) Ready(ctx context.Context, delivery *ProgramTempla
 	return nil
 }
 
+// A host's CI that always answers the same: how many checks failed, whether some still run, and whether there are any.
 func templateTestChecks(failed int, going, found bool) func() (int, bool, bool, error) {
 	return func() (int, bool, bool, error) { return failed, going, found, nil }
 }
@@ -224,6 +225,7 @@ func (self *templateTestDelivery) deliver(t *testing.T, edit map[string]string, 
 	return result, err
 }
 
+// A finding of errcheck at place, which the run fixed.
 func templateTestFinding(place string) ProgramTemplateDeliveredFinding {
 	return ProgramTemplateDeliveredFinding{Check: "errcheck", Rule: "errcheck", Place: place, Text: "Error return value is not checked"}
 }

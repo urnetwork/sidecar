@@ -99,6 +99,7 @@ const templateTestGoTool = `case "$*" in
   exit 0 ;;
 esac`
 
+// The check the gate makes of a Go repository's own tests.
 func templateTestGoCheck() ProgramTemplateCheck {
 	return ProgramTemplateCheck{Tool: "Go", Reader: "test2json", Command: []string{"go", "test", "-json", "-shuffle=on", "-count=1", "./..."}, Whole: true, Holds: true}
 }

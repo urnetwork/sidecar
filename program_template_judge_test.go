@@ -17,6 +17,7 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
+// A reviewer's verdict on the run's change. One that fails names the criterion and the line.
 func templateTestVerdict(pass bool) *HarnessReview {
 	review := &HarnessReview{Model: "example/judge@high", Verdict: HarnessReviewVerdict{Pass: pass, Severity: "none", Criteria: []string{"Is the error handled?"}, Reasons: []HarnessReviewReason{}}}
 	if !pass {
@@ -43,6 +44,7 @@ func (self *templateTestJudgedWork) ReviewWork(ctx context.Context, work *Progra
 	return verdict, ctx.Err()
 }
 
+// Runs a repair whose change a reviewer judges, with verdicts as its answers in order.
 func runTemplateTestJudged(t *testing.T, mode, choice string, verdicts ...*HarnessReview) (*templateRunResult, *templateTestJudgedWork, error) {
 	t.Helper()
 	run, tools := testTemplateRepair(mode)

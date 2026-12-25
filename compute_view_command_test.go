@@ -62,6 +62,7 @@ func TestComputeViewCommandNamesItsNetworkAndQuery(t *testing.T) {
 	}
 }
 
+// The page size the command asks the ledger for when it is given none.
 func commandLimit(t *testing.T) string {
 	t.Helper()
 	limit, err := json.Marshal(DefaultComputeClientSettings().ChargesPageRowCount)

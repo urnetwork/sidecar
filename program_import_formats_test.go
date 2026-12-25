@@ -22,6 +22,7 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
+// A tree of text files, executable where a program would be: under bin/, and the setup script.
 func testImportText(files map[string]string) importTree {
 	tree := importTree{}
 	for name, text := range files {
@@ -30,6 +31,7 @@ func testImportText(files map[string]string) importTree {
 	return tree
 }
 
+// The least SKILL.md that reads as a skill.
 func testImportSkill(name string) string {
 	return "---\nname: " + name + "\n---\nFold a paper bird."
 }

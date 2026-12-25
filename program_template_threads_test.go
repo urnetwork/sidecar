@@ -80,6 +80,7 @@ func (self *templateTestHistory) threads(t *testing.T, store *ThreadStore) map[s
 	return named
 }
 
+// What a run says of a finding its agent left for the person, at line.
 func templateTestQuestion(line string) ProgramTemplateRunNote {
 	return ProgramTemplateRunNote{Kind: ProgramTemplateNoteQuestion, Rule: "SA4006", Place: "api/user.go:42", Text: "Suppress SA4006 at api/user.go:42?",
 		Reason: "the value is read by reflection", Line: templateLineDigest(line)}

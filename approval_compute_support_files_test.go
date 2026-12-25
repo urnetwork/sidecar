@@ -58,6 +58,7 @@ func testSupportFilesAction(t *testing.T, files *testApprovalFiles) *StoredCanon
 	return action
 }
 
+// The SHA-256 of each file as its card shows it, in hex.
 func testFilesShown(files *testApprovalFiles) []string {
 	shown := []string{}
 	for _, data := range files.files {
