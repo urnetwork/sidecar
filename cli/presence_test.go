@@ -526,13 +526,13 @@ type testUrPresenceKeysTarget struct {
 	addErr error
 }
 
-func (self *testUrPresenceKeysTarget) presenceKeys() ([]*sidecar.SidecarPresenceKey, bool, error) {
+func (self *testUrPresenceKeysTarget) presenceKeys(network string) ([]*sidecar.SidecarPresenceKey, bool, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.keys, self.authenticator, nil
 }
 
-func (self *testUrPresenceKeysTarget) addPresenceKey(ctx context.Context) (*sidecar.SidecarPresenceKey, error) {
+func (self *testUrPresenceKeysTarget) addPresenceKey(ctx context.Context, network string) (*sidecar.SidecarPresenceKey, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.addErr != nil {
@@ -544,7 +544,7 @@ func (self *testUrPresenceKeysTarget) addPresenceKey(ctx context.Context) (*side
 	return key, nil
 }
 
-func (self *testUrPresenceKeysTarget) removeKey(ctx context.Context, keyId []byte) error {
+func (self *testUrPresenceKeysTarget) removeKey(ctx context.Context, network string, keyId []byte) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.removed = append(self.removed, keyId)

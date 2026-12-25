@@ -37,18 +37,19 @@ func init() {
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urKeysPresenceMethods)
 }
 
-// What the presence key methods act on: a target hosting a Sidecar, on a daemon with or without an authenticator.
+// What the presence key methods act on: a target hosting a Sidecar, of the network a call names (namedSidecar), on a
+// daemon with or without an authenticator.
 type urKeysPresenceTarget interface {
 	// The member's live presence keys, and whether this host has an authenticator.
-	presenceKeys() ([]*sidecar.SidecarPresenceKey, bool, error)
+	presenceKeys(network string) ([]*sidecar.SidecarPresenceKey, bool, error)
 	// A confirmed call's new key.
-	addPresenceKey(ctx context.Context) (*sidecar.SidecarPresenceKey, error)
+	addPresenceKey(ctx context.Context, network string) (*sidecar.SidecarPresenceKey, error)
 	// A confirmed call's removal.
-	removeKey(ctx context.Context, keyId []byte) error
+	removeKey(ctx context.Context, network string, keyId []byte) error
 }
 
-func (self *urDaemonNetwork) presenceKeys() ([]*sidecar.SidecarPresenceKey, bool, error) {
-	running, err := self.onlySidecar()
+func (self *urDaemonNetwork) presenceKeys(network string) ([]*sidecar.SidecarPresenceKey, bool, error) {
+	running, err := self.namedSidecar(network)
 	if err != nil {
 		return nil, false, err
 	}
@@ -57,8 +58,8 @@ func (self *urDaemonNetwork) presenceKeys() ([]*sidecar.SidecarPresenceKey, bool
 	return keys, provider != nil, err
 }
 
-func (self *urDaemonNetwork) addPresenceKey(ctx context.Context) (*sidecar.SidecarPresenceKey, error) {
-	running, err := self.onlySidecar()
+func (self *urDaemonNetwork) addPresenceKey(ctx context.Context, network string) (*sidecar.SidecarPresenceKey, error) {
+	running, err := self.namedSidecar(network)
 	if err != nil {
 		return nil, err
 	}
@@ -69,8 +70,8 @@ func (self *urDaemonNetwork) addPresenceKey(ctx context.Context) (*sidecar.Sidec
 	return running.RegisterPresenceKey(ctx, provider, sidecar.SidecarActConfirmed, self.daemon.PresencePrompt(running))
 }
 
-func (self *urDaemonNetwork) removeKey(ctx context.Context, keyId []byte) error {
-	running, err := self.onlySidecar()
+func (self *urDaemonNetwork) removeKey(ctx context.Context, network string, keyId []byte) error {
+	running, err := self.namedSidecar(network)
 	if err != nil {
 		return err
 	}
@@ -98,7 +99,9 @@ type urPresenceKeysReply struct {
 
 // keys.remove's params.
 type urKeysRemoveParams struct {
-	KeyId string `json:"key_id"`
+	// The daemon's network, where it hosts several. Empty for the only one hosted.
+	Network string `json:"network,omitempty"`
+	KeyId   string `json:"key_id"`
 }
 
 // A key as keys.list answers it.
@@ -123,7 +126,11 @@ func urKeysPresenceMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 		{
 			Name: urMethodKeysList,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
-				presenceKeys, authenticator, err := keys.presenceKeys()
+				params := &urNetworkParams{}
+				if err := decodeUrParams(call, params); err != nil {
+					return nil, err
+				}
+				presenceKeys, authenticator, err := keys.presenceKeys(params.Network)
 				if err != nil {
 					return nil, err
 				}
@@ -132,7 +139,7 @@ func urKeysPresenceMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 					reply.Keys = append(reply.Keys, urPresenceKeyItemOf(key))
 				}
 				if sshTarget, ok := target.(urKeysSshTarget); ok {
-					sshKeys, err := sshTarget.sshKeys()
+					sshKeys, err := sshTarget.sshKeys(params.Network)
 					if err != nil {
 						return nil, err
 					}
@@ -147,7 +154,11 @@ func urKeysPresenceMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			Name:    urMethodKeysAddPresence,
 			Confirm: true,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
-				key, err := keys.addPresenceKey(ctx)
+				params := &urNetworkParams{}
+				if err := decodeUrParams(call, params); err != nil {
+					return nil, err
+				}
+				key, err := keys.addPresenceKey(ctx, params.Network)
 				if err != nil {
 					return nil, err
 				}
@@ -166,14 +177,14 @@ func urKeysPresenceMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err != nil || len(keyId) == 0 {
 					return nil, errors.New("a removal takes a key id in hex")
 				}
-				return nil, keys.removeKey(ctx, keyId)
+				return nil, keys.removeKey(ctx, params.Network, keyId)
 			},
 		},
 	}
 }
 
 // ur keys add-presence: after the person's yes on /dev/tty, a new key on this host's authenticator.
-func runUrKeysAddPresence(ctx context.Context, cli *urCli) error {
+func runUrKeysAddPresence(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	confirmed, err := confirmOnTty(cli, "Register a presence key on this host? The authenticator asks for biometry, a passcode or a touch.")
 	if err != nil {
 		return err
@@ -182,13 +193,13 @@ func runUrKeysAddPresence(ctx context.Context, cli *urCli) error {
 		cli.printf("nothing changed\n")
 		return nil
 	}
-	return urAddPresenceKey(ctx, cli)
+	return urAddPresenceKey(ctx, cli, urOptionString(options, "--network"))
 }
 
-// The confirmed call that registers a key, and its line.
-func urAddPresenceKey(ctx context.Context, cli *urCli) error {
+// The confirmed call that registers a key in network, and its line.
+func urAddPresenceKey(ctx context.Context, cli *urCli, network string) error {
 	key := &urPresenceKeyItem{}
-	if err := cli.callDaemon(ctx, urMethodKeysAddPresence, nil, true, key); err != nil {
+	if err := cli.callDaemon(ctx, urMethodKeysAddPresence, &urNetworkParams{Network: network}, true, key); err != nil {
 		return err
 	}
 	cli.printf("presence key %s registered, %s\n", key.KeyId, key.Alg)
@@ -209,7 +220,7 @@ func runUrKeysRemove(ctx context.Context, cli *urCli, options docopt.Opts) error
 		cli.printf("nothing changed\n")
 		return nil
 	}
-	if err := cli.callDaemon(ctx, urMethodKeysRemove, &urKeysRemoveParams{KeyId: keyIdText}, true, nil); err != nil {
+	if err := cli.callDaemon(ctx, urMethodKeysRemove, &urKeysRemoveParams{Network: urOptionString(options, "--network"), KeyId: keyIdText}, true, nil); err != nil {
 		return err
 	}
 	cli.printf("key %s removed\n", keyIdText)
@@ -217,9 +228,9 @@ func runUrKeysRemove(ctx context.Context, cli *urCli, options docopt.Opts) error
 }
 
 // ur keys ls: the member's live presence keys, one a line, then its SSH keys.
-func runUrKeysList(ctx context.Context, cli *urCli) error {
+func runUrKeysList(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	reply := &urPresenceKeysReply{}
-	if err := cli.callDaemon(ctx, urMethodKeysList, nil, false, reply); err != nil {
+	if err := cli.callDaemon(ctx, urMethodKeysList, &urNetworkParams{Network: urOptionString(options, "--network")}, false, reply); err != nil {
 		return err
 	}
 	if len(reply.Keys) == 0 {
@@ -254,5 +265,5 @@ func urOfferPresenceKey(ctx context.Context, cli *urCli) error {
 	if err != nil || !confirmed {
 		return nil
 	}
-	return urAddPresenceKey(ctx, cli)
+	return urAddPresenceKey(ctx, cli, "")
 }

@@ -20,7 +20,7 @@ type testUrIslandRecoveryTarget struct {
 	offer bool
 }
 
-func (self *testUrIslandRecoveryTarget) islandRecoveryBindOffer() (bool, error) {
+func (self *testUrIslandRecoveryTarget) islandRecoveryBindOffer(network string) (bool, error) {
 	return self.offer, nil
 }
 

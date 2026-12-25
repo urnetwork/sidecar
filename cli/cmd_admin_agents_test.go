@@ -27,22 +27,22 @@ type testUrAdminTarget struct {
 	networks []string
 }
 
-func (self *testUrAdminTarget) planAgentAct(agentId sidecar.Id, act sidecar.AgentAct, compromise bool, sinceN uint64) (*sidecar.AgentRevokePlan, error) {
+func (self *testUrAdminTarget) planAgentAct(network string, agentId sidecar.Id, act sidecar.AgentAct, compromise bool, sinceN uint64) (*sidecar.AgentRevokePlan, error) {
 	plan := *self.plan
 	plan.Act = act
 	return &plan, nil
 }
 
-func (self *testUrAdminTarget) signAgentAct(ctx context.Context, agentId sidecar.Id, act sidecar.AgentAct, compromise bool, sinceN uint64) error {
+func (self *testUrAdminTarget) signAgentAct(ctx context.Context, network string, agentId sidecar.Id, act sidecar.AgentAct, compromise bool, sinceN uint64) error {
 	self.acts = append(self.acts, string(act)+" "+agentId.String())
 	return nil
 }
 
-func (self *testUrAdminTarget) resolveAgent(nameOrId string) (sidecar.Id, error) {
+func (self *testUrAdminTarget) resolveAgent(network string, nameOrId string) (sidecar.Id, error) {
 	return sidecar.ParseId(nameOrId)
 }
 
-func (self *testUrAdminTarget) delegationStates() ([]*sidecar.DelegationState, error) {
+func (self *testUrAdminTarget) delegationStates(network string) ([]*sidecar.DelegationState, error) {
 	return self.delegations, nil
 }
 

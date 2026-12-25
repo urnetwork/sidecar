@@ -70,7 +70,7 @@ func (self *testUrAclTarget) saveAclPolicy(ctx context.Context, hello *sidecar.D
 	return &bridge.AuthPin{Version: 42}, nil
 }
 
-func (self *testUrAclTarget) aclLog(hello *sidecar.DaemonHello) ([]sidecar.AclLogEntry, error) {
+func (self *testUrAclTarget) aclLog(hello *sidecar.DaemonHello, network string) ([]sidecar.AclLogEntry, error) {
 	return self.logEntry, nil
 }
 

@@ -38,24 +38,24 @@ func init() {
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urAdminVersioningMethods)
 }
 
-// What the versioning methods act on.
+// What the versioning methods act on, of the network a call names (namedSidecar).
 type urAdminVersioningTarget interface {
-	versioningRules() (*protocol.VersioningRules, bool, error)
-	saveVersioningRules(ctx context.Context, rules *protocol.VersioningRules) error
+	versioningRules(network string) (*protocol.VersioningRules, bool, error)
+	saveVersioningRules(ctx context.Context, network string, rules *protocol.VersioningRules) error
 	// The head's records whose signer no longer stands (sidecar.CarriedConfigRecords).
-	carriedConfigRecords(ctx context.Context) ([]*sidecar.ConfigCarriedRecord, error)
+	carriedConfigRecords(ctx context.Context, network string) ([]*sidecar.ConfigCarriedRecord, error)
 }
 
-func (self *urDaemonNetwork) versioningRules() (*protocol.VersioningRules, bool, error) {
-	running, err := self.onlySidecar()
+func (self *urDaemonNetwork) versioningRules(network string) (*protocol.VersioningRules, bool, error) {
+	running, err := self.namedSidecar(network)
 	if err != nil {
 		return nil, false, err
 	}
 	return running.VersioningRules()
 }
 
-func (self *urDaemonNetwork) carriedConfigRecords(ctx context.Context) ([]*sidecar.ConfigCarriedRecord, error) {
-	running, err := self.onlySidecar()
+func (self *urDaemonNetwork) carriedConfigRecords(ctx context.Context, network string) ([]*sidecar.ConfigCarriedRecord, error) {
+	running, err := self.namedSidecar(network)
 	if err != nil {
 		return nil, err
 	}
@@ -63,8 +63,8 @@ func (self *urDaemonNetwork) carriedConfigRecords(ctx context.Context) ([]*sidec
 }
 
 // A confirmed control call.
-func (self *urDaemonNetwork) saveVersioningRules(ctx context.Context, rules *protocol.VersioningRules) error {
-	running, err := self.onlySidecar()
+func (self *urDaemonNetwork) saveVersioningRules(ctx context.Context, network string, rules *protocol.VersioningRules) error {
+	running, err := self.namedSidecar(network)
 	if err != nil {
 		return err
 	}
@@ -160,8 +160,11 @@ type urVersioningReply struct {
 	CarriedUnknown bool `json:"carried_unknown,omitempty"`
 }
 
+// admin.versioning.save's params.
 type urVersioningParams struct {
-	Rules string `json:"rules"`
+	// The daemon's network, where it hosts several. Empty for the only one hosted.
+	Network string `json:"network,omitempty"`
+	Rules   string `json:"rules"`
 }
 
 // The versioning methods over target, when it hosts a Sidecar.
@@ -174,7 +177,11 @@ func urAdminVersioningMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 		{
 			Name: urMethodAdminVersioning,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
-				rules, known, err := versioning.versioningRules()
+				params := &urNetworkParams{}
+				if err := decodeUrParams(call, params); err != nil {
+					return nil, err
+				}
+				rules, known, err := versioning.versioningRules(params.Network)
 				if err != nil {
 					return nil, err
 				}
@@ -185,7 +192,7 @@ func urAdminVersioningMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 					return &urVersioningReply{Platform: true}, nil
 				}
 				reply := &urVersioningReply{Rules: urFormatVersioningRules(rules)}
-				carried, err := versioning.carriedConfigRecords(ctx)
+				carried, err := versioning.carriedConfigRecords(ctx, params.Network)
 				if err != nil {
 					reply.CarriedUnknown = true
 					return reply, nil
@@ -210,7 +217,7 @@ func urAdminVersioningMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				return nil, versioning.saveVersioningRules(ctx, rules)
+				return nil, versioning.saveVersioningRules(ctx, params.Network, rules)
 			},
 		},
 	}
@@ -218,10 +225,11 @@ func urAdminVersioningMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 
 // ur admin versioning: the rules, or a new record confirmed on the terminal.
 func runUrAdminVersioning(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	network := urOptionString(options, "--network")
 	text, _ := options.String("--rules")
 	if text == "" {
 		reply := &urVersioningReply{}
-		if err := cli.callDaemon(ctx, urMethodAdminVersioning, nil, false, reply); err != nil {
+		if err := cli.callDaemon(ctx, urMethodAdminVersioning, &urNetworkParams{Network: network}, false, reply); err != nil {
 			return err
 		}
 		if reply.Platform {
@@ -250,7 +258,7 @@ func runUrAdminVersioning(ctx context.Context, cli *urCli, options docopt.Opts) 
 		cli.printf("nothing changed\n")
 		return nil
 	}
-	if err := cli.callDaemon(ctx, urMethodAdminVersioningSave, &urVersioningParams{Rules: text}, true, nil); err != nil {
+	if err := cli.callDaemon(ctx, urMethodAdminVersioningSave, &urVersioningParams{Network: network, Rules: text}, true, nil); err != nil {
 		return err
 	}
 	cli.printf("the network's VersioningRules are saved\n")

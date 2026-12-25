@@ -44,7 +44,7 @@ var _ = registerUrAdminPart(&urAdminPart{
 	word: "directory",
 	usage: []string{
 		"  ur admin directory [--runs=<runs>] [--workers=<workers>] [--window=<days>] [--keep=<days>] [--searchable=<days>] [--network=<network>]",
-		"  ur admin directory new",
+		"  ur admin directory new [--network=<network>]",
 	},
 	run: runUrAdminDirectory,
 })
@@ -269,7 +269,7 @@ func urAdminDirectoryParamsOf(options docopt.Opts) (*urAdminDirectoryParams, err
 // Prints the settings, or signs the change after a yes on /dev/tty.
 func runUrAdminDirectory(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	if urOptionBool(options, "new") {
-		return runUrAdminDirectoryNew(ctx, cli)
+		return runUrAdminDirectoryNew(ctx, cli, options)
 	}
 	params, err := urAdminDirectoryParamsOf(options)
 	if err != nil {

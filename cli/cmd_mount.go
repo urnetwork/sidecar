@@ -140,15 +140,11 @@ func urSayWhyUnread(target urDaemonTarget, methods []*sidecar.DaemonMethod) []*s
 	return methods
 }
 
-// The only hosted network's record, for a command that names a log or reads one: once the network's log stands, waited for
-// as a mount call does, since the command may itself have started the daemon (§5.9) and a record before that has no log to
-// name and no entry to read. One that will not stand is the record's to say (ErrRecordLogUnread), and why urSayWhyUnread's.
+// The record of the network a command names, "" for the only one hosted, for a command that names a log or reads one:
+// once the network's log stands, waited for as a mount call does, since the command may itself have started the daemon
+// (§5.9) and a record before that has no log to name and no entry to read. One that will not stand is the record's to say
+// (ErrRecordLogUnread), and why urSayWhyUnread's.
 // A caller that left while it waited is answered an error, so a confirmed act it stopped is not carried out.
-func (self *urDaemonNetwork) standingRecord(ctx context.Context) (*sidecar.Sidecar, *sidecar.SidecarRecord, error) {
-	return self.standingRecordOf(ctx, "")
-}
-
-// standingRecord for the network a command names.
 func (self *urDaemonNetwork) standingRecordOf(ctx context.Context, network string) (*sidecar.Sidecar, *sidecar.SidecarRecord, error) {
 	running, err := self.mailSidecar(network)
 	if err != nil {
@@ -187,10 +183,15 @@ func urConfirmedStatements(target any) (sidecar.EvsFileStatementFunction, error)
 
 // The only hosted network's evs client, which the daemon's composition builds (urDaemonEvsClient).
 func (self *urDaemonNetwork) evsClient() (*sidecar.EvsClient, error) {
+	return self.evsClientOf("")
+}
+
+// evsClient for the network a command names.
+func (self *urDaemonNetwork) evsClientOf(network string) (*sidecar.EvsClient, error) {
 	if urDaemonEvsClient == nil {
 		return nil, errUrNoEvsClient
 	}
-	running, err := self.onlySidecar()
+	running, err := self.namedSidecar(network)
 	if err != nil {
 		return nil, err
 	}

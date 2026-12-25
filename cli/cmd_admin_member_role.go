@@ -317,7 +317,8 @@ func runUrAdminMemberRole(ctx context.Context, cli *urCli, options docopt.Opts) 
 		return fmt.Errorf("a member is its member_id: %q", text)
 	}
 	word, _ := options.String("<role>")
-	params := &urMemberRoleParams{MemberId: memberId, Role: word}
+	network := urOptionString(options, "--network")
+	params := &urMemberRoleParams{Network: network, MemberId: memberId, Role: word}
 	plan := &urMemberRolePlanReply{}
 	if err := cli.callDaemon(ctx, urMethodAdminMemberRolePlan, params, false, plan); err != nil {
 		return err
@@ -356,7 +357,7 @@ func runUrAdminMemberRole(ctx context.Context, cli *urCli, options docopt.Opts) 
 	switch {
 	case act.ProposalId != "":
 		cli.printf("the change is proposed: another Owner or Admin runs ur approve %s\n", act.ProposalId)
-		urPrintProposalWaits(ctx, cli, "", act.ProposalId)
+		urPrintProposalWaits(ctx, cli, network, act.ProposalId)
 	case act.Pending:
 		cli.printf("signed: the network's answer was lost, so the same statement is sent again until it lands\n")
 	default:

@@ -1,6 +1,6 @@
 // ur record attest (RECORD.md section 11; Q-RECORD-7, owner decision 453).
 //
-//	ur record attest --statement=<statement> --commit=<oid>... [--repo=<repo_id>] [--note=<note>]
+//	ur record attest --statement=<statement> --commit=<oid>... [--repo=<repo_id>] [--note=<note>] [--network=<network>]
 //
 // A person's signed statement that they reviewed, tested or approved the commits they name. It goes in their vault
 // and, in a team, in the team record. The command shows the statement on the terminal and files it only on a yes there.
@@ -37,7 +37,7 @@ const urRecordAttestVaultLine = "It goes in your network's vault, which your yes
 func init() {
 	registerUrRecordPart(&urRecordPart{
 		word:  "attest",
-		usage: []string{"  ur record attest --statement=<statement> --commit=<oid>... [--repo=<repo_id>] [--note=<note>]"},
+		usage: []string{"  ur record attest --statement=<statement> --commit=<oid>... [--repo=<repo_id>] [--note=<note>] [--network=<network>]"},
 		run:   runUrRecordAttest,
 	})
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urRecordAttestMethods)
@@ -45,6 +45,8 @@ func init() {
 
 // What a person states, as the method takes it.
 type urRecordAttestParams struct {
+	// The daemon's network, where it hosts several. Empty for the only one hosted.
+	Network string `json:"network,omitempty"`
 	// reviewed, tested or approved
 	Statement string      `json:"statement"`
 	Commits   []string    `json:"commits"`
@@ -73,7 +75,7 @@ type urRecordAttestTarget interface {
 
 func (self *urDaemonNetwork) recordAttest(ctx context.Context, params *urRecordAttestParams, pid int, confirmed bool) (*urRecordAttestReply, error) {
 	// before the log is read this device is no member's as far as it knows, and the statement would be refused
-	running, record, err := self.standingRecord(ctx)
+	running, record, err := self.standingRecordOf(ctx, params.Network)
 	if err != nil {
 		return nil, err
 	}
@@ -124,7 +126,9 @@ func runUrRecordAttest(ctx context.Context, cli *urCli, options docopt.Opts) err
 	if err != nil {
 		return err
 	}
-	params := &urRecordAttestParams{Statement: statement.String(), Commits: urOptionStrings(options, "--commit"), Note: urOptionString(options, "--note")}
+	params := &urRecordAttestParams{
+		Network: urOptionString(options, "--network"), Statement: statement.String(), Commits: urOptionStrings(options, "--commit"), Note: urOptionString(options, "--note"),
+	}
 	if repo := urOptionString(options, "--repo"); repo != "" {
 		repoId, err := parseUrRecordId(repo)
 		if err != nil {
@@ -174,7 +178,7 @@ func runUrRecordAttest(ctx context.Context, cli *urCli, options docopt.Opts) err
 		return nil
 	}
 	// the statement is kept whatever becomes of the vault, so a failure here is told and is not the command's
-	reply, err := urRunningDaemonVault(ctx, cli, "")
+	reply, err := urRunningDaemonVault(ctx, cli, params.Network)
 	if err != nil {
 		reply = &urRecordVaultReply{Problem: err.Error()}
 	}

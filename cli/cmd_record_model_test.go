@@ -49,7 +49,7 @@ func (self *testUrRecordModelTarget) recordModelSet(ctx context.Context, params 
 	return &urRecordModelReply{Items: []*urRecordModelItem{testUrRecordModelItem(params)}}, nil
 }
 
-func (self *testUrRecordModelTarget) recordModelShow(ctx context.Context, port uint32) (*urRecordModelReply, error) {
+func (self *testUrRecordModelTarget) recordModelShow(ctx context.Context, network string, port uint32) (*urRecordModelReply, error) {
 	self.shown = append(self.shown, port)
 	return &urRecordModelReply{Items: []*urRecordModelItem{}}, nil
 }

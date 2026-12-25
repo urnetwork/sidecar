@@ -70,7 +70,7 @@ func TestUrRecordCommandsWaitForTheLogToStand(t *testing.T) {
 			return err
 		}),
 		"admin record new": standing(func(ctx context.Context) error {
-			_, err := target.fileNewTeamRecord(ctx)
+			_, err := target.fileNewTeamRecord(ctx, "")
 			return err
 		}),
 		"harness show": standing(func(ctx context.Context) error {
@@ -98,7 +98,7 @@ func TestUrRecordCommandsWaitForTheLogToStand(t *testing.T) {
 			return args.LogId, nil
 		},
 		"log": func(ctx context.Context) (sidecar.Id, error) {
-			_, logId, err := target.recordLog(ctx, sidecar.RecordLogNameVault)
+			_, logId, err := target.recordLog(ctx, "", sidecar.RecordLogNameVault)
 			return logId, err
 		},
 		"disclose": func(ctx context.Context) (sidecar.Id, error) {
@@ -109,7 +109,7 @@ func TestUrRecordCommandsWaitForTheLogToStand(t *testing.T) {
 			return args.LogId, nil
 		},
 		"harness export": func(ctx context.Context) (sidecar.Id, error) {
-			_, record, err := target.standingRecord(ctx)
+			_, record, err := target.standingRecordOf(ctx, "")
 			if err != nil {
 				return sidecar.Id{}, err
 			}

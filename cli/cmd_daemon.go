@@ -630,8 +630,8 @@ func (self *urDaemonNetwork) rotateKeychain(ctx context.Context, pass []byte) er
 	return self.instance.RotateKeychain(ctx, pass)
 }
 
-// The only hosted network's Sidecar, for a method that does not name one yet: ur approve's. Several answer
-// FAILED_PRECONDITION's error naming them (CORE-M3-05).
+// The only hosted network's Sidecar, for a method whose command names none. Several answer FAILED_PRECONDITION's error
+// naming them (CORE-M3-05).
 func (self *urDaemonNetwork) onlySidecar() (*sidecar.Sidecar, error) {
 	return self.namedSidecar("")
 }
