@@ -14,6 +14,7 @@ import (
 	"net/http"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // A restarted queue can load before RECORD binds. Leave its work waiting and wake delivery on binding.
@@ -44,8 +45,10 @@ func (self *RecordEvsStreams) newRecordOrder(ctx context.Context) (context.Conte
 	return ctx, &recordPlanOrder{QueueId: NewId(), Source: recordReceiptStore(*source)}, nil
 }
 
-// Check the source before reconciliation too. A plan from before queue admission can prove its origin only
-// through its saved EVS request. Never infer the origin of an old plan from the currently selected store.
+// Check the source before reconciliation too. A plan with no order was made before queue admission, or while this
+// device's clients used a store that nothing queues for: the device's own, or the hosted one. Its saved EVS request names
+// the store it was made for. Where none does, its pin does (checkPlanLog). Never infer the origin of such a plan from the
+// currently selected store.
 func (self *RecordEvsStreams) bindRecordOrder(ctx context.Context, plan *recordPushPlan) (context.Context, error) {
 	ctx, source, err := self.bindJournalSource(ctx)
 	if err != nil || plan == nil {
@@ -56,10 +59,15 @@ func (self *RecordEvsStreams) bindRecordOrder(ctx context.Context, plan *recordP
 		if err != nil {
 			return ctx, err
 		}
-		if journal == nil {
-			if source != nil {
-				return ctx, errEvsQueueStoreChanged
+		if source != nil && (journal == nil || journal.Source == nil) {
+			if err := self.checkPlanLog(plan, source); err != nil {
+				return ctx, err
 			}
+			if journal != nil {
+				journal.Source = source
+			}
+		}
+		if journal == nil {
 			return ctx, nil
 		}
 		if err := journal.checkSource(source); err != nil {
@@ -79,6 +87,26 @@ func (self *RecordEvsStreams) bindRecordOrder(ctx context.Context, plan *recordP
 		return ctx, errEvsQueueStoreChanged
 	}
 	return ctx, nil
+}
+
+// Requires that plan was made on the log of the store source names: its pin lies on the verified log, whose Genesis is the
+// store's. A store that moved whole keeps its log, so what this device planned while it held the store itself is delivered
+// to the store's next holder (§11.11's queue row), and a plan of an island's own log never reaches another store.
+func (self *RecordEvsStreams) checkPlanLog(plan *recordPushPlan, source *evsCacheStoreRef) error {
+	state, err := self.client.verifier.config()
+	if err != nil {
+		return err
+	}
+	if !state.OnChain(&bridge.AuthPin{Chain: source.GenesisSha256[:]}) {
+		return errEvsQueueStoreChanged
+	}
+	if state.Pin().GetVersion() < plan.PinVersion {
+		return ErrEvsStreamPinBehind
+	}
+	if !state.OnChain(plan.authPin()) {
+		return errEvsQueueStoreChanged
+	}
+	return nil
 }
 
 // Install one waiting reference after the plan is durable and before its first network mutation. The plan id
@@ -176,9 +204,16 @@ func (self *RecordEvsStreams) dispatchRecord(ctx context.Context, writer *record
 		if order == nil {
 			return writer.sendDirect(ctx, plan)
 		}
-		// Preserve the original statement of a source-qualified pre-queue plan.
+		// Preserve the original statement of a plan that may have been sent. One with no saved request never was.
+		journal, err := self.readJournal(plan.LogId, plan.PushId)
+		if err != nil {
+			writer.backoff(plan.LogId)
+			return err
+		}
 		upgraded := *plan
-		order.Existing = &plan.PushId
+		if journal != nil {
+			order.Existing = &plan.PushId
+		}
 		upgraded.Order = order
 		if err := writer.installPlan(&upgraded); err != nil {
 			writer.backoff(plan.LogId)
