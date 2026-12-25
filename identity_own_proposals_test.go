@@ -324,6 +324,12 @@ type ownProposalProgress struct {
 	SidecarAuthority
 	progress *SidecarProposalProgress
 	landedAt uint64
+	// the statements before it, in time, are forgotten
+	remembersFrom time.Time
+}
+
+func (self *ownProposalProgress) RemembersStatementsSince(at time.Time) bool {
+	return !at.Before(self.remembersFrom)
 }
 
 func (self *ownProposalProgress) StatementPosition(statementId []byte) (uint64, bool) {
@@ -479,6 +485,45 @@ func TestAStatementWhoseAnswerWasLostIsToldFromTheLog(t *testing.T) {
 		}
 		if events := world.events.of(SidecarEventApprovalPending)[before:]; len(events) != 1 {
 			t.Errorf("%+v: told %d times", test, len(events))
+		}
+	}
+}
+
+// The answer to a change of the Owners and Admins was lost, and the network signed so much since that no state remembers
+// whether it took it. The person is told to look, never that the roles are unchanged. A state that shows the act's own
+// effect says how it stands all the same.
+func TestAStatementTheLogMayHaveForgottenIsNotToldToHaveLapsed(t *testing.T) {
+	for _, test := range []struct {
+		signedType bridge.SignedType
+		statement  func(world *revokeTestWorld) proto.Message
+		forgotten  bool
+		outcome    string
+	}{
+		{signedType: bridge.SignedType_SIGNED_ADMIN_SET, statement: func(*revokeTestWorld) proto.Message { return &protocol.AdminSet{} }, outcome: SidecarProposalLapsed},
+		{signedType: bridge.SignedType_SIGNED_ADMIN_SET, statement: func(*revokeTestWorld) proto.Message { return &protocol.AdminSet{} }, forgotten: true, outcome: SidecarProposalClosed},
+		{signedType: bridge.SignedType_SIGNED_SIDECAR_REVOKE, statement: func(world *revokeTestWorld) proto.Message {
+			return &bridge.SidecarRevoke{SidecarId: world.otherId.Bytes()}
+		}, forgotten: true, outcome: SidecarProposalLapsed},
+	} {
+		world := newRevokeTestWorld(t)
+		signedAt := world.clock.Now()
+		statement, err := proto.Marshal(test.statement(world))
+		if err != nil {
+			t.Fatal(err)
+		}
+		item := world.sidecar.ownProposalItem(bytes.Repeat([]byte{1}, 32), test.signedType, statement, world.sidecar.statementNotAfterMs(), 0)
+		item.ProposalId = ""
+		if _, err := world.sidecar.openOwnProposal(item); err != nil {
+			t.Fatal(err)
+		}
+		world.clock.advance(world.sidecar.settings.StatementTimeout + time.Hour)
+		log := &ownProposalProgress{SidecarAuthority: world.authority}
+		if test.forgotten {
+			log.remembersFrom = signedAt.Add(time.Hour)
+		}
+		world.sidecar.settleOwnProposals(log, nil, true)
+		if _, standing := ownProposalStanding(t, world.sidecar); standing.Outcome != test.outcome || strings.Contains(standing.Text, "unchanged") != (standing.Outcome == SidecarProposalLapsed && test.signedType == bridge.SignedType_SIGNED_ADMIN_SET) {
+			t.Errorf("%s, forgotten %t: %+v", test.signedType, test.forgotten, standing)
 		}
 	}
 }
