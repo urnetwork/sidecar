@@ -362,8 +362,16 @@ func TestEvsErasedEntryStaysInTheCacheUntilItsErasureCounts(t *testing.T) {
 	world := newTestErasureJudgedWorld(t)
 	device := newTestErasedCacheDevice(t, world.recordEvsWorld, world.repoId)
 	ctx := t.Context()
+	// the slot that the entry's own key is in: the push's holds the record's rows, which no read of a file fetches
+	owner := world.newClient(world.ownerId, sidecartest.NewFakeStore().Root())
+	keys, err := owner.Repo(world.repoId).SlotKeysOf(ctx, sidecar.RecordStreamRefName(world.ownerId), []string{"e/3"})
+	if err != nil || len(keys) != 1 {
+		t.Fatalf("the entry's slot keys %v: %v", keys, err)
+	}
+	entryKey := &sidecar.RecordSlotKey{SlotId: keys[0].SlotId, KeyIndex: uint32(keys[0].KeyIndex)}
 	device.read(world.ownerId, "e/3")
-	world.erase(world.phoneId, 0)
+	device.want("after the read", 1, map[sidecar.Id]bool{entryKey.SlotId: true})
+	world.eraseKeys(world.phoneId, entryKey)
 	world.removeCompromised(1)
 	if unchecked := testEvsErasuresUnchecked(t, device.client, world.repoId); !slices.Equal(unchecked, []bool{true}) {
 		t.Fatalf("the phone's ERASE reads unchecked %v", unchecked)
@@ -371,13 +379,14 @@ func TestEvsErasedEntryStaysInTheCacheUntilItsErasureCounts(t *testing.T) {
 	if err := sidecar.PassCacheErasuresForTest(ctx, device.client); err != nil {
 		t.Fatal(err)
 	}
-	device.want("with the phone's ERASE", 1, map[sidecar.Id]bool{world.slotId: true})
+	device.want("with the phone's ERASE", 1, map[sidecar.Id]bool{entryKey.SlotId: true})
 	if count := device.fileCount("/cache/erased"); count != 0 {
 		t.Errorf("the pass recorded an ERASE it did not apply")
 	}
-	world.erase(world.ownerId, 1)
+	// evs takes an ERASE that names a key still held, here one of the rows', beside the one the phone's took
+	world.eraseKeys(world.ownerId, entryKey, &sidecar.RecordSlotKey{SlotId: world.slotId, KeyIndex: 1})
 	if err := sidecar.PassCacheErasuresForTest(ctx, device.client); err != nil {
 		t.Fatal(err)
 	}
-	device.want("with the owner's", 0, map[sidecar.Id]bool{world.slotId: false})
+	device.want("with the owner's", 0, map[sidecar.Id]bool{entryKey.SlotId: false})
 }

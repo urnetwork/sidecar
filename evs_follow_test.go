@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -214,6 +215,8 @@ func TestEvsFollowTellsWhatItCannotName(t *testing.T) {
 	writer.mustWrite(t, "docs/b", "one")
 	since := writer.follow(t, "docs", "").point.String()
 	writer.mustWrite(t, "docs/a", "")
+	// this device lists the folder without the file, so nothing it holds names that any more
+	writer.follow(t, "docs", "")
 	late := writer.follow(t, "docs", since)
 	late.wants(t, "a file removed unseen", "rescan")
 	writer.mustWrite(t, "docs/b", "")
@@ -275,7 +278,7 @@ func TestEvsFollowReadsAPushAgain(t *testing.T) {
 
 	writer.mustWrite(t, "docs/c", "one")
 	writer.world.stateLock.Lock()
-	writer.world.missingObjects = true
+	writer.world.missingRecords = true
 	writer.world.stateLock.Unlock()
 	follower.wants(t, "a push without its record", "rescan")
 }
@@ -320,12 +323,15 @@ func TestEvsFollowSaysWhoseAChangeIs(t *testing.T) {
 	writer := newEvsFollowTestWriter(t)
 	writer.mustWrite(t, "docs/a", "one")
 	follower := writer.follow(t, "docs", "")
-	for _, tainted := range []bool{false, true} {
+	for i, tainted := range []bool{false, true} {
 		written, err := writer.repo.WritePaths(t.Context(), &EvsWritePathsArgs{Tainted: tainted, Writes: []*EvsPathWrite{
 			{Path: "docs/a", Content: strings.NewReader(fmt.Sprint("tainted ", tainted))}}})
 		if err != nil {
 			t.Fatal(err)
 		}
+		// evs tells whoever subscribed, the writer's own device too
+		writer.test.clock.advance(time.Second)
+		writer.world.hint(writer.test, uint64(100+i))
 		writer.test.client.subscriber.runDue(t.Context())
 		select {
 		case <-follower.Changed():
