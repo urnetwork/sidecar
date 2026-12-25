@@ -83,12 +83,28 @@ func testUrStorageIsland() *sidecar.DaemonStorageReply {
 
 // ST3 (§48.11): a hosted store on credits says what it holds, what is set aside for it and why, and what an unfunded
 // reserve stops, under the status lines; a store with no reserve yet says nothing more.
+// While the network is suspended it names the day its files are deleted and the way out, to a person who may take it.
 func TestUrStorageStatusReadsTheHostedReserve(t *testing.T) {
 	const why = "Deleted data is kept up to 30 days before it's gone, so its storage is set aside ahead. It comes back as stored data goes.\n"
+	now := time.Date(2027, time.January, 16, 8, 30, 0, 0, time.UTC)
+	original := urComputeNow
+	urComputeNow = func() time.Time { return now }
+	t.Cleanup(func() { urComputeNow = original })
+	deadline := now.Add(7 * 24 * time.Hour)
 	for _, test := range []struct {
 		reserve *sidecar.ComputeStorageReserve
+		balance sidecar.ComputeBalance
 		want    string
 	}{
+		{balance: sidecar.ComputeBalance{State: sidecar.ComputeAccountStateSuspended, MayBuy: true, SalesOpen: true, StorageDeleteTime: &deadline},
+			want: "mode:       hosted\nHosted files are read-only and due for deletion on 2027-01-23T08:30:00Z.\n" +
+				"Add credits or move your files to local islands with ur storage migrate.\n"},
+		{balance: sidecar.ComputeBalance{State: sidecar.ComputeAccountStateSuspended, MayBuy: true, StorageDeleteTime: &deadline},
+			reserve: &sidecar.ComputeStorageReserve{AmountNanoUsd: 5_917_808_220, HeldBytes: 120_000_000_000, TargetNanoUsd: 5_917_808_220, Funded: true},
+			want: why + "Hosted files are read-only and due for deletion on 2027-01-23T08:30:00Z.\n" +
+				"Move your files to local islands with ur storage migrate.\n"},
+		{balance: sidecar.ComputeBalance{State: sidecar.ComputeAccountStateSuspended, StorageDeleteTime: &deadline}, want: "mode:       hosted\n"},
+		{balance: sidecar.ComputeBalance{State: sidecar.ComputeAccountStateActive, MayBuy: true, StorageDeleteTime: &deadline}, want: "mode:       hosted\n"},
 		{reserve: nil, want: "mode:       hosted\n"},
 		{reserve: &sidecar.ComputeStorageReserve{AmountNanoUsd: 5_917_808_220, HeldBytes: 120_000_000_000, TargetNanoUsd: 5_917_808_220, Funded: true},
 			want: "120 GB stored · 5.92 credits set aside for retention\n" + why},
@@ -96,7 +112,8 @@ func TestUrStorageStatusReadsTheHostedReserve(t *testing.T) {
 			want: "60 GB stored · 1.48 credits set aside for retention\n" + why + "New uploads are paused until you add compute. Everything stored stays readable.\n"},
 	} {
 		stand := newTestUrComputeStand()
-		stand.replies[sidecar.DaemonMethodComputeBalance] = []any{&sidecar.ComputeBalance{StorageReserve: test.reserve}}
+		test.balance.StorageReserve = test.reserve
+		stand.replies[sidecar.DaemonMethodComputeBalance] = []any{&test.balance}
 		storage := &testUrStorage{reply: &sidecar.DaemonStorageReply{Storage: &sidecar.DaemonStorageState{Mode: "hosted"}}}
 		daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
 			for _, method := range append(storage.methods(), stand.methods()...) {
