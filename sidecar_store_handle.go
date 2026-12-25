@@ -750,6 +750,10 @@ func (self *storageStoreTracker) moveWithNotifyLock(current *StorageStoreRef, ge
 			}
 			if keepSelection && moved {
 				record.StoreFollowed, record.StoreMovedUp = followed, movedUp
+				record.StoreFollowOver, record.StoreFollowedHeardMs = nil, 0
+				if followed != nil {
+					record.StoreFollowedHeardMs = sidecar.clock.Now().UnixMilli()
+				}
 			}
 			record.StoreMoveOpen = moving
 			if !moving {
