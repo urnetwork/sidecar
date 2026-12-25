@@ -27,7 +27,7 @@ func testHarnessRemoteControlNet(t *testing.T) (*Sidecar, *testSshDevices, strin
 	core, network := testRemoteHarnessController(t)
 	devices := newTestSshDevices(t)
 	testHarnessManagementHost(t, devices, false)
-	core.settings = DefaultSidecarSettings()
+	core.settings = testDefaultSettings()
 	core.networkId = &network.networkId
 	desktop := network.admitRemoteHarnessDevice("desktop")
 	network.registerRemoteHarnessKey(desktop, "desktop ssh", bridge.KeyPurpose_KEY_PURPOSE_SSH)

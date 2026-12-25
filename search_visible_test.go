@@ -177,7 +177,7 @@ func TestSearchProgressReadWhole(t *testing.T) {
 
 // Only a measured host checks its agents' hits. Its check refuses each one while the host has no hold to read by.
 func TestAgentSearchVisibleIsAMeasuredHostsAlone(t *testing.T) {
-	running := &Sidecar{settings: DefaultSidecarSettings()}
+	running := &Sidecar{settings: testDefaultSettings()}
 	if running.AgentSearchVisible() != nil {
 		t.Fatal("a sidecar with no container checks its agents' hits")
 	}

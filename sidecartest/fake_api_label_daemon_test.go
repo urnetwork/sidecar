@@ -148,6 +148,7 @@ func TestFakeApiLabelFilesEachHostedNetworksNames(t *testing.T) {
 		StateDirectory: directory,
 		SocketPath:     filepath.Join(directory, "s"),
 		Local:          sidecar.DefaultSidecarSettings().LocalSettings,
+		Ingest:         IngestFrom(os.Getpid()),
 		Version:        sidecar.Version,
 		LabelRoot:      fakeApiLabelTestRoot,
 		Home:           home,

@@ -142,6 +142,7 @@ func (self *testUrGit) daemon(networkId sidecar.Id, running *sidecar.Sidecar) {
 		StateDirectory: self.directory,
 		SocketPath:     filepath.Join(self.directory, "s"),
 		Local:          sidecar.DefaultSidecarSettings().LocalSettings,
+		Ingest:         sidecartest.IngestFrom(os.Getpid()),
 		Version:        sidecar.Version,
 		Labels:         &testUrGitLabels{networkId: networkId},
 		LabelRoot:      "sidecartest.example",

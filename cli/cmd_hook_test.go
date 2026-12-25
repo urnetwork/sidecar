@@ -14,6 +14,7 @@ import (
 	"context"
 	"encoding/json"
 	"math"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -89,6 +90,7 @@ func startTestHookDaemon(t *testing.T, directory string) *testHookDaemon {
 		StateDirectory: directory,
 		SocketPath:     hookDaemon.socketPath,
 		Local:          sidecar.DefaultSidecarSettings().LocalSettings,
+		Ingest:         sidecartest.IngestFrom(os.Getpid()),
 		Version:        sidecar.Version,
 		Clock:          sidecartest.NewFakeClock(sidecartest.DefaultClockStart()),
 	})

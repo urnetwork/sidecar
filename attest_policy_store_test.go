@@ -360,7 +360,7 @@ func TestComputeDisclosureShownOpenRechecksAfterMarksRead(t *testing.T) {
 func TestComputePolicyAcceptanceNotifiesDisclosures(t *testing.T) {
 	world := newTestAttestStoreWorld(t)
 	core := &Sidecar{
-		settings:       DefaultSidecarSettings(),
+		settings:       testDefaultSettings(),
 		clock:          world.clock,
 		log:            NewNoopLogger(),
 		eventCallbacks: NewCallbackList[func(sidecarQueuedEvent)](),
