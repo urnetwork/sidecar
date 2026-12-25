@@ -33,12 +33,16 @@ type fileEditorVersion struct {
 	link           *protocol.FileLink
 	size           uint64
 	changedSeconds int64
-	writer         string
-	location       string
-	viewOnly       string
-	path           string
-	token          string
-	data           []byte
+	// The device that signed it, in a repo.
+	signerId Id
+	// Who changed it, once named (file_change.go).
+	change   fileChange
+	named    bool
+	location string
+	viewOnly string
+	path     string
+	token    string
+	data     []byte
 }
 
 // A session-scoped store verifies the person's authority on every call.
@@ -59,14 +63,17 @@ type FileEditorResult struct {
 	DraftId             string `json:"draft_id,omitempty"`
 	EditByteCount       int    `json:"edit_byte_count"`
 	DraftIntervalMillis int64  `json:"draft_interval_millis"`
-	Writer              string `json:"writer,omitempty"`
-	ChangedSeconds      int64  `json:"changed_seconds,omitempty"`
-	Waiter              string `json:"waiter,omitempty"`
-	State               string `json:"state"`
-	Path                string `json:"path"`
-	Version             string `json:"version"`
-	Text                string `json:"text"`
-	ReadOnly            string `json:"read_only,omitempty"`
+	// Who changed it, as a FileCard says it.
+	ChangedBy      string `json:"changed_by,omitempty"`
+	Writer         string `json:"writer,omitempty"`
+	WriterDevice   string `json:"writer_device,omitempty"`
+	ChangedSeconds int64  `json:"changed_seconds,omitempty"`
+	Waiter         string `json:"waiter,omitempty"`
+	State          string `json:"state"`
+	Path           string `json:"path"`
+	Version        string `json:"version"`
+	Text           string `json:"text"`
+	ReadOnly       string `json:"read_only,omitempty"`
 }
 
 // State belongs to one editor. Only one operation can use its current
@@ -149,10 +156,17 @@ func (self *fileEditorSession) retry(ctx context.Context) (*FileEditorResult, er
 	return self.commit(ctx, self.mine, "")
 }
 
+// Says who changed the version that the person is shown next.
+func (self *fileEditorSession) nameChange(ctx context.Context, version *fileEditorVersion) {
+	if store, ok := self.store.(*fileOpenStore); ok && store.sidecar != nil {
+		store.sidecar.nameFileChange(ctx, version)
+	}
+}
+
 // Return the bytes and conflict state the session will show next.
 func (self *fileEditorSession) result(state string, version *fileEditorVersion, data []byte) *FileEditorResult {
 	text := fileEditorDecode(data, self.settings)
-	return &FileEditorResult{State: state, DraftIntervalMillis: self.settings.DraftInterval.Milliseconds(), Writer: version.writer, ChangedSeconds: version.changedSeconds, Path: version.path, Version: version.token, Text: text.text, ReadOnly: text.reason}
+	return &FileEditorResult{State: state, DraftIntervalMillis: self.settings.DraftInterval.Milliseconds(), ChangedBy: version.change.by, Writer: version.change.writer, WriterDevice: version.change.device, ChangedSeconds: version.changedSeconds, Path: version.path, Version: version.token, Text: text.text, ReadOnly: text.reason}
 }
 
 // No version is written until a draft checkpoint has succeeded. If the
@@ -244,7 +258,7 @@ func (self *fileEditorSession) commit(ctx context.Context, mine []byte, choice s
 		return nil, ErrFileVersionChanged
 	}
 	output := mine
-	previousWriter, previousChanged := current.writer, current.changedSeconds
+	previous := current
 	state := "saved"
 	switch choice {
 	case "theirs":
@@ -252,6 +266,7 @@ func (self *fileEditorSession) commit(ctx context.Context, mine []byte, choice s
 		if self.setHold != nil {
 			self.setHold(false)
 		}
+		self.nameChange(ctx, current)
 		return self.result("draft_kept", current, current.data), nil
 	case "copy":
 		current = &fileEditorVersion{path: fileEditorCopyPath(current.path)}
@@ -263,6 +278,7 @@ func (self *fileEditorSession) commit(ctx context.Context, mine []byte, choice s
 			}
 			merged := fileEditorMerge(self.base.data, mine, current.data)
 			if len(merged.Regions) > 0 {
+				self.nameChange(ctx, current)
 				self.conflict, self.waiting = current, false
 				return self.result("conflict", current, merged.Content), nil
 			}
@@ -292,10 +308,13 @@ func (self *fileEditorSession) commit(ctx context.Context, mine []byte, choice s
 	if self.setHold != nil {
 		self.setHold(false)
 	}
-	result := self.result(state, current, current.data)
+	named := current
 	if state == "merged" {
-		result.Writer, result.ChangedSeconds = previousWriter, previousChanged
+		named = previous
 	}
+	self.nameChange(ctx, named)
+	result := self.result(state, current, current.data)
+	result.ChangedBy, result.Writer, result.WriterDevice, result.ChangedSeconds = named.change.by, named.change.writer, named.change.device, named.changedSeconds
 	if err := self.store.finish(ctx, false); err != nil {
 		return result, err
 	}

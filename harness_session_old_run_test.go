@@ -200,7 +200,8 @@ func TestSessionOldRunEndsWhileARequestWaits(t *testing.T) {
 			if c.evidence == 0 {
 				evsTestAwait(t, "the standing grant counts again", func() bool { return world.sent() == 1 })
 				world.wantRequests(1)
-				world.idle()
+				// until then the mail that went out is an act without a result
+				world.awaitHeard(testActResult)
 			} else {
 				world.awaitHeard("waits on a new approval that says so")
 				world.wantRequests(2)
@@ -208,7 +209,7 @@ func TestSessionOldRunEndsWhileARequestWaits(t *testing.T) {
 				world.router.script(harnessTextCall("It went out."))
 				world.approve(world.wantNames(c.evidence, c.isSame))
 				evsTestAwait(t, "the approved mail goes out", func() bool { return world.sent() == 1 })
-				world.idle()
+				world.awaitHeard(testActResult)
 			}
 			requestCount := len(world.requests())
 			world.ask("carol@example.test")
@@ -321,7 +322,7 @@ func TestSessionOldRunEndsAfterThePersonDecided(t *testing.T) {
 				world.router.script(harnessTextCall("It went out."))
 				world.approve(world.wantNames(hasNoResult, true))
 				evsTestAwait(t, "the approved mail goes out", func() bool { return world.sent() == 1 })
-				world.idle()
+				world.awaitHeard(testActResult)
 			}
 			world.result("old-1", false)
 			world.end()

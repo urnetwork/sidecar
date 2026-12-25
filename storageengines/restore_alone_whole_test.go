@@ -1,3 +1,5 @@
+//go:build !js
+
 package storageengines
 
 import (
@@ -136,13 +138,17 @@ func (self *testIsland) everything(mail *sidecar.MailClient) map[string]string {
 // The mail of this device, once it is on.
 func (self *testIsland) mail() *sidecar.MailClient {
 	self.t.Helper()
-	var mail *sidecar.MailClient
-	var err error
+	mail, err := self.running.Mail()
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	// it runs as one of the device's components, which the app adds
+	if _, err := self.running.AddComponent(mail); err != nil {
+		self.t.Fatalf("the mail's start: %v", err)
+	}
 	for {
-		if mail, err = self.running.Mail(); err == nil {
-			if _, err = mail.Enable(self.ctx); err == nil {
-				return mail
-			}
+		if _, err = mail.Enable(self.ctx); err == nil {
+			return mail
 		}
 		select {
 		case <-self.ctx.Done():

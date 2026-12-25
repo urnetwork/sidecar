@@ -156,11 +156,24 @@ func (self *testActWorld) scriptOf(agent HarnessAgent, calls ...*harnessScripted
 // The person lets the mail of request go, and agent has heard that it went out.
 func (self *testActWorld) letGo(request *StoredApprovalRequest, agent HarnessAgent) {
 	self.t.Helper()
-	sent := self.sent()
+	sent, asked := self.sent(), len(self.router.made())
 	self.scriptOf(agent, harnessTextCall("It went out."))
 	self.approve(request)
-	evsTestAwait(self.t, "the approved mail goes out", func() bool { return self.sent() == sent+1 })
+	self.awaitSent(agent, sent+1, asked)
 	self.idleAfter(agent)
+}
+
+// Waits until want mails are sent and agent's model has been told so, in a call after the first asked ones, and agent rests. Until it is
+// told, the act of the mail is one without a result.
+func (self *testActWorld) awaitSent(agent HarnessAgent, want int, asked int) {
+	self.t.Helper()
+	evsTestAwait(self.t, fmt.Sprintf("%d mails are sent", want), func() bool { return self.sent() == want })
+	evsTestAwait(self.t, "the agent hears that the mail is sent", func() bool {
+		return slices.ContainsFunc(self.router.made()[asked:], func(request *InferRequest) bool {
+			return request.AgentId != nil && *request.AgentId == agent.Id() && strings.Contains(harnessRequestText(request), testActResult)
+		})
+	})
+	self.idleOf(agent)
 }
 
 // Waits until agent has heard of each act that the person decided on, and rests.
@@ -259,8 +272,18 @@ func (self *testActWorld) sent() int {
 func (self *testActWorld) wantSent(want int, when string) {
 	self.t.Helper()
 	if sent := self.sent(); sent != want {
-		self.t.Fatalf("%s: %d mails sent, want %d", when, sent, want)
+		self.t.Fatalf("%s: %d mails sent, want %d; %d requests; the model was told last: %s", when, sent, want, len(self.requests()), self.told())
 	}
+}
+
+// The end of what a model was told last.
+func (self *testActWorld) told() string {
+	requests := self.router.made()
+	if len(requests) == 0 {
+		return "nothing"
+	}
+	text := harnessRequestText(requests[len(requests)-1])
+	return text[max(0, len(text)-400):]
 }
 
 // Every request in the ledger, the oldest first.
@@ -548,19 +571,28 @@ func TestHarnessAwayDeviceIsAskedAboutUntilItEnds(t *testing.T) {
 			world.wantSent(1, "after a restart")
 			waiting(3)
 
+			// with the question ends what waited because of it: Carol's mail goes out under the standing grant
+			asked := len(world.router.made())
 			if isRevoked {
 				world.keeper.Run().lease = &harnessSessionLease{claims: &harnessSessionClaims{isRevoked: func(deviceId Id) bool {
 					return deviceId == world.approval.spend.phone
 				}}}
-			} else if err := world.keeper.(*harnessAgent).harness.StopAskingAwayActs(t.Context(), world.keeper.Id()); err != nil {
-				t.Fatal(err)
+			} else {
+				if err := world.keeper.(*harnessAgent).harness.StopAskingAwayActs(t.Context(), world.keeper.Id()); err != nil {
+					t.Fatal(err)
+				}
+				world.awaitSent(world.keeper, 2, asked)
 			}
+			// the first act after a device was revoked is what finds that out
 			world.ask("dan@example.test")
-			world.wantSent(2, "nothing is unknown any more")
+			world.awaitSent(world.keeper, 3, asked)
 			world.clock.Advance(1)
 			world.restart()
 			world.ask("eve@example.test")
-			world.wantSent(3, "after another restart")
+			world.wantSent(4, "after another restart")
+			if count := len(world.requests()); count != 3 {
+				t.Fatalf("%d requests in all, want 3", count)
+			}
 		}()
 	}
 }

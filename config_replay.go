@@ -332,6 +332,9 @@ func (self *ConfigLog) startAtBase(entryAt configReplayEntryLookup, chains [][sh
 	var previousHeader *bridge.ProjectionHeader
 	if previousBase != nil {
 		previousHeader = previousBase.header
+		if err := configCheckHeaderFeaturesKept(previousHeader, header); err != nil {
+			return fmt.Errorf("%w: base %d: %w", ErrConfigFork, baseN, err)
+		}
 	}
 
 	// the kept entries before b, which the tail's re-application and the next base's fold read; those b's rows fold

@@ -39,6 +39,8 @@ const (
 	TeamAccessChangeDeviceRevoke = "device_revoke"
 	TeamAccessChangeSuspend      = "suspend"
 	TeamAccessChangeUnsuspend    = "unsuspend"
+	// the rights of one of the network's own roles, and who holds them
+	TeamAccessChangeRoleRights = "role_rights"
 	// every other type, which Shown is false for
 	TeamAccessChangeOther = "other"
 )
@@ -59,6 +61,9 @@ type TeamAccessProposal struct {
 	// How many signatures count now, and how many it takes.
 	Counted int `json:"counted"`
 	Needed  int `json:"needed"`
+	// One of them has to be an Owner's (config_owner.go), and is none yet, this device's counted in: Completes is false
+	// then, however many signed.
+	NeedsOwner bool `json:"needs_owner,omitempty"`
 	// Whether this device signed it; whether it may, its signature counting and the statement Shown; and whether that
 	// would put it into effect.
 	Signed    bool `json:"signed,omitempty"`
@@ -68,6 +73,8 @@ type TeamAccessProposal struct {
 	MemberId  *Id    `json:"member_id,omitempty"`
 	SidecarId *Id    `json:"sidecar_id,omitempty"`
 	Role      string `json:"role,omitempty"`
+	// The role they hold now, empty for one who is no member yet.
+	RoleBefore string `json:"role_before,omitempty"`
 	// The keys of the tags a device would carry.
 	Tags []string `json:"tags,omitempty"`
 	// A device's revocation as compromised, which also parks what it signed.
@@ -81,6 +88,17 @@ type TeamAccessProposal struct {
 	// Every Owner and Admin would have to sign from then on, so none could be removed against their will: not to be
 	// signed either.
 	Locking bool `json:"locking,omitempty"`
+	// Somebody it makes an Owner, or gives a right, has no device of their own yet, so the log would refuse it: not to be
+	// signed.
+	NoDevice bool `json:"no_device,omitempty"`
+	// This device's signature would put it into effect without the Owner's it lacks, in a network without the feature
+	// that waits for one: an Owner signs first.
+	OwnerFirst bool `json:"owner_first,omitempty"`
+	// A RoleRights' role, its rights before and after, and everybody whose rights in it change.
+	RoleId       *Id                       `json:"role_id,omitempty"`
+	RightsBefore []string                  `json:"rights_before,omitempty"`
+	RightsAfter  []string                  `json:"rights_after,omitempty"`
+	People       []*TeamAccessRightsChange `json:"people,omitempty"`
 	// SHA-256 of what this says the statement does and whether this device's signature puts it into effect, in hex:
 	// what a signature names, so nobody signs another change than the one they read.
 	Digest string `json:"digest"`
@@ -99,6 +117,57 @@ type TeamAccessRoleChange struct {
 	MemberId Id     `json:"member_id"`
 	Before   string `json:"before"`
 	After    string `json:"after"`
+}
+
+// What one person gains or loses in one own role's row (config_rights.go): they may have the same right by another role.
+type TeamAccessRightsChange struct {
+	MemberId Id       `json:"member_id"`
+	Gains    []string `json:"gains,omitempty"`
+	Loses    []string `json:"loses,omitempty"`
+	// A plan's alone: the address that was shown for one who gains, and NoAddress where they have none.
+	Address   string `json:"address,omitempty"`
+	NoAddress bool   `json:"no_address,omitempty"`
+}
+
+// What body changes in its role's row at state, by person.
+func teamAccessRightsChanges(state *ConfigState, body *bridge.RoleRights) []*TeamAccessRightsChange {
+	memberIds, _, err := configRoleRightsChange(state, body)
+	if err != nil {
+		return nil
+	}
+	row := state.roleRights[configIdOrZero(body.GetRoleId())]
+	next := &bridge.RoleRightsRow{MemberIds: body.GetMemberIds()}
+	changes := []*TeamAccessRightsChange{}
+	for _, memberId := range memberIds {
+		before, after := MemberRights(0), MemberRights(0)
+		if row.Holds(memberId[:]) {
+			before = MemberRights(row.GetRights())
+		}
+		if next.Holds(memberId[:]) {
+			after = MemberRights(body.GetRights())
+		}
+		changes = append(changes, &TeamAccessRightsChange{MemberId: memberId, Gains: (after &^ before).Names(), Loses: (before &^ after).Names()})
+	}
+	return changes
+}
+
+// Those whom the change gives more, who need the address that was shown for them (identity_team_address.go).
+func (self *TeamAccessProposal) gaining() []Id {
+	memberIds := []Id{}
+	for _, change := range self.Roles {
+		if configRoleGivesMore(TeamAccessRoleOf(change.Before), TeamAccessRoleOf(change.After)) {
+			memberIds = append(memberIds, change.MemberId)
+		}
+	}
+	for _, change := range self.People {
+		if len(change.Gains) != 0 {
+			memberIds = append(memberIds, change.MemberId)
+		}
+	}
+	if self.Change == TeamAccessChangeMemberAdmit && self.MemberId != nil && configRoleGivesMore(TeamAccessRoleOf(self.RoleBefore), TeamAccessRoleOf(self.Role)) {
+		memberIds = append(memberIds, *self.MemberId)
+	}
+	return memberIds
 }
 
 // The statements waiting at this state that have not lapsed by now, the first to lapse first.
@@ -138,6 +207,11 @@ func (self *TeamAccessView) proposal(held *configProposal) *TeamAccessProposal {
 		proposal.Signed = proposal.Signed || signer.Kind == ConfigSignerSidecar && signer.SidecarId == self.source.SidecarId
 	}
 	self.describe(proposal, held.statement)
+	timeMs := max(state.TimeMs(), self.nowMs)
+	signed := *held.statement
+	signed.timeMs = timeMs
+	proposal.NoDevice = len(state.deviceless(held.statement.body, timeMs)) != 0
+	proposal.NeedsOwner = state.lacksOwner(&signed)
 	if held.statement.signedType == bridge.SignedType_SIGNED_ADMIN_SET {
 		proposal.Superseded = configAdminSetSuperseded(state, held, self.nowMs)
 		proposal.Locking = configAdminSetLocks(held.statement.body.(*protocol.AdminSet))
@@ -151,9 +225,17 @@ func (self *TeamAccessView) proposal(held *configProposal) *TeamAccessProposal {
 			n:       state.Pin().GetVersion() + 1, timeMs: max(state.TimeMs(), self.nowMs),
 		}
 		if configCheckCosign(state, cosign) == nil {
-			proposal.MaySign = proposal.Shown && !proposal.Superseded && !proposal.Locking
+			with := signed
+			with.signers = append(slices.Clone(signed.signers), cosign.signers...)
+			proposal.NeedsOwner = state.lacksOwner(&with)
+			proposal.OwnerFirst = proposal.NeedsOwner && cosign.completes != nil
+			proposal.MaySign = proposal.Shown && !proposal.Superseded && !proposal.Locking && !proposal.NoDevice && !proposal.OwnerFirst
 			proposal.Completes = proposal.MaySign && cosign.completes != nil
 		}
+	}
+	if state.lacksOwner(&signed) && proposal.Needed <= proposal.Counted {
+		// enough of them, and an Owner's still to come
+		proposal.Needed = proposal.Counted + 1
 	}
 	proposal.Digest = teamAccessProposalDigest(proposal)
 	return proposal
@@ -221,8 +303,22 @@ func (self *TeamAccessView) describe(proposal *TeamAccessProposal, statement *co
 	case *protocol.MemberAdmit:
 		shown(TeamAccessChangeMemberAdmit, &proposal.MemberId, body.GetMemberId())
 		proposal.Role = teamAccessRoleName(body.GetRole())
+		if proposal.MemberId != nil {
+			proposal.RoleBefore = teamAccessRoleName(state.Member(*proposal.MemberId).GetRole())
+		}
 	case *bridge.MemberRevoke:
 		shown(TeamAccessChangeMemberRemove, &proposal.MemberId, body.GetMemberId())
+	case *bridge.RoleRights:
+		if _, _, err := state.checkRoleRightsBody(body, state.Pin().GetVersion()+1); err != nil {
+			// one the log refuses by now, as after another change of the role
+			shown(TeamAccessChangeRoleRights, &proposal.RoleId, body.GetRoleId())
+			proposal.Shown = false
+			return
+		}
+		shown(TeamAccessChangeRoleRights, &proposal.RoleId, body.GetRoleId())
+		proposal.RightsBefore = MemberRights(state.roleRights[configIdOrZero(body.GetRoleId())].GetRights()).Names()
+		proposal.RightsAfter = MemberRights(body.GetRights()).Names()
+		proposal.People = teamAccessRightsChanges(state, body)
 	case *protocol.SidecarAdmit:
 		shown(TeamAccessChangeDeviceAdmit, &proposal.SidecarId, body.GetSidecarId())
 		if memberId, err := IdFromBytes(body.GetMemberId()); err == nil {

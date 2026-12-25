@@ -126,7 +126,8 @@ const processAncestorsTryCount = 4
 // counts as what started it. That a harness is in the same session is no sign: a person's terminal has both.
 //
 // Where the leaders are no part of the harness's either, since they have ended or the process has a session of its own,
-// the environment may still say that an agent started it: Mark, of the caller and of its two leaders (agent_mark.go). A
+// the environment may still say that an agent started it: Mark, of the caller and of its two leaders, and of each node
+// and ur above it, which is a harness's own program or what an agent started (agent_mark.go, agentProgramNamed). A
 // caller whose environment cannot be read is ErrProcessAncestryUntold, except where the system hides those of programs
 // that a person runs as well (processHidesEnvironment): there only one whose session's leader has ended, or on Windows,
 // which has none, whose starter has. A leader whose environment cannot be read adds nothing: it may be root's, of a
@@ -169,8 +170,8 @@ func toldProcessStartersOn(table ProcessTable, pid int, depthCount int, keepsExi
 	return nil, ErrProcessAncestryUntold
 }
 
-// Sets the Mark of starters' first, the caller, and of the leaders of its group and its session; see
-// toldProcessAncestors for a caller whose environment does not read. What was read of a pid that another process has by
+// Sets the Mark of starters' first, the caller, of the leaders of its group and its session, and of the ones whose name
+// alone doesn't say whether they are a harness; see toldProcessAncestors for a caller whose environment does not read. What was read of a pid that another process has by
 // then is dropped, and a caller that ended so is ErrProcessUnknown.
 func markProcesses(table ProcessTable, starters []*ProcessInfo, hidesEnvironment bool) error {
 	marks, ok := table.(processMarkTable)
@@ -179,7 +180,7 @@ func markProcesses(table ProcessTable, starters []*ProcessInfo, hidesEnvironment
 	}
 	caller := starters[0]
 	for i, starter := range starters {
-		if pid := starter.Identity.Pid; i != 0 && pid != caller.GroupPid && pid != caller.SessionPid {
+		if pid := starter.Identity.Pid; i != 0 && pid != caller.GroupPid && pid != caller.SessionPid && !agentProgramAsMarked(processBaseName(starter.Name)) {
 			continue
 		}
 		mark, markErr := marks.Mark(starter.Identity.Pid)

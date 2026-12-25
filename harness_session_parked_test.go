@@ -109,12 +109,14 @@ func testSessionClaimParkedApproval(t *testing.T, takeover bool, decision Approv
 	approval.approvals.decide(view.ApprovalId, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, decision)
 	agent.parkedWorkers.Wait()
 	if takeover {
-		presentations, reserves := approval.gate.counts()
-		if presentations != 1 || reserves != 0 || approval.effect.count() != 0 || len(world.router.made()) != 2 || agent.lease.live() {
-			t.Fatalf("former holder: %d presentations %d reserves %d effects %d calls, live %v", presentations, reserves, approval.effect.count(), len(world.router.made()), agent.lease.live())
-		}
+		// a denial presents nothing: the agent is told of it, and that turn is what finds out who has the session
+		evsTestAwait(t, "the former holder finds out", func() bool { return !agent.lease.live() })
 		agent.Close()
 		agent.waitWorkClosed()
+		presentations, reserves := approval.gate.counts()
+		if presentations != 1 || reserves != 0 || approval.effect.count() != 0 || len(world.router.made()) != 2 {
+			t.Fatalf("former holder: %d presentations %d reserves %d effects %d calls", presentations, reserves, approval.effect.count(), len(world.router.made()))
+		}
 		if !current.verify(t.Context()) {
 			t.Fatal("closing the former holder affected the successor")
 		}

@@ -1,3 +1,5 @@
+//go:build !js && !ios && !android && !sdk_mobile_bind
+
 // What an invited person's first device is let in for (DESIGN §8.5's invited clause): the vault that is the person's own.
 // From the link to the vault through the calls the apps make, with the inviting device started again between its check
 // of the proof and the yes.
