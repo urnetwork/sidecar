@@ -267,6 +267,7 @@ func (self *harnessAgent) newLoopCall(run *HarnessRun, toolCall *HarnessPiToolCa
 	}()
 	call.guidance = &self.guidance
 	call.guidanceBytes = self.harness.settings.RepositoryGuidanceByteCount
+	call.guidanceSkillCount = self.harness.settings.RepositorySkillCount
 	call.parseGates = self.controls.ParseGates.enabled(strong)
 	call.commandSyntax = self.controls.CommandSyntax.enabled(strong)
 	call.agent = self

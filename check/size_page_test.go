@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -143,9 +144,8 @@ func (self *checkSettings) sidecarPageSizeFindings(size *sidecarPageSize) []stri
 type sidecarPageProgram struct {
 	// the file that the key origin serves
 	name string
-	// its main's package as sdk's js module names it, and its build's tags
-	pattern string
-	tags    string
+	// what sdk's js/Makefile builds it by
+	target string
 	// what it weighed when it was cut from the main, packed. Its gate is that plus sidecarPageGateMarginPercent
 	measuredByteCount int64
 }
@@ -217,23 +217,36 @@ func (self *repository) buildSidecarPageMain(t testing.TB, linkerFlags string, o
 // The page Worker's main, stripped and packed as sdk's make build_sidecar_page_wasm does, as its gate reads it.
 func (self *repository) measureSidecarPage(t testing.TB, overlay string) *sidecarPageSize {
 	t.Helper()
-	return self.measureSidecarPageProgram(t, sidecarPageMainPattern, sidecarPageTag, overlay)
-}
-
-// The main at pattern with its tags, stripped and packed.
-func (self *repository) measureSidecarPageProgram(t testing.TB, pattern string, tags string, overlay string) *sidecarPageSize {
-	t.Helper()
 	packedPath := filepath.Join(t.TempDir(), "sidecar.wasm")
 	arguments := []string{"run", sidecarPagePackPattern, "build", "-o", packedPath}
 	if overlay != "" {
 		arguments = append(arguments, "-overlay", overlay)
 	}
-	arguments = append(arguments, "--", "-tags="+tags, "-trimpath", "-ldflags="+self.settings.sidecarPageLinkerFlags, pattern)
+	arguments = append(arguments, "--", "-tags="+sidecarPageTag, "-trimpath", "-ldflags="+self.settings.sidecarPageLinkerFlags, sidecarPageMainPattern)
 	output, err := runGo(self.siblingPath(sidecarPageMainModule), goEnvironment(), arguments...)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Logf("packed: %s", bytes.TrimSpace(output))
+	return readSidecarPageSize(t, packedPath)
+}
+
+// Builds a program that ur.io loads beside that main as a release does, by its target in sdk's js/Makefile, and answers what
+// a page loads of it.
+func (self *repository) measureSidecarPageProgram(t testing.TB, program *sidecarPageProgram) *sidecarPageSize {
+	t.Helper()
+	directory := t.TempDir()
+	command := exec.Command("make", "--no-print-directory", program.target, "PROGRAM_DIRECTORY="+directory)
+	command.Dir = self.siblingPath(sidecarPageMainModule)
+	command.Env = goEnvironment()
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("make %s: %v\n%s", program.target, err, output)
+	}
+	return readSidecarPageSize(t, filepath.Join(directory, program.name))
+}
+
+func readSidecarPageSize(t testing.TB, packedPath string) *sidecarPageSize {
+	t.Helper()
 	module, err := os.ReadFile(packedPath)
 	if err != nil {
 		t.Fatal(err)

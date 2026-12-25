@@ -197,14 +197,14 @@ An active or compelled operator keeps:
 
 For product `urnetwork`, v1 includes the support conversation, its feedback service and triage workspace, and each component's support-log codes (QD-1644, QD-1646). Rows `support-1` to `support-3` below cover this product alone under FB's G4 (owner decision 783). Keep other products separate. The feedback form that the apps already have is another thing: it goes into a table on our server, and our support agent reads it (owner decision 1220). The public board, update cards, web form and status mail wait for G5 and a later release (QD-1692).
 
-**The privacy page** (owner decision 1198). ur.io's privacy page gets twelve sections on Burner and Bot, in words the owner approved on 2026-12-24: mail received, mail sent, and what is kept. Each goes live only once it is true of the running servers, and those on sending go live with it (owner decision 1195). A change of code that makes one untrue changes its text, and the owner sees the new words first. Three sentences were changed with the owner's yes, on the trash, on what a browser's look-ups show and on what deleting an account removes (owner decision 1219), and a fourth, on storage that a compute balance can no longer pay for (owner decision 1236). If the new proof of outgoing mail (§14.5) changes what a browser shows others, the owner sees those words first too. None is live yet (2026-12-24). The page sums up; the list below is the full account.
+**The privacy page** (owner decision 1198). ur.io's privacy page gets twelve sections on Burner and Bot, in words the owner approved on 2026-12-24: mail received, mail sent, and what is kept. Each goes live only once it is true of the running servers, and those on sending go live with it (owner decision 1195). A change of code that makes one untrue changes its text, and the owner sees the new words first. Three sentences were changed with the owner's yes, on the trash, on what a browser's look-ups show and on what deleting an account removes (owner decision 1219), and a fourth, on storage that a compute balance can no longer pay for (owner decision 1236). Two texts were added on 2026-12-25: what we can read of a network whose storage is with us, which is its signed record (owner decision 1367), and what we publish and keep of a deleted Burner address (owner decision 1370). If the new proof of outgoing mail (§14.5) changes what a browser shows others, the owner sees those words first too. None is live yet (2026-12-24). The page sums up; the list below is the full account.
 
 **How the list moves** (owner decision 252). The published file, `metadata_list.yml`, is the block below, byte for byte (§22.7): a row changes here, in a design-records fold, and `make metadata` copies it. A fold that adds a row adds, in the same commit, the row's `planned` line in `testdata/metadata/fields.yml`, at the milestone that first serves its value, since the row and its line are one fact; a new §4 id's evidence line in `check/` lands the same way. Ahead of a fold, a code track may add an owner-answered row's words to the file through an entry in `check/`'s list of additions that names the question holding the answer, and where no owner wording exists it marks the field `pending` in its metadata rows instead; when a fold writes the words here the entry leaves, the guard failing while the design and an entry both hold the line. So the public list is this block plus named owner additions, never a hand edit.
 
 **The list** (the only TTL table; I-18):
 
 ```yaml
-# metadata_list.yml v109; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
+# metadata_list.yml v110; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
 # §7.9, §10, §11). v6 adds to v5 (2026-11-04) connect-1's ShareCert, api-6's push-token slot sentinels, api-7's
 # {acl_}q, cascade signers, recovery bindings, restored bindings' recovery windows and orphaned networks, api-13's
 # per-eraser closure counters, evs-1's secret kind and orphans, evs-3's creation block, fence time, deleted flag
@@ -665,6 +665,9 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 # over to the hosted store (owner decision 1339), which Delegations are a Go app's and whether members' Go apps may join
 # (owner decision 1301), the privacy tiers a network allows (owner decision 1301), and up to where a report left an
 # Owner's recovery code in effect (owner decision 1350). Written, and in no release.
+# v110, updated 2026-12-25 for the mail to an Owner whose recovery code was used in a Team (owner decision 1377). ext-10
+# names it; the mail's row in the account message outbox is as every notice's and goes a week after it was written.
+# Written, and in no release.
 # The preamble's Community paragraph now covers Pro without a compute plan too (CO-125).
 # Each row gives service, store (tables, Redis families, object families, logs or memory),
 # sees, why, ttl, and owner: the section that designs the value and states its ttl. Withdrawn rows keep
@@ -1363,7 +1366,7 @@ ext-9:
 ext-10:
   service: AWS SES and members' mailbox providers
   store: external
-  sees: account mail URnetwork sends to Owners' and Admins' sign-in addresses, security notices of new credentials, IdPs, domains, Delegations and admin-set changes included (§7.8)
+  sees: account mail URnetwork sends to Owners' and Admins' sign-in addresses, security notices of new credentials, IdPs, domains, Delegations and admin-set changes included, and mail to an Owner of a Team that somebody used their recovery code, with the Team's name and when the new device gets in (§7.8; owner decision 1377)
   why: alert owners to changes they did not make (R-TEAM-12)
   ttl: the providers'
   owner: §7.8

@@ -223,6 +223,7 @@ func (self *Sidecar) applyRevokeEntry(authority SidecarAuthority, entry *Sidecar
 	if entry == nil || entry.Pin == nil {
 		return
 	}
+	self.noteRevokeEntry(entry)
 	proposals, _ := authority.(SidecarAuthorityProposals)
 	currentAuthority, authorityVersion := self.revokeAuthority()
 	type appliedRevoke struct {

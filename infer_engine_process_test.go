@@ -297,6 +297,32 @@ func TestEngineProcessCheckSaysWhetherAHelperRuns(t *testing.T) {
 	}
 }
 
+// Of many callers that hear of one look which got no answer, one alone starts the next: each look is a program of its own,
+// and closing the engine ends the last of them only.
+func TestEngineProcessLooksAgainOnce(t *testing.T) {
+	world := newTestInferEngineProcessWorld(t, true)
+	world.process.settings.EngineCheckTimeout = time.Millisecond
+	world.process.helperEnv = []string{testInferEngineHelperVariable + "=silent"}
+	world.process.Check()
+	<-world.process.checked
+	world.process.settings.EngineCheckTimeout = testInferWait
+	world.process.settings.EngineCheckWaitTimeout = 0
+	begin, group := make(chan struct{}), sync.WaitGroup{}
+	for range 32 {
+		group.Go(func() {
+			<-begin
+			if err := world.process.checkAnswer(t.Context()); err == nil {
+				t.Error("a look without an answer counts as one")
+			}
+		})
+	}
+	close(begin)
+	group.Wait()
+	if trials := world.process.trials(); trials != 2 {
+		t.Fatalf("%d looks, not the first and one more", trials)
+	}
+}
+
 // The helper is tried before this device's models are offered, once a version: a trial that went well is noted and the
 // next process makes none, one that failed is made again, and another version's note counts for nothing.
 func TestEngineProcessIsTriedOnceAVersion(t *testing.T) {
