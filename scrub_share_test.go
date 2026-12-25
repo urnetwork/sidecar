@@ -437,7 +437,14 @@ func TestRedactionShareReadsTheTeamsRecord(t *testing.T) {
 		if err := record.Flush(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		world.ingest(adminRecord)
+		for range 2 {
+			if err := adminRecord.Ingester().Ingest(t.Context(), world.teamRecordId); err != nil {
+				t.Fatal(err)
+			}
+			if err := adminRecord.Flush(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 	reads := func(when string, want int) {
 		t.Helper()
