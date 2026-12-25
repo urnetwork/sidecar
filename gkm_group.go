@@ -295,8 +295,19 @@ func NewGkmGroupClient(args *GkmGroupClientArgs) (*GkmGroupClient, error) {
 	}, nil
 }
 
-// §7.9's applier, after each entry it applies. It never blocks, and a state at or below one already given changes
-// nothing (I-16). The flows a new state makes due, a commit of pending changes and a rotation, run when their
+// Whether a key client that holds held, nil for none, takes state in its place: one at a later position, or one at the same
+// position without somebody who was removed past a hold (configRemovedThrough; decision 1247). Everything that keeps the
+// newest state for a key client asks here, so that a removal reaches the keys behind each of them.
+func GkmAuthNewer(state GkmAuthView, held GkmAuthView) bool {
+	if held == nil {
+		return true
+	}
+	n, heldN := state.Pin().GetVersion(), held.Pin().GetVersion()
+	return heldN < n || heldN == n && configRemovedThrough(held) < configRemovedThrough(state)
+}
+
+// §7.9's applier, after each entry it applies. It never blocks, and a state that isn't newer than one already given changes
+// nothing (GkmAuthNewer; I-16). The flows a new state makes due, a commit of pending changes and a rotation, run when their
 // driver calls RunPending: at a pending hint, at EnsureWritable (KEYS-M2-22) and at the hint intake's resync. Once
 // hints are attached, a KeyDelivery client also takes the first wrap of each repo the new state lets it read, and
 // writes the first wraps of the admissions it signed that the new state holds (deliverAdmittedFirstWraps).
@@ -306,8 +317,7 @@ func (self *GkmGroupClient) AuthAdvanced(state GkmAuthView) {
 	}
 	self.stateLock.Lock()
 	before := self.state
-	if before != nil && (state.Pin().GetVersion() < before.Pin().GetVersion() || state.Pin().GetVersion() == before.Pin().GetVersion() &&
-		configRemovedThrough(state) <= configRemovedThrough(before)) {
+	if !GkmAuthNewer(state, before) {
 		self.stateLock.Unlock()
 		return
 	}
