@@ -329,7 +329,11 @@ func TestHarnessDeadlineLaterItemIsHeldToTheWholeFirstPass(t *testing.T) {
 		t.Fatal(err)
 	}
 	log.until(t, HarnessEventFirstPass)
+	if err := agent.deliverWake(ctx, &harnessQueued{wake: true, followUp: true, origin: HarnessRunOrigin(agent.run.Id(), agent.id, false), text: "A job ended."}); err != nil {
+		t.Fatal(err)
+	}
 	agent.FollowUp("Round the totals")
+	agent.FollowUp("Sort the rows")
 	close(release)
 	log.until(t, HarnessEventAgentSettled)
 	settled()
@@ -362,7 +366,7 @@ func TestHarnessDeadlineLaterItemIsHeldToTheWholeFirstPass(t *testing.T) {
 	if results := agent.delivery.results; results[len(results)-1].Stage != "kept" {
 		t.Fatalf("the item came to %+v", results[len(results)-1])
 	}
-	if len(shown) != 1 || !strings.Contains(shown[0], `"request":"`+asked+`\n\nRound the totals"`) || !strings.Contains(shown[0], `"name":"b.json","content":"[]"`) ||
+	if len(shown) != 1 || !strings.Contains(shown[0], `"request":"`+asked+`\n\nRound the totals\n\nSort the rows"`) || !strings.Contains(shown[0], `"name":"b.json","content":"[]"`) ||
 		!strings.Contains(shown[0], `"name":"a.json"`) {
 		t.Fatalf("the reviewer was shown %q", shown)
 	}

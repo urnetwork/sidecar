@@ -1169,6 +1169,22 @@ type harnessQueued struct {
 	inbox *agentInboxReceipt
 }
 
+// Whether it asks for something new, where a wake, a job's receipt or a step's end tells of what is under way.
+func (self *harnessQueued) isPrompt() bool {
+	return self != nil && self.job == "" && self.step == nil && !self.wake
+}
+
+// The words of the new prompts among queued, which one turn takes together, in order.
+func harnessQueuedPrompts(queued []*harnessQueued) []string {
+	prompts := []string{}
+	for _, item := range queued {
+		if item.isPrompt() {
+			prompts = append(prompts, item.text)
+		}
+	}
+	return prompts
+}
+
 // What a run that ends does with the inbox messages of undelivered its journal does not have. A stopped run keeps them
 // queued, as it keeps every wake (claimRunMessageWithLock): given back, the next pass would start again what was just
 // stopped. Its close, which waits for the run, then gives them back. Any other run gives them back now.
