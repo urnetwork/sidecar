@@ -24,7 +24,7 @@ type testUrKeysTarget struct {
 	err        error
 }
 
-func (self *testUrKeysTarget) rotateRepo(ctx context.Context, repoId sidecar.Id) (uint64, sidecar.GkmCause, error) {
+func (self *testUrKeysTarget) rotateRepo(ctx context.Context, network string, repoId sidecar.Id) (uint64, sidecar.GkmCause, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.rotated = append(self.rotated, repoId)
@@ -172,7 +172,7 @@ func TestKeysRotateMethod(t *testing.T) {
 	}
 	// the daemon's own target: refused while no host builds a key client, and with no Sidecar either way
 	network := &urDaemonNetwork{noSidecar: "not enrolled"}
-	if _, _, err := network.rotateRepo(context.Background(), sidecar.NewId()); err == nil || (urDaemonGkmClient == nil && !errors.Is(err, errUrNoGkmClient)) {
+	if _, _, err := network.rotateRepo(context.Background(), "", sidecar.NewId()); err == nil || (urDaemonGkmClient == nil && !errors.Is(err, errUrNoGkmClient)) {
 		t.Errorf("a daemon with no key client or no Sidecar rotated: %v", err)
 	}
 }

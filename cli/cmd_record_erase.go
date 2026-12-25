@@ -1,8 +1,8 @@
 // ur record erase (RECORD.md section 8, §16.8's Erasure; RECORD-M3-06, RECORD-M10-01; DESIGN-COMPUTE §24.10's prune row,
 // CTXH-M11-06).
 //
-//	ur record erase --log=<log> --entry=<id>... [--reason=<reason>] [--dry-run]
-//	ur record erase --run=<id> [--context | --blobs-only] [--log=<log>] [--reason=<reason>] [--dry-run]
+//	ur record erase --log=<log> --entry=<id>... [--reason=<reason>] [--dry-run] [--network=<network>]
+//	ur record erase --run=<id> [--context | --blobs-only] [--log=<log>] [--reason=<reason>] [--dry-run] [--network=<network>]
 //
 // A log admin's erasure of entries by key destruction, which cannot be undone, so a person does it: the command lists
 // what it will destroy on the terminal and erases only on a yes there, and --dry-run prints the list and erases
@@ -42,8 +42,8 @@ func init() {
 	registerUrRecordPart(&urRecordPart{
 		word: "erase",
 		usage: []string{
-			"  ur record erase --log=<log> --entry=<id>... [--reason=<reason>] [--dry-run]",
-			"  ur record erase --run=<id> [--context | --blobs-only] [--log=<log>] [--reason=<reason>] [--dry-run]",
+			"  ur record erase --log=<log> --entry=<id>... [--reason=<reason>] [--dry-run] [--network=<network>]",
+			"  ur record erase --run=<id> [--context | --blobs-only] [--log=<log>] [--reason=<reason>] [--dry-run] [--network=<network>]",
 		},
 		run: runUrRecordErase,
 	})
@@ -52,6 +52,8 @@ func init() {
 
 // What an erasure asks for, as the methods take it: entries of a log, or a run's.
 type urRecordEraseParams struct {
+	// The daemon's network, where it hosts several. Empty for the only one hosted.
+	Network string       `json:"network,omitempty"`
 	Log     string       `json:"log,omitempty"`
 	Entries []sidecar.Id `json:"entries,omitempty"`
 	// A run's entries by scope (all, context or blobs), in the author's vault where Log is empty: the plan's alone; the
@@ -111,7 +113,7 @@ func parseUrRecordEraseReason(text string) (sidecar.RecordErasureReason, error) 
 // The erasure request for params on the hosted record, with whether pid runs under a harness: its entries, a run's by
 // scope where it names one, each session entry's blobs added.
 func (self *urDaemonNetwork) recordEraseArgs(ctx context.Context, params *urRecordEraseParams, pid int) (*sidecar.SidecarRecord, *sidecar.RecordEraseArgs, error) {
-	running, record, err := self.standingRecord(ctx)
+	running, record, err := self.standingRecordOf(ctx, params.Network)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -131,11 +133,7 @@ func (self *urDaemonNetwork) recordEraseArgs(ctx context.Context, params *urReco
 	if err != nil {
 		return nil, nil, err
 	}
-	statements, err := self.confirmedStatements()
-	if err != nil {
-		return nil, nil, err
-	}
-	return record, &sidecar.RecordEraseArgs{LogId: logId, EntryIds: entryIds, Reason: reason, HarnessAncestor: running.HarnessAncestor(ctx, pid), Statements: statements}, nil
+	return record, &sidecar.RecordEraseArgs{LogId: logId, EntryIds: entryIds, Reason: reason, HarnessAncestor: running.HarnessAncestor(ctx, pid), Statements: running.ConfirmedStatements(self.presenceCheck(running))}, nil
 }
 
 func (self *urDaemonNetwork) recordErasePlan(ctx context.Context, params *urRecordEraseParams, pid int) (*urRecordEraseReply, error) {
@@ -261,7 +259,9 @@ func printUrRecordErasePlan(out interface{ Write([]byte) (int, error) }, reply *
 
 // Lists, asks on the terminal, then has the daemon erase what it listed.
 func runUrRecordErase(ctx context.Context, cli *urCli, options docopt.Opts) error {
-	params := &urRecordEraseParams{Log: urOptionString(options, "--log"), Reason: urOptionString(options, "--reason")}
+	params := &urRecordEraseParams{
+		Network: urOptionString(options, "--network"), Log: urOptionString(options, "--log"), Reason: urOptionString(options, "--reason"),
+	}
 	if _, err := parseUrRecordEraseReason(params.Reason); err != nil {
 		return err
 	}
@@ -310,7 +310,7 @@ func runUrRecordErase(ctx context.Context, cli *urCli, options docopt.Opts) erro
 		return nil
 	}
 	// what was listed is what is erased
-	erase := &urRecordEraseParams{Log: plan.LogId.String(), Reason: params.Reason}
+	erase := &urRecordEraseParams{Network: params.Network, Log: plan.LogId.String(), Reason: params.Reason}
 	for _, item := range plan.Items {
 		erase.Entries = append(erase.Entries, item.EntryId)
 	}

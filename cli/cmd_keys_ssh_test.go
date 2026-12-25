@@ -36,13 +36,13 @@ type testUrSshKeysTarget struct {
 	sshList  []*sidecar.SidecarSshKey
 }
 
-func (self *testUrSshKeysTarget) sshKeys() ([]*sidecar.SidecarSshKey, error) {
+func (self *testUrSshKeysTarget) sshKeys(network string) ([]*sidecar.SidecarSshKey, error) {
 	self.sshLock.Lock()
 	defer self.sshLock.Unlock()
 	return self.sshList, nil
 }
 
-func (self *testUrSshKeysTarget) addSshKey(ctx context.Context, publicKeyFile []byte) (*sidecar.SidecarSshKey, error) {
+func (self *testUrSshKeysTarget) addSshKey(ctx context.Context, network string, publicKeyFile []byte) (*sidecar.SidecarSshKey, error) {
 	key, err := sidecar.ParseSshSigningKey(publicKeyFile)
 	if err != nil {
 		return nil, err

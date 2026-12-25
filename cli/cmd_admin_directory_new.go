@@ -13,6 +13,8 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/docopt/docopt-go"
+
 	"github.com/urnetwork/sidecar"
 )
 
@@ -23,27 +25,23 @@ func init() {
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urAdminDirectoryNewMethods)
 }
 
-// What the method acts on: a target hosting a Sidecar with an evs client.
+// What the method acts on: a target hosting a Sidecar with an evs client, of the network a call names (namedSidecar).
 type urAdminDirectoryNewTarget interface {
-	fileNewTeamDirectory(ctx context.Context) (sidecar.Id, error)
+	fileNewTeamDirectory(ctx context.Context, network string) (sidecar.Id, error)
 }
 
-func (self *urDaemonNetwork) fileNewTeamDirectory(ctx context.Context) (sidecar.Id, error) {
-	running, err := self.onlySidecar()
+func (self *urDaemonNetwork) fileNewTeamDirectory(ctx context.Context, network string) (sidecar.Id, error) {
+	running, err := self.namedSidecar(network)
 	if err != nil {
 		return sidecar.Id{}, err
 	}
 	// before the log is read nobody knows whether a directory stands
 	awaitUrStanding(ctx, running, defaultUrMountSettings().StandTimeout)
-	client, err := self.evsClient()
+	client, err := self.evsClientOf(network)
 	if err != nil {
 		return sidecar.Id{}, err
 	}
-	statements, err := self.confirmedStatements()
-	if err != nil {
-		return sidecar.Id{}, err
-	}
-	return running.FileNewTeamDirectory(ctx, client, statements)
+	return running.FileNewTeamDirectory(ctx, client, running.ConfirmedStatements(self.presenceCheck(running)))
 }
 
 // admin.directory.new's answer.
@@ -64,7 +62,11 @@ func urAdminDirectoryNewMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 		// it waits for the log and for the person's presence, and a directory once filed is placed though its caller left
 		Finishes: true,
 		Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
-			repoId, err := directories.fileNewTeamDirectory(ctx)
+			params := &urNetworkParams{}
+			if err := decodeUrParams(call, params); err != nil {
+				return nil, err
+			}
+			repoId, err := directories.fileNewTeamDirectory(ctx, params.Network)
 			if errors.Is(err, sidecar.ErrTeamDirectoryStands) {
 				// said here, since a command reads the daemon's error as text alone
 				return nil, fmt.Errorf("%w; ur evs delete deletes it", err)
@@ -80,7 +82,7 @@ func urAdminDirectoryNewMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	}}
 }
 
-func runUrAdminDirectoryNew(ctx context.Context, cli *urCli) error {
+func runUrAdminDirectoryNew(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	yes, err := confirmOnTty(cli, "file a new team directory? Every member's devices announce their runs, workers and repos in it from now on. "+
 		"Repos made before it are not announced until a person does it, ur directory announce repo")
 	if err != nil {
@@ -91,7 +93,7 @@ func runUrAdminDirectoryNew(ctx context.Context, cli *urCli) error {
 		return nil
 	}
 	reply := &urAdminDirectoryNewReply{}
-	if err := cli.awaitDaemon(ctx, urMethodAdminDirectoryNew, nil, true, reply); err != nil {
+	if err := cli.awaitDaemon(ctx, urMethodAdminDirectoryNew, &urNetworkParams{Network: urOptionString(options, "--network")}, true, reply); err != nil {
 		return err
 	}
 	cli.printf("the team directory is %s\n", reply.RepoId)

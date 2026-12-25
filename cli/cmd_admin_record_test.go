@@ -18,7 +18,7 @@ type testUrAdminRecordTarget struct {
 	filed  int
 }
 
-func (self *testUrAdminRecordTarget) fileNewTeamRecord(ctx context.Context) (sidecar.Id, error) {
+func (self *testUrAdminRecordTarget) fileNewTeamRecord(ctx context.Context, network string) (sidecar.Id, error) {
 	self.filed += 1
 	return self.repoId, self.err
 }

@@ -128,9 +128,9 @@ var (
 		word: "members",
 		usage: []string{
 			"  ur admin members [list] [--after=<after>] [--device]",
-			"  ur admin members invite <email> [--role=<role>] [--expire-days=<days>] [--device]",
-			"  ur admin members remove <member_id> [--lose-inboxes] [--device]",
-			"  ur admin members role <member_id> <role> [--lose-inboxes]",
+			"  ur admin members invite <email> [--role=<role>] [--expire-days=<days>] [--device] [--network=<network>]",
+			"  ur admin members remove <member_id> [--lose-inboxes] [--device] [--network=<network>]",
+			"  ur admin members role <member_id> <role> [--lose-inboxes] [--network=<network>]",
 		},
 		run: runUrAdminMembers,
 	})
@@ -329,7 +329,7 @@ func runUrAdminMembers(ctx context.Context, cli *urCli, options docopt.Opts) err
 		}
 		link := &urMemberInviteLinkReply{}
 		if err := cli.callDaemon(ctx, urMethodAdminMemberInviteLink, &urMemberInviteLinkParams{
-			InviteBearer: result.InviteBearer, Role: role, ExpireMillis: result.ExpireTime.UnixMilli(),
+			Network: urOptionString(options, "--network"), InviteBearer: result.InviteBearer, Role: role, ExpireMillis: result.ExpireTime.UnixMilli(),
 		}, false, link); err != nil {
 			// the invite stands at api, and its bearer still joins in an app
 			cli.printf("its bearer, for the person alone: %s\n", result.InviteBearer)
@@ -635,7 +635,8 @@ func runUrAdminMemberRemove(ctx context.Context, cli *urCli, options docopt.Opts
 	if err != nil {
 		return fmt.Errorf("a member is its member_id: %q", text)
 	}
-	params := &urMemberRevokeParams{MemberId: memberId}
+	network := urOptionString(options, "--network")
+	params := &urMemberRevokeParams{Network: network, MemberId: memberId}
 	plan := &urMemberRevokePlanReply{}
 	err = cli.callDaemon(ctx, urMethodAdminMemberPlan, params, false, plan)
 	unlogged := urMemberUnlogged(err)
@@ -751,7 +752,7 @@ func runUrAdminMemberRemove(ctx context.Context, cli *urCli, options docopt.Opts
 	switch {
 	case act.ProposalId != "":
 		cli.printf("the MemberRevoke is proposed (%s): other admins cosign it\n", act.ProposalId)
-		urPrintProposalWaits(ctx, cli, "", act.ProposalId)
+		urPrintProposalWaits(ctx, cli, network, act.ProposalId)
 	case act.Pending:
 		cli.printf("the MemberRevoke is signed; its post goes again\n")
 	default:

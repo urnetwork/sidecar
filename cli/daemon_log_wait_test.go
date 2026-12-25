@@ -98,7 +98,7 @@ func TestUrRecordCommandStoppedAsItWaitsDoesNothing(t *testing.T) {
 	target := &urDaemonNetwork{daemon: hosted.daemon}
 	for name, record := range map[string]func(ctx context.Context) error{
 		"test.record": func(ctx context.Context) error {
-			_, _, err := target.standingRecord(ctx)
+			_, _, err := target.standingRecordOf(ctx, "")
 			return err
 		},
 		"test.runs": func(ctx context.Context) error {
@@ -106,7 +106,7 @@ func TestUrRecordCommandStoppedAsItWaitsDoesNothing(t *testing.T) {
 			return err
 		},
 		"test.record_new": func(ctx context.Context) error {
-			_, err := target.fileNewTeamRecord(ctx)
+			_, err := target.fileNewTeamRecord(ctx, "")
 			return err
 		},
 	} {

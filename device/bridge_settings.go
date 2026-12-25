@@ -179,6 +179,11 @@ type BridgeSettings struct {
 	// distinct event is dropped and counted. Non-positive holds none.
 	ReachWaitingCount int
 
+	// The most clients whose refused contracts the provider hook keeps apart, so that a state that binds one to its
+	// device ends its part of the principal_mismatch alarm (bridge_refused_client.go): 64, the sidecar role's
+	// RefusedClientMaxCount. The refusals of one past it stand in the alarm. Non-positive keeps none.
+	RefusedClientMaxCount int
+
 	// The largest marshalled BridgeRules ParseBridgeRules reads: 8 MiB, as large as the posture keeps a state. Positive.
 	RulesMaxByteCount int
 	// The most messages, strings and byte fields ParseBridgeRules decodes, at every depth. Decoding allocates per
@@ -226,6 +231,7 @@ func DefaultBridgeSettings() *BridgeSettings {
 		RevocationIdMaxByteCount:        64,
 		ReachQueueCount:                 1024,
 		ReachWaitingCount:               1024,
+		RefusedClientMaxCount:           64,
 	}
 }
 

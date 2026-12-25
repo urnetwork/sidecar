@@ -1,9 +1,9 @@
 // ur record log (RECORD.md section 10.2, RECORD-M6-05): the verifiable log of a team record.
 //
-//	ur record log on --log=<log> [--interval=<duration>] [--witness=<name,url,vkey>]...
-//	ur record log off --log=<log>
-//	ur record log checkpoint [--log=<log>]
-//	ur record log status [--log=<log>]
+//	ur record log on --log=<log> [--interval=<duration>] [--witness=<name,url,vkey>]... [--network=<network>]
+//	ur record log off --log=<log> [--network=<network>]
+//	ur record log checkpoint [--log=<log>] [--network=<network>]
+//	ur record log status [--log=<log>] [--network=<network>]
 //
 // on and off are a log admin's, confirmed on /dev/tty, and their daemon methods are Confirm ones, so nothing but a
 // confirmed control call reaches them (D-CORE-13). on names this device as the log's checkpointer, with a log key the
@@ -38,10 +38,10 @@ func init() {
 	registerUrRecordPart(&urRecordPart{
 		word: "log",
 		usage: []string{
-			"  ur record log on --log=<log> [--interval=<duration>] [--witness=<witness>]...",
-			"  ur record log off --log=<log>",
-			"  ur record log checkpoint [--log=<log>]",
-			"  ur record log status [--log=<log>]",
+			"  ur record log on --log=<log> [--interval=<duration>] [--witness=<witness>]... [--network=<network>]",
+			"  ur record log off --log=<log> [--network=<network>]",
+			"  ur record log checkpoint [--log=<log>] [--network=<network>]",
+			"  ur record log status [--log=<log>] [--network=<network>]",
 		},
 		run: runUrRecordLog,
 	})
@@ -50,6 +50,8 @@ func init() {
 
 // record.log.on's params.
 type urRecordLogOnParams struct {
+	// The daemon's network, where it hosts several. Empty for the only one hosted.
+	Network         string                `json:"network,omitempty"`
 	Log             string                `json:"log"`
 	IntervalSeconds int64                 `json:"interval_seconds,omitempty"`
 	Witnesses       []*urRecordLogWitness `json:"witnesses,omitempty"`
@@ -64,7 +66,9 @@ type urRecordLogWitness struct {
 
 // The params of off, checkpoint and status.
 type urRecordLogParams struct {
-	Log string `json:"log"`
+	// The daemon's network, where it hosts several. Empty for the only one hosted.
+	Network string `json:"network,omitempty"`
+	Log     string `json:"log"`
 }
 
 // record.log.checkpoint's reply.
@@ -105,17 +109,18 @@ type urRecordLogStatusReply struct {
 	Findings          []string                    `json:"findings,omitempty"`
 }
 
-// What the log methods act on: a daemon target that runs a Sidecar's record.
+// What the log methods act on: a daemon target that runs a Sidecar's record. network is the one a call names
+// (standingRecordOf).
 type urRecordLogTarget interface {
 	recordLogOn(ctx context.Context, params *urRecordLogOnParams, confirmed bool) error
-	recordLogOff(ctx context.Context, log string, confirmed bool) error
-	recordLogCheckpoint(ctx context.Context, log string) (*urRecordLogCheckpointReply, error)
-	recordLogStatus(ctx context.Context, log string) (*urRecordLogStatusReply, error)
+	recordLogOff(ctx context.Context, network string, log string, confirmed bool) error
+	recordLogCheckpoint(ctx context.Context, network string, log string) (*urRecordLogCheckpointReply, error)
+	recordLogStatus(ctx context.Context, network string, log string) (*urRecordLogStatusReply, error)
 }
 
-// The only hosted network's record, and the log name names there.
-func (self *urDaemonNetwork) recordLog(ctx context.Context, name string) (*sidecar.SidecarRecord, sidecar.Id, error) {
-	_, record, err := self.standingRecord(ctx)
+// The record of the network a call names, and the log name names there.
+func (self *urDaemonNetwork) recordLog(ctx context.Context, network string, name string) (*sidecar.SidecarRecord, sidecar.Id, error) {
+	_, record, err := self.standingRecordOf(ctx, network)
 	if err != nil {
 		return nil, sidecar.Id{}, err
 	}
@@ -127,7 +132,7 @@ func (self *urDaemonNetwork) recordLog(ctx context.Context, name string) (*sidec
 }
 
 func (self *urDaemonNetwork) recordLogOn(ctx context.Context, params *urRecordLogOnParams, confirmed bool) error {
-	record, logId, err := self.recordLog(ctx, params.Log)
+	record, logId, err := self.recordLog(ctx, params.Network, params.Log)
 	if err != nil {
 		return err
 	}
@@ -138,16 +143,16 @@ func (self *urDaemonNetwork) recordLogOn(ctx context.Context, params *urRecordLo
 	return record.Log().On(ctx, args)
 }
 
-func (self *urDaemonNetwork) recordLogOff(ctx context.Context, log string, confirmed bool) error {
-	record, logId, err := self.recordLog(ctx, log)
+func (self *urDaemonNetwork) recordLogOff(ctx context.Context, network string, log string, confirmed bool) error {
+	record, logId, err := self.recordLog(ctx, network, log)
 	if err != nil {
 		return err
 	}
 	return record.Log().Off(ctx, logId, confirmed)
 }
 
-func (self *urDaemonNetwork) recordLogCheckpoint(ctx context.Context, log string) (*urRecordLogCheckpointReply, error) {
-	record, logId, err := self.recordLog(ctx, log)
+func (self *urDaemonNetwork) recordLogCheckpoint(ctx context.Context, network string, log string) (*urRecordLogCheckpointReply, error) {
+	record, logId, err := self.recordLog(ctx, network, log)
 	if err != nil {
 		return nil, err
 	}
@@ -161,8 +166,8 @@ func (self *urDaemonNetwork) recordLogCheckpoint(ctx context.Context, log string
 	return &urRecordLogCheckpointReply{Batch: result.Batch, Size: result.Size, Cosigned: result.CosignedNames}, nil
 }
 
-func (self *urDaemonNetwork) recordLogStatus(ctx context.Context, log string) (*urRecordLogStatusReply, error) {
-	record, logId, err := self.recordLog(ctx, log)
+func (self *urDaemonNetwork) recordLogStatus(ctx context.Context, network string, log string) (*urRecordLogStatusReply, error) {
+	record, logId, err := self.recordLog(ctx, network, log)
 	if err != nil {
 		return nil, err
 	}
@@ -214,7 +219,7 @@ func urRecordLogMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err := decodeUrParams(call, params); err != nil || params.Log == "" {
 					return nil, errors.New("turning a log off takes the log")
 				}
-				return nil, logs.recordLogOff(ctx, params.Log, call.Confirmed)
+				return nil, logs.recordLogOff(ctx, params.Network, params.Log, call.Confirmed)
 			},
 		},
 		{
@@ -224,7 +229,7 @@ func urRecordLogMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err := decodeUrParams(call, params); err != nil {
 					return nil, errors.New("a checkpoint takes at most the log")
 				}
-				return logs.recordLogCheckpoint(ctx, params.Log)
+				return logs.recordLogCheckpoint(ctx, params.Network, params.Log)
 			},
 		},
 		{
@@ -234,7 +239,7 @@ func urRecordLogMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err := decodeUrParams(call, params); err != nil {
 					return nil, errors.New("a status takes at most the log")
 				}
-				return logs.recordLogStatus(ctx, params.Log)
+				return logs.recordLogStatus(ctx, params.Network, params.Log)
 			},
 		},
 	}
@@ -252,10 +257,10 @@ func parseUrRecordLogWitness(text string) (*urRecordLogWitness, error) {
 
 // Runs the part of ur record log its second word names.
 func runUrRecordLog(ctx context.Context, cli *urCli, options docopt.Opts) error {
-	log := urOptionString(options, "--log")
+	network, log := urOptionString(options, "--network"), urOptionString(options, "--log")
 	switch {
 	case urOptionBool(options, "on"):
-		params := &urRecordLogOnParams{Log: log}
+		params := &urRecordLogOnParams{Network: network, Log: log}
 		if text := urOptionString(options, "--interval"); text != "" {
 			interval, err := time.ParseDuration(text)
 			if err != nil || interval <= 0 || interval%time.Second != 0 {
@@ -300,14 +305,14 @@ func runUrRecordLog(ctx context.Context, cli *urCli, options docopt.Opts) error 
 			cli.printf("nothing changed\n")
 			return nil
 		}
-		if err := cli.callDaemon(ctx, urMethodRecordLogOff, &urRecordLogParams{Log: log}, true, nil); err != nil {
+		if err := cli.callDaemon(ctx, urMethodRecordLogOff, &urRecordLogParams{Network: network, Log: log}, true, nil); err != nil {
 			return err
 		}
 		cli.printf("the verifiable log of %s is off\n", log)
 		return nil
 	case urOptionBool(options, "checkpoint"):
 		reply := &urRecordLogCheckpointReply{}
-		if err := cli.callDaemon(ctx, urMethodRecordLogCheckpoint, &urRecordLogParams{Log: log}, false, reply); err != nil {
+		if err := cli.callDaemon(ctx, urMethodRecordLogCheckpoint, &urRecordLogParams{Network: network, Log: log}, false, reply); err != nil {
 			return err
 		}
 		if reply.Batch == 0 {
@@ -322,7 +327,7 @@ func runUrRecordLog(ctx context.Context, cli *urCli, options docopt.Opts) error 
 		return nil
 	case urOptionBool(options, "status"):
 		reply := &urRecordLogStatusReply{}
-		if err := cli.callDaemon(ctx, urMethodRecordLogStatus, &urRecordLogParams{Log: log}, false, reply); err != nil {
+		if err := cli.callDaemon(ctx, urMethodRecordLogStatus, &urRecordLogParams{Network: network, Log: log}, false, reply); err != nil {
 			return err
 		}
 		printUrRecordLogStatus(cli, reply)

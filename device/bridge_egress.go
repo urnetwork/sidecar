@@ -206,6 +206,8 @@ type BridgeEgressPolicy struct {
 	principalRefusal atomic.Pointer[string]
 	// told of each client a contract was refused for because the state binds it to no device (bridge_refused_client.go)
 	refusedClients *connect.CallbackList[BridgeRefusedClientFunction]
+	// the refusals of those clients, until a state binds them (bridge_refused_client.go); its own lock
+	refusedContracts bridgeRefusedContracts
 
 	// which forwarding Delegation's key admitted a principal (bridge_principal.go)
 	forwardPrincipals bridgeForwardPrincipals
@@ -232,7 +234,8 @@ func NewBridgeEgressPolicy(profile BridgePolicyProfile, settings *BridgeSettings
 		clock:    settings.clock(),
 		reach:    newBridgeReachQueue(settings.ReachQueueCount),
 
-		refusedClients: connect.NewCallbackList[BridgeRefusedClientFunction](),
+		refusedClients:   connect.NewCallbackList[BridgeRefusedClientFunction](),
+		refusedContracts: bridgeRefusedContracts{counts: map[bridgeRefusedContract]uint64{}},
 	}
 	self.state.Store(newBridgePolicyState(&BridgePolicyInput{State: PosturePending}, 0, settings))
 	return self
@@ -244,8 +247,9 @@ func (self *BridgeEgressPolicy) Profile() BridgePolicyProfile {
 }
 
 // Builds the next state from input and swaps it in, returning its generation, one above the last. Off the packet path:
-// it reads and indexes every row. Takes no lock: a swap is a compare-and-swap on the state it built on, so concurrent
-// publishes each get their own generation, and the caller, the bridge, orders its inputs.
+// it reads and indexes every row. The swap takes no lock: it is a compare-and-swap on the state it built on, so
+// concurrent publishes each get their own generation, and the caller, the bridge, orders its inputs. After it, the refused
+// clients the new state binds are settled (bridge_refused_client.go).
 func (self *BridgeEgressPolicy) Publish(input *BridgePolicyInput) uint64 {
 	for {
 		previous := self.state.Load()
@@ -253,6 +257,7 @@ func (self *BridgeEgressPolicy) Publish(input *BridgePolicyInput) uint64 {
 		testHookBarrier("bridge_egress.publish.before", "")
 		if self.state.CompareAndSwap(previous, next) {
 			testHookBarrier("bridge_egress.publish.after", "")
+			self.settleRefusedClients()
 			return next.generation
 		}
 	}

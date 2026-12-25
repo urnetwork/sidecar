@@ -22,7 +22,7 @@ const urMethodAdminRecordNew = "admin.record.new"
 
 var _ = registerUrAdminPart(&urAdminPart{
 	word:  "record",
-	usage: []string{"  ur admin record new"},
+	usage: []string{"  ur admin record new [--network=<network>]"},
 	run:   runUrAdminRecord,
 })
 
@@ -30,13 +30,13 @@ func init() {
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urAdminRecordMethods)
 }
 
-// What the method acts on: a target hosting a Sidecar with an evs client.
+// What the method acts on: a target hosting a Sidecar with an evs client, of the network a call names (namedSidecar).
 type urAdminRecordTarget interface {
-	fileNewTeamRecord(ctx context.Context) (sidecar.Id, error)
+	fileNewTeamRecord(ctx context.Context, network string) (sidecar.Id, error)
 }
 
-func (self *urDaemonNetwork) fileNewTeamRecord(ctx context.Context) (sidecar.Id, error) {
-	running, err := self.onlySidecar()
+func (self *urDaemonNetwork) fileNewTeamRecord(ctx context.Context, network string) (sidecar.Id, error) {
+	running, err := self.namedSidecar(network)
 	if err != nil {
 		return sidecar.Id{}, err
 	}
@@ -44,15 +44,11 @@ func (self *urDaemonNetwork) fileNewTeamRecord(ctx context.Context) (sidecar.Id,
 	if err := awaitUrStanding(ctx, running, defaultUrMountSettings().StandTimeout); err != nil {
 		return sidecar.Id{}, err
 	}
-	client, err := self.evsClient()
+	client, err := self.evsClientOf(network)
 	if err != nil {
 		return sidecar.Id{}, err
 	}
-	statements, err := self.confirmedStatements()
-	if err != nil {
-		return sidecar.Id{}, err
-	}
-	return running.FileNewTeamRecord(ctx, client, statements)
+	return running.FileNewTeamRecord(ctx, client, running.ConfirmedStatements(self.presenceCheck(running)))
 }
 
 // admin.record.new's answer.
@@ -73,7 +69,11 @@ func urAdminRecordMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 		// it waits for the log and for the person's presence, and a record once filed is placed though its caller left
 		Finishes: true,
 		Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
-			repoId, err := records.fileNewTeamRecord(ctx)
+			params := &urNetworkParams{}
+			if err := decodeUrParams(call, params); err != nil {
+				return nil, err
+			}
+			repoId, err := records.fileNewTeamRecord(ctx, params.Network)
 			if errors.Is(err, sidecar.ErrTeamRecordStands) {
 				// said here, since a command reads the daemon's error as text alone
 				return nil, fmt.Errorf("%w; ur evs delete declines it", err)
@@ -100,7 +100,7 @@ func runUrAdminRecord(ctx context.Context, cli *urCli, options docopt.Opts) erro
 		return nil
 	}
 	reply := &urAdminRecordReply{}
-	if err := cli.awaitDaemon(ctx, urMethodAdminRecordNew, nil, true, reply); err != nil {
+	if err := cli.awaitDaemon(ctx, urMethodAdminRecordNew, &urNetworkParams{Network: urOptionString(options, "--network")}, true, reply); err != nil {
 		return err
 	}
 	cli.printf("the team record is %s\n", reply.RepoId)

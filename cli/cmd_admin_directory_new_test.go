@@ -18,7 +18,7 @@ type testUrAdminDirectoryNewTarget struct {
 	filed  int
 }
 
-func (self *testUrAdminDirectoryNewTarget) fileNewTeamDirectory(ctx context.Context) (sidecar.Id, error) {
+func (self *testUrAdminDirectoryNewTarget) fileNewTeamDirectory(ctx context.Context, network string) (sidecar.Id, error) {
 	self.filed += 1
 	return self.repoId, self.err
 }

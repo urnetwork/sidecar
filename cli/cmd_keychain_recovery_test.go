@@ -27,11 +27,11 @@ type testUrRecoveryTarget struct {
 	pending           bool
 }
 
-func (self *testUrRecoveryTarget) recoveryAnchor() (sidecar.Id, []byte, error) {
+func (self *testUrRecoveryTarget) recoveryAnchor(network string) (sidecar.Id, []byte, error) {
 	return self.networkId, self.genesisSha256, nil
 }
 
-func (self *testUrRecoveryTarget) bindRecovery(ctx context.Context, binding *sidecar.RecoveryBinding, compromise bool) (*sidecar.RecoveryRotation, error) {
+func (self *testUrRecoveryTarget) bindRecovery(ctx context.Context, network string, binding *sidecar.RecoveryBinding, compromise bool) (*sidecar.RecoveryRotation, error) {
 	self.bindings = append(self.bindings, binding)
 	self.compromises = append(self.compromises, compromise)
 	return &sidecar.RecoveryRotation{
