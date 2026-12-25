@@ -1,0 +1,189 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+package sidecar
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// A run that used the container of an enclave that reaches out, and holds something private.
+func newTestHarnessBothMarks(t *testing.T) (*HarnessRun, *testHarnessCrossingRole, *HarnessCall) {
+	t.Helper()
+	run, role, call := newTestHarnessCrossing(t)
+	if err := run.Taint(t.Context(), harnessContainerTaint); err != nil {
+		t.Fatal(err)
+	}
+	if err := run.Mark(t.Context(), HarnessMarkPrivate); err != nil {
+		t.Fatal(err)
+	}
+	role.view.mode = EnclaveEgressAuto
+	return run, role, call
+}
+
+// ENC-3, section 34.6 and QD-2062. A job's run goes on from the entry its person's yes would be for, so a job that comes
+// to a crossing asks nobody: its agent is told at once to call again in a way that waits.
+func TestHarnessCrossingRefusesAJob(t *testing.T) {
+	run, _, call := newTestHarnessBothMarks(t)
+	gate := &harnessYesTestGate{}
+	run.gate = gate
+	ctx := harnessCallContext(t.Context(), call)
+	call.job = &harnessJob{agent: call.agent}
+	if err := run.Mark(ctx, HarnessMarkPrivate); !errors.Is(err, ErrConnectionPrivateContainer) || errors.Is(err, errHarnessCrossingJob) {
+		t.Fatalf("a call in the foreground: %v", err)
+	}
+	call.job.id = NewId().String()
+	for _, err := range []error{run.Mark(ctx, HarnessMarkPrivate), run.Taint(ctx, harnessContainerTaint)} {
+		if !errors.Is(err, errHarnessCrossingJob) || !errors.Is(err, ErrConnectionPrivateContainer) || !strings.Contains(err.Error(), "again without background") {
+			t.Fatalf("a job's crossing: %v", err)
+		}
+	}
+	if len(gate.summaries) != 0 {
+		t.Fatalf("the person was asked %d times for a yes that could not hold", len(gate.summaries))
+	}
+}
+
+// A yes given before the call started is good for the one crossing its tool then makes, into the container, while the
+// enclave is as the person saw it.
+func TestHarnessCrossingAheadCountsOnce(t *testing.T) {
+	run, role, call := newTestHarnessBothMarks(t)
+	ctx := harnessCallContext(t.Context(), call)
+	call.job = &harnessJob{agent: call.agent, id: NewId().String()}
+	yes := *role.view
+
+	call.crossed = &yes
+	if err := run.Mark(ctx, HarnessMarkPrivate); !errors.Is(err, errHarnessCrossingJob) {
+		t.Fatalf("the yes let the call cross the other way: %v", err)
+	}
+	if err := run.Taint(ctx, harnessContainerTaint); err != nil {
+		t.Fatalf("the crossing the person agreed to: %v", err)
+	}
+	if err := run.Taint(ctx, harnessContainerTaint); !errors.Is(err, errHarnessCrossingJob) {
+		t.Fatalf("a second crossing on one yes: %v", err)
+	}
+
+	call.crossed = &yes
+	role.view.dials = true
+	if err := run.Taint(ctx, harnessContainerTaint); !errors.Is(err, errHarnessCrossingJob) || call.crossed != nil {
+		t.Fatalf("the yes held in an enclave that reaches more: %v", err)
+	}
+}
+
+// Only a private run's call that gets as far as the container is asked about before it starts.
+func TestHarnessCrossingAheadAsksForWhatRuns(t *testing.T) {
+	run, role, call := newTestHarnessCrossing(t)
+	bash := &harnessBashTool{container: role, settings: DefaultHarnessSettings()}
+	ahead := func(args string) error { return call.crossAhead(t.Context(), bash, []byte(args)) }
+	if err := ahead(`{"command":"true"}`); err != nil || slices.Contains(run.TaintReasons(), harnessContainerTaint) {
+		t.Fatalf("a run with nothing private: %v, tainted by %v", err, run.TaintReasons())
+	}
+	if err := run.Mark(t.Context(), HarnessMarkPrivate); err != nil {
+		t.Fatal(err)
+	}
+	role.view.mode = EnclaveEgressAuto
+	for _, args := range []string{`{}`, `{"command":""}`, `{"command":"true","timeout_s":-1}`} {
+		if err := ahead(args); err != nil || slices.Contains(run.TaintReasons(), harnessContainerTaint) {
+			t.Fatalf("%s, which runs nothing: %v, tainted by %v", args, err, run.TaintReasons())
+		}
+	}
+	if err := ahead(`{"command":"true"}`); !errors.Is(err, ErrConnectionPrivateContainer) || call.crossingAhead {
+		t.Fatalf("a private run's command: %v", err)
+	}
+	if err := call.crossAhead(t.Context(), &harnessTestTool{name: "diary"}, nil); err != nil {
+		t.Fatalf("a tool outside the container: %v", err)
+	}
+}
+
+// A read that starts while its response still comes asks its person once the response stands, for the entry the run then
+// stands at. Where the response is cut, nobody is asked for a read nobody uses, and the agent does not wait for them.
+func TestHarnessCrossingOfAnEarlyReadWaitsForItsResponse(t *testing.T) {
+	for _, cut := range []bool{false, true} {
+		synctest.Test(t, func(t *testing.T) {
+			run, role, call := newTestHarnessBothMarks(t)
+			read := &harnessEarlyRead{}
+			ctx := harnessCallContext(context.WithValue(t.Context(), harnessEarlyJobKey{}, read), call)
+			ends := make(chan error, 1)
+			go func() { ends <- run.cross(ctx, role, true) }()
+			synctest.Wait()
+			if len(ends) != 0 {
+				t.Fatalf("an early read crossed before its response stood: %v", <-ends)
+			}
+			read.settle(cut)
+			// a second end says nothing new
+			read.settle(!cut)
+			err := <-ends
+			if !errors.Is(err, ErrConnectionPrivateContainer) || strings.Contains(err.Error(), "its response was cut") != cut {
+				t.Fatalf("an early read whose response was cut %t: %v", cut, err)
+			}
+		})
+	}
+}
+
+// A gate whose person never answers.
+type harnessSilentGate struct{ asked chan struct{} }
+
+func (self *harnessSilentGate) Authorize(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error {
+	close(self.asked)
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+// A crossing holds its agent while the person decides, so an ask they never answer ends at the run's deadline and the run
+// ends then as they asked. Stopping the run ends it at once.
+func TestHarnessCrossingEndsWithItsRun(t *testing.T) {
+	for _, stopped := range []bool{false, true} {
+		device := newTestLaterDevice(t)
+		agent, clock := device.agent, device.world.clock
+		run, role, call := newTestHarnessBothMarks(t)
+		gate := &harnessSilentGate{asked: make(chan struct{})}
+		run.gate = gate
+		fields, digest, err := harnessCrossingContext(testHarnessCrossingWork(t, run, role.view.guest))
+		if err != nil {
+			t.Fatal(err)
+		}
+		action, err := run.crossingCard(call, role.view, false, fields, digest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, stop := context.WithTimeout(t.Context(), ScaledForTest(10*time.Second))
+		defer stop()
+		ends := make(chan error, 1)
+		go func() {
+			_, err := run.authorizeHolding(ctx, agent, nil, func(context.Context) (*HarnessAuthorizeRequest, error) {
+				return &HarnessAuthorizeRequest{Kind: SidecarActionTaintedSend, Action: action, PolicyRisk: SidecarRiskNormal,
+					AgentAskedRisk: SidecarRiskNormal, Uses: 1, Effect: &harnessCrossingEffect{action: action, view: role.view}}, nil
+			})
+			ends <- err
+		}()
+		select {
+		case <-gate.asked:
+		case err := <-ends:
+			t.Fatalf("the person was not asked: %v", err)
+		}
+		due := agent.deadlineSnapshot(clock.Now()).Due
+		if due.IsZero() {
+			t.Fatal("the run has no deadline")
+		}
+		clock.Advance(due.Sub(clock.Now()) - time.Second)
+		if len(ends) != 0 {
+			t.Fatalf("the ask ended before the run's deadline: %v", <-ends)
+		}
+		want := errHarnessWaitRunLimit
+		if stopped {
+			stop()
+			want = context.Canceled
+		} else {
+			clock.Advance(time.Second)
+		}
+		if err := <-ends; !errors.Is(err, want) || ctx.Err() == context.DeadlineExceeded {
+			t.Fatalf("an ask nobody answered, its run stopped %t: %v", stopped, err)
+		}
+	}
+}

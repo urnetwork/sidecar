@@ -12,6 +12,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -23,10 +24,28 @@ type storageMigrateDriverTestTransport struct {
 	route http.Handler
 	peer  *StoragePeer
 	calls atomic.Int64
+	// the last act sent, which again sends once more
+	act []byte
+}
+
+// The last act's bytes come to the mover a second time, as after a stream that died with its answer (askStoreAgain).
+func (self *storageMigrateDriverTestTransport) again(t *testing.T, act []byte) {
+	t.Helper()
+	request := httptest.NewRequest(http.MethodPost, StorageServiceUrl+StorageStoreMigrateRoute, bytes.NewReader(act))
+	response, err := self.RoundTrip(request)
+	if err != nil || response.StatusCode != http.StatusOK {
+		t.Fatalf("an act that came again: %v, %v", response, err)
+	}
 }
 
 func (self *storageMigrateDriverTestTransport) RoundTrip(request *http.Request) (*http.Response, error) {
 	self.calls.Add(1)
+	act, err := io.ReadAll(request.Body)
+	if err != nil {
+		return nil, err
+	}
+	self.act = act
+	request.Body = io.NopCloser(bytes.NewReader(act))
 	recorder := httptest.NewRecorder()
 	ctx := request.Context()
 	if self.peer != nil {
@@ -48,6 +67,7 @@ func newStorageMigrateDriverTestRoute(engine *StorageMigrationEngine, driverId I
 			return nil, moveErr
 		},
 		requestMaxByteCount: DefaultSidecarStorageSettings().Migrate.DriverRequestMaxByteCount,
+		actCount:            DefaultSidecarStorageSettings().Migrate.DriverActCount,
 		ctx:                 ctx,
 		cancel:              cancel,
 	}
@@ -194,13 +214,33 @@ func TestStorageMigrateDriverDrivesTheMoversEngine(t *testing.T) {
 	if err != nil || paused.State != SidecarMigrationPaused {
 		t.Fatalf("a pause: %+v, %v", paused, err)
 	}
+	pause := transport.act
 	if _, err := driver.Resume(ctx, merge.MigrationId, SidecarActConfirmed); err != nil {
 		t.Fatalf("a resume: %v", err)
 	}
 	route.jobs.Wait()
-	if held, err := engine.Get(merge.MigrationId); err != nil || held.State != SidecarMigrationRunning {
-		t.Fatalf("the resume's job: %+v, %v", held, err)
+	resume := transport.act
+	stands := func(want SidecarMigrationState) {
+		t.Helper()
+		route.jobs.Wait()
+		if held, err := engine.Get(merge.MigrationId); err != nil || held.State != want {
+			t.Fatalf("the migration, which should be %v: %+v, %v", want, held, err)
+		}
 	}
+	stands(SidecarMigrationRunning)
+	// each act is one act of the person's however often it comes, so one that comes again after a later one undoes nothing
+	transport.again(t, pause)
+	stands(SidecarMigrationRunning)
+	if paused, err := driver.Pause(ctx, merge.MigrationId, SidecarActConfirmed); err != nil || paused.State != SidecarMigrationPaused {
+		t.Fatalf("a second pause: %+v, %v", paused, err)
+	}
+	transport.again(t, transport.act)
+	transport.again(t, resume)
+	stands(SidecarMigrationPaused)
+	if _, err := driver.Resume(ctx, merge.MigrationId, SidecarActConfirmed); err != nil {
+		t.Fatalf("a second resume: %v", err)
+	}
+	stands(SidecarMigrationRunning)
 	if _, err := driver.Resolve(ctx, NewId(), NewId(), SidecarMigrationSkip, SidecarActConfirmed); !errors.Is(err, ErrStorageMigrationUnknown) {
 		t.Fatalf("a migration the mover does not hold: %v", err)
 	}

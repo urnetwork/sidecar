@@ -24,6 +24,11 @@ type WriteBudgetSettings struct {
 	// (§11.13's accounts row).
 	FactorFloor     float64
 	FactorFullShare float64
+	// The part of A1 split evenly over the cluster's processes before the rest goes by demand: a twentieth, at year
+	// one's refill some 200 KB each of twenty processes an interval, a few pushes. By demand alone a process with
+	// nothing to do holds nothing, and the first writer after a quiet spell waits 5 to 15 s for the report that asks and
+	// the share that answers, past §22.2's 1 s for a push. What an idle process leaves of it lapses.
+	P1EvenShare float64
 	// The most of T unfunded P2 takes while its backlog lasts: 0.4.
 	UnfundedShare float64
 	// The span k is measured over: 10 min.
@@ -103,6 +108,7 @@ func DefaultWriteBudgetSettings() *WriteBudgetSettings {
 		Depth:                 1 * time.Hour,
 		FactorFloor:           0.2,
 		FactorFullShare:       0.5,
+		P1EvenShare:           0.05,
 		UnfundedShare:         0.4,
 		CalibrationWindow:     10 * time.Minute,
 		InitialCalibration:    1,

@@ -29,8 +29,9 @@
 //   - A1 = T - A_U;
 //   - A2 = max(0, min(W, (B - T k - in flight k) / k)), so funded P2 spends only what B holds beyond T
 //     and never T itself: a push's P2 work is paid once (D-EVS-33's trap);
-//   - shares: A1 by each process's P1 demand, its queued and last interval's admitted priced bytes,
-//     evenly while no process has any; A_U by unfunded demand; A2 by funded demand rank by rank, then
+//   - shares: P1EvenShare of A1 evenly, so a process that was idle admits its next writer at once, and the
+//     rest by each process's P1 demand, its queued and last interval's admitted priced bytes, evenly
+//     while no process has any; A_U by unfunded demand; A2 by funded demand rank by rank, then
 //     by the backlog not yet due, rank by rank (§11.13's order row).
 //
 // Not safe for concurrent use: one loop owns a Governor.
@@ -730,7 +731,14 @@ func (self *Governor) Step(now time.Time, measuredByteCount int64, reports []*Wr
 			p1Weights[i] = 1
 		}
 	}
-	p1Shares := splitByWeights(p1Allowance, p1Weights)
+	var evenShare int64
+	if 0 < count {
+		evenShare = int64(math.Floor(settings.P1EvenShare*float64(p1Allowance))) / int64(count)
+	}
+	p1Shares := splitByWeights(p1Allowance-evenShare*int64(count), p1Weights)
+	for i := range p1Shares {
+		p1Shares[i] += evenShare
+	}
 
 	fundedDemandShares, fundedLeft := funding.split(fundedAllowance, func(i int, rank int) int64 {
 		return rankByteCount(lives[i].report.FundedDemandByteCounts, rank)

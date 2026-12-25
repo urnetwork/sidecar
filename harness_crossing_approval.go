@@ -183,10 +183,11 @@ func (self *harnessCrossingEffect) Run(ctx context.Context, key []byte) ([]byte,
 func (self *harnessCrossingEffect) AsksAgain() bool { return true }
 
 // Present with one use and no template. The caller still owns the run
-// crossing lock while the person considers the current exact action.
-func (self *HarnessRun) askCrossing(ctx context.Context, call *HarnessCall, role harnessCrossingRole, view *harnessCrossingView, private bool) error {
+// crossing lock while the person considers the current exact action. told
+// is what changed since a yes that no longer holds, nil for a first ask.
+func (self *HarnessRun) askCrossing(ctx context.Context, call *HarnessCall, role harnessCrossingRole, view *harnessCrossingView, private bool, told []string) error {
 	var effect *harnessCrossingEffect
-	outcome, err := self.authorizeStanding(ctx, nil, nil, func([]string) (*HarnessAuthorizeRequest, error) {
+	outcome, err := self.authorizeHolding(ctx, call.agent, told, func(ctx context.Context) (*HarnessAuthorizeRequest, error) {
 		if effect != nil {
 			// asked again, of the enclave as it is now
 			current, err := role.crossingView(ctx)
@@ -214,12 +215,18 @@ func (self *HarnessRun) askCrossing(ctx context.Context, call *HarnessCall, role
 	}
 	if err != nil || outcome == nil || outcome.State != ApprovalOutcomeDone || outcome.Err != nil || !effect.spent.Load() {
 		refusal := fmt.Errorf("%w: its person's yes was not given or no longer held", ErrConnectionPrivateContainer)
+		if errors.Is(err, errHarnessWaitRunLimit) {
+			return fmt.Errorf("%w: %w", refusal, errHarnessWaitRunLimit)
+		}
 		var changed *harnessYesChangedError
 		if err == nil && outcome != nil && errors.As(outcome.Err, &changed) {
 			// for this device's log: the agent learns that it may not cross, and no more
 			return fmt.Errorf("%w: %v", refusal, changed)
 		}
 		return refusal
+	}
+	if call.crossingAhead {
+		call.crossed = view
 	}
 	return ctx.Err()
 }

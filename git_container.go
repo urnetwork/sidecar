@@ -269,6 +269,9 @@ func (self *gitContainerTool) run(ctx context.Context, call *HarnessCall, params
 	return &DaemonGitRunResult{Stdout: stdout, Stderr: stderr, ExitCode: result.ExitCode, Details: gitToolDetailsOf(parsed.Command, result, cut)}, nil
 }
 
+// See harnessContainerTool.
+func (self *gitContainerTool) entersContainer([]byte) bool { return true }
+
 // Native calls always persist the crossing and taint first, including
 // commands that normally read only. Refresh names after failed writes.
 func (self *gitContainerTool) Execute(ctx context.Context, callId string, args []byte, update func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
