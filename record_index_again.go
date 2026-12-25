@@ -11,6 +11,8 @@
 //	due      AgainAge after the newest CUT that lists the document, so its eraser goes first
 //	waits    a run an ERASE took from whose erasure has no CUT yet, or none that old: looked at again after CardInterval
 //	once     what already stands above the list is left (IndexEraser.Reenter)
+//	read     only the runs whose erasure the set lists still: a log keeps every run that lost an entry, for good, and a
+//	         look comes after each ERASE and at each start
 
 package sidecar
 
@@ -77,8 +79,10 @@ func (self *recordIndexHost) againDone(logId Id, version uint64) {
 // waits for its erasure's CUT, for the CUT's age or for room.
 func (self *recordIndexHost) enterAgain(ctx context.Context, logId Id, kind protocol.RepoKind, writers *recordIndexWriters) (bool, error) {
 	content := writers.content
-	runIds := self.args.record.reader.streamErasedRuns(logId, content.args.streamSidecarId, indexRunCardSources(kind)...)
-	if len(runIds) == 0 {
+	erasedRuns := func() []*recordErasedRun {
+		return self.args.record.reader.streamErasedRuns(logId, content.args.streamSidecarId, indexRunCardSources(kind)...)
+	}
+	if len(erasedRuns()) == 0 {
 		return true, nil
 	}
 	view, err := writers.eraser.loadView(ctx)
@@ -105,7 +109,7 @@ func (self *recordIndexHost) enterAgain(ctx context.Context, logId Id, kind prot
 	erasedAtEpoch := newIndexRecordErasures(erasures, view.erasureSet).erasedAtEpoch
 	cutThroughMs := self.args.clock.Now().Add(-self.settings.AgainAge).UnixMilli()
 	args := &IndexReenterArgs{Erasures: erasures}
-	settled := true
+	runIds, settled := recordIndexAgainRuns(erasedRuns(), erasures, view.erasureSet)
 	for _, runId := range runIds {
 		stream := &recordIndexRunStream{content: content, runId: runId}
 		entries, err := stream.Entries(ctx, head.version)
@@ -116,7 +120,7 @@ func (self *recordIndexHost) enterAgain(ctx context.Context, logId Id, kind prot
 		if slices.ContainsFunc(entries, func(entry *indexRecordEntry) bool {
 			return entry.keyGone && slices.Contains(sources, entry.kind()) && !erasedAtEpoch(entry)
 		}) {
-			// its CUT is still to come, and lists the card again
+			// an ERASE took one of its entries just now, whose CUT is still to come
 			settled = false
 			continue
 		}
@@ -169,6 +173,23 @@ func (self *recordIndexHost) enterAgain(ctx context.Context, logId Id, kind prot
 		return false, err
 	}
 	return settled && !result.Waiting, nil
+}
+
+// The runs of which set may list a document, in order; settled is false where an ERASE took an entry of one whose CUT is
+// still to come, which lists its card again. The rest, whose every erasure left the set, have nothing listed.
+func recordIndexAgainRuns(runs []*recordErasedRun, erasures []*RecordStreamErasure, set *protocol.IndexErasureSet) (runIds []Id, settled bool) {
+	cut, listed := newIndexRecordErasures(erasures, set), indexErasuresListed(erasures, set)
+	settled = true
+	for _, run := range runs {
+		if slices.ContainsFunc(run.entries, func(entry *indexRecordEntry) bool { return !cut.erasedAtEpoch(entry) }) {
+			settled = false
+			continue
+		}
+		if slices.ContainsFunc(run.entries, func(entry *indexRecordEntry) bool { return cut.names(entry, listed) }) {
+			runIds = append(runIds, run.runId)
+		}
+	}
+	return runIds, settled
 }
 
 // The newest CUT that lists a document.
