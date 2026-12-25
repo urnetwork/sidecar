@@ -2,16 +2,20 @@
 
 package sidecar_test
 
-// A removal that lands while the config's writer plans a base.
+// A removal that lands while the config's writer plans a base, and a base that is held for it.
 
 import (
 	"context"
 	"errors"
 	"slices"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol/bridge"
+	"github.com/urnetwork/sidecar/sidecartest"
 )
 
 // A removal that lands while a base is planned is seen before the base goes on: the writer asks again at the tip it plans
@@ -34,6 +38,8 @@ func TestABaseIsAskedAboutAgainAtTheTipARemovalMovedItTo(t *testing.T) {
 	settings.Clock = world.clock
 	settings.Random = func() float64 { return 0.5 }
 	settings.Log = sidecar.NewNoopLogger()
+	// the hold itself is what this asks about, not how long a save waits for its end
+	settings.HeldBaseWait = 0
 	writer, err := sidecar.NewConfigWriter(world.ctx, &sidecar.ConfigWriterArgs{
 		SidecarId: world.owner.sidecarId, Sign: world.owner.sign(), Client: client, Heads: heads, Publisher: world.publisher(), Settings: settings,
 		BeforeBase: func(ctx context.Context, state *sidecar.ConfigState, own bool) error {
@@ -66,5 +72,155 @@ func TestABaseIsAskedAboutAgainAtTheTipARemovalMovedItTo(t *testing.T) {
 	pin, err := writer.SaveHead(testTipMovedSaveContext(world.ctx), testTipMovedEdit(&edits))
 	if err != nil || pin.GetVersion() != late.GetVersion()+1 {
 		t.Fatalf("the save once nothing is owed: %v at %d", err, pin.GetVersion())
+	}
+}
+
+// A publisher that runs before once ahead of the first base it takes.
+type testHeldPublisher struct {
+	sidecar.ConfigBasePublisher
+	once   sync.Once
+	before func(ctx context.Context)
+}
+
+func (self *testHeldPublisher) PublishConfigBase(ctx context.Context, publish *sidecar.ConfigBasePublish) (*bridge.AuthPin, error) {
+	self.once.Do(func() { self.before(ctx) })
+	return self.ConfigBasePublisher.PublishConfigBase(ctx, publish)
+}
+
+// A writer of the owner's over client on clock, whose loop looks each checkInterval and whose bases beforeBase is asked
+// about.
+func (self *testWriterWorld) heldWriter(client *sidecar.ConfigClient, publisher sidecar.ConfigBasePublisher, clock *sidecartest.FakeClock, checkInterval time.Duration, beforeBase func(own bool) error) (*sidecar.ConfigWriter, *sidecar.ConfigWriterSettings) {
+	self.t.Helper()
+	settings := sidecar.DefaultConfigWriterSettings()
+	settings.Clock = clock
+	settings.CheckInterval = checkInterval
+	settings.Random = func() float64 { return 0.5 }
+	settings.Log = sidecar.NewNoopLogger()
+	writer, err := sidecar.NewConfigWriter(self.ctx, &sidecar.ConfigWriterArgs{
+		SidecarId: self.owner.sidecarId, Sign: self.owner.sign(), Client: client, Heads: self.heads.For(self.owner.sidecarId, self.owner.key),
+		Publisher: publisher, Settings: settings,
+		BeforeBase: func(ctx context.Context, state *sidecar.ConfigState, own bool) error { return beforeBase(own) },
+	})
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	self.t.Cleanup(writer.Close)
+	return writer, settings
+}
+
+// Returns once a wait until at is pending on clock, or ctx ends.
+func testAwaitWait(ctx context.Context, clock *sidecartest.FakeClock, at time.Time) error {
+	for {
+		pending, added := clock.WatchTimers()
+		if slices.Contains(pending, at) {
+			return nil
+		}
+		select {
+		case <-added:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+// A person's save whose head is pushed already as a removal lands under its base waits for what is owed, and lands once
+// nothing is: the head is not left with no base, and the edit is made once.
+func TestAPersonsSaveWaitsWhileItsBaseIsHeld(t *testing.T) {
+	world := newTestWriterWorld(t)
+	world.started()
+	client := world.client()
+	world.caughtUp(client)
+	ctx, cancel := context.WithTimeout(world.ctx, sidecar.ScaledForTest(30*time.Second))
+	defer cancel()
+	clock := sidecartest.NewFakeClock(world.clock.Now())
+	var late atomic.Pointer[bridge.AuthPin]
+	var owed atomic.Bool
+	owed.Store(true)
+	publisher := &testHeldPublisher{ConfigBasePublisher: world.publisher(), before: func(ctx context.Context) {
+		late.Store(world.landAndApply(ctx, client, "late"))
+	}}
+	writer, settings := world.heldWriter(client, publisher, clock, time.Hour, func(own bool) error {
+		if late.Load() != nil && owed.Load() {
+			return sidecar.ErrConfigBaseMovedOwed
+		}
+		return nil
+	})
+	headBefore, edits := world.heads.Version(), 0
+	type saved struct {
+		pin *bridge.AuthPin
+		err error
+	}
+	done := make(chan saved, 1)
+	go func() {
+		pin, err := writer.SaveHead(ctx, testTipMovedEdit(&edits))
+		done <- saved{pin: pin, err: err}
+	}()
+	for try := range 3 {
+		if err := testAwaitWait(ctx, clock, clock.Now().Add(settings.HeldBaseRetryWait)); err != nil {
+			select {
+			case save := <-done:
+				t.Fatalf("the held save ended: %v at %d", save.err, save.pin.GetVersion())
+			default:
+				t.Fatal(err)
+			}
+		}
+		if version := world.heads.Version(); version != headBefore+1 {
+			t.Fatalf("the save pushed the head to %d, from %d", version, headBefore)
+		}
+		owed.Store(try < 2)
+		clock.Advance(settings.HeldBaseRetryWait)
+	}
+	select {
+	case save := <-done:
+		if save.err != nil || save.pin.GetVersion() != late.Load().GetVersion()+1 {
+			t.Fatalf("the save once nothing is owed: %v at %d", save.err, save.pin.GetVersion())
+		}
+	case <-ctx.Done():
+		t.Fatal("the save still waits though nothing is owed")
+	}
+	if state := world.caughtUp(client); edits != 1 || world.heads.Version() != headBefore+1 || state.Base().GetConfigVersion() != headBefore+1 {
+		t.Errorf("%d edits, the head at %d, which the newest base names at %d", edits, world.heads.Version(), state.Base().GetConfigVersion())
+	}
+}
+
+// What stays owed holds a save for HeldBaseWait and no longer, and a caller who gives up waits no more: each reads why.
+func TestAHeldSaveEndsWithTheReason(t *testing.T) {
+	for _, gaveUp := range []bool{false, true} {
+		world := newTestWriterWorld(t)
+		world.started()
+		client := world.client()
+		world.caughtUp(client)
+		testCtx, cancel := context.WithTimeout(world.ctx, sidecar.ScaledForTest(30*time.Second))
+		defer cancel()
+		clock := sidecartest.NewFakeClock(world.clock.Now())
+		writer, settings := world.heldWriter(client, world.publisher(), clock, time.Hour, func(own bool) error { return sidecar.ErrConfigBaseMovedOwed })
+		ctx, giveUp := context.WithCancel(testCtx)
+		defer giveUp()
+		done := make(chan error, 1)
+		go func() {
+			edits := 0
+			_, err := writer.SaveHead(ctx, testTipMovedEdit(&edits))
+			done <- err
+		}()
+		start, tries := clock.Now(), 0
+		for clock.Now().Sub(start) < settings.HeldBaseWait {
+			if err := testAwaitWait(testCtx, clock, clock.Now().Add(settings.HeldBaseRetryWait)); err != nil {
+				t.Fatalf("after %d tries: %v", tries, err)
+			}
+			tries += 1
+			if gaveUp && tries == 2 {
+				giveUp()
+				break
+			}
+			clock.Advance(settings.HeldBaseRetryWait)
+		}
+		select {
+		case err := <-done:
+			if !errors.Is(err, sidecar.ErrConfigBaseMovedOwed) || errors.Is(err, context.Canceled) != gaveUp {
+				t.Errorf("given up %v: %v", gaveUp, err)
+			}
+		case <-testCtx.Done():
+			t.Errorf("given up %v: the save waits on after %s", gaveUp, clock.Now().Sub(start))
+		}
 	}
 }
