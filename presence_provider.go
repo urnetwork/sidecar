@@ -10,11 +10,9 @@
 //	          /dev/tty, ur login's offer, the protected page's confirmation), never a harness's word: a consented,
 //	          approval-capable device signs the new key's KeyRegister, carrying the key's own signature over the body
 //	          before field 9 (QD-086), and the act's countersignature where this device registered a live key, which
-//	          the act takes from the log's presence row, never from a caller. What the authenticator's client
-//	          answered as the key's attestation (QD-730's map) is checked by VerifyPresenceAttestation first: one it
-//	          refuses registers nothing, and the label it reads is answered with the key (QD-885). A browser asks for
-//	          attestation none and answers none (QD-1035). The label changes no authorization, and nothing stores
-//	          it: the statement stays in the KeyRegister, and a reader's release labels it again
+//	          the act takes from the log's presence row, never from a caller. KeyRegister.attestation stays empty: no
+//	          client asks for a statement or passes one on, no device checks one, and every key shows as a presence
+//	          key, with no other label (owner decision 608)
 //	list      PresenceKeys: the member's live presence keys, each with its registering device and position
 //
 // A webauthn-es256 proof verifies only from an origin of §16.6's list, read from the client data's origin alone: a
@@ -47,12 +45,6 @@ type PresenceKeyHandle struct {
 	Alg bridge.KeyAlg
 	// A SEC 1 uncompressed point, 65 bytes (QD-445).
 	PublicKey []byte
-	// KeyRegister.attestation's bytes for a webauthn-es256 key: EncodePresenceAttestation's map of the create ceremony's
-	// attestation object and its client data, the clientDataJSON a platform API returned or the JSON a CTAP2 client
-	// hashed (QD-730). The object is the authenticator's own, statement included, where its format is one §16.6 names
-	// (QD-885): one that verifies and chains to no pinned root still registers, labelled asserted.
-	// Empty for an ecdsa-p256-sha256 key, which carries none, and for a client that kept none.
-	Attestation []byte
 }
 
 // A platform authenticator holding presence keys (§16.6's profiles). Safe for concurrent use.
@@ -151,9 +143,6 @@ type SidecarPresenceKey struct {
 	NotAfter             time.Time
 	// Whether this host's authenticator holds it.
 	Held bool
-	// What this release reads of the key's attestation (§16.6's labels), set by the registration that just checked it
-	// and 0 for a key listed from the state, whose row keeps no statement to read one from.
-	Label PresenceLabel
 }
 
 // The member's live presence keys, by registering device then key_id, each marked held where provider, nil for none,
@@ -195,21 +184,8 @@ func (self *Sidecar) PresenceKeys(provider PresenceProvider) ([]*SidecarPresence
 // §16.6's register row for a new key of provider's: on the person's confirmation alone, a KeyRegister of this sidecar's
 // member carrying the key's own proof, signed as an act, countersigned by check where the log covers it (a live key
 // this device registered). A first presence key needs no check. The new key is taken off the authenticator again when
-// nothing was signed. Answers the key as ur keys ls lists it, its position 0 until it lands, with the label this
-// release reads of its attestation.
+// nothing was signed. Answers the key as ur keys ls lists it, its position 0 until it lands.
 func (self *Sidecar) RegisterPresenceKey(ctx context.Context, provider PresenceProvider, origin SidecarActOrigin, check SidecarPresenceCheck) (*SidecarPresenceKey, error) {
-	return self.registerPresenceKey(ctx, provider, origin, check, presenceReleaseAttestationRoots())
-}
-
-// RegisterPresenceKey with the attestation checked against roots, the release's for every caller but a test, which
-// pins fixture roots.
-func (self *Sidecar) registerPresenceKey(
-	ctx context.Context,
-	provider PresenceProvider,
-	origin SidecarActOrigin,
-	check SidecarPresenceCheck,
-	roots *presenceAttestationRoots,
-) (*SidecarPresenceKey, error) {
 	if origin != SidecarActConfirmed {
 		return nil, ErrSidecarActMode
 	}
@@ -256,24 +232,12 @@ func (self *Sidecar) registerPresenceKey(
 	}
 	notAfter := self.clock.Now().Add(self.settings.Mcp.PresenceKeyLifetime)
 	register := &protocol.KeyRegister{
-		MemberId:    own.MemberId.Bytes(),
-		KeyId:       bytes.Clone(handle.KeyId),
-		Alg:         handle.Alg,
-		PublicKey:   bytes.Clone(handle.PublicKey),
-		Attestation: bytes.Clone(handle.Attestation),
-		Purpose:     bridge.KeyPurpose_KEY_PURPOSE_PRESENCE,
-		NotAfter:    notAfter.UnixMilli(),
-	}
-	// the device about to sign refuses an attestation the check refuses, never signing it as asserted, and keeps the
-	// label of one it takes (§16.6's labels; QD-885)
-	label, err := verifyPresenceRegisterAttestation(
-		register,
-		roots,
-		DefaultPresenceAttestationSettings(),
-		time.UnixMilli(self.clock.Now().UnixMilli()),
-	)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrPresenceKeyInvalid, err)
+		MemberId:  own.MemberId.Bytes(),
+		KeyId:     bytes.Clone(handle.KeyId),
+		Alg:       handle.Alg,
+		PublicKey: bytes.Clone(handle.PublicKey),
+		Purpose:   bridge.KeyPurpose_KEY_PURPOSE_PRESENCE,
+		NotAfter:  notAfter.UnixMilli(),
 	}
 	// QD-086: the new key signs the body before field 9, header included, which AddSealed has set by now
 	err = act.AddSealed(bridge.SignedType_SIGNED_KEY_REGISTER, register, func(header *bridge.StatementHeader, statement proto.Message) error {
@@ -323,7 +287,6 @@ func (self *Sidecar) registerPresenceKey(
 		RegisteringSidecarId: identity.SidecarId,
 		NotAfter:             time.UnixMilli(notAfter.UnixMilli()),
 		Held:                 true,
-		Label:                label,
 	}
 	if 0 < len(pins) && pins[0] != nil {
 		key.Position = pins[0].GetVersion()

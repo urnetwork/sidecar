@@ -40,8 +40,6 @@ import (
 const (
 	configVetoFileName        = "vetoes"
 	configVetoDocumentVersion = 1
-	// each veto's Signed and what its activation changes, in JSON, for the most a device holds, with room
-	configVetoDocumentMaxByteCount = 4 * 1024 * 1024
 )
 
 // Where a device keeps its own vetoes a second time, away from authlog/ (ConfigClientArgs.OwnVetoes): a store that lost
@@ -165,7 +163,7 @@ func (self *ConfigClient) readVetoesWithLock() error {
 	var storeErr, recordErr error
 	leftErrs := []error{}
 	keeper.leftUnread = slices.DeleteFunc(keeper.leftUnread, func(left SidecarStore) bool {
-		if configStoreOfOtherLog(left, self.args.GenesisChain) {
+		if configStoreOfOtherLog(left, self.args.GenesisChain, self.settings.VetoDocumentMaxByteCount) {
 			return true
 		}
 		_, err := self.readStoredVetoes(left)
@@ -200,11 +198,11 @@ func (self *ConfigClient) readStoredVetoes(store SidecarStore) (bool, error) {
 		return false, err
 	}
 	defer reader.Close()
-	encoded, err := io.ReadAll(io.LimitReader(reader, configVetoDocumentMaxByteCount+1))
+	encoded, err := io.ReadAll(io.LimitReader(reader, int64(self.settings.VetoDocumentMaxByteCount)+1))
 	if err != nil {
 		return false, err
 	}
-	if configVetoDocumentMaxByteCount < len(encoded) {
+	if self.settings.VetoDocumentMaxByteCount < len(encoded) {
 		return false, errConfigVetoDocument
 	}
 	return true, self.takeVetoes(encoded)
@@ -226,8 +224,9 @@ func configStoreMayHoldVetoes(store SidecarStore) bool {
 }
 
 // Whether store keeps another log of the network than genesisChain's, by the copy of it there or else by its vetoes: what
-// it holds is that log's, which the device may go back to. False while neither reads.
-func configStoreOfOtherLog(store SidecarStore, genesisChain [sha256.Size]byte) bool {
+// it holds is that log's, which the device may go back to. False while neither reads. It reads at most
+// vetoMaxByteCount of the vetoes (ConfigClientSettings.VetoDocumentMaxByteCount).
+func configStoreOfOtherLog(store SidecarStore, genesisChain [sha256.Size]byte, vetoMaxByteCount int) bool {
 	if store == nil {
 		return false
 	}
@@ -240,7 +239,7 @@ func configStoreOfOtherLog(store SidecarStore, genesisChain [sha256.Size]byte) b
 	}
 	defer reader.Close()
 	document := &configVetoDocument{}
-	err = json.NewDecoder(io.LimitReader(reader, configVetoDocumentMaxByteCount)).Decode(document)
+	err = json.NewDecoder(io.LimitReader(reader, int64(vetoMaxByteCount))).Decode(document)
 	return err == nil && document.ofOtherLog(genesisChain)
 }
 
