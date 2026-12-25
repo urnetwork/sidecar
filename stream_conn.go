@@ -15,6 +15,8 @@
 //     net.ErrClosed. A second Close fails as a net.Conn's does.
 //   - Reset sends StreamReset with its code, and both ends' Reads and Writes then return a
 //     *StreamResetError, as they do when the peer resets: §20.6's quota reset is RST_QUOTA through it.
+//     A peer that restarted and holds the stream no more takes nothing back that it had sent whole: Reads
+//     then go on to io.EOF, and Writes alone return its reset.
 //   - Deadlines are net.Conn's: absolute, on the dispatcher's clock, os.ErrDeadlineExceeded once passed,
 //     and the stream survives them, so clearing one lets I/O go on. A Write that has handed its frames
 //     to connect sends them whatever its deadline, since a byte sent cannot be taken back.
@@ -326,6 +328,10 @@ func (self *SubprotocolStream) Write(b []byte) (int, error) {
 			defer self.stateLock.Unlock()
 			state := self.state
 			switch {
+			case state.sendErr != nil:
+				// the peer holds the stream no more, and what it had sent may still be here to read
+				err = streamEndError(state.sendErr, false)
+				return
 			case state.phase == streamPhaseDone:
 				err = streamEndError(state.err, false)
 				return

@@ -26,6 +26,7 @@ type repoIndexStepClock struct {
 	stepped chan struct{}
 }
 
+// Counts the wait, and says so to a test that waits for one.
 func (self *repoIndexStepClock) AfterAt(at time.Time) <-chan time.Time {
 	fired := ClockAfterAt(self.Clock, at)
 	self.stateLock.Lock()
@@ -36,6 +37,7 @@ func (self *repoIndexStepClock) AfterAt(at time.Time) <-chan time.Time {
 	return fired
 }
 
+// Waits as the clock below does, uncounted.
 func (self *repoIndexStepClock) AfterFuncAt(at time.Time, function func()) (stop func() bool) {
 	return ClockAfterFuncAt(self.Clock, at, function)
 }

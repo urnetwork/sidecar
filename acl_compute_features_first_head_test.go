@@ -1,7 +1,8 @@
 //go:build !sidecar_http && !js
 
-// §16.6's turn-on row for a new network (CACL-M11-02): its first head turns on every authorization feature its creating
-// release implements, since no device of the network is older than it, and a reader of that release follows base 1.
+// §16.6's turn-on row for a new network (CACL-M11-02): its first head turns on each of version 1's four authorization
+// features (QD-1672) its creating release implements, since no device of the network is older than it, and a reader of
+// that release follows base 1. A later feature stays off (config_bootstrap_later_test.go).
 
 package sidecar_test
 

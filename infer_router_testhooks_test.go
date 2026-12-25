@@ -17,10 +17,12 @@ type testAroundRouter struct {
 	observed []*inferDispatchedCall
 }
 
+// A call nobody observes, kept with no resolution.
 func (self *testAroundRouter) Infer(ctx context.Context, request *InferRequest) (<-chan *InferEvent, error) {
 	return self.inferObserved(ctx, request, nil, nil)
 }
 
+// Keeps what the call was admitted under, and answers nothing.
 func (self *testAroundRouter) inferObserved(_ context.Context, _ *InferRequest, expected *InferCatalogResolution, observed *inferDispatchedCall) (<-chan *InferEvent, error) {
 	self.admitted, self.observed = append(self.admitted, expected), append(self.observed, observed)
 	return nil, nil

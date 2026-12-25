@@ -21,12 +21,14 @@ type testMailAdminInboxParts struct {
 	tag       Id
 }
 
+// The device's repos, in a Team whose mail indexer's tag is the test's.
 func (self *testMailAdminInboxParts) repos(args *MailReposArgs) *MailRepos {
 	repos := self.world.repos.repos(self.sidecarId)
 	repos.mailIndexerTag = func(*AclState) (Id, bool) { return self.tag, true }
 	return repos
 }
 
+// The device's mail settings over the world's one repo.
 func (self *testMailAdminInboxParts) config(repoId Id, args *MailConfigArgs) (*MailConfig, error) {
 	args.Authority = self.world.configAuthority
 	config := newMailConfig(&mailConfigTestStore{repo: self.world.configRepo, sidecarId: self.sidecarId}, args)

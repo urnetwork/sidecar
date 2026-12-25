@@ -133,6 +133,10 @@ type EvsSettings struct {
 	// How long an import waits to know whether the network stores git-lfs objects, which a device does not while it comes
 	// back online: 1 min.
 	ImportGateWaitTimeout time.Duration
+	// How long a write of a sealed secret waits to know whether its network takes versionless files, which a device does
+	// not for a moment after each change to the network, the creation of the secret's own repo included: 10 s, as
+	// OauthSettings.ConnectionGateWaitMax. It goes versioned after that. Zero asks once.
+	SealGateWaitTimeout time.Duration
 	// The most of a segment a read fetches whole: 256 KiB (§11.9's rounds row); a larger one is read by
 	// 64 KiB-aligned ranges.
 	SegmentWholeByteCount int64
@@ -639,6 +643,7 @@ func DefaultEvsSettings() *EvsSettings {
 		ImportStepPostTime:       20 * time.Minute,
 		ImportStepUploadTime:     18 * time.Hour,
 		ImportGateWaitTimeout:    1 * time.Minute,
+		SealGateWaitTimeout:      10 * time.Second,
 		ImportHelperCount:        64,
 		ImportHelperDepth:        8,
 		SegmentWholeByteCount:    256 * 1024,

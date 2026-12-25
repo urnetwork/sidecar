@@ -6,6 +6,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net"
 	"net/netip"
@@ -196,6 +197,50 @@ func TestEnclaveRelaySeesNoContent(t *testing.T) {
 	}
 	if !window.closed {
 		t.Fatal("retained a stopped session")
+	}
+}
+
+// An answer streams on through the relay past the time an open may take, up to the whole answer's bound, which ends both
+// halves.
+func TestEnclaveRelayCarriesAWholeAnswer(t *testing.T) {
+	edge, company := net.Pipe()
+	defer company.Close()
+	relay, incoming := testPlanRelay(t, &testPlanRelayWindow{t: t, target: edge})
+	clock, settings := newTlsCertTestClock(), DefaultPlanSettings()
+	relay.clock, relay.dialTimeout, relay.streamTimeout = clock, settings.CallTimeout, settings.ResponseMaxDuration
+	server, device := net.Pipe()
+	defer device.Close()
+	conn, session, err := relay.connect(t.Context(), incoming)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go relay.carry(server, conn, session)
+	clock.awaitTimer(t, settings.ResponseMaxDuration)
+	// a guard against a broken test, never the proof
+	guard := time.Now().Add(testScaled(30 * time.Second))
+	company.SetDeadline(guard)
+	device.SetDeadline(guard)
+
+	clock.advance(settings.ResponseMaxDuration - time.Second)
+	record := []byte{23, 3, 3, 0, 4, 1, 2, 3, 4}
+	wrote := make(chan error, 1)
+	go func() {
+		_, err := company.Write(record)
+		wrote <- err
+	}()
+	got := make([]byte, len(record))
+	if _, err := io.ReadFull(device, got); err != nil || !bytes.Equal(record, got) {
+		t.Fatalf("a record of a long answer: %x, %v", got, err)
+	}
+	if err := <-wrote; err != nil {
+		t.Fatal(err)
+	}
+
+	clock.advance(time.Second)
+	for name, conn := range map[string]net.Conn{"device": device, "company": company} {
+		if n, err := conn.Read(got); n != 0 || !errors.Is(err, io.EOF) {
+			t.Errorf("the %s's half past the answer's bound: %d bytes, %v", name, n, err)
+		}
 	}
 }
 

@@ -228,18 +228,24 @@ func (self *indexRecordReaderStream) Entries(ctx context.Context, refVersion uin
 	return entries, nil
 }
 
-// Each visible copy in R carries every key of the entry, including keys
-// outside R and after this pin. A reserved reader supplies metadata only.
-func (self *indexRecordReaderStream) appendCopies(entries []*indexRecordEntry, entry *RecordReadEntry, refVersion uint64) []*indexRecordEntry {
-	if entry.State == RecordEntryLost || entry.Header == nil {
-		return entries
-	}
+// Every copy's key row of entry, in every stream: what an ERASE names.
+func recordEntrySlotKeys(entry *RecordReadEntry) []RecordSlotKey {
 	slotKeys := []RecordSlotKey{}
 	for _, entryCopy := range entry.Copies {
 		if entryCopy.SlotId != (Id{}) {
 			slotKeys = append(slotKeys, RecordSlotKey{SlotId: entryCopy.SlotId, KeyIndex: entryCopy.KeyIndex})
 		}
 	}
+	return slotKeys
+}
+
+// Each visible copy in R carries every key of the entry, including keys
+// outside R and after this pin. A reserved reader supplies metadata only.
+func (self *indexRecordReaderStream) appendCopies(entries []*indexRecordEntry, entry *RecordReadEntry, refVersion uint64) []*indexRecordEntry {
+	if entry.State == RecordEntryLost || entry.Header == nil {
+		return entries
+	}
+	slotKeys := recordEntrySlotKeys(entry)
 	body := entry.Body
 	if entry.State == RecordEntryRedacted {
 		// a document says the same on every device, and not every builder holds a replacement: an entry a redaction
@@ -343,17 +349,19 @@ func newIndexRecordErasures(erasures []*RecordStreamErasure, set *protocol.Index
 // Whether entry is erased at the build's epoch: an ERASE this device holds names it and that ERASE's erasure has a CUT
 // below E.
 func (self *indexRecordErasures) erasedAtEpoch(entry *indexRecordEntry) bool {
-	if self == nil {
-		return false
-	}
+	return self != nil && self.names(entry, self.cut)
+}
+
+// Whether an ERASE this device holds names entry for one of erasureIds.
+func (self *indexRecordErasures) names(entry *indexRecordEntry, erasureIds map[Id]bool) bool {
 	for _, erasureId := range self.entryErasureIds[entry.entryId] {
-		if self.cut[erasureId] {
+		if erasureIds[erasureId] {
 			return true
 		}
 	}
 	for _, key := range entry.slotKeys {
 		for _, erasureId := range self.keyErasureIds[key] {
-			if self.cut[erasureId] {
+			if erasureIds[erasureId] {
 				return true
 			}
 		}

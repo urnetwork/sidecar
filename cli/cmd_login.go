@@ -15,6 +15,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/docopt/docopt-go"
 )
@@ -72,15 +73,24 @@ func runUrLogin(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return err
 	}
 	admission := printUrLoginNetwork(ctx, cli)
+	// the device is signed in from here on: a mistyped code or a cancelled key prompt never keeps from the person that it
+	// waits and which number to compare
+	offerErr := offerUrLogin(ctx, cli)
+	printUrLoginWait(cli, admission)
+	return offerErr
+}
+
+// What a login offers once its device is enrolled. An error says that the sign-in itself stands, and what to run for the
+// rest: a second ur login would only be refused.
+func offerUrLogin(ctx context.Context, cli *urCli) error {
 	// D-CORE-25: an island's first device offers the member's existing recovery code before any new one
 	if err := offerIslandRecoveryBind(ctx, cli); err != nil {
-		return err
+		return fmt.Errorf("this device is signed in, but your recovery code was not bound here: %w. To try again, run ur keychain recovery-bind", err)
 	}
 	if cli.offerPresenceKey != nil {
 		if err := cli.offerPresenceKey(ctx, cli); err != nil {
-			return err
+			return fmt.Errorf("this device is signed in, but no presence key was registered: %w. To try again, run ur keys add-presence", err)
 		}
 	}
-	printUrLoginWait(cli, admission)
 	return nil
 }

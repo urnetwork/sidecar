@@ -75,6 +75,11 @@ type MailImapServerSettings struct {
 	// which an evs read of several takes (evs_read_together.go).
 	FetchTogetherCount     int
 	FetchTogetherByteCount int64
+	// How many multiparts and enclosed messages BODYSTRUCTURE walks into below one another, and the most parts it tells
+	// of one message: 100 and 10,000, past any message a person writes. A sender chooses both, and each level is held
+	// while those in it are read, so without a bound one message could take the memory of the whole app.
+	StructureMaxDepth     int
+	StructurePartMaxCount int
 }
 
 // The defaults, a fresh value each call.
@@ -91,6 +96,8 @@ func DefaultMailImapServerSettings() *MailImapServerSettings {
 		FetchAheadByteCount:    1024 * 1024,
 		FetchTogetherCount:     32,
 		FetchTogetherByteCount: 8 * 1024,
+		StructureMaxDepth:      100,
+		StructurePartMaxCount:  10000,
 	}
 }
 
@@ -162,7 +169,8 @@ func newMailImapServer(ctx context.Context, args *MailImapServerArgs, imapLog im
 		settings = DefaultMailImapServerSettings()
 	}
 	if settings.IdlePollInterval <= 0 || settings.CommandTimeout <= 0 || settings.ConnectionMaxCount <= 0 || settings.SearchMaxDepth < 0 ||
-		settings.SearchTermMaxCount <= 0 || settings.SearchHitMaxCount <= 0 || settings.SearchPageMaxCount <= 0 {
+		settings.SearchTermMaxCount <= 0 || settings.SearchHitMaxCount <= 0 || settings.SearchPageMaxCount <= 0 ||
+		settings.StructureMaxDepth <= 0 || settings.StructurePartMaxCount <= 0 {
 		return nil, errors.New("mail imap: the server's bounds are positive")
 	}
 	clock := clockOrReal(args.Clock)

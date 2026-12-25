@@ -490,6 +490,32 @@ func TestDepositStandsWhileTheLabelKeyIsUnread(t *testing.T) {
 	}
 }
 
+// evs refuses the ingest's write over a directory another writer began at the same moment. No message holds the id then:
+// the deposit stands, unrefused and with no alarm, and the next pass writes it, where giving it up would lose another
+// member's message for good.
+func TestDepositRefusedOverADirectoryStandsForTheNextPass(t *testing.T) {
+	env := newTestAgentsCrossEnv(t)
+	world := env.world
+	sent, err := env.a.Send(world.ctx, &AgentSendArgs{From: "alice", ToAddress: env.bobAddress(), Body: "look at the diff"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.refuseOverDirectory(1)
+	ingest := &AgentIngestArgs{Agents: []AgentName{"bob"}}
+	if result, err := env.b.IngestDeposits(world.ctx, ingest); !errors.Is(err, errTestAgentsDirectory) || result.Refused != 0 || result.Ingested != 0 {
+		t.Fatalf("the ingest evs refused over a directory: %+v, %v", result, err)
+	}
+	if standing := world.standingDeposits(env.bob.InboxRepoId); standing != 1 || world.alarmCount() != 0 {
+		t.Fatalf("%d deposits stand, %d alarms", standing, world.alarmCount())
+	}
+	if result, err := env.b.IngestDeposits(world.ctx, ingest); err != nil || result.Ingested != 1 || result.Refused != 0 {
+		t.Fatalf("the next pass: %+v, %v", result, err)
+	}
+	if read := env.only(t, env.b, env.bob.InboxRepoId, sent.Message.Thread, 1); read.Message.Body != "look at the diff" {
+		t.Fatalf("bob reads %q", read.Message.Body)
+	}
+}
+
 // A reply to a message that names who asked for its work goes there. Where the label key that confirms that address is not
 // read, nothing goes out, and least of all to the sender in its place.
 func TestReplyWaitsForAReplyToNotChecked(t *testing.T) {

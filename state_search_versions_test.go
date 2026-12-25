@@ -13,7 +13,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"math/rand"
+	"math/rand/v2"
 	"os"
 	"slices"
 	"strconv"
@@ -234,9 +234,10 @@ func TestProbeUsesPageCacheOnly(t *testing.T) {
 	if read := world.table.PageReadCount() - before; read != 0 {
 		t.Errorf("a warm probe read %d pages", read)
 	}
-	random := rand.New(rand.NewSource(7))
+	// one seed, so a draw that fails is drawn again
+	random := rand.New(rand.NewPCG(7, 0))
 	for range 2000 {
-		index := random.Intn(20000)
+		index := random.IntN(20000)
 		probe, err := snapshot.Probe(versionTestKey("doc", index), nil)
 		if err != nil || !probe.Current(uint64(index%7+1)) {
 			t.Fatalf("doc %d: %+v %v", index, probe, err)
@@ -417,9 +418,10 @@ func TestFs109ChangedFilesInsideWorkingSet(t *testing.T) {
 		t.Fatalf("%d records", records)
 	}
 	// candidates in rank order, newest first: an order that has nothing to do with the keys'
-	random := rand.New(rand.NewSource(109))
+	// one seed, so a draw that fails is drawn again
+	random := rand.New(rand.NewPCG(109, 0))
 	for range 5000 {
-		index := random.Intn(changed)
+		index := random.IntN(changed)
 		probe, err := snapshot.Probe(versionTestKey("fs109", index), nil)
 		if err != nil {
 			t.Fatal(err)
