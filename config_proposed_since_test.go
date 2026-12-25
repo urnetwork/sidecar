@@ -79,3 +79,16 @@ func TestCompromiseReachesALossOlderThanTheLogKeeps(t *testing.T) {
 		t.Errorf("a restarted device proposes %d, %v", n, ok)
 	}
 }
+
+// The list of devices says when each was admitted, however long ago.
+func TestDevicesSayWhenOnesTheLogFoldedAwayWereAdmitted(t *testing.T) {
+	loss := newTestConfigOldLoss(t)
+	devices, err := loss.owner.Devices()
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(devices, func(device MemberDevice) bool { return device.SidecarId == loss.stolen.sidecarId })
+	if i < 0 || devices[i].AdmittedAt.UnixMilli() != loss.admittedMs {
+		t.Errorf("the phone in the list: %+v, admitted at %d", devices, loss.admittedMs)
+	}
+}
