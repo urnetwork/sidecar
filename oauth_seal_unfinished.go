@@ -4,7 +4,8 @@
 // activation is missing, as an outage of evs between them leaves it (DESIGN.md §11.12's creation). Nothing was ever
 // written to it, and no reader can tell so: each of the member's devices fails on it, so their connections do not list and
 // their redaction key is neither found nor made. The device that filed it finishes it when it next reads it: the steps
-// resume, and no statement is filed again.
+// resume, and no statement is filed again. Where that device was removed from the network first, nobody places the repo
+// any more, and the member's other devices pass over it (errDeviceSealRepoAbandoned).
 
 package sidecar
 
@@ -42,15 +43,42 @@ func (self *Sidecar) createSecretRepo(ctx context.Context, client *EvsClient, ar
 	}
 }
 
+// The device that filed a repo's RepoCreate left the network before evs placed the repo. That device alone would have
+// placed it, so the repo holds nothing and never will.
+var errDeviceSealRepoAbandoned = errors.New("device seal: the device that filed the repo was removed before the repo was made")
+
 // Whether a read's error says that its repo's creation stopped halfway: gkm has no placement or no group of it, or evs
 // has not activated it.
 func deviceSealRepoHalfMade(err error) bool {
-	return errors.Is(err, errGkmGroupUnformed) || errors.Is(err, ErrGkmKeyMissing) && IsGkmStatus(err, http.StatusNotFound) ||
+	return errors.Is(err, errGkmGroupUnformed) || deviceSealRepoUnplaced(err) ||
 		IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING)
 }
 
+// Whether a read's error says that gkm has no placement of its repo.
+func deviceSealRepoUnplaced(err error) bool {
+	return errors.Is(err, ErrGkmKeyMissing) && IsGkmStatus(err, http.StatusNotFound)
+}
+
+// Whether the device that filed repo's RepoCreate, whose admin row is the earliest that stands, is still of the network.
+func deviceSealRepoFilerStands(state *ConfigState, repo *protocol.AclRepo) bool {
+	createdAt := mailRepoCreatedAt(repo)
+	for _, admin := range repo.GetAdmins() {
+		if !AclRepoAdminStands(admin) || admin.GetAt() != createdAt {
+			continue
+		}
+		filerId, err := IdFromBytes(admin.GetSidecarId())
+		if err != nil {
+			return true
+		}
+		row := state.SidecarRow(filerId)
+		return row != nil && row.GetRevokedAt() == 0
+	}
+	return false
+}
+
 // Finishes repoId's creation where readErr, a read's, says that it stopped halfway, this device filed it, and it has
-// stood so for DeviceSealSettings.RepoFinishWait. Whether it did, or readErr with why it could not.
+// stood so for DeviceSealSettings.RepoFinishWait. Whether it did, or readErr with why it could not. One whose filer was
+// removed is errDeviceSealRepoAbandoned.
 func (self *deviceSealSidecarStore) finishRepo(ctx context.Context, client *EvsClient, repoId Id, readErr error) (bool, error) {
 	if !deviceSealRepoHalfMade(readErr) {
 		if readErr == nil {
@@ -65,7 +93,14 @@ func (self *deviceSealSidecarStore) finishRepo(ctx context.Context, client *EvsC
 	}
 	repo := state.Repo(repoId)
 	ownerId, err := IdFromBytes(repo.GetOwnerMemberId())
-	if err != nil || repo.GetKind() != protocol.RepoKind_REPO_KIND_SECRET || deviceSealRepoDeleted(repo) || !aclRepoCreatedBy(repo, identity.SidecarId) {
+	if err != nil || repo.GetKind() != protocol.RepoKind_REPO_KIND_SECRET || deviceSealRepoDeleted(repo) {
+		return false, nil
+	}
+	if !aclRepoCreatedBy(repo, identity.SidecarId) {
+		// a group unformed holds nothing as it is, and evs says keying of a repo that arrives in a move too
+		if deviceSealRepoUnplaced(readErr) && !deviceSealRepoFilerStands(state, repo) {
+			return false, fmt.Errorf("%w: %w", errDeviceSealRepoAbandoned, readErr)
+		}
 		return false, nil
 	}
 	settings := DefaultDeviceSealSettings()

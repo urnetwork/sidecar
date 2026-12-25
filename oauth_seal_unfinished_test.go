@@ -43,12 +43,8 @@ func TestDeviceSealRepoFinishedByItsCreator(t *testing.T) {
 			writer.WriteHeader(http.StatusForbidden)
 		}
 	}), newEvsTestStore(t))
-	storeOn := func(sidecarId Id) *deviceSealSidecarStore {
-		core := &Sidecar{clock: test.clock, identity: &SidecarIdentity{NetworkId: net.networkId, SidecarId: sidecarId}}
-		core.configFollower.Store(&SidecarConfigFollower{state: NewMonitorValue(SidecarConfigFollowerStanding), client: config, cancel: func() {}})
-		return &deviceSealSidecarStore{sidecar: core}
-	}
-	creator, other := storeOn(net.owner.sidecarId), storeOn(testConfigId("another device of the member"))
+	creator := newTestDeviceSealRepoStore(test.clock, config, net.owner.sidecarId)
+	other := newTestDeviceSealRepoStore(test.clock, config, testConfigId("another device of the member"))
 	unplaced := fmt.Errorf("%w: gkm has no placement of the repo yet: %w", ErrGkmKeyMissing, &GkmError{Status: http.StatusNotFound})
 	wait := DefaultDeviceSealSettings().RepoFinishWait
 
@@ -135,6 +131,54 @@ func TestDeviceSealRepoFinishedByItsCreator(t *testing.T) {
 	}
 	if created := test.gkm.created; len(created) != 2 || created[1].RepoId != stoppedId {
 		t.Errorf("gkm made %+v", created)
+	}
+}
+
+// The repos of one device of config's network, on the state config follows.
+func newTestDeviceSealRepoStore(clock Clock, config *ConfigClient, sidecarId Id) *deviceSealSidecarStore {
+	core := &Sidecar{clock: clock, identity: &SidecarIdentity{NetworkId: config.args.NetworkId, SidecarId: sidecarId}}
+	core.configFollower.Store(&SidecarConfigFollower{state: NewMonitorValue(SidecarConfigFollowerStanding), client: config, cancel: func() {}})
+	return &deviceSealSidecarStore{sidecar: core}
+}
+
+// A phone filed a secret repo while evs was away, and was removed from the network before it placed it. Nobody makes the
+// repo any more, so the member's laptop passes over it and lists what else there is. While the phone stands it may yet
+// finish the repo, and no other failure of a read says that a repo holds nothing.
+func TestDeviceSealRepoOfARemovedDevice(t *testing.T) {
+	net := newTestConfigNet(t)
+	memberId, phone := net.consentedMember("a member of two devices")
+	laptop := net.device("the member's laptop", memberId)
+	net.admitDevice(phone, laptop, 0)
+	repoId := testConfigId("filed by the phone as evs went away")
+	net.mustPost(phone, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{Header: net.header(), RepoId: repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_SECRET})
+	config := &ConfigClient{args: &ConfigClientArgs{NetworkId: net.networkId}, cancel: func() {}}
+	config.configLog.Store(net.log)
+	requestCount := 0
+	test := newEvsTestClient(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) { requestCount += 1 }), newEvsTestStore(t))
+	store := newTestDeviceSealRepoStore(test.clock, config, laptop.sidecarId)
+	unplaced := fmt.Errorf("%w: gkm has no placement of the repo yet: %w", ErrGkmKeyMissing, &GkmError{Status: http.StatusNotFound})
+
+	if finished, err := store.finishRepo(t.Context(), test.client, repoId, unplaced); finished || err != nil {
+		t.Fatalf("beside a phone that may finish it, the repo answered %t, %v", finished, err)
+	}
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(phone, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
+	config.configLog.Store(net.log)
+	if finished, err := store.finishRepo(t.Context(), test.client, repoId, unplaced); finished || !connectionRepoHoldsNone(err) || !errors.Is(err, ErrGkmKeyMissing) {
+		t.Errorf("once the phone was removed, the repo answered %t, %v", finished, err)
+	}
+	for _, readErr := range []error{
+		nil,
+		ErrGkmKeyMissing,
+		&EvsError{Status: http.StatusServiceUnavailable},
+		// what evs says of a repo that arrives in a move, too
+		&EvsError{Status: http.StatusConflict, Code: protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING},
+	} {
+		if finished, err := store.finishRepo(t.Context(), test.client, repoId, readErr); finished || err != nil {
+			t.Errorf("a read that ended with %v answered %t, %v", readErr, finished, err)
+		}
+	}
+	if requestCount != 0 {
+		t.Errorf("the laptop asked evs %d times for a repo of the phone's", requestCount)
 	}
 }
 
