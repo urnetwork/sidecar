@@ -368,6 +368,8 @@ func (self *ThreadStore) reconcileTemplates(ctx context.Context, all []*template
 		return false, syncErr
 	}
 	wrote := false
+	// Files one version. A thread the store refuses, as one whose file's name holds a value the person hides, is left out
+	// by itself: nothing about it changes at the next look, and it would keep every thread after it from being filed.
 	put := func(thread *Thread, replaces *ThreadVersion) error {
 		if !current() {
 			return ErrThreadVaultUnavailable
@@ -382,7 +384,9 @@ func (self *ThreadStore) reconcileTemplates(ctx context.Context, all []*template
 			}
 		}
 		var notify func()
-		if _, err := self.putWithLock(ctx, &notify, &ThreadPutArgs{Thread: thread, Replaces: replaces, Source: RecordSourceObserved}); err != nil {
+		if _, err := self.putWithLock(ctx, &notify, &ThreadPutArgs{Thread: thread, Replaces: replaces, Source: RecordSourceObserved}); errors.Is(err, ErrThreadInvalid) {
+			return nil
+		} else if err != nil {
 			return err
 		}
 		wrote = true
