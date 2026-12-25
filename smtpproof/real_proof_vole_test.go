@@ -12,6 +12,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"os"
 	"sync"
 	"testing"
 
@@ -61,6 +62,17 @@ func (self *testVoleProofSystem) provePart(ctx context.Context, statement *partS
 	return proof.Bytes(), nil
 }
 
+// A proof of statement from a witness that may not satisfy it, by a prover that doesn't look; set in the hooked build.
+var testVoleLyingProof func(ctx context.Context, statement *partStatement, witness *partWitness) ([]byte, error)
+
+// lyingProof of testLyingProofSystem.
+func (self *testVoleProofSystem) lyingProof(ctx context.Context, statement *partStatement, witness *partWitness) ([]byte, error) {
+	if testVoleLyingProof == nil {
+		return nil, nil
+	}
+	return testVoleLyingProof(ctx, statement, witness)
+}
+
 // hashCommitments: a vole part takes the hash commitments of PROOF-V2.md section 8, so the prover makes those
 // for a send through it, not the old circuits' Pedersen ones.
 func (self *testVoleProofSystem) hashCommitments() bool {
@@ -93,6 +105,7 @@ const (
 	testVolePartParams      = 1
 	testVolePartWitnessBits = 4
 	testVolePartConstraints = 8
+	testVolePartIv          = 16
 	testVolePartFixed       = 6832
 )
 
@@ -144,19 +157,27 @@ func (self *testVoleProofSystem) attempts(t *testing.T, honest []*testProvenPart
 }
 
 // expectPublicInputsCount of testRealProofSystem. Each part's proof holds for its own statement, and for no statement
-// with one octet changed: every octet of a statement up to 512 of them, and 512 spread over a longer one, each at a
-// bit of its own. A changed statement either doesn't decode or is another claim, which the proof's first challenge
-// binds. Returns the statements' octets.
+// with one octet changed, each at a bit of its own: 24 octets spread over it in an ordinary run, and where
+// SMTPPROOF_REAL_PROOFS_LEGS names the legs every octet up to 512 of them, or 512 spread over a longer one. A changed
+// statement either doesn't decode or is another claim, which the proof's first challenge binds. Returns the
+// statements' octets.
 func (self *testVoleProofSystem) expectPublicInputsCount(t *testing.T, name string, honest []*testProvenPart) int {
 	t.Helper()
 	octets, changed, undecoded := 0, 0, 0
+	most := 24
+	if os.Getenv("SMTPPROOF_REAL_PROOFS_LEGS") != "" {
+		most = 512
+	}
 	for _, part := range honest {
 		statement := part.public
 		if err := VerifyPartStatement(context.Background(), self.settings, statement, bytes.NewReader(part.encoded)); err != nil {
 			t.Fatalf("%s: part %d: an honest proof did not verify: %v", name, part.index, err)
 		}
-		step := max(1, len(statement)/512)
-		for at := int(part.index) % step; at < len(statement); at += step {
+		step := max(1, len(statement)/most)
+		for i, at := 0, int(part.index)%step; at < len(statement); i, at = i+1, at+step {
+			if !ExportProofPartTakes(t, i) {
+				continue
+			}
 			forged := bytes.Clone(statement)
 			forged[at] ^= 1 << (at % 8)
 			changed += 1

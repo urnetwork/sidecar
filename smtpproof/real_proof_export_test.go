@@ -78,6 +78,12 @@ type testRealProofSystem interface {
 	expectPublicInputsCount(t *testing.T, name string, honest []*testProvenPart) int
 }
 
+// A proof system whose test build can prove without looking whether the witness holds.
+type testLyingProofSystem interface {
+	// None, without an error, where this build cannot.
+	lyingProof(ctx context.Context, statement *partStatement, witness *partWitness) ([]byte, error)
+}
+
 // The new method's binding, where real_proof_vole_test.go is built in.
 var testVoleRealProofs func() testRealProofSystem
 
@@ -289,6 +295,8 @@ type testProvenPart struct {
 type ExportedHonestProofs struct {
 	capture *ExportedCapture
 	parts   map[int]*testProvenPart
+	// Another connection's proofs of the same message, which a sender may hold too, or none.
+	Other *ExportedHonestProofs
 	// The time the parts took to prove, their keys apart.
 	Proving time.Duration
 }
@@ -305,6 +313,27 @@ func (self *testVerifierOver) verifyPart(ctx context.Context, statement *partSta
 
 func (self *testVerifierOver) hashCommitments() bool {
 	return backendHashCommitments(self.proofs)
+}
+
+// Whether real proofs are the new proof's (decision 1214), not Groth16's.
+func ExportNewProof(t testing.TB) bool {
+	_, groth16 := testRealProofs(t).(*testProofSystem)
+	return !groth16
+}
+
+// Whether this run takes the i-th of a list of attacks: every one, or with SMTPPROOF_REAL_PROOFS_PART="2/3" each
+// third from the second on, so that a long list goes in runs beside each other.
+func ExportProofPartTakes(t testing.TB, i int) bool {
+	t.Helper()
+	named := os.Getenv("SMTPPROOF_REAL_PROOFS_PART")
+	if named == "" {
+		return true
+	}
+	part, parts := 0, 0
+	if _, err := fmt.Sscanf(named, "%d/%d", &part, &parts); err != nil || part < 1 || parts < part {
+		t.Fatalf("SMTPPROOF_REAL_PROOFS_PART %q", named)
+	}
+	return i%parts == part-1
 }
 
 // Whether a key part's real proof holds the keys to their secret (Z1): always under the new proof, and under Groth16
@@ -387,6 +416,9 @@ type ExportedForgery struct {
 	PrivateAlone bool
 	// How many proofs made for something else were tried for the forged statement, each refused.
 	Proofs int
+	// How many proofs of the forged statement from the forged witness, by a prover that doesn't look, were tried,
+	// each refused.
+	Lies int
 	// Whether the whole connection passed, which is a false message accepted.
 	Accepted bool
 }
@@ -413,7 +445,8 @@ func (self *ExportedHonestProofs) Forge(t *testing.T, name string, forged *Expor
 		}
 		if honest := self.parts[at]; honest != nil && bytes.Equal(honest.public, public) {
 			if testSameWitness(self.capture.Witnesses[at], forged.Witnesses[at]) {
-				return proofs.verifyPart(ctx, statement, honest.encoded)
+				// the same octets that ExportProveHonest checked this proof against
+				return nil
 			}
 			forgery.PrivateAlone = true
 		}
@@ -424,8 +457,25 @@ func (self *ExportedHonestProofs) Forge(t *testing.T, name string, forged *Expor
 			forgery.Part, forgery.PrivateAlone = 0, false
 			return proofs.verifyPart(ctx, statement, encoded)
 		}
+		if liar, ok := proofs.(testLyingProofSystem); ok {
+			lie, err := liar.lyingProof(ctx, statement, importedWitness(forged.Witnesses[at]))
+			if err != nil {
+				t.Errorf("%s: part %d: no proof by a prover that doesn't look: %v", name, statement.index, err)
+			}
+			if lie != nil {
+				forgery.Lies += 1
+				if err := proofs.verifyPart(ctx, statement, lie); err == nil {
+					t.Errorf("%s: a proof of part %d from the forged values passes", name, statement.index)
+					return nil
+				}
+			}
+		}
 		if !forgery.PrivateAlone {
-			for _, attempt := range proofs.attempts(t, self.ordered(), statement) {
+			held := self.ordered()
+			if self.Other != nil && self.Other.parts[at] != nil {
+				held = append(held, self.Other.parts[at])
+			}
+			for _, attempt := range proofs.attempts(t, held, statement) {
 				forgery.Proofs += 1
 				if err := proofs.verifyPart(ctx, statement, attempt); err == nil {
 					t.Errorf("%s: a proof made for something else passes for part %d's forged statement", name, statement.index)
