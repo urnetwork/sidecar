@@ -1039,6 +1039,10 @@ func newUrDaemon(ctx context.Context, cli *urCli, unit bool, settings *sidecar.D
 
 // Runs the daemon until ctx ends, Close, or an auto-spawned daemon's idle exit.
 func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr error) {
+	// what it starts is the person's, also where an agent's shell started it
+	if err := sidecar.DropAgentMarks(); err != nil {
+		return err
+	}
 	// last, once this daemon has closed all it held: what starts the next where the app is to run in the background
 	var signIn *urDaemonSignIn
 	defer func() {
@@ -1339,6 +1343,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 			}, urFileFolderNative)
 			runningLock.Lock()
 			runningSidecars[running] = true
+			tunes.Serve(running)
 			runningLock.Unlock()
 			// an executed drop deletes the restore points' copies of what only its listed versions held (D-CORE-19)
 			if _, err := restorePoints.AddDropHolder(running); err != nil {

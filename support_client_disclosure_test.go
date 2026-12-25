@@ -118,7 +118,7 @@ func TestSupportQueuedScopeUsesVerifiedRecipients(t *testing.T) {
 					t.Fatal(err)
 				}
 				policy = bytes.Replace(policy, []byte(`"custody": [`), []byte(`"support": `+string(line)+",\n  "+`"custody": [`), 1)
-				signature := testAttestSign(t, attest.keys.policy, ComputePolicyNamespace, policy)
+				signature := testAttestSign(t, attest.keys.release, ComputePolicyNamespace, policy)
 				if _, err := store.Offer(policy, signature); err != nil {
 					t.Fatal(err)
 				}

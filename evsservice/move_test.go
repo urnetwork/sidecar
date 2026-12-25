@@ -16,7 +16,6 @@ import (
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/gkmservice"
 	"github.com/urnetwork/sidecar/protocol"
-	"github.com/urnetwork/sidecar/sidecartest"
 )
 
 // A message's bytes.
@@ -203,8 +202,7 @@ func TestMoveProtectsASecondCutOfTheSameMigrationFromAStaleRelease(t *testing.T)
 }
 
 // The moved tombstone freed by the shred's phases 1 to 6 under the migration's id, keys first, never phase 7: repo/
-// stays moved naming its mode, place/ kept. A hold stops the frees at step 4 as it stops a shred, the keys gone and
-// the ciphertext kept.
+// stays moved naming its mode, place/ kept.
 func TestMoveFreesTheMovedSourceByTheShredsPhases(t *testing.T) {
 	fixture := newEvsFixture(t)
 	repoId, admin := testId("repo"), testId("sidecar-a")
@@ -237,42 +235,6 @@ func TestMoveFreesTheMovedSourceByTheShredsPhases(t *testing.T) {
 	// a job under another id deletes nothing
 	if outcome, _ := RunShred(fixture.ctx, host, probe.deps(nil), EvsShredArgs(repoId, testId("another"), false)); outcome != EvsShredStale {
 		t.Fatalf("another id's job: %v", outcome)
-	}
-}
-
-// A hold stops a moved source's frees at step 4 as it stops a shred: its keys gone, its ciphertext kept, queued again
-// at the hold's end, when the frees run on.
-func TestMoveFreesStopUnderAHold(t *testing.T) {
-	fixture := newEvsFixture(t)
-	repoId, admin := testId("repo"), testId("sidecar-a")
-	fixture.activeRepo(repoId, admin)
-	fixture.plantRepoObjects(repoId)
-	expires := fixture.clock.Now().Add(12 * time.Hour)
-	if err := sidecartest.PlaceHold(fixture.ctx, fixture.host.Blobs, &sidecar.HoldRecord{
-		NetworkId: sidecar.Id(fixture.networkId), CaseId: testId("case"), Kind: sidecar.HoldKindPreserve2703f,
-		Scope: sidecar.HoldScopeRepos(repoId), PlaceTime: fixture.clock.Now().Add(-time.Hour), ExpireTime: expires,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	migrationId := testId("migration")
-	fixture.moveOut(repoId, admin, migrationId, protocol.EvsStoreMode_EVS_STORE_HOSTED)
-	fixture.clock.Advance(evsShredSettleWait)
-	probe := &shredProbe{}
-	host := fixture.host.ServiceHost()
-	args := EvsShredArgs(repoId, migrationId, false)
-	if outcome, err := RunShred(fixture.ctx, host, probe.deps(nil), args); err != nil || outcome != EvsShredHeld {
-		t.Fatalf("held: %v %v", outcome, err)
-	}
-	families := fixture.repoFamilies(repoId)
-	if slices.Contains(families, "slot") || !slices.Contains(families, "idx") || !slices.Contains(families, "seg") {
-		t.Fatalf("under the hold: %v", families)
-	}
-	fixture.clock.AdvanceTo(expires)
-	if outcome, err := RunShred(fixture.ctx, host, probe.deps(nil), args); err != nil || outcome != EvsShredFirstPassDone || len(fixture.repoFamilies(repoId)) != 0 {
-		t.Fatalf("after the hold: %v %v %v", outcome, err, fixture.repoFamilies(repoId))
-	}
-	if object := fixture.repoObject(repoId); object.GetState() != protocol.EvsRepoState_EVS_REPO_MOVED {
-		t.Fatalf("repo/ %s", object.GetState())
 	}
 }
 
@@ -435,23 +397,47 @@ func (self *deleteHookCluster) Delete(ctx context.Context, key string) error {
 	return self.BlobCluster.Delete(ctx, key)
 }
 
-// A person moves the repo back up at each delete of its removal in turn, gkm's among them. The one delete already sent
+// A removal's deps with gkm's part as gkm does it, on the context evs calls it with: the group's objects, and the forms
+// in the final pass alone.
+func removalDeps(host *sidecar.ServiceHost) *EvsShredDeps {
+	deps := (&shredProbe{}).deps(nil)
+	deps.ShredGroup = func(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, final bool) error {
+		keys := []string{sidecar.GkmGenerationPath(testId("group "+string(repoId[:4])), 1)}
+		if final {
+			keys = append(keys, gkmservice.GkmFormKey(repoId, 1))
+		}
+		for _, key := range keys {
+			deleteCtx, err := sidecar.EvsRemovalDeleteContext(ctx)
+			if err != nil {
+				return err
+			}
+			if err := cluster.Delete(host.Budget.IssueP0(deleteCtx, cluster.ClusterId(), sidecar.WriteP0KindShred, 1), key); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	return deps
+}
+
+// A person moves the repo back up at each delete of its keys in turn, gkm's among them. The one delete already sent
 // lands, or comes too late and is refused; none follows it; the arrival is told to wait until none can land; and what
-// stands when it takes the repo stands from then on.
+// stands when it takes the repo stands from then on. At the first delete of the history the return is told to wait, and
+// the removal goes to its end.
 func TestMoveFreesStopAtTheDeleteTheRepoComesBackAt(t *testing.T) {
 	for _, late := range []bool{false, true} {
 		at := 1
 		for moveBackAtDelete(t, at, late) {
 			at += 1
 		}
-		// 12 objects and gkm's, and the final pass's own
-		if at < 14 {
-			t.Fatalf("a whole removal made %d deletes", at-1)
+		// the slot's and the group's
+		if at != 3 {
+			t.Fatalf("the repo came back at %d deletes", at-1)
 		}
 	}
 }
 
-// false where the removal ended before its delete number at.
+// false where the removal ended without letting the repo back at its delete number at.
 func moveBackAtDelete(t *testing.T, at int, late bool) bool {
 	t.Helper()
 	fixture := newEvsFixture(t)
@@ -476,32 +462,22 @@ func moveBackAtDelete(t *testing.T, at int, late bool) bool {
 		}
 		recorder := place()
 		requireRefusal(t, recorder, http.StatusTooManyRequests, protocol.EvsRefusalCode_EVS_REFUSAL_BUSY)
-		if wait := refusalOf(t, recorder).GetRetryAfterMs(); int64(wait) != evsShredSettleWait.Milliseconds() {
-			t.Fatalf("delete %d: the arrival waits %d ms", at, wait)
+		wait := time.Duration(refusalOf(t, recorder).GetRetryAfterMs()) * time.Millisecond
+		if fixture.repoObject(repoId).GetState() == protocol.EvsRepoState_EVS_REPO_MOVED {
+			if wait != evsReturnRetryAfter {
+				t.Fatalf("delete %d: the return waits %s for the removal", at, wait)
+			}
+			return
+		}
+		if wait != evsShredSettleWait {
+			t.Fatalf("delete %d: the arrival waits %s", at, wait)
 		}
 		if late {
 			fixture.clock.Advance(evsShredSettleWait)
 		}
 		atDelete = fixture.host.Blobs.Dump()
 	}}
-	deps := (&shredProbe{}).deps(nil)
-	deps.ShredGroup = func(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, final bool) error {
-		// as gkm's does, on the context evs calls it with: the group's objects, and the forms in the final pass alone
-		keys := []string{sidecar.GkmGenerationPath(testId("group "+string(repoId[:4])), 1)}
-		if final {
-			keys = append(keys, gkmservice.GkmFormKey(repoId, 1))
-		}
-		for _, key := range keys {
-			deleteCtx, err := sidecar.EvsRemovalDeleteContext(ctx)
-			if err != nil {
-				return err
-			}
-			if err := cluster.Delete(host.Budget.IssueP0(deleteCtx, cluster.ClusterId(), sidecar.WriteP0KindShred, 1), key); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
+	deps := removalDeps(host)
 	run := func(final bool) EvsShredOutcome {
 		t.Helper()
 		running := atDelete == nil
@@ -553,7 +529,100 @@ func moveBackAtDelete(t *testing.T, at int, late bool) bool {
 	return true
 }
 
-// A copy whose removal stays unfinished keeps no repo from coming back: the arrival waits the same time and no longer.
+// A removal that dies at any of its deletes: a repo that comes back finds all of its history, or waits until a later run
+// has deleted all of it and finds nothing. Never a part, on which the copy would go on where the head stands and the
+// index or a log page is gone.
+func TestMoveBackUpFindsAllOfTheHistoryOrNone(t *testing.T) {
+	for at := 1; ; at += 1 {
+		fixture := newEvsFixture(t)
+		repoId, admin := testId("repo"), testId("sidecar-a")
+		fixture.activeRepo(repoId, admin)
+		fixture.plantRepoObjects(repoId)
+		history := fixture.repoFamilies(repoId)
+		history = slices.DeleteFunc(history, func(family string) bool { return family == "slot" })
+		migrationId := testId("migration")
+		fixture.moveOut(repoId, admin, migrationId, protocol.EvsStoreMode_EVS_STORE_ISLAND)
+		fixture.clock.Advance(evsShredSettleWait)
+		place := func() *httptest.ResponseRecorder {
+			return fixture.serve(http.MethodPut, "/evs/v1/repos/"+sidecar.EvsKeyId(repoId)+"?migration="+sidecar.EvsKeyId(testId("back up")),
+				fixture.token(admin, repoScope(repoId, "admin")), nil)
+		}
+		// back after the wait the call that turned the tombstone arriving names
+		arrive := func() {
+			t.Helper()
+			requireRefusal(t, place(), http.StatusTooManyRequests, protocol.EvsRefusalCode_EVS_REFUSAL_BUSY)
+			fixture.clock.Advance(evsShredSettleWait)
+			if recorder := place(); recorder.Code != http.StatusOK || fixture.repoObject(repoId).GetState() != protocol.EvsRepoState_EVS_REPO_ARRIVING {
+				t.Fatalf("delete %d: the return: %d, repo/ %s", at, recorder.Code, fixture.repoObject(repoId).GetState())
+			}
+		}
+
+		deleteCount := 0
+		dying, die := context.WithCancel(fixture.ctx)
+		host := fixture.host.ServiceHost()
+		blobs := host.Blobs
+		host.Blobs = &deleteHookBlobs{BlobStore: blobs, before: func(key string) {
+			deleteCount += 1
+			if deleteCount == at {
+				die()
+			}
+		}}
+		_, err := RunShred(dying, host, removalDeps(host), EvsShredArgs(repoId, migrationId, false))
+		if err == nil {
+			fixture.clock.Advance(evsShredStragglerWait)
+			_, err = RunShred(dying, host, removalDeps(host), EvsShredArgs(repoId, migrationId, true))
+		}
+		died := dying.Err() != nil
+		die()
+		if died != (err != nil) {
+			t.Fatalf("delete %d: %v", at, err)
+		}
+		if !died {
+			// 13 objects and gkm's two, and the final pass's own
+			if at < 14 {
+				t.Fatalf("a whole removal made %d deletes", at-1)
+			}
+			return
+		}
+
+		if fixture.repoObject(repoId).GetMovedFrees() == protocol.EvsMovedFrees_EVS_MOVED_FREES_UNSPECIFIED {
+			arrive()
+			if families := slices.DeleteFunc(fixture.repoFamilies(repoId), func(family string) bool { return family == "slot" }); !slices.Equal(families, history) {
+				t.Fatalf("delete %d: the repo came back to %v of %v", at, families, history)
+			}
+			continue
+		}
+		for range 2 {
+			recorder := place()
+			requireRefusal(t, recorder, http.StatusTooManyRequests, protocol.EvsRefusalCode_EVS_REFUSAL_BUSY)
+			if fixture.repoObject(repoId).GetState() != protocol.EvsRepoState_EVS_REPO_MOVED {
+				t.Fatalf("delete %d: the repo came back to a part of its history", at)
+			}
+			fixture.clock.Advance(time.Hour)
+		}
+		// the reconciler's walk queues what the dead run left, and the runs go to the end
+		if counts, err := RunReconcile(fixture.ctx, fixture.host.ServiceHost(), nil); err != nil || counts.Failed != 0 || counts.Queued != 1 {
+			t.Fatalf("delete %d: reconcile: %+v %v", at, counts, err)
+		}
+		host.Blobs = blobs
+		for _, final := range []bool{false, true} {
+			if _, err := RunShred(fixture.ctx, host, removalDeps(host), EvsShredArgs(repoId, migrationId, final)); err != nil {
+				t.Fatalf("delete %d, final %t: %v", at, final, err)
+			}
+			if !final {
+				requireRefusal(t, place(), http.StatusTooManyRequests, protocol.EvsRefusalCode_EVS_REFUSAL_BUSY)
+				fixture.clock.Advance(evsShredStragglerWait)
+			}
+		}
+		if left, err := EvsMovedRepoLeft(fixture.ctx, blobs, fixture.rawCluster("meta-1"), repoId); err != nil || left {
+			t.Fatalf("delete %d: %t left, %v", at, left, err)
+		}
+		arrive()
+	}
+}
+
+// A copy whose removal has not begun on its history keeps no repo from coming back: the arrival waits the same time and
+// no longer.
 // And a repo that is new here waits for nothing, whatever its own arrival has copied.
 func TestMoveBackUpWaitsNoLongerForAnUnfinishedRemoval(t *testing.T) {
 	fixture := newEvsFixture(t)

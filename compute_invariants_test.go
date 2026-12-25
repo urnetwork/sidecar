@@ -591,7 +591,7 @@ var computeInvariantMatrix = []*computeInvariant{
 				area:      "ATTEST",
 				point:     "a ticket current for 72 hours from its start, never past its batch's expiry or the policy's not_after; a newer version seen stops remote work",
 				pkg:       ".",
-				tests:     []string{"TestTicketReleasedHonoredFor72Hours", "TestTicketBatchPastFourteenDaysRefused", "TestTicketNeverCarriesPolicyPastNotAfter", "TestNewerVersionSeenStopsRemoteWork"},
+				tests:     []string{"TestTicketReleasedHonoredFor72Hours", "TestTicketBatchPastThirtyFiveDaysRefused", "TestTicketNeverCarriesPolicyPastNotAfter", "TestNewerVersionSeenStopsRemoteWork"},
 				milestone: computeMilestoneM12a,
 				task:      "ATTEST-M12-01",
 			},

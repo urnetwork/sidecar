@@ -138,7 +138,7 @@ var computeCustodyTable = []*computeCustodyRow{
 	{
 		key:       "unreleased freshness tickets",
 		designKey: "Unreleased freshness tickets",
-		holder:    "a ticket host apart from the policy's serving path and the broker, which posts each on its day (§5.4)",
+		holder:    "the release Mac, apart from the policy's serving path and the broker, which posts each on its day (§5.4)",
 		misuse:    "whoever takes it and the serving path both: a revocation withheld up to 14 days",
 		held:      computeCustodyHeldOffDevice,
 		area:      "ATTEST",

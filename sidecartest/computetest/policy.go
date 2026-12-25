@@ -2,16 +2,14 @@
 // keys, for ATTEST, CTRUST, INFER, SRCH and ENC, built through ATTEST's own types and signers, never a copy of the
 // format, so a format change reaches the fake at once:
 //
-//	keys      FakePolicyKeys, every key from the fake's seed: a test release key that certifies a test compute-policy
-//	          key for ur-compute-policy alone and a test staging key for ur-compute-policy-staging alone, each
-//	          certificate valid CertificateLifetime from CertificateBackdate before the fake's start; and, for the
-//	          refusals, a release key no build pins, which certifies the compute-policy key too (Uncertified)
+//	keys      FakePolicyKeys, every key from the fake's seed: test release keys, one of each kind, the build
+//	          machine's pair, and, for the refusals, a pair no build pins
 //	policies  NewPolicy, a whole policy at a version in ATTEST's ComputePolicy, every line synthetic, which a test edits
 //	          as it needs: its not_after, its profiles and model ids, its disclosures, direct, search and services
 //	          lines, a revocation; Document writes its bytes, ATTEST's own JSON names with no null, and Sign signs them
-//	          through ATTEST's SSHSIG signer, by the compute-policy key, the staging key, a key the release key did not
-//	          certify, the bare key or the release key itself (FakePolicySigner)
-//	tickets   NewBatch, a sitting's batch through ATTEST's ComputePolicyTicket and SignComputePolicyTicket: one ticket
+//	          through ATTEST's ComputePolicySigningKeys at the fake's clock, under either namespace, by one key of the
+//	          two alone or by the pair no build pins (FakePolicySigner)
+//	tickets   NewBatch, a sitting's batch through ATTEST's ComputePolicyTicket, all signed as one sitting: one ticket
 //	          for each UTC day from the day after the sitting until the batch's expiry, TicketBatchMaxLifetime after
 //	          the sitting, a revocation's first ticket starting at the sitting, each window TicketMaxWindow cut to the
 //	          expiry, so the edges §5.4's bounds sit at are the defaults; a test asks for a longer window or batch to
@@ -22,9 +20,9 @@
 //	          policy and every ticket naming it, as a breached serving path would hold a revocation off
 //
 // The bounds are the verifier's to enforce, by ATTEST's AttestSettings, which the fake's settings carry: the fake only
-// makes their edges. A production build trusts none of these keys: its verifier pins the release key alone
+// makes their edges. A production build trusts none of these keys: its verifier pins the release's alone
 // (attest_policy_root.go). policy_testhooks.go, under sidecar_testhooks, gives the verifier a test build pins the test
-// release key in, and a device's policy store, gate and fetcher over it.
+// release keys in, and a device's policy store, gate and fetcher over it.
 //
 // Safe for concurrent use: the fake's keys and settings are fixed once it is built, and the host keeps its state under
 // stateLock.
@@ -34,7 +32,6 @@ package computetest
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
@@ -47,8 +44,7 @@ import (
 	"sync"
 	"time"
 
-	"golang.org/x/crypto/ssh"
-
+	"github.com/urnetwork/connect/releasesig"
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/sidecartest"
 )
@@ -66,18 +62,18 @@ var (
 type FakePolicySigner string
 
 const (
-	// The compute-policy key, certified by the test release key for ur-compute-policy, under that namespace: a good
-	// production policy's signer.
+	// Both test release keys, under ur-compute-policy: a good production policy's signer.
 	FakePolicySignerPolicy FakePolicySigner = "policy"
-	// The staging key, certified for ur-compute-policy-staging, under that namespace: a staging policy's signer.
+	// Both of the build machine's test keys, under ur-compute-policy: it signs a list again and a note a night.
+	FakePolicySignerBuilder FakePolicySigner = "builder"
+	// The same keys, under ur-compute-policy-staging: a staging policy's signer.
 	FakePolicySignerStaging FakePolicySigner = "staging"
-	// The compute-policy key certified by a release key no build pins, under ur-compute-policy: a key the release key
-	// did not certify.
-	FakePolicySignerUncertified FakePolicySigner = "uncertified"
-	// The compute-policy key with no certificate, under ur-compute-policy.
-	FakePolicySignerBare FakePolicySigner = "bare"
-	// The test release key itself, under ur-compute-policy: a release signature presented as a policy.
-	FakePolicySignerRelease FakePolicySigner = "release"
+	// Both keys of the pair no build pins, under ur-compute-policy.
+	FakePolicySignerOther FakePolicySigner = "other"
+	// The test release's Ed25519 key alone, under ur-compute-policy.
+	FakePolicySignerEd25519 FakePolicySigner = "ed25519"
+	// The test release's ML-DSA-87 key alone, under ur-compute-policy.
+	FakePolicySignerMlDsa87 FakePolicySigner = "ml-dsa-87"
 )
 
 // The ids §2.8's table lists, each a disclosure NewPolicy carries at version 1: identifiers of the format.
@@ -94,17 +90,10 @@ var FakePolicyDisclosureIds = []string{
 // The fake's settings (QD-702).
 type FakeComputePolicySettings struct {
 	// ATTEST's settings, whose format limits and §5.4 bounds the fake makes its edges at and its verifier and devices
-	// enforce: each batch TicketBatchMaxLifetime long, each window TicketMaxWindow, each certificate inside
-	// CertificateMaxValidity. Nil takes DefaultAttestSettings.
+	// enforce: each batch TicketBatchMaxLifetime long, each window TicketMaxWindow. Nil takes DefaultAttestSettings.
 	Attest *sidecar.AttestSettings
 	// How long a policy is current from its signing, its not_after: 90 days, §5.4's.
 	PolicyLifetime time.Duration
-	// How long a test key's certificate is valid: 364 days, inside ATTEST's CertificateMaxValidity of a year, so a
-	// device takes it.
-	CertificateLifetime time.Duration
-	// How long before the fake's start a certificate's validity begins: 30 days, so a sitting a test dates before its
-	// clock's start still verifies.
-	CertificateBackdate time.Duration
 	// How long a default measurement profile passes from the fake's start: 180 days, a reading, two policies' lives.
 	ProfileLifetime time.Duration
 	// The grace each default disclosure carries, in days: 14, §2.8's; a test sets 0 for a change that widens who reads.
@@ -116,8 +105,6 @@ func DefaultFakeComputePolicySettings() *FakeComputePolicySettings {
 	return &FakeComputePolicySettings{
 		Attest:              sidecar.DefaultAttestSettings(),
 		PolicyLifetime:      90 * 24 * time.Hour,
-		CertificateLifetime: 364 * 24 * time.Hour,
-		CertificateBackdate: 30 * 24 * time.Hour,
 		ProfileLifetime:     180 * 24 * time.Hour,
 		DisclosureGraceDays: 14,
 	}
@@ -137,42 +124,31 @@ type FakeComputePolicyArgs struct {
 
 // The test keys, every one from the fake's seed (see the file header's keys row).
 type FakePolicyKeys struct {
-	// The test release key, which a test build's verifier pins (FakeComputePolicy.Verifier) and no shipped build does.
-	Release ssh.Signer
-	// A release key no build pins.
-	OtherRelease ssh.Signer
-	// The compute-policy key and the staging key, bare.
-	PolicyKey  ssh.Signer
-	StagingKey ssh.Signer
-	// The compute-policy key with its certificate by Release for ur-compute-policy alone.
-	Policy ssh.Signer
-	// The staging key with its certificate by Release for ur-compute-policy-staging alone.
-	Staging ssh.Signer
-	// The compute-policy key with a certificate by OtherRelease for ur-compute-policy: a key the release key did not
-	// certify.
-	Uncertified ssh.Signer
+	// The test release keys, which a test build's verifier pins (FakeComputePolicy.Verifier) and no shipped build does.
+	Release *sidecar.ComputePolicySigningKeys
+	// The build machine's test pair, which a test build's verifier pins as such.
+	Builder *sidecar.ComputePolicySigningKeys
+	// A pair no build pins.
+	OtherRelease *sidecar.ComputePolicySigningKeys
 }
 
-// The test release key as RELEASE-KEY.pub would write it, one authorized_keys line.
-func (self *FakePolicyKeys) ReleaseLine() []byte {
-	return ssh.MarshalAuthorizedKey(self.Release.PublicKey())
-}
-
-// The key signer names and the namespace it signs under.
-func (self *FakePolicyKeys) signer(signer FakePolicySigner) (ssh.Signer, string, error) {
+// The keys signer names, the kind it signs with alone or "" for both, and the namespace it signs under.
+func (self *FakePolicyKeys) signer(signer FakePolicySigner) (keys *sidecar.ComputePolicySigningKeys, onlyKind string, namespace string, err error) {
 	switch signer {
 	case "", FakePolicySignerPolicy:
-		return self.Policy, sidecar.ComputePolicyNamespace, nil
+		return self.Release, "", sidecar.ComputePolicyNamespace, nil
 	case FakePolicySignerStaging:
-		return self.Staging, sidecar.ComputePolicyStagingNamespace, nil
-	case FakePolicySignerUncertified:
-		return self.Uncertified, sidecar.ComputePolicyNamespace, nil
-	case FakePolicySignerBare:
-		return self.PolicyKey, sidecar.ComputePolicyNamespace, nil
-	case FakePolicySignerRelease:
-		return self.Release, sidecar.ComputePolicyNamespace, nil
+		return self.Release, "", sidecar.ComputePolicyStagingNamespace, nil
+	case FakePolicySignerBuilder:
+		return self.Builder, "", sidecar.ComputePolicyNamespace, nil
+	case FakePolicySignerOther:
+		return self.OtherRelease, "", sidecar.ComputePolicyNamespace, nil
+	case FakePolicySignerEd25519:
+		return self.Release, releasesig.Ed25519Name, sidecar.ComputePolicyNamespace, nil
+	case FakePolicySignerMlDsa87:
+		return self.Release, releasesig.MlDsa87Name, sidecar.ComputePolicyNamespace, nil
 	}
-	return nil, "", fmt.Errorf("%w: %q", ErrFakePolicySigner, signer)
+	return nil, "", "", fmt.Errorf("%w: %q", ErrFakePolicySigner, signer)
 }
 
 // A stream of bytes that repeats for its seed and label: SHA-256 of both and a counter, block after block. Every key,
@@ -213,12 +189,12 @@ type FakeComputePolicy struct {
 	seed     string
 	settings *FakeComputePolicySettings
 	clock    sidecar.Clock
-	// the clock when the fake was built, from which its certificates and default profiles are dated
+	// the clock when the fake was built, from which its default profiles are dated
 	start time.Time
 	keys  *FakePolicyKeys
 }
 
-// A fake over args, its keys made and certified.
+// A fake over args, its keys made.
 func NewFakeComputePolicy(args *FakeComputePolicyArgs) (*FakeComputePolicy, error) {
 	if args == nil {
 		args = &FakeComputePolicyArgs{}
@@ -249,61 +225,26 @@ func NewFakeComputePolicy(args *FakeComputePolicyArgs) (*FakeComputePolicy, erro
 	return self, nil
 }
 
-// An Ed25519 key from the seed and label.
-func (self *FakeComputePolicy) key(label string) (ssh.Signer, error) {
-	seed := sha256.Sum256([]byte("urnetwork-sidecar computetest policy key " + self.seed + " " + label))
-	return ssh.NewSignerFromKey(ed25519.NewKeyFromSeed(seed[:]))
-}
-
-// key with an OpenSSH user certificate by authority naming principal alone, valid CertificateLifetime from
-// CertificateBackdate before the fake's start, as a signer whose public key is the certificate.
-func (self *FakeComputePolicy) certify(key ssh.Signer, authority ssh.Signer, principal string, keyId string) (ssh.Signer, error) {
-	validAfter := self.start.Add(-self.settings.CertificateBackdate)
-	certificate := &ssh.Certificate{
-		Key:             key.PublicKey(),
-		Serial:          1,
-		CertType:        ssh.UserCert,
-		KeyId:           keyId,
-		ValidPrincipals: []string{principal},
-		ValidAfter:      uint64(validAfter.Unix()),
-		ValidBefore:     uint64(validAfter.Add(self.settings.CertificateLifetime).Unix()),
-		Permissions: ssh.Permissions{
-			CriticalOptions: map[string]string{},
-			Extensions:      map[string]string{},
-		},
-	}
-	if err := certificate.SignCert(newFakeStream(self.seed, "certificate "+keyId), authority); err != nil {
-		return nil, err
-	}
-	return ssh.NewCertSigner(certificate, key)
+// Keys of both kinds from the seed and label.
+func (self *FakeComputePolicy) key(label string) (*sidecar.ComputePolicySigningKeys, error) {
+	return sidecar.NewComputePolicySigningKeys(sha256.Sum256([]byte("urnetwork-sidecar computetest policy key " + self.seed + " " + label)))
 }
 
 // The keys of the file header's keys row.
 func (self *FakeComputePolicy) newKeys() (*FakePolicyKeys, error) {
-	keys := &FakePolicyKeys{}
-	var err error
-	if keys.Release, err = self.key("release"); err != nil {
+	release, err := self.key("release")
+	if err != nil {
 		return nil, err
 	}
-	if keys.OtherRelease, err = self.key("other release"); err != nil {
+	builder, err := self.key("builder")
+	if err != nil {
 		return nil, err
 	}
-	if keys.PolicyKey, err = self.key("compute policy"); err != nil {
+	otherRelease, err := self.key("other release")
+	if err != nil {
 		return nil, err
 	}
-	if keys.StagingKey, err = self.key("staging"); err != nil {
-		return nil, err
-	}
-	if keys.Policy, err = self.certify(keys.PolicyKey, keys.Release, sidecar.ComputePolicyNamespace, "computetest compute-policy key"); err != nil {
-		return nil, err
-	}
-	if keys.Staging, err = self.certify(keys.StagingKey, keys.Release, sidecar.ComputePolicyStagingNamespace, "computetest staging key"); err != nil {
-		return nil, err
-	}
-	if keys.Uncertified, err = self.certify(keys.PolicyKey, keys.OtherRelease, sidecar.ComputePolicyNamespace, "computetest uncertified key"); err != nil {
-		return nil, err
-	}
-	return keys, nil
+	return &FakePolicyKeys{Release: release, Builder: builder, OtherRelease: otherRelease}, nil
 }
 
 // The fake's keys.
@@ -581,14 +522,38 @@ func (self *FakeComputePolicy) Document(policy *sidecar.ComputePolicy) ([]byte, 
 	return bytes.TrimSuffix(document.Bytes(), []byte("\n")), nil
 }
 
-// An armored SSHSIG over message by signer under its namespace, through ATTEST's signer (sidecar.ComputeSshsigSign),
-// as ssh-keygen -Y sign writes one: for a signature over any bytes a refusal needs.
+// A detached signature over message by signer under its namespace, made now on the fake's clock, through ATTEST's own
+// signing: for a signature over any bytes a refusal needs.
 func (self *FakeComputePolicy) SignBytes(message []byte, signer FakePolicySigner) ([]byte, error) {
-	key, namespace, err := self.keys.signer(signer)
+	signatures, err := self.signSitting(signer, self.clock.Now(), message)
 	if err != nil {
 		return nil, err
 	}
-	return sidecar.ComputeSshsigSign(newFakeStream(self.seed, "sshsig"), key, namespace, message)
+	return signatures[0], nil
+}
+
+// One sitting's signature for each of documents, by signer at signedAt.
+func (self *FakeComputePolicy) signSitting(signer FakePolicySigner, signedAt time.Time, documents ...[]byte) ([][]byte, error) {
+	keys, onlyKind, namespace, err := self.keys.signer(signer)
+	if err != nil {
+		return nil, err
+	}
+	statement, salted, err := sidecar.NewComputePolicyStatement(newFakeStream(self.seed, "salt"), namespace, signedAt, documents...)
+	if err != nil {
+		return nil, err
+	}
+	sigLines, err := keys.SignLines(statement.Bytes())
+	if err != nil {
+		return nil, err
+	}
+	if onlyKind != "" {
+		sigLines = slices.DeleteFunc(sigLines, func(line releasesig.SigLine) bool { return line.Name != onlyKind })
+	}
+	signatures := [][]byte{}
+	for _, document := range salted {
+		signatures = append(signatures, statement.Signature(document.Salt, sigLines))
+	}
+	return signatures, nil
 }
 
 // A policy as signed: what <version>.json and <version>.json.sig hold.
@@ -598,7 +563,7 @@ type FakeSignedPolicy struct {
 	Policy *sidecar.ComputePolicy
 	// compute-policy.json's bytes, exactly as signed.
 	Document []byte
-	// The detached armored SSHSIG.
+	// The detached signature.
 	Signature []byte
 	Signer    FakePolicySigner
 }
@@ -628,13 +593,13 @@ type FakeTicketBatchArgs struct {
 	SignedAt time.Time
 	// A revocation's batch, whose first ticket starts at the sitting (§5.4).
 	Revocation bool
-	// The batch's expiry; zero takes SignedAt and the settings' TicketBatchMaxLifetime, §5.4's 14 days. A later one
+	// The batch's expiry; zero takes SignedAt and the settings' TicketBatchMaxLifetime, §5.4's 35 days. A later one
 	// makes a batch a device refuses.
 	Expires time.Time
 	// Each ticket's window before it is cut to Expires; zero takes the settings' TicketMaxWindow, §5.4's 72 hours. A
 	// longer one makes tickets a device refuses.
 	Window time.Duration
-	// Who signs; empty takes the compute-policy key.
+	// Who signs; empty takes both test release keys.
 	Signer FakePolicySigner
 }
 
@@ -643,7 +608,7 @@ type FakeTicket struct {
 	// The ticket in ATTEST's type, as signed: its batch, the version it names and its window. Its File and Signer are a
 	// verified ticket's, so empty here; ComputePolicyVerifier.VerifyTicket of File gives those.
 	Ticket *sidecar.ComputePolicyTicket
-	// The ticket file, <day>.bin's bytes: the ticket's bytes and their SSHSIG.
+	// The ticket file, <day>.bin's bytes: the ticket's bytes and their signature.
 	File []byte
 }
 
@@ -679,14 +644,10 @@ type FakeTicketBatch struct {
 	Tickets []*FakeTicket
 }
 
-// A sitting's batch over args, each ticket signed through ATTEST's SignComputePolicyTicket.
+// A sitting's batch over args, its tickets signed together at the sitting.
 func (self *FakeComputePolicy) NewBatch(args *FakeTicketBatchArgs) (*FakeTicketBatch, error) {
 	if args == nil || args.PolicyVersion == 0 {
 		return nil, fmt.Errorf("%w: a batch names a policy version from 1", ErrFakePolicyInvalid)
-	}
-	key, namespace, err := self.keys.signer(args.Signer)
-	if err != nil {
-		return nil, err
 	}
 	signedAt := args.SignedAt
 	if signedAt.IsZero() {
@@ -724,6 +685,7 @@ func (self *FakeComputePolicy) NewBatch(args *FakeTicketBatchArgs) (*FakeTicketB
 	for day := fakeUtcDay(signedAt).AddDate(0, 0, 1); day.Before(expires); day = day.AddDate(0, 0, 1) {
 		starts = append(starts, day)
 	}
+	documents := [][]byte{}
 	for _, start := range starts {
 		notAfter := start.Add(window)
 		if expires.Before(notAfter) {
@@ -735,11 +697,24 @@ func (self *FakeComputePolicy) NewBatch(args *FakeTicketBatchArgs) (*FakeTicketB
 			NotBefore:     start,
 			NotAfter:      notAfter,
 		}
-		file, err := sidecar.SignComputePolicyTicket(newFakeStream(self.seed, "ticket"), key, namespace, ticket)
+		document, err := ticket.Marshal()
 		if err != nil {
 			return nil, err
 		}
-		batch.Tickets = append(batch.Tickets, &FakeTicket{Ticket: ticket, File: file})
+		documents = append(documents, document)
+		batch.Tickets = append(batch.Tickets, &FakeTicket{Ticket: ticket})
+	}
+	if len(documents) == 0 {
+		return batch, nil
+	}
+	signatures, err := self.signSitting(args.Signer, signedAt, documents...)
+	if err != nil {
+		return nil, err
+	}
+	for i, ticket := range batch.Tickets {
+		if ticket.File, err = ticket.Ticket.SignedFile(signatures[i]); err != nil {
+			return nil, err
+		}
 	}
 	return batch, nil
 }
@@ -884,8 +859,8 @@ type FakePolicyDeviceArgs struct {
 	Store sidecar.SidecarStore
 	// The device's clock; nil takes the fake's.
 	Clock sidecar.Clock
-	// A staging or CI build's device, which verifies the staging key's policies alone; false is a production build's
-	// namespace with the test release key pinned.
+	// A staging or CI build's device, which verifies the staging namespace's policies alone; false is a production
+	// build's namespace. The test release keys are pinned either way.
 	Staging bool
 	// The release's copy the device starts from; nil for a build that carries none.
 	Release *FakeSignedPolicy

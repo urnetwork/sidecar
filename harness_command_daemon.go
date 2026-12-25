@@ -101,7 +101,7 @@ func HarnessCommandDaemonMethod(hosted func() []DaemonNetwork) *DaemonMethod {
 		if err != nil {
 			return nil, errHarnessCommandCaller
 		}
-		bound, err := webSearchAncestorRunsOn(ctx, store, SystemProcessTable(), call.Sidecar.settings.Ingest, int(call.Hello.PeerPid))
+		bound, err := webSearchAncestorRunsOn(ctx, store, call.Sidecar.settings.Ingest.processTable(), call.Sidecar.settings.Ingest, int(call.Hello.PeerPid))
 		if err != nil || len(bound) == 0 && harnessDaemonHostedAncestor(ctx, call, hosted, (*Sidecar).HarnessAncestor) {
 			return nil, errHarnessCommandCaller
 		}
