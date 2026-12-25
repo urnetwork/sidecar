@@ -19,8 +19,10 @@ type harnessEarlyRead struct {
 	job       *harnessJob
 	routed    bool
 	entryId   string
-	finished  sync.WaitGroup
-	result    *harnessCallResult
+	// ends the read while it is no job
+	cancel   context.CancelFunc
+	finished sync.WaitGroup
+	result   *harnessCallResult
 	// whether the response stands or was cut, and what a read that waits for that reads (awaitResponse)
 	settled bool
 	cut     bool
@@ -139,11 +141,13 @@ func (self *harnessStream) startReadyReads(ctx context.Context, admission *harne
 			self.prefixClosed = true
 			return
 		}
-		read := &harnessEarlyRead{entryId: entry.Id()}
+		ctx, cancel := context.WithCancel(ctx)
+		read := &harnessEarlyRead{entryId: entry.Id(), cancel: cancel}
 		self.earlyReads = append(self.earlyReads, read)
 		claim := agent.workspaceRef.keyQueue.reserveCall(agent.id, keys, call.Id)
 		agent.emit(NewHarnessToolExecutionStartEvent(call.Id, call.Name, call.Arguments))
 		read.finished.Go(func() {
+			defer cancel()
 			if err := claim.acquire(ctx, agent); err != nil {
 				agent.workspaceRef.keyQueue.release(claim)
 				read.result = &harnessCallResult{toolCall: call, text: err.Error(), isError: true, keep: true}
@@ -161,6 +165,17 @@ func (self *harnessStream) startReadyReads(ctx context.Context, admission *harne
 
 // A changing run tier cannot turn a speculative read into an effect.
 type harnessReadOnlyKey struct{}
+
+// Lets go of the reads of a response whose calls no batch runs, and records each beside its speculative call. One that
+// became a job is let go too: an agent that would wait for its message never rests.
+func (self *harnessAgent) dropEarlyReads(ctx context.Context, reads []*harnessEarlyRead) {
+	settleEarlyReads(reads, true)
+	for _, read := range reads {
+		if err := read.keepAside(context.WithoutCancel(ctx), self); err != nil {
+			self.harness.log.Warningf("[harness]a discarded read could not be recorded: %v", err)
+		}
+	}
+}
 
 // Preserve the actual result beside the speculative call, off the context path. The caller settled every read of the
 // response first (settleEarlyReads).
