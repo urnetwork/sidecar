@@ -261,8 +261,8 @@ func (self *EvsGitSyncEngine) run(ctx context.Context) error {
 
 // The engine's restart steps (DESIGN-DETAILS 8.2.9's restart row, the parts that are the sync engine's): stale git
 // lock files and half written packs removed with no git child of this mount alive, git's own writes synced from here on,
-// settle for each ref whose applied_tip is not its tip, and each branch's name index registered. The receive path's steps
-// (RECEIVED entries, resolve) are its own.
+// settle for each ref whose applied_tip is not its tip, one that fails holding back no other and settled at its next
+// replay, and each branch's name index registered. The receive path's steps (RECEIVED entries, resolve) are its own.
 func (self *EvsGitSyncEngine) Start(ctx context.Context) error {
 	if err := self.mount.removeStaleLocks(); err != nil {
 		return err
@@ -279,6 +279,7 @@ func (self *EvsGitSyncEngine) Start(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	failures := []error{}
 	for _, ref := range refs {
 		if ref.Mode != protocol.EvsRefMode_EVS_REF_GIT {
 			continue
@@ -288,10 +289,10 @@ func (self *EvsGitSyncEngine) Start(ctx context.Context) error {
 			continue
 		}
 		if err := self.settle(ctx, ref.RefId); err != nil && !errors.Is(err, errEvsQueueStoreChanged) {
-			return err
+			failures = append(failures, fmt.Errorf("ref %s: %w", ref.RefId, err))
 		}
 	}
-	return nil
+	return errors.Join(failures...)
 }
 
 // Settles one ref under its L_r, then queues a conflict branch it made.
