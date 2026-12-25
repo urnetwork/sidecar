@@ -1329,7 +1329,7 @@ Every entry of the owner's record (owner/DECISIONS.md), by number: 1-111 from th
 | <a id="od-1298"></a>1298 | 2026-12-25 | When may a release start, now that config carries the model files? | Each release waits before its first wave until every host has its config. Taken by the lead. | §19 |
 | <a id="od-1299"></a>1299 | 2026-12-25 | Do the community hosts get the model files too? | No, since nothing there serves them. Taken by the lead. | §19 |
 | <a id="od-1300"></a>1300 | 2026-12-25 | In which order do the releases of 45 and 328 go out? | The api without the tag, then the apps, `ur` and the extension, then the api with it. Taken by the lead. | §7 |
-| <a id="od-1301"></a>1301 | 2026-12-25 | What happens with the owner’s new design of 2026-12-24? | All of it is built: the privacy tiers, Go apps’ new bridge, ur.io’s new pages and five features of the apps, tested in one batch. | §3, §12, §15, §22, §23 |
+| <a id="od-1301"></a>1301 | 2026-12-25 | What happens with the owner’s new design of 2026-12-24? | All of it is built: the privacy tiers, Go apps’ new bridge, ur.io’s new pages and five features of the apps, tested in one batch. | §2, §3, §12, §15, §22, §23 |
 | <a id="od-1302"></a>1302 | 2026-12-25 | How are the questions settled that the design of 1301 left to the build? | All thirteen on their recommended answers, as the owner’s note allows. Taken by the lead. | §23 |
 | <a id="od-1303"></a>1303 | 2026-12-25 | Which parts of the new design hold the first release? | The privacy tiers, the privacy page’s heading and Go apps’ new bridge. The products page’s screens and the five features don’t. Taken by the lead. | §23 |
 
@@ -1811,7 +1811,7 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 **The list** (the only TTL table; I-18):
 
 ```yaml
-# metadata_list.yml v100; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
+# metadata_list.yml v101; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
 # §7.9, §10, §11). v6 adds to v5 (2026-11-04) connect-1's ShareCert, api-6's push-token slot sentinels, api-7's
 # {acl_}q, cascade signers, recovery bindings, restored bindings' recovery windows and orphaned networks, api-13's
 # per-eraser closure counters, evs-1's secret kind and orphans, evs-3's creation block, fence time, deleted flag
@@ -2251,6 +2251,9 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 # v100, updated 2026-12-25 for the seats a Team buys (owner decisions 911, 922 and 929). api-13 gains what each
 # subscription pays for, each month's data of those seats and each change of them, with who asked for it; api-3 a member's
 # wait for a seat and the role the invitation named. In the server, not switched on.
+# v101, updated 2026-12-25 for deleted Burner addresses, whose mail bounces at once (owner decision 1301). dns-1 will hold
+# a null MX at each burned label, for good, from which dns learns that this label existed and takes no mail. Being built;
+# the code publishes none yet.
 # The preamble's Community paragraph now covers Pro without a compute plan too (CO-125).
 # Each row gives service, store (tables, Redis families, object families, logs or memory),
 # sees, why, ttl, and owner: the section that designs the value and states its ttl. Withdrawn rows keep
@@ -34985,7 +34988,7 @@ Every statement in sidecar/design/PLAN.md (381 lines), traced to the sections th
 
 ## Appendix G. Server-visible metadata list
 
-§2.8 holds `metadata_list.yml` (v100, updated 2026-12-25 for the seats a Team buys), the list the product promises: URnetwork's servers never receive plaintext content or keys, in any mode, and see only the values it names (D-TRUST-4), with two bounded exceptions, the platform report listener and the support conversation (§2.8). This appendix no longer copies it, so the two cannot drift. The list has 123 rows, 5 of them withdrawn: connect-1 to connect-5, api-1 to api-15 and api-17, sock-1 to sock-5, evs-1 to evs-30, gkm-1 to gkm-10, tls-1 to tls-5, cert-1 and cert-2, dns-1 and dns-2, smtp-1 to smtp-7, mx-1 to mx-4, ops-1 to ops-3, ext-1 to ext-19, compute-1 to compute-12 and support-1 to support-3; api-12, evs-20, gkm-3, ext-2 and ext-9 are withdrawn and keep their ids, so citations resolve.
+§2.8 holds `metadata_list.yml` (v101, updated 2026-12-25 for deleted Burner addresses, whose mail bounces at once), the list the product promises: URnetwork's servers never receive plaintext content or keys, in any mode, and see only the values it names (D-TRUST-4), with two bounded exceptions, the platform report listener and the support conversation (§2.8). This appendix no longer copies it, so the two cannot drift. The list has 123 rows, 5 of them withdrawn: connect-1 to connect-5, api-1 to api-15 and api-17, sock-1 to sock-5, evs-1 to evs-30, gkm-1 to gkm-10, tls-1 to tls-5, cert-1 and cert-2, dns-1 and dns-2, smtp-1 to smtp-7, mx-1 to mx-4, ops-1 to ops-3, ext-1 to ext-19, compute-1 to compute-12 and support-1 to support-3; api-12, evs-20, gkm-3, ext-2 and ext-9 are withdrawn and keep their ids, so citations resolve.
 
 ## Appendix H. Research sources
 

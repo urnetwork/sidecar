@@ -204,7 +204,7 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 **The list** (the only TTL table; I-18):
 
 ```yaml
-# metadata_list.yml v100; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
+# metadata_list.yml v101; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
 # §7.9, §10, §11). v6 adds to v5 (2026-11-04) connect-1's ShareCert, api-6's push-token slot sentinels, api-7's
 # {acl_}q, cascade signers, recovery bindings, restored bindings' recovery windows and orphaned networks, api-13's
 # per-eraser closure counters, evs-1's secret kind and orphans, evs-3's creation block, fence time, deleted flag
@@ -644,6 +644,9 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 # v100, updated 2026-12-25 for the seats a Team buys (owner decisions 911, 922 and 929). api-13 gains what each
 # subscription pays for, each month's data of those seats and each change of them, with who asked for it; api-3 a member's
 # wait for a seat and the role the invitation named. In the server, not switched on.
+# v101, updated 2026-12-25 for deleted Burner addresses, whose mail bounces at once (owner decision 1301). dns-1 will hold
+# a null MX at each burned label, for good, from which dns learns that this label existed and takes no mail. Being built;
+# the code publishes none yet.
 # The preamble's Community paragraph now covers Pro without a compute plan too (CO-125).
 # Each row gives service, store (tables, Redis families, object families, logs or memory),
 # sees, why, ttl, and owner: the section that designs the value and states its ttl. Withdrawn rows keep
