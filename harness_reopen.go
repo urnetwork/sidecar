@@ -18,6 +18,7 @@
 //	          lapses once its term has passed with no renewal (§7.10, QD-1759): the runs it holds are tried again then.
 //	          A run whose claim cannot be read yet is tried again too.
 //	          A run another device holds is not waited for
+//	parked    a call that waits for its person's approval waits on, under the same request (harness_wait_reopen.go)
 //	inbox     a reopened agent's messages its runs have not taken wait in its inbox (§20.7's where agents wait row);
 //	          taking them is SKILL's delivery into the Harness (AgentsClient.Untaken), which installs through
 //	          HarnessSources.Untaken and is called once each agent is open again
@@ -572,7 +573,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 			// link holds nothing of the context
 			continue
 		}
-		if harnessQuestionStoppedEntry(entry) || harnessHumanInputEntry(entry) || entry.Type() == HarnessPiEntryCustom && entry.object.str("customType") == harnessReaderMarker {
+		if harnessQuestionStoppedEntry(entry) || harnessHumanInputEntry(entry) || harnessParkedEntry(entry) || entry.Type() == HarnessPiEntryCustom && entry.object.str("customType") == harnessReaderMarker {
 			continue
 		}
 		if harnessIsCompactionBranch(entry, func() *HarnessPiEntry {
@@ -805,6 +806,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 		lifeCancel()
 		return nil, fmt.Errorf("%w: the questions did not read: %w", ErrHarnessReopenUnread, err)
 	}
+	self.parked.restore(ctx, agent, originals)
 	agent.restoreWorkPlanReminder(path, open.WorkPlanReminderCount)
 	agent.summaryFacts.restore(originals, open.RunId)
 	systemSeen := false
@@ -844,7 +846,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	if restoredWork {
 		agent.restoreWorkProgress()
 	}
-	if len(agent.reopenedQuestions) != 0 {
+	if len(agent.reopenedQuestions) != 0 || len(agent.reopenedParks) != 0 {
 		// The caller may close the agent as soon as it becomes visible.
 		agent.parkedWorkers.Add(1)
 		defer agent.parkedWorkers.Done()
@@ -865,6 +867,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 		}
 	}
 	self.questions.reopenReceipts(agent)
+	self.parked.reopen(agent)
 	self.listenSupport()
 	return agent, nil
 }
