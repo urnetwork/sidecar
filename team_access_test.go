@@ -55,6 +55,9 @@ func newTestTeamAccessWorld(t *testing.T) *testTeamAccessWorld {
 	self.dana, self.danaDevice = person("dana")
 	self.sam, self.samDevice = person("sam")
 	network.MustLand(network.Sign(network.Owner(), bridge.SignedType_SIGNED_ADMIN_SET, self.adminSet(self.ada, self.ben)))
+	// the world's own save keeps the fold, and a rule compiles over the members at it; the program's save folds by itself
+	// (TestAPolicyTakesWhoeverJoinedSinceTheFold)
+	network.Fold(true)
 
 	self.expires = network.Clock().Now().Add(48 * time.Hour).Truncate(time.Second)
 	policy := fmt.Sprintf(`{
@@ -271,6 +274,10 @@ func TestTeamAccessCheckNamesTheRule(t *testing.T) {
 			answer: sidecar.TeamAccessAllowed, reason: sidecar.TeamAccessReasonRule, rule: 2},
 		{name: "an owner's own devices", question: sidecar.TeamAccessQuestion{Role: "built_in:owner", Host: owner, Protocol: "tcp", Port: 443},
 			answer: sidecar.TeamAccessDenied, reason: sidecar.TeamAccessReasonOwnDevices, rule: 1},
+		{name: "a device of somebody in the group", question: sidecar.TeamAccessQuestion{Role: "group:design", Host: dana, Protocol: "tcp", Port: 443},
+			answer: sidecar.TeamAccessDenied, reason: sidecar.TeamAccessReasonOwnDevices, rule: 1},
+		{name: "a device of somebody else", question: sidecar.TeamAccessQuestion{Role: "group:design", Host: owner, Protocol: "tcp", Port: 443},
+			answer: sidecar.TeamAccessDenied, reason: sidecar.TeamAccessReasonNoRule, rule: none},
 		{name: "a shared service", question: sidecar.TeamAccessQuestion{Role: "built_in:auditor", Host: database, Protocol: "tcp", Port: 3000},
 			answer: sidecar.TeamAccessUnknown, reason: sidecar.TeamAccessReasonShared, rule: 5},
 		{name: "a tag", question: sidecar.TeamAccessQuestion{Role: "tag:db", Host: owner, Protocol: "tcp", Port: 443},
@@ -304,7 +311,8 @@ func TestTeamAccessCheckNamesTheRule(t *testing.T) {
 
 	// an end that may not be used is refused with its own reason, though the rule still stands
 	network := world.network
-	network.MustLand(network.Sign(network.Owner(), bridge.SignedType_SIGNED_SUSPEND, &bridge.Suspend{Header: network.Header(), Subject: database.Bytes()}))
+	network.MustLand(network.Sign(network.Owner(), bridge.SignedType_SIGNED_SUSPEND, &bridge.Suspend{Header: network.Header(), Subject: database.Bytes(),
+		SuspendId: network.Id("the database's suspension").Bytes()}))
 	view = world.view(owner, network.Clock().Now())
 	answer, err := view.Check(&cases[0].question)
 	if err != nil || answer.Answer != sidecar.TeamAccessDenied || answer.Reason != "suspended" || !answer.Host || answer.Rule != nil {
