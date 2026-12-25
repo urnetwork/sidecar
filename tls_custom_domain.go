@@ -899,6 +899,9 @@ func (self *TlsCustomDomainOrderer) RunOnce(ctx context.Context) (*TlsCustomPass
 	for _, account := range work.Accounts {
 		file, key, keySeq, err := self.accountKey(ctx, account)
 		if err != nil {
+			if self.repairAccount(ctx, account) {
+				report.Rolled = append(report.Rolled, account.Domain)
+			}
 			continue
 		}
 		if self.rollover(ctx, report, account, file) {
@@ -1981,6 +1984,51 @@ func (self *TlsCustomDomainOrderer) rollFinish(ctx context.Context, account *Tls
 	}
 	_, err = accountOp(op, TlsCustomKeyThumbprint(&nextKey.PublicKey), targetRepoId)
 	return err
+}
+
+// 17.5's repair of an account row from before a key change, a database restored behind it say: the file in the repo the
+// row names is at a later key sequence and holds a key the CA takes for the row's account. No file holds the key the row
+// names, so no desktop orders until an admin's moves the row to the file's, under a rollover claim. Whether it was moved;
+// what fails is tried again at the next pass.
+func (self *TlsCustomDomainOrderer) repairAccount(ctx context.Context, account *TlsCustomAccount) bool {
+	if self.deps.Repos == nil || 0 < len(account.NextKeyThumbprint) {
+		return false
+	}
+	data, err := self.deps.Keys.ReadKeyFile(ctx, account.KeyRepoId, account.Domain)
+	if err != nil {
+		return false
+	}
+	file, err := ParseTlsCustomKeyFile(data, account.Domain)
+	if err != nil || file.AccountUri != account.AccountUri || file.KeySeq <= account.KeySeq {
+		return false
+	}
+	if _, mayRoll := self.deps.Repos.RolloverDue(account.KeyRepoId, file.ShrunkAt); !mayRoll {
+		return false
+	}
+	key, err := self.liveKeyOf(ctx, file)
+	if key == nil || err != nil {
+		return false
+	}
+	hold, err := self.claim(ctx, account, &TlsCustomClaimArgs{Domain: account.Domain, Purpose: TlsCustomPurposeRollover, KeySeq: account.KeySeq})
+	if err != nil {
+		return false
+	}
+	// a repair frees no lock
+	defer hold.progress(ctx, &TlsCustomProgressArgs{Event: TlsCustomEventRelease})
+	standing, err := self.Account(ctx, account.Domain)
+	if err != nil || standing == nil || standing.KeySeq != account.KeySeq || !bytes.Equal(standing.KeyThumbprint, account.KeyThumbprint) || 0 < len(standing.NextKeyThumbprint) {
+		return false
+	}
+	_, err = self.deps.Api.Account(ctx, &TlsCustomAccountArgs{
+		Domain:        account.Domain,
+		Op:            TlsCustomAccountRepair,
+		AccountUri:    account.AccountUri,
+		KeySeq:        account.KeySeq,
+		KeyThumbprint: TlsCustomKeyThumbprint(&key.PublicKey),
+		KeyRepoId:     account.KeyRepoId,
+		ClaimSeq:      hold.claim.ClaimSeq,
+	})
+	return err == nil
 }
 
 // Whether a change in flight was made at the CA (17.2.13's resume), and the next key where the file holds the one the

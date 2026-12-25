@@ -442,6 +442,41 @@ func TestTlsCustomKeyChangeMovesARestoredRowToTheKeyTheCaTakes(t *testing.T) {
 	}
 }
 
+// A database restored to before a whole key change names a key that no file holds. A pass of a desktop that may change
+// the account's key moves the row to the file's once the CA answers for it, and the account orders again.
+func TestTlsCustomAccountRowRestoredBehindItsKeyFileIsRepaired(t *testing.T) {
+	ctx := context.Background()
+	world := newTlsCustomAccountWorld(t)
+	if _, err := world.create(); err != nil {
+		t.Fatal(err)
+	}
+	before := *world.api.row
+	if err := world.orderer.RollAccount(ctx, world.api.row, tlsCustomOwnRepos{}); err != nil {
+		t.Fatal(err)
+	}
+	restored := before
+	world.api.row, world.api.ops, world.api.held = &restored, nil, false
+	pass := func(repos TlsCustomKeyRepos, want []string, when string) {
+		t.Helper()
+		world.orderer.deps.Repos = repos
+		report, err := world.orderer.RunOnce(ctx)
+		if err != nil || len(report.Rolled) != len(want) || !slices.Equal(world.api.ops, want) || world.api.held {
+			t.Fatalf("%s: %+v, %v, account operations %q, the lock held %t", when, report, err, world.api.ops, world.api.held)
+		}
+	}
+	pass(&tlsCustomTestRepos{}, nil, "a desktop that may not")
+	world.ca.outage = context.DeadlineExceeded
+	pass(tlsCustomOwnRepos{}, nil, "no answer from the CA")
+	world.ca.outage = nil
+	pass(tlsCustomOwnRepos{}, []string{TlsCustomAccountRepair}, "a desktop that may")
+	if restored.KeySeq != 2 || !bytes.Equal(restored.KeyThumbprint, world.ca.accounts[restored.AccountUri]) {
+		t.Errorf("the row at key sequence %d does not name the key the CA takes", restored.KeySeq)
+	}
+	if _, _, keySeq, err := world.orderer.accountKey(ctx, &restored); err != nil || keySeq != 2 {
+		t.Errorf("after the repair the file answers key sequence %d, %v", keySeq, err)
+	}
+}
+
 // A creation writes no key where it could not tell that none stands: a secret repo whose store does not answer, and a
 // file of a format this build doesn't read, may hold the only keys of the domain's account.
 func TestTlsCustomAccountCreateLeavesAFileItCannotRead(t *testing.T) {
