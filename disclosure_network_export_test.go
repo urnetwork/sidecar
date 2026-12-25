@@ -50,6 +50,11 @@ func (self *NetworkDisclosureWriterForTest) SetDirectStopped(ctx context.Context
 	return self.actor().setDirectStopped(ctx, provider, stopped)
 }
 
+// The network's grant of its indexer enclave's reports, or its end for nil, on the same writer.
+func (self *NetworkDisclosureWriterForTest) SetSupportIndexer(ctx context.Context, grant *SupportAutoGrant) error {
+	return self.actor().setSupportIndexer(ctx, grant)
+}
+
 // Its removal on parts, as Sidecar.RemoveNetworkDisclosure makes it.
 func RemoveNetworkDisclosureOnWriterForTest(ctx context.Context, parts *NetworkDisclosureWriterForTest, args *ComputeNetworkDisclosureRemoveArgs) (*bridge.AuthPin, error) {
 	return parts.actor().remove(ctx, args)

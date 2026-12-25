@@ -152,3 +152,48 @@ func TestADepositorSealsToAMergedMailboxOnceItsDeviceTurnedTheKey(t *testing.T) 
 		}
 	}
 }
+
+// A device that took the merged mailbox's generation as a reader and whose share then ended deposits on from that pin:
+// it waits for the first rotation at this store and seals to it, with the carried generation, whose signer and group are
+// the old log's, taken for no fork.
+func TestAReaderOfAMergedMailboxWhoseShareEndedStillDeposits(t *testing.T) {
+	world := newGkmBareFlowWorld(t, protocol.RepoKind_REPO_KIND_MAILBOX)
+	driver, writer, receiver := world.flows[world.a], world.flows[world.b], world.flows[world.c]
+	for _, device := range []*gkmFlowDevice{writer, receiver} {
+		device.mls = nil
+		device.restart()
+	}
+	stageMovedGkmGroup(t, world, world.stateFor(), driver, false, writer, receiver)
+	driver.stateless = true
+	for _, device := range []*gkmFlowDevice{writer, receiver} {
+		if err := device.client.SyncRepo(world.ctx, world.repoId); err != nil {
+			t.Fatalf("%s takes the carried generation: %v", device.label, err)
+		}
+		if _, _, pinned, err := device.client.TestPins(world.repoId); err != nil || pinned != 1 {
+			t.Fatalf("%s pins generation %d, %v", device.label, pinned, err)
+		}
+	}
+
+	world.drop(world.c)
+	world.repo.HoldersShrunkAt = world.nextPosition()
+	view := world.stateFor()
+	if dropKey, err := receiver.client.DropKey(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmWait) {
+		t.Fatalf("a deposit to a generation of another log: %+v, %v", dropKey, err)
+	}
+	if err := writer.client.RenewDropKey(world.ctx, world.repoId); err != nil {
+		t.Fatalf("the mailbox's device turns the key: %v", err)
+	}
+	turned := world.storedGeneration(view, 2)
+	dropKey, err := receiver.client.DropKey(world.ctx, world.repoId)
+	if err != nil || dropKey.Generation != 2 || !bytes.Equal(dropKey.PublicKey, turned.Rotate.GetDropPublicKey()) {
+		t.Fatalf("a deposit after the first rotation here: %+v, %v", dropKey, err)
+	}
+	if _, _, pinned, err := receiver.client.TestPins(world.repoId); err != nil || pinned != 2 {
+		t.Errorf("the pin did not rise: %d, %v", pinned, err)
+	}
+	for _, device := range []*gkmFlowDevice{receiver, writer} {
+		if len(device.alarms) != 0 || len(device.forks) != 0 {
+			t.Errorf("%s: alarms %+v, forks %+v", device.label, device.alarms, device.forks)
+		}
+	}
+}

@@ -1,5 +1,5 @@
-// ur storage left [<dir>] (storage_left.go): what this device made for a store that left it and its own storage could not
-// take in. Without a folder it lists it; with one it asks on /dev/tty, for text leaves the sealed store, and writes it
+// ur storage left [<dir>] (storage_left.go): what this device made for a store that left it and the storage it uses now,
+// hosted or at home, could not take in. Without a folder it lists it; with one it asks on /dev/tty, for text leaves the sealed store, and writes it
 // into a new folder there.
 
 package main
@@ -43,7 +43,7 @@ func runUrStorageLeft(ctx context.Context, cli *urCli, network string, dir strin
 		return nil
 	}
 	if dir == "" {
-		cli.printf("this device made these for the storage that left it, and its own cannot take them. They go there should this device use that storage again; ur storage left <folder> writes them out.\n")
+		cli.printf("this device made these for storage it used before, and the storage it uses now does not hold them. They go there should this device use that storage again; ur storage left <folder> writes them out.\n")
 		return nil
 	}
 	absolute, err := urStorageAbsoluteDir(dir)
