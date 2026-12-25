@@ -50,7 +50,7 @@ func TestEvsLocalReceiveRestartGoesOnPastAFullDisk(t *testing.T) {
 		t.Fatal("no ref comes before the accepted push's")
 	}
 	state := receiver.mount.sync.state
-	journal := &EvsJournalRef{RefName: []byte(interrupted), HoldCode: "TIP"}
+	journal := &EvsJournalRef{RefName: []byte(interrupted), HoldCode: "TIP", HoldLocal: evsOidText(nil)}
 	journal.add(nil, &tip, EvsJournalReceived, EvsJournalKindReceive, clock.Now())
 	if err := state.writeJournal(interruptedId, journal); err != nil {
 		t.Fatal(err)
