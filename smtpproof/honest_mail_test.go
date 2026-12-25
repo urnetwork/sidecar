@@ -3,10 +3,8 @@
 // 4), then assembled and signed by the sender's own code, sent on a TLS leg in a mode, and held byte for byte to
 // what the MX took. No message, name or address is a person's.
 //
-// An ordinary run solves every part's circuit on gnark's solver, each message on one leg and mode, all six taken
-// in turn. With SMTPPROOF_REAL_PROOFS=<directory> every part is proven with Groth16 on the production shape the
-// edge picks for it instead (real_proof_export_test.go), each message on every leg and mode
-// SMTPPROOF_REAL_PROOFS_LEGS names, and the parts and their time are reported.
+// TestHonestMailOfEveryKindIsProvenAndAccepted holds every part to the relation and its circuit, each message on one
+// leg and mode, all six taken in turn; TestHonestMailOfEveryKindUnderRealProofs proves and checks each part.
 
 package smtpproof
 
@@ -306,31 +304,8 @@ func (self *testHonestMail) send(t *testing.T, leg *testTlsLeg, mode uint32, pro
 }
 
 func TestHonestMailOfEveryKindIsProvenAndAccepted(t *testing.T) {
-	testNeedCircuits(t)
 	t.Parallel()
 	modes := []uint32{partModeBdat, partModeData}
-	if testProofs().production() {
-		named := os.Getenv("SMTPPROOF_REAL_PROOFS_LEGS")
-		for _, leg := range testTlsLegs() {
-			for _, mode := range modes {
-				legName := leg.name + map[uint32]string{partModeBdat: " bdat", partModeData: " data"}[mode]
-				if named != "" && !slices.Contains(strings.Split(named, ","), legName) {
-					continue
-				}
-				sends, proofs, proving, verifying := 0, 0, time.Duration(0), time.Duration(0)
-				for _, mail := range testHonestMails() {
-					if !mail.goesIn(mode) {
-						continue
-					}
-					counted := mail.send(t, leg, mode, testProofs(), testProofs())
-					t.Logf("%s: %s: %d parts, %d octets of proofs, proven in %s, checked in %s", legName, mail.name, counted.proofs, counted.bytes, counted.proving.Round(time.Millisecond), counted.verifying.Round(time.Millisecond))
-					sends, proofs, proving, verifying = sends+1, proofs+counted.proofs, proving+counted.proving, verifying+counted.verifying
-				}
-				t.Logf("%s: %d messages, %d real proofs on production shapes, all taken by the edge; %s a proof, %s a check", legName, sends, proofs, (proving / time.Duration(max(proofs, 1))).Round(time.Millisecond), (verifying / time.Duration(max(proofs, 1))).Round(time.Millisecond))
-			}
-		}
-		return
-	}
 	turn, solved := 0, 0
 	for _, mail := range testHonestMails() {
 		for {
@@ -352,11 +327,11 @@ func TestHonestMailOfEveryKindIsProvenAndAccepted(t *testing.T) {
 	t.Logf("%d messages, %d parts, each solved by its circuit", len(testHonestMails()), solved)
 }
 
-// Every honest message under the new method's real proofs (decision 1214), each part proven by provePartF2 and
+// Every honest message under real proofs, each part proven by provePartF2 and
 // checked as the edge checks it: each message once, on a leg and mode in turn, or every message on each leg and mode
 // that SMTPPROOF_REAL_PROOFS_LEGS names ("tls13_aes/bdat,tls12_aes/data"). -test.run takes the leg, the mode and the
 // message as subtests, so that the list goes in parts.
-func TestHonestMailOfEveryKindUnderTheNewProof(t *testing.T) {
+func TestHonestMailOfEveryKindUnderRealProofs(t *testing.T) {
 	proofs := testVoleProofs()
 	modes := map[string]uint32{"bdat": partModeBdat, "data": partModeData}
 	named := strings.Split(os.Getenv("SMTPPROOF_REAL_PROOFS_LEGS"), ",")
@@ -433,7 +408,7 @@ func testMailOfOctets(t *testing.T, mode uint32, octets int) *testHonestMail {
 // exactly the most a device may prove, one octet more refused before anything is proven; BDAT of the same smallest,
 // 200 KB and 35 MiB, whose body no part
 // opens, so that the proof is as large for the largest as for the smallest.
-func TestHonestMailOfEverySizeUnderTheNewProof(t *testing.T) {
+func TestHonestMailOfEverySizeUnderRealProofs(t *testing.T) {
 	proofs := testVoleProofs()
 	limit := DefaultProverSettings().DataProofMaxByteCount
 	for _, leg := range testTlsLegs() {
@@ -478,7 +453,7 @@ func TestHonestMailOfEverySizeUnderTheNewProof(t *testing.T) {
 
 // One message proven twice (plan/MAIL-PROOF-TESTS.md E4): both proofs of each part hold, and they share neither the
 // iv, nor the masked witness, nor an opened seed.
-func TestTheSameMailProvenTwiceUnderTheNewProof(t *testing.T) {
+func TestTheSameMailProvenTwiceUnderRealProofs(t *testing.T) {
 	proofs := testVoleProofs()
 	for i, leg := range testTlsLegs() {
 		capture := exportLinesCapture(t, i, i == 1, 0, true)

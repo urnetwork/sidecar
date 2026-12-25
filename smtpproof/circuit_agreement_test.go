@@ -114,7 +114,6 @@ func testBreakHeaderBlock(t *testing.T, c *testLegCase, capture *smtpproof.Expor
 }
 
 func TestHeaderCircuitTheGateAndTheCheckerRefuseAlike(t *testing.T) {
-	smtpproof.ExportNeedCircuits(t)
 	t.Parallel()
 	// both versions, both suites and both modes among three legs: Z5's automaton is one, and what the
 	// legs change is the keystream under it and DATA's framing beside it
