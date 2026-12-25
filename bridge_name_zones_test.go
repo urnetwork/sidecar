@@ -120,7 +120,7 @@ func TestTheHandOffAndTheWitnessNameTheNetworksZones(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		reply, err := daemonForwardingMethods(func(*Sidecar) bool { return true })[1].Handler(context.Background(),
+		reply, err := daemonForwardingMethods(func(*Sidecar) bool { return true }, nil)[1].Handler(context.Background(),
 			&DaemonCall{Hello: &DaemonHello{Mode: DaemonModeControl}, NetworkId: networkId, Sidecar: world.sidecar})
 		if err != nil {
 			t.Fatal(err)

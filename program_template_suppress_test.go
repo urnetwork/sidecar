@@ -14,6 +14,7 @@ import (
 	"time"
 )
 
+// Each tool's suppression on a line, in the tool's own form, with the person's reason made safe for a comment.
 func TestTemplateSuppressionForms(t *testing.T) {
 	for _, row := range []struct{ tool, linter, rule, line, want string }{
 		{tool: "golangci-lint", linter: "staticcheck", rule: "SA4006", line: "\tvalue := parse()", want: "value := parse() //nolint:staticcheck // SA4006 read by reflection"},
@@ -103,6 +104,7 @@ func (self *templateAnswerTestWork) answer(tree map[string]string, grants []temp
 	return nil
 }
 
+// A run with one finding its person answered and one its agent can fix, where fix is what the agent does to the tree.
 func templateAnswerTestRun(fix func(map[string]string) map[string]string) (*templateRun, *templateAnswerTestWork) {
 	run, _ := testTemplateRepair("clean")
 	base := map[string]string{"api/user.go": "package api\n\n\tvalue := parse()\n\tf.Close()\n", ".golangci.yml": "errcheck: on"}
@@ -113,11 +115,14 @@ func templateAnswerTestRun(fix func(map[string]string) map[string]string) (*temp
 	return run, work
 }
 
+// The person's answer to rule at line of api/user.go: suppress it, for the reason given.
 func templateTestAnswer(rule, line string) templateAnsweredFinding {
 	digest := sha256.Sum256([]byte(line))
 	return templateAnsweredFinding{templateAskedFinding: templateAskedFinding{Rule: rule, File: "api/user.go", Line: 3, Digest: digest[:]}, Reason: "read by reflection", Thread: NewId()}
 }
 
+// A run adds the one suppression its person answered, says so in the pull request and tells the agent nothing of it.
+// With nothing else to do it starts no agent.
 func TestTemplateRunAddsExactlyTheAnsweredSuppression(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()

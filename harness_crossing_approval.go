@@ -225,8 +225,17 @@ func (self *HarnessRun) askCrossing(ctx context.Context, call *HarnessCall, role
 		}
 		return refusal
 	}
-	if call.crossingAhead {
-		call.crossed = view
-	}
+	call.agreedTo(view, private)
 	return ctx.Err()
+}
+
+// Keeps the yes a crossing of the call just used. One into the container holds for an attempt the host makes again too.
+func (self *HarnessCall) agreedTo(view *harnessCrossingView, private bool) {
+	if private {
+		return
+	}
+	self.agreed = view
+	if self.crossingAhead {
+		self.crossed = view
+	}
 }

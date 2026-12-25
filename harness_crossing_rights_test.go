@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The changes that end a person's yes to a crossing, and those that don't (harness_crossing_rights.go).
+
 import (
 	"context"
 	"crypto/sha256"

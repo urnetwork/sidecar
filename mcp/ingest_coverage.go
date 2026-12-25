@@ -5,12 +5,16 @@
 // that fed it (gateway among them where the gateway recorded the run's calls, DESIGN-COMPUTE §24.8), every gap the
 // run file counted where it occurred, and first_seq and last_seq, the writer's chain across the run's entries. The run file notes the entry (RunStore.Covered), which starts its retention, and the
 // lifecycle's RunEnded fires. A later event re-opens the run, and its next coverage supersedes; idling never clears
-// taint (D-MCP-16). M3's exit says coverage names every gap, so none is inferred here: the list is the run file's.
+// taint (D-MCP-16). M3's exit says coverage names every gap, so none is inferred here: the list is the run file's. A
+// run whose file cannot be read yet, as while its network is Locked, is therefore not covered: the idle coverage waits
+// another CoverageIdleTimeout, and Close leaves the run to the next start's downtime gap. A file that is missing or does
+// not decode is the gap run_file_missing.
 
 package mcp
 
 import (
 	"context"
+	"errors"
 	"slices"
 
 	"github.com/urnetwork/sidecar"
@@ -37,7 +41,8 @@ func (self *Ingest) armIdleWithLock(run *ingestRun) {
 	})
 }
 
-// The idle coverage: nothing when an event came meanwhile, which re-armed it.
+// The idle coverage: nothing when an event came meanwhile, which re-armed it. A run that could not be covered now is
+// tried again a CoverageIdleTimeout later, since no other event may come.
 func (self *Ingest) idleTick(run *ingestRun) {
 	ctx := context.Background()
 	// once the lock below is released
@@ -54,15 +59,26 @@ func (self *Ingest) idleTick(run *ingestRun) {
 	}
 	redactor, err := self.redactor(run.network)
 	if err != nil {
+		self.armIdleWithLock(run)
 		return
 	}
 	self.tailTranscriptWithLock(ctx, run, redactor)
-	self.coverWithLock(ctx, run, redactor)
+	if !self.coverWithLock(ctx, run, redactor) {
+		self.armIdleWithLock(run)
+	}
 }
 
-// Seals the run's coverage entry and ends the run. The run's lock is held.
-func (self *Ingest) coverWithLock(ctx context.Context, run *ingestRun, redactor *sidecar.Redactor) {
+// Seals the run's coverage entry and ends the run, answering whether it did: a run whose entry did not seal has not
+// ended. The run's lock is held.
+func (self *Ingest) coverWithLock(ctx context.Context, run *ingestRun, redactor *sidecar.Redactor) bool {
 	state := run.state
+	file, err := self.coverageFileWithLock(run)
+	if err != nil {
+		self.log.Warningf("[ingest]a run is not covered yet: %s", err)
+		return false
+	}
+	// the events of a session that none followed after the unlock
+	self.takeLockedGapsWithLock(ctx, run, file.SessionIds...)
 	self.stopWaitsWithLock(run)
 	if self.restore != nil {
 		if _, ok := self.restore.Point(run.networkId, run.runId); ok {
@@ -72,30 +88,43 @@ func (self *Ingest) coverWithLock(ctx context.Context, run *ingestRun, redactor 
 			}
 		}
 	}
-	self.answers.follow(self, run)
+	self.answers.followWithLock(self, run)
 	state.EndedMillis = self.clock.Now().UnixMilli()
-	state.Covered = true
-	if self.sealCoverageWithLock(ctx, run) {
-		// the coverage entry that ends the run: its card is due at once (ingest_runcard.go)
-		self.noteCardEndWithLock(run)
-	} else {
+	if !self.sealCoverageWithLock(ctx, run) {
 		self.stopCardWithLock(run)
+		return false
 	}
+	state.Covered = true
+	// the coverage entry that ends the run: its card is due at once (ingest_runcard.go)
+	self.noteCardEndWithLock(run)
 	if self.lifecycle != nil && state.Started {
 		self.lifecycle.RunEnded(ctx, run.networkId, run.runId)
 	}
+	return true
+}
+
+// The run's file, for the gaps its coverage names. One that is missing or does not decode has lost them, which is a gap
+// itself; an error is a file no one can read now, as while the network is Locked, whose gaps wait for it.
+func (self *Ingest) coverageFileWithLock(run *ingestRun) (*sidecar.RunFile, error) {
+	runs, err := run.network.Runs()
+	if err != nil {
+		return nil, err
+	}
+	file, err := runs.Get(run.runId)
+	if errors.Is(err, sidecar.ErrSidecarStoreAbsent) || errors.Is(err, sidecar.ErrSidecarStoreFailed) {
+		return &sidecar.RunFile{RunId: run.runId, Gaps: []string{sidecar.RecordCoverageGapRunFileMissing}}, nil
+	}
+	return file, err
 }
 
 // Seals a coverage entry of the run as it stands, answering whether it sealed. The run's lock is held.
 func (self *Ingest) sealCoverageWithLock(ctx context.Context, run *ingestRun) bool {
 	state := run.state
-	gaps := []string{}
-	var files *protocol.FileCounts
-	if runs, err := run.network.Runs(); err == nil {
-		if file, err := runs.Get(run.runId); err == nil {
-			gaps, files = slices.Clone(file.Gaps), file.Files.Coverage()
-		}
+	file, err := self.coverageFileWithLock(run)
+	if err != nil {
+		return false
 	}
+	gaps, files := slices.Clone(file.Gaps), file.Files.Coverage()
 	for i, gap := range gaps {
 		if _, _, ok := sidecar.RecordCoverageGapParse(gap); !ok {
 			// a code this build does not name: kept out, since the body refuses it
@@ -131,12 +160,16 @@ func (self *Ingest) sealCoverageWithLock(ctx context.Context, run *ingestRun) bo
 			LastSeq:      lastSeq,
 		},
 	})
+	if !covered {
+		// retention runs from an entry the record holds
+		return false
+	}
 	if runs, err := run.network.Runs(); err == nil {
 		if err := runs.Covered(ctx, run.runId, firstSeq, lastSeq, now); err != nil {
 			self.log.Warningf("[ingest]a run's coverage was not noted: %s", err)
 		}
 	}
-	return covered
+	return true
 }
 
 // Stops every run's timers without covering it: a test's stand-in for a process ending, after which the state on
@@ -197,7 +230,9 @@ func (self *Ingest) Close(ctx context.Context) {
 				return
 			}
 			self.tailTranscriptWithLock(ctx, run, redactor)
-			self.coverWithLock(ctx, run, redactor)
+			if !self.coverWithLock(ctx, run, redactor) {
+				self.stopCardWithLock(run)
+			}
 		}()
 		self.deliverCardDues(ctx, run)
 	}

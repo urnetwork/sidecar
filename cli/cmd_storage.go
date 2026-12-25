@@ -347,6 +347,12 @@ func urStorageHolderText(state *sidecar.DaemonStorageState) string {
 	}
 }
 
+// Whether another device that this one knows holds the network's store: only of that one can it be said whether it answers.
+// Before this device has a network of its own, its state names an island and no holder.
+func urStorageHeldElsewhere(state *sidecar.DaemonStorageState) bool {
+	return state.Mode == "network" && state.HolderId != nil && !state.HolderThis
+}
+
 // The owner's words for where a Community network's data lives (§18.5's fixed "where"; DESIGN-UI.md's ST3; owner
 // decision 816's answer 16), and Pro's and Team's one line (ST3).
 const (
@@ -406,14 +412,25 @@ func urStorageStatusLines(state *sidecar.DaemonStorageState) []string {
 		return []string{"the daemon answered no storage state"}
 	}
 	lines := append(urStorageWhereLines(state), "mode:       "+state.Mode)
+	// what became of this device's own changes, whatever holds the network's store
+	changes := []string{}
+	if text := urStorageRefusedText(state); text != "" {
+		changes = append(changes, "refused:    "+text)
+	}
+	if state.ImportExportMs != 0 {
+		changes = append(changes, "older:      "+urStorageImportText(state))
+	}
+	if left := state.Left - state.ImportKept; 0 < left {
+		changes = append(changes, fmt.Sprintf("left over:  %s made for storage this device used before, which the storage it uses now does not hold: ur storage left shows them", urStorageChangesText(left)))
+	}
 	if state.Mode == "hosted" {
-		return append(append(lines, urStorageGraceLines(state)...), urStorageMigrationLines(state)...)
+		return append(append(append(lines, changes...), urStorageGraceLines(state)...), urStorageMigrationLines(state)...)
 	}
 	holder := urStorageHolderText(state)
 	if state.HolderId != nil {
 		holder += " " + state.HolderId.String()
 	}
-	if !state.HolderThis {
+	if urStorageHeldElsewhere(state) {
 		if state.HolderReachable {
 			holder += ", online"
 		} else {
@@ -451,12 +468,7 @@ func urStorageStatusLines(state *sidecar.DaemonStorageState) []string {
 	if 0 < state.Queued {
 		lines = append(lines, fmt.Sprintf("queued:     %s for %s", urStorageWaitingText(state.Queued), urStorageHolderText(state)))
 	}
-	if state.ImportExportMs != 0 {
-		lines = append(lines, "older:      "+urStorageImportText(state))
-	}
-	if left := state.Left - state.ImportKept; 0 < left {
-		lines = append(lines, fmt.Sprintf("left over:  %s made for storage this device used before, which the storage it uses now does not hold: ur storage left shows them", urStorageChangesText(left)))
-	}
+	lines = append(lines, changes...)
 	if text := urStorageMovingText(state); text != "" {
 		lines = append(lines, "coming:     "+text)
 	}
@@ -481,6 +493,29 @@ func urStorageChangesText(count int) string {
 		return "1 change"
 	}
 	return fmt.Sprintf("%d changes", count)
+}
+
+// What became of the changes this device queued that ended refused, by the newest of them, and what the person can do:
+// nobody waited for them any more, so no other place says it. "" for none.
+func urStorageRefusedText(state *sidecar.DaemonStorageState) string {
+	if state.Refused <= 0 {
+		return ""
+	}
+	name, place, again := urSearchSafe(state.RefusedPath), " in ", "make the change again"
+	if name == "" {
+		name, place, again = "a message", " for ", "send it again"
+	}
+	if repo := urSearchSafe(state.RefusedRepo); repo != "" {
+		name += place + repo
+	}
+	text := fmt.Sprintf("%s was not saved (%s), and this device does not try again: %s where it is still needed", name, urSearchSafe(state.RefusedCode), again)
+	if state.RefusedCode == sidecar.EvsQueueCodeUncertain {
+		text = name + " may have arrived or not, and this device does not send it again: ask there before you do"
+	}
+	if 1 < state.Refused {
+		text = fmt.Sprintf("%s did not go through, the newest: %s", urStorageChangesText(state.Refused), text)
+	}
+	return text
 }
 
 // What a store that came back from an older export says of what this device had after it (evs_imported_aside.go).

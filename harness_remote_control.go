@@ -283,10 +283,11 @@ func (self *harnessRemoteControlView) read() ([]json.RawMessage, error) {
 	return events, nil
 }
 
-// The surface learns only that an attach was refused, and this device's log why.
-func (self *HarnessRemoteControl) notAttached(name, why string, err error) {
+// The surface learns only that an attach was refused, and this device's log why. The log has the session's id and not
+// the host's name, which is what its person calls an enclave (I-13).
+func (self *HarnessRemoteControl) notAttached(session Id, why string, err error) {
 	if self.core.log != nil {
-		self.core.log.Infof("[harness]a session on %s was not attached, %s: %v", name, why, err)
+		self.core.log.Infof("[harness]session %s was not attached, %s: %v", session, why, err)
 	}
 }
 
@@ -351,7 +352,7 @@ func (self *HarnessRemoteControl) openChecked(ctx context.Context, p *HarnessRem
 		}
 		if err != nil {
 			if session != (Id{}) {
-				self.notAttached(name, "the host was not reached", err)
+				self.notAttached(session, "the host was not reached", err)
 			}
 			interrupted()
 			cancel()
@@ -381,7 +382,7 @@ func (self *HarnessRemoteControl) openChecked(ctx context.Context, p *HarnessRem
 			view.session, err = self.core.AttachRemoteHarness(life, harness, session)
 		}
 		if err != nil {
-			self.notAttached(name, "it was not opened", err)
+			self.notAttached(session, "it was not opened", err)
 			return nil, err
 		}
 		if joining != sshJoinLink(view.session.codec.link, session) {
@@ -389,7 +390,7 @@ func (self *HarnessRemoteControl) openChecked(ctx context.Context, p *HarnessRem
 		}
 		row, err := view.session.SessionAgent(ctx)
 		if err != nil || row == nil || row.Run != session || pack != nil && (!pack.matches(*row) || pack.current(ctx) != nil) {
-			self.notAttached(name, "its agent was not named", errors.Join(err, view.session.codec.endedErr()))
+			self.notAttached(session, "its agent was not named", errors.Join(err, view.session.codec.endedErr()))
 			return nil, ErrHarnessRpcRefused
 		}
 		view.attached = row.Id

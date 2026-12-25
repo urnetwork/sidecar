@@ -160,8 +160,10 @@ type programTemplateRun struct {
 	guard     *templateGuard
 	candidate map[string]string
 	// What the guest returned and the person's answers put on it, nil and none where candidate is the guest's own.
-	source   map[string]string
-	grants   []templateSuppression
+	source map[string]string
+	grants []templateSuppression
+	// What the checks' own tools made of each file before any agent worked here (program_template_tool_fix.go).
+	tooled   map[string]map[string]bool
 	limit    uint64
 	turns    int
 	attempts int

@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The workspace of a container with no measured role (harness_tool_files_roleless.go).
+
 import (
 	"errors"
 	"os"

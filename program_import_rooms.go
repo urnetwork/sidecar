@@ -255,8 +255,9 @@ func (self *ProgramImportRooms) record(enclaveId Id) (*programImportRoomRecord, 
 		return nil, err
 	}
 	defer file.Close()
-	raw, err := io.ReadAll(io.LimitReader(file, 1<<20+1))
-	if err != nil || 1<<20 < len(raw) {
+	limit := self.settings.RecordMaxByteCount
+	raw, err := io.ReadAll(io.LimitReader(file, limit+1))
+	if err != nil || limit < int64(len(raw)) {
 		return nil, ErrSidecarStoreFailed
 	}
 	record := &programImportRoomRecord{}

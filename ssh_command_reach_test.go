@@ -165,8 +165,10 @@ func TestSshCommandOutlivesANewRepo(t *testing.T) {
 			}
 			config.noteHint(net.n + 1)
 			made.Go(func() {
-				net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{Header: net.header(),
-					RepoId: testConfigId("a later repo").Bytes(), Kind: protocol.RepoKind_REPO_KIND_VAULT})
+				if verdict := net.post(net.sponsorDevice, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{Header: net.header(),
+					RepoId: testConfigId("a later repo").Bytes(), Kind: protocol.RepoKind_REPO_KIND_VAULT}); !verdict.Accepted() {
+					t.Errorf("the later repo: %v", verdict.Refusal)
+				}
 				config.position.Set(net.n)
 			})
 		}

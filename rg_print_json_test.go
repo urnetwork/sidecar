@@ -2,6 +2,8 @@
 
 package sidecar
 
+// ur rg's --json against ripgrep's own bytes (rg_print_json.go).
+
 import (
 	"encoding/base64"
 	"encoding/json"

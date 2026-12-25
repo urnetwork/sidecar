@@ -489,7 +489,7 @@ func (self *gkmGroupManager) stageDeliveries(ctx context.Context, state GkmAuthV
 	// one batch, sent until every item has a definite answer
 	upload := func(staged *batch) error {
 		pending := staged.items
-		for sendCount := 0; 0 < len(pending); sendCount += 1 {
+		for sendCount, shedCount := 0, 0; 0 < len(pending); {
 			if client.settings.RotateStageSendCount <= sendCount {
 				return gkmUnanswered("%d deliveries", len(pending))
 			}
@@ -543,14 +543,17 @@ func (self *gkmGroupManager) stageDeliveries(ctx context.Context, state GkmAuthV
 				}
 			}
 			pending = again
-			if shed {
-				refusal := &GkmError{Status: http.StatusTooManyRequests}
-				if client.settings.RotateStageSendCount <= sendCount+1 {
-					return refusal
-				}
-				if err := client.waitShed(ctx, refusal); err != nil {
-					return err
-				}
+			if !shed {
+				sendCount += 1
+				continue
+			}
+			refusal := &GkmError{Status: http.StatusTooManyRequests}
+			shedCount += 1
+			if client.settings.ShedSendCount <= shedCount {
+				return refusal
+			}
+			if err := client.waitShed(ctx, refusal); err != nil {
+				return err
 			}
 		}
 		return nil

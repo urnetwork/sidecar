@@ -305,19 +305,35 @@ func EvsRepoKindRecordClass(kind protocol.RepoKind) bool {
 		kind != protocol.RepoKind_REPO_KIND_LISTENERS
 }
 
+// The kinds of a Team's own two repos, one live a network under an id its log names: its directory and its record (§8.8).
+// Any of their admins finishes one whose creator left it unplaced or keying.
+func EvsRepoKindTeams(kind protocol.RepoKind) bool {
+	return kind == protocol.RepoKind_REPO_KIND_DIRECTORY || kind == protocol.RepoKind_REPO_KIND_TEAM_RECORD
+}
+
 // Whether sidecarId is one of the repo's admins in state: its access log's RepoAdmins that stand, and those its kind
 // gives it (evsKindAdmin). In the network's admin inbox a row counts only while it names an untagged device of an Owner
-// or Admin, as aclRepoState.administeredBy has it (§15.8), so one that outlived its member's role erases, drops, moves
-// and re-seeds nothing.
+// or Admin, and in the Team record one its device filed for itself only while that writes config heads and is consented,
+// as aclRepoState.administeredBy has both (§15.8, §8.8), so one that outlived its member's role erases, drops, moves and
+// re-seeds nothing.
 func evsRepoAdmin(state GkmAuthView, repo *protocol.AclRepo, sidecarId Id) bool {
 	if evsKindAdmin(state, repo, sidecarId) {
 		return true
 	}
-	standing := slices.ContainsFunc(repo.GetAdmins(), func(admin *protocol.AclRepoAdminRow) bool {
-		return AclRepoAdminStands(admin) && bytes.Equal(admin.GetSidecarId(), sidecarId.Bytes())
-	})
-	if !standing || repo.GetInbox() != protocol.RepoInbox_REPO_INBOX_ADMIN {
-		return standing
+	if !evsRepoAdminRowStands(repo, sidecarId) {
+		return false
+	}
+	if aclTeamRecordOwnRow(repo, sidecarId) {
+		writers, ok := state.(evsKindAdminState)
+		if !ok {
+			// a state that holds no roles takes the row's word
+			return true
+		}
+		acl, err := writers.Acl()
+		return err == nil && writers.IsConfigWriter(sidecarId) && acl.Consented(sidecarId)
+	}
+	if repo.GetInbox() != protocol.RepoInbox_REPO_INBOX_ADMIN {
+		return true
 	}
 	row := state.SidecarRow(sidecarId)
 	if row == nil || len(row.GetTagIds()) != 0 {
@@ -329,6 +345,27 @@ func evsRepoAdmin(state GkmAuthView, repo *protocol.AclRepo, sidecarId Id) bool 
 	}
 	member := state.Member(memberId)
 	return member != nil && aclRoleAutogroups(member.GetRole())&aclAutogroupBit(protocol.AclAutogroup_ACL_AUTOGROUP_ADMIN) != 0
+}
+
+// Whether a row of the repo's access log that no RepoAdmin{remove} ended names sidecarId, whatever became of its member.
+func evsRepoAdminRowStands(repo *protocol.AclRepo, sidecarId Id) bool {
+	return slices.ContainsFunc(repo.GetAdmins(), func(admin *protocol.AclRepoAdminRow) bool {
+		return AclRepoAdminStands(admin) && bytes.Equal(admin.GetSidecarId(), sidecarId.Bytes())
+	})
+}
+
+// EvsRepoAdminIn of the signer of a statement that was judged as it was made, at a pin the state no longer retains. In
+// the Team record its row answers whatever its role is now, as in any other repo: the record an Owner's device brought
+// to another store has to read on after that Owner's role ended.
+func EvsRepoAdminOnce(state GkmAuthView, repoId Id, sidecarId Id) bool {
+	if EvsRepoAdminIn(state, repoId, sidecarId) {
+		return true
+	}
+	if state == nil {
+		return false
+	}
+	repo := state.Repo(repoId)
+	return repo != nil && aclTeamRecordOwnRow(repo, sidecarId)
 }
 
 // A state that names its config writers and holds its repos' access: *ConfigState.

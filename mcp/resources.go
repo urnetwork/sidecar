@@ -348,7 +348,7 @@ func mcpReadResource(ctx context.Context, family *mcpResourceFamily, call *McpCa
 	if err != nil {
 		return "", errMcpMatcher
 	}
-	if matcher.Matches(data) || matcher.Matches([]byte(envelope.Source)) {
+	if matcher.Matches(data) || matcher.MatchesDecoded(data, result.encodedBytes()...) || matcher.Matches([]byte(envelope.Source)) {
 		return "", errMcpResultSecret
 	}
 	encoded, err := json.Marshal(envelope)

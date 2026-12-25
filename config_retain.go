@@ -85,6 +85,20 @@ func (self *ConfigLog) proposedSince(lostAtMs int64) (uint64, time.Time, bool) {
 	return entries[i].n, time.UnixMilli(entries[i].entry.GetTimeMs()), true
 }
 
+// Whether the replay ring of this log's state (§7.9's replay row) still names every statement that took effect at atMs or
+// after. False too where nothing kept says how old the first entry of the ring is.
+func (self *ConfigLog) remembersStatementsSince(atMs int64) bool {
+	state := self.state.Load()
+	if state.n <= configStatementWindow || state.timeMs < atMs {
+		return true
+	}
+	first := state.n + 1 - configStatementWindow
+	if since, _, found := self.proposedSince(atMs); found {
+		return first <= since
+	}
+	return first <= state.positionAfterOlder(atMs)
+}
+
 // The position after the newest entry this state knows to be older than timeMs, 1 for none: of the bases whose pins it
 // holds and the entries that admitted its sidecars, whose times it keeps whatever entries its log does.
 func (self *ConfigState) positionAfterOlder(timeMs int64) uint64 {
@@ -148,5 +162,5 @@ func (self *ConfigLog) retainBase(state *ConfigState, rows []byte, owned bool) {
 		}
 		baseRows[digest] = rows
 	}
-	self.baseRows = baseRows
+	self.setBaseRows(baseRows)
 }

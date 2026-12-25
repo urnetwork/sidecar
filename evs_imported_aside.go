@@ -37,23 +37,44 @@ func init() {
 	evsImportedSettled = func(client *EvsClient, repoId Id, taken *EvsImportTaken) { client.writeQueue().changed() }
 }
 
-// The storage status's words for what imports took (SidecarStorageState.ImportExport): the newest export, and what was
-// kept and not over every one.
+// The storage status's words for what imports took (SidecarStorageState.ImportExport): the newest export, what of it is
+// still aside, as the queue holds it now, and what was not kept over every one. An import taken from the store in use says
+// nothing: the network uses that store again, which holds what the import lost.
 func (self *EvsClient) fillImportStatus(state *SidecarStorageState) {
 	losses, err := self.pins.ImportLosses()
 	if err != nil {
 		self.log.Warningf("[evs]what imports took: %v", err)
 		return
 	}
+	if len(losses) == 0 {
+		return
+	}
+	var inUse []byte
+	if view, err := self.verifier.config(); err == nil {
+		if config, ok := view.(*ConfigState); ok {
+			inUse = config.genesisChain[:]
+		}
+	}
 	for _, imports := range losses {
 		for _, taken := range imports {
+			if inUse != nil && bytes.Equal(taken.SourceGenesisSha256, inUse) {
+				continue
+			}
 			if state.ImportExport.Before(taken.ExportTime) {
 				state.ImportExport = taken.ExportTime
 			}
-			state.ImportKept += taken.KeptCount
 			state.ImportUnkept += taken.UnkeptCount
 		}
 	}
+	queue := self.writeQueue()
+	if !queue.loadedOnce.Load() {
+		// read once, at the first status, as fillQueueStatus does
+		if _, err := self.QueueStatus(); err != nil {
+			self.log.Warningf("[evs]what imports took: %v", err)
+			return
+		}
+	}
+	state.ImportKept = int(queue.keptCount.Load())
 }
 
 // A read record's path and version, past an import.

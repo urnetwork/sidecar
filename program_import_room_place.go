@@ -208,7 +208,7 @@ func (self *programImportPlacing) placeSkill(ctx context.Context, item ProgramIm
 
 // A file of the sealed pack, which must be there.
 func (self *programImportPlacing) packFile(name string) ([]byte, error) {
-	data, err := self.files.read(path.Join(self.pack, name), 8<<20)
+	data, err := self.files.read(path.Join(self.pack, name), self.files.settings.TrustFileMaxByteCount)
 	if err == nil && data == nil {
 		err = ErrProgramImportTree
 	}
@@ -217,7 +217,7 @@ func (self *programImportPlacing) packFile(name string) ([]byte, error) {
 
 // Changes the servers of a file that lists them as Claude Code's does.
 func (self *programImportPlacing) editServers(name string, edit func(servers map[string]json.RawMessage)) error {
-	data, err := self.files.read(name, 64<<20)
+	data, err := self.files.read(name, self.files.settings.StateFileMaxByteCount)
 	if err != nil {
 		return err
 	}
@@ -271,7 +271,7 @@ func (self *programImportPlacing) placeServer(item ProgramImportItem) error {
 		return err
 	}
 	name := path.Join(programImportHomeFolder, ".codex/config.toml")
-	config, err := self.files.read(name, 8<<20)
+	config, err := self.files.read(name, self.files.settings.TrustFileMaxByteCount)
 	if err != nil {
 		return err
 	}
@@ -343,7 +343,9 @@ func (self *programImportPlacing) placeHooks() error {
 	}
 	placing := &ProgramImportHookPlacing{
 		Harness: self.harness, Home: "/" + programImportHomeFolder, Workspace: self.request.Workspace, Items: self.request.Items, Pack: self.packFile,
-		Read: func(name string) ([]byte, error) { return self.files.read(target(name), 8<<20) },
+		Read: func(name string) ([]byte, error) {
+			return self.files.read(target(name), self.files.settings.TrustFileMaxByteCount)
+		},
 		Write: func(name string, data []byte) error {
 			if name == programImportManagedFile {
 				// the administrator's file, which the harness's user reads and cannot change

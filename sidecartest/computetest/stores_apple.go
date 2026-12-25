@@ -472,7 +472,7 @@ func (self *FakeAppStore) transactionClaims(transaction *FakeAppleTransaction, s
 }
 
 // A subscription's renewal claims, signed now. Called with the lock.
-func (self *FakeAppStore) renewalClaims(renewal *fakeAppleRenewal, signedAt time.Time) map[string]any {
+func (self *FakeAppStore) renewalClaimsWithLock(renewal *fakeAppleRenewal, signedAt time.Time) map[string]any {
 	claims := map[string]any{
 		"originalTransactionId":       renewal.originalTransactionId,
 		"productId":                   renewal.productId,
@@ -539,7 +539,7 @@ func (self *FakeAppStore) notifyWithLock(notificationType string, subtype string
 	}
 	data["signedTransactionInfo"] = signedTransaction
 	if renewal, ok := self.renewals[transaction.OriginalTransactionId]; ok {
-		signedRenewal, err := self.sign(self.renewalClaims(renewal, now))
+		signedRenewal, err := self.sign(self.renewalClaimsWithLock(renewal, now))
 		if err != nil {
 			return err
 		}
@@ -1064,7 +1064,7 @@ func (self *FakeAppStore) serveSubscriptions(writer http.ResponseWriter, request
 		writeFakeAppleError(writer, http.StatusInternalServerError, 5000000, "The fake could not sign.")
 		return
 	}
-	signedRenewal, err := self.sign(self.renewalClaims(renewal, now))
+	signedRenewal, err := self.sign(self.renewalClaimsWithLock(renewal, now))
 	if err != nil {
 		writeFakeAppleError(writer, http.StatusInternalServerError, 5000000, "The fake could not sign.")
 		return

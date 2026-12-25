@@ -10,17 +10,27 @@ import (
 	"slices"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// The advertised routes and maps in the verified ledger of the sidecars that stand: a revoked one's rule stays in the
-// log, and no compile takes it.
+// The advertised routes and maps in the verified ledger of the sidecars that stand, a map with what it matches now
+// (BridgeLedger.MapMatch): a revoked one's rule stays in the log, and no compile takes it.
 func (self *BridgeFiler) ListRules(ctx context.Context) ([]*BridgeLedgerRule, error) {
 	view, err := self.view(ctx)
 	if err != nil {
 		return nil, err
 	}
 	rules := slices.Concat(view.ledger.Rules(bridge.SignedType_SIGNED_BRIDGE_ROUTE), view.ledger.Rules(bridge.SignedType_SIGNED_BRIDGE_MAP))
+	for i, rule := range rules {
+		if match := view.ledger.MapMatch(rule); rule.Map != nil && match != rule.Map.GetMatchPrefix() {
+			moved := *rule
+			moved.Map = proto.Clone(rule.Map).(*bridge.BridgeMapBody)
+			moved.Map.MatchPrefix = match
+			rules[i] = &moved
+		}
+	}
 	now := self.clock.Now().UnixMilli()
 	return slices.DeleteFunc(rules, func(rule *BridgeLedgerRule) bool {
 		_, standing := view.state.standingSidecar(rule.Owner, now)

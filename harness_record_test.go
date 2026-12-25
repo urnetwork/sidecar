@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"google.golang.org/protobuf/proto"
 
@@ -311,6 +312,25 @@ func TestHarnessRunRecordsContextToolCallModelCall(t *testing.T) {
 	}
 }
 
+// A call's record says no less than the time it took, also where the wall clock was set back while it ran, and keeps the
+// times of a machine that slept meanwhile, which its count of elapsed time may leave out (PAR-5).
+func TestHarnessRecordCallTimeOutlastsAClockSetBack(t *testing.T) {
+	started := time.UnixMilli(1_700_000_000_123)
+	for _, test := range []struct {
+		wall, elapsed, want time.Duration
+	}{
+		{wall: 30 * time.Second, elapsed: 30 * time.Second, want: 30 * time.Second},
+		{wall: 29975 * time.Millisecond, elapsed: 30 * time.Second, want: 30 * time.Second},
+		{wall: -time.Hour, elapsed: 30 * time.Second, want: 30 * time.Second},
+		{wall: 8 * time.Hour, elapsed: 30 * time.Second, want: 8 * time.Hour},
+	} {
+		ended := started.Add(test.wall)
+		if took := ended.UnixMilli() - harnessRecordStartedMillis(started, ended, test.elapsed); took != test.want.Milliseconds() {
+			t.Errorf("a call of %v, %v by the wall clock, is recorded with %d ms, want %v", test.elapsed, test.wall, took, test.want)
+		}
+	}
+}
+
 // A compaction's summary call is the run's own model_call (§24.4): its context is the path its instruction closes, as it
 // was sent, it names no output, and the run's cost counts it.
 func TestHarnessCompactionRecordsSummaryCall(t *testing.T) {
@@ -439,6 +459,65 @@ func TestHarnessModelChangeWritesStageTwoWithPrompts(t *testing.T) {
 	stage2 := harnessRecordBody(t, contexts[1], &protocol.ContextBody{})
 	if stage2.GetStage() != 2 || stage2.GetModel() != "chutes-kimi-3-high" || !slices.Equal(stage2.GetPrompts(), []string{"one", "two"}) {
 		t.Fatalf("the stage-2 context: %v", stage2)
+	}
+}
+
+// The context entry of a model change holds the run's first 2 KiB of prompts, all the record's format takes, so a run of
+// long prompts records its change of model as any does.
+func TestHarnessModelChangeCutsLongPrompts(t *testing.T) {
+	world := newHarnessRecordTestWorld(t, nil, nil)
+	world.router.script(harnessTextCall("first"), harnessTextCall("second"), harnessTextCall("third"))
+	agent := world.agent(t, &HarnessAgentSpec{Name: "switcher"})
+	long := strings.Repeat("Count the blue boxes, größte first. ", 100)
+	harnessPromptIdle(t, agent, "one")
+	harnessPromptIdle(t, agent, long)
+	if err := agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := agent.SetModel("chutes-kimi-3-high"); err != nil {
+		t.Fatal(err)
+	}
+	harnessPromptIdle(t, agent, "three")
+	if err := agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	contexts, _ := world.record.ofKind(RecordKindContext)
+	if len(contexts) != 2 {
+		t.Fatalf("%d contexts", len(contexts))
+	}
+	changed := harnessRecordBody(t, contexts[1], &protocol.ContextBody{})
+	if err := RecordBodyValidate(RecordKindContext, changed); err != nil {
+		t.Fatalf("the record refuses the change of model: %v", err)
+	}
+	room := DefaultRecordBodySettings().ContextPromptByteCount - len("one")
+	prompts := changed.GetPrompts()
+	if changed.GetModel() != "chutes-kimi-3-high" || len(prompts) != 2 || prompts[0] != "one" || !strings.HasPrefix(long, prompts[1]) ||
+		!utf8.ValidString(prompts[1]) || len(prompts[1]) < room-1 {
+		t.Fatalf("the change of model holds %q", prompts)
+	}
+}
+
+// A context entry names a model whose name is longer than the format's 64 bytes by its start.
+func TestHarnessContextCutsALongModelName(t *testing.T) {
+	entry := testInferRemoteEntry("chutes", "dolphin-mistral-24b-venice-edition-with-a-longer-context-window", ComputeLabelNone, InferEffortHigh)
+	world := newHarnessRecordTestWorld(t, newHarnessScriptedRouter(t, entry), nil)
+	world.router.script(harnessTextCall("first"))
+	model := entry.Name(InferEffortHigh)
+	agent := world.agent(t, &HarnessAgentSpec{Name: "namer", Model: model})
+	harnessPromptIdle(t, agent, "one")
+	if err := agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	contexts, _ := world.record.ofKind(RecordKindContext)
+	if len(contexts) != 1 {
+		t.Fatalf("%d contexts", len(contexts))
+	}
+	body := harnessRecordBody(t, contexts[0], &protocol.ContextBody{})
+	if err := RecordBodyValidate(RecordKindContext, body); err != nil {
+		t.Fatalf("the record refuses the run's context: %v", err)
+	}
+	if held := body.GetModel(); held != model[:DefaultRecordBodySettings().ModelByteCount] {
+		t.Fatalf("the run's context names %q", held)
 	}
 }
 

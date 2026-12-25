@@ -36,6 +36,11 @@ type SkillSettings struct {
 	NameSuffixMax int
 	// How long a card waits with no status before any device of its member retires it (§20.5): 30 days. Positive.
 	RetireAfterIdle time.Duration
+	// How often a Sidecar looks for cards to retire (agents_retire.go), besides each time its network's authority is
+	// installed: daily, as against RetireAfterIdle's 30 days. Positive.
+	RetireCheckInterval time.Duration
+	// How soon it looks again after a look that failed: 15 minutes. Positive.
+	RetireRetryWait time.Duration
 	// How long after a card is retired its name may be taken by another agent (§20.5, as an overlay address's tombstone
 	// is, DESIGN §17.4): 30 days. Not negative.
 	NameReuseAfter time.Duration
@@ -172,6 +177,11 @@ type SkillSettings struct {
 	// How many messages the device's sealed outbox holds unsent: 256, past which a send is refused until some land.
 	// Positive.
 	OutboxMaxCount int
+	// How long the outbox waits before it writes again what it could not land, doubled after each try that lands nothing,
+	// at most OutboxRetryMaxWait: 30 seconds and 15 minutes, so a network that comes back has its messages soon and a
+	// store that refuses one for good is asked four times an hour. Positive.
+	OutboxRetryWait    time.Duration
+	OutboxRetryMaxWait time.Duration
 	// How many thread directories, and how many messages in one, a read lists: 1,024. Positive.
 	ThreadListMaxCount int
 
@@ -290,6 +300,8 @@ func DefaultSkillSettings() *SkillSettings {
 		NameDerivedWordCount:  4,
 		NameSuffixMax:         99,
 		RetireAfterIdle:       30 * 24 * time.Hour,
+		RetireCheckInterval:   24 * time.Hour,
+		RetireRetryWait:       15 * time.Minute,
 		NameReuseAfter:        30 * 24 * time.Hour,
 		CardMaxByteCount:      4 * 1024,
 		CardFieldMaxByteCount: 128,
@@ -344,6 +356,8 @@ func DefaultSkillSettings() *SkillSettings {
 		MessageHistoryMaxCount:   64,
 		MessageWriteAttemptCount: 3,
 		OutboxMaxCount:           256,
+		OutboxRetryWait:          30 * time.Second,
+		OutboxRetryMaxWait:       15 * time.Minute,
 		ThreadListMaxCount:       1024,
 
 		MaxWakesPerHour:      20,
