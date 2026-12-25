@@ -1256,9 +1256,15 @@ func (self *gkmGroupManager) stagedHoldersInFlow(late *gkmLateDelivery) (func(ho
 	if !errors.Is(err, ErrGkmAuthNotRetained) {
 		return nil, fmt.Errorf("gen/%d's state: %w", rotate.GetGeneration(), err)
 	}
-	claimVersion := rotate.GetAuth().GetVersion()
+	return gkmStagedByRows(late.state, rotate.GetAuth().GetVersion()), nil
+}
+
+// Whether a holder at state is one a claim at claimVersion, a position state no longer retains, staged for, by its row
+// alone (stagedHoldersInFlow's last row): the holders a sync's late answer sends nothing to, so the ones a creation
+// resumed that long after its gen/1 stages for (finishCreate).
+func gkmStagedByRows(state GkmAuthView, claimVersion uint64) func(holder GkmHolder) bool {
 	delegationAt := func(delegationId []byte) uint64 {
-		for _, delegation := range late.state.Delegations() {
+		for _, delegation := range state.Delegations() {
 			if bytes.Equal(delegation.GetDelegationId(), delegationId) {
 				return delegation.GetAt()
 			}
@@ -1273,7 +1279,7 @@ func (self *gkmGroupManager) stagedHoldersInFlow(late *gkmLateDelivery) (func(ho
 			if err != nil {
 				return true
 			}
-			row := late.state.SidecarRow(sidecarId)
+			row := state.SidecarRow(sidecarId)
 			return row == nil || max(row.GetAdmittedAt(), row.GetLiveSince()) <= claimVersion
 		case GkmHolderDelegation:
 			return delegationAt(holder.Id) <= claimVersion
@@ -1281,7 +1287,7 @@ func (self *gkmGroupManager) stagedHoldersInFlow(late *gkmLateDelivery) (func(ho
 			return delegationAt(holder.ForwardDelegationId) <= claimVersion
 		}
 		return true
-	}, nil
+	}
 }
 
 // The keychain's record of the recipients a sync answered for one generation of a repo (answerLateInFlow): version |

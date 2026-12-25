@@ -63,12 +63,19 @@ func (self *StorageRemovalNaming) stands(indexer ConfigIndexer) bool {
 	if self.NamedAt != 0 {
 		return indexer.At == self.NamedAt
 	}
-	return indexer.At <= self.ProposedAt || self.signed(indexer)
+	return indexer.At <= self.ProposedAt || len(self.Nonce) != 0 && bytes.Equal(indexer.Nonce, self.Nonce)
 }
 
-// Whether indexer is the designation the removal signed.
-func (self *StorageRemovalNaming) signed(indexer ConfigIndexer) bool {
-	return len(self.Nonce) != 0 && bytes.Equal(indexer.Nonce, self.Nonce)
+// Whether state holds a naming of a store indexer since the removal was asked for, or since it named its device, that is not
+// the removal's own. A person's word counts from its first half on: until the second ends the designation before it, that
+// older one still is the store indexer, and a naming signed over the two would leave a second designation standing beside the
+// person's. One from before is no word since: two devices that each named a holder at once leave a second designation, which
+// stands until somebody names a holder again.
+func (self *StorageRemovalNaming) namedSince(state *ConfigState) bool {
+	through := max(self.ProposedAt, self.ProposedThrough, self.NamedAt)
+	return slices.ContainsFunc(state.Indexers(), func(indexer ConfigIndexer) bool {
+		return indexer.Store && through < indexer.At && !self.stands(indexer)
+	})
 }
 
 // Where state names keeperId for the removal, 0 where the removal is still to name it, which it does over nobody's newer
@@ -83,23 +90,10 @@ func (self *StorageRemovalNaming) at(state *ConfigState, keeperId Id) (uint64, e
 		return indexer.At, nil
 	case indexer.SidecarId == keeperId:
 		return 0, errStorageRemovalGivenUp
-	case self.NamedAt != 0 || self.ProposedAt < indexer.At || self.namedSince(state, keeperId):
+	case self.NamedAt != 0 || self.ProposedAt < indexer.At || self.namedSince(state):
 		return 0, errStorageWholeNotNamed
 	}
 	return 0, nil
-}
-
-// Whether state holds a naming of the store's holder since the removal was asked for, or since it named keeperId, that is
-// not the removal's own of keeperId: a person's, of another device or of keeperId itself. It counts from its first half
-// on: a naming and the end of the designation before it land one after the other, and until the second the older one still
-// is the store indexer, so a naming signed over the two would leave a second designation standing beside the person's. One
-// from before is no word since: two devices that each named a holder at once leave a second designation, which stands
-// until somebody names a holder again.
-func (self *StorageRemovalNaming) namedSince(state *ConfigState, keeperId Id) bool {
-	through := max(self.ProposedAt, self.ProposedThrough, self.NamedAt)
-	return slices.ContainsFunc(state.Indexers(), func(indexer ConfigIndexer) bool {
-		return indexer.Store && through < indexer.At && !(indexer.SidecarId == keeperId && self.signed(indexer))
-	})
 }
 
 // How the log names the device migration, a removal, keeps the store at.

@@ -4048,8 +4048,9 @@ between   a device takes the hosted store with the first repo that moved, and th
           the old holder over evs/store as before, with no token on it (I-7). The holder reads and writes it until
           its cut, and its moved answer sends the call back to the hosted store. A process of that store can keep for
           some seconds its answer that the repo is not there or is arriving, so for a repo the log names the call says
-          then that it is still moving, as below for a device that joined. The hosted evs says where a repo or
-          a key group's repo is, before each call until it serves the repo, and nothing goes to the holder on an
+          then that it is still moving, as below for a device that joined, and so does one on a repo that the
+          store serves by then, where the process it comes to still calls the repo arriving. The hosted evs says
+          where a repo or a key group's repo is, before each call until it serves the repo, and nothing goes to the holder on an
           earlier word: a holder that came back from an older copy of its store takes writes to a repo that left it,
           the hosted gkm refuses the group of a repo it does not hold with the 403 of any other refusal, and answers
           for an arriving one from the keys that came so far. A repo that evs keeps as moved from a stay before a
@@ -4061,8 +4062,8 @@ between   a device takes the hosted store with the first repo that moved, and th
           until the move is over, so it hears at once what others write there
 joined    a device that joined the network in the middle of the move never used the old store. The log goes on naming its
           holder as the store indexer: at the first call on a repo of the log, or on its keys, that the hosted store does
-          not hold, the device keeps that store in its storage.state and goes on as one that went over, unless it knows
-          that store's move to be over. The holder judges by its own log, which stopped as the move began, and so refuses
+          not hold, 404 or arriving there, the device keeps that store in its storage.state and goes on as one that went
+          over, unless it knows that store's move to be over. The holder judges by its own log, which stopped as the move began, and so refuses
           a device admitted since: such a call says EVS_HOLDER_OFFLINE, as while the holder is away, and that the repo is
           still moving, never that it is not there. An island's log names no store indexer, so a device that joins while
           an island moves up is still told that a repo to come is not there

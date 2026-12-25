@@ -133,7 +133,7 @@ func TestStoreRemovalIsGivenUpAtANamingsFirstHalf(t *testing.T) {
 	retire := net.storeIndexerSet(before)
 	retire.Store, retire.Retire = false, true
 	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, retire)
-	namedSince := func(naming StorageRemovalNaming) bool { return naming.namedSince(net.log.State(), keeper.sidecarId) }
+	namedSince := func(naming StorageRemovalNaming) bool { return naming.namedSince(net.log.State()) }
 	if namedSince(StorageRemovalNaming{NamedAt: namedAt}) {
 		t.Fatal("the removal's own naming gives it up")
 	}

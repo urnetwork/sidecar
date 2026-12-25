@@ -463,62 +463,72 @@ func (self *mailEraseJournal) done(erasureId Id) error {
 	return self.store.Remove(mailEraseJournalPrefix + erasureId.String())
 }
 
-// The erasures the journal holds, by file name. A file that does not read back as one is dropped: it names nothing a
-// resume could erase.
-func (self *mailEraseJournal) pending() ([]*mailEraseJournaled, error) {
+// The erasures the journal holds, by file name, and why any other file of it did not read. A file read whole that names no
+// erasure is dropped: a resume could erase nothing by it. One the store cannot read now, locked or failed, stays, since
+// it alone says whose CUT stands with no ERASE, and it holds back no other: a later pass reads it.
+func (self *mailEraseJournal) pending() (pending []*mailEraseJournaled, unread error, returnErr error) {
 	if self == nil || self.store == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	entries, err := self.store.List(mailEraseJournalPrefix)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	pending := []*mailEraseJournaled{}
 	for _, entry := range entries {
-		journaled, ok := self.read(entry.Name)
+		journaled, ok, err := self.read(entry.Name)
+		if errors.Is(err, ErrSidecarStoreAbsent) {
+			continue
+		}
+		if err != nil {
+			unread = errors.Join(unread, err)
+			continue
+		}
 		if !ok {
 			if err := self.store.Remove(entry.Name); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			continue
 		}
 		pending = append(pending, journaled)
 	}
-	return pending, nil
+	return pending, unread, nil
 }
 
-// One journaled erasure read back, false for a file of another shape.
-func (self *mailEraseJournal) read(name string) (*mailEraseJournaled, bool) {
+// One journaled erasure read back, false for a file of another shape, an error for one that did not read.
+func (self *mailEraseJournal) read(name string) (*mailEraseJournaled, bool, error) {
 	erasureId, err := ParseId(strings.TrimPrefix(name, mailEraseJournalPrefix))
 	if err != nil || erasureId == (Id{}) {
-		return nil, false
+		return nil, false, nil
 	}
 	reader, err := self.store.Open(name)
 	if err != nil {
-		return nil, false
+		return nil, false, err
 	}
 	defer reader.Close()
 	data, err := io.ReadAll(io.LimitReader(reader, self.maxByteCount+1))
-	if err != nil || self.maxByteCount < int64(len(data)) {
-		return nil, false
+	if err != nil {
+		return nil, false, err
+	}
+	if self.maxByteCount < int64(len(data)) {
+		return nil, false, nil
 	}
 	file := &mailEraseJournalFile{}
 	if json.Unmarshal(data, file) != nil {
-		return nil, false
+		return nil, false, nil
 	}
 	month, ok := ParseMailYearMonth(file.Month)
 	if !ok || len(file.MessageIds) == 0 {
-		return nil, false
+		return nil, false, nil
 	}
 	journaled := &mailEraseJournaled{ErasureId: erasureId, Month: month}
 	for _, text := range file.MessageIds {
 		messageId, err := ParseId(text)
 		if err != nil {
-			return nil, false
+			return nil, false, nil
 		}
 		journaled.MessageIds = append(journaled.MessageIds, messageId)
 	}
-	return journaled, true
+	return journaled, true, nil
 }
 
 // Ends a journaled erasure whose messages are gone with no ERASE of its own: what its CUT listed leaves the index's
@@ -549,7 +559,10 @@ func mailErasureBegan(erasure *EvsErasure, erasureId Id) bool {
 // Runs each journaled erasure again under its id: one whose first ERASE committed is dropped from the journal, and
 // one whose messages are gone leaves the index's erasure set. The first that fails, or does not end done, ends the pass.
 func (self *MailEraser) resumeJournaled(ctx context.Context, index *mailEraseIndex) ([]*MailErasure, error) {
-	pending, err := self.journal.pending()
+	pending, unread, err := self.journal.pending()
+	if unread != nil {
+		self.log.Warningf("[mail]erase %s: a journaled erasure did not read and waits for a later pass: %v", self.repoId, unread)
+	}
 	if err != nil || len(pending) == 0 {
 		return nil, err
 	}
