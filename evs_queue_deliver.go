@@ -154,8 +154,10 @@ func (self *evsQueue) deliverRound(ctx context.Context) error {
 		if err != nil || record == nil {
 			return err
 		}
-		if err := self.deliverPicked(dispatch, record); err != nil {
-			if evsError, ok := EvsErrorOf(err); ok && evsError.storeFull() {
+		err = self.deliverPicked(dispatch, record)
+		self.noteRoom(err)
+		if err != nil {
+			if self.waitsForRoom.Load() {
 				return errors.Join(err, self.deliverRemovals(dispatch, &source))
 			}
 			return err

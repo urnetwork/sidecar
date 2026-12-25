@@ -420,6 +420,8 @@ type islandPairingEngine struct {
 	// the pairings one side never recorded, and the peers a worker tells of it (storage_pair_unfiled.go)
 	unfiled map[Id]islandPairingUnfiled
 	telling map[Id]bool
+	// the post of such a word that is under way, which this device's confirm of a new run ends
+	unfiledPosts map[Id]*islandUnfiledPost
 	// each paired peer's SSH key statement, nil for one read and absent
 	sshKeys map[Id]*pairedSshRecord
 	// the last reach answer each paired peer gave this device, in memory alone
@@ -438,15 +440,16 @@ func newIslandPairingEngine(deps islandPairingDeps) *islandPairingEngine {
 		deps.journalLock = &sync.Mutex{}
 	}
 	return &islandPairingEngine{
-		deps:       deps,
-		entries:    map[Id]*islandPairingEntry{},
-		refused:    map[Id]bool{},
-		handingOff: map[Id]bool{},
-		unpairing:  map[Id]bool{},
-		unfiled:    map[Id]islandPairingUnfiled{},
-		telling:    map[Id]bool{},
-		ctx:        ctx,
-		cancel:     cancel,
+		deps:         deps,
+		entries:      map[Id]*islandPairingEntry{},
+		refused:      map[Id]bool{},
+		handingOff:   map[Id]bool{},
+		unpairing:    map[Id]bool{},
+		unfiled:      map[Id]islandPairingUnfiled{},
+		telling:      map[Id]bool{},
+		unfiledPosts: map[Id]*islandUnfiledPost{},
+		ctx:          ctx,
+		cancel:       cancel,
 	}
 }
 
@@ -629,8 +632,7 @@ func (self *islandPairingEngine) open(origin SidecarActOrigin) (time.Time, error
 		self.stateLock.Lock()
 		self.openWithLock(self.deps.clock.Now())
 		self.stateLock.Unlock()
-		self.syncListen()
-		self.changed()
+		self.windowEnded()
 	})
 	self.stateLock.Unlock()
 	if stop != nil {
@@ -644,6 +646,32 @@ func (self *islandPairingEngine) open(origin SidecarActOrigin) (time.Time, error
 	}
 	self.changed()
 	return until, nil
+}
+
+// Has the island's listing and the storage status follow a window that ended.
+func (self *islandPairingEngine) windowEnded() {
+	self.syncListen()
+	self.changed()
+}
+
+// Reads the clock again after a sleep or a clock step: a window that ended while its timer stood still is followed now,
+// once, rather than when the timer runs out, which is later by what the device had slept. The listing asks the platform,
+// so it is made on a goroutine of its own and the check never blocks.
+func (self *islandPairingEngine) checkClock() {
+	self.stateLock.Lock()
+	stop := self.stopClose
+	if stop != nil {
+		if self.openWithLock(self.deps.clock.Now()) {
+			stop = nil
+		} else {
+			self.stopClose = nil
+		}
+	}
+	self.stateLock.Unlock()
+	// a timer that ran, or runs now, follows the end itself
+	if stop != nil && stop() {
+		go self.windowEnded()
+	}
 }
 
 // Whether pairing is open now.
@@ -991,7 +1019,7 @@ func (self *islandPairingEngine) confirm(ctx context.Context, peerId Id, match b
 		self.cancelEntry(entry)
 		return nil, err
 	}
-	if err := self.keepConfirming(peerId, bridge.SigningKeyHash(peerKey)); err != nil {
+	if err := self.keepConfirming(ctx, peerId, bridge.SigningKeyHash(peerKey)); err != nil {
 		// the peer is told nothing that could not be taken back there: a second confirm goes on
 		return self.listed(ctx, peerId), err
 	}
@@ -1564,7 +1592,7 @@ func (self *islandPairingEngine) serve(ctx context.Context, peer *islandPairingP
 		return self.serveUnpair(peer, request)
 	}
 	if request.Form == IslandPairingFormUnfiled {
-		return self.serveUnfiled(peer)
+		return self.serveUnfiled(ctx, peer)
 	}
 	admission := self.admission(peer.sidecarId)
 	switch request.Form {
@@ -2021,6 +2049,18 @@ func (self *Sidecar) islandPairings() *islandPairingEngine {
 	engine := newIslandPairingEngine(deps)
 	device.pairing = engine
 	return engine
+}
+
+// Reads the clock again for the pairing window (islandPairingEngine.checkClock), making no engine where nothing was
+// paired yet.
+func (self *Sidecar) checkIslandPairingClock() {
+	device := &self.storage
+	device.pairingLock.Lock()
+	pairing, _ := device.pairing.(*islandPairingEngine)
+	device.pairingLock.Unlock()
+	if pairing != nil {
+		pairing.checkClock()
+	}
 }
 
 // Whether peerId receives the network's mail, as this device's own mail reads its place: the receiver it lists, or the

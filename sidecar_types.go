@@ -97,6 +97,9 @@ type Sidecar struct {
 	// What keeps the open record's entries back, as its writer notes it (record_hold.go), so nothing a record of an
 	// earlier enrollment met is shown; nil before the first.
 	recordHolds atomic.Pointer[recordHolds]
+	// Applies a taint this device's spool took while Locked, for the drain of each record this Sidecar opens
+	// (SetSpoolTaintHandler in record_writer_start.go); nil where no hook's host installed one.
+	spoolTaintHandler atomic.Pointer[func(id SpoolRecordId, record *SpoolRecord) error]
 	// The storage component's device half: its status sources, coalesced events, cached limits and storage.state
 	// (storage_status.go, storage_limits.go, storage_state.go).
 	storage sidecarStorageDevice
@@ -137,6 +140,8 @@ type Sidecar struct {
 	forwardingSetup atomic.Value
 	// Told when a VPN component may lack something of this role's (AddForwardingCallback).
 	forwardingCallbacks CallbackList[func()]
+	// How often they were told, which a paired app that missed one compares (daemon_bridge_community.go).
+	forwardingChangeCount atomic.Uint64
 	// The network's config follower, which a host starts (sidecar_config_follower.go). Held as any, as search is: the
 	// forwarding-only leg builds none.
 	configFollower atomic.Value
@@ -955,7 +960,11 @@ type SidecarStatus struct {
 	WitnessedAt time.Time
 	// The open UNVERIFIED auth pins (§6.4), as AuthPin bytes. Empty: none.
 	Unverified [][]byte
-	// "zone watch degraded": a resolver of D-TRUST-9's zone watch failed at its last pass (DnsWatch).
+	// core asserts a secure floor past this release's own secure_version (§6.4): api's unsigned word, which refuses no
+	// peer at this release or newer and asks the person to update.
+	SecureUpdateDue bool
+	// "zone watch degraded": a resolver of D-TRUST-9's zone watch failed at its last pass, or the zone did not read
+	// (DnsWatch).
 	ZoneWatchDegraded bool
 	// "CT watch degraded": D-TLS-8's CT watch could not read a source, the rows or verified config at its last pass.
 	CtWatchDegraded bool

@@ -138,6 +138,9 @@ type EvsSettings struct {
 	SegmentWholeByteCount int64
 	// The most one system git command of the local tier runs: 5 min, past the receive hook's 3 min (§11.11).
 	GitCommandTimeout time.Duration
+	// How much longer than GitCommandTimeout a lock of a ref stands before it is one that a stopped git left and is
+	// removed: 1 min (DESIGN-DETAILS 8.5's stuck lock row).
+	GitLockMargin time.Duration
 	// The longest a local fetch, or the writing of a bundle, may go without a word of its progress: 1 h. A mount's fetch
 	// starts at GitCommandTimeout, which doubles each time one ends at it.
 	GitFetchSilentMaxTimeout time.Duration
@@ -521,6 +524,9 @@ type EvsSettings struct {
 	FileEraseTextGrowthFactor int
 	FileEraseDocumentMaxCount int
 	FileErasePartMaxCount     int
+	// The most keys one ERASE names where a file erasure has evs finish the slots of its committed ERASEs, 512, as a
+	// record's erasure names at most (RecordEraserSettings.EraseKeyCount). 0 or less names all at once.
+	FileEraseKeyCount int
 	// How long a file erasure waits to know which storage format its network admits, which a device just back online does
 	// not yet: 30 s.
 	FileEraseGateWaitTimeout time.Duration
@@ -637,6 +643,7 @@ func DefaultEvsSettings() *EvsSettings {
 		ImportHelperDepth:        8,
 		SegmentWholeByteCount:    256 * 1024,
 		GitCommandTimeout:        5 * time.Minute,
+		GitLockMargin:            1 * time.Minute,
 		GitFetchSilentMaxTimeout: time.Hour,
 		GitMovingMaxTimeout:      7 * 24 * time.Hour,
 		GitLeftPassTimeout:       10 * time.Second,
@@ -776,6 +783,7 @@ func DefaultEvsSettings() *EvsSettings {
 		FileEraseTextGrowthFactor:      4,
 		FileEraseDocumentMaxCount:      256,
 		FileErasePartMaxCount:          64,
+		FileEraseKeyCount:              512,
 		FileEraseGateWaitTimeout:       30 * time.Second,
 		FileEraseRetryInterval:         10 * time.Minute,
 		FileEraseRetryMaxWait:          6 * time.Hour,

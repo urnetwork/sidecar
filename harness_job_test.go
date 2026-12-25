@@ -287,6 +287,7 @@ type harnessCrossingTestTool struct {
 	call *HarnessCall
 }
 
+// Keeps the call; the tool writes, whatever its input.
 func (self *harnessCrossingTestTool) continuationTier(_ context.Context, call *HarnessCall, _ []byte) (string, error) {
 	self.call = call
 	return HarnessToolTierWrite, nil
@@ -459,6 +460,50 @@ func TestHarnessJobWaitGivesTheResultOnce(t *testing.T) {
 	if len(notices) != 1 || json.NewDecoder(strings.NewReader(strings.TrimPrefix(notices[0], harnessJobNoticePrefix))).Decode(view) != nil ||
 		*view != (harnessJobView{Job: jobId, Call: "build", Status: "done", GivenBy: HarnessToolJobWait}) {
 		t.Fatalf("the build's own message: %q", notices)
+	}
+}
+
+// A job that has ended is read in the moment before its own message is queued. job_read answers with that message in the
+// queue, so the run's next request carries it and no turn after the last one starts for it (DESIGN-COMPUTE 34.6).
+func TestHarnessJobReadAnswersOnceTheJobsMessageIsQueued(t *testing.T) {
+	world, agent := testHarnessJobWorld(t, &harnessTestTool{name: "long_check", tier: HarnessToolTierRead}, 1)
+	world.router.leave()
+	job := &harnessJob{id: "build", agent: agent, call: &HarnessPiToolCall{Id: "a", Name: "long_check"}, done: make(chan struct{}),
+		result: &harnessCallResult{text: "the programme built", keep: true}}
+	func() {
+		agent.jobs.stateLock.Lock()
+		defer agent.jobs.stateLock.Unlock()
+		agent.jobs.idJobs = map[string]*harnessJob{job.id: job}
+	}()
+	waits, answered := make(chan struct{}, 1), make(chan error, 1)
+	stop := agent.Subscribe(func(event *HarnessEvent) {
+		record := &HarnessWaitRecord{}
+		if event.Type == HarnessEventWait && event.Decode("wait", record) && record.Row == "K-24" {
+			select {
+			case waits <- struct{}{}:
+			default:
+			}
+		}
+	})
+	defer stop()
+	go func() {
+		read, err := harnessAgentToolCall(t, world, agent, HarnessToolJobRead, `{"id":"build"}`)
+		if err == nil && !strings.Contains(read.Text, "the programme built") {
+			err = fmt.Errorf("job_read answered %q", read.Text)
+		}
+		answered <- err
+	}()
+	select {
+	case <-waits:
+	case err := <-answered:
+		t.Fatalf("job_read answered before the job's own message was queued: %v", err)
+	}
+	job.tell()
+	if err := <-answered; err != nil {
+		t.Fatal(err)
+	}
+	if agent.jobs.consume(job.id) == nil || !job.consumed {
+		t.Fatal("the result that job_read gave does not count as given")
 	}
 }
 

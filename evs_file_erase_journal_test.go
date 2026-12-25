@@ -10,6 +10,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"net/http"
 	"runtime"
 	"strings"
 	"testing"
@@ -240,6 +241,63 @@ func TestEvsFileEraseHeldIsJudgedAgainByTheLoop(t *testing.T) {
 		default:
 			runtime.Gosched()
 		}
+	}
+}
+
+// A held erasure whose path could not be read is judged again after the retry interval, also where the store is about to
+// change or its answer is junk, but where this device may read the repo no more, by evs's word or its own state's, only at
+// the next pass: asked every ten minutes, that answer would come back for good.
+func TestEvsFileEraseHeldWithNoAccessWaitsForTheNextPass(t *testing.T) {
+	writer, _, _ := newEvsTestFileEraser(t)
+	client, path := writer.test.client, "secret.txt"
+	journal := client.fileEraseJournal()
+	after := evsTestAfterPushOf(writer)
+	if _, err := writer.write(t, path, []byte("one")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := evsTestEraseFile(t, writer, path, func() { after.set(nil, evsTestIsDryRun) }); !errors.Is(err, ErrEvsFileEraseUnfinished) {
+		t.Fatalf("an erasure whose dry run is not sent: %v", err)
+	}
+	after.set(nil, nil)
+	records, err := journal.records()
+	if err != nil || len(records) != 1 {
+		t.Fatalf("%d records: %v", len(records), err)
+	}
+	journal.hold(records[0])
+
+	served, repo := after.handler, writer.world.config.repo
+	refused := false
+	for _, c := range []struct {
+		name   string
+		status int
+		code   protocol.EvsRefusalCode
+		repo   *protocol.AclRepo
+		again  bool
+	}{
+		{name: "evs is away", status: http.StatusServiceUnavailable, code: protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE, repo: repo, again: true},
+		{name: "the repo moved", status: http.StatusConflict, code: protocol.EvsRefusalCode_EVS_REFUSAL_MOVED, repo: repo, again: true},
+		{name: "the repo is still arriving", status: http.StatusConflict, code: protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING, repo: repo, again: true},
+		{name: "an answer of junk", status: http.StatusOK, repo: repo, again: true},
+		{name: "evs refuses the read", status: http.StatusForbidden, code: protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE, repo: repo},
+		{name: "the repo was deleted", status: http.StatusConflict, code: protocol.EvsRefusalCode_EVS_REFUSAL_REPO_DELETED, repo: repo},
+		{name: "the state holds the repo no more"},
+	} {
+		if after.handler = served; c.status != 0 {
+			after.handler = http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+				refused = true
+				if c.status == http.StatusOK {
+					response.Write([]byte("no frames at all"))
+					return
+				}
+				evsTestRefuse(response, &evsTestRefusal{status: c.status, reply: &protocol.EvsRefusalReply{Code: c.code}})
+			})
+		}
+		writer.world.config.repo = c.repo
+		next, held, err := client.resumeFileErasures(context.Background())
+		if err != nil || !held || next.IsZero() == c.again || refused != (c.status != 0) {
+			t.Errorf("Case %s: due %s, held %t, asked %t, %v", c.name, next, held, refused, err)
+		}
+		refused = false
 	}
 }
 

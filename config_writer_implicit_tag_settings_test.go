@@ -203,9 +203,10 @@ func (self *testImplicitTagWriterWorld) prospectiveSettings(seal func(digest [sh
 	digest := sha256.Sum256(append(input, rawTags...))
 	current, _, err := head.ServiceSettings()
 	if err != nil || current == nil || current.GetAuthFeatures() != uint32(state.AuthFeatures()) ||
-		current.GetAuthFeatures() != uint32(sidecar.AuthFeaturesImplemented()&^sidecar.AuthFeatureImplicitTagOwners) ||
+		current.GetAuthFeatures() != uint32(testFirstHeadAuthFeatures) ||
 		current.GetAuthFeatures()&16 != 0 {
-		t.Fatalf("the accepted head does not carry its normal supported mask: %v", err)
+		t.Fatalf("the accepted head carries %s, not its normal mask %s: %v",
+			sidecar.AuthFeature(current.GetAuthFeatures()), testFirstHeadAuthFeatures, err)
 	}
 	expected := proto.Clone(current).(*protocol.ServiceSettings)
 	expected.AuthFeatures |= 16

@@ -1,9 +1,9 @@
 //go:build linux && !android
 
 // The Linux stores (§5.9): on a desktop, U's wrap in the Secret Service over the session D-Bus (keychain_dbus.go); on a
-// headless host, the pass, else a 0600 key file with a warning in `ur status`. A host with no session bus or no Secret
-// Service is headless. The store that wraps U is chosen once (keychain_choice.go): once it is the Secret Service, one that
-// does not answer, or a locked collection, is Failed or Locked, never Absent (D-CORE-15).
+// headless host, the pass, else a 0600 key file with a warning in `ur status`. A host with no session bus, or no Secret
+// Service that can keep an item, is headless. The store that wraps U is chosen once (keychain_choice.go): once it is the
+// Secret Service, one that does not answer, or a locked collection, is Failed or Locked, never Absent (D-CORE-15).
 
 package main
 

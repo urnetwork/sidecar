@@ -303,17 +303,25 @@ func runUrBridgeEndShare(ctx context.Context, cli *urCli, network string, shareI
 	if err := cli.callDaemon(ctx, sidecar.DaemonMethodBridgeEndShare, &sidecar.DaemonBridgeEndShareParams{Network: network, ShareId: shareId}, true, reply); err != nil {
 		return urBridgeShareRefusal(err, "the share was not ended")
 	}
-	if reply.GrantId != "" {
+	switch {
+	case reply.GrantId != "":
 		cli.printf("ended      share %s, revoking grant %s\n", shareId, reply.GrantId)
-		return nil
+	case 0 < reply.ReleasedAliasCount:
+		cli.printf("ended      share %s, releasing its aliases (%d)\n", shareId, reply.ReleasedAliasCount)
+	default:
+		cli.printf("ended      share %s, which carried nothing yet\n", shareId)
 	}
-	cli.printf("ended      share %s, releasing its aliases (%d)\n", shareId, reply.ReleasedAliasCount)
+	if reply.RowHeld {
+		return &urExitError{code: urExitFailed, err: fmt.Errorf(
+			"the share has ended on this network's devices, but URnetwork could not be told. Run ur bridge close %s again, so that neither network can take it up again", shareId)}
+	}
 	return nil
 }
 
 // Runs renewer until ctx ends, and wakes it at each generation of the config the device takes: a signer certified for an
-// older one ends with it (DESIGN-DETAILS 12.2.7's renew row). A renewer that panics ends alone, logged: the daemon and
-// its other networks go on, and the signers it renewed last until their own end. follower is a SidecarConfigFollower.
+// older one ends with it (DESIGN-DETAILS 12.2.7's renew row). A renewal that panics is tried again as one that did not
+// land (BridgeShareSignerRenewer.RenewAll), and a renewer that panics outside one ends alone, logged: the daemon and its
+// other networks go on, and the signers it renewed last until their own end. follower is a SidecarConfigFollower.
 func renewUrBridgeShareSigners(ctx context.Context, renewer *sidecar.BridgeShareSignerRenewer, follower interface {
 	ConfigKeyTaken() <-chan struct{}
 }) {

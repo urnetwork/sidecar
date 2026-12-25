@@ -768,6 +768,7 @@ type testShareFaults struct {
 	goneToken  string
 }
 
+// Clears every fault, then sets what change sets, nil for none.
 func (self *testShareFaults) set(change func(faults *testShareFaults)) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -791,6 +792,7 @@ type testShareFaultStore struct {
 	faults *testShareFaults
 }
 
+// The folder's store, which meets the same faults.
 func (self *testShareFaultStore) Directory(name string, class string) (SidecarStore, error) {
 	store, err := self.SidecarStore.Directory(name, class)
 	if err != nil {
@@ -799,6 +801,7 @@ func (self *testShareFaultStore) Directory(name string, class string) (SidecarSt
 	return &testShareFaultStore{SidecarStore: store, faults: self.faults}, nil
 }
 
+// The log, which meets the same faults.
 func (self *testShareFaultStore) Log(name string) (SidecarStoreLog, error) {
 	log, err := OpenSidecarStoreLog(self.SidecarStore, name)
 	if err != nil {
@@ -807,6 +810,7 @@ func (self *testShareFaultStore) Log(name string) (SidecarStoreLog, error) {
 	return &testShareFaultLog{SidecarStoreLog: log, faults: self.faults}, nil
 }
 
+// Lists the record already gone too, where the test names one.
 func (self *testShareFaultStore) List(prefix string) ([]SidecarStoreEntry, error) {
 	entries, err := self.SidecarStore.List(prefix)
 	self.faults.stateLock.Lock()
@@ -817,6 +821,7 @@ func (self *testShareFaultStore) List(prefix string) ([]SidecarStoreEntry, error
 	return entries, err
 }
 
+// Refuses a deletion as a locked store does.
 func (self *testShareFaultStore) Remove(name string) error {
 	self.faults.stateLock.Lock()
 	failRemove := self.faults.failRemove
@@ -827,11 +832,13 @@ func (self *testShareFaultStore) Remove(name string) error {
 	return self.SidecarStore.Remove(name)
 }
 
+// A share record's log that meets faults.
 type testShareFaultLog struct {
 	SidecarStoreLog
 	faults *testShareFaults
 }
 
+// Fails where a fault is due, with the row written or not.
 func (self *testShareFaultLog) Append(record []byte) error {
 	fail, keepRow := self.faults.takeAppend()
 	if !fail {

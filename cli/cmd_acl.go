@@ -8,6 +8,10 @@
 //	                     confirms on /dev/tty; a caller with no terminal is refused before anything is planned, and the
 //	                     save names the preview's digest, so the head signed is the one shown. A rollback is a push of
 //	                     an older source, a new head at the next config_version (I-16)
+//	ur acl show          the policy the network saved, as text to edit and push again; a network with none gets the
+//	                     document that says what holds without one, so a first policy starts from the rules in force
+//	                     and not from an empty file (sidecar.AclPolicyDocument). The document alone goes to stdout, for
+//	                     ur acl show > policy.hujson, and what is said of it to stderr
 //	ur acl log           the change audit: each config version the verified log put in force, the config writer that
 //	                     signed its base and when
 //
@@ -17,7 +21,6 @@ package main
 
 import (
 	"context"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -34,6 +37,7 @@ import (
 
 // The control methods ur acl calls.
 const (
+	urMethodAclShow     = "acl.show"
 	urMethodAclTest     = "acl.test"
 	urMethodAclPushPlan = "acl.push.plan"
 	urMethodAclPush     = "acl.push"
@@ -45,36 +49,47 @@ func init() {
 	registerUrCommand(&urCommand{
 		name: "acl",
 		usage: strings.Join([]string{
+			"  ur acl show",
 			"  ur acl test <file>",
 			"  ur acl push <file>",
 			"  ur acl log",
 		}, "\n"),
-		summary: "the network's access policy: run its tests, save it on a config writer, and its change audit",
+		summary: "the network's access policy: show it to edit, run its tests, save it on a config writer, and its change audit",
 		run:     runUrAcl,
 	})
 }
 
-// What the acl methods act on.
+// What the acl methods act on: the network a call names, "" as aclNetwork says.
 type urAclTarget interface {
-	testAclPolicy(ctx context.Context, hello *sidecar.DaemonHello, source []byte) (*sidecar.AclPolicyTestReport, error)
-	planAclPolicy(ctx context.Context, hello *sidecar.DaemonHello, source []byte, members map[string]sidecar.Id) (*sidecar.AclSavePlan, error)
-	saveAclPolicy(ctx context.Context, hello *sidecar.DaemonHello, source []byte, digest [32]byte, members map[string]sidecar.Id) (*bridge.AuthPin, error)
+	aclPolicyDocument(ctx context.Context, hello *sidecar.DaemonHello, network string) (*sidecar.AclPolicyDocument, error)
+	testAclPolicy(ctx context.Context, hello *sidecar.DaemonHello, network string, source []byte) (*sidecar.AclPolicyTestReport, error)
+	planAclPolicy(ctx context.Context, hello *sidecar.DaemonHello, network string, source []byte, members map[string]sidecar.Id) (*sidecar.AclSavePlan, error)
+	saveAclPolicy(ctx context.Context, hello *sidecar.DaemonHello, network string, source []byte, digest [32]byte, members map[string]sidecar.Id) (*bridge.AuthPin, error)
 	aclLog(hello *sidecar.DaemonHello) ([]sidecar.AclLogEntry, error)
 }
 
-func (self *urDaemonNetwork) testAclPolicy(ctx context.Context, hello *sidecar.DaemonHello, source []byte) (*sidecar.AclPolicyTestReport, error) {
-	running, err := self.aclNetwork(hello)
+func (self *urDaemonNetwork) aclPolicyDocument(ctx context.Context, hello *sidecar.DaemonHello, network string) (*sidecar.AclPolicyDocument, error) {
+	running, err := self.aclNetwork(hello, network)
+	if err != nil {
+		return nil, err
+	}
+	return running.AclPolicyDocument(ctx)
+}
+
+func (self *urDaemonNetwork) testAclPolicy(ctx context.Context, hello *sidecar.DaemonHello, network string, source []byte) (*sidecar.AclPolicyTestReport, error) {
+	running, err := self.aclNetwork(hello, network)
 	if err != nil {
 		return nil, err
 	}
 	return running.TestAclPolicy(ctx, source)
 }
 
-func (self *urDaemonNetwork) aclNetwork(hello *sidecar.DaemonHello) (*sidecar.Sidecar, error) {
+// The hosted network a call names, else that of the .ur at its caller's folder, else the only one hosted (§5.8).
+func (self *urDaemonNetwork) aclNetwork(hello *sidecar.DaemonHello, network string) (*sidecar.Sidecar, error) {
 	if self.daemon == nil {
 		return nil, fmt.Errorf("no sidecar runs: %s", self.noSidecar)
 	}
-	id, err := self.daemon.ResolveNetwork(hello, "")
+	id, err := self.daemon.ResolveNetwork(hello, network)
 	if err != nil {
 		return nil, err
 	}
@@ -93,8 +108,8 @@ func (self *urDaemonNetwork) aclSubjects(members map[string]sidecar.Id) *sidecar
 	return subjects
 }
 
-func (self *urDaemonNetwork) planAclPolicy(ctx context.Context, hello *sidecar.DaemonHello, source []byte, members map[string]sidecar.Id) (*sidecar.AclSavePlan, error) {
-	running, err := self.aclNetwork(hello)
+func (self *urDaemonNetwork) planAclPolicy(ctx context.Context, hello *sidecar.DaemonHello, network string, source []byte, members map[string]sidecar.Id) (*sidecar.AclSavePlan, error) {
+	running, err := self.aclNetwork(hello, network)
 	if err != nil {
 		return nil, err
 	}
@@ -102,8 +117,8 @@ func (self *urDaemonNetwork) planAclPolicy(ctx context.Context, hello *sidecar.D
 }
 
 // A confirmed control call.
-func (self *urDaemonNetwork) saveAclPolicy(ctx context.Context, hello *sidecar.DaemonHello, source []byte, digest [32]byte, members map[string]sidecar.Id) (*bridge.AuthPin, error) {
-	running, err := self.aclNetwork(hello)
+func (self *urDaemonNetwork) saveAclPolicy(ctx context.Context, hello *sidecar.DaemonHello, network string, source []byte, digest [32]byte, members map[string]sidecar.Id) (*bridge.AuthPin, error) {
+	running, err := self.aclNetwork(hello, network)
 	if err != nil {
 		return nil, err
 	}
@@ -111,70 +126,20 @@ func (self *urDaemonNetwork) saveAclPolicy(ctx context.Context, hello *sidecar.D
 }
 
 func (self *urDaemonNetwork) aclLog(hello *sidecar.DaemonHello) ([]sidecar.AclLogEntry, error) {
-	running, err := self.aclNetwork(hello)
+	running, err := self.aclNetwork(hello, "")
 	if err != nil {
 		return nil, err
 	}
 	return running.AclLog()
 }
 
-// A document as the acl methods carry it.
-type urAclParams struct {
-	Source  string                `json:"source"`
-	Members map[string]sidecar.Id `json:"members,omitempty"`
-	// acl.push's: the preview's digest, hex.
-	Digest string `json:"digest,omitempty"`
-}
-
-// One failing check, by index, with the activated grant whose sealed detail did not open, hex, for a check it left
-// indeterminate or kept from an accept (QD-1164).
-type urAclTestFailure struct {
-	Test    int    `json:"test"`
-	List    string `json:"list"`
-	Check   int    `json:"check"`
-	Reason  string `json:"reason"`
-	GrantId string `json:"grant_id,omitempty"`
-}
-
-// A test run's answer.
-type urAclTestReply struct {
-	TestCount     int                 `json:"test_count"`
-	CheckCount    int                 `json:"check_count"`
-	Failures      []*urAclTestFailure `json:"failures,omitempty"`
-	DocumentAlone bool                `json:"document_alone,omitempty"`
-}
-
-func urAclTestReplyOf(report *sidecar.AclPolicyTestReport) *urAclTestReply {
-	reply := &urAclTestReply{TestCount: report.TestCount, CheckCount: report.CheckCount, DocumentAlone: report.DocumentAlone}
-	for _, failure := range report.Failures {
-		row := &urAclTestFailure{Test: failure.Test, List: failure.List, Check: failure.Check, Reason: failure.Reason}
-		if failure.GrantId != nil {
-			row.GrantId = hex.EncodeToString(failure.GrantId)
-		}
-		reply.Failures = append(reply.Failures, row)
-	}
-	return reply
-}
-
-// A save's preview, as acl.push.plan answers it.
-type urAclPlanReply struct {
-	NeedMembers []string        `json:"need_members,omitempty"`
-	PreviewOnly bool            `json:"preview_only,omitempty"`
-	Digest      string          `json:"digest"`
-	Tests       *urAclTestReply `json:"tests"`
-	sidecar.AclSavePreviewAnswer
-}
-
-func urAclPlanReplyOf(plan *sidecar.AclSavePlan) *urAclPlanReply {
-	return &urAclPlanReply{
-		Digest: hex.EncodeToString(plan.Digest[:]), Tests: urAclTestReplyOf(plan.Tests), PreviewOnly: plan.PreviewOnly, AclSavePreviewAnswer: *plan.Preview.Answer(),
-	}
-}
-
-// The saved base's position.
-type urAclPushReply struct {
-	N uint64 `json:"n"`
-}
+// The acl methods' bodies, which the sdk calls for an app over the daemon (sidecar's acl_save_wire.go).
+type (
+	urAclParams    = sidecar.AclPolicyRequest
+	urAclTestReply = sidecar.AclPolicyTestAnswer
+	urAclPlanReply = sidecar.AclPolicyPlanAnswer
+	urAclPushReply = sidecar.AclPolicySaveAnswer
+)
 
 // One head of the change audit.
 type urAclLogEntry struct {
@@ -206,17 +171,27 @@ func urAclMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	}
 	return []*sidecar.DaemonMethod{
 		{
+			Name: urMethodAclShow,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				params := &urAclParams{}
+				if err := decodeUrParams(call, params); err != nil {
+					return nil, err
+				}
+				return acl.aclPolicyDocument(ctx, call.Hello, params.Network)
+			},
+		},
+		{
 			Name: urMethodAclTest,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 				params, err := source(call)
 				if err != nil {
 					return nil, err
 				}
-				report, err := acl.testAclPolicy(ctx, call.Hello, []byte(params.Source))
+				report, err := acl.testAclPolicy(ctx, call.Hello, params.Network, []byte(params.Source))
 				if err != nil {
 					return nil, err
 				}
-				return urAclTestReplyOf(report), nil
+				return report.Answer(), nil
 			},
 		},
 		{
@@ -226,15 +201,7 @@ func urAclMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				plan, err := acl.planAclPolicy(ctx, call.Hello, []byte(params.Source), params.Members)
-				var lookup *sidecar.AclMemberLookupRequired
-				if errors.As(err, &lookup) {
-					return &urAclPlanReply{NeedMembers: lookup.Emails}, nil
-				}
-				if err != nil {
-					return nil, err
-				}
-				return urAclPlanReplyOf(plan), nil
+				return sidecar.AclPolicyPlanAnswerOf(acl.planAclPolicy(ctx, call.Hello, params.Network, []byte(params.Source), params.Members))
 			},
 		},
 		{
@@ -245,15 +212,15 @@ func urAclMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				digest, err := hex.DecodeString(params.Digest)
-				if err != nil || len(digest) != 32 {
-					return nil, errors.New("no preview digest")
-				}
-				pin, err := acl.saveAclPolicy(ctx, call.Hello, []byte(params.Source), [32]byte(digest), params.Members)
+				digest, err := params.PlanDigest()
 				if err != nil {
 					return nil, err
 				}
-				return &urAclPushReply{N: pin.GetVersion()}, nil
+				pin, err := acl.saveAclPolicy(ctx, call.Hello, params.Network, []byte(params.Source), digest, params.Members)
+				if err != nil {
+					return nil, err
+				}
+				return &urAclPushReply{EntryVersion: pin.GetVersion()}, nil
 			},
 		},
 		{
@@ -276,6 +243,8 @@ func urAclMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 // Runs the part the first word names.
 func runUrAcl(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	switch {
+	case urOptionBool(options, "show"):
+		return runUrAclShow(ctx, cli)
 	case urOptionBool(options, "test"):
 		return runUrAclTest(ctx, cli, urOptionString(options, "<file>"))
 	case urOptionBool(options, "push"):
@@ -283,7 +252,7 @@ func runUrAcl(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	case urOptionBool(options, "log"):
 		return runUrAclLog(ctx, cli)
 	}
-	return errors.New("ur acl takes test, push or log")
+	return errors.New("ur acl takes show, test, push or log")
 }
 
 // The policy file's bytes, held to the source bound, and parsed here so a document that does not parse reaches no
@@ -372,7 +341,7 @@ func runUrAclTest(ctx context.Context, cli *urCli, path string) error {
 	if err != nil {
 		return err
 	}
-	return cli.printAclTests(source, urAclTestReplyOf(report))
+	return cli.printAclTests(source, report.Answer())
 }
 
 // Prints a save's preview for the person.
@@ -481,7 +450,7 @@ func runUrAclPush(ctx context.Context, cli *urCli, path string) error {
 	if err := cli.callDaemon(ctx, urMethodAclPush, params, true, reply); err != nil {
 		return err
 	}
-	cli.printf("the policy is saved, in force from the base at %d\n", reply.N)
+	cli.printf("the policy is saved, in force from the base at %d\n", reply.EntryVersion)
 	return nil
 }
 
@@ -559,6 +528,24 @@ func (self *urCli) aclMemberProposals(ctx context.Context, emails []string) (map
 		return nil, fmt.Errorf("the member directory holds no active member for %s", email)
 	}
 	return members, nil
+}
+
+// ur acl show: the document a person edits, alone on stdout, and on stderr what it is.
+func runUrAclShow(ctx context.Context, cli *urCli) error {
+	document := &sidecar.AclPolicyDocument{}
+	if err := cli.callDaemon(ctx, urMethodAclShow, nil, false, document); err != nil {
+		return err
+	}
+	switch {
+	case document.Saved:
+		fmt.Fprintf(cli.stderr, "ur acl show: the network's policy, config version %d; edit it and save it with ur acl push <file>\n", document.ConfigVersion)
+	case document.PlanUnknown:
+		fmt.Fprintf(cli.stderr, "ur acl show: the network has no policy of its own yet; this says what holds without one, in the words every plan takes, as your plan could not be read\n")
+	default:
+		fmt.Fprintf(cli.stderr, "ur acl show: the network has no policy of its own yet; this says what holds without one, to edit and save with ur acl push <file>\n")
+	}
+	cli.printf("%s", document.Source)
+	return nil
 }
 
 // ur acl log: the change audit.

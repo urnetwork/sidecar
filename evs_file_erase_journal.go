@@ -17,7 +17,9 @@
 //	held     a try that finds the file written again, the repo locked, or this device no longer its admin holds the
 //	         record, listed stalled: the person looks again and erases the path again, or leaves it. Rights given back
 //	         resume nothing. The record goes once a later erasure of the path, any device's, took its versions, which the
-//	         loop looks for at each pass, FileEraseRetryMaxWait apart where nothing else is due, whoever may erase there
+//	         loop looks for at each pass, FileEraseRetryMaxWait apart where nothing else is due, whoever may erase there.
+//	         A pass that could not read the path is made again after FileEraseRetryInterval, but not where this device may
+//	         no longer read it (fileEraseReadRefused): that answer stands until its access is given back
 //	erased   once the erasure's ERASE committed, what is left follows from the record and that ERASE alone, and a file or
 //	         a directory at the path since holds back nothing, a lock or a lost right only while it lasts. A try names
 //	         the ERASE's keys to evs again, clears the search index of the erased versions and says the erasure complete
@@ -52,6 +54,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The store's directory of records.
@@ -433,9 +437,12 @@ func (self *EvsClient) resumeFileErasures(ctx context.Context) (time.Time, bool,
 	for _, record := range records {
 		unjudged := false
 		if record.held {
-			if err := self.Repo(record.repoId).resumeHeldFileErase(ctx, record); err != nil {
+			repo := self.Repo(record.repoId)
+			if err := repo.resumeHeldFileErase(ctx, record); err != nil {
 				self.log.Warningf("[evs]a held file erasure was not judged: %s", err)
-				record.nextTry, unjudged = self.clock.Now().Add(self.settings.FileEraseRetryInterval), true
+				if !repo.fileEraseReadRefused(err) {
+					record.nextTry, unjudged = self.clock.Now().Add(self.settings.FileEraseRetryInterval), true
+				}
 			}
 		} else if record.due(self.clock.Now()) {
 			self.Repo(record.repoId).resumeFileErase(ctx, record)
@@ -484,6 +491,28 @@ func (self *EvsRepo) resumeHeldFileErase(ctx context.Context, record *evsFileEra
 	}
 	self.fileEraseForget(record)
 	return nil
+}
+
+// Whether err, which kept a held record from being judged, says that this device may not read the path: its newest
+// verified state no longer holds the repo, evs or the token exchange refused it for good, or the repo was deleted. A state
+// not loaded yet, and no answer, say nothing, nor does what stands only for now: a repo on its way to another store or not
+// placed in this one yet, or an answer that is none of evs's.
+func (self *EvsRepo) fileEraseReadRefused(err error) bool {
+	if state, stateErr := self.client.verifier.config(); stateErr == nil && state.Repo(self.repoId) == nil {
+		return true
+	}
+	if refused, _ := evsLeaseRefusalOf(err); !refused || errors.Is(err, ErrEvsReplyInvalid) {
+		return false
+	}
+	evsError, ok := EvsErrorOf(err)
+	if !ok || errors.Is(err, ErrEvsUnauthorized) {
+		return true
+	}
+	switch evsError.Code {
+	case protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_DELETED, protocol.EvsRefusalCode_EVS_REFUSAL_SHREDDING:
+		return true
+	}
+	return false
 }
 
 // Takes away the record of an erasure whose content is gone, and says so.

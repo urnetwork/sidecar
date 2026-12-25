@@ -360,6 +360,7 @@ type edgePoolReportTestPlatform struct {
 	reports chan error
 }
 
+// The client, whose close reports to api after the pool let it go.
 func (self *edgePoolReportTestPlatform) OpenClient(ctx context.Context, args *SidecarPlatformClientArgs) (*SidecarPlatformClient, error) {
 	client, err := self.edgePoolTestPlatform.OpenClient(ctx, args)
 	if err != nil {

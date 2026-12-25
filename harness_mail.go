@@ -192,7 +192,8 @@ func newSidecarHarnessMailTools(sidecar *Sidecar) (*HarnessMailTools, error) {
 			if err != nil {
 				return Id{}, err
 			}
-			return client.mailboxId()
+			// the one its lists and reads answer from, on an agents' enclave its sponsor's
+			return client.readMailboxId()
 		},
 	})
 }

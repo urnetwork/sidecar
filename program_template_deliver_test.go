@@ -25,10 +25,12 @@ type templateDeliverTestWorkspace struct {
 
 var _ templateDeliveryWorkspace = (*templateDeliverTestWorkspace)(nil)
 
+// The guest's objects.
 func (self *templateDeliverTestWorkspace) deliveryObjects(settings *ProgramTemplateDeliverySettings) *templateObjects {
 	return &templateObjects{guest: self.repository, settings: settings}
 }
 
+// Keeps the tree it was given.
 func (self *templateDeliverTestWorkspace) takeUp(tree map[string]string) error {
 	self.taken = tree
 	return nil
@@ -347,6 +349,7 @@ type templateTestWorkspace struct {
 	objects *templateObjects
 }
 
+// The objects the test set.
 func (self *templateTestWorkspace) deliveryObjects(*ProgramTemplateDeliverySettings) *templateObjects {
 	return self.objects
 }

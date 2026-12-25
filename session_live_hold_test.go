@@ -252,6 +252,7 @@ func (self *testLiveHoldAuth) Reads(logId, who Id) bool {
 	return logId == self.ledger && who == self.writerId || self.testRecordVaultAuth.Reads(logId, who)
 }
 
+// The second log too, for the same device.
 func (self *testLiveHoldAuth) Writes(logId, who Id) bool {
 	return logId == self.ledger && who == self.writerId || self.testRecordVaultAuth.Writes(logId, who)
 }

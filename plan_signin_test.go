@@ -301,17 +301,23 @@ func TestPlanSigninWaitsToHearWhetherTheLoginCanBeKept(t *testing.T) {
 		t.Errorf("the sign-in waited for the answer %d times, want once before the company and once before the save", waits)
 	}
 
-	device.AwaitVersionlessForTest(func(context.Context, time.Duration) (bool, error) {
-		return false, sidecar.ErrEvsFormat2GateUnknown
-	})
 	sent := len(fixture.issuer.Requests()) + len(fixture.browser.Requests())
-	for name, begin := range map[string]func() error{
-		"browser": func() error { _, err := fixture.signin.BeginBrowser(t.Context(), testPlanBrowserArgs()); return err },
-		"code":    func() error { _, err := fixture.signin.BeginDeviceCode(t.Context(), testPlanCodeArgs()); return err },
-	} {
-		if err := begin(); !errors.Is(err, sidecar.ErrPlanSigninUnkept) || !errors.Is(err, sidecar.ErrEvsFormat2GateUnknown) {
-			t.Errorf("a %s sign-in with no answer from core: %v", name, err)
+	// the gate is not known yet, or no client of the network's store runs that would ask for it
+	for _, unheard := range []error{sidecar.ErrEvsFormat2GateUnknown, errors.New("no client runs")} {
+		device.AwaitVersionlessForTest(func(context.Context, time.Duration) (bool, error) { return false, unheard })
+		for name, begin := range map[string]func() error{
+			"browser": func() error { _, err := fixture.signin.BeginBrowser(t.Context(), testPlanBrowserArgs()); return err },
+			"code":    func() error { _, err := fixture.signin.BeginDeviceCode(t.Context(), testPlanCodeArgs()); return err },
+		} {
+			// no answer is not a no: the person is told to try again, not that their network cannot
+			if err := begin(); sidecar.PlanControlError(err) != sidecar.ErrPlanSigninUnheard || errors.Is(err, sidecar.ErrPlanSigninUnkept) {
+				t.Errorf("a %s sign-in with no answer from core, %v: %v", name, unheard, err)
+			}
 		}
+	}
+	device.AwaitVersionlessForTest(func(context.Context, time.Duration) (bool, error) { return false, context.Canceled })
+	if _, err := fixture.signin.BeginBrowser(t.Context(), testPlanBrowserArgs()); !errors.Is(err, context.Canceled) || errors.Is(err, sidecar.ErrPlanSigninUnheard) {
+		t.Errorf("a sign-in the person ended while it waited: %v", err)
 	}
 	if now := len(fixture.issuer.Requests()) + len(fixture.browser.Requests()); now != sent {
 		t.Error("the company was asked for a login the network may not keep")

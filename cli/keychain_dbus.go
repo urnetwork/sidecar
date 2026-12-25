@@ -100,6 +100,22 @@ func (self *dbusSecretService) search(ctx context.Context, name string) ([]dbus.
 	return unlocked, locked, nil
 }
 
+// Whether a search that found nothing may have missed the item, or why that cannot be told. A locked collection's items
+// may stand in no search, as KeePassXC's do, and so do those of a service that has no collection now; an open default
+// collection, where put keeps every item, answers for all of them.
+func (self *dbusSecretService) hides(ctx context.Context) (bool, error) {
+	_, locked, err := self.defaultCollection(ctx)
+	return locked, err
+}
+
+// See secretServiceConnection.
+func (self *dbusSecretService) usable() error {
+	ctx, cancel := self.operation()
+	defer cancel()
+	_, _, err := self.defaultCollection(ctx)
+	return err
+}
+
 // The item's secret. See secretServiceCalls.
 func (self *dbusSecretService) get(name string) ([]byte, bool, bool, error) {
 	ctx, cancel := self.operation()
@@ -109,7 +125,11 @@ func (self *dbusSecretService) get(name string) ([]byte, bool, bool, error) {
 		return nil, false, false, err
 	}
 	if len(unlocked) == 0 {
-		return nil, false, 0 < len(locked), nil
+		if 0 < len(locked) {
+			return nil, false, true, nil
+		}
+		hidden, err := self.hides(ctx)
+		return nil, false, hidden, err
 	}
 	session, err := self.openSession(ctx)
 	if err != nil {
@@ -185,6 +205,9 @@ func (self *dbusSecretService) remove(name string) (bool, error) {
 	}
 	if 0 < len(locked) {
 		return true, nil
+	}
+	if len(unlocked) == 0 {
+		return self.hides(ctx)
 	}
 	for _, item := range unlocked {
 		var prompt dbus.ObjectPath
