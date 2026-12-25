@@ -72,13 +72,18 @@ func (self *HarnessRun) checkedStart(text string) string {
 	return self.harness.liveCheck.uncut(text)
 }
 
-// checkedText for what a running command has written so far: its last line, unfinished, may be the beginning of a value.
+// checkedText for what a running command has written so far: its last line, unfinished, may be the beginning of a value,
+// and so may the whole lines before it of an encoded value printed over many.
 func (self *HarnessRun) checkedSoFar(text string) string {
 	text = self.checkedText(text)
 	if self == nil || self.harness == nil {
 		return text
 	}
-	return text[:max(len(self.harness.liveCheck.uncut(text)), strings.LastIndexAny(text, "\r\n")+1)]
+	whole := text[:strings.LastIndexAny(text, "\r\n")+1]
+	for minRun := self.harness.liveCheck.decodeMinRun(); scrubWrapsAfter(whole, minRun); {
+		whole = whole[:strings.LastIndexAny(strings.TrimRight(whole, " \t\r\n"), "\r\n")+1]
+	}
+	return text[:max(len(self.harness.liveCheck.uncut(text)), len(whole))]
 }
 
 // The lines a tool's result opens with for each marker kept back from its destination, as the person reads them
@@ -145,8 +150,10 @@ func (self *harnessScrubStream) accept(event *InferEvent) {
 	}
 	// A boundary at the start of a delta also completes the prior word.
 	if scrubStreamSpace(event.Text[0]) {
-		self.release(false)
-		if !self.hold {
+		if !self.wraps(event.Text[:len(event.Text)-len(strings.TrimLeft(event.Text, " \r\n\t"))]) {
+			self.release(false)
+		}
+		if len(self.pending) == 0 {
 			self.lookback = ""
 		}
 	}
@@ -175,7 +182,7 @@ func (self *harnessScrubStream) accept(event *InferEvent) {
 // prefix still needs lookahead. release keeps the listed-value window.
 func (self *harnessScrubStream) plainWordEnd(text string) bool {
 	last := text[strings.LastIndexAny(text, " \r\n\t")+1:]
-	if self.list != nil || len(last) == 0 || len(last) >= self.check.Settings().DecodeMinRunByteCount {
+	if self.list != nil || len(last) == 0 || len(last) >= self.check.Settings().decodeMinRun() {
 		return false
 	}
 	for _, b := range []byte(last) {
@@ -216,10 +223,24 @@ func (self *harnessScrubStream) withhold() {
 	self.receive(&InferEvent{Kind: self.kind, Text: "[REDACTED]"})
 }
 
+// scrubWrapsAfter for what waits, with next after it, read no further back than it takes: to the word that went ahead of
+// what waits, which begins its line's run.
+func (self *harnessScrubStream) wraps(next string) bool {
+	minRun := self.check.decodeMinRun()
+	line, i := next, len(self.pending)-1
+	for ; 0 <= i && len(strings.TrimRight(line, " \r\n\t")) < minRun; i -= 1 {
+		line = self.pending[i] + line
+	}
+	if i < 0 {
+		line = self.lookback + line
+	}
+	return scrubWrapsAfter(line, minRun)
+}
+
 // Check the whole spelling before making any marker. A credential prefix
 // can be a valid key itself. Masking it early would expose the suffix.
 func (self *harnessScrubStream) release(final bool) {
-	if self.hidden || self.hold && !final || len(self.pending) == 0 && (!final || self.tail == "") {
+	if self.hidden || self.hold && !final || len(self.pending) == 0 && (!final || self.tail == "") || !final && self.wraps("") {
 		return
 	}
 	raw := strings.Join(self.pending, "")
@@ -254,6 +275,10 @@ func (self *harnessScrubStream) release(final bool) {
 			keep = max(keep, length-1)
 		}
 		self.list.stateLock.Unlock()
+		if strings.Contains(clean, "&") {
+			// a value may stand here with each of its characters as an entity, whose spaces end no run
+			keep *= scrubEncodedByteCount
+		}
 	}
 	// Unchanged responses keep the provider's original event boundaries
 	// for the checked collector's length-framed digest.

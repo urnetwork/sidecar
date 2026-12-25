@@ -186,6 +186,8 @@ type urSettings struct {
 	Signup *urSignupSettings
 	// ur logout's review and tries (cmd_logout.go).
 	Logout *urLogoutSettings
+	// The size of the daemon's own log under <state>/log (daemon_log_file.go).
+	DaemonLog *urDaemonLogSettings
 }
 
 // The defaults, a fresh value each call.
@@ -227,6 +229,7 @@ func defaultUrSettings() *urSettings {
 		Logout:            defaultUrLogoutSettings(),
 		Doctor:            defaultUrDoctorSettings(),
 		Signup:            defaultUrSignupSettings(),
+		DaemonLog:         defaultUrDaemonLogSettings(),
 	}
 }
 
@@ -509,7 +512,8 @@ func parseUrCommandUsage(parser *docopt.Parser, usage string, args []string) (do
 func (self *urCli) commandExit(name string, err error) int {
 	if err != nil {
 		// a credential never reaches an error's text: errors carry codes, and RedactCredentials covers a key or an invite
-		reason := sidecar.RedactCredentials(err.Error())
+		// what an error quotes may be a server's or another member's text, which a terminal takes no control from
+		reason := urTerminalText(sidecar.RedactCredentials(err.Error()))
 		// a command whose exit code is part of its contract names it (ur record verify's 2)
 		code := urExitFailed
 		var exit *urExitError
@@ -628,7 +632,13 @@ func (self *urCli) connectDaemon(ctx context.Context, hello *sidecar.DaemonHello
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		case <-deadline:
-			return nil, fmt.Errorf("the daemon it started did not answer: %w", err)
+			err = fmt.Errorf("the daemon it started did not answer: %w", err)
+			if stateDirectory, stateErr := self.stateDirectory(self.instance); stateErr == nil {
+				if path, written := urDaemonLogPath(stateDirectory); written {
+					err = fmt.Errorf("%w; its log is %s", err, path)
+				}
+			}
+			return nil, err
 		case <-time.After(self.settings.SpawnRetryInterval):
 		}
 	}
@@ -647,6 +657,15 @@ func (self *urCli) callDaemon(ctx context.Context, method string, params any, co
 	return client.Call(callCtx, method, params, confirmed, result)
 }
 
+// err, a callDaemon's, with what the person does next where the daemon had not answered within CallTimeout: it finishes a
+// call its caller left, so what was asked for may stand all the same. Any other error, and one of a call ctx ended, is err.
+func (self *urCli) unansweredError(ctx context.Context, err error, next string) error {
+	if !errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
+		return err
+	}
+	return fmt.Errorf("the daemon had not answered after %s and may still do it: %s", self.settings.CallTimeout, next)
+}
+
 // callDaemon for a method that waits for the person's approval and then for work with a bound of its own, or for one
 // whose work is as long as what it is given (sidecar.DaemonMethod's Long and Finishes): only the connection is under
 // CallTimeout, and the wait ends with ctx. The daemon finishes a call its caller left, but a Long method's, which it
@@ -663,7 +682,15 @@ func (self *urCli) awaitDaemon(ctx context.Context, method string, params any, c
 }
 
 // Prints to stdout, for the person.
+//
+// At a terminal the text takes no control of its own (urTerminalText), since a name, a path, a line or a reason in it is
+// often another member's, an agent's or a server's; a pipe or a file gets it as it is. A view that draws with sequences
+// of its own writes to stdout itself.
 func (self *urCli) printf(format string, args ...any) {
+	if self.stdoutIsTerminal != nil && self.stdoutIsTerminal() {
+		io.WriteString(self.stdout, urTerminalText(fmt.Sprintf(format, args...)))
+		return
+	}
 	fmt.Fprintf(self.stdout, format, args...)
 }
 

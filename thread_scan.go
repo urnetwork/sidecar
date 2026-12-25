@@ -85,6 +85,9 @@ type ThreadScanSettings struct {
 	RepositoryCount int
 	// The most bytes an enclave's container answers for all its repositories: 16 MiB.
 	ContainerAnswerByteCount int64
+	// The characters an enclave's container answers of a title, a next step and a stash's message past what a thread
+	// keeps of them, so that a value across the cut is read whole here, where the person's list is: 4,096.
+	ContainerWordsCharCount int
 	// The longest a scan in an enclave's container takes before its folder is filed unverified: 90 seconds, which leaves
 	// ThreadSettings.EndCheckTimeout time to file it and the run's questions.
 	ContainerScanTimeout time.Duration
@@ -111,6 +114,7 @@ func DefaultThreadScanSettings() *ThreadScanSettings {
 			"/usr", "/var"},
 		RepositoryCount:          256,
 		ContainerAnswerByteCount: 16 * 1024 * 1024,
+		ContainerWordsCharCount:  4096,
 		ContainerScanTimeout:     90 * time.Second,
 	}
 }
@@ -558,7 +562,7 @@ func (self *threadScan) run(repository string, args *ThreadScanArgs) (*ThreadSca
 			Kind: ThreadKindWork, What: ThreadWhatStash, State: ThreadStateOpen, WaitsOn: ThreadWaitsOnPerson,
 			Title: self.words("stash: "+stash.message, self.settings.TitleMaxCharCount),
 			Next:  "apply or drop the stash",
-			Where: ThreadWhere{Repository: repository, Oid: &oid, Message: threadTextCut(stash.message, self.settings.WhereMaxCharCount)},
+			Where: ThreadWhere{Repository: repository, Oid: &oid, Message: self.words(stash.message, self.settings.WhereMaxCharCount)},
 
 			ActivityMillis: self.committedMillis(oid),
 		})

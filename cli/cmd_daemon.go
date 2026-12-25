@@ -8,7 +8,7 @@
 // .ur's, else the only network (CORE-M3-05), a name resolving through the hosted networks' own label tables under the
 // settings' user root (daemon_labels.go); the git mode resolves a session's <net> and hands it to §11's git service,
 // and the mcp mode is §16's server (mcp.McpServer), one go-sdk session per relay connection, which only this binary
-// links (D-MCP-1, D-MCP-2). Its logs go to stderr, never stdout.
+// links (D-MCP-1, D-MCP-2). Its logs go to stderr, never stdout, and to <state>/log (daemon_log_file.go).
 //
 // --auto-spawned is the relay's: such a daemon exits when idle. --unit is its unit's (install-daemon), and never
 // idles out; neither does a daemon a person runs by hand. Each waits its turn where another still holds the lock
@@ -39,6 +39,7 @@ import (
 	"strconv"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/docopt/docopt-go"
 
@@ -135,11 +136,17 @@ type urNetworkStatus struct {
 	// Since when the network's K_sock has been due to change with no Owner's or Admin's device having done it (§9.4's
 	// socket_key_overdue), unix milliseconds. Absent while it is not overdue.
 	SocketKeyOverdueSinceMs int64 `json:"socket_key_overdue_since_ms,omitempty"`
+	// The number the person compares on another of their devices before they approve this one there, 60 digits: the device
+	// is on the network, and nothing of their own opens to it until then (DESIGN §8.5). Empty for a device that waits for
+	// nobody.
+	ApproveSafetyNumber string `json:"approve_safety_number,omitempty"`
 	// The search index's share of the network's storage as the Sidecar last read it (D-QUOTA-10): counts and a time,
 	// nothing secret. Absent before any read.
 	IndexShare *sidecar.SidecarIndexShare `json:"index_share,omitempty"`
 	// What keeps this device's record entries back: steps, logs, times and why, nothing secret. Absent while they go.
 	RecordHolds []sidecar.RecordHold `json:"record_holds,omitempty"`
+	// api asks for a newer release than this one, for security (§6.4's raised floor).
+	SecureUpdateDue bool `json:"secure_update_due,omitempty"`
 }
 
 // A pass, from the terminal, in a request: a request may carry one, a reply never does.
@@ -315,9 +322,11 @@ func (self *urDaemonNetwork) networkStatuses() []urNetworkStatus {
 			IndexShare:  status.IndexShare,
 			RecordHolds: status.RecordHolds,
 		}
+		networkStatus.SecureUpdateDue = status.SecureUpdateDue
 		if identity := network.Sidecar.Identity(); identity != nil {
 			networkStatus.SidecarId = &identity.SidecarId
 		}
+		networkStatus.ApproveSafetyNumber = urApproveSafetyNumber(network.Sidecar)
 		if follower := network.Sidecar.ConfigFollower(); follower != nil {
 			followerStatus := follower.Status()
 			networkStatus.Config, networkStatus.ConfigReason = string(followerStatus.State), followerStatus.Reason
@@ -847,7 +856,10 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	}
 	autoSpawned, _ := options.Bool("--auto-spawned")
 	ephemeral, _ := options.Bool("--ephemeral")
-	log := newUrStderrLogger(cli.stderr)
+	// ends last, after everything this daemon runs has said what it had to
+	logFile := newUrDaemonLogFile(cli.settings.DaemonLog, time.Now)
+	defer func() { logFile.end(runErr) }()
+	log := newUrDaemonLogger(cli.stderr, logFile)
 	defer sidecar.SetProcessLogger(log)()
 	// a cloud VM's first start, its options checked before anything starts (cloud_boot.go)
 	cloudBoot, err := urCloudBootProvider(options, os.Geteuid(), cloudBootSerialWrite)
@@ -858,6 +870,11 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	stateDirectory, err := sidecar.SidecarStateDirectory(cli.instance)
 	if err != nil {
 		return err
+	}
+	if ephemeral {
+		logFile.drop()
+	} else {
+		logFile.at(stateDirectory)
 	}
 	settings := sidecar.DefaultSidecarSettings()
 	settings.Instance = cli.instance
@@ -972,6 +989,8 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	daemon, err := onceFree.start(ctx)
 	if err != nil {
 		if errors.Is(err, sidecar.ErrDaemonRunning) {
+			// the log is the running one's
+			logFile.drop()
 			return fmt.Errorf("a daemon already runs for instance %s", cli.instance)
 		}
 		if ctx.Err() != nil {
@@ -980,6 +999,8 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		}
 		return err
 	}
+	logFile.start()
+	logFile.write("I [ur]the daemon started, version " + sidecar.Version)
 	if gateway != nil {
 		if err := startUrDaemonGateway(daemon, gateway, settings, log); err != nil {
 			daemon.Close()

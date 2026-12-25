@@ -548,6 +548,17 @@ func (self *recordReadLog) takeErasureWithLock(erasure *RecordStreamErasure, bod
 	}
 }
 
+// The entries an erasure's body names.
+func recordErasureEntryIds(body *protocol.ErasureBody) []Id {
+	entryIds := []Id{}
+	for _, entryId := range body.GetEntryIds() {
+		if len(entryId) == len(Id{}) {
+			entryIds = append(entryIds, Id(entryId))
+		}
+	}
+	return entryIds
+}
+
 // The erasures of entries of logId, whoever began them and why, that are not complete as this reader last read their
 // ERASEs: the keys they name are gone, and the search index may still list what they took. One each of whose keys a complete
 // erasure named after it is none: that erasure listed the same entries, and left this one no key to say complete with, as an

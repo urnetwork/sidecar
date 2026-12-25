@@ -23,7 +23,8 @@
 //
 // A kind whose fields alone do not say what approving it gives up also shows a sentence built around those fields,
 // never from an agent's text: mail_tls_unauthenticated's names its domain and that an active URnetwork edge could read
-// the mail (QD-729, §2.8 EX4), and egress_change's its subject's route, by its mode and exits (QD-799).
+// the mail (QD-729, §2.8 EX4), egress_change's its subject's route, by its mode and exits (QD-799), and
+// bridge_expose's the machine and port, the subnets or the internet the device lets others reach through it (§17.9).
 //
 // Every string shown passes ApprovalPrintable, which drops C0 and C1 controls and the bidi controls, so a value cannot
 // move the terminal's cursor, end a line early or reorder what follows it (§16.6's ur approve row). Bytes show as
@@ -178,8 +179,8 @@ func approvalKindName(kind SidecarActionKind) string {
 }
 
 // What approving action allows, in words around its daemon-built fields: mail_tls_unauthenticated's sentence
-// (QD-729), egress_change's (QD-799) and a share's, which half it is and the other network (QD-820), and empty for a
-// kind whose fields say it themselves.
+// (QD-729), egress_change's (QD-799), bridge_expose's (bridgeExposeMeaning) and a share's, which half it is and the
+// other network (QD-820), and empty for a kind whose fields say it themselves.
 func approvalRenderMeaning(action *protocol.CanonicalAction) string {
 	if aclHarnessGrantAction(action) {
 		return fmt.Sprintf("Allow device %x to manage existing agents on %s until %s. They can prompt, steer or stop agents using the sponsor’s budget. They cannot launch agents or open a shell.", action.GetSubject(), action.GetGrantDst()[0], time.UnixMilli(action.GetExpiresMillis()).UTC().Format(time.RFC3339Nano))
@@ -204,6 +205,8 @@ func approvalRenderMeaning(action *protocol.CanonicalAction) string {
 		case bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE:
 			return fmt.Sprintf("Give sidecar %s no route to the internet", subject)
 		}
+	case SidecarActionExpose:
+		return bridgeExposeMeaning(action)
 	case SidecarActionForward:
 		// a share's grant (§8.11; QD-820): the other network, which the fields below name again by id
 		if shareNetworkId := action.GetShareNetworkId(); len(shareNetworkId) != 0 {
@@ -217,6 +220,36 @@ func approvalRenderMeaning(action *protocol.CanonicalAction) string {
 		}
 	}
 	return ""
+}
+
+// What approving a bridge_expose allows (§17.9): the internet through the device, its subnets, or one port, on the
+// machine the map dials. A map's request filed by a device older than its host says that it does not name the machine,
+// since that device may dial any it reaches.
+func bridgeExposeMeaning(action *protocol.CanonicalAction) string {
+	device := hex.EncodeToString(action.GetTargetSidecarId())
+	const reachers = "Let the devices your network's policy allows"
+	cidrs := action.GetCidrs()
+	switch {
+	case slices.Contains(cidrs, "0.0.0.0/0"):
+		return fmt.Sprintf("%s reach the internet through sidecar %s", reachers, device)
+	case len(cidrs) != 0:
+		return fmt.Sprintf("%s reach %s through sidecar %s", reachers, ApprovalPrintable(strings.Join(cidrs, ", ")), device)
+	}
+	what := "a port"
+	if port := action.GetTargetPort(); port != 0 {
+		what = fmt.Sprintf("port %d", port)
+	}
+	host, protocolName, named := strings.Cut(action.GetHost(), "/")
+	if named {
+		what = fmt.Sprintf("%s over %s", what, ApprovalPrintable(protocolName))
+	}
+	switch host {
+	case "":
+		return fmt.Sprintf("%s reach %s through sidecar %s, on a machine the request does not name", reachers, what, device)
+	case "127.0.0.1", "::1":
+		return fmt.Sprintf("%s reach %s of sidecar %s itself", reachers, what, device)
+	}
+	return fmt.Sprintf("%s reach %s of %s, another machine sidecar %s reaches", reachers, what, ApprovalPrintable(host), device)
 }
 
 // Whether every field an action of versions 1 to 4 sets shows as one value: none holds a nested message, which only

@@ -16,8 +16,9 @@
 //	           fall. A hint or listing carries no authority: the reads still verify whatever they find
 //	resync     a reset that moved a repo's topic catches the repo up at once; every subscribed ref is read fresh
 //	           hourly at a random offset, its leases listed and a lost one re-created; the first sync of a repo each
-//	           UTC day lists its refs whole (GET .../refs, M6's listing); and a background daemon told of an
-//	           incomplete reset first waits a random 0-10 min
+//	           UTC day lists its refs whole (GET .../refs, M6's listing); and as the rounds begin, after an
+//	           incomplete reset or after a notice that was dropped, each repo is read once more, a background daemon
+//	           first waiting a random 0-10 min
 //	epochs     a read showing the ref's current path epoch past a subscription's re-tokenizes its paths and leases them
 //	           in the new epoch, then deletes the old epoch's leases (§11.6's leases row)
 //	changes    every statement that passes the client's pin of a followed ref raises its change once (ref, version,
@@ -138,7 +139,7 @@ type evsSubscriptionState struct {
 	leasedAt time.Time
 	// whether that lease is one of a store a device holds
 	leasedHeld bool
-	// the renewal's random time once the lease passed SubscribeRenewAge, zero before
+	// the renewal's random time once the lease passed SubscribeRenewAge, zero before, and its next try's once one failed
 	renewAt time.Time
 	// when an owed lease may be tried next, and how many tries in a row failed
 	leaseDueAt        time.Time
@@ -431,6 +432,8 @@ func (self *evsSubscriber) start() error {
 			return false, nil
 		}
 		self.runCancel, self.runDone = cancel, done
+		// what the last run was told of and did not read (evs_hint.go's start row)
+		self.queueFullResyncWithLock()
 		return true, nil
 	}()
 	if !started {
@@ -514,12 +517,13 @@ func (self *evsSubscriber) load() error {
 			return err
 		}
 	}
-	held := self.client.http.currentEndpoint().peerAuthenticated
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.loaded {
 		return nil
 	}
+	// under the lock: where the client goes over to the hosted store before it, leaseAgain finds none of these to ask for
+	held := self.client.http.currentEndpoint().peerAuthenticated
 	for _, state := range states {
 		if state.leasedHeld != held {
 			// the store in use when this was kept is another than now, as where the app ended before the hosted store it
@@ -528,6 +532,13 @@ func (self *evsSubscriber) load() error {
 		}
 		self.subscriptions[state.id] = state
 		self.startMarksWithLock(state, pins)
+	}
+	now := self.client.clock.Now()
+	for repoId := range self.repoSequences {
+		// a notice that came before this device knew what it follows queued nothing
+		if self.followsWithLock(repoId) {
+			self.queueDiscoveryWithLock(repoId, evsDiscoverAll, true, now)
+		}
 	}
 	self.loaded = true
 	return nil
@@ -1033,7 +1044,8 @@ func (self *evsSubscriber) leaseAgain() {
 // SubscribeResyncInterval, which that cap does not shorten (§11.10's gap and loss rows: a lease is re-created at the
 // next hourly resync). The exchange's invalid_scope is tried again within ExchangeScopeWaitTimeout of the
 // subscription's first, its last try at the window's end, and is final after it. Answers whether the refusal was
-// final, and the error: nil once the lease answered 200, or where the subscription has moved or ended.
+// final, and the error: nil once the lease answered 200, or where the subscription has moved or ended, or the client went
+// over to another store meanwhile, which is asked in the next round.
 func (self *evsSubscriber) lease(ctx context.Context, id Id) (bool, error) {
 	attempted := func() *evsSubscriptionView {
 		self.stateLock.Lock()
@@ -1087,6 +1099,15 @@ func (self *evsSubscriber) lease(ctx context.Context, id Id) (bool, error) {
 			}
 			return
 		}
+		if self.client.http.currentEndpoint().baseUrl != endpoint.baseUrl && (err == nil || ctx.Err() == nil) {
+			// the store left gave it, or refused it, as with the moved answer that brought the client over: the one in use now
+			// is asked for its own in the next round
+			obsolete = true
+			if err != nil {
+				state.leaseDueAt, state.leaseFailureCount, state.scopeRefusedAt = time.Time{}, 0, time.Time{}
+			}
+			return
+		}
 		if err != nil {
 			state.leaseFailureCount += 1
 			wait := min(settings.SubscribeRetryMinWait<<min(16, state.leaseFailureCount-1), settings.SubscribeRetryMaxWait)
@@ -1118,11 +1139,11 @@ func (self *evsSubscriber) lease(ctx context.Context, id Id) (bool, error) {
 				state.scopeRefusedAt = time.Time{}
 			}
 			state.leaseDueAt = now.Add(wait)
-			return
-		}
-		if self.client.http.currentEndpoint().baseUrl != endpoint.baseUrl {
-			// the store left gave it: the one in use now is asked for its own in the next round
-			obsolete = true
+			if !state.leasedAt.IsZero() {
+				// a renewal, whose lease stands meanwhile: its next try waits as an owed one's does, since a renewal still due
+				// would be asked for again as soon as each round ends
+				state.renewAt = state.leaseDueAt
+			}
 			return
 		}
 		state.leasedAt, state.leasedHeld = now, endpoint.peerAuthenticated

@@ -31,7 +31,13 @@ type discoveryTestFiler struct {
 	exposes   []*BridgeRouteRequest
 	closes    [][]byte
 	pending   *Id
-	closed    chan []byte
+	// the rule id each filing answers, nil for a new one each time
+	ruleId []byte
+	// what Close answers in place of a withdrawal, nil for one it files
+	refusal error
+	closed  chan []byte
+	// called as an Expose files its route, nil for none
+	exposed func()
 }
 
 func newDiscoveryTestFiler() *discoveryTestFiler {
@@ -42,18 +48,46 @@ func (self *discoveryTestFiler) Expose(ctx context.Context, origin *BridgeFileOr
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.exposes = append(self.exposes, request)
+	if self.exposed != nil {
+		self.exposed()
+	}
 	if self.pending != nil {
 		return nil, &ApprovalPendingError{ApprovalId: *self.pending}
+	}
+	if self.ruleId != nil {
+		return &BridgeFiling{RuleId: bytes.Clone(self.ruleId)}, nil
 	}
 	ruleId := make([]byte, 32)
 	ruleId[0] = byte(len(self.exposes))
 	return &BridgeFiling{RuleId: ruleId}, nil
 }
 
-func (self *discoveryTestFiler) Close(ctx context.Context, origin *BridgeFileOrigin, id []byte, reset bool) (*BridgeFiling, error) {
+// Sets what Close answers from here, nil for a withdrawal it files.
+func (self *discoveryTestFiler) refuse(refusal error) {
 	self.stateLock.Lock()
-	self.closes = append(self.closes, id)
-	self.stateLock.Unlock()
+	defer self.stateLock.Unlock()
+	self.refusal = refusal
+}
+
+// How many routes were filed so far.
+func (self *discoveryTestFiler) exposeCount() int {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return len(self.exposes)
+}
+
+func (self *discoveryTestFiler) Close(ctx context.Context, origin *BridgeFileOrigin, id []byte, reset bool) (*BridgeFiling, error) {
+	refusal := func() error {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.refusal == nil {
+			self.closes = append(self.closes, id)
+		}
+		return self.refusal
+	}()
+	if refusal != nil {
+		return nil, refusal
+	}
 	self.closed <- id
 	return &BridgeFiling{RuleId: id}, nil
 }
@@ -64,6 +98,7 @@ type discoveryTestShareHost struct {
 	clock     *discoveryTestClock
 	gatherer  *discoveryTestGatherer
 	filer     *discoveryTestFiler
+	store     SidecarStore
 	component *BridgeDiscoveryComponent
 	confirmed *BridgeFileOrigin
 }
@@ -76,6 +111,12 @@ func newDiscoveryTestShareHost(t *testing.T) *discoveryTestShareHost {
 // A share host whose settings edit adjusts, nil for the defaults.
 func newDiscoveryTestShareHostWith(t *testing.T, edit func(settings *BridgeDiscoverySettings)) *discoveryTestShareHost {
 	t.Helper()
+	return newDiscoveryTestShareHostOver(t, edit, newDiscoveryTestStore())
+}
+
+// A share host over store, as a restart opens one again over the settings another sealed there.
+func newDiscoveryTestShareHostOver(t *testing.T, edit func(settings *BridgeDiscoverySettings), store SidecarStore) *discoveryTestShareHost {
+	t.Helper()
 	printer := discoveryTestGathered("Synthetic Printer", "_ipp._tcp", 631, "printer", "192.168.50.20")
 	phone := discoveryTestGathered("Synthetic Phone", "_remotepairing._tcp", 49152, "phone", "192.168.80.5")
 	for _, gathered := range []*BridgeDiscoveryGathered{printer, phone} {
@@ -86,6 +127,7 @@ func newDiscoveryTestShareHostWith(t *testing.T, edit func(settings *BridgeDisco
 		clock:     newDiscoveryTestClock(),
 		gatherer:  newDiscoveryTestGatherer(printer, phone),
 		filer:     newDiscoveryTestFiler(),
+		store:     store,
 		confirmed: &BridgeFileOrigin{Act: SidecarActConfirmed},
 	}
 	routes := discoveryTestRoutes()
@@ -105,7 +147,7 @@ func newDiscoveryTestShareHostWith(t *testing.T, edit func(settings *BridgeDisco
 		t.Fatal(err)
 	}
 	t.Cleanup(component.Close)
-	component.loadState(newDiscoveryTestStore())
+	component.loadState(store)
 	host.component = component
 	// the person's own view runs the gatherer, which a share picks from
 	component.Devices()

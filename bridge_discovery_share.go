@@ -15,6 +15,11 @@
 //	          the address, and `ur bridge devices` asks its person to share again; a device unseen for
 //	          ShareRouteAbsentTimeout loses its /32 route and keeps its share, which its person shares again
 //	unshare   no longer published, and a /32 route its share filed is withdrawn
+//	owed      a route's withdrawal is written into the sealed settings in the commit that takes the route from its
+//	          share, and struck once it is filed, or found filed: so a kill between the two, or a filing that fails
+//	          while the host is offline, leaves it owed, and the host loop files it at the next start and each
+//	          ShareUpkeepInterval until it is. Sharing the device again first pays what is owed for it or its address.
+//	          A route filed for a share that the settings then do not take is withdrawn before the share answers its error
 //
 // Each disclosure's words are §17.7.1's. Logs and errors name opaque ids alone, never a device's name or address (I-13).
 
@@ -26,6 +31,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"slices"
 	"strings"
 	"time"
 )
@@ -173,6 +179,19 @@ func (self *BridgeDiscoveryComponent) Share(ctx context.Context, origin *BridgeF
 	if share != nil && share.State == bridgeDiscoveryShareActive && share.Address == address.String() {
 		return bridgeDiscoveryShareResultOf(share, address), nil
 	}
+	// the turn is held until the share is kept, so no withdrawal owed for the route it takes is filed behind it
+	if err := self.takeWithdrawTurn(ctx); err != nil {
+		return nil, err
+	}
+	defer self.endWithdrawTurn()
+	// a former share's route goes first, so the filing below asks for a new one. Where this host's view does not hold
+	// that route yet nothing was withdrawn, and the filing may answer it again, which the commit strikes
+	err = self.payWithdrawalsWithTurn(ctx, origin, func(withdrawal *bridgeDiscoveryWithdrawal) bool {
+		return withdrawal.HostLabel == hostLabel || withdrawal.Address == address.String()
+	})
+	if err != nil && !errors.Is(err, errBridgeFileNotHeld) {
+		return nil, fmt.Errorf("the route of the device's former share is not withdrawn yet; share it again once it is: %w", err)
+	}
 	var routes *BridgeDiscoveryRoutes
 	if self.args.Routes != nil {
 		routes = self.args.Routes()
@@ -209,8 +228,16 @@ func (self *BridgeDiscoveryComponent) Share(ctx context.Context, origin *BridgeF
 		}
 	}
 	err = self.commitState(func(state *bridgeDiscoveryState) error {
+		if next.RuleId != "" {
+			// the route the filing answered is this share's, whatever a former share owed it
+			state.strikeWithdrawal(next.RuleId)
+		}
 		for i, held := range state.Shares {
 			if held.HostLabel == hostLabel {
+				if held.RuleId != next.RuleId {
+					// shared before at an address the device has left: the route there goes with that share
+					state.oweWithdrawal(held, next.SeenMs)
+				}
 				state.Shares[i] = next
 				return nil
 			}
@@ -219,9 +246,25 @@ func (self *BridgeDiscoveryComponent) Share(ctx context.Context, origin *BridgeF
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, self.withdrawUnkept(ctx, origin, next.RuleId, err)
 	}
 	return bridgeDiscoveryShareResultOf(next, address), nil
+}
+
+// Withdraws the route a share filed whose settings did not save, as err says, and answers what the person hears: no
+// list of this host's names the route, so nothing else would end it. The answer names it where it still stands.
+func (self *BridgeDiscoveryComponent) withdrawUnkept(ctx context.Context, origin *BridgeFileOrigin, routeId string, err error) error {
+	ruleId, parseErr := hex.DecodeString(routeId)
+	if parseErr != nil || len(ruleId) == 0 {
+		return err
+	}
+	// a caller that left leaves no route behind
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), self.settings.WatchCallTimeout)
+	defer cancel()
+	if _, closeErr := self.args.Filer.Close(ctx, origin, ruleId, false); closeErr != nil && !errors.Is(closeErr, errBridgeFileWithdrawn) {
+		return fmt.Errorf("the device is not shared, but its route still stands: ur bridge close %s ends it: %w", routeId, errors.Join(err, closeErr))
+	}
+	return err
 }
 
 // A share as its result.
@@ -239,7 +282,8 @@ func bridgeDiscoveryShareResultOf(share *bridgeDiscoveryShare, address netip.Add
 }
 
 // Ends hostLabel's share (the file's unshare row), withdrawing a /32 route it filed, from origin, the person's
-// confirmed act.
+// confirmed act. An error after the share's end leaves the withdrawal owed, which this host files on its own and which
+// the same call made again tries at once (the file's owed row).
 func (self *BridgeDiscoveryComponent) Unshare(ctx context.Context, origin *BridgeFileOrigin, hostLabel string) (*BridgeDiscoveryShareResult, error) {
 	if err := bridgeDiscoveryCheckOrigin(origin); err != nil {
 		return nil, err
@@ -249,14 +293,15 @@ func (self *BridgeDiscoveryComponent) Unshare(ctx context.Context, origin *Bridg
 	if err != nil {
 		return nil, err
 	}
-	share := state.share(hostLabel)
-	if share == nil {
+	owed := func(withdrawal *bridgeDiscoveryWithdrawal) bool { return withdrawal.HostLabel == hostLabel }
+	if state.share(hostLabel) == nil && !slices.ContainsFunc(state.Withdrawals, owed) {
 		return nil, ErrBridgeDiscoveryNoDevice
 	}
 	// unpublished first, so no answer names the device while its route drains
 	err = self.commitState(func(state *bridgeDiscoveryState) error {
 		for i, held := range state.Shares {
 			if held.HostLabel == hostLabel {
+				state.oweWithdrawal(held, self.clock.Now().UnixMilli())
 				state.Shares = append(state.Shares[:i], state.Shares[i+1:]...)
 				return nil
 			}
@@ -266,29 +311,132 @@ func (self *BridgeDiscoveryComponent) Unshare(ctx context.Context, origin *Bridg
 	if err != nil {
 		return nil, err
 	}
-	if err := self.withdrawShareRoute(ctx, origin, share); err != nil {
-		return nil, err
+	err = func() error {
+		if err := self.takeWithdrawTurn(ctx); err != nil {
+			return err
+		}
+		defer self.endWithdrawTurn()
+		return self.payWithdrawalsWithTurn(ctx, origin, owed)
+	}()
+	if err != nil {
+		return nil, fmt.Errorf("the device is no longer published, but its route is not withdrawn yet; this host keeps trying until it is: %w", err)
 	}
 	return &BridgeDiscoveryShareResult{HostLabel: hostLabel}, nil
 }
 
-// Withdraws the /32 route share filed, draining, where it filed one.
-func (self *BridgeDiscoveryComponent) withdrawShareRoute(ctx context.Context, origin *BridgeFileOrigin, share *bridgeDiscoveryShare) error {
-	ruleId, err := hex.DecodeString(share.RuleId)
+// Takes the turn a share's filing and the owed withdrawals have one at a time, or ctx's end; endWithdrawTurn gives it
+// back.
+func (self *BridgeDiscoveryComponent) takeWithdrawTurn(ctx context.Context) error {
+	select {
+	case self.withdrawTurn <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// Gives the withdraw turn back.
+func (self *BridgeDiscoveryComponent) endWithdrawTurn() {
+	<-self.withdrawTurn
+}
+
+// Files each withdrawal owed that matches, and strikes it from the sealed settings once it is filed. What fails stays
+// owed; the answer is one failure, one that says this host's view does not hold the route only where no other failed.
+// Called with the withdraw turn held.
+func (self *BridgeDiscoveryComponent) payWithdrawalsWithTurn(ctx context.Context, origin *BridgeFileOrigin, matches func(withdrawal *bridgeDiscoveryWithdrawal) bool) error {
+	state, err := self.editableState()
+	if err != nil {
+		return err
+	}
+	var failed error
+	for _, withdrawal := range state.Withdrawals {
+		if !matches(withdrawal) {
+			continue
+		}
+		err := self.withdrawRoute(ctx, origin, withdrawal)
+		if err == nil {
+			err = self.commitState(func(state *bridgeDiscoveryState) error {
+				if self.closed {
+					// nothing is written past the component's end: the next start finds the route withdrawn and strikes it
+					return context.Canceled
+				}
+				state.strikeWithdrawal(withdrawal.RuleId)
+				return nil
+			})
+		}
+		if err != nil && (failed == nil || errors.Is(failed, errBridgeFileNotHeld)) {
+			failed = err
+		}
+	}
+	return failed
+}
+
+// Withdraws one owed route, draining. Nil once there is nothing left to withdraw: filed now, withdrawn before, or never
+// in the log by ShareWithdrawKeepTimeout, past which it cannot land.
+func (self *BridgeDiscoveryComponent) withdrawRoute(ctx context.Context, origin *BridgeFileOrigin, withdrawal *bridgeDiscoveryWithdrawal) error {
+	ruleId, err := hex.DecodeString(withdrawal.RuleId)
 	if err != nil || len(ruleId) == 0 {
 		return nil
 	}
 	if self.args.Filer == nil {
 		return fmt.Errorf("%w: no bridge files routes for this network", ErrBridgeDiscoveryRefused)
 	}
-	if _, err := self.args.Filer.Close(ctx, origin, ruleId, false); err != nil && !errors.Is(err, ErrBridgeFileRefused) {
-		return err
+	_, err = self.args.Filer.Close(ctx, origin, ruleId, false)
+	switch {
+	case errors.Is(err, errBridgeFileWithdrawn) || errors.Is(err, errBridgeFileNotOwn):
+		return nil
+	case errors.Is(err, errBridgeFileNotHeld) &&
+		self.settings.ShareWithdrawKeepTimeout <= self.clock.Now().Sub(time.UnixMilli(withdrawal.SinceMs)):
+		return nil
 	}
-	return nil
+	return err
+}
+
+// The host loop's pass over the owed withdrawals (the file's owed row), off the loop and one at a time: at once where
+// the last left none, and ShareUpkeepInterval after one that failed.
+func (self *BridgeDiscoveryComponent) upkeepWithdrawals(now time.Time) {
+	due := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if len(self.stateWithLock().Withdrawals) == 0 || self.withdrawing || now.Before(self.withdrawRetryAt) {
+			return false
+		}
+		self.withdrawing = true
+		return true
+	}()
+	if !due {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(self.ctx, self.settings.WatchCallTimeout)
+		defer cancel()
+		err := self.takeWithdrawTurn(ctx)
+		if err == nil {
+			err = func() error {
+				defer self.endWithdrawTurn()
+				// the host withdraws its own route, an own-resource filing any mode signs (§5.8, §16.6)
+				return self.payWithdrawalsWithTurn(ctx, &BridgeFileOrigin{Act: SidecarActUnconfirmed}, func(withdrawal *bridgeDiscoveryWithdrawal) bool { return true })
+			}()
+		}
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.withdrawing = false
+		self.withdrawRetryAt = time.Time{}
+		if err != nil {
+			self.withdrawRetryAt = self.clock.Now().Add(self.settings.ShareUpkeepInterval)
+			if !self.withdrawFailed && !self.closed {
+				self.log.Warningf("[discovery]an unshared, moved or absent device's route is not withdrawn yet, tried again each %v: %v", self.settings.ShareUpkeepInterval, err)
+			}
+		}
+		self.withdrawFailed = err != nil
+		// the loop waits for the retry, or takes what was owed while this pass ran
+		self.pokeWithLock()
+	}()
 }
 
 // The shares' moves and absences (the file's moves row), judged on the host loop: a /32 share whose device left its
-// address, or that went unseen for ShareRouteAbsentTimeout, is unpublished at once and its route withdrawn off the loop.
+// address, or that went unseen for ShareRouteAbsentTimeout, is unpublished at once and its route's withdrawal owed,
+// which the same pass files (upkeepWithdrawals).
 func (self *BridgeDiscoveryComponent) upkeepShares(input *bridgeDiscoveryHostInput, now time.Time) {
 	if input.state == nil || len(input.state.Shares) == 0 {
 		return
@@ -307,7 +455,6 @@ func (self *BridgeDiscoveryComponent) upkeepShares(input *bridgeDiscoveryHostInp
 	}
 	// absence counts only while the gatherer looks: with none running, nothing says a device left
 	gathering := self.gathering()
-	withdrawn := []*bridgeDiscoveryShare{}
 	changed := false
 	edit := func(state *bridgeDiscoveryState) error {
 		for _, share := range state.Shares {
@@ -331,26 +478,13 @@ func (self *BridgeDiscoveryComponent) upkeepShares(input *bridgeDiscoveryHostInp
 			default:
 				continue
 			}
-			held := *share
-			withdrawn = append(withdrawn, &held)
-			share.RuleId = ""
+			state.oweWithdrawal(share, now.UnixMilli())
 			changed = true
 		}
 		return nil
 	}
 	if err := self.commitStateIf(edit, &changed); err != nil {
 		self.log.Warningf("[discovery]a share's upkeep did not save: %v", err)
-		return
-	}
-	for _, share := range withdrawn {
-		go func() {
-			ctx, cancel := context.WithTimeout(self.ctx, self.settings.WatchCallTimeout)
-			defer cancel()
-			// the host withdraws its own route, an own-resource filing any mode signs (§5.8, §16.6)
-			if err := self.withdrawShareRoute(ctx, &BridgeFileOrigin{Act: SidecarActUnconfirmed}, share); err != nil {
-				self.log.Warningf("[discovery]a moved or absent share's route was not withdrawn: %v", err)
-			}
-		}()
 	}
 }
 

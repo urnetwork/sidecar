@@ -137,6 +137,8 @@ type Sidecar struct {
 	forwardingSetup atomic.Value
 	// Told when a VPN component may lack something of this role's (AddForwardingCallback).
 	forwardingCallbacks CallbackList[func()]
+	// How often they were told, which a paired app that missed one compares (daemon_bridge_community.go).
+	forwardingChangeCount atomic.Uint64
 	// The network's config follower, which a host starts (sidecar_config_follower.go). Held as any, as search is: the
 	// forwarding-only leg builds none.
 	configFollower atomic.Value
@@ -955,6 +957,9 @@ type SidecarStatus struct {
 	WitnessedAt time.Time
 	// The open UNVERIFIED auth pins (§6.4), as AuthPin bytes. Empty: none.
 	Unverified [][]byte
+	// core asserts a secure floor past this release's own secure_version (§6.4): api's unsigned word, which refuses no
+	// peer at this release or newer and asks the person to update.
+	SecureUpdateDue bool
 	// "zone watch degraded": a resolver of D-TRUST-9's zone watch failed at its last pass (DnsWatch).
 	ZoneWatchDegraded bool
 	// "CT watch degraded": D-TLS-8's CT watch could not read a source, the rows or verified config at its last pass.
@@ -1047,13 +1052,16 @@ type MemberDevice struct {
 
 // One row of a DeviceRevokePlan.
 type DeviceRevokeItem struct {
-	// park, void, stands, reseal (§5.9's backup rule) or key (offered for KeyRevoke).
+	// park, void, stands, reseal (§5.9's backup rule), key (offered for KeyRevoke) or lose: what goes with the device for
+	// good, which holds no revocation.
 	Effect string
-	// What the row names: device, delegation, recovery_binding, key, evs_share, grant, and so on.
+	// What the row names: device, delegation, recovery_binding, key, evs_share, grant, and so on; of a lose row inbox or
+	// moved (DeviceRevokeKindInbox, DeviceRevokeKindMoved).
 	Kind string
 	// An Id's 16 bytes, a recovery_binding's 32-byte key hash or a key's key_id (§6.9).
 	Id []byte
-	// A device's or key's name, or an EvsShare's repo.
+	// A device's or key's name, or an EvsShare's repo; of a lose row where the keys or the history stand
+	// (config_inbox_keys.go).
 	Name string
 	// The entry that carries it.
 	Position uint64

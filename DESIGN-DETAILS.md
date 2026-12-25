@@ -3544,7 +3544,7 @@ Each entry is in the area plans' format with one line added, `Change:`, which sa
 ##### SDK-M8-02: The remote backend: NewSidecarRemote over §5.8's control mode
 - Change: changed (open)
 - Needs: adds BRIDGE-M8-06
-- Build: As planned, and it relays forwarding's setup and witness to the daemon over `bridge.forwarding.setup` and `bridge.forwarding.witness` for a paired desktop app, carrying `bridge.ForwardingKeys` out and `bridge.ForwardingHandOff` back, never a key.
+- Build: As planned, and it relays forwarding's setup and witness to the daemon over `bridge.forwarding.setup` and `bridge.forwarding.witness` for a paired desktop app, carrying `bridge.ForwardingKeys` out and `bridge.ForwardingHandOff` back, never a key. On Community it also carries the pages of D-SDK-35 from the daemon's store to its component, and each standing back, over `bridge.forwarding.community`, and waits in `bridge.forwarding.changes` for the moment the component may lack something again.
 
 ##### SDK-M8-04: SidecarMail: aliases, coverage, the receiver and burners
 - Change: changed (open)
@@ -10729,7 +10729,7 @@ Attach(env)                                     -- CORE-M1-08, per client genera
                reach the NAT
 ```
 
-Step 3 needs one rule of `ConfigClient`, which this section states and TEAM-M2-10's code is checked against: an entry is in the client's store before any entry callback runs. As landed it is the other way round (`publish` calls back, and its caller keeps the log after), which 12.7 names as a change. With it the catch-up reads only local stores and takes milliseconds. An app's VPN component has no resident judge, so its catch-up is step 1 alone: every denial its posture applied is in the posture's store, and what the posture could not check waits for a compile, as section 4 has it (QD-621).
+Step 3 needs one rule of `ConfigClient`, which this section states and TEAM-M2-10's code is checked against: an entry is in the client's store before any entry callback runs. As landed it is the other way round (`publish` calls back, and its caller keeps the log after), which 12.7 names as a change. With it the catch-up reads only local stores and takes milliseconds. It waits for no follow, so it may run while one applies a page: the tip it reads through and compiles at is the newest state the client kept (`ConfigClient.KeptState`), never one the log has reached inside that page, since the posture keeps its pin and a client that restarts there comes back below it, with no provider until a follow reaches the holder. A state between a refused recovery's activation and its reversal (DESIGN 7.9) is kept nowhere, so no bridge is compiled at it and its entries reach the posture with the reversal's. An app's VPN component has no resident judge, so its catch-up is step 1 alone: every denial its posture applied is in the posture's store, and what the posture could not check waits for a compile, as section 4 has it (QD-621).
 
 A new client generation keeps the sink: the old generation's NAT ends with its context, which ends its flows and unbinds its closer, and the new NAT is bound when its hook is set. While both exist a close reaches both.
 
@@ -13013,7 +13013,8 @@ the next CUT   goes only after the part before it ended, and drops that part in 
 the last CUT   under the erasure's own id. The re-entry (15.2.4) follows it once, for every card; then the
                erasure's own files, and the ERASE that says complete
 the state      evs's alone: a part the set lists, or the furthest part an ERASE completed since the last ERASE
-               of the erasure's own that was not complete. A device that takes the erasure up goes on there
+               of the erasure's own that took more. That one carries the erasure's note, and one of its index files'
+               keys only where it says complete. A device that takes the erasure up goes on there
 the bound      64 parts (a settings field), so 16,384 documents. An erasure of more is refused in words that name
                the bound, before anything is erased
 ```
@@ -13024,7 +13025,7 @@ the bound      64 parts (a settings field), so 16,384 documents. An erasure of m
 
 **A card folds without the erased entries from the first part's CUT on** (15.2.8's erased at E): the set lists a part of the erasure, or an ERASE completed one.
 
-**The turns that began in an erased entry.** The eraser destroys an entry's key before its CUT, and the entry's body is what tells which turns began in it. So the eraser keeps the turns' doc_keys in its journal before it drops the body. A device that never read the body, one that takes the erasure up or one that meets a late copy, reads the index instead for the documents of the run's turns, by the names in their rows, and lists each it finds, also one the parts before passed by.
+**The turns that began in an erased entry.** The eraser destroys an entry's key before its CUT, and the entry's body is what tells which turns began in it. So the eraser keeps the turns' doc_keys in its journal before it drops the body. A device that never read the body, one that takes the erasure up or one that meets a late copy, reads the index instead for the documents of the run's turns, by the names in their rows, and lists each it finds, also one the parts before passed by. A file that does not read may hold more of them. So what the others tell is listed, the erasure stays unproven, and each try looks again, for what the index held before the newest CUT, until every file reads. No ERASE says complete before that.
 
 **Settings.** `RecordEraserSettings.CutDocumentCount` 256 and `CutPartCount` 64; `EvsSettings.FileEraseDocumentMaxCount` 256 and `FileErasePartMaxCount` 64. A mail message has at most 200 documents, so mail erasures keep one CUT each.
 
@@ -14599,7 +14600,7 @@ POST /tls/cert-revoke           existing; a custom_issued row moves to custom_re
 
 **`POST /tls/cert-order`, the custom branch.** Taken when the CSR's one name is under no URnetwork root. In one transaction: the CSR is a P-256 request, self-signed, with exactly one dNSName and no other name; that name is an `active` custom host c of the caller's network; the caller holds an active approved publish grant on a `tls/` name of owner(c); the attestation verifies for the CSR's key and `TlsIdentifierSetHash({c})`; the domain has an account row. Then, for the caller's sidecar and c: an open row with this key is returned as it is (idempotent); an open row with another key is moved `custom_queued` to `failed` (`custom_reason` `superseded`) if it is `custom_queued`, and refused 409 `in_flight` if it is `custom_ordering`; the newest row of this sidecar and host that is `custom_issued`, `custom_revoking` or `revoked` and has no successor gets the new row as its successor, which is what 17.2.8 calls the new row's predecessor. The new row is `custom_queued`. `Replaces` in the body is ignored on this branch: the server names the predecessor. Refusals: 400 `csr`, 403 `grant`, 404 `host`, 409 `no_account`, 409 `in_flight`.
 
-**`GET /tls/certs`.** `Certs` gains the network's custom rows in any state. For a caller that is an ordering desktop of a domain it also returns the accounts and the work list, and with `?work=1` it returns those two alone, which is what the orderer's loop asks for, so that a poll carries no chains:
+**`GET /tls/certs`.** `Certs` gains the network's custom rows in any state. For a caller that is an ordering desktop of a domain it also returns the accounts and the work list, and for an admin's desktop that may make a domain's account (17.2.13) that account alone, and with `?work=1` it returns those two alone, which is what the orderer's loop asks for, so that a poll carries no chains:
 
 ```go
 type TlsCertsResult struct {
@@ -14703,7 +14704,8 @@ rate_limited    sets a hold to now + retry_after_ms clamped to [HoldDefault, Hol
 not_exempt      the CA refused the newOrder for its `replaces`, so order_url is NULL: no_replaces is set, exempt
                 cleared, the row goes to custom_queued, the lock is freed
 release         the lock is freed. A custom_ordering row with an order_url stays as it is, and one without
-                goes to custom_queued. A custom_revoking row stays as it is
+                goes to custom_queued. A custom_revoking row stays as it is. Under a rollover claim, which names
+                no row, it frees the lock of a key change that ended short of its end (17.2.13)
 failed          the reason (csr, attestation, ca_refused, foreign) is kept. A row with no order_url goes to
                 failed and its certificate spend is deleted. A row with one goes to custom_revoking, whose
                 pass settles the order (17.2.12), and its spend stays. The lock is freed
@@ -15116,17 +15118,28 @@ Step 4 is why a row with an order recorded never simply fails. A holder that sta
 
 ```text
 1  make a P-256 key. Write the key file (key_seq 1, account_uri empty, shrunk_at the repo's holders_shrunk_at)
-   to the admin's own secret repo, creating the repo if there is none, and wait for the push to commit
+   to the admin's own secret repo of account key files, creating it if there is none, and wait for the push to
+   commit. No other record's repo takes the file: a connection's or a calendar link's is deleted with it, and
+   the block set's is shared with the devices that receive the admin's mail
 2  acme.NewAccount(key, termsOfServiceAgreed): the command shows the CA's terms and needs the admin's --agree-tos
 3  write the key file again with the account URI; wait for the commit
-4  POST /tls/custom-account {create}. 409 exists: another admin won; deactivate this account (RFC 8555 §7.3.6)
-   and delete the file
+4  POST /tls/custom-account {create}. 409 exists: read the domain's account from GET /tls/certs, which lists it
+   for each desktop that may make it. It is this one (its account_uri): an answer was
+   lost, or the admin's other desktop made it from the same key file, and it is the answer. It is another:
+   another admin won; deactivate this account (RFC 8555 §7.3.6). Not listed or not read: nothing is
+   deactivated, since the row may name this account
 5  share the repo, by EvsShare, with the ordering desktops' users. The command prints the CAA record to
    publish: <domain>. CAA 0 issue "letsencrypt.org; accounturi=<uri>" and, since no custom certificate is a
    wildcard, CAA 0 issuewild ";"
 a crash after 2: the next run finds a file with no URI and asks acme.NewAccount(key, onlyReturnExisting),
 which returns the account the key already made
 ```
+
+A key file that stands in the repo already is gone on from while the CA takes one of its keys, since it may hold the only keys of the domain's account. Step 1 writes a new one only where the repo was read and holds none, or the CA refused both keys of the one it holds. A repo that does not read, its store's holder away say, a CA that does not answer and a file of a format this build does not know end the run with nothing written. Where the repo holds none of use, the desktop's local copy (17.2.3) is gone on from in the same way and put in the repo first.
+
+A new row is at key_seq 1, whatever the file it was made from says, and the file is numbered after it. An orderer that reads a file of the row's account whose key is the one the row names, or whose next is, takes that key at the row's key_seq, so a run that ended between the row and the number leaves the domain ordering. The next key counts only as far as the row records it.
+
+Two of an admin's desktops that create the account at once write one path, and the one that lost may write last. A desktop of the repo's owner whose local copy passes against the row while the repo's file names another account puts its copy back, once the CA answers for its key and refuses both of the file's.
 
 **When a key change is due.** For the key file's repo R, on an ordering desktop's own verified projection: R's `holders_shrunk_at` is above the file's `shrunk_at` (a holder was removed, or a share ended, since the key was made), or R's owner is no longer a member of the network. A desktop that sees it due and may not make it sends `rollover_due`.
 
@@ -15151,7 +15164,11 @@ resume, by any admin's ordering desktop that reads a `next` in the file or in th
         the change was made. Go on at R6
     the file is at s + 1 and the row at s with that key's thumbprint as next: R6 was done. Go on at R7
     neither key is the account's: raise tls_account_lost. Nothing on our side recovers it (17.5)
+    K_s is refused and this desktop cannot read K': the change may be made. It asks again at the next poll while a
+        repo the row names does not read, and only once both read and hold no K' is the account lost
 ```
+
+Under the claim the desktop reads the row again, since the work list it began from may be older than another's `roll_begin`. A change that ends on an error, the CA not answering or T not this user's say, sends `release`: no order goes under a held rollover lock, and a change tried again each poll would otherwise hold it for good. Only a KeyChange the CA did not answer keeps the claim until its lease ends, since the CA may make it yet.
 
 The order is the point. K' is durable in a repo the remaining holders read (R3) before the CA is asked to require it (R5), so at every instant some holder can read whichever key the CA accepts. The row's `key_seq` moves last (R7), so a desktop that reads `s + 1` finds a file with `s + 1` in the repo the row names. Between R5 and R6 an orderer's key file still passes 17.2.3's check, at `s`, and 17.2.7's table sends its request again under `next`; between R6 and R7 the file passes at `s + 1`. Either way an order in flight resumes under the new key, since orders belong to the account (A12). Two rollers cannot both reach R5: the lock admits one, and `roll_begin` refuses a second `next`.
 

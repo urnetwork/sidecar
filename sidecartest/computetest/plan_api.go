@@ -45,8 +45,10 @@ type FakePlanTurn struct {
 	EncryptedReasoning string
 	ToolCalls          []FakePlanToolCall
 	Usage              FakeInferenceUsage
-	Status             int
-	ResetAt            time.Time
+	// Ends the answer as one cut at its output limit.
+	Cut     bool
+	Status  int
+	ResetAt time.Time
 	// Holds the stream after its AfterDeltas text deltas until the test releases it or the client closes.
 	Stall *ScriptedStall
 }
@@ -172,7 +174,7 @@ func (self *FakePlanApi) Requests() []FakePlanRequest {
 	return self.recorder.Requests()
 }
 
-// RefuseTogether holds the next count requests whose token is not honored until all of them have come, then refuses
+// Holds the next count requests whose token is not honored until all of them have come, then refuses
 // them at once: callers that each presented a token as it lapsed, before any of them could renew it.
 func (self *FakePlanApi) RefuseTogether(count int) error {
 	self.stateLock.Lock()
@@ -395,6 +397,11 @@ func (self *fakePlanResponseStream) write(turn FakePlanTurn) {
 		"total_tokens":          usage.InputTokens + usage.OutputTokens,
 		"input_tokens_details":  map[string]uint64{"cached_tokens": usage.CachedInputTokens},
 		"output_tokens_details": map[string]uint64{"reasoning_tokens": usage.ReasoningTokens},
+	}
+	if turn.Cut {
+		response["status"], response["incomplete_details"] = "incomplete", map[string]string{"reason": "max_output_tokens"}
+		self.frame("response.incomplete", map[string]any{"response": response})
+		return
 	}
 	self.frame("response.completed", map[string]any{"response": response})
 }

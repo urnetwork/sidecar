@@ -22,6 +22,7 @@ func TestOauthSettingsDefaults(t *testing.T) {
 		{name: "an ID token's iat", got: settings.IdTokenIssuedSkew, want: 10 * time.Minute},
 		{name: "a refresh before expiry", got: settings.RefreshBeforeExpiry, want: 2 * time.Minute},
 		{name: "a strict attempt's wait", got: settings.StrictAttemptWait, want: 30 * time.Second},
+		{name: "a strict token's presentation", got: settings.StrictPresentTimeout, want: 2 * time.Minute},
 		{name: "a rotating token's write-back", got: settings.RotatingWriteBackAge, want: 7 * 24 * time.Hour},
 		{name: "a call", got: settings.CallTimeout, want: 20 * time.Second},
 		{name: "a request to a git host", got: settings.GitTimeout, want: 5 * time.Minute},

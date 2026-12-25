@@ -20,6 +20,7 @@ func TestLoginSaysWhetherTheDeviceWaits(t *testing.T) {
 	}{
 		{reply: urLoginAdmissionReply{Admitted: true}, unwanted: "approv"},
 		{reply: urLoginAdmissionReply{Waiting: true, SafetyNumber: number}, want: "waits for approval by another of your devices, or by your Team's admin"},
+		{reply: urLoginAdmissionReply{Admitted: true, ApproveSafetyNumber: number}, want: "This device is on the network, and " + sidecar.ErrDeviceUnconsented.Error(), unwanted: "Team"},
 		{want: "ur status shows it", unwanted: "safety number"},
 	} {
 		row.reply.NetworkId = networkId
@@ -27,7 +28,7 @@ func TestLoginSaysWhetherTheDeviceWaits(t *testing.T) {
 		printUrLoginWait(cli, &row.reply)
 		said := stdout.String()
 		if !strings.Contains(said, row.want) || row.unwanted != "" && strings.Contains(said, row.unwanted) ||
-			row.reply.Waiting != strings.Contains(said, sidecar.FormatSafetyNumber(number)) {
+			(row.reply.Waiting || row.reply.ApproveSafetyNumber != "") != strings.Contains(said, sidecar.FormatSafetyNumber(number)) {
 			t.Fatalf("%+v reads %q", row.reply, said)
 		}
 	}

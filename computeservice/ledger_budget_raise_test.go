@@ -279,8 +279,8 @@ func (self *testBudgetRaiseConfig) Member(memberId sidecar.Id) *bridge.MemberRow
 }
 
 // A raise lifts an agent's budgets, or the requesting device's own by its sidecar's id; another sidecar's, a member's or
-// the network's is refused approval_refused, subject; one naming no agent, a gateway grant's, raises nothing at the
-// broker.
+// the network's is refused approval_refused, subject; one naming no agent, a gateway grant's filed before QD-1436, raises
+// nothing at the broker.
 func TestBudgetRaiseSubjectIsTheAgentOrTheRequestingDevice(t *testing.T) {
 	caller := &ComputeCaller{NetworkId: sidecar.NewId(), SidecarId: sidecar.NewId(), MemberId: sidecar.NewId()}
 	other, member, agent := sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
@@ -293,7 +293,7 @@ func TestBudgetRaiseSubjectIsTheAgentOrTheRequestingDevice(t *testing.T) {
 	}{
 		{label: "an agent", agentId: agent.Bytes(), subject: &agent},
 		{label: "the device itself", agentId: caller.SidecarId.Bytes(), subject: &caller.SidecarId},
-		{label: "a gateway grant's", agentId: nil, subject: nil},
+		{label: "a gateway grant's with no agent", agentId: nil, subject: nil},
 		{label: "another sidecar", agentId: other.Bytes(), refused: true},
 		{label: "a member", agentId: member.Bytes(), refused: true},
 		{label: "the caller's own member", agentId: caller.MemberId.Bytes(), refused: true},

@@ -37,7 +37,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -103,11 +102,7 @@ func (self *storageMigrationRun) inventory(ctx context.Context) error {
 	if 0 <= migration.RoomByteCount && migration.RoomByteCount < migration.ByteCount {
 		migration.NeedsReview = true
 	}
-	rate := self.engine.settings.EstimateByteRate
-	if rate <= 0 {
-		rate = DefaultSidecarStorageSettings().Migrate.EstimateByteRate
-	}
-	migration.Estimate = time.Duration(migration.ByteCount/rate+1) * time.Second
+	migration.Estimate = self.timeLeft()
 	return nil
 }
 

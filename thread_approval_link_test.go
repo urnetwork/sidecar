@@ -70,6 +70,14 @@ func TestThreadFinishOrderedApproval(t *testing.T) {
 		edit(&bad)
 		refuse(&ThreadFinishPlan{Items: []ThreadFinishStep{first, bad}})
 	}
+	// two branches of one run, which the person's device merges with no session
+	alone, next := first, second
+	alone.Session, next.Session, next.Run = "", "", alone.Run
+	if _, err := NewThreadFinishAction(&ThreadFinishPlan{Items: []ThreadFinishStep{alone, next}}); err != nil {
+		t.Fatal("no link without a session", err)
+	}
+	next.Where = "the agents' container of another"
+	refuse(&ThreadFinishPlan{Items: []ThreadFinishStep{alone, next}})
 	grant := testStandingApproval()
 	grant.Scope.FinishThreads = []ProgramStandingFinish{{Repository: second.Repository, Branch: second.Branch,
 		Target: second.Target, Remote: second.Remote, Destination: second.Destination, Practice: second.Practice}}

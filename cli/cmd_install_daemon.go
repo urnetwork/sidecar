@@ -445,15 +445,7 @@ func daemonUnitInstalled(ctx context.Context, cli *urCli) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	envs := []*unitEnv{env}
-	if env.goos == "linux" && env.xdgConfigHome != "" {
-		// some programs move XDG_CONFIG_HOME for what they run, as a snap's terminal does. The person's own, where the
-		// unit was installed, is then most likely the default
-		home := *env
-		home.xdgConfigHome = ""
-		envs = append(envs, &home)
-	}
-	for _, env := range envs {
+	for _, env := range env.places() {
 		plan, err := unitPlanFor(env, cli.instance, executable, 0)
 		if err != nil {
 			return false, err
@@ -475,8 +467,8 @@ func daemonUnitInstalled(ctx context.Context, cli *urCli) (bool, error) {
 
 // Installs the instance's daemon unit when it is not installed, as `ur indexer add` asks (CORE-M2-09), so an indexer
 // restarts at the user's login, or at boot under linger (owner decision 150). Reports whether it installed one. A
-// unit that is there already is left as it is; Windows' task, which has no file to look for, installs again, which
-// changes nothing.
+// unit that is there already, in any place daemonUnitInstalled looks in, is left as it is; Windows' task, which has no
+// file to look for, installs again, which changes nothing.
 func installDaemonUnitIfAbsent(ctx context.Context, cli *urCli) (bool, error) {
 	env, err := cli.unitEnv()
 	if err != nil {
@@ -487,11 +479,14 @@ func installDaemonUnitIfAbsent(ctx context.Context, cli *urCli) (bool, error) {
 		return false, err
 	}
 	gatewayPort := urGatewayUnitPort(cli)
-	plan, err := unitPlanFor(env, cli.instance, executable, gatewayPort)
-	if err != nil {
-		return false, err
-	}
-	if plan.path != "" {
+	for _, place := range env.places() {
+		plan, err := unitPlanFor(place, cli.instance, executable, gatewayPort)
+		if err != nil {
+			return false, err
+		}
+		if plan.path == "" {
+			continue
+		}
 		if _, err := os.Stat(plan.path); err == nil {
 			return false, nil
 		}

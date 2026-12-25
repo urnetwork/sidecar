@@ -130,8 +130,10 @@ type testEnrollApi struct {
 	// a signed removal is applied and its answer lost
 	signedRemovalLost bool
 	// GET /auth/refresh answers with the token it came with, as for a client that stands
-	refreshes   bool
-	goneBearers map[string]bool
+	refreshes bool
+	// GET /auth/refresh answers 200 with this error
+	refreshError map[string]string
+	goneBearers  map[string]bool
 	// the bearers of GET /sidecar/limits, which every generation's storage component asks on its own (QD-1887): no
 	// act's request, so kept apart from paths, and answered 404
 	limitsBearers []string
@@ -269,6 +271,9 @@ func (self *testEnrollApi) RoundTrip(request *http.Request) (*http.Response, err
 		chain[0] = byte(len(self.deltaPosts))
 		return testApiAnswer(http.StatusOK, map[string]any{"n": 100 + len(self.deltaPosts), "chain": chain})
 	case "/auth/refresh":
+		if self.refreshError != nil {
+			return testApiAnswer(http.StatusOK, map[string]any{"error": self.refreshError})
+		}
 		if self.refreshes {
 			return testApiAnswer(http.StatusOK, map[string]string{"by_jwt": bearer})
 		}
@@ -1216,6 +1221,37 @@ func TestLogoutRemovesTheClientAndWipes(t *testing.T) {
 	}
 }
 
+// A device that enrolled more than once in its life signs out and enrolls again: the new sidecar's first generation runs,
+// though the old one's count stood past it.
+func TestEnrollAfterTheLogoutOfALaterGeneration(t *testing.T) {
+	world := newTestEnrollWorld(t)
+	if err := world.enroll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	world.platform.connected.Set(true)
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOnline, 1))
+	world.sidecar.runningGeneration().tokenManager.Load().end(SidecarReasonRefused)
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateUnenrolled, 1))
+	if err := world.enroll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOnline, 2))
+	identity := world.sidecar.currentIdentity()
+	world.installAuthority(t, nil)
+
+	if err := world.sidecar.Logout(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateUnenrolled, 0))
+	if err := world.enroll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOnline, 1))
+	if world.sidecar.currentIdentity().SidecarId == identity.SidecarId {
+		t.Error("an enrollment after logout kept the old sidecar_id")
+	}
+}
+
 // A refused removal wipes nothing, so the person can try again.
 func TestLogoutKeepsEverythingWhenRemovalFails(t *testing.T) {
 	world := newTestEnrollWorld(t)
@@ -1355,6 +1391,42 @@ func TestLogoutGoesOnPastAReplacedClient(t *testing.T) {
 				t.Errorf("%s: removed %v, want %v", c.name, world.api.removed, want)
 			}
 		}()
+	}
+}
+
+// Two clients an enrollment here replaced, and api never answers the removal of the one that goes first: a logout removes
+// the other all the same, for the wipe takes its token.
+func TestLogoutRemovesAReplacedClientBesideOneThatHangs(t *testing.T) {
+	world := newTestEnrollWorld(t)
+	if err := world.enroll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	awaitTestRunningGeneration(world.sidecar, 1)
+	identity := world.sidecar.currentIdentity()
+	world.sidecar.runningGeneration().tokenManager.Load().end(SidecarReasonRefused)
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateUnenrolled, 1))
+	awaitTestRunningGeneration(world.sidecar, 0)
+	for range 2 {
+		replacedId := NewId()
+		replaced := &sidecarPendingRemove{id: replacedId.String(), replacedByJwt: testMemberTokenOf(identity.NetworkId, replacedId, nil)}
+		if err := world.sidecar.keepPendingRemove(replaced); err != nil {
+			t.Fatal(err)
+		}
+	}
+	kept, err := world.sidecar.pendingReplacedRemoves()
+	if err != nil || len(kept) != 2 {
+		t.Fatalf("%d removals kept: %v", len(kept), err)
+	}
+	world.sidecar.settings.ReplacedRemoveTimeout = testScaled(200 * time.Millisecond)
+	world.api.hangRemovalsOf(kept[0].replacedByJwt)
+	if err := world.logoutWithin(t, testScaled(20*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if removed := world.api.removedSoFar(); len(removed) != 1 || removed[0].String() != kept[1].id {
+		t.Errorf("removed %v, not %s", removed, kept[1].id)
+	}
+	if files := networkFiles(t, world.backend, identity.NetworkId); len(files) != 0 {
+		t.Errorf("the logout left %d network files", len(files))
 	}
 }
 

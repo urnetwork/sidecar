@@ -80,11 +80,14 @@ func (self *templateTestHistory) threads(t *testing.T, store *ThreadStore) map[s
 	return named
 }
 
+// What a run says of a finding its agent left for the person, at line.
 func templateTestQuestion(line string) ProgramTemplateRunNote {
 	return ProgramTemplateRunNote{Kind: ProgramTemplateNoteQuestion, Rule: "SA4006", Place: "api/user.go:42", Text: "Suppress SA4006 at api/user.go:42?",
 		Reason: "the value is read by reflection", Line: templateLineDigest(line)}
 }
 
+// A finding the agent left is one question that follows its line. Only a run that read every check closes it, and one
+// the person dropped stays dropped.
 func TestTemplateThreadsAskAboutWhatTheAgentLeft(t *testing.T) {
 	clock := newTemplateTestDelivery(t).clock
 	store, _ := newThreadTestStore(clock)
@@ -210,6 +213,8 @@ func TestTemplateStandingNamesEveryFinding(t *testing.T) {
 	}
 }
 
+// A check that can't run is one problem however often it breaks. Its person alone closes it, a later break opens it
+// again, and a crash that does not reproduce waits with its counts.
 func TestTemplateThreadsTellWhatIsBroken(t *testing.T) {
 	clock := newTemplateTestDelivery(t).clock
 	store, _ := newThreadTestStore(clock)
@@ -253,6 +258,8 @@ func TestTemplateThreadsTellWhatIsBroken(t *testing.T) {
 	}
 }
 
+// A kept branch's thread follows it through draft, review and merge. One closed without a merge waits for its person's
+// word, and a declined branch opens none.
 func TestTemplateThreadsFollowTheBranch(t *testing.T) {
 	clock := newTemplateTestDelivery(t).clock
 	store, _ := newThreadTestStore(clock)
@@ -478,5 +485,24 @@ func TestTemplateThreadsSayWhatBecameOfAKeptBranch(t *testing.T) {
 		if thread := world.threads(t, store)["Guardrails: 2 fixes"]; thread.Thread.Next != c.want || !thread.Thread.State.Counted() || thread.Thread.Where.Branch != "ur/guardrails/20261214" {
 			t.Fatalf("%s: then it is %+v", name, thread.Thread)
 		}
+	}
+}
+
+// A thread whose file's name holds a value the person hides isn't filed, and the ones after it are.
+func TestTemplateThreadsGoOnPastOneThatIsHidden(t *testing.T) {
+	list := newTestRedactionList(t, nil, 65)
+	if _, err := list.Redact([]byte("orchard")); err != nil {
+		t.Fatal(err)
+	}
+	store, _ := newThreadTestStore(newTemplateTestDelivery(t).clock)
+	store.history = func() (*RedactionList, error) { return list, nil }
+	world := newTemplateTestHistory()
+	hidden := templateTestQuestion("\tvalue := parse()")
+	hidden.Place, hidden.Text = "orchard/user.go:7", "Suppress SA4006 at orchard/user.go:7?"
+	world.run(t, &ProgramTemplateRunResult{State: ProgramTemplateRunQuiet, Words: "w", Left: 2,
+		Notes: []ProgramTemplateRunNote{hidden, templateTestQuestion("\tother := parse()")}})
+	threads := world.threads(t, store)
+	if len(threads) != 1 || threads["Suppress SA4006 at api/user.go:42?"] == nil {
+		t.Fatalf("beside a hidden one stand %+v", threads)
 	}
 }

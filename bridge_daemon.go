@@ -134,6 +134,8 @@ type DaemonBridgeRule struct {
 	State string `json:"state"`
 	// A route's prefixes, 0.0.0.0/0 for an exit; a map's address.
 	Prefixes []string `json:"prefixes,omitempty"`
+	// The prefix of the block in force by which senders reach a remapped route's one, host bits kept.
+	Exposed string `json:"exposed,omitempty"`
 	// A map's protocol and ports, as tcp:<first>[-<last>].
 	Ports []string `json:"ports,omitempty"`
 	// Whether a standing grant covers it, with no approval.
@@ -403,6 +405,8 @@ type DaemonBridgeFilingReply struct {
 	// This host's overlay address a map answers on, and whether this call filed it.
 	Address      string `json:"address,omitempty"`
 	AddressFiled bool   `json:"address_filed,omitempty"`
+	// The prefix of the block senders reach a remapped route's subnet by, host bits kept.
+	Exposed string `json:"exposed,omitempty"`
 	// bridge.forward's listener.
 	Forward *DaemonBridgeForwardStatus `json:"forward,omitempty"`
 	// bridge.close ended a forward the daemon held.
@@ -562,6 +566,9 @@ func daemonBridgeFilingReply(filing *BridgeFiling, err error) (*DaemonBridgeFili
 	if filing.Address.IsValid() {
 		reply.Address = filing.Address.String()
 		reply.AddressFiled = filing.AddressFiled
+	}
+	if filing.Exposed.IsValid() {
+		reply.Exposed = filing.Exposed.String()
 	}
 	return reply, nil
 }

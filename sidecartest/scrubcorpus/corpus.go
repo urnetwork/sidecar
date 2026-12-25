@@ -21,13 +21,13 @@ import (
 //go:embed corpus.json
 var corpusJson []byte
 
-// Specimen is one text that holds a secret of Rule's kind between « and ».
+// One text that holds a secret of Rule's kind between « and ».
 type Specimen struct {
 	Rule string `json:"rule"`
 	Text string `json:"text"`
 }
 
-// Corpus is the specimens, and the benign texts that hold none.
+// The specimens, and the benign texts that hold none.
 type Corpus struct {
 	// The matches in the benign texts a rule may have before its allowlist has to grow.
 	FalsePositiveCap int        `json:"false_positive_cap"`
@@ -35,7 +35,7 @@ type Corpus struct {
 	Negatives        []string   `json:"negatives"`
 }
 
-// Load reads the corpus.
+// Reads the corpus.
 func Load() (*Corpus, error) {
 	corpus := &Corpus{}
 	if err := json.Unmarshal(corpusJson, corpus); err != nil {
@@ -62,9 +62,10 @@ var classes = map[string]string{
 // A placeholder, {class:count}.
 var placeholder = regexp.MustCompile(`\{([a-z0-9]+):([0-9]+)\}`)
 
-// Expand fills every placeholder of text from seed, and answers where the secret between « and » then stands, both -1
+// Fills every placeholder of text from seed, and answers where the secret between « and » then stands, both -1
 // where text marks none.
 func Expand(text string, seed uint64) (expanded string, start int, end int, err error) {
+	// a specimen is made up, no secret, and the same seed gives the same one to every run
 	random := mathrand.New(mathrand.NewPCG(seed, 0x5eed))
 	expanded = placeholder.ReplaceAllStringFunc(text, func(match string) string {
 		groups := placeholder.FindStringSubmatch(match)
@@ -92,7 +93,7 @@ func Expand(text string, seed uint64) (expanded string, start int, end int, err 
 	return strings.Replace(expanded, "»", "", 1), start, end, nil
 }
 
-// Forms is an ASCII text as written and in each encoding the redactor decodes. The base64 forms put it at each of the
+// An ASCII text as written and in each encoding the redactor decodes. The base64 forms put it at each of the
 // three byte alignments of a run.
 func Forms(text string) map[string][]byte {
 	data := []byte(text)

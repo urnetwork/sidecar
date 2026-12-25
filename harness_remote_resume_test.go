@@ -25,24 +25,24 @@ import (
 // A clock on which the evidence timeout of the dials under way passes once a test says so.
 type testHarnessDialClock struct {
 	Clock
-	timeout time.Duration
-	lock    sync.Mutex
-	pending map[*func()]bool
+	timeout   time.Duration
+	stateLock sync.Mutex
+	pending   map[*func()]bool
 }
 
 func (self *testHarnessDialClock) AfterFunc(timeout time.Duration, function func()) (stop func() bool) {
 	if timeout != self.timeout {
 		return self.Clock.AfterFunc(timeout, function)
 	}
-	self.lock.Lock()
-	defer self.lock.Unlock()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
 	if self.pending == nil {
 		self.pending = map[*func()]bool{}
 	}
 	self.pending[&function] = true
 	return func() bool {
-		self.lock.Lock()
-		defer self.lock.Unlock()
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
 		held := self.pending[&function]
 		delete(self.pending, &function)
 		return held
@@ -50,10 +50,10 @@ func (self *testHarnessDialClock) AfterFunc(timeout time.Duration, function func
 }
 
 func (self *testHarnessDialClock) expire() {
-	self.lock.Lock()
+	self.stateLock.Lock()
 	pending := self.pending
 	self.pending = nil
-	self.lock.Unlock()
+	self.stateLock.Unlock()
 	for function := range pending {
 		(*function)()
 	}
@@ -135,9 +135,9 @@ func TestHarnessRemoteControlResumesItsSession(t *testing.T) {
 	}
 
 	// the host goes away with the shared link, and nobody has used the view's own meanwhile
-	view.link.host.lock.Lock()
+	view.link.host.stateLock.Lock()
 	shared := view.link.host.link
-	view.link.host.lock.Unlock()
+	view.link.host.stateLock.Unlock()
 	shared.Close()
 	events("with its host away", true, 3)
 	files("with its host away", false)
@@ -159,8 +159,8 @@ func TestHarnessRemoteControlResumesItsSession(t *testing.T) {
 	view.heldSession().codec.link.Close()
 	again("with its own link lost", 6)
 	end := func() {
-		view.link.host.lock.Lock()
-		defer view.link.host.lock.Unlock()
+		view.link.host.stateLock.Lock()
+		defer view.link.host.stateLock.Unlock()
 		view.link.host.link.Close()
 		view.heldSession().Close()
 	}
@@ -172,17 +172,17 @@ func TestHarnessRemoteControlResumesItsSession(t *testing.T) {
 	}
 
 	// where the host can't be dialed, she is told so and not that it refused her
-	view.link.host.lock.Lock()
+	view.link.host.stateLock.Lock()
 	open := view.link.host.open
 	view.link.host.open = func(context.Context, string) (*HarnessRemoteSession, error) { return nil, errors.New("no route to it") }
-	view.link.host.lock.Unlock()
+	view.link.host.stateLock.Unlock()
 	end()
 	if reply, err := call("attach", attached.View, map[string]string{"session": agent.Run().Id().String()}); !errors.Is(err, ErrHarnessRemoteReconnecting) || count.Load() != 10 {
 		t.Fatalf("opened again on a host that can't be dialed: %+v, %v after %d dials", reply, err, count.Load())
 	}
-	view.link.host.lock.Lock()
+	view.link.host.stateLock.Lock()
 	view.link.host.open = open
-	view.link.host.lock.Unlock()
+	view.link.host.stateLock.Unlock()
 	again("with its host back", 12)
 
 	// An answer her host gave stands though both links end after it, as an answer to a view that only manages does.
