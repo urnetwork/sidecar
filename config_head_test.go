@@ -48,6 +48,8 @@ func testConfigHead(t testing.TB, net *testConfigNet, folds ...[]ConfigFoldRecor
 func registerTestConfigAclCompiler(t testing.TB) {
 	t.Helper()
 	t.Cleanup(RegisterConfigAclCompiler(func(head *ConfigHead, rows *ConfigCompileRows) (*protocol.AclRows, error) {
+		// by id, as the real one writes them and makeBase does
+		aclSortRows(rows.AclStatements)
 		return rows.AclStatements, nil
 	}))
 }
