@@ -17,6 +17,7 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
@@ -243,6 +244,10 @@ func runUrKeychainRecoveryRotate(ctx context.Context, cli *urCli, options docopt
 	switch {
 	case len(reply.ProposalId) != 0:
 		fmt.Fprintf(tty, "The binding waits for another admin's cosign: ur approve %x on their device.%s it completes.\n", reply.ProposalId, keep)
+		proposalId := hex.EncodeToString(reply.ProposalId)
+		if waits := urOwnProposal(ctx, cli, func(item *urApprovalItem) bool { return item.ProposalId == proposalId }); waits != nil {
+			fmt.Fprintln(tty, sidecar.HarnessSanitizeLine(waits.Text))
+		}
 	case reply.Pending:
 		fmt.Fprintf(tty, "The binding is signed and its post is still going.%s ur status shows it landed.\n", keep)
 	default:
@@ -313,6 +318,7 @@ func bindExistingRecoveryCode(ctx context.Context, cli *urCli, anchor *urRecover
 	switch {
 	case len(reply.ProposalId) != 0:
 		cli.printf("recovery code binding waits for a cosign: ur approve %x\n", reply.ProposalId)
+		urPrintProposalWaits(ctx, cli, hex.EncodeToString(reply.ProposalId))
 	case reply.Pending || reply.RewrapPending:
 		cli.printf("recovery code bound, pending\n")
 	default:
