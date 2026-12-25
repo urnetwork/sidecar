@@ -63,3 +63,32 @@ func TestHarnessPriorityDarwinQos(t *testing.T) {
 		}
 	}
 }
+
+// Answers whether the calling thread runs at the lowest class, by its base
+// priority in the scheduler: 4 at background and 20 or more above it. The
+// class the thread asked for stays the same under a lift.
+func testLowestPriority(t *testing.T) func() bool {
+	t.Helper()
+	// thread_extended_info of the system's thread_info.h
+	type extendedInfo struct {
+		user, system                                             uint64
+		usage, policy, state, flags, sleep, current, base, limit int32
+		name                                                     [64]byte
+	}
+	var self func() uintptr
+	var port func(uintptr) uint32
+	var read func(uint32, uint32, *extendedInfo, *uint32) int32
+	if !harnessDarwinFunctions(listenersLibSystemPath, map[string]any{
+		"pthread_self": &self, "pthread_mach_thread_np": &port, "thread_info": &read,
+	}) {
+		t.Fatal("the system has no thread_info")
+	}
+	return func() bool {
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		found := extendedInfo{}
+		// THREAD_EXTENDED_INFO, and its size in words of 32 bits
+		count := uint32(28)
+		return read(port(self()), 5, &found, &count) == 0 && found.base <= 4
+	}
+}

@@ -1838,7 +1838,22 @@ type EvsGitTreeEntries interface {
 //	           (§11.8's 5g), and it stands for the net change's own removal of a path the last tree applied held,
 //	           which leaves the push (QD-826). A removal of any other tainted path evs holds no version of, and a
 //	           taint no tree or table names, refuse before any evs write
+//	stale      where a ref's pin fell before the content of a previous version was read, the update is planned again,
+//	           fresh, as PlanWrite's is: an EvsGitHeadMovedError where the update's own base went with the history lost
 func (self *EvsRepo) PlanGitUpdate(ctx context.Context, args *EvsGitPlanArgs) (*EvsWritePlan, error) {
+	for staleCount := 0; ; staleCount += 1 {
+		plan, err := self.planGitUpdateOnce(ctx, args)
+		if !errors.Is(err, errEvsRoundStale) || self.client.settings.ReadStaleRetryCount <= staleCount {
+			return plan, err
+		}
+		again := *args
+		again.Fresh = true
+		args = &again
+	}
+}
+
+// PlanGitUpdate's one plan.
+func (self *EvsRepo) planGitUpdateOnce(ctx context.Context, args *EvsGitPlanArgs) (*EvsWritePlan, error) {
 	for _, reserved := range evsReservedRefNames {
 		if bytes.Equal(args.RefName, reserved) {
 			return nil, fmt.Errorf("%w: a format-2 or v1 ref", ErrEvsReservedPath)

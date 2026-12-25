@@ -165,18 +165,21 @@ func (self *harnessAgent) help(ctx context.Context) int64 {
 }
 
 // Runs one helper beside a call to a model elsewhere, and answers what
-// stops and joins it. The turn goes on only once it has stopped.
+// stops and joins it. The turn goes on only once it has stopped, so what is
+// left of its read then runs at the turn's own priority.
 func (self *harnessAgent) helpWhileWaiting(ctx context.Context) func() {
 	if !self.helps(ctx) {
 		return func() {}
 	}
 	help, cancel := context.WithCancel(ctx)
+	thread := &harnessPriorityLift{}
 	var worker sync.WaitGroup
 	worker.Go(func() {
-		harnessPriorityWorker(harnessBackground, func() { self.help(help) })
+		thread.run(harnessBackground, func() { self.help(help) })
 	})
 	return func() {
 		cancel()
+		thread.lift()
 		worker.Wait()
 	}
 }
