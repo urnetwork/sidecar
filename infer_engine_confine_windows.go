@@ -3,8 +3,9 @@
 // The helper's confinement on Windows (DESIGN-COMPUTE §6.5; infer_engine_confine.go): the daemon starts the helper in
 // an AppContainer with no capabilities, so it has no network, no access to the user's files and no named object of the
 // user's session, and grants the container's SID read and execute by ACL on the engine and model directories, inherited
-// by what they hold, and on the helper's own executable, which sits in the user's profile. The helper's stdio are the
-// only handles it inherits. The helper refuses to run outside an AppContainer, and then proves it cannot list the
+// by what they hold, and on the helper's own executable where containers cannot read it already: a copy in the user's
+// profile needs the grant, and an installed app's in Program Files neither needs nor allows it. The helper's stdio are
+// the only handles it inherits. It starts in a job of this process's that ends with it (inferEngineJob). The helper refuses to run outside an AppContainer, and then proves it cannot list the
 // instance's state directory.
 //
 // One AppContainer profile serves every helper of the user: CreateAppContainerProfile makes it at the first start, and
@@ -40,10 +41,16 @@ const (
 const (
 	// PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES
 	inferEngineProcThreadAttributeSecurityCapabilities = 0x00020009
+	// PROC_THREAD_ATTRIBUTE_JOB_LIST
+	inferEngineProcThreadAttributeJobList = 0x0002000d
 	// HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS), which CreateAppContainerProfile answers for a profile made before
 	inferEngineHresultAlreadyExists = 0x800700b7
 	// TOKEN_INFORMATION_CLASS's TokenIsAppContainer
 	inferEngineTokenIsAppContainer = 29
+	// SECURITY_BUILTIN_PACKAGE_ANY_PACKAGE, ALL APPLICATION PACKAGES: every AppContainer
+	inferEngineAllApplicationPackages = "S-1-15-2-1"
+	// what running a program from a file takes
+	inferEngineFileReadExecute = windows.FILE_GENERIC_READ | windows.FILE_GENERIC_EXECUTE
 )
 
 // SECURITY_CAPABILITIES (WinNT.h): the container, and no capability.
@@ -139,6 +146,59 @@ func inferEngineGrantRead(path string, sid *windows.SID, inherit bool) error {
 	return windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION, nil, nil, acl, nil)
 }
 
+// Whether the file at path is one every AppContainer may read and run already, by an entry for ALL APPLICATION PACKAGES,
+// as the installer's files in Program Files inherit it: a person who is no administrator can change nothing there. An
+// entry that denies, before it or after, leaves it to the grant.
+func inferEngineReadableByContainers(path string) bool {
+	packages, err := windows.StringToSid(inferEngineAllApplicationPackages)
+	if err != nil {
+		return false
+	}
+	descriptor, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
+	if err != nil {
+		return false
+	}
+	dacl, _, err := descriptor.DACL()
+	if err != nil || dacl == nil {
+		return false
+	}
+	readable := false
+	for i := range uint32(dacl.AceCount) {
+		var ace *windows.ACCESS_ALLOWED_ACE
+		if err := windows.GetAce(dacl, i, &ace); err != nil {
+			return false
+		}
+		if ace.Header.AceFlags&windows.INHERIT_ONLY_ACE != 0 {
+			continue
+		}
+		if ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE {
+			return false
+		}
+		sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
+		if windows.EqualSid(sid, packages) && (ace.Mask&inferEngineFileReadExecute == inferEngineFileReadExecute || ace.Mask&windows.GENERIC_ALL != 0) {
+			readable = true
+		}
+	}
+	return readable
+}
+
+// A job that ends every process in it once its last handle closes, which Windows does for a process that ends however it
+// ends: the helper goes with the app, killed or not. The handle is this process's alone, never inherited.
+func inferEngineJob() (windows.Handle, error) {
+	job, err := windows.CreateJobObject(nil, nil)
+	if err != nil {
+		return 0, err
+	}
+	limits := &windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION{}
+	limits.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+	if _, err := windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation,
+		uintptr(unsafe.Pointer(limits)), uint32(unsafe.Sizeof(*limits))); err != nil {
+		windows.CloseHandle(job)
+		return 0, err
+	}
+	return job, nil
+}
+
 // env as a Unicode environment block, SYSTEMROOT added where it names none, as os/exec adds it, from Windows' own
 // directory rather than this process's environment, and the names sorted as CreateProcess asks.
 func inferEngineEnvironmentBlock(env []string) ([]uint16, error) {
@@ -209,6 +269,9 @@ func inferEngineStartChild(spec *inferEngineChildSpec) (*inferEngineChild, error
 		{path: spec.Confinement.ModelDirectory, inherit: true},
 		{path: spec.Path, inherit: false},
 	} {
+		if grant.path == spec.Path && inferEngineReadableByContainers(grant.path) {
+			continue
+		}
 		if err := inferEngineGrantRead(grant.path, sid, grant.inherit); err != nil {
 			return nil, fmt.Errorf("%w: read could not be granted to the AppContainer: %s", ErrInferEngineUnconfined, err)
 		}
@@ -258,7 +321,20 @@ func inferEngineStartChild(spec *inferEngineChildSpec) (*inferEngineChild, error
 	ends = append(ends, stderrParent, stderrChild)
 	childEnds := []windows.Handle{stdinChild, stdoutChild, stderrChild}
 
-	attributes, err := windows.NewProcThreadAttributeList(2)
+	job, err := inferEngineJob()
+	if err != nil {
+		closeAll(ends)
+		return nil, fmt.Errorf("the engine helper has no job to end it with this process: %w", err)
+	}
+	// closed once the helper has ended, or at a return without one
+	started := false
+	defer func() {
+		if !started {
+			windows.CloseHandle(job)
+		}
+	}()
+
+	attributes, err := windows.NewProcThreadAttributeList(3)
 	if err != nil {
 		closeAll(ends)
 		return nil, err
@@ -266,6 +342,11 @@ func inferEngineStartChild(spec *inferEngineChildSpec) (*inferEngineChild, error
 	defer attributes.Delete()
 	if err := attributes.Update(windows.PROC_THREAD_ATTRIBUTE_HANDLE_LIST, unsafe.Pointer(&childEnds[0]),
 		uintptr(len(childEnds))*unsafe.Sizeof(childEnds[0])); err != nil {
+		closeAll(ends)
+		return nil, err
+	}
+	jobs := []windows.Handle{job}
+	if err := attributes.Update(inferEngineProcThreadAttributeJobList, unsafe.Pointer(&jobs[0]), unsafe.Sizeof(jobs[0])); err != nil {
 		closeAll(ends)
 		return nil, err
 	}
@@ -286,6 +367,7 @@ func inferEngineStartChild(spec *inferEngineChildSpec) (*inferEngineChild, error
 		windows.CREATE_UNICODE_ENVIRONMENT|windows.EXTENDED_STARTUPINFO_PRESENT|windows.CREATE_NO_WINDOW|windows.BELOW_NORMAL_PRIORITY_CLASS,
 		&environment[0], directory, &startup.StartupInfo, information)
 	runtime.KeepAlive(childEnds)
+	runtime.KeepAlive(jobs)
 	runtime.KeepAlive(capabilities)
 	runtime.KeepAlive(environment)
 	// the child holds its ends now, or there is no child
@@ -294,6 +376,7 @@ func inferEngineStartChild(spec *inferEngineChildSpec) (*inferEngineChild, error
 		closeAll([]windows.Handle{stdinParent, stdoutParent, stderrParent})
 		return nil, fmt.Errorf("the engine helper does not start in its AppContainer: %w", err)
 	}
+	started = true
 	windows.CloseHandle(information.Thread)
 	process := information.Process
 
@@ -308,7 +391,10 @@ func inferEngineStartChild(spec *inferEngineChildSpec) (*inferEngineChild, error
 	}()
 	var closeOnce sync.Once
 	closeProcess := func() {
-		closeOnce.Do(func() { windows.CloseHandle(process) })
+		closeOnce.Do(func() {
+			windows.CloseHandle(process)
+			windows.CloseHandle(job)
+		})
 	}
 	var waitLock sync.Mutex
 	waited := false
