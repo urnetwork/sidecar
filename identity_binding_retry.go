@@ -211,9 +211,10 @@ func (self *Sidecar) removePendingBindingClient(ctx context.Context, secrets Sid
 	}
 }
 
-// Continues the exact candidate a previous process may have posted. An enrollment, unlike the lifecycle's recovery, goes
-// past one whose client's token api refuses, with nothing bound and no error: no bind of it can land, so waiting for it
-// would keep the person from ever enrolling again. Called with enrollLock held.
+// Continues the exact candidate a previous process may have posted, or an earlier action of this one. An enrollment,
+// unlike the lifecycle's recovery, goes past one whose client's token api refuses, with nothing bound and no error: no
+// bind of it can land, so waiting for it would keep the person from ever enrolling again. A pairing goes on from another
+// action's candidate the same way once it is bound. Called with enrollLock held.
 func (self *Sidecar) resumeBinding(ctx context.Context, networkId *Id, replace bool, source sidecarBindingSource, clientId *Id) (*SidecarIdentityBinding, error) {
 	if networkId == nil {
 		return nil, nil
@@ -231,19 +232,12 @@ func (self *Sidecar) resumeBinding(ctx context.Context, networkId *Id, replace b
 	if hold && !replace || fromOtherMachine && !restored {
 		return nil, ErrSidecarRestored
 	}
-	var previousChild bool
 	sameParent := source.operation != bindingChild || pending.ParentClientId == source.parentClientId
-	if source.operation != bindingRecovery && !hold && (!sameParent || !pending.matches(source.operation, clientId)) {
-		previousChild = source.operation == bindingChild && pending.Child &&
-			(pending.Operation == bindingChild || pending.Operation == bindingRecovery)
-		if !previousChild {
-			if pending.ClientRefused {
-				return nil, nil
-			}
-			// The lifecycle owns candidates from other actions.
-			self.wake()
-			return nil, ErrSidecarBindingPending
-		}
+	// another action, device or client than the caller's left the candidate. It is finished here all the same: the run
+	// loop finishes none while the old client runs, and an app that pairs mints a child for each try
+	another := source.operation != bindingRecovery && !hold && (!sameParent || !pending.matches(source.operation, clientId))
+	if another && pending.ClientRefused {
+		return nil, nil
 	}
 	previous, err := loadSidecarIdentity(secrets)
 	if err != nil {
@@ -257,12 +251,13 @@ func (self *Sidecar) resumeBinding(ctx context.Context, networkId *Id, replace b
 		}
 		return nil, err
 	}
-	if previousChild {
-		// A retry under another parent can recover the previous bind, but must retry its own mint.
+	if another && source.operation != bindingPair {
+		// An enrollment can recover another's bind, but must retry its own mint.
 		return nil, ErrSidecarBindingPending
 	}
-	if hold {
-		// Explicit replacement can confirm the original machine's last bind, but only a newly minted client can run here.
+	if another || hold {
+		// A pairing holds its own child already, which binds after the one recovered. Explicit replacement can confirm the
+		// original machine's last bind, but only a newly minted client can run here.
 		return nil, nil
 	}
 	return VerifySidecarIdentityBinding(pending.Signed)

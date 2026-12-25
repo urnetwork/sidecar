@@ -160,3 +160,97 @@ func TestLogoutRemovesThePendingBindingsClient(t *testing.T) {
 		}
 	}
 }
+
+// A pairing whose bind got no answer holds up no later one, though the device still runs on its old client, so that no
+// pass of the run loop posts the candidate again: an app mints a child for each try. The next pairing finishes the earlier
+// one first, or goes past it where api refuses its client by then, and its own child binds after it.
+func TestPairAfterAPairingThatGotNoAnswer(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		// api bound the earlier child, its answer lost
+		landed bool
+		// api refuses the earlier child's token by the next pairing
+		gone       bool
+		generation int64
+	}{
+		{name: "never bound", generation: 3},
+		{name: "bound", landed: true, generation: 3},
+		{name: "never bound, its client gone", gone: true, generation: 2},
+		{name: "bound, its client gone", landed: true, gone: true, generation: 3},
+	} {
+		world := newPairTestWorld(t)
+		first := world.sidecar.currentIdentity()
+		earlierId, childId := NewId(), NewId()
+		earlierByJwt := testPairChildToken(world.api.networkId, earlierId, true)
+		world.loseBind(c.landed)
+		if err := world.sidecar.Pair(t.Context(), earlierByJwt); !errors.Is(err, ErrSidecarBindingPending) {
+			t.Fatalf("%s: a bind with no answer: %v", c.name, err)
+		}
+		if status := world.sidecar.Status(); status.State != SidecarStateOnline || status.Generation != 1 {
+			t.Fatalf("%s: the device does not run on its old client: %+v", c.name, status)
+		}
+		world.bindAgain(c.gone, earlierByJwt)
+		if err := world.sidecar.Pair(t.Context(), testPairChildToken(world.api.networkId, childId, true)); err != nil {
+			t.Fatalf("%s: the next pairing: %v", c.name, err)
+		}
+		awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOnline, c.generation))
+		<-world.sidecar.runningGeneration().replacedDone
+		if identity := world.sidecar.currentIdentity(); identity.SidecarId != first.SidecarId || identity.ClientId != childId || !world.sidecar.Paired() {
+			t.Errorf("%s: paired as %+v after %+v", c.name, identity, first)
+		}
+		want := []Id{first.ClientId}
+		if !c.gone {
+			want = append(want, earlierId)
+		}
+		if removed := world.api.removedSoFar(); !slices.Equal(removed, want) {
+			t.Errorf("%s: removed %v, want %v", c.name, removed, want)
+		}
+	}
+}
+
+// ur login after such a pairing finishes it and says so, as it has no client of its own yet; the next one unpairs the
+// device, as after any pairing.
+func TestLoginAfterAPairingThatGotNoAnswer(t *testing.T) {
+	world := newPairTestWorld(t)
+	world.loseBind(false)
+	childId := NewId()
+	if err := world.sidecar.Pair(t.Context(), testPairChildToken(world.api.networkId, childId, true)); !errors.Is(err, ErrSidecarBindingPending) {
+		t.Fatalf("a bind with no answer: %v", err)
+	}
+	world.bindAgain(false, "")
+	if err := world.enroll(t.Context()); !errors.Is(err, ErrSidecarBindingPending) {
+		t.Fatalf("a login over the pairing: %v", err)
+	}
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOnline, 2))
+	if identity := world.sidecar.currentIdentity(); identity.ClientId != childId || !world.sidecar.Paired() {
+		t.Fatalf("the pairing was not finished: %+v", identity)
+	}
+	if err := world.enroll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOnline, 3))
+	if world.sidecar.Paired() {
+		t.Error("the login left the device paired")
+	}
+}
+
+// Has the next bind get no answer the device can act on: bound with its answer lost where landed says so, and refused as
+// by an api that is away otherwise, until bindAgain.
+func (self *testEnrollWorld) loseBind(landed bool) {
+	self.api.stateLock.Lock()
+	defer self.api.stateLock.Unlock()
+	self.api.identities, self.api.loseBindReply = true, landed
+	if !landed {
+		self.api.bindRefusal = &testApiRefusal{status: http.StatusServiceUnavailable, code: "unavailable"}
+	}
+}
+
+// Has api take binds again, and refuse byJwt from now on where gone says so.
+func (self *testEnrollWorld) bindAgain(gone bool, byJwt string) {
+	self.api.stateLock.Lock()
+	defer self.api.stateLock.Unlock()
+	self.api.bindRefusal = nil
+	if gone {
+		self.api.goneBearers = map[string]bool{byJwt: true}
+	}
+}
