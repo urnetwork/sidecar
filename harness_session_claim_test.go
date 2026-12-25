@@ -192,7 +192,8 @@ func TestSessionClaimRegisteredReopenAndWake(t *testing.T) {
 	if opened, err := restart.Reopen(ctx); len(opened) != 0 || !errors.Is(err, ErrSessionClaimHeld) {
 		t.Fatal("reopened under a different holder", err)
 	}
-	other.release()
+	// it is given back: a claim that is only released says that the session went on over there, and the run ends here (owner decision 1142)
+	other.passOn(false)
 	opened, err := restart.Reopen(ctx)
 	if err != nil || len(opened) != 1 {
 		t.Fatal("failed to reopen after release", err)

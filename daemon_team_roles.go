@@ -43,13 +43,25 @@ type DaemonTeamRoleParams struct {
 	MemberId Id     `json:"member_id"`
 	// A built-in role's name, as TeamAccess gives it.
 	Role string `json:"role"`
+	// The address that was shown for the person, empty for one the server's member list gives none. A change that gives
+	// them more is refused without it, since the caller then didn't say whom it showed (identity_team_address.go).
+	Address *string `json:"address,omitempty"`
 	// The change's alone: the plan the person confirmed.
 	Digest string `json:"digest,omitempty"`
+}
+
+func (self *DaemonTeamRoleParams) addresses() map[Id]string {
+	if self.Address == nil {
+		return nil
+	}
+	return map[Id]string{self.MemberId: *self.Address}
 }
 
 type DaemonTeamChangeSignParams struct {
 	Network    string `json:"network,omitempty"`
 	ProposalId string `json:"proposal_id"`
+	// By member id, the address that was shown for each person whom the change gives more, as DaemonTeamRoleParams.Address.
+	Addresses map[Id]string `json:"addresses,omitempty"`
 	// The digest of what the person read.
 	Digest string `json:"digest"`
 }
@@ -130,7 +142,7 @@ func DaemonTeamRoleMethods(daemon *Daemon) []*DaemonMethod {
 				if err := decodeDaemonPresenceParams(call, params); err != nil {
 					return nil, err
 				}
-				return call.Sidecar.PlanRoleChange(params.MemberId, TeamAccessRoleOf(params.Role))
+				return call.Sidecar.planRoleChange(params.MemberId, TeamAccessRoleOf(params.Role), params.addresses())
 			},
 		},
 		{
@@ -142,7 +154,7 @@ func DaemonTeamRoleMethods(daemon *Daemon) []*DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				return newDaemonTeamRoleReply(call.Sidecar.SignRoleChange(ctx, params.MemberId, TeamAccessRoleOf(params.Role), params.Digest,
+				return newDaemonTeamRoleReply(call.Sidecar.signRoleChange(ctx, params.MemberId, TeamAccessRoleOf(params.Role), params.addresses(), params.Digest,
 					SidecarActConfirmed, daemon.PresencePrompt(call.Sidecar)))
 			},
 		},
@@ -158,7 +170,7 @@ func DaemonTeamRoleMethods(daemon *Daemon) []*DaemonMethod {
 				running := call.Sidecar
 				act, step, err := daemon.heldActs().begin(ctx, call, daemonPresenceKindTeamRoles, "member/"+params.MemberId.String(),
 					func(ctx context.Context, act *daemonPresenceAct) (any, error) {
-						return running.SignRoleChange(ctx, params.MemberId, TeamAccessRoleOf(params.Role), params.Digest, SidecarActConfirmed, act.check())
+						return running.signRoleChange(ctx, params.MemberId, TeamAccessRoleOf(params.Role), params.addresses(), params.Digest, SidecarActConfirmed, act.check())
 					})
 				if err != nil {
 					return nil, err
@@ -183,7 +195,7 @@ func DaemonTeamRoleMethods(daemon *Daemon) []*DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				return newDaemonTeamRoleReply(call.Sidecar.CosignTeamProposal(ctx, params.ProposalId, params.Digest, SidecarActConfirmed,
+				return newDaemonTeamRoleReply(call.Sidecar.CosignTeamProposal(ctx, params.ProposalId, params.Addresses, params.Digest, SidecarActConfirmed,
 					daemon.PresencePrompt(call.Sidecar)))
 			},
 		},
@@ -199,7 +211,7 @@ func DaemonTeamRoleMethods(daemon *Daemon) []*DaemonMethod {
 				running := call.Sidecar
 				act, step, err := daemon.heldActs().begin(ctx, call, daemonPresenceKindTeamChanges, "proposal/"+params.ProposalId,
 					func(ctx context.Context, act *daemonPresenceAct) (any, error) {
-						return running.CosignTeamProposal(ctx, params.ProposalId, params.Digest, SidecarActConfirmed, act.check())
+						return running.CosignTeamProposal(ctx, params.ProposalId, params.Addresses, params.Digest, SidecarActConfirmed, act.check())
 					})
 				if err != nil {
 					return nil, err

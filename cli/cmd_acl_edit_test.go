@@ -125,6 +125,10 @@ func newTestUrAclWorld(t *testing.T, more ...func(stand *testUrAclEditStand) []*
 
 // Runs ur acl words with the terminal answering lines, none for no terminal.
 func (self *testUrAclWorld) run(lines []string, words ...string) int {
+	return self.ur(lines, append([]string{"acl"}, words...)...)
+}
+
+func (self *testUrAclWorld) ur(lines []string, words ...string) int {
 	if lines != nil {
 		tty := &testTty{lines: lines}
 		self.cli.openTty = func() (urTty, error) { return tty, nil }
@@ -134,7 +138,7 @@ func (self *testUrAclWorld) run(lines []string, words ...string) int {
 	// the test's own writes to the stand come before the daemon's reads, and the daemon's before what the test reads next
 	self.stand.sync()
 	defer self.stand.sync()
-	return self.cli.main(context.Background(), append([]string{"ur", "acl"}, words...))
+	return self.cli.main(context.Background(), append([]string{"ur"}, words...))
 }
 
 // Serves the member list from rows, and answers how often it was read.
@@ -251,6 +255,13 @@ func TestUrAclPeopleWhoAreNewAndWhoLeft(t *testing.T) {
 		saved.Edits[2].Act != sidecar.AclPolicyEditPersonDrop || saved.Edits[2].Email != "old@team.example" {
 		t.Errorf("it saved %+v", saved)
 	}
+	// somebody whom the core still doesn't know after the lookup is of the network that the browser signed in to
+	world.stand.planned, world.stand.saved = nil, nil
+	world.stand.plans = world.stand.plans[:1]
+	if code := world.run([]string{"y"}, "group", "add", "ops", "kim@team.example"); code != urExitFailed || len(world.stand.planned) != 2 || len(world.stand.saved) != 0 ||
+		!strings.Contains(world.errs.String(), "signed in to in the browser") {
+		t.Errorf("another network's member: exit %d, %d plans, %s", code, len(world.stand.planned), world.errs)
+	}
 	// a no leaves them in, and nothing can be saved
 	world.stand.planned, world.stand.saved = nil, nil
 	world.stand.plans = []*sidecar.AclPolicyEditPlan{{Departed: []string{"old@team.example"}}}
@@ -289,7 +300,7 @@ func TestUrAclSaysWhyNothingIsSaved(t *testing.T) {
 // Every form of ur acl's usage parses to its own part.
 func TestUrAclUsageForms(t *testing.T) {
 	testUrAclForms(t, [][]string{
-		{"log"}, {"start"}, {"test", "policy.hujson"}, {"push", "policy.hujson"},
+		{"show"}, {"show", "--file"}, {"log"}, {"start"}, {"test", "policy.hujson"}, {"push", "policy.hujson"},
 		{"rule", "add", "--src=a@team.example", "--dst=tag:db", "--allow=dial"},
 		{"rule", "ask", "--src=a@team.example", "--dst=tag:db", "--allow=dial", "--approver=group:ops", "--approvers=2", "--max-expiry=7d"},
 		{"rule", "set", "db", "--expires=none"}, {"rule", "remove", "db"},

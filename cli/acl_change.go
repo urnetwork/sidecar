@@ -129,7 +129,11 @@ func (self *urCli) planAclEdits(ctx context.Context, params *sidecar.DaemonTeamR
 		if err := self.callDaemon(ctx, sidecar.DaemonMethodTeamRulesPlan, params, false, plan); err != nil {
 			return nil, err
 		}
-		if emails := urAclUnknownPeople(params.Editing.Edits, plan.Refusals); !lookedUp && len(emails) != 0 {
+		if emails := urAclUnknownPeople(params.Editing.Edits, plan.Refusals); len(emails) != 0 {
+			if lookedUp {
+				return nil, errors.New(sidecar.ApprovalPrintable("nothing saved: not in the network whose rules you change: " + strings.Join(emails, ", ") +
+					". The member list is of the network that you signed in to in the browser, so sign in to this one there"))
+			}
 			lookedUp = true
 			members, err := self.aclMemberProposals(ctx, emails)
 			if err != nil {

@@ -313,8 +313,70 @@ func TestAgentMarkWhereNoStarterIsLeft(t *testing.T) {
 			t.Errorf("a program %s: a read noted %+v", each.name, sign)
 		}
 	}
+	// a node or a ur between the caller and what leads them leads nothing itself, and is the agent's by its own mark
+	for _, name := range []string{"node", "MainThread", "ur"} {
+		table.testProcessTable = testProcessTable{}
+		table.add(10, 1, 100, "systemd")
+		table.add(35, 10, 350, name)
+		table.add(40, 35, 400, "ur")
+		for _, pid := range []int{35, 40} {
+			// the agent's shell led them and has ended
+			table.testProcessTable[pid].GroupPid = 30
+			table.testProcessTable[pid].SessionPid = 30
+		}
+		for _, each := range []struct {
+			marks  map[int]string
+			untold bool
+		}{
+			{map[int]string{35: mark, 40: mark}, true},
+			{map[int]string{35: mark, 40: ""}, true},
+			{map[int]string{35: "", 40: mark}, false},
+			{map[int]string{35: "", 40: ""}, false},
+		} {
+			table.marks = each.marks
+			if _, err := supportCallerRunOn(withDaemonPeer(t.Context(), nil), runs, table, ingest, 40); errors.Is(err, ErrProcessAgentUntold) != each.untold || !each.untold && err != nil {
+				t.Errorf("under a %s with the marks %v: %v", name, each.marks, err)
+			}
+			if under := harnessAncestorOn(withDaemonPeer(t.Context(), nil), runs, table, ingest, 40); under != (each.marks[35] != "" || each.marks[40] != "") {
+				t.Errorf("under a %s with the marks %v: under a harness %t", name, each.marks, under)
+			}
+		}
+	}
 	if !errors.Is(ErrProcessAgentUntold, ErrProcessAncestryUntold) {
 		t.Error("the refusal is not one of an ancestry that does not read")
+	}
+}
+
+// A shut keychain opens by asking for the person's program. It doesn't for one that an agent's command left running,
+// whose shell has ended, nor where a harness leads the session, nor for one that can't be told.
+func TestShutKeychainStaysShutForAnAgentsProgram(t *testing.T) {
+	table := &testMarkTable{testProcessTable: testProcessTable{}}
+	daemon := &Daemon{settings: &DaemonSettings{Processes: table}}
+	hello := &DaemonHello{Mode: DaemonModeControl, PeerPid: 40}
+	for _, each := range []struct {
+		name       string
+		leaderName string
+		marks      map[int]string
+		opens      bool
+	}{
+		{"a person's in a terminal", "zsh", map[int]string{30: "", 40: ""}, true},
+		{"an agent's, left running", "", map[int]string{40: "CLAUDE_CODE_CHILD_SESSION"}, false},
+		{"the same with an emptied environment in a marked shell", "zsh", map[int]string{30: agentMarkVariable, 40: ""}, false},
+		{"in a session that a harness leads", "codex", map[int]string{30: "", 40: ""}, false},
+		{"one that has ended", "zsh", nil, false},
+	} {
+		table.testProcessTable = testProcessTable{}
+		table.marks = each.marks
+		if each.leaderName != "" {
+			table.add(30, 1, 300, each.leaderName)
+		}
+		if each.marks != nil {
+			table.add(40, 1, 400, "ur")
+			table.testProcessTable[40].SessionPid = 30
+		}
+		if opens := daemon.mayOpenKeychains(withDaemonPeer(t.Context(), nil), hello); opens != each.opens {
+			t.Errorf("%s: opens %t", each.name, opens)
+		}
 	}
 }
 

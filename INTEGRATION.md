@@ -2653,6 +2653,8 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | UI-184 | A Team's access managed on ur.io, with a passkey at every change | [SITE-5](#site-5) |
 | UI-185 | A Team bought by somebody whose storage is on their own devices | [PAY-6](#pay-6) |
 | UI-186 | The products page's sample network, which is the owner's | [SITE-9](#site-9) |
+| UI-187 | The storages of all of a person's own devices come into a Team | [PAY-6](#pay-6) |
+| UI-188 | Pro includes 10 GB with us and a Team 10 GB a paid seat, without credit | [TIER-19](#tier-19) |
 
 **DESIGN-E2E-COVERAGE, Community's storage and clouds.**
 
@@ -6286,7 +6288,8 @@ A person moves between Community, Pro and Team, adds seats, meets the limits, an
 **Also:** The store and Stripe both bill. The last seat's person is removed. Two admins add seats at once. At checkout on
 ur.io the amount beside "Charged now" is the price shown, with no tax on top (UI-136). Sam's storage is on Sam's own
 devices, and Sam upgrades to a Team: the storage and its signed log move to our servers whole, and nothing is charged for
-a Team that can't be made (UI-185; being built).
+a Team that can't be made (UI-185; being built). Sam's phone and laptop each kept a storage of their own: both come in, and
+nothing of either is missing (UI-187; being built).
 
 *Uses* sdk: `GetApprovals`; services: api, quota, taskworker, tlsedge, dns, evs; outside: FakeStores.
 
@@ -20598,8 +20601,10 @@ without notice.
 
 - Each hour's `storage` charge is the network's logical stored bytes, its search index's included, at 0.05 ÷ 730
   credits a GB; no budget is drawn; the spend view shows Storage on the network's own line.
-- Sam's repo lives on his devices' islands; evs holds nothing hosted for his network, and the plan sheet reads "local
-  islands".
+- Sam's repo lives on his devices' islands; evs holds nothing hosted for his network until he moves something there, and the
+  plan sheet reads "local islands, and 10 GB with us".
+- Pro's first 10 GB with us and a Team's first 10 GB for each paid seat take no charge and no reserve, and mail and files
+  keep arriving with a balance of zero. With three paid seats acme is charged for 270 GB of its 300 (UI-188; being built).
 - At suspension Dana's storage is read-only: reads, exports and the migration wizard work, a push that adds bytes is
   refused, an erasure isn't; her top-up makes it writable, and nothing was deleted.
 - acme's owners and billing admins are warned 14, 7 and 1 days before deletion, by mail and on devices, and nothing is

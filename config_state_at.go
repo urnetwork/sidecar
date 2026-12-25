@@ -291,6 +291,9 @@ func (self *ConfigState) StateAt(pin *bridge.AuthPin) (*ConfigState, error) {
 		if !bytes.Equal(self.chain[:], pin.GetChain()) {
 			return nil, offChain(self.chain, true)
 		}
+		if self.judged != nil {
+			return self.judged, nil
+		}
 		return self, nil
 	}
 	if self.history != nil {
@@ -445,7 +448,7 @@ func (self *ConfigLog) RejudgeBridgeBodies() (int, error) {
 	barrierKey := self.networkId.String()
 	testHookBarrier("config.bridge_rejudge.before", barrierKey)
 	self.history.replaceTip(next)
-	self.state.Store(next)
+	self.storeState(next)
 	testHookBarrier("config.bridge_rejudge", barrierKey)
 	return changedCount, nil
 }

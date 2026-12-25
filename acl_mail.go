@@ -115,8 +115,9 @@ func (self *AclGateView) MaySendMail(networkId Id, subject AclSubject, now time.
 }
 
 // Whether a sidecar may have DNS refuse a burned address's mail for good (POST /mail/burned; §15.9): one that writes the
-// burner records, which is a member's own device (§15.8's mailcfg row). An agent's, a page's, a tagged or a read_only
-// device may not. Whose label it is stands in a sealed record, which no gate reads.
+// burner records, which is a member's own device (§15.8's mailcfg row). A page's, a tagged or a read_only device may not.
+// Where the network's log is at home the server reads no rows, so any device of the network passes, an agent's with an
+// identity of its own among them. Whose label it is stands in a sealed record, which no gate reads.
 func (self *AclGateView) MayBurnMailAddress(networkId Id, sidecarId Id, now time.Time) AclDecision {
 	state, local, deny := self.state(networkId)
 	if deny != 0 {

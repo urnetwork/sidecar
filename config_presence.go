@@ -5,7 +5,7 @@
 //	covers    a SidecarRevoke{reason: compromise}, and every other SidecarRevoke of another sidecar; a presence key's
 //	            KeyRegister or KeyRevoke; every Suspend of another sidecar and every RecoveryVeto; a DelegationRevoke
 //	            with since_n (owner decision 192); a SidecarAdmit, AdmissionConfirm or OwnerConfirm of an untagged
-//	            sidecar; an AdminSet, a MemberRevoke, a RecoveryBind and a RecoveryRebind; and an AuthorityProposal
+//	            sidecar; an AdminSet, a MemberRevoke, a RoleRights, a RecoveryBind and a RecoveryRebind; and an AuthorityProposal
 //	            carrying one of these, or a cosign of such a proposal, by its own signer's key
 //	required  of a signer with a live presence key (config_keys.go's livePresenceKeysAt at the carrying entry's time)
 //	verify    the countersignature names one of the signer's live keys and passes §16.6's countersign check from that
@@ -89,7 +89,7 @@ func configPresenceCovers(state *ConfigState, signedType bridge.SignedType, body
 		return key == nil || key.GetPurpose() == bridge.KeyPurpose_KEY_PURPOSE_PRESENCE
 	case *bridge.Suspend:
 		return !bytes.Equal(message.GetSubject(), signerId.Bytes())
-	case *protocol.RecoveryVeto, *protocol.AdminSet, *bridge.MemberRevoke, *protocol.RecoveryBind, *protocol.RecoveryRebind:
+	case *protocol.RecoveryVeto, *protocol.AdminSet, *bridge.MemberRevoke, *bridge.RoleRights, *protocol.RecoveryBind, *protocol.RecoveryRebind:
 		return true
 	case *protocol.DelegationRevoke:
 		return message.GetSinceN() != 0
