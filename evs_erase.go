@@ -365,10 +365,26 @@ func (self *EvsRepo) ReadErasures(ctx context.Context, afterVersion uint64) ([]*
 	return erasures, nil
 }
 
-// Holds ERASEs of the repo for an import older than they are (evs_erase_kept.go).
+// Takes up ERASEs of the repo that committed here or were read: holds them for an import older than they are
+// (evs_erase_kept.go), and tells search the keys they destroyed (search_lost_read.go).
 func (self *EvsRepo) holdErasures(erasures ...*EvsErasure) {
 	if evsErasureHeld != nil {
 		evsErasureHeld(self.client, self.repoId, erasures)
+	}
+	searchErased := func() func(repoId Id, keys []*EvsErasedKey) {
+		self.client.stateLock.Lock()
+		defer self.client.stateLock.Unlock()
+		return self.client.searchErased
+	}()
+	if searchErased == nil {
+		return
+	}
+	keys := []*EvsErasedKey{}
+	for _, erasure := range erasures {
+		keys = append(keys, erasure.destroyedKeys()...)
+	}
+	if 0 < len(keys) {
+		searchErased(self.repoId, keys)
 	}
 }
 

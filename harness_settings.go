@@ -42,18 +42,24 @@ type HarnessDrivenSettings struct {
 	AnswerMaxCount int
 	// What is kept of the end of the harness's error output, for the error a failed one ends with: 4 KiB.
 	ErrorMaxByteCount int
+	// The longest name of a tool that a permission card's one line shows whole: 120 characters.
+	ToolNameCharCount int
+	// A command's one line in the composer's list: 200 characters.
+	CommandAboutCharCount int
 }
 
 // The settings' defaults.
 func DefaultHarnessDrivenSettings() *HarnessDrivenSettings {
 	return &HarnessDrivenSettings{
-		PromptTimeout:     10 * time.Minute,
-		PromptMaxCount:    64,
-		StartTimeout:      2 * time.Minute,
-		StopTimeout:       10 * time.Second,
-		LineMaxByteCount:  32 * 1024 * 1024,
-		AnswerMaxCount:    64,
-		ErrorMaxByteCount: 4 * 1024,
+		PromptTimeout:         10 * time.Minute,
+		PromptMaxCount:        64,
+		StartTimeout:          2 * time.Minute,
+		StopTimeout:           10 * time.Second,
+		LineMaxByteCount:      32 * 1024 * 1024,
+		AnswerMaxCount:        64,
+		ErrorMaxByteCount:     4 * 1024,
+		ToolNameCharCount:     120,
+		CommandAboutCharCount: 200,
 	}
 }
 
@@ -465,11 +471,11 @@ func DefaultHarnessSettings() *HarnessSettings {
 		Hosts: HarnessHostSettings{
 			SampleInterval: 5 * time.Second, WriteInterval: 5 * time.Minute, MaximumAge: 10 * time.Second,
 			LocalityWait: 5 * time.Second, LocalityInterval: time.Second, PeakInterval: 5 * time.Minute, PeakHistory: time.Hour,
-			MemoryMargin: .10, StorageMargin: .10, PeakMargin: .15, OomMargin: .20, OomExtraBytes: 100 << 20,
+			MemoryMargin: .10, StorageMargin: .10, PeakMargin: .15, OomMargin: .20, OomExtraBytes: 100 * 1024 * 1024,
 			ThreadWeight: .25, CpuTarget: .95, LowerTarget: .50, BatteryThreshold: .30, WriterFraction: .75, WriterLimit: 24,
 			QuickCount: 4, QuickInterval: 30 * time.Second,
 			PersonIdle: 5 * time.Minute, MoveWait: 10 * time.Second, MoveCount: 1, CommandHostCount: 8, EngineSlowdown: .10, FitPassCount: 3,
-			PrefetchBytes: 4 << 20, PrefetchEntries: 32, PrefetchBlockBytes: 64 << 10,
+			PrefetchBytes: 4 * 1024 * 1024, PrefetchEntries: 32, PrefetchBlockBytes: 64 * 1024,
 		},
 		RefineByteCount: 16 * 1024,
 		RefineTurnCount: 3,

@@ -524,8 +524,6 @@ func TestHttpLegPassesInAWorker(t *testing.T) {
 		"TestTlsKeyAttestationVectorsVerify",
 		"TestPresenceVectorsAreByteEqual",
 		"TestPresenceVectorsVerify",
-		"TestPresenceAttestationVectorsAreByteEqual",
-		"TestPresenceAttestationVectorsVerify",
 		"TestPresenceCborRefusesNonCanonicalForms",
 		"TestRefreshNotSentWithoutSigner",
 		"TestEnrollRefusesBundle",

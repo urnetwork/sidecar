@@ -10,6 +10,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -519,13 +520,15 @@ func (self *testEnrollWorld) startWithPendingPairing(t *testing.T, settings *Sid
 	return childId
 }
 
-// An api that never answers a bind, until its request ends.
+// An api that leaves the first binds without an answer, until their requests end.
 type testHangingBinds struct {
 	http.RoundTripper
+	// how many binds more get no answer
+	left atomic.Int64
 }
 
-func (self testHangingBinds) RoundTrip(request *http.Request) (*http.Response, error) {
-	if request.URL.Path != "/sidecar/bind" {
+func (self *testHangingBinds) RoundTrip(request *http.Request) (*http.Response, error) {
+	if request.URL.Path != "/sidecar/bind" || self.left.Add(-1) < 0 {
 		return self.RoundTripper.RoundTrip(request)
 	}
 	<-request.Context().Done()
@@ -533,16 +536,19 @@ func (self testHangingBinds) RoundTrip(request *http.Request) (*http.Response, e
 }
 
 // A start whose pending binding api never answers doesn't wait for it without end, which held up a lock, a logout and an
-// enrollment, and it asks again by itself: once api answers, the device runs on the child with nobody's help.
+// enrollment, and it asks again by itself: once api answers, the device runs on the child with nobody's help. Api leaves
+// more binds without an answer than the loop makes on its own at a start, one as the instance opens and one after its look
+// at the host's stores, so only the device's own next try reaches the answer.
 func TestAStartTriesItsPendingBindingAgainByItself(t *testing.T) {
 	world := newPairTestWorld(t)
 	settings := testSidecarSettings(newTestSidecarPlatform())
 	settings.PendingBindingTimeout = testScaled(200 * time.Millisecond)
 	settings.PendingBindingRetryInterval = testScaled(50 * time.Millisecond)
-	childId := world.startWithPendingPairing(t, settings, testHangingBinds{RoundTripper: world.api})
-	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateUnenrolled, 0))
+	hanging := &testHangingBinds{RoundTripper: world.api}
+	hanging.left.Store(5)
+	childId := world.startWithPendingPairing(t, settings, hanging)
 	world.bindAgain(false, "")
-	world.sidecar.sidecarApi.setTransport(world.api)
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateUnenrolled, 0))
 	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 2))
 	if identity := world.sidecar.Identity(); identity == nil || identity.ClientId != childId {
 		t.Errorf("the device runs as %+v, not on the child %s", identity, childId)

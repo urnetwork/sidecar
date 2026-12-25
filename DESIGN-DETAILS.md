@@ -6774,6 +6774,9 @@ queue(r):               QueueFirstDelay after a LOCAL update, then at most once 
    no room              (the store's device at its cap or its disk's reserve): nothing held; pushed again every
                         QueueRetryInterval, a push of the device's write queue (§11.11) as its oldest change, with no
                         attempt left open, so that the removals which make room go past it
+   a deleted repo       nothing held: tried again every QueueRetryInterval, and nothing is built or sent while this
+                        device's verified state has the repo deleted; restored, it takes the push. A shredded one
+                        is a final refusal
    offline              the queue waits for the connection; at reconnect it builds on the generation then current
    an import's helper   a ref under ur/<this sidecar>/import/ takes no client update but its deletion, refused
                         before the journal (`ng <r> import helper`); a deletion is queued as any other
@@ -15195,7 +15198,7 @@ Under the claim the desktop reads the row again, since the work list it began fr
 
 The order is the point. K' is durable in a repo the remaining holders read (R3) before the CA is asked to require it (R5), so at every instant some holder can read whichever key the CA accepts. The row's `key_seq` moves last (R7), so a desktop that reads `s + 1` finds a file with `s + 1` in the repo the row names. Between R5 and R6 an orderer's key file still passes 17.2.3's check, at `s`, and 17.2.7's table sends its request again under `next`; between R6 and R7 the file passes at `s + 1`. Either way an order in flight resumes under the new key, since orders belong to the account (A12). Two rollers cannot both reach R5: the lock admits one, and `roll_begin` refuses a second `next`.
 
-A desktop that reads the row at a `key_seq` above its file's reads the file again from the row's `key_repo_id`. One that is no longer a holder deletes its local copy. The file a pass read becomes the local copy, but not over one that a later version wrote, nor over one that holds the next key the row records where the file lacks it: a repo put back from a backup has the file from before the change, and the CA may take that key alone. No read or write of a key file waits for a store whose holder is away (section 11.11): the desktop orders with its local copy meanwhile, and a key change waits for the holder, with nothing left in the write queue.
+A desktop that reads the row at a `key_seq` above its file's reads the file again from the row's `key_repo_id`. One that is no longer a holder deletes its local copy once the CA refuses its keys: before the key change the copy may be the last of a key the CA takes, and the row, which says that the key moved, is the server's word. The file a pass read becomes the local copy, but not over one that a later version wrote, nor over one that holds the next key the row records where the file lacks it: a repo put back from a backup has the file from before the change, and the CA may take that key alone. No read or write of a key file waits for a store whose holder is away (section 11.11): the desktop orders with its local copy meanwhile, and a key change waits for the holder, with nothing left in the write queue.
 
 #### 17.2.14 Warnings
 

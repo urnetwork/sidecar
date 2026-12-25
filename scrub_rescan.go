@@ -14,8 +14,9 @@
 //	word       taken from a device that could rewrite the vault when it wrote it, as a sweep is, with rules no older than
 //	           this device's, for what was pushed RewriteScanOverlapTimeout before the time it names. What was pushed
 //	           later is this device's own to read
-//	shared     said once the vault holds every decision of this device's list, and taken while the list holds every one
-//	           of the vault's: a word without the decisions that came of it would leave a value unasked
+//	shared     said once the vault holds every decision of this device's list, by a pass that began after the rescan ended,
+//	           and taken while the list holds every one of the vault's: a word without the decisions that came of it would
+//	           leave a value unasked
 
 package sidecar
 
@@ -29,8 +30,9 @@ import (
 )
 
 // Takes the other devices' words on the vault's history, says this device's own, and fetches what no device looked
-// through once it is this one's turn. With stepLock held.
-func (self *scrubShare) rescan(ctx context.Context, list *RedactionList, vault Id) error {
+// through once it is this one's turn. looked says that this device's rescan had ended before the pass published the list.
+// With stepLock held.
+func (self *scrubShare) rescan(ctx context.Context, list *RedactionList, vault Id, looked bool) error {
 	writer := self.record.writer
 	id := writer.sidecarId
 	holders, ok := self.holders(writer.auth(), vault)
@@ -52,7 +54,7 @@ func (self *scrubShare) rescan(ctx context.Context, list *RedactionList, vault I
 		return self.rescanRest(ctx, list, vault, holders)
 	}
 	self.rescanSince, self.rescanUnread = time.Time{}, nil
-	if !holders[at].admin || ownMillis <= readMillis || len(holders) < 2 || len(self.pending) != 0 ||
+	if !looked || !holders[at].admin || ownMillis <= readMillis || len(holders) < 2 || len(self.pending) != 0 ||
 		ScrubRulesVersion <= max(self.rescanSaid, self.confirms.rescans[id].rulesVersion) {
 		// nobody would take it, another said as much, or the vault has still to show what came of it
 		return nil
@@ -172,6 +174,13 @@ func (self *RedactionList) coverRescan(vault Id, readMillis int64) (bool, int64,
 		}
 	}
 	return false, self.file.RulesReadMillis, nil
+}
+
+// Whether no rescan is under way here, false while the list does not open.
+func (self *RedactionList) rescanEnded() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.loadWithLock() == nil && ScrubRulesVersion <= self.file.RulesVersion
 }
 
 // The rows among rows whose words are apart, which no device looked through.

@@ -36,6 +36,8 @@ type storageRestoredStore struct {
 	recovery *StorageRecovery
 	// the export of one whose move an import names, nil for one that takes the place of the store in use
 	imported *storageStateRestored
+	// whether the last try did not open it, which the support log is told once and not at each later try
+	notOpen bool
 	// The copies of the restores under way, one of them holding openLock for as long as its export is large and any other
 	// waiting for it. Who closes or gives up the restored store ends them first, and a look at what opens leaves the lock
 	// alone while there is one.
@@ -188,6 +190,9 @@ func (self *storageComponent) syncRestored() {
 		return
 	}
 	if err := self.openRestoredInLock(*networkId, record); err != nil {
+		self.stateLock.Lock()
+		self.restored.notOpen = true
+		self.stateLock.Unlock()
 		self.sidecar.log.Warningf("[storage]the store an export brought back did not open: %s", err)
 	}
 }
@@ -200,6 +205,9 @@ func (self *storageComponent) openRestoredInLock(networkId Id, record *StorageSt
 	}
 	settings := *self.sidecar.storageSettings()
 	settings.CapByteCount = record.capByteCount(self.sidecar.storageSettings())
+	self.stateLock.Lock()
+	supportLog := self.supportLogOfOpen(self.restored.notOpen)
+	self.stateLock.Unlock()
 	var recovery *StorageRecovery
 	service, err := OpenStorageService(&StorageServiceArgs{
 		NetworkId:        networkId,
@@ -213,6 +221,7 @@ func (self *storageComponent) openRestoredInLock(networkId Id, record *StorageSt
 		ResumeMigrations: resumeStorageRecoveryInto(&recovery),
 		landed:           func() { self.sidecar.storageJoin().signal(false) },
 		Log:              self.sidecar.log,
+		SupportLog:       supportLog,
 	})
 	if err != nil {
 		return err
@@ -258,7 +267,7 @@ func (self *storageComponent) closeRestored() {
 func (self *storageComponent) closeRestoredInLock() {
 	self.stateLock.Lock()
 	service, recovery := self.restored.service, self.restored.recovery
-	self.restored.service, self.restored.recovery, self.restored.imported = nil, nil, nil
+	self.restored.service, self.restored.recovery, self.restored.imported, self.restored.notOpen = nil, nil, nil, false
 	self.stateLock.Unlock()
 	if service == nil {
 		return

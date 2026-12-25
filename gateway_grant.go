@@ -300,9 +300,10 @@ func gatewayGrantBudgets(sidecar *Sidecar) ([]*ComputeBudgetGrant, error) {
 	return grants, nil
 }
 
-// Shows each raise of views' grants that the broker took with nobody left who asked, which the store still holds as
-// waiting, as what it is: made, and until when.
-func (self *Sidecar) settleGrantRaises(views []*GatewayGrantView) {
+// Shows each raise of grants that the store still holds as waiting as what became of it with nobody left who asked: made,
+// and until when, where the broker took it, and nothing where the person refused or cancelled it, its time to be decided
+// passed, or what it lifted has ended. A person told to approve one of those finds nothing to approve.
+func (self *Sidecar) settleGrantRaises(grants ...*GatewayGrant) {
 	budgets, err := sidecarComputeComponent[sidecarBudgets](self, budgetComponentName)
 	identity := self.currentIdentity()
 	if err != nil || identity == nil {
@@ -313,18 +314,66 @@ func (self *Sidecar) settleGrantRaises(views []*GatewayGrantView) {
 		made[raise.ApprovalId] = raise.NotAfter
 	}
 	now := self.clock.Now()
-	for _, view := range views {
+	for _, grant := range grants {
 		waiting := []*GatewayGrantRaise{}
-		for _, raise := range view.Grant.PendingRaises {
+		for _, raise := range grant.PendingRaises {
 			until, ok := made[raise.ApprovalId]
 			if !ok {
-				waiting = append(waiting, raise)
-			} else if now.Before(until) {
-				raise.UntilMillis = until.UnixMilli()
-				view.Grant.Raises = append(view.Grant.Raises, raise)
+				// one that ended is forgotten there once another is made
+				if self.budgetRaiseWaits(raise.ApprovalId, now) {
+					waiting = append(waiting, raise)
+				}
+				continue
+			}
+			if !now.Before(until) {
+				continue
+			}
+			raise.UntilMillis = until.UnixMilli()
+			// the budget is held to the highest, which one line of the period then shows
+			same := func(other *GatewayGrantRaise) bool { return other.Period == raise.Period }
+			if i := slices.IndexFunc(grant.Raises, same); i < 0 || grant.Raises[i].AmountNanoUsd <= raise.AmountNanoUsd {
+				grant.Raises = append(slices.DeleteFunc(grant.Raises, same), raise)
 			}
 		}
-		view.Grant.PendingRaises = waiting
+		grant.PendingRaises = waiting
+	}
+}
+
+// Whether a raise filed as approvalId can still come to something, as this device's approval ledger has it. One whose
+// rows do not read, or that this ledger never held, still waits as far as anybody here can say.
+func (self *Sidecar) budgetRaiseWaits(approvalId Id, now time.Time) bool {
+	ledger, err := self.ApprovalLedger()
+	if err != nil {
+		return true
+	}
+	state, err := ledger.State(approvalId)
+	if err != nil || state.Request == nil {
+		return true
+	}
+	request, err := ParseStoredApprovalRequest(state.Request)
+	if err != nil {
+		return true
+	}
+	switch approvalStatusOf(state, request, false, now).State {
+	case ApprovalStatusDenied, ApprovalStatusCancelled, ApprovalStatusExpired, ApprovalStatusSpent:
+		return false
+	}
+	return true
+}
+
+// A network whose approvals say what became of its grants' raises: a Sidecar.
+type gatewayRaiseNetwork interface {
+	settleGrantRaises(grants ...*GatewayGrant)
+}
+
+// See settleGrantRaises, for the grants of views, which are copies.
+func settleGatewayViews(network GatewayNetwork, views []*GatewayGrantView) {
+	raised, ok := network.(gatewayRaiseNetwork)
+	if !ok {
+		return
+	}
+	for _, view := range views {
+		raised.settleGrantRaises(view.Grant)
 	}
 }
 
@@ -977,9 +1026,7 @@ func (self *GatewayServer) ListGrants(network string, hello *DaemonHello) (*Gate
 			reply.Unread = append(reply.Unread, fmt.Sprintf("network %s: %s", hosted.NetworkId, err))
 			continue
 		}
-		if sidecar, ok := hosted.Network.(*Sidecar); ok {
-			sidecar.settleGrantRaises(views)
-		}
+		settleGatewayViews(hosted.Network, views)
 		reply.Grants = append(reply.Grants, views...)
 	}
 	return reply, nil
@@ -1090,6 +1137,7 @@ func (self *GatewayServer) MakeGrant(ctx context.Context, hello *DaemonHello, pa
 	if err != nil {
 		return nil, err
 	}
+	settleGatewayViews(network, views)
 	for _, view := range views {
 		if view.Grant.GrantId == grant.GrantId {
 			reply.Grants = append(reply.Grants, view)

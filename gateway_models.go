@@ -300,6 +300,11 @@ func (self *GatewayFronts) serveBalance(writer http.ResponseWriter, request *htt
 		gatewayUnavailable(GatewayErrorCodeRouterUnavailable, "the network's compute state does not read now").write(writer, SessionGatewayApiResponses)
 		return
 	}
+	if raised, ok := caller.Network.(gatewayRaiseNetwork); ok {
+		// a harness told that its raise still waits asks its person for one that is made
+		grant = grant.clone()
+		raised.settleGrantRaises(grant)
+	}
 	gatewayWriteJson(writer, &GatewayBalanceAnswer{
 		Object:        gatewayBalanceObject,
 		GrantId:       grant.GrantId,
