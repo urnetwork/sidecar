@@ -399,6 +399,40 @@ func TestStoreHoldersServicesWaitForOneHolder(t *testing.T) {
 	}
 }
 
+// The end of the older holder's designation, left over by a stop or a lost answer, ends no newer naming of that device: it
+// would leave the network no store. With no newer naming it goes to the log as signed.
+func TestStoreDesignationsLateEndEndsNoNewerNaming(t *testing.T) {
+	for _, newer := range []bool{false, true} {
+		log := newStoreDesignationLogTest(t)
+		log.follow()
+		log.deltaApi.answersNext("ok", "lost")
+		if err := log.sidecar.DesignateStoreHolder(t.Context(), &log.next.sidecarId, nil, SidecarActConfirmed, nil); err != nil {
+			t.Fatal(err)
+		}
+		if _, holds := log.land(t, 0); holds != log.holder.sidecarId {
+			t.Fatalf("between the two the store is %s's", holds)
+		}
+		if newer {
+			// from another device of the person's, which ends the naming it saw
+			retire := log.net.storeIndexerSet(log.next)
+			retire.Store, retire.Retire = false, true
+			log.net.mustPost(log.net.owner, bridge.SignedType_SIGNED_INDEXER_SET, retire)
+			log.net.mustPost(log.net.owner, bridge.SignedType_SIGNED_INDEXER_SET, log.net.storeIndexerSet(log.holder))
+		}
+		log.follow()
+		if err := log.sidecar.PostPendingStatements(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		posts, want := len(log.deltaApi.postsSoFar()), 3
+		if newer {
+			want = 2
+		}
+		if pendings, err := log.sidecar.pendingStatements(); err != nil || len(pendings) != 0 || posts != want {
+			t.Errorf("a newer naming %t: %d posts, not %d, and %d wait, %v", newer, posts, want, len(pendings), err)
+		}
+	}
+}
+
 // A naming of the store that waits for the log goes there before a removal names this device: while it cannot, the
 // removal signs none of its own and is tried again, for the one that waits may be a person's newer word, or its own.
 func TestStoreRemovalSendsTheNamingThatWaitsFirst(t *testing.T) {
