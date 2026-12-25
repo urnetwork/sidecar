@@ -502,7 +502,7 @@ func (self *islandPairingEngine) openWithLock(now time.Time) bool {
 	if self.openUntil.IsZero() {
 		return false
 	}
-	if now.Before(self.openUntil) {
+	if clockBeforeEnd(now, self.openUntil) {
 		return true
 	}
 	self.openUntil = time.Time{}

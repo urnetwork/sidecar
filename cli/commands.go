@@ -490,7 +490,8 @@ func parseUrCommandUsage(parser *docopt.Parser, usage string, args []string) (do
 func (self *urCli) commandExit(name string, err error) int {
 	if err != nil {
 		// a credential never reaches an error's text: errors carry codes, and RedactCredentials covers a key or an invite
-		reason := sidecar.RedactCredentials(err.Error())
+		// what an error quotes may be a server's or another member's text, which a terminal takes no control from
+		reason := urTerminalText(sidecar.RedactCredentials(err.Error()))
 		// a command whose exit code is part of its contract names it (ur record verify's 2)
 		code := urExitFailed
 		var exit *urExitError
@@ -650,7 +651,15 @@ func (self *urCli) awaitDaemon(ctx context.Context, method string, params any, c
 }
 
 // Prints to stdout, for the person.
+//
+// At a terminal the text takes no control of its own (urTerminalText), since a name, a path, a line or a reason in it is
+// often another member's, an agent's or a server's; a pipe or a file gets it as it is. A view that draws with sequences
+// of its own writes to stdout itself.
 func (self *urCli) printf(format string, args ...any) {
+	if self.stdoutIsTerminal != nil && self.stdoutIsTerminal() {
+		io.WriteString(self.stdout, urTerminalText(fmt.Sprintf(format, args...)))
+		return
+	}
 	fmt.Fprintf(self.stdout, format, args...)
 }
 
