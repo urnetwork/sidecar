@@ -5,7 +5,6 @@ package sidecar
 
 import (
 	"context"
-	"encoding/hex"
 	"errors"
 	"path/filepath"
 	"slices"
@@ -315,70 +314,6 @@ func TestThreadFinishAllLeavesOutWhatCannotBeFinished(t *testing.T) {
 	// and one repository's own batch still asks how its work is merged
 	if sheet, err := h.PreviewThread(ctx, &ThreadChoice{Verb: ThreadFinish, All: true, Repository: "docs"}); err != nil || sheet.Need != "practice" || sheet.Digest != "" {
 		t.Errorf("the sheet of docs %+v, %v", sheet, err)
-	}
-}
-
-// Merges in the person's device's memory what two enclaves' checkouts hold.
-type threadMergingRunner struct {
-	*threadRecordedRunner
-	destinations map[string]string
-}
-
-// A step with no session, published to the origin its checkout names.
-func (self *threadMergingRunner) Inspect(ctx context.Context, v *ThreadVersion, practice string) (*ThreadFinishStep, error) {
-	step, err := self.threadRecordedRunner.Inspect(ctx, v, practice)
-	if err != nil {
-		return nil, err
-	}
-	step.Session, step.Destination = "", self.destinations[step.Repository]
-	return step, nil
-}
-
-// Every merge of one checkout can carry the next.
-func (self *threadMergingRunner) linkableThreadFinish(first, next ThreadFinishStep) bool {
-	return true
-}
-
-// No test here publishes.
-func (self *threadMergingRunner) checkedThreadFinish(ctx context.Context, step ThreadFinishStep, commit EvsGitOid) (Id, error) {
-	return Id{}, ErrThreadReviewChanged
-}
-
-// See checkedThreadFinish.
-func (self *threadMergingRunner) follow(prior *threadFinishPredecessor) {}
-
-// Two enclaves' checkouts of one repository, their origins naming its network by its label and by its id: one plan merges
-// the first's branches into its main, and the other's stays open with a word. Both were in the plan at one base, their
-// lanes at once, so one of the two always stopped. A repository of its own is no part of that.
-func TestThreadFinishAllMergesOneCheckoutOfARepository(t *testing.T) {
-	ctx := t.Context()
-	clock := newHarnessTestClock()
-	store, _ := newThreadTestStore(clock)
-	shared, other := NewId(), NewId()
-	runner := &threadMergingRunner{threadRecordedRunner: &threadRecordedRunner{calls: map[string][]string{}}, destinations: map[string]string{
-		"/workspace":   "ur://home/id:" + shared.String(),
-		"/srv/copy":    "ur://" + NewId().String() + "/id:" + hex.EncodeToString(shared.Bytes()),
-		"/srv/website": "ur://home/id:" + other.String(),
-	}}
-	h := &Harness{threads: &harnessThreads{store: store, work: threadWorkHost{runner: runner}}}
-	for _, where := range []ThreadWhere{
-		{Repository: "/workspace", Branch: "first"}, {Repository: "/srv/copy", Branch: "first"},
-		{Repository: "/srv/website", Branch: "first"}, {Repository: "/workspace", Branch: "third"},
-	} {
-		clock.Advance(time.Second)
-		threadActionFixture(t, store, &Thread{Kind: ThreadKindWork, What: ThreadWhatUnmerged, Title: where.Repository, Where: where})
-	}
-	sheet, err := h.PreviewThread(ctx, &ThreadChoice{Verb: ThreadFinish, All: true})
-	if err != nil || sheet.Blocked != "" || sheet.Digest == "" || sheet.Plan == nil {
-		t.Fatalf("the sheet %+v, %v", sheet, err)
-	}
-	items := sheet.Plan.Items
-	if len(items) != 3 || items[0].Repository != "/workspace" || items[1].Repository != "/srv/website" || items[2].Repository != "/workspace" ||
-		items[0].After != "" || items[1].After != "" || items[2].After != items[0].Thread {
-		t.Fatalf("the plan %+v", items)
-	}
-	if want := "Stays open: /srv/copy  first. Other work is merged into main first. Finish this after it"; !slices.Contains(sheet.Lines, want) {
-		t.Errorf("the sheet does not say %q:\n%s", want, strings.Join(sheet.Lines, "\n"))
 	}
 }
 

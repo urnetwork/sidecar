@@ -428,11 +428,11 @@ func TestConfigFollowerWaitsForRoomToNoteItsOwnStoresGenesis(t *testing.T) {
 		}
 		disk.full.Store(false)
 		// the bubble's clock goes on to the follower's next try
-		start := <-started
-		if start.err != nil {
-			t.Fatalf("the client did not start once there was room: %v", start.err)
+		begun := <-started
+		if begun.err != nil {
+			t.Fatalf("the client did not start once there was room: %v", begun.err)
 		}
-		start.client.Close()
+		begun.client.Close()
 		if _, inUse := device.StorageStoreRefs(); !bytes.Equal(inUse.GenesisSha256, bytes.Repeat([]byte{7}, sha256.Size)) {
 			t.Fatalf("the store's Genesis is not noted: %+v", inUse)
 		}

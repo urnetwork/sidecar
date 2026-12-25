@@ -71,7 +71,7 @@ func mailBlockReturned(message io.Reader, settings *MailBlockSettings) (Id, bool
 // Whether err is of a file that was read and is no record this device can use, which it is at every read, and not of a
 // read that failed.
 func mailBlockUnread(err error) bool {
-	return errors.Is(err, errMailBlockInvalid) || errors.Is(err, ErrMailOutcomeFileInvalid) || errors.Is(err, ErrMailStoreTooLarge)
+	return errors.Is(err, errMailBlockInvalid) || errors.Is(err, ErrMailOutcomeFileInvalid) || mailStoreUnopened(err)
 }
 
 // The send a Message-ID of MailOutboxMessageId's form names, or none.

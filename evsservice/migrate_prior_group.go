@@ -3,6 +3,7 @@ package evsservice
 import (
 	"bytes"
 	"crypto/sha256"
+	"errors"
 	"strings"
 
 	"github.com/urnetwork/sidecar"
@@ -56,6 +57,10 @@ func (self *EvsEngine) checkWholeMigrationGkmFloor(request *EvsRequest, arrival 
 			// an earlier merge's form, whose signer may be gone by now and its pin with the log before a base: the source
 			// took it while the signer might sign one, and the arrival is bound to the source's exact forms
 			facts, err := sidecar.GkmVerifyGroupForm(view, request.RepoId, raw)
+			if errors.Is(err, sidecar.ErrGkmAuthAhead) {
+				// the log that came along is not all here yet: asked again shortly
+				return err
+			}
 			if err != nil || facts.Moved == nil || bytes.Equal(facts.Moved.MigrationId.Bytes(), arrival.GetMigrationId()) {
 				return notReady
 			}

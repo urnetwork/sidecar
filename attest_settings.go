@@ -76,7 +76,8 @@ type AttestSettings struct {
 	StagingPolicyLifetime time.Duration
 	// The serving paths policies and tickets are fetched from, each <base>/<version>.json, its .sig and
 	// <base>/tickets/<day>.bin (QD-1379): ur.io's, https://ur.io/compute/policy/v1 (§5.4's Distribution), and any
-	// mirror after it. The signature is what is trusted, so a mirror widens nothing. Empty fetches nothing.
+	// mirror after it. ur.io's page Worker takes the key origin's copy instead (sdk's leg_page_js.go). The signature is
+	// what is trusted, so a mirror widens nothing. Empty fetches nothing.
 	FetchBaseUrls []string
 	// The longest one fetch of one file takes: 30 s, a reading, room for a policy of PolicyMaxByteCount on a slow link.
 	// Non-positive leaves a fetch to its caller's context alone.

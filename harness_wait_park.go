@@ -226,7 +226,7 @@ type harnessParkedCall struct {
 	action *StoredCanonicalAction
 	// what the yes to that action rests on, as its card was made
 	facts []harnessYesFact
-	// what the call came to once it ran, nil until then
+	// what the call came to once it was made again, a failed one's too, nil until then
 	decided *harnessCallResult
 	// Read back after a restart that lost what making the call again needs (harness_wait_reopen.go).
 	lost bool
@@ -653,7 +653,8 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 		}
 		ran, err := harnessRunToolCall(ctx, call, entry.spec, entry.tool, entry.toolCall.Arguments, update)
 		self.humanUnused(ctx, entry, human)
-		result := &harnessCallResult{toolCall: entry.toolCall, keep: true, builtIn: entry.spec.BuiltIn, resumeError: err}
+		result := &harnessCallResult{toolCall: entry.toolCall, keep: true, builtIn: entry.spec.BuiltIn, resumeError: err,
+			commandStarted: call.commandStarted.Load()}
 		if err != nil {
 			result.isError = true
 			result.text = err.Error()
@@ -766,6 +767,7 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 		if !entry.timer.available() {
 			return true
 		}
+		entry.decided = answer
 		self.settle(ctx, entry, HarnessParkedRefused, refused+err.Error())
 		return true
 	}

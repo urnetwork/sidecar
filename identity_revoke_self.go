@@ -200,15 +200,18 @@ func (self *Sidecar) VerifyRevocationClaim(ctx context.Context) (bool, error) {
 			return false, nil
 		}
 	}
-	self.revocationUnverified(generation)
+	self.revocationUnverified(identity.SidecarId, generation)
 	return false, nil
 }
 
-// A revocation claim that did not verify: generation ends Unenrolled(refused) with the refused alarm.
-func (self *Sidecar) revocationUnverified(generation int64) {
+// A revocation claim about sidecarId that did not verify: its generation ends Unenrolled(refused) with the refused alarm.
+// Nothing once a logout took the identity away while the claim was checked.
+func (self *Sidecar) revocationUnverified(sidecarId Id, generation int64) {
+	self.tokenRefusedOf(&sidecarId, generation, SidecarReasonRefused)
+	if !self.generationRefusedOf(sidecarId, generation) {
+		return
+	}
 	self.log.Warningf("[identity]a revocation claim did not verify against the config: generation %d ends refused", generation)
-	self.tokenRefused(generation, SidecarReasonRefused)
-	self.generationRefused(generation)
 	self.emitEvent(SidecarEvent{Kind: SidecarEventRefused, Generation: generation})
 }
 
@@ -294,7 +297,7 @@ func (self *Sidecar) askRemoval(ctx context.Context, generation int64, sidecarId
 			return true
 		}
 		self.log.Infof("[identity]the removal a refusal carried did not verify: %v", takeErr)
-		self.revocationUnverified(generation)
+		self.revocationUnverified(sidecarId, generation)
 	}
 	return true
 }
@@ -304,7 +307,7 @@ func (self *Sidecar) askRemoval(ctx context.Context, generation int64, sidecarId
 // device's own sign-out is a SidecarRevoke too, which a check begun before the wipe can read after it.
 func (self *Sidecar) enterRevoked(generation int64, sidecarId Id) {
 	moved := self.applyTransition(sidecarTransition{
-		to: SidecarStateRevoked, reason: SidecarReasonSigned, generation: generation, verifiedRevocation: true, revokedSidecarId: &sidecarId,
+		to: SidecarStateRevoked, reason: SidecarReasonSigned, generation: generation, verifiedRevocation: true, sidecarId: &sidecarId,
 	})
 	if !moved && self.lifecycleState() != SidecarStateRevoked {
 		return

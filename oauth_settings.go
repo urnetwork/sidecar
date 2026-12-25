@@ -201,6 +201,12 @@ type ServiceEgressSettings struct {
 	// An exit that does not answer within 20 s is replaced by the next, chosen by the same rule. Must be positive:
 	// NewServiceEgress refuses settings without a bound.
 	ExitAnswerTimeout time.Duration
+	// A call lasts no longer than an exit's 20 s, so what calls waited on an exit in vain counts until it answers
+	// (oauth_egress_silence.go). However long that is, the next call waits at least 10 s on it, a reading: enough for a
+	// window and a lookup, and half of the call's own 20 s, which leaves the rest for the exit after it. Must be positive.
+	ExitAnswerAgainTimeout time.Duration
+	// How long after a lookup that heard nothing from the exit it is asked again: 1 s, a reading. Must be positive.
+	ExitAskAgainInterval time.Duration
 	// The changes counted, those of the last 30 days; and past how many of them the Connected services screen offers
 	// direct: two, since each change is a new address at the next refresh, which a provider may score as a stolen
 	// token (§25.3).
@@ -335,6 +341,8 @@ func DefaultOauthSettings() *OauthSettings {
 func DefaultServiceEgressSettings() *ServiceEgressSettings {
 	return &ServiceEgressSettings{
 		ExitAnswerTimeout:          20 * time.Second,
+		ExitAnswerAgainTimeout:     10 * time.Second,
+		ExitAskAgainInterval:       time.Second,
 		ExitChangeWindow:           30 * 24 * time.Hour,
 		ExitChangeOfferDirectAfter: 2,
 		ExitChangeKeptMaxCount:     32,

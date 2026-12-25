@@ -63,7 +63,12 @@ func (self *Sidecar) programScheduleApproval(ctx context.Context, id Id) (*progr
 	if err := approvals.reader.Sync(ctx, log); err != nil {
 		return nil, err
 	}
-	entry, _, ok := approvals.requestEntry(log, id)
+	// another writer of the vault may have filed a request under the same id: the member's own is the one it asks about
+	entry, _, ok := approvals.requestEntryWhere(log, id, func(entry *RecordReadEntry, request *protocol.ApprovalRequest) bool {
+		requester := request.GetRequesterSidecarId()
+		member, memberOk := auth.Member(recordIdOf(requester))
+		return memberOk && member == owner && entry.Header != nil && bytes.Equal(entry.Header.Header.GetWriterSidecarId(), requester)
+	})
 	if !ok || entry == nil || entry.State != RecordEntryLive || entry.BodyInvalid {
 		return nil, ErrProgramStandingHistoryUnproved
 	}

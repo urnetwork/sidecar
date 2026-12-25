@@ -13,6 +13,8 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -90,6 +92,7 @@ type testMailFailingWriter struct {
 	err error
 }
 
+// See io.Writer.
 func (self testMailFailingWriter) Write(data []byte) (int, error) {
 	return 0, self.err
 }
@@ -179,6 +182,50 @@ func TestMailClientSavesTheAttachmentsItLists(t *testing.T) {
 		if stands := testMailFolderNames(t, folder); !slices.Equal(stands, kept) {
 			t.Errorf("%s: the folder holds %q, want %q", host, stands, kept)
 		}
+	}
+}
+
+// A receiver whose answer ends before the bytes it counted, as when its link drops midway, leaves no file at the paired
+// device, whose person would take a cut one for whole.
+func TestMailClientSavesNoCutAttachment(t *testing.T) {
+	ctx := context.Background()
+	pair := newMailRemoteTestPair(t)
+	message, _ := testMailAttachmentMessage()
+	pair.receiver.ingest.depositMessage(message)
+	pair.receiver.ingestAll(pair.mailboxId)
+	page, err := pair.receiver.client.List(ctx, &MailListArgs{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := slices.IndexFunc(page.Entries, func(entry *MailViewEntry) bool { return entry.Entry.GetSubject() == "Files" })
+	if at < 0 {
+		t.Fatalf("the message is not listed among %d", len(page.Entries))
+	}
+	args := &MailAttachmentArgs{Month: MailYearMonthOf(page.Entries[at].Entry.GetTime()), Id: mailEntryId(page.Entries[at].Entry)}
+	binding, _, err := pair.paired.client.bound()
+	if err != nil {
+		t.Fatal(err)
+	}
+	caller := binding.Remote.(*mailRemoteTestBinding).caller
+	whole, folder := caller.handler, t.TempDir()
+	caller.handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		recorder := httptest.NewRecorder()
+		whole.ServeHTTP(recorder, r)
+		for name, values := range recorder.Header() {
+			w.Header()[name] = values
+		}
+		w.WriteHeader(recorder.Code)
+		w.Write(recorder.Body.Bytes()[:max(recorder.Body.Len()-10, 0)])
+	})
+	if saved, err := pair.paired.client.SaveAttachment(ctx, args, folder); err == nil {
+		t.Errorf("a cut attachment is saved as %+v", saved)
+	}
+	if stands := testMailFolderNames(t, folder); len(stands) != 0 {
+		t.Errorf("a save that failed leaves %q", stands)
+	}
+	caller.handler = whole
+	if saved, err := pair.paired.client.SaveAttachment(ctx, args, folder); err != nil || saved.Name != "report.pdf" {
+		t.Errorf("the next try saves %+v: %v", saved, err)
 	}
 }
 
