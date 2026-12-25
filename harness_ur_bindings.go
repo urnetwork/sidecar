@@ -4,8 +4,11 @@
 // The handlers stay native-only. A browser cannot run a command without its registered handler.
 package sidecar
 
-// The tool's name.
-const HarnessToolGit = "git"
+// The tools' names: git, and jj in its place where the person chose it (git_front.go).
+const (
+	HarnessToolGit = "git"
+	HarnessToolJj  = "jj"
+)
 
 // The tools' names (§7.5, §15.2).
 const (
