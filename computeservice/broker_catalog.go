@@ -1497,7 +1497,7 @@ func (self *ComputeProviderPricesJob) cachedPricesPublished(published map[comput
 func (self *ComputeProviderPricesJob) logCachedPriceReport(report *ComputeCachedPriceCheckReport) {
 	month := report.Month.Format("2006-01")
 	for _, provider := range report.Unavailable {
-		self.log.Warningf("[compute] compute_provider_prices: %s's bill for %s did not read; its cached prices stay as they are until it does", provider, month)
+		self.log.Warningf("[compute] compute_provider_prices: %s's bill for %s did not read; its cached prices stay as they are until it does: %s", provider, month, report.Faults[provider])
 	}
 	for _, checked := range report.Models {
 		switch {
