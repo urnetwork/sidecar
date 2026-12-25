@@ -20,8 +20,8 @@
 //	         changed range must hold every device that stands in the old one, since a device's address stays
 //	rights   the record says which built-in role's management rights the role's people are given; each person holds them
 //	         once that built-in role is theirs by its own signed change (ChangeMemberRole), never by the group, so an
-//	         identity provider that adds a person to the group gives them no management right (§7.6). TeamRoles says who
-//	         of its people holds another built-in role still
+//	         identity provider that adds a person to the group gives them no management right (§7.6). TeamRoles says whose
+//	         built-in role has not those rights yet
 //
 // A role adds nothing at the server, which sees one more config head. Nothing here creates, derives or unwraps a key: the
 // identity key signs through the writer's Sign.
