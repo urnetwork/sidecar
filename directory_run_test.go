@@ -689,6 +689,7 @@ type testRunsConfigRefusing struct {
 	err error
 }
 
+// The test's refusal of the value.
 func (self *testRunsConfigRefusing) SetMemberClaims(ctx context.Context, projectKey string, claims sidecar.DirectoryRunClaims) error {
 	return self.err
 }

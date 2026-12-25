@@ -19,6 +19,7 @@ type testRedirectServers struct {
 	originCount, elsewhere atomic.Int64
 }
 
+// An origin that redirects with status, and the other server, which counts what reaches it.
 func newTestRedirectServers(t *testing.T, status int) *testRedirectServers {
 	t.Helper()
 	self := &testRedirectServers{}

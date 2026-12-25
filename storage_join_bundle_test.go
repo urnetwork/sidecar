@@ -35,6 +35,7 @@ type storageJoinBundleTestTimer struct {
 	stopped  bool
 }
 
+// Keeps the timer for the test to run.
 func (self *storageJoinBundleTestClock) AfterFunc(timeout time.Duration, function func()) func() bool {
 	timer := &storageJoinBundleTestTimer{timeout: timeout, function: function}
 	self.stateLock.Lock()
@@ -81,6 +82,7 @@ type storageJoinBundleTestWorld struct {
 	answers []string
 }
 
+// That store and network, the key's bundle not used yet.
 func newStorageJoinBundleTestWorld(t *testing.T) *storageJoinBundleTestWorld {
 	t.Helper()
 	joinWorld := newStorageJoinTestWorld(t)
@@ -155,6 +157,7 @@ func (self *storageJoinBundleTestWorld) hold() *sidecarBundleAdmission {
 	return admission
 }
 
+// How many devices the Delegation admitted, as the log counts them.
 func (self *storageJoinBundleTestWorld) admissions() uint32 {
 	return self.net.log.State().Delegation(self.delegation.id).GetAdmissions()
 }
@@ -341,6 +344,7 @@ type storageJoinBundleDueClock struct {
 	done chan struct{}
 }
 
+// Runs the one timer as it is set, up to the setter's lock; no other ever runs.
 func (self *storageJoinBundleDueClock) AfterFunc(timeout time.Duration, function func()) func() bool {
 	if timeout != DefaultSidecarBundleSettings().StoreTimeout {
 		return func() bool { return true }

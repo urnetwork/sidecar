@@ -124,6 +124,41 @@ func TestEvsExportWithNoRefNamedWritesEveryBranch(t *testing.T) {
 	}
 }
 
+// A branch that was deleted and made again seals its name under the key of that day. An export with no ref named finds it
+// though the repo's key rotated before and since, and says of a ref the store holds no name of how it is exported.
+func TestEvsExportNamesABranchMadeAgainBetweenTwoKeys(t *testing.T) {
+	refs := newEvsTestExportRefs(t)
+	again := refs.other("again")
+	firstTip := refs.tips["again"]
+	again.pushGitUpdate(&evsTestGitUpdate{flags: uint32(protocol.EvsPushFlag_EVS_PUSH_DELETE), shape: protocol.EvsGitShape_EVS_GIT_DELETE, oldTip: &firstTip})
+	again.generation = 2
+	refs.push(again, "again")
+	again.generation = 3
+	secondTip := refs.tips["again"]
+	tip, sealed := refs.history.commit(refs.history.tree(map[string]EvsGitOid{"a.txt": refs.history.blob("more\n")}, nil), refs.email, secondTip)
+	again.pushGitUpdate(&evsTestGitUpdate{
+		oldTip: &secondTip, newTip: &tip, commits: []*protocol.EvsSealedCommit{sealed},
+		changes: []*evsTestChange{{path: "a.txt", content: []byte("more\n")}},
+	})
+	nameless := refs.other("nameless")
+	func() {
+		nameless.stateLock.Lock()
+		defer nameless.stateLock.Unlock()
+		nameless.sealedRefName = nil
+	}()
+
+	result, err := refs.export(filepath.Join(t.TempDir(), "again.git"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Refs) != 2 || result.Refs[1].GitRef != "refs/heads/again" || result.Refs[1].Tip != tip {
+		t.Errorf("exported %+v, want main and again at %s", result.Refs, tip)
+	}
+	if len(result.LeftOut) != 1 || result.LeftOut[0].GitRef != "ref "+nameless.refId.String() || !strings.Contains(result.LeftOut[0].Reason, "--ref") {
+		t.Errorf("left out %+v", result.LeftOut)
+	}
+}
+
 // A named ref the repo does not hold is said, with the one it does hold written.
 func TestEvsExportSaysANamedRefItHoldsNothingOf(t *testing.T) {
 	refs := newEvsTestExportRefs(t)

@@ -2,6 +2,9 @@
 
 package sidecar
 
+// The yes a person gives before a private run's call crosses into its container (ENC-3): what it counts for, what it
+// holds for, and that no job or early read waits for one that cannot come.
+
 import (
 	"context"
 	"errors"
@@ -236,6 +239,7 @@ type testHarnessReachingContainer struct {
 	once   sync.Once
 }
 
+// Tells the first look, then answers as the role does.
 func (self *testHarnessReachingContainer) crossingView(ctx context.Context) (*harnessCrossingView, error) {
 	self.once.Do(func() { close(self.viewed) })
 	return self.testHarnessOpeningContainer.crossingView(ctx)
@@ -301,6 +305,7 @@ func TestHarnessCrossingOfEarlyReadsEndsWithTheirResponse(t *testing.T) {
 // A gate whose person never answers.
 type harnessSilentGate struct{ asked chan struct{} }
 
+// Tells that the person was asked, and waits for ctx.
 func (self *harnessSilentGate) Authorize(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error {
 	close(self.asked)
 	<-ctx.Done()

@@ -31,6 +31,7 @@ type testInviteJoin struct {
 	inviteeId Id
 }
 
+// An invitation to role, redeemed by a device its owner has not admitted yet.
 func newTestInviteJoin(t *testing.T, role bridge.MemberRole) *testInviteJoin {
 	t.Helper()
 	world := &testInviteJoin{testDeviceAdmission: newTestDeviceAdmission(t), inviteeId: NewId()}

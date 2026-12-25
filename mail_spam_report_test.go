@@ -33,6 +33,7 @@ type testMailSpamReportApi struct {
 	headers    [][]byte
 }
 
+// Keeps the headers reported.
 func (self *testMailSpamReportApi) AbuseMailReport(ctx context.Context, headers []byte) error {
 	self.reportLock.Lock()
 	defer self.reportLock.Unlock()

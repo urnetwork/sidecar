@@ -380,6 +380,7 @@ type testFileEditorCopies struct {
 	over *fileEditorVersion
 }
 
+// The version, its data copied.
 func (self *testFileEditorCopies) read(ctx context.Context, name string) (*fileEditorVersion, error) {
 	version, err := self.testFileEditorStore.read(ctx, name)
 	if err != nil {
@@ -390,6 +391,7 @@ func (self *testFileEditorCopies) read(ctx context.Context, name string) (*fileE
 	return &copied, nil
 }
 
+// Notes the base the save was made over.
 func (self *testFileEditorCopies) save(ctx context.Context, base *fileEditorVersion, content []byte) (*fileEditorVersion, error) {
 	self.over = base
 	return self.testFileEditorStore.save(ctx, base, content)
@@ -401,6 +403,7 @@ type testFileSaveTarget struct {
 	saved *fileEditorVersion
 }
 
+// The version the test says was saved.
 func (self *testFileSaveTarget) save(ctx context.Context, base *fileEditorVersion, content []byte) (*fileEditorVersion, error) {
 	return self.saved, nil
 }

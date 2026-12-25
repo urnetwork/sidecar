@@ -48,6 +48,7 @@ type testEnclaveLogAuthority struct {
 	log *ConfigLog
 }
 
+// The log's state now.
 func (self *testEnclaveLogAuthority) configVerifiedState() *ConfigState { return self.log.State() }
 
 // One incarnation saved at step, and admitted by its sponsor.
@@ -110,6 +111,7 @@ func newTestEnclaveCutOff(t *testing.T, step int) *testEnclaveCutOff {
 	return test
 }
 
+// The step the newest incarnation's record stands at.
 func (self *testEnclaveCutOff) step(t *testing.T) int {
 	t.Helper()
 	read, err := self.store.Read(t.Context(), self.enclaveId)
@@ -449,6 +451,7 @@ type testEnclaveAnswers struct {
 	asked   []string
 }
 
+// A client whose broker gives those answers, the methods it was asked with noted.
 func (self *testEnclaveAnswers) client(t *testing.T) *EnclaveClient {
 	return newTestEnclaveClient(t, testEnclaveClientBrokerUrl, &testComputeCredentials{tokens: []string{"synthetic-room-token"}}, func(request *http.Request) (*http.Response, error) {
 		self.asked = append(self.asked, request.Method)

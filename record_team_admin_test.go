@@ -141,6 +141,8 @@ func TestRecordTeamRoleAdminErasesUnderItsOwnRow(t *testing.T) {
 	t.Run("the maker is gone", func(t *testing.T) { testRecordTeamRoleAdminErases(t, true) })
 }
 
+// A member's role admin erases what the member wrote to the team record, whether or not the entry's maker is still in
+// the network.
 func testRecordTeamRoleAdminErases(t *testing.T, makerGone bool) {
 	world := newTestTeamWorld(t)
 	member, role := world.memberDevice(true), world.roleAdminDevice()
