@@ -11,7 +11,8 @@ import (
 )
 
 // A gateway grant's calls come off its own budget and its agent's on this device, ur compute budget lists what is left of
-// each grant, and a raise lifts both. A grant's own amount bound nothing and no listing named a grant (IREV-10, QD-1436).
+// each grant, and a raise lifts both, as soon as the broker took it and until its day ends. A grant's own amount bound
+// nothing and no listing named a grant (IREV-10, QD-1436).
 func VerifyGatewayGrantBudgetsForTest(t *testing.T, device *Sidecar) {
 	t.Helper()
 	selection := testBudgetReviewSelection(t)
@@ -81,6 +82,7 @@ func VerifyGatewayGrantBudgetsForTest(t *testing.T, device *Sidecar) {
 	}
 	device.noteComputeBudgetRaise(&protocol.ComputeBudgetRaiseAnswer{ApprovalId: approvalId.Bytes(), SubjectId: agentId.Bytes(), Period: uint32(ComputeBudgetPeriodDay),
 		Amount: testBudgetUsd(10), ExpireMs: device.clock.Now().AddDate(0, 2, 0).UnixMilli()})
+	listed("approved with nobody left who asked", "claude, agent builder: $8.10 of $10.00", "codex, agent builder: $8.10 of $10.00")
 	other := *args
 	other.GrantId = &plain.GrantId
 	for _, raised := range []*ComputeBudgetRaiseArgs{args, &other} {
@@ -89,10 +91,12 @@ func VerifyGatewayGrantBudgetsForTest(t *testing.T, device *Sidecar) {
 		}
 	}
 	listed("after the raise", "claude, agent builder: $8.10 of $10.00", "codex, agent builder: $8.10 of $10.00")
-	if raised, err := store.Grant(narrow.GrantId); err != nil || len(raised.PendingRaises) != 0 {
+	if raised, err := store.Grant(narrow.GrantId); err != nil || len(raised.PendingRaises) != 0 || len(raised.Raises) != 1 || raised.Raises[0].ApprovalId != approvalId {
 		t.Fatalf("the approved raise still waits: %+v, %v", raised, err)
+	} else if *raised.DayNanoUsd != own {
+		t.Fatalf("a raise of one day set the grant's amount to %d for good", *raised.DayNanoUsd)
 	}
-	if followed, err := store.Grant(plain.GrantId); err != nil || followed.DayNanoUsd != nil {
+	if followed, err := store.Grant(plain.GrantId); err != nil || followed.DayNanoUsd != nil || len(followed.Raises) != 0 {
 		t.Fatalf("a grant held to its agent's budget got one of its own: %+v, %v", followed, err)
 	}
 
