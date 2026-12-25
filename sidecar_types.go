@@ -56,9 +56,11 @@ type Sidecar struct {
 	clock    Clock
 	// The member's secret repos whose creation stopped halfway, under its own lock.
 	unfinishedSecretRepos unfinishedSecretRepos
-	leg                   sidecarLeg
-	ctx                   context.Context
-	cancel                context.CancelFunc
+	// Held over each write of the approvals mode, which this device's writes take in the order they were made.
+	approvalsModeLock gkmFlowLock
+	leg               sidecarLeg
+	ctx               context.Context
+	cancel            context.CancelFunc
 	// Closed once the run loop has returned, with every generation joined and every component closed.
 	done chan struct{}
 	// D-TRUST-3's scan of this host's credential stores (identity_host_stores.go), which a test replaces.
