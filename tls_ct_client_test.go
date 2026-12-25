@@ -352,6 +352,10 @@ func TestTlsCtClientLeavesOutNoListedEntryForGood(t *testing.T) {
 	// the second of the zone's three certificates fills the bound alone
 	entry := transport.crtSh.Listing[1]
 	entry["name_value"] = strings.Join(names, "\n")
+	// The third fits beside the first, and with a name under the zone both patterns list it, so the last listing gives it
+	// after the second was left out. Kept there, it would move the cursor over the second for good.
+	third := transport.crtSh.Listing[2]
+	third["name_value"] = third["name_value"].(string) + "\nlate." + tlsCtTestZone
 	entryByteCount := 0
 	for _, field := range []string{"name_value", "not_before", "not_after"} {
 		entryByteCount += len(entry[field].(string))
