@@ -784,7 +784,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	ephemeral, _ := options.Bool("--ephemeral")
 	// ends last, after everything this daemon runs has said what it had to
 	logFile := newUrDaemonLogFile(cli.settings.DaemonLog, time.Now)
-	defer func() { logFile.end(runErr) }()
+	defer func() { logFile.end(runErr, urSupportStopReason(ctx, runErr, autoSpawned)) }()
 	log := newUrDaemonLogger(cli.stderr, logFile)
 	defer sidecar.SetProcessLogger(log)()
 	// a cloud VM's first start, its options checked before anything starts (cloud_boot.go)
