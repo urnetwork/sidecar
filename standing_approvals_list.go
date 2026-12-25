@@ -128,6 +128,7 @@ type StandingApprovalsSettings struct {
 	TakenBackMaxCount int
 }
 
+// The limits used when none are set.
 func DefaultStandingApprovalsSettings() *StandingApprovalsSettings {
 	return &StandingApprovalsSettings{
 		MaxCount:          2000,
