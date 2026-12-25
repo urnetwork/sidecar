@@ -332,6 +332,10 @@ func (self *urCli) printAclRole(access *sidecar.TeamAccess, role *sidecar.TeamAc
 		if who == "" && person.MemberId != nil {
 			who = names.member(*person.MemberId)
 		}
+		if given(person.MemberId) {
+			// whoever may edit the rules can put another person's address on a member id, so a right names both
+			who = names.asked(*person.MemberId, nil)
+		}
 		switch {
 		case !person.Member:
 			who += "  (not in the team)"
@@ -347,7 +351,7 @@ func (self *urCli) printAclRole(access *sidecar.TeamAccess, role *sidecar.TeamAc
 			if !slices.ContainsFunc(role.People, func(person *sidecar.TeamAccessPerson) bool {
 				return person.MemberId != nil && *person.MemberId == memberId
 			}) {
-				say("  person: %s  (no longer in the role, and still has its rights)", names.member(memberId))
+				say("  person: %s  (no longer in the role, and still has its rights)", names.asked(memberId, nil))
 			}
 		}
 	}

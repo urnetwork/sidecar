@@ -32,7 +32,7 @@ func TestAttachedSearchAdmission(t *testing.T) {
 	check("harness/codex/private", ComputeModelRuleProvider, "Your team doesn't allow Codex")
 	key.Key.TeeOnly = true
 	for _, model := range []string{"", "private", "harness/unknown/private", "harness/codex/private"} {
-		check(model, ComputeModelRuleTeeOnly, "TEE only is on")
+		check(model, ComputeModelRuleTier, "Not private is off")
 	}
 	network.Floor = ComputeLabelAp
 	check("harness/codex/private", ComputeModelRuleFloor, "Your team allows models in a TEE or on your device")

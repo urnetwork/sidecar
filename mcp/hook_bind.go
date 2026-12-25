@@ -22,6 +22,8 @@
 //	monotone    a run's taint is written to all its caller's members, each fsynced, and a call or event first
 //	            catches its run up to any member's taint; binding carries a placeholder's recorded taint to the runs it
 //	            joins, so a session never moves to a less tainted state; SessionEnd clears nothing
+//	beside      the runs above a caller that the daemon's other networks hold are tainted, marked and caught up from as
+//	            well (hook_bind_beside.go)
 //
 // While a network is Locked its run files cannot be read or written, so a taint goes to the spool, fsynced, naming the
 // run where the index knows it and the session and harness process besides, and the first call or event after unlock
@@ -252,25 +254,26 @@ func (self *RunBinder) taintMembers(ctx context.Context, runs *sidecar.RunStore,
 	return errors.Join(errs...)
 }
 
-// Catches members up to each other: when any reads tainted, each that holds no taint yet is tainted, inherited,
-// fsynced. So a run reads the taint of every harness above its caller before anything acts in it.
-func (self *RunBinder) syncMembers(ctx context.Context, runs *sidecar.RunStore, members []sidecar.Id) error {
-	if !slices.ContainsFunc(members, runs.Tainted) {
+// Catches members up to each other and to the runs above caller in other networks: when any reads tainted, each member
+// that holds no taint yet is tainted, inherited, fsynced. So a run reads the taint of every harness above its caller
+// before anything acts in it.
+func (self *RunBinder) syncMembers(ctx context.Context, network sidecar.GatewayRunNetwork, runs *sidecar.RunStore, members []sidecar.Id,
+	caller mcpCallerProcess) error {
+	behind := slices.DeleteFunc(slices.Clone(members), runs.TaintRecorded)
+	if len(behind) == 0 || !slices.ContainsFunc(members, runs.Tainted) && !besideTainted(ctx, network, caller) {
 		return nil
 	}
 	errs := []error{}
-	for _, member := range members {
-		if !runs.TaintRecorded(member) {
-			errs = append(errs, runs.Taint(ctx, member, sidecar.RunTaintInherited))
-		}
+	for _, member := range behind {
+		errs = append(errs, runs.Taint(ctx, member, sidecar.RunTaintInherited))
 	}
 	return errors.Join(errs...)
 }
 
 // Binds a hook event to its run, opening or rewriting one as the table above says, catches it up to its caller's
 // members, and answers its id. Zero, and nothing bound, for an event that names no session.
-func (self *RunBinder) bindEvent(ctx context.Context, runs *sidecar.RunStore, index *runIndex, adapter HookAdapter,
-	caller mcpCallerProcess, event *HookEvent) (sidecar.Id, error) {
+func (self *RunBinder) bindEvent(ctx context.Context, network sidecar.GatewayRunNetwork, runs *sidecar.RunStore, index *runIndex,
+	adapter HookAdapter, caller mcpCallerProcess, event *HookEvent) (sidecar.Id, error) {
 	if event.SessionId == "" {
 		return sidecar.Id{}, nil
 	}
@@ -287,7 +290,7 @@ func (self *RunBinder) bindEvent(ctx context.Context, runs *sidecar.RunStore, in
 		if err := self.rejoin(ctx, runs, index, runId, process, caller.harness, key, event); err != nil {
 			return sidecar.Id{}, err
 		}
-		return runId, self.syncMembers(ctx, runs, self.members(index, runId, caller))
+		return runId, self.syncMembers(ctx, network, runs, self.members(index, runId, caller), caller)
 	}
 	run := &sidecar.RunFile{
 		RunId:              sidecar.NewId(),
@@ -310,7 +313,7 @@ func (self *RunBinder) bindEvent(ctx context.Context, runs *sidecar.RunStore, in
 		taint(sidecar.RunTaintCoverageLapse)
 		run.Gaps = append(run.Gaps, "missed_event")
 	}
-	if slices.ContainsFunc(self.members(index, sidecar.Id{}, caller), runs.Tainted) {
+	if slices.ContainsFunc(self.members(index, sidecar.Id{}, caller), runs.Tainted) || besideTainted(ctx, network, caller) {
 		taint(sidecar.RunTaintInherited)
 	}
 	if err := runs.Create(ctx, run); err != nil {
@@ -429,14 +432,14 @@ func (self *RunBinder) readyCall(ctx context.Context, call *McpCall) error {
 	}
 	call.RunId = processRuns[len(processRuns)-1]
 	call.members = self.members(index, call.RunId, session.caller)
-	if err := self.syncMembers(ctx, runs, call.members); err != nil {
+	if err := self.syncMembers(ctx, call.Network, runs, call.members, session.caller); err != nil {
 		return err
 	}
 	return self.boundCall(ctx, runs, index, call)
 }
 
-// Taints the call's run write-ahead (D-MCP-16), and every run of a harness above its session, each fsynced: what a
-// tool runs before it returns untrusted data, failing the call when it fails.
+// Taints the call's run write-ahead (D-MCP-16), and every run of a harness above its session, in whichever hosted
+// network, each fsynced: what a tool runs before it returns untrusted data, failing the call when it fails.
 func (self *McpCall) Taint(ctx context.Context, reason sidecar.RunTaintReason) error {
 	runs, err := self.Network.Runs()
 	if err != nil {
@@ -446,7 +449,7 @@ func (self *McpCall) Taint(ctx context.Context, reason sidecar.RunTaintReason) e
 	if len(members) == 0 {
 		members = []sidecar.Id{self.RunId}
 	}
-	return self.Session.server.binder.taintMembers(ctx, runs, members, reason)
+	return errors.Join(self.Session.server.binder.taintMembers(ctx, runs, members, reason), taintBeside(ctx, self.Network, self.Session.caller, reason))
 }
 
 // Whether the call's run is tainted: true when its store cannot answer, and for an unbound session's placeholder.
@@ -481,7 +484,7 @@ func (self *RunBinder) RunForPid(ctx context.Context, network McpNetwork, pid in
 			continue
 		}
 		runId := processRuns[len(processRuns)-1]
-		if err := self.syncMembers(ctx, runs, self.members(index, runId, caller)); err != nil {
+		if err := self.syncMembers(ctx, network, runs, self.members(index, runId, caller), caller); err != nil {
 			return nil, err
 		}
 		return &runId, nil
@@ -547,7 +550,7 @@ func (self *RunBinder) replaySpooledTaint(ctx context.Context, network McpNetwor
 		if indexErr != nil {
 			return indexErr
 		}
-		err = spool.Drain(ctx, self.spoolTaintHandler(ctx, runs, index))
+		err = spool.Drain(ctx, self.spoolTaintHandler(ctx, network, runs, index))
 		if errors.Is(err, errHookSpoolCapture) {
 			err = nil
 		}
@@ -575,12 +578,12 @@ func (self *RunBinder) SpoolTaintHandler(ctx context.Context, network McpNetwork
 	if err != nil {
 		return nil, err
 	}
-	return self.spoolTaintHandler(ctx, runs, index), nil
+	return self.spoolTaintHandler(ctx, network, runs, index), nil
 }
 
 // The handler a drain hands taint records to: each applied to the run it names, its session's run and every run of
 // the hook's ancestry, each fsynced. A capture record stops the drain, since it is not the binder's.
-func (self *RunBinder) spoolTaintHandler(ctx context.Context, runs *sidecar.RunStore, index *runIndex) func(id sidecar.SpoolRecordId, record *sidecar.SpoolRecord) error {
+func (self *RunBinder) spoolTaintHandler(ctx context.Context, network McpNetwork, runs *sidecar.RunStore, index *runIndex) func(id sidecar.SpoolRecordId, record *sidecar.SpoolRecord) error {
 	return func(id sidecar.SpoolRecordId, record *sidecar.SpoolRecord) error {
 		if record.Kind != sidecar.SpoolRecordTaint {
 			return errHookSpoolCapture
@@ -602,8 +605,16 @@ func (self *RunBinder) spoolTaintHandler(ctx context.Context, runs *sidecar.RunS
 				runId = index.sessionRunIds[runSessionKey{harness: spooled.Harness, sessionId: spooled.SessionId}]
 			}()
 		}
-		members := self.members(index, runId, mcpCallerProcess{ancestors: spooled.Ancestors})
-		return self.taintMembers(ctx, runs, members, reason)
+		caller := mcpCallerProcess{ancestors: spooled.Ancestors}
+		if err := taintBeside(ctx, network, caller, reason); err != nil {
+			var lost *sidecar.NetworkKeysLostError
+			if !errors.As(err, &lost) {
+				return err
+			}
+			// it would hold up every call of this network; the other's run catches up from this one's when it acts
+			self.server.log.Warningf("[mcp]a taint taken while locked did not reach another network's run: %s", err)
+		}
+		return self.taintMembers(ctx, runs, self.members(index, runId, caller), reason)
 	}
 }
 

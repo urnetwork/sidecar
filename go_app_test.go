@@ -24,7 +24,7 @@ import (
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
-	"github.com/urnetwork/sidecar/ur/wire"
+	"github.com/urnetwork/sidecar/protocol/wire"
 )
 
 // The ur package that a Go app imports has one import for each area of the table and no other, and the messages that both
@@ -48,7 +48,7 @@ func TestGoAppCallsAreWhatTheUrPackageImports(t *testing.T) {
 	if areas := slices.Sorted(slices.Values(GoAppAreas())); !slices.Equal(imported, areas) {
 		t.Errorf("the ur package imports %v, the table has %v", imported, areas)
 	}
-	messages, err := os.ReadFile("ur/wire/messages.go")
+	messages, err := os.ReadFile("protocol/wire/messages.go")
 	if err != nil {
 		t.Fatal(err)
 	}

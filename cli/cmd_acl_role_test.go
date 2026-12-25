@@ -135,7 +135,7 @@ func TestUrAclRoleShowsWithoutChanging(t *testing.T) {
 			t.Errorf("%v: exit %d, %q%s", words, code, world.out.String(), world.errs)
 		}
 	}
-	for _, want := range []string{"let devices in and remove them (devices)", "ana@team.example  (has the access, not the rights)", "kim@team.example  (no longer in the role, and still has its rights)"} {
+	for _, want := range []string{"let devices in and remove them (devices)", "ana@team.example  (has the access, not the rights)", "kim@team.example by the access rules, member " + world.kim.String() + "  (no longer in the role, and still has its rights)"} {
 		if !strings.Contains(world.out.String(), want) {
 			t.Errorf("the role doesn't say %q:\n%s", want, world.out)
 		}

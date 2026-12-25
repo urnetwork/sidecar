@@ -117,6 +117,9 @@ func TestSearchAdmitRefusals(t *testing.T) {
 		{name: "search off", code: ComputeRefusalSearchOff, reason: ComputeSearchOffReasonPolicy, prepare: func(fixture *computeSearchFixture, request *protocol.ComputeSearchAuthorizeRequest) {
 			fixture.setAcl(fixture.networkId, &fakeComputeSearchAcl{rows: &protocol.AclComputeRows{SearchEnabled: false}, allowed: true})
 		}},
+		{name: "not private off", code: ComputeRefusalSearchOff, reason: ComputeSearchOffReasonTier, prepare: func(fixture *computeSearchFixture, request *protocol.ComputeSearchAuthorizeRequest) {
+			fixture.setAcl(fixture.networkId, &fakeComputeSearchAcl{rows: &protocol.AclComputeRows{SearchEnabled: true, Tiers: []string{"enterprise", "light"}}, allowed: true})
+		}},
 		{name: "compute:search denied", code: ComputeRefusalSearchOff, reason: ComputeSearchOffReasonQuery, prepare: func(fixture *computeSearchFixture, request *protocol.ComputeSearchAuthorizeRequest) {
 			fixture.setAcl(fixture.networkId, &fakeComputeSearchAcl{allowed: false})
 		}},

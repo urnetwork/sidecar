@@ -56,8 +56,9 @@ func (self *repository) boundFiles(t testing.TB) []*sourceFile {
 	return boundFiles
 }
 
-// §4.4: the root imports only protocol and protocol/bridge of this repository. Internal tests are
-// the package and obey it; connect/CODESTYLE.md:30-37.
+// §4.4: the root imports only protocol, protocol/bridge and protocol/wire of this repository, the last being what a Go
+// app and its app say to each other (DESIGN-COMPUTE §58.5). Internal tests are the package and obey it;
+// connect/CODESTYLE.md:30-37.
 func (self *repository) rootImportFindings(t testing.TB) []string {
 	t.Helper()
 	findings := []string{}
@@ -67,8 +68,37 @@ func (self *repository) rootImportFindings(t testing.TB) []string {
 		}
 		for _, site := range file.imports() {
 			relative, ours := repositoryRelative(site.importPath)
-			if ours && relative != "protocol" && relative != "protocol/bridge" {
+			if ours && !slices.Contains(rootImportPackages, relative) {
 				findings = append(findings, findingf("%s:%d: the root imports %s", self.displayPath(file.path), site.line, site.importPath))
+			}
+		}
+	}
+	return findings
+}
+
+var rootImportPackages = []string{"protocol", "protocol/bridge", goAppWirePackage}
+
+// The package that the bridge of a Go app is written in, at both of its ends. Every Go app carries it, so it imports the
+// standard library alone.
+const goAppWirePackage = "protocol/wire"
+
+// The ur package, which Go apps call sidecar with, and what it imports of this repository.
+const goAppCallerPackage = "ur"
+
+// Holds both ends' shared packages to what a Go app may carry.
+func (self *repository) goAppWireImportFindings(t testing.TB) []string {
+	t.Helper()
+	stdPackages := self.stdPackages(t)
+	findings := []string{}
+	for _, file := range self.boundFiles(t) {
+		isWire := underPath(file.packageName, goAppWirePackage)
+		if !isWire && !underPath(file.packageName, goAppCallerPackage) {
+			continue
+		}
+		for _, site := range file.imports() {
+			relative, ours := repositoryRelative(site.importPath)
+			if !stdPackages[site.importPath] && (isWire || !ours || relative != goAppWirePackage) {
+				findings = append(findings, findingf("%s:%d: %s imports %s, which every Go app would carry", self.displayPath(file.path), site.line, file.packageName, site.importPath))
 			}
 		}
 	}

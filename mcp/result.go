@@ -292,8 +292,8 @@ func (self *McpCall) inHarnessRun(ctx context.Context) bool {
 	return slices.Contains(binder.processRuns(index, self.Session.caller.harness), self.RunId)
 }
 
-// Marks the call's run, and every run of a harness above its session, with mark, each fsynced: the runs one taint
-// reaches (McpCall.Taint), so a harness process's runs share the mark as they share taint (DESIGN-COMPUTE §8.9,
+// Marks the call's run, and every run of a harness above its session, in whichever hosted network, with mark, each
+// fsynced: the runs one taint reaches (McpCall.Taint), so a harness process's runs share the mark as they share taint (DESIGN-COMPUTE §8.9,
 // §25.10). Every member is tried; the answer joins their failures, and fails for a run no file holds.
 func (self *McpCall) Mark(ctx context.Context, mark string) error {
 	runs, err := self.Network.Runs()
@@ -308,6 +308,9 @@ func (self *McpCall) Mark(ctx context.Context, mark string) error {
 	for _, member := range members {
 		errs = append(errs, runs.Mark(ctx, member, mark))
 	}
+	if self.Session != nil {
+		errs = append(errs, markBeside(ctx, self.Network, self.Session.caller, mark))
+	}
 	return errors.Join(errs...)
 }
 
@@ -319,7 +322,15 @@ func (self *McpCall) LimitedUse() bool {
 	if err != nil {
 		return true
 	}
-	return sidecar.RunMarksLimitedUse(runs.Marks(self.RunId))
+	if sidecar.RunMarksLimitedUse(runs.Marks(self.RunId)) {
+		return true
+	}
+	if self.Session == nil {
+		return false
+	}
+	// the same session's run in another network, which a mark reached before this one opened
+	beside, err := runsBeside(context.Background(), self.Network, self.Session.caller)
+	return err != nil || slices.ContainsFunc(beside, func(run *sidecar.CallerRun) bool { return sidecar.RunMarksLimitedUse(run.Runs.Marks(run.RunId)) })
 }
 
 // A network whose sidecar keeps its runs' untrusted inputs for the safety classifier (DESIGN-COMPUTE §27.6):

@@ -9,6 +9,8 @@
 //	Sidecar.TaintAncestorRuns  taints the runs above the caller
 //	Sidecar.MarkAncestorRuns   marks them
 //
+// The MCP server binds its sessions and hooks to runs itself, and asks RunsBeside for the other networks'.
+//
 // The daemon tells each Sidecar of the others as it takes one on or lets one go. A Sidecar that no daemon hosts, a
 // phone's or a page's, stands alone. TestCallersRunsAreAskedForInOnePlace holds every other look for a caller's runs to
 // a list with its reason.
@@ -17,13 +19,29 @@ package sidecar
 
 import (
 	"context"
+	"fmt"
 )
 
 // A run that stands above a caller, in its own network's store.
-type callerRun struct {
-	hosted *Sidecar
-	runs   *RunStore
-	runId  Id
+type CallerRun struct {
+	Hosted *Sidecar
+	Runs   *RunStore
+	RunId  Id
+}
+
+// Another hosted network whose keys are lost, so that an agent's runs there can be neither told nor tainted. It names the
+// one to mend.
+type NetworkKeysLostError struct {
+	NetworkId Id
+	Err       error
+}
+
+func (self *NetworkKeysLostError) Error() string {
+	return fmt.Sprintf("this computer's keys for the network %s are lost, so an agent's reading can't be noted there: %s", self.NetworkId, self.Err)
+}
+
+func (self *NetworkKeysLostError) Unwrap() error {
+	return self.Err
 }
 
 // Tells each hosted Sidecar of the others. One that left keeps its last list, for the calls still under way. With
@@ -50,31 +68,54 @@ func (self *Sidecar) besideSidecars() []*Sidecar {
 }
 
 // The runs of the other hosted networks whose harness is one of ancestors, as toldProcessAncestors answers them. While
-// another network's keys are lost nobody can tell or taint its runs, so an agent's call fails and a person's goes on
-// (HarnessAncestorOrNamed).
-func (self *Sidecar) besideRuns(ctx context.Context, ancestors []*ProcessInfo) ([]*callerRun, error) {
-	bound := []*callerRun{}
+// another network's keys are lost nobody can tell or taint its runs, so an agent's call fails, NetworkKeysLostError, and
+// a person's goes on (HarnessAncestorOrNamed).
+func (self *Sidecar) besideRuns(ctx context.Context, ancestors []*ProcessInfo) ([]*CallerRun, error) {
+	return self.besideRunsOf(ctx, ancestorRunProcesses(ancestors), func() bool { return agentAbove(ctx, ancestors) })
+}
+
+// The runs of the other hosted networks whose harness is one of processes, an agent's own and those above it, for a
+// caller that keeps them itself. NetworkKeysLostError while another network's keys are lost.
+func (self *Sidecar) RunsBeside(ctx context.Context, processes []ProcessIdentity) ([]*CallerRun, error) {
+	known := []runProcess{}
+	for _, process := range processes {
+		if process.Known() {
+			known = append(known, runProcess{processId: process.Pid, startMillis: process.StartMillis})
+		}
+	}
+	return self.besideRunsOf(ctx, known, func() bool { return true })
+}
+
+func (self *Sidecar) besideRunsOf(ctx context.Context, processes []runProcess, isAgent func() bool) ([]*CallerRun, error) {
+	bound := []*CallerRun{}
 	for _, other := range self.besideSidecars() {
 		runs, err := other.Runs()
 		runIds := []Id{}
 		if err == nil {
-			runIds, err = runs.processRuns(ctx, ancestorRunProcesses(ancestors))
+			runIds, err = runs.processRuns(ctx, processes)
 		}
 		if err != nil {
-			if other.lostKeys(err) && !agentAbove(ctx, ancestors) {
+			if !other.lostKeys(err) {
+				return nil, err
+			}
+			if !isAgent() {
 				continue
 			}
-			return nil, err
+			lost := &NetworkKeysLostError{Err: err}
+			if networkId := other.knownNetworkId(); networkId != nil {
+				lost.NetworkId = *networkId
+			}
+			return nil, lost
 		}
 		for _, runId := range runIds {
-			bound = append(bound, &callerRun{hosted: other, runs: runs, runId: runId})
+			bound = append(bound, &CallerRun{Hosted: other, Runs: runs, RunId: runId})
 		}
 	}
 	return bound, nil
 }
 
 // besideRuns of the process pid.
-func (self *Sidecar) callerRunsBeside(ctx context.Context, pid int) ([]*callerRun, error) {
+func (self *Sidecar) callerRunsBeside(ctx context.Context, pid int) ([]*CallerRun, error) {
 	if len(self.besideSidecars()) == 0 {
 		return nil, nil
 	}
