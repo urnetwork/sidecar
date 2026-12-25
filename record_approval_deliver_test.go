@@ -743,11 +743,18 @@ func TestRequesterReadsItsDeliveriesOnce(t *testing.T) {
 }
 
 // The client answers the deliveries to one sidecar alone, from the entries it keeps and, once a base folded them, from
-// the base's head, each once and past the position asked.
+// the base's head, each once and past the position asked. One of a device already revoked, and one another key signed,
+// are answered from neither, though a head holds them as it holds every entry.
 func TestConfigClientAnswersTheDeliveriesToASidecar(t *testing.T) {
 	world := newTestConfigClientWorld(t)
 	net := world.net
 	requester, another := net.admitMemberDevice("requester"), net.admitMemberDevice("another")
+	refuse := func(signed []byte, want error) {
+		t.Helper()
+		if verdict := net.push(net.makeEntry(bridge.AuthEntryKindStatement, signed)); !errors.Is(verdict.Refusal, want) {
+			t.Fatalf("%v, want %v", verdict.Refusal, want)
+		}
+	}
 	post := func(requesterId Id) uint64 {
 		delivery := aclTestDelivery(requesterId, 4)
 		delivery.Header = net.header()
@@ -756,6 +763,14 @@ func TestConfigClientAnswersTheDeliveriesToASidecar(t *testing.T) {
 	}
 	first := post(requester.sidecarId)
 	post(another.sidecarId)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(another, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
+	revoked, forged := aclTestDelivery(requester.sidecarId, 4), aclTestDelivery(requester.sidecarId, 4)
+	revoked.Header = net.header()
+	refuse(net.sign(another, bridge.SignedType_SIGNED_APPROVAL_DELIVERY, revoked), ErrConfigAuthority)
+	forged.Header = net.header()
+	forger := net.owner
+	forger.key = another.key
+	refuse(net.sign(forger, bridge.SignedType_SIGNED_APPROVAL_DELIVERY, forged), ErrConfigSigner)
 	world.publish()
 	client := world.client(nil)
 	world.caughtUp(client)
