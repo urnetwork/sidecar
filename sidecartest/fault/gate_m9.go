@@ -8,7 +8,7 @@
 // that package's tags (owner decision 548; QD-1081):
 //
 //   - FS-31 runs in smtpproof, a module of its own (§4.4), in its two legs: the plain one, where edgeSession takes each
-//     part with the part's circuit solved on gnark's solver beside the relation, and sidecar_testhooks, where the real
+//     part with the part's circuit evaluated beside the relation, and sidecar_testhooks, where the real
 //     engine verifies through smtpproof's Verifier (SMTP-M9-30's matrix, smtpproof/testdata/fs31/matrix.md). On T3,
 //     server's smtpedgehost reruns the rows a crypto/tls ScriptedMx serves and whose sender acts on the wire alone; the
 //     rows that change a witness run at T2 alone, as SMTP-M9-30 reads them.
@@ -452,9 +452,9 @@ func gateM9OutItems(catalog *Catalog) []*GateItem {
 			Tests: []*GateTest{gateFs31PlainTests, gateFs31EngineTests, gateFs31T3Tests},
 		},
 		&GateItem{
-			Item: "the bytes M9's exit freezes reproduce (§23.8's M9 freeze; SMTP-M9-33): each part's statement as field elements, its counts and carries, the edge's templates and a key-part proof under a test setup's verifying key, from fixed connections that prove under every production shape and set every flag a shape reads",
+			Item: "the bytes M9's exit freezes reproduce (§23.8's M9 freeze; SMTP-M9-33): each part's statement, its counts and carries and the edge's templates, from fixed connections whose parts take every circuit the proof has",
 			Tests: []*GateTest{
-				gateSmtpproofTests(".", "", "TestSpecVectorsReproduce", "TestSpecVectorsCoverEveryShape", "TestSpecPi1ProofVectorVerifies"),
+				gateSmtpproofTests(".", "", "TestSpecVectorsReproduce", "TestSpecVectorsCoverEveryCircuit"),
 			},
 		},
 		&GateItem{
@@ -462,11 +462,11 @@ func gateM9OutItems(catalog *Catalog) []*GateItem {
 			External: "people: two non-authors' written argument; no external audit stands in for it or is asked for (owner decisions 99, 119)",
 		},
 		&GateItem{
-			Item: "§22.9's ZK row and D-SMTP-16's speed: p95 per part and per send, BDAT for a 4 KiB header block and 10 recipients and DATA for a 100 KiB message, through smtpproof/bench, whose harness runs one small case here and refuses what it cannot run (SMTP-M9-32)",
+			Item: "§22.9's ZK row and D-SMTP-16's speed: p95 per part and per send, BDAT for a 4 KiB header block and 10 recipients and DATA for a 100 KiB message. Here one send in each mode runs over the relation, and every part of it holds the edge's limits",
 			Tests: []*GateTest{
-				gateSmtpproofTests("./bench", "", "TestBenchRunsASmallCaseAndPrintsAUnitsRow", "TestBenchRefusesWhatItCannotRun", "TestBenchPercentilesAreNearestRank"),
+				gateSmtpproofTests(".", "", "TestTheSpeedGatesSendsStayUnderTheEdgesLimit"),
 			},
-			External: "hardware: D-SMTP-16's runs on an Apple M1 MacBook Air (8 GB) and an AWS m5.large, under a key set smtpproof/setup wrote, at production sizes; this host's run is a smoke, which is no evidence",
+			External: "hardware: D-SMTP-16's runs of both sends on a phone, in a browser, on an Apple M1 MacBook Air (8 GB) and on an AWS m5.large; no program measures them yet, the targets are set from them, and this host's run is no evidence",
 		},
 		&GateItem{
 			Item:     "D-SMTP-16's coverage: Gmail, Outlook.com, Exchange Online, Yahoo, AOL, iCloud and at least 95% of the census's MX domains offer a TLS version and suite the circuits cover (§14.5; the M7 census, D-MAIL-9)",

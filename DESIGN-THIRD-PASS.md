@@ -4,7 +4,7 @@ This file holds design changes that land after [DESIGN-SECOND-PASS.md](DESIGN-SE
 
 **Entries 1 and 2 are folded, and their text here no longer governs the build.** The owner asked on 2026-12-23: "Please update the design documents with all ammendemnts and changes". The design is DESIGN-COMPUTE.md §52 and §53, as it was built. What stays here is the evidence behind it: what was measured, what the reviews found, and the sources.
 
-**Entry 3 is folded in part.** Its opening check and the detector behind it (54.2 and 54.4) run before launch (CO-186). They are DESIGN-COMPUTE.md §54 as they were built, with Q-SKO-1, Q-SKO-5 and Q-SKO-6. The rest waits for the third pass here, and none of it governs the current build. Q-SKO-4 waits with the eval suite's part. Q-SKO-2 and Q-SKO-3 are the owner's to answer, and the standing answer (CO-188) doesn't cover them, since [SKILL-OPENINGS-HANDOFF.md](SKILL-OPENINGS-HANDOFF.md) says not to start those parts on the recommendation alone.
+**Entry 3 is folded.** Its opening check and the detector behind it (54.2 and 54.4) run before launch (CO-186). They are DESIGN-COMPUTE.md §54 as they were built. The rest, openings in every measurement, drafts from failed runs and a first skill for a library, was folded on 2026-12-25, once the owner had answered its questions. It is being built, and the first release does not wait for it ([owner decision 1353](DESIGN.md#od-1353)).
 
 **Entry 4 is folded.** It is tuning in the app. The design is DESIGN-COMPUTE.md §55. Its core is in, and no released app has it yet (2026-12-24). How a result that someone sends in is checked (55.8) rests on a simulation with made-up runs, and none of the new tasks is written yet.
 
@@ -20,12 +20,29 @@ This file holds design changes that land after [DESIGN-SECOND-PASS.md](DESIGN-SE
 
 All of it is being built, and nothing of it is in a released app (2026-12-25). The tiers, the privacy page's heading and Go apps' new bridge are part of the first release ([owner decision 1303](DESIGN.md#od-1303)).
 
+**The owner's answers of 2026-12-24 to every question that was left are folded too.** They came on 2026-12-25 as another change of the design with its handoff notes ([owner decision 1351](DESIGN.md#od-1351)). Six differ from what stood here or was built:
+
+- `ur jj` is built now, and the bench only says which models get it (Q-JJ-4).
+- New files enter jj's snapshots for everybody, agents included (Q-JJ-5).
+- The sealed mirror is trimmed without being measured first (Q-JJ-9).
+- The Go compiler is inside `ur`, not beside it (Q-WASM-9).
+- A Go app is told of its own changes, marked as its own (Q-WASM-10).
+- A person compares the products page's screens with the app before each release, and no build check does (Q-UI-116).
+
+The other answers are the recommended ones.
+
 **Its numbers changed at the fold, since the old ones mean other work here:**
 
 | In the design as it was handed over, in its handoff notes and in `design/mocks` | In the other documents |
 |---|---|
 | CO-193 to CO-201 | CO-199 to CO-207 |
+| CO-202, the last answers on the tiers | CO-208 |
+| CO-203 and CO-204, those on Go apps | CO-209 and CO-210 |
+| CO-205, on skills | CO-211 |
+| CO-206, on many agents | CO-212 |
+| CO-207, on jj | CO-213 |
 | UI-112 to UI-155 | UI-138 to UI-181 |
+| UI-156 and UI-157, on the products page | UI-191 and UI-192 |
 | Q-UI-112 to Q-UI-133 | Q-UI-139 to Q-UI-160 |
 | D-UI-S1 to D-UI-S10 | D-UI-159 to D-UI-168 |
 | T73, the page of the tiers | T86 |
@@ -35,7 +52,7 @@ All of it is being built, and nothing of it is in a released app (2026-12-25). T
 
 **Entry 6 is folded.** It is git on hosts outside URnetwork, with the person's own SSH key. The design is DESIGN-COMPUTE.md §57. Its core is in, and no app has it yet (2026-12-24).
 
-**Numbers taken outside this file.** CO-192 is `ur`'s releases. The next free numbers are §60 and CO-208.
+**Numbers taken outside this file.** CO-192 is `ur`'s releases. The next free numbers are §60 and CO-214.
 
 **Where a number went.** §52.1 to §52.9 and §53.1 to §53.11 kept their numbers in DESIGN-COMPUTE.md, so a code comment that names this file and a section, such as "DESIGN-THIRD-PASS §53.4", means DESIGN-COMPUTE.md's section of that number. Two numbers moved: the orders of work (once 52.10 and 53.12) are done or are in the lists of what waits, and the wait first numbered K-141 is K-143, since DESIGN-MCP.md on the main branch had already taken K-141 and K-142. Two owner statements moved as well, since entry 3's were published first: CO-187 (long sessions) was CO-184, and CO-188 (the standing answer) was CO-185, so a commit from before 2026-12-23's merge may name them by the old number.
 
@@ -43,25 +60,25 @@ All of it is being built, and nothing of it is in a released app (2026-12-25). T
 
 | # | Entry | Owner statements | Date | Changes | Status |
 |---|---|---|---|---|---|
-| 1 | [jj beside git, and one packed store per repo](#1-jj-beside-git-and-one-packed-store-per-repo-co-180) | CO-180, CO-181 | 2026-12-22 | DESIGN-COMPUTE.md: a new §52, and edits to §2.4, §7.5, §11.5, §13, §15.1, §34.8, §36.7 and §39.5; DESIGN.md §11.11 and §22.9; DESIGN-DETAILS.md 8.2.11; the `sidecar-git` skill | folded |
-| 2 | [The bundled tools under many agents](#2-the-bundled-tools-under-many-agents-co-182) | CO-182, CO-183 | 2026-12-22 | DESIGN-COMPUTE.md: a new §53, and edits to §7.5, §7.9, §12.4, §21.6, §22.4, §23.4, §25.8, §34.8, §34.17, §35.15, §42.11 and Appendix K; DESIGN.md §5.9 | folded |
-| 3 | [Skills: opened, and helping](#3-skills-opened-and-helping-co-184) | CO-184, CO-185, CO-186 | 2026-12-23 | DESIGN-COMPUTE.md: a new §54, and edits to §18, §18.1, §20.9, §31.4, §31.10, §31.14.1 and §41.19; DESIGN.md §16.7; DESIGN-UI.md T51 and T53; INTEGRATION.md's TMPL-15 and HIMP-7. For the implementer: [SKILL-OPENINGS-HANDOFF.md](SKILL-OPENINGS-HANDOFF.md) | the opening check folded (54.2, 54.4); the rest not folded |
+| 1 | [jj beside git, and one packed store per repo](#1-jj-beside-git-and-one-packed-store-per-repo-co-180) | CO-180, CO-181, and CO-207 as it numbers it (CO-213 since the fold) | 2026-12-22 | DESIGN-COMPUTE.md: a new §52, and edits to §2.4, §7.5, §11.5, §13, §15.1, §34.8, §36.7 and §39.5; DESIGN.md §11.11 and §22.9; DESIGN-DETAILS.md 8.2.11; the `sidecar-git` skill | folded |
+| 2 | [The bundled tools under many agents](#2-the-bundled-tools-under-many-agents-co-182) | CO-182, CO-183, and CO-206 as it numbers it (CO-212) | 2026-12-22 | DESIGN-COMPUTE.md: a new §53, and edits to §7.5, §7.9, §12.4, §21.6, §22.4, §23.4, §25.8, §34.8, §34.17, §35.15, §42.11 and Appendix K; DESIGN.md §5.9 | folded |
+| 3 | [Skills: opened, and helping](#3-skills-opened-and-helping-co-184) | CO-184, CO-185, CO-186, and CO-205 as it numbers it (CO-211) | 2026-12-23 | DESIGN-COMPUTE.md: a new §54, and edits to §18, §18.1, §20.9, §31.4, §31.10, §31.14.1 and §41.19; DESIGN.md §16.7; DESIGN-UI.md T51 and T53; INTEGRATION.md's TMPL-15 and HIMP-7. For the implementer: [SKILL-OPENINGS-HANDOFF.md](SKILL-OPENINGS-HANDOFF.md) | folded |
 | 4 | [Tuning in the app](#4-tuning-in-the-app-co-189) | CO-189, with owner decisions 1136 and 1137 | 2026-12-23 | DESIGN-COMPUTE.md: a new §55, and edits to §2.4 (IC-44), §18.1, §28.6, §31.2, §31.4 and §31.14.1; INTEGRATION.md's TUNE tests; DESIGN-UI.md T49 and a new screen | folded |
 | 5 | [Your own provider keys](#5-your-own-provider-keys-co-190) | CO-190 (owner decision 1136) | 2026-12-23 | DESIGN-COMPUTE.md: a new §56, and edits to the non-goals, §2.8, §6.3, §6.4, §8.12 (Q-GW-4), §9.13, §15.1, §16.4, §30.8, §30.10, §40.13, §46, §47.5 and §47.6; DESIGN-UI.md A6, T4, T7 and T49; the security page and the Bot page of the site | folded |
-| 4 | [Go apps: built and run on every app](#4-go-apps-built-and-run-on-every-app-co-187) | CO-187 to CO-195 as it numbers them (CO-193 to CO-201 since the fold) | 2026-12-24 | DESIGN-COMPUTE.md: a new §58, and edits to §2.4, §7.8, §15.1, §15.2, §20.9 and §42.7; DESIGN.md §4, §13.7, §16, §18.4, §18.8 and §18.10; DESIGN-UI.md; INTEGRATION.md. For the implementer: [GO-APPS-HANDOFF.md](GO-APPS-HANDOFF.md) | folded |
+| 4 | [Go apps: built and run on every app](#4-go-apps-built-and-run-on-every-app-co-187) | CO-187 to CO-195, CO-203 and CO-204 as it numbers them (CO-193 to CO-201, CO-209 and CO-210 since the fold) | 2026-12-24 | DESIGN-COMPUTE.md: a new §58, and edits to §2.4, §7.8, §15.1, §15.2, §20.9 and §42.7; DESIGN.md §4, §13.7, §16, §18.4, §18.8 and §18.10; DESIGN-UI.md; INTEGRATION.md. For the implementer: [GO-APPS-HANDOFF.md](GO-APPS-HANDOFF.md) | folded |
 | 6 | [Git on outside hosts, with the person's own SSH key](#6-git-on-outside-hosts-with-the-persons-own-ssh-key-co-191) | CO-191, with owner decisions 1146, 1147 and 1157 | 2026-12-23 | DESIGN-COMPUTE.md: a new §57, and edits to §13.5, §13.11, §16.3 and §16.4; DESIGN.md §2.6, §2.8, §11.11 and §16.8; INTEGRATION.md's GITH tests; DESIGN-UI.md's page "Git and sign-ins" is still to come | folded |
-| 7 | [ur.io: "Post-AI Privacy", real screens on the products stack, and five features](#7-urio-post-ai-privacy-real-screens-on-the-products-stack-and-five-features) | UI-112 to UI-155 as it numbers them (UI-138 to UI-181 since the fold) | 2026-12-24 | DESIGN-UI.md: "ur.io", "Five features of 2026-12-24", and T1, T3, T43, T46, B6, B18, B25, BR1 and BR2; DESIGN-COMPUTE.md §39.8, §39.11 and §39.12; DESIGN.md §3.7, §12.7 and §15.9; INTEGRATION.md. For the implementer: [SITE-SLICES-HANDOFF.md](SITE-SLICES-HANDOFF.md) | folded |
-| 8 | [Private model tiers](#8-private-model-tiers) | CO-196 to CO-201 as it numbers them (CO-202 to CO-207 since the fold) | 2026-12-24 | DESIGN-COMPUTE.md: a new §59, and edits to §2.8, §4.3, §5.4, §6.4, §7.12, §11.7, §16.4, §21.6, §23.5 and §47.6; DESIGN-UI.md's T86 and the pills; INTEGRATION.md's PMT tests. For the implementer: [MODEL-TIERS-HANDOFF.md](MODEL-TIERS-HANDOFF.md) | folded |
+| 7 | [ur.io: "Post-AI Privacy", real screens on the products stack, and five features](#7-urio-post-ai-privacy-real-screens-on-the-products-stack-and-five-features) | UI-112 to UI-157 as it numbers them (UI-138 to UI-181, UI-191 and UI-192 since the fold) | 2026-12-24 | DESIGN-UI.md: "ur.io", "Five features of 2026-12-24", and T1, T3, T43, T46, B6, B18, B25, BR1 and BR2; DESIGN-COMPUTE.md §39.8, §39.11 and §39.12; DESIGN.md §3.7, §12.7 and §15.9; INTEGRATION.md. For the implementer: [SITE-SLICES-HANDOFF.md](SITE-SLICES-HANDOFF.md) | folded |
+| 8 | [Private model tiers](#8-private-model-tiers) | CO-196 to CO-202 as it numbers them (CO-202 to CO-208 since the fold) | 2026-12-24 | DESIGN-COMPUTE.md: a new §59, and edits to §2.8, §4.3, §5.4, §6.4, §7.12, §11.7, §16.4, §21.6, §23.5 and §47.6; DESIGN-UI.md's T86 and the pills; INTEGRATION.md's PMT tests. For the implementer: [MODEL-TIERS-HANDOFF.md](MODEL-TIERS-HANDOFF.md) | folded |
 
 **The rest of the fold of entries 1 and 2.** The changes for long sessions (CO-187, 2026-12-22) had no entry here. The same fold wrote them into DESIGN-COMPUTE.md §7.6, §7.7, §24.5 and §24.6, with [the LONG tests](INTEGRATION.md#long-1).
 
 **What the fold left open:**
 
-- *Not built, or not in the code yet.* DESIGN-COMPUTE.md's 52.10 and 53.12 list each part. The largest are `ur jj` with its bench and the executed drop's applier.
+- *Not built, or not in the code yet.* DESIGN-COMPUTE.md's 52.10 and 53.12 list each part. The largest is the executed drop's applier. `ur jj` is being built since 2026-12-25.
 - *One edit not made.* Entry 2's "one fetch of a ref at a time on a device, its result shared", for §13.4, was not built, so §13.4 does not say it. DESIGN.md §16.7 says since 2026-12-24 when a hook answers.
 - *A test in part, and one with no entry in INTEGRATION.md.* MANY-1 (200 agents, one log) holds for the log alone. Its test of 200 agents recording tool calls comes with the record's code. MANY-13 (200 agents on one desktop for 10 minutes, no call failing for a device limit, shared waits under 100 ms at p95, text still streaming; on a machine of its own) has no test.
 - *The owner's decision list.* CO-180 to CO-184 and CO-186 to CO-188 are not yet entered as numbered owner decisions in design/source/owner/DECISIONS.md. The next records fold does that, as it did for CO-133 to CO-140.
-- *The recommended answers.* The owner accepted them together on 2026-12-23 (CO-188). They were not answered one by one, so DESIGN-COMPUTE.md marks each "taken under CO-188".
+- *The recommended answers.* The owner accepted them together on 2026-12-23 (CO-188), and answered each by itself a day later (CO-212, CO-213).
 - *One change of the design at the fold.* This file had an executed drop erase from the shared git store. A drop is made only on file-mode refs, which the store does not hold, so §52.2 and JJ-4 say that the store is left alone. A redaction leaves git history alone too (§37.10).
 
 ## 1. jj beside git, and one packed store per repo (CO-180)
@@ -201,7 +218,7 @@ Four reviews read the code at d0761af59 (2026-12-16): git and the workspace, sea
 
 > CO-186: "agree" (2026-12-23), answering "should step 1, the opening check on our own skills, run before launch? I recommend yes."
 
-**Status.** Drafted 2026-12-23. CO-186 decides Q-SKO-1: part B, with 54.2's detector, is built and run before launch. It was built on 2026-12-24 and is folded as [DESIGN-COMPUTE.md §54](DESIGN-COMPUTE.md#54-skills-opened-and-helping). Parts A, C and D wait here for the third pass. The implementer's note is [SKILL-OPENINGS-HANDOFF.md](SKILL-OPENINGS-HANDOFF.md).
+**Status.** Drafted 2026-12-23. CO-186 decides Q-SKO-1: part B, with 54.2's detector, is built and run before launch. It was built on 2026-12-24 and is folded as [DESIGN-COMPUTE.md §54](DESIGN-COMPUTE.md#54-skills-opened-and-helping). Parts A, C and D were folded on 2026-12-25 (CO-205, which is CO-211 there). The implementer's note is [SKILL-OPENINGS-HANDOFF.md](SKILL-OPENINGS-HANDOFF.md).
 
 ### Summary
 
@@ -245,14 +262,7 @@ acumen (arXiv 2612.27552v1) writes and tunes skills for one Python package, and 
 
 #### 54.1 Requirements
 
-| ID | Requirement | From |
-|---|---|---|
-| R-SKO-1 | Every measurement of a skill reports how often it was opened, beside how often the task was solved | CO-184 |
-| R-SKO-2 | A skill that is rarely opened is never judged on its text, and never proposed for removal for that reason | CO-184 |
-| R-SKO-3 | Each skill sidecar ships is opened when a person asks for what it covers, in their own words, and seldom otherwise | CO-184, owner decision 819 |
-| R-SKO-4 | A drafting model may learn which practice runs failed, never what the tests are | Q-HIMP-5 |
-| R-SKO-5 | A command in a draft has run before the draft is measured | CO-184 |
-| R-SKO-6 | Openings in a person's evals stay in their enclave and vault, as the rest of the report does | I-2, R-AMP-7 |
+Folded: DESIGN-COMPUTE.md §54.1 has all six.
 
 #### 54.2 What counts as an opening
 
@@ -262,19 +272,7 @@ Rule files such as AGENTS.md and CLAUDE.md are always read and have no rate, whi
 
 #### 54.3 Part A: openings in every measurement
 
-**Placed, not pasted.** In every arm that measures a skill, the skill sits in the folder where that harness looks for it, and the model decides. The no-skill arm has no copy anywhere in reach.
-
-**The verdict** gains one value, *rarely opened*, for a skill opened in fewer than half of its known runs (Q-SKO-4):
-
-| Difference from no skill | Opened in half its runs or more | Opened in fewer |
-|---|---|---|
-| Clears the margin | Helps | Helps, with "opened in 12 of 36 runs; a clearer description may help more" |
-| Below zero | Hurts | Hurts |
-| Neither | No detectable difference, or costs more for nothing | **Rarely opened.** The text isn't judged, no removal is proposed, and the next draft works on the description |
-
-**Two effects are shown, and only one decides.** The verdict still compares all runs with and without the skill. Beside it the report gives the difference on the runs that opened it, against the no-skill runs of the same tasks. That second figure decides nothing, because the model chose when to open it, so those runs aren't a fair sample.
-
-**The bench** (§18.1, §31.4) reports the same rate for each area skill and each teacher pack skill, by model and strength. A pack that fails to raise goodput because its skills went unopened says so.
+Folded on 2026-12-25: [DESIGN-COMPUTE.md §54.3](DESIGN-COMPUTE.md#543-openings-in-every-measurement).
 
 #### 54.4 Part B: the opening check on our own skills
 
@@ -282,32 +280,11 @@ Folded on 2026-12-24: [DESIGN-COMPUTE.md §54.4](DESIGN-COMPUTE.md#544-the-openi
 
 #### 54.5 Part C: drafts that learn from failures
 
-This changes the drafts of §31.14.1 and §41.19. They stay off until the person turns them on, and a draft still waits for the person's tap.
-
-| Step | Today | Becomes |
-|---|---|---|
-| What the drafting model reads | the practice runs' trajectories and outputs | the same, and for each run: passed or failed, opened or not, and whether it hit a limit. Failed runs come first |
-| What it never reads | tests and results | the tests, their names, their output, and anything about the measuring tasks |
-| What it is asked to fix | the rule or skill | if the skill was opened in fewer than half the practice runs, one of its two drafts changes the description alone. The text is changed only for a failure in a run that opened it |
-| Commands in a draft | not checked | the draft lists the commands its text relies on. Each runs in a fresh snapshot with egress `none`. A draft with a failing command goes back once, then is dropped |
-| Rounds | one | one. The paper's first round gave most of the gain, and each round costs a full measurement |
-
-**Pass or fail can't leak into the result,** because drafts are measured only on tasks the drafting model never saw. That split already exists.
-
-**The author matters as much as the method:** two frontier models given the same evidence reached 93% and 62%. So the bench measures drafting models by how often their drafts help, and the picker suggests by that, not by class alone.
+Folded on 2026-12-25: [DESIGN-COMPUTE.md §54.5](DESIGN-COMPUTE.md#545-drafts-that-learn-from-failures).
 
 #### 54.6 Part D: "Teach your agents this library"
 
-Today evals improve a skill that exists. This writes the first one, for a library, CLI or internal tool the person names in their repository.
-
-1. **The agents try without a skill,** on tasks mined from merged pull requests that touch the library, and on any the person adds with a check.
-2. **The drafting model writes one skill** from the library's source and the failed runs of a quarter of the tasks, by 54.5's rules.
-3. **It is measured on the rest** against no skill, openings included.
-4. **If it helps,** a pull request adds it to the repository's skill folders, and waits for the person's tap. If not, the report says so and nothing is proposed.
-
-- **No task is invented and graded without the person.** The paper wrote its tasks by hand, since generated ones "may reward technically valid but scientifically inappropriate workflows" (p. 16). A model may suggest a task; it counts once the person approves its check.
-- **Too few tasks, no run.** The eval suite gives no verdict on eight tasks or fewer, so with fewer than nine to measure on the preview says so before any spend.
-- **Cost, estimated.** With 24 tasks: 126 runs, about $16 at the paper's price a run, plus the drafting. The paper's whole loop, several rounds, comes to about $61 for one mid-priced model. Coding tasks in a real repository cost more than the paper's, so the preview shows the person's own estimate, and a run past the template's $20 asks once, as now (kind 21).
+Folded on 2026-12-25: [DESIGN-COMPUTE.md §54.6](DESIGN-COMPUTE.md#546-teach-your-agents-this-library).
 
 #### 54.7 Alternatives considered
 
@@ -321,31 +298,15 @@ Those of the opening check are in DESIGN-COMPUTE.md §54.7.
 
 #### 54.8 Decisions proposed
 
-D-SKO-1, D-SKO-2 and D-SKO-4 are folded. D-SKO-2 still has to be built for the eval suite.
-
-| ID | Decision |
-|---|---|
-| D-SKO-3 | The eval suite gains the verdict *rarely opened*, which judges no text and proposes no removal |
-| D-SKO-5 | A drafting model sees which practice runs failed and which opened the skill, never the tests (changes D-HIMP-5) |
-| D-SKO-6 | A draft's commands run before the draft is measured |
-| D-SKO-7 | The eval suite can write a first skill for a library the person names, from failed runs |
+Folded: DESIGN-COMPUTE.md §54.8 has D-SKO-1 to D-SKO-7.
 
 #### 54.9 Questions
 
-Q-SKO-1, Q-SKO-5 and Q-SKO-6 are folded.
-
-- **Q-SKO-2. May a drafting model see which practice runs failed?** *Options:* (a) yes: pass or fail, opened or not, and whether a limit was hit, never the tests; (b) no, as D-HIMP-5 has it. *Recommended:* (a). It is what the paper's gain rests on, and the measuring tasks stay unseen. *Decider:* owner, since it refines Q-HIMP-5.
-- **Q-SKO-3. Is "Teach your agents this library" built?** *Options:* (a) yes, after A and C work; (b) no. *Recommended:* (a). It is the part a person would notice, and small models gain most. *Decider:* owner.
-- **Q-SKO-4. Below what rate is a skill *rarely opened*?** *Options:* half; a third; three quarters. *Recommended:* half. Below it, most of the measurement is of runs the skill never touched. It is a setting, and the first runs may move it.
+Folded. The owner decided every one (CO-205 here, CO-211 in DESIGN-COMPUTE.md §54.9).
 
 #### 54.10 Risks
 
-Those of the opening check are in DESIGN-COMPUTE.md §54.10.
-
-| Risk | Answer |
-|---|---|
-| Pass or fail helps a draft guess the tests | One bit a run, no test names or output, and it is measured on other tasks |
-| A library's skill goes stale as the library changes | The eval suite measures it again when its text, the model or the CLI changes, and monthly |
+Folded: DESIGN-COMPUTE.md §54.10.
 
 #### 54.11 Order
 
@@ -356,29 +317,11 @@ Those of the opening check are in DESIGN-COMPUTE.md §54.10.
 
 ### Changes to the current text
 
-Written against the text as it stands on 2026-12-23, and checked again at the fold. Items 5 and 6, §18.1's bullet in item 3 and DESIGN §16.7's part are made, with the opening check. The rest waits with its part.
-
-1. **§41.19.** The `runs` row gains "a skill is placed where its harness reads skills, never pasted (§54.3)". The `statistics` row gains the opening rate and the difference on opened runs. The `verdict` row gains *rarely opened*. The `drafts` row's "never their tests or results" becomes "with which of them passed and which opened the skill, never their tests (§54.5)". The `acts` row gains "a skill rarely opened gets no removal".
-2. **§31.14.1, "The eval suite's drafts".** The `from` row changes the same way, and a `checked` row gives 54.5's commands. In the table of what each party sees, the drafting model's provider "never sees" the tests, and no longer the results. **D-HIMP-5** follows. The bench's own search is unchanged: its tripwire still stops a checker's output (D-HIMP-11).
-3. **§31.4, per-call rates; §18.1, "Score and cost".** Add "skills opened, by skill". §18.1 gains a bullet for the opening check.
-4. **§31.10, Teacher packs.** After "its body loaded only then", add "each skill's openings counted (§54.3)".
-5. **§20.9.** "a short core, `sidecar`, which every session loads" becomes "which sidecar's Harness puts in every prompt, and an attached harness opens (§54.4)". The description rule gains "in the words a person would use". D-SKILL-14 and DESIGN §16.7 follow. The owner's words in Q-SKILL-6 stay as they are.
-6. **§18, the Integration skills row.** Add the opening check.
-7. **DESIGN-UI T53.** Add "Opened in 31 of 36 runs", "Rarely opened: its text wasn't judged", and "always read" for rule files. **T51** gains the library to teach, for Q-SKO-3.
-8. **INTEGRATION.md.** TMPL-15 and HIMP-7 gain the opening rate in their reports.
+All are made: those of the opening check on 2026-12-24, the others on 2026-12-25.
 
 ### Tests
 
-SKO-1, SKO-4 and SKO-5 gate the opening check, before launch (Q-SKO-1), and are in INTEGRATION.md from [SKO-1](INTEGRATION.md#sko-1) on. The others gate the third pass.
-
-| Test | Priority | It holds when |
-|---|---|---|
-| **SKO-2. An unopened skill isn't blamed** | P0 | A scripted skill that would help is opened in 5 of 36 runs. The verdict is *rarely opened*, with no removal proposed. Opened in all 36, the same skill *helps* |
-| **SKO-3. Placed, not pasted** | P0 | In the skill's arm its text is in the harness's skill folder and absent from the first request. In the no-skill arm it is nowhere the agent can reach |
-| **SKO-6. Drafts see failures, never tests** | P0 | The drafting model's input marks each practice run passed or failed and opened or not. Canaries in the tests' names, text and output, and in every measuring task, never appear |
-| **SKO-7. A draft with a broken command is never measured** | P1 | A draft naming a command that exits non-zero goes back once, then is dropped, and no measuring run is charged for it |
-| **SKO-8. A first skill for a library** | P1 | On a repository with a scripted internal CLI, the no-skill runs come first, one skill is drafted, and a helping one opens a pull request that waits for a tap. With eight tasks to measure on, nothing runs |
-| **SKO-9. Nothing leaves** | P0 | A person's openings and reports reach URnetwork's servers only as ciphertext, and never the bench |
+All are in INTEGRATION.md, [SKO-1](INTEGRATION.md#sko-1) to [SKO-9](INTEGRATION.md#sko-9). SKO-1, SKO-4 and SKO-5 gate the opening check, before launch (Q-SKO-1). The others gate the parts they test.
 
 ### Research
 
@@ -466,7 +409,9 @@ Read on 2026-12-23. No provider was called and no key was used.
 
 > CO-195, on Q-WASM-13, may a Team member who isn't an admin approve a Go app: "Yes, within their access (Recommended)" (2026-12-24)
 
-**Status.** Drafted 2026-12-24, and folded the same day into DESIGN-COMPUTE.md §58. It is part of this release: "include go apps in the release" ([owner decision 1192](DESIGN.md#od-1192)). CO-188 decides that every app builds and runs, and CO-190 that the app sets itself up through a bridge. CO-191 decides Q-WASM-1, and CO-192 decides Q-WASM-2 to Q-WASM-6. Amended the same day for CO-193 (a Go app can follow a folder) and CO-194 (each run has a device and a sidecar of its own), and folded again on 2026-12-25. CO-195 decides Q-WASM-13. The other questions are settled on their recommended answers ([owner decision 1302](DESIGN.md#od-1302)). The implementer's note is [GO-APPS-HANDOFF.md](GO-APPS-HANDOFF.md).
+CO-203 and CO-204, the last answers, are CO-209 and CO-210 in DESIGN-COMPUTE.md, word for word.
+
+**Status.** Drafted 2026-12-24, and folded the same day into DESIGN-COMPUTE.md §58. It is part of this release: "include go apps in the release" ([owner decision 1192](DESIGN.md#od-1192)). CO-188 decides that every app builds and runs, and CO-190 that the app sets itself up through a bridge. CO-191 decides Q-WASM-1, and CO-192 decides Q-WASM-2 to Q-WASM-6. Amended the same day for CO-193 (a Go app can follow a folder) and CO-194 (each run has a device and a sidecar of its own), and folded again on 2026-12-25. CO-195 decides Q-WASM-13. CO-203 and CO-204 decide the rest. No question is open. The implementer's note is [GO-APPS-HANDOFF.md](GO-APPS-HANDOFF.md).
 
 ### Summary
 
@@ -591,11 +536,11 @@ DESIGN-COMPUTE.md §57 holds it, each part under the number it had here. The edi
 
 Its number was 5 in the design as it was handed over. The text below keeps that design's own numbers; the table at the top of this file says what each is now.
 
-**Status.** Drafted 2026-12-24 and folded on 2026-12-25. The owner has answered the questions put to them. Q-UI-112, 116, 120 and 131 stand on their recommended answers ([owner decision 1302](DESIGN.md#od-1302)), and so does Q-UI-117, whose name is still to be reserved or replaced before the page ships.
+**Status.** Drafted 2026-12-24 and folded on 2026-12-25. The owner has answered every question.
 
 ### Where the design is
 
-- **The owner's words** are DESIGN-UI.md's UI-138 to UI-181.
+- **The owner's words** are DESIGN-UI.md's UI-138 to UI-181, UI-191 and UI-192.
 - **Parts A and B,** the privacy page and the stack, are in DESIGN-UI.md under "ur.io". The new stack is drawn in [ui-products-slices.html](design/mocks/ui-products-slices.html), each screen in [design/mocks/slices](design/mocks/slices).
 - **Parts C to G** are DESIGN-UI.md's "Five features of 2026-12-24": Rules in Burner, Bridge's rows and New enclave, a file found by words in an email, "Done with this login", and a deleted address that bounces at once. DESIGN.md §15.9 and §12.7 and DESIGN-COMPUTE.md §39 have their halves of it.
 - **The tests** are INTEGRATION.md's SITE-8 to SITE-10, MAIL-RULE-1, BR-ENC-1, FILE-MAIL-1, FILE-MAIL-2, LOGIN-DONE-1 and BOUNCE-1.
@@ -624,11 +569,11 @@ Its number was 5 in the design as it was handed over. The text below keeps that 
 
 Its number was 6 in the design as it was handed over. The text below keeps that design's own numbers.
 
-**Status.** Drafted 2026-12-24, rewritten the same day for CO-198, and folded on 2026-12-25. The owner's questions are decided. Q-PMT-5 and Q-PMT-6 are settled on their recommended answers ([owner decision 1302](DESIGN.md#od-1302)).
+**Status.** Drafted 2026-12-24, rewritten the same day for CO-198, and folded on 2026-12-25. Every question is decided.
 
 ### Where the design is
 
-DESIGN-COMPUTE.md §59 holds it, each part under the number it had here: 56.3 is 59.3. The owner's words are CO-202 to CO-207 there. The page is DESIGN-UI.md's T86, and the tests are INTEGRATION.md's [PMT tests](INTEGRATION.md#pmt-1).
+DESIGN-COMPUTE.md §59 holds it, each part under the number it had here: 56.3 is 59.3. The owner's words are CO-202 to CO-208 there. The page is DESIGN-UI.md's T86, and the tests are INTEGRATION.md's [PMT tests](INTEGRATION.md#pmt-1).
 
 ### What we had on 2026-12-24
 

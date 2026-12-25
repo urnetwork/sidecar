@@ -346,7 +346,7 @@ Each flow implements the owner decisions its header names (D-ARCH-3, D-ARCH-4). 
    with the DKIM-Signature by this sidecar's own key, each further header record taking a part of its
    own, the last in BDAT also the final QUIT record, the body streaming unopened under §14.5's count
    bound, while in DATA each body record has its own part; DATA proves at most smtp_data_proof_bytes
-   (about 3 MiB on an M1), so a larger message to an MX without CHUNKING gets a DSN before MAIL and a
+   (at most 102,400 octets on any device), so a larger message to an MX without CHUNKING gets a DSN before MAIL and a
    too_large outcome for that recipient domain alone, which CheckSend predicts once the domain's mode
    is known (owner decisions 35, 36, 125; §14.5, D-SMTP-20, D-SMTP-22)
 7  smtpedge forwards each client record only after the proof covering it verifies (§14.5)

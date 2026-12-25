@@ -57,6 +57,15 @@ const mailComponentName = "mail"
 // The sealed directory's file that says mail is on for this device's network.
 const mailEnabledFileName = "enabled.json"
 
+// POST /mail/burned's answer.
+type MailBurnedResult struct {
+	// The statement's labels that DNS refuses mail at now, in the statement's order.
+	Published []string `json:"published"`
+	// Those DNS takes mail at because their burn was taken back: by this statement, or before it and for good where this
+	// device's own burn was.
+	TakenBack []string `json:"taken_back,omitempty"`
+}
+
 // What it holds: one of the two times, the other 0.
 type mailEnabledRecord struct {
 	EnabledTimeMillis int64 `json:"enabled_time_ms,omitempty"`
@@ -149,9 +158,9 @@ type MailBinding struct {
 	// Retires a burner's DKIM selector at its burn (SmtpDkimKeys.Retire, MAIL-M9-03): nil retires nothing here, and
 	// the device that published the selector retires its own once it reads the burn.
 	BurnerSelectors MailBurnerSelectors
-	// Has DNS refuse mail at burned labels for good, answering those it now refuses at (mail_burner_bounce.go): at most
-	// MailBurnedLabelsMaxCount a call. Nil publishes none.
-	PublishBurned func(ctx context.Context, labels []string) ([]string, error)
+	// Has DNS refuse mail at burned labels for good, or with takenBack take it at labels that aren't burned
+	// (mail_burner_bounce.go): at most MailBurnedLabelsMaxCount a call. Nil publishes none.
+	PublishBurned func(ctx context.Context, labels []string, takenBack bool) (*MailBurnedResult, error)
 	// The labels the zone read at this binding refuses mail at, those it shows this device.
 	BouncingLabels []string
 	// §5.4's search, which *Sidecar answers on its installed engine (Sidecar.Search): nil searches nothing, so a mail
@@ -421,6 +430,10 @@ type MailClient struct {
 	imapStores map[Id]*MailImapStore
 	// the member's vault, by mailbox, built at first use over the binding (mail_codes.go)
 	vaults map[Id]*MailVault
+	// the last end of each login that this process ran, or runs, and when it last looked for logins whose time in Trash
+	// ended (mail_login_end.go)
+	loginEnds   map[Id]*MailLoginEndState
+	trashPurged time.Time
 	// whether mail is on: this device's enable, kept in the store, or the network's status as last read
 	enabledLoaded  bool
 	enabledLocally bool
@@ -470,10 +483,11 @@ type MailClient struct {
 	// the receiver's wake for its paired devices' closed apps, on the legs that run a component, made at first use and
 	// closed with the client (mail_remote_wake.go)
 	pairedWake any
-	// when api last answered that DNS refuses mail at a burned label, and until when the next publish waits, under
-	// stateLock (mail_burner_bounce.go)
+	// when api last answered that DNS refuses mail at a burned label, and until when the next publish and the next
+	// take-back wait, under stateLock (mail_burner_bounce.go)
 	burnedKnownTimes map[string]time.Time
 	burnedWaitTime   time.Time
+	takeBackWaitTime time.Time
 }
 
 // The unsubscribe requests this device sends (mail_unsubscribe.go).

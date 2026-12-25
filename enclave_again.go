@@ -379,6 +379,8 @@ func (self *EnclaveLauncher) again(ctx context.Context, id Id) (*EnclaveAgainOff
 	}
 	offer.RegionClaim, offer.HourNanoUsd, offer.ReserveNanoUsd = review.RegionClaim, review.HourNanoUsd, review.ReserveNanoUsd
 	offer.DisclosureVersion = review.DisclosureVersion
+	tier, _ := self.device.enclaveTiers(ctx).of(review.Provider, ComputeLabel(review.Label))
+	offer.Tier = string(tier)
 	switch {
 	case review.NeedsDisclosure || review.DisclosureVersion != accepted.DisclosureVersion:
 		return form(offer, EnclaveFormDisclosure)
@@ -555,7 +557,13 @@ func (self *EnclaveLauncher) Again(ctx context.Context, shown EnclaveAgainOffer,
 	go func() {
 		defer cancel()
 		defer release()
-		ended <- self.launch(launchCtx, spec, reviewed, guard)
+		err := self.launch(launchCtx, spec, reviewed, guard)
+		if start, ok := self.starts.get(id); err != nil && launchCtx.Err() != nil && ok && start.state == EnclaveStartRefused {
+			// nothing waits for the answer any more, so the person isn't asked for one: the caller left, or the device
+			// closes, as the request was on its way
+			err = errors.Join(err, self.withdrawRequest(start.approvalId))
+		}
+		ended <- err
 	}()
 	select {
 	case request := <-filed:
@@ -636,10 +644,18 @@ func (self *EnclaveLauncher) AgainCancel(id Id, origin SidecarActOrigin) error {
 // See AgainCancel. A withdrawn request reads as refused to the launch that waits on it, which ends by itself.
 func (self *EnclaveLauncher) takeBack(id Id) error {
 	start, ok := self.starts.get(id)
-	if !ok || start.state != EnclaveStartRequested || start.approvalId == (Id{}) || self.withdraw == nil {
+	if !ok || start.state != EnclaveStartRequested {
 		return nil
 	}
-	return self.withdraw(start.approvalId)
+	return self.withdrawRequest(start.approvalId)
+}
+
+// Withdraws the request of approvalId, if one was filed.
+func (self *EnclaveLauncher) withdrawRequest(approvalId Id) error {
+	if approvalId == (Id{}) || self.withdraw == nil {
+		return nil
+	}
+	return self.withdraw(approvalId)
 }
 
 // Takes back one request of this device's own, on every device that would have answered it.

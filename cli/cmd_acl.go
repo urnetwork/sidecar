@@ -81,7 +81,7 @@ func init() {
 	registerUrCommand(&urCommand{
 		name:    "acl",
 		usage:   strings.Join(usage, "\n"),
-		summary: "the network's access rules: read, change and test them, and who changed what",
+		summary: "the network's access rules: read, change and test them, a team's own roles, and who changed what",
 		run:     runUrAcl,
 	})
 }

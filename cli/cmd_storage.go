@@ -90,7 +90,7 @@ func runUrStorage(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	case urOptionBool(options, "import"):
 		return runUrStorageImport(ctx, cli, network, urOptionString(options, "<dir>"))
 	case urOptionBool(options, "kept"):
-		return runUrStorageKept(ctx, cli, urOptionString(options, "<network_id>"))
+		return runUrStorageKept(ctx, cli, urOptionString(options, "<id>"))
 	default:
 		return runUrStorageMigrate(ctx, cli, network, urOptionString(options, "--resolve"), urOptionString(options, "<choice>"))
 	}

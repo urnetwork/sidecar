@@ -8,8 +8,9 @@
 // Flatpak's own data, $XDG_STATE_HOME/urnetwork, ~/Documents but on a Mac, and the Documents of the macOS containers
 // network.ur and com.bringyour.urnetwork), itself or in a network space's folder below; or the URnetwork extension in a Chrome,
 // Chromium, Edge or Brave profile, or Firefox's, at a version below hostStoreExtensionCleanVersion, D-SDK-11's first
-// release that stops persisting the token, which stays empty until that release ships, so every version counts. The
-// app's releases need no such constant: one that stops persisting leaves no store, and the host passes by itself, as
+// release that stops persisting the token, which stays empty until that release ships, so every version counts, or at any
+// version while it is turned off: browsers update such an extension too, and what erases the old token runs only in one
+// that is on. The app's releases need no such constant: one that stops persisting leaves no store, and the host passes by itself, as
 // stage 2 asks (TEAM-M3-01). No extension's storage is opened. A value is read only to see that it is not empty: it
 // is never copied, logged or sent, and nothing here reports a path.
 //
@@ -41,9 +42,11 @@ const (
 	// sdk/network_space.go keeps each space at network_spaces/<host>/<environment>/.by
 	hostStoreSpacesDirectory = "network_spaces"
 	// sdk's own bound on an .auth_state file
-	hostStoreMaxByteCount   = 1024 * 1024
-	hostStoreExtensionName  = "urnetwork"
-	hostStoreFirefoxAddonId = "urnetwork@bringyour.com"
+	hostStoreMaxByteCount = 1024 * 1024
+	// a browser's own files, which hold every extension of a profile
+	hostStoreMaxProfileByteCount = 64 * 1024 * 1024
+	hostStoreExtensionName       = "urnetwork"
+	hostStoreFirefoxAddonId      = "urnetwork@bringyour.com"
 	// D-SDK-11's first extension release that persists no readable by_jwt, as dotted numbers: an extension at or
 	// past it holds none. Empty until that release ships, so every version counts (plan-CORE-host-store-refusal
 	// #2). The extension's version is its release's date (2026.12.20), so the number is known only once that release
@@ -204,8 +207,12 @@ func hostAppStoreFound(roots *hostStoreRoots) bool {
 
 // A regular file's bytes, at most hostStoreMaxByteCount, or false when it cannot be read or is larger.
 func readHostStoreFile(path string) ([]byte, bool) {
+	return readHostStoreFileUpTo(path, hostStoreMaxByteCount)
+}
+
+func readHostStoreFileUpTo(path string, maxByteCount int64) ([]byte, bool) {
 	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() || hostStoreMaxByteCount < info.Size() {
+	if err != nil || !info.Mode().IsRegular() || maxByteCount < info.Size() {
 		return nil, false
 	}
 	file, err := os.Open(path)
@@ -213,8 +220,8 @@ func readHostStoreFile(path string) ([]byte, bool) {
 		return nil, false
 	}
 	defer file.Close()
-	content, err := io.ReadAll(io.LimitReader(file, hostStoreMaxByteCount+1))
-	if err != nil || hostStoreMaxByteCount < len(content) {
+	content, err := io.ReadAll(io.LimitReader(file, maxByteCount+1))
+	if err != nil || maxByteCount < int64(len(content)) {
 		clear(content)
 		return nil, false
 	}
@@ -314,20 +321,20 @@ func (self *hostStoreRoots) firefoxProfilesDirectories() []string {
 // naming its add-on id.
 func hostExtensionStoresIn(roots *hostStoreRoots) []SidecarHostCredentialStore {
 	stores := []SidecarHostCredentialStore{}
-	add := func(browser string, version string) {
+	add := func(browser string, version string, off bool) {
 		stores = append(stores, SidecarHostCredentialStore{
-			Kind: hostStoreKindExtension, Browser: browser, Version: hostStoreVersionShown(version), CleanVersion: roots.extensionCleanVersion,
+			Kind: hostStoreKindExtension, Browser: browser, Version: hostStoreVersionShown(version), CleanVersion: roots.extensionCleanVersion, Off: off,
 		})
 	}
 	for _, data := range roots.chromiumUserDataDirectories() {
-		if version, ok := hostChromiumExtensionVersion(data.directory, roots.extensionCleanVersion); ok {
-			add(data.browser, version)
+		if version, off, ok := hostChromiumExtensionVersion(data.directory, roots.extensionCleanVersion); ok {
+			add(data.browser, version, off)
 		}
 	}
 	for _, profiles := range roots.firefoxProfilesDirectories() {
 		for _, profile := range hostChildDirectories(profiles) {
-			if version, ok := hostFirefoxExtensionVersion(filepath.Join(profile, "extensions.json"), roots.extensionCleanVersion); ok {
-				add("Firefox", version)
+			if version, off, ok := hostFirefoxExtensionVersion(filepath.Join(profile, "extensions.json"), roots.extensionCleanVersion); ok {
+				add("Firefox", version, off)
 				break
 			}
 		}
@@ -344,16 +351,54 @@ func hostStoreVersionShown(version string) string {
 }
 
 // The version of URnetwork's extension in the first profile of one browser that has it at a version that persists the
-// token.
-func hostChromiumExtensionVersion(userData string, cleanVersion string) (string, bool) {
+// token, or turned off at one that doesn't, and whether it is the latter.
+func hostChromiumExtensionVersion(userData string, cleanVersion string) (version string, off bool, found bool) {
 	for _, profile := range hostChildDirectories(userData) {
 		for _, extension := range hostChildDirectories(filepath.Join(profile, "Extensions")) {
-			if version, ok := hostExtensionVersionIn(extension); ok && hostExtensionVersionPersists(version, cleanVersion) {
-				return version, true
+			version, ok := hostExtensionVersionIn(extension)
+			if !ok {
+				continue
+			}
+			if hostExtensionVersionPersists(version, cleanVersion) {
+				return version, false, true
+			}
+			if hostChromiumExtensionOff(profile, filepath.Base(extension)) {
+				return version, true, true
 			}
 		}
 	}
-	return "", false
+	return "", false, false
+}
+
+// Whether a Chromium profile's settings give a reason why an extension is off, one that waits for the person to accept a
+// new permission included. The reasons are a list of numbers, and were one number before
+// (chromium's extensions/browser/extension_prefs.cc, kPrefDisableReasons, read on 2026-12-25). Which of the two files
+// holds the extensions' settings depends on the system. A profile without either says nothing.
+func hostChromiumExtensionOff(profile string, extensionId string) bool {
+	for _, name := range []string{"Secure Preferences", "Preferences"} {
+		content, ok := readHostStoreFileUpTo(filepath.Join(profile, name), hostStoreMaxProfileByteCount)
+		if !ok {
+			continue
+		}
+		var preferences struct {
+			Extensions struct {
+				Settings map[string]struct {
+					DisableReasons json.RawMessage `json:"disable_reasons"`
+				} `json:"settings"`
+			} `json:"extensions"`
+		}
+		err := json.Unmarshal(content, &preferences)
+		clear(content)
+		if err != nil {
+			continue
+		}
+		switch string(bytes.Join(bytes.Fields(preferences.Extensions.Settings[extensionId].DisableReasons), nil)) {
+		case "", "null", "0", "[]":
+		default:
+			return true
+		}
+	}
+	return false
 }
 
 // The oldest version of URnetwork's extension under one Chromium extension id's directory, or false when the id is
@@ -438,25 +483,33 @@ func hostManifestExtensionVersion(path string) (string, bool) {
 		strings.Contains(strings.ToLower(manifest.ShortName), hostStoreExtensionName)
 }
 
-// The version of URnetwork's add-on in a Firefox profile's extensions.json, when it persists the token.
-func hostFirefoxExtensionVersion(path string, cleanVersion string) (string, bool) {
-	content, ok := readHostStoreFile(path)
+// The version of URnetwork's add-on in a Firefox profile's extensions.json, when it persists the token or is turned off
+// at one that doesn't, and whether it is the latter.
+func hostFirefoxExtensionVersion(path string, cleanVersion string) (version string, off bool, found bool) {
+	content, ok := readHostStoreFileUpTo(path, hostStoreMaxProfileByteCount)
 	if !ok {
-		return "", false
+		return "", false, false
 	}
 	var extensionList struct {
 		Addons []struct {
 			Id      string `json:"id"`
 			Version string `json:"version"`
+			Active  *bool  `json:"active"`
 		} `json:"addons"`
 	}
 	if json.Unmarshal(content, &extensionList) != nil {
-		return "", false
+		return "", false, false
 	}
 	for _, addon := range extensionList.Addons {
-		if addon.Id == hostStoreFirefoxAddonId && hostExtensionVersionPersists(addon.Version, cleanVersion) {
-			return addon.Version, true
+		if addon.Id != hostStoreFirefoxAddonId {
+			continue
+		}
+		if hostExtensionVersionPersists(addon.Version, cleanVersion) {
+			return addon.Version, false, true
+		}
+		if addon.Active != nil && !*addon.Active {
+			return addon.Version, true, true
 		}
 	}
-	return "", false
+	return "", false, false
 }

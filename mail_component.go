@@ -591,6 +591,9 @@ func (self *MailClient) pass(run *mailComponentRun) bool {
 	if _, err := self.EndRotatedBurners(ctx); err != nil {
 		self.log.Warningf("[mail]rotated labels did not all burn at their end yet: %v", err)
 	}
+	if err := self.purgeTrashedLogins(ctx); err != nil && ctx.Err() == nil {
+		self.log.Warningf("[mail]logins whose time in Trash ended aren't all deleted yet: %v", err)
+	}
 	if binding.BurnerSelectors != nil {
 		// a burn another device made retires this device's selectors for the label too (MAIL-M9-03)
 		if _, err := self.RetireBurnedSelectors(ctx); err != nil {
@@ -600,6 +603,10 @@ func (self *MailClient) pass(run *mailComponentRun) bool {
 	// a burn made offline, by another device or at a rotation's end has DNS refuse its label's mail (mail_burner_bounce.go)
 	if _, err := self.PublishBurnedLabels(ctx); err != nil && ctx.Err() == nil {
 		self.log.Warningf("[mail]burned labels are not all refused in dns yet: %v", err)
+	}
+	// and one that nobody burned, refused at another device's word, takes mail again
+	if _, err := self.TakeBackUnburnedLabels(ctx); err != nil && ctx.Err() == nil {
+		self.log.Warningf("[mail]labels refused in dns by mistake do not all take mail again yet: %v", err)
 	}
 	return true
 }
