@@ -275,8 +275,10 @@ type harnessAgent struct {
 	scheduledModel string
 	running        bool
 	closed         bool
-	closeWorkDone  chan struct{}
-	idle           chan struct{}
+	// closed as its host stops, so that the next daemon takes its run up
+	leftByHost    bool
+	closeWorkDone chan struct{}
+	idle          chan struct{}
 	// agent_settled is out and the run is only leaving, its last record with it, so a prompt waits instead of being
 	// refused (startPromptRun)
 	leaving   bool
@@ -328,6 +330,8 @@ type harnessAgent struct {
 	reopenedQuestions []*harnessQuestionWait
 	// The parked calls a restart takes up, watched once the agent is open (harness_wait_reopen.go).
 	reopenedParks []*harnessParkedCall
+	// Whether the reopened run's record holds a parked call, one that still waits or not.
+	parkedBefore bool
 	// The run's aggregate usage and the meter's elapsed-time clock.
 	meter harnessMeterAccounting
 	// The worker's last response and its turn in the prompt, for a meter with no tool call after it. The turn loop's own.
@@ -1756,7 +1760,7 @@ func (self *harnessAgent) closeAgentWhere(still func() bool) bool {
 		}
 		// A confirmed close can still select this agent while its cleanup runs.
 		self.workCloseReportLocked()
-		self.closed = true
+		self.closed, self.leftByHost = true, hostStops
 		self.closeWorkDone = make(chan struct{})
 		return self.closeWorkDone
 	}()
@@ -1812,6 +1816,20 @@ func (self *harnessAgent) closeAgentWhere(still func() bool) bool {
 	self.lease.release()
 	self.workEnded()
 	return true
+}
+
+// Whether the next daemon takes the agent's run up as this one stops. A run its person closed is closed, though its host
+// began to stop before its work ended.
+func (self *harnessAgent) leftToNextDaemon() bool {
+	closed, left := func() (bool, bool) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.closed, self.leftByHost
+	}()
+	if closed {
+		return left
+	}
+	return self.harness.closesWithHost()
 }
 
 // Keeps the Harness's global views alive if this agent is already closing.

@@ -1700,7 +1700,9 @@ func (self *GkmGroupClient) AttachHints(ctx context.Context, hints *GkmHints) {
 // for any repo. A RepoCreate this device refuses is alarmed once per state and left keying; a race another device won
 // ends this one's creation (ErrGkmGroupFormed), which is no error here. A device that holds no leaf forms nothing.
 // In KeyDelivery mode a tagged creator forms its own repo's group, so the step takes an enclave's agent repos alone,
-// whose creator signs no GroupForm in any mode (DESIGN-COMPUTE §16.6).
+// whose creator signs no GroupForm in any mode (DESIGN-COMPUTE §16.6). A creation of its own that a kill or a lost
+// answer cut short is finished here too, though its group stands: no other device can stage generation 1's deliveries,
+// and gkm takes no other delivery while the repo is keying.
 func (self *GkmGroupClient) FormAgentRepos(ctx context.Context) error {
 	if self.args.ReaderRepoIds == nil {
 		return nil
@@ -1711,9 +1713,14 @@ func (self *GkmGroupClient) FormAgentRepos(ctx context.Context) error {
 	}
 	errs := []error{}
 	for _, repoId := range self.args.ReaderRepoIds() {
-		if _, err := self.repoPins(repoId); err == nil {
+		unfinished, err := self.manager(repoId).createUnfinished()
+		if err != nil {
+			errs = append(errs, err)
 			continue
-		} else if !errors.Is(err, ErrGkmKeyMissing) {
+		}
+		if _, err := self.repoPins(repoId); err == nil && !unfinished {
+			continue
+		} else if err != nil && !errors.Is(err, ErrGkmKeyMissing) {
 			errs = append(errs, err)
 			continue
 		}
@@ -1740,14 +1747,16 @@ func (self *GkmGroupClient) FormAgentRepos(ctx context.Context) error {
 		if !agentRepo.Form {
 			continue
 		}
-		signed, err := self.serviceForm(ctx, repoId, Id{})
-		if err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		if signed != nil {
-			// formed already: this device joins by its Welcome
-			continue
+		if !unfinished {
+			signed, err := self.serviceForm(ctx, repoId, Id{})
+			if err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			if signed != nil {
+				// formed already: this device joins by its Welcome
+				continue
+			}
 		}
 		repo := state.Repo(repoId)
 		groupArgs := &GkmCreateGroupArgs{NetworkId: self.args.NetworkId, RepoId: repoId, Kind: repo.GetKind()}

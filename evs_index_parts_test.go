@@ -103,6 +103,9 @@ func (self *testEraseWorld) completed(id Id) int {
 	return count
 }
 
+// Documents past one part's count are cut into parts that list each of them once, the last kept for the erasure's own
+// files. The erasure reads done only once those are rewritten, no event names a part, and asked again it does
+// nothing.
 func TestIndexCutPartsListsEveryDocument(t *testing.T) {
 	ctx := context.Background()
 	erasureId := evsTestId("erasure")
@@ -331,6 +334,8 @@ func TestIndexResumeCutsNoEndedPartAgain(t *testing.T) {
 	ctx := context.Background()
 	erasureId := evsTestId("erasure")
 	world := testNewEraseWorld()
+	// either of the devices may erase
+	world.admins = append(world.admins, evsTestId("laptop"), evsTestId("desktop"))
 	indexes := []int{0, 1, 2, 3, 4, 5, 6, 7}
 	slices.SortFunc(indexes, func(a int, b int) int { return compareIndexKeys(testIndexId("d", a), testIndexId("d", b)) })
 	documents := []*IndexCutDocument{}
@@ -387,12 +392,12 @@ func TestIndexErasePartsReadFromTheErasureRef(t *testing.T) {
 		erases []erase
 		want   indexErasePartProgress
 	}{
-		{erases: []erase{{whole, false, true}}},
-		{erases: []erase{{whole, false, true}, {first, false, false}}, want: indexErasePartProgress{lastMs: 7}},
-		{erases: []erase{{whole, false, true}, {first, true, false}, {second, true, false}, {first, true, false}}, want: indexErasePartProgress{ended: true, through: 0x9000_0000, lastMs: 7}},
-		{erases: []erase{{whole, false, true}, {second, true, false}, {whole, false, false}}, want: indexErasePartProgress{ended: true, through: 0x9000_0000, lastMs: 7}},
-		{erases: []erase{{whole, false, true}, {second, true, false}, {whole, false, true}}, want: indexErasePartProgress{lastMs: 7}},
-		{erases: []erase{{whole, false, true}, {indexErasurePartId(other, 9), true, false}, {other, false, true}}},
+		{erases: []erase{{id: whole, noted: true}}},
+		{erases: []erase{{id: whole, noted: true}, {id: first}}, want: indexErasePartProgress{lastMs: 7}},
+		{erases: []erase{{id: whole, noted: true}, {id: first, complete: true}, {id: second, complete: true}, {id: first, complete: true}}, want: indexErasePartProgress{ended: true, through: 0x9000_0000, lastMs: 7}},
+		{erases: []erase{{id: whole, noted: true}, {id: second, complete: true}, {id: whole}}, want: indexErasePartProgress{ended: true, through: 0x9000_0000, lastMs: 7}},
+		{erases: []erase{{id: whole, noted: true}, {id: second, complete: true}, {id: whole, noted: true}}, want: indexErasePartProgress{lastMs: 7}},
+		{erases: []erase{{id: whole, noted: true}, {id: indexErasurePartId(other, 9), complete: true}, {id: other, noted: true}}},
 	} {
 		if parts := indexEraseParts(check.erases, whole, read); parts != check.want {
 			t.Fatalf("%+v read %+v", check.erases, parts)

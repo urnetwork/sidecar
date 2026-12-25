@@ -21,6 +21,7 @@ type testAclEnclaveTeam struct {
 	features                              AuthFeature
 }
 
+// That Team compiled, builder's enclave admitted.
 func newTestAclEnclaveTeam(t *testing.T) *testAclEnclaveTeam {
 	t.Helper()
 	world := newAclCompileWorld("compute enclave")
@@ -50,6 +51,7 @@ func (self *testAclEnclaveTeam) admit(label string) Id {
 	return id
 }
 
+// The verified row of sidecarId.
 func (self *testAclEnclaveTeam) row(sidecarId Id) *bridge.SidecarRow {
 	index := slices.IndexFunc(self.world.sidecars, func(row *bridge.SidecarRow) bool { return Id(row.SidecarId) == sidecarId })
 	return self.world.sidecars[index]

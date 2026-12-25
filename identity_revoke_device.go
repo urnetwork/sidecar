@@ -62,13 +62,14 @@ import (
 // A key id RevokeDevice was asked to revoke that the plan does not list.
 var ErrSidecarRevokeKey = errors.New("the key is no key item of the plan")
 
-// What a landed revocation hands on. KEYS installs the commit (KEYS-M2-21) and §6's HeadStopState the tracking; with
-// none installed the revocation still lands, and any writer leaf commits the Removes (§7.10's commit).
+// What a landed revocation hands on beside the tracking the Sidecar's own HeadStopState always gets (trackRevocation).
+// KEYS installs the commit (KEYS-M2-21); with none installed the revocation still lands, and any writer leaf commits the
+// Removes (§7.10's commit).
 type SidecarRevokeEffects interface {
 	// Commits this device's Removes of the revoked sidecar's leaves, in the config and directory groups by rotation
 	// alone where this device is wrapped, from the revocation's entry.
 	CommitRevocation(ctx context.Context, sidecarId Id, entry *bridge.AuthPin) error
-	// Shows the revocation at position unwitnessed until a HeadCheck peer holds it (HeadStopState.TrackRevocation).
+	// Told once this device's Removes for the revocation at position have been tried.
 	TrackRevocation(position uint64)
 }
 
@@ -168,6 +169,7 @@ func (self *Sidecar) runRevokeEffects(ctx context.Context, sidecarId Id, entry *
 		}
 		effects.TrackRevocation(entry.GetVersion())
 	}
+	self.trackRevocation(entry.GetVersion())
 	self.saveBridgeBlockAfter(ctx, entry)
 	testHookBarrier("identity.revoke.effects.after", sidecarId.String())
 }
@@ -665,7 +667,9 @@ func (self *Sidecar) PreviewApprovalRevoke(approvalId Id) (*DeviceRevokePlan, er
 	}
 	derivation.cloudScope = cloudScope
 	self.keepRevokePreview(derivation)
-	return self.previewCloudRevoke(self.ctx, derivation), nil
+	plan := self.previewCloudRevoke(self.ctx, derivation)
+	plan.Items = append(plan.Items, self.previewInboxKeys(self.ctx, plan)...)
+	return plan, nil
 }
 
 // The plan of an alarm item's revoke answer: compromise, from the position the alarm fixed.

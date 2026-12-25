@@ -2,6 +2,9 @@
 
 package sidecar
 
+// How often a fetch of a run's bodies, and a sync of its entries, ask evs: a log is walked once, a segment read once,
+// and no search tries numbers its path already gives (BOT-7, DUE-18).
+
 import (
 	"errors"
 	"fmt"
@@ -26,6 +29,7 @@ func testRecordBodyStream(t *testing.T) (*evsTestWorld, *RecordEvsStreams) {
 	return world, testRecordHistoryReader(t, world, newEvsTestStore(t), 100)
 }
 
+// The text of the nth sealed body.
 func testRecordBodyText(n int) string { return fmt.Sprintf("the sealed body of entry %d", n) }
 
 // Reads the nth body, which push version made, and holds it to what was pushed.
@@ -46,7 +50,7 @@ func testRecordBodyRead(t *testing.T, world *evsTestWorld, streams RecordStreams
 }
 
 // A run's bodies cost one walk of their stream: the first body of a fetch reads the log, and no later one does, where
-// a ReadBody on its own reads it every time. A long run took a walk a body, and so its bodies times its pushes.
+// a ReadBody on its own reads it every time, which over a long run is its bodies times its pushes.
 func TestRecordBodyReadsWalkAStreamOnce(t *testing.T) {
 	world, streams := testRecordBodyStream(t)
 	for n := 1; n <= 4; n += 1 {
@@ -124,8 +128,8 @@ func TestRecordBodyReadsAskAgainOnAFreshWalk(t *testing.T) {
 	}
 }
 
-// The bodies of one push lie in one segment, which evs sends whole for any of them: a fetch asks for it once, where it
-// asked once a body, and a run of a hundred turns took another device over half a minute to open (BOT-7). It holds the
+// The bodies of one push lie in one segment, which evs sends whole for any of them, so a fetch asks for it once. Asked
+// for once a body, a run of a hundred turns takes another device over half a minute to open (BOT-7). A fetch holds the
 // last body's segment alone, and none once it ends.
 func TestRecordBodyReadsFetchASegmentOnce(t *testing.T) {
 	world := testRecordWriterHistory(t)
@@ -177,7 +181,7 @@ func TestRecordBodyReadsHoldToAnErasure(t *testing.T) {
 }
 
 // A body's own path gives its tokens, so its read searches for no file's number: the search tries every number up to a
-// file's own, two thousand and more tokens a body late in a leaf, and each body of a long run was slower than the last.
+// file's own, two thousand and more tokens a body late in a leaf, and slower with each body of a long run.
 func TestRecordBodyReadsSearchForNoNumber(t *testing.T) {
 	const n = recordStreamLeafEntryCount - 1
 	world := testRecordWriterHistory(t)
@@ -229,8 +233,8 @@ func TestRecordStreamFetchesASegmentOnce(t *testing.T) {
 	}
 }
 
-// The entry files of one push share its slot and its segment, and a sync asks for both in one round. It asked for the
-// slot again for each file, so the record of an agent with 500 helpers took another device a minute to read (DUE-18).
+// The entry files of one push share its slot and its segment, and a sync asks for both in one round. With the slot asked
+// for again for each file, the record of an agent with 500 helpers takes another device a minute to read (DUE-18).
 func TestRecordStreamReadsAPushTogether(t *testing.T) {
 	const count = 40
 	for _, together := range []int{DefaultRecordEvsStreamsSettings().StreamTogetherCount, count / 4, 0} {

@@ -100,6 +100,7 @@ type parkedTestLock struct {
 	stateLock sync.Mutex
 }
 
+// Holds the lock for an instant, under a name of its own.
 func (self *parkedTestLock) take() {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

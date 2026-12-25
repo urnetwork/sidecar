@@ -141,6 +141,7 @@ func TestProgramImportApprovalRefusals(t *testing.T) {
 // The import a removed enclave runs, as this device's own copy of the person's vault names it.
 type testApprovalImportNames map[Id]string
 
+// The import recorded for enclaveId, "" for none.
 func (self testApprovalImportNames) ApprovalImportName(_ context.Context, enclaveId Id) string {
 	return self[enclaveId]
 }

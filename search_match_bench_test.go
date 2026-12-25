@@ -5,13 +5,12 @@
 package sidecar
 
 import (
-	"math/rand"
 	"testing"
 )
 
 // A shard near its cap: documents of 120 words' worth of trigrams over a vocabulary, a few keys common to many.
 func benchmarkMatchSource(b *testing.B) *searchPartitionSource {
-	random := rand.New(rand.NewSource(1))
+	random := testIndexRandom(1)
 	documents := []*indexShardDocument{}
 	for index := range 2500 {
 		keys := testRandomKeys(random, 120, 0x616100, 6000)

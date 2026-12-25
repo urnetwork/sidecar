@@ -12,6 +12,7 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest/importharness"
 )
 
+// Gives sidecar's own tests the stand-in program of a package that imports sidecar, which they cannot.
 func init() {
 	sidecar.NewHarnessDrivenProgramForTest = func(args *sidecar.HarnessDrivenProgramArgsForTest) sidecar.HarnessDrivenProgramForTest {
 		program := &importharness.Program{Name: args.Name, Own: args.Own}

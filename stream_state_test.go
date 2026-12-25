@@ -606,49 +606,75 @@ func TestStreamEarlyDataBounds(t *testing.T) {
 	}
 }
 
-// A reset from a peer that no longer holds the stream names no final size: it ends a stream that still owes something
-// with the code it carries, whatever arrived before, and leaves one whose every byte is here and whose half is closed to
-// its reader, which loses nothing.
+// A reset from a peer that no longer holds the stream names no final size. It ends a stream whose bytes from the peer are
+// not all here, whatever arrived before, with the code it carries. Where the peer had closed and every byte of it is here,
+// the reader keeps them and then io.EOF, read before the reset or not, and a write answers the code.
 func TestStreamResetByAPeerThatHoldsNoSuchStream(t *testing.T) {
 	forgotten := streamFrames{reset: &protocol.StreamReset{
 		Code:        uint32(protocol.StreamResetCode_RST_PEER_TIMEOUT),
 		FinalOffset: streamFinalOffsetUnknown,
 	}}
 	sent := testStreamBytes(3000)
-	for _, closes := range []struct {
-		opener   bool
-		acceptor bool
-	}{{}, {opener: true}, {acceptor: true}, {opener: true, acceptor: true}} {
+	isTimeout := func(err error) bool {
+		var resetErr *streamResetError
+		return errors.As(err, &resetErr) && resetErr.code == protocol.StreamResetCode_RST_PEER_TIMEOUT && !resetErr.local
+	}
+	for _, c := range []struct {
+		openerCloses   bool
+		acceptorCloses bool
+		// the acceptor took every byte before the reset, and had not come back for the end
+		readBefore bool
+	}{{}, {openerCloses: true}, {openerCloses: true, readBefore: true}, {acceptorCloses: true}, {openerCloses: true, acceptorCloses: true}} {
 		pair := newTestOpenStreamPair(t, testStreamSettings())
 		testStreamSend(t, pair.opener, pair.acceptor, sent)
-		if closes.opener {
+		if c.openerCloses {
 			frames, _ := pair.opener.closeWrite()
 			testStreamDeliver(t, pair.acceptor, frames)
 		}
-		if closes.acceptor {
+		if c.acceptorCloses {
 			frames, _ := pair.acceptor.closeWrite()
 			testStreamDeliver(t, pair.opener, frames)
 		}
-		finished := closes.opener && closes.acceptor
+		finished := c.openerCloses && c.acceptorCloses
 		if probe := pair.acceptor.probe(); (probe == nil) != finished {
-			t.Errorf("closes %+v: asked with %v", closes, probe)
+			t.Errorf("%+v: asked with %v", c, probe)
+		}
+		got := []byte{}
+		if c.readBefore {
+			buffer := make([]byte, len(sent))
+			_, n, err := pair.acceptor.read(buffer)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got = append(got, buffer[:n]...)
 		}
 		_, err := testStreamDeliver(t, pair.acceptor, forgotten)
-		if finished {
-			if got := testStreamDrain(t, pair.acceptor, pair.opener); err != nil || !bytes.Equal(got, sent) {
-				t.Errorf("read %d B of the %d that had arrived: %v", len(got), len(sent), err)
+		if !c.openerCloses {
+			if !isTimeout(err) {
+				t.Errorf("%+v: %v", c, err)
+			}
+		} else {
+			if err != nil {
+				t.Errorf("%+v: the reset took what had arrived: %v", c, err)
+			}
+			if probe := pair.acceptor.probe(); probe != nil {
+				t.Errorf("%+v: asked again with %v", c, probe)
+			}
+			_, _, writeErr := pair.acceptor.write([]byte("late"))
+			_, closeErr := pair.acceptor.closeWrite()
+			if !c.acceptorCloses && (!isTimeout(writeErr) || !isTimeout(closeErr)) {
+				t.Errorf("%+v: a write answers %v and a close %v", c, writeErr, closeErr)
+			}
+			got = append(got, testStreamDrain(t, pair.acceptor, pair.opener)...)
+			if !bytes.Equal(got, sent) {
+				t.Errorf("%+v: read %d B of the %d that had arrived", c, len(got), len(sent))
 			}
 			if _, _, err := pair.acceptor.read(make([]byte, 1)); err != io.EOF {
-				t.Errorf("past the last byte: %v", err)
+				t.Errorf("%+v: past the last byte: %v", c, err)
 			}
-			continue
-		}
-		var resetErr *streamResetError
-		if !errors.As(err, &resetErr) || resetErr.code != protocol.StreamResetCode_RST_PEER_TIMEOUT || resetErr.local {
-			t.Errorf("closes %+v: %v", closes, err)
 		}
 		if committed := pair.acceptor.credit.committed(); committed != 0 {
-			t.Errorf("closes %+v: %d B still committed", closes, committed)
+			t.Errorf("%+v: %d B still committed", c, committed)
 		}
 	}
 }

@@ -585,7 +585,9 @@ cancel      an approver signs ApprovalCancel{approval_id}, delivered like a deci
             request's bytes (a harness's denial is the requesting sidecar's own, its member named or not, and a
             member may cancel what a sidecar of theirs asked, also once another approved it): the approvers go on
             listing the request, and the daemon alarms bad_decision and reads the answers after it, each cancel
-            until one counts; a device whose member's cancel would count for nothing files none
+            until one counts; while the approvals it keeps do not make the set, a cancel of any member the
+            request names counts, and one read together with the approval it takes away leaves no use between
+            them; a device whose member's cancel would count for nothing files none
 expiry      a local use is reserved until not_after and completes until not_after + 10 min; a server-gated
             use is reserved until not_after - 60 s, a first presentation past not_after (server time) is
             refused, and a replay gets its stored result while the row lasts; past these, a retry only reconciles
@@ -2190,7 +2192,9 @@ message DirectoryErasureRequest {           // body of a RecordEntry kind erasur
             denied, naming the denial alone; after a crash, at its restart and at each directory sync, the device
             resumes from each unfinished ledger's highest step with the same signed bytes and push ids, filing,
             appending or rewriting only what is missing, until the notice names its decision or is gone, keeping
-            the row until not_after + 1 d (path rules' repair row)
+            the row until not_after + 1 d (path rules' repair row); a RepoGrant or EvsShare that the log refuses, or
+            whose own not_after passed before it landed, never lands: a refused row ends that decision, its bytes are
+            filed no more, and the person is asked about the request anew, to approve it with another or to deny it
 5 receipt   the requester's devices lease each pending notice's own path, q/<h>/<tgt>/<rid> (§11.10), so each
             rewrite hints them and, from M8, wakes a phone; at decided they read that version and, by its
             DecisionRefs, the one or two decision entries it names, each a head read of its decider's stream at
