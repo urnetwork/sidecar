@@ -44,8 +44,9 @@ type testSupportService struct {
 	refusedCount int
 	// the posts whose entry the service makes and whose answer is lost, answered 503
 	loseAnswerNext int
-	// the lookups by client_ref answered 503
+	// the lookups by client_ref answered 503, and the status every other one is refused with while it is set
 	failLookupNext int
+	refuseLookup   int
 	nextEntry      int
 	entries        map[string]string
 	events         []*SupportServiceEvent
@@ -116,6 +117,10 @@ func (self *testSupportService) entries_(writer http.ResponseWriter, request *ht
 		if 0 < self.failLookupNext {
 			self.failLookupNext -= 1
 			http.Error(writer, "unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		if self.refuseLookup != 0 {
+			http.Error(writer, `{"error":"refused"}`, self.refuseLookup)
 			return
 		}
 		clientRef := request.URL.Query().Get("client_ref")

@@ -1500,7 +1500,7 @@ func (self *SupportClient) post(owner supportWriteOwner, item *supportOutboxItem
 		if waitErr != nil {
 			return
 		}
-		givenUp := !supportServiceRetryable(err) && SupportRefusalOf(err) != SupportRefusalNoHost || held.Over(now)
+		givenUp := !supportServiceRetryable(err) && SupportRefusalOf(err) != SupportRefusalNoHost && !errors.Is(err, errSupportArrivalUnknown) || held.Over(now)
 		self.log.Event(SupportLogCodeSupportPostFailed, SupportLogFieldPostResult(result), SupportLogFieldAttempts(int64(attempts)))
 		if givenUp && item.Auto != nil {
 			// nobody waits for it, so it is dropped and no one is told (FEEDBACK-SYSTEM.md section 11)
@@ -1564,15 +1564,22 @@ func (self *SupportClient) post(owner supportWriteOwner, item *supportOutboxItem
 	self.noteSent(owner, records, item, answer)
 }
 
+// Support did not say whether it holds a message, since its limit on reads refused the question: it is asked again later.
+var errSupportArrivalUnknown = errors.New("support has not said whether it holds the message")
+
 // What support answers of a message that is refused now for what the person hid, and that an earlier try may have brought
 // there, its answer lost. Where support holds its words they cannot stay here any more, and a message shown as not sent
 // would tell the person that they had: it is taken as posted, and only what a file of it holds is refused still. refused
-// is the answer where support holds nothing. While support cannot be asked the message waits, and nothing of it leaves.
+// is the answer where support holds nothing. While support cannot be asked, or answers no more questions for now, the
+// message waits, and nothing of it leaves.
 func (self *SupportClient) arrived(owner supportWriteOwner, item *supportOutboxItem, host string, token string, refused error) (*supportEntryAnswer, error) {
 	answer, err := self.service.lookup(self.ctx, host, token, item.ClientRef)
 	switch {
 	case err != nil && supportServiceRetryable(err):
 		return nil, err
+	case supportServiceResultOf(err) == SupportLogPostResultRateLimited:
+		// a limit on what this device asks, which every other one of its reads counts in too, says nothing of the message
+		return nil, errors.Join(errSupportArrivalUnknown, err)
 	case err != nil || answer == nil:
 		return nil, refused
 	}

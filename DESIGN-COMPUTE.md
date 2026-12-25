@@ -10804,7 +10804,8 @@ secrets     the record's redaction patterns (DESIGN §16.7) with the person's re
             meanwhile asks for nothing.
             A person's enumerated report has no words, and goes unscanned.
             One an earlier try may have brought to support, its answer lost, is asked about there by its client_ref and
-            taken as posted where support holds it; only what a file of it holds is refused then.
+            taken as posted where support holds it; only what a file of it holds is refused then. It waits while
+            support does not say, its limit on reads (28.14) among the reasons.
             While the scan cannot be made the message waits, hold scan_unavailable.
             Before the scan of what waited a minute the list takes what the person decided on their other devices, from a
             read of their vault that began within ShareRetryTimeout, waiting HistorySyncTimeout at most.

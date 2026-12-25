@@ -376,6 +376,48 @@ func TestSupportScanKnowsAMessageSupportHoldsAlready(t *testing.T) {
 	}
 }
 
+// Support's limit on what a device asks says nothing of a message that may have reached it: the message is not shown as not
+// sent for it, and waits until support answers. Under a refusal that no wait mends it is not sent.
+func TestSupportScanAsksAgainWhereSupportAnswersNoMoreQuestions(t *testing.T) {
+	const hidden = "blue-harbor-4417"
+	for _, c := range []struct {
+		name   string
+		status int
+		state  string
+		hold   SupportHold
+	}{
+		{name: "over the limit", status: http.StatusTooManyRequests, state: "sending"},
+		{name: "refused", status: http.StatusBadRequest, state: "not_sent", hold: SupportHoldSecret},
+	} {
+		func() {
+			defer nameTestCase(t, c.name)()
+			world := newTestSupportWorld(t)
+			world.service.loseAnswerNext = 1
+			sent, err := world.send(testSupportPersonArgs("the sync stops at " + hidden))
+			if err != nil {
+				t.Fatal(err)
+			}
+			world.pass()
+			world.hide(hidden)
+			world.service.refuseLookup = c.status
+			world.clock.advance(world.client.settings.RetryMaxInterval)
+			world.pass()
+			if message := testSupportOutboxMessage(world.outbox(), sent.ClientRef); message == nil || message.State != c.state || message.Hold != c.hold {
+				t.Fatalf("while support does not say what it holds the message is %+v", message)
+			}
+			if c.state != "sending" {
+				return
+			}
+			world.service.refuseLookup = 0
+			world.clock.advance(world.client.settings.RetryMaxInterval)
+			world.pass()
+			if message := testSupportOutboxMessage(world.outbox(), sent.ClientRef); message != nil || len(world.service.snapshot()) != 1 {
+				t.Fatalf("a message support holds is %+v after %d posts", message, len(world.service.snapshot()))
+			}
+		}()
+	}
+}
+
 // A person's enumerated report holds nobody's words, so it goes from a device whose list does not read, which may be what it
 // reports.
 func TestSupportReportGoesWithNoListToAsk(t *testing.T) {
