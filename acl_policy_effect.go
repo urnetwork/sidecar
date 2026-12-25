@@ -94,6 +94,7 @@ type AclPolicyEffect struct {
 	Ports []string `json:"ports,omitempty"`
 }
 
+// Something of a save that the person should think of twice.
 type AclPolicyWarning struct {
 	// an AclPolicyWarn* value
 	Id string `json:"id"`
@@ -137,6 +138,7 @@ type aclPolicyEffectKey struct {
 	ports    string
 }
 
+// One rule that lets people ask, as the comparison reads it.
 type aclPolicyEffectAsk struct {
 	row *protocol.AclRequestRule
 	// its approvers, with what they approve
@@ -267,6 +269,7 @@ type aclPolicyEffectPorts struct {
 	ranges []AclPortRange
 }
 
+// Opens ranges beside those that are open. None is every port.
 func (self *aclPolicyEffectPorts) add(ranges []AclPortRange) {
 	if len(ranges) == 0 {
 		self.all = true
@@ -274,6 +277,7 @@ func (self *aclPolicyEffectPorts) add(ranges []AclPortRange) {
 	self.ranges = append(self.ranges, ranges...)
 }
 
+// Whether nothing is open.
 func (self *aclPolicyEffectPorts) none() bool {
 	return !self.all && len(self.ranges) == 0
 }
@@ -317,6 +321,7 @@ type aclPolicyEffectClass struct {
 	asks [2]aclPolicyEffectAsked
 }
 
+// Whether the class reaches something else after the save than before.
 func (self *aclPolicyEffectClass) moves() bool {
 	return !slices.Equal(self.bits[0], self.bits[1]) || !slices.Equal(self.via[0], self.via[1])
 }
@@ -357,6 +362,7 @@ func (self *aclPolicyComparison) numbered(side int, set aclBits) aclBits {
 	return numbered
 }
 
+// The ports that the rules of one side open between an asker and what it asks.
 func (self *aclPolicyComparison) opened(side int, asker aclBits, asked aclBits, allowed aclBits) aclPolicyEffectPorts {
 	ports := aclPolicyEffectPorts{}
 	for w := range asker {
