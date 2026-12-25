@@ -151,6 +151,42 @@ func TestHarnessRemoteChildSettlement(t *testing.T) {
 	}
 }
 
+// A child whose time ran out says so in this device's log, as its parent is told only that no usable answer came. One
+// that the person stopped, or whose parent ended, gives no reason (DESIGN-COMPUTE 35.16).
+func TestHarnessRemoteChildOutOfTime(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		advance time.Duration
+		undated bool
+		end     func(child *HarnessRemoteChild, endParent context.CancelFunc)
+		told    bool
+	}{
+		{name: "out of time", advance: time.Hour, told: true},
+		{name: "in time", advance: time.Hour - time.Second},
+		{name: "without a deadline", advance: time.Hour, undated: true},
+		{name: "stopped", advance: time.Hour, end: func(child *HarnessRemoteChild, _ context.CancelFunc) { child.Cancel() }},
+		{name: "with its parent ended", advance: time.Hour, end: func(_ *HarnessRemoteChild, endParent context.CancelFunc) { endParent() }},
+	} {
+		clock := newHarnessTestClock()
+		life, endParent := context.WithCancel(t.Context())
+		child := &HarnessRemoteChild{
+			parent: &harnessAgent{harness: &Harness{clock: clock}, lifeCtx: life},
+			offer:  &harnessChildOffer{Deadline: clock.Now().Add(time.Hour)}, cancel: func() {}, done: make(chan struct{}),
+		}
+		if c.undated {
+			child.offer.Deadline = time.Time{}
+		}
+		clock.Advance(c.advance)
+		if c.end != nil {
+			c.end(child, endParent)
+		}
+		if err := child.outOfTime(); (err != nil) != c.told {
+			t.Errorf("a child %s: %v", c.name, err)
+		}
+		endParent()
+	}
+}
+
 // A tainted run's launch into the member's own enclave, held to the daemon's credentials: an ordinary one names no rule
 // that asks, and one that carries a credential, or whose credentials do not read, is the person's.
 func TestHarnessRemoteChildSendReadsTheDaemonsCredentials(t *testing.T) {
