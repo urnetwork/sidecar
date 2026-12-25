@@ -400,7 +400,7 @@ func TestNewEnclaveWaitsForTheTiersPage(t *testing.T) {
 	test := newTestEnclaveAgain(t)
 	test.seed(t, "build-box", nil)
 	check := test.launch.check
-	test.launch.check = func(context.Context, string) (*ComputeDisclosureVerdict, error) {
+	test.launch.check = func(context.Context, string, string) (*ComputeDisclosureVerdict, error) {
 		return nil, &DisclosureRequiredError{Id: enclaveTiersDisclosureId, Scope: ComputeDisclosureScopePerson}
 	}
 	offer := test.offer(t, "")

@@ -74,6 +74,7 @@ var computeNetworkDisclosureFamilies = []ComputeDisclosureFamily{
 	ComputeDisclosureFamilyInference,
 	ComputeDisclosureFamilyListeners,
 	ComputeDisclosureFamilySupport,
+	ComputeDisclosureFamilyModels,
 }
 
 // Why an entry of the network's block is not taken (ComputeNetworkDisclosure.Refusal).
@@ -104,7 +105,7 @@ var (
 	ErrNetworkDisclosureRefused = errors.New("the network's acknowledgment of a disclosure is made only by an Owner's or Admin's own act on an approval-capable device that runs the network's config writer, never through MCP, a hook, a harness, a run or a server")
 	// The id is of a family the network's acknowledgment does not cover (the file header's covers row). Nothing was
 	// signed or saved.
-	ErrNetworkDisclosureUncovered = errors.New("the network's acknowledgment covers web search, inference, listeners:publish and support:urnetwork alone")
+	ErrNetworkDisclosureUncovered = errors.New("the network's acknowledgment covers the privacy tiers' page, web search, inference, listeners:publish and support:urnetwork alone")
 	// The edit would change what the network's document compiles to, which an acknowledgment never does. Nothing was
 	// saved.
 	ErrNetworkDisclosureRowsChanged = errors.New("the acknowledgment would change the network's rows, so it was not saved")
