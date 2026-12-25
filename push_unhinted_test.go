@@ -247,6 +247,40 @@ func TestPushFeedLooksAgainAfterATimeWithoutHints(t *testing.T) {
 			want: map[string]int{repo: 1, PushTopicCompute: 1},
 		},
 		{
+			name: "a tab turned away for less than an hour, all it had seen hinted again",
+			away: func(world *unhintedTestWorld) {
+				world.setUnhinted(true)
+				world.pass(20 * time.Second)
+				world.setUnhinted(false)
+				world.versions = map[string]uint64{PushTopicCore: 2, repo: 8}
+				world.pass(40 * time.Minute)
+			},
+			look: func(world *unhintedTestWorld) { world.setUnhinted(true) },
+			want: map[string]int{repo: 1, PushTopicCompute: 1},
+		},
+		{
+			name: "a tab turned away for less than an hour, a hint it had seen still there",
+			away: func(world *unhintedTestWorld) {
+				world.setUnhinted(true)
+				world.pass(20 * time.Second)
+				world.setUnhinted(false)
+				world.versions = map[string]uint64{PushTopicCore: 2, repo: 7}
+				world.pass(40 * time.Minute)
+			},
+			look: func(world *unhintedTestWorld) { world.setUnhinted(true) },
+			want: map[string]int{},
+		},
+		{
+			name: "a page's own time in which all it had seen was hinted again",
+			away: func(world *unhintedTestWorld) {},
+			look: func(world *unhintedTestWorld) {
+				world.setUnhinted(true)
+				world.pass(20 * time.Second)
+				world.versions = map[string]uint64{PushTopicCore: 2, repo: 8}
+			},
+			want: map[string]int{repo: 1},
+		},
+		{
 			name: "no answer for longer than api keeps a hint, and the same topics after it",
 			away: func(world *unhintedTestWorld) {
 				world.setUnhinted(true)

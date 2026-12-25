@@ -55,10 +55,11 @@
 // at the first page and at a hint's version alone (standIn).
 //
 // api keeps {scp_<C>}ver for an hour from its making, so a hint of its last seconds, or of an hour nobody
-// looked, may show in no page. A page that omits a topic the one before it showed, or that comes an hour or
-// more after it, may have missed one, and so may the first page once the push has been away for longer than
-// UnhintedRefetchInterval (setReached). The next page someone looks at, or the first once the push is back,
-// then tells the subscribers of every topic it omits to look. A native client's pages do none of this.
+// looked, may show in no page. A page that omits a topic the one before it showed, that comes an hour or more
+// after it, or that comes late and shows nothing as that one did, may have missed one, and so may the first page
+// once the push has been away for longer than UnhintedRefetchInterval (setReached). The next page someone looks
+// at, or the first once the push is back, then tells the subscribers of every topic it omits to look. A native
+// client's pages do none of this.
 //
 // A Community device's holder lanes (push_holder.go; §6.8's Local stores, D-PROTO-24) feed the same machine
 // from each holder's evs/store hints stream, by the rules above with three differences. A lane keeps its own
@@ -212,6 +213,8 @@ type pushMachine struct {
 	reachCount uint64
 	// the topics of the last versions page since the push fell away, nil for none
 	aloneTopics map[string]uint64
+	// whether aloneTopics' core is ver's, as two pages in a row showed it, and not api's clock
+	aloneCoreHinted bool
 	// ver may have expired since a page last told its subscribers, with hints no page showed
 	verExpired bool
 	// whether the last versions page stood in for hints, and the core version such a page last told of
@@ -337,11 +340,12 @@ func (self *pushMachine) reach(reached bool, at time.Time) {
 
 // What a versions page asked for at askedAt cannot show of the time pages alone told the client what moved, into
 // action. Ver may have expired since the page before it, with hints neither shows, where this one omits a topic that
-// one showed or comes ver's life or more after it, and since the push fell away where it is the first page after that
-// and no quick one. Then any topic it omits may have moved, and its subscribers are told to look: at once where the
-// page stands in for hints (on) or the push reaches the client again, else at the next page that does either. A page
-// asked for before the push was back (reachCount, as the refetch began) may lack the hints between api's read of it and
-// the return, so it ends no such time.
+// one showed or comes ver's life or more after it, or where a page's time passed without one and nothing of ver stands
+// as that one showed it (verRemade), and since the push fell away where it is the first page after that and no quick
+// one. Then any topic it omits may have moved, and its subscribers are told to look: at once where the page stands in
+// for hints (on) or the push reaches the client again, else at the next page that does either. A page asked for before
+// the push was back (reachCount, as the refetch began) may lack the hints between api's read of it and the return, so
+// it ends no such time.
 //
 // And every page answers a core version, api's clock where ver holds none: a clock never answers the same twice, so
 // where pages stand in for hints a core version is a hint's once two in a row show it, and is told then, once, rather
@@ -357,13 +361,15 @@ func (self *pushMachine) standIn(topicVersions map[string]uint64, askedAt time.T
 		expired = expired || self.settings.UnhintedRefetchInterval < alone
 	} else {
 		// api keeps ver as long as a client leaves its topics be, an hour
-		expired = expired || self.settings.SyncRefetchInterval <= alone
+		expired = expired || self.settings.SyncRefetchInterval <= alone ||
+			2*self.settings.UnhintedRefetchInterval < alone && self.verRemade(topicVersions)
 	}
 	for topic := range last {
 		if _, shown := topicVersions[topic]; !shown {
 			expired = true
 		}
 	}
+	self.aloneCoreHinted = last != nil && last[PushTopicCore] == topicVersions[PushTopicCore]
 	self.aloneSince, self.aloneTopics, self.verExpired = askedAt, topicVersions, false
 	answered := self.reached && self.reachCount == reachCount
 	if answered {
@@ -400,6 +406,22 @@ func (self *pushMachine) standIn(topicVersions map[string]uint64, askedAt time.T
 			action.notices = append(action.notices, PushNotice{Topic: topic, Version: omitted[topic], Resync: true})
 		}
 	}
+}
+
+// Whether ver may have expired and been made anew since the last page: that one showed topics of it, and every one was
+// hinted since, so nothing says that it is still the same. Core may be api's clock, and team and dns their stores'.
+func (self *pushMachine) verRemade(topicVersions map[string]uint64) bool {
+	hinted := false
+	for topic, version := range self.aloneTopics {
+		if topic == PushTopicTeam || topic == PushTopicDns || topic == PushTopicCore && !self.aloneCoreHinted {
+			continue
+		}
+		if topicVersions[topic] == version {
+			return false
+		}
+		hinted = true
+	}
+	return hinted
 }
 
 // Applies a complete reset's union by the file header's rules for its source, into action: a reset from
