@@ -781,6 +781,10 @@ func (self *MemberHarnessConfig) Update(ctx context.Context, args *MemberHarness
 	if err != nil {
 		return nil, err
 	}
+	if memberId, held := authority.Member(sidecarId); held && authority.Unconsented(sidecarId, memberId) {
+		// such a device is not approval-capable either, and hears what it waits for as a read of it does
+		return nil, errHarnessConfigUnconsented
+	}
 	if !authority.ApprovalCapable(sidecarId) {
 		return nil, fmt.Errorf("%w: this device is not approval-capable", ErrHarnessConfigRefused)
 	}

@@ -44,8 +44,9 @@ type testSupportService struct {
 	refusedCount int
 	// the posts whose entry the service makes and whose answer is lost, answered 503
 	loseAnswerNext int
-	// the lookups by client_ref answered 503
+	// the lookups by client_ref answered 503, and the status every other one is refused with while it is set
 	failLookupNext int
+	refuseLookup   int
 	nextEntry      int
 	entries        map[string]string
 	events         []*SupportServiceEvent
@@ -116,6 +117,10 @@ func (self *testSupportService) entries_(writer http.ResponseWriter, request *ht
 		if 0 < self.failLookupNext {
 			self.failLookupNext -= 1
 			http.Error(writer, "unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		if self.refuseLookup != 0 {
+			http.Error(writer, `{"error":"refused"}`, self.refuseLookup)
 			return
 		}
 		clientRef := request.URL.Query().Get("client_ref")
@@ -277,6 +282,8 @@ type testSupportHost struct {
 	spendAction []byte
 	// the requests withdrawn, in order (support_outbox_acts.go's Discard)
 	withdrawn []Id
+	// no vault takes an entry
+	noRecords bool
 	// what the person's list and patterns find, nil for nothing
 	scanShared func(text []byte) ([]RedactMatch, error)
 	// brings what the person decided on their other devices, nil for nothing, how often it was asked for, and whether it does
@@ -368,6 +375,9 @@ func (self *testSupportHost) Runs() (*RunStore, error) {
 }
 
 func (self *testSupportHost) supportRecords() (RecordWriter, error) {
+	if self.noRecords {
+		return nil, errors.New("no vault in this test")
+	}
 	return self, nil
 }
 

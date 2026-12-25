@@ -1,0 +1,427 @@
+//go:build !sidecar_http && !sidecar_page && !ios_extension && !js
+
+package sidecar
+
+// What the cache of a device that is not its store's holder lets go of once an ERASE or a DROP destroyed content
+// (evs_mirror_cache_destroyed.go). Synthetic values only.
+
+import (
+	"bytes"
+	"io"
+	"net/http"
+	"runtime"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// A reader whose store another device holds, and that holder.
+type evsCacheDestroyedTest struct {
+	t      *testing.T
+	world  *evsTestWorld
+	holder *storageCurrentRemoteTestHolder
+	device *Sidecar
+	reader *evsTestClient
+	handle *StorageStoreHandle
+}
+
+// The world behind handler, the world itself for nil.
+func newEvsCacheDestroyedTest(t *testing.T, world *evsTestWorld, handler http.Handler) *evsCacheDestroyedTest {
+	t.Helper()
+	if handler == nil {
+		handler = world
+	}
+	holder := newStorageCurrentRemoteTestHolder(t, handler)
+	device := newStorageCurrentRemoteTestDevice(t, holder, nil)
+	reader := world.reader(t, evsTestId("reader"))
+	return &evsCacheDestroyedTest{t: t, world: world, holder: holder, device: device, reader: reader,
+		handle: storageCurrentRemoteTestUse(t, reader, device)}
+}
+
+func (self *evsCacheDestroyedTest) read(client *EvsClient, path string) ([]byte, error) {
+	out := &bytes.Buffer{}
+	_, err := client.Repo(self.world.repoId).ReadHead(self.t.Context(), &EvsReadArgs{Path: path, NoWait: true}, out)
+	return out.Bytes(), err
+}
+
+func (self *evsCacheDestroyedTest) expect(client *EvsClient, path string, content []byte) {
+	self.t.Helper()
+	if got, err := self.read(client, path); err != nil || !bytes.Equal(got, content) {
+		self.t.Fatalf("%s: %d bytes, %v", path, len(got), err)
+	}
+}
+
+// path answers for the holder alone, with nothing of its content.
+func (self *evsCacheDestroyedTest) expectWithheld(client *EvsClient, path string) {
+	self.t.Helper()
+	got, err := self.read(client, path)
+	evsReadOfflineTestRequireOffline(self.t, path, err, self.holder)
+	if len(got) != 0 {
+		self.t.Fatalf("%s: %d bytes shown", path, len(got))
+	}
+}
+
+func (self *evsCacheDestroyedTest) goAway() {
+	self.holder.goAway()
+	storageCurrentRemoteTestCloseIdle(self.handle)
+}
+
+func (self *evsCacheDestroyedTest) comeBack() {
+	self.t.Helper()
+	self.holder.comeBack()
+	if err := self.device.RetryStoreHolder(self.t.Context()); err != nil {
+		self.t.Fatal(err)
+	}
+}
+
+// The files the repo's cache holds under prefix, those of one kind in its index too.
+func (self *evsCacheDestroyedTest) files(prefix string) []string {
+	self.t.Helper()
+	cache := self.reader.client.mirrorCache()
+	cache.lock.Lock()
+	defer cache.lock.Unlock()
+	store, err := cache.repoStore(self.world.repoId)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	entries, err := store.List(prefix)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	names := []string{}
+	for _, entry := range entries {
+		names = append(names, entry.Name)
+	}
+	indexed := 0
+	for page := range cache.pages {
+		pageEntries, err := cache.readPage(page)
+		if err != nil {
+			self.t.Fatal(err)
+		}
+		for _, entry := range pageEntries {
+			if entry.repoId == self.world.repoId && strings.HasPrefix(entry.name, prefix) {
+				indexed += 1
+			}
+		}
+	}
+	if prefix != "" && indexed != len(names) {
+		self.t.Fatalf("%s: %d files, %d in the index", prefix, len(names), indexed)
+	}
+	return names
+}
+
+// The files that a version of path the cache holds names, an inline record's among them.
+func (self *evsCacheDestroyedTest) filesOf(path string, version uint64) []string {
+	self.t.Helper()
+	cache := self.reader.client.mirrorCache()
+	cache.lock.Lock()
+	defer cache.lock.Unlock()
+	cached, _, err := cache.versionWithLock(self.world.repoId, self.world.refId, path, version)
+	if err != nil || cached == nil || len(cached.objects) == 0 {
+		self.t.Fatalf("version %d of %s in the cache: %+v, %v", version, path, cached, err)
+	}
+	return cached.objects
+}
+
+// The verified head of the erasure ref at version, as a read that verified its ERASE pins it.
+func (self *evsCacheDestroyedTest) erase(version uint64) error {
+	return self.reader.client.verifier.Pin(&EvsVerifiedHead{
+		RepoId: self.world.repoId, RefId: EvsErasureRefId(self.world.repoId), Version: version, Chain: [32]byte{byte(version)},
+	})
+}
+
+// The ERASEs of keys the erasure ref holds after version after, as a read of the ref verified them.
+func (self *evsCacheDestroyedTest) readErased(after uint64, slotIds ...Id) {
+	erasures := []*EvsErasure{}
+	for index, slotId := range slotIds {
+		erasures = append(erasures, &EvsErasure{Version: after + uint64(index) + 1, ErasureId: evsTestId("an erasure"), Keys: []*EvsErasedKey{{SlotId: slotId}}})
+	}
+	version := after + uint64(len(slotIds))
+	head := &EvsVerifiedHead{
+		RepoId: self.world.repoId, RefId: EvsErasureRefId(self.world.repoId), Version: version, Chain: [32]byte{byte(version)},
+		FromVersion: after, fromChain: [32]byte{byte(after)},
+	}
+	evsErasuresCache(self.reader.client.Repo(self.world.repoId))(head, after, erasures)
+}
+
+// The key an ERASE destroyed leaves the slot copy a device's cache holds, and another file's stays; a read that began
+// before the ERASE brings none back; and a device that learned of an ERASE nobody read asks for it at its next read.
+func TestEvsCacheLetsErasedKeysGo(t *testing.T) {
+	world := newEvsTestWorld(t)
+	slotIds := []Id{evsTestId("the erased file's slot"), evsTestId("the other file's slot")}
+	world.push(&evsTestChange{path: "erased.txt", content: []byte("keyed in a slot"), segment: true, slotId: &slotIds[0]})
+	world.push(&evsTestChange{path: "other.txt", content: []byte("keyed in another"), segment: true, slotId: &slotIds[1]})
+	erasureRefId := EvsErasureRefId(world.repoId)
+	var asked atomic.Int64
+	world.beforeRead = func(read *protocol.EvsReadRequest) {
+		if bytes.Equal(read.GetRefId(), erasureRefId.Bytes()) {
+			asked.Add(1)
+		}
+	}
+	test := newEvsCacheDestroyedTest(t, world, nil)
+	client := test.reader.client
+	test.expect(client, "erased.txt", []byte("keyed in a slot"))
+	test.expect(client, "other.txt", []byte("keyed in another"))
+	if slots := test.files(evsCacheSlotDirectory); len(slots) != 2 || asked.Load() != 0 {
+		t.Fatalf("the slot copies the reads kept: %v, the erasure ref asked for %d times", slots, asked.Load())
+	}
+	if err := test.erase(1); err != nil {
+		t.Fatal(err)
+	}
+	test.expect(client, "other.txt", []byte("keyed in another"))
+	if asked.Load() == 0 {
+		t.Fatal("a read past an ERASE nobody read did not ask for it")
+	}
+	test.readErased(0, slotIds[0])
+	left := []string{evsCacheSlotName(slotIds[1].Bytes())}
+	if slots := test.files(evsCacheSlotDirectory); !slices.Equal(slots, left) {
+		t.Fatalf("the slot copies past the ERASE: %v", slots)
+	}
+	before := asked.Load()
+	test.reader.clock.advance(client.settings.QueueRetryInterval)
+	test.expect(client, "other.txt", []byte("keyed in another"))
+	if asked.Load() != before {
+		t.Fatal("a read asked again for an ERASE that is applied")
+	}
+
+	out := &bytes.Buffer{}
+	writer := evsReadOfflineTestWriter(func(p []byte) (int, error) {
+		if err := test.erase(2); err != nil {
+			return 0, err
+		}
+		return out.Write(p)
+	})
+	if _, err := client.Repo(world.repoId).ReadHead(t.Context(), &EvsReadArgs{Path: "erased.txt"}, writer); err != nil || out.String() != "keyed in a slot" {
+		t.Fatalf("a read an ERASE overtook: %q, %v", out.String(), err)
+	}
+	if slots := test.files(evsCacheSlotDirectory); !slices.Equal(slots, left) {
+		t.Fatalf("the slot copies after a read an ERASE overtook: %v", slots)
+	}
+	runtime.KeepAlive(test.device)
+}
+
+// A slot copy that holds other keys too loses the erased one alone.
+func TestEvsCacheKeepsASlotCopysOtherKeys(t *testing.T) {
+	world := newEvsTestWorld(t)
+	slotId := evsTestId("a slot of three keys")
+	world.push(&evsTestChange{path: "a.txt", content: []byte("keyed in a slot"), segment: true, slotId: &slotId})
+	test := newEvsCacheDestroyedTest(t, world, nil)
+	client := test.reader.client
+	test.expect(client, "a.txt", []byte("keyed in a slot"))
+	slot, err := EvsDecodeSlotObject(world.slots[string(slotId.Bytes())])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, keyIndex := range []uint32{1, 2} {
+		key := proto.Clone(slot.GetKeys()[0]).(*protocol.EvsSlotKey)
+		key.KeyIndex = keyIndex
+		slot.Keys = append(slot.Keys, key)
+	}
+	held, err := EvsEncodeSlotObject(slot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cache, name := client.mirrorCache(), evsCacheSlotName(slotId.Bytes())
+	func() {
+		cache.lock.Lock()
+		defer cache.lock.Unlock()
+		entry := &evsCacheEntry{kind: evsCacheSlot, name: name, byteCount: int64(len(held))}
+		if err := cache.putWithLock(world.repoId, entry, test.reader.clock.Now(), func(writer io.Writer) error {
+			_, err := writer.Write(held)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}()
+	test.readErased(0, slotId)
+	store, err := cache.repoStore(world.repoId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader, err := store.Open(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	left, err := io.ReadAll(reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slot, err = EvsDecodeSlotObject(left); err != nil || len(slot.GetKeys()) != 2 || slot.GetKeys()[0].GetKeyIndex() != 1 || slot.GetKeys()[1].GetKeyIndex() != 2 {
+		t.Fatalf("the slot copy past the ERASE: %v, %v", slot, err)
+	}
+	runtime.KeepAlive(test.device)
+}
+
+// A person drops a file's earlier versions, and a device that had read one learns of it as it reads another file: what it
+// kept of the version goes, with a segment it wrote and never read back, while the other file and a write that still waits
+// for the holder stay, and away from the holder the old version is not shown.
+func TestEvsCacheLetsGoOfWhatADropLists(t *testing.T) {
+	world := newEvsTestDroppedWorld(t)
+	secret, beside := evsTestContent("secret", 300*1024), evsTestContent("beside", 300*1024)
+	world.push(&evsTestChange{path: "a.txt", content: secret, segment: true}, &evsTestChange{path: "b.txt", content: beside, segment: true})
+	test := newEvsCacheDestroyedTest(t, world, nil)
+	client := test.reader.client
+	test.expect(client, "a.txt", secret)
+	test.expect(client, "b.txt", beside)
+	writtenId, written := evsMirrorCacheTestSegment("written", 1000)
+	evsMirrorCacheTestPut(t, test.reader, world.repoId, writtenId, written, 0)
+	queuedId, queued := evsMirrorCacheTestSegment("queued", 1000)
+	evsMirrorCacheTestPut(t, test.reader, world.repoId, queuedId, queued, EvsCachePinQueued)
+	dropped, kept := test.filesOf("a.txt", 1), test.filesOf("b.txt", 1)
+
+	world.drop("a.txt", "what stays")
+	test.expect(client, "b.txt", beside)
+	held := map[string]bool{}
+	for _, name := range test.files("") {
+		held[name] = true
+	}
+	for _, name := range append(dropped, evsCacheSegmentName(writtenId)) {
+		if held[name] {
+			t.Fatalf("%s is still in the cache", name)
+		}
+	}
+	for _, name := range append(kept, evsCacheSegmentName(queuedId)) {
+		if !held[name] {
+			t.Fatalf("%s left the cache with the DROP", name)
+		}
+	}
+	test.goAway()
+	test.expectWithheld(client, "a.txt")
+	test.expect(client, "b.txt", beside)
+	runtime.KeepAlive(test.device)
+}
+
+// A device that has learned of a DROP and not yet read what it lists shows nothing it read before, a device started again
+// included, until a read of the holder tells it.
+func TestEvsCacheHoldsBackWhatADropMayList(t *testing.T) {
+	world := newEvsTestDroppedWorld(t)
+	secret, beside := evsTestContent("secret", 300*1024), evsTestContent("beside", 300*1024)
+	world.push(&evsTestChange{path: "a.txt", content: secret, segment: true}, &evsTestChange{path: "b.txt", content: beside, segment: true})
+	test := newEvsCacheDestroyedTest(t, world, nil)
+	client := test.reader.client
+	test.expect(client, "a.txt", secret)
+	test.expect(client, "b.txt", beside)
+	world.drop("a.txt", "what stays")
+	if _, err := client.Repo(world.repoId).readHeadAlone(t.Context(), world.refId, true); err != nil {
+		t.Fatal(err)
+	}
+	test.goAway()
+	test.expectWithheld(client, "a.txt")
+	test.expectWithheld(client, "b.txt")
+	restarted, err := NewEvsClient(client.args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(restarted.Close)
+	restarted.EnableFormat2Reader()
+	if err := restarted.SetStoreEndpoint(test.handle.Evs()); err != nil {
+		t.Fatal(err)
+	}
+	test.expectWithheld(restarted, "a.txt")
+	test.expectWithheld(restarted, "b.txt")
+	test.comeBack()
+	test.expect(restarted, "b.txt", beside)
+	test.goAway()
+	test.expect(restarted, "b.txt", beside)
+	test.expectWithheld(restarted, "a.txt")
+	runtime.KeepAlive(test.device)
+}
+
+// What a DROP lists stays while its window stands open, is held back from the moment it ends, and is shown again once a
+// cancel took the DROP back.
+func TestEvsCacheKeepsWhatADropListsUntilItsWindowEnds(t *testing.T) {
+	world := newEvsTestDroppedWorld(t)
+	draft, beside := evsTestContent("draft", 300*1024), evsTestContent("beside", 300*1024)
+	world.push(&evsTestChange{path: "a.txt", content: draft, segment: true}, &evsTestChange{path: "b.txt", content: beside, segment: true})
+	test := newEvsCacheDestroyedTest(t, world, nil)
+	client := test.reader.client
+	// a minute after the world's pushes
+	test.reader.clock.advance(time.Date(2026, time.January, 1, 0, 1, 0, 0, time.UTC).Sub(test.reader.clock.Now()))
+	test.expect(client, "a.txt", draft)
+	windowMs := DefaultEvsFormatSettings().DropWindowMs()
+	version, dropId := world.dropAfter("a.txt", "what stays", windowMs)
+	test.expect(client, "b.txt", beside)
+	test.goAway()
+	test.expect(client, "a.txt", draft)
+	test.reader.clock.advance(time.Duration(windowMs) * time.Millisecond)
+	test.expectWithheld(client, "a.txt")
+	test.expect(client, "b.txt", beside)
+	test.comeBack()
+	world.cancelDrop(dropId, version)
+	test.expect(client, "b.txt", beside)
+	test.goAway()
+	test.expect(client, "a.txt", draft)
+	runtime.KeepAlive(test.device)
+}
+
+// A device that was gone for longer than its catch-up budget is sent no statement of the DROP: it asks the repo's drop
+// table, and what the DROP lists goes.
+func TestEvsCacheAsksForTheDropsOfAGap(t *testing.T) {
+	world := newEvsTestDroppedWorld(t)
+	secret, beside := evsTestContent("secret", 300*1024), evsTestContent("beside", 300*1024)
+	world.push(&evsTestChange{path: "a.txt", content: secret, segment: true}, &evsTestChange{path: "b.txt", content: beside, segment: true})
+	statuses := []*protocol.EvsDropStatus{}
+	test := newEvsCacheDestroyedTest(t, world, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.Method != http.MethodGet || !strings.HasSuffix(request.URL.Path, "/drops") {
+			world.ServeHTTP(writer, request)
+			return
+		}
+		body, err := proto.Marshal(&protocol.EvsDropsReply{Drops: statuses})
+		if err != nil {
+			t.Error(err)
+		}
+		writer.WriteHeader(http.StatusOK)
+		io.Copy(writer, bytes.NewReader(body))
+	}))
+	client := test.reader.client
+	test.expect(client, "a.txt", secret)
+	test.expect(client, "b.txt", beside)
+	dropped := test.filesOf("a.txt", 1)
+	version, dropId := world.drop("a.txt", "what stays")
+	statuses = append(statuses, &protocol.EvsDropStatus{
+		DropId: dropId.Bytes(), RefId: world.refId.Bytes(), Version: version, PushId: world.commits[version-1].parsed.Push.GetPushId(),
+	})
+	evsTestPushOthers(world, "f", 40)
+	world.window = 4
+	// room for the statements the head comes with and not for the walk past the 40 pushes
+	client.settings.CatchUpByteCount = 8 * 1024
+	test.expect(client, "b.txt", beside)
+	if gaps := test.reader.eventsOf(SidecarEventEvsGap); len(gaps) != 1 {
+		t.Fatalf("the gap events: %v", gaps)
+	}
+	for _, name := range test.files("") {
+		for _, gone := range dropped {
+			if name == gone {
+				t.Fatalf("%s is still in the cache", name)
+			}
+		}
+	}
+	test.goAway()
+	test.expectWithheld(client, "a.txt")
+	runtime.KeepAlive(test.device)
+}
+
+// A walk read a page at a time keeps no statement but its DROPs, which the cache learns of from the head it raises.
+func TestEvsWalkTrailKeepsItsDrops(t *testing.T) {
+	world := newEvsTestDroppedWorld(t)
+	world.push(&evsTestChange{path: "a.txt", content: []byte("alpha")})
+	version, _ := world.drop("a.txt", "what stays")
+	reader := world.reader(t, evsTestId("reader"))
+	verified := evsTestVerifiedHistory(t, reader, world)
+	for _, floor := range []uint64{0, version} {
+		trail := newEvsWalkTrail(&evsPinAsk{pin: &EvsPin{RepoId: world.repoId, RefId: world.refId, Version: floor}})
+		trail.start(0, EvsChainStart(world.repoId, world.refId))
+		trail.add(verified.Statements)
+		drops := trail.head(verified).walkDrops
+		if floor == 0 && (len(drops) != 1 || drops[0].Version != version) || floor == version && len(drops) != 0 {
+			t.Fatalf("the DROPs of a walk from %d: %v", floor, drops)
+		}
+	}
+}

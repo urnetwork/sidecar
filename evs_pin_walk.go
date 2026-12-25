@@ -46,6 +46,8 @@ type evsWalkTrail struct {
 	fromVersion uint64
 	fromChain   [sha256.Size]byte
 	chains      [][sha256.Size]byte
+	// the DROPs above the floor, each with its statement, for what the cache lets go of (evs_mirror_cache_destroyed.go)
+	drops []*EvsVerifiedStatement
 }
 
 // A trail for a walk of a read that asked at ask.
@@ -68,6 +70,9 @@ func (self *evsWalkTrail) start(version uint64, chain [sha256.Size]byte) {
 // Notes each statement the walk verified, in order, after those noted before.
 func (self *evsWalkTrail) add(statements []*EvsVerifiedStatement) {
 	for _, statement := range statements {
+		if self.floor < statement.Version && statement.dropped() {
+			self.drops = append(self.drops, statement)
+		}
 		switch {
 		case self.started:
 			self.chains = append(self.chains, statement.Chain)
@@ -82,7 +87,7 @@ func (self *evsWalkTrail) add(statements []*EvsVerifiedStatement) {
 // alone.
 func (self *evsWalkTrail) head(head *EvsVerifiedHead) *EvsVerifiedHead {
 	raised := *head
-	raised.Statements, raised.walkChains, raised.ownStart = nil, nil, true
+	raised.Statements, raised.walkChains, raised.ownStart, raised.walkDrops = nil, nil, true, self.drops
 	if self.started {
 		raised.FromVersion, raised.fromChain, raised.walkChains = self.fromVersion, self.fromChain, self.chains
 	} else {

@@ -89,13 +89,14 @@ func TestScrubRuleReview(t *testing.T) {
 	assert(true, 2)
 	review.step(t.Context())
 	assert(true, 3)
+	// a restart before the last entry reads from the first again, and a view that changes then only what is left
+	review = restart(85)
+	for range 2 {
+		review.step(t.Context())
+		assert(true, 3)
+	}
 	world.log.searchRevision++
 	review.step(t.Context())
-	assert(true, 3)
-	review = restart(85)
-	for range 3 {
-		review.step(t.Context())
-	}
 	view = assert(false, 3)
 	open, automatic, remembered := 0, 0, 0
 	for _, entry := range view.Entries {

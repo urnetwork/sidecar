@@ -233,6 +233,55 @@ func TestSupportScanAsksAgainOnceMoreOfAConfirmedMessageIsHidden(t *testing.T) {
 	}
 }
 
+// What the person keeps again of a message they sent knowing what it holds is nothing to ask them about: it goes while every
+// byte of it that is hidden was hidden as they decided, however the list finds it now.
+func TestSupportScanSendsAConfirmedMessageOnceLessOfItIsHidden(t *testing.T) {
+	const first, second = "blue-harbor-4417", "grey-pier-9027"
+	for _, c := range []struct {
+		name      string
+		told, now []string
+		maxCount  int
+		sent      bool
+	}{
+		{name: "one of two kept", told: []string{first, second}, now: []string{second}, sent: true},
+		{name: "a part of one", told: []string{first}, now: []string{"harbor"}, sent: true},
+		{name: "two found as one", told: []string{"blue-harbor", "-4417"}, now: []string{first}, sent: true},
+		{name: "one in the other's place", told: []string{first}, now: []string{second}},
+		{name: "more around it", told: []string{"harbor"}, now: []string{first}},
+		{name: "too many to keep, the same", told: []string{first, second}, now: []string{first, second}, maxCount: 1, sent: true},
+		{name: "too many to keep, others", told: []string{first, second}, now: []string{first, "it"}, maxCount: 1},
+	} {
+		func() {
+			defer nameTestCase(t, c.name)()
+			for _, inFile := range []bool{false, true} {
+				world := newTestSupportWorld(t)
+				if 0 < c.maxCount {
+					world.client.settings.HiddenSpanMaxCount = c.maxCount
+				}
+				args := testSupportPersonArgs("I mean " + first + " and " + second + ", and it")
+				if inFile {
+					args.Files, args.Text = []*SupportFile{{Name: "one.txt", Data: []byte(args.Text)}}, "see the file"
+				}
+				args.SecretConfirmed = true
+				world.hide(c.told...)
+				world.service.failNext = 1
+				sent, err := world.send(args)
+				if err != nil || sent.Outcome != SupportOutcomeQueued {
+					t.Fatalf("confirmed it is answered %+v, %v", sent, err)
+				}
+				world.pass()
+				world.hide(c.now...)
+				world.clock.advance(world.client.settings.RetryMaxInterval)
+				world.pass()
+				message := testSupportOutboxMessage(world.outbox(), sent.ClientRef)
+				if posts := len(world.service.snapshot()); (posts == 1) != c.sent || (message == nil) != c.sent || message != nil && message.Hold != SupportHoldSecret {
+					t.Errorf("in a file %t: it is %+v after %d posts", inFile, message, posts)
+				}
+			}
+		}()
+	}
+}
+
 // What the person hid on another device while this one was offline holds back a message that waited here: the list takes it
 // before the message is scanned, once for all that wait. A message just written asks for nothing.
 func TestSupportScanTakesWhatWasHiddenElsewhere(t *testing.T) {
@@ -398,6 +447,114 @@ func TestSupportScanKnowsAMessageSupportHoldsAlready(t *testing.T) {
 	world.pass()
 	if message := testSupportOutboxMessage(world.outbox(), file); message != nil || len(world.service.attachments) != 1 {
 		t.Fatalf("sent again by its person it is %+v after %d files", message, len(world.service.attachments))
+	}
+}
+
+// A file goes as its person sent it, knowing what it holds, where support took the message's words before they hid something
+// in those: the words cannot be held back any more, and of the file nothing more is hidden. Once more of the file is, it
+// stays.
+func TestSupportScanSendsTheConfirmedFileOfAMessageSupportHolds(t *testing.T) {
+	const known, later = "blue-harbor-4417", "grey-pier-9027"
+	for _, c := range []struct {
+		name string
+		data string
+		sent bool
+	}{
+		{name: "what they knew of", data: "it stops at " + known, sent: true},
+		{name: "more of it hidden", data: "it stops at " + known + " and " + later},
+	} {
+		func() {
+			defer nameTestCase(t, c.name)()
+			world := newTestSupportWorld(t)
+			world.hide(known)
+			args := testSupportPersonArgs("I mean " + later)
+			args.Files, args.SecretConfirmed = []*SupportFile{{Name: "one.txt", Data: []byte(c.data)}}, true
+			world.service.loseAnswerNext = 1
+			sent, err := world.send(args)
+			if err != nil || sent.Outcome != SupportOutcomeQueued {
+				t.Fatalf("confirmed it is answered %+v, %v", sent, err)
+			}
+			world.pass()
+			world.hide(known, later)
+			world.clock.advance(world.client.settings.RetryMaxInterval)
+			world.pass()
+			message := testSupportOutboxMessage(world.outbox(), sent.ClientRef)
+			if files := len(world.service.attachments); (message == nil) != c.sent || (files == 1) != c.sent || message != nil && message.Hold != SupportHoldSecret {
+				t.Fatalf("it is %+v after %d files", message, files)
+			}
+			if posts := len(world.service.snapshot()); posts != 1 {
+				t.Errorf("its words left %d times", posts)
+			}
+		}()
+	}
+}
+
+// Support's limit on what a device asks says nothing of a message that may have reached it: the message is not shown as not
+// sent for it, and waits until support answers. Under a refusal that no wait mends it is not sent.
+func TestSupportScanAsksAgainWhereSupportAnswersNoMoreQuestions(t *testing.T) {
+	const hidden = "blue-harbor-4417"
+	for _, c := range []struct {
+		name   string
+		status int
+		state  string
+		hold   SupportHold
+	}{
+		{name: "over the limit", status: http.StatusTooManyRequests, state: "sending"},
+		{name: "refused", status: http.StatusBadRequest, state: "not_sent", hold: SupportHoldSecret},
+	} {
+		func() {
+			defer nameTestCase(t, c.name)()
+			world := newTestSupportWorld(t)
+			world.service.loseAnswerNext = 1
+			sent, err := world.send(testSupportPersonArgs("the sync stops at " + hidden))
+			if err != nil {
+				t.Fatal(err)
+			}
+			world.pass()
+			world.hide(hidden)
+			world.service.refuseLookup = c.status
+			world.clock.advance(world.client.settings.RetryMaxInterval)
+			world.pass()
+			if message := testSupportOutboxMessage(world.outbox(), sent.ClientRef); message == nil || message.State != c.state || message.Hold != c.hold {
+				t.Fatalf("while support does not say what it holds the message is %+v", message)
+			}
+			if c.state != "sending" {
+				return
+			}
+			world.service.refuseLookup = 0
+			world.clock.advance(world.client.settings.RetryMaxInterval)
+			world.pass()
+			if message := testSupportOutboxMessage(world.outbox(), sent.ClientRef); message != nil || len(world.service.snapshot()) != 1 {
+				t.Fatalf("a message support holds is %+v after %d posts", message, len(world.service.snapshot()))
+			}
+		}()
+	}
+}
+
+// A message given up, which its person sends again, is asked about as one that was tried: their Resend counts the tries
+// from none, and where no vault took its entry nothing else says that it may have reached support.
+func TestSupportScanAsksAboutAMessageSentAgain(t *testing.T) {
+	const hidden = "blue-harbor-4417"
+	world := newTestSupportWorld(t)
+	world.host.noRecords = true
+	world.service.loseAnswerNext = 1
+	sent, err := world.send(testSupportPersonArgs("the sync stops at " + hidden))
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.pass()
+	world.service.failNext = 1 << 20
+	world.passTheWindow()
+	if message := testSupportOutboxMessage(world.outbox(), sent.ClientRef); message == nil || message.State != "not_sent" {
+		t.Fatalf("after its window the message is %+v", message)
+	}
+	world.hide(hidden)
+	if _, err := world.client.Resend(t.Context(), sent.ClientRef); err != nil {
+		t.Fatal(err)
+	}
+	world.pass()
+	if message := testSupportOutboxMessage(world.outbox(), sent.ClientRef); message != nil || len(world.service.snapshot()) != 1 {
+		t.Fatalf("a message support holds is %+v after %d posts", message, len(world.service.snapshot()))
 	}
 }
 
