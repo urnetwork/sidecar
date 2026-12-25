@@ -7,7 +7,8 @@ package sidecar
 // no longer shows is judged on the answers that agree; a resolver failing at the once more degrades the pass; and a
 // split whose once more gathers nothing judges nothing, rather than one side of it. A watch asks at least two
 // resolvers, which NewDnsWatch and the DoH settings hold, and a DoH resolver of three compares all three. Passes wait
-// at least the settings' PassMinWait, and settings out of range are refused.
+// at least the settings' PassMinWait, and settings out of range are refused. A zone that does not read degrades the pass,
+// which still judges what the device asked for.
 //
 // A host that stays up runs the network's watch through its component: composed at the first client generation that
 // can, once, on the host's settings, its file in the network's dns/ directory, its passes on the Sidecar's clock, its
@@ -313,6 +314,93 @@ func TestDnsWatchOverThreeDohResolversComparesAllThree(t *testing.T) {
 		if count != 3 {
 			t.Errorf("forwarder %d was asked the host's A %d times", index, count)
 		}
+	}
+}
+
+// A server that refuses GET /dns/zone does not end the watch unseen: each such pass is degraded, still alarms on a
+// change at a record this device asked for, which needs no zone, and asks nothing of a host whose expectation the zone
+// holds, which alarms nothing. The zone back, the next pass judges everything and is degraded no more. A pass whose
+// context ends as the zone is read says nothing, and leaves the status as it stood.
+func TestDnsWatchWithoutTheZoneIsDegradedAndJudgesWhatItAskedFor(t *testing.T) {
+	resolvers := newTestDnsWatchResolvers(2)
+	testDnsWatchFollowupHealthy(resolvers)
+	selector := "abcdef012345._domainkey.lbl0000001.root.example."
+	resolvers.set(selector, DnsWatchTypeTxt, "v=DKIM1; k=ed25519; p=synthetic")
+	zone := testDnsWatchFollowupZone(NewId())
+	var refusing atomic.Bool
+	refusing.Store(true)
+	alarms := make(chan SidecarDnsAlarm, 16)
+	watch, err := NewDnsWatch(t.Context(), &DnsWatchArgs{
+		Resolver: resolvers,
+		Store:    newTestDnsMemoryStore(),
+		Zone: func(ctx context.Context) (*DnsZone, error) {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			if refusing.Load() {
+				return nil, &DnsApiError{Status: 403, Code: DnsApiCodeRefused, Message: "synthetic refusal"}
+			}
+			return zone, nil
+		},
+		PublishedHosts: func() []string { return []string{testDnsWatchHost} },
+		Event: func(event SidecarEvent) {
+			if event.Kind == SidecarEventDnsAlarm {
+				alarms <- event.DnsAlarm
+			}
+		},
+		Clock: newTokenTestClock(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer watch.Close()
+	if err := watch.WatchDkimSelector(selector, `"v=DKIM1; k=ed25519; p=synthetic"`); err != nil {
+		t.Fatal(err)
+	}
+	if watch.Pass(t.Context()) || len(alarms) != 0 {
+		t.Fatalf("%d alarms over an unread zone with nothing changed", len(alarms))
+	}
+	if status := watch.Status(); !status.Degraded || status.NameCount != 1 || status.PassTime.IsZero() {
+		t.Fatalf("a refused zone: status %+v", status)
+	}
+	if asked := resolvers.asked(testDnsWatchHost, DnsWatchTypeA); asked != 0 {
+		t.Fatalf("%d lookups of a host nothing could judge", asked)
+	}
+	resolvers.set(selector, DnsWatchTypeTxt, "v=DKIM1; k=ed25519; p=another")
+	if !watch.Pass(t.Context()) || len(alarms) != 1 || <-alarms != SidecarDnsAlarmUnrequested || !watch.Status().Degraded {
+		t.Fatalf("a changed selector over an unread zone: status %+v", watch.Status())
+	}
+	resolvers.set(selector, DnsWatchTypeTxt, "v=DKIM1; k=ed25519; p=synthetic")
+	refusing.Store(false)
+	if watch.Pass(t.Context()) || len(alarms) != 0 || watch.Status().Degraded {
+		t.Fatalf("the zone back: %d alarms, status %+v", len(alarms), watch.Status())
+	}
+	if asked := resolvers.asked(testDnsWatchHost, DnsWatchTypeA); asked != 2 {
+		t.Fatalf("the zone back: the host's A was asked %d times", asked)
+	}
+}
+
+// A pass whose context ends while GET /dns/zone is on its way neither alarms nor marks the watch degraded.
+func TestDnsWatchEndedWhileTheZoneIsReadSaysNothing(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	resolvers := newTestDnsWatchResolvers(2)
+	watch, err := NewDnsWatch(t.Context(), &DnsWatchArgs{
+		Resolver: resolvers,
+		Store:    newTestDnsMemoryStore(),
+		Zone: func(ctx context.Context) (*DnsZone, error) {
+			cancel()
+			return nil, ctx.Err()
+		},
+		PublishedHosts: func() []string { return []string{testDnsWatchHost} },
+		Clock:          newTokenTestClock(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer watch.Close()
+	if watch.Pass(ctx) || watch.Status() != (DnsWatchStatus{}) {
+		t.Fatalf("a pass its context ended: status %+v", watch.Status())
 	}
 }
 

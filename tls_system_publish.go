@@ -30,6 +30,7 @@ import (
 	"context"
 	"crypto/tls"
 	"fmt"
+	"io"
 	"net/http"
 	"time"
 )
@@ -54,6 +55,19 @@ type TlsSystemPublish struct {
 // Ends the publish: the front, its connections and the registration, which unlistens.
 func (self *TlsSystemPublish) Close() error {
 	return self.front.Close()
+}
+
+// Whether the publish is over though its component did not end it: the sockets service ended the registration, and the
+// front closed with it.
+func (self *TlsSystemPublish) isClosed() bool {
+	return self.front.isClosed()
+}
+
+// Whether publish, one a component of this device holds, is over though the component did not end it
+// (TlsSystemPublish.isClosed), so that the component serves it anew. False for one that cannot tell.
+func systemPublishOver(publish io.Closer) bool {
+	over, ok := publish.(interface{ isClosed() bool })
+	return ok && over.isClosed()
 }
 
 // Serves the network's MTA-STS policy through handler as this receiver's system publish (§13.9): see the file header.
