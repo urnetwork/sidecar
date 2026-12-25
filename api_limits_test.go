@@ -188,9 +188,12 @@ func TestSidecarApiErrorCarriesItsQuotaRefusal(t *testing.T) {
 
 // QuotaLimits crosses JSON unchanged, as the page Worker decodes it.
 func TestQuotaLimitsJsonRoundTrip(t *testing.T) {
+	counted := time.Date(2027, time.March, 6, 12, 0, 0, 0, time.UTC)
 	limits := &QuotaLimits{
-		Tier:   "team",
-		Limits: map[string]int64{"storage": 200 * 1024 * 1024 * 1024, "tls_endpoints": 200, "mail_burners_active": -1},
+		Tier:            "team",
+		Limits:          map[string]int64{"storage": 200 * 1024 * 1024 * 1024, "tls_endpoints": 200, "mail_burners_active": -1},
+		StoredByteCount: 5,
+		StoredByteTime:  &counted,
 	}
 	encoded, err := json.Marshal(limits)
 	if err != nil {
@@ -202,6 +205,11 @@ func TestQuotaLimitsJsonRoundTrip(t *testing.T) {
 	}
 	if !reflect.DeepEqual(decoded, limits) {
 		t.Errorf("%+v, want %+v", decoded, limits)
+	}
+	// an api of before says only the count
+	older := &QuotaLimits{}
+	if err := json.Unmarshal([]byte(`{"tier":"team","limits":{},"stored_byte_count":5}`), older); err != nil || older.StoredByteCount != 5 || older.StoredByteTime != nil {
+		t.Errorf("an older answer reads %+v: %v", older, err)
 	}
 }
 
