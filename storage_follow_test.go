@@ -647,6 +647,41 @@ func TestStorageFollowSaysThatARepoStillMovesWhereAProcessCallsItArriving(t *tes
 	}
 }
 
+// The restore of a repo that the hosted store was seen to serve is answered from that store's cluster, so its word that the
+// repo has no keys yet stands, as the re-seed of a lost store reads it, while a write is said to be moving still; so it is on
+// a device that follows no holder.
+func TestStorageFollowLeavesARestoresAnswerAsItIs(t *testing.T) {
+	const served, keying = protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING
+	for _, follows := range []bool{true, false} {
+		world := newStorageFollowTestWorld(t)
+		path := "/evs/v1/repos/" + evsUrlId(world.named(t, newTestConfigNet(t)))
+		world.left.set(path, protocol.EvsRefusalCode_EVS_REFUSAL_MOVED)
+		world.hosted.set(path, keying)
+		world.client.Transport.(*storageFollowTransport).serves = func(*Sidecar, context.Context, Id) (bool, error) { return true, nil }
+		if !follows {
+			world.record(t, func(record *StorageStateRecord) { record.StoreFollowed = nil })
+		}
+		var offline *EvsHolderOfflineError
+		write := func(when string) {
+			t.Helper()
+			if status, _, err := world.call(t, http.MethodPost, path+"/push", "what is written"); !errors.As(err, &offline) || !offline.Moving {
+				t.Fatalf("follows %t, a write %s: %d, %v", follows, when, status, err)
+			}
+		}
+		write("under which the repo came")
+		status, answer, err := world.call(t, http.MethodPost, path+"/restore", "")
+		reply := &protocol.EvsRefusalReply{}
+		if err != nil || status != http.StatusConflict || proto.Unmarshal([]byte(answer), reply) != nil || reply.GetCode() != keying {
+			t.Fatalf("follows %t, a restore: %d %v, %v", follows, status, reply.GetCode(), err)
+		}
+		write("after the restore")
+		world.hosted.set(path, served)
+		if status, answer, err := world.call(t, http.MethodPost, path+"/restore", ""); err != nil || status != http.StatusOK || answer != "hosted" {
+			t.Fatalf("follows %t, a restore that is done: %d %q, %v", follows, status, answer, err)
+		}
+	}
+}
+
 // A holder at its cap or with no room left refuses a write to a repo that it holds: that is the call's answer, and not that
 // the repo is not there.
 func TestStorageFollowSaysThatItsHolderIsFull(t *testing.T) {
