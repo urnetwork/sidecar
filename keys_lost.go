@@ -75,6 +75,7 @@ func (self *unlockWrap) openKeys(unlockKey []byte) (map[uint64][]byte, error) {
 	return generationUnlockKeys, nil
 }
 
+// Zeroes every unlock key in the map.
 func clearUnlockKeys(generationUnlockKeys map[uint64][]byte) {
 	for _, unlockKey := range generationUnlockKeys {
 		clear(unlockKey)
@@ -377,6 +378,15 @@ func (self *SidecarInstance) readRetainedWrap(retained sidecarRetainedNetwork) (
 		return nil, errKeychainWrapFormat
 	}
 	return wrap, nil
+}
+
+// Whether this instance is open and each root of wrap is under a U it holds.
+func (self *SidecarInstance) holdsKeysOf(wrap *keychainWrap) bool {
+	return !slices.ContainsFunc(wrap.roots, func(root keychainRoot) bool {
+		unlockKey, err := self.unlockKeyOf(root.unlockGeneration)
+		clear(unlockKey)
+		return err != nil
+	})
 }
 
 // The newest U any file here names, zero for none.

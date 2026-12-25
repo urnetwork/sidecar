@@ -89,6 +89,14 @@ type sidecarAlarmWindow struct {
 	Closed        bool  `json:"closed,omitempty"`
 }
 
+// The proof an admission item came with, verified against the invite each time it counts.
+type sidecarMemberJoinProof struct {
+	InviteId Id     `json:"invite_id"`
+	Mac      []byte `json:"mac"`
+	// the log held the member once, so a member it holds no longer was removed
+	MemberStood bool `json:"member_stood,omitempty"`
+}
+
 // One open item a person answers.
 type sidecarApprovalRecord struct {
 	ItemId    Id     `json:"item_id"`
@@ -106,6 +114,8 @@ type sidecarApprovalRecord struct {
 	IdentityPublicKey []byte                 `json:"identity_public_key,omitempty"`
 	Capabilities      uint32                 `json:"capabilities,omitempty"`
 	Browser           *BrowserAdmissionTerms `json:"browser,omitempty"`
+	// the proof of the invite an invited person's first device joins by
+	Join *sidecarMemberJoinProof `json:"join,omitempty"`
 	// an admission proposal's, from the verified state at each read (openApprovals), never kept: the signatures that
 	// count so far, and whether this device's member's is one
 	signatureCount int
@@ -202,7 +212,7 @@ func (self *Sidecar) wakeForAdmittedStartOver(authority SidecarAuthority) {
 	if self.instance == nil || networkId == nil {
 		return
 	}
-	if _, kept := self.instance.retainedStartOverNetwork(*networkId); kept && self.letInBy(authority) {
+	if self.instance.keepsForAdmission(*networkId) && self.letInBy(authority) {
 		self.wake()
 	}
 }

@@ -430,6 +430,14 @@ func (self *HarnessTerminalRenderer) Render(ctx context.Context, event *HarnessE
 	case HarnessEventAgentExited:
 		self.noteWithLock(prefix, fmt.Sprintf("↳ %s exited: %s", harnessTerminalString(event, "name"),
 			harnessTerminalString(event, "stopReason")))
+	case HarnessEventSessionLeft:
+		moved := false
+		event.Decode("moved", &moved)
+		if moved {
+			self.noteWithLock(prefix, "this session went on on another device")
+		} else {
+			self.noteWithLock(prefix, "another device takes this session")
+		}
 	case HarnessEventAttachStatus:
 		self.noteWithLock(prefix, fmt.Sprintf("⇄ %s: %s (%s)", harnessTerminalString(event, "state"),
 			harnessTerminalString(event, "harness"), harnessTerminalString(event, "mode")))
@@ -965,7 +973,8 @@ func (self *HarnessTerminalRenderer) uiResponseWithLock(prefix string, event *Ha
 	switch {
 	case acknowledged:
 		self.noteWithLock(prefix, "  (acknowledged)")
-	case cancelled:
+	case cancelled || len(event.FieldNames()) == 1:
+		// also of another device's agent, where the answer isn't told
 		self.noteWithLock(prefix, "  (the dialog closed)")
 	default:
 		self.noteWithLock(prefix, "  (answered)")

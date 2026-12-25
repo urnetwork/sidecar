@@ -1,7 +1,7 @@
 // ur approve on this computer's own request against a fake daemon (cmd_approve_request.go; owner decision 1151): what
 // the terminal shows, what goes back to the daemon, and what the person reads where nothing was approved.
 
-package main
+package cli
 
 import (
 	"context"
@@ -78,7 +78,7 @@ func TestUrApproveSaysWhyTheUnlockApprovedNothing(t *testing.T) {
 		sidecar.PersonUnlockDeclined, sidecar.PersonUnlockTimedOut, sidecar.PersonUnlockOtherAsked, sidecar.PersonUnlockStillOpen,
 		sidecar.PersonUnlockTooMany, sidecar.PersonUnlockEnded, sidecar.PersonUnlockChanged, sidecar.PersonUnlockNoDisplay, sidecar.PersonUnlockNoAgent,
 		sidecar.PersonUnlockNotSetUp, sidecar.PersonUnlockNotInstalled, sidecar.PersonUnlockNeverAsks, sidecar.PersonUnlockUnsupported,
-		sidecar.PersonUnlockFailed, sidecar.PersonUnlockKeysLost,
+		sidecar.PersonUnlockFailed, sidecar.PersonUnlockKeysLost, sidecar.PersonUnlockNoKey, sidecar.PersonUnlockKeyLocked,
 	} {
 		words := urApproveRefusalWords(&sidecar.DaemonApprovalsUnlockReply{Refused: reason})
 		if words == string(reason) || words == "" {

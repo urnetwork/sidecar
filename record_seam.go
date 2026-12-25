@@ -282,6 +282,9 @@ type RecordStreamErasure struct {
 	Complete        bool
 	// A completion names previously destroyed keys as evidence. It destroys no keys or entries itself.
 	Completion bool
+	// Nothing says that the eraser was the log's admin when it signed (evs_erase_judged.go): it hides what it names,
+	// and no device goes on from it (record_hidden.go).
+	Unchecked  bool
 	Keys       []*RecordSlotKey
 	SealedNote []byte
 }
@@ -539,6 +542,69 @@ type RecordAuthView interface {
 	// A member's vault: its live vault repo whose RepoCreate has the lowest log position
 	// (plan-RECORD-small-readings#3); false while it has none.
 	Vault(memberId Id) (Id, bool)
+}
+
+// One answer of a state's rows about a position it keeps no state for (record_auth_past.go).
+type recordPastAnswer int
+
+const (
+	recordPastUnknown recordPastAnswer = iota
+	recordPastNo
+	recordPastYes
+)
+
+// The answer as a word: no, yes or unknown.
+func (self recordPastAnswer) String() string {
+	switch self {
+	case recordPastNo:
+		return "no"
+	case recordPastYes:
+		return "yes"
+	}
+	return "unknown"
+}
+
+// What the rows say a sidecar held in a vault at a past position.
+type recordPastRight struct {
+	writes   recordPastAnswer
+	deposits recordPastAnswer
+	receipts recordPastAnswer
+}
+
+// Whether the rows say it held no right of any kind.
+func (self recordPastRight) none() bool {
+	return self.writes == recordPastNo && self.deposits == recordPastNo && self.receipts == recordPastNo
+}
+
+// It held no right of any kind.
+func recordPastNone() recordPastRight {
+	return recordPastRight{writes: recordPastNo, deposits: recordPastNo, receipts: recordPastNo}
+}
+
+// A state that can say what its rows hold of a position it keeps no state for. The config log's does; a stand-in that
+// does not leaves such a position unjudged, as before.
+type recordPastRights interface {
+	vaultRightAt(logId Id, sidecarId Id, position uint64) recordPastRight
+	// ownVault says whether logId is the vault of sidecarId's member now, which that member's devices alone write
+	// programs, keys and membership into (RECORD.md section 6.3). It is no question of a position.
+	ownVault(logId Id, sidecarId Id) recordPastAnswer
+}
+
+// A member's device whose revocation the state's rows hold.
+type recordRemovedDevice struct {
+	sidecarId Id
+	// its revocation's position, and its reason as the statement gives it
+	revokedAt uint64
+	reason    uint32
+}
+
+// A state that can list what a member's devices were. The config log's does; with a stand-in that does not, no device
+// says what it judged of a removed one (record_judged_word.go).
+type recordRemovedDevices interface {
+	// memberId's own removed devices, in the order of their revocations.
+	removedDevices(memberId Id) []*recordRemovedDevice
+	// where the device was admitted, and that entry's time in Unix milliseconds
+	deviceAdmitted(sidecarId Id) (uint64, int64)
 }
 
 // The state a sidecar reads until TEAM's and ACL's states bind RecordAuthView: no pin, no key, no right and no log,

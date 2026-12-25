@@ -28,10 +28,14 @@
 //	outcomes  while mail is on, once an OutcomeSweepInterval, the member's or/ records past their 30 days are removed
 //	          (§15.7; MAIL-M9-02); and a send watch reads or/ as it changes, raising mail_send for each outcome that
 //	          changed (§15.10's step 4; QD-1122, mail_send_result.go)
+//	trash     on a goroutine of its own, what has stood 30 days in the trash of the mailbox and of each inbox this
+//	          device administers is erased, once a day; each pass makes a consented device the mailbox's admin first
+//	          (mail_component_trash.go)
 //	idle      Active while mail is on, so a daemon with mail on never idles out (§5.8); `ur status` says so and
 //	          prompts for a mail indexer until one stands (§15.6)
 //
-// connect legs only: the page Worker runs no component (§18.10). Safe for concurrent use.
+// connect legs only, ur.io's page Worker among them where it is a member device (owner decision 794). Safe for
+// concurrent use.
 
 package sidecar
 
@@ -138,6 +142,8 @@ type mailComponentRun struct {
 	// when the member's or/ is next swept for records past their days
 	outcomeSweepTime time.Time
 	smtp             *mailComponentSmtp
+	// one pending look of the trash's goroutine (mail_component_trash.go)
+	trashWake chan struct{}
 }
 
 // What the component keeps on the client beside its run: a test's seams.
@@ -409,6 +415,7 @@ func (self *MailClient) seams() *mailComponentSeams {
 // generation asks the clock for nothing.
 func (self *MailClient) runGeneration(run *mailComponentRun) {
 	defer self.stopRun(run)
+	defer self.startTrash(run)()
 	defer self.watchMailBlocks(run)()
 	// The push callback never touches storage and coalesces overlapping requests.
 	recordsWake := run.recordsWake
@@ -451,6 +458,7 @@ func (self *MailClient) runGeneration(run *mailComponentRun) {
 		if !self.pass(run) {
 			wait = self.settings.UnboundCheckInterval
 		} else {
+			run.wakeTrash()
 			if retry := self.passMailBlocks(run); retry > 0 && retry < wait {
 				wait = retry
 			}
@@ -529,6 +537,7 @@ func (self *MailClient) pass(run *mailComponentRun) bool {
 	self.passReceive(run, binding)
 	self.passMtaSts(run, binding)
 	self.passOutcomes(run)
+	self.passRepoAdmin(run)
 	self.passGroupInboxes(run, binding)
 	if err := self.giveBackReceiving(ctx); err != nil && ctx.Err() == nil {
 		self.log.Warningf("[mail]mail is off, but the permission to receive still stands in the log: %v", err)
@@ -564,7 +573,9 @@ func (self *MailClient) passSmtp(run *mailComponentRun, binding *MailBinding) {
 		return
 	}
 	if self.sidecar.settings.Connect.SmtpProver == nil {
-		self.setSenderStatus(run, MailClientSenderStatus{Problem: "this device is no prover host: its internet mail waits in the member's outbox for one"})
+		self.setSenderStatus(run, MailClientSenderStatus{
+			Problem: "this device is no prover host: its internet mail waits in the member's outbox for one", NoProver: true,
+		})
 		return
 	}
 	memberId, mailboxId, why := func() (Id, Id, string) {
@@ -658,6 +669,7 @@ func (self *MailClient) bindFromSidecar(ctx context.Context, env *SidecarEnv) bo
 	}
 	if env != nil && env.SidecarApi != nil {
 		binding.Api = env.SidecarApi
+		binding.ServerTime = env.SidecarApi.serverTime
 		// internet mail's send gate reads the standing before anything is queued (D-SMTP-14)
 		binding.Standing = env.SidecarApi.AbuseStatus
 	}
@@ -672,6 +684,7 @@ func (self *MailClient) bindFromSidecar(ctx context.Context, env *SidecarEnv) bo
 		evs := sidecar.EvsClient()
 		return MailGraceOf(limits, evs != nil && evs.ReachesHostedStore())
 	}
+	binding.HostedStorage = func() (bool, bool) { return sidecar.mailStorageHosted(sidecar.EvsClient()) }
 	// a mail search and IMAP SEARCH run on the Sidecar's engine, which answers unavailable until a host installs one
 	binding.Search = sidecar.Search
 	if zone, row, err := sidecar.networkLabelZoneRow(ctx); zone != nil {
@@ -762,7 +775,9 @@ func (self *MailClient) passIngest(run *mailComponentRun, binding *MailBinding) 
 	if running {
 		return
 	}
-	ingestor, err := parts.ingestor(mailboxId, self.ingestArgs(run, binding))
+	args := self.ingestArgs(run, binding, mailboxId)
+	args.ResumeDeletions = self.resumeVaultDeletions
+	ingestor, err := parts.ingestor(mailboxId, args)
 	if err != nil {
 		self.log.Warningf("[mail]no ingestor for the mailbox: %v", err)
 		return
@@ -783,8 +798,8 @@ func (self *MailClient) passIngest(run *mailComponentRun, binding *MailBinding) 
 	go ingestor.Run(ingestCtx)
 }
 
-// Both the personal inbox and group repositories judge deposits at their signed pins.
-func (self *MailClient) ingestArgs(run *mailComponentRun, binding *MailBinding) *MailIngestArgs {
+// The passes over repoId, the personal inbox or a group repository: both judge deposits at their signed pins.
+func (self *MailClient) ingestArgs(run *mailComponentRun, binding *MailBinding, repoId Id) *MailIngestArgs {
 	root := self.networkRow().Root
 	return &MailIngestArgs{
 		blockDelivery: self.mailBlockIngest,
@@ -822,10 +837,11 @@ func (self *MailClient) ingestArgs(run *mailComponentRun, binding *MailBinding) 
 			self.raiseReceiverAlarm(SidecarMailReceiverAlarmDeposit, alarm.DepositorId, alarm.RepoId)
 		},
 		// read-only in a downgrade's grace until the mail repos move (mail_grace.go)
-		Waits:    self.mailWaits,
-		Clock:    self.clock,
-		Log:      self.log,
-		Settings: self.settings.Ingest,
+		Waits:     self.mailWaits,
+		Clock:     self.clock,
+		FlagClock: self.flagClock(repoId),
+		Log:       self.log,
+		Settings:  self.settings.Ingest,
 	}
 }
 

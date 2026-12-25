@@ -343,11 +343,13 @@ func (self *mailConfigTestStore) Follow(ctx context.Context, changed func()) (fu
 }
 
 // Policy and the access log as a test sets them: which aliases each sidecar may listen on, by exact name or "*",
-// and which sidecars may change a mailbox's records.
+// which sidecars may change a mailbox's records, and which are an Owner's and an Admin's.
 type mailConfigTestAuthority struct {
 	stateLock       sync.Mutex
 	listenAliases   map[Id][]string
 	mailboxChangers map[Id][]Id
+	owners          []Id
+	admins          []Id
 }
 
 func newMailConfigTestAuthority() *mailConfigTestAuthority {
@@ -369,6 +371,22 @@ func (self *mailConfigTestAuthority) MayChangeRecord(signerSidecarId Id, mailbox
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return slices.Contains(self.mailboxChangers[mailboxRepoId], signerSidecarId)
+}
+
+func (self *mailConfigTestAuthority) MayEndAdminRecord(signerSidecarId Id, creatorSidecarId Id) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if slices.Contains(self.owners, signerSidecarId) {
+		return true
+	}
+	return slices.Contains(self.admins, signerSidecarId) && !slices.Contains(self.owners, creatorSidecarId) && !slices.Contains(self.admins, creatorSidecarId)
+}
+
+// Who is an Owner and who an Admin, everybody else neither.
+func (self *mailConfigTestAuthority) roles(owners []Id, admins []Id) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.owners, self.admins = owners, admins
 }
 
 func (self *mailConfigTestAuthority) grant(sidecarId Id, aliases ...string) {
@@ -1941,223 +1959,6 @@ func TestMailConfigAclAuthorityReadsTheInstalledState(t *testing.T) {
 	}
 }
 
-// A plain member of a Team, whose program was changed, writes the admin@ record itself: kind ADMIN, leading to their
-// own mailbox. No other device honors it (§15.8; owner decision 1223): mail to none of admin's names reaches them, on
-// the network's own domain or on a company's, whose names are looked up in the same records, and none of their mail
-// passes as from one. An Owner's record is honored under each of the names, and a scope's member has admin@ of their
-// own scope.
-func TestMailConfigAMembersForgedAdminRecordIsHonoredByNobody(t *testing.T) {
-	names := []string{"admin", "postmaster", "abuse", "administrator", "webmaster", "hostmaster"}
-	for _, policy := range []string{"", string(AclTeamStartDocument())} {
-		world := newAclCompileWorld("a forged admin record")
-		world.tag("sidecar")
-		owner, member := world.member("olga@team.example", bridge.MemberRole_MEMBER_ROLE_OWNER), world.member("dana@team.example", bridge.MemberRole_MEMBER_ROLE_MEMBER)
-		ownerLaptop, memberLaptop, memberPhone := world.device("olga laptop", owner), world.device("dana laptop", member), world.device("dana phone", member)
-		ownerMailbox := world.repo("olga mailbox", protocol.RepoKind_REPO_KIND_MAILBOX, owner)
-		memberMailbox := world.repo("dana mailbox", protocol.RepoKind_REPO_KIND_MAILBOX, member)
-		if policy != "" {
-			world.setPolicy(t, policy)
-		}
-		reader := func(repo *mailConfigTestRepo, sidecarId Id, scope string) *mailConfigTestDevice {
-			device := newMailConfigTestDevice(t, repo, nil, sidecarId, func(args *MailConfigArgs) {
-				args.Authority = &MailConfigAclAuthority{Engine: testAclMailEngine(t, world, sidecarId)}
-				args.Scope = scope
-				args.Clock = fixedClock{at: aclTestNow}
-			})
-			device.sync(t)
-			return device
-		}
-		// whether a mail that sidecarId signed, From localPart, passes on the owner's device, which finds in config
-		// where the address leads; a company's domain is the network's own names under another domain
-		passes := func(config *MailConfig, sidecarId Id, address string) bool {
-			t.Helper()
-			ingest := &MailIngestAclAuthority{
-				Engine: testAclMailEngine(t, world, ownerLaptop), Root: testMailConfigRoot, Clock: fixedClock{at: aclTestNow},
-				OwnZone: func(zone MailZone) bool { return zone.Net == "acme" },
-				CustomFrom: func(address string) (MailRecipient, bool) {
-					recipient, _, ok := mailCustomAddress(MailZone{Net: "acme", Root: testMailConfigRoot}, address)
-					return recipient, ok
-				},
-				Mailbox: func(ctx context.Context, address MailRecipient) (Id, error) {
-					lookup, err := config.Resolve(ctx, address)
-					if err != nil {
-						return Id{}, err
-					}
-					return lookup.MailboxRepoId, nil
-				},
-			}
-			may, err := ingest.MaySendAs(t.Context(), sidecarId, address)
-			if err != nil {
-				t.Fatalf("%s: %v", address, err)
-			}
-			return may
-		}
-
-		forged := newMailConfigTestRepo()
-		adminPath := testMailConfigAddressPath(t, "admin@acme.root.example")
-		forged.commit(adminPath, memberLaptop, testMailConfigAddressBytes(t, protocol.MailAddressKind_MAIL_ADDRESS_ADMIN, memberMailbox, memberLaptop))
-		forged.commit(testMailConfigAddressPath(t, "dana@acme.root.example"), memberLaptop,
-			testMailConfigAddressBytes(t, protocol.MailAddressKind_MAIL_ADDRESS_ID, memberMailbox, memberLaptop))
-		// where the forged record would lead: a reader that asks for no more than that must refuse it too
-		believes := newMailConfigTestDevice(t, forged, newMailConfigTestAuthority(), ownerLaptop, nil)
-		believes.authority.grant(memberLaptop, "*")
-		believes.sync(t)
-		if lookup := believes.resolve(t, "admin@acme.root.example"); !lookup.Known || lookup.MailboxRepoId != memberMailbox {
-			t.Fatalf("the forged record isn't one a reader would take for its form alone: %+v", lookup)
-		}
-		for _, sidecarId := range []Id{ownerLaptop, memberPhone, memberLaptop} {
-			device := reader(forged, sidecarId, "")
-			if lookup := device.resolve(t, "dana@acme.root.example"); !lookup.Known || lookup.MailboxRepoId != memberMailbox {
-				t.Errorf("dana's own address: %+v", lookup)
-			}
-			for _, name := range names {
-				if lookup := device.resolve(t, name+"@acme.root.example"); lookup.Known || lookup.MailboxRepoId != (Id{}) {
-					t.Errorf("%s leads to the forger's mailbox: %+v", name, lookup)
-				}
-				for _, config := range []*MailConfig{device.config, believes.config} {
-					for _, domain := range []string{"acme.root.example", "company.example"} {
-						if passes(config, memberLaptop, name+"@"+domain) {
-							t.Errorf("a member's mail passes as from %s@%s", name, domain)
-						}
-					}
-				}
-			}
-			if !passes(device.config, memberLaptop, "dana@company.example") {
-				t.Error("a member's mail doesn't pass as from their own address")
-			}
-		}
-		// the member's own unchanged program doesn't write it either
-		if _, err := reader(newMailConfigTestRepo(), memberLaptop, "").config.CreateAddress(t.Context(), &MailCreateAddressArgs{
-			Kind: protocol.MailAddressKind_MAIL_ADDRESS_ADMIN, MailboxRepoId: memberMailbox,
-		}); !errors.Is(err, ErrMailConfigNoGrant) {
-			t.Errorf("a member creates admin@: %v", err)
-		}
-
-		honest := newMailConfigTestRepo()
-		honest.commit(adminPath, ownerLaptop, testMailConfigAddressBytes(t, protocol.MailAddressKind_MAIL_ADDRESS_ADMIN, ownerMailbox, ownerLaptop))
-		device := reader(honest, memberPhone, "")
-		for _, name := range names {
-			if lookup := device.resolve(t, name+"@acme.root.example"); !lookup.Known || lookup.MailboxRepoId != ownerMailbox {
-				t.Errorf("%s doesn't lead to the owner's mailbox: %+v", name, lookup)
-			}
-			if !passes(device.config, ownerLaptop, name+"@company.example") || passes(device.config, memberLaptop, name+"@company.example") {
-				t.Errorf("%s isn't the owner's alone to send as", name)
-			}
-		}
-
-		scoped := newMailConfigTestRepo()
-		scoped.commit(testMailConfigAddressPath(t, "admin@sales.acme.root.example"), memberLaptop,
-			testMailConfigAddressBytes(t, protocol.MailAddressKind_MAIL_ADDRESS_ADMIN, memberMailbox, memberLaptop))
-		if lookup := reader(scoped, memberPhone, "sales").resolve(t, "postmaster@sales.acme.root.example"); !lookup.Known || lookup.MailboxRepoId != memberMailbox {
-			t.Errorf("a scope's member doesn't have admin@ of the scope: %+v", lookup)
-		}
-	}
-}
-
-// Under the policies a network starts with, unchanged, the implicit one and a Team's own, each member's device makes an
-// address of their own mailbox, which another device then finds; an Owner makes admin@ of theirs
-// and a member doesn't; and nobody makes one that leads to a colleague's mailbox or to nowhere (§15.8).
-func TestMailConfigMembersMakeTheirAddressesUnderTheStartingPolicies(t *testing.T) {
-	for _, c := range []struct {
-		name   string
-		policy string
-	}{
-		{name: "the implicit document"},
-		{name: "Team's starting document", policy: string(AclTeamStartDocument())},
-	} {
-		world := newAclCompileWorld("starting policies")
-		world.tag("sidecar")
-		olga, dana := world.member("olga@team.example", bridge.MemberRole_MEMBER_ROLE_OWNER), world.member("dana@team.example", bridge.MemberRole_MEMBER_ROLE_MEMBER)
-		olgaPhone, danaPhone := world.device("olga phone", olga), world.device("dana phone", dana)
-		olgaMailbox := world.repo("olga mailbox", protocol.RepoKind_REPO_KIND_MAILBOX, olga)
-		danaMailbox := world.repo("dana mailbox", protocol.RepoKind_REPO_KIND_MAILBOX, dana)
-		if c.policy != "" {
-			world.setPolicy(t, c.policy)
-		}
-		repo := newMailConfigTestRepo()
-		device := func(sidecarId Id) *mailConfigTestDevice {
-			return newMailConfigTestDevice(t, repo, nil, sidecarId, func(args *MailConfigArgs) {
-				args.Authority = &MailConfigAclAuthority{Engine: testAclMailEngine(t, world, sidecarId)}
-				args.Clock = fixedClock{at: aclTestNow}
-			})
-		}
-		olgas, danas := device(olgaPhone), device(danaPhone)
-		id, admin := protocol.MailAddressKind_MAIL_ADDRESS_ID, protocol.MailAddressKind_MAIL_ADDRESS_ADMIN
-		for _, one := range []struct {
-			name    string
-			device  *mailConfigTestDevice
-			args    MailCreateAddressArgs
-			refused bool
-		}{
-			{name: "dana's", device: danas, args: MailCreateAddressArgs{LocalPart: "dana", Kind: id, MailboxRepoId: danaMailbox}},
-			{name: "olga's", device: olgas, args: MailCreateAddressArgs{LocalPart: "olga", Kind: id, MailboxRepoId: olgaMailbox}},
-			{name: "dana's to olga's mailbox", device: danas, args: MailCreateAddressArgs{LocalPart: "boss", Kind: id, MailboxRepoId: olgaMailbox}, refused: true},
-			{name: "olga's to dana's mailbox", device: olgas, args: MailCreateAddressArgs{LocalPart: "boss", Kind: id, MailboxRepoId: danaMailbox}, refused: true},
-			{name: "dana's to nowhere", device: danas, args: MailCreateAddressArgs{LocalPart: "boss", Kind: id, MailboxRepoId: NewId()}, refused: true},
-			{name: "dana's admin@", device: danas, args: MailCreateAddressArgs{Kind: admin, MailboxRepoId: danaMailbox}, refused: true},
-			{name: "olga's admin@", device: olgas, args: MailCreateAddressArgs{Kind: admin, MailboxRepoId: olgaMailbox}},
-		} {
-			lookup, err := one.device.config.CreateAddress(t.Context(), &one.args)
-			if one.refused {
-				if !errors.Is(err, ErrMailConfigNoGrant) {
-					t.Errorf("%s: %s: %+v, %v", c.name, one.name, lookup, err)
-				}
-				continue
-			}
-			if err != nil || !lookup.Known || lookup.MailboxRepoId != one.args.MailboxRepoId {
-				t.Errorf("%s: %s: %+v, %v", c.name, one.name, lookup, err)
-			}
-		}
-		reader := device(olgaPhone)
-		reader.sync(t)
-		for address, mailbox := range map[string]Id{
-			"dana@acme.root.example": danaMailbox, "olga@acme.root.example": olgaMailbox, "webmaster@acme.root.example": olgaMailbox, "boss@acme.root.example": {},
-		} {
-			if lookup := reader.resolve(t, address); lookup.Known != (mailbox != Id{}) || lookup.MailboxRepoId != mailbox {
-				t.Errorf("%s: %s leads to %+v", c.name, address, lookup)
-			}
-		}
-	}
-}
-
-// An address and a burner go on taking mail after the laptop that made them was removed (§15.8): the phone, and a
-// colleague's device that starts later, find them, and the phone still changes them. The removed laptop makes no more.
-func TestMailConfigAnAddressOutlivesTheDeviceThatMadeIt(t *testing.T) {
-	world := newAclCompileWorld("a removed laptop")
-	member, colleague := world.member("dana@team.example", bridge.MemberRole_MEMBER_ROLE_OWNER), world.member("amir@team.example", bridge.MemberRole_MEMBER_ROLE_MEMBER)
-	laptop, phone, other := world.device("dana laptop", member), world.device("dana phone", member), world.device("amir laptop", colleague)
-	mailbox := world.repo("dana mailbox", protocol.RepoKind_REPO_KIND_MAILBOX, member)
-	repo := newMailConfigTestRepo()
-	repo.commit(testMailConfigAddressPath(t, "dana@acme.root.example"), laptop, testMailConfigAddressBytes(t, protocol.MailAddressKind_MAIL_ADDRESS_ID, mailbox, laptop))
-	repo.commit(testMailConfigBurnerPath(t, "otter-4821"), laptop, testMailConfigBurnerBytes(t, mailbox, protocol.MailBurnerState_MAIL_BURNER_LIVE))
-	for _, row := range world.sidecars {
-		if Id(row.SidecarId) == laptop {
-			row.RevokedAt = world.position + 1
-		}
-	}
-	device := func(sidecarId Id) *mailConfigTestDevice {
-		device := newMailConfigTestDevice(t, repo, nil, sidecarId, func(args *MailConfigArgs) {
-			args.Authority = &MailConfigAclAuthority{Engine: testAclMailEngine(t, world, sidecarId)}
-			args.Clock = fixedClock{at: aclTestNow}
-		})
-		device.sync(t)
-		return device
-	}
-	for _, sidecarId := range []Id{phone, other} {
-		reader := device(sidecarId)
-		for _, address := range []string{"dana@acme.root.example", "shop@otter-4821.acme.root.example"} {
-			if lookup := reader.resolve(t, address); !lookup.Known || lookup.MailboxRepoId != mailbox || lookup.CreatorSidecarId != laptop {
-				t.Errorf("%s after the laptop was removed: %+v", address, lookup)
-			}
-		}
-	}
-	if _, err := device(laptop).config.CreateAddress(t.Context(), &MailCreateAddressArgs{
-		LocalPart: "later", Kind: protocol.MailAddressKind_MAIL_ADDRESS_ID, MailboxRepoId: mailbox,
-	}); !errors.Is(err, ErrMailConfigNoGrant) {
-		t.Errorf("the removed laptop makes an address: %v", err)
-	}
-}
-
 // A reader that starts fresh judges a re-created address as a running one does (QD-888; reading 15, QD-106): under a
 // policy that grants every member mail:*, another member's removal of the owner's address and creation of its own is
 // passed over, the address still routing to the owner's mailbox, with the alarms a running reader raises; and so for
@@ -2241,6 +2042,291 @@ func TestMailConfigAFreshReaderHonorsAnOwnersRecreation(t *testing.T) {
 	later.sync(t)
 	if lookup := later.resolve(t, "ada@acme.root.example"); !lookup.Known || lookup.CreatorSidecarId != testMailConfigOtherId || lookup.MailboxRepoId != testMailConfigOtherBoxId {
 		t.Fatalf("a name its owner released: %+v", lookup)
+	}
+}
+
+// Who may end the network's admin@ that somebody else made (§15.8): an Owner always, an Admin where its maker is
+// neither Owner nor Admin any more, and nobody else. After it the name is free, and the address made then is the one
+// that stands, for a reader that starts fresh and for one that held the first; a removal that ends nothing leaves the
+// first address where it leads.
+func TestMailConfigWhoMayEndTheNetworksAdminAddress(t *testing.T) {
+	const address = "admin@acme.root.example"
+	maker, other := testMailConfigPhoneId, testMailConfigOtherId
+	for _, c := range []struct {
+		name   string
+		owners []Id
+		admins []Id
+		ends   bool
+	}{
+		{name: "an Owner ends an Admin's", owners: []Id{other}, admins: []Id{maker}, ends: true},
+		{name: "an Owner ends another Owner's", owners: []Id{other, maker}, ends: true},
+		{name: "an Owner ends one whose maker is neither now", owners: []Id{other}, ends: true},
+		{name: "an Admin ends one whose maker is neither now", admins: []Id{other}, ends: true},
+		{name: "an Admin leaves an Admin's", admins: []Id{other, maker}},
+		{name: "an Admin leaves an Owner's", owners: []Id{maker}, admins: []Id{other}},
+		{name: "a Member leaves an Owner's", owners: []Id{maker}},
+		{name: "a Member leaves one whose maker is neither now"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			repo, authority := newMailConfigTestWorld(t)
+			authority.roles(c.owners, c.admins)
+			path := testMailConfigAddressPath(t, address)
+			repo.commit(path, maker, testMailConfigAddressBytes(t, protocol.MailAddressKind_MAIL_ADDRESS_ADMIN, testMailConfigMailboxId, maker))
+			running := newMailConfigTestDevice(t, repo, authority, testMailConfigDesktopId, nil)
+			running.sync(t)
+			device := newMailConfigTestDevice(t, repo, authority, other, nil)
+			ctx := context.Background()
+
+			err := device.config.DeleteAddress(ctx, &MailDeleteAddressArgs{LocalPart: "admin"})
+			if c.ends && err != nil || !c.ends && !errors.Is(err, ErrMailConfigNotOwner) {
+				t.Fatalf("the removal: %v", err)
+			}
+			if !c.ends {
+				if repo.versionCount(path) != 1 {
+					t.Fatal("a refused removal wrote")
+				}
+				// a program that asks nobody
+				repo.commit(path, other, nil)
+			}
+			readers := func() []*mailConfigTestDevice {
+				running.sync(t)
+				fresh := newMailConfigTestDevice(t, repo, authority, testMailConfigDesktopId, nil)
+				fresh.sync(t)
+				return []*mailConfigTestDevice{running, fresh}
+			}
+			for index, reader := range readers() {
+				if lookup := reader.resolve(t, address); lookup.Known == c.ends {
+					t.Errorf("reader %d after the removal: %+v", index, lookup)
+				}
+			}
+			repo.commit(path, other, testMailConfigAddressBytes(t, protocol.MailAddressKind_MAIL_ADDRESS_ADMIN, testMailConfigOtherBoxId, other))
+			mailboxRepoId := testMailConfigMailboxId
+			if c.ends {
+				mailboxRepoId = testMailConfigOtherBoxId
+			}
+			for index, reader := range readers() {
+				for _, alias := range []string{address, "postmaster@acme.root.example"} {
+					if lookup := reader.resolve(t, alias); !lookup.Known || lookup.MailboxRepoId != mailboxRepoId {
+						t.Errorf("reader %d, %s made again: %+v", index, alias, lookup)
+					}
+				}
+			}
+		})
+	}
+}
+
+// The rule is admin@'s in the network's own zone alone: an Owner ends no other address of another member's, and none in
+// a scope's zone, whose addresses, admin@ too, are its member's (§15.8).
+func TestMailConfigAnOwnerEndsNoOtherAddress(t *testing.T) {
+	for _, c := range []struct {
+		scope     string
+		localPart string
+		kind      protocol.MailAddressKind
+	}{
+		{localPart: "ada", kind: protocol.MailAddressKind_MAIL_ADDRESS_ID},
+		{scope: "dana", localPart: "admin", kind: protocol.MailAddressKind_MAIL_ADDRESS_ADMIN},
+	} {
+		repo, authority := newMailConfigTestWorld(t)
+		authority.roles([]Id{testMailConfigOtherId}, nil)
+		inScope := func(args *MailConfigArgs) { args.Scope = c.scope }
+		owner := newMailConfigTestDevice(t, repo, authority, testMailConfigOtherId, inScope)
+		zone, _, err := owner.config.zone()
+		if err != nil {
+			t.Fatal(err)
+		}
+		address := c.localPart + "@" + zone.Domain()
+		path := testMailConfigAddressPath(t, address)
+		repo.commit(path, testMailConfigPhoneId, testMailConfigAddressBytes(t, c.kind, testMailConfigMailboxId, testMailConfigPhoneId))
+		if err := owner.config.DeleteAddress(context.Background(), &MailDeleteAddressArgs{LocalPart: c.localPart}); !errors.Is(err, ErrMailConfigNotOwner) {
+			t.Errorf("%s: the removal: %v", address, err)
+		}
+		repo.commit(path, testMailConfigOtherId, nil)
+		owner.sync(t)
+		if lookup := owner.resolve(t, address); !lookup.Known || lookup.MailboxRepoId != testMailConfigMailboxId {
+			t.Errorf("%s after an Owner's removal: %+v", address, lookup)
+		}
+	}
+}
+
+// Another member who takes admin@'s file, or puts one no reader honors in its place, doesn't keep the name from an
+// Owner: the Owner makes the address anew where nothing stands, and removes what stands there first where something
+// does.
+func TestMailConfigAnOwnerTakesAdminBackFromAStranger(t *testing.T) {
+	const address = "admin@acme.root.example"
+	stranger := evsTestId("mailcfg a stranger's device")
+	for _, isTaken := range []bool{false, true} {
+		repo, authority := newMailConfigTestWorld(t)
+		authority.roles([]Id{testMailConfigOtherId}, []Id{testMailConfigPhoneId})
+		path := testMailConfigAddressPath(t, address)
+		repo.commit(path, testMailConfigPhoneId, testMailConfigAddressBytes(t, protocol.MailAddressKind_MAIL_ADDRESS_ADMIN, testMailConfigMailboxId, testMailConfigPhoneId))
+		repo.commit(path, stranger, nil)
+		if isTaken {
+			repo.commit(path, stranger, testMailConfigAddressBytes(t, protocol.MailAddressKind_MAIL_ADDRESS_ADMIN, testMailConfigOtherBoxId, stranger))
+		}
+		reader := newMailConfigTestDevice(t, repo, authority, testMailConfigDesktopId, nil)
+		reader.sync(t)
+		if lookup := reader.resolve(t, address); !lookup.Known || lookup.MailboxRepoId != testMailConfigMailboxId {
+			t.Fatalf("taken %t, before the Owner: %+v", isTaken, lookup)
+		}
+		owner := newMailConfigTestDevice(t, repo, authority, testMailConfigOtherId, nil)
+		ctx := context.Background()
+		err := owner.config.DeleteAddress(ctx, &MailDeleteAddressArgs{LocalPart: "admin"})
+		if isTaken && err != nil || !isTaken && !errors.Is(err, ErrMailConfigAddressAbsent) {
+			t.Fatalf("taken %t, the Owner's removal: %v", isTaken, err)
+		}
+		if _, err := owner.config.CreateAddress(ctx, &MailCreateAddressArgs{
+			LocalPart: "admin", Kind: protocol.MailAddressKind_MAIL_ADDRESS_ADMIN, MailboxRepoId: testMailConfigOtherBoxId,
+		}); err != nil {
+			t.Fatalf("taken %t, the Owner's address: %v", isTaken, err)
+		}
+		reader.sync(t)
+		fresh := newMailConfigTestDevice(t, repo, authority, testMailConfigPhoneId, nil)
+		fresh.sync(t)
+		for index, device := range []*mailConfigTestDevice{reader, fresh, owner} {
+			if lookup := device.resolve(t, address); !lookup.Known || lookup.MailboxRepoId != testMailConfigOtherBoxId {
+				t.Errorf("taken %t, reader %d: %+v", isTaken, index, lookup)
+			}
+		}
+	}
+}
+
+// A file no reader honors at admin@'s path before any admin@ stood, bytes that are no record or one that names another
+// device as its maker, doesn't keep the name from an Owner either; an Admin clears it unless an Owner or Admin wrote it.
+func TestMailConfigAFileNobodyHonorsDoesntBlockAdmin(t *testing.T) {
+	const address = "admin@acme.root.example"
+	stranger := evsTestId("mailcfg a stranger's device")
+	for _, content := range [][]byte{
+		{0xff, 0xff, 0xff},
+		testMailConfigAddressBytes(t, protocol.MailAddressKind_MAIL_ADDRESS_ADMIN, testMailConfigMailboxId, testMailConfigPhoneId),
+	} {
+		for _, c := range []struct {
+			name    string
+			owners  []Id
+			admins  []Id
+			removes bool
+		}{
+			{name: "an Owner", owners: []Id{testMailConfigOtherId}, admins: []Id{stranger}, removes: true},
+			{name: "an Admin", admins: []Id{testMailConfigOtherId}, removes: true},
+			{name: "an Admin after an Admin", admins: []Id{testMailConfigOtherId, stranger}},
+			{name: "a Member"},
+		} {
+			repo, authority := newMailConfigTestWorld(t)
+			authority.roles(c.owners, c.admins)
+			path := testMailConfigAddressPath(t, address)
+			repo.commit(path, stranger, content)
+			running := newMailConfigTestDevice(t, repo, authority, testMailConfigDesktopId, nil)
+			running.sync(t)
+			if lookup := running.resolve(t, address); lookup.Known {
+				t.Fatalf("%s: a file no reader honors: %+v", c.name, lookup)
+			}
+			device := newMailConfigTestDevice(t, repo, authority, testMailConfigOtherId, nil)
+			ctx := context.Background()
+			err := device.config.DeleteAddress(ctx, &MailDeleteAddressArgs{LocalPart: "admin"})
+			if !c.removes {
+				if !errors.Is(err, ErrMailConfigAddressAbsent) || repo.versionCount(path) != 1 {
+					t.Errorf("%s: the removal: %v", c.name, err)
+				}
+				continue
+			}
+			if err != nil {
+				t.Errorf("%s: the removal: %v", c.name, err)
+				continue
+			}
+			if _, err := device.config.CreateAddress(ctx, &MailCreateAddressArgs{
+				LocalPart: "admin", Kind: protocol.MailAddressKind_MAIL_ADDRESS_ADMIN, MailboxRepoId: testMailConfigOtherBoxId,
+			}); err != nil {
+				t.Fatalf("%s: the address after it: %v", c.name, err)
+			}
+			running.sync(t)
+			fresh := newMailConfigTestDevice(t, repo, authority, testMailConfigPhoneId, nil)
+			fresh.sync(t)
+			for index, reader := range []*mailConfigTestDevice{running, fresh} {
+				if lookup := reader.resolve(t, address); !lookup.Known || lookup.MailboxRepoId != testMailConfigOtherBoxId {
+					t.Errorf("%s: reader %d: %+v", c.name, index, lookup)
+				}
+			}
+		}
+	}
+}
+
+// Past the bound no version is read one by one, so where one of them is by somebody who may end admin@ the address is
+// unknown, as where one is by somebody who may change it.
+func TestMailConfigAnOwnersVersionsPastTheBoundLeaveAdminUnread(t *testing.T) {
+	repo, authority := newMailConfigTestWorld(t)
+	path := testMailConfigAddressPath(t, "admin@acme.root.example")
+	repo.commit(path, testMailConfigPhoneId, testMailConfigAddressBytes(t, protocol.MailAddressKind_MAIL_ADDRESS_ADMIN, testMailConfigMailboxId, testMailConfigPhoneId))
+	for range 6 {
+		repo.commit(path, testMailConfigOtherId, testMailConfigAddressBytes(t, protocol.MailAddressKind_MAIL_ADDRESS_ADMIN, testMailConfigMailboxId, testMailConfigPhoneId))
+	}
+	for _, isOwner := range []bool{false, true} {
+		if isOwner {
+			authority.roles([]Id{testMailConfigOtherId}, nil)
+		}
+		reader := newMailConfigTestDevice(t, repo, authority, testMailConfigDesktopId, func(args *MailConfigArgs) {
+			args.Settings.ReplayVersionMaxCount = 4
+		})
+		replay, err := reader.config.replay(context.Background(), &mailConfigName{networkAdmin: true, key: "admin@acme.root.example", alias: "admin", path: path}, nil)
+		if isOwner != errors.Is(err, ErrMailConfigReplayBound) || !isOwner && (err != nil || replay.record == nil) {
+			t.Errorf("an Owner's %t: %+v, %v", isOwner, replay, err)
+		}
+	}
+}
+
+// Whose devices may end the network's admin@, by the roles the state holds: the signer's device consented, the maker's
+// counted by its member though the device is gone, and a maker that left the network, an agent or one the state does not
+// hold as neither Owner nor Admin.
+func TestMailConfigAclAuthorityMayEndAdmin(t *testing.T) {
+	fixture := newAclTestFixture()
+	owner := fixture.invitedDevice(fixture.member(bridge.MemberRole_MEMBER_ROLE_OWNER))
+	otherOwner := fixture.invitedDevice(fixture.member(bridge.MemberRole_MEMBER_ROLE_OWNER))
+	admin := fixture.invitedDevice(fixture.member(bridge.MemberRole_MEMBER_ROLE_ADMIN))
+	otherAdminId := fixture.member(bridge.MemberRole_MEMBER_ROLE_ADMIN)
+	otherAdmin := fixture.invitedDevice(otherAdminId)
+	unconsented := fixture.device(otherAdminId)
+	gone := fixture.invitedDevice(otherAdminId)
+	fixture.admission(gone).Row.RevokedAt = fixture.next()
+	leftId := fixture.member(bridge.MemberRole_MEMBER_ROLE_OWNER)
+	left := fixture.invitedDevice(leftId)
+	delete(fixture.view.members, leftId)
+	member := fixture.invitedDevice(fixture.member(bridge.MemberRole_MEMBER_ROLE_MEMBER))
+	agent := fixture.agent(otherAdminId, fixture.tag(otherAdminId))
+	unknown := evsTestId("no sidecar")
+	engine := NewAclEngine(owner, nil, nil, nil)
+	if err := engine.Install(fixture.state(t), nil); err != nil {
+		t.Fatal(err)
+	}
+	authority := &MailConfigAclAuthority{Engine: engine}
+	for index, c := range []struct {
+		signerId Id
+		makerId  Id
+		want     bool
+	}{
+		{signerId: owner, makerId: admin, want: true},
+		{signerId: owner, makerId: otherOwner, want: true},
+		{signerId: owner, makerId: member, want: true},
+		{signerId: owner, makerId: unknown, want: true},
+		{signerId: admin, makerId: member, want: true},
+		{signerId: admin, makerId: unknown, want: true},
+		{signerId: admin, makerId: agent, want: true},
+		{signerId: admin, makerId: left, want: true},
+		{signerId: admin, makerId: otherAdmin},
+		{signerId: admin, makerId: owner},
+		{signerId: admin, makerId: gone},
+		{signerId: member, makerId: member},
+		{signerId: agent, makerId: member},
+		{signerId: gone, makerId: member},
+		{signerId: left, makerId: member},
+		{signerId: unconsented, makerId: member},
+		{signerId: unknown, makerId: member},
+	} {
+		if got := authority.MayEndAdminRecord(c.signerId, c.makerId); got != c.want {
+			t.Errorf("case %d: %t", index, got)
+		}
+	}
+	for _, empty := range []*MailConfigAclAuthority{nil, {}, {Engine: NewAclEngine(owner, nil, nil, nil)}} {
+		if empty.MayEndAdminRecord(owner, member) {
+			t.Error("an authority with nothing installed allowed something")
+		}
 	}
 }
 

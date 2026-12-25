@@ -1,6 +1,6 @@
 // SPEC.md held to the code it specifies (SMTP-M9-33). Each of E1 to E3 and Z1 to Z9 has its section,
 // tests of its own and a mutated witness, and the argument's steps S1 to S7 and K1 to K4 have theirs; and
-// the bytes M9's exit review would freeze reproduce from fixed connections in testdata/vectors: each part's
+// the bytes that would freeze reproduce from fixed connections in testdata/vectors: each part's
 // statement as field elements (SPEC.md 5.1), its counts, C and its carries as on the wire, the templates the
 // edge computes, and one key-part proof beside a test setup's verifying key. The connections prove under
 // every production shape between them. SMTPPROOF_WRITE_VECTORS rewrites the expected values. A connection
@@ -28,7 +28,7 @@ import (
 	"github.com/consensys/gnark/frontend"
 )
 
-// Every check §22.10 reviews, in SPEC.md's order.
+// Every check of §22.10, in SPEC.md's order.
 var testSpecChecks = []string{"E1", "E2", "E3", "Z1", "Z2", "Z3", "Z4", "Z5", "Z6", "Z7", "Z8", "Z9"}
 
 // The steps of SPEC.md's argument (DESIGN-DETAILS 3.3): soundness in section 9, zero knowledge in 10.2.
@@ -388,7 +388,7 @@ func TestSpecVectorsReproduce(t *testing.T) {
 }
 
 // The fixed connections prove under every production shape between them, and set every flag a shape reads
-// (SPEC.md 5.1), so the bytes the exit review freezes reach each circuit and each rule's public switch.
+// (SPEC.md 5.1), so the bytes that would freeze reach each circuit and each rule's public switch.
 func TestSpecVectorsCoverEveryShape(t *testing.T) {
 	proof := DefaultProofSettings()
 	proved := map[string]bool{}

@@ -22,7 +22,9 @@
 //	          stays its pointer and a dropped one its drop's stub, which read no content, whatever their keys
 //	exact     export replays the ref's whole history, so it is a replaying reader: each executed drop's lists are held
 //	          to the history it replayed (EvsCheckDropExact), and a drop whose body and list disagree fails the export
-//	          with history_drop invalid naming its signer, rather than leave its stubs in commits already written
+//	          with history_drop invalid naming its signer, rather than leave its stubs in commits already written. A
+//	          version this replay writes nothing of counts too: a withheld login's, one the write rules pass over, a
+//	          thread archive's. The drop's list holds every version evs has
 //	skipped   .ur-index/ files, ur/index and ur/lfs as format 1 skips them; a git-mode ref's pointers are its own
 //	          blobs and pass through unchanged
 //
@@ -130,6 +132,12 @@ func (self *EvsRepo) exportFormat2Scan(ctx context.Context, head *EvsVerifiedHea
 		}
 		history := lists.History()
 		if history.GetAction() == evsDropActionCancel {
+			if err := evsDropSignedBy(self.client.verifier, statement.Statement, self.repoId, true); errors.Is(err, ErrEvsStatementRefused) {
+				// one its signer might not sign cancels nothing
+				continue
+			} else if err != nil {
+				return nil, err
+			}
 			cancelled[fmt.Sprintf("%x/%d", history.GetCancelsDropId(), history.GetCancelsVersion())] = true
 			continue
 		}

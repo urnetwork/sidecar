@@ -45,8 +45,8 @@ type SkillSettings struct {
 	// The longest of a card's free fields, its harness and model (§20.5): 128 bytes, a canonical model name's or a
 	// harness's name and version with room to spare. A format limit. Positive.
 	CardFieldMaxByteCount int
-	// How many versions of one card path a reader walks to judge it (agentsReaderCheck): 256, past which the path reads
-	// as withheld rather than walked without bound. Positive.
+	// How many versions of one card path one read walks, and how many it judges by their bytes (agents_walk.go): 256. A
+	// path with more reads as not read to its end, and the next read goes on. Positive.
 	CardHistoryMaxCount int
 	// How many cards one listing reads (AgentsClient.Cards): 1,024, a member's agents with room to spare. Positive.
 	CardListMaxCount int
@@ -116,8 +116,8 @@ type SkillSettings struct {
 	WorkPlanReminderMaxCount int
 	// How many files and how many commands a mechanical summary lists: 16 of each, the newest. Positive.
 	SummaryFactCount int
-	// How many versions of a status or summary path a reader walks for the newest one its writer pushed: 256, past
-	// which the path reads as withheld. Positive.
+	// How many versions of a status or summary path one read walks for the newest one its writer pushed: 256. Past
+	// them a status reads as none, and a summary's next read goes on (agents_walk.go). Positive.
 	SummaryHistoryMaxCount int
 	// The most bytes of other writers' identifier fields one result carries (§20.6): 4 KiB, further agents counted,
 	// not listed, with a cursor. Positive.
@@ -137,8 +137,8 @@ type SkillSettings struct {
 	MessageMaxByteCount int
 	// The longest effect key a message carries (§16.3's, a SHA-256): 32 bytes. Positive.
 	MessageEffectByteCount int
-	// How many versions of a message path a reader walks to find its first: 64, past which the message is withheld.
-	// Positive.
+	// How many versions of a message path one read walks to find its first: 256. A path with more reads as not read to
+	// its end, and the next read goes on (agents_walk.go). Positive.
 	MessageHistoryMaxCount int
 	// How many times a message's create-only write is tried when its write fails without an answer: 3, each try
 	// reading the path first, so a lost answer writes no second file. Positive.
@@ -244,7 +244,7 @@ func DefaultSkillSettings() *SkillSettings {
 		"sidecar-publish":     400,
 		"sidecar-mail":        500,
 		"sidecar-search":      500,
-		SkillModelsName:       400,
+		SkillModelsName:       500,
 		"sidecar-calendar":    400,
 		SkillProgramsName:     400,
 		"sidecar-connections": 400,
@@ -304,7 +304,7 @@ func DefaultSkillSettings() *SkillSettings {
 		MessageRefPathByteCount:  1024,
 		MessageMaxByteCount:      40 * 1024,
 		MessageEffectByteCount:   32,
-		MessageHistoryMaxCount:   64,
+		MessageHistoryMaxCount:   256,
 		MessageWriteAttemptCount: 3,
 		OutboxMaxCount:           256,
 		ThreadListMaxCount:       1024,

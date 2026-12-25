@@ -9,7 +9,7 @@
 // (SOCK-M5-11), never by Hello's identity check, and that open's stream takes frames only from a
 // Service-mode source. A sidecar opening to an edge, as §14's stream to smtpedge does, runs no Hello
 // either (StreamOpenRequest.Edge), nor do its calls and NO_REPLY sends to one (owner decision 624):
-// CallOptions.Edge and SendEdge, as §14.5's SmtpProof and SmtpHandshake and §14.14's SmtpOutcome go to the
+// CallOptions.Edge and SendEdge, as §13.7's TlsChargeBind and §14.14's SmtpOutcome go to the
 // ticket's listener, whose identity is the signed ur/ ticket the dialer verified. An edge's engine takes
 // those through Handle and, for the NO_REPLY envelopes, HandleNoReply, which only an edge's dispatcher
 // registers. Edges never run HeadCheck.
@@ -101,7 +101,7 @@ func serviceMessageAdmits(role SubprotocolRole, messageType uint32, flags uint32
 		return true
 	}
 	if role == SubprotocolRoleEdge {
-		// a sidecar's requests of the edge's engine, such as §14's SmtpProof, and the Cancel naming one
+		// a sidecar's requests of the edge's engine, such as §13.7's TlsChargeBind, and the Cancel naming one
 		return true
 	}
 	// an edge's answers to calls a sidecar made of it

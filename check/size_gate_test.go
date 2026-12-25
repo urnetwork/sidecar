@@ -46,22 +46,23 @@ func TestSizeGateSidecarHttp(t *testing.T) {
 	failFindings(t, "size", rowOff(t.Logf, switchOn, "sidecarHttpSizeGate", findings))
 }
 
-// §18.10 (owner decision 794): ur.io's page Worker's main on the sidecar_page leg, stripped, against its gate, the size
-// spike's measured stripped size plus its margin; and the same main with a table planted past the gate's margin, the
-// figure a tenth as large again would add, fails.
+// §18.10 (owner decision 794): ur.io's page Worker's main on the sidecar_page leg, stripped and packed, against its gate,
+// the size spike's measured stripped size plus its margin, and against a browser's limit on its data segments; and the
+// same main with a table planted past the gate's margin, the figure a tenth as large again would add, fails.
 func TestPageLegSizeGate(t *testing.T) {
 	repository := openThisCheckout(t)
 	settings := repository.settings
-	byteCount := repository.measureSidecarPage(t, "")
-	t.Logf("sidecar_page js leg's main, stripped (%s): %d B, gate %d B", settings.sidecarPageLinkerFlags, byteCount, settings.sidecarPageMaxByteCount)
-	findings := settings.sidecarPageSizeFindings(byteCount)
+	size := repository.measureSidecarPage(t, "")
+	t.Logf("sidecar_page js leg's main, stripped (%s) and packed: %d B, gate %d B; %d data segments of at most %d", settings.sidecarPageLinkerFlags,
+		size.byteCount, settings.sidecarPageMaxByteCount, size.segmentCount, settings.sidecarPageMaxSegmentCount)
+	findings := settings.sidecarPageSizeFindings(size)
 	switchOn := settings.switches.sidecarPageSizeGate
 	if !switchOn && len(findings) == 0 {
 		t.Errorf("the gate holds, so sidecarPageSizeGate should be on")
 	}
 	failFindings(t, "size", rowOff(t.Logf, switchOn, "sidecarPageSizeGate", findings))
 
-	plantByteCount := max(settings.sidecarPageMaxByteCount-byteCount, 0) + plantedPastTheGateByteCount
+	plantByteCount := max(settings.sidecarPageMaxByteCount-size.byteCount, 0) + plantedPastTheGateByteCount
 	directory := t.TempDir()
 	plantPath := filepath.Join(directory, "planted_page_size_js.go")
 	plant := "//go:build js && wasm && sidecar_page\n\npackage main\n\nimport \"os\"\n\nvar plantedPageTable = \"" +
@@ -71,7 +72,7 @@ func TestPageLegSizeGate(t *testing.T) {
 	}
 	overlay := writeOverlay(t, directory, filepath.Join(repository.siblingPath(sidecarPageMainDirectory), "planted_page_size_js.go"), plantPath)
 	planted := repository.measureSidecarPage(t, overlay)
-	t.Logf("%d B with %d B planted", planted, plantByteCount)
+	t.Logf("%d B with %d B planted", planted.byteCount, plantByteCount)
 	wantFindings(t, settings.sidecarPageSizeFindings(planted), fmt.Sprintf("over its %d B gate", settings.sidecarPageMaxByteCount))
 }
 

@@ -45,6 +45,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
@@ -320,6 +321,7 @@ func (self *EvsEngine) createRepoObject(request *EvsRequest, cluster sidecar.Blo
 			return false, true, nil
 		}
 		isArrival := held.GetState() == protocol.EvsRepoState_EVS_REPO_ARRIVING
+		returned := false
 		if isMigration && (!isArrival || !bytes.Equal(held.GetMigrationId(), object.GetMigrationId())) {
 			// the same repo, but not this migration's arrival: a moved tombstone a move back up turns arriving
 			// again (QD-1559), and any other state a repo the destination already holds, which the same-id rule
@@ -329,7 +331,15 @@ func (self *EvsEngine) createRepoObject(request *EvsRequest, cluster sidecar.Blo
 			if err != nil {
 				return false, true, err
 			}
-			same = arrived.Object.GetState() == protocol.EvsRepoState_EVS_REPO_ARRIVING
+			// a removal's first delete comes evsShredSettleWait after the move away at the earliest
+			returned = evsRemovalDeleteWait <= request.Now().Sub(time.UnixMilli(held.GetStateMs()))
+			held = arrived.Object
+			same = held.GetState() == protocol.EvsRepoState_EVS_REPO_ARRIVING
+		}
+		if isMigration && same {
+			if err := self.awaitRemovedCopy(request, cluster, held, returned); err != nil {
+				return false, true, err
+			}
 		}
 		return same, true, nil
 	}
@@ -383,6 +393,34 @@ func (self *EvsEngine) createRepoObject(request *EvsRequest, cluster sidecar.Blo
 		request.Unavailable(nil)
 		return nil, false
 	}
+}
+
+// Whether an arrival may take what stands of the repo as its own: nil, or BUSY with the wait. While a removal takes the
+// history apart the repo does not turn arriving at all (decideArriveAgain), so what stands here is all of it, its keys
+// gone or not, or nothing. A removal of the copy that moved away reads repo/ before each delete, so once repo/ is
+// arriving it sends none, but one it sent before may land until evsRemovalDeleteWait after its read (shred.go). So
+// until evsShredSettleWait after the arrival's start, the call that turned the tombstone arriving, which returned says,
+// answers 429, and the driver, which rides out a 429, copies nothing before that; and so does a later call that still
+// finds an object older than the arrival. A repo that is new here holds none and waits for nothing.
+func (self *EvsEngine) awaitRemovedCopy(request *EvsRequest, cluster sidecar.BlobCluster, object *protocol.EvsRepoObject, returned bool) error {
+	arrivedAt := time.UnixMilli(object.GetStateMs())
+	wait := arrivedAt.Add(evsShredSettleWait).Sub(request.Now())
+	if wait <= 0 {
+		return nil
+	}
+	if !returned {
+		// the store dates its objects by its own clock, and in whole seconds in some answers
+		older := arrivedAt.Add(-evsShredSettleWait / 4)
+		left, err := evsRepoLeft(request.Ctx, self.blobs, cluster, request.RepoId, func(info *sidecar.BlobInfo) bool {
+			return info.LastModified.Before(older)
+		})
+		if err != nil || !left {
+			return err
+		}
+	}
+	refusal := newEvsRepoRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_BUSY, "the copy that moved away is still being removed")
+	refusal.RetryAfter = wait
+	return refusal
 }
 
 // The P1 admission for one small create on clusterId, for the token's network. false once it has answered the

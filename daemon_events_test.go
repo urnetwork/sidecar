@@ -287,7 +287,8 @@ func TestDaemonEventsWaitEndsWithTheSession(t *testing.T) {
 func TestDaemonSessionAnswersEveryLineInOrder(t *testing.T) {
 	started := startTestDaemon(t, nil)
 	if err := started.daemon.RegisterMethod(&DaemonMethod{Name: "synthetic.echo", Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
-		return json.RawMessage(call.Params), nil
+		// a copy: the daemon wipes a call's params once its handler has answered
+		return json.RawMessage(slices.Clone(call.Params)), nil
 	}}); err != nil {
 		t.Fatal(err)
 	}
@@ -390,6 +391,7 @@ func fullTestSidecarEvent(t *testing.T) SidecarEvent {
 					State:       "waiting",
 					ObjectsLeft: 7,
 					BytesLeft:   8192,
+					Unreached:   at.Add(time.Second),
 					NextTry:     at.Add(time.Minute),
 					Finish:      at.Add(time.Hour),
 				}))
@@ -552,7 +554,7 @@ func TestDaemonEventsReplyHoldsNoSecret(t *testing.T) {
 		erasureKeys = append(erasureKeys, key)
 	}
 	slices.Sort(erasureKeys)
-	if want := []string{"bytes_left", "erasure_id", "finish_ms", "next_try_ms", "objects_left", "state"}; !slices.Equal(erasureKeys, want) {
+	if want := []string{"bytes_left", "erasure_id", "finish_ms", "next_try_ms", "objects_left", "state", "unreached_ms"}; !slices.Equal(erasureKeys, want) {
 		t.Errorf("an erasure's keys %v, want %v", erasureKeys, want)
 	}
 }

@@ -307,7 +307,7 @@ func TestRecordApprovalsTaggedRequestersNonGrantActionStaysPending(t *testing.T)
 }
 
 // RECORD-M3-07's cancel reader, for the requester's inbox: a cancel the approver filed after its decision is found by
-// Cancel, its Signed as stored, while Decision still answers the decision before it.
+// Cancels, its Signed as stored, while Decision still answers the decision before it.
 func TestRecordApprovalsCancelAfterDecision(t *testing.T) {
 	world := newTestRecordWorld(t)
 	requester := world.device(true)
@@ -321,7 +321,7 @@ func TestRecordApprovalsCancelAfterDecision(t *testing.T) {
 	if err := requesterRecord.Flush(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := requesterRecord.Approvals().Cancel(t.Context(), request.ApprovalId()); !errors.Is(err, sidecar.ErrRecordApprovalPending) {
+	if _, err := requesterRecord.Approvals().Cancels(t.Context(), request.ApprovalId()); !errors.Is(err, sidecar.ErrRecordApprovalPending) {
 		t.Errorf("no cancel yet: %v", err)
 	}
 	if _, err := approverRecord.Approvals().FileDecision(t.Context(), world.vaultId, approver.decide(request), nil); err != nil {
@@ -349,14 +349,14 @@ func TestRecordApprovalsCancelAfterDecision(t *testing.T) {
 	if _, err := requesterRecord.Approvals().Decision(t.Context(), request.ApprovalId()); err != nil {
 		t.Errorf("the decision before the cancel: %v", err)
 	}
-	found, err := requesterRecord.Approvals().Cancel(t.Context(), request.ApprovalId())
-	if err != nil || !bytes.Equal(found, cancel) {
-		t.Errorf("the cancel: %v", err)
+	found, err := requesterRecord.Approvals().Cancels(t.Context(), request.ApprovalId())
+	if err != nil || len(found) != 1 || !bytes.Equal(found[0], cancel) {
+		t.Errorf("the cancel: %d, %v", len(found), err)
 	}
 }
 
 // A requester takes its own request back: it leaves the approver's list, also where the requester only deposits into
-// its sponsor's vault and reads none, and a decision the approver files all the same comes after it.
+// its sponsor's vault and reads none, and a decision the approver files all the same doesn't hide it.
 func TestRecordApprovalsWithdrawalLeavesTheApproversList(t *testing.T) {
 	for _, tagged := range []bool{false, true} {
 		world := newTestRecordWorld(t)
@@ -405,14 +405,57 @@ func TestRecordApprovalsWithdrawalLeavesTheApproversList(t *testing.T) {
 		if tagged {
 			continue
 		}
+		world.clock.Advance(time.Second)
 		if _, err := approverRecord.Approvals().FileDecision(t.Context(), world.vaultId, approver.decide(requests[0]), nil); err != nil {
 			t.Fatal(err)
 		}
 		if err := approverRecord.Flush(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := requesterRecord.Approvals().Decision(t.Context(), requests[0].ApprovalId()); !errors.Is(err, sidecar.ErrRecordApprovalCancelled) {
-			t.Fatalf("a decision after the withdrawal: %v", err)
+		// which of the two a reader meets first is up to its streams, so the withdrawal is there to be asked for by itself
+		if _, err := requesterRecord.Approvals().Decision(t.Context(), requests[0].ApprovalId()); err != nil && !errors.Is(err, sidecar.ErrRecordApprovalCancelled) {
+			t.Fatal(err)
 		}
+		if _, err := requesterRecord.Approvals().Cancels(t.Context(), requests[0].ApprovalId()); err != nil {
+			t.Fatalf("the withdrawal beside a decision that came after it: %v", err)
+		}
+	}
+}
+
+// A device of the member's finds the request another of their devices filed in the member's vault, answered or not, so
+// that it can take it back there. A device that only deposits into the vault finds none.
+func TestRecordApprovalsVaultRequest(t *testing.T) {
+	world := newTestRecordWorld(t)
+	requester, phone, tagged := world.device(true), world.device(true), world.device(false)
+	delete(world.fixture.Members, tagged.sidecarId)
+	world.fixture.Sponsors[tagged.sidecarId] = world.memberId
+	world.publish()
+	requesterRecord, phoneRecord := requester.open(), phone.open()
+	request := testRecordParsedRequest(t, world.approvalRequest(requester, testRecordDnsSet(t, "198.51.100.7").Bytes, "", nil))
+	if _, _, err := phoneRecord.Approvals().VaultRequest(t.Context(), request.ApprovalId()); !errors.Is(err, sidecar.ErrRecordApprovalUnknown) {
+		t.Fatalf("a request nobody filed: %v", err)
+	}
+	if _, err := requesterRecord.Approvals().FileRequest(request); err != nil {
+		t.Fatal(err)
+	}
+	if err := requesterRecord.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for _, answered := range []bool{false, true} {
+		if answered {
+			if _, err := phoneRecord.Approvals().FileDecision(t.Context(), world.vaultId, phone.decide(request), nil); err != nil {
+				t.Fatal(err)
+			}
+			if err := phoneRecord.Flush(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		logId, found, err := phoneRecord.Approvals().VaultRequest(t.Context(), request.ApprovalId())
+		if err != nil || logId != world.vaultId || !bytes.Equal(found.Bytes, request.Bytes) {
+			t.Fatalf("answered %t: the request in %s is %v, %v", answered, logId, found, err)
+		}
+	}
+	if _, _, err := tagged.open().Approvals().VaultRequest(t.Context(), request.ApprovalId()); !errors.Is(err, sidecar.ErrRecordApprovalUnknown) {
+		t.Fatalf("a device that only deposits found it: %v", err)
 	}
 }

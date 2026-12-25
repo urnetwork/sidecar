@@ -4,6 +4,9 @@
 // sealed store keeps preferences and one pending or settled receipt per finish. A ProgramFinishNotifier watches this
 // device's Harness for its program runs' goals done and runs stopped or failed, admits each once, and hands the
 // device content-free notices to put into words; the network's wake carries nothing of them.
+//
+// A schedule that stops working is told whether or not the member opted in (§29.10; owner decision 1256): the first
+// failure in a row, and a pause. Those come from the schedule's own history (ProgramScheduler.Watch).
 
 package sidecar
 
@@ -15,6 +18,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"slices"
 	"sync"
 )
 
@@ -34,6 +39,10 @@ const (
 	programFinishGoalDone programFinishKind = 1
 	programFinishStopped  programFinishKind = 2
 	programFinishFailed   programFinishKind = 3
+	// a scheduled run failed, the first in a row, and the schedule goes on
+	programFinishScheduleFailed programFinishKind = 4
+	// a scheduled run failed in a way that stays, so its schedule paused
+	programFinishSchedulePaused programFinishKind = 5
 
 	programFinishMarker             byte = 1
 	programFinishPendingMarker      byte = 2
@@ -107,11 +116,16 @@ func (self programFinishNotice) belongsTo(run programFinishRun) bool {
 	switch self.kind {
 	case programFinishGoalDone:
 		return self.goalRevision > 0
-	case programFinishStopped, programFinishFailed:
+	case programFinishStopped, programFinishFailed, programFinishScheduleFailed, programFinishSchedulePaused:
 		return self.goalRevision == 0
 	default:
 		return false
 	}
+}
+
+// Whether the notice is of a schedule, which needs no opt-in and may be of a run that started no agent.
+func (self programFinishKind) ofSchedule() bool {
+	return self == programFinishScheduleFailed || self == programFinishSchedulePaused
 }
 
 // One owner per member and local store namespace. Safe for concurrent calls.
@@ -207,6 +221,40 @@ func (self *programFinishNotifications) observeTerminal(run programFinishRun, ou
 	return self.observe(programFinishNotice{programId: run.programId, runId: run.runId, entryAgentId: run.entryAgentId, kind: kind})
 }
 
+// Admits a schedule's failure or pause at run, once. Where the member opted in and was already told of the run's own
+// end, that says it.
+func (self *programFinishNotifications) observeSchedule(programId Id, runId Id, kind programFinishKind) (*programFinishNotice, error) {
+	if programId == (Id{}) || runId == (Id{}) || !kind.ofSchedule() {
+		return nil, errProgramFinishScope
+	}
+	return self.observe(programFinishNotice{programId: programId, runId: runId, kind: kind})
+}
+
+// Whether the same run's failure is pending or was shown already as the other thing it is: a schedule's and the run's
+// own are one to the person.
+func (self *programFinishNotifications) toldWithLock(notice programFinishNotice) (bool, error) {
+	switch notice.kind {
+	case programFinishStopped, programFinishFailed, programFinishScheduleFailed, programFinishSchedulePaused:
+	default:
+		return false, nil
+	}
+	entries, err := self.store.List(programFinishRunPrefix(notice.programId, notice.runId))
+	if err != nil {
+		return false, err
+	}
+	for _, entry := range entries {
+		receipt, other, err := self.readReceiptWithLock(entry.Name)
+		if err != nil {
+			return false, err
+		}
+		if other != nil && other.kind != programFinishGoalDone && other.kind.ofSchedule() != notice.kind.ofSchedule() &&
+			receipt[0] != programFinishOptedOutMarker {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // A member selects one verified local run and its entry agent.
 func (self *programFinishNotifications) matchesRun(run programFinishRun) bool {
 	return run.memberId == self.memberId && run.programId != (Id{}) && run.runId != (Id{}) && run.entryAgentId != (Id{})
@@ -237,11 +285,20 @@ func (self *programFinishNotifications) observe(notice programFinishNotice) (*pr
 	if seen {
 		return nil, self.writeMarkerWithLock(earlierPath)
 	}
-	enabled, err := self.hasMarkerWithLock(programFinishPreferencePath(notice.programId))
-	if err != nil {
-		return nil, err
+	wanted := notice.kind.ofSchedule()
+	if !wanted {
+		if wanted, err = self.hasMarkerWithLock(programFinishPreferencePath(notice.programId)); err != nil {
+			return nil, err
+		}
 	}
-	if !enabled {
+	if wanted {
+		told, err := self.toldWithLock(notice)
+		if err != nil {
+			return nil, err
+		}
+		wanted = !told
+	}
+	if !wanted {
 		return nil, self.writeReceiptWithLock(path, notice.receiptBytes(programFinishOptedOutMarker))
 	}
 	if err := self.writeReceiptWithLock(path, notice.receiptBytes(programFinishPendingMarker)); err != nil {
@@ -293,7 +350,8 @@ func (self *programFinishNotifications) nextPending(run programFinishRun) (*prog
 // The dispatcher can receive the same identity again if an acknowledgement
 // is lost. Repeating the acknowledgement makes the settled state durable.
 func (self *programFinishNotifications) acknowledge(run programFinishRun, notice programFinishNotice) error {
-	if !self.matchesRun(run) || !notice.belongsTo(run) {
+	ofSchedule := notice.kind.ofSchedule() && run.memberId == self.memberId && run.programId != (Id{}) && run.runId != (Id{})
+	if !self.matchesRun(run) && !ofSchedule || !notice.belongsTo(run) {
 		return errProgramFinishScope
 	}
 	self.stateLock.Lock()
@@ -402,8 +460,9 @@ func (self *programFinishNotifications) writeReceiptWithLock(path string, data [
 	return err
 }
 
-// Every pending notice of a program the member still has on, up to count, each recommitted before it is returned as
-// nextPending does, in the store's order rather than the finishes'. A malformed receipt fails the whole read closed.
+// Every pending notice of a schedule or of a program the member still has on, up to count, each recommitted before it
+// is returned as nextPending does, in the store's order rather than the finishes'. A malformed receipt fails the whole
+// read closed.
 func (self *programFinishNotifications) pending(count int) ([]programFinishNotice, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -425,6 +484,9 @@ func (self *programFinishNotifications) pending(count int) ([]programFinishNotic
 			continue
 		}
 		on, known := enabled[notice.programId]
+		if notice.kind.ofSchedule() {
+			on, known = true, true
+		}
 		if !known {
 			on, err = self.hasMarkerWithLock(programFinishPreferencePath(notice.programId))
 			if err != nil {
@@ -443,7 +505,8 @@ func (self *programFinishNotifications) pending(count int) ([]programFinishNotic
 	return notices, nil
 }
 
-// Why a finish notifies its opted-in member (DESIGN-UI Q-UI-99): a goal done, or a run stopped or failed.
+// Why a finish notifies its member (DESIGN-UI Q-UI-99): a goal done, or a run stopped or failed, for one who opted
+// in; or a schedule whose run failed, or that paused, for each.
 type ProgramFinishReason string
 
 // The reasons a notice gives.
@@ -451,6 +514,10 @@ const (
 	ProgramFinishReasonGoalDone ProgramFinishReason = "goal_done"
 	ProgramFinishReasonStopped  ProgramFinishReason = "stopped"
 	ProgramFinishReasonFailed   ProgramFinishReason = "failed"
+	// a scheduled run failed after one that didn't, and the schedule's next time still runs
+	ProgramFinishReasonScheduleFailed ProgramFinishReason = "schedule_failed"
+	// a schedule paused until the person changes something, which its page says
+	ProgramFinishReasonSchedulePaused ProgramFinishReason = "schedule_paused"
 )
 
 // The reason a stored kind names.
@@ -462,6 +529,10 @@ func (self programFinishKind) reason() ProgramFinishReason {
 		return ProgramFinishReasonStopped
 	case programFinishFailed:
 		return ProgramFinishReasonFailed
+	case programFinishScheduleFailed:
+		return ProgramFinishReasonScheduleFailed
+	case programFinishSchedulePaused:
+		return ProgramFinishReasonSchedulePaused
 	}
 	return ""
 }
@@ -475,6 +546,10 @@ func programFinishKindOf(reason ProgramFinishReason) (programFinishKind, bool) {
 		return programFinishStopped, true
 	case ProgramFinishReasonFailed:
 		return programFinishFailed, true
+	case ProgramFinishReasonScheduleFailed:
+		return programFinishScheduleFailed, true
+	case ProgramFinishReasonSchedulePaused:
+		return programFinishSchedulePaused, true
 	}
 	return 0, false
 }
@@ -485,7 +560,8 @@ func programFinishKindOf(reason ProgramFinishReason) (programFinishKind, bool) {
 type ProgramFinishNotice struct {
 	ProgramId Id `json:"program"`
 	RunId     Id `json:"run"`
-	// The run's entry agent, whose goal or outcome it was.
+	// The run's entry agent, whose goal or outcome it was. The zero id for a schedule's, whose run may have started
+	// none: what it is about is on the program's page.
 	AgentId Id                  `json:"agent"`
 	Reason  ProgramFinishReason `json:"reason"`
 	// The finished goal's revision for a goal done, which tells two goals of one run apart; 0 for a stop or failure.
@@ -517,7 +593,7 @@ func programFinishOutcome(stopReason string) AgentWorkOutcome {
 	switch stopReason {
 	case HarnessStopAborted, HarnessStopLostCall:
 		return AgentWorkOutcomeStopped
-	case HarnessStopError, HarnessStopDisclosureRequired, HarnessStopConnectionUnsafe, HarnessStopSessionUnconfirmed:
+	case HarnessStopError, HarnessStopDisclosureRequired, HarnessStopConnectionUnsafe, HarnessStopSessionUnconfirmed, HarnessStopSessionNotAsked:
 		return AgentWorkOutcomeFailed
 	}
 	return ""
@@ -639,7 +715,7 @@ func (self *ProgramFinishNotifier) SetNotify(programId Id, notify bool) error {
 	return local.setEnabled(programId, notify)
 }
 
-// The member's notices still to show, of programs still on, up to ProgramSettings.FinishPendingMaxCount, in no
+// The member's notices still to show, of schedules and of programs still on, up to ProgramSettings.FinishPendingMaxCount, in no
 // particular order: a device reads them as it starts and after each wake, and acknowledges each it has shown.
 func (self *ProgramFinishNotifier) Pending() ([]*ProgramFinishNotice, error) {
 	local, _, err := self.local()
@@ -792,21 +868,45 @@ func (self *ProgramFinishNotifier) drain() {
 		if err != nil {
 			self.log.Warningf("[programs]a program's finish was not admitted: %v", err)
 		}
-		var listeners []func(*ProgramFinishNotice)
 		self.stateLock.Lock()
 		self.observed += 1
 		close(self.changed)
 		self.changed = make(chan struct{})
-		if notice != nil {
-			for _, listener := range self.listeners {
-				listeners = append(listeners, listener)
-			}
-		}
 		self.stateLock.Unlock()
-		for _, listener := range listeners {
-			listener(notice.public())
-		}
+		self.announce(notice)
 	}
+}
+
+// Hands a new notice to the listeners, nil to none.
+func (self *ProgramFinishNotifier) announce(notice *programFinishNotice) {
+	if notice == nil {
+		return
+	}
+	self.stateLock.Lock()
+	listeners := slices.Collect(maps.Values(self.listeners))
+	self.stateLock.Unlock()
+	for _, listener := range listeners {
+		listener(notice.public())
+	}
+}
+
+// Admits what a schedule's failure tells the member, once however often it is given: reason is
+// ProgramFinishReasonScheduleFailed or ProgramFinishReasonSchedulePaused.
+func (self *ProgramFinishNotifier) TellSchedule(programId Id, runId Id, reason ProgramFinishReason) error {
+	kind, ok := programFinishKindOf(reason)
+	if !ok || !kind.ofSchedule() {
+		return fmt.Errorf("%w: not a schedule's notice", ErrProgramInvalid)
+	}
+	local, _, err := self.local()
+	if err != nil {
+		return err
+	}
+	notice, err := local.observeSchedule(programId, runId, kind)
+	if err != nil {
+		return err
+	}
+	self.announce(notice)
+	return nil
 }
 
 // Records one observation in its member's state: a new notice where the program is on and it was never seen.

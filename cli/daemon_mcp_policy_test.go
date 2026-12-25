@@ -1,5 +1,5 @@
 // The stdio relay and production MCP catalog over a hosted, admitted Sidecar with a verified config follower.
-package main
+package cli
 
 import (
 	"encoding/json"

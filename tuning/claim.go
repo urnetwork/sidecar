@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/urnetwork/sidecar"
@@ -34,6 +35,8 @@ var ErrClaim = errors.New("not a tuning's result")
 // The file a person sends (§55.7). It holds numbers and names alone: every text is a constant of this repository, a hash,
 // a day, or a model's name, which is from our list or one the person was shown by itself and sent along. Nothing a model
 // wrote, no path, no id, no key, no key's label or address, and no name of a person, network or device has a field here.
+// A result of a person's own key holds no price either, and no amount: two tunings that used the same tokens at two
+// prices make the same file.
 type Claim struct {
 	Schema   string        `json:"schema"`
 	Canary   string        `json:"canary"`
@@ -60,7 +63,6 @@ type ClaimTasks struct {
 // The Harness it was measured with.
 type ClaimHarness struct {
 	Version string `json:"version"`
-	Channel string `json:"channel"`
 }
 
 // The computer, as roughly as a speed needs.
@@ -82,9 +84,6 @@ func computerSize(processors int) string {
 	return "large"
 }
 
-// The kind of a model a person's own key reaches (entry 5, §56).
-const kindKey sidecar.InferCatalogKind = "key"
-
 // The companies a key can be for. A key for any other address goes by a label the person wrote.
 var keyProviders = []string{"anthropickey", "openaikey", "geminikey", "xaikey", "openrouterkey"}
 
@@ -101,7 +100,7 @@ func (self *Tuner) sentSubject(ctx context.Context, subject *Subject, withName b
 	sent := *subject
 	// a price a person entered may be their own agreement with the provider
 	sent.Price, sent.Names = nil, nil
-	if subject.Kind != kindKey {
+	if subject.Kind != sidecar.InferCatalogKindKey {
 		return &sent, "", nil
 	}
 	// the pin's hash is over the label too, and a short word can be guessed back out of it
@@ -119,7 +118,7 @@ func (self *Tuner) sentSubject(ctx context.Context, subject *Subject, withName b
 	case listed != "":
 		sent.Model = listed
 		return &sent, "", nil
-	case !claimTextPattern.MatchString(name) || strings.Contains(name, "://"):
+	case !claimTextPattern().MatchString(name) || strings.Contains(name, "://"):
 		// more than a name, such as an address
 		return &sent, "", nil
 	case withName:
@@ -150,9 +149,18 @@ func (self *Tuner) File(ctx context.Context, id sidecar.Id, withName bool) (*Fil
 	if err != nil {
 		return nil, err
 	}
+	if subject.Counting == CountEntered {
+		// tokens with their charge beside them would say what the person pays for a token
+		runs = slices.Clone(runs)
+		for i, run := range runs {
+			sent := *run
+			sent.Usage.ChargeNanoUsd = 0
+			runs[i] = &sent
+		}
+	}
 	claim := &Claim{Schema: ClaimSchema, Canary: bench.Canary, Covers: ClaimCovers,
 		Tasks:    ClaimTasks{Date: record.TasksDate, Sha256: record.TasksSha256, Count: record.TaskCount},
-		Harness:  ClaimHarness{Version: record.Version, Channel: record.Channel},
+		Harness:  ClaimHarness{Version: record.Version},
 		Model:    subject,
 		Computer: ClaimComputer{Os: runtime.GOOS, Arch: runtime.GOARCH, Size: computerSize(runtime.NumCPU())},
 		Days:     [2]string{record.FirstDay, record.LastDay}, Result: record.Result, Runs: runs}
@@ -170,12 +178,14 @@ func (self *Tuner) File(ctx context.Context, id sidecar.Id, withName bool) (*Fil
 	if _, err := CheckClaim(ctx, data, self.args.Tasks, self.settings); err != nil {
 		return nil, err
 	}
-	name := "tuning-" + claimNamePattern.ReplaceAllString(subject.Model, "-") + "-" + record.LastDay + ".json"
+	name := "tuning-" + claimNamePattern().ReplaceAllString(subject.Model, "-") + "-" + record.LastDay + ".json"
 	return &File{Name: name, Data: data, Claim: claim, OwnName: ownName}, nil
 }
 
 // What a file's name keeps of a model's.
-var claimNamePattern = regexp.MustCompile(`[^a-zA-Z0-9.-]+`)
+var claimNamePattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`[^a-zA-Z0-9.-]+`)
+})
 
 // The file's text: the head indented, then a line for each run, so a person can read it.
 func encodeClaim(claim *Claim) ([]byte, error) {
@@ -212,14 +222,16 @@ func soundName(subject *Subject) bool {
 	if subject.Price != nil || len(subject.Names) != 0 {
 		return false
 	}
-	if subject.Kind == kindKey {
+	if subject.Kind == sidecar.InferCatalogKindKey {
 		return subject.Pin == "" && (subject.Provider == OwnAddress || slices.Contains(keyProviders, subject.Provider)) && subject.Model != "" && !strings.Contains(subject.Model, "://")
 	}
 	return subject.Pin != "" && strings.HasPrefix(subject.Model, subject.Provider+"-")
 }
 
 // The texts a claim may hold: one of our names, a model's, a hash or a day. No @, no backslash, no line's end.
-var claimTextPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9 ._:/+-]{0,199}$`)
+var claimTextPattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9 ._:/+-]{0,199}$`)
+})
 
 // Reads a sent file and works its verdict out again from its runs, on the set it names. Used before it is sent and by
 // URnetwork once it came in, where it is still only a claim.
@@ -249,8 +261,9 @@ func CheckClaim(ctx context.Context, data []byte, set *bench.Set, settings *Sett
 		}
 	}
 	subject := claim.Model
-	if !slices.Contains([]sidecar.InferCatalogKind{sidecar.InferCatalogKindLocal, sidecar.InferCatalogKindTee, sidecar.InferCatalogKindDirect, sidecar.InferCatalogKindPlan, kindKey}, subject.Kind) ||
+	if !slices.Contains([]sidecar.InferCatalogKind{sidecar.InferCatalogKindLocal, sidecar.InferCatalogKindTee, sidecar.InferCatalogKindDirect, sidecar.InferCatalogKindPlan, sidecar.InferCatalogKindKey}, subject.Kind) ||
 		!slices.Contains([]Counting{CountCharged, CountEntered, CountWeights, CountTime}, subject.Counting) || !soundName(subject) ||
+		(subject.Kind == sidecar.InferCatalogKindKey) != (subject.Counting == CountEntered) ||
 		subject.Strength != sidecar.HarnessStrengthStrong && subject.Strength != sidecar.HarnessStrengthWeak || !slices.Contains(subject.Efforts, subject.ReleaseEffort) {
 		return refuse("its model")
 	}
@@ -265,8 +278,12 @@ func CheckClaim(ctx context.Context, data []byte, set *bench.Set, settings *Sett
 			run.Passed != (done && run.Check == bench.CheckPassed) || done == (run.Check == "") || !run.Check.Known() {
 			return refuse("the verdict of a run of %s", run.Task)
 		}
-		if subject.Counting == CountWeights && run.Cost != subject.cost(&run.Usage, 0) {
+		if (subject.Counting == CountWeights || subject.Counting == CountEntered) && run.Cost != subject.cost(&run.Usage, 0) {
 			return refuse("the cost of a run of %s", run.Task)
+		}
+		if subject.Counting == CountEntered && run.Usage.ChargeNanoUsd != 0 {
+			// it would tell the person's price, which no file may
+			return refuse("a charge beside a run of %s", run.Task)
 		}
 		if runs[run.Key] != nil {
 			return refuse("a run of %s twice", run.Task)
@@ -303,7 +320,7 @@ func strangeText(data []byte) string {
 		if err != nil {
 			return ""
 		}
-		if text, ok := token.(string); ok && text != "" && !claimTextPattern.MatchString(text) {
+		if text, ok := token.(string); ok && text != "" && !claimTextPattern().MatchString(text) {
 			return text
 		}
 	}

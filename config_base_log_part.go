@@ -3,7 +3,8 @@
 // signatures its header names (DESIGN §7.9's base row). Every verifier present at the base holds them itself, api and
 // the gates that open no head included, so none takes them on the word of the one device that signed the base: a reader
 // that opens the head compiles it and compares the rows whole (CheckConfigBase), and the others compare this part. A
-// device that starts at a base holds no log to compare with, and takes it on api's check.
+// device that starts at a base holds no log to compare with: where it opens the head, the log's entries in it give this
+// part again (config_records_replay.go), and otherwise it takes it on api's check.
 
 package sidecar
 
@@ -42,6 +43,11 @@ func configCheckLogPart(rowsBytes []byte, held *ConfigCompileRows) error {
 	if err != nil {
 		return err
 	}
+	return configCompareLogPart(rows, part)
+}
+
+// Refuses rows whose log part is not part, a configLogPart's.
+func configCompareLogPart(rows *bridge.ProjectionRows, part *bridge.ProjectionRows) error {
 	for _, c := range []struct {
 		name  string
 		equal bool
@@ -62,6 +68,7 @@ func configCheckLogPart(rowsBytes []byte, held *ConfigCompileRows) error {
 	return nil
 }
 
+// Whether two lists of rows are the same messages in the same order.
 func configRowsEqual[R proto.Message](a []R, b []R) bool {
 	return slices.EqualFunc(a, b, func(a R, b R) bool { return proto.Equal(a, b) })
 }

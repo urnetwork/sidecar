@@ -9,14 +9,15 @@
 // Each asking has a connection of its own. Closing it takes the prompt from the screen, since polkit ends an asking
 // whose subject left the bus.
 //
-// Where the helper is not installed, as from the tarball, the AppImage and the flatpak, every asking is refused.
+// Where the helper is not installed, as with an AppImage or a Flatpak alone, every asking is refused.
 
-package main
+package cli
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/godbus/dbus/v5"
 
@@ -84,11 +85,12 @@ func (self *linuxHelperUnlock) Unlock(ctx context.Context, prompt *sidecar.Perso
 	switch prompt.Purpose {
 	case sidecar.PersonUnlockDeviceLink:
 		name, detail = prompt.Device, prompt.DeviceShortId
-	case sidecar.PersonUnlockApprove, sidecar.PersonUnlockApproveOutside, sidecar.PersonUnlockMailReceive:
+	case sidecar.PersonUnlockApprove, sidecar.PersonUnlockApproveOutside, sidecar.PersonUnlockApproveLasting, sidecar.PersonUnlockApproveLastingOutside,
+		sidecar.PersonUnlockApproveKey, sidecar.PersonUnlockApproveKeyOutside, sidecar.PersonUnlockMailReceive:
 		name, detail = prompt.Act, prompt.Code+" "+prompt.Agent
 	case sidecar.PersonUnlockFirstPass:
 		name, detail = "", ""
-	case sidecar.PersonUnlockRecoveryCode:
+	case sidecar.PersonUnlockRecoveryCode, sidecar.PersonUnlockNetworkStart:
 		name, detail = prompt.Network, ""
 	}
 	answer, err := bus.ask(ctx, connection, string(prompt.Purpose), name, detail)
@@ -148,6 +150,30 @@ func (self *linuxSystemBus) ask(ctx context.Context, connection string, purpose 
 	answer := ""
 	err := self.Object(connection, linuxUnlockPath).CallWithContext(ctx, linuxUnlockName+".Ask", 0, purpose, name, detail).Store(&answer)
 	return answer, err
+}
+
+// Whether the helper is installed: the bus can start it, or it runs. Nobody is asked, and nothing starts. Through a
+// Flatpak's bus too, once its manifest names the helper.
+func linuxUnlockInstalled(ctx context.Context) (bool, error) {
+	conn, err := dbus.Connect(linuxSystemBusAddress)
+	if err != nil {
+		return false, err
+	}
+	defer conn.Close()
+	names := []string{}
+	if err := conn.BusObject().CallWithContext(ctx, "org.freedesktop.DBus.ListActivatableNames", 0).Store(&names); err != nil {
+		return false, err
+	}
+	if slices.Contains(names, linuxUnlockName) {
+		return true, nil
+	}
+	running := false
+	err = conn.BusObject().CallWithContext(ctx, "org.freedesktop.DBus.NameHasOwner", 0, linuxUnlockName).Store(&running)
+	return running, err
+}
+
+func init() {
+	sidecar.RegisterLinuxUnlockLook(linuxUnlockInstalled)
 }
 
 // This system's unlock.

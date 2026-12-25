@@ -1,0 +1,248 @@
+//go:build !ios_extension && !sidecar_http
+
+// Every statement waiting for more signatures, as an app shows it (DESIGN-UI TM7; DESIGN §7.9's several row, Recovery and
+// DESIGN-COMPUTE §11.4): what it would change against this state, whom it is about, who signed, and whether this
+// device's signature would count, by the log's own cosign rule.
+//
+// Shown is whether the core can say what the statement does. One it cannot is listed with its type alone and an app
+// offers no signature on it, since nobody signs what they could not read. An AdminSet states the whole set, so its
+// changes are the difference to this state's: two that wait can undo each other, and the difference has to be read again
+// when one is signed.
+
+package sidecar
+
+import (
+	"cmp"
+	"encoding/hex"
+	"slices"
+
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// How a waiting statement completes.
+const (
+	// k of the Owners and Admins (§7.9)
+	TeamAccessProposalAuthority = "authority"
+	// one admission signer's, for a device a recovery key admits
+	TeamAccessProposalRecovery = "recovery"
+	// one admission signer's, for an agents' enclave
+	TeamAccessProposalEnclave = "enclave"
+)
+
+// What a waiting statement does, for each kind the core can say it of.
+const (
+	TeamAccessChangeRoles        = "roles"
+	TeamAccessChangeMemberAdmit  = "member_admit"
+	TeamAccessChangeMemberRemove = "member_remove"
+	TeamAccessChangeDeviceAdmit  = "device_admit"
+	TeamAccessChangeDeviceRevoke = "device_revoke"
+	TeamAccessChangeSuspend      = "suspend"
+	TeamAccessChangeUnsuspend    = "unsuspend"
+	// every other type, which Shown is false for
+	TeamAccessChangeOther = "other"
+)
+
+// One waiting statement.
+type TeamAccessProposal struct {
+	// SHA-256 of the signed proposal, in hex.
+	ProposalId string `json:"proposal_id"`
+	Kind       string `json:"kind"`
+	Change     string `json:"change"`
+	Shown      bool   `json:"shown"`
+	// The entry that proposed it, and when it lapses, ms since the epoch.
+	ProposedAt uint64 `json:"proposed_at"`
+	NotAfterMs int64  `json:"not_after_ms"`
+	// Whether a recovery key signed it, so §7.9's window holds it however many sign.
+	Window  bool                `json:"window,omitempty"`
+	Signers []*TeamAccessSigner `json:"signers"`
+	// How many signatures count now, and how many it takes.
+	Counted int `json:"counted"`
+	Needed  int `json:"needed"`
+	// Whether this device signed it; whether it may, its signature counting and the statement Shown; and whether that
+	// would put it into effect.
+	Signed    bool `json:"signed,omitempty"`
+	MaySign   bool `json:"may_sign,omitempty"`
+	Completes bool `json:"completes,omitempty"`
+	// Whom or what it is about, and the role a member would hold.
+	MemberId  *Id    `json:"member_id,omitempty"`
+	SidecarId *Id    `json:"sidecar_id,omitempty"`
+	Role      string `json:"role,omitempty"`
+	// The keys of the tags a device would carry.
+	Tags []string `json:"tags,omitempty"`
+	// A device's revocation as compromised, which also parks what it signed.
+	Compromised bool `json:"compromised,omitempty"`
+	// An AdminSet's differences to this state, and the threshold it sets where that differs.
+	Roles        []*TeamAccessRoleChange `json:"roles,omitempty"`
+	NeededBefore int                     `json:"needed_before,omitempty"`
+	NeededAfter  int                     `json:"needed_after,omitempty"`
+	// A later set of roles waits, so this one is not to be signed (identity_admin_set_sign.go).
+	Superseded bool `json:"superseded,omitempty"`
+	// Every Owner and Admin would have to sign from then on, so none could be removed against their will: not to be
+	// signed either.
+	Locking bool `json:"locking,omitempty"`
+	// SHA-256 of what this says the statement does and whether this device's signature puts it into effect, in hex:
+	// what a signature names, so nobody signs another change than the one they read.
+	Digest string `json:"digest"`
+}
+
+// One signature on a waiting statement.
+type TeamAccessSigner struct {
+	MemberId  *Id `json:"member_id,omitempty"`
+	SidecarId *Id `json:"sidecar_id,omitempty"`
+	// A recovery key's, which has no device.
+	Recovery bool `json:"recovery,omitempty"`
+}
+
+// One member's role before and after an AdminSet.
+type TeamAccessRoleChange struct {
+	MemberId Id     `json:"member_id"`
+	Before   string `json:"before"`
+	After    string `json:"after"`
+}
+
+// The statements waiting at this state that have not lapsed by now, the first to lapse first.
+func (self *TeamAccessView) proposals() []*TeamAccessProposal {
+	proposals := []*TeamAccessProposal{}
+	for _, proposal := range self.source.State.proposals {
+		if proposal.open(max(self.source.State.TimeMs(), self.nowMs)) {
+			proposals = append(proposals, self.proposal(proposal))
+		}
+	}
+	slices.SortFunc(proposals, func(a *TeamAccessProposal, b *TeamAccessProposal) int {
+		return cmp.Or(cmp.Compare(a.NotAfterMs, b.NotAfterMs), cmp.Compare(a.ProposalId, b.ProposalId))
+	})
+	return proposals
+}
+
+// A held proposal as the Team access view shows it, with how many signers it needs and has.
+func (self *TeamAccessView) proposal(held *configProposal) *TeamAccessProposal {
+	state := self.source.State
+	proposal := &TeamAccessProposal{
+		ProposalId: hex.EncodeToString(held.id[:]), ProposedAt: held.row.GetProposedAt(), NotAfterMs: held.row.GetNotAfterMs(),
+		Window: held.windowed(),
+	}
+	targets, _ := configStatementTargets(state, held.statement)
+	switch bridge.ProposalKind(held.row.GetKind()) {
+	case bridge.ProposalKind_PROPOSAL_KIND_RECOVERY_SCOPED:
+		proposal.Kind, proposal.Needed = TeamAccessProposalRecovery, 1
+	case bridge.ProposalKind_PROPOSAL_KIND_ENCLAVE:
+		proposal.Kind, proposal.Needed = TeamAccessProposalEnclave, 1
+	default:
+		proposal.Kind = TeamAccessProposalAuthority
+		proposal.Needed, _ = state.Threshold()
+		proposal.Counted = len(state.countedAt(held.statement.signers, targets, self.nowMs))
+	}
+	for _, signer := range held.statement.signers {
+		proposal.Signers = append(proposal.Signers, self.signer(signer))
+		proposal.Signed = proposal.Signed || signer.Kind == ConfigSignerSidecar && signer.SidecarId == self.source.SidecarId
+	}
+	self.describe(proposal, held.statement)
+	if held.statement.signedType == bridge.SignedType_SIGNED_ADMIN_SET {
+		proposal.Superseded = configAdminSetSuperseded(state, held, self.nowMs)
+		proposal.Locking = configAdminSetLocks(held.statement.body.(*protocol.AdminSet))
+	}
+	if !proposal.Signed && self.source.SidecarId != (Id{}) {
+		// the log's own rule over the signature this device would add
+		cosign := &configStatement{
+			signedType: bridge.SignedType_SIGNED_AUTHORITY_COSIGN, purpose: bridge.SignedPurposeAuthority,
+			body:    &protocol.AuthorityCosign{ProposalId: held.id[:]},
+			signers: []ConfigSigner{{Kind: ConfigSignerSidecar, SidecarId: self.source.SidecarId}},
+			n:       state.Pin().GetVersion() + 1, timeMs: max(state.TimeMs(), self.nowMs),
+		}
+		if configCheckCosign(state, cosign) == nil {
+			proposal.MaySign = proposal.Shown && !proposal.Superseded && !proposal.Locking
+			proposal.Completes = proposal.MaySign && cosign.completes != nil
+		}
+	}
+	proposal.Digest = teamAccessProposalDigest(proposal)
+	return proposal
+}
+
+// See TeamAccessProposal.Digest. Further signatures that leave this device's one short change nothing a person read.
+func teamAccessProposalDigest(proposal *TeamAccessProposal) string {
+	said := *proposal
+	said.Digest, said.Signers, said.Counted, said.Signed, said.MaySign = "", nil, 0, false, false
+	return teamAccessDigest(&said)
+}
+
+// A signer as the view shows it: a device, a recovery, or neither.
+func (self *TeamAccessView) signer(signer ConfigSigner) *TeamAccessSigner {
+	switch signer.Kind {
+	case ConfigSignerSidecar:
+		answer := &TeamAccessSigner{SidecarId: &signer.SidecarId}
+		if memberId, untagged := configRowMember(self.source.State.sidecars[signer.SidecarId]); untagged {
+			answer.MemberId = &memberId
+		}
+		return answer
+	case ConfigSignerRecovery:
+		answer := &TeamAccessSigner{Recovery: true}
+		if signer.MemberId != (Id{}) {
+			answer.MemberId = &signer.MemberId
+		}
+		return answer
+	}
+	return &TeamAccessSigner{}
+}
+
+// What the statement changes against this state.
+func (self *TeamAccessView) describe(proposal *TeamAccessProposal, statement *configStatement) {
+	state := self.source.State
+	proposal.Change = TeamAccessChangeOther
+	shown := func(change string, field **Id, idBytes []byte) {
+		if id, err := IdFromBytes(idBytes); err == nil {
+			proposal.Change, proposal.Shown, *field = change, true, &id
+		}
+	}
+	switch body := statement.body.(type) {
+	case *protocol.AdminSet:
+		roles, err := configAdminSetRoles(body)
+		if err != nil {
+			return
+		}
+		proposal.Change, proposal.Shown = TeamAccessChangeRoles, true
+		for _, memberId := range configAdminSetTargets(state, statement).MemberIds {
+			after, listed := roles[memberId]
+			if !listed {
+				after = bridge.MemberRole_MEMBER_ROLE_MEMBER
+			}
+			before := state.Member(memberId)
+			if before == nil {
+				// one who is no member any more, so the log refuses the set
+				proposal.Shown = false
+			}
+			proposal.Roles = append(proposal.Roles, &TeamAccessRoleChange{MemberId: memberId, Before: teamAccessRoleName(before.GetRole()),
+				After: teamAccessRoleName(after)})
+		}
+		before, _ := state.Threshold()
+		if after := configAdminSetThreshold(configAdminCount(roles), body.GetThreshold()); before != after {
+			proposal.NeededBefore, proposal.NeededAfter = before, after
+		}
+	case *protocol.MemberAdmit:
+		shown(TeamAccessChangeMemberAdmit, &proposal.MemberId, body.GetMemberId())
+		proposal.Role = teamAccessRoleName(body.GetRole())
+	case *bridge.MemberRevoke:
+		shown(TeamAccessChangeMemberRemove, &proposal.MemberId, body.GetMemberId())
+	case *protocol.SidecarAdmit:
+		shown(TeamAccessChangeDeviceAdmit, &proposal.SidecarId, body.GetSidecarId())
+		if memberId, err := IdFromBytes(body.GetMemberId()); err == nil {
+			proposal.MemberId = &memberId
+		}
+		for _, tagBytes := range body.GetTagIds() {
+			key := self.tagKey(tagBytes)
+			if key == "" {
+				// a tag the policy does not name, so its reach cannot be said
+				proposal.Shown = false
+				continue
+			}
+			proposal.Tags = append(proposal.Tags, key)
+		}
+	case *bridge.SidecarRevoke:
+		shown(TeamAccessChangeDeviceRevoke, &proposal.SidecarId, body.GetSidecarId())
+		proposal.Compromised = body.GetReason() == bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_COMPROMISE
+	case *bridge.Suspend:
+		shown(TeamAccessChangeSuspend, &proposal.SidecarId, body.GetSubject())
+	case *bridge.Unsuspend:
+		shown(TeamAccessChangeUnsuspend, &proposal.SidecarId, body.GetSubject())
+	}
+}

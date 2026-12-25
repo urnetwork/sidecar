@@ -77,6 +77,37 @@ func (self *Sidecar) awaitWorkItem(ctx context.Context) (func(), error) {
 	return func() {}, ctx.Err()
 }
 
+// ctx, ended too once the app no longer admits work: for an admitted item that can stop anywhere and go on in a later
+// one, which then never keeps a paused app's generation. stop ends it and what follows the app for it, and is called in
+// every case. A host with no app policy gives ctx its own cancel alone.
+func (self *Sidecar) untilWorkPauses(ctx context.Context) (context.Context, context.CancelFunc) {
+	itemCtx, cancel := context.WithCancel(ctx)
+	boundary := self.workBoundaryOf()
+	if boundary == nil {
+		return itemCtx, cancel
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			_, wake := self.wakes.Get()
+			if !boundary.allowsItem() {
+				cancel()
+				return
+			}
+			select {
+			case <-itemCtx.Done():
+				return
+			case <-wake:
+			}
+		}
+	}()
+	return itemCtx, func() {
+		cancel()
+		<-done
+	}
+}
+
 // Starts the run loop on what the leg's NewSidecar built, until ctx ends or cancel. networkId is the host store's, nil
 // before enrollment. The compute components construct first, after the host's components and before the loop, so the
 // loop's end cannot race them (compute_sidecar.go; none on the legs without compute).
@@ -108,6 +139,13 @@ func (self *Sidecar) Busy() bool {
 		return true
 	}
 	return sidecarIndexerBusy != nil && sidecarIndexerBusy(self)
+}
+
+// Whether something here is at work that the end of the process would cut short, an agent's turn: what an app asks before
+// it quits. Mail that serves, and a session that only stands open, are none.
+func (self *Sidecar) Working() bool {
+	leg, ok := self.leg.(interface{ componentsWorking() bool })
+	return ok && leg.componentsWorking()
 }
 
 // Asks the run loop to look again. Never blocks.
@@ -215,11 +253,11 @@ func (self *Sidecar) AwaitIdentity(ctx context.Context) (*SidecarIdentity, error
 }
 
 // The stores on this host holding a readable network credential (D-TRUST-3).
-func (self *Sidecar) hostCredentialStores() []SidecarHostCredentialStore {
+func (self *Sidecar) hostCredentialStores(mayAsk bool) []SidecarHostCredentialStore {
 	if self.hostStores == nil {
 		return nil
 	}
-	return self.hostStores()
+	return self.hostStores(mayAsk)
 }
 
 // An enrolled sidecar's alarm while a store on this host holds a readable network credential: one credential_store
@@ -229,7 +267,7 @@ func (self *Sidecar) alarmHostCredentialStores() {
 	if self.currentIdentity() == nil {
 		return
 	}
-	if stores := self.hostCredentialStores(); 0 < len(stores) {
+	if stores := self.hostCredentialStores(false); 0 < len(stores) {
 		self.log.Warningf("[sidecar]a URnetwork app or extension on this host holds a network credential")
 		self.emitEvent(SidecarEvent{Kind: SidecarEventCredentialStore})
 	}
@@ -470,6 +508,7 @@ func (self *Sidecar) isResuming() bool {
 	return self.resumes
 }
 
+// Waits until the sidecar's state satisfies done, the context ends or the sidecar closes.
 func (self *Sidecar) awaitState(ctx context.Context, done func(state SidecarState) bool) error {
 	for {
 		state, changed := self.state.Get()
@@ -494,12 +533,14 @@ func (self *Sidecar) AwaitUse(ctx context.Context) {
 	})
 }
 
+// Whether the sidecar stands locked for being idle.
 func (self *Sidecar) isIdleLocked() bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.idleLockedWithLock()
 }
 
+// The same, for a caller that holds the state lock.
 func (self *Sidecar) idleLockedWithLock() bool {
 	return self.idleLocked && self.lifecycle.state == SidecarStateLocked && !self.instance.personLocked.Load()
 }

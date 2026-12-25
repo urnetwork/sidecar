@@ -18,7 +18,7 @@
 // names does it install SCIM's queue source over the Sidecar's api, GET /sidecar/scim-changes (urDaemonScimSource), which
 // its ConfigScimSigner signs the queued removals of members outside the AdminSet from (§7.6, D-TEAM-25).
 
-package main
+package cli
 
 import (
 	"context"
@@ -75,7 +75,9 @@ func startUrScimSigner(running *sidecar.Sidecar, log sidecar.Logger) *sidecar.Si
 // The daemon builds each store's follower over that store's head reader, keys, and file client. followed hears the
 // follower that takes this one's place when the device joins another store.
 func urConfigFollowerArgs(running *sidecar.Sidecar, log sidecar.Logger, followed ...func(follower *sidecar.SidecarConfigFollower)) *sidecar.SidecarConfigFollowerArgs {
-	args := &sidecar.SidecarConfigFollowerArgs{Settings: urConfigFollowerSettings(), BootstrapFirstOwner: true}
+	args := &sidecar.SidecarConfigFollowerArgs{
+		Settings: urConfigFollowerSettings(), BootstrapFirstOwner: true, PairedWaits: urInAppArgs.Load() != nil,
+	}
 	if urDaemonGkmClient != nil {
 		args.RecordEvs = func() (*sidecar.EvsClient, error) {
 			clients, err := urNetworkClientsOf(running)

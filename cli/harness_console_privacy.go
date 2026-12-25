@@ -2,7 +2,7 @@
 // The normal draft, history, completion, search, clipboard, events and
 // display frame see only masks. Escape releases the buffer and leaves a
 // pending human prompt with its owner.
-package main
+package cli
 
 import (
 	"bytes"
@@ -102,6 +102,28 @@ func (self *urHarnessConsoleInputView) beginHuman(owner *urHarnessConsolePrivacy
 	return true
 }
 
+// What the person reads before they type field: the warning, who asks and why, the call, and where the value goes. All of
+// it but our own words is an agent's or a host's text, for the caller to sanitize.
+func urHumanRequestText(request *sidecar.HumanInputRequest, field sidecar.HumanInputField) string {
+	dest := request.Destination
+	warning := ""
+	if request.Tainted {
+		warning = "This run read outside content. Check where this goes.\n"
+	}
+	agent := request.AgentId.String()
+	if request.AgentName != "" {
+		agent = fmt.Sprintf("%q (%s)", request.AgentName, agent)
+	}
+	text := fmt.Sprintf("%sYour agent %s asks for %q (%s)\nTask %q\nCall %q\nDestination %q %s", warning, agent, field.Label, field.Kind, request.Task, request.Call, dest.Origin, dest.Warning)
+	if dest.ConnectionId != (sidecar.Id{}) {
+		text += fmt.Sprintf("\nConnection %s", dest.ConnectionId)
+	}
+	if dest.EnclaveId != (sidecar.Id{}) {
+		text += fmt.Sprintf("\nEnclave %q (%s), egress %q. Files saved by the command may be visible to agents.", dest.Provider, dest.Label, dest.Egress)
+	}
+	return text
+}
+
 // Paint only the agent's public request, its destination and the mask.
 // The taint warning precedes all agent-supplied text and control bytes
 // are removed by the same sanitizer as the rest of the viewport.
@@ -110,18 +132,7 @@ func (self *urHarnessConsoleInputView) paintPrivate() {
 	title := "Redact"
 	if request := edit.request; request != nil {
 		field := request.Fields[edit.index]
-		dest := request.Destination
-		warning := ""
-		if request.Tainted {
-			warning = "This run read outside content. Check where this goes.\n"
-		}
-		title = fmt.Sprintf("%sYour agent %s asks for %q (%s)\nTask %q\nCall %q\nDestination %q %s", warning, request.AgentId, field.Label, field.Kind, request.Task, request.Call, dest.Origin, dest.Warning)
-		if dest.ConnectionId != (sidecar.Id{}) {
-			title += fmt.Sprintf("\nConnection %s", dest.ConnectionId)
-		}
-		if dest.EnclaveId != (sidecar.Id{}) {
-			title += fmt.Sprintf("\nEnclave %q (%s), egress %q. Files saved by the command may be visible to agents.", dest.Provider, dest.Label, dest.Egress)
-		}
+		title = urHumanRequestText(request, field)
 		switch {
 		case field.Saved:
 			title += fmt.Sprintf("\nUse your saved %q in this run?", field.Label)
@@ -286,11 +297,15 @@ func (self *urHarnessConsoleInputView) submitPrivate() {
 		}
 		current, currentErr := owner.human.Approval(edit.uses)
 		shown, shownErr := request.Approval(edit.uses)
-		if currentErr != nil || shownErr != nil || !bytes.Equal(current, shown) || owner.submit == nil || owner.submit(owner.ctx, request, edit.values, slices.Clone(edit.uses)) != nil {
-			self.endPrivate("Presence was not verified. Open Needs you to try again.")
+		if currentErr != nil || shownErr != nil || !bytes.Equal(current, shown) || owner.submit == nil {
+			self.endPrivate("This request has changed. Open Needs you to read it again.")
 			return
 		}
-		self.endPrivate("Submitted.")
+		if err := owner.submit(owner.ctx, request, edit.values, slices.Clone(edit.uses)); err != nil {
+			self.endPrivate("Nothing was sent. " + urHumanAnswerError(err))
+			return
+		}
+		self.endPrivate("Submitted. This computer asks you to confirm it.")
 		return
 	}
 	if owner.cli == nil {

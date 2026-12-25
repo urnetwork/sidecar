@@ -42,6 +42,15 @@ const (
 	// a page in a browser can't publish, and nothing is kept running there
 	GoAppRefusedPage   = "page"
 	GoAppRefusedFailed = "failed"
+
+	// a new Go app: no folder can have the name, or one has it
+	GoAppRefusedName   = "name"
+	GoAppRefusedExists = "exists"
+	// its repo can't be made or written now
+	GoAppRefusedOffline = "offline"
+	GoAppRefusedFull    = "full"
+	// a team without a directory keeps no private repo
+	GoAppRefusedTeamNotReady = "team_not_ready"
 )
 
 // Nothing was done.
@@ -90,8 +99,9 @@ type GoAppFile struct {
 	BuiltAtMillis int64  `json:"built_at_millis"`
 	// the areas of the bridge it names, without their "ur."
 	Areas []string `json:"areas"`
-	// where it is in the Go app's repo
+	// where it is in the Go app's repo, or, where that is a git repository, in the person's vault
 	Path    string `json:"path"`
+	InVault bool   `json:"in_vault,omitempty"`
 	Version string `json:"version"`
 	// the source it was built from
 	Source []*GoAppSourceFile `json:"source,omitempty"`
@@ -132,6 +142,8 @@ type GoAppRunView struct {
 	EndsWithApp  bool             `json:"ends_with_app,omitempty"`
 	// it asked to publish in a page
 	PublishRefused bool `json:"publish_refused,omitempty"`
+	// that device interprets Go apps, as an installed ur on a Mac does, and it has made this one slow
+	Slow bool `json:"slow,omitempty"`
 }
 
 // One Go app as a list shows it.
@@ -255,26 +267,35 @@ type goAppsParts struct {
 	// decides another device's request to publish as this person, where it is exactly the one expected. False where none
 	// waits
 	approvePublish func(ctx context.Context, expected *goAppExpectedPublish, check SidecarPresenceCheck) (bool, error)
-	revokeGrant    func(ctx context.Context, grantId []byte) error
+	// has the person confirm a save in a browser, right before each try to write it (go_apps_save.go)
+	confirmSave func(saving *harnessSaving) func(ctx context.Context) error
+	revokeGrant func(ctx context.Context, grantId []byte) error
 	// the network's storage is on this device
 	storageHere func() bool
+	// makes the repo of new Go apps
+	repos gitRepositoryNetwork
 	// calls changed as the vault's Go apps change, until the answer runs
 	watch func(ctx context.Context, changed func()) func()
 }
 
 // The Go apps of the person whose device this is. Safe for concurrent use.
 type GoApps struct {
-	parts  *goAppsParts
-	ctx    context.Context
-	cancel context.CancelFunc
+	parts        *goAppsParts
+	ctx          context.Context
+	cancel       context.CancelFunc
+	changeCounts *goAppChanges
 
 	// one start, stop or change of a run at a time, for each Go app
 	startLock sync.Mutex
+	// one new Go app at a time
+	newLock sync.Mutex
 
 	stateLock      sync.Mutex
 	host           *GoAppsHost
 	keyRuns        map[string]*goAppLive
 	keyBuilds      map[string]*goAppBuilding
+	preparing      *goAppPreparing
+	isPrepared     bool
 	keyLogs        map[string]*goAppLog
 	keyStatus      map[string]*goAppStatusWrite
 	lastListenerId int
@@ -295,7 +316,7 @@ func (self *Sidecar) GoApps() (*GoApps, error) {
 func newGoApps(ctx context.Context, parts *goAppsParts) *GoApps {
 	ctx, cancel := context.WithCancel(ctx)
 	return &GoApps{
-		parts: parts, ctx: ctx, cancel: cancel, host: &GoAppsHost{}, keyRuns: map[string]*goAppLive{}, keyBuilds: map[string]*goAppBuilding{},
+		parts: parts, ctx: ctx, cancel: cancel, changeCounts: newGoAppChanges(), host: &GoAppsHost{}, keyRuns: map[string]*goAppLive{}, keyBuilds: map[string]*goAppBuilding{},
 		keyLogs: map[string]*goAppLog{}, keyStatus: map[string]*goAppStatusWrite{}, idListeners: map[int]func(key string, logOnly bool){},
 	}
 }
@@ -311,6 +332,11 @@ func (self *GoApps) SetHost(host *GoAppsHost) {
 	if host.Engine != nil {
 		go self.follow()
 	}
+}
+
+// Ends as the Sidecar closes, and with it every run: how long the host's engine and builder are needed.
+func (self *GoApps) Context() context.Context {
+	return self.ctx
 }
 
 // Ends every run here, as the app closes.
@@ -344,6 +370,7 @@ func (self *GoApps) Follow(changed func(key string, logOnly bool)) func() {
 }
 
 func (self *GoApps) notify(key string, logOnly bool) {
+	self.changeCounts.note(key, logOnly)
 	listeners := func() []func(string, bool) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -378,6 +405,10 @@ func parseGoAppKey(key string) (Id, string, error) {
 
 func goAppRecordPath(key string) string {
 	return goAppVaultAppDirectory + "/" + goAppFileName(key)
+}
+
+func goAppBuiltPath(key string) string {
+	return goAppVaultBuiltDirectory + "/" + goAppFileName(key)
 }
 
 func goAppStatusPath(deviceId Id, key string) string {
@@ -798,7 +829,7 @@ func (self *GoApps) logOf(key string) (*goAppLog, error) {
 	return log, nil
 }
 
-// Sets what a Go app may spend in a day, 0 for nothing.
+// Sets what a Go app may spend in a day, 0 for nothing. In a browser more than before takes the person's presence key.
 func (self *GoApps) SetDayBudget(ctx context.Context, key string, nanoUsd int64) error {
 	if err := goAppPersonCalls(ctx); err != nil {
 		return err
@@ -806,7 +837,13 @@ func (self *GoApps) SetDayBudget(ctx context.Context, key string, nanoUsd int64)
 	if nanoUsd < 0 {
 		return goAppRefusal(GoAppRefusedFailed, "a budget is not less than nothing", nil)
 	}
+	confirm := self.parts.confirmSave(goAppBudgetSaving(key, nanoUsd))
 	if _, err := self.changeRecord(ctx, key, func(record *goAppRecord) error {
+		if record.DayBudgetNanoUsd < nanoUsd {
+			if err := confirm(ctx); err != nil {
+				return err
+			}
+		}
 		record.DayBudgetNanoUsd = nanoUsd
 		return nil
 	}); err != nil {
@@ -853,8 +890,10 @@ func newGoAppsSidecarParts(sidecar *Sidecar, settings *GoAppSettings) *goAppsPar
 		},
 		places:         sidecar.goAppPlaces,
 		approvePublish: sidecar.approveGoAppPublish,
+		confirmSave:    sidecar.confirmGoAppSave,
 		revokeGrant:    sidecar.EndTlsPublishGrant,
 		storageHere:    func() bool { return sidecar.StorageStatus().HolderThis },
+		repos:          &gitRepositorySidecarNetwork{sidecar: sidecar},
 		watch:          store.watch,
 	}
 }

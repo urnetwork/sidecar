@@ -3,7 +3,7 @@
 // enrollment through urDaemonNetwork.enroll on the Net's api, the boot record on the fake's serial port, and the
 // wizard's device proposing the admission from that record alone (OpenCloudIndexerAdmission).
 
-package main
+package cli
 
 import (
 	"bytes"

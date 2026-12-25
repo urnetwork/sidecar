@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"context"
@@ -57,7 +57,7 @@ func TestUrHarnessConsoleThreadKeys(t *testing.T) {
 	defer decoder.close()
 	screen.input.lifetime = decoder.lifetime
 	screen.refreshPills(ctx)
-	screen.threadSnapshot(review)
+	screen.threadSnapshot(urHarnessLeftOpen{review: review})
 	size := urHarnessConsoleSize{columns: 100, rows: 24}
 	show := func(text string) {
 		t.Helper()
@@ -91,7 +91,7 @@ func TestUrHarnessConsoleThreadKeys(t *testing.T) {
 	if applies.Load() != 1 || previews.Load() != 2 {
 		t.Fatalf("previews %d, applies %d", previews.Load(), applies.Load())
 	}
-	screen.threadSnapshot(&sidecar.ThreadReview{Cursor: "next"})
+	screen.threadSnapshot(urHarnessLeftOpen{review: &sidecar.ThreadReview{Cursor: "next"}})
 	if screen.input.focus != urHarnessFocusPrompt {
 		t.Fatal("selection survived a new review")
 	}
@@ -99,16 +99,35 @@ func TestUrHarnessConsoleThreadKeys(t *testing.T) {
 
 // Empty and missing reviews are different states, and transient needs remain a separate pill.
 func TestUrHarnessConsoleThreadIndicator(t *testing.T) {
-	frame := urHarnessConsoleFrame{threadShown: true, threads: &sidecar.ThreadReview{}, needsYouCount: 1}
+	saved := urLeftHere{kept: urKeptCount{read: true}, held: urHeldCount{read: true}}
+	frame := urHarnessConsoleFrame{threadShown: true, threads: urHarnessLeftOpen{review: &sidecar.ThreadReview{}, here: saved}, needsYouCount: 1}
 	labels := func(width int) string { rows, _, _ := frame.footer(width); return strings.Join(rows, " ") }
 	if text := labels(100); !strings.Contains(text, "[Needs you 1]") || !strings.HasSuffix(text, "[Nothing left behind]") {
 		t.Fatal(text)
 	}
-	frame.threads = &sidecar.ThreadReview{Work: 3, Questions: 2}
+	// the person may wipe the computer on this word, so work kept in a folder counts, and one that wasn't read too
+	for kept, want := range map[urKeptCount]string{{read: true, count: 2}: "[Unsaved work]", {}: "[Couldn't check for unsaved work]", {refused: true}: "[No open threads]"} {
+		frame.threads.here.kept = kept
+		if text := labels(100); !strings.HasSuffix(text, want) || strings.Contains(text, "Nothing left behind") {
+			t.Errorf("%+v is drawn as %q", kept, text)
+		}
+	}
+	// and so does a message that waits for the person's yes
+	for held, want := range map[urHeldCount]string{{read: true, count: 1}: "[Left open]", {}: "[No open threads]", {refused: true}: "[No open threads]"} {
+		frame.threads.here = urLeftHere{kept: saved.kept, held: held}
+		if text := labels(100); !strings.HasSuffix(text, want) {
+			t.Errorf("%+v is drawn as %q", held, text)
+		}
+	}
+	frame.threads = urHarnessLeftOpen{review: &sidecar.ThreadReview{Work: 3, Questions: 2}, here: urLeftHere{kept: urKeptCount{read: true, count: 1}}}
+	if text := labels(100); !strings.Contains(text, "[2 questions · 3 unmerged · Unsaved work]") {
+		t.Errorf("counts beside unsaved work: %q", text)
+	}
+	frame.threads.here = saved
 	if !strings.Contains(labels(34), "5 open") || !strings.Contains(labels(100), "2 questions · 3 unmerged") {
 		t.Fatal("wrong count")
 	}
-	frame.threads = nil
+	frame.threads = urHarnessLeftOpen{here: saved}
 	if strings.Contains(labels(100), "Nothing left behind") {
 		t.Fatal("failed read counted as zero")
 	}

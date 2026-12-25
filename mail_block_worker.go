@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http
 
 // The holder grants one device a ten-minute claim. A lost claim cannot
 // replace another device's result. An approved POST is an idempotent job,
@@ -126,7 +126,8 @@ func (self *MailClient) blockReply(ctx context.Context, record *mailBlockDecisio
 	}
 	for _, outcome := range outcomes {
 		switch outcome.Outcome {
-		case SmtpOutcomeSent:
+		case SmtpOutcomeSent, SmtpOutcomeUnconfirmed:
+			// an unconfirmed reply may have arrived, and is not sent twice
 			record.State = "sent"
 			return nil
 		case SmtpOutcomeRefused, SmtpOutcomeFailed, SmtpOutcomeTooLarge, SmtpOutcomeTlsRefused, SmtpOutcomeCancelled:

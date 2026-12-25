@@ -28,7 +28,6 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -341,7 +340,7 @@ func RecordCoverageGapParse(gap string) (string, int, bool) {
 }
 
 // ContextBody.agent_label and §16.11's AnnounceWho.
-var recordAgentLabelPattern = regexp.MustCompile(`^[a-z0-9-]{1,64}$`)
+var recordAgentLabelPattern = &lazyRegexp{expression: `^[a-z0-9-]{1,64}$`}
 
 // One rule check: a refusal naming the field, nil when it holds.
 func recordBodyRule(holds bool, format string, args ...any) error {
@@ -1101,6 +1100,11 @@ func recordMembershipValidate(body *protocol.MembershipBody) error {
 		recordBodyRule(recordBodyLength(body.GetStatementSha256(), recordHashByteCount, true), "statement_sha256 of %d bytes", len(body.GetStatementSha256())),
 		recordBodyRule(body.GetEvidence() <= 2, "evidence %d", body.GetEvidence()),
 		recordBodyRule((body.GetEvidence() == 1) == (len(body.GetAssertion()) != 0), "an assertion with evidence %d", body.GetEvidence()),
+		recordBodyRule(len(body.GetJudgedHeads()) == 0 || body.GetEvent() == 2, "judged_heads at event %d", body.GetEvent()),
+		recordBodyRule(len(body.GetJudgedHeads()) <= recordJudgedHeadCount, "%d judged_heads", len(body.GetJudgedHeads())),
+		recordBodyRule(!slices.ContainsFunc(body.GetJudgedHeads(), func(head *protocol.RecordJudgedHead) bool {
+			return len(head.GetWriterSidecarId()) != recordIdByteCount || head.GetSeq() == 0 || len(head.GetLeaf()) != recordHashByteCount
+		}), "a judged head without its writer, seq and leaf"),
 	)
 }
 

@@ -20,7 +20,9 @@
 //	add     AddRule saves the plan's document as the person confirmed it (D-CORE-13): never from MCP, a hook, a harness
 //	        or an unconfirmed call; may_not_edit on a device that may not save the policy at the newest verified state,
 //	        whose person asks instead; and only while the writer's head is the one the plan stood on, else stale, which a new
-//	        plan answers. A plan is used once
+//	        plan answers. A plan is used once. In a browser the person's presence key confirms the document over that head,
+//	        right before the save (owner decision 1165; harness_save.go), since whoever runs the page could add a rule
+//	        otherwise
 //
 // "A role that may edit rules" is an Owner's, an Admin's or a Network admin's config writer at the newest verified state
 // (CheckAclPolicyWriter; DESIGN §7.5), what every save checks. A policy save needs no k of n (DESIGN §7.9: only
@@ -264,7 +266,7 @@ func (self *ListenersComponent) AddRule(ctx context.Context, origin SidecarActOr
 	err := self.args.Rules.Save(ctx, held.document, &held.base)
 	switch {
 	case errors.Is(err, ErrListenersRuleStale), errors.Is(err, ErrConfigHeadMismatch), errors.Is(err, ErrAclSaveStale),
-		errors.Is(err, ErrConfigHeadConflict):
+		errors.Is(err, ErrConfigHeadConflict), errors.Is(err, ErrAclSaveUnconfirmed):
 		return result, nil
 	case errors.Is(err, ErrConfigWriterNotWriter):
 		result.Result = ListenersRuleMayNotEdit
@@ -724,13 +726,20 @@ func (self *listenersSidecarRules) MayEdit() bool {
 
 // See ListenersRules: the writer's own plan of document at its exact head, which must be base's, then AclSave.
 func (self *listenersSidecarRules) Save(ctx context.Context, document []byte, base *ListenersRuleBase) error {
-	writer, plan, err := self.sidecar.aclPlanAtRef(ctx, document, nil, false)
+	_, err := self.sidecar.aclSaveAsked(ctx, func() (*ConfigWriter, *AclSavePlan, error) {
+		return self.planAt(ctx, document, base)
+	})
+	return err
+}
+
+// The writer, and its plan of document while its head is base's; ErrListenersRuleStale once it is another.
+func (self *listenersSidecarRules) planAt(ctx context.Context, document []byte, base *ListenersRuleBase) (*ConfigWriter, *AclSavePlan, error) {
+	writer, plan, err := self.sidecar.aclPlanAtRef(ctx, document, &AclWriterSubjects{Held: true}, false)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	if plan.ref == nil || plan.ref.Version != base.Version || plan.ref.Chain != base.Chain {
-		return ErrListenersRuleStale
+		return nil, nil, ErrListenersRuleStale
 	}
-	_, err = AclSave(ctx, writer, plan)
-	return err
+	return writer, plan, nil
 }

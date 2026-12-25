@@ -12,6 +12,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -26,9 +27,19 @@ type networkStartWorld struct {
 	mints int
 }
 
+// On files, as an app's is: a keychain in memory alone starts no network.
+func newTestEnrollWorldOnFiles(t *testing.T) *testEnrollWorld {
+	t.Helper()
+	backend, err := NewSidecarOsBackend(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return newTestEnrollWorldOn(t, backend)
+}
+
 func newNetworkStartWorld(t *testing.T) *networkStartWorld {
 	t.Helper()
-	world := &networkStartWorld{testEnrollWorld: newTestEnrollWorld(t), t: t}
+	world := &networkStartWorld{testEnrollWorld: newTestEnrollWorldOnFiles(t), t: t}
 	world.api.projection = &sidecarConfigProjectionReply{}
 	if err := world.sidecar.Enroll(t.Context(), testChildCredential(world.api.networkId, NewId(), NewId())); err != nil {
 		t.Fatal(err)
@@ -136,6 +147,68 @@ func TestUrStartsALogOnItsOwnClientOrInItsOwnStore(t *testing.T) {
 	}
 }
 
+// In an app's own daemon a paired device's log waits for its person, who may restore an export first. One that ur signed
+// in starts its log there as anywhere.
+func TestAPairedDeviceInAnAppsDaemonWaitsForItsPerson(t *testing.T) {
+	paired := newNetworkStartWorld(t)
+	follower := paired.follower(paired.sidecar)
+	follower.args.BootstrapFirstOwner, follower.args.PairedWaits = true, true
+	for _, mode := range []StorageMode{StorageModeIsland, StorageModeHosted, StorageModeNetwork} {
+		if follower.bootstraps(mode) {
+			t.Fatalf("it starts a log unasked in %q", mode)
+		}
+	}
+	if err := paired.instance.secrets(paired.api.networkId, sidecarCoreSecretsNamespace).Put(sidecarNetworkStartName, []byte{sidecarNetworkStartIsland}); err != nil {
+		t.Fatal(err)
+	}
+	if !follower.bootstraps(StorageModeIsland) {
+		t.Fatal("it starts none once its person asked")
+	}
+	own := newPairTestWorld(t)
+	follower = paired.follower(own.sidecar)
+	follower.args.BootstrapFirstOwner, follower.args.PairedWaits = true, true
+	if !follower.bootstraps(StorageModeIsland) || !follower.bootstraps(StorageModeHosted) {
+		t.Fatal("ur login's device starts its network's log")
+	}
+}
+
+// `ur`'s device that signs in for an export starts no log, after a restart either, until its person restores none.
+func TestUrStartsNoLogWhileItWaitsForAnExport(t *testing.T) {
+	ctx := t.Context()
+	world := newTestEnrollWorld(t)
+	if err := world.sidecar.Enroll(ctx, &SidecarEnrollCredential{AuthKey: testAuthKeyBearer(), HoldsStart: true}); err != nil {
+		t.Fatal(err)
+	}
+	starts := func(running *Sidecar) bool {
+		follower := &SidecarConfigFollower{sidecar: running, args: &SidecarConfigFollowerArgs{BootstrapFirstOwner: true}}
+		return follower.bootstraps(StorageModeIsland) || follower.bootstraps(StorageModeHosted)
+	}
+	if starts(world.sidecar) || world.sidecar.NetworkStart() == SidecarNetworkStartAsked {
+		t.Fatal("a device that waits for an export starts a log")
+	}
+	if err := world.sidecar.CloseAndWait(ctx); err != nil {
+		t.Fatal(err)
+	}
+	world.instance.Close()
+	instance := newInstanceOn(t, world.backend, newFakeKeyStore())
+	running := newTestRunningSidecar(t, instance, &world.api.networkId, testSidecarSettings(newTestSidecarPlatform()))
+	if err := instance.Unlock(testPass); err != nil {
+		t.Fatal(err)
+	}
+	awaitSidecarStatus(t, running, func(status SidecarStatus) bool { return running.Identity() != nil })
+	if starts(running) {
+		t.Fatal("it starts a log after a restart")
+	}
+	if err := running.ReleaseNetworkStart(SidecarActUnconfirmed); !errors.Is(err, ErrSidecarActMode) || starts(running) {
+		t.Fatalf("released without the person's act: %v", err)
+	}
+	for range 2 {
+		if err := running.ReleaseNetworkStart(SidecarActConfirmed); err != nil || !starts(running) {
+			t.Fatalf("the person restores nothing: %v", err)
+		}
+	}
+}
+
 // The ask binds the client that may post base 1 on the same identity, and the app's child comes back once a log stands.
 func TestStartNetworkGoesToTheAccountsClientAndBack(t *testing.T) {
 	world := newNetworkStartWorld(t)
@@ -200,7 +273,7 @@ func TestStartNetworkGoesToTheAccountsClientAndBack(t *testing.T) {
 // ur.io's browser runs on a client of the account's own from its sign-in on: it needs no other, and has none to go back
 // to.
 func TestABrowserStartsTheNetworkOnTheClientItHas(t *testing.T) {
-	world := &networkStartWorld{testEnrollWorld: newTestEnrollWorld(t), t: t}
+	world := &networkStartWorld{testEnrollWorld: newTestEnrollWorldOnFiles(t), t: t}
 	world.api.projection = &sidecarConfigProjectionReply{}
 	ctx, running := t.Context(), world.sidecar
 	err := running.EnrollPageClient(ctx, world.api.networkId, false, func(context.Context) (*SidecarAuthClientResult, error) {
@@ -321,8 +394,13 @@ type networkStartLog struct {
 	status    int
 	code      string
 	unread    bool
-	team      bool
-	posted    [][]byte
+	// how many more reads are answered while cut is set
+	cut    bool
+	reads  int
+	team   bool
+	posted [][]byte
+	// the whole base of each post
+	bases []*sidecarConfigProjectionPublishWire
 	// a store that takes base 1, and the one still on its way to it, whose answer was lost
 	store *ConfigSequencer
 	late  *sidecarConfigProjectionPublishWire
@@ -351,12 +429,16 @@ func (self *networkStartLog) RoundTrip(request *http.Request) (*http.Response, e
 	case request.URL.Path != "/network/config/projection":
 	case request.Method == http.MethodGet && self.unread:
 		return testApiAnswer(http.StatusServiceUnavailable, map[string]string{"error": "synthetic: unread", "code": "unavailable"})
+	case request.Method == http.MethodGet && self.cut:
+		if self.reads -= 1; self.reads < 0 {
+			return testApiAnswer(http.StatusServiceUnavailable, map[string]string{"error": "synthetic: cut", "code": "unavailable"})
+		}
 	case request.Method == http.MethodPost:
 		wire := &sidecarConfigProjectionPublishWire{}
 		if err := json.NewDecoder(request.Body).Decode(wire); err != nil {
 			return nil, err
 		}
-		self.posted = append(self.posted, wire.Genesis)
+		self.posted, self.bases = append(self.posted, wire.Genesis), append(self.bases, wire)
 		if self.store != nil {
 			return self.land(request.Context(), wire)
 		}
@@ -375,12 +457,27 @@ func (self *networkStartLog) land(ctx context.Context, wire *sidecarConfigProjec
 		pin, err := self.store.AppendBase(ctx, self.world.api.networkId,
 			&ConfigLogBase{SignedHeader: base.SignedHeader, Rows: base.Rows, Genesis: base.Genesis, ConfigPushes: base.ConfigPushes})
 		if err != nil {
+			if err := self.serveStore(ctx); err != nil {
+				return nil, err
+			}
 			return testApiAnswer(http.StatusForbidden, map[string]string{"error": err.Error(), "code": "config_refused"})
 		}
 		self.pins = append(self.pins, pin)
 	}
 	last := self.pins[len(self.pins)-1]
 	return testApiAnswer(http.StatusOK, &sidecarConfigPinReply{N: last.GetVersion(), Chain: last.GetChain()})
+}
+
+// Has api answer the log that the store holds from now on.
+func (self *networkStartLog) serveStore(ctx context.Context) error {
+	stands, err := self.store.Read(ctx, self.world.api.networkId, 0)
+	if err != nil {
+		return err
+	}
+	self.world.api.stateLock.Lock()
+	defer self.world.api.stateLock.Unlock()
+	self.world.api.projection = &sidecarConfigProjectionReply{Genesis: stands.SignedGenesis, Entries: stands.Entries, Rows: stands.Rows}
+	return nil
 }
 
 // The Genesis posted last.
@@ -410,7 +507,23 @@ func (self testNetworkStartKeys) DraftGroup(_ context.Context, args *GkmCreateGr
 
 // One turn of the follower of the asked device: its read of the log, and its base 1.
 func (self *networkStartWorld) turn(running *Sidecar) error {
+	return self.turnAfter(running, 0)
+}
+
+// A clock that runs ahead of another, or behind it.
+type testNetworkStartClock struct {
+	Clock
+	ahead time.Duration
+}
+
+func (self testNetworkStartClock) Now() time.Time {
+	return self.Clock.Now().Add(self.ahead)
+}
+
+// As turn, by a follower whose clock says that so much time has passed since the device signed.
+func (self *networkStartWorld) turnAfter(running *Sidecar, passed time.Duration) error {
 	follower := self.follower(running)
+	follower.clock = testNetworkStartClock{Clock: running.clock, ahead: passed}
 	follower.args.Gkm = testNetworkStartKeys{}
 	return follower.trustFirstUse(self.api.networkId)
 }
@@ -549,6 +662,120 @@ func TestACutStartPostsTheSameGenesis(t *testing.T) {
 	genesis, signed := log.last(t)
 	if bytes.Equal(signed, posts[0]) || !bytes.Equal(genesis.GetOwnerMemberId(), world.api.networkId.Bytes()) {
 		t.Fatal("the draft of an earlier owner was posted again")
+	}
+}
+
+// A start held up for more than half of what evs takes signs its first push again, and nothing else, once a read of the log
+// says that no start stands: an old push would be refused for its age on every try. The clock may have been set back too.
+func TestAHeldUpStartSignsItsFirstPushAgain(t *testing.T) {
+	world := newNetworkStartWorld(t)
+	running := world.sidecar
+	running.setStorageLimits(&QuotaLimits{Tier: "pro"})
+	log := world.startLog(running)
+	world.ask(running, 2)
+	turn := func(passed time.Duration) *sidecarFirstConfigDraft {
+		t.Helper()
+		if err := world.turnAfter(running, passed); err == nil || errors.Is(err, ErrConfigRefused) {
+			t.Fatalf("the log gave no answer: %v", err)
+		}
+		return world.draft(running)
+	}
+	first := turn(0)
+	if kept := turn(sidecarFirstPushAge - time.Minute); !bytes.Equal(kept.SignedPush, first.SignedPush) || len(kept.Earlier) != 0 {
+		t.Fatal("a push that evs still takes was signed again")
+	}
+	log.stateLock.Lock()
+	log.unread = true
+	log.stateLock.Unlock()
+	if kept := turn(time.Hour); !bytes.Equal(kept.SignedPush, first.SignedPush) || len(kept.Earlier) != 0 {
+		t.Fatal("signed again after a read that failed: the start may stand")
+	}
+	log.stateLock.Lock()
+	log.unread = false
+	log.stateLock.Unlock()
+
+	last := first
+	for i, passed := range []time.Duration{sidecarFirstPushAge + time.Minute, -sidecarFirstPushAge - time.Minute, 48 * time.Hour, time.Hour, time.Hour, time.Hour} {
+		if i == 1 {
+			running = world.restart(running, 2)
+			running.setStorageLimits(&QuotaLimits{Tier: "pro"})
+			log = world.startLog(running)
+		}
+		next := turn(passed)
+		if len(next.SignedPush) == 0 || bytes.Equal(next.SignedPush, last.SignedPush) || next.Chain == last.Chain {
+			t.Fatalf("try %d kept its old push", i)
+		}
+		if next.RepoId != first.RepoId || next.TimeMillis != first.TimeMillis || !bytes.Equal(next.BridgeBlock, first.BridgeBlock) {
+			t.Fatalf("try %d drew another start", i)
+		}
+		if _, genesis := log.last(t); !bytes.Equal(genesis, next.genesis(t)) || !bytes.Equal(genesis, first.genesis(t)) {
+			t.Fatalf("try %d posted another genesis", i)
+		}
+		if want := min(i+1, sidecarFirstPushEarlierCount); len(next.Earlier) != want || !bytes.Equal(next.Earlier[want-1].SignedPush, last.SignedPush) ||
+			!bytes.Equal(next.Earlier[want-1].SignedHeader, last.Signed[sidecarFirstConfigHeaderName]) {
+			t.Fatalf("try %d keeps %d earlier pushes", i, len(next.Earlier))
+		}
+		log.stateLock.Lock()
+		header, err := configBaseHeader(log.bases[len(log.bases)-1].SignedHeader)
+		log.stateLock.Unlock()
+		if err != nil || !bytes.Equal(header.GetConfigHeadSha256(), next.Chain[:]) {
+			t.Fatalf("try %d posted a base that names another push: %v", i, err)
+		}
+		last = next
+	}
+}
+
+// The Genesis the draft signed.
+func (self *sidecarFirstConfigDraft) genesis(t *testing.T) []byte {
+	t.Helper()
+	signed := &bridge.Signed{}
+	if err := proto.Unmarshal(self.Signed[sidecarFirstConfigSignedName(bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_GENESIS)], signed); err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := proto.MarshalOptions{Deterministic: true}.Marshal(signed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return encoded
+}
+
+// A base whose answer was lost lands after the device had signed its push again. That is no refusal, though the log takes
+// the later base for none of its own: the device takes back the push that its log names, with the base's own bytes.
+func TestAStartSignedAgainTakesBackThePushThatLanded(t *testing.T) {
+	world := newNetworkStartWorld(t)
+	running := world.sidecar
+	running.setStorageLimits(&QuotaLimits{Tier: "pro"})
+	log := world.startLog(running)
+	log.store = NewConfigSequencer(newMemoryBlobCluster(), &ConfigSequencerSettings{Clock: running.clock}, nil)
+	world.ask(running, 2)
+	if err := world.turn(running); err == nil || errors.Is(err, ErrConfigRefused) {
+		t.Fatalf("the lost answer: %v", err)
+	}
+	first := world.draft(running)
+
+	err := world.turnAfter(running, time.Hour)
+	if !errors.Is(err, errConfigOwnGenesisStands) || running.NetworkStartRefused() || running.NetworkStart() != SidecarNetworkStartAsked {
+		t.Fatalf("the device took its own start for a refusal: %v, %q", err, running.NetworkStart())
+	}
+	again := world.draft(running)
+	if again == nil || again.Chain == first.Chain || len(again.Earlier) != 1 || len(log.pins) == 0 {
+		t.Fatalf("after the late base: %d pins, %+v", len(log.pins), again)
+	}
+
+	// this world has no evs, so the turn is cut once the base is answered
+	log.stateLock.Lock()
+	log.cut, log.reads = true, 1
+	posts, landed := len(log.bases), log.pins[0]
+	log.stateLock.Unlock()
+	if err := world.turnAfter(running, 2*time.Hour); err == nil || errors.Is(err, ErrConfigRefused) || running.NetworkStartRefused() {
+		t.Fatalf("the turn with the push that landed: %v", err)
+	}
+	if len(log.bases) != posts+1 || !bytes.Equal(log.bases[posts].SignedHeader, log.bases[0].SignedHeader) ||
+		!bytes.Equal(log.bases[posts].ConfigPushes[0], first.SignedPush) || !proto.Equal(log.pins[len(log.pins)-1], landed) {
+		t.Fatalf("%d posts, none of the base that stands", len(log.bases)-posts)
+	}
+	if kept := world.draft(running); kept == nil || running.NetworkStart() != SidecarNetworkStartAsked {
+		t.Fatal("the start that landed was thrown away")
 	}
 }
 

@@ -1,5 +1,5 @@
 // Check the CLI's handling of saved model alternates and invalid choices.
-package main
+package cli
 
 import (
 	"context"

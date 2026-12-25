@@ -1,6 +1,6 @@
 // The model, graph, edited diff, individual citations and binary choices stay on the terminal.
 // A local test daemon records the choices. It reaches no model or external host.
-package main
+package cli
 
 import (
 	"context"

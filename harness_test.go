@@ -35,13 +35,17 @@ type harnessScriptedCall struct {
 type harnessScriptedRouter struct {
 	catalog *InferCatalog
 	check   func(request *InferRequest) error
+	// the models key its calls are judged by, nil for none
+	key func() *HarnessModelsKeyRead
 	// told of each call as it is made, nil for none
 	inferring func(request *InferRequest)
 
 	stateLock sync.Mutex
-	calls     []*harnessScriptedCall
-	requests  []*InferRequest
-	called    chan *InferRequest
+	// the agent whose calls take the scripted answers, and then every other call is answered with a text. The zero Id for whichever calls
+	scriptedId Id
+	calls      []*harnessScriptedCall
+	requests   []*InferRequest
+	called     chan *InferRequest
 }
 
 // A router over entries.
@@ -72,6 +76,13 @@ func (self *harnessScriptedRouter) made() []*InferRequest {
 	return slices.Clone(self.requests)
 }
 
+func (self *harnessScriptedRouter) modelsKey(ctx context.Context) (*HarnessModelsKeyRead, error) {
+	if self.key == nil {
+		return nil, nil
+	}
+	return self.key(), nil
+}
+
 // The catalog.
 func (self *harnessScriptedRouter) Catalog(ctx context.Context) (*InferCatalog, error) {
 	return self.catalog, nil
@@ -83,6 +94,9 @@ func (self *harnessScriptedRouter) Infer(ctx context.Context, request *InferRequ
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.requests = append(self.requests, request)
+		if self.scriptedId != (Id{}) && (len(self.calls) == 0 || request.AgentId == nil || *request.AgentId != self.scriptedId) {
+			return harnessTextCall("Nothing to add.")
+		}
 		if len(self.calls) == 0 {
 			return nil
 		}

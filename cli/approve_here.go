@@ -4,53 +4,75 @@
 // first, the daemon asks, and one request is asked for at a time. Elsewhere, with no terminal, and where the computer
 // tried and couldn't ask, ur names the command and where to run it, and what waits goes on waiting. This file decides nothing: the daemon says what this device may answer.
 
-package main
+package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/docopt/docopt-go"
 
 	"github.com/urnetwork/sidecar"
 )
 
-// Whether this computer's person can approve the request approvalId here.
-func urApprovesHere(ctx context.Context, cli *urCli, approvalId sidecar.Id) bool {
-	items, err := urPendingRequests(ctx, cli)
-	if err != nil {
-		return false
+// Where a request can be approved, as ur names it after its command.
+const (
+	urApproveOnThisComputer = "on this computer"
+	urApproveElsewhere      = "on another approval-capable device"
+	// the daemon doesn't list the request
+	urApproveSomewhere = "on this computer or another device that can approve it"
+)
+
+// Where the request approvalId can be approved: on this computer, by its person, or elsewhere. What this computer just
+// filed reaches the daemon's list a moment later, about a second with hosted storage, so ur waits for it there.
+func urApprovePlace(ctx context.Context, cli *urCli, approvalId sidecar.Id) string {
+	networks := urApproveNetworks(ctx, cli)
+	waitCtx, cancel := context.WithTimeout(ctx, cli.settings.ApprovalSeenWait)
+	defer cancel()
+	for {
+		items, err := urPendingRequests(ctx, cli, networks)
+		// one of several networks that can't be asked now need not be the request's
+		if err != nil && len(networks) == 1 {
+			return urApproveSomewhere
+		}
+		at := slices.IndexFunc(items, func(item *urRequestItem) bool { return item.ApprovalId != nil && *item.ApprovalId == approvalId })
+		if 0 <= at {
+			if item := items[at]; (item.Channel == "unlock" || item.Channel == "presence") && slices.Contains(item.Decisions, sidecar.SidecarDecisionApprove) {
+				return urApproveOnThisComputer
+			}
+			return urApproveElsewhere
+		}
+		select {
+		case <-waitCtx.Done():
+			return urApproveSomewhere
+		case <-time.After(cli.settings.ApprovalSeenInterval):
+		}
 	}
-	return slices.ContainsFunc(items, func(item *urRequestItem) bool {
-		return item.ApprovalId != nil && *item.ApprovalId == approvalId && (item.Channel == "unlock" || item.Channel == "presence") &&
-			slices.Contains(item.Decisions, sidecar.SidecarDecisionApprove)
-	})
 }
 
-// The command that approves approvalId, and where it runs: on this computer, or on another device.
-func urApproveCommand(approvalId sidecar.Id, here bool) string {
-	if here {
-		return "ur approve " + approvalId.String() + " on this computer"
-	}
-	return "ur approve " + approvalId.String() + " on another approval-capable device"
+// The command that approves approvalId, and where it runs.
+func urApproveCommand(approvalId sidecar.Id, place string) string {
+	return "ur approve " + approvalId.String() + " " + place
 }
 
 // urApproveCommand for a request that nobody was asked about yet.
 func urApproveWhere(ctx context.Context, cli *urCli, approvalId sidecar.Id) string {
-	return urApproveCommand(approvalId, urApprovesHere(ctx, cli, approvalId))
+	return urApproveCommand(approvalId, urApprovePlace(ctx, cli, approvalId))
 }
 
 // Asks the person for approvalId on this command's terminal. where is "" once they approved it, and else what to run
 // instead: nobody was asked, since this computer can't or the command has no terminal, or this computer tried and could
 // not ask, which it says first. An error is the person's own no, or the end of ctx.
 func urApproveInPlace(ctx context.Context, cli *urCli, approvalId sidecar.Id) (where string, err error) {
-	if !urApprovesHere(ctx, cli, approvalId) {
-		return urApproveCommand(approvalId, false), nil
+	if place := urApprovePlace(ctx, cli, approvalId); place != urApproveOnThisComputer {
+		return urApproveCommand(approvalId, place), ctx.Err()
 	}
 	tty, err := cli.openTty()
 	if err != nil {
-		return urApproveCommand(approvalId, true), nil
+		return urApproveCommand(approvalId, urApproveOnThisComputer), nil
 	}
 	tty.Close()
 	// stdout is the answer of the command that waits
@@ -62,7 +84,7 @@ func urApproveInPlace(ctx context.Context, cli *urCli, approvalId sidecar.Id) (w
 	}
 	// the request waits on, and another device can still approve it
 	fmt.Fprintf(cli.stderr, "%s\n", sidecar.HarnessSanitizeLine(err.Error()))
-	return urApproveCommand(approvalId, false), nil
+	return urApproveCommand(approvalId, urApproveElsewhere), nil
 }
 
 // Calls method, whose reply may name the approval it waits for, and once more after the person gave that approval here.
@@ -77,6 +99,24 @@ func callUrIdApproved(ctx context.Context, cli *urCli, method string, params *ur
 		reply.approveWhere = where
 		return reply, err
 	}
-	reply = &urIdReply{}
-	return reply, cli.callDaemon(ctx, method, params, confirmed, reply)
+	// the approval, too, reaches what the daemon reads a moment after it was given
+	approvalId := *reply.ApprovalId
+	waitCtx, cancel := context.WithTimeout(ctx, cli.settings.ApprovalSeenWait)
+	defer cancel()
+	for {
+		reply = &urIdReply{}
+		if err := cli.callDaemon(ctx, method, params, confirmed, reply); err != nil || reply.ApprovalId == nil || *reply.ApprovalId != approvalId {
+			return reply, err
+		}
+		select {
+		case <-waitCtx.Done():
+			if ctx.Err() != nil {
+				return reply, ctx.Err()
+			}
+			return reply, errUrApprovalUnseen
+		case <-time.After(cli.settings.ApprovalSeenInterval):
+		}
+	}
 }
+
+var errUrApprovalUnseen = errors.New("you approved it, and this computer hasn't read that back yet. Run the same command again in a moment")

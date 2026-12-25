@@ -5,6 +5,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -108,6 +109,8 @@ type testEnrollApi struct {
 	projection *sidecarConfigProjectionReply
 	// the token POST /network/enroll answers for a new client; nil for testClientTokenOf's
 	mint func(clientId Id) string
+	// GET /network/config/projection's answer to a bearer while projection is nil; nil for a 404
+	onProjection func(bearer string) (*http.Response, error)
 	// what it saw
 	paths    []string
 	bodies   [][]byte
@@ -215,6 +218,9 @@ func (self *testEnrollApi) RoundTrip(request *http.Request) (*http.Response, err
 		if request.Method == http.MethodGet && self.projection != nil {
 			return testApiAnswer(http.StatusOK, self.projection)
 		}
+		if self.onProjection != nil {
+			return self.onProjection(bearer)
+		}
 	case "/network/config/delta":
 		wire := &sidecarConfigDeltaWire{}
 		if err := json.Unmarshal(body, wire); err != nil {
@@ -307,7 +313,7 @@ func newTestEnrollWorldOn(t *testing.T, backend SidecarStoreBackend) *testEnroll
 	settings.Log = world.log
 	world.sidecar = newTestRunningSidecar(t, instance, nil, settings)
 	world.sidecar.sidecarApi.setTransport(world.api)
-	world.sidecar.hostStores = func() []SidecarHostCredentialStore { return nil }
+	world.sidecar.hostStores = func(bool) []SidecarHostCredentialStore { return nil }
 	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateUnenrolled, 0))
 	return world
 }
@@ -371,6 +377,34 @@ func TestReopenReplaysTheCommittedIdentityBinding(t *testing.T) {
 	}
 }
 
+// What an invite's link vouches for, made when the log of network stood at version.
+func testEnrollAnchor(network string, version uint64) *SidecarEnrollAnchor {
+	genesis, head := sha256.Sum256([]byte(network)), sha256.Sum256([]byte(network+" at its head"))
+	return &SidecarEnrollAnchor{GenesisSha256: genesis[:], HeadVersion: version, HeadChain: head[:]}
+}
+
+// A wrong link's anchor goes with the sign-out, so a new sign-in with the right link stands.
+func TestLogoutForgetsAWrongLinksAnchor(t *testing.T) {
+	ctx := context.Background()
+	world := newTestEnrollWorld(t)
+	world.platform.connected.Set(true)
+	for _, network := range []string{"another network", "the network"} {
+		want := testEnrollAnchor(network, 3)
+		if err := world.sidecar.Enroll(ctx, &SidecarEnrollCredential{AuthKey: testAuthKeyBearer(), Anchor: want}); err != nil {
+			t.Fatalf("%s: %v", network, err)
+		}
+		awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOnline, 1))
+		if anchor, err := world.sidecar.Anchor(); err != nil || !bytes.Equal(anchor.GenesisSha256, want.GenesisSha256) {
+			t.Fatalf("%s: the anchor %+v, %v", network, anchor, err)
+		}
+		world.installAuthority(t, nil)
+		if err := world.sidecar.Logout(ctx); err != nil {
+			t.Fatal(err)
+		}
+		awaitSidecarStatus(t, world.sidecar, func(status SidecarStatus) bool { return status.State == SidecarStateUnenrolled })
+	}
+}
+
 // Each restored network stays inactive across restarts until its own replacement binds.
 func TestRestoreReplacesOneRecordedClientAtATime(t *testing.T) {
 	ctx := context.Background()
@@ -386,7 +420,7 @@ func TestRestoreReplacesOneRecordedClientAtATime(t *testing.T) {
 	start := func(instance *SidecarInstance, api *testEnrollApi, networkId *Id) *Sidecar {
 		running := newTestRunningSidecar(t, instance, networkId, testSidecarSettings(newTestSidecarPlatform()))
 		running.sidecarApi.setTransport(api)
-		running.hostStores = func() []SidecarHostCredentialStore { return nil }
+		running.hostStores = func(bool) []SidecarHostCredentialStore { return nil }
 		return running
 	}
 	apis := []*testEnrollApi{newTestEnrollApi(t), newTestEnrollApi(t)}
@@ -395,7 +429,7 @@ func TestRestoreReplacesOneRecordedClientAtATime(t *testing.T) {
 	for i, api := range apis {
 		running := start(original, api, nil)
 		awaitSidecarStatus(t, running, atStatus(SidecarStateUnenrolled, 0))
-		if err := running.Enroll(ctx, &SidecarEnrollCredential{AuthKey: testAuthKeyBearer()}); err != nil {
+		if err := running.Enroll(ctx, &SidecarEnrollCredential{AuthKey: testAuthKeyBearer(), Anchor: testEnrollAnchor("the network", 3)}); err != nil {
 			t.Fatal(err)
 		}
 		awaitSidecarStatus(t, running, atStatus(SidecarStateOffline, 1))
@@ -424,8 +458,15 @@ func TestRestoreReplacesOneRecordedClientAtATime(t *testing.T) {
 		if err := running.Enroll(ctx, &SidecarEnrollCredential{AuthKey: testAuthKeyBearer()}); !errors.Is(err, ErrSidecarRestored) {
 			t.Fatalf("enrollment without replacement: %v", err)
 		}
-		if err := running.Enroll(ctx, &SidecarEnrollCredential{AuthKey: testAuthKeyBearer(), Replace: true}); err != nil {
+		// a later invite's anchor is held to the recorded one, which stays
+		if err := running.Enroll(ctx, &SidecarEnrollCredential{AuthKey: testAuthKeyBearer(), Replace: true, Anchor: testEnrollAnchor("another network", 9)}); !errors.Is(err, ErrSidecarAnchorMismatch) {
+			t.Fatalf("another network's anchor: %v", err)
+		}
+		if err := running.Enroll(ctx, &SidecarEnrollCredential{AuthKey: testAuthKeyBearer(), Replace: true, Anchor: testEnrollAnchor("the network", 9)}); err != nil {
 			t.Fatal(err)
+		}
+		if anchor, err := running.Anchor(); err != nil || anchor.Source != SidecarAnchorInvite || anchor.Head.GetVersion() != 3 {
+			t.Fatalf("the anchor after the replacement: %+v, %v", anchor, err)
 		}
 		// The second source host already posted generation 2 before its backup was restored.
 		awaitSidecarStatus(t, running, atStatus(SidecarStateOffline, int64(2+i)))
@@ -714,10 +755,10 @@ func TestHostStoreRefusesEnroll(t *testing.T) {
 		kinds []string
 	}{
 		{name: "empty", goos: "darwin", files: map[string]string{}, kinds: nil},
-		{name: "empty by_jwt", goos: "darwin", files: map[string]string{
+		{name: "empty by_jwt", goos: "linux", files: map[string]string{
 			"Documents/.by/.auth_state": `{"version":1,"by_jwt":"","by_client_jwt":"synthetic"}`,
 		}, kinds: nil},
-		{name: "documents", goos: "darwin", files: map[string]string{
+		{name: "documents", goos: "linux", files: map[string]string{
 			"Documents/.by/.auth_state": `{"version":1,"by_jwt":"synthetic.network.jwt"}`,
 		}, kinds: []string{"app"}},
 		{name: "container", goos: "darwin", files: map[string]string{
@@ -744,7 +785,7 @@ func TestHostStoreRefusesEnroll(t *testing.T) {
 		for name, content := range c.files {
 			writeFile(filepath.Join(home, name), content)
 		}
-		roots := &hostStoreRoots{goos: c.goos, home: home}
+		roots := &hostStoreRoots{goos: c.goos, home: home, mayAsk: true}
 		stores := hostCredentialStoresIn(roots)
 		kinds := []string{}
 		for _, store := range stores {
@@ -755,7 +796,7 @@ func TestHostStoreRefusesEnroll(t *testing.T) {
 		}
 		if 0 < len(c.kinds) {
 			world := newTestEnrollWorld(t)
-			world.sidecar.hostStores = func() []SidecarHostCredentialStore {
+			world.sidecar.hostStores = func(bool) []SidecarHostCredentialStore {
 				return hostCredentialStoresIn(roots)
 			}
 			if err := world.enroll(context.Background()); !errors.Is(err, ErrSidecarHostCredentialStore) {
@@ -782,7 +823,10 @@ func TestEnrolledSidecarAlarmsForHostStore(t *testing.T) {
 		}
 	})
 	defer remove()
-	world.sidecar.hostStores = func() []SidecarHostCredentialStore {
+	world.sidecar.hostStores = func(mayAsk bool) []SidecarHostCredentialStore {
+		if mayAsk {
+			t.Error("the alarm lets the system ask the person")
+		}
 		return []SidecarHostCredentialStore{{Kind: "app"}}
 	}
 	world.sidecar.alarmHostCredentialStores()

@@ -1,4 +1,4 @@
-package main
+package cli
 
 // ur compute (cmd_compute.go, cmd_compute_methods.go; BAL-M12-18): each row of §15.1 parsed into its method and
 // params, the acts on money and codes confirmed on /dev/tty and sent as Confirm calls, redemption refused under a

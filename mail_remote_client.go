@@ -443,6 +443,7 @@ func (self *mailRemoteCall) gatedSend(ctx context.Context, binding *MailBinding,
 		AgentId:   args.Action.AgentId,
 		Summary:   args.Action.Summary,
 		Effect:    effect,
+		earlier:   args.Action.earlier,
 	}
 	if err := binding.Gate.Authorize(ctx, action, args.Action.Decision); err != nil {
 		return nil, err

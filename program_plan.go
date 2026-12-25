@@ -111,12 +111,17 @@ var (
 	ErrScheduledKeyEnded  = errors.New("This scheduled run stopped because your provider key or its model can't be used. Check the key or choose another model.")
 	// An unattended run spends only up to an amount the person set (DESIGN-THIRD-PASS §56.10).
 	ErrScheduledKeyUnbounded = errors.New("A scheduled run on a provider key needs a monthly limit on the key and a price for the model. Set both, then run it again.")
+	// Nothing for the person to change: the next time may find it.
+	ErrScheduledModelAway = errors.New("This scheduled run stopped because its model couldn't be reached.")
 )
 
-// All such refusals stop the schedule watch. A manual prompt may offer
-// alternatives. An unattended run never retries, waits or switches billing.
+// Each such refusal ends the run, and programScheduleReasonOf says whether the
+// schedule pauses with it. A manual prompt may offer alternatives. An unattended
+// run never waits or switches billing, and tries again only what surely cost
+// nothing (callWithRecovery). Nil for a failure that says nothing of the plan or
+// the key, which ends as any model's does.
 func scheduledPlanError(model string, err error) error {
-	if err == nil || !ProgramPlanModel(model) {
+	if err == nil || !ProgramPlanModel(model) || programScheduleModelAway(err) {
 		return nil
 	}
 	if programKeyModel(model) {
@@ -151,6 +156,9 @@ func scheduledKeyError(err error) error {
 	}
 	switch failure.Code {
 	case InferErrorKeyLimit:
+		if programScheduleReasonLasts(programScheduleInferReason(failure)) {
+			return ErrScheduledKeyEnded
+		}
 		return ErrScheduledKeyLimit
 	case InferErrorKeyRefused, InferErrorKeyRegion, InferErrorModelUnavailable:
 		return ErrScheduledKeyEnded

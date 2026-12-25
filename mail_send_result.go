@@ -42,7 +42,7 @@
 // Message-ID, so its record names no send and nothing here follows it. Nothing here logs an address, a domain or a
 // send's id (I-13). Safe for concurrent use.
 //
-// Off the sidecar_http leg: a page Worker sends no mail (mail_send_result_http.go is its twin).
+// Off the sidecar_http leg, whose Worker sends no mail (mail_send_result_http.go is its twin).
 
 package sidecar
 

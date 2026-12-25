@@ -6,11 +6,11 @@
 //
 //	ComputePolicyBuilder       a policy's canonical bytes from the policy before it and a sitting's change set, held to
 //	                           the pipeline's rules and then to the devices' own parse, so what it writes every device
-//	                           reads; and the checks of a signing certificate and of what comes back from signing, as a
-//	                           device makes them
+//	                           reads; the statement the release keys sign; and the check of what comes back, as a
+//	                           device makes it
 //	ComputeTicketBatchBuilder  a sitting's batch of freshness tickets, and each ticket's file once it is signed
 //	ComputePolicyHorizon       how long the newest policy and the newest batch carry remote work: what status prints
-//	                           and CSRV's monitor pages on at 14 and 7 days (§14.7)
+//	                           and CSRV's monitor pages on at 14 and 10 days (§14.7)
 //
 // A change set (ComputePolicyChangeSet) names what a sitting changes, §14.10's list: a measurement profile as a
 // provider rolls an image, with its review, reproduced or listed with the list's SHA-256 (§5.4's Review); a model id;
@@ -23,21 +23,22 @@
 // (attest_policy_production_release.go). A production release's own rules, the operator's staging-only identifiers,
 // the approved display identities and the audit's line, are checked when a policy is signed (CheckSignable) and
 // published (CheckProductionRelease). A provider line's transport descriptor (§6.6) is refused by Build and by
-// CheckSignable, naming the provider, until a sitting sets ComputePolicyBuildSettings.TeeTransportSignable once the
-// oldest release in use reads it (QD-1794): a release from before its reader refuses a whole policy carrying it. A
+// CheckSignable, naming the provider, while ComputePolicyBuildSettings.TeeTransportSignable is off, since a release from
+// before its reader refuses a whole policy carrying it (QD-1794). It is on: the first release that reads a policy at all
+// reads the descriptor (lead's decision 1248). A
 // profile taking its firmware measurement from a launch endorsement (QD-1538) is held the same way, until
 // CloudEndorsementSignable.
 //
-// The canonical form, the bytes the holders sign: the policy as encoding/json writes ComputePolicy, its members in the
+// The canonical form, the bytes a sitting signs: the policy as encoding/json writes ComputePolicy, its members in the
 // format's order, every list written [] where it is empty since the format refuses null, no HTML escaping, indented
 // by two spaces and ended by one newline; the raw lines (search, services, plans, support) re-indented with the rest,
 // their members and order as given. One content has one form, so a rebuild repeats its bytes.
 //
-// Nothing here signs or holds a private key: the holders sign with ssh-keygen -Y sign on their tokens (§14.10), and
-// tests and fakes with software keys through ComputeSshsigSign. What comes back is verified by a ComputePolicyVerifier
-// over this build's pins, the release key attest_policy_root.go writes, none until the key ceremony, so until then the
-// pipeline verifies nothing and refuses to sign anything; a test stands in its own release key (ReleaseKeys). A device
-// never verifies through a builder: its store and gate take NewComputePolicyVerifier's pins alone.
+// Nothing here signs or holds a private key: factury/release's compute-policy command signs a sitting's statement, with
+// the release keys on the release Mac and with the build machine's own pair there (owner decisions 1199, 1200 and
+// 1217), and tests and fakes with keys of their own (ComputePolicySigningKeys). What comes back is verified by a
+// ComputePolicyVerifier over this build's pins; a test stands in its own (ReleaseKeys, BuilderKeys). A device never
+// verifies through a builder: its store and gate take NewComputePolicyVerifier's pins alone.
 //
 // The serving path's names (ComputePolicyFileName and its kin) are the fetcher's and the publishers' one layout.
 //
@@ -60,10 +61,7 @@ import (
 	"strings"
 	"time"
 
-	"golang.org/x/crypto/ssh"
-	"google.golang.org/protobuf/proto"
-
-	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/connect/releasesig"
 )
 
 // What a builder refuses: a change, a version, a bound or a signer the pipeline does not sign. Each refusal wraps its
@@ -97,8 +95,6 @@ var (
 	errComputePolicyBuildProviderKeys = errors.New("provider_keys signing is disabled")
 	// An optional line this release has no reader for: only its reader's entry says that it takes nothing away.
 	errComputePolicyBuildOptional = errors.New("an optional line has no reader")
-	// The signing certificate or what came back from signing is not what the pipeline signs with.
-	errComputePolicyBuildSigner = errors.New("its signer is not the certified key it must be")
 	// A ticket batch outside §5.4's bounds, or one with no ticket.
 	errComputePolicyBuildBatch = errors.New("the batch is outside §5.4's bounds")
 )
@@ -112,7 +108,7 @@ func computePolicyBuildError(reason error, format string, args ...any) error {
 // what is built here is held to what every device takes, and changing one is a format change, never made on one side.
 type ComputePolicyBuildSettings struct {
 	// The devices' settings: the parse limits, the ticket window and batch bounds, the staging policy's lifetime and
-	// the certificate bound everything built here is held to. Nil takes DefaultAttestSettings.
+	// a signature's age, which everything built here is held to. Nil takes DefaultAttestSettings.
 	Attest *AttestSettings
 	// The plan reader's limits a built or signable plans line is held to (§30.4). Nil takes DefaultPlanSettings.
 	Plan *PlanSettings
@@ -122,14 +118,17 @@ type ComputePolicyBuildSettings struct {
 	// How near its not_after the newest policy is reported as expiring: 14 days, the page §14.7 names. Non-positive
 	// reports only a policy past it.
 	PolicyExpiryWarning time.Duration
-	// How near its batch's expiry the newest ticket's horizon is reported as near: 7 days, the page §14.7 names, the
-	// slack a missed weekly sitting leaves (§14.10). Non-positive reports only a horizon passed.
+	// How near its batch's expiry the newest ticket's horizon is reported as near: 10 days, the page §14.7 names, room
+	// for a monthly sitting that was forgotten (owner decision 1216). Non-positive reports only a horizon passed.
 	TicketHorizonWarning time.Duration
-	// Whether Build and CheckSignable take a provider line that carries a transport descriptor (§6.6, D-TEEP-4): false,
-	// so both refuse one, naming the provider, since a release from before the one that reads the descriptor refuses a
-	// whole policy carrying it (attest_policy.go's strict parse) and would take no newer policy. A sitting turns it on,
-	// deliberately, once the release that reads the descriptor is the oldest one in use (QD-1794). It holds staging
-	// and production alike.
+	// The same for the build machine's ticket, which it signs anew each night and which lasts 72 hours: 36 hours, a night
+	// that is 12 hours late (owner decision 1225). Non-positive reports only one passed.
+	NightlyTicketWarning time.Duration
+	// Whether Build and CheckSignable take a provider line that carries a transport descriptor (§6.6, D-TEEP-4). Off,
+	// both refuse one, naming the provider, since a release from before the one that reads the descriptor refuses a
+	// whole policy carrying it (attest_policy.go's strict parse) and would take no newer policy (QD-1794). On since no
+	// release reads a policy without reading the descriptor (lead's decision 1248). It holds staging and production
+	// alike.
 	TeeTransportSignable bool
 	// Whether all releases in use can read the new provider and model fields (QD-2130).
 	SellerPolicySignable bool
@@ -155,8 +154,9 @@ func DefaultComputePolicyBuildSettings() *ComputePolicyBuildSettings {
 		Plan:                       DefaultPlanSettings(),
 		PolicyMaxLifetime:          90 * 24 * time.Hour,
 		PolicyExpiryWarning:        14 * 24 * time.Hour,
-		TicketHorizonWarning:       7 * 24 * time.Hour,
-		TeeTransportSignable:       false,
+		TicketHorizonWarning:       10 * 24 * time.Hour,
+		NightlyTicketWarning:       36 * time.Hour,
+		TeeTransportSignable:       true,
 		SellerPolicySignable:       false,
 		CacheSignable:              false,
 		CloudEndorsementSignable:   false,
@@ -241,10 +241,12 @@ type ComputePolicyModelChange struct {
 	// The policy's identity for the exact weights and quantization (§6.6.1).
 	Weights string `json:"weights,omitempty"`
 	// The maker's model line (§49.9), shared across deployments of the same weights. Unknown on older pins.
-	Family          string          `json:"family,omitempty"`
-	Provider        string          `json:"provider"`
-	Model           string          `json:"model"`
-	ProviderModelId string          `json:"provider_model_id"`
+	Family          string `json:"family,omitempty"`
+	Provider        string `json:"provider"`
+	Model           string `json:"model"`
+	ProviderModelId string `json:"provider_model_id"`
+	// The name its instances serve it under, where that is not provider_model_id. Omission keeps it on the same pin.
+	ServedModel     string          `json:"served_model,omitempty"`
 	HarnessStrength HarnessStrength `json:"harness,omitempty"`
 	// The bench measurements for this exact model pin (§42.9).
 	HarnessSettings *HarnessModelSettings `json:"harness_settings,omitempty"`
@@ -335,9 +337,11 @@ type ComputePolicyBuilderArgs struct {
 	// Nil keeps the pipeline's rules alone, as tests and fakes build; sidecarctl's production commands always give it.
 	// Staging ignores it.
 	ProductionRelease *ComputePolicyProductionRelease
-	// The release keys what comes back from signing is verified under. Nil takes this build's pins, ComputeReleaseKeys,
-	// as a device of this tree verifies: none until the key ceremony, so every check refuses. A test stands in its own.
-	ReleaseKeys []ssh.PublicKey
+	// The release keys what comes back from signing is verified under. Nil takes this build's pins, releasesig's, as a
+	// device of this tree verifies. A test stands in its own.
+	ReleaseKeys *releasesig.Keys
+	// The build machine's keys, the same way: nil takes this build's pins.
+	BuilderKeys *releasesig.Keys
 	// Nil reads real time.
 	Clock Clock
 }
@@ -358,9 +362,13 @@ func NewComputePolicyBuilder(args *ComputePolicyBuilderArgs) *ComputePolicyBuild
 		args = &ComputePolicyBuilderArgs{}
 	}
 	settings := computePolicyBuildSettingsOrDefault(args.Settings)
-	releaseKeys := args.ReleaseKeys
-	if releaseKeys == nil {
-		releaseKeys = ComputeReleaseKeys()
+	releaseKeys := releasesig.ReleaseKeys
+	if args.ReleaseKeys != nil {
+		releaseKeys = *args.ReleaseKeys
+	}
+	builderKeys := computePolicyBuilderKeys()
+	if args.BuilderKeys != nil {
+		builderKeys = *args.BuilderKeys
 	}
 	namespace := ComputePolicyNamespace
 	if args.Staging {
@@ -369,7 +377,7 @@ func NewComputePolicyBuilder(args *ComputePolicyBuilderArgs) *ComputePolicyBuild
 	return &ComputePolicyBuilder{
 		settings:   settings,
 		staging:    args.Staging,
-		verifier:   newComputePolicyVerifier(settings.Attest, releaseKeys, namespace, args.Staging),
+		verifier:   newComputePolicyVerifierOfBoth(settings.Attest, releaseKeys, builderKeys, namespace, args.Staging),
 		clock:      clockOrReal(args.Clock),
 		production: newComputePolicyProductionCheck(args.ProductionRelease),
 	}
@@ -416,7 +424,7 @@ type ComputePolicyBuildArgs struct {
 type ComputePolicyBuild struct {
 	// The policy as every device parses Document.
 	Policy *ComputePolicy
-	// The canonical bytes, what the holders sign.
+	// The canonical bytes, what a sitting signs.
 	Document []byte
 	// The sitting the build was made for: its not_after and each new disclosure version's since_ms count from it.
 	SignedAt time.Time
@@ -816,7 +824,7 @@ func (self *ComputePolicyBuilder) apply(policy *ComputePolicy, previous *Compute
 			return nil, refuse("model %s is put under provider %s, which neither the policy before it nor the change set holds", change.Model, change.Provider)
 		}
 		entry := &ComputePolicyModel{BenchTasks: change.BenchTasks, BenchScore: change.BenchScore, Weights: change.Weights, Family: change.Family, Model: change.Model, ProviderModelId: change.ProviderModelId,
-			HarnessStrength: change.HarnessStrength, Measured: change.Measured, MeasuredOn: change.MeasuredOn, Frontier: change.Frontier, HarnessSettings: change.HarnessSettings.clone(), BenchCache: slices.Clone(change.BenchCache)}
+			ServedModel: change.ServedModel, HarnessStrength: change.HarnessStrength, Measured: change.Measured, MeasuredOn: change.MeasuredOn, Frontier: change.Frontier, HarnessSettings: change.HarnessSettings.clone(), BenchCache: slices.Clone(change.BenchCache)}
 		if change.Amplifiers != nil {
 			entry.Amplifiers = *change.Amplifiers
 		}
@@ -850,6 +858,9 @@ func (self *ComputePolicyBuilder) apply(policy *ComputePolicy, previous *Compute
 				if entry.Family == "" {
 					entry.Family = provider.Models[index].Family
 				}
+				if entry.ServedModel == "" {
+					entry.ServedModel = provider.Models[index].ServedModel
+				}
 				if change.Weights == "" {
 					entry.Weights = provider.Models[index].Weights
 				}
@@ -861,6 +872,9 @@ func (self *ComputePolicyBuilder) apply(policy *ComputePolicy, previous *Compute
 		} else {
 			provider.Models = append(provider.Models, entry)
 			note("model %s added to %s: its provider id %s", change.Model, provider.Id, change.ProviderModelId)
+		}
+		if entry.ServedModel != "" {
+			note("model %s of %s: served as %s", entry.Model, provider.Id, entry.ServedModel)
 		}
 	}
 	for _, change := range changes.Disclosures {
@@ -1253,80 +1267,20 @@ func (self *ComputePolicyBuilder) CheckSignable(document []byte) (*ComputePolicy
 	return policy, nil
 }
 
-// The certificate line holds, as <key>-cert.pub holds it, once it is one a device takes for this builder's namespace
-// now (a user certificate a pinned release key signed, naming the namespace alone, with no critical option, valid now
-// and for at most a year) and it stays valid until until, so what it signs verifies for as long as it is meant to be
-// used: a device verifies a policy's or a ticket's signature at the instant it takes it. A bare key, a private key's
-// file or another namespace's certificate is refused, and with no release key pinned every certificate is.
-func (self *ComputePolicyBuilder) Signer(line []byte, until time.Time) (*ssh.Certificate, error) {
-	publicKey, _, _, rest, err := ssh.ParseAuthorizedKey(line)
-	if err != nil || len(bytes.TrimSpace(rest)) != 0 {
-		return nil, computePolicyBuildError(errComputePolicyBuildSigner, "it is not one OpenSSH public key line")
-	}
-	certificate, ok := publicKey.(*ssh.Certificate)
-	if !ok {
-		return nil, computePolicyBuildError(errComputePolicyBuildSigner, "it is a bare key, and only a key the release key certified signs")
-	}
-	if len(self.verifier.roots) == 0 {
-		return nil, fmt.Errorf("%w: %w: %w", ErrComputePolicyBuildRefused, errComputePolicyBuildSigner, errComputePolicyNoRoot)
-	}
-	now := self.clock.Now()
-	if err := self.verifier.checkCertificate(certificate, now); err != nil {
-		return nil, fmt.Errorf("%w: %w: %w", ErrComputePolicyBuildRefused, errComputePolicyBuildSigner, err)
-	}
-	// checkCertificate held the window to a year from a start before now, so valid_before is a unix time
-	if untilSeconds := until.Unix(); untilSeconds < 0 || certificate.ValidBefore < uint64(untilSeconds) {
-		return nil, computePolicyBuildError(errComputePolicyBuildSigner, "its certificate ends at %s, before %s, so devices would refuse what it signs from then",
-			time.Unix(int64(certificate.ValidBefore), 0).UTC().Format(time.RFC3339), until.UTC().Format(time.RFC3339))
-	}
-	return certificate, nil
+// What the release keys sign for documents now, and each document's salt: one statement under this builder's namespace.
+func (self *ComputePolicyBuilder) Statement(random io.Reader, documents ...[]byte) (*ComputePolicyStatement, []*ComputePolicyStatementDocument, error) {
+	return NewComputePolicyStatement(random, self.Namespace(), self.clock.Now(), documents...)
 }
 
-// document under its detached armored signature as a device of this builder's namespace verifies it now, and, where
-// certificate is given, signed by that certificate's key and no other, as a sitting checks what its token signed.
-func (self *ComputePolicyBuilder) Verify(document []byte, signature []byte, certificate *ssh.Certificate) (*ComputePolicy, error) {
-	policy, err := self.verifier.Verify(document, signature, self.clock.Now())
-	if err != nil {
-		return nil, err
-	}
-	if certificate != nil {
-		if err := computePolicySignedBy(signature, certificate); err != nil {
-			return nil, err
-		}
-	}
-	return policy, nil
+// document under its detached signature as a device of this builder's namespace verifies it now.
+func (self *ComputePolicyBuilder) Verify(document []byte, signature []byte) (*ComputePolicy, error) {
+	return self.verifier.Verify(document, signature, self.clock.Now())
 }
 
-// A ticket file as a device of this builder's namespace verifies it now, and, where certificate is given, signed by
-// that certificate's key and no other. Whether it has started is not asked: a ticket host holds unstarted ones.
-func (self *ComputePolicyBuilder) VerifyTicket(file []byte, certificate *ssh.Certificate) (*ComputePolicyTicket, error) {
-	ticket, err := self.verifier.VerifyTicket(file, self.clock.Now())
-	if err != nil {
-		return nil, err
-	}
-	if certificate != nil {
-		envelope := &protocol.ComputePolicyTicketFile{}
-		if err := proto.Unmarshal(file, envelope); err != nil {
-			return nil, computePolicyBuildError(errComputePolicyBuildSigner, "the ticket file does not decode")
-		}
-		if err := computePolicySignedBy(envelope.GetSignature(), certificate); err != nil {
-			return nil, err
-		}
-	}
-	return ticket, nil
-}
-
-// Nil when the armored SSHSIG signature carries certificate as its key, byte for byte: a token answering with another
-// key, or an agent's other key, never passes for the certificate a sitting named.
-func computePolicySignedBy(signature []byte, certificate *ssh.Certificate) error {
-	sshsig, err := computeSshsigParse(signature)
-	if err != nil {
-		return computePolicyBuildError(errComputePolicyBuildSigner, "the signature is not an SSHSIG")
-	}
-	if !bytes.Equal(sshsig.publicKey.Marshal(), certificate.Marshal()) {
-		return computePolicyBuildError(errComputePolicyBuildSigner, "it was signed by another key than the certificate named")
-	}
-	return nil
+// A ticket file as a device of this builder's namespace verifies it now. Whether it has started is not asked: the
+// store of unreleased tickets holds unstarted ones.
+func (self *ComputePolicyBuilder) VerifyTicket(file []byte) (*ComputePolicyTicket, error) {
+	return self.verifier.VerifyTicket(file, self.clock.Now())
 }
 
 // What NewComputeTicketBatchBuilder builds on.
@@ -1368,10 +1322,12 @@ type ComputeTicketBatchArgs struct {
 	PolicyVersion uint64
 	// The sitting: zero takes the builder's clock. Kept to the millisecond, as the tickets keep it.
 	SignedAt time.Time
-	// The batch's expiry: zero takes SignedAt and TicketBatchMaxLifetime, §5.4's 14 days, which is also the latest.
+	// The batch's expiry: zero takes SignedAt and TicketBatchMaxLifetime, §5.4's 35 days, which is also the latest.
 	Expires time.Time
 	// A revocation's batch, whose first ticket starts at the sitting (§5.4), so it binds at once.
 	Revocation bool
+	// The build machine's nightly batch: one ticket, starting at the sitting, within BuilderTicketBatchMaxLifetime.
+	Nightly bool
 }
 
 // A sitting's batch as built, before its tickets are signed.
@@ -1385,7 +1341,9 @@ type ComputeTicketBatchBuild struct {
 
 // A sitting's batch: one ticket for each UTC day from the day after the sitting until the batch's expiry, each starting
 // at 00:00 UTC of its day, or, for a revocation, a first ticket starting at the sitting; each window TicketMaxWindow,
-// cut to the expiry. Refuses a batch past TicketBatchMaxLifetime, one expiring by its sitting, and one with no ticket.
+// cut to the expiry. The build machine's nightly batch is that first ticket alone. Refuses a batch past
+// TicketBatchMaxLifetime, or a nightly one past BuilderTicketBatchMaxLifetime, one expiring by its sitting, and one with
+// no ticket.
 func (self *ComputeTicketBatchBuilder) Build(args *ComputeTicketBatchArgs) (*ComputeTicketBatchBuild, error) {
 	refuse := func(format string, args ...any) error {
 		return computePolicyBuildError(errComputePolicyBuildBatch, format, args...)
@@ -1399,7 +1357,7 @@ func (self *ComputeTicketBatchBuilder) Build(args *ComputeTicketBatchArgs) (*Com
 		signedAt = self.clock.Now()
 	}
 	signedAt = time.UnixMilli(signedAt.UnixMilli()).UTC()
-	lifetime := attest.TicketBatchMaxLifetime
+	lifetime := attest.ticketBatchLifetime(args.Nightly)
 	expires := args.Expires
 	if expires.IsZero() {
 		expires = signedAt.Add(lifetime)
@@ -1423,11 +1381,11 @@ func (self *ComputeTicketBatchBuilder) Build(args *ComputeTicketBatchArgs) (*Com
 	}
 	batch := ComputePolicyTicketBatch{Id: batchId, SignedAt: signedAt, Expires: expires}
 	starts := []time.Time{}
-	if args.Revocation {
+	if args.Revocation || args.Nightly {
 		starts = append(starts, signedAt)
 	}
 	sittingDay := time.Date(signedAt.Year(), signedAt.Month(), signedAt.Day(), 0, 0, 0, 0, time.UTC)
-	for day := sittingDay.AddDate(0, 0, 1); day.Before(expires); day = day.AddDate(0, 0, 1) {
+	for day := sittingDay.AddDate(0, 0, 1); !args.Nightly && day.Before(expires); day = day.AddDate(0, 0, 1) {
 		starts = append(starts, day)
 	}
 	if len(starts) == 0 {
@@ -1440,6 +1398,8 @@ func (self *ComputeTicketBatchBuilder) Build(args *ComputeTicketBatchArgs) (*Com
 			PolicyVersion: args.PolicyVersion,
 			NotBefore:     start,
 			NotAfter:      computePolicyMinTime(start.Add(window), expires),
+			// what it will be verified as, for the bounds below; the signature decides it on a device
+			signer: ComputePolicySigner{Builder: args.Nightly},
 		}
 		// the devices' own bounds, so a batch built here is one every device takes
 		if err := ticket.withinBounds(attest); err != nil {
@@ -1450,24 +1410,28 @@ func (self *ComputeTicketBatchBuilder) Build(args *ComputeTicketBatchArgs) (*Com
 	return build, nil
 }
 
-// Each ticket's file, <day>.bin's bytes, in the order of Tickets, its bytes signed through sign, which answers an
-// armored SSHSIG over the bytes it is given: a holder's ssh-keygen -Y sign on their token, or a test's software key.
-// Nothing is checked here; the builder's VerifyTicket checks each file as a device would.
-func (self *ComputeTicketBatchBuild) Sign(sign func(message []byte) ([]byte, error)) ([][]byte, error) {
-	files := [][]byte{}
+// Each ticket's bytes, in the order of Tickets: what a sitting's statement lists.
+func (self *ComputeTicketBatchBuild) Documents() ([][]byte, error) {
+	documents := [][]byte{}
 	for _, ticket := range self.Tickets {
-		message, err := ticket.Marshal()
+		document, err := ticket.Marshal()
 		if err != nil {
 			return nil, err
 		}
-		signature, err := sign(message)
-		if err != nil {
-			return nil, fmt.Errorf("the ticket from %s: %w", ticket.NotBefore.Format(time.RFC3339), err)
-		}
-		file, err := proto.MarshalOptions{Deterministic: true}.Marshal(&protocol.ComputePolicyTicketFile{
-			Ticket:    message,
-			Signature: signature,
-		})
+		documents = append(documents, document)
+	}
+	return documents, nil
+}
+
+// Each ticket's file, <day>.bin's bytes, in the order of Tickets, with its signature of signatures. Nothing is checked
+// here but their count; the builder's VerifyTicket checks each file as a device would.
+func (self *ComputeTicketBatchBuild) Files(signatures [][]byte) ([][]byte, error) {
+	if len(signatures) != len(self.Tickets) {
+		return nil, computePolicyBuildError(errComputePolicyBuildBatch, "%d signatures for %d tickets", len(signatures), len(self.Tickets))
+	}
+	files := [][]byte{}
+	for i, ticket := range self.Tickets {
+		file, err := ticket.SignedFile(signatures[i])
 		if err != nil {
 			return nil, err
 		}
@@ -1476,7 +1440,7 @@ func (self *ComputeTicketBatchBuild) Sign(sign func(message []byte) ([]byte, err
 	return files, nil
 }
 
-// Whether the batch is newer than other: a later sitting, or the same sitting's greater id. The ticket host releases
+// Whether the batch is newer than other: a later sitting, or the same sitting's greater id. The signer's store releases
 // from the newest batch alone and deletes what any older one holds unreleased (§5.4).
 func (self ComputePolicyTicketBatch) NewerThan(other ComputePolicyTicketBatch) bool {
 	if !self.SignedAt.Equal(other.SignedAt) {
@@ -1487,8 +1451,8 @@ func (self ComputePolicyTicketBatch) NewerThan(other ComputePolicyTicketBatch) b
 
 // How long the newest policy and the newest batch carry remote work, judged at one instant (§5.4, §14.7): the
 // policy's not_after, past which a device refuses remote work, and the newest batch's expiry, past which no ticket
-// signed carries any. Status prints both, and CSRV's monitor pages at 14 and 7 days from the gauges the broker
-// publishes from them.
+// signed carries any. Status prints both, and CSRV's monitor pages at 14 and 10 days from the ends factury/release's
+// compute-policy publishes.
 type ComputePolicyHorizon struct {
 	// The instant judged at.
 	At time.Time
@@ -1548,11 +1512,15 @@ func (self *ComputePolicyHorizon) PolicyExpiring(settings *ComputePolicyBuildSet
 func (self *ComputePolicyHorizon) TicketHorizonNear(settings *ComputePolicyBuildSettings) bool {
 	settings = computePolicyBuildSettingsOrDefault(settings)
 	left := self.TicketLeft()
-	return self.Ticket == nil || left <= 0 || left < settings.TicketHorizonWarning
+	warning := settings.TicketHorizonWarning
+	if self.Ticket != nil && self.Ticket.signer.Builder {
+		warning = settings.NightlyTicketWarning
+	}
+	return self.Ticket == nil || left <= 0 || left < warning
 }
 
 // The serving path's layout under its base (§5.4's Distribution, QD-1379), which the fetcher reads and the pipeline's
-// publish and the ticket host's release write: identifiers of the layout, not limits.
+// publish and the tickets' release write: identifiers of the layout, not limits.
 const (
 	// The directory a day's ticket is served from.
 	ComputePolicyTicketDirectory = "tickets"
@@ -1569,7 +1537,7 @@ func ComputePolicyFileName(version uint64) string {
 	return strconv.FormatUint(version, 10) + computePolicyFileSuffix
 }
 
-// <version>.json.sig, its detached SSHSIG.
+// <version>.json.sig, its detached signature.
 func ComputePolicySignatureFileName(version uint64) string {
 	return ComputePolicyFileName(version) + computePolicySignatureSuffix
 }
@@ -1584,12 +1552,12 @@ func ParseComputePolicyFileName(name string) (uint64, bool) {
 	return version, err == nil
 }
 
-// tickets/<yyyy-mm-dd>.bin, the ticket the ticket host released for the UTC day day falls on.
+// tickets/<yyyy-mm-dd>.bin, the ticket released for the UTC day day falls on.
 func ComputePolicyTicketFileName(day time.Time) string {
 	return path.Join(ComputePolicyTicketDirectory, ComputePolicyTicketDayFileName(day))
 }
 
-// <yyyy-mm-dd>.bin, a day's ticket file's own name, in the serving path's tickets directory and the ticket host's
+// <yyyy-mm-dd>.bin, a day's ticket file's own name, in the serving path's tickets directory and the signer's
 // store alike.
 func ComputePolicyTicketDayFileName(day time.Time) string {
 	return day.UTC().Format(computePolicyTicketDayLayout) + computePolicyTicketFileSuffix

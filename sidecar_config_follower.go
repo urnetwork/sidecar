@@ -107,6 +107,9 @@ type SidecarConfigFollowerStatus struct {
 	Reason string
 	// The client's verified pin, nil before its first state.
 	Pin *bridge.AuthPin
+	// How far a start's check of the network's log is, nil outside one: until it is through, this device believes nothing
+	// that api told it.
+	Checking *ConfigStartProgress
 }
 
 // Tunables of a network's config follower, each with its default in DefaultSidecarConfigFollowerSettings.
@@ -147,6 +150,9 @@ func DefaultSidecarConfigFollowerSettings() *SidecarConfigFollowerSettings {
 type SidecarConfigFollowerArgs struct {
 	// A standalone top-level CLI device may propose Genesis on an empty log. The API checks its owner's membership.
 	BootstrapFirstOwner bool
+	// With BootstrapFirstOwner in a daemon that is an app's own: a device that the app paired starts its log only as its
+	// person asked on the app's set-up page, where they can restore an export in its place.
+	PairedWaits bool
 	// The config repo's head reader through evs: each base's head is checked by it, and the acl follower's local
 	// policy and the bridge's compile read heads through it. Nil holds every base withheld.
 	Heads ConfigHeadReader
@@ -403,7 +409,7 @@ func (self *SidecarConfigFollower) Status() SidecarConfigFollowerStatus {
 	defer self.stateLock.Unlock()
 	status := SidecarConfigFollowerStatus{State: self.state.Value(), Reason: self.reason}
 	if self.client != nil {
-		status.Pin = self.client.Pin()
+		status.Pin, status.Checking = self.client.Pin(), self.client.StartProgress()
 		if unconfirmed := self.client.UnconfirmedPin(); unconfirmed != nil && status.State == SidecarConfigFollowerCatchingUp {
 			status.Reason = fmt.Sprintf("%s; joining: the log applied rows-only to %d waits for the config repo's key and a full re-read",
 				status.Reason, unconfirmed.GetVersion())
@@ -861,11 +867,14 @@ func (self *SidecarConfigFollower) trustFirstUse(networkId Id) error {
 	}
 	if bootstrap {
 		readErr := err
-		err := self.trustFirstOwnerGenesis(ctx, source, projection.SignedGenesis, readErr)
+		err := self.trustFirstOwnerGenesis(ctx, source, projection, readErr)
 		var refusal *SidecarApiError
+		read := 0 < len(projection.SignedGenesis)
+		// an earlier try's base 1 landed after the read said that there is none: the next one names its push (takeNamed)
+		late := !read && errors.Is(err, errConfigOwnGenesisStands)
 		// after a read that failed, an earlier try's base 1 may stand: the next one tells
-		if readErr == nil && errors.Is(err, ErrConfigRefused) && errors.As(err, &refusal) && refusal.Route == configProjectionPublishRoute {
-			self.sidecar.refuseNetworkStart(0 < len(projection.SignedGenesis))
+		if readErr == nil && !late && errors.Is(err, ErrConfigRefused) && errors.As(err, &refusal) && refusal.Route == configProjectionPublishRoute {
+			self.sidecar.refuseNetworkStart(read)
 		}
 		return err
 	}
@@ -874,9 +883,11 @@ func (self *SidecarConfigFollower) trustFirstUse(networkId Id) error {
 
 // Whether this device starts the log of a store in mode that answers none. An app's device does only as its person
 // asked (StartNetwork); `ur`'s does on its own client, and on a paired one where it holds its own Community store, whose
-// log takes its Genesis from any client (D-TEAM-34).
+// log takes its Genesis from any client (D-TEAM-34), unless it is the app's own daemon that runs it (PairedWaits) or it
+// waits for its person's export (NetworkStartHeld).
 func (self *SidecarConfigFollower) bootstraps(mode StorageMode) bool {
-	if self.args.BootstrapFirstOwner && (mode == StorageModeIsland || !self.sidecar.Paired()) {
+	pairedStarts := mode == StorageModeIsland && !self.args.PairedWaits
+	if self.args.BootstrapFirstOwner && (pairedStarts || !self.sidecar.Paired()) && !self.sidecar.NetworkStartHeld() {
 		return true
 	}
 	return self.sidecar.startsNetwork(mode)
@@ -1077,6 +1088,7 @@ func (self *SidecarConfigFollower) startClient(networkId Id, anchor *SidecarAnch
 	}
 	// its first read can have ended before it was the follower's
 	self.sidecar.tellWaiting()
+	go self.tellUpgradeHold(client)
 	return client, nil
 }
 

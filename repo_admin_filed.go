@@ -9,15 +9,18 @@
 package sidecar
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// One file of a component's directory: the repo's id and the device's, a space between.
+// One file of a component's directory: the repo's id and the device's, a space between. The vault a device is putting
+// away is kept in one more such file (record_vault_unfinished.go).
 type repoAdminFiled struct {
 	store     SidecarStore
 	name      string
@@ -50,7 +53,7 @@ func (self *repoAdminFiled) read() (Id, error) {
 	return repoId, nil
 }
 
-// Names repoId as the repo this device is or was an admin of.
+// Names repoId for this device.
 func (self *repoAdminFiled) keep(repoId Id) error {
 	writer, err := self.store.Create(self.name)
 	if err != nil {
@@ -61,6 +64,13 @@ func (self *repoAdminFiled) keep(repoId Id) error {
 		return err
 	}
 	return writer.Commit()
+}
+
+// Whether the sidecar is an admin of the repo now.
+func repoAdminStands(repo *protocol.AclRepo, sidecarId Id) bool {
+	return slices.ContainsFunc(repo.GetAdmins(), func(admin *protocol.AclRepoAdminRow) bool {
+		return AclRepoAdminStands(admin) && bytes.Equal(admin.GetSidecarId(), sidecarId.Bytes())
+	})
 }
 
 // Whether the repo's rows name the sidecar an admin or a former one, whose removed row is kept a while.

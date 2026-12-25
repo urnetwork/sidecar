@@ -17,6 +17,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -69,6 +70,9 @@ func newTestHarnessSaver(t *testing.T, config string) (*testSafetyApprovalWorld,
 	world, server := newTestSafetyApprovalWriter(t, config)
 	key := newTestPresenceKey(t, "harness saves", bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256)
 	world.config.registerPresenceKey(world.config.owner, key)
+	// another device's push stands on the log as it is now too, or its pin would fall behind this device's own pushes
+	pin := world.config.log.Pin()
+	world.vault.authVersion, world.vault.authChain = pin.GetVersion(), pin.GetChain()
 	server.know(harnessMemoryPath)
 	saver := &testHarnessSaver{t: t, key: key}
 	saver.on(world.core)
@@ -338,7 +342,7 @@ func TestHarnessSaveWritesNothingOnceItsOwnerChanged(t *testing.T) {
 			world.core.identity = world.core.identity.clone()
 		}},
 		"another member was let in": {change: func(t *testing.T, world *testSafetyApprovalWorld) {
-			world.config.admitMemberDevice("new member while the window is open")
+			world.config.admitMember(world.config.owner, testConfigId("new member while the window is open"), bridge.MemberRole_MEMBER_ROLE_MEMBER)
 		}},
 		"the authority was replaced": {change: func(t *testing.T, world *testSafetyApprovalWorld) { world.core.InstallAuthority(nil) }},
 	} {
@@ -386,6 +390,11 @@ func TestHarnessSaveThatLostItsRace(t *testing.T) {
 		world.vault.push(&evsTestChange{path: MemberHarnessConfigPath, content: []byte(config)})
 	}
 	saver.open = func(context.Context) { write(`{"version":1,"instructions":"old","other":true}`) }
+	// and once more as the save arrives, so its first push is refused
+	var once sync.Once
+	server.onPush = func(*EvsStatement) {
+		once.Do(func() { write(`{"version":1,"instructions":"old","other":true,"later":true}`) })
+	}
 	if err := world.core.SetHarnessInstructions(t.Context(), testMemberConfigConfirmed, world.vault.repoId, "old", "new"); err != nil {
 		t.Fatal(err)
 	}
@@ -394,7 +403,7 @@ func TestHarnessSaveThatLostItsRace(t *testing.T) {
 		t.Fatal(err)
 	}
 	read, err := stored.Read(t.Context())
-	if err != nil || !strings.Contains(string(read.Bytes()), `"other":true`) || world.harnessPreferences(t).Text != "new" || len(saver.asked) != 1 || len(server.postedStatements) != 2 {
+	if err != nil || !strings.Contains(string(read.Bytes()), `"other":true,"later":true`) || world.harnessPreferences(t).Text != "new" || len(saver.asked) != 1 || len(server.postedStatements) != 2 {
 		t.Fatalf("asked %v, %d pushes: %v", saver.asked, len(server.postedStatements), err)
 	}
 
@@ -540,7 +549,7 @@ func TestHarnessSaveUndeclaredIsRefusedInABrowser(t *testing.T) {
 // A mentor, a reviewer, the models, what a provider sees and the approvals setting, each through its own setter.
 func TestHarnessSaveOfChoicesTakesPresence(t *testing.T) {
 	const config = `{"version":1,"agent_mentors":{"writer":{"model":"local:test"}},"compute":{"disclosures":{"inference:example":1}},` +
-		`"models":{"default":"local:test"},"tuned":{"local-test":{}}}`
+		`"models":{"default":"glm-5.2"},"tuned":{"local-test":{}}}`
 	mentor := func(agent, model string) func(*Sidecar) error {
 		return func(core *Sidecar) error {
 			return core.saveHarnessMentor(t.Context(), &Harness{}, &HarnessMentorParams{Agent: agent, Model: model})
@@ -583,7 +592,7 @@ func TestHarnessSaveOfChoicesTakesPresence(t *testing.T) {
 			return setHarnessTuned(t.Context(), store, "local-test", row, testMemberConfigConfirmed)
 		}
 	}
-	same, other, longer := "local:test", "local:other", HarnessCacheLongerOff
+	same, other, longer := "glm-5.2", "deepseek-r2", HarnessCacheLongerOff
 	for name, current := range map[string]struct {
 		save    func(*Sidecar) error
 		asked   []HarnessSave
@@ -652,6 +661,7 @@ func TestHarnessSaveNamesEveryWriter(t *testing.T) {
 		"disclosure_personal_review.go": {""},
 		"enclave_indexer_grant.go":      {"", ""},
 		"harness_hosts_member.go":       {""},
+		"models_member_unconfirmed.go":  {""},
 		"program_refine_owner.go":       {""},
 		// the versions of programs
 		"program_editor_review.go":         {"HarnessSaveProgram"},
@@ -659,7 +669,7 @@ func TestHarnessSaveNamesEveryWriter(t *testing.T) {
 		"program_import_publication.go":    {"HarnessSaveProgram"},
 		"program_import_record.go":         {"HarnessSaveProgram"},
 		"program_import_versions.go":       {"HarnessSaveProgram"},
-		"program_list.go":                  {"HarnessSaveProgram"},
+		"program_list.go":                  {"HarnessSaveProgram", "HarnessSaveProgram"},
 		"program_pick.go":                  {"HarnessSaveProgram"},
 		"program_session.go":               {"harnessSaveRunPrompt"},
 		"program_single_attempt.go":        {"HarnessSaveProgram"},

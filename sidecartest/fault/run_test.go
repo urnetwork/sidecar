@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"runtime"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -972,12 +973,21 @@ func TestARunInWhichAnActorStalledFails(t *testing.T) {
 	}
 }
 
+// One turn of a loop that stands for work. js/wasm has one thread and no preemption, so there it gives way, or nothing
+// else in the process ever runs; the goroutine then reads as runnable, which the driver takes for work as it does running.
+func workOn() {
+	if runtime.GOOS == "js" {
+		runtime.Gosched()
+	}
+}
+
 // An actor busy between two barriers for longer than the stall timeout is slow, not blocked, as any actor
 // is on a loaded machine. It keeps the baton, the actor behind it runs after it as the schedule has it, and
 // the run passes.
 func TestARunInWhichAnActorIsSlowPasses(t *testing.T) {
 	settings := sidecartest.DefaultNetSettings()
-	settings.Barriers.StallTimeout = 20 * time.Millisecond
+	// long enough that the actor behind, which only hits its barrier, isn't slow too on a loaded machine
+	settings.Barriers.StallTimeout = sidecartest.Scaled(1 * time.Second)
 	settings.Barriers.StallSampleInterval = 5 * time.Millisecond
 	net := sidecartest.NewNet(t.Context(), settings)
 	defer net.Close()
@@ -990,6 +1000,7 @@ func TestARunInWhichAnActorIsSlowPasses(t *testing.T) {
 			// driver has looked and found it working
 			{Actor: "writerA", Background: true, Action: func(ctx context.Context, net *Net) error {
 				for !stop.Load() && !slices.Contains(net.Barriers().SlowActors(), "writerA") {
+					workOn()
 				}
 				net.Barriers().Hit("fault.slow.worked", "")
 				return nil
@@ -1034,6 +1045,7 @@ func TestARunInWhichAnActorWorksPastTheWaitFails(t *testing.T) {
 			{Actor: "writerA", Background: true, Action: func(ctx context.Context, net *Net) error {
 				defer close(worked)
 				for !stop.Load() {
+					workOn()
 				}
 				return nil
 			}},

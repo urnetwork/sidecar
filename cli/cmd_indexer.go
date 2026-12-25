@@ -22,7 +22,7 @@
 // storage.designate (DaemonStorageDesignateMethods), an app's SetStoreIndexer, which may name another daemon this
 // device's island admits, or the network's indexer enclave.
 
-package main
+package cli
 
 import (
 	"context"

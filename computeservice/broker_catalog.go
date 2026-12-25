@@ -18,7 +18,8 @@
 //	                          catalog_stale, so a modified client cannot keep an old price (§6.3)
 //
 // A build: each enabled, gated inference provider's models, named <provider>-<model>-<effort> by §6.3's normalization
-// over the provider's whole id list (sidecar.InferNormalizeModelId); two ids that still give one name keep the one the
+// over the provider's whole id list (sidecar.InferNormalizeModelId), or over the names its adapter gives beside ids that
+// name no model (ComputeProviderModel.Name); two ids that still give one name keep the one the
 // broker's newest verified policy names (§5.4), else neither; a TEE model needs a current policy pin and a live
 // profile, under a production policy its provider's production gate passing (broker_catalog_eligibility.go), and an
 // offer from its adapter at the isolation the signed label promises, and takes its label and serving-code disclosure
@@ -503,7 +504,11 @@ func computeCatalogDefaultEffort(efforts []sidecar.InferEffort) sidecar.InferEff
 func computeCatalogModelParts(provider ComputeProviderId, catalog *ComputeProviderCatalog, args *computeCatalogBuildArgs, knownTeeProvider bool) (map[string]*ComputeProviderModel, []string, error) {
 	ids := make([]*sidecar.InferProviderModel, 0, len(catalog.Models))
 	for _, providerModel := range catalog.Models {
-		ids = append(ids, &sidecar.InferProviderModel{Id: providerModel.ModelId, Label: providerModel.Label})
+		name := providerModel.Name
+		if name == "" {
+			name = providerModel.ModelId
+		}
+		ids = append(ids, &sidecar.InferProviderModel{Id: name, Label: providerModel.Label})
 	}
 	normalized, err := sidecar.InferNormalizeModelId(string(provider), ids, args.InferSettings)
 	if err != nil {
@@ -998,12 +1003,19 @@ func (self *ComputeEngine) computeCatalogAt(ctx context.Context, version uint64)
 	return nil, NewComputeRefusal(ComputeRefusalCatalogStale)
 }
 
-// GET /v1/catalog filters a copy of the current version, preserving the stored version for pricing.
+// GET /v1/catalog filters a copy of the current version, preserving the stored version for pricing; an empty catalog
+// before any version is published.
 func serveComputeCatalog(request *ComputeRequest) {
 	engine := request.Engine()
 	versions, err := engine.catalog.newest(request.Ctx, 0)
-	if err != nil || len(versions) == 0 {
+	if err != nil {
 		request.Unavailable()
+		return
+	}
+	if len(versions) == 0 {
+		// nothing is for sale here yet, which is an answer and no fault: the device tells a person their other ways to a
+		// model (sidecar's InferNoModel). Its version 0 names no selection, and every published one is newer.
+		request.Reply(&protocol.InferCatalogAnswer{BrokerTimeMs: request.Now().UnixMilli()})
 		return
 	}
 	answer := proto.Clone(versions[0].Answer).(*protocol.InferCatalogAnswer)

@@ -8,6 +8,9 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"net"
+	"net/netip"
+	"net/url"
 	"runtime"
 	"strings"
 	"sync"
@@ -282,7 +285,41 @@ func testClientTokenOf(networkId Id, clientId Id) string {
 func testSidecarSettings(platform SidecarPlatform) *SidecarSettings {
 	settings := cheapKeychainSettings()
 	settings.Connect.Platform = platform
+	settings.Connect.ClientStrategySettings.DialContextSettings = &connect.DialContextSettings{DialContext: testDialNoName}
 	return settings
+}
+
+var errTestDialName = errors.New("a test's Sidecar reaches no named host")
+
+// Dials an address or this host as given, and refuses any other name with no lookup. The machine's resolver joins the
+// lookups of one name under way at the same time, so a test in a synctest bubble and one outside it that both asked for
+// api.example ended the whole process.
+func testDialNoName(ctx context.Context, network string, address string) (net.Conn, error) {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := netip.ParseAddr(host); err != nil && host != "localhost" {
+		return nil, fmt.Errorf("%w: %s", errTestDialName, address)
+	}
+	return (&net.Dialer{}).DialContext(ctx, network, address)
+}
+
+// Neither the api's address nor any other the settings name is ever looked up.
+func TestSidecarTestSettingsLookNoNameUp(t *testing.T) {
+	settings := testSidecarSettings(newTestSidecarPlatform())
+	for _, name := range []string{settings.ApiUrl, settings.PlatformUrl, settings.AuthUrl, settings.EvsUrl, settings.GkmUrl, settings.SocketsUrl, settings.DnsUrl} {
+		parsed, err := url.Parse(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if conn, err := settings.Connect.ClientStrategySettings.DialContext(t.Context(), "tcp", parsed.Host+":443"); !errors.Is(err, errTestDialName) {
+			if conn != nil {
+				conn.Close()
+			}
+			t.Errorf("%s: %v", name, err)
+		}
+	}
 }
 
 // A running Sidecar of the enrollment's network, closed at the test's end.
@@ -630,7 +667,7 @@ func TestLockedStoreEntersLocked(t *testing.T) {
 	if sidecar.sidecarApi.currentByJwt() != "" {
 		t.Error("the token stayed in memory past the lock")
 	}
-	if _, err := sidecar.Sign(bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_SIDECAR_ADMIT, []byte("x"), nil); !errors.Is(err, ErrSidecarStoreLocked) {
+	if _, err := sidecar.Sign(bridge.SignedPurposeAuthority, bridge.SignedType_SIGNED_SIDECAR_REVOKE, []byte("x"), nil); !errors.Is(err, ErrSidecarStoreLocked) {
 		t.Errorf("sign while locked: %v", err)
 	}
 }

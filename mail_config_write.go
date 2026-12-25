@@ -59,6 +59,9 @@ type MailConfigActionArgs struct {
 	Summary string
 	// A decision already in hand, nil for none.
 	Decision *bridge.Signed
+	// A send that may already have been done, and that this one may repeat, nil for none: only a person who is told of it lets
+	// this one go (approval_earlier_act.go). A Go app's run sets it (go_app_act.go).
+	earlier *ApprovalEarlierAct
 }
 
 // What CreateAddress creates.
@@ -154,6 +157,32 @@ func (self *MailConfig) authorize(ctx context.Context, canonical *protocol.Canon
 // Whether this device may change a record whose mailbox is mailboxRepoId.
 func (self *MailConfig) mayChange(mailboxRepoId Id) bool {
 	return self.authority != nil && self.authority.MayChangeRecord(self.sidecarId, mailboxRepoId)
+}
+
+// Whether signerSidecarId's removal ends what makerSidecarId made at name's path though it leads to a mailbox that isn't
+// theirs: the network's admin@ alone (§15.8).
+func (self *MailConfig) mayEndAdmin(name *mailConfigName, signerSidecarId Id, makerSidecarId Id) bool {
+	return name.networkAdmin && self.authority != nil && self.authority.MayEndAdminRecord(signerSidecarId, makerSidecarId)
+}
+
+// Why this device may not remove what stands at name's path, nil where it may: ErrMailConfigAddressAbsent where no
+// record a reader honors stands there, and ErrMailConfigNotOwner where that is another member's. Whoever may end the
+// network's admin@ also removes a file no reader honors that stands in its place, or stood there before any admin@ did.
+func (self *MailConfig) removalRefusal(name *mailConfigName, replay *mailConfigReplay) error {
+	record := replay.record
+	switch {
+	case record == nil && replay.standing && self.mayEndAdmin(name, self.sidecarId, replay.lifeSignerId):
+		return nil
+	case record == nil:
+		return ErrMailConfigAddressAbsent
+	case replay.standing && self.mayEndAdmin(name, self.sidecarId, record.creatorSidecarId):
+		return nil
+	case !record.lifeHonored:
+		return ErrMailConfigAddressAbsent
+	case !self.mayChange(record.mailboxRepoId):
+		return ErrMailConfigNotOwner
+	}
+	return nil
 }
 
 // Creates name's record only if absent, under effectKey: the version that created it, this call's or an earlier
@@ -405,7 +434,8 @@ func (self *mailConfigDeleteAddressEffect) Run(ctx context.Context, effectKey []
 }
 
 // Deletes an address (§16's mail_alias_delete, `ur id rm`): an outward action whose effect is the record's
-// removal, by a device that may change it. ErrMailConfigAddressAbsent where no record a reader honors stands there.
+// removal, by a device that may change it, or for the network's admin@ one that may end it (removalRefusal).
+// ErrMailConfigAddressAbsent where no record a reader honors stands there.
 func (self *MailConfig) DeleteAddress(ctx context.Context, args *MailDeleteAddressArgs) error {
 	return self.deleteAddress(ctx, args, nil)
 }
@@ -433,11 +463,8 @@ func (self *MailConfig) deleteAddress(ctx context.Context, args *MailDeleteAddre
 	if expectedGroupRepoId != nil && !replay.matchesGroup(*expectedGroupRepoId) {
 		return ErrMailConfigGroupChanged
 	}
-	if replay.record == nil || !replay.record.lifeHonored {
-		return ErrMailConfigAddressAbsent
-	}
-	if !self.mayChange(replay.record.mailboxRepoId) {
-		return ErrMailConfigNotOwner
+	if err := self.removalRefusal(name, replay); err != nil {
+		return err
 	}
 	if err := self.store.Writable(ctx); err != nil {
 		return err

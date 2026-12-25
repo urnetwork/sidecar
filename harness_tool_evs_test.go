@@ -176,6 +176,8 @@ type harnessTestNetwork struct {
 	stateLock sync.Mutex
 	repoKinds map[Id]protocol.RepoKind
 	repos     map[Id]*harnessTestEvsRepo
+	// no policy stands yet, so nothing is listed and nothing is allowed
+	unset bool
 	// refused grants, by action and repo
 	refused    map[protocol.AclAction]map[Id]bool
 	inboxRepos map[Id]bool
@@ -219,7 +221,15 @@ func (self *harnessTestNetwork) Identity() *SidecarIdentity {
 func (self *harnessTestNetwork) Allow(action protocol.AclAction, resource AclResource, now time.Time) (AclCheck, bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return AclCheck{Allowed: !self.refused[action][resource.RepoId]}, true
+	return AclCheck{Allowed: !self.unset && !self.refused[action][resource.RepoId]}, !self.unset
+}
+
+// Whether a policy stands, and whether it refuses action on repoId, from now on.
+func (self *harnessTestNetwork) policy(stands bool, action protocol.AclAction, repoId Id, refused bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.unset = !stands
+	self.refused[action] = map[Id]bool{repoId: refused}
 }
 
 func (self *harnessTestNetwork) RepoKind(repoId Id) protocol.RepoKind {
@@ -231,6 +241,9 @@ func (self *harnessTestNetwork) RepoKind(repoId Id) protocol.RepoKind {
 func (self *harnessTestNetwork) RepoIds() []Id {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if self.unset {
+		return nil
+	}
 	repoIds := []Id{}
 	for repoId := range self.repoKinds {
 		repoIds = append(repoIds, repoId)

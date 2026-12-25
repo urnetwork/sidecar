@@ -20,8 +20,8 @@
 //	          mechanical summary from AgentSummaryFacts (files touched, commands run, the last user request)
 //	facts     HARN's run state fills AgentSummaryFacts (RegisterAgentSummaryFacts); until it does a mechanical summary
 //	          says the Harness kept no facts, rather than inventing any
-//	read      held to the card's own sidecar as cards are: the newest version that sidecar pushed, every other passed
-//	          over and alarmed once a push
+//	read      held to the card's own sidecar as cards are: the newest version that sidecar pushed, however many others
+//	          wrote over it, the newest of each other writer alarmed once a push (agents_walk.go)
 //
 // On the compute legs. Safe for concurrent use.
 
@@ -191,61 +191,114 @@ type AgentSummaryRead struct {
 	WriterSidecarId Id
 	Provenance      *EvsPushProvenance
 	Trusted         bool
-	// The versions passed over, newest first.
+	// The versions passed over, newest first, at most SkillSettings.SummaryHistoryMaxCount.
 	PassedOver []uint64
+	// No summary was found so far, and one may stand below the versions read: the next read goes on there.
+	NotRead bool
 }
 
-// The newest summary of card's agent its writer pushed, each version passed over before it alarmed through alarm.
-func agentsReadSummary(ctx context.Context, repo AgentsRepoAccess, authority AgentsAuthority, memberId Id, card *AgentCard,
-	settings *SkillSettings, alarm func(version *EvsHistoryVersion)) (*AgentSummaryRead, error) {
+// The summaries of card's agent in repo its writer pushed, newest first, each handed to take until that answers false.
+// Answers the versions passed over, newest first and the newest of each writer alarmed, and whether the walk came to its
+// end: with more than SkillSettings.SummaryHistoryMaxCount of them a read, the next one goes on below.
+func (self *agentsWalks) eachSummary(ctx context.Context, repo AgentsRepoAccess, repoId Id, judge *agentCardJudge, card *AgentCard,
+	take func(read *AgentSummaryRead) bool) ([]uint64, bool, error) {
+	passedOver := []uint64{}
+	passOver := func(version *EvsHistoryVersion) {
+		if judge.alarm != nil {
+			judge.alarm(version)
+		}
+	}
+	maxCount := judge.settings.SummaryHistoryMaxCount
+	key := vaultFileKey{vaultId: repoId, path: AgentSummaryPath(card.Name)}
+	writers := &vaultFileJudge{
+		counts: func(sidecarId Id) bool { return agentCardWriter(judge.authority, judge.memberId, card, sidecarId) },
+		since:  judge.since(),
+	}
+	for range maxCount {
+		walk, err := self.files.read(ctx, repo, key, writers, &EvsReadArgs{}, maxCount)
+		if errors.Is(err, ErrEvsPathAbsent) {
+			return passedOver, true, nil
+		}
+		if err != nil {
+			return nil, false, err
+		}
+		passedOver = append(passedOver, walk.passedOver[:min(len(walk.passedOver), max(maxCount-len(passedOver), 0))]...)
+		for _, version := range walk.writers {
+			passOver(version)
+		}
+		version := walk.taken
+		if version == nil {
+			return passedOver, !walk.isUnfinished(), nil
+		}
+		key.below = version.Version
+		if version.Removed {
+			passedOver = append(passedOver, version.Version)
+			passOver(version)
+			continue
+		}
+		buffer := &agentCardBuffer{maxByteCount: judge.settings.SummaryByteCount}
+		info, err := repo.ReadHead(ctx, &EvsReadArgs{Path: key.path, Version: version.Version, Provenance: true}, buffer)
+		if errors.Is(err, ErrEvsPathAbsent) || errors.Is(err, ErrEvsCollected) {
+			// evs serves its text no longer
+			continue
+		}
+		var summary *AgentSummary
+		if err == nil {
+			summary, err = ParseAgentSummary(buffer.data, judge.settings)
+		} else if !errors.Is(err, errAgentCardOversize) {
+			return nil, false, err
+		}
+		if err != nil {
+			passedOver = append(passedOver, version.Version)
+			passOver(version)
+			continue
+		}
+		read := &AgentSummaryRead{Summary: summary, Version: version.Version, Time: version.Time, WriterSidecarId: version.SignerSidecarId}
+		if info != nil {
+			read.Provenance = info.Provenance
+		}
+		read.Trusted = agentsTextTrusted(judge.authority, judge.memberId, version.SignerSidecarId, read.Provenance)
+		if !take(read) {
+			return passedOver, true, nil
+		}
+	}
+	return passedOver, false, nil
+}
+
+// The newest summary of card's agent its writer pushed: none, with NotRead, where one may stand below what was read.
+func (self *agentsWalks) readSummary(ctx context.Context, repo AgentsRepoAccess, repoId Id, judge *agentCardJudge, card *AgentCard) (*AgentSummaryRead, error) {
 	read := &AgentSummaryRead{}
 	if card == nil || card.Person() {
 		return read, nil
 	}
-	path := AgentSummaryPath(card.Name)
-	history, err := repo.History(ctx, &EvsReadArgs{Path: path})
-	if errors.Is(err, ErrEvsPathAbsent) {
-		return read, nil
-	}
+	passedOver, isEnd, err := self.eachSummary(ctx, repo, repoId, judge, card, func(newest *AgentSummaryRead) bool {
+		read = newest
+		return false
+	})
 	if err != nil {
 		return nil, err
 	}
-	passOver := func(version *EvsHistoryVersion) {
-		read.PassedOver = append(read.PassedOver, version.Version)
-		if alarm != nil {
-			alarm(version)
-		}
-	}
-	for i, version := range history.Versions {
-		if settings.SummaryHistoryMaxCount <= i {
-			break
-		}
-		if version.Removed || version.Ignored || !agentCardWriter(authority, memberId, card, version.SignerSidecarId) {
-			passOver(version)
-			continue
-		}
-		buffer := &agentCardBuffer{maxByteCount: settings.SummaryByteCount}
-		info, err := repo.ReadHead(ctx, &EvsReadArgs{Path: path, Version: version.Version, Provenance: true}, buffer)
-		if errors.Is(err, errAgentCardOversize) {
-			passOver(version)
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		summary, err := ParseAgentSummary(buffer.data, settings)
-		if err != nil {
-			passOver(version)
-			continue
-		}
-		read.Summary, read.Version, read.Time, read.WriterSidecarId = summary, version.Version, version.Time, version.SignerSidecarId
-		if info != nil {
-			read.Provenance = info.Provenance
-		}
-		read.Trusted = agentsTextTrusted(authority, memberId, version.SignerSidecarId, read.Provenance)
-		return read, nil
-	}
+	read.PassedOver, read.NotRead = passedOver, !isEnd
 	return read, nil
+}
+
+// A card's summary, read from the agents repo at place.
+func (self *AgentsClient) readSummary(ctx context.Context, place *agentsPlace, card *AgentCard) (*AgentSummaryRead, error) {
+	return self.walks.readSummary(ctx, place.agentsRepo, place.agentsRepoId, self.cardJudge(place), card)
+}
+
+// The newest summary of card's agent its writer pushed, each version passed over before it alarmed through alarm, read
+// whole in one call: at most agentsWalkReadMaxCount times SkillSettings.SummaryHistoryMaxCount versions.
+func agentsReadSummary(ctx context.Context, repo AgentsRepoAccess, authority AgentsAuthority, memberId Id, card *AgentCard,
+	settings *SkillSettings, alarm func(version *EvsHistoryVersion)) (*AgentSummaryRead, error) {
+	walks := newAgentsWalks()
+	judge := &agentCardJudge{authority: authority, memberId: memberId, settings: settings, alarm: alarm}
+	for count := 1; ; count += 1 {
+		read, err := walks.readSummary(ctx, repo, Id{}, judge, card)
+		if err != nil || !read.NotRead || agentsWalkReadMaxCount <= count {
+			return read, err
+		}
+	}
 }
 
 // The newest summary of the agent at name, held to its writer.
@@ -261,8 +314,7 @@ func (self *AgentsClient) Summary(ctx context.Context, name AgentName) (*AgentSu
 	if card.Card == nil {
 		return nil, fmt.Errorf("%w: %s", ErrAgentCardAbsent, name)
 	}
-	return agentsReadSummary(ctx, place.agentsRepo, place.authority, place.memberId, card.Card, self.settings,
-		func(version *EvsHistoryVersion) { self.alarm(place.agentsRepoId, version) })
+	return self.readSummary(ctx, place, card.Card)
 }
 
 // What a mechanical summary is made from (§20.6): HARN's run state of the agent's run.

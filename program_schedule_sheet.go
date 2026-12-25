@@ -187,7 +187,8 @@ func (self *ProgramSchedules) prepare(ctx context.Context, programId Id, draft *
 }
 
 // Compare an edit to the current, possibly narrowed terms of the exact
-// linked action. A stale or unprovable earlier approval has no scope.
+// linked action. A stale or unprovable earlier approval has no scope. A
+// paused schedule keeps the terms it ran under.
 func (self *ProgramSchedules) effective(ctx context.Context, history *programScheduleHistory, head *programScheduleVersion) (*ProgramStandingApproval, error) {
 	activation, err := history.activation(head)
 	if err != nil {
@@ -205,7 +206,12 @@ func (self *ProgramSchedules) effective(ctx context.Context, history *programSch
 	if !bytes.Equal(action[:], activation.actionId) {
 		return nil, ErrProgramStandingHistoryUnproved
 	}
-	return self.standing.Scope(id, canonical, head.body)
+	body := head.body
+	if body.GetState() == programScheduleStatePaused {
+		body = proto.Clone(body).(*protocol.ProgramScheduleBody)
+		body.State = programScheduleStateActive
+	}
+	return self.standing.Scope(id, canonical, body)
 }
 
 // Keep an immutable copy of exactly the terms shown to the person.
@@ -270,7 +276,8 @@ func (self *ProgramSchedules) holdReview(review *ProgramStandingReview, devices 
 		return nil, errProgramPageScheduleReviewsFull
 	}
 	self.held[id] = held
-	return &ProgramPageScheduleReview{Narrows: review.previous != nil, ReviewId: id, Expires: held.expires, Approval: review.Approval, Runners: runners, Candidates: candidates}, nil
+	unchanged := review.previous != nil && len(ProgramStandingWidens(review.Approval, review.previous)) == 0
+	return &ProgramPageScheduleReview{Narrows: review.previous != nil, Unchanged: unchanged, ReviewId: id, Expires: held.expires, Approval: review.Approval, Runners: runners, Candidates: candidates}, nil
 }
 
 // The effective, capped choices are the only inputs to the second review.
@@ -359,7 +366,9 @@ func (self *ProgramSchedules) Schedule(ctx context.Context, id string) (*Program
 
 // A smaller scope or window retains the original approval and activation.
 // Compare with the latest effective terms, including any prior narrowing,
-// and bind the write to the same active predecessor seen at review.
+// and bind the write to the same predecessor seen at review. This is also how
+// a person sets a paused schedule going again, with its terms as they were or
+// narrower: the approval still covers it.
 func (self *ProgramSchedules) narrow(ctx context.Context, review *ProgramStandingReview) (*ProgramPageScheduleFiled, error) {
 	chosen := review.Approval
 	narrowed, err := NewProgramStandingNarrowed(chosen.Tools, &chosen.Scope, chosen.RunBudget.Amount, chosen.MonthBudget.Amount, &self.standing.actions)
@@ -388,12 +397,15 @@ func (self *ProgramSchedules) narrow(ctx context.Context, review *ProgramStandin
 	if err != nil {
 		return nil, err
 	}
-	if selected != *review.selection || head == nil || head.body.GetState() != programScheduleStateActive ||
+	if selected != *review.selection || head == nil || head.body.GetState() == programScheduleStateOff ||
 		chosen.Schedule.ScheduleId != recordIdOf(head.body.GetScheduleId()) || len(ProgramStandingWidens(review.previous, chosen)) != 0 {
 		return nil, ErrProgramVersionConflict
 	}
 	body := proto.Clone(head.body).(*protocol.ProgramScheduleBody)
 	body.Replaces = head.entryId.Bytes()
+	if body.GetState() == programScheduleStatePaused {
+		body.State, body.OffReason = programScheduleStateActive, ""
+	}
 	body.NarrowedScopeJson = canonical
 	body.CatchUpMinutes = chosen.Schedule.CatchUpMinutes
 	body.PauseLimitMinutes = chosen.Schedule.PauseLimitMinutes
@@ -433,7 +445,8 @@ func (self *ProgramSchedules) Unschedule(ctx context.Context, programId Id) (*Pr
 		return nil, ErrProgramNotFound
 	}
 	result := &ProgramUnscheduleResult{ScheduleId: recordIdOf(head.body.GetScheduleId()), ScheduleEntryId: head.entryId}
-	if head.body.GetState() != programScheduleStateOff {
+	// one that an entry not judged stops is turned off by the person's own version, and no longer waits for them
+	if head.body.GetState() != programScheduleStateOff || head.uncheckedWriter != (Id{}) {
 		body := proto.Clone(head.body).(*protocol.ProgramScheduleBody)
 		body.Replaces = head.entryId.Bytes()
 		body.State = programScheduleStateOff
@@ -473,14 +486,24 @@ func (self *ProgramSchedules) List(ctx context.Context) ([]*ProgramListSchedule,
 		row := &ProgramListSchedule{ProgramId: id, ScheduleId: &scheduleId, Trigger: body.GetTrigger(), Zone: body.GetZone(),
 			Runner: recordIdOf(body.GetRunnerSidecarId()).String(), LastOutcome: body.GetLastOutcome(),
 			CatchUpMinutes: body.GetCatchUpMinutes(), PauseLimitMinutes: body.GetPauseLimitMinutes()}
+		if 0 < body.GetLastTimeMillis() {
+			row.LastTime = time.UnixMilli(body.GetLastTimeMillis()).UTC()
+		}
+		if failure := view.history.failure(head); failure != nil && body.GetState() != programScheduleStateOff {
+			row.LastTime, row.LastReason = time.UnixMilli(failure.due).UTC(), failure.reason
+		}
 		switch body.GetState() {
 		case programScheduleStateOff:
-			row.State = "off"
+			row.State = ProgramStateOff
+			if head.uncheckedWriter != (Id{}) {
+				row.State, row.UncheckedDevice = ProgramStateOffUnchecked, head.uncheckedWriter.String()
+			}
 		case programScheduleStatePaused:
-			row.State = "paused"
+			row.State = ProgramStatePaused
 			row.Paused = true
+			row.WaitsOn = body.GetOffReason()
 		case programScheduleStateActive:
-			row.State = "active"
+			row.State = ProgramStateActive
 			activation, err := view.history.activation(head)
 			if err != nil {
 				return nil, err

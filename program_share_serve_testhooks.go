@@ -49,7 +49,7 @@ type ProgramShareTestHost struct {
 
 	stateLock sync.Mutex
 	mode      protocol.ProgramsShareMode
-	versions  []*programCommunityShareVersion
+	versions  []*programShareVersion
 	listener  *TlsFrontTestListener
 }
 
@@ -78,7 +78,7 @@ func NewProgramShareTestHost(ctx context.Context, args *ProgramShareTestHostArgs
 func (self *ProgramShareTestHost) Share(audience uint32) string {
 	digest := sha256.Sum256(self.archive)
 	shareId := NewId().Bytes()
-	self.add(&programCommunityShareVersion{entryId: NewId(), actionId: NewId().Bytes(), body: &protocol.ProgramShareBody{
+	self.add(&programShareVersion{entryId: NewId(), actionId: NewId().Bytes(), body: &protocol.ProgramShareBody{
 		ShareId: shareId, ProgramId: self.args.Program.Id.Bytes(), Host: self.args.Host, Piece: ProgramSharePieceWhole, AgentxSha256: digest[:],
 		AgentxSize: uint64(len(self.archive)), CreatedMillis: self.args.Front.Clock.Now().UnixMilli(), Audience: audience,
 	}})
@@ -88,7 +88,7 @@ func (self *ProgramShareTestHost) Share(audience uint32) string {
 // Adds a version of the share id over its newest that says audience, the person's own act.
 func (self *ProgramShareTestHost) Rewrite(id string, audience uint32) {
 	self.stateLock.Lock()
-	var newest *programCommunityShareVersion
+	var newest *programShareVersion
 	for _, version := range self.versions {
 		if programShareIdText(version.body.GetShareId()) == id {
 			newest = version
@@ -97,10 +97,11 @@ func (self *ProgramShareTestHost) Rewrite(id string, audience uint32) {
 	self.stateLock.Unlock()
 	body := proto.Clone(newest.body).(*protocol.ProgramShareBody)
 	body.Replaces, body.Audience = newest.entryId.Bytes(), audience
-	self.add(&programCommunityShareVersion{entryId: NewId(), body: body})
+	self.add(&programShareVersion{entryId: NewId(), body: body})
 }
 
-func (self *ProgramShareTestHost) add(version *programCommunityShareVersion) {
+// Appends a version to the test host.
+func (self *ProgramShareTestHost) add(version *programShareVersion) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.versions = append(self.versions, version)

@@ -212,6 +212,7 @@ func TestConfigClientStoreLegacyUnicodeFieldNamesKeepFloor(t *testing.T) {
 	store := storeOf(t, instance, net.networkId, "authlog")
 	headHash := sha256.Sum256([]byte("synthetic config head"))
 	recordHash := sha256.Sum256([]byte("synthetic versioning rules"))
+	baseChain := sha256.Sum256([]byte("synthetic base"))
 	doc := &configClientDocument{
 		Version:       configClientDocumentVersion,
 		NetworkId:     net.networkId,
@@ -223,6 +224,7 @@ func TestConfigClientStoreLegacyUnicodeFieldNamesKeepFloor(t *testing.T) {
 			ConfigVersion:               1,
 			VersioningRulesRecordSha256: recordHash[:],
 			RecordsKnown:                true,
+			BaseChain:                   baseChain[:],
 		}},
 	}
 	data, err := json.Marshal(doc)
@@ -257,7 +259,7 @@ func TestConfigClientStoreLegacyUnicodeFieldNamesKeepFloor(t *testing.T) {
 		if err := client.restoreFromStore(); err != nil || !proto.Equal(client.floorPin(), net.log.Pin()) {
 			t.Fatalf("legacy %s lost its restart pin: %v", alternate.key, err)
 		}
-		known := client.verifiedHead(headHash[:], 1)
+		known := client.verifiedHead(headHash[:], 1, baseChain)
 		if known == nil || !bytes.Equal(known.versioningRulesRecordSha256, recordHash[:]) {
 			t.Fatalf("legacy %s lost its remembered head or record", alternate.key)
 		}

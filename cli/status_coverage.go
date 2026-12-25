@@ -7,7 +7,7 @@
 // for each network: urDaemonCoverage is that seam. No host builds one yet (CORE's), so until it does the daemon
 // answers that it keeps no mirror and `ur status` says so in one line, never a coverage it cannot read.
 
-package main
+package cli
 
 import (
 	"context"

@@ -5,6 +5,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -86,6 +87,14 @@ func TestMailReceiveHereIsRefusedWhereThisDeviceMayNot(t *testing.T) {
 				world.gate.install()
 			}
 			client.storageStateOverride = func() *SidecarStorageState { return c.storage }
+			if errors.Is(c.want, ErrMailOnReceiver) {
+				// this store has none of the network's mail repos
+				repos := world.mail.repos
+				repos.fixture.rows.Repos = slices.DeleteFunc(repos.fixture.rows.Repos, func(repo *protocol.AclRepo) bool {
+					return repo.GetKind() == protocol.RepoKind_REPO_KIND_MAILCFG
+				})
+				repos.rebuild()
+			}
 			if err := client.ReceiveHere(t.Context()); !errors.Is(err, c.want) || client.EnabledHere() {
 				t.Errorf("a press: %v", err)
 			}
@@ -102,7 +111,7 @@ func TestMailReceiveHereIsRefusedWhereThisDeviceMayNot(t *testing.T) {
 
 // The addresses of the person alone, burners counted and not named, a burned one no more.
 func TestMailReceivingNamesThePersonsOwnAddresses(t *testing.T) {
-	world := newMailClientTestWorld(t)
+	world := newMailBurnerTestWorld(t)
 	client := world.client
 	own := func(name string, address string, count int) {
 		t.Helper()
@@ -111,7 +120,10 @@ func TestMailReceivingNamesThePersonsOwnAddresses(t *testing.T) {
 			t.Fatalf("%s: %+v, %v", name, receiving, err)
 		}
 	}
-	mailboxId := world.enable()
+	mailboxId, err := client.mailboxId()
+	if err != nil {
+		t.Fatal(err)
+	}
 	own("no address", "", 0)
 	config, err := client.syncedConfig(t.Context())
 	if err != nil {

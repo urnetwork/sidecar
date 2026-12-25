@@ -34,10 +34,15 @@ type goAppNetwork interface {
 	approvals() (HarnessApprovals, error)
 	// writes an entry into the record
 	record(draft *RecordDraft) error
-	// keeps the grant that a publish runs under beside the file's permission for it
-	noteGrant(sha256 string, permissionKey string, grantId []byte)
+	// keeps the grant that a publish runs under beside the file's permission for it, false where that was taken back, also
+	// where the person gave another for the same name since
+	noteGrant(sha256 string, permission *GoAppPermission, grantId []byte) (stands bool, err error)
+	// ends a grant of this device's
+	endGrant(ctx context.Context, grantId []byte) error
 	// a repo's files as this device reads and writes them, nil while there is no storage client
 	evsRepo(repoId Id) goAppEvsRepo
+	// the person's vault as such a repo, for the files built from folders that are git repositories
+	vaultRepo() (goAppEvsRepo, error)
 	// whether a mail would wait for a person by the mail's own rules
 	mailAsks(ctx context.Context, args *MailSendArgs) (bool, error)
 	sendMail(ctx context.Context, args *MailSendArgs) (*MailSendResult, error)
@@ -156,16 +161,20 @@ func (self *goAppSidecarNetwork) record(draft *RecordDraft) error {
 	return err
 }
 
-func (self *goAppSidecarNetwork) noteGrant(sha256 string, permissionKey string, grantId []byte) {
-	// a grant that isn't kept ends by itself; until then withdrawing the permission closes the name and not the grant
-	_, _ = changeGoAppFile(self.sidecar.ctx, self.store, goAppGrantsPath(sha256), func(grants *GoAppGrants) (bool, error) {
-		permission := grants.permission(permissionKey)
-		if permission == nil {
-			return false, nil
+func (self *goAppSidecarNetwork) noteGrant(sha256 string, permission *GoAppPermission, grantId []byte) (bool, error) {
+	stands := false
+	_, err := changeGoAppFile(self.sidecar.ctx, self.store, goAppGrantsPath(sha256), func(grants *GoAppGrants) (bool, error) {
+		held := grants.permission(permission.Key)
+		if stands = held != nil && held.AtMillis == permission.AtMillis; stands {
+			held.GrantId = grantId
 		}
-		permission.GrantId = grantId
-		return true, nil
+		return stands, nil
 	})
+	return stands, err
+}
+
+func (self *goAppSidecarNetwork) endGrant(ctx context.Context, grantId []byte) error {
+	return self.sidecar.EndTlsPublishGrant(ctx, grantId)
 }
 
 func (self *goAppSidecarNetwork) evsRepo(repoId Id) goAppEvsRepo {
@@ -174,6 +183,14 @@ func (self *goAppSidecarNetwork) evsRepo(repoId Id) goAppEvsRepo {
 		return nil
 	}
 	return client.Repo(repoId)
+}
+
+func (self *goAppSidecarNetwork) vaultRepo() (goAppEvsRepo, error) {
+	repo, err := (&goAppVault{sidecar: self.sidecar}).repo()
+	if err != nil {
+		return nil, err
+	}
+	return repo, nil
 }
 
 func (self *goAppSidecarNetwork) mailAsks(ctx context.Context, args *MailSendArgs) (bool, error) {

@@ -1,6 +1,6 @@
 // No public skills are offered in a release with no approved folders. Use
 // the same local card and exact approval fixture as the terminal picker.
-package main
+package cli
 
 import (
 	"errors"

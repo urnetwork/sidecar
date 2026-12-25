@@ -3,6 +3,9 @@ package main
 import (
 	"archive/zip"
 	"bytes"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/hex"
 	"encoding/json"
 	"go/parser"
 	"go/token"
@@ -11,7 +14,9 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -84,6 +89,83 @@ func TestImportsMoveUnderTheCopy(t *testing.T) {
 	for _, importPath := range []string{"cmd/go/internal/work", "internal/testenv"} {
 		if _, err := rewriteImports("x.go", []byte("package x\n\nimport \""+importPath+"\"\n"), isCopied); err == nil {
 			t.Errorf("%s was taken", importPath)
+		}
+	}
+}
+
+var infernoHolder = regexp.MustCompile(`(?:Portions |Revisions )?Copyright (?:© )?([0-9][0-9, -]*) (.*?)\.?(?: All rights reserved\.)?$`)
+
+// inferno.txt names every holder that the release's own files with that license name, with all of the years.
+func TestInfernoLicenseNamesEveryHolder(t *testing.T) {
+	goRoot, err := selectedGoRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	years := func(text string, addTo map[string]map[int]bool) {
+		for line := range strings.Lines(text) {
+			// some files have two spaces before the last sentence
+			line = strings.Join(strings.Fields(strings.TrimLeft(strings.TrimSpace(line), "/*")), " ")
+			found := infernoHolder.FindStringSubmatch(line)
+			if found == nil {
+				continue
+			}
+			if addTo[found[2]] == nil {
+				addTo[found[2]] = map[int]bool{}
+			}
+			for span := range strings.SplitSeq(found[1], ",") {
+				first, last, isSpan := strings.Cut(strings.TrimSpace(span), "-")
+				if !isSpan {
+					last = first
+				}
+				from, fromErr := strconv.Atoi(first)
+				to, toErr := strconv.Atoi(last)
+				if fromErr != nil || toErr != nil {
+					t.Fatalf("years in %q", line)
+				}
+				for year := from; year <= to; year += 1 {
+					addTo[found[2]][year] = true
+				}
+			}
+		}
+	}
+	named, wanted, fileCount := map[string]map[int]bool{}, map[string]map[int]bool{}, 0
+	years(infernoLicense, named)
+	// what the toolchain has of the release: not the back ends of other processors, which the copy leaves out
+	for _, folder := range []string{"cmd/compile", "cmd/link", "cmd/internal/obj", "runtime", "internal"} {
+		if err := filepath.WalkDir(filepath.Join(goRoot, "src", filepath.FromSlash(folder)), func(path string, entry fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if entry.IsDir() {
+				if entry.Name() == "testdata" || entry.Name() == "riscv" {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			content, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			head := string(content[:min(len(content), 6000)])
+			if !strings.Contains(head, "Lucent Technologies") && !strings.Contains(head, "Vita Nuova") {
+				return nil
+			}
+			fileCount += 1
+			head, _, _ = strings.Cut(head, "Permission is hereby granted")
+			years(head, wanted)
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if fileCount < 50 || len(wanted) < 5 {
+		t.Fatalf("%d files name %d holders", fileCount, len(wanted))
+	}
+	for holder, holderYears := range wanted {
+		for year := range holderYears {
+			if !named[holder][year] {
+				t.Errorf("inferno.txt lacks %s for %d", holder, year)
+			}
 		}
 	}
 }
@@ -169,16 +251,53 @@ func TestLibraryRootIsTheReleaseWithTheChanges(t *testing.T) {
 	release, library := listed(goRoot, packageFiles, "std"), listed(libraryRoot, packageFiles, "std")
 	releaseLines, libraryLines := strings.Split(release, "\n"), strings.Split(library, "\n")
 	for i, line := range libraryLines {
-		// the changed package has one file more
-		if len(releaseLines) != len(libraryLines) || (line != releaseLines[i] && !strings.HasPrefix(line, "runtime ")) {
+		// a changed package has one file more
+		importPath, _, _ := strings.Cut(line, " ")
+		if len(releaseLines) != len(libraryLines) || (line != releaseLines[i] && !slices.Contains(changedLibraryFolders, importPath)) {
 			t.Fatalf("the library lists %d packages and the release %d, the first other one %q", len(libraryLines), len(releaseLines), line)
 		}
 	}
 	if len(libraryLines) < 100 {
 		t.Errorf("only %d packages", len(libraryLines))
 	}
-	if runtimeFiles := listed(libraryRoot, `{{.Dir}} {{.GoFiles}}`, "runtime"); !strings.HasPrefix(runtimeFiles, libraryRoot) || !strings.Contains(runtimeFiles, " host_wasip1.go ") {
-		t.Errorf("the runtime is %s", runtimeFiles)
+	for _, importPath := range changedLibraryFolders {
+		if files := listed(libraryRoot, `{{.Dir}} {{.GoFiles}}`, importPath); !strings.HasPrefix(files, libraryRoot) || !strings.Contains(files, " host_wasip1.go ") {
+			t.Errorf("%s is %s", importPath, files)
+		}
+	}
+}
+
+// The public certificates read, and each one that the added file gives an end is among them.
+func TestLibraryHasThePublicCertificates(t *testing.T) {
+	changes := changesOf("library")
+	content, err := fs.ReadFile(changes, "crypto/x509/host_roots.der.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	certificates, err := x509.ParseCertificates(content)
+	if err != nil || len(certificates) < 100 {
+		t.Fatalf("%d certificates, %v", len(certificates), err)
+	}
+	hashes := map[string]bool{}
+	for _, certificate := range certificates {
+		if !certificate.IsCA {
+			t.Errorf("%s is no authority", certificate.Subject)
+		}
+		sum := sha256.Sum256(certificate.Raw)
+		hashes[hex.EncodeToString(sum[:])] = true
+	}
+	source, err := fs.ReadFile(changes, "crypto/x509/host_wasip1.go.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ends := regexp.MustCompile(`case "([0-9a-f]*)":`).FindAllStringSubmatch(string(source), -1)
+	if len(ends) == 0 {
+		t.Error("no certificate has an end")
+	}
+	for _, end := range ends {
+		if !hashes[end[1]] {
+			t.Errorf("no certificate is %s", end[1])
+		}
 	}
 }
 

@@ -32,7 +32,7 @@ func TestDaemonProgramListRequiresMemberControl(t *testing.T) {
 		}
 	}
 	if !slices.Equal(names, []string{DaemonMethodProgramList, DaemonMethodProgramShow, DaemonMethodProgramPick, DaemonMethodProgramSingleAttempt, DaemonMethodProgramFavorite,
-		DaemonMethodProgramStop, DaemonMethodProgramRun, DaemonMethodProgramRefine, DaemonMethodProgramStatus, DaemonMethodProgramItems}) {
+		DaemonMethodProgramStop, DaemonMethodProgramKeep, DaemonMethodProgramRun, DaemonMethodProgramRefine, DaemonMethodProgramStatus, DaemonMethodProgramItems}) {
 		t.Fatalf("program methods = %v", names)
 	}
 	program := NewId().String()
@@ -56,6 +56,10 @@ func TestDaemonProgramListRequiresMemberControl(t *testing.T) {
 		{mode: DaemonModeMcp, method: DaemonMethodProgramPick, params: "{}", confirm: true, code: DaemonRpcFailed, text: "local control session"},
 		{mode: DaemonModeMcp, method: DaemonMethodProgramFavorite, params: `{"program":"` + program + `","favorite":true}`, confirm: true, code: DaemonRpcFailed, text: "local control session"},
 		{mode: DaemonModeHook, method: DaemonMethodProgramStop, params: `{"program":"` + program + `"}`, confirm: true, code: DaemonRpcFailed, text: "local control session"},
+		{mode: DaemonModeMcp, method: DaemonMethodProgramKeep, params: `{"program":"` + program + `","version":"` + program + `"}`, confirm: true, code: DaemonRpcFailed, text: "local control session"},
+		{mode: DaemonModeControl, method: DaemonMethodProgramKeep, params: `{"program":"` + program + `"}`, confirm: true, code: DaemonRpcFailed, text: "no valid program id"},
+		{mode: DaemonModeControl, method: DaemonMethodProgramKeep, params: `{"program":"` + program + `","version":"` + program + `"}`, unnamed: true, code: DaemonRpcFailed, text: "person_act"},
+		{mode: DaemonModeControl, method: DaemonMethodProgramKeep, params: `{"program":"` + program + `","version":"` + program + `"}`, confirm: true, code: DaemonRpcFailed, text: "no network"},
 		{mode: DaemonModeControl, method: DaemonMethodProgramList, params: `{"favorites":true,"part":"running"}`, code: DaemonRpcFailed, text: "favorites=true alone"},
 		{mode: DaemonModeControl, method: DaemonMethodProgramList, params: `{"favorites":true,"member":"other"}`, code: DaemonRpcFailed, text: "do not decode"},
 		{mode: DaemonModeControl, method: DaemonMethodProgramList, params: `{"part":"other"}`, code: DaemonRpcFailed, text: "a part is"},

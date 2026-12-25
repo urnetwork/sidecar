@@ -1,14 +1,16 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
 
-// The rule plan's own parts: the document edit, the listeners rule it writes as Team's starting document holds it, and
-// the daemon's rule methods over a component with no reach installed.
+// The rule plan's own parts: the document edit, the listeners rule it writes as Team's starting document holds it, the
+// daemon's rule methods over a component with no reach installed, and what a browser asks the person's key before an add.
 
 package sidecar
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -155,5 +157,68 @@ func TestListenersRuleReachesTheDaemon(t *testing.T) {
 	reply, err := call(DaemonMethodListenersAddRule, add, true)
 	if result, ok := reply.(*ListenersRuleResult); err != nil || !ok || result.Result != ListenersRuleStale {
 		t.Errorf("an unknown plan: %+v, %v", reply, err)
+	}
+}
+
+// In a browser the person's own key confirms a rule over the exact plan, its document and the head it goes onto, and an
+// answer to another question confirms nothing (owner decision 1165). An app asks nothing here.
+func TestListenersRuleInABrowserIsConfirmedForWhatItIs(t *testing.T) {
+	world, _, saver := newTestHarnessSaver(t, `{"version":1}`)
+	document, base := []byte(`{"grants":[]}`), &ConfigHeadTip{Version: 7, Chain: [sha256.Size]byte{1}}
+	confirm := func(document []byte, base *ConfigHeadTip, digest byte) error {
+		asked, err := world.core.confirmAclDocument(t.Context(), document, base, [sha256.Size]byte{digest})
+		if !asked {
+			t.Error("nobody was asked")
+		}
+		return err
+	}
+	if err := confirm(document, base, 2); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(saver.asked, []HarnessSave{HarnessSaveAccessRule}) {
+		t.Fatalf("asked for %v", saver.asked)
+	}
+	saver.message = saver.seen[0]
+	for name, err := range map[string]error{
+		"another document": confirm([]byte(`{"grants":[{}]}`), base, 2),
+		"another version":  confirm(document, &ConfigHeadTip{Version: 8, Chain: base.Chain}, 2),
+		"another head":     confirm(document, &ConfigHeadTip{Version: 7, Chain: [sha256.Size]byte{2}}, 2),
+		"another plan":     confirm(document, base, 3),
+		"the same again":   confirm(document, base, 2),
+	} {
+		if !errors.Is(err, ErrSidecarActPresence) {
+			t.Errorf("%s took the first answer: %v", name, err)
+		}
+	}
+	saver.key = nil
+	if err := confirm(document, base, 2); !errors.Is(err, ErrSidecarActPresence) {
+		t.Errorf("a browser without the key: %v", err)
+	}
+	world.core.SetHarnessSavePresence(nil)
+	if asked, err := world.core.confirmAclDocument(t.Context(), document, base, [sha256.Size]byte{2}); asked || err != nil {
+		t.Errorf("in an app: asked %t, %v", asked, err)
+	}
+}
+
+// While the person was asked, a name of the document came to stand for somebody else: what they confirmed is another
+// plan, and it isn't saved, though the head stayed.
+func TestAclSaveIsThePlanThatWasAsked(t *testing.T) {
+	world, _, saver := newTestHarnessSaver(t, `{"version":1}`)
+	head, err := NewConfigHead(map[string][]byte{ConfigHeadPolicyPath: []byte(`{"grants":[]}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, second := range map[string]byte{"the same plan": 1, "another plan": 2} {
+		saver.asked = nil
+		digests := []byte{1, second}
+		_, err := world.core.aclSaveAsked(t.Context(), func() (*ConfigWriter, *AclSavePlan, error) {
+			// the save itself refuses it for its tests, which nobody ran
+			plan := &AclSavePlan{Head: head, ref: &ConfigHeadTip{Version: 7}, Digest: [sha256.Size]byte{digests[0]}}
+			digests = digests[1:]
+			return &ConfigWriter{}, plan, nil
+		})
+		if err == nil || errors.Is(err, ErrAclSaveUnconfirmed) != (second != 1) || len(saver.asked) != 1 || len(digests) != 0 {
+			t.Errorf("%s: %v, asked for %v", name, err, saver.asked)
+		}
 	}
 }

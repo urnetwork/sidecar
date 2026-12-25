@@ -41,6 +41,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -436,7 +437,7 @@ func (self *RecordApprovals) pendingIn(ctx context.Context, logId Id) ([]*Record
 	nowMillis := self.writer.clock.Now().UnixMilli()
 	entries := self.reader.Entries(logId)
 	answered := map[Id]bool{}
-	for _, entry := range entries {
+	for _, entry := range self.answers(logId) {
 		if approvalId, ok := recordAnswerApprovalId(entry); ok {
 			answered[approvalId] = true
 		}
@@ -474,7 +475,14 @@ func (self *RecordApprovals) pendingIn(ctx context.Context, logId Id) ([]*Record
 	return pending, nil
 }
 
-// The approval_id a decision or cancel entry answers, false for another entry.
+// The entries of logId that can answer a request, in read order, those whose writer's right was not judged among them:
+// recordAnswerApprovalId says what each answers.
+func (self *RecordApprovals) answers(logId Id) []*RecordReadEntry {
+	return self.reader.shownEntriesOfKinds(logId, RecordKindApprovalDecision, RecordKindApprovalCancel)
+}
+
+// The approval_id a decision or cancel entry answers, false for another entry. An approval whose writer's right was not
+// judged answers nothing: such an entry stops a request and never allows one (record_unchecked.go).
 func recordAnswerApprovalId(entry *RecordReadEntry) (Id, bool) {
 	if entry.Body == nil {
 		return Id{}, false
@@ -482,7 +490,8 @@ func recordAnswerApprovalId(entry *RecordReadEntry) (Id, bool) {
 	switch entry.Kind() {
 	case RecordKindApprovalDecision:
 		decision, err := ParseStoredApprovalDecision(entry.Body)
-		if err != nil {
+		if err != nil || entry.Right != RecordEntryRightJudged &&
+			protocol.ApprovalVerdict(decision.Decision.GetDecision()) == protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE {
 			return Id{}, false
 		}
 		return recordIdOf(decision.Decision.GetApprovalId()), true
@@ -509,21 +518,25 @@ func (self *RecordApprovals) Decision(ctx context.Context, approvalId Id) (*Stor
 	return self.decisionIn(logId, approvalId, requestEntry)
 }
 
-// The requester's poll for a cancel: the first ApprovalCancel on approvalId in its request's log, its Signed as stored,
-// whether or not a decision came before it, which Decision would answer instead. ErrRecordApprovalPending while none
-// is there, and Decision's other errors. That the cancel's signer is its approver's is the requester's to check
-// (§16.6's cancel row, MCP-M3-05's inbox).
-func (self *RecordApprovals) Cancel(ctx context.Context, approvalId Id) ([]byte, error) {
+// The requester's poll for a cancel: every ApprovalCancel on approvalId in its request's log, in read order, each its
+// Signed as stored, whether or not a decision came before it, which Decision would answer instead.
+// ErrRecordApprovalPending while none is there, and Decision's other errors. That a cancel's signer is its approver's is
+// the requester's to check (§16.6's cancel row, MCP-M3-05's inbox): one that isn't stands beside those that are.
+func (self *RecordApprovals) Cancels(ctx context.Context, approvalId Id) ([][]byte, error) {
 	logId, _, err := self.requestLog(ctx, approvalId)
 	if err != nil {
 		return nil, err
 	}
-	for _, entry := range self.reader.Entries(logId) {
+	storedCancels := [][]byte{}
+	for _, entry := range self.answers(logId) {
 		if answered, ok := recordAnswerApprovalId(entry); ok && answered == approvalId && entry.Kind() == RecordKindApprovalCancel {
-			return bytes.Clone(entry.Body), nil
+			storedCancels = append(storedCancels, bytes.Clone(entry.Body))
 		}
 	}
-	return nil, fmt.Errorf("%w: %s", ErrRecordApprovalPending, approvalId)
+	if len(storedCancels) == 0 {
+		return nil, fmt.Errorf("%w: %s", ErrRecordApprovalPending, approvalId)
+	}
+	return storedCancels, nil
 }
 
 // The log a requester's request of approvalId is in, synced, and its request entry: the author's vault, or the team
@@ -564,17 +577,21 @@ func (self *RecordApprovals) requestLog(ctx context.Context, approvalId Id) (Id,
 	return Id{}, nil, fmt.Errorf("%w: %s", ErrRecordApprovalUnknown, approvalId)
 }
 
-// The first decision on approvalId in logId, beside its request's entry.
+// The first decision on approvalId in logId, beside its request's entry. A refusal whose writer's right was not judged
+// is no decision to hand on, and closes the request as a cancel does, whatever was approved before it.
 func (self *RecordApprovals) decisionIn(logId Id, approvalId Id, requestEntry *RecordReadEntry) (*StoredApprovalDecision, error) {
 	request, err := ParseStoredApprovalRequest(requestEntry.Body)
 	if err != nil {
 		return nil, err
 	}
-	for _, entry := range self.reader.Entries(logId) {
+	answers := slices.DeleteFunc(self.answers(logId), func(entry *RecordReadEntry) bool {
 		answered, ok := recordAnswerApprovalId(entry)
-		if !ok || answered != approvalId {
-			continue
-		}
+		return !ok || answered != approvalId
+	})
+	if slices.ContainsFunc(answers, func(entry *RecordReadEntry) bool { return entry.Right != RecordEntryRightJudged }) {
+		return nil, fmt.Errorf("%w: %s", ErrRecordApprovalCancelled, approvalId)
+	}
+	for _, entry := range answers {
 		if entry.Kind() == RecordKindApprovalCancel {
 			return nil, fmt.Errorf("%w: %s", ErrRecordApprovalCancelled, approvalId)
 		}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -501,10 +502,20 @@ func stallTestSettings() *BarrierDriverSettings {
 	return settings
 }
 
+// One turn of a loop that stands for work. js/wasm has one thread and no preemption, so a loop there that never gives
+// way keeps the driver, its clock and go test's own time limit from ever running: the test hangs until its process is
+// killed. Given way there the goroutine reads as runnable, which is work as running is. Elsewhere it stays busy.
+func workOn() {
+	if runtime.GOOS == "js" {
+		runtime.Gosched()
+	}
+}
+
 // Works, on the calling goroutine and with no barrier, until the driver has read actorName's goroutines
 // past the stall bound and found it working, or stop is set.
 func workUntilFoundSlow(driver *BarrierDriver, actorName string, stop *atomic.Bool) {
 	for !stop.Load() && !slices.Contains(driver.SlowActors(), actorName) {
+		workOn()
 	}
 }
 
@@ -525,7 +536,10 @@ func traceLines(trace []*BarrierEvent) []string {
 // An actor busy between two barriers for longer than the stall bound is slow, not blocked: it keeps the
 // baton, and the actor behind it runs only after it, as the schedule has it.
 func TestAnActorWorkingPastTheStallBoundKeepsTheBaton(t *testing.T) {
-	driver, table := newBarrierFixture(t, stallTestSettings())
+	settings := stallTestSettings()
+	// long enough that the actor behind, which only hits its barrier, isn't slow too on a loaded machine
+	settings.StallTimeout = Scaled(1 * time.Second)
+	driver, table := newBarrierFixture(t, settings)
 	stop := &atomic.Bool{}
 	defer stop.Store(true)
 	writerA := driver.Start(table.Actor(t.Context(), "writerA"), func() error {
@@ -657,6 +671,7 @@ func TestAnActorWorkingPastTheAwaitTimeoutFailsTheWait(t *testing.T) {
 	stop := &atomic.Bool{}
 	writerA := driver.Start(table.Actor(t.Context(), "writerA"), func() error {
 		for !stop.Load() {
+			workOn()
 		}
 		return nil
 	})

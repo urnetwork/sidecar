@@ -3,13 +3,14 @@
 // `ur redact` are (§38.9), so an agent's shell can neither answer the question nor stand in for it.
 //
 // The rule is the daemon's, the one every other person-only method uses: its run store names each harness process its
-// hooks reported, and the daemon reads the caller's ancestry from the pid the socket gives it, which the caller cannot
-// set. ur update asks the instance's daemon through update.caller, without starting one; a daemon that answers
-// decides. With no daemon answering (none runs, it runs another release, or it hosts no network yet) the process names
-// decide: any ancestor named as a harness program in HarnessProcessNames is one. An ancestry that cannot be read
-// refuses, the closed reading. --check and --dry-run change nothing and are never refused.
+// hooks reported, it knows the harnesses' programs and marks (§16.6), and it reads the caller's ancestry from the pid
+// the socket gives it, which the caller cannot set. ur update asks the instance's daemon through update.caller, without
+// starting one; a daemon that answers decides. With no daemon answering (none runs, it runs another release, or it hosts
+// no network yet) this process's own environment and the process names decide: a harness's mark, or any ancestor named
+// as a harness program in HarnessProcessNames. An ancestry that cannot be read refuses, the closed reading. --check and
+// --dry-run change nothing and are never refused.
 
-package main
+package cli
 
 import (
 	"context"
@@ -46,10 +47,14 @@ func urUpdateCallerMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	}}
 }
 
-// Whether a harness process is among this process's ancestors: the daemon's answer, else the process names.
+// Whether a harness process is among this process's ancestors: the daemon's answer, else a harness's mark in this
+// process's environment (sidecar.AgentMarkOf) or the process names.
 func urUpdateUnderHarness(ctx context.Context, cli *urCli, settings *urUpdateSettings) (bool, error) {
 	if under, answered := urUpdateDaemonSays(ctx, cli, settings); answered {
 		return under, nil
+	}
+	if sidecar.AgentMarkOf(cli.getenv) != "" {
+		return true, nil
 	}
 	ancestors, err := sidecar.ProcessAncestors(sidecar.SystemProcessTable(), cli.pid, settings.CallerAncestorDepthCount)
 	if err != nil {

@@ -2,6 +2,10 @@
 
 GO ?= go
 
+# An agent that runs the tests marks the programs it starts, and ur takes what carries a mark for that agent's
+# (agent_mark.go), so the tests get none of them.
+unexport UR_AGENT CLAUDE_CODE_CHILD_SESSION CODEX_THREAD_ID GEMINI_CLI COPILOT_CLI OPENCODE_SESSION_ID QWEN_CODE CURSOR_AGENT
+
 # How long one package's tests may run. go test's own 10 minutes is too little: smtpproof's circuit
 # tests take minutes on an idle machine and pass that limit on a loaded one, which fails make check
 # on the clock and says nothing about the code.
@@ -86,7 +90,7 @@ go-apps-toolchain:
 # wait and end as in Go (WASM-10). They need node 22, whose wasi module stands in for a web view's host, and minutes of
 # compiling, so make check leaves them out.
 go-apps-test: go-apps-toolchain
-	GO_APPS_TOOLCHAIN="$(GO_APPS_TOOLCHAIN)" $(GO) test -count=1 -timeout $(TEST_TIMEOUT) -tags sidecar_go_toolchain ./goapp
+	GO_APPS_TOOLCHAIN="$(GO_APPS_TOOLCHAIN)" $(GO) test -count=1 -timeout $(TEST_TIMEOUT) -tags sidecar_go_toolchain ./goapp ./goappbuilder
 
 proto:
 	$(MAKE) -C protocol GO="$(GO)"

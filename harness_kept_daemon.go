@@ -8,6 +8,7 @@ package sidecar
 
 import "context"
 
+// The daemon methods for kept folders, which refuse calls from under a harness.
 func keptDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 	method := func(name string, confirm bool, act func(ctx context.Context, harness *Harness, params *DaemonKeptParams, reply *DaemonKeptReply, origin SidecarActOrigin) error) *DaemonMethod {
 		return &DaemonMethod{Name: name, Network: true, Confirm: confirm, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
@@ -38,6 +39,10 @@ func keptDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 	return []*DaemonMethod{
 		method(DaemonMethodKeptList, false, func(ctx context.Context, harness *Harness, params *DaemonKeptParams, reply *DaemonKeptReply, origin SidecarActOrigin) (err error) {
 			reply.Kept, err = harness.KeptFolders(ctx)
+			return err
+		}),
+		method(DaemonMethodKeptCount, false, func(ctx context.Context, harness *Harness, params *DaemonKeptParams, reply *DaemonKeptReply, origin SidecarActOrigin) (err error) {
+			reply.Count, err = harness.KeptFolderCount(ctx)
 			return err
 		}),
 		method(DaemonMethodKeptDelete, true, func(ctx context.Context, harness *Harness, params *DaemonKeptParams, reply *DaemonKeptReply, origin SidecarActOrigin) error {

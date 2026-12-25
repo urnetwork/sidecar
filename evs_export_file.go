@@ -70,39 +70,58 @@ type evsExportState map[string]*evsExportPath
 // answer what it holds, so an export's memory does not grow with its history (DESIGN-DETAILS 8.2.7).
 type evsGitObjectWriter struct {
 	dir string
-	// what it made of the repository's own files and directories, each after the one that holds it
+	// the repository's own files and directories that weren't there before it, each after the one that holds it
 	made []string
 }
 
-// A new bare repository at dir, which must not hold one: HEAD naming main, an objects store and refs.
+// The directories of a repository that an export writes into.
+var evsGitRepositoryDirectories = []string{"objects", "refs/heads", "refs/tags", "refs/notes"}
+
+// The objects store and refs of a new bare repository at dir, which must hold nothing of one. It is a repository once
+// finish wrote its HEAD, so what a killed export leaves is none.
 func newEvsGitObjectWriter(dir string) (*evsGitObjectWriter, error) {
 	if _, err := os.Stat(filepath.Join(dir, "HEAD")); err == nil {
 		return nil, fmt.Errorf("%w: the target holds a repository already", ErrEvsExport)
 	}
+	for _, sub := range evsGitRepositoryDirectories {
+		// an object left there could be one whose content was erased since
+		if entries, err := os.ReadDir(filepath.Join(dir, sub)); err == nil && len(entries) != 0 {
+			return nil, fmt.Errorf("%w: the target holds part of a repository, as an export that was cut off leaves it; delete it or name another", ErrEvsExport)
+		}
+	}
 	writer := &evsGitObjectWriter{dir: dir}
-	for _, sub := range []string{"", "HEAD", "config", "objects", "refs", "refs/heads", "refs/tags", "refs/notes"} {
+	for _, sub := range []string{"", "config", "HEAD", "objects", "refs", "refs/heads", "refs/tags", "refs/notes"} {
 		if _, err := os.Lstat(filepath.Join(dir, sub)); errors.Is(err, fs.ErrNotExist) {
 			writer.made = append(writer.made, filepath.Join(dir, sub))
 		}
 	}
-	for _, sub := range []string{"objects", "refs/heads", "refs/tags", "refs/notes"} {
+	for _, sub := range evsGitRepositoryDirectories {
 		if err := os.MkdirAll(filepath.Join(dir, sub), 0o755); err != nil {
+			writer.discard()
 			return nil, err
 		}
-	}
-	if err := os.WriteFile(filepath.Join(dir, "HEAD"), []byte("ref: refs/heads/main\n"), 0o644); err != nil {
-		return nil, err
-	}
-	config := "[core]\n\trepositoryformatversion = 0\n\tbare = true\n"
-	if err := os.WriteFile(filepath.Join(dir, "config"), []byte(config), 0o644); err != nil {
-		return nil, err
 	}
 	return writer, nil
 }
 
-// Takes away the repository of an export that wrote nothing into it, so that another may go to its place: only what this
-// writer made, and no directory that holds anything.
+// Makes what was written a repository: its config, and last its HEAD, naming main.
+func (self *evsGitObjectWriter) finish() error {
+	config := "[core]\n\trepositoryformatversion = 0\n\tbare = true\n"
+	if err := os.WriteFile(filepath.Join(self.dir, "config"), []byte(config), 0o644); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(self.dir, "HEAD"), []byte("ref: refs/heads/main\n"), 0o644)
+}
+
+// Takes away what an export that didn't end wrote, so that another may go to its place: only what this writer made, and
+// what is in the directories it found empty.
 func (self *evsGitObjectWriter) discard() {
+	for _, sub := range evsGitRepositoryDirectories {
+		entries, _ := os.ReadDir(filepath.Join(self.dir, sub))
+		for _, entry := range entries {
+			os.RemoveAll(filepath.Join(self.dir, sub, entry.Name()))
+		}
+	}
 	for _, path := range slices.Backward(self.made) {
 		os.Remove(path)
 	}
@@ -552,6 +571,10 @@ func (self *EvsRepo) exportFileRef(ctx context.Context, writer *evsGitObjectWrit
 				continue
 			}
 			if changeIgnored {
+				if scan != nil {
+					// evs holds the version all the same, so a drop of its path lists it
+					scan.pass(statement, change, entry)
+				}
 				continue
 			}
 			if len(pathNames) == 0 || bytes.Equal(pathNames[0], []byte(evsExportSkippedDirectory)) {
@@ -576,6 +599,9 @@ func (self *EvsRepo) exportFileRef(ctx context.Context, writer *evsGitObjectWrit
 			// Keep archive names and bytes out of historical trees too, even after expiry.
 			if err := self.checkThreadArchive(ctx, string(bytes.Join(pathNames, []byte("/")))); err != nil {
 				if errors.Is(err, ErrEvsPathAbsent) {
+					if scan != nil {
+						scan.pass(statement, change, entry)
+					}
 					continue
 				}
 				return nil, nil, err

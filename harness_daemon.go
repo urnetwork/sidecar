@@ -58,7 +58,6 @@ const (
 	HarnessDaemonMethodClose           = "harness.close"
 	HarnessDaemonMethodDeadline        = "harness.deadline"
 	HarnessDaemonMethodModelSwitch     = "harness.model_switch"
-	HarnessDaemonMethodStopAskingAway  = "harness.stop_asking_away"
 )
 
 // harness.prompt's modes.
@@ -217,12 +216,6 @@ type HarnessCloseParams struct {
 	Agent   string `json:"agent"`
 }
 
-// harness.stop_asking_away's params.
-type HarnessStopAskingAwayParams struct {
-	Network string `json:"network,omitempty"`
-	Agent   string `json:"agent"`
-}
-
 // harness.model_switch's params.
 type HarnessModelSwitchParams struct {
 	Network string `json:"network,omitempty"`
@@ -267,6 +260,7 @@ func (self *Daemon) HarnessMethods() []*DaemonMethod {
 	return harnessDaemonMethods(self.harnessSource())
 }
 
+// What the harness daemon methods are served from, with this daemon's prompts and device links.
 func (self *Daemon) harnessSource() *harnessDaemonSource {
 	source := harnessDaemonSourceOver(self.Sidecars)
 	source.presence = self.PresencePrompt
@@ -991,7 +985,7 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 		},
 	}
 	methods = append(methods, HarnessWorkDaemonMethods(&HarnessWorkDaemonArgs{Harness: source.harness, Person: person})...)
-	return append(append(methods, threadDaemonMethods(source)...), keptDaemonMethods(source)...)
+	return slices.Concat(methods, threadDaemonMethods(source), keptDaemonMethods(source), standingApprovalDaemonMethods(source))
 }
 
 // Preserves the log's envelopes and sequences while withholding private reports.

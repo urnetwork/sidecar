@@ -17,6 +17,7 @@ import (
 	operator "github.com/urnetwork/operator-core"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/model"
 	"github.com/urnetwork/sidecar/protocol"
 )
 
@@ -35,6 +36,9 @@ type testTeeOperations struct {
 	failFinish bool
 	fault      string
 	onBegin    func()
+	// whether the request may be claimed again, since nothing ran for it, and the grants it spent
+	reopened bool
+	spent    []computeTeePick
 }
 
 // Refuse the whole batch if any nonce is already assigned, including under another caller.
@@ -64,14 +68,16 @@ func (self *testTeeOperations) consumeAndHold(ctx context.Context, pick computeT
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	var empty computeTeeOperation
-	if ctx.Err() != nil || self.op != empty || self.fault == "hold" {
+	if ctx.Err() != nil || self.op != empty && !self.reopened || slices.Contains(self.spent, pick) || self.fault == "hold" {
 		return empty, errTestTeeUnavailable
 	}
 	for _, grant := range self.grants {
 		if grant.pick != pick || !check(grant, self.now()) {
 			continue
 		}
-		self.op = computeTeeOperation{grant: grant, opKey: sidecar.Id{5}, lookupId: "recovery", holdNanoUsd: hold}
+		self.spent = append(self.spent, pick)
+		self.op = computeTeeOperation{grant: grant, opKey: sidecar.Id{4 + byte(len(self.spent))}, lookupId: "recovery", holdNanoUsd: hold}
+		self.dispatched, self.decision, self.finished, self.reopened = false, nil, false, false
 		if self.fault == "lost-claim" {
 			return empty, errTestTeeUnavailable
 		}
@@ -127,6 +133,18 @@ func (self *testTeeOperations) finish(ctx context.Context, op computeTeeOperatio
 	return nil
 }
 
+// Only a finished release gives its request id back, and never its grant.
+func (self *testTeeOperations) reopen(ctx context.Context, op computeTeeOperation, outcome computeTeeOutcome) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if ctx.Err() != nil || self.fault == "reopen" || op != self.op || !self.finished || !outcome.release ||
+		self.decision == nil || *self.decision != outcome {
+		return errTestTeeUnavailable
+	}
+	self.reopened = true
+	return nil
+}
+
 // Recover only an existing decision. Reading an uncommitted release can never create it.
 func (self *testTeeOperations) recorded(ctx context.Context, opKey sidecar.Id) (computeTeeOperation, computeTeeOutcome, error) {
 	self.stateLock.Lock()
@@ -151,10 +169,10 @@ type testTeeAccountHistory struct {
 
 // Keep the original units under the same lock as the fixture's admission.
 func (self *testTeeAccountHistory) reserve(ctx context.Context, account computeUsdcAccountRef, requestId operator.Id,
-	units computeUsdcUnits, check func(*computeUsdcBalance, computeUsdcExposure) error) error {
+	units computeUsdcUnits, share *model.ComputeUsdcNetworkShare, check func(*computeUsdcBalance, computeUsdcExposure) error) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if err := self.testChutesUsdcStore.reserve(ctx, account, requestId, units, check); err != nil {
+	if err := self.testChutesUsdcStore.reserve(ctx, account, requestId, units, share, check); err != nil {
 		return err
 	}
 	self.reservations[requestId] = units
@@ -481,6 +499,8 @@ func TestComputeTeeBrokerSettingsValidate(t *testing.T) {
 		func(settings *ComputeTeeBrokerSettings) { settings.PrepareTimeout = 0 },
 		func(settings *ComputeTeeBrokerSettings) { settings.InvokeTimeout = -time.Second },
 		func(settings *ComputeTeeBrokerSettings) { settings.SettleTimeout = 0 },
+		func(settings *ComputeTeeBrokerSettings) { settings.UnpaidCallMaxCount = 0 },
+		func(settings *ComputeTeeBrokerSettings) { settings.UnpaidCallWindow = 0 },
 	} {
 		settings := DefaultComputeTeeBrokerSettings()
 		change(settings)

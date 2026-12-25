@@ -26,6 +26,7 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
+// Counts a sidecar with any indexer designation as busy indexing.
 func init() {
 	sidecarIndexerBusy = func(sidecar *Sidecar) bool {
 		designations, _ := sidecar.IndexerDesignations()
@@ -162,14 +163,30 @@ func (self *Daemon) idleAt() (time.Time, bool) {
 
 // Whether something keeps the daemon up: a hosted Sidecar's active component or indexer designation, a socket forward
 // or a live share the daemon holds (daemon_socket.go), a storage job the person started (daemon_storage_migrate.go),
-// or the host's own rule.
+// an enclave its end would lose, or the host's own rule.
 func (self *Daemon) busy() bool {
 	for _, network := range self.Sidecars() {
 		if network.Sidecar.Busy() {
 			return true
 		}
 	}
-	return self.ownBusy()
+	return self.ownBusy() || self.EndingLosesEnclave()
+}
+
+// Whether ending the daemon now loses an enclave being made in the person's own cloud, in any network it hosts
+// (Sidecar.EndingLosesEnclave).
+func (self *Daemon) EndingLosesEnclave() bool {
+	return self.unfinishedEnclaves(time.Time{})
+}
+
+// Whether a hosted network holds an unfinished enclave verified after after.
+func (self *Daemon) unfinishedEnclaves(after time.Time) bool {
+	for _, network := range self.Sidecars() {
+		if network.Sidecar.unfinishedEnclaves.since(after) {
+			return true
+		}
+	}
+	return false
 }
 
 // The daemon's half of busy, which also keeps the keychain of every network it hosts open (§5.9): each Sidecar answers

@@ -83,8 +83,7 @@ func TestInferModelsSearchCatalogAndDaemon(t *testing.T) {
 	install := func(version int, searchLine []byte) *ComputePolicy {
 		t.Helper()
 		document := testInferModelsSearchPolicyDocument(t, version, searchLine, summaries)
-		signer, namespace := attest.signer()
-		policy, err := attest.policyStore.Offer(document, testAttestSign(t, signer, namespace, document))
+		policy, err := attest.policyStore.Offer(document, testAttestSign(t, attest.keys.release, attest.verifier.Namespace(), document))
 		if err != nil {
 			t.Fatal(err)
 		}

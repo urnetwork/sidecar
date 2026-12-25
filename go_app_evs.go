@@ -18,7 +18,6 @@
 package sidecar
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -26,14 +25,8 @@ import (
 	"strings"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/ur/wire"
 )
-
-type goAppEvsArgs struct {
-	Repo    string `json:"repo"`
-	Folder  string `json:"folder"`
-	Path    string `json:"path"`
-	Version string `json:"version"`
-}
 
 // Where a call reaches: a repo, the path in it from its root, and the folder that the person is asked for.
 type goAppEvsPlace struct {
@@ -65,7 +58,7 @@ func goAppEvsJoin(base string, name string) (string, error) {
 	return joined, nil
 }
 
-func (self *goAppRun) evsPlace(args *goAppEvsArgs, write bool, isList bool) (*goAppEvsPlace, error) {
+func (self *goAppRun) evsPlace(args *wire.EvsRequest, write bool, isList bool) (*goAppEvsPlace, error) {
 	place := &goAppEvsPlace{repoId: self.repoId}
 	if args.Repo != "" {
 		repoId, err := ParseId(args.Repo)
@@ -102,7 +95,8 @@ func (self *goAppRun) evsPlace(args *goAppEvsArgs, write bool, isList bool) (*go
 			return nil, err
 		}
 	}
-	if place.path == "" && !isList {
+	// a file is named, and never by its folder alone
+	if !isList && (place.path == "" || strings.Trim(args.Path, "/.") == "") {
 		return nil, errGoAppPath
 	}
 	name := "/" + asked
@@ -168,7 +162,7 @@ func goAppEvsError(err error) error {
 
 // ur.evs read.
 func goAppEvsReadCall(ctx context.Context, run *goAppRun, request *goAppRequest) (any, []byte, error) {
-	args := &goAppEvsArgs{}
+	args := &wire.EvsRequest{}
 	if err := request.read(args); err != nil {
 		return nil, nil, err
 	}
@@ -198,14 +192,12 @@ func goAppEvsReadCall(ctx context.Context, run *goAppRun, request *goAppRequest)
 		}
 	}
 	run.recordRead(request.name(), place.need.name)
-	return &struct {
-		Version string `json:"version"`
-	}{Version: goAppEvsVersion(info)}, content, nil
+	return &wire.EvsVersionResult{Version: goAppEvsVersion(info)}, content, nil
 }
 
 // ur.evs list.
 func goAppEvsListCall(ctx context.Context, run *goAppRun, request *goAppRequest) (any, []byte, error) {
-	args := &goAppEvsArgs{}
+	args := &wire.EvsRequest{}
 	if err := request.read(args); err != nil {
 		return nil, nil, err
 	}
@@ -222,28 +214,22 @@ func goAppEvsListCall(ctx context.Context, run *goAppRun, request *goAppRequest)
 		return nil, nil, goAppEvsError(err)
 	}
 	network := run.network.design()
-	type listed struct {
-		Name   string `json:"name"`
-		Folder bool   `json:"folder,omitempty"`
-	}
-	head := &struct {
-		Entries []*listed `json:"entries"`
-	}{Entries: []*listed{}}
+	result := &wire.EvsListResult{Entries: []*wire.EvsEntry{}}
 	for _, entry := range harnessGuardOmit(listing.Entries, func(entry *EvsListEntry) harnessGuardTarget {
 		return harnessEvsTarget(ctx, network, place.repoId, harnessRepoList, harnessEvsJoin(place.path, string(entry.Name)))
 	}) {
 		if full := harnessEvsJoin(place.path, string(entry.Name)); full == harnessEvsIndexName {
 			continue
 		}
-		head.Entries = append(head.Entries, &listed{Name: string(entry.Name), Folder: entry.Kind == protocol.EvsEntryKind_EVS_ENTRY_DIRECTORY})
+		result.Entries = append(result.Entries, &wire.EvsEntry{Name: string(entry.Name), IsFolder: entry.Kind == protocol.EvsEntryKind_EVS_ENTRY_DIRECTORY})
 	}
 	run.recordRead(request.name(), place.need.name)
-	return head, nil, nil
+	return result, nil, nil
 }
 
 // ur.evs write and remove, on the version that was read.
 func goAppEvsWriteCall(ctx context.Context, run *goAppRun, request *goAppRequest) (any, []byte, error) {
-	args := &goAppEvsArgs{}
+	args := &wire.EvsRequest{}
 	if err := request.read(args); err != nil {
 		return nil, nil, err
 	}
@@ -252,14 +238,15 @@ func goAppEvsWriteCall(ctx context.Context, run *goAppRun, request *goAppRequest
 	if err != nil {
 		return nil, nil, err
 	}
-	if run.settings.EvsFileByteCount < len(request.content) {
-		return nil, nil, newGoAppError(GoAppCodeOverLimit, "the file is larger than a Go app writes at once", nil)
-	}
 	operation := harnessRepoWrite
 	if remove {
 		operation = harnessRepoDelete
 	}
 	repo, err := run.evsAdmit(ctx, request, place, operation)
+	if err != nil {
+		return nil, nil, err
+	}
+	content, err := request.content(run.settings.EvsFileByteCount)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -270,31 +257,16 @@ func goAppEvsWriteCall(ctx context.Context, run *goAppRun, request *goAppRequest
 	}
 	if !remove {
 		scanner, err := NewRedactor(rand.Reader)
-		if err != nil || 0 < len(scanner.Scan(request.content)) {
+		if err != nil || 0 < len(scanner.Scan(content)) {
 			return nil, nil, newGoAppError(GoAppCodeRefused, "the file holds what reads as a secret, which a shared folder never takes", err)
 		}
 	}
 	write := &EvsWriteArgs{Path: place.path, Remove: remove, AgentId: run.writeAgentId(), Tainted: run.harness.Tainted(), LimitedUse: run.harness.LimitedUse()}
-	if !remove {
-		write.Content, write.Size = bytes.NewReader(request.content), int64(len(request.content))
-	}
 	if !goAppEvsBase(write, args.Version) {
 		return nil, nil, newGoAppError(GoAppCodeInvalid, "that is no version of a file", nil)
 	}
 	version := ""
-	result, err := repo.Write(ctx, write)
-	if errors.Is(err, ErrEvsGitRef) && write.IfBaseVersion != nil && !write.LimitedUse {
-		// a folder kept as a git repository: one commit
-		atTip := &EvsWriteAtTipArgs{Path: place.path, BaseVersion: *write.IfBaseVersion, Remove: remove,
-			Message: path.Base(place.path) + ", by the Go app " + run.name, AgentLabel: run.name, AgentId: write.AgentId, Tainted: write.Tainted}
-		if !remove {
-			atTip.Content = bytes.NewReader(request.content)
-		}
-		var committed *EvsWriteAtTipResult
-		if committed, err = repo.WriteAtTip(ctx, atTip); err == nil {
-			result = &EvsWriteResult{PathVersion: committed.PathVersion}
-		}
-	}
+	result, err := writeGoAppEvsFile(ctx, repo, write, content, path.Base(place.path)+", by the Go app "+run.name, run.name)
 	if err == nil {
 		version = goAppEvsWritten(result)
 		if result.Queued != nil && !write.Tainted {
@@ -307,9 +279,7 @@ func goAppEvsWriteCall(ctx context.Context, run *goAppRun, request *goAppRequest
 	if err != nil {
 		return nil, nil, err
 	}
-	return &struct {
-		Version string `json:"version"`
-	}{Version: version}, nil, nil
+	return &wire.EvsVersionResult{Version: version}, nil, nil
 }
 
 // The agent that a write names: the one whose run this is, none for the person's own Go app.

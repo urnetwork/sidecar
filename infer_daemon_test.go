@@ -14,6 +14,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -266,12 +267,53 @@ func TestDaemonModelsPullFollowsAndAnswersOnce(t *testing.T) {
 	}
 }
 
+// A pull is followed for as long as it takes: the daemon's bound on a request, 30 s, stands still while a chunk is
+// slow, so the follower hears the end instead of a timeout with the download still going.
+func TestDaemonModelsPullOutlastsTheRequestBound(t *testing.T) {
+	world := newTestInferDownloadWorld(t, 3*4096+5, 4096)
+	world.settings.ModelChunkFetchConcurrency = 1
+	asked, serve := make(chan struct{}), make(chan struct{})
+	reached := sync.OnceFunc(func() { close(asked) })
+	world.setGate(func(request string) {
+		if request == "api chunk 1" {
+			reached()
+			<-serve
+		}
+	})
+	pulls := newTestDaemonInferPulls(t, world)
+	daemon := newDispatchTestDaemon(t)
+	clock := newPresenceActTestClock()
+	daemon.clock = clock
+	type outcome struct {
+		reply    any
+		err      error
+		timedOut bool
+	}
+	outcomes := make(chan outcome, 1)
+	go func() {
+		reply, err, timedOut := daemon.runBounded(func(ctx context.Context) (any, error) {
+			return daemonModelsPull(ctx, pulls, (&testInferDaemonFollower{}).call(), &DaemonModelsPullParams{Name: "local-test-model-off", Follow: true})
+		})
+		outcomes <- outcome{reply: reply, err: err, timedOut: timedOut}
+	}()
+	<-asked
+	clock.advance(time.Hour)
+	close(serve)
+	finished := <-outcomes
+	if finished.timedOut || finished.err != nil {
+		t.Fatalf("a slow pull timed out: %v, %v", finished.timedOut, finished.err)
+	}
+	if reply := finished.reply.(*DaemonModelsPullReply); reply.State != DaemonModelsPullDone || reply.Error != nil {
+		t.Errorf("the slow pull answered %+v", reply)
+	}
+}
+
 // A chunk that fails its check every time stops the pull with download_corrupt naming it, which the reply carries.
 func TestDaemonModelsPullReportsCorruptChunk(t *testing.T) {
 	world := newTestInferDownloadWorld(t, 3*4096+5, 4096)
 	world.settings.ModelChunkFetchConcurrency = 1
 	world.setAnswer(func(asked string, attempt int) testInferDownloadAnswer {
-		if asked == "api chunk 1" || asked == "hub chunk 1" {
+		if asked == "api chunk 1" {
 			return testInferDownloadAlter
 		}
 		return testInferDownloadServe

@@ -37,10 +37,13 @@ func (self *harnessAgent) failureChoice(ctx context.Context, failure *InferError
 	if failure.Code == InferErrorPlanLimit {
 		return self.planLimitChoice(ctx, failure)
 	}
+	if failure.Code == InferErrorModelRefused && failure.Reason == string(ComputeModelRuleToConfirm) {
+		return self.settingsChoice(ctx, failure)
+	}
 	if providerKeyStopped(failure) {
 		return self.providerKeyChoice(ctx, failure)
 	}
-	stop := &harnessRunEnd{stopReason: HarnessStopError, errorMessage: failure.Error()}
+	stop := &harnessRunEnd{stopReason: HarnessStopError, errorMessage: failure.Error(), cause: failure}
 	watched := self.harness.ui.Attached(self.run.Id())
 	if !watched && (!failure.MaybeCharged() || self.harness.trialSettings != nil) {
 		return false, stop

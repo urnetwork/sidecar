@@ -176,6 +176,10 @@ func (self *gkmGroupManager) rotateInFlow(ctx context.Context, cause GkmCause) (
 			// delivery brings its key
 			return nil, fmt.Errorf("%w: generation %d is held without its key", ErrGkmKeyMissing, top.generation.Rotate.GetGeneration())
 		}
+		// the new generation's link opens the one below it to every holder at this state
+		if err := self.checkRecordsLog(state); err != nil {
+			return nil, err
+		}
 		parent := top.generation.Rotate
 		// R1, R2: this state is at or past the generation it rotates from, or, for a moved repo's ladder generation,
 		// whose pin lies in the source store's log, at or past the form's pin (movedFloor)

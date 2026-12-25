@@ -583,7 +583,8 @@ func (self *AclEngine) AllowRoute(source AclSubject, address netip.Addr, ipProto
 
 // Whether the subject may send to or listen on mail:<alias> (§15.10): a send or listen grant whose aliases take it.
 // Rows carry no alias, so a rule the device holds no detail of takes none. mail:autogroup:self takes only an address
-// that is the subject's own (AclState.ownsMailAddress).
+// that is the subject's own (AclState.ownsMailAddress), and mail:autogroup:groups only one that leads to a group's inbox
+// (AclState.leadsToMailGroup).
 func (self *AclEngine) AllowAlias(subject AclSubject, action protocol.AclAction, address AclMailAddress, now time.Time) AclDecision {
 	installed := self.installed.Load()
 	if installed == nil {
@@ -611,18 +612,34 @@ func (self *AclEngine) HonorsMailcfgRecord(creatorSidecarId Id, address AclMailA
 	return installed.allowAlias(&resolved, nowMs, protocol.AclAction_ACL_ACTION_LISTEN, &address).Allowed
 }
 
+// Whether any rule gives the sidecar some mail address at all, by one name or by where an address leads: false where
+// everything mail_config_write.go would make for it is refused. False while no state is installed.
+func (self *AclEngine) holdsMailRule(sidecarId Id, now time.Time) bool {
+	installed := self.installed.Load()
+	if installed == nil {
+		return false
+	}
+	nowMs := self.checkMs(now)
+	subject := AclSidecarSubject(sidecarId)
+	resolved := installed.state.resolve(&subject, nowMs)
+	return installed.state.resolvedResourceDecision(&resolved, nowMs, protocol.AclAction_ACL_ACTION_LISTEN, func(rule *aclRule) bool {
+		local := installed.localRules[rule.index]
+		return rule.mailSend && local != nil && 0 < len(local.Aliases)
+	}).Allowed
+}
+
 // AllowAlias for a subject already resolved.
 func (self *aclEngineInstall) allowAlias(resolved *aclResolved, nowMs int64, action protocol.AclAction, address *AclMailAddress) AclDecision {
 	concrete := AclResource{Kind: AclResourceMail, Name: address.Alias}
-	own := self.state.ownsMailAddress(resolved, address)
+	own, group := self.state.ownsMailAddress(resolved, address), self.state.leadsToMailGroup(resolved, address)
 	return self.state.resolvedResourceDecision(resolved, nowMs, action, func(rule *aclRule) bool {
 		local := self.localRules[rule.index]
 		if !rule.mailSend || local == nil {
 			return false
 		}
 		for _, pattern := range local.Aliases {
-			if pattern == aclMailOwnName {
-				if own {
+			if pattern == aclMailOwnName || pattern == aclMailGroupsName {
+				if pattern == aclMailOwnName && own || pattern == aclMailGroupsName && group {
 					return true
 				}
 				continue
@@ -720,7 +737,7 @@ func (self *AclEngine) Check(subject AclSubject, action protocol.AclAction, reso
 			return answer(state.MayPublish(subject, resource.Name, time.UnixMilli(nowMs)))
 		}
 	case AclResourceMail:
-		// no caller of Check says where the alias leads, so mail:autogroup:self is not answered here
+		// no caller of Check says where the alias leads, so neither mail:autogroup:self nor :groups is answered here
 		return answer(self.AllowAlias(subject, action, AclMailAddress{Alias: resource.Name}, now))
 	case AclResourceIp:
 		if action == protocol.AclAction_ACL_ACTION_ROUTE {
@@ -1043,8 +1060,29 @@ func (self *AclState) ownsMailAddress(subject *aclResolved, address *AclMailAddr
 	if err != nil || ownerMemberId == (Id{}) || subject.owner != ownerMemberId {
 		return false
 	}
-	if slices.Contains(mailAdminLocalParts, address.Alias) {
-		return address.InScope || subject.sidecar.autogroups&aclAutogroupBit(protocol.AclAutogroup_ACL_AUTOGROUP_ADMIN) != 0
+	return address.InScope && slices.Contains(mailAdminLocalParts, address.Alias) || subject.holdsMailName(address.Alias)
+}
+
+// Whether the address leads to a group's inbox, what mail:autogroup:groups takes, and its name is one the subject may
+// hold. Whom the rule names decides who that is: an Owner's or Admin's devices, in the default policies. A group's
+// address is written before its repo is made (MailRepos.CreateGroup), so one that leads to a repo the state does not hold
+// is taken too: no mail reaches it, and it leads to nobody's mailbox.
+func (self *AclState) leadsToMailGroup(subject *aclResolved, address *AclMailAddress) bool {
+	if subject.deny != 0 || subject.sidecar == nil || address.MailboxRepoId == (Id{}) {
+		return false
 	}
-	return !IsReservedMailLocalPart(address.Alias)
+	repo := self.Repo(address.MailboxRepoId)
+	if repo != nil && (!AclRepoIsInbox(repo) || !aclRepoRowStands(repo)) {
+		return false
+	}
+	return subject.holdsMailName(address.Alias)
+}
+
+// Whether a name of the network's zone is one the subject may hold (§15.8): admin's (mailAdminLocalParts) are an Owner's
+// or Admin's, and the other reserved ones nobody's.
+func (self *aclResolved) holdsMailName(alias string) bool {
+	if slices.Contains(mailAdminLocalParts, alias) {
+		return self.sidecar.autogroups&aclAutogroupBit(protocol.AclAutogroup_ACL_AUTOGROUP_ADMIN) != 0
+	}
+	return !IsReservedMailLocalPart(alias)
 }

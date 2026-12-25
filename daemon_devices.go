@@ -5,6 +5,7 @@
 // remote-mode app's control calls reach (CORE-M8-03, D-SDK-30).
 //
 //	devices.list      Devices(): this member's admitted sidecars, this one first
+//	devices.waiting   WaitingDevices(): the devices this member set up that wait to be let in, which api lists
 //	devices.preview   PreviewDeviceRevoke: the plan a person reads, of a device named by its sidecar_id or its config
 //	                  device name; signs nothing
 //	devices.revoke    RevokeDevice of a previewed plan: a Confirm method, so it runs only from a control call whose
@@ -38,6 +39,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -47,8 +49,12 @@ import (
 const (
 	// ur devices.
 	DaemonMethodDevicesList = "devices.list"
+	// ur devices, for the ones that wait to be let in.
+	DaemonMethodDevicesWaiting = "devices.waiting"
 	// ur devices revoke, before the person confirms.
 	DaemonMethodDevicesPreview = "devices.preview"
+	// Beside the plan: whether the removal would leave notes or settings behind that the person may keep.
+	DaemonMethodDevicesKeep = "devices.keep"
 	// ur devices revoke, confirmed.
 	DaemonMethodDevicesRevoke = "devices.revoke"
 	// ur approve <proposal_id>, before the person confirms.
@@ -83,6 +89,8 @@ type DaemonDevice struct {
 	// It can answer this member's approvals. An older daemon leaves it out.
 	CanApprove bool   `json:"can_approve,omitempty"`
 	State      string `json:"state"`
+	// MemberDevice.RevokeReason. An older daemon leaves it out.
+	RevokeReason string `json:"revoke_reason,omitempty"`
 	// In milliseconds since the epoch; 0 for none seen.
 	AdmittedAtMs int64 `json:"admitted_at_ms,omitempty"`
 	LastChangeMs int64 `json:"last_change_ms,omitempty"`
@@ -96,6 +104,15 @@ type DaemonDevicesListParams struct {
 // devices.list's reply.
 type DaemonDevicesListReply struct {
 	Devices []*DaemonDevice `json:"devices"`
+	// The devices this one removed of which something is still being saved: see DeviceRevokesSaving.
+	Saving []Id `json:"saving,omitempty"`
+	// Those whose notes and settings the person kept in vain: see DeviceRevokesNotKept.
+	NotKept []Id `json:"not_kept,omitempty"`
+}
+
+// devices.waiting's reply. Its params are devices.list's.
+type DaemonDevicesWaitingReply struct {
+	Devices []*SidecarWaitingDevice `json:"devices"`
 }
 
 // One row of a plan.
@@ -141,12 +158,35 @@ type DaemonDevicesPreviewReply struct {
 	Refusal *DaemonDeviceRefusal    `json:"refusal,omitempty"`
 }
 
+// devices.keep's params.
+type DaemonDevicesKeepParams struct {
+	Network string `json:"network,omitempty"`
+	PlanId  Id     `json:"plan_id"`
+}
+
+// devices.keep's reply: when the device last changed the notes and the settings that count now, in milliseconds since
+// the epoch, 0 for one it leaves as it is. Both 0 where there is nothing to ask: see DeviceRevokeKeep.
+type DaemonDevicesKeepReply struct {
+	MemoryMs int64 `json:"memory_ms,omitempty"`
+	ConfigMs int64 `json:"config_ms,omitempty"`
+}
+
 // devices.revoke's params.
 type DaemonDevicesRevokeParams struct {
 	Network string `json:"network,omitempty"`
 	PlanId  Id     `json:"plan_id"`
 	// The plan's key items the person left selected, each in hex.
 	RevokeKeyIds []string `json:"revoke_key_ids,omitempty"`
+	// The person's answer to devices.keep: keep the device's notes and settings.
+	Keep bool `json:"keep,omitempty"`
+}
+
+// What a removal that keeps the device's notes and settings kept: see DeviceRevokeKept.
+type DaemonDeviceRevokeKept struct {
+	Memory   bool     `json:"memory,omitempty"`
+	Config   bool     `json:"config,omitempty"`
+	Saving   bool     `json:"saving,omitempty"`
+	SetAgain []string `json:"set_again,omitempty"`
 }
 
 // devices.revoke's reply.
@@ -160,8 +200,12 @@ type DaemonDevicesRevokeReply struct {
 	// The keys whose KeyRevoke the act signed, each in hex.
 	RevokedKeyIds []string `json:"revoked_key_ids,omitempty"`
 	// The statements are signed and kept, and a post's answer was lost: they go again with the same bytes.
-	Pending bool                 `json:"pending,omitempty"`
-	Refusal *DaemonDeviceRefusal `json:"refusal,omitempty"`
+	Pending bool `json:"pending,omitempty"`
+	// The vault was read to its end before the removal: see DeviceRevocation.VaultRead.
+	VaultRead bool `json:"vault_read,omitempty"`
+	// What was kept of the device's notes and settings where the call said Keep: see DeviceRevokeKept.
+	Kept    *DaemonDeviceRevokeKept `json:"kept,omitempty"`
+	Refusal *DaemonDeviceRefusal    `json:"refusal,omitempty"`
 }
 
 // devices.proposal's and devices.cosign's params.
@@ -241,6 +285,7 @@ func daemonDevicesOf(devices []MemberDevice) []*DaemonDevice {
 			Ephemeral:    device.Ephemeral,
 			CanApprove:   device.CanApprove,
 			State:        device.State,
+			RevokeReason: device.RevokeReason,
 			AdmittedAtMs: daemonDevicesMs(device.AdmittedAt),
 			LastChangeMs: daemonDevicesMs(device.LastChange),
 		})
@@ -315,23 +360,31 @@ func daemonDevicesTarget(running *Sidecar, device string) (Id, error) {
 }
 
 // The plan and the selected keys devices.revoke's params name, as devices.revoke and devices.revoke.begin take them.
-func daemonDevicesRevokeArgs(call *DaemonCall) (Id, [][]byte, error) {
+func daemonDevicesRevokeArgs(call *DaemonCall) (*DaemonDevicesRevokeParams, [][]byte, error) {
 	params := &DaemonDevicesRevokeParams{}
 	if err := decodeDaemonDevicesParams(call, params); err != nil {
-		return Id{}, nil, err
+		return nil, nil, err
 	}
 	if params.PlanId == (Id{}) {
-		return Id{}, nil, errDaemonDevicesParams
+		return nil, nil, errDaemonDevicesParams
 	}
 	revokeKeyIds := make([][]byte, 0, len(params.RevokeKeyIds))
 	for _, keyIdText := range params.RevokeKeyIds {
 		keyId, err := hex.DecodeString(keyIdText)
 		if err != nil || len(keyId) == 0 {
-			return Id{}, nil, errDaemonDevicesParams
+			return nil, nil, errDaemonDevicesParams
 		}
 		revokeKeyIds = append(revokeKeyIds, keyId)
 	}
-	return params.PlanId, revokeKeyIds, nil
+	return params, revokeKeyIds, nil
+}
+
+// The removal params ask for, on the person's confirmation.
+func daemonDevicesRevoke(ctx context.Context, running *Sidecar, params *DaemonDevicesRevokeParams, revokeKeyIds [][]byte, check SidecarPresenceCheck) (*DeviceRevocation, error) {
+	if params.Keep {
+		return running.RevokeDeviceKeeping(ctx, params.PlanId, revokeKeyIds, SidecarActConfirmed, check)
+	}
+	return running.RevokeDevicePlan(ctx, params.PlanId, revokeKeyIds, SidecarActConfirmed, check)
 }
 
 // What RevokeDevicePlan did as devices.revoke's reply carries it, and devices.revoke.finish's: §5.6's refusal and a
@@ -346,6 +399,10 @@ func NewDaemonDevicesRevokeReply(revocation *DeviceRevocation, err error) (*Daem
 			reply.RevokedKeyIds = append(reply.RevokedKeyIds, hex.EncodeToString(keyId))
 		}
 		reply.Pending = revocation.Pending
+		reply.VaultRead = revocation.VaultRead
+		if kept := revocation.Kept; kept != nil {
+			reply.Kept = &DaemonDeviceRevokeKept{Memory: kept.Memory, Config: kept.Config, Saving: kept.Saving, SetAgain: slices.Clone(kept.SetAgain)}
+		}
 	}
 	switch refusal := daemonDeviceRefusal(err); {
 	case refusal != nil:
@@ -403,7 +460,26 @@ func DaemonDevicesMethods(daemon *Daemon) []*DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				return &DaemonDevicesListReply{Devices: daemonDevicesOf(devices)}, nil
+				reply := &DaemonDevicesListReply{Devices: daemonDevicesOf(devices)}
+				// the list stands without it
+				reply.Saving, _ = call.Sidecar.DeviceRevokesSaving()
+				reply.NotKept, _ = call.Sidecar.DeviceRevokesNotKept()
+				return reply, nil
+			},
+		},
+		{
+			Name:    DaemonMethodDevicesWaiting,
+			Network: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				params := &DaemonDevicesListParams{}
+				if err := decodeDaemonDevicesParams(call, params); err != nil {
+					return nil, err
+				}
+				devices, err := call.Sidecar.WaitingDevices(ctx)
+				if err != nil {
+					return nil, err
+				}
+				return &DaemonDevicesWaitingReply{Devices: devices}, nil
 			},
 		},
 		{
@@ -436,16 +512,35 @@ func DaemonDevicesMethods(daemon *Daemon) []*DaemonMethod {
 			},
 		},
 		{
+			Name:    DaemonMethodDevicesKeep,
+			Network: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				params := &DaemonDevicesKeepParams{}
+				if err := decodeDaemonDevicesParams(call, params); err != nil {
+					return nil, err
+				}
+				keep, err := call.Sidecar.DeviceRevokeKeep(ctx, params.PlanId)
+				if err != nil {
+					return nil, err
+				}
+				reply := &DaemonDevicesKeepReply{}
+				if keep != nil {
+					reply.MemoryMs, reply.ConfigMs = keep.MemoryMillis, keep.ConfigMillis
+				}
+				return reply, nil
+			},
+		},
+		{
 			Name:    DaemonMethodDevicesRevoke,
 			Network: true,
 			Confirm: true,
 			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
-				planId, revokeKeyIds, err := daemonDevicesRevokeArgs(call)
+				params, revokeKeyIds, err := daemonDevicesRevokeArgs(call)
 				if err != nil {
 					return nil, err
 				}
 				// Confirm let only a confirmed control call here; the origin says so to the act, which checks it again
-				return NewDaemonDevicesRevokeReply(call.Sidecar.RevokeDevicePlan(ctx, planId, revokeKeyIds, SidecarActConfirmed, daemon.PresencePrompt(call.Sidecar)))
+				return NewDaemonDevicesRevokeReply(daemonDevicesRevoke(ctx, call.Sidecar, params, revokeKeyIds, daemon.PresencePrompt(call.Sidecar)))
 			},
 		},
 		{
@@ -453,15 +548,15 @@ func DaemonDevicesMethods(daemon *Daemon) []*DaemonMethod {
 			Network: true,
 			Confirm: true,
 			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
-				planId, revokeKeyIds, err := daemonDevicesRevokeArgs(call)
+				params, revokeKeyIds, err := daemonDevicesRevokeArgs(call)
 				if err != nil {
 					return nil, err
 				}
 				running := call.Sidecar
-				act, step, err := daemon.heldActs().begin(ctx, call, daemonPresenceKindDevicesRevoke, "plan/"+planId.String(),
+				act, step, err := daemon.heldActs().begin(ctx, call, daemonPresenceKindDevicesRevoke, "plan/"+params.PlanId.String(),
 					func(ctx context.Context, act *daemonPresenceAct) (any, error) {
 						// held before it signs: the app's evidence over the act's bytes is the second call's
-						return running.RevokeDevicePlan(ctx, planId, revokeKeyIds, SidecarActConfirmed, act.check())
+						return daemonDevicesRevoke(ctx, running, params, revokeKeyIds, act.check())
 					})
 				if err != nil {
 					return nil, err

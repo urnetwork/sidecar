@@ -169,7 +169,7 @@ func TestMailSentPictureRefusals(t *testing.T) {
 	}{
 		"nothing":          {nil, settings},
 		"a page":           {[]byte("<html><script>"), settings},
-		"a drawing":        {[]byte("<svg xmlns='http://www.w3.org/2000/svg'/>"), settings},
+		"a drawing":        {[]byte("<svg xmlns='http://svg.example/2000'/>"), settings},
 		"half a picture":   {small[:len(small)/2], settings},
 		"a vast one":       {testMailSentVastPng(t, 1<<20, 1<<20), settings},
 		"a vaster one":     {testMailSentVastPng(t, 1<<31-1, 1<<31-1), settings},

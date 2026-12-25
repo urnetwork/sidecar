@@ -53,6 +53,7 @@ import (
 	"fmt"
 	"hash"
 	"io"
+	"math"
 	"slices"
 	"sync"
 	"time"
@@ -251,6 +252,10 @@ type ProgramShareView struct {
 	Created      time.Time `json:"created"`
 	// Its newest version.
 	EntryId Id `json:"entry_id"`
+	// Empty for a share that is served, else ProgramStateOffUnchecked: what the device UncheckedDevice names wrote
+	// of it was not checked, so it is served to nobody, and sharing the program again makes a new link.
+	State           string `json:"state,omitempty"`
+	UncheckedDevice string `json:"unchecked_device,omitempty"`
 }
 
 // What Unshare and UnshareAll revoked.
@@ -1091,7 +1096,8 @@ func (self *ProgramShares) Shares(ctx context.Context, programId Id) ([]*Program
 	mode, modeErr := self.policy()
 	entries := catalog.entries()
 	views := []*ProgramShareView{}
-	for _, tips := range catalog.tips() {
+	stops := catalog.stops()
+	for shareId, tips := range catalog.tips() {
 		head := programCommunityShareHeadOf(entries, tips)
 		if head == nil {
 			if len(tips) != 1 {
@@ -1115,7 +1121,12 @@ func (self *ProgramShares) Shares(ctx context.Context, programId Id) ([]*Program
 				audienceNow = ProgramShareAudienceNameAnyone
 			}
 		}
+		state, uncheckedDevice := "", ""
+		if stop := stops[shareId]; stop != nil {
+			warning, audienceNow, state, uncheckedDevice = "", "", ProgramStateOffUnchecked, stop.writer.String()
+		}
 		views = append(views, &ProgramShareView{Warning: warning, Audience: programShareAudienceName(head.audience), AudienceNow: audienceNow,
+			State: state, UncheckedDevice: uncheckedDevice,
 			ShareId: ProgramShareIdText(body.GetShareId()), ProgramId: recordIdOf(body.GetProgramId()), Host: body.GetHost(),
 			History: body.GetHistory(), AgentxSha256: hex.EncodeToString(body.GetAgentxSha256()), AgentxSize: body.GetAgentxSize(),
 			Created: time.UnixMilli(body.GetCreatedMillis()).UTC(), EntryId: head.version.entryId,
@@ -1281,8 +1292,16 @@ func (self *ProgramShares) rewrite(ctx context.Context, matches func(body *proto
 
 // One kind-60 version in the vault or the writer's journal.
 type programShareVersion struct {
-	programCommunityShareVersion
-	leaf [sha256.Size]byte
+	entryId Id
+	// nil where the version is erased or expired, or its body does not read
+	body     *protocol.ProgramShareBody
+	leaf     [sha256.Size]byte
+	actionId []byte
+	writer   Id
+	// When it reached the vault, past every other for one still in the writer's journal.
+	pushTimeMillis int64
+	// Its writer's right was not judged: it may stop its share and never serves it (record_unchecked.go).
+	unchecked bool
 }
 
 // The member's kind-60 versions, as programScheduleCatalog holds kind 59's.
@@ -1310,36 +1329,74 @@ func (self *programShareCatalog) holds(shareId []byte) bool {
 }
 
 // The versions whose bodies read, by entry id, as a serving device reads a share's line from them.
-func (self *programShareCatalog) entries() map[Id]*programCommunityShareVersion {
-	entries := map[Id]*programCommunityShareVersion{}
+func (self *programShareCatalog) entries() map[Id]*programShareVersion {
+	entries := map[Id]*programShareVersion{}
 	for _, version := range self.versions {
-		if version.body != nil {
-			entries[version.entryId] = &version.programCommunityShareVersion
+		if version.body != nil && entries[version.entryId] == nil {
+			entries[version.entryId] = version
 		}
 	}
 	return entries
 }
 
+// The versions the shares' lines are read from, and those that can only stop their own share.
+func (self *programShareCatalog) lines() (line []*programShareVersion, loose []*programShareVersion) {
+	return recordVersionLines(self.versions, func(version *programShareVersion) recordVersionLink {
+		return recordVersionLink{entryId: version.entryId, replaces: recordIdOf(version.body.GetReplaces()), unchecked: version.unchecked}
+	})
+}
+
 // Each share's unreplaced versions, by share id as a string; a version whose body does not read names no share and is
-// left out.
-func (self *programShareCatalog) tips() map[string][]*programCommunityShareVersion {
+// left out. A share this device holds only versions of that were not judged has those as its tips, and stops names it.
+func (self *programShareCatalog) tips() map[string][]*programShareVersion {
+	line, loose := self.lines()
+	tips := programShareTips(line)
+	for shareId, versions := range programShareTips(loose) {
+		if len(tips[shareId]) == 0 {
+			tips[shareId] = versions
+		}
+	}
+	return tips
+}
+
+// The versions that no other version replaces, by share.
+func programShareTips(versions []*programShareVersion) map[string][]*programShareVersion {
 	replaced := map[Id]bool{}
 	seen := map[Id]bool{}
-	for _, version := range self.versions {
+	for _, version := range versions {
 		if version.body != nil && len(version.body.GetReplaces()) == len(Id{}) {
 			replaced[recordIdOf(version.body.GetReplaces())] = true
 		}
 	}
-	tips := map[string][]*programCommunityShareVersion{}
-	for _, version := range self.versions {
+	tips := map[string][]*programShareVersion{}
+	for _, version := range versions {
 		if version.body == nil || len(version.body.GetShareId()) == 0 || seen[version.entryId] || replaced[version.entryId] {
 			continue
 		}
 		seen[version.entryId] = true
 		key := string(version.body.GetShareId())
-		tips[key] = append(tips[key], &version.programCommunityShareVersion)
+		tips[key] = append(tips[key], version)
 	}
 	return tips
+}
+
+// The version that stops each share a version not judged stops, by share id as a string: the newest of such versions,
+// unless the share's own newest came after it.
+func (self *programShareCatalog) stops() map[string]*programShareVersion {
+	line, loose := self.lines()
+	newest := map[string]int64{}
+	for _, version := range line {
+		key := string(version.body.GetShareId())
+		newest[key] = max(newest[key], version.pushTimeMillis)
+	}
+	stops := map[string]*programShareVersion{}
+	for _, version := range loose {
+		key := string(version.body.GetShareId())
+		if held := stops[key]; len(key) != 0 && newest[key] <= version.pushTimeMillis && (held == nil || held.pushTimeMillis < version.pushTimeMillis) {
+			stops[key] = version
+		}
+	}
+	return stops
 }
 
 // The member's kind-60 versions in the vault and the writer's journal, with whether the view is complete, as
@@ -1363,7 +1420,7 @@ func programShareVersions(ctx context.Context, record *SidecarRecord, vaultId Id
 		writer := record.writer.sidecarId
 		disputed := programScheduleDisputed(log, writer, journal)
 		catalog.complete = len(disputed) == 0 && programScheduleChainsComplete(log, writer, journal)
-		for _, entry := range log.ordered {
+		for _, entry := range log.shownWithLock() {
 			if entry.Kind() != RecordKindProgramShare {
 				continue
 			}
@@ -1371,9 +1428,11 @@ func programShareVersions(ctx context.Context, record *SidecarRecord, vaultId Id
 				catalog.complete = false
 				continue
 			}
-			version := &programShareVersion{leaf: entry.Leaf, programCommunityShareVersion: programCommunityShareVersion{
-				entryId: entry.EntryId, actionId: bytes.Clone(entry.Header.Header.GetActionId()),
-			}}
+			version := &programShareVersion{
+				entryId: entry.EntryId, leaf: entry.Leaf, actionId: bytes.Clone(entry.Header.Header.GetActionId()),
+				writer: recordIdOf(entry.Header.Header.GetWriterSidecarId()), pushTimeMillis: entry.PushTimeMillis,
+				unchecked: entry.Right != RecordEntryRightJudged,
+			}
 			if entry.State == RecordEntryLive && !entry.BodyInvalid && len(entry.Body) != 0 {
 				body := &protocol.ProgramShareBody{}
 				if proto.Unmarshal(entry.Body, body) == nil {
@@ -1449,9 +1508,10 @@ func programSharePending(record *SidecarRecord, vaultId Id, journal *programJour
 		if err != nil {
 			return nil, fmt.Errorf("%w: a share journal entry's body", ErrRecordChainCorrupt)
 		}
-		versions = append(versions, &programShareVersion{leaf: sealed.Leaf, programCommunityShareVersion: programCommunityShareVersion{
-			entryId: sealed.EntryId, body: body, actionId: bytes.Clone(header.Header.GetActionId()),
-		}})
+		versions = append(versions, &programShareVersion{
+			entryId: sealed.EntryId, body: body, leaf: sealed.Leaf, actionId: bytes.Clone(header.Header.GetActionId()),
+			writer: writer.sidecarId, pushTimeMillis: math.MaxInt64,
+		})
 	}
 	return versions, nil
 }

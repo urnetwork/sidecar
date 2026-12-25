@@ -42,14 +42,17 @@ type sessionClaimError struct {
 	cause error
 }
 
+// The general refusal's text, which leaves the cause out.
 func (self *sessionClaimError) Error() string {
 	return ErrSessionClaimUnavailable.Error()
 }
 
+// Matches ErrSessionClaimUnavailable.
 func (self *sessionClaimError) Is(target error) bool {
 	return target == ErrSessionClaimUnavailable
 }
 
+// The underlying cause.
 func (self *sessionClaimError) Unwrap() error {
 	return self.cause
 }
@@ -249,8 +252,10 @@ type harnessSessionClaims struct {
 
 	stateLock    sync.Mutex
 	observations map[Id]sessionClaimObservation
-	pending      map[*harnessSessionLease]bool
-	drained      chan struct{}
+	// the last session that this device took and gave back, with the claim that stood there before (harness_session_switch.go)
+	givenBack *sessionClaimGivenBack
+	pending   map[*harnessSessionLease]bool
+	drained   chan struct{}
 }
 
 // Count a claim from before its first write through its final release.
@@ -333,7 +338,7 @@ func (self *harnessSessionClaims) heldBy(vault *sessionClaimVault, runId Id, cla
 	now := self.clock.Now()
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if claim == nil || claim.Released {
+	if claim == nil || claim.Released || claim.DurationMillis == sessionClaimBackMillis {
 		delete(self.observations, runId)
 		return Id{}
 	}
@@ -433,7 +438,7 @@ func (self *harnessSessionClaims) available(ctx context.Context, runId Id, write
 		// it isn't known to have given the session up, or it still has it
 		return false, writerId != (Id{}) && writerId != vault.device, err
 	}
-	return true, sessionWriterAway(claim, writerId, vault.device), nil
+	return true, sessionWriterAway(self.before(claim), writerId, vault.device), nil
 }
 
 // Whether the device that wrote a run, another one than deviceId, never gave its session up, by the claim that is free now, nil for a run

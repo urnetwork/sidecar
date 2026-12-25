@@ -28,7 +28,7 @@
 // the model. With --json, stdout holds the events alone and the view's own lines go to stderr; such a view answers no
 // dialog, which the person answers in another view or the app.
 
-package main
+package cli
 
 import (
 	"bufio"
@@ -315,10 +315,12 @@ func (self *urHarnessView) run(ctx context.Context, client *sidecar.DaemonClient
 	// result followed by /quit gets the same transcript on every line-renderer route.
 	threadFeed := self.threadFeed(ctx)
 	if threadFeed != nil {
-		if review, ok := <-threadFeed; ok {
-			self.notice(urHarnessThreadBadge(review, false))
+		if left, ok := <-threadFeed; ok {
+			self.notice(urHarnessThreadBadge(left, false))
 		}
 	}
+	humanFeed := self.humanFeed(ctx)
+	var asked []*sidecar.HumanInputRequest
 	eventsDone := make(chan error, 1)
 	go func() {
 		eventsDone <- self.events(ctx, client)
@@ -361,12 +363,21 @@ func (self *urHarnessView) run(ctx context.Context, client *sidecar.DaemonClient
 	}
 	for {
 		select {
-		case review, ok := <-threadFeed:
+		case left, ok := <-threadFeed:
 			if !ok {
 				threadFeed = nil
 				continue
 			}
-			self.notice(urHarnessThreadBadge(review, false))
+			self.notice(urHarnessThreadBadge(left, false))
+		case waiting, ok := <-humanFeed:
+			if !ok {
+				humanFeed = nil
+				continue
+			}
+			if urHumanAsksAnew(asked, waiting) {
+				self.notice("An agent asks for private input. Answer it in another terminal: ur secrets answer")
+			}
+			asked = waiting
 		case err := <-eventsDone:
 			return ended(err)
 		case <-self.held:
@@ -675,8 +686,10 @@ func (self *urHarnessView) line(ctx context.Context, input urHarnessInputLine, c
 		return urHarnessContinue, err
 	}
 	if input.question == (sidecar.Id{}) && self.renderer != nil && self.renderer.Dialog() != nil {
+		dialog := self.renderer.Dialog()
 		answer := self.renderer.Answer(ctx, line, self.acker)
 		if answer != nil && answer.Response != nil {
+			self.confirmSettings(ctx, dialog, answer.Response)
 			params := &sidecar.HarnessRespondUiParams{Network: self.network, Agent: agentId, Response: answer.Response}
 			return urHarnessContinue, self.call(ctx, sidecar.HarnessDaemonMethodRespondUi, params, nil)
 		}
@@ -698,7 +711,7 @@ func (self *urHarnessView) line(ctx context.Context, input urHarnessInputLine, c
 		if err != nil {
 			return urHarnessContinue, err
 		}
-		for _, text := range urThreadsLines(review) {
+		for _, text := range urThreadsLines(review, self.threadLeft(ctx)) {
 			self.notice(text)
 		}
 		return urHarnessContinue, nil

@@ -394,6 +394,8 @@ type recoverTestHeads struct {
 	forged    *ConfigHead
 	ladderKey *EvsRepoKey
 	reads     []uint64
+	// How many of the next reads the store doesn't answer.
+	unanswered int
 	// Runs once when recovery first reads a head.
 	beforeFirstRead func()
 }
@@ -403,6 +405,10 @@ func (self *recoverTestHeads) ReadRecoveryHead(ctx context.Context, key *EvsRepo
 	if self.beforeFirstRead != nil {
 		self.beforeFirstRead()
 		self.beforeFirstRead = nil
+	}
+	if 0 < self.unanswered {
+		self.unanswered -= 1
+		return nil, nil, fmt.Errorf("%w: the store has not read version %d yet", ErrConfigHeadUnavailable, configVersion)
 	}
 	if !bytes.Equal(configHeadSha256, testConfigHeadSha256(configVersion)) {
 		return nil, nil, fmt.Errorf("%w: the ref's chain at %d is another", ErrConfigHeadMismatch, configVersion)
@@ -1667,7 +1673,8 @@ func TestRecoveryMembershipHintUsesExplicitMemberClaim(t *testing.T) {
 // A wrong code counts, on the disk before it is compared, whether the member's binding or a recovery under way refuses
 // it. Past five the right one is refused too, until the interval has passed, and a right one clears the count.
 func TestRecoveryCodeTriesAreLimited(t *testing.T) {
-	world := newRecoverTestWorld(t, false)
+	// an owner's recovery waits, where another member's lets the device in at once
+	world := newRecoverTestWorld(t, true)
 	attempts := func() int { return len(world.sidecar.instance.currentDocument().PassAttemptMillis) }
 	try := func(words string, want error) {
 		t.Helper()

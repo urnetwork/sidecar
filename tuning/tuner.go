@@ -27,6 +27,8 @@ var (
 	ErrChanged = errors.New("the model, the Harness or the tasks changed since. Start a new tuning")
 	// No price, no limit, or one of the wrong kind.
 	ErrLimitNeeded = errors.New("a limit is needed: money where calls are charged, a number of runs where they aren't")
+
+	errPriceUnknown = fmt.Errorf("%w. This model's price isn't known", ErrLimitNeeded)
 )
 
 // What a tuner needs of the core. A test plays both parts by script.
@@ -47,10 +49,10 @@ type TunerArgs struct {
 	// A folder of ur's own on this computer, for the runs' throwaway folders. Nobody else puts anything there.
 	Folder string
 	Tasks  *bench.Set
-	// ur's version and its release channel, which a result names.
-	Version, Channel string
-	Settings         *Settings
-	Clock            sidecar.Clock
+	// ur's version, which a result names.
+	Version  string
+	Settings *Settings
+	Clock    sidecar.Clock
 	// Held by the one tuning that runs on this computer, over every network ur serves.
 	Slot *Slot
 }
@@ -59,6 +61,9 @@ type TunerArgs struct {
 type Slot struct {
 	stateLock sync.Mutex
 	taken     bool
+	// who waits for it, each called once
+	waiting map[int]func()
+	next    int
 }
 
 // Takes the slot, or answers false.
@@ -72,11 +77,39 @@ func (self *Slot) take() bool {
 	return true
 }
 
-// Gives it back.
+// Gives it back, and tells who waits for it.
 func (self *Slot) give() {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.taken = false
+	for id, free := range self.waiting {
+		delete(self.waiting, id)
+		go free()
+	}
+}
+
+// Calls free once the slot is free, at once where it is, and never under the caller's lock. stop answers whether that
+// was still to come.
+func (self *Slot) whenFree(free func()) (stop func() (stopped bool)) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if !self.taken {
+		go free()
+		return func() bool { return false }
+	}
+	if self.waiting == nil {
+		self.waiting = map[int]func(){}
+	}
+	id := self.next
+	self.next++
+	self.waiting[id] = free
+	return func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		_, waits := self.waiting[id]
+		delete(self.waiting, id)
+		return waits
+	}
 }
 
 // The tunings of one Sidecar on this computer. Safe for concurrent use.
@@ -92,12 +125,12 @@ type Tuner struct {
 	ledgers map[sidecar.Id]*ledger
 	// the one that runs, and how it is stopped
 	running *playing
-	// the ones that go on by themselves once a plan serves again
+	// the ones that go on by themselves: once a plan serves again, another tuning stands, or this computer can write
 	waits  map[sidecar.Id]func() (stopped bool)
 	closed bool
-	// the person left the app (Leave), and the tuning that goes on once they are back, nil for none
-	away   bool
-	awayId *sidecar.Id
+	// the person left the app (Leave), and the tunings that go on once they are back, one after the other
+	away    bool
+	awayIds []sidecar.Id
 	// closed and replaced at each change a surface may show
 	changed  chan struct{}
 	revision uint64
@@ -105,11 +138,15 @@ type Tuner struct {
 
 // A tuning that runs now.
 type playing struct {
-	id   sidecar.Id
-	stop context.CancelFunc
-	done chan struct{}
-	// closed when the person leaves the app: no further run begins
+	id sidecar.Id
+	// the tries made before it
+	tries int
+	stop  context.CancelFunc
+	done  chan struct{}
+	// closed when the person leaves the app: no further run begins, also once they are back
 	left chan struct{}
+	// ends the wait after which its runs are cut off, nil while the person is here
+	stay func() (stopped bool)
 	// the person stopped it, so it doesn't go on when they are back
 	stopped bool
 }
@@ -214,6 +251,14 @@ func (self *Tuner) Estimate(ctx context.Context, model string) (*Subject, *Estim
 
 // Starts a tuning of model within limit. The person's own act.
 func (self *Tuner) Start(ctx context.Context, model string, limit Limit) (*View, error) {
+	return self.start(ctx, sidecar.NewId(), model, limit)
+}
+
+// Start, as the tuning id, which is a new one.
+func (self *Tuner) start(ctx context.Context, id sidecar.Id, model string, limit Limit) (*View, error) {
+	if _, err := self.ledger(id); err != ErrUnknown {
+		return nil, errors.Join(ErrState, err)
+	}
 	subject, err := self.Subject(ctx, model)
 	if err != nil {
 		return nil, err
@@ -222,8 +267,8 @@ func (self *Tuner) Start(ctx context.Context, model string, limit Limit) (*View,
 		return nil, err
 	}
 	return self.play(func() (*ledger, error) {
-		record := &Record{Id: sidecar.NewId(), Subject: subject, TasksDate: self.args.Tasks.Date, TasksSha256: self.args.Tasks.Sha256,
-			TaskCount: len(self.args.Tasks.Tasks), Version: self.args.Version, Channel: self.args.Channel, Limit: limit, State: StateRunning}
+		record := &Record{Id: id, Subject: subject, TasksDate: self.args.Tasks.Date, TasksSha256: self.args.Tasks.Sha256,
+			TaskCount: len(self.args.Tasks.Tasks), Version: self.args.Version, Limit: limit, State: StateRunning}
 		started, err := newLedger(self.store, record)
 		if err != nil {
 			return nil, err
@@ -238,14 +283,20 @@ func checkLimit(subject *Subject, limit Limit) error {
 	if subject.Charged() != (0 < limit.NanoUsd) || subject.Charged() == (0 < limit.Runs) {
 		return ErrLimitNeeded
 	}
-	if subject.Charged() && (subject.Price == nil || subject.Price.Input <= 0 && subject.Price.Output <= 0) {
-		return fmt.Errorf("%w. This model's price isn't known", ErrLimitNeeded)
+	if !subject.priceKnown() {
+		return errPriceUnknown
 	}
 	return nil
 }
 
 // Goes on with a paused tuning, within a new limit or the old one. The person's own act.
 func (self *Tuner) Go(ctx context.Context, id sidecar.Id, limit *Limit) (*View, error) {
+	return self.goWithin(ctx, id, limit, "")
+}
+
+// Go. waited is the pause of a tuning that goes on by itself, which it still has to be in: whatever the person did
+// meanwhile comes first. Empty for the person's own act.
+func (self *Tuner) goWithin(ctx context.Context, id sidecar.Id, limit *Limit, waited Pause) (*View, error) {
 	kept, err := self.ledger(id)
 	if err != nil {
 		return nil, err
@@ -256,7 +307,11 @@ func (self *Tuner) Go(ctx context.Context, id sidecar.Id, limit *Limit) (*View, 
 			return nil, err
 		}
 	}
-	if err := self.unchanged(ctx, &record); err != nil {
+	subject, err := self.unchanged(ctx, &record)
+	if err == nil && !subject.priceKnown() {
+		err = errPriceUnknown
+	}
+	if err != nil {
 		if errors.Is(err, ErrChanged) && record.State == StatePaused {
 			err = errors.Join(err, kept.update(func(record *Record) { record.State, record.Pause = StateEnded, PauseChanged }))
 			self.notify()
@@ -264,28 +319,34 @@ func (self *Tuner) Go(ctx context.Context, id sidecar.Id, limit *Limit) (*View, 
 		return nil, err
 	}
 	return self.play(func() (*ledger, error) {
-		if state := kept.read().State; state != StatePaused {
-			return nil, fmt.Errorf("%w: it is %s", ErrState, state)
+		if now := kept.read(); now.State != StatePaused || waited != "" && now.Pause != waited {
+			return nil, fmt.Errorf("%w: it is %s", ErrState, now.State)
 		}
 		return kept, kept.update(func(record *Record) {
 			record.State, record.Pause, record.UntilMs = StateRunning, "", 0
 			if limit != nil {
 				record.Limit = *limit
 			}
+			if record.Subject.Charged() == subject.Charged() {
+				// what is left is estimated at today's price
+				priced := *record.Subject
+				priced.Price = subject.Price
+				record.Subject = &priced
+			}
 		})
 	})
 }
 
-// ErrChanged where the tuning's runs and new ones would measure two different things.
-func (self *Tuner) unchanged(ctx context.Context, record *Record) error {
+// The tuning's model as it is now, or ErrChanged where the tuning's runs and new ones would measure two different things.
+func (self *Tuner) unchanged(ctx context.Context, record *Record) (*Subject, error) {
 	subject, err := self.Subject(ctx, record.Subject.Model)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if !record.Subject.same(subject) || record.TasksSha256 != self.args.Tasks.Sha256 || record.Version != self.args.Version {
-		return ErrChanged
+		return nil, ErrChanged
 	}
-	return nil
+	return subject, nil
 }
 
 // Runs the tuning ready prepares, unless another one runs.
@@ -310,12 +371,14 @@ func (self *Tuner) play(ready func() (*ledger, error)) (*View, error) {
 			stop()
 			delete(self.waits, id)
 		}
-		now := &playing{id: id, stop: cancel, done: make(chan struct{}), left: make(chan struct{})}
+		_, tries := kept.spent()
+		now := &playing{id: id, tries: tries, stop: cancel, done: make(chan struct{}), left: make(chan struct{})}
 		if self.away {
 			// asked for just before they left
 			close(now.left)
 		}
-		self.running, self.awayId = now, nil
+		self.running = now
+		self.awayIds = slices.DeleteFunc(self.awayIds, func(away sidecar.Id) bool { return away == id })
 		go self.run(ctx, kept, now)
 		return kept, nil
 	}()
@@ -341,10 +404,13 @@ func (self *Tuner) run(ctx context.Context, kept *ledger, now *playing) {
 			if halt.pause == PauseAway {
 				halt.pause = PauseStopped
 			}
-		case halt.pause != PauseStopped && halt.pause != PauseOutage:
+		case !slices.Contains([]Pause{PauseStopped, PauseAway, PauseOutage, PauseLost}, halt.pause):
 		case now.isLeft():
 			// cut off by the leaving, by the system that took the app's connections, or by the app's closing after it
 			halt.pause = PauseAway
+			if kept.lostAfter(now.tries) {
+				halt.pause = PauseLost
+			}
 		case self.closed:
 			// cut off by the end of the program, which isn't the person's stop
 			halt.pause = PauseRestarted
@@ -366,7 +432,7 @@ func (self *Tuner) run(ctx context.Context, kept *ledger, now *playing) {
 			self.waits[now.id] = self.clock.AfterFunc(max(time.UnixMilli(halt.untilMs).Sub(self.clock.Now()), time.Second), func() { self.goOn(now.id) })
 		}
 		if halt != nil && halt.pause == PauseAway {
-			self.awayId = &now.id
+			self.awayIds = append(self.awayIds, now.id)
 			back = !self.away && !self.closed
 		}
 		self.args.Slot.give()
@@ -385,22 +451,38 @@ func (self *Tuner) Leave() {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.away = true
-	if now := self.running; now != nil && !now.isLeft() {
+	now := self.running
+	if now == nil {
+		return
+	}
+	if !now.isLeft() {
 		close(now.left)
-		self.clock.AfterFunc(self.settings.LeaveTimeout, now.stop)
+	}
+	if now.stay == nil {
+		now.stay = self.clock.AfterFunc(self.settings.LeaveTimeout, now.stop)
 	}
 }
 
-// Tells that they are back. What paused as they left goes on, within the limit they gave it, and so does a tuning whose
-// plan served again meanwhile. Doesn't wait for it, since an app tells this as it opens.
+// Tells that they are back. What paused as they left goes on, within the limit they gave it, unless a try was cut off
+// that may have been paid, which is theirs to play again. So does a tuning whose plan served again meanwhile. Doesn't wait
+// for it, since an app tells this as it opens.
 func (self *Tuner) Return() {
 	self.stateLock.Lock()
 	self.away = false
-	id := self.awayId
-	self.stateLock.Unlock()
-	if id != nil {
-		go self.goOn(*id)
+	if now := self.running; now != nil && now.stay != nil {
+		// its runs may end in their own time, since the app stays now, and then it goes on
+		now.stay()
+		now.stay = nil
 	}
+	ids := self.awayIds
+	self.awayIds = nil
+	self.stateLock.Unlock()
+	go func() {
+		for _, id := range ids {
+			// each after the first waits its turn
+			self.goOn(id)
+		}
+	}()
 }
 
 // Goes on with the newest that paused as the person left the app, which was closed since.
@@ -417,11 +499,14 @@ func (self *Tuner) goOnAway() {
 	}
 }
 
-// Goes on by itself after a plan's limit or the person's return, if the tuning still waits for that.
+// Goes on by itself after a plan's limit or the person's return, if the tuning still waits for that. Where it can't yet,
+// it says what it waits for now, and goes on after that.
 func (self *Tuner) goOn(id sidecar.Id) {
 	self.stateLock.Lock()
 	if self.away {
-		self.awayId = &id
+		if !slices.Contains(self.awayIds, id) {
+			self.awayIds = append(self.awayIds, id)
+		}
 		self.stateLock.Unlock()
 		return
 	}
@@ -430,9 +515,59 @@ func (self *Tuner) goOn(id sidecar.Id) {
 	if err != nil {
 		return
 	}
-	if record := kept.read(); record.State == StatePaused && (record.Pause == PausePlanLimit || record.Pause == PauseAway) {
-		// refused where another tuning runs now or the model changed, and then it waits for the person
-		_, _ = self.Go(context.Background(), id, nil)
+	record := kept.read()
+	waited := record.Pause
+	if record.State != StatePaused || !slices.Contains([]Pause{PausePlanLimit, PauseAway, PauseTurn, PauseOutage, PauseComputer}, waited) {
+		return
+	}
+	again := func() { self.goOn(id) }
+	retry := func() func() bool { return self.clock.AfterFunc(self.settings.RetryWait, again) }
+	// first, since a locked keychain hides the person's models too
+	if err := kept.update(func(*Record) {}); err != nil {
+		self.wait(kept, waited, PauseComputer, retry)
+		return
+	}
+	_, err = self.goWithin(context.Background(), id, nil, waited)
+	switch {
+	case err == nil, errors.Is(err, ErrChanged), errors.Is(err, ErrState):
+		// it runs, or it has ended, or the person or the program's end came first
+	case errors.Is(err, ErrBusy):
+		self.wait(kept, waited, PauseTurn, func() func() bool { return self.args.Slot.whenFree(again) })
+	case errors.Is(err, sidecar.ErrInferModelUnknown), errors.Is(err, ErrLimitNeeded), sidecar.InferErrorCodeOf(err) != "":
+		// its model can't be called now, which the person has to see to
+		self.wait(kept, waited, PauseRefused, nil)
+	case errors.Is(err, sidecar.ErrInferModelUnavailable):
+		self.wait(kept, waited, PauseOutage, retry)
+	default:
+		self.wait(kept, waited, PauseComputer, retry)
+	}
+}
+
+// Notes why a tuning that would have gone on by itself after waited still stands. begin starts the wait for it, nil for
+// the person.
+func (self *Tuner) wait(kept *ledger, waited Pause, pause Pause, begin func() (stop func() (stopped bool))) {
+	noted := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		record := kept.read()
+		if self.closed || record.State != StatePaused || record.Pause != waited {
+			return false
+		}
+		if stop := self.waits[record.Id]; stop != nil {
+			stop()
+			delete(self.waits, record.Id)
+		}
+		if begin != nil {
+			self.waits[record.Id] = begin()
+		}
+		if record.Pause == pause && record.UntilMs == 0 {
+			return false
+		}
+		kept.halt(func(record *Record) { record.Pause, record.UntilMs = pause, 0 })
+		return true
+	}()
+	if noted {
+		self.notify()
 	}
 }
 
@@ -451,7 +586,7 @@ func (self *Tuner) tune(ctx context.Context, kept *ledger, left <-chan struct{})
 		if ctx.Err() != nil {
 			return last, &halt{pause: PauseStopped}
 		}
-		if err := self.unchanged(ctx, &record); err != nil {
+		if _, err := self.unchanged(ctx, &record); err != nil {
 			return last, haltOf(ctx, err)
 		}
 		step, err := steps.next(ctx, kept.runs())
@@ -483,14 +618,14 @@ func (self *Tuner) playAll(ctx context.Context, kept *ledger, subject *Subject, 
 	for range subject.concurrent(self.settings) {
 		workers.Go(func() {
 			for key := range next {
-				halted := self.playOne(ctx, kept, subject, key)
+				halted := self.playOne(ctx, kept, subject, key, left)
 				self.notify()
 				if halted == nil {
 					continue
 				}
 				halts <- halted
 				once.Do(func() { close(stop) })
-				if halted.pause != PauseLimit {
+				if halted.pause != PauseLimit && halted.pause != PauseAway {
 					// what the others still spend would be for nothing the person can use now
 					cancel()
 				}
@@ -528,8 +663,9 @@ feed:
 	}
 }
 
-// Plays one run to its verdict, again where its model gave no answer.
-func (self *Tuner) playOne(ctx context.Context, kept *ledger, subject *Subject, key Key) *halt {
+// Plays one run to its verdict, again where its model gave no answer and that surely cost nothing. What may have been
+// paid is asked again by nobody but the person, who goes on. Nothing is asked again once left is closed.
+func (self *Tuner) playOne(ctx context.Context, kept *ledger, subject *Subject, key Key, left <-chan struct{}) *halt {
 	task := self.args.Tasks.Task(key.Task)
 	if task == nil {
 		return &halt{pause: PauseChanged}
@@ -540,6 +676,11 @@ func (self *Tuner) playOne(ctx context.Context, kept *ledger, subject *Subject, 
 		settings.Effort = ""
 	}
 	for replays := 0; ; replays++ {
+		select {
+		case <-left:
+			return &halt{pause: PauseAway}
+		default:
+		}
 		tried, err := kept.begin(key, dayOf(self.clock.Now()))
 		if err != nil {
 			return haltOf(ctx, err)
@@ -567,13 +708,20 @@ func (self *Tuner) playOne(ctx context.Context, kept *ledger, subject *Subject, 
 			if halted := haltOfModel(result.Failure); halted != nil {
 				return halted
 			}
+			if kept.paid(tried) {
+				// the call that failed, or one before it
+				return &halt{pause: PauseLost}
+			}
 			if self.settings.ReplayMaxCount <= replays {
 				return &halt{pause: PauseOutage}
 			}
 			continue
 		}
-		if 0 < result.Usage.UnknownCalls {
-			// it can't be compared without its cost
+		if 0 < result.Usage.UnknownCalls && result.End != sidecar.HarnessTrialTime {
+			// it can't be compared without its cost. One whose time was up has failed, whatever its last call would have cost
+			if kept.paid(tried) {
+				return &halt{pause: PauseLost}
+			}
 			if self.settings.ReplayMaxCount <= replays {
 				return &halt{pause: PauseOutage}
 			}
@@ -603,6 +751,9 @@ func haltOf(ctx context.Context, err error) *halt {
 		}
 		return &halt{pause: PauseOutage}
 	}
+	if errors.Is(err, sidecar.ErrInferModelUnavailable) {
+		return &halt{pause: PauseOutage}
+	}
 	return &halt{pause: PauseComputer}
 }
 
@@ -616,8 +767,11 @@ func haltOfModel(failure *sidecar.InferError) *halt {
 		return &halt{pause: PausePlanLimit, untilMs: failure.RetryAtMs}
 	case sidecar.InferErrorInsufficientQuota:
 		return &halt{pause: PauseBalance}
+	case sidecar.InferErrorKeyLimit:
+		// it may end only with the month, so the person goes on by hand
+		return &halt{pause: PauseKeyLimit}
 	case sidecar.InferErrorPlanNotAllowed, sidecar.InferErrorModelRefused, sidecar.InferErrorDisclosureRequired, sidecar.InferErrorServiceModel,
-		sidecar.InferErrorTeeUnverified, sidecar.InferErrorPaused:
+		sidecar.InferErrorTeeUnverified, sidecar.InferErrorPaused, sidecar.InferErrorKeyRefused, sidecar.InferErrorKeyRegion, sidecar.InferErrorModelUnavailable:
 		return &halt{pause: PauseRefused}
 	}
 	return nil
@@ -632,12 +786,15 @@ func (self *Tuner) Stop(ctx context.Context, id sidecar.Id) (*View, error) {
 	self.stateLock.Lock()
 	now, stop := self.running, self.waits[id]
 	delete(self.waits, id)
+	waited := stop != nil && (now == nil || now.id != id)
+	if waited {
+		stop()
+		// what already runs to go on finds this first
+		kept.halt(func(record *Record) { record.Pause, record.UntilMs = PauseStopped, 0 })
+	}
 	self.stateLock.Unlock()
-	if stop != nil && stop() {
-		defer self.notify()
-		if err := kept.update(func(record *Record) { record.Pause, record.UntilMs = PauseStopped, 0 }); err != nil {
-			return nil, err
-		}
+	if waited {
+		self.notify()
 		return self.view(kept)
 	}
 	if now == nil || now.id != id {

@@ -4,7 +4,8 @@
 //
 //	darwin   the ur bundle's Secure Enclave key, ecdsa-p256-sha256, created with kSecAccessControlUserPresence and used
 //	         through a fresh LAContext each time (presence_darwin.go)
-//	windows  Windows Hello through webauthn.dll, webauthn-es256 (presence_windows.go)
+//	windows  Windows Hello through webauthn.dll, webauthn-es256, or webauthn-rs256 on a computer that makes no other
+//	         (presence_webauthn.go, presence_windows.go)
 //	linux    a FIDO2 key on hidraw over CTAP2, webauthn-es256 (presence_linux.go, presence_fido.go)
 //
 // Every provider asks the person itself, for biometry, a passcode or a touch, at each assertion; none caches one. The
@@ -16,7 +17,7 @@
 // checks and labels. No release ships roots yet (QD-137), so a statement that verifies labels asserted, and attested
 // once a release pins its root, with no second registration. A Secure Enclave key carries none and labels asserted.
 
-package main
+package cli
 
 import (
 	"crypto/sha256"

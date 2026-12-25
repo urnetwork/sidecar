@@ -193,17 +193,12 @@ func TestParseAclPolicyImplicitDocument(t *testing.T) {
 				Allow: []protocol.AclAction{testActionDial},
 				Ip:    []AclPortRange{{Protocol: 6, First: 443, Last: 443}},
 			},
-			{
-				Src:   []AclSelector{testAutogroupMember},
-				Dst:   []AclResource{testNamed(AclResourceMail, aclMailOwnName)},
-				Allow: []protocol.AclAction{testActionListen, testActionSend},
-			},
 		},
 		Requests: []AclRequest{
 			{
 				Src: []AclSelector{testAutogroupNetwork},
 				Dst: []AclResource{
-					testNamed(AclResourceDns, "*"), testNamed(AclResourceSocket, "tls/*"),
+					testNamed(AclResourceDns, "*"), testNamed(AclResourceSocket, "tls/*"), testNamed(AclResourceSocket, "smtp/*"),
 				},
 				Allow:     []protocol.AclAction{testActionListen, testActionPublish},
 				Approver:  []AclSelector{testAutogroupAdmin},
@@ -240,14 +235,6 @@ func TestParseAclPolicyImplicitDocument(t *testing.T) {
 				Approvers: 1,
 				MaxExpiry: 30 * 24 * time.Hour,
 				Evidence:  testEvidenceTwo,
-			},
-			{
-				Src:       []AclSelector{testAutogroupNetwork},
-				Dst:       []AclResource{testNamed(AclResourceSocket, "smtp/*")},
-				Allow:     []protocol.AclAction{testActionListen},
-				Approver:  []AclSelector{testAutogroupAdmin},
-				Approvers: 1,
-				MaxExpiry: AclMaxExpiryNone,
 			},
 		},
 		ExpiresDefault:  time.Hour,
@@ -404,8 +391,8 @@ func TestParseAclPolicyEveryField(t *testing.T) {
 		t.Errorf("a check on * %+v", got)
 	}
 
-	if policy.ExpiresDefault != 2*time.Hour || !reflect.DeepEqual(policy.EvidenceDefault, testEvidenceTwo) {
-		t.Errorf("defaults %s, %+v", policy.ExpiresDefault, policy.EvidenceDefault)
+	if policy.ExpiresDefault != 2*time.Hour || !reflect.DeepEqual(policy.EvidenceDefault, testEvidenceTwo) || !policy.EvidenceUnlockOff {
+		t.Errorf("defaults %s, %+v, an unlock off %t", policy.ExpiresDefault, policy.EvidenceDefault, policy.EvidenceUnlockOff)
 	}
 }
 
@@ -450,6 +437,7 @@ func TestParseAclPolicyWrittenDefaultsReadAsLeftOut(t *testing.T) {
 		{written: `{"requests": [{` + request + `, "approvers": 1}]}`, leftOut: `{"requests": [{` + request + `}]}`},
 		{written: `{"requests": [{` + request + `, "maxExpiry": "30d"}]}`, leftOut: `{"requests": [{` + request + `}]}`},
 		{written: `{"expiresDefault": "1h"}`, leftOut: `{}`},
+		{written: `{"evidenceUnlock": true}`, leftOut: `{}`},
 	}
 	for _, c := range cases {
 		if written, leftOut := testParseAclPolicy(t, []byte(c.written)), testParseAclPolicy(t, []byte(c.leftOut)); !reflect.DeepEqual(written, leftOut) {
@@ -591,6 +579,8 @@ var testAclPolicyRefusals = []struct {
 	{source: `{"tests": [{"deny": [1]}]}`, want: "tests[0].deny[0]: invalid acl policy: not a string"},
 	{source: `{"expiresDefault": 3600}`, want: "expiresDefault: invalid acl policy: not a string"},
 	{source: `{"evidenceDefault": "device"}`, want: "evidenceDefault: invalid acl policy: not a list"},
+	{source: `{"evidenceUnlock": "false"}`, want: "evidenceUnlock: invalid acl policy: not true or false"},
+	{source: `{"evidenceUnlock": null}`, want: "evidenceUnlock: invalid acl policy: not true or false"},
 
 	// what makes a rule a rule
 	{source: `{"grants": [{}]}`, want: "grants[0]: invalid acl policy: a rule with no src"},

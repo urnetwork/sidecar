@@ -5,7 +5,7 @@
 // environment. No service of URnetwork's is dialed: every service url is a closed port of this host's, or a test's own.
 // The sdk's opener is driven over the same image (sdk's sidecar_daemon_e2e_test.go).
 
-package main
+package cli
 
 import (
 	"bufio"
@@ -101,6 +101,7 @@ func (self *testUrComputer) command(ctx context.Context, path string, version st
 	command.Dir = "/"
 	command.Env = []string{
 		testUrProcessVersionVariable + "=" + version,
+		testUrProcessTopVariable + "=" + strconv.Itoa(os.Getpid()),
 		"HOME=" + filepath.Join(self.root, "home"),
 		"XDG_RUNTIME_DIR=" + filepath.Join(self.root, "run"),
 		"PATH=/usr/bin:/bin",
@@ -248,6 +249,66 @@ func TestAppDaemonStartsOne(t *testing.T) {
 	computer.kill(syscall.SIGTERM)
 	computer.awaitProcessCount(0)
 	computer.mustAppDaemon(path, testAppOldVersion, "look", testAppOldVersion, urAppDaemonAnswer{Result: urAppDaemonNone, UrVersion: testAppOldVersion})
+}
+
+// A daemon that an agent's ur command started, or that is that command, has none of the agent's marks, so what it starts
+// has none either (§16.6). The system shows a detached one without them too.
+func TestAppDaemonThatAnAgentStarted(t *testing.T) {
+	marks := []string{sidecar.AgentMarkEnvironment, "CLAUDE_CODE_CHILD_SESSION=1", "CODEX_THREAD_ID=synthetic"}
+	marked := func(environment string) string {
+		for _, mark := range marks {
+			name, _, _ := strings.Cut(mark, "=")
+			if strings.Contains(environment, name+"=") {
+				return name
+			}
+		}
+		return ""
+	}
+	for _, args := range [][]string{{"app-daemon", "start", "--app-version=" + testAppOldVersion}, {"daemon"}} {
+		computer := newTestUrComputer(t)
+		pipePath := filepath.Join(computer.root, "starts")
+		if err := unix.Mkfifo(pipePath, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		// also open for writing, so that the open does not wait for the daemon's
+		pipe, err := os.OpenFile(pipePath, os.O_RDWR|unix.O_NONBLOCK, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer pipe.Close()
+		if err := pipe.SetReadDeadline(time.Now().Add(urTestTimeout)); err != nil {
+			t.Fatal(err)
+		}
+		agent := computer.command(t.Context(), computer.install(testAppPath), testAppOldVersion, args...)
+		agent.Env = append(agent.Env, marks...)
+		agent.Env = append(agent.Env, testUrProcessStartsVariable+"="+pipePath)
+		if err := agent.Start(); err != nil {
+			t.Fatal(err)
+		}
+		started, err := bufio.NewReader(pipe).ReadString(0)
+		if err != nil {
+			t.Fatalf("ur %v: %v", args, err)
+		}
+		if name := marked(started); name != "" || !strings.Contains(started, "HOME="+computer.root) {
+			t.Errorf("ur %v started a program with %q in %q", args, name, started)
+		}
+		if args[0] == "daemon" {
+			computer.kill(syscall.SIGTERM)
+			agent.Wait()
+			continue
+		}
+		if err := agent.Wait(); err != nil {
+			t.Fatalf("ur %v: %v", args, err)
+		}
+		pids := computer.pids()
+		if len(pids) != 1 {
+			t.Fatalf("%d processes run", len(pids))
+		}
+		environment, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pids[0]), "environ"))
+		if name := marked(string(environment)); err != nil || name != "" || !strings.Contains(string(environment), "HOME="+computer.root) {
+			t.Errorf("the daemon was started with %q, %v", name, err)
+		}
+	}
 }
 
 // A killed daemon leaves its socket and its lock file, and the next starts over both.

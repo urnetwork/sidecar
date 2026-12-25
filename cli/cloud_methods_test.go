@@ -1,7 +1,7 @@
 // ur daemon's cloud methods: served where the daemon hosts Sidecars, every act a Confirm method, none on the native
 // host's allow-list.
 
-package main
+package cli
 
 import (
 	"slices"

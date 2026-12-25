@@ -50,6 +50,9 @@ type HarnessMemory struct {
 	// The version below which nobody read the memory's history, 0 where it was read to its end: older notes may stand
 	// there, which the person reads with HarnessMemoryBelow. The file's own say, never the stored memory's.
 	OlderBelow uint64 `json:"older_below,omitempty"`
+	// The devices whose notes aren't used since they count no longer, for a line of the page each: they are still in the
+	// history. The file's own say too.
+	PassedOver []*MemberHarnessConfigPassedOver `json:"passed_over,omitempty"`
 	// no version that counts was found yet, so what is here says nothing about the notes
 	isNotRead bool
 }
@@ -108,6 +111,7 @@ func (self *Sidecar) memoryStore() (*harnessMemoryStore, error) {
 	return &harnessMemoryStore{current: self.readHarnessMemory, write: self.writeHarnessMemory, store: store, place: place, redactor: spool.Redactor()}, nil
 }
 
+// The place of the member's config, or why memory can't be written there.
 func harnessMemoryPlace(store *MemberHarnessConfig) (*memberHarnessConfigPlace, error) {
 	place, missing, err := store.place()
 	if err != nil {
@@ -136,7 +140,7 @@ func harnessReadMemory(read *MemberHarnessConfigRead) (*HarnessMemory, error) {
 			return nil, errHarnessMemoryInvalid
 		}
 	}
-	memory.Vault, memory.Version, memory.OlderBelow = read.VaultId, read.Version, read.OlderBelow
+	memory.Vault, memory.Version, memory.OlderBelow, memory.PassedOver = read.VaultId, read.Version, read.OlderBelow, read.PassedOverDevices
 	memory.isNotRead = read.Source == MemberHarnessConfigSourceNotReadToEnd
 	for _, entry := range memory.Entries {
 		if entry.Id == (Id{}) || entry.Run == (Id{}) || entry.Source == "" || strings.TrimSpace(entry.Text) == "" {
@@ -164,6 +168,7 @@ func (self *Sidecar) HarnessMemory(ctx context.Context) (*HarnessMemory, error) 
 	})
 }
 
+// Reads memory, answering empty memory when the member never held a vault.
 func harnessMemoryView(ctx context.Context, read func(context.Context) (*HarnessMemory, error), neverHeldVault func() (bool, error)) (*HarnessMemory, error) {
 	memory, err := read(ctx)
 	if errors.Is(err, errHarnessMemoryUnopened) {
@@ -313,7 +318,7 @@ func (self *harnessMemoryStore) update(ctx context.Context, change func(*Harness
 				return nil, err
 			}
 		}
-		memory.Vault, memory.Version, memory.OlderBelow = Id{}, 0, 0
+		memory.Vault, memory.Version, memory.OlderBelow, memory.PassedOver = Id{}, 0, 0, nil
 		encoded, err := json.Marshal(memory)
 		if err != nil {
 			return nil, err

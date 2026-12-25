@@ -2,13 +2,14 @@
 
 // What a person saves and their agents follow later, without the person seeing it then: the standing instructions, a
 // remembered text, memory switched on again, defaults that let an agent take more time or more runs, a mentor, a
-// reviewer, a version of a program, the models agents use, and a provider that work may go to. In a browser each such
-// save takes the person's presence key once (owner decisions 1179, 1183, 1185 and 1186), since whoever runs the page
-// could save it otherwise:
+// reviewer, a version of a program, the models agents use, a provider that work may go to, and a provider that the whole
+// network stops using or uses again. In a browser each such save takes the person's presence key once (owner decisions
+// 1179, 1183, 1185 and 1186), since whoever runs the page could save it otherwise:
 //
-//	where     in the two writers all of it goes through, a member's config (MemberHarnessConfigStore) and the versions of
-//	          programs (ProgramStore), and not on the screens. A browser refuses a save there that nobody declared, so a
-//	          screen added later saves nothing until its save has a name
+//	where     in the two writers nearly all of it goes through, a member's config (MemberHarnessConfigStore) and the
+//	          versions of programs (ProgramStore), and not on the screens. A browser refuses a save there that nobody
+//	          declared, so a screen added later saves nothing until its save has a name. A provider's stop is a rule of the
+//	          network's policy, and asks where that is written (Sidecar.setDirectStopped)
 //	asked     over the vault, the save and its exact content, after every other check and right before the write. A save
 //	          that changes nothing asks nothing, nor does one that only takes away: what is remembered, memory
 //	          itself, a mentor, a favorite, or a default made lower. Another text always asks, also an empty one: the
@@ -19,6 +20,10 @@
 //	          so whoever runs the page can't use an answer again, to bring back older instructions say
 //	bound     the ceremony ends with the owner the save writes through, and the write's own checks follow it: the
 //	          identity, the config pin and the follower, before and after the signature and at each send
+//
+// An access rule that a person adds from Bridge is asked for in the same way (owner decision 1165; listeners_rule_plan.go),
+// though no agent follows it. So are an address that a Go app may open and more money for its day (owner decision 1294;
+// go_apps_save.go).
 //
 // An app and ur ask for none here: their own confirmation stands before the save. They are asked once a host sets who
 // asks the person (SetHarnessSavePresence).
@@ -57,6 +62,14 @@ const (
 	HarnessSaveModels HarnessSave = "models"
 	// What a provider sees, accepted for every later run.
 	HarnessSaveDisclosure HarnessSave = "disclosure"
+	// A provider that the whole network stops using, or uses again.
+	HarnessSavePolicy HarnessSave = "policy"
+	// The rule that opens a blocked endpoint, added to the network's policy.
+	HarnessSaveAccessRule HarnessSave = "access_rule"
+	// An address that a Go app may open, for whom and for how long.
+	HarnessSaveGoAppPublish HarnessSave = "go_app_publish"
+	// More money that a Go app may spend in a day.
+	HarnessSaveGoAppBudget HarnessSave = "go_app_budget"
 
 	// The one approvals setting. A browser only turns it to ask, which takes no presence.
 	harnessSaveApprovals HarnessSave = "approvals"

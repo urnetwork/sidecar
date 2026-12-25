@@ -344,7 +344,11 @@ func TestGitHostConnEnds(t *testing.T) {
 			go func() {
 				defer far.Close()
 				for sends {
-					<-time.After(settings.IdleTimeout / 2)
+					select {
+					case <-t.Context().Done():
+						return
+					case <-time.After(settings.IdleTimeout / 2):
+					}
 					if _, err := far.Write([]byte{0}); err != nil {
 						return
 					}

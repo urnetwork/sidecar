@@ -41,7 +41,6 @@ import (
 	"fmt"
 	"io"
 	"reflect"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -49,7 +48,7 @@ import (
 	"unicode/utf8"
 )
 
-// What a refused policy or ticket wraps: a signature, certificate, namespace, root or format this build does not take.
+// What a refused policy or ticket wraps: a signature, key, namespace or format this build does not take.
 // Each refusal also wraps the reason's own error, and its message names the reason, never the bytes.
 var ErrComputePolicyRefused = errors.New("compute policy refused")
 
@@ -113,12 +112,13 @@ var (
 // its list); a locale, a BCP 47 tag of letters, digits and hyphens; a register a profile replays, an RTMR or a vTPM
 // PCR; an advisory, a vendor's id such as INTEL-SA-00837; a host, lowercase DNS labels.
 var (
-	computePolicyDisclosureIdPattern = regexp.MustCompile(`^[a-z]+:[a-z0-9]+(-[a-z0-9]+)*$`)
-	computePolicyLocalePattern       = regexp.MustCompile(`^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$`)
-	computePolicyRegisterPattern     = regexp.MustCompile(`^(rtmr[0-3]|pcr([0-9]|1[0-9]|2[0-3]))$`)
-	computePolicyWordPattern         = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/+-]*$`)
-	computePolicyHostPattern         = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]([a-z0-9-]*[a-z0-9])?$`)
-	computePolicyPathPattern         = regexp.MustCompile(`^/[A-Za-z0-9._~/{}-]*$`)
+	computePolicyDisclosureIdPattern = &lazyRegexp{expression: `^[a-z]+:[a-z0-9]+(-[a-z0-9]+)*$`}
+	computePolicyLocalePattern       = &lazyRegexp{expression: `^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$`}
+	computePolicyRegisterPattern     = &lazyRegexp{expression: `^(rtmr[0-3]|pcr([0-9]|1[0-9]|2[0-3]))$`}
+	computePolicyWordPattern         = &lazyRegexp{expression: `^[A-Za-z0-9][A-Za-z0-9._:/+-]*$`}
+	computePolicyHostPattern         = &lazyRegexp{expression: `^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]([a-z0-9-]*[a-z0-9])?$`}
+	computePolicyPathPattern         = &lazyRegexp{expression: `^/[A-Za-z0-9._~/{}-]*$`}
+	computePolicyServedModelPattern  = &lazyRegexp{expression: `^[A-Za-z0-9][A-Za-z0-9._~:/-]*$`}
 )
 
 // §5.4's policy, as verified. The JSON names are the format's; Document and Signature give the verified bytes.
@@ -174,9 +174,9 @@ type ComputePolicy struct {
 	ignoredOptional []string
 	// The bytes the signature covers, exactly as verified.
 	document []byte
-	// The armored SSHSIG over them.
+	// The detached signature over them (attest_policy_signature.go).
 	signature []byte
-	// The certified key that signed.
+	// The keys that signed, and when.
 	signer ComputePolicySigner
 }
 
@@ -275,9 +275,9 @@ type ComputePolicyProvider struct {
 	// The signed transport for remote TEE inference (§6.6): the endpoints, binding scheme, envelope, invoke headers and
 	// invoke route the TEE path (infer_tee_path.go) takes for the provider's models, from here alone. Optional: a line
 	// without it leaves the provider's TEE models refused tee_unverified. A build before the one that reads it refuses a
-	// policy carrying it whole (the strict rule in the file header), so the pipeline signs it only once a sitting sets
-	// ComputePolicyBuildSettings.TeeTransportSignable, when the release that reads it is the oldest in use (QD-1794):
-	// readers first.
+	// policy carrying it whole (the strict rule in the file header), so the pipeline signs it only while
+	// ComputePolicyBuildSettings.TeeTransportSignable is on, as it is since no release reads a policy without it
+	// (QD-1794, readers first).
 	Transport *ComputePolicyTeeTransport `json:"transport,omitempty"`
 }
 
@@ -301,6 +301,9 @@ type ComputePolicyModel struct {
 	Family string `json:"family,omitempty"`
 	// The id the provider knows it by, which AttestationResult.provider_model_id records.
 	ProviderModelId string `json:"provider_model_id"`
+	// The name its instances serve it under, where that is not provider_model_id (Chutes: a model's name beside its
+	// chute_id): what a sealed request names, and what its answer may name. Empty, only provider_model_id is named.
+	ServedModel string `json:"served_model,omitempty"`
 	// The Harness bench's strength for the pinned model (§42.6).
 	HarnessStrength HarnessStrength `json:"harness,omitempty"`
 	// A signed measurement overrides the frontier default. A missing date denotes a legacy measurement.
@@ -496,16 +499,19 @@ type ComputePolicyRevoked struct {
 	GpuSerials []string             `json:"gpu_serials"`
 }
 
-// The certified key a policy or ticket was signed by, for status and logs: the release key certified it.
+// The keys a policy or ticket was signed by, and whose they are.
 type ComputePolicySigner struct {
-	// The certificate's key id, as the ceremony named it.
-	KeyId string
-	// The certificate's serial.
-	Serial uint64
-	// SHA256:<base64> of the certified key, as ssh-keygen -l prints it.
-	Fingerprint string
-	// The namespace it signed under.
+	// The Ed25519 key's id, as SHA256SUMS.sigs names it (releasesig.KeyId).
+	Ed25519KeyId string
+	// The ML-DSA-87 key's id.
+	MlDsa87KeyId string
+	// When they signed.
+	SignedAt time.Time
+	// The namespace they signed under.
 	Namespace string
+	// Whether they are the build machine's, not the owner's release keys. Its tickets are held to
+	// BuilderTicketBatchMaxLifetime.
+	Builder bool
 }
 
 // The bytes the signature covers, a copy.
@@ -513,7 +519,7 @@ func (self *ComputePolicy) Document() []byte {
 	return bytes.Clone(self.document)
 }
 
-// The armored signature, a copy.
+// The detached signature, a copy.
 func (self *ComputePolicy) Signature() []byte {
 	return bytes.Clone(self.signature)
 }
@@ -1095,6 +1101,9 @@ func (self *ComputePolicy) checkProviders(settings *AttestSettings) error {
 			if inferModelPartFault(model.Model) != "" || settings.PolicyMaxIdByteCount < len(model.Model) ||
 				model.ProviderModelId == "" || settings.PolicyMaxIdByteCount < len(model.ProviderModelId) {
 				return computePolicyFormatError("providers.%s.models holds a model part outside §6.3's grammar or no provider id", provider.Id)
+			}
+			if model.ServedModel != "" && (settings.PolicyMaxIdByteCount < len(model.ServedModel) || !computePolicyServedModelPattern.MatchString(model.ServedModel)) {
+				return computePolicyFormatError("providers.%s.models holds a served_model that is no model's name", provider.Id)
 			}
 			if (model.BenchTasks != "") != (model.BenchScore != nil) || model.BenchScore != nil && (*model.BenchScore < 0 || *model.BenchScore > 100 || model.Weights == "" || !self.word(model.BenchTasks, settings)) {
 				return computePolicyFormatError("invalid bench tasks or score")

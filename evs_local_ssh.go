@@ -270,7 +270,7 @@ func (self *EvsGitSshFront) runService(ctx context.Context, channel ssh.Channel,
 func evsRunGitService(ctx context.Context, git *EvsGitRunner, verb string, dir string, env []string, in io.Reader, out io.Writer, errOut io.Writer, endStream func()) int {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	command := exec.CommandContext(ctx, git.Path(), verb, dir)
+	command := CommandWithoutWindow(exec.CommandContext(ctx, git.Path(), verb, dir))
 	command.Env = git.Environment(env...)
 	command.Dir = git.home
 	// The daemon leaves stderr nil so the child writes directly to the null device.

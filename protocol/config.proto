@@ -131,8 +131,8 @@ message KeyRegister {                  // the member's consented, approval-capab
   int64 not_after = 8;                 // ms since the epoch
   // protos-bridge-presence-gaps #3 (QD-086): purpose presence only, written last, 9 then 10. The new key
   // signs the received body before field 9's first byte, as §6.9's signed bytes with purpose key-proof
-  // and type SIGNED_KEY_REGISTER, which a verifier slices and never re-marshals: a DER signature here for
-  // both §16.6 profiles, and for webauthn-es256 its authenticator_data and client_data_json in field 10,
+  // and type SIGNED_KEY_REGISTER, which a verifier slices and never re-marshals: its signature here, as its
+  // §16.6 profile has it, and for a WebAuthn key its authenticator_data and client_data_json in field 10,
   // the challenge being those bytes' SHA-256. Nothing may follow them.
   bytes key_signature = 9;
   WebAuthnEvidence key_webauthn = 10;
@@ -249,7 +249,8 @@ message ServiceSettings {
   repeated TeamScopeRow team_scopes = 10;  // Team scopes' first bindings, in label order (QD-1163)
   uint32 auth_features = 11;           // the authorization features the network turned on (DESIGN-COMPUTE §16.6;
                                        // owner decision 775): agent_repos 1, compute_policy 2, listeners 4,
-                                       // enclaves 8; bits only accumulate, each on from the first base whose head
+                                       // enclaves 8, implicit_tag_owners 16, mail_rules 32 (the default policies'
+                                       // mail rules); bits only accumulate, each on from the first base whose head
                                        // sets it, and compiled into ProjectionSettings.auth_features
 
   // QD-1587's reviewed inventory (QD-1754, QD-1801): the 32-byte commitment to the head's tags file an Owner's or

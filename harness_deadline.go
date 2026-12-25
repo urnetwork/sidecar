@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -169,8 +168,8 @@ type harnessDeadlineState struct {
 
 // A relative interval or a clock time in the person's zone. The model's
 // account of the same words has no authority over the bound.
-var harnessRelativeTime = regexp.MustCompile(`(?i)\b(?:in|within)\s+([1-9][0-9]{0,5}|an?|one)\s*(minutes?|mins?|hours?|hrs?|days?)\b`)
-var harnessWallTime = regexp.MustCompile(`(?i)\bby\s+([0-9]{1,2})(?::([0-9]{2}))?\s*(am|pm)?\b`)
+var harnessRelativeTime = &lazyRegexp{expression: `(?i)\b(?:in|within)\s+([1-9][0-9]{0,5}|an?|one)\s*(minutes?|mins?|hours?|hrs?|days?)\b`}
+var harnessWallTime = &lazyRegexp{expression: `(?i)\bby\s+([0-9]{1,2})(?::([0-9]{2}))?\s*(am|pm)?\b`}
 
 // Resolve a concrete time from the admitted person's request only.
 func harnessRequestDeadline(text string, now time.Time, zone *time.Location) time.Time {

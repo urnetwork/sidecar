@@ -40,14 +40,58 @@ func TestRunnerRefuses25thRunInADay(t *testing.T) {
 		t.Fatal(err)
 	}
 	limit := DefaultProgramSettings().ScheduleRunDayMaxCount
-	if got, err := history.permitted(program, day.Add(23*time.Hour).In(time.FixedZone("east", 8*60*60)), limit); err != nil || got != ProgramScheduleSkippedLimit {
+	if got, err := history.permitted(program, day.Add(23*time.Hour).In(time.FixedZone("east", 8*60*60)), limit, nil); err != nil || got != ProgramScheduleSkippedLimit {
 		t.Fatal(got, err)
 	}
-	if got, err := history.permitted(program, day.Add(24*time.Hour), limit); err != nil || got != ProgramScheduleRunning {
+	if got, err := history.permitted(program, day.Add(24*time.Hour), limit, nil); err != nil || got != ProgramScheduleRunning {
 		t.Fatal(got, err)
 	}
-	if got, err := history.permitted(NewId(), day, limit); err != nil || got != ProgramScheduleRunning {
+	if got, err := history.permitted(NewId(), day, limit, nil); err != nil || got != ProgramScheduleRunning {
 		t.Fatal(got, err)
+	}
+}
+
+// A run whose computer was removed before it recorded an end keeps its program
+// busy no more, on whichever schedule it was, and still counts as a start. One
+// that is only away may still run it.
+func TestSchedulerRemovedDeviceKeepsNothingBusy(t *testing.T) {
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	program, removed, away, here := NewId(), NewId(), NewId(), NewId()
+	claimed := func(runner Id) *programScheduleHistory {
+		created, claim := NewId(), NewId()
+		catalog := &programScheduleCatalog{complete: true}
+		body := func() *protocol.ProgramScheduleBody {
+			return &protocol.ProgramScheduleBody{ScheduleId: created.Bytes(), ProgramId: program.Bytes(), State: programScheduleStateActive, RunnerSidecarId: runner.Bytes()}
+		}
+		claimBody := body()
+		claimBody.Replaces, claimBody.LastRunId, claimBody.LastOutcome = created.Bytes(), NewId().Bytes(), ProgramScheduleRunning
+		claimBody.LastTimeMillis = now.Add(-time.Hour).UnixMilli()
+		catalog.versions = append(catalog.versions,
+			&programScheduleVersion{entryId: created, writtenMillis: now.Add(-2 * time.Hour).UnixMilli(), body: body()},
+			&programScheduleVersion{entryId: claim, writtenMillis: now.Add(-time.Hour).UnixMilli(), body: claimBody})
+		history, err := catalog.history()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return history
+	}
+	scheduler := &ProgramScheduler{RunnerId: here, Standing: &ProgramStanding{}, removed: func(id Id) bool { return id == removed }}
+	for _, test := range []struct {
+		runner  Id
+		limit   int
+		outcome string
+	}{
+		{runner: removed, limit: 24, outcome: ProgramScheduleRunning},
+		{runner: removed, limit: 1, outcome: ProgramScheduleSkippedLimit},
+		{runner: away, limit: 24, outcome: ProgramScheduleSkippedBusy},
+	} {
+		if got, err := claimed(test.runner).permitted(program, now, test.limit, scheduler.over); err != nil || got != test.outcome {
+			t.Errorf("limit %d: %s, %v", test.limit, got, err)
+		}
+	}
+	scheduler.removed = nil
+	if got, err := claimed(removed).permitted(program, now, 24, scheduler.over); err != nil || got != ProgramScheduleSkippedBusy {
+		t.Error("a device nobody is known to have removed", got, err)
 	}
 }
 

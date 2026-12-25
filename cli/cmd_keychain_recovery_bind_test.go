@@ -2,7 +2,7 @@
 // own keys, with a genesis_sig over this island's anchor, and no word reaches stdout or the daemon; ur login offers it
 // only where the daemon says this device is an island's first with no binding, and a no binds nothing.
 
-package main
+package cli
 
 import (
 	"bytes"
@@ -102,7 +102,7 @@ func TestLoginOffersIslandRecoveryBind(t *testing.T) {
 	target := newTestIslandRecoveryTarget(true)
 	daemon := startTestControlDaemon(t, target, nil)
 	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
-	cli.login = func(ctx context.Context, cli *urCli, invite string) (string, func(), error) {
+	cli.login = func(ctx context.Context, cli *urCli, invite *urLoginInvite) (string, func(), error) {
 		return "ur-authkey-synthetic", func() {}, nil
 	}
 	words, signingPublicKey, xwingPublicKey := testRecoveryBindCode(t)
@@ -132,11 +132,13 @@ func TestLoginStandsWithoutTheUnlockForACode(t *testing.T) {
 	target.unlockRefused = sidecar.PersonUnlockNotSetUp
 	daemon := startTestControlDaemon(t, target, nil)
 	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
-	cli.login = func(ctx context.Context, cli *urCli, invite string) (string, func(), error) {
+	cli.login = func(ctx context.Context, cli *urCli, invite *urLoginInvite) (string, func(), error) {
 		return "ur-authkey-synthetic", func() {}, nil
 	}
 	words, _, _ := testRecoveryBindCode(t)
-	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"yes", words}}, nil }
+	// one terminal, however often ur opens it
+	tty := &testTty{lines: []string{"yes", words}}
+	cli.openTty = func() (urTty, error) { return tty, nil }
 	if code := cli.main(context.Background(), []string{"ur", "login"}); code != urExitOk || len(target.bindings) != 0 {
 		t.Fatalf("exit %d, %d bindings: %q", code, len(target.bindings), stderr.String())
 	}
@@ -152,7 +154,7 @@ func TestLoginOffersNoRecoveryBindOffAnIsland(t *testing.T) {
 	target := newTestIslandRecoveryTarget(false)
 	daemon := startTestControlDaemon(t, target, nil)
 	cli, _, stderr := newTestUrCli(daemon.socketPath)
-	cli.login = func(ctx context.Context, cli *urCli, invite string) (string, func(), error) {
+	cli.login = func(ctx context.Context, cli *urCli, invite *urLoginInvite) (string, func(), error) {
 		return "ur-authkey-synthetic", func() {}, nil
 	}
 	tty := &testTty{}

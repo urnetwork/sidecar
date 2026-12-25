@@ -17,7 +17,7 @@
 // /dev/tty, never to stdout, which an agent's shell would read. The daemon's ring lives under <state>/support-log,
 // opened when the daemon starts (startUrSupportLog), and every Sidecar the daemon hosts writes through it.
 
-package main
+package cli
 
 import (
 	"bytes"
@@ -141,18 +141,10 @@ func urSupportStopReason(ctx context.Context, err error, autoSpawned bool) sidec
 	return sidecar.SupportLogStopReasonClosed
 }
 
-// Whether the call's process has a harness process of a hosted network's runs among its ancestors. True too where the
-// daemon cannot name the caller, the closed reading (record_disclose_ancestor.go).
+// Whether the call's process runs under a harness (sidecar.Daemon's HarnessAncestor). True too where the daemon cannot
+// name the caller, the closed reading (record_disclose_ancestor.go).
 func urSupportUnderHarness(ctx context.Context, daemon *sidecar.Daemon, call *sidecar.DaemonCall) bool {
-	if call.Hello == nil || call.Hello.PeerPid <= 0 {
-		return true
-	}
-	for _, hosted := range daemon.Sidecars() {
-		if hosted.Sidecar.HarnessAncestor(ctx, int(call.Hello.PeerPid)) {
-			return true
-		}
-	}
-	return false
+	return call.Hello == nil || call.Hello.PeerPid <= 0 || daemon.HarnessAncestor(ctx, int(call.Hello.PeerPid))
 }
 
 // What this ur says of itself in a bundle's header: its version; the Harness's and the gateway's once they run here.

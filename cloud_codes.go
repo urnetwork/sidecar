@@ -38,6 +38,15 @@ const (
 	CloudCodeAccessRemoved = "CLOUD_ACCESS_REMOVED"
 	// The request is not of its form.
 	CloudCodeInvalid = "CLOUD_INVALID"
+	// The stack's only record is a device's that counts no longer: it starts, stops and resizes nothing, and is deleted
+	// only as the cloud itself describes the server (cloud.facts).
+	CloudCodeUnchecked = "CLOUD_UNCHECKED"
+	// The cloud holds no server of the stack where the person's sign-in looked.
+	CloudCodeNotThere = "CLOUD_NOT_THERE"
+	// The server doesn't carry sidecar's own label for the stack, so it is deleted in the cloud's console alone.
+	CloudCodeNotLabelled = "CLOUD_NOT_LABELLED"
+	// What the person confirmed isn't what the cloud says now.
+	CloudCodeFactsChanged = "CLOUD_FACTS_CHANGED"
 	// The person denied the VM's admission.
 	CloudCodeDenied = "CLOUD_DENIED"
 	// Another sign-in was begun on this device, which ended this one.
