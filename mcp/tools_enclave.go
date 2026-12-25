@@ -202,10 +202,17 @@ func mcpEnclaveExec(ctx context.Context, call *McpCall, in *mcpEnclaveCommand, r
 		if in.Stdin != "" || in.Cwd != "" || in.Timeout != nil {
 			return nil, errMcpInvalidArguments
 		}
+		// what a command prints is the network's own files and data, so the floor holds as for a read, before it runs
+		if err := result.UnderReadFloor(ctx, errMcpFloorCommandRan); err != nil {
+			return nil, err
+		}
 		return mcpHumanBash(ctx, call, in, result)
 	}
 	if in.Enclave != "" || strings.ContainsAny(in.Command, "⟦⟧") {
 		return nil, errMcpInvalidArguments
+	}
+	if err := result.UnderReadFloor(ctx, errMcpFloorCommandRan); err != nil {
+		return nil, err
 	}
 	return mcpEnclaveSshExec(ctx, call, in, result)
 }

@@ -9,6 +9,7 @@ import (
 	"io"
 	"runtime"
 	"testing"
+	"time"
 )
 
 // What the queue sets aside of the world's repo: each path's content, and the records in the order kept.
@@ -137,5 +138,56 @@ func TestEvsImportSetsAWaitingChangeAside(t *testing.T) {
 	}
 	if status, err := writer.test.client.QueueStatus(); err != nil || status.Count != 0 {
 		t.Errorf("a change set aside still waits: %+v %v", status, err)
+	}
+}
+
+// The storage status counts what an import set aside for as long as it is aside. Where the network uses the store it was
+// taken from again, that storage is not said to have come back from an export, and the change that waited goes there and is
+// counted no more.
+func TestEvsImportCountsWhatIsStillAside(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	left, joined := writer.holder.genesis, [32]byte{2}
+	writer.holder.goAway()
+	queueId := writer.queue(t, "notes.txt", []byte("written away from the holder"), 1, nil)
+	client, repoId := writer.test.client, writer.world.repoId
+	taken := &EvsImportTaken{
+		MigrationId: evsTestId("migration"), SourceGenesisSha256: left[:], ExportTime: time.Date(2026, time.March, 2, 9, 0, 0, 0, time.UTC),
+		Settled: true, Losses: []*EvsImportLoss{{RefId: writer.world.refId, FromVersion: 3, Version: 2}}, UnkeptCount: 1,
+	}
+	_, waited, err := client.writeQueue().asideOf(repoId, taken.MigrationId, left[:])
+	if err != nil || waited != 1 {
+		t.Fatalf("the import sets %d changes aside, %v", waited, err)
+	}
+	taken.KeptCount = waited
+	if err := client.pins.keepImport(repoId, taken); err != nil {
+		t.Fatal(err)
+	}
+	use := func(genesis [32]byte) {
+		writer.holder.genesis = genesis
+		writer.hold(t)
+	}
+	status := func(genesis [32]byte) *SidecarStorageState {
+		config := client.args.Config
+		client.args.Config = func() GkmAuthView { return &ConfigState{genesisChain: genesis} }
+		defer func() { client.args.Config = config }()
+		state := &SidecarStorageState{Mode: string(StorageModeNetwork)}
+		client.fillQueueStatus(state)
+		client.fillImportStatus(state)
+		return state
+	}
+	use(joined)
+	if state := status(joined); state.Left != 1 || state.ImportKept != 1 || state.ImportUnkept != 1 || !state.ImportExport.Equal(taken.ExportTime) {
+		t.Errorf("at the store the export came into: %+v", state)
+	}
+	use(left)
+	if state := status(left); !state.ImportExport.IsZero() || state.ImportUnkept != 0 {
+		t.Errorf("at the store the export was taken from: %+v", state)
+	}
+	writer.holder.comeBack()
+	writer.deliverAll(t, 4, false)
+	writer.requireCommitted(t, queueId)
+	use(joined)
+	if state := status(joined); state.Left != 0 || state.ImportKept != 0 || state.ImportUnkept != 1 || !state.ImportExport.Equal(taken.ExportTime) {
+		t.Errorf("once the change that waited is delivered: %+v", state)
 	}
 }

@@ -7,6 +7,7 @@ package sidecar
 
 import (
 	"context"
+	"errors"
 	"io"
 	"slices"
 	"sync/atomic"
@@ -20,6 +21,8 @@ type testAgentsBehind struct {
 	deviceId Id
 	repoId   Id
 	reached  atomic.Bool
+	// a version of any path that the store does not give, 0 for none
+	withheld uint64
 }
 
 // Puts client behind deviceId's admission and repoId's creation, the zero Id for no repo.
@@ -95,6 +98,15 @@ func (self *testAgentsBehindRepo) History(ctx context.Context, args *EvsReadArgs
 	return history, err
 }
 
+func (self *testAgentsBehindRepo) ReadHead(ctx context.Context, args *EvsReadArgs, out io.Writer) (*EvsFileInfo, error) {
+	if self.behind.withheld != 0 && args.Version == self.behind.withheld {
+		return nil, errTestAgentsWithheld
+	}
+	return self.testAgentsRepoAs.ReadHead(ctx, args, out)
+}
+
+var errTestAgentsWithheld = errors.New("the store does not give this version")
+
 // The first message of an agent made a moment ago, on a device added a moment ago, lands while the recipient's sidecar
 // is in a pass begun before either. It is written and no alarm names its sender: a refusal would consume it for good.
 func TestDepositIsJudgedAtTheStateItsReadReached(t *testing.T) {
@@ -153,8 +165,35 @@ func TestMessageIsJudgedAtTheStateItsReadReached(t *testing.T) {
 	}
 	reader := world.client(world.laptop)
 	newTestAgentsBehind(reader, tablet, scout.InboxRepoId)
-	if card, err := reader.Card(world.ctx, "scout"); err != nil || card.Card.SidecarId != tablet {
+	if card, err := reader.Card(world.ctx, "scout"); err != nil || card.Card == nil || card.WriterSidecarId != tablet {
 		t.Errorf("a new device's card: %+v, %v", card, err)
+	}
+	if count := world.alarmCount(); count != 0 {
+		t.Errorf("%d alarms name the person's own new device", count)
+	}
+}
+
+// A new device's card has a second version that the store does not give, so the card's read fails. The first, read
+// before that, is the person's own all the same: no alarm names their device.
+func TestCardReadCutShortAlarmsNoNewDevice(t *testing.T) {
+	world := newTestAgentCardsWorld(t)
+	tablet := testConfigId("agents new tablet")
+	world.stateLock.Lock()
+	world.members[tablet], world.consented[tablet] = world.member, true
+	world.stateLock.Unlock()
+	scout, err := world.client(tablet).Register(world.ctx, &AgentRegisterArgs{Name: "scout", Harness: "ur 1.0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.forge(tablet, scout.Card)
+	cards := world.agentsRepo()
+	world.stateLock.Lock()
+	newest := cards.newest(AgentCardPath("scout")).version
+	world.stateLock.Unlock()
+	reader := world.client(world.laptop)
+	newTestAgentsBehind(reader, tablet, scout.InboxRepoId).withheld = newest
+	if card, err := reader.Card(world.ctx, "scout"); newest < 2 || !errors.Is(err, errTestAgentsWithheld) {
+		t.Fatalf("the card of %d versions: %+v, %v", newest, card, err)
 	}
 	if count := world.alarmCount(); count != 0 {
 		t.Errorf("%d alarms name the person's own new device", count)

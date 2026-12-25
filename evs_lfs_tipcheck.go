@@ -15,7 +15,9 @@
 //	missing  absent or removed: `ng <ref> lfs objects missing`, nothing published, the journal entry dropped, the
 //	         hook printing `git lfs push --object-id <remote> <oid>...` and up to LfsMissingShownCount (20) oids, each
 //	         with a path that needs it and when its prune committed
-//	again    before a push id's first POST when the check is over LfsCheckMaxAge (1 h) old
+//	again    before a push id's first POST when the check is over LfsCheckMaxAge (1 h) old, a shared ref's push, an owned
+//	         ref's from the queue and each push of an import alike: the push may have waited for hours, or the computer
+//	         slept, and past 2 days of that a prune may take what the check found fresh. Ages are read by evsLfsAge
 //	owned    an owned ref, accepted at once, is checked before its first POST, where a missing object holds its entry,
 //	         `ur status` naming the objects and the command, until `ur evs retry` after their upload, or a later tip
 //	         that does not need them
@@ -24,7 +26,8 @@
 // Ordinary pushes write no touch, since their objects were just uploaded and read as fresh. `ur evs import` first
 // uploads, through the store, each object the imported tip requires that <dir>'s own git-lfs store holds, touches a stale
 // one the store alone holds as the check does, and refuses to go on where neither store holds one, or where the network
-// has no store for them.
+// has no store for them. An import whose objects went while it ran stops before the push that would follow, and the same
+// command stores them from <dir> again.
 //
 // The check runs while the network is in §19.11's format2 gate (EvsClient.Format2Admitted), which git-lfs's store
 // rides: outside it a push is published as before M10. The plaintext paths it prints go to the pushing client's own
@@ -46,11 +49,22 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
+// How long ago at was, by now: the longer of what the running clock and the wall clock say, since the running clock
+// stands still while a computer sleeps and the wall clock may be set back. An age read too long costs one touch or one
+// more look; one read too short would leave an object to a prune.
+func evsLfsAge(now time.Time, at time.Time) time.Duration {
+	return max(now.Sub(at), now.Round(0).Sub(at.Round(0)))
+}
+
 // What git hears for an update the check refuses.
 const evsLfsTipCheckRefusal = "lfs objects missing"
 
 // The check found objects the store does not hold: the update is refused and nothing is published.
 var ErrEvsLfsObjectsMissing = errors.New("evs: git-lfs objects missing")
+
+// Objects an import's tip needs went from the store between two of its pushes. The next run of the import stores them from
+// its source again, or finds that nobody holds them (ErrEvsLfsObjectsMissing), so this alone gives no branch up.
+var errEvsImportLfsWent = errors.New("evs: git-lfs objects went from the network's store while the import ran")
 
 // One check's inputs.
 type EvsLfsTipCheckArgs struct {
@@ -112,7 +126,7 @@ func evsLfsProtect(ctx context.Context, store *EvsLfsStore, required []*EvsLfsRe
 		switch {
 		case !object.Present():
 			result.Missing = append(result.Missing, &EvsLfsMissingObject{Requirement: byOid[object.Oid], RemovedAt: object.removedAt()})
-		case result.CheckedAt.Sub(object.SignedAt) < settings.LfsFreshAge:
+		case evsLfsAge(result.CheckedAt, object.SignedAt) < settings.LfsFreshAge:
 			result.FreshCount += 1
 		default:
 			stale = append(stale, object)
@@ -204,6 +218,19 @@ func (self *EvsGitReceiver) lfsTipCheck(ctx context.Context, old *EvsGitOid, new
 	return EvsLfsTipCheck(ctx, &EvsLfsTipCheckArgs{Mount: self.mount, Store: self.lfsStore(), Old: old, New: *new})
 }
 
+// The again row: checked, or the check made anew where it is over LfsCheckMaxAge old, with ErrEvsLfsObjectsMissing where
+// an object went since.
+func (self *EvsGitReceiver) lfsTipCheckAgain(ctx context.Context, checked *EvsLfsTipCheckResult, old *EvsGitOid, new *EvsGitOid) (*EvsLfsTipCheckResult, error) {
+	if checked == nil || evsLfsAge(self.clock.Now(), checked.CheckedAt) <= self.settings.LfsCheckMaxAge {
+		return checked, nil
+	}
+	again, err := self.lfsTipCheck(ctx, old, new)
+	if err == nil && again != nil && 0 < len(again.Missing) {
+		err = ErrEvsLfsObjectsMissing
+	}
+	return again, err
+}
+
 // The folders in which git-lfs may keep the objects of dir, a repository or a checkout: its own, and, by git's word, those of
 // the repository that a linked worktree is of, or where lfs.storage puts them. A dir that is gone has none. An error is no
 // word of git's on dir, and the folders beside it are not all.
@@ -243,6 +270,36 @@ func evsLfsObjectsDirs(ctx context.Context, git *EvsGitRunner, dir string) ([]st
 	return append(dirs, filepath.Join(within(common, storage), "objects")), nil
 }
 
+// What an import's tip requires, which its pushes look at again.
+type evsImportLfs struct {
+	store     *EvsLfsStore
+	required  []*EvsLfsRequirement
+	checkedAt time.Time
+}
+
+// The again row for a push of an import. An object that went since the uploads ends the run before the push that would
+// have brought a tip to evs without it.
+func (self *evsImporter) lookAtLfsAgain(ctx context.Context) error {
+	lfs := self.lfs
+	if lfs == nil || evsLfsAge(lfs.store.clock.Now(), lfs.checkedAt) <= self.settings.LfsCheckMaxAge {
+		return nil
+	}
+	checked, err := evsLfsProtect(ctx, lfs.store, lfs.required, false)
+	if err != nil {
+		return err
+	}
+	if 0 < len(checked.Missing) {
+		oids := make([]string, 0, len(checked.Missing))
+		for _, object := range checked.Missing {
+			oids = append(oids, object.Requirement.Oid.String())
+		}
+		return fmt.Errorf("%w; run the same import again, which stores them from its source: %d of them, %s", errEvsImportLfsWent,
+			len(oids), strings.Join(oids[:min(len(oids), self.settings.LfsMissingShownCount)], " "))
+	}
+	lfs.checkedAt = checked.CheckedAt
+	return nil
+}
+
 // An import's uploads (§11.11's import row): each object the imported tip requires that one of dirs' git-lfs stores holds,
 // stored or touched before the first push. An object neither store holds refuses the import by its name, as the tip check
 // refuses a push. An import is run once and its source is then put away, so one that needs objects waits to know the
@@ -280,6 +337,10 @@ func (self *evsImporter) uploadLfs(ctx context.Context, dirs []string, tip EvsGi
 		objectsDirs = append(objectsDirs, of...)
 	}
 	store := NewEvsLfsStore(self.repo)
+	if admitted {
+		// from before the first upload, so the look again comes no later than the oldest of them asks
+		self.lfs = &evsImportLfs{store: store, required: required, checkedAt: store.clock.Now()}
+	}
 	elsewhere := []*EvsLfsRequirement{}
 	for _, requirement := range required {
 		text := requirement.Oid.String()

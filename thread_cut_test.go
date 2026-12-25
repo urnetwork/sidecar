@@ -146,3 +146,108 @@ func TestTemplateThreadWithAValueIsWrittenOnce(t *testing.T) {
 		}
 	}
 }
+
+// Two of the person's devices hide a value under a key each until they share one. Neither writes a thread again for the
+// other's marker, wherever the title's cut falls in it: each writing would be a change the other answers with its own.
+func TestTemplateThreadIsWrittenOnceByTwoDevices(t *testing.T) {
+	settings := DefaultThreadSettings()
+	stores := []*ThreadStore{}
+	for range 2 {
+		_, _, spool := newTestSpool(t, testSpoolSettings())
+		spoolTestTexts(t, spool, "threads")
+		store, err := NewThreadStore(&SidecarRecord{writer: &recordWriter{spool: spool}}, settings, RealClock{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		stores = append(stores, store)
+	}
+	apart := 0
+	for lead := range settings.TitleMaxCharCount + 1 {
+		text := strings.Repeat("x", lead) + " ur_sk_" + strings.Repeat("ab", 16) + " again"
+		runs := &templateThreadRuns{run: NewId(), runner: NewId(), schedule: NewId(), program: NewId(), result: &ProgramTemplateRunResult{
+			Notes: []ProgramTemplateRunNote{{Kind: ProgramTemplateNoteOwner, Rule: "secret", Place: "api/user.go:42", Text: text}},
+		}}
+		filed := runs.wanted(settings, stores[0].cutRead)[0].Clone()
+		stores[0].redactWords(filed)
+		other := runs.wanted(settings, stores[1].cutRead)[0]
+		if filed.Title != other.Title {
+			apart++
+		}
+		if again := (&ThreadVersion{Thread: filed}).template(other); again != nil {
+			t.Errorf("the second device changes %q to %q", filed.Title, again.Title)
+		}
+		if !stores[1].holds(filed.Title, text, settings.TitleMaxCharCount) {
+			t.Errorf("the second device doesn't know %q", filed.Title)
+		}
+	}
+	if apart == 0 {
+		t.Fatal("both devices hide the value under one key")
+	}
+
+	// a runner whose key turned since says that the same thing is broken
+	runs := &templateThreadRuns{run: NewId(), runner: NewId(), schedule: NewId(), program: NewId()}
+	ids := map[Id]bool{}
+	for _, hash := range []string{"0a1b2c3d", "4e5f6071"} {
+		runs.result = &ProgramTemplateRunResult{State: ProgramTemplateRunBroken, Words: "The host refused [REDACTED:ur-oauth-secret:" + hash + "]"}
+		ids[runs.wanted(settings, threadTextCut)[0].Id] = true
+	}
+	if len(ids) != 1 {
+		t.Errorf("one broken host is %d problems", len(ids))
+	}
+}
+
+// A finding's question names its file as it stands, though its name reads as a value: the person's yes is matched to the
+// finding by it. A place that names no line is words, and none of the three is written again at the next look.
+func TestTemplateQuestionNamesItsFileAsItStands(t *testing.T) {
+	_, _, spool := newTestSpool(t, testSpoolSettings())
+	spoolTestTexts(t, spool, "threads")
+	settings := DefaultThreadSettings()
+	store, err := NewThreadStore(&SidecarRecord{writer: &recordWriter{spool: spool}}, settings, RealClock{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := "testdata/ur_sk_" + strings.Repeat("ab", 16) + "/user.go"
+	line := templateLineDigest("value := parse()")
+	for _, note := range []ProgramTemplateRunNote{
+		{Kind: ProgramTemplateNoteQuestion, Rule: "SA4006", Place: file + ":42", Line: line},
+		{Kind: ProgramTemplateNoteOwner, Rule: "deadcode", Place: file + ":42", Line: line, Text: "Remove it?"},
+		{Kind: ProgramTemplateNoteOwner, Rule: "deadcode", Place: file, Text: "Who owns it?"},
+	} {
+		runs := &templateThreadRuns{run: NewId(), runner: NewId(), schedule: NewId(), program: NewId(), result: &ProgramTemplateRunResult{
+			Notes: []ProgramTemplateRunNote{note},
+		}}
+		filed := runs.wanted(settings, store.cutRead)[0].Clone()
+		store.redactWords(filed)
+		if again := (&ThreadVersion{Thread: filed}).template(runs.wanted(settings, store.cutRead)[0]); again != nil {
+			t.Errorf("the same run changes %+v to %+v", filed.Where, again.Where)
+		}
+		asked := filed.askedFinding()
+		if note.Line == "" {
+			if strings.Contains(filed.Where.Message, "ur_sk_") {
+				t.Errorf("a place of no line reads %q", filed.Where.Message)
+			}
+		} else if asked == nil || asked.File != file || asked.Rule != note.Rule || asked.id(runs.schedule) != filed.Id && asked.ownerId(runs.schedule) != filed.Id {
+			t.Errorf("a yes to %+v covers %+v", filed.Where, asked)
+		}
+	}
+}
+
+// A stash's message that needs no cut is the person's words as its title is, and is kept without their values. What names
+// the stash is its commit.
+func TestThreadKeepsAStashsMessageRedacted(t *testing.T) {
+	_, _, spool := newTestSpool(t, testSpoolSettings())
+	spoolTestTexts(t, spool, "threads")
+	store, err := NewThreadStore(&SidecarRecord{writer: &recordWriter{spool: spool}}, DefaultThreadSettings(), RealClock{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret := "ur_sk_" + strings.Repeat("ab", 16)
+	stash := &Thread{Kind: ThreadKindWork, What: ThreadWhatStash, Title: "stash: On main: try " + secret,
+		Where: ThreadWhere{Repository: "/fixture", Oid: &EvsGitOid{1}, Message: "On main: try " + secret}}
+	store.redactWords(stash)
+	for _, words := range []string{stash.Title, stash.Where.Message} {
+		if strings.Contains(words, secret) || !strings.Contains(words, "On main: try [REDACTED:") {
+			t.Errorf("a stash reads %q", words)
+		}
+	}
+}

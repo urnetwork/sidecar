@@ -291,6 +291,83 @@ func TestSearchMoreKeepsTheYoungestWithinTheCap(t *testing.T) {
 	}
 }
 
+// The world's all shards the cache keeps, sorted.
+func (self *testMoreWorld) keptShards(t *testing.T) []string {
+	t.Helper()
+	held, err := self.sync.cache.cache.Ref(self.sync.repoId, self.sync.refId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept := []string{}
+	if held != nil {
+		for _, file := range held.Files {
+			if file.Partition.All {
+				kept = append(kept, file.Key.Path)
+			}
+		}
+	}
+	slices.Sort(kept)
+	return kept
+}
+
+// §18.4's caps row is a network's: what the cache keeps of another repo's all leaves room for less of this one's, and
+// each shard is searched all the same.
+func TestSearchMoreCountsTheNetworksOtherAlls(t *testing.T) {
+	world := newTestMoreWorld(t, 3)
+	other := world.sync.cache.putPartition(t, evsTestId("other repo"), evsTestId("other ref"), SearchCachePartition{All: true}, ".ur-index/i1/a/0")
+	settings := DefaultSidecarSettings().Search
+	settings.AllCacheByteCount = other + world.sizes[world.order[0]]
+	record := &testMoreRecord{}
+	_, progress := world.call(t, world.desktopPolicy(t, settings), settings, nil, false, "q", record)
+	if !progress.Complete || !slices.Equal(record.shards, world.order) {
+		t.Fatalf("the call %+v searched %v", progress, record.shards)
+	}
+	if kept := world.keptShards(t); !slices.Equal(kept, world.order[:1]) {
+		t.Fatalf("beside another repo's all it kept %v, want the youngest alone", kept)
+	}
+}
+
+// §18.4's caps row: an all that no search used for 30 days goes from a phone, and no background round pays for it again;
+// the next "search more" says it is missing, fetches it and searches every shard, never answering that it is complete
+// with the older half of a person's mail unread.
+func TestSearchMoreFetchesAnEvictedAllAgain(t *testing.T) {
+	world := newTestMoreWorld(t, 3)
+	settings := DefaultSidecarSettings().Search
+	policy := world.desktopPolicy(t, settings)
+	if _, progress := world.call(t, policy, settings, nil, false, "q", &testMoreRecord{}); !progress.Complete || len(world.keptShards(t)) != 3 {
+		t.Fatalf("the first call %+v kept %v", progress, world.keptShards(t))
+	}
+	world.clock.advance(31 * 24 * time.Hour)
+	phone := testNewSearchPolicy(t, testPhoneSearchSettings(), nil, world.clock, &SearchConditions{})
+	if freed, err := phone.EvictUnused(world.sync.cache.cache); err != nil || freed == 0 || len(world.keptShards(t)) != 0 {
+		t.Fatalf("evicted %d, kept %v: %v", freed, world.keptShards(t), err)
+	}
+	before := len(world.fetchedShards())
+	if err := world.engine.RunRound(t.Context(), world.sync.repoId, world.sync.refId, false); err != nil {
+		t.Fatal(err)
+	}
+	if fetched := world.fetchedShards()[before:]; len(fetched) != 0 {
+		t.Fatalf("a background round fetched the evicted %v", fetched)
+	}
+	missing, _, err := world.engine.moreMissing(world.sync.repoId, world.sync.refId)
+	if err != nil || len(missing) != 3 {
+		t.Fatalf("%d of 3 evicted shards are missing: %v", len(missing), err)
+	}
+	record := &testMoreRecord{}
+	_, progress := world.call(t, policy, settings, nil, false, "q", record)
+	if !progress.Complete || progress.SearchedCount != 3 || !slices.Equal(record.shards, world.order) {
+		t.Fatalf("after the eviction the call %+v searched %v", progress, record.shards)
+	}
+	if len(world.keptShards(t)) != 3 || !world.engine.allUsable(world.sync.repoId, world.sync.refId) {
+		t.Fatalf("the all fetched again is not usable, kept %v", world.keptShards(t))
+	}
+	// and it is held again: the next call reads nothing of it
+	before = len(world.fetchedShards())
+	if _, progress := world.call(t, policy, settings, nil, false, "q", &testMoreRecord{}); !progress.Complete || len(world.fetchedShards()) != before {
+		t.Fatalf("the third call %+v fetched %v", progress, world.fetchedShards()[before:])
+	}
+}
+
 // §18.4's metered row: a call past MeteredMoreByteCount on a metered link fetches nothing and waits; asked again with
 // AllowMetered it fetches.
 func TestSearchMoreWaitsOnAMeteredLink(t *testing.T) {

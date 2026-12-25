@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/urnetwork/sidecar"
@@ -358,5 +359,21 @@ func TestUrGrantLookups(t *testing.T) {
 	remove()
 	if len(lookups) != 0 {
 		t.Fatalf("a closed network still settles %d kinds", len(lookups))
+	}
+}
+
+// A network whose team directory's host panics says so and runs on: the daemon, its bridge and its other networks do
+// not end with it.
+func TestDirectoryHostThatPanicsLeavesTheDaemon(t *testing.T) {
+	saved := urDaemonEvsClient
+	defer func() { urDaemonEvsClient = saved }()
+	urDaemonEvsClient = func(running *sidecar.Sidecar) (*sidecar.EvsClient, error) {
+		panic("a directory no host reads")
+	}
+	log := &testNetworkLog{Logger: sidecar.NewNoopLogger()}
+	followUrDirectory(t.Context(), nil, nil, nil, nil, log)
+	if len(log.warnings) != 1 || !strings.Contains(log.warnings[0], "hosts no team directory") ||
+		!strings.Contains(log.warnings[0], "a directory no host reads") {
+		t.Fatalf("the daemon says %q", log.warnings)
 	}
 }

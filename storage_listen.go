@@ -307,6 +307,16 @@ func (self *StorageListener) readStoreOpen(conn *storageListenConn) ([2]byte, er
 	return header, nil
 }
 
+// Whether nothing is served any more: the service ended the registration, or Close was called.
+func (self *StorageListener) ended() bool {
+	select {
+	case <-self.served:
+		return true
+	default:
+		return false
+	}
+}
+
 // The socket listener under it, for its address and drain.
 func (self *StorageListener) SocketListener() *SocketListener {
 	return self.listener

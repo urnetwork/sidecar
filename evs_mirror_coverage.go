@@ -130,7 +130,12 @@ func (self *EvsMirror) Coverage(ctx context.Context) (*EvsMirrorCoverage, error)
 		switch {
 		case refCoverage.Lower || head.GetVersion() < refCoverage.MirroredVersion || (ok && head.GetVersion() == held.Version && headChain != held.Chain):
 			refCoverage.Lower = true
-			reasons = append(reasons, fmt.Sprintf("ref %s: evs answers a head below the mirror's version %d", refId, refCoverage.MirroredVersion))
+			reason := "ref %s: evs answers a head below the mirror's version %d"
+			if refCoverage.MirroredVersion < head.GetVersion() {
+				// an import took the versions held, and the store in use went on (evs_mirror.go)
+				reason = "ref %s: evs answers another history than the mirror's version %d"
+			}
+			reasons = append(reasons, fmt.Sprintf(reason, refId, refCoverage.MirroredVersion))
 		case head.GetVersion() == refCoverage.MirroredVersion:
 			refCoverage.Mirrored = true
 		default:

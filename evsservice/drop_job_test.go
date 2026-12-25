@@ -595,6 +595,77 @@ func TestDropJobKeepsVerifysLateMarks(t *testing.T) {
 	}
 }
 
+// §19.8's drop_late_mark: a late mark of a candidate younger than its bound is an honest adopter's and counts open; one
+// whose bound the round's horizon had passed counts passed, as does one no object holds any more; one whose object does
+// not read counts unread. Each is marked and kept whichever it is.
+func TestDropJobCountsALateMarkByItsBound(t *testing.T) {
+	fixture := newDropJobFixture(t)
+	world := fixture.world
+	segmentCluster, err := world.host.Blobs.SegmentCluster()
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, gone, young, unread := DropSegmentId([32]byte{11}), DropSegmentId([32]byte{12}), DropSlotId(testId("young slot")), DropSegmentId([32]byte{13})
+	for _, id := range []DropScanId{old, unread} {
+		if _, err := segmentCluster.PutIfNoneMatch(world.paidCtx, SegmentKey(world.repoId, id.Id), []byte("content"), nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	world.clock.Advance(24 * time.Hour)
+	if _, err := world.cluster.PutIfNoneMatch(world.paidCtx, SlotKey(world.repoId, young.SlotId()), []byte("content"), nil); err != nil {
+		t.Fatal(err)
+	}
+	candidates := []DropScanId{old, gone, young, unread}
+	fixture.resolver.candidates = candidates
+	fixture.appendDrop("drop-1", world.clock.Now())
+	fixture.verifier.result = func(request *DropVerifyRequest) *DropVerifyResult {
+		return &DropVerifyResult{Snapshot: request.Marked, LateMarks: candidates}
+	}
+	fixture.ripen()
+	fixture.job.host.Blobs = &unreadHeadBlobs{BlobStore: fixture.job.host.Blobs, key: SegmentKey(world.repoId, unread.Id)}
+	fixture.run()
+	for bound, want := range map[string]float64{dropLateMarkOpen: 1, dropLateMarkPassed: 2, dropLateMarkUnread: 1} {
+		if got := world.host.Metrics.Value(dropLateMarksMetricName, bound); got != want {
+			t.Errorf("%v late marks counted %s, want %v", got, bound, want)
+		}
+	}
+	marks, _, _, err := fixture.files(fixture.resolver.requests[0].JobId).Marks(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range candidates {
+		if !marks[id] {
+			t.Errorf("no mark file holds the late mark %x", id.Id)
+		}
+	}
+}
+
+// A store whose segment cluster does not answer a HEAD of key.
+type unreadHeadBlobs struct {
+	sidecar.BlobStore
+	key string
+}
+
+func (self *unreadHeadBlobs) SegmentCluster() (sidecar.BlobCluster, error) {
+	cluster, err := self.BlobStore.SegmentCluster()
+	if err != nil {
+		return nil, err
+	}
+	return &unreadHeadCluster{BlobCluster: cluster, key: self.key}, nil
+}
+
+type unreadHeadCluster struct {
+	sidecar.BlobCluster
+	key string
+}
+
+func (self *unreadHeadCluster) Head(ctx context.Context, key string) (*sidecar.BlobInfo, error) {
+	if key == self.key {
+		return nil, sidecar.ErrBlobHeld
+	}
+	return self.BlobCluster.Head(ctx, key)
+}
+
 // §19.11's format2.drop: observe: executing ends after verify with D recorded, every outcome observed, nothing deleted;
 // once drop turns on, the observed drop runs again under a new job.
 func TestDropJobObservesAndRunsAgainWhenDropTurnsOn(t *testing.T) {
