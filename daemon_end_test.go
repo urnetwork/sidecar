@@ -124,18 +124,21 @@ func TestDaemonHandsOverOnceQuiet(t *testing.T) {
 	requireDaemonLockFree(t, started.stateDir)
 }
 
-// Moves clock on by five seconds at a time until signalled does, answering what it gave.
+// Moves clock on by five seconds each time a wait it would reach stands, until signalled does, answering what it gave.
 func advanceUntilSignalled[T any](t *testing.T, clock *tokenTestClock, signalled <-chan T, absent string) (value T) {
 	t.Helper()
 	deadline := time.After(time.Minute)
 	for {
+		_, armed := clock.armed.Get()
+		if clock.reaches(5 * time.Second) {
+			clock.Advance(5 * time.Second)
+		}
 		select {
 		case value = <-signalled:
 			return value
+		case <-armed:
 		case <-deadline:
 			t.Fatal(absent)
-		case <-time.After(10 * time.Millisecond):
-			clock.Advance(5 * time.Second)
 		}
 	}
 }

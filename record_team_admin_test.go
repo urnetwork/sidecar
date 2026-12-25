@@ -134,11 +134,14 @@ func TestRecordTeamRoleAdminKeepsItOnceItsMakerIsGone(t *testing.T) {
 }
 
 // The first erasure a person confirms at such a device names the device in the network's log before anything goes, and
-// takes the deposit holding the entry in first, so the other entries of that deposit stay: while the record's maker stands,
-// and once it is gone and the device keeps the record by its role alone.
+// takes the deposit holding the entry in first, so the other entries of that deposit stay: while the record's maker stands.
 func TestRecordTeamRoleAdminErasesUnderItsOwnRow(t *testing.T) {
-	t.Run("the maker stands", func(t *testing.T) { testRecordTeamRoleAdminErases(t, false) })
-	t.Run("the maker is gone", func(t *testing.T) { testRecordTeamRoleAdminErases(t, true) })
+	testRecordTeamRoleAdminErases(t, false)
+}
+
+// So does the first erasure once the record's maker is gone and the device keeps the record by its role alone.
+func TestRecordTeamRoleAdminErasesUnderItsOwnRowOnceItsMakerIsGone(t *testing.T) {
+	testRecordTeamRoleAdminErases(t, true)
 }
 
 // A member's role admin erases what the member wrote to the team record, whether or not the entry's maker is still in

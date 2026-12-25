@@ -477,36 +477,39 @@ func TestTlsCanariesReachOnlyTheirRows(t *testing.T) {
 }
 
 // Under sidecar_leaktest: the host canary leaked through each class I-13 keeps it out of, a log, a metric and a hint,
-// is found in that class, so a host that reached one of them would not pass unseen.
+// is found in that class, so a host that reached one of them would not pass unseen. One world takes them all in turn: a
+// Net holds the process's test hooks, one at a time, and no class holds the host before its own leak.
 func TestTlsCanaryHostLeakedIntoEachClassIsCaught(t *testing.T) {
 	if !sidecartest.LeaksLinked {
 		t.Skip("the leaks link only under sidecar_leaktest, which test.sh's leak leg builds")
 	}
 	leaks := sidecartest.LeakClasses()
+	edge := newTlsSuiteEdgeBare(t)
+	canaries := tlsPrivacyPlant(t, edge)
+	tlsPrivacyVisit(t, edge, canaries, nil, nil)
+	if findings := edge.net.Capture().Scan(); len(findings) != 0 {
+		t.Fatalf("findings before the leaks: %v", findings)
+	}
 	for _, class := range []sidecartest.PrivacyClass{sidecartest.PrivacyClassLog, sidecartest.PrivacyClassMetric, sidecartest.PrivacyClassHint} {
 		leak := leaks[class]
 		if leak == nil {
 			t.Fatalf("%s has no leak", class)
 		}
-		// a subtest, whose end closes the world: a Net holds the process's test hooks, one at a time
-		t.Run(string(class), func(t *testing.T) {
-			edge := newTlsSuiteEdgeBare(t)
-			canaries := tlsPrivacyPlant(t, edge)
-			tlsPrivacyVisit(t, edge, canaries, nil, nil)
-			if findings := edge.net.Capture().Scan(); len(findings) != 0 {
-				t.Fatalf("%s: findings before the leak: %v", class, findings)
-			}
-			leak.Put(t, edge.net, []byte(canaries.host))
-			caught := false
+		caught := func() bool {
 			for _, finding := range edge.net.Capture().Scan() {
 				if finding.Needle == tlsPrivacyHostKind && finding.Class == class {
-					caught = true
+					return true
 				}
 			}
-			if !caught {
-				t.Errorf("the host leaked into %s was not found", class)
-			}
-		})
+			return false
+		}
+		if caught() {
+			t.Fatalf("%s holds the host before its own leak", class)
+		}
+		leak.Put(t, edge.net, []byte(canaries.host))
+		if !caught() {
+			t.Errorf("the host leaked into %s was not found", class)
+		}
 	}
 }
 

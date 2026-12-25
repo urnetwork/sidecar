@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -86,6 +87,13 @@ func (self *tokenTestClock) Advance(by time.Duration) {
 		wait.fire <- self.now
 	}
 	self.waits = kept
+}
+
+// Whether a wait stands that an Advance of by would reach.
+func (self *tokenTestClock) reaches(by time.Duration) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.ContainsFunc(self.waits, func(wait tokenTestWait) bool { return !wait.at.After(self.now.Add(by)) })
 }
 
 // Waits until count waits have been armed, and answers the newest's duration. The real-time bound only stops a

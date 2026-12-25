@@ -117,7 +117,8 @@ func TestSocketCanariesReachNoStore(t *testing.T) {
 
 // Under sidecar_leaktest: the own leak of each class a socket name could reach (a handler, a Redis value, a stored
 // object, a log, a metric and a hint) carries a canary name, whole, into its class, and the scan finds it there, so
-// a name that reached one of them would not pass unseen.
+// a name that reached one of them would not pass unseen. One world takes them all in turn: a Net holds the process's test
+// hooks, one at a time, and no class holds the name before its own leak.
 func TestSocketCanaryLeakedIntoEachClassIsCaught(t *testing.T) {
 	if !sidecartest.LeaksLinked {
 		t.Skip("the leaks link only under sidecar_leaktest, which test.sh's leak leg builds")
@@ -127,29 +128,31 @@ func TestSocketCanaryLeakedIntoEachClassIsCaught(t *testing.T) {
 		sidecartest.PrivacyClassLog, sidecartest.PrivacyClassMetric, sidecartest.PrivacyClassHint,
 	}
 	leaks := sidecartest.LeakClasses()
+	world := newSocketSuiteWorld(t, nil)
+	names := socketPrivacyRun(t, world)
+	if findings := world.net.Capture().Scan(); len(findings) != 0 {
+		t.Fatalf("findings before the leaks: %v", findings)
+	}
 	for _, class := range classes {
 		leak := leaks[class]
 		if leak == nil {
 			t.Fatalf("%s has no leak", class)
 		}
-		// a subtest, whose end closes the world: a Net holds the process's test hooks, one at a time
-		t.Run(string(class), func(t *testing.T) {
-			world := newSocketSuiteWorld(t, nil)
-			names := socketPrivacyRun(t, world)
-			if findings := world.net.Capture().Scan(); len(findings) != 0 {
-				t.Fatalf("%s: findings before the leak: %v", class, findings)
-			}
-			leak.Put(t, world.net, []byte(names[0]))
-			caught := false
+		caught := func() bool {
 			for _, finding := range world.net.Capture().Scan() {
 				if finding.Needle == "socket name one" && finding.Class == class {
-					caught = true
+					return true
 				}
 			}
-			if !caught {
-				t.Errorf("a canary name leaked into %s was not found", class)
-			}
-		})
+			return false
+		}
+		if caught() {
+			t.Fatalf("%s holds the canary name before its own leak", class)
+		}
+		leak.Put(t, world.net, []byte(names[0]))
+		if !caught() {
+			t.Errorf("a canary name leaked into %s was not found", class)
+		}
 	}
 }
 
@@ -337,12 +340,17 @@ func TestSocketCustomNameCanariesReachOnlyTheirRows(t *testing.T) {
 
 // Under sidecar_leaktest: a custom name leaked through a class no row lets it reach is found there, the certified host
 // in a stored object, a log, a metric and a hint, and the unlisted host, a Find's server name, in Redis, so a name
-// that reached one of them would not pass unseen.
+// that reached one of them would not pass unseen. One world takes them all in turn, as above.
 func TestSocketCustomNameLeakedIntoEachClassIsCaught(t *testing.T) {
 	if !sidecartest.LeaksLinked {
 		t.Skip("the leaks link only under sidecar_leaktest, which test.sh's leak leg builds")
 	}
 	leaks := sidecartest.LeakClasses()
+	world := newSocketSuiteCustomWorld(t)
+	names := socketPrivacyCustomRun(t, world)
+	if findings := world.net.Capture().Scan(); len(findings) != 0 {
+		t.Fatalf("findings before the leaks: %v", findings)
+	}
 	for _, c := range []struct {
 		class sidecartest.PrivacyClass
 		kind  string
@@ -357,28 +365,25 @@ func TestSocketCustomNameLeakedIntoEachClassIsCaught(t *testing.T) {
 		if leak == nil {
 			t.Fatalf("%s has no leak", c.class)
 		}
-		// a subtest, whose end closes the world: a Net holds the process's test hooks, one at a time
-		t.Run(string(c.class), func(t *testing.T) {
-			world := newSocketSuiteCustomWorld(t)
-			names := socketPrivacyCustomRun(t, world)
-			if findings := world.net.Capture().Scan(); len(findings) != 0 {
-				t.Fatalf("%s: findings before the leak: %v", c.class, findings)
-			}
-			leaked := names.certified
-			if c.kind == socketPrivacyUnlistedKind {
-				leaked = names.unlisted
-			}
-			leak.Put(t, world.net, []byte(leaked))
-			caught := false
+		caught := func() bool {
 			for _, finding := range world.net.Capture().Scan() {
 				if finding.Needle == c.kind && finding.Class == c.class {
-					caught = true
+					return true
 				}
 			}
-			if !caught {
-				t.Errorf("the %s leaked into %s was not found", c.kind, c.class)
-			}
-		})
+			return false
+		}
+		if caught() {
+			t.Fatalf("%s holds the %s before its own leak", c.class, c.kind)
+		}
+		leaked := names.certified
+		if c.kind == socketPrivacyUnlistedKind {
+			leaked = names.unlisted
+		}
+		leak.Put(t, world.net, []byte(leaked))
+		if !caught() {
+			t.Errorf("the %s leaked into %s was not found", c.kind, c.class)
+		}
 	}
 }
 
