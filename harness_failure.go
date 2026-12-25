@@ -106,9 +106,10 @@ func (self *harnessAgent) failureChoice(ctx context.Context, failure *InferError
 			if ctx.Err() != nil {
 				return false, self.aborted()
 			}
-			// asked again, and told why: the choice that did nothing is offered no more
+			// asked again, and told why: the choice that did nothing is offered no more. The question before keeps its own
+			// options, which who listed it may still read (HarnessUiBroker.Pending).
 			message += " " + harnessFailureNoLocal
-			options = slices.DeleteFunc(options, func(option string) bool { return option == HarnessFailureLocal })
+			options = slices.DeleteFunc(slices.Clone(options), func(option string) bool { return option == HarnessFailureLocal })
 		case HarnessFailureAddCredit:
 			// the app's purchase sheet takes it from here; the choice stands until the person retries
 		case HarnessFailureRaiseBudget:
