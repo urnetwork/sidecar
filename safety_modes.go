@@ -246,7 +246,7 @@ func (self *Sidecar) setSafetyApprovalSettingsFrom(ctx context.Context, args *Me
 		if err := act.owns(scope.identity); err != nil {
 			return stands, err
 		}
-		scope.sending = act.sending
+		scope.sent = &act.sent
 		store, err := self.MemberHarnessConfig()
 		if err != nil {
 			return stands, err
@@ -340,7 +340,7 @@ func (self *Sidecar) updateSafetyApprovalSettingsAt(ctx context.Context, scope s
 				return err
 			}
 			admittedSends.Add(1)
-			scope.noteSending()
+			scope.noteSent()
 			return nil
 		},
 	}
@@ -457,14 +457,14 @@ type safetyApprovalScope struct {
 	authorityChanges uint64
 	instanceChanged  <-chan struct{}
 	followerChanged  <-chan struct{}
-	// Told before each push of a write bound to the scope is handed to the store, nil where nobody asks.
-	sending func()
+	// Set before each push of a write bound to the scope is handed to the store, nil where nobody asks.
+	sent *atomic.Bool
 }
 
 // Notes that a push is handed to the store, from where it may land whatever is heard of it.
-func (self safetyApprovalScope) noteSending() {
-	if self.sending != nil {
-		self.sending()
+func (self safetyApprovalScope) noteSent() {
+	if self.sent != nil {
+		self.sent.Store(true)
 	}
 }
 

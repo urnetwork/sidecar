@@ -149,7 +149,7 @@ func (self *Sidecar) saveHarnessPreferences(ctx context.Context, vaultId Id, cha
 		if err := act.owns(owner.scope.identity); err != nil {
 			return stands, err
 		}
-		owner.scope.sending = act.sending
+		owner.scope.sent = &act.sent
 		return stands, self.saveHarnessPreferencesAs(ctx, owner, vaultId, act.change)
 	})
 }
@@ -243,7 +243,7 @@ func (self *Sidecar) harnessInstructionsWriteGuard(ctx context.Context, cancel c
 				cancel()
 				return err
 			}
-			owner.scope.noteSending()
+			owner.scope.noteSent()
 			return nil
 		},
 	}

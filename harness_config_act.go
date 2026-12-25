@@ -42,7 +42,7 @@ type harnessConfigAct struct {
 	// the edits apply last gave, none before, and the path's version they were to be made on
 	given []*MemberHarnessConfigEdit
 	base  uint64
-	// a push of the edits given last was handed to the store (safetyApprovalScope.sending)
+	// a push of the edits given last was handed to the store (safetyApprovalScope.sent)
 	sent atomic.Bool
 	// the version that the push of an attempt that ended was to be made on, with no word on whether it landed, or lands
 	// yet; nil for none
@@ -123,11 +123,6 @@ func (self *harnessConfigAct) owns(identity *SidecarIdentity) error {
 		return fmt.Errorf("%w: this device left the network the change was made in", ErrHarnessConfigRefused)
 	}
 	return nil
-}
-
-// The attempt hands a push of its edits to the store.
-func (self *harnessConfigAct) sending() {
-	self.sent.Store(true)
 }
 
 // The edits to make on the file as an attempt reads it, a MemberHarnessConfigChange. A file that holds those of an
