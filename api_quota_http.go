@@ -49,6 +49,10 @@ type QuotaLimits struct {
 	GraceEndTime *time.Time `json:"grace_end_time,omitempty"`
 	// The network's hosted stored-byte count, the wizard's hosted room (QD-1581).
 	StoredByteCount int64 `json:"stored_byte_count,omitempty"`
+	// How many of them the plan includes without credit (owner decision 1341): Pro's and a compute plan's amount, a
+	// Team's for all its paid seats together. The balance pays for the part above it alone. Zero is none, or an api
+	// that does not say. What lies on the network's own devices never counts.
+	StorageIncludedByteCount int64 `json:"storage_included,omitempty"`
 	// Whether the network's current store and its log are hosted, a compute plan's or a Team's, or kept by the network
 	// itself (§20.7; DESIGN-SECOND-PASS.md §48.11). nil and left out where api does not say: unknown, never the
 	// network's own.
