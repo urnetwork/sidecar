@@ -618,6 +618,7 @@ type threadFinishHeldError struct {
 	target EvsGitOid
 }
 
+// The refusal alone; target is for the caller, who holds it against the merge before.
 func (self *threadFinishHeldError) Error() string {
 	return "branch already reachable"
 }
@@ -634,6 +635,7 @@ type threadFinishLane struct {
 	settles []func(context.Context)
 }
 
+// Tells the merges in the order they were made. The lane's steps have run, to the last or to the one that failed.
 func (self *threadFinishLane) settle(ctx context.Context) {
 	for _, settle := range self.settles {
 		settle(ctx)
