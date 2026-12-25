@@ -25,7 +25,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 const deviceRevokeAnswerDirectory = "revoke-keep"
@@ -316,8 +319,88 @@ func (self *Sidecar) dropRevokeAnswer(deviceId Id) {
 func (self *Sidecar) noteRevokeAnswer(wait time.Duration) {
 	self.revokePlans.stateLock.Lock()
 	defer self.revokePlans.stateLock.Unlock()
+	self.revokePlans.keeping.wait = wait
+	self.dueRevokeAnswersWithLock(self.clock.Now().Add(wait))
+}
+
+// The next pass is due at next, and the record's loop is woken for it: with nothing to send, nothing else may wake it.
+func (self *Sidecar) dueRevokeAnswersWithLock(next time.Time) {
 	keeping := &self.revokePlans.keeping
-	keeping.isDone, keeping.next, keeping.wait = false, self.clock.Now().Add(wait), wait
+	keeping.isDone, keeping.next = false, next
+	if keeping.stopWake != nil {
+		keeping.stopWake()
+		keeping.stopWake = nil
+	}
+	if keeping.isRunning {
+		// its end wakes the loop
+		return
+	}
+	stopClock := ClockAfterFuncAtAsync(self.clock, next, self.wakeRecord)
+	keeping.stopWake = func() { stopClock() }
+	if self.ctx != nil {
+		stopClose := context.AfterFunc(self.ctx, func() { stopClock() })
+		keeping.stopWake = func() {
+			stopClock()
+			stopClose()
+		}
+	}
+}
+
+// Has the next pass look at the answers now where entry removes a device, whoever's signature completed the removal.
+// On the follower's goroutine.
+func (self *Sidecar) noteRevokeEntry(entry *SidecarAuthorityEntry) {
+	if !slices.ContainsFunc(entry.Effects, func(effect *SidecarAuthorityEffect) bool {
+		return effect.Type == bridge.SignedType_SIGNED_SIDECAR_REVOKE
+	}) {
+		return
+	}
+	self.revokePlans.stateLock.Lock()
+	defer self.revokePlans.stateLock.Unlock()
+	keeping := &self.revokePlans.keeping
+	if keeping.isDone && !keeping.isRunning {
+		// nothing is left to save
+		return
+	}
+	if now := self.clock.Now(); keeping.isDone || now.Before(keeping.next) {
+		self.dueRevokeAnswersWithLock(now)
+	}
+}
+
+// Keeps the passes off deviceId's answer until the returned call: the removal being signed looks at it itself, and says
+// what came of it.
+func (self *Sidecar) holdRevokeAnswer(deviceId Id) func() {
+	add := func(count int) {
+		self.revokePlans.stateLock.Lock()
+		defer self.revokePlans.stateLock.Unlock()
+		keeping := &self.revokePlans.keeping
+		if keeping.signing == nil {
+			keeping.signing = map[Id]int{}
+		}
+		if keeping.signing[deviceId] += count; keeping.signing[deviceId] == 0 {
+			delete(keeping.signing, deviceId)
+		}
+	}
+	add(1)
+	return func() { add(-1) }
+}
+
+// Whether this device signs deviceId's removal now.
+func (self *Sidecar) signsRevoke(deviceId Id) bool {
+	self.revokePlans.stateLock.Lock()
+	defer self.revokePlans.stateLock.Unlock()
+	return 0 < self.revokePlans.keeping.signing[deviceId]
+}
+
+// Has the loop of a record that is built look again. Without one the first pass is still to come.
+func (self *Sidecar) wakeRecord() {
+	record := func() *SidecarRecord {
+		self.records.stateLock.Lock()
+		defer self.records.stateLock.Unlock()
+		return self.records.record
+	}()
+	if record != nil {
+		record.writer.signal()
+	}
 }
 
 // One pass over the answers, beside the record's loop: at the start, after each removal, and again while one is not
@@ -343,10 +426,13 @@ func (self *Sidecar) stepRevokeAnswers(ctx context.Context) {
 		defer self.revokePlans.stateLock.Unlock()
 		keeping := &self.revokePlans.keeping
 		keeping.isRunning = false
-		if isOpen && keeping.isDone {
-			keeping.isDone = false
+		switch {
+		case !keeping.isDone:
+			// a removal was signed or landed while the pass ran
+			self.dueRevokeAnswersWithLock(keeping.next)
+		case isOpen:
 			keeping.wait = min(max(2*keeping.wait, deviceRevokeAnswerRetry), deviceRevokeAnswerRetryMax)
-			keeping.next = self.clock.Now().Add(keeping.wait)
+			self.dueRevokeAnswersWithLock(self.clock.Now().Add(keeping.wait))
 		}
 	}()
 }
@@ -360,6 +446,10 @@ func (self *Sidecar) settleRevokeAnswers(ctx context.Context) bool {
 	}
 	isOpen := false
 	for _, deviceId := range append(saving, notKept...) {
+		if self.signsRevoke(deviceId) {
+			isOpen = true
+			continue
+		}
 		_, isLeft, err := func() (*DeviceRevokeKept, bool, error) {
 			ctx, cancel := context.WithTimeout(ctx, self.vaultReadTimeout())
 			defer cancel()

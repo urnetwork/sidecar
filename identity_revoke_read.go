@@ -44,6 +44,10 @@ type sidecarRevokeKeeping struct {
 	isDone bool
 	next   time.Time
 	wait   time.Duration
+	// ends the wait for next
+	stopWake func()
+	// the devices whose removal this device signs now, which looks at their answers itself
+	signing map[Id]int
 }
 
 // Whether this device read its member's vault to the end now, within the plans' time for it. The read of a vault that
