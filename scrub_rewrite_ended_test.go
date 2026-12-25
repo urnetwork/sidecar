@@ -243,6 +243,38 @@ func TestRedactionSaysWhatTheIndexHasNoRoomFor(t *testing.T) {
 	}
 }
 
+// The wait for the index's part can take a day, and a pass comes every half minute: one with nothing new to read looks
+// through nothing again.
+func TestRedactionLooksThroughNothingAgainWhileTheIndexWaits(t *testing.T) {
+	_, index, devices, _ := testShareIndexed(t)
+	laptop, desktop := devices[0], devices[1]
+	laptop.write(testRecordNote(nil, "the violet key"))
+	laptop.redact("violet key")
+	index.FailNext("cut", sidecar.ErrIndexErasureSetFull)
+	for range 6 {
+		laptop.attempt(1)
+		desktop.attempt(1)
+	}
+	scan := laptop.share.ScanForTest()
+	if scan == 0 || laptop.done() {
+		t.Fatalf("no scan waits for the index: %+v", laptop.progress())
+	}
+	laptop.attempt(3)
+	if laptop.share.ScanForTest() != scan {
+		t.Fatal("a pass with nothing new looked through the history again")
+	}
+	if err := laptop.record.Eraser().Resume(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for range 6 {
+		laptop.attempt(1)
+		desktop.attempt(1)
+	}
+	if !laptop.done() || !desktop.done() {
+		t.Fatalf("the redaction ends as %+v", laptop.progress())
+	}
+}
+
 // The one device a person has left may not erase in the vault, so nobody rewrites its history: the person reads that,
 // and the redaction goes on once the device may.
 func TestRedactionSaysThatNoDeviceMayErase(t *testing.T) {

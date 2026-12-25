@@ -1011,8 +1011,16 @@ func (self *scrubShare) rewriteHistory(ctx context.Context, list *RedactionList,
 	if err != nil {
 		return err
 	}
-	if len(uncovered) == 0 && len(made) == 0 && self.rewrite.current(self.log, self.revision, values) {
-		return nil
+	if len(made) == 0 && self.rewrite.current(self.log, self.revision, values) {
+		if len(uncovered) == 0 {
+			return nil
+		}
+		// a wait for an erasure's end can take a day: nothing new is there to look through
+		if erasing, err := self.rewrite.erasing(nil); err != nil {
+			return err
+		} else if erasing {
+			return ErrRedactionHistoryLeft
+		}
 	}
 	// from where on in its own chain each writer's entries hold none of the values: past its last confirmation of one
 	clean := map[Id]scrubConfirm{}
@@ -1053,12 +1061,14 @@ func (self *scrubShare) rewriteHistory(ctx context.Context, list *RedactionList,
 	if err != nil {
 		return err
 	}
+	if result.finished {
+		self.rewrite.log, self.rewrite.revision = self.log, self.revision
+	}
 	if !result.finished || erasing {
 		// what another device's replacement stands for, or left beside this one's, still opens until it is erased; and the
 		// search index lists what was erased until its files are written again
 		return ErrRedactionHistoryLeft
 	}
-	self.rewrite.log, self.rewrite.revision = self.log, self.revision
 	return self.sweep(ctx, vault, redacted, uncovered, holders, made, result)
 }
 
