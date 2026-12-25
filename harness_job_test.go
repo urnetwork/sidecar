@@ -300,11 +300,11 @@ func TestHarnessJobStaysAtItsCrossing(t *testing.T) {
 	asked, answer, crossed, finish := make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{})
 	tool := &harnessCrossingTestTool{harnessTestTool: &harnessTestTool{name: "compare", tier: HarnessToolTierWrite}}
 	tool.execute = func(ctx context.Context, _ string, _ []byte, _ func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
-		leave, err := tool.call.Run().takeCrossing(harnessCallContext(ctx, tool.call))
+		turn, err := tool.call.Run().takeCrossing(harnessCallContext(ctx, tool.call))
 		if err != nil {
 			return nil, err
 		}
-		release := sync.OnceFunc(leave)
+		release := sync.OnceFunc(turn.release)
 		defer release()
 		close(asked)
 		select {

@@ -178,7 +178,7 @@ func TestHarnessCrossingOfAnEarlyReadWaitsForItsResponse(t *testing.T) {
 			read := &harnessEarlyRead{}
 			ctx := harnessCallContext(context.WithValue(t.Context(), harnessEarlyJobKey{}, read), call)
 			ends := make(chan error, 1)
-			go func() { ends <- run.cross(ctx, role, true) }()
+			go func() { ends <- run.cross(ctx, role, true, nil) }()
 			synctest.Wait()
 			if len(ends) != 0 {
 				t.Fatalf("an early read crossed before its response stood: %v", <-ends)
@@ -190,6 +190,41 @@ func TestHarnessCrossingOfAnEarlyReadWaitsForItsResponse(t *testing.T) {
 			if !errors.Is(err, ErrConnectionPrivateContainer) || strings.Contains(err.Error(), "its response was cut") != cut {
 				t.Fatalf("an early read whose response was cut %t: %v", cut, err)
 			}
+		})
+	}
+}
+
+// A read that waits for its response has no turn at the crossing, since what decides whether the response stands may
+// cross too, as the test a review runs in the container does. It takes the turn again to ask its person, and one whose
+// response was cut ends without it.
+func TestHarnessCrossingOfAnEarlyReadGivesItsTurnUp(t *testing.T) {
+	for _, cut := range []bool{false, true} {
+		synctest.Test(t, func(t *testing.T) {
+			run, _, call := newTestHarnessBothMarks(t)
+			read := &harnessEarlyRead{}
+			ctx := harnessCallContext(context.WithValue(t.Context(), harnessEarlyJobKey{}, read), call)
+			ends := make(chan error, 1)
+			go func() { ends <- run.Mark(ctx, HarnessMarkPrivate) }()
+			synctest.Wait()
+			if len(ends) != 0 {
+				t.Fatalf("an early read crossed before its response stood: %v", <-ends)
+			}
+			if run.crossingLock.take() != nil {
+				t.Fatal("an early read kept its turn while it waited for its response")
+			}
+			read.settle(cut)
+			synctest.Wait()
+			if ended := len(ends) == 1; ended != cut {
+				t.Fatalf("a read whose response was cut %t ended behind another's turn: %t", cut, ended)
+			}
+			run.crossingLock.release()
+			if err := <-ends; !errors.Is(err, ErrConnectionPrivateContainer) {
+				t.Fatalf("a read whose response was cut %t: %v", cut, err)
+			}
+			if run.crossingLock.take() != nil {
+				t.Fatalf("a read whose response was cut %t left with the turn", cut)
+			}
+			run.crossingLock.release()
 		})
 	}
 }
