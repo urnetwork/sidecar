@@ -109,6 +109,9 @@ type SidecarStorageState struct {
 	NotOpen string
 	// The holder answered within Storage.HolderRetryInterval.
 	HolderReachable bool
+	// The holder neither answered nor failed a dial since this device started, so that it does not read reachable says
+	// nothing of it yet.
+	HolderUnasked bool
 	// Local content outside the current store, which the migration bar shows; 0: no bar.
 	MigrationBytes int64
 	// Migrations listed (5.8's storage.migrations), the bar's count.
@@ -291,6 +294,9 @@ func (self *Sidecar) StorageStatus() *SidecarStorageState {
 	self.storage.stateLock.Unlock()
 	for _, entry := range sources {
 		entry.source(state)
+	}
+	if state.HolderId != nil && !state.HolderThis && !state.HolderReachable && storageStatusHolderAsked != nil {
+		state.HolderUnasked = !storageStatusHolderAsked(self, *state.HolderId)
 	}
 	return state
 }

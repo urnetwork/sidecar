@@ -9,6 +9,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -35,15 +36,32 @@ type threadContainerFinishWorld struct {
 	noPush bool
 }
 
-// That world, the branch cloned into the enclave and worked on.
+// That world, the repository cloned into the enclave.
 func newThreadContainerFinishWorld(t *testing.T) *threadContainerFinishWorld {
 	t.Helper()
 	world, writer, person := newGitWorld(t)
-	self := &threadContainerFinishWorld{world: world, writer: writer, person: person, enclave: world.Device("enclave", nil), source: writer.Clone()}
+	self := &threadContainerFinishWorld{world: world, writer: writer, person: person, source: writer.Clone()}
 	writer.Commit(self.source, "first", map[string]*string{"README.md": evsgit.Text("original\n")})
 	if out, ok := writer.Push(self.source, "origin", "HEAD:refs/heads/main"); !ok {
 		t.Fatal(out)
 	}
+	self.access = &sidecar.GitEvsArgs{Evs: person.Client, Taint: func(context.Context) error { return nil }}
+	self.contain(t, "build1", nil)
+	return self
+}
+
+// Another enclave of the person's with a clone of the same repository.
+func (self *threadContainerFinishWorld) beside(t *testing.T, name string) *threadContainerFinishWorld {
+	t.Helper()
+	other := &threadContainerFinishWorld{world: self.world, writer: self.writer, person: self.person, source: self.source, access: self.access}
+	other.contain(t, name, self.threads)
+	return other
+}
+
+// Clones the repository into the container of the enclave called name, which files its threads beside another's.
+func (self *threadContainerFinishWorld) contain(t *testing.T, name string, beside *sidecar.ContainerThreadsForTest) {
+	t.Helper()
+	self.enclave = self.world.Device(name, nil)
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -58,12 +76,11 @@ func newThreadContainerFinishWorld(t *testing.T) *threadContainerFinishWorld {
 	}
 	defer closeFiles()
 	trusting := func(context.Context) error { return nil }
-	if _, _, err := sidecar.GitClone(t.Context(), &sidecar.GitCloneArgs{Url: gitWorldUrl(world), FileSystem: files, Branch: "main",
+	if _, _, err := sidecar.GitClone(t.Context(), &sidecar.GitCloneArgs{Url: gitWorldUrl(self.world), FileSystem: files, Branch: "main",
 		Evs: &sidecar.GitEvsArgs{Evs: self.enclave.Client, Taint: trusting}}); err != nil {
 		t.Fatal(err)
 	}
-	self.access = &sidecar.GitEvsArgs{Evs: person.Client, Taint: trusting}
-	self.threads = sidecar.NewContainerThreadsForTest(root, func(ctx context.Context, directory string, args []string) (*sidecar.GitResult, error) {
+	self.threads = sidecar.NewContainerThreadsForTest(root, name, beside, func(ctx context.Context, directory string, args []string) (*sidecar.GitResult, error) {
 		if args[0] == "push" && self.beforePush != nil {
 			self.beforePush()
 		}
@@ -81,7 +98,6 @@ func newThreadContainerFinishWorld(t *testing.T) *threadContainerFinishWorld {
 				return &sidecar.GitEvsArgs{Evs: self.enclave.Client, Taint: trusting}, nil
 			}}), nil
 	})
-	return self
 }
 
 // The agent's own Git in the container.
@@ -259,6 +275,124 @@ func TestThreadContainerFinishAllOfOneRepository(t *testing.T) {
 	if open := world.threads.Open(t); len(open) != 0 {
 		t.Errorf("%d are open after all were merged: %+v", len(open), open[0].Thread)
 	}
+}
+
+// Requires that each of versions is finished by its own merge, that main holds the files of want, and that nothing is
+// left open.
+func (self *threadContainerFinishWorld) requireAllMerged(t *testing.T, versions []*sidecar.ThreadVersion, want map[string]string) {
+	t.Helper()
+	merges := map[string]bool{}
+	for _, version := range versions {
+		now := self.threads.Now(t, version)
+		if now.State != sidecar.ThreadStateFinished || now.Close == nil || !strings.HasPrefix(now.Close.Text, "Merged ") || merges[now.Close.Text] {
+			t.Errorf("%s is left %+v", now.Title, now)
+			continue
+		}
+		merges[now.Close.Text] = true
+	}
+	for name, content := range want {
+		if held, _, _ := self.merged(t, name); held != content {
+			t.Errorf("main's %s is %q", name, held)
+		}
+	}
+	if open := self.threads.Open(t); len(open) != 0 {
+		t.Errorf("%d are open after all were merged: %+v", len(open), open[0].Thread)
+	}
+}
+
+// Finish all of a branch whose checkout has uncommitted files too, which are two threads: the commits are merged, then the
+// files the sheet named are committed on them and merged as well, whichever was filed first. The second used to stop, as
+// the first one's push had changed what the enclave said of the files (QD-2162, DESIGN-COMPUTE §36.12).
+func TestThreadContainerFinishAllOfABranchAndItsFiles(t *testing.T) {
+	world := newThreadContainerFinishWorld(t)
+	world.branch(t)
+	world.write(t, "notes.txt", "added by nobody yet\n")
+	files := world.threads.File(t, sidecar.ThreadWhatUncommitted, "fix-cache")
+	commits := world.threads.File(t, sidecar.ThreadWhatUnpushed, "fix-cache")
+	if files == nil || commits == nil {
+		t.Fatalf("the scan found the files %+v and the commits %+v", files, commits)
+	}
+	sheet, err := world.threads.FinishAll(t, world.runner)
+	if err != nil {
+		t.Fatalf("finish all: %v", err)
+	}
+	items := sheet.Plan.Items
+	if len(items) != 2 || len(items[0].Commit) != 0 || !slices.Equal(items[1].Commit, []string{"notes.txt"}) || items[1].After != items[0].Thread {
+		t.Fatalf("the plan %+v", items)
+	}
+	world.requireAllMerged(t, []*sidecar.ThreadVersion{commits.Version, files.Version},
+		map[string]string{"cache.json": "{\"fixed\":true}\n", "notes.txt": "added by nobody yet\n"})
+	if status := world.git(t, "status", "--short"); strings.TrimSpace(status) != "" {
+		t.Errorf("the container still has %q uncommitted", status)
+	}
+}
+
+// Finish all of what two enclaves of the person's hold of one repository in EVS: the second one's branch is merged on the
+// first one's merge. Each enclave has its own clone at the same path, and the second branch used to stop and ask to be
+// reviewed again.
+func TestThreadContainerFinishAllOfTwoEnclaves(t *testing.T) {
+	world := newThreadContainerFinishWorld(t)
+	other := world.beside(t, "build2")
+	world.branch(t)
+	other.git(t, "switch", "-c", "add-notes")
+	other.write(t, "notes.txt", "water the plants\n")
+	other.git(t, "add", "notes.txt")
+	other.git(t, "commit", "-m", "add the notes")
+	first, second := world.threads.File(t, sidecar.ThreadWhatUnpushed, "fix-cache"), other.threads.File(t, sidecar.ThreadWhatUnpushed, "add-notes")
+	if first == nil || second == nil {
+		t.Fatalf("the scans found %+v and %+v", first, second)
+	}
+	all := &sidecar.ContainerFinishForTest{Repository: "/workspace", Enclaves: map[*sidecar.ContainerThreadsForTest]func() sidecar.ThreadFinishRunner{
+		world.threads: world.runner, other.threads: other.runner}}
+	sheet, err := all.Finish(t)
+	if err != nil {
+		t.Fatalf("finish all: %v", err)
+	}
+	items := sheet.Plan.Items
+	if len(items) != 2 || items[1].After != items[0].Thread || items[0].Where == items[1].Where || items[0].Base != items[1].Base {
+		t.Fatalf("the plan %+v", items)
+	}
+	world.requireAllMerged(t, []*sidecar.ThreadVersion{first.Version, second.Version},
+		map[string]string{"cache.json": "{\"fixed\":true}\n", "notes.txt": "water the plants\n"})
+}
+
+// Finish all of the whole list, with what a run on the person's own device saved and what an enclave holds of the same
+// repository. The saved branch is merged first though it was filed last: an enclave's merge marks main untrusted, and a
+// saved branch is merged into no such main. The two used to be merged side by side, and one of them stopped.
+func TestThreadContainerFinishAllTakesASavedRunFirst(t *testing.T) {
+	world := newThreadContainerFinishWorld(t)
+	// a merge on main, which says how work is finished here
+	world.writer.MustGit(world.source, "switch", "-q", "-c", "earlier")
+	world.writer.Commit(world.source, "earlier work", map[string]*string{"earlier.txt": evsgit.Text("done\n")})
+	world.writer.MustGit(world.source, "switch", "-q", "-")
+	world.writer.MustGit(world.source, "merge", "-q", "--no-ff", "--no-edit", "earlier")
+	if out, ok := world.writer.Push(world.source, "origin", "HEAD:refs/heads/main"); !ok {
+		t.Fatal(out)
+	}
+	world.branch(t)
+	held := world.threads.File(t, sidecar.ThreadWhatUnpushed, "fix-cache")
+	if held == nil {
+		t.Fatal("the scan did not find the branch")
+	}
+	workspace, _, folder, _ := gitWorldClone(t, world.world, world.person, "main", "")
+	if err := os.WriteFile(filepath.Join(folder, "README.md"), []byte("saved edit\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	saved := world.threads.Saved(t, workspace, world.person.ClientId)
+	all := &sidecar.ContainerFinishForTest{Enclaves: map[*sidecar.ContainerThreadsForTest]func() sidecar.ThreadFinishRunner{world.threads: world.runner},
+		Saved: func() sidecar.ThreadFinishRunner {
+			return world.threads.SavedRunner(world.access, world.person.ClientId)
+		}}
+	sheet, err := all.Finish(t)
+	if err != nil {
+		t.Fatalf("finish all: %v", err)
+	}
+	items := sheet.Plan.Items
+	if len(items) != 2 || items[0].Branch != saved.Thread.Where.Branch || items[1].Branch != "fix-cache" || items[1].After != items[0].Thread {
+		t.Fatalf("the plan %+v", items)
+	}
+	world.requireAllMerged(t, []*sidecar.ThreadVersion{saved, held.Version},
+		map[string]string{"README.md": "saved edit\n", "cache.json": "{\"fixed\":true}\n", "earlier.txt": "done\n"})
 }
 
 // A branch that conflicts with the merge before it stays open to be looked at again, and that merge stands.

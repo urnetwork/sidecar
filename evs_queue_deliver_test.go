@@ -926,6 +926,90 @@ func TestEvsQueueRefusalEndsOnceTheFileIsSaved(t *testing.T) {
 	requireTold("after the last restart", 0, "")
 }
 
+// The change is made again where no change in the queue tells that it was saved: on the store of the network itself, or on
+// this device's own island, or by a file editor, which names the exact version, at the holder. The storage status names the
+// file no more, neither at once nor after a restart. A save that evs refuses, and a re-key or a copy, which make no change
+// of the person's, take nothing back.
+func TestEvsQueueRefusalEndsOnceTheFileIsSavedWithNoRecord(t *testing.T) {
+	for _, held := range []bool{false, true} {
+		writer := newEvsQueueTestWriter(t)
+		writer.commit(t, "out/seed.txt", []byte("seed"))
+		refuse := func(count int) {
+			writer.server.stateLock.Lock()
+			defer writer.server.stateLock.Unlock()
+			for range count {
+				writer.server.pushRefusals = append(writer.server.pushRefusals, &evsTestRefusal{
+					status: http.StatusConflict, reply: &protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_REPO_DELETED},
+				})
+			}
+		}
+		start := func() {
+			writer.restart(t)
+			if !held {
+				endpoint := StorageEndpoint{Url: "https://evs.example", Transport: &evsTestTransport{handler: writer.server}, PeerAuthenticated: true}
+				if err := writer.test.client.SetStoreEndpoint(endpoint); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		requireTold := func(when string, count int, path string) {
+			t.Helper()
+			state := &SidecarStorageState{}
+			writer.test.client.fillQueueStatus(state)
+			if state.Refused != count || state.RefusedPath != path {
+				t.Fatalf("held by another device %t, %s the storage status tells of %d, %q, want %d, %q", held, when, state.Refused, state.RefusedPath, count, path)
+			}
+		}
+		save := func(path string, content string, change func(args *EvsWritePathsArgs)) error {
+			writer.server.know(path)
+			args := &EvsWritePathsArgs{Writes: []*EvsPathWrite{{Path: path, Content: strings.NewReader(content)}}, saves: true}
+			if change != nil {
+				change(args)
+			}
+			_, err := writer.repo.WritePaths(t.Context(), args)
+			return err
+		}
+
+		writer.holder.goAway()
+		writer.queue(t, "out/a.txt", []byte("a"), 1, nil)
+		writer.queue(t, "out/b.txt", []byte("b"), 2, nil)
+		refuse(2)
+		writer.holder.comeBack()
+		if err := writer.test.client.DeliverQueue(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		requireTold("after both were refused", 2, "out/b.txt")
+
+		start()
+		refuse(1)
+		if err := save("out/b.txt", "b refused", nil); err == nil {
+			t.Fatal("a refused save answered nothing")
+		}
+		requireTold("after a save that was refused", 2, "out/b.txt")
+		if err := save("out/b.txt", "b as it was", func(args *EvsWritePathsArgs) { args.saves = false }); err != nil {
+			t.Fatal(err)
+		}
+		requireTold("after a copy or a re-key", 2, "out/b.txt")
+
+		if held {
+			if err := save("out/b.txt", "b at last", nil); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			writer.commit(t, "out/b.txt", []byte("b at last"))
+		}
+		requireTold("once b is saved", 1, "out/a.txt")
+		start()
+		requireTold("after a restart", 1, "out/a.txt")
+		if err := save("out/a.txt", "a at last", nil); err != nil {
+			t.Fatal(err)
+		}
+		requireTold("once a is saved", 0, "")
+		start()
+		requireTold("after the last restart", 0, "")
+	}
+}
+
 // Which saves take a refusal back: a later one, of every path it wrote, in the same branch of the same repo, or of the
 // repo made again under its name.
 func TestEvsQueueRefusalsPastASavedChange(t *testing.T) {

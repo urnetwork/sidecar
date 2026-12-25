@@ -13,7 +13,9 @@
 //	         removed]; and in every string, member name and header the daemon's credentials in any form they match, the
 //	         call's own token among them, and whatever the record's redaction patterns take for a token. A string that
 //	         holds one of the credentials only once it is percent-decoded, however often it was encoded and whatever else
-//	         stands in it, goes whole. A body that is not JSON loses the masked members it writes as JSON does
+//	         stands in it, goes whole: one that holds a % of its own is looked for after each decoding, up to
+//	         ResponsePercentMaxDepth of them, since decoding all of it would decode the credential too. A body that is not
+//	         JSON loses the masked members it writes as JSON does
 //	never    any other header, so no token, Authorization, WWW-Authenticate or Set-Cookie; a redirect's path or query
 //	write    its status, ETag and the body's top-level id and etag alone, each a printable token with no space of at most
 //	         WriteValueMaxByteCount, else left out; the body past its bound or unreadable gives its status alone
@@ -102,6 +104,44 @@ func (self *serviceMask) holds(text []byte) bool {
 	return false
 }
 
+// text with each percent-encoded byte decoded once, and each % that encodes nothing left as it stands.
+func servicePercentDecodedOnce(text []byte) []byte {
+	decoded := make([]byte, 0, len(text))
+	for i := 0; i < len(text); i += 1 {
+		if text[i] == '%' && i+2 < len(text) {
+			if value, err := strconv.ParseUint(string(text[i+1:i+3]), 16, 8); err == nil {
+				decoded = append(decoded, byte(value))
+				i += 2
+				continue
+			}
+		}
+		decoded = append(decoded, text[i])
+	}
+	return decoded
+}
+
+// Whether text holds a credential once it is percent-decoded, a number of times or altogether.
+func (self *serviceMask) holdsEncoded(text []byte) bool {
+	if bytes.IndexByte(text, '%') == -1 {
+		return false
+	}
+	if self.holds(servicePercentDecoded(text)) {
+		return true
+	}
+	for range self.settings.ResponsePercentMaxDepth {
+		decoded := servicePercentDecodedOnce(text)
+		if len(decoded) == len(text) {
+			// nothing in it was encoded
+			return false
+		}
+		if self.holds(decoded) {
+			return true
+		}
+		text = decoded
+	}
+	return false
+}
+
 // text with every percent-encoded byte decoded, one whose decoding makes another among them, and each % that encodes
 // nothing left as it stands.
 func servicePercentDecoded(text []byte) []byte {
@@ -127,7 +167,7 @@ func (self *serviceMask) text(text string) string {
 			masked = bytes.ReplaceAll(masked, form, []byte(ServiceCredentialRemoved))
 		}
 	}
-	if bytes.IndexByte(masked, '%') != -1 && self.holds(servicePercentDecoded(masked)) {
+	if self.holdsEncoded(masked) {
 		return ServiceCredentialRemoved
 	}
 	matches, _ := findRedactMatches(masked, false)

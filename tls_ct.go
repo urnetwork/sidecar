@@ -544,7 +544,10 @@ func (self *tlsCtWatch) Pass(ctx context.Context) int {
 			certificates, next, err := source.Issuances(ctx, domain, state.Cursors[cursorKey])
 			if err != nil {
 				sourceFailed = true
-				continue
+				if len(certificates) == 0 {
+					continue
+				}
+				// what it read before it failed is judged, and the next pass goes on from there
 			}
 			cursors[cursorKey] = next
 			for _, certificate := range certificates {

@@ -676,8 +676,20 @@ func TestAclRepoCreateSigners(t *testing.T) {
 	}
 	directory := create(protocol.RepoKind_REPO_KIND_DIRECTORY)
 	state, _ = fixture.apply(t, state, fixture.statement(bridge.SignedType_SIGNED_REPO_CREATE, directory, cast.ownerDevice))
-	if _, err := state.CheckStatement(fixture.statement(bridge.SignedType_SIGNED_REPO_CREATE, create(protocol.RepoKind_REPO_KIND_DIRECTORY), cast.adminDevice), nil); !errors.Is(err, ErrConfigRule) {
+	second := create(protocol.RepoKind_REPO_KIND_DIRECTORY)
+	if _, err := state.CheckStatement(fixture.statement(bridge.SignedType_SIGNED_REPO_CREATE, second, cast.adminDevice), nil); !errors.Is(err, ErrConfigRule) {
 		t.Errorf("a second directory: %v", err)
+	}
+	// a deleted one leaves room for the next, and comes back no more beside it
+	deletionId := NewId().Bytes()
+	state, _ = fixture.apply(t, state, fixture.statement(bridge.SignedType_SIGNED_REPO_DELETE, &protocol.RepoDelete{RepoId: directory.GetRepoId(), DeletionId: deletionId}, cast.adminDevice))
+	restore := &protocol.RepoRestore{RepoId: directory.GetRepoId(), DeletionId: deletionId}
+	if _, err := state.CheckStatement(fixture.statement(bridge.SignedType_SIGNED_REPO_RESTORE, restore, cast.adminDevice), nil); err != nil {
+		t.Errorf("a restore of the only directory: %v", err)
+	}
+	state, _ = fixture.apply(t, state, fixture.statement(bridge.SignedType_SIGNED_REPO_CREATE, second, cast.adminDevice))
+	if _, err := state.CheckStatement(fixture.statement(bridge.SignedType_SIGNED_REPO_RESTORE, restore, cast.adminDevice), nil); !errors.Is(err, ErrConfigRule) {
+		t.Errorf("a restore beside the next directory: %v", err)
 	}
 }
 

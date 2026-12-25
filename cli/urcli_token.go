@@ -199,6 +199,9 @@ func (self *urcliHttpError) Error() string {
 	return fmt.Sprintf("ur-cli: status %d", self.Status)
 }
 
+// An answer longer than ur-cli reads.
+var errUrcliAnswerBound = errors.New("ur-cli: an answer past its bound")
+
 // Reads one answer within the bound: its body on 2xx, else an urcliHttpError with the OAuth error's or the api
 // refusal's code if it has one.
 func (self *urcliEnv) readResponse(response *http.Response) ([]byte, error) {
@@ -213,7 +216,7 @@ func (self *urcliEnv) readResponseWithin(response *http.Response, maxByteCount i
 		return nil, err
 	}
 	if maxByteCount < int64(len(body)) {
-		return nil, errors.New("ur-cli: an answer past its bound")
+		return nil, errUrcliAnswerBound
 	}
 	if response.StatusCode < 200 || 300 <= response.StatusCode {
 		oauthError := &struct {

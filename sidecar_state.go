@@ -69,8 +69,9 @@ type sidecarTransition struct {
 	// Set only by the code that verified a SidecarRevoke against the config (CORE-M2-07), and read
 	// only for a move to Revoked, which it alone allows.
 	verifiedRevocation bool
-	// The sidecar a verified SidecarRevoke names. The move is dropped once it is not this one's identity, as after a logout.
-	revokedSidecarId *Id
+	// The sidecar a verified SidecarRevoke, or a refusal, is about, nil for an input that names none. The move is dropped
+	// once it is not this one's identity, as after a logout: the generations of the next enrollment bear the same numbers.
+	sidecarId *Id
 	// Set when the paused app's stored credential and committed network row match its restored identity.
 	verifiedPausedEnrollment bool
 	// What a generation's client reports of itself while the generation runs. A refusal leaves the client up until the
@@ -217,7 +218,7 @@ func (self *Sidecar) applyTransition(transition sidecarTransition) bool {
 				return
 			}
 		}
-		if revokedId := transition.revokedSidecarId; revokedId != nil && (self.identity == nil || self.identity.SidecarId != *revokedId) {
+		if sidecarId := transition.sidecarId; sidecarId != nil && (self.identity == nil || self.identity.SidecarId != *sidecarId) {
 			result = sidecarTransitionDropped
 			return
 		}

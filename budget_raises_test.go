@@ -127,6 +127,41 @@ func TestBudgetRaiseLiftsTheDevicesOwnCap(t *testing.T) {
 	}
 }
 
+// The broker's answer to a raise of subjectId's budget it took at at.
+func testBudgetRaiseAnswer(subjectId Id, period ComputeBudgetPeriod, amount uint64, at time.Time) *protocol.ComputeBudgetRaiseAnswer {
+	return &protocol.ComputeBudgetRaiseAnswer{ApprovalId: NewId().Bytes(), SubjectId: subjectId.Bytes(), Period: uint32(period),
+		Amount: amount, ExpireMs: at.AddDate(0, 2, 0).UnixMilli(), CreateMs: at.UnixMilli()}
+}
+
+// An agent's own budget for a day follows its person's raise, whichever way it was asked: by the agent's own id alone,
+// never by the id of the agent that asked for a subagent, whose raise is its own.
+func TestBudgetRaiseLiftsTheAgentsOwnDay(t *testing.T) {
+	sidecar, instance, _ := newIdentityTestSidecar(t)
+	testStartBudgets(t, sidecar, instance, sidecar.Identity().NetworkId)
+	harness := &Harness{settings: DefaultHarnessSettings(), clock: sidecar.clock, runBudgets: &sidecarRunBudgets{sidecar: sidecar}}
+	asker := NewId()
+	agent := func(spec *HarnessAgentSpec) *harnessAgent {
+		agentId := NewId()
+		spec.Budget = &HarnessBudget{Id: NewId(), DayNanoUsd: testBudgetUsd(1)}
+		return &harnessAgent{harness: harness, id: agentId, spec: spec, run: &HarnessRun{runId: NewId(), agentId: agentId, billingAgentId: spec.BillingAgentId}}
+	}
+	raised, other, subagent := agent(&HarnessAgentSpec{}), agent(&HarnessAgentSpec{}), agent(&HarnessAgentSpec{BillingAgentId: &asker})
+	for _, subjectId := range []Id{raised.id, asker} {
+		sidecar.noteComputeBudgetRaise(testBudgetRaiseAnswer(subjectId, ComputeBudgetPeriodDay, testBudgetUsd(3), sidecar.clock.Now()))
+	}
+	for _, c := range []struct {
+		agent *harnessAgent
+		want  uint64
+	}{{agent: raised, want: testBudgetUsd(3)}, {agent: other, want: testBudgetUsd(1)}, {agent: subagent, want: testBudgetUsd(1)}} {
+		if got := c.agent.periodBudgetCap(ComputeBudgetPeriodDay); got != c.want {
+			t.Fatalf("the day's cap is %d, want %d", got, c.want)
+		}
+		if got := c.agent.periodBudgetCap(ComputeBudgetPeriodMonth); got != 0 {
+			t.Fatalf("an agent with no month's budget is held to %d", got)
+		}
+	}
+}
+
 // A raise the broker took just before midnight lifts the day it took it in, on the device as at the broker, whenever its
 // answer comes: at once in the new day, or read by a new process from a use that finished then. The device once lifted
 // the day the answer came in.

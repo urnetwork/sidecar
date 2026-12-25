@@ -506,3 +506,28 @@ func TestHarnessRendererRendersPastNullBlocks(t *testing.T) {
 		}
 	}
 }
+
+// A dialog whose answer was not sent stands again before the others, so the person's next line answers the question
+// shown to them last.
+func TestHarnessRendererReopensAnUnsentDialog(t *testing.T) {
+	renderer, out := newTestHarnessRenderer(false, nil)
+	for _, id := range []string{"first", "second"} {
+		renderer.Render(context.Background(), NewHarnessUiRequestEvent(&HarnessUiRequest{Id: id, Method: HarnessUiSelect, Title: "The model failed", Options: []string{"retry", id}}))
+	}
+	dialog := renderer.Dialog()
+	if answer := renderer.Answer(context.Background(), "2", nil); answer == nil || answer.Response == nil || answer.Response.Id != "first" {
+		t.Fatalf("2 answered %+v", answer)
+	}
+	out.Reset()
+	for range 2 {
+		renderer.Reopen(context.Background(), "enclave:studio", dialog)
+	}
+	if strings.Count(out.String(), "[enclave:studio] ? The model failed\n") != 1 {
+		t.Errorf("the dialog was shown again as\n%s", out.String())
+	}
+	for _, id := range []string{"first", "second"} {
+		if answer := renderer.Answer(context.Background(), "2", nil); answer == nil || answer.Response == nil || answer.Response.Id != id || *answer.Response.Value != id {
+			t.Errorf("the answer to %s was %+v", id, answer)
+		}
+	}
+}

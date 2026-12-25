@@ -59,11 +59,19 @@ func TestFileEditorHookPrompt(t *testing.T) {
 	if err := harness.SessionStart("s1", "startup"); err != nil {
 		t.Fatal(err)
 	}
+	// a read that failed read nothing, so it links to no file
+	if err := harness.Hook(harness.Payload("s1", "PostToolUseFailure", map[string]any{"tool_name": "Read", "tool_input": map[string]any{"file_path": filepath.Join(env.cwd, "committed.txt")},
+		"tool_use_id": "toolu_failed", "error": "The read was interrupted."})); err != nil {
+		t.Fatal(err)
+	}
+	if entries := env.writer.of(sidecar.RecordKindToolCall); len(entries) != 1 || len(entries[0].Body.(*protocol.ToolCallBody).Links) != 0 {
+		t.Fatalf("a read that failed: %d entries", len(entries))
+	}
 	if err := harness.ToolCall("s1", false, "Read", map[string]any{"file_path": filepath.Join(env.cwd, "committed.txt")}); err != nil {
 		t.Fatal(err)
 	}
 	entries := env.writer.of(sidecar.RecordKindToolCall)
-	if len(entries) != 1 || len(entries[0].Body.(*protocol.ToolCallBody).Links) != 1 || len(reply.Saves) != 0 {
+	if len(entries) != 2 || len(entries[1].Body.(*protocol.ToolCallBody).Links) != 1 || len(reply.Saves) != 0 {
 		t.Fatalf("the sealed read did not establish exactly one link, entries %d, notices %d", len(entries), len(reply.Saves))
 	}
 	prompt := harness.Payload("s1", "UserPromptSubmit", map[string]any{"prompt": "next"})

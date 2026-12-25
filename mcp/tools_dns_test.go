@@ -482,8 +482,8 @@ func TestDnsSetAfterADeleteIsANewAct(t *testing.T) {
 	}
 }
 
-// A value the zone would hold only a part of, as a DKIM key given with no quotes, asks nobody and writes nothing; between
-// quotes it is asked for as any other.
+// A value the zone would hold only a part of, as a DKIM key given with no quotes, or an SPF record whose spaces no reader
+// would see, asks nobody and writes nothing; between quotes it is asked for as any other.
 func TestDnsSetAsksForNoValueTheZoneWouldCut(t *testing.T) {
 	env := newTestDnsToolEnv(t)
 	conn := env.conn("2025-06-18")
@@ -492,6 +492,8 @@ func TestDnsSetAsksForNoValueTheZoneWouldCut(t *testing.T) {
 	}
 	response := env.callTool(conn, "2025-06-18", "dns_set", arguments("v=DKIM1; k=rsa; p=AAAA"))
 	wantMcpError(t, response, McpCodeInvalidArguments, "only a part of this value")
+	response = env.callTool(conn, "2025-06-18", "dns_set", arguments("v=spf1 include:_spf.example -all"))
+	wantMcpError(t, response, McpCodeInvalidArguments, "without its spaces")
 	if pending := testDnsWriteOf(t, env.callTool(conn, "2025-06-18", "dns_set", arguments(`"v=DKIM1; k=rsa; p=AAAA"`))); pending.Status != "approval_pending" {
 		t.Errorf("a quoted value: %+v", pending)
 	}
@@ -506,7 +508,7 @@ func TestDnsSetAsksForNoValueTheZoneWouldCut(t *testing.T) {
 func TestDnsGateViewHoldsNoRunAgentOrPreview(t *testing.T) {
 	env := newTestDnsToolEnv(t)
 	conn := env.conn("2025-06-18")
-	arguments := map[string]any{"name": "mail.acme.example.test.", "type": "TXT", "value": "v=spf1 -all"}
+	arguments := map[string]any{"name": "mail.acme.example.test.", "type": "TXT", "value": `"v=spf1 -all"`}
 	approvalId := env.approve(testDnsWriteOf(t, env.callTool(conn, "2025-06-18", "dns_set", arguments)))
 	if written := testDnsWriteOf(t, env.callTool(conn, "2025-06-18", "dns_set", arguments)); written.Status != "written" {
 		t.Fatalf("the write: %+v", written)

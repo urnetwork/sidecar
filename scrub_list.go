@@ -142,6 +142,13 @@ type RedactionSentTo struct {
 	Possible bool `json:"possible,omitempty"`
 }
 
+// Whether other names the same destination, reached from the same run.
+func (self *RedactionSentTo) goesWith(other RedactionSentTo) bool {
+	return other.Kind == self.Kind && other.Provider == self.Provider && other.Model == self.Model &&
+		other.Label == self.Label && ((other.RunId == nil) == (self.RunId == nil)) &&
+		(other.RunId == nil || *other.RunId == *self.RunId)
+}
+
 // One entry of the list (the file's comment). Never the value.
 type RedactionEntry struct {
 	// hex of HMAC-SHA256(K_r of Epoch, value), whole
@@ -1274,9 +1281,10 @@ func (self *RedactionList) Preview(value []byte) (*RedactionPreview, error) {
 		Sample:     len(value) < self.settings.SampleUnderByteCount,
 		Standalone: len(value) < self.settings.StandaloneUnderByteCount,
 	}
-	if entry := self.lookupWithLock(value); entry != nil {
+	entries := self.entriesOfWithLock(value)
+	if entry := redactionDeciding(entries); entry != nil {
 		preview.Listed = entry.State
-		preview.Caveats = entry.Caveats()
+		preview.Caveats = redactionCaveats(entries)
 	}
 	return preview, nil
 }
@@ -1416,7 +1424,7 @@ func (self *RedactionList) redact(value []byte) (*RedactionDecided, error) {
 		}
 	}
 	// who was sent it is the list's own knowledge, which the answer keeps where the history does not read (RedactValue)
-	decided := &RedactionDecided{EntryIds: []string{entry.Id}, HistoryRewritePending: true, Unreached: RedactionUnreached, Caveats: entry.Caveats()}
+	decided := &RedactionDecided{EntryIds: []string{entry.Id}, HistoryRewritePending: true, Unreached: RedactionUnreached, Caveats: redactionCaveats(entries)}
 	self.historyRevision++
 	if decided.HistoryRewritePending {
 		self.historyRedacted = true
@@ -1438,11 +1446,7 @@ func (self *RedactionList) noteSentWithLock(entries []*RedactionEntry, sentTo *R
 		return
 	}
 	for _, entry := range entries {
-		if slices.ContainsFunc(entry.SentTo, func(other RedactionSentTo) bool {
-			return other.Kind == sentTo.Kind && other.Provider == sentTo.Provider && other.Model == sentTo.Model &&
-				other.Label == sentTo.Label && ((other.RunId == nil) == (sentTo.RunId == nil)) &&
-				(other.RunId == nil || *other.RunId == *sentTo.RunId)
-		}) {
+		if slices.ContainsFunc(entry.SentTo, sentTo.goesWith) {
 			continue
 		}
 		entry.SentTo = append(entry.SentTo, *sentTo)

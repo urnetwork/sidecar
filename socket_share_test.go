@@ -766,13 +766,15 @@ type testShareFaults struct {
 	keepRow    bool
 	failRemove bool
 	goneToken  string
+	// the store is locked, so no record's directory opens
+	locked bool
 }
 
 // Clears every fault, then sets what change sets, nil for none.
 func (self *testShareFaults) set(change func(faults *testShareFaults)) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.failAppendAt, self.appendCount, self.keepRow, self.failRemove, self.goneToken = 0, 0, false, false, ""
+	self.failAppendAt, self.appendCount, self.keepRow, self.failRemove, self.goneToken, self.locked = 0, 0, false, false, "", false
 	if change != nil {
 		change(self)
 	}
@@ -794,6 +796,12 @@ type testShareFaultStore struct {
 
 // The folder's store, which meets the same faults.
 func (self *testShareFaultStore) Directory(name string, class string) (SidecarStore, error) {
+	self.faults.stateLock.Lock()
+	locked := self.faults.locked
+	self.faults.stateLock.Unlock()
+	if locked {
+		return nil, ErrSidecarStoreLocked
+	}
 	store, err := self.SidecarStore.Directory(name, class)
 	if err != nil {
 		return nil, err
@@ -936,6 +944,31 @@ func TestShareEndsOnceItsLastDoneCanBeWritten(t *testing.T) {
 	}
 }
 
+// A get resumed on a second conn can send its Done twice. Where the first one's write failed and its row is on the medium
+// all the same, the second writes no other, with which the record would never read again: the share goes on.
+func TestShareWritesADoneOnceThoughItsWriteFailed(t *testing.T) {
+	fixture, faults := newTestShareFaultFixture(t)
+	link := fixture.add(fixture.file("data.bin", testShareContent), 2, time.Hour)
+	share, getId := fixture.live(link.Token), NewId()
+	if decision := share.decide(testShareHeader(link.Secret, getId, 0), testSocketId("getter")); decision.kind != socketShareDecisionOk {
+		t.Fatal(decision.kind)
+	}
+	faults.set(func(faults *testShareFaults) { faults.failAppendAt, faults.keepRow = 1, true })
+	share.recordDone(getId)
+	share.recordDone(getId)
+	faults.set(nil)
+	fixture.shares.load()
+	if record := fixture.record(link.Token); record == nil || len(record.getIdDones) != 1 {
+		t.Fatalf("the record %+v", record)
+	}
+	if err := fixture.get(link, testSocketId("second"), filepath.Join(fixture.directory, "second")); err != nil {
+		t.Errorf("the use that is left: %v", err)
+	}
+	if fixture.record(link.Token) != nil {
+		t.Error("the share outlived its uses")
+	}
+}
+
 // ur share rm on a store that keeps neither the Remove nor the deletion ends the share in this daemon and says that the
 // removal was not saved. The daemon never serves the share again: a load leaves it be while the store fails, a second
 // rm answers for the removal itself, and the record goes once it can.
@@ -960,6 +993,53 @@ func TestShareRmThatCannotBeSavedSaysSoAndServesNoMore(t *testing.T) {
 	fixture.shares.load()
 	if fixture.shares.liveCount() != 0 || fixture.record(link.Token) != nil || fixture.record(other.Token) != nil {
 		t.Error("a removed share outlived the store's fault")
+	}
+}
+
+// ur share rm in a daemon that started while the store was locked says that the store is, not that the share is none: it
+// would serve from the unlock on. After the unlock the rm ends it, whether or not a load has read the record by then.
+func TestShareRmFindsAShareNoLoadHasRead(t *testing.T) {
+	fixture, faults := newTestShareFaultFixture(t)
+	link := fixture.add(fixture.file("data.bin", testShareContent), 0, time.Hour)
+	faults.set(func(faults *testShareFaults) { faults.locked = true })
+	fixture.restart()
+	if removed, err := fixture.shares.remove(link.Token); removed || !errors.Is(err, ErrSidecarStoreLocked) {
+		t.Errorf("rm while the store is locked: %v, %v", removed, err)
+	}
+	faults.set(nil)
+	if removed, err := fixture.shares.remove(link.Token); !removed || err != nil {
+		t.Errorf("rm once it is unlocked: %v, %v", removed, err)
+	}
+	fixture.shares.load()
+	if fixture.shares.liveCount() != 0 || fixture.net.listening(socketShareNamePrefix+link.Token) {
+		t.Error("the removed share serves")
+	}
+	if removed, err := fixture.shares.remove(link.Token); removed || !errors.Is(err, ErrShareNone) {
+		t.Errorf("a second rm: %v, %v", removed, err)
+	}
+}
+
+// An add that failed gave nobody a link. Where its Share row is on the medium all the same and could not be deleted, no
+// load takes it up, so nothing listens on it or keeps the daemon up, and it goes once the store answers.
+func TestShareAddThatFailedIsNeverServed(t *testing.T) {
+	fixture, faults := newTestShareFaultFixture(t)
+	params := fixture.params(fixture.file("data.bin", testShareContent), 1, time.Hour)
+	faults.set(func(faults *testShareFaults) { faults.failAppendAt, faults.keepRow, faults.failRemove = -1, true, true })
+	if _, err := fixture.shares.add(t.Context(), params); err == nil {
+		t.Fatal("a share whose record failed was added")
+	}
+	if fixture.record(params.Token) == nil {
+		t.Fatal("the row is not on the medium")
+	}
+	for _, failRemove := range []bool{true, false} {
+		faults.set(func(faults *testShareFaults) { faults.failRemove = failRemove })
+		fixture.shares.load()
+		if fixture.shares.liveCount() != 0 || fixture.net.listening(socketShareNamePrefix+params.Token) {
+			t.Error("a share that nobody has a link of is served")
+		}
+	}
+	if fixture.record(params.Token) != nil {
+		t.Error("the record of the failed add stays")
 	}
 }
 

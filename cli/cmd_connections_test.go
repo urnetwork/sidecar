@@ -41,12 +41,14 @@ func (self *testUrConnectionsStand) methods() []*sidecar.DaemonMethod {
 	for _, name := range []string{sidecar.DaemonMethodConnectionsLs, sidecar.DaemonMethodConnectionsServices, sidecar.DaemonMethodConnectionsShow,
 		sidecar.DaemonMethodConnectionsDisconnectPlan, sidecar.DaemonMethodConnectionsDisconnect, sidecar.DaemonMethodConnectionsConnectCheck,
 		sidecar.DaemonMethodConnectionsConnect, sidecar.DaemonMethodConnectionsEgress, sidecar.DaemonMethodConnectionsLeavePlan,
-		sidecar.DaemonMethodConnectionsLeave, sidecar.DaemonMethodConnectionsAnswer} {
+		sidecar.DaemonMethodConnectionsLeave, sidecar.DaemonMethodConnectionsAnswer, sidecar.DaemonMethodConnectionsReplaceLs,
+		sidecar.DaemonMethodConnectionsReplace, sidecar.DaemonMethodConnectionsReplaceDismiss} {
 		methods = append(methods, &sidecar.DaemonMethod{
 			Name: name,
 			Confirm: name == sidecar.DaemonMethodConnectionsDisconnect || name == sidecar.DaemonMethodConnectionsConnect ||
 				name == sidecar.DaemonMethodConnectionsEgress || name == sidecar.DaemonMethodConnectionsLeave ||
-				name == sidecar.DaemonMethodConnectionsAnswer,
+				name == sidecar.DaemonMethodConnectionsAnswer || name == sidecar.DaemonMethodConnectionsReplace ||
+				name == sidecar.DaemonMethodConnectionsReplaceDismiss,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 				reply := func() any {
 					self.stateLock.Lock()
@@ -64,7 +66,7 @@ func (self *testUrConnectionsStand) methods() []*sidecar.DaemonMethod {
 					}
 					return reply
 				}()
-				if name == sidecar.DaemonMethodConnectionsConnect && call.Notify != nil {
+				if (name == sidecar.DaemonMethodConnectionsConnect || name == sidecar.DaemonMethodConnectionsReplace) && call.Notify != nil {
 					if _, refused := reply.(*sidecar.DaemonConnectionRefusalReply); !refused {
 						if err := call.Notify(sidecar.DaemonNotifyConnectionsConnectBrowser, &sidecar.DaemonConnectionBrowser{
 							Url: testUrConnectionsSignInUrl, RedirectUri: "http://127.0.0.1:49152/cb/google"}); err != nil {
@@ -131,7 +133,10 @@ func newTestUrConnectionsStand() *testUrConnectionsStand {
 			Links:  []*sidecar.CalendarLinkView{link}, Deleted: true}},
 		sidecar.DaemonMethodConnectionsEgress: {&sidecar.ConnectionView{RepoId: view.RepoId, ConnectionStatus: view.ConnectionStatus,
 			Egress: sidecar.AclComputeEgressDirect}},
-		sidecar.DaemonMethodConnectionsLeavePlan: {testUrLeavePlan(view.RepoId, link)},
+		sidecar.DaemonMethodConnectionsReplaceLs:      {[]*sidecar.ConnectionReplaceOffer{}},
+		sidecar.DaemonMethodConnectionsReplace:        {&sidecar.DaemonConnectionConnected{Connection: view, FeaturesOff: []string{}}},
+		sidecar.DaemonMethodConnectionsReplaceDismiss: {&sidecar.DaemonConnectionDismissed{Label: "personal"}},
+		sidecar.DaemonMethodConnectionsLeavePlan:      {testUrLeavePlan(view.RepoId, link)},
 		sidecar.DaemonMethodConnectionsLeave: {&sidecar.ConnectionLeaving{
 			Connections: []*sidecar.ConnectionDisconnected{{RepoId: view.RepoId, Label: "personal", Service: "google",
 				Tokens: []*sidecar.ConnectionTokenRevocation{{Platform: sidecar.DeviceSealPlatformDesktop, Outcome: sidecar.ConnectionRevokeEnded}},
@@ -327,13 +332,15 @@ func TestUrConnectEnrollUnchanged(t *testing.T) {
 func TestUrConnectRefusedToHarnessAncestor(t *testing.T) {
 	stand := newTestUrConnectionsStand()
 	stand.underHarness = true
-	cli, output, _ := testUrConnectionsCli(t, stand, []string{"yes", "yes", "yes", "yes"})
+	cli, output, _ := testUrConnectionsCli(t, stand, []string{"yes", "yes", "yes", "yes", "yes", "yes"})
 	for _, args := range [][]string{
 		{"ur", "connect", "google"},
 		{"ur", "connect", "personal", "--here"},
 		{"ur", "connect", "--issuer=https://sso.service.example", "--client-id=synthetic", "--api-host=api.service.example", "--scope=read"},
 		{"ur", "disconnect", "personal"},
 		{"ur", "disconnect", "--all"},
+		{"ur", "connect", "personal", "--replace"},
+		{"ur", "connections", "keep", "personal"},
 	} {
 		if code := cli.main(context.Background(), args); code != urExitFailed {
 			t.Errorf("%v under a harness: exit %d", args, code)
@@ -430,10 +437,13 @@ func TestUrConnectionsLsNoToken(t *testing.T) {
 	if !strings.Contains(output.stdout.String(), "feature     mail         off") || !strings.Contains(output.stdout.String(), "refreshed   2026-01-02T04:04:05Z") {
 		t.Fatalf("show printed %q", output.stdout.String())
 	}
-	_, _, params := stand.recorded()
+	calls, _, params := stand.recorded()
+	if !slices.Equal(calls, []string{sidecar.DaemonMethodConnectionsLs, sidecar.DaemonMethodConnectionsReplaceLs, sidecar.DaemonMethodConnectionsShow}) {
+		t.Fatalf("ls and show called %v", calls)
+	}
 	shown := &sidecar.DaemonConnectionLabelParams{}
-	if err := json.Unmarshal(params[1], shown); err != nil || shown.Label != "personal" {
-		t.Fatalf("show sent %s", params[1])
+	if err := json.Unmarshal(params[2], shown); err != nil || shown.Label != "personal" {
+		t.Fatalf("show sent %s", params[2])
 	}
 
 	jsonCli, jsonOutput, _ := testUrConnectionsCli(t, newTestUrConnectionsStand(), nil)
@@ -450,6 +460,89 @@ func TestUrConnectionsLsNoToken(t *testing.T) {
 		default:
 			t.Errorf("ls --json carries %q", name)
 		}
+	}
+}
+
+// A connection a lost device could read is listed after the connections with what the person may do, once however many
+// devices were lost; replacing it asks first, then signs in through the page ur opens; keeping it asks and tells the
+// daemon. At a provider that ends no single token ur names where to remove the app before it asks. A no sends neither act,
+// and a daemon that cannot say what to replace leaves the list as it is.
+func TestUrConnectionsReplaceAfterALostDevice(t *testing.T) {
+	stand := newTestUrConnectionsStand()
+	view := stand.replies[sidecar.DaemonMethodConnectionsLs][0].([]*sidecar.ConnectionView)[0]
+	offer := func(renewed bool) *sidecar.ConnectionReplaceOffer {
+		return &sidecar.ConnectionReplaceOffer{ConnectionToReplace: sidecar.ConnectionToReplace{RepoId: view.RepoId, Label: "personal", Service: "google",
+			Account: "bo@mail.example", Reason: sidecar.ConnectionReplaceReasonHeld}, SidecarId: sidecar.NewId(), Renewed: renewed}
+	}
+	stand.replies[sidecar.DaemonMethodConnectionsReplaceLs] = []any{[]*sidecar.ConnectionReplaceOffer{offer(false), offer(false)},
+		[]*sidecar.ConnectionReplaceOffer{offer(true)}, &sidecar.DaemonConnectionRefusalReply{Refusal: &sidecar.DaemonConnectionRefusal{
+			Code: sidecar.DaemonConnectionCodeUnavailable}}}
+	cli, output, tty := testUrConnectionsCli(t, stand, []string{"no", "yes", "no", "yes"})
+	run := func(want int, args ...string) string {
+		t.Helper()
+		printed := len(output.stdout.String())
+		if code := cli.main(context.Background(), append([]string{"ur"}, args...)); code != want {
+			t.Fatalf("%v: exit %d: %s", args, code, output.stderr.String())
+		}
+		return output.stdout.String()[printed:]
+	}
+	const act = "ur connect personal --replace, or ur connections keep personal"
+	if out := run(urExitOk, "connections", "ls"); strings.Count(out, act) != 1 || strings.Contains(out, "signed in to again since") {
+		t.Fatalf("ls printed %q", out)
+	}
+	if out := run(urExitOk, "connections", "ls"); !strings.Contains(out, "signed in to again since: "+act) {
+		t.Fatalf("ls after a sign-in printed %q", out)
+	}
+	if out := run(urExitOk, "connections", "ls"); !strings.Contains(out, "bo@mail.example") || strings.Contains(out, act) ||
+		!strings.Contains(output.stderr.String(), "is not known") {
+		t.Fatalf("ls with nothing known printed %q and %q", out, output.stderr.String())
+	}
+
+	acts := func() []string {
+		calls, confirmed, _ := stand.recorded()
+		acts := []string{}
+		for index, call := range calls {
+			if confirmed[index] {
+				acts = append(acts, call)
+			}
+		}
+		return acts
+	}
+	run(urExitFailed, "connect", "personal", "--replace")
+	if sent := acts(); len(sent) != 0 || !strings.Contains(tty.written.String(), "Replace the connection personal? Its sign-in ends at the provider") {
+		t.Fatalf("a no sent %v after asking %q", sent, tty.written.String())
+	}
+	if out := run(urExitOk, "connect", "personal", "--replace"); !strings.Contains(out, testUrConnectionsSignInUrl) ||
+		!strings.Contains(out, "connected   personal: google as bo@mail.example") || strings.Contains(out, "remove the app") {
+		t.Fatalf("the replacement printed %q", out)
+	}
+	if !slices.Equal(output.opened, []string{testUrConnectionsSignInUrl}) || !slices.Equal(acts(), []string{sidecar.DaemonMethodConnectionsReplace}) {
+		t.Fatalf("the replacement sent %v and opened %v", acts(), output.opened)
+	}
+	calls, _, _ := stand.recorded()
+	replaced := &sidecar.DaemonConnectionLabelParams{}
+	if stand.sent(t, len(calls)-1, replaced); replaced.Label != "personal" {
+		t.Fatalf("the replacement sent %+v", replaced)
+	}
+	run(urExitFailed, "connections", "keep", "personal")
+	if out := run(urExitOk, "connections", "keep", "personal"); !strings.Contains(out, "kept        personal") ||
+		!slices.Equal(acts(), []string{sidecar.DaemonMethodConnectionsReplace, sidecar.DaemonMethodConnectionsReplaceDismiss}) {
+		t.Fatalf("keeping it printed %q and sent %v", out, acts())
+	}
+	calls, _, _ = stand.recorded()
+	kept := &sidecar.DaemonConnectionLabelParams{}
+	if stand.sent(t, len(calls)-1, kept); kept.Label != "personal" || !strings.Contains(tty.written.String(), "A device you removed may still use its sign-in") {
+		t.Fatalf("keeping it sent %+v after asking %q", kept, tty.written.String())
+	}
+
+	pageStand := newTestUrConnectionsStand()
+	plan := *pageStand.replies[sidecar.DaemonMethodConnectionsDisconnectPlan][0].(*sidecar.ConnectionDisconnectPlan)
+	plan.Pages = []*sidecar.ServiceRevocationPage{{Accounts: sidecar.ServiceAccountAny, Url: "https://account.service.example/apps"}}
+	pageStand.replies[sidecar.DaemonMethodConnectionsDisconnectPlan] = []any{&plan}
+	cli, output, tty = testUrConnectionsCli(t, pageStand, []string{"yes"})
+	if out := run(urExitOk, "connect", "personal", "--replace"); !strings.Contains(out, "remove the app at https://account.service.example/apps first") ||
+		!strings.Contains(tty.written.String(), "Did you remove the app there?") {
+		t.Fatalf("a provider that ends no single sign-in printed %q and asked %q", out, tty.written.String())
 	}
 }
 

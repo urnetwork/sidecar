@@ -1006,6 +1006,12 @@ func (self *EvsPinStore) reseedCount(repoId Id, refId Id) uint64 {
 	return self.refReseedCounts[evsRefKey{repoId: repoId, refId: refId}]
 }
 
+// Whether a verified EvsReseed or an import lowered the ref's pin since ask: a head below the pin asked at is no fork then,
+// and the read is stale.
+func (self *EvsPinStore) fellSince(repoId Id, refId Id, ask *evsPinAsk) bool {
+	return self.reseedCount(repoId, refId) != ask.reseeds
+}
+
 // Drops every pin and read record of a repo, as a shred does (§11.12).
 func (self *EvsPinStore) Forget(repoId Id) error {
 	if err := self.load(); err != nil {

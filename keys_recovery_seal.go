@@ -626,9 +626,9 @@ func (self *Sidecar) RecoverySealSpans(keySha256 []byte) ([][2][]byte, error) {
 	return spans, nil
 }
 
-// recovery_rebind's Evidence at a void (§5.6's alarm row): the newest span keychain.wrap was sealed to the voided
-// binding, from its seal to its end, or to pin, the void's own entry, while the copy still stands. Both empty when
-// this device never sealed to it.
+// recovery_rebind's Evidence at a void and at a compromise rebind (§5.6's alarm row): the newest span keychain.wrap was
+// sealed to the binding that went, from its seal to its end, or to pin, the entry that ended it, while the copy still
+// stands. Both empty when this device never sealed to it.
 func (self *Sidecar) recoverySealEvidence(keySha256 []byte, pin *bridge.AuthPin) [2][]byte {
 	spans, err := self.RecoverySealSpans(keySha256)
 	if err != nil || len(spans) == 0 {
