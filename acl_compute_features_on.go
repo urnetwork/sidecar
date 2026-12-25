@@ -50,7 +50,7 @@ var (
 // offered.
 type AuthFeatureStatus struct {
 	Feature AuthFeature `json:"-"`
-	// agent_repos, compute_policy, listeners, enclaves or implicit_tag_owners.
+	// agent_repos, compute_policy, listeners, enclaves, implicit_tag_owners or address_moves.
 	Name string `json:"name"`
 	// On from the newest base whose rows set it.
 	On bool `json:"on"`
@@ -221,7 +221,15 @@ func (self *Sidecar) authFeatureSidecarId() Id {
 	return Id{}
 }
 
-// Every feature as this device sees it, in bit order: ErrSidecarActNoAuthority before a verified state.
+// Whether address_moves says anything to this network: on, or a Team with roles of its own, whose devices' addresses it
+// moves (§17.4's Role ranges). A Community or personal network, and a Team without them, is not offered it.
+func (self *ConfigState) addressMovesConcern() bool {
+	settings, known := self.HeadSettings()
+	return self.AuthFeatureOn(AuthFeatureAddressMoves) || known && 0 < len(settings.GetTeamRoles())
+}
+
+// Every feature as this device sees it, in bit order, but address_moves where it says nothing to the network:
+// ErrSidecarActNoAuthority before a verified state.
 func (self *Sidecar) AuthFeatureStatuses() ([]*AuthFeatureStatus, error) {
 	state, err := self.configState()
 	if err != nil {
@@ -230,6 +238,9 @@ func (self *Sidecar) AuthFeatureStatuses() ([]*AuthFeatureStatus, error) {
 	core, sidecarId, implemented := self.authFeatureCore(), self.authFeatureSidecarId(), AuthFeaturesImplemented()
 	statuses := make([]*AuthFeatureStatus, 0, len(authFeatureNames))
 	for _, entry := range authFeatureNames {
+		if entry.feature == AuthFeatureAddressMoves && !state.addressMovesConcern() {
+			continue
+		}
 		statuses = append(statuses, authFeatureStatusAt(state, core, sidecarId, implemented, entry.feature))
 	}
 	return statuses, nil

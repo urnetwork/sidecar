@@ -270,7 +270,7 @@ func newStoreDesignationTest(t *testing.T) (*Sidecar, *testDeltaApi, testConfigD
 	return log.sidecar, log.deltaApi, log.holder, log.next
 }
 
-// newStoreDesignationTest with the network's log, which each test moves on by hand.
+// A network's log, which each test moves on by hand, and the device under test that names holders in it.
 type storeDesignationLogTest struct {
 	net                  *testConfigNet
 	sidecar              *Sidecar
@@ -279,6 +279,7 @@ type storeDesignationLogTest struct {
 	signer, holder, next testConfigDevice
 }
 
+// newStoreDesignationTest with the network's log.
 func newStoreDesignationLogTest(t *testing.T) *storeDesignationLogTest {
 	t.Helper()
 	sidecar, actAuthority, deltaApi := newActTestSidecar(t)

@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A request to manage another person's run, from asking to its end (harness_remote_request.go).
+
 import (
 	"context"
 	"encoding/json"

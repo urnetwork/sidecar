@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A status that its writer replaces between a reader's listing and its read.
+
 import (
 	"context"
 	"fmt"

@@ -25,8 +25,9 @@
 //	         the commit, as past either bound
 //	clean    once the target is at the source tip, every helper deleted by a DELETE push, the most deeply nested
 //	         first, a helper evs shows deleted already skipped; then refs/ur/import/<id> and the record go
-//	resume   a helper is found by its (merge, parent) pair, never its number: one done returns at once, one open
-//	         goes on from its own tip, one whose ref was deleted while open is abandoned and its pair numbered again.
+//	resume   an import is found by its target and its source, the ref it began with or another name of the same commit.
+//	         A helper is found by its (merge, parent) pair, never its number: one done returns at once, one open goes on
+//	         from its own tip, one whose ref was deleted while open is abandoned and its pair numbered again.
 //	         A target somebody pushed to since is never forced, an owned one neither: past the source tip the import
 //	         is done, short of it refused. Force is for the tip the target had as the import began
 //	abandon  `--abandon` runs clean, drops refs/ur/import/<id> and the record, and leaves the target at its cut
@@ -242,14 +243,9 @@ func (self *evsImporter) importRepo(ctx context.Context, args *EvsImportArgs) (*
 	if !filepath.IsAbs(args.Dir) {
 		return nil, fmt.Errorf("%w: a repository by a relative path", ErrEvsImportRefused)
 	}
-	records, err := self.records()
-	if err != nil {
+	var err error
+	if self.record, err = self.unfinished(ctx, args.Dir, sourceRef, target); err != nil {
 		return nil, err
-	}
-	for _, record := range records {
-		if record.Dir == args.Dir && record.SourceRef == sourceRef && string(record.Target) == string(target) {
-			self.record = record
-		}
 	}
 	if args.Abandon {
 		if self.record == nil {
@@ -344,6 +340,39 @@ func (self *evsImporter) checkAdmin() error {
 		return fmt.Errorf("%w: this sidecar is no admin of the repo", ErrEvsImportRefused)
 	}
 	return nil
+}
+
+// The import of sourceRef of the repository at dir into target that a stop cut off, nil for none. One that began with
+// another name of the commit sourceRef names is the same: a left device's branch goes by its ref, or by its last push's
+// commit where a power failure took the ref back (evs_local_leave.go).
+func (self *evsImporter) unfinished(ctx context.Context, dir string, sourceRef string, target []byte) (*EvsImportRecord, error) {
+	records, err := self.records()
+	if err != nil {
+		return nil, err
+	}
+	records = slices.DeleteFunc(records, func(record *EvsImportRecord) bool {
+		return record.Dir != dir || string(record.Target) != string(target)
+	})
+	for _, record := range records {
+		if record.SourceRef == sourceRef {
+			return record, nil
+		}
+	}
+	if len(records) == 0 {
+		return nil, nil
+	}
+	sourceTip := sourceRef
+	if out, err := self.mount.git.Run(ctx, dir, "rev-parse", "--verify", "--quiet", sourceRef+"^{commit}"); err == nil {
+		sourceTip = strings.TrimSpace(string(out))
+	} else if !evsGitRefused(err) {
+		return nil, err
+	}
+	for _, record := range records {
+		if record.SourceTip == sourceTip {
+			return record, nil
+		}
+	}
+	return nil, nil
 }
 
 // A new import's refusals, its fetch and its record.

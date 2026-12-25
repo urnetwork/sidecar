@@ -311,6 +311,25 @@ func TestHarnessRunRecordsContextToolCallModelCall(t *testing.T) {
 	}
 }
 
+// A call's record says no less than the time it took, also where the wall clock was set back while it ran, and keeps the
+// times of a machine that slept meanwhile, which its count of elapsed time may leave out (PAR-5).
+func TestHarnessRecordCallTimeOutlastsAClockSetBack(t *testing.T) {
+	started := time.UnixMilli(1_700_000_000_123)
+	for _, test := range []struct {
+		wall, elapsed, want time.Duration
+	}{
+		{wall: 30 * time.Second, elapsed: 30 * time.Second, want: 30 * time.Second},
+		{wall: 29975 * time.Millisecond, elapsed: 30 * time.Second, want: 30 * time.Second},
+		{wall: -time.Hour, elapsed: 30 * time.Second, want: 30 * time.Second},
+		{wall: 8 * time.Hour, elapsed: 30 * time.Second, want: 8 * time.Hour},
+	} {
+		ended := started.Add(test.wall)
+		if took := ended.UnixMilli() - harnessRecordStartedMillis(started, ended, test.elapsed); took != test.want.Milliseconds() {
+			t.Errorf("a call of %v, %v by the wall clock, is recorded with %d ms, want %v", test.elapsed, test.wall, took, test.want)
+		}
+	}
+}
+
 // A compaction's summary call is the run's own model_call (§24.4): its context is the path its instruction closes, as it
 // was sent, it names no output, and the run's cost counts it.
 func TestHarnessCompactionRecordsSummaryCall(t *testing.T) {

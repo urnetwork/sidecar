@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The notice that a first pass is ready (harness_first_pass_notice.go).
+
 import (
 	"context"
 	"errors"

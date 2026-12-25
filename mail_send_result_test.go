@@ -557,6 +557,7 @@ func (self *mailSendWatchKeylessParts) keyErr() error {
 	return nil
 }
 
+// A mail store whose lists are refused until the mailbox's key is there.
 type mailSendWatchKeylessStore struct {
 	mailStore
 	parts *mailSendWatchKeylessParts

@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A console opened again: its history and its count of working agents (harness_console_session.go).
+
 import (
 	"slices"
 	"testing"

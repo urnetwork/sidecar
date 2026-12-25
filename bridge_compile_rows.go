@@ -557,7 +557,7 @@ func (self *bridgeCompiler) maps() []*bridge.BridgeRuleMap {
 			continue
 		}
 		body := rule.Map
-		match, err := bridgePrefixOf(body.GetMatchPrefix())
+		match, err := bridgePrefixOf(self.ledger.MapMatch(rule))
 		if err != nil || match.length < bridgeBlockPrefixLength {
 			continue
 		}

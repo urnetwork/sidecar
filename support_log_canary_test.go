@@ -213,6 +213,7 @@ func testSupportLogCanaryRing(t *testing.T, components []string) *SupportLogBund
 	return opened
 }
 
+// Everything the canary corpus logs reaches the ring and the support bundle, and none of its secrets does.
 func TestSupportLogCanaryCorpusLeavesNoByteInARingOrABundle(t *testing.T) {
 	document := testSupportLogCanaryRing(t, slices.Sorted(maps.Keys(testSupportLogCanaryDrivers)))
 	if document.Header.Events < 100 {

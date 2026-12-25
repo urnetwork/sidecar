@@ -2,6 +2,8 @@
 
 package sidecar
 
+// What a sign-out shows its person before it takes their only copies (identity_logout_review.go).
+
 import (
 	"errors"
 	"slices"

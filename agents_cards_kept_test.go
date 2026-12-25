@@ -115,9 +115,10 @@ func TestAgentWatchReadsACardAgainOnlyOnceItMoved(t *testing.T) {
 	world.members[signerId] = memberId
 	client.settings.CardKeptByteCount = 0
 	kept = newAgentCardsKept(client)
-	pass("the first pass that keeps nothing", agentCount, nil)
-	if again := pass("a pass that kept nothing", agentCount, nil); again != first {
-		t.Errorf("a pass that kept nothing read %d paths, the first %d", again, first)
+	// the card that moved has a version more to read by now
+	nothing := pass("the first pass that keeps nothing", agentCount, nil)
+	if again := pass("a pass that kept nothing", agentCount, nil); nothing < first || again != nothing {
+		t.Errorf("two passes that keep nothing read %d and %d paths, the first of all %d", nothing, again, first)
 	}
 }
 

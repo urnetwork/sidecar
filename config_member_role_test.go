@@ -298,3 +298,90 @@ func TestMemberProposalEffectFollowsTheState(t *testing.T) {
 		t.Errorf("the change that would bring an admin back does not say so: %+v", after[0].Moves)
 	}
 }
+
+// ctx for an act during whose presence check change lands, as while a person looks for their key.
+func testMemberRoleDuringCheck(t *testing.T, net *testConfigNet, authority *testMemberRemoveAuthority, change func()) context.Context {
+	return withSidecarActHold(t.Context(), func([]byte, bool) (*bridge.WebAuthnEvidence, error) {
+		change()
+		authority.setState(net.log.State())
+		return nil, nil
+	})
+}
+
+// An AdminSet names every admin, so one planned before another admin was made would take that one's role back: where
+// that lands while the person takes the presence check, nothing is signed, and the change confirmed again keeps both.
+// What else lands meanwhile stops nothing.
+func TestChangeMemberRoleReadsTheAdminsAgainAfterTheCheck(t *testing.T) {
+	net := newTestConfigNet(t)
+	cleo, _ := net.consentedMember("cleo")
+	dan, _ := net.consentedMember("dan")
+	sidecar, authority, deltaApi := newTestMemberRoleSidecar(t, net, net.owner)
+	args := &MemberRoleArgs{MemberId: dan, Role: testRoleAdmin, Origin: SidecarActConfirmed}
+	ctx := testMemberRoleDuringCheck(t, net, authority, func() {
+		net.mustPost(net.owner, bridge.SignedType_SIGNED_ADMIN_SET, &protocol.AdminSet{
+			Header: net.header(), Owners: [][]byte{net.ownerMemberId.Bytes()}, Admins: [][]byte{cleo.Bytes()},
+		})
+	})
+	if change, err := sidecar.ChangeMemberRole(ctx, args); !errors.Is(err, ErrMemberRoleChanged) {
+		t.Errorf("a change planned before another admin was made: %+v, %v", change, err)
+	}
+	if posts := deltaApi.postsSoFar(); len(posts) != 0 {
+		t.Fatalf("%d statements posted that would undo the other admin's role", len(posts))
+	}
+
+	ctx = testMemberRoleDuringCheck(t, net, authority, func() { net.consentedMember("erin") })
+	if change, err := sidecar.ChangeMemberRole(ctx, args); err != nil || change.Entry == nil {
+		t.Fatalf("the change confirmed again: %+v, %v", change, err)
+	}
+	signed, signedType := postedTestStatement(t, deltaApi)
+	adminSet := &protocol.AdminSet{}
+	postedBody(t, signed, adminSet)
+	names := func(memberId Id) bool {
+		return slices.ContainsFunc(adminSet.GetAdmins(), func(admin []byte) bool { return bytes.Equal(admin, memberId.Bytes()) })
+	}
+	if signedType != bridge.SignedType_SIGNED_ADMIN_SET || len(adminSet.GetAdmins()) != 2 || !names(cleo) || !names(dan) {
+		t.Errorf("posted %s %v", signedType, adminSet)
+	}
+}
+
+// A cosign signs what the person was shown: a proposal that came to do something else while they took the presence check
+// is read again, never signed (§7.5).
+func TestCosignMemberProposalReadsItAgainAfterTheCheck(t *testing.T) {
+	team := newTestConfigTeam(t)
+	member, _ := team.consentedMember("cleo")
+	verdict, proposalId := team.propose(team.owner, bridge.SignedType_SIGNED_ADMIN_SET, team.adminSet(0, member))
+	if verdict.Refusal != nil {
+		t.Fatal(verdict.Refusal)
+	}
+	sidecar, authority, deltaApi := newTestMemberRoleSidecar(t, team.testConfigNet, team.adminB)
+	cosign := func(change func()) (*MemberCosign, error) {
+		shown, err := sidecar.MemberProposal(proposalId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sidecar.CosignMemberProposal(testMemberRoleDuringCheck(t, team.testConfigNet, authority, change),
+			&MemberCosignArgs{ProposalId: proposalId, Effect: shown.Effect, Origin: SidecarActConfirmed})
+	}
+	// the open AdminSet lists admin c, whose role ends here: signed now, it would bring them back
+	cosigned, err := cosign(func() {
+		_, demotion := team.propose(team.owner, bridge.SignedType_SIGNED_MEMBER_ADMIT,
+			&protocol.MemberAdmit{Header: team.header(), MemberId: team.adminC.memberId.Bytes(), Role: testRoleMember})
+		if verdict := team.cosign(team.adminB, demotion); verdict.Refusal != nil {
+			t.Fatal(verdict.Refusal)
+		}
+	})
+	if !errors.Is(err, ErrMemberProposalChanged) {
+		t.Errorf("a proposal that came to do something else: %+v, %v", cosigned, err)
+	}
+	if posts := deltaApi.postsSoFar(); len(posts) != 0 {
+		t.Fatalf("%d statements posted for what nobody was shown", len(posts))
+	}
+
+	cosigned, err = cosign(func() { team.consentedMember("erin") })
+	if err != nil || cosigned.Entry == nil || len(cosigned.Proposal.Moves) != 2 {
+		t.Fatalf("the cosign once read again: %+v, %v", cosigned, err)
+	}
+	if signed, signedType := postedTestStatement(t, deltaApi); signedType != bridge.SignedType_SIGNED_AUTHORITY_COSIGN {
+		t.Errorf("posted %s %v", signedType, signed)
+	}
+}

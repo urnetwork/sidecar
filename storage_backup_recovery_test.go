@@ -2,6 +2,8 @@
 
 package sidecar
 
+// What a phone's storage screen says of its recovery code.
+
 import (
 	"testing"
 

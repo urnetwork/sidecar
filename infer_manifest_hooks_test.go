@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The picker's table by the release a device runs.
+
 import "testing"
 
 // Two test devices of one process each price tags by the release they run, and a third by the process's own.

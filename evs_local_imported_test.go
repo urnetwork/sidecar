@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A mount that goes on past an export's import (evs_local_imported.go).
+
 import (
 	"crypto/sha256"
 	"path/filepath"

@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A view's signed command, read back as the network and the query it was made for (compute_view_command.go).
+
 import (
 	"context"
 	"encoding/json"
@@ -60,6 +62,7 @@ func TestComputeViewCommandNamesItsNetworkAndQuery(t *testing.T) {
 	}
 }
 
+// The page size the command asks the ledger for when it is given none.
 func commandLimit(t *testing.T) string {
 	t.Helper()
 	limit, err := json.Marshal(DefaultComputeClientSettings().ChargesPageRowCount)

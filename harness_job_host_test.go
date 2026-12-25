@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A job held for a host with room.
+
 import (
 	"context"
 	"encoding/json"

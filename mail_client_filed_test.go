@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The mail client's group writes, filed only by a confirmed act (mail_client_filed.go).
+
 import (
 	"context"
 	"errors"

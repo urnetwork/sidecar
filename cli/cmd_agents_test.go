@@ -49,7 +49,7 @@ func (self *testUrAgentsDaemon) register(daemon *sidecar.Daemon) {
 			record(sidecar.DaemonMethodAgentsList, call)
 			return &sidecar.AgentList{Agents: []*sidecar.AgentListEntry{
 				{Name: "fix", Host: "dana-laptop", Model: "local-gemma", State: "working", StatusAge: 60, Activity: "running the tests",
-					Task: "fix the limiter", Summary: "## Completed\n- the refill", Trusted: true},
+					Task: "fix the limiter", Deadline: "2026-12-01T10:40:00Z", FirstPass: "3/5", Summary: "## Completed\n- the refill", Trusted: true},
 				{Name: "scraper", Stub: &sidecar.AgentListStub{Name: "scraper", Host: "cloud-1", Model: "(withheld)", State: "working", Writer: "cloud-1"}},
 			}, UntrustedWithheld: 1}, nil
 		}},
@@ -145,6 +145,7 @@ func TestAgentsLsWithholdsOffATerminal(t *testing.T) {
 	}
 	out := stdout.String()
 	if !strings.Contains(out, "fix  working 1m0s  on dana-laptop") || !strings.Contains(out, "doing: running the tests") ||
+		!strings.Contains(out, "first pass 3 of 5, due ") ||
 		!strings.Contains(out, "scraper  working") || !strings.Contains(out, "[untrusted: withheld") {
 		t.Fatalf("the list: %s", out)
 	}

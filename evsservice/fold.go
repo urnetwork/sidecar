@@ -60,6 +60,8 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/urnetwork/connect"
+
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -1389,6 +1391,18 @@ func triggeredFoldEnded(state *foldRefState) {
 	state.running = false
 }
 
+// Runs run, a fold or a page-out off the reply path, and answers its panic as its error. No request's handler stands
+// over that goroutine to end a panic at its own request, and what one ref's devices wrote must not end the process that
+// serves every other network.
+func runOffReplyPath(run func() error) (err error) {
+	connect.HandleError(func() {
+		err = run()
+	}, func(panicked error) {
+		err = fmt.Errorf("it panicked: %w", panicked)
+	})
+	return err
+}
+
 // One fold off the reply path, through what through gives for the head it reads and this process's horizon over it,
 // paying funded P2 at rank and waiting for it, then ended on the ref's state. Errors are logged; the next trigger tries
 // again.
@@ -1404,7 +1418,7 @@ func (self *Folder) runBackgroundFold(ref foldRef, clusterId string, rank sideca
 		self.declareBacklog(clusterId)
 		self.backgroundCount.Update(func(count int) int { return count + 1 })
 	}()
-	err := func() error {
+	err := runOffReplyPath(func() error {
 		cluster, err := self.blobs.Cluster(clusterId)
 		if err != nil {
 			return err
@@ -1424,7 +1438,7 @@ func (self *Folder) runBackgroundFold(ref foldRef, clusterId string, rank sideca
 			Rank:       rank,
 		})
 		return err
-	}()
+	})
 	if err != nil && self.ctx.Err() == nil {
 		self.log.Warningf("[evs] fold of repo %s ref %s: %v", sidecar.EvsKeyId(ref.repoId), sidecar.EvsKeyId(ref.refId), err)
 	}

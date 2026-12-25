@@ -2,6 +2,8 @@
 
 package sidecar
 
+// An island that joins, merges with or upgrades to a hosted log (storage_join_hosted.go).
+
 import (
 	"bytes"
 	"context"
@@ -371,7 +373,7 @@ func TestApisLogPageSealsAsItIs(t *testing.T) {
 	net := newStorageJoinTestNet(t, "joined network", "designating device")
 	store := newStorageJoinTestStore(net)
 	projection := &ConfigProjection{SignedGenesis: net.signedGenesis, Entries: store.entries, Rows: store.rows, Tip: net.log.Pin(), More: true}
-	page, err := sealConfigProjection(projection, newTestMemoryStore(), 1<<20)
+	page, err := sealConfigProjection(projection, newTestMemoryStore(), 1024*1024)
 	if err != nil {
 		t.Fatal(err)
 	}

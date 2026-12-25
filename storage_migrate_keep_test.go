@@ -2,6 +2,8 @@
 
 package sidecar
 
+// What a store's removal keeps, and the notice of it (storage_migrate_keep.go).
+
 import (
 	"bytes"
 	"context"

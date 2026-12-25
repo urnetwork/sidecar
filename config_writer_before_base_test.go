@@ -2,6 +2,8 @@
 
 package sidecar_test
 
+// A removal that lands while the config's writer plans a base.
+
 import (
 	"context"
 	"errors"

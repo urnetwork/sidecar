@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A call that waits for a repo's first key.
+
 import (
 	"context"
 	"errors"

@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A drop on the device that asked for it, before evs has it in its table (evs_drop_word.go).
+
 import (
 	"context"
 	"testing"

@@ -1109,11 +1109,12 @@ keys      no key is a path prefix of another, an existing key followed by / at t
 ```text
 place     PUT /evs/v1/repos/<id> first creates place/<repo_id> {cluster id, creator sidecar_id} on the first
           metadata cluster (If-None-Match), naming the cluster that takes new repos (§19.9); on 412 it reads the
-          object: the same creator continues on the cluster it names, and for the config kind alone, whose id the
-          Genesis fixes, so does any sidecar whose config admin evs's guard honored (every config writer, owner
-          decision 352), place/ keeping the cluster and creator it names, so another config writer places a config
-          repo whose creator is gone with its repo/ unwritten, its create stopped between place/ and repo/ or a
-          restore having brought back place/ alone (owner decision 567); a whole move's driver, a repo admin,
+          object: the same creator continues on the cluster it names, and for the kinds a network holds one of
+          (config, whose id the Genesis fixes, listeners, a Team's directory and its team record), so does any
+          sidecar whose admin of the repo evs's guard honored (in config every config writer, owner decision 352),
+          place/ keeping the cluster and creator it names, so another admin places such a repo whose creator is
+          gone with its repo/ unwritten, its create stopped between place/ and repo/ or a restore having brought
+          back place/ alone (owner decision 567); a whole move's driver, a repo admin,
           continues any repo's, since a store coming back meets the placements it left, whichever device created
           the repo, and repo/ takes it only into its own tombstone (11.13.1); any other gets 409 REPO_PLACED and picks
           another id (owner decision 411); only then does it write
@@ -2367,7 +2368,13 @@ cut       a CUT push (flag 512, format 2; admin, and in a directory repo the aut
           index push but a CLOSURE built before it commits after it, and a list of index files taken at or
           after it is complete (11.14's epoch and erase rows); at the storage limit and while spent it is
           maintenance, spending no allowance, since its one staged record replaces its ref's set; an erasure
-          that finds the set full cuts once pending ones complete, its first ERASE (closure, above) not waiting
+          that finds the set full cuts once pending ones complete, its first ERASE (closure, above) not waiting; an
+          eraser lists at most 256 documents a CUT and an erasure of more goes out in parts: its documents by doc_key,
+          256 a CUT, each CUT but the last under a part's id, SHA-256("UR evs 1.0 erasure part" || erasure_id)[:12]
+          || the first 4 bytes of the last doc_key it lists, and rewritten to its end, its ERASEs the part's, before
+          the next CUT, which drops it; the last CUT is under the erasure's own id, so its ERASE says complete only
+          once every part has ended; at most 64 parts, 16,384 documents, more being refused before anything is
+          erased, in words; no byte of the wire changes (DESIGN-DETAILS.md 15.2.13)
 deposits  a depositor draws a random object key per deposit, seals the body under it and the record header, the
           entry's sealed fields and, under its first entry's, the push's sealed metadata under K_dep from it (11.6's
           Bytes), and puts HPKE-XWing(drop key of g, object key), info "UR evs 1.0 deposit" and aad repo_id ||
@@ -2416,20 +2423,25 @@ file      a person erases one file, standing or removed, of a general repo's sha
           EvsSettings.FileEraseRetryInterval (10 min) later, doubling to 6 h. A try goes on only where the act would be
           let through now and the path is still removed at the version confirmed. Where the file was written again, the
           repo is locked or the device administers it no more, the erasure is held and shown stalled, no later right
-          resuming it, until a later erasure of the path, any device's, has taken its versions; and where the removal
-          never committed nothing is done. Until then only that device can list it, and erasing the path again
-          finishes it from any admin's. A file
-          written again holds back only content that still stands: once the erasure's ERASE committed, a try names
-          the ERASE's keys to evs again, which finishes any slot the commit left unwritten, then rewrites the index
-          files that hold the erased versions, leaves the new file as it is, and ends the erasure, as it does where a
-          directory took the path or the new file was erased since, whose own ERASE leaves out the keys an earlier
-          erasure's named, so that each keeps one its completion can name. Where every key was named again all the
-          same, by a try that finished a slot, by an older build's erasure of the path or by two devices at once, its
-          completion names one that no completion has named since. A lock or a lost right puts such a try off for as
-          long as it lasts, and a device that erases the path takes up an earlier erasure of it that evs lists
-          unfinished, so that one ends though the device that began it is gone. A removed file whose versions wait
-          for their drop opens until then, so erasing it drops them at once. The ERASE's erasure_note, and the
-          DROP's, the one DROP that carries one, name in sealed metadata the ref, that
+          resuming it, until a later erasure of the path, any device's, has taken its versions, which its device looks
+          for at least every 6 h, whether it may still erase there or not; and where the removal never committed
+          nothing is done. Until then only that device can list it, and erasing the path again finishes it from any
+          admin's. A file written again holds back only content that still stands: once the erasure's ERASE committed,
+          a try names the keys of each ERASE of it, those of its index files' old versions too, to evs again, which
+          finishes any slot a commit left unwritten, then rewrites the index files that hold the erased versions,
+          leaves the new file as it is, and ends the erasure, as it does where a directory took the path or the new
+          file was erased since, whose own ERASE leaves out the keys an earlier erasure's named, so that each keeps one
+          its completion can name. Where every key was named again all the same, by a try that finished a slot, by an
+          older build's erasure of the path or by two devices at once, its completion names one that no completion has
+          named since. A lock or a lost right puts such a try off for as long as it lasts, or until another device
+          ended the erasure. A device that erases the path takes up each earlier erasure of it that evs lists
+          unfinished, and so does one that may erase there and lists the repo's erasures for a person, once an erasure
+          has had no ERASE for 25 h: each ends though the device that began it is gone, and no file made at the path
+          since need be erased for it. An erasure whose content something else deleted with its keys, a versionless
+          file's purge or a drop's job, commits no ERASE, and is over once its index is rewritten; a slot missing under
+          a version that stands ends none, since a re-seed may bring it back. A removed file whose versions wait for
+          their drop opens until then, so erasing it drops them at once. The ERASE's erasure_note, and the DROP's, the
+          one DROP that carries one, name in sealed metadata the ref, that
           version, the removal's ref version and the path, by which every reader lists the erasure with the drop's
           state: rewriting until evs reports the drop done, stalled where a lock refused it; a DROP whose note names a
           path its lineages do not is listed as no erasure. What the path no longer names is not erased with it: a life
@@ -2544,10 +2556,16 @@ log first  the device files §8.8's RepoDelete{repo_id, deletion_id, now} or Rep
            the access log, then calls the route, which requires that statement in evs's newest projection
            (AclRepo) and takes deletion_id, now and time from its entry, else 409 STATEMENT_MISSING; taskworker's
            reconciler applies a projected statement repo/ lacks, so a device killed between the two leaves a
-           state the log records, and a re-seed after a site loss can trust the log (§19.10)
+           state the log records, and a re-seed after a site loss can trust the log (§19.10); a person who asks
+           again before that walk needs no second statement, which the log would refuse: a device whose state holds
+           the deletion, or its restore, already calls the route alone
 delete     DELETE /evs/v1/repos/<id> (admin; ur evs delete): active -> deleted; members get a hint and stop syncing,
            and stored bytes count until the shred (§20.7); with now (?now=1, --now): active, or deleted under a
-           newer RepoDelete{now}, -> shredding at once, never restorable
+           newer RepoDelete{now}, -> shredding at once, never restorable; deleted under a later RepoDelete without
+           now -> deleted{the later one}, whose own 7 days run: the log takes that statement only after the
+           RepoRestore of the one before it, which repo/ never got, and an entry time no later than repo/'s, a
+           projection that trails it, changes nothing; a keying repo refuses it (409 REPO_KEYING),
+           and one never placed (404): evs holds no content of either, so the device takes its RepoDelete for done
 refused    evs and gkm refuse every route but restore and DELETE with now while deleted, reads and subscriptions
            included (11.9; owner decision 379), except /reseed, its segment uploads and gkm's
            GroupForm in §19.10's re-seed mode for a repo re-seeded as deleted (the re-seed exception, below; 11.13),
@@ -2565,7 +2583,7 @@ re-seed    PUT .../segments, the one route of the exception that takes more than
            other route keeps the whole-set rule, so that admin reads, writes and deposits nothing, and a repo
            re-seeded as deleted takes its segments back in a recovery (11.13; owner decision 565)
 restore    POST /evs/v1/repos/<id>/restore (admin; ur evs restore): deleted -> active by If-Match on the deleted
-           object read; a repo past deleted answers 409 SHREDDING; §19.10's groups step sends it, the route alone,
+           object read, under the restored deletion or one before it; a repo past deleted answers 409 SHREDDING; §19.10's groups step sends it, the route alone,
            for a repo its state shows restored, so a repo/ a recovery's place created deleted while evs's
            projection trailed the RepoRestore returns without waiting for the reconciler's daily walk (owner
            decision 618)
@@ -3024,12 +3042,16 @@ sweep     evacuation, resolving each committed push or seal record that lists ca
           runbook step that sets format2.purge to on, schedules EvsSweepTurnOnTaskRequest, a monitor row watching
           for observe's retained count staying flat while purge is on (owner decision 206), whose start reads the
           purge mode of the taskworker running it and, while that host reads anything but on, returns ErrSweepRetry
-          for server/task's backoff, queueing one scan per metadata cluster only once it reads on, so a turn-on
-          never finishes under observe having deleted nothing (owner decision 412); neither pass takes a version
-          that reads do not answer `collected` yet, a minute after the end of the minute that replaced it: such a
-          version stays for its readers in flight, and the pass runs once more, from the first of them to the same
-          end, when the last of them is past it; §22.8's testHookBarrier sites include the purge's hold/ reread and
-          evacuation's staged decision
+          for server/task's backoff, queueing one scan per metadata cluster only once it reads on, and each repo's
+          run waits the same way on the taskworker that takes it, so a turn-on never finishes under observe having
+          deleted nothing (owner decision 412); neither pass takes a version that reads do not answer `collected`
+          yet, a minute after the end of the minute that replaced it: such a version stays for its readers in
+          flight, and the pass runs once more, from the first of them to the same end, when the last of them is
+          past it; what another hold keeps gets that next pass too, when the last hold that keeps it ends, since
+          that hold's own pass starts 26 h before its placement and content replaced earlier would stay for good
+          (§21.9's overlap row); a hold/ that does not answer the sweep or a pass is a retry, never a hold, as is
+          an object there that no reader can read, for a pass; §22.8's testHookBarrier sites include the purge's
+          hold/ reread and evacuation's staged decision
 budget    the purge is P2 work that u pays for at admission (accounts, above); HDD DELETEs spend no NVMe budget,
           and a candidate slot's DELETE writes ~3.5 KiB a drive
 ```
@@ -5259,7 +5281,10 @@ cut       an erasure's first push on the index's ref (the entry's own, or ur/ind
           push but a CLOSURE built before it is refused and rebuilt without them (commit path's epoch row); readers
           mask each listed document, at or below its version, from the CUT on, a run card being listed through the
           epoch its CUT names, so at every version of that epoch or an older one (owner decision 459); a set
-          version from a signer who may not erase its documents is ignored and alarms (the directory, §16.11); a
+          version from a signer who may not erase its documents is ignored and alarms (the directory, §16.11), the
+          signer of a CUT judged at its push's own auth pin, one pinned before the device's window taken unjudged as
+          every such statement is (11.9's judged row), so a set goes on counting once the admin who signed it has
+          gone, and another admin's erasures and the ref's index go on over it; a
           CUT that lists documents again for an erasure already complete, a late copy's or the directory's
           30-day sweep's later-signed card's, has its call's rewrite list again (erase, below; owner decision 673),
           a rewrite that finds the erasure dropped from the set since, by another erasure's CUT, saying so, and

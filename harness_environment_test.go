@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The test command a repository's files name (harness_environment.go).
+
 import (
 	"os"
 	"os/exec"

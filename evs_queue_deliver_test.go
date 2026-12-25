@@ -772,6 +772,7 @@ func TestEvsQueueRefusedChangeKeepsItsCode(t *testing.T) {
 	writer := newEvsQueueTestWriter(t)
 	client := writer.test.client
 	client.settings.QueueFailureCount = 2
+	client.args.QueueRepoName = func(Id) string { return "notes" }
 	writer.commit(t, "out/seed.txt", []byte("seed"))
 	writer.holder.goAway()
 	refusedId := writer.queue(t, "out/a.txt", []byte("a"), 1, func(args *EvsWriteArgs) { args.EffectKey = "refused a" })
@@ -821,6 +822,33 @@ func TestEvsQueueRefusedChangeKeepsItsCode(t *testing.T) {
 	if err != nil || status.Refused != 2 || status.Count != 0 {
 		t.Fatalf("the status: %+v, %v", status, err)
 	}
+
+	// a write whose caller had the refusal as its answer is counted, and told nobody else
+	writer.server.stateLock.Lock()
+	writer.server.pushRefusals = append(writer.server.pushRefusals, &evsTestRefusal{
+		status: http.StatusConflict, reply: &protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_REPO_DELETED},
+	})
+	writer.server.stateLock.Unlock()
+	if result, err := writer.writeWith(t, "out/d.txt", []byte("d"), nil); err == nil {
+		t.Fatalf("a refused write online answered %+v", result)
+	}
+	requireTold := func(when string, count int, repo string, path string, code string) {
+		t.Helper()
+		state := &SidecarStorageState{}
+		writer.test.client.fillQueueStatus(state)
+		if state.Refused != count || state.RefusedRepo != repo || state.RefusedPath != path || state.RefusedCode != code {
+			t.Fatalf("%s the storage status tells of %d, %q in %q: %s", when, state.Refused, state.RefusedPath, state.RefusedRepo, state.RefusedCode)
+		}
+	}
+	if status, err := client.QueueStatus(); err != nil || status.Refused != 3 {
+		t.Fatalf("the status after a refused write online: %+v, %v", status, err)
+	}
+	requireTold("before the restart", 2, "notes", "out/c.txt", EvsQueueCodeFailed)
+	writer.restart(t)
+	requireTold("after the restart", 2, "notes", "out/c.txt", EvsQueueCodeFailed)
+	client = writer.test.client
+	writer.test.clock.advance(client.settings.QueueOutcomeKeep + time.Minute)
+	requireTold("past the keep", 0, "", "", "")
 
 	// kept a week, then pruned at the next load
 	writer.test.clock.advance(client.settings.QueueOutcomeKeep + time.Hour)
