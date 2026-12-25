@@ -42,7 +42,7 @@ Do 1 to 5 together. Retiring a prompt before the page and the switch exist would
 
 ## Open
 
-Yours to settle on the recommended answer: Q-PMT-5 (someone who accepted an old prompt sees the page once) and Q-PMT-6 (a run may move between named holders within Enterprise privacy).
+Nothing. The last two were decided on 2026-12-24 (CO-202): someone who accepted an old prompt still sees the page once (Q-PMT-5), and a run may move between named holders within Enterprise privacy, each named under its answer (Q-PMT-6).
 
 ## Done when
 
