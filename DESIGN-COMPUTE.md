@@ -18253,7 +18253,7 @@ result     the run's `check` (§31.7): "Guardrails: 12 fixed, 3 left; checks pas
            the time and the cost
 ```
 
-**The run's record.** The runner writes a template run's result with the run's own end, in the version of kind 59 that says it completed, stopped or reached its pause limit: `bytes last_result_json = 17` of `ProgramScheduleBody`, RFC 8785 JSON of at most `ProgramSettings.TemplateResultMaxByteCount` bytes (32 KiB by default). It names the run by the version's own `last_run_id`.
+**The run's record.** The runner writes a template run's result with the run's own end, in the version of kind 59 that says it completed, stopped or reached its pause limit: `bytes last_result_json = 17` of `ProgramScheduleBody`, RFC 8785 JSON of at most `ProgramSettings.TemplateResultMaxByteCount` bytes (32 KiB by default). It names the run by the version's own `last_run_id`. Its words, the tools' and the agent's, are redacted as a thread's are (§37.8), before they are cut and before the runner keeps them for a record that cannot take them yet; a check, a rule and a place stay, since later runs look for them.
 
 ```text
 words      the one line the person reads: "Guardrails: 12 fixed, 3 left; checks pass", "Check failed: errcheck 3,
