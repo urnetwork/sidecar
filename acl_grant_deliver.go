@@ -16,7 +16,9 @@
 //	          stop between its filing and its activation. Any device that signed one of a whole set's approvals so files
 //	          the activation once the log has shown the set for a poll interval and still holds no such grant. While it
 //	          holds none, as after a refusal by a state that moves on, the device files it again after
-//	          ApprovalActivateRetryWait, doubled each time up to ApprovalActivateRetryLimit, until the request expires
+//	          ApprovalActivateRetryWait, doubled each time up to ApprovalActivateRetryLimit, until the request expires;
+//	          and it looks again after as long where it may sign nothing yet, as while it is suspended, its log is held or
+//	          its store locked
 //	take      ApprovalInbox.pollActivation: the requester's poll, answered undeliverable by the record, reads those
 //	          approvals back out of the activation its verified log holds, and each is kept by the inbox's own intake,
 //	          verified as one from the vault is. The approval then spends as any other: the grant component finds its
@@ -129,6 +131,8 @@ type grantActivationWatch struct {
 	// the rounds an activation has waited, and how this device last filed it
 	waited map[Id]int
 	filed  map[Id]*grantActivationFiling
+	// the wait before the next look of a device that could not file (wakeKept), zero once it can
+	keptWait time.Duration
 	// ends the wait for the next time one is filed again, nil while none waits
 	stopWake func() bool
 }
@@ -199,6 +203,23 @@ func (self *grantActivationWatch) wakeAt(at time.Time) {
 	}
 }
 
+// Has the rounds run again where owed says that this device may owe an activation it cannot file now, after a wait twice
+// as long as the one before; with none owed, no more.
+func (self *grantActivationWatch) wakeKept(owed bool) {
+	settings := self.sidecar.settings.Mcp
+	at := func() time.Time {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if !owed {
+			self.keptWait = 0
+			return time.Time{}
+		}
+		self.keptWait = max(settings.ApprovalActivateRetryWait, min(2*self.keptWait, settings.ApprovalActivateRetryLimit))
+		return self.sidecar.clock.Now().Add(self.keptWait)
+	}()
+	self.wakeAt(at)
+}
+
 // Whether the entries read of a log since the last call hold an approval, or the request, of a grant that sidecarId's
 // device approved: its own approval, or one beside it.
 func (self *grantActivationWatch) gained(logId Id, sidecarId Id) bool {
@@ -242,6 +263,8 @@ func (self *grantActivationWatch) gained(logId Id, sidecarId Id) bool {
 func (self *grantActivationWatch) round(ctx context.Context) (bool, error) {
 	approver, err := self.approver()
 	if err != nil {
+		// no record to read, as while the store is locked, says nothing of what is owed
+		self.wakeKept(!errors.Is(err, ErrSidecarNoIdentity))
 		return false, nil
 	}
 	authority, identity, _, err := approver.standing()
@@ -249,14 +272,25 @@ func (self *grantActivationWatch) round(ctx context.Context) (bool, error) {
 		// a start that has not verified the authorization log yet
 		return true, nil
 	}
+	if authority == nil {
+		// a held log names no identity either (standing)
+		identity = self.sidecar.currentIdentity()
+	}
 	log, ok := approver.log.(approverApprovals)
-	if err != nil || !ok {
+	if identity == nil || !ok {
 		return false, nil
 	}
-	approved, err := log.approved()
-	if err != nil {
+	approved, approvedErr := log.approved()
+	if err != nil || approvedErr != nil {
+		// a suspension or a consent that is missing now may end, as a hold does with an update or the network's next
+		// base, and a log that does not read now may later, while the requester still waits
+		self.wakeKept(approvedErr != nil || slices.ContainsFunc(approved, func(waiting *RecordPendingApproval) bool {
+			return waiting.Request != nil && (authority == nil || approver.activatedAsk(authority, waiting.LogId, waiting.Request) != nil) &&
+				slices.ContainsFunc(waiting.Approvals, func(storedSigned []byte) bool { return approvalSignedBy(storedSigned, identity.SidecarId) })
+		}))
 		return false, nil
 	}
+	self.wakeKept(false)
 	state := approver.countingState()
 	left := false
 	wakeAt := time.Time{}
@@ -280,6 +314,10 @@ func (self *grantActivationWatch) round(ctx context.Context) (bool, error) {
 		}
 		pending, err := self.sidecar.activationPending(grantId[:])
 		if err != nil {
+			// what this device signed already does not read now, and may at the next look
+			if againAt := self.sidecar.clock.Now().Add(self.sidecar.settings.Mcp.ApprovalActivateRetryWait); wakeAt.IsZero() || againAt.Before(wakeAt) {
+				wakeAt = againAt
+			}
 			continue
 		}
 		turn := 0
