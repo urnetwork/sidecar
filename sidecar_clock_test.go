@@ -41,6 +41,9 @@ func TestSidecarDeviceClockSkewReadsItsOwnApi(t *testing.T) {
 			t.Fatalf("%s off is past a threshold of a day: %+v", check.offset, skew)
 		}
 		settings.LocalSettings.ClockSkewThreshold = time.Minute
+		// the next answer comes later than the last by a real device's monotonic clock, whatever its wall clock was set to
+		// meanwhile; this world has the wall clock alone, so the api's goes on past what the device's is set back by
+		world.advance(max(0, check.offset))
 		world.setDeviceOffset(0)
 		if err := world.api.RemoveClient(t.Context(), NewId()); err != nil {
 			t.Fatal(err)
