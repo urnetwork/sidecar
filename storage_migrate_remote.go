@@ -396,8 +396,12 @@ func (self *StorageMigrateDriver) Migrations(ctx context.Context) ([]*SidecarMig
 		if closedErr == nil {
 			var migrations []*SidecarMigration
 			migrations, closedErr = closed.Migrations(ctx)
-			if closedErr == nil {
+			if closedErr == nil && 0 < len(migrations) {
 				return migrations, nil
+			}
+			if closedErr == nil || errors.Is(closedErr, ErrStorageRefused) {
+				// a holder takes that mark once its move ended, also where it tells this device no more of it
+				return nil, errStorageStoreMovedUp
 			}
 		}
 	}

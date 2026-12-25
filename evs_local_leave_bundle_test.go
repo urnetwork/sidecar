@@ -52,7 +52,7 @@ func TestStorageLeftWritesOutTheBranchesThatReadWhole(t *testing.T) {
 	}
 	left.receiver.mount.Dir = checkout
 
-	records, names, err := left.queue.leftBehind([32]byte{3})
+	records, names, err := left.queue.leftBehind([32]byte{3}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
