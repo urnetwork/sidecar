@@ -286,16 +286,9 @@ func testForgedMessages() []*testForgedMessage {
 				testRewriteServerRecord(t, c, capture, message, 1, testServerPlaintext(c, "550"+reply[3:]))
 				capture.Witnesses[message].ServerPlaintexts = honest
 			}},
-		{rule: forgedReplay, name: "MAIL's reply record itself in an RCPT reply's place", refusedBy: forgedRefusedByProof, part: testAt(3),
-			forge: func(t *testing.T, c *testLegCase, capture *smtpproof.ExportedCapture) {
-				message := testPartEvents(capture)[3]
-				events := testServerApplicationEvents(capture)
-				first := int(capture.Events[testPartEvents(capture)[2]].Part.ServerRecordCount)
-				capture.Events[events[first+1]].ServerRecord = bytes.Clone(capture.Events[events[first]].ServerRecord)
-				plaintexts := slices.Clone(capture.Witnesses[message].ServerPlaintexts)
-				plaintexts[1] = plaintexts[0]
-				capture.Witnesses[message].ServerPlaintexts = plaintexts
-			}},
+		// 1.3's record opens at its own number alone; 1.2's carries its nonce, which the gate has seen before
+		{rule: forgedReplay, name: "MAIL's reply record itself in an RCPT reply's place", applies: testTls13Only, refusedBy: forgedRefusedByProof, part: testAt(3), forge: testForgeRepeatedReply},
+		{rule: forgedReplay, name: "MAIL's reply record itself in an RCPT reply's place, its nonce with it", applies: testTls12Only, refusedBy: forgedRefusedByGate, forge: testForgeRepeatedReply},
 
 		{rule: forgedAcrossRecords, name: "a second Message-ID whose name the records' cut splits", splitName: true, refusedBy: forgedRefusedByProof, part: testAt(4), forge: testForgeSplitMessageId},
 
@@ -315,6 +308,18 @@ func testForgedMessages() []*testForgedMessage {
 		{rule: forgedNo354, name: "DATA refused", applies: testDataOnly, refusedBy: forgedRefusedByProof, part: testAt(3),
 			forge: testForgeReply(3, 3, func(c *testLegCase, honest string) string { return "554" + honest[3:] })},
 	}
+}
+
+// Puts the server's record of MAIL's reply, octet for octet, where its record of the first RCPT's reply was.
+func testForgeRepeatedReply(t *testing.T, c *testLegCase, capture *smtpproof.ExportedCapture) {
+	t.Helper()
+	message := testPartEvents(capture)[3]
+	events := testServerApplicationEvents(capture)
+	first := int(capture.Events[testPartEvents(capture)[2]].Part.ServerRecordCount)
+	capture.Events[events[first+1]].ServerRecord = bytes.Clone(capture.Events[events[first]].ServerRecord)
+	plaintexts := slices.Clone(capture.Witnesses[message].ServerPlaintexts)
+	plaintexts[1] = plaintexts[0]
+	capture.Witnesses[message].ServerPlaintexts = plaintexts
 }
 
 // Rewrites the first body record, in its length, and the carry after it as its sender would.

@@ -125,6 +125,10 @@ func testTls13Only(c *testLegCase) bool {
 	return !c.tls12
 }
 
+func testTls12Only(c *testLegCase) bool {
+	return c.tls12
+}
+
 func testBdatOnly(c *testLegCase) bool {
 	return !c.data
 }

@@ -160,7 +160,9 @@ type edgeSession struct {
 	dataOctets      uint64
 
 	// E3.
-	serverRecords     [][]byte
+	serverRecords [][]byte
+	// The explicit nonces of a 1.2 connection's protected server records, the Finished's among them.
+	serverNonces      map[[tlsExplicitNonceBytes]byte]bool
 	serverRecordBytes int
 	mxClosed          bool
 	heldRecords       [][]byte
@@ -591,6 +593,7 @@ func (self *edgeSession) serverFinished12WithLock(record []byte) error {
 		return edgeRefuse(checkE1, "server Finished has the wrong length")
 	}
 	self.serverFinishedRecord = record
+	self.serverNonceSeenWithLock(record)
 	self.session = &sessionStatement{
 		version:              tlsVersion12,
 		suite:                self.suite,
@@ -744,10 +747,31 @@ func (self *edgeSession) discloseShtsWithLock(shts []byte, key []byte, iv []byte
 	return nil, nil
 }
 
+// Whether a 1.2 server record carries an explicit nonce that an earlier one carried. A 1.3 record opens at its own
+// sequence number alone, but a 1.2 one brings its nonce with it: repeated whole, it would open again in another
+// reply's place, and its tag, which would tell, no part reads. One too short to hold a nonce is left to the parts.
+func (self *edgeSession) serverNonceSeenWithLock(record []byte) bool {
+	if len(record) < tlsRecordHeaderBytes+tlsExplicitNonceBytes {
+		return false
+	}
+	nonce := [tlsExplicitNonceBytes]byte(record[tlsRecordHeaderBytes:])
+	if self.serverNonces[nonce] {
+		return true
+	}
+	if self.serverNonces == nil {
+		self.serverNonces = map[[tlsExplicitNonceBytes]byte]bool{}
+	}
+	self.serverNonces[nonce] = true
+	return false
+}
+
 func (self *edgeSession) serverApplicationWithLock(record []byte) error {
 	if self.version == tlsVersion12 {
 		switch record[0] {
 		case tlsRecordApplicationData:
+			if self.serverNonceSeenWithLock(record) {
+				return edgeRefuse(checkE3, "a server record under an earlier one's nonce")
+			}
 		case tlsRecordAlert:
 			// the MX is closing; nothing a part could cover is left
 			self.mxClosed = true
