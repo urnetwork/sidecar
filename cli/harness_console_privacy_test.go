@@ -100,6 +100,8 @@ func TestUrHarnessConsoleRedactResult(t *testing.T) {
 		input.view.privacy = &urHarnessConsolePrivacy{ctx: t.Context(), cli: cli}
 		input.feed("/redact\r" + value + "\r")
 		held := input.view.lifetime.private.values[0]
+		// the preview is confirmed once it has been shown
+		input.view.frame.layoutViewport(size, "", new(urHarnessConsoleScrollback), 0)
 		input.feed("\r")
 		if !bytes.Equal(held, make([]byte, len(value))) {
 			t.Fatal("the redacted value was retained")
@@ -116,6 +118,7 @@ func TestUrHarnessConsoleRedactResult(t *testing.T) {
 			t.Fatalf("the result shows %q %d times:\n%s", line, strings.Count(shown, line), shown)
 		}
 	}
+	input.checkIntents(t)
 	input.feed("ignored\x1b[B\r")
 	if input.view.lifetime.private != nil || input.view.frame.privateText != "" || input.view.frame.draft != "" || input.view.frame.hint != "Redacted on this device." {
 		t.Fatalf("closing the result left %+v", input.view.frame)
@@ -125,6 +128,48 @@ func TestUrHarnessConsoleRedactResult(t *testing.T) {
 	decided.Caveats, decided.Exports, decided.FileRepositories, decided.NeverLeft = nil, nil, nil, true
 	if input, _ := redact(); input.view.lifetime.private != nil || !strings.Contains(input.view.frame.hint, urRedactionNeverLeft) {
 		t.Fatalf("a value that never left reads %q", input.view.frame.hint)
+	}
+}
+
+// An Enter that comes before the result has been shown, as one typed while the
+// daemon rewrote the history, or on a page before the last leaves it standing.
+// Escape closes it at once.
+func TestUrHarnessConsoleRedactResultStandsUntilItIsRead(t *testing.T) {
+	line := "Sent to \"Example Models\" and kept there."
+	result := func() *testUrHarnessConsoleInput {
+		input := newTestUrHarnessConsoleInput("", 0, 256)
+		input.view.privacy = &urHarnessConsolePrivacy{ctx: t.Context()}
+		input.view.lifetime.private = &urHarnessPrivateEdit{values: [][]byte{nil}, done: "Redacted on this device.",
+			result: strings.Repeat(line+"\n", 24) + "The last place."}
+		input.view.paintPrivate()
+		return input
+	}
+	size := urHarnessConsoleSize{columns: 80, rows: 14}
+	input := result()
+	pageCount := 0
+	for ; input.view.lifetime.private != nil && pageCount < 24; pageCount += 1 {
+		input.feed("\r")
+		if input.view.lifetime.private == nil {
+			t.Fatalf("Enter closed the result before page %d was shown", pageCount+1)
+		}
+		shown := input.view.frame.layoutViewport(size, "", new(urHarnessConsoleScrollback), 0).screen()
+		if strings.Contains(shown, "The last place.") {
+			input.feed("\r")
+			break
+		}
+		input.feed("\r")
+		if input.view.lifetime.private == nil || !strings.Contains(input.view.frame.hint, "Page Down") {
+			t.Fatalf("Enter on page %d left the hint %q", pageCount+1, input.view.frame.hint)
+		}
+		input.feed("\x1b[6~")
+	}
+	if pageCount == 0 || input.view.lifetime.private != nil || input.view.frame.hint != "Redacted on this device." {
+		t.Fatalf("after %d pages the hint is %q", pageCount+1, input.view.frame.hint)
+	}
+	input = result()
+	input.decoder.emit(input.receive, urHarnessKeyEscape, "")
+	if input.view.lifetime.private != nil {
+		t.Fatal("Escape left the result standing")
 	}
 }
 
