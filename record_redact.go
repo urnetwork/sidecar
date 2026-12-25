@@ -116,12 +116,16 @@ type RedactMatch struct {
 // inside a marker already there are left out. work counts the bytes the rules' regexes were handed, which is the
 // redactor's cost: at most one pass of the text per rule.
 func findRedactMatches(text []byte, withPii bool) (matches []RedactMatch, work int) {
-	return redactMatchesIn(text, withPii, nil)
+	return redactMatchesIn(text, withPii, true, nil)
 }
 
+// withGeneric takes the rules that go by a value's name and shape beside those of a known format, and is false only for
+// a result's decoded text (SecretMatcher.MatchesDecoded). Leaving the rules out before their spans merge keeps a known
+// format's match that one of them overlaps.
+//
 // Only the local search delivery check supplies public document identifiers (QD-2160).
 // Test exact ranges before combining spans so a second or overlapping rule still refuses.
-func redactMatchesIn(text []byte, withPii bool, publicDocumentKeys map[[2]int]bool) (matches []RedactMatch, work int) {
+func redactMatchesIn(text []byte, withPii bool, withGeneric bool, publicDocumentKeys map[[2]int]bool) (matches []RedactMatch, work int) {
 	lowered := bytes.ToLower(text)
 	// markers do not overlap and come in order, so the first that ends past start is the only one that can meet it
 	markers := redactMarkerPattern().FindAllIndex(text, -1)
@@ -141,6 +145,9 @@ func redactMatchesIn(text []byte, withPii bool, publicDocumentKeys map[[2]int]bo
 	spans := []ruleSpan{}
 	for order, compiled := range redactCompiledRules() {
 		if compiled.rule.pii && !withPii {
+			continue
+		}
+		if !withGeneric && scrubRuleClass(compiled.rule) == ScrubClassGeneric {
 			continue
 		}
 		if !compiled.prefilter(lowered) {

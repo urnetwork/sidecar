@@ -945,6 +945,7 @@ func harnessEvsReadCall(ctx context.Context, tool *harnessDesignTool, call *Harn
 	if !utf8.ValidString(text) {
 		out.Encoding = "base64"
 		text = base64.StdEncoding.EncodeToString(content.buffer.Bytes())
+		result.Encoded(content.buffer.Bytes())
 	}
 	if info.Provenance.MarksLimitedUse() {
 		// a version a marked run wrote: this run takes the mark, write-ahead, before these bytes are in the result, so the

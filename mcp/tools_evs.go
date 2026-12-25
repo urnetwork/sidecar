@@ -912,6 +912,7 @@ func (self *mcpEvsReadResponses) read(ctx context.Context, call *McpCall, repo M
 	if !utf8.ValidString(text) {
 		out.Encoding = "base64"
 		text = base64.StdEncoding.EncodeToString(content.buffer.Bytes())
+		result.Encoded(content.buffer.Bytes())
 	}
 	if info.Provenance.MarksLimitedUse() {
 		// a version a marked run wrote: the run takes the mark, write-ahead, before these bytes leave the daemon, and only a
