@@ -3800,7 +3800,7 @@ older     an import merges a store as old as its export, so a device that went o
           again from its start; a clone's own commits stay in it, for the person to push or not. `ur storage status`
           says when the export was taken, how many changes are kept aside, and how many the device had read and no
           longer holds. Each ERASE it holds that the export predates it sends to the destination again before that
-          first read answers (11.12's residual row). A repo of more refs than one statement covers, 1 MiB of rows,
+          first read answers (11.12's residual row), and holds on to for another import, whatever it destroyed. A repo of more refs than one statement covers, 1 MiB of rows,
           some 18,000, comes in without one
 vouch     a device that starts at a newer base than an EvsMoved's pin takes it only while its signer stands as a repo
           admin (11.9's judged row), so what a person moved in with a phone would be lost to them with the phone.
