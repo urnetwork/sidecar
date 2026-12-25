@@ -63,7 +63,7 @@ func newUnhintedTestWorld(t *testing.T, interval time.Duration, versions map[str
 func (self *unhintedTestWorld) answer(ctx context.Context, cursor []byte) (*protocol.PollResponse, error) {
 	self.asked = append(self.asked, time.Since(self.started))
 	if 0 < self.hold {
-		<-time.After(self.hold)
+		<-RealClock{}.After(self.hold)
 	}
 	if self.versions == nil {
 		return nil, errors.New("no answer")
@@ -81,7 +81,7 @@ func (self *unhintedTestWorld) answer(ctx context.Context, cursor []byte) (*prot
 
 // Lets the bubble's time pass, and answers when the route was asked meanwhile, up to and at its end.
 func (self *unhintedTestWorld) pass(by time.Duration) []time.Duration {
-	<-time.After(by)
+	<-RealClock{}.After(by)
 	synctest.Wait()
 	return self.take()
 }

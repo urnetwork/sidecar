@@ -63,7 +63,7 @@ func TestDaemonLogWaitIsSaidAndBounded(t *testing.T) {
 			bound := newDaemonRequestBound(RealClock{}, 2*time.Second, cancel)
 			defer bound.end()
 			if 0 < test.refuses {
-				time.AfterFunc(test.refuses, func() { follower.state.Set(SidecarConfigFollowerRefused) })
+				RealClock{}.AfterFunc(test.refuses, func() { follower.state.Set(SidecarConfigFollowerRefused) })
 			}
 			started := time.Now()
 			if err := running.AwaitLogStanding(withDaemonCall(withDaemonRequestBound(ctx, bound), call), nil); err != nil {
@@ -80,12 +80,12 @@ func TestDaemonLogWaitIsSaidAndBounded(t *testing.T) {
 				t.Fatalf("%s: the log was not asked for", test.name)
 			}
 			// the request's own two seconds begin only now
-			time.Sleep(1900 * time.Millisecond)
+			<-RealClock{}.After(1900 * time.Millisecond)
 			synctest.Wait()
 			if ctx.Err() != nil {
 				t.Fatalf("%s: the wait took the request's own time", test.name)
 			}
-			time.Sleep(200 * time.Millisecond)
+			<-RealClock{}.After(200 * time.Millisecond)
 			synctest.Wait()
 			if ctx.Err() == nil {
 				t.Fatalf("%s: the request has no bound after the wait", test.name)
@@ -100,13 +100,13 @@ func TestDaemonLogWaitEndsWithItsCaller(t *testing.T) {
 		running, follower := newTestLogWaitSidecar(t, 0)
 		left := make(chan struct{})
 		ctx := withDaemonCall(t.Context(), &DaemonCall{SessionDone: left})
-		time.AfterFunc(3*time.Second, func() { close(left) })
+		RealClock{}.AfterFunc(3*time.Second, func() { close(left) })
 		started := time.Now()
 		if err := running.AwaitLogStanding(ctx, nil); !errors.Is(err, errDaemonCallerLeft) || time.Since(started) != 3*time.Second {
 			t.Fatalf("a caller that left after 3 s: %v after %s", err, time.Since(started))
 		}
 		// the log stands as the caller leaves: still nobody to act for
-		time.AfterFunc(time.Second, func() { follower.state.Set(SidecarConfigFollowerRefused) })
+		RealClock{}.AfterFunc(time.Second, func() { follower.state.Set(SidecarConfigFollowerRefused) })
 		if err := running.AwaitLogStanding(ctx, nil); !errors.Is(err, errDaemonCallerLeft) {
 			t.Fatalf("a caller that had left: %v", err)
 		}
