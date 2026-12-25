@@ -14,6 +14,7 @@ package sidecar_test
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"strings"
 	"sync"
@@ -209,6 +210,10 @@ func TestSmtpOutboxFs123PhoneHalf(t *testing.T) {
 	if len(dataMx.Transactions()) != 0 {
 		t.Fatal("a host under the cap reached MAIL")
 	}
+	// the message goes on to the other host, so nothing tells the person that it was too large
+	if dsns := world.mailbox.Dsns(); len(dsns) != 0 {
+		t.Fatalf("a message left to another host made a DSN: %s", testDsnText(dsns))
+	}
 	// the small host leaves it from here; the large one takes it
 	if pass := world.runOnce(small); pass.Sent != 0 {
 		t.Errorf("the small host took it again: %+v", pass)
@@ -239,6 +244,125 @@ func TestSmtpOutboxFs123PhoneHalf(t *testing.T) {
 	}
 	if domain := check.Domains[0]; domain.CapByteCount != 1024*1024 || domain.Mode != sidecar.SmtpModeData || domain.Prediction != sidecar.SmtpCheckOk || domain.ExpectedDelay <= 0 {
 		t.Errorf("the phone's check %+v", domain)
+	}
+}
+
+// A message past the picked host's DATA cap, left to a host whose recorded cap fits, waits for that host and no
+// longer: once the member removes the device that records it, or the message's give-up time passes with that device
+// off, the picked host takes the entry again and ends it, too_large with one DSN naming the size and the cap, and the
+// entry goes. Until then it stays the other host's, with nothing told.
+func TestSmtpOutboxTooLargeEndsWhereNoFittingHostIsLeft(t *testing.T) {
+	for name, lose := range map[string]func(world *testSenderWorld, member *testOutboxMember, large *testOutboxHost){
+		"the device is removed": func(world *testSenderWorld, member *testOutboxMember, large *testOutboxHost) {
+			member.stateLock.Lock()
+			defer member.stateLock.Unlock()
+			delete(member.devices, large.device.sidecarId)
+		},
+		"the device never comes back": func(world *testSenderWorld, member *testOutboxMember, large *testOutboxHost) {
+			world.tls.clock.Advance(world.settings.RetryGiveUpTimeout)
+		},
+	} {
+		member := &testOutboxMember{devices: map[sidecar.Id][]byte{}}
+		world := newTestSenderWorld(t, &testSenderOptions{noProver: true, memberDevice: func(sidecarId sidecar.Id) bool { return member.key(sidecarId) != nil }})
+		dataMx := world.addDomain(testDataDomain, testDataHost, testDataAddress, testDataOnlyScript())
+		phone := newTestOutboxDevice()
+		member.admit(phone)
+		small := world.addHost(member, 2*1024, nil)
+		large := world.addHost(member, 1024*1024, nil)
+		body := strings.Repeat("A line of the body, long enough to pass a small cap.\r\n", 60)
+		message := world.message([]string{"dave@" + testDataDomain}, nil, body)
+		for testRendezvousPick(message.EffectKey, small.device.sidecarId, large.device.sidecarId) != small.device.sidecarId {
+			message = world.message([]string{"dave@" + testDataDomain}, nil, body)
+		}
+		world.queue(phone, message)
+		if pass := world.runOnce(small); pass.Sent != 1 {
+			t.Fatalf("%s: the picked host: %+v", name, pass)
+		}
+		// well past the takeover time, and it is still the other host's
+		world.tls.clock.Advance(2 * world.settings.OutboxTakeoverTimeout)
+		if pass := world.runOnce(small); pass.Sent != 0 || pass.Left != 1 || len(world.mailbox.Dsns()) != 0 {
+			t.Fatalf("%s: the small host while the large one may send: %+v, %d DSNs", name, pass, len(world.mailbox.Dsns()))
+		}
+
+		lose(world, member, large)
+		if pass := world.runOnce(small); pass.Sent != 1 {
+			t.Fatalf("%s: the entry waits for a host that will not send it: %+v", name, pass)
+		}
+		outcomes, err := world.mailbox.ReadOutcomes(context.Background(), message.EffectKey)
+		if err != nil || len(outcomes) != 1 || outcomes[0].Outcome != sidecar.SmtpOutcomeTooLarge || outcomes[0].ByteCount <= 2*1024 || outcomes[0].CapByteCount != 2*1024 {
+			t.Errorf("%s: or/ %+v, %v", name, outcomes, err)
+		}
+		if dsns := world.mailbox.Dsns(); len(dsns) != 1 || !bytes.Contains(dsns[0].Dsn, []byte("over the 2048 bytes this device can prove")) {
+			t.Errorf("%s: DSNs %s", name, testDsnText(dsns))
+		}
+		if pass := world.runOnce(small); pass.Removed != 1 || pass.Sent != 0 {
+			t.Errorf("%s: the ended entry: %+v", name, pass)
+		}
+		if transactions := dataMx.Transactions(); len(transactions) != 0 {
+			t.Errorf("%s: %d transactions at the MX", name, len(transactions))
+		}
+	}
+}
+
+// A domain deferred to its retry time is the picked host's there: the other host, whose passes run at the same moments,
+// takes it over only once the picked one let OutboxTakeoverTimeout pass after that time. Two domains with retry times
+// of their own go by the first of them.
+func TestSmtpOutboxRetryIsThePickedHostsFirst(t *testing.T) {
+	const retryAfter = 30 * time.Minute
+	for _, c := range []struct {
+		name     string
+		outcomes []*sidecar.SmtpDomainOutcome
+	}{
+		{name: "one domain", outcomes: []*sidecar.SmtpDomainOutcome{
+			{Domain: testTlsDomain, Outcome: sidecar.SmtpOutcomeDeferred, RetryAfter: retryAfter},
+		}},
+		{name: "a later one beside it", outcomes: []*sidecar.SmtpDomainOutcome{
+			{Domain: testTlsDomain, Outcome: sidecar.SmtpOutcomeDeferred, RetryAfter: retryAfter},
+			{Domain: testDataDomain, Outcome: sidecar.SmtpOutcomeDeferred, RetryAfter: 4 * time.Hour},
+		}},
+	} {
+		member := &testOutboxMember{devices: map[sidecar.Id][]byte{}}
+		world := newTestSenderWorld(t, &testSenderOptions{noProver: true, memberDevice: func(sidecarId sidecar.Id) bool { return member.key(sidecarId) != nil }})
+		phone := newTestOutboxDevice()
+		member.admit(phone)
+		picked := world.addHost(member, 1024*1024, nil)
+		other := world.addHost(member, 1024*1024, nil)
+		recipients := []string{}
+		for _, outcome := range c.outcomes {
+			outcome.UpdateTime = world.tls.clock.Now()
+			recipients = append(recipients, "bob@"+outcome.Domain)
+		}
+		// one entry for the picked host to go on with, one it never comes back to
+		live := world.message(recipients, nil, "body\r\n")
+		left := world.message(recipients, nil, "body\r\n")
+		for _, message := range []*sidecar.SmtpOutboundMessage{live, left} {
+			for testRendezvousPick(message.EffectKey, picked.device.sidecarId, other.device.sidecarId) != picked.device.sidecarId {
+				rand.Read(message.EffectKey)
+			}
+			world.queue(phone, message)
+			if err := world.mailbox.WriteOutcomes(context.Background(), message.EffectKey, c.outcomes); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		world.tls.clock.Advance(retryAfter)
+		if pass := world.runOnce(other); pass.Sent != 0 || pass.Left != 2 || len(world.mx.Transactions()) != 0 {
+			t.Fatalf("%s: the other host as the retry falls due: %+v, %d transactions", c.name, pass, len(world.mx.Transactions()))
+		}
+		if result, err := picked.sender.Send(context.Background(), live); err != nil || testDomainOutcome(t, result, testTlsDomain).Outcome != sidecar.SmtpOutcomeSent {
+			t.Fatalf("%s: the picked host's retry: %+v, %v", c.name, result, err)
+		}
+		world.tls.clock.Advance(world.settings.OutboxTakeoverTimeout - time.Second)
+		world.runOnce(other)
+		if transactions := len(world.mx.Transactions()); transactions != 1 {
+			t.Fatalf("%s: %d transactions while the picked host may still go on", c.name, transactions)
+		}
+		world.tls.clock.Advance(time.Second)
+		world.runOnce(other)
+		outcomes, err := world.mailbox.ReadOutcomes(context.Background(), left.EffectKey)
+		if err != nil || len(outcomes) != len(c.outcomes) || outcomes[0].Outcome != sidecar.SmtpOutcomeSent || len(world.mx.Transactions()) != 2 {
+			t.Errorf("%s: a silent host's retry: %+v, %v, %d transactions", c.name, outcomes, err, len(world.mx.Transactions()))
+		}
 	}
 }
 

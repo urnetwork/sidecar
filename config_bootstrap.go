@@ -307,8 +307,9 @@ func BootstrapNetwork(ctx context.Context, args *ConfigBootstrapArgs) (*ConfigBo
 }
 
 // The features a first head turns on, with no prompt (§16.6's v1 row, QD-1672). A format a later release adds is no
-// default: an Owner or Admin turns it on (Sidecar.TurnOnAuthFeature), and implicit_tag_owners only by its own reviewed
-// activation (Sidecar.ActivateImplicitTagOwners; QD-1754, QD-1801).
+// default: an Owner or Admin turns it on (Sidecar.TurnOnAuthFeature), implicit_tag_owners only by its own reviewed
+// activation (Sidecar.ActivateImplicitTagOwners; QD-1754, QD-1801), and address_moves with a change of a Team's own
+// roles too (Sidecar.SaveTeamRole).
 const authFeaturesFirstHead = AuthFeatureAgentRepos | AuthFeatureComputePolicy | AuthFeatureListeners | AuthFeatureEnclaves
 
 // Applies the automatic first-head defaults, preserving current settings. An existing record stays byte-identical

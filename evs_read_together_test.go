@@ -2,6 +2,8 @@
 
 package sidecar
 
+// Files read together, held to the erasures of their one look (evs_read_together.go).
+
 import (
 	"bytes"
 	"context"

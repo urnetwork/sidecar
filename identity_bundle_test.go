@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A pre-approved key's bundle and the enrollment it admits (identity_bundle.go).
+
 import (
 	"bytes"
 	"context"

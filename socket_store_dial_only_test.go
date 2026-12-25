@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The one socket a page Worker's store connection has.
+
 import (
 	"errors"
 	"testing"

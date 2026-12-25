@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The mentor's order of a run's later items (harness_deadline_rank.go).
+
 import (
 	"encoding/json"
 	"errors"

@@ -273,8 +273,9 @@ func TestMemberDeviceScopeWithholdsAFailedNextPage(t *testing.T) {
 }
 
 // An app's call whose read of the log failed, or that ended in the middle of it, withholds the review for as long as the
-// follower takes to read the log again, and not until its next hourly follow: nothing else follows here, and the clock
-// stands. A call that ended says nothing of the log.
+// follower takes to read the log again, and not until its next hourly follow, and so does the read for a position a peer
+// named that the follower applied meanwhile: nothing else follows here, and the clock stands. A call that ended says
+// nothing of the log.
 func TestMemberDeviceScopeReturnsAfterACallsFailedRead(t *testing.T) {
 	_, pages, client, scope := testMemberDeviceCoverageScope(t, DefaultConfigClientSettings())
 	requireMemberDeviceInventory(t, scope)
@@ -283,16 +284,20 @@ func TestMemberDeviceScopeReturnsAfterACallsFailedRead(t *testing.T) {
 	for _, call := range []struct {
 		what string
 		ctx  context.Context
+		run  func(ctx context.Context) error
 		// the follows that end: the follower's, and the call's own where it says something of the log
 		follows uint64
 		said    bool
 	}{
-		{what: "a read that failed", ctx: t.Context(), follows: 2, said: true},
-		{what: "a call that ended", ctx: ended, follows: 1},
+		{what: "a read that failed", ctx: t.Context(), run: client.CatchUp, follows: 2, said: true},
+		{what: "a call that ended", ctx: ended, run: client.CatchUp, follows: 1},
+		{what: "a read for a peer's position", ctx: t.Context(), run: func(ctx context.Context) error {
+			return client.FetchAuth(ctx, client.Pin())
+		}, follows: 1},
 	} {
 		before := client.followsEnded.Value()
 		pages.set(func(pages *testMemberDevicePages) { pages.failCount = 1 })
-		if err := client.CatchUp(call.ctx); err == nil {
+		if err := call.run(call.ctx); err == nil {
 			t.Fatalf("%s: the follow succeeded", call.what)
 		}
 		if err := client.FollowError(); err != nil && !call.said {

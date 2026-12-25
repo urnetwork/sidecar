@@ -89,6 +89,13 @@ type SidecarStorageState struct {
 	// Changes this device made for a store that left it and its own island could not take in: they stay on it, to read
 	// and to export (storage_left.go).
 	Left int
+	// Files and deposits this device queued that the holder refused for good, or that never got an answer, in the last
+	// QueueOutcomeKeep: nobody waited for them any more, and this device sends none of them again. Then the newest's repo by
+	// the name it has here, "" for none known, its path, "" for a deposit, and its code, an evs refusal's or EVS_QUEUE_*.
+	Refused     int
+	RefusedRepo string
+	RefusedPath string
+	RefusedCode string
 	// A repo whose branches come over from a store that left this device, which its other changes wait for, by the name
 	// it has here, and how that goes: one of the StorageMoving values below; "" for none.
 	MovingRepo string
@@ -174,13 +181,14 @@ func (self *SidecarStorageState) clone() *SidecarStorageState {
 	return &state
 }
 
-// Whether two states read the same, what the queue counts (Queued, Left) aside.
+// Whether two states read the same, what the queue counts (Queued, Left, Refused) aside.
 func storageStatesEqualButQueued(a *SidecarStorageState, b *SidecarStorageState) bool {
 	if a == nil || b == nil {
 		return a == b
 	}
 	left, right := *a, *b
-	left.Queued, right.Queued, left.Left, right.Left = 0, 0, 0, 0
+	left.Queued, right.Queued, left.Left, right.Left, left.Refused, right.Refused = 0, 0, 0, 0, 0, 0
+	left.RefusedRepo, right.RefusedRepo, left.RefusedPath, right.RefusedPath, left.RefusedCode, right.RefusedCode = "", "", "", "", "", ""
 	left.MovingRepo, right.MovingRepo, left.MovingWait, right.MovingWait = "", "", "", ""
 	if (left.HolderId == nil) != (right.HolderId == nil) || (left.HolderId != nil && *left.HolderId != *right.HolderId) {
 		return false
@@ -191,7 +199,8 @@ func storageStatesEqualButQueued(a *SidecarStorageState, b *SidecarStorageState)
 
 // Whether two states read the same.
 func storageStatesEqual(a *SidecarStorageState, b *SidecarStorageState) bool {
-	return a != nil && b != nil && a.Queued == b.Queued && a.Left == b.Left && a.MovingRepo == b.MovingRepo && a.MovingWait == b.MovingWait && storageStatesEqualButQueued(a, b)
+	return a != nil && b != nil && a.Queued == b.Queued && a.Left == b.Left && a.Refused == b.Refused && a.RefusedRepo == b.RefusedRepo &&
+		a.RefusedPath == b.RefusedPath && a.RefusedCode == b.RefusedCode && a.MovingRepo == b.MovingRepo && a.MovingWait == b.MovingWait && storageStatesEqualButQueued(a, b)
 }
 
 // Fills the fields its track owns into state, which the mode and holder already hold. With no I/O and no Sidecar

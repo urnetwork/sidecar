@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A private command's isolation on a real kernel (enclave_container_private_linux.go).
+
 import (
 	"bufio"
 	"bytes"

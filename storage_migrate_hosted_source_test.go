@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The key objects a copy reads from a hosted store (storage_migrate_hosted_source.go).
+
 import (
 	"bytes"
 	"context"

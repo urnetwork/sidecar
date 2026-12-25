@@ -75,7 +75,7 @@ func TestFileNamesCacheKeepsTheMostRecentRepos(t *testing.T) {
 // back and puts another repo's away.
 func TestFileNamesCachePutsNamesAwayFromMemoryToo(t *testing.T) {
 	store, settings := newEvsTestStore(t), DefaultEvsSettings()
-	settings.NamesCacheByteCount = 1 << 20
+	settings.NamesCacheByteCount = 1024 * 1024
 	client := &EvsClient{args: &EvsClientArgs{Store: store}, settings: settings, pins: NewEvsPinStore(store, settings), clock: newTestConfigClock()}
 	refId, indexId, head, auth := NewId(), NewId(), &indexRefHead{version: 1}, []byte("a policy")
 	repos := []*EvsRepo{}

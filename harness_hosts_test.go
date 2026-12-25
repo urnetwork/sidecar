@@ -189,7 +189,7 @@ func TestHarnessHostsClassTarget(t *testing.T) {
 			if _, err := pool.refresh(t.Context(), source, false); err != nil {
 				t.Fatal(err)
 			}
-			if err := pool.measure(source.SidecarId, "job", 1<<20, .2, false); err != nil {
+			if err := pool.measure(source.SidecarId, "job", 1024*1024, .2, false); err != nil {
 				t.Fatal(err)
 			}
 			work := testHarnessHostWork(source.SidecarId, "job")
@@ -758,7 +758,7 @@ func TestHarnessHostsPreemptMeasuredLoad(t *testing.T) {
 		}
 	}
 	for kind, cores := range map[string]float64{"grep": sample.cores(pool.settings), "read": .1} {
-		if err := pool.measure(id, kind, 1<<20, cores, false); err != nil {
+		if err := pool.measure(id, kind, 1024*1024, cores, false); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -812,7 +812,7 @@ func TestHarnessHostsCallsAskAtOnce(t *testing.T) {
 	sample := testHarnessHostSample(clock, Id{1})
 	h := testHarnessHostPool(t, clock, &sample)
 	pool, id := h.hosts, sample.SidecarId
-	for kind, size := range map[string]int64{"read": 1 << 20, "build": 9 << 30} {
+	for kind, size := range map[string]int64{"read": 1024 * 1024, "build": 9 * 1024 * 1024 * 1024} {
 		if err := pool.measure(id, kind, size, .1, false); err != nil {
 			t.Fatal(err)
 		}
@@ -868,7 +868,7 @@ func TestHarnessHostsQuickCalls(t *testing.T) {
 		}
 	}
 	for kind, cores := range map[string]float64{"build": sample.cores(pool.settings), "grep": sample.cores(pool.settings), "read": .1} {
-		if err := pool.measure(id, kind, 1<<20, cores, false); err != nil {
+		if err := pool.measure(id, kind, 1024*1024, cores, false); err != nil {
 			t.Fatal(err)
 		}
 	}

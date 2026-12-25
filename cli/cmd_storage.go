@@ -411,8 +411,12 @@ func urStorageStatusLines(state *sidecar.DaemonStorageState) []string {
 		return []string{"the daemon answered no storage state"}
 	}
 	lines := append(urStorageWhereLines(state), "mode:       "+state.Mode)
+	refused := []string{}
+	if text := urStorageRefusedText(state); text != "" {
+		refused = append(refused, "refused:    "+text)
+	}
 	if state.Mode == "hosted" {
-		return append(append(lines, urStorageGraceLines(state)...), urStorageMigrationLines(state)...)
+		return append(append(append(lines, refused...), urStorageGraceLines(state)...), urStorageMigrationLines(state)...)
 	}
 	holder := urStorageHolderText(state)
 	if state.HolderId != nil {
@@ -456,6 +460,7 @@ func urStorageStatusLines(state *sidecar.DaemonStorageState) []string {
 	if 0 < state.Queued {
 		lines = append(lines, fmt.Sprintf("queued:     %s for %s", urStorageWaitingText(state.Queued), urStorageHolderText(state)))
 	}
+	lines = append(lines, refused...)
 	if state.ImportExportMs != 0 {
 		lines = append(lines, "older:      "+urStorageImportText(state))
 	}
@@ -486,6 +491,29 @@ func urStorageChangesText(count int) string {
 		return "1 change"
 	}
 	return fmt.Sprintf("%d changes", count)
+}
+
+// What became of the changes this device queued that ended refused, by the newest of them, and what the person can do:
+// nobody waited for them any more, so no other place says it. "" for none.
+func urStorageRefusedText(state *sidecar.DaemonStorageState) string {
+	if state.Refused <= 0 {
+		return ""
+	}
+	name, place, again := urSearchSafe(state.RefusedPath), " in ", "make the change again"
+	if name == "" {
+		name, place, again = "a message", " for ", "send it again"
+	}
+	if repo := urSearchSafe(state.RefusedRepo); repo != "" {
+		name += place + repo
+	}
+	text := fmt.Sprintf("%s was not saved (%s), and this device does not try again: %s where it is still needed", name, urSearchSafe(state.RefusedCode), again)
+	if state.RefusedCode == sidecar.EvsQueueCodeUncertain {
+		text = name + " may have arrived or not, and this device does not send it again: ask there before you do"
+	}
+	if 1 < state.Refused {
+		text = fmt.Sprintf("%s did not go through, the newest: %s", urStorageChangesText(state.Refused), text)
+	}
+	return text
 }
 
 // What a store that came back from an older export says of what this device had after it (evs_imported_aside.go).

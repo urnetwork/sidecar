@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The words of a template's findings and pull requests (program_template_body.go).
+
 import (
 	"strings"
 	"testing"

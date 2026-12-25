@@ -106,9 +106,10 @@ func (self *Sidecar) evsFormat2Gate(client *EvsClient) (bool, bool) {
 		return false, false
 	}
 	inUseHeld, reachesHeld := self.storeInUseHeld(), !client.ReachesHostedStore()
-	// api's gates are those a device online holds, but a held store's are its holder's: an island takes its device's
-	// writes, and a NAS those of a device beside it, with no internet at all
-	if state := self.lifecycleState(); state != SidecarStateOnline && (state != SidecarStateOffline || !inUseHeld) {
+	// api's gates are those a device online holds, or a page whose requests alone reach api, but a held store's are its
+	// holder's: an island takes its device's writes, and a NAS those of a device beside it, with no internet at all
+	if state := self.lifecycleState(); state != SidecarStateOnline &&
+		(state != SidecarStateOffline || !inUseHeld && !generation.coreByRequests) {
 		return false, false
 	}
 	identity := client.args.Identity()

@@ -309,11 +309,11 @@ func (self *harnessDeliveryReviewer) batch(ctx context.Context, message *Harness
 	if retry {
 		return nil, true, nil
 	}
-	if end != nil && end.errorMessage == errHarnessReviewSpent.Error() {
-		// nobody judged the action, which goes nowhere, and the person reads why
+	if end != nil && end.errorMessage != "Didn't pass review" {
+		// nobody judged these actions, which go nowhere, and the person reads what kept the verdict, not that they failed one
 		return nil, false, end
 	}
-	if self.last == nil || self.blocked || ctx.Err() != nil || end != nil && end.errorMessage != "Didn't pass review" {
+	if self.last == nil || self.blocked || ctx.Err() != nil {
 		return block()
 	}
 	for _, binding := range batch {

@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The human input dialog in a browser (page_human_input.go).
+
 import (
 	"context"
 	"encoding/json"

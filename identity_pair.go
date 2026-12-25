@@ -247,11 +247,7 @@ func (self *Sidecar) pair(ctx context.Context, childJwt string, inviteLink strin
 		return abandon(err)
 	}
 	if previous != nil {
-		err := self.changeBinding(ctx, previous, keys, signedBinding, childJwt, previousByJwt, source, false, nil)
-		if err != nil {
-			return 0, err
-		}
-		return generation, nil
+		return self.changeBinding(ctx, previous, keys, signedBinding, childJwt, previousByJwt, source, false, nil)
 	}
 	var join *SidecarInviteJoin
 	if invite != nil {

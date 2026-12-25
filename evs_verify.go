@@ -305,6 +305,12 @@ func EvsRepoKindRecordClass(kind protocol.RepoKind) bool {
 		kind != protocol.RepoKind_REPO_KIND_LISTENERS
 }
 
+// The kinds of a Team's own two repos, one live a network under an id its log names: its directory and its record (§8.8).
+// Any of their admins finishes one whose creator left it unplaced or keying.
+func EvsRepoKindTeams(kind protocol.RepoKind) bool {
+	return kind == protocol.RepoKind_REPO_KIND_DIRECTORY || kind == protocol.RepoKind_REPO_KIND_TEAM_RECORD
+}
+
 // Whether sidecarId is one of the repo's admins in state: its access log's RepoAdmins that stand, and those its kind
 // gives it (evsKindAdmin). In the network's admin inbox a row counts only while it names an untagged device of an Owner
 // or Admin, as aclRepoState.administeredBy has it (§15.8), so one that outlived its member's role erases, drops, moves
