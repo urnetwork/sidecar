@@ -10,10 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
-	"strconv"
-	"strings"
 	"sync"
 	"time"
 )
@@ -202,58 +199,6 @@ type harnessDeadlineState struct {
 	// The tools of the parked calls this prompt's deadline withdrew, in order.
 	withdrawn []string
 	limit     time.Time
-}
-
-// A relative interval or a clock time in the person's zone. The model's
-// account of the same words has no authority over the bound.
-var harnessRelativeTime = sync.OnceValue(func() *regexp.Regexp {
-	return regexp.MustCompile(`(?i)\b(?:in|within)\s+([1-9][0-9]{0,5}|an?|one)\s*(minutes?|mins?|hours?|hrs?|days?)\b`)
-})
-var harnessWallTime = regexp.MustCompile(`(?i)\bby\s+([0-9]{1,2})(?::([0-9]{2}))?\s*(am|pm)?\b`)
-
-// Resolve a concrete time from the admitted person's request only.
-func harnessRequestDeadline(text string, now time.Time, zone *time.Location) time.Time {
-	if zone != nil {
-		now = now.In(zone)
-	}
-	if parts := harnessRelativeTime().FindStringSubmatch(text); parts != nil {
-		count, err := strconv.Atoi(parts[1])
-		if err != nil {
-			count = 1
-		}
-		unit := time.Minute
-		switch strings.ToLower(parts[2])[0] {
-		case 'h':
-			unit = time.Hour
-		case 'd':
-			unit = 24 * time.Hour
-		}
-		if int64(count) <= (1<<63-1)/int64(unit) {
-			return now.Add(time.Duration(count) * unit)
-		}
-	}
-	if parts := harnessWallTime.FindStringSubmatch(text); parts != nil {
-		hour, _ := strconv.Atoi(parts[1])
-		minute, _ := strconv.Atoi(parts[2])
-		if hour > 23 || minute > 59 || parts[3] == "" && parts[2] == "" {
-			return time.Time{}
-		}
-		if parts[3] != "" {
-			if hour == 0 || hour > 12 {
-				return time.Time{}
-			}
-			hour %= 12
-			if strings.EqualFold(parts[3], "pm") {
-				hour += 12
-			}
-		}
-		due := time.Date(now.Year(), now.Month(), now.Day(), hour, minute, 0, 0, now.Location())
-		if !due.After(now) {
-			due = due.AddDate(0, 0, 1)
-		}
-		return due
-	}
-	return time.Time{}
 }
 
 // Use the person's signed proposal policy only when the accepted estimate is known.
