@@ -75,6 +75,17 @@ func newLockedHookTestEnv(t *testing.T) *lockedHookTestEnv {
 	}
 	env.host(testSidecar.Sidecar())
 	env.terminal = env.table.Spawn(1, "zsh")
+	// the record's first pass drains the spool, so a daemon that ran unlocked has a key to seal to before any hook comes
+	spool, err := testSidecar.Sidecar().Spool()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := spool.Drain(ctx, func(id sidecar.SpoolRecordId, record *sidecar.SpoolRecord) error {
+		t.Errorf("a new spool holds %s", record)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	return env
 }
 
