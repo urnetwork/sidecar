@@ -248,7 +248,7 @@ func TestAStoppedClientGoesOnWhereItWas(t *testing.T) {
 		settings.LogSettings, settings.Log, settings.ReplaySaveEntryCount = testConfigLogSettings(), NewNoopLogger(), 100
 		client, err := NewConfigClient(t.Context(), &ConfigClientArgs{
 			NetworkId: net.networkId, GenesisChain: bridge.GenesisChain(net.signedGenesis), Projection: world.projection, Heads: world.heads,
-			Store: store, Clock: world.clock, Settings: settings,
+			Store: store, Clock: world.clock, Settings: settings, beforeWork: testConfigNoFollower,
 		})
 		if err != nil {
 			t.Fatal(err)

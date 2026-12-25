@@ -139,8 +139,11 @@ func TestAReaderRefusesAnItAdminsPolicy(t *testing.T) {
 	settings := func(mailStrict bool) []byte {
 		return net.sign(net.owner, bridge.SignedType_SIGNED_SERVICE_SETTINGS, &protocol.ServiceSettings{AuthFeatures: uint32(AuthFeatureTeamRoles), MailStrict: mailStrict})
 	}
-	before, err := testCarryHead(t, net.testConfigNet, settings(true), nil).WithFile(ConfigHeadPolicyPath, []byte(`{}`))
+	before, err := testCarryHead(t, net.testConfigNet, settings(true), nil).WithFold(nil, net.log.State().Base().GetFoldedThrough())
 	if err != nil {
+		t.Fatal(err)
+	}
+	if before, err = before.WithFile(ConfigHeadPolicyPath, []byte(`{}`)); err != nil {
 		t.Fatal(err)
 	}
 	older, err := before.WithFile(ConfigHeadServiceSettingsPath, settings(false))
@@ -205,8 +208,9 @@ type testBaseChangesLog struct {
 	count     int
 }
 
-// §8.5's worked example with a mail indexer, a grant activated under its requests rule for a device and one for a person
-// who is in a group too, one device suspended, one spent grant and one device whose egress is set.
+// §8.5's worked example with a mail indexer, a grant activated under its requests rule for a device and one for a
+// share's other network, the two subjects that a grant folds with, one device suspended, one spent grant and one device
+// whose egress is set.
 func newTestBaseChangesLog(t *testing.T) *testBaseChangesLog {
 	t.Helper()
 	example := newAclWorkedExample(t)
@@ -215,7 +219,8 @@ func newTestBaseChangesLog(t *testing.T) *testBaseChangesLog {
 	world.agent("indexer", example.owner, aclMailIndexerTag)
 	world.repo("mailcfg", protocol.RepoKind_REPO_KIND_MAILCFG, Id{})
 	self.grant(t, 60*60*1000)
-	self.grantTo(t, AclDerivedAtom(AclDerivedAtomMember, example.amir.Bytes()), &protocol.AclAtom{MemberIds: [][]byte{example.amir.Bytes()}}, 60*60*1000)
+	peer := world.id("another network").Bytes()
+	self.grantTo(t, AclDerivedAtom(AclDerivedAtomNetwork, peer), &protocol.AclAtom{NetworkIds: [][]byte{peer}}, 60*60*1000)
 	world.statements.Suspensions = []*protocol.AclSuspension{{Subject: example.danaPhone.Bytes(), SuspendId: world.id("a suspend").Bytes(), Signer: example.ownerDevice.Bytes(), At: 1}}
 	world.statements.SpentGrants = []*protocol.AclSpentGrant{{GrantId: world.key("spent"), RetainUntilMs: world.headTimeMs + 60*60*1000}}
 	egress, err := bridgeMarshalRows(&bridge.BridgeRows{Egress: []*bridge.BridgeEgressRow{
@@ -260,7 +265,7 @@ func (self *testBaseChangesLog) grantTo(t *testing.T, subject Id, atom *protocol
 		Targets:      []*protocol.AclTarget{{SidecarId: self.example.danaLaptop.Bytes()}},
 		Actions:      []uint32{uint32(protocol.AclAction_ACL_ACTION_DIAL)},
 		Expires:      world.headTimeMs + untilMs,
-		SourceRuleId: world.documentRuleId(t, "requests", 0).Bytes(),
+		SourceRuleId: world.documentRuleId(t, "request", 0).Bytes(),
 	})
 }
 

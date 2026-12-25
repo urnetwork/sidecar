@@ -32,12 +32,13 @@ func TestConfirmedAclPublicationRetryKeepsItsCommittedHead(t *testing.T) {
 		t.Fatal(verdict.Refusal)
 	}
 	base := net.log.State().Base()
-	head, err := newTestConfigHeadReader(net).ReadConfigHead(t.Context(), base.GetConfigVersion(), base.GetConfigHeadSha256())
+	heads := newTestConfigHeadReader(net)
+	head, err := heads.ReadConfigHead(t.Context(), base.GetConfigVersion(), base.GetConfigHeadSha256())
 	if err != nil {
 		t.Fatal(err)
 	}
 	ref := &testConfirmedAclRetryRef{t: t, tip: ConfigHeadTip{Head: head}}
-	client := &ConfigClient{args: &ConfigClientArgs{}}
+	client := &ConfigClient{args: &ConfigClientArgs{Heads: heads}}
 	client.configLog.Store(net.log)
 	writer := newConfigWriter(t.Context(), &ConfigWriterArgs{Client: client, SidecarId: net.owner.sidecarId, Heads: ref})
 	defer writer.Close()

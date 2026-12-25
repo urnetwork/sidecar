@@ -1456,24 +1456,24 @@ func TestConfigReplayRetainedBytesStayPrivate(t *testing.T) {
 func TestASuspendedAdminsDeviceSignsNoBase(t *testing.T) {
 	net := newTestConfigNet(t)
 	admin := net.admitAdmin("suspended")
-	// an Owner alone suspends no Admin's device, but its own person's other device does (§8.8)
-	phone := net.device("suspended phone", admin.memberId)
-	net.admitDevice(net.owner, phone, 0)
 	check := func() error {
 		t.Helper()
 		state := net.log.State()
 		return net.apiAtTip().CheckBase(net.baseParts(net.makeBase(admin, state.Rows(), net.n, state.Base().GetConfigVersion(), state.threshold)))
 	}
+	// an Admin's device is suspended by k of n, one here, and so by a proposal (§8.8)
+	signed := func(signedType bridge.SignedType, body proto.Message) {
+		t.Helper()
+		if verdict, _ := net.propose(net.owner, signedType, body); !verdict.Completed() {
+			t.Fatalf("%s: %v", signedType, verdict.Refusal)
+		}
+	}
 	if err := check(); err != nil {
 		t.Fatal(err)
 	}
-	for _, suspension := range []struct {
-		subjectId Id
-		signer    testConfigDevice
-	}{{admin.sidecarId, phone}, {admin.memberId, net.owner}} {
-		subjectId := suspension.subjectId
+	for _, subjectId := range []Id{admin.sidecarId, admin.memberId} {
 		suspendId := aclTestSuspendId(subjectId.String())
-		net.mustPost(suspension.signer, bridge.SignedType_SIGNED_SUSPEND, &bridge.Suspend{Header: net.header(), Subject: subjectId.Bytes(), SuspendId: suspendId})
+		signed(bridge.SignedType_SIGNED_SUSPEND, &bridge.Suspend{Header: net.header(), Subject: subjectId.Bytes(), SuspendId: suspendId})
 		if err := check(); !errors.Is(err, ErrConfigAuthority) {
 			t.Errorf("a base while %s is suspended: %v", subjectId, err)
 		}
@@ -1481,7 +1481,7 @@ func TestASuspendedAdminsDeviceSignsNoBase(t *testing.T) {
 		if err := configCheckBaseWriter(state, admin.sidecarId); !errors.Is(err, ErrConfigHeadMismatch) || !state.IsConfigWriter(admin.sidecarId) {
 			t.Errorf("the device while %s is suspended: %v, a writer to readers %t", subjectId, err, state.IsConfigWriter(admin.sidecarId))
 		}
-		net.mustPost(suspension.signer, bridge.SignedType_SIGNED_UNSUSPEND, &bridge.Unsuspend{Header: net.header(), Subject: subjectId.Bytes(), SuspendId: suspendId})
+		signed(bridge.SignedType_SIGNED_UNSUSPEND, &bridge.Unsuspend{Header: net.header(), Subject: subjectId.Bytes(), SuspendId: suspendId})
 		if err := check(); err != nil || configCheckBaseWriter(net.log.State(), admin.sidecarId) != nil {
 			t.Errorf("a base once %s is no longer suspended: %v", subjectId, err)
 		}
