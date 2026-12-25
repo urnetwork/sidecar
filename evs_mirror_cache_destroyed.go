@@ -8,6 +8,9 @@
 //	         erasure ref verifies the ERASE; the head that holds it is noted before it is pinned, and the next kept read
 //	         of the repo reads the ref where nobody else has. No version cached before the ERASE is shown meanwhile
 //	         (evs_read_offline.go's pins)
+//	fell     a reseed or an import lowers the erasure ref's pin: what was noted of the ref is of the history that went, and
+//	         the store in use numbers its own ERASEs over again. The erase row starts anew from the pin as it fell, with
+//	         every ERASE through it still to be applied
 //	drop     once a DROP's window passed, every segment, range, inline record and slot copy goes that no cached version
 //	         it does not list names, a queued write's aside; statements and entries stay. The DROP's statement is noted before
 //	         the head that holds it is pinned; its list is read, from its push's record, at the end of the next kept
@@ -47,6 +50,8 @@ const evsCacheDestroyedName = "destroyed"
 
 // What this device knows was destroyed of a repo, as the cache keeps it.
 type evsCacheDestroyedRecord struct {
+	// the history the erasure ref's versions below are of: what its pin was last lowered by, none before one
+	ErasureReseedId []byte `json:"erasure_reseed_id,omitempty"`
 	// the head of the erasure ref last verified, version 0 for none
 	ErasureVersion uint64            `json:"erasure_version"`
 	ErasureChain   [sha256.Size]byte `json:"erasure_chain"`
@@ -88,6 +93,43 @@ func (self *EvsVerifiedStatement) dropped() bool {
 	return self != nil && self.Statement != nil && self.Statement.Push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_DROP) != 0
 }
 
+// What the pin was last lowered by, a reseed's incident or an import's migration, nil for no pin and one that never fell.
+func evsPinReseedId(pin *EvsPin) []byte {
+	if pin == nil || pin.Loss == nil {
+		return nil
+	}
+	return pin.Loss.IncidentId
+}
+
+// The fell row, pin being the erasure ref's as it stands: starts the erase row over where the pin fell since what was
+// noted.
+func (self *evsCacheDestroyedRecord) followErasurePin(pin *EvsPin) {
+	reseedId := evsPinReseedId(pin)
+	if bytes.Equal(self.ErasureReseedId, reseedId) {
+		return
+	}
+	self.ErasureReseedId, self.ErasureVersion, self.ErasureChain, self.ErasedThrough = reseedId, 0, [sha256.Size]byte{}, 0
+	if pin != nil {
+		self.ErasureVersion, self.ErasureChain = pin.Version, pin.Chain
+	}
+}
+
+// What this device knows was destroyed of the repo, its erase row under the history the erasure ref's pin stands in. The
+// caller holds the cache's lock.
+func (self *EvsClient) cacheDestroyedWithLock(cache *evsMirrorCache, repoId Id) (*evsCacheDestroyedRecord, error) {
+	record, err := cache.destroyedWithLock(repoId)
+	if err != nil {
+		return nil, err
+	}
+	pin, _, err := self.pins.Pin(repoId, EvsErasureRefId(repoId))
+	if err != nil {
+		return nil, err
+	}
+	// kept with the next change: a device started again before one finds the same
+	record.followErasurePin(pin)
+	return record, nil
+}
+
 // Has every verified head noted in this build, which keeps a mirror cache.
 func init() {
 	evsCacheDestroyed = evsCacheNoteDestroyed
@@ -119,17 +161,14 @@ func (self *EvsClient) cacheNoteDestroyed(head *EvsVerifiedHead, erased bool, dr
 	if err != nil {
 		return err
 	}
-	var reseedId []byte
-	if pin != nil && pin.Loss != nil {
-		reseedId = pin.Loss.IncidentId
-	}
+	reseedId := evsPinReseedId(pin)
 	cache := self.mirrorCache()
 	cache.lock.Lock()
 	defer cache.lock.Unlock()
 	if made, err := cache.loadIfMadeWithLock(); err != nil || !made {
 		return err
 	}
-	record, err := cache.destroyedWithLock(head.RepoId)
+	record, err := self.cacheDestroyedWithLock(cache, head.RepoId)
 	if err != nil {
 		return err
 	}
@@ -138,7 +177,7 @@ func (self *EvsClient) cacheNoteDestroyed(head *EvsVerifiedHead, erased bool, dr
 	passed := pin != nil && head.Version < pin.Version
 	if erased && !passed && (record.ErasureVersion != head.Version || record.ErasureChain != head.Chain) {
 		if head.Version <= record.ErasureVersion {
-			// a reseed's shorter history: which of its ERASEs were applied is not known
+			// a shorter history under the same pin: which of its ERASEs were applied is not known
 			record.ErasedThrough = 0
 		}
 		record.ErasureVersion, record.ErasureChain, changed = head.Version, head.Chain, true
@@ -210,11 +249,15 @@ func (self *evsMirrorCache) writeDestroyedWithLock(repoId Id, record *evsCacheDe
 }
 
 // Whether a read that began at erasurePin and was answered at head began before something the cache let go of since: the
-// late row.
-func (self *evsMirrorCache) destroyedSinceWithLock(repoId Id, erasurePin *EvsPin, head *EvsVerifiedHead) (bool, error) {
-	record, err := self.destroyedWithLock(repoId)
+// late row. The caller holds the cache's lock.
+func (self *EvsClient) cacheDestroyedSinceWithLock(cache *evsMirrorCache, repoId Id, erasurePin *EvsPin, head *EvsVerifiedHead) (bool, error) {
+	record, err := self.cacheDestroyedWithLock(cache, repoId)
 	if err != nil {
 		return false, err
+	}
+	if !bytes.Equal(evsPinReseedId(erasurePin), record.ErasureReseedId) {
+		// the pin fell while it read, and its version says nothing of the ERASEs since
+		return true, nil
 	}
 	began := uint64(0)
 	if erasurePin != nil {
@@ -282,10 +325,17 @@ func (self *EvsClient) cacheDropErased(repoId Id, head *EvsVerifiedHead, afterVe
 	if made, err := cache.loadIfMadeWithLock(); err != nil || !made {
 		return err
 	}
-	record, err := cache.destroyedWithLock(repoId)
-	if err != nil || head.Version <= record.ErasedThrough || record.ErasedThrough < afterVersion {
-		// nothing new, or the read left out an ERASE not applied yet
+	record, err := self.cacheDestroyedWithLock(cache, repoId)
+	if err != nil {
 		return err
+	}
+	if !bytes.Equal(evsCacheReseedOf(head), record.ErasureReseedId) {
+		// read before the pin fell: its versions are the lost history's
+		return nil
+	}
+	if head.Version <= record.ErasedThrough || record.ErasedThrough < afterVersion {
+		// nothing new, or the read left out an ERASE not applied yet
+		return nil
 	}
 	slotIdKeyIndexes := map[Id][]uint32{}
 	for _, erasure := range erasures {
@@ -392,7 +442,7 @@ func (self *EvsClient) cacheApplyDestroyed(ctx context.Context, repo *EvsRepo) e
 		if made, err := cache.loadIfMadeWithLock(); err != nil || !made {
 			return false, err
 		}
-		record, err := cache.destroyedWithLock(repo.repoId)
+		record, err := self.cacheDestroyedWithLock(cache, repo.repoId)
 		if err != nil {
 			return false, err
 		}

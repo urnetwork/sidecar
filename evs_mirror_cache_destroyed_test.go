@@ -166,9 +166,13 @@ func (self *evsCacheDestroyedTest) readErased(after uint64, slotIds ...Id) {
 		erasures = append(erasures, &EvsErasure{Version: after + uint64(index) + 1, ErasureId: evsTestId("an erasure"), Keys: []*EvsErasedKey{{SlotId: slotId}}})
 	}
 	version := after + uint64(len(slotIds))
+	ask, err := self.reader.client.pins.ask(self.world.repoId, EvsErasureRefId(self.world.repoId))
+	if err != nil {
+		self.t.Fatal(err)
+	}
 	head := &EvsVerifiedHead{
 		RepoId: self.world.repoId, RefId: EvsErasureRefId(self.world.repoId), Version: version, Chain: [32]byte{byte(version)},
-		FromVersion: after, fromChain: [32]byte{byte(after)},
+		FromVersion: after, ask: ask, fromChain: [32]byte{byte(after)},
 	}
 	evsErasuresCache(self.reader.client.Repo(self.world.repoId))(head, after, erasures)
 }
@@ -226,6 +230,59 @@ func TestEvsCacheLetsErasedKeysGo(t *testing.T) {
 	if slots := test.files(evsCacheSlotDirectory); !slices.Equal(slots, left) {
 		t.Fatalf("the slot copies after a read an ERASE overtook: %v", slots)
 	}
+	runtime.KeepAlive(test.device)
+}
+
+// A device that applied two ERASEs, and whose store then came back from an export that held neither.
+func newEvsCacheErasedThenImportedTest(t *testing.T, slotIds []Id) *evsCacheDestroyedTest {
+	t.Helper()
+	world := newEvsTestWorld(t)
+	world.push(&evsTestChange{path: "erased.txt", content: []byte("keyed in a slot"), segment: true, slotId: &slotIds[0]})
+	world.push(&evsTestChange{path: "other.txt", content: []byte("keyed in another"), segment: true, slotId: &slotIds[1]})
+	test := newEvsCacheDestroyedTest(t, world, nil)
+	client := test.reader.client
+	test.expect(client, "erased.txt", []byte("keyed in a slot"))
+	test.expect(client, "other.txt", []byte("keyed in another"))
+	if err := test.erase(2); err != nil {
+		t.Fatal(err)
+	}
+	test.readErased(0, slotIds[0], evsTestId("a slot this device never read"))
+	if slots := test.files(evsCacheSlotDirectory); !slices.Equal(slots, []string{evsCacheSlotName(slotIds[1].Bytes())}) {
+		t.Fatalf("the slot copies past the ERASEs: %v", slots)
+	}
+	test.expect(client, "other.txt", []byte("keyed in another"))
+	erasureRefId := EvsErasureRefId(world.repoId)
+	fell := &EvsPin{RepoId: world.repoId, RefId: erasureRefId, Chain: EvsChainStart(world.repoId, erasureRefId)}
+	if err := client.pins.lowerByReseed(fell, evsTestId("the import").Bytes(), test.reader.clock.Now(), 1); err != nil {
+		t.Fatal(err)
+	}
+	return test
+}
+
+// The store in use numbers its ERASEs from where the export ended, so one stands under a number this device applied before
+// the import, and is applied all the same.
+func TestEvsCacheLetsAKeyGoThatIsErasedAfterAnImport(t *testing.T) {
+	slotIds := []Id{evsTestId("the erased file's slot"), evsTestId("the other file's slot")}
+	test := newEvsCacheErasedThenImportedTest(t, slotIds)
+	// the first of three is the other file's, and the ref is past where it stood before the import
+	if err := test.erase(3); err != nil {
+		t.Fatal(err)
+	}
+	test.readErased(0, slotIds[1], slotIds[0], evsTestId("a slot this device never read"))
+	if slots := test.files(evsCacheSlotDirectory); len(slots) != 0 {
+		t.Fatalf("the slot copies past the ERASE after the import: %v", slots)
+	}
+	runtime.KeepAlive(test.device)
+}
+
+// The ERASEs noted before an import do not make every read after it one that began before them: a file read since is there
+// while the holder is away.
+func TestEvsCacheKeepsWhatIsReadAfterAnImport(t *testing.T) {
+	test := newEvsCacheErasedThenImportedTest(t, []Id{evsTestId("the erased file's slot"), evsTestId("the other file's slot")})
+	client := test.reader.client
+	test.expect(client, "other.txt", []byte("keyed in another"))
+	test.goAway()
+	test.expect(client, "other.txt", []byte("keyed in another"))
 	runtime.KeepAlive(test.device)
 }
 
