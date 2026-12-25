@@ -389,30 +389,6 @@ func TestFailedConnectIdentityRecordLocksAndIsKept(t *testing.T) {
 	}
 }
 
-// Core's raise of the secure floor reaches the running generation's own dispatcher, which holds every Hello to it, and a
-// raise past this release shows in Status until core drops it (§6.4).
-func TestCoresSecureFloorReachesTheRunningDispatcher(t *testing.T) {
-	instance, enrollment := newTestEnrolledInstance(t)
-	platform := newTestSidecarPlatform()
-	sidecar := newTestRunningSidecar(t, instance, &enrollment.networkId, testSidecarSettings(platform))
-	platform.awaitOpened(t, 1)
-	awaitTestRunningGeneration(sidecar, 1)
-	generation := sidecar.runningGeneration()
-	dispatcher := generation.leg.(*sidecarConnectGeneration).subprotocol
-	for _, step := range []struct {
-		floor uint32
-		due   bool
-	}{{floor: SecureVersion}, {floor: SecureVersion + 1, due: true}, {floor: 0}} {
-		generation.takeSecureFloor(&SidecarSyncCore{MinSecureVersion: step.floor})
-		if raised := dispatcher.raisedSecureFloor.Load(); raised != step.floor {
-			t.Errorf("core asserts %d and the dispatcher holds %d", step.floor, raised)
-		}
-		if due := sidecar.Status().SecureUpdateDue; due != step.due {
-			t.Errorf("core asserts %d: an update due %t, want %t", step.floor, due, step.due)
-		}
-	}
-}
-
 // A medium on a disk another program may fill, which takes no new file while it is full.
 type connectIdentityTestDisk struct {
 	SidecarStoreBackend
@@ -455,6 +431,30 @@ func TestGenerationStartsOnAFullDiskThoughItsConnectIdentityIsNotKept(t *testing
 	}
 	if seed, err := loadSidecarConnectIdentitySeed(enrollment.secrets, &SidecarIdentity{ClientId: enrollment.clientId, Generation: 1}); err != nil || seed != nil {
 		t.Fatalf("the full disk kept a seed: %v", err)
+	}
+}
+
+// Core's raise of the secure floor reaches the running generation's own dispatcher, which holds every Hello to it, and a
+// raise past this release shows in Status until core drops it (§6.4).
+func TestCoresSecureFloorReachesTheRunningDispatcher(t *testing.T) {
+	instance, enrollment := newTestEnrolledInstance(t)
+	platform := newTestSidecarPlatform()
+	sidecar := newTestRunningSidecar(t, instance, &enrollment.networkId, testSidecarSettings(platform))
+	platform.awaitOpened(t, 1)
+	awaitTestRunningGeneration(sidecar, 1)
+	generation := sidecar.runningGeneration()
+	dispatcher := generation.leg.(*sidecarConnectGeneration).subprotocol
+	for _, step := range []struct {
+		floor uint32
+		due   bool
+	}{{floor: SecureVersion}, {floor: SecureVersion + 1, due: true}, {floor: 0}} {
+		generation.takeSecureFloor(&SidecarSyncCore{MinSecureVersion: step.floor})
+		if raised := dispatcher.raisedSecureFloor.Load(); raised != step.floor {
+			t.Errorf("core asserts %d and the dispatcher holds %d", step.floor, raised)
+		}
+		if due := sidecar.Status().SecureUpdateDue; due != step.due {
+			t.Errorf("core asserts %d: an update due %t, want %t", step.floor, due, step.due)
+		}
 	}
 }
 
