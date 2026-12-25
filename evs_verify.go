@@ -933,7 +933,10 @@ func (self *EvsVerifier) verifyHead(ctx context.Context, read *EvsHeadRead, reta
 		}
 	}
 	if pin := ask.pin; pin != nil && (head.GetVersion() < pin.Version || (head.GetVersion() == pin.Version && headChain != pin.Chain)) {
-		// the pin rule (I-16) at the pin the read asked at
+		// the pin rule (I-16) at the pin the read asked at, unless that pin fell while the read was under way
+		if self.client.pins.fellSince(read.RepoId, read.RefId, ask) {
+			return nil, ErrEvsReadStale
+		}
 		self.alarmFork(read.RepoId, read.RefId, pin, head.GetVersion(), headChain)
 		return nil, self.client.headForked(read.RepoId)
 	}
