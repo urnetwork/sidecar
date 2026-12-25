@@ -21,6 +21,7 @@
 package sidecar
 
 import (
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -143,13 +144,50 @@ func (self *MailSignInSettings) mailCodeBrought(subject string, text string) str
 // Whether text is an index entry's snippet, as long as its cap, that ends inside what may be the code its subject says the
 // message brings (CodeSubjectWords): no run of a code's shape is left there, but its first digits are.
 func (self *MailSignInSettings) mailCodeCut(subject string, text string) bool {
-	if len(text) <= mailIndexSnippetMaxByteCount-utf8.UTFMax || mailIndexSnippetMaxByteCount < len(text) || !self.says(subject, self.CodeSubjectWords) {
+	if !mailSnippetFull(text) || !self.says(subject, self.CodeSubjectWords) {
 		return false
 	}
 	// the cut may fall between a split code's halves
 	text = strings.TrimRight(text, " -")
 	last := strings.LastIndexFunc(text, func(character rune) bool { return !unicode.IsLetter(character) && !unicode.IsDigit(character) })
 	return strings.ContainsAny(text[last+1:], "0123456789")
+}
+
+// Whether text is as long as an index entry's snippet gets, so that the cap may have cut it.
+func mailSnippetFull(text string) bool {
+	return mailIndexSnippetMaxByteCount-utf8.UTFMax < len(text) && len(text) <= mailIndexSnippetMaxByteCount
+}
+
+// Where snippet, an index entry's, begins to show a code that its cap cut, its length for none: the start of one of
+// codes, those known of the message, and with none known what mailCodeCut finds, the half before the cut one with it.
+func (self *MailSignInSettings) mailCodeCutStart(subject string, snippet string, codes []*mailSignInMaskedCode) int {
+	if !mailSnippetFull(snippet) {
+		return len(snippet)
+	}
+	wordBefore := func(index int) bool {
+		previous, _ := utf8.DecodeLastRuneInString(snippet[:index])
+		return 0 < index && (unicode.IsLetter(previous) || unicode.IsNumber(previous))
+	}
+	for start := range snippet {
+		if !wordBefore(start) && slices.ContainsFunc(codes, func(code *mailSignInMaskedCode) bool { return code.start(snippet[start:]) }) {
+			return start
+		}
+	}
+	if len(codes) != 0 || !self.mailCodeCut(subject, snippet) {
+		return len(snippet)
+	}
+	start := len(strings.TrimRight(snippet, " -"))
+	end := start
+	for wordBefore(start) {
+		_, width := utf8.DecodeLastRuneInString(snippet[:start])
+		start -= width
+	}
+	// "482 9" of 482 913
+	if half := start - len("482 "); end-start < len("913") && 0 <= half && strings.ContainsRune(" -", rune(snippet[start-1])) &&
+		mailCodeAllDigits(snippet[half:start-1]) && !wordBefore(half) {
+		return half
+	}
+	return start
 }
 
 // The code finder takes the first accepted candidate. The search index must mask every one.

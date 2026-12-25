@@ -671,6 +671,40 @@ func TestSearchMailScanMasksSignInTerms(t *testing.T) {
 	}
 }
 
+// A snippet is cut at its cap wherever that falls. No query matches the digits it keeps of a code that is cut there, known
+// from the message's entry or only brought by its subject, as none matches the code in the index.
+func TestSearchMailDisplayMasksACodeItsSnippetCuts(t *testing.T) {
+	address := "dana@mail.example"
+	greeting := strings.Repeat("Somebody signs in to Example. ", 6)
+	for _, code := range []string{"482 913", "482-913", "48291377", "4Q7KX9TZ"} {
+		whole := strings.NewReplacer(" ", "", "-", "").Replace(code)
+		for shown := 1; shown < len(code); shown += 1 {
+			snippet := mailSnippet(greeting + strings.Repeat("-", mailIndexSnippetMaxByteCount-len(greeting)-shown-1) + " " + code + "\n\nExample, 1 Harbor Way")
+			start := len(snippet) - shown
+			if snippet[start:] != code[:shown] {
+				t.Fatalf("%q shows %q", code, snippet)
+			}
+			for _, row := range []struct {
+				subject string
+				code    string
+				want    string
+			}{
+				{subject: "Your Example sign-in code", want: snippet[:start] + strings.Repeat(" ", shown)},
+				{subject: "Ferry crossings", code: whole, want: snippet[:start] + strings.Repeat(" ", shown)},
+				{subject: "Ferry crossings", want: snippet},
+			} {
+				if display := searchMailDisplay(row.subject, row.code, address, snippet); display.matchSnippet != row.want || display.Snippet != snippet {
+					t.Errorf("%q cut to %q under %q with the code %q is matched as %q", code, code[:shown], row.subject, row.code, display.matchSnippet)
+				}
+			}
+		}
+	}
+	// a snippet that ends of itself keeps its last number
+	if display := searchMailDisplay("Your Example sign-in code", "", address, "Example, room 44"); !strings.HasSuffix(display.matchSnippet, "room 44") {
+		t.Errorf("a whole snippet is matched as %q", display.matchSnippet)
+	}
+}
+
 // A code from outside the snippet must not displace the subject's code. Only the match fields lose the copies.
 func TestSearchMailDisplayMasksEveryRetainedCode(t *testing.T) {
 	address := "765042@example.org"
