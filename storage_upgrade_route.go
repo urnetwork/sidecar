@@ -618,7 +618,10 @@ func newSidecarHostedRepos(tracker *storageStoreTracker) *storageHostedRepos {
 		if err := home.Err(); err != nil || storageRefHosted(inUse) {
 			return err
 		}
-		return evsAt(sidecar, home.Evs()).callMessage(ctx, &evsCall{
+		endpoint := home.Evs()
+		// home's own word, and not where that sends the call
+		endpoint.repoRoute = nil
+		return evsAt(sidecar, endpoint).callMessage(ctx, &evsCall{
 			route: "GET /evs/v1/repos/{repo_id}", method: http.MethodGet, path: "/evs/v1/repos/" + evsUrlId(repoId),
 			repoId: repoId, role: evsScopeRead,
 		}, nil)
