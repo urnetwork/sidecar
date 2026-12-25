@@ -172,6 +172,22 @@ func TestStorageMergeKeysFollowOnlyTheOldLogsWord(t *testing.T) {
 	}
 }
 
+// A phone keeps the whole log of a store it joined, and of any other the entries and the pin alone.
+func TestAJoinedStoresLogIsKeptWhole(t *testing.T) {
+	kept := DefaultConfigClientSettings()
+	for _, settings := range []*ConfigClientSettings{nil, kept} {
+		follower := &SidecarConfigFollower{settings: &SidecarConfigFollowerSettings{ConfigClient: settings}}
+		for source, want := range map[SidecarAnchorSource]bool{SidecarAnchorStoreJoin: true, SidecarAnchorFirstUse: false} {
+			if whole := follower.clientSettings(&SidecarAnchor{Source: source}).RetainFullTail; whole != want {
+				t.Errorf("an anchor of source %d keeps the whole log: %v", source, whole)
+			}
+		}
+	}
+	if kept.RetainFullTail {
+		t.Error("the follower's own settings changed")
+	}
+}
+
 func TestStorageMergeForgetsOnlyInItsLog(t *testing.T) {
 	instance, _ := scratchTestOsInstance(t, t.TempDir(), newFakeKeyStore())
 	signer := newGkmTestSigner("merge forgets")
