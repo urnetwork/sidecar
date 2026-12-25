@@ -153,6 +153,11 @@ func (self *HarnessCall) buildEnvironment(ctx context.Context, container Harness
 		}
 		pool.stateLock.Unlock()
 		if source.Allowed == nil || !source.Allowed(ctx) {
+			if err := ctx.Err(); err != nil {
+				// Stopped while it asked, which says nothing about the host. A
+				// command that gave its room to the first pass is queued again.
+				return nil, noop, err
+			}
 			return nil, noop, errors.New("enclave host unavailable")
 		}
 		if cores < 1 {
