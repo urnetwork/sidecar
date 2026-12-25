@@ -218,6 +218,15 @@ func TestUrStorageStatusPrintsTheState(t *testing.T) {
 	if len(upgraded) != 3 || upgraded[2] != "migrations: 1, the newest pending; 2 KiB of local content waits to move" {
 		t.Errorf("hosted with a store still to move: %q", upgraded)
 	}
+	// and what waits for a store used before, and what an import took, which no hosted store takes either
+	hosted = urStorageStatusLines(&sidecar.DaemonStorageState{
+		Mode: "hosted", Left: 3, ImportKept: 1, ImportExportMs: time.Date(2026, time.March, 2, 9, 0, 0, 0, time.UTC).UnixMilli(),
+	})
+	if len(hosted) != 4 ||
+		hosted[2] != "older:      this storage came back from the export of 2026-03-02, and what was made after it is not in it; this device keeps 1 change of it aside: ur storage left shows them" ||
+		hosted[3] != "left over:  2 changes made for storage this device used before, which the storage it uses now does not hold: ur storage left shows them" {
+		t.Errorf("hosted with changes for a store used before: %q", hosted)
+	}
 }
 
 // FS-131 through ur storage cap: a no sends nothing, a yes sends one confirmed call with the size, none lifts the cap.
