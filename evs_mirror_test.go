@@ -500,3 +500,55 @@ func TestEvsMirrorTakesAnotherVersionWhereAnImportTookOneHeldInPart(t *testing.T
 		t.Errorf("what the mirror holds: %+v %v", held, err)
 	}
 }
+
+// The ERASEs of the store an import left in use reach a mirror that holds the erasure ref past the export: each removes
+// the slot copies it names, once, while the mirror keeps the ERASEs it held.
+func TestEvsMirrorAppliesTheErasuresOfTheStoreAnImportLeftInUse(t *testing.T) {
+	check := newEvsImportedTestCase(t)
+	erasures := check.world.erasureRef(check.admin)
+	key := func(name string) *EvsErasedKey { return &EvsErasedKey{SlotId: evsTestId(name)} }
+	export := erasures.snapshot()
+	erasures.erase(key("erased before 1"))
+	erasures.erase(key("erased before 2"))
+	device := check.device(t, newEvsTestStore(t))
+	mirror, sync := check.mirror(t, device)
+	sync()
+	holds := func(name string) bool {
+		t.Helper()
+		held, err := mirror.Store().Has(EvsMirrorSlotKey(evsTestId(name).Bytes()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return held
+	}
+	for _, name := range []string{"erased since 1", "erased since 2", "kept"} {
+		if err := mirror.Store().Put(EvsMirrorSlotKey(evsTestId(name).Bytes()), strings.NewReader("a slot's bytes")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	device.clock.advance(time.Minute)
+	check.bringBack(t, check.admin)
+	erasures.restore(export)
+	erasures.pushLabel = " in the new store"
+
+	erasures.erase(key("erased since 1"))
+	result := sync()
+	if !slices.Contains(result.LowerRefIds, erasures.refId) || result.ErasureCount != 1 || result.RemovedSlotCount != 1 || holds("erased since 1") {
+		t.Fatalf("an ERASE below the ones the mirror holds: %+v", result)
+	}
+	erasures.erase(key("erased since 2"))
+	erasures.erase(key("in no copy"))
+	result = sync()
+	if !slices.Contains(result.LowerRefIds, erasures.refId) || result.ErasureCount != 2 || result.RemovedSlotCount != 1 || holds("erased since 2") {
+		t.Fatalf("ERASEs past the ones the mirror holds: %+v", result)
+	}
+	if result := sync(); result.ErasureCount != 0 || !holds("kept") {
+		t.Fatalf("a sync with no ERASE since: %+v", result)
+	}
+	if held, ok, err := mirror.Store().Ref(erasures.refId); err != nil || !ok || held.Version != 2 {
+		t.Errorf("what the mirror holds of the erasure ref: %+v %v", held, err)
+	}
+	if alarms := evsImportedTestAlarms(device); alarms != 0 {
+		t.Errorf("%d alarms", alarms)
+	}
+}

@@ -24,7 +24,8 @@
 // slot copy is held past the sync that saw its ERASE. evs strips the erased keys from its own slot (QD-096), and a
 // removed copy is read again from evs at the end of the sync: the stripped slot replaces it, and a slot evs no longer
 // holds because every key in it was erased counts as erased, not missing. The device that signs an ERASE keeps it
-// (§19.10's 30-day window) by mirroring the erasure ref like any other.
+// (§19.10's 30-day window) by mirroring the erasure ref like any other. Where an import took the erasure ref's versions
+// held, the ERASEs the store in use took since are applied all the same, for the slots of the refs that go on there.
 //
 // The mirror moves only forward: a head below the version it holds, or the same version on another chain, is evs's
 // lie, alarmed and kept out (I-16). Where an import took the versions held (evs_imported.go) no head is a lie, and each
@@ -167,6 +168,8 @@ type evsMirrorState struct {
 	ErasedSlotIds []string `json:"erased_slot_ids,omitempty"`
 	// The erasure ref's newest version whose ERASE the mirror applied.
 	ErasedThrough uint64 `json:"erased_through,omitempty"`
+	// The ERASEs applied of the store an import left in use, where it took the versions of the erasure ref held.
+	ErasedSince *evsMirrorErasedSince `json:"erased_since,omitempty"`
 	// Slot copies an ERASE removed that a sync has not read again from evs.
 	StaleSlotIds []string `json:"stale_slot_ids,omitempty"`
 	// What the last hash check found wrong, by object name.
@@ -175,6 +178,13 @@ type evsMirrorState struct {
 	KeyGenerationsMissing []uint64 `json:"key_generations_missing,omitempty"`
 	// The DROPs held whose window has not passed or whose apply has not run (evs_mirror_format2.go).
 	PendingDrops []*EvsMirrorDrop `json:"pending_drops,omitempty"`
+}
+
+// How far a mirror applied the ERASEs of the store the import of MigrationId left in use: its own numbers, which are not
+// those of the erasure ref's versions the mirror holds.
+type evsMirrorErasedSince struct {
+	MigrationId Id     `json:"migration_id"`
+	Version     uint64 `json:"version"`
 }
 
 // The state the last sync and check left, empty before the first.
@@ -304,6 +314,7 @@ func (self *EvsMirror) Sync(ctx context.Context) (*EvsMirrorSyncResult, error) {
 		staleSlotIds:   staleSlotIds,
 		keyGenerations: keyGenerations,
 		erasedThrough:  state.ErasedThrough,
+		erasedSince:    state.ErasedSince,
 		drops:          state.PendingDrops,
 	}
 	// a generation gkm gave no key for at an earlier sync is asked again, so a key still missing stays named
@@ -331,6 +342,7 @@ func (self *EvsMirror) Sync(ctx context.Context) (*EvsMirrorSyncResult, error) {
 	state.Missing = missing.named
 	state.MissingCount = missing.count
 	state.ErasedThrough = run.erasedThrough
+	state.ErasedSince = run.erasedSince
 	state.ErasedSlotIds = evsMirrorSortedKeys(erasedSlotIds)
 	state.StaleSlotIds = evsMirrorSortedKeys(staleSlotIds)
 	state.KeyGenerationsMissing = nil
@@ -421,6 +433,7 @@ type evsMirrorRun struct {
 	staleSlotIds   map[string]bool
 	keyGenerations map[uint64]bool
 	erasedThrough  uint64
+	erasedSince    *evsMirrorErasedSince
 	// the DROPs held whose apply has not run (evs_mirror_format2.go)
 	drops []*EvsMirrorDrop
 	// format 2, per ref: the segments evs did not serve whose versions the walk's end judges, the newest version the
@@ -564,6 +577,9 @@ func (self *evsMirrorRun) syncRef(
 		// gone on since, the mirror keeps them (evs_imported.go)
 		refState.Lower = true
 		self.result.LowerRefIds = append(self.result.LowerRefIds, refId)
+		if lost && refId == EvsErasureRefId(mirror.repoId) {
+			return refState, self.applyErasuresSince(ctx, summary.GetVersion())
+		}
 		return refState, nil
 	}
 	head := &EvsVerifiedHead{
@@ -1514,6 +1530,63 @@ func (self *evsMirrorRun) applyErasure(statement *EvsVerifiedStatement, checked 
 	if statement.Version <= self.erasedThrough {
 		return nil
 	}
+	if err := self.removeErased(checked); err != nil {
+		return err
+	}
+	self.erasedThrough = statement.Version
+	return nil
+}
+
+// The ERASEs of the store in use, where an import took the versions of the erasure ref the mirror holds: that history is
+// kept as it is, and each ERASE past the last version both have, through head, is applied, oldest first. The next sync
+// goes on from the last one applied.
+func (self *evsMirrorRun) applyErasuresSince(ctx context.Context, head uint64) error {
+	mirror := self.mirror
+	client := mirror.client
+	migrationId, version, imported, err := client.pins.importedErasures(mirror.repoId)
+	if err != nil || !imported {
+		return err
+	}
+	since := &evsMirrorErasedSince{MigrationId: migrationId, Version: version}
+	if self.erasedSince != nil && self.erasedSince.MigrationId == migrationId {
+		since.Version = self.erasedSince.Version
+	}
+	self.erasedSince = since
+	if head <= since.Version {
+		return nil
+	}
+	read, err := client.Repo(mirror.repoId).readHeadAlone(ctx, EvsErasureRefId(mirror.repoId), true)
+	if err != nil {
+		return err
+	}
+	walked, err := client.verifier.walkToHead(ctx, read)
+	if err != nil {
+		return err
+	}
+	for _, statement := range walked {
+		if statement.Version <= since.Version {
+			continue
+		}
+		if statement.Statement.Push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_ERASE) != 0 {
+			checked, records, err := self.mirrorRecords(ctx, read, statement)
+			if err != nil {
+				return err
+			}
+			if !records {
+				// named missing, and taken by a sync that finds them
+				return nil
+			}
+			if err := self.removeErased(checked); err != nil {
+				return err
+			}
+		}
+		since.Version = statement.Version
+	}
+	return nil
+}
+
+// Removes the slot copies an ERASE's payload names, each to be read again.
+func (self *evsMirrorRun) removeErased(checked *EvsCheckedPayload) error {
 	for _, erased := range checked.Erased {
 		slotId := erased.SlotId.Bytes()
 		held, err := self.mirror.store.Has(EvsMirrorSlotKey(slotId))
@@ -1528,7 +1601,6 @@ func (self *evsMirrorRun) applyErasure(statement *EvsVerifiedStatement, checked 
 		}
 		self.staleSlotIds[hex.EncodeToString(slotId)] = true
 	}
-	self.erasedThrough = statement.Version
 	self.result.ErasureCount += 1
 	return nil
 }
