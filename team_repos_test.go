@@ -185,6 +185,36 @@ func TestAnotherAdminsDeviceFinishesWhatTheCreatorLeft(t *testing.T) {
 	team.everyReaderAgrees()
 }
 
+// A directory of another device's that this one cannot finish, its creator having formed the group and passed the key on
+// to nobody, or that evs does not answer for, holds up no team record, which is filed and finished all the same. The
+// directory is asked for again after the wait every failure has.
+func TestAnothersUnfinishedDirectoryHoldsUpNoTeamRecord(t *testing.T) {
+	record := testTeamRepoKinds[1:]
+	for name, fail := range map[string]func(admin *testTeamRepoDevice){
+		"a group without a key": func(admin *testTeamRepoDevice) {
+			admin.unfinished = true
+			admin.createErrors[protocol.RepoKind_REPO_KIND_DIRECTORY] = ErrGkmGroupFormed
+		},
+		"evs does not answer": func(admin *testTeamRepoDevice) { admin.standsErr = errors.New("evs did not answer") },
+	} {
+		team := newTestConfigTeam(t)
+		if _, err := FileTeamDirectory(t.Context(), (&testTeamDirectoryFiler{net: team.testConfigNet, device: team.owner}).args()); err != nil {
+			t.Fatal(err)
+		}
+		admin := newTestTeamRepoDevice(t, team.testConfigNet, team.adminB, newEvsTestStore(t))
+		fail(admin)
+		admin.requirePass(t, name+", the first look", quotaTierTeam, time.Minute, nil, nil)
+		admin.clock.Advance(time.Minute)
+		admin.requirePass(t, name+", a minute on", quotaTierTeam, 10*time.Second, record, record)
+		admin.clock.Advance(10 * time.Second)
+		admin.requirePass(t, name+", the next try", quotaTierTeam, 20*time.Second, record, record)
+		if admin.looked != 2 {
+			t.Errorf("%s: the device asked evs %d times for the directory", name, admin.looked)
+		}
+		team.everyReaderAgrees()
+	}
+}
+
 // evs not answering is no word that a repo was left: the look goes again after the wait, and creates nothing.
 func TestALookThatFailsFinishesNothing(t *testing.T) {
 	team := newTestConfigTeam(t)

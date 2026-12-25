@@ -19,7 +19,8 @@
 //	          whether it stands, and goes on with one that is unplaced or keying: the placement and activation as its
 //	          creator would, the group where none is formed, else once this device holds the formed one's key. Where the
 //	          creator formed the group and died before it delivered the key, no device can finish it: this goes on
-//	          asking, TeamRepoMaxRetryWait apart, and a person deletes the record and has a new one filed (ur admin record new)
+//	          asking, TeamRepoMaxRetryWait apart, and a person deletes the record and has a new one filed (ur admin
+//	          record new). A directory left so holds up no team record, which needs nothing of it
 //	when      as the log moves and as api answers the limits, which it is asked every LimitsRefreshInterval
 //	          (storage_limits.go). Where the log shows more than one member, which only a team's does, and api's last word
 //	          is another tier, a move of the log asks again, TeamRepoTierWait apart, and so does an ask that failed. A
@@ -322,7 +323,7 @@ func (self *teamRepoFiler) files(ctx context.Context, state *ConfigState, sideca
 }
 
 // Files what is still due at the log's tip, where due allows it, and resumes what this device filed, the directory
-// first.
+// first. One of another device's that fails is answered once the rest had its turn.
 func (self *teamRepoFiler) file(ctx context.Context, sidecarId Id, due bool) error {
 	unlock, err := self.lock(ctx)
 	if err != nil {
@@ -334,13 +335,15 @@ func (self *teamRepoFiler) file(ctx context.Context, sidecarId Id, due bool) err
 		return err
 	}
 	args := &TeamDirectoryArgs{SidecarId: sidecarId, State: self.state, CatchUp: self.catchUp, FileStatement: self.fileStatement, CreateRepo: self.createRepo}
+	var anothersErr error
 	for _, kind := range teamRepoKinds {
 		state := self.state()
 		anotherId, left, another := self.anothers(state, sidecarId, kind, self.clock.Now())
 		if another = another && left <= 0; another {
 			stands, err := self.stands(ctx, anotherId)
 			if err != nil {
-				return fmt.Errorf("%s of another device: %w", teamRepoName(kind), err)
+				anothersErr = errors.Join(anothersErr, fmt.Errorf("%s of another device: %w", teamRepoName(kind), err))
+				continue
 			}
 			if stands {
 				if err := self.keepActive(anotherId); err != nil {
@@ -355,8 +358,12 @@ func (self *teamRepoFiler) file(ctx context.Context, sidecarId Id, due bool) err
 		}
 		args.FinishAnothers = another
 		result, err := fileTeamRepo(ctx, args, kind)
+		if err != nil && another {
+			anothersErr = errors.Join(anothersErr, err)
+			continue
+		}
 		if err != nil {
-			return err
+			return errors.Join(anothersErr, err)
 		}
 		if another || self.unfinished(self.state(), sidecarId, kind) {
 			if err := self.keepActive(result.RepoId); err != nil {
@@ -364,7 +371,7 @@ func (self *teamRepoFiler) file(ctx context.Context, sidecarId Id, due bool) err
 			}
 		}
 	}
-	return nil
+	return anothersErr
 }
 
 // Whether the state holds a live repo of kind that this device filed and never saw active.
