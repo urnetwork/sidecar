@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -38,6 +39,8 @@ type testMemberVaultWorld struct {
 	limit time.Duration
 	// what the services tell the devices, which await hands on
 	hints *testMemberHints
+	// what the act that runs beside the clock still waits for
+	waitsFor atomic.Value
 }
 
 // The network, and its first device's replica standing.
@@ -142,16 +145,21 @@ func (self *testMemberVaultWorld) admit(name string, by *sidecar.Sidecar, capabi
 func (self *testMemberVaultWorld) await(what string, done func() (bool, string)) {
 	self.t.Helper()
 	began := self.net.Clock().Now()
+	seen, looked := "", time.Now()
 	for {
-		ok, seen := done()
+		ok, sees := done()
 		if ok {
 			return
+		}
+		if self.ctx.Err() == nil {
+			// what a look finds after the end says nothing of the wait
+			seen, looked = sees, time.Now()
 		}
 		if took := self.net.Clock().Now().Sub(began); 0 < self.limit && self.limit < took {
 			self.t.Fatalf("%s takes longer than %s; %s", what, self.limit, seen)
 		}
 		if err := self.engines.Sync(self.ctx, self.networkId); err != nil {
-			self.t.Fatalf("%s: %v; %s", what, err, seen)
+			self.t.Fatalf("%s: %v; %s, %s ago", what, err, seen, time.Since(looked))
 		}
 		self.carryHints()
 		step := 5 * time.Millisecond
@@ -162,7 +170,7 @@ func (self *testMemberVaultWorld) await(what string, done func() (bool, string))
 		}
 		select {
 		case <-self.ctx.Done():
-			self.t.Fatalf("%s: %v; %s", what, self.ctx.Err(), seen)
+			self.t.Fatalf("%s: %v; %s, %s ago", what, self.ctx.Err(), seen, time.Since(looked))
 		case <-time.After(step):
 		}
 	}
@@ -171,6 +179,7 @@ func (self *testMemberVaultWorld) await(what string, done func() (bool, string))
 // Runs act, which may wait on the network's clock, while that clock goes on.
 func (self *testMemberVaultWorld) during(what string, act func() error) {
 	self.t.Helper()
+	self.waitsFor.Store("under way")
 	done := make(chan error, 1)
 	go func() { done <- act() }()
 	self.await(what, func() (bool, string) {
@@ -181,40 +190,63 @@ func (self *testMemberVaultWorld) during(what string, act func() error) {
 			}
 			return true, ""
 		default:
-			return false, "under way"
+			return false, self.waitsFor.Load().(string)
 		}
 	})
 }
 
-// Sets the member's recovery code on running, which holds the vault's key; its words once gkm keeps the copies for it. A code whose copies
-// couldn't be made at once is replaced by another.
+// Sets the member's recovery code on running, which holds the vault's key; its words once gkm keeps the copies for it.
+// A device that has no key of the network's config yet waits for it, and the copies follow the code by themselves.
 func (self *testMemberVaultWorld) setCode(running *sidecar.Sidecar) string {
 	self.t.Helper()
-	for range 10 {
-		var rotation *sidecar.RecoveryRotation
-		self.during("the recovery code", func() error {
-			var err error
-			rotation, err = running.RotateRecovery(self.ctx, false, sidecar.SidecarActConfirmed, nil)
-			return err
-		})
-		if !rotation.Pending && !rotation.RewrapPending {
-			return strings.Join(rotation.Words, " ")
-		}
-		until := self.net.Clock().Now().Add(time.Minute)
-		self.await("a minute after a code without its copies", func() (bool, string) { return !self.net.Clock().Now().Before(until), "" })
-	}
-	self.t.Fatal("no recovery code whose copies gkm keeps")
-	return ""
-}
-
-// The code of words, for one act, which erases it.
-func (self *testMemberVaultWorld) code(words string) *sidecar.RecoveryCode {
-	self.t.Helper()
-	code, err := sidecar.ParseRecoveryCode(words)
+	apiArgs, err := running.GkmApiArgs()
 	if err != nil {
 		self.t.Fatal(err)
 	}
-	return code
+	api, err := sidecar.NewGkmApi(apiArgs)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	var rotation *sidecar.RecoveryRotation
+	self.during("the recovery code", func() error {
+		return self.again(func() (bool, error) {
+			var err error
+			rotation, err = running.RotateRecovery(self.ctx, false, sidecar.SidecarActConfirmed, nil)
+			return errors.Is(err, sidecar.ErrRecoveryBindingNotReady), err
+		})
+	})
+	self.during("the code's copies", func() error {
+		return self.again(func() (bool, error) {
+			return true, api.CheckRecoveryCoverage(self.ctx, self.memberId, rotation.KeySha256)
+		})
+	})
+	return strings.Join(rotation.Words, " ")
+}
+
+// Runs act until it answers no error, or one that waits for nothing: act says whether. For during, since what act asks
+// may wait on the network's clock itself.
+func (self *testMemberVaultWorld) again(act func() (waits bool, err error)) error {
+	for {
+		waits, err := act()
+		if err == nil || !waits {
+			return err
+		}
+		self.waitsFor.Store(err.Error())
+		select {
+		case <-self.ctx.Done():
+			return fmt.Errorf("%w; %w", self.ctx.Err(), err)
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+}
+
+// Opens the vault on running with the code of words, which each act erases.
+func (self *testMemberVaultWorld) openWithCode(running *sidecar.Sidecar, words string) error {
+	code, err := sidecar.ParseRecoveryCode(words)
+	if err != nil {
+		return err
+	}
+	return running.OpenVaultWithCode(self.ctx, code, sidecar.SidecarActConfirmed)
 }
 
 // The member's live vaults and the admins that stand in them, as running's config says.
@@ -424,28 +456,37 @@ func (self *testMemberVaultWorld) say(running *sidecar.Sidecar, run *sidecar.Ses
 // Waits until running shows a run whose messages hold texts, in order.
 func (self *testMemberVaultWorld) awaitChat(running *sidecar.Sidecar, runId sidecar.Id, texts ...string) {
 	self.t.Helper()
-	self.await("the chat on the other device", func() (bool, string) {
-		if record, err := running.Record(); err == nil {
-			if vaultId, err := record.SessionReader().VaultId(); err == nil {
-				if err := record.Reader().Sync(self.ctx, vaultId); err != nil {
-					return false, err.Error()
-				}
-			}
-		}
-		page, err := running.SessionPage(self.ctx, &sidecar.SessionPageArgs{RunId: runId})
-		if err != nil {
-			return false, err.Error()
-		}
-		if len(page.Nodes) != len(texts) {
-			return false, fmt.Sprintf("%d nodes", len(page.Nodes))
-		}
-		for i, node := range page.Nodes {
-			if node.Invalid != "" || !strings.Contains(string(node.Item), texts[i]) {
-				return false, fmt.Sprintf("node %d: %s %q", i, node.Item, node.Invalid)
-			}
-		}
-		return true, ""
+	self.during("the chat on the other device", func() error {
+		return self.again(func() (bool, error) { return true, self.lookForChat(running, runId, texts) })
 	})
+}
+
+// awaitChat's one look, which reads the vault first.
+func (self *testMemberVaultWorld) lookForChat(running *sidecar.Sidecar, runId sidecar.Id, texts []string) error {
+	record, err := running.Record()
+	if err != nil {
+		return err
+	}
+	vaultId, err := record.SessionReader().VaultId()
+	if err != nil {
+		return err
+	}
+	if err := record.Reader().Sync(self.ctx, vaultId); err != nil {
+		return err
+	}
+	page, err := running.SessionPage(self.ctx, &sidecar.SessionPageArgs{RunId: runId})
+	if err != nil {
+		return err
+	}
+	if len(page.Nodes) != len(texts) {
+		return fmt.Errorf("%d nodes", len(page.Nodes))
+	}
+	for i, node := range page.Nodes {
+		if node.Invalid != "" || !strings.Contains(string(node.Item), texts[i]) {
+			return fmt.Errorf("node %d: %s %q", i, node.Item, node.Invalid)
+		}
+	}
+	return nil
 }
 
 // A new member's first device makes the vault with nothing waiting, and a chat written there arrives on the member's
@@ -534,9 +575,8 @@ func TestMemberVaultOpensByTheRecoveryCodeOnADeviceLetIn(t *testing.T) {
 	if _, err := phone.OpenMemberReplica(world.ctx); err != nil {
 		t.Fatal(err)
 	}
-	world.await("the code opens the vault", func() (bool, string) {
-		err := phone.OpenVaultWithCode(world.ctx, world.code(words), sidecar.SidecarActConfirmed)
-		return err == nil, fmt.Sprint(err)
+	world.during("the code opens the vault", func() error {
+		return world.again(func() (bool, error) { return true, world.openWithCode(phone, words) })
 	})
 	world.awaitChat(phone, run.RunId, "the delivery comes on Tuesday")
 }
@@ -679,12 +719,17 @@ func TestMemberWhosePhoneAnAdminLetInSignsInAgainWithTheirCode(t *testing.T) {
 	if _, err := phone.OpenMemberReplica(world.ctx); err != nil {
 		t.Fatal(err)
 	}
-	world.await("the refusal that says what to do", func() (bool, string) {
-		err := phone.OpenVaultWithCode(world.ctx, world.code(words), sidecar.SidecarActConfirmed)
-		if err == nil {
-			t.Fatal("the code opened the vault on a device that only an admin let in")
-		}
-		return sidecar.VaultCodeRefusal(err) == sidecar.VaultCodeNotApproved, err.Error()
+	world.during("the refusal that says what to do", func() error {
+		return world.again(func() (bool, error) {
+			err := world.openWithCode(phone, words)
+			switch {
+			case err == nil:
+				return false, errors.New("the code opened the vault on a device that only an admin let in")
+			case sidecar.VaultCodeRefusal(err) == sidecar.VaultCodeNotApproved:
+				return false, nil
+			}
+			return true, err
+		})
 	})
 	world.during("signing out", func() error { return phone.Logout(world.ctx) })
 
@@ -692,15 +737,23 @@ func TestMemberWhosePhoneAnAdminLetInSignsInAgainWithTheirCode(t *testing.T) {
 	if _, err := again.OpenMemberReplica(world.ctx); err != nil {
 		t.Fatal(err)
 	}
-	world.await("the code lets the phone in", func() (bool, string) {
-		progress, err := again.RecoverWithCode(world.ctx, world.code(words), sidecar.SidecarActConfirmed)
-		if err != nil {
-			return false, err.Error()
-		}
-		if progress.Phase == sidecar.SidecarRecoveryPending && !progress.ActivatesAfter.IsZero() {
-			t.Fatalf("a member who is no admin waits until %v", progress.ActivatesAfter)
-		}
-		return progress.Phase == sidecar.SidecarRecoveryAnchored && again.Admitted(), fmt.Sprintf("%+v", progress)
+	world.during("the code lets the phone in", func() error {
+		return world.again(func() (bool, error) {
+			code, err := sidecar.ParseRecoveryCode(words)
+			if err != nil {
+				return false, err
+			}
+			progress, err := again.RecoverWithCode(world.ctx, code, sidecar.SidecarActConfirmed)
+			switch {
+			case err != nil:
+				return true, err
+			case progress.Phase == sidecar.SidecarRecoveryPending && !progress.ActivatesAfter.IsZero():
+				return false, fmt.Errorf("a member who is no admin waits until %v", progress.ActivatesAfter)
+			case progress.Phase != sidecar.SidecarRecoveryAnchored || !again.Admitted():
+				return true, fmt.Errorf("%+v", progress)
+			}
+			return false, nil
+		})
 	})
 	world.awaitChat(again, run.RunId, "the delivery comes on Tuesday")
 }
@@ -712,11 +765,13 @@ func TestMemberSettingsWaitForTheVaultsKey(t *testing.T) {
 	vaultId := world.awaitVault(first)
 	vault := first.MemberReplica().Evs().Repo(vaultId)
 	const model = "chutes-qwen3.8-27b-tee-medium"
-	world.await("the settings in the vault", func() (bool, string) {
-		_, err := vault.WritePaths(world.ctx, &sidecar.EvsWritePathsArgs{Writes: []*sidecar.EvsPathWrite{{
-			Path: sidecar.MemberHarnessConfigPath, Content: strings.NewReader(`{"version":1,"models":{"default":"` + model + `"}}`),
-		}}})
-		return err == nil, fmt.Sprint(err)
+	world.during("the settings in the vault", func() error {
+		return world.again(func() (bool, error) {
+			_, err := vault.WritePaths(world.ctx, &sidecar.EvsWritePathsArgs{Writes: []*sidecar.EvsPathWrite{{
+				Path: sidecar.MemberHarnessConfigPath, Content: strings.NewReader(`{"version":1,"models":{"default":"` + model + `"}}`),
+			}}})
+			return true, err
+		})
 	})
 	words := world.setCode(first)
 
@@ -748,12 +803,16 @@ func TestMemberSettingsWaitForTheVaultsKey(t *testing.T) {
 		}
 		return nil
 	})
-	world.await("the code opens the vault", func() (bool, string) {
-		err := phone.OpenVaultWithCode(world.ctx, world.code(words), sidecar.SidecarActConfirmed)
-		return err == nil, fmt.Sprint(err)
+	world.during("the code opens the vault", func() error {
+		return world.again(func() (bool, error) { return true, world.openWithCode(phone, words) })
 	})
-	world.await("the settings with the key", func() (bool, string) {
-		settings, err := phone.InferModelsSettings(world.ctx)
-		return err == nil && settings.Default == model, fmt.Sprintf("%+v %v", settings, err)
+	world.during("the settings with the key", func() error {
+		return world.again(func() (bool, error) {
+			settings, err := phone.InferModelsSettings(world.ctx)
+			if err == nil && settings.Default != model {
+				err = fmt.Errorf("read as %+v", settings)
+			}
+			return true, err
+		})
 	})
 }
