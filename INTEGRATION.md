@@ -2559,6 +2559,15 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | UI-126 | An agent's request approved on the same computer with its own unlock, one request at a time | [NOTICE-12](#notice-12) |
 | UI-127 | Mail to outside addresses from a phone or a browser alone, which makes the proof itself | [START-1](#start-1) |
 | UI-128 | Go apps in this release, the iPhone app included | [WASM-1](#wasm-1), [WASM-2](#wasm-2), [WASM-5](#wasm-5) |
+| UI-129 | Every mail to an outside address proven by the new method, on phones, in browsers and on computers | [START-1](#start-1) |
+| UI-130 | Every desktop app runs the sidecar inside itself and works alone | [START-1](#start-1) |
+| UI-131 | Our support agent reads what people send through the apps' feedback form | [HELP-1](#help-1) |
+| UI-132 | "36×" on ur.io's page about `ur`, marked as projected | [SITE-7](#site-7) |
+| UI-133 | The Linux app's banner and install wizard for our service, and no password asked before the person's own press | [NOTICE-12](#notice-12) |
+| UI-134 | A stopped answer from a private model costs what was made | [MODEL-4](#model-4) |
+| UI-135 | A Team's access rules edited, and its own roles made, in every app | [TEAM-4](#team-4) |
+| UI-136 | A Team pays exactly the price shown at checkout | [PAY-6](#pay-6) |
+| UI-137 | A Team's own roles give chosen management rights, and never more than their holder has | [TEAM-4](#team-4) |
 
 **DESIGN-E2E-COVERAGE, Community's storage and clouds.**
 
@@ -3572,7 +3581,10 @@ has to work from every app, ur.io in the browser included (owner decision 1148).
 
 **Also:** The same first setup, from sign-up to a sent and a received mail, a Bot session and a stored file, with
 one app alone and no `ur login` anywhere: Android, iPhone, Windows, Linux, ur.io in a browser, and `ur` (UI-123; not built
-yet). The mail goes to an outside address, and the phone or the browser proves it itself (UI-127; not built yet). The api answers with another genesis than the network's: the phone refuses it. Enrollment is cut after each
+yet). On a computer that means each form of the app: Windows, both Mac apps, and the Linux app as a package, as AppImage and
+as Flatpak. Each runs the sidecar inside itself and starts no `ur` (UI-130; not joined yet). The mail goes to an outside
+address, and the phone or the browser proves it itself (UI-127), by the one method that every device uses (UI-129; neither is
+built yet). The api answers with another genesis than the network's: the phone refuses it. Enrollment is cut after each
 request and resumed: one client, one sidecar id. The key store loses its key: the app says so and offers recovery.
 
 If the answer to the request for a client is lost, the retry makes another client, and the first one stays unused until
@@ -4387,7 +4399,10 @@ A team writes who may reach what, checks the rule before saving, and a narrowed 
 - Cleo's denied flows end, the allowed ones don't blink, and a device acts on a grant within 5 s of it.
 - The server sees ids and no rule text, name, tag or group.
 
-**Also:** Two admins save at once: one wins and the other rebases. A removed admin's signature doesn't count.
+**Also:** Two admins save at once: one wins and the other rebases. A removed admin's signature doesn't count. Ana edits the
+rules and makes a role of the team's own in each app, and gives it to Cleo with a second signature where one is needed
+(UI-135; not built yet). The role holds one chosen management right: Cleo can use that one and no other, and can't give
+anybody, Cleo included, a right that Cleo doesn't have (UI-137; not built yet).
 
 *Uses* sdk: `GetApprovals`, `GetSockets`; CLI: `ur acl push`, `ur acl test`, `ur acl log`, `ur admin`,
 `ur admin scopes`, `ur admin versioning`; MCP: `acl_check`, `acl_grants`; services: api, evs, sockets, tlsedge,
@@ -5688,7 +5703,9 @@ A person picks a model that runs in a TEE: their own device checks the hardware 
   share none, and no one derives it.
 
 **Also:** The collateral is older than the policy allows. A relay swaps the key mid-stream. The provider streams past
-the hold.
+the hold. Dana stops an answer halfway: the charge is the provider's final count, awaited within the call's deadline, and the
+app says that a stopped answer still costs money (UI-134; not built yet). An app changed to cut each answer off just before
+its end pays the same.
 
 *Uses* sdk: `Models` (SetSettings), `NewHarness`, `Disclosures`; CLI: `ur models set --tee-only on`, `ur models`,
 `ur models settings`; services: compute, api; outside: FakeInferenceProvider's TEE half, FakeTeeEvidence.
@@ -6161,7 +6178,8 @@ A person moves between Community, Pro and Team, adds seats, meets the limits, an
   network.
 - Only active people take a seat, and a read-only person is free.
 
-**Also:** The store and Stripe both bill. The last seat's person is removed. Two admins add seats at once.
+**Also:** The store and Stripe both bill. The last seat's person is removed. Two admins add seats at once. At checkout on
+ur.io the amount beside "Charged now" is the price shown, with no tax on top (UI-136).
 
 *Uses* sdk: `GetApprovals`; services: api, quota, taskworker, tlsedge, dns, evs; outside: FakeStores.
 
@@ -7376,6 +7394,8 @@ accident.
 - A reply wakes the phone without content and wakes the agent once, within its limits, tainting only when read.
 
 **Also:** Qualify the support service separately. Repeat with optional model triage. The workspace names a new model provider: every message stops until Sam accepts again. Sam turns agents off.
+A person whose set-up of Burner or Bot fails writes through the feedback form instead, which needs no sidecar: our support
+agent finds the text, and the page says that it goes to the team and that an answer needs an email address (UI-131).
 
 *Uses* sdk: `Support`, `AckDisclosure`, `GetApprovals`, `AddEventListener`; CLI: `ur support`, `ur support send`,
 `ur support show`, `ur support watch`, `ur support logs`, `ur support export`, `ur support delete`,
@@ -7579,9 +7599,9 @@ UI-47, CO-77, CO-89, CO-108*
 A developer opens ur.io/cli and reads how sidecar gets more from their AI, its one number labeled projected until the
 bench measures it, then follows a box to the docs.
 
-The page holds back its number, "Zero waits", "No work left behind" and "Secrets stay secret", each by a switch of its
-own, until they are proven (DESIGN-UI.md D-UI-105). This test turns the switches on, and also checks that a point whose
-switch is off doesn't show.
+The page shows its number as projected (UI-132). It holds back "Zero waits", "No work left behind" and "Secrets stay
+secret", each by a switch of its own, until they are proven (DESIGN-UI.md D-UI-105). This test turns the switches on, and
+also checks that a point whose switch is off doesn't show.
 
 **Who:** a visitor's browser, ur.io from the stack, the stack release's projections file, the bench's published
 results (none, then one).
@@ -22766,6 +22786,7 @@ model that caches by itself.
 4. On one computer alone, in the desktop app and with `ur` (UI-126; not built yet), an agent there asks. The person approves with the computer's unlock, whose prompt names the request, the agent and a short code. The agent's next request asks again. Without the unlock nothing is approved, and in a team whose admin turned this off the request waits for another device.
 5. A request too long for the screen ends in "More below", and Approve does nothing until its end was on screen (D-UI-130; not built yet). A short one can be approved at once. The same holds for Yes, Allow, "Send anyway" and "Use the recommended answer"; Deny, No and "Don't send" work from the start.
 6. With the device in another language than English, the title, the lines, the warnings, the reasons and what approving does are in that language, and the command or address is as the agent wrote it (D-UI-136; not built yet). "Full text" opens the English text and says nothing that the page didn't. A request that can't be approved here says why where Approve would stand. A note this app doesn't know shows its English text.
+7. The Linux app runs where our service isn't installed (UI-133; not built yet). A banner says so, and pressing it opens the install wizard. An act that needs the service brings the same words up as a dialog. Nothing asks for a password before the person presses Install, and nothing that an agent does brings up a password prompt. Once the service is installed, the banner is gone and the act works.
 
 <a id="notice-13"></a>
 

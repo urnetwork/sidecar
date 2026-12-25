@@ -20622,8 +20622,10 @@ multi-use    a decision with uses > 1 binds a template, a CanonicalAction with s
              daemon-built fields, and the approver signs that count as uses: an app's Decide (§18.5) approves
              the request as shown, and ur approve --uses defaults to it, another count refused or narrowed as
              before, above 1 only for a template and never above the request's; the field is
-             ApprovalRequest.uses = 18 at the request's default version 2. The sole exception is version 3
-             (QD-2011), with the same fields and exactly one use, when a person opts in to completing a
+             ApprovalRequest.uses = 18 at the request's default version 2. Version 4 has the same fields and
+             names in earlier (19) an act that the run began and that may already have been done: only a
+             person's answer to a request that names it lets the new act go. Version 3
+             (QD-2011) has version 2's fields and exactly one use, when a person opts in to completing a
              mail send or creating a personal address on approval. No group, template, agent or run qualifies.
              The trusted display says before approval that approving sends the message or creates the address.
              Only the live action on the requesting device may spend that device or presence decision, once.
@@ -21412,7 +21414,9 @@ message ApprovalRequest {                   // body of an approval entry
   string summary = 7;                       // agent text, shown as untrusted
   uint32 risk = 8;                          // SidecarRisk: 1 normal for every action (owner decision 279)
   bytes requester_sidecar_id = 9; bool tainted = 10; repeated bytes approvers = 11; int64 not_after_millis = 12;
-  uint32 version = 13;                      // 1, or 2, which adds uses (18) and always sets it; an approver
+  uint32 version = 13;                      // 1; 2, which adds uses (18) and always sets it; 3, 2's fields for
+                                            // a mail or an address that a person's yes completes (QD-2011); 4,
+                                            // 2's fields and earlier (19), which it always sets; an approver
                                             // that does not know a version refuses it (owner decision 574)
   uint32 local_port = 14; int32 weight = 15; repeated string alpn = 16;  // daemon-built and rendered by
                                             // approvers, under request_sha256: the local port a socket_listen,
@@ -21426,6 +21430,23 @@ message ApprovalRequest {                   // body of an approval entry
                                             // as ApprovalDecision.uses, or for a template a smaller count of 2
                                             // or more, never a larger one; a version-1 request sets none
                                             // (16.6's multi-use row; owner decision 574)
+  ApprovalEarlierAct earlier = 19;          // version 4's: an act that the same run began, and that may already
+                                            // have been done, daemon-built and rendered as the fields above are
+}
+// An act of the same kind as the request's, which its run began and whose outcome isn't known
+// (DESIGN-COMPUTE.md §7.10). It names no text of that act: the run keeps none.
+message ApprovalEarlierAct {
+  bytes sidecar_id = 1;                     // the device that began it, or may have
+  int64 began_millis = 2;                   // when it began, 0 with evidence device_away
+  uint32 evidence = 3;                      // ApprovalEarlierEvidence
+  bool same = 4;                            // it is the request's action to the byte, and not only of its kind
+}
+enum ApprovalEarlierEvidence {
+  APPROVAL_EARLIER_EVIDENCE_UNSPECIFIED = 0;
+  APPROVAL_EARLIER_EVIDENCE_NO_RESULT = 1;  // the act's result isn't in the run's record
+  APPROVAL_EARLIER_EVIDENCE_UNCERTAIN = 2;  // it ended without an answer that says whether it was done
+  APPROVAL_EARLIER_EVIDENCE_DEVICE_AWAY = 3;  // the device didn't give the session up, so any act may be missing
+  APPROVAL_EARLIER_EVIDENCE_DONE = 4;       // it was done, and the run that asks learned of it only later
 }
 message ApprovalDecision {                  // inside §6 Signed, purpose approval; holds no run or agent id
   bytes approval_id = 1;
@@ -21507,6 +21528,8 @@ enum SidecarActionKind {                    // §5.4's order, new kinds appendin
   SIDECAR_ACTION_KIND_MAIL_UNSUBSCRIBE = 30;   // §15.9's confirmed one-click unsubscribe (QD-1753, QD-1861)
   SIDECAR_ACTION_KIND_DELIVERY_REVIEW = 31;   // DESIGN-COMPUTE.md §49.8, QD-1675, QD-1923
   SIDECAR_ACTION_KIND_THREADS_FINISH = 32;    // DESIGN-COMPUTE.md §36.12, QD-1923
+  SIDECAR_ACTION_KIND_GIT_REPOSITORY_USE = 33;  // an agent's use of an outside repository (DESIGN-COMPUTE.md §57.3)
+  SIDECAR_ACTION_KIND_GIT_PUSH = 34;          // one push to an outside git host (DESIGN-COMPUTE.md §57.3)
 }
 enum SidecarRisk { SIDECAR_RISK_UNSPECIFIED = 0; SIDECAR_RISK_NORMAL = 1; SIDECAR_RISK_HIGH = 2; }
 enum ApprovalVerdict { APPROVAL_VERDICT_UNSPECIFIED = 0; APPROVAL_VERDICT_APPROVE = 1; APPROVAL_VERDICT_DENY = 2; }
