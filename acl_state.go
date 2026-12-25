@@ -586,6 +586,9 @@ func (self *AclState) indexRules() error {
 				return err
 			}
 		}
+		if err := self.classifyEnclaveShapes(rule, fmt.Sprintf("rules[%d]", i)); err != nil {
+			return err
+		}
 		for j, via := range row.GetVia() {
 			if err := self.classifyVia(rule, via, fmt.Sprintf("rules[%d].via[%d]", i, j)); err != nil {
 				return err

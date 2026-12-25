@@ -16,9 +16,10 @@
 //	          {migration_id}, approve {migration_id} (the inventory's review) and resolve {migration_id, repo_id,
 //	          resolution} or {clash_id, resolution} run as jobs, answered at once with the record as it stands, the run
 //	          going on under the store's lifetime and ending at its close as a kill would, the next call resuming it
-//	          from the record; pause {migration_id} answers its record, that of a move paused already too; move {move}
-//	          records a store move the driver asked of this holder (ProposeStoreMove's). An act that comes again is
-//	          answered with the record as it stands
+//	          from the record; pause {migration_id} answers its record, that of a move paused already too, and where an
+//	          act before it is about to run that move again it stops that run, or is refused as "state" until there is
+//	          one; move {move} records a store move the driver asked of this holder (ProposeStoreMove's). An act that
+//	          comes again is answered with the record as it stands
 //	answers   200 {migrations} or {migration}, or {refusal} naming the engine's refusal: refused, unknown, state,
 //	          running, incomplete, clash_open, clash_choice, not_held, destination, invalid; the driver's client turns
 //	          each back into the engine's error, so a remote act fails as a local one does
@@ -134,6 +135,8 @@ type storageMigrateDriverRoute struct {
 	// the acts taken, the newest last, and how many are kept
 	actIds   []Id
 	actCount int
+	// the jobs under way of each migration
+	jobCounts map[Id]int
 }
 
 // Whether the act of call was taken already. A call whose answer was lost comes again (askStoreAgain), perhaps after
@@ -314,12 +317,14 @@ func (self *storageMigrateDriverRoute) serve(ctx context.Context, engine *Storag
 	}
 	switch call.Method {
 	case StorageMigrateDriverPause:
-		if migration.State == SidecarMigrationPaused {
-			// as the person asked, perhaps by this very act, which a holder that restarted since knows no more
-			self.takeAct(call)
-			return answer, nil
-		}
 		migration, err := engine.Pause(migrationId, SidecarActConfirmed)
+		if errors.Is(err, ErrStorageMigrationState) && !self.jobUnderWay(migrationId) {
+			// one that is paused stands as the person asked, perhaps by this very act, which a holder that restarted since
+			// knows no more. A job that has yet to start its run would run it on, so the pause is refused then
+			if standing, standingErr := engine.Get(migrationId); standingErr == nil && standing.State == SidecarMigrationPaused {
+				migration, err = standing, nil
+			}
+		}
 		if err == nil {
 			// a refusal is told again
 			self.takeAct(call)
@@ -378,12 +383,37 @@ func (self *storageMigrateDriverRoute) job(call *StorageMigrateDriverRequest, ac
 	if !self.takeAct(call) {
 		return
 	}
+	self.countJob(call.MigrationId, 1)
 	self.jobs.Add(1)
 	leave := sync.OnceFunc(self.jobs.Done)
 	go func() {
 		defer leave()
+		defer self.countJob(call.MigrationId, -1)
 		act(context.WithValue(self.ctx, storageMigrateDriverJobKey{}, leave))
 	}()
+}
+
+// Counts a job of migrationId's that begins, 1, or ended, -1. Nothing for a job of no migration.
+func (self *storageMigrateDriverRoute) countJob(migrationId *Id, change int) {
+	if migrationId == nil {
+		return
+	}
+	self.actLock.Lock()
+	defer self.actLock.Unlock()
+	if self.jobCounts == nil {
+		self.jobCounts = map[Id]int{}
+	}
+	self.jobCounts[*migrationId] += change
+	if self.jobCounts[*migrationId] == 0 {
+		delete(self.jobCounts, *migrationId)
+	}
+}
+
+// Whether a job of the migration's is under way: its run has yet to start, goes on, or has just ended.
+func (self *storageMigrateDriverRoute) jobUnderWay(migrationId Id) bool {
+	self.actLock.Lock()
+	defer self.actLock.Unlock()
+	return 0 < self.jobCounts[migrationId]
 }
 
 // Under this key a job's context holds the function that ends its route's wait for it.

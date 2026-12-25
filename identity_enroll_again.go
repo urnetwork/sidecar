@@ -1,3 +1,5 @@
+//go:build !ios_extension
+
 // A first enrollment's mint and its bind, each asked again while api does not answer it (§7.8).
 //
 // The mint spends one of the auth key's uses, and most keys have one: a code scanned from a screen, a cloud VM's first

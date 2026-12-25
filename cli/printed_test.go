@@ -45,6 +45,7 @@ func TestATypedNameIsTheOneShown(t *testing.T) {
 		"team/a\nteam/plan.md": `"team/a\nteam/plan.md"`,
 		"team/\u202eplan.md":   `"team/\u202eplan.md"`,
 		"team/plan.md ":        `"team/plan.md "`,
+		"\"a\\x1b\"":           `"\"a\\x1b\""`,
 		"":                     `""`,
 	} {
 		if shown := urTypedName(name); shown != want {

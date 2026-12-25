@@ -75,6 +75,9 @@ type AgentsClientArgs struct {
 	AgentId func(label string) (Id, error)
 	// Whether AgentRevoke tombstoned an agent's subkey on this sidecar (Sidecar.AgentRevoked): its card retires.
 	AgentRevoked func(agentId Id) (bool, error)
+	// This device's clock against api's (Sidecar.DeviceClockSkew), beside the measure a daemon installs for its process,
+	// which an app has none of: no card retires for idleness while either is wrong. Nil measures nothing.
+	ClockSkew func() DeviceClockSkew
 	// The client name the config gives a sidecar, "" for none (§7.7): a view's host.
 	HostName func(sidecarId Id) string
 	// Nil where the network's agent_repos feature is on; else the prompt's *AuthFeatureRequiredError
@@ -259,6 +262,7 @@ func newSidecarAgents(sidecar *Sidecar) (*AgentsClient, error) {
 		},
 		AgentId:      sidecar.ResolveAgentId,
 		AgentRevoked: sidecar.AgentRevoked,
+		ClockSkew:    sidecar.DeviceClockSkew,
 		HostName:     agentsHostNames(sidecar),
 		FeatureCheck: func() error {
 			return sidecar.CheckAuthFeature(AuthFeatureAgentRepos)
@@ -815,6 +819,13 @@ func (self *AgentsClient) writeCard(ctx context.Context, place *agentsPlace, car
 func agentsWriteConflict(err error) bool {
 	var conflict *EvsPathConflictError
 	return errors.Is(err, ErrEvsPathMoved) || errors.As(err, &conflict)
+}
+
+// Whether evs refused a write of path over something beside it alone, such as a directory another writer began at the
+// same moment (evs_write.go): that says nothing of path, and where nothing stands there the write may be made again.
+func agentsWriteConflictBeside(err error, path string) bool {
+	var conflict *EvsPathConflictError
+	return errors.As(err, &conflict) && !slices.Contains(conflict.Paths, path)
 }
 
 // Retires the card at name (§20.5): its own writer's act, or for a card idle past SkillSettings.RetireAfterIdle any

@@ -334,23 +334,6 @@ func (self *CaseClose) GuardStores(name string, families []*CaseRedisFamily, rea
 			return nil, errors.New("no store to read")
 		}
 		reading := NewCaseReading()
-		objectCount := 0
-		if stores.Blobs != nil {
-			clusters, err := schemaGuardClusters(stores.Blobs)
-			if err != nil {
-				return nil, err
-			}
-			for _, cluster := range clusters {
-				if err := schemaGuardListKeys(inspect, cluster, "", guard.settings.ListPageCount, func(key string) { objectCount += 1 }); err != nil {
-					return nil, fmt.Errorf("cluster %s does not list: %w", cluster.ClusterId(), err)
-				}
-			}
-			if objectCount == 0 && self.settings.NoObjectsReason != "" {
-				reading.Note("no objects", self.settings.NoObjectsReason)
-			} else {
-				reading.Looked("objects", objectCount)
-			}
-		}
 		reading.Looked("Redis keys", len(stores.RedisKeys))
 		for _, family := range families {
 			if problem := family.problem(guard); problem != "" {
@@ -370,11 +353,18 @@ func (self *CaseClose) GuardStores(name string, families []*CaseRedisFamily, rea
 			}
 			return true
 		})
-		findings := []string{}
+		findings, objectCount := []string{}, 0
 		if listed.Blobs != nil || 0 < len(listed.RedisKeys) || len(stores.RedisKeys) == 0 {
-			if findings, err = guard.CheckStores(inspect, &listed); err != nil {
+			if findings, objectCount, err = guard.checkStores(inspect, &listed); err != nil {
 				return nil, err
 			}
+		}
+		switch {
+		case stores.Blobs == nil:
+		case objectCount == 0 && self.settings.NoObjectsReason != "":
+			reading.Note("no objects", self.settings.NoObjectsReason)
+		default:
+			reading.Looked("objects", objectCount)
 		}
 		if 0 < len(communities) {
 			reading.Note("Community networks", fmt.Sprint(len(communities)))

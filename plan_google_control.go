@@ -135,7 +135,7 @@ func (self *Sidecar) RunGooglePlanTask(ctx context.Context, task *GooglePlanTask
 	if err != nil {
 		return nil, err
 	}
-	if err := offer.eligible(self.clock.Now(), definition.LeastVersion, DefaultGooglePlanSettings()); err != nil {
+	if err := offer.eligible(self.statementTime(), definition.LeastVersion, DefaultGooglePlanSettings()); err != nil {
 		return nil, err
 	}
 	name, err := googlePlanSelection(offer, task)
@@ -175,7 +175,7 @@ func (self *Sidecar) googlePlanViews(ctx context.Context) []*PlanView {
 	if err != nil {
 		return nil
 	}
-	now, settings := self.clock.Now(), DefaultGooglePlanSettings()
+	now, settings := self.statementTime(), DefaultGooglePlanSettings()
 	views := []*PlanView{}
 	for _, offer := range offers {
 		if offer == nil || offer.Session != GooglePlanSession || offer.age(now) >= settings.DropAfter {

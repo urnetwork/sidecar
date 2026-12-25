@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -210,6 +211,19 @@ func (self *testAgentsRepoAs) List(ctx context.Context, args *EvsReadArgs) (*Evs
 	}
 	slices.SortFunc(listing.Entries, func(a *EvsListEntry, b *EvsListEntry) int { return bytes.Compare(a.Name, b.Name) })
 	return listing, nil
+}
+
+// What a write is answered where evs refuses it over a directory another writer began at the same moment, naming none of
+// the paths written.
+var errTestAgentsDirectory = &EvsPathConflictError{
+	Refusal: &EvsError{Status: http.StatusConflict, Code: protocol.EvsRefusalCode_EVS_REFUSAL_PATH_CONFLICT}, Paths: []string{},
+}
+
+// Has the world's next writeCount writes refused so.
+func (self *testAgentCardsWorld) refuseOverDirectory(writeCount int) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.nextWriteErrs = slices.Repeat([]error{errTestAgentsDirectory}, writeCount)
 }
 
 // The world's clock, which moves only when the test sets it.
