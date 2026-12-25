@@ -129,12 +129,6 @@ replace github.com/urnetwork/quic-go => ../../quic-go
 
 replace gvisor.dev/gvisor => ../../gvisor
 
-// gnark's go.mod names this tool, and nothing here builds it. Its module cannot be
-// fetched, from the proxy or its origin, so go list -m all could not load the complete
-// graph. A dependency's exclude does not reach this module, so each main module that
-// reaches gnark repeats this one.
-exclude github.com/consensys/gnark-solidity-checker v0.2.0
-
 // D-MAIL-3's go-smtp fork and plan-MAIL-mox-subset's mox subset, which every module that links the
 // root repeats, since Go does not inherit a replace (QD-193; third_party/*/URNETWORK.md).
 replace github.com/emersion/go-smtp => ../third_party/go-smtp
