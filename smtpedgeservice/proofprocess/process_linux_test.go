@@ -155,10 +155,10 @@ func TestCheckThatDoesNotAnswerIsUnchecked(t *testing.T) {
 }
 
 func TestCheckRunsUnderItsLimits(t *testing.T) {
-	// 5 s, and 5 µs for each of 2^20 bits, rounded up to whole seconds
+	// 5 s, and 5 µs for each octet of a 1 MiB proof, rounded up to whole seconds
 	checker := newTestChecker(func(settings *Settings) { settings.MemoryMaxByteCount = 200 * 1024 * 1024 })
 	want := fmt.Sprintf("limits 0/0 0/0 32/32 11/11 %d/%d 1000 GOMAXPROCS=1,GOTRACEBACK=none 1", 200*1024*1024, 200*1024*1024)
-	if err := checker.Check(context.Background(), []byte(want), nil); err != nil {
+	if err := checker.Check(context.Background(), []byte(want), make([]byte, 1024*1024)); err != nil {
 		t.Fatalf("the child's limits are not %q: %v", want, err)
 	}
 	if err := newTestChecker(nil).Check(context.Background(), []byte("write "+t.TempDir()), nil); !errors.Is(err, ErrProofRefused) {

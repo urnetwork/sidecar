@@ -268,7 +268,7 @@ func (self *testSendEdgeWorld) addNetwork(sidecarId sidecar.Id) sidecar.Id {
 	self.edgeHost.Abuse.Set(connect.Id(networkId), sidecar.AbuseStandingStandard, true)
 	self.edgeHost.Quota.SetLimits(connect.Id(networkId), limits)
 	self.edgeHost.Quota.SetBalance(connect.Id(networkId), 1024*1024*1024)
-	self.edgeHost.Gates.OpenService(sidecar.ServiceGateSmtpedge, connect.Id(networkId))
+	self.edgeHost.Gates.AddServiceNetworks(sidecar.ServiceGateSmtpedge, connect.Id(networkId))
 	// the send world has one zone, so every network has its label
 	self.gate.SetFacts(networkId, &smtpedgeservice.SmtpGateFacts{
 		MailEnableTime: self.sends.Clock.Now().Add(-48 * time.Hour), Label: testSendLabel, ReportToken: testSendReportToken, Limits: limits,
