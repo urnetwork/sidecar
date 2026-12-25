@@ -66,9 +66,12 @@ func threadAttachedTarget(v *ThreadVersion) (attachedFinishTarget, error) {
 		return none, ErrThreadFolderRefused
 	}
 	repo := row.Where.Repository
+	if row.Where.Worktree != "" && row.Where.Worktree != repo {
+		// a session saves what is in the repository's own folder, and not what a linked worktree holds
+		return none, errThreadContainerBranch
+	}
 	relative, err := filepath.Rel(folder, repo)
-	if err != nil || !filepath.IsLocal(relative) || !filepath.IsAbs(repo) || filepath.Clean(repo) != repo ||
-		row.Where.Worktree != "" && row.Where.Worktree != repo {
+	if err != nil || !filepath.IsLocal(relative) || !filepath.IsAbs(repo) || filepath.Clean(repo) != repo {
 		return none, ErrThreadFolderRefused
 	}
 	return attachedFinishTarget{Thread: row.Id, Version: v.EntryId, Device: v.WriterSidecarId, Harness: source.Harness, Session: source.Session, Repository: repo}, nil
