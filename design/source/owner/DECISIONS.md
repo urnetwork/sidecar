@@ -8076,7 +8076,8 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
     - Answer: It asks for an update, keeps the last policy that it could read, and still applies removals.
     - So the Team’s switch for approvals by a computer’s unlock (1209) needs no authorization feature: no released version reads the policy.
-    - Not joined yet (2026-12-24).
+    - The app says that it needs an update, as for a feature it lacks (1264).
+    - Written, not joined yet (2026-12-25).
 
 1248. **Does a repair to the core need a push of its own before the release?**
     - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
@@ -8323,7 +8324,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Answer: Yes. An admin can give such a role chosen management rights. Nobody may use them to get more rights than they have.
     - The release waits for it, and for a separate reading of every place where a right is checked.
     - It carries out 909 and 911, and changes DESIGN-UI.md’s D-UI-66.
-    - Not built yet, and its form in the signed records isn’t settled (2026-12-24).
+    - Its form in the signed records is settled: a statement of its own in the log, behind the feature `team_roles` (§7.5, §7.9). Its code is being built (2026-12-25).
 
 1291. **May a person tune a model on another computer of theirs?**
     - Statement: the owner was not asked this one. The lead took it on 2026-12-24 and the owner can change it.
