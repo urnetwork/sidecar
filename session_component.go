@@ -68,24 +68,27 @@ func init() {
 	}
 	registerComputeComponent(sessionComponentName, func(sidecar *Sidecar) (*sidecarSession, error) {
 		return &sidecarSession{sidecar: sidecar}, nil
-	}, func(component *sidecarSession) {
-		removeStore := func() func() {
-			component.stateLock.Lock()
-			defer component.stateLock.Unlock()
-			component.closed = true
-			if component.stopTick != nil {
-				component.stopTick()
-				component.stopTick = nil
-			}
-			if component.cancelTick != nil {
-				component.cancelTick()
-			}
-			return component.removeStore
-		}()
-		if removeStore != nil {
-			removeStore()
+	}, (*sidecarSession).close)
+}
+
+// Ends the caps' checks, the one under way too.
+func (self *sidecarSession) close() {
+	removeStore := func() func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.closed = true
+		if self.stopTick != nil {
+			self.stopTick()
+			self.stopTick = nil
 		}
-	})
+		if self.cancelTick != nil {
+			self.cancelTick()
+		}
+		return self.removeStore
+	}()
+	if removeStore != nil {
+		removeStore()
+	}
 }
 
 // The network's session journal: built at the first call from its record, its spool's redactor, its settings and the
@@ -253,9 +256,16 @@ func (self *sidecarSession) armTickWithLock(clock Clock, settings *SessionSettin
 		storage := func() *SessionStorage {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
+			if self.closed {
+				return nil
+			}
 			self.cancelTick = cancel
 			return self.storage
 		}()
+		if storage == nil {
+			// the component closed as this check fell due, and nothing is left that would end it
+			return
+		}
 		_, err := storage.Tick(ctx)
 		left := ctx.Err() != nil
 		if err != nil && !left {

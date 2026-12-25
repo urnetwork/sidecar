@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The sessions an attached harness starts beside the open one: which start, which wait and which queue.
+
 import (
 	"context"
 	"errors"

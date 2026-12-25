@@ -277,7 +277,7 @@ func (self *FakePlanIssuer) AddPerson(name string) error {
 	return self.oauth.AddUser(&FakeOauthUserArgs{Name: name})
 }
 
-// SetVisitor names the person at the browser. A registration that names no person, as the product's never does, is
+// Names the person at the browser. A registration that names no person, as the product's never does, is
 // theirs from here on.
 func (self *FakePlanIssuer) SetVisitor(person string) error {
 	self.oauth.stateLock.Lock()
@@ -289,7 +289,7 @@ func (self *FakePlanIssuer) SetVisitor(person string) error {
 	return nil
 }
 
-// Oauth is the issuer's token half: its grants, every token presented to it, and the stops a lost answer needs.
+// The issuer's token half: its grants, every token presented to it, and the stops a lost answer needs.
 func (self *FakePlanIssuer) Oauth() *FakeOauthIssuer {
 	return self.oauth
 }

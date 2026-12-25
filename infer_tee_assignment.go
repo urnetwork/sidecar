@@ -115,7 +115,7 @@ func (self *inferTeeAssignments) current(scope *inferTeeScope, now time.Time) *i
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	assigned := self.assigned[inferTeeAssignmentKeyOf(scope)]
-	if assigned == nil || !now.Before(assigned.assignment.read.Add(self.settings.AssignmentMaxAge)) {
+	if assigned == nil || !clockBeforeEnd(now, assigned.assignment.read.Add(self.settings.AssignmentMaxAge)) {
 		return nil
 	}
 	return assigned.assignment

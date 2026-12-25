@@ -190,6 +190,8 @@ type CloudGcpSettings struct {
 	// The most bytes one answer may hold; a longer one is refused whole. A serial port page is at most 1 MiB of text,
 	// which JSON may escape to six bytes a character.
 	ResponseMaxByteCount int64
+	// The most bytes of Google's own words for why a VM stopped that a status carries: 256. Longer words are left out.
+	ReasonMaxByteCount int
 	// The most serial port pages one console read takes before it is refused whole.
 	SerialPageMaxCount int
 	// The most projects the setup sign-in lists for the person to choose from.
@@ -264,6 +266,7 @@ func DefaultCloudGcpSettings() *CloudGcpSettings {
 		OperationPollMaxCount:      300,
 		RequestTimeout:             60 * time.Second,
 		ResponseMaxByteCount:       8 * 1024 * 1024,
+		ReasonMaxByteCount:         256,
 		SerialPageMaxCount:         64,
 		ProjectListMaxCount:        1000,
 		ProjectBillingReadMaxCount: 25,

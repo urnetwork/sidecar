@@ -588,6 +588,9 @@ func (self *approvalComputeRenderer) meaning(args *ApprovalComputeRenderArgs) st
 		budget := action.GetBudget()
 		whose := "a budget"
 		switch {
+		case len(budget.GetAgentId()) != 0 && len(detail.GetGrantId()) != 0:
+			whose = "gateway grant " + hex.EncodeToString(detail.GetGrantId()) + "'s budget, and that of its agent " +
+				hex.EncodeToString(budget.GetAgentId()) + ","
 		case len(budget.GetAgentId()) != 0:
 			whose = "agent " + hex.EncodeToString(budget.GetAgentId()) + "'s budget"
 		case len(detail.GetGrantId()) != 0:

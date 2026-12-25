@@ -203,7 +203,7 @@ func (self *inferTeePins) takeAhead(key inferTeePinKey, scope *inferTeeScope, no
 	ahead := pin.ahead
 	pin.ahead = nil
 	invocation := ahead.invocation
-	if !ahead.scope.same(scope) || invocation == nil || !now.Before(invocation.expires) || invocation.selection == nil ||
+	if !ahead.scope.same(scope) || invocation == nil || !clockBeforeEnd(now, invocation.expires) || invocation.selection == nil ||
 		!invocation.selection.covered(now) {
 		return nil
 	}

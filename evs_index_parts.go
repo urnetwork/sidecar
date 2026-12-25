@@ -15,8 +15,10 @@
 //	          which drops it from the set in the same push by raising listed_since past its epoch, as any complete
 //	          erasure goes. So the set holds one part of an erasure at a time, and never none before the last
 //	resume    from evs's state alone. The part the set lists is where the erasure stands; where another erasure's CUT
-//	          dropped a complete one, the ERASE that said it complete stands for it (indexEraseParts). ERASEs of the
-//	          erasure's own open it again, as a late copy's does, and what its parts said before counts no more
+//	          dropped a complete one, the ERASE that said it complete stands for it (indexEraseParts). An ERASE of the
+//	          erasure's own that takes more opens it again, as a late copy's does, and what its parts said before counts
+//	          no more. It carries the erasure's note. One of the keys of its index files carries it only where it says
+//	          complete, so a rewrite that waits half way leaves the parts before it ended
 //	two       a device that meets a part it did not end takes that part up, and lists a document the parts before passed by
 //	          where the index still holds it. Two that race find each other's CUT by the
 //	          epoch's 409, and a CUT that would leave out a part nobody showed ended takes its documents along, so none is
@@ -34,7 +36,6 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
-	"fmt"
 	"math"
 	"slices"
 
@@ -100,15 +101,18 @@ type indexErasePartProgress struct {
 	lastMs int64
 }
 
-// Reads the parts of erasureId from erases, every ERASE of the erasure ref, oldest first.
-func indexEraseParts[T any](erases []T, erasureId Id, read func(erase T) (id Id, complete bool, timeMs int64)) indexErasePartProgress {
+// Reads the parts of erasureId from erases, every ERASE of the erasure ref, oldest first. read gives an ERASE's erasure,
+// whether it says complete, whether it carries its caller's note and its time.
+func indexEraseParts[T any](erases []T, erasureId Id, read func(erase T) (id Id, complete bool, noted bool, timeMs int64)) indexErasePartProgress {
 	head := indexErasurePartHeadOf(erasureId)
 	parts := indexErasePartProgress{}
 	for _, erase := range erases {
-		id, complete, timeMs := read(erase)
+		id, complete, noted, timeMs := read(erase)
 		if id == erasureId && !complete {
-			// it took more: a part that ended before it listed none of that
-			parts.ended, parts.through = false, 0
+			if noted {
+				// it took more: a part that ended before it listed none of that
+				parts.ended, parts.through = false, 0
+			}
 			continue
 		}
 		through, ok := head.through(id)
@@ -352,7 +356,8 @@ func indexCompleteParts(erasureIds []Id, complete map[Id]bool) {
 
 // The doc_keys of the documents the index holds at its head whose stream is refId's and whose name begins with prefix,
 // by key: what a device lists of an erasure whose bodies no longer tell their names. fenced takes only versions of an
-// epoch below the head's, those written before the newest CUT. Fails closed where a file does not read.
+// epoch below the head's, those written before the newest CUT. Where a file does not read, those of the files that do
+// come beside errIndexDocumentsUnread, so its caller lists them and looks again.
 func (self *IndexEraser) DocumentsNamed(ctx context.Context, refId Id, prefix []byte, fenced bool) ([][indexIdByteCount]byte, error) {
 	for range self.settings.RewriteAttemptCount {
 		// a file collected under the read lists again
@@ -385,6 +390,7 @@ func (self *IndexEraser) documentsNamed(ctx context.Context, refId Id, prefix []
 			named[key] = true
 		}
 	}
+	unread := false
 	shards := func(viewShards []*indexViewShard) error {
 		for _, shard := range viewShards {
 			decoded, err := view.shard(ctx, shard)
@@ -392,7 +398,8 @@ func (self *IndexEraser) documentsNamed(ctx context.Context, refId Id, prefix []
 				return err
 			}
 			if decoded == nil {
-				return fmt.Errorf("%w: a shard", errIndexDocumentsUnread)
+				unread = true
+				continue
 			}
 			for _, document := range decoded.documents {
 				take(document.key, document.version, document.row)
@@ -422,5 +429,8 @@ func (self *IndexEraser) documentsNamed(ctx context.Context, refId Id, prefix []
 		keys = append(keys, key)
 	}
 	slices.SortFunc(keys, compareIndexKeys)
+	if unread || indexViewLacksDocuments(view) {
+		return keys, errIndexDocumentsUnread
+	}
 	return keys, nil
 }

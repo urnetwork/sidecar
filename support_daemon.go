@@ -329,7 +329,7 @@ func DaemonSupportConversationMethods() []*DaemonMethod {
 		}
 		args := &SupportReportArgs{Surface: surface, Code: params.Code, Host: daemonSupportLogHost()}
 		if surface != SupportSurfacePerson {
-			args.Sender, _ = agentOf(ctx, call, "ur support report")
+			args.Sender, args.Run = agentOf(ctx, call, "ur support report")
 		}
 		return answerOf(client, surface)(client.Report(ctx, args))
 	}

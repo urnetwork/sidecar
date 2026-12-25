@@ -290,7 +290,7 @@ func TestSignerGammaPolicyRotatesBeforeBackend(t *testing.T) {
 		err       error
 	}
 	done := make(chan result, 1)
-	binding.calls.lock.Lock()
+	binding.calls.stateLock.Lock()
 	go func() {
 		signature, err := signer.SignBtauth(context.Background(), provider, message)
 		done <- result{signature: signature, err: err}
@@ -299,10 +299,10 @@ func TestSignerGammaPolicyRotatesBeforeBackend(t *testing.T) {
 	case <-initialRead:
 		latest.Store(&nextPolicy)
 	case early := <-done:
-		binding.calls.lock.Unlock()
+		binding.calls.stateLock.Unlock()
 		t.Fatalf("signing finished before reading policy: %v", early.err)
 	}
-	binding.calls.lock.Unlock()
+	binding.calls.stateLock.Unlock()
 	got := <-done
 	if len(binding.calls.attempts) != 1 {
 		t.Fatal("the policy recheck did not follow a signing slot reservation")

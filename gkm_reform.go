@@ -756,7 +756,7 @@ func (self *gkmGroupManager) finishReformInFlow(ctx context.Context, record *gkm
 			return err
 		}
 	}
-	if err := self.runPendingInFlow(ctx); err != nil && !gkmLeafWaits(err) && !errors.Is(err, ErrGkmNotWriter) {
+	if err := self.runPendingInFlow(ctx, false); err != nil && !gkmLeafWaits(err) && !errors.Is(err, ErrGkmNotWriter) {
 		return err
 	}
 	return self.putReformRecord(nil)
