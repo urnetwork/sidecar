@@ -22,6 +22,7 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
+// A tree of text files, executable where a program would be: under bin/, and the setup script.
 func testImportText(files map[string]string) importTree {
 	tree := importTree{}
 	for name, text := range files {
@@ -30,6 +31,7 @@ func testImportText(files map[string]string) importTree {
 	return tree
 }
 
+// The least SKILL.md that reads as a skill.
 func testImportSkill(name string) string {
 	return "---\nname: " + name + "\n---\nFold a paper bird."
 }
@@ -250,6 +252,8 @@ func (self *testImportPrivateHost) ResolvePublicRef(ctx context.Context, reposit
 	return "", ErrProgramImportPrivate
 }
 
+// A private repository is refused in the import's own words. Only a 401, a 403 and a 404 read as private, and no
+// refusal repeats the host's answer.
 func TestProgramImportPrivateRepository(t *testing.T) {
 	host := &testImportPrivateHost{importFixture: testImportFixture(t)}
 	if _, err := DefaultProgramSettings().DetectProgramImport(t.Context(), host, host, "fixtures/folding", ProgramImportOptions{}); !errors.Is(err, ErrProgramImportPrivate) || err.Error() != "Only public repos for now" {

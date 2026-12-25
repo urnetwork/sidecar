@@ -13,7 +13,8 @@
 //	           the stack's trust store (cloud_key.go, cloud_ca.go); the invite erased once the call returns. Where the
 //	           person makes the stack in their console (AWS's quick-create link, CloudConsoleCreator), the step opens
 //	           that page as a sign-in and answers pending CloudPendingSignIn; the cloud's Return to the app ends the
-//	           sign-in, and the next create finds the stack
+//	           sign-in, and the next create finds the stack. While no VM of the stack stands, a create the cloud refused
+//	           and a page the person left are asked again as often as the person resumes, each with a fresh invite
 //	boot       the VM's boot line, `ur-cloud-v1 boot sidecar_id=<32 hex> safety=<60 digits>`, read from its serial
 //	           console (D-CORE-26); two different boot lines are refused; an invite that lapses before it is replaced
 //	           once, where the adapter can, and then CLOUD_ENROLL
@@ -725,8 +726,11 @@ func (self *cloudCreateRun) createStack(ctx context.Context, record *CloudStackR
 		return "", err
 	}
 	if found == nil {
-		// a resumed run lost its invite with its memory: a replacement is minted, within the count
+		// a resumed run lost its invite with its memory, and a refused create spent it: another is minted
 		if self.invite == nil || !self.wizard.args.Now().Before(self.invite.expiresAt) {
+			// The count bounds what one VM may let lapse, and no VM of this stack stands. Counted on, two refusals for a
+			// quota, or two console pages left unfinished, would end the stack for a VM that was never made.
+			record.InviteCount = 0
 			if err := self.mintInvite(ctx, record); err != nil {
 				return "", err
 			}

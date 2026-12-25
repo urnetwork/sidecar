@@ -20,8 +20,9 @@
 //  7. the nonce: within DirectNonceMaxSkew of the broker's clock (invalid, reason nonce), then unused under K_P in the
 //     last DirectNonceReuseWindow, taken here once (invalid, reason nonce_reused);
 //  8. a retry of the request, the same network's same request id: its earlier nonce's window must have passed (held,
-//     with the time it passes) and the provider's lookup must answer it unknown, which releases its hold; in progress or
-//     finished is invalid, reason served, and a lookup that fails capacity, reason lookup (§6.6's retries);
+//     with the time it passes) and the provider's lookup must answer it unknown, which releases its hold; in progress,
+//     finished or charged already is invalid, reason served, and a lookup that fails capacity, reason lookup (§6.6's
+//     retries);
 //  9. the settlement key (unavailable where the vault's file does not read);
 //  10. BAL's provider pause (§44.7), then its direct hold against the balance and a budget reservation
 //     up to the provider's costliest worst case in every applicable budget, the exposure rule, and the operation row
@@ -668,6 +669,10 @@ func (self *computeDirectAuthorize) retire(request *ComputeRequest, flights *com
 		return nil
 	}
 	record, found, err := flights.call(request.Ctx, earlierNonce)
+	if err == nil && !found {
+		// one whose lookups failed is pending, its hold as open as one in flight
+		record, found, err = flights.pendingCall(request.Ctx, earlierNonce)
+	}
 	if err != nil {
 		return NewComputeRefusal(ComputeRefusalUnavailable)
 	}
@@ -696,10 +701,17 @@ func (self *computeDirectAuthorize) retire(request *ComputeRequest, flights *com
 		if err != nil {
 			return NewComputeRefusal(ComputeRefusalUnavailable)
 		}
-		if _, err := self.ledger().Release(request.Ctx, networkId, opKey); err != nil {
+		state, err := self.ledger().Release(request.Ctx, networkId, opKey)
+		if err != nil {
 			return NewComputeRefusal(ComputeRefusalUnavailable)
 		}
+		if state != controller.ComputeReleaseReleased {
+			// a settlement charged it first, and its row may be booked and gone: the lookup is behind, or the provider
+			// has forgotten the call, and signing again would have the network pay for the request twice
+			return &ComputeRefusal{Code: ComputeRefusalInvalid, Reason: ComputeDirectInvalidServed}
+		}
 		flights.forget(request.Ctx, earlierNonce, networkId, call.requestId)
+		flights.forgetPending(request.Ctx, earlierNonce)
 		return nil
 	case ComputeUsageInProgress, ComputeUsageFinished:
 		return &ComputeRefusal{Code: ComputeRefusalInvalid, Reason: ComputeDirectInvalidServed}

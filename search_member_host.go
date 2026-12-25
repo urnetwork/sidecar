@@ -118,7 +118,7 @@ func (self *memberSearchHost) open() (*SearchEngine, error) {
 		return nil, err
 	}
 	settings := running.settings.Search
-	policy, err := NewSearchPolicy(&SearchPolicyArgs{Settings: settings, State: state, Clock: running.clock, Conditions: func() SearchConditions {
+	policy, err := NewSearchPolicy(&SearchPolicyArgs{Settings: settings, State: state, Clock: running.clock, AllCacheByteCount: running.SearchAllCacheByteCount, Conditions: func() SearchConditions {
 		conditions, _ := running.SearchConditions()
 		foreground, _ := running.SearchForeground()
 		return searchConditionsOf(conditions, foreground, settings.RemoteServe)
@@ -654,6 +654,19 @@ func (self *memberSearchSource) refs(repo *SearchScopeRepo, unrestricted bool, l
 	return out, nil
 }
 
+// Whether this device keeps the index's all synced now, by the policy and within its cap (§18.4's caps row): the bytes
+// are read only under one, and a cache that does not say them keeps none, since every byte fetched is paid for.
+func (self *memberSearchSource) keepsAll(repoId Id, indexId Id) bool {
+	byteCount := int64(0)
+	if 0 < self.policy.AllCacheByteCount() {
+		var err error
+		if byteCount, err = self.syncer.allByteCount(repoId, indexId); err != nil {
+			return false
+		}
+	}
+	return self.policy.KeepsAll(repoId, byteCount)
+}
+
 // Follow does no network work itself: a newly followed index is leased and synced in the background, and every later
 // round waits for a sync trigger. A verified cache manifest chooses index or scan.
 func (self *memberSearchSource) follow(repo *SearchScopeRepo, ref *SearchScopeRef) error {
@@ -668,7 +681,7 @@ func (self *memberSearchSource) follow(repo *SearchScopeRepo, ref *SearchScopeRe
 		source := &memberIndexSource{member: self, store: newIndexEvsStore(self.evs.Repo(repo.RepoId), []byte(ref.Name), ref.Companion), contentRef: indexId, kind: repo.Kind, nonWriter: nonWriter}
 		source.store.searchMetadata = nonWriter
 		err := self.syncer.Follow(&searchSyncRefArgs{repoId: repo.RepoId, refId: indexId, repoKind: repo.Kind, groupInbox: repo.GroupInbox, companion: ref.Companion, source: source, nonWriter: nonWriter, depositReceipt: deposit,
-			keepLatest: func() bool { return self.policy.KeepsLatest(repo.Kind) }, keepAll: func() bool { return self.policy.KeepsAll(repo.RepoId, 0) },
+			keepLatest: func() bool { return self.policy.KeepsLatest(repo.Kind) }, keepAll: func() bool { return self.keepsAll(repo.RepoId, indexId) },
 			mayErase: func(signer Id, when int64) bool {
 				state := self.state()
 				if state == nil {

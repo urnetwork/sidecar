@@ -11,7 +11,8 @@
 // Network or falls back to a Stream companion, since either rewrites it:
 //
 //	skip         an end is a platform client (urnetwork-edge) or the control id, or the network the rule reads has
-//	             no head row: today's path, untouched, class data (R-ACL-8)
+//	             no head row, or keeps its log in a local store while its head row still stands, as a downgrade does
+//	             until the grace pass reaches it (D-ACL-26): today's path, untouched, class data (R-ACL-8)
 //	Network a→b  both ends in one network with a head row:
 //	  hosted     a is §18's hosted device: refused (I-10)
 //	  self       a and b act as one subject (D-ACL-3): data, a subject reaching itself
@@ -456,6 +457,14 @@ func (self *AclContractGate) decide(request *AclContractRequest, now time.Time) 
 		return aclContractSkip(AclContractReasonNoHead)
 	}
 	snapshot, status := self.states.State(networkId)
+	if status == AclGateLocalStore {
+		// a downgrade the grace pass has not reached yet: the tier fact has put the network's policy with its devices
+		// already, while its head row still stands. It is judged as the networks the heads leave out are, on membership
+		// alone (D-ACL-26), or its devices would reach nothing until the pass. The load asked here takes a network that
+		// has just come back to api's log
+		self.states.Changed(networkId)
+		return aclContractSkip(AclContractReasonNoHead)
+	}
 	if status != AclGateLoaded || snapshot == nil || snapshot.Acl == nil {
 		self.states.Changed(networkId)
 		return aclContractRefuse(networkId, AclContractReasonNotLoaded, AclDecision{})

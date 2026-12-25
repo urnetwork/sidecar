@@ -34,7 +34,7 @@ func testInstallFile(t *testing.T, path, content string, mode os.FileMode) {
 // No host search paths, inherited configuration variables or ambient process ancestry.
 func testInstallBatch(t *testing.T, answers ...string) (*urCli, *testTty, string, string, map[string]string) {
 	t.Helper()
-	home, state := t.TempDir(), t.TempDir()
+	home, state := syncedTestDirectory(t), syncedTestDirectory(t)
 	cli, tty := newTestInstallHarnessCli(t, home, state, answers...)
 	env := map[string]string{"TERM": "dumb"}
 	cli.getenv = func(name string) string { return env[name] }
@@ -222,7 +222,7 @@ func TestInstallChecklistSetupStopsOnLogin(t *testing.T) {
 // A stable in-project link is written through its target. Swapping that link after the preview still refuses.
 func TestInstallChecklistProjectLink(t *testing.T) {
 	cli, _, _, _, _ := testInstallBatch(t, "y")
-	project := t.TempDir()
+	project := syncedTestDirectory(t)
 	cli.cwd = func() (string, error) { return project, nil }
 	target := filepath.Join(project, "settings")
 	testInstallFile(t, target, "# retained\n", 0o640)
@@ -327,7 +327,7 @@ func TestInstallChecklistHeadlessGateway(t *testing.T) {
 // The first project writer creates the shared directories. The second joins those exact directories.
 func TestInstallChecklistSharedProject(t *testing.T) {
 	cli, _, _, state, _ := testInstallBatch(t, "y")
-	project := t.TempDir()
+	project := syncedTestDirectory(t)
 	cli.cwd = func() (string, error) { return project, nil }
 	if code := cli.main(t.Context(), []string{"ur", "install", "claude", "codex", "grok", "--project"}); code != 0 {
 		t.Fatalf("shared project %d: %s", code, cli.stderr)

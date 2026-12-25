@@ -1,7 +1,9 @@
 // The drop-key route (D-KEYS-17; QD-156, QD-065): GET /gkm/repos/<id>/drop-key?since=<g>, which a depositor reads
 // under deposit, and r, rw and admin also reach (QD-177). gkm resolves the repo's newest GroupForm, so a depositor
 // needs no group id, and answers the newest GenRotates after since, at most 64 (§10.14), each the stored Signed bytes,
-// which a depositor verifies under the depositor rule (§10.5): gkm proves nothing by serving them.
+// which a depositor verifies under the depositor rule (§10.5): gkm proves nothing by serving them. With first=1 the 64
+// are the first after since instead: a depositor whose pin lies further back than one answer reaches chains from it page
+// by page, as a reader does over GET gen.
 //
 // The renewal duty (QD-065): a read whose newest GenRotate's drop key has under DropKeyRenewalWindow (7 days) left
 // before drop_not_after_ms hints pending to the repo's writers, at most once per DropKeyRenewalHintInterval (an hour)
@@ -34,13 +36,18 @@ func (self *GkmEngine) readSince(request *GkmRequest) (uint64, bool) {
 }
 
 // GET /gkm/repos/<id>/drop-key?since=<g>: a GkmGenerationsReply of the repo's newest group's GenRotates after g, the
-// newest 64 of them.
+// newest 64 of them, or with first=1 the first 64.
 func (self *GkmEngine) serveDropKey(request *GkmRequest) {
 	since, ok := self.readSince(request)
 	if !ok {
 		return
 	}
-	pinned, ok := request.pinnedRead(request.Http.URL.Query())
+	query := request.Http.URL.Query()
+	first, ok := request.readFlag(query, "first")
+	if !ok {
+		return
+	}
+	pinned, ok := request.pinnedRead(query)
 	if !ok || pinned && !request.checkRepoWhole() {
 		return
 	}
@@ -64,10 +71,15 @@ func (self *GkmEngine) serveDropKey(request *GkmRequest) {
 		self.answerStoreError(request, err)
 		return
 	}
-	if gkmDropKeyReplyMaxCount < len(generations) {
-		generations = generations[len(generations)-gkmDropKeyReplyMaxCount:]
+	served := generations
+	switch {
+	case len(generations) <= gkmDropKeyReplyMaxCount:
+	case first:
+		served = generations[:gkmDropKeyReplyMaxCount]
+	default:
+		served = generations[len(generations)-gkmDropKeyReplyMaxCount:]
 	}
-	signeds, err := self.readGenerations(request.Ctx, request.Cluster, groupId, generations)
+	signeds, err := self.readGenerations(request.Ctx, request.Cluster, groupId, served)
 	if err != nil {
 		self.answerStoreError(request, err)
 		return

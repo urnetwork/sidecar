@@ -8,6 +8,7 @@ package sidecar_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"errors"
 	mathrand "math/rand/v2"
@@ -403,6 +404,52 @@ func TestRedactionShareReadsTheVaultAgain(t *testing.T) {
 			t.Errorf("%s after the last read the desktop lists %d values, want %d", look.wait, len(entries), look.count)
 		}
 	}
+}
+
+// Who waits for what the person decided on another device has the vault read before its interval ends. A read of a moment
+// ago is enough, and with no pass to read it nothing is waited for.
+func TestRedactionShareIsAwaited(t *testing.T) {
+	world := newTestRecordWorld(t)
+	phone, laptop := world.shareDevice(1, nil), world.shareDevice(2, nil)
+	laptop.step()
+	phone.seal("the deploy key is "+testShareToken(6)+" for now", sidecar.NewId())
+	phone.decide(sidecar.RedactionAnswerRedact)
+	if err := laptop.list.JoinKeysForTest(phone.list); err != nil {
+		t.Fatal(err)
+	}
+	phone.step()
+	pass := func() {
+		t.Helper()
+		if _, err := laptop.share.StepLocal(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	const age = time.Minute
+	laptop.share.AwaitTaken(t.Context(), age, true)
+	world.clock.Advance(age)
+	laptop.share.AwaitTaken(t.Context(), age, false)
+	pass()
+	if entries := laptop.view().Entries; len(entries) != 0 {
+		t.Fatalf("with nobody waiting the laptop took %d values before its interval ended", len(entries))
+	}
+	taken := make(chan struct{})
+	go func() {
+		defer close(taken)
+		laptop.share.AwaitTaken(ctx, age, true)
+	}()
+	for waiting := true; waiting; {
+		pass()
+		select {
+		case <-taken:
+			waiting = false
+		case <-ctx.Done():
+			t.Fatal("the read that was waited for never came")
+		default:
+		}
+	}
+	laptop.entry(sidecar.RedactionStateRedact)
 }
 
 // A device that cannot read the vault yet, admitted a moment ago, looks again soon and not after a whole interval.

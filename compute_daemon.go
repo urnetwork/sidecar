@@ -577,7 +577,17 @@ func DaemonComputeMethods(backends *DaemonComputeBackends) []*DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				return answer(client.RaiseBudget(ctx, &params.ComputeBudgetRaiseArgs))
+				result, err := client.RaiseBudget(ctx, &params.ComputeBudgetRaiseArgs)
+				if err == nil && params.GrantId != nil {
+					// the raise stands whatever becomes of the grant's own note of it
+					if store, storeErr := call.Sidecar.GatewayGrants(); storeErr == nil {
+						storeErr = store.noteBudgetRaise(ctx, &params.ComputeBudgetRaiseArgs, result)
+						if storeErr != nil {
+							call.Sidecar.log.Warningf("[infer]a raise is not noted on its gateway grant: %v", storeErr)
+						}
+					}
+				}
+				return answer(result, err)
 			},
 		},
 	}

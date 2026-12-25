@@ -20,6 +20,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -104,7 +105,12 @@ func (self *testTemplateToolHost) pin(name, version, format string, content []by
 func testTemplateNativeSettings(t *testing.T) *ProgramSettings {
 	t.Helper()
 	settings := DefaultProgramSettings()
-	settings.TemplateWorkDirectory = t.TempDir()
+	// as a container's own directory is, it is no link's name
+	directory, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings.TemplateWorkDirectory = directory
 	return settings
 }
 
@@ -246,6 +252,19 @@ func TestProgramTemplateSandboxChecks(t *testing.T) {
 	output, exit, err = sandbox.check(ctx, tree, base, ProgramTemplateCheck{Tool: "suite", Version: "1", Command: []string{"suite", "--junitxml=report.xml"}}, env)
 	if err != nil || exit != 0 || strings.TrimSpace(string(output)) != "<testsuite/>" {
 		t.Fatalf("the suite's own report read %q %d %v", output, exit, err)
+	}
+	// a tool that writes whole paths names the same file alike in every copy
+	for _, form := range [][2]string{
+		{`printf '[{"filename":"%s/dir/a.py"}]' "$PWD"`, `[{"filename":"dir/a.py"}]`},
+		{`printf '{"uri":"file://%s/dir/a.kt","id":"path+file://%s#a@1"}' "$PWD" "$PWD"`, `{"uri":"dir/a.kt","id":"path+file://.#a@1"}`},
+		{`printf '{"file":"%s"}' "$PWD/dir/a.swift" | sed 's,/,\\/,g'`, `{"file":"dir\/a.swift"}`},
+	} {
+		for range 2 {
+			output, _, err := sandbox.check(ctx, tree, base, ProgramTemplateCheck{Tool: "names", Version: "1", Command: []string{"sh", "-c", form[0]}}, env)
+			if err != nil || strings.TrimSpace(string(output)) != form[1] {
+				t.Fatalf("whole paths read %q %v, want %q", output, err, form[1])
+			}
+		}
 	}
 	var missing *exec.Error
 	if _, _, err := sandbox.check(ctx, tree, base, ProgramTemplateCheck{Tool: "none", Version: "1", Command: []string{"ur-no-such-tool"}}, env); !errors.As(err, &missing) || missing.Name != "ur-no-such-tool" {

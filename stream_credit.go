@@ -1,7 +1,8 @@
 // §6.7's credit (R-PROTO-9, D-PROTO-4): what a receiver commits to the windows it grants a peer's
 // streams. A receiver commits a window's bytes, from its peer's credit and the process's, before it
 // sends the window, and holds them until its reader takes the bytes or the stream ends, so every byte a
-// peer may send has room waiting (stream_buffer.go). The process's share is SubprotocolBudget's, inside
+// peer may send has room waiting (stream_buffer.go). The window a stream started on it holds until the
+// peer's final size is known (stream_state.go). The process's share is SubprotocolBudget's, inside
 // §5's MemoryBudgetByteCount; each peer's is one streamCredit, which the wire layer (PROTO-M5-02) keeps
 // per peer beside its queue.
 //

@@ -212,6 +212,9 @@ func (self *harnessAgentTool) agentIdOf(name string) (Id, bool) {
 
 // The agent args name, never the caller.
 func (self *harnessAgentTool) target(caller *harnessAgent, name string) (*harnessAgent, error) {
+	if caller.childIdTwice(name) {
+		return nil, errHarnessChildIdTwice
+	}
 	agent, err := self.harness.agentByIdOrName(name)
 	if err != nil {
 		return nil, err

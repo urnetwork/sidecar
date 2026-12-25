@@ -22,6 +22,8 @@ var (
 	// The device that holds the store gave no answer, so it neither confirmed the claim nor refused it. It grants
 	// nothing to a harness that asks for a claim, and takes nothing from one that has it (harness_session_lease.go).
 	errSessionClaimStoreAway = fmt.Errorf("%w: the store's holder is away", ErrSessionClaimUnavailable)
+	// The member has no vault, and this device files none without their yes, as ur daemon's.
+	errSessionClaimNoVault = fmt.Errorf("%w: you have no vault yet, where your sessions are kept. Run ur harness at a terminal, which asks to make it", ErrSessionClaimUnavailable)
 	// A store that no other device holds gave no answer in time, as on a device too busy to send the request. A lease
 	// asks it again, and its term is not extended.
 	errSessionClaimUnanswered = fmt.Errorf("%w: the store gave no answer", ErrSessionClaimUnavailable)

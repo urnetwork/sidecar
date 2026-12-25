@@ -352,7 +352,7 @@ func (self *programImportFacts) state(receipt *ProgramImportProgress) (*programI
 			break
 		}
 		state.canStop = self.card.CanStop
-		if observed.failure == "run" {
+		if observed.failure == "run" || observed.failure == "cut" {
 			b.Phase, state.failure = "failed", observed.failure
 			break
 		}

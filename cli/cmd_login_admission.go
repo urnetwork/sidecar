@@ -55,6 +55,9 @@ type urLoginAdmissionReply struct {
 	// The log was read and does not admit the device: SafetyNumber is what its admitter compares, 60 digits.
 	Waiting      bool   `json:"waiting,omitempty"`
 	SafetyNumber string `json:"safety_number,omitempty"`
+	// What an admitted device's person compares to approve it on another of their devices, where an Admin or an auth key
+	// alone let it in: until then it opens nothing of their own (DESIGN §8.5). Empty once they have.
+	ApproveSafetyNumber string `json:"approve_safety_number,omitempty"`
 }
 
 // What login.admission acts on: a daemon target that knows its newest enrollment and the networks it hosts.
@@ -138,6 +141,7 @@ func awaitUrLoginAdmission(ctx context.Context, running *sidecar.Sidecar, networ
 			switch follower.Status().State {
 			case sidecar.SidecarConfigFollowerStanding:
 				reply.Admitted = running.Admitted()
+				reply.ApproveSafetyNumber = urApproveSafetyNumber(running)
 				return reply
 			case sidecar.SidecarConfigFollowerRefused:
 				return reply
@@ -155,6 +159,25 @@ func awaitUrLoginAdmission(ctx context.Context, running *sidecar.Sidecar, networ
 		case <-time.After(settings.ReadInterval):
 		}
 	}
+}
+
+// What the person compares to consent to an admitted device that waits for them, empty for one that does not.
+func urApproveSafetyNumber(running *sidecar.Sidecar) string {
+	if !running.DeviceUnconsented() {
+		return ""
+	}
+	number, err := running.SafetyNumber()
+	if err != nil {
+		return ""
+	}
+	return number
+}
+
+// What a device that waits for its person's consent says in ur login's last lines and under its network in ur status:
+// what stays shut, the approval that opens it, and the number to compare there.
+func urApproveOwnDeviceNotice(number string) string {
+	return sidecar.ErrDeviceUnconsented.Error() + ". Until then none of their agents, mail or model settings open here.\n" +
+		"Approve it there only if every digit of this safety number matches:\n" + sidecar.FormatSafetyNumber(number)
 }
 
 // Reads the network's name until it has one or the bound passes.
@@ -187,7 +210,10 @@ func printUrLoginNetwork(ctx context.Context, cli *urCli) *urLoginAdmissionReply
 // The login's last lines: how the device gets in, when it is not in yet.
 func printUrLoginWait(cli *urCli, reply *urLoginAdmissionReply) {
 	switch {
-	case reply == nil || reply.Admitted:
+	case reply == nil:
+	case reply.ApproveSafetyNumber != "":
+		cli.printf("This device is on the network, and %s\n", urApproveOwnDeviceNotice(reply.ApproveSafetyNumber))
+	case reply.Admitted:
 	case reply.Waiting:
 		cli.printf("This device waits for approval by another of your devices, or by your Team's admin.\n"+
 			"Approve it there only if every digit of this safety number matches:\n%s\n", sidecar.FormatSafetyNumber(reply.SafetyNumber))

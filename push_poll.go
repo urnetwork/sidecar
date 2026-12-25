@@ -331,6 +331,7 @@ func (self *sidecarGeneration) runCoreSync() {
 			valid := err == nil && ctx.Err() == nil && core.Version >= request.version
 			cancel()
 			if valid {
+				self.takeSecureFloor(core)
 				self.core.answer.Store(&sidecarCoreAnswer{revision: request.revision, fetched: start, core: core})
 				backoff = 0
 				testHookBarrier("sidecar.core_sync.accepted", self.networkId.String())
@@ -354,6 +355,20 @@ func (self *sidecarGeneration) runCoreSync() {
 		case <-retry:
 		}
 	}
+}
+
+// Applies the secure floor an accepted answer asserts (§6.4), on this generation alone and kept nowhere: the next answer
+// replaces it, so the raise ends once core stops asserting it. A fetch that failed asserts nothing and leaves it.
+func (self *sidecarGeneration) takeSecureFloor(core *SidecarSyncCore) {
+	if self.applySecureFloor != nil {
+		self.secureUpdateDue.Store(self.applySecureFloor(core.MinSecureVersion))
+	}
+}
+
+// Whether core asserts a secure floor past this release's own secure_version, which only an update meets.
+func (self *Sidecar) secureUpdateDue() bool {
+	generation := self.runningGeneration()
+	return generation != nil && generation.secureUpdateDue.Load()
 }
 
 // A superseded answer stays inaccessible even while its replacement is still in flight.

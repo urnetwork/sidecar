@@ -612,10 +612,9 @@ func (self *harnessCodexLink) asked(message *harnessCodexMessage, params *harnes
 	}
 }
 
-// Answers a request nobody is asked about. It never holds up receive: while the harness waits for its output to be read
-// it reads no answer.
+// Answers a request nobody is asked about, beside receive (HarnessDriven.answer).
 func (self *harnessCodexLink) answer(write func() error) {
-	go func() { self.log(write()) }()
+	self.driven.answer(write, self.log)
 }
 
 // Notes an answer that did not reach the harness, whose end says so to the person.

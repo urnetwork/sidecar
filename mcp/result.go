@@ -120,6 +120,12 @@ type McpResult struct {
 	offline *McpHolderOffline
 	// A compatible Community read supplies its own measurement, even when incomplete.
 	evsRead *mcpEvsReadReport
+	// UnderReadFloor's: what held as the tool began, nil for a tool that reads nothing of the network's, and what a
+	// tool that has acted answers where it holds no longer
+	readFloor    *mcpReadBinding
+	readFloorRan *McpError
+	// the bytes behind each value the data holds encoded (Encoded)
+	encoded [][]byte
 }
 
 // The store's holder a Community result or refusal names while it is away (§16.5's offline row, D-MCP-36): its config
@@ -474,6 +480,21 @@ func (self *McpResult) envelope(data json.RawMessage, meteredBytes int64) (*mcpW
 		self.registerSafetyInputs(data, stubbed)
 	}
 	return envelope, nil
+}
+
+// Gives the framework's credential check the bytes behind a value the result's data holds in an encoding, as a file
+// answered in base64: a credential or a token among them shows in no form a rule reads (I-7).
+func (self *McpResult) Encoded(raw []byte) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.encoded = append(self.encoded, raw)
+}
+
+// What Encoded was given.
+func (self *McpResult) encodedBytes() [][]byte {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.Clone(self.encoded)
 }
 
 // The resource an over-limit result names.

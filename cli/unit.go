@@ -69,6 +69,18 @@ type unitEnv struct {
 	headless bool
 }
 
+// Every place the instance's unit may stand in, this environment's first. Some programs move XDG_CONFIG_HOME for what they
+// run, as a snap's terminal does. The person's own, where the unit was installed, is then most likely the default.
+func (self *unitEnv) places() []*unitEnv {
+	places := []*unitEnv{self}
+	if self.goos == "linux" && self.xdgConfigHome != "" && self.home != "" {
+		home := *self
+		home.xdgConfigHome = ""
+		places = append(places, &home)
+	}
+	return places
+}
+
 // Runs one command of a unit's install or removal, its output to the person's stderr.
 type unitRunner func(ctx context.Context, name string, args ...string) error
 
@@ -348,7 +360,8 @@ func installDaemonUnit(ctx context.Context, env *unitEnv, runner unitRunner, ins
 }
 
 // Stops and removes the unit, and succeeds when there is none. A command's failure is ignored, since the unit may
-// already be stopped or gone; the file's removal is not.
+// already be stopped or gone; the file's removal is not, in every place that daemonUnitInstalled looks in: a file left in
+// one of them would read as a unit that still holds this device up.
 func uninstallDaemonUnit(ctx context.Context, env *unitEnv, runner unitRunner, instance string, executable string) error {
 	plan, err := unitPlanFor(env, instance, executable, 0)
 	if err != nil {
@@ -357,12 +370,18 @@ func uninstallDaemonUnit(ctx context.Context, env *unitEnv, runner unitRunner, i
 	for _, command := range plan.uninstall {
 		runner(ctx, command[0], command[1:]...)
 	}
-	for _, path := range append([]string{plan.path}, plan.removePaths...) {
-		if path == "" {
-			continue
-		}
-		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+	for _, place := range env.places() {
+		placed, err := unitPlanFor(place, instance, executable, 0)
+		if err != nil {
 			return err
+		}
+		for _, path := range append([]string{placed.path}, placed.removePaths...) {
+			if path == "" {
+				continue
+			}
+			if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
 		}
 	}
 	for _, command := range plan.afterUninstall {

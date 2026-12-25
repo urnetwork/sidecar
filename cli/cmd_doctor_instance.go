@@ -387,6 +387,9 @@ func (self *urDoctor) identities(status *urStatusReply) []urDoctorFinding {
 		switch {
 		case network.Reason == "keystore_lost" || network.Reason == "parent_lost" || network.State == "unenrolled":
 			findings = append(findings, urDoctorFailure("This device is no longer enrolled in network "+network.NetworkId.String()+" ("+network.Reason+"). Run "+self.command("setup")+"."))
+		case (network.State == "locked" || status.State == "locked") && status.KeyStoreRefusal != "":
+			// a pass opens nothing here, or the person would have to type one the key store spares them
+			findings = append(findings, urDoctorFailure("This instance is locked. The system's key store holds what opens it, and "+urKeyStoreRefusalText(status.KeyStoreRefusal)+"."))
 		case network.State == "locked" || network.Reason == "locked" || status.State == "locked":
 			findings = append(findings, urDoctorFailure("This instance is locked. Run "+self.command("unlock")+"."))
 		case network.SidecarId == nil:

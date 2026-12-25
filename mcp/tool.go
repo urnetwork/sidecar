@@ -390,16 +390,16 @@ func mcpRunTool[In, Out any](
 		return nil, nil, false, errMcpNoPolicy
 	}
 	if spec.Tier == McpTierRead {
-		binding, err := mcpReadFloor(ctx, call)
-		if err != nil {
+		if err := result.UnderReadFloor(ctx, nil); err != nil {
 			return nil, nil, false, err
 		}
-		defer func() {
-			if err := binding.recheck(ctx, call); err != nil {
-				answer, body, granted, callErr = nil, nil, false, err
-			}
-		}()
 	}
+	// a W tool that reads the network's own content holds itself to the floor before it does
+	defer func() {
+		if err := result.recheckReadFloor(ctx, callErr); err != nil {
+			answer, body, granted, callErr = nil, nil, false, err
+		}
+	}()
 
 	if err := sidecar.CheckHumanInput(spec.Name, arguments); err != nil {
 		return nil, nil, false, errMcpInvalidArguments
@@ -523,7 +523,7 @@ func mcpRunTool[In, Out any](
 		return nil, nil, covering.covered, errMcpMatcher
 	}
 	if matcher.Matches(data) && !mcpSearchDocumentKeys(ctx, call, spec.Name, out, data, matcher) ||
-		matcher.Matches([]byte(envelope.Source)) {
+		matcher.MatchesDecoded(data, result.encodedBytes()...) || matcher.Matches([]byte(envelope.Source)) {
 		return nil, nil, covering.covered, errMcpResultSecret
 	}
 	resource := result.resourceUri()
@@ -569,7 +569,7 @@ func mcpRunReleaseTool[In, Out any](
 	}
 	// nil matches the redactor's token forms alone
 	var matcher *sidecar.SecretMatcher
-	if matcher.Matches(data) || matcher.Matches([]byte(envelope.Source)) {
+	if matcher.Matches(data) || matcher.MatchesDecoded(data, result.encodedBytes()...) || matcher.Matches([]byte(envelope.Source)) {
 		return nil, nil, false, errMcpResultSecret
 	}
 	shaped, shapedBytes, err := mcpShapeResult(envelope, mcpProtocolVersion(request), catalog.settings.ResultByteCount, "")

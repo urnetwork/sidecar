@@ -104,6 +104,12 @@ var (
 	ErrShareMismatch = errors.New("the bytes did not match the share's hash")
 	// <out> exists, or <out>.part belongs to another share.
 	ErrSharePart = errors.New("the output is in use")
+	// The getter's own disk refused the part, as when it is full: no fault of the stream's or the sharer's. What was
+	// written stays in <out>.part, and a get again resumes after it.
+	ErrShareOutput = errors.New("this device could not write the file")
+	// ur share rm ended the share in this daemon and could not write that down, the store being locked or its disk
+	// full: a later daemon would read the record and serve the share again.
+	ErrShareRemoveUnkept = errors.New("the share serves nothing now, but its removal could not be saved, so it would serve again once the daemon restarts: unlock this device or free disk space, then run ur share rm again")
 )
 
 // share.add's params: what ur share add hashed and drew. Secret is the only secret a request carries here.
@@ -263,7 +269,9 @@ type sharePartId struct {
 
 // Opens <out>.part for a get of token, resuming one left by an earlier get of the same share under its get_id and
 // hashing what it holds, or starting one under a fresh get_id. Refused when <out> exists, or when the part is
-// another share's or has no id beside it.
+// another share's or has no id beside it. An id with no part is what a crash leaves between the two files' writes, or
+// between the finished part's rename and the id's removal: the same share's id is taken up again, since the sharer may
+// have reserved a use for it, and any other is replaced, there being no bytes to keep.
 func OpenSharePart(outPath string, token string, chunkByteCount int) (*SharePart, error) {
 	if !validShareToken(token) || chunkByteCount < 1 {
 		return nil, ErrShareInvalid
@@ -273,18 +281,26 @@ func OpenSharePart(outPath string, token string, chunkByteCount int) (*SharePart
 	}
 	partPath := outPath + ".part"
 	idPath := outPath + sharePartIdSuffix
-	idBytes, err := os.ReadFile(idPath)
-	if errors.Is(err, os.ErrNotExist) {
-		if _, err := os.Lstat(partPath); err == nil {
-			return nil, fmt.Errorf("%w: a part without its get id is there", ErrSharePart)
-		}
-		partId := &sharePartId{Token: token, GetId: NewId()}
-		encoded, err := json.Marshal(partId)
-		if err != nil {
-			return nil, err
-		}
-		if err := writeSharePartId(idPath, encoded); err != nil {
-			return nil, err
+	idBytes, idErr := os.ReadFile(idPath)
+	if idErr != nil && !errors.Is(idErr, os.ErrNotExist) {
+		return nil, idErr
+	}
+	partId := &sharePartId{}
+	idReads := idErr == nil && json.Unmarshal(idBytes, partId) == nil && partId.GetId != (Id{})
+	_, partErr := os.Lstat(partPath)
+	if errors.Is(partErr, os.ErrNotExist) {
+		if !idReads || partId.Token != token {
+			partId = &sharePartId{Token: token, GetId: NewId()}
+			encoded, err := json.Marshal(partId)
+			if err != nil {
+				return nil, err
+			}
+			if err := os.Remove(idPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return nil, err
+			}
+			if err := writeSharePartId(idPath, encoded); err != nil {
+				return nil, err
+			}
 		}
 		file, err := os.OpenFile(partPath, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
 		if err != nil {
@@ -292,14 +308,14 @@ func OpenSharePart(outPath string, token string, chunkByteCount int) (*SharePart
 		}
 		return &SharePart{outPath: outPath, token: token, getId: partId.GetId, file: file, hash: sha256.New(), chunkByteCount: chunkByteCount}, nil
 	}
-	if err != nil {
-		return nil, err
-	}
-	partId := &sharePartId{}
-	if err := json.Unmarshal(idBytes, partId); err != nil || partId.GetId == (Id{}) {
+	switch {
+	case partErr != nil:
+		return nil, partErr
+	case idErr != nil:
+		return nil, fmt.Errorf("%w: a part without its get id is there", ErrSharePart)
+	case !idReads:
 		return nil, fmt.Errorf("%w: the get id does not read", ErrSharePart)
-	}
-	if partId.Token != token {
+	case partId.Token != token:
 		return nil, fmt.Errorf("%w: the part is another share's", ErrSharePart)
 	}
 	file, err := os.OpenFile(partPath, os.O_RDWR, 0o600)
@@ -349,6 +365,22 @@ func (self *SharePart) Close() error {
 	return self.file.Close()
 }
 
+// The part's file as a get's bytes go into it, keeping the first write that failed: the copy's error alone does not say
+// whether the stream ended or this device's disk refused the bytes.
+type sharePartWriter struct {
+	file *os.File
+	err  error
+}
+
+// See io.Writer.
+func (self *sharePartWriter) Write(b []byte) (int, error) {
+	n, err := self.file.Write(b)
+	if err != nil && self.err == nil {
+		self.err = err
+	}
+	return n, err
+}
+
 // The getter's half over stream, a socket session past its ok (§9.9): the header, the sharer's status, the bytes from
 // the offset hashed into the part, then, once SHA-256 over [0, size) matches, the rename into <out>, the id file's
 // removal and done. A mismatch clears the part, keeping its id, so a get again starts over under the same Reserve.
@@ -386,14 +418,19 @@ func (self *SharePart) Get(stream io.ReadWriter, link *ShareLink) error {
 		return err
 	}
 	remaining := int64(ok.size) - self.offset
-	copied, err := io.CopyBuffer(io.MultiWriter(self.file, self.hash), io.LimitReader(stream, remaining), make([]byte, self.chunkByteCount))
+	partWriter := &sharePartWriter{file: self.file}
+	copied, err := io.CopyBuffer(io.MultiWriter(partWriter, self.hash), io.LimitReader(stream, remaining), make([]byte, self.chunkByteCount))
+	if partWriter.err != nil {
+		self.file.Sync()
+		return fmt.Errorf("%w: %w", ErrShareOutput, partWriter.err)
+	}
 	if err != nil || copied != remaining {
 		// what arrived stays, and a get again resumes after it
 		self.file.Sync()
 		return ErrShareStopped
 	}
 	if err := self.file.Sync(); err != nil {
-		return err
+		return fmt.Errorf("%w: %w", ErrShareOutput, err)
 	}
 	if subtle.ConstantTimeCompare(self.hash.Sum(nil), ok.sha256) != 1 {
 		self.file.Truncate(0)
@@ -442,6 +479,9 @@ type socketShares struct {
 	failedTokens map[string]bool
 	// tokens an add is writing, which a load leaves to it
 	pendingTokens map[string]bool
+	// tokens ur share rm ended whose record kept neither the Remove nor its deletion: never served by this process,
+	// each load trying the deletion again. nil until the first
+	unremovedTokens map[string]bool
 }
 
 // One share, live.
@@ -454,9 +494,14 @@ type socketShare struct {
 	// this share's own lock and never held across a stream's bytes
 	holdLock sync.Mutex
 	state    *socketShareState
-	// ended, or stopped serving on an uncertain write
+	// ended, or stopped serving on an uncertain write until the record is read again (readAgain)
 	ended  bool
 	failed bool
+	// the gets that finished while their Done could not be written, which readAgain writes
+	owedDoneGetIds []Id
+	// the gets whose Reserve's write was uncertain and was found on the medium: a use spent and never served, since a
+	// power cut may still take a Reserve that no fsync answered for. nil until the first
+	burntGetIds map[Id]bool
 
 	stateLock sync.Mutex
 	listener  daemonSocketListener
@@ -616,7 +661,8 @@ func (self *socketShares) load() {
 	}
 }
 
-// Reads each record not yet read, one load at a time: a live one is adopted, an ended or expired one deleted.
+// Reads each record not yet read, one load at a time: a live one is adopted, an ended or expired one deleted. A live
+// share whose last write was uncertain is read again, and a removed one's record deleted.
 func (self *socketShares) read() {
 	self.loadLock.Lock()
 	defer self.loadLock.Unlock()
@@ -630,17 +676,26 @@ func (self *socketShares) read() {
 	}
 	nowMillis := self.clock.Now().UnixMilli()
 	for _, token := range tokens {
-		known := func() bool {
+		live, known, unremoved := func() (*socketShare, bool, bool) {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
-			return self.tokenShares[token] != nil || self.failedTokens[token] || self.pendingTokens[token]
+			return self.tokenShares[token], self.failedTokens[token] || self.pendingTokens[token], self.unremovedTokens[token]
 		}()
+		if live != nil {
+			live.readAgain(ledger)
+			continue
+		}
+		if unremoved {
+			self.removeRecord(ledger, token)
+			continue
+		}
 		if known {
 			continue
 		}
 		state, err := ledger.read(token)
 		if err != nil {
-			if errors.Is(err, ErrSidecarStoreFailed) || errors.Is(err, ErrSidecarStoreAbsent) {
+			// one that is absent ended since the listing: there is nothing to serve or to look at
+			if errors.Is(err, ErrSidecarStoreFailed) {
 				func() {
 					self.stateLock.Lock()
 					defer self.stateLock.Unlock()
@@ -663,6 +718,67 @@ func (self *socketShares) read() {
 	}
 }
 
+// Deletes token's record, and keeps the token from every later load of this process until that has worked.
+func (self *socketShares) removeRecord(ledger *socketShareLedger, token string) error {
+	err := ledger.remove(token)
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if err == nil {
+		delete(self.unremovedTokens, token)
+		return nil
+	}
+	if self.unremovedTokens == nil {
+		self.unremovedTokens = map[string]bool{}
+	}
+	self.unremovedTokens[token] = true
+	return err
+}
+
+// Reads the record of a share again that stopped serving on an uncertain write, so it serves by what the medium holds:
+// a Remove that is there ends it, a Reserve that is there is spent and serves nobody, and one that is not there took no
+// use, nothing having been answered on it. A record that still does not read, the store being locked, waits for the next
+// load.
+func (self *socketShare) readAgain(ledger *socketShareLedger) {
+	finished := func() bool {
+		self.holdLock.Lock()
+		defer self.holdLock.Unlock()
+		if self.ended || !self.failed {
+			return false
+		}
+		state, err := ledger.read(self.token)
+		if err != nil {
+			return false
+		}
+		for getId := range state.getIdReserves {
+			if self.state.getIdReserves[getId] == nil {
+				if self.burntGetIds == nil {
+					self.burntGetIds = map[Id]bool{}
+				}
+				self.burntGetIds[getId] = true
+			}
+		}
+		// the Share row stays as it was first read, since others read it with no lock
+		self.state.reserves = state.reserves
+		self.state.getIdReserves = state.getIdReserves
+		self.state.getIdDones = state.getIdDones
+		self.state.removed = state.removed
+		for 0 < len(self.owedDoneGetIds) {
+			getId := self.owedDoneGetIds[0]
+			if !self.state.getIdDones[getId] {
+				if err := appendSocketShareRow(self.log, self.state, &socketShareDoneRow{GetId: getId, Millis: self.shares.clock.Now().UnixMilli()}); err != nil {
+					return false
+				}
+			}
+			self.owedDoneGetIds = self.owedDoneGetIds[1:]
+		}
+		self.failed = false
+		return self.state.finished()
+	}()
+	if finished {
+		self.end()
+	}
+}
+
 // Takes share into the live set and arms its expiry.
 func (self *socketShares) adopt(share *socketShare) {
 	func() {
@@ -671,7 +787,7 @@ func (self *socketShares) adopt(share *socketShare) {
 		self.tokenShares[share.token] = share
 	}()
 	// for the expiry itself (QD-1425), with no lock held, since an expiry already passed ends the share here
-	stop := ClockAfterFuncAt(self.clock, time.UnixMilli(share.state.share.ExpireMillis), share.end)
+	stop := ClockAfterFuncAt(self.clock, time.UnixMilli(share.state.share.ExpireMillis), func() { share.end() })
 	func() {
 		share.stateLock.Lock()
 		defer share.stateLock.Unlock()
@@ -697,7 +813,7 @@ func (self *socketShare) checkClock() {
 	// the Share row's, read before the share went live and never written again, so the check waits on no Reserve's
 	// fsync; armed with no lock held, since the clock may call the end at once
 	expiresAt := time.UnixMilli(self.state.share.ExpireMillis)
-	stop := ClockAfterFuncAt(self.shares.clock, expiresAt, self.end)
+	stop := ClockAfterFuncAt(self.shares.clock, expiresAt, func() { self.end() })
 	kept := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -849,18 +965,24 @@ func (self *socketShares) remove(token string) (bool, error) {
 	if !validShareToken(token) {
 		return false, ErrShareInvalid
 	}
-	share, failed := func() (*socketShare, bool) {
+	share, failed, unremoved := func() (*socketShare, bool, bool) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		return self.tokenShares[token], self.failedTokens[token]
+		return self.tokenShares[token], self.failedTokens[token], self.unremovedTokens[token]
 	}()
 	if share == nil {
-		if !failed {
+		if !failed && !unremoved {
 			return false, ErrShareNone
 		}
 		ledger, err := self.openLedger()
 		if err != nil {
 			return false, err
+		}
+		if unremoved {
+			if err := self.removeRecord(ledger, token); err != nil {
+				return false, fmt.Errorf("%w: %w", ErrShareRemoveUnkept, err)
+			}
+			return true, nil
 		}
 		if err := ledger.remove(token); err != nil {
 			return false, err
@@ -872,19 +994,23 @@ func (self *socketShares) remove(token string) (bool, error) {
 		}()
 		return true, nil
 	}
-	removed := func() bool {
+	removed, kept := func() (bool, bool) {
 		share.holdLock.Lock()
 		defer share.holdLock.Unlock()
 		if share.ended {
-			return false
+			return false, true
 		}
 		if err := appendSocketShareRow(share.log, share.state, &socketShareRemove{Millis: self.clock.Now().UnixMilli()}); err != nil {
 			// the Remove may be on the medium: nothing serves the share now either way
 			share.failed = true
+			return true, false
 		}
-		return true
+		return true, true
 	}()
-	share.end()
+	if err := share.end(); err != nil && !kept {
+		// neither the Remove nor the deletion was written, so the person must know that the record is still there
+		return false, fmt.Errorf("%w: %w", ErrShareRemoveUnkept, err)
+	}
 	return removed, nil
 }
 
@@ -1031,6 +1157,7 @@ func (self *socketShare) unlisten() {
 func (self *socketShare) status() *DaemonShareStatus {
 	self.holdLock.Lock()
 	state := self.state
+	failed := self.failed
 	status := &DaemonShareStatus{
 		NetworkId:      self.shares.networkId,
 		Token:          self.token,
@@ -1044,7 +1171,7 @@ func (self *socketShare) status() *DaemonShareStatus {
 	self.holdLock.Unlock()
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	status.Serving = self.listener != nil
+	status.Serving = self.listener != nil && !failed
 	return status
 }
 
@@ -1102,7 +1229,7 @@ func (self *socketShare) decide(header []byte, getterSidecarId Id) *socketShareD
 				// another getter's get_id: it neither resumes nor reserves (a reading)
 				return reset
 			}
-			if self.state.getIdDones[get.getId] {
+			if self.state.getIdDones[get.getId] || self.burntGetIds[get.getId] {
 				return &socketShareDecision{kind: socketShareDecisionSpent}
 			}
 			return ok
@@ -1221,6 +1348,9 @@ func (self *socketShare) recordDone(getId Id) {
 			return false
 		}
 		if err := appendSocketShareRow(self.log, self.state, &socketShareDoneRow{GetId: getId, Millis: self.shares.clock.Now().UnixMilli()}); err != nil {
+			// the Done may be on the medium, where a second one would not read: the record is read again first
+			self.failed = true
+			self.owedDoneGetIds = append(self.owedDoneGetIds, getId)
 			return false
 		}
 		return self.state.finished()
@@ -1231,8 +1361,8 @@ func (self *socketShare) recordDone(getId Id) {
 }
 
 // §9.9's end, once: a Remove, a Done for each use, or the expiry. The share's streams reset, it unlistens, and its
-// record is deleted.
-func (self *socketShare) end() {
+// record is deleted. The error is a deletion's that failed, which each later load tries again.
+func (self *socketShare) end() error {
 	first := func() bool {
 		self.holdLock.Lock()
 		defer self.holdLock.Unlock()
@@ -1243,7 +1373,7 @@ func (self *socketShare) end() {
 		return true
 	}()
 	if !first {
-		return
+		return nil
 	}
 	conns, listener, stop := func() ([]*SocketConn, daemonSocketListener, func() bool) {
 		self.stateLock.Lock()
@@ -1265,10 +1395,12 @@ func (self *socketShare) end() {
 	if listener != nil {
 		listener.Close()
 	}
-	if ledger, err := self.shares.openLedger(); err == nil {
-		ledger.remove(self.token)
+	ledger, err := self.shares.openLedger()
+	if err == nil {
+		err = self.shares.removeRecord(ledger, self.token)
 	}
 	self.shares.forget(self)
+	return err
 }
 
 // ur share's control methods (§5.8): add and rm on one network, the listing over every hosted one.

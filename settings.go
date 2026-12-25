@@ -334,6 +334,9 @@ type SidecarKeychainSettings struct {
 	// the owner sets it, and the same bound as IdleExitTimeout. Zero never locks, which a host running
 	// a daemon that must keep serving with no person present sets on purpose.
 	AutoLockTimeout time.Duration `settings:"zero"`
+	// How long after a key store was locked or failed before the daemon, or a request to it, reads the key store again:
+	// 5 s, soon after a person unlocks it, and seldom enough that a store that answers slowly holds up few requests.
+	StoreRetryInterval time.Duration
 }
 
 // The daemon's local IPC (§5.8). §5.4 names sockets, idle exit and a request bound without values, so
@@ -402,8 +405,8 @@ type SidecarLocalSettings struct {
 	// that begins acts and never finishes them holds bounded memory and goroutines. Past it a first call is refused,
 	// and zero or less refuses every one.
 	PresenceActCount int
-	// How far this computer's clock may be off api's, beyond what the measure itself leaves open, before `ur status` and
-	// an MCP answer name it (daemon_device_clock.go): 5 min, connect's own threshold.
+	// How far this device's clock may be off api's, beyond what the measure itself leaves open, before an app, `ur
+	// status` and an MCP answer name it (sidecar_clock.go): 5 min, connect's own threshold.
 	ClockSkewThreshold time.Duration
 }
 
@@ -680,6 +683,11 @@ type SidecarTlsSettings struct {
 	// How long a device key serves before TlsKeyRotationDue answers true and a successor is ordered:
 	// 180 days (§13.8). The old key serves until its successor's certificate installs.
 	KeyRotationInterval time.Duration
+	// The longest a scheduled or requested successor, the network's certificate on it installed, waits from its making
+	// for each custom host's own, which an ordering desktop issues when one is online: 30 days, a reading, inside a
+	// custom certificate's 45. Past it the key is swapped and a host still without a chain on it serves none until its
+	// desktop issues one. Non-positive waits for none.
+	KeyRotationCustomWait time.Duration
 	// How long a self-signed leaf is valid: 30 days, a reading, since §13.8 and §15.5 set none. Past
 	// half of it the next call makes a new one on the same key, which TlsCertificateFingerprint
 	// answers alike, since that pins the key.
@@ -809,9 +817,10 @@ func DefaultSidecarAgentSubkeySettings() *SidecarAgentSubkeySettings {
 // A fresh value each call.
 func DefaultSidecarTlsSettings() *SidecarTlsSettings {
 	return &SidecarTlsSettings{
-		KeyRotationInterval: 180 * 24 * time.Hour,
-		SelfSignedLifetime:  30 * 24 * time.Hour,
-		SelfSignedBackdate:  1 * time.Hour,
+		KeyRotationInterval:   180 * 24 * time.Hour,
+		KeyRotationCustomWait: 30 * 24 * time.Hour,
+		SelfSignedLifetime:    30 * 24 * time.Hour,
+		SelfSignedBackdate:    1 * time.Hour,
 
 		CertsExchangeRetryCount:        3,
 		CertsExchangeRetryWait:         time.Second,
@@ -1003,7 +1012,8 @@ type GkmSettings struct {
 	RotateBatchSize int
 	// How many staging requests of one rotation run at once: 4.
 	RotateBatchConcurrency int
-	// How many times one staging request is sent while gkm answers some delivery with no result, or sheds it: 3.
+	// How many times one staging request is sent while gkm answers some delivery with no result, and a late delivery
+	// while gkm sheds it too: 3.
 	RotateStageSendCount int
 	// The wait before a delivery gkm shed goes again, or a group's creation it shed naming no wait. A delivery's own
 	// status can't name one, so this is the Retry-After of gkm's write budget (§11.13), 5 s, by when its next shares
@@ -1029,10 +1039,11 @@ type GkmSettings struct {
 	PendingPassCount int
 	// How many times a commit, or a group's creation, whose answer was lost is sent again with the same bytes: 3.
 	CommitSendCount int
-	// How many times a group's creation is sent while gkm sheds it: 6, over 25 s. While others' writes take all
-	// of the write budget (§11.13) an idle gkm process has no share, and its next comes up to three intervals of 5 s
-	// after a write asks for one. Non-positive sends it once.
-	CreateShedSendCount int
+	// How many times a group's creation, a generation's staged deliveries and its claim are each sent while gkm
+	// sheds them: 6, over 25 s. While others' writes take all of the write budget (§11.13) an idle gkm process has no
+	// share, and its next comes up to three intervals of 5 s after a write asks for one. Non-positive sends each once.
+	// A late delivery isn't among them: it holds up the repo's other flows, and its recipient asks again.
+	ShedSendCount int
 	// KF1: how many group ids a creation draws while each is another repo's at the owner marker: 4. Ids are 16
 	// random bytes, so a second draw means a squatter.
 	CreateGroupDrawCount int
@@ -1116,7 +1127,7 @@ func DefaultGkmSettings() *GkmSettings {
 		SeatCount:                    1000,
 		PendingPassCount:             4,
 		CommitSendCount:              3,
-		CreateShedSendCount:          6,
+		ShedSendCount:                6,
 		CreateGroupDrawCount:         4,
 		AgentRepoFormWait:            3 * time.Second,
 		AgentRepoFormTryCount:        5,
@@ -1413,6 +1424,7 @@ func DefaultSidecarSettings() *SidecarSettings {
 			PassAttemptCount:      5,
 			PassAttemptInterval:   10 * time.Minute,
 			AutoLockTimeout:       10 * time.Minute,
+			StoreRetryInterval:    5 * time.Second,
 		},
 		LocalSettings: &SidecarLocalSettings{
 			IdleExitTimeout:        10 * time.Minute,

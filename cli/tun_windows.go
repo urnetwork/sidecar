@@ -175,6 +175,7 @@ type urTunWindowsSystem struct {
 }
 
 var _ urTunSystem = (*urTunWindowsSystem)(nil)
+var _ urTunPastEndSystem = (*urTunWindowsSystem)(nil)
 
 func newUrTunWindowsSystem(settings *urTunSettings, log sidecar.Logger) urTunSystem {
 	if settings == nil {
@@ -262,6 +263,13 @@ func (self *urTunWindowsSystem) Open(name string, mtu int) (urTunInterface, erro
 		return nil, fmt.Errorf("the adapter's MTU did not set (%w)", urTunWindowsError(err))
 	}
 	return iface, nil
+}
+
+// Removes the resolver's rule a past tun of the adapter name left (urTunPastEndSystem).
+func (self *urTunWindowsSystem) ClearPastEnd(name string) {
+	if err := self.resolver.Remove(urTunWindowsRuleName(name)); err != nil && self.log.V(1).Enabled() {
+		self.log.Infof("[tun]a past end's resolver rule did not come off: %v", err)
+	}
 }
 
 // The adapter named name, nil for none.

@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -287,5 +288,63 @@ func TestARecoveryAtAStoreKeepsNothingRefusedAndRepeatsWhatNeverArrived(t *testi
 	row := world.net.log.State().SidecarRow(phone.sidecarId)
 	if row == nil || !bytes.Equal(row.GetMemberId(), memberId.Bytes()) {
 		t.Fatalf("the admission: %v", row)
+	}
+}
+
+// A recovery filed at a store that ended there, vetoed by a device the person's network still has: the words file again at
+// the store and say why, and the log's holder is never asked for the ended one again (identity_recover_end.go).
+func TestAnEndedRecoveryAtAStoreIsFiledAgain(t *testing.T) {
+	world := newStorageJoinTestWorld(t)
+	memberId := world.net.ownerMemberId
+	words := recoverTestWords(t, 0x40)
+	keys := recoverTestKeys(t, words)
+	world.net.mustPost(world.net.owner, bridge.SignedType_SIGNED_RECOVERY_BIND, &protocol.RecoveryBind{
+		Header: world.net.header(), MemberId: memberId.Bytes(), SigningKeySha256: keys.KeySha256(),
+		SealedBody: []byte("sealed body: opened only by a reader holding RK_g"),
+	})
+	keys.Erase()
+	store := &storageJoinRecoverTestStore{storageJoinTestStore: world.store, net: world.net}
+	store.publish(world.net)
+	phone := world.net.device("replacement phone", memberId)
+	device := newStorageJoinTestDevice(t, world.net.networkId, phone)
+	device.holders.serveHandler(world.holder.sidecarId, store)
+	device.listing.set(storageJoinTestEntry(world.holder, SocketStoreAppModeNetwork, storageJoinTestGenesis(world.net)))
+	secrets := device.instance.secrets(world.net.networkId, sidecarCoreSecretsNamespace)
+	byJwt := testClientJwt(fmt.Sprintf(`{"network_id":%q,"client_id":%q,"user_id":%q}`, world.net.networkId, NewId(), memberId))
+	if err := persistSidecarByJwt(secrets, byJwt); err != nil {
+		t.Fatal(err)
+	}
+	device.sidecar.clock = &identityTestClock{current: time.UnixMilli(world.net.timeMs)}
+	device.sidecar.setIdentity(secrets, &SidecarIdentity{
+		NetworkId: world.net.networkId, SidecarId: phone.sidecarId, IdentityPublicKey: phone.publicKey(),
+	})
+	recover := func(words string) (*SidecarRecovery, error) {
+		return device.sidecar.RecoverWithCode(t.Context(), recoverTestCode(t, words), SidecarActConfirmed)
+	}
+	candidate := device.pass().Candidate(world.holder.sidecarId)
+	if err := device.sidecar.ConfirmStoreJoin(world.holder.sidecarId, candidate.SafetyNumber, SidecarActConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	device.pass()
+
+	filed, err := recover(words)
+	if err != nil || filed.Phase != SidecarRecoveryPending || !filed.Proposal || filed.ActivatesAfter.IsZero() {
+		t.Fatalf("filed: %+v, %v", filed, err)
+	}
+	if _, err := recover(recoverTestWords(t, 0x41)); !errors.Is(err, ErrSidecarRecoveryOtherCode) {
+		t.Fatalf("other words while it stands: %v", err)
+	}
+	world.net.mustPost(world.net.owner, bridge.SignedType_SIGNED_RECOVERY_VETO, &protocol.RecoveryVeto{Header: world.net.header(), ProposalId: filed.StatementId})
+	store.publish(world.net)
+	again, err := recover(words)
+	if err != nil || again.Phase != SidecarRecoveryPending || bytes.Equal(again.StatementId, filed.StatementId) || again.ActivatesAfter.IsZero() ||
+		!strings.HasPrefix(again.Waiting, recoveryEndVetoed) {
+		t.Fatalf("after the veto: %+v, %v", again, err)
+	}
+	if posts := store.postsSoFar(); len(posts) != 2 || bytes.Equal(posts[0], posts[1]) {
+		t.Fatalf("%d posts", len(posts))
+	}
+	if kept, err := device.sidecar.Recovery(); err != nil || kept == nil || !bytes.Equal(kept.StatementId, again.StatementId) {
+		t.Fatalf("the kept recovery: %+v, %v", kept, err)
 	}
 }

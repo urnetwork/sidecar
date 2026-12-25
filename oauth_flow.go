@@ -628,6 +628,9 @@ func (self *ConnectFlow) beginNew(ctx context.Context, args *ConnectArgs, member
 	}
 	self.genericOff = args.GenericOff
 	// judged now, before the browser opens, and again by the save
+	if err := self.store.awaitKept(ctx); err != nil {
+		return false, err
+	}
 	entries, err := self.store.list(ctx, memberId)
 	if err != nil {
 		return false, err
@@ -1309,6 +1312,10 @@ func newSidecarConnect(sidecar *Sidecar) (*connectComponent, error) {
 	if err != nil {
 		return nil, err
 	}
+	// for the connector's lifetime, the Sidecar's
+	connector.AddConnectionListener(func(event *ConnectionEvent) {
+		sidecar.emitEvent(SidecarEvent{Kind: SidecarEventConnection})
+	})
 	client, err := newConnectionClient(&connectionClientArgs{
 		Connector: connector,
 		Notes: func() (SidecarStore, error) {

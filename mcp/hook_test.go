@@ -659,6 +659,53 @@ func TestCorruptRunFileIsTainted(t *testing.T) {
 	}
 }
 
+// RECORD.md's binding row: a session whose run lost its file keeps its run, and the file written anew says what the loss
+// reads as: tainted, every mark, its automatic approvals back to the person, and the gap. So it is where the session's
+// own event writes it, and where a taint wrote it before any event could, which names no session.
+func TestLostRunFileRejoinsClosed(t *testing.T) {
+	for _, taintedFirst := range []bool{false, true} {
+		env := newHookTestEnv(t)
+		claude := env.harness(sidecartest.FakeHarnessClaudeCode)
+		if err := claude.SessionStart("s1", "startup"); err != nil {
+			t.Fatal(err)
+		}
+		runId := env.runOf("claude", "s1")
+		if env.network.runs.Tainted(runId) {
+			t.Fatal("a fresh run reads tainted")
+		}
+		if err := env.network.store.Root().Remove("runs/" + runId.String()); err != nil {
+			t.Fatal(err)
+		}
+		if taintedFirst {
+			call := &McpCall{Session: env.server.newSession(claude.RelayHello("")), NetworkId: env.networkId, Network: env.network, RunId: runId}
+			if err := call.Taint(context.Background(), sidecar.RunTaintUntrustedData); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := claude.ToolCall("s1", false, "Edit", map[string]any{"file_path": hookTestCwd + "/a.go"}); err != nil {
+			t.Fatal(err)
+		}
+		file, err := env.network.runs.Get(runId)
+		if err != nil {
+			t.Fatalf("tainted first %t: %s", taintedFirst, err)
+		}
+		if !file.Tainted || !slices.Contains(file.TaintReasons, sidecar.RunTaintFileMissing) || !file.AutoFlagged ||
+			!slices.Contains(file.Gaps, sidecar.RecordCoverageGapRunFileMissing) {
+			t.Errorf("tainted first %t: the file written anew: %+v", taintedFirst, file)
+		}
+		if marks := sidecar.HarnessMarkOf(file.Marks); marks != sidecar.HarnessMarkLimitedUse|sidecar.HarnessMarkPrivate {
+			t.Errorf("tainted first %t: the file written anew holds the marks %v", taintedFirst, file.Marks)
+		}
+		if file.Harness != "claude" || !slices.Equal(file.SessionIds, []string{"s1"}) {
+			t.Errorf("tainted first %t: the file written anew names %q %v", taintedFirst, file.Harness, file.SessionIds)
+		}
+		env.restart()
+		if rejoined := env.runOf("claude", "s1"); rejoined != runId {
+			t.Errorf("tainted first %t: after a restart the session is run %s, not %s", taintedFirst, rejoined, runId)
+		}
+	}
+}
+
 // Until a hook binds it a session is unbound, under a placeholder that reads tainted, and its call is a coverage
 // lapse written to the placeholder; when a hook then binds its harness process, the taint comes with it.
 func TestUnboundIsTainted(t *testing.T) {
@@ -723,6 +770,58 @@ func TestFailedFsyncFailsAck(t *testing.T) {
 	}
 	if !env.network.runs.Tainted(runId) {
 		t.Error("the run reads untainted after a failed taint")
+	}
+}
+
+// The harness passes over the hook that failed, so its web tool ran: the taint whose fsync failed is written at the
+// session's next event, and a daemon that starts after it reads the run tainted.
+func TestFailedTaintIsWrittenAtTheNextEvent(t *testing.T) {
+	env := newHookTestEnv(t)
+	claude := env.harness(sidecartest.FakeHarnessClaudeCode)
+	claude.SessionStart("s1", "startup")
+	runId := env.runOf("claude", "s1")
+	env.network.store.FailWritesAfter(0)
+	if err := claude.ToolCall("s1", true, "WebFetch", map[string]any{"url": "https://docs.example/y"}); err == nil {
+		t.Fatal("the hook was acked with its taint unwritten")
+	}
+	// the medium still refuses: the next event is acked, the run tainted here
+	if err := claude.ToolCall("s1", true, "Read", map[string]any{"file_path": hookTestCwd + "/a.go"}); err != nil {
+		t.Fatalf("an event after a taint that could not be written: %s", err)
+	}
+	env.network.store.FailWritesAfter(-1)
+	if env.taintedOnDisk(runId) {
+		t.Fatal("the failed write left the taint on disk")
+	}
+	if err := claude.ToolCall("s1", true, "Read", map[string]any{"file_path": hookTestCwd + "/a.go"}); err != nil {
+		t.Fatal(err)
+	}
+	if !env.taintedOnDisk(runId) {
+		t.Fatal("the taint whose write failed was never written")
+	}
+	env.restart()
+	if !env.call(env.server.newSession(claude.RelayHello(""))).Tainted() {
+		t.Error("a restarted daemon's session is untainted")
+	}
+}
+
+// A SessionStart reported by a process with no live harness ancestor, one that left the harness's tree, opens no clean
+// run (owner decision 448): a harness that then resumes the session, whose history this daemon never saw, acts tainted.
+func TestStartWithNoHarnessAncestorIsTainted(t *testing.T) {
+	env := newHookTestEnv(t)
+	claude := env.harness(sidecartest.FakeHarnessClaudeCode)
+	detached := env.table.Spawn(1, "ur")
+	if err := claude.HookFrom(detached, claude.Payload("s1", "SessionStart", map[string]any{"source": "startup"})); err != nil {
+		t.Fatal(err)
+	}
+	runId := env.runOf("claude", "s1")
+	if !env.taintedOnDisk(runId) {
+		t.Fatal("a start no harness process reported opened an untainted run")
+	}
+	if err := claude.SessionStart("s1", "resume"); err != nil {
+		t.Fatal(err)
+	}
+	if call := env.call(env.server.newSession(claude.RelayHello(""))); call.RunId != runId || !call.Tainted() {
+		t.Errorf("the resumed session acts in %s, tainted %t", call.RunId, call.Tainted())
 	}
 }
 

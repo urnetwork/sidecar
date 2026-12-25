@@ -246,7 +246,8 @@ func (self *evsQueue) gitPrefix(first *evsQueueRecord, journal *EvsJournalRef) (
 		if err != nil {
 			return nil, err
 		}
-		if r.Source == nil || !r.Source.sameStore(*first.Source) {
+		if r.setAside() || r.Source == nil || !r.Source.sameStore(*first.Source) {
+			// what an import set aside is delivered nowhere, so nothing waits behind it
 			continue
 		}
 		if r.Kind != EvsQueueKindGit || r.Git == nil || r.Git.RefId != first.Git.RefId ||

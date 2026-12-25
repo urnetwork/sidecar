@@ -78,6 +78,18 @@ const (
 	dropJobsMetricName      = "urnetwork_evs_drop_jobs"
 	dropLateMarksMetricName = "urnetwork_evs_drop_late_marks_total"
 	dropScanBytesMetricName = "urnetwork_evs_drop_scan_bytes_total"
+	// drop_index_corrupt's: a list file met failing its trailer or layout, by whichever of evs's reads and the job's mark
+	// meets it
+	dropIndexCorruptMetricName = "urnetwork_evs_drop_index_corrupt_total"
+)
+
+// A late mark's bound, as its series labels it: open where the round's horizon has not passed the object's LastModified
+// + AdoptionBound, which an honest adopter can reach; passed where it has, a broken fence that pages (§19.8's
+// drop_late_mark); unread where the object's HEAD did not answer, which pages too, since nothing shows its fence whole.
+const (
+	dropLateMarkOpen   = "open"
+	dropLateMarkPassed = "passed"
+	dropLateMarkUnread = "unread"
 )
 
 // Why a job waits, as DropJobResult.Waiting says it.
@@ -472,7 +484,7 @@ func NewDropJob(host *sidecar.ServiceHost, deps *DropJobDeps) (*DropJob, error) 
 		logPages:   NewLogPageCache(evsSettings),
 	}
 	if host.Metrics != nil {
-		self.lateMarks = host.Metrics.Counter(dropLateMarksMetricName, "Candidates verify found named above mark's snapshot, marked and kept (§19.8's drop_late_mark).")
+		self.lateMarks = host.Metrics.Counter(dropLateMarksMetricName, "Candidates verify found named above mark's snapshot, marked and kept, by whether the horizon had passed their bound (§19.8's drop_late_mark).", "bound")
 		self.scanBytes = host.Metrics.Counter(dropScanBytesMetricName, "Bytes the drop jobs and dry runs read, by pass.", "pass")
 	}
 	return self, nil
@@ -1522,10 +1534,11 @@ func (self *dropJobRun) round(table *DropTableState) (*DropTableState, error) {
 		}
 	}
 	if 0 < len(verified.LateMarks) {
-		if self.job.lateMarks != nil {
-			self.job.lateMarks.Add(float64(len(verified.LateMarks)))
-		}
+		// marked before their bounds are read, so a run stopped there still keeps them
 		if err := self.writeLateMarks(verified.LateMarks); err != nil {
+			return nil, err
+		}
+		if err := self.countLateMarks(verified.LateMarks, horizon); err != nil {
 			return nil, err
 		}
 	}
@@ -1550,6 +1563,36 @@ func (self *dropJobRun) round(table *DropTableState) (*DropTableState, error) {
 		setDropPhase(state, job, protocol.EvsDropPhase_EVS_DROP_DELETE)
 		return nil
 	})
+}
+
+// Counts verify's late marks by their bound, one HEAD each, and says the ones that page. A candidate no object holds
+// any more is past every bound: a version names what an earlier round deleted.
+func (self *dropJobRun) countLateMarks(lateMarks []DropScanId, horizon time.Time) error {
+	counts := map[string]int{}
+	for _, id := range lateMarks {
+		cluster, key := dropObjectOf(self.cluster, self.segmentCluster, self.repoId, id)
+		info, err := cluster.Head(self.ctx, key)
+		switch {
+		case err == nil && horizon.Before(info.LastModified.Add(self.job.settings.AdoptionBound)):
+			counts[dropLateMarkOpen] += 1
+		case err == nil, errors.Is(err, sidecar.ErrBlobNotFound):
+			counts[dropLateMarkPassed] += 1
+		case self.ctx.Err() != nil:
+			return self.ctx.Err()
+		default:
+			counts[dropLateMarkUnread] += 1
+		}
+	}
+	for _, bound := range []string{dropLateMarkOpen, dropLateMarkPassed, dropLateMarkUnread} {
+		if count := counts[bound]; 0 < count && self.job.lateMarks != nil {
+			self.job.lateMarks.Add(float64(count), bound)
+		}
+	}
+	if passed, unread := counts[dropLateMarkPassed], counts[dropLateMarkUnread]; 0 < passed || 0 < unread {
+		self.job.log.Errorf("[evs] page drop_late_mark: repo %s job %s: versions after mark's snapshot name %d candidates whose bound the horizon had passed and %d whose object did not read; they stay",
+			sidecar.EvsKeyId(self.repoId), sidecar.EvsKeyId(self.jobId), passed, unread)
+	}
+	return nil
 }
 
 // Writes verify's late marks as the next mark file, repeating the newest file's cursor.

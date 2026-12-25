@@ -89,6 +89,15 @@ func evsRepoNamesDeletion(object *protocol.EvsRepoObject, deletionId sidecar.Id)
 	return ok && named == deletionId
 }
 
+// Whether repo/ is deleted under a RepoDelete whose entry precedes deletion's. The log takes a RepoDelete without now
+// only of a repo that is not deleted, so the RepoRestore of the one repo/ shows stands between the two and never
+// reached repo/. False for a deletion the projection does not date, and for one no later than repo/'s, which a
+// projection that trails repo/ holds.
+func evsRepoDeletedBefore(object *protocol.EvsRepoObject, deletion *EvsRepoDeletionFacts) bool {
+	return object.GetState() == protocol.EvsRepoState_EVS_REPO_DELETED && !deletion.Time.IsZero() &&
+		!evsRepoNamesDeletion(object, deletion.DeletionId) && object.GetStateMs() < deletion.Time.UnixMilli()
+}
+
 // A copy of a repo/ object to build the next write on.
 func cloneEvsRepoObject(object *protocol.EvsRepoObject) *protocol.EvsRepoObject {
 	return proto.Clone(object).(*protocol.EvsRepoObject)
@@ -273,9 +282,11 @@ func decideWholeArriveAgain(migrationId sidecar.Id, at time.Time) repoDecide {
 
 // DELETE's decision (§11.12's delete and refused rows) on the projection's newest RepoDelete, which the route has held
 // to its own now: an active repo goes to deleted{its id, its entry's time and signer}, or with now straight to
-// shredding{its id, at}; a deleted one under a newer RepoDelete{now} to shredding; the deletion repo/
-// already shows is done, a retry's answer; a keying repo refuses REPO_KEYING, a deleted one under any other RepoDelete
-// REPO_DELETED, and a repo shredding or shredded for another deletion SHREDDING. An active repo's deleted state names
+// shredding{its id, at}; a deleted one under a newer RepoDelete{now} to shredding, and under a later one without now to
+// deleted{that one's id, time and signer}, since the log takes such a statement only once the deletion before it was
+// restored, which repo/ then never heard of; the deletion repo/ already shows is done, a retry's answer; a keying repo
+// refuses REPO_KEYING, a deleted one under an earlier RepoDelete, which a projection that trails repo/ holds,
+// REPO_DELETED, and a repo shredding or shredded for another deletion SHREDDING. A repo's deleted state names
 // the entry's time and signer, which rows carry on any day (QD-743, QD-798), the signer from the log's entry or else
 // the row's, so a RepoDelete whose entry the gate's log no longer keeps, or never held, is applied all the same, as
 // taskworker's reconciler applies one the route never got; a projection that tells neither, from a row no fold writes,
@@ -289,20 +300,24 @@ func decideDelete(deletion *EvsRepoDeletionFacts, at time.Time) repoDecide {
 		// shredding's time is the transition's, which step 1's wait counts from
 		next.StateMs = at.UnixMilli()
 		next.StateSigner = nil
+		// deleted under this deletion, from the entry's own time and signer
+		deleted := func() (*protocol.EvsRepoObject, error) {
+			if deletion.Time.IsZero() || deletion.SignerSidecarId == (sidecar.Id{}) {
+				return nil, newEvsRepoRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_STATEMENT_MISSING, "neither the projection's log nor its row names the RepoDelete's time and signer")
+			}
+			next.State = protocol.EvsRepoState_EVS_REPO_DELETED
+			next.StateMs = deletion.Time.UnixMilli()
+			next.StateSigner = deletion.SignerSidecarId.Bytes()
+			return next, nil
+		}
 		switch object.GetState() {
 		case protocol.EvsRepoState_EVS_REPO_KEYING:
 			return nil, repoStateRefusal(object)
 		case protocol.EvsRepoState_EVS_REPO_ACTIVE:
-			if deletion.Now {
-				next.State = protocol.EvsRepoState_EVS_REPO_SHREDDING
-			} else {
-				if deletion.Time.IsZero() || deletion.SignerSidecarId == (sidecar.Id{}) {
-					return nil, newEvsRepoRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_STATEMENT_MISSING, "neither the projection's log nor its row names the RepoDelete's time and signer")
-				}
-				next.State = protocol.EvsRepoState_EVS_REPO_DELETED
-				next.StateMs = deletion.Time.UnixMilli()
-				next.StateSigner = deletion.SignerSidecarId.Bytes()
+			if !deletion.Now {
+				return deleted()
 			}
+			next.State = protocol.EvsRepoState_EVS_REPO_SHREDDING
 			return next, nil
 		case protocol.EvsRepoState_EVS_REPO_DELETED:
 			switch {
@@ -311,6 +326,8 @@ func decideDelete(deletion *EvsRepoDeletionFacts, at time.Time) repoDecide {
 			case deletion.Now:
 				next.State = protocol.EvsRepoState_EVS_REPO_SHREDDING
 				return next, nil
+			case evsRepoDeletedBefore(object, deletion):
+				return deleted()
 			}
 			return nil, repoStateRefusal(object)
 		}
@@ -322,9 +339,10 @@ func decideDelete(deletion *EvsRepoDeletionFacts, at time.Time) repoDecide {
 }
 
 // restore's decision (§11.12's restore row) on the projection's newest RepoDelete, which the route has held to a
-// projected RepoRestore of it: deleted under that deletion to active at at; active done, the restore having landed; a repo
-// past deleted 409 SHREDDING; keying REPO_KEYING; deleted under another deletion STATEMENT_MISSING, since no restore
-// of the deletion repo/ shows is projected.
+// projected RepoRestore of it: deleted under that deletion, or under an earlier one, to active at at, since the log
+// takes a RepoDelete without now only once the deletion before it was restored; active done, the restore having landed;
+// a repo past deleted 409 SHREDDING; keying REPO_KEYING; deleted under a later deletion STATEMENT_MISSING, since the
+// projection trails repo/ and holds no restore of the deletion it shows.
 func decideRestore(deletion *EvsRepoDeletionFacts, at time.Time) repoDecide {
 	return func(read *EvsRepoRead) (*protocol.EvsRepoObject, error) {
 		object := read.Object
@@ -335,7 +353,7 @@ func decideRestore(deletion *EvsRepoDeletionFacts, at time.Time) repoDecide {
 		default:
 			return nil, repoStateRefusal(object)
 		}
-		if !evsRepoNamesDeletion(object, deletion.DeletionId) {
+		if !evsRepoNamesDeletion(object, deletion.DeletionId) && !evsRepoDeletedBefore(object, deletion) {
 			return nil, newEvsRepoRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_STATEMENT_MISSING, "no RepoRestore of the deletion repo/ shows")
 		}
 		next := cloneEvsRepoObject(object)

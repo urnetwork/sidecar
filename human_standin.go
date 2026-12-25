@@ -26,10 +26,24 @@ const (
 var (
 	ErrHumanInputField       = errors.New("human input: malformed stand-in or unsupported field")
 	ErrHumanInputUnavailable = errors.New("human input: use a device with a secure dialog and registered presence key")
-	ErrHumanInputDeclined    = errors.New("declined")
-	ErrHumanInputRepeated    = errors.New("declined twice")
-	ErrHumanInputEnclave     = errors.New("ur bash runs only in your enclaves; start one in Harness › Enclaves")
+	// Two devices saved one name at the same moment, each a value of its own. An ErrHumanInputUnavailable, since nobody
+	// but the person can say which of the two stays.
+	ErrHumanInputSavedTwice error = &humanInputSavedTwiceError{}
+	ErrHumanInputDeclined         = errors.New("declined")
+	ErrHumanInputRepeated         = errors.New("declined twice")
+	ErrHumanInputEnclave          = errors.New("ur bash runs only in your enclaves; start one in Harness › Enclaves")
 )
+
+// ErrHumanInputSavedTwice's words, which name neither the value nor its name.
+type humanInputSavedTwiceError struct{}
+
+// Says what the person can do about it, and where.
+func (*humanInputSavedTwiceError) Error() string {
+	return "human input: two saved secrets have this name; erase one of them in Settings › Privacy › Saved secrets or with ur secrets rm"
+}
+
+// A caller that asks only whether the value can be had is told, as for any other, that it cannot.
+func (*humanInputSavedTwiceError) Is(target error) bool { return target == ErrHumanInputUnavailable }
 
 // What a person sees, supplied by the agent. The name of a saved value
 // is just a reference and conveys no authority to read it.
