@@ -8735,3 +8735,22 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 1374. **Which health checks do warp’s DNS records use in the first release?**
     - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
     - Answer: The same as today, HTTP on port 80. Checks over HTTPS come after the release.
+
+1375. **Does the first release wait for the rules on an Owner’s recovery?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
+    - It follows from 1343 and 1355.
+    - Answer: Yes. The release waits until the code keeps both of them in every case.
+
+1376. **Can a device that came in with an Owner’s stolen recovery code stop that Owner’s own recovery?**
+    - Statement: asked about a further rule for a stolen code, the owner chose “Yes, add it” (2026-12-25).
+    - Answer: No. Such a device only takes away “alone”: the recovery then needs its usual admin signatures. The same holds for an admin’s report that the device on which an Owner’s code was made less than 14 days before is compromised. It neither voids the code nor closes the recovery.
+    - It narrows 1343, 1350 and 1355, and is in the first release.
+    - Its price, which the owner was told: while a stolen code is in use, an admin who is fooled could sign the thief in.
+
+1377. **Is a person told by mail when their recovery code is used in a Team?**
+    - Statement: asked about a mail when an Owner’s recovery code is used, the owner chose “Yes, in this release” (2026-12-25).
+    - Answer: Yes, to the address that person signs in with, once for each recovery that is started: “Somebody used your recovery code to get into the Team [name]. The new device gets in on [date and time]. If this was you, you don’t need to do anything. If it wasn’t, stop it on one of your devices, or call an admin or another Owner of the Team now. Without a device, start a recovery yourself with your code: the last one started counts.”
+
+1378. **Does somebody who bought something before this release keep what they bought?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
+    - Answer: Yes. Where this release sells or grants something in another way than the released servers do, whoever bought it there keeps what it gave them, above all a month of an agents’ Team.

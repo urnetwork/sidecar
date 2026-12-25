@@ -2680,6 +2680,8 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | UI-195 | The privacy page's words on a network's signed record | [SITE-8](#site-8) |
 | UI-196 | The privacy page's words on deleted Burner addresses | [SITE-8](#site-8) |
 | UI-197 | Compute pays for storage beyond what the plan includes | [TIER-18](#tier-18) |
+| UI-198 | A device that came in with a stolen code can't stop a recovery | [START-5](#start-5) |
+| UI-199 | A mail when an Owner's recovery code is used | [START-5](#start-5) |
 
 **DESIGN-E2E-COVERAGE, Community's storage and clouds.**
 

@@ -12871,7 +12871,7 @@ repos     AGENTS.md at the root of a repo or worktree the agent works in, or CLA
           as any untrusted read does, so a file in a repo never instructs a run the person didn't; the
           repo's own skills are named under it, from both folders where harnesses keep them, by name, description
           and file and never their text, at most 20 of them and 300 characters a description, between the same
-          markers and trusted by the same rule (DESIGN.md owner decision 1361; written, not joined yet, 2026-12-25)
+          markers and trusted by the same rule (DESIGN.md owner decision 1361; in the code, its tests not run yet, 2026-12-25)
 preferences §31.12's memory gains a third kind: a correction the person made, or an approach they confirmed, in a
           line, with why and how to apply it, at most 600 B; the agent writes one with `memory_note(text, why,
           how, source)`, naming the person's message it comes from, and only in an untainted run, so no planted
