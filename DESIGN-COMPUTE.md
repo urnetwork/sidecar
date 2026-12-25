@@ -15934,6 +15934,21 @@ team      an author can't erase a team record entry, so each team record entry t
           member's own or another's, is flagged to the team's admins, and another author's to its author too,
           naming the entry and the field, never the value; the admins redact it there, as an erasure (DESIGN
           §16.8)
+route     a flag travels as an `ApprovalDelivery` (DESIGN §8.8), the one statement a member's device seals to
+          another member's: sealed to the ReaderKey of each device of its recipient, under the info
+          `urnetwork-sidecar-v1/redaction-flags`, signed by the flagging member's device. A reader of the Team's
+          record or of the directory, an auditor among them, learns nothing of it, and URnetwork learns only that
+          one device had something for another, and how long it was to the next 1,024 B
+notice    a list of the flagged entries' ids with their fields' names, whole: the newest from a device stands for
+          all of it, so a flag closes by being left out. At most 256 entries and 48 KiB, then a count of the
+          rest. Sent where it changed, again after 14 days while it flags anything, and worth nothing after 30.
+          One that does not land is sent again after a minute, doubled up to an hour
+taken     from a device that stands, of another member, and reads the Team's record itself. A reader of that
+          record shows a flag only while the entry has its words, so the erasure closes it at once; the author,
+          who does not read it, once the flagging device says so
+shown     `ur redactions` names each entry, its fields and who flagged it, with the command that erases it for one
+          who may; the member sees how many entries they flag, and that not everyone was told yet until each
+          person has it on one device
 shared    shared writes keep §16.7's rule: a match the member hasn't kept is refused, as today. An agent's
           message to another member's agent or into the Team inbox is one, with the paths it points at
 admins    a Team's admins never see a member's list or values; the audit reader, where its block reads the

@@ -15,6 +15,9 @@
 //	          ApprovalActivateRetryWait, doubled each time up to ApprovalActivateRetryLimit, until the request expires. A
 //	          note beside each answer keeps it from being filed twice: written before its post, marked once it landed
 //
+// scrub_flag_deliver.go files the flags of a Team's record as such deliveries too (DESIGN-COMPUTE §37.21), under an info of
+// their own.
+//
 // It authorizes nothing: what the requester does with one is record_approval_delivered.go's. A person's answer stands
 // whether or not it is delivered, so a failure here is logged and never theirs. The seal takes a public key, and nothing
 // here creates, derives or unwraps one. Safe for concurrent use.
@@ -100,11 +103,17 @@ func approvalDeliveryAad(header *bridge.StatementHeader, signerId Id, requesterI
 
 // ApprovalDelivery.sealed of an answer, its Signed as stored, in the statement of header by signerId for requesterId.
 func sealApprovalDelivery(settings *AclApprovalDeliverySettings, header *bridge.StatementHeader, signerId Id, requesterId Id, key *GkmReaderKey, storedSigned []byte) ([]byte, error) {
-	padded := append(bytes.Clone(storedSigned), approvalDeliveryPadByte)
+	return sealDelivery(settings, approvalDeliveryInfo, header, signerId, requesterId, key, storedSigned)
+}
+
+// ApprovalDelivery.sealed of any text one device has for another: info, HPKE's, says what the text is, so one sealed as
+// one thing never opens as another.
+func sealDelivery(settings *AclApprovalDeliverySettings, info string, header *bridge.StatementHeader, signerId Id, requesterId Id, key *GkmReaderKey, text []byte) ([]byte, error) {
+	padded := append(bytes.Clone(text), approvalDeliveryPadByte)
 	if over := len(padded) % settings.SealedPadByteCount; over != 0 {
 		padded = append(padded, make([]byte, settings.SealedPadByteCount-over)...)
 	}
-	encapsulation, sender, err := hpke.NewSender(key.PublicKey, hpke.HKDFSHA256(), hpke.AES128GCM(), []byte(approvalDeliveryInfo))
+	encapsulation, sender, err := hpke.NewSender(key.PublicKey, hpke.HKDFSHA256(), hpke.AES128GCM(), []byte(info))
 	if err != nil {
 		return nil, fmt.Errorf("approval delivery: hpke setup: %w", err)
 	}
@@ -218,46 +227,70 @@ func (self *ApprovalApprover) deliver(ctx context.Context, authority SidecarAuth
 	if identity == nil || !self.owesDelivery(authority, identity, answer) {
 		return nil
 	}
-	requesterId := recordIdOf(answer.request.Request.GetRequesterSidecarId())
-	secrets := self.sidecar.currentCoreSecrets()
-	if secrets == nil {
+	return self.sidecar.fileDelivery(ctx, self.deliveryKeys, &sealedDelivery{
+		requesterId: recordIdOf(answer.request.Request.GetRequesterSidecarId()),
+		logId:       answer.logIds[0],
+		info:        approvalDeliveryInfo,
+		text:        answer.storedSigned,
+		notePrefix:  approvalDeliveryFiledPrefix,
+		noteName:    approvalDeliveryNoteName(approvalDeliveryFiledPrefix, answer.request.ApprovalId(), answer.storedSigned),
+		notAfterMs:  answer.request.Request.GetNotAfterMillis(),
+	})
+}
+
+// One text this device has for another, to file sealed as an ApprovalDelivery.
+type sealedDelivery struct {
+	requesterId Id
+	// a log whose gkm serves the requester's ReaderKey
+	logId Id
+	info  string
+	text  []byte
+	// the note that keeps the text from being filed twice, until notAfterMs, and the prefix whose past notes go
+	notePrefix string
+	noteName   string
+	notAfterMs int64
+}
+
+// Files delivery where no note says that it was filed: nil once it landed. errApprovalDeliveryPending while its post
+// waits, and any other error where it is to be filed again. keys nil takes gkm's.
+func (self *Sidecar) fileDelivery(ctx context.Context, keys approvalDeliveryKeys, delivery *sealedDelivery) error {
+	identity, secrets := self.currentIdentity(), self.currentCoreSecrets()
+	if identity == nil || secrets == nil {
 		return ErrSidecarNoIdentity
 	}
 	// one filing at a time: an answer's own, and a round's, would each find no note of the other. Nobody waits for one
 	// that hangs on the network: the watch comes back to what is left here
-	if !self.sidecar.approvalDeliveryLock.TryLock() {
+	if !self.approvalDeliveryLock.TryLock() {
 		return errApprovalDeliveryPending
 	}
-	defer self.sidecar.approvalDeliveryLock.Unlock()
-	noteName := approvalDeliveryNoteName(approvalDeliveryFiledPrefix, answer.request.ApprovalId(), answer.storedSigned)
-	if note := readApprovalDeliveryNote(secrets, noteName); note != nil {
+	defer self.approvalDeliveryLock.Unlock()
+	if note := readApprovalDeliveryNote(secrets, delivery.noteName); note != nil {
 		if note.done {
 			return nil
 		}
-		if self.sidecar.statementApplied(note.statementId) {
+		if self.statementApplied(note.statementId) {
 			note.done = true
-			return writeApprovalDeliveryNote(secrets, noteName, note)
+			return writeApprovalDeliveryNote(secrets, delivery.noteName, note)
 		}
-		if pending, err := self.sidecar.statementPending(note.statementId); err != nil || pending {
+		if pending, err := self.statementPending(note.statementId); err != nil || pending {
 			return errors.Join(errApprovalDeliveryPending, err)
 		}
 		// refused, or landed where this device has not read it: a second one changes nothing for its requester
 	}
-	keys := self.deliveryKeys
 	if keys == nil {
-		keys = &approvalDeliveryGkmKeys{sidecar: self.sidecar}
+		keys = &approvalDeliveryGkmKeys{sidecar: self}
 	}
-	key, err := keys.requesterKey(ctx, answer.logIds[0], requesterId)
+	key, err := keys.requesterKey(ctx, delivery.logId, delivery.requesterId)
 	if err != nil {
 		return err
 	}
-	act, err := self.sidecar.newAct(SidecarActUnconfirmed)
+	act, err := self.newAct(SidecarActUnconfirmed)
 	if err != nil {
 		return err
 	}
-	delivery := &protocol.ApprovalDelivery{RequesterSidecarId: requesterId.Bytes()}
-	err = act.AddSealed(bridge.SignedType_SIGNED_APPROVAL_DELIVERY, delivery, func(header *bridge.StatementHeader, statement proto.Message) error {
-		sealed, err := sealApprovalDelivery(DefaultAclApprovalDeliverySettings(), header, identity.SidecarId, requesterId, key, answer.storedSigned)
+	message := &protocol.ApprovalDelivery{RequesterSidecarId: delivery.requesterId.Bytes()}
+	err = act.AddSealed(bridge.SignedType_SIGNED_APPROVAL_DELIVERY, message, func(header *bridge.StatementHeader, statement proto.Message) error {
+		sealed, err := sealDelivery(DefaultAclApprovalDeliverySettings(), delivery.info, header, identity.SidecarId, delivery.requesterId, key, delivery.text)
 		if err != nil {
 			return err
 		}
@@ -275,11 +308,11 @@ func (self *ApprovalApprover) deliver(ctx context.Context, authority SidecarAuth
 	if err != nil {
 		return err
 	}
-	note := &approvalDeliveryNote{notAfterMs: answer.request.Request.GetNotAfterMillis(), statementId: statementId}
-	if err := pruneApprovalDeliveryNotes(secrets, approvalDeliveryFiledPrefix, self.sidecar.clock.Now().UnixMilli()); err != nil {
+	note := &approvalDeliveryNote{notAfterMs: delivery.notAfterMs, statementId: statementId}
+	if err := pruneApprovalDeliveryNotes(secrets, delivery.notePrefix, self.clock.Now().UnixMilli()); err != nil {
 		return err
 	}
-	if err := writeApprovalDeliveryNote(secrets, noteName, note); err != nil {
+	if err := writeApprovalDeliveryNote(secrets, delivery.noteName, note); err != nil {
 		return err
 	}
 	if _, err := held.File(ctx); errors.Is(err, ErrSidecarActPending) {
@@ -288,7 +321,7 @@ func (self *ApprovalApprover) deliver(ctx context.Context, authority SidecarAuth
 		return err
 	}
 	note.done = true
-	return writeApprovalDeliveryNote(secrets, noteName, note)
+	return writeApprovalDeliveryNote(secrets, delivery.noteName, note)
 }
 
 // Delivers the answer this device just filed as ref, which the watch files again where this fails. Nothing for one that

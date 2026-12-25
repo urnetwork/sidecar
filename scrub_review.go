@@ -2,6 +2,8 @@
 
 // QD-2051. The record writer tends one bounded page per pass. No device
 // reads another holder's log or adopts a Team member's private decisions.
+// What a member's device finds of theirs in the Team's record goes to the
+// Team's admins and the entry's author as flags (scrub_flag.go).
 package sidecar
 
 import (
@@ -23,8 +25,8 @@ type scrubReviewPage struct {
 	from     int
 }
 
-// A Team notice waiting for an authenticated route. Keep it in memory
-// with the verified reader only. No value, HMAC, path, label or free text.
+// One field of one entry of the Team's record that holds a redacted value,
+// for one person who is to know. No value, HMAC, path, label or free text.
 type scrubTeamFlag struct {
 	entry     Id
 	field     string
@@ -42,6 +44,10 @@ type scrubRuleReview struct {
 	team     scrubReviewPage
 	decision uint64
 	flags    map[scrubTeamFlag]bool
+	// How many of the Team's entries this pass met whose words are not here, so that no flag of one is taken back.
+	teamUnread int
+	// How the flags reach others, and theirs this device: nil leaves them pending here.
+	route scrubFlagRoute
 	// What the rescan has looked through, by the entry that holds each body now, so a view that changed has only what is
 	// new in it read again.
 	scanned map[Id]bool
@@ -91,12 +97,17 @@ func (self *scrubRuleReview) step(ctx context.Context) {
 	member, admitted := auth.Member(writer.sidecarId)
 	vault, ok := recordProgramVault(auth, writer.sidecarId)
 	pin := auth.Pin()
+	team, _ := recordTeamLogs(auth)
+	if ctx.Err() == nil && list != nil && admitted {
+		// an admin with no vault yet, or an author who reads no log, is told all the same
+		self.receive(ctx, list, team, member, auth)
+	}
 	if ctx.Err() != nil || list == nil || pin == nil || !admitted || !ok || !auth.Reads(vault, writer.sidecarId) {
 		self.flags = nil
 		return
 	}
 	if self.list != list || !proto.Equal(self.pin, pin) {
-		*self = scrubRuleReview{owner: self.owner, record: self.record, list: list, pin: proto.Clone(pin).(*bridge.AuthPin)}
+		*self = scrubRuleReview{owner: self.owner, record: self.record, route: self.route, list: list, pin: proto.Clone(pin).(*bridge.AuthPin)}
 	}
 	current := func(repo Id) bool {
 		if ctx.Err() != nil {
@@ -133,17 +144,20 @@ func (self *scrubRuleReview) step(ctx context.Context) {
 	list.stateLock.Lock()
 	revision, redacted := list.historyRevision, list.historyRedacted
 	list.stateLock.Unlock()
-	team, _ := recordTeamLogs(auth)
 	config, verified := auth.(*configRecordAuth)
 	if team == nil || !redacted || !verified || !current(*team) {
-		self.flags = nil
+		self.flags, self.teamUnread = nil, 0
 		list.stateLock.Lock()
-		list.teamDeliveryPending = false
+		list.teamDeliveryPending, list.teamNoticeCount, list.teamFlagsOwn = false, 0, nil
 		list.stateLock.Unlock()
+		if self.route != nil && team != nil && !redacted && verified && current(*team) {
+			// nothing is redacted any more, so whoever was told is told that
+			self.send(*team, member, config)
+		}
 		return
 	}
 	if self.decision != revision || self.flags == nil {
-		self.team = scrubReviewPage{}
+		self.team, self.teamUnread = scrubReviewPage{}, 0
 		self.flags = map[scrubTeamFlag]bool{}
 		self.decision = revision
 	}
@@ -420,7 +434,7 @@ func (self *scrubRuleReview) teamPage(ctx context.Context, repo, member Id, auth
 		return
 	}
 	if changed {
-		self.flags = map[scrubTeamFlag]bool{}
+		self.flags, self.teamUnread = map[scrubTeamFlag]bool{}, 0
 	}
 	for _, entry := range rows {
 		if ctx.Err() != nil || !current(repo) || !self.team.current(reader, repo) {
@@ -444,6 +458,7 @@ func (self *scrubRuleReview) teamPage(ctx context.Context, repo, member Id, auth
 			if errors.Is(err, errScrubHistoryUnreadable) {
 				// words that are not here say nothing yet, and hold up no other entry
 				self.team.from++
+				self.teamUnread++
 				continue
 			}
 			if err != nil || len(flags) > list.settings.ListEntryCount-len(self.flags) {
@@ -459,16 +474,96 @@ func (self *scrubRuleReview) teamPage(ctx context.Context, repo, member Id, auth
 		self.flags = nil
 		return
 	}
-	list.stateLock.Lock()
-	defer list.stateLock.Unlock()
-	if self.decision != list.historyRevision {
+	ended := self.team.from == self.team.count
+	decided := func() bool {
+		list.stateLock.Lock()
+		defer list.stateLock.Unlock()
+		if self.decision != list.historyRevision {
+			return false
+		}
+		if !ended {
+			self.record.writer.signal()
+		}
+		if len(self.flags) != 0 || ended {
+			list.teamNoticeCount = scrubFlagEntryCount(self.flags, member)
+			if self.route == nil {
+				list.teamDeliveryPending = len(self.flags) != 0
+			}
+		}
+		if ended {
+			list.teamFlagsOwn = scrubFlagsOwn(repo, member, self.flags)
+		}
+		return true
+	}()
+	if !decided {
 		self.flags = nil
 		return
 	}
-	if self.team.from < self.team.count {
-		self.record.writer.signal()
+	if ended && self.route != nil {
+		self.send(repo, member, auth)
 	}
-	if len(self.flags) != 0 || self.team.from == self.team.count {
-		list.teamDeliveryPending = len(self.flags) != 0
+}
+
+// Has everyone who is to know of the Team's record's entries told, once the whole of it was looked through: each device
+// of every other member who may read what is sealed to it, with nothing to say for most, which ends what one heard
+// before.
+func (self *scrubRuleReview) send(repo, member Id, auth *configRecordAuth) {
+	list := self.list
+	texts, notices, recipients := map[Id][]byte{}, map[Id]*scrubFlagTold{}, map[Id]bool{}
+	for flag := range self.flags {
+		recipients[flag.recipient] = true
 	}
+	for _, deviceId := range auth.state.SidecarIds() {
+		recipient, ok := auth.Member(deviceId)
+		if !ok || recipient == member || auth.state.Member(recipient) == nil || !auth.WriterStands(deviceId) || scrubEnclave(auth, deviceId) {
+			continue
+		}
+		if texts[recipient] == nil {
+			text, err := scrubFlagNoticeFor(repo, recipient, self.flags, list.settings)
+			if err != nil {
+				return
+			}
+			texts[recipient] = text
+		}
+		if self.teamUnread != 0 && !recipients[recipient] {
+			// what it heard before may be of an entry whose words are not here now: it stands until they are, or it ends
+			continue
+		}
+		notices[deviceId] = &scrubFlagTold{memberId: recipient, text: texts[recipient]}
+	}
+	self.route.send(repo, notices, func(waits bool) {
+		list.stateLock.Lock()
+		defer list.stateLock.Unlock()
+		list.teamDeliveryPending = waits
+	})
+}
+
+// Takes what other members' devices flagged to this person of the Team's record into the list's view. An entry whose
+// words an erasure took is flagged no more, on a device that reads the record.
+func (self *scrubRuleReview) receive(ctx context.Context, list *RedactionList, team *Id, member Id, auth RecordAuthView) {
+	if self.route == nil {
+		return
+	}
+	received := self.route.received(ctx)
+	flags, more := []*RedactionTeamFlag{}, 0
+	if team != nil && len(received) != 0 {
+		id, reader := self.record.writer.sidecarId, self.record.reader
+		var stands func(entryId Id) bool
+		if auth.Reads(*team, id) {
+			stands = func(entryId Id) bool {
+				reader.stateLock.Lock()
+				defer reader.stateLock.Unlock()
+				log := reader.logs[*team]
+				if log == nil || !log.complete {
+					return true
+				}
+				entry := log.entryIds[entryId]
+				return entry != nil && (!entry.State.KeyGone() || entry.Redacted != nil)
+			}
+		}
+		flags, more = scrubFlagsOf(auth, *team, member, auth.Admins(*team, id), received, stands)
+	}
+	list.stateLock.Lock()
+	defer list.stateLock.Unlock()
+	list.teamFlagsReceived, list.teamFlagMoreCount = flags, more
 }

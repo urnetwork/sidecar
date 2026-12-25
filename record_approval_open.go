@@ -266,7 +266,10 @@ func (self *sidecarApprovalDeliveries) readWithLock(ctx context.Context) error {
 		}
 		self.taken[delivery.n] = true
 		if openErr != nil {
-			err = errors.Join(err, openErr)
+			if _, flagErr := openDelivery(scrubFlagDeliveryInfo, delivery, self.sidecarId, keys); flagErr != nil {
+				err = errors.Join(err, openErr)
+			}
+			// else a flag of the Team's record, which is the redaction list's (scrub_flag_deliver.go)
 			continue
 		}
 		held := self.approvalIdAnswers[approvalId]
@@ -288,34 +291,10 @@ func (self *sidecarApprovalDeliveries) readWithLock(ctx context.Context) error {
 // The answer delivery holds for sidecarId and the approval it is on, opened by the first of keys that opens it.
 // errApprovalDeliveryUnopened where none does or it holds something else; any other error is of a key that did not read.
 func openApprovalDelivery(delivery *configApprovalDelivery, sidecarId Id, keys []*approvalDeliveryKey) (Id, *ApprovalDeliveredAnswer, error) {
-	sealed := delivery.delivery.GetSealed()
-	if !DefaultAclApprovalDeliverySettings().SealedByteCountFits(len(sealed)) {
-		return Id{}, nil, fmt.Errorf("%w: %d bytes sealed", errApprovalDeliveryUnopened, len(sealed))
+	storedSigned, err := openDelivery(approvalDeliveryInfo, delivery, sidecarId, keys)
+	if err != nil {
+		return Id{}, nil, err
 	}
-	var padded []byte
-	for _, key := range keys {
-		privateKey, err := key.privateKey()
-		if errors.Is(err, ErrSidecarStoreAbsent) {
-			// upkeep erased it since the list was read
-			continue
-		}
-		if err != nil {
-			return Id{}, nil, err
-		}
-		recipient, err := hpke.NewRecipient(sealed[:gkmXWingEncapsulationByteCount], privateKey, hpke.HKDFSHA256(), hpke.AES128GCM(), []byte(approvalDeliveryInfo))
-		if err != nil {
-			continue
-		}
-		aad := approvalDeliveryAad(delivery.delivery.GetHeader(), delivery.signerId, sidecarId, key.keySha256)
-		if padded, err = recipient.Open(aad, sealed[gkmXWingEncapsulationByteCount:]); err == nil {
-			break
-		}
-	}
-	end := bytes.LastIndexByte(padded, approvalDeliveryPadByte)
-	if end < 0 || slices.ContainsFunc(padded[end+1:], func(b byte) bool { return b != 0 }) {
-		return Id{}, nil, errApprovalDeliveryUnopened
-	}
-	storedSigned := bytes.Clone(padded[:end])
 	signed := &bridge.Signed{}
 	if proto.Unmarshal(storedSigned, signed) != nil || !bytes.Equal(signed.GetSignerId(), delivery.signerId.Bytes()) {
 		return Id{}, nil, fmt.Errorf("%w: another signer's", errApprovalDeliveryUnopened)
@@ -333,6 +312,39 @@ func openApprovalDelivery(delivery *configApprovalDelivery, sidecarId Id, keys [
 		return Id{}, nil, fmt.Errorf("%w: its body", errApprovalDeliveryUnopened)
 	}
 	return approvalId, &ApprovalDeliveredAnswer{StoredSigned: storedSigned, Cancel: kind == RecordKindApprovalCancel}, nil
+}
+
+// The text that delivery holds for sidecarId, sealed under info, opened by the first of keys that opens it.
+// errApprovalDeliveryUnopened where none does; any other error is of a key that did not read.
+func openDelivery(info string, delivery *configApprovalDelivery, sidecarId Id, keys []*approvalDeliveryKey) ([]byte, error) {
+	sealed := delivery.delivery.GetSealed()
+	if !DefaultAclApprovalDeliverySettings().SealedByteCountFits(len(sealed)) {
+		return nil, fmt.Errorf("%w: %d bytes sealed", errApprovalDeliveryUnopened, len(sealed))
+	}
+	var padded []byte
+	for _, key := range keys {
+		privateKey, err := key.privateKey()
+		if errors.Is(err, ErrSidecarStoreAbsent) {
+			// upkeep erased it since the list was read
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		recipient, err := hpke.NewRecipient(sealed[:gkmXWingEncapsulationByteCount], privateKey, hpke.HKDFSHA256(), hpke.AES128GCM(), []byte(info))
+		if err != nil {
+			continue
+		}
+		aad := approvalDeliveryAad(delivery.delivery.GetHeader(), delivery.signerId, sidecarId, key.keySha256)
+		if padded, err = recipient.Open(aad, sealed[gkmXWingEncapsulationByteCount:]); err == nil {
+			break
+		}
+	}
+	end := bytes.LastIndexByte(padded, approvalDeliveryPadByte)
+	if end < 0 || slices.ContainsFunc(padded[end+1:], func(b byte) bool { return b != 0 }) {
+		return nil, errApprovalDeliveryUnopened
+	}
+	return bytes.Clone(padded[:end]), nil
 }
 
 // See ApprovalDeliveries.

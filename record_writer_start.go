@@ -382,6 +382,9 @@ func (self *Sidecar) enrolledRecord(newReader recordReaderFactory) (*SidecarReco
 	// Only this enrolled host scans its locally verified history. The
 	// writer's ordinary background passes process one held page at a time.
 	review := &scrubRuleReview{owner: self, record: record}
+	if recordSidecarFlags != nil {
+		review.route = recordSidecarFlags(self, record)
+	}
 	record.tendHooks = append(record.tendHooks, review.step)
 	record.reader.addSyncHook(record.wakeHistory())
 	if recordSidecarSharing != nil {
