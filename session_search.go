@@ -483,7 +483,7 @@ func (self sessionSearchSnapshot) readRun(ctx context.Context, reader *RecordRea
 		}
 		copied := &RecordReadEntry{
 			EntryId: entry.EntryId, Header: entry.Header, State: entry.State,
-			Flagged: entry.Flagged, BodyInvalid: entry.BodyInvalid, Right: entry.Right,
+			Flagged: entry.Flagged, BodyInvalid: entry.BodyInvalid, Right: entry.Right, VouchedBy: entry.VouchedBy,
 		}
 		if entry.State == RecordEntryLive && !entry.BodyInvalid && !entry.BodyGeneric &&
 			entry.Kind() != RecordKindModelCall && retention.allows(entry) {
