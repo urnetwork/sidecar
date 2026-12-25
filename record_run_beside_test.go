@@ -55,7 +55,7 @@ func newTestCallerNetworks(t *testing.T) *testCallerNetworks {
 func (self *testCallerNetworks) host() *Sidecar {
 	self.t.Helper()
 	network := NewId()
-	hosted := &Sidecar{settings: DefaultSidecarSettings(), networkId: &network, log: NewNoopLogger()}
+	hosted := &Sidecar{settings: testDefaultSettings(), networkId: &network, log: NewNoopLogger()}
 	hosted.settings.Ingest.Processes = self.table
 	hosted.instance = newInstanceOn(self.t, NewSidecarMemoryBackend(), newFakeKeyStore())
 	if err := hosted.instance.Unlock(nil); err != nil {
