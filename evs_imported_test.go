@@ -561,6 +561,21 @@ func TestEvsImportAskItsCallerLeftRaisesNoAlarm(t *testing.T) {
 	}
 }
 
+// A repo whose import is being settled, its ask held open by the store, holds up no read of another repo that came back
+// from the same export.
+func TestEvsImportOfOneRepoWaitsForNoOther(t *testing.T) {
+	check := newEvsImportedTestCase(t)
+	device := check.device(t, newEvsTestStore(t))
+	check.bringBack(t, check.admin)
+	device.client.pins.importTurn(evsTestId("another repo")) <- struct{}{}
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	var content bytes.Buffer
+	if _, err := device.client.Repo(check.world.repoId).ReadHead(ctx, &EvsReadArgs{Path: "a.txt"}, &content); err != nil || content.String() != "a 2" {
+		t.Errorf("a read while another repo's import is settled: %q %v", content.String(), err)
+	}
+}
+
 // What an ask learned of the store the client has left since says nothing of the store in use: the next read asks that
 // one at once and takes its import, whether the other had said that it keeps none or had answered nothing.
 func TestEvsImportAnswerOfTheStoreLeftIsForgotten(t *testing.T) {

@@ -512,7 +512,8 @@ func (self *EvsClient) takeImportForked(ctx context.Context, repoId Id, refId Id
 	return fell, err
 }
 
-// Settles the repo's import once due says one may stand, one at a time; an *evsImportUnanswered where it is not known.
+// Settles the repo's import once due says one may stand, one read of the repo at a time; an *evsImportUnanswered where it
+// is not known. Another repo's ask, which its store may hold open, holds none of this one's reads.
 func (self *EvsClient) takeImport(ctx context.Context, repoId Id, refId Id, migrationId *Id, due func() (bool, error)) (bool, error) {
 	if ok, err := due(); err != nil || !ok {
 		return false, err
@@ -528,9 +529,10 @@ func (self *EvsClient) takeImport(ctx context.Context, repoId Id, refId Id, migr
 	if unanswered := recent(); unanswered != nil {
 		return false, unanswered
 	}
+	turn := self.pins.importTurn(repoId)
 	select {
-	case self.pins.importTurn <- struct{}{}:
-		defer func() { <-self.pins.importTurn }()
+	case turn <- struct{}{}:
+		defer func() { <-turn }()
 	case <-ctx.Done():
 		// the read that holds the turn judges its own head, and its ask is bounded
 		return false, ctx.Err()
@@ -549,7 +551,7 @@ func (self *EvsClient) takeImport(ctx context.Context, repoId Id, refId Id, migr
 	return self.pins.reseedCount(repoId, refId) != before, nil
 }
 
-// The ask, verify, lower and once rows, under the pins' import turn. migrationId is the merge the read showed, nil for
+// The ask, verify, lower and once rows, under the repo's import turn. migrationId is the merge the read showed, nil for
 // a head below its pin with no EvsMoved.
 func (self *EvsClient) settleImport(ctx context.Context, repoId Id, refId Id, migrationId *Id) error {
 	pins, err := self.pins.Pins(&repoId)
@@ -840,6 +842,18 @@ func (self *EvsPinStore) forgetImportAsked() {
 	clear(self.repoIdImportAsked)
 	clear(self.repoIdImportUnanswered)
 	clear(self.repoIdImportWithheld)
+}
+
+// The repo's turn to settle its import, which the read that puts one into it holds until it takes that out.
+func (self *EvsPinStore) importTurn(repoId Id) chan struct{} {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	turn := self.repoIdImportTurn[repoId]
+	if turn == nil {
+		turn = make(chan struct{}, 1)
+		self.repoIdImportTurn[repoId] = turn
+	}
+	return turn
 }
 
 // How often they were forgotten: what an ask learns is noted only where that is as it was when the ask was made.
