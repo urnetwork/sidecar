@@ -335,7 +335,7 @@ func TestIndexCutPartsWaitOnAFullSet(t *testing.T) {
 	world, documents := testPartsWorld(t, "d", 9)
 	eraser := world.completingEraser(t)
 	pending := []*IndexCutDocument{}
-	for index := range 690 {
+	for index := range 728 {
 		pending = append(pending, &IndexCutDocument{Key: testIndexId("pending", index), Version: 1})
 	}
 	testCut(t, eraser, "pending erasure", pending...)
