@@ -124,7 +124,10 @@ type GkmGroupClientArgs struct {
 	SupportLog SupportLogWriter
 	SidecarId  Id
 	NetworkId  Id
-	Api        GkmGroupApi
+	// The Delegation whose DelegationWraps this sidecar opens in place of deliveries to itself, by ReaderPrivateKey,
+	// which then answers the Delegation's reader key: a Go app's run (go_app_join.go). Nil for any other.
+	DelegationId []byte
+	Api          GkmGroupApi
 	// Signs with the identity key: GenRotates, deliveries and GroupForms.
 	Sign GkmSignFunction
 	// The network's keychain.ur under gkm's namespace (§5.9).
