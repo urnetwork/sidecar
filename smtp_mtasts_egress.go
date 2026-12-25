@@ -58,12 +58,12 @@ func (self *Sidecar) smtpMtaStsEgress() http.RoundTripper {
 	return NewSmtpMtaStsEgress(self.fetchSessionOpener(&ComputeRoutePolicy{Enabled: true, Egress: AclComputeEgressAuto}), nil)
 }
 
-// anotherWay of smtpMtaStsWays: a session that leaves by another exit than the last one did.
+// See smtpMtaStsWays: a session that leaves by another exit than the last one did.
 func (self *smtpMtaStsEgress) anotherWay(ctx context.Context) context.Context {
 	return withFetchAnotherExit(ctx)
 }
 
-// RoundTrip of http.RoundTripper: the one GET a policy is, and nothing else.
+// See http.RoundTripper: the one GET a policy is, and nothing else.
 func (self *smtpMtaStsEgress) RoundTrip(request *http.Request) (*http.Response, error) {
 	host := request.URL.Hostname()
 	if request.Method != http.MethodGet || request.Body != nil || request.URL.Scheme != "https" || request.URL.Port() != "" ||
@@ -123,6 +123,7 @@ type smtpMtaStsEgressBody struct {
 	closeOnce sync.Once
 }
 
+// Closes the answer, and once the session that it came through.
 func (self *smtpMtaStsEgressBody) Close() error {
 	err := self.ReadCloser.Close()
 	self.closeOnce.Do(func() { self.session.Close() })
