@@ -281,7 +281,7 @@ func runUrRecordRetention(ctx context.Context, cli *urCli, options docopt.Opts) 
 		}
 		cli.printf("log %s: class 7 (retention, log_settings, checkpoint, ledger_scope) lasts as long as the log\n", reply.LogId)
 		for _, policy := range reply.Policies {
-			printUrRecordRetentionPolicy(cli.stdout, policy)
+			printUrRecordRetentionPolicy(cli.printed(), policy)
 		}
 		return nil
 	}
