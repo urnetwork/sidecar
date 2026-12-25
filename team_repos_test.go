@@ -251,6 +251,39 @@ func TestAPersonFilesTheNextTeamRecord(t *testing.T) {
 	team.everyReaderAgrees()
 }
 
+// A new team record that landed is told as filed whatever became of the rest: one whose RepoCreate's answer was lost is
+// this device's own, not another's, and one that could not be placed yet is named with what happened.
+func TestAPersonsNewTeamRecordIsTheirsOnceItLanded(t *testing.T) {
+	lost := errors.New("no answer")
+	for _, one := range []struct {
+		name string
+		// what the poster answers though the statement landed, and what the repo's creation answers
+		postErr   error
+		createErr error
+		want      error
+	}{
+		{name: "a lost answer", postErr: lost},
+		{name: "a repo not placed", createErr: lost, want: ErrTeamRecordUnfinished},
+		{name: "both", postErr: lost, createErr: lost, want: ErrTeamRecordUnfinished},
+	} {
+		team, adminDevice, _ := newTestTeamRepoAdmins(t)
+		args := (&testTeamDirectoryFiler{net: team, device: adminDevice}).args()
+		file := args.FileStatement
+		args.FileStatement = func(ctx context.Context, signedType bridge.SignedType, body proto.Message) error {
+			if err := file(ctx, signedType, body); err != nil {
+				return err
+			}
+			return one.postErr
+		}
+		args.CreateRepo = func(ctx context.Context, args *EvsCreateRepoArgs) (*EvsRepo, error) { return nil, one.createErr }
+		repoId, err := fileNewTeamRecord(t.Context(), args)
+		live := team.log.State().teamRepo(protocol.RepoKind_REPO_KIND_TEAM_RECORD)
+		if live == nil || repoId != Id(live.GetRepoId()) || !errors.Is(err, one.want) || errors.Is(err, ErrTeamRecordStands) {
+			t.Errorf("%s: %s of %v, %v", one.name, repoId, live, err)
+		}
+	}
+}
+
 // A stop between the two, or before a repo filed is active, leaves the rest to the next run, which files no kind twice.
 func TestTeamRepoFilingGoesOnAfterAStop(t *testing.T) {
 	team := newTestConfigTeam(t)
@@ -431,7 +464,15 @@ func TestTeamReposThroughAChangeOfTier(t *testing.T) {
 		restarted.requirePass(t, "the record deleted, on "+tier, tier, 0, testTeamRepoKinds, testTeamRepoKinds)
 		other.tier = tier
 		other.clock.Advance(time.Hour)
-		other.requirePass(t, "another's, the record deleted, on "+tier, tier, 0, nil, nil)
+		// the directory the owner's device filed is that device's to finish for a minute from this one's first sight of it
+		wait := time.Minute
+		if tier == quotaTierTeam {
+			wait = 0
+		}
+		other.requirePass(t, "another's, the record deleted, on "+tier, tier, wait, nil, nil)
+	}
+	if other.looked != 1 {
+		t.Errorf("another's asked evs %d times whether the directory stands", other.looked)
 	}
 	team.everyReaderAgrees()
 }
