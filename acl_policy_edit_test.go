@@ -17,7 +17,7 @@ import (
 const testAclEditPolicy = `// the team's policy, kept by the network group
 {
   "groups": {
-    "group:design": ["dana@team.example", /* the lead */ "Sam@team.example"], // two people
+    "group:design": ["dana@team.example" /* the lead */, "Sam@team.example"], // two people
     "group:empty":  [],
   },
   "tagOwners": { "tag:db": ["autogroup:admin", "dana@team.example"], "tag:ci": ["autogroup:admin"] },
@@ -33,6 +33,7 @@ const testAclEditPolicy = `// the team's policy, kept by the network group
         "tcp:22", // a shell
         "tcp:5432",
     ] },
+
     { "src": ["autogroup:member"],   "dst": ["autogroup:self"], "allow": ["dial"] },
   ],
   "requests": [ { "id": "ask", "src": ["autogroup:member"], "dst": ["tag:db"], "allow": ["dial"], "approver": ["autogroup:admin"], "maxExpiry": "7d" } ],
@@ -130,6 +131,13 @@ func TestAclPolicyEditMovesAndRemovesRules(t *testing.T) {
 	kept("removed", removed, "// the database, asked for by Dana", "// everyone's own")
 	if strings.Contains(string(removed.Document), "own rule") || !strings.Contains(removed.Changes[0].Before, "own rule") {
 		t.Errorf("its comment stays, and the change is %+v", removed.Changes[0])
+	}
+
+	// a comment above two rules that stand directly below each other speaks of both, so it stays with the other one
+	both := testAclEdit(t, testAclEditPolicy, &AclPolicyEdit{Act: AclPolicyEditRuleRemove, Kind: TeamAccessRuleGrant, At: at(0)})
+	kept("the first of two rules under one comment", both, "// the database, asked for by Dana", "own rule */", "// everyone's own")
+	if left := testAclEditRules(t, both.Document, TeamAccessRuleGrant); len(left) != 3 || !strings.Contains(left[0].comment, "asked for by Dana") {
+		t.Errorf("the comment of two rules once one of them left: %+v", left)
 	}
 
 	// the same rule is written twice: the one at the place goes
