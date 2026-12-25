@@ -855,6 +855,13 @@ func (self *SmtpSender) sendDomain(ctx context.Context, plan *smtpSendPlan, doma
 		}
 
 		if refusal := connectionResult.TlsRefusal; refusal != nil {
+			if refusal.MxUnanswered {
+				// this device's own lookup had no answer, which says nothing against the MX: no data, and the schedule's
+				// next try asks again, until the message's end gives the DSN (§14.4)
+				if next, held := self.retry.Next(message.CreateTime, self.clock.Now()); held {
+					return hold(next, held, "")
+				}
+			}
 			return end(SmtpOutcomeTlsRefused, &SmtpDsn{
 				Outcome:    SmtpOutcomeTlsRefused,
 				Recipients: self.dsnRecipients(remaining(), SmtpTlsRefusalStatus, 0),
@@ -876,6 +883,13 @@ func (self *SmtpSender) sendDomain(ctx context.Context, plan *smtpSendPlan, doma
 		case proof.TooLarge:
 			byteCount, _ := plan.wire.SignedByteCount(SmtpModeData, connectionResult.DkimSelector)
 			outcome.ByteCount = byteCount
+			if message.leavesTooLarge != nil && message.leavesTooLarge(byteCount) {
+				// another host of the member's proves it: no end, so no DSN, which would have the person send again what
+				// arrives. Deferred with its bytes and no cap is what tells the hosts so (smtpCapDeferredByteCount)
+				outcome.Outcome = SmtpOutcomeDeferred
+				outcome.UpdateTime = self.clock.Now()
+				return outcome
+			}
 			outcome.CapByteCount = proof.DataProofByteCount
 			return end(SmtpOutcomeTooLarge, &SmtpDsn{
 				Outcome:      SmtpOutcomeTooLarge,

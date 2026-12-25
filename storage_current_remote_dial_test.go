@@ -2,6 +2,8 @@
 
 package sidecar
 
+// Dials to a store's holder that end after a newer answer.
+
 import (
 	"context"
 	"errors"

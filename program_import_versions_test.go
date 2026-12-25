@@ -28,7 +28,7 @@ func AdvanceImportFixture(t *testing.T, store *ProgramStore, before *ProgramVers
 	return store.replaceImport(t.Context(), before, &ProgramImportProgress{Phase: "ready", Reference: ref, Seal: ProgramSha256{1}})
 }
 
-// ImportLabelsFixture is a labeler over the store's imports beside the names the enclaves' own settings hold.
+// A labeler over the store's imports beside the names the enclaves' own settings hold.
 func ImportLabelsFixture(ctx context.Context, store *ProgramStore, settings map[Id]string) *ComputeLabeler {
 	return NewComputeLabeler(ctx, &ComputeLabelSources{
 		Enclaves: func(context.Context) (map[Id]string, error) { return settings, nil }, Imports: store.importEnclaveNames,

@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The daemon's git http front (evs_local_http_daemon.go).
+
 import (
 	"context"
 	"crypto/tls"

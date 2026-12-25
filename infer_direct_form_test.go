@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A direct model's request form, from its seller's half to the Harness.
+
 import "testing"
 
 // A half whose provider speaks Messages on one model and Chat Completions on the rest.

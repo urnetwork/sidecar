@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A sign-out beside the log's own removal of the device.
+
 import (
 	"bytes"
 	"errors"

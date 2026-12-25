@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The harnesses an import may run in (program_import_harness.go).
+
 import (
 	"errors"
 	"slices"

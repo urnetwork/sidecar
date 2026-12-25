@@ -2,6 +2,8 @@
 
 package sidecar
 
+// A step moved to another host with room (harness_host_move.go).
+
 import (
 	"context"
 	"encoding/json"

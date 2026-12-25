@@ -148,6 +148,11 @@ func (self *gkmGroupManager) createInFlow(ctx context.Context, args *GkmCreateGr
 		// a mail inbox's marker or the Team inbox's (DESIGN-COMPUTE §20.4), as the verified RepoCreate carries it
 		return nil, fmt.Errorf("%w: repo %s does not carry the expected inbox role", ErrGkmMalformed, self.repoId)
 	}
+	if args.FormedByAny {
+		if key, err := self.formedElsewhereInFlow(ctx, state); key != nil || err != nil {
+			return key, err
+		}
+	}
 	for drawCount := 0; drawCount < max(1, client.settings.CreateGroupDrawCount); drawCount += 1 {
 		// the group stands: only its deliveries may be missing
 		if pins, err := client.repoPins(self.repoId); err == nil {
@@ -256,6 +261,30 @@ func (self *gkmGroupManager) createInFlow(ctx context.Context, args *GkmCreateGr
 		return self.finishCreate(ctx, state, draft.groupId, first)
 	}
 	return nil, fmt.Errorf("%w: every group id drawn was taken", ErrGkmWait)
+}
+
+// The newest key this device holds of a group that stands with no creation of its own left to finish: its own, long
+// formed, or another device's, whose deliveries are its former's alone while the repo is keying. Nil where gkm holds no
+// form yet or this device's own draft is unfinished, and ErrGkmGroupFormed where another's group stands and this device
+// holds no key of it.
+func (self *gkmGroupManager) formedElsewhereInFlow(ctx context.Context, state GkmAuthView) (*EvsRepoKey, error) {
+	record, err := self.pendingRecord()
+	if err != nil || record.create != nil {
+		return nil, err
+	}
+	if key, err := self.heldRepoKey(0); !errors.Is(err, ErrGkmKeyMissing) {
+		return key, err
+	}
+	signed, err := self.client.serviceForm(ctx, self.repoId, Id{})
+	if err != nil || signed == nil {
+		return nil, err
+	}
+	taken := self.takeGenerationsInFlow(ctx, state)
+	key, err := self.heldRepoKey(0)
+	if errors.Is(err, ErrGkmKeyMissing) {
+		return nil, fmt.Errorf("%w, whose key this device does not hold: repo %s: %w", ErrGkmGroupFormed, self.repoId, errors.Join(taken, err))
+	}
+	return key, err
 }
 
 // Step 2: the group's id, its MLS state, RK_1 and the whole POST /gkm/groups request. drawn is a bootstrap draft whose

@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The policy's enclaves line and what a device reads from it (enclave_policy_line.go).
+
 import (
 	"bytes"
 	"encoding/json"

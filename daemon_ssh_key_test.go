@@ -338,7 +338,7 @@ func TestSshKeysListAndRemove(t *testing.T) {
 
 // A member's SSH key is in the list they read right after they register it, and out of it right after they remove it,
 // on a device whose log follows another device's store: each act answers once this device's own log holds its entry,
-// where before it answered with the entry's position alone and the next ur keys ls missed it.
+// since the entry's position alone would let the next ur keys ls miss it.
 func TestSshKeyActsAnswerOnceThisDevicesLogHoldsThem(t *testing.T) {
 	device, net, client, transport := newTestSshRegistration(t)
 	transport.followsLater = true

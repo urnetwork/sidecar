@@ -2,6 +2,8 @@
 
 package sidecar_test
 
+// A config follower that starts with no room on its disk.
+
 import (
 	"context"
 	"fmt"

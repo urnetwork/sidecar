@@ -158,6 +158,56 @@ func TestDoctorLinksAndUpdates(t *testing.T) {
 	}
 }
 
+// Windows takes git's helpers as copies of ur.exe: a missing one and one of another release are told, and the copies a
+// release holds pass, with no fix offered that doctor could not make.
+func TestDoctorChecksTheHelperCopiesOnWindows(t *testing.T) {
+	doctor, _, calls := testUrDoctor(t)
+	doctor.updater.host.goos = "windows"
+	program, err := os.ReadFile(doctor.executable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	remote := filepath.Join(filepath.Dir(doctor.executable), "git-remote-ur.exe")
+	credential := filepath.Join(filepath.Dir(doctor.executable), "git-credential-ur.exe")
+	other := append([]byte{program[0] + 1}, program[1:]...)
+	for _, test := range []struct {
+		remote     []byte
+		credential []byte
+		words      []string
+	}{
+		{remote: program, words: []string{"git-remote-ur.exe is a copy of this ur", "git-credential-ur.exe is missing beside ur.exe"}},
+		{remote: other, credential: program, words: []string{"git-remote-ur.exe is not a copy of this ur", "git-credential-ur.exe is a copy of this ur"}},
+		{remote: append(slices.Clone(program), 0), credential: program, words: []string{"git-remote-ur.exe is not a copy of this ur", "git-credential-ur.exe is a copy of this ur"}},
+		{remote: program, credential: program, words: []string{"git-remote-ur.exe is a copy of this ur", "git-credential-ur.exe is a copy of this ur"}},
+	} {
+		for path, body := range map[string][]byte{remote: test.remote, credential: test.credential} {
+			if body != nil {
+				testInstallFile(t, path, string(body), 0700)
+			} else if err := os.RemoveAll(path); err != nil {
+				t.Fatal(err)
+			}
+		}
+		found := []urDoctorFinding{}
+		for _, finding := range doctor.binary(t.Context()) {
+			if strings.HasPrefix(finding.message, "git-") {
+				found = append(found, finding)
+			}
+		}
+		if len(found) != len(test.words) {
+			t.Fatalf("%v, not a finding for each of %q", found, test.words)
+		}
+		for i, words := range test.words {
+			bad := !strings.Contains(words, "is a copy")
+			if !strings.HasPrefix(found[i].message, words) || found[i].failure != bad || found[i].apply != nil {
+				t.Errorf("%+v, not %q", found[i], words)
+			}
+		}
+	}
+	if len(*calls) != 0 {
+		t.Fatalf("ran a command: %v", *calls)
+	}
+}
+
 // Checks that failed since do not make the last good one newer, and a check that never passed is named as that.
 func TestDoctorNamesTheLastGoodCheck(t *testing.T) {
 	const never = "no check has passed yet"

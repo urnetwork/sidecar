@@ -2,6 +2,8 @@
 
 package sidecar
 
+// One parked install over its person's git host, for the tests outside the package.
+
 import (
 	"context"
 	"errors"

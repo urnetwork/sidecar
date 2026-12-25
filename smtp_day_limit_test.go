@@ -2,6 +2,8 @@
 
 package sidecar
 
+// The day limit a held send ran into (smtp_day_limit.go).
+
 import (
 	"context"
 	"errors"

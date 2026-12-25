@@ -414,8 +414,8 @@ func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessag
 	if message.StopReason() == HarnessPiStopLength {
 		return self.failTruncated(ctx, toolCalls, message.earlyReads, settleMeter)
 	}
+	settleEarlyReads(message.earlyReads, false)
 	for _, read := range message.earlyReads {
-		read.settle(false)
 		read.routeJob(nil, harnessEarlyAccepted)
 	}
 	turn, questionBatch := ctx.Value(harnessQuestionTurnKey{}).(harnessQuestionTurn)
@@ -692,6 +692,7 @@ func (self *harnessAgent) emitToolResult(shown *HarnessPiMessage) uint64 {
 
 // Fails every tool call of a response cut by length, as Pi does: none runs.
 func (self *harnessAgent) failTruncated(ctx context.Context, toolCalls []*HarnessPiToolCall, early []*harnessEarlyRead, settleMeter func() *HarnessTurnMeter) ([]*HarnessPiMessage, error) {
+	settleEarlyReads(early, true)
 	messages := []*HarnessPiMessage{}
 	for i, toolCall := range toolCalls {
 		if i < len(early) {
