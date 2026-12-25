@@ -1334,7 +1334,7 @@ host     in D's network, the device's hosted address, maps and served prefixes r
 | State, secrets | `StateDir` or IndexedDB; the app's `SidecarKeyStore` | `Store()`, re-sealing tokens on refresh; `KeyStore()` |
 | Conditions, foreground, background windows | the app's `SetConditions` and `SetForeground` on each change, `SetForeground` at start too, a page Worker's frame reporting tab visibility, and the app's OS window calling `RunBackgroundSync` (below); daemon hosts report no foreground, and an unreported state counts as background | the search engine's sync windows and the foreground row below (D-SDK-23) |
 
-**Network credential (I-6; owner decision 45).** Same-user agents read `.auth_state` and the extension's `chrome.storage.local` (18.3), so two releases precede §7.4's stage 2 (M3): the desktop app's stops persisting `by_jwt` once the device client exists, re-authenticates for admin actions, seals `.auth_state` in an app-only OS keystore where one exists, and mints device clients `admin_refused`; the extension's stops persisting `by_jwt` in `chrome.storage.local` at each of 18.3's four writes, re-authenticating where it needs one.
+**Network credential (I-6; owner decision 45).** Same-user agents read `.auth_state` and the extension's `chrome.storage.local` (18.3), so two releases precede §7.4's stage 2 (M3): the desktop app's keeps no network credential that another program can read, and mints device clients `admin_refused` (owner decision 1304). On the Mac, whose keychain has a store only the app reads, it seals `.auth_state` under a key there (`NewNetworkSpaceManagerWithLocalStateSealer`), and the sign-in stays in the file. On Windows and Linux, which have no such store, the sign-in is held in memory (`SessionOnlyNetworkCredential`): once the device client exists the file holds no `by_jwt`, and after each start of the app the first account page a person opens asks for a sign-in, which `NetworkSpace.KeepAccountSignIn` keeps until the app ends without signing the device out. The VPN and a set-up Bot or Burner go on without it, and there is no switch to stay signed in. A sign-in an earlier app left in the file, or in a folder no space uses any more, ends at the new app's start; one in use only once the server says that the account has a sign-in method, since a legacy guest's person could never sign in again. The extension's stops persisting `by_jwt` in `chrome.storage.local` at each of 18.3's four writes, re-authenticating where it needs one.
 
 **Search windows (D-SDK-23, D-SDK-27).**
 
@@ -1873,7 +1873,7 @@ miss        if the leg still exceeds the goal at M4's entry, RS1 ships it under 
 
 **D-SDK-10 (proposed).** Wakes carry only a topic class and version (18.7), from M8. *Why:* owner decision 88; §2.8 ext-8.
 
-**D-SDK-11 (proposed).** The desktop app and extension releases adopt 18.7's credential rules before §7.4's stage 2 (M3). *Why:* I-6; owner decision 45; same-user agents read both stores.
+**D-SDK-11 (proposed; owner decision 1304).** The desktop app and extension releases adopt 18.7's credential rules before §7.4's stage 2 (M3): they keep no network credential that another program can read. *Why:* I-6; owner decision 45; same-user agents read both stores.
 
 **D-SDK-12 (proposed).** ur.io's hosted DeviceLocal runs no sidecar or bridge, and 18.3's hosted check marks it for §8.10's gate. *Why:* I-10.
 
