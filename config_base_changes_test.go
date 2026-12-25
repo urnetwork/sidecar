@@ -139,8 +139,11 @@ func TestAReaderRefusesAnItAdminsPolicy(t *testing.T) {
 	settings := func(mailStrict bool) []byte {
 		return net.sign(net.owner, bridge.SignedType_SIGNED_SERVICE_SETTINGS, &protocol.ServiceSettings{AuthFeatures: uint32(AuthFeatureTeamRoles), MailStrict: mailStrict})
 	}
-	before, err := testCarryHead(t, net.testConfigNet, settings(true), nil).WithFile(ConfigHeadPolicyPath, []byte(`{}`))
+	before, err := testCarryHead(t, net.testConfigNet, settings(true), nil).WithFold(nil, net.log.State().Base().GetFoldedThrough())
 	if err != nil {
+		t.Fatal(err)
+	}
+	if before, err = before.WithFile(ConfigHeadPolicyPath, []byte(`{}`)); err != nil {
 		t.Fatal(err)
 	}
 	older, err := before.WithFile(ConfigHeadServiceSettingsPath, settings(false))
@@ -260,7 +263,7 @@ func (self *testBaseChangesLog) grantTo(t *testing.T, subject Id, atom *protocol
 		Targets:      []*protocol.AclTarget{{SidecarId: self.example.danaLaptop.Bytes()}},
 		Actions:      []uint32{uint32(protocol.AclAction_ACL_ACTION_DIAL)},
 		Expires:      world.headTimeMs + untilMs,
-		SourceRuleId: world.documentRuleId(t, "requests", 0).Bytes(),
+		SourceRuleId: world.documentRuleId(t, "request", 0).Bytes(),
 	})
 }
 
