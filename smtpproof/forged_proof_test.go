@@ -350,11 +350,11 @@ func testForgeSplitMessageId(t *testing.T, c *testLegCase, capture *smtpproof.Ex
 	smtpproof.ExportRecarry(t, capture)
 }
 
-// The legs and modes to run: all of them, or those SMTPPROOF_REAL_PROOFS_LEGS names.
+// The legs and modes to run: all of them, or those SMTPPROOF_REAL_PROOFS_LEGS names, separated by commas.
 func testProofLegCases(t *testing.T) []*testLegCase {
 	t.Helper()
 	named := os.Getenv("SMTPPROOF_REAL_PROOFS_LEGS")
-	if named == "" {
+	if named == "" || named == "all" {
 		return testLegCases()
 	}
 	cases := []*testLegCase{}
@@ -369,19 +369,24 @@ func testProofLegCases(t *testing.T) []*testLegCase {
 	return cases
 }
 
-// Whether this run takes a table's row i: every one, or with SMTPPROOF_REAL_PROOFS_PART="2/3" each third from the
-// second on, so that a leg's rows go in runs beside each other.
-func testProofRowRuns(t *testing.T, i int) bool {
+// Whether this run takes a table's row i, which applies says which legs it is for, on leg c. An ordinary run of the
+// new proof takes each row once, its legs in turn over the rows; SMTPPROOF_REAL_PROOFS_LEGS=all, or the legs it names,
+// takes every row on each, in parts beside each other where SMTPPROOF_REAL_PROOFS_PART says so.
+func testProofRowRuns(t *testing.T, i int, c *testLegCase, applies func(c *testLegCase) bool) bool {
 	t.Helper()
-	named := os.Getenv("SMTPPROOF_REAL_PROOFS_PART")
-	if named == "" {
+	if applies != nil && !applies(c) || !smtpproof.ExportProofPartTakes(t, i) {
+		return false
+	}
+	if os.Getenv("SMTPPROOF_REAL_PROOFS_LEGS") != "" || !smtpproof.ExportNewProof(t) {
 		return true
 	}
-	part, parts := 0, 0
-	if _, err := fmt.Sscanf(named, "%d/%d", &part, &parts); err != nil || part < 1 || parts < part {
-		t.Fatalf("SMTPPROOF_REAL_PROOFS_PART %q", named)
+	legs := []string{}
+	for _, each := range testLegCases() {
+		if applies == nil || applies(each) {
+			legs = append(legs, each.name)
+		}
 	}
-	return i%parts == part-1
+	return legs[i%len(legs)] == c.name
 }
 
 // The honest connections a leg's forgeries start from, each with real proofs, proven once.
@@ -408,7 +413,7 @@ func TestForgedMessagesFailUnderRealProofs(t *testing.T) {
 		starts := &testHonestStarts{c: c, proven: map[string]*smtpproof.ExportedHonestProofs{}, starts: map[string]*smtpproof.ExportedCapture{}}
 		refused, tried, lies := map[string]int{}, 0, 0
 		for i, forged := range testForgedMessages() {
-			if forged.applies != nil && !forged.applies(c) || !testProofRowRuns(t, i) {
+			if !testProofRowRuns(t, i, c, forged.applies) {
 				continue
 			}
 			kind := ""
@@ -459,7 +464,7 @@ func TestMutatedWitnessesFailUnderRealProofs(t *testing.T) {
 		starts := &testHonestStarts{c: c, proven: map[string]*smtpproof.ExportedHonestProofs{}, starts: map[string]*smtpproof.ExportedCapture{}}
 		public, private, gate, left, lies := 0, 0, 0, 0, 0
 		for i, m := range testMutations() {
-			if m.applies != nil && !m.applies(c) || !testProofRowRuns(t, i) {
+			if !testProofRowRuns(t, i, c, m.applies) {
 				continue
 			}
 			if m.check == "Z1" && m.part(c).index == 1 && !derived {

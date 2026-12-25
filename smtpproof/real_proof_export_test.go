@@ -315,6 +315,27 @@ func (self *testVerifierOver) hashCommitments() bool {
 	return backendHashCommitments(self.proofs)
 }
 
+// Whether real proofs are the new proof's (decision 1214), not Groth16's.
+func ExportNewProof(t testing.TB) bool {
+	_, groth16 := testRealProofs(t).(*testProofSystem)
+	return !groth16
+}
+
+// Whether this run takes the i-th of a list of attacks: every one, or with SMTPPROOF_REAL_PROOFS_PART="2/3" each
+// third from the second on, so that a long list goes in runs beside each other.
+func ExportProofPartTakes(t testing.TB, i int) bool {
+	t.Helper()
+	named := os.Getenv("SMTPPROOF_REAL_PROOFS_PART")
+	if named == "" {
+		return true
+	}
+	part, parts := 0, 0
+	if _, err := fmt.Sscanf(named, "%d/%d", &part, &parts); err != nil || part < 1 || parts < part {
+		t.Fatalf("SMTPPROOF_REAL_PROOFS_PART %q", named)
+	}
+	return i%parts == part-1
+}
+
 // Whether a key part's real proof holds the keys to their secret (Z1): always under the new proof, and under Groth16
 // on the production shapes alone.
 func ExportRealProofsDeriveKeys(t *testing.T) bool {
