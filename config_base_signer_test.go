@@ -230,6 +230,31 @@ func TestAPolicyIsLeftOutOnceItsPusherLostTheRole(t *testing.T) {
 	}
 }
 
+// A device that is suspended once it pushed a policy, or whose person is, has pushed it for nothing: nobody's next base
+// publishes it, though its member still has the role.
+func TestAPolicyIsLeftOutOnceItsPusherIsSuspended(t *testing.T) {
+	for name, subject := range map[string]func(device testWriterDevice) sidecar.Id{
+		"the device": func(device testWriterDevice) sidecar.Id { return device.sidecarId },
+		"the person": func(device testWriterDevice) sidecar.Id { return device.memberId },
+	} {
+		world := newTestPushedWorld(t)
+		world.pushPolicy(bridge.MemberRole_MEMBER_ROLE_NETWORK_ADMIN, testAclSavePolicyB)
+		suspend := world.statement(world.owner, bridge.SignedType_SIGNED_SUSPEND, &bridge.Suspend{
+			Header: world.header(), Subject: subject(world.devices[bridge.MemberRole_MEMBER_ROLE_NETWORK_ADMIN]).Bytes(), SuspendId: testWriterId("suspended").Bytes(),
+		})
+		if _, err := world.api.AppendStatement(world.ctx, world.networkId, suspend); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		world.caughtUp(world.client)
+		if _, err := world.ownerWriter.PublishBase(world.ctx, true); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if policy := world.policy(); policy != testAclSavePolicyA {
+			t.Errorf("%s: the policy in force is %s", name, policy)
+		}
+	}
+}
+
 // The Owner saves over an IT admin's pushed policy while the log moves on, once under the plan and once with another
 // device's base in between: their change lands each time, and the IT admin's policy never.
 func TestAnOwnersChangeOutlastsAMovedTip(t *testing.T) {

@@ -10,7 +10,8 @@
 //	          save that keeps the settings it does not change would else sign that device's as its own
 //	pushed    with the team_roles feature on, the heads pushed since the newest base are judged by their pushers: what
 //	          a pusher's member may not change is left out in the same way, the access policy, an older record put back
-//	          or the bridge's files among it. What they may change stands, and a preview names who did
+//	          or the bridge's files among it, and so is all that a device pushed which is suspended by now, or whose
+//	          person is. What they may change stands, and a preview names who did
 //	push      no head with such a record is pushed, whatever built the edit
 //	audit     each record left out is kept beside the log this device keeps, by the config version that held it, and
 //	          named to the person whose save left it out and in the change audit (AclLog)
@@ -204,8 +205,9 @@ func newConfigHeadsInForce(ctx context.Context, heads ConfigHeadReader, pushes c
 }
 
 // Judges the heads pushed after the newest base by their pushers: each part of the ref's newest head stands as the last
-// pusher left it whose member may change that part, and as in the newest base's head where there is none. A writer
-// pushes only what it found standing and its own change, so its member's right covers the whole part.
+// pusher left it whose member may change that part, and as in the newest base's head where there is none. One that is
+// suspended may change none, since no base of its own is taken either (configCheckBaseWriter). A writer pushes only what
+// it found standing and its own change, so its member's right covers the whole part.
 func (self *configHeadsInForce) judgePushes(ctx context.Context, heads ConfigHeadReader, pushes configHeadPushReader, state *ConfigState,
 	sidecarId Id, version uint64) error {
 	if pushes == nil {
@@ -247,10 +249,11 @@ func (self *configHeadsInForce) judgePushes(ctx context.Context, heads ConfigHea
 		if err != nil {
 			return fmt.Errorf("%w: push %d: %w", ErrConfigHeadConflict, i, err)
 		}
+		suspended := state.suspendsWriter(pusherId)
 		for k, part := range configHeadParts {
 			changed := !part.same(before, at)
 			switch {
-			case configBaseMayChange(state, pusherId, part.allow):
+			case !suspended && configBaseMayChange(state, pusherId, part.allow):
 				sources[k], leftOut[k] = at, nil
 				if changed {
 					pending[k] = nil
