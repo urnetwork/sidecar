@@ -556,6 +556,10 @@ func (self *inferEngineLiteRtConversation) send(message json.RawMessage, args *i
 		}()
 		return nil, err
 	}
+	if self.canceled.Load() {
+		// told to stop before the stream was there to be stopped
+		api.conversationCancel(self.conversation)
+	}
 	<-stream.done
 	if self.canceled.Load() {
 		return nil, errInferEngineCanceled
