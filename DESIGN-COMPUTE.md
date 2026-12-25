@@ -16035,6 +16035,8 @@ notice    a list of the flagged entries' ids with their fields' names, whole: th
           all of it, so a flag closes by being left out. At most 256 entries and 48 KiB, then a count of the
           rest. Sent where it changed, again after 14 days while it flags anything, and worth nothing after 30.
           One that does not land is sent again after a minute, doubled up to an hour
+found     by a device that may read the Team's record, which reads it for this by itself once its member redacted
+          something, and then every 10 minutes: a later entry is flagged, and an erased one no more, by that read
 taken     from a device that stands, of another member, and reads the Team's record itself. A reader of that
           record shows a flag only while the entry has its words, so the erasure closes it at once; the author,
           who does not read it, once the flagging device says so

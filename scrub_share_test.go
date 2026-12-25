@@ -9,9 +9,11 @@ package sidecar_test
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	mathrand "math/rand/v2"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -20,6 +22,7 @@ import (
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/sidecartest"
 )
 
 // One device's list and the pass that shares it.
@@ -404,6 +407,72 @@ func TestRedactionShareReadsTheVaultAgain(t *testing.T) {
 			t.Errorf("%s after the last read the desktop lists %d values, want %d", look.wait, len(entries), look.count)
 		}
 	}
+}
+
+// SCRUB-14: a device that may read the Team's record reads it by itself once its person redacted something, and again after
+// each interval, since it flags there what its reader holds, and a flag ends once the reader saw the entry erased. Before
+// the first redaction it reads nothing there, and a device that may only deposit there never does.
+func TestRedactionShareReadsTheTeamsRecord(t *testing.T) {
+	world := newTestTeamWorld(t)
+	laptop, depositor := world.shareDevice(1, nil), world.shareDevice(2, nil)
+	member, admin := world.memberDevice(true), world.adminDevice()
+	repo := world.fixture.Repos[world.teamRecordId]
+	repo.Readers = append(repo.Readers, laptop.sidecarId)
+	if err := world.streams.Grant(world.teamRecordId, laptop.sidecarId, sidecartest.RecordStreamsScope{Read: true}); err != nil {
+		t.Fatal(err)
+	}
+	world.publish()
+	record, adminRecord := member.open(), admin.open()
+	runId := sidecar.NewId()
+	world.runs.StartRun(runId)
+	leaves := [][sha256.Size]byte{}
+	deposit := func() {
+		t.Helper()
+		refs := testRecordAppendAll(t, record, testTeamRunDrafts(&runId)[0])
+		at := slices.IndexFunc(refs, func(ref *sidecar.RecordEntryRef) bool { return ref.LogId == world.teamRecordId })
+		if at < 0 {
+			t.Fatalf("nothing of the run went to the Team's record: %+v", refs)
+		}
+		leaves = append(leaves, refs[at].Leaf)
+		if err := record.Flush(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		world.ingest(adminRecord)
+	}
+	reads := func(when string, want int) {
+		t.Helper()
+		if _, err := laptop.share.StepLocal(t.Context()); err != nil {
+			t.Fatalf("%s: %v", when, err)
+		}
+		if err := laptop.record.Flush(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		depositor.step()
+		count := 0
+		for _, leaf := range leaves {
+			if _, ok := laptop.record.Reader().EntryOfLeaf(world.teamRecordId, leaf); ok {
+				count += 1
+			}
+		}
+		if count != want {
+			t.Errorf("%s the laptop holds %d of the %d entries of the Team's record, want %d", when, count, len(leaves), want)
+		}
+		if held := depositor.record.Reader().Entries(world.teamRecordId); len(held) != 0 {
+			t.Errorf("%s a device that may only deposit holds %d entries of the Team's record", when, len(held))
+		}
+	}
+	deposit()
+	reads("with nothing redacted", 0)
+	laptop.redact("violet key")
+	if err := depositor.list.JoinKeysForTest(laptop.list); err != nil {
+		t.Fatal(err)
+	}
+	reads("after the first redaction", 1)
+	depositor.entry(sidecar.RedactionStateRedact)
+	deposit()
+	reads("before the interval is over", 1)
+	world.clock.Advance(laptop.list.Settings().ShareInterval)
+	reads("an interval later", 2)
 }
 
 // Who waits for what the person decided on another device has the vault read before its interval ends. A read of a moment
