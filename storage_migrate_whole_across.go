@@ -27,8 +27,8 @@
 //	          follow as its log is released, as any other device does at its first moved answer; its store stays open
 //	          to give the rest and to say where it went, in use by no one (StoreLeft)
 //
-// Incomplete: an island moved into another device's store (designated). An island answers no other device's evs/store,
-// so nothing can pull it.
+// The network store's first move is this one too: the island whose log names another device holds the network's store in
+// place until that device pulls it (storage_give_island.go).
 
 package sidecar
 

@@ -22,6 +22,10 @@ func TestUrCallOutlastsItsWaitForTheLog(t *testing.T) {
 			name := map[bool]string{true: "test.waits", false: "test.silent"}[waits]
 			if err := daemon.RegisterMethod(&sidecar.DaemonMethod{Name: name, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 				if waits {
+					// as AwaitLogStanding, whose wait stands the daemon's own bound still
+					if err := call.Notify(sidecar.DaemonNotifyRequestWaits, &sidecar.DaemonRequestWaits{Waiting: true}); err != nil {
+						return nil, err
+					}
 					wait := &sidecar.DaemonLogWait{TimeoutMs: callTimeout.Milliseconds(), Reason: "this device's disk is full\x1b[2J"}
 					if err := call.Notify(sidecar.DaemonLogWaitMethod, wait); err != nil {
 						return nil, err

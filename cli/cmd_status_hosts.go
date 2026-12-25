@@ -36,14 +36,15 @@ const (
 	urHostChainUnpinned = "unpinned"
 )
 
-// The rungs of §18.9, and none when a required host is out of reach.
+// The rungs of §18.9, and none when a required host is out of reach, or both ways to a store are.
 const (
 	urHostRungNone = 0
 	// wss direct: everything.
 	urHostRungDirect = 1
 	// wss through HTTPS_PROXY's CONNECT (C8): everything.
 	urHostRungProxied = 2
-	// HTTPS only: evs, records and the long-poll; no streams, sockets or mail send.
+	// HTTPS only: evs, records and the long-poll; no streams, sockets or mail send, so no Community store, which only
+	// its holder's socket reaches (owner decision 816).
 	urHostRungHttpsOnly = 3
 )
 
@@ -69,7 +70,10 @@ type urHostReport struct {
 	// Why no proxy could be used, when HTTPS_PROXY is set and refused: then nothing was probed.
 	ProxyRefusal string
 	Rung         int
-	Probes       []*urHostProbe
+	// The hosted store's hosts, evs and gkm, were reached. A Pro or Team network needs them, and a Community one whose
+	// store is a device of its own does not.
+	HostedStore bool
+	Probes      []*urHostProbe
 }
 
 // How ur status probes: the dial each probe takes, and the roots a chain verifies against. Production's dials
@@ -193,42 +197,50 @@ func (self *urCli) reportHosts(ctx context.Context, list *sidecar.SidecarHostLis
 		}()
 	}
 	waitGroup.Wait()
-	report.Rung = urHostRungOf(report.Proxied, report.Probes)
+	report.Rung, report.HostedStore = urHostRungOf(report.Proxied, report.Probes)
 	return report
 }
 
-// §18.9's rung the probes leave the sidecar on: none while a required host is out of reach, 3 while the platform
-// host is, else 2 through a proxy and 1 without one.
-func urHostRungOf(proxied bool, probes []*urHostProbe) int {
-	streams := false
+// §18.9's rung the probes leave the sidecar on, and whether the hosted store is in reach there: none while a required
+// host is out of reach, 3 while the platform host is, else 2 through a proxy and 1 without one. Rung 3 is the hosted
+// store alone, so it is none without it.
+func urHostRungOf(proxied bool, probes []*urHostProbe) (int, bool) {
+	required, streams, hostedStore := true, false, true
 	for _, probe := range probes {
 		switch probe.Entry.Requirement {
 		case sidecar.SidecarHostRequired:
-			if !probe.Reached {
-				return urHostRungNone
-			}
+			required = required && probe.Reached
+		case sidecar.SidecarHostWithHostedStore:
+			hostedStore = hostedStore && probe.Reached
 		case sidecar.SidecarHostStreams:
 			streams = probe.Reached
 		}
 	}
-	if !streams {
-		return urHostRungHttpsOnly
+	switch {
+	case !required, !streams && !hostedStore:
+		return urHostRungNone, hostedStore
+	case !streams:
+		return urHostRungHttpsOnly, hostedStore
+	case proxied:
+		return urHostRungProxied, hostedStore
 	}
-	if proxied {
-		return urHostRungProxied
-	}
-	return urHostRungDirect
+	return urHostRungDirect, hostedStore
 }
 
-// What each rung gives, as a person reads it.
-func urHostRungText(rung int) string {
+// What each rung gives, as a person reads it: without the hosted store's hosts, everything a Community network whose
+// store is a device of its own needs, and no store for a Pro or Team one.
+func urHostRungText(rung int, hostedStore bool) string {
+	everything := "everything"
+	if !hostedStore {
+		everything = "everything but the hosted store, which a Pro or Team network needs and a Community network's own store does not"
+	}
 	switch rung {
 	case urHostRungDirect:
-		return "rung 1, wss direct: everything"
+		return "rung 1, wss direct: " + everything
 	case urHostRungProxied:
-		return "rung 2, wss through HTTPS_PROXY: everything"
+		return "rung 2, wss through HTTPS_PROXY: " + everything
 	case urHostRungHttpsOnly:
-		return "rung 3, HTTPS only: evs, records and the long-poll; no streams, sockets or mail send"
+		return "rung 3, HTTPS only: evs, records and the long-poll; no streams, sockets or mail send, so no Community store"
 	}
 	return "none: a required host is out of reach"
 }
@@ -240,7 +252,7 @@ func printUrHostReport(cli *urCli, report *urHostReport) {
 		fmt.Fprintf(out, "hosts:      not probed: %s\n", report.ProxyRefusal)
 		return
 	}
-	fmt.Fprintf(out, "hosts:      %s\n", urHostRungText(report.Rung))
+	fmt.Fprintf(out, "hosts:      %s\n", urHostRungText(report.Rung, report.HostedStore))
 	intercepted := []string{}
 	for _, probe := range report.Probes {
 		state := "not reached: " + probe.Failure

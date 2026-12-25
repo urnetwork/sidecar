@@ -129,11 +129,17 @@ func TestHarnessFailureChoiceOffers(t *testing.T) {
 	if !slices.Contains(request.Options, HarnessFailureLocal) || strings.Contains(request.Message, harnessFailureNoLocal) {
 		t.Fatalf("the first question: %+v", request)
 	}
+	// who read this question, as the daemon does for a terminal that attaches, still holds its choices once it is answered
+	listed := world.harness.UiBroker().Pending(agent.Run().Id())[0]
+	offered := slices.Clone(listed.Options)
 	local := HarnessFailureLocal
 	if err := world.harness.UiBroker().Respond(&HarnessUiResponse{Id: request.Id, Value: &local}); err != nil {
 		t.Fatal(err)
 	}
 	request = asked(world, agent, log)
+	if !slices.Equal(listed.Options, offered) {
+		t.Fatalf("the question before now offers %q, not %q", listed.Options, offered)
+	}
 	if slices.Contains(request.Options, HarnessFailureLocal) || !slices.Contains(request.Options, HarnessFailureRetry) ||
 		request.Message != balance.Message+" "+harnessFailureNoLocal {
 		t.Fatalf("the question after a local model that is not there: %+v", request)
