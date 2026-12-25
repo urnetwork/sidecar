@@ -66,8 +66,8 @@ func startTestInferRunBounded(t *testing.T, model string, script testInferScript
 		}
 	})
 
-	// the call is recorded, and the record is the enrolled identity's
-	awaitSidecarStatus(t, sidecar, func(SidecarStatus) bool { return sidecar.Identity() != nil })
+	// the call is recorded, and the record is the identity's, which the Sidecar reads once it runs
+	awaitSidecarStatus(t, sidecar, atStatus(SidecarStateOffline, 1))
 	methods := DaemonInferMethods(nil)
 	run := slices.IndexFunc(methods, func(method *DaemonMethod) bool { return method.Name == DaemonMethodInferRun })
 	if run < 0 {

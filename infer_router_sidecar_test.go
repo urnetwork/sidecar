@@ -31,6 +31,13 @@ func TestSidecarInferRouterIsShared(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// a model on this device needs the person's settings read, and this one follows no config
+	models, err := sidecar.models()
+	if err != nil {
+		t.Fatal(err)
+	}
+	models.store = newTestMemberConfigWorld(t).store
+
 	first, err := sidecar.InferRouter()
 	if err != nil {
 		t.Fatal(err)
