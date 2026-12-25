@@ -22,8 +22,8 @@
 // A proposal that has its k signatures and lacks an Owner's stays open for one.
 //
 // The rules hold from the team_roles feature on. Before it a reader takes such a statement as it always did, since older
-// readers do. There this device signs none that would complete without an Owner (checkOwnerSign), and api asks
-// CheckOwnerSigned before its log takes one.
+// readers do. There this device signs none that would complete without an Owner (checkOwnerSign), and api and a network's
+// own store ask CheckOwnerSigned before the log they keep takes one.
 
 package sidecar
 
@@ -84,6 +84,8 @@ func (self *ConfigState) takesOwner(body proto.Message) bool {
 		return err == nil && changed.Has(MemberRightBilling)
 	case *protocol.IndexerSet:
 		return body.GetStore() && !body.GetRetire()
+	case *protocol.SidecarAdmit:
+		return body.GetCapabilities() == configCapabilityPaired
 	case *bridge.SidecarRevoke:
 		return self.endsOwnerRecovery(configIdOrZero(body.GetSidecarId()))
 	case *bridge.Suspend:
@@ -187,9 +189,9 @@ func (self *ConfigState) completesAt(proposed *configStatement, targets ConfigTa
 
 // The rule for a network without the feature, whose readers take the statement: ErrConfigNeedsOwner where signed, a
 // statement that would land on this state at timeMs, or the proposal it completes, takes an Owner's signature and has
-// none, or is one that config_recovery_owner.go keeps from the admins. api asks it of every statement before its log
-// takes one. Any other statement passes, and so does one that
-// doesn't parse, which the log's own check refuses.
+// none, or is one that config_recovery_owner.go keeps from the admins. Whoever keeps the log asks it of every statement
+// before the log takes one: api, and a network's own store (storage_service.go). Any other statement passes, and so does
+// one that doesn't parse, which the log's own check refuses.
 func (self *ConfigState) CheckOwnerSigned(signedBytes []byte, timeMs int64) error {
 	signed := &bridge.Signed{}
 	if proto.Unmarshal(signedBytes, signed) != nil {
@@ -281,6 +283,9 @@ func (self *ConfigState) checkOwnerSignedBy(signedType bridge.SignedType, bodyBy
 		proposal := self.proposals[[sha256.Size]byte(body.GetProposalId())]
 		if proposal == nil {
 			return nil
+		}
+		if self.cosignsOwnerRecovery(proposal, signer) {
+			return fmt.Errorf("%w: a recovery key's cosign of an Owner's recovery", ErrConfigNeedsOwner)
 		}
 		proposed := *proposal.statement
 		proposed.signers = append(append([]ConfigSigner{}, proposed.signers...), signer)

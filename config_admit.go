@@ -556,7 +556,8 @@ func (self *ConfigState) MemberAdmitSigning(signerId Id, memberId Id, role bridg
 
 // The open proposals admitting an untagged device that a further signer's cosign counts for (configCheckCosign), by the
 // entry that carried each: the k of n of an AdminSet member's device, and a recovery-scoped one, which one admission
-// signer completes. One in Recovery's window takes no such cosign, and an agents' enclave's is its own kind's.
+// signer completes. One in Recovery's window is there while it is short of the signatures it takes beside the wait
+// (recoveryNeeds), so none that a recovery key lets in alone; an agents' enclave's is its own kind's.
 func (self *ConfigState) AdmissionProposals() []*SidecarAdmissionProposal {
 	proposals := []*SidecarAdmissionProposal{}
 	for _, proposal := range self.proposals {
@@ -565,7 +566,7 @@ func (self *ConfigState) AdmissionProposals() []*SidecarAdmissionProposal {
 		}
 		kind := bridge.ProposalKind(proposal.row.GetKind())
 		scoped := kind == bridge.ProposalKind_PROPOSAL_KIND_RECOVERY_SCOPED
-		if !scoped && (kind != bridge.ProposalKind_PROPOSAL_KIND_AUTHORITY || proposal.windowed()) {
+		if !scoped && kind != bridge.ProposalKind_PROPOSAL_KIND_AUTHORITY {
 			continue
 		}
 		admit, ok := proposal.statement.body.(*protocol.SidecarAdmit)
@@ -583,13 +584,19 @@ func (self *ConfigState) AdmissionProposals() []*SidecarAdmissionProposal {
 			IdentityPublicKey: bytes.Clone(admit.GetIdentityPublicKey()),
 			Capabilities:      admit.GetCapabilities(),
 			ProposedAt:        proposal.row.GetProposedAt(),
-			RecoverySigned:    scoped,
+			RecoverySigned:    scoped || proposal.windowed(),
 			CountedMemberIds:  []Id{},
 			SignaturesNeeded:  1,
 		}
 		if !scoped {
 			waiting.CountedMemberIds = self.countedAt(proposal.statement.signers, admission.targets(), self.timeMs)
 			waiting.SignaturesNeeded, _ = self.Threshold()
+			if proposal.windowed() {
+				waiting.SignaturesNeeded, waiting.WindowTimeMs = self.recoveryNeeds(proposal), proposal.row.GetWindowTimeMs()
+				if waiting.SignaturesNeeded <= len(waiting.CountedMemberIds) {
+					continue
+				}
+			}
 		}
 		proposals = append(proposals, waiting)
 	}
@@ -852,9 +859,9 @@ func configImplicitAdmissionTagIds(rows *protocol.AclRows) ([]Id, bool) {
 }
 
 // A SidecarAdmit carrying bit 5 (§7.9's pair row; D-TEAM-41, D-TEAM-42): an untagged, non-ephemeral device of a member
-// of this state, with no not_after and bit 5 alone, signed by one standing config_signer device of an Owner that they
-// agreed to, k = 1, on
-// the person's comparison of the pairing number and no server's word, never by a Delegation or a recovery key; refused
+// of this state, with no not_after and bit 5 alone, signed by one standing config_signer device of an Owner, k = 1, on
+// the person's comparison of the pairing number and no server's word, never by a Delegation or a recovery key, that
+// device one its Owner agreed to where the team_roles feature is on (config_owner.go); refused
 // while a store indexer's designation stands, since no device pairs while its network has a network store (retire).
 // Readers know no tier: a Pro or Team network has no island, and its log takes the admission by the same rule, which
 // grants nothing there but reach.
@@ -874,17 +881,13 @@ func (self *ConfigState) checkPairedAdmission(statement *configStatement, admit 
 	if _, standing := self.StoreIndexer(); standing {
 		return ConfigSigner{}, fmt.Errorf("%w: no device pairs while a store indexer's designation stands", ErrConfigRule)
 	}
-	acl, err := self.aclOf(statement.signers)
-	if err != nil {
-		return ConfigSigner{}, fmt.Errorf("%w: %w", ErrConfigRule, err)
-	}
 	signer, ok := self.anyMemberDevice(statement.signers, statement.timeMs, func(signerId Id, memberId Id, role bridge.MemberRole) bool {
-		return signerId != admission.sidecarId && role == bridge.MemberRole_MEMBER_ROLE_OWNER && acl.ConsentedFor(signerId, memberId)
+		return signerId != admission.sidecarId && role == bridge.MemberRole_MEMBER_ROLE_OWNER
 	})
 	if !ok {
 		return ConfigSigner{}, fmt.Errorf("%w: a paired admission is an Owner's device's own", ErrConfigAuthority)
 	}
-	return signer, nil
+	return signer, configCheckOwnerSigned(self, statement)
 }
 
 // Whether a Delegation's key signed among signers.

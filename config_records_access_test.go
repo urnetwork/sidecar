@@ -437,6 +437,7 @@ func TestAStartTakesABaseWhoseFoldDidNotMove(t *testing.T) {
 	for last := net.n; net.n <= last+configStatementWindow; {
 		net.tick(&bridge.ApiTick{})
 	}
+	rebuilt := 0
 	holds := func(admins int, forwarding bool) {
 		t.Helper()
 		state := net.log.State()
@@ -454,12 +455,23 @@ func TestAStartTakesABaseWhoseFoldDidNotMove(t *testing.T) {
 		if admins := log.State().Repo(repoId).GetAdmins(); len(admins) != 1 || admins[0].GetAt() != createdAt {
 			t.Errorf("a start at %d has the agent's repo with %v", state.n, admins)
 		}
+		// the first try took effect in the replay until the second one came, which no later state may trip over
+		history := source.records.log.history
+		if view := history.view.Load(); view.from < createdAt {
+			rebuilt += 1
+			if after, err := history.rebuild(view, createdAt+1); err != nil || len(after.Repo(repoId).GetAdmins()) != 1 {
+				t.Errorf("the replay's state after the second try: %v", err)
+			}
+		}
 	}
 	foldedThrough := net.n
 	net.foldKept(foldedThrough)
 	holds(2, true)
 	net.foldKept(foldedThrough)
 	holds(1, false)
+	if rebuilt == 0 {
+		t.Error("no replay held the second try")
+	}
 }
 
 // What a repo's row says of its creation, once the ring names it no longer.

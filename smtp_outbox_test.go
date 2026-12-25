@@ -15,8 +15,10 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -292,6 +294,66 @@ func TestSmtpOutboxHaltedQueueHoldsAndResumes(t *testing.T) {
 	world.tls.clock.Advance(time.Second)
 	if pass := world.runOnce(host); pass.Held || pass.Sent != 1 || len(world.mx.Transactions()) != 1 {
 		t.Errorf("after the halt: %+v", pass)
+	}
+}
+
+// A mail whose connection was lost goes again at its own time, though the queue's next look is a minute off, and once it
+// went the queue looks a minute later again.
+func TestSmtpOutboxGoesOnWhenALostMailIsDue(t *testing.T) {
+	var away atomic.Bool
+	away.Store(true)
+	world := newTestSenderWorld(t, &testSenderOptions{dialer: func(stub *sidecartest.StubSmtpEdgeDialer) sidecar.SmtpEdgeDialer {
+		return &testAwayDialer{SmtpEdgeDialer: stub, away: &away}
+	}})
+	clock := world.tls.clock
+	device := newTestOutboxDevice()
+	member := &testOutboxMember{devices: map[sidecar.Id][]byte{}}
+	member.admit(device)
+	runner, err := sidecar.NewSmtpOutboxRunner(&sidecar.SmtpOutboxRunnerArgs{
+		Sender: world.sender, Mailbox: world.mailbox, SidecarId: device.sidecarId, MemberDeviceKey: member.key,
+		Consented: func() bool { return true }, Settings: world.settings, Clock: clock,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.queue(device, world.message([]string{"bob@" + testTlsDomain}, nil, "body\r\n"))
+
+	ctx, cancel := context.WithCancel(t.Context())
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		runner.Run(ctx, nil)
+	}()
+	defer func() {
+		cancel()
+		<-ended
+	}()
+	waitsUntil := func(at time.Time) {
+		t.Helper()
+		guard := time.After(sidecartest.Scaled(30 * time.Second))
+		for {
+			pending, added := clock.WatchTimers()
+			if slices.ContainsFunc(pending, at.Equal) {
+				return
+			}
+			select {
+			case <-added:
+			case <-guard:
+				t.Fatalf("the queue doesn't wait until %s, only %v", at, pending)
+			}
+		}
+	}
+
+	lost := clock.Now()
+	waitsUntil(lost.Add(world.settings.LostRetryTimeout))
+	if count := len(world.mx.Transactions()); count != 0 {
+		t.Fatalf("%d transactions with no network", count)
+	}
+	away.Store(false)
+	clock.Advance(world.settings.LostRetryTimeout)
+	waitsUntil(lost.Add(world.settings.LostRetryTimeout + world.settings.OutboxPollInterval))
+	if count := len(world.mx.Transactions()); count != 1 {
+		t.Fatalf("%d transactions once the mail was due", count)
 	}
 }
 

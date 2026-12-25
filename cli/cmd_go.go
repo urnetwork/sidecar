@@ -16,7 +16,7 @@
 //	    what the person allowed each file
 //
 // The compiler and the library are inside a release's ur, which starts itself again for each call of the compiler
-// (ur/gotool). The build runs in this process and starts that one program, so it reads no more of the disk than its caller may; only downloads
+// (cli/gotool). The build runs in this process and starts that one program, so it reads no more of the disk than its caller may; only downloads
 // of modules go through the daemon, by the network's way out (cmd_go_modules.go).
 
 package cli
