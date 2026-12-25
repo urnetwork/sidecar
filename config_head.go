@@ -960,8 +960,9 @@ func (self configHeadVerification) record(i int) ConfigFoldRecord {
 // folded_through; its ServiceSettings, if any, was signed by an Owner's or Admin's standing device, and its
 // VersioningRules by an Owner's, Admin's or Network admin's, each judged at check.Previous unless it is the record
 // check.Previous's own base's head held, byte for byte, which stands as readers took it there (QD-1207); nothing in it
-// differs from that head that check.SignerId's member may not change (config_base_changes.go); and its compile (CompileProjectionRows over rows, L(folded_through), with this head) is check.Rows, byte for byte. rows is
-// the reader's, check.CompileRows: nil refuses, since no base compiles from nothing. Without check.Previous, a reader
+// differs from that head that check.SignerId's member may not change (config_base_changes.go); and its compile
+// (CompileProjectionRows over rows, L(folded_through), with this head) is check.Rows, byte for byte. rows is the
+// reader's, check.CompileRows: nil refuses, since no base compiles from nothing. Without check.Previous, a reader
 // starting at the base, it checks the anchor instead (checkConfigAnchor). Any error makes the base a fork.
 func CheckConfigBase(head *ConfigHead, check *ConfigHeadCheck, rows *ConfigCompileRows) (*ConfigHeadFacts, error) {
 	return checkConfigBase(head, configHeadVerification{ConfigHeadCheck: check}, rows)
@@ -1069,7 +1070,7 @@ func checkConfigBase(head *ConfigHead, check configHeadVerification, rows *Confi
 		return nil, err
 	}
 	facts.bridgeBlockRecordSha256 = blockRecordSha256
-	facts.policySha256, facts.bridgeBlockSha256 = head.policySha256(), head.recordSha256(ConfigHeadBridgeBlockPath)
+	facts.policySha256, facts.bridgeAdminSha256 = head.policySha256(), head.bridgeAdminSha256()
 
 	// and nothing differs from the head before that the base's signer may not change (config_base_changes.go)
 	if err := configCheckHeadChanges(check.Previous, check.SignerId, head); err != nil {
@@ -1228,7 +1229,7 @@ func checkConfigAnchorRecords(head *ConfigHead, check configHeadVerification) (*
 	}
 	facts.Settings = settings
 	facts.settingsRecordSha256 = head.recordSha256(ConfigHeadServiceSettingsPath)
-	facts.policySha256, facts.bridgeBlockSha256 = head.policySha256(), head.recordSha256(ConfigHeadBridgeBlockPath)
+	facts.policySha256, facts.bridgeAdminSha256 = head.policySha256(), head.bridgeAdminSha256()
 	versioningRules, _, err := head.VersioningRules()
 	if err != nil {
 		return nil, err

@@ -157,7 +157,7 @@ func (self *configClientJSONWriter) head(head *configClientHeadRecord) {
 		fields.optionalBytes("base_chain", head.BaseChain)
 		fields.optionalBytes("bridge_block_record_sha256", head.BridgeBlockRecordSha256)
 		fields.optionalBytes("policy_sha256", head.PolicySha256)
-		fields.optionalBytes("bridge_block_sha256", head.BridgeBlockSha256)
+		fields.optionalBytes("bridge_admin_sha256", head.BridgeAdminSha256)
 	})
 }
 

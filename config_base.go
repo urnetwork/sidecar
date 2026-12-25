@@ -135,10 +135,10 @@ type ConfigHeadFacts struct {
 	// base gives holds beside the records, so the next base's check knows a record it carries (QD-1207)
 	settingsRecordSha256        []byte
 	versioningRulesRecordSha256 []byte
-	// SHA-256 over the head's policy files (ConfigHead.policySha256) and of its bridge/block, nil for none, which the
-	// next base's head is compared with (config_base_changes.go)
+	// SHA-256 over the head's policy files (ConfigHead.policySha256) and over the bridge's that an admin alone changes
+	// (bridgeAdminSha256), which the next base's head is compared with (config_base_changes.go)
 	policySha256      []byte
-	bridgeBlockSha256 []byte
+	bridgeAdminSha256 []byte
 	// SHA-256 of the Signed BridgeBlock readers hold from this base on (configBridgeBlockRecordHeld), nil for none: what
 	// the state the base gives holds, which a block's refusal never forks (D-BRIDGE-16; QD-1205)
 	bridgeBlockRecordSha256 []byte
@@ -566,7 +566,7 @@ func (self *ConfigLog) stateFromProjection(previous *ConfigState, kept *configKe
 	}
 	state.headSettings, state.headSettingsKnown, state.headVersioningRules = nil, false, nil
 	state.headSettingsRecordSha256, state.headVersioningRulesRecordSha256, state.bridgeBlockRecordSha256 = nil, nil, nil
-	state.headPolicySha256, state.headBridgeBlockSha256 = nil, nil
+	state.headPolicySha256, state.headBridgeAdminSha256 = nil, nil
 	next.membersOwned, next.sidecarsOwned, next.delegationsOwned, next.keysOwned, next.proposalsOwned = true, true, true, true, true
 	next.indexersOwned = true
 	next.tagClaimsOwned = true
@@ -593,7 +593,7 @@ func (self *ConfigLog) holdHeadFacts(state *ConfigState, rows *bridge.Projection
 	if self.rowsOnly {
 		state.headSettings, state.headSettingsKnown, state.headVersioningRules = nil, false, nil
 		state.headSettingsRecordSha256, state.headVersioningRulesRecordSha256, state.bridgeBlockRecordSha256 = nil, nil, nil
-		state.headPolicySha256, state.headBridgeBlockSha256 = nil, nil
+		state.headPolicySha256, state.headBridgeAdminSha256 = nil, nil
 		return nil
 	}
 	if facts == nil {
@@ -608,7 +608,7 @@ func (self *ConfigLog) holdHeadFacts(state *ConfigState, rows *bridge.Projection
 	state.headSettingsRecordSha256 = bytes.Clone(facts.settingsRecordSha256)
 	state.headVersioningRulesRecordSha256 = bytes.Clone(facts.versioningRulesRecordSha256)
 	state.bridgeBlockRecordSha256 = bytes.Clone(facts.bridgeBlockRecordSha256)
-	state.headPolicySha256, state.headBridgeBlockSha256 = bytes.Clone(facts.policySha256), bytes.Clone(facts.bridgeBlockSha256)
+	state.headPolicySha256, state.headBridgeAdminSha256 = bytes.Clone(facts.policySha256), bytes.Clone(facts.bridgeAdminSha256)
 	return nil
 }
 

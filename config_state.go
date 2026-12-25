@@ -234,11 +234,11 @@ type ConfigState struct {
 	// writer's next head signs again once its signer no longer stands, whichever base carried it (WithBridgeBlock;
 	// QD-1205).
 	bridgeBlockRecordSha256 []byte
-	// SHA-256 over the policy files of the base's config head (ConfigHead.policySha256), and of its bridge/block, whether
-	// readers hold that one or not, nil for none; both nil where no head was opened. What the next base's head is
-	// compared with where its signer may change neither (config_base_changes.go).
+	// SHA-256 over the policy files of the base's config head (ConfigHead.policySha256), and over the bridge's that an
+	// admin alone changes (bridgeAdminSha256), whether readers hold its block or not; both nil where no head was opened.
+	// What the next base's head is compared with where its signer may change neither (config_base_changes.go).
 	headPolicySha256      []byte
-	headBridgeBlockSha256 []byte
+	headBridgeAdminSha256 []byte
 	proposals             map[[sha256.Size]byte]*configProposal
 	// the IndexerSet designations that hold, by subject and scope
 	indexers map[configIndexerKey]*bridge.IndexerRow
@@ -989,7 +989,7 @@ func configCopyState(state *ConfigState) *ConfigState {
 		headVersioningRulesRecordSha256: state.headVersioningRulesRecordSha256,
 		bridgeBlockRecordSha256:         state.bridgeBlockRecordSha256,
 		headPolicySha256:                state.headPolicySha256,
-		headBridgeBlockSha256:           state.headBridgeBlockSha256,
+		headBridgeAdminSha256:           state.headBridgeAdminSha256,
 	}
 }
 

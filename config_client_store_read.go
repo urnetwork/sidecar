@@ -158,7 +158,7 @@ func (self *configClientStoredLog) readHead(wire *bridge.ConfigLogJSONReader, he
 	return readConfigClientFields(wire, []string{
 		"config_head_sha256", "config_version", "settings", "versioning_rules", "recovery_known", "recovery",
 		"settings_record_sha256", "versioning_rules_record_sha256", "records_known", "bridge_block_record_sha256", "base_chain",
-		"policy_sha256", "bridge_block_sha256",
+		"policy_sha256", "bridge_admin_sha256",
 	}, func(name string) error {
 		switch name {
 		case "config_head_sha256":
@@ -183,8 +183,8 @@ func (self *configClientStoredLog) readHead(wire *bridge.ConfigLogJSONReader, he
 			return readBytes(&head.BridgeBlockRecordSha256)
 		case "policy_sha256":
 			return readBytes(&head.PolicySha256)
-		case "bridge_block_sha256":
-			return readBytes(&head.BridgeBlockSha256)
+		case "bridge_admin_sha256":
+			return readBytes(&head.BridgeAdminSha256)
 		case "base_chain":
 			return readBytes(&head.BaseChain)
 		default:

@@ -1,29 +1,35 @@
 // What a base may change, by who signed it (§7.5's roles table, §7.9's base row), once the team_roles feature is on. More
 // people's devices write config heads than may change what is in them: an IT admin's device folds the log, and a Network
-// admin's saves the access policy but not the network's settings. So a base changes only what its signer's member may:
+// admin's saves the access policy but not the network's settings. So a base changes only what its signer's member may
+// (configHeadParts):
 //
-//	the access policy        its document, tables and records (configPolicyPaths): one with policy (MemberRightPolicy)
+//	the access policy        its document, tables and records, and the signers of shares this network took: one with
+//	                         policy (MemberRightPolicy)
 //	service_settings         an Owner or an Admin
 //	versioning_rules         one with policy
-//	bridge/block             an Owner or an Admin
+//	bridge/block             an Owner or an Admin, and the pins of the shares this network gave with it
 //
 // A record put back counts as a change, though one who may sign it once signed it. What the log itself decides, members,
-// devices, grants, repos, folds with every base, whoever signs it.
+// devices, grants, repos, folds with every base, whoever signs it, and the bridge ledger's files are held to the log
+// (CheckBridgeLedgerFold). A file of keys/ is named by its hash. The names file is anybody's who writes heads: each of
+// them may change the rules or let devices in, and a name does no more than that.
 //
 //	full readers    CheckConfigBase compares the head's files with those of the head the base before names, by the
 //	                SHA-256 a state keeps of them (configCheckHeadChanges)
 //	api, the gates  open no head, so they compare the rows (ConfigLog.checkBaseLogPart). Everything in AclRows that
 //	                comes from the policy is what the base before gives, moved on by what the log did since
-//	                (configCheckPolicyRows). Two things they can't tell from the rows, and refuse: the mail indexers'
-//	                first rules, and an audit reader whom an opt-in since the base before let in. That base is one for
-//	                somebody with policy. One they can't tell and take: a person whom this very fold lets in may be in
-//	                a group, since a policy may name people before they join. Full readers refuse it if the policy
-//	                doesn't.
+//	                (configCheckPolicyRows). Three things they can't tell from the rows, and refuse: the mail indexers'
+//	                first rules, an audit reader whom an opt-in since the base before let in, and a route that somebody's
+//	                new role or tag puts in force. That base is one for somebody with policy. Two they can't tell and
+//	                take, since a policy may name people before they join, and by role: a person whom this very fold lets
+//	                in may be in a group, and one whose role it changes may own a tag. Full readers refuse it if the
+//	                policy doesn't.
 //	the writer      signs no such base. A head somebody else's device pushed with such a change, whose base got lost,
-//	                waits for the device of one who may make it (ConfigWriter.leave)
+//	                waits for the device of one who may make it (ConfigWriter.leave), and a change whose own pusher may
+//	                not make it is left out of the next head (config_records_in_force.go)
 //
-// The repos, suspensions and spent grants of a base are the log's in every network, with the feature or without, since
-// a compile takes them over as they are (configCheckCarriedRows).
+// The repos, suspensions, spent grants and egress modes of a base are the log's in every network, with the feature or
+// without, since a compile takes them over as they are (configCheckCarriedRows).
 //
 // A reader that starts at a base has no base before it to compare with, and takes it as it takes any first base.
 //
@@ -37,6 +43,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"google.golang.org/protobuf/proto"
 
@@ -52,23 +59,129 @@ var (
 	ErrConfigBaseLeft = errors.New("a change to the network's rules or settings waits for the device of somebody who may make it; try again once it's published")
 )
 
-// The head files that make the access policy. A state and authlog/ keep one digest over them all (policySha256), so
-// another list needs another name in authlog/: a digest over the older list would read as a change.
+// The head files that make the access policy, the document first. A state and authlog/ keep one digest over a part of the
+// head (ConfigHead.filesSha256), so another list needs another name in authlog/: a digest over the older list would read
+// as a change.
 var configPolicyPaths = []string{
 	ConfigHeadPolicyPath, ConfigHeadTagsPath, ConfigHeadGroupsPath, ConfigHeadRulesPath, ConfigHeadLabelsPath,
 	ConfigHeadResolvePath, ConfigHeadComputePath, ConfigHeadTlsPath, ConfigHeadSocketKeyPath,
 }
 
-// The SHA-256 over the head's configPolicyPaths, each by its own digest or as absent. The files' text counts, not how
-// it's sealed. Nothing is read, since a head keeps each file's digest.
-func (self *ConfigHead) policySha256() []byte {
+// A part of a head that a base changes only where its signer's member may.
+type configHeadPart struct {
+	// its files, and every file below prefix where that isn't empty
+	paths  []string
+	prefix string
+	// whose base may change it
+	allow configRecordSigns
+	// its digest in a head, and in a state, whose newest base's head it is
+	digest func(head *ConfigHead) []byte
+	held   func(state *ConfigState) []byte
+}
+
+var configHeadParts = []*configHeadPart{
+	{
+		paths: configPolicyPaths, prefix: ConfigHeadBridgeSharePrefix, allow: configPolicySigns,
+		digest: (*ConfigHead).policySha256,
+		held:   func(state *ConfigState) []byte { return state.headPolicySha256 },
+	},
+	{
+		paths: []string{ConfigHeadServiceSettingsPath}, allow: configAdminSigns,
+		digest: func(head *ConfigHead) []byte { return head.recordSha256(ConfigHeadServiceSettingsPath) },
+		held:   func(state *ConfigState) []byte { return state.headSettingsRecordSha256 },
+	},
+	{
+		paths: []string{ConfigHeadVersioningRulesPath}, allow: configPolicySigns,
+		digest: func(head *ConfigHead) []byte { return head.recordSha256(ConfigHeadVersioningRulesPath) },
+		held:   func(state *ConfigState) []byte { return state.headVersioningRulesRecordSha256 },
+	},
+	{
+		paths: []string{ConfigHeadBridgeBlockPath}, prefix: ConfigHeadBridgeShareGrantPrefix, allow: configAdminSigns,
+		digest: (*ConfigHead).bridgeAdminSha256,
+		held:   func(state *ConfigState) []byte { return state.headBridgeAdminSha256 },
+	},
+}
+
+// The paths of the part's files that heads hold, and its fixed ones.
+func (self *configHeadPart) pathsOf(heads ...*ConfigHead) []string {
+	paths := slices.Clone(self.paths)
+	for _, head := range heads {
+		for _, path := range head.pathsBelow(self.prefix) {
+			if !slices.Contains(paths, path) {
+				paths = append(paths, path)
+			}
+		}
+	}
+	return paths
+}
+
+// The first of the part's files that differs between two heads, "" for none.
+func (self *configHeadPart) changed(before *ConfigHead, after *ConfigHead) string {
+	if bytes.Equal(self.digest(before), self.digest(after)) {
+		return ""
+	}
+	for _, path := range self.pathsOf(before, after) {
+		if !bytes.Equal(before.recordSha256(path), after.recordSha256(path)) {
+			return path
+		}
+	}
+	return ""
+}
+
+// head with the part as other holds it.
+func (self *configHeadPart) taken(head *ConfigHead, other *ConfigHead) (*ConfigHead, error) {
+	for _, path := range self.pathsOf(head, other) {
+		if bytes.Equal(head.recordSha256(path), other.recordSha256(path)) {
+			continue
+		}
+		var err error
+		if head, err = head.withFileOf(path, other); err != nil {
+			return nil, err
+		}
+	}
+	return head, nil
+}
+
+// The paths the head holds below prefix, in order; none for an empty one.
+func (self *ConfigHead) pathsBelow(prefix string) []string {
+	paths := []string{}
+	if prefix == "" {
+		return paths
+	}
+	for path := range self.files {
+		if strings.HasPrefix(path, prefix) {
+			paths = append(paths, path)
+		}
+	}
+	slices.Sort(paths)
+	return paths
+}
+
+// SHA-256 over the head's files at paths, each by its own digest or as absent, then those below prefix, each by its path
+// and digest. The files' text counts, not how it's sealed. Nothing is read, since a head keeps each file's digest.
+func (self *ConfigHead) filesSha256(paths []string, prefix string) []byte {
 	hash := sha256.New()
-	for _, path := range configPolicyPaths {
+	for _, path := range paths {
 		digest := self.recordSha256(path)
 		hash.Write([]byte{byte(len(digest))})
 		hash.Write(digest)
 	}
+	for _, path := range self.pathsBelow(prefix) {
+		hash.Write([]byte(path))
+		hash.Write([]byte{0})
+		hash.Write(self.recordSha256(path))
+	}
 	return hash.Sum(nil)
+}
+
+// The digest of the files only one with policy may change.
+func (self *ConfigHead) policySha256() []byte {
+	return self.filesSha256(configPolicyPaths, ConfigHeadBridgeSharePrefix)
+}
+
+// The digest of the bridge's files only an Owner or an Admin may change.
+func (self *ConfigHead) bridgeAdminSha256() []byte {
+	return self.filesSha256([]string{ConfigHeadBridgeBlockPath}, ConfigHeadBridgeShareGrantPrefix)
 }
 
 // Whether a base that signerId signs on state may change what allow's members may: any base before team_roles is on.
@@ -84,24 +197,14 @@ func configBaseMayChange(state *ConfigState, signerId Id, allow configRecordSign
 // Refuses a head whose base, signed by signerId on state, would change what signerId's member may not:
 // ErrConfigBaseChange. ErrConfigHeadUnavailable where state doesn't know the files of its own base's head.
 func configCheckHeadChanges(state *ConfigState, signerId Id, head *ConfigHead) error {
-	for _, part := range []struct {
-		name  string
-		held  []byte
-		holds []byte
-		allow configRecordSigns
-	}{
-		{name: "the access policy", held: state.headPolicySha256, holds: head.policySha256(), allow: configPolicySigns},
-		{name: ConfigHeadServiceSettingsPath, held: state.headSettingsRecordSha256, holds: head.recordSha256(ConfigHeadServiceSettingsPath), allow: configAdminSigns},
-		{name: ConfigHeadVersioningRulesPath, held: state.headVersioningRulesRecordSha256, holds: head.recordSha256(ConfigHeadVersioningRulesPath), allow: configPolicySigns},
-		{name: ConfigHeadBridgeBlockPath, held: state.headBridgeBlockSha256, holds: head.recordSha256(ConfigHeadBridgeBlockPath), allow: configAdminSigns},
-	} {
-		if bytes.Equal(part.held, part.holds) || configBaseMayChange(state, signerId, part.allow) {
+	for _, part := range configHeadParts {
+		if bytes.Equal(part.held(state), part.digest(head)) || configBaseMayChange(state, signerId, part.allow) {
 			continue
 		}
 		if len(state.headPolicySha256) == 0 {
 			return fmt.Errorf("%w: the files of the newest base's config head are not known here", ErrConfigHeadUnavailable)
 		}
-		return fmt.Errorf("%w: %s, by %s", ErrConfigBaseChange, part.name, signerId)
+		return fmt.Errorf("%w: %s, by %s", ErrConfigBaseChange, part.paths[0], signerId)
 	}
 	return nil
 }
@@ -170,9 +273,17 @@ func configRowsAcl(rows *bridge.ProjectionRows) (*protocol.AclRows, error) {
 	return acl, nil
 }
 
-// Refuses a base's acl whose repos, suspensions or spent grants are not what a compile at headTimeMs takes over from
-// held, the log's at the base's fold.
+// Refuses a base's acl whose repos, suspensions, spent grants or egress modes are not what a compile at headTimeMs
+// takes over from held, the log's at the base's fold.
 func configCheckCarriedRows(held *protocol.AclRows, headTimeMs int64, acl *protocol.AclRows) error {
+	heldBridge, err := ParseBridgeRows(held.GetBridge())
+	if err != nil {
+		return err
+	}
+	aclBridge, err := ParseBridgeRows(acl.GetBridge())
+	if err != nil {
+		return fmt.Errorf("rows: bridge: %w", err)
+	}
 	carried := aclCarriedRows(held, headTimeMs)
 	want := &protocol.AclRows{
 		Repos:       slices.Clone(carried.GetRepos()),
@@ -187,6 +298,8 @@ func configCheckCarriedRows(held *protocol.AclRows, headTimeMs int64, acl *proto
 		return errors.New("rows: suspensions are not the log's at the fold")
 	case !configRowsEqual(acl.GetSpentGrants(), want.GetSpentGrants()):
 		return errors.New("rows: spent_grants are not the log's at the fold")
+	case !configRowsEqual(aclBridge.GetEgress(), heldBridge.GetEgress()):
+		return errors.New("rows: egress modes are not the log's at the fold")
 	}
 	return nil
 }
@@ -212,7 +325,33 @@ func configCheckPolicyRows(before *bridge.ProjectionRows, beforeAcl *protocol.Ac
 			return fmt.Errorf("%w: rows: %s", ErrConfigBaseChange, part.name)
 		}
 	}
+	if err := configCheckPolicyRoutes(held.AclStatements, acl); err != nil {
+		return err
+	}
 	return configCheckPolicyAtoms(before, held, acl)
+}
+
+// Refuses a base's acl with a route that held, the log's at the fold, doesn't hold: the base before's and those filed
+// since. The policy decides which of them stay in force, so one may be gone.
+func configCheckPolicyRoutes(held *protocol.AclRows, acl *protocol.AclRows) error {
+	heldBridge, err := ParseBridgeRows(held.GetBridge())
+	if err != nil {
+		return err
+	}
+	aclBridge, err := ParseBridgeRows(acl.GetBridge())
+	if err != nil {
+		return fmt.Errorf("rows: bridge: %w", err)
+	}
+	heldRoutes := map[string]*bridge.BridgeRouteRow{}
+	for _, row := range heldBridge.GetRoutes() {
+		heldRoutes[string(row.GetRouteId())] = row
+	}
+	for _, row := range aclBridge.GetRoutes() {
+		if !proto.Equal(row, heldRoutes[string(row.GetRouteId())]) {
+			return fmt.Errorf("%w: rows: a route", ErrConfigBaseChange)
+		}
+	}
+	return nil
 }
 
 // The rules a base has while the policy stays as beforeAcl's: the policy's own, the grants held activated that still
