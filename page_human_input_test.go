@@ -88,6 +88,7 @@ func (self *testPageHumanWorld) await(t *testing.T, wanted func(view *PageHumanI
 	}
 }
 
+// Whether the view shows a dialog that still waits for its person.
 func testPageHumanAsking(view *PageHumanInputView) bool {
 	return view.Dialog != nil && view.Dialog.State == PageHumanInputStateAsking
 }
@@ -108,6 +109,7 @@ func (self *testPageHumanWorld) call(t *testing.T, request map[string]any) *page
 	return reply
 }
 
+// What a call that asks the person came back with.
 type testPageHumanResult struct {
 	values *humanValues
 	err    error

@@ -49,7 +49,7 @@ func scrubFindCandidates(text []byte, pii bool, settings *ScrubSettings, windows
 	}
 	for _, decoded := range scrubDecodeAll(text, settings) {
 		inner := []scrubCandidate{}
-		if settings.DecodePrintableFraction <= scrubPrintableFraction(decoded.data) {
+		if !decoded.isPlus() && settings.DecodePrintableFraction <= scrubPrintableFraction(decoded.data) {
 			matches, _ := findRedactMatches(decoded.data, false)
 			matches = append(scrubPairMatches(decoded.data, matches, settings.PairLineCount), matches...)
 			for _, match := range matches {
