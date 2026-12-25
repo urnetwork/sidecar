@@ -21,6 +21,17 @@ func (self *testBridgeComputeExitsNet) egressBy(body *bridge.BridgeEgressBody) {
 	self.mustPost(self.owner, bridge.SignedType_SIGNED_BRIDGE_EGRESS, self.bridgeEgress(self.host.sidecarId, bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS, body))
 }
 
+// The view under policy, whose helper compiles no statement, with the bridge rows of the net's log, the egress mode last
+// signed among them.
+func (self *testBridgeComputeExitsNet) egressPolicyView(policy *testBridgePolicy) *testBridgeCompileView {
+	self.t.Helper()
+	policy.rows.Bridge = bytes.Clone(self.log.State().aclRows.GetBridge())
+	if len(policy.rows.Bridge) == 0 {
+		self.t.Fatal("the log holds no bridge rows")
+	}
+	return self.policyView(policy)
+}
+
 // The targets of rules' egress exits, in order.
 func testBridgeEgressTargets(rules *bridge.BridgeRules) []Id {
 	targets := []Id{}
@@ -46,7 +57,7 @@ func TestEgressExitsAreTheApprovedOnesASubjectMayUse(t *testing.T) {
 	if len(policy.rows.Suspensions) != 1 {
 		t.Fatal("no suspension in the compiled policy")
 	}
-	_, rules := testBridgeCompile(t, net.policyView(policy), net.local())
+	_, rules := testBridgeCompile(t, net.egressPolicyView(policy), net.local())
 	exitA, exitB, draining := net.agents["exit a"].sidecarId, net.agents["exit b"].sidecarId, net.agents["draining"].sidecarId
 	want := []Id{exitA, exitB, draining}
 	slices.SortFunc(want, Id.Cmp)
@@ -65,7 +76,7 @@ func TestEgressExitsAreTheApprovedOnesASubjectMayUse(t *testing.T) {
 
 	// the desktop advertises an approved exit, and no rule sends the laptop out through it
 	net.egressBy(&bridge.BridgeEgressBody{ExitSidecarIds: [][]byte{net.peer.sidecarId.Bytes()}, RequireDefaultEgress: true})
-	_, rules = testBridgeCompile(t, net.policyView(policy), net.local())
+	_, rules = testBridgeCompile(t, net.egressPolicyView(policy), net.local())
 	if egress := rules.GetEgress(); egress.GetMode() != bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS || !egress.GetRequireDefaultEgress() || len(egress.GetExits()) != 0 {
 		t.Errorf("an exit no rule names: %v", egress)
 	}
@@ -116,7 +127,7 @@ func TestEgressExitsOfOneClientKeepTheStandingOne(t *testing.T) {
 		exitIds := [][]byte{draining.sidecarId.Bytes(), standing.sidecarId.Bytes()}
 		slices.SortFunc(exitIds, bytes.Compare)
 		net.egressBy(&bridge.BridgeEgressBody{ExitSidecarIds: exitIds})
-		_, rules := testBridgeCompile(t, net.policyView(policy), net.local())
+		_, rules := testBridgeCompile(t, net.egressPolicyView(policy), net.local())
 		links := rules.GetEgress().GetExits()
 		if len(links) != 1 || Id(links[0].GetTargetSidecarId()) != standing.sidecarId || links[0].GetDrainingSince() != 0 || !bytes.Equal(links[0].GetTargetClientId(), clientId.Bytes()) {
 			t.Errorf("%s and a draining exit of the same client: %v", label, links)
