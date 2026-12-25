@@ -325,3 +325,69 @@ func TestMcpFloorHoldsAServicesAnswer(t *testing.T) {
 		t.Fatalf("read %d times and answered %s", tools.readCount, response.Result)
 	}
 }
+
+// A network with a Harness, whose threads the test's own opening stands for.
+type testMcpFloorThreadNetwork struct {
+	*fakeMcpToolNetwork
+}
+
+func (self *testMcpFloorThreadNetwork) Harness() (*sidecar.Harness, error) {
+	return nil, sidecar.ErrHarnessThreadsUnavailable
+}
+
+// The open threads a session starts with are what threads_list reads, so its SessionStart hook hands them under the
+// floor only to a harness that holds the gateway's handle, and never reads them for another.
+func TestMcpFloorHoldsASessionsOpenThreads(t *testing.T) {
+	env := newTestToolEnv(t)
+	network := &testMcpFloorThreadNetwork{fakeMcpToolNetwork: env.tools}
+	env.daemon.hostNetwork(env.networkId, network)
+	const threads = "1 open thread here: renew the certificate"
+	readCount, taintCount := 0, 0
+	during := func() {}
+	opened := hookThreadOpening
+	hookThreadOpening = func(ctx context.Context, host ingestThreadHost, source sidecar.ThreadSource, limit int) (*sidecar.ThreadOpening, error) {
+		readCount += 1
+		during()
+		return &sidecar.ThreadOpening{Count: 1, Context: threads}, nil
+	}
+	t.Cleanup(func() { hookThreadOpening = opened })
+	run := &ingestRun{networkId: env.networkId, runId: env.runId,
+		state: &ingestRunState{ThreadFolder: t.TempDir(), Harness: claudeHookHarness, SessionId: "tool session"}}
+	event := &HookEvent{Harness: claudeHookHarness, HarnessEvent: "SessionStart", Kind: HookEventSessionStart, SessionId: "tool session",
+		attached: &attachedRecordTarget{
+			ingest: &Ingest{runs: map[restorePointKey]*ingestRun{{networkId: env.networkId, runId: env.runId}: run}},
+			run:    run,
+			taint: func(context.Context) error {
+				taintCount += 1
+				return nil
+			},
+			private: func(context.Context) error { return nil },
+		}}
+	pid := int64(env.claude.ShellChild("ur").Identity.Pid)
+	hello := &sidecar.DaemonHello{Mode: sidecar.DaemonModeHook, Version: sidecar.Version, Harness: claudeHookHarness, Pid: pid, PeerPid: pid}
+	caller := env.server.binder.callerProcessOf(hello)
+	harness := env.claude.Process().Identity
+	check := func(when string, given bool, reads int, taints int) {
+		t.Helper()
+		reply := env.server.contextAtHook(t.Context(), hello, network, env.networkId, caller, event)
+		if given != (reply != nil) || given && reply.Text != threads {
+			t.Fatalf("%s: the session starts with %+v", when, reply)
+		}
+		if readCount != reads || taintCount != taints {
+			t.Fatalf("%s: read %d times and tainted %d times, want %d and %d", when, readCount, taintCount, reads, taints)
+		}
+	}
+	check("no floor", true, 1, 1)
+	env.tools.setReadFloor(sidecar.ComputeModelRuleTeeOnly, harness, sidecar.Id{}, nil)
+	check("TEE only", false, 1, 1)
+	env.tools.setReadFloor(sidecar.ComputeModelRuleFloor, harness, sidecar.Id{}, nil)
+	check("a Team's floor", false, 1, 1)
+	env.tools.setReadFloor("", harness, sidecar.NewId(), errors.New("unreadable"))
+	check("a rule not known", false, 1, 1)
+	env.tools.setReadFloor(sidecar.ComputeModelRuleTeeOnly, harness, sidecar.NewId(), nil)
+	check("TEE only through the gateway", true, 2, 2)
+	during = func() {
+		env.tools.setReadFloor(sidecar.ComputeModelRuleTeeOnly, harness, sidecar.Id{}, nil)
+	}
+	check("the handle lost while the threads were read", false, 3, 3)
+}
