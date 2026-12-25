@@ -271,7 +271,7 @@ func defaultCheckSettings() *checkSettings {
 		sidecarPageGateMarginPercent: 10,
 		sidecarPagePrograms: []*sidecarPageProgram{
 			{name: "sidecar-store.wasm", pattern: "./cmd/sidecarstorewasm", tags: "sidecar_page,sidecar_store", measuredByteCount: 39088098},
-			{name: "sidecar-proof.wasm", pattern: "github.com/urnetwork/sidecar/smtpproof/cmd/smtpproofworker", tags: "smtpproof_part", measuredByteCount: 4376599},
+			{name: "sidecar-proof.wasm", pattern: "github.com/urnetwork/sidecar/smtpproof/cmd/smtpproofworker", tags: "smtpproof_part", measuredByteCount: 3837930},
 		},
 		sidecarPageLinkerFlags:        "-s -w",
 		sidecarPageSpikePath:          "check/testdata/page_leg_spike.json",
