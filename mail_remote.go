@@ -188,7 +188,8 @@ type MailRemoteSettings struct {
 	// How long a place's smtp/25/mx listing is used before it is read again; a call that met the receiver away reads
 	// it again at once.
 	ListingInterval time.Duration
-	// The longest one remote call waits for the receiver's answer.
+	// The longest one remote call waits for the receiver's answer, its body too, but for an attachment's, which may take
+	// longer: there it is the longest wait for the answer and then for each further part of it.
 	CallTimeout time.Duration
 	// The most bytes of a call's JSON body: a send's text and its envelope (MailSendSettings.TextMaxByteCount plus
 	// room for the rest).
