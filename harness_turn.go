@@ -1056,13 +1056,10 @@ func (self *harnessStream) take(event *InferEvent) {
 	}
 }
 
-// Whether the response was cut by its output limit: its output tokens reached the request's maximum or, with none
-// asked, the model's, or the provider said so. The router's end names no stop reason, so the usage tells it.
+// Whether the response was cut by its output limit, as its usage tells (InferUsage.CutByLength): the provider said so,
+// or its output reached the request's maximum or, with none asked, the model's.
 func (self *harnessStream) cutByLength() bool {
-	if self.actualUsage != nil && self.actualUsage.outputCut {
-		return true
-	}
-	return self.usage != nil && 0 < self.maxOutput && self.maxOutput <= self.usage.Output
+	return self.actualUsage.CutByLength(self.maxOutput)
 }
 
 // Chooses the Pi outcome of a finished response. The output limit takes precedence over running its tools.

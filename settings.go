@@ -375,6 +375,10 @@ type SidecarLocalSettings struct {
 	// it, and a second instance on one host passes its own. Zero lets the OS choose each service's port, as a test
 	// does.
 	FirstPort int `settings:"zero"`
+	// This host opens no port of its own to the internet, as a cloud VM's or an enclave's daemon does not (D-SOCK-20,
+	// D-ENC-22): the mail receiver binds no direct MX there, whatever an Admin named the device for (§15.4). False, the
+	// default and every other host's, leaves that to the network's designations. ur sets it, never a person.
+	EgressOnly bool
 	// How long a local service's address waits after an accept that failed for now, as while the process is out of file
 	// descriptors, before it accepts again: 100 ms, as the edges wait (mxedgeservice, tlsedgeservice).
 	AcceptRetryDelay time.Duration

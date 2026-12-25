@@ -691,6 +691,19 @@ func TestCheckDnsRecordValue(t *testing.T) {
 	}
 }
 
+// A TXT whose words a zone would hold as strings of their own, joined with nothing between, is told apart from one whose
+// spaces it holds.
+func TestCheckDnsTextValue(t *testing.T) {
+	for value, cut := range map[string]bool{
+		"token=one": false, " token=one\t": false, `"v=spf1 -all"`: false, `"first " "second"`: false, `one\ string`: false, `"a quote \" and a space"`: false,
+		"v=spf1 -all": true, "v=spf1\tinclude:_spf.example -all": true, `"v=spf1" -all`: true, `v=spf1 "-all"`: true, `one\\ two`: true,
+	} {
+		if err := CheckDnsTextValue(value); errors.Is(err, ErrDnsTextValueCut) != cut || (err != nil) != cut {
+			t.Errorf("%s: %v", value, err)
+		}
+	}
+}
+
 // A refusal surfaces as the block said it: a compare-and-swap conflict by its code, a limit's QuotaRefusal whole; a
 // decision's refusal says the request wrote nothing; and no error names the token.
 func TestDnsClientSurfacesRefusals(t *testing.T) {

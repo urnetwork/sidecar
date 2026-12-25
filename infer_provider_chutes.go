@@ -307,6 +307,7 @@ func (self *inferProviderChutes) ReadStream(ctx context.Context, answer *InferPr
 		end.Usage = completion.Usage.Counts()
 	}
 	end.Complete = choice.FinishReason != nil && *choice.FinishReason != ""
+	end.CutByLength = end.Complete && *choice.FinishReason == inferOpenAiFinishLength
 	return end, nil
 }
 

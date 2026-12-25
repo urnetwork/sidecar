@@ -108,10 +108,8 @@ func runUrEnclaveBoot(ctx context.Context, cli *urCli, options docopt.Opts) erro
 	if err := sidecar.EnclaveGuestHarden(); err != nil {
 		return err
 	}
-	settings := sidecar.DefaultSidecarSettings()
-	settings.Instance = cli.instance
-	settings.Log = log
-	if err := cli.serviceUrls(settings); err != nil {
+	settings, err := urEnclaveBootSettings(cli, log)
+	if err != nil {
 		return err
 	}
 	enclaveSettings := settings.Enclave
@@ -254,6 +252,19 @@ func runUrEnclaveBoot(ctx context.Context, cli *urCli, options docopt.Opts) erro
 	}
 	state.Guest = guest
 	return guest.Boot(ctx)
+}
+
+// The settings the enclave's Sidecar runs with. An enclave takes nothing inbound but over the overlay, a cloud VM's as a
+// managed room's (DESIGN-COMPUTE §11.8, D-ENC-22), so it opens no port of its own to the internet.
+func urEnclaveBootSettings(cli *urCli, log sidecar.Logger) (*sidecar.SidecarSettings, error) {
+	settings := sidecar.DefaultSidecarSettings()
+	settings.Instance = cli.instance
+	settings.Log = log
+	settings.LocalSettings.EgressOnly = true
+	if err := cli.serviceUrls(settings); err != nil {
+		return nil, err
+	}
+	return settings, nil
 }
 
 // The launch source --launch names: dir:<path>, env, or by default the settings' directory.

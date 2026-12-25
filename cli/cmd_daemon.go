@@ -893,6 +893,16 @@ func urDaemonAlwaysOn(options docopt.Opts) bool {
 	return unit && !ephemeral
 }
 
+// The settings the daemon of instance starts from. A cloud VM opens no inbound port (D-SOCK-20), so the daemon
+// --cloud-boot starts there, at every start, opens none of its own to the internet; cloudBoot is empty on any other host.
+func newUrDaemonSettings(instance string, log sidecar.Logger, cloudBoot cloudBootProvider) *sidecar.SidecarSettings {
+	settings := sidecar.DefaultSidecarSettings()
+	settings.Instance = instance
+	settings.Log = log
+	settings.LocalSettings.EgressOnly = cloudBoot != ""
+	return settings
+}
+
 // Runs the daemon until ctx ends and the gateway's calls in flight with it, Close, or an auto-spawned daemon's idle exit.
 func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr error) {
 	evsReadExtension, err := urEvsReadOption(cli.settings, options)
@@ -905,7 +915,11 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	stopping := ctx
 	// ends last, after everything this daemon runs has said what it had to
 	logFile := newUrDaemonLogFile(cli.settings.DaemonLog, time.Now)
-	defer func() { logFile.end(runErr, urSupportStopReason(stopping, runErr, autoSpawned)) }()
+	// the daemon's own word once it runs: an auto-spawned one also ends by another ur's
+	idledOut := func() bool { return false }
+	defer logFile.endDeferred(func() (error, sidecar.SupportLogStopReason) {
+		return runErr, urSupportStopReason(stopping, runErr, idledOut())
+	})
 	log := newUrDaemonLogger(cli.stderr, logFile)
 	defer sidecar.SetProcessLogger(log)()
 	// a cloud VM's first start, its options checked before anything starts (cloud_boot.go)
@@ -923,9 +937,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	} else {
 		logFile.at(stateDirectory)
 	}
-	settings := sidecar.DefaultSidecarSettings()
-	settings.Instance = cli.instance
-	settings.Log = log
+	settings := newUrDaemonSettings(cli.instance, log, cloudBoot)
 	settings.Ingest.Scrub.Environment = urEnviron
 	// a Community network's held store runs evs and gkm in this process (storage_engines.go)
 	settings.Connect.StorageEngines = urStorageEngines
@@ -1046,6 +1058,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		}
 		return err
 	}
+	idledOut = daemon.IdledOut
 	logFile.start()
 	logFile.write("I [ur]the daemon started, version " + sidecar.Version)
 	if gateway != nil {
@@ -1065,7 +1078,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		return err
 	}
 	closeSupportLog := sync.OnceFunc(func() {
-		stopSupportLog(urSupportStopReason(ctx, errors.Join(runErr, daemon.Err()), autoSpawned))
+		stopSupportLog(urSupportStopReason(ctx, errors.Join(runErr, daemon.Err()), daemon.IdledOut()))
 	})
 	defer closeSupportLog()
 	// §16.6's presence prompt: the host's authenticator, nil where it has none (presence.go)

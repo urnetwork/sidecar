@@ -202,7 +202,14 @@ type harnessAgent struct {
 	refinementStarted bool
 	refinedText       string
 	// The cap a person raised this run to; 0 before a raise.
-	raisedRunNanoUsd  atomic.Uint64
+	raisedRunNanoUsd atomic.Uint64
+	// The caps a person raised the agent's own day's and month's budgets to, each until its period ends; the map is
+	// replaced whole. Nil before a raise.
+	raisedPeriods atomic.Pointer[map[ComputeBudgetPeriod]harnessPeriodRaise]
+	// The registry of open runs names the agent's own workspace, so a restart takes the run up with its files.
+	workspaceRecorded atomic.Bool
+	// The run was cut off by its host's stop and is taken up again, so its workspace is not removed.
+	workspaceStays    atomic.Bool
 	restrictedProgram bool
 	deadline          harnessDeadlineState
 	delivery          harnessDelivery
@@ -1801,6 +1808,9 @@ func (self *harnessAgent) closeAgentWhere(still func() bool) bool {
 	self.workEvents.wait()
 	close(done)
 	self.releaseWorkStatus()
+	if hostStops && self.lease.live() && self.workspaceRecorded.Load() {
+		self.workspaceStays.Store(true)
+	}
 	if err := self.workspaceRef.release(); err != nil {
 		self.harness.log.Warningf("[harness]a workspace did not remove: %v", err)
 	}
