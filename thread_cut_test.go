@@ -141,8 +141,10 @@ func TestTemplateThreadWithAValueIsWrittenOnce(t *testing.T) {
 		if !strings.Contains(filed.Title, "[REDACTED:") {
 			t.Fatalf("the thread reads %q", filed.Title)
 		}
+		// the next run's words are the same, and the same run writes a thread once in any case
+		runs.run = NewId()
 		if again := (&ThreadVersion{Thread: filed}).template(runs.wanted(settings, store.cutRead)[0]); again != nil {
-			t.Errorf("the same run changes %q to %q", filed.Title, again.Title)
+			t.Errorf("a run that says the same changes %q to %q", filed.Title, again.Title)
 		}
 	}
 }
@@ -169,6 +171,7 @@ func TestTemplateThreadIsWrittenOnceByTwoDevices(t *testing.T) {
 		}}
 		filed := runs.wanted(settings, stores[0].cutRead)[0].Clone()
 		stores[0].redactWords(filed)
+		runs.run = NewId()
 		other := runs.wanted(settings, stores[1].cutRead)[0]
 		if filed.Title != other.Title {
 			apart++
@@ -218,8 +221,9 @@ func TestTemplateQuestionNamesItsFileAsItStands(t *testing.T) {
 		}}
 		filed := runs.wanted(settings, store.cutRead)[0].Clone()
 		store.redactWords(filed)
+		runs.run = NewId()
 		if again := (&ThreadVersion{Thread: filed}).template(runs.wanted(settings, store.cutRead)[0]); again != nil {
-			t.Errorf("the same run changes %+v to %+v", filed.Where, again.Where)
+			t.Errorf("a run that says the same changes %+v to %+v", filed.Where, again.Where)
 		}
 		asked := filed.askedFinding()
 		if note.Line == "" {

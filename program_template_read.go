@@ -290,15 +290,20 @@ func templateNextest(reader string, exit int) (string, int) {
 }
 
 // ESLint ends with 2, its report written whole, where its list of suppressions has more than the code does: a fix took
-// one of them away, and only the check's own list, which no fix may change, would say so. What the report holds decides,
-// and a run that broke off writes none.
+// one of them away, and only the check's own list, which no fix may change, would say so. A listed file that no longer
+// parses ends so too, since none of its suppressions is met, and is then the finding it is under any other code. What
+// the report holds decides, and a run that broke off writes none.
 func templateEslintExit(reader string, output []byte, exit int) int {
 	if reader != "eslint" || exit != 2 {
 		return exit
 	}
 	var files []struct {
 		FilePath string
-		Messages []struct{ Fatal bool }
+		Messages []struct {
+			RuleId  *string
+			Fatal   bool
+			Message string
+		}
 	}
 	if json.Unmarshal(output, &files) != nil || len(files) == 0 {
 		return exit
@@ -306,8 +311,8 @@ func templateEslintExit(reader string, output []byte, exit int) int {
 	found := 0
 	for _, file := range files {
 		for _, message := range file.Messages {
-			if message.Fatal {
-				// it couldn't read a file
+			if message.RuleId == nil && !message.Fatal && message.Message == "" {
+				// ESLint's own names its rule, or says what is wrong without one
 				return exit
 			}
 			found = 1

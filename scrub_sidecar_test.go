@@ -5,6 +5,7 @@ package sidecar
 // A shared write held to its person's redaction list (scrub_sidecar.go).
 
 import (
+	"context"
 	"crypto/rand"
 	"errors"
 	"slices"
@@ -277,5 +278,19 @@ func TestRedactValueSaysWhereItWent(t *testing.T) {
 			defer list.stateLock.Unlock()
 			list.noteSentWithLock([]*RedactionEntry{list.lookupWithLock(value)}, &RedactionSentTo{Kind: "model", Provider: "synthetic", Model: "model", Label: "AP"})
 		}()
+	}
+
+	// a history that does not read takes nothing from what the list itself knows
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := host.PreviewRedaction(ctx, value); err == nil {
+		t.Fatal("the history read under a context that ended")
+	}
+	decided, err := host.RedactValue(ctx, value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(decided.Caveats) != 1 || decided.Caveats[0].Sent.Provider != "synthetic" || decided.NeverLeft {
+		t.Fatalf("without the history the result says %+v, never left: %t", decided.Caveats, decided.NeverLeft)
 	}
 }

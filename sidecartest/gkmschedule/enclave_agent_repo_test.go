@@ -147,6 +147,51 @@ func TestGkmEnclaveAgentRepoIsFormedAsItsRepoCreateLands(t *testing.T) {
 	}
 }
 
+// A device that stopped partway through forming the group, its answers lost or its deliveries not sent, finishes it as it
+// starts again: no other device holds generation 1, so the enclave would wait for its wrap for good.
+func TestGkmEnclaveAgentRepoFormedPartwayIsFinishedByItsDevice(t *testing.T) {
+	for _, c := range []struct {
+		label string
+		fault func(request *http.Request) FsKeysFault
+	}{
+		{label: "its answers lost", fault: func(request *http.Request) FsKeysFault {
+			if fsKeysGroupCreate(request) {
+				return FsKeysFaultDropAnswer
+			}
+			return FsKeysFaultNone
+		}},
+		{label: "before its deliveries", fault: func(request *http.Request) FsKeysFault {
+			if fsKeysFirstWraps(request) {
+				return FsKeysFaultFailBefore
+			}
+			return FsKeysFaultNone
+		}},
+	} {
+		world, a, b, d, _ := newGkmEnclaveAgentRepoWorld(t)
+		world.Advance()
+		world.Publish()
+		world.Place(d)
+		a.Transport.Before = c.fault
+		if err := a.Client.FormAgentRepos(world.Ctx); err == nil || world.FormCount() != 1 {
+			t.Fatalf("%s: the step cut short: %v, %d forms", c.label, err, world.FormCount())
+		}
+		a.Transport.Before = nil
+		a.Restart()
+		if err := b.Client.FormAgentRepos(world.Ctx); err != nil || world.agentActivates(d) {
+			t.Fatalf("%s: another device's step finished it: %v", c.label, err)
+		}
+		if err := a.Client.FormAgentRepos(world.Ctx); err != nil {
+			t.Fatalf("%s: the step again: %v", c.label, err)
+		}
+		if !world.agentActivates(d) || world.FormCount() != 1 || world.GenerationCount() != 1 {
+			t.Fatalf("%s: the enclave does not hold generation 1 of the one group: %d forms", c.label, world.FormCount())
+		}
+		if err := a.Client.FormAgentRepos(world.Ctx); err != nil || world.FormCount() != 1 {
+			t.Errorf("%s: a step past the end: %v, %d forms", c.label, err, world.FormCount())
+		}
+	}
+}
+
 // Whose devices form it, judged from rows alone: an admin of the sponsor's, never a device with no admin row, a
 // read_only one or one that is another member's; and nobody for an incarnation that ended or was revoked, with no alarm.
 func TestGkmEnclaveAgentRepoFormers(t *testing.T) {
