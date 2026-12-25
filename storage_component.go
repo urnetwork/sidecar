@@ -709,8 +709,21 @@ func (self *storageComponent) closeStore() {
 	}
 }
 
+// Closes listener, an ended registration of the island's, and forgets it where it is still the one held.
+func (self *storageComponent) dropPairingListener(listener *StorageListener) {
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.pairingListener == listener {
+			self.pairingListener = nil
+		}
+	}()
+	listener.Close()
+}
+
 // Registers the island held on evs/store, marked island with its Genesis digest, or drops the registration, as wanted
-// says. No island open, or one whose Genesis this device has not read, registers nothing and says so.
+// says. No island open, or one whose Genesis this device has not read, registers nothing and says so. A registration
+// that stands stays, its open streams judged again by the store's newest state; one the service ended is made anew.
 func (self *storageComponent) syncPairingListen(ctx context.Context, networkId Id, wanted bool) error {
 	self.stateLock.Lock()
 	if ctx.Err() != nil || self.networkId == nil || *self.networkId != networkId {
@@ -731,7 +744,14 @@ func (self *storageComponent) syncPairingListen(ctx context.Context, networkId I
 	}
 	self.stateLock.Unlock()
 	if listener != nil {
-		return nil
+		select {
+		case <-listener.served:
+			// the service ended the registration, so no device finds this one: the island lists itself anew
+			self.dropPairingListener(listener)
+		default:
+			listener.StoreChanged()
+			return nil
+		}
 	}
 	ref := self.sidecar.currentStoreRef()
 	if ref.Mode != StorageModeIsland || len(ref.GenesisSha256) == 0 {
