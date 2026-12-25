@@ -103,7 +103,8 @@ const (
 const (
 	// A kind this build delivers none of.
 	EvsQueueCodeKind = "EVS_QUEUE_KIND"
-	// Its content in the cache is gone or does not read as it was kept.
+	// Its content in the cache is gone or does not read as it was kept, or a git change's commits went with the mount's
+	// git store.
 	EvsQueueCodeContent = "EVS_QUEUE_CONTENT"
 	// A change based on a queued change that did not land.
 	EvsQueueCodeBase = "EVS_QUEUE_BASE"
@@ -170,6 +171,8 @@ type evsQueueGit struct {
 	Accepted    bool   `json:"accepted,omitempty"`
 	Covered     bool   `json:"covered,omitempty"`
 	TipConflict bool   `json:"tip_conflict,omitempty"`
+	// its commits went with the mount's bare repository before they were sent
+	Lost bool `json:"lost,omitempty"`
 }
 
 // One change as the queue keeps it: queue/r/<seq> while it waits, queue/d/<queue_id> once it ended.

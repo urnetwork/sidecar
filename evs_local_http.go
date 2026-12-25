@@ -176,6 +176,13 @@ func (self *EvsGitHttpFront) serveGit(writer http.ResponseWriter, request *http.
 		http.NotFound(writer, request)
 		return
 	}
+	if err := mount.sync.ready(request.Context()); err != nil {
+		if self.mounts.client.log.V(1).Enabled() {
+			self.mounts.client.log.Infof("[evs]the git store of repo %s is not ready: %v", mount.RepoId, err)
+		}
+		http.Error(writer, "ur: the repo cannot be read from evs now", http.StatusServiceUnavailable)
+		return
+	}
 	git := mount.git
 	env := git.Environment(
 		"GATEWAY_INTERFACE=CGI/1.1",
