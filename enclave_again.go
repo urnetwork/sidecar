@@ -67,8 +67,6 @@ const (
 )
 
 const (
-	// The disclosure that stands for the page of the privacy tiers.
-	enclaveTiersDisclosureId = "models:tiers"
 	// What "wouldn't last the day" means, in hours.
 	enclaveDayHours = 24
 	// How long an ended start stays readable for the caller that waits on it.
@@ -110,10 +108,10 @@ type EnclaveAgainOffer struct {
 	Name     string `json:"name,omitempty"`
 	Shape    string `json:"shape,omitempty"`
 	Provider string `json:"provider,omitempty"`
-	// The seller's privacy tier, empty where none is known.
-	Tier        string `json:"tier,omitempty"`
-	RegionClaim string `json:"region_claim,omitempty"`
-	Egress      string `json:"egress,omitempty"`
+	// The seller's privacy tier. Where none is known, a tap opens the form.
+	Tier        ModelTier `json:"tier,omitempty"`
+	RegionClaim string    `json:"region_claim,omitempty"`
+	Egress      string    `json:"egress,omitempty"`
 	// The seller's price now, which is never above the one accepted.
 	HourNanoUsd int64 `json:"hour_nano_usd,omitempty"`
 	// What the tap sets aside at once for 30 days, 0 for nothing.
@@ -314,7 +312,7 @@ func (self *EnclaveLauncher) againTerms(ctx context.Context) (*enclaveAgainTerms
 func enclaveFormOf(err error) (form string, needsTiers bool) {
 	var disclosure *DisclosureRequiredError
 	switch {
-	case errors.As(err, &disclosure) && disclosure.Id == enclaveTiersDisclosureId:
+	case errors.As(err, &disclosure) && disclosure.Id == ComputeDisclosureIdModelTiers:
 		return "", true
 	case errors.Is(err, ErrComputeModelRefused):
 		return EnclaveFormTier, false
@@ -378,10 +376,11 @@ func (self *EnclaveLauncher) again(ctx context.Context, id Id) (*EnclaveAgainOff
 		offer.NeedsTiers = true
 	}
 	offer.RegionClaim, offer.HourNanoUsd, offer.ReserveNanoUsd = review.RegionClaim, review.HourNanoUsd, review.ReserveNanoUsd
-	offer.DisclosureVersion = review.DisclosureVersion
-	tier, _ := self.device.enclaveTiers(ctx).of(review.Provider, ComputeLabel(review.Label))
-	offer.Tier = string(tier)
+	offer.DisclosureVersion, offer.Tier = review.DisclosureVersion, review.Tier
 	switch {
+	case !offer.Tier.Valid():
+		// no switch and no pill stands for it, so the person reads the seller's own terms
+		return form(offer, EnclaveFormUnread)
 	case review.NeedsDisclosure || review.DisclosureVersion != accepted.DisclosureVersion:
 		return form(offer, EnclaveFormDisclosure)
 	case accepted.HourNanoUsd < review.HourNanoUsd || accepted.ReserveNanoUsd < review.ReserveNanoUsd:
@@ -420,6 +419,7 @@ func (self *EnclaveLauncher) againQuote(ctx context.Context, spec EnclaveLaunchS
 		return nil, err
 	}
 	review.ReserveNanoUsd = fields.GetReserveNanoUsd()
+	review.Tier = enclaveTierOf(self.device.inferCurrentPolicy(), quote.Provider, ComputeLabel(quote.Label))
 	return review, nil
 }
 
@@ -515,7 +515,7 @@ func (self *EnclaveLauncher) Again(ctx context.Context, shown EnclaveAgainOffer,
 	case offer.Form != "":
 		return nil, &EnclaveFormError{Form: offer.Form}
 	case offer.NeedsTiers:
-		return nil, &DisclosureRequiredError{Id: enclaveTiersDisclosureId, Scope: ComputeDisclosureScopePerson}
+		return nil, &DisclosureRequiredError{Id: ComputeDisclosureIdModelTiers, Scope: ComputeDisclosureScopePerson}
 	case *offer != shown || review == nil:
 		return nil, ErrEnclaveLaunchChanged
 	}
@@ -602,7 +602,7 @@ func (self *EnclaveLauncher) AgainAnswer(ctx context.Context, shown EnclaveAgain
 		return &EnclaveAgainAnswer{Start: start}, nil
 	case errors.As(err, &form):
 		return &EnclaveAgainAnswer{Form: form.Form}, nil
-	case errors.As(err, &disclosure) && disclosure.Id == enclaveTiersDisclosureId:
+	case errors.As(err, &disclosure) && disclosure.Id == ComputeDisclosureIdModelTiers:
 		return &EnclaveAgainAnswer{NeedsTiers: true}, nil
 	case errors.Is(err, ErrEnclaveLaunchChanged), errors.Is(err, ErrDisclosureRequired):
 		return &EnclaveAgainAnswer{Changed: true}, nil
