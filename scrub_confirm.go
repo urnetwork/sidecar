@@ -78,7 +78,7 @@ type scrubConfirm struct {
 
 // The confirmations and the redactions' erasures among entries, the vault's kinds 44 and 36 as its reader verified
 // them, and in taken, those it read an ERASE of. rewrites says whether an entry's writer could rewrite the vault's
-// history when it was pushed: any other one's sweeps count for nothing.
+// history when it was pushed: any other one's erasures and sweeps count for nothing.
 func scrubConfirmFold(entries []*RecordReadEntry, taken []Id, rewrites func(entry *RecordReadEntry) bool) *scrubConfirms {
 	confirms := &scrubConfirms{decisions: map[Id]map[Id]scrubConfirm{}, erasures: map[Id]map[Id]bool{}, full: map[Id]map[Id]bool{},
 		sweeps: map[Id][]*scrubSweep{}}
@@ -95,7 +95,8 @@ func scrubConfirmFold(entries []*RecordReadEntry, taken []Id, rewrites func(entr
 		switch entry.Kind() {
 		case RecordKindErasure:
 			body := &protocol.ErasureBody{}
-			if proto.Unmarshal(entry.Body, body) != nil || body.GetReason() != recordErasureReasonRedaction {
+			if proto.Unmarshal(entry.Body, body) != nil || body.GetReason() != recordErasureReasonRedaction || !rewrites(entry) {
+				// one from a writer that could not erase stands for nothing (recordErasureStands)
 				continue
 			}
 			if id := recordIdOf(body.GetErasureId()); !slices.Contains(confirms.redactions, id) {

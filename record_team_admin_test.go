@@ -24,6 +24,7 @@ func (self *testTeamWorld) roleAdminDevice() *testRecordDevice {
 	repo.Writers = append(repo.Writers, device.sidecarId)
 	repo.Admins = append(repo.Admins, device.sidecarId)
 	repo.ByRole = append(repo.ByRole, device.sidecarId)
+	repo.RoleAdmins = append(repo.RoleAdmins, device.sidecarId)
 	scope := sidecartest.RecordStreamsScope{Read: true, Write: true, Deposit: true, Admin: true}
 	if err := self.streams.Grant(self.teamRecordId, device.sidecarId, scope); err != nil {
 		self.t.Fatal(err)
@@ -129,10 +130,20 @@ func TestRecordTeamRoleAdminKeepsItOnceItsMakerIsGone(t *testing.T) {
 }
 
 // The first erasure a person confirms at such a device names the device in the network's log before anything goes, and
-// takes the deposit holding the entry in first, so the other entries of that deposit stay.
+// takes the deposit holding the entry in first, so the other entries of that deposit stay: while the record's maker stands,
+// and once it is gone and the device keeps the record by its role alone.
 func TestRecordTeamRoleAdminErasesUnderItsOwnRow(t *testing.T) {
+	t.Run("the maker stands", func(t *testing.T) { testRecordTeamRoleAdminErases(t, false) })
+	t.Run("the maker is gone", func(t *testing.T) { testRecordTeamRoleAdminErases(t, true) })
+}
+
+func testRecordTeamRoleAdminErases(t *testing.T, makerGone bool) {
 	world := newTestTeamWorld(t)
 	member, role := world.memberDevice(true), world.roleAdminDevice()
+	if makerGone {
+		world.fixture.Repos[world.teamRecordId].ByRole = nil
+		world.publish()
+	}
 	memberRecord, roleRecord := member.open(), role.open()
 	filed := world.filesRun(memberRecord)
 	rows := 0
@@ -144,7 +155,8 @@ func TestRecordTeamRoleAdminErasesUnderItsOwnRow(t *testing.T) {
 				t.Errorf("the erasure filed %v, %v", kind, body)
 			}
 			rows++
-			world.fixture.Repos[world.teamRecordId].ByRole = nil
+			repo := world.fixture.Repos[world.teamRecordId]
+			repo.ByRole, repo.RoleAdmins = nil, nil
 			world.publish()
 			return nil
 		}}

@@ -25,9 +25,9 @@ type configRecordAuth struct {
 	at       time.Time
 	logsOnce sync.Once
 	logs     RecordLogIds
-	// whether a device that writes the Team record by a row stands, asked once a snapshot
-	teamRecordWrittenOnce sync.Once
-	teamRecordWritten     bool
+	// whether a device that administers the Team record by a row stands, asked once a snapshot
+	teamRecordKeptOnce sync.Once
+	teamRecordKept     bool
 }
 
 // The record's authorization against a published snapshot. An absent snapshot or unusable ACL grants nothing.
@@ -172,8 +172,8 @@ func (self *configRecordAuth) Writes(repoId Id, sidecarId Id) bool {
 	return self.rights(repoId, sidecarId).Has(AclEvsWrite)
 }
 
-// Whether the subject writes the Team record by its member's role alone while a device a row lets write it stands, so
-// that its own entries go there as deposits (recordKeepsStream).
+// Whether the subject writes the Team record by its member's role alone while a device that a row has administer it
+// stands, so that its own entries go there as deposits (recordKeepsStream).
 func (self *configRecordAuth) WritesByRole(repoId Id, sidecarId Id) bool {
 	repo := self.acl.repos[repoId]
 	if repo == nil || repo.deleted || repo.kind != protocol.RepoKind_REPO_KIND_TEAM_RECORD ||
@@ -182,12 +182,18 @@ func (self *configRecordAuth) WritesByRole(repoId Id, sidecarId Id) bool {
 	}
 	self.loadLogs()
 	if self.logs.TeamRecordId == nil || *self.logs.TeamRecordId != repoId {
-		return self.acl.repoWrittenByRow(repoId, self.at)
+		return self.acl.repoAdministeredByRow(repoId, self.at)
 	}
-	self.teamRecordWrittenOnce.Do(func() {
-		self.teamRecordWritten = self.acl.repoWrittenByRow(repoId, self.at)
+	self.teamRecordKeptOnce.Do(func() {
+		self.teamRecordKept = self.acl.repoAdministeredByRow(repoId, self.at)
 	})
-	return self.teamRecordWritten
+	return self.teamRecordKept
+}
+
+// Whether the live log's access log names the subject as an admin, by its RepoCreate or a RepoAdmin.
+func (self *configRecordAuth) AdminsByRow(repoId Id, sidecarId Id) bool {
+	repo, sidecar := self.acl.repos[repoId], self.acl.sidecarState(sidecarId)
+	return repo != nil && sidecar != nil && repo.administeredBy(sidecar) && self.Admins(repoId, sidecarId)
 }
 
 // Whether the subject administers the live log.
