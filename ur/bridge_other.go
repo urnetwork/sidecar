@@ -1,21 +1,24 @@
 //go:build !wasip1
 
-// Outside of a Go app: a program that imports ur builds and vets anywhere, and each call answers ErrNotGoApp, before any
-// of these is reached.
+// Outside of a Go app: a program that imports ur builds and vets anywhere, and each call answers ErrNotGoApp before any of
+// these is reached.
 
 package ur
 
+import "github.com/urnetwork/sidecar/ur/wire"
+
 var inGoApp = false
 
-func importedAppInfo(id uint32, request []byte)   {}
-func importedAppCancel(id uint32, request []byte) {}
-func importedTlsListen(id uint32, request []byte) {}
-func importedTlsAccept(id uint32, request []byte) {}
-func importedTlsRead(id uint32, request []byte)   {}
-func importedTlsWrite(id uint32, request []byte)  {}
-func importedTlsClose(id uint32, request []byte)  {}
-func importedEvsRead(id uint32, request []byte)   {}
-func importedEvsList(id uint32, request []byte)   {}
-func importedEvsWrite(id uint32, request []byte)  {}
-func importedEvsRemove(id uint32, request []byte) {}
-func importedMailSend(id uint32, request []byte)  {}
+// For the tests, which stand for the app.
+var (
+	testFrames = func(frames []byte) {}
+	testOpen   = func(area string, stream uint32) {}
+)
+
+func sendFrames(frames []byte) { testFrames(frames) }
+
+func openDevice(stream uint32) { testOpen(wire.AreaDevice, stream) }
+func openNet(stream uint32)    { testOpen(wire.AreaNet, stream) }
+func openTls(stream uint32)    { testOpen(wire.AreaTls, stream) }
+func openEvs(stream uint32)    { testOpen(wire.AreaEvs, stream) }
+func openMail(stream uint32)   { testOpen(wire.AreaMail, stream) }

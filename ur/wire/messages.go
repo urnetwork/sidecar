@@ -36,7 +36,7 @@ type InfoResult struct {
 }
 
 type DialRequest struct {
-	// of ur.device, "tcp"; of ur.net empty, since the address names it
+	// of ur.device, "tcp", or "tcp4" or "tcp6" for that kind of address alone; of ur.net empty, since the address names it
 	Network string `json:"network,omitempty"`
 	// of ur.device a host and a port, as "example.com:443"; of ur.net a name of the network, as "tcp/5000/notes"
 	Address string `json:"address"`
