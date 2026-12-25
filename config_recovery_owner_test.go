@@ -276,18 +276,17 @@ func TestNoAdminKeepsAnOwnerOut(t *testing.T) {
 			}
 		}},
 	} {
-		t.Run(test.what, func(t *testing.T) {
-			world := newTestOwnerRecovery(t)
-			// past the days in which a report contests the code
-			world.wait(15 * testConfigDayMs)
-			phone := world.ownerDevice("owner phone")
-			proposalId := world.begin(world.key, phone)
-			test.do(world, proposalId, phone)
-			world.says("after it", proposalId, SidecarStopByOwner, true, false)
-			world.foldAll()
-			world.wait(3 * testConfigDayMs)
-			world.goesIn("the Owner's phone", proposalId, phone)
-		})
+		t.Log(test.what)
+		world := newTestOwnerRecovery(t)
+		// past the days in which a report contests the code
+		world.wait(15 * testConfigDayMs)
+		phone := world.ownerDevice("owner phone")
+		proposalId := world.begin(world.key, phone)
+		test.do(world, proposalId, phone)
+		world.says("after it", proposalId, SidecarStopByOwner, true, false)
+		world.foldAll()
+		world.wait(3 * testConfigDayMs)
+		world.goesIn("the Owner's phone", proposalId, phone)
 	}
 }
 
@@ -535,7 +534,8 @@ func TestTheLastRecoveryByACodeGoesIn(t *testing.T) {
 // A recovery that no longer goes in by the code alone never does again: what its person was told stays true. Begun again
 // on the same device it does.
 func TestARecoveryNeverGetsAloneBack(t *testing.T) {
-	t.Run("the newer one was stopped", func(t *testing.T) {
+	{
+		t.Log("the newer one was stopped")
 		world := newTestOwnerRecovery(t)
 		phone := world.ownerDevice("owner phone")
 		older := world.begin(world.key, phone)
@@ -543,8 +543,9 @@ func TestARecoveryNeverGetsAloneBack(t *testing.T) {
 		world.says("while the newer one waits", older, SidecarStopByOwner, false, true)
 		world.mustPost(world.owner, bridge.SignedType_SIGNED_RECOVERY_VETO, world.veto(newer))
 		world.staysSigned("the newer one was stopped", older, phone)
-	})
-	t.Run("the suspension ended", func(t *testing.T) {
+	}
+	{
+		t.Log("the suspension ended")
 		world := newTestOwnerRecovery(t)
 		world.secondOwner()
 		phone := world.ownerDevice("owner phone")
@@ -556,8 +557,9 @@ func TestARecoveryNeverGetsAloneBack(t *testing.T) {
 		}
 		world.signed(bridge.SignedType_SIGNED_UNSUSPEND, world.suspensionsEnd(world.ownerMemberId, "the first Owner"), world.adminB, world.adminC)
 		world.staysSigned("the suspension ended", proposalId, phone)
-	})
-	t.Run("what the device that contested it signed is void", func(t *testing.T) {
+	}
+	{
+		t.Log("what the device that contested it signed is void")
 		world := newTestOwnerRecovery(t)
 		thief := world.letIn("thief's device")
 		phone := world.ownerDevice("owner phone")
@@ -566,15 +568,17 @@ func TestARecoveryNeverGetsAloneBack(t *testing.T) {
 		world.mustPost(thief, bridge.SignedType_SIGNED_RECOVERY_VETO, world.veto(proposalId))
 		world.signed(bridge.SignedType_SIGNED_SIDECAR_REVOKE, world.compromise(thief, contestN), world.owner, world.adminB)
 		world.staysSigned("what the device that contested it signed is void", proposalId, phone)
-	})
-	t.Run("the code grew old", func(t *testing.T) {
+	}
+	{
+		t.Log("the code grew old")
 		world := newTestOwnerRecovery(t)
 		world.signed(bridge.SignedType_SIGNED_SIDECAR_REVOKE, world.compromise(world.owner, world.codeN), world.adminB, world.adminC)
 		phone := world.ownerDevice("owner phone")
 		proposalId := world.beginAt(world.codeTimeMs+26*testConfigDayMs, phone)
 		world.staysSigned("the code grew old", proposalId, phone)
-	})
-	t.Run("one signature is enough now", func(t *testing.T) {
+	}
+	{
+		t.Log("one signature is enough now")
 		world := newTestOwnerRecovery(t)
 		thief := world.letIn("thief's device")
 		phone := world.ownerDevice("owner phone")
@@ -587,8 +591,9 @@ func TestARecoveryNeverGetsAloneBack(t *testing.T) {
 			t.Fatalf("%d signatures", needed)
 		}
 		world.staysSigned("one signature is enough now", proposalId, phone)
-	})
-	t.Run("the network got team_roles", func(t *testing.T) {
+	}
+	{
+		t.Log("the network got team_roles")
 		world := newTestOwnerRecoveryOf(newTestConfigTeam(t))
 		phone := world.ownerDevice("owner phone")
 		proposalId := world.begin(world.key, phone)
@@ -597,8 +602,9 @@ func TestARecoveryNeverGetsAloneBack(t *testing.T) {
 		}
 		world.turnTeamRolesOn()
 		world.staysSigned("the network got team_roles", proposalId, phone)
-	})
-	t.Run("they are an Owner again", func(t *testing.T) {
+	}
+	{
+		t.Log("they are an Owner again")
 		world := newTestOwnerRecovery(t)
 		world.secondOwner()
 		phone := world.ownerDevice("owner phone")
@@ -610,7 +616,7 @@ func TestARecoveryNeverGetsAloneBack(t *testing.T) {
 		}
 		world.wait(3 * testConfigDayMs)
 		world.staysOut("they are an Owner again", proposalId, phone, ErrConfigRule)
-	})
+	}
 }
 
 // A device that the code let in, about to be removed by a statement that a code signed, stops that where only a code and

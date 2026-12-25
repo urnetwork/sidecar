@@ -124,6 +124,8 @@ type communityIsland struct {
 	clock     *sidecartest.FakeClock
 	service   *sidecar.StorageService
 	cluster   sidecar.BlobCluster
+	// reads the log's objects, as a daemon's gate does
+	reader *sidecar.ConfigSequencer
 }
 
 // How often an island's deletion view reads its clocks, in place of §19.6's every second (storage_clock.go). The view
@@ -176,11 +178,12 @@ func (self *communityHolder) island(networkId sidecar.Id) (*communityIsland, err
 		return nil, err
 	}
 	context.AfterFunc(net.Context(), func() { _ = service.Close() })
-	island.service = service
 	island.cluster, err = service.Backend().BlobStore().FirstCluster()
 	if err != nil {
 		return nil, err
 	}
+	island.reader = sidecar.NewConfigSequencer(island.cluster, nil, nil)
+	island.service = service
 	self.islands = append(self.islands, island)
 	return island, nil
 }
@@ -191,10 +194,11 @@ func (self *communityHolder) held() []*communityIsland {
 	return slices.Clone(self.islands)
 }
 
-// The store's verified state as its classifier reads it: the holder's own sequencer's, at its tip, read at each call
-// where a daemon's gate cache (evs's, which these inert engines do not build) loads behind, so a schedule's island
-// judges a peer at the entry just sequenced. A sequencer that cannot verify its log, a forked holder's, has no state,
-// and its store answers no peer.
+// The store's verified state as its classifier reads it: the log's objects at their tip, read at each call where a
+// daemon's gate cache (evs's, which these inert engines do not build) loads behind, so a schedule's island judges a peer
+// at the entry just sequenced. The holder's own sequencer can't be asked: it waits for this answer with the network's
+// lock held (StorageService.awaitGate). A log that does not verify, a forked holder's, has no state, and its store
+// answers no peer.
 type communityIslandStates struct {
 	island *communityIsland
 	ctx    context.Context
@@ -205,7 +209,7 @@ func (self communityIslandStates) State(networkId sidecar.Id) (*sidecar.AclGateS
 	if service == nil || networkId != self.island.networkId {
 		return nil, sidecar.AclGateUnknown
 	}
-	snapshot, err := self.island.snapshot(self.ctx)
+	snapshot, err := self.island.snapshotOf(self.ctx, self.island.reader)
 	if err != nil || snapshot == nil {
 		return nil, sidecar.AclGateNotLoaded
 	}
@@ -216,7 +220,12 @@ func (self communityIslandStates) Changed(networkId sidecar.Id) {}
 
 // The holder's verified state at its tip, nil for a log it holds none of.
 func (self *communityIsland) snapshot(ctx context.Context) (*sidecar.AclGateSnapshot, error) {
-	state, err := self.service.ConfigSequencer().State(ctx, self.networkId)
+	return self.snapshotOf(ctx, self.service.ConfigSequencer())
+}
+
+// The same as sequencer reads it.
+func (self *communityIsland) snapshotOf(ctx context.Context, sequencer *sidecar.ConfigSequencer) (*sidecar.AclGateSnapshot, error) {
+	state, err := sequencer.State(ctx, self.networkId)
 	if err != nil || state == nil {
 		return nil, err
 	}

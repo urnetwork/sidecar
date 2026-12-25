@@ -160,41 +160,40 @@ func TestStorageUpgradeOpensAClosedRepoBeforeItWaits(t *testing.T) {
 			{name: "a hold of ten minutes", cause: busy, held: storageUpgradeHeldMax, opens: true},
 			{name: "unpaid without an answer", cause: ErrStorageMoveUnpaid, down: true},
 		} {
-			t.Run(string(step)+" "+c.name, func(t *testing.T) {
-				run, repo, home, hosted := newTestUpgradeRun(t)
-				run.closeForTest(t, repo, home, step)
-				if c.held != 0 {
-					repo.Closed.HeldMillis = run.nowMillis() - c.held.Milliseconds()
+			t.Log(string(step) + " " + c.name)
+			run, repo, home, hosted := newTestUpgradeRun(t)
+			run.closeForTest(t, repo, home, step)
+			if c.held != 0 {
+				repo.Closed.HeldMillis = run.nowMillis() - c.held.Milliseconds()
+			}
+			hosted.set(func() { hosted.down = c.down })
+			if home.write() {
+				t.Fatal("a closed repo took a write")
+			}
+			stays, err := run.try(t.Context(), repo, func(context.Context, *SidecarMigrationRepo) error { return c.cause })
+			if err == nil || stays != nil {
+				t.Fatalf("the call ends with %v, and the repo stays for %v", err, stays)
+			}
+			recorded, getErr := run.engine.Get(run.migration.MigrationId)
+			if getErr != nil {
+				t.Fatal(getErr)
+			}
+			if home.write() != c.opens || (recorded.closedRepo() == nil) != c.opens {
+				t.Fatalf("open %t, wanted %t; the record: %+v", !c.opens, c.opens, recorded.closedRepo())
+			}
+			if c.opens {
+				if hosted.state != protocol.EvsRepoState_EVS_REPO_MOVED || repo.Step != SidecarMigrationStepNone || repo.ArrivalId == nil {
+					t.Fatalf("the hidden copy is %s, the repo at %q", hosted.state, repo.Step)
 				}
-				hosted.set(func() { hosted.down = c.down })
-				if home.write() {
-					t.Fatal("a closed repo took a write")
-				}
-				stays, err := run.try(t.Context(), repo, func(context.Context, *SidecarMigrationRepo) error { return c.cause })
-				if err == nil || stays != nil {
-					t.Fatalf("the call ends with %v, and the repo stays for %v", err, stays)
-				}
-				recorded, getErr := run.engine.Get(run.migration.MigrationId)
-				if getErr != nil {
-					t.Fatal(getErr)
-				}
-				if home.write() != c.opens || (recorded.closedRepo() == nil) != c.opens {
-					t.Fatalf("open %t, wanted %t; the record: %+v", !c.opens, c.opens, recorded.closedRepo())
-				}
-				if c.opens {
-					if hosted.state != protocol.EvsRepoState_EVS_REPO_MOVED || repo.Step != SidecarMigrationStepNone || repo.ArrivalId == nil {
-						t.Fatalf("the hidden copy is %s, the repo at %q", hosted.state, repo.Step)
-					}
-				}
-				if !c.down {
-					return
-				}
-				// they answer again: the record says that it opens here, whatever the first cause is by now
-				hosted.set(func() { hosted.down = false })
-				if err := run.step(t.Context(), repo); err != nil || !home.write() || repo.Closed != nil {
-					t.Fatalf("the next call: %v, the repo %+v", err, repo)
-				}
-			})
+			}
+			if !c.down {
+				continue
+			}
+			// they answer again: the record says that it opens here, whatever the first cause is by now
+			hosted.set(func() { hosted.down = false })
+			if err := run.step(t.Context(), repo); err != nil || !home.write() || repo.Closed != nil {
+				t.Fatalf("the next call: %v, the repo %+v", err, repo)
+			}
 		}
 	}
 }
