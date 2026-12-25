@@ -847,10 +847,11 @@ func approvalVerifyDecision(decision *StoredApprovalDecision, states SpendState,
 // Takes an approver's ApprovalCancel, its Signed as stored, and answers its approval id: a Cancel row appended under
 // the approval's hold, and the update callbacks run, once CheckApprovalCancel passes against a decision this ledger
 // keeps, or a device signed it that was the approver's until it was revoked (approvalByFormerDevice), or one of this
-// sidecar's own member, or its sponsor, who may cancel what it asked whoever approved it, or, while the request lacks an
-// approver, one of a member it asks (cancelsLacking): every list holds the request no more then (recordAnswerCloses). A use reserved before it still completes (§16.6's cancel row). ErrApprovalUnknown for a
-// request this ledger never held or one with no decision kept, whose cancel has nothing to take away; a *SpendRefusal for
-// one not kept; nil, writing nothing, when a Cancel is kept already.
+// sidecar's own member, or its sponsor, who may cancel what it asked whoever approved it, or, while the request
+// lacks an approver, one of a member it asks (cancelsLacking): every list holds the request no more then
+// (recordAnswerCloses). A use reserved before it still completes (§16.6's cancel row). ErrApprovalUnknown for a
+// request this ledger never held or one with no decision kept, whose cancel has nothing to take away; a
+// *SpendRefusal for one not kept; nil, writing nothing, when a Cancel is kept already.
 func (self *ApprovalInbox) ReceiveCancel(ctx context.Context, storedSigned []byte) (Id, error) {
 	if err := ctx.Err(); err != nil {
 		return Id{}, err
