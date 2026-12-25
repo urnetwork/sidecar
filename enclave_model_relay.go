@@ -130,14 +130,17 @@ func (self *enclaveModelRelay) accept(ctx context.Context, incoming *StreamIncom
 	if err != nil {
 		return err
 	}
-	go func() {
-		defer session.Close()
-		relayCtx, cancel := context.WithCancel(self.ctx)
-		defer cancel()
-		defer self.clock.AfterFunc(self.streamTimeout, cancel)()
-		enclaveModelCopy(relayCtx, incoming.Stream, conn)
-	}()
+	go self.carry(incoming.Stream, conn, session)
 	return nil
+}
+
+// One accepted stream, until either half ends it, the role stops or it reaches its own bound, which is not the open's.
+func (self *enclaveModelRelay) carry(device net.Conn, company net.Conn, session FetchSession) {
+	defer session.Close()
+	ctx, cancel := context.WithCancel(self.ctx)
+	defer cancel()
+	defer self.clock.AfterFunc(self.streamTimeout, cancel)()
+	enclaveModelCopy(ctx, device, company)
 }
 
 // Forward the TLS records unchanged. Closing both connections wakes a

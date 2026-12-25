@@ -210,10 +210,11 @@ func TestEnclaveRelayCarriesAWholeAnswer(t *testing.T) {
 	relay.clock, relay.dialTimeout, relay.streamTimeout = clock, settings.CallTimeout, settings.ResponseMaxDuration
 	server, device := net.Pipe()
 	defer device.Close()
-	incoming.Stream = server
-	if err := relay.accept(t.Context(), incoming); err != nil {
+	conn, session, err := relay.connect(t.Context(), incoming)
+	if err != nil {
 		t.Fatal(err)
 	}
+	go relay.carry(server, conn, session)
 	clock.awaitTimer(t, settings.ResponseMaxDuration)
 	// a guard against a broken test, never the proof
 	guard := time.Now().Add(testScaled(30 * time.Second))
