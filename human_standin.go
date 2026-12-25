@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"unicode"
@@ -29,9 +30,11 @@ var (
 	// Two devices saved one name at the same moment, each a value of its own. An ErrHumanInputUnavailable, since nobody
 	// but the person can say which of the two stays.
 	ErrHumanInputSavedTwice error = &humanInputSavedTwiceError{}
-	ErrHumanInputDeclined         = errors.New("declined")
-	ErrHumanInputRepeated         = errors.New("declined twice")
-	ErrHumanInputEnclave          = errors.New("ur bash runs only in your enclaves; start one in Harness › Enclaves")
+	// The saved values did not read, though asked again for a time: it says nothing of any name.
+	errHumanInputUnread   = fmt.Errorf("%w; the saved secrets do not read now", ErrHumanInputUnavailable)
+	ErrHumanInputDeclined = errors.New("declined")
+	ErrHumanInputRepeated = errors.New("declined twice")
+	ErrHumanInputEnclave  = errors.New("ur bash runs only in your enclaves; start one in Harness › Enclaves")
 )
 
 // ErrHumanInputSavedTwice's words, which name neither the value nor its name.
