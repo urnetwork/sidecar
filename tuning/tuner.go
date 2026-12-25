@@ -251,6 +251,14 @@ func (self *Tuner) Estimate(ctx context.Context, model string) (*Subject, *Estim
 
 // Starts a tuning of model within limit. The person's own act.
 func (self *Tuner) Start(ctx context.Context, model string, limit Limit) (*View, error) {
+	return self.start(ctx, sidecar.NewId(), model, limit)
+}
+
+// Start, as the tuning id, which is a new one.
+func (self *Tuner) start(ctx context.Context, id sidecar.Id, model string, limit Limit) (*View, error) {
+	if _, err := self.ledger(id); err != ErrUnknown {
+		return nil, errors.Join(ErrState, err)
+	}
 	subject, err := self.Subject(ctx, model)
 	if err != nil {
 		return nil, err
@@ -259,7 +267,7 @@ func (self *Tuner) Start(ctx context.Context, model string, limit Limit) (*View,
 		return nil, err
 	}
 	return self.play(func() (*ledger, error) {
-		record := &Record{Id: sidecar.NewId(), Subject: subject, TasksDate: self.args.Tasks.Date, TasksSha256: self.args.Tasks.Sha256,
+		record := &Record{Id: id, Subject: subject, TasksDate: self.args.Tasks.Date, TasksSha256: self.args.Tasks.Sha256,
 			TaskCount: len(self.args.Tasks.Tasks), Version: self.args.Version, Limit: limit, State: StateRunning}
 		started, err := newLedger(self.store, record)
 		if err != nil {

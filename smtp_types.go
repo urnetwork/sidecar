@@ -98,6 +98,9 @@ const (
 	SmtpOutcomeFailed     SmtpOutcomeKind = 7
 	// A person took it back while it waited for a prover host (MailClient.CancelSend). Never sent.
 	SmtpOutcomeCancelled SmtpOutcomeKind = 8
+	// The MX had the whole message and its answer never came, so it may have taken it. An end: sending it again could
+	// deliver it twice, which only the person can decide.
+	SmtpOutcomeUnconfirmed SmtpOutcomeKind = 9
 )
 
 // What SmtpSender.Check predicts for one recipient domain (§14.5).
@@ -227,7 +230,7 @@ func (self SmtpTlsLevel) known() bool {
 
 // Whether the kind is a result, never unspecified.
 func (self SmtpOutcomeKind) known() bool {
-	return SmtpOutcomeSent <= self && self <= SmtpOutcomeCancelled
+	return SmtpOutcomeSent <= self && self <= SmtpOutcomeUnconfirmed
 }
 
 // The or/ form of an outcome (plan-MAIL-format-bytes#5). It refuses what no reader could take back:

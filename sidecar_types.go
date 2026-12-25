@@ -79,6 +79,8 @@ type Sidecar struct {
 	// One agent subkey change at a time, a mint, a renewal or a revocation, so a revocation is never undone by a
 	// mint that read the record before it (identity_agent.go). Never held with stateLock.
 	agentSubkeyLock sync.Mutex
+	// The HarnessTuneHandler that this device's tuning installed (harness_tune.go).
+	harnessTune atomic.Value
 	// §16's approval ledger and run store, under their own lock (record_ledger.go).
 	records sidecarRecords
 	// The network's verified config state, which admission, acts and alarms read (identity_authority.go).
