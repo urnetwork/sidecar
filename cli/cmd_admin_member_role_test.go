@@ -187,7 +187,7 @@ func TestApproveCosignsAMemberProposalAsShown(t *testing.T) {
 		stdout.Reset()
 		tty := &testTty{lines: []string{answer}}
 		cli.openTty = func() (urTty, error) { return tty, nil }
-		found, err = runUrApproveMemberProposal(t.Context(), cli, strings.Repeat("cd", 32))
+		found, err = runUrApproveMemberProposal(t.Context(), cli, "", strings.Repeat("cd", 32))
 		return found, tty.written.String(), err
 	}
 
@@ -207,7 +207,7 @@ func TestApproveCosignsAMemberProposalAsShown(t *testing.T) {
 		!strings.Contains(stdout.String(), "approved at entry 43") {
 		t.Fatalf("a yes: cosigned %v: %v: %s", target.cosigned, err, stdout)
 	}
-	pending, err := urPendingMemberProposals(t.Context(), cli)
+	pending, err := urPendingMemberProposals(t.Context(), cli, "")
 	if err != nil || len(pending) != 1 {
 		t.Errorf("ur approve lists %d changes: %v", len(pending), err)
 	}
@@ -217,7 +217,7 @@ func TestApproveCosignsAMemberProposalAsShown(t *testing.T) {
 	if found, _, err := approve("yes"); !found || err == nil || len(target.cosigned) != 1 {
 		t.Errorf("a change of another's: found %t, cosigned %v: %v", found, target.cosigned, err)
 	}
-	if pending, err := urPendingMemberProposals(t.Context(), cli); err != nil || len(pending) != 0 {
+	if pending, err := urPendingMemberProposals(t.Context(), cli, ""); err != nil || len(pending) != 0 {
 		t.Errorf("ur approve lists %d changes it may not sign: %v", len(pending), err)
 	}
 	target.proposals = nil

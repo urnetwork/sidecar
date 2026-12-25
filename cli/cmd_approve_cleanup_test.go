@@ -24,12 +24,14 @@ type testUrCleanupTarget struct {
 	revoked    []sidecar.Id
 }
 
-func (self *testUrCleanupTarget) approvalCleanupList(ctx context.Context, approvalId sidecar.Id) (*sidecar.SidecarCleanupList, error) {
+func (self *testUrCleanupTarget) approvalCleanupList(ctx context.Context, network string, approvalId sidecar.Id) (*sidecar.SidecarCleanupList, error) {
+	self.networks = append(self.networks, urMethodApprovalsCleanupList+" "+network)
 	self.listed += 1
 	return self.list, nil
 }
 
-func (self *testUrCleanupTarget) approvalCleanupRevoke(ctx context.Context, approvalId sidecar.Id) (*sidecar.SidecarCleanupRevocation, error) {
+func (self *testUrCleanupTarget) approvalCleanupRevoke(ctx context.Context, network string, approvalId sidecar.Id) (*sidecar.SidecarCleanupRevocation, error) {
+	self.networks = append(self.networks, urMethodApprovalsCleanupRevoke+" "+network)
 	self.revoked = append(self.revoked, approvalId)
 	return self.revocation, nil
 }

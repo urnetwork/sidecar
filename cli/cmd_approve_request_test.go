@@ -27,21 +27,25 @@ type testUrRequestsTarget struct {
 	cancels          []sidecar.Id
 }
 
-func (self *testUrRequestsTarget) pendingRequests(ctx context.Context) ([]*sidecar.SidecarRequestItem, error) {
+func (self *testUrRequestsTarget) pendingRequests(ctx context.Context, network string) ([]*sidecar.SidecarRequestItem, error) {
+	self.networks = append(self.networks, urMethodApprovalsRequests+" "+network)
 	return self.requests, nil
 }
 
-func (self *testUrRequestsTarget) decideRequest(ctx context.Context, approvalId sidecar.Id, decision *sidecar.SidecarRequestDecision) error {
+func (self *testUrRequestsTarget) decideRequest(ctx context.Context, network string, approvalId sidecar.Id, decision *sidecar.SidecarRequestDecision) error {
+	self.networks = append(self.networks, urMethodApprovalsRequest+" "+network)
 	self.requestDecisions = append(self.requestDecisions, approvalId.String()+" "+decision.Decision+" "+strings.Repeat("+", int(decision.Uses)))
 	return nil
 }
 
-func (self *testUrRequestsTarget) cancelApproval(ctx context.Context, approvalId sidecar.Id) error {
+func (self *testUrRequestsTarget) cancelApproval(ctx context.Context, network string, approvalId sidecar.Id) error {
+	self.networks = append(self.networks, urMethodApprovalsCancel+" "+network)
 	self.cancels = append(self.cancels, approvalId)
 	return nil
 }
 
-func (self *testUrRequestsTarget) requestFile(ctx context.Context, approvalId sidecar.Id, index int) (*sidecar.SupportFileShown, error) {
+func (self *testUrRequestsTarget) requestFile(ctx context.Context, network string, approvalId sidecar.Id, index int) (*sidecar.SupportFileShown, error) {
+	self.networks = append(self.networks, urMethodApprovalsFile+" "+network)
 	return nil, sidecar.ErrApprovalFileUnknown
 }
 
@@ -322,7 +326,7 @@ type testUrFilesTarget struct {
 	shown   [][]string
 }
 
-func (self *testUrFilesTarget) requestFile(ctx context.Context, approvalId sidecar.Id, index int) (*sidecar.SupportFileShown, error) {
+func (self *testUrFilesTarget) requestFile(ctx context.Context, network string, approvalId sidecar.Id, index int) (*sidecar.SupportFileShown, error) {
 	self.reads += 1
 	return self.files[index], nil
 }
@@ -331,9 +335,9 @@ func (self *testUrFilesTarget) requestUnderHarness(ctx context.Context, call *si
 	return self.harness
 }
 
-func (self *testUrFilesTarget) decideRequest(ctx context.Context, approvalId sidecar.Id, decision *sidecar.SidecarRequestDecision) error {
+func (self *testUrFilesTarget) decideRequest(ctx context.Context, network string, approvalId sidecar.Id, decision *sidecar.SidecarRequestDecision) error {
 	self.shown = append(self.shown, decision.FilesShown)
-	return self.testUrRequestsTarget.decideRequest(ctx, approvalId, decision)
+	return self.testUrRequestsTarget.decideRequest(ctx, network, approvalId, decision)
 }
 
 // ur approve prints each text file of a message whole before it asks and names what it printed; an image, which a

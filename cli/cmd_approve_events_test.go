@@ -26,7 +26,7 @@ type testUrEventsTarget struct {
 }
 
 // Keeps the decision whole.
-func (self *testUrEventsTarget) decideRequest(ctx context.Context, approvalId sidecar.Id, decision *sidecar.SidecarRequestDecision) error {
+func (self *testUrEventsTarget) decideRequest(ctx context.Context, network string, approvalId sidecar.Id, decision *sidecar.SidecarRequestDecision) error {
 	self.decided = append(self.decided, decision)
 	return nil
 }
