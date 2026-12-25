@@ -35,10 +35,12 @@ type templateTestSteps struct {
 	commands [][]string
 }
 
+// A tool that is its own name, by that name's digest.
 func (self *templateTestSteps) Tool(ctx context.Context, name, version string) (io.ReadCloser, ProgramSha256, error) {
 	return io.NopCloser(strings.NewReader(name)), sha256.Sum256([]byte(name)), nil
 }
 
+// Records the command and answers the check's output, which exits 0 where it found nothing.
 func (self *templateTestSteps) CheckTree(ctx context.Context, tree map[string]string, check ProgramTemplateCheck, pin ProgramSha256, env map[string]string) ([]byte, int, error) {
 	self.commands = append(self.commands, check.Command)
 	output := self.check(tree, check)
@@ -49,6 +51,7 @@ func (self *templateTestSteps) CheckTree(ctx context.Context, tree map[string]st
 	return []byte(output), exit, ctx.Err()
 }
 
+// Records the request and answers the test's fix, its reply where one is set.
 func (self *templateTestSteps) Fix(ctx context.Context, request ProgramTemplateFixRequest) (map[string]string, error) {
 	self.requests = append(self.requests, request)
 	if self.reply != "" {
@@ -57,10 +60,12 @@ func (self *templateTestSteps) Fix(ctx context.Context, request ProgramTemplateF
 	return self.fix(request), ctx.Err()
 }
 
+// The failures the test witnessed.
 func (self *templateTestSteps) RegressionFailures(ctx context.Context, base, candidate map[string]string) (map[string]bool, error) {
 	return maps.Clone(self.witness), ctx.Err()
 }
 
+// The evidence set.
 func (self *templateTestSteps) FinishEvidence(ctx context.Context, base, candidate map[string]string) (ProgramTemplateFinishEvidence, error) {
 	return self.evidence, ctx.Err()
 }
@@ -432,6 +437,7 @@ type templateTestHungReplays struct {
 	limit time.Duration
 }
 
+// Hangs a crash's replay until its limit passes, and answers any other check.
 func (self *templateTestHungReplays) CheckTree(ctx context.Context, tree map[string]string, check ProgramTemplateCheck, pin ProgramSha256, env map[string]string) ([]byte, int, error) {
 	if check.Reader == templateFuzzReader && check.Command[5] != "" {
 		self.clock.Advance(self.limit)

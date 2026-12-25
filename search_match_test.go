@@ -5,7 +5,7 @@
 package sidecar
 
 import (
-	"math/rand"
+	"math/rand/v2"
 	"runtime"
 	"slices"
 	"testing"
@@ -44,7 +44,7 @@ func testOpenShard(t testing.TB, documents []*indexShardDocument) (*indexShardRe
 func testMatchDocuments(random *rand.Rand, count int) []*indexShardDocument {
 	documents := []*indexShardDocument{}
 	for index := range count {
-		keys := testRandomKeys(random, 5+random.Intn(60), 0x616100, 400)
+		keys := testRandomKeys(random, 5+random.IntN(60), 0x616100, 400)
 		if index < count/3 {
 			keys = indexSortedKeys(append(keys, testIndexKeys(0x626200, 20, 1)...))
 		}
@@ -79,18 +79,18 @@ func testBruteHolds(query *SearchQuery, keys indexKeySet) bool {
 // words, alternatives and absent trigrams.
 func TestSearchMatchAgainstBruteForce(t *testing.T) {
 	for seed := range int64(12) {
-		random := rand.New(rand.NewSource(seed))
-		reader, documents := testOpenShard(t, testMatchDocuments(random, 50+random.Intn(400)))
+		random := testIndexRandom(seed)
+		reader, documents := testOpenShard(t, testMatchDocuments(random, 50+random.IntN(400)))
 		listsRead := 0
 		for query := range 60 {
 			groups := [][]indexKeySet{}
-			for range 1 + random.Intn(3) {
+			for range 1 + random.IntN(3) {
 				group := []indexKeySet{}
-				for range 1 + random.Intn(2) {
-					group = append(group, testRandomKeys(random, 1+random.Intn(3), 0x616100, 420))
+				for range 1 + random.IntN(2) {
+					group = append(group, testRandomKeys(random, 1+random.IntN(3), 0x616100, 420))
 				}
 				if query%5 == 0 {
-					group = append(group, testIndexKeys(0x626200+random.Intn(20), 1, 1))
+					group = append(group, testIndexKeys(0x626200+random.IntN(20), 1, 1))
 				}
 				groups = append(groups, group)
 			}
@@ -119,13 +119,13 @@ func TestSearchMatchAgainstBruteForce(t *testing.T) {
 
 // Intersections and unions agree with sets, whatever form each side takes.
 func TestSearchDocSetsAgreeWithSets(t *testing.T) {
-	random := rand.New(rand.NewSource(3))
+	random := testIndexRandom(3)
 	for round := range 200 {
-		documentCount := 1 + random.Intn(300)
+		documentCount := 1 + random.IntN(300)
 		draw := func(dense bool) (*indexPostingList, map[uint32]bool) {
 			members := map[uint32]bool{}
-			for range random.Intn(documentCount + 1) {
-				members[uint32(random.Intn(documentCount))] = true
+			for range random.IntN(documentCount + 1) {
+				members[uint32(random.IntN(documentCount))] = true
 			}
 			docIds := []uint32{}
 			for docId := range members {
@@ -180,7 +180,7 @@ func TestSearchDocSetsAgreeWithSets(t *testing.T) {
 // A term with an absent trigram matches nothing in a shard, and a group none of whose terms is present ends the shard
 // before any list is read.
 func TestSearchMatchAbsentTrigramEndsTheShard(t *testing.T) {
-	random := rand.New(rand.NewSource(5))
+	random := testIndexRandom(5)
 	reader, _ := testOpenShard(t, testMatchDocuments(random, 100))
 	result := &searchPartitionResult{}
 	present := testIndexKeys(0x626200, 2, 1)
@@ -285,7 +285,7 @@ func TestSearchMatchAbsorbedSlotHoldsNoCandidate(t *testing.T) {
 
 // Past the cap a partition answers too_broad with its count, keeping no more candidates than the cap.
 func TestSearchMatchTooBroad(t *testing.T) {
-	random := rand.New(rand.NewSource(9))
+	random := testIndexRandom(9)
 	reader, _ := testOpenShard(t, testMatchDocuments(random, 300))
 	source := &searchPartitionSource{partition: searchPartitionAll, shards: []*searchShardSource{{n: 0, reader: reader}}}
 	result, err := searchMatch(&searchMatchArgs{query: testQueryOf([]indexKeySet{testIndexKeys(0x626200, 1, 1)}), source: source, maxCandidateCount: 50})
@@ -308,7 +308,7 @@ func TestSearchMatchTooBroad(t *testing.T) {
 // R-EVS-14: matching a broad query over four shards near their 1 MiB cap, 18,000 candidates, allocates within a
 // phone's 4 MiB working set, the shards standing for the cache, which a phone reads a frame at a time.
 func TestSearchMatchStaysInsideAPhoneWorkingSet(t *testing.T) {
-	random := rand.New(rand.NewSource(11))
+	random := testIndexRandom(11)
 	shards := []*searchShardSource{}
 	for n := range 4 {
 		documents := []*indexShardDocument{}

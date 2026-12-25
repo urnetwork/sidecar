@@ -1072,12 +1072,15 @@ type evsTestFollowingTransport struct {
 	refuses protocol.EvsRefusalCode
 }
 
+// What the test says of the device.
 func (self *evsTestFollowingTransport) followsStore() bool { return self.follows }
 
+// No hints: nothing here listens for them.
 func (self *evsTestFollowingTransport) leftHints() (StorageHintSource, <-chan struct{}) {
 	return nil, nil
 }
 
+// Refuses a subscription as the test set, and passes any other request.
 func (self *evsTestFollowingTransport) RoundTrip(request *http.Request) (*http.Response, error) {
 	if self.refuses == protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED || request.URL.Path != "/evs/v1/subscriptions" {
 		return self.RoundTripper.RoundTrip(request)
@@ -1237,6 +1240,7 @@ type evsTestListedStore struct {
 	listed func()
 }
 
+// Lists, and then has the other thing happen where the prefix is the test's.
 func (self *evsTestListedStore) List(prefix string) ([]SidecarStoreEntry, error) {
 	entries, err := self.SidecarStore.List(prefix)
 	if prefix == self.prefix {

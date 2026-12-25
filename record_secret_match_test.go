@@ -353,6 +353,39 @@ func TestSecretMatcherReadsAResultDecoded(t *testing.T) {
 	}
 }
 
+// A file that is no UTF-8 is answered in base64, and refused for what it would be refused for as text: a quoted name in a
+// Latin-1 source file is no secret, and the bare value of one named so is.
+func TestSecretMatcherReadsAFilesBytesAsItsText(t *testing.T) {
+	matcher := NewSecretMatcher(nil, nil)
+	for _, c := range []struct {
+		name  string
+		text  string
+		holds bool
+	}{
+		{name: "a quoted name", text: "# cl\xe9\ncache_key = \"a1b2c3d4e5f6-east\"\n"},
+		{name: "a name in single quotes, which JSON writes as they are", text: "auth_key: 'q7w8e9r0t1y2-west' # d\xe9j\xe0", holds: true},
+		{name: "a bare value", text: "# cl\xe9\nservice_token = 9f4kQ2x7Lm1Zp8Rt5Vw3\n", holds: true},
+		{name: "a token of a known format", text: "cl\xe9\nur_sk_" + "synthetic0value\n", holds: true},
+		{name: "nothing", text: "cl\xe9\n"},
+	} {
+		// the same file saved in UTF-8, and as its bytes are
+		written, err := json.Marshal(map[string]any{"content": strings.NewReplacer("\xe9", "\u00e9", "\xe0", "\u00e0").Replace(c.text)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if held := matcher.Matches(written) || matcher.MatchesDecoded(written); held != c.holds {
+			t.Errorf("%s, as text: refused %t", c.name, held)
+		}
+		encoded, err := json.Marshal(map[string]any{"content": base64.StdEncoding.EncodeToString([]byte(c.text))})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if held := matcher.Matches(encoded) || matcher.MatchesDecoded(encoded, []byte(c.text)); held != c.holds {
+			t.Errorf("%s, in base64: refused %t", c.name, held)
+		}
+	}
+}
+
 // The connect identity seed a keychain keeps is a credential on every leg, matched in each encoding once kept; a
 // keychain keeping none lists nothing.
 func TestConnectIdentityCredentialsHoldTheKeptSeed(t *testing.T) {

@@ -15,6 +15,7 @@ type tlsCustomKeyRepoTestStore struct {
 	err    error
 }
 
+// Fails for the test's repo while it has an error to give, and otherwise reads.
 func (self *tlsCustomKeyRepoTestStore) readFile(ctx context.Context, repoId Id, path string, maxByteCount int) (*deviceSealFile, error) {
 	if self.err != nil && repoId == self.repoId {
 		return nil, self.err

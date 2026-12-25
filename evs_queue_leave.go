@@ -457,8 +457,9 @@ func (self *evsQueue) passLeftGit(store SidecarStore, records []*evsQueueRecord)
 }
 
 // The changes that wait for another store than the one in use, which has genesis, and those an import set aside
-// (evs_imported_aside.go), in the order made, with the names their repos had. On island, this device's own, those on their
-// way onto it are left out; on the network's store none is. RECORD's are left out: its writer's journals hold every entry.
+// (evs_imported_aside.go) that do not go there, in the order made, with the names their repos had. On island, this
+// device's own, those on their way onto it are left out; on the network's store none is. RECORD's are left out: its
+// writer's journals hold every entry.
 func (self *evsQueue) leftBehind(genesis [sha256.Size]byte, island bool) ([]*evsQueueRecord, map[string]string, error) {
 	self.lock.Lock()
 	defer self.lock.Unlock()
@@ -474,8 +475,9 @@ func (self *evsQueue) leftBehind(genesis [sha256.Size]byte, island bool) ([]*evs
 		return nil, nil, err
 	}
 	records, err := self.waitingWithLock(store, func(record *evsQueueRecord) bool {
-		return !record.Filling && (record.Kept != nil || record.Kind != EvsQueueKindRecord && record.Source != nil &&
-			record.Source.GenesisSha256 != genesis && !(island && left.carries(record)))
+		elsewhere := record.Source != nil && record.Source.GenesisSha256 != genesis
+		return !record.Filling && (record.setAside() ||
+			elsewhere && (record.Kept != nil || record.Kind != EvsQueueKindRecord && !(island && left.carries(record))))
 	})
 	names := map[string]string{}
 	if left != nil {

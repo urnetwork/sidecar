@@ -24,6 +24,7 @@ type testEphemeralApi struct {
 	bearers []string
 }
 
+// Keeps a close and its bearer, and adds the close capability to the enrollment's answer.
 func (self *testEphemeralApi) RoundTrip(request *http.Request) (*http.Response, error) {
 	if request.URL.Path == "/sidecar/close" {
 		body, err := io.ReadAll(request.Body)
@@ -55,6 +56,7 @@ func (self *testEphemeralApi) RoundTrip(request *http.Request) (*http.Response, 
 	return response, nil
 }
 
+// The closes posted so far, and the bearers they came with.
 func (self *testEphemeralApi) closed() ([]string, []string) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

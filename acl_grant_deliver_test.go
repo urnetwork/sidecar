@@ -193,10 +193,12 @@ type testDepositOnlyLog struct {
 	*testApprovalLog
 }
 
+// Nothing: this requester reads no answer back.
 func (self *testDepositOnlyLog) Decision(ctx context.Context, approvalId Id) (*StoredApprovalDecision, error) {
 	return nil, ErrRecordApprovalUndeliverable
 }
 
+// Refused: this requester's record is not its own to change.
 func (self *testDepositOnlyLog) Cancel(ctx context.Context, approvalId Id) ([]byte, error) {
 	return nil, ErrRecordApprovalUndeliverable
 }
@@ -204,6 +206,7 @@ func (self *testDepositOnlyLog) Cancel(ctx context.Context, approvalId Id) ([]by
 // The approvals of the activations a test's log holds, by approval.
 type testActivations map[Id][][]byte
 
+// The approvals set for approvalId, whatever the action.
 func (self testActivations) ActivationApprovals(ctx context.Context, approvalId Id, action *StoredCanonicalAction) [][]byte {
 	return self[approvalId]
 }
@@ -328,6 +331,7 @@ type testActivationClock struct {
 	count int
 }
 
+// Notes the wait and never ends it; stopping it forgets it.
 func (self *testActivationClock) AfterFunc(timeout time.Duration, function func()) func() bool {
 	self.count += 1
 	number := self.count

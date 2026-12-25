@@ -36,6 +36,7 @@ func newImportTestMember(t *testing.T) *Sidecar {
 	return member
 }
 
+// That service, its owner a member's device.
 func newImportSetupFixture(t *testing.T) *importSetupFixture {
 	t.Helper()
 	member := newImportTestMember(t)
@@ -49,12 +50,17 @@ func newImportSetupFixture(t *testing.T) *importSetupFixture {
 	}
 }
 
+// The owner's own rows.
 func (self *importSetupFixture) followImportSetup(reference *ProgramImportReference, offer ProgramImportOffer, track *programImportSetupTrack, replaces bool) func(context.Context, *ProgramImportProgress, error) {
 	return self.owner.followImportSetup(reference, offer, track, replaces)
 }
+
+// The owner's own rows.
 func (self *importSetupFixture) importSetups(ctx context.Context, name string) ([]*programImportSetupView, error) {
 	return self.owner.setupViews(name)
 }
+
+// The owner's own rows.
 func (self *importSetupFixture) installedSetup(ctx context.Context, reference *ProgramImportReference) ([]ProgramImportLogLine, []ProgramImportUsage) {
 	return self.owner.installedSetup(ctx, reference)
 }
@@ -85,6 +91,7 @@ func (self *importSetupFixture) Setup(ctx context.Context, request *ProgramImpor
 	return self.fails
 }
 
+// Hangs where the test says so, else installs as the runner does.
 func (self *importSetupFixture) Install(ctx context.Context, request *ProgramImportInstall) error {
 	if self.hangs == "install" {
 		<-ctx.Done()
