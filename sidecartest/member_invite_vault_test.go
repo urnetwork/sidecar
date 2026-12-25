@@ -23,6 +23,9 @@ func (self *testInviteWorld) restart() {
 	if err := self.laptop.Sidecar.Restart(); err != nil {
 		self.t.Fatal(err)
 	}
+	if err := self.laptop.Sidecar.AwaitState(self.admission.Context(), sidecar.SidecarStateOnline); err != nil {
+		self.t.Fatal(err)
+	}
 	running, admission := self.running(), self.admission
 	configKeys, err := newFs98ConfigKeys(admission.Context(), admission.Clock(), admission.NetworkId(), admission.ConfigRepoId(), self.owner.MemberId, running.Identity().SidecarId)
 	if err != nil {
