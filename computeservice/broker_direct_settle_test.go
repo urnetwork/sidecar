@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -310,6 +311,129 @@ func TestAuthorizeRetryOfASettledCallIsRefused(t *testing.T) {
 		}
 		// another request of the network is signed as ever
 		world.answer(world.authorize(world.request(testComputeId("request-2"), `{}`)))
+	}
+}
+
+// A Redis that lets something else happen once, between a retry's read of its request's pointer and that of the call.
+type testSettleBetweenReads struct {
+	sidecar.Redis
+	once    sync.Once
+	between func()
+}
+
+func (self *testSettleBetweenReads) HashGet(ctx context.Context, key string, field string) ([]byte, bool, error) {
+	self.once.Do(self.between)
+	return self.Redis.HashGet(ctx, key, field)
+}
+
+// What forgets the earlier call between a retry's two reads is judged as if it had come before the first: a settlement
+// refuses the retry as served, another retry that was signed meanwhile holds it for its own window, and a release lets it
+// be signed.
+func TestAuthorizeRetryJudgesWhatForgotTheCallMeanwhile(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		usage   *ComputeUsage
+		between func(world *testSettleWorld, requestId sidecar.Id)
+		code    ComputeRefusalCode
+		reason  string
+	}{
+		{name: "settled", usage: &ComputeUsage{State: ComputeUsageFinished, ModelId: testDirectModel, InputTokens: 2000, OutputTokens: 1000},
+			between: func(world *testSettleWorld, requestId sidecar.Id) { world.run() },
+			code:    ComputeRefusalInvalid, reason: ComputeDirectInvalidServed},
+		{name: "signed again", usage: &ComputeUsage{State: ComputeUsageUnknown},
+			between: func(world *testSettleWorld, requestId sidecar.Id) {
+				world.answer(world.authorize(world.request(requestId, `{}`)))
+			},
+			code: ComputeRefusalHeld, reason: ComputeDirectHeldWindow},
+		{name: "released", usage: &ComputeUsage{State: ComputeUsageUnknown},
+			between: func(world *testSettleWorld, requestId sidecar.Id) { world.run() }},
+	} {
+		world := newTestSettleWorld(t, nil)
+		requestId := testComputeId("request-1")
+		first, _ := world.admit(requestId, `{}`, 1)
+		world.adapter.answer(first.GetNonce(), c.usage)
+		world.fixture.clock.Advance(world.settings.Broker.DirectProviderWindow + world.settings.Broker.DirectUnknownGrace)
+		redis := &testSettleBetweenReads{Redis: world.fixture.redis, between: func() { c.between(world, requestId) }}
+		flights := &computeDirectFlights{
+			redis:    func(keys ...string) (sidecar.Redis, error) { return redis, nil },
+			hotkey:   world.signer.publicKey(),
+			settings: world.settings.Broker,
+		}
+		now := world.fixture.clock.Now()
+		call := &computeDirectCall{requestId: requestId, nonce: now.Add(time.Millisecond).UnixNano()}
+		refusal := world.fixture.engine.direct.retire(&ComputeRequest{Ctx: t.Context()}, flights, world.adapter, world.fixture.networkId, call, now)
+		if _, inFlight := world.where(first.GetNonce()); inFlight {
+			t.Fatalf("%s: the earlier call still stands, so nothing came between", c.name)
+		}
+		switch {
+		case c.code == "" && refusal != nil:
+			t.Errorf("%s: the retry is refused: %+v", c.name, refusal)
+		case c.code != "" && (refusal == nil || refusal.Code != c.code || refusal.Reason != c.reason):
+			t.Errorf("%s: the retry's refusal is %+v, want %s %s", c.name, refusal, c.code, c.reason)
+		}
+	}
+}
+
+// A call whose charge is booked, its row gone with it, by a broker that stopped before it forgot the call, is no released
+// one, though the provider has forgotten it: the job and the device's own word both leave the request marked as served,
+// the device is told that it was settled, and its retry is refused with no second hold.
+func TestSettleOfABookedCallTheProviderForgotIsNoRelease(t *testing.T) {
+	for _, byDevice := range []bool{false, true} {
+		world := newTestSettleWorld(t, nil)
+		requestId := testComputeId("request-1")
+		first, authorized := world.admit(requestId, `{}`, 1)
+		opKey, err := sidecar.IdFromBytes(authorized.GetOpKey())
+		if err != nil {
+			t.Fatal(err)
+		}
+		world.ledger.book(opKey)
+		world.adapter.answer(first.GetNonce(), &ComputeUsage{State: ComputeUsageUnknown})
+		world.fixture.clock.Advance(world.settings.Broker.DirectProviderWindow + world.settings.Broker.DirectUnknownGrace)
+		if byDevice {
+			answer := world.settleAnswer(world.settle(testSettleRequestOf(first, authorized, nil)))
+			if answer.GetState() != protocol.InferSettleState_INFER_SETTLE_STATE_SETTLED {
+				t.Errorf("the device is told %v of a call it was charged for", answer.GetState())
+			}
+		} else {
+			world.run()
+		}
+		if pending, inFlight := world.where(first.GetNonce()); pending || inFlight {
+			t.Fatalf("by the device %t: the charged call is still recorded", byDevice)
+		}
+		requireDirectRefusal(t, world.authorize(world.request(requestId, `{}`)), ComputeRefusalInvalid, ComputeDirectInvalidServed)
+		if holds, _, openCount := world.ledger.state(); len(holds) != 1 || openCount != 0 {
+			t.Errorf("by the device %t: %d holds, %d open", byDevice, len(holds), openCount)
+		}
+	}
+}
+
+// A settlement whose word that the request was served does not reach Redis forgets nothing: the settled call stands, so a
+// retry is refused by it, and the next run, which finds it charged, marks the request and forgets the call.
+func TestSettledCallStandsUntilItsRequestIsMarkedServed(t *testing.T) {
+	world := newTestSettleWorld(t, nil)
+	requestId := testComputeId("request-1")
+	first, authorized := world.admit(requestId, `{}`, 1)
+	world.adapter.answer(first.GetNonce(), &ComputeUsage{State: ComputeUsageFinished, ModelId: testDirectModel, InputTokens: 2000, OutputTokens: 1000})
+	world.fixture.clock.Advance(world.settings.Broker.DirectProviderWindow)
+	requestKey := computeDirectRequestKey(world.signer.publicKey(), world.fixture.networkId, requestId)
+	world.fixture.faults.Add(&sidecartest.FaultPlan{Op: sidecartest.FaultOpRedis, KeyPrefix: requestKey, Result: sidecartest.FailBeforeApply, WritesOnly: true})
+	world.run()
+	if settled, _ := world.settled(authorized.GetOpKey()); settled == nil {
+		t.Fatal("the served call was not settled")
+	}
+	if _, inFlight := world.where(first.GetNonce()); !inFlight {
+		t.Fatal("the call is forgotten, and its request was not marked served")
+	}
+	requireDirectRefusal(t, world.authorize(world.request(requestId, `{}`)), ComputeRefusalInvalid, ComputeDirectInvalidServed)
+	world.run()
+	if _, inFlight := world.where(first.GetNonce()); inFlight {
+		t.Error("the next run did not forget the settled call")
+	}
+	if nonce, found, err := world.flights().requestNonce(t.Context(), world.fixture.networkId, requestId); err != nil || !found || nonce != computeDirectServedNonce {
+		t.Errorf("after the next run the request's pointer names %d, %t, %v", nonce, found, err)
+	}
+	if holds, _, openCount := world.ledger.state(); len(holds) != 1 || openCount != 0 {
+		t.Errorf("%d holds, %d open", len(holds), openCount)
 	}
 }
 

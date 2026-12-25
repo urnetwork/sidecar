@@ -253,7 +253,11 @@ func (self *urDoctor) instances() []string {
 			}
 		}
 	}
-	if plan, err := unitPlanFor(self.env, self.cli.instance, self.executable, 0); err == nil && plan.path != "" {
+	for _, place := range self.env.places() {
+		plan, err := unitPlanFor(place, self.cli.instance, self.executable, 0)
+		if err != nil || plan.path == "" {
+			continue
+		}
 		entries, _ := os.ReadDir(filepath.Dir(plan.path))
 		for _, entry := range entries {
 			name := entry.Name()

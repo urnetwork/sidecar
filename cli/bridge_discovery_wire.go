@@ -147,15 +147,16 @@ func newUrBridgeDiscovery(wire *urBridgeWire, running *sidecar.Sidecar, aclLocal
 				component.HideSetChanged(hidden)
 			}
 		},
-		Gatherer:    gatherer,
-		Viewing:     self.viewing.Load,
-		OnView:      self.onView,
-		Filer:       filer,
-		ProxyStatus: self.proxyStatus,
-		RoutePorts:  self.bridge.DiscoveryRoutePorts,
-		Log:         wire.args.Log,
-		SupportLog:  supportLog,
-		Settings:    settings,
+		Gatherer:     gatherer,
+		Viewing:      self.viewing.Load,
+		OnView:       self.onView,
+		OnLocalNames: self.onLocalNames,
+		Filer:        filer,
+		ProxyStatus:  self.proxyStatus,
+		RoutePorts:   self.bridge.DiscoveryRoutePorts,
+		Log:          wire.args.Log,
+		SupportLog:   supportLog,
+		Settings:     settings,
 	})
 	if err != nil {
 		cancel()
@@ -258,8 +259,24 @@ func (self *urBridgeDiscovery) refreshProxy(view []*sidecar.BridgeDiscoveryViewI
 		}
 		self.proxyLink = self.link
 	}
+	self.registerWithLock(view)
+}
+
+// Hands the proxy view's registrations under the names rule. Called with stateLock held and a proxy running.
+func (self *urBridgeDiscovery) registerWithLock(view []*sidecar.BridgeDiscoveryViewInstance) {
 	registrations := sidecar.BridgeDiscoveryRegistrations(view, self.component.Gathered(), sidecar.DefaultBridgeDiscoverySettings().Wire.NameByteCount)
 	self.proxy.Set(registrations, self.bridge.TranslatedAddress)
+}
+
+// An instance came to this machine's own links or left them: a remote one under its name takes its host's suffix, or
+// gives it back, at once and not at the view's next change (Q-BRIDGE-11).
+func (self *urBridgeDiscovery) onLocalNames() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.proxy == nil || self.proxyLink != self.link {
+		return
+	}
+	self.registerWithLock(self.component.View())
 }
 
 // What the advertising proxy holds, or why none runs: for ur bridge devices.

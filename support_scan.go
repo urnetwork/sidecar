@@ -213,11 +213,14 @@ func (self *SupportClient) checkHidden(owner supportWriteOwner, item *supportOut
 	if err := json.Unmarshal(item.Body, body); err != nil {
 		return err
 	}
-	if now := self.clock.Now(); self.settings.RetryFirstInterval <= now.Sub(time.UnixMilli(item.CreatedMillis)) &&
-		self.settings.RetryFirstInterval <= now.Sub(self.decisionsTaken) {
-		// it waited, as while this device was offline, and the person may have hidden something on another meanwhile
-		self.decisionsTaken = now
-		self.host.supportTakeDecisions(self.ctx)
+	if now := self.clock.Now(); !self.decisionsAsked && self.settings.RetryFirstInterval <= now.Sub(time.UnixMilli(item.CreatedMillis)) &&
+		!clockBeforeEnd(now, self.decisionsTaken.Add(self.settings.RetryFirstInterval)) {
+		// it waited, as while this device was offline, and the person may have hidden something on another meanwhile. Where
+		// their decisions do not come, the messages of this pass wait for them once, and the next pass asks again
+		self.decisionsAsked = true
+		if self.host.supportTakeDecisions(self.ctx) {
+			self.decisionsTaken = now
+		}
 	}
 	scanner, err := self.scanner(self.currentSources().Secrets)
 	if err != nil {

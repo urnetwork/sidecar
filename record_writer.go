@@ -45,9 +45,9 @@
 // a time (record_deposit.go, record_spool.go), so neither holds it whole either (owner decision 815).
 //
 // The spool's drain (MCP-M3-18) hands over taint records first and delivers at least once. This writer owns the drain:
-// a taint record goes to the handler SetSpoolHandlers installs (MCP-M3-15's ingest, which applies it to the run file
-// before any capture is sealed), and so does a capture record that is no record draft. With no handler installed
-// either stops the drain, failing closed: nothing after a taint record is sealed until it applies. A record draft
+// a taint record goes to the handler SetSpoolHandlers installs (the run binder's, by Sidecar.SetSpoolTaintHandler, which
+// applies it to the run file before any capture is sealed), and so does a capture record that is no record draft. With
+// no handler installed either stops the drain, failing closed: nothing is sealed until a taint applies. A record draft
 // drained again after a kill is recognized by the cursor in its committed capture file or the installed spool mark.
 // Older complete journals can still supply their capture ids when rebuilding the mark.
 //

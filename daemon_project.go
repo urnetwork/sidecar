@@ -245,6 +245,8 @@ type SidecarProjectTree struct {
 	TopLevel string
 	// A work tree was found: TopLevel holds .git.
 	Git bool
+	// The git directory every work tree of its repository shares, its main tree's .git; "" when the layout does not read.
+	Repository string
 	// The remote's url as the config writes it: origin's, else the first [remote] section's with one; "" for none.
 	Remote string
 }
@@ -264,6 +266,7 @@ func FindSidecarProjectTree(cwd string, home string, settings *SidecarProjectSet
 		if info, err := os.Lstat(gitPath); err == nil {
 			tree := &SidecarProjectTree{TopLevel: directory, Git: true}
 			if configPath := sidecarGitConfigPath(gitPath, info, settings); configPath != "" {
+				tree.Repository = filepath.Dir(configPath)
 				tree.Remote = readSidecarGitRemote(configPath, settings)
 			}
 			return tree

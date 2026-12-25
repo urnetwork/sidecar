@@ -39,12 +39,13 @@ func urStatusStorageLine(state *sidecar.DaemonStorageState) string {
 		if state.Full {
 			line += ", full"
 		}
-		if 0 < state.Queued {
-			line += ", " + urStorageWaitingText(state.Queued)
-		}
-		if text := urStorageMovingText(state); text != "" {
-			line += "\n            " + text
-		}
+	}
+	if 0 < state.Queued {
+		// on hosted storage too: what this device still has to send is on it alone
+		line += ", " + urStorageWaitingText(state.Queued)
+	}
+	if text := urStorageMovingText(state); state.Mode != "hosted" && text != "" {
+		line += "\n            " + text
 	}
 	if text := urStorageRefusedText(state); text != "" {
 		line += "\n            " + text

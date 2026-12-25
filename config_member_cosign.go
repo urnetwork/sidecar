@@ -6,8 +6,9 @@
 //	read    MemberProposals lists the open ones at the newest verified state, each with whose roles it changes there and
 //	        to what, who signed, how many it still needs, when it expires, and whether this device may sign it. An
 //	        AdminSet names all four of its lists, so what it does depends on the state it lands on: the moves are read
-//	        at this one, and Effect digests them. ReadMemberProposals adds the shared inboxes whose keys the removal
-//	        or role change may take along, as the cosigner's own device finds them (config_inbox_keys.go)
+//	        at this one, and Effect digests them. ReadMemberProposals adds the shared inboxes and the Team's record,
+//	        whose keys the removal or role change may take along, as the cosigner's own device finds them
+//	        (config_inbox_keys.go)
 //	cosign  CosignMemberProposal reads the proposal again and signs only while its Effect is the one the person was
 //	        shown; one that closed, expired or came to do something else signs nothing, be it while the person took the
 //	        presence check. Under one such check where the log covers it. A cosign of an AdminSet that is kept for want of
@@ -62,9 +63,9 @@ type MemberProposal struct {
 	// This device may sign it, and does so under its presence check.
 	MaySign  bool
 	Presence bool
-	// The shared inboxes that may lose their keys once it lands, and the repos that may lose what was moved into them, as
-	// this device sees them; ReadMemberProposals' alone. Shown and never held: whoever proposed it was, and went on all
-	// the same.
+	// The shared inboxes, and the Team's record, that may lose their keys once it lands, and the repos that may lose what
+	// was moved into them, as this device sees them; ReadMemberProposals' alone. Shown and never held: whoever proposed it
+	// was, and went on all the same.
 	Inboxes []*InboxKeys
 	// Lowercase hex of what it does at this state, which CosignMemberProposal takes back.
 	Effect string

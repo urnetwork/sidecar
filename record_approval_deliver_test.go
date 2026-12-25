@@ -171,7 +171,7 @@ func (self *testDeliverLog) reads(logId Id, sidecarId Id) bool {
 }
 
 // The pending request by its log and its id.
-func (self *testDeliverLog) storedRequest(logId Id, approvalId Id) *StoredApprovalRequest {
+func (self *testDeliverLog) storedRequest(logId Id, approvalId Id, storedSigned []byte) *StoredApprovalRequest {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	for _, waiting := range self.pending {
@@ -195,7 +195,7 @@ func (self *testDeliverLog) answersOf(signerId Id) ([]*approvalOwnAnswer, error)
 			kind = RecordKindApprovalCancel
 		}
 		if approvalId, ok := recordAnswerApprovalIdOf(kind, storedSigned); ok && approvalSignedBy(storedSigned, signerId) {
-			answers = append(answers, &approvalOwnAnswer{request: self.storedRequest(logId, approvalId), storedSigned: storedSigned, logIds: []Id{logId}})
+			answers = append(answers, &approvalOwnAnswer{request: self.storedRequest(logId, approvalId, storedSigned), storedSigned: storedSigned, logIds: []Id{logId}})
 		}
 	}
 	return answers, nil
@@ -548,6 +548,53 @@ func TestOwedApprovalDeliveryOutlastsItsDevicesSuspension(t *testing.T) {
 	}
 }
 
+// A log that is held and a store that is locked say nothing of what a device owes: it looks again, and delivers its
+// answer once they end, though nothing else happens then. A device that answered nothing looks no more.
+func TestOwedApprovalDeliveryOutlastsAHeldLogAndALockedStore(t *testing.T) {
+	for _, locked := range []bool{false, true} {
+		world := newTestDeliverWorld(t)
+		var approverErr error
+		watch := newApprovalDeliveryWatch(world.sidecar, nil, func() (*ApprovalApprover, error) { return world.approver, approverErr })
+		keeps := func(kept bool) {
+			switch {
+			case locked && kept:
+				approverErr = ErrSidecarStoreLocked
+			case locked:
+				approverErr = nil
+			case kept:
+				world.sidecar.setAuthority(testHeldAuthority())
+			default:
+				world.sidecar.setAuthority(world.authority)
+			}
+		}
+		round := func(name string, owed bool, deliveries int) {
+			t.Helper()
+			if left, err := watch.round(t.Context()); left || err != nil || (watch.wait != 0) != owed || len(world.delivered()) != deliveries {
+				t.Errorf("locked %t, %s: %t, %v, the next round after %s, %d deliveries", locked, name, left, err, watch.wait, len(world.delivered()))
+			}
+		}
+		request := world.put(world.requesterId, testApproverDnsSet(t, "198.51.100.7"), "")
+		world.keys.err = errApprovalDeliveryKey
+		if err := world.approver.Decide(t.Context(), request.ApprovalId(), &SidecarRequestDecision{Decision: SidecarDecisionDeny}, SidecarActConfirmed, nil); err != nil {
+			t.Fatal(err)
+		}
+		world.keys.err = nil
+		keeps(true)
+		round("while it is kept from it", true, 0)
+		round("while it still is", true, 0)
+		keeps(false)
+		round("once it is not", false, 1)
+	}
+
+	world := newTestDeliverWorld(t)
+	watch := newApprovalDeliveryWatch(world.sidecar, nil, func() (*ApprovalApprover, error) { return world.approver, nil })
+	world.put(world.requesterId, testApproverDnsSet(t, "198.51.100.7"), "")
+	world.sidecar.setAuthority(testHeldAuthority())
+	if left, err := watch.round(t.Context()); left || err != nil || watch.wait != 0 {
+		t.Errorf("a held log with no answer of this device's: %t, %v, the next round after %s", left, err, watch.wait)
+	}
+}
+
 // The answers a requester was delivered, as the log's reader answers them, and the copies it filed in the vault.
 type testDeliveredAnswers struct {
 	approvalIdAnswers map[Id][]*ApprovalDeliveredAnswer
@@ -731,17 +778,39 @@ func TestDeliveredRefusalOfADeviceRevokedSinceStands(t *testing.T) {
 	}
 }
 
-// An answer that was delivered while the rest of the log does not read closes the request, and its copy goes to the vault
-// at the same poll, once: the member's other devices do not show a card nobody can answer until the rest reads.
+// An answer that was delivered while the rest of the log does not read closes the request, a denial or a cancel, though
+// its device was revoked since, and its copy goes to the vault at the same poll, once: the member's other devices do not
+// show a card nobody can answer until the rest reads.
 func TestDeliveredAnswerIsCopiedThoughTheRestDoesNotRead(t *testing.T) {
-	world := newTestDeliveredWorld(t)
-	answer := testQuorumDecision(t, world.spend, world.request, world.spend.other, world.spend.otherDevice, protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY)
-	world.deliver(answer, false)
-	world.deliveries.err = errors.New("the base's head does not read")
-	for range 2 {
-		world.poll()
-		if status := world.status(world.request.ApprovalId()); status != ApprovalStatusDenied || len(world.copies.copies) != 1 || !bytes.Equal(world.copies.copies[0], answer) {
-			t.Fatalf("status %s, %d copies in the vault", status, len(world.copies.copies))
+	for _, test := range []struct {
+		name    string
+		cancel  bool
+		revoked bool
+		want    ApprovalStatusState
+	}{
+		{name: "a denial", want: ApprovalStatusDenied},
+		{name: "a denial of a device revoked since", revoked: true, want: ApprovalStatusDenied},
+		{name: "a cancel", cancel: true, want: ApprovalStatusCancelled},
+		{name: "a cancel of a device revoked since", cancel: true, revoked: true, want: ApprovalStatusCancelled},
+	} {
+		world := newTestDeliveredWorld(t)
+		approvalId := world.request.ApprovalId()
+		answer := testQuorumDecision(t, world.spend, world.request, world.spend.other, world.spend.otherDevice, protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY)
+		if test.cancel {
+			answer = testDeliveryCancel(t, world.spend, approvalId, world.spend.otherDevice)
+		}
+		if test.revoked {
+			device := [2]Id{world.spend.otherDevice, world.spend.other}
+			delete(world.states.approvalCapable, device)
+			world.states.formerlyCapable = map[[2]Id]bool{device: true}
+		}
+		world.deliver(answer, test.cancel)
+		world.deliveries.err = errors.New("the base's head does not read")
+		for poll := range 2 {
+			world.poll()
+			if status := world.status(approvalId); status != test.want || len(world.copies.copies) != 1 || !bytes.Equal(world.copies.copies[0], answer) {
+				t.Errorf("%s, poll %d: status %s, want %s, %d copies in the vault", test.name, poll, status, test.want, len(world.copies.copies))
+			}
 		}
 	}
 }
@@ -1027,6 +1096,48 @@ func TestConfigClientAnswersTheDeliveriesToASidecar(t *testing.T) {
 	client = folded
 	check("folded", 0, first, second)
 	check("past the folded one", first, second)
+}
+
+// A device that starts at a base, after a restart too, reads what the base did not fold from the entries it took with the
+// base's verdicts, as one that judged them does: an answer delivered to it, which its run waits for, and a denial, which
+// its bridges hold.
+func TestADeviceThatStartsAtABaseReadsWhatTheBaseDidNotFold(t *testing.T) {
+	world := newTestConfigClientWorld(t)
+	net := world.net
+	requester, lost := net.admitMemberDevice("requester"), net.admitMemberDevice("lost")
+	foldedThrough := net.n
+	fold := func(version uint64) {
+		t.Helper()
+		if verdict := net.fold(net.owner, foldedThrough, version); !verdict.Accepted() {
+			t.Fatal(verdict.Refusal)
+		}
+	}
+	fold(2)
+	delivery := aclTestDelivery(requester.sidecarId, 4)
+	delivery.Header = net.header()
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_APPROVAL_DELIVERY, delivery)
+	delivered := net.n
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(lost, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
+	revoked := net.n
+	fold(3)
+	world.publish()
+	world.projection.stateLock.Lock()
+	world.projection.retainedFrom = net.log.State().RetentionPoint()
+	world.projection.stateLock.Unlock()
+
+	for _, start := range []string{"the first start", "a restart"} {
+		client := world.client(nil)
+		world.caughtUp(client)
+		deliveries, through, err := client.approvalDeliveries(t.Context(), requester.sidecarId, 0)
+		if err != nil || len(deliveries) != 1 || deliveries[0].n != delivered || through != net.n {
+			t.Errorf("%s: %d deliveries through %d, want the one at %d through %d: %v", start, len(deliveries), through, delivered, net.n, err)
+		}
+		reads := client.BridgeEntries(revoked, revoked)
+		if len(reads) != 1 || len(reads[0].Denials) != 1 || !bytes.Equal(reads[0].Denials[0].Id, lost.sidecarId.Bytes()) {
+			t.Errorf("%s: the revocation at %d reads as %v", start, revoked, reads)
+		}
+		client.Close()
+	}
 }
 
 // A folded delivery is held to where its signer stood when it was filed: one of a device that was suspended, or parked

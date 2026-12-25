@@ -55,8 +55,8 @@ func init() {
 			"  ur support settings [--network=<net>]\n" +
 			"  ur support set [--agents=<switch>] [--agent-logs=<switch>] [--network=<net>]\n" +
 			"  ur support auto [--json] [--network=<net>]\n" +
-			"  ur support auto on [--agent=<name>] [--days=<n>] [--network=<net>]\n" +
-			"  ur support auto off [--agent=<name>] [--network=<net>]\n" +
+			"  ur support auto on [--agent=<name> | --indexer] [--days=<n>] [--network=<net>]\n" +
+			"  ur support auto off [--agent=<name> | --indexer] [--network=<net>]\n" +
 			"  ur support auto preview [<code>] [--network=<net>]",
 		summary: "URnetwork's support conversation, and the support log's bundle",
 		run:     runUrSupport,

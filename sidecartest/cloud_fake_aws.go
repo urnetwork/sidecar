@@ -604,6 +604,77 @@ func (self *FakeAws) UserData(stackId sidecar.Id) (string, bool) {
 	return self.instances[stack.instanceId].userData, true
 }
 
+// What the network of the stack's VM lets in or bills by the hour, each as the template declares it, none on a stack that
+// is egress only through its VM's own address (D-SOCK-20); false where the account holds no such VM. The stack's network
+// is the template's own: no parameter of the link changes it.
+func (self *FakeAws) Openings(stackId sidecar.Id) ([]string, bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	stack := self.stackWithLock(stackId)
+	if stack == nil || self.instances[stack.instanceId] == nil {
+		return nil, false
+	}
+	return fakeAwsTemplateOpenings(sidecar.CloudAwsStackTemplate()), true
+}
+
+// Openings of a template: each inbound rule, inline or a resource of its own, each NAT gateway, and each VM outside the
+// template's own security groups, whose rules would be another's. A template that does not read is an opening.
+func fakeAwsTemplateOpenings(encoded []byte) []string {
+	template := struct {
+		Resources map[string]*struct {
+			Type       string                     `json:"Type"`
+			Properties map[string]json.RawMessage `json:"Properties"`
+		} `json:"Resources"`
+	}{}
+	if err := json.Unmarshal(encoded, &template); err != nil {
+		return []string{fmt.Sprintf("the template does not read: %v", err)}
+	}
+	// the names a list of {"Ref": name} holds; false where it holds anything else
+	refs := func(value json.RawMessage) ([]string, bool) {
+		entries := []map[string]string{}
+		if json.Unmarshal(value, &entries) != nil {
+			return nil, false
+		}
+		names := []string{}
+		for _, entry := range entries {
+			if len(entry) != 1 || entry["Ref"] == "" {
+				return nil, false
+			}
+			names = append(names, entry["Ref"])
+		}
+		return names, true
+	}
+	openings := []string{}
+	for name, resource := range template.Resources {
+		if resource == nil {
+			openings = append(openings, name+" declares nothing")
+			continue
+		}
+		switch resource.Type {
+		case "AWS::EC2::SecurityGroupIngress", "AWS::EC2::NatGateway":
+			openings = append(openings, name+" is an "+resource.Type)
+		case "AWS::EC2::SecurityGroup":
+			if value, present := resource.Properties["SecurityGroupIngress"]; present {
+				rules := []json.RawMessage{}
+				if json.Unmarshal(value, &rules) != nil || len(rules) != 0 {
+					openings = append(openings, name+" lets in "+string(value))
+				}
+			}
+		case "AWS::EC2::Instance":
+			groups, ok := refs(resource.Properties["SecurityGroupIds"])
+			own := ok && 0 < len(groups) && !slices.ContainsFunc(groups, func(group string) bool {
+				declared := template.Resources[group]
+				return declared == nil || declared.Type != "AWS::EC2::SecurityGroup"
+			})
+			if !own {
+				openings = append(openings, name+" is outside the template's own security groups")
+			}
+		}
+	}
+	slices.Sort(openings)
+	return openings
+}
+
 // The stack's VM's state and instance type, and its volume's size.
 func (self *FakeAws) Vm(stackId sidecar.Id) (string, string, int64, bool) {
 	self.stateLock.Lock()
