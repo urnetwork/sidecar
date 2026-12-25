@@ -218,8 +218,8 @@ type harnessDeliveryReviewer struct {
 	judged bool
 	// The turns in hand follow a first pass the run already made, which their own delivery doesn't show whole.
 	follows bool
-	// The commands run by the last verdict, by digest.
-	commands map[[sha256.Size]byte]bool
+	// The agent's commandCount at the last verdict.
+	commandCount int
 	// The files the last judged delivery changed, by name, for the attempt after a fail.
 	changed []string
 }
@@ -288,7 +288,7 @@ func (self *harnessDeliveryReviewer) check(ctx context.Context, input harnessRev
 			self.fingerprint = fingerprint
 			self.files = input.reviewedFiles()
 			self.tree = input.tree
-			self.commands = maps.Clone(self.agent.amplifier.commands)
+			self.commandCount = self.agent.commandCount
 			self.blocked = false
 			return self.last, nil
 		}

@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -216,6 +217,42 @@ func TestHarnessReviewEvidenceCheckoutUnread(t *testing.T) {
 	input, err = reviewer.input(t.Context(), "Done.", nil)
 	if err != nil || input.Evidence.Diff != "" || !strings.HasPrefix(input.Evidence.Cut, "Not shown: what the run's commands changed") {
 		t.Fatalf("private run %+v %v", input.Evidence, err)
+	}
+}
+
+// §49.6. In an enclave with no repository no tree tells what a command changed, so once both checks are used an answer after
+// any command since is nobody's to pass. One that ran before the delivery too, as a build does, was taken for no change.
+func TestHarnessReviewCountsACommandRunAgain(t *testing.T) {
+	dir, _ := newTestHarnessReviewRepository(t)
+	agent, reviewer := newTestHarnessReviewAgent(t, dir)
+	reviewer.checkout = nil
+	selection, err := agent.harness.modelEntry(t.Context(), agent.currentModel())
+	if err != nil {
+		t.Fatal(err)
+	}
+	shown, messages := []string{}, []*HarnessPiMessage{}
+	reviewer.model, reviewer.budget = selection, &harnessReviewBudget{checks: 1}
+	reviewer.dispatch = testReviewDispatch(&shown, `{"pass":true,"severity":"none","criteria":["Built?"],"reasons":[]}`)
+	reviewer.task.Task.Request = "Build the report"
+	for _, each := range []struct {
+		answer, command, end string
+	}{
+		{answer: "The report is built.", command: "make report"},
+		{answer: "I leave the push to you."},
+		{answer: "I built it once more.", command: "make report", end: errHarnessReviewSpent.Error()},
+	} {
+		agent.startAmplifier()
+		if each.command != "" {
+			arguments, err := json.Marshal(map[string]string{"command": each.command})
+			if err != nil {
+				t.Fatal(err)
+			}
+			agent.recordOutcome(&harnessCallResult{executed: &HarnessPiToolCall{Id: "c", Name: harnessToolBash, Arguments: arguments}})
+		}
+		retry, end := reviewer.delivery(t.Context(), each.answer, nil, &messages)
+		if retry || (end != nil) != (each.end != "") || end != nil && end.errorMessage != each.end || len(shown) != 1 {
+			t.Fatalf("%q came to %t, %+v after %d checks", each.answer, retry, end, len(shown))
+		}
 	}
 }
 

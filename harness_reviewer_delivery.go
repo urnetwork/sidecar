@@ -455,13 +455,9 @@ func (self *harnessDeliveryReviewer) stands(ctx context.Context) bool {
 			return false
 		}
 	}
-	if agent.profile == HarnessProfileEnclave && self.tree == "" {
-		// no tree tells what a command changed there
-		for command := range agent.amplifier.commands {
-			if !self.commands[command] {
-				return false
-			}
-		}
+	if agent.profile == HarnessProfileEnclave && self.tree == "" && agent.commandCount != self.commandCount {
+		// no tree tells what a command changed there, one that ran before the verdict too
+		return false
 	}
 	return agent.holdsReviewTree(ctx, self.tree)
 }
@@ -627,9 +623,9 @@ func (self *harnessDeliveryReviewer) standing() (putBack func()) {
 	if self == nil {
 		return func() {}
 	}
-	last, fingerprint, files, tree, commands := self.last, self.fingerprint, self.files, self.tree, self.commands
+	last, fingerprint, files, tree, commandCount := self.last, self.fingerprint, self.files, self.tree, self.commandCount
 	return func() {
-		self.last, self.fingerprint, self.files, self.tree, self.commands = last, fingerprint, files, tree, commands
+		self.last, self.fingerprint, self.files, self.tree, self.commandCount = last, fingerprint, files, tree, commandCount
 	}
 }
 
