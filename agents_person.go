@@ -369,7 +369,7 @@ func (self *AgentPersonWatch) refreshState(place *agentsPlace, leased bool) bool
 // Notes what the pass begun at started went on without, and whether that differs from before: a card its store gives no
 // more leaves the lists and its agent's messages read unverified, and both answer anew once it is given again. A whole
 // pass, one that did not fail, asks for each it still needs: one it did not ask for is waited for no more, as a card of a
-// repo the member left, which else had the watch read again for good.
+// repo the member left, since the watch would otherwise read again for as long as it runs.
 func (self *AgentPersonWatch) noteWithout(started time.Time, whole bool) bool {
 	changed := false
 	gone := self.client.goneWithout(started)
