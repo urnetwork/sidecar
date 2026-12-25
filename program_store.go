@@ -617,6 +617,20 @@ type programVaultScope struct {
 	vaultId  Id
 }
 
+// An attended launch is the sponsor's own untagged person device.
+// Neither a container, another sponsor nor a sibling enclave qualifies.
+func (self programVaultScope) permitsEntry(auth RecordAuthView, peer Id) bool {
+	if auth == nil || peer == (Id{}) || self.memberId == (Id{}) || self.vaultId == (Id{}) {
+		return false
+	}
+	member, ok := auth.Member(peer)
+	if !ok || member != self.memberId {
+		return false
+	}
+	vault, ok := auth.Vault(member)
+	return ok && vault == self.vaultId && auth.Consented(vault, peer) && auth.Reads(vault, peer)
+}
+
 // Samples current membership, ownership, vault consent and read permission together.
 func (self *ProgramStore) readableVaultScope() (programVaultScope, error) {
 	writer := self.record.writer
