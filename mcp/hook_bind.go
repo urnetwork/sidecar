@@ -365,6 +365,10 @@ func (self *RunBinder) bindEvent(ctx context.Context, runs *sidecar.RunStore, in
 // process now running it, as a resume in another process does.
 func (self *RunBinder) rejoin(ctx context.Context, runs *sidecar.RunStore, index *runIndex, runId sidecar.Id,
 	process sidecar.ProcessIdentity, harnessProcess sidecar.ProcessIdentity, key runSessionKey, event *HookEvent) error {
+	if !harnessProcess.Known() {
+		// an event from outside every harness, as a hook whose harness is gone, moves its session's run nowhere
+		harnessProcess = process
+	}
 	file, err := runs.Get(runId)
 	if errors.Is(err, sidecar.ErrSidecarStoreAbsent) {
 		err = runs.CreateLost(ctx, &sidecar.RunFile{
@@ -378,7 +382,9 @@ func (self *RunBinder) rejoin(ctx context.Context, runs *sidecar.RunStore, index
 		if err != nil && !errors.Is(err, sidecar.ErrRunExists) {
 			return err
 		}
-		self.moveRun(index, runId, key, harnessProcess)
+		if process != harnessProcess {
+			self.moveRun(index, runId, key, harnessProcess)
+		}
 		return nil
 	}
 	if err != nil {
@@ -391,13 +397,20 @@ func (self *RunBinder) rejoin(ctx context.Context, runs *sidecar.RunStore, index
 			return err
 		}
 	}
-	if !harnessProcess.Known() || process == harnessProcess {
+	if !harnessProcess.Known() {
 		return nil
 	}
-	if err := runs.SetProcess(ctx, runId, harnessProcess); err != nil {
-		return err
+	filed := sidecar.ProcessIdentity{Pid: file.ProcessId, StartMillis: file.ProcessStartMillis}
+	if filed != harnessProcess {
+		// a resume in another process, or the file a taint wrote anew, which names none: after a restart the ancestry rules
+		// know the process by the file alone
+		if err := runs.SetProcess(ctx, runId, harnessProcess); err != nil {
+			return err
+		}
 	}
-	self.moveRun(index, runId, key, harnessProcess)
+	if process != harnessProcess {
+		self.moveRun(index, runId, key, harnessProcess)
+	}
 	return nil
 }
 
@@ -445,6 +458,10 @@ func (self *RunBinder) readyCall(ctx context.Context, call *McpCall) error {
 	bound := func() bool {
 		session.stateLock.Lock()
 		defer session.stateLock.Unlock()
+		if len(processRuns) == 0 {
+			// its run went on in another harness process, and no session of this one's has started since
+			binding.bound = false
+		}
 		return binding.bound
 	}()
 	if !bound && 0 < len(processRuns) {
