@@ -96,8 +96,8 @@ func (self *urDaemonNetwork) harnessRunsAutoExpire(ctx context.Context, params *
 	return storage.SetAutoExpire(params.On, confirmed, running.HarnessAncestor(ctx, pid))
 }
 
-// The record of a hosted network once its log stands, as standingRecord waits for the only one's. A caller that left
-// while it waited is answered an error, so a prune it stopped is not carried out.
+// The record of a hosted network once its log stands, as standingRecord waits for the only one's, and an error for a
+// caller that left meanwhile: a prune that its person stopped erases nothing.
 func urHarnessRunsRecord(ctx context.Context, running *sidecar.Sidecar) (*sidecar.SidecarRecord, error) {
 	if err := awaitUrStanding(ctx, running, defaultUrMountSettings().StandTimeout); err != nil {
 		return nil, err

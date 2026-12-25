@@ -444,6 +444,51 @@ func TestLockedTaintSpooledDuringAReplayIsReplayed(t *testing.T) {
 	}
 }
 
+// The record's own drain may come first after an unlock, and only it can go past a capture spooled beside the taint, so it
+// applies the taint as a replay does: left at it, the record would seal nothing more for as long as the spool held both.
+func TestLockedTaintIsTakenByTheRecordsDrain(t *testing.T) {
+	env := newLockedHookTestEnv(t)
+	hosted := env.testSidecar.Sidecar()
+	env.server.Binder().TakeSpooledTaint(hosted)
+	claude, codex := env.harness(sidecartest.FakeHarnessClaudeCode), env.harness(sidecartest.FakeHarnessCodex)
+	if err := claude.SessionStart("s1", "startup"); err != nil {
+		t.Fatal(err)
+	}
+	runId := env.runOf("claude", "s1")
+	env.lock()
+	if err := claude.ToolCall("s1", true, "WebFetch", map[string]any{"url": "https://docs.example/locked"}); err != nil {
+		t.Fatalf("a web tool's hook while Locked: %s", err)
+	}
+	// a session no run holds yet
+	if err := codex.ToolCall("c1", false, "shell", map[string]any{"command": []string{"bash", "-lc", "curl -s https://docs.example/locked"}}); err != nil {
+		t.Fatalf("a web tool's hook while Locked: %s", err)
+	}
+	env.unlock()
+	record, err := hosted.Record()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := record.DrainSpool(env.ctx); err != nil {
+		t.Fatalf("the record's drain stopped: %s", err)
+	}
+	restarted := env.restarted()
+	for harness, sessionId := range map[string]string{"claude": "s1", "codex": "c1"} {
+		if run, err := restarted.runs.Get(env.runOf(harness, sessionId)); err != nil || !run.Tainted || !slices.Contains(run.TaintReasons, sidecar.RunTaintWebTool) {
+			t.Errorf("%s's run after the drain: %+v %v", harness, run, err)
+		}
+	}
+	// nothing is left for a replay, and the first call acts tainted all the same
+	if err := restarted.spool.Drain(env.ctx, func(id sidecar.SpoolRecordId, spooled *sidecar.SpoolRecord) error {
+		t.Errorf("the spool still holds %s", spooled)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if call := env.call(claude); call.RunId != runId || !call.Tainted() {
+		t.Errorf("the first call after the drain acts in %s, tainted %t", call.RunId, call.Tainted())
+	}
+}
+
 // A hosted network as the daemon answers it to an MCP call: a new object at each, over the one Sidecar.
 type testNetworkView struct {
 	McpNetwork

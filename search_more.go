@@ -218,8 +218,8 @@ type SearchMoreArgs struct {
 	Cursor *SearchMoreCursor
 	// Where Cursor is nil: the all shards the caller searches in its own snapshot, which are not handed over again.
 	Searched []SearchVersionFile
-	// Each all shard the device holds already, then each as it lands and verifies, staged in the cache: the engine queues it for its pages, which search it
-	// at once (SEARCH-M10-26's; QD-999). Nil searches nothing.
+	// Each all shard the device holds already, then each as it lands and verifies, staged in the cache: the engine queues
+	// it for its pages, which search it at once (SEARCH-M10-26's; QD-999). Nil searches nothing.
 	OnShard func(ctx context.Context, file *SearchManifestFile) error
 	// Each progress report, the first at once. Nil reports nothing.
 	OnProgress func(progress SearchMoreProgress)

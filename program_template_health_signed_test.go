@@ -30,6 +30,12 @@ type testTemplateLog struct {
 // Append to one stream. Supplying a copied or edited header instead of
 // the signed stored bytes would skip exactly the admission under test.
 func (self *testTemplateLog) add(writer testConfigDevice, id Id, kind RecordKind, source RecordSource, body, action []byte, refs ...*protocol.ContentRef) *RecordReadEntry {
+	self.t.Helper()
+	return self.addIn(writer, writer, id, kind, source, body, action, refs...)
+}
+
+// add in the stream of another device, which took the writer's deposit in.
+func (self *testTemplateLog) addIn(stream, writer testConfigDevice, id Id, kind RecordKind, source RecordSource, body, action []byte, refs ...*protocol.ContentRef) *RecordReadEntry {
 	t := self.t
 	t.Helper()
 	log := self.log
@@ -43,12 +49,12 @@ func (self *testTemplateLog) add(writer testConfigDevice, id Id, kind RecordKind
 	header := &protocol.RecordHeader{LogId: log.logId.Bytes(), EntryId: id.Bytes(), Kind: uint32(kind), Source: uint32(source), WriterSidecarId: writer.sidecarId.Bytes(), Seq: head.Seq + 1, PrevSha256: head.Leaf[:], TimeMillis: self.now, BodyCommitment: commitment[:], PolicyVersion: pin.GetVersion(), ActionId: action, Content: refs}
 	raw := testConfigMarshal(t, header)
 	signed := testConfigMarshal(t, &bridge.Signed{Body: raw, SignerId: writer.sidecarId.Bytes(), Type: uint32(bridge.SignedType_SIGNED_RECORD_HEADER), Signature: writer.signingKey().Sign(RecordEntryPurpose, bridge.SignedType_SIGNED_RECORD_HEADER, raw)})
-	verified, err := VerifyRecordEntry(self.auth, log.logId, signed, &RecordEntryArrival{StreamSidecarId: writer.sidecarId, PushPin: pin})
+	verified, err := VerifyRecordEntry(self.auth, log.logId, signed, &RecordEntryArrival{StreamSidecarId: stream.sidecarId, PushPin: pin})
 	if err != nil {
 		t.Fatal(kind, err)
 	}
 	entry := &RecordReadEntry{LogId: log.logId, EntryId: id, Header: verified.Header, SignedBytes: verified.SignedBytes, State: RecordEntryLive, Leaf: verified.Header.LeafHash(), Body: body, Salt: salt, PushTimeMillis: self.now,
-		Copies: []*RecordEntryCopy{{StreamSidecarId: writer.sidecarId, Version: header.Seq, AuthPin: pin, TimeMillis: self.now}}}
+		Copies: []*RecordEntryCopy{{StreamSidecarId: stream.sidecarId, Version: header.Seq, AuthPin: pin, TimeMillis: self.now}}}
 	chain := log.writerChains[writer.sidecarId]
 	if chain == nil {
 		chain = newRecordReadChain()
@@ -105,6 +111,17 @@ func (self *testTemplateLog) decide(request *StoredApprovalRequest, member Id, d
 	return self.add(device, NewId(), RecordKindApprovalDecision, RecordSourceApprover, testConfigMarshal(t, signed), request.Request.GetActionId())
 }
 
+// A second request under the same id in writer's stream, before every other entry of the log.
+func (self *testTemplateLog) askAgain(request *StoredApprovalRequest, writer testConfigDevice) *RecordReadEntry {
+	t := self.t
+	t.Helper()
+	again := proto.Clone(request.Request).(*protocol.ApprovalRequest)
+	again.RequesterSidecarId = writer.sidecarId.Bytes()
+	entry := self.add(writer, NewId(), RecordKindApproval, RecordSourceApprover, testConfigMarshal(t, again), again.GetActionId())
+	self.log.ordered = append([]*RecordReadEntry{entry}, self.log.ordered[:len(self.log.ordered)-1]...)
+	return entry
+}
+
 // A cancel of the request in writer's stream, in signer's name and by key, which need not be signer's own.
 func (self *testTemplateLog) cancel(request *StoredApprovalRequest, writer testConfigDevice, signer Id, key ed25519.PrivateKey) *RecordReadEntry {
 	t := self.t
@@ -121,6 +138,7 @@ type testTemplateHistory struct {
 	*testTemplateLog
 	net                    *testEnclaveNet
 	sponsor, phone, runner testConfigDevice
+	depositor              testConfigDevice
 	vault                  Id
 	at                     time.Time
 	settings               *ProgramSettings
@@ -145,6 +163,11 @@ func newTestTemplateHistory(t *testing.T, extra ...string) *testTemplateHistory 
 	}
 	net.mustPost(self.sponsor, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{Header: net.header(), RepoId: self.vault.Bytes(), Kind: protocol.RepoKind_REPO_KIND_VAULT})
 	net.mustPost(self.sponsor, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.enclaveAdmission(self.runner, net.member, NewId()))
+	// a server of the member's, which reads no vault and deposits in this one
+	tag := testConfigId("template depositor tag")
+	net.withTagOwner(tag, net.member)
+	self.depositor = net.incarnation("template depositor")
+	net.mustPost(self.sponsor, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.admission(self.depositor, []Id{tag}, false, net.timeMs+testConfigHourMs, 0))
 	state := net.log.State()
 	self.at = time.UnixMilli(state.TimeMs())
 	log := &recordReadLog{logId: self.vault, complete: true, pins: &recordPins{writerHeads: map[Id]RecordChainHead{}}, writerChains: map[Id]*recordReadChain{}, leafEntries: map[[sha256.Size]byte]*RecordReadEntry{}}
@@ -216,6 +239,15 @@ func (self *testTemplateHistory) observe() {
 	self.schedule.Replaces = self.claim.EntryId.Bytes()
 	self.schedule.LastOutcome = ProgramScheduleCompleted
 	self.settled = self.add(self.runner, NewId(), RecordKindProgramSchedule, RecordSourceObserved, testConfigMarshal(t, self.schedule), nil)
+}
+
+// The server's request for another approval, which the sponsor's device took in.
+func (self *testTemplateHistory) deposit() {
+	self.t.Helper()
+	id := NewId()
+	body := testConfigMarshal(self.t, &protocol.ApprovalRequest{ApprovalId: id.Bytes()})
+	action := ApprovalActionId(id, body)
+	self.addIn(self.sponsor, self.depositor, NewId(), RecordKindApproval, RecordSourceObserved, body, action[:])
 }
 
 // The two definitions as the store reads them.
@@ -405,8 +437,8 @@ func TestProgramTemplateVaultSignedHistory(t *testing.T) {
 }
 
 // The history a run's observation rests on is lost to the answers that end its schedule alone: a cancel or an earlier
-// denial of the member's own device. What was filed in that device's name, a second device's answer beside the first's and
-// a cancel given once the run was over leave the program as it was.
+// denial of the member's own device. What was filed in that device's name, a second device's answer beside the first's,
+// another request under the same id and a cancel given once the run was over leave the program as it was.
 func TestProgramTemplateVaultAnswers(t *testing.T) {
 	const label = "template second phone"
 	approve, deny := protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE, protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY
@@ -444,6 +476,21 @@ func TestProgramTemplateVaultAnswers(t *testing.T) {
 		}},
 		{name: "the second phone's later denial", beside: func(self *testTemplateHistory, request *StoredApprovalRequest, second testConfigDevice) {
 			self.decide(request, self.net.member, second, deny)
+		}},
+		{name: "a server's request for another approval", beside: func(self *testTemplateHistory, request *StoredApprovalRequest, second testConfigDevice) {
+			self.deposit()
+		}},
+		{name: "a server's first request after the run", later: func(self *testTemplateHistory, request *StoredApprovalRequest, second testConfigDevice) {
+			self.deposit()
+		}},
+		{name: "a deposited request under the same id", beside: func(self *testTemplateHistory, request *StoredApprovalRequest, second testConfigDevice) {
+			self.askAgain(request, second).Copies[0].StreamSidecarId = self.sponsor.sidecarId
+		}},
+		{name: "the second phone's request under the same id", beside: func(self *testTemplateHistory, request *StoredApprovalRequest, second testConfigDevice) {
+			self.askAgain(request, second)
+		}},
+		{name: "a request under the same id after the run", later: func(self *testTemplateHistory, request *StoredApprovalRequest, second testConfigDevice) {
+			self.askAgain(request, second)
 		}},
 		{name: "the second phone's earlier denial", lost: true, before: func(self *testTemplateHistory, request *StoredApprovalRequest, second testConfigDevice) {
 			self.decide(request, self.net.member, second, deny)

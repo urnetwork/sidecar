@@ -441,7 +441,7 @@ func TestMemberTeamScopeSettlesPastEachHeldLock(t *testing.T) {
 		lock.Lock()
 		err := scope.withCurrent(nil)
 		var busy *memberTeamScopeBusy
-		if scope.Current() || !errors.As(err, &busy) || !errors.Is(err, ErrMemberTeamScopeRefused) {
+		if scope.Current() || !errors.As(err, &busy) || !errors.Is(err, ErrMemberTeamScopeRefused) || !errors.Is(err, ErrMemberTeamScopeBusy) {
 			lock.Unlock()
 			t.Fatalf("with the %s lock held the check answered %v", name, err)
 		}
@@ -455,5 +455,8 @@ func TestMemberTeamScopeSettlesPastEachHeldLock(t *testing.T) {
 	core.generationRefused(scope.owner.identity.Generation)
 	if scope.SettledCurrent(t.Context()) {
 		t.Fatal("a scope whose generation ended settled as current")
+	}
+	if err := scope.withCurrent(nil); !errors.Is(err, ErrMemberTeamScopeRefused) || errors.Is(err, ErrMemberTeamScopeBusy) {
+		t.Fatalf("a scope whose generation ended was told as a busy one: %v", err)
 	}
 }

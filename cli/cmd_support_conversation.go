@@ -203,7 +203,7 @@ func runUrSupportConversation(ctx context.Context, cli *urCli, options docopt.Op
 		return err
 	}
 	if jsonOutput {
-		return urSupportPrintJson(cli.stdout, reply)
+		return urSupportPrintJson(cli.printed(), reply)
 	}
 	renderUrSupportList(cli, reply)
 	return nil
