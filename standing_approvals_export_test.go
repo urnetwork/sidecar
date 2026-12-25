@@ -17,6 +17,8 @@ type StandingApprovalStoresForTest struct {
 	Setup  *GitHostSetup
 	Finish *StandingFinishForTest
 	Names  map[Id]string
+	// the network's policy, which this device's own list reads from its verified state
+	States func() (ApprovalStates, error)
 }
 
 // StandingApprovalsForTest is host's own list, over its own record, approver and gate, with stores in the place of the
@@ -44,6 +46,19 @@ func StandingApprovalsForTest(t *testing.T, host *Sidecar, stores *StandingAppro
 		put(standingFinishes(host.Identity().SidecarId, stores.Finish.harness))
 	}
 	approvals.names = func() map[Id]string { return stores.Names }
+	if stores.States != nil {
+		record, err := host.Record()
+		if err != nil {
+			t.Fatal(err)
+		}
+		approvals.facts = func(ctx context.Context) ([]*standingApprovalFact, error) {
+			states, err := stores.States()
+			if err != nil {
+				return nil, err
+			}
+			return record.Approvals().standingFacts(ctx, states)
+		}
+	}
 	return approvals
 }
 

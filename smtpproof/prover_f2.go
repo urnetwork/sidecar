@@ -61,6 +61,11 @@ func partKeystreamBound(suite uint16, contentBytes int) int {
 	return (contentBytes + 15) / 16 * partBoundAesBlock
 }
 
+// The bound of one header octet in a record under suite, its share of the keystream included.
+func partHeaderOctetBound(suite uint16) int {
+	return partKeystreamBound(suite, 64)/64 + partBoundClientOctet
+}
+
 // The bound for a statement: what its records' lengths and its carries can cost.
 func partBitBound(statement *partStatement) int {
 	session := statement.session
@@ -98,6 +103,45 @@ func (self *f2PartProver) hashCommitments() bool {
 // proof version (PROOF-V2.md section 2). voleSettings nil is vole's defaults.
 func NewProverF2(settings *ProverSettings, voleSettings *vole.ProveSettings) *Prover {
 	return &Prover{settings: settings, backend: newF2PartProver(voleSettings)}
+}
+
+// The sizes a send's parts are cut to under the new proof. A circuit is as long as what it opens, so nothing
+// has to fill a shape: what every part costs again, its key opening and its carries, is about 0.1 M witness
+// bits, and fewer, larger parts cost less. All three are functions of lengths and counts the edge sees
+// (DESIGN-DETAILS 3.3, K3).
+
+// The header block's records: one, since a block is at most a record's content. Only a test cuts it.
+func (self *proverRun) headerSizes(length int) ([]int, error) {
+	proof := self.settings.Proof
+	if !self.hashCommitments {
+		return proof.headerSplit(length, suiteFamily(self.result.suite), self.result.version)
+	}
+	recordBytes := proof.RecordContentMaxByteCount
+	if 0 < self.settings.testHeaderRecordByteCount {
+		recordBytes = min(recordBytes, self.settings.testHeaderRecordByteCount)
+	}
+	return proof.headerCut(length, recordBytes, recordBytes)
+}
+
+// The body octets one DATA body record holds.
+func partBodyRecordBytes(settings *ProverSettings) int {
+	recordBytes := min(settings.DataRecordByteCount, settings.Proof.RecordContentMaxByteCount)
+	if 0 < settings.testDataRecordByteCount {
+		recordBytes = min(recordBytes, settings.testDataRecordByteCount)
+	}
+	return recordBytes
+}
+
+// The commands an envelope group holds, each a record: what a part may open, up to groupMax when that is
+// positive. The part's bound isn't asked: even 64 RCPTs of the longest local part and domain stay under the
+// limit (TestTheLargestPlannedPartsStayUnderTheLimit), and replies that no longer fit beside them go in parts of
+// their own (coverBefore).
+func partEnvelopeGroupSize(proof *ProofSettings, commandCount int, groupMax int) int {
+	size := min(commandCount, proof.PartRecordMaxCount)
+	if 0 < groupMax {
+		size = min(size, groupMax)
+	}
+	return size
 }
 
 // Whether a part can be proven and verified: under the new proof, its bound within the edge's witness bit
