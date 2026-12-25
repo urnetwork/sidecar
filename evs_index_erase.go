@@ -1028,6 +1028,64 @@ func (self *IndexEraser) Resume(ctx context.Context, args *IndexResumeArgs) (*In
 	return result, err
 }
 
+// Ends on this ref an erasure whose content and keys went before any ERASE of its own named them, by a purge, a drop or a
+// later erasure: nothing of it will say complete, and until something does no CUT drops it, so it would keep its place in
+// a set that has room for few (evs_index_cut.go's unlist row). What the set lists of it, its parts' too, is rewritten
+// first, so no index file holds its documents once readers no longer mask them. Where that destroyed a key, its ERASE says
+// the erasure complete with note, and the next CUT drops it as any. True once either is so, or the set lists nothing of
+// it, which pushes nothing; false where the rewrite waits, or could not prove its list whole: ask again later.
+func (self *IndexEraser) Unlist(ctx context.Context, erasureId Id, note []byte) (bool, error) {
+	if self.args.eraseStore == nil {
+		return false, errIndexEraserArgs
+	}
+	if erasureId == (Id{}) {
+		return false, errIndexEraseArgs
+	}
+	for range self.settings.CutAttemptCount {
+		view, err := self.loadView(ctx)
+		if errors.Is(err, errIndexCollected) {
+			continue
+		}
+		if err != nil {
+			return false, err
+		}
+		listed := indexErasurePartsListed(view.erasureSet, erasureId)
+		for _, part := range listed {
+			rewritten, err := self.rewritePart(ctx, erasureId, Id(part.GetErasureId()))
+			if errors.Is(err, ErrIndexEraseNotCut) {
+				// another device went on past it: the CUT below leaves it be
+				continue
+			}
+			if err != nil || indexEraseWaits(rewritten) {
+				return false, err
+			}
+		}
+		if own := indexErasureOf(view.erasureSet, erasureId); own != nil {
+			listed = append(listed, own)
+			rewritten, err := self.Rewrite(ctx, &IndexRewriteArgs{ErasureId: erasureId, Complete: true, Note: note, Completion: true})
+			if err != nil && !errors.Is(err, ErrIndexEraseNotCut) || err == nil && indexEraseWaits(rewritten) {
+				return false, err
+			}
+			if err == nil && rewritten.Erasure.State == SidecarErasureDone {
+				return true, nil
+			}
+		}
+		if len(listed) == 0 {
+			return true, nil
+		}
+		// an entry that took more documents since stays listed, and is looked at again
+		if _, err := self.cut(ctx, &IndexCutArgs{ErasureId: erasureId, unlist: listed}); err != nil {
+			return false, err
+		}
+	}
+	return false, errIndexCutAttempts
+}
+
+// Whether a rewrite stopped before every file of its list was rewritten, or could not tell.
+func indexEraseWaits(rewritten *IndexRewriteResult) bool {
+	return rewritten.Unproven || rewritten.Erasure == nil || rewritten.Erasure.State == SidecarErasureWaiting
+}
+
 // Whether erasure, as the set lists it, is without one of documents, or lists it below its version. A card counts as
 // listed through whichever epoch: one folded since leaves out what the erasure's ERASEs name. One the ended parts reached
 // was theirs, unless the index holds it still.

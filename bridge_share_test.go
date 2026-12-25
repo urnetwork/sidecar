@@ -338,6 +338,11 @@ func (self *testBridgeShareModeConfig) Log() *ConfigLog {
 	return self.net.log
 }
 
+// The log keeps what it applies at once.
+func (self *testBridgeShareModeConfig) KeptState() *ConfigState {
+	return self.net.log.State()
+}
+
 func (self *testBridgeShareModeConfig) AddEntryCallback(callback SidecarAuthorityEntryFunction) func() {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
