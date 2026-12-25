@@ -8,33 +8,30 @@ import (
 	"testing"
 )
 
-// What a card says of a recovery (ApprovalRecoveryMeanings): whose code it was, what becomes of it and who can stop it,
+// What a card says of a recovery (ApprovalRecovery): whose code it was, what becomes of it and who can stop it,
 // and from when its device can get in. An admission's card stops nothing, so it tells nobody to.
 func TestApprovalRecoveryMeanings(t *testing.T) {
 	const at = 1_798_074_123_000
 	const window, admission = SidecarApprovalRecoveryWindow, SidecarApprovalAdmission
 	const mine, ask, from = ApprovalNoteDoesRecoverMine, ApprovalNoteDoesRecoverAsk, ApprovalNoteDoesRecoverFrom
 	for _, each := range []struct {
-		what   string
-		kind   string
-		stopBy string
-		alone  bool
-		at     int64
-		mine   bool
-		ids    []string
+		what string
+		ApprovalRecovery
+		ids []string
 	}{
-		{what: "an Owner's", kind: window, stopBy: SidecarStopByOwner, alone: true, at: at, ids: []string{ask, ApprovalNoteDoesRecoverOwner, from}},
-		{what: "the reader's own", kind: window, stopBy: SidecarStopByOwner, alone: true, at: at, mine: true, ids: []string{mine, ApprovalNoteDoesRecoverOwner, from}},
-		{what: "an Owner's that a later one overtook", kind: window, stopBy: SidecarStopByOwner, at: at, ids: []string{ask, ApprovalNoteDoesRecoverCosign, from}},
-		{what: "an Admin's", kind: window, stopBy: SidecarStopByAdmin, at: at, ids: []string{ask, ApprovalNoteDoesRecoverSigned, from}},
-		{what: "one from before the time", kind: window, stopBy: SidecarStopByAdmin, ids: []string{ApprovalNoteDoesRecoverSigned}},
-		{what: "one from before all of it", kind: window},
-		{what: "its admission", kind: admission, at: at, ids: []string{ask, from}},
-		{what: "the reader's own admission", kind: admission, at: at, mine: true, ids: []string{from}},
-		{what: "an admission without a recovery", kind: admission},
-		{what: "another kind", kind: SidecarApprovalAdmissionAlarm, stopBy: SidecarStopByAdmin, at: at},
+		{what: "an Owner's", ApprovalRecovery: ApprovalRecovery{Kind: window, StopBy: SidecarStopByOwner, Alone: true, ActivatesAfterMs: at}, ids: []string{ask, ApprovalNoteDoesRecoverOwner, from}},
+		{what: "the reader's own", ApprovalRecovery: ApprovalRecovery{Kind: window, StopBy: SidecarStopByOwner, Alone: true, ActivatesAfterMs: at, Mine: true}, ids: []string{mine, ApprovalNoteDoesRecoverOwner, from}},
+		{what: "the reader's own on a device that the same code let in", ApprovalRecovery: ApprovalRecovery{Kind: window, StopBy: SidecarStopByOwner, Alone: true, DenyAsksSignature: true, ActivatesAfterMs: at, Mine: true}, ids: []string{mine, ApprovalNoteDoesRecoverSameCode, from}},
+		{what: "an Owner's that a later one overtook", ApprovalRecovery: ApprovalRecovery{Kind: window, StopBy: SidecarStopByOwner, ActivatesAfterMs: at}, ids: []string{ask, ApprovalNoteDoesRecoverCosign, from}},
+		{what: "an Admin's", ApprovalRecovery: ApprovalRecovery{Kind: window, StopBy: SidecarStopByAdmin, ActivatesAfterMs: at}, ids: []string{ask, ApprovalNoteDoesRecoverSigned, from}},
+		{what: "one from before the time", ApprovalRecovery: ApprovalRecovery{Kind: window, StopBy: SidecarStopByAdmin}, ids: []string{ApprovalNoteDoesRecoverSigned}},
+		{what: "one from before all of it", ApprovalRecovery: ApprovalRecovery{Kind: window}},
+		{what: "its admission", ApprovalRecovery: ApprovalRecovery{Kind: admission, ActivatesAfterMs: at}, ids: []string{ask, from}},
+		{what: "the reader's own admission", ApprovalRecovery: ApprovalRecovery{Kind: admission, ActivatesAfterMs: at, Mine: true}, ids: []string{from}},
+		{what: "an admission without a recovery", ApprovalRecovery: ApprovalRecovery{Kind: admission}},
+		{what: "another kind", ApprovalRecovery: ApprovalRecovery{Kind: SidecarApprovalAdmissionAlarm, StopBy: SidecarStopByAdmin, ActivatesAfterMs: at}},
 	} {
-		notes := ApprovalRecoveryMeanings(each.kind, each.stopBy, each.alone, each.at, each.mine)
+		notes := each.Meanings()
 		ids := []string{}
 		for _, note := range notes {
 			ids = append(ids, note.Id)
@@ -42,7 +39,7 @@ func TestApprovalRecoveryMeanings(t *testing.T) {
 		if !slices.Equal(ids, each.ids) || !approvalNotesWorded(notes, nil) {
 			t.Errorf("%s says %q, want %q", each.what, ids, each.ids)
 		}
-		if each.at == 0 || len(notes) == 0 {
+		if each.ActivatesAfterMs == 0 || len(notes) == 0 {
 			continue
 		}
 		last := notes[len(notes)-1]

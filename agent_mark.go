@@ -1,3 +1,5 @@
+//go:build !ios_extension
+
 // The marks of an agent's programs (§16.6): a variable that a harness puts into the environment of each program it
 // starts for its agent, and that what the program starts inherits. The rules that tell an agent's program from the
 // person's read it where the ancestry has nothing left to say, `(ur ... &)` in an agent's shell.
