@@ -17,7 +17,8 @@
 //	             rows' settings equal to its ServiceSettings, and the rows' has_document equal to whether it holds a
 //	             policy. A reader that anchors reads it at the state at the base, the compile having started there:
 //	             descent, and each push's signature under an identity key that state admits (QD-814). A read that
-//	             lacked a generation's key has the next compile list gkm for it. A head that is not the base's is
+//	             lacked a generation's key has the next compile list gkm for it, wanted as the read failed and not at
+//	             the retry's interval, but where this compile had asked already. A head that is not the base's is
 //	             head_alarm (fork), raised once while the base's retries meet it (bridge_forward.go's conditions). The
 //	             Forwarder does not re-compile rows from it: a full reader's check, the app's sidecar role's
 //	4 compile    NewAclState and CompileBridgeState for its sidecar, over the bindings it holds
@@ -295,6 +296,7 @@ func (self *Forwarder) compile() (forwarderCompileOutcome, bool) {
 	}
 
 	// 2 keys
+	headKeysAsked := self.headKeysWanted
 	wanted := slices.Clone(self.wantedGenerations)
 	for _, statement := range state.Bridge().Statements() {
 		if verdict := statement.Approval; verdict != nil && verdict.Kind == BridgeBodyUnopened && !slices.Contains(wanted, verdict.Generation) {
@@ -315,7 +317,9 @@ func (self *Forwarder) compile() (forwarderCompileOutcome, bool) {
 	var head *ConfigHead
 	if base := state.Base(); base != nil {
 		if head, err = self.compileHead(state, base, anchor); err != nil {
-			return self.compileFailed(through, err), 0 < opened
+			// a generation only the head names, as each save after a device's removal seals to one, is no failure to wait
+			// out: the next compile lists it. One that asked for it already and still lacks it waits as any retry
+			return self.compileFailed(through, err), 0 < opened || self.headKeysWanted && !headKeysAsked
 		}
 		self.signingHead.Store(head)
 		if size.HeadByteCount == 0 {
