@@ -143,11 +143,16 @@ func (self *SecretMatcher) Matches(text []byte) bool {
 // and meets no rule that asks for a word's start. Its strings are therefore read decoded too, against the credentials and
 // every token of a known format. The generic rules are left to Matches, which reads them in the JSON: decoded, they
 // would refuse a whole source file for one quoted name. encoded is what a value of data encodes, as the bytes of a file
-// answered in base64, in which no rule finds anything; they are matched as any text is. JSON that does not decode is
-// refused.
+// answered in base64, in which no rule finds anything. They are held to what the same text would be if it were answered
+// as text, the generic rules in its JSON again, so a source file is not refused for the encoding it was written in. JSON
+// that does not decode is refused.
 func (self *SecretMatcher) MatchesDecoded(data []byte, encoded ...[]byte) bool {
-	if slices.ContainsFunc(encoded, self.Matches) {
-		return true
+	for _, value := range encoded {
+		// a run of bytes that are no text stands as one character, which no rule's value holds
+		quoted, err := json.Marshal(string(bytes.ToValidUTF8(value, []byte("\uFFFD"))))
+		if err != nil || self.Matches(quoted) || self.matchesKnown(value) {
+			return true
+		}
 	}
 	if bytes.IndexByte(data, '\\') < 0 {
 		return false
@@ -167,10 +172,15 @@ func (self *SecretMatcher) MatchesDecoded(data []byte, encoded ...[]byte) bool {
 			text.WriteByte('\n')
 		}
 	}
-	if self.MatchesCredential(text.Bytes()) {
+	return self.matchesKnown(text.Bytes())
+}
+
+// Whether text holds a credential, or a token of a known format.
+func (self *SecretMatcher) matchesKnown(text []byte) bool {
+	if self.MatchesCredential(text) {
 		return true
 	}
-	matches, _ := redactMatchesIn(text.Bytes(), false, false, nil)
+	matches, _ := redactMatchesIn(text, false, false, nil)
 	return 0 < len(matches)
 }
 
