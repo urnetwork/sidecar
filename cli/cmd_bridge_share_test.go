@@ -337,6 +337,29 @@ func TestUrBridgeCloseEndsAShareOnAYes(t *testing.T) {
 	}
 }
 
+// A share that ended here while URnetwork could not be told is said to have ended, and to need the command once more; one
+// that nobody had taken up is said to have carried nothing.
+func TestUrBridgeCloseSaysWhatOfAShareIsLeft(t *testing.T) {
+	setTestUrBridgeWait(t, defaultUrBridgeSettings())
+	ends := &testUrBridgeDaemon{}
+	shareId := sidecar.NewId()
+	replies := []*sidecar.DaemonBridgeEndShareReply{{GrantId: "0a0b", RowHeld: true}, {}}
+	cli, out, errOut := startTestUrSocketCli(t, ends.method(sidecar.DaemonMethodBridgeEndShare, true, func(callCount int) (any, error) {
+		return replies[callCount-1], nil
+	}))
+	args := []string{"ur", "bridge", "close", shareId.String()}
+	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"yes"}}, nil }
+	if exit := cli.main(context.Background(), args); exit != urExitFailed || !strings.Contains(out.String(), "ended      share "+shareId.String()+", revoking grant 0a0b") ||
+		!strings.Contains(errOut.String(), "URnetwork could not be told. Run ur bridge close "+shareId.String()+" again") {
+		t.Fatalf("a row left: exit %d: %s%s", exit, out.String(), errOut.String())
+	}
+	out.Reset()
+	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"yes"}}, nil }
+	if exit := cli.main(context.Background(), args); exit != urExitOk || !strings.Contains(out.String(), "ended      share "+shareId.String()+", which carried nothing yet") {
+		t.Fatalf("an invite nobody took up: exit %d: %s%s", exit, out.String(), errOut.String())
+	}
+}
+
 // A key store whose listing panics.
 type testPanickingShareKeyStore struct {
 	sidecar.BridgeShareKeyStore

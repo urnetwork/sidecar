@@ -120,6 +120,8 @@ barrier bridge_share.alias.after bridge_share_invite.go
 barrier bridge_share.alias.before bridge_share_invite.go
 barrier bridge_share.complete.after bridge_share_invite.go
 barrier bridge_share.complete.before bridge_share_invite.go
+barrier bridge_share.end.after bridge_share_invite.go
+barrier bridge_share.end.before bridge_share_invite.go
 barrier bridge_share.grant_file.after bridge_share_invite.go
 barrier bridge_share.grant_file.before bridge_share_invite.go
 barrier bridge_share.invite.after bridge_share_invite.go
