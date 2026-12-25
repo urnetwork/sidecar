@@ -54,6 +54,7 @@ func newTestEnclaveAgain(t *testing.T) *testEnclaveAgain {
 		hashes:            map[Id][]byte{},
 	}
 	test.launch.host = test
+	test.verdict.tier = ModelTierLight
 	test.launch.balance = func(context.Context) (*ComputeBalance, error) { return test.credit, test.creditErr }
 	test.launch.withdraw = func(approvalId Id) error {
 		test.stateLock.Lock()
@@ -271,7 +272,7 @@ func TestNewEnclaveMakesTheNextOnTheSameTerms(t *testing.T) {
 	test.seed(t, "build-box", nil)
 	test.making = make(chan struct{})
 	offer := test.offer(t, "")
-	expected := EnclaveAgainOffer{Name: "build-box-2", Shape: "cpu-1", Provider: EnclaveProviderCathedral, Tier: offer.Tier, Egress: "auto",
+	expected := EnclaveAgainOffer{Name: "build-box-2", Shape: "cpu-1", Provider: EnclaveProviderCathedral, Tier: ModelTierLight, Egress: "auto",
 		HourNanoUsd: testEnclaveAgainHour, DisclosureVersion: 2}
 	if *offer != expected {
 		t.Fatalf("offer %+v", offer)
@@ -326,7 +327,12 @@ func TestNewEnclaveNeedsTheFormOnceTheTermsChange(t *testing.T) {
 		{name: "no such machine", form: EnclaveFormNoMachine, change: func(test *testEnclaveAgain) { test.quoteErr = ErrEnclaveShapeUnoffered }},
 		{name: "nothing on sale", form: EnclaveFormNoMachine, change: func(test *testEnclaveAgain) { test.quoteErr = &EnclaveNoProviderError{} }},
 		{name: "a price that can't be read", form: EnclaveFormUnread, change: func(test *testEnclaveAgain) { test.quoteErr = ErrComputeServiceAnswer }},
-		{name: "the tier is off", form: EnclaveFormTier, change: func(test *testEnclaveAgain) { test.quoteErr = ErrComputeModelRefused }},
+		{name: "the tier is off", form: EnclaveFormTier, change: func(test *testEnclaveAgain) {
+			test.launch.check = func(context.Context, string, string) (*ComputeDisclosureVerdict, error) {
+				return nil, &ComputeModelRefusedError{Rule: ComputeModelRuleTier}
+			}
+		}},
+		{name: "no tier is known", form: EnclaveFormUnread, change: func(test *testEnclaveAgain) { test.verdict.tier = "" }},
 		{name: "credit for under a day", form: EnclaveFormBalance, change: func(test *testEnclaveAgain) {
 			test.credit = &ComputeBalance{State: ComputeAccountStateActive, AvailableNanoUsd: 2*enclaveDayHours*testEnclaveAgainHour - 1}
 		}},
@@ -400,8 +406,8 @@ func TestNewEnclaveWaitsForTheTiersPage(t *testing.T) {
 	test := newTestEnclaveAgain(t)
 	test.seed(t, "build-box", nil)
 	check := test.launch.check
-	test.launch.check = func(context.Context, string) (*ComputeDisclosureVerdict, error) {
-		return nil, &DisclosureRequiredError{Id: enclaveTiersDisclosureId, Scope: ComputeDisclosureScopePerson}
+	test.launch.check = func(context.Context, string, string) (*ComputeDisclosureVerdict, error) {
+		return nil, &DisclosureRequiredError{Id: ComputeDisclosureIdModelTiers, Scope: ComputeDisclosureScopePerson}
 	}
 	offer := test.offer(t, "")
 	if !offer.NeedsTiers || offer.HourNanoUsd != testEnclaveAgainHour || offer.Name != "build-box-2" {
@@ -412,7 +418,8 @@ func TestNewEnclaveWaitsForTheTiersPage(t *testing.T) {
 	}
 	test.launch.check = check
 	accepted := test.offer(t, "")
-	offer.NeedsTiers = false
+	// this device has no policy, which the tier is read from while the page isn't accepted
+	offer.NeedsTiers, offer.Tier = false, accepted.Tier
 	if *accepted != *offer {
 		t.Fatalf("the terms after the page %+v, before %+v", accepted, offer)
 	}

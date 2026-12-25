@@ -241,6 +241,8 @@ type ConfigState struct {
 	tagClaims map[Id]*bridge.TagClaimRow
 	// what each of the network's own roles lets its people manage, by role id (config_rights.go)
 	roleRights map[Id]*bridge.RoleRightsRow
+	// each store given over to the hosted store, by its Genesis, for the network's life (config_hosted_merge.go)
+	hostedMerges map[[sha256.Size]byte]*bridge.HostedMergeRow
 	// §17.8's bridge statements that took effect since the newest base's folded_through, nil for none
 	// (bridge_statement.go). Rows carry none of them, so a base empties it and its tail re-applies.
 	bridge *BridgeLog
@@ -796,6 +798,7 @@ func (self *ConfigState) logRows() *bridge.ProjectionRows {
 	}
 	rows.TagClaims = self.tagClaimRows()
 	rows.RoleRights = self.roleRightsRows()
+	rows.HostedMerges = self.hostedMergeRows()
 	return rows
 }
 
@@ -978,6 +981,7 @@ func configCopyState(state *ConfigState) *ConfigState {
 		indexers:            state.indexers,
 		tagClaims:           state.tagClaims,
 		roleRights:          state.roleRights,
+		hostedMerges:        state.hostedMerges,
 		bridge:              state.bridge,
 		ring:                state.ring,
 		chains:              state.chains,

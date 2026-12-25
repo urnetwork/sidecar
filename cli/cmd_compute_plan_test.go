@@ -96,7 +96,13 @@ func TestUrComputePlanPriceAndSeatsAreTheAnswers(t *testing.T) {
 	has(lines()[2], "Team", "$11.00 a month or $88.00 a year", "$7.00 a month or $56.00 a year for each further seat")
 	tiers.Plans[2].SeatMonthNanoUsd = 0
 	has(lines()[2], "4 seats, roles and a shared balance, $56.00 a year for each further seat")
-	tiers.Plans[2].IncludedSeats, tiers.Plans[2].SeatYearNanoUsd = 0, 0
+	if text := strings.Join(lines(), "\n"); strings.Contains(text, "torage") {
+		t.Errorf("storage the answer lacks: %q", text)
+	}
+	tiers.Plans[1].StorageByteCount, tiers.Plans[2].StorageByteCount = 10_000_000_000, 12_500_000_000
+	has(lines()[1], "local islands, 10 GB of storage with URnetwork")
+	has(lines()[2], ", 12.5 GB of storage with URnetwork for each seat")
+	tiers.Plans[2].IncludedSeats, tiers.Plans[2].SeatYearNanoUsd, tiers.Plans[2].StorageByteCount = 0, 0, 0
 	if row := lines()[2]; strings.Contains(strings.ToLower(row), "seat") {
 		t.Errorf("seats the answer lacks: %q", row)
 	}

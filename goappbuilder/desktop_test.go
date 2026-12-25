@@ -9,7 +9,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -17,35 +16,21 @@ import (
 	"github.com/urnetwork/sidecar/goapp"
 )
 
-func TestDesktopToolchainIsBesideTheProgram(t *testing.T) {
-	folder := t.TempDir()
-	if _, err := OpenDesktopToolchain(folder); !errors.Is(err, ErrNoDesktopToolchain) {
-		t.Errorf("an empty folder: %v", err)
+func TestLinkedToolchainIsRead(t *testing.T) {
+	library := func(name string) string {
+		content := bytes.Buffer{}
+		writer := zip.NewWriter(&content)
+		entry, err := writer.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		entry.Write([]byte(testManifest))
+		if err := writer.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return content.String()
 	}
-	toolName := DesktopToolName
-	if runtime.GOOS == "windows" {
-		toolName += ".exe"
-	}
-	if err := os.WriteFile(filepath.Join(folder, toolName), nil, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := OpenDesktopToolchain(folder); !errors.Is(err, ErrNoDesktopToolchain) {
-		t.Errorf("a tool without its library: %v", err)
-	}
-	library := bytes.Buffer{}
-	writer := zip.NewWriter(&library)
-	entry, err := writer.Create(desktopManifestName)
-	if err != nil {
-		t.Fatal(err)
-	}
-	entry.Write([]byte(testManifest))
-	if err := writer.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(folder, DesktopLibraryName), library.Bytes(), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	toolchain, err := OpenDesktopToolchain(folder)
+	toolchain, err := OpenLinkedToolchain(&LinkedToolchainArgs{ToolPath: "ur", Library: library(desktopManifestName)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,6 +39,11 @@ func TestDesktopToolchainIsBesideTheProgram(t *testing.T) {
 	}
 	if err := toolchain.Close(); err != nil {
 		t.Error(err)
+	}
+	for name, content := range map[string]string{"nothing": "", "no zip": "library", "no manifest": library("LICENSE")} {
+		if _, err := OpenLinkedToolchain(&LinkedToolchainArgs{ToolPath: "ur", Library: content}); err == nil {
+			t.Errorf("%s was opened", name)
+		}
 	}
 }
 

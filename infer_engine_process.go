@@ -18,8 +18,9 @@
 // answers engine_failed, and the model's next call starts a new helper. A canceled call returns at once; its slot is
 // freed once the helper answers the cancel, or once EngineCancelTimeout passes, when the helper is ended.
 //
-// Check starts a helper once with no model and ends it, so what this system or a sandbox around the app refuses is known
-// before a person downloads gigabytes.
+// TryOnce starts a helper once with no model and ends it, when a page is about to offer this device's models or one is
+// to be downloaded, so what this system or a sandbox around the app refuses is known before a person downloads
+// gigabytes. One that went well is noted for this version and not repeated.
 //
 // Call runs one of the helper's extension methods, such as SAFE's classifier's, on a helper of its own with no model.
 //
@@ -70,6 +71,8 @@ type InferEngineProcessArgs struct {
 	// Where a model's whole file is found: the daemon's InferPull over ModelDirectory, whose download marks a file
 	// whole (INFER-M11-11). Nil finds none, so every local call is refused as not pulled.
 	Models InferModelFiles
+	// The file that notes a trial which went well, for TryOnce; empty notes none, and each process tries for itself.
+	TriedPath string
 	// The release manifest; nil for this build's.
 	Manifest *InferManifest
 	// The device; nil to read it from the OS.
@@ -101,6 +104,13 @@ type InferEngineProcess struct {
 	settings         *InferSettings
 	clock            Clock
 	log              Logger
+	triedPath        string
+
+	// held while TryOnce sees whether a trial is due, never while one runs
+	tryLock sync.Mutex
+	// whether TryOnce has seen to it in this process, and the look it began: closed once that has its answer, nil for none
+	tried bool
+	trial chan struct{}
 
 	stateLock sync.Mutex
 	// the helper running each loaded model, by the model file's path
@@ -114,6 +124,8 @@ type InferEngineProcess struct {
 	checked  chan struct{}
 	checkErr error
 	checking *inferEngineHelperProcess
+	// counts the looks
+	checks uint64
 }
 
 // One loaded model's helper.
@@ -129,7 +141,7 @@ type inferEngineModelProcess struct {
 	used  uint64
 }
 
-// The desktop engine over args. Starts no helper until Check or a call needs one.
+// The desktop engine over args. Starts no helper until TryOnce or a call needs one.
 func NewInferEngineProcess(args *InferEngineProcessArgs) (*InferEngineProcess, error) {
 	if args == nil || args.EngineDirectory == "" || args.ModelDirectory == "" || args.StateDirectory == "" {
 		return nil, errors.New("engine process: an engine, a model and a state directory")
@@ -181,6 +193,7 @@ func NewInferEngineProcess(args *InferEngineProcessArgs) (*InferEngineProcess, e
 		clock:            clockOrReal(args.Clock),
 		log:              log,
 		models:           map[string]*inferEngineModelProcess{},
+		triedPath:        args.TriedPath,
 	}, nil
 }
 
@@ -233,6 +246,88 @@ func (self *InferEngineProcess) helperStands() error {
 	return nil
 }
 
+// See inferTriedEngine: Check, once a version of the program that runs here, and waits for its answer, which Capabilities
+// then gives. A trial that went well is noted at TriedPath and not repeated; any other is made again by the next process.
+func (self *InferEngineProcess) TryOnce(ctx context.Context) {
+	if self.unbuilt() || self.helperStands() != nil {
+		return
+	}
+	trial := func() chan struct{} {
+		self.tryLock.Lock()
+		defer self.tryLock.Unlock()
+		if !self.tried {
+			self.tried = true
+			if !self.triedBefore() {
+				self.Check()
+				self.trial = self.lastCheck()
+			}
+		}
+		return self.trial
+	}()
+	if trial == nil {
+		return
+	}
+	select {
+	case <-trial:
+	case <-ctx.Done():
+	}
+}
+
+// See inferTriedEngine.
+func (self *InferEngineProcess) trials() uint64 {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.checks
+}
+
+// The last look's channel, nil where none was asked for.
+func (self *InferEngineProcess) lastCheck() chan struct{} {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.checked
+}
+
+// What a trial that went well is noted as: this version, the program that starts the helper, since a sandbox is around
+// one and not another, and the helper's size. Not its folder, which an AppImage has anew at each start.
+func (self *InferEngineProcess) triedNote() (string, error) {
+	helper, err := os.Stat(self.helperPath)
+	if err != nil {
+		return "", err
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%s %s %d\n", Version, filepath.Base(executable), helper.Size()), nil
+}
+
+// Whether a trial of this version went well before.
+func (self *InferEngineProcess) triedBefore() bool {
+	if self.triedPath == "" {
+		return false
+	}
+	note, err := self.triedNote()
+	if err != nil {
+		return false
+	}
+	held, err := os.ReadFile(self.triedPath)
+	return err == nil && string(held) == note
+}
+
+// Notes that a trial went well. One that can't be noted is made again by the next process.
+func (self *InferEngineProcess) noteTried() {
+	if self.triedPath == "" {
+		return
+	}
+	note, err := self.triedNote()
+	if err == nil {
+		err = os.WriteFile(self.triedPath, []byte(note), 0o600)
+	}
+	if err != nil {
+		self.log.Infof("[infer]the engine helper's trial is not noted: %s", err)
+	}
+}
+
 // Looks, in the background, whether a helper starts here, confined, and answers. The kernel offering Landlock does not
 // say it: a sandbox around the app may refuse another step, and a system may have no loader for the program. Capabilities
 // refuses with its answer where that is no. An answer is kept while the daemon runs.
@@ -244,6 +339,7 @@ func (self *InferEngineProcess) Check() {
 	}
 	checked := make(chan struct{})
 	self.checked = checked
+	self.checks += 1
 	go func() {
 		defer close(checked)
 		err := self.check()
@@ -259,11 +355,7 @@ func (self *InferEngineProcess) Check() {
 // What the last Check answered, once it has; nil where none was asked for. A look that did not get to an answer is
 // taken again for the next caller.
 func (self *InferEngineProcess) checkAnswer(ctx context.Context) error {
-	checked := func() chan struct{} {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		return self.checked
-	}()
+	checked := self.lastCheck()
 	if checked == nil {
 		return nil
 	}
@@ -336,6 +428,7 @@ func (self *InferEngineProcess) check() error {
 	err = helper.call(ctx, inferEngineMethodCapabilities, struct{}{}, nil, nil)
 	switch {
 	case err == nil:
+		self.noteTried()
 		return nil
 	case errors.Is(err, context.Canceled):
 		return fmt.Errorf("the engine helper did not answer within %s", self.settings.EngineCheckTimeout)
@@ -346,6 +439,7 @@ func (self *InferEngineProcess) check() error {
 		return fmt.Errorf("%w: it ended at its start", ErrInferEngineUnconfined)
 	}
 	// it could not read the device, but it answered, so it is confined
+	self.noteTried()
 	return nil
 }
 
@@ -920,7 +1014,17 @@ func (self *inferEngineHelperProcess) start(method string, params any, onEvent f
 	if err != nil {
 		return nil, err
 	}
-	if err := self.writer.write(&inferEngineRequest{Id: pending.id, Method: method, Params: encoded}); err != nil {
+	err = self.writer.write(&inferEngineRequest{Id: pending.id, Method: method, Params: encoded})
+	if errors.Is(err, errInferEngineLineTooLong) {
+		// nothing of it was written, and the helper and its other calls go on
+		func() {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			delete(self.pending, pending.id)
+		}()
+		return nil, newInferError(InferErrorContextLength, "the request does not fit the engine's protocol")
+	}
+	if err != nil {
 		// a helper that takes no request is ended, which answers this one too
 		self.stop(0)
 		return pending, nil

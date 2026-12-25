@@ -937,7 +937,7 @@ const (
 // one that went to another holder, and leaves the arriving mark standing, as
 // any write to an arriving log does. Such a copy is dropped first where it ends
 // before what its holder still keeps (dropCopiedLog).
-func (self *ConfigSequencer) writeRun(ctx context.Context, id Id, run *ConfigAdoptedRun, mode configAdoptMode) error {
+func (self *ConfigSequencer) writeRun(ctx context.Context, id Id, run *ConfigAdoptedRun, mode configAdoptMode) (writeErr error) {
 	restore := mode == configAdoptRestore
 	if run == nil || run.state == nil || run.state.NetworkId() != id || sha256.Sum256(run.genesis) != run.genesisSum {
 		return ErrConfigAdoptNoRun
@@ -1003,7 +1003,7 @@ func (self *ConfigSequencer) writeRun(ctx context.Context, id Id, run *ConfigAdo
 			return ErrConfigAdoptDisagrees
 		}
 		have = network.log.Pin()
-		if copied && have.GetVersion() < first {
+		if copied && run.from == nil && have.GetVersion() < first {
 			fresh, have = true, nil
 		}
 	}
@@ -1083,6 +1083,15 @@ func (self *ConfigSequencer) writeRun(ctx context.Context, id Id, run *ConfigAdo
 	testHookBarrier("config_sequencer.adopt.verified", id.String())
 	if err := self.barrier(ctx, "adopt.verified", id, tip.GetVersion()); err != nil {
 		return err
+	}
+	if self.settings.Control == nil {
+		// nothing durable says that the run is half written, so this process must not either: another one may finish it
+		before := network.checkpoint
+		defer func() {
+			if writeErr != nil {
+				network.checkpoint = before
+			}
+		}()
 	}
 	checkpoint.Writing = tip
 	if mode == configAdoptArriving || checkpoint.Arriving != nil {

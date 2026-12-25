@@ -70,7 +70,7 @@
 
   <action id="network.ur.unlock.login-end">
     <description>Burn an address and delete its login</description>
-    <message>URnetwork was asked to burn the address for good and delete the login for $(login). Unlock only if you asked for this just now.</message>
+    <message>URnetwork was asked to leave any mailing lists, burn the address for good and delete the login for $(login). Unlock only if you asked for this just now.</message>
     <defaults>
       <allow_any>auth_self</allow_any>
       <allow_inactive>auth_self</allow_inactive>

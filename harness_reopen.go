@@ -429,7 +429,8 @@ func (self *Harness) Reopen(ctx context.Context) ([]HarnessAgent, error) {
 		agent, err := self.reopenOnce(ctx, run)
 		if err != nil {
 			self.log.Warningf("[harness]a run was not reopened")
-			if errors.Is(err, ErrSessionClaimHeld) {
+			if errors.Is(err, ErrSessionClaimHeld) || errors.Is(err, ErrSessionClaimUnavailable) {
+				// it opens once the claim can be had, as after a start behind a sign-in page
 				self.followLost(run.RunId)
 			}
 			if firstErr == nil {

@@ -188,6 +188,7 @@ func (self *ComputePriceListSource) PriceList(ctx context.Context) (*model.Compu
 		Shapes:         offers,
 		CacheUse:       cacheUse,
 		CommunityBuild: self.args.CommunityBuild,
+		Policy:         view.verified,
 		Ledger:         self.settings.ledger(),
 		Settings:       self.sourceSettings.List,
 	})

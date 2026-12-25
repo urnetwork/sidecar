@@ -28,7 +28,8 @@ func TestADeviceThatStartsOverTakesTheRestoredStorageOver(t *testing.T) {
 	}
 	networkId, ownerId := sidecar.NewId(), sidecar.NewId()
 	api.SetPersonalOwner(networkId, ownerId)
-	defer passTestTime(ctx, net)()
+	stopTime := passTestTimeAt(ctx, net, restoreTestSecond)
+	defer func() { stopTime() }()
 	newWords := func() (enter func() *sidecar.RecoveryCode) {
 		t.Helper()
 		code, err := sidecar.NewRecoveryCode(rand.Reader)
@@ -115,7 +116,9 @@ func TestADeviceThatStartsOverTakesTheRestoredStorageOver(t *testing.T) {
 	if status := alone.untilPhase(sidecar.StorageRestoreAloneLocked); status.Admitted || status.AdmitsAt == nil {
 		t.Fatalf("the storage after a restart: %+v", status)
 	}
-	net.Clock().Advance(73 * time.Hour)
+	stopTime()
+	net.Clock().AdvanceTo(recovery.ActivatesAfter)
+	stopTime = passTestTimeAt(ctx, net, restoreTestSecond)
 	alone.until("the device is let in", func() bool {
 		_, status, err := alone.running.StorageRestoreAloneStatus(ctx)
 		return err == nil && status != nil && status.Admitted

@@ -85,7 +85,10 @@ func (self *harnessContinueLink) resolve(ctx context.Context, name string, captu
 	}
 	grant := &sshDeviceGrant{local: local, enclave: instance, source: AclSidecarSubject(local.device), target: target.writer, sourceKey: local.signer.PublicKey(), targetKey: key}
 	view, err := core.childReach(ctx, target)
-	if err != nil || !view.valid() || view.read == nil || view.read.Version != read.Version || grant.verify() != nil || !scope.Current() {
+	if err != nil {
+		return none, enclaveTierRefusalOr(err, ErrSessionContinueEnclave)
+	}
+	if !view.valid() || view.read == nil || view.read.Version != read.Version || grant.verify() != nil || !scope.Current() {
 		return none, ErrSessionContinueEnclave
 	}
 	if captured != nil {
