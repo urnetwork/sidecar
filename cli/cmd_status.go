@@ -103,6 +103,7 @@ func printUrStatus(cli *urCli, reply *urStatusReply) {
 		fmt.Fprintf(out, "network:    %s  %s, generation %d\n", network.NetworkId, state, network.Generation)
 		printUrNetworkConfig(cli, &network)
 		printUrNetworkSecureUpdate(cli, &network)
+		printUrNetworkHeadCheck(cli, &network)
 		printUrNetworkRecordHolds(cli, &network)
 		printUrNetworkIndexShare(cli, &network)
 	}
@@ -161,6 +162,37 @@ func printUrNetworkIndexShare(cli *urCli, network *urNetworkStatus) {
 func printUrNetworkSecureUpdate(cli *urCli, network *urNetworkStatus) {
 	if network.SecureUpdateDue {
 		fmt.Fprintf(cli.stdout, "  update:   URnetwork asks for a newer ur than this one, for security; run ur update\n")
+	}
+}
+
+// What the comparison with the network's other devices found, under the network line (§6.4): when one last confirmed this
+// device's view, what it could not verify, the removals no other device holds yet, and why new content waits, each with
+// what ends it.
+func printUrNetworkHeadCheck(cli *urCli, network *urNetworkStatus) {
+	out := cli.stdout
+	at := func(ms int64) string {
+		return time.UnixMilli(ms).UTC().Format(time.RFC3339)
+	}
+	if network.WitnessedAtMs != 0 {
+		fmt.Fprintf(out, "  compared: another device confirmed what this one holds of the network at %s\n", at(network.WitnessedAtMs))
+	}
+	if 0 < network.UnverifiedCount {
+		fmt.Fprintf(out, "  compared: other devices name %d places in the network's log that this one cannot verify; it asks again\n", network.UnverifiedCount)
+	}
+	for _, position := range network.UnwitnessedRevocations {
+		fmt.Fprintf(out, "  removal:  no other device is known to hold the one at position %d yet; open another device of the network\n", position)
+	}
+	for _, stop := range network.SealStops {
+		reason := "this device cannot check the network with its others"
+		switch stop.Cause {
+		case sidecar.HeadStopFork:
+			reason = "this device was shown two versions of the network that disagree; if one came from a device you do not trust, ur devices revoke ends the wait"
+		case sidecar.HeadStopWithheld:
+			reason = "another device holds entries of the network's log that this one was not given; it goes on once they come"
+		case sidecar.HeadStopUnwitnessed:
+			reason = "no other device has confirmed what this one holds since then; open another device of the network"
+		}
+		fmt.Fprintf(out, "  waiting:  new content for others, held back since %s: %s\n", at(stop.SinceMs), reason)
 	}
 }
 
