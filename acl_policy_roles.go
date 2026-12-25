@@ -186,14 +186,17 @@ func aclRolesLeftWithRights(state *ConfigState, before *AclPolicy, after *AclPol
 	return left
 }
 
-// Whether a role's name may hold this code point: no control, no mark that turns or hides text, and not the one that a
-// lone surrogate reads as.
+// Whether a role's name may hold this code point: no control, no mark that turns text, none that shows nothing, so that
+// two names which look the same are the writer's look-alikes at most, and not the one that a lone surrogate reads as.
+// U+200C and U+200D are letters' own in some scripts.
 func aclRoleNameTakes(point rune) bool {
 	switch {
 	case point <= 0x1f, 0x7f <= point && point <= 0x9f,
-		point == 0x061c, point == 0x180e, point == 0x200b, point == 0x200e, point == 0x200f,
+		point == 0x00ad, point == 0x034f, point == 0x061c, point == 0x115f, point == 0x1160, point == 0x17b4, point == 0x17b5,
+		point == 0x180e, point == 0x200b, point == 0x200e, point == 0x200f,
 		0x2028 <= point && point <= 0x202e, 0x2060 <= point && point <= 0x2069,
-		point == 0x3164, point == 0xfeff, 0xfff9 <= point && point <= 0xfffb, point == 0xfffd:
+		point == 0x3164, point == 0xfeff, point == 0xffa0, 0xfff9 <= point && point <= 0xfffb, point == 0xfffd,
+		0xe0000 <= point && point <= 0xe0fff:
 		return false
 	}
 	return true
@@ -286,7 +289,8 @@ func (self *aclPolicyReader) readRoles() ([]*AclOwnRole, error) {
 			case "builtIn":
 				return text(&role.BuiltIn, func(text string) (string, error) {
 					if _, found := aclRoleBuiltIns[text]; !found {
-						return "", aclPolicyRefusal("not a built-in role")
+						// a later release may have more of them, so the log holds here (owner decision 1247)
+						return "", aclPolicyUnknown("not a built-in role that this release knows")
 					}
 					return text, nil
 				})

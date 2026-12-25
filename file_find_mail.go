@@ -1,6 +1,6 @@
 //go:build !ios_extension && !sidecar_http
 
-// A file found by words of an email about it (DESIGN-THIRD-PASS.md entry 5, part E; UI-129, UI-143):
+// A file found by words of an email about it (DESIGN-THIRD-PASS.md entry 5, part E; UI-155, UI-169):
 //
 //	words     looked up in the mail index over what this device holds alone. Nothing is fetched and nobody is asked
 //	files     each message's own names and attachments (mail_file_names.go), resolved against the candidates that the
