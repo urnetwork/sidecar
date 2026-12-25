@@ -94,6 +94,10 @@ func TestEvsLocalDamagedIsOfTheBranchsOwnHistory(t *testing.T) {
 			mount.git = evsTestGitFailingOnce(t, "rev-list", "echo 'fatal: Out of memory, malloc failed (tried to allocate 8 bytes)' >&2; exit 128")
 			return nil, os.WriteFile(filepath.Join(mount.BareDir, "refs", "heads", "gone"), []byte(strings.Repeat("12", 20)+"\n"), 0o600)
 		}},
+		{name: "no open file to read it with, which git tells of beside a mismatch and goes on, beside another branch's commit gone", waits: true, befalls: func(mount *EvsLocalRepo, _ func(string) string) (*EvsGitOid, error) {
+			mount.git = evsTestGitFailingOnce(t, "rev-list", "echo 'error: unable to open the object: Too many open files' >&2; echo 'error: hash mismatch "+blob+"' >&2; exit 0")
+			return nil, os.WriteFile(filepath.Join(mount.BareDir, "refs", "heads", "gone"), []byte(strings.Repeat("12", 20)+"\n"), 0o600)
+		}},
 		{name: "another branch's file broken inside a pack", befalls: func(mount *EvsLocalRepo, _ func(string) string) (*EvsGitOid, error) {
 			other := strings.TrimSpace(evsTestGit(t, mount.BareDir, "hash-object", "-w", "HEAD"))
 			evsTestGit(t, mount.BareDir, "update-ref", "refs/ur/other", other)

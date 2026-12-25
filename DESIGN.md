@@ -15856,7 +15856,8 @@ older     an import merges a store as old as its export, so a device that went o
           with no import, a fork and alarmed, the refusal saying what became of the ask; one ask ends within 30 s, and
           with half of what its caller has left, and the next is made 10 s later. A statement signed at a pin above
           the device's log, and an ask that ends because its caller goes, withhold the read with no alarm for one
-          follow's bound, 60 s from the first time, and past it explain nothing. The device judges the signer as an
+          follow's bound, 60 s, and past it explain nothing: the statement from when it was first seen, such asks once
+          they stood open for as long in all, however far apart they were. The device judges the signer as an
           EvsMoved's, at the statement's pin or, past its retained window, now; and lowers at once every pin of the
           repo above its row, one with no row to the ref's start, each kept as a loss that names the import. A pin
           above its row that the store in use goes on from stays and is no loss: it rose there, on a ref made since,
