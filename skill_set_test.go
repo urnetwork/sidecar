@@ -60,6 +60,9 @@ func TestSkillSetIsTheDesigns(t *testing.T) {
 	if !maps.Equal(settings.Skill.WordCounts, wordCounts) {
 		t.Errorf("configured word counts %v differ from §20.9 %v", settings.Skill.WordCounts, wordCounts)
 	}
+	if len(wordCounts) != len(sidecarSkills()) {
+		t.Errorf("%d word counts for %d skills: a teacher's skill could take the name of one without", len(wordCounts), len(sidecarSkills()))
+	}
 	if got := testSkillNames(SkillSet(settings)); !slices.Equal(got, ordered) || len(got) != len(sidecarSkills()) {
 		t.Errorf("embedded skill order %v differs from §20.9 %v", got, ordered)
 	}
