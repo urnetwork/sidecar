@@ -6,6 +6,7 @@ package sidecar
 // nothing.
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -122,5 +123,57 @@ func TestHarnessStatusClock(t *testing.T) {
 	}
 	if status := clock(NewId()); !status.Deadline.IsZero() || status.FirstPass != "" {
 		t.Fatalf("another run's status tells %+v", status)
+	}
+}
+
+// A deadline that the person moves or takes away while the agent waits reaches the devices that read the run's status with
+// the next write the minute gate lets through, not at the agent's next turn.
+func TestHarnessDeadlineChangeReachesTheStatus(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), testScaled(30*time.Second))
+	defer cancel()
+	env := newTestAgentStatusEnv(t)
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	world.harness.skill = NewAgentsHarnessSkill(&AgentsHarnessSkillArgs{
+		Client:       func() (*AgentsClient, error) { return env.laptop, nil },
+		StatusWriter: func() (*AgentStatusWriter, error) { return env.writer, nil },
+		Harness:      "ur test",
+	})
+	agent := world.agent(t, &HarnessAgentSpec{Name: "planner"}).(*harnessAgent)
+	start := world.clock.Now()
+	agent.startDeadline(&harnessInput{requested: start, text: "in one hour", origin: HarnessPersonOrigin()})
+	due := func() time.Time {
+		t.Helper()
+		select {
+		case written := <-env.written:
+			if written.err != nil || written.name != "planner" {
+				t.Fatalf("the status write: %+v", written)
+			}
+		case <-ctx.Done():
+			t.Fatal("no status was written")
+		}
+		read, err := env.phone.Status(ctx, "planner")
+		if err != nil || read.Status == nil || read.Status.RunId != agent.run.Id() {
+			t.Fatalf("the other device reads %+v: %v", read, err)
+		}
+		return read.Status.Deadline
+	}
+	agentsHarnessTurnHook.noteMeasured(agent, nil)
+	if got := due(); !got.Equal(start.Add(time.Hour)) {
+		t.Fatalf("the run is due %v, want %v", got, start.Add(time.Hour))
+	}
+	for _, step := range []struct {
+		change HarnessDeadlineChange
+		want   time.Time
+	}{
+		{change: HarnessDeadlineChange{Extend: 15 * time.Minute}, want: start.Add(75 * time.Minute)},
+		{change: HarnessDeadlineChange{Remove: true}},
+	} {
+		if _, err := world.harness.ChangeDeadline(ctx, agent.id, agent.run.Id(), step.change); err != nil {
+			t.Fatal(err)
+		}
+		env.world.timers.Advance(env.world.settings.StatusMinInterval)
+		if got := due(); !got.Equal(step.want) {
+			t.Fatalf("after %+v the run is due %v, want %v", step.change, got, step.want)
+		}
 	}
 }
