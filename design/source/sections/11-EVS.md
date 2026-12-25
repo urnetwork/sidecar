@@ -4083,7 +4083,8 @@ between   a device takes the hosted store with the first repo that moved, and th
           its cut, and its moved answer sends the call back to the hosted store. A process of that store can keep for
           some seconds its answer that the repo is not there or is arriving, so for a repo the log names the call says
           then that it is still moving, as below for a device that joined, and so does one on a repo that the
-          store serves by then, where the process it comes to still calls the repo arriving. The hosted evs says
+          store serves by then, where the process it comes to still calls the repo arriving, but for a restore,
+          which evs answers from its cluster and no process from what it kept. The hosted evs says
           where a repo or a key group's repo is, before each call until it serves the repo, and nothing goes to the holder on an
           earlier word: a holder that came back from an older copy of its store takes writes to a repo that left it,
           the hosted gkm refuses the group of a repo it does not hold with the 403 of any other refusal, and answers
