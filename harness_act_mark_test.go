@@ -136,9 +136,7 @@ func (self *testActWorld) idle() {
 
 func (self *testActWorld) idleOf(agent HarnessAgent) {
 	self.t.Helper()
-	if err := agent.WaitForIdle(self.t.Context()); err != nil {
-		self.t.Fatal(err)
-	}
+	harnessAwaitIdle(self.t, agent)
 }
 
 // The model's next answers to the keeper. What a turn that ended early left of the last ones is gone.
@@ -176,10 +174,21 @@ func (self *testActWorld) awaitSent(agent HarnessAgent, want int, asked int) {
 	self.idleOf(agent)
 }
 
+// Waits until nothing of agent's waits beside its turns.
+func testAwaitParkedWorkers(t *testing.T, agent HarnessAgent) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		agent.(*harnessAgent).parkedWorkers.Wait()
+	}()
+	harnessAwait(t, "the end of the agent's parked calls", done)
+}
+
 // Waits until agent has heard of each act that the person decided on, and rests.
 func (self *testActWorld) idleAfter(agent HarnessAgent) {
 	self.t.Helper()
-	agent.(*harnessAgent).parkedWorkers.Wait()
+	testAwaitParkedWorkers(self.t, agent)
 	self.idleOf(agent)
 	self.idle()
 }
@@ -525,7 +534,7 @@ func TestHarnessParkedActEndsWithItsLaterMessage(t *testing.T) {
 			}
 			world.approve(requests[0])
 			evsTestAwait(t, "the approved mail goes out", func() bool { return world.sent() == 1 })
-			world.keeper.(*harnessAgent).parkedWorkers.Wait()
+			testAwaitParkedWorkers(t, world.keeper)
 			world.idle()
 			world.restart()
 			world.approval.grants.covers = true

@@ -517,11 +517,34 @@ func harnessCollect(t *testing.T, agent HarnessAgent) *harnessEventLog {
 // kept for the next run (harness_prompt_settled_test.go). Fails where the prompt is refused.
 func harnessPromptIdle(t *testing.T, agent HarnessAgent, text string) {
 	t.Helper()
-	if err := agent.WaitForIdle(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	harnessAwaitIdle(t, agent)
 	if err := agent.Prompt(context.Background(), text, nil); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// How long a test waits for what has to come: one that waits on without an end takes every test of its program with it.
+func harnessTestGuard() time.Duration {
+	return ScaledForTest(2 * time.Minute)
+}
+
+// Waits until agent rests, failing past a guard.
+func harnessAwaitIdle(t *testing.T, agent HarnessAgent) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), harnessTestGuard())
+	defer cancel()
+	if err := agent.WaitForIdle(ctx); err != nil {
+		t.Fatal("the agent doesn't rest: ", err)
+	}
+}
+
+// Waits until done is closed or answers, failing past a guard.
+func harnessAwait[V any](t *testing.T, what string, done <-chan V) {
+	t.Helper()
+	select {
+	case <-done:
+	case <-time.After(harnessTestGuard()):
+		t.Fatal("never came: ", what)
 	}
 }
 

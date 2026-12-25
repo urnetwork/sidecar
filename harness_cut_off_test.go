@@ -61,7 +61,7 @@ func TestHarnessCutOffSaysSoUntilItGoesOn(t *testing.T) {
 		if err := agent.Prompt(t.Context(), "work", nil); err != nil {
 			t.Fatal(err)
 		}
-		<-router.called
+		harnessAwait(t, "the call of the model", router.called)
 		if harnessTestSaysCutOff(t, world.harness) {
 			t.Error("a session at work says that it was cut off")
 		}
@@ -88,9 +88,7 @@ func TestHarnessCutOffSaysSoUntilItGoesOn(t *testing.T) {
 		if err := again.Prompt(t.Context(), "go on", nil); err != nil {
 			t.Fatal(err)
 		}
-		if err := again.WaitForIdle(t.Context()); err != nil {
-			t.Fatal(err)
-		}
+		harnessAwaitIdle(t, again)
 		if harnessTestSaysCutOff(t, next) {
 			t.Error("a session that went on still says that it was cut off")
 		}
@@ -123,13 +121,11 @@ func TestHarnessEndedPromptWasNotCutOff(t *testing.T) {
 		if err := agent.Prompt(t.Context(), "work", nil); err != nil {
 			t.Fatal(err)
 		}
-		<-router.called
+		harnessAwait(t, "the call of the model", router.called)
 		if end == "stopped" {
 			agent.(*harnessAgent).stop(true)
 		}
-		if err := agent.WaitForIdle(t.Context()); err != nil {
-			t.Fatal(err)
-		}
+		harnessAwaitIdle(t, agent)
 		world.harness.Close()
 		next, _ := harnessTestNextStart(t, world, openRuns)
 		if harnessTestSaysCutOff(t, next) {
@@ -159,9 +155,7 @@ func TestHarnessPausedPromptIsCutOffWithTheApp(t *testing.T) {
 			host.setForeground(true)
 			world.harness.HostForegroundChanged(t.Context())
 			waitHarnessTurnStop(t, agent, log, HarnessStopEnded)
-			if err := agent.WaitForIdle(t.Context()); err != nil {
-				t.Fatal(err)
-			}
+			harnessAwaitIdle(t, agent)
 		}
 		world.harness.Close()
 		next, _ := harnessTestNextStart(t, world, openRuns)
