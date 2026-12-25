@@ -15375,7 +15375,9 @@ runs      `ur daemon` runs the service for its island or as the store indexer, a
 status    GET /evs/v1/store/status, which any sidecar the store admits may ask, answers the store's bytes and cap,
           its disk's size and free bytes, the reserve, and each migration running, so a device whose store another
           holds shows the holder's state (§18's Storage().Status): EvsStoreStatus, its free bytes
-          disk_free_byte_count and each migration's byte_count and moved_byte_count (QD-1714)
+          disk_free_byte_count and each migration's byte_count and moved_byte_count (QD-1714); an iPhone or iPad
+          leaves its disk's size and free bytes out, as Apple allows neither to be sent to another device, and the
+          other device's page shows nothing for them
 ```
 
 **Islands, the network store and holders** (D-EVS-73):
@@ -15523,7 +15525,8 @@ refusal   at the cap, and while the disk's free space is under Storage.ReserveBy
           deletions, a migration's reads and frees, and an erasure's CLOSURE and its ?closure=1 uploads within
           11.12's rekey bounds alone, with no per-eraser rate, allowance or pacing, which divide a hosted network's
           room among its erasers and pace drives networks share, so 11.13's wait row reaches no local store and an
-          erasure there runs at once (§15.7's Limits defers here); the apps say "Storage full on <device>", and
+          erasure there runs at once (§15.7's Limits defers here); an iPhone or iPad at its reserve names store_cap
+          with its store's own bytes, never its disk; the apps say "Storage full on <device>", and
           every rule that waits at the storage limit (11.12's erasure note, 11.14's merges and builds) waits at the
           cap and the reserve
 ```

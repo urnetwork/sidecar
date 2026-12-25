@@ -19,7 +19,8 @@
 //	refusal   CapRefusal, with no I/O: QuotaRefusal{store_cap, cap, bytes, upgrade false} at or past the cap (a write
 //	          that would reach it exactly has landed; the next is refused), else {store_disk, reserve, the disk's
 //	          estimated used bytes, upgrade false} within the reserve; answered by evs as 403 QUOTA_LIMIT
-//	          (storage-plan-cap-status-code, QD-1534). What passes is evs's QuotaRefusesAtLimit: maintenance (DELETE,
+//	          (storage-plan-cap-status-code, QD-1534). On an iPhone or iPad the second says only that the store takes no
+//	          more than it holds (storageDiskStaysHere). What passes is evs's QuotaRefusesAtLimit: maintenance (DELETE,
 //	          CONSUME, ERASE, BASE, PATH_EPOCH), a CUT, a DROP with no upload and its cancel, config and mailcfg, the
 //	          log, deletions, a migration's reads and frees; an erasure's CLOSURE and its ?closure=1 uploads pass within
 //	          the rekey bound, StorageQuota counting no allowance or pacing for a held store
@@ -43,6 +44,11 @@ import (
 
 // The nightly recount's job name on a held store's StorageTasks.
 const StorageCapRecountTaskName = "storage.cap_recount"
+
+// Whether what this device reads of its disk's space stays on it: on an iPhone or iPad, where Apple's reasons for reading
+// it (85F4.1, E174.1) allow neither the figures nor anything that follows from them to be sent to another device. Such a
+// store names its disk in none of its answers to a peer.
+const storageDiskStaysHere = sidecarSettingsLeg == sidecarLegIos
 
 // What a cap reads of its store: *StorageBackend.
 type StorageCapStore interface {
@@ -112,6 +118,8 @@ type StorageCap struct {
 	clock    Clock
 	limits   StorageLimitsSource
 	settings StorageCapSettings
+	// storageDiskStaysHere, but in a test
+	diskStaysHere bool
 
 	stateLock    sync.Mutex
 	capByteCount int64
@@ -145,6 +153,8 @@ func NewStorageCap(args *StorageCapArgs) (*StorageCap, error) {
 		limits:       args.Limits,
 		settings:     *settings,
 		capByteCount: max(0, settings.CapByteCount),
+
+		diskStaysHere: storageDiskStaysHere,
 	}
 	// a failed first sample leaves the disk unknown, which refuses until the next
 	_ = self.SampleDisk()
@@ -280,13 +290,17 @@ func (self *StorageCap) refusalForStateWithLock(storeBytes, capBytes int64, disk
 	if reserve <= 0 {
 		return nil
 	}
+	if diskKnown && reserve <= disk.FreeByteCount {
+		return nil
+	}
+	if self.diskStaysHere {
+		// a peer's refused push hears this too
+		return &QuotaRefusal{LimitKey: QuotaLimitKeyStoreCap, Limit: max(0, storeBytes), Used: max(0, storeBytes)}
+	}
 	if !diskKnown {
 		return &QuotaRefusal{LimitKey: QuotaLimitKeyStoreDisk, Limit: reserve}
 	}
-	if disk.FreeByteCount < reserve {
-		return &QuotaRefusal{LimitKey: QuotaLimitKeyStoreDisk, Limit: reserve, Used: max(0, disk.ByteCount-disk.FreeByteCount)}
-	}
-	return nil
+	return &QuotaRefusal{LimitKey: QuotaLimitKeyStoreDisk, Limit: reserve, Used: max(0, disk.ByteCount-disk.FreeByteCount)}
 }
 
 // Whether payload is refused now.
