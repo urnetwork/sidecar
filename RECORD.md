@@ -793,6 +793,8 @@ message RedactionConfirmBody {              // redaction_confirm: one holder's w
   repeated bytes erasure_ids = 2;           // <= 256 reason-5 erasures no copy this holder keeps outlives
   repeated RedactionSweep sweeps = 3;       // <= 64, by the device that rewrote
   repeated bytes full_ids = 4;              // <= 256 redaction entries this holder's list has no room for, so it cannot apply
+  uint32 rules_version = 5;                 // the detector's rules this holder looked all of the history through with; 0 = says nothing
+  int64 rules_read_ms = 6;                  // evs's time up to which it had read every push then
 }
 message RedactionSweep {                    // one decision's rewrite of the whole log, read past confirm_ids
   bytes decision_id = 1;                    // the redaction entry

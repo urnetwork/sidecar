@@ -505,6 +505,11 @@ type scrubShare struct {
 	left    map[string]int
 	// this device's own look at what another rewrites, before it confirms (checked)
 	check *scrubRewrite
+	// since when this device waits for another's word on what its rescan has not read, what it fetched for it that this
+	// release does not read, and the rules it said its own was made with (scrub_rescan.go)
+	rescanSince  time.Time
+	rescanUnread map[Id]bool
+	rescanSaid   int
 	// the vault is read again before the next pass's fold, and when it is with nothing to say that it moved
 	syncDue bool
 	syncAt  time.Time
@@ -601,6 +606,7 @@ func (self *scrubShare) step(ctx context.Context) (time.Duration, error) {
 		self.of, self.log, self.values, self.keysAt, self.keysAsked = list, nil, nil, time.Time{}, false
 		self.pending = map[string]*scrubShareVersion{}
 		self.confirms, self.confirmed, self.full, self.rewrite, self.left, self.check = nil, nil, nil, nil, nil, nil
+		self.rescanSince, self.rescanUnread, self.rescanSaid = time.Time{}, nil, 0
 		self.syncDue = true
 		list.wakesShare(self.wake)
 	}
@@ -680,6 +686,10 @@ func (self *scrubShare) stepVault(ctx context.Context, list *RedactionList, vaul
 		if err := self.settle(ctx, list, vault, fresh, merged.full); err != nil {
 			failed = errors.Join(failed, err)
 		}
+		if own && failed == nil && !wants && !merged.missing && !list.following.Load() {
+			// every decision the vault holds is in the list, and the list's in the vault
+			failed = self.rescan(ctx, list, vault)
+		}
 	}
 	if failed == nil && (wants || merged.missing) {
 		// a seal another device makes, or a head this device could not write yet: looked for again before long
@@ -731,6 +741,7 @@ func (self *scrubShare) read(vault Id) {
 	if self.vault != vault {
 		clear(self.pending)
 		self.confirmed, self.full, self.rewrite, self.check, self.unread = nil, nil, nil, nil, nil
+		self.rescanSince, self.rescanUnread, self.rescanSaid = time.Time{}, nil, 0
 	}
 	entries, _ := reader.EntriesOfKinds(vault, 0, RecordKindRedaction)
 	self.log, self.revision, self.vault, self.pinned = log, revision, vault, pinned

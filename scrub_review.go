@@ -53,6 +53,9 @@ type scrubRuleReview struct {
 	scanned map[Id]bool
 	// How many of the view's entries the rescan met whose bodies are not here yet, or cannot be read by this release.
 	unread int
+	// Evs's time for the newest push the rescan met, and which state of the list's rescanCover it went by.
+	readMillis int64
+	covered    int
 }
 
 // An ordinary enrolled reader wakes its writer after a pinned read. The
@@ -203,6 +206,7 @@ func (self *scrubReviewPage) page(reader *RecordReader, repo Id, limit int) ([]*
 		row := &RecordReadEntry{
 			LogId: entry.LogId, EntryId: entry.EntryId, Header: entry.Header, State: entry.State,
 			Body: bytes.Clone(entry.Body), BodyBlob: entry.BodyBlob, BodyGeneric: entry.BodyGeneric, BodyInvalid: entry.BodyInvalid,
+			PushTimeMillis: entry.PushTimeMillis,
 		}
 		if entry.Redacted != nil {
 			redacted := *entry.Redacted
@@ -275,25 +279,31 @@ func scrubHolds(entry *RecordReadEntry) Id {
 
 // Looks through one page of what this device holds with the new rules, and ends the rescan once nothing of the view is
 // left to read. An entry whose words are not here, as a run's are until it is opened (QD-2051), keeps the rescan pending
-// and holds up no other: what stands after it is looked through all the same. Answers whether everything here has been,
-// while the rescan waits for the rest.
+// and holds up no other: what stands after it is looked through all the same. Another of the person's devices that holds
+// it, or this one in its turn, looks through it (scrub_rescan.go). Answers whether everything here has been, while the
+// rescan waits for the rest.
 //
 // The same stored HMAC identifies a match after an interrupted scan or a
 // restart. Existing decisions and user-entered names are never overwritten.
 func (self *scrubRuleReview) rescan(ctx context.Context, vault Id, current func(Id) bool) bool {
 	list := self.list
 	reader := self.record.reader
+	if cover := list.rescanCovers(); cover != self.covered {
+		// some of what was not here has been looked through since
+		self.vault, self.covered = scrubReviewPage{}, cover
+	}
 	rows, ready, changed := self.vault.page(reader, vault, list.settings.HistoryPageCount)
 	if !ready {
 		return false
 	}
 	if changed {
-		self.unread = 0
+		self.unread, self.readMillis = 0, 0
 	}
 	for _, entry := range rows {
 		if ctx.Err() != nil || !current(vault) || !self.vault.current(reader, vault) {
 			return false
 		}
+		self.readMillis = max(self.readMillis, entry.PushTimeMillis)
 		if self.scanned[scrubHolds(entry)] {
 			self.vault.from++
 			continue
@@ -310,7 +320,9 @@ func (self *scrubRuleReview) rescan(ctx context.Context, vault Id, current func(
 			return false
 		}
 		if err != nil {
-			self.unread++
+			if !list.rescanCovered(entry) {
+				self.unread++
+			}
 			self.vault.from++
 			continue
 		}
@@ -342,16 +354,38 @@ func (self *scrubRuleReview) rescan(ctx context.Context, vault Id, current func(
 	}
 	list.stateLock.Lock()
 	defer list.stateLock.Unlock()
-	previous := list.file.RulesVersion
-	list.file.RulesVersion = ScrubRulesVersion
+	previous, previousMillis, previousVault := list.file.RulesVersion, list.file.RulesReadMillis, list.file.RulesVaultId
+	list.file.RulesVersion, list.file.RulesReadMillis, list.file.RulesVaultId = ScrubRulesVersion, self.readMillis, &vault
 	list.dirty = true
 	if err := list.flushWithLock(); err != nil {
-		list.file.RulesVersion = previous
+		list.file.RulesVersion, list.file.RulesReadMillis, list.file.RulesVaultId = previous, previousMillis, previousVault
 		return false
 	}
+	list.rescanned, list.rescannedNews = nil, false
 	list.historyRevision++
 	self.vault, self.scanned = scrubReviewPage{}, nil
 	return false
+}
+
+// What of the vault's history this device need not read for its rescan, by the count of its changes.
+func (self *RedactionList) rescanCovers() int {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.rescanCover
+}
+
+// Whether the rescan of entry, whose words are not here, is done: this device fetched them and looked them through, or
+// another of the person's did, which had read all that was pushed well before the time it named.
+func (self *RedactionList) rescanCovered(entry *RecordReadEntry) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.rescanned[entry.EntryId] || self.rescanCoveredWithLock(entry.PushTimeMillis)
+}
+
+// Whether another of the person's devices looked through what was pushed at pushMillis. One still pushing as that device
+// read may not be in what it read, and no two clocks agree.
+func (self *RedactionList) rescanCoveredWithLock(pushMillis int64) bool {
+	return pushMillis != 0 && pushMillis < self.rescanReadMillis-self.settings.RewriteScanOverlapTimeout.Milliseconds()
 }
 
 // Retain only a new match's permitted metadata. No stale surrounding text
@@ -547,23 +581,39 @@ func (self *scrubRuleReview) receive(ctx context.Context, list *RedactionList, t
 	received := self.route.received(ctx)
 	flags, more := []*RedactionTeamFlag{}, 0
 	if team != nil && len(received) != 0 {
-		id, reader := self.record.writer.sidecarId, self.record.reader
+		id := self.record.writer.sidecarId
 		var stands func(entryId Id) bool
-		if auth.Reads(*team, id) {
-			stands = func(entryId Id) bool {
-				reader.stateLock.Lock()
-				defer reader.stateLock.Unlock()
-				log := reader.logs[*team]
-				if log == nil || !log.complete {
-					return true
-				}
-				entry := log.entryIds[entryId]
-				return entry != nil && (!entry.State.KeyGone() || entry.Redacted != nil)
-			}
+		if words := self.worded(*team, received); words != nil && auth.Reads(*team, id) {
+			stands = func(entryId Id) bool { return words[entryId] }
 		}
 		flags, more = scrubFlagsOf(auth, *team, member, auth.Admins(*team, id), received, stands)
 	}
 	list.stateLock.Lock()
 	defer list.stateLock.Unlock()
 	list.teamFlagsReceived, list.teamFlagMoreCount = flags, more
+}
+
+// Which of the entries received names still have their words in repo, nil while this reader has not read it whole and so
+// cannot tell.
+func (self *scrubRuleReview) worded(repo Id, received []*scrubFlagReceived) map[Id]bool {
+	named := map[Id]bool{}
+	for _, from := range received {
+		for _, entry := range from.notice.Entries {
+			named[entry.EntryId] = true
+		}
+	}
+	reader := self.record.reader
+	reader.stateLock.Lock()
+	defer reader.stateLock.Unlock()
+	log := reader.logs[repo]
+	if log == nil || !log.complete {
+		return nil
+	}
+	words := map[Id]bool{}
+	for _, entry := range log.ordered {
+		if named[entry.EntryId] && (!entry.State.KeyGone() || entry.Redacted != nil) {
+			words[entry.EntryId] = true
+		}
+	}
+	return words
 }

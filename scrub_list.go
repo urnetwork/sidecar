@@ -405,13 +405,16 @@ type redactionListFile struct {
 	ShareConfirmed bool `json:"share_confirmed,omitempty"`
 	// By value, the notes of the person's memory this device's rewrite met it in, of the vault that memory is in
 	// (scrub_rewrite_memory.go): once a note is written again nothing in the vault says that it held the value.
-	MemoryVaultId *Id               `json:"memory_vault_id,omitempty"`
-	MemoryNotes   map[string][]Id   `json:"memory_notes,omitempty"`
-	Version       int               `json:"version"`
-	RulesVersion  int               `json:"rules_version"`
-	Epochs        []*redactionEpoch `json:"epochs"`
-	Entries       []*RedactionEntry `json:"entries"`
-	Asks          []*RedactionAsk   `json:"asks"`
+	MemoryVaultId *Id             `json:"memory_vault_id,omitempty"`
+	MemoryNotes   map[string][]Id `json:"memory_notes,omitempty"`
+	Version       int             `json:"version"`
+	RulesVersion  int             `json:"rules_version"`
+	// Evs's time for the newest push of the vault that the rescan which ended with RulesVersion met, 0 for none made here.
+	RulesReadMillis int64             `json:"rules_read_ms,omitempty"`
+	RulesVaultId    *Id               `json:"rules_vault_id,omitempty"`
+	Epochs          []*redactionEpoch `json:"epochs"`
+	Entries         []*RedactionEntry `json:"entries"`
+	Asks            []*RedactionAsk   `json:"asks"`
 }
 
 // A secret-named variable's value, matched exactly for a session: its length, fingerprint and HMAC under the list's
@@ -447,6 +450,15 @@ type RedactionList struct {
 	loaded    bool
 	// An answered question invalidates open history reads, including their counts.
 	historyRevision uint64
+	// What a rescan of rescanVaultId under way need not read here (scrub_rescan.go): up to when another of the person's
+	// devices had read the vault it looked through with these rules or newer ones, by evs's time, and the entries whose
+	// words this device fetched for it, of which rescannedNews says that the review has some to take yet. rescanCover
+	// counts what the review was told.
+	rescanVaultId    Id
+	rescanReadMillis int64
+	rescanned        map[Id]bool
+	rescannedNews    bool
+	rescanCover      int
 	// A wake after a durable change. It carries no private list data.
 	historyWake chan<- struct{}
 	// the same for the pass that shares the list with the person's other devices (scrub_share.go)

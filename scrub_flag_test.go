@@ -286,7 +286,6 @@ func TestScrubReviewTakesFlags(t *testing.T) {
 	}
 	entry := world.log.ordered[0]
 	entry.EntryId = NewId()
-	world.log.entryIds = map[Id]*RecordReadEntry{entry.EntryId: entry}
 	world.log.complete = true
 	route := &testScrubFlagRoute{from: []*scrubFlagReceived{{signerId: danaDevice, notice: &scrubFlagNotice{
 		Version: scrubFlagNoticeVersion, LogId: world.repo, Entries: []*scrubFlagEntry{{EntryId: entry.EntryId, Fields: []string{testScrubFlagField}}},
@@ -310,5 +309,10 @@ func TestScrubReviewTakesFlags(t *testing.T) {
 	entry.State, entry.Body = RecordEntryErased, nil
 	if count := shown(&world.repo); count != 0 {
 		t.Fatalf("%d flags of an erased entry", count)
+	}
+	// what this device has not read whole yet says nothing of an entry
+	world.log.complete = false
+	if count := shown(&world.repo); count != 1 {
+		t.Fatalf("%d flags while the record is still being read", count)
 	}
 }

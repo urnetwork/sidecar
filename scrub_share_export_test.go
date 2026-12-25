@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"slices"
 	"time"
@@ -19,6 +20,8 @@ type ScrubShareForTest struct {
 	list  *RedactionList
 	// how often the pass looked at the shared key
 	KeyLooks int
+	// the record loop's rescan of the history this device holds, nil before BeginRescan
+	review *scrubRuleReview
 }
 
 // The pass over record and list. keys stands for the shared key's record: it brings the list and that record together.
@@ -82,6 +85,37 @@ func (self *ScrubShareForTest) Rescan(ctx context.Context, vault Id, depth int) 
 	// a release starts with the device: what the last one read here is read again
 	self.share.rewrite, self.share.check = nil, nil
 	return nil
+}
+
+// Leaves the list as the last release left it, so this one's rules have the history to look through.
+func (self *ScrubShareForTest) BeginRescan() error {
+	self.list.stateLock.Lock()
+	defer self.list.stateLock.Unlock()
+	if err := self.list.loadWithLock(); err != nil {
+		return err
+	}
+	self.review = &scrubRuleReview{record: self.share.record, list: self.list}
+	self.list.file.RulesVersion, self.list.dirty = ScrubRulesVersion-1, true
+	return self.list.flushWithLock()
+}
+
+// The record loop's passes over what this device holds of vault, until they have nothing more to read here. Answers
+// whether the rescan waits for the rest.
+func (self *ScrubShareForTest) Review(ctx context.Context, vault Id) (bool, error) {
+	for ctx.Err() == nil {
+		view, err := self.list.List()
+		if err != nil || !view.RescanPending {
+			return false, err
+		}
+		before := self.review.vault
+		if self.review.rescan(ctx, vault, func(Id) bool { return true }) {
+			return true, nil
+		}
+		if view, err := self.list.List(); err != nil || view.RescanPending && self.review.vault == before {
+			return true, errors.Join(err, ErrRedactionListUnavailable)
+		}
+	}
+	return true, ctx.Err()
 }
 
 // Has the list follow the person's devices, as on their agents' enclave.
