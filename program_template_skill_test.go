@@ -337,16 +337,19 @@ func TestSko6DraftsSeeWhatFailed(t *testing.T) {
 	}{
 		"opened and failed": {func(int) SkillOpening { return SkillOpened }, []string{programEvalScopeAgents, programEvalScopeRepository}},
 		"never opened":      {func(int) SkillOpening { return SkillNotOpened }, []string{programEvalScopeDescription}},
-		// 9 of 27 opened it, and three of these failed
+		// 9 of 27 opened it, and five of these failed
 		"rarely opened": {func(run int) SkillOpening {
 			if run%3 == 0 {
 				return SkillOpened
 			}
 			return SkillNotOpened
 		}, []string{programEvalScopeDescription, programEvalScopeRepository}},
-		// no failure in a run that opened it
+		// no failure in a run that opened it, which 13 of the 26 known ones did
 		"opened and passed": {func(run int) SkillOpening {
-			if run%2 == 0 {
+			switch {
+			case run == 0:
+				return SkillOpeningNotKnown
+			case run%2 == 0:
 				return SkillNotOpened
 			}
 			return SkillOpened
@@ -406,8 +409,8 @@ func TestSko7CommandsRunFirst(t *testing.T) {
 	for i := range 36 {
 		tasks = append(tasks, ProgramEvalTask{Name: fmt.Sprintf("task-%02d", i), Module: fmt.Sprintf("module-%d", i), BaseCommit: "base"})
 	}
-	described := testEvalSkillDescribed("Anything about widgets: build, check or name one.")
-	long := testEvalSkillDescribed(strings.Repeat("widgets ", 60))
+	described := testEvalSkillDescribed("Anything about widgets, to build, check or name one.")
+	long := testEvalSkillDescribed(strings.Repeat("widgets.", 60))
 	for name, c := range map[string]struct {
 		answers  []ProgramEvalDraftAnswer
 		drafts   int
@@ -465,7 +468,8 @@ Check a kit with its own command.
 Never copy a kit's files.
 `
 
-// A library's plan over n tasks that use it.
+// A library's plan over n tasks that use it, some of whose practice tasks fail without a skill (testTeachPractice). The
+// tasks are drawn at random, so a draw without one is drawn again.
 func testTeachPlan(t *testing.T, n int) (*templateTeachPlan, error) {
 	t.Helper()
 	price := PickerClasses{Fresh: 1, Output: 1}
@@ -477,15 +481,25 @@ func testTeachPlan(t *testing.T, n int) (*templateTeachPlan, error) {
 		task := ProgramEvalTask{Name: fmt.Sprintf("task-%d", i), Module: fmt.Sprintf("module-%d", i), BaseCommit: fmt.Sprintf("base-%d", i)}
 		args.Examples = append(args.Examples, templateEvalExample{task: task, manual: i%2 == 0, merged: true, failedBefore: true, passedAfter: true, uses: i < n})
 	}
-	return newTemplateTeachPlan(args, nil)
+	for {
+		plan, err := newTemplateTeachPlan(args, nil)
+		if err != nil || slices.ContainsFunc(plan.source, func(task ProgramEvalTask) bool { return testTeachTask(task)%2 != 0 }) {
+			return plan, err
+		}
+	}
+}
+
+// The number in a task's name.
+func testTeachTask(task ProgramEvalTask) int {
+	var number int
+	fmt.Sscanf(task.Name, "task-%d", &number)
+	return number
 }
 
 // The practice runs a library's plan was given, as the worker's own grades say.
 func testTeachPractice(plan *templateTeachPlan, always bool) *testEvalPractice {
 	return &testEvalPractice{library: "the source", answers: []ProgramEvalDraftAnswer{{Text: testTeachSkill, Commands: []string{"make widgets"}}}, passed: func(run int) bool {
-		var task int
-		fmt.Sscanf(plan.source[run/3].Name, "task-%d", &task)
-		return always || task%2 == 0
+		return always || testTeachTask(plan.source[run/3])%2 == 0
 	}}
 }
 

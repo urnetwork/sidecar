@@ -2,7 +2,8 @@
 // under the class "storage", which no file class takes (sidecar_component.go's reserved names). It holds the person's
 // cap (storage.cap), cache choice (storage.cache), the phone's backup switch, and the last mode and holder api's limits
 // gave, which an offline start reads (StorageMode). The confirmed store in use is kept separately so a tier change
-// cannot change the store after a restart.
+// cannot change the store after a restart. So is the mark of this device's own store's merge into the hosted store
+// (storage_merge_home.go), which says whether the store may take writes.
 //
 // A file that is not there reads as no choice made. A file that fails to open or to decode reads Failed, never Absent:
 // nothing is written over it, and the component holds no store on it, so a fault cannot drop a person's cap.
@@ -60,6 +61,8 @@ type StorageStateRecord struct {
 	StoreInUse *storageStateStoreRef `json:"store_in_use,omitempty"`
 	// Named switches are blocked while this device's durable migration is open or paused.
 	StoreMoveOpen bool `json:"store_move_open,omitempty"`
+	// What this device did and saw of its own store's merge into the hosted store (storage_merge_home.go), nil for none.
+	StoreMerge *storageMergeMark `json:"store_merge,omitempty"`
 }
 
 // The sealed representation of one selected store, shared with the leg that compiles without store handles.
@@ -104,6 +107,9 @@ func (self *StorageStateRecord) clone() *StorageStateRecord {
 		}
 		inUse.GenesisSha256 = bytes.Clone(inUse.GenesisSha256)
 		record.StoreInUse = &inUse
+	}
+	if self.StoreMerge != nil {
+		record.StoreMerge = self.StoreMerge.clone()
 	}
 	return &record
 }
@@ -155,7 +161,7 @@ func readStorageStateRecord(store SidecarStore) (*StorageStateRecord, error) {
 	}
 	record := &StorageStateRecord{}
 	if err := json.Unmarshal(content, record); err != nil || record.Version != storageStateVersion ||
-		(record.StoreInUse != nil && !record.StoreInUse.valid()) {
+		(record.StoreInUse != nil && !record.StoreInUse.valid()) || (record.StoreMerge != nil && !record.StoreMerge.valid()) {
 		return nil, fmt.Errorf("%w: storage.state does not decode", ErrSidecarStoreFailed)
 	}
 	return record, nil

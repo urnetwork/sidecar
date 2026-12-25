@@ -916,7 +916,7 @@ func TestHarnessOpenActsOfARunThatEnds(t *testing.T) {
 	for _, callId := range []string{"done", "another"} {
 		acts.recorded(NewHarnessPiToolResultMessage(callId, "send_mail", nil, nil, false, 1))
 	}
-	if open := acts.atClose(); len(open) != 2 || open[0] != unknown || open[1] != cutOff || unknown.evidence != testActUncertain {
+	if open := acts.atClose(); len(open) != 2 || open[0].id != unknown.id || open[1].id != cutOff.id || open[0].evidence != testActUncertain {
 		t.Fatalf("%d acts are open: %+v", len(open), open)
 	}
 }

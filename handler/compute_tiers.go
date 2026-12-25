@@ -98,6 +98,8 @@ type computeTierSeller struct {
 	Provider       string `json:"provider"`
 	HourNanoUsd    int64  `json:"hour_nano_usd"`
 	ReserveNanoUsd int64  `json:"reserve_nano_usd"`
+	// The most the seller's pill may say; empty where the signed policy has no page of the tiers.
+	Tier sidecar.ModelTier `json:"tier,omitempty"`
 }
 
 type computePrivatePriceList struct {
@@ -115,7 +117,7 @@ func computePrivatePrices(list *model.ComputePriceList, ledger *model.ComputeLed
 			return nil, err
 		}
 		prices.EnclaveOffers = append(prices.EnclaveOffers, &computeTierSeller{
-			Provider: offer.Provider, ShapeId: offer.ShapeId, HourNanoUsd: offer.HourNanoUsd, ReserveNanoUsd: reserve,
+			Provider: offer.Provider, ShapeId: offer.ShapeId, HourNanoUsd: offer.HourNanoUsd, ReserveNanoUsd: reserve, Tier: offer.Tier,
 		})
 	}
 	return prices, nil

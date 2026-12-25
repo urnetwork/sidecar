@@ -43,7 +43,7 @@ type SmtpProofPart struct {
 	// LastRecord = FirstRecord - 1.
 	FirstRecord uint64
 	LastRecord  uint64
-	// 164 octets.
+	// Some two octets a witness bit, so megabytes (SPEC.md section 11).
 	Proof []byte
 	// Covers octet n, the end mark in DATA mode, and QUIT.
 	Last bool
@@ -51,16 +51,16 @@ type SmtpProofPart struct {
 	ServerRecordCount uint64
 	// Ciphertext of each client record the part opens, whole as framed, in sequence order.
 	Records [][]byte
-	// Part 1 only: C, the commitment to both directions' keys and IVs, 64 octets (DESIGN-DETAILS 3.2.2).
-	// A uniformly random group element whatever the keys are.
+	// Part 1 only: C, the commitment to both directions' keys and IVs, a hash of 32 octets under a blind
+	// (SPEC.md section 10.2).
 	KeyCommitment []byte
 	// The replies the server records this part covers hold (Z8).
 	ReplyCount uint32
 	// On the part that opens the header block's first record, and no other: how many client records
 	// hold the header block. 0 elsewhere.
 	HeaderRecordCount uint32
-	// On a part that opens a header or body record: the commitment to the scan state after it, 64
-	// octets, which the next such part opens. Empty elsewhere.
+	// On a part that opens a header or body record: the commitment to the scan state after it, of C's
+	// form, which the next such part opens. Empty elsewhere.
 	Carry []byte
 	// On a part an edge reads: the octets its head says Proof holds, which follow it. A prover leaves it 0, and the
 	// stream writes len(Proof).

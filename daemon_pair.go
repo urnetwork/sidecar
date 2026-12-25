@@ -45,10 +45,11 @@ type DaemonPairReply struct {
 	Generation int64 `json:"generation"`
 }
 
-// pair's reply where the network's sidecar here is another member's (ErrSidecarOtherMember): the app says so in its own
-// words, and offers no other try.
+// pair's reply where the app says why in its own words: the network's sidecar here is another member's
+// (ErrSidecarOtherMember), which no other try changes, or the network is a Team that isn't paid for yet
+// (SidecarTeamUnpaid), where one after the payment works.
 type DaemonPairRefusal struct {
-	// other_member.
+	// other_member or team_unpaid.
 	Refused string `json:"refused"`
 }
 
@@ -88,6 +89,9 @@ func DaemonPairMethod(target DaemonPairTarget) *DaemonMethod {
 			params.ChildJwt = ""
 			if errors.Is(err, ErrSidecarOtherMember) {
 				return &DaemonPairRefusal{Refused: SidecarApiCodeOtherMember}, nil
+			}
+			if SidecarTeamUnpaid(err) {
+				return &DaemonPairRefusal{Refused: SidecarApiCodeTeamUnpaid}, nil
 			}
 			return reply, err
 		},

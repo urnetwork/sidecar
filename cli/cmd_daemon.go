@@ -675,6 +675,8 @@ func (self *urDaemonNetwork) logout(ctx context.Context, networkId sidecar.Id, p
 	if !ok {
 		return fmt.Errorf("no sidecar runs for network %s", networkId)
 	}
+	ctx, cancel := context.WithTimeout(ctx, urEraseAnswerTimeout)
+	defer cancel()
 	args := &sidecar.SidecarLogoutArgs{DeleteStorage: params.DeleteStorage, KeepUnreadableStorage: params.KeepUnreadableStorage}
 	if args.DeleteStorage || args.KeepUnreadableStorage {
 		args.HarnessAncestor = running.HarnessAncestor(ctx, int(call.Hello.PeerPid))

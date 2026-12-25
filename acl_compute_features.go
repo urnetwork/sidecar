@@ -338,6 +338,20 @@ func configHeaderAuthFeatures(features AuthFeature) uint32 {
 	return uint32(features)
 }
 
+// Whether a base with these features, landing on this state, turns team_roles on. Such a base has no tail
+// (ConfigLog.CheckBase, ConfigWriter.plan): what some entries do depends on the feature (config_recovery_owner.go,
+// configApplyAdminSet), readers apply a base's tail again with it on, and a device that starts at a later base replays
+// the records and applies each entry once, where it stands.
+func (self *ConfigState) turnsTeamRolesOn(features AuthFeature) bool {
+	return features&AuthFeatureTeamRoles != 0 && !self.AuthFeatureOn(AuthFeatureTeamRoles)
+}
+
+// turnsTeamRolesOn of the base that names head.
+func (self *ConfigState) headTurnsTeamRolesOn(head *ConfigHead) (bool, error) {
+	settings, _, err := head.ServiceSettings()
+	return err == nil && self.turnsTeamRolesOn(AuthFeature(settings.GetAuthFeatures())), err
+}
+
 // ProjectionHeader.auth_features for a base of these rows, for a signer of one outside this package.
 func ProjectionHeaderAuthFeatures(rows []byte) (uint32, error) {
 	features, err := configRowsAuthFeatures(rows)
