@@ -183,6 +183,8 @@ type evsTestWorld struct {
 	omitVersion    uint64
 	serveVersion   map[string]uint64
 	missingObjects bool
+	// serve no push's record, as for one evs evacuated
+	missingRecords bool
 	// a path is answered with its entry alone, its chain's ranges only to a request that names them, as evs serves them
 	entriesAlone bool
 	// format 2, as evs serves versionless content: a path here answers a version that is no longer its newest
@@ -1114,7 +1116,7 @@ func (self *evsTestWorld) ServeHTTP(writer http.ResponseWriter, request *http.Re
 			}
 		}
 		for _, readPush := range read.GetPushes() {
-			if record, ok := self.pushRecordWithLock(readPush.GetPushId(), readPush.GetVersion(), readPush.GetPart()); ok {
+			if record, ok := self.pushRecordWithLock(readPush.GetPushId(), readPush.GetVersion(), readPush.GetPart()); ok && !self.missingRecords {
 				// a record past 1 MiB spans frames, each the next slice at its own offset
 				for at := 0; at == 0 || at < len(record); at += 1024 * 1024 {
 					frames = append(frames, &protocol.EvsReadFrame{Object: &protocol.EvsReadObject{
