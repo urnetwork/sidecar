@@ -335,6 +335,45 @@ func TestEnsureWritableCommitsThenRotatesThenRefuses(t *testing.T) {
 	}
 }
 
+// The config repo's heads are its writers' alone, and every member's device files statements, whose sealed bodies go
+// under its generation: EnsureSealable gives a device that writes no head the key, rotated past whoever was removed, and
+// gives none to a read_only or a removed device, nor in any other repo.
+func TestAMembersDeviceSealsItsStatementsInTheConfigAndWritesNoHead(t *testing.T) {
+	world := newGkmEngineWorld(t, protocol.RepoKind_REPO_KIND_CONFIG)
+	d := world.flows[world.admitReader("d", 1)]
+	world.stateFor()
+	world.runAll()
+	if _, err := d.client.EnsureWritable(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmNotWriter) {
+		t.Fatalf("a config head by a device that writes none: %v", err)
+	}
+	if key, err := d.client.EnsureSealable(world.ctx, world.repoId); err != nil || key.Generation() != 1 {
+		t.Fatalf("a statement of the same device: %v", err)
+	}
+	if key, err := world.flows[world.a].client.EnsureSealable(world.ctx, world.repoId); err != nil || key.Generation() != 1 {
+		t.Errorf("a statement of a config writer: %v", err)
+	}
+	if _, err := world.flows[world.p].client.EnsureSealable(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmNotWriter) {
+		t.Errorf("a statement of a read_only device: %v", err)
+	}
+
+	// what the removed device holds is never what the next statement goes under
+	world.revoke(world.x)
+	world.stateFor()
+	if key, err := d.client.EnsureSealable(world.ctx, world.repoId); err != nil || key.Generation() != 2 || key.Cause() != sidecar.GkmCauseRemove {
+		t.Fatalf("a statement after a removal: %v", err)
+	}
+	if _, err := world.flows[world.x].client.EnsureSealable(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmNotWriter) {
+		t.Errorf("a statement of the removed device: %v", err)
+	}
+
+	general := newGkmEngineWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	reader := general.flows[general.admitReader("d", 1)]
+	general.stateFor()
+	if _, err := reader.client.EnsureSealable(general.ctx, general.repoId); !errors.Is(err, sidecar.ErrGkmNotWriter) {
+		t.Errorf("a reader of another repo: %v", err)
+	}
+}
+
 // EnsureWritable acts only on the newest generation: a writer behind another's rotation takes the winner by its
 // leaf_wrap and rotates nothing; an agent writer with no delivery of the newest is refused, never answered the
 // older key it holds, and asks for a late one.

@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http
+//go:build !ios_extension && !sidecar_http && !(js && sidecar_page)
 
 // A sign-in's refusals (DESIGN-COMPUTE §25.5's Checks and Organizations' refusals rows; CONN-M13-05) on
 // computetest.FakeOauthIssuer: an error ends the flow showing its code, never the provider's description, and each

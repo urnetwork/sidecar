@@ -376,6 +376,10 @@ func defaultCheckSettings() *checkSettings {
 				since: "2026-12-25",
 				why:   "a person who takes longer at the computer's prompt than a call may take, whose limit is the real connection's own; a call that doesn't wait for them ends first and fails the test",
 			},
+			"cli/daemon_go_apps_join_test.go time.After": {
+				since: "2026-12-26",
+				why:   "asks a daemon and a second device over their real sockets again, neither of which says when it is done, and a spin would take the processor from them; its end only takes the next look, and the test's own deadline fails it",
+			},
 			"cli/daemon_harness_websearch_test.go time.After": {
 				since: "2026-12-25",
 				why:   "moves the fake clock on beside a search over the daemon's real socket, none of which says when it next waits on that clock, and a spin would take the processor from it; a step's end proves nothing, and the test's own deadline fails it",
@@ -539,6 +543,10 @@ func defaultCheckSettings() *checkSettings {
 			"evs_heap_probe_test.go time.After": {
 				since: "2026-12-02",
 				why:   "the heap probe waits a millisecond of real time between two stopped-world collections, so the call it measures runs between its samples; the firing only takes the next sample and proves nothing",
+			},
+			"sidecartest/gkmschedule/recovery_retry_test.go time.After": {
+				since: "2026-12-26",
+				why:   "asks again for keys that two devices' key services wrap on their own, neither of which says when it is done, and a spin would take the processor from them; its end only takes the next look, and the test's own deadline fails it",
 			},
 			"sidecartest/localstack/stack_test.go time.Sleep": {
 				since: "2026-11-09",

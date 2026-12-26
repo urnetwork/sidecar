@@ -41,6 +41,8 @@ type SidecarAuthorityProposals interface {
 type SidecarAuthorityCodes interface {
 	// The hash of its signing key, nil for none: the newest that a device of the member's own proposed.
 	WaitingRecoveryKey(memberId Id) []byte
+	// Whether the member can't ask for one before the team's own roles are turned on.
+	CodeNeedsTeamRoles(memberId Id) bool
 }
 
 // Whether an authority's log carried one statement at an entry, for who has to know that what the state shows is that
@@ -366,6 +368,12 @@ func (self *ConfigAuthority) WaitingRecoveryKey(memberId Id) []byte {
 		return nil
 	}
 	return state.WaitingRecoveryKey(memberId)
+}
+
+// See SidecarAuthorityCodes; false before the first read.
+func (self *ConfigAuthority) CodeNeedsTeamRoles(memberId Id) bool {
+	state := self.client.State()
+	return state != nil && state.codeNeedsTeamRoles(memberId)
 }
 
 // What signerId's signature is worth on an admission of sidecarId under memberId; nothing before the first read.
