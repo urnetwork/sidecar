@@ -360,10 +360,13 @@ func (self *harnessTestProcess) Signal(signal os.Signal) error {
 	if !ok {
 		return ErrEnclaveContainerRefused
 	}
-	if err := syscall.Kill(-self.cmd.Process.Pid, number); err != nil && !errors.Is(err, syscall.ESRCH) {
-		return err
+	err := syscall.Kill(-self.cmd.Process.Pid, number)
+	if errors.Is(err, syscall.ESRCH) || runtime.GOOS == "darwin" && errors.Is(err, syscall.EPERM) {
+		// every process of the group is this user's, so macOS refuses only where all of them have ended and one isn't
+		// reaped yet
+		return nil
 	}
-	return nil
+	return err
 }
 
 // Asks it to end.

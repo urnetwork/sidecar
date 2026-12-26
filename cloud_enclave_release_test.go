@@ -295,6 +295,10 @@ func TestCloudEnclaveGoogleReleaseRefusals(t *testing.T) {
 		if !strings.Contains(err.Error(), refused.reason) {
 			t.Errorf("%s: %v does not say %q", refused.name, err, refused.reason)
 		}
+		// what the person reads of it
+		if line := cloudEvidenceChecks(err); !strings.Contains(line, refused.check) || !strings.Contains(line, refused.reason) {
+			t.Errorf("%s: the person reads %q, without %q or %q", refused.name, line, refused.check, refused.reason)
+		}
 	}
 
 	// a TD quote with a vTPM's quote beside it is no form of answer
@@ -400,6 +404,40 @@ func TestCloudEnclaveShieldedImageNeedsRelease(t *testing.T) {
 	}
 	if err := run.makeEnclaveBootstrap(amd); err != nil || amd.Bootstrap == nil {
 		t.Fatalf("an SEV-SNP machine with a release source: %+v, %v", amd, err)
+	}
+}
+
+// A create on a device whose policy ended is refused for that, before any VM: the policy may well pin an image, so the
+// person is not told that it pins none.
+func TestCloudEnclaveCreateNamesAPolicyThatEnded(t *testing.T) {
+	world := newTestCloudReleaseWorld(t, ComputePolicyCpuSnp)
+	refusalUnder := func(policy func() (*ComputePolicy, error)) error {
+		t.Helper()
+		args := *world.provider.args
+		args.Policy = policy
+		provider, err := NewCloudEnclaveProvider(&args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		record := &CloudStackRecord{Cloud: CloudGcp, Kind: CloudKindAgentsEnclave, MachineType: world.machineType}
+		run := &cloudCreateRun{wizard: &CloudWizard{args: &CloudWizardArgs{Enclaves: provider}}}
+		err = run.makeEnclaveBootstrap(record)
+		if CloudErrorCode(err) != CloudCodeEvidence || record.Bootstrap != nil || record.EnclaveId != nil {
+			t.Fatalf("made %+v, %v", record, err)
+		}
+		return err
+	}
+	ended := refusalUnder(func() (*ComputePolicy, error) { return nil, ErrComputePolicyNotCurrent })
+	unpinned := refusalUnder(func() (*ComputePolicy, error) {
+		policy := *world.verify.policy
+		policy.Providers = nil
+		return &policy, nil
+	})
+	if !strings.Contains(ended.Error(), "holds no current policy") || strings.Contains(ended.Error(), "pins no") {
+		t.Errorf("a policy that ended: %v", ended)
+	}
+	if !strings.Contains(unpinned.Error(), "pins no enclave image") {
+		t.Errorf("a policy that pins no image: %v", unpinned)
 	}
 }
 

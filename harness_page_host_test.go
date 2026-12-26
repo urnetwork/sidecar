@@ -427,5 +427,8 @@ func TestPageHarnessSaysThatAnUnansweredStoreIsUnavailable(t *testing.T) {
 		if reply := programPageRefusal(test.err); test.code != harnessPageCodeUnverified && reply.Code != test.code {
 			t.Errorf("a program's page answers %v with %q, want %q", test.err, reply.Code, test.code)
 		}
+		if code := disclosurePageCode(test.err); test.code != harnessPageCodeUnverified && code != test.code {
+			t.Errorf("the disclosures page answers %v with %q, want %q", test.err, code, test.code)
+		}
 	}
 }

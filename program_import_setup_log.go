@@ -231,6 +231,6 @@ func (self *ProgramSettings) retryImportSetup(ctx context.Context, failed *progr
 	if _, err := self.GetPack(ctx, failed.reference.clone(), &failed.offer, true); err != nil {
 		return nil, err
 	}
-	latest, _, _, err := self.currentImport(ctx, failed.reference.Name)
+	latest, _, err := self.actedImport(ctx, failed.reference.Name)
 	return latest, err
 }

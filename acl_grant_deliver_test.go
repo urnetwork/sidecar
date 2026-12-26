@@ -186,6 +186,19 @@ func TestActivationApprovalsOutliveTheirFold(t *testing.T) {
 	if configHeadGrantApprovals(net.grantViewOf(net.log, true).head, testConfigId("no grant").Bytes()) != nil {
 		t.Error("another grant's approvals answered")
 	}
+
+	// the requester's client reads them there once its log has dropped the entry with the bases since
+	net.foldLedger(net.n, nil)
+	if net.log.grantApprovals(grantId) != nil {
+		t.Fatal("the log still keeps the activation")
+	}
+	heads := &aclTestHeadReader{head: net.heads[net.log.State().Base().GetConfigVersion()], read: make(chan struct{}, 1)}
+	client := &ConfigClient{args: &ConfigClientArgs{Heads: heads}}
+	client.configLog.Store(net.log)
+	client.keptState.Store(net.log.State())
+	if approvals := client.grantApprovals(t.Context(), grantId); len(approvals) != 1 || !bytes.Equal(approvals[0], kept[0]) {
+		t.Errorf("%d approvals once the log dropped the entry", len(approvals))
+	}
 }
 
 // The approval log of a requester that reads no vault: it files, and reads nothing back.

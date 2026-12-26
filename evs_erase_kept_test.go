@@ -5,7 +5,9 @@ package sidecar
 // The erasures a device keeps past an export, and sends again after its import (evs_erase_kept.go).
 
 import (
+	"bytes"
 	"crypto/sha256"
+	"runtime"
 	"slices"
 	"sync"
 	"testing"
@@ -226,6 +228,11 @@ func TestEvsImportAfterAnotherSendsTheErasuresItPredates(t *testing.T) {
 	device := evsTestReaderThrough(t, check.world, check.site, newEvsTestStore(t), newEvsTestWriteGkm(), check.admin.sidecarId)
 	device.client.args.Sign = check.admin.sign
 	pins := device.client.pins
+	// a read before anything opened the pins finds no erasure due, and leaves them to the first that needs them
+	reapplyEvsErasures(t.Context(), device.client, repoId)
+	if pins.bound.Load() {
+		t.Fatal("a look for due erasures opened the pins")
+	}
 	erased := &EvsErasedKey{SlotId: evsTestId("slot"), KeyIndex: 1}
 	device.client.Repo(repoId).holdErasures(&EvsErasure{Version: 5, ErasureId: evsTestId("erasure"), Keys: []*EvsErasedKey{erased}, Complete: true})
 	bringIn := func(export string) {
@@ -378,32 +385,81 @@ func TestEvsErasuresSentBeforeAnotherImportStayDue(t *testing.T) {
 	}
 }
 
-// A store's import is settled repo by repo while reads of its other repos send theirs again.
+// Holds the look at the kept ERASEs' files until the test lets it go on.
+type evsTestHeldErasureList struct {
+	SidecarStore
+	looked chan struct{}
+	goOn   chan struct{}
+}
+
+func (self *evsTestHeldErasureList) List(prefix string) ([]SidecarStoreEntry, error) {
+	self.looked <- struct{}{}
+	<-self.goOn
+	return self.SidecarStore.List(prefix)
+}
+
+// A store's import is settled repo by repo while reads of its other repos send theirs again: what is due is forgotten
+// under stateLock, under which the reads look at it and write it.
 func TestEvsErasuresComeDueWhileAnotherReposAreSent(t *testing.T) {
 	check := newEvsImportedTestCase(t)
 	client := check.device(t, newEvsTestStore(t)).client
-	settled, sent := evsTestId("a repo being settled"), evsTestId("a repo being read")
-	if err := client.pins.keepImport(sent, &EvsImportTaken{MigrationId: evsTestId("migration"), At: check.at, Settled: true}); err != nil {
-		t.Fatal(err)
+	pins, repoId := client.pins, evsTestId("a repo being settled")
+	store := pins.store
+	for _, c := range []struct {
+		name  string
+		looks int
+		run   func() error
+	}{
+		{name: "an import settled", looks: 1, run: func() error { return dueEvsErasures(client, repoId, 0) }},
+		{name: "a repo let go", looks: 2, run: func() error { return pins.forgetErasures(repoId) }},
+	} {
+		held := &evsTestHeldErasureList{SidecarStore: store, looked: make(chan struct{}), goOn: make(chan struct{}, c.looks)}
+		pins.store = held
+		ended := make(chan error, 1)
+		go func() { ended <- c.run() }()
+		testAwait(t, held.looked, c.name)
+		func() {
+			// a read's look at what is due
+			pins.stateLock.Lock()
+			defer pins.stateLock.Unlock()
+			pins.repoIdDueErasures[repoId] = &evsDueErasures{}
+			held.goOn <- struct{}{}
+			for range c.looks - 1 {
+				testAwait(t, held.looked, c.name)
+				held.goOn <- struct{}{}
+			}
+			testAwaitDueErasuresLock(t, c.name, ended)
+			if pins.repoIdDueErasures[repoId] == nil {
+				t.Fatalf("%s: what is due was forgotten under a read of it", c.name)
+			}
+		}()
+		if err := testAwait(t, ended, c.name); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if due := pins.repoIdDueErasures[repoId]; due != nil {
+			t.Fatalf("%s: what is due stayed as it was: %+v", c.name, due)
+		}
+		pins.store = store
 	}
-	const roundCount = 2000
-	work := sync.WaitGroup{}
-	work.Go(func() {
-		for range roundCount {
-			if err := dueEvsErasures(client, settled, 0); err != nil {
-				t.Error(err)
+}
+
+// Returns once dueErasuresAnew waits for the pins' stateLock, which the caller holds. An end before that fails the test.
+func testAwaitDueErasuresLock(t *testing.T, name string, ended <-chan error) {
+	t.Helper()
+	stacks := make([]byte, 1024*1024)
+	for {
+		select {
+		case err := <-ended:
+			t.Fatalf("%s: it did not wait for the read that looks at what is due: %v", name, err)
+		case <-t.Context().Done():
+			t.Fatal(t.Context().Err())
+		default:
+		}
+		for _, stack := range bytes.Split(stacks[:runtime.Stack(stacks, true)], []byte("\n\n")) {
+			if bytes.Contains(stack, []byte(").dueErasuresAnew(")) && bytes.Contains(stack, []byte("sync.(*Mutex).")) {
 				return
 			}
 		}
-	})
-	work.Go(func() {
-		for range roundCount {
-			reapplyEvsErasures(t.Context(), client, sent)
-			if err := client.pins.forgetErasures(sent); err != nil {
-				t.Error(err)
-				return
-			}
-		}
-	})
-	work.Wait()
+		runtime.Gosched()
+	}
 }

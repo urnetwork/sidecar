@@ -5,6 +5,7 @@ package sidecar
 // What a phone's storage screen says of its recovery code.
 
 import (
+	"crypto/sha256"
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -71,5 +72,52 @@ func TestAPhonesStorageScreenFollowsTheRecoveryBinding(t *testing.T) {
 		if moved := sidecarRecoveryBindingMoved(c.entry); moved != c.moves {
 			t.Errorf("%s moves the binding: %t", c.what, moved)
 		}
+	}
+}
+
+// The recovering device's authority, handing the test the functions that hear its entries.
+type testRecoveryEntryAuthority struct {
+	*recoverTestAuthority
+	callbacks []SidecarAuthorityEntryFunction
+}
+
+// Keeps callback for the test, which delivers the entries.
+func (self *testRecoveryEntryAuthority) AddEntryCallback(callback SidecarAuthorityEntryFunction) func() {
+	self.callbacks = append(self.callbacks, callback)
+	return func() {}
+}
+
+// A member makes their first recovery code while the phone's storage screen is open: the entry that binds it raises the
+// storage state again, which now says that the code opens the island. The screen kept its warning until something else moved.
+func TestAPhonesOpenStorageScreenHearsANewRecoveryCode(t *testing.T) {
+	world := newRecoverTestWorld(t, false)
+	memberId, laptop := world.net.consentedMember("a member with no code yet")
+	byJwt := testClientJwt(`{"network_id":"` + world.net.networkId.String() + `","client_id":"` + testConfigId("recovering client").String() +
+		`","user_id":"` + memberId.String() + `"}`)
+	if err := persistSidecarByJwt(world.sidecar.currentCoreSecrets(), byJwt); err != nil {
+		t.Fatal(err)
+	}
+	phone := world.sidecar
+	phone.storage.phoneHost = true
+	phone.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+	authority := &testRecoveryEntryAuthority{recoverTestAuthority: world.authority}
+	t.Cleanup(phone.InstallAuthority(authority))
+	if state := phone.StorageStatus(); state.Mode != string(StorageModeIsland) || !state.Backup || state.BackupRecovery {
+		t.Fatalf("before the code: %+v", state)
+	}
+	raised := recordStorageEvents(phone)
+	world.memberId, world.laptop = memberId, laptop
+	genesisSha256 := sha256.Sum256(world.net.signedGenesis)
+	world.bind(recoverTestWords(t, 0x60), genesisSha256[:])
+	entry := &SidecarAuthorityEntry{
+		Pin: authority.Pin(), TimeMs: world.net.timeMs, Kind: bridge.AuthEntryKindStatement, Applied: true,
+		Effects: []*SidecarAuthorityEffect{{Type: bridge.SignedType_SIGNED_RECOVERY_BIND}},
+	}
+	for _, callback := range authority.callbacks {
+		callback(entry)
+	}
+	events := raised.list()
+	if len(events) == 0 || !events[len(events)-1].BackupRecovery {
+		t.Errorf("the code's entry raised %d storage states, the last %+v", len(events), phone.StorageStatus())
 	}
 }

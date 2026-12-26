@@ -844,9 +844,16 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 	}
 }
 
-// The run's end on an abort.
+// Why a run ended whose session's claim did, by the store's answer or by its term (harness_session_lease.go).
+const harnessStopUnclaimed = "this device's claim on its session ran out, or another device took the session"
+
+// The run's end on an abort. One that nobody asked for says why it came: the run's hold on its session is gone.
 func (self *harnessAgent) aborted() *harnessRunEnd {
-	return &harnessRunEnd{stopReason: HarnessStopAborted, aborted: true}
+	end := &harnessRunEnd{stopReason: HarnessStopAborted, aborted: true}
+	if !self.lease.live() {
+		end.errorMessage = harnessStopUnclaimed
+	}
+	return end
 }
 
 // Calls each turn hook.

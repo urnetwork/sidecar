@@ -432,8 +432,15 @@ func (self *rgEvsDirectory) readFileCounted(ctx context.Context, name string, li
 		return rgWalkRead{}, &rgWalkSourceError{cause: err}
 	}
 	sink := &rgEvsGuardedBuffer{harnessLimitedBuffer: harnessLimitedBuffer{limit: limit}, ref: ref, path: full}
-	info, err := ref.repo.Reader.ReadHead(ctx, &EvsReadArgs{RefName: ref.ref, Path: full, NoWait: true, MaxByteCount: limit, Provenance: true}, sink)
-	read := rgWalkRead{byteCount: int64(sink.buffer.Len())}
+	text, info, held := ref.heldText(full)
+	var err error
+	if !held {
+		info, err = ref.repo.Reader.ReadHead(ctx, &EvsReadArgs{RefName: ref.ref, Path: full, NoWait: true, MaxByteCount: limit, Provenance: true}, sink)
+	} else if err = sink.admitEvsContent(ctx, info); err == nil {
+		// the sink takes a copy of it, within the limit
+		_, err = sink.Write(text)
+	}
+	read := rgWalkRead{byteCount: int64(sink.buffer.Len()), cached: held}
 	if errors.Is(err, ErrEvsReadTooLarge) || sink.over {
 		return read, errRgWalkReadLimit
 	}
@@ -445,6 +452,9 @@ func (self *rgEvsDirectory) readFileCounted(ctx context.Context, name string, li
 	}
 	if info.Offline != nil {
 		read.cached = true
+	}
+	if !held {
+		ref.keepVersion(full, info)
 	}
 	if info.Mode == 0o120000 {
 		return read, errRgWalkWithheld
@@ -478,6 +488,58 @@ func (self *rgEvsDirectory) readFileCounted(ctx context.Context, name string, li
 	}
 	read.content = sink.buffer.Bytes()
 	return read, nil
+}
+
+// The head this search holds, as the client keeps what was checked under it; nil for a reader that pins none.
+func (self *rgEvsRef) versionHead() *evsFileVersionHead {
+	if self.frame == nil || self.frame.pin == nil {
+		return nil
+	}
+	return &evsFileVersionHead{repoId: self.frame.repo.repoId, refId: self.refId, version: self.head, chain: self.frame.pin.Chain}
+}
+
+// Keeps what a read of full showed of its version and of who wrote it, for the next search at this head (heldText).
+func (self *rgEvsRef) keepVersion(full string, info *EvsFileInfo) {
+	head := self.versionHead()
+	if head == nil || info.Provenance == nil || info.Offline != nil {
+		return
+	}
+	client := self.frame.repo.client
+	version, kept := client.fileVersions.get(*head, full)
+	if !kept {
+		version = evsFileVersion{
+			file: true, version: info.Version, byteCount: int(info.Size), mode: info.Mode, gitOid: info.GitOid, signerSidecarId: info.SignerSidecarId,
+		}
+	}
+	if !version.file || version.version != info.Version {
+		return
+	}
+	version.provenance = info.Provenance
+	client.fileVersions.put(*head, full, version, client.settings.FileVersionCacheCount)
+}
+
+// The text of full at the held head, where a search read it there before and this device still has it in memory
+// (evs_search_text.go), with what that read showed of the version and of who wrote it; false where the store is to be
+// asked. The searches of a run open the same files again and again, and what the device holds costs nothing
+// (DESIGN-COMPUTE §32.4).
+func (self *rgEvsRef) heldText(full string) ([]byte, *EvsFileInfo, bool) {
+	head := self.versionHead()
+	if head == nil || self.offline {
+		return nil, nil, false
+	}
+	repo := self.frame.repo
+	version, kept := repo.client.fileVersions.get(*head, full)
+	if !kept || !version.file || version.provenance == nil {
+		return nil, nil, false
+	}
+	text, held := repo.searchTextHeld(self.refId, full, version.version)
+	if !held {
+		return nil, nil, false
+	}
+	return text, &EvsFileInfo{
+		RefId: self.refId, Path: full, HeadVersion: self.head, Version: version.version, Mode: version.mode, GitOid: version.gitOid, Size: uint64(len(text)),
+		SignerSidecarId: version.signerSidecarId, Provenance: version.provenance,
+	}, true
 }
 
 // Limited-use provenance applies even to a path-only result.

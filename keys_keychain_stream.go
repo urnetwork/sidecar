@@ -11,6 +11,7 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"sync"
 )
 
 // A value's location in the authenticated plaintext, or in one private import Blob.
@@ -132,8 +133,9 @@ func seekKeychainValue(in io.ReadCloser, offset int64) error {
 	return nil
 }
 
-// A copy of a record. The position and the file opened for it must belong to the same commit.
-// A resident value never has to wait for disk.
+// A copy of a record. The position and the file opened for it must belong to the same commit, which
+// recordReadLock sees to: reads pass each other, and wait for a write just while it swaps the file.
+// Nothing read stays here, so a later read sees the last write. A resident value never has to wait for disk.
 func (self *keychain) getRecord(name string) ([]byte, error) {
 	self.stateLock.Lock()
 	if self.closed {
@@ -151,8 +153,8 @@ func (self *keychain) getRecord(name string) ([]byte, error) {
 		return result, nil
 	}
 	self.stateLock.Unlock()
-	self.persistLock.Lock()
-	defer self.persistLock.Unlock()
+	self.recordReadLock.RLock()
+	defer self.recordReadLock.RUnlock()
 	self.stateLock.Lock()
 	point, ok := self.positions[name]
 	closed := self.closed
@@ -198,8 +200,32 @@ func keychainReadFailure(err error) error {
 	return err
 }
 
+// keychain.ur's next file. Its Rename takes the keychain's recordReadLock, once the reads in flight have closed the
+// file it replaces, and leaves it held until release, so no read pairs this file with the positions of the one before.
+type keychainRecordsFile struct {
+	SidecarStoreBackendFile
+	recordReadLock *sync.RWMutex
+	swapping       bool
+}
+
+// Swaps the file in with every read held off.
+func (self *keychainRecordsFile) Rename(path string) error {
+	self.recordReadLock.Lock()
+	self.swapping = true
+	return self.SidecarStoreBackendFile.Rename(path)
+}
+
+// Lets the reads go on, if Rename held them off.
+func (self *keychainRecordsFile) release() {
+	if self.swapping {
+		self.swapping = false
+		self.recordReadLock.Unlock()
+	}
+}
+
 // Applies one logical edit to the existing file. persistLock orders it with other updates, while
-// commitLock inside commitFile orders the swap with lock and re-seal. The index always follows the visible file.
+// commitLock inside commitFile orders the swap with lock and re-seal. The index always follows the visible file,
+// and no read of a record sees the one without the other (keychainRecordsFile).
 func (self *keychain) commitRecords(edit keychainEdit) error {
 	self.persistLock.Lock()
 	defer self.persistLock.Unlock()
@@ -234,6 +260,9 @@ func (self *keychain) commitRecords(edit keychainEdit) error {
 		return err
 	}
 	defer writer.Close()
+	file := &keychainRecordsFile{SidecarStoreBackendFile: writer.file, recordReadLock: &self.recordReadLock}
+	writer.file = file
+	defer file.release()
 	next := make(map[string]keychainRecordPosition, len(positions)+len(edit.staged))
 	header := append([]byte(keychainRecordsMagic), keychainRecordsVersion)
 	header = binary.BigEndian.AppendUint32(header, uint32(len(names)))
@@ -308,6 +337,10 @@ func (self *keychain) commitRecords(edit keychainEdit) error {
 			}
 		}
 		offset += point.size
+	}
+	if previous != nil {
+		// every record it gave is copied: closed before the swap, since Windows replaces no file that is open
+		previous.Close()
 	}
 	commitErr := writer.commitFile()
 	if !writer.renamed {

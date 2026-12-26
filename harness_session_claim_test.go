@@ -32,6 +32,9 @@ func testSessionClaimPairOn(t *testing.T, writer *evsTestWriter, runId Id) (*har
 	writer.server.know(sessionClaimPath(runId))
 	writer.world.config.repo.Kind = protocol.RepoKind_REPO_KIND_VAULT
 	second := newEvsTestSigner("another authorized device")
+	for _, device := range []Id{writer.world.signer.sidecarId, second.sidecarId} {
+		writer.server.know(sessionTakerDirectory + "/" + device.String())
+	}
 	auth := writer.world.config
 	auth.identityKeys[second.sidecarId] = second.publicKey()
 	auth.writers = append(auth.writers, second.sidecarId)

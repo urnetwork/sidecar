@@ -45,6 +45,28 @@ func TestHarnessHostsEnclaveSaving(t *testing.T) {
 	}
 }
 
+// Each enclave takes work up to the target measured for its class (D-DUE-21),
+// so the plan's schedule counts no core past that. Half of 16 cores is 8, and
+// the 48 shards take three rounds on two such enclaves and two on three.
+func TestHarnessHostsEnclaveSavingTakesTheClassTarget(t *testing.T) {
+	world := newTestCommandWorld(t, .1, .1)
+	pool := world.world.harness.hosts
+	pool.settings.ClassCpuTargets = map[HarnessHostClass]float64{HarnessHostEnclave: .5}
+	plan := &AgentWorkPlan{Goal: "Check it", Steps: []AgentWorkStep{
+		{Id: "design", Title: "Design", Estimate: 10},
+		{Id: "test", Title: "Test", Estimate: 20, Width: 48, Shards: true, After: []string{"design"}},
+	}}
+	placed := <-world.place(t, false)
+	if placed.err != nil {
+		t.Fatal(placed.err)
+	}
+	placed.lease.close()
+	saving, err := pool.enclaveSaving(plan)
+	if err != nil || saving == nil || saving.cores != 16 || saving.before != 70 || saving.after != 50 {
+		t.Fatalf("two 16-core enclaves used by half, and one more: %+v, %v", saving, err)
+	}
+}
+
 // DUE-20. A plan's builds count only on hosts its agent's commands run on. A
 // device's take the enclaves that report for them, one after another on one
 // and at once on two. An enclave's take that enclave, however many others

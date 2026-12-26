@@ -208,16 +208,21 @@ func (self *ProgramSettings) InstalledPacks(ctx context.Context, name string) ([
 }
 
 // Calls read, and again where an import moved under it, as often and as long as the settings let it. read takes every
-// look of its own from the start and changes nothing an earlier call did not. A nil clock reads once.
+// look of its own from the start and changes nothing an earlier call did not. A nil clock reads once. What a read takes
+// itself is not held against it: one that is longer than the window, as a busy phone's can be, is made again all the same
+// where it began within it.
 func (self *ProgramSettings) readImport(ctx context.Context, clock Clock, read func() error) error {
-	var began time.Time
-	if clock != nil {
-		began = clock.Now()
-	}
+	var first, began time.Time
 	for try := 1; ; try++ {
+		if clock != nil {
+			began = clock.Now()
+		}
+		if try == 1 {
+			first = began
+		}
 		err := read()
 		if err == nil || !errors.As(err, new(*programImportMovedError)) || ctx.Err() != nil || clock == nil || self == nil ||
-			self.ImportReadTryMaxCount <= try || self.ImportReadRetryWindow <= clock.Now().Sub(began) {
+			self.ImportReadTryMaxCount <= try || self.ImportReadRetryWindow <= began.Sub(first) {
 			return err
 		}
 		if self.importReread != nil {

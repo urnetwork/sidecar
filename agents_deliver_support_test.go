@@ -41,6 +41,10 @@ func TestSupportReplyIsNoticedInTheAgentsInboxOnce(t *testing.T) {
 		watch.pass(t)
 		delivered = append(delivered, delivery.drain()...)
 	}
+	// a device's notices go in the order its events came, so one of the item the person took back would be here by now
+	if len(delivered) != 2 {
+		t.Fatalf("%d deliveries of two notices: %+v", len(delivered), delivered[0].Message.Message.Support)
+	}
 	for i, want := range []AgentMessageSupport{
 		{Product: SupportProductUrnetwork, Entry: "100171", Seq: 2, Type: "note", Status: "received"},
 		{Product: SupportProductUrnetwork, Entry: "100171", Seq: 3, Type: "fixed_in", Status: "fixed", FixedIn: "1.2.4"},

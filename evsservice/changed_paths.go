@@ -68,8 +68,8 @@ func newChangedPathsCache() *changedPathsCache {
 	return &changedPathsCache{seed: maphash.MakeSeed(), keyItems: map[recordCacheKey]*list.Element{}, recency: list.New()}
 }
 
-// Whether the push entry names in repo's ref is known neither to change tokenPath nor to remove a prefix holding it.
-func (self *RecordCache) rulesOut(clusterId string, entry *sidecar.EvsWindowEntry, repoId sidecar.Id, refId sidecar.Id, tokenPath sidecar.EvsTokenPath) bool {
+// The paths the push entry names in repo's ref is known to change; nil when the cache doesn't know them.
+func (self *RecordCache) changedPathsOf(clusterId string, entry *sidecar.EvsWindowEntry, repoId sidecar.Id, refId sidecar.Id) *changedPaths {
 	paths := func() *changedPaths {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -81,9 +81,25 @@ func (self *RecordCache) rulesOut(clusterId string, entry *sidecar.EvsWindowEntr
 		return element.Value.(*changedPaths)
 	}()
 	if paths == nil || paths.repoId != repoId || paths.refId != refId || !entry.Names(paths.pushId, paths.statementSha256) {
-		return false
+		return nil
 	}
-	return !paths.mayTouch(self.paths.seed, tokenPath)
+	return paths
+}
+
+// Whether the push entry names in repo's ref is known neither to change tokenPath nor to remove a prefix holding it.
+func (self *RecordCache) rulesOut(clusterId string, entry *sidecar.EvsWindowEntry, repoId sidecar.Id, refId sidecar.Id, tokenPath sidecar.EvsTokenPath) bool {
+	paths := self.changedPathsOf(clusterId, entry, repoId, refId)
+	return paths != nil && !paths.mayTouch(self.paths.seed, tokenPath)
+}
+
+// Whether the newest rule reads the push entry names for one of tokenPaths: neither the entry's digest nor the paths
+// the push is known to change rule it out for that one. What fetches records ahead of the rule asks this, as the rule
+// itself asks rulesOut: a record fetched for nothing puts one that is wanted out of the cache.
+func (self *RecordCache) mayTouchAny(clusterId string, entry *sidecar.EvsWindowEntry, repoId sidecar.Id, refId sidecar.Id, tokenPaths []sidecar.EvsTokenPath) bool {
+	paths := self.changedPathsOf(clusterId, entry, repoId, refId)
+	return slices.ContainsFunc(tokenPaths, func(tokenPath sidecar.EvsTokenPath) bool {
+		return entry.PathsDigest.MayChange(tokenPath) && (paths == nil || paths.mayTouch(self.paths.seed, tokenPath))
+	})
 }
 
 // Keeps the paths a checked one-part push changes, unless the cache holds them.

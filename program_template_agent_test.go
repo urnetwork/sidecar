@@ -346,6 +346,7 @@ func TestProgramTemplateFindingPlace(t *testing.T) {
 		{tool: "basedpyright", reader: "pyright", finding: `{"file":"app/main.py","rule":"reportMissingImports","range":{"start":{"line":6,"character":0}}}`, rule: "reportMissingImports", place: "app/main.py:7"},
 		{tool: "Clippy", reader: "cargo", finding: `{"reason":"compiler-message","message":{"code":{"code":"clippy::needless_return"},"spans":[{"file_name":"src/lib.rs","line_start":9}]}}`, rule: "clippy::needless_return", place: "src/lib.rs:9"},
 		{tool: "detekt", reader: "sarif", finding: `LongMethod src/A.kt:12 warning suppressions=0`, rule: "detekt", place: "src/A.kt:12"},
+		{tool: "deadcode", reader: "deadcode", finding: `{"File":"api/old.go","Line":3,"Package":"example/api","Text":"unreachable func: old"}`, rule: "deadcode", place: "api/old.go:3"},
 		{tool: "vulture", reader: "lines", finding: `app/old.py:4: unused function 'render' (60% confidence)`, rule: "vulture", place: "app/old.py:4"},
 		{tool: "import-linter", reader: "import-linter", finding: `broken contract: layers`, rule: "import-linter", place: ""},
 	} {

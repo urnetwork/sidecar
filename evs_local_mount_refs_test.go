@@ -85,3 +85,32 @@ func TestEvsMountAddNeverLetsGoOfThePushedRefs(t *testing.T) {
 		t.Errorf("an add after a cut one takes %q", refs)
 	}
 }
+
+// DESIGN-COMPUTE 43.12. The folder an import reads its person's connections in is their own checkout of the repo, as its
+// mount names it, and none where the repo has no mount here or its mount has no folder.
+func TestEvsMountFolderIsThePersonsOwnCheckout(t *testing.T) {
+	git, client := evsTestGitRunner(t), newEvsTestClient(t, http.NotFoundHandler(), newEvsTestStore(t)).client
+	checkedOutId, bareId := evsTestId("a repo checked out"), evsTestId("a repo mounted alone")
+	if folder := evsMountFolder(client, checkedOutId); folder != "" {
+		t.Errorf("a client with no mounts names the folder %q", folder)
+	}
+	if _, err := NewEvsMounts(client, t.TempDir(), git); err != nil {
+		t.Fatal(err)
+	}
+	clone := t.TempDir()
+	if _, err := git.Run(t.Context(), "", "init", "--quiet", clone); err != nil {
+		t.Fatal(err)
+	}
+	info, err := client.Repo(checkedOutId).Mount(t.Context(), &EvsMountArgs{Dir: clone, AgentLabel: "agent one"})
+	if err != nil || info.Dir == "" {
+		t.Fatalf("the mount is %+v, %v", info, err)
+	}
+	if _, err := client.Repo(bareId).Mount(t.Context(), &EvsMountArgs{}); err != nil {
+		t.Fatal(err)
+	}
+	for repoId, want := range map[Id]string{checkedOutId: info.Dir, bareId: "", evsTestId("a repo with no mount"): ""} {
+		if folder := evsMountFolder(client, repoId); folder != want {
+			t.Errorf("repo %s has the folder %q, want %q", repoId, folder, want)
+		}
+	}
+}

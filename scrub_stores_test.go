@@ -11,6 +11,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -829,6 +830,10 @@ func TestRedactionStoreSearchesGetFurther(t *testing.T) {
 	small := []string{}
 	for _, name := range []string{"a", "b", "c", "d"} {
 		small = append(small, world.write(".claude/projects/app/"+name+".jsonl", testStoreClaudeLine("1", token)))
+	}
+	// more than one search can look at: a file it looked at in vain, and had no time to read, is not looked at again
+	for i := range 24 {
+		world.write(fmt.Sprintf(".claude/projects/app/other-%02d.jsonl", i), testStoreClaudeLine("1", "nothing"))
 	}
 	large := world.write(".claude/projects/app/large.jsonl", testStoreClaudeLine("1", token)+strings.Repeat(testStoreClaudeLine("2", "nothing"), 4000))
 	now := world.clock.Now()
