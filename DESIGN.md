@@ -1922,9 +1922,6 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 **The list** (the only TTL table; I-18):
 
 ```yaml
-# metadata_list.yml v114; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
-# metadata_list.yml v116; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
-# metadata_list.yml v115; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
 # metadata_list.yml v118; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
 # §7.9, §10, §11). v6 adds to v5 (2026-11-04) connect-1's ShareCert, api-6's push-token slot sentinels, api-7's
 # {acl_}q, cascade signers, recovery bindings, restored bindings' recovery windows and orphaned networks, api-13's
@@ -2398,18 +2395,16 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 # 1392). api-7 names the time of a recovery binding's entry, by which its age is judged, the entry from which on an
 # Owner's recovery by it takes its signatures, and whether an open one goes in by the code alone. In the code, the last
 # being changed there, and in no release.
-# v114, updated 2026-12-26 for the support conversation of a deleted account. support-1: every message, reply, file and
-# log goes with the account, as its feedback does, not only 180 days after its end. Written, and in no release.
-# v116, updated 2026-12-26 for a person's browsers (owner decision 1436). api-7 names the capability bit that says that a
-# member's device runs in a browser, in its admission and in the Genesis of a network that a browser founds, and api-5 the
-# same word in the device's identity binding. Written, and in no release. v114 and v115 are other changes' of that day.
+# v114, updated 2026-12-26 for the support conversation of a deleted account (DESIGN-COMPUTE.md §28.15). support-1's every
+# message, reply, file and log goes with the account, as its feedback does, not only 180 days after its end. Written, and
+# in no release.
 # v115, updated 2026-12-26 for what a moved store brought into a network (decision 1439). api-7's merge entry and its row
 # name each repo that came, with one digest over its refs' heads and one over the signed form that carries its keys, and
 # evs-29's EvsMoved the way from its ref to the first of them. Written, and in no release. v114 is the support
 # conversation's.
-# v114, updated 2026-12-26 for the support conversation of a deleted account (DESIGN-COMPUTE.md §28.15). support-1's every
-# message, reply, file and log goes with the account, as its feedback does, not only 180 days after its end. Written, and
-# in no release.
+# v116, updated 2026-12-26 for a person's browsers (owner decision 1436). api-7 names the capability bit that says that a
+# member's device runs in a browser, in its admission and in the Genesis of a network that a browser founds, and api-5 the
+# same word in the device's identity binding. Written, and in no release. v114 and v115 are other changes' of that day.
 # v118, updated 2026-12-26 for shares with other networks (numbers 1434 and 1438 of the release's record). api-7 names the
 # device that asked for a share's grant, and what a base says that renews a share's signer: the share and the hash of the
 # signer file it replaces. api-9's invite stands until its window closes. Written, and in no release. v114 to v117 are other
