@@ -10,12 +10,37 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
+
+// DUE-22. The end of a child that ran on another host returns only once its link is closed, which stops it there, so the
+// step's next start never runs beside it.
+func TestHarnessRemoteChildEndWaitsForItsLink(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		link, cancel := context.WithCancel(t.Context())
+		child := &HarnessRemoteChild{cancel: cancel, done: make(chan struct{})}
+		var returned atomic.Bool
+		go func() {
+			child.end()
+			returned.Store(true)
+		}()
+		synctest.Wait()
+		if link.Err() == nil || returned.Load() {
+			t.Fatalf("the link is canceled: %v, and the end returned before the link closed: %t", link.Err(), returned.Load())
+		}
+		close(child.done)
+		synctest.Wait()
+		if !returned.Load() {
+			t.Fatal("the end did not return with the link closed")
+		}
+	})
+}
 
 // One exact launch, no field selecting a program, credentials or workspace.
 func TestHarnessRemoteChildOffer(t *testing.T) {
@@ -218,6 +243,22 @@ func TestHarnessRemoteChildSendReadsTheDaemonsCredentials(t *testing.T) {
 		}
 		if rules := action.Action.GetAuto().GetRules(); !slices.Equal(rules, check.rules) {
 			t.Fatalf("a launch told %q names the rules %v, want %v", check.instructions, rules, check.rules)
+		}
+	}
+	// the launch itself reads the credentials its daemon holds
+	owner := newTestComputeCustodySidecar(t)
+	if _, err := owner.RegisterComputeCustody(ComputeCustodyKindConnectionCredential, &testComputeCustodySource{credentials: [][]byte{[]byte("fixture credential")}}); err != nil {
+		t.Fatal(err)
+	}
+	for instructions, rules := range map[string][]uint32{"Read the plan.": nil, "Use fixture credential.": {uint32(SafetyRuleSecret)}} {
+		grant := &harnessChildGrant{owner: owner, parent: &harnessAgent{run: run}, offer: &harnessChildOffer{Parent: NewId(), Card: NewId(), ParentName: "parent",
+			Leaf: NewHarnessPiEntryId(), Depth: 2, Name: "child", Model: "fixture", Instructions: instructions, Tools: []string{AgentToolList}, Turns: 1, Deadline: time.Now().Add(time.Hour)}}
+		action, err := grant.sendAction(view)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := action.Action.GetAuto().GetRules(); !slices.Equal(got, rules) {
+			t.Fatalf("a launch by its daemon told %q names the rules %v, want %v", instructions, got, rules)
 		}
 	}
 }
