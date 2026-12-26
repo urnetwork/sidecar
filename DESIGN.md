@@ -1437,6 +1437,7 @@ Every entry of the owner's record (owner/DECISIONS.md), by number: 1-111 from th
 | <a id="od-1406"></a>1406 | 2026-12-25 | Who gives a recovery code to somebody who holds rights by one of a Team’s own roles and is no Owner or Admin? | They ask for it on their own device, and an Owner or Admin approves it. | §7 |
 | <a id="od-1411"></a>1411 | 2026-12-26 | Who gives a recovery code to an IT admin or a Network admin? | The same rule: they ask for it on their own device, and an Owner or Admin approves it. | §7 |
 | <a id="od-1431"></a>1431 | 2026-12-26 | Can a person leave a Team by themselves? | Yes, in every app and in `ur`, in this release. It works like being removed; the last Owner can’t leave. | §7 |
+| <a id="od-1446"></a>1446 | 2026-12-26 | What if a removal leaves too few admins to sign? | It waits, and the person’s access can be ended at once, reversibly. An identity provider’s end always ends the access; the removal itself waits. An account’s deletion goes on, after a warning. | §7 |
 
 **Programs (CA-108, 30 November).** These answers retain their identifiers in DESIGN-COMPUTE.md, whose section numbers the table uses.
 
@@ -9214,6 +9215,34 @@ cards    from n' (for a reap, its tick's position), every reader masks in the te
          lists each (§16.11)
 confirm  the revoking device shows the revocation unwitnessed as §6.4's revoker row says
 ```
+
+**Suspended members** ([owner decision 1446](#od-1446); in the server, the sdk and `ur`, tests not run yet, 2026-12-26). A change of a Team's admins needs signatures, and somebody who is gone still counts until their `MemberRevoke` is signed. So api asks, before it ends the membership of an Owner or Admin, whether enough are left to sign.
+
+```text
+strands   with this person gone, fewer than the k signatures that a change of the admins needs are left among the
+          log's Owners and Admins who are still members, the suspended among them since they can be brought back;
+          or, for an Owner, no other Owner with access is left. While an end is owed, a Team that can lose nobody
+          more is "one_left" (at k >= 2 alone) and one with too few left is "short": the members' list names it, and
+          the notice of an end that is owed says it in one sentence more
+removal   by a person (member-remove): refused with admins_unsigned and the ends to sign first, too_few_admins, or
+          log_unread for a log that didn't read; the same answer says that member-suspend ends the access now
+IdP       SCIM's active=false or DELETE always ends the access and answers its protocol's 200 or 204, also for the
+          last Owner, whose membership and role stay. The end itself waits, a task tries it every 5 minutes, and
+          Owners and Admins are told why it waits. active=true takes back what the IdP did, never what a person did
+deletion  an account's deletion goes on. GET /account/removal-teams tells the person before it which Teams still
+          need their signature and for what, and they can sign it before they go
+suspend   member-suspend sets pending, the one answer that every credential check asks, so sign-ins, devices, API
+          keys and auth keys reach nothing from the commit on, and work again after member-restore. Applications
+          the person approved and charges they let the Team pay end for good, as at a removal. The row, the role,
+          the seat, the devices and the log stay: members still encrypt to the person's devices, which reach
+          nothing at our servers, as after a removal nobody signed yet
+signs     api takes no config statement that rests on a suspended member's signature, and activates no proposal that
+          one signed while they are suspended. The log's own rules are unchanged, so nobody else has to know of it
+who       suspend: whom the caller may remove, never themselves, and never the last Owner. Restore: the same; while
+          no live Owner is left, an Admin brings back an Owner, and nobody else of the AdminSet
+```
+
+Whoever signed a proposal before they went counts in it for its 7 days ([§7.9](#79-the-config-repo-customer-held-key-authority-x3)), and a target's own signature counts for no `MemberRevoke`. Where the last end was not signed in time, the Team, its data and its members go on. Its admins, their number of signatures and the two ends can't be changed any more, and nobody can repair that, support included: the way out is a new Team.
 
 - **No committer online:** the gate refuses writes until any writer, wrapped ones included, claims a covering generation (§10.5); removed devices keep only what they could decrypt (lazy revocation, PLAN.md:47-50). No server transaction changes readers (owner decisions [5](#od-5), [59](#od-59)).
 - **Sponsors** ([owner decision 83](#od-83)): but for their enclave incarnations, which carry bit 3 and are revoked with their devices, each a removal rotating every group it held ([owner decision 775](#od-775)), a removed member's tagged agents keep their tags' grants, their directory cards and their api credentials, minted on the team's owner of record (7.5; [owner decision 700](#od-700)); until an admin's `SponsorSet`, `autogroup:sponsor`, and so `autogroup:dst-owner` for them ([owner decision 180](#od-180)), resolves to `autogroup:admin`, which their cards show as who, and their approval requests go to the team record (§8.4, §16.8, §16.11).
