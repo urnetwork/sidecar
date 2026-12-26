@@ -333,7 +333,13 @@ func TestDropPreviewsRenewTheirLease(t *testing.T) {
 	settings := DefaultDropSettings()
 	events := &dropJobEvents{}
 	var previews *DropPreviews
+	markCount := 0
 	previews, previewId := fixture.queueDryRun(events, func(request *DropMarkRequest) {
+		markCount += 1
+		if 1 < markCount {
+			// another instance took the lease, which the count below tells
+			return
+		}
 		for range int(2*settings.LeaseTime/settings.CheckpointInterval) + 1 {
 			fixture.clock.Advance(settings.CheckpointInterval)
 			if err := request.Renew(t.Context()); err != nil {
@@ -350,5 +356,75 @@ func TestDropPreviewsRenewTheirLease(t *testing.T) {
 	}
 	if count := events.count("preview"); count != 1 {
 		t.Fatalf("%d instances ran one dry run", count)
+	}
+}
+
+// The dry run's reads renew the lease as its marks do: each read of its scan asks for its pace first.
+func TestDropPreviewsRenewTheirLeaseAtEachRead(t *testing.T) {
+	fixture := newDropRoutesFixture(t)
+	settings := DefaultDropSettings()
+	events := &dropJobEvents{}
+	var previews *DropPreviews
+	markCount := 0
+	previews, previewId := fixture.queueDryRun(events, func(request *DropMarkRequest) {
+		markCount += 1
+		if 1 < markCount {
+			// another instance took the lease, which the count below tells
+			return
+		}
+		for range int(2*settings.LeaseTime/settings.CheckpointInterval) + 1 {
+			fixture.clock.Advance(settings.CheckpointInterval)
+			if err := request.Pace(t.Context(), 0); err != nil {
+				t.Errorf("the dry run's pace: %v", err)
+			}
+		}
+		if beside, err := previews.Run(t.Context(), "meta-1", fixture.repoId); err != nil || beside.PreviewId != (sidecar.Id{}) || beside.Next.IsZero() {
+			t.Errorf("a run beside a dry run that reads on: %+v %v", beside, err)
+		}
+	})
+	result, err := previews.Run(fixture.ctx, "meta-1", fixture.repoId)
+	if err != nil || result.State != protocol.EvsDropPreviewState_EVS_DROP_PREVIEW_DONE || result.PreviewId != previewId {
+		t.Fatalf("the long dry run: %+v %v", result, err)
+	}
+	if markCount != 1 {
+		t.Fatalf("%d instances ran one dry run", markCount)
+	}
+}
+
+// A dry run whose lease lapsed under it, and which another instance took over and finished, ends with that one's
+// results: they stand, and its own, of a later moment, are not the ones read.
+func TestDropPreviewsEndWithTheResultsAnotherInstanceWrote(t *testing.T) {
+	fixture := newDropRoutesFixture(t)
+	settings := DefaultDropSettings()
+	events := &dropJobEvents{}
+	var previews *DropPreviews
+	var previewId sidecar.Id
+	markCount := 0
+	finishedMs := int64(0)
+	previews, previewId = fixture.queueDryRun(events, func(request *DropMarkRequest) {
+		markCount += 1
+		if 1 < markCount {
+			return
+		}
+		fixture.clock.Advance(settings.LeaseTime + settings.LeaseLapse)
+		finishedMs = fixture.clock.Now().UnixMilli()
+		if beside, err := previews.Run(t.Context(), "meta-1", fixture.repoId); err != nil || beside.PreviewId != previewId ||
+			beside.State != protocol.EvsDropPreviewState_EVS_DROP_PREVIEW_DONE {
+			t.Errorf("the instance that took the lapsed dry run over: %+v %v", beside, err)
+		}
+		fixture.clock.Advance(time.Minute)
+	})
+	result, err := previews.Run(fixture.ctx, "meta-1", fixture.repoId)
+	if err != nil || result.State != protocol.EvsDropPreviewState_EVS_DROP_PREVIEW_DONE || result.PreviewId != previewId {
+		t.Fatalf("the dry run another instance finished first: %+v %v", result, err)
+	}
+	if markCount != 2 {
+		t.Fatalf("%d instances ran the dry run, not two", markCount)
+	}
+	adminToken := fixture.token(fixture.admin, repoScope(fixture.repoId, "admin"))
+	reply := &protocol.EvsDropPreviewReply{}
+	recorder := fixture.serve(http.MethodGet, fixture.path("/preview/"+sidecar.EvsKeyId(previewId)), adminToken, nil)
+	if recorder.Code != http.StatusOK || proto.Unmarshal(recorder.Body.Bytes(), reply) != nil || reply.SnapshotMs != finishedMs {
+		t.Fatalf("the results served: %d %+v, want those of %d", recorder.Code, reply, finishedMs)
 	}
 }

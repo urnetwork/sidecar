@@ -7,6 +7,7 @@ package sidecar
 import (
 	"context"
 	"crypto/rand"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -74,5 +75,50 @@ func TestHarnessLabelsARedactionOfSentHistory(t *testing.T) {
 		if held != (i < 2) {
 			t.Fatalf("request %d holds the confirmed value: %t", i+1, held)
 		}
+	}
+}
+
+// The same of a turn that may move to another provider, whose calls its route sends: only the call that masks what one
+// before it sent notes the break.
+func TestHarnessRouteLabelsARedactionOfSentHistory(t *testing.T) {
+	const pasted = "blue-harbor-4417"
+	world := newTestAlternateWorld(t)
+	world.direct.script = testInferAnswer("Noted.")
+	route := testHedgeRoute(t, world, HarnessHedgeOff)
+	list := newTestRedactionList(t, nil, 72)
+	check, err := NewScrubLiveCheck(func() *RedactionList { return list }, nil, rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	route.agent.harness.liveCheck = check
+	route.request.Messages[0].Parts[0].Text = "The door's word is " + pasted + "."
+	send := func(name string, want []InferCacheBreak) {
+		t.Helper()
+		route.agent.cacheMiss.breaks = nil
+		attempt, err := route.open(t.Context(), route.primary, nil, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		testInferDrain(t, attempt.events)
+		attempt.cancel()
+		if breaks := route.agent.cacheMiss.breaks; !slices.Equal(breaks, want) {
+			t.Errorf("%s notes %v, not %v", name, breaks, want)
+		}
+	}
+	send("the first call", nil)
+	send("the same again", nil)
+	if _, err := list.Redact([]byte(pasted)); err != nil {
+		t.Fatal(err)
+	}
+	send("the call after the redaction", []InferCacheBreak{InferCacheBreakRedaction})
+	send("the call after that", nil)
+	calls := world.direct.called()
+	for i, call := range calls {
+		if held := strings.Contains(call.Request.Messages[0].Text(), pasted); held != (i < 2) {
+			t.Errorf("call %d holds the confirmed value: %t", i+1, held)
+		}
+	}
+	if len(calls) != 4 {
+		t.Errorf("%d calls", len(calls))
 	}
 }
