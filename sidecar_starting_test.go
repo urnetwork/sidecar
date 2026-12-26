@@ -27,6 +27,23 @@ func newStartingTestWorld(t *testing.T) *startingTestWorld {
 	t.Helper()
 	local, _, _, clock := openForegroundTestSidecar(t, SidecarForegroundSettings{})
 	awaitSidecarStatus(t, local, atStatus(SidecarStateOnline, 1))
+	// a zone that is read already, so that mail's passes ask no server
+	dns, err := local.Dns()
+	if err != nil {
+		t.Fatal(err)
+	}
+	func() {
+		dns.stateLock.Lock()
+		defer dns.stateLock.Unlock()
+		dns.zone = &DnsZone{NetworkId: *local.knownNetworkId(), Label: "mail", Root: "example.org"}
+		dns.fetchTime = clock.Now()
+	}()
+	// a time that nothing else waits for
+	settings := DefaultMailSettings()
+	settings.UnboundCheckInterval = 7*time.Second + 123*time.Millisecond
+	if _, err := local.MailWith(settings); err != nil {
+		t.Fatal(err)
+	}
 	mail, err := local.StartMail()
 	if err != nil {
 		t.Fatal(err)
@@ -147,10 +164,14 @@ func TestReadFailsForTheStartWhileItRuns(t *testing.T) {
 			return slices.DeleteFunc(components, func(component SidecarComponent) bool { return component == evs })
 		})
 		require("mail is not bound yet", DaemonStartRuns)
-		world.mail.stateLock.Lock()
-		world.mail.binding = binding
-		world.mail.stateLock.Unlock()
+		setBinding := func(binding *MailBinding) {
+			world.mail.stateLock.Lock()
+			defer world.mail.stateLock.Unlock()
+			world.mail.binding = binding
+		}
+		setBinding(binding)
 		require("mail is bound", "")
+		setBinding(nil)
 
 		world.follow(SidecarConfigFollowerRefused, "another chain")
 		require("the log is refused", "")
