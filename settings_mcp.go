@@ -43,6 +43,14 @@ type SidecarMcpSettings struct {
 	// behind ur://approval/{id} until the record's hints reach the inbox: 30 s, a reading, since §16.8 names
 	// hints and no poll.
 	ApprovalPollInterval time.Duration
+	// When the inbox polls again after its start, and how many times it does so, each at twice the time of the one before,
+	// while a request waits: 1 s and 5, so at 1, 2, 4, 8 and 16 s. A decision made right before the app closed is in this
+	// device's journal then, and reaches the log a moment after the next start.
+	ApprovalStartPollInterval time.Duration
+	ApprovalStartPollCount    int
+	// How long the inbox waits for this device's record to send a decision made here before it reads the log all the same:
+	// 10 s.
+	ApprovalSendTimeout time.Duration
 	// How old a phone's lease of an approval log is when its next resync renews it: 24 h, evs's renewal age (§11.10's
 	// renew row), renewed at once rather than within the hour since a phone may not run an hour
 	// (record_approval_app.go).
@@ -386,6 +394,9 @@ func defaultSidecarMcpSettings() *SidecarMcpSettings {
 		ApprovalRequestTimeout:     24 * time.Hour,
 		ApprovalCompleteTimeout:    10 * time.Minute,
 		ApprovalPollInterval:       30 * time.Second,
+		ApprovalStartPollInterval:  1 * time.Second,
+		ApprovalStartPollCount:     5,
+		ApprovalSendTimeout:        10 * time.Second,
 		ApprovalPhoneLeaseRenewAge: 24 * time.Hour,
 		ApprovalPhoneLeaseExpiry:   7 * 24 * time.Hour,
 		PresenceKeyLifetime:        365 * 24 * time.Hour,

@@ -161,8 +161,7 @@ func (self *ApprovalApprover) ApproveKeyed(ctx context.Context, asked *ApprovalU
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	_, err = self.log.FileDecision(ctx, now.waiting.LogId, storedSigned, nil)
-	return err
+	return self.fileDecision(ctx, now.waiting, storedSigned)
 }
 
 // The longest words of a lasting act, in characters: what the Linux prompt shows (cli/ur-unlock's actMaxCount), which cuts

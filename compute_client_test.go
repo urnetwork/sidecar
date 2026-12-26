@@ -1265,7 +1265,9 @@ func TestComputeRaiseBudgetFilesKind21(t *testing.T) {
 		t.Errorf("stored %+v", stored.Action)
 	}
 
+	// as the gate passes one: its outcome on the action
 	host.authorize = func(action *SidecarAction) error {
+		action.Outcome = &SidecarOutcome{State: ApprovalOutcomeDone}
 		return nil
 	}
 	grantId := NewId()

@@ -610,6 +610,24 @@ func TestUrComputeBudgetRaiseFilesKind21AndWaits(t *testing.T) {
 	}
 }
 
+// A raise whose end isn't known yet says so, neither raised nor refused, and asks nothing further by itself.
+func TestUrComputeBudgetRaiseSaysWhatIsNotKnown(t *testing.T) {
+	stand := newTestUrComputeStand()
+	stand.replies[sidecar.DaemonMethodComputeBudgetRaise] = []any{&sidecar.ComputeBudgetRaiseResult{Outcome: sidecar.ComputeBudgetRaiseUncertain}}
+	cli, output := testUrComputeCli(t, stand)
+	agentId := sidecar.NewId()
+	budgets := urComputeBudgets
+	urComputeBudgets = func(ctx context.Context, cli *urCli, network string) ([]*urComputeBudget, error) {
+		return []*urComputeBudget{{Subject: "agent", SubjectId: agentId, Period: "day", CapNanoUsd: 5 * urComputeNanoUsdPerUsd, LeftNanoUsd: urComputeNanoUsdPerUsd}}, nil
+	}
+	defer func() { urComputeBudgets = budgets }()
+	code := cli.main(context.Background(), []string{"ur", "compute", "budget", "raise", agentId.String(), "--day=12.50"})
+	calls, _, _ := stand.recorded()
+	if text := output.stderr.String(); code == urExitOk || len(calls) != 1 || !strings.Contains(text, "it isn't known yet whether the limit was raised") || output.stdout.String() != "" {
+		t.Fatalf("exit %d after %d calls: %q, %q", code, len(calls), text, output.stdout.String())
+	}
+}
+
 // Each refusal code the server answers prints with its fix, never with a message; a code the table does not have
 // prints alone; and buy refuses before Checkout where this person may not buy or sales are closed.
 func TestUrComputePrintsRefusalCodes(t *testing.T) {
