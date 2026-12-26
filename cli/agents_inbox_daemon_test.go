@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -324,6 +325,54 @@ func TestThePersonEndsAnAgentAtWork(t *testing.T) {
 	}
 	if after, err := daemon.client().Card(ctx, "fix"); err != nil || !after.Card.IsRetired() {
 		t.Fatalf("the ended agent is in the list: %v", err)
+	}
+}
+
+// An agent that worked long and left its reminders unanswered has a summary written for it, with what the person last asked
+// of it, which the member's other agents read.
+func TestASummaryWrittenForAnAgentHasItsFacts(t *testing.T) {
+	daemon := newTestAgentsDaemon(t)
+	ctx, clock := daemon.world.ctx, daemon.world.net.Clock()
+	agent, err := daemon.harness().NewAgent(ctx, &sidecar.HarnessAgentSpec{Name: "fix", Model: computetest.ScriptedModelDefaultName})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// one long turn, then one for each reminder
+	stall := computetest.NewScriptedStall(0)
+	if err := daemon.model.Script(&computetest.ScriptedTurn{Text: []string{"On it."}, Stall: stall},
+		&computetest.ScriptedTurn{Text: []string{"Still on it."}}, &computetest.ScriptedTurn{Text: []string{"Nearly there."}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := agent.Prompt(ctx, "Look after the limiter.", nil); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-stall.Reached():
+	case <-ctx.Done():
+		t.Fatal("the turn asked its model nothing")
+	}
+	clock.Advance(time.Duration(sidecar.DefaultSkillSettings().SummaryMinutes+1) * time.Minute)
+	stall.Release()
+	if err := agent.WaitForIdle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		read, err := daemon.client().Summary(ctx, "fix")
+		if err == nil && read.Summary != nil {
+			if read.Summary.Source != sidecar.AgentSummarySourceHarness || !read.Trusted {
+				t.Fatalf("the summary: %+v", read)
+			}
+			if !strings.Contains(read.Summary.Text, "the last request: Look after the limiter.") {
+				t.Fatalf("the summary has no facts: %q", read.Summary.Text)
+			}
+			return
+		}
+		clock.Advance(time.Second)
+		select {
+		case <-ctx.Done():
+			t.Fatalf("no summary was written: %+v, %v", read, err)
+		case <-time.After(20 * time.Millisecond):
+		}
 	}
 }
 
