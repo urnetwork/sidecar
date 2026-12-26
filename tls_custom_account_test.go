@@ -949,6 +949,62 @@ func TestTlsCustomKeyChangeIntoAnotherRepoKeepsTheLocalCopy(t *testing.T) {
 	}
 }
 
+// Key repos of a change that a person confirmed, which moves the key into targetRepoId.
+type tlsCustomMovingRepos struct {
+	tlsCustomOwnRepos
+	targetRepoId Id
+}
+
+func (self tlsCustomMovingRepos) RollTarget(ctx context.Context, repoId Id) (Id, uint64, error) {
+	return self.targetRepoId, 1, nil
+}
+
+// A confirmed change that moves the key into another repo ends without the CA's answer, once the row records the next
+// key. The next pass, which nobody confirms, goes on with the key in that repo's file and makes the change, on the
+// desktop that began it and on one that has no copy; the old repo's file, which lacks the key, doesn't give it up.
+func TestTlsCustomKeyChangeIntoAnotherRepoGoesOnAtTheNextPass(t *testing.T) {
+	ctx := context.Background()
+	for _, copied := range []bool{true, false} {
+		world := newTlsCustomAccountWorld(t)
+		if _, err := world.create(); err != nil {
+			t.Fatal(err)
+		}
+		targetRepoId := NewId()
+		world.api.ops = nil
+		world.ca.keyChangeErr = context.DeadlineExceeded
+		if err := world.orderer.RollAccount(ctx, world.api.row, tlsCustomMovingRepos{targetRepoId: targetRepoId}); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatal(err)
+		}
+		next := slices.Clone(world.api.row.NextKeyThumbprint)
+		if len(next) == 0 || world.api.row.NextKeyRepoId != targetRepoId {
+			t.Fatalf("the row records no next key in the other repo: %+v", world.api.row)
+		}
+		world.ca.keyChangeErr = nil
+		if !copied {
+			delete(world.keys.locals, tlsCustomAccountTestDomain)
+		}
+		world.orderer.deps.Repos = &tlsCustomTestRepos{due: true, mayRoll: true}
+		report, err := world.orderer.RunOnce(ctx)
+		if err != nil || !slices.Equal(report.Rolled, []string{tlsCustomAccountTestDomain}) || 0 < len(world.alarms) {
+			t.Fatalf("with a copy %t: %+v, %v, alarms %q", copied, report, err, world.alarms)
+		}
+		row := world.api.row
+		if row.KeySeq != 2 || row.KeyRepoId != targetRepoId || !bytes.Equal(row.KeyThumbprint, next) || world.ca.keyChanges != 1 {
+			t.Errorf("with a copy %t: the row at key sequence %d, %d changes at the CA", copied, row.KeySeq, world.ca.keyChanges)
+		}
+		if !slices.Equal(world.api.ops, []string{TlsCustomAccountRollBegin, TlsCustomAccountRollEnd}) {
+			t.Errorf("with a copy %t: account operations %q", copied, world.api.ops)
+		}
+		file, err := ParseTlsCustomKeyFile(world.keys.files[targetRepoId], tlsCustomAccountTestDomain)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if key, _ := file.KeyFor(row); key == nil || file.Next != nil {
+			t.Errorf("with a copy %t: the other repo's file does not hold the account's key alone", copied)
+		}
+	}
+}
+
 // Key repos of this user's own, with no change due.
 type tlsCustomOwnRepos struct{}
 
