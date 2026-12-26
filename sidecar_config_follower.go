@@ -173,6 +173,9 @@ type SidecarConfigFollowerArgs struct {
 	PrepareStoreJoin func() (start func() error, err error)
 	// The host's already-built key and file clients for HeadCheck. It reads from memory and does no I/O.
 	HeadCheckClients func() (*GkmGroupClient, *EvsClient)
+	// Hosts the network's approval gate for as long as the follower stands (approval_host.go), on a host with nothing else
+	// that does: a phone's, a Mac's or a full page's own core.
+	HostApprovals bool
 }
 
 // One network's config follower on its Sidecar (the file's comment).
@@ -1245,6 +1248,12 @@ func (self *SidecarConfigFollower) stand(networkId Id, sidecarId Id, client *Con
 	}); ok {
 		removeAuthority = host.installForwardingSources(client, removeAuthority)
 	}
+	serveApprovals := func() {}
+	if host, ok := any(self).(interface {
+		hostApprovals(*AclEngine, *ConfigClient, func()) (func(), func())
+	}); ok && self.args.HostApprovals {
+		removeAuthority, serveApprovals = host.hostApprovals(engine, client, removeAuthority)
+	}
 	kept := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -1267,6 +1276,7 @@ func (self *SidecarConfigFollower) stand(networkId Id, sidecarId Id, client *Con
 		}
 	}
 	if self.moveTo(SidecarConfigFollowerStanding, "") {
+		go serveApprovals()
 		self.sidecar.memberReplicaChanged()
 		if storageJoinFollowerStanding != nil {
 			storageJoinFollowerStanding(self.sidecar)

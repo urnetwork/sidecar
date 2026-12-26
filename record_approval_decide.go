@@ -178,6 +178,9 @@ type SidecarRequestDecision struct {
 	// approves every event as shown, every switch on; a list approves those alone, and an empty one, which approves
 	// none, is refused. Any other kind, and a denial, take none (ErrApprovalSelected).
 	Selected []uint32
+	// Decides only a request that this device filed itself: any other is refused (ErrSidecarApprovalNotEligible), as
+	// this device's own key would answer it, and the caller's page asks for the presence that an own one takes.
+	OwnRequest bool
 	// The verified request entry an open page showed, when the caller is the page.
 	pageEntry *pageApprovalEntryRef
 }
@@ -617,6 +620,9 @@ func (self *ApprovalApprover) Decide(ctx context.Context, approvalId Id, decisio
 	request := waiting.Request
 	if decision.RequestSha256 != request.Sha256Hex() {
 		return ErrApprovalNotShown
+	}
+	if decision.OwnRequest && recordIdOf(request.Request.GetRequesterSidecarId()) != identity.SidecarId {
+		return fmt.Errorf("%w: another device filed the request", ErrSidecarApprovalNotEligible)
 	}
 	channel, decisions := self.channel(waiting, identity, own)
 	asks := channel == ApprovalChannelUnlock || self.asksKey(channel)

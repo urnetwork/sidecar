@@ -535,21 +535,31 @@ func (self *AclGrantFiler) Lookup(ctx context.Context, canonical []byte, effectK
 // Registers the grant component's Lookup for the kinds whose action activates a grant: bridge_forward, socket_listen
 // and tls_publish. The answer removes them.
 func (self *AclGrantFiler) Register() func() {
-	removes := []func(){}
-	for _, kind := range []SidecarActionKind{SidecarActionForward, SidecarActionListen, SidecarActionPublish} {
+	removes := []func(){self.registerRequested()}
+	for _, kind := range []SidecarActionKind{SidecarActionListen, SidecarActionPublish} {
 		removes = append(removes, self.sidecar.RegisterEffectLookup(kind, self.Lookup))
 	}
-	removes = append(removes, self.sidecar.RegisterEffectLookup(SidecarActionAccessRequest, func(ctx context.Context, canonical, key []byte) (*SidecarOutcome, error) {
+	return func() {
+		for _, remove := range removes {
+			remove()
+		}
+	}
+}
+
+// Register for the kinds that no component of their own registers: a forward, and the request to manage a device's
+// agents.
+func (self *AclGrantFiler) registerRequested() func() {
+	removeForward := self.sidecar.RegisterEffectLookup(SidecarActionForward, self.Lookup)
+	removeAccess := self.sidecar.RegisterEffectLookup(SidecarActionAccessRequest, func(ctx context.Context, canonical, key []byte) (*SidecarOutcome, error) {
 		action, err := ParseStoredCanonicalAction(canonical)
 		if err != nil || action.Action.GetVersion() != canonicalActionVersionHarnessGrant {
 			return &SidecarOutcome{State: ApprovalOutcomeUncertain}, nil
 		}
 		return self.Lookup(ctx, canonical, key)
-	}))
+	})
 	return func() {
-		for _, remove := range removes {
-			remove()
-		}
+		removeForward()
+		removeAccess()
 	}
 }
 

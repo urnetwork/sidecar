@@ -72,6 +72,8 @@ type AclPublishedName struct {
 	VisitorPays protocol.AclVisitorPays
 	// Every rule any publisher's reading took, in rule order.
 	GrantIds [][]byte
+	// Every sidecar whose reading takes it, in the state's order. The system publish's are left out.
+	Publishers []Id
 	// When the last of those rules ends, ms since the epoch; 0 for none.
 	ExpiresMs int64
 }
@@ -196,6 +198,7 @@ func (self *AclState) publishedName(publishers []aclResolved, socketName string,
 		if ruleBits == nil {
 			ruleBits = make(aclBits, self.ruleWordCount)
 		}
+		name.Publishers = append(name.Publishers, resolved.subject.Id)
 		self.publishClassRules(resolved, socketName, host, nowMs, rules.class, true, func(rule *aclRule) {
 			ruleBits.set(rule.index)
 		})
