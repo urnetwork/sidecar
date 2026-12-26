@@ -14,12 +14,19 @@
 //	forward      a container's packets only from its own address, never IPv6, never to TCP 25, and only into the tun,
 //	             under direct to the host interfaces too, never into another container's veth; replies back to it, and
 //	             nothing else for being part of an open connection, so a connection that direct let out ends with
-//	             direct. The policy drops the rest
+//	             direct. In every mode what a container sends past the tun never goes to an address inside the
+//	             provider (enclaveFirewallInsidePrefixes): its metadata service, and with it the launch data and the
+//	             machine's own account, is no internet. The interface decides, so the network's own addresses, which go
+//	             by the tun, are the bridge's to judge even where they lie in the same ranges. The policy drops the
+//	             rest
 //	output       loopback; TCP 25 refused on every other interface in every mode, beside the providers' own rule; the
 //	             tun; each admitted veth; the daemon's own marked transport, the mark connect puts on every socket of
 //	             the daemon's (connect, api, evs, the broker), which ur tun's policy rule keeps off the tun; DHCP's
-//	             requests and IPv6's neighbor discovery; and under direct alone everything else. The policy drops the
-//	             rest, so no process routes around the tun
+//	             requests and IPv6's neighbor discovery; and under direct alone everything else but what is inside the
+//	             provider, of either family, so no program of the daemon's can be led there for an agent. The marked
+//	             transport may go there: the boot reads its launch and the host's resolver there, and the one marked
+//	             dial that a caller names an address for checks it first (oauth_egress_direct.go, EgressAddressCheck).
+//	             The policy drops the rest, so no process routes around the tun
 //	postrouting  a container's traffic leaving by any interface but its own veth takes that interface's address
 //	             (masquerade), so the overlay sees the enclave's own /32 and, under direct, the provider's network the
 //	             host's address
@@ -63,7 +70,8 @@ const (
 	EnclaveEgressExits EnclaveEgressMode = "exits"
 	// No internet: the overlay alone.
 	EnclaveEgressNone EnclaveEgressMode = "none"
-	// Default egress off: the provider's own network carries what the overlay does not (§16.3's kind 20).
+	// Default egress off: what the overlay does not carry goes to the internet from the machine's own address, by the
+	// provider's network and never to what is inside it (§16.3's kind 20).
 	EnclaveEgressDirect EnclaveEgressMode = "direct"
 )
 
@@ -84,6 +92,18 @@ const (
 // The interface names nft takes in a rule as this file writes them: letters, digits and . _ -, which need no escape
 // inside its quotes.
 var enclaveFirewallInterfaceName = &lazyRegexp{expression: `^[A-Za-z0-9][A-Za-z0-9._-]*$`}
+
+// What is no internet, though a provider's network answers there: the special-purpose ranges, link-local with its
+// metadata service among them, and Azure's platform address, which is formally a public one. Each sorted as nft lists a
+// set, which writes 224.0.0.0/4 and 240.0.0.0/4 as one, and no two of them touch: a set that reads back otherwise fails
+// the firewall. IPv6's are the daemon's alone, since a container has no IPv6.
+var (
+	enclaveFirewallInsidePrefixes = []string{
+		"0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "168.63.129.16", "169.254.0.0/16", "172.16.0.0/12",
+		"192.0.0.0/24", "192.168.0.0/16", "198.18.0.0/15", "224.0.0.0/3",
+	}
+	enclaveFirewallInsideIpv6Prefixes = []string{"64:ff9b::/96", "fc00::/7", "fe80::/10", "ff00::/8"}
+)
 
 var (
 	// A plan the firewall cannot render: no tun, an interface name nft cannot take as written, a mark of 0, or a
@@ -131,7 +151,7 @@ func DefaultEnclaveFirewallSettings() *EnclaveFirewallSettings {
 type EnclaveFirewallPlan struct {
 	// ur tun's device, by name, which need not exist yet: a rule names an interface by its name.
 	TunInterface string
-	// The mode the daemon applies: direct opens the host interfaces to everything but TCP 25; the other three are one
+	// The mode the daemon applies: direct opens the host interfaces to the internet, TCP 25 aside; the other three are one
 	// table, their difference being ur tun's routes (enclave_egress.go).
 	Mode EnclaveEgressMode
 	// The containers whose veths the table admits, in admission order.
@@ -204,6 +224,7 @@ func EnclaveFirewallRuleset(plan *EnclaveFirewallPlan, settings *EnclaveFirewall
 	}
 	tun := quote(plan.TunInterface)
 	mark := fmt.Sprintf("0x%08x", settings.TransportMark)
+	inside := "{ " + strings.Join(enclaveFirewallInsidePrefixes, ", ") + " }"
 	var out strings.Builder
 	line := func(depth int, format string, args ...any) {
 		out.WriteString(strings.Repeat("\t", depth))
@@ -238,6 +259,7 @@ func EnclaveFirewallRuleset(plan *EnclaveFirewallPlan, settings *EnclaveFirewall
 			veth := quote(network.HostInterface)
 			line(2, "iifname %s ip saddr != %s drop", veth, network.ContainerAddress)
 			line(2, "iifname %s meta nfproto ipv6 drop", veth)
+			line(2, "iifname %s oifname != %s ip daddr %s drop", veth, tun, inside)
 		}
 		line(2, "tcp dport %d drop", enclaveFirewallSmtpPort)
 		for _, network := range plan.Containers {
@@ -269,6 +291,8 @@ func EnclaveFirewallRuleset(plan *EnclaveFirewallPlan, settings *EnclaveFirewall
 		line(2, "udp sport %d udp dport %d accept", enclaveFirewallDhcpClientPort, enclaveFirewallDhcpServerPort)
 		line(2, "icmpv6 type { nd-router-solicit, nd-neighbor-solicit, nd-neighbor-advert } accept")
 		if plan.Mode == EnclaveEgressDirect {
+			line(2, "ip daddr %s drop", inside)
+			line(2, "ip6 daddr { %s } drop", strings.Join(enclaveFirewallInsideIpv6Prefixes, ", "))
 			line(2, "accept")
 		}
 	})

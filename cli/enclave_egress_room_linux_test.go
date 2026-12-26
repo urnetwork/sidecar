@@ -21,6 +21,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -41,6 +42,9 @@ const (
 	testUrRoomPeer    = "100.70.1.2:9000"
 	testUrRoomOutside = "198.51.100.7:9000"
 )
+
+// What a provider's network answers on inside: its metadata service, one of its private addresses and Azure's platform.
+var testUrRoomInside = []string{"169.254.169.254:80", "10.9.8.7:9000", "168.63.129.16:80"}
 
 // A peer that answers each UDP packet with who it is.
 type testUrRoomLink struct {
@@ -160,7 +164,8 @@ func TestUrEnclaveEgressInTheRoom(t *testing.T) {
 		"netns add provider", "netns add agents",
 		"link add up0 type veth peer name out0 netns provider",
 		"addr add 192.0.2.10/24 dev up0", "link set up0 up", "route add default via 192.0.2.1",
-		"-n provider addr add 192.0.2.1/24 dev out0", "-n provider addr add 198.51.100.7/32 dev out0", "-n provider link set out0 up",
+		"-n provider addr add 192.0.2.1/24 dev out0", "-n provider link set out0 up", "-n provider addr add 198.51.100.7/32 dev out0",
+		"-n provider addr add 169.254.169.254/32 dev out0", "-n provider addr add 10.9.8.7/32 dev out0", "-n provider addr add 168.63.129.16/32 dev out0",
 		"link add ve-ur-agents type veth peer name host0 netns agents",
 		"addr add 10.88.0.1/30 dev ve-ur-agents", "link set ve-ur-agents up",
 		"-n agents addr add 10.88.0.2/30 dev host0", "-n agents link set host0 up", "-n agents route add default via 10.88.0.1",
@@ -173,24 +178,26 @@ func TestUrEnclaveEgressInTheRoom(t *testing.T) {
 	if err := os.WriteFile("/proc/sys/net/ipv4/conf/ve-ur-agents/forwarding", []byte("1"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	var provider net.PacketConn
-	if err := inTestUrRoom("provider", func() (err error) {
-		provider, err = net.ListenPacket("udp4", testUrRoomOutside)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	defer provider.Close()
-	go func() {
-		asked := make([]byte, 64)
-		for {
-			_, from, err := provider.ReadFrom(asked)
-			if err != nil {
-				return
-			}
-			provider.WriteTo([]byte(testUrRoomProvider), from)
+	for _, address := range append([]string{testUrRoomOutside}, testUrRoomInside...) {
+		var provider net.PacketConn
+		if err := inTestUrRoom("provider", func() (err error) {
+			provider, err = net.ListenPacket("udp4", address)
+			return err
+		}); err != nil {
+			t.Fatal(err)
 		}
-	}()
+		t.Cleanup(func() { provider.Close() })
+		go func() {
+			asked := make([]byte, 64)
+			for {
+				_, from, err := provider.ReadFrom(asked)
+				if err != nil {
+					return
+				}
+				provider.WriteTo([]byte(testUrRoomProvider), from)
+			}
+		}()
+	}
 
 	firewall := sidecar.NewEnclaveHostFirewall(nil)
 	if err := firewall.Install(ctx, &sidecar.EnclaveFirewallPlan{TunInterface: tunInterface, Mode: sidecar.EnclaveEgressNone}); err != nil {
@@ -286,6 +293,34 @@ func TestUrEnclaveEgressInTheRoom(t *testing.T) {
 				}
 			}
 			open[space] = flow
+			// under auto and exits the tun takes them, whose exit is no part of this test; past it nobody answers
+			for _, address := range testUrRoomInside {
+				if who := openTestUrRoomFlow(t, space, address).answers(); who == testUrRoomProvider || who != "" && step.outside == testUrRoomProvider {
+					t.Errorf("%s: from %q the provider's %s is answered by %q", at, space, address, who)
+				}
+			}
+		}
+		// they are there all the while: the daemon's own transport, which carries its mark, is answered
+		if who := testUrRoomMarked(t, testUrRoomInside[0]).answers(); who != testUrRoomProvider {
+			t.Errorf("%s: the marked transport is answered by %q", at, who)
 		}
 	}
+}
+
+// A flow of the daemon's own transport.
+func testUrRoomMarked(t *testing.T, address string) *testUrRoomFlow {
+	t.Helper()
+	dialer := &net.Dialer{Control: func(_ string, _ string, conn syscall.RawConn) error {
+		var markErr error
+		err := conn.Control(func(fd uintptr) {
+			markErr = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_MARK, int(sidecar.DefaultEnclaveFirewallSettings().TransportMark))
+		})
+		return errors.Join(err, markErr)
+	}}
+	conn, err := dialer.DialContext(t.Context(), "udp4", address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	return &testUrRoomFlow{conn: conn}
 }
