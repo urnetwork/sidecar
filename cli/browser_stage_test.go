@@ -95,6 +95,8 @@ func TestStagedBrowserMemberServices(t *testing.T) {
 		case <-ctx.Done():
 			t.Fatalf("the vault takes no captures: %v", err)
 		case <-time.After(100 * time.Millisecond):
+			// that look is planned by the network's clock, which nobody else moves before a browser comes
+			world.Clock().AdvanceTo(time.Now())
 		}
 	}
 	note := "The first signed note in this browser fixture."
