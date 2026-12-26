@@ -776,10 +776,18 @@ func (self *EvsClient) holdsNoLeaf() bool {
 }
 
 // Waits for this sidecar's generation 1 of repoId, the wrap the member device that forms the group stages to it:
-// asked again after each wait, at most waitCount times, then ErrEvsRepoKeying with what gkm answered, the
-// repo left keying for a CreateRepo with ResumeRepoId.
+// looked for as the key client takes a generation of the repo, which gkm's hint brings, and asked again after each
+// wait, at most waitCount times, then ErrEvsRepoKeying with what gkm answered, the repo left keying for a CreateRepo with
+// ResumeRepoId.
 func (self *EvsClient) awaitFirstGeneration(ctx context.Context, repoId Id, wait time.Duration, waitCount int) error {
-	for waits := 0; ; waits += 1 {
+	keys, tells := self.args.Gkm.(gkmRepoKeyHolder)
+	var waited <-chan time.Time
+	for waits := 0; ; {
+		var taken <-chan struct{}
+		if tells {
+			// armed before the look, so a generation taken between them wakes the wait
+			_, taken = keys.RepoKeyHeld(repoId)
+		}
 		key, err := self.args.Gkm.CurrentRepoKey(ctx, repoId)
 		if err == nil && key != nil {
 			return nil
@@ -787,10 +795,16 @@ func (self *EvsClient) awaitFirstGeneration(ctx context.Context, repoId Id, wait
 		if waitCount <= waits {
 			return fmt.Errorf("%w: repo %s: %w", ErrEvsRepoKeying, repoId, err)
 		}
+		if waited == nil {
+			waited = self.clock.After(wait)
+		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-self.clock.After(wait):
+		case <-taken:
+		case <-waited:
+			waited = nil
+			waits += 1
 		}
 	}
 }

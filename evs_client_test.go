@@ -1296,6 +1296,50 @@ func TestEvsCreateRepoByAnAgentWaitsForAMemberDevicesGroup(t *testing.T) {
 	}
 }
 
+// A clock whose waits never end: what goes on goes on for another reason.
+type evsTestStillClock struct {
+	*evsTestClock
+}
+
+func (self *evsTestStillClock) After(timeout time.Duration) <-chan time.Time {
+	return nil
+}
+
+// A sidecar with no leaf activates the repo it creates as it takes generation 1, which gkm's hint brings, and not at the
+// next time it would have asked: no wait of its clock ends here. An enclave's first agent stood 2 s for nothing (HIMP-7).
+func TestEvsCreateRepoByAnAgentActivatesAsItTakesTheKey(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	routes := []string{}
+	handler := http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		routes = append(routes, request.Method+" "+request.URL.Path)
+		writer.WriteHeader(http.StatusOK)
+	})
+	test := newEvsTestClient(t, handler, newEvsTestStore(t))
+	identity := test.client.args.Identity()
+	view := &evsTestAgentView{row: &bridge.SidecarRow{SidecarId: identity.SidecarId.Bytes(), TagIds: [][]byte{evsTestId("tag").Bytes()}}}
+	test.client.args.Config = func() GkmAuthView { return view }
+	keys := newEvsTestFirstKeyGkm()
+	test.client.args.Gkm, test.client.clock = keys, &evsTestStillClock{evsTestClock: test.clock}
+	created := make(chan error, 1)
+	go func() {
+		_, err := test.client.CreateRepo(ctx, &EvsCreateRepoArgs{Kind: protocol.RepoKind_REPO_KIND_GENERAL})
+		created <- err
+	}()
+	select {
+	case <-keys.asked:
+	case err := <-created:
+		t.Fatalf("the create ended before any device formed the group: %v", err)
+	}
+	keys.take()
+	if err := <-created; err != nil {
+		t.Fatalf("the create as the key came: %v", err)
+	}
+	if len(routes) != 2 || !strings.HasSuffix(routes[1], "/activate") {
+		t.Errorf("routes %v", routes)
+	}
+}
+
 // An agents' enclave's gkm client in KeyDelivery mode, in which a tagged sidecar forms its own repos' groups.
 type evsTestDeliveryGkm struct {
 	evsTestAgentGkm
