@@ -110,7 +110,13 @@ func (self *testIsland) evs() *sidecar.EvsClient {
 
 func (self *testIsland) until(what string, is func() bool) {
 	self.t.Helper()
+	said := ""
 	for !is() {
+		// a wait can be minutes long, and a run that is cut in it should have said why it waits
+		if self.lastErr != nil && self.lastErr.Error() != said {
+			said = self.lastErr.Error()
+			self.t.Logf("waits until %s: %s", what, said)
+		}
 		select {
 		case <-self.ctx.Done():
 			config := any("reads no log")
