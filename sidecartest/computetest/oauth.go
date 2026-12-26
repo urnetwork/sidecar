@@ -1151,6 +1151,20 @@ func (self *FakeOauthIssuer) AddClient(args *FakeOauthClientArgs) error {
 	return nil
 }
 
+// The company gives the client another secret, and the one before opens nothing any more.
+func (self *FakeOauthIssuer) ChangeSecret(clientId string, secret string) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	client, ok := self.clients[clientId]
+	if !ok || client.args.Secret == "" || secret == "" {
+		return fmt.Errorf("%w: a client with a secret, and another one", ErrFakeOauthArgs)
+	}
+	changed := *client
+	changed.args.Secret = secret
+	self.clients[clientId] = &changed
+	return nil
+}
+
 // The first client registered for platform: the mode's own (google's desktop, ios and android, microsoft's and
 // strict's any).
 func (self *FakeOauthIssuer) Client(platform FakeOauthPlatform) (*FakeOauthClientArgs, bool) {
