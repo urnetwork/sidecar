@@ -100,6 +100,14 @@ func (self *templateTestRunWork) Fix(ctx context.Context, request ProgramTemplat
 		if request.Attempt == 1 {
 			return nil, &templateUnreadWork{reason: "The checkout has more than 5 files, the most a template reads: out/a.o is past it."}
 		}
+	case "open then unread", "worse then unread":
+		if request.Attempt == 3 {
+			return nil, &templateUnreadWork{reason: "The checkout has more than 5 files, the most a template reads: out/a.o is past it."}
+		}
+		if self.mode == "open then unread" {
+			return nil, &templateOpenWork{open: "step 1 is open", reason: "Step 1 has no file."}
+		}
+		tree["api/user.go"] = "worse"
 	case "revoke":
 		self.revoked = true
 	}
@@ -199,6 +207,26 @@ func testProgramTemplateRepair(t *testing.T, mode string) {
 	case "revoke":
 		if !errors.Is(err, ErrProgramStandingNotCovered) {
 			t.Fatal(mode, "revocation ignored")
+		}
+	}
+}
+
+// A run whose last attempt left work no check can read ends without the open step or the failed check of the attempts
+// before it, which say nothing of that work.
+func TestProgramTemplateRunEndsWithItsLastAttempt(t *testing.T) {
+	for _, mode := range []string{"open then unread", "worse then unread"} {
+		run, work := testTemplateRepair(mode)
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		result, err := run.run(ctx)
+		cancel()
+		if err == nil || result == nil || result.tree != nil || len(work.requests) != 3 || len(result.failures) != 3 {
+			t.Fatalf("%s: %d attempts, %+v, %v", mode, len(work.requests), result, err)
+		}
+		if err.Error() != "Check failed: "+strings.Join(result.failures, "\n") {
+			t.Errorf("%s: the run ends with %q", mode, err)
+		}
+		if outcome := templateRunOutcome("Guardrails", result, err); outcome.State != ProgramTemplateRunFailed || outcome.Words != "Guardrails: none of 3 attempts passed; nothing was pushed" {
+			t.Errorf("%s: its result is %+v", mode, outcome)
 		}
 	}
 }
