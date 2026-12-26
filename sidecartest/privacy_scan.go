@@ -168,6 +168,8 @@ type privacyMatcher struct {
 	scanCount int
 	// how much the scans read of items, and how much more they were given that they had read before
 	readByteCount, repeatedByteCount atomic.Int64
+	// how much they read of the views that items opened
+	viewReadByteCount atomic.Int64
 }
 
 // A matcher for needles, leaving out the patterns of withoutForms, which only a mutant sets. A forbidden
@@ -245,14 +247,17 @@ func (self *privacyMatcher) pattern(prefilter *privacyPrefilter, place uint32) *
 	return pattern
 }
 
-// Each pattern found in view at a start offset in [from, to), with view's offset in its source.
-func (self *privacyMatcher) scanRange(view []byte, from int, to int, emit func(pattern *privacyPattern, offset int)) {
+// Each pattern found in view at a start offset in [from, to), with view's offset in its source. bare says that not even
+// a pattern's first privacyValueMinByteCount bytes stand at one of these offsets; a mail forward code has no such first
+// bytes, so nothing is bare where one is looked for.
+func (self *privacyMatcher) scanRange(view []byte, from int, to int, emit func(pattern *privacyPattern, offset int)) (bare bool) {
 	to = min(to, len(view)-privacyValueMinByteCount+1)
+	bare = len(self.mailForwardCodes) == 0
 	for _, needle := range self.mailForwardCodes {
 		scanMailForwardCodeFields(view, from, to, needle, emit)
 	}
 	if to <= from {
-		return
+		return bare
 	}
 	// one pass over gigabytes, in a test's build that inlines no call: the filters' own steps (privacyKeyHash, mayHold)
 	// are written out, and the 8 bytes at an offset are those at the one before with one more
@@ -271,6 +276,7 @@ func (self *privacyMatcher) scanRange(view []byte, from int, to int, emit func(p
 		foldedSet := uint64(1)<<(foldedHash>>34&63) | 1<<(foldedHash>>28&63) | 1<<(foldedHash>>22&63)
 		if exactWords[hash>>exactShift]&set == set {
 			for _, place := range self.exact.places(key, hash) {
+				bare = false
 				if pattern := self.pattern(self.exact, place); bytes.HasPrefix(view[from+index:], pattern.body) {
 					emit(pattern, from+index)
 				}
@@ -278,12 +284,14 @@ func (self *privacyMatcher) scanRange(view []byte, from int, to int, emit func(p
 		}
 		if foldedWords[foldedHash>>foldedShift]&foldedSet == foldedSet {
 			for _, place := range self.folded.places(folded, foldedHash) {
+				bare = false
 				if pattern := self.pattern(self.folded, place); hasPrefixFolded(view[from+index:], pattern.body) {
 					emit(pattern, from+index)
 				}
 			}
 		}
 	}
+	return bare
 }
 
 // The bytes the items being read may have together.
@@ -380,7 +388,7 @@ func (self *privacyMatcher) scanItem(item *PrivacyItem, probeByteCount int64, lo
 			findings = append(findings, &PrivacyFinding{Needle: item.Name, NeedleKind: privacyNeedleRefused, Class: item.Class, Source: item.Name, Form: "reading the item failed, so the rest of it was not read: " + err.Error()})
 		}
 		if head != nil {
-			self.scanViews(head, 1, nil, emit)
+			self.scanViews(head, false, 1, nil, emit)
 		}
 		return findings
 	}
@@ -388,30 +396,33 @@ func (self *privacyMatcher) scanItem(item *PrivacyItem, probeByteCount int64, lo
 		buffer := privacyChunkedBuffers.Get().(*[]byte)
 		defer privacyChunkedBuffers.Put(buffer)
 		*buffer = item.chunked.bytes(*buffer)
-		self.scanChunked(item.chunked, *buffer, emit(nil))
-		self.scanViews(*buffer, 1, nil, emit)
+		bare := self.scanChunked(item.chunked, *buffer, emit(nil))
+		self.scanViews(*buffer, bare, 1, nil, emit)
 		return findings
 	}
 	body := item.heldBody()
 	self.readByteCount.Add(int64(len(body)))
-	self.scanView(&privacyView{body: body}, 0, nil, emit)
+	self.scanView(&privacyView{body: body}, false, 0, nil, emit)
 	return findings
 }
 
 // What a body held by its chunks is put together in, taken again by the next.
 var privacyChunkedBuffers = sync.Pool{New: func() any { return &[]byte{} }}
 
-// body, which chunked holds, but for the chunks that were read before what follows them here, and held nothing.
-func (self *privacyMatcher) scanChunked(chunked *privacyChunkedBody, body []byte, found func(pattern *privacyPattern, offset int64)) {
+// body, which chunked holds, but for the chunks that were read before what follows them here, and held nothing. bare is
+// scanRange's of all of body, those chunks too.
+func (self *privacyMatcher) scanChunked(chunked *privacyChunkedBody, body []byte, found func(pattern *privacyPattern, offset int64)) (bare bool) {
 	after := max(self.maxByteCount-1, privacyValueMinByteCount-1)
 	clean, readByteCount := []privacyChunkWindow{}, 0
-	for _, window := range self.clean.unread(chunked, after) {
+	unread, bare := self.clean.unread(chunked, after)
+	for _, window := range unread {
 		held := true
 		view := body[window.at:min(len(body), window.at+window.byteCount+after)]
-		self.scanRange(view, 0, window.byteCount, func(pattern *privacyPattern, offset int) {
+		window.bare = self.scanRange(view, 0, window.byteCount, func(pattern *privacyPattern, offset int) {
 			held = false
 			found(pattern, int64(window.at+offset))
 		})
+		bare = bare && window.bare
 		if held {
 			clean = append(clean, window)
 		}
@@ -420,35 +431,49 @@ func (self *privacyMatcher) scanChunked(chunked *privacyChunkedBody, body []byte
 	self.clean.addWindows(clean)
 	self.readByteCount.Add(int64(readByteCount))
 	self.repeatedByteCount.Add(int64(len(body) - readByteCount))
+	return bare
 }
 
-// view itself, or what is around its escapes, then each view it opens, to the decode settings' depth.
-func (self *privacyMatcher) scanView(view *privacyView, depth int, views []string, emit func(views []string) func(pattern *privacyPattern, offset int64)) {
+// view itself, or what is around its escapes, then each view it opens, to the decode settings' depth. bare says that the
+// body view was opened from is bare (scanRange).
+func (self *privacyMatcher) scanView(view *privacyView, bare bool, depth int, views []string, emit func(views []string) func(pattern *privacyPattern, offset int64)) {
 	found := emit(views)
 	after := max(self.maxByteCount-1, privacyValueMinByteCount-1)
-	scan := func(from int, to int) {
-		self.scanRange(view.body[:min(len(view.body), to+after)], from, to, func(pattern *privacyPattern, offset int) {
+	scan := func(from int, to int) bool {
+		if 0 < depth {
+			self.viewReadByteCount.Add(int64(to - from))
+		}
+		return self.scanRange(view.body[:min(len(view.body), to+after)], from, to, func(pattern *privacyPattern, offset int) {
 			found(pattern, int64(offset))
 		})
 	}
+	// how long before an escape what holds it may start: all of the longest pattern. Where the body that view was opened
+	// from is bare, only a pattern's first bytes: any that hold no escape stand in that body too, where there are none. A
+	// server's log is random bytes with an escape every few tens of KB, and a case's longest key takes many KB in some of
+	// its forms, so each of the views would be read in large part again.
+	before := self.maxByteCount - 1
+	if bare {
+		before = privacyValueMinByteCount - 1
+	}
 	if view.changes == nil {
-		scan(0, len(view.body))
+		bare = scan(0, len(view.body))
 	}
 	to := 0
 	for _, at := range view.changes {
 		// all that may hold the byte there, or run over the break before it
-		scan(max(to, at-self.maxByteCount+1), at+1)
+		bare = scan(max(to, at-before), at+1) && bare
 		to = at + 1
 	}
-	self.scanViews(view.body, depth+1, views, emit)
+	self.scanViews(view.body, bare, depth+1, views, emit)
 }
 
-func (self *privacyMatcher) scanViews(view []byte, depth int, views []string, emit func(views []string) func(pattern *privacyPattern, offset int64)) {
+// Each view that view opens. bare is scanRange's of all of view, false where that is not known.
+func (self *privacyMatcher) scanViews(view []byte, bare bool, depth int, views []string, emit func(views []string) func(pattern *privacyPattern, offset int64)) {
 	if self.decode.MaxDepth < depth {
 		return
 	}
 	openPrivacyViews(view, self.decode, func(opened *privacyView) {
-		self.scanView(opened, depth, append(append([]string{}, views...), opened.name), emit)
+		self.scanView(opened, bare, depth, append(append([]string{}, views...), opened.name), emit)
 	})
 }
 
