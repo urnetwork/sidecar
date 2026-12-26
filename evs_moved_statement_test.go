@@ -81,6 +81,29 @@ func TestEvsMovedVerifiesTheSignedPinAfterAdminRemoval(t *testing.T) {
 	if _, err := VerifyEvsMoved(current, boundary, world.repoId, world.refId); !errors.Is(err, ErrGkmAuthNotRetained) {
 		t.Fatalf("a pruned authorization pin: %v", err)
 	}
+	// a device that joined at a later base takes it from a signer that is an admin still, under its own key alone
+	joined := newEvsTestWorld(t)
+	joined.repoId, joined.config.repo = world.repoId, historical.repo
+	joined.config.pinVersion, joined.config.atErr = 2, ErrGkmAuthNotRetained
+	joined.config.identityKeys, joined.config.rows = historical.identityKeys, historical.rows
+	if _, err := VerifyEvsMoved(joined.config, boundary, world.repoId, world.refId); err != nil {
+		t.Fatalf("a standing admin's boundary at a pruned pin: %v", err)
+	}
+	impostor := newEvsTestSigner("impostor")
+	forged, err := SignEvsMoved((&evsTestSigner{sidecarId: admin.sidecarId, privateKey: impostor.privateKey}).sign, args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := VerifyEvsMoved(joined.config, forged, world.repoId, world.refId); !errors.Is(err, ErrEvsStatementRefused) {
+		t.Fatalf("a forged boundary at a pruned pin: %v", err)
+	}
+	stranger, err := SignEvsMoved(impostor.sign, args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := VerifyEvsMoved(joined.config, stranger, world.repoId, world.refId); !errors.Is(err, ErrEvsStatementRefused) {
+		t.Fatalf("a stranger's boundary at a pruned pin: %v", err)
+	}
 	current.atErr = nil
 	args.Auth.Chain[0] ^= 1
 	fork, err := SignEvsMoved(admin.sign, args)

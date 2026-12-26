@@ -256,8 +256,14 @@ func gkmParseGroupForm(state GkmAuthView, repoId Id, signed *bridge.Signed) (*gk
 		}
 	}
 	if moved != nil {
-		state, err = gkmMovedFormAuth(state, form.auth)
-		if err != nil {
+		at, err := gkmMovedFormAuth(state, form.auth)
+		switch {
+		case err == nil:
+			state = at
+		case errors.Is(err, ErrGkmAuthNotRetained):
+			// signed before what this device retains, as every one is to a device that joined at a later base: its signer
+			// must be allowed at the state now, where it could sign another
+		default:
 			return nil, err
 		}
 		if err := GkmFormSignerAllowed(state, repoId, signerId); err != nil {
