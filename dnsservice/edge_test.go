@@ -481,7 +481,11 @@ func TestEdgeRrlLimitsAFloodOfMalformedPackets(t *testing.T) {
 	settings.Rrl.Slip = 2
 	edge := newTestEdge(t, settings)
 	conn := edge.serveUdp(t)
-	malformed := []byte{0x12, 0x34, 0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0}
+	// one question, whose name ends inside its first label: a header alone would parse, as a message with no question
+	malformed := []byte{0x12, 0x34, 0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0, 5, 'n'}
+	if err := new(dns.Msg).Unpack(malformed); err == nil {
+		t.Fatal("the packet parses")
+	}
 
 	// two answers, then drop, slip, drop, slip
 	for range 6 {
