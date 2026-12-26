@@ -665,15 +665,12 @@ func TestRemoteCatalogHarnessStrengthUsesCurrentVerifiedPolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 	direct.Providers[0].Model("test-model-35b").HarnessStrength = HarnessStrengthWeak
-	builder := NewComputePolicyBuilder(&ComputePolicyBuilderArgs{Clock: world.clock})
-	next, err := builder.Build(&ComputePolicyBuildArgs{Previous: active, Changes: &ComputePolicyChangeSet{
+	// a policy of the tests' own, over the vectors' made-up values, which the pipeline builds for nobody
+	next := testAttestVectorNext(t, active, &ComputePolicyChangeSet{
 		Models: []*ComputePolicyModelChange{{Provider: "teetest", Model: "test-model-27b", ProviderModelId: "chute-test-0002"}},
 		Direct: direct,
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := world.policyStore.Offer(next.Document, testAttestSignAt(t, world.keys.release, ComputePolicyNamespace, next.Document, world.clock.Now())); err != nil {
+	}, world.clock.Now())
+	if _, err := world.policyStore.Offer(next, testAttestSignAt(t, world.keys.release, ComputePolicyNamespace, next, world.clock.Now())); err != nil {
 		t.Fatal(err)
 	}
 	snapshot(HarnessStrengthStrong, HarnessStrengthWeak)
