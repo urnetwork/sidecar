@@ -224,6 +224,7 @@ func (self *Sidecar) pair(ctx context.Context, childJwt string) (int64, error) {
 		ClientId:   clientId,
 		Generation: generation,
 		IssuedAt:   self.clock.Now(),
+		Browser:    previous != nil && previous.identity.Browser,
 	}, keys.identitySeed, keys.clientKeySeed)
 	if err != nil {
 		return abandon(err)

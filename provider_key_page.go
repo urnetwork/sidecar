@@ -80,8 +80,8 @@ func providerKeyPageStands(state *ConfigState, identity *SidecarIdentity, me *de
 	if me == nil || me.MemberId == nil || me.ReadOnly || identity == nil || identity.SidecarId != me.SidecarId {
 		return false
 	}
-	own := PageDeviceAdmission(state, identity, false)
-	if own == nil || own.MemberId != *me.MemberId || own.Row.GetCapabilities() != 0 {
+	own := pageMemberAdmission(state, identity)
+	if own == nil || own.MemberId != *me.MemberId {
 		return false
 	}
 	_, standing := state.standingSidecar(me.SidecarId, nowMs)

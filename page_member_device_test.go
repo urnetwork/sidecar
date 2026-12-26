@@ -203,7 +203,7 @@ func TestPageWorkerAdmittedAsMemberDevice(t *testing.T) {
 	}
 	state := approvePageMemberForTest(t, world, identity, BrowserAdmissionMemberPage)
 	own := PageDeviceAdmission(state, identity, false)
-	if own == nil || own.MemberId != world.net.ownerMemberId || own.Row.GetCapabilities() != 0 || own.Row.GetOwnerConfirmedAt() == 0 {
+	if own == nil || own.MemberId != world.net.ownerMemberId || own.Row.GetCapabilities() != configCapabilityBrowser || own.Row.GetOwnerConfirmedAt() == 0 {
 		t.Fatalf("full member row: %+v", own)
 	}
 	acl, err := state.Acl()
@@ -254,7 +254,7 @@ func TestPageWorkerCountsTowardKOfN(t *testing.T) {
 	for _, row := range []struct {
 		device testConfigDevice
 		caps   uint32
-	}{{device: page, caps: 0}, {device: legacy, caps: uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY)}} {
+	}{{device: page, caps: configCapabilityBrowser}, {device: legacy, caps: uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY)}} {
 		verdict, proposal := team.propose(team.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, team.admission(row.device, nil, false, 0, row.caps))
 		if !verdict.Accepted() || !team.cosign(team.adminB, proposal).Accepted() {
 			t.Fatalf("browser admission: %v", verdict.Refusal)

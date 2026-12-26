@@ -245,6 +245,8 @@ func (self *Sidecar) enrollMintedClient(ctx context.Context, credential *Sidecar
 		ClientId:   clientId,
 		Generation: generation,
 		IssuedAt:   self.clock.Now(),
+		// a page and a burner are browsers, and a device that was one stays one under the same identity
+		Browser: operation == bindingPage || operation == bindingBurner || previous != nil && previous.identity.Browser,
 	}, keys.identitySeed, keys.clientKeySeed)
 	if err != nil {
 		return abandon(err)

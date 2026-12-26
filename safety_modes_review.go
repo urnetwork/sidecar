@@ -166,7 +166,8 @@ func (self *SafetyApprovalSettingsReview) recordConfig(config *MemberHarnessConf
 	return nil
 }
 
-// Applies the reviewed mode to its original actor's vault. It reports whether
+// Applies the reviewed mode to its original actor's vault, in a browser Auto together with the acknowledgment of the
+// reviewed disclosure and the passkey's proof of both. It reports whether
 // the write committed, including when the scope expired before publication. withOwner may guard a local signature
 // or, when given nil, verify the opening SDK sign-in and owner without doing any network work.
 func (self *Sidecar) SetSafetyApprovalSettingsIfCurrent(ctx context.Context, args *MemberHarnessConfigUpdateArgs, review *SafetyApprovalSettingsReview, withOwner func(func() error) error) (bool, error) {
@@ -183,6 +184,10 @@ func (self *Sidecar) SetSafetyApprovalSettingsIfCurrent(ctx context.Context, arg
 		}
 	}
 	changeMode := safetyApprovalModeChange(review.target, review.store.turnsApprovalsOn)
+	turnsOnInBrowser := review.policy != nil && !review.store.turnsApprovalsOn
+	if turnsOnInBrowser {
+		changeMode = safetyApprovalTurnOnChange(review.policy.disclosure.Version())
+	}
 	return self.updateSafetyApprovalSettingsAt(ctx, review.scope, review.store, review.place, review.source.observe,
 		review.source.check, withReview, review.target,
 		func(config *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
@@ -190,7 +195,7 @@ func (self *Sidecar) SetSafetyApprovalSettingsIfCurrent(ctx context.Context, arg
 			if review.predecessor != safetyApprovalVersionOf(config) {
 				return nil, ErrSafetyApprovalSettingsChanged
 			}
-			if review.policy != nil && !safetyApprovalAcknowledged(config, review.policy.disclosure.Version()) {
+			if review.policy != nil && !turnsOnInBrowser && !safetyApprovalAcknowledged(config, review.policy.disclosure.Version()) {
 				return nil, fmt.Errorf("%w: %s", ErrDisclosureRequired, safetyApprovalDisclosureId)
 			}
 			return changeMode(config)

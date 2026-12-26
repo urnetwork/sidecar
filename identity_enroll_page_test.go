@@ -45,6 +45,9 @@ func TestPageClientRequiresMarkedTopLevelMintForOpenedNetwork(t *testing.T) {
 	if len(records) != 1 || records[0].Child || records[0].ClientId != client || world.sidecar.Admitted() {
 		t.Fatal("the bound page must be a top-level client awaiting a verified admission")
 	}
+	if !world.sidecar.Identity().Browser {
+		t.Fatal("the page doesn't say that it is a browser")
+	}
 }
 
 func TestPageRemintRestartsWithTheSameTopLevelBinding(t *testing.T) {
@@ -88,6 +91,9 @@ func TestPageRemintRestartsWithTheSameTopLevelBinding(t *testing.T) {
 	if mints != 2 || replayed.SidecarId != original.SidecarId || !bytes.Equal(replayed.IdentityPublicKey, original.IdentityPublicKey) ||
 		replayed.ClientId == original.ClientId || running.Paired() || instance.Networks()[0].Child {
 		t.Fatal("the browser lost its top-level identity or minted a third client on replay")
+	}
+	if !original.Browser || !replayed.Browser {
+		t.Fatal("the browser stopped saying that it is one")
 	}
 }
 

@@ -20,6 +20,8 @@
 // An acknowledgment or a grant has no default to fall back to: it counts where the newest counting version and every one
 // passed over hold it, so a device that took it back is still heard.
 //
+// What a browser wrote of automatic approvals with nobody behind it waits in the same way (safety_modes_proof.go).
+//
 // The standing instructions limit nothing this file could compare: the newest text that counts is used, and another one
 // of a device passed over is only shown beside it until the person says which they want. A choice that limits nothing,
 // the default model, a pick or a tier's, is passed over with the version that holds it, and the page names it as not used
@@ -75,6 +77,8 @@ const (
 	MemberSettingUnclear MemberSettingReason = "unclear"
 	// The device wrote another text, which isn't used.
 	MemberSettingOther MemberSettingReason = "other"
+	// A browser turned it on, and nothing shows that the person confirmed it with their passkey.
+	MemberSettingUnproven MemberSettingReason = "unproven"
 )
 
 // The reason in one sentence, device naming the one it came from.
@@ -90,6 +94,8 @@ func (self MemberSettingReason) Why(device string) string {
 		return "Set differently on " + device + ", which was removed, and neither value is clearly the stricter one."
 	case MemberSettingOther:
 		return "Written differently on " + device + ", which was removed."
+	case MemberSettingUnproven:
+		return "Turned on in a browser, " + device + ", without your passkey. It stays off until you turn it on yourself."
 	}
 	return ""
 }
@@ -447,7 +453,7 @@ func memberOtherSettings(reads ...*MemberHarnessConfigRead) [][]string {
 	paths := [][]string{}
 	for _, name := range harnessJsonNames(nil, reads...) {
 		switch name {
-		case memberHarnessConfigVersionKey, memberHarnessConfigPassedOverKey, memberHarnessConfigUnconfirmedKey, memberHarnessConfigOlderBelowKey:
+		case memberHarnessConfigVersionKey, memberHarnessConfigPassedOverKey, memberHarnessConfigUnconfirmedKey, memberHarnessConfigOlderBelowKey, safetyApprovalProofKey:
 		case harnessModelsKeyName, "harness", computeDisclosureAckKeyCompute:
 			for _, nested := range harnessJsonNames([]string{name}, reads...) {
 				if memberSettingOf(name+"."+nested) == nil {

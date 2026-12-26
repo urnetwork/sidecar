@@ -66,8 +66,8 @@ func (self *servicePageSealHost) self() (*deviceSealSelf, error) {
 		return nil, err
 	}
 	identity := local.currentIdentity()
-	own := PageDeviceAdmission(state, identity, false)
-	if own == nil || own.MemberId != *me.MemberId || own.Row.GetCapabilities() != 0 || identity.SidecarId != me.SidecarId {
+	own := pageMemberAdmission(state, identity)
+	if own == nil || own.MemberId != *me.MemberId || identity.SidecarId != me.SidecarId {
 		return nil, ErrDeviceSealRefused
 	}
 	now := max(state.TimeMs(), clockOrReal(local.clock).Now().UnixMilli())

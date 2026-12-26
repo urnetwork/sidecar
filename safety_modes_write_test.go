@@ -8,7 +8,8 @@ import (
 	"testing"
 )
 
-// No write of the member's config in a browser turns automatic approvals on, whatever key it is for: not the mode, not
+// No write of the member's config in a browser turns automatic approvals on without the person's proof, which only the
+// reviewed setting asks for (safety_modes_proof.go), whatever key it is for: not the mode, not
 // a config left without the key, which has the default, auto, and not the acknowledgment of their disclosure, without
 // which auto decides nothing. An app writes each of them, and a browser writes the rest.
 func TestMemberConfigWriteInABrowserTurnsNoApprovalsOn(t *testing.T) {
