@@ -231,7 +231,7 @@ func urComputeRefusalFix(code string) string {
 	case "internal":
 		return "the server failed: try again later"
 	case "sales_closed":
-		return "credits go on sale once something your network may use can spend them (Q-BAL-13)"
+		return "Not on sale right now"
 	case "own_storage":
 		return "this network's settings and files are kept on your own devices, and a plan needs them with URnetwork. Whether they can move there: ur storage migrate"
 	case "code_unknown":
