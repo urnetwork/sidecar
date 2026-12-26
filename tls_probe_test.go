@@ -37,6 +37,29 @@ var tlsProbeTestAgentUis = map[string]string{
 	"openclaw":      "<!doctype html><html><head><TITLE>OpenClaw Control</TITLE></head><body></body></html>",
 }
 
+// An ur that runs beside a Mac's app is known by what its web port asks a caller for, whose ports the app isn't told.
+func TestTlsProbeRefusesAnUrBesideIt(t *testing.T) {
+	if runtime.GOOS == "js" {
+		t.Skip("a Worker has no loopback listener: the native legs probe one")
+	}
+	realm := `Basic realm="ur"`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("WWW-Authenticate", realm)
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+	}))
+	defer server.Close()
+	recorded := []TlsProbeRefusal{}
+	args := &tlsProbeArgs{LocalAddress: server.Listener.Addr().String(), Record: func(refusal TlsProbeRefusal) { recorded = append(recorded, refusal) }}
+	if _, err := tlsProbeTarget(t.Context(), args); !errors.Is(err, ErrTlsProbeRefused) || len(recorded) != 1 || recorded[0] != TlsProbeRefusalDaemonPort {
+		t.Fatalf("%v, recorded %v", err, recorded)
+	}
+	// anybody else's password is the person's own program
+	realm = `Basic realm="my site"`
+	if result, err := tlsProbeTarget(t.Context(), args); err != nil || !result.Reachable || len(recorded) != 1 {
+		t.Fatalf("%+v, %v, recorded %v", result, err, recorded)
+	}
+}
+
 func TestTlsProbeRefusesAndRecordsAnAgentUi(t *testing.T) {
 	if len(tlsProbeFingerprints) != len(tlsProbeTestAgentUis) || tlsProbeFingerprintVersion != 1 {
 		t.Fatalf("the fingerprint table changed without its fixtures: version %d", tlsProbeFingerprintVersion)

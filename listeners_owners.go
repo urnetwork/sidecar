@@ -10,6 +10,10 @@
 //	hints    a socket whose table names a process that used it (macOS's so_last_pid) is looked for there first
 //	budget   at most OwnerScanMaxCount socket lookups a call, resuming where the last call stopped, so a machine with
 //	         many processes is covered over several dumps and no dump scans them all
+//	refused  a source that lists no process at all, as macOS's to an app in its sandbox, is not asked for its processes
+//	         again. Only this process's own sockets are found then, and for the rest what the kernel says of the one
+//	         process that its table names for the socket (kernelName). A socket it says nothing of stays unknown, and is
+//	         never "a system program"
 //	misses   a socket still unfound after a whole pass that began once it was asked for is "a system program": its
 //	         process is gone, in another PID namespace, protected, or the kernel's own
 //
@@ -33,12 +37,22 @@ type listenersOwnerSource interface {
 	name(pid int) string
 }
 
+// A source of an OS that may refuse to list processes.
+type listenersKernelSource interface {
+	// This process.
+	self() int
+	// The name of the live process pid of the user uid, empty where the kernel doesn't say it.
+	kernelName(pid int, uid uint32) string
+}
+
 // A resumable scan of one source.
 type listenersOwnerScanner struct {
 	source    listenersOwnerSource
 	superuser bool
 	euid      uint32
 	maxCount  int
+	// the source listed no process
+	refused bool
 
 	// the pass in progress: its number, its pids, the pid it is at and that pid's fds, the fd it is at
 	pass    uint64
@@ -115,6 +129,10 @@ func (self *listenersOwnerScanner) owners(sockets []*ListenersSocket, hints map[
 		delete(wanted, identity)
 		delete(self.wantedSince, identity)
 	}
+	if self.refused {
+		self.unlisted(wanted, hints, name)
+		return
+	}
 	budget := self.maxCount
 
 	// the hinted processes first, each looked through once a call
@@ -145,6 +163,12 @@ func (self *listenersOwnerScanner) owners(sockets []*ListenersSocket, hints map[
 			self.pids = self.source.pids()
 			self.pidNext = 0
 			self.fds = nil
+			if _, ok := self.source.(listenersKernelSource); ok && len(self.pids) == 0 {
+				// this process is always one
+				self.refused = true
+				self.unlisted(wanted, hints, name)
+				return
+			}
 		}
 		if self.fds == nil {
 			if len(self.pids) <= self.pidNext {
@@ -176,6 +200,31 @@ func (self *listenersOwnerScanner) owners(sockets []*ListenersSocket, hints map[
 		if len(self.fds) <= self.fdNext {
 			self.fds = nil
 			self.pidNext += 1
+		}
+	}
+}
+
+// Names what of wanted it can where the source lists no process. The table's word for a socket is the process that used
+// it last and the one it was used for: where both are one, that process holds the socket.
+func (self *listenersOwnerScanner) unlisted(wanted map[uint64][]*ListenersSocket, hints map[uint64][]int32, name func(identity uint64, pid int)) {
+	source, ok := self.source.(listenersKernelSource)
+	if !ok {
+		return
+	}
+	for _, fd := range self.source.fds(source.self()) {
+		if identity, ok := self.source.identity(source.self(), fd); ok {
+			name(identity, source.self())
+		}
+	}
+	for identity, sockets := range wanted {
+		pids := hints[identity]
+		if len(pids) == 0 || pids[0] <= 0 || slices.ContainsFunc(pids, func(pid int32) bool { return pid != pids[0] }) {
+			continue
+		}
+		for _, socket := range sockets {
+			if program := source.kernelName(int(pids[0]), socket.Uid); program != "" {
+				socket.Pid, socket.Owner, socket.Program = pids[0], ListenersOwnerProgram, program
+			}
 		}
 	}
 }

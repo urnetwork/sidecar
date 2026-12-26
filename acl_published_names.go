@@ -139,6 +139,35 @@ func (self *AclState) publishHeldElsewhere(sidecarId Id, socketName string, host
 	return elsewhere
 }
 
+// Whether another sidecar than sidecarId holds a grant that a person gave it for this very host, whatever sidecarId
+// holds itself. A rule of the policy that names the host for several devices is none.
+func (self *AclState) publishGrantedElsewhere(sidecarId Id, socketName string, host string, now time.Time) bool {
+	if self == nil {
+		return false
+	}
+	nowMs := now.UnixMilli()
+	for i := range self.sidecars {
+		if self.sidecars[i].id == sidecarId {
+			continue
+		}
+		subject := AclSidecarSubject(self.sidecars[i].id)
+		resolved := self.resolve(&subject, nowMs)
+		if resolved.deny != 0 {
+			continue
+		}
+		granted := false
+		rules := self.publishRules(&resolved, socketName, host, nowMs, false)
+		self.publishClassRules(&resolved, socketName, host, nowMs, rules.class, false, func(rule *aclRule) {
+			granted = granted || len(rule.row.GetSourceRuleId()) != 0 &&
+				(slices.Contains(rule.publicNames, host) || slices.Contains(rule.publicNames, socketName))
+		})
+		if granted {
+			return true
+		}
+	}
+	return false
+}
+
 // The hosts and ports a pass reads, each sorted and once: the file header's names.
 func (self *AclState) publishedNameCandidates(nowMs int64) (hosts []string, ports []int) {
 	hostSet := map[string]bool{}

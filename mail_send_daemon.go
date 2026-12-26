@@ -207,7 +207,8 @@ type DaemonMailDomainOutcome struct {
 	RetryAfterMillis int64 `json:"retry_after_ms"`
 	// The sending device's last write of this domain's result, in unix milliseconds; 0 for unknown.
 	UpdateTimeMillis int64 `json:"update_time_ms"`
-	// SmtpTlsLevel's number: 0 for none reached, 1 to 4 for TL1 to TL4.
+	// SmtpTlsLevel's number: 0 for none reached, 1 to 4 for TL1 to TL4. tls_refused: 4 where the person may allow the
+	// domain (SmtpDomainOutcome.TlsLevel).
 	TlsLevel uint32 `json:"tls_level"`
 	// queued, where this device sends it itself: as DaemonMailDomainCheck's, absent for not known.
 	UploadByteCount uint64 `json:"upload_byte_count,omitempty"`

@@ -281,6 +281,75 @@ func TestABrowserRefusesAPersonNobodyLetIn(t *testing.T) {
 	}
 }
 
+// Ending a person's access and giving it back is for who may remove them, stands behind the person's key each time, and
+// signs nothing.
+func TestABrowserEndsAPersonsAccessOnlyWithTheirKey(t *testing.T) {
+	world := newTestRoleWorld(t, 0, []string{"lin"}, []string{"mia", "sam"})
+	for _, test := range []struct {
+		signer string
+		name   string
+		want   error
+	}{
+		{signer: "owner", name: "sam"},
+		{signer: "owner", name: "lin"},
+		{signer: "lin", name: "sam"},
+		{signer: "mia", name: "sam", want: sidecar.ErrSidecarApprovalAuthority},
+		{signer: "lin", name: "owner", want: sidecar.ErrSidecarRoleLastOwner},
+		{signer: "owner", name: "owner", want: sidecar.ErrSidecarApprovalAuthority},
+	} {
+		for _, suspends := range []bool{true, false} {
+			plan, err := world.running(test.signer).PlanMemberSuspension(world.memberIds[test.name], testRoleAddress(test.name), suspends)
+			if !errors.Is(err, test.want) || (err == nil) != (test.want == nil) || (plan == nil) != (err != nil) {
+				t.Errorf("%s about %s: %+v, %v, want %v", test.signer, test.name, plan, err, test.want)
+			}
+		}
+	}
+	owner := world.running("owner")
+	if _, err := owner.PlanMemberSuspension(sidecar.NewId(), "new@example.com", true); !errors.Is(err, sidecar.ErrMemberPlanNoMember) {
+		t.Errorf("somebody nobody let in: %v", err)
+	}
+	ends, err := owner.PlanMemberSuspension(world.memberIds["lin"], testRoleAddress("lin"), true)
+	if err != nil || ends.Role != bridge.MemberRole_MEMBER_ROLE_ADMIN {
+		t.Fatalf("%+v, %v", ends, err)
+	}
+	returns, err := owner.PlanMemberSuspension(world.memberIds["lin"], testRoleAddress("lin"), false)
+	if err != nil || returns.Digest() == ends.Digest() {
+		t.Fatalf("the end and the return are one question: %+v, %v", returns, err)
+	}
+
+	sent, tip := 0, world.admission.Tip().GetVersion()
+	send := func(ctx context.Context) error {
+		sent += 1
+		return nil
+	}
+	asked := []sidecar.HarnessSave{}
+	testNoKey(owner, &asked)
+	for _, plan := range []*sidecar.MemberSuspension{ends, returns} {
+		if err := owner.SuspendMember(world.admission.Context(), plan, send); !errors.Is(err, sidecar.ErrSidecarActPresence) || sent != 0 {
+			t.Errorf("without the key: %v, sent %d", err, sent)
+		}
+	}
+	if len(asked) != 2 {
+		t.Errorf("asked %v", asked)
+	}
+	owner.SetHarnessSavePresence(nil)
+	if err := owner.SuspendMember(world.admission.Context(), ends, send); err != nil || sent != 1 {
+		t.Errorf("with the key: %v, sent %d", err, sent)
+	}
+	refused := errors.New("refused")
+	if err := owner.SuspendMember(world.admission.Context(), returns, func(ctx context.Context) error { return refused }); !errors.Is(err, refused) {
+		t.Errorf("the server's refusal: %v", err)
+	}
+	if world.admission.Tip().GetVersion() != tip || !world.stands("lin") {
+		t.Error("something was signed")
+	}
+	// another role than the one that was shown asks anew
+	world.change("owner", "lin", bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	if err := owner.SuspendMember(world.admission.Context(), ends, send); !errors.Is(err, sidecar.ErrMemberPlanChanged) || sent != 1 {
+		t.Errorf("after the role changed: %v, sent %d", err, sent)
+	}
+}
+
 func testInviteAsk(role bridge.MemberRole) *sidecar.MemberInviteAsk {
 	return &sidecar.MemberInviteAsk{Email: testInviteEmail, Role: role, ExpireDays: 7}
 }

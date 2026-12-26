@@ -23,11 +23,12 @@ func newTestUrSupportFollowWorld(t *testing.T, networkCount int) *testUrFollowWo
 	})
 }
 
-// settings, its support scope trying a lock another step holds again at once, up to testUrSupportScopeAttemptCount
-// times, for a host on a sidecartest clock: that clock moves only when a test moves it, so a wait on it between two
-// attempts (ScopeRetryInterval) would last until the world ends, while a status read or a keychain write holds a scope
-// lock a moment at any time.
+// settings with the release's support switch off, and with the support scope trying a lock another step holds again at
+// once, up to testUrSupportScopeAttemptCount times, for a host on a sidecartest clock: that clock moves only when a test
+// moves it, so a wait on it between two attempts (ScopeRetryInterval) would last until the world ends, while a status
+// read or a keychain write holds a scope lock a moment at any time.
 func testUrSupportScopeSettings(settings *sidecar.SidecarSettings) *sidecar.SidecarSettings {
+	settings.Support.ServiceEnabled = false
 	settings.Support.ScopeRetryInterval = 0
 	settings.Support.ScopeAttemptCount = testUrSupportScopeAttemptCount
 	return settings
