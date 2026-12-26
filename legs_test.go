@@ -483,8 +483,8 @@ func TestHttpLegPassesInAWorker(t *testing.T) {
 	if len(names) == 0 {
 		t.Fatalf("no tests listed:\n%s", listed)
 	}
-	// wasm_exec.js takes 12 KiB of arguments and environment in all
-	parts := make([][]string, 1+nameByteCount/(8*1024))
+	// wasm_exec.js takes 8 KiB of arguments and environment in all, and the parts' names aren't equally long
+	parts := make([][]string, 1+nameByteCount/(6*1024))
 	for index, name := range names {
 		parts[index%len(parts)] = append(parts[index%len(parts)], name)
 	}
