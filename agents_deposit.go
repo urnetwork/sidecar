@@ -620,6 +620,7 @@ func (self *AgentDepositWatch) pass() (*AgentIngestResult, error) {
 	for _, repoId := range repoIds {
 		self.lease(repoId)
 	}
+	testHookBarrier("agents_deposit.pass.before", place.sidecarId.String())
 	return self.client.IngestDeposits(self.ctx, self.args.Ingest)
 }
 

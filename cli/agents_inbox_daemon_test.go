@@ -1,7 +1,8 @@
 //go:build sidecar_e2e && sidecar_testhooks && !ios_extension && !sidecar_http && (darwin || linux)
 
 // Messages between agents on a daemon as ur starts it, with a scripted model: a message reaches its agent's next turn, or
-// waits until the run is open again, and starts nothing by itself (agents_harness_inbox.go, agents_upkeep.go).
+// waits until the run is open again, and starts nothing by itself (agents_harness_inbox.go, agents_upkeep.go); and one
+// from another member's agent is read where the network's rules allow its sender (agents_deposit.go).
 
 package cli
 
@@ -11,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -19,6 +21,7 @@ import (
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
+	"github.com/urnetwork/sidecar/sidecartest"
 	"github.com/urnetwork/sidecar/sidecartest/computetest"
 	"github.com/urnetwork/sidecar/sidecartest/enginenet"
 )
@@ -254,14 +257,28 @@ func TestAMessageBetweenAgentsReachesTheNextTurnAndStartsNone(t *testing.T) {
 	}
 }
 
-// Another member's agent writes to this member's, which no run reads now: the daemon reads it into the inbox by itself,
-// as another's word.
-func TestAMessageFromAnotherMembersAgentIsReadIntoTheInbox(t *testing.T) {
+// Two members' daemons in one network, an agent on each: fix is the first member's, asker the other's.
+type testAgentsMembers struct {
+	t           *testing.T
+	world       *testUrFollowWorld
+	owner       *sidecar.Sidecar
+	other       *sidecar.Sidecar
+	ownerClient *sidecar.AgentsClient
+	otherClient *sidecar.AgentsClient
+	fix         *sidecar.AgentRegistration
+}
+
+// The members' daemons, before is called ahead of the first agent.
+func newTestAgentsMembers(t *testing.T, before func(members *testAgentsMembers)) *testAgentsMembers {
+	t.Helper()
 	world, engines, pairs := newDaemonHostedReaderWorld(t, 1, true)
-	owner, other := pairs[0].writer, pairs[0].reader
-	testAgentsFileRepos(t, engines, owner)
-	testAgentsFileRepos(t, engines, other)
-	testDaemonGkmRepoReader(t, world, owner, other, testAgentsConfigRepo(t, world, owner))
+	members := &testAgentsMembers{t: t, world: world, owner: pairs[0].writer, other: pairs[0].reader}
+	testAgentsFileRepos(t, engines, members.owner)
+	testAgentsFileRepos(t, engines, members.other)
+	testDaemonGkmRepoReader(t, world, members.owner, members.other, testAgentsConfigRepo(t, world, members.owner))
+	if before != nil {
+		before(members)
+	}
 	register := func(device *sidecar.Sidecar, name string) (*sidecar.AgentsClient, *sidecar.AgentRegistration) {
 		t.Helper()
 		client, err := device.AgentsClient()
@@ -274,27 +291,50 @@ func TestAMessageFromAnotherMembersAgentIsReadIntoTheInbox(t *testing.T) {
 		}
 		return client, registration
 	}
-	ownerClient, fix := register(owner, "fix")
-	otherClient, _ := register(other, "asker")
-	if _, err := other.ConfigFollower().Client().WaitFor(world.ctx, owner.ConfigFollower().Client().Pin().GetVersion()); err != nil {
-		t.Fatal(err)
-	}
+	members.ownerClient, members.fix = register(members.owner, "fix")
+	members.otherClient, _ = register(members.other, "asker")
+	members.follow(members.other)
+	return members
+}
 
-	const body = "may I use your limiter?"
-	sent, err := otherClient.Send(world.ctx, &sidecar.AgentSendArgs{From: "asker", Body: body, ToAddress: &sidecar.AgentAddress{
-		MemberId: world.networks[0].Owner().MemberId, Name: fix.Name, RepoId: fix.InboxRepoId,
+// Waits until device reads the network's log to its end.
+func (self *testAgentsMembers) follow(device *sidecar.Sidecar) {
+	self.t.Helper()
+	if _, err := device.ConfigFollower().Client().WaitFor(self.world.ctx, self.world.networks[0].Tip().GetVersion()); err != nil {
+		self.t.Fatal(err)
+	}
+}
+
+// Asker's message to fix, left with fix's repo.
+func (self *testAgentsMembers) ask(body string) *sidecar.AgentSendResult {
+	self.t.Helper()
+	sent, err := self.otherClient.Send(self.world.ctx, &sidecar.AgentSendArgs{From: "asker", Body: body, ToAddress: &sidecar.AgentAddress{
+		MemberId: self.world.networks[0].Owner().MemberId, Name: self.fix.Name, RepoId: self.fix.InboxRepoId,
 	}})
 	if err != nil {
-		t.Fatal(err)
+		self.t.Fatal(err)
 	}
+	if sent.DepositRepoId != self.fix.InboxRepoId {
+		self.t.Fatalf("the message was left with %s", sent.DepositRepoId)
+	}
+	return sent
+}
+
+// Another member's agent writes to this member's, which no run reads now: the daemon reads it into the inbox by itself,
+// as another's word.
+func TestAMessageFromAnotherMembersAgentIsReadIntoTheInbox(t *testing.T) {
+	members := newTestAgentsMembers(t, nil)
+	world := members.world
+	const body = "may I use your limiter?"
+	sent := members.ask(body)
 	for {
-		thread, err := ownerClient.Thread(world.ctx, fix.InboxRepoId, sent.Message.Thread)
+		thread, err := members.ownerClient.Thread(world.ctx, members.fix.InboxRepoId, sent.Message.Thread)
 		if err == nil && len(thread.Messages) != 0 {
 			if len(thread.Messages) != 1 || thread.Messages[0].Message.Body != body {
 				t.Fatalf("the inbox holds %d messages", len(thread.Messages))
 			}
 			trust := thread.Messages[0].Trust
-			if !trust.Deposited || trust.Trusted() || !trust.Taints() || trust.Sender.SidecarId != other.Identity().SidecarId {
+			if !trust.Deposited || trust.Trusted() || !trust.Taints() || trust.Sender.SidecarId != members.other.Identity().SidecarId {
 				t.Fatalf("another member's message reads as %+v", trust)
 			}
 			return
@@ -306,4 +346,97 @@ func TestAMessageFromAnotherMembersAgentIsReadIntoTheInbox(t *testing.T) {
 		case <-time.After(20 * time.Millisecond):
 		}
 	}
+}
+
+// A message whose sender lost the right to send between the sending and the reading is not read: the daemon refuses it
+// for good and takes it off the repo.
+func testAgentsLateRefusal(t *testing.T, lose func(members *testAgentsMembers)) {
+	var barriers *sidecartest.BarrierDriver
+	var passSite string
+	const consumeSite = "agents_deposit.consume.after"
+	members := newTestAgentsMembers(t, func(members *testAgentsMembers) {
+		barriers = members.world.net.Barriers()
+		passSite = sidecartest.BarrierSite("agents_deposit.pass.before", members.owner.Identity().SidecarId.String())
+		for _, site := range []string{passSite, consumeSite} {
+			if err := barriers.Arm(site, "", 0); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	world := members.world
+	// the daemon's own reading, held before it judges anybody
+	if err := barriers.AwaitHeld(world.ctx, passSite, ""); err != nil {
+		t.Fatal(err)
+	}
+	isHeld := true
+	release := func() {
+		if isHeld {
+			isHeld = false
+			if err := barriers.Release(passSite); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	defer release()
+	sent := members.ask("may I use your limiter?")
+	lose(members)
+	members.follow(members.owner)
+	release()
+
+	if err := barriers.AwaitHeld(world.ctx, consumeSite, ""); err != nil {
+		t.Fatalf("the daemon did not take the message off the repo: %v", err)
+	}
+	if err := barriers.Release(consumeSite); err != nil {
+		t.Fatal(err)
+	}
+	threads, err := members.ownerClient.Threads(world.ctx, members.fix.InboxRepoId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(threads) != 0 {
+		t.Fatalf("the inbox holds %d threads, the message's among them: %t", len(threads), slices.Contains(threads, sent.Message.Thread))
+	}
+	left, err := members.ownerClient.IngestDeposits(world.ctx, &sidecar.AgentIngestArgs{Own: true, Me: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if *left != (sidecar.AgentIngestResult{}) {
+		t.Fatalf("something is still left with the repo: %+v", left)
+	}
+}
+
+// The network's rules let every member's agents write to each other until a policy says otherwise.
+func TestAMessageWhoseSendersRuleWasTakenBackIsNotRead(t *testing.T) {
+	testAgentsLateRefusal(t, func(members *testAgentsMembers) {
+		network, sender := members.world.networks[0], sidecar.AclSidecarSubject(members.other.Identity().SidecarId)
+		rights := func() sidecar.AclEvsRights {
+			t.Helper()
+			acl, err := network.State().Acl()
+			if err != nil {
+				t.Fatal(err)
+			}
+			return acl.EvsAccess(sender, members.fix.InboxRepoId, sidecar.AclTokenAudienceEvs, network.Clock().Now()).Rights
+		}
+		if !rights().Has(sidecar.AclEvsDeposit) {
+			t.Fatal("the sender had no right to take back")
+		}
+		network.SaveAclPolicy([]byte(`{"grants":[]}`), nil)
+		if rights() != 0 {
+			t.Fatal("the policy leaves the sender a right in the repo")
+		}
+	})
+}
+
+func TestAMessageOfARemovedMembersAgentIsNotRead(t *testing.T) {
+	testAgentsLateRefusal(t, func(members *testAgentsMembers) {
+		network, sender := members.world.networks[0], members.other.Identity().SidecarId
+		row := network.State().Sidecar(sender)
+		if row == nil {
+			t.Fatal("the other member's device is not in the network")
+		}
+		network.MustLand(network.Sign(network.Owner(), bridge.SignedType_SIGNED_MEMBER_REVOKE, network.MemberRevoke(row.MemberId)))
+		if network.State().SidecarRow(sender).GetRevokedAt() == 0 {
+			t.Fatal("the member's removal left their device in the network")
+		}
+	})
 }
