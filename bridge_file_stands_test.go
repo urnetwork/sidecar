@@ -66,10 +66,15 @@ func (self *testBridgeEffectWorld) asksAndStands(filing *testStandingFiling) {
 	self.stands(filing)
 }
 
-// A world whose filer reads the log through a follower the test catches up.
+// A world whose filer reads the log through a follower the test catches up, and whose device knows its network, as every
+// enrolled one does: without it nothing the device filed is noted as landed.
 func newTestBridgeStandsWorld(t *testing.T) (*testBridgeEffectWorld, *testStandingLagConfig) {
 	t.Helper()
 	world := newTestBridgeEffectWorld(t)
+	networkId := world.net.networkId
+	world.sidecar.stateLock.Lock()
+	world.sidecar.networkId = &networkId
+	world.sidecar.stateLock.Unlock()
 	lag := newTestStandingLagConfig(world.net)
 	world.filer.args.Config = lag
 	return world, lag

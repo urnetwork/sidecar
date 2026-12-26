@@ -125,43 +125,59 @@ func (self *ConfigState) removalRefusal(signerId Id, signerMemberId Id, memberId
 // this device's person may not remove them, ErrSidecarRoleOwner where only an Owner may, ErrSidecarRoleLastOwner for the
 // last one, and ErrSidecarAddressDiffers where the access policy calls them something else.
 func (self *Sidecar) PlanMemberRemoval(memberId Id, address string) (*MemberRemoval, error) {
-	identity := self.currentIdentity()
-	own, held := self.OwnMemberId()
-	if identity == nil || !held {
-		return nil, ErrSidecarApprovalAuthority
-	}
-	state, err := self.memberRevokeState()
+	identity, state, err := self.personActState(memberId)
 	if err != nil {
 		return nil, err
-	}
-	if err := state.removalRefusal(identity.SidecarId, own, memberId, max(state.timeMs, self.statementTime().UnixMilli())); err != nil {
-		return nil, err
-	}
-	if address != sidecarClaimText(address, sidecarAdmissionEmailCharacterCount) {
-		// the question would show another text than the one that is checked
-		return nil, ErrSidecarAddressDiffers
-	}
-	view, err := self.teamAccessView()
-	if err != nil {
-		return nil, err
-	}
-	if held := view.memberAddresses(memberId); address == "" && len(held) != 0 {
-		// the page lists no such person any more, and the question names them by the policy
-		address = held[0]
 	}
 	removal := &MemberRemoval{MemberId: memberId, networkId: identity.NetworkId}
-	if removal.Address, err = view.checkAddress(memberId, map[Id]string{memberId: address}); err != nil {
+	if removal.Address, removal.AddressHeld, err = self.personAsked(memberId, address); err != nil {
 		return nil, err
 	}
-	removal.AddressHeld = slices.ContainsFunc(view.memberAddresses(memberId), func(known string) bool {
-		return strings.EqualFold(known, removal.Address)
-	})
 	if state.members[memberId] != nil {
 		if removal.Plan, err = self.PlanMemberRevoke(memberId); err != nil {
 			return nil, err
 		}
 	}
 	return removal, nil
+}
+
+// This device, and the log as it verified it, where its person may remove memberId.
+func (self *Sidecar) personActState(memberId Id) (*SidecarIdentity, *ConfigState, error) {
+	identity := self.currentIdentity()
+	own, held := self.OwnMemberId()
+	if identity == nil || !held {
+		return nil, nil, ErrSidecarApprovalAuthority
+	}
+	state, err := self.memberRevokeState()
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := state.removalRefusal(identity.SidecarId, own, memberId, max(state.timeMs, self.statementTime().UnixMilli())); err != nil {
+		return nil, nil, err
+	}
+	return identity, state, nil
+}
+
+// The address that a question about memberId shows, whom the page calls address, and whether the access policy's own table
+// gives it to them.
+func (self *Sidecar) personAsked(memberId Id, address string) (string, bool, error) {
+	if address != sidecarClaimText(address, sidecarAdmissionEmailCharacterCount) {
+		// the question would show another text than the one that is checked
+		return "", false, ErrSidecarAddressDiffers
+	}
+	view, err := self.teamAccessView()
+	if err != nil {
+		return "", false, err
+	}
+	known := view.memberAddresses(memberId)
+	if address == "" && len(known) != 0 {
+		// the page lists no such person any more, and the question names them by the policy
+		address = known[0]
+	}
+	if address, err = view.checkAddress(memberId, map[Id]string{memberId: address}); err != nil {
+		return "", false, err
+	}
+	return address, slices.ContainsFunc(known, func(each string) bool { return strings.EqualFold(each, address) }), nil
 }
 
 // Removes the person of shown as its digest names it: the browser's key confirms it, deny has the server deny them, and

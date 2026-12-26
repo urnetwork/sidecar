@@ -282,7 +282,8 @@ func TestEvsCachedReadOfTheReposOtherOwnDevices(t *testing.T) {
 			repo := newEvsAccessTestRepo(world, kind)
 			world.push(&evsTestChange{path: "a.txt", content: content, segment: true})
 			holder := newStorageCurrentRemoteTestHolder(t, world)
-			readOnlyId := repo.fixture.invitedDevice(repo.member)
+			// a person's later device is theirs by the yes of their first
+			readOnlyId := repo.fixture.device(repo.member, repo.owner.Bytes())
 			repo.fixture.admission(readOnlyId).Row.Capabilities |= uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY)
 			depositorId := repo.fixture.device(repo.member, NewId().Bytes())
 			if aclRepoKindOwnerBound(kind) {

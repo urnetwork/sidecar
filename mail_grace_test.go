@@ -9,9 +9,11 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -112,6 +114,89 @@ func TestMailGraceShowsWaitingDeposits(t *testing.T) {
 		if !proto.Equal(entry, shown[id].Entry) {
 			t.Fatalf("%s: the row written is not the row shown:\n%v\n%v", id, entry, shown[id].Entry)
 		}
+	}
+}
+
+// A blocked sender's deposit would go to the trash, so it isn't shown among the mail that waits.
+func TestMailGraceShowsNoBlockedSendersDeposit(t *testing.T) {
+	world := newMailIngestTestWorld(t)
+	blocked := testMailIngestMessage("Blocked", "from a sender the member blocked")
+	world.depositMessage(blocked)
+	wanted := world.depositMessage(testMailIngestMessage("Wanted", "from anyone else"))
+	ingestor := world.ingestor(func(args *MailIngestArgs) {
+		args.Waits = func() bool { return true }
+		args.blockDelivery = func(_ context.Context, _ Id, _ *protocol.MailDeposit, message BlobSource) (mailBlockDelivery, error) {
+			return mailBlockDelivery{blocked: message.Size() == int64(len(blocked))}, nil
+		}
+	})
+	list, err := ingestor.Waiting(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Waiting) != 1 || !bytes.Equal(list.Waiting[0].Entry.GetId(), wanted.id.Bytes()) {
+		t.Fatalf("waiting %+v", list.Waiting)
+	}
+}
+
+// The inbox that the apps and ur list shows, in a grace, what has arrived beside its messages, from the ingest that a
+// host's component runs: on its first page, in the folder it will be in, marked, and at most the page's limit. Once the
+// network paid it is the mailbox's own message.
+func TestMailListShowsWhatWaitsInAGrace(t *testing.T) {
+	world := newMailClientTestWorld(t)
+	world.client.settings.Ingest.RetryInterval = 10 * time.Millisecond
+	world.client.settings.Ingest.MinPassInterval = 10 * time.Millisecond
+	world.enable()
+	openTestMailVault(world)
+	world.client.setNetworkRow(testMailIngestNetwork())
+	var paid atomic.Bool
+	grace := &MailGrace{Kind: StorageGraceKindLapse, End: time.UnixMilli(1796601600000).UTC(), Hosted: true}
+	world.client.stateLock.Lock()
+	world.client.binding.Grace = func() *MailGrace {
+		if paid.Load() {
+			return nil
+		}
+		return grace
+	}
+	world.client.stateLock.Unlock()
+	first := world.ingest.depositMessage(testMailIngestMessage("First", "for the network to pay"))
+	world.ingest.depositMessage(testMailIngestMessage("Second", "waiting too"))
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	if err := world.client.Attach(&SidecarEnv{Ctx: ctx, Identity: &SidecarIdentity{NetworkId: world.client.networkId}}); err != nil {
+		t.Fatal(err)
+	}
+	list := func(args *MailListArgs) *MailInboxPage {
+		t.Helper()
+		page, err := world.client.ListSelected(t.Context(), nil, args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return page
+	}
+	page := &MailInboxPage{}
+	awaitTestMailNote(t, "mail that waits in the list", func() bool {
+		page = list(&MailListArgs{Folder: MailFolderInbox})
+		return 0 < len(page.Waiting)
+	})
+	if len(page.Waiting) != 2 || page.WaitingMore || len(page.Messages) != 0 || !page.Waiting[0].Waiting ||
+		page.Waiting[0].Trust != string(MailTrustUntrusted) || len(world.ingest.messagePaths()) != 0 {
+		t.Fatalf("the first page %+v, paths %v", page, world.ingest.messagePaths())
+	}
+	if page := list(&MailListArgs{Folder: MailFolderInbox, Limit: 1}); len(page.Waiting) != 1 || !page.WaitingMore {
+		t.Errorf("a page of one: %+v", page)
+	}
+	for _, args := range []*MailListArgs{
+		{Folder: MailFolderSpam}, {Folder: MailFolderTrash},
+		{Folder: MailFolderInbox, After: &MailListCursor{Time: testMailIngestReceiveMillis + 1, Id: first.id}},
+	} {
+		if page := list(args); len(page.Waiting) != 0 || page.WaitingMore {
+			t.Errorf("%+v shows %+v", args, page)
+		}
+	}
+	paid.Store(true)
+	awaitTestMailNote(t, "message of the mailbox", func() bool { return len(world.ingest.messagePaths()) == 2 })
+	if page := list(&MailListArgs{Folder: MailFolderInbox}); len(page.Waiting) != 0 || page.WaitingMore {
+		t.Errorf("after the grace: %+v", page)
 	}
 }
 

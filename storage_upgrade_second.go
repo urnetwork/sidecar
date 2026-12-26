@@ -207,6 +207,7 @@ func (self *storageTeamMover) Next(ctx context.Context) (*SidecarMigration, erro
 		return nil, err
 	}
 	if !component.mergeMayStand(record.StoreMerge) {
+		self.tellApart(component, false)
 		return nil, nil
 	}
 	if record.StoreMerge.home() == storageMergeHomeInUse {
@@ -223,24 +224,46 @@ func (self *storageTeamMover) Next(ctx context.Context) (*SidecarMigration, erro
 		source = self.givenSource(component)
 	}
 	if source == nil {
+		self.tellApart(component, false)
 		return nil, nil
 	}
 	look, err := component.lookAtMerge(ctx, source.service)
+	inUse := record.StoreMerge.home() == storageMergeHomeInUse
 	switch {
 	case errors.Is(err, errStorageMergeNoLog), errors.Is(err, ErrStorageMergeNotTrusted), errors.Is(err, ErrStorageMigrationIncomplete):
 		// nothing there yet, or the person compares its number first (Sidecar.StorageMergeNumber)
+		self.tellApart(component, storageSecondLeftOut(look, err, inUse))
 		return nil, nil
 	case err != nil:
 		return nil, err
 	}
+	self.tellApart(component, storageSecondLeftOut(look, nil, inUse))
 	if moveId, given := storageSecondGivenMove(look); given {
 		source.state, source.ref.GenesisSha256 = look.own, bytes.Clone(look.sourceGenesisSha256[:])
 		return self.recordGiven(ctx, engine, source, look, moveId)
 	}
-	if record.StoreMerge.home() != storageMergeHomeInUse || !storageSecondDesignated(look) {
+	if !inUse || !storageSecondDesignated(look) {
 		return nil, nil
 	}
 	return self.recordSecond(ctx, engine, source, look)
+}
+
+// Whether a look at the hosted store's log finds a network that this device's own store, in use, has no way into yet: a
+// person would compare a number first, which no page asks for (Sidecar.StorageMergeNumber), or the first device's yes
+// didn't name this one (storageSecondDesignated).
+func storageSecondLeftOut(look *storageMergeLook, err error, inUse bool) bool {
+	if err != nil {
+		return errors.Is(err, ErrStorageMergeNotTrusted)
+	}
+	return inUse && look.hosted.genesisChain != look.sourceGenesisSha256 && !storageSecondDesignated(look)
+}
+
+// Keeps whether this device's own store stays outside the hosted one with no move offered, which the storage's status
+// says (SidecarStorageState.Apart).
+func (self *storageTeamMover) tellApart(component *storageComponent, apart bool) {
+	if component.merge.apart.Swap(apart) != apart {
+		self.sidecar.StorageChanged()
+	}
 }
 
 // The store that this device holds, whichever it uses, without its log; nil for none.

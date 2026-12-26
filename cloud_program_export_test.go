@@ -217,6 +217,8 @@ func NewCloudGcpPageWorldForTest(t *testing.T, gcp *CloudGcpSettings, endpointUr
 		settings.Clouds[CloudGcp].EndpointUrls = endpointUrls
 		settings.Gcp = gcp
 		world.sidecar.settings.Cloud = settings
+		// a Sidecar's own context, which the page's part ends with. This world's lives as long as the test, and EndSidecar ends it
+		world.sidecar.ctx = context.WithoutCancel(t.Context())
 		programs = newCloudProgramForTest(t, cloudGcpDaemonWorldClock{world: world}, endpointUrls, handler)
 		host, err := programs.page.Host(func(*Sidecar) (CloudSigningKeyStore, error) { return &testCloudPageKeys{keyring: keyring}, nil })(world.sidecar)
 		if err != nil {

@@ -96,7 +96,7 @@ type AttestSettings struct {
 	// The least time between two fetches a lapse asks for: a minute, a reading, so a burst of refused calls costs one
 	// fetch (connect/CODESTYLE.md's retry budget). Non-positive lets each lapse ask one.
 	FetchMinInterval time.Duration
-	// How often the fetcher's own schedule runs once remote work has been asked for: 6 hours, a reading, four a
+	// How often the fetcher's own schedule runs once remote work or support has been asked for: 6 hours, a reading, four a
 	// ticket's day, so a released ticket or a revocation's reaches a running device within hours, well inside the 72
 	// hours §5.4 bounds. Non-positive runs no schedule, leaving fetches to the gate's refreshes.
 	FetchInterval time.Duration

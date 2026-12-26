@@ -75,10 +75,11 @@ func newPageRecoveryWorld(t *testing.T, mine bool, admin bool) *pageRecoveryWorl
 	return world
 }
 
-// The admission that the recovery began, in place of its alarm: it waits for one signature more.
+// The admission that this person's own recovery began, in place of its alarm: it waits for one signature more. It is of a
+// person who has another device, as every recovery is: the first device of somebody new takes an invite.
 func (self *pageRecoveryWorld) asksSignature() {
 	key := bytes.Repeat([]byte{7}, bridge.SigningPublicKeySize)
-	self.recovery.admission = &SidecarAdmissionProposal{ProposalId: self.proposal[:], SidecarId: self.recovered, MemberId: NewId(), IdentityPublicKey: key,
+	self.recovery.admission = &SidecarAdmissionProposal{ProposalId: self.proposal[:], SidecarId: self.recovered, MemberId: self.memberId, IdentityPublicKey: key,
 		RecoverySigned: true, WindowTimeMs: self.startedMs, CountedMemberIds: []Id{}, SignaturesNeeded: 1}
 }
 

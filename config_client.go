@@ -2196,6 +2196,11 @@ func verifyConfigAuthProofAt(state *ConfigState, entries [][]byte, through *brid
 	return nil
 }
 
+// The most of one projection page this device reads. Our servers put up to 4 MiB of entries and bases' rows on a page
+// (ConfigSequencerSettings.ReadPageByteCount), or one entry with 4 MiB of rows, a third more in base64: under the bound of
+// other answers a device that was away for some weeks, or joins, could never read the log again.
+const configProjectionReplyMaxByteCount = 8 * 1024 * 1024
+
 // GET /network/config/projection?after= (§7.9's read row; plan-TEAM-genesis-custody #3): the entries after a position,
 // with their bases' rows and, from 0, the Signed Genesis. 503 while entry 1 exists without its genesis.
 func (self *SidecarApi) GetConfigProjection(ctx context.Context, after uint64) (*ConfigProjection, error) {
@@ -2208,6 +2213,8 @@ func (self *SidecarApi) GetConfigProjection(ctx context.Context, after uint64) (
 		method:    "GET",
 		url:       self.settings.ApiUrl + "/network/config/projection?" + query.Encode(),
 		bearer:    true,
+
+		responseMaxByteCount: configProjectionReplyMaxByteCount,
 	}, nil, reply)
 	if err != nil {
 		return nil, err
