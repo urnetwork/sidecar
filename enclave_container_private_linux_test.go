@@ -79,6 +79,10 @@ func TestEnclaveContainerPrivateIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// it would end with any other thread that made it, whose end is not the daemon's to say
+	if system.privateStarter.starts == nil {
+		t.Error("the private command is not made on the system's own thread")
+	}
 	code, err := process.Wait()
 	if err != nil || code != 9 || stdout.String() != "value\nuser\nheld\nclean\nalone\nstored\n" {
 		t.Fatalf("the private command ended %d, %v:\n%s%s", code, err, stdout.String(), stderr.String())
