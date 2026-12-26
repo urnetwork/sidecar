@@ -22759,7 +22759,7 @@ has it case by case. That pass qualifies nothing: the qualifying counts come fro
 (10.7) and are added at its end.
 
 <!-- pass: summary -->
-The pass on build 869, the last of 2026-12-25, was still to come when this was written (that day, about 18:50), so no
+The pass on build 869, the last of 2026-12-25, was still to come when this was written (that day, about 18:45), so no
 count of passes stands here.
 <!-- /pass -->
 

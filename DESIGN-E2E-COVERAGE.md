@@ -15,7 +15,7 @@ The suite runs in Linux containers on the Mac that builds it, and some tests can
 ### The last pass, case by case
 
 <!-- pass: summary -->
-The pass on build 869, the last of 2026-12-25, was still to come when this was written (that day, about 18:50). NET-1's newest test had not passed on an earlier build.
+The pass on build 869, the last of 2026-12-25, was still to come when this was written (that day, about 18:45). NET-1's newest test had not passed on an earlier build.
 <!-- /pass -->
 
 A planned test has passed when all its rows have, those of its further tests among them. The numbers are the cases' own: START's 5 is [START-5](INTEGRATION.md#start-5).
