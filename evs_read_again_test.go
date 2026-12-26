@@ -43,9 +43,10 @@ func (self *evsTestOvertakenVault) ReadHead(ctx context.Context, args *EvsReadAr
 	return self.MemberHarnessConfigVault.ReadHead(ctx, args, out)
 }
 
-// PROG-3. The vault's other writers overtake the read of an enclave's settings, of a cloud stack's record and of the way a
-// repository's work is finished. Nothing was refused, so each is read again, up to a bound that a store which fell behind
-// this device's pin meets. Each ended the step or the act that asked for it at once.
+// PROG-3. The vault's other writers overtake the read of an enclave's settings, of a cloud stack's record, of the way a
+// repository's work is finished and of the member's config that a person's act changes. Nothing was refused, so each is
+// read again, up to a bound that a store which fell behind this device's pin meets. Each ended the step or the act that
+// asked for it at once.
 func TestVaultReadsOutlastTheVaultsOtherWriters(t *testing.T) {
 	writer := newEvsTestWriter(t)
 	writer.seed(t)
@@ -69,6 +70,10 @@ func TestVaultReadsOutlastTheVaultsOtherWriters(t *testing.T) {
 	}
 	enclave, _, _ := testEnclaveSettingsFile(t, EnclaveStepVerified)
 	stacks, err := NewCloudVaultStackStore(&CloudVaultStackStoreArgs{Self: deviceOf, Authority: judged, Vault: vaultOf})
+	if err != nil {
+		t.Fatal(err)
+	}
+	config, err := NewMemberHarnessConfig(&MemberHarnessConfigArgs{Self: deviceOf, Authority: judged, Vault: vaultOf})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,6 +109,20 @@ func TestVaultReadsOutlastTheVaultsOtherWriters(t *testing.T) {
 		}, read: func() (bool, error) {
 			found, _, err := practices.readPractice(ctx, place, vault, practice.Repository)
 			return found == practice.Practice, err
+		}},
+		// what the person changes in the member's config, here nothing, is decided on that read (TOOL-4)
+		{label: "a member's config as they change it", path: MemberHarnessConfigPath, attempts: DefaultModelsKeySettings().ConfigReadAttemptCount, write: func() error {
+			_, err := config.Update(ctx, testMemberConfigConfirmed, func(*MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
+				return []*MemberHarnessConfigEdit{{Path: []string{"record"}, Value: []byte(`{}`)}}, nil
+			})
+			return err
+		}, read: func() (bool, error) {
+			held := false
+			_, err := config.Update(ctx, testMemberConfigConfirmed, func(read *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
+				held = read.Source == MemberHarnessConfigSourceFile
+				return nil, nil
+			})
+			return held, err
 		}},
 	} {
 		writer.server.know(step.path)
