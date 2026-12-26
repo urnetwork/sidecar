@@ -183,8 +183,8 @@ type OauthSettings struct {
 	ReplaceOfferKeepTimeout time.Duration
 
 	// How long a person's read of their connections or of the services on offer is made again while the network's log or
-	// policy moves under it, and how often (SettledConnectionRead): 5 s, a reading, past any device's follow of one
-	// statement, and 50 ms.
+	// policy moves under it, and how often (SettledConnectionRead): one that began within 5 s of the first, however long
+	// it took, a reading, past any device's follow of one statement, and 50 ms.
 	ConnectionReadMovedTimeout  time.Duration
 	ConnectionReadMovedInterval time.Duration
 

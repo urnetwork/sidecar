@@ -339,6 +339,8 @@ func (self *SigningKeyStore) readDisk(keyHash [bridge.SigningKeyHashSize]byte) (
 		return nil, err
 	}
 	if !signingKeyHashes(data, keyHash) {
+		// Windows removes no file that is open
+		file.Close()
 		if err := self.disk.Remove(name); err != nil {
 			return nil, err
 		}

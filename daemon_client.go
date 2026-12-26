@@ -15,6 +15,9 @@
 //
 // A refused hello is a *DaemonHelloRefusal, whose version_skew tells a just-upgraded ur to restart the daemon rather
 // than relay through it. A client is not safe for concurrent use: one call at a time, as the daemon answers them.
+//
+// A caller that may leave before the daemon answers, as `ur hook` does (§16.7), sends its one call with the hello
+// (DaemonHello.First), so a busy daemon has the call whether or not the caller is still there.
 
 package sidecar
 
@@ -117,6 +120,10 @@ func (self *DaemonHelloRefusal) Error() string {
 	return "daemon refused the hello: " + self.Code
 }
 
+// The caller's time ran out before the daemon answered the hello, and the whole of DaemonHello.First had gone with it: a
+// daemon is there and holds the call.
+var ErrDaemonFirstCallSent = errors.New("the daemon has the call and has not answered its hello")
+
 // What a DaemonClient reads with (QD-702): the bounds of the lines it takes from the daemon.
 type DaemonClientSettings struct {
 	// The longest hello answer it reads: the daemon's own bound on a hello line, SidecarLocalSettings.HelloByteCount,
@@ -141,10 +148,13 @@ type DaemonClient struct {
 	conn     net.Conn
 	reader   *bufio.Reader
 	nextId   int64
+	// the id of the call that went with the hello, nil for none or once Answer took it
+	firstId json.RawMessage
 }
 
 // Dials socketPath (DaemonSocketPath's for an instance), sends hello and reads the daemon's answer, on
-// DefaultDaemonClientSettings. A refusal is a *DaemonHelloRefusal; a daemon that is not there is the dial's error.
+// DefaultDaemonClientSettings. A refusal is a *DaemonHelloRefusal; a daemon that is not there is the dial's error; one
+// that holds hello's First and had not answered when ctx ended is ErrDaemonFirstCallSent.
 func DialDaemon(ctx context.Context, socketPath string, hello *DaemonHello) (*DaemonClient, error) {
 	return DialDaemonWithSettings(ctx, socketPath, hello, DefaultDaemonClientSettings())
 }
@@ -157,10 +167,13 @@ func DialDaemonWithSettings(ctx context.Context, socketPath string, hello *Daemo
 	}
 	// The context bounds the protocol hello as well as opening the socket.
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
-	client, err := startDaemonClient(conn, hello, settings)
+	client, sent, err := startDaemonClient(conn, hello, settings)
 	stop()
 	if cause := ctx.Err(); cause != nil {
 		conn.Close()
+		if sent {
+			return nil, fmt.Errorf("%w: %w", ErrDaemonFirstCallSent, cause)
+		}
 		return nil, cause
 	}
 	if err != nil {
@@ -170,28 +183,61 @@ func DialDaemonWithSettings(ctx context.Context, socketPath string, hello *Daemo
 	return client, nil
 }
 
-// Sends hello on conn and reads the answer.
-func startDaemonClient(conn net.Conn, hello *DaemonHello, settings *DaemonClientSettings) (*DaemonClient, error) {
+// Sends hello on conn, its First with it, and reads the hello's answer. sent says that the whole First went.
+func startDaemonClient(conn net.Conn, hello *DaemonHello, settings *DaemonClientSettings) (client *DaemonClient, sent bool, err error) {
+	client = &DaemonClient{settings: settings, conn: conn, reader: bufio.NewReader(conn)}
 	encoded, err := encodeDaemonHello(hello)
 	if err != nil {
-		return nil, err
+		return nil, false, err
+	}
+	if first := hello.First; first != nil {
+		line, id, err := client.encodeCall(&daemonRpcRequest{Method: first.Method}, first.Params)
+		if err != nil {
+			return nil, false, err
+		}
+		client.firstId = id
+		// one write, so no daemon reads the hello of a call that is not there yet
+		encoded = append(encoded, line...)
+		if room, ok := conn.(interface{ SetWriteBuffer(byteCount int) error }); ok {
+			// all of it is the daemon's at once, read or not: macOS gives a local socket room for 8 KiB, and a longer write
+			// would wait on the daemon. Where the system gives less, it does
+			room.SetWriteBuffer(len(encoded))
+		}
 	}
 	if _, err := conn.Write(encoded); err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	reader := bufio.NewReader(conn)
-	line, err := readDaemonLine(reader, settings.HelloByteCount)
+	sent = client.firstId != nil
+	line, err := readDaemonLine(client.reader, settings.HelloByteCount)
 	if err != nil {
-		return nil, fmt.Errorf("daemon hello: %w", err)
+		return nil, sent, fmt.Errorf("daemon hello: %w", err)
 	}
 	answer := &daemonHelloAnswer{}
 	if err := json.Unmarshal(line, answer); err != nil || answer.UrLocal != daemonLocalProtocol {
-		return nil, errors.New("daemon hello: not an answer")
+		return nil, sent, errors.New("daemon hello: not an answer")
 	}
 	if answer.Error != "" {
-		return nil, &DaemonHelloRefusal{Code: answer.Error, Version: answer.Version}
+		return nil, sent, &DaemonHelloRefusal{Code: answer.Error, Version: answer.Version}
 	}
-	return &DaemonClient{settings: settings, conn: conn, reader: reader}, nil
+	return client, sent, nil
+}
+
+// The line of the session's next call, request with its id and params set, and the id.
+func (self *DaemonClient) encodeCall(request *daemonRpcRequest, params any) ([]byte, json.RawMessage, error) {
+	self.nextId += 1
+	request.JsonRpc, request.Id = "2.0", json.RawMessage(strconv.FormatInt(self.nextId, 10))
+	if params != nil {
+		encoded, err := json.Marshal(params)
+		if err != nil {
+			return nil, nil, err
+		}
+		request.Params = encoded
+	}
+	encoded, err := json.Marshal(request)
+	if err != nil {
+		return nil, nil, err
+	}
+	return append(encoded, '\n'), request.Id, nil
 }
 
 // Calls method with params, JSON-encoded, and decodes the result into result when it is not nil. confirmed says the
@@ -207,17 +253,7 @@ func (self *DaemonClient) Call(ctx context.Context, method string, params any, c
 // method and its params as sent (DaemonCall.Notify). Nil notified drops them. That the call waits is no notification of
 // the method's: ctx takes it (DaemonNotifyRequestWaits).
 func (self *DaemonClient) CallNotified(ctx context.Context, method string, params any, confirmed bool, result any, notified func(method string, params json.RawMessage)) error {
-	self.nextId += 1
-	id := json.RawMessage(strconv.FormatInt(self.nextId, 10))
-	request := &daemonRpcRequest{JsonRpc: "2.0", Id: id, Method: method, UrConfirmed: confirmed, UrUnwaited: holderUnwaited(ctx)}
-	if params != nil {
-		encoded, err := json.Marshal(params)
-		if err != nil {
-			return err
-		}
-		request.Params = encoded
-	}
-	encoded, err := json.Marshal(request)
+	line, id, err := self.encodeCall(&daemonRpcRequest{Method: method, UrConfirmed: confirmed, UrUnwaited: holderUnwaited(ctx)}, params)
 	if err != nil {
 		return err
 	}
@@ -225,9 +261,30 @@ func (self *DaemonClient) CallNotified(ctx context.Context, method string, param
 		self.conn.Close()
 	})
 	defer stop()
-	if _, err := self.conn.Write(append(encoded, '\n')); err != nil {
+	if _, err := self.conn.Write(line); err != nil {
 		return err
 	}
+	return self.readAnswer(ctx, id, result, notified)
+}
+
+// Reads the answer to the call that went with the hello (DaemonHello.First), as Call does its own's. It comes before any
+// Call, once.
+func (self *DaemonClient) Answer(ctx context.Context, result any) error {
+	id := self.firstId
+	if id == nil {
+		return errors.New("daemon rpc: no call went with the hello")
+	}
+	self.firstId = nil
+	stop := context.AfterFunc(ctx, func() {
+		self.conn.Close()
+	})
+	defer stop()
+	return self.readAnswer(ctx, id, result, nil)
+}
+
+// Reads the answer to the call of id into result, handing each notification before it to notified. The caller closes the
+// session at ctx's end.
+func (self *DaemonClient) readAnswer(ctx context.Context, id json.RawMessage, result any, notified func(method string, params json.RawMessage)) error {
 	var resume func()
 	waits := func(waiting bool) {
 		switch {

@@ -74,8 +74,13 @@ func TestConfigClientJudgesABridgeRuleWhenItsKeyArrives(t *testing.T) {
 		t.Fatalf("the rule whose key is missing is judged %v", kind)
 	}
 
+	judged := make(chan struct{}, 1)
+	defer client.AddBridgeJudgedCallback(func() { judged <- struct{}{} })()
 	keys.take(testConfigSealKey(2))
-	awaitTestState(t, "the rule whose key the keychain took", func() bool { return kindAt(waiting.Pin.GetVersion()) == BridgeBodyStanding })
+	testAwait(t, judged, "the judging of the rule whose key the keychain took")
+	if kind := kindAt(waiting.Pin.GetVersion()); kind != BridgeBodyStanding {
+		t.Fatalf("the rule whose key the keychain took is judged %v", kind)
+	}
 }
 
 // A rule judged once its key arrives, which no entry tells of, is judged in the state the bridges read as well, at the

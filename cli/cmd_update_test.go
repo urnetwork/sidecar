@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1070,6 +1071,50 @@ func TestUpdateCallerRule(t *testing.T) {
 	named := &sidecar.DaemonCall{Sidecar: &sidecar.Sidecar{}, Hello: &sidecar.DaemonHello{PeerPid: int64(os.Getpid())}}
 	if result, err := methods[0].Handler(t.Context(), named); !errors.Is(err, sidecar.ErrSidecarStoreLocked) {
 		t.Fatalf("a daemon whose run store is shut answers %v %v", result, err)
+	}
+}
+
+// A daemon that knows of no harness run above the caller does not end the question: the caller's own ancestors are read
+// too, by the names of the harness programs alone, and by every name where no daemon answers.
+func TestUpdateCallerIsReadBesideTheDaemonsAnswer(t *testing.T) {
+	settings := defaultUrUpdateSettings()
+	ancestors, err := sidecar.ProcessAncestors(sidecar.SystemProcessTable(), os.Getpid(), settings.CallerAncestorDepthCount)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ancestors) < 2 {
+		t.Skip("this process has no parent to name")
+	}
+	parent := strings.TrimSuffix(strings.ToLower(ancestors[1].Name), ".exe")
+	knows := &atomic.Bool{}
+	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		if err := daemon.RegisterMethod(&sidecar.DaemonMethod{Name: urDaemonMethodUpdateCaller, Handler: func(context.Context, *sidecar.DaemonCall) (any, error) {
+			return &urUpdateCallerResult{HarnessAncestor: knows.Load()}, nil
+		}}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	none := filepath.Join(t.TempDir(), "none")
+	for _, testCase := range []struct {
+		name       string
+		socketPath string
+		knows      bool
+		harnesses  []string
+		runtimes   []string
+		under      bool
+	}{
+		{name: "a run the daemon knows", socketPath: daemon.socketPath, knows: true, under: true},
+		{name: "a harness the daemon knows no run of", socketPath: daemon.socketPath, harnesses: []string{parent}, under: true},
+		{name: "a runtime that harnesses share", socketPath: daemon.socketPath, harnesses: []string{parent}, runtimes: []string{parent}},
+		{name: "that runtime with no daemon", socketPath: none, harnesses: []string{parent}, runtimes: []string{parent}, under: true},
+		{name: "no harness", socketPath: daemon.socketPath},
+	} {
+		knows.Store(testCase.knows)
+		settings.HarnessProcessNames, settings.HarnessRuntimeNames = testCase.harnesses, testCase.runtimes
+		cli, _, _ := newTestUrCli(testCase.socketPath)
+		if under, err := urUpdateUnderHarness(t.Context(), cli, settings); err != nil || under != testCase.under {
+			t.Errorf("%s: under a harness %t: %v", testCase.name, under, err)
+		}
 	}
 }
 
