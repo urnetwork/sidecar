@@ -421,7 +421,10 @@ The other decisions of that day belong to the thing that they change: the Androi
 - A Go app signs its own file reads and writes (owner decision 1397). Its own signature for connections on ur.net, and its files where another device holds the store, come after the release (owner decision 1399; DESIGN-COMPUTE.md §58.6).
 - Somebody who manages a Team can't be suspended as a person when nobody else could end it (owner decision 1398).
 - When a second device is lost before it handed over its folders' keys, the page names those folders, and a second yes goes on without them (owner decision 1400; §7.9).
+- Where a hosted Sidecar has no store, the guard that asks who called takes every caller for an agent (owner decision 1408).
+- The iPhone's network extension carries the log's rules for Go apps, since every reader has to judge the log alike. No Go app runs or is built there (owner decision 1409).
+- An answer that the provider itself breaks off isn't charged. One that the person stops is charged by what was made (owner decisions 1283 and 1410).
 
-**The owner's own, 2026-12-25.** The two models that run on a device ship with git-lfs (owner decision 1401). The last four measurements of the skills check come after the release (owner decision 1402). The server's own tests may run on the computer where the work is done, on fresh databases of their own (owner decision 1404).
+**The owner's own, 2026-12-25.** The two models that run on a device ship with git-lfs (owner decision 1401). The last four measurements of the skills check come after the release (owner decision 1402). The server's own tests may run on the computer where the work is done, on fresh databases of their own (owner decision 1404), and so may all of this release's other tests (owner decision 1407).
 
 23.6 is re-read at every Gn-in; work after M9 and M10, RS3 included, is 23.4's "Later"; M10's later cases are re-read at M5's, M6's, M7's and M8's Gn-in; owner decision 816's placement (D-PHASE-13), the owner's answer 17, is re-read at M2's and M5's Gn-in, and its last round's (D-PHASE-15) at M5's, M7's and M8's; owner decision 817's (R-PHASE-14, D-PHASE-14) is re-read at M8's Gn-in, with Google's verification (23.7).

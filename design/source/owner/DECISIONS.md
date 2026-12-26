@@ -8892,3 +8892,25 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Statement: the owner chose “They ask, an admin approves (Recommended)” on 2026-12-25.
     - Answer: They ask for it on their own device, whether it is their first or replaces one, and an Owner or Admin approves it.
     - Being built (2026-12-25).
+
+1407. **May all of this release’s own tests run on this computer?**
+    - Statement: the owner chose “Yes, all of them (Recommended)” on 2026-12-25.
+    - It widens 1404.
+    - Answer: Yes, and again as often as repairs need it, the server’s only on fresh databases of their own. It doesn’t cover real servers, accounts, payments or mail, or a change to the system itself. It concerns the work and changes nothing in the design.
+
+1408. **Whom does the guard take a caller for where a hosted Sidecar has no store?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-25, “Accept the default/recommended answer to all questions until i say otherwise.” (1380), and they can change it.
+    - Answer: For an agent, as before. That is the strict side.
+
+1409. **May the iPhone’s network extension carry the log’s rules for Go apps?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-25, “Accept the default/recommended answer to all questions until i say otherwise.” (1380), and they can change it.
+    - Answer: Yes, the rules alone, which every reader needs to judge the log alike. No Go app runs or is built there.
+
+1410. **Is an answer charged that the provider itself breaks off?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-25, “Accept the default/recommended answer to all questions until i say otherwise.” (1380), and they can change it.
+    - Answer: No. An answer that the person stops is charged by what was made (1283).
+
+1411. **Who gives a recovery code to an IT admin or a Network admin?**
+    - Statement: the owner chose “Same rule, an admin approves (Recommended)”; the answer was seen on 2026-12-26.
+    - It follows 1406, which is about the rights of an own role.
+    - Answer: They ask for it on their own device, whether it is their first or replaces one, and an Owner or Admin approves it.
