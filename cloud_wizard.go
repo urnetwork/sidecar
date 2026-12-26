@@ -1012,7 +1012,7 @@ func (self *CloudWizard) deleteStack(ctx context.Context, stackId Id, deleteStor
 	if resources := cmp.Or(record.Resources, record.Planned); resources != nil {
 		if err := adapter.Delete(ctx, resources); err != nil {
 			code := CloudErrorCode(err)
-			if gone := code == CloudCodeAccessRemoved || record.Planned != nil && code == CloudCodeSignIn; !removed || !gone {
+			if gone := code == CloudCodeAccessRemoved || record.Planned != nil && (code == CloudCodeSignIn || code == CloudCodeSignInEnded); !removed || !gone {
 				if record.Planned != nil {
 					return cloudCutOffError(record.Planned, err)
 				}

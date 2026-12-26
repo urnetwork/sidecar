@@ -17,6 +17,9 @@ const (
 	CloudCodeNotOffered = "CLOUD_NOT_OFFERED"
 	// This device holds no credential for the cloud: the setup sign-in runs first (cloud.sign_in_begin).
 	CloudCodeSignIn = "CLOUD_SIGN_IN"
+	// The cloud ended the setup sign-in while something was done under it, as Google does with all of an account's sign-ins
+	// to sidecar at once: what stands stays as it is, and the act goes on after another sign-in.
+	CloudCodeSignInEnded = "CLOUD_SIGN_IN_ENDED"
 	// The VM's sidecar holds the network's store: its delete waits for the store to move, or for the person to confirm
 	// deleting it with the VM.
 	CloudCodeHoldsStore = "CLOUD_HOLDS_STORE"

@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -157,6 +158,76 @@ func TestCloudGcpAppTokenIsNotEndedAtGoogle(t *testing.T) {
 			t.Fatal("an app's sign-in was ended at Google")
 		}
 	}
+}
+
+// A page's sign-in that ends takes the one of a making on another device with it: that making says so, leaves what stands
+// as it is, and goes on after another sign-in. A device's own credential for a stack that is made has no part in it.
+func TestCloudGcpMakingWhoseSignInAnotherDeviceEnded(t *testing.T) {
+	world := newTestCloudGcpWorld(t)
+	device := world.adapterDevice(t, nil)
+	_, whole := device.createStack(t)
+	device.signIn(t, sidecar.Id{})
+	stackId := sidecar.NewId()
+	args := &sidecar.CloudCreateArgs{StackId: stackId, Plan: device.plan(t, sidecar.CloudKindIndexer, "cpu-2"), Invite: testCloudGcpInvite,
+		Identity: device.identity(t, stackId)}
+	planned, err := device.adapter.PlanStack(t.Context(), args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	args.Planned = planned
+	world.fake.CutOffAfter(6)
+	if _, err := device.adapter.CreateStack(t.Context(), args); err == nil {
+		t.Fatal("the making wasn't cut off")
+	}
+	world.fake.CutOffAfter(-1)
+	left := world.fake.Resources()
+
+	page := world.adapterDeviceOf(t, nil, true)
+	page.signIn(t, sidecar.Id{})
+	page.adapter.LeaveSetup(sidecar.NewId())
+	testCloudGcpAwaitRevocations(t, world.fake, 1)
+	_, err = device.adapter.CreateStack(t.Context(), args)
+	testCloudGcpRefusedWith(t, "a making whose sign-in ended", err, sidecar.CloudCodeSignInEnded)
+	testCloudGcpRefusedWith(t, "a delete whose sign-in ended", device.adapter.Delete(t.Context(), planned), sidecar.CloudCodeSignInEnded)
+	if !slices.Equal(world.fake.Resources(), left) {
+		t.Fatalf("what stood is %q, before %q", world.fake.Resources(), left)
+	}
+	if status, err := device.adapter.Status(t.Context(), whole); err != nil || status.State != "running" {
+		t.Fatalf("the stack that was made before: %+v, %v", status, err)
+	}
+
+	if _, err := device.signInPlanned(t, planned, ""); err != nil {
+		t.Fatal(err)
+	}
+	made, err := device.adapter.CreateStack(t.Context(), args)
+	if err != nil {
+		t.Fatalf("the making after another sign-in: %v", err)
+	}
+	if status, err := device.adapter.Status(t.Context(), made); err != nil || status.State != "running" {
+		t.Fatalf("the stack that went on: %+v, %v", status, err)
+	}
+}
+
+// A page that signed in again for a making ends that token too once the stack is made.
+func TestCloudGcpPageTokenOfAStacksOwnSignInEndsWithIt(t *testing.T) {
+	device := newTestCloudGcpPageDevice(t)
+	stackId := sidecar.NewId()
+	args := &sidecar.CloudCreateArgs{StackId: stackId, Plan: device.plan(t, sidecar.CloudKindIndexer, "cpu-2"), Invite: testCloudGcpInvite,
+		Identity: device.identity(t, stackId)}
+	planned, err := device.adapter.PlanStack(t.Context(), args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	args.Planned = planned
+	device.adapter.LeaveSetup(stackId)
+	testCloudGcpAwaitRevocations(t, device.world.fake, 1)
+	if _, err := device.signInPlanned(t, planned, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := device.adapter.CreateStack(t.Context(), args); err != nil {
+		t.Fatal(err)
+	}
+	device.ended(t, 2)
 }
 
 // The key by which the page of the way back finds the sign-in that waits is the one that the clouds' answers carry.

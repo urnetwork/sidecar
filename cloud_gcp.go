@@ -851,13 +851,21 @@ func cloudGcpEngineError(err error) error {
 		return cloudRefusal(CloudCodeSignIn, "the Google sign-in did not complete or lapsed: sign in again")
 	case errors.Is(err, ErrCloudKeyAbsent), errors.Is(err, ErrCloudCaRefused):
 		return cloudRefusal(CloudCodeSignIn, "this device holds no current key for the stack: sign in to Google Cloud on it")
-	case errors.Is(err, errCloudGcpDenied):
+	case cloudGcpSignInEnded(err):
 		// a kept credential's refusals are errCloudGcpAccessRemoved already, so this is the setup sign-in's
+		return cloudRefusal(CloudCodeSignInEnded, "Google ended this sign-in early, as it does when a set-up on another device is over: sign in to Google again to go on, nothing was lost")
+	case errors.Is(err, errCloudGcpDenied):
 		return cloudRefusal(CloudCodeSignIn, "the Google account signed in may not act on that project")
 	case errors.As(err, &statusError) && statusError.code == "FAILED_PRECONDITION":
 		return cloudRefusal(CloudCodeConflict, "Google Cloud refused the act in the VM's or disk's present state")
 	}
 	return err
+}
+
+// Whether Google refused the token itself, and not what was asked with it.
+func cloudGcpSignInEnded(err error) bool {
+	statusError := &cloudGcpStatusError{}
+	return errors.As(err, &statusError) && statusError.status == http.StatusUnauthorized
 }
 
 // Whether project reads as a Google Cloud project id: 6 to 30 lowercase letters, digits and hyphens, starting with a
@@ -948,6 +956,17 @@ func (self *CloudGcpAdapter) endSetup(stackId Id, setup *cloudGcpSetup) {
 		}
 	}()
 	self.endToken(setup.token)
+}
+
+// Ends setup, stackId's own or a new stack's, once the stack is whole: this device's own credential does the rest. An app
+// keeps a sign-in for the stack itself, in memory, for a delete that may follow.
+func (self *CloudGcpAdapter) spendSetup(stackId Id, setup *cloudGcpSetup, own bool) {
+	switch {
+	case !own:
+		self.endSetup(Id{}, setup)
+	case self.args.Browser:
+		self.endSetup(stackId, setup)
+	}
 }
 
 // See useToken.
@@ -1161,9 +1180,7 @@ func (self *CloudGcpAdapter) CreateStack(ctx context.Context, args *CloudCreateA
 	if err := self.args.Credentials.Put(self.credentialOf(stack)); err != nil {
 		return nil, err
 	}
-	if !own {
-		self.endSetup(Id{}, setup)
-	}
+	self.spendSetup(args.StackId, setup, own)
 	resources := self.resourcesOf(stack)
 	if create.madeDiskId != "" && cloudGcpKindIsEnclave(create.Kind) {
 		resources.Names[CloudNameMadeDisk] = create.madeDiskId
@@ -1220,9 +1237,7 @@ func (self *CloudGcpAdapter) FindStack(ctx context.Context, stackId Id) (*CloudS
 	if err := self.args.Credentials.Put(self.credentialOf(stack)); err != nil {
 		return nil, err
 	}
-	if !own {
-		self.endSetup(Id{}, setup)
-	}
+	self.spendSetup(stackId, setup, own)
 	return self.resourcesOf(stack), nil
 }
 
@@ -1684,7 +1699,7 @@ func (self *CloudGcpAdapter) SignInProjects(ctx context.Context, start *CloudSig
 			switch {
 			case err == nil:
 				row.BillingEnabled = &enabled
-			case !errors.Is(err, errCloudGcpDenied) && !errors.Is(err, errCloudGcpNotFound):
+			case cloudGcpSignInEnded(err) || !errors.Is(err, errCloudGcpDenied) && !errors.Is(err, errCloudGcpNotFound):
 				return nil, cloudGcpEngineError(err)
 			}
 		}
@@ -1740,7 +1755,7 @@ func (self *CloudGcpAdapter) EndSignIn(ctx context.Context, start *CloudSignInSt
 	defer done()
 	number, err := self.api.projectNumber(ctx, token, read.Project)
 	if err != nil {
-		if scope := start.scope; scope != nil && scope.account != "" && (errors.Is(err, errCloudGcpNotFound) || errors.Is(err, errCloudGcpDenied)) {
+		if scope := start.scope; scope != nil && scope.account != "" && !cloudGcpSignInEnded(err) && (errors.Is(err, errCloudGcpNotFound) || errors.Is(err, errCloudGcpDenied)) {
 			return nil, cloudOtherAccount()
 		}
 		if errors.Is(err, errCloudGcpNotFound) {
