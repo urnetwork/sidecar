@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -400,5 +401,37 @@ func TestUrGoListsStopsAndWithdraws(t *testing.T) {
 	}
 	if code := cli.main(t.Context(), []string{"ur", "go", "stop", "nothing"}); code != urExitFailed || !strings.Contains(stderr.String(), `no Go app "nothing"`) {
 		t.Errorf("exit %d, %q", code, stderr)
+	}
+}
+
+// A person with ur alone: no git on the computer, in a clone of git's own and in a work tree linked to it.
+func TestUrGoRunNeedsNoGit(t *testing.T) {
+	apps, folder := newTestUrGoApps(t)
+	clone := filepath.Dir(folder)
+	linked := filepath.Join(t.TempDir(), "linked")
+	if err := os.CopyFS(filepath.Join(linked, "notes"), os.DirFS(folder)); err != nil {
+		t.Fatal(err)
+	}
+	gitDirectory := filepath.Join(clone, ".git", "worktrees", "linked")
+	if err := os.MkdirAll(gitDirectory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for path, content := range map[string]string{filepath.Join(gitDirectory, "commondir"): "../..\n", filepath.Join(linked, ".git"): "gitdir: " + gitDirectory + "\n"} {
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", t.TempDir())
+	for _, folder := range []string{folder, filepath.Join(linked, "notes")} {
+		if key, network, err := urGoFolderKey("", folder); err != nil || key != apps.app.Key || network != "home" {
+			t.Fatalf("%s: %q on %q, %v; want %q", folder, key, network, err, apps.app.Key)
+		}
+		cli, _, stderr := newTestUrCli("")
+		if code := cli.main(t.Context(), []string{"ur", "go", "run", folder}); code != urExitOk {
+			t.Fatalf("%s: exit %d: %s", folder, code, stderr)
+		}
+	}
+	if _, _, err := urGoFolderKey("", t.TempDir()); !errors.Is(err, errUrGoNotInStorage) {
+		t.Fatalf("a folder of no clone: %v", err)
 	}
 }
