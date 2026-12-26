@@ -63,6 +63,7 @@ func newSidecarGitHostSetup(sidecar *Sidecar) (*GitHostSetup, error) {
 		Network: &gitRepositorySidecarNetwork{sidecar: sidecar},
 		Suggest: sidecar.suggestedGitPerson,
 		Added:   sidecar.withdrawRepositoryUses,
+		Gate:    sidecar.openHarnessSave,
 		Changed: func() { sidecar.emitEvent(SidecarEvent{Kind: SidecarEventGitHosts}) },
 		Poke: func() {
 			if keeper, err := sidecar.DeviceSealKeeper(); err == nil {

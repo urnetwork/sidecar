@@ -94,6 +94,9 @@ const (
 	HarnessSaveGoAppBudget HarnessSave = "go_app_budget"
 	// The person's own key of a provider, connected or replaced, or let do more: a higher limit or none, another model.
 	HarnessSaveProviderKey HarnessSave = "provider_key"
+	// What opens git hosts outside URnetwork to the person's agents: an SSH key, a repository, a host's key
+	// (git_host_presence.go).
+	HarnessSaveGitHost HarnessSave = "git_host"
 	// Automatic approvals turned on, whose confirmation every other device checks (safety_modes_proof.go). Turning them to
 	// ask takes no presence.
 	HarnessSaveApprovals HarnessSave = "approvals"
