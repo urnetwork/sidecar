@@ -576,7 +576,9 @@ func RegisterDnsEffectLookups(sidecar *Sidecar, client *DnsClient) func() {
 // which drops a token dns answered 401 so the call's one retry presents a new one: nil with an error before the network
 // is known or with no dns url. Its label table is NetworkLabels', and the dns component a host adds at its composition,
 // as ur daemon and the sdk's local Sidecar do, attaches the table and the hint subscription on each client generation
-// (NewDnsComponent).
+// (NewDnsComponent). Building it registers its Lookup for dns_set and dns_delete on the sidecar's gate (§16.6's gate
+// row), so whoever writes through it finds the Lookup there; the dns component builds it at its first generation, before
+// a host reconciles what a restart cut off.
 func (self *Sidecar) Dns() (*DnsClient, error) {
 	self.dns.stateLock.Lock()
 	defer self.dns.stateLock.Unlock()
@@ -602,6 +604,9 @@ func (self *Sidecar) Dns() (*DnsClient, error) {
 	if err != nil {
 		return nil, err
 	}
+	// for the client's life, which is the Sidecar's: from here on an approved dns_set or dns_delete is spent, which the
+	// gate refuses while its kind has no Lookup, and one a restart cut off is read again by its key
+	RegisterDnsEffectLookups(self, client)
 	self.dns.client = client
 	return client, nil
 }
