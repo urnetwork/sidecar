@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"strings"
@@ -266,6 +267,116 @@ func TestWhatWaitedComesOntoAnIslandNamedTheNetworksStore(t *testing.T) {
 		}
 		if state := device.sidecar.StorageStatus(); state.Mode != string(StorageModeNetwork) || state.takesLeft != began {
 			t.Errorf("began here %t: the status is %+v", began, state)
+		}
+	}
+}
+
+// Keeps the warnings a device logs, and drops the rest.
+type storageLeaveTestLog struct {
+	Logger
+	warnings []string
+}
+
+func (self *storageLeaveTestLog) Warningf(format string, args ...any) {
+	self.warnings = append(self.warnings, fmt.Sprintf(format, args...))
+}
+
+// A device that was off as its store left it has no evs client as it goes over: what it holds waiting is noted all the
+// same, from the queue as it is kept, and the island's pass says that something still waits. Once its daemon makes a
+// client, which has no statement poster, the device files the repo for those changes itself.
+func TestADeviceThatWasOffTakesItsQueueOntoItsIsland(t *testing.T) {
+	world := newStorageJoinTestWorld(t)
+	device := newStorageJoinTestDevice(t, world.net.networkId, world.holder)
+	log := &storageLeaveTestLog{Logger: NewNoopLogger()}
+	device.sidecar.log = log
+	store, err := device.sidecar.instance.Store(&device.networkId).Directory(evsComponentName, evsComponentName)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// the change it queued before it was off, on the store that leaves it
+	leftNet, writer := newTestConfigNet(t), newEvsQueueTestWriter(t)
+	leftNet.mustPost(leftNet.owner, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
+		Header: leftNet.header(), RepoId: writer.world.repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL,
+	})
+	left := leftNet.log.State()
+	writer.test.client.args.Store, writer.holder.genesis = store, left.genesisChain
+	writer.restart(t)
+	writer.holder.goAway()
+	writer.queue(t, "notes.txt", []byte("made on the way"), 1, nil)
+
+	leaving := &storageLeaving{state: left, names: map[Id]string{writer.world.repoId: "notes"}}
+	if err := leaving.noteQueue(device.sidecar); err != nil {
+		t.Fatal(err)
+	}
+	if !device.sidecar.queueLeftWaits() {
+		t.Fatal("nothing of the queue was noted for the island")
+	}
+	if device.sidecar.EvsClient() != nil {
+		t.Fatal("the device has a client already")
+	}
+	if device.sidecar.takeQueueLeft(t.Context()) {
+		t.Error("a pass with no client says that nothing waits")
+	}
+
+	// the island it began stands, and its daemon has a client
+	genesis, thisId := storageJoinTestGenesis(world.net), world.holder.sidecarId
+	device.ownIsland(world.net)
+	device.sidecar.installStorageJoinHolder()
+	if err := device.sidecar.updateStorageStateRecord(func(record *StorageStateRecord) {
+		record.StoreInUse = &storageStateStoreRef{Mode: StorageModeNetwork, HolderId: &thisId, GenesisSha256: genesis}
+		record.StoresOwn = []storageStateOwnStore{{Directory: bytes.Repeat([]byte{2}, 32), GenesisSha256: genesis, LeftSha256: left.genesisChain[:]}}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	device.sidecar.RefreshCurrentStore()
+	device.sidecar.SetCurrentStoreGenesis(genesis)
+	device.sidecar.RefreshCurrentStore()
+	device.pass()
+	daemon := newEvsTestClient(t, http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		response.WriteHeader(http.StatusOK)
+	}), store)
+	daemon.client.args.FileStatement = nil
+	device.sidecar.leg = &sidecarConnectLeg{sidecar: device.sidecar, components: []SidecarComponent{&EvsComponent{client: daemon.client}}}
+	log.warnings = nil
+	taken := device.sidecar.takeQueueLeft(t.Context())
+	// the filing is let through, and only the fixture's missing config client ends it
+	if warnings := strings.Join(log.warnings, "\n"); taken || !strings.Contains(warnings, ErrEvsNoConfig.Error()) || strings.Contains(warnings, ErrEvsNoStatementPoster.Error()) {
+		t.Errorf("the queue is taken %t, and the device says %q", taken, warnings)
+	}
+}
+
+// As a device leaves a store, the change it holds of a general repo goes along, and one of the list it keeps of what it
+// listens on ends: every device writes its own list again in the store it uses.
+func TestADeviceThatLeavesEndsItsListenersList(t *testing.T) {
+	for _, repo := range []struct {
+		kind  protocol.RepoKind
+		state EvsQueueState
+	}{
+		{kind: protocol.RepoKind_REPO_KIND_GENERAL, state: EvsQueueWaiting},
+		{kind: protocol.RepoKind_REPO_KIND_LISTENERS, state: EvsQueueCommitted},
+	} {
+		leftNet, writer := newTestConfigNet(t), newEvsQueueTestWriter(t)
+		leftNet.log.authFeatures = AuthFeatureListeners
+		verdict, err := leftNet.log.Apply(testFeatureBase(t, leftNet, AuthFeatureListeners), leftNet.source)
+		if err != nil || !verdict.Accepted() {
+			t.Fatalf("the store's log takes no listeners repo: %v, %v", verdict.Refusal, err)
+		}
+		leftNet.statesAt[leftNet.n], leftNet.verdicts[leftNet.n] = leftNet.log.State(), verdict
+		leftNet.mustPost(leftNet.owner, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
+			Header: leftNet.header(), RepoId: writer.world.repoId.Bytes(), Kind: repo.kind,
+		})
+		left := leftNet.log.State()
+		writer.holder.genesis = left.genesisChain
+		writer.restart(t)
+		writer.holder.goAway()
+		change := writer.queue(t, ListenersFilePath(writer.world.signer.sidecarId), []byte("a list"), 1, nil)
+		leaving := &storageLeaving{state: left, evs: writer.test.client, names: map[Id]string{writer.world.repoId: "a repo"}}
+		if err := leaving.noteQueue(nil); err != nil {
+			t.Fatal(err)
+		}
+		if state := writer.entry(t, change).State; state != repo.state {
+			t.Errorf("%s: the change is %s, want %s", repo.kind, state, repo.state)
 		}
 	}
 }

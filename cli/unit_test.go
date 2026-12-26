@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -138,6 +140,78 @@ func TestUnitSocketsRendered(t *testing.T) {
 	for _, bad := range []int{-1, 65536} {
 		if _, err := unitPlanFor(testUnitEnvs(home)[0], "work", testUnitExecutable("darwin"), bad); err == nil {
 			t.Errorf("port %d was taken", bad)
+		}
+	}
+}
+
+// A systemd user manager as far as an install meets it: which units run, and which hold the gateway's sockets. It starts
+// no socket whose service runs, and hands the service the sockets that stand when it starts.
+type testSystemd struct {
+	running map[string]bool
+	// whether the service that runs was started with its socket unit's sockets
+	fed bool
+}
+
+func (self *testSystemd) run(ctx context.Context, name string, args ...string) error {
+	if name != "systemctl" || len(args) < 2 || args[0] != "--user" {
+		return fmt.Errorf("not a user unit's command: %s %q", name, args)
+	}
+	command, units := args[1], args[2:]
+	act := func(unit string, start bool) error {
+		if start && command != "restart" && self.running[unit] {
+			return nil
+		}
+		service, socket := strings.CutSuffix(unit, unitSystemdSocketSuffix)
+		if start && socket && self.running[service] {
+			return fmt.Errorf("%s: its service is active", unit)
+		}
+		if start && !socket {
+			self.fed = self.running[unit+unitSystemdSocketSuffix]
+		}
+		self.running[unit] = start
+		return nil
+	}
+	now := slices.Contains(units, "--now")
+	for _, unit := range units {
+		if strings.HasPrefix(unit, "-") {
+			continue
+		}
+		unit = strings.TrimSuffix(unit, unitSystemdServiceSuffix)
+		var err error
+		switch {
+		case command == "stop" || command == "disable" && now:
+			err = act(unit, false)
+		case command == "restart" || command == "start" || command == "enable" && now:
+			err = act(unit, true)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// The first grant's install takes the port from a daemon that runs since before it, holding the port itself: the socket
+// unit starts, and the daemon runs again on its sockets. A second install with the grant ends the same way.
+func TestUnitSocketStartsUnderARunningDaemon(t *testing.T) {
+	env := &unitEnv{goos: "linux", home: t.TempDir()}
+	executable := testUnitExecutable("linux")
+	systemd := &testSystemd{running: map[string]bool{}}
+	for i, install := range []struct {
+		gatewayPort int
+		running     int
+	}{{gatewayPort: 0, running: 1}, {gatewayPort: 21234, running: 2}, {gatewayPort: 21234, running: 2}} {
+		if err := installDaemonUnit(t.Context(), env, systemd.run, "work", executable, install.gatewayPort); err != nil {
+			t.Fatalf("install %d: %v", i, err)
+		}
+		running := 0
+		for _, runs := range systemd.running {
+			if runs {
+				running += 1
+			}
+		}
+		if running != install.running || systemd.fed != (0 < install.gatewayPort) {
+			t.Errorf("install %d with port %d leaves %v running, the daemon on the unit's sockets: %t", i, install.gatewayPort, systemd.running, systemd.fed)
 		}
 	}
 }
