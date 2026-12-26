@@ -493,6 +493,12 @@ func TestStorageRecoverAloneSummary(t *testing.T) {
 	if len(sidecarIds) != 2 || summary.MemberCount != 1 || !summary.HasCode || !summary.Time.Equal(test.alone.offer.Reader.Time()) {
 		t.Fatalf("the summary: %+v", summary)
 	}
+	// the network's first device is in its log without a time of its own, and came with the network's start
+	for _, device := range summary.Devices {
+		if device.AdmittedTime.UnixMilli() <= 0 || summary.Time.Before(device.AdmittedTime) {
+			t.Errorf("%s was let in at %s", device.SidecarId, device.AdmittedTime)
+		}
+	}
 }
 
 // What refuses the restore, each before the first write: the store opens as an empty one afterwards.

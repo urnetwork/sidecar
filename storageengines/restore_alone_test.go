@@ -221,6 +221,7 @@ func TestAPersonWithAnExportAndTheWordsAloneGetsBackIn(t *testing.T) {
 	noClient := func(context.Context) (*sidecar.SidecarAuthClientResult, error) {
 		return nil, errors.New("a store's holder starts the network on the client it has")
 	}
+	startAsked := net.Clock().Now().Truncate(time.Millisecond)
 	if err := lost.running.StartNetwork(ctx, sidecar.SidecarActConfirmed, noClient); err != nil {
 		t.Fatalf("the network's start: %v", err)
 	}
@@ -278,6 +279,8 @@ func TestAPersonWithAnExportAndTheWordsAloneGetsBackIn(t *testing.T) {
 	}
 	if summary := offer.AloneSummary(); summary.MemberCount != 1 || !summary.HasCode || len(summary.Devices) != 1 || summary.Devices[0].SidecarId != lostId {
 		t.Fatalf("what the person is shown: %+v", summary)
+	} else if admitted := summary.Devices[0].AdmittedTime; admitted.Before(startAsked) || summary.Time.Before(admitted) {
+		t.Fatalf("the first device was let in at %s, the network started at %s and the export made at %s", admitted, startAsked, summary.Time)
 	}
 	if _, err := alone.running.StorageRestoreAlone(ctx, offer, enter(newWords()), sidecar.SidecarActConfirmed); !errors.Is(err, sidecar.ErrStorageRecoverCodeUnknown) {
 		t.Fatalf("another person's words: %v", err)

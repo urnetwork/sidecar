@@ -100,7 +100,7 @@ type StorageImportAloneSummary struct {
 // One device an export's log admits. Its name is sealed in the config, which only a device that is let in opens.
 type StorageImportAloneDevice struct {
 	SidecarId Id
-	// When its admission landed.
+	// When its admission landed, or for the device that started the network, whose row names no time, when it did.
 	AdmittedTime time.Time
 	// Admitted for a while only, or by a tag: an agent's or a server's.
 	Ephemeral bool
@@ -120,8 +120,12 @@ func (self *StorageImportOffer) AloneSummary() *StorageImportAloneSummary {
 	}
 	for _, sidecarId := range state.SidecarIds() {
 		if row, standing := state.standingSidecar(sidecarId, exportTime.UnixMilli()); standing {
+			admittedMs := row.GetAdmittedTimeMs()
+			if admittedMs == 0 && bytes.Equal(state.genesis.GetOwnerSidecarId(), sidecarId[:]) {
+				admittedMs = state.genesis.GetTimeMs()
+			}
 			summary.Devices = append(summary.Devices, &StorageImportAloneDevice{
-				SidecarId: sidecarId, AdmittedTime: time.UnixMilli(row.GetAdmittedTimeMs()),
+				SidecarId: sidecarId, AdmittedTime: time.UnixMilli(admittedMs),
 				Ephemeral: row.GetEphemeral(), Tagged: 0 < len(row.GetTagIds()),
 			})
 		}
