@@ -170,6 +170,7 @@ func (self *Sidecar) Devices() ([]MemberDevice, error) {
 				memberDevice.AdmittedAt = admittedAt
 			}
 		}
+		memberDevice.KeepsFilesFrom = deviceKeepsFromTime(authority, sidecarId)
 		return memberDevice
 	}
 	if 0 < len(own.TagIds) {

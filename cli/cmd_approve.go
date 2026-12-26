@@ -734,6 +734,7 @@ func runUrApproveProposal(ctx context.Context, cli *urCli, proposalIdText string
 		fmt.Fprintln(tty, urDeviceRevokeItemLine(item))
 	}
 	urPrintVoidedBindingNote(tty, proposal.Items)
+	urPrintRevokeLoses(tty, proposal.Loses, true)
 	fmt.Fprintf(tty, "  proposed at entry %d, signed so far by %s\n", proposal.ProposedAt, strings.Join(proposal.Signers, ", "))
 	if proposal.Suspended {
 		fmt.Fprintln(tty, "  the device is suspended while the proposal waits")
@@ -743,7 +744,11 @@ func runUrApproveProposal(ctx context.Context, cli *urCli, proposalIdText string
 		fmt.Fprintln(tty, "  the authenticator then asks for biometry, a passcode or a touch")
 	}
 	tty.Close()
-	confirmed, err := confirmOnTty(cli, "Approve the revocation?")
+	question := "Approve the revocation?"
+	if proposal.Loses != nil {
+		question, params.Loses = "Approve the revocation, and never open these files again?", proposal.Loses.Digest
+	}
+	confirmed, err := confirmOnTty(cli, question)
 	if err != nil {
 		return err
 	}

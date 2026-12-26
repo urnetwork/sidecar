@@ -303,6 +303,7 @@ identity_remove_api.go
 identity_revoke_cloud.go
 identity_revoke_device.go
 identity_revoke_keep_other.go
+identity_revoke_loses.go
 identity_revoke_plan.go
 identity_revoke_read.go
 identity_revoke_self.go

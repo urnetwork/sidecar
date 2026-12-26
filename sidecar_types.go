@@ -970,6 +970,9 @@ type MemberDevice struct {
 	AdmittedAt   time.Time
 	// Its newest leaf change in a group this device is a leaf of. Zero: none seen.
 	LastChange time.Time
+	// It brought its own storage into the network, and a loss from this time on loses none of it. No choice of a time starts
+	// earlier by itself. Zero: it brought none, or no time can reach back there.
+	KeepsFilesFrom time.Time
 }
 
 // One row of a DeviceRevokePlan.
@@ -1004,13 +1007,15 @@ type DeviceRevokePlan struct {
 	Signatures int
 	// Set from the log, never by the caller: RevokeDevice needs presence (§5.6's approval).
 	Presence bool
+	// What no device could open any more after it, nil for nothing (identity_revoke_loses.go).
+	Loses *DeviceRevokeLoses
 }
 
 // Every refusal of PreviewDeviceRevoke and RevokeDevice.
 type DeviceRevokeError struct {
 	// §5.6's REVOKE_ codes.
 	Code string
-	// REVOKE_PARKS_SELF: the entry that puts this sidecar in P.
+	// REVOKE_PARKS_SELF: the entry that puts this sidecar in P. REVOKE_LOSES_FILES: the first position that loses nothing.
 	Position uint64
 }
 
