@@ -112,7 +112,8 @@ type EvacuatorSettings struct {
 	// worth. Past it the run alarms, since evacuation is then stuck behind what it cannot settle. One that waits
 	// only for a hold does not count.
 	RunWaitingMinuteCount int
-	// The most kept records' bytes one run spools before it stops taking minutes: 1 GiB of local disk.
+	// The most kept records' bytes one run spools before it stops taking minutes: 1 GiB of local disk, and
+	// RepoMoveByteCount's 64 MiB where the spool is memory (evacuate_spool.go).
 	SpoolByteCount int64
 	// The most kept records' bytes of one repo a run takes before it stops taking minutes, since a repo's
 	// container is built in memory: 64 MiB.
@@ -120,7 +121,7 @@ type EvacuatorSettings struct {
 	// The most pidx/ entries of one ref scanned for records a container already holds: 64. The log-page reader
 	// checks packed replacements independently of this record scan.
 	ResumeEntryCount int
-	// Where the spool file is made. Empty: the host's TemporaryDirectory.
+	// Where the spool file is made. Empty: the host's TemporaryDirectory. Nothing where the spool is memory.
 	SpoolDirectory string
 	// Whether a dead record's own slots are deleted, each by its origin (DESIGN-DETAILS 14.2.5). Off by default in the
 	// release that brings slot origins and on in the next (14.2.8, 14.7): an evs process of the release before
@@ -146,7 +147,7 @@ func DefaultEvacuatorSettings() *EvacuatorSettings {
 		ListLimit:             1000,
 		RunMinuteCount:        180,
 		RunWaitingMinuteCount: 1440,
-		SpoolByteCount:        1024 * 1024 * 1024,
+		SpoolByteCount:        evacuateSpoolByteCount,
 		RepoMoveByteCount:     64 * 1024 * 1024,
 		ResumeEntryCount:      64,
 	}
