@@ -78,6 +78,8 @@ func (self *recordWriter) prepareLog(ctx context.Context, logId Id) error {
 	if deposit, ok := recordLogMode(self.auth(), self.sidecarId, logId); deposit || !ok {
 		return nil
 	}
+	// under the pump's lock no key is waited for, as in the pump
+	ctx = withoutGkmPinWait(ctx)
 	self.pumpLock.Lock()
 	defer self.pumpLock.Unlock()
 	if deposit, ok := recordLogMode(self.auth(), self.sidecarId, logId); deposit || !ok {

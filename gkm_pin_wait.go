@@ -14,7 +14,7 @@
 //	past    the *GkmLogBehindError, an ErrGkmAuthAhead, which says in a person's words how far this device has read
 //	never   before the first verified state, on a joining device; under a ctx of withoutGkmPinWait: a config follow, which
 //	        itself moves the log it would wait for, the lookups its callbacks make, a read of a config head, whose turn
-//	        that follow needs, and the record's pump, whose one goroutine serves every log; and in a
+//	        that follow needs, and the record's loop and pump, whose one goroutine serves every log; and in a
 //	        subscriber's round (evs_subscribe_pin_wait.go), whose one goroutine serves every ref. They get
 //	        ErrGkmAuthAhead at once and ask again by themselves
 
