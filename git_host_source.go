@@ -46,7 +46,7 @@ func newSidecarGitHostSetup(sidecar *Sidecar) (*GitHostSetup, error) {
 	if err != nil {
 		return nil, err
 	}
-	egress := &gitHostEgress{dialer: &sidecarServiceEgressDialer{sidecar: sidecar, direct: direct}, choice: sidecar.gitHostRoute, own: direct}
+	egress := &gitHostEgress{dialer: &sidecarServiceEgressDialer{sidecar: sidecar, direct: direct}, choice: sidecar.gitHostRoute, own: direct, ownNever: runtime.GOOS == "js"}
 	setup, err := newGitHostSetup(&gitHostSetupArgs{
 		Sealer: sealer,
 		Repos:  &connectionSidecarRepos{deviceSealSidecarStore: deviceSealSidecarStore{sidecar: sidecar}},
