@@ -384,7 +384,8 @@ type EvsPlanArgs struct {
 	// by path, the push that made the version a held write names (IfVersion, IfBaseVersion), as the write's first plan
 	// found it: every later plan holds the write to that push too. An import, or a site loss, may take the version as
 	// the write is planned, and the store in use may hold another device's at the same number, which the caller never
-	// read. nil for the plan's own.
+	// read. nil for the plan's own. The files the index writer's hook adds are held to none: each plan's hook reads them
+	// anew.
 	heldPushes map[string][]byte
 }
 
@@ -454,7 +455,8 @@ type EvsWritePlan struct {
 	// closes with it (closeContents), and the budget they share (owner decision 814)
 	contents []*Blob
 	budget   *BlobBudget
-	// the pushes the write's held versions are held to (EvsPlanArgs.heldPushes), nil on a leg that plans none
+	// the pushes the write's held versions are held to (EvsPlanArgs.heldPushes), nil on a leg that plans none and once
+	// the write's own paths are planned
 	heldPushes map[string][]byte
 	// a git plan's: where its writes' bytes come from, and what the push seals beside its update (evs_push.go's
 	// evsGitPushExtras)
@@ -940,6 +942,9 @@ func (self *EvsRepo) planWriteOnce(ctx context.Context, args *EvsPlanArgs) (*Evs
 			return nil, err
 		}
 		plan.Paths = nil
+		// The hook read the versions its files name for this plan alone, and reads them again for the next (§11.14's
+		// conflict row). Held to the first plan's push, a file another push replaced would refuse every plan after it.
+		plan.heldPushes = nil
 		extra := plan.indexWrites
 		plan.indexWrites = nil
 		if 0 < len(extra) {
