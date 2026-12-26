@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http
 
 // Exercise the real device budget sources on an enrolled local test net.
 package sidecar

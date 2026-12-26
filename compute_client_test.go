@@ -1,12 +1,12 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http
 
 package sidecar
 
 // The compute client (BAL-M12-17) on a fake api: each route's method, path, query and body and its answer read into
 // the client's types; answers out of shape refused whole; a Checkout url that is not Checkout's refused; kind 21 filed
 // through the gate with its BudgetFields, and refused unfiled while BAL-M12-16's effect is absent; and compute_low
-// raised once per change, on the poll and on a refused hold, in version order, with the poll standing down while a
-// generation holds the compute push topic. The loop runs on a clock the test moves, so no test sleeps.
+// raised once per change, on the poll and on a refused hold, in version order; with the push topic's hints in
+// compute_client_push_test.go. The loop runs on a clock the test moves, so no test sleeps.
 
 import (
 	"context"
@@ -24,8 +24,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"github.com/urnetwork/connect"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -1613,27 +1611,6 @@ func TestComputeMoneyTextToTheCent(t *testing.T) {
 	}
 }
 
-// The compute topic is a raised clock in §6.8's registry (QD-1238), so a generation's feed takes the client's
-// subscription, and a hint on it reaches the subscriber.
-func TestComputeTopicIsARaisedClock(t *testing.T) {
-	if PushTopicClassOf(PushTopicCompute) != PushTopicClock || !PushTopicRaisesClock(PushTopicCompute) {
-		t.Errorf("class %d, raises %t", PushTopicClassOf(PushTopicCompute), PushTopicRaisesClock(PushTopicCompute))
-	}
-	feed := NewPushTestFeed(t)
-	notices := []PushNotice{}
-	remove, err := feed.Subscribe(PushTopicCompute, func(notice PushNotice) {
-		notices = append(notices, notice)
-	})
-	if err != nil {
-		t.Fatalf("subscribe: %v", err)
-	}
-	defer remove()
-	feed.ApplyHint(&protocol.PushHint{Topic: PushTopicCompute, Version: 1795000000000, Seq: 1})
-	if len(notices) != 1 || notices[0].Topic != PushTopicCompute || notices[0].Version != 1795000000000 {
-		t.Errorf("notices %+v", notices)
-	}
-}
-
 // A notice's JSON holds its state, ids and numbers, nothing else.
 func TestComputeLowNoticeJsonHoldsIdsAndNumbers(t *testing.T) {
 	days := int64(3)
@@ -1654,52 +1631,6 @@ func TestComputeLowNoticeJsonHoldsIdsAndNumbers(t *testing.T) {
 	slices.Sort(keys)
 	if want := []string{"enclave_ids", "indexer_days_left", "previous", "state", "time", "version"}; !slices.Equal(keys, want) {
 		t.Errorf("keys %v, want %v", keys, want)
-	}
-}
-
-// The client's part of a generation subscribes to the compute topic on the generation's Subprotocol and holds it
-// while the generation runs, so the poll stands down, and a hint on the topic asks a read (QD-1238); a generation
-// without push holds nothing, and its client keeps polling.
-func TestComputeHintComponentHoldsThePushTopic(t *testing.T) {
-	host := newTestComputeHost(t, testComputeApi(nil))
-	client := newTestComputeClient(t, host, nil)
-	fixture := newTestSubprotocol(t, nil)
-	fetches := make(chan struct{}, 16)
-	pushClient, err := newPushClient(t.Context(), &PushClientEnv{
-		Subprotocol: fixture.subprotocol,
-		Store:       newTestPushStore(),
-		Clock:       newTestEnvelopeClock(),
-		Log:         NewNoopLogger(),
-	}, func(ctx context.Context, cursor []byte) (*protocol.PollResponse, error) {
-		fetches <- struct{}{}
-		return &protocol.PollResponse{Reset_: &protocol.PushReset{Epoch: 1, Complete: true}}, nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pushClient.Close()
-	testAwait(t, fetches, "the first resync")
-
-	component := &computeHintComponent{client: client}
-	if err := checkSidecarComponentName(component.Name()); err != nil {
-		t.Errorf("name %q: %v", component.Name(), err)
-	}
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	if err := component.Attach(&SidecarEnv{Ctx: ctx, Subprotocol: fixture.subprotocol}); err != nil {
-		t.Fatal(err)
-	}
-	if !client.pushHeld() {
-		t.Error("the generation does not hold the compute topic")
-	}
-	fixture.receive(connect.ControlId, testPushFrame(t, protocol.MessageType_PUSH_HINT, &protocol.PushHint{
-		Seq: 1, Topic: PushTopicCompute, Version: 1795000000000,
-	}), connect.Peer{TransportType: connect.TransportTypeH1})
-	testAwait(t, client.asks, "the hint's read")
-
-	other := newTestComputeClient(t, host, nil)
-	if err := (&computeHintComponent{client: other}).Attach(&SidecarEnv{Ctx: ctx}); err != nil || other.pushHeld() {
-		t.Errorf("a generation without push: held %t, %v", other.pushHeld(), err)
 	}
 }
 

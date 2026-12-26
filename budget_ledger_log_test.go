@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http
 
 // The budget ledger on its network's log (DESIGN-COMPUTE §53.2, A4): a hold or settlement appends the rows it changes,
 // shares its sync with the others waiting, and is there after any cut once its caller heard of it.

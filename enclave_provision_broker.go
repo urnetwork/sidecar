@@ -49,7 +49,7 @@ var _ EnclaveStartAuthority = (*enclaveRoomHost)(nil)
 var _ enclavePredecessorHost = (*enclaveRoomHost)(nil)
 var _ enclaveIncarnationHost = (*enclaveRoomHost)(nil)
 
-// Lets provisionHost build the room host, which a browser's build has no part for.
+// Lets provisionHost build the room host, in ur.io's page too.
 func init() {
 	provisionEnclaveRooms = newEnclaveRoomHost
 }
