@@ -22,6 +22,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -1036,12 +1037,15 @@ func storageCurrentRemoteTestAwaitQuiet(t *testing.T, device *Sidecar) {
 	storageCurrentRemoteTestAwaitReport(t, store)
 }
 
-// Waits until done, which nothing tells of.
+// Waits until done, a state that no event tells of.
 func storageCurrentRemoteTestAwait(t *testing.T, what string, done func() bool) {
 	t.Helper()
-	for deadline := time.Now().Add(testSocketAwaitTimeout); !done(); time.Sleep(time.Millisecond) {
-		if deadline.Before(time.Now()) {
+	for guard := time.After(testSocketAwaitTimeout); !done(); {
+		select {
+		case <-guard:
 			t.Fatalf("waited in vain for %s", what)
+		default:
+			runtime.Gosched()
 		}
 	}
 }
