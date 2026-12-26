@@ -247,6 +247,74 @@ func TestReadProvesAbsenceAgainstAPartedChangeList(t *testing.T) {
 	}
 }
 
+// A read names 64 paths at most, and a reader of a folder's files asks for as many of one push: evs hashes the push's
+// change list once for them all and not once for each. So the proofs of 64 changes and of 64 absences take a few times
+// what one of each takes, and not 64 times as much. Every proof reaches the statement's changes_root.
+func TestReadProvesManyPathsOfOnePushFromOneTree(t *testing.T) {
+	const pathCount = 64
+	for _, changeCount := range []int{500, 1100} {
+		fixture := newPushFixture(t, nil)
+		token := fixture.token(fixture.check.signerId)
+		plan := fixture.partsPlan(protocol.EvsRefMode_EVS_REF_FILE, changeCount)
+		built := fixture.built(plan)
+		if parted := 0 < len(built.Parts); parted != (1024 < changeCount) {
+			t.Fatalf("a push of %d changes in %d parts", changeCount, len(built.Parts))
+		} else if parted {
+			fixture.requireCommitted(fixture.seal(token, built, fixture.postParts(token, built)), 1)
+		} else {
+			fixture.requireCommitted(fixture.push(plan), 1)
+		}
+		fixture.awaitStepEights()
+		head := fixture.head().Head
+		signed := built.Statement.Push
+
+		// the proofs of a request for count paths the push changed and as many it did not
+		type proven struct {
+			path    sidecar.EvsTokenPath
+			proof   []*protocol.EvsMerkleProof
+			absent  sidecar.EvsTokenPath
+			absence *protocol.EvsAbsenceProof
+		}
+		prove := func(count int) []*proven {
+			pushes := newReadPushes(fixture.engine, fixture.ctx, fixture.cluster, fixture.check.repoId, fixture.check.refId, head)
+			push, err := pushes.at(1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			changes, err := pushes.changesOf(push, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			all := []*proven{}
+			for index, change := range changes[:count] {
+				one := &proven{path: change.TokenPath, absent: checkTestPath(fmt.Sprintf("absent-%05d", index))}
+				if one.proof, err = pushes.inclusionProof(push, 0, index); err != nil {
+					t.Fatal(err)
+				}
+				if one.absence, err = pushes.absenceProof(push, one.absent); err != nil {
+					t.Fatal(err)
+				}
+				all = append(all, one)
+			}
+			return all
+		}
+		for _, one := range prove(pathCount) {
+			_, path, err := sidecar.EvsVerifyChangeInclusion(signed.GetChangesRoot(), signed.GetPartCount(), uint64(signed.GetChangeCount()), one.proof)
+			if err != nil || !path.Equal(one.path) {
+				t.Fatalf("%d changes: a proof of another path: %v", changeCount, err)
+			}
+			if err := sidecar.EvsVerifyChangeAbsence(signed.GetChangesRoot(), signed.GetPartCount(), uint64(signed.GetChangeCount()), one.absent, one.absence); err != nil {
+				t.Fatalf("%d changes: an absence proof: %v", changeCount, err)
+			}
+		}
+		one := testing.AllocsPerRun(4, func() { prove(1) })
+		many := testing.AllocsPerRun(4, func() { prove(pathCount) })
+		if 8*one < many {
+			t.Errorf("%d changes: the proofs of %d paths take %.0f allocations, those of one %.0f", changeCount, pathCount, many, one)
+		}
+	}
+}
+
 // A removed path answers its removal's push id, version and path version, from the window, and from its marker
 // once folded.
 func TestReadAnswersARemoval(t *testing.T) {
