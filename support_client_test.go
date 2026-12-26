@@ -229,6 +229,8 @@ func (self *testSupportSources) all() *SupportSources {
 	return &SupportSources{Policy: self, Disclosures: self, Tokens: self, Network: self}
 }
 
+type testSupportOutcome struct{ outcome *SidecarOutcome }
+
 // The parts of a Sidecar the client uses: a matcher of one canary credential, a gate that asks until a test approves,
 // and the vault's entries as written.
 type testSupportHost struct {
@@ -244,6 +246,8 @@ type testSupportHost struct {
 	spendDecisions [][]byte
 	// the action the spend's decisions hash, nil for the one filed
 	spendAction []byte
+	// what an approved use came to, the effect not run, as the gate answers it beside nil
+	came *testSupportOutcome
 	// the requests withdrawn, in order (support_outbox_acts.go's Discard)
 	withdrawn []Id
 	// the requests a stop took back
@@ -268,13 +272,16 @@ func (self *testSupportHost) supportAgentReaders(ctx context.Context, scope stri
 func (self *testSupportHost) Authorize(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error {
 	self.stateLock.Lock()
 	self.requests = append(self.requests, action)
-	approved, declined, decisions, spendAction := self.approved, self.declined, self.spendDecisions, self.spendAction
+	approved, declined, decisions, spendAction, came := self.approved, self.declined, self.spendDecisions, self.spendAction, self.came
 	self.stateLock.Unlock()
 	switch {
 	case declined:
 		return errors.New("declined")
 	case !approved:
 		return &ApprovalPendingError{ApprovalId: Id{0x27}}
+	case came != nil:
+		action.Outcome = came.outcome
+		return nil
 	}
 	if decisions != nil {
 		if spendAction == nil {
