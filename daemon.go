@@ -29,8 +29,6 @@ import (
 )
 
 var (
-	// Another daemon holds the instance's lock.
-	ErrDaemonRunning = errors.New("a daemon is already running for this instance")
 	// A method or mode registered twice, or with no name or handler.
 	ErrDaemonRegistration = errors.New("daemon registration refused")
 )

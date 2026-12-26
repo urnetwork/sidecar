@@ -129,6 +129,9 @@ func SidecarInstanceName(flagValue string) (string, error) {
 	return name, nil
 }
 
+// Another daemon holds the instance's lock (daemon_lock_unix.go).
+var ErrDaemonRunning = errors.New("a daemon is already running for this instance")
+
 // <state> for instance on this desktop (§5.9). A mobile or page host names its own and never calls
 // this: an app has its StateDir, and the page Worker has no directory.
 func SidecarStateDirectory(instance string) (string, error) {
