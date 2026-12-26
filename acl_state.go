@@ -169,6 +169,10 @@ type aclRule struct {
 	index int32
 	// false for an activated grant whose requests rule the rows no longer hold (FS-14)
 	enabled bool
+	// a share grant's asker (AclRule.maker_sidecar_id), and that its member is no admin of the network any more, which ends
+	// the grant (judgeShareMakers); the zero id for every other rule
+	makerId   Id
+	makerGone bool
 	// ms since the epoch; 0 none
 	expiresMs int64
 	// a bit per AclAction value
@@ -207,10 +211,11 @@ func (self *aclRule) allows(action protocol.AclAction) bool {
 	return self.actions&(1<<uint32(action)) != 0
 }
 
-// Whether the rule is in force at nowMs: not ended, and unexpired, an expiry taking effect at exactly its
+// Whether the rule is in force at nowMs: not ended, a share's asker still an admin, and unexpired, an expiry taking
+// effect at exactly its
 // time (§8.6's rows(t)).
 func (self *aclRule) activeAt(nowMs int64) bool {
-	return self.enabled && (self.expiresMs == 0 || nowMs < self.expiresMs)
+	return self.enabled && !self.makerGone && (self.expiresMs == 0 || nowMs < self.expiresMs)
 }
 
 // Whether the rule names the atom in its src.
@@ -440,10 +445,24 @@ func NewAclState(rows *protocol.AclRows, view AclAuthView) (*AclState, error) {
 		return nil, err
 	}
 	self.indexSidecars(sidecarListedAtoms)
+	self.judgeShareMakers()
 	self.replayConsent()
 	self.indexAgentsVaults()
 	self.judgeShares()
 	return self, nil
+}
+
+// Ends each share grant whose asker's member left the network or is no admin of it any more: a way in for another network
+// stands on an admin who answers for it (§17.9; decision 1434). The asker's device being revoked alone ends nothing.
+func (self *AclState) judgeShareMakers() {
+	for i := range self.rules {
+		rule := &self.rules[i]
+		if rule.makerId == (Id{}) {
+			continue
+		}
+		maker := self.sidecarState(rule.makerId)
+		rule.makerGone = maker == nil || !aclSignerAdmin(maker)
+	}
 }
 
 // The dense index of an atom, a new one for an atom first seen.
@@ -553,6 +572,13 @@ func (self *AclState) indexRules() error {
 			}
 		}
 		rule.portsLimited = row.GetPortsLimited()
+		if makerBytes := row.GetMakerSidecarId(); len(makerBytes) != 0 {
+			makerId, err := aclRowsId(makerBytes, fmt.Sprintf("rules[%d].maker_sidecar_id", i))
+			if err != nil {
+				return err
+			}
+			rule.makerId = makerId
+		}
 	}
 	self.indexRouteAdvertisers()
 
