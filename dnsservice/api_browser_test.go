@@ -73,7 +73,7 @@ func TestDnsZoneRouteAnswersTheListedOriginAlone(t *testing.T) {
 	preflight := ask(http.MethodOptions, sidecar.DnsZonePath, testDnsBrowserOrigin, "")
 	if preflight.Code != http.StatusNoContent || preflight.Header().Get("Access-Control-Allow-Origin") != testDnsBrowserOrigin ||
 		preflight.Header().Get("Access-Control-Allow-Methods") != http.MethodGet ||
-		preflight.Header().Get("Access-Control-Allow-Headers") != "Authorization" ||
+		preflight.Header().Get("Access-Control-Allow-Headers") != "Authorization, Cache-Control" ||
 		preflight.Header().Get("Access-Control-Allow-Credentials") != "" || preflight.Body.Len() != 0 {
 		t.Errorf("the listed origin's preflight: %d %v", preflight.Code, preflight.Header())
 	}
