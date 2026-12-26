@@ -279,6 +279,12 @@ func defaultCheckSettings() *checkSettings {
 				"github.com/urnetwork/sidecar/smtpproof.ProveEncodedPart",
 				"github.com/urnetwork/sidecar/zk/vole.Prove",
 			}},
+			{name: "sidecar-tuning.wasm", target: "build_sidecar_tuning_wasm", measuredByteCount: 19992994, ownFunctions: []string{
+				"github.com/urnetwork/sidecar/tuning.NewTuner",
+				"github.com/urnetwork/sidecar/tuning.CheckClaim",
+				"github.com/urnetwork/sidecar/tuning.ServeProgram",
+				"github.com/urnetwork/sidecar/bench.Check",
+			}},
 		},
 		sidecarPageLinkerFlags:        "-s -w",
 		sidecarPageSpikePath:          "check/testdata/page_leg_spike.json",
