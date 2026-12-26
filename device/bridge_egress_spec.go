@@ -9,18 +9,44 @@
 package device
 
 import (
+	"errors"
+
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
+// A bridge that isn't a measured enclave's takes its egress from the state in force alone.
+var ErrBridgeEnclaveEgress = errors.New("bridge: only a measured enclave's bridge takes an egress mode")
+
+// The egress mode that a measured enclave's daemon has in force (DESIGN-COMPUTE §11.8), for a bridge with
+// EnclaveEgressNone alone: another refuses. The bridge starts at none, and answers once its rules hold mode: auto, the
+// device's own route to the connect client's destination; exits, the exits that the state in force names for this
+// sidecar; and none for any other, and while the state in force names another mode than the daemon's, so that a state
+// that narrows holds at once.
+func (self *Bridge) SetEnclaveEgress(mode bridge.BridgeEgressMode) error {
+	if !self.settings.EnclaveEgressNone {
+		return ErrBridgeEnclaveEgress
+	}
+	if bridge.BridgeEgressMode(self.enclaveEgress.Swap(int32(mode))) != mode {
+		self.refresh()
+	}
+	return nil
+}
+
 // The sender's rules, projected with the bridge's local egress restriction at each publication.
-func bridgeRouteRulesFor(rules *bridge.BridgeRules, settings *BridgeSettings) *bridge.BridgeRules {
+func bridgeRouteRulesFor(rules *bridge.BridgeRules, settings *BridgeSettings, enclaveEgress bridge.BridgeEgressMode) *bridge.BridgeRules {
 	if rules == nil {
 		return nil
 	}
 	var mode bridge.BridgeEgressMode
 	switch {
+	case settings.EnclaveEgressNone && enclaveEgress == bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS &&
+		rules.GetEgress().GetMode() == bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS:
+		return rules
+	case settings.EnclaveEgressNone && enclaveEgress == bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_AUTO &&
+		rules.GetEgress().GetMode() == bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_AUTO:
+		return rules
 	case settings.EnclaveEgressNone:
 		mode = bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE
 	case settings.EgressSpecOff && rules.GetEgress() != nil:

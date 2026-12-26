@@ -60,16 +60,19 @@ func runUrEnclaveDaemon(ctx context.Context, cli *urCli, boot *urEnclaveBootStat
 	}
 	defer os.RemoveAll(runtime)
 
-	// Install the plan before following config. Both roles then refuse fetches before and after applying none.
-	var bridges *urBridgeDaemon
+	// what the mode turns on and off beside the bridge and its tun
+	destination := running.NewEnclaveEgressDestination(ctx, boot.Settings.Enclave.Egress)
+	defer destination.Close()
+	resolver := sidecar.NewEnclaveDnsUpstream(nil)
+	defer resolver.SetOn(false)
+	egressTun := &urEnclaveEgressTun{
+		destination: destination, resolver: resolver, forward: func(tunInterface string, direct bool) error {
+			return sidecar.EnclaveEgressForward(boot.Settings.Enclave.Egress, tunInterface, direct)
+		},
+	}
+	// Install the plan before following config. Both roles then refuse fetches until a mode with an internet is applied.
 	egress, err := sidecar.NewEnclaveEgressPlan(&sidecar.EnclaveEgressPlanArgs{
-		Settings: boot.Settings.Enclave.Egress, Firewall: boot.Firewall, Log: boot.Settings.Log,
-		Tun: urEnclaveEgressTun(func() *urTunStatus {
-			if bridges == nil {
-				return nil
-			}
-			return bridges.tunStatus()
-		}),
+		Settings: boot.Settings.Enclave.Egress, Firewall: boot.Firewall, Log: boot.Settings.Log, Tun: egressTun,
 	})
 	if err != nil {
 		return err
@@ -117,17 +120,49 @@ func runUrEnclaveDaemon(ctx context.Context, cli *urCli, boot *urEnclaveBootStat
 		wire, err := newUrBridgeWire(ctx, &urBridgeWireArgs{
 			NetworkId: networkId, Sidecar: running, Config: client, Heads: follower.Heads(),
 			Rows: follower.Rows(), RepoKeyAt: follower.RepoKeyAt, AclLocal: follower.AclLocal,
-			StateDirectory: runtime, SidecarSettings: boot.Settings, Log: boot.Settings.Log, EnclaveEgressNone: true, EnclaveSsh: sshBinding.Endpoint(),
+			StateDirectory: runtime, SidecarSettings: boot.Settings, Log: boot.Settings.Log, EnclaveSsh: sshBinding.Endpoint(),
+			EnclaveEgressNone: true, EnclaveResolver: resolver.Exchange, EnclaveDestination: destination,
 		})
 		if err != nil {
 			return nil, err
 		}
+		// auto's replies are written into the tun as every link's are, and dropped while there is none
+		destination.SetReceive(wire.host.received)
 		return wire.network(), nil
 	}
 	bridgeCtx, cancelBridge := context.WithCancel(ctx)
 	defer cancelBridge()
-	bridges = newUrBridgeDaemon(bridgeCtx, bridgeArgs)
+	bridges := newUrBridgeDaemon(bridgeCtx, bridgeArgs)
 	defer bridges.close()
+	egressTun.tunUp = func(change *urTunChoiceChange) (*urTunStatus, error) {
+		return bridges.tunUp(networkId, running, change)
+	}
+	egressTun.bridge = func() (urEnclaveEgressBridge, error) {
+		network, err := bridges.bridgeNetwork(networkId, running)
+		if err != nil {
+			return nil, err
+		}
+		bridge, ok := network.bridge.(urEnclaveEgressBridge)
+		if !ok {
+			return nil, errUrBridgeUnwired
+		}
+		return bridge, nil
+	}
+	// an indexer reads no vault of its sponsor's, so it keeps the mode that it was made with, and never direct
+	var readSettings func(context.Context) (*sidecar.EnclaveDaemonSponsorSettings, error)
+	if bootstrap.GetRole() == protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS {
+		if readSettings, err = running.EnclaveDaemonSponsorReader(enclaveId, joined.SidecarId); err != nil {
+			return err
+		}
+	}
+	// what follows the egress mode ends before the bridge that it changes
+	var egressDone <-chan struct{}
+	defer func() {
+		cancelBridge()
+		if egressDone != nil {
+			<-egressDone
+		}
+	}()
 	settings := sidecar.DefaultEnclaveDaemonSettings()
 	settings.JoiningTimeout = boot.Settings.Enclave.JoiningTimeout
 	settings.ReadinessPollInterval = boot.Settings.Enclave.ReadinessPollInterval
@@ -140,11 +175,30 @@ func runUrEnclaveDaemon(ctx context.Context, cli *urCli, boot *urEnclaveBootStat
 			// Cancel the bridge's initial TUN work if joining ends before the bridge is ready.
 			stopJoinCancellation := context.AfterFunc(ctx, cancelBridge)
 			defer stopJoinCancellation()
-			address, err := joinUrEnclaveNetwork(ctx, running, follower, bridges, joined, networkId, enclaveId, boot.Settings.ClockOrReal())
+			address, filer, err := joinUrEnclaveNetwork(ctx, running, follower, bridges, joined, networkId, enclaveId, boot.Settings.ClockOrReal())
 			if err != nil {
 				return netip.Addr{}, err
 			}
+			// closed as a whole before the mode in force is read, which the agents start under
 			if err := egress.Apply(ctx, &sidecar.EnclaveEgressState{Mode: sidecar.EnclaveEgressNone}); err != nil {
+				return netip.Addr{}, err
+			}
+			follow := &sidecar.EnclaveEgressFollowArgs{
+				EnclaveId: enclaveId, IncarnationId: joined.SidecarId, Plan: egress, Specs: filer.EgressSpecs,
+				Stands:   func(mode sidecar.EnclaveEgressMode) bool { return urEnclaveEgressStands(bridges.tunStatus(), mode) },
+				Settings: boot.Settings.Enclave.Egress, Clock: boot.Settings.Clock, Log: boot.Settings.Log,
+			}
+			follow.File = func(ctx context.Context) (*sidecar.EnclaveSettingsFile, error) {
+				if readSettings == nil {
+					return sidecar.EnclaveIndexerEgressFile(joined, boot.Settings.Enclave)
+				}
+				sponsor, err := readSettings(ctx)
+				if err != nil {
+					return nil, err
+				}
+				return sponsor.Enclave, nil
+			}
+			if egressDone, err = sidecar.FollowEnclaveEgress(bridgeCtx, follow); err != nil {
 				return netip.Addr{}, err
 			}
 			stopJoinCancellation()
@@ -160,10 +214,6 @@ func runUrEnclaveDaemon(ctx context.Context, cli *urCli, boot *urEnclaveBootStat
 	}
 	var daemon *sidecar.EnclaveDaemon
 	if bootstrap.GetRole() == protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS && sshBinding != nil {
-		readSettings, err := running.EnclaveDaemonSponsorReader(enclaveId, joined.SidecarId)
-		if err != nil {
-			return err
-		}
 		args.Agents = &sidecar.EnclaveDaemonAgents{
 			ReadSettings:    readSettings,
 			StartModelRelay: running.StartEnclaveModelRelay,
@@ -174,7 +224,7 @@ func runUrEnclaveDaemon(ctx context.Context, cli *urCli, boot *urEnclaveBootStat
 				return startUrEnclaveSsh(ctx, sshBinding, address, signer, settings)
 			},
 			StartHarness: func(ctx context.Context, address netip.Addr, readSettings func(context.Context) (*sidecar.EnclaveDaemonSponsorSettings, error)) (*sidecar.EnclaveDaemonService, error) {
-				service, err := startUrEnclaveHarness(ctx, boot, sshBinding, runtime, address, readSettings, func() {
+				service, err := startUrEnclaveHarness(ctx, boot, sshBinding, runtime, address, readSettings, urEnclaveContainerDns(bridges), func() {
 					firewall, err := boot.Firewall.Installed()
 					if err != nil || firewall.Mode == sidecar.EnclaveEgressNone {
 						daemon.MarkTaintedInput(sidecar.EnclaveEgressNone)
@@ -220,34 +270,19 @@ func runUrEnclaveDaemon(ctx context.Context, cli *urCli, boot *urEnclaveBootStat
 	return daemon.Run(ctx)
 }
 
-// urEnclaveEgressTun verifies the daemon's TUN already has the closed policy applied.
-type urEnclaveEgressTun func() *urTunStatus
-
-// SetDefaultEgress checks the forced-none plan and refuses every attempt to widen it.
-func (self urEnclaveEgressTun) SetDefaultEgress(ctx context.Context, on bool) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	tun := self()
-	if on || tun == nil || tun.DefaultRoute || tun.DefaultEgress || tun.RouteLocal ||
-		tun.EgressMode != string(sidecar.EnclaveEgressNone) || tun.SyncError != "" {
-		return sidecar.ErrEnclaveEgressNotApplied
-	}
-	return nil
-}
-
-// joinUrEnclaveNetwork checks the boot's own admission and only files that sidecar's address.
-func joinUrEnclaveNetwork(ctx context.Context, running *sidecar.Sidecar, follower *sidecar.SidecarConfigFollower, bridges *urBridgeDaemon, joined *sidecar.EnclaveGuestJoined, networkId sidecar.Id, enclaveId sidecar.Id, clock sidecar.Clock) (netip.Addr, error) {
+// joinUrEnclaveNetwork checks the boot's own admission and only files that sidecar's address. The answer's filer reads the
+// network's egress rows.
+func joinUrEnclaveNetwork(ctx context.Context, running *sidecar.Sidecar, follower *sidecar.SidecarConfigFollower, bridges *urBridgeDaemon, joined *sidecar.EnclaveGuestJoined, networkId sidecar.Id, enclaveId sidecar.Id, clock sidecar.Clock) (netip.Addr, *sidecar.BridgeFiler, error) {
 	client, err := follower.WaitStanding(ctx)
 	if err != nil {
-		return netip.Addr{}, err
+		return netip.Addr{}, nil, err
 	}
 	state := client.State()
 	identity := running.Identity()
 	if state == nil || client.Fork() != nil || client.NetworkId() != networkId ||
 		identity == nil || identity.SidecarId != joined.SidecarId ||
 		!state.AuthFeatureOn(sidecar.AuthFeatureEnclaves) {
-		return netip.Addr{}, sidecar.ErrEnclaveDaemonUnavailable
+		return netip.Addr{}, nil, sidecar.ErrEnclaveDaemonUnavailable
 	}
 	row := state.SidecarRow(joined.SidecarId)
 	admission, ok := sidecar.ConfigRowEnclaveAdmission(row)
@@ -257,34 +292,34 @@ func joinUrEnclaveNetwork(ctx context.Context, running *sidecar.Sidecar, followe
 		row.GetRevokedAt() != 0 || row.GetEphemeral() ||
 		row.GetNotAfter() <= clock.Now().UnixMilli() ||
 		state.Parked(joined.SidecarId) || state.Suspended(joined.SidecarId) {
-		return netip.Addr{}, fmt.Errorf("%w: the incarnation's admission does not match its boot", sidecar.ErrEnclaveDaemonUnavailable)
+		return netip.Addr{}, nil, fmt.Errorf("%w: the incarnation's admission does not match its boot", sidecar.ErrEnclaveDaemonUnavailable)
 	}
 	filer, err := sidecar.NewBridgeFiler(&sidecar.BridgeFilerArgs{
 		Sidecar: running, Config: client, Heads: follower.Heads(), AclLocal: follower.AclLocal,
 	})
 	if err != nil {
-		return netip.Addr{}, err
+		return netip.Addr{}, nil, err
 	}
 	if err := ctx.Err(); err != nil {
-		return netip.Addr{}, err
+		return netip.Addr{}, nil, err
 	}
 	filing, err := filer.ClaimAddress(ctx, &sidecar.BridgeFileOrigin{Act: sidecar.SidecarActUnconfirmed}, netip.Addr{})
 	if err != nil {
-		return netip.Addr{}, err
+		return netip.Addr{}, nil, err
 	}
 	if err := ctx.Err(); err != nil {
-		return netip.Addr{}, err
+		return netip.Addr{}, nil, err
 	}
-	// Keep the measured init's firewall in none. Wider modes need the enclave policy and its matching tun routes.
+	// The tun comes up closed, as the measured init's firewall is; the enclave's own mode is applied after it.
 	off := false
 	tun, err := bridges.tunUp(networkId, running, &urTunChoiceChange{DefaultEgress: &off, RouteLocal: &off})
 	if err != nil {
-		return netip.Addr{}, err
+		return netip.Addr{}, nil, err
 	}
 	if !filing.Address.IsValid() || !slices.Contains(tun.Addresses, filing.Address.String()) || tun.DefaultRoute {
-		return netip.Addr{}, fmt.Errorf("%w: the tun did not apply its own overlay address", sidecar.ErrEnclaveDaemonUnavailable)
+		return netip.Addr{}, nil, fmt.Errorf("%w: the tun did not apply its own overlay address", sidecar.ErrEnclaveDaemonUnavailable)
 	}
-	return filing.Address, nil
+	return filing.Address, filer, nil
 }
 
 // startUrEnclaveSsh gives the outside SSH server signing access and closes the channel with that server.
@@ -316,7 +351,7 @@ func startUrEnclaveSsh(ctx context.Context, binding *sidecar.EnclaveSshBinding, 
 }
 
 // startUrEnclaveHarness mounts just the established container socket before starting the agents' container.
-func startUrEnclaveHarness(ctx context.Context, boot *urEnclaveBootState, binding *sidecar.EnclaveSshBinding, runtime string, address netip.Addr, readSettings func(context.Context) (*sidecar.EnclaveDaemonSponsorSettings, error), markTaintedInput func()) (*sidecar.EnclaveDaemonService, error) {
+func startUrEnclaveHarness(ctx context.Context, boot *urEnclaveBootState, binding *sidecar.EnclaveSshBinding, runtime string, address netip.Addr, readSettings func(context.Context) (*sidecar.EnclaveDaemonSponsorSettings, error), answerDns sidecar.EnclaveContainerDnsAnswer, markTaintedInput func()) (*sidecar.EnclaveDaemonService, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -368,6 +403,14 @@ func startUrEnclaveHarness(ctx context.Context, boot *urEnclaveBootState, bindin
 		return nil, errors.Join(err, container.Stop(stopCtx))
 	}
 	socketCtx, cancel := context.WithCancel(ctx)
+	dnsDone, err := container.ServeDns(socketCtx, nil, answerDns)
+	if err != nil {
+		cancel()
+		listener.Close()
+		stopCtx, stopCancel := context.WithTimeout(context.Background(), containerSettings.StopTimeout)
+		defer stopCancel()
+		return nil, errors.Join(err, container.Stop(stopCtx))
+	}
 	socketDone := make(chan struct{})
 	go func() {
 		defer close(socketDone)
@@ -377,6 +420,7 @@ func startUrEnclaveHarness(ctx context.Context, boot *urEnclaveBootState, bindin
 	stop := func() {
 		cancel()
 		<-socketDone
+		<-dnsDone
 		harness.Close()
 		if service != nil && service.Close != nil {
 			service.Close()
@@ -406,12 +450,13 @@ func startUrEnclaveHarness(ctx context.Context, boot *urEnclaveBootState, bindin
 		select {
 		case <-supervisorDone:
 		case <-socketDone:
+		case <-dnsDone:
 		case <-service.Done:
 		case <-socketCtx.Done():
 		}
 	}()
 	handed = true
-	dependencies := append([]<-chan struct{}{supervisorDone, service.Done, socketDone}, service.Dependencies...)
+	dependencies := append([]<-chan struct{}{supervisorDone, service.Done, socketDone, dnsDone}, service.Dependencies...)
 	return &sidecar.EnclaveDaemonService{
 		Done: done, Close: stop, Dependencies: dependencies,
 	}, nil

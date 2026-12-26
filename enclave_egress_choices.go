@@ -70,6 +70,8 @@ type EnclaveEgressChoices struct {
 	egress    *EnclaveEgress
 	host      EnclaveEgressHost
 	installed func() (*EnclaveLauncher, error)
+	// Registers kind 5's lookup where no bridge's filer holds it, again after one that did has gone. Nil in a test.
+	lookup func() func()
 }
 
 // Nothing is proposed when the device does not have verified host evidence.
@@ -117,7 +119,7 @@ func (self *EnclaveEgressReview) policy(specs []*BridgeLedgerEgress, file *Encla
 		return fmt.Errorf("%w: the current device or network policy overrides this enclave's setting", ErrEnclaveEgressRefused)
 	}
 	effective := EnclaveEgressStateOf(spec, file)
-	underlying := EnclaveEgressStateOf(spec, nil)
+	underlying := enclaveEgressUnderDirect(spec, file)
 	self.Current, self.BridgeMode, self.BridgeExit = effective.Mode, underlying.Mode, underlying.Exit
 	self.RequireDefault = effective.RequireDefaultEgress || EnclaveEgressStateOf(enclaveEgressSpecOf(specs, id, Id{}), nil).RequireDefaultEgress
 	if self.RequireDefault && self.Mode != EnclaveEgressExits {
@@ -257,6 +259,9 @@ func (self *EnclaveEgressChoices) Confirm(ctx context.Context, review EnclaveEgr
 	}
 	if err := self.recheck(ctx, review, nil); err != nil {
 		return err
+	}
+	if self.lookup != nil {
+		self.lookup()
 	}
 	target := review.Target
 	if review.Mode == EnclaveEgressDirect {

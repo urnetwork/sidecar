@@ -27,11 +27,13 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"net"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -123,10 +125,17 @@ func (self *urFetchExitLinks) open(ctx context.Context, selector string, receive
 		}
 		return nil, errUrFetchExitUnresolved
 	}
-	target, ok := device.BridgeComputeExitTarget(links[0])
-	if strings.HasPrefix(selector, "sidecar:") && (len(links) != 1 || selector != "sidecar:"+sidecar.Id(target.SidecarId).String()) {
-		return nil, errUrFetchExitUnresolved
+	if name, named := strings.CutPrefix(selector, "sidecar:"); named {
+		// the exit that it names, which an enclave's exits may stand beside
+		sidecarId, err := sidecar.ParseId(name)
+		links = slices.DeleteFunc(slices.Clone(links), func(link *bridge.BridgeRuleLink) bool {
+			return err != nil || !bytes.Equal(link.GetTargetSidecarId(), sidecarId.Bytes())
+		})
+		if len(links) != 1 {
+			return nil, errUrFetchExitUnresolved
+		}
 	}
+	target, ok := device.BridgeComputeExitTarget(links[0])
 	if !ok {
 		return nil, fmt.Errorf("%w: a link the rules do not hold whole", errUrFetchExitUnresolved)
 	}
