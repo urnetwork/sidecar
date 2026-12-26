@@ -417,3 +417,105 @@ func TestMemberSearchReadsTheMailTableAgain(t *testing.T) {
 		t.Fatal("the mail table was read while another read of it ran")
 	}
 }
+
+// An indexer's other devices are served its member's mail under the last whole table, and a local search only within the
+// table's age: an indexer nobody searches on reads its table no more, and refused every remote search of the mailbox a
+// refresh interval after each sync.
+func TestMemberSearchServesMailPastItsTablesAge(t *testing.T) {
+	net := newTestConfigNet(t)
+	_, laptop := net.consentedMember("dana")
+	keys, generations := gkmTestLadder(t, newGkmTestSigner("search"))
+	mailboxId := keys[0].RepoId()
+	net.mustPost(laptop, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
+		Header: net.header(), RepoId: mailboxId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_MAILBOX,
+	})
+	source, _ := newTestMemberReposOf(t, net, laptop, testConfigId("directory repo"))
+	running := source.host.running
+	held, err := (&gkmHeldGeneration{generation: generations[0], key: keys[0]}).encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := running.instance.secrets(net.networkId, gkmUpkeepSecretsNamespace).Put(gkmGenerationRecordName(mailboxId, 1), held); err != nil {
+		t.Fatal(err)
+	}
+	refKey, err := NewEvsRefKey(keys[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	mainRefId, err := EvsRefId(refKey, EvsMainRefName)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// the mailbox's index as a round left it, at the pin of the ref it covers
+	world := newTestSyncWorld(t, true)
+	world.repoId, world.refId = mailboxId, mainRefId
+	world.source = newTestSyncSource(t, world.head.ref, mailboxId, mainRefId)
+	world.restart(t)
+	world.head.push(t, evsTestId("writer"), testEngineDocument(t, "doc", 1, 1, "notes/plan.md", "Plan\nthe rollout window"))
+	world.round(t)
+	pin := world.snapshot(t).Pin()
+	source.evs = newEvsTestClient(t, nil, newEvsTestStore(t)).client
+	source.evs.args.NetworkId = net.networkId
+	if err := source.evs.pins.Raise(&EvsPin{RepoId: mailboxId, RefId: mainRefId, Version: pin.Version, Chain: pin.Chain}); err != nil {
+		t.Fatal(err)
+	}
+	source.syncer = world.sync
+	source.policy = testNewSearchPolicy(t, world.cache.settings, nil, world.cache.clock, &SearchConditions{DaemonHost: true})
+	source.followed = map[[2]Id]bool{{mailboxId, mainRefId}: false}
+
+	month, mailbox := MailYearMonth(202611), newMailTestStore()
+	testMailAppend(t, mailbox, testMailSearchEntry(1, testMailDayMillis(month, 1), 0, ""))
+	acl, err := net.log.State().Acl()
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine := NewAclEngine(laptop.sidecarId, nil, nil, nil)
+	if err := engine.Install(acl, nil); err != nil {
+		t.Fatal(err)
+	}
+	settings := DefaultMailSettings()
+	running.mail.Store(&MailClient{
+		networkId: net.networkId, sidecarId: laptop.sidecarId, clock: running.clock, settings: settings,
+		views:   map[Id]*MailView{mailboxId: NewMailView(&MailViewArgs{MailboxId: mailboxId, Mailbox: mailbox, Settings: DefaultMailStoreSettings()})},
+		binding: &MailBinding{Evs: source.evs, Engine: engine},
+	})
+	// the mailbox as another device of the member's is served it, or as a search here lists it
+	listed := func(served bool) *SearchScopeRepo {
+		t.Helper()
+		var seats map[Id]memberSearchMailboxSeat
+		if served {
+			seats = map[Id]memberSearchMailboxSeat{}
+		}
+		repos, err := source.repos(t.Context(), seats)
+		if err != nil {
+			t.Fatal(err)
+		}
+		index := slices.IndexFunc(repos, func(repo *SearchScopeRepo) bool { return repo.RepoId == mailboxId })
+		if index < 0 || len(repos[index].Refs) != 1 || repos[index].Refs[0].RefId != mainRefId {
+			t.Fatalf("the mailbox and its main ref are not among %d repos", len(repos))
+		}
+		return repos[index]
+	}
+	if !listed(true).Refs[0].Unbuilt {
+		t.Fatal("mail was served before its table was read")
+	}
+	if err := source.mailJoin().Sync(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if listed(true).Refs[0].Unbuilt || listed(false).Refs[0].Unbuilt {
+		t.Fatal("a table just read leaves the mailbox out")
+	}
+	running.clock.(*searchTestClock).advance(settings.Search.RefreshInterval)
+	served := listed(true)
+	if served.Refs[0].Unbuilt || !served.valid() {
+		t.Fatal("the member's other devices are refused the mailbox once its table is old")
+	}
+	if !listed(false).Refs[0].Unbuilt {
+		t.Fatal("a search here takes a table past its age")
+	}
+	running.mail.Store((*MailClient)(nil))
+	if served.valid() || !listed(true).Refs[0].Unbuilt {
+		t.Fatal("the mailbox is served with no mail client to say what its flags are")
+	}
+}

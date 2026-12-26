@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -452,6 +453,80 @@ type rgCountingHandler struct {
 func (self *rgCountingHandler) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	self.count += 1
 	self.handler.ServeHTTP(writer, request)
+}
+
+// With its store out of reach a device rules files out by the index an earlier search of the same head left: those were
+// never read, so it holds no copy of them to search instead. The index of a repo git pushes to is in a ref of its own,
+// whose head nobody can ask for then.
+func TestRgEvsRulesFilesOutByTheIndexHeldWhileItsStoreIsAway(t *testing.T) {
+	world := newRgEvsFixture(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	world.write(t, "first.txt", "omega\n", false)
+	listing, err := world.repo.List(t.Context(), &EvsReadArgs{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := world.reader.client
+	pin, found, err := client.pins.Pin(world.repo.repoId, listing.RefId)
+	if err != nil || !found || pin.Version != listing.HeadVersion {
+		t.Fatalf("the pin is %+v, not version %d: %v", pin, listing.HeadVersion, err)
+	}
+	normalizer, err := indexNewNormalizer(indexLinkedTables())
+	if err != nil {
+		t.Fatal(err)
+	}
+	query, err := searchRequestQuery(t.Context(), &SearchRequest{Regex: true, Text: "alpha"}, normalizer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	counted := &rgCountingHandler{handler: world.writer.server}
+	client.http.transport = wrapSidecarApiTransport(&evsTestTransport{handler: counted})
+	content := evsFileVersionHead{repoId: world.repo.repoId, refId: listing.RefId, version: listing.HeadVersion, chain: pin.Chain}
+	for _, c := range []struct {
+		name  string
+		git   bool
+		index evsFileVersionHead
+	}{
+		{name: "an index in the ref itself", index: content},
+		{name: "an index in a ref of its own", git: true, index: evsFileVersionHead{repoId: world.repo.repoId, refId: evsTestId("its index's ref"), version: 9}},
+	} {
+		client.searchIndexes.forget(world.repo.repoId)
+		counted.count = 0
+		if world.repo.rgIndexAt(t.Context(), nil, listing.RefId, listing.HeadVersion, query, c.git, true) != nil {
+			t.Fatalf("%s: a device that searched nothing before holds one", c.name)
+		}
+		left := indexNewMergeWinners()
+		client.searchIndexes.get(t.Context(), evsIndexCacheKey{content: content, index: c.index, policy: world.repo.searchPolicy()}, 1<<20, time.Minute,
+			func() (any, int64) { return left, 1 })
+		if held := world.repo.rgIndexAt(t.Context(), nil, listing.RefId, listing.HeadVersion, query, c.git, true); held == nil || held.winners != left {
+			t.Fatalf("%s: the one an earlier search left is not used", c.name)
+		}
+		if world.repo.rgIndexAt(t.Context(), nil, listing.RefId, listing.HeadVersion+1, query, c.git, true) != nil {
+			t.Fatalf("%s: it answers for another head", c.name)
+		}
+		if counted.count != 0 {
+			t.Fatalf("%s: %d requests to a store out of reach", c.name, counted.count)
+		}
+
+		// a search whose listing came from this device's own copy takes it
+		access := world.access(false)
+		if c.git {
+			access.Repos[0].Remote.RefMode = "git"
+		}
+		ref, _, err := access.operand("ur://fixture/repo")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := ref.open(t.Context(), &rgArgs{}, &SearchQuery{}); err != nil {
+			t.Fatal(err)
+		}
+		ref.offline, ref.coverage = true, "as of 12:00, 1 minute ago"
+		if err := ref.open(t.Context(), &rgArgs{}, query); err != nil {
+			t.Fatal(err)
+		}
+		if ref.candidates == nil || ref.candidates.winners != left {
+			t.Fatalf("%s: a search with the store away goes by %+v", c.name, ref.candidates)
+		}
+	}
 }
 
 // A search asks the index about every file it visits: the first file of a directory brings the versions of the next ones
