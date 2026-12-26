@@ -284,3 +284,16 @@ func TestPageRecoveryAdmissionIsKeyed(t *testing.T) {
 		t.Errorf("signed without the key: %v", err)
 	}
 }
+
+// The follower may close, or refuse the log, while a list waits for the devices' names: from then on no authority is in
+// force, and the list takes nothing for this person's own and goes on.
+func TestPageRecoveryWhereNoAuthorityIsInForce(t *testing.T) {
+	world := newPageRecoveryWorld(t, true, true)
+	if world.channel.ownMemberId() != world.memberId {
+		t.Error("this device isn't its person's")
+	}
+	world.sidecar.InstallAuthority(world.recovery)()
+	if world.sidecar.authority() != nil || world.channel.ownMemberId() != (Id{}) {
+		t.Error("with no authority in force the device is somebody's")
+	}
+}
