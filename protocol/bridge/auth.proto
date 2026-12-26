@@ -363,6 +363,8 @@ enum SidecarCapability {
                                      // for reach alone, never storage, keys or the config (Local stores' pair row;
                                      // owner decision 816's answer 19); reserved at M2 with these records, filed
                                      // from M5
+  SIDECAR_CAPABILITY_BROWSER = 64;   // bit 6: a member's device that runs in a browser (owner decision 1436). It only
+                                     // takes away: no rule allows anything for it
 }
 
 enum KeyAlg {
@@ -401,6 +403,7 @@ message Genesis {
   bytes owner_sidecar_id = 4;
   bytes owner_identity_public_key = 5;
   int64 time_ms = 6;
+  uint32 owner_capabilities = 7;       // the first device's SidecarCapability bits: 0, or browser alone
 }
 
 message MemberRevoke {
@@ -467,6 +470,8 @@ message SidecarIdentityBinding {
   bytes client_public_key = 5;         // the ClientKey, Ed25519, 32 B
   bytes identity_public_key = 6;       // the identity key, the double key, 1,984 B (§6.9)
   int64 issued_at_ms = 7;
+  bool browser = 8;                    // the device says that it runs in a browser: whoever admits it sets capability
+                                       // bit 6 for it (owner decision 1436)
 }
 
 // What Hello.binding and POST /sidecar/bind carry, and what §5.15's signatures column stores verbatim, since the

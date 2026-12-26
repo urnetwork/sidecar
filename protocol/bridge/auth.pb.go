@@ -165,6 +165,10 @@ const (
 	// enclave's or a qualifying provider's (Enclave admissions, Indexers; owner
 	// decisions 816, 817)
 	SidecarCapability_SIDECAR_CAPABILITY_PAIRED SidecarCapability = 32 // bit 5: a Community island's admission of a member device it is paired with,
+	// for reach alone, never storage, keys or the config (Local stores' pair row;
+	// owner decision 816's answer 19); reserved at M2 with these records, filed
+	// from M5
+	SidecarCapability_SIDECAR_CAPABILITY_BROWSER SidecarCapability = 64 // bit 6: a member's device that runs in a browser (owner decision 1436). It only
 )
 
 // Enum value maps for SidecarCapability.
@@ -176,6 +180,7 @@ var (
 		8:  "SIDECAR_CAPABILITY_ENCLAVE",
 		16: "SIDECAR_CAPABILITY_PERSISTENT_DISK",
 		32: "SIDECAR_CAPABILITY_PAIRED",
+		64: "SIDECAR_CAPABILITY_BROWSER",
 	}
 	SidecarCapability_value = map[string]int32{
 		"SIDECAR_CAPABILITY_NONE":            0,
@@ -184,6 +189,7 @@ var (
 		"SIDECAR_CAPABILITY_ENCLAVE":         8,
 		"SIDECAR_CAPABILITY_PERSISTENT_DISK": 16,
 		"SIDECAR_CAPABILITY_PAIRED":          32,
+		"SIDECAR_CAPABILITY_BROWSER":         64,
 	}
 )
 
@@ -2649,6 +2655,7 @@ type Genesis struct {
 	OwnerSidecarId         []byte                 `protobuf:"bytes,4,opt,name=owner_sidecar_id,json=ownerSidecarId,proto3" json:"owner_sidecar_id,omitempty"`
 	OwnerIdentityPublicKey []byte                 `protobuf:"bytes,5,opt,name=owner_identity_public_key,json=ownerIdentityPublicKey,proto3" json:"owner_identity_public_key,omitempty"`
 	TimeMs                 int64                  `protobuf:"varint,6,opt,name=time_ms,json=timeMs,proto3" json:"time_ms,omitempty"`
+	OwnerCapabilities      uint32                 `protobuf:"varint,7,opt,name=owner_capabilities,json=ownerCapabilities,proto3" json:"owner_capabilities,omitempty"` // the first device's SidecarCapability bits: 0, or browser alone
 	unknownFields          protoimpl.UnknownFields
 	sizeCache              protoimpl.SizeCache
 }
@@ -2721,6 +2728,13 @@ func (x *Genesis) GetOwnerIdentityPublicKey() []byte {
 func (x *Genesis) GetTimeMs() int64 {
 	if x != nil {
 		return x.TimeMs
+	}
+	return 0
+}
+
+func (x *Genesis) GetOwnerCapabilities() uint32 {
+	if x != nil {
+		return x.OwnerCapabilities
 	}
 	return 0
 }
@@ -3109,6 +3123,7 @@ type SidecarIdentityBinding struct {
 	ClientPublicKey   []byte                 `protobuf:"bytes,5,opt,name=client_public_key,json=clientPublicKey,proto3" json:"client_public_key,omitempty"`       // the ClientKey, Ed25519, 32 B
 	IdentityPublicKey []byte                 `protobuf:"bytes,6,opt,name=identity_public_key,json=identityPublicKey,proto3" json:"identity_public_key,omitempty"` // the identity key, the double key, 1,984 B (§6.9)
 	IssuedAtMs        int64                  `protobuf:"varint,7,opt,name=issued_at_ms,json=issuedAtMs,proto3" json:"issued_at_ms,omitempty"`
+	Browser           bool                   `protobuf:"varint,8,opt,name=browser,proto3" json:"browser,omitempty"` // the device says that it runs in a browser: whoever admits it sets capability
 	unknownFields     protoimpl.UnknownFields
 	sizeCache         protoimpl.SizeCache
 }
@@ -3190,6 +3205,13 @@ func (x *SidecarIdentityBinding) GetIssuedAtMs() int64 {
 		return x.IssuedAtMs
 	}
 	return 0
+}
+
+func (x *SidecarIdentityBinding) GetBrowser() bool {
+	if x != nil {
+		return x.Browser
+	}
+	return false
 }
 
 // What Hello.binding and POST /sidecar/bind carry, and what §5.15's signatures column stores verbatim, since the
@@ -3481,7 +3503,7 @@ const file_protocol_bridge_auth_proto_rawDesc = "" +
 	"revoked_at\x18\t \x01(\x04R\trevokedAt\"m\n" +
 	"\aApiTick\x12,\n" +
 	"\x12reaped_sidecar_ids\x18\x01 \x03(\fR\x10reapedSidecarIds\x124\n" +
-	"\x16activated_proposal_ids\x18\x02 \x03(\fR\x14activatedProposalIds\"\xf4\x01\n" +
+	"\x16activated_proposal_ids\x18\x02 \x03(\fR\x14activatedProposalIds\"\xa3\x02\n" +
 	"\aGenesis\x12\x1d\n" +
 	"\n" +
 	"network_id\x18\x01 \x01(\fR\tnetworkId\x12$\n" +
@@ -3489,7 +3511,8 @@ const file_protocol_bridge_auth_proto_rawDesc = "" +
 	"\x0fowner_member_id\x18\x03 \x01(\fR\rownerMemberId\x12(\n" +
 	"\x10owner_sidecar_id\x18\x04 \x01(\fR\x0eownerSidecarId\x129\n" +
 	"\x19owner_identity_public_key\x18\x05 \x01(\fR\x16ownerIdentityPublicKey\x12\x17\n" +
-	"\atime_ms\x18\x06 \x01(\x03R\x06timeMs\"g\n" +
+	"\atime_ms\x18\x06 \x01(\x03R\x06timeMs\x12-\n" +
+	"\x12owner_capabilities\x18\a \x01(\rR\x11ownerCapabilities\"g\n" +
 	"\fMemberRevoke\x12:\n" +
 	"\x06header\x18\x01 \x01(\v2\".urnetwork.sidecar.StatementHeaderR\x06header\x12\x1b\n" +
 	"\tmember_id\x18\x02 \x01(\fR\bmemberId\"\xb9\x01\n" +
@@ -3520,7 +3543,7 @@ const file_protocol_bridge_auth_proto_rawDesc = "" +
 	"\x06header\x18\x01 \x01(\v2\".urnetwork.sidecar.StatementHeaderR\x06header\x12\x18\n" +
 	"\asubject\x18\x02 \x01(\fR\asubject\x12\x1d\n" +
 	"\n" +
-	"suspend_id\x18\x03 \x01(\fR\tsuspendId\"\x91\x02\n" +
+	"suspend_id\x18\x03 \x01(\fR\tsuspendId\"\xab\x02\n" +
 	"\x16SidecarIdentityBinding\x12\x1d\n" +
 	"\n" +
 	"network_id\x18\x01 \x01(\fR\tnetworkId\x12\x1d\n" +
@@ -3533,7 +3556,8 @@ const file_protocol_bridge_auth_proto_rawDesc = "" +
 	"\x11client_public_key\x18\x05 \x01(\fR\x0fclientPublicKey\x12.\n" +
 	"\x13identity_public_key\x18\x06 \x01(\fR\x11identityPublicKey\x12 \n" +
 	"\fissued_at_ms\x18\a \x01(\x03R\n" +
-	"issuedAtMs\"\x8c\x01\n" +
+	"issuedAtMs\x12\x18\n" +
+	"\abrowser\x18\b \x01(\bR\abrowser\"\x8c\x01\n" +
 	"\x1cSignedSidecarIdentityBinding\x12\x12\n" +
 	"\x04body\x18\x01 \x01(\fR\x04body\x12)\n" +
 	"\x10client_signature\x18\x02 \x01(\fR\x0fclientSignature\x12-\n" +
@@ -3552,14 +3576,15 @@ const file_protocol_bridge_auth_proto_rawDesc = "" +
 	"\x14MEMBER_ROLE_IT_ADMIN\x10\x04\x12\x1d\n" +
 	"\x19MEMBER_ROLE_BILLING_ADMIN\x10\x05\x12\x17\n" +
 	"\x13MEMBER_ROLE_AUDITOR\x10\x06\x12\x16\n" +
-	"\x12MEMBER_ROLE_MEMBER\x10\a*\xd9\x01\n" +
+	"\x12MEMBER_ROLE_MEMBER\x10\a*\xf9\x01\n" +
 	"\x11SidecarCapability\x12\x1b\n" +
 	"\x17SIDECAR_CAPABILITY_NONE\x10\x00\x12 \n" +
 	"\x1cSIDECAR_CAPABILITY_READ_ONLY\x10\x02\x12\x1e\n" +
 	"\x1aSIDECAR_CAPABILITY_INVITED\x10\x04\x12\x1e\n" +
 	"\x1aSIDECAR_CAPABILITY_ENCLAVE\x10\b\x12&\n" +
 	"\"SIDECAR_CAPABILITY_PERSISTENT_DISK\x10\x10\x12\x1d\n" +
-	"\x19SIDECAR_CAPABILITY_PAIRED\x10 *\xc7\x01\n" +
+	"\x19SIDECAR_CAPABILITY_PAIRED\x10 \x12\x1e\n" +
+	"\x1aSIDECAR_CAPABILITY_BROWSER\x10@*\xc7\x01\n" +
 	"\x06KeyAlg\x12\x17\n" +
 	"\x13KEY_ALG_UNSPECIFIED\x10\x00\x12\x1a\n" +
 	"\x16KEY_ALG_WEBAUTHN_ES256\x10\x01\x12\x1d\n" +
