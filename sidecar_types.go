@@ -190,6 +190,7 @@ type Sidecar struct {
 
 	// Asks the person before a save of what agents follow, nil on an app and ur (harness_save.go).
 	savePresence atomic.Pointer[func(ctx context.Context, step *HarnessSaveStep) SidecarPresenceCheck]
+	savePress    atomic.Pointer[func(ctx context.Context, step *HarnessSaveStep) error]
 
 	stateLock sync.Mutex
 	lifecycle sidecarLifecycle
