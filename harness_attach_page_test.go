@@ -24,7 +24,8 @@ import (
 func testPageHarnessClient(t *testing.T, devices *testSshDevices) (*Sidecar, *pageHarnessRemote, *testPageOverlayNetwork) {
 	t.Helper()
 	team := devices.net
-	page := team.admitRemoteHarnessDevice("remote page")
+	page := team.device("remote page", team.member)
+	team.admitDevice(team.sponsorDevice, page, configCapabilityBrowser)
 	binding := testBindingFields()
 	binding.NetworkId, binding.SidecarId, binding.IssuedAt = team.networkId, page.sidecarId, time.UnixMilli(team.timeMs)
 	_, clientSeed := testBindingSeeds()

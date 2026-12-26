@@ -72,7 +72,9 @@ type ConfigBootstrapArgs struct {
 	// row by its hash (identity_key_sha256; D-TEAM-44), as an invite fragment, a pin and its safety number do.
 	SidecarId         Id
 	IdentityPublicKey []byte
-	Sign              ConfigSignFunction
+	// This device runs in a browser, which the Genesis says for good (owner decision 1436).
+	Browser bool
+	Sign    ConfigSignFunction
 	// The config repo the Genesis names, a fresh id.
 	ConfigRepoId Id
 	// The time the first device began its durable draft, kept across retries. Zero uses Clock.
@@ -167,6 +169,9 @@ func BootstrapNetwork(ctx context.Context, args *ConfigBootstrapArgs) (*ConfigBo
 		OwnerSidecarId:         args.SidecarId.Bytes(),
 		OwnerIdentityPublicKey: bytes.Clone(args.IdentityPublicKey),
 		TimeMs:                 genesisTime.UnixMilli(),
+	}
+	if args.Browser {
+		genesis.OwnerCapabilities = configCapabilityBrowser
 	}
 	signedGenesis, err := configSignRecord(args.Sign, bridge.SignedType_SIGNED_GENESIS, genesis)
 	if err != nil {

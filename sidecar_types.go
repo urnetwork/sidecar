@@ -944,6 +944,8 @@ type SidecarIdentityBinding struct {
 	ClientPublicKey   []byte
 	IdentityPublicKey []byte
 	IssuedAt          time.Time
+	// The device says that it runs in a browser. Whoever admits it marks its admission so (owner decision 1436).
+	Browser bool
 }
 
 // One of this member's admitted sidecars, as Devices() lists them, the calling sidecar first.
