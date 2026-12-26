@@ -83,8 +83,10 @@ func TestAnOwnRolesRightsAreGivenThroughTheDaemon(t *testing.T) {
 	if rights := world.admission.State().Rights(kim); !rights.Has(sidecar.MemberRightDevices) || rights.Has(sidecar.MemberRightPeople) {
 		t.Errorf("kim's rights: %v", rights.Names())
 	}
-	// what they hold by it gives nobody a right
-	refused("a holder", "kim", *params, sidecar.ErrSidecarRightsNotHeld)
+	// what they hold by it gives nobody a right, and not them another one
+	more := *params
+	more.Rights = []string{"read", "devices", "people"}
+	refused("a holder", "kim", more, sidecar.ErrSidecarRightsNotHeld)
 }
 
 // Somebody who manages by an own role asks for their recovery code and an Admin signs it, having read whose it is and
@@ -103,33 +105,8 @@ func TestSomebodyWithAnOwnRolesRightsAsksForTheirCode(t *testing.T) {
 	}
 	give(sidecar.MemberRightRead)
 	counts := []byte(nil)
-	ask := func() (*sidecar.RecoveryRotation, *sidecar.TeamAccessProposal) {
-		t.Helper()
-		rotation, err := world.hosts["kim"].RotateRecovery(false)
-		if err != nil || rotation.Entry != nil || len(rotation.ProposalId) == 0 || !bytes.Equal(rotation.PreviousKeySha256, counts) {
-			t.Fatalf("kim asks: %+v, %v", rotation, err)
-		}
-		proposalId := hex.EncodeToString(rotation.ProposalId)
-		if own := world.waiting("kim", proposalId); own == nil || !own.Signed || own.MaySign || own.Counted != 0 {
-			t.Errorf("kim reads %+v", own)
-		}
-		current, known := world.running("kim").CurrentRecoveryKey()
-		if waiting := world.running("kim").WaitingRecoveryKey(); !known || !bytes.Equal(current, counts) || !bytes.Equal(waiting, rotation.KeySha256) {
-			t.Errorf("kim's device: %x counts and %x waits, known %t", current, waiting, known)
-		}
-		shown := world.waiting("lin", proposalId)
-		if shown == nil || shown.Change != sidecar.TeamAccessChangeRecoveryCode || !shown.Shown || !shown.MaySign || !shown.Completes ||
-			shown.MemberId == nil || *shown.MemberId != kim || shown.Replaces != (len(counts) != 0) {
-			t.Fatalf("lin reads %+v", shown)
-		}
-		read, err := json.Marshal(shown)
-		if err != nil || strings.Contains(string(read), hex.EncodeToString(rotation.KeySha256)) || slices.ContainsFunc(rotation.Words, func(word string) bool { return strings.Contains(string(read), `"`+word+`"`) }) {
-			t.Errorf("what lin reads has the code: %s, %v", read, err)
-		}
-		return rotation, shown
-	}
 	for range 2 {
-		rotation, shown := ask()
+		rotation, shown := world.askCode("kim", counts)
 		if err := world.cosign("lin", shown); err != nil {
 			t.Fatal(err)
 		}
@@ -138,12 +115,95 @@ func TestSomebodyWithAnOwnRolesRightsAsksForTheirCode(t *testing.T) {
 			t.Errorf("signed, and %x counts", current)
 		}
 	}
-	_, shown := ask()
+	_, shown := world.askCode("kim", counts)
 	give(sidecar.MemberRightRead | sidecar.MemberRightKeys)
 	if err := world.cosign("lin", shown); !errors.Is(err, sidecar.ErrSidecarTeamProposalUnknown) {
 		t.Errorf("signed after kim's rights changed: %v", err)
 	}
 	if current, _ := world.running("kim").CurrentRecoveryKey(); !bytes.Equal(current, counts) || world.running("kim").WaitingRecoveryKey() != nil {
 		t.Errorf("after the change %x counts", current)
+	}
+}
+
+// Has name's own device ask for a code while counts is theirs, nil for none, and checks what each side reads: name that it
+// waits and that they can't sign it, and lin, an Admin, whose it is and whether it ends one that counts, and never the code.
+func (self *testRoleWorld) askCode(name string, counts []byte) (*sidecar.RecoveryRotation, *sidecar.TeamAccessProposal) {
+	world, t := self, self.t
+	t.Helper()
+	rotation, err := world.hosts[name].RotateRecovery(false)
+	if err != nil || rotation.Entry != nil || len(rotation.ProposalId) == 0 || !bytes.Equal(rotation.PreviousKeySha256, counts) {
+		t.Fatalf("%s asks: %+v, %v", name, rotation, err)
+	}
+	proposalId := hex.EncodeToString(rotation.ProposalId)
+	if own := world.waiting(name, proposalId); own == nil || !own.Signed || own.MaySign || own.Counted != 0 {
+		t.Errorf("%s reads %+v", name, own)
+	}
+	current, known := world.running(name).CurrentRecoveryKey()
+	if waiting := world.running(name).WaitingRecoveryKey(); !known || !bytes.Equal(current, counts) || !bytes.Equal(waiting, rotation.KeySha256) {
+		t.Errorf("%s's device: %x counts and %x waits, known %t", name, current, waiting, known)
+	}
+	shown := world.waiting("lin", proposalId)
+	if shown == nil || shown.Change != sidecar.TeamAccessChangeRecoveryCode || !shown.Shown || !shown.MaySign || !shown.Completes ||
+		shown.MemberId == nil || *shown.MemberId != world.memberIds[name] || shown.Replaces != (len(counts) != 0) {
+		t.Fatalf("lin reads %+v", shown)
+	}
+	read, err := json.Marshal(shown)
+	if err != nil || strings.Contains(string(read), hex.EncodeToString(rotation.KeySha256)) || slices.ContainsFunc(rotation.Words, func(word string) bool { return strings.Contains(string(read), `"`+word+`"`) }) {
+		t.Errorf("what lin reads has the code: %s, %v", read, err)
+	}
+	return rotation, shown
+}
+
+// An IT admin and a Network admin ask for their recovery code in the same way (owner decision 1411). Neither they, nor the
+// other, nor a member, nor anybody's agent can sign it, an Admin does, and a change of their role ends one that waits.
+func TestAnItAdminAndANetworkAdminAskForTheirRecoveryCode(t *testing.T) {
+	world := newTestRoleWorld(t, 0, []string{"lin"}, []string{"kim", "pat", "sam"})
+	// one signature changes a role with an Owner and one Admin
+	world.change("owner", "kim", bridge.MemberRole_MEMBER_ROLE_IT_ADMIN)
+	world.change("owner", "pat", bridge.MemberRole_MEMBER_ROLE_NETWORK_ADMIN)
+	ctx := world.admission.Context()
+	for name, other := range map[string]string{"kim": "pat", "pat": "kim"} {
+		counts := []byte(nil)
+		for range 2 {
+			if _, err := world.running(name).RotateRecovery(ctx, false, sidecar.SidecarActMcp, nil); !errors.Is(err, sidecar.ErrSidecarActMode) {
+				t.Errorf("%s's agent asks: %v", name, err)
+			}
+			rotation, shown := world.askCode(name, counts)
+			for _, signer := range []string{name, other, "sam"} {
+				if read := world.waiting(signer, shown.ProposalId); read != nil && read.MaySign {
+					t.Errorf("%s may sign %s's code", signer, name)
+				}
+				if err := world.cosign(signer, shown); err == nil {
+					t.Errorf("%s signs %s's code", signer, name)
+				}
+			}
+			if _, err := world.running("lin").CosignTeamProposal(ctx, shown.ProposalId, world.addresses(), shown.Digest, sidecar.SidecarActMcp, nil); !errors.Is(err, sidecar.ErrSidecarActMode) {
+				t.Errorf("lin's agent signs %s's code: %v", name, err)
+			}
+			world.world.Settle()
+			if current, _ := world.running(name).CurrentRecoveryKey(); !bytes.Equal(current, counts) {
+				t.Fatalf("%x counts for %s before an Admin signed", current, name)
+			}
+			if err := world.cosign("lin", shown); err != nil {
+				t.Fatal(err)
+			}
+			counts = rotation.KeySha256
+			if current, _ := world.running(name).CurrentRecoveryKey(); !bytes.Equal(current, counts) || world.running(name).WaitingRecoveryKey() != nil {
+				t.Errorf("signed, and %x counts for %s", current, name)
+			}
+		}
+	}
+	current, _ := world.running("kim").CurrentRecoveryKey()
+	_, shown := world.askCode("kim", current)
+	world.change("owner", "kim", bridge.MemberRole_MEMBER_ROLE_NETWORK_ADMIN)
+	if err := world.cosign("lin", shown); !errors.Is(err, sidecar.ErrSidecarTeamProposalUnknown) {
+		t.Errorf("signed after kim's role changed: %v", err)
+	}
+	if after, _ := world.running("kim").CurrentRecoveryKey(); !bytes.Equal(after, current) || world.running("kim").WaitingRecoveryKey() != nil {
+		t.Errorf("after the change %x counts", after)
+	}
+	// a member's own device makes theirs alone, as before
+	if rotation, err := world.hosts["sam"].RotateRecovery(false); err != nil || rotation.Entry == nil || len(rotation.ProposalId) != 0 {
+		t.Errorf("sam's code: %+v, %v", rotation, err)
 	}
 }

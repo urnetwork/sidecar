@@ -233,8 +233,8 @@ func configRecoveryBindingFields(body proto.Message) (memberBytes []byte, prevSh
 // A RecoveryBind or RecoveryRebind: a member of this state; a 32-byte key hash no other member ever bound; prev_sha256
 // the binding in effect, empty for a first binding and for the one that follows a cascade's void, which left none
 // (QD-1034); for a rebind a binding to replace and a reason; signed by the member's consented device (§8.5), with
-// authority for an AdminSet member and for one who holds a right by an own role, who asks for it first
-// (config_recovery_ask.go).
+// authority for an AdminSet member and for one who holds a right by an own role. Of these, whoever is no Owner or Admin asks
+// for it first (config_recovery_ask.go).
 func configCheckRecoveryBinding(state *ConfigState, statement *configStatement) error {
 	memberId, signer, err := state.checkBinding(statement)
 	if err != nil {
