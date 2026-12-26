@@ -536,13 +536,6 @@ func evsQueueLogHeld(err error) bool {
 	return errors.Is(err, ErrConfigUpgradeRequired) || errors.Is(err, ErrConfigRederiving) || errors.Is(err, errHeadCheckStoreSeal)
 }
 
-// Whether err says this device's log has yet to come as far as a write needs: to its end since the start, or to the entry
-// that a key or a statement the write rests on was made at (gkm_pin_wait.go). Nothing is wrong with the change, which
-// goes once the log is read, however long that takes.
-func evsQueueLogUnread(err error) bool {
-	return errors.Is(err, ErrConfigStartUnread) || errors.Is(err, ErrGkmAuthAhead)
-}
-
 // A change that met err with no conflict: it ends refused where evs answered for good or the write is refused on its
 // inputs; else it stays, the round stopping, counted where nothing says the failure is the holder's absence, that other
 // writers overtook it, or that this device has yet to read its log or is held at it. The
