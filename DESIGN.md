@@ -1436,6 +1436,7 @@ Every entry of the owner's record (owner/DECISIONS.md), by number: 1-111 from th
 | <a id="od-1405"></a>1405 | 2026-12-25 | May a device that an Owner’s recovery code let in stop another recovery by that code? | No; a restored store closes one that the export held open by a new recovery code. | §5 |
 | <a id="od-1406"></a>1406 | 2026-12-25 | Who gives a recovery code to somebody who holds rights by one of a Team’s own roles and is no Owner or Admin? | They ask for it on their own device, and an Owner or Admin approves it. | §7 |
 | <a id="od-1411"></a>1411 | 2026-12-26 | Who gives a recovery code to an IT admin or a Network admin? | The same rule: they ask for it on their own device, and an Owner or Admin approves it. | §7 |
+| <a id="od-1432"></a>1432 | 2026-12-26 | Can a person turn Automatic approvals on from ur.io in the browser? | Yes, with their passkey, asked each time it is turned on, after the same explanation as in the apps. It counts for their cloud computers and other devices. Agents that run in the browser itself still ask every time, because the check that decides doesn't run there. | [DESIGN-COMPUTE.md §27.10](DESIGN-COMPUTE.md) |
 | <a id="od-1436"></a>1436 | 2026-12-26 | Does a Team's record say which of a person's devices run in a browser? | Yes, with one bit in the device's admission. It only takes rights away, and it stays for as long as the device does. | §7 |
 
 **Programs (CA-108, 30 November).** These answers retain their identifiers in DESIGN-COMPUTE.md, whose section numbers the table uses.
