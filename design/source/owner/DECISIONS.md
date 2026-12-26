@@ -6039,6 +6039,10 @@ These answer questions that building and running the tests of INTEGRATION.md's s
 - **Hook events during `ur update`: "Accept the new hooks".** The old daemon takes hook events of the other release and nothing else of it (DESIGN-COMPUTE.md §45, D-UPD-9).
 - **The standing word: "Accept default and recommended choices from here on out, until i say otherwise"** (2026-12-22), and again **"Accept the default/recommended answer to all questions until i say otherwise."** (2026-12-23). What the build took under it is marked *Taken* in INTEGRATION.md's section 10.9. It covers no push, no download, no live account and no release copy, which stay the owner's own act.
 
+## The owner's answer of 2026-12-25 on a store's move
+
+- **Who may finish a store's move when the device that does it is lost?** Another Owner's device, after a waiting time and on that Owner's own confirmation. Before, no other device could finish it. §11.13.1's rule of a lost mover and D-EVS-83 say how. The 72 h, the hourly sign of life, the old store freeing nothing before the end and going back to the old store by the same confirmation are proposed there and are not the owner's words. Building it is separate work before the release. It applies owner decision 816 and carries no number.
+
 ## Compute and second-pass decisions
 
 935. **CO-52 · Where can an attached model run?**

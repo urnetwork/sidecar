@@ -804,7 +804,11 @@ func newTestHarnessLeavingWorld(t *testing.T, router *harnessScriptedRouter, lea
 	}})
 	world.journal.leaving = func() {
 		if settled.Load() {
-			<-leave
+			// a test that fails before it lets the run leave does not hold the program
+			select {
+			case <-leave:
+			case <-t.Context().Done():
+			}
 		}
 	}
 	return world

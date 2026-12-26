@@ -31,6 +31,7 @@ func acquireDaemonLock(stateDirectory string) (io.Closer, error) {
 		if err != nil {
 			return nil, err
 		}
+		testHookBarrier("daemon_lock.opened", path)
 		current, err := lockDaemonFile(file, path)
 		if err != nil {
 			file.Close()

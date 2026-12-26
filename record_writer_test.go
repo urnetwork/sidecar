@@ -357,7 +357,9 @@ type testRecordDevice struct {
 	clock sidecar.Clock
 
 	stateLock sync.Mutex
-	locked    bool
+	// called each time this device's record asks for the authorization, before it is answered, nil for never
+	asked  func()
+	locked bool
 	// whether the store locks for the one signature of body, nil for never
 	locks  func(body []byte) bool
 	gaps   []string
@@ -425,6 +427,25 @@ func (self *testRecordDevice) sign(purpose string, signedType bridge.SignedType,
 	}, nil
 }
 
+// The world's authorization as this device's record asks for it.
+func (self *testRecordDevice) authorization() sidecar.RecordAuthView {
+	asked := func() func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.asked
+	}()
+	if asked != nil {
+		asked()
+	}
+	return self.world.auth.Tip()
+}
+
+func (self *testRecordDevice) setAsked(asked func()) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.asked = asked
+}
+
 func (self *testRecordDevice) setLocked(locked bool) {
 	func() {
 		self.stateLock.Lock()
@@ -472,7 +493,7 @@ func (self *testRecordDevice) cold() *sidecar.SidecarRecord {
 			self.gaps = append(self.gaps, runId.String()+" "+code)
 		},
 		Streams: self.tap,
-		Auth:    func() sidecar.RecordAuthView { return self.world.auth.Tip() },
+		Auth:    self.authorization,
 		Alarm: func(alarm *sidecar.RecordAlarm) {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()

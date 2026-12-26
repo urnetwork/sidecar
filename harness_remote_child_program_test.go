@@ -6,6 +6,7 @@ package sidecar_test
 
 import (
 	"errors"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -39,6 +40,12 @@ func TestEnclaveReadsAParentsProgramByItsAdmission(t *testing.T) {
 	version, err := sidecar.ProgramStoreAdmittedReadsForTest(store).Get(t.Context(), program.Id)
 	if err != nil || version.Program.Id != program.Id || version.WriterSidecarId != laptop.sidecarId {
 		t.Fatalf("the program as the enclave reads it: %+v, %v", version, err)
+	}
+	// the Harness of the enclave reads it so too: it refuses this child for what the program's record says
+	refused := sidecar.HarnessEnclaveChildProgramForTest(t, store, program.Id)
+	if !errors.Is(refused, sidecar.ErrHarnessRpcRefused) || errors.Is(refused, sidecar.ErrProgramVaultUnavailable) ||
+		!strings.Contains(refused.Error(), "not the record of the parent's first prompt alone") {
+		t.Errorf("the enclave's Harness read the program with %v", refused)
 	}
 
 	closed.Store(true)

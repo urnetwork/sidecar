@@ -19,6 +19,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 
@@ -389,6 +391,76 @@ func TestDaemonGitSshFollowsTheConfigThatStands(t *testing.T) {
 	cancel()
 	<-ended
 	second.apply(entry)
+}
+
+// The config moves twice in a row while a key's right is asked for, as it is at each entry for every command that runs. The
+// second entry is known as the first is followed, so the right is judged once both are, and refused only where the config
+// that stands refuses it or where an entry does not come in time. It was refused in between, which ended the command.
+func TestDaemonGitSshAsksAgainWhereTheConfigMovesOn(t *testing.T) {
+	for _, change := range []struct {
+		name string
+		// the second entry, nil for one that never comes
+		post func(t *testing.T, world *testGitSshNet)
+		want error
+	}{
+		{name: "another device's key", post: func(t *testing.T, world *testGitSshNet) {
+			world.key(t, world.reader, "git ssh reader key")
+		}},
+		{name: "the key's device revoked", want: ErrSshDeviceKeyRefused, post: func(t *testing.T, world *testGitSshNet) {
+			world.mustPost(world.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE,
+				world.revocation(world.laptop, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
+		}},
+		{name: "an entry that never comes", want: ErrSshDeviceKeyRefused},
+	} {
+		world := newTestGitSshNet(t)
+		key := world.key(t, world.laptop, "git ssh laptop key")
+		synctest.Test(t, func(t *testing.T) {
+			client := world.registry.client
+			client.ctx = t.Context()
+			client.position = NewMonitorValue(world.n)
+			client.stopped = NewMonitorValue[*ConfigForkError](nil)
+			running := &Sidecar{settings: DefaultSidecarSettings()}
+			running.identity = &SidecarIdentity{NetworkId: world.networkId, SidecarId: world.host.sidecarId, Generation: 1}
+			running.authorities.authority = &ConfigAuthority{client: client}
+			allowed := func() error {
+				return daemonGitSshConfigRights{}.allowed(t.Context(), running, key, daemonGitUploadPack, world.repoId)
+			}
+			if err := allowed(); err != nil {
+				t.Fatalf("%s: the laptop's key may not fetch: %v", change.name, err)
+			}
+
+			client.noteHint(world.n + 1)
+			done := make(chan error, 1)
+			go func() { done <- allowed() }()
+			judged := func() {
+				t.Helper()
+				synctest.Wait()
+				select {
+				case err := <-done:
+					t.Fatalf("%s: the right was judged with an entry on its way: %v", change.name, err)
+				default:
+				}
+			}
+			judged()
+			client.noteHint(world.n + 2)
+			world.key(t, world.writer, "git ssh writer key")
+			client.position.Set(world.n)
+			judged()
+			begun := time.Now()
+			bound := running.settings.Ssh.ConfigWaitTimeout
+			if change.post != nil {
+				change.post(t, world)
+				client.position.Set(world.n)
+				bound = 0
+			}
+			if err := <-done; !errors.Is(err, change.want) {
+				t.Fatalf("%s: the right is answered %v, want %v", change.name, err, change.want)
+			}
+			if took := time.Since(begun); took != bound {
+				t.Fatalf("%s: the right was answered after %s, want %s", change.name, took, bound)
+			}
+		})
+	}
 }
 
 // A connection to the front with keyPath's key.

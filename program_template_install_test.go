@@ -293,7 +293,9 @@ func TestProgramTemplateEnclaveRefusals(t *testing.T) {
 	}
 	request.PreviewSha256 = preview.PreviewSha256
 	host.tamper = true
-	if _, err := standing.InstallTemplate(t.Context(), request, true); err == nil || host.checks != 0 || host.delivery != nil {
+	// the person reads which tool it was, its version and what it was held to (TMPL-7)
+	mismatch := preview.Checks[0].Tool + " " + preview.Checks[0].Version + ": checksum doesn't match the lockfile"
+	if _, err := standing.InstallTemplate(t.Context(), request, true); err == nil || !strings.Contains(err.Error(), mismatch) || host.checks != 0 || host.delivery != nil {
 		t.Fatal("tampered tool", err)
 	}
 	host.repin = true

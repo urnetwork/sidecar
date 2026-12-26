@@ -63,8 +63,8 @@ func TestReviewerSaysWhyThePersonsPicksWereNotRead(t *testing.T) {
 		err   error
 		says  func(error) bool
 	}{
-		{"overtaken", ErrEvsReadStale, evsReadOvertaken},
-		{"away", &EvsError{Status: http.StatusServiceUnavailable}, harnessStoreAway},
+		{label: "overtaken", err: ErrEvsReadStale, says: evsReadOvertaken},
+		{label: "away", err: &EvsError{Status: http.StatusServiceUnavailable}, says: harnessStoreAway},
 	} {
 		vault.err = c.err
 		_, err := harness.selectDeliveryReviewer(t.Context(), &HarnessAgentSpec{}, nil, nil, choice, nil, false)

@@ -100,7 +100,8 @@ type SidecarStoreBackendFile interface {
 	// Makes what was written survive a power cut.
 	Sync() error
 	// Ends the file and swaps it in at path whole, making path's directories as needed. A reader
-	// sees the old file or this one, never a part (§22.9's no torn writes).
+	// sees the old file or this one, never a part (§22.9's no torn writes). A caller that reads the file at path closes
+	// it first, as before a Remove: Windows replaces and removes none that is open.
 	Rename(path string) error
 	// Drops the file. Does nothing after Rename, and is safe to call again.
 	Discard() error
@@ -219,7 +220,18 @@ func (self *memoryStoreBackend) Open(path string) (io.ReadCloser, error) {
 	if !ok {
 		return nil, ErrSidecarStoreAbsent
 	}
-	return io.NopCloser(bytes.NewReader(content)), nil
+	return memoryStoreReader{Reader: bytes.NewReader(content)}, nil
+}
+
+// A file's bytes open for reading. It seeks as an OS file's reader does, so a record deep in a sealed file costs the
+// chunk it is in and not every chunk before it (keys_keychain_stream.go's seekKeychainValue).
+type memoryStoreReader struct {
+	*bytes.Reader
+}
+
+// Holds nothing to give back.
+func (self memoryStoreReader) Close() error {
+	return nil
 }
 
 // A buffer, which reaches the map at Rename.

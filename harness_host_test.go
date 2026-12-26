@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -173,6 +174,92 @@ func TestHarnessHostReturnWhileSettlingResumes(t *testing.T) {
 		events := log.until(t, HarnessEventAgentSettled)
 		if reason := harnessStopReason(events[len(events)-1]); reason != want {
 			t.Fatalf("the run settled as %s, want %s", reason, want)
+		}
+	}
+	if len(router.made()) != 1 {
+		t.Fatalf("%d calls", len(router.made()))
+	}
+}
+
+// A phone whose person comes back as a run ends and leaves again at once. The app reports the return before it answers
+// the ended run, and answers once the run that report took up has paused in its turn and is still ending.
+type harnessReturnHost struct {
+	harnessTestHost
+	ctx     context.Context
+	harness *Harness
+	agent   *harnessAgent
+	paused  chan struct{}
+	asks    atomic.Int32
+}
+
+// Away while the agent works. The first look of a run that ended is the one that reports the return.
+func (self *harnessReturnHost) Foreground() bool {
+	if self.agent.Running() {
+		return self.harnessTestHost.Foreground()
+	}
+	switch self.asks.Add(1) {
+	case 1:
+		self.harness.HostForegroundChanged(self.ctx)
+		select {
+		case <-self.paused:
+		case <-self.ctx.Done():
+		}
+		return true
+	case 2:
+		// the report's own look
+		return true
+	}
+	return self.harnessTestHost.Foreground()
+}
+
+// A run that ends as the app's report of a return resumes its agent finds the agent running, which is the return taken up
+// and no failure to log. The agent goes on from there once.
+func TestHarnessHostReturnReportedWhileTheRunEndsIsNoFailure(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), testScaled(60*time.Second))
+	defer cancel()
+	router := newHarnessScriptedRouter(t)
+	lines := &testLineLogger{}
+	world := newHarnessTestWorld(t, router, nil, &HarnessArgs{Log: lines})
+	agent := world.agent(t, &HarnessAgentSpec{Name: "phone"}).(*harnessAgent)
+	host := &harnessReturnHost{harnessTestHost: harnessTestHost{directory: t.TempDir(), mobile: true}, ctx: ctx, harness: world.harness,
+		agent: agent, paused: make(chan struct{})}
+	release := make(chan struct{})
+	var turns atomic.Int32
+	// held from the second run's pause to its end, where the agent both runs and stands paused
+	world.journal.leaving = func() {
+		if turns.Add(1) == 2 {
+			close(host.paused)
+			select {
+			case <-release:
+			case <-ctx.Done():
+			}
+		}
+	}
+	world.harness.SetHost(host)
+	router.script(harnessTextCall("done"))
+	runCtx, err := agent.startRun()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// on this goroutine, which has it back once the first run has ended and resumed what it could
+	agent.runPrompt(runCtx, &harnessInput{requested: world.clock.Now(), text: "work", origin: HarnessPersonOrigin()})
+	if ctx.Err() != nil || turns.Load() != 2 {
+		t.Fatalf("the return was not taken up as the run ended: %d turns, %v", turns.Load(), ctx.Err())
+	}
+	if text := lines.text(); strings.Contains(text, "did not resume in the foreground") {
+		t.Errorf("the log: %s", text)
+	}
+	log := harnessCollect(t, agent)
+	close(release)
+	if err := agent.WaitForIdle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	host.setForeground(true)
+	world.harness.HostForegroundChanged(ctx)
+	for reason := ""; reason != HarnessStopEnded; {
+		events := log.until(t, HarnessEventAgentSettled)
+		if reason = harnessStopReason(events[len(events)-1]); reason != HarnessStopEnded && reason != HarnessStopBackgrounded {
+			t.Fatalf("the run settled as %s", reason)
 		}
 	}
 	if len(router.made()) != 1 {

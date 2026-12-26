@@ -390,7 +390,11 @@ func TestSearchMoreHandsOverWhatTheSnapshotLacks(t *testing.T) {
 // each shard is searched all the same.
 func TestSearchMoreCountsTheNetworksOtherAlls(t *testing.T) {
 	world := newTestMoreWorld(t, 3)
-	other := world.sync.cache.putPartition(t, evsTestId("other repo"), evsTestId("other ref"), SearchCachePartition{All: true}, ".ur-index/i1/a/0")
+	// the other repo's all is larger than the second youngest shard, so a count without it keeps that one too
+	other := int64(0)
+	for i := 0; other <= world.sizes[world.order[1]]; i++ {
+		other += world.sync.cache.putPartition(t, evsTestId("other repo"), evsTestId("other ref"), SearchCachePartition{All: true}, fmt.Sprintf(".ur-index/i1/a/%d", i))
+	}
 	settings := DefaultSidecarSettings().Search
 	settings.AllCacheByteCount = other + world.sizes[world.order[0]]
 	record := &testMoreRecord{}
