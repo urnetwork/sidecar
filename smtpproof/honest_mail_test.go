@@ -315,6 +315,7 @@ func TestHonestMailOfEveryKindIsProvenAndAccepted(t *testing.T) {
 				continue
 			}
 			backend := newFs31Backend(t, true)
+			backend.circuits = true
 			solved += mail.send(t, leg, mode, backend, backend).verified
 			for _, verdict := range backend.verdictList() {
 				if len(verdict.checks) != 0 || verdict.circuit != fs31CircuitAccepted {

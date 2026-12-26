@@ -257,9 +257,10 @@ func (self *testStatementBackend) verifyPart(ctx context.Context, statement *par
 	return self.testWitnessBackend.verifyPart(ctx, statement, proof)
 }
 
-// The edge, which hands over the part of one index, and gives octets of a message past an offset, only once the gate
-// holds a server record that no part covers and the prover had time to read it, so that a late record falls inside a
-// message.
+// The edge, which hands over the part of one index only once the gate holds a server record that no part covers, and
+// gives octets of a message past an offset only once the gate has a server record that came after the last part, each
+// when the prover had time to read it, so that a late record falls inside a message. The second record may be covered
+// already: the prover sends the octets before the offset meanwhile, and covers it as soon as it reads it.
 type testLateRecordChannel struct {
 	*testEdge
 	t *testing.T
@@ -269,15 +270,17 @@ type testLateRecordChannel struct {
 	message *bytes.Reader
 	// where a reader waits, once
 	messageOffset int64
+	partedCovers  atomic.Uint64
 	parted        atomic.Bool
 	waited        atomic.Bool
 }
 
-func (self *testLateRecordChannel) awaitLateRecord() {
+// Waits for a server record past those that covered answers, which it asks with the gate's lock held.
+func (self *testLateRecordChannel) awaitLateRecord(covered func() uint64) {
 	late := func() bool {
 		self.session.stateLock.Lock()
 		defer self.session.stateLock.Unlock()
-		return self.session.coveredServer < uint64(len(self.session.serverRecords))
+		return covered() < uint64(len(self.session.serverRecords))
 	}
 	for end := time.Now().Add(time.Minute); !late(); runtime.Gosched() {
 		if time.Now().After(end) {
@@ -290,10 +293,11 @@ func (self *testLateRecordChannel) awaitLateRecord() {
 
 func (self *testLateRecordChannel) SubmitPart(ctx context.Context, part *sidecar.SmtpProofPart) error {
 	if part.Index == self.partIndex {
-		self.awaitLateRecord()
+		self.awaitLateRecord(func() uint64 { return self.session.coveredServer })
 	}
 	err := self.testEdge.SubmitPart(ctx, part)
-	if part.Last {
+	if part.Last && !self.parted.Load() {
+		self.partedCovers.Store(uint64(part.ServerRecordCount))
 		self.parted.Store(true)
 	}
 	return err
@@ -305,7 +309,7 @@ func (self *testLateRecordChannel) Size() int64 {
 
 func (self *testLateRecordChannel) ReadAt(p []byte, offset int64) (int, error) {
 	if self.message != nil && self.messageOffset <= offset && self.parted.Load() && self.waited.CompareAndSwap(false, true) {
-		self.awaitLateRecord()
+		self.awaitLateRecord(self.partedCovers.Load)
 	}
 	return self.message.ReadAt(p, offset)
 }

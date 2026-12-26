@@ -110,7 +110,7 @@ type ProviderKeyAnswer struct {
 	// Which of the two kinds of answer it was, where there was one, for the apps' own words.
 	Fault ProviderKeyFault `json:"fault,omitempty"`
 	// What it said, for the person's screen.
-	ProviderText ProviderWords `json:"provider_text,omitempty"`
+	ProviderText ProviderWords `json:"provider_text,omitzero"`
 }
 
 // err as the answer of source's provider; false for an error that is none.

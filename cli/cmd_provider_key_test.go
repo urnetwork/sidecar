@@ -70,7 +70,7 @@ func (self *testUrProviderKeyStand) answer(call *sidecar.DaemonCall, name string
 			return &sidecar.ProviderKeyConnected{ProviderKeyAnswer: sidecar.ProviderKeyAnswer{Unanswered: self.unanswered}}, nil
 		}
 		if self.refused != "" {
-			return &sidecar.ProviderKeyConnected{ProviderKeyAnswer: sidecar.ProviderKeyAnswer{Refused: self.refused, Fault: sidecar.ProviderKeyFaultRefused, ProviderText: "invalid \x1b[31mkey"}}, nil
+			return &sidecar.ProviderKeyConnected{ProviderKeyAnswer: sidecar.ProviderKeyAnswer{Refused: self.refused, Fault: sidecar.ProviderKeyFaultRefused, ProviderText: sidecar.NewProviderWords("invalid \x1b[31mkey")}}, nil
 		}
 		return &sidecar.ProviderKeyConnected{Key: testUrProviderKeyView()}, nil
 	case sidecar.DaemonMethodProviderKeyUsage:

@@ -158,7 +158,7 @@ func judgeProviderKeyAnswer(provider string, status int, header http.Header, con
 	body := parseProviderKeyErrorBody(content)
 	codes := body.codes()
 	has := func(code string) bool { return slices.Contains(codes, code) }
-	judged := &ProviderKeyError{Provider: provider, Status: status, Text: ProviderWords(providerKeyErrorText(body.Message, key))}
+	judged := &ProviderKeyError{Provider: provider, Status: status, Text: NewProviderWords(providerKeyErrorText(body.Message, key))}
 	if status/100 == 2 {
 		if len(codes) == 0 && body.Message == "" {
 			return nil
