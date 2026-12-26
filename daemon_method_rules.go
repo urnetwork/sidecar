@@ -864,7 +864,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"status.settings":                         methodPlain,
 	"status.shared_blocks":                    methodPlain,
 	"status.telemetry":                        methodPlain,
-	"status.versionless":                      methodPlain,
+	"status.versionless":                      methodContent | methodPersonOnly,
 	"storage.cache":                           methodPlain,
 	"storage.answer_removed_device":           methodConfirm,
 	"storage.approve_second":                  methodConfirm,

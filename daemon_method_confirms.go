@@ -88,7 +88,7 @@ var daemonMethodsWithoutConfirm = map[string][]string{
 		"sidecar.paused", "socket.list", "socket.listeners", "socket.local", "status", "status.context",
 		"status.coverage", "status.directory", "status.disclosures", "status.discovery", "status.hooks",
 		"status.infer", "status.listeners", "status.prefix", "status.settings", "status.shared_blocks",
-		"status.telemetry", "status.versionless", "storage.kept", "storage.kept.contents", "storage.look_for_team",
+		"status.telemetry", "storage.kept", "storage.kept.contents", "storage.look_for_team",
 		"storage.migrations", "storage.pairings", "storage.restore.status", "storage.status",
 		"support.caller", "support.erase_progress", "support.logs", "support.ls", "support.page",
 		"support.reading_scope", "support.settings", "support.show", "support.state", "support.state_watch",
@@ -121,7 +121,7 @@ var daemonMethodsWithoutConfirm = map[string][]string{
 		"mail.read_file", "mail.read_picture", "mail.read_sent", "mail.send", "mail.waiting_sends",
 		"members.invite.inviter", "members.invite.list", "members.joins.read", "members.joins.take",
 		"provider_key.list", "provider_key.members", "provider_key.recheck", "provider_key.text",
-		"provider_key.usage", "settings.review", "team.access", "team.access.check", "team.access.edit.plan", "team.access.sessions.plan",
+		"provider_key.usage", "settings.review", "status.versionless", "team.access", "team.access.check", "team.access.edit.plan", "team.access.sessions.plan",
 		"team.rights.plan", "team.roles.on.plan", "team.roles.plan", "tls.publish",
 		// plans of the person's own acts
 		"calendar.link.check", "enclave.again_offer", "enclave.again_wait", "enclave.change_plan", "enclave.egress_plan", "enclave.held", "enclave.keeper_plan",
