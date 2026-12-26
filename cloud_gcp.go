@@ -975,6 +975,15 @@ func (self *CloudGcpAdapter) setupToken(setup *cloudGcpSetup) ([]byte, func(), e
 	return token, done, cloudGcpEngineError(err)
 }
 
+// cloudGcpEngineError of an act under token. One that Google ended is of no more use, and is dropped, so that the next act
+// asks for a sign-in instead of failing with it for as long as it would have lived.
+func (self *CloudGcpAdapter) setupError(token *cloudGcpSetupToken, err error) error {
+	if cloudGcpSignInEnded(err) {
+		token.erase()
+	}
+	return cloudGcpEngineError(err)
+}
+
 // See cloudStackNames.
 func (self *CloudGcpAdapter) checkStack(resources *CloudStackResources) error {
 	_, err := cloudGcpStackOf(resources)
@@ -1175,7 +1184,7 @@ func (self *CloudGcpAdapter) CreateStack(ctx context.Context, args *CloudCreateA
 	}
 	device := &cloudGcpDeviceCa{CaDer: args.Identity.CaCertificateDer, CertificateSha256: args.Identity.CertificateSha256}
 	if err := self.api.createStack(ctx, token, create, device); err != nil {
-		return nil, cloudGcpEngineError(err)
+		return nil, self.setupError(setup.token, err)
 	}
 	if err := self.args.Credentials.Put(self.credentialOf(stack)); err != nil {
 		return nil, err
@@ -1224,7 +1233,7 @@ func (self *CloudGcpAdapter) FindStack(ctx context.Context, stackId Id) (*CloudS
 	defer done()
 	instance, err := self.api.findInstance(ctx, token, setup.project, stackId)
 	if err != nil || instance == nil {
-		return nil, cloudGcpEngineError(err)
+		return nil, self.setupError(setup.token, err)
 	}
 	stack, err := self.stackOfInstance(stackId, setup, instance)
 	if err != nil {
@@ -1232,7 +1241,7 @@ func (self *CloudGcpAdapter) FindStack(ctx context.Context, stackId Id) (*CloudS
 	}
 	// the VM comes after all but these two
 	if err := self.api.bindCompute(ctx, token, stack); err != nil {
-		return nil, cloudGcpEngineError(err)
+		return nil, self.setupError(setup.token, err)
 	}
 	if err := self.args.Credentials.Put(self.credentialOf(stack)); err != nil {
 		return nil, err
@@ -1259,7 +1268,7 @@ func (self *CloudGcpAdapter) StackFacts(ctx context.Context, stackId Id, claimed
 		instance, err = self.api.namedInstance(ctx, token, setup.project, stackId)
 	}
 	if err != nil || instance == nil {
-		return nil, cloudGcpEngineError(err)
+		return nil, self.setupError(setup.token, err)
 	}
 	stack, err := self.stackOfInstance(stackId, setup, instance)
 	if err != nil {
@@ -1437,14 +1446,14 @@ func (self *CloudGcpAdapter) Delete(ctx context.Context, resources *CloudStackRe
 		if credential == nil {
 			// a making cut off before its first act left these off, and Google then refuses the look instead of answering it
 			if err := self.api.enableServices(ctx, token, stack.Project); err != nil {
-				return cloudGcpEngineError(err)
+				return self.setupError(setup.token, err)
 			}
 		}
 		if err := self.api.deleteCompute(ctx, token, stack); err != nil {
-			return cloudGcpEngineError(err)
+			return self.setupError(setup.token, err)
 		}
 		if err := self.api.deleteSetup(ctx, token, stack); err != nil {
-			return cloudGcpEngineError(err)
+			return self.setupError(setup.token, err)
 		}
 		if own {
 			self.endSetup(stack.StackId, setup)
@@ -1689,7 +1698,7 @@ func (self *CloudGcpAdapter) SignInProjects(ctx context.Context, start *CloudSig
 	defer done()
 	projects, err := self.api.projects(ctx, token)
 	if err != nil {
-		return nil, cloudGcpEngineError(err)
+		return nil, self.setupError(setupToken, err)
 	}
 	answer := []*CloudProject{}
 	for index, project := range projects {
@@ -1700,7 +1709,7 @@ func (self *CloudGcpAdapter) SignInProjects(ctx context.Context, start *CloudSig
 			case err == nil:
 				row.BillingEnabled = &enabled
 			case cloudGcpSignInEnded(err) || !errors.Is(err, errCloudGcpDenied) && !errors.Is(err, errCloudGcpNotFound):
-				return nil, cloudGcpEngineError(err)
+				return nil, self.setupError(setupToken, err)
 			}
 		}
 		answer = append(answer, row)

@@ -188,7 +188,10 @@ func TestCloudGcpMakingWhoseSignInAnotherDeviceEnded(t *testing.T) {
 	testCloudGcpAwaitRevocations(t, world.fake, 1)
 	_, err = device.adapter.CreateStack(t.Context(), args)
 	testCloudGcpRefusedWith(t, "a making whose sign-in ended", err, sidecar.CloudCodeSignInEnded)
-	testCloudGcpRefusedWith(t, "a delete whose sign-in ended", device.adapter.Delete(t.Context(), planned), sidecar.CloudCodeSignInEnded)
+	// the dead sign-in is dropped at once: what comes next asks for another one
+	testCloudGcpRefusedWith(t, "a delete after it", device.adapter.Delete(t.Context(), planned), sidecar.CloudCodeSignIn)
+	_, err = device.adapter.CreateStack(t.Context(), args)
+	testCloudGcpRefusedWith(t, "the making again", err, sidecar.CloudCodeSignIn)
 	if !slices.Equal(world.fake.Resources(), left) {
 		t.Fatalf("what stood is %q, before %q", world.fake.Resources(), left)
 	}
