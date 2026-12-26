@@ -177,7 +177,7 @@ func (self *harnessRefineTrial) finish(agent *harnessAgent, answer string) error
 		if journal.recorder == nil || journal.recorder.args.Redactor == nil {
 			return ErrHarnessRunInvalid
 		}
-		text = journal.recorder.redact(agent.run.Id(), harnessRecordRedactPlacePrompt, text)
+		text = journal.recorder.cut(journal.recorder.redact(agent.run.Id(), harnessRecordRedactPlacePrompt, text), limit)
 	}
 	self.receipt = strings.ToValidUTF8(text[:min(len(text), limit)], "")
 	return nil
