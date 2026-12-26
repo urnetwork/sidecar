@@ -14,6 +14,17 @@ func TestMailIngestScoresWithWhatTheFilterLearnedSince(t *testing.T) {
 	ingestor := world.ingestor(nil)
 	spam, later, notSpam := testMailSpamMessage(true, 1), testMailSpamMessage(true, 2), testMailSpamMessage(false, 1)
 	world.depositMessage(testMailIngestMessage(spam.Subject, spam.Text))
+	// another reader of the deposits that stand, as a device shows them while the mailbox is read-only
+	shown := func(reader *MailIngestor, subject string) uint32 {
+		t.Helper()
+		list, err := reader.Waiting(t.Context())
+		if err != nil || len(list.Waiting) != 1 || list.Waiting[0].Entry.GetSubject() != subject {
+			t.Fatalf("waiting %+v, %v", list, err)
+		}
+		return list.Waiting[0].Entry.GetSpamScore()
+	}
+	reader := world.ingestor(nil)
+	unlearned := shown(reader, spam.Subject)
 	world.ingest(ingestor)
 
 	settings := DefaultMailSpamSettings()
@@ -27,6 +38,9 @@ func TestMailIngestScoresWithWhatTheFilterLearnedSince(t *testing.T) {
 		}
 	}
 	world.depositMessage(testMailIngestMessage(later.Subject, later.Text))
+	if learned := shown(reader, later.Subject); settings.ScoreThreshold <= unlearned || learned < settings.ScoreThreshold {
+		t.Errorf("a waiting message is shown scored %d before the verdicts and %d after", unlearned, learned)
+	}
 	world.ingest(ingestor)
 
 	scores := map[string]uint32{}

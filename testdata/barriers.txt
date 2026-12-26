@@ -678,6 +678,9 @@ barrier harness_work.write.after harness_work.go
 barrier harness_work.write.before harness_work.go
 barrier hold.list.after host_hold.go
 barrier hold.list.before host_hold.go
+barrier hook.note.written cli/cmd_hook.go
+barrier hook.notes.counted mcp/hook_note.go
+barrier hook.notes.read mcp/hook_note.go
 barrier human_input.look.before harness_private_counts.go
 barrier identity.agent_label.register.after identity_agent.go
 barrier identity.agent_label.register.before identity_agent.go

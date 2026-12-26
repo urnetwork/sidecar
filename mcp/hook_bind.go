@@ -114,10 +114,16 @@ type RunBinder struct {
 	unspooledTaints map[*sidecar.RunStore][]*hookSpooledTaint
 	// how many taints each network was given to spool, by which a replay tells that one came while it ran
 	spoolTaintCounts map[*sidecar.RunStore]int
+	// where the instance's hooks leave notes of events no daemon took (hook_note.go), nil for nowhere
+	hookNotes *HookNotes
 	// nil reads every config changed, the closed direction until MCP-M3-16 seals hashes
 	configCheck HarnessConfigCheck
 	// nil leaves the context entries without a config hash
 	configSha256 HarnessConfigSha256
+
+	// one pass over the hook notes at a time, and, under it, the notes this process counted whose files stand still
+	hookNoteLock sync.Mutex
+	countedNotes map[string]bool
 }
 
 // A binder for server.
@@ -128,6 +134,7 @@ func newRunBinder(server *McpServer) *RunBinder {
 		replayDoneStores: map[*sidecar.RunStore]bool{},
 		unspooledTaints:  map[*sidecar.RunStore][]*hookSpooledTaint{},
 		spoolTaintCounts: map[*sidecar.RunStore]int{},
+		countedNotes:     map[string]bool{},
 	}
 }
 
@@ -174,8 +181,12 @@ func (self *RunBinder) callerProcessOf(hello *sidecar.DaemonHello) mcpCallerProc
 
 // The place of a pid.
 func (self *RunBinder) callerProcessOfPid(pid int) mcpCallerProcess {
-	ingest := self.server.settings.Ingest
-	ancestors, err := sidecar.ProcessAncestors(self.server.processes, pid, ingest.AncestorDepthCount)
+	return callerProcessIn(self.server.processes, pid, self.server.settings.Ingest)
+}
+
+// The same as processes read pid, in the hook's own process too (hook_note.go).
+func callerProcessIn(processes sidecar.ProcessTable, pid int, ingest *sidecar.SidecarIngestSettings) mcpCallerProcess {
+	ancestors, err := sidecar.ProcessAncestors(processes, pid, ingest.AncestorDepthCount)
 	if err != nil {
 		return mcpCallerProcess{}
 	}
@@ -452,7 +463,7 @@ func (self *McpSession) bindingFor(networkId sidecar.Id) *mcpSessionBinding {
 // a run of its relay's harness process, the call's run chosen and caught up to its members, and the coverage rules
 // run (hook_coverage.go). An error refuses the call, since its taint cannot be known.
 func (self *RunBinder) readyCall(ctx context.Context, call *McpCall) error {
-	if err := self.replaySpooledTaint(ctx, call.Network); err != nil {
+	if err := self.applyWaiting(ctx, call.Network); err != nil {
 		return err
 	}
 	runs, err := call.Network.Runs()
@@ -554,7 +565,7 @@ func (self *McpCall) Tainted() bool {
 // outside its run's taint. A taint taken while Locked is applied first, as before a call or an event: such a command may
 // be the first thing after the unlock. Nil for none: an app, or a command a person typed outside any harness.
 func (self *RunBinder) RunForPid(ctx context.Context, network McpNetwork, pid int) (*sidecar.Id, error) {
-	if err := self.replaySpooledTaint(ctx, network); err != nil {
+	if err := self.applyWaiting(ctx, network); err != nil {
 		return nil, err
 	}
 	runs, err := network.Runs()
@@ -680,7 +691,7 @@ func (self *RunBinder) applyUnspooledTaints(ctx context.Context, runs *sidecar.R
 		if unspooled == nil {
 			return nil
 		}
-		if err := self.applySpooledTaint(ctx, runs, index, sidecar.Id{}, unspooled); err != nil {
+		if _, err := self.applySpooledTaint(ctx, runs, index, sidecar.Id{}, unspooled); err != nil {
 			return err
 		}
 		func() {
@@ -782,13 +793,15 @@ func (self *RunBinder) spoolTaintHandler(ctx context.Context, runs *sidecar.RunS
 			// no run can be named from it: what it named reads tainted only if its run's file says so
 			return nil
 		}
-		return self.applySpooledTaint(ctx, runs, index, record.RunId, spooled)
+		_, err := self.applySpooledTaint(ctx, runs, index, record.RunId, spooled)
+		return err
 	}
 }
 
 // Applies one taint taken while Locked: to runId where the index knew it, else to its session's run, which it opens
-// where none stands, and to every run of the hook's ancestry, each fsynced.
-func (self *RunBinder) applySpooledTaint(ctx context.Context, runs *sidecar.RunStore, index *runIndex, runId sidecar.Id, spooled *hookSpooledTaint) error {
+// where none stands, and to every run of the hook's ancestry, each fsynced. The answer is the runs it reached, its
+// session's first.
+func (self *RunBinder) applySpooledTaint(ctx context.Context, runs *sidecar.RunStore, index *runIndex, runId sidecar.Id, spooled *hookSpooledTaint) ([]sidecar.Id, error) {
 	reason := spooled.Reason
 	if reason == "" {
 		reason = sidecar.RunTaintUntrustedData
@@ -804,19 +817,19 @@ func (self *RunBinder) applySpooledTaint(ctx context.Context, runs *sidecar.RunS
 	if runId == (sidecar.Id{}) && (spooled.SessionId != "" || len(members) == 0 && spooled.Process.Known()) {
 		opened, err := self.openSpooledRun(ctx, runs, index, spooled, reason)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		members = append([]sidecar.Id{opened}, members...)
 	}
 	if err := self.taintMembers(ctx, runs, members, reason); err != nil {
-		return err
+		return nil, err
 	}
 	if spooled.Gap != "" {
 		for _, member := range members {
 			self.addSpooledGap(ctx, runs, member, spooled.Gap)
 		}
 	}
-	return nil
+	return members, nil
 }
 
 // Opens the run of a spooled taint no run answers for, tainted by reason: its session's, or for a record that names no
