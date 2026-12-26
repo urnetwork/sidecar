@@ -1179,8 +1179,8 @@ type SidecarSocketSettings struct {
 	// The listeners list (§9.6, D-SOCK-22; socket_listeners.go). nil takes DefaultSidecarSocketListenersSettings.
 	Listeners *SidecarSocketListenersSettings
 	// The names this device keeps to, whatever the network's policy would allow it (socket_names_held.go): ur.io's
-	// page's. nil holds it to none.
-	Names *SidecarSocketNamesSettings
+	// page's. nil has a meaning, it holds the device to none, and a page's Worker is refused with it (validate).
+	Names *SidecarSocketNamesSettings `settings:"zero"`
 }
 
 // The names a device keeps to on §9's sockets, each canonical and in its own network, or the platform's.
@@ -1312,6 +1312,9 @@ func (self *SidecarSocketSettings) validate() error {
 		return fmt.Errorf("%w: Sockets.DialBusyBackoff is past DialBusyBackoffMax", errInvalidSettings)
 	case self.Share != nil && self.Share.ExpiresMax < self.Share.ExpiresDefault:
 		return fmt.Errorf("%w: Sockets.Share.ExpiresDefault is past ExpiresMax", errInvalidSettings)
+	case sidecarSettingsLeg == sidecarLegWorker && self.Names == nil:
+		// a page never runs held to no names, whoever made its settings
+		return fmt.Errorf("%w: Sockets.Names is nil in a page's Worker", errInvalidSettings)
 	}
 	return nil
 }
