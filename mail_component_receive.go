@@ -219,6 +219,13 @@ func newMailSidecarReceiverFactory(sidecar *Sidecar) mailReceiverFactory {
 				}
 				return listener, nil
 			},
+			Decisions: func() MailReceiverDecisions {
+				gate, err := sidecar.ApprovalGate()
+				if err != nil {
+					return nil
+				}
+				return gate.Inbox()
+			},
 			Keys:      sidecar.MailReceiverKeys(),
 			Publisher: newMailReceiverDnsPublisher(dns, sidecar.Sign, networkId, identity.SidecarId, args.Clock),
 			Names: func(ctx context.Context) ([]string, error) {
