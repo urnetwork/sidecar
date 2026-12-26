@@ -1170,6 +1170,17 @@ type SidecarSocketSettings struct {
 	Share *SidecarShareSettings
 	// The listeners list (§9.6, D-SOCK-22; socket_listeners.go). nil takes DefaultSidecarSocketListenersSettings.
 	Listeners *SidecarSocketListenersSettings
+	// The names this device keeps to, whatever the network's policy would allow it (socket_names_held.go): ur.io's
+	// page's. nil holds it to none.
+	Names *SidecarSocketNamesSettings
+}
+
+// The names a device keeps to on §9's sockets, each canonical and in its own network, or the platform's.
+type SidecarSocketNamesSettings struct {
+	// What it listens on.
+	Listen []string
+	// What it dials.
+	Dial []string
 }
 
 // The daemon's socket forwards (§9.9; daemon_socket.go): a listen forward's local target, which sets serving, and the
@@ -1233,7 +1244,7 @@ type SidecarShareSettings struct {
 
 // The desktop daemon's registrar settings, the only source of their defaults.
 func DefaultSidecarSocketSettings() *SidecarSocketSettings {
-	return &SidecarSocketSettings{
+	settings := &SidecarSocketSettings{
 		HeartbeatInterval:       15 * time.Second,
 		Jitter:                  0.2,
 		EagerReportInterval:     2 * time.Second,
@@ -1269,6 +1280,14 @@ func DefaultSidecarSocketSettings() *SidecarSocketSettings {
 		},
 		Listeners: DefaultSidecarSocketListenersSettings(),
 	}
+	if sidecarSettingsLeg == sidecarLegWorker {
+		// a browser has the sockets for its mail and its network's store (owner decisions 1150 and 1440)
+		settings.Names = &SidecarSocketNamesSettings{
+			Listen: []string{"smtp/25/mx"},
+			Dial:   []string{"ur/smtpedge", "evs/store"},
+		}
+	}
+	return settings
 }
 
 // What the walk of numbers cannot hold: a jitter that never takes a wait to zero, a move fraction no larger than the

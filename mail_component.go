@@ -108,14 +108,16 @@ type mailReceiverFactoryArgs struct {
 	receiverWake chan<- struct{}
 	// A phone's: its listener doesn't hold off the idle lock (MailClient.Active).
 	YieldsToIdleLock bool
-	Evs              *EvsClient
-	Config           *MailConfig
-	Api              MailApi
-	Store            SidecarStore
-	Asks             *mailReceiverAsks
-	Settings         *MailReceiveSettings
-	Clock            Clock
-	Log              Logger
+	// A page's: it gives way to the network's other receivers (MailReceiverArgs.YieldsToReceivers).
+	YieldsToReceivers bool
+	Evs               *EvsClient
+	Config            *MailConfig
+	Api               MailApi
+	Store             SidecarStore
+	Asks              *mailReceiverAsks
+	Settings          *MailReceiveSettings
+	Clock             Clock
+	Log               Logger
 }
 
 // The receiver's Changed: asks the component's next pass, once however often it is called before that.
@@ -1132,17 +1134,18 @@ func (self *MailClient) startReceiver(run *mailComponentRun, binding *MailBindin
 		return nil, err
 	}
 	args := &mailReceiverFactoryArgs{
-		recordsWake:      run.recordsWake,
-		receiverWake:     run.receiverWake,
-		YieldsToIdleLock: self.Profile().YieldsToIdleLock(),
-		Evs:              binding.Evs,
-		Config:           config,
-		Api:              binding.Api,
-		Store:            self.store,
-		Asks:             self.receiverAsks,
-		Settings:         self.settings.Receive,
-		Clock:            self.clock,
-		Log:              self.log,
+		recordsWake:       run.recordsWake,
+		receiverWake:      run.receiverWake,
+		YieldsToIdleLock:  self.Profile().YieldsToIdleLock(),
+		YieldsToReceivers: self.Profile().YieldsToReceivers(),
+		Evs:               binding.Evs,
+		Config:            config,
+		Api:               binding.Api,
+		Store:             self.store,
+		Asks:              self.receiverAsks,
+		Settings:          self.settings.Receive,
+		Clock:             self.clock,
+		Log:               self.log,
 	}
 	if binding.Config != nil {
 		state, err := binding.Config()
