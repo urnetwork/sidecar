@@ -5,6 +5,7 @@ package sidecar_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/netip"
 	"slices"
 	"sync"
@@ -34,6 +35,22 @@ type testListenersFiles struct {
 	stateLock sync.Mutex
 	manual    bool
 	err       error
+	// what the device knows to be missing for a write to land
+	missing error
+}
+
+func (self *testListenersFiles) FileWaits() error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.missing
+}
+
+// From now on the device knows that err keeps a write from landing, and one tried all the same answers it; nil for
+// nothing missing.
+func (self *testListenersFiles) miss(err error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.manual, self.err, self.missing = false, err, err
 }
 
 func (self *testListenersFiles) WriteListenersFile(ctx context.Context, data []byte) error {
@@ -543,6 +560,78 @@ func TestListenersPublishFailedWriteKeepsAdditionsOut(t *testing.T) {
 	world.expect("write")
 	if set := world.expect("set"); !slices.Equal(set.ports, testListenersTcpPorts(8000)) {
 		t.Fatalf("after the retry: %+v", set)
+	}
+}
+
+// A write that cannot land for what the device itself knows to be missing, its verified state in its first second or a
+// store that takes no versionless file, is not tried: none begins, none is counted or warned of, and the log says once
+// what the list waits for. The publisher looks again PublishDelay later on its own timer, and writes at the first look
+// that finds nothing missing, not PublishMinInterval after a try that had to fail.
+func TestListenersPublishWaitsForWhatIsMissing(t *testing.T) {
+	world := newTestListenersWorld(t, &testListenersDevice{ack: testListenersPersonAck})
+	world.files.miss(sidecar.ErrListenersNoState)
+	start := world.clock.Now()
+	world.setMaps(8000)
+	world.advanceTo(start.Add(world.settings.PublishDelay))
+	world.expectNothing(0)
+	world.files.miss(nil)
+	// the timer alone: no build is asked for here
+	world.clock.AdvanceTo(start.Add(2 * world.settings.PublishDelay))
+	world.expect("write")
+	world.expect("set")
+	world.settle()
+
+	// an hour before a store that takes no list
+	world.files.miss(fmt.Errorf("%w: s/%s", sidecar.ErrEvsFormatUnsupported, world.sidecarId))
+	world.setMaps(8000, 9000)
+	for range 60 {
+		world.advanceTo(world.clock.Now().Add(world.settings.PublishMinInterval))
+	}
+	world.expectNothing(1)
+	if counts := world.component.PublishCounts(); counts.FailedWrites != 0 {
+		t.Errorf("counts %+v", counts)
+	}
+	if said, warned := world.log.count("this device's list waits to be written ("), world.log.count("a write of this device's list failed"); said != 2 || warned != 0 {
+		t.Errorf("the log said %d times what the list waits for and warned %d times: %q", said, warned, world.log.snapshot())
+	}
+	if world.log.count(world.sidecarId.String()) != 0 {
+		t.Errorf("the log names the device: %q", world.log.snapshot())
+	}
+	world.files.miss(nil)
+	world.clock.AdvanceTo(world.clock.Now().Add(world.settings.PublishDelay))
+	if write := world.expect("write"); !slices.Equal(testListenersFilePorts(write.file), []uint32{8000, 9000}) {
+		t.Fatalf("once nothing is missing: %v", write.file)
+	}
+}
+
+// The line of a failed write names its error's kind, and nothing else of an error that holds a path, a name or an id
+// (I-13).
+func TestListenersPublishFailureNamesItsKindAlone(t *testing.T) {
+	world := newTestListenersWorld(t, &testListenersDevice{ack: testListenersPersonAck})
+	at := world.clock.Now().Add(world.settings.PublishDelay)
+	world.setMaps(8000)
+	for _, c := range []struct {
+		err  error
+		kind string
+	}{
+		{err: &sidecar.EvsError{Status: 402, Code: protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_PAYMENT}, kind: "evs refused it, 402 EVS_REFUSAL_QUOTA_PAYMENT"},
+		{err: &sidecar.GkmError{Status: 403}, kind: "gkm refused it, 403"},
+		{err: sidecar.ErrGkmKeyMissing, kind: "no key of the listeners repo yet"},
+		{err: sidecar.ErrStorageStoreUnreachable, kind: "the store is out of reach"},
+		{err: context.DeadlineExceeded, kind: "no answer in time"},
+		{err: errors.New("a disk of no space"), kind: "another error"},
+	} {
+		world.files.answer(fmt.Errorf("s/%s of the reading room's desk: %w", world.sidecarId, c.err))
+		world.advanceTo(at)
+		world.expect("write")
+		world.settle()
+		if world.log.count("[listeners] a write of this device's list failed ("+c.kind+"); it is tried again on the schedule") != 1 {
+			t.Errorf("no line names %q: %q", c.kind, world.log.snapshot())
+		}
+		at = at.Add(world.settings.PublishMinInterval)
+	}
+	if world.log.count(world.sidecarId.String()) != 0 || world.log.count("reading room") != 0 {
+		t.Errorf("the log holds more than a kind: %q", world.log.snapshot())
 	}
 }
 

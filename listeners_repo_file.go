@@ -41,6 +41,8 @@ var (
 	ErrListenersRepoNoKey = errors.New("listeners repo: this device holds no key of it yet")
 	// This device is no config writer, which alone files the listeners repo (DESIGN-COMPUTE §26.6).
 	ErrListenersRepoNotWriter = errors.New("listeners repo: only a config writer files the listeners repo")
+	// The network's rows give this device no write of the listeners repo, as a read-only one's or one that left.
+	ErrListenersRepoNoRight = errors.New("listeners repo: this device may not write its list")
 	// No statement poster or repo creator is wired, so nothing is filed.
 	ErrListenersRepoUnwired = errors.New("listeners repo: no statement poster or repo creator")
 )
