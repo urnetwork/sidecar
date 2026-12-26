@@ -63,6 +63,8 @@ type EnclaveSummary struct {
 	TierOff bool      `json:"tier_off,omitempty"`
 	// The settings don't say yet that this incarnation runs (FinishEnclaveStarts).
 	unsaved bool
+	// When its start was saved, where it was never admitted and the broker holds nothing of it; 0 otherwise.
+	unplacedMs int64
 }
 
 // The saved cards for this member only. A nonempty name must resolve uniquely.
@@ -82,6 +84,9 @@ func (self *Sidecar) EnclaveSummaries(ctx context.Context, name string, locale s
 		line = registry.Line
 	}
 	cards, err := store.summaries(ctx, name, locale, inspector, line)
+	for _, card := range cards {
+		card.giveUp(self.clock.Now().UnixMilli(), store.settings)
+	}
 	var starts []*EnclaveSummary
 	if launch != nil && (err == nil || errors.Is(err, ErrEnclaveNameMissing)) {
 		starts = launch.startCards(cards, name)
@@ -136,6 +141,8 @@ func (self *EnclaveSettingsStore) summaries(ctx context.Context, name string, lo
 	line func(string, string) (string, error)) ([]*EnclaveSummary, error) {
 	var cards []*EnclaveSummary
 	hashes := map[Id][]byte{}
+	// when an incarnation that was never admitted was saved
+	saved := map[Id]int64{}
 	err := self.walk(ctx, func(file *EnclaveSettingsFile) error {
 		if name != "" && file.Name != name {
 			return nil
@@ -154,6 +161,9 @@ func (self *EnclaveSettingsStore) summaries(ctx context.Context, name string, lo
 			card.unsaved = last.Step != EnclaveStepRunning
 			hash := EnclaveBootstrapSha256(last.Bootstrap)
 			hashes[file.EnclaveId] = hash[:]
+			if enclaveUnadmitted(last) {
+				saved[file.EnclaveId] = last.StepMs
+			}
 		}
 		cards = append(cards, card)
 		return nil
@@ -175,6 +185,9 @@ func (self *EnclaveSettingsStore) summaries(ctx context.Context, name string, lo
 		}
 		observation, err := inspector.InspectEnclave(ctx, card.EnclaveId, card.Incarnation)
 		if errors.Is(err, ErrEnclaveSettingsUnavailable) {
+			if errors.Is(err, errEnclaveUnplaced) {
+				card.unplacedMs = saved[card.EnclaveId]
+			}
 			continue
 		}
 		if err != nil {

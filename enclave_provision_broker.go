@@ -640,6 +640,9 @@ func (self *enclaveRoomHost) inspect(ctx context.Context, enclaveId Id, incarnat
 		return nil, err
 	}
 	view, err := self.client.Get(ctx, enclaveId)
+	if enclaveRoomUnknown(err) || err == nil && view.GetIncarnation() < incarnation {
+		return nil, errors.Join(ErrEnclaveSettingsUnavailable, errEnclaveUnplaced)
+	}
 	if err != nil {
 		return nil, errors.Join(ErrEnclaveSettingsUnavailable, err)
 	}

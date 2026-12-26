@@ -182,6 +182,13 @@ func EnclaveEgressStateOf(spec *BridgeLedgerEgress, file *EnclaveSettingsFile) *
 	return state
 }
 
+// file as a move off direct to mode leaves it, before the mode's own row is filed.
+func enclaveEgressOffDirect(file *EnclaveSettingsFile, mode EnclaveEgressMode) *EnclaveSettingsFile {
+	off := *file
+	off.Egress, off.EgressOffEffectKey = string(mode), ""
+	return &off
+}
+
 // The enclave's egress once direct ends: what holds beneath it.
 func enclaveEgressUnderDirect(spec *BridgeLedgerEgress, file *EnclaveSettingsFile) *EnclaveEgressState {
 	if file != nil && EnclaveEgressMode(file.Egress) == EnclaveEgressDirect {
@@ -329,9 +336,7 @@ func (self *EnclaveEgress) set(ctx context.Context, origin *BridgeFileOrigin, re
 	}
 	var narrowed *EnclaveSettingsRead
 	if current.Mode == EnclaveEgressDirect {
-		file := *read.File
-		file.Egress, file.EgressOffEffectKey = string(request.Mode), ""
-		if narrowed, err = self.args.Settings.Write(ctx, read, &file); err != nil {
+		if narrowed, err = self.args.Settings.Write(ctx, read, enclaveEgressOffDirect(read.File, request.Mode)); err != nil {
 			return nil, err
 		}
 		current, _, err = self.Current(ctx, request.EnclaveId)
@@ -405,9 +410,23 @@ func (self *EnclaveEgress) Direct(ctx context.Context, request *EnclaveEgressDir
 	return self.direct(ctx, request, nil)
 }
 
+// Refuses direct for an indexer. Its daemon reads its settings only as it starts and no vault after (EnclaveIndexerEgressFile),
+// so the settings file would say direct while the enclave stays on auto.
+func enclaveEgressDirectRole(role string) error {
+	if role == "indexer" {
+		return fmt.Errorf("%w: an indexer can't use direct", ErrEnclaveEgressRefused)
+	}
+	return nil
+}
+
 // Device-specific policy has priority over a network or enclave tag. Under
 // none, only a verified current review can establish that no warning is due.
 func (self *EnclaveEgress) checkDirect(ctx context.Context, enclaveId Id, deviceId Id, file *EnclaveSettingsFile, reviewed bool) error {
+	if file != nil {
+		if err := enclaveEgressDirectRole(file.Role); err != nil {
+			return err
+		}
+	}
 	specs, err := self.args.Filer.EgressSpecs(ctx)
 	if err != nil {
 		return err
