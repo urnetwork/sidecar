@@ -13,6 +13,8 @@
 //	          (D-MCP-25)
 //	device    search.status with device answers what this device holds of one repo, or of every repo, in one summary:
 //	          Sidecar.GetSearchStatus, which an app's search settings show, on the wire the sdk reads it from
+//	mail      search with mail searches the person's own mail repos by name (MailClient.SearchRepos), so a repo without
+//	          an index is searched by its message list's entries; the reply's coverage says what was left out of each
 //	sign-in   a hit that shows sign-in mail is withheld unless the call's network reads the person's sign_in_mail as
 //	          allow (Sidecar.SignInMail; search_tools.go's sign-in row; QD-1617), on one network and on every
 //	          network the daemon hosts (daemon_search_all.go), each network's hits by its own switch, since an agent's
@@ -116,9 +118,11 @@ type DaemonSearchBackends struct {
 	sessionEnded func(session Id)
 }
 
-// search's control params: the tool's arguments, the call's network, and whether to stream search.progress.
+// search's control params: the tool's arguments, the call's network, whether to search the person's own mail alone in
+// place of naming repos, and whether to stream search.progress.
 type daemonSearchParams struct {
 	SearchToolArgs
+	Mail     bool   `json:"mail,omitempty"`
 	Network  string `json:"network,omitempty"`
 	Progress bool   `json:"progress,omitempty"`
 }
@@ -268,6 +272,9 @@ func DaemonSearchMethods(backends *DaemonSearchBackends) []*DaemonMethod {
 					return nil, err
 				}
 				if params.Scope == "all" || strings.HasPrefix(params.Cursor, daemonSearchAllPrefix) {
+					if params.Mail {
+						return nil, ErrSearchToolArguments
+					}
 					return daemonSearchAll(ctx, call, params, envOf, matcherOf)
 				}
 				tools, env, err := envOf(call)
@@ -276,6 +283,12 @@ func DaemonSearchMethods(backends *DaemonSearchBackends) []*DaemonMethod {
 				}
 				if err := matcherOf(call, env); err != nil {
 					return nil, err
+				}
+				var unreadGroups func() []Id
+				if params.Mail {
+					if unreadGroups, err = daemonSearchMail(ctx, call.Sidecar, &params.SearchToolArgs); err != nil {
+						return nil, err
+					}
 				}
 				if params.Progress && call.Notify != nil {
 					env.Report = func(progress *SearchToolProgress) {
@@ -287,6 +300,13 @@ func DaemonSearchMethods(backends *DaemonSearchBackends) []*DaemonMethod {
 				if err == nil && call.Hello != nil && call.Hello.Mode == DaemonModeControl {
 					daemonSearchFilePaths(result.Hits)
 					daemonSearchMailPaths(tools, env.Session, result.Hits)
+				}
+				if err == nil && unreadGroups != nil {
+					for _, repoId := range unreadGroups() {
+						result.Coverage = append(result.Coverage, &SearchToolCoverage{
+							RepoId: repoId.String(), State: SearchExcludedUnbuilt, Mail: true, LeftOut: &SearchLeftOut{Unread: true},
+						})
+					}
 				}
 				return result, err
 			},
@@ -367,6 +387,38 @@ func DaemonSearchMethods(backends *DaemonSearchBackends) []*DaemonMethod {
 			},
 		},
 	}
+}
+
+// Names the person's own mail repos in a new search's arguments, and answers what gives the groups among them that
+// couldn't be read. A cursor's search has its repos, and reading the mail's table again would end it.
+func daemonSearchMail(ctx context.Context, sidecar *Sidecar, args *SearchToolArgs) (func() []Id, error) {
+	if sidecar == nil {
+		return nil, ErrSidecarSearchUnavailable
+	}
+	if len(args.Repos) != 0 || args.Ref != "" || args.Scope != "" {
+		return nil, ErrSearchToolArguments
+	}
+	client, err := sidecar.Mail()
+	if err != nil {
+		return nil, err
+	}
+	if args.Cursor == "" {
+		repoIds, err := client.SearchRepos(ctx)
+		if err != nil {
+			return nil, err
+		}
+		args.Scope = "repo"
+		for _, repoId := range repoIds {
+			args.Repos = append(args.Repos, repoId.String())
+		}
+	}
+	return func() []Id {
+		join, err := client.searchJoin()
+		if err != nil {
+			return nil
+		}
+		return client.searchUnreadGroups(join)
+	}, nil
 }
 
 // The desktop SDK presents a file hit's path from its display fields. Use only

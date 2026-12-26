@@ -16920,8 +16920,11 @@ coverage  a content version newer than the index's coverage is not yet searchabl
           opened document with its row; every writer of a ref writes its index, so an agent could otherwise hide a
           document or plant hits
 off       a ref with no index: hosts with the text scan it (exact, linear), phones and browsers match names and,
-          for mail, i/'s fields, and the result says "index off"; an index in a newer format turns search off for
-          that ref, status "update"; no search reaches a secret, config or mailcfg repo; an owner-bound repo's
+          for mail, i/'s fields, and the result says "index off"; mail is searched so on every host, by i/'s
+          entries of the messages the person's inbox lists, newest first and up to a bound, and the result says
+          what it left out: the text past a message's start, mail older than it got, mail it couldn't read; an
+          index in a newer format turns search off for that ref, status "update"; no search reaches a secret,
+          config or mailcfg repo; an owner-bound repo's
           reader that is not one of its owner's consented devices (an EvsShare subject, the audit reader) deposits
           §16.8's read receipt naming the index files before it decrypts them
 ```
@@ -22621,7 +22624,10 @@ search out    structuredContent under a declared outputSchema (D-MCP-13):
               snippet (<= 200 B), line, open {tool, arguments}
   groups      key, agent_label, agent_id, device, member, trust, stub, active, last_activity, runs, claims,
               hit_count, top
-  coverage    per repo, as above; counts {confirmed, possible, near, untrusted_withheld, masked, repos, excluded}
+  coverage    per repo, as above; mail for a mailbox or group inbox that was left out; left_out {text, before_ms,
+              unread} for mail searched without an index: the text past a message's start, mail from before that
+              time, mail that couldn't be read; counts {confirmed, possible, near, untrusted_withheld, masked,
+              repos, excluded}
   status      complete, too_broad, next_cursor, tainted, trust, metered_bytes
 open          evs_read(repo, path or hit), mail_read(id or hit), record_query by entry_id, run_id or hit, and a
               directory hit by directory_list or record_query, its prose only under include (16.11); a stub

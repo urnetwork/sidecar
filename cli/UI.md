@@ -499,7 +499,8 @@ ur mail read <message> [--json] [--network=<net>]
 ur mail save <message> [<file>]... [--into=<folder>] [--network=<net>]
                                     the files it carries, or those named, into a folder
 ur mail search <query> [--older] [--limit=<n>] [--json] [--network=<net>]
-                                    recent mail, or all of it
+                                    recent mail, or all of it. Mail without a search index is searched by its senders,
+                                    recipients, subjects and the start of each message; it says what it left out
 ur mail send [--to=<address>]... [--cc=<address>]... [--bcc=<address>]... [--from=<address>] [--subject=<text>]
              [--file=<path>] [--attach=<path>]... [--network=<net>]
                                     says before it reads the text when mail can't go to the internet, and why

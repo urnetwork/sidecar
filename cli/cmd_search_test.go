@@ -302,6 +302,11 @@ func TestUrSearchExitCodes(t *testing.T) {
 	broad.Status.TooBroad = true
 	gap := testUrSearchResult()
 	gap.Coverage = append(gap.Coverage, &sidecar.SearchToolCoverage{RepoId: "repo-d", State: sidecar.SearchExcludedUnbuilt})
+	mailGap := testUrSearchResult()
+	mailGap.Coverage = append(mailGap.Coverage, &sidecar.SearchToolCoverage{RepoId: "repo-e", State: sidecar.SearchExcludedUnbuilt, Mail: true})
+	if line := urSearchCoverageLine(mailGap); !strings.Contains(line, "your mail is not in it (ur mail search searches it)") || strings.Contains(line, "a coverage gap") {
+		t.Errorf("mail that a search left out: %q", line)
+	}
 	cases := []struct {
 		result *sidecar.SearchToolResult
 		err    error
@@ -313,6 +318,7 @@ func TestUrSearchExitCodes(t *testing.T) {
 		{result: waited, code: urSearchExitPartial},
 		{result: broad, code: urSearchExitPartial},
 		{result: gap, code: urSearchExitPartial},
+		{result: mailGap, code: urSearchExitPartial},
 	}
 	for _, c := range cases {
 		fake, cli, _, stderr := testUrSearchWorld(t, false)

@@ -4383,8 +4383,11 @@ coverage  a content version newer than the index's coverage is not yet searchabl
           opened document with its row; every writer of a ref writes its index, so an agent could otherwise hide a
           document or plant hits
 off       a ref with no index: hosts with the text scan it (exact, linear), phones and browsers match names and,
-          for mail, i/'s fields, and the result says "index off"; an index in a newer format turns search off for
-          that ref, status "update"; no search reaches a secret, config or mailcfg repo; an owner-bound repo's
+          for mail, i/'s fields, and the result says "index off"; mail is searched so on every host, by i/'s
+          entries of the messages the person's inbox lists, newest first and up to a bound, and the result says
+          what it left out: the text past a message's start, mail older than it got, mail it couldn't read; an
+          index in a newer format turns search off for that ref, status "update"; no search reaches a secret,
+          config or mailcfg repo; an owner-bound repo's
           reader that is not one of its owner's consented devices (an EvsShare subject, the audit reader) deposits
           §16.8's read receipt naming the index files before it decrypts them
 ```
