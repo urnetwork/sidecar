@@ -1,16 +1,18 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind
 
-// The daemon's methods for a file changed here while the store's holder was away that changed there too
+// The daemon's methods for what a person wrote here while the store's holder was away and that didn't land
 // (storage_conflicts.go), what `ur storage conflicts` sends and what an app linked to the daemon sends:
 //
-//	storage.conflicts       the person's: {network} answers each such file with its two versions
-//	storage.conflicts.save  the person's: {queue_id, dir}, an absolute directory. Both versions as files there; answers their
-//	                        paths. Nothing changes in the network
-//	storage.conflicts.take  the person's, confirmed: {queue_id, take: mine, theirs or both, version}, the store's version the
-//	                        person was shown, null only for theirs where it couldn't be read. Gives up what isn't taken
+//	storage.conflicts       the person's: {network} answers each such file with why, its version here, the store's where the
+//	                        file changed there too, and the choices there are
+//	storage.conflicts.save  the person's: {queue_id, dir}, an absolute directory. What there is of the two versions as files
+//	                        there; answers their paths, the version here first. Nothing changes in the network
+//	storage.conflicts.take  the person's, confirmed: {queue_id, take, version}. take is one of the row's choices: mine, theirs or
+//	                        both for a changed file, delete for a refused one. version is the store's version the person was
+//	                        shown, left out for delete, and for theirs where it couldn't be read. Gives up what isn't taken
 //
 // An agent's shell gets none of them (daemon_method_rules.go): the first two carry what files say and are called, and the
-// third gives up one of two versions of a person's file. A refusal is an answer.
+// third gives up a version of a person's file. A refusal is an answer.
 
 package sidecar
 
@@ -31,23 +33,29 @@ type DaemonStorageConflictParams struct {
 	QueueId Id     `json:"queue_id"`
 	// save: an absolute directory of this host's, which stands already
 	Dir string `json:"dir,omitempty"`
-	// take: mine, theirs or both
+	// take: mine, theirs, both or delete
 	Take    string  `json:"take,omitempty"`
 	Version *uint64 `json:"version,omitempty"`
 }
 
-// One file changed on both sides, its times in unix milliseconds.
+// One change that didn't land, its times in unix milliseconds.
 type DaemonStorageConflict struct {
 	QueueId Id     `json:"queue_id"`
 	RepoId  Id     `json:"repo_id"`
 	Ref     string `json:"ref,omitempty"`
 	Path    string `json:"path"`
+	// why: changed, not_allowed, repository_gone, no_room, not_storable, failed or refused (EvsUnsettledReason), and the
+	// store's or the queue's own code, for support
+	Reason string `json:"reason"`
+	Code   string `json:"code,omitempty"`
+	// what storage.conflicts.take takes for it now, in the order to show them
+	Choices []string `json:"choices"`
 	// the version here, and the agent it was made for
 	MadeMs    int64 `json:"made_ms"`
 	ByteCount int64 `json:"byte_count,omitempty"`
 	Removed   bool  `json:"removed,omitempty"`
 	AgentId   *Id   `json:"agent_id,omitempty"`
-	// the newest version in the store, null where it couldn't be read now
+	// changed alone: the newest version in the store, null where it couldn't be read now
 	Theirs *DaemonStorageConflictTheirs `json:"theirs"`
 	// theirs is null because the holder is away, rather than for another reason
 	HolderOffline bool `json:"holder_offline,omitempty"`
@@ -71,7 +79,7 @@ type DaemonStorageConflictsReply struct {
 	Conflicts []*DaemonStorageConflict `json:"conflicts,omitempty"`
 	// save: the files made, the version here first
 	Files []string `json:"files,omitempty"`
-	// take: the path written, "" for theirs, and whether the write waits for the holder
+	// take: the path written, "" for theirs and delete, and whether the write waits for the holder
 	Path   string `json:"path,omitempty"`
 	Queued bool   `json:"queued,omitempty"`
 }
@@ -80,6 +88,7 @@ type DaemonStorageConflictsReply struct {
 func newDaemonStorageConflict(conflict *SidecarStorageConflict) *DaemonStorageConflict {
 	wire := &DaemonStorageConflict{
 		QueueId: conflict.QueueId, RepoId: conflict.RepoId, Ref: string(conflict.RefName), Path: conflict.Path,
+		Reason: conflict.Reason, Code: conflict.Code, Choices: conflict.Choices,
 		MadeMs: conflict.Made.UnixMilli(), ByteCount: conflict.Size, Removed: conflict.Removed, AgentId: conflict.AgentId,
 	}
 	if theirs := conflict.Theirs; theirs != nil {

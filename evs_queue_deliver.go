@@ -23,9 +23,10 @@
 //	outcomes  committed: the push, its version and the path versions kept, the content out of the cache; PATH_CONFLICT,
 //	          evs's or the planner's on a base a newer version passed, and a removal of a path gone: conflict, kept
 //	          against the queue_id and raising evs_conflict {RepoId, RefId, Path: the written path, RequestId: the
-//	          queue_id}, never rebased, its content kept for the person to choose (evs_queue_conflict.go); an answer evs gave for good: refused with its code; the holder away or the
+//	          queue_id}, never rebased; an answer evs gave for good: refused with its code; the holder away or the
 //	          generation's end: the change stays and the round stops; any other failure the same, counted, and once
-//	          past QueueFailureCount with no attempt open, refused (EVS_QUEUE_FAILED)
+//	          past QueueFailureCount with no attempt open, refused (EVS_QUEUE_FAILED). What a person wrote in a conflict
+//	          or a refused change stays until the person has decided (evs_queue_conflict.go; owner decision 1466)
 //	pick      a round delivers each change from the copy evsQueue.pick read, the change picked until the round lets it
 //	          go, so no join (evs_queue_join.go) rewrites it meanwhile and none of a join's writes is lost to the copy
 //	loop      a round at each change queued, the holder link's change of state, an endpoint swap and every
@@ -265,6 +266,9 @@ func (self *evsQueue) deliverFile(ctx context.Context, record *evsQueueRecord) e
 				return err
 			}
 			if !landed {
+				if record.BaseRefused, err = self.refusalOf(*write.After); err != nil {
+					return err
+				}
 				return self.conflict(ctx, repo, record, EvsQueueCodeBase)
 			}
 			pathWrite.IfVersion = &version
@@ -369,21 +373,18 @@ func (self *evsQueue) failed(ctx context.Context, record *evsQueueRecord, err er
 		record.Attempts = nil
 		if !evsError.RefusesNothing() && evsError.Code != protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED {
 			// evs's answer for good, its code kept
-			record.State, record.Code = EvsQueueRefused, strings.TrimPrefix(evsError.Code.String(), "EVS_REFUSAL_")
-			return self.end(record)
+			return self.refuse(record, strings.TrimPrefix(evsError.Code.String(), "EVS_REFUSAL_"))
 		}
 	}
 	for _, invalid := range evsQueueInvalidErrors {
 		if errors.Is(err, invalid) {
 			record.Attempts = nil
-			record.State, record.Code = EvsQueueRefused, EvsQueueCodeInvalid
-			return self.end(record)
+			return self.refuse(record, EvsQueueCodeInvalid)
 		}
 	}
 	record.Failures += 1
 	if self.client.settings.QueueFailureCount <= record.Failures && len(record.Attempts) == 0 {
-		record.State, record.Code = EvsQueueRefused, EvsQueueCodeFailed
-		return self.end(record)
+		return self.refuse(record, EvsQueueCodeFailed)
 	}
 	if keepErr := self.keep(record); keepErr != nil {
 		return keepErr
@@ -391,10 +392,17 @@ func (self *evsQueue) failed(ctx context.Context, record *evsQueueRecord, err er
 	return err
 }
 
+// Ends a change refused for good with code, what a person wrote kept (the file header's outcomes row).
+func (self *evsQueue) refuse(record *evsQueueRecord, code string) error {
+	record.State, record.Code = EvsQueueRefused, code
+	record.Kept = evsQueueKeepsFile(self.client.Repo(record.RepoId), record)
+	return self.end(record)
+}
+
 // Ends a change in a conflict with code, raising evs_conflict for each written path (the file header's outcomes row).
 func (self *evsQueue) conflict(ctx context.Context, repo *EvsRepo, record *evsQueueRecord, code string) error {
 	record.State, record.Code = EvsQueueConflict, code
-	record.Kept = evsQueueKeepsConflict(repo, record)
+	record.Kept = evsQueueKeepsFile(repo, record)
 	if err := self.end(record); err != nil {
 		return err
 	}
@@ -428,6 +436,19 @@ func (self *evsQueue) landedVersion(successor *evsQueueRecord, queueId Id, path 
 		return record.PathVersions[i], true, nil
 	}
 	return 0, false, nil
+}
+
+// Why the change a queued one was based on was refused for good, its own base's reason where it had one; "" where it wasn't,
+// or where only its content here was lost, which says nothing of the later one's.
+func (self *evsQueue) refusalOf(queueId Id) (string, error) {
+	record, err := self.endedRecord(queueId)
+	switch {
+	case err != nil || record == nil:
+		return "", err
+	case record.State == EvsQueueRefused && record.Code != EvsQueueCodeContent:
+		return record.Code, nil
+	}
+	return record.BaseRefused, nil
 }
 
 // Resolves attempts from the history (the file header's resolve row): the attempt found committed and the version it

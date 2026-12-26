@@ -2170,7 +2170,10 @@ queue     a push made while the holder is unreachable is accepted locally and ke
           conflicts resolve with evs's version checks as today: a git-mode update whose base the tip passed gets 412
           TIP and settle moves its commits to a conflict branch, a file write whose IfVersion a newer version passed
           gets PATH_CONFLICT (11.20's Write), which its caller resolves as it does online, and merges stay the
-          device's own
+          device's own; in a repo where people keep files, what was written here and ended in a conflict, or was
+          refused for good, stays on this device, past the time an outcome is kept and past a share's end, until the
+          person decides: mine, theirs or both for a conflict, a deletion for a refused change, and either saved as a
+          file first (owner decision 1466; `ur storage conflicts`)
 offline   while the holder is unreachable reads come from the cache, as verified when fetched and as of the device's
           pins; a read of uncached content waits for the holder, the apps showing it as "on <indexer>, offline",
           <indexer> the holder's name, and a caller that asks not to wait, an MCP tool among them (§16), gets at once

@@ -1,14 +1,18 @@
 //go:build !sidecar_http && !ios_extension
 
-// The person's acts on a file changed here while the store's holder was away that changed there too (evs_queue_conflict.go;
-// §11.11's queue row; DESIGN-UI.md's T45, Changed while you edited), which `ur storage conflicts` reaches through the
-// daemon's methods (daemon_storage_conflicts.go) and an app reaches in process:
+// The person's acts on what they wrote here while the store's holder was away and that didn't land: the file changed there too,
+// or the store refused the change for good (evs_queue_conflict.go; §11.11's queue row; owner decision 1466; DESIGN-UI.md's
+// T45, Changed while you edited). `ur storage conflicts` reaches them through the daemon's methods
+// (daemon_storage_conflicts.go) and an app reaches them in process:
 //
-//	StorageConflicts       each such file, once, with its version here and the newest in the store
+//	StorageConflicts       each such file, once, with why it didn't land, its version here, the newest in the store where it
+//	                       changed there, and the choices there are
 //	ReadStorageConflict    one version's content, for a preview or a share
-//	SaveStorageConflict    both versions as files in a folder of this computer. It changes nothing in the network
-//	SettleStorageConflict  the person's confirmed choice: mine, theirs or both. mine and theirs give up the other version, so
-//	                       each names the version the person was shown and is refused once the file has moved past it
+//	SaveStorageConflict    what there is of the two versions as files in a folder of this computer. It changes nothing in the
+//	                       network
+//	SettleStorageConflict  the person's confirmed choice: mine, theirs or both for a changed file, delete for a refused one.
+//	                       mine and theirs give up the other version, so each names the version the person was shown and is
+//	                       refused once the file has moved past it
 //
 // SidecarStorageState.Conflicts counts them. The refusals are answers, as storage_acts.go's are, and name no file (I-13).
 
@@ -47,20 +51,26 @@ const (
 	storageConflictNoFolder = "the folder isn't there or can't be written to"
 )
 
-// A file changed on both sides, with the names a person knows.
+// A change made here that didn't land, with the names a person knows.
 type SidecarStorageConflict struct {
 	*EvsUnsettledChange
 	// Who wrote the version in the store: the device's name, "" where this device doesn't know it.
 	TheirsDevice string
 }
 
-// The files changed here while the store's holder was away that changed there too, in the order made here.
+// The changes made here while the store's holder was away that didn't land and that the person hasn't decided on, in the order
+// made here.
 func (self *Sidecar) StorageConflicts(ctx context.Context) ([]*SidecarStorageConflict, error) {
+	return self.storageConflicts(ctx, nil)
+}
+
+// StorageConflicts, of queueId alone where it isn't nil.
+func (self *Sidecar) storageConflicts(ctx context.Context, queueId *Id) ([]*SidecarStorageConflict, error) {
 	client := self.EvsClient()
 	if client == nil {
 		return nil, ErrEvsNoConfig
 	}
-	changes, err := client.UnsettledChanges(ctx)
+	changes, err := client.unsettledChanges(ctx, queueId)
 	if err != nil {
 		return nil, err
 	}
@@ -104,17 +114,15 @@ func (self *Sidecar) SettleStorageConflict(ctx context.Context, queueId Id, take
 }
 
 // Saves both versions of a conflict as files of their own in directory, an existing folder of this computer, and answers
-// their paths, the version here first. A version that removed the file, and a version in the store that can't be read now,
-// has no file. No file there is ever replaced, and a failure leaves none of the two.
+// their paths, the version here first. A refused change has the version here alone; a version that removed the file, and a
+// version in the store that can't be read now, has no file. No file there is ever replaced, and a failure leaves none of the
+// two.
 func (self *Sidecar) SaveStorageConflict(ctx context.Context, queueId Id, directory string) ([]string, error) {
-	conflicts, err := self.StorageConflicts(ctx)
+	conflicts, err := self.storageConflicts(ctx, &queueId)
 	if err != nil {
 		return nil, err
 	}
 	for _, conflict := range conflicts {
-		if conflict.QueueId != queueId {
-			continue
-		}
 		saved := []string{}
 		save := func(mark string, side string, version uint64) error {
 			file, err := storageConflictFile(directory, conflict.Path, mark)
@@ -184,7 +192,6 @@ func storageConflictRefusal(err error) error {
 	case errors.Is(err, ErrEvsUnsettledChoice):
 		return ErrStorageChoice
 	case errors.Is(err, ErrEvsNoConfig):
-		// a deleted repository's content is given to nobody, what waited here for it included
 		return refused(StorageRefusalRefused, storageRefusedOfflineRepo)
 	case errors.Is(err, os.ErrNotExist), errors.Is(err, os.ErrPermission):
 		return refused(StorageRefusalFolder, storageConflictNoFolder)

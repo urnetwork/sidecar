@@ -14529,7 +14529,10 @@ queue     a push made while the holder is unreachable is accepted locally and ke
           conflicts resolve with evs's version checks as today: a git-mode update whose base the tip passed gets 412
           TIP and settle moves its commits to a conflict branch, a file write whose IfVersion a newer version passed
           gets PATH_CONFLICT (11.20's Write), which its caller resolves as it does online, and merges stay the
-          device's own
+          device's own; in a repo where people keep files, what was written here and ended in a conflict, or was
+          refused for good, stays on this device, past the time an outcome is kept and past a share's end, until the
+          person decides: mine, theirs or both for a conflict, a deletion for a refused change, and either saved as a
+          file first (owner decision 1466; `ur storage conflicts`)
 offline   while the holder is unreachable reads come from the cache, as verified when fetched and as of the device's
           pins; a read of uncached content waits for the holder, the apps showing it as "on <indexer>, offline",
           <indexer> the holder's name, and a caller that asks not to wait, an MCP tool among them (§16), gets at once
@@ -25031,7 +25034,8 @@ func (self *SidecarEvs) Write(repoId *Id, path string, data []byte, versioning s
 // once a storage event says the holder is back; Write's push waits in the write queue (§11.11's journal), its
 // result's Value queued, and lands once the holder is back, a newer version there answering PATH_CONFLICT at
 // delivery, raised as evs_conflict, which the app resolves as it does a 409 online (§11.11's queue row), never
-// rebased unseen; on a holder, and on a hosted store, these calls run as above
+// rebased unseen; what a person wrote and the holder refuses for good is listed beside the conflicts with why, to save
+// or delete (owner decision 1466); on a holder, and on a hosted store, these calls run as above
 func (self *SidecarEvs) AddRepoChangeListener(repoId *Id, listener SidecarRepoChangeListener) Sub
 func (self *SidecarEvs) VerifiedSince(repoId *Id, refId *Id) int64 // ms: §5.4's evs_gap time for the ref, the newest
 	// re-pin past §11.9's budget; 0 when nothing was skipped; a seam for a later view, no UI (owner rule 6)

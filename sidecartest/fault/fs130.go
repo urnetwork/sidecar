@@ -803,6 +803,31 @@ func (self *Fs130World) ExpectBothVersions(device string, path string, mine []by
 	}
 }
 
+// A step action: device's only unsettled change is path's, refused for reason, and what device wrote while away still reads.
+func (self *Fs130World) ExpectRefusedKept(device string, path string, mine []byte, reason string) func(ctx context.Context, net *Net) error {
+	return func(ctx context.Context, net *Net) error {
+		client, err := self.client(net, device)
+		if err != nil {
+			return err
+		}
+		changes, err := client.UnsettledChanges(ctx)
+		if err != nil {
+			return err
+		}
+		if len(changes) != 1 || changes[0].Path != path || changes[0].Reason != reason || !slices.Equal(changes[0].Choices, []string{sidecar.EvsConflictDelete}) {
+			return fmt.Errorf("%s has %d changes to decide on: %+v", device, len(changes), changes)
+		}
+		read := &bytes.Buffer{}
+		if err := client.ReadUnsettledChange(ctx, changes[0].QueueId, sidecar.EvsConflictMine, 0, 0, read); err != nil {
+			return err
+		}
+		if !bytes.Equal(read.Bytes(), mine) {
+			return fmt.Errorf("%s reads %d bytes of its refused %s, not what was written", device, read.Len(), path)
+		}
+		return nil
+	}
+}
+
 // FS-130's contents, by label.
 func fs130Content(label string) []byte {
 	return EvsWorldContent("fs130 "+label, 200)
@@ -894,6 +919,7 @@ func Fs130QueueRefused(net *Net) *Schedule {
 		{Actor: "check", Action: world.Back("D")},
 		{Actor: "D", Action: world.Deliver("D")},
 		{Actor: "D", Action: world.ExpectStatus("D", 0, 1)},
+		{Actor: "D", Action: world.ExpectRefusedKept("D", "late.txt", fs130Content("late"), sidecar.EvsUnsettledReasonRepositoryGone)},
 	}
 	return &Schedule{
 		Id: "FS-130", Steps: steps, Check: world.Checks(), Tiers: []Tier{TierT2},

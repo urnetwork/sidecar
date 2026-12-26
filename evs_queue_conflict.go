@@ -1,21 +1,23 @@
 //go:build !ios_extension
 
-// The files changed here while the store's holder was away that changed there too (evs_queue.go; §11.11's queue row,
-// D-SDK-37): both versions stand, and the person chooses. Until then this device holds the only copy of what was written
-// here, so the queue keeps it past its delivery.
+// What a person wrote here while the store's holder was away and that didn't land (evs_queue.go; §11.11's queue row,
+// D-SDK-37; owner decision 1466): the file changed there too, so both versions stand and the person chooses, or the store
+// refused the change for good, because a share ended or a rule changed, say. Until the person decides, this device holds
+// the only copy of what was written here, so the queue keeps it past its delivery.
 //
-//	kept      a queued write of one path, in a repo where people keep files (evsQueueKeepsConflict), that delivery ended
-//	          in a conflict: its record and its content stay in the evs component's store, sealed as the queue's are,
-//	          outside the cache's cap and QueueOutcomeKeep. A conflict that a caller was still waiting for is that caller's,
-//	          who has the content: nothing is kept of it
-//	listed    UnsettledChanges: one row per file change, its version here and the newest version in the store. A change based
-//	          on an earlier kept one stands for both, since whoever wrote it had the earlier one before them. Both removed the
-//	          path: nothing is left to choose, and the row goes by itself
-//	read      ReadUnsettledChange: either version's content
-//	settled   SettleChange: mine writes this device's version over the version the person was shown, never over a later one
-//	          (ErrEvsUnsettledMoved); both writes it beside, under a name of its own; theirs writes nothing. Each then drops
-//	          what was kept here. The write is a queue write like any other: with the holder away again it waits, and it may
-//	          end in a conflict again, kept again
+//	kept      a queued write of one path, in a repo where people keep files (evsQueueKeepsFile), that delivery ended in a
+//	          conflict or refused: its record and its content stay in the evs component's store, sealed as the queue's are,
+//	          outside the cache's cap and QueueOutcomeKeep. A write that a caller was still waiting for is that caller's, who
+//	          has the content: nothing is kept of it
+//	listed    UnsettledChanges: one row per file change, with why it didn't land (Reason) and what the person can choose
+//	          (Choices). A changed file has the newest version in the store beside it. A change based on an earlier kept one
+//	          stands for both, since whoever wrote it had the earlier one before them, and didn't land for the earlier one's
+//	          reason. Both removed the path: nothing is left to choose, and the row goes by itself
+//	read      ReadUnsettledChange: either version's content; a refused change has its own alone
+//	settled   SettleChange, for a changed file: mine writes this device's version over the version the person was shown, never
+//	          over a later one (ErrEvsUnsettledMoved); both writes it beside, under a name of its own; theirs writes nothing.
+//	          For a refused one: delete, since the store would refuse it again. Each then drops what was kept here. The write
+//	          is a queue write like any other: with the holder away again it waits, and it may end here again
 //
 // Safe for concurrent use: one choice at a time.
 
@@ -45,15 +47,34 @@ var (
 	ErrEvsUnsettledWaits = errors.New("evs: a newer change of the file still waits to be sent")
 	// The change here removed the file, so it has no content to keep or show.
 	ErrEvsUnsettledRemoved = errors.New("evs: that version removed the file")
-	// A choice SettleChange does not take.
-	ErrEvsUnsettledChoice = errors.New("evs: the choice is mine, theirs or both")
+	// A choice SettleChange does not take, or not for this change (EvsUnsettledChange.Choices).
+	ErrEvsUnsettledChoice = errors.New("evs: not a choice for that change")
 )
 
-// The two versions of a file changed on both sides, and the choice that keeps both.
+// The two versions of a file changed on both sides, the choice that keeps both, and a refused change's one choice.
 const (
 	EvsConflictMine   = "mine"
 	EvsConflictTheirs = "theirs"
 	EvsConflictBoth   = "both"
+	EvsConflictDelete = "delete"
+)
+
+// Why a change didn't land.
+const (
+	// The file changed in the store too.
+	EvsUnsettledReasonChanged = "changed"
+	// This device may not write there, or not any more.
+	EvsUnsettledReasonNotAllowed = "not_allowed"
+	// The repository is deleted, or isn't shared with this device any more.
+	EvsUnsettledReasonRepositoryGone = "repository_gone"
+	// The store or its plan had no room for it.
+	EvsUnsettledReasonNoRoom = "no_room"
+	// The store takes no such file in that place: a folder has its name, or the name is kept for sidecar's own files.
+	EvsUnsettledReasonNotStorable = "not_storable"
+	// It was sent again and again and never answered.
+	EvsUnsettledReasonFailed = "failed"
+	// Anything else the store refused, by Code.
+	EvsUnsettledReasonRefused = "refused"
 )
 
 const (
@@ -63,7 +84,7 @@ const (
 	evsUnsettledCopyCount = 20
 )
 
-// A file changed here and in the store, and not chosen on yet.
+// A change made here that didn't land, and that the person hasn't decided on yet.
 type EvsUnsettledChange struct {
 	QueueId Id
 	RepoId  Id
@@ -71,6 +92,11 @@ type EvsUnsettledChange struct {
 	RefName []byte
 	// Never logged (I-13).
 	Path string
+	// Why it didn't land, an EvsUnsettledReason, and evs's or the queue's own code, for support.
+	Reason string
+	Code   string
+	// What SettleChange takes for it now, in the order to show them.
+	Choices []string
 
 	// The version here: when it was made, its size, whether it removed the file, and the agent it was made for, nil for the
 	// person's own.
@@ -79,7 +105,7 @@ type EvsUnsettledChange struct {
 	Removed bool
 	AgentId *Id
 
-	// The newest version in the store, nil where it couldn't be read now, for TheirsErr.
+	// EvsUnsettledReasonChanged alone: the newest version in the store, nil where it couldn't be read now, for TheirsErr.
 	Theirs    *EvsUnsettledTheirs
 	TheirsErr error
 }
@@ -103,21 +129,24 @@ type EvsSettledChange struct {
 	Queued *EvsQueued
 }
 
-// Whether a file change that ends in a conflict keeps its content for the person: one path's write in a repo where people
-// keep files, outside the paths only sidecar's own writers use. A record whose repo the state doesn't show is kept, since
+// Whether a file change that doesn't land keeps its content for the person: one path's write in a repo where people keep
+// files, outside the paths only sidecar's own writers use. A record whose repo nothing told the kind of is kept, since
 // dropping it can't be taken back.
-func evsQueueKeepsConflict(repo *EvsRepo, record *evsQueueRecord) bool {
+func evsQueueKeepsFile(repo *EvsRepo, record *evsQueueRecord) bool {
 	if record.Kind != EvsQueueKindFile || len(record.Writes) != 1 || len(record.Joining) != 0 || len(record.Released) != 0 {
 		return false
 	}
 	if evsVersioningRuleExempt(record.RefName, record.Writes[0].Path) {
 		return false
 	}
+	if record.PeoplesRepo {
+		return true
+	}
 	kind, err := repo.repoKind()
 	return err != nil || kind == protocol.RepoKind_REPO_KIND_GENERAL
 }
 
-// Counts the changes the person has to choose on: a kept change that a later kept one was based on is that one's.
+// Counts the changes the person has to decide on: a kept change that a later kept one was based on is that one's.
 func (self *evsQueue) countUnsettledWithLock() {
 	based := map[Id]bool{}
 	for _, after := range self.unsettled {
@@ -134,7 +163,15 @@ func (self *evsQueue) countUnsettledWithLock() {
 	self.unsettledCount.Store(count)
 }
 
-// The records the person has to choose on, in the order made.
+// The code the store refused a kept change for good with, or the one it was based on; "" where the file changed there.
+func (self *evsQueueRecord) refusal() string {
+	if self.State == EvsQueueRefused {
+		return self.Code
+	}
+	return self.BaseRefused
+}
+
+// The records the person has to decide on, in the order made.
 func (self *evsQueue) unsettledRecords() ([]*evsQueueRecord, error) {
 	self.lock.Lock()
 	defer self.lock.Unlock()
@@ -168,7 +205,7 @@ func (self *evsQueue) unsettledRecords() ([]*evsQueueRecord, error) {
 	return records, nil
 }
 
-// The kept record of queueId, ErrEvsUnsettledGone where the person has none to choose on.
+// The kept record of queueId, ErrEvsUnsettledGone where the person has none to decide on.
 func (self *evsQueue) unsettledRecord(queueId Id) (*evsQueueRecord, error) {
 	records, err := self.unsettledRecords()
 	if err != nil {
@@ -232,7 +269,11 @@ func (self *evsQueue) settle(queueId Id) error {
 				return err
 			}
 			delete(self.unsettled, record.QueueId)
-			self.conflicts -= 1
+			if record.State == EvsQueueRefused {
+				self.refused -= 1
+			} else {
+				self.conflicts -= 1
+			}
 		}
 		self.countUnsettledWithLock()
 		return nil
@@ -264,9 +305,60 @@ func (self *EvsClient) unsettledTheirs(ctx context.Context, record *evsQueueReco
 	}, nil
 }
 
-// The files changed here while the holder was away that changed there too, in the order made, each with both versions. A
-// store that can't be read now leaves each row's Theirs nil and says why in TheirsErr.
+// Why record didn't land. What the network's settings say now goes before the store's code: a share that ended is why a
+// write there was refused, or never answered.
+func (self *EvsClient) unsettledReason(record *evsQueueRecord) string {
+	if record.refusal() == "" {
+		return EvsUnsettledReasonChanged
+	}
+	if state, err := self.verifier.config(); err == nil {
+		if state.Repo(record.RepoId) == nil {
+			return EvsUnsettledReasonRepositoryGone
+		}
+		if identity := self.args.Identity(); identity != nil && !slices.Contains(state.RepoWriters(record.RepoId), identity.SidecarId) {
+			return EvsUnsettledReasonNotAllowed
+		}
+	}
+	switch record.refusal() {
+	case "REPO_DELETED", "NOT_FOUND":
+		return EvsUnsettledReasonRepositoryGone
+	case "SCOPE":
+		return EvsUnsettledReasonNotAllowed
+	case "QUOTA_PAYMENT", "QUOTA_LIMIT", "CLUSTER_FULL", "RESOURCE_EXHAUSTED":
+		return EvsUnsettledReasonNoRoom
+	case EvsQueueCodeInvalid:
+		return EvsUnsettledReasonNotStorable
+	case EvsQueueCodeFailed:
+		return EvsUnsettledReasonFailed
+	}
+	return EvsUnsettledReasonRefused
+}
+
+// What SettleChange takes for change now.
+func evsUnsettledChoices(change *EvsUnsettledChange) []string {
+	if change.Reason != EvsUnsettledReasonChanged {
+		return []string{EvsConflictDelete}
+	}
+	choices := []string{}
+	if change.Theirs != nil {
+		choices = append(choices, EvsConflictMine)
+	}
+	choices = append(choices, EvsConflictTheirs)
+	if !change.Removed {
+		choices = append(choices, EvsConflictBoth)
+	}
+	return choices
+}
+
+// The changes made here that didn't land and that the person hasn't decided on, in the order made. A changed file has both
+// versions; a store that can't be read now leaves its Theirs nil and says why in TheirsErr. For a refused change nothing is
+// asked of the store.
 func (self *EvsClient) UnsettledChanges(ctx context.Context) ([]*EvsUnsettledChange, error) {
+	return self.unsettledChanges(ctx, nil)
+}
+
+// UnsettledChanges, of queueId alone where it isn't nil: none where nothing is left to decide on it.
+func (self *EvsClient) unsettledChanges(ctx context.Context, queueId *Id) ([]*EvsUnsettledChange, error) {
 	queue := self.writeQueue()
 	records, err := queue.unsettledRecords()
 	if err != nil {
@@ -276,15 +368,23 @@ func (self *EvsClient) UnsettledChanges(ctx context.Context) ([]*EvsUnsettledCha
 	// the holder is away for every row once it was for one
 	var away error
 	for _, record := range records {
+		if queueId != nil && *queueId != record.QueueId {
+			continue
+		}
 		write := record.Writes[0]
 		change := &EvsUnsettledChange{
 			QueueId: record.QueueId, RepoId: record.RepoId, RefName: bytes.Clone(record.RefName), Path: write.Path,
-			Made: time.UnixMilli(record.MadeMs).UTC(), Removed: write.Remove, AgentId: record.AgentId, TheirsErr: away,
+			Reason: self.unsettledReason(record), Code: cmp.Or(record.refusal(), record.Code),
+			Made: time.UnixMilli(record.MadeMs).UTC(), Removed: write.Remove, AgentId: record.AgentId,
 		}
 		if write.Content != nil {
 			change.Size = write.Content.Size
 		}
-		if away == nil {
+		switch {
+		case record.refusal() != "":
+		case away != nil:
+			change.TheirsErr = away
+		default:
 			change.Theirs, change.TheirsErr = self.unsettledTheirs(ctx, record)
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
@@ -299,6 +399,7 @@ func (self *EvsClient) UnsettledChanges(ctx context.Context) ([]*EvsUnsettledCha
 			}
 			continue
 		}
+		change.Choices = evsUnsettledChoices(change)
 		changes = append(changes, change)
 	}
 	return changes, nil
@@ -319,11 +420,14 @@ func (self *EvsClient) ReadUnsettledChange(ctx context.Context, queueId Id, side
 		if write.Remove || write.Content == nil {
 			return ErrEvsUnsettledRemoved
 		}
-		if needs, err := self.needsReceipt(record.RepoId); err != nil {
-			return err
-		} else if needs {
-			// as a read of a waiting change (evs_queue_read.go): it has no committed object for a receipt to name
-			return ErrEvsReceiptGate
+		if !record.PeoplesRepo {
+			// people's files need no receipt, and their repo's row may be gone; any other as a read of a waiting change
+			// (evs_queue_read.go): it has no committed object for a receipt to name
+			if needs, err := self.needsReceipt(record.RepoId); err != nil {
+				return err
+			} else if needs {
+				return ErrEvsReceiptGate
+			}
 		}
 		if maxByteCount != 0 && maxByteCount < write.Content.Size {
 			return ErrEvsReadTooLarge
@@ -336,6 +440,9 @@ func (self *EvsClient) ReadUnsettledChange(ctx context.Context, queueId Id, side
 		_, err = io.Copy(out, blob.Reader())
 		return err
 	case EvsConflictTheirs:
+		if record.refusal() != "" {
+			return ErrEvsUnsettledChoice
+		}
 		if version == 0 {
 			return ErrEvsUnsettledRemoved
 		}
@@ -351,9 +458,10 @@ func (self *EvsClient) ReadUnsettledChange(ctx context.Context, queueId Id, side
 	return ErrEvsUnsettledChoice
 }
 
-// The person's choice on an unsettled change: mine, theirs or both. version is the store's version the person was shown;
-// nil is theirs alone, for a version that couldn't be read, and drops the version here unseen beside the other. The change is
-// settled once its write is committed or kept in the queue; an error leaves it as it was.
+// The person's choice on an unsettled change: mine, theirs or both for a changed file, delete for a refused one. version is the
+// store's version the person was shown; nil is theirs alone, for a version that couldn't be read, and drops the version here
+// unseen beside the other. The change is settled once its write is committed or kept in the queue; an error leaves it as it
+// was.
 func (self *EvsClient) SettleChange(ctx context.Context, queueId Id, take string, version *uint64) (*EvsSettledChange, error) {
 	queue := self.writeQueue()
 	queue.settleLock.Lock()
@@ -364,6 +472,9 @@ func (self *EvsClient) SettleChange(ctx context.Context, queueId Id, take string
 	}
 	settled := &EvsSettledChange{}
 	switch {
+	case (record.refusal() != "") != (take == EvsConflictDelete):
+		return nil, ErrEvsUnsettledChoice
+	case take == EvsConflictDelete:
 	case take == EvsConflictTheirs && version == nil:
 	case take == EvsConflictTheirs:
 		theirs, err := self.unsettledTheirs(ctx, record)

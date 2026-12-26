@@ -43,9 +43,9 @@
 //	ended    queue/d/<queue_id>: a change's outcome, committed (push id, version, path versions), conflict (PATH_CONFLICT,
 //	         raising evs_conflict) or refused (its code), kept QueueOutcomeKeep for QueueLookup and longer while a
 //	         waiting change still depends on it; its content leaves the cache as it ends
-//	kept     a file change that ended in a conflict in a repo where people keep files holds the only copy of what was
-//	         written here, so its record and its content stay, whatever QueueOutcomeKeep, until the person has chosen
-//	         between the two versions (evs_queue_conflict.go)
+//	kept     a file change that ended in a conflict or was refused for good, in a repo where people keep files, holds the
+//	         only copy of what was written here, so its record and its content stay, whatever QueueOutcomeKeep, until the
+//	         person has decided (evs_queue_conflict.go; owner decision 1466)
 //	status   QueueStatus: the changes waiting and the holder, "N changes waiting for <holder>", the quiet sync status
 //	         the storage status's Queued carries and never the migration bar; QueueLookup: a change by its effect key
 //
@@ -75,6 +75,8 @@ import (
 	"sync/atomic"
 	"time"
 	"weak"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The kinds of change the queue keeps (see the file header).
@@ -227,8 +229,12 @@ type evsQueueRecord struct {
 	// conflict and refused: the code
 	Code    string `json:"code,omitempty"`
 	EndedMs int64  `json:"ended_ms,omitempty"`
-	// conflict: the content is still in the cache, for the person to choose (the file header's kept row), and the person
-	// has chosen, which is written before the content goes, so a kill between them is finished at the next load
+	// conflict: the code of the change it was based on, where that one was refused for good
+	BaseRefused string `json:"base_refused,omitempty"`
+	// written in a repo where people keep files, as its row said then: the row can be gone once a share ended
+	PeoplesRepo bool `json:"peoples_repo,omitempty"`
+	// conflict and refused: the content is still in the cache, for the person to decide (the file header's kept row), and
+	// the person has, which is written before the content goes, so a kill between them is finished at the next load
 	Kept    bool `json:"kept,omitempty"`
 	Settled bool `json:"settled,omitempty"`
 }
@@ -354,7 +360,7 @@ type EvsQueueStatus struct {
 	// The holder they wait for, and its name, "" where none was heard.
 	HolderId *Id
 	Holder   string
-	// Changes that ended in a conflict or refused, kept QueueOutcomeKeep.
+	// Changes that ended in a conflict or refused, kept QueueOutcomeKeep, and a person's until the person has decided.
 	Conflicts int
 	Refused   int
 	// "N changes waiting for <holder>", "" with none waiting.
@@ -392,8 +398,8 @@ type evsQueue struct {
 	// ended changes kept, by state
 	conflicts int
 	refused   int
-	// the kept conflicts, each with the change it was based on, and how many the person has to choose on: those no later
-	// kept one was based on (evs_queue_conflict.go). The count is read without the lock
+	// the kept changes, each with the change it was based on, and how many the person has to decide on: those no later kept
+	// one was based on (evs_queue_conflict.go). The count is read without the lock
 	unsettled      map[Id]*Id
 	unsettledCount atomic.Int64
 	// one choice at a time, across its write
@@ -677,7 +683,9 @@ func (self *evsQueue) loadWithLock() error {
 				conflicts += 1
 			}
 		case EvsQueueRefused:
-			refused += 1
+			if !record.Settled {
+				refused += 1
+			}
 		}
 	}
 	self.unsettled = unsettled
@@ -947,6 +955,8 @@ type evsQueueWriteInput struct {
 // input.onlyBehind and nothing waits.
 func (self *evsQueue) enqueueWrite(ctx context.Context, repo *EvsRepo, input *evsQueueWriteInput) (*EvsWriteResult, error) {
 	args := input.args
+	kind, err := repo.repoKind()
+	peoplesRepo := err == nil && kind == protocol.RepoKind_REPO_KIND_GENERAL
 	queued, err := func() (*EvsQueued, error) {
 		self.lock.Lock()
 		defer self.lock.Unlock()
@@ -1016,7 +1026,7 @@ func (self *evsQueue) enqueueWrite(ctx context.Context, repo *EvsRepo, input *ev
 			Version: evsQueueRecordVersion, QueueId: queueId, Seq: seq, Kind: EvsQueueKindFile, RepoId: repo.repoId,
 			RefName: args.RefName, Writes: []*evsQueueWrite{write}, EffectKey: args.EffectKey, AgentId: args.AgentId,
 			Tainted: args.Tainted, LimitedUse: args.LimitedUse, MadeMs: self.client.clock.Now().UnixMilli(),
-			Filling: true, State: EvsQueueWaiting, Source: &input.source,
+			Filling: true, State: EvsQueueWaiting, Source: &input.source, PeoplesRepo: peoplesRepo,
 		}
 		foreground := input.online
 		if self.pendingBySource[input.source] != 0 {
@@ -1256,7 +1266,7 @@ func evsQueueChunkPrefix(queueId Id, index uint32) []byte {
 	return binary.BigEndian.AppendUint32(bytes.Clone(queueId[:]), index)
 }
 
-// Removes a record's staged chunks from the cache, a join's included (the file header's join row). A kept conflict's stay.
+// Removes a record's staged chunks from the cache, a join's included (the file header's join row). A kept change's stay.
 func (self *evsQueue) dropContent(record *evsQueueRecord) error {
 	if record.Kept {
 		return nil
@@ -1772,7 +1782,7 @@ func (self *EvsClient) QueueCount() int {
 }
 
 // The changes ended in a conflict and kept, oldest first, without those the person has chosen on. What the apps list to
-// resolve, with both versions, is UnsettledChanges (evs_queue_conflict.go).
+// resolve, the refused ones with them, is UnsettledChanges (evs_queue_conflict.go).
 func (self *EvsClient) QueueConflicts() ([]*EvsQueueEntry, error) {
 	queue := self.writeQueue()
 	queue.lock.Lock()

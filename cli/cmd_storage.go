@@ -8,7 +8,8 @@
 //	                           reached: asked y/N on /dev/tty, then sent confirmed (storage.cap, a Confirm method)
 //	ur storage cache <size>|none|default
 //	                           this device's cache of a store another device holds, at once (storage.cache)
-//	ur storage conflicts       the files changed on both sides while the store's device was away (cmd_storage_conflicts.go)
+//	ur storage conflicts       what was written here while the store's device was away and didn't get there
+//	                           (cmd_storage_conflicts.go)
 //	ur storage export|import|migrate
 //	                           the store's export, an export's check and the migration wizard (cmd_storage_migrate.go)
 //	ur storage restore         an export brought back with the 12 words where no other device is left
@@ -45,6 +46,7 @@ func init() {
 			"  ur storage conflicts [--network=<name>]",
 			"  ur storage conflicts save <id> <dir> [--network=<name>]",
 			"  ur storage conflicts take <id> (mine | theirs | both) [--network=<name>]",
+			"  ur storage conflicts delete <id> [--network=<name>]",
 			"  ur storage export <dir> [--network=<name>]",
 			"  ur storage import <dir> [--network=<name>]",
 			"  ur storage restore [<dir>] [--device] [--network=<name>]",
@@ -407,7 +409,7 @@ func urStorageStatusLines(state *sidecar.DaemonStorageState) []string {
 		lines = append(lines, fmt.Sprintf("queued:     %d changes waiting for %s", state.Queued, urStorageHolderText(state)))
 	}
 	if 0 < state.Conflicts {
-		lines = append(lines, fmt.Sprintf("conflicts:  %d changed here and in the storage too: ur storage conflicts shows both versions of each", state.Conflicts))
+		lines = append(lines, fmt.Sprintf("conflicts:  %d written here and not in the storage: ur storage conflicts shows each, why, and what you can do", state.Conflicts))
 	}
 	if state.Clearable {
 		lines = append(lines, "note:       this browser may clear this island with its site data")
