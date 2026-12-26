@@ -409,4 +409,36 @@ func testASecondDevicesStorageIsBroughtIn(t *testing.T, loses bool) {
 		requireRead(repoId, path, textOf(path), "after the merge")
 	}
 	requireRead(listId, burnerPath, burner, "after the merge")
+
+	// the laptop is sold and its person removes it. The other device, which never read these files before, reads what the
+	// laptop brought in and goes on writing (decision 1439)
+	t.Run("after the laptop is gone", func(t *testing.T) {
+		if _, err := engines.PostStatement(ctx, founder, bridge.SignedType_SIGNED_SIDECAR_REVOKE, func(header *bridge.StatementHeader) proto.Message {
+			return &bridge.SidecarRevoke{Header: header, SidecarId: identity.SidecarId.Bytes(), Reason: bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED}
+		}); err != nil {
+			t.Fatalf("the laptop's removal: %v", err)
+		}
+		if err := founder.ConfigFollower().Client().CatchUp(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if row := founder.ConfigFollower().VerifiedState().SidecarRow(identity.SidecarId); row.GetRevokedAt() == 0 {
+			t.Fatal("the laptop is still in the network")
+		}
+		if err := engines.Sync(ctx, networkId); err != nil {
+			t.Fatal(err)
+		}
+		others, err := urDaemonEvsClient(founder)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, path := range []string{"before.txt", "between.txt", "after.txt"} {
+			var held bytes.Buffer
+			if _, err := others.Repo(repoId).ReadHead(ctx, &sidecar.EvsReadArgs{Path: path, Fresh: true}, &held); err != nil || !bytes.Equal(held.Bytes(), textOf(path)) {
+				t.Fatalf("the other device reads %s as %q: %v", path, held.String(), err)
+			}
+		}
+		if err := write(others, repoId, "later.txt", textOf("later.txt")); err != nil {
+			t.Fatalf("the other device's write: %v", err)
+		}
+	})
 }

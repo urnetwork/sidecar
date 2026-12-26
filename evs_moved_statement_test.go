@@ -59,6 +59,8 @@ func (self *evsTestConfig) EvsAdminAtPin(repoId Id, sidecarId Id) (bool, error) 
 	return EvsRepoAdminIn(self, repoId, sidecarId), nil
 }
 
+// A boundary is judged at its signed pin. Once its signer is no admin any more, the log's merge entry has to name what it
+// brought too (decision 1439).
 func TestEvsMovedVerifiesTheSignedPinAfterAdminRemoval(t *testing.T) {
 	world := newEvsTestWorld(t)
 	admin := evsMovedTestAdmin(world)
@@ -70,11 +72,21 @@ func TestEvsMovedVerifiesTheSignedPinAfterAdminRemoval(t *testing.T) {
 	}
 	args := evsMovedTestArgs(world, 1, [sha256.Size]byte{1})
 	args.Auth = historical.Pin()
+	refs := NewEvsMovedRefs(world.repoId)
+	refs.Add(world.refId, args.Version, args.Chain)
+	args.RefsProof, _ = refs.Proof(world.refId)
 	boundary, err := SignEvsMoved(admin.sign, args)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := VerifyEvsMoved(current, boundary, world.repoId, world.refId); err != nil {
+	if _, err := VerifyEvsMoved(current, boundary, world.repoId, world.refId); !errors.Is(err, ErrEvsStatementRefused) {
+		t.Fatalf("the historical admin's boundary that no entry names: %v", err)
+	}
+	named := &evsMovedEntryConfig{evsTestConfig: current, at: current.At, entry: &ConfigHostedMerge{
+		SourceGenesisSha256: [sha256.Size]byte(args.SourceGenesisSha256), SidecarId: admin.sidecarId, MigrationId: args.MigrationId, At: 2,
+		Repos: []ConfigHostedMergeRepo{{RepoId: world.repoId, RefsSha256: refs.Digest()}},
+	}}
+	if _, err := VerifyEvsMoved(named, boundary, world.repoId, world.refId); err != nil {
 		t.Fatalf("the historical admin's already filed boundary: %v", err)
 	}
 	current.atErr = ErrGkmAuthNotRetained

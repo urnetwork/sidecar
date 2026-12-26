@@ -130,10 +130,11 @@ func (self *storageComponent) stopMergedLog(ctx context.Context, service Storage
 }
 
 // Files the merge entry of the held store for the move migrationId and answers once the hosted store's log holds it. The
-// caller holds the judgement, has closed the store and stopped its log. writers are the sidecars this device vouches
-// for: one that the hosted store's log knows is left out here, since there that log's word counts. An error before
-// "sent" leaves the mark as it was; after it ErrStorageMergeWaits stands until a later judgement.
-func (self *storageComponent) giveStoreOver(ctx context.Context, service StorageHeld, poster configDeltaPoster, network bool, migrationId Id, writers []ConfigHostedMergeWriter) error {
+// caller holds the judgement, has closed the store and stopped its log. repos are the hidden copies as it filed them:
+// nothing else opens under the entry. writers are the sidecars this device vouches for: one that the hosted store's log
+// knows is left out here, since there that log's word counts. An error before "sent" leaves the mark as it was; after it
+// ErrStorageMergeWaits stands until a later judgement.
+func (self *storageComponent) giveStoreOver(ctx context.Context, service StorageHeld, poster configDeltaPoster, network bool, migrationId Id, writers []ConfigHostedMergeWriter, repos []ConfigHostedMergeRepo) error {
 	if migrationId == (Id{}) || poster == nil {
 		return ErrStorageMigrationIncomplete
 	}
@@ -151,7 +152,7 @@ func (self *storageComponent) giveStoreOver(ctx context.Context, service Storage
 	} else if home != storageMergeHomeInUse && home != storageMergeHomeWaits {
 		return ErrStorageMergeNotDesignated
 	}
-	body, next, err := storageMergeEntry(look, migrationId, writers, self.sidecar.statementNotAfterMs(),
+	body, next, err := storageMergeEntry(look, migrationId, writers, repos, self.sidecar.statementNotAfterMs(),
 		max(look.hosted.timeMs, self.sidecar.statementTime().UnixMilli()))
 	if err != nil {
 		return err
@@ -200,7 +201,7 @@ func (self *storageComponent) awaitGiven(ctx context.Context, service StorageHel
 
 // The entry's body at the hosted store's tip and the mark that says it was sent. Everything the log's rules ask is asked here first
 // (ConfigState.checkHostedMerge), so an entry that could never stand is never sent.
-func storageMergeEntry(look *storageMergeLook, migrationId Id, writers []ConfigHostedMergeWriter, notAfterMs int64, nowMs int64) ([]byte, *storageMergeMark, error) {
+func storageMergeEntry(look *storageMergeLook, migrationId Id, writers []ConfigHostedMergeWriter, repos []ConfigHostedMergeRepo, notAfterMs int64, nowMs int64) ([]byte, *storageMergeMark, error) {
 	state, ownId := look.hosted, look.ownId
 	source, moving := state.HostedStorageSource()
 	switch {
@@ -218,6 +219,11 @@ func storageMergeEntry(look *storageMergeLook, migrationId Id, writers []ConfigH
 				SidecarId: writer.SidecarId.Bytes(), IdentityKeySha256: writer.IdentityKeySha256[:],
 			})
 		}
+	}
+	for _, repo := range slices.SortedFunc(slices.Values(repos), func(a ConfigHostedMergeRepo, b ConfigHostedMergeRepo) int { return a.RepoId.Cmp(b.RepoId) }) {
+		merge.Repos = append(merge.Repos, &protocol.HostedMergeRepo{
+			RepoId: repo.RepoId.Bytes(), RefsSha256: repo.RefsSha256[:], GroupFormSha256: repo.GroupFormSha256[:],
+		})
 	}
 	nonce := make([]byte, configNonceByteCount)
 	if _, err := rand.Read(nonce); err != nil {

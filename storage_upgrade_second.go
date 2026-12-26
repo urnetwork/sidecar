@@ -33,6 +33,10 @@ import (
 // deletes them here too, or saves their files, and tries again.
 var ErrStorageMergeDeletedThere = errors.New("storage: the network deleted folders that this device still uses")
 
+// The store here holds more repos than the network's log names for one move (ConfigHostedMergeRepoMaxCount), and one that it
+// doesn't name never opens. The person deletes some here, and tries again.
+var ErrStorageMergeTooMany = errors.New("storage: this device holds more folders, agents and lists than one move takes")
+
 // What the record of a second device's storage holds beside every migration's. Its Repos are those that keep their ids.
 type SidecarMigrationSecond struct {
 	// What both sides have once, each with the network's own, which it's brought together with after the change-over.
