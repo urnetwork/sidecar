@@ -1031,8 +1031,44 @@ func (self *ApprovalInbox) waitsWithLock(approvalId Id) bool {
 		self.args.Clock.Now().UnixMilli() < indexed.request.Request.GetNotAfterMillis()
 }
 
-// Reads the decisions this device's own approver filed: what its record still holds goes out first, since the log is
-// read where every device reads it. One that can't be read yet is left to the polls.
+// Whether any request waits for a decision here.
+func (self *ApprovalInbox) anyWaits() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for approvalId := range self.approvalIdRequests {
+		if self.waitsWithLock(approvalId) {
+			return true
+		}
+	}
+	return false
+}
+
+// Sends what this device's record still holds, a decision made here among it, and answers once it is out, once it didn't
+// go, or after ApprovalSendTimeout: the log is read where every device reads it, and a long send of something else holds
+// no poll back for longer.
+func (self *ApprovalInbox) sendFiled(ctx context.Context) {
+	record, ok := self.args.Approvals.(approvalFiledSender)
+	if !ok {
+		return
+	}
+	sendCtx, cancel := context.WithTimeout(ctx, self.args.Settings.ApprovalSendTimeout)
+	sent := make(chan error, 1)
+	go func() {
+		defer cancel()
+		sent <- record.sendFiled(sendCtx)
+	}()
+	var err error
+	select {
+	case err = <-sent:
+	case <-sendCtx.Done():
+		err = sendCtx.Err()
+	}
+	if err != nil && ctx.Err() == nil && self.log.V(1).Enabled() {
+		self.log.Infof("[approval]what this device filed waits to be sent: %s", err)
+	}
+}
+
+// Reads the decisions this device's own approver filed. One that can't be read yet is left to the polls.
 func (self *ApprovalInbox) readDecidedHere(ctx context.Context) {
 	approvalIds := func() []Id {
 		self.stateLock.Lock()
@@ -1049,14 +1085,7 @@ func (self *ApprovalInbox) readDecidedHere(ctx context.Context) {
 	if len(approvalIds) == 0 {
 		return
 	}
-	if record, ok := self.args.Approvals.(approvalFiledSender); ok {
-		sendCtx, cancel := context.WithTimeout(ctx, self.args.Settings.ApprovalPollInterval)
-		err := record.sendFiled(sendCtx)
-		cancel()
-		if err != nil && ctx.Err() == nil && self.log.V(1).Enabled() {
-			self.log.Infof("[approval]a decision made here waits to be sent: %s", err)
-		}
-	}
+	self.sendFiled(ctx)
 	slices.SortFunc(approvalIds, Id.Cmp)
 	for _, approvalId := range approvalIds {
 		if err := self.pollOne(ctx, approvalId); err != nil && ctx.Err() == nil && self.log.V(1).Enabled() {
@@ -1067,23 +1096,52 @@ func (self *ApprovalInbox) readDecidedHere(ctx context.Context) {
 
 // Polls every ApprovalPollInterval until ctx ends: the poll behind ur://approval/{id} until the record's hints reach
 // the inbox (RECORD-M3-07's review item). A decision made on this device is read between two polls, which stay.
+//
+// A person who decided and closed the app finds it decided when they open it again: their decision is in this device's
+// journal then, so a request that waits at the start is polled again as soon as the record has sent what it held, and,
+// where that took longer, a few times more in the first seconds (ApprovalStartPollInterval).
 func (self *ApprovalInbox) Run(ctx context.Context) {
-	for {
+	poll := func() {
 		if err := self.Poll(ctx); err != nil && ctx.Err() == nil && self.log.V(1).Enabled() {
 			self.log.Infof("[approval]a poll of the approval log failed: %s", err)
 		}
-		next := self.args.Clock.After(self.args.Settings.ApprovalPollInterval)
-		for waits := true; waits; {
-			select {
-			case <-ctx.Done():
-				return
-			case <-self.decisionHere:
-				self.readDecidedHere(ctx)
-			case <-self.withdrawals:
-				waits = false
-			case <-next:
-				waits = false
-			}
+	}
+	poll()
+	if self.anyWaits() {
+		self.sendFiled(ctx)
+		poll()
+	}
+	settings := self.args.Settings
+	startAt, sinceStart := settings.ApprovalStartPollInterval, time.Duration(0)
+	for starts := settings.ApprovalStartPollCount; ; starts -= 1 {
+		interval := settings.ApprovalPollInterval
+		if 0 < starts && self.anyWaits() {
+			interval = startAt - sinceStart
+			startAt, sinceStart = 2*startAt, startAt
+		} else {
+			starts = 0
+		}
+		if !self.awaitPoll(ctx, interval) {
+			return
+		}
+		poll()
+	}
+}
+
+// Reads what is decided on this device until the next poll is due, after interval or at a withdrawal, and answers false
+// where ctx ended first.
+func (self *ApprovalInbox) awaitPoll(ctx context.Context, interval time.Duration) bool {
+	due := self.args.Clock.After(interval)
+	for {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-self.decisionHere:
+			self.readDecidedHere(ctx)
+		case <-self.withdrawals:
+			return true
+		case <-due:
+			return true
 		}
 	}
 }

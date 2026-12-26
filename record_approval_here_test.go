@@ -22,14 +22,16 @@ import (
 type testApprovalHereLog struct {
 	*testApprovalLog
 	asked chan Id
-	// what the next send puts into the log, nil for none, and why a send fails
+	// what the next send puts into the log, nil for none, why a send fails, and how many were asked for
 	unsent     map[Id][]byte
 	refuseSend error
+	sendCount  int
 }
 
 func (self *testApprovalHereLog) sendFiled(ctx context.Context) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	self.sendCount += 1
 	if self.refuseSend != nil {
 		return self.refuseSend
 	}
@@ -44,6 +46,18 @@ func (self *testApprovalHereLog) Decision(ctx context.Context, approvalId Id) (*
 	decision, err := self.testApprovalLog.Decision(ctx, approvalId)
 	self.asked <- approvalId
 	return decision, err
+}
+
+func (self *testApprovalHereLog) setRefuseSend(refuseSend error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.refuseSend = refuseSend
+}
+
+func (self *testApprovalHereLog) sends() int {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.sendCount
 }
 
 func (self *testApprovalHereLog) file(approvalId Id, storedSigned []byte) {
@@ -61,7 +75,24 @@ type testApprovalHereWorld struct {
 	stop func()
 }
 
-// The world with a request filed for each recipient, its first poll over.
+// The clock of an inbox whose polls the test lets come due: each wait is told as it is armed.
+type testApprovalPollClock struct {
+	*recordTestClock
+	armed chan testApprovalPollWait
+}
+
+type testApprovalPollWait struct {
+	timeout time.Duration
+	due     chan time.Time
+}
+
+func (self *testApprovalPollClock) After(timeout time.Duration) <-chan time.Time {
+	wait := testApprovalPollWait{timeout: timeout, due: make(chan time.Time, 1)}
+	self.armed <- wait
+	return wait.due
+}
+
+// The world with a request filed for each recipient, its start's two polls over.
 func newTestApprovalHereWorld(t *testing.T, recipients ...string) (*testApprovalHereWorld, []*StoredApprovalRequest) {
 	t.Helper()
 	world := &testApprovalHereWorld{testApprovalWorld: newTestApprovalWorld(t)}
@@ -71,21 +102,49 @@ func newTestApprovalHereWorld(t *testing.T, recipients ...string) (*testApproval
 	for _, recipient := range recipients {
 		requests = append(requests, world.pendingRequest(world.gate.Authorize(t.Context(), world.action(world.mailAction(recipient)), nil)))
 	}
-	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		world.inbox.Run(ctx)
-	}()
-	world.stop = func() {
-		cancel()
-		<-done
-	}
-	t.Cleanup(world.stop)
-	for range requests {
+	world.run()
+	for range 2 * len(requests) {
 		world.awaitAsked()
 	}
 	return world, requests
+}
+
+// Runs the inbox, until stop.
+func (self *testApprovalHereWorld) run() {
+	ctx, cancel := context.WithCancel(self.t.Context())
+	done := make(chan struct{})
+	inbox := self.inbox
+	go func() {
+		defer close(done)
+		inbox.Run(ctx)
+	}()
+	self.stop = func() {
+		cancel()
+		<-done
+	}
+	self.t.Cleanup(self.stop)
+}
+
+// Starts the app again: what this device filed and didn't send is in its journal as before.
+func (self *testApprovalHereWorld) restart() *testApprovalPollClock {
+	self.t.Helper()
+	self.stop()
+	self.open()
+	clock := &testApprovalPollClock{recordTestClock: self.clock, armed: make(chan testApprovalPollWait, 16)}
+	self.args.Approvals, self.args.Clock = self.here, clock
+	self.run()
+	return clock
+}
+
+func (self *testApprovalHereWorld) awaitArmed(clock *testApprovalPollClock) testApprovalPollWait {
+	self.t.Helper()
+	select {
+	case wait := <-clock.armed:
+		return wait
+	case <-time.After(30 * time.Second):
+		self.t.Fatal("the inbox armed no poll")
+		return testApprovalPollWait{}
+	}
 }
 
 func (self *testApprovalHereWorld) awaitAsked() Id {
@@ -227,18 +286,14 @@ func TestADecisionMadeHereIsCheckedAsEver(t *testing.T) {
 func TestADecisionMadeHereWaitsWhereItCantBeRead(t *testing.T) {
 	world, requests := newTestApprovalHereWorld(t, "a@example.com")
 	approvalId := requests[0].ApprovalId()
-	world.here.stateLock.Lock()
-	world.here.refuseSend = errors.New("no network")
-	world.here.stateLock.Unlock()
+	world.here.setRefuseSend(errors.New("no network"))
 	world.here.file(approvalId, world.approve(requests[0]))
 	world.inbox.decidedOnThisDevice(approvalId)
 	if asked := world.awaitAsked(); asked != approvalId || world.status(approvalId) != ApprovalStatusPending {
 		t.Fatalf("asked for %s, the approval is %s", asked, world.status(approvalId))
 	}
 	world.stop()
-	world.here.stateLock.Lock()
-	world.here.refuseSend = nil
-	world.here.stateLock.Unlock()
+	world.here.setRefuseSend(nil)
 	world.inbox.decidedOnThisDevice(approvalId)
 	if status := world.status(approvalId); status != ApprovalStatusPending || len(world.here.asked) != 0 {
 		t.Fatalf("a closed inbox read it: %s", status)
@@ -248,6 +303,67 @@ func TestADecisionMadeHereWaitsWhereItCantBeRead(t *testing.T) {
 	}
 	if err := world.inbox.Poll(t.Context()); err != nil || world.status(approvalId) != ApprovalStatusApproved {
 		t.Fatalf("the next poll: %v, %s", err, world.status(approvalId))
+	}
+}
+
+// The person decides and closes the app at once, so their yes is only in this device's journal. Opened again, the app
+// finds it as soon as the journal is out, before any wait; where that takes longer, by one of the start's polls at 1, 2,
+// 4, 8 and 16 s, after which they come each half minute as ever.
+func TestADecisionLeftInTheJournalIsFoundAtTheNextStart(t *testing.T) {
+	world, requests := newTestApprovalHereWorld(t, "a@example.com")
+	approvalId := requests[0].ApprovalId()
+	offline := errors.New("no network")
+	world.here.setRefuseSend(offline)
+	world.here.file(approvalId, world.approve(requests[0]))
+	clock := world.restart()
+	for i, want := range []time.Duration{1, 1, 2, 4, 8, 30, 30} {
+		wait := world.awaitArmed(clock)
+		if wait.timeout != want*time.Second || world.status(approvalId) != ApprovalStatusPending {
+			t.Fatalf("wait %d is %s, the approval is %s", i, wait.timeout, world.status(approvalId))
+		}
+		wait.due <- time.Time{}
+	}
+	// the journal goes out by itself after the first of the start's waits
+	clock = world.restart()
+	wait := world.awaitArmed(clock)
+	world.here.setRefuseSend(nil)
+	if err := world.here.sendFiled(t.Context()); err != nil || wait.timeout != time.Second || world.status(approvalId) != ApprovalStatusPending {
+		t.Fatalf("%v, a wait of %s, the approval is %s", err, wait.timeout, world.status(approvalId))
+	}
+	wait.due <- time.Time{}
+	world.awaitStatus(approvalId, ApprovalStatusApproved)
+
+	// and here with the start's own send, no wait over
+	world, requests = newTestApprovalHereWorld(t, "a@example.com")
+	approvalId = requests[0].ApprovalId()
+	world.here.setRefuseSend(offline)
+	world.here.file(approvalId, world.approve(requests[0]))
+	world.stop()
+	world.here.setRefuseSend(nil)
+	clock = world.restart()
+	if wait := world.awaitArmed(clock); wait.timeout != 30*time.Second || world.status(approvalId) != ApprovalStatusApproved {
+		t.Fatalf("the first wait is %s, the approval is %s", wait.timeout, world.status(approvalId))
+	}
+	action := world.action(world.mailAction("a@example.com"))
+	if err := world.gate.Authorize(t.Context(), action, nil); err != nil || action.Outcome == nil || action.Outcome.State != ApprovalOutcomeDone {
+		t.Fatalf("approved: %v, %+v", err, action.Outcome)
+	}
+}
+
+// A device on which no request waits sends nothing and asks nobody at its start, nor sooner than each half minute.
+func TestAStartWithNothingWaitingAsksNobody(t *testing.T) {
+	world, _ := newTestApprovalHereWorld(t)
+	clock := world.restart()
+	for range 3 {
+		wait := world.awaitArmed(clock)
+		if wait.timeout != 30*time.Second {
+			t.Fatalf("a wait of %s", wait.timeout)
+		}
+		wait.due <- time.Time{}
+	}
+	world.awaitArmed(clock)
+	if len(world.here.asked) != 0 || world.here.sends() != 0 {
+		t.Fatalf("%d questions, %d sends", len(world.here.asked), world.here.sends())
 	}
 }
 
