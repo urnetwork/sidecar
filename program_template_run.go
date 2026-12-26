@@ -567,6 +567,8 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 				// reason (§41.8)
 				request.Failure, request.Reviewer = err.Error(), ""
 				result.failures = append(result.failures, request.Failure)
+				// what the attempt before it failed is no word on this one
+				result.failed = ""
 				if unfinished != nil {
 					result.failed = unfinished.open
 				}

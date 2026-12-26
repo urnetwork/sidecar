@@ -567,7 +567,8 @@ func mailErasureBegan(erasure *EvsErasure, erasureId Id) bool {
 }
 
 // Runs each journaled erasure again under its id: one whose first ERASE committed is dropped from the journal, and
-// one whose messages are gone leaves the index's erasure set. The first that fails, or does not end done, ends the pass.
+// one whose messages are gone leaves the index's erasure set. The first that fails, or does not end done, ends the pass,
+// but for one that cannot begin past an i/ segment that does not open or parse: it stays journaled and holds back no other.
 func (self *MailEraser) resumeJournaled(ctx context.Context, index *mailEraseIndex) ([]*MailErasure, error) {
 	pending, unread, err := self.journal.pending()
 	if unread != nil {
@@ -608,6 +609,10 @@ func (self *MailEraser) resumeJournaled(ctx context.Context, index *mailEraseInd
 			if err := self.unlistJournaled(ctx, index, journaled.ErasureId); err != nil {
 				return resumed, err
 			}
+			continue
+		}
+		if erasure == nil && mailEraseUnreadable(err) {
+			self.log.Warningf("[mail]erase %s: a journaled erasure waits for a file that does not read: %v", self.repoId, err)
 			continue
 		}
 		if erasure != nil {

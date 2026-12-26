@@ -295,16 +295,29 @@ func (self *bridgeCompiler) build() *bridge.BridgeRules {
 }
 
 // A link to a target sidecar, from its current binding, verified under the identity key the config admits, which the
-// link pins by its hash (D-TEAM-44); nil, and a wait, for one with none. A live forwarding Delegation that names a host
-// client links to that client and pins the client key the Delegation names, which the target's identity key signed
-// (§17.9's target row; DESIGN-DETAILS 4.7): an app host's link holds every contract to that key and never to a fetched
-// binding's, which names the sidecar's own client. A Delegation that names a host client without a 32-byte key of its
-// own pins nothing a link can check, so the target gets no link, and no binding stands in for it.
+// link pins by its hash (D-TEAM-44); nil, and a wait, for one with none. Where no source of that key answers, the
+// binding's own key is the one admitted if the row's hash is its, and else the binding is waited for, which brings a
+// compile once it is read. A live forwarding Delegation that names a host client links to that client and pins the
+// client key the Delegation names, which the target's identity key signed (§17.9's target row; DESIGN-DETAILS 4.7): an
+// app host's link holds every contract to that key and never to a fetched binding's, which names the sidecar's own
+// client. A Delegation that names a host client without a 32-byte key of its own pins nothing a link can check, so the
+// target gets no link, and no binding stands in for it.
 // Paired reach bypasses forwarding delegations and always uses the peer's own verified binding.
 func (self *bridgeCompiler) link(target Id) *bridge.BridgeRuleLink {
-	identityKey := self.state.IdentityKey(target)
 	row := self.state.SidecarRow(target)
-	if len(identityKey) != bridge.SigningPublicKeySize || row == nil {
+	if row == nil {
+		return nil
+	}
+	binding := self.bindings.Current(target)
+	identityKey, err := self.state.findIdentityKey(target)
+	if err != nil {
+		if binding == nil || !self.state.IdentityKeyMatches(target, binding.IdentityPublicKey) {
+			self.wait(BridgeCompileWait{Kind: BridgeCompileWaitBinding, SidecarId: target})
+			return nil
+		}
+		identityKey = binding.IdentityPublicKey
+	}
+	if len(identityKey) != bridge.SigningPublicKeySize {
 		return nil
 	}
 	link := &bridge.BridgeRuleLink{
@@ -325,7 +338,6 @@ func (self *bridgeCompiler) link(target Id) *bridge.BridgeRuleLink {
 		link.TargetClientPublicKey = bytes.Clone(hostClientKey)
 		return link
 	}
-	binding := self.bindings.Current(target)
 	if binding == nil || !bytes.Equal(binding.IdentityPublicKey, identityKey) || binding.SidecarId != target {
 		self.wait(BridgeCompileWait{Kind: BridgeCompileWaitBinding, SidecarId: target})
 		return nil

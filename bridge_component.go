@@ -1356,7 +1356,7 @@ func (self *BridgeComponent) loadBindings(env *SidecarEnv) {
 	if !first {
 		return
 	}
-	if err := self.bindings.Load(env.Store, self.args.NetworkId, state.IdentityKey); err != nil {
+	if err := self.bindings.Load(env.Store, self.args.NetworkId, state.IdentityKeyMatches); err != nil {
 		self.log.Warningf("[bridge]%s the binding cache did not load: %v", self.args.NetworkId, err)
 	}
 }

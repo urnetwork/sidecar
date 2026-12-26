@@ -21,7 +21,7 @@ type harnessRefusalRecord struct {
 
 // Whether entry is such a record, which stands beside the messages, so no run goes on from it.
 func harnessRefusalRecorded(entry *HarnessPiEntry) bool {
-	return entry.Type() == HarnessPiEntryCustom && entry.object.str("customType") == harnessRefusalEntry
+	return entry != nil && entry.Type() == HarnessPiEntryCustom && entry.object.str("customType") == harnessRefusalEntry
 }
 
 // The steps of a first pass still to deliver that are called done though a file of theirs was refused and isn't there, by

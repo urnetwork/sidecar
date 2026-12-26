@@ -207,3 +207,40 @@ func TestHumanInputServiceFilledAhead(t *testing.T) {
 		t.Fatal("a filled body that no request took stays")
 	}
 }
+
+// The approved calls kept in memory; err where the device cannot read them.
+type testServiceEffectsKept struct {
+	ServiceEffectEntries
+	entries map[string]*ServiceEffectEntry
+	err     error
+}
+
+// See ServiceEffectEntries.
+func (self *testServiceEffectsKept) Find(effectKey []byte) (*ServiceEffectEntry, error) {
+	return self.entries[string(effectKey)], self.err
+}
+
+// A call whose use was reserved before a crash asks for its private input again only where its request never left: one that
+// may have left answers what this device kept of it, and what the person typed would go nowhere.
+func TestHumanInputServiceAskedAgainWhereNothingLeft(t *testing.T) {
+	kept := &testServiceEffectsKept{entries: map[string]*ServiceEffectEntry{
+		"sending":  {Format: serviceEffectFormat},
+		"answered": {Format: serviceEffectFormat, Result: &ServiceWriteResult{Status: 200}},
+	}}
+	arguments := &serviceCallArguments{human: true}
+	effect := &serviceWriteEffect{component: &ServiceComponent{entries: kept}, arguments: arguments}
+	native := harnessCallContext(t.Context(), &HarnessCall{})
+	for key, want := range map[string]bool{"": true, "reserved": true, "sending": false, "answered": false} {
+		if asks := effect.Asks(native, []byte(key)); asks != want {
+			t.Errorf("a call with the use %q asks %t", key, asks)
+		}
+	}
+	kept.err = errors.New("the state does not open")
+	if effect.Asks(native, []byte("reserved")) {
+		t.Error("a call whose earlier use cannot be read asks the person")
+	}
+	kept.err, arguments.asked = nil, &serviceAskedBody{}
+	if effect.Asks(native, []byte("reserved")) {
+		t.Error("a call asks again for what it has")
+	}
+}

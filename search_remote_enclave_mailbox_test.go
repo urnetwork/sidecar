@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // Use the real page verdict and guest admission. The fixture has no
@@ -121,6 +122,47 @@ func TestIndexerMailboxSearchRemoteView(t *testing.T) {
 	}
 	if source.syncsMail(withdrawn, acl, world.mailbox, now) {
 		t.Fatal("the index outlived the seat")
+	}
+}
+
+// A search the enclave serves of its owner's mailbox goes on across a config entry about something else, as a member's own
+// does (D-MCP-25), and still ends with the seat.
+func TestIndexerMailboxSearchOutlastsConfigEntriesAboutSomethingElse(t *testing.T) {
+	world := newTestIndexerGrantWorld(t)
+	plan := testIndexerSeat(t, world)
+	state := world.net.log.State()
+	guest := plan.SidecarId
+	server := &SearchRemoteServer{
+		args: SearchRemoteServerArgs{
+			Config: world.grant.State, Services: world.grant.Services,
+			SelfId: func() (Id, bool) { return guest, true },
+		},
+		settings: &SidecarSearchSettings{RemoteServe: true}, clock: world.grant.Clock,
+	}
+	source := &memberSearchSource{
+		host:   &memberSearchHost{running: &Sidecar{}},
+		record: &SidecarRecord{writer: &recordWriter{sidecarId: guest}},
+	}
+	repo := &SearchScopeRepo{
+		RepoId: world.mailbox, Kind: protocol.RepoKind_REPO_KIND_MAILBOX,
+		Readable: true, ReceiptRequired: true, valid: func() bool { return true },
+		Refs: []*SearchScopeRef{{Default: true}},
+	}
+	source.holdMailbox(repo, state, server.mailboxSeat(state, guest, world.net.sponsorDevice.sidecarId, world.mailbox))
+	if repo.Refs[0].Unbuilt || !repo.valid() {
+		t.Fatal("the seated guest serves no search")
+	}
+	world.net.mustPost(world.net.owner, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
+		Header: world.net.header(), RepoId: testConfigId("another repo").Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL,
+	})
+	if current := world.net.log.State(); current == state || !repo.valid() {
+		t.Fatal("another repo ended the search of the mailbox")
+	}
+	if err := world.grant.Revoke(t.Context(), plan.Consent, testMemberConfigConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	if repo.valid() {
+		t.Fatal("the search outlived the seat")
 	}
 }
 

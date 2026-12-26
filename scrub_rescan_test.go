@@ -6,6 +6,7 @@
 package sidecar_test
 
 import (
+	"crypto/sha256"
 	"strings"
 	"testing"
 	"time"
@@ -217,4 +218,55 @@ func TestRescanIsSaidAfterItsLastQuestion(t *testing.T) {
 		t.Errorf("%d words on the rescan, and %d questions on the other device", count, other.openAsks())
 	}
 	testShareAlarms(t, most.testRecordDevice, other.testRecordDevice)
+}
+
+// A part too large for one entry is cut wherever its bytes ran out. A token that stands across the cut between two pieces
+// is asked about, whether this device holds the pieces, fetches them in its turn, or holds one and fetches the other.
+func TestRescanFindsAValueAcrossTheCutOfAPart(t *testing.T) {
+	for _, heldCount := range []int{0, 1, 2} {
+		world := newTestRecordWorld(t)
+		laptop := world.shareDevice(1, nil)
+		world.admit(laptop.testRecordDevice)
+		token := testShareToken(43)
+		contents := []string{"the winter panel opens with " + token[:20], token[20:] + " and the summer panel is open"}
+		sum := sha256.Sum256([]byte(contents[0] + contents[1]))
+		runId := sidecar.NewId()
+		world.runs.StartRun(runId)
+		for index, content := range contents {
+			ref := laptop.write(&sidecar.RecordDraft{
+				Kind: sidecar.RecordKindSessionBlob, Source: sidecar.RecordSourceObserved, RunId: &runId, Rides: true,
+				Body: &protocol.SessionBlobBody{PartSha256: sum[:], Index: uint32(index), Count: uint32(len(contents)), Content: []byte(content)},
+			})[0]
+			if state := laptop.shown(ref.EntryId).State; state != sidecar.RecordEntryDeferred {
+				t.Fatalf("a piece nobody opened reads %s", state)
+			}
+			if index < heldCount {
+				if _, err := laptop.record.Reader().FetchBodies(t.Context(), world.vaultId, func(entry *sidecar.RecordReadEntry) bool {
+					return entry.EntryId == ref.EntryId
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		fetched := world.streams.BodyReadCount(laptop.sidecarId)
+		if err := laptop.share.BeginRescan(); err != nil {
+			t.Fatal(err)
+		}
+		if pending := laptop.review(); pending != (heldCount < len(contents)) {
+			t.Fatalf("with %d pieces held the rescan waits %t", heldCount, pending)
+		}
+		laptop.step()
+		world.clock.Advance(2 * sidecar.DefaultScrubSettings().RewriteTakeoverTimeout)
+		testShareSettle(2, laptop)
+		if laptop.review() {
+			t.Fatalf("with %d pieces held the rescan waits after its turn", heldCount)
+		}
+		if count := world.streams.BodyReadCount(laptop.sidecarId) - fetched; count != len(contents)-heldCount {
+			t.Fatalf("with %d pieces held %d bodies were fetched", heldCount, count)
+		}
+		if entry := laptop.entry(sidecar.RedactionStateAsked); !strings.HasPrefix(entry.Rule, "github-") {
+			t.Fatalf("with %d pieces held the token is asked about as %+v", heldCount, entry)
+		}
+		testShareAlarms(t, laptop.testRecordDevice)
+	}
 }

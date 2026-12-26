@@ -2022,11 +2022,15 @@ func (self *TlsCustomDomainOrderer) RollAccount(ctx context.Context, account *Tl
 		}
 		if account.NextKeyThumbprint != nil {
 			if nextKey == nil {
-				// the row names a next the file lacks: start again
+				// the row names a next the file lacks: that change is given up, which frees the lock, and another begins
+				// from R1. The account is on its old key until then, so this run has not changed it yet
 				if _, err := accountOp(TlsCustomAccountRollAbort, nil, Id{}); err != nil {
 					return err
 				}
-				return nil
+				hold.lost = true
+				current := *account
+				current.NextKeyThumbprint, current.NextKeyRepoId = nil, Id{}
+				return self.RollAccount(ctx, &current, repos)
 			}
 			if err := self.stageAgain(ctx, account, file); err != nil {
 				return err

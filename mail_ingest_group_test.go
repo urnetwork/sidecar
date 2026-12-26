@@ -81,6 +81,56 @@ func TestMailSegmentReadersPassOverOneThatDoesNotOpen(t *testing.T) {
 	}
 }
 
+// A store whose cached head still names a segment's version that an erasure's CLOSURE replaced and its ERASE took the key
+// of. A fresh read answers the version standing now, or freshErr where one is set.
+type mailReplacedSegmentTestStore struct {
+	*mailUnopenedTestStore
+	freshErr error
+}
+
+func (self *mailReplacedSegmentTestStore) readFresh(ctx context.Context, path string, maxByteCount int) ([]byte, uint64, error) {
+	if self.freshErr != nil {
+		return nil, 0, self.freshErr
+	}
+	return self.mailStore.Read(ctx, path, maxByteCount)
+}
+
+// The index build reads a segment again, fresh, where an erasure destroyed the key of the version its first read met: the
+// segment's other messages are listed. One erased when read fresh too is passed over, and a fresh read that fails ends the
+// list.
+func TestMailIndexBuildReadsASegmentAnErasureReplacedAgain(t *testing.T) {
+	month := MailYearMonth(202611)
+	away := errors.New("the store is away")
+	store := newMailTestStore()
+	for n := range uint64(2) {
+		entry := testMailIndexEntry(n+1, testMailDayMillis(month, int(n)+1))
+		store.put(MailIndexPath(month, n), mailSegmentAppend(nil, testMailRecord(t, entry)))
+	}
+	for _, c := range []struct {
+		freshErr error
+		listed   []Id
+		err      error
+	}{
+		{listed: []Id{testMailId(1), testMailId(2)}},
+		{freshErr: ErrEvsErased, listed: []Id{testMailId(2)}},
+		{freshErr: away, err: away},
+	} {
+		replaced := &mailReplacedSegmentTestStore{
+			mailUnopenedTestStore: &mailUnopenedTestStore{mailStore: store, unopened: []string{MailIndexPath(month, 0)}, err: ErrEvsErased},
+			freshErr:              c.freshErr,
+		}
+		listed, err := (&mailIndexContent{store: replaced}).listMessages(t.Context())
+		if !errors.Is(err, c.err) || len(listed) != len(c.listed) {
+			t.Errorf("read fresh with %v: %d messages, %v", c.freshErr, len(listed), err)
+		}
+		for _, id := range c.listed {
+			if listed[MailMessagePath(month, id)] == nil {
+				t.Errorf("read fresh with %v: a message is missing", c.freshErr)
+			}
+		}
+	}
+}
+
 // A mailbox that temporarily cannot commit one reference removal.
 type mailGroupRefRemoveTestStore struct {
 	*mailTestRemoveStore

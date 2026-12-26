@@ -313,6 +313,41 @@ func testLogCheckpoint(t *testing.T, world *testLogWorld, record *sidecar.Sideca
 	return result
 }
 
+// A device whose log state was lost, or that drew a key for settings that were then refused, is named by the log's settings
+// under a key it doesn't hold. A checkpoint says that the log is to be turned on again, not that it is another device's,
+// and once it is, the log goes on.
+func TestRecordLogSaysWhenItsSettingsNameAnotherKeyOfThisDevice(t *testing.T) {
+	world := newTestLogWorld(t)
+	admin := world.admin()
+	record := admin.openWith(testLogNoWitness{t: t})
+	testLogOn(t, world, record)
+	testLogEntry(t, record)
+	stops := func(name string) {
+		t.Helper()
+		if _, err := record.Log().Checkpoint(t.Context(), world.teamRecordId, true); !errors.Is(err, sidecar.ErrRecordLogKeyUnfiled) {
+			t.Errorf("%s: a checkpoint answered %v", name, err)
+		}
+		if status := testLogStatus(t, world, record); status.ThisDevice || status.Stopped != sidecar.ErrRecordLogKeyUnfiled.Error() {
+			t.Errorf("%s: the status %+v", name, status)
+		}
+	}
+	if err := admin.files.Root().Remove("record/log/" + hex.EncodeToString(world.teamRecordId[:])); err != nil {
+		t.Fatal(err)
+	}
+	stops("the state lost")
+	refused := &sidecar.RecordLogOnArgs{LogId: world.teamRecordId, Interval: time.Second, Confirmed: true}
+	if err := record.Log().On(t.Context(), refused); !errors.Is(err, sidecar.ErrRecordLogSettings) {
+		t.Fatalf("an interval of a second: %v", err)
+	}
+	stops("the settings refused")
+
+	testLogOn(t, world, record)
+	result := testLogCheckpoint(t, world, record)
+	if status := testLogStatus(t, world, record); result.Batch != 1 || !status.ThisDevice || status.Stopped != "" || len(status.Findings) != 0 {
+		t.Errorf("turned on again, batch %d and the status %+v", result.Batch, status)
+	}
+}
+
 // The log key a device drew, both halves, read from its state file as only a test may.
 func testLogKey(t *testing.T, world *testLogWorld, device *testRecordDevice) *sidecar.RecordLogKey {
 	t.Helper()
