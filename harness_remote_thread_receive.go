@@ -254,7 +254,7 @@ func (self *harnessThreadReceiver) take(ctx context.Context, agent *harnessAgent
 		}
 		local.Origin = HarnessUnknownOrigin("member device " + self.peer.String())
 		if guest != nil {
-			local.Origin.work = harnessGuestWork(guest)
+			local.Origin.work = harnessGuestWork(guest, self.peer)
 		}
 	}
 	if local.SetField("message", m.Body) != nil || !self.current(ctx, agent, row) {

@@ -204,14 +204,14 @@ func TestSshRequestedOneAgentText(t *testing.T) {
 		if each.other {
 			agentId = NewId()
 		}
-		state, at := world.local.registry.current()
+		priorState, at := world.local.registry.current()
 		target := world.desktop.sidecarId
 		rows, request := testHarnessRequestRows(t, world.net, target)
 		folded, err := testAgentGrantFolded(t, world.net, rows, testAgentGrant(t, world.net, request, target, agentId, each.level, at+time.Hour.Milliseconds()), time.UnixMilli(at))
 		if err != nil {
 			t.Fatal(err)
 		}
-		state = configCopyState(state)
+		state := configCopyState(priorState)
 		state.aclRows = folded
 		world.net.log.state.Store(state)
 		ctx, conn, done := world.connect(t)
@@ -237,6 +237,21 @@ func TestSshRequestedOneAgentText(t *testing.T) {
 			// what it costs counts against the limit that the grant names
 			if work := world.agent.steering[0].origin.work; work == nil || len(work.guests) != 1 || work.guests[0].LimitNanoUsd != 2_500_000_000 {
 				t.Errorf("%s: the text spends %+v", name, work)
+			} else {
+				// and it stands on that very grant: not on another device, not at its end, and not once it is taken back
+				acl, err := state.Acl()
+				if err != nil {
+					t.Fatal(err)
+				}
+				bare, err := priorState.Acl()
+				if err != nil {
+					t.Fatal(err)
+				}
+				guest, now := work.guests[0], time.UnixMilli(at)
+				if !acl.guestStands(guest, target, now) || acl.guestStands(guest, NewId(), now) ||
+					acl.guestStands(guest, target, time.UnixMilli(guest.EndsMs)) || bare.guestStands(guest, target, now) {
+					t.Errorf("%s: the grant of %+v", name, guest)
+				}
 			}
 		}
 		session.Close()

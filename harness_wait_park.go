@@ -412,7 +412,7 @@ func (self *harnessParkedCalls) park(agent *harnessAgent, call *HarnessCall, spe
 		enclaveLaunch: call.enclaveLaunch,
 		file:          parked.File,
 		background:    call.job != nil && call.job.background,
-		work:          agent.currentWork(),
+		work:          call.forWork(),
 		repositoryUse: parked.Kind == SidecarActionGitRepositoryUse,
 		pending:       pending, cancel: cancel,
 		view: HarnessParkedCall{Later: call.timer != nil, Id: NewId(), RunId: call.run.Id(), AgentId: agent.id, CallId: toolCall.Id,
@@ -686,6 +686,9 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 	call.enclaveLaunch = entry.enclaveLaunch
 	call.mailOrigin, call.mailPending = entry.mailOrigin, entry.mailPending
 	call.reviewUntil = entry.view.Expires
+	if entry.work != nil {
+		call.work = entry.work
+	}
 	call.reviewRequired = entry.reviewRequired
 	call.review = entry.review
 	call.human = entry.human

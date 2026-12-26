@@ -464,6 +464,19 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 	person := func(ctx context.Context, call *DaemonCall) bool {
 		return call.Confirmed && !source.underHarness(ctx, call)
 	}
+	// what a teammate's work started here opens and prompts nothing (harness_guest_tools.go)
+	outside := func(ctx context.Context, call *DaemonCall, harness *Harness) error {
+		if person(ctx, call) {
+			return nil
+		}
+		runs := []Id{}
+		if call.Sidecar != nil && call.Hello != nil && 0 < call.Hello.PeerPid {
+			if bound, err := call.Sidecar.AgentsAncestorRun(ctx, int(call.Hello.PeerPid)); err == nil {
+				runs = bound.Runs
+			}
+		}
+		return harness.outsideRefusal(runs...)
+	}
 	remote := newHarnessDaemonRemote(person, source.presence, source.hosted)
 	remote.askLink = source.askLink
 	remote.lostNetwork = source.lostNetwork
@@ -559,6 +572,9 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
+				if err := outside(ctx, call, harness); err != nil {
+					return nil, err
+				}
 				view := harness.viewLog()
 				opened := func(agent HarnessAgent, created bool) *HarnessAgentReply {
 					view.open(agent.Id(), harness.stamper.seqOf(agent.Id()))
@@ -633,6 +649,9 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 				}
 				harness, err := source.harness(call)
 				if err != nil {
+					return nil, err
+				}
+				if err := outside(ctx, call, harness); err != nil {
 					return nil, err
 				}
 				agent, err := harnessDaemonAgent(harness, params.Agent)

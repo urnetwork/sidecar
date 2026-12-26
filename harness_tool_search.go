@@ -218,7 +218,7 @@ func harnessSearchCall(ctx context.Context, tool *harnessDesignTool, call *Harne
 		return nil, err
 	}
 	if private {
-		if err := call.Run().Mark(ctx, HarnessMarkPrivate); err != nil {
+		if err := call.mark(ctx, HarnessMarkPrivate); err != nil {
 			return nil, err
 		}
 	}

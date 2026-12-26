@@ -21,7 +21,7 @@ func testGuestOrigin(limitNanoUsd uint64) *HarnessOrigin {
 	grantId := append(NewId().Bytes(), NewId().Bytes()...)
 	origin := HarnessUnknownOrigin("member device")
 	origin.work = harnessGuestWork(&aclAgentGrant{grantId: grantId, expiresMs: time.Now().Add(24 * time.Hour).UnixMilli(),
-		aclAgentTerms: aclAgentTerms{agentId: NewId(), level: protocol.AclAgentLevel_ACL_AGENT_LEVEL_PROMPT, spendLimitNanoUsd: limitNanoUsd}})
+		aclAgentTerms: aclAgentTerms{agentId: NewId(), level: protocol.AclAgentLevel_ACL_AGENT_LEVEL_PROMPT, spendLimitNanoUsd: limitNanoUsd}}, NewId())
 	return origin
 }
 

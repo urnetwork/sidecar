@@ -42,6 +42,9 @@ type GatewayContainerListener struct {
 	network   gatewayContainerNetwork
 	port      int
 	active    atomic.Bool
+	// why no call is served now, nil where one may be: an agent here works for a teammate, whose limit can't count what
+	// the container calls (harness_guest_tools.go)
+	refusal func() error
 }
 
 // Only a reserved, authenticated agents' role can create this server.
@@ -62,6 +65,13 @@ func (self *EnclaveSshBinding) ContainerGateway(daemon *Daemon, binder GatewayRu
 	listener := newGatewayContainerListener(container, self.host.network, owner, &GatewayServerArgs{
 		Settings: settings.Gateway, Clock: owner.clock, Log: settings.Log, ModelsKey: settings.ModelsKey, Infer: settings.Infer,
 	})
+	listener.refusal = func() error {
+		harness, err := owner.Harness()
+		if err != nil {
+			return err
+		}
+		return harness.outsideRefusal()
+	}
 	server := listener.server
 	server.SetHosts(hosts)
 	server.SetRunBinder(binder)

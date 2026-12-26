@@ -425,7 +425,7 @@ func (self *harnessFindTool) Execute(ctx context.Context, callId string, args []
 		if call == nil || call.Run() == nil {
 			return nil, errHarnessDesignNoRun
 		}
-		if err := call.Run().Mark(ctx, HarnessMarkPrivate); err != nil {
+		if err := call.mark(ctx, HarnessMarkPrivate); err != nil {
 			return nil, err
 		}
 	}
