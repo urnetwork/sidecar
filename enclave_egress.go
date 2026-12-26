@@ -410,9 +410,23 @@ func (self *EnclaveEgress) Direct(ctx context.Context, request *EnclaveEgressDir
 	return self.direct(ctx, request, nil)
 }
 
+// Refuses direct for an indexer. Its daemon reads its settings only as it starts and no vault after (EnclaveIndexerEgressFile),
+// so the settings file would say direct while the enclave stays on auto.
+func enclaveEgressDirectRole(role string) error {
+	if role == "indexer" {
+		return fmt.Errorf("%w: an indexer can't use direct", ErrEnclaveEgressRefused)
+	}
+	return nil
+}
+
 // Device-specific policy has priority over a network or enclave tag. Under
 // none, only a verified current review can establish that no warning is due.
 func (self *EnclaveEgress) checkDirect(ctx context.Context, enclaveId Id, deviceId Id, file *EnclaveSettingsFile, reviewed bool) error {
+	if file != nil {
+		if err := enclaveEgressDirectRole(file.Role); err != nil {
+			return err
+		}
+	}
 	specs, err := self.args.Filer.EgressSpecs(ctx)
 	if err != nil {
 		return err

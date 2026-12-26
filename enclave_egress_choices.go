@@ -115,6 +115,11 @@ func (self *EnclaveEgressReview) destination(facts *EnclaveEgressObservation) er
 // including its none restriction: the review states that mode, so the check
 // after our own write finds the same one.
 func (self *EnclaveEgressReview) policy(specs []*BridgeLedgerEgress, file *EnclaveSettingsFile, facts *EnclaveEgressObservation) error {
+	if self.Mode == EnclaveEgressDirect {
+		if err := enclaveEgressDirectRole(self.Role); err != nil {
+			return err
+		}
+	}
 	id := self.Target.EnclaveId
 	spec := enclaveEgressSpecOf(specs, id, self.Target.SidecarId)
 	if spec != nil && spec.Subject != EnclaveIdTagAtom(id) && self.Mode != EnclaveEgressDirect {
