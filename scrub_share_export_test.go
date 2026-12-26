@@ -54,12 +54,27 @@ func (self *ScrubShareForTest) AwaitTaken(ctx context.Context, age time.Duration
 // One pass, as after a push to the vault.
 func (self *ScrubShareForTest) Step(ctx context.Context) (time.Duration, error) {
 	self.share.pushed()
-	return self.share.step(ctx)
+	return self.StepLocal(ctx)
 }
 
 // One pass, as after a change of the list alone.
 func (self *ScrubShareForTest) StepLocal(ctx context.Context) (time.Duration, error) {
-	return self.share.step(ctx)
+	wait, err := self.share.step(ctx)
+	if teamWait, teamErr := self.share.syncTeam(ctx); err == nil && teamErr != nil {
+		return teamWait, teamErr
+	}
+	return wait, err
+}
+
+// One pass over the vault alone, as run makes them beside the reads of the Team's record.
+func (self *ScrubShareForTest) StepVault(ctx context.Context) error {
+	_, err := self.share.step(ctx)
+	return err
+}
+
+// The passes of one client generation, until ctx ends.
+func (self *ScrubShareForTest) Run(ctx context.Context) {
+	self.share.run(ctx)
 }
 
 // Which scan of the vault's history this device made last, 0 for none: another number is another scan.
