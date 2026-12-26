@@ -61,6 +61,8 @@ type cloudProgramAnswer struct {
 	Credential *CloudCredential     `json:"credential,omitempty"`
 	Console    []byte               `json:"console,omitempty"`
 	Present    bool                 `json:"present,omitempty"`
+	// whose sign-in it is
+	Text string `json:"text,omitempty"`
 }
 
 // A setup sign-in as it crosses: what each side keeps of it stays there, under Id.
@@ -108,6 +110,7 @@ const (
 	cloudProgramEndSignIn       = "end_sign_in"
 	cloudProgramLeaveSignIn     = "leave_sign_in"
 	cloudProgramLeaveSetup      = "leave_setup"
+	cloudProgramSignedInAs      = "signed_in_as"
 )
 
 // The calls between the programs.

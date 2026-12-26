@@ -66,12 +66,16 @@ const (
 	CloudGcpServiceResourceManager = "cloudresourcemanager"
 	CloudGcpServiceOauthAuthorize  = "oauth_authorize"
 	CloudGcpServiceOauthToken      = "oauth_token"
+	CloudGcpServiceOpenidConnect   = "openid_connect"
 )
 
 // The names Google defines: identifiers.
 const (
 	// The one scope setup asks: the IAM and workload identity calls need it, and no narrower scope covers them (§11.3).
 	cloudGcpScopeCloudPlatform = "https://www.googleapis.com/auth/cloud-platform"
+	// What a page's sign-in asks beside it: whose account it is, which the person reads before anything is made there
+	// (cloud_confirm.go).
+	cloudGcpBrowserScopes = "openid email " + cloudGcpScopeCloudPlatform
 	// The label every stack's VM and disk carry, its value the stack id in hex.
 	cloudGcpStackLabel = "ur-stack"
 	// The VM's metadata keys: the single-use invite (D-CORE-26), and an enclave's bootstrap B and evidence nonce.
@@ -758,6 +762,8 @@ type cloudGcpSetup struct {
 	token         *cloudGcpSetupToken
 	project       string
 	projectNumber string
+	// the account's address, a page's alone
+	person string
 }
 
 // A stack's kept credential, the stack it was made for and when its leaf ends.
@@ -1550,6 +1556,15 @@ func (self *CloudGcpSettings) missingToMake(kind string, browser bool) string {
 	return ""
 }
 
+// See CloudPersonNamer.
+func (self *CloudGcpAdapter) SignedInAs(ctx context.Context, stackId Id) (string, error) {
+	setup, _ := self.setupFor(stackId, true)
+	if setup == nil || setup.person == "" {
+		return "", cloudRefusal(CloudCodeSignIn, "sign in to Google Cloud on this device and pick the project first")
+	}
+	return setup.person, nil
+}
+
 // See CloudSignInNamed.
 func (self *CloudGcpAdapter) SignsIn() bool {
 	return self.settings.signsIn(self.args.Browser)
@@ -1773,6 +1788,11 @@ func (self *CloudGcpAdapter) EndSignIn(ctx context.Context, start *CloudSignInSt
 		return nil, cloudGcpEngineError(err)
 	}
 	setup := &cloudGcpSetup{token: setupToken, project: read.Project, projectNumber: number}
+	if self.args.Browser {
+		if setup.person, err = self.api.person(ctx, token); err != nil {
+			return nil, err
+		}
+	}
 	stackId := start.StackId()
 	credential := &CloudCredential{Cloud: CloudGcp, Account: read.Project}
 	if claimed || planned {

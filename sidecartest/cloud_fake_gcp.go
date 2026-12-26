@@ -57,6 +57,9 @@ import (
 // The fake's issuer, which its redirects name in iss.
 const FakeGcpOauthIssuer = "https://accounts.gcp.example"
 
+// Whose account the fake's sign-ins are of, by default.
+const FakeGcpPerson = "sam@gcp.example"
+
 // The scope the fake grants when the person approves.
 const fakeGcpCloudPlatformScope = "https://www.googleapis.com/auth/cloud-platform"
 
@@ -156,25 +159,28 @@ type fakeGcpCode struct {
 type FakeGcp struct {
 	args *FakeGcpArgs
 
-	stateLock      sync.Mutex
-	calls          []FakeGcpCall
-	tokens         map[string]*fakeGcpPrincipal
-	codes          map[string]*fakeGcpCode
-	grantedScope   string
-	services       map[string]bool
-	networks       map[string]map[string]any
-	subnetworks    map[string]map[string]any
-	firewalls      map[string]bool
-	disks          map[string]*fakeGcpDisk
-	instances      map[string]*fakeGcpInstance
-	operationReads int
-	operations     map[string]int
-	targets        map[string]fakeGcpTarget
-	projectPolicy  []fakeGcpBinding
-	policyEtag     int
-	billing        bool
-	catalogPages   []string
-	iam            *fakeGcpIam
+	stateLock    sync.Mutex
+	calls        []FakeGcpCall
+	tokens       map[string]*fakeGcpPrincipal
+	codes        map[string]*fakeGcpCode
+	grantedScope string
+	// SetPerson's
+	person           string
+	isPersonVerified bool
+	services         map[string]bool
+	networks         map[string]map[string]any
+	subnetworks      map[string]map[string]any
+	firewalls        map[string]bool
+	disks            map[string]*fakeGcpDisk
+	instances        map[string]*fakeGcpInstance
+	operationReads   int
+	operations       map[string]int
+	targets          map[string]fakeGcpTarget
+	projectPolicy    []fakeGcpBinding
+	policyEtag       int
+	billing          bool
+	catalogPages     []string
+	iam              *fakeGcpIam
 	// what each VM inserted writes to its serial port as it boots, "" for nothing
 	bootSerial string
 	// how many more changes the project takes before it answers none, where cutsOff
@@ -202,16 +208,17 @@ func NewFakeGcp(args *FakeGcpArgs) *FakeGcp {
 		revoked:      make(chan struct{}),
 		codes:        map[string]*fakeGcpCode{},
 		grantedScope: fakeGcpCloudPlatformScope,
-		services:     map[string]bool{},
-		networks:     map[string]map[string]any{},
-		subnetworks:  map[string]map[string]any{},
-		firewalls:    map[string]bool{},
-		disks:        map[string]*fakeGcpDisk{},
-		instances:    map[string]*fakeGcpInstance{},
-		operations:   map[string]int{},
-		targets:      map[string]fakeGcpTarget{},
-		billing:      true,
-		iam:          newFakeGcpIam(),
+		person:       FakeGcpPerson, isPersonVerified: true,
+		services:    map[string]bool{},
+		networks:    map[string]map[string]any{},
+		subnetworks: map[string]map[string]any{},
+		firewalls:   map[string]bool{},
+		disks:       map[string]*fakeGcpDisk{},
+		instances:   map[string]*fakeGcpInstance{},
+		operations:  map[string]int{},
+		targets:     map[string]fakeGcpTarget{},
+		billing:     true,
+		iam:         newFakeGcpIam(),
 	}
 }
 
@@ -235,6 +242,7 @@ var fakeGcpHosts = map[string]string{
 	"cloudresourcemanager.gcp.example": sidecar.CloudGcpServiceResourceManager,
 	"accounts.gcp.example":             sidecar.CloudGcpServiceOauthAuthorize,
 	"oauth2.gcp.example":               sidecar.CloudGcpServiceOauthToken,
+	"openidconnect.gcp.example":        sidecar.CloudGcpServiceOpenidConnect,
 }
 
 // The round tripper the adapter's REST calls go through: no client certificate.
@@ -374,6 +382,13 @@ func (self *FakeGcp) SetGrantedScope(scope string) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.grantedScope = scope
+}
+
+// Whose account the sign-ins after it are of, and whether Google has confirmed the address; "" withholds it, as a person may.
+func (self *FakeGcp) SetPerson(email string, isVerified bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.person, self.isPersonVerified = email, isVerified
 }
 
 // The project takes changes more changes and refuses every later one as unavailable, as for a device that is cut off in
@@ -586,8 +601,8 @@ func (self *FakeGcp) approveToken(query url.Values) (string, error) {
 		return "", errors.New("redirect_uri_mismatch")
 	case query.Get("state") == "" || query.Has("access_type") || query.Has("code_challenge"):
 		return "", errors.New("not a token request")
-	case query.Get("scope") != fakeGcpCloudPlatformScope:
-		return "", errors.New("not the cloud-platform scope")
+	case query.Get("scope") != "openid email "+fakeGcpCloudPlatformScope:
+		return "", errors.New("not the scopes of a page's sign-in")
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -726,6 +741,8 @@ func (self *FakeGcp) handleWithLock(call *fakeGcpRequest) *http.Response {
 		return self.billingWithLock(call)
 	case sidecar.CloudGcpServiceOauthToken:
 		return self.oauthTokenWithLock(call)
+	case sidecar.CloudGcpServiceOpenidConnect:
+		return self.userinfoWithLock(call)
 	case sidecar.CloudGcpServiceIam:
 		return self.iamWithLock(call)
 	case sidecar.CloudGcpServiceSts:
@@ -1478,6 +1495,25 @@ func (self *FakeGcp) oauthTokenWithLock(call *fakeGcpRequest) *http.Response {
 	}
 	if code.offline {
 		answer["refresh_token"] = "1//fake-refresh"
+	}
+	return fakeGcpAnswer(request, http.StatusOK, answer)
+}
+
+// OpenID Connect's userinfo, for the person's own token alone.
+func (self *FakeGcp) userinfoWithLock(call *fakeGcpRequest) *http.Response {
+	request := call.request
+	if call.path != "/v1/userinfo" || call.method != http.MethodGet {
+		return fakeGcpError(request, http.StatusNotFound, "NOT_FOUND")
+	}
+	if call.principal == nil {
+		return fakeGcpError(request, http.StatusUnauthorized, "UNAUTHENTICATED")
+	}
+	if call.principal.kind != "owner" {
+		return fakeGcpError(request, http.StatusForbidden, "PERMISSION_DENIED")
+	}
+	answer := map[string]any{"sub": "100000000000000000001"}
+	if self.person != "" {
+		answer["email"], answer["email_verified"] = self.person, self.isPersonVerified
 	}
 	return fakeGcpAnswer(request, http.StatusOK, answer)
 }

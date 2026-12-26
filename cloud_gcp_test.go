@@ -324,6 +324,7 @@ func TestCloudGcpSettingsDefaultsAreFresh(t *testing.T) {
 		sidecar.CloudGcpServiceCompute, sidecar.CloudGcpServiceIam, sidecar.CloudGcpServiceSts,
 		sidecar.CloudGcpServiceIamCredentials, sidecar.CloudGcpServiceCloudBilling, sidecar.CloudGcpServiceServiceUsage,
 		sidecar.CloudGcpServiceResourceManager, sidecar.CloudGcpServiceOauthAuthorize, sidecar.CloudGcpServiceOauthToken,
+		sidecar.CloudGcpServiceOpenidConnect,
 	} {
 		if !strings.HasPrefix(endpoints[service], "https://") {
 			t.Errorf("no default endpoint for %s", service)

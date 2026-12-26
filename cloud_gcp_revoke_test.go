@@ -8,6 +8,7 @@ package sidecar_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/url"
 	"slices"
 	"strings"
@@ -231,6 +232,54 @@ func TestCloudGcpPageTokenOfAStacksOwnSignInEndsWithIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	device.ended(t, 2)
+}
+
+// A page's sign-in says whose it is, and is none where Google doesn't say it or hasn't confirmed the address. An app's asks
+// for no address: nobody but the app sees its way back.
+func TestCloudGcpPageSignInNamesItsPerson(t *testing.T) {
+	device := newTestCloudGcpPageDevice(t)
+	stackId := sidecar.NewId()
+	if person, err := device.adapter.SignedInAs(t.Context(), stackId); err != nil || person != sidecartest.FakeGcpPerson {
+		t.Fatalf("%q, %v", person, err)
+	}
+	device.adapter.LeaveSetup(stackId)
+	_, err := device.adapter.SignedInAs(t.Context(), stackId)
+	testCloudGcpRefusedWith(t, "after the setup", err, sidecar.CloudCodeSignIn)
+
+	for _, c := range []struct {
+		person     string
+		isVerified bool
+	}{{person: ""}, {person: "sam@gcp.example"}, {person: "sam@gcp.example\nproject", isVerified: true}, {person: strings.Repeat("s", 250) + "@gcp.example", isVerified: true}} {
+		device.world.fake.SetPerson(c.person, c.isVerified)
+		start, err := device.adapter.BeginSignIn(t.Context(), &sidecar.CloudSignInBeginArgs{Cloud: sidecar.CloudGcp})
+		if err != nil {
+			t.Fatal(err)
+		}
+		redirect, err := device.world.fake.Approve(start.Url)
+		if err != nil {
+			t.Fatal(err)
+		}
+		answer, err := json.Marshal(map[string]string{"redirect_url": redirect, "project": testCloudGcpProject})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = device.adapter.EndSignIn(t.Context(), start, string(answer))
+		testCloudGcpRefusedWith(t, fmt.Sprintf("%.20q", c.person), err, sidecar.CloudCodeSignIn)
+		_, err = device.adapter.SignedInAs(t.Context(), stackId)
+		testCloudGcpRefusedWith(t, "nothing is kept of it", err, sidecar.CloudCodeSignIn)
+	}
+
+	app := device.world.adapterDevice(t, nil)
+	device.world.fake.SetPerson("", false)
+	app.signIn(t, sidecar.Id{})
+	if _, err := app.adapter.SignedInAs(t.Context(), stackId); sidecar.CloudErrorCode(err) != sidecar.CloudCodeSignIn {
+		t.Fatalf("an app's sign-in has a name: %v", err)
+	}
+	for _, call := range device.world.fake.Calls() {
+		if call.Service == sidecar.CloudGcpServiceOpenidConnect && call.Status != 200 {
+			t.Errorf("a refused call %+v", call)
+		}
+	}
 }
 
 // The key by which the page of the way back finds the sign-in that waits is the one that the clouds' answers carry.

@@ -19,6 +19,7 @@ import (
 const (
 	CloudGcpScopeCloudPlatformForTest = cloudGcpScopeCloudPlatform
 	CloudGcpServiceDomainForTest      = cloudGcpServiceDomain
+	CloudGcpBrowserScopesForTest      = cloudGcpBrowserScopes
 	CloudGcpPrincipalSetPrefixForTest = cloudGcpPrincipalSetPrefix
 )
 

@@ -37,7 +37,7 @@ func TestCloudGcpBrowserSignIn(t *testing.T) {
 		t.Fatal(err)
 	}
 	query := authorization.Query()
-	if query.Get("response_type") != "token" || query.Get("redirect_uri") != returnUrl || query.Get("scope") != sidecar.CloudGcpScopeCloudPlatformForTest ||
+	if query.Get("response_type") != "token" || query.Get("redirect_uri") != returnUrl || query.Get("scope") != sidecar.CloudGcpBrowserScopesForTest ||
 		query.Get("client_id") != testCloudGcpBrowserClientId || query.Has("access_type") || query.Has("code_challenge") || query.Has("include_granted_scopes") {
 		t.Errorf("authorization %v", query)
 	}
