@@ -169,7 +169,7 @@ func (self *EvsEngine) serveActivateMerge(request *EvsRequest) {
 		return
 	}
 	if !self.mergeArrivalStated(request, func(view sidecar.GkmAuthView) bool {
-		return mergeArrivalGivenOver(view, arrival.GetMigrationSourceGenesis(), migration)
+		return mergeArrivalGivenOver(view, request.RepoId, arrival.GetMigrationSourceGenesis(), migration, expected)
 	}) {
 		return
 	}
@@ -272,18 +272,45 @@ func (self *EvsEngine) verifyMergeActivation(request *EvsRequest, arrival *proto
 		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_GROUP_NOT_READY)
 		return nil
 	}
-	refs := sidecar.NewEvsMigrationRefsFold(request.RepoId)
-	witnesses := newMergeWitnessFold(request.RepoId)
-	if !self.verifyMergeHeads(request, arrival, refs, witnesses, fence) {
+	heads := &mergeHeadsFold{refs: sidecar.NewEvsMigrationRefsFold(request.RepoId), witnesses: newMergeWitnessFold(request.RepoId)}
+	if !self.verifyMergeHeads(request, arrival, heads, fence) {
 		return nil
 	}
+	refs := heads.refs.Digest()
 	digest := sidecar.EvsMergeActivationDigest(request.RepoId, sidecar.Id(arrival.GetMigrationId()),
-		[sha256.Size]byte(arrival.GetMigrationSourceGenesis()), refs.Digest(), group)
-	if !bytes.Equal(digest[:], expected) {
+		[sha256.Size]byte(arrival.GetMigrationSourceGenesis()), refs, group)
+	if !bytes.Equal(digest[:], expected) || !heads.proven(refs) {
 		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE)
 		return nil
 	}
-	return &mergeActivationProof{floor: floor, groupForm: group, witnesses: [sha256.Size]byte(witnesses.Sum(nil))}
+	return &mergeActivationProof{floor: floor, groupForm: group, witnesses: [sha256.Size]byte(heads.witnesses.Sum(nil))}
+}
+
+// What verifyMergeHeads reads of a copy: its refs, their signed boundaries, and the roots that the boundaries' proofs reach.
+type mergeHeadsFold struct {
+	refs      *sidecar.EvsMigrationRefsFold
+	witnesses hash.Hash
+	// the first boundary's root, and whether another's differs or one has no proof
+	root     [sha256.Size]byte
+	count    int
+	unproven bool
+}
+
+func (self *mergeHeadsFold) add(refId sidecar.Id, boundary *sidecar.EvsMovedBoundary) {
+	root, err := boundary.RefsRoot()
+	if self.count == 0 {
+		self.root = root
+	}
+	self.count += 1
+	self.unproven = self.unproven || err != nil || root != self.root
+	self.refs.Add(refId, boundary.Version, boundary.Chain)
+	addMergeWitness(self.witnesses, refId, boundary.Signed)
+}
+
+// Whether every boundary proves itself one of the refs. A copy with one that doesn't would open, and be unreadable once the
+// log no longer keeps the move's pins or its device is gone.
+func (self *mergeHeadsFold) proven(refs [sha256.Size]byte) bool {
+	return self.count == 0 || !self.unproven && self.root == refs
 }
 
 // Authenticates the exact move's signed GKM form, then verifies every carried generation against its ladder digest
@@ -338,7 +365,7 @@ func (self *EvsEngine) checkMovedGenerationLadder(request *EvsRequest, form *pro
 }
 
 // The scan includes placeholders: a first-version writer can still hold a prior head of version zero.
-func (self *EvsEngine) verifyMergeHeads(request *EvsRequest, arrival *protocol.EvsRepoObject, refs *sidecar.EvsMigrationRefsFold, witnesses hash.Hash, fence bool) bool {
+func (self *EvsEngine) verifyMergeHeads(request *EvsRequest, arrival *protocol.EvsRepoObject, heads *mergeHeadsFold, fence bool) bool {
 	if self.deps.GateViews == nil {
 		request.Unavailable(nil)
 		return false
@@ -369,12 +396,11 @@ func (self *EvsEngine) verifyMergeHeads(request *EvsRequest, arrival *protocol.E
 			if head.Version() == 0 {
 				continue
 			}
-			witness := self.checkMergeBoundary(request, view, arrival, refId, head)
-			if witness == nil || fence && !self.completeFencedMigrationPathMaps(request, view, arrival, refId, head) {
+			boundary := self.checkMergeBoundary(request, view, arrival, refId, head)
+			if boundary == nil || fence && !self.completeFencedMigrationPathMaps(request, view, arrival, refId, head) {
 				return false
 			}
-			refs.Add(refId, head.Version(), [sha256.Size]byte(head.Head.GetChain()))
-			addMergeWitness(witnesses, refId, witness)
+			heads.add(refId, boundary)
 		}
 		if !more {
 			return true
@@ -409,8 +435,8 @@ func (self *EvsEngine) mergeBoundaryHead(request *EvsRequest, refId sidecar.Id, 
 	return head, true
 }
 
-// Checks that the boundary belongs to this move and covers the current head exactly.
-func (self *EvsEngine) checkMergeBoundary(request *EvsRequest, view sidecar.GkmAuthView, arrival *protocol.EvsRepoObject, refId sidecar.Id, head *EvsStoredHead) []byte {
+// Checks that the boundary belongs to this move and covers the current head exactly. Nil once it has answered a refusal.
+func (self *EvsEngine) checkMergeBoundary(request *EvsRequest, view sidecar.GkmAuthView, arrival *protocol.EvsRepoObject, refId sidecar.Id, head *EvsStoredHead) *sidecar.EvsMovedBoundary {
 	object, err := request.Cluster.Get(request.Ctx, ReseedKey(request.RepoId, refId))
 	switch {
 	case errors.Is(err, sidecar.ErrBlobNotFound):
@@ -433,5 +459,5 @@ func (self *EvsEngine) checkMergeBoundary(request *EvsRequest, view sidecar.GkmA
 		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE)
 		return nil
 	}
-	return raw
+	return boundary
 }

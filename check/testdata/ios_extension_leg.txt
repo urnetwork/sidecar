@@ -201,6 +201,7 @@ evs_log_reply.go
 evs_log_transcript.go
 evs_merkle.go
 evs_mirror_layout.go
+evs_moved_refs.go
 evs_moved_statement.go
 evs_name.go
 evs_padme.go
