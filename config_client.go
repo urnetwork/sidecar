@@ -350,6 +350,8 @@ type ConfigClient struct {
 	unconfirmedRead bool
 	// how far a start's replay of the head's records has come, nil outside one (StartProgress)
 	startProgress atomic.Pointer[ConfigStartProgress]
+	// whether the run's last follow failed
+	followFailed atomic.Bool
 	// the fork a start met, nil until one does (QD-1209): held beside the logs, since a start publishes nothing, the
 	// first only, and set by the follower alone (holdStartFork)
 	startFork atomic.Pointer[ConfigForkError]
@@ -788,6 +790,7 @@ func (self *ConfigClient) run() {
 		if self.ctx.Err() != nil {
 			return
 		}
+		self.followFailed.Store(err != nil)
 		wait := self.settings.FollowInterval
 		if err != nil {
 			if self.log.V(1).Enabled() {

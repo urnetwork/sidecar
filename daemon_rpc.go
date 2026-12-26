@@ -292,6 +292,10 @@ func (self *Daemon) dispatch(line []byte, session *daemonSession, run func(handl
 	call.Agent = agent
 	handled = true
 	var sign *agentSign
+	var start *SidecarStart
+	if call.Sidecar != nil {
+		start = call.Sidecar.StartOf()
+	}
 	result, err, timedOut := run(func(ctx context.Context) (any, error) {
 		defer self.endParams(call.Params)
 		peerCtx := withDaemonPeer(ctx, hello)
@@ -313,7 +317,7 @@ func (self *Daemon) dispatch(line []byte, session *daemonSession, run func(handl
 		if response != nil {
 			failure := err
 			if call.Sidecar != nil {
-				failure = call.Sidecar.StorageFailure(err)
+				failure = start.Failure(call.Sidecar.StorageFailure(err))
 			}
 			response.Error.Data = newDaemonRpcErrorData(failure)
 			if sign != nil {

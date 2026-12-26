@@ -627,6 +627,7 @@ func (self *MailClient) bindWhen(binding *MailBinding, accept func(*MailBinding)
 	}
 	copied := *binding
 	var closeConfig *MailConfig
+	bound := false
 	testHookBarrier("mail.client.bind.before", self.sidecarId.String())
 	applied := func() bool {
 		self.stateLock.Lock()
@@ -641,6 +642,7 @@ func (self *MailClient) bindWhen(binding *MailBinding, accept func(*MailBinding)
 			return true
 		}
 		self.binding = &copied
+		bound = copied.Evs != nil && copied.Engine != nil
 		self.repos = nil
 		closeConfig = self.config
 		self.config = nil
@@ -658,6 +660,10 @@ func (self *MailClient) bindWhen(binding *MailBinding, accept func(*MailBinding)
 	testHookBarrier("mail.client.bind.after", self.sidecarId.String())
 	if closeConfig != nil {
 		closeConfig.Close()
+	}
+	if bound && self.sidecar != nil {
+		// a screen that waits for the mail reads again at once (sidecar_starting.go)
+		self.sidecar.memberReplicaChanged()
 	}
 	if applied && copied.Gate != nil {
 		// so a restart reconciles a reserved send with no caller alive
