@@ -3650,7 +3650,8 @@ hints     the store's hints, which hosted evs and gkm would write (§6.8's Local
 ```text
 cap       a held store is unbounded by default, its disk the limit, with an optional cap per device, set in the
           app's storage settings or by `ur storage cap <size>|none`; its bytes are its files' sizes, which the service
-          sums as it writes and deletes and recounts nightly; a cap set below the store's bytes refuses new payload
+          sums as it writes and deletes and recounts nightly, with no closing job for the night's count, so a holder
+          that slept for days raises no alarm for one; a cap set below the store's bytes refuses new payload
           and deletes nothing
 refusal   at the cap, and while the disk's free space is under Storage.ReserveByteCount (1 GiB), the service
           refuses at once, by its own count, what 11.13's limit row refuses at the storage limit, segment uploads and
@@ -3875,7 +3876,12 @@ older     an import merges a store as old as its export, so a device that went o
           has at the version held; its other refs sync on, and each ERASE the store in use takes since is applied to
           its slot copies also where it keeps the erasure ref so. `ur storage status`
           says when the export was taken, how many changes are kept aside, and how many the device had read and no
-          longer holds. Each ERASE it holds that the export predates it sends to the destination again before that
+          longer holds. A save or lookup that is under way as an import lowers a pin is made again on the store in
+          use, at most `ReadStaleRetryCount` (4) times, and stays held to the push that made the version it first
+          found: where the store in use has another push at that number, the save is a conflict and the lookup answers
+          `other`, and nothing is written. A worktree whose last git fetch passed a version the import took is told
+          to clone again into another folder; it keeps its files and its commits, also those never pushed.
+          Each ERASE it holds that the export predates it sends to the destination again before that
           first read answers (11.12's residual row), and holds on to for another import, whatever it destroyed. Each
           store numbers its ERASEs past its own export's, so after a second import a held one's version says nothing
           past where the lower of the two exports' erasure refs ended, and each past there goes again. A repo of more
