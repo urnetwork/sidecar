@@ -231,6 +231,84 @@ func TestHarnessDrivenTellsTurnsApartOnceItsMessageHasOne(t *testing.T) {
 	}
 }
 
+// A turn Claude Code starts by itself just before the person's message goes to it is not the message's: its words are not
+// shown, its prompt is denied unseen and its end, whose result lists the model's messages it began, is not the message's.
+// A result that does not list them is, so that no message waits for good.
+func TestHarnessDrivenTellsAClaudeTurnBegunBeforeTheMessage(t *testing.T) {
+	const (
+		otherStarted = `{"type":"stream_event","event":{"type":"message_start","message":{"id":"msg_1"}},"parent_tool_use_id":null}`
+		otherSays    = `{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Nobody asked."}},"parent_tool_use_id":null}`
+		otherCalls   = `{"type":"assistant","message":{"id":"msg_1","content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"ls"}}]},"parent_tool_use_id":null}`
+		otherAsks    = `{"type":"control_request","request_id":"other","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"ls"},"tool_use_id":"toolu_1"}}`
+		otherStopped = `{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["stopped"],"begun_message_ids":["msg_1"]}`
+		mineStarted  = `{"type":"stream_event","event":{"type":"message_start","message":{"id":"msg_2"}},"parent_tool_use_id":null}`
+		mineSays     = `{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Heard you."}},"parent_tool_use_id":null}`
+		mineEnded    = `{"type":"result","subtype":"success","is_error":false,"result":"Heard you.","begun_message_ids":["msg_2"]}`
+	)
+	for _, c := range []struct {
+		name string
+		// what Claude Code writes once its own turn asked for a command
+		after []string
+	}{
+		{name: "it ends before the message's turn", after: []string{otherStopped, mineStarted, mineSays, mineEnded}},
+		{name: "its end never came", after: []string{mineEnded}},
+	} {
+		_, asked, turn, answers := newHarnessDrivenAskTest(t, HarnessDrivenClaude, DefaultHarnessDrivenSettings(), true)
+		link := asked.(*harnessClaudeLink)
+		link.turn = nil
+		receive := func(lines ...string) {
+			t.Helper()
+			for _, line := range lines {
+				if err := link.receive([]byte(line)); err != nil {
+					t.Fatalf("%s: %s: %v", c.name, line, err)
+				}
+			}
+		}
+		answered := func(want string) {
+			t.Helper()
+			if answer, err := answers.ReadString('\n'); err != nil || !strings.Contains(answer, want) {
+				t.Fatalf("%s: it was sent %q, %v, want %s", c.name, answer, err, want)
+			}
+		}
+		receive(otherStarted)
+		answered(`"subtype":"interrupt"`)
+		ended, err := link.begin("go", turn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		answered(`"type":"user"`)
+		receive(otherSays, otherCalls, otherAsks)
+		if len(turn.asks) != 0 || len(turn.calls) != 0 || turn.stream != nil {
+			t.Fatalf("%s: another turn reached the message's: %d prompts, %d calls, text %t", c.name, len(turn.asks), len(turn.calls), turn.stream != nil)
+		}
+		answered("No message is being worked on")
+		for _, line := range c.after {
+			if len(ended) != 0 {
+				t.Fatalf("%s: the message's turn ended before %s: %v", c.name, line, <-ended)
+			}
+			receive(line)
+		}
+		select {
+		case err := <-ended:
+			if err != nil {
+				t.Errorf("%s: the message's turn ended with %v", c.name, err)
+			}
+		default:
+			t.Errorf("%s: the message's turn did not end", c.name)
+		}
+		if err := turn.finish(); err != nil {
+			t.Errorf("%s: the turn's record: %v", c.name, err)
+		}
+		says := ""
+		for _, message := range *turn.newMessages {
+			says += message.Text()
+		}
+		if says != "Heard you." {
+			t.Errorf("%s: the message's turn shows %q", c.name, says)
+		}
+	}
+}
+
 // A prompt of the message's own turn that Codex took back before its answer to turn/start leaves no card with the person.
 func TestHarnessDrivenPromptTakenBackBeforeItsTurnIsKnown(t *testing.T) {
 	_, link, turn, _ := newHarnessDrivenAskTest(t, HarnessDrivenCodex, DefaultHarnessDrivenSettings(), true)
