@@ -515,6 +515,31 @@ func TestARepoTheReconcilerRestoresFinishesItsGroupAtTheReformersSyncsWithinThei
 	test.requireMembersBack(newGroupId, world.b, world.c, world.x)
 }
 
+// A device that was away is handed the state its log goes on to before that log is verified, for the config key alone
+// (GkmGroupClient.AuthUnconfirmed). The re-form's finishing phase signs, so a sync that reads the vault restored in such
+// a state leaves the phase untried, and the first sync at the verified state tries it.
+func TestAReformIsNotFinishedAtAnUnverifiedState(t *testing.T) {
+	test := newGkmReformResumeTest(t)
+	world := test.world
+	a := world.flows[world.a]
+	newGroupId := test.place()
+	world.repo.Deletion.RestoredAt = world.nextPosition()
+	ahead := world.stateFor(world.a)
+
+	mark := test.mark()
+	a.client.AuthUnconfirmed(ahead, world.repoId)
+	test.sync()
+	test.requireNoTry(mark)
+	test.requireRecord(newGroupId, time.Time{})
+
+	a.client.AuthAdvanced(ahead)
+	test.sync()
+	if tries := test.callsSince(mark, "UploadRecoveryWraps"); tries != 1 {
+		t.Errorf("the sync at the verified state tried %d times", tries)
+	}
+	test.requireRecord(newGroupId, world.clock.Now())
+}
+
 // A rotation of the old group a kill cut short before the site loss, on a tree that still seats revoked c's leaf, so
 // its draft carries no leaf wrap (R5), leaves a draft that names the old group and chains on generation 2; the
 // re-form's rotation, at a's sync, claims no such draft in the new group but draws afresh, so generation 3 names the
