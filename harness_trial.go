@@ -1,9 +1,10 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // One run of a tuning (DESIGN-THIRD-PASS entry 4, §55.3): the real loop, prompts and tool code on one model, in a
 // throwaway folder, with settings on trial. It has none of the person's parts. Its Harness is its own, its journal and
 // run store are in memory and end with it, and it holds six file tools and nothing that starts a program, opens a
 // connection or reads outside its folder. Every call passes one gate, which knows one model and asks before it spends.
+// In ur.io's page the folder is in memory (harness_workspace_js.go), under the same cap.
 
 package sidecar
 
