@@ -163,3 +163,64 @@ func TestProgramPickerAttemptsConcurrentVersion(t *testing.T) {
 		t.Fatalf("concurrent edit replaced: %+v, %v", newest, err)
 	}
 }
+
+// A sync of the record beside a read of the person's programs, as one follows each write of their other devices, crosses
+// the read and says nothing of the programs. So the switch reads them again, before its write and after it, and answers
+// what it saved. Only a record that is crossed at every try is not read, and nothing is written then (§31.11).
+func TestProgramPickerAttemptsReadACrossedRecordAgain(t *testing.T) {
+	world := newTestRecordWorld(t)
+	record, reader := world.device(true).open(), world.device(true).open()
+	store, other := testOpenProgramStore(t, record), testOpenProgramStore(t, reader)
+	program := testVaultProgram()
+	first := testPutVaultProgram(t, store, program, nil, sidecar.RecordSourceApprover)
+	if err := record.Land(t.Context(), []*sidecar.RecordEntryRef{first}); err != nil {
+		t.Fatal(err)
+	}
+	list, err := sidecar.NewProgramList(&sidecar.ProgramListSources{
+		Definitions: store.List, Put: store.Put, AttemptStore: store, Tagged: func() bool { return false },
+		ValidatePick: func(context.Context, *sidecar.InferModelsChange) error { return nil },
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Turns the switch over from saved, and answers what is saved then and how many reads that took.
+	saved, single := first.EntryId, false
+	turn := func(crossed func(read int) bool) (*sidecar.ProgramPick, bool, int, error) {
+		t.Helper()
+		prior := saved
+		var pick *sidecar.ProgramPick
+		var turnErr error
+		reads := sidecar.CrossProgramReadsFixture(t, store, crossed, func() {
+			testPutVaultProgram(t, other, testVaultProgram(), nil, sidecar.RecordSourceApprover)
+			if err := reader.Flush(t.Context()); err != nil {
+				t.Error(err)
+			}
+		}, func() { pick, turnErr = list.SetSingleAttempt(t.Context(), program.Id, prior, !single, true) })
+		newest, err := store.Get(t.Context(), program.Id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		saved, single = newest.EntryId, newest.Program.Agents[0].Spec.SingleAttempt
+		return pick, saved != prior, reads, turnErr
+	}
+
+	pick, wrote, reads, err := turn(func(int) bool { return false })
+	if err != nil || !wrote || pick == nil || pick.Version != saved || !single {
+		t.Fatalf("the switch after %d reads: %+v, written %t: %v", reads, pick, wrote, err)
+	}
+	// what the person reviewed, the writer's own check, the review at the write, and what was saved
+	if reads != 4 {
+		t.Fatalf("the switch read the programs %d times", reads)
+	}
+	for crossed := 1; crossed <= reads; crossed++ {
+		expected := !single
+		pick, wrote, _, err := turn(func(read int) bool { return read == crossed })
+		if err != nil || !wrote || pick == nil || pick.Version != saved || pick.SingleAttempt == nil || *pick.SingleAttempt != expected || single != expected {
+			t.Errorf("the switch, read %d of %d crossed: %+v, written %t: %v", crossed, reads, pick, wrote, err)
+		}
+	}
+	tries := sidecar.DefaultProgramSettings().ImportReadTryMaxCount
+	if pick, wrote, again, err := turn(func(int) bool { return true }); !errors.Is(err, sidecar.ErrProgramVaultUnavailable) || pick != nil || wrote || again != tries {
+		t.Errorf("the switch, every read crossed: %+v after %d reads, written %t: %v", pick, again, wrote, err)
+	}
+}
