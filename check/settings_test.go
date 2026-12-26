@@ -348,17 +348,9 @@ func defaultCheckSettings() *checkSettings {
 				since: "2026-12-23",
 				why:   "as cmd_enclave_change_test.go: an instance whose boot outlasts urSettings.CallTimeout",
 			},
-			"cli/cmd_enclave_release_test.go time.AfterFunc": {
-				since: "2026-12-23",
-				why:   "as cmd_enclave_change_test.go: an approval that comes after urSettings.CallTimeout",
-			},
 			"cli/cmd_evs_repo_test.go time.After": {
 				since: "2026-12-23",
 				why:   "the daemon answers once urSettings.CallTimeout has run out, a context's deadline on a real socket that no clock of a test moves; the answer's delay proves nothing, the caller's own end does",
-			},
-			"cli/cmd_git_test.go time.After": {
-				since: "2026-12-23",
-				why:   "as cmd_evs_repo_test.go: a push that outlasts urSettings.CallTimeout",
 			},
 			"cli/cmd_import_change_test.go time.After": {
 				since: "2026-12-23",
