@@ -172,8 +172,8 @@ func TestRequestTimeoutTellsItsEndAtOnce(t *testing.T) {
 		ctx  context.Context
 		want error
 	}{
-		{"whose context ended", ctx, context.Canceled},
-		{"with no time", spent, context.DeadlineExceeded},
+		{name: "whose context ended", ctx: ctx, want: context.Canceled},
+		{name: "with no time", ctx: spent, want: context.DeadlineExceeded},
 	} {
 		if err := ended.ctx.Err(); !errors.Is(err, ended.want) {
 			t.Errorf("a request %s says that it ended with %v, not %v", ended.name, err, ended.want)

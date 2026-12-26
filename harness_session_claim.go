@@ -76,6 +76,7 @@ func sessionClaimPath(runId Id) string {
 // it says, and nothing reads it.
 const sessionTakerDirectory = "session-claims/takers"
 
+// What a taker's file holds: the device that wrote it.
 type sessionTaker struct {
 	Format int `json:"format"`
 	Device Id  `json:"device"`

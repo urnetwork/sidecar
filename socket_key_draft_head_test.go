@@ -77,7 +77,7 @@ func TestFirstConfigDraftKeepsTheSocketKeyItsHeadDrew(t *testing.T) {
 	device.sidecarApi = newTestSidecarApi(t, answerWith(http.StatusServiceUnavailable, "{}"))
 	device.sidecarApi.SetByJwt(testClientJwt(fmt.Sprintf(`{"user_id":%q}`, NewId())))
 	follower := &SidecarConfigFollower{ctx: t.Context(), sidecar: device, settings: DefaultSidecarConfigFollowerSettings(), clock: device.clock,
-		log: NewNoopLogger(), args: &SidecarConfigFollowerArgs{BootstrapFirstOwner: true, Gkm: testFirstDraftGkm{newGkmRefusingClient()}}}
+		log: NewNoopLogger(), args: &SidecarConfigFollowerArgs{BootstrapFirstOwner: true, Gkm: testFirstDraftGkm{GkmClient: newGkmRefusingClient()}}}
 	if err := follower.trustFirstUse(enrollment.networkId); err == nil || len(log.bases) == 0 {
 		t.Fatalf("the first use posted %d bases: %v", len(log.bases), err)
 	}
