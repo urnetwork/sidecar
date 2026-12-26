@@ -133,7 +133,7 @@ func fsCloudAskedDeletes(world *fsCloudWorld) Invariant {
 			return nil
 		}
 		for _, call := range world.world.Calls() {
-			if (call.Op == "delete" || call.Op == "delete_vm") && call.Outcome != sidecartest.CloudWorldRefused && !world.wasAsked(call.StackId) {
+			if (call.Op == "delete" || call.Op == "delete_vm" || call.Op == "delete_disk") && call.Outcome != sidecartest.CloudWorldRefused && !world.wasAsked(call.StackId) {
 				return fmt.Errorf("%s deleted stack %s, which the person did not ask to delete", call.Cloud, call.StackId)
 			}
 		}

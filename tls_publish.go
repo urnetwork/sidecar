@@ -252,6 +252,8 @@ type tlsPublish struct {
 	generation []byte
 	// what the newest request of each re-file named (refileSaid)
 	refileRequests map[tlsRefileActionKey]tlsRefileAsked
+	// the link that opens it, a secret, empty for none (tls_publish_link.go)
+	link string
 }
 
 // What a publish's action is kept by (GrantActionKeeper): the name, audience, app mode and sign-in fields its action
@@ -279,6 +281,9 @@ type tlsPublisher struct {
 	kept *GrantActionKeeper[tlsPublishActionKey]
 	// each re-file's action as its request was filed (tls_publish_refile.go)
 	refiles *GrantActionKeeper[tlsRefileActionKey]
+
+	// one link is made at a time, so that the last one made is the one kept; taken before stateLock
+	linkLock sync.Mutex
 
 	stateLock sync.Mutex
 	// by registration name; nil while a publish of the name is on its way
@@ -848,6 +853,12 @@ func (self *tlsPublisher) publish(ctx context.Context, settings *TlsPublishSetti
 		result: result, endpoint: endpoint, key: plan.actionKey(settings), host: plan.host, port: plan.port, localAddress: plan.localAddress,
 		alpn: slices.Clone(plan.alpn), generation: generation,
 	}
+	if maker, ok := endpoint.(tlsPublishLinkMaker); ok && result.opensByLink() {
+		if publish.link, err = maker.makeLink(result.Url, self.settings.PublishLinkCertificateLifetime); err != nil {
+			// it stands and lets nobody in: the person can ask for a link again (newLink)
+			publish.link = ""
+		}
+	}
 	copied := *result
 	return &copied, nil
 }
@@ -1055,6 +1066,8 @@ type sidecarTlsPublishBackend struct {
 // A listener and the front on it.
 type sidecarTlsPublishEndpoint struct {
 	front *TlsFront
+	// Sidecar.Sign, for the links (tls_publish_link.go)
+	sign TlsKeyAttestationSignFunction
 }
 
 // Closes the front, which closes its listener.
@@ -1114,34 +1127,35 @@ func (self *sidecarTlsPublishBackend) grantEffect(action *StoredCanonicalAction)
 // See tlsPublishBackend: AclEngine.ActiveGrant on the grant filer's engine, for this sidecar. False with no filer or
 // before enrollment.
 func (self *sidecarTlsPublishBackend) standingGrant(action *StoredCanonicalAction, now time.Time) bool {
-	if self.args == nil || self.args.Grants == nil || self.args.Grants.engine == nil {
+	if self.args == nil || self.args.Grants == nil {
 		return false
 	}
+	engine := self.args.Grants.aclEngine()
 	_, sidecarId, err := self.identity()
-	if err != nil {
+	if engine == nil || err != nil {
 		return false
 	}
-	return self.args.Grants.engine.ActiveGrant(action, sidecarId, now)
+	return engine.ActiveGrant(action, sidecarId, now)
 }
 
 // See tlsPublishBackend, on the grant filer's engine. Refused with no filer, no state or before enrollment.
 func (self *sidecarTlsPublishBackend) refilePredecessor(name string, grantId []byte, now time.Time) (int64, protocol.AclVisitorPays, error) {
-	if self.args == nil || self.args.Grants == nil || self.args.Grants.engine == nil {
+	if self.args == nil || self.args.Grants == nil || self.args.Grants.aclEngine() == nil {
 		return 0, 0, fmt.Errorf("%w: no grant filer", ErrTlsPublishUnavailable)
 	}
 	_, sidecarId, err := self.identity()
 	if err != nil {
 		return 0, 0, err
 	}
-	return tlsRefilePredecessorAt(self.args.Grants.engine.State(), sidecarId, name, grantId, now)
+	return tlsRefilePredecessorAt(self.args.Grants.aclState(), sidecarId, name, grantId, now)
 }
 
 // See tlsPublishBackend, on the grant filer's engine. False with no filer or no state.
 func (self *sidecarTlsPublishBackend) refileCurrent(successor []byte, predecessor []byte, now time.Time) bool {
-	if self.args == nil || self.args.Grants == nil || self.args.Grants.engine == nil {
+	if self.args == nil || self.args.Grants == nil || self.args.Grants.aclEngine() == nil {
 		return false
 	}
-	return tlsRefileCurrentAt(self.args.Grants.engine.State(), successor, predecessor, now)
+	return tlsRefileCurrentAt(self.args.Grants.aclState(), successor, predecessor, now)
 }
 
 // See tlsPublishBackend: AclGrantFiler.priorGrant. None with no filer.
@@ -1241,6 +1255,7 @@ func (self *sidecarTlsPublishBackend) serve(ctx context.Context, target *TlsFron
 	front, err := NewTlsFront(component.ctx, &TlsFrontArgs{
 		VisitorTokenDirectory: directory,
 		visitorConfig:         visitorConfig,
+		ownLinks:              true,
 		Target:                target,
 		Listener:              listener,
 		NetworkId:             networkId,
@@ -1274,7 +1289,7 @@ func (self *sidecarTlsPublishBackend) serve(ctx context.Context, target *TlsFron
 		listener.Close()
 		return nil, err
 	}
-	return &sidecarTlsPublishEndpoint{front: front}, nil
+	return &sidecarTlsPublishEndpoint{front: front, sign: sidecar.Sign}, nil
 }
 
 // See tlsPublishBackend. Refused with no grant filer.

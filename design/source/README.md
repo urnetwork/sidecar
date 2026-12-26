@@ -9,7 +9,7 @@
 | Path | What it is |
 |---|---|
 | `sections/01-CTX.md` … `sections/23-PHASE.md` | DESIGN.md §1-§23, one file per section. The build copies them verbatim, adding only links. |
-| `owner/DECISIONS.md` | The owner's record, entries 1–821 and 901–934 (822–900 reserved). Each entry gives the question, the answer, what it costs and the options not taken. "Owner decision N" in DESIGN.md cites entry N. The file ends with owner instructions that carry no number. |
+| `owner/DECISIONS.md` | The owner's record, entries 1–822, 901–1102 and 1120–1456 (the numbers between are reserved). Each entry gives the question, the answer, what it costs and the options not taken. "Owner decision N" in DESIGN.md cites entry N. The file ends with owner instructions that carry no number. |
 | `owner/APPLY.md` | The rules for applying the owner's decisions: precedence (§1), supersession, where two decisions disagree (§2), notation (§3), editing rules (§4), and the follow-up decisions 112-136 with the sections each binds (§6-§8). |
 | `CONVENTIONS.md` | The writing conventions every section follows: the owner directive (§0), the owner rules (§1), the section template (§2) and the X registry (§7), which DESIGN.md's X1-X20 table replaced. |
 | `OUTLINE.md` | The original outline: section codes, scope boundaries, and the word budgets that G0's density rule replaced on 2026-11-04. |
@@ -22,6 +22,7 @@
 ```sh
 design/source/build.sh                    # rebuild DESIGN.md and DESIGN-DEFER.md at the repo root, then validate them
 design/source/build.sh /tmp/d/DESIGN.md   # build elsewhere, DESIGN-DEFER.md beside it, without touching either
+design/source/build.sh --check            # change nothing, and fail where the two at the repo root aren't what these sources make
 ```
 
 It needs only `python3`; it was built and checked with Python 3.13. The steps, all run from `asm/`:

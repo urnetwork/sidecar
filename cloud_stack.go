@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The stack record (D-ENC-21; STORAGE-814 T65): cloud/<stack id>.json on the main file-mode ref of the member's vault,
 // <stack id> in 32 lowercase hex digits, one file per stack, so every device of the member sees the stacks the person
@@ -86,6 +86,11 @@ type CloudStackRecord struct {
 	Store    bool     `json:"store,omitempty"`
 	// The resources' names, once the create step found or made them.
 	Resources *CloudStackResources `json:"resources,omitempty"`
+	// Where the stack is being made (CloudAdapter.PlanStack), written before anything is made in the cloud and taken away
+	// once Resources names what was. With it and no Resources, any part of the stack may stand there and cost money.
+	Planned *CloudStackResources `json:"planned,omitempty"`
+	// While a device may be making it: until when, ms since the epoch. Longer than that no making runs.
+	MakingUntilMs int64 `json:"making_until_ms,omitempty"`
 	// The last step done.
 	Step string `json:"step"`
 	// The device that began create, which alone resumes it (QD-1669).
@@ -132,9 +137,11 @@ func (self *CloudStackRecord) check(stackId Id, settings *CloudSettings) error {
 		return fmt.Errorf("%w: an unknown step", ErrCloudStackUnreadable)
 	case self.Resources != nil && self.Resources.StackId != stackId:
 		return fmt.Errorf("%w: another stack's resources", ErrCloudStackUnreadable)
+	case self.Planned != nil && (self.Resources != nil || self.Planned.StackId != stackId || self.Planned.Cloud != self.Cloud || self.Planned.Region != self.Region):
+		return fmt.Errorf("%w: planned elsewhere", ErrCloudStackUnreadable)
 	case settings.StackDeviceMaxCount < len(self.Devices):
 		return fmt.Errorf("%w: past %d devices", ErrCloudStackUnreadable, settings.StackDeviceMaxCount)
-	case self.InviteCount < 0 || self.DataDiskGiB < 0:
+	case self.InviteCount < 0 || self.DataDiskGiB < 0 || self.MakingUntilMs < 0:
 		return fmt.Errorf("%w: a negative count", ErrCloudStackUnreadable)
 	case len(self.EnclaveAction) > 0 && self.EnclaveId == nil:
 		return fmt.Errorf("%w: an enclave action without an enclave", ErrCloudStackUnreadable)
@@ -543,19 +550,26 @@ type CloudStackFacts struct {
 	isGone bool
 }
 
+// A copy of resources that shares nothing with them, nil for nil.
+func cloneCloudStackResources(resources *CloudStackResources) *CloudStackResources {
+	if resources == nil {
+		return nil
+	}
+	copied := *resources
+	copied.Names = map[string]string{}
+	for role, name := range resources.Names {
+		copied.Names[role] = name
+	}
+	return &copied
+}
+
 // A copy of record that shares nothing with it.
 func cloneCloudStackRecord(record *CloudStackRecord) *CloudStackRecord {
 	copied := *record
 	copied.Services = slices.Clone(record.Services)
 	copied.Devices = slices.Clone(record.Devices)
-	if record.Resources != nil {
-		resources := *record.Resources
-		resources.Names = map[string]string{}
-		for role, name := range record.Resources.Names {
-			resources.Names[role] = name
-		}
-		copied.Resources = &resources
-	}
+	copied.Resources = cloneCloudStackResources(record.Resources)
+	copied.Planned = cloneCloudStackResources(record.Planned)
 	if record.SidecarId != nil {
 		id := *record.SidecarId
 		copied.SidecarId = &id

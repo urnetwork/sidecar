@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // QD-2061. Cloud sign-in is a hint beside the open-access item in a preview. It never enters a statement, acts
 // as a credential or launches a browser. A refusal is private to this live installation.

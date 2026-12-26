@@ -984,7 +984,7 @@ func (self *RecordProjection) logApprovals(ctx context.Context, names []string) 
 				}
 			case RecordKindApprovalUse:
 				use := &protocol.ApprovalUseBody{}
-				if proto.Unmarshal(entry.Body, use) == nil && len(use.GetApprovalId()) == recordIdByteCount {
+				if proto.Unmarshal(entry.Body, use) == nil && approvalUseTaken(use) && len(use.GetApprovalId()) == recordIdByteCount {
 					of(recordIdOf(use.GetApprovalId())).usedIndexes[use.GetUseIndex()] = true
 				}
 			}

@@ -193,7 +193,7 @@ func (self *AclState) AuditReaders(repoId Id, now time.Time) []Id {
 		return readers
 	}
 	for i := range self.sidecars {
-		sidecar := &self.sidecars[i]
+		sidecar := self.sidecars[i].asKeyHolder()
 		if sidecar.hardDeny(nowMs) != 0 {
 			continue
 		}

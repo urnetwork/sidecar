@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The AWS adapter of the cloud setup wizard (owner decision 817; T67; DESIGN-COMPUTE.md §11.3, §11.7, D-ENC-20 to
 // D-ENC-22). It reaches AWS through its documented HTTPS APIs alone, signing each call itself
@@ -119,7 +119,8 @@ type CloudAwsSettings struct {
 	// it, and no link names a template the release did not publish.
 	TemplateUrl string
 	// The app link the template's ReturnToApp output starts with, its outputs in the fragment alone; it must equal
-	// the template's (TestCloudAwsReturnUrlMatchesTemplate).
+	// the template's (TestCloudAwsReturnUrlMatchesTemplate). ur.io's page has ReturnToBrowser's instead, which starts with
+	// CloudSettings.BrowserReturnUrl.
 	ReturnUrl string
 	// Whether the stack's role conditions ec2:ModifyInstanceAttribute on ec2:Attribute/InstanceType for a resize and
 	// on ec2:Attribute/UserData for a restart's fresh invite (vendor detail 2; QD-1542). Off, the role omits the
@@ -205,6 +206,8 @@ type CloudAwsAdapterArgs struct {
 	Client *http.Client
 	// The time the signatures and sessions read; nil is the system's.
 	Now func() time.Time
+	// The stack is made from ur.io's page, so its way back is Settings.BrowserReturnUrl.
+	Browser bool
 	// Nil is DefaultCloudSettings.
 	Settings *CloudSettings
 }
@@ -245,6 +248,11 @@ func NewCloudAwsAdapter(args *CloudAwsAdapterArgs) (CloudAdapter, error) {
 	if err != nil {
 		return nil, err
 	}
+	if args.Browser {
+		own := *config.CloudAwsSettings
+		own.ReturnUrl = settings.BrowserReturnUrl
+		config.CloudAwsSettings = &own
+	}
 	client := args.Client
 	if client == nil {
 		client = &http.Client{Transport: &http.Transport{Proxy: nil, ForceAttemptHTTP2: true}}
@@ -257,21 +265,6 @@ func NewCloudAwsAdapter(args *CloudAwsAdapterArgs) (CloudAdapter, error) {
 		args: args, config: config, client: client, now: now, signInLifetime: settings.SignInLifetime,
 		sessions: map[Id]*cloudAwsCredentials{}, consoleCreates: map[Id]time.Time{},
 	}, nil
-}
-
-// The AWS adapter over this Sidecar's keychain, with hardware as its key store where the host has one: what ur's daemon
-// and the apps register for the wizard (cli/cloud_aws.go).
-func (self *Sidecar) NewCloudAwsAdapterOn(hardware CloudSigningKeyStore) (CloudAdapter, error) {
-	secrets := self.currentCoreSecrets()
-	if secrets == nil {
-		return nil, ErrSidecarNoIdentity
-	}
-	settings := self.settings.Cloud
-	keyring, err := NewCloudKeyring(&CloudKeyringArgs{Secrets: secrets, Hardware: hardware, Now: self.clock.Now, Settings: settings})
-	if err != nil {
-		return nil, err
-	}
-	return NewCloudAwsAdapter(&CloudAwsAdapterArgs{Keyring: keyring, Credentials: NewCloudCredentialStore(secrets), Now: self.clock.Now, Settings: settings})
 }
 
 // A wizard's refusal for an AWS failure: its access removed, an offer AWS lacks, a Return to the app link refused, or
@@ -327,6 +320,38 @@ func (self *cloudAwsAdapter) Plan(ctx context.Context, args *CloudPlanArgs) (*Cl
 	}
 	plan.Price = price
 	return plan, nil
+}
+
+// See cloudAwsMissingToMake.
+func (self *cloudAwsAdapter) MissingToMake(kind string) string {
+	return cloudAwsMissingToMake(self.config, kind)
+}
+
+// The release's template, which names its images, and for an enclave the bootstrap bundle that BeginConsoleCreate doesn't
+// put into the link yet.
+func cloudAwsMissingToMake(config *cloudAwsConfig, kind string) string {
+	if !cloudAwsNamesTemplate(config) {
+		return "no AWS template is named"
+	}
+	if cloudAwsKindIsEnclave(kind) {
+		return "an AWS enclave's bootstrap bundle isn't made yet"
+	}
+	return ""
+}
+
+// The stack by its name in the region. Its account is the one the person signs in to in the console, which only the
+// finished stack tells.
+func (self *cloudAwsAdapter) PlanStack(ctx context.Context, args *CloudCreateArgs) (*CloudStackResources, error) {
+	return cloudAwsPlanStack(args)
+}
+
+// See cloudAwsAdapter.PlanStack.
+func cloudAwsPlanStack(args *CloudCreateArgs) (*CloudStackResources, error) {
+	if args == nil || args.StackId == (Id{}) || args.Plan == nil || args.Plan.Cloud != CloudAws {
+		return nil, cloudRefusal(CloudCodeInvalid, "no AWS stack to plan")
+	}
+	return &CloudStackResources{StackId: args.StackId, Cloud: CloudAws, Region: args.Plan.Region,
+		Names: map[string]string{cloudAwsNameStack: cloudAwsStackName(args.StackId)}}, nil
 }
 
 // Refuses: an AWS stack is made by the person in their console (BeginConsoleCreate), never by the device.
@@ -394,7 +419,7 @@ func (self *cloudAwsAdapter) EndSignIn(ctx context.Context, start *CloudSignInSt
 		return nil, cloudRefusal(CloudCodeSignIn, "the Return to the app link names another region")
 	}
 	if scope := start.scope; scope != nil && scope.account != "" && identities.account != scope.account {
-		return nil, cloudRefusal(CloudCodeSignIn, "the Return to the app link names another account")
+		return nil, cloudOtherAccount()
 	}
 	credential := &CloudCredential{
 		Cloud: CloudAws, StackId: state.stackId, Account: identities.account, Region: identities.region,
@@ -705,8 +730,21 @@ func cloudAwsOfferedMachineTypes(offer *CloudOfferSettings) []string {
 // Terminates the VM, deletes its data volume, and deletes each trust anchor the stack's resources name, this device's
 // last, which ends its access. What the role cannot delete stays: the stack's network, role and profile, which the
 // person deletes with the stack in the console. A volume still attached while the VM terminates is refused
-// CLOUD_CONFLICT, and a second delete goes on from there.
+// CLOUD_CONFLICT, and a second delete goes on from there. A stack that is only planned is looked for first, which needs
+// the credential that Return to the app brings: the person may have approved it in the console without coming back.
 func (self *cloudAwsAdapter) Delete(ctx context.Context, stack *CloudStackResources) error {
+	if stack != nil && stack.Cloud == CloudAws && stack.Names[cloudAwsNameInstance] == "" {
+		credential, err := self.args.Credentials.Get(stack.StackId)
+		if err != nil {
+			return err
+		}
+		if credential == nil {
+			return cloudRefusal(CloudCodeSignIn, "this device can't see whether the stack was made: open Return to the app in its outputs, or delete it in the AWS console")
+		}
+		if stack, err = self.FindStack(ctx, stack.StackId); err != nil || stack == nil {
+			return err
+		}
+	}
 	session, instanceId, err := self.resourceSession(ctx, stack, cloudAwsNameInstance)
 	if err != nil {
 		return err

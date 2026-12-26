@@ -292,6 +292,72 @@ func TestTaintedRestoreNeedsDecision(t *testing.T) {
 	}
 }
 
+// Decision 1467 through the tool: after a decided restore the file is changed back. The first call's retry answers what
+// it did and moves nothing; a new dry run gives another preview_id, whose apply asks again, and restores once decided.
+func TestARestoreOfTheSameChangeAsksAgain(t *testing.T) {
+	env := newTestRestoreToolEnv(t)
+	env.work.hookedWrite("toolu_1", "committed.txt", "edited\n")
+	if err := env.hookTestEnv.network.runs.Taint(context.Background(), env.runId, sidecar.RunTaintUntrustedData); err != nil {
+		t.Fatal(err)
+	}
+	conn := env.conn("2025-06-18")
+	dryRun := func() string {
+		t.Helper()
+		preview := env.data(env.call(conn, "2025-06-18", map[string]any{"run_id": env.runId.String(), "dry_run": true}))
+		if len(preview.Diff) != 1 || preview.Diff[0].Path != "committed.txt" {
+			t.Fatalf("the dry run %+v", preview)
+		}
+		return preview.PreviewId
+	}
+	apply := func(previewId string) *mcpRunRestoreOut {
+		t.Helper()
+		return env.data(env.call(conn, "2025-06-18", map[string]any{"run_id": env.runId.String(), "dry_run": false, "preview_id": previewId}))
+	}
+	restoredOnce := func(out *mcpRunRestoreOut) bool {
+		return out.Status == "applied" && slices.Equal(out.Restored, []string{"committed.txt"})
+	}
+	first := dryRun()
+	if out := apply(first); out.Status != "approval_pending" {
+		t.Fatalf("the first apply %+v", out)
+	}
+	env.network.approve()
+	if out := apply(first); !restoredOnce(out) || string(env.work.read("committed.txt")) != "one\ntwo\nthree\n" {
+		t.Fatalf("the first restore %+v", out)
+	}
+
+	env.work.hookedWrite("toolu_2", "committed.txt", "edited\n")
+	if out := apply(first); !restoredOnce(out) {
+		t.Errorf("the first call's retry %+v", out)
+	}
+	if got := string(env.work.read("committed.txt")); got != "edited\n" {
+		t.Fatalf("the first call's retry moved the file: %q", got)
+	}
+	// no decision covers what is asked next
+	func() {
+		env.network.stateLock.Lock()
+		defer env.network.stateLock.Unlock()
+		env.network.approved = false
+	}()
+	second := dryRun()
+	if second == first {
+		t.Fatal("the second dry run has the ended restore's id")
+	}
+	if out := apply(second); out.Status != "approval_pending" || out.ApprovalId == "" {
+		t.Fatalf("the second apply %+v", out)
+	}
+	actions := env.network.actions()
+	if bytes.Equal(actions[0].Canonical, actions[len(actions)-1].Canonical) {
+		t.Error("the second restore asks with the first one's action, which its decision would answer")
+	}
+	env.network.approve()
+	if out := apply(second); !restoredOnce(out) || string(env.work.read("committed.txt")) != "one\ntwo\nthree\n" {
+		t.Fatalf("the second restore %+v", out)
+	}
+	if entries := env.writer.restores(); len(entries) != 2 || bytes.Equal(entries[0].GetPreviewId(), entries[1].GetPreviewId()) {
+		t.Errorf("%d restore entries over two restores", len(entries))
+	}
+}
+
 // §22.7: a shell-attributed path is left out of a dry run with its reason; named in paths it joins the preview, and
 // its apply is refused unless paths names it again, and then asks the gate, a decision in an untainted run too.
 func TestShellPathRefusedWithoutPathsAndDecision(t *testing.T) {

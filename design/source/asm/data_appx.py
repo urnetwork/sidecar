@@ -69,7 +69,7 @@ ROUTES = [
 ("`POST /sidecar/wake`", "Client (another admitted device of the caller's member; at most hourly)", "Content-free wake on topic `core`", "§6.16"),
 # §7
 ("`POST /network/team-create`", "Network, role-gated", "Create a team network", "§7.17"),
-("`GET /network/members`; `POST /network/member-invite`, `/member-remove`", "Network, role-gated", "Members and invitations", "§7.17"),
+("`GET /network/members`; `POST /network/member-invite`, `/member-remove`, `/member-leave`", "Network, role-gated", "Members and invitations", "§7.17"),
 ("`POST /auth/network-switch`", "Network, role-gated", "Switch the active network", "§7.17"),
 ("`POST /network/idp`", "Network, role-gated", "Configure the team's OIDC IdP", "§7.17"),
 ("`POST /network/idp-secret`, `/idp-remove`, `/sso-required`", "Network, role-gated", "Renew the IdP's secret, remove it, and set whether the team takes its sign-ins alone", "§7.6"),
@@ -80,6 +80,8 @@ ROUTES = [
 ("`POST /account/api-key`", "Network (existing route)", "Gains scopes and expiry", "§7.17"),
 ("`POST /network/enroll`", "Public", "Enroll with an auth key", "§7.17"),
 ("`POST /network/member-invite-accept`", "Public", "Accept an invitation", "§7.17"),
+("`GET /network/member-invites`; `POST /network/member-invite-revoke`", "Network, role-gated", "A Team's open invitations, and taking one back", "§7.17"),
+("`POST /sidecar/waiting-refuse`", "Client", "Refuse a device that waits to be let in", "§7.17"),
 ("`POST /auth/sso-discover`; `GET /auth/sso/callback`", "Public", "SSO discovery and callback", "§7.17"),
 ("`POST /auth/sso-sign-in`; `POST /auth/team-repair`", "Public", "Redeem a team sign-in's code; an Owner's repair of the IdP that keeps them out", "§7.6"),
 ("`/scim/v2/<network_id>/…`", "Public (SCIM bearer)", "SCIM provisioning, Team v1", "§7.17"),

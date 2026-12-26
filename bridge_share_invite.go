@@ -267,6 +267,9 @@ func (self *BridgeFiler) Invite(ctx context.Context, origin *BridgeFileOrigin, r
 	if err != nil {
 		return nil, err
 	}
+	if err := self.shareStorage(); err != nil {
+		return nil, err
+	}
 	if request == nil || len(request.Targets) == 0 {
 		return nil, fmt.Errorf("%w: an invite with no target", ErrBridgeFileRefused)
 	}
@@ -315,7 +318,7 @@ func (self *BridgeFiler) Invite(ctx context.Context, origin *BridgeFileOrigin, r
 	})
 	testHookBarrier("bridge_share.invite.after", networkId.String())
 	if err != nil {
-		return nil, fmt.Errorf("%w: the invite was not taken: %w", ErrBridgeFileRefused, err)
+		return nil, fmt.Errorf("%w: the invite was not taken: %w", ErrBridgeFileRefused, bridgeShareApiError(err))
 	}
 	if reply == nil || reply.ShareId == (Id{}) {
 		return nil, fmt.Errorf("%w: the invite's answer names no share", ErrBridgeFileUncertain)
@@ -506,7 +509,7 @@ func (self *BridgeFiler) AcceptInvite(ctx context.Context, origin *BridgeFileOri
 	codeHash := sha256.Sum256(code)
 	row, err := acts.api.ClaimBridgeShare(ctx, codeHash[:], look.TargetTableSha256)
 	if err != nil {
-		return nil, fmt.Errorf("%w: the invite was not claimed: %w", ErrBridgeFileRefused, err)
+		return nil, fmt.Errorf("%w: the invite was not claimed: %w", ErrBridgeFileRefused, bridgeShareApiError(err))
 	}
 	if row == nil || row.ShareId == (Id{}) || row.SharingNetworkId != look.SharingNetworkId {
 		return nil, fmt.Errorf("%w: the claim names no share of the network shown", ErrBridgeFileRefused)
@@ -767,6 +770,9 @@ func bridgeSharePreviewOf(opened *BridgeShareOpened) *BridgeSharePreview {
 func (self *BridgeFiler) ActivateShare(ctx context.Context, origin *BridgeFileOrigin, preview *BridgeSharePreview, lifetime time.Duration) (*BridgeFiling, error) {
 	acts, err := self.shareActs(ctx, origin)
 	if err != nil {
+		return nil, err
+	}
+	if err := self.shareStorage(); err != nil {
 		return nil, err
 	}
 	grants := self.args.Grants

@@ -95,6 +95,43 @@ func TestRecordBodyCapsAtAndPastEachLimit(t *testing.T) {
 	}
 }
 
+// approval_use's states: 1 to 3 are uses and name their effect, 4 says that nobody waits for the request and names no use,
+// and a state this version doesn't know is no body and no use.
+func TestRecordApprovalUseStates(t *testing.T) {
+	of := func(state uint32, change func(use *protocol.ApprovalUseBody)) *protocol.ApprovalUseBody {
+		use := &protocol.ApprovalUseBody{ApprovalId: NewId().Bytes(), PayloadSha256: make([]byte, 32), State: state, OutcomeMillis: 1}
+		if state != approvalUseRetired {
+			use.EffectKey, use.ReservedMillis = make([]byte, 32), 1
+		}
+		if change != nil {
+			change(use)
+		}
+		return use
+	}
+	for state := range uint32(6) {
+		err := RecordBodyValidate(RecordKindApprovalUse, of(state, nil))
+		if known := 1 <= state && state <= 4; known != (err == nil) {
+			t.Errorf("state %d: %v", state, err)
+		}
+		if isUse := 1 <= state && state <= 3; approvalUseTaken(of(state, nil)) != isUse {
+			t.Errorf("state %d read as a use: %t", state, !isUse)
+		}
+	}
+	for name, change := range map[string]func(use *protocol.ApprovalUseBody){
+		"an effect":   func(use *protocol.ApprovalUseBody) { use.EffectKey = make([]byte, 32) },
+		"an index":    func(use *protocol.ApprovalUseBody) { use.UseIndex = 1 },
+		"a reserve":   func(use *protocol.ApprovalUseBody) { use.ReservedMillis = 1 },
+		"a reference": func(use *protocol.ApprovalUseBody) { use.EffectRef = []byte{1} },
+	} {
+		if err := RecordBodyValidate(RecordKindApprovalUse, of(approvalUseRetired, change)); err == nil {
+			t.Errorf("a retired request with %s", name)
+		}
+	}
+	if err := RecordBodyValidate(RecordKindApprovalUse, of(1, func(use *protocol.ApprovalUseBody) { use.EffectKey = nil })); err == nil {
+		t.Error("a use without its effect")
+	}
+}
+
 // Replaces nil entries of repeated message fields with empty messages, recursively.
 func testRecordFillNils(message protoreflect.Message) {
 	message.Range(func(field protoreflect.FieldDescriptor, value protoreflect.Value) bool {

@@ -88,7 +88,7 @@ const (
 )
 
 // The person's acts, refused to a caller with a harness process among its ancestors (§28.6).
-var errUrSupportPersonOnly = errors.New("this is the person's own act, at a terminal with no harness process among its ancestors (§28.6)")
+var errUrSupportPersonOnly = errors.New("only you can do this, at your own terminal, not a program that an agent started")
 
 // Adds the conversation's control methods to the daemon's.
 func init() {

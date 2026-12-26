@@ -112,6 +112,13 @@ func (self *AgentsClient) outboxPutDeposit(repoId Id, depositRepoId Id, message 
 	return writer.Commit()
 }
 
+// A send failed after its message was kept. The upkeep looks at what is left.
+func (self *AgentsClient) outboxLeft() {
+	if self.args.outboxKept != nil {
+		self.args.outboxKept()
+	}
+}
+
 // Drops a message that landed.
 func (self *AgentsClient) outboxRemove(id AgentMessageId) error {
 	store, err := self.outbox()
@@ -191,8 +198,10 @@ func (self *AgentsClient) outboxList() ([]*agentsOutboxMessage, error) {
 	return waiting, nil
 }
 
-// Writes every message the outbox still holds, as a restart's first act: each lands once, a lost answer's included,
-// and leaves the outbox. Answers the messages that landed; one that fails stays for the next flush.
+// Writes every message the outbox still holds: each lands once, a lost answer's included, and leaves the outbox.
+// Answers the messages that landed; one that fails stays for the next flush, and one whose agent the person ended here
+// is dropped unsent (agents_end.go). The upkeep calls it at a start, when the
+// device is connected again and after a failed send (agents_upkeep.go).
 func (self *AgentsClient) FlushOutbox(ctx context.Context) ([]*AgentMessage, error) {
 	waiting, err := self.outboxList()
 	if err != nil {
@@ -201,6 +210,18 @@ func (self *AgentsClient) FlushOutbox(ctx context.Context) ([]*AgentMessage, err
 	landed := []*AgentMessage{}
 	var firstErr error
 	for _, entry := range waiting {
+		if entry.agentId != nil && self.args.AgentRevoked != nil {
+			ended, err := self.args.AgentRevoked(*entry.agentId)
+			if err == nil && ended {
+				err = self.outboxRemove(entry.message.Id)
+			}
+			if err != nil && firstErr == nil {
+				firstErr = err
+			}
+			if err != nil || ended {
+				continue
+			}
+		}
 		repo := self.args.Repo(entry.repoId)
 		if repo == nil {
 			continue

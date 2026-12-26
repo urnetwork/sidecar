@@ -68,6 +68,11 @@ func newSidecarApiTransport(ctx context.Context, strategy *connect.ClientStrateg
 	return &absoluteUrlTransport{transport: &serviceTlsTransport{transport: transport}}
 }
 
+// Calls listener whenever the host reports a change of its network to connect, until the answer is called.
+func addNetworkChangeListener(listener func()) func() {
+	return connect.AddNetworkChangeListener(listener)
+}
+
 // The transport a host's own client of a URnetwork service takes from strategy until ctx ends: SidecarApi's, its TLS
 // held to §6.9's rule on settings' groups (nil: DefaultServiceKeyExchangeSettings's), a refusal reported as
 // ErrServiceTlsUnavailable. `ur enclave boot`'s evidence route to the compute broker, a compute host, is one.

@@ -173,6 +173,8 @@ type urNetworkStatus struct {
 	Config       string `json:"config,omitempty"`
 	ConfigReason string `json:"config_reason,omitempty"`
 	ConfigPin    uint64 `json:"config_pin,omitempty"`
+	// What other devices say of this one's copy of the network's log (status_witness.go), nil where nothing compares it.
+	Witness *urNetworkWitness `json:"witness,omitempty"`
 	// How far a new device's check of the network's log is, nil outside one.
 	ConfigChecking *urConfigChecking `json:"config_checking,omitempty"`
 	// Where this device stands with the network's log (cmd_status_standing.go). Nil until it was read to its end.
@@ -182,6 +184,9 @@ type urNetworkStatus struct {
 	// The search index's share of the network's storage as the Sidecar last read it (D-QUOTA-10): counts and a time,
 	// nothing secret. Absent before any read.
 	IndexShare *sidecar.SidecarIndexShare `json:"index_share,omitempty"`
+	// Where in the log the removals stand that this device signed and no other device has shown that it holds
+	// (status_removals.go).
+	UnwitnessedRemovals []uint64 `json:"unwitnessed_removals,omitempty"`
 	// The optional lines of the compute policy that this build ignores, by name (attest_policy_optional.go).
 	PolicyIgnored []string `json:"policy_ignored,omitempty"`
 	// The network's first record and what an app's set-up page asks beside it (setNetworkStart): "" while its log was not
@@ -439,6 +444,8 @@ func (self *urDaemonNetwork) networkStatuses() []urNetworkStatus {
 			IdleLocked: status.IdleLocked,
 			Generation: status.Generation,
 			IndexShare: status.IndexShare,
+			// empty where nothing here compares the log with another device's
+			UnwitnessedRemovals: status.UnwitnessedRevocations,
 			// one whose Sidecar has not looked since the keys came back says nothing of them
 			LostPassOpens:  status.Reason == sidecar.SidecarReasonKeystoreLost && slices.Contains(lostPassNetworkIds, network.NetworkId),
 			KeptDevices:    network.Sidecar.DaemonKeptDevices(),
@@ -446,6 +453,7 @@ func (self *urDaemonNetwork) networkStatuses() []urNetworkStatus {
 			StorageStart:   string(network.Sidecar.StorageStart()),
 			UpdateRequired: network.Sidecar.UpdateRequired(),
 		}
+		networkStatus.Witness = newUrNetworkWitness(&status)
 		networkStatus.setNetworkStart(network.Sidecar)
 		if identity := network.Sidecar.Identity(); identity != nil {
 			networkStatus.SidecarId = &identity.SidecarId

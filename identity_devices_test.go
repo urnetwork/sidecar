@@ -13,6 +13,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -34,6 +35,9 @@ type revokeTestAuthority struct {
 	statements map[uint64][]byte
 	// the types that need more than one counted signer, beside SidecarRevokes of a target with signatures > 1
 	proposalTypes map[bridge.SignedType]bool
+	// the merge entries, and the kind of each repo that stands
+	merges    []ConfigHostedMerge
+	repoKinds map[Id]protocol.RepoKind
 
 	// Created by a cloud snapshot and closed before these facts change, under stateLock.
 	cloudSnapshotInvalidated chan struct{}
@@ -43,6 +47,7 @@ var (
 	_ SidecarRevokeAuthority   = (*revokeTestAuthority)(nil)
 	_ SidecarProposalAuthority = (*revokeTestAuthority)(nil)
 	_ SidecarAuthorityEntries  = (*revokeTestAuthority)(nil)
+	_ SidecarAuthorityMerges   = (*revokeTestAuthority)(nil)
 )
 
 func newRevokeTestAuthority(base *testActAuthority) *revokeTestAuthority {
@@ -56,7 +61,21 @@ func newRevokeTestAuthority(base *testActAuthority) *revokeTestAuthority {
 		entryTimes:       map[uint64]time.Time{},
 		statements:       map[uint64][]byte{},
 		proposalTypes:    map[bridge.SignedType]bool{},
+		repoKinds:        map[Id]protocol.RepoKind{},
 	}
+}
+
+func (self *revokeTestAuthority) HostedStoreMerges() []ConfigHostedMerge {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.Clone(self.merges)
+}
+
+func (self *revokeTestAuthority) RepoStands(repoId Id) (protocol.RepoKind, bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	kind, stands := self.repoKinds[repoId]
+	return kind, stands
 }
 
 func (self *revokeTestAuthority) Admission(sidecarId Id) *AclSidecar {

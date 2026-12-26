@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The adapter's calls to AWS: each a signed HTTPS request to the region's endpoint of one service, its answer read
 // whole within CloudAwsSettings.ResponseByteCount, so a long or endless answer costs at most that many bytes. EC2's

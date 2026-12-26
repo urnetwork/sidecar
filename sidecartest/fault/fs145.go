@@ -6,9 +6,14 @@
 // cloud.create on the device's daemon; the wizard, its enclave provider, ENC-M14-07's verifier and ENC-M14-09's
 // admitter are the product's, and each VM is the real cloud guest (sidecar.EnclaveGuestCloud) on a fake TEE:
 // computetest's FakeTeeEvidence, Intel TDX quotes for GCP and AMD SEV-SNP reports signed by the family's VLEK for AWS,
-// under test roots the policy pins and nothing else trusts. FI-35 is checked after every step, beside FI-2's cloud
-// share as an enclave reads it (fs145Deletes).
+// under test roots the policy pins and nothing else trusts. The device holds each quote and report to the image's signed
+// release too, computetest's FakeCloudRelease: read through its own egress, by the product's own source and collateral
+// client (cloud_enclave_release.go), and checked by VerifyCloudEnclaveEvidence. FI-35 is checked after every step, beside
+// FI-2's cloud share as an enclave reads it (fs145Deletes).
 //
+//	unmade   before any VM, a release with one fault each: a file it lacks, one key's signature missing, another's
+//	         keys, a manifest its sums do not list, no measurement for enclaves, and other images' measurements: each
+//	         create is refused CLOUD_EVIDENCE with nothing made and no invite, and the person deletes the record
 //	gcp      an indexer enclave on GCP's TDX: the device makes B for the cloud and the nonce, the VM's guest frames its
 //	         quote over them and its keys onto the serial console and enrolls with its invite, and the device verifies
 //	         the quote itself against the policy's ur-enclave profile, matches it to the sidecar the boot line names,
@@ -17,9 +22,13 @@
 //	         log holds one evidence_verified line
 //	refused  on GCP, a quote whose MRTD is outside the profile, one with debug on, one under a stale TCB, one whose
 //	         report data binds another nonce or key, one under a chain no pinned root signs, and a plain VM offering no
-//	         report: each create is refused CLOUD_EVIDENCE with the device's evidence_refused line, the alarm, its VM
-//	         deleted alone and its data disk kept, its enrolled sidecar never admitted or designated; the person then
-//	         deletes the stack
+//	         report; and a sound quote whose firmware Google endorses not at all, under another root, or for another
+//	         firmware: each create is refused CLOUD_EVIDENCE with the device's evidence_refused line, the alarm, its VM
+//	         deleted with the empty data disk the create made, its enrolled sidecar never admitted or designated; the
+//	         person then deletes the stack
+//	kept     the first of those again, over a data disk that was there before the create, one made from a snapshot, one
+//	         on another machine too, one taken off a machine before, another one under its name, and one the cloud says
+//	         nothing of: the VM goes alone, and cloud.status names the disk that is left and where
 //	aws      an agents' enclave on AWS's SEV-SNP from a VLEK-signed report and its certificate table, verified the
 //	         same way, admitted with bits 3 and 4, its settings taken, designated nothing
 //
@@ -33,12 +42,11 @@
 //
 // What T2 leaves out here, each named so no reader takes it for covered:
 //
-//   - The release's signed sums. FS-145 asks for a measurement both SHA256SUMS (§4.10) and the signed policy hold. The
-//     wizard's provider (cloud_enclave.go's Verify) checks the evidence through ENC-M14-07's EnclaveVerifier against
-//     the policy alone; cloud-attest's VerifyCloudEnclaveEvidence (cloud_release.go: the sums under both release keys,
-//     Google's launch endorsement and vTPM, AWS's VLEK-only rule, collateral through the device's own egress) is not
-//     on that path. So a measurement the policy holds and the sums do not, and a VCEK-signed AWS report, are not
-//     refused here; the provider must call it first (incomplete, STORAGE-814 T71/T70's seam).
+//   - Google's SEV-SNP: no guest sends the Shielded VM's quote yet, so no such VM is admitted (attest_verifier.go), here
+//     or anywhere. And a real release's registers for Google's TDX: no tool writes tdx_registers yet, so outside this
+//     world every Google enclave is refused before it is made.
+//   - Which chips AWS's machines have. The AWS VM here is on an AMD Genoa chip, as the wizard's m6a is not: a Milan chip
+//     is refused until something proves who holds the machine (attest_verifier.go).
 //   - Recorded reports from the clouds: the TEE here is synthetic; 22.9's clouds row runs the real ones (T4).
 //   - The lifecycle clauses: an image update's planned move (a VM from the new image taking over the data disk, make
 //     before break, FS-142's cloud case) and a delete of a VM that holds the store, refused until the store moved
@@ -73,8 +81,9 @@ import (
 
 var Fs145 = Register("FS-145", "", []Tier{TierT2, TierT3}, Fs145Evidence)
 
-// The ur-enclave release the policy pins on both clouds, and its payload's root.
-const fs145ImageVersion = "fs145-1"
+// The ur-enclave release the policy pins on both clouds, a version as ur's releases have one, since it names the signed
+// release that must hold the image (§11.5).
+const fs145ImageVersion = "2026.12.19-145"
 
 // configfs-tsm's provider names a guest's quote carries: identifiers.
 const (
@@ -93,16 +102,21 @@ type fs145Fault struct {
 	forged bool
 	// no report at all, as a plain VM gives
 	plain bool
+	// a sound quote, and this wrong with what the device reads beside it
+	release computetest.FakeCloudReleaseFault
+	// what the VM's data disk is, "" for the empty one the create made
+	disk sidecartest.FakeCloudDisk
 }
 
 // The fake TEE under the world's VMs (sidecartest.CloudFakeTee): GCP's VMs each on an Intel TDX platform of its own
 // and AWS's each on an AMD Genoa chip of its own, its report signed by the family's VLEK as AWS's are, so a fault of one
 // VM's collateral marks no other's. A fault armed (arm) goes to the next VM that quotes.
 type fs145Tee struct {
-	tee    *computetest.FakeTeeEvidence
-	forged *computetest.FakeTeeEvidence
-	tdx    *computetest.FakeTdxMeasurements
-	snp    [48]byte
+	tee     *computetest.FakeTeeEvidence
+	forged  *computetest.FakeTeeEvidence
+	tdx     *computetest.FakeTdxMeasurements
+	snp     [48]byte
+	release *computetest.FakeCloudRelease
 
 	stateLock sync.Mutex
 	next      *fs145Fault
@@ -131,6 +145,14 @@ func newFs145Tee(net *Net, policies *computetest.FakeComputePolicy) (*fs145Tee, 
 	for _, profile := range []*sidecar.ComputePolicyProfile{tdxProfile, snpProfile} {
 		profile.GuestVersion, profile.PayloadRootSha256 = fs145ImageVersion, hex.EncodeToString(root[:])
 	}
+	// the firmware is whatever Google endorses, under the root the policy pins below
+	tdxProfile.Mrtd, tdxProfile.Endorsement = "", sidecar.ComputePolicyEndorsementGce
+	self.release, err = computetest.NewFakeCloudRelease(tee, &computetest.FakeCloudReleaseArgs{
+		Version: fs145ImageVersion, Tdx: self.tdx, Snp: self.snp, SnpMachines: fs145AwsMachines(),
+	})
+	if err != nil {
+		return nil, nil, err
+	}
 	policy := policies.NewPolicy(1)
 	tee.ApplyPolicy(policy)
 	for _, id := range fs145DisclosureIds {
@@ -140,7 +162,8 @@ func newFs145Tee(net *Net, policies *computetest.FakeComputePolicy) (*fs145Tee, 
 	policy.Providers = append(policy.Providers,
 		&sidecar.ComputePolicyProvider{
 			Id: sidecar.EnclaveProviderGcp, Cpus: []string{sidecar.ComputePolicyCpuTdx}, Schemes: schemes, Label: sidecar.ComputeLabelAp,
-			Roots: []*sidecar.ComputePolicyProviderRoot{}, Models: []*sidecar.ComputePolicyModel{}, Profiles: []*sidecar.ComputePolicyProfile{tdxProfile},
+			Roots:  []*sidecar.ComputePolicyProviderRoot{{Name: sidecar.ComputePolicyRootGceEndorsement, Sha256: self.release.GoogleRootSha256()}},
+			Models: []*sidecar.ComputePolicyModel{}, Profiles: []*sidecar.ComputePolicyProfile{tdxProfile},
 		},
 		&sidecar.ComputePolicyProvider{
 			Id: sidecar.EnclaveProviderAws, Cpus: []string{sidecar.ComputePolicyCpuSnp}, Schemes: schemes, Label: sidecar.ComputeLabelAp,
@@ -154,11 +177,33 @@ func newFs145Tee(net *Net, policies *computetest.FakeComputePolicy) (*fs145Tee, 
 	if err != nil {
 		return nil, nil, err
 	}
-	return self, &sidecartest.CloudWorldEnclaves{Tee: self, Attest: attest, Policy: current}, nil
+	source, err := self.release.Source()
+	if err != nil {
+		return nil, nil, err
+	}
+	collateral, err := self.release.Collateral(clock)
+	if err != nil {
+		return nil, nil, err
+	}
+	return self, &sidecartest.CloudWorldEnclaves{
+		Tee: self, Attest: attest, Policy: current, Release: source, ReleaseKeys: self.release.Keys(), Collateral: collateral,
+	}, nil
 }
 
-// The next VM that quotes takes fault.
+// The vCPU count of each machine type the wizard makes on AWS, as a release lists them.
+func fs145AwsMachines() map[string]uint32 {
+	machines := map[string]uint32{}
+	for shape, machine := range sidecar.DefaultCloudSettings().Clouds[sidecar.CloudAws].ShapeMachineTypes {
+		vcpus := uint32(0)
+		fmt.Sscanf(shape, "cpu-%d", &vcpus)
+		machines[machine] = vcpus
+	}
+	return machines
+}
+
+// The next VM that quotes takes fault, and the device reads the release with its fault until the next call.
 func (self *fs145Tee) arm(fault fs145Fault) {
+	self.release.SetFault(fault.release)
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.next = &fault
@@ -245,7 +290,7 @@ func (self *fs145World) wasRefused(stackId sidecar.Id) bool {
 }
 
 // FI-2's cloud share as an enclave reads it: a stack's delete names one the person asked to delete, and a VM deleted
-// alone one whose evidence the device refused (D-ENC-19).
+// alone, or its data disk after it, one whose evidence the device refused (D-ENC-19).
 func fs145Deletes(world *fs145World) Invariant {
 	return NewInvariant("FI-2/cloud-enclave-unknown", func(ctx context.Context, oracle *Oracle) error {
 		if world.world == nil {
@@ -260,6 +305,8 @@ func fs145Deletes(world *fs145World) Invariant {
 				return fmt.Errorf("%s deleted stack %s, which the person did not ask to delete", call.Cloud, call.StackId)
 			case call.Op == "delete_vm" && !world.wasRefused(call.StackId):
 				return fmt.Errorf("%s deleted the VM of stack %s, whose evidence nothing refused", call.Cloud, call.StackId)
+			case call.Op == "delete_disk" && !world.wasRefused(call.StackId):
+				return fmt.Errorf("%s deleted the data disk of stack %s, whose evidence nothing refused", call.Cloud, call.StackId)
 			}
 		}
 		return nil
@@ -364,6 +411,7 @@ func fs145Admitted(world *fs145World, cloud string, kind string, name string) *S
 		if err := world.world.SignIn(cloud, sidecar.Id{}); err != nil {
 			return err
 		}
+		world.tee.release.SetFault("")
 		result, err := fs145CreateWithRerun(ctx, world, cloud, kind, name)
 		if err != nil {
 			return fmt.Errorf("the create of %s: %w", name, err)
@@ -411,9 +459,60 @@ func fs145Admitted(world *fs145World, cloud string, kind string, name string) *S
 	})
 }
 
+// The device creates name's enclave of kind on cloud, signed in first, while it reads a release with fault: the create is
+// refused CLOUD_EVIDENCE before the person is asked, with no invite, no call that makes anything and no line in the
+// support log, since there was no evidence. Then the person deletes the record. It runs before any enclave is made: a
+// release that verified is kept, and its bytes cannot change under their version.
+func fs145Unmade(world *fs145World, cloud string, kind string, name string, fault computetest.FakeCloudReleaseFault) *Step {
+	return fsCloudDo("device", world.fsCloudWorld, func(ctx context.Context) error {
+		if err := world.world.SignIn(cloud, sidecar.Id{}); err != nil {
+			return err
+		}
+		made := func() int {
+			count := 0
+			for _, call := range world.world.Calls() {
+				if call.Op == "create" {
+					count += 1
+				}
+			}
+			return count
+		}
+		before, invites, outcomes := made(), len(world.world.Invites()), len(world.world.EnclaveOutcomes())
+		reads := len(world.tee.release.Reads())
+		world.tee.release.SetFault(fault)
+		result, createErr := fs145Create(ctx, world, cloud, kind, name)
+		world.tee.release.SetFault("")
+		if createErr == nil || !strings.Contains(createErr.Error(), sidecar.CloudCodeEvidence) {
+			return fmt.Errorf("%s's create under %s: %+v, %v", name, fault, result, createErr)
+		}
+		if len(world.tee.release.Reads()) == reads {
+			return fmt.Errorf("%s was refused under %s with no release read", name, fault)
+		}
+		if made() != before || len(world.world.Invites()) != invites || len(world.world.EnclaveOutcomes()) != outcomes {
+			return fmt.Errorf("%s was begun under %s", name, fault)
+		}
+		if err := world.name(name, cloud); err != nil {
+			return err
+		}
+		stackId, err := world.stack(name)
+		if err != nil {
+			return err
+		}
+		if record := world.world.Stacks().Record(stackId); record == nil || record.Step != sidecar.CloudStepNone || record.Resources != nil || record.EnclaveId != nil {
+			return fmt.Errorf("%s's record under %s: %+v", name, fault, record)
+		}
+		world.ask(stackId)
+		if err := world.world.Call(sidecar.DaemonMethodCloudDelete, &sidecar.DaemonCloudDeleteParams{StackId: stackId}, nil); err != nil {
+			return fmt.Errorf("cloud.delete of %s: %w", name, err)
+		}
+		return nil
+	})
+}
+
 // The device creates name's indexer enclave on GCP, signed in first, its VM's TEE doing fault: the create is refused
-// CLOUD_EVIDENCE with one more evidence_refused line, the VM deleted alone and its data disk kept, its enrolled
-// sidecar neither admitted nor designated, and nothing more is filed. Then the person deletes the stack.
+// CLOUD_EVIDENCE with one more evidence_refused line, the VM deleted, its data disk too only where the create made it,
+// else named by cloud.status as left, its enrolled sidecar neither admitted nor designated, and nothing more is filed.
+// Then the person deletes the stack.
 func fs145Refused(world *fs145World, name string, fault fs145Fault) *Step {
 	return fsCloudDo("device", world.fsCloudWorld, func(ctx context.Context) error {
 		cloud := sidecar.CloudGcp
@@ -428,6 +527,7 @@ func fs145Refused(world *fs145World, name string, fault fs145Fault) *Step {
 		}
 		// the stack the next create makes, which the device deletes the VM of
 		world.tee.arm(fault)
+		world.world.Cloud(cloud).SetNextDisk(fault.disk)
 		result, createErr := fs145Create(ctx, world, cloud, sidecar.CloudKindIndexerEnclave, name)
 		if err := world.name(name, cloud); err != nil {
 			return fmt.Errorf("%s: %w (the create: %+v, %v)", name, err, result, createErr)
@@ -449,6 +549,17 @@ func fs145Refused(world *fs145World, name string, fault fs145Fault) *Step {
 		_, held, err := fsCloudStackOf(world.fsCloudWorld, cloud, name)
 		if err != nil || held == nil || !held.VmDeleted || held.State == sidecartest.FakeCloudGone {
 			return fmt.Errorf("%s's VM and disk after the refusal: %+v, %v", name, held, err)
+		}
+		status := &sidecar.CloudStackStatus{}
+		if err := world.world.Call(sidecar.DaemonMethodCloudStatus, &sidecar.DaemonCloudStackParams{StackId: stackId}, status); err != nil {
+			return fmt.Errorf("cloud.status of %s: %w", name, err)
+		}
+		if made := fault.disk == ""; held.DiskDeleted != made || (status.Left == nil) != made {
+			return fmt.Errorf("%s's data disk (%q) after the refusal: deleted %t, left %+v", name, fault.disk, held.DiskDeleted, status.Left)
+		}
+		if left, resources := status.Left, held.Resources; left != nil && (left.Cloud != cloud || left.Account != resources.Account ||
+			left.Region != resources.Region || left.Disk != resources.Names[sidecar.CloudNameDisk] || left.Disk == "" || left.Vm != "") {
+			return fmt.Errorf("%s's status says %+v is left of %+v", name, left, resources)
 		}
 		vm := world.world.EnclaveVm(stackId)
 		if vm == nil || !vm.Ended || vm.SettingsTaken || vm.Joined {
@@ -505,9 +616,17 @@ func Fs145Evidence(net *Net) *Schedule {
 				return fs145InstallApproval(net, world)
 			})
 		}},
-		// gcp: the indexer enclave, verified, admitted, provisioned and designated
-		fs145Admitted(world, sidecar.CloudGcp, sidecar.CloudKindIndexerEnclave, "indexer"),
 	}
+	// unmade: each fault of the release alone, on both clouds in turn
+	for index, fault := range computetest.FakeCloudReleaseFileFaults {
+		cloud, kind := sidecar.CloudGcp, sidecar.CloudKindIndexerEnclave
+		if index%2 == 1 {
+			cloud, kind = sidecar.CloudAws, sidecar.CloudKindAgentsEnclave
+		}
+		steps = append(steps, fs145Unmade(world, cloud, kind, fmt.Sprintf("unmade%d", index), fault))
+	}
+	// gcp: the indexer enclave, verified, admitted, provisioned and designated
+	steps = append(steps, fs145Admitted(world, sidecar.CloudGcp, sidecar.CloudKindIndexerEnclave, "indexer"))
 	// refused: each of §18's vectors FS-145 names, and a plain VM; the stale TCB last, since it marks collateral
 	for index, fault := range []fs145Fault{
 		{vector: computetest.FakeTeeFaultMeasurement},
@@ -515,9 +634,19 @@ func Fs145Evidence(net *Net) *Schedule {
 		{vector: computetest.FakeTeeFaultReportData},
 		{forged: true},
 		{plain: true},
+		{release: computetest.FakeCloudReleaseFaultNoEndorsement},
+		{release: computetest.FakeCloudReleaseFaultForgedEndorsement},
+		{release: computetest.FakeCloudReleaseFaultOtherFirmware},
 		{vector: computetest.FakeTeeFaultTcbStale},
 	} {
 		steps = append(steps, fs145Refused(world, fmt.Sprintf("refused%d", index), fault))
+	}
+	// kept: every disk but the one the create made
+	for index, disk := range []sidecartest.FakeCloudDisk{
+		sidecartest.FakeCloudDiskFound, sidecartest.FakeCloudDiskCopied, sidecartest.FakeCloudDiskShared,
+		sidecartest.FakeCloudDiskMoved, sidecartest.FakeCloudDiskReplaced, sidecartest.FakeCloudDiskUnread,
+	} {
+		steps = append(steps, fs145Refused(world, fmt.Sprintf("kept%d", index), fs145Fault{vector: computetest.FakeTeeFaultMeasurement, disk: disk}))
 	}
 	// aws: an agents' enclave from a VLEK-signed report
 	steps = append(steps,

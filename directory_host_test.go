@@ -77,6 +77,44 @@ func TestHostedDirectoryAsksThePersonsPresence(t *testing.T) {
 	}
 }
 
+// In a browser an approval takes the person's key though the log asks none of it: with no key, one they put away or
+// another's, nothing is signed, and the grant carries the key's signature over itself.
+func TestHostedDirectoryOfABrowserTakesThePersonsKey(t *testing.T) {
+	hosted, authority, deltaApi, _ := newTestHostedDirectory(t)
+	hosted.keyed = true
+	key, keyId := addTestPresenceKey(t, authority)
+	access := &DirectoryRepoAccess{RepoId: NewId(), Subject: NewId(), Role: uint32(protocol.RepoGrantRole_REPO_GRANT_ROLE_READER), ExpiresMillis: 1893456000000}
+	sign := func(check SidecarPresenceCheck) ([]byte, error) {
+		return hosted.SignRepoAccess(context.WithValue(t.Context(), directoryDecideCheckKey{}, check), access)
+	}
+	seen := []byte{}
+	unknown := sha256.Sum256([]byte("another key"))
+	for name, check := range map[string]SidecarPresenceCheck{
+		"no check":    nil,
+		"put away":    func([]byte) (*bridge.WebAuthnEvidence, error) { return nil, errors.New("put away") },
+		"no evidence": func([]byte) (*bridge.WebAuthnEvidence, error) { return nil, nil },
+		"another key": testPresenceCheck(t, key, unknown[:], &seen),
+	} {
+		if signedBytes, err := sign(check); !errors.Is(err, ErrSidecarActPresence) || signedBytes != nil {
+			t.Errorf("%s: %d bytes, %v", name, len(signedBytes), err)
+		}
+	}
+	signedBytes, err := sign(testPresenceCheck(t, key, keyId, &seen))
+	if err != nil {
+		t.Fatal(err)
+	}
+	signed := &bridge.Signed{}
+	if err := proto.Unmarshal(signedBytes, signed); err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyPresenceCountersignature(signed, bridge.SignedPurposeAcl, authority.LiveKeys(Id{})[0]); err != nil {
+		t.Errorf("the key's signature over the grant: %v", err)
+	}
+	if posts := deltaApi.postsSoFar(); len(posts) != 0 {
+		t.Errorf("%d statements posted", len(posts))
+	}
+}
+
 // What a directory request doesn't give is never signed, filed or spent: one member's own repo, a worker's ports and a
 // socket, and any statement but a RepoGrant.
 func TestHostedDirectoryGivesReposAlone(t *testing.T) {

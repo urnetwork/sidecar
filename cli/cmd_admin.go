@@ -120,6 +120,8 @@ var (
 		usage: []string{
 			"  ur admin members [list] [--after=<after>] [--device]",
 			"  ur admin members invite <email> [--role=<role>] [--expire-days=<days>] [--network=<name>] [--device]",
+			"  ur admin members invites [--after=<after>] [--device]",
+			"  ur admin members uninvite <invite_id> [--network=<name>] [--device]",
 			"  ur admin members remove <member_id> [--device]",
 			"  ur admin members suspend <member_id> [--device]",
 			"  ur admin members restore <member_id> [--device]",
@@ -290,6 +292,10 @@ func runUrAdminMembers(ctx context.Context, cli *urCli, options docopt.Opts) err
 	switch {
 	case urOptionBool(options, "invite"):
 		return runUrAdminMemberInvite(ctx, cli, options)
+	case urOptionBool(options, "invites"):
+		return runUrAdminMemberInvites(ctx, cli, options)
+	case urOptionBool(options, "uninvite"):
+		return runUrAdminMemberUninvite(ctx, cli, options)
 	case urOptionBool(options, "remove"):
 		return runUrAdminMemberRemove(ctx, cli, options)
 	case urOptionBool(options, "suspend"):

@@ -33,6 +33,9 @@ type ProgramTemplateRow struct {
 	Installs  []string `json:"installs"`
 	Trigger   string   `json:"trigger"`
 	Task      string   `json:"task"`
+	// Whether a model can draft changes with it and write a first skill for a library: the evals template's, where drafts
+	// run (ProgramSettings.EvalDrafts). Without it no surface offers the choice.
+	Drafts bool `json:"drafts,omitempty"`
 }
 
 // Reads only entries whose actual bytes match the release. A damaged archive cannot hide its peers.
@@ -74,10 +77,12 @@ func releaseTemplate(id string) *Program {
 
 // Returns the release's display order and versioned contents for all surfaces.
 func ProgramTemplates() []ProgramTemplateRow {
+	drafts := DefaultProgramSettings().EvalDrafts
 	rows := []ProgramTemplateRow{}
 	for _, program := range readTemplateRelease(templateRelease) {
 		template := program.Template
-		row := ProgramTemplateRow{Id: template.Id, Version: template.Version, Sha256: template.Sha256, Name: program.Name, Summary: program.Description, Trigger: template.Trigger, Task: template.Task}
+		row := ProgramTemplateRow{Id: template.Id, Version: template.Version, Sha256: template.Sha256, Name: program.Name, Summary: program.Description, Trigger: template.Trigger, Task: template.Task,
+			Drafts: drafts && template.Id == "evals"}
 		for _, check := range template.Checks {
 			if !slices.Contains(row.Languages, check.Language) {
 				row.Languages = append(row.Languages, check.Language)

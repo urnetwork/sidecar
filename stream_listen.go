@@ -141,6 +141,10 @@ func (self *Subprotocol) receiveStreamOpen(
 			reject(protocol.StreamRejectCode_SR_INVALID)
 			return
 		}
+		if self.peerSuspended(identity) {
+			reject(protocol.StreamRejectCode_SR_DENIED)
+			return
+		}
 	}
 	opts := []any{self.replyLane(peer.TransferKey)}
 

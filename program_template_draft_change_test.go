@@ -258,9 +258,12 @@ func TestProgramTemplateDraftOwnerPage(t *testing.T) {
 		},
 		Tagged: func() bool { return tagged },
 	}
+	// the page as it is once drafts run
+	settings := sidecar.DefaultProgramSettings()
+	settings.EvalDrafts = true
 	show := func(want bool) {
 		t.Helper()
-		list, err := sidecar.NewProgramList(src, nil)
+		list, err := sidecar.NewProgramList(src, settings)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -276,6 +279,10 @@ func TestProgramTemplateDraftOwnerPage(t *testing.T) {
 		}
 	}
 	show(true)
+	settings.EvalDrafts = false
+	// a model that nothing would draft with isn't offered
+	show(false)
+	settings.EvalDrafts = true
 	tagged = true
 	show(false)
 	tagged = false

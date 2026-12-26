@@ -52,7 +52,7 @@ func (self *MailClient) passListRules(ctx context.Context, retryTime *time.Time)
 	if now.Before(*retryTime) {
 		return retryTime.Sub(now)
 	}
-	if self.mailWaits() {
+	if self.mailWaits() || self.onlyWoken() {
 		return 0
 	}
 	vault, err := self.Vault()

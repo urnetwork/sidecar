@@ -24,7 +24,8 @@
 //	   effect proved it, never on a gate kind's second presentation, since the first may still commit; else uncertain;
 //	   then the use's approval_use entry
 //
-// A retry finds its outcome: done or not_done answers it, the effect not run again (AU4); uncertain, or none after a
+// A retry finds its outcome: done or not_done answers it, the effect not run again (AU4), where the search for the
+// approval still takes that use (ApprovalGate.answersAgain); uncertain, or none after a
 // kill, runs the effect again under the same key, which its component holds idempotent, until not_after plus
 // ApprovalCompleteTimeout, past which it only reconciles by the kind's Lookup. Two callers of one action at once join
 // one flight, keyed by effect_key, so both get one effect. A Reserve is never undone, and an uncertain use stays

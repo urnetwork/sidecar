@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The two links of AWS's setup (DESIGN-COMPUTE.md §11.3's setup sign-in, §11.7's step 3; DESIGN-UI CL3).
 //
@@ -10,7 +10,7 @@
 // certificate is public, B and the nonce bind nothing secret, and the invite is single-use and expires in minutes
 // (§11.7's step 2).
 //
-// The Return to the app link is the stack's ReturnToApp output, ur://cloud/aws#account=...&region=...&stack=...
+// The Return to the app link is the stack's ReturnToApp output (ReturnToBrowser on ur.io), ur://cloud/aws#account=...&region=...&stack=...
 // &anchor=...&profile=...&role=..., its values in the fragment alone, so an https rewrite of it would send none to a
 // server either. The device takes it only whole: the stack its own, the ARNs all in that account and region, the
 // trust anchor and profile Roles Anywhere's, and the role the stack's; it confirms them by its first CreateSession.
@@ -96,6 +96,12 @@ func cloudAwsStackName(stackId Id) string {
 	return cloudAwsStackNamePrefix + stackId.String()
 }
 
+// Whether the settings name the release's template, by an https url with no fragment.
+func cloudAwsNamesTemplate(settings *cloudAwsConfig) bool {
+	templateUrl, err := url.Parse(settings.TemplateUrl)
+	return err == nil && templateUrl.Scheme == "https" && templateUrl.Host != "" && templateUrl.Fragment == ""
+}
+
 // The quick-create link for values, refused unless every value has the template's form and the settings offer it, so
 // a link for something AWS does not offer is never opened.
 func cloudAwsQuickCreateLink(settings *cloudAwsConfig, values *cloudAwsLinkValues) (string, error) {
@@ -103,8 +109,7 @@ func cloudAwsQuickCreateLink(settings *cloudAwsConfig, values *cloudAwsLinkValue
 	if err != nil || settings.offer == nil {
 		return "", errCloudAwsSettings
 	}
-	templateUrl, err := url.Parse(settings.TemplateUrl)
-	if err != nil || templateUrl.Scheme != "https" || templateUrl.Host == "" || templateUrl.Fragment != "" {
+	if !cloudAwsNamesTemplate(settings) {
 		return "", errCloudAwsSettings
 	}
 	if values.stackId == (Id{}) || !cloudAwsRegionPattern.MatchString(values.region) ||

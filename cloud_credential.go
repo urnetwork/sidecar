@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The kept credential (D-ENC-21; DESIGN-COMPUTE §11.3; FS-144): one per device and stack, in that device's keychain,
 // scoped to the stack the wizard made. What is kept here is the stack's identifiers in the cloud (the project, pool,
@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"slices"
 	"strings"
 )
@@ -53,6 +54,9 @@ type cloudSignInScope struct {
 	// look, and the sign-in adds nothing to the stack.
 	claimed        bool
 	claimedAccount string
+	// The stack's making was cut off, and nothing says how much of it stands. The sign-in only lets a delete, or its
+	// creator's next run, act there.
+	planned bool
 }
 
 // Whether an open sign-in for self is still one for what current reads now.
@@ -100,6 +104,20 @@ func (self *CloudSignInStart) AdapterState() any {
 // The stack the sign-in was begun for, the zero Id for a new stack.
 func (self *CloudSignInStart) StackId() Id {
 	return self.stackId
+}
+
+// What the way back to a page (CloudSettings.BrowserReturnUrl) carries for this sign-in alone, by which the page there
+// finds the one that waits: the state that Google hands back, or the name of the stack that AWS made. "" for none.
+func (self *CloudSignInStart) ReturnKey() string {
+	switch {
+	case self.Cloud == CloudGcp:
+		if opened, err := url.Parse(self.Url); err == nil {
+			return opened.Query().Get("state")
+		}
+	case self.Cloud == CloudAws && self.stackId != (Id{}):
+		return cloudAwsStackName(self.stackId)
+	}
+	return ""
 }
 
 // Unreadable means a kept credential's record does not decode, so nothing reads it as this stack's.

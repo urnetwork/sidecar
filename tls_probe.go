@@ -3,7 +3,8 @@
 // §13.10 step 3's target probe (TLS-M5-23; R-TLS-7, R-CTX-22, I-9): before a publish listens, the daemon looks at the
 // local service it would put on a public name, and refuses two kinds of target a publish must never reach:
 //
-//   - the daemon's own API or MCP port, which would hand a visitor the daemon;
+//   - the daemon's own API or MCP port, which would hand a visitor the daemon. A Mac's app that runs its own Sidecar
+//     doesn't know the ports of an ur beside it, so a port that asks for a password in ur's name is one too;
 //   - a target that answers like an agent UI: §16.5's two named UIs, MCP Inspector and OpenClaw
 //     (plan-TLS-small-readings #9), by a small versioned table of what each answers.
 //
@@ -60,6 +61,9 @@ var tlsProbeFingerprints = []*tlsProbeFingerprint{
 	{name: "mcp-inspector", marks: []string{"<title>mcp inspector</title>"}},
 	{name: "openclaw", marks: []string{"<title>openclaw"}},
 }
+
+// What the daemon's local web services answer a caller without their password (DaemonLocalListener.HttpHandler).
+const tlsProbeDaemonMark = `www-authenticate: basic realm="ur"`
 
 // What tlsProbeTarget takes.
 type tlsProbeArgs struct {
@@ -122,6 +126,9 @@ func tlsProbeTarget(ctx context.Context, args *tlsProbeArgs) (*tlsProbeResult, e
 		conn.SetDeadline(deadline)
 	}
 	answer := tlsProbeAnswer(conn, target, settings.ProbeResponseMaxByteCount)
+	if strings.Contains(string(answer), tlsProbeDaemonMark) {
+		return nil, refuse(TlsProbeRefusalDaemonPort)
+	}
 	if tlsProbeMatches(answer) {
 		return nil, refuse(TlsProbeRefusalAgentUi)
 	}

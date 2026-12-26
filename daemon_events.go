@@ -234,6 +234,8 @@ type DaemonEvents struct {
 	ringId Id
 	// the events calls waiting now, raised before a wait and lowered after it
 	waitingCount *MonitorValue[int]
+	// called as a caller begins to follow the events, which an app does when it opens
+	begins *CallbackList[func()]
 
 	stateLock sync.Mutex
 	// a circular buffer of count entries, the oldest at head
@@ -269,6 +271,7 @@ func newDaemonEvents(settings *SidecarLocalSettings, clock Clock) *DaemonEvents 
 		clock:        clockOrReal(clock),
 		ringId:       NewId(),
 		waitingCount: NewMonitorValue(0),
+		begins:       NewCallbackList[func()](),
 		entries:      make([]daemonEventEntry, max(1, settings.EventRingEventCount)),
 		added:        make(chan struct{}),
 	}
@@ -277,7 +280,24 @@ func newDaemonEvents(settings *SidecarLocalSettings, clock Clock) *DaemonEvents 
 // Keeps source's events from here on, until the answer is called, each stamped as it is raised with the network and
 // the id source then names. A host attaches each Sidecar it starts and may leave it attached: a Sidecar that closed
 // raises nothing more, and its last events, a logout's state among them, are kept as any other.
+//
+// The daemon hears of no change of the computer's network, so an app that opens beside it stands for the connection's
+// return (identity_deleted_question.go), which is when somebody is there to read the answer.
 func (self *DaemonEvents) Attach(source DaemonEventSource) func() {
+	detach := self.attachEvents(source)
+	returns, ok := source.(interface{ ConnectionReturned() })
+	if !ok {
+		return detach
+	}
+	callbackId := self.begins.Add(returns.ConnectionReturned)
+	return func() {
+		self.begins.Remove(callbackId)
+		detach()
+	}
+}
+
+// Attach's events.
+func (self *DaemonEvents) attachEvents(source DaemonEventSource) func() {
 	if stamped, ok := source.(interface {
 		addQueuedEventCallback(func(sidecarQueuedEvent)) func()
 	}); ok {
@@ -372,6 +392,11 @@ func DaemonEventsMethod(events *DaemonEvents) *DaemonMethod {
 				decoder.DisallowUnknownFields()
 				if err := decoder.Decode(params); err != nil {
 					return nil, errors.New("events takes {after, wait_ms}")
+				}
+			}
+			if params.After == "" {
+				for _, began := range events.begins.Get() {
+					began()
 				}
 			}
 			return events.next(ctx, call.SessionDone, params.After, params.WaitMs)

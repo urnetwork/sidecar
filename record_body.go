@@ -393,8 +393,12 @@ func RecordBodyValidate(kind RecordKind, body proto.Message) error {
 		return errors.Join(
 			recordBodyRule(recordBodyLength(typed.GetApprovalId(), recordIdByteCount, false), "approval_id of %d bytes", len(typed.GetApprovalId())),
 			recordBodyRule(recordBodyLength(typed.GetPayloadSha256(), recordHashByteCount, false), "payload_sha256 of %d bytes", len(typed.GetPayloadSha256())),
-			recordBodyRule(recordBodyLength(typed.GetEffectKey(), recordHashByteCount, false), "effect_key of %d bytes", len(typed.GetEffectKey())),
-			recordBodyRule(1 <= typed.GetState() && typed.GetState() <= 3, "use state %d", typed.GetState()),
+			// a retired request has no use, so no effect
+			recordBodyRule(typed.GetState() == approvalUseRetired && len(typed.GetEffectKey()) == 0 ||
+				recordBodyLength(typed.GetEffectKey(), recordHashByteCount, false), "effect_key of %d bytes", len(typed.GetEffectKey())),
+			recordBodyRule(typed.GetState() != approvalUseRetired || typed.GetUseIndex() == 0 && typed.GetReservedMillis() == 0 && len(typed.GetEffectKey()) == 0 && len(typed.GetEffectRef()) == 0,
+				"a use on a retired request"),
+			recordBodyRule(1 <= typed.GetState() && typed.GetState() <= approvalUseRetired, "use state %d", typed.GetState()),
 		)
 	case *protocol.RouteBody:
 		return recordRouteBodyValidate(typed)

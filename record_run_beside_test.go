@@ -252,6 +252,7 @@ func TestDaemonMethodsTaintEveryNetworksRuns(t *testing.T) {
 		"approvals.app.requests": {"daemon_approvals_app.go", taints},
 		"calendar.list":          {"calendar_daemon.go", taints, marks},
 		"directory.list":         {"daemon_directory.go", taints},
+		"directory.projects":     {"cli/directory_cmd.go", taints},
 		"directory.requests":     {"cli/directory_cmd.go", taints},
 		"fetch":                  {"fetch_daemon.go", taints},
 		// asks the call's guard, which holds every hosted network

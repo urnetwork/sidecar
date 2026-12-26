@@ -3,7 +3,8 @@
 // §22.5's PEER_TIMEOUT row on a fake clock (PROTO-M5-02): a peer silent past PingTimeout gets a Ping, and
 // past PeerSilenceTimeout every stream with it resets PEER_TIMEOUT, while a peer whose Pong comes back
 // keeps its streams; a peer the state revokes while streams run has them reset REVOKED, by whichever
-// side's keepalive wakes first, since the revoked side reads its own revocation too. Each step moves a
+// side's keepalive wakes first, since the revoked side reads its own revocation too; and so has one the
+// state suspends, by its peer's. Each step moves a
 // clock to the time a keepalive has armed its wait for, so nothing rests on a sleep, and each side runs
 // on a clock of its own, so a test orders two keepalives' wakes by which clock it moves.
 
@@ -161,6 +162,65 @@ func TestStreamRevokedPeerResets(t *testing.T) {
 	}
 	testAwaitStreamKeepaliveArmed(t, a, time.Time{})
 	testStreamsSettled(t, a)
+}
+
+// A peer the state suspends while its streams run loses them as a revoked one does, REVOKED at the keepalive's next
+// wake, whichever side opened them, and opens none and is opened none until the Suspend is lifted. Its Hello stands
+// all the while, and another peer's stream runs on.
+func TestStreamSuspendedPeerResets(t *testing.T) {
+	pair, authority, aIdentity, bIdentity := newTestAdmissionPair(t)
+	otherIdentity := newTestRpcIdentity()
+	authority.admit(otherIdentity.sidecarId, otherIdentity.identitySeed, nil)
+	a := pair.add(aIdentity, nil)
+	b := pair.add(bIdentity, nil)
+	other := pair.add(otherIdentity, nil)
+	atA, atB, atOther := testStreamAccepting(t, a, testStreamTarget), testStreamAccepting(t, b, testStreamTarget), testStreamAccepting(t, other, testStreamTarget)
+	theirs, theirsAccepted := testStreamOpen(t, b, a, atA, nil)
+	ours, oursAccepted := testStreamOpen(t, a, b, atB, nil)
+	others, othersAccepted := testStreamOpen(t, a, other, atOther, nil)
+	start := a.clock.Now()
+	testAwaitStreamKeepaliveArmed(t, a, start.Add(a.settings.PingTimeout))
+
+	authority.suspend(bIdentity.sidecarId, true)
+	a.clock.Advance(a.settings.PingTimeout)
+	var resetErr *StreamResetError
+	for name, end := range map[string]struct {
+		stream *SubprotocolStream
+		local  bool
+	}{
+		"the one it opened, here": {theirsAccepted, true}, "the one it opened, there": {theirs, false},
+		"the one opened to it, here": {ours, true}, "the one opened to it, there": {oursAccepted, false},
+	} {
+		if _, err := end.stream.Read(make([]byte, 8)); !errors.As(err, &resetErr) || resetErr.Code != protocol.StreamResetCode_RST_REVOKED || resetErr.Local != end.local {
+			t.Errorf("a suspended peer's stream, %s, reads %v", name, err)
+		}
+	}
+	if _, err := others.Write([]byte("standing")); err != nil {
+		t.Fatalf("another peer's stream: %v", err)
+	}
+	if got := testStreamReadFull(t, othersAccepted, 8); string(got) != "standing" {
+		t.Errorf("read %q", got)
+	}
+
+	var rejectErr *StreamRejectError
+	if _, err := b.subprotocol.OpenStream(t.Context(), Id(a.clientId), &StreamOpenRequest{Target: testStreamTarget}); !errors.As(err, &rejectErr) || rejectErr.Code != protocol.StreamRejectCode_SR_DENIED {
+		t.Errorf("a suspended peer opened a stream: %v", err)
+	}
+	var openErr *SubprotocolError
+	if _, err := a.subprotocol.OpenStream(t.Context(), Id(b.clientId), &StreamOpenRequest{Target: testStreamTarget}); !errors.As(err, &openErr) || openErr.Code != protocol.ErrorCode_ERR_PERMISSION_DENIED {
+		t.Errorf("a suspended peer was opened a stream: %v", err)
+	}
+	if err := a.subprotocol.EnsureHello(t.Context(), Id(b.clientId)); err != nil {
+		t.Errorf("a suspended peer's Hello: %v", err)
+	}
+	authority.suspend(bIdentity.sidecarId, false)
+	again, againAccepted := testStreamOpen(t, b, a, atA, nil)
+	if _, err := again.Write([]byte("lifted")); err != nil {
+		t.Fatal(err)
+	}
+	if got := testStreamReadFull(t, againAccepted, 6); string(got) != "lifted" {
+		t.Errorf("read %q", got)
+	}
 }
 
 // Its twin, in the order load can give: the revoked side's own keepalive reads its revocation first, at

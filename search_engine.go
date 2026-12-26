@@ -400,7 +400,7 @@ func searchRowFiltersOf(request *SearchRequest, normalizer *indexNormalizer, mem
 				filters.fields = append(filters.fields, &searchFieldFilter{fieldName: name, term: term})
 			}
 		default:
-			return nil, fmt.Errorf("%w: a filter named %d bytes long that §16.10 does not name", ErrSearchRequest, len(filter.Name))
+			return nil, fmt.Errorf("%w: an unknown filter with a name %d bytes long", ErrSearchRequest, len(filter.Name))
 		}
 	}
 	return filters, nil

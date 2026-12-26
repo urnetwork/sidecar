@@ -98,7 +98,7 @@ var (
 	// An optional line this release has no reader for: only its reader's entry says that it takes nothing away.
 	errComputePolicyBuildOptional = errors.New("an optional line has no reader")
 	// A ticket batch outside §5.4's bounds, or one with no ticket.
-	errComputePolicyBuildBatch = errors.New("the batch is outside §5.4's bounds")
+	errComputePolicyBuildBatch = errors.New("the batch is outside its bounds")
 )
 
 // A refusal for reason, its message naming what was wrong in the pipeline's words.

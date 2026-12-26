@@ -21,7 +21,8 @@ import (
 
 // The host's independently verified current status. Address and PrivateName
 // belong to the admission for this exact incarnation. A stop cause comes from
-// the member's record. Do not substitute a setup endpoint or a provider error.
+// the member's record, or from the broker for the balance and an operator's hold. Do not substitute a setup endpoint or
+// a provider error.
 type EnclaveInspection struct {
 	View        *protocol.EnclaveView
 	Address     netip.Addr
@@ -211,7 +212,7 @@ func (self *EnclaveSummary) apply(observation *EnclaveInspection, hash []byte) e
 		self.PrivateName = observation.PrivateName
 	case protocol.EnclaveState_ENCLAVE_STATE_STOPPED, protocol.EnclaveState_ENCLAVE_STATE_FAILED, protocol.EnclaveState_ENCLAVE_STATE_STOPPING:
 		switch observation.StopCause {
-		case "person", "run", "balance", "loss":
+		case "person", "run", "balance", "loss", string(EnclaveStopHold):
 			self.StopCause = observation.StopCause
 		}
 	}

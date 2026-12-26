@@ -865,17 +865,7 @@ func (self *DirectoryAccessRequests) receivedRequests() map[Id]bool {
 			}
 		}
 	}
-	phone, _ := self.client.part(directoryPhoneNoticesPartName, func() any { return nil }).(*DirectoryPhoneNotices)
-	if phone == nil {
-		return received
-	}
-	if document, err := phone.load(); err == nil {
-		for text, row := range document.Requests {
-			if requestId, err := directoryParseIdText(text); err == nil && row.Outcome != "" {
-				received[requestId] = true
-			}
-		}
-	}
+	self.phoneReceived(received)
 	return received
 }
 

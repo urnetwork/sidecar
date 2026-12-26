@@ -640,6 +640,7 @@ func decideUrApproval(ctx context.Context, cli *urCli, item *urApprovalItem, dec
 			fmt.Fprintln(tty, urDeviceRevokeItemLine(planItem))
 		}
 		urPrintVoidedBindingNote(tty, revokePlan.Items)
+		urPrintRevokeLoses(tty, revokePlan.Loses, urRevokeLosesAlarm)
 		if 1 < revokePlan.Signatures {
 			fmt.Fprintf(tty, "  it takes %d admins: this signs the proposal and suspends the device at once\n", revokePlan.Signatures)
 		}
@@ -662,7 +663,11 @@ func decideUrApproval(ctx context.Context, cli *urCli, item *urApprovalItem, dec
 		fmt.Fprintf(tty, "  it takes %d admins, %d signed so far\n", item.SignaturesNeeded, item.SignatureCount)
 	}
 	tty.Close()
-	confirmed, err := confirmOnTty(cli, decision+" it?")
+	question := decision + " it?"
+	if revokePlan != nil && revokePlan.Loses != nil {
+		question = "revoke it, and never open these files again?"
+	}
+	confirmed, err := confirmOnTty(cli, question)
 	if err != nil {
 		return err
 	}
@@ -683,6 +688,15 @@ func decideUrApproval(ctx context.Context, cli *urCli, item *urApprovalItem, dec
 			cli.printf("signed, but the network hasn't confirmed it yet: this computer sends it again by itself until it has\n")
 		}
 		return nil
+	}
+	if revokePlan != nil && revokePlan.Loses != nil {
+		// the alarm's own answer signs no plan that loses files: this is the one that was shown, and it decides the alarm
+		reply := &sidecar.DaemonDevicesRevokeReply{}
+		params := &sidecar.DaemonDevicesRevokeParams{Network: item.network, PlanId: revokePlan.PlanId, Loses: revokePlan.Loses.Digest}
+		if err := cli.callDaemonPresence(ctx, sidecar.DaemonMethodDevicesRevoke, params, reply); err != nil {
+			return err
+		}
+		return urPrintDeviceRevoked(cli, revokePlan, reply)
 	}
 	if err := cli.callDaemonPresence(ctx, urMethodApprovalsDecide, &urDecideParams{Network: item.network, ApprovalId: item.ApprovalId, Decision: decision}, nil); err != nil {
 		return err
@@ -737,6 +751,7 @@ func runUrApproveProposal(ctx context.Context, cli *urCli, proposalIdText string
 		fmt.Fprintln(tty, urDeviceRevokeItemLine(item))
 	}
 	urPrintVoidedBindingNote(tty, proposal.Items)
+	urPrintRevokeLoses(tty, proposal.Loses, urRevokeLosesProposed)
 	fmt.Fprintf(tty, "  proposed at entry %d, signed so far by %s\n", proposal.ProposedAt, strings.Join(proposal.Signers, ", "))
 	if proposal.Suspended {
 		fmt.Fprintln(tty, "  the device is suspended while the proposal waits")
@@ -746,7 +761,11 @@ func runUrApproveProposal(ctx context.Context, cli *urCli, proposalIdText string
 		fmt.Fprintln(tty, "  the authenticator then asks for biometry, a passcode or a touch")
 	}
 	tty.Close()
-	confirmed, err := confirmOnTty(cli, "Approve the revocation?")
+	question := "Approve the revocation?"
+	if proposal.Loses != nil {
+		question, params.Loses = "Approve the revocation, and never open these files again?", proposal.Loses.Digest
+	}
+	confirmed, err := confirmOnTty(cli, question)
 	if err != nil {
 		return err
 	}

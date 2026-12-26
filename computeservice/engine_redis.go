@@ -16,7 +16,8 @@
 //     {cmpa} key is ever written where the rdb bundles would keep it.
 //
 // Each family's row in §2.8's list (I-18), as metadata_list.yml's store fields name them and fields.yml's guard reads
-// them: {cmp_} (holds and unsettled charges), {cmpd_} and {cmpp_} compute-1; the budget counters {cmp_}:b: compute-6;
+// them: {cmp_} (holds and unsettled charges), {cmpd_} and {cmpp_} compute-1; the budget counters {cmp_}:b: and whether credit
+// can be spent {cmp_}:sales compute-6;
 // {cmpk_} compute-2 (QD-1367); {cmpe_} compute-4; {cmpc_} and {cmpv} compute-9; {cmpr_}, {cmps} and {cmpa} compute-10;
 // {cmpo} compute-11.
 
@@ -38,6 +39,22 @@ func ComputeNetworkRedisKey(networkId sidecar.Id) string {
 // A subject's budget counters, per day and month, beside its network's holds: {cmp_<network_id>}:b:<subject_id>.
 func ComputeBudgetRedisKey(networkId sidecar.Id, subjectId sidecar.Id) string {
 	return "{cmp_" + sidecar.EvsKeyId(networkId) + "}:b:" + sidecar.EvsKeyId(subjectId)
+}
+
+// Whether credit networkId buys can be spent now, by service, as a broker last answered it (sales_answer.go):
+// {cmp_<network_id>}:sales.
+func ComputeSalesRedisKey(networkId sidecar.Id) string {
+	return "{cmp_" + sidecar.EvsKeyId(networkId) + "}:sales"
+}
+
+// A seller's open question for that answer, one at a time for a network (sales_ask.go): {cmp_<network_id>}:sales:q.
+func ComputeSalesQuestionRedisKey(networkId sidecar.Id) string {
+	return ComputeSalesRedisKey(networkId) + ":q"
+}
+
+// The broker instance answering that question, one at a time: {cmp_<network_id>}:sales:w.
+func ComputeSalesWorkRedisKey(networkId sidecar.Id) string {
+	return ComputeSalesRedisKey(networkId) + ":w"
 }
 
 // One collateral item, public vendor data under its own expiry (§5.7): {cmpc_<sha256>}.
@@ -90,6 +107,12 @@ func ComputePolicyRedisKey() string {
 // The highest policy version any server process has seen, which only rises (§5.4): {cmpv}:v.
 func ComputePolicyVersionRedisKey() string {
 	return "{cmpv}:v"
+}
+
+// Held while a broker answers whether credit can be spent, so that a seller waits for no answer where none does; it
+// names no network: {cmpv}:sales.
+func ComputeSalesAnsweringRedisKey() string {
+	return "{cmpv}:sales"
 }
 
 // Direct calls in flight, nonce to hash and hold, and the nonces K_P used in the last 15 seconds (§6.6), by K_P's

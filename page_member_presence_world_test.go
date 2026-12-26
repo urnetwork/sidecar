@@ -141,9 +141,7 @@ func newTestPagePresenceStore(t *testing.T) SidecarStore {
 // The approver world's page channel with the browser's presence on, its device admitted as the browser it is.
 func newTestPresencePageChannel(t *testing.T, world *testApproverWorld) *PageApprovalChannel {
 	t.Helper()
-	world.authority.stateLock.Lock()
-	world.authority.sidecars[world.sidecar.currentIdentity().SidecarId].Row.Capabilities = configCapabilityBrowser
-	world.authority.stateLock.Unlock()
+	world.authority.markBrowser(world.sidecar.currentIdentity().SidecarId)
 	channel, err := newPageApprovalChannel(t.Context(), world.sidecar, func() error { return nil }, nil)
 	if err != nil {
 		t.Fatal(err)

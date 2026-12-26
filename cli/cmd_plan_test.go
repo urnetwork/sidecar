@@ -17,6 +17,7 @@ import (
 // with a recording stand-in. A fake never navigates to a provider.
 func testUrPlanCli(t *testing.T, answers ...string) (*urCli, *testTty, *testUrDisclosureStand, func() string) {
 	t.Helper()
+	testUrPlanSignInOn(t, true)
 	stand := newTestUrDisclosureStand(t, &testUrDisclosureSource{policy: testUrDisclosurePolicy(t)})
 	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
 		methods := stand.methods()
@@ -39,6 +40,38 @@ func testUrPlanCli(t *testing.T, answers ...string) (*urCli, *testTty, *testUrDi
 		cli.openTty = func() (urTty, error) { return tty, nil }
 	}
 	return cli, tty, stand, func() string { return out.String() + stderr.String() }
+}
+
+// Whether plans can be connected, for one test.
+func testUrPlanSignInOn(t *testing.T, on bool) {
+	t.Helper()
+	held := urPlanSignInOn
+	t.Cleanup(func() { urPlanSignInOn = held })
+	urPlanSignInOn = func() bool { return on }
+}
+
+// While no plan can be connected, ur says so before it asks anything: no notice, no disclosure, no question and no
+// call, even where the person would answer yes to all of them. An existing plan can still be listed.
+func TestPlanConnectSaysAtOnceThatItIsOff(t *testing.T) {
+	if urPlanSignInOn() != sidecar.DefaultPlanSettings().SignInOn {
+		t.Fatal("ur doesn't read the build's own setting")
+	}
+	cli, tty, stand, output := testUrPlanCli(t, "yes", "I understand", "yes", "yes")
+	testUrPlanSignInOn(t, false)
+	for _, args := range [][]string{{"connect", "chatgpt"}, {"connect", "grok"}, {"connect", "google"}, {"connect", "google", "--on=laptop"}, {"replace", "grok"}} {
+		if code := cli.main(t.Context(), append([]string{"ur", "plan"}, args...)); code == urExitOk {
+			t.Errorf("%v: exit ok", args)
+		}
+	}
+	if text := output(); strings.Count(text, "can't be connected yet") != 5 || urPaperMark.MatchString(text) {
+		t.Errorf("printed %q", text)
+	}
+	if calls, _, _ := stand.recorded(); len(calls) != 0 || tty.written.String() != "" {
+		t.Errorf("asked %q, called %v", tty.written.String(), calls)
+	}
+	if code := cli.main(t.Context(), []string{"ur", "plan", "ls"}); code != urExitOk {
+		t.Errorf("ls: exit %d", code)
+	}
 }
 
 // Listing is readable without a terminal and carries no raw account.

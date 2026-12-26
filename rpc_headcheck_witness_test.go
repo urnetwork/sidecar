@@ -48,6 +48,28 @@ func TestHeadStopAlarmsUnwitnessedAt24Hours(t *testing.T) {
 	}
 }
 
+// A sleeping phone is worth waking from 12 h without a witness, half of the alarm's time, and a witness ends it.
+func TestHeadStopWakesAPhoneFromHalfOfTheAlarmsTime(t *testing.T) {
+	fixture := newTestHeadStop(t)
+	due := func(want bool) {
+		t.Helper()
+		if fixture.stop.wakeDue() != want {
+			t.Fatalf("a wake due %v", !want)
+		}
+	}
+	fixture.advance(12*time.Hour-time.Minute, false)
+	due(false)
+	fixture.advance(time.Minute, false)
+	due(true)
+	if fixture.exchange(testHeadPeer, fixture.device.message(testMainChain.pin(10))) == nil {
+		t.Fatal("no witness")
+	}
+	due(false)
+	fixture.advance(12*time.Hour, false)
+	due(true)
+	fixture.noAlarm()
+}
+
 func TestHeadStopWitnessRefreshesOnlyWhatItCompared(t *testing.T) {
 	fixture := newTestHeadStop(t)
 	// a peer behind refreshes nothing
