@@ -398,6 +398,8 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"connections.disconnect.plan":       methodPlain,
 	"connections.egress":                methodAsksAncestry | methodConfirm,
 	"connections.ls":                    methodPlain,
+	"connections.replace.dismiss":       methodAsksAncestry | methodConfirm,
+	"connections.replace.ls":            methodPlain,
 	"connections.services":              methodPlain,
 	"connections.services.shown":        methodPlain,
 	"connections.show":                  methodPlain,
