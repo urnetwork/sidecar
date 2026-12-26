@@ -76,42 +76,46 @@ func TestUrAccountDelete(t *testing.T) {
 		{name: "a name that can't be read", typed: "dana-net", hosted: []sidecar.Id{testUrPersonNetworkId}, exit: urExitFailed,
 			answers: map[string]string{"GET /network/user": `{"error":{"message":"Try again."}}`}, says: "Try again."},
 	} {
-		target := &testUrAccountDeleteTarget{
-			testUrEraseTarget: testUrEraseTarget{testUrDaemonTarget: &testUrDaemonTarget{}, work: &sidecar.SidecarUnsavedWork{SessionCount: 1}},
-			networkIds:        test.hosted,
-		}
-		daemon := startTestControlDaemon(t, target, nil)
-		for _, networkId := range test.hosted {
-			if err := daemon.daemon.AddSidecar(networkId, newTestUrHosted(t)(networkId)); err != nil {
-				t.Fatal(err)
+		// each case has a test network of its own, which ends with it
+		t.Run(test.name, func(t *testing.T) {
+			target := &testUrAccountDeleteTarget{
+				testUrEraseTarget: testUrEraseTarget{testUrDaemonTarget: &testUrDaemonTarget{}, work: &sidecar.SidecarUnsavedWork{SessionCount: 1}},
+				networkIds:        test.hosted,
 			}
-		}
-		api := newTestUrAccountDeleteApi(test.answers)
-		cli, stdout, stderr := newTestUrCli(daemon.socketPath)
-		tty := startTestUrPerson(t, cli, api, testUrPersonAddress, testUrPersonPassword, test.typed)
-		exit := testUrRun(cli, "account", "delete")
-		if posts := api.sent(testUrAccountDeletePost); exit != test.exit || len(posts) != test.posts || !strings.Contains(stdout.String()+stderr.String(), test.says) {
-			t.Errorf("%s: exit %d after %d deletions: %q %q", test.name, exit, len(posts), stdout, stderr)
-		}
-		want := [][2]sidecar.Id(nil)
-		if test.erased {
-			want = [][2]sidecar.Id{{testUrPersonNetworkId, testUrPersonNetworkId}}
-		}
-		if !slices.Equal(target.erased, want) || test.erased && !slices.Equal(target.byJwts, []string{testUrPersonByJwt("password", nil)}) {
-			t.Errorf("%s: erased %v with %d sign-ins", test.name, target.erased, len(target.byJwts))
-		}
-		// a sign-in whose account is gone has no session left to end
-		deleted := strings.Contains(stdout.String(), "Your account is deleted.")
-		if ends := api.sent("POST /network/revoke-session"); deleted == (len(ends) == 1) {
-			t.Errorf("%s: ended %d sessions", test.name, len(ends))
-		}
-		if strings.Contains(tty.written.String()+stdout.String()+stderr.String(), "unsigned") {
-			t.Errorf("%s: shows the sign-in", test.name)
-		}
-		here := slices.Contains(test.hosted, testUrPersonNetworkId) && test.answers["GET /network/user"] == ""
-		if shown := tty.written.String(); here != strings.Contains(shown, "1 session here has work that isn't saved") || here != strings.Contains(shown, "What this computer keeps of the network is erased too.") {
-			t.Errorf("%s: the person read %q", test.name, shown)
-		}
+			daemon := startTestControlDaemon(t, target, nil)
+			hosted := newTestUrHosted(t)
+			for _, networkId := range test.hosted {
+				if err := daemon.daemon.AddSidecar(networkId, hosted(networkId)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			api := newTestUrAccountDeleteApi(test.answers)
+			cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+			tty := startTestUrPerson(t, cli, api, testUrPersonAddress, testUrPersonPassword, test.typed)
+			exit := testUrRun(cli, "account", "delete")
+			if posts := api.sent(testUrAccountDeletePost); exit != test.exit || len(posts) != test.posts || !strings.Contains(stdout.String()+stderr.String(), test.says) {
+				t.Errorf("%s: exit %d after %d deletions: %q %q", test.name, exit, len(posts), stdout, stderr)
+			}
+			want := [][2]sidecar.Id(nil)
+			if test.erased {
+				want = [][2]sidecar.Id{{testUrPersonNetworkId, testUrPersonNetworkId}}
+			}
+			if !slices.Equal(target.erased, want) || test.erased && !slices.Equal(target.byJwts, []string{testUrPersonByJwt("password", nil)}) {
+				t.Errorf("%s: erased %v with %d sign-ins", test.name, target.erased, len(target.byJwts))
+			}
+			// a sign-in whose account is gone has no session left to end
+			deleted := strings.Contains(stdout.String(), "Your account is deleted.")
+			if ends := api.sent("POST /network/revoke-session"); deleted == (len(ends) == 1) {
+				t.Errorf("%s: ended %d sessions", test.name, len(ends))
+			}
+			if strings.Contains(tty.written.String()+stdout.String()+stderr.String(), "unsigned") {
+				t.Errorf("%s: shows the sign-in", test.name)
+			}
+			here := slices.Contains(test.hosted, testUrPersonNetworkId) && test.answers["GET /network/user"] == ""
+			if shown := tty.written.String(); here != strings.Contains(shown, "1 session here has work that isn't saved") || here != strings.Contains(shown, "What this computer keeps of the network is erased too.") {
+				t.Errorf("%s: the person read %q", test.name, shown)
+			}
+		})
 	}
 }
 

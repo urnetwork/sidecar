@@ -7495,7 +7495,10 @@ POST /oauth/token  grant_type=urn:ietf:params:oauth:grant-type:token-exchange
   page         the consent page is ur.io's, mmm/ur.io/react/src/components/OauthConsent.jsx on mmm's sidecar
                branch, showing the matching code and the one command from authorization_details: it is the
                issuer's authorization_endpoint and a security control, not product UI, so it is in scope
-               under owner rule 6 (owner decision 306)
+               under owner rule 6 (owner decision 306). The same component is ur.io/authorize/device, the
+               verification address a terminal prints: the person types the user code, which the page never
+               takes from its address, sees the same card, and both answers go with that card's receipt; a
+               wrong, an answered and an old code read the same
   device       an RFC 8628 device authorization waits in Redis between POST /oauth/device_authorization and
                the token poll: {oauthdev_<device_code_sha256>} holds its JSON (the ur-cli request with scope,
                resource, the DPoP key's thumbprint, the command's authorization_details and digest; the user

@@ -127,7 +127,8 @@ func runUrSupportErase(ctx context.Context, cli *urCli, entry string, network st
 	erasure := &sidecar.SupportRecordErasure{}
 	if err := cli.callDaemon(ctx, urMethodSupportErase, &urSupportEraseParams{Network: network, Entry: entry}, true, erasure); err != nil {
 		if strings.Contains(err.Error(), sidecar.ErrSupportEraseNotDeleted.Error()) {
-			return fmt.Errorf("item #%s is still at URnetwork's support. Delete it there first: ur support delete %s", entry, entry)
+			// no # in an error: ur covers a text with one whole, as it covers an invite (RedactMemberInvite)
+			return fmt.Errorf("item %s is still at URnetwork's support. Delete it there first: ur support delete %s", entry, entry)
 		}
 		return err
 	}
@@ -152,7 +153,7 @@ func runUrSupportErase(ctx context.Context, cli *urCli, entry string, network st
 		erasure = next
 	}
 	if erasure.State != sidecar.SupportEraseStateDone {
-		return fmt.Errorf("your record of item #%s couldn't be erased: %s. Run this again to erase the rest", entry, sidecar.HarnessSanitizeLine(erasure.Error))
+		return fmt.Errorf("your record of item %s couldn't be erased: %s. Run this again to erase the rest", entry, sidecar.HarnessSanitizeLine(erasure.Error))
 	}
 	cli.printf("your record of item #%s is erased\n", entry)
 	if 0 < erasure.UnreadCount {

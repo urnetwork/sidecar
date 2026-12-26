@@ -176,6 +176,7 @@ ur bridge end <share_id>                           end a share from either side,
 - A forward listens on every interface unless a local ip or `--listen` narrows it, and then serves every host that
   reaches the listener: it is listed LAN-exposed, here and in `ur status`, and the command warns. It carries its
   user's own protocol, so no TLS rule applies. It stops at its grant's expiry and when the grant is revoked.
+- A port's label and its hiding, the Bridge page's in the apps, are `ur listeners label`, `hide` and `unhide`.
 - `egress` and `block` ask for a yes on the terminal first, and never run from MCP or a hook.
 - A share's acts (§17.9, v1) are a person's: each asks on the terminal first, and none is run from MCP or a hook.
   `invite`'s target is `<host>=<cidr>[,tcp:<port>[-<port>]|,udp:<port>[-<port>]]`, the host by its id, private name
@@ -217,6 +218,8 @@ ur approve login <code> [--network=<name>]      on another terminal of the perso
 
 - ur prints a page to open on another device, the code to enter there, and a consent code. Approve only if the page
   shows that consent code: an agent can drive a browser, so consent stays code-matched.
+- The page is ur.io/authorize/device (§7.8). The code is typed there: the address ur prints never holds it, and the
+  page takes none from its address, so a link that somebody sends starts nothing.
 - `ur approve login` is that page for a person who has only ur, and answers `ur admin --device` too. It signs in on the
   terminal first, which no agent can, shows the command, the network and the consent code, and asks. A no ends the other
   terminal's wait.
@@ -876,6 +879,10 @@ things were read and none is there: open threads, folders of sessions with unsav
 run would send and that wait for the person's yes. Otherwise a line names what there is, or what couldn't be read, with the
 command that shows it: `ur threads unsaved` or `ur approve`. An agent's shell is told of neither, and never that nothing is
 left. `ur status` names unsaved work under each network and never says that there is none.
+
+- The weekly summary that `ur harness settings --digest` turns on is one line above the list, here and in the full screen:
+  "Since the last weekly summary: 2 new, 1 waiting for over a week". It counts what is still open, names nothing,
+  and is settled once a person saw it.
 
 ## Programs that finished (DESIGN-UI.md Q-UI-99; owner decision 1430)
 

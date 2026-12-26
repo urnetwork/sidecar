@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/docopt/docopt-go"
 
@@ -26,7 +27,7 @@ import (
 
 const urMethodTeamOwn = "team.own"
 
-const urTeamStillIn = "nothing changed, you are still in the Team"
+const urTeamStillIn = "Nothing changed, you are still in the Team."
 
 func init() {
 	registerUrCommand(&urCommand{
@@ -147,7 +148,8 @@ func urTeamLeaveError(err error) error {
 		if text := urTeamLeaveRefusals[refusal.code]; text != "" {
 			return errors.New(text)
 		}
-		return fmt.Errorf("%w. %s", err, urTeamStillIn)
+		// the server's words are a sentence already
+		return errors.New(strings.TrimSuffix(err.Error(), ".") + ". " + urTeamStillIn)
 	}
 	httpErr := (*urcliHttpError)(nil)
 	if errors.Is(err, errUrcliAnswerLost) || errors.As(err, &httpErr) && httpErr.Status == http.StatusConflict {

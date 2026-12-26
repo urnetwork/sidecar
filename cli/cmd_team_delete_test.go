@@ -43,45 +43,49 @@ func TestUrTeamDelete(t *testing.T) {
 		{name: "an answer for another", team: "acme", typed: "acme", posts: 1, exit: urExitFailed,
 			answers: map[string]string{route: `{"deleted_network_id":"` + testUrPersonNetworkId.String() + `"}`}, says: "didn't say that the Team was deleted"},
 	} {
-		target := &testUrAccountDeleteTarget{
-			testUrEraseTarget: testUrEraseTarget{testUrDaemonTarget: &testUrDaemonTarget{}, work: &sidecar.SidecarUnsavedWork{SessionCount: 1}},
-			networkIds:        []sidecar.Id{testUrPersonNetworkId, teamId},
-		}
-		daemon := startTestControlDaemon(t, target, nil)
-		for _, networkId := range target.networkIds {
-			if err := daemon.daemon.AddSidecar(networkId, newTestUrHosted(t)(networkId)); err != nil {
-				t.Fatal(err)
+		// each case has a test network of its own, which ends with it
+		t.Run(test.name, func(t *testing.T) {
+			target := &testUrAccountDeleteTarget{
+				testUrEraseTarget: testUrEraseTarget{testUrDaemonTarget: &testUrDaemonTarget{}, work: &sidecar.SidecarUnsavedWork{SessionCount: 1}},
+				networkIds:        []sidecar.Id{testUrPersonNetworkId, teamId},
 			}
-		}
-		answers := map[string]string{
-			"GET /account/networks":     networks("owner"),
-			"POST /auth/network-switch": `{"by_jwt":"` + inTeam + `"}`,
-			route:                       `{"deleted_network_id":"` + teamId.String() + `"}`,
-		}
-		for path, answer := range test.answers {
-			answers[path] = answer
-		}
-		api := newTestUrPersonApi(answers)
-		cli, stdout, stderr := newTestUrCli(daemon.socketPath)
-		tty := startTestUrPerson(t, cli, api, testUrPersonAddress, testUrPersonPassword, test.typed)
-		exit := testUrRun(cli, "team", "delete", test.team)
-		posts := api.sent(route)
-		if exit != test.exit || len(posts) != test.posts || !strings.Contains(stdout.String()+stderr.String(), test.says) {
-			t.Errorf("%s: exit %d after %d deletions: %q %q", test.name, exit, len(posts), stdout, stderr)
-		}
-		if test.posts == 1 && (posts[0].bearer != inTeam || posts[0].body != `{"member_id":"`+memberId.String()+`","network_id":"`+teamId.String()+`","network_name":"acme"}`) {
-			t.Errorf("%s: sent %s", test.name, posts[0].body)
-		}
-		want := [][2]sidecar.Id(nil)
-		if test.erased {
-			want = [][2]sidecar.Id{{teamId, teamId}}
-		}
-		if !slices.Equal(target.erased, want) {
-			t.Errorf("%s: erased %v", test.name, target.erased)
-		}
-		if shown := tty.written.String(); (test.posts == 1 || test.typed != "acme" && test.team == "acme") &&
-			(!strings.Contains(shown, "Deleting acme removes its data and ends access for every member. Everyone keeps their own account.") || !strings.Contains(shown, "1 session here has work that isn't saved")) {
-			t.Errorf("%s: the person read %q", test.name, shown)
-		}
+			daemon := startTestControlDaemon(t, target, nil)
+			hosted := newTestUrHosted(t)
+			for _, networkId := range target.networkIds {
+				if err := daemon.daemon.AddSidecar(networkId, hosted(networkId)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			answers := map[string]string{
+				"GET /account/networks":     networks("owner"),
+				"POST /auth/network-switch": `{"by_jwt":"` + inTeam + `"}`,
+				route:                       `{"deleted_network_id":"` + teamId.String() + `"}`,
+			}
+			for path, answer := range test.answers {
+				answers[path] = answer
+			}
+			api := newTestUrPersonApi(answers)
+			cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+			tty := startTestUrPerson(t, cli, api, testUrPersonAddress, testUrPersonPassword, test.typed)
+			exit := testUrRun(cli, "team", "delete", test.team)
+			posts := api.sent(route)
+			if exit != test.exit || len(posts) != test.posts || !strings.Contains(stdout.String()+stderr.String(), test.says) {
+				t.Errorf("%s: exit %d after %d deletions: %q %q", test.name, exit, len(posts), stdout, stderr)
+			}
+			if test.posts == 1 && (posts[0].bearer != inTeam || posts[0].body != `{"member_id":"`+memberId.String()+`","network_id":"`+teamId.String()+`","network_name":"acme"}`) {
+				t.Errorf("%s: sent %s", test.name, posts[0].body)
+			}
+			want := [][2]sidecar.Id(nil)
+			if test.erased {
+				want = [][2]sidecar.Id{{teamId, teamId}}
+			}
+			if !slices.Equal(target.erased, want) {
+				t.Errorf("%s: erased %v", test.name, target.erased)
+			}
+			if shown := tty.written.String(); (test.posts == 1 || test.typed != "acme" && test.team == "acme") &&
+				(!strings.Contains(shown, "Deleting acme removes its data and ends access for every member. Everyone keeps their own account.") || !strings.Contains(shown, "1 session here has work that isn't saved")) {
+				t.Errorf("%s: the person read %q", test.name, shown)
+			}
+		})
 	}
 }
