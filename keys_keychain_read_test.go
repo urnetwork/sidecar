@@ -325,7 +325,7 @@ func (self *keychainReadCounter) Open(path string) (io.ReadCloser, error) {
 		return struct {
 			keychainReadCountedReader
 			io.Seeker
-		}{counted, seeker}, nil
+		}{keychainReadCountedReader: counted, Seeker: seeker}, nil
 	}
 	return counted, nil
 }

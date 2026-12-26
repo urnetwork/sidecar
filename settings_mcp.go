@@ -189,9 +189,10 @@ type SidecarIngestSettings struct {
 	// the note this long before its own end while its event is still not handed over: 100 ms, a reading, so the call keeps
 	// its whole time and the harness waits for nothing more.
 	HookNoteTimeout time.Duration
-	// The most notes that wait for the daemon: 256, and 16 of one session, so no session takes the others' room. Two hooks
-	// that count at once may pass it by one. Past it a missed event is said on stderr alone.
-	HookNoteCount        int
+	// The most notes that wait for the daemon: 256. Two hooks that count at once may pass it by one. Past it a missed
+	// event is said on stderr alone.
+	HookNoteCount int
+	// The most of those notes that are one session's: 16, so no session takes the others' room.
 	HookNoteSessionCount int
 	// The largest note: 4 KiB, which the session's id and 64 ancestors fit in.
 	HookNoteByteCount int64
