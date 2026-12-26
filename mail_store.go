@@ -149,8 +149,9 @@ type MailStoreSettings struct {
 	// ingests and flag writes of one mailbox meet a few times at most; non-positive tries once.
 	WriteRetryCount int
 	// How many times the store over evs plans a write again after evs refused only a parent directory's delta, which
-	// another writer's creation or removal in that directory raced, and none of the write's own paths. Each plan
-	// holds every path to its writer's version again; non-positive tries once.
+	// another writer's creation or removal in that directory raced, and none of the write's own paths, or after the
+	// mailbox's other writers overtook every plan or a read. Each plan holds every path to its writer's version again;
+	// non-positive tries once.
 	DirectoryRetryCount int
 	// The entries a view's page holds when its caller names no limit. Non-positive takes 1.
 	PageEntryCount int
@@ -983,14 +984,15 @@ func (self *mailEvsStore) writeOnline(ctx context.Context, writes []*mailStoreWr
 			return result.PathVersions, nil
 		}
 		var conflict *EvsPathConflictError
-		if !errors.As(err, &conflict) {
-			return nil, err
-		}
-		if 0 < len(conflict.Paths) {
+		if errors.As(err, &conflict) && 0 < len(conflict.Paths) {
 			return nil, &MailStoreConflictError{Paths: conflict.Paths}
 		}
-		// only a parent directory's delta was refused: no path of the write moved from what its writer read, and the
-		// next plan holds each to its version again
+		if !evsWriteOvertaken(err) && !evsReadOvertaken(err) {
+			return nil, err
+		}
+		// only a parent directory's delta was refused, or the mailbox's other writers moved its index, or overtook a
+		// read, under every plan: no path of the write moved from what its writer read, and the next plan holds each to
+		// its version again
 		if self.settings.DirectoryRetryCount <= attempt {
 			return nil, err
 		}

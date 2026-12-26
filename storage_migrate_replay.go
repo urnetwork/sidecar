@@ -215,7 +215,7 @@ func storageMigrateReplayPath(ctx context.Context, args *StorageMergeArgs, ref *
 			content = blob
 			write.Content, write.Mode = blob, info.Mode
 		}
-		written, err := args.Destination.WritePaths(ctx, &EvsWritePathsArgs{RefName: ref.name, Writes: []*EvsPathWrite{write}})
+		written, err := args.Destination.WritePaths(ctx, &EvsWritePathsArgs{RefName: ref.name, Writes: []*EvsPathWrite{write}, insists: true})
 		if content != nil {
 			content.Close()
 		}
@@ -298,8 +298,13 @@ func storageMigrateReplayResume(ctx context.Context, args *StorageMergeArgs, ref
 	return replayed, newest.Version, false, nil
 }
 
-// Whether err is a version check's refusal: evs's 409 PATH_CONFLICT, or the planner's own moved path.
+// Whether err is a version check's refusal: evs's 409 PATH_CONFLICT, or the planner's own moved path. A write that the
+// destination's other writers overtook (evsWriteOvertaken) says nothing of its path: taken for a refusal, it gave a file
+// that only the source changed a copy beside it, or reopened a clash nobody has.
 func storageMergeConflicted(err error) bool {
+	if evsWriteOvertaken(err) {
+		return false
+	}
 	var conflict *EvsPathConflictError
 	return errors.As(err, &conflict) || errors.Is(err, ErrEvsPathMoved) || IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_PATH_CONFLICT)
 }
@@ -440,7 +445,7 @@ func storageMergeCreate(ctx context.Context, args *StorageMergeArgs, refName []b
 	absent, options := uint64(0), storageMergeWriteOptions(refName, filePath, versioning)
 	_, err := args.Destination.WritePaths(ctx, &EvsWritePathsArgs{RefName: refName, Writes: []*EvsPathWrite{{
 		Path: filePath, Content: blob, Mode: info.Mode, IfVersion: &absent, Options: options,
-	}}})
+	}}, insists: true})
 	if err == nil {
 		return storageMergeCreated, nil
 	}

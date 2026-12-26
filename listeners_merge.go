@@ -159,7 +159,7 @@ func listenersMergeExtension(ctx context.Context, args *StorageMergeArgs, source
 	}
 	_, err = args.Destination.WritePaths(ctx, &EvsWritePathsArgs{RefName: EvsMainRefName, Writes: []*EvsPathWrite{{
 		Path: path, Content: BlobOf(content), IfBaseVersion: &base, Options: &EvsWriteOptions{Versioning: versioning},
-	}}})
+	}}, insists: true})
 	if storageMergeConflicted(err) {
 		return storageMergeOther, ErrStorageMergeConflict
 	}

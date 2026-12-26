@@ -254,7 +254,7 @@ func (self *attachedVault) publish(ctx context.Context, device string, sessions 
 	_, err = self.repo.WritePaths(ctx, &EvsWritePathsArgs{Writes: []*EvsPathWrite{{
 		Path: attachedFilePath(self.place.sidecarId), Content: bytes.NewReader(data),
 		Options: &EvsWriteOptions{Versioning: EvsVersioningOff},
-	}}})
+	}}, insists: true})
 	return err
 }
 

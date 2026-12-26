@@ -528,7 +528,7 @@ func (self *EvsRepo) SetVersioning(ctx context.Context, args *EvsSetVersioningAr
 	if len(writes) == 0 {
 		return result, nil
 	}
-	written, err := self.WritePaths(ctx, &EvsWritePathsArgs{RefName: args.RefName, Writes: writes})
+	written, err := self.WritePaths(ctx, &EvsWritePathsArgs{RefName: args.RefName, Writes: writes, insists: true})
 	if err != nil {
 		return nil, err
 	}
