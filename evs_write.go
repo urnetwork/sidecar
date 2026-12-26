@@ -253,7 +253,7 @@ func (self *EvsRepo) Write(ctx context.Context, args *EvsWriteArgs) (*EvsWriteRe
 			var base *uint64
 			for _, path := range plan.Paths {
 				if path.Path == args.Path {
-					baseVersion := path.BaseEntryVersion
+					baseVersion := plan.readVersionOf(path)
 					base = &baseVersion
 					break
 				}
