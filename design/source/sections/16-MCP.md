@@ -926,7 +926,9 @@ restorable(R, p) = every change of p since base is edit-attributed to R, the cha
             not hash-only, not changed during the walk), and the current bytes equal R's last after_sha256
 dry_run     the restorable paths, and every other changed path with its reason (foreign, shell, chain-broken,
             changed-since, not-exact, dropped), plus a preview_id binding the (path, current kind and hash,
-            target kind, mode and hash) set, a kind being absent, file or symlink
+            target kind, mode and hash) set, a kind being absent, file or symlink, and, past the first, how many
+            restores of that same set have ended (decision 1467): a file changed back after its restore and
+            planned again gets another preview_id, so its apply asks where one is asked, and restores
 apply       requires that preview_id; the worktree's apply lock orders only restores, since editors, shells and
             other harnesses never take it, so apply checks the bytes it displaces, never an earlier read; per
             path, in preview order, journaling each step in the point before taking it:
