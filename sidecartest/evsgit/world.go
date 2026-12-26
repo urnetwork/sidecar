@@ -703,6 +703,8 @@ func (self *World) MemberDevice(label string, settings *DeviceSettings, clientId
 	daemon, err := sidecar.NewDaemon(self.ctx, &sidecar.DaemonSettings{
 		Instance: "default", StateDirectory: filepath.Join(directory, "daemon"), SocketPath: device.socket,
 		Local: sidecar.DefaultSidecarSettings().LocalSettings, Version: daemonVersion, Log: sidecar.NewNoopLogger(),
+		// the device's person runs its git and git-lfs, whoever runs the test
+		Ingest: sidecartest.IngestFrom(os.Getpid()),
 	})
 	if err != nil {
 		t.Fatal(err)

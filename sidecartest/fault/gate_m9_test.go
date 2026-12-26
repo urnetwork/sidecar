@@ -305,7 +305,7 @@ func TestGateM9ReadsS6AndS10PartByPart(t *testing.T) {
 			items = append(items, row)
 		}
 	}
-	if len(items) != 2*4*3 {
+	if len(items) != (4+5)*3 {
 		t.Errorf("M9 reads %d scenario parts", len(items))
 	}
 	byName := map[string]*GateRow{}
