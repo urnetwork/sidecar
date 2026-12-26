@@ -31,23 +31,6 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// One line of an approval page.
-type ApprovalLine struct {
-	// An ApprovalLine* id, or an ApprovalField* one where the two say the same; empty for a field this build has no form
-	// for, which an app shows under Name.
-	Id string `json:"id,omitempty"`
-	// The field as the terminal names it: send.text.
-	Name string `json:"name"`
-	// Which entry of several it belongs to, from 1: the second file's path. 0 where there is one.
-	Entry int `json:"entry,omitempty"`
-	// What the field holds, in order: several for a list. A text of several lines is one value.
-	Values []*ApprovalNoteValue `json:"values"`
-	// Words an agent or somebody else wrote, which keep their mark: a message's text, the agent's reason.
-	Outside bool `json:"outside,omitempty"`
-	// Only support asks for it.
-	Support bool `json:"support,omitempty"`
-}
-
 // The line's values in English, one under the other, as an app that knows none of their kinds shows them.
 func (self *ApprovalLine) Text() string {
 	texts := make([]string, 0, len(self.Values))

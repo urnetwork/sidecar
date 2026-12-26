@@ -338,7 +338,8 @@ func (self *SidecarEvs) Write(repoId *Id, path string, data []byte, versioning s
 // once a storage event says the holder is back; Write's push waits in the write queue (§11.11's journal), its
 // result's Value queued, and lands once the holder is back, a newer version there answering PATH_CONFLICT at
 // delivery, raised as evs_conflict, which the app resolves as it does a 409 online (§11.11's queue row), never
-// rebased unseen; on a holder, and on a hosted store, these calls run as above
+// rebased unseen; what a person wrote and the holder refuses for good is listed beside the conflicts with why, to save
+// or delete (owner decision 1466); on a holder, and on a hosted store, these calls run as above
 func (self *SidecarEvs) AddRepoChangeListener(repoId *Id, listener SidecarRepoChangeListener) Sub
 func (self *SidecarEvs) VerifiedSince(repoId *Id, refId *Id) int64 // ms: §5.4's evs_gap time for the ref, the newest
 	// re-pin past §11.9's budget; 0 when nothing was skipped; a seam for a later view, no UI (owner rule 6)

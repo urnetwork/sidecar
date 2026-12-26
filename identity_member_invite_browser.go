@@ -97,7 +97,12 @@ func (self *Sidecar) MakeMemberInvite(ctx context.Context, ask *MemberInviteAsk,
 		return "", err
 	}
 	asked := *ask
-	gate, err := self.openHarnessSave(&harnessSaving{save: HarnessSaveTeamInvite, content: asked.content()})
+	gate, err := self.openHarnessSave(&harnessSaving{save: HarnessSaveTeamInvite, content: asked.content(),
+		facts: harnessSaveFact(func(facts *harnessSaveFacts) {
+			facts.part(HarnessSaveWordMemberInvited, "a person is invited").address(asked.Email).role(HarnessSaveFactRole, teamAccessRoleName(asked.Role))
+			facts.number(HarnessSaveFactDays, HarnessSaveFactDays, int64(asked.ExpireDays))
+			self.networkFact(facts)
+		})})
 	if err != nil {
 		return "", err
 	}

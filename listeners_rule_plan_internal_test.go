@@ -166,7 +166,9 @@ func TestListenersRuleInABrowserIsConfirmedForWhatItIs(t *testing.T) {
 	world, _, saver := newTestHarnessSaver(t, `{"version":1}`)
 	document, base := []byte(`{"grants":[]}`), &ConfigHeadTip{Version: 7, Chain: [sha256.Size]byte{1}}
 	confirm := func(document []byte, base *ConfigHeadTip, digest byte) error {
-		asked, err := world.core.confirmAclDocument(t.Context(), HarnessSaveAccessRule, document, base, [sha256.Size]byte{digest})
+		asked, err := world.core.confirmAclDocument(t.Context(), HarnessSaveAccessRule, document, base, [sha256.Size]byte{digest}, func() []*ApprovalLine {
+			return aclPolicyFacts(nil, document, nil)
+		})
 		if !asked {
 			t.Error("nobody was asked")
 		}
@@ -195,7 +197,10 @@ func TestListenersRuleInABrowserIsConfirmedForWhatItIs(t *testing.T) {
 		t.Errorf("a browser without the key: %v", err)
 	}
 	world.core.SetHarnessSavePresence(nil)
-	if asked, err := world.core.confirmAclDocument(t.Context(), HarnessSaveAccessRule, document, base, [sha256.Size]byte{2}); asked || err != nil {
+	if asked, err := world.core.confirmAclDocument(t.Context(), HarnessSaveAccessRule, document, base, [sha256.Size]byte{2}, func() []*ApprovalLine {
+		t.Error("an app made the lines of a sheet")
+		return nil
+	}); asked || err != nil {
 		t.Errorf("in an app: asked %t, %v", asked, err)
 	}
 }

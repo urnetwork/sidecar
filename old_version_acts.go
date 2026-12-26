@@ -14,9 +14,10 @@
 //	         It changes nothing. What stays is told by ids, whose sentences are `ur history drop`'s
 //	delete   the drop of what was checked, by the check's id. As in ur the person types the name (Confirm), and the word
 //	         now where the seven days are left out. Where a browser runs this, whoever runs its page could type both, so
-//	         their presence key confirms it first, over the check, the name and the time (harness_save.go)
+//	         their presence key confirms it first, over the check, the name and the time (harness_save.go), in a
+//	         window that is told by the check itself what is deleted (harness_save_facts_old_versions.go)
 //	stop     a drop's cancel, up to a minute before it runs. Stopping deletes nothing, and still takes the presence key in
-//	         a browser: whoever runs the page would keep what the person wants gone
+//	         a browser, whose window is told which deletion: whoever runs the page would keep what the person wants gone
 //
 // Names are the person's own: they go to their own screen and into no log (I-13). Safe for concurrent use.
 
@@ -138,6 +139,8 @@ type OldVersionsCheck struct {
 	PackedByteCount uint64 `json:"packed_byte_count,omitempty"`
 	// Content that a version that is kept has too.
 	SharedByteCount uint64 `json:"shared_byte_count,omitempty"`
+	// Changes that this device made to the deleted files among them and never stored: they go too, and nobody else has them.
+	UnsentCount int `json:"unsent_count,omitempty"`
 	// The signed times of the oldest and the newest version it takes, 0 for not known.
 	OldestMs int64 `json:"oldest_ms,omitempty"`
 	NewestMs int64 `json:"newest_ms,omitempty"`
@@ -469,7 +472,7 @@ func oldVersionsCheckOf(preview *EvsDropPreview) *OldVersionsCheck {
 	check := &OldVersionsCheck{
 		CheckId: hex.EncodeToString(preview.PreviewId), Confirm: EvsDropConfirmText(preview), VersionCount: preview.VersionCount,
 		FreedByteCount: preview.FreedBytes, YoungByteCount: preview.YoungBytes, SmallByteCount: preview.InlineBytes,
-		PackedByteCount: preview.PackedBytes, SharedByteCount: preview.SharedBytes, Stays: []string{},
+		PackedByteCount: preview.PackedBytes, SharedByteCount: preview.SharedBytes, UnsentCount: preview.UnsentCount, Stays: []string{},
 	}
 	for _, lineage := range preview.Lineages {
 		file := &OldVersionsCheckedFile{
@@ -502,14 +505,23 @@ func oldVersionsCheckOf(preview *EvsDropPreview) *OldVersionsCheck {
 	return check
 }
 
-// Has the person's presence key confirm an act on the place where a browser runs this. An app and ur asked them before.
-func (self *OldVersionActs) confirm(ctx context.Context, act string, repoId Id, content any) error {
-	encoded, err := json.Marshal([]any{act, repoId, content})
+// Has the person's presence key confirm an act on the place where a browser runs this, over content and the lines that
+// factsOf makes of it. An app and ur asked them before.
+func (self *OldVersionActs) confirm(
+	ctx context.Context, repoId Id, content any, factsOf func(place *oldVersionsNamedPlace) ([]*ApprovalLine, error),
+) error {
+	saving := &harnessSaving{save: HarnessSaveOldVersions}
+	gate, err := self.owner.openHarnessSave(saving)
 	if err != nil {
 		return err
 	}
-	gate, err := self.owner.openHarnessSave(&harnessSaving{save: HarnessSaveOldVersions, content: encoded})
-	if err != nil {
+	if !gate.waits(nil) {
+		return nil
+	}
+	if saving.facts, err = factsOf(&oldVersionsNamedPlace{repoId: repoId, name: self.names(ctx)[repoId]}); err != nil {
+		return err
+	}
+	if saving.content, err = json.Marshal([]any{repoId, content, saving.facts}); err != nil {
 		return err
 	}
 	// a place is the network's, which the question names, and in no vault
@@ -537,7 +549,17 @@ func (self *OldVersionActs) Delete(ctx context.Context, args *OldVersionsDeleteA
 	if err := repo.dropConfirmed(drop); err != nil {
 		return nil, err
 	}
-	if err := self.confirm(ctx, "delete", args.RepoId, args); err != nil {
+	if err := self.confirm(ctx, args.RepoId, args, func(place *oldVersionsNamedPlace) ([]*ApprovalLine, error) {
+		preview := repo.client.dropPreview(args.RepoId, previewId)
+		if preview == nil {
+			return nil, ErrEvsDropPreviewMissing
+		}
+		if args.Now {
+			return oldVersionsDeleteFacts(preview, place, 0, 0)
+		}
+		runsAtMs := self.owner.clock.Now().UnixMilli() + DefaultEvsFormatSettings().DropWindowMs()
+		return oldVersionsDeleteFacts(preview, place, runsAtMs, runsAtMs-repo.client.settings.DropCancelMargin.Milliseconds())
+	}); err != nil {
 		return nil, err
 	}
 	result, err := repo.DropHistory(ctx, drop)
@@ -597,7 +619,20 @@ func (self *OldVersionActs) Stop(ctx context.Context, repoId Id, dropId Id, conf
 	if err != nil {
 		return err
 	}
-	if err := self.confirm(ctx, "stop", repoId, dropId); err != nil {
+	if err := self.confirm(ctx, repoId, dropId, func(place *oldVersionsNamedPlace) ([]*ApprovalLine, error) {
+		drops, err := self.Drops(ctx, repoId)
+		if err != nil {
+			return nil, err
+		}
+		at := slices.IndexFunc(drops, func(drop *OldVersionsDrop) bool { return drop.DropId == dropId.String() })
+		switch {
+		case at < 0 || drops[at].State != string(SidecarDropPending):
+			return nil, ErrEvsDropNotPending
+		case !drops[at].CanStop:
+			return nil, fmt.Errorf("%w: too close to the drop's window end", ErrEvsDropState)
+		}
+		return oldVersionsStopFacts(drops[at], place), nil
+	}); err != nil {
 		return err
 	}
 	_, err = repo.CancelDrop(ctx, &EvsCancelDropArgs{DropId: dropId})

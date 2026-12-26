@@ -324,7 +324,7 @@ func (self *Sidecar) runRoleAct(ctx context.Context, act *sidecarAct, check Side
 		if check == nil {
 			return nil, ErrSidecarActPresence
 		}
-	} else if err := self.confirmTeamAct(ctx, countersigned); err != nil {
+	} else if err := self.confirmTeamAct(ctx, countersigned, func() []*ApprovalLine { return self.signedActFacts(act.statements) }); err != nil {
 		return nil, err
 	}
 	result := &SidecarRoleResult{ProposalId: hex.EncodeToString(act.proposalId(0))}
@@ -343,12 +343,14 @@ func (self *Sidecar) runRoleAct(ctx context.Context, act *sidecarAct, check Side
 }
 
 // Has the person's presence key confirm an act's countersigned bytes where a browser runs this. ErrSidecarActPresence for
-// every answer but their yes.
-func (self *Sidecar) confirmTeamAct(ctx context.Context, countersigned []byte) error {
-	gate, err := self.openHarnessSave(&harnessSaving{save: HarnessSaveTeamChange, content: countersigned})
+// every answer but their yes. facts makes the lines of what the act does.
+func (self *Sidecar) confirmTeamAct(ctx context.Context, countersigned []byte, facts func() []*ApprovalLine) error {
+	saving := &harnessSaving{save: HarnessSaveTeamChange, content: countersigned}
+	gate, err := self.openHarnessSave(saving)
 	if err != nil || !gate.waits(nil) {
 		return err
 	}
+	saving.facts = facts()
 	// the act is the network's, which every question names, and in no vault
 	return gate.confirm(ctx, Id{})
 }

@@ -12,12 +12,14 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -60,13 +62,15 @@ func (self *NetworkShareActs) origin(check SidecarPresenceCheck) *BridgeFileOrig
 }
 
 // Has the presence key confirm an act where a browser runs this, once for the act: until done says that it is over.
-func (self *NetworkShareActs) confirm(ctx context.Context, act string, content any) (done func(err error), err error) {
+// facts makes the lines of what it does, only where somebody is asked.
+func (self *NetworkShareActs) confirm(ctx context.Context, act string, content any, facts func() ([]*ApprovalLine, error)) (done func(err error), err error) {
 	encoded, err := json.Marshal(content)
 	if err != nil {
 		return nil, err
 	}
 	encoded = append([]byte(act+"\x00"), encoded...)
-	gate, err := self.owner.openHarnessSave(&harnessSaving{save: HarnessSaveNetworkShare, content: encoded})
+	saving := &harnessSaving{save: HarnessSaveNetworkShare, content: encoded}
+	gate, err := self.owner.openHarnessSave(saving)
 	if err != nil {
 		return nil, err
 	}
@@ -87,6 +91,9 @@ func (self *NetworkShareActs) confirm(ctx context.Context, act string, content a
 	}()
 	if held || !gate.waits(nil) {
 		return done, nil
+	}
+	if saving.facts, err = facts(); err != nil {
+		return nil, err
 	}
 	// a share is the network's, which every question names, and in no vault
 	if err := gate.confirm(ctx, Id{}); err != nil {
@@ -122,7 +129,7 @@ func (self *NetworkShareActs) Invite(ctx context.Context, request *BridgeShareIn
 	if err != nil {
 		return nil, err
 	}
-	done, err := self.confirm(ctx, "invite", request)
+	done, err := self.confirm(ctx, "invite", request, func() ([]*ApprovalLine, error) { return self.inviteFacts(request), nil })
 	if err != nil {
 		return nil, err
 	}
@@ -161,7 +168,16 @@ func (self *NetworkShareActs) Accept(ctx context.Context, codeText string, diges
 	if err != nil || len(shown) != sha256.Size {
 		return nil, fmt.Errorf("%w: an accept sends back the digest of the invite the person was shown", ErrBridgeFileRefused)
 	}
-	done, err := self.confirm(ctx, "accept", digest)
+	done, err := self.confirm(ctx, "accept", digest, func() ([]*ApprovalLine, error) {
+		look, err := shares.LookInvite(ctx, self.origin(nil), code)
+		if err != nil {
+			return nil, err
+		}
+		if !bytes.Equal(look.Digest, shown) {
+			return nil, fmt.Errorf("%w: the invite is another than the person was shown", ErrBridgeFileRefused)
+		}
+		return shareOfferFacts(BridgeShareOfferOf(look)), nil
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -207,7 +223,9 @@ func (self *NetworkShareActs) TurnOn(ctx context.Context, shown *NetworkSharePre
 	if shown == nil || shown.preview == nil {
 		return fmt.Errorf("%w: no share was shown", ErrBridgeFileRefused)
 	}
-	done, err := self.confirm(ctx, "turn_on", []string{hex.EncodeToString(bridgeSharePreviewDigest(shown.preview)), lifetime.String()})
+	done, err := self.confirm(ctx, "turn_on", []string{hex.EncodeToString(bridgeSharePreviewDigest(shown.preview)), lifetime.String()}, func() ([]*ApprovalLine, error) {
+		return self.previewFacts(shown.preview, lifetime), nil
+	})
 	if err != nil {
 		return err
 	}
@@ -222,7 +240,7 @@ func (self *NetworkShareActs) Use(ctx context.Context, shareId Id, check Sidecar
 	if err != nil {
 		return err
 	}
-	done, err := self.confirm(ctx, "use", shareId)
+	done, err := self.confirm(ctx, "use", shareId, self.standingFacts(ctx, shares, HarnessSaveWordShareUsed, "a share of another network is used", shareId))
 	if err != nil {
 		return err
 	}
@@ -237,11 +255,80 @@ func (self *NetworkShareActs) End(ctx context.Context, shareId Id, check Sidecar
 	if err != nil {
 		return err
 	}
-	done, err := self.confirm(ctx, "end", shareId)
+	done, err := self.confirm(ctx, "end", shareId, self.standingFacts(ctx, shares, HarnessSaveWordShareEnded, "a share ends", shareId))
 	if err != nil {
 		return err
 	}
 	defer func() { done(err) }()
 	_, err = shares.EndShare(ctx, self.origin(check), shareId)
 	return err
+}
+
+// What an invite shares. Whoever has its code can take it, so nobody can be named yet.
+func (self *NetworkShareActs) inviteFacts(request *BridgeShareInviteRequest) []*ApprovalLine {
+	targets := &bridge.BridgeShareTargets{}
+	for _, target := range request.Targets {
+		if target == nil {
+			continue
+		}
+		// one that doesn't read is refused as the invite is made, and says here that it couldn't be read
+		prefix, _ := bridgePrefixWire(target.Prefix)
+		targets.Targets = append(targets.Targets, &bridge.BridgeShareTarget{
+			HostSidecarId: target.Host.Bytes(), Prefix: prefix, Protocol: target.Protocol, Ports: target.Ports,
+		})
+	}
+	return harnessSaveFact(func(facts *harnessSaveFacts) {
+		facts.part(HarnessSaveWordShareInvited, "an invite is made for another network")
+		facts.word(ApprovalLineOtherNetwork, ApprovalLineOtherNetwork, HarnessSaveWordCodeHolder, "whoever has the invite's code")
+		facts.shared(self.owner.deviceNames(), bridgeShareListTargets(targets))
+	})
+}
+
+// What another network offers, before this one takes it.
+func shareOfferFacts(offer *BridgeShareOffer) []*ApprovalLine {
+	return harnessSaveFact(func(facts *harnessSaveFacts) {
+		facts.part(HarnessSaveWordShareAccepted, "a share of another network is accepted").
+			network(ApprovalLineOtherNetwork, offer.SharingNetworkName, offer.SharingNetworkId).shared(nil, offer.Targets)
+	})
+}
+
+// What a share gives another network once it is on, and until when.
+func (self *NetworkShareActs) previewFacts(preview *BridgeSharePreview, lifetime time.Duration) []*ApprovalLine {
+	return harnessSaveFact(func(facts *harnessSaveFacts) {
+		facts.part(HarnessSaveWordShareTurnedOn, "a share with another network is turned on").
+			network(ApprovalLineOtherNetwork, "", preview.AcceptingNetworkId).
+			shared(self.owner.deviceNames(), bridgeShareListTargets(&bridge.BridgeShareTargets{Targets: preview.Targets})).
+			until(self.owner.clock.Now().Add(lifetime).UnixMilli())
+		if 0 < len(preview.SharePublicKey) {
+			facts.name(ApprovalLineContentHash, FormatBridgeShareKeyFingerprint(preview.SharePublicKey))
+		}
+	})
+}
+
+// A share that stands, as this device's own list has it. One that it doesn't have is there by its id.
+func (self *NetworkShareActs) standingFacts(ctx context.Context, shares *BridgeFiler, word string, text string, shareId Id) func() ([]*ApprovalLine, error) {
+	return func() ([]*ApprovalLine, error) {
+		list, err := shares.ListShares(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return harnessSaveFact(func(facts *harnessSaveFacts) {
+			facts.part(word, text)
+			index := slices.IndexFunc(list.Shares, func(standing *BridgeShareStanding) bool { return standing.ShareId == shareId })
+			if index < 0 {
+				facts.name(ApprovalLineDetails, shareId.String()).unread(ApprovalLineOtherNetwork).unread(ApprovalLineReaches)
+				return
+			}
+			standing := list.Shares[index]
+			switch {
+			case standing.NetworkId != (Id{}):
+				facts.network(ApprovalLineOtherNetwork, standing.NetworkName, standing.NetworkId)
+			case standing.Given:
+				facts.word(ApprovalLineOtherNetwork, ApprovalLineOtherNetwork, HarnessSaveWordCodeHolder, "whoever has the invite's code")
+			default:
+				facts.unread(ApprovalLineOtherNetwork)
+			}
+			facts.shared(self.owner.deviceNames(), standing.Targets)
+		}), nil
+	}
 }

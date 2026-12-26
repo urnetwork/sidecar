@@ -168,7 +168,14 @@ func (self *Sidecar) setDirectStopped(ctx context.Context, decision ComputeProvi
 	if err != nil {
 		return err
 	}
-	gate, err := self.openHarnessSave(&harnessSaving{save: HarnessSavePolicy,
+	gate, err := self.openHarnessSave(&harnessSaving{save: HarnessSavePolicy, facts: harnessSaveFact(func(facts *harnessSaveFacts) {
+		if decision.Answer == "stop" {
+			facts.part(HarnessSaveWordProviderStopped, "the whole network stops using a provider")
+		} else {
+			facts.part(HarnessSaveWordProviderResumed, "the whole network uses a provider again")
+		}
+		facts.name(ApprovalLineProvider, decision.Provider).network(HarnessSaveFactNetwork, self.TokenNetworkName(), actor.state.NetworkId())
+	}),
 		content: fmt.Appendf(nil, "%s %s %d %s", decision.Answer, decision.Provider, decision.Revision, decision.PolicyRevision)})
 	if err != nil {
 		return err

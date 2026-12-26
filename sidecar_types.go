@@ -1099,6 +1099,33 @@ type AgentProvenanceSignature struct {
 	Cert      []byte
 }
 
+// One line of an approval page.
+type ApprovalLine struct {
+	// An ApprovalLine* id, or an ApprovalField* one where the two say the same; empty for a field this build has no form
+	// for, which an app shows under Name.
+	Id string `json:"id,omitempty"`
+	// The field as the terminal names it: send.text.
+	Name string `json:"name"`
+	// Which entry of several it belongs to, from 1: the second file's path. 0 where there is one.
+	Entry int `json:"entry,omitempty"`
+	// What the field holds, in order: several for a list. A text of several lines is one value.
+	Values []*ApprovalNoteValue `json:"values"`
+	// Words an agent or somebody else wrote, which keep their mark: a message's text, the agent's reason.
+	Outside bool `json:"outside,omitempty"`
+	// Only support asks for it.
+	Support bool `json:"support,omitempty"`
+}
+
+// One value of a note.
+type ApprovalNoteValue struct {
+	// The name the note's words give it: count. For content the line it stands on, an ApprovalField* id: url, host.
+	Id string `json:"id"`
+	// An ApprovalValue* kind.
+	Kind   string `json:"kind_id"`
+	Text   string `json:"text,omitempty"`
+	Number int64  `json:"number,omitempty"`
+}
+
 // A save the person confirms, by the name a host tells them what it is with.
 type HarnessSave string
 
@@ -1107,6 +1134,8 @@ type HarnessSaveStep struct {
 	Save HarnessSave
 	// The provider whose disclosure the save accepts for later runs, by its name in the disclosure's id. Empty for none.
 	Accepts string
+	// What it does, line by line (harness_save_facts.go). Nobody is asked for a step without.
+	Facts []*ApprovalLine
 }
 
 // A migration's state (§18's SidecarMigration.state).
