@@ -117,7 +117,17 @@ func runUrBridge(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return runUrBridgeAcceptInvite(ctx, cli, network, code)
 	case options["activate"] == true:
 		shareId, _ := options.String("<share_id>")
-		return runUrBridgeActivate(ctx, cli, network, shareId)
+		lifetime, _ := options.String("--for")
+		return runUrBridgeActivate(ctx, cli, network, shareId, lifetime)
+	case options["shares"] == true:
+		asJson, _ := options.Bool("--json")
+		return runUrBridgeShares(ctx, cli, network, asJson)
+	case options["use"] == true:
+		shareId, _ := options.String("<share_id>")
+		return runUrBridgeUse(ctx, cli, network, shareId)
+	case options["end"] == true:
+		shareId, _ := options.String("<share_id>")
+		return runUrBridgeEndShare(ctx, cli, network, shareId)
 	case options["expose"] == true:
 		ranges, _ := options["<ranges>"].([]string)
 		remap, _ := options.Bool("--remap")
