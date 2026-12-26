@@ -12,7 +12,8 @@
 //	           devices itself (mail_remote_wake.go), and needs none
 //
 // Every other lease of a phone ends with its client (evs_subscribe.go's wakes row), and these two as the device signs out
-// of its network, before its client is removed (BeginLogout). What evs couldn't be asked to end by then wakes nobody: the
+// of its network, before its client is removed (BeginLogout), and as its person turns the app's notifications off
+// (EndWakeLeases). What evs couldn't be asked to end by then wakes nobody: the
 // server drops the phone's push token with the client. It reads and leases alone: it
 // decides, sends and starts nothing. Safe for concurrent use.
 
@@ -91,6 +92,25 @@ func (self *Sidecar) HoldWakeLeases(ctx context.Context) (*WakeLeasesHeld, error
 		client.subscriber.endKept()
 	}
 	return held, errors.Join(err, mailErr)
+}
+
+// Ends every lease that wakes this device's closed app, those of an earlier process among them, for a person who wants no
+// notifications on it. HoldWakeLeases takes them again. One that evs can't be asked for now is asked for until it has
+// lapsed.
+func (self *Sidecar) EndWakeLeases() error {
+	leases := self.wakeLeasesState()
+	leases.holdLock.Lock()
+	defer leases.holdLock.Unlock()
+	client := self.EvsClient()
+	if client == nil {
+		return ErrWakeLeasesNoEvs
+	}
+	if err := client.subscriber.load(); err != nil {
+		return err
+	}
+	leases.letGo(self)
+	client.subscriber.endWaking()
+	return nil
 }
 
 // Forgets what this process holds, once no call takes any more. evs keeps the leases: they wake the closed app.

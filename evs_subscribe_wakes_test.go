@@ -486,6 +486,46 @@ func TestASignOutWaitsForNoEvs(t *testing.T) {
 	}
 }
 
+// A person who wants no notifications is woken for nothing, and again once they do: the open app's own leases stay.
+func TestAPhoneWithoutNotificationsIsWokenByNothing(t *testing.T) {
+	world := newEvsPhoneWorld(t)
+	world.holdAll(t)
+	open := world.repo.leaseField("")
+	if err := world.sidecar.EndWakeLeases(); err != nil {
+		t.Fatal(err)
+	}
+	world.leases.await(t, []string{open})
+	if world.sidecar.ApprovalPhone() != nil {
+		t.Error("the approvals' part still holds what wakes the phone")
+	}
+	// the next one takes them anew
+	if held, err := world.sidecar.HoldWakeLeases(t.Context()); !errors.Is(err, ErrMailUnbound) || len(held.Approvals.Leased) != 1 {
+		t.Fatalf("held %+v, %v", held, err)
+	}
+	world.leases.await(t, []string{open, world.repo.leaseField(approvalNoticeDirectory)})
+}
+
+// What an earlier process left goes too, though nothing in this one has taken it over.
+func TestAPhoneWithoutNotificationsEndsWhatAnEarlierProcessLeft(t *testing.T) {
+	world := newEvsTestWorld(t)
+	leases := newEvsTestLeases(world)
+	store := newEvsTestStore(t)
+	world.push(&evsTestChange{path: "a/1", content: []byte("a")})
+	before := newEvsPhoneSubscribeTest(t, world, leases, store)
+	subscribeEvsTest(t, before, world, &EvsSubscribeArgs{Paths: []string{"a"}, Wakes: true})
+	before.client.Close()
+
+	subscriber := newEvsPhoneSubscribeTest(t, world, leases, store).client.subscriber
+	if err := subscriber.load(); err != nil {
+		t.Fatal(err)
+	}
+	subscriber.endWaking()
+	subscriber.runDue(t.Context())
+	if got := leases.fields(); len(got) != 0 {
+		t.Fatalf("leases %q still wake the phone", got)
+	}
+}
+
 // A sign-out that api doesn't answer leaves the person signed in, so the phone is leased, and woken, as before.
 func TestASignOutThatIsGivenUpLeavesThePhoneWoken(t *testing.T) {
 	world := newEvsPhoneWorld(t)
