@@ -156,6 +156,19 @@ func storageMergeFilesRef(ctx context.Context, args *StorageMergeArgs, refName [
 			return err
 		}
 		defer blob.Close()
+		if !lfs {
+			// written by an earlier run, here or beside
+			for _, landedPath := range []string{filePath, StorageMergeBesideName(filePath, args.SourceLabel)} {
+				landed, err := storageMergeLanded(ctx, args, refName, landedPath, info)
+				if err != nil {
+					return err
+				}
+				if landed {
+					result.Kept += 1
+					return nil
+				}
+			}
+		}
 		outcome, err := storageMergeCreate(ctx, args, refName, filePath, blob, info, EvsVersioningKeepSetting)
 		if err != nil {
 			return err
@@ -348,6 +361,13 @@ func storageMergeMailcfg(ctx context.Context, args *StorageMergeArgs) (*StorageM
 	}
 	result := &StorageMergeResult{}
 	for _, record := range records {
+		if landed, err := storageMergeLandedBytes(ctx, args, EvsMainRefName, record.path, record.content); err != nil {
+			return nil, err
+		} else if landed {
+			// an address removed in the destination since stays removed
+			result.Kept += 1
+			continue
+		}
 		// a record both hold keeps the destination's
 		outcome, err := storageMergeCreateBytes(ctx, args, EvsMainRefName, record.path, record.content, EvsVersioningOn)
 		if err != nil {

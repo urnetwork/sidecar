@@ -21,7 +21,8 @@
 //	          ErrStorageMergeConflict, which reopens it as diverged. A push that met only an index file or a directory
 //	          other writers moved is no such check: it starts over, and one that stays overtaken pauses the move
 //	resume    a rerun checks that the destination's versions after the fork match the start of the source's own
-//	          later versions in order, by content, mode or removal, and continues from the matching prefix
+//	          later versions in order, by content, mode or removal, and continues from the matching prefix. Where they
+//	          start with all of the source's, what follows is the destination's people's own and stands
 //	versions  a version this device ignores under the repo's prefix rules, or one evs no longer serves, is passed
 //	          over, so the replay launders nothing a reader would refuse
 //
@@ -268,10 +269,10 @@ func storageMigrateReplayResume(ctx context.Context, args *StorageMergeArgs, ref
 		}
 		replayed++
 	}
-	if len(later) < replayed || replayed == len(history.Versions) && !history.Whole {
+	if replayed == len(history.Versions) && !history.Whole {
 		return 0, 0, true, nil
 	}
-	for i, sourceVersion := range later[:replayed] {
+	for i, sourceVersion := range later[:min(replayed, len(later))] {
 		destinationVersion := history.Versions[replayed-1-i]
 		if destinationVersion.Ignored || destinationVersion.State == "collected" || destinationVersion.State == "dropped" ||
 			sourceVersion.Removed != destinationVersion.Removed {
@@ -291,6 +292,10 @@ func storageMigrateReplayResume(ctx context.Context, args *StorageMergeArgs, ref
 		if source.GitOid != destination.GitOid || source.Mode != destination.Mode {
 			return 0, 0, true, nil
 		}
+	}
+	if len(later) < replayed {
+		// a change or a removal made there past all of the source's, which nothing is left to write over
+		return len(later), 0, false, nil
 	}
 	newest := history.Versions[0]
 	if newest.Removed {
@@ -394,6 +399,56 @@ func StorageMergeBesideName(filePath string, sourceLabel string) string {
 	return directory + strings.TrimSuffix(name, extension) + " (" + sourceLabel + ")" + extension
 }
 
+// Whether an earlier run of this merge wrote info's content at filePath, by the destination's history: this device's
+// push since that run began. What stands there now is what the destination's people made of it, a change, a removal or a
+// rename, so a resume that wrote it again would bring back a file they deleted or put a copy beside one they changed.
+func storageMergeLanded(ctx context.Context, args *StorageMergeArgs, refName []byte, filePath string, info *EvsFileInfo) (bool, error) {
+	if args.BeganMillis == 0 {
+		return false, nil
+	}
+	identity := args.Destination.Client().args.Identity()
+	if identity == nil {
+		return false, nil
+	}
+	history, err := args.Destination.History(ctx, &EvsReadArgs{RefName: refName, Path: filePath})
+	if errors.Is(err, ErrEvsPathAbsent) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	for _, version := range history.Versions {
+		if version.Removed || version.kind != protocol.EvsEntryKind_EVS_ENTRY_FILE || version.State != "kept" ||
+			version.SignerSidecarId != identity.SidecarId || version.Time.UnixMilli() < args.BeganMillis {
+			continue
+		}
+		held, err := storageMergeFileInfo(ctx, args.Destination, refName, filePath, version.Version)
+		if errors.Is(err, ErrEvsErased) {
+			// erased there since, which nothing brings back
+			return true, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if held.GitOid == info.GitOid && held.Mode == info.Mode {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// storageMergeLanded of a small content held in memory, as storageMergeCreateBytes writes one.
+func storageMergeLandedBytes(ctx context.Context, args *StorageMergeArgs, refName []byte, filePath string, content []byte) (bool, error) {
+	if args.BeganMillis == 0 {
+		return false, nil
+	}
+	oid, err := EvsGitBlobOid(bytes.NewReader(content), int64(len(content)))
+	if err != nil {
+		return false, err
+	}
+	return storageMergeLanded(ctx, args, refName, filePath, &EvsFileInfo{GitOid: oid, Mode: EvsGitModeFile})
+}
+
 // The source's version of filePath written beside the destination's under its suffixed name, create-only: a rerun
 // finds its own copy there by content and mode; another file of that name refuses the merge.
 func storageMergeWriteBeside(ctx context.Context, args *StorageMergeArgs, refName []byte, filePath string, version uint64, result *StorageMergeResult) error {
@@ -406,6 +461,12 @@ func storageMergeWriteBeside(ctx context.Context, args *StorageMergeArgs, refNam
 		return err
 	}
 	defer blob.Close()
+	if landed, err := storageMergeLanded(ctx, args, refName, beside, info); err != nil {
+		return err
+	} else if landed {
+		result.Beside += 1
+		return nil
+	}
 	outcome, err := storageMergeCreate(ctx, args, refName, beside, blob, info, EvsVersioningKeepSetting)
 	if err != nil {
 		return err
