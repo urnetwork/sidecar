@@ -33,28 +33,23 @@ func (self *ProgramStore) templateSummaryVersion(ctx context.Context, id Id) (*P
 	if self == nil || self.record == nil || self.scheduleReader != (Id{}) {
 		return nil, ErrProgramTemplateUnavailable
 	}
-	scope, err := self.readableVaultScope()
-	if err != nil {
-		return nil, err
-	}
-	version, err := self.Get(ctx, id)
-	if err != nil {
-		return nil, err
-	}
+	// the version and its proof from one sync: another's could begin before a second look at the vault, and be cut off
 	view := &programDefinitionView{}
-	history, complete, err := self.readProgramHistory(ctx, scope.vaultId, nil, view)
+	scope, history, err := self.syncedProgramHistory(ctx, view)
 	if err != nil {
 		return nil, err
 	}
-	entry := history.entries[version.EntryId]
-	if !complete || view.log == nil || !history.currentHealthVersion(entry) || entry.version.Program.Id != id ||
-		!reflect.DeepEqual(entry.version.health, version.health) {
+	if view.log == nil || history.unavailable[id] {
 		return nil, ErrProgramStandingHistoryUnproved
 	}
-	if err := self.checkReadVault(ctx, scope.vaultId); err != nil {
-		return nil, err
+	version := history.latestProgramVersions(programVersionLineage(history), &id)[id]
+	if version == nil {
+		return nil, ErrProgramNotFound
 	}
-	return entry.version, nil
+	if !history.currentHealthVersion(history.entries[version.EntryId]) {
+		return nil, ErrProgramStandingHistoryUnproved
+	}
+	return version, self.checkReadVault(ctx, scope.vaultId)
 }
 
 // Missing private details leave only the sealed, read-only summary.
