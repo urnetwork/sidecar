@@ -668,7 +668,8 @@ func (self *EnclaveContainerSocket) serveConn(ctx context.Context, conn net.Conn
 	}
 	// fixed before the session's goroutines start, which only read the caller
 	caller.RunId = runId
-	if err := answer(""); err != nil {
+	// a hook sends its event with the hello and may have left by now (Daemon.serve)
+	if err := answer(""); err != nil && hello.Mode != DaemonModeHook {
 		return err
 	}
 	if hello.Mode == DaemonModeMcp {
