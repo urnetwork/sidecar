@@ -74,8 +74,8 @@ func (self *CloudProgramPage) Host(keys func(sidecar *Sidecar) (CloudSigningKeyS
 		}
 		host := self.hostOf(sidecar, identity.NetworkId, identity.SidecarId, hardware)
 		return &CloudWizardHostArgs{Hardware: hardware, Adapters: map[string]CloudAdapter{
-			CloudGcp: &cloudProgramGcp{cloudProgramAdapter{host: host, cloud: CloudGcp}},
-			CloudAws: &cloudProgramAws{cloudProgramAdapter{host: host, cloud: CloudAws}},
+			CloudGcp: &cloudProgramGcp{cloudProgramAdapter: cloudProgramAdapter{host: host, cloud: CloudGcp}},
+			CloudAws: &cloudProgramAws{cloudProgramAdapter: cloudProgramAdapter{host: host, cloud: CloudAws}},
 		}}, nil
 	}
 }
@@ -121,6 +121,7 @@ func (self *CloudProgramPage) hostOf(sidecar *Sidecar, networkId Id, sidecarId I
 	return host
 }
 
+// Lets a closed Sidecar's host go.
 func (self *CloudProgramPage) sidecarEnded(sidecar *Sidecar) {
 	host := func() *cloudProgramPageHost {
 		self.stateLock.Lock()
@@ -151,6 +152,7 @@ func (self *cloudProgramPageHost) current() error {
 	return nil
 }
 
+// The host that the other program names, refused once its Sidecar is another device.
 func (self *CloudProgramPage) hostNow(id Id) (*cloudProgramPageHost, error) {
 	host, err := self.hosts.get(id)
 	if err != nil {
@@ -237,6 +239,7 @@ func (self *CloudProgramPage) endingOf(ask *cloudProgramSignInAsk) (*CloudSignIn
 	return start, nil
 }
 
+// Whether the sign-in still fits what its wizard began it for (cloudProgramCallSignInCheck).
 func (self *CloudProgramPage) signInCheck(ctx context.Context, ask *cloudProgramSignInAsk, tell *storageProgramTell) (any, error) {
 	start, err := self.endingOf(ask)
 	if err != nil {
@@ -245,6 +248,7 @@ func (self *CloudProgramPage) signInCheck(ctx context.Context, ask *cloudProgram
 	return &cloudProgramAnswer{}, start.checkScope(ctx)
 }
 
+// The wizard's record of the device's credential, written before the cloud trusts it (cloudProgramCallSignInRecord).
 func (self *CloudProgramPage) signInRecord(ctx context.Context, ask *cloudProgramSignInAsk, tell *storageProgramTell) (any, error) {
 	start, err := self.endingOf(ask)
 	if err != nil {
@@ -375,6 +379,7 @@ func (self *cloudProgramAdapter) Cloud() string {
 	return self.cloud
 }
 
+// The machine type and price that the cloud has for the choice.
 func (self *cloudProgramAdapter) Plan(ctx context.Context, args *CloudPlanArgs) (*CloudPlan, error) {
 	answer, err := self.act(ctx, cloudProgramPlan, &cloudProgramAsk{Plan: args})
 	if err != nil {
@@ -383,6 +388,7 @@ func (self *cloudProgramAdapter) Plan(ctx context.Context, args *CloudPlanArgs) 
 	return answer.Plan, nil
 }
 
+// Where the stack is going to be, for the wizard's record. It makes nothing.
 func (self *cloudProgramAdapter) PlanStack(ctx context.Context, args *CloudCreateArgs) (*CloudStackResources, error) {
 	answer, err := self.act(ctx, cloudProgramPlanStack, &cloudProgramAsk{Create: args})
 	if err != nil {
@@ -391,6 +397,7 @@ func (self *cloudProgramAdapter) PlanStack(ctx context.Context, args *CloudCreat
 	return answer.Stack, nil
 }
 
+// Makes the stack in the person's cloud.
 func (self *cloudProgramAdapter) CreateStack(ctx context.Context, args *CloudCreateArgs) (*CloudStackResources, error) {
 	answer, err := self.act(ctx, cloudProgramCreateStack, &cloudProgramAsk{Create: args})
 	if err != nil {
@@ -399,6 +406,7 @@ func (self *cloudProgramAdapter) CreateStack(ctx context.Context, args *CloudCre
 	return answer.Stack, nil
 }
 
+// The stack that the cloud holds under the id, nil where it holds none.
 func (self *cloudProgramAdapter) FindStack(ctx context.Context, stackId Id) (*CloudStackResources, error) {
 	answer, err := self.act(ctx, cloudProgramFindStack, &cloudProgramAsk{StackId: stackId})
 	if err != nil {
@@ -407,6 +415,7 @@ func (self *cloudProgramAdapter) FindStack(ctx context.Context, stackId Id) (*Cl
 	return answer.Stack, nil
 }
 
+// What the VM wrote on its serial console.
 func (self *cloudProgramAdapter) ReadConsole(ctx context.Context, stack *CloudStackResources, maxByteCount int64) ([]byte, error) {
 	answer, err := self.act(ctx, cloudProgramReadConsole, &cloudProgramAsk{Stack: stack, ByteCount: maxByteCount})
 	if err != nil {
@@ -415,30 +424,37 @@ func (self *cloudProgramAdapter) ReadConsole(ctx context.Context, stack *CloudSt
 	return answer.Console, nil
 }
 
+// Starts the stopped VM.
 func (self *cloudProgramAdapter) Start(ctx context.Context, stack *CloudStackResources) error {
 	return self.do(ctx, cloudProgramStart, &cloudProgramAsk{Stack: stack})
 }
 
+// Stops the running VM.
 func (self *cloudProgramAdapter) Stop(ctx context.Context, stack *CloudStackResources) error {
 	return self.do(ctx, cloudProgramStop, &cloudProgramAsk{Stack: stack})
 }
 
+// Another machine type, a larger data disk, or both.
 func (self *cloudProgramAdapter) Resize(ctx context.Context, stack *CloudStackResources, machineType string, dataDiskGiB int64) error {
 	return self.do(ctx, cloudProgramResize, &cloudProgramAsk{Stack: stack, MachineType: machineType, DataDiskGiB: dataDiskGiB})
 }
 
+// Deletes all of the stack, its data disk too.
 func (self *cloudProgramAdapter) Delete(ctx context.Context, stack *CloudStackResources) error {
 	return self.do(ctx, cloudProgramDelete, &cloudProgramAsk{Stack: stack})
 }
 
+// Lets another device of the person act on the stack.
 func (self *cloudProgramAdapter) AddIdentity(ctx context.Context, stack *CloudStackResources, identity *CloudDeviceIdentity) error {
 	return self.do(ctx, cloudProgramAddIdentity, &cloudProgramAsk{Stack: stack, Identity: identity})
 }
 
+// Ends the access of the device with that certificate.
 func (self *cloudProgramAdapter) RemoveIdentity(ctx context.Context, stack *CloudStackResources, certificateSha256 string) error {
 	return self.do(ctx, cloudProgramRemoveIdentity, &cloudProgramAsk{Stack: stack, Text: certificateSha256})
 }
 
+// What the cloud says of the VM now.
 func (self *cloudProgramAdapter) Status(ctx context.Context, stack *CloudStackResources) (*CloudVmStatus, error) {
 	answer, err := self.act(ctx, cloudProgramStatus, &cloudProgramAsk{Stack: stack})
 	if err != nil {
@@ -483,6 +499,7 @@ func newCloudProgramSignIn(start *CloudSignInStart) (*cloudProgramSignIn, error)
 	return nil, cloudRefusal(CloudCodeInvalid, "not this cloud's sign-in")
 }
 
+// A sign-in that the other program began, as the page's wizard holds it: its page and the id that stands for it there.
 func (self *cloudProgramAdapter) begun(answer *cloudProgramAnswer, err error) (*CloudSignInStart, error) {
 	if err != nil {
 		return nil, err
@@ -500,6 +517,7 @@ func (self *cloudProgramAdapter) BeginSignIn(ctx context.Context, args *CloudSig
 	return self.begun(self.act(ctx, cloudProgramBeginSignIn, &cloudProgramAsk{Begin: args}))
 }
 
+// While the other program ends the sign-in it can ask for the start's check and record, by the start kept here.
 func (self *cloudProgramAdapter) EndSignIn(ctx context.Context, start *CloudSignInStart, answer string) (*CloudCredential, error) {
 	signIn, err := newCloudProgramSignIn(start)
 	if err != nil {
@@ -576,6 +594,7 @@ func (self *cloudProgramGcp) DataDisk(ctx context.Context, stack *CloudStackReso
 	return answer.Disk, nil
 }
 
+// Deletes the disk only where it is the one that diskId names and nothing has it attached.
 func (self *cloudProgramGcp) DeleteDataDisk(ctx context.Context, stack *CloudStackResources, diskId string) error {
 	return self.do(ctx, cloudProgramDeleteDataDisk, &cloudProgramAsk{Stack: stack, Text: diskId})
 }

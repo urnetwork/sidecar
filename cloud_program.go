@@ -145,6 +145,7 @@ const (
 	cloudProgramSecretList   = "list"
 )
 
+// What the keychain gave: a value, that none is kept under the name, or the names that begin so.
 type cloudProgramSecretAnswer struct {
 	Value  []byte   `json:"value,omitempty"`
 	Absent bool     `json:"absent,omitempty"`
@@ -159,6 +160,7 @@ type cloudProgramSignAsk struct {
 	Message []byte `json:"message,omitempty"`
 }
 
+// The public key, the signature, or that the device has no key for the stack.
 type cloudProgramSignAnswer struct {
 	// the key as a SubjectPublicKeyInfo's DER, and an ASN.1 signature over Message's SHA-256
 	PublicKey []byte `json:"public_key,omitempty"`
