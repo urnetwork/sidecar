@@ -440,6 +440,45 @@ func TestStorageRecoverAloneDeviceCantVetoARecoveryByTheSameCode(t *testing.T) {
 	}
 }
 
+// The recovery that the export held open lapsed before this device was let in, so the log holds nothing of it any more. Who
+// began it still knows the words, so the store stays locked and asks for a new code all the same, also after a restart, and
+// opens with it (decision 1421).
+func TestStorageRecoverAloneAsksForANewCodeAfterTheOtherRecoveryLapsed(t *testing.T) {
+	test := newStorageRecoverLockTest(t)
+	test.restore(t)
+	test.open(t)
+	test.clock.Advance(storageRecoverAloneTestLifetime + time.Millisecond)
+	test.post(t, func(*bridge.StatementHeader) []byte {
+		signed, _ := test.alone.proposal(t)
+		return signed
+	})
+	test.clock.Advance(sidecar.DefaultConfigRecoverySettings().Window)
+	test.waitAdmitted(t)
+	test.post(t, test.removal(t, test.alone.store.world.OwnerSidecarId()))
+	if status := test.status(t); !status.Locked || !status.Admitted || status.NeedsNewCode {
+		t.Fatalf("beside the export's second device: %+v", status)
+	}
+	test.post(t, test.removal(t, test.second.sidecarId))
+	for range 2 {
+		if status := test.status(t); !status.Locked || !status.Admitted || !status.NeedsNewCode {
+			t.Fatalf("after the last removal: %+v", status)
+		}
+		test.servesAlone(t, "after the last removal")
+		test.open(t)
+	}
+	if len(test.ended) != 0 || test.admitted(t, test.stranger.sidecarId) {
+		t.Fatalf("before the new code: told %d times, the other device let in %t", len(test.ended), test.admitted(t, test.stranger.sidecarId))
+	}
+	test.post(t, test.newCode(t))
+	if status := test.status(t); status.Locked || len(test.ended) != 1 {
+		t.Fatalf("after the new code: %+v, told %d times", status, len(test.ended))
+	}
+	test.open(t)
+	if status := test.status(t); status.Locked {
+		t.Fatalf("after the new code and a restart: %+v", status)
+	}
+}
+
 // A store nobody opened in the days its statement stood says that it lapsed, over a restart too, and stays locked. The words
 // file another one, which waits its own 72 hours and admits the device.
 func TestStorageRecoverAloneStatementThatLapsedIsFiledAgain(t *testing.T) {
