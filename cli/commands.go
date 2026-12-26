@@ -508,7 +508,7 @@ func (self *urCli) commandExit(name string, err error) int {
 	}
 	if err != nil {
 		// a credential never reaches an error's text: errors carry codes, and RedactAuthKey covers a key
-		reason := sidecar.RedactAuthKey(err.Error())
+		reason := urPlainReason(sidecar.RedactAuthKey(err.Error()))
 		if (name == "install" || name == "setup" || name == "uninstall") && !strings.Contains(reason, "ur doctor") {
 			reason += ", or run ur doctor"
 		}

@@ -326,7 +326,7 @@ func TestUrConnectRefusedToHarnessAncestor(t *testing.T) {
 			t.Errorf("%s ran under a harness: %v", guarded, calls)
 		}
 	}
-	if !strings.Contains(output.stderr.String(), "never under a harness process") {
+	if !strings.Contains(output.stderr.String(), "only a person connects") {
 		t.Errorf("the refusal did not say why: %s", output.stderr.String())
 	}
 	if code := cli.main(context.Background(), []string{"ur", "connections", "ls"}); code != urExitOk {

@@ -231,7 +231,7 @@ func safetyVerdictBodyCheck(body *protocol.AutoVerdictBody, settings *SafetySett
 	}
 	for i, value := range body.GetRules() {
 		if !SafetyRule(value).Known() || (0 < i && value <= body.GetRules()[i-1]) {
-			return fault("rule %d out of §27.7, order or once", value)
+			return fault("rule %d is unknown, out of order or there twice", value)
 		}
 	}
 	return nil

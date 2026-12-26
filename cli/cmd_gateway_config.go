@@ -123,7 +123,7 @@ func runUrGatewayConfig(ctx context.Context, cli *urCli, options docopt.Opts) er
 	if config.fixedUrl {
 		run += " --port=" + port
 	}
-	cli.printf("%s through the local gateway (DESIGN-COMPUTE §8.8): %s takes its key from a file or its environment, so it runs under ur gateway run\n", harness, harness)
+	cli.printf("%s through the local gateway: %s takes its key from a file or its environment, so it runs under ur gateway run\n", harness, harness)
 	cli.printf("  run:       %s -- %s\n", run, fill(config.command))
 	cli.printf("  model:     %s\n", model)
 	cli.printf("  base url:  the runner's, %s, in %s and OPENAI_BASE_URL\n", baseUrl, sidecar.GatewayRunBaseUrlVariable)

@@ -63,7 +63,7 @@ import (
 
 var (
 	// A search tool's argument outside what §16.10 takes. Constant text: it never echoes an argument.
-	ErrSearchToolArguments = errors.New("search: an argument outside §16.10's: a query or filters, and scope, group_by, sort, verify, untrusted, limit and wait_ms within their ranges")
+	ErrSearchToolArguments = errors.New("search: an argument that search doesn't take: a query or filters, and scope, group_by, sort, verify, untrusted, limit and wait_ms within their ranges")
 	// A network-bound tool was asked to search every network the daemon hosts.
 	ErrSearchToolUnbuilt = errors.New("search: all-network scope requires a host-wide search session")
 )

@@ -74,7 +74,7 @@ func (self *GatewayServer) agentBudgetCaps(ctx context.Context, network GatewayN
 	}
 	budgets, ok := network.(GatewayBudgetNetwork)
 	if !ok {
-		return nil, fmt.Errorf("%w: a grant's budget never passes its agent's default, which this network can't say (§16.4): make the grant with the agent's default", ErrGatewayGrantInvalid)
+		return nil, fmt.Errorf("%w: a grant's limit never passes its agent's own, which this device can't read: make the grant without a limit of its own", ErrGatewayGrantInvalid)
 	}
 	caps, err := budgets.GatewayBudgetDefaults(ctx, agentId)
 	if err != nil {

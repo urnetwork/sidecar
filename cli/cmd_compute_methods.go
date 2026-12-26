@@ -15,7 +15,7 @@ import (
 )
 
 // What compute.redeem answers a caller under a harness.
-var errUrComputeRedeemUnderHarness = errors.New("a promotion code is redeemed by a person, never under a harness process (§9.11)")
+var errUrComputeRedeemUnderHarness = errors.New("only a person redeems a promotion code, not a program that an agent started")
 
 // Whether the call's process has a harness process of its network's runs among its ancestors; true where the daemon
 // cannot name the caller or its network. A test replaces it.
