@@ -2,7 +2,8 @@
 
 // Messages between agents on a daemon as ur starts it, with a scripted model: a message reaches its agent's next turn, or
 // waits until the run is open again, and starts nothing by itself (agents_harness_inbox.go, agents_upkeep.go); and one
-// from another member's agent is read where the network's rules allow its sender (agents_deposit.go).
+// from another member's agent is read where the network's rules allow its sender (agents_deposit.go). And the list of a
+// day's agents in the record (record_inventory.go).
 
 package cli
 
@@ -33,6 +34,7 @@ type testAgentsDaemon struct {
 	engines *enginenet.Engines
 	model   *computetest.ScriptedModel
 	running *sidecar.Sidecar
+	vaultId sidecar.Id
 }
 
 func newTestAgentsDaemon(t *testing.T) *testAgentsDaemon {
@@ -49,7 +51,7 @@ func newTestAgentsDaemon(t *testing.T) *testAgentsDaemon {
 	world, engines, pairs := newDaemonHostedReaderWorld(t, 1, false)
 	daemon := &testAgentsDaemon{t: t, world: world, engines: engines, model: model, running: pairs[0].writer}
 	t.Cleanup(func() { world.net.Clock().Advance(sidecar.DefaultHarnessSettings().WorkUpdateMinInterval) })
-	world.awaitVault(engines, daemon.running, pairs[0].reader)
+	daemon.vaultId = world.awaitVault(engines, daemon.running, pairs[0].reader)
 	daemon.prepare()
 	testAgentsConfigRepo(t, world, daemon.running)
 	return daemon
@@ -323,6 +325,88 @@ func TestThePersonEndsAnAgentAtWork(t *testing.T) {
 	if after, err := daemon.client().Card(ctx, "fix"); err != nil || !after.Card.IsRetired() {
 		t.Fatalf("the ended agent is in the list: %v", err)
 	}
+}
+
+// The inventories of the days before today that the daemon has written into the vault, once there are count.
+func (self *testAgentsDaemon) inventories(count int) []*protocol.InventoryBody {
+	self.t.Helper()
+	record, err := self.running.Record()
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	for {
+		if err := record.Reader().Sync(self.world.ctx, self.vaultId); err != nil {
+			self.t.Fatal(err)
+		}
+		entries, _ := record.Reader().EntriesOfKinds(self.vaultId, 0, sidecar.RecordKindInventory)
+		if count <= len(entries) {
+			bodies := []*protocol.InventoryBody{}
+			for _, entry := range entries {
+				body := &protocol.InventoryBody{}
+				if err := proto.Unmarshal(entry.Body, body); err != nil {
+					self.t.Fatal(err)
+				}
+				bodies = append(bodies, body)
+			}
+			return bodies
+		}
+		self.world.net.Clock().Advance(time.Second)
+		select {
+		case <-self.world.ctx.Done():
+			self.t.Fatalf("%d inventories, not %d", len(entries), count)
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+}
+
+// Each day that agents ran on is in the record by the next, with who ran and on what: written by the daemon itself, though
+// nothing runs that day, and with a run that goes on from the day before as with a new one.
+func TestTheDaysAgentsAreInTheRecordTheNextDay(t *testing.T) {
+	daemon := newTestAgentsDaemon(t)
+	ctx, clock := daemon.world.ctx, daemon.world.net.Clock()
+	agents := map[string]sidecar.HarnessAgent{}
+	for _, name := range []string{"fix", "docs"} {
+		agent, err := daemon.harness().NewAgent(ctx, &sidecar.HarnessAgentSpec{Name: name, Model: computetest.ScriptedModelDefaultName})
+		if err != nil {
+			t.Fatal(err)
+		}
+		agents[name] = agent
+	}
+	// a day of its own, with hours left in it
+	const day = 24 * time.Hour
+	clock.Advance(clock.Now().Truncate(day).Add(day + 6*time.Hour).Sub(clock.Now()))
+	first := uint32(clock.Now().Unix() / int64(day/time.Second))
+	daemon.prompt(agents["fix"], "Look after the limiter.")
+	daemon.prompt(agents["fix"], "And its tests.")
+	daemon.prompt(agents["docs"], "Write it down.")
+
+	clock.Advance(day)
+	check := func(body *protocol.InventoryBody, day uint32, names ...string) {
+		t.Helper()
+		if body.GetDay() != day || len(body.GetAgents()) != len(names) {
+			t.Fatalf("the inventory of day %d, for day %d and %v: %v", body.GetDay(), day, names, body)
+		}
+		for i, name := range names {
+			listed := body.GetAgents()[i]
+			if listed.GetAgentLabel() != name || !bytes.Equal(listed.GetAgentId(), agents[name].Id().Bytes()) || listed.GetRuns() != 1 ||
+				len(listed.GetHarnesses()) != 1 || !slices.Contains(listed.GetModels(), computetest.ScriptedModelDefaultName) {
+				t.Fatalf("%s is listed as %v", name, listed)
+			}
+		}
+	}
+	bodies := daemon.inventories(1)
+	if len(bodies) != 1 {
+		t.Fatalf("%d inventories of one day", len(bodies))
+	}
+	check(bodies[0], first, "fix", "docs")
+
+	daemon.prompt(agents["fix"], "Go on.")
+	clock.Advance(day)
+	bodies = daemon.inventories(2)
+	if len(bodies) != 2 {
+		t.Fatalf("%d inventories of two days", len(bodies))
+	}
+	check(bodies[1], first+1, "fix")
 }
 
 // Two members' daemons in one network, an agent on each: fix is the first member's, asker the other's.

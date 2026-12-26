@@ -670,6 +670,9 @@ type recordWriter struct {
 	// what is owed for a draft the drain sealed at ref, which its caller could not know (record_approval_log.go); nil
 	// owes nothing
 	drained func(draft *recordSpoolDraft, ref *RecordEntryRef)
+	// takes each context entry once it is kept, with no lock of the writer's held: the run it starts or resumes counts
+	// in the day's inventory (record_inventory.go). Set before the record is shared; nil counts none
+	contextWritten func(draft *RecordDraft)
 	// the other ledgers a draft's team entry is copied to (record_other_ledger.go); nil copies to none
 	ledgerCopies func(kind RecordKind, runId *Id, body []byte) []Id
 	// how long a riding entry waits for a push to carry it (DESIGN-COMPUTE §24.5); non-positive sends it as any
@@ -1186,7 +1189,18 @@ func (self *recordWriter) sealArgs(draft *recordSpoolDraft, route *recordRoute, 
 
 // Appends draft: section 4.2's route, then section 5.3's seal and journal, or the spool. See the file's header.
 func (self *recordWriter) Append(draft *RecordDraft) ([]*RecordEntryRef, error) {
-	return self.appendAtHead(draft, nil)
+	refs, err := self.appendAtHead(draft, nil)
+	if err == nil && draft.Kind == RecordKindContext {
+		self.noteRun(draft)
+	}
+	return refs, err
+}
+
+// Has the run a context draft is about counted in the day's inventory, whether or not the draft is written.
+func (self *recordWriter) noteRun(draft *RecordDraft) {
+	if self.contextWritten != nil {
+		self.contextWritten(draft)
+	}
 }
 
 // Appends through the usual routing and spool ordering. A supplied head is checked at signing time.
