@@ -7,15 +7,19 @@
 //
 //	who      the device the person deleted on, alone. Another device's waiting writes and kept versions stay, and a synced
 //	         cache's copies are its mirror's (evs_drop_apply.go)
-//	what     named before the DROP is sent, by queue_id and content, so that a write made after it stays, one that joined a
-//	         named change too. A path whose file stands when the drop is made or carried out keeps everything
+//	what     the dry run names each change by queue_id and content and counts them (EvsDropPreview.UnsentCount), so the number
+//	         that the person agrees to is the list that goes. At the yes those of the list go that are still here as they
+//	         were named, and nothing is ever added: a change made since the dry run stays, a write that joined a named one
+//	         too. A path whose file stands when the drop is made or carried out keeps everything
 //	when     the drop is carried out: its window passed by this device's clock and evs reports it done, or lists it no more
 //	         DropUnlistedAge after the window by evs's clock, since one cancelled or refused stays listed for good
 //	         (EvsMirrorDrop.reported). A cancelled or refused drop takes nothing. A change on its way to the store, or being
 //	         decided on by the person, is taken at a later look, if it is still here
 //	note     queue/e/<preview_id>, kept until then across restarts: written before the DROP is sent, since an answer can be
-//	         lost, and completed with the drop's id once it committed. A note without one takes the id from the DROP itself,
-//	         as this device signed it, and goes where none shows within evsQueueDropCommitBound
+//	         lost, and completed with the drop's id once it committed. A second try of the same dry run finds the first
+//	         try's note and leaves it as it is, and the dry run taken up again counts what that note names. A note without
+//	         an id takes it from the DROP itself, as this device signed it, and goes where none shows within
+//	         evsQueueDropCommitBound
 //	look     beside each delivery round (runEvsQueueDelivery, DeliverQueue): at the window's end, then every
 //	         evsQueueDropInterval until evs is done
 //
@@ -25,10 +29,12 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -56,7 +62,7 @@ type evsQueueDropNote struct {
 	Changes []*evsQueueDropChange `json:"changes"`
 }
 
-// A change of a deleted file, as it stood when the person deleted the file's versions.
+// A change of a deleted file, as it stood at the dry run that the person agreed to.
 type evsQueueDropChange struct {
 	QueueId Id     `json:"queue_id"`
 	Seq     uint64 `json:"seq"`
@@ -65,7 +71,7 @@ type evsQueueDropChange struct {
 	Sha256 []byte `json:"sha256,omitempty"`
 }
 
-// Whether record is the change as it was named: a write that joined it since is newer than the deletion.
+// Whether record is the change as it was named: a write that joined it since is newer than what the person agreed to.
 func (self *evsQueueDropChange) names(record *evsQueueRecord) bool {
 	return record.QueueId == self.QueueId && len(record.Writes) == 1 && record.Writes[0].Path == self.Path &&
 		bytes.Equal(evsQueueContentSha256(record.Writes[0]), self.Sha256)
@@ -83,14 +89,33 @@ func evsQueueDropName(previewId []byte) string {
 	return evsQueueDropPrefix + hex.EncodeToString(previewId)
 }
 
-// This device's kept versions and waiting writes of the files among lineages that are deleted, in the order made.
-func (self *evsQueue) changesOfDeleted(repo *EvsRepo, refName []byte, lineages []*EvsDropLineage) ([]*evsQueueDropChange, error) {
+// The paths among lineages whose file is deleted.
+func evsDropDeletedPaths(lineages []*EvsDropLineage) map[string]bool {
 	deleted := map[string]bool{}
 	for _, lineage := range lineages {
 		if lineage.DropPath.GetBoundary() == EvsDropBoundaryRemoved {
 			deleted[lineage.Path] = true
 		}
 	}
+	return deleted
+}
+
+// What a drop of batch takes from this device, for its dry run to count and to hold: nothing is added to it later. A dry run
+// that is taken up again after its drop was sent has what the first try noted.
+func (self *evsQueue) changesOfBatch(repo *EvsRepo, refName []byte, batch *EvsDropPreviewBatch) ([]*evsQueueDropChange, error) {
+	note, err := self.noteOf(repo, refName, batch)
+	if err != nil {
+		return nil, err
+	}
+	if note != nil {
+		return self.stillNamed(note.Changes)
+	}
+	return self.changesOfDeleted(repo, refName, batch.Lineages)
+}
+
+// This device's kept versions and waiting writes of the files among lineages that are deleted, in the order made.
+func (self *evsQueue) changesOfDeleted(repo *EvsRepo, refName []byte, lineages []*EvsDropLineage) ([]*evsQueueDropChange, error) {
+	deleted := evsDropDeletedPaths(lineages)
 	if len(deleted) == 0 {
 		return nil, nil
 	}
@@ -127,12 +152,76 @@ func (self *evsQueue) changesOfDeleted(repo *EvsRepo, refName []byte, lineages [
 		write := record.Writes[0]
 		changes = append(changes, &evsQueueDropChange{QueueId: record.QueueId, Seq: record.Seq, Path: write.Path, Sha256: evsQueueContentSha256(write)})
 	}
+	slices.SortFunc(changes, func(a *evsQueueDropChange, b *evsQueueDropChange) int { return cmp.Compare(a.Seq, b.Seq) })
 	return changes, nil
 }
 
-// Notes what a DROP push of batch is to take here, before it is sent. The note is nil where there is nothing to take.
+// The record of a named change where this device still has it as it was named, waiting or kept. Nil where it landed, the
+// person decided on it, or a newer write joined it. The caller holds the queue's lock and has loaded the queue.
+func (self *evsQueue) namedWithLock(store SidecarStore, change *evsQueueDropChange) (*evsQueueRecord, error) {
+	record, err := self.recordWithLock(store, change.QueueId, change.Seq)
+	if err != nil || record == nil || !change.names(record) {
+		return nil, err
+	}
+	if _, kept := self.unsettled[record.QueueId]; record.State != EvsQueueWaiting && !kept {
+		return nil, nil
+	}
+	return record, nil
+}
+
+// Those of changes that this device still has as they were named.
+func (self *evsQueue) stillNamed(changes []*evsQueueDropChange) ([]*evsQueueDropChange, error) {
+	if len(changes) == 0 {
+		return nil, nil
+	}
+	self.lock.Lock()
+	defer self.lock.Unlock()
+	if err := self.loadWithLock(); err != nil {
+		return nil, err
+	}
+	store, err := self.store()
+	if err != nil {
+		return nil, err
+	}
+	still := []*evsQueueDropChange{}
+	for _, change := range changes {
+		record, err := self.namedWithLock(store, change)
+		if err != nil {
+			return nil, err
+		}
+		if record != nil {
+			still = append(still, change)
+		}
+	}
+	return still, nil
+}
+
+// The note that an earlier try of batch's drop left, nil for none. The dry run's id is evs's word, so one that stands for
+// another drop here is refused.
+func (self *evsQueue) noteOf(repo *EvsRepo, refName []byte, batch *EvsDropPreviewBatch) (*evsQueueDropNote, error) {
+	store, err := self.store()
+	if err != nil {
+		return nil, err
+	}
+	note, err := evsCacheReadJson[evsQueueDropNote](store, evsQueueDropName(batch.PreviewId))
+	if err != nil || note == nil {
+		return nil, err
+	}
+	deleted := evsDropDeletedPaths(batch.Lineages)
+	if note.RepoId != repo.repoId || !bytes.Equal(note.RefName, evsQueueRefName(refName)) ||
+		slices.ContainsFunc(note.Changes, func(change *evsQueueDropChange) bool { return !deleted[change.Path] }) {
+		return nil, fmt.Errorf("%w: a dry run under the id of another drop of this device", ErrEvsReplyInvalid)
+	}
+	return note, nil
+}
+
+// Notes what a DROP push of batch is to take here, before it is sent: what the dry run named and is still here as it was
+// named. The note of an earlier try stays as it is. Nil where there is nothing to take.
 func (self *evsQueue) noteDrop(repo *EvsRepo, refName []byte, batch *EvsDropPreviewBatch, now bool) (*evsQueueDropNote, error) {
-	changes, err := self.changesOfDeleted(repo, refName, batch.Lineages)
+	if note, err := self.noteOf(repo, refName, batch); err != nil || note != nil {
+		return note, err
+	}
+	changes, err := self.stillNamed(batch.unsent)
 	if err != nil || len(changes) == 0 {
 		return nil, err
 	}
@@ -355,15 +444,9 @@ func (self *evsQueue) takeDropped(change *evsQueueDropChange) (bool, error) {
 		if err != nil {
 			return nil, err
 		}
-		record, err := self.recordWithLock(store, change.QueueId, change.Seq)
-		if err != nil || record == nil || !change.names(record) {
-			return nil, err
-		}
-		if record.State != EvsQueueWaiting {
-			if _, kept := self.unsettled[record.QueueId]; !kept {
-				return nil, nil
-			}
-			return record, nil
+		record, err := self.namedWithLock(store, change)
+		if err != nil || record == nil || record.State != EvsQueueWaiting {
+			return record, err
 		}
 		if self.foreground[record.QueueId] || record.Filling || len(record.Joining) != 0 || len(record.Attempts) != 0 {
 			busy = true
@@ -380,7 +463,8 @@ func (self *evsQueue) takeDropped(change *evsQueueDropChange) (bool, error) {
 		// it landed, the person decided on it, or a newer write joined it
 		return true, nil
 	case record.State != EvsQueueWaiting:
-		if err := self.settle(record.QueueId); err != nil && !errors.Is(err, ErrEvsUnsettledGone) {
+		// alone: one that it was based on goes only where it is named itself
+		if err := self.settle(record.QueueId, true); err != nil && !errors.Is(err, ErrEvsUnsettledGone) {
 			return false, err
 		}
 		return true, nil

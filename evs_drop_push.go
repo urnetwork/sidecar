@@ -23,9 +23,9 @@
 //	           new drop_id, time and slot ids. A path that moved since the dry run (a write, a removal, a new path
 //	           epoch) fails the push, the planner or evs's 5g refusing it, and the command starts again with a new dry
 //	           run (ErrEvsDropStale). A batch that committed is not sent again when the command is retried
-//	unsent     what this device itself still holds of a deleted file and never stored, a kept version or a waiting write
-//	           from before the DROP, is named before the push and goes once the drop is carried out (evs_queue_drop.go;
-//	           owner decision 1469)
+//	unsent     what this device itself still holds of a deleted file and never stored, a kept version or a waiting write,
+//	           goes once the drop is carried out, where the dry run named and counted it (evs_queue_drop.go; owner decision
+//	           1469). What came since the dry run stays
 //	index      EvsDropIndexHook lets §11.14's DROP rewrites ride the push: a 409 INDEX_EPOCH, or a 409 naming only the
 //	           rewrites' own paths (another push wrote an index file they replace), rebuilds and signs again once under
 //	           the same confirmation, then goes without them, left to the backfill (§11.14's drop and conflict rows).

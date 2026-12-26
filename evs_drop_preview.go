@@ -86,6 +86,8 @@ type EvsDropPreviewBatch struct {
 	InlineBytes  uint64
 	PackedBytes  uint64
 	YoungBytes   uint64
+	// the changes of this device that go with it, as they stood at the dry run (evs_queue_drop.go): none is added later
+	unsent []*evsQueueDropChange
 	// the push that dropped it, once one committed (evs_drop_push.go)
 	committed *EvsDropPushResult
 }
@@ -111,7 +113,7 @@ type EvsDropPreview struct {
 	// one of EvsDropFullCopies and EvsDropFullCopiesUnread, or "" where no designation names such a device for the repo.
 	FullCopies string
 	// How many changes that this device made to the deleted files among them, and never stored, go too once the drop is
-	// carried out (evs_queue_drop.go): nobody else has them.
+	// carried out (evs_queue_drop.go): nobody else has them. It counts the batches' own lists, which are what goes.
 	UnsentCount int
 	repoId      Id
 }
@@ -304,11 +306,12 @@ func (self *EvsRepo) DropHistoryPreview(ctx context.Context, args *EvsDropPrevie
 	}
 	preview.PreviewId = preview.Batches[0].PreviewId
 	preview.FullCopies = self.dropFullCopies(ctx)
-	unsent, err := self.client.writeQueue().changesOfDeleted(self, refName, preview.Lineages)
-	if err != nil {
-		return nil, err
+	for _, batch := range preview.Batches {
+		if batch.unsent, err = self.client.writeQueue().changesOfBatch(self, refName, batch); err != nil {
+			return nil, err
+		}
+		preview.UnsentCount += len(batch.unsent)
 	}
-	preview.UnsentCount = len(unsent)
 	if !args.Detach {
 		self.client.keepDropPreview(preview)
 		kept = true
