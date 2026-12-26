@@ -57,13 +57,20 @@ func (self *testUnaskedBudgetRaiseBroker) ComputeServiceClient() (*ComputeServic
 	return nil, errors.New("the raise of nobody's decision asked the compute service")
 }
 
-// A raise that an agent in this browser asks for is the browser's own request, so it takes the browser's key: without
-// one the card offers no decision, neither way to decide signs one, and the raise itself asks the compute service
-// nothing. The same card, once the person made the key and answered with it, is approved.
+// Opens a raise's sealed detail as a device of the network does that holds the tests' config key.
+type testRaiseDetailOpener struct{}
+
+func (testRaiseDetailOpener) OpenActionDetail5(action *StoredCanonicalAction) (*protocol.CanonicalActionDetail5, error) {
+	return OpenCanonicalActionDetail5(action, testActionDetailNetworkId(), testConfigSealKeyAt(testConfigSealKey(testActionDetailGeneration)))
+}
+
+// A raise that an agent in this browser asks for is the browser's own request, so a yes takes the browser's key: without
+// one the card offers the person's no alone, neither way to decide signs a yes, and the raise itself asks the compute
+// service nothing. The same card, once the person made the key and answered with it, is approved.
 func TestBudgetRaiseInABrowserWithoutItsKeyChangesNothing(t *testing.T) {
 	world := newTestApproverWorld(t)
 	t.Cleanup(world.sidecar.InstallApproverLog(world.log))
-	world.approver = world.approver.WithDetailOpener(newTestActionDetailOpener(testActionDetailGeneration))
+	world.approver = world.approver.WithDetailOpener5(testRaiseDetailOpener{})
 	raise, err := NewSealedCanonicalAction5(&protocol.CanonicalAction{
 		Kind: uint32(SidecarActionComputeBudgetRaise), Version: canonicalActionVersionCompute,
 		Budget: &protocol.BudgetFields{AgentId: NewId().Bytes(), Period: approvalComputeBudgetPeriodDay, Amount: 12_500_000_000, Current: 5_000_000_000},
@@ -92,7 +99,7 @@ func TestBudgetRaiseInABrowserWithoutItsKeyChangesNothing(t *testing.T) {
 		{name: "a browser whose key was never made", channel: channel, presence: PagePresenceEnroll},
 	} {
 		card := testPageCard(t, test.channel, request.ApprovalId())
-		if card.Channel != "presence" || card.Presence != test.presence || len(card.Decisions) != 0 {
+		if card.Channel != "presence" || card.Presence != test.presence || !slices.Equal(card.Decisions, []string{SidecarDecisionDeny}) {
 			t.Errorf("%s: the card %+v", test.name, card)
 		}
 		decision := PageApprovalDecision{ApprovalId: request.ApprovalId(), Decision: SidecarDecisionApprove, Confirmation: card.Confirmation}
