@@ -410,6 +410,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"devices.list":                      methodPlain,
 	"devices.preview":                   methodPlain,
 	"devices.proposal":                  methodPlain,
+	"devices.refuse":                    methodConfirm,
 	"devices.revoke":                    methodConfirm,
 	"devices.revoke.begin":              methodConfirm,
 	"devices.revoke.finish":             methodConfirm,

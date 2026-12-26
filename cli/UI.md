@@ -237,6 +237,7 @@ ur approve login <code> [--network=<name>]      on another terminal of the perso
 ```text
 ur devices                          the member's devices that are in, this one first, then the ones that wait
 ur approve device <sidecar_id>      lets in a phone or a computer of the same member that waits
+ur devices refuse <sidecar_id>      takes one that waits, and that the person doesn't know, off the list
 ```
 
 - A device that was set up and that no device let in yet is listed as `waits to be let in, set up <time>`, under the
@@ -244,6 +245,10 @@ ur approve device <sidecar_id>      lets in a phone or a computer of the same me
   still, and a line on stderr says that these can't be. `ur approve` lists them too, below what already asks here.
 - `ur approve device` asks on /dev/tty, never through MCP. It prints the safety number, to be compared with the one the
   waiting device shows, the name it says it has, and what a yes gives: a device of the person's own like this one.
+- `ur devices refuse` asks on /dev/tty, never through MCP, and signs nothing: the device's sign-in ends, and the same
+  person can ask again. This device checks first that the network's log doesn't name the other, and the server checks the
+  same. A person refuses their own and the ones they invited, an Owner, Admin or IT admin any. A device that is in goes
+  by `ur devices revoke`.
 - The computer that waits shows its own number: `ur login` prints it once the daemon has read the network's log, and `ur
   status` under the network until a device lets it in, each with who can do that. `ur login` waits at most 15 s for it.
   `ur connect --token` prints it on a terminal; with its output elsewhere it goes on at once.
@@ -255,6 +260,10 @@ ur approve device <sidecar_id>      lets in a phone or a computer of the same me
 ```text
 ur admin members invite <email> [--role=<role>] [--expire-days=<days>] [--network=<name>] [--device]
                                     an Owner's or Admin's: makes the invite and prints its link, once
+ur admin members invites [--after=<after>] [--device]
+                                    the invites nobody accepted yet: to whom, as what, until when, by whom
+ur admin members uninvite <invite_id> [--network=<name>] [--device]
+                                    takes one back: its link lets nobody in from then on
 ur login --invite='<link>'          joins that team, and asks for this device to be let in
 ```
 
@@ -263,6 +272,9 @@ ur login --invite='<link>'          joins that team, and asks for this device to
   is refused.
 - The link's part after `#` is added on this device and goes to no server. The daemon seals what it needs to check the
   link before the link is shown. Where it couldn't, no link is shown and the person has to be invited again.
+- An invite is seen and taken back by whoever may invite somebody as its role. Its link is never shown again. Where the
+  person joined first, `uninvite` says that `ur admin members remove` takes them out. The computer that made the invite
+  also erases what it kept to check the link, and says on stderr where it couldn't.
 - The invited person signs in as the address the invite was sent to. The one command they allow names the invite and a
   hash of its bearer. The bearer itself goes in a header that the server logs nowhere, and nothing ur prints holds the
   link.
