@@ -8892,3 +8892,8 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Statement: the owner chose “They ask, an admin approves (Recommended)” on 2026-12-25.
     - Answer: They ask for it on their own device, whether it is their first or replaces one, and an Owner or Admin approves it.
     - Being built (2026-12-25).
+
+1411. **Who gives a recovery code to an IT admin or a Network admin?**
+    - Statement: the owner chose “Same rule, an admin approves (Recommended)” on 2026-12-26.
+    - It extends 1406.
+    - Answer: The same rule: they ask for it on their own device, and an Owner or Admin approves it.
