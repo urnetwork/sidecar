@@ -3,7 +3,13 @@
 // The daemon's own way to a run that saves what its checks found.
 package sidecar
 
-import "context"
+import (
+	"context"
+	"crypto/sha256"
+	"testing"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
 
 // Runs the one due occurrence of schedule as the installed daemon does. The run saves one finding of its template's
 // first check, whose entry this returns.
@@ -47,4 +53,34 @@ func MarkProgramTemplateFindingForTest(ctx context.Context, standing *ProgramSta
 		return nil, err
 	}
 	return func() error { return store.replaceTemplateHealth(ctx, request, false, reviewed) }, nil
+}
+
+// The requester's signed request for the schedule's canonical action, and the phone's approval of it, as the vault
+// keeps them: what the run's findings are proved by, each time the program's history is read.
+func (self *ProgramFinishWorldForTest) ScheduleApproval(t *testing.T, approvalId Id, canonical []byte) []*RecordDraft {
+	t.Helper()
+	terms, err := ParseProgramScheduleAction(canonical, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	actionId := ApprovalActionId(approvalId, canonical)
+	payload := sha256.Sum256(canonical)
+	request, err := ParseStoredApprovalRequest(testConfigMarshal(t, &protocol.ApprovalRequest{
+		ApprovalId: approvalId.Bytes(), ActionId: actionId[:], CanonicalAction: canonical, PayloadSha256: payload[:],
+		Summary: programStandingTitle(terms), Risk: uint32(protocol.SidecarRisk_SIDECAR_RISK_NORMAL),
+		RequesterSidecarId: self.requester.sidecarId.Bytes(), Approvers: [][]byte{self.requester.memberId.Bytes()},
+		NotAfterMillis: self.clock.Now().UnixMilli() + testConfigHourMs, Version: 1,
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer := testSpendDecisionBody(request.Action, approvalId, self.phone.memberId, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE,
+		self.requester.sidecarId, self.Auth().Pin(), request.Request.NotAfterMillis)
+	digest := request.Sha256()
+	answer.RequestSha256 = digest[:]
+	return []*RecordDraft{
+		{Kind: RecordKindApproval, Source: RecordSourceObserved, NoSession: true, ActionId: actionId[:], StoredBody: request.Bytes},
+		{Kind: RecordKindApprovalDecision, Source: RecordSourceApprover, NoSession: true, ActionId: actionId[:],
+			StoredBody: testConfigMarshal(t, testSpendSignedBy(t, self.phone.sidecarId, self.phone.key, answer))},
+	}
 }
