@@ -213,7 +213,7 @@ func (self *ConfigScimSigner) Pass(ctx context.Context) (*ConfigScimSignerPass, 
 		}
 		var plan *MemberRevokePlan
 		if plan, err = self.sidecar.PlanMemberRevoke(memberId); err == nil {
-			_, err = self.sidecar.signMemberRevoke(ctx, plan, nil)
+			_, err = self.sidecar.signMemberRevoke(ctx, plan, nil, nil)
 		}
 		switch {
 		case errors.Is(err, ErrSidecarActPresence):
