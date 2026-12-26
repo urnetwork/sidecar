@@ -80,6 +80,17 @@ func (self *MemberReplica) EvsComponent() *EvsComponent {
 	return NewEvsComponent(self.evs)
 }
 
+// Adds the replica's evs component to its Sidecar until the replica closes: what other devices commit is heard, a
+// change queued while the store's holder was away is delivered, and copies of erased versions leave the cache.
+func (self *MemberReplica) attachEvs() error {
+	remove, err := self.running.AddComponent(self.EvsComponent())
+	if err != nil {
+		return err
+	}
+	self.removeEvs = remove
+	return nil
+}
+
 // Native members use the same verified group, sealed generations and temporary
 // config-head reader for recovery that they use for ordinary file access.
 func (self *MemberReplica) installRecovery(group *GkmGroupClient) {

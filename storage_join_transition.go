@@ -366,11 +366,7 @@ func (self *Sidecar) retireMemberReplicaForJoin(replica *MemberReplica) func() e
 	replica.storeLock.Unlock()
 	self.AwaitRetiredStorageWrites(writes)
 	if self.detachMemberEvsForJoin(replica.evs) {
-		options.attach = func(replacement *MemberReplica) error {
-			remove, err := self.AddComponent(replacement.EvsComponent())
-			replacement.removeEvs = remove
-			return err
-		}
+		options.attach = (*MemberReplica).attachEvs
 	}
 	replica.Close()
 	return func() error {
