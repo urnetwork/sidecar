@@ -1,4 +1,4 @@
-//go:build !js && !sidecar_http && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // ur share (§9.9, D-SOCK-16, R-SOCK-10, R-CTX-31; SOCK-M5-15): a live sharer on a blinded share/<token> socket, a
 // fragment-borne 256-bit secret, a durable use count and an expiry, served while the sharing sidecar's daemon runs,
@@ -246,13 +246,25 @@ type SharePart struct {
 	outPath string
 	token   string
 	getId   Id
-	file    *os.File
+	file    sharePartFile
 	offset  int64
 	hash    hash.Hash
 	// the bytes it reads and hashes at a time
 	chunkByteCount int
 	// told of the bytes the part holds and the file's size, as they come; nil for nobody
 	progress func(byteCount int64, size int64)
+	// a larger file is refused before a byte of it is read; 0 for any size
+	maxByteCount int64
+	// puts the whole part where it belongs; nil for outPath
+	place func() error
+}
+
+// Where a part's bytes are: <out>.part, or a page's memory (socket_share_page.go).
+type sharePartFile interface {
+	io.WriteSeeker
+	io.Closer
+	Truncate(size int64) error
+	Sync() error
 }
 
 // The get's id file: which share the part is of, and its get_id.
@@ -382,6 +394,9 @@ func (self *SharePart) Get(stream io.ReadWriter, link *ShareLink) error {
 	if err != nil || ok.size < uint64(self.offset) {
 		return errSocketShareAnswer
 	}
+	if 0 < self.maxByteCount && uint64(self.maxByteCount) < ok.size {
+		return ErrShareTooLarge
+	}
 	if _, err := self.file.Seek(self.offset, io.SeekStart); err != nil {
 		return err
 	}
@@ -408,6 +423,24 @@ func (self *SharePart) Get(stream io.ReadWriter, link *ShareLink) error {
 	if err := self.file.Close(); err != nil {
 		return err
 	}
+	place := self.place
+	if place == nil {
+		place = self.placeOutput
+	}
+	if err := place(); err != nil {
+		return err
+	}
+	// the file is in place whatever happens to done: a lost done leaves the Reserve spent, never free
+	stream.Write([]byte{socketShareDone})
+	if halves, ok := stream.(interface{ CloseWrite() error }); ok {
+		halves.CloseWrite()
+	}
+	io.Copy(io.Discard, stream)
+	return nil
+}
+
+// Renames the part into <out>, where nothing is yet, and takes its id away.
+func (self *SharePart) placeOutput() error {
 	if _, err := os.Lstat(self.outPath); err == nil {
 		return fmt.Errorf("%w: the output appeared meanwhile", ErrSharePart)
 	}
@@ -415,12 +448,6 @@ func (self *SharePart) Get(stream io.ReadWriter, link *ShareLink) error {
 		return err
 	}
 	os.Remove(self.outPath + sharePartIdSuffix)
-	// the file is in place whatever happens to done: a lost done leaves the Reserve spent, never free
-	stream.Write([]byte{socketShareDone})
-	if halves, ok := stream.(interface{ CloseWrite() error }); ok {
-		halves.CloseWrite()
-	}
-	io.Copy(io.Discard, stream)
 	return nil
 }
 
@@ -431,6 +458,7 @@ type sharePartProgress struct {
 	size      int64
 }
 
+// Counts p, and tells of what the part has now. See io.Writer.
 func (self *sharePartProgress) Write(p []byte) (int, error) {
 	self.byteCount += int64(len(p))
 	self.part.progress(self.part.offset+self.byteCount, self.size)
@@ -454,7 +482,7 @@ type socketShares struct {
 	loadLock sync.Mutex
 
 	stateLock   sync.Mutex
-	ledger      *socketShareLedger
+	ledger      socketShareRecords
 	tokenShares map[string]*socketShare
 	// records that did not read, served to nobody
 	failedTokens map[string]bool
@@ -464,10 +492,14 @@ type socketShares struct {
 	// An app's alone (socket_share_app.go): the folder of the files its shares own, each at <token>/<name>, gone with
 	// its share; "" for a daemon, whose shares serve a file where it lies. Never changed.
 	ownDirectory string
+	// where the files are, for a page's shares, which have no disk; nil for the disk (files). Never changed
+	ownFiles shareFiles
 	// tokens whose file is being copied into ownDirectory, before any record names it, by stateLock
 	takingTokens map[string]bool
 	// a test's stop at the begin of a copy; nil otherwise
 	copying func()
+	// tells a test that a share's end has left nothing of it; nil otherwise
+	ended func(token string)
 	// told once a share is added, so that shares with nothing to serve wait for one and ask no clock meanwhile; nil
 	// for a daemon, which looks every ResumeInterval
 	added chan struct{}
@@ -555,8 +587,16 @@ func (self *socketShares) liveCount() int {
 	return len(self.tokenShares)
 }
 
+// Where the files are that these shares serve.
+func (self *socketShares) files() shareFiles {
+	if self.ownFiles == nil {
+		return shareDisk{}
+	}
+	return self.ownFiles
+}
+
 // The ledger, opened on first use: ErrSidecarStoreLocked while the store is.
-func (self *socketShares) openLedger() (*socketShareLedger, error) {
+func (self *socketShares) openLedger() (socketShareRecords, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.ledger != nil {
@@ -729,7 +769,7 @@ func (self *socketShares) add(ctx context.Context, params *DaemonShareAddParams)
 		return nil, ErrShareExpiresTooLong
 	}
 	path := filepath.Clean(params.Path)
-	info, err := os.Stat(path)
+	info, err := self.files().stat(path)
 	if err != nil || !info.Mode().IsRegular() || info.Size() != params.Size || info.ModTime().UnixNano() != params.MtimeNanos {
 		return nil, ErrShareFileChanged
 	}
@@ -1024,8 +1064,8 @@ type socketShareDecision struct {
 }
 
 // Whether the file at record's path is what was hashed: a regular file of its size and modification time.
-func socketShareFileUnchanged(record *socketShareRecord) bool {
-	info, err := os.Stat(record.Path)
+func (self *socketShares) fileUnchanged(record *socketShareRecord) bool {
+	info, err := self.files().stat(record.Path)
 	return err == nil && info.Mode().IsRegular() && info.Size() == record.Size && info.ModTime().UnixNano() == record.MtimeNanos
 }
 
@@ -1045,7 +1085,7 @@ func (self *socketShare) decide(header []byte, getterSidecarId Id) *socketShareD
 			record.ExpireMillis <= self.shares.clock.Now().UnixMilli() {
 			return reset
 		}
-		if !socketShareFileUnchanged(record) {
+		if !self.shares.fileUnchanged(record) {
 			return &socketShareDecision{kind: socketShareDecisionChanged}
 		}
 		if record.Size < int64(get.offset) {
@@ -1147,7 +1187,7 @@ func (self *socketShare) serve(conn *SocketConn, getterSidecarId Id) {
 // The ok answer and the file's bytes [offset, size), from a file checked again once open. False when either fails.
 func (self *socketShare) stream(conn *SocketConn, decision *socketShareDecision) bool {
 	record := decision.record
-	file, err := os.Open(record.Path)
+	file, err := self.shares.files().open(record.Path)
 	if err != nil {
 		return false
 	}
@@ -1225,4 +1265,7 @@ func (self *socketShare) end() {
 	}
 	self.shares.dropOwnFile(self.token)
 	self.shares.forget(self)
+	if self.shares.ended != nil {
+		self.shares.ended(self.token)
+	}
 }

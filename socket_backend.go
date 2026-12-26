@@ -1,4 +1,4 @@
-//go:build !js && !sidecar_http && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // The sockets of one Sidecar, as the daemon's forwards (daemon_socket.go) and the file shares of a daemon or an app
 // (socket_share.go) use them. Safe for concurrent use.
