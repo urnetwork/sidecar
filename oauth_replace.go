@@ -79,9 +79,10 @@ type ConnectionReplaceView struct {
 	Here bool `json:"here,omitempty"`
 	// A calendar that was removed here since: its password may still work at the provider.
 	Gone bool `json:"gone,omitempty"`
-	// The page of a service that ends no single sign-in, where the person removes the app before they sign in again. Empty
-	// for one that Replace ends itself.
-	Page string `json:"page,omitempty"`
+	// The service ends no single sign-in, so the person removes the app in their account there before they sign in again: at
+	// Page, empty where it is not known. A Replace ends the old sign-ins of any other service itself.
+	KeepsOld bool   `json:"keeps_old,omitempty"`
+	Page     string `json:"page,omitempty"`
 	// Where a calendar's provider revokes its app password, in ur's words; empty for an address, which the provider resets.
 	Revoke string `json:"revoke,omitempty"`
 }
@@ -225,6 +226,7 @@ func (self *ConnectionReplace) Views(ctx context.Context) ([]*ConnectionReplaceV
 			AtMs:        offer.AtMs,
 			Renewed:     offer.Renewed,
 			Here:        offer.Here,
+			KeepsOld:    offer.KeepsOld,
 		}
 		if 0 < len(offer.Pages) {
 			view.Page = offer.Pages[0].Url

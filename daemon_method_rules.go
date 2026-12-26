@@ -711,6 +711,8 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"mail.tls.allow":                          methodPersonOnly | methodAsksAncestry | methodConfirm,
 	"mail.tls.allowed":                        methodContent | methodPersonOnly | methodAsksAncestry | methodConfirm,
 	"mail.tls.end":                            methodPersonOnly | methodAsksAncestry | methodConfirm,
+	"mail.unchecked":                          methodContent | methodAsksAncestry | methodConfirm,
+	"mail.unchecked.answer":                   methodContent | methodAsksAncestry | methodUnlock | methodConfirm,
 	"mail.unread":                             methodPlain,
 	"mail.unsubscribe":                        methodAsksAncestry | methodConfirm,
 	"mail.vault.get":                          methodContent | methodPersonOnly | methodConfirm,

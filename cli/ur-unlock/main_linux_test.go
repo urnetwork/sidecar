@@ -249,6 +249,8 @@ func TestTheKeysAskingsTakeNoMoreThanTheyShow(t *testing.T) {
 		{purpose: "storage_move", name: "acme", detail: "ada", answer: answerFailed},
 		{purpose: "storage_move_without", name: `nas" now`, answer: answerYes, details: map[string]string{"device": `"nas? now"`}},
 		{purpose: "storage_move_without", answer: answerFailed},
+		{purpose: "removed_delete", name: `phone" now`, answer: answerYes, details: map[string]string{"device": `"phone? now"`}},
+		{purpose: "removed_delete", answer: answerFailed},
 		{purpose: "storage_move_without", name: "nas", detail: "ada", answer: answerFailed},
 		{purpose: "storage_move_leave", name: `nas" now`, detail: "put 2 folders in the <trash>", answer: answerYes, details: map[string]string{"device": `"nas? now"`, "folders": "put 2 folders in the ?trash?"}},
 		{purpose: "storage_move_leave", name: "nas", answer: answerFailed},

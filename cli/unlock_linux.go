@@ -92,7 +92,7 @@ func (self *linuxHelperUnlock) Unlock(ctx context.Context, prompt *sidecar.Perso
 		name, detail = "", ""
 	case sidecar.PersonUnlockRecoveryCode, sidecar.PersonUnlockNetworkStart, sidecar.PersonUnlockStorageMove:
 		name, detail = prompt.Network, ""
-	case sidecar.PersonUnlockStorageMoveWithout:
+	case sidecar.PersonUnlockStorageMoveWithout, sidecar.PersonUnlockRemovedDelete:
 		name, detail = prompt.Device, ""
 	case sidecar.PersonUnlockStorageMoveLeave:
 		name, detail = prompt.Device, prompt.FolderWords()

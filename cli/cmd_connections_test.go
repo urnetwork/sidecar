@@ -564,6 +564,29 @@ func TestUrConnectionsReplace(t *testing.T) {
 		calls, _, _ := stand.recorded()
 		return slices.DeleteFunc(calls, func(name string) bool { return name == sidecar.DaemonMethodConnectionsReplaceLs })
 	}
+
+	// a sign-in that did not come about after the old ones ended says so, and one before which nothing ended does not
+	for _, ended := range []bool{true, false} {
+		stand := newStand()
+		stand.replies[sidecar.DaemonMethodConnectionsConnect] = []any{&sidecar.DaemonConnectionRefusalReply{
+			Refusal: &sidecar.DaemonConnectionRefusal{Code: sidecar.DaemonConnectionCodeDeclined}, OldEnded: ended}}
+		cli, output, _ := testUrConnectionsCli(t, stand, []string{"yes"})
+		if code := cli.main(context.Background(), []string{"ur", "connections", "replace", "personal"}); code != urExitFailed ||
+			strings.Contains(output.stderr.String(), "the old sign-ins have ended") != ended {
+			t.Fatalf("the old sign-ins ended %t: exit %d: %q", ended, code, output.stderr.String())
+		}
+	}
+	// a service that ends none is not said to: the person removes the app there, at its page where that is known
+	google.KeepsOld = true
+	for _, page := range []string{"", "https://account.service.example/apps"} {
+		google.Page = page
+		out := run(newStand(), []string{"no"}, urExitFailed, "replace", "personal")
+		if !strings.Contains(out, "google ends no single sign-in") || !strings.Contains(out, page) {
+			t.Errorf("a service that keeps the old sign-in at %q: %q", page, out)
+		}
+	}
+	google.KeepsOld, google.Page = false, ""
+
 	stand := newStand()
 	run(stand, []string{"no"}, urExitFailed, "replace", "personal")
 	run(stand, []string{"no"}, urExitFailed, "replace", "home", "--done")

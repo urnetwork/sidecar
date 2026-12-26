@@ -90,6 +90,8 @@ const (
 	purposeStorageMove        = "storage_move"
 	purposeStorageMoveWithout = "storage_move_without"
 	purposeStorageMoveLeave   = "storage_move_leave"
+	// The logins and the mail that a removed device had deleted, deleted for good.
+	purposeRemovedDelete = "removed_delete"
 )
 
 // The purposes, each with its action in network.ur.unlock.policy, whose message has the words.
@@ -118,6 +120,7 @@ var actions = map[string]string{
 	purposeStorageMove:        "network.ur.unlock.storage-move",
 	purposeStorageMoveWithout: "network.ur.unlock.storage-move-without",
 	purposeStorageMoveLeave:   "network.ur.unlock.storage-move-leave",
+	purposeRemovedDelete:      "network.ur.unlock.removed-delete",
 }
 
 // The purposes that are a request's.
@@ -178,7 +181,7 @@ func (self *unlocker) Ask(purpose string, name string, detail string, caller dbu
 			return answerFailed, nil
 		}
 		details = map[string]string{"network": quoted(name)}
-	case purposeStorageMoveWithout:
+	case purposeStorageMoveWithout, purposeRemovedDelete:
 		if !says(name) || detail != "" {
 			return answerFailed, nil
 		}

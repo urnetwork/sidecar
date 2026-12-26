@@ -186,6 +186,15 @@ type mailVaultStore interface {
 	Erase(ctx context.Context, args *EvsEraseArgs) error
 	// The committed ERASEs after afterVersion of the repo's erasure ref, oldest first, each with its note.
 	Erasures(ctx context.Context, afterVersion uint64) ([]*EvsErasure, error)
+	// Read with the time of the version's push, fresh as the holder answers it now. ErrMailStoreQueued where a change of
+	// path waits on this device.
+	ReadStanding(ctx context.Context, path string, maxByteCount int, fresh bool) ([]byte, *mailStanding, error)
+}
+
+// The version of a path that stands, and when its push was signed: evs holds that time within indexTimeSkew of its own.
+type mailStanding struct {
+	version uint64
+	time    time.Time
 }
 
 // What NewMailVault builds on.
@@ -222,9 +231,9 @@ type MailVault struct {
 	stateLock sync.Mutex
 	// Each vault path a committed ERASE named, with that erasure's id, read through erasuresThrough of the erasure ref.
 	erasedPathIds map[string]Id
-	// Each vault path an ERASE names that nobody here can vouch for, with its eraser (UncheckedDeletions).
-	uncheckedPathIds map[string]Id
-	erasuresThrough  uint64
+	// Each vault path that ERASEs name which nobody here can vouch for, with each eraser once (UncheckedDeletions).
+	uncheckedPathErases map[string][]mailVaultUncheckedErase
+	erasuresThrough     uint64
 	// The erased paths whose newest ERASE doesn't say complete, and those this device's last try of didn't finish.
 	openPaths map[string]bool
 	leftPaths map[string]bool
@@ -263,19 +272,19 @@ func newMailVault(store mailVaultStore, ownerMemberId Id, sidecarId Id, authorit
 		log = NewNoopLogger()
 	}
 	return &MailVault{
-		store:            store,
-		ownerMemberId:    ownerMemberId,
-		sidecarId:        sidecarId,
-		authority:        authority,
-		clock:            clockOrReal(clock),
-		log:              log,
-		settings:         settings,
-		erasedPathIds:    map[string]Id{},
-		uncheckedPathIds: map[string]Id{},
-		openPaths:        map[string]bool{},
-		leftPaths:        map[string]bool{},
-		shreddingPaths:   map[string]bool{},
-		addressEntryIds:  map[string][]Id{},
+		store:               store,
+		ownerMemberId:       ownerMemberId,
+		sidecarId:           sidecarId,
+		authority:           authority,
+		clock:               clockOrReal(clock),
+		log:                 log,
+		settings:            settings,
+		erasedPathIds:       map[string]Id{},
+		uncheckedPathErases: map[string][]mailVaultUncheckedErase{},
+		openPaths:           map[string]bool{},
+		leftPaths:           map[string]bool{},
+		shreddingPaths:      map[string]bool{},
+		addressEntryIds:     map[string][]Id{},
 	}
 }
 
@@ -478,7 +487,41 @@ func (self *MailVault) DeleteVaultEntry(ctx context.Context, entryId Id) error {
 			return nil
 		}
 	}
-	return self.shred(ctx, path, erasureId, resumed)
+	return self.shred(ctx, path, erasureId, resumed, 0)
+}
+
+// Another version of the entry stands than the one its deletion was held to: nothing was deleted.
+var errMailVaultEntryChanged = errors.New("mail vault: the entry changed since")
+
+// DeleteVaultEntry of the version alone that the person was shown: errMailVaultEntryChanged where the holder has another
+// one, a change waits on this device or the entry went to Trash, and nothing is deleted then. It is compared again as
+// the deletion reads what to destroy, right before the first ERASE. A change made after that ERASE goes with the entry,
+// as in any deletion.
+func (self *MailVault) deleteEntryAt(ctx context.Context, entryId Id, version uint64) error {
+	if err := self.consented(); err != nil {
+		return err
+	}
+	erased, err := self.refreshErasures(ctx)
+	if err != nil {
+		return err
+	}
+	path := MailVaultPath(entryId)
+	if _, ok := erased[path]; ok {
+		// deleted meanwhile by the person's own hand, on any device: finished here
+		return self.DeleteVaultEntry(ctx, entryId)
+	}
+	_, standing, err := self.readStanding(ctx, entryId, true)
+	switch {
+	case errors.Is(err, ErrEvsPathAbsent), errors.Is(err, ErrEvsErased):
+		return ErrMailVaultEntryAbsent
+	case errors.Is(err, ErrMailStoreQueued), errors.Is(err, ErrMailStoreTooLarge):
+		return errMailVaultEntryChanged
+	case err != nil:
+		return err
+	case version == 0 || standing.version != version:
+		return errMailVaultEntryChanged
+	}
+	return self.shred(ctx, path, NewId(), false, version)
 }
 
 // Finishes each deletion a crash left between its ERASE and its removal, on whichever of the owner's devices runs it:
@@ -517,7 +560,7 @@ func (self *MailVault) shredErased(ctx context.Context, paths []string, erased m
 		if busy {
 			continue
 		}
-		err := self.shred(ctx, path, erased[path], true)
+		err := self.shred(ctx, path, erased[path], true, 0)
 		switch {
 		case errors.Is(err, ErrMailVaultPartLeft), errors.Is(err, ErrEvsEraseOutrun):
 			leftErr = cmp.Or(leftErr, err)
@@ -641,17 +684,41 @@ func (self *MailVault) openAnyEntry(ctx context.Context, entryId Id) (*protocol.
 	return entry, version, err
 }
 
+// One device's ERASEs of a path that nobody here can vouch for, and the time of the last.
+type mailVaultUncheckedErase struct {
+	eraserId Id
+	time     time.Time
+}
+
+// Whether the entry's version pushed at pushedAt stood when an ERASE of erasedAt was signed. evs holds each time within
+// indexTimeSkew of its own, so of two pushes the later one can carry a time twice that before the earlier one's: a
+// version closer than that may be the later one, and so may one without a time.
+func mailVaultStoodAt(pushedAt time.Time, erasedAt time.Time) bool {
+	return 0 < pushedAt.UnixMilli() && !erasedAt.Add(-2*indexTimeSkew).Before(pushedAt)
+}
+
 // The entries that the vault ERASEs of one device name, none of which anybody here can vouch for
 // (evs_erase_judged.go): they stay, and to delete one is a deletion of this device's own.
 type MailVaultUncheckedDeletion struct {
 	EraserSidecarId Id
-	// The entries that still open, in id order.
-	EntryIds []Id
+	// The entries that still open as they were when that device deleted them, in id order.
+	Entries []*MailVaultUncheckedEntry
+}
+
+// One of its entries.
+type MailVaultUncheckedEntry struct {
+	EntryId Id
+	// The version that stands, which deleteEntryAt is held to.
+	Version uint64
+	// Nil for one that doesn't decode.
+	entry *protocol.VaultEntry
 }
 
 // What such ERASEs name and what still opens of it, one row a device, in id order: a password that opens was not
-// deleted, since a deletion destroys every version's key at once.
-func (self *MailVault) UncheckedDeletions(ctx context.Context) ([]*MailVaultUncheckedDeletion, error) {
+// deleted, since a deletion destroys every version's key at once. One that was written after the ERASE, a new password
+// or a use of the old one, is not what that device deleted: it stays, and nobody is asked about it. So does one in
+// Trash, by the person's own hand. fresh reads each entry as the holder has it now, past every cache.
+func (self *MailVault) UncheckedDeletions(ctx context.Context, fresh bool) ([]*MailVaultUncheckedDeletion, error) {
 	if err := self.consented(); err != nil {
 		return nil, err
 	}
@@ -667,30 +734,50 @@ func (self *MailVault) UncheckedDeletions(ctx context.Context) ([]*MailVaultUnch
 	eraserIdDeletions := map[Id]*MailVaultUncheckedDeletion{}
 	for _, entryId := range entryIds {
 		path := MailVaultPath(entryId)
-		eraserId, named := func() (Id, bool) {
+		erases := func() []mailVaultUncheckedErase {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
-			eraserId, named := self.uncheckedPathIds[path]
-			return eraserId, named
+			return slices.Clone(self.uncheckedPathErases[path])
 		}()
-		if _, ok := erased[path]; ok || !named {
+		if _, ok := erased[path]; ok || len(erases) == 0 {
 			continue
 		}
-		if _, _, err := self.readEntry(ctx, entryId); errors.Is(err, ErrEvsPathAbsent) || errors.Is(err, ErrEvsErased) {
+		entry, standing, err := self.readStanding(ctx, entryId, fresh)
+		switch {
+		case errors.Is(err, ErrEvsPathAbsent), errors.Is(err, ErrEvsErased), errors.Is(err, ErrMailStoreQueued), errors.Is(err, ErrMailStoreTooLarge):
+			// gone, changed on this device just now, or past any size an entry has, which names no version to hold to
 			continue
-		} else if err != nil && !errors.Is(err, ErrMailVaultEntryInvalid) {
+		case err != nil:
 			return nil, err
 		}
+		i := slices.IndexFunc(erases, func(erase mailVaultUncheckedErase) bool { return mailVaultStoodAt(standing.time, erase.time) })
+		if i < 0 || entry.GetTrashed() != 0 {
+			continue
+		}
+		eraserId := erases[i].eraserId
 		deletion := eraserIdDeletions[eraserId]
 		if deletion == nil {
 			deletion = &MailVaultUncheckedDeletion{EraserSidecarId: eraserId}
 			eraserIdDeletions[eraserId] = deletion
 		}
-		deletion.EntryIds = append(deletion.EntryIds, entryId)
+		deletion.Entries = append(deletion.Entries, &MailVaultUncheckedEntry{EntryId: entryId, Version: standing.version, entry: entry})
 	}
 	return slices.SortedFunc(maps.Values(eraserIdDeletions), func(a *MailVaultUncheckedDeletion, b *MailVaultUncheckedDeletion) int {
 		return a.EraserSidecarId.Cmp(b.EraserSidecarId)
 	}), nil
+}
+
+// The version of the entry at entryId that stands, and the entry, nil for one that doesn't decode (ReadStanding).
+func (self *MailVault) readStanding(ctx context.Context, entryId Id, fresh bool) (*protocol.VaultEntry, *mailStanding, error) {
+	content, standing, err := self.store.ReadStanding(ctx, MailVaultPath(entryId), max(1, self.settings.EntryMaxByteCount), fresh)
+	if err != nil {
+		return nil, nil, err
+	}
+	entry, err := mailVaultDecode(content, entryId)
+	if err != nil {
+		return nil, standing, nil
+	}
+	return entry, standing, nil
 }
 
 // The newest version of the entry at entryId, checked against its path: ErrEvsPathAbsent where none stands.
@@ -702,15 +789,24 @@ func (self *MailVault) readEntry(ctx context.Context, entryId Id) (*protocol.Vau
 	if err != nil {
 		return nil, 0, err
 	}
+	entry, err := mailVaultDecode(content, entryId)
+	if err != nil {
+		return nil, 0, err
+	}
+	return entry, version, nil
+}
+
+// The entry in content, which entryId's path holds. ErrMailVaultEntryInvalid for anything else.
+func mailVaultDecode(content []byte, entryId Id) (*protocol.VaultEntry, error) {
 	entry := &protocol.VaultEntry{}
 	if err := proto.Unmarshal(content, entry); err != nil {
-		return nil, 0, fmt.Errorf("%w: does not decode", ErrMailVaultEntryInvalid)
+		return nil, fmt.Errorf("%w: does not decode", ErrMailVaultEntryInvalid)
 	}
 	if !bytes.Equal(entry.GetEntryId(), entryId[:]) {
-		return nil, 0, fmt.Errorf("%w: another path's", ErrMailVaultEntryInvalid)
+		return nil, fmt.Errorf("%w: another path's", ErrMailVaultEntryInvalid)
 	}
 	mailVaultHookSecrets(entry)
-	return entry, version, nil
+	return entry, nil
 }
 
 // Writes entry held to ifVersion, 0 creating it: its new version.
@@ -801,14 +897,15 @@ func (self *MailVault) noteUsedAt(ctx context.Context, entryId Id, address strin
 
 // Every retained version's keys erased under erasureId, then the path removed (the file header's delete row). erased
 // says a committed ERASE named the path already, so a path that no longer stands is done. A deletion that began and
-// didn't end stays open for the next try, its state raised.
-func (self *MailVault) shred(ctx context.Context, path string, erasureId Id, erased bool) error {
+// didn't end stays open for the next try, its state raised. heldTo is the version that must stand as it begins, 0 for
+// any: errMailVaultEntryChanged where another does.
+func (self *MailVault) shred(ctx context.Context, path string, erasureId Id, erased bool, heldTo uint64) error {
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.shreddingPaths[path] = true
 	}()
-	err := self.shredWhole(ctx, path, erasureId, erased)
+	err := self.shredWhole(ctx, path, erasureId, erased, heldTo)
 	began := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -839,13 +936,13 @@ func (self *MailVault) shred(ctx context.Context, path string, erasureId Id, era
 }
 
 // See shred.
-func (self *MailVault) shredWhole(ctx context.Context, path string, erasureId Id, erased bool) error {
+func (self *MailVault) shredWhole(ctx context.Context, path string, erasureId Id, erased bool, heldTo uint64) error {
 	end := &evsEraseEnd{}
 	for attempt := 0; ; attempt += 1 {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		newest, err := self.shredKeys(ctx, path, erasureId, erased, end)
+		newest, err := self.shredKeys(ctx, path, erasureId, erased, end, heldTo)
 		if errors.Is(err, ErrEvsPathAbsent) {
 			if erased {
 				return nil
@@ -855,7 +952,8 @@ func (self *MailVault) shredWhole(ctx context.Context, path string, erasureId Id
 		if err != nil {
 			return err
 		}
-		erased = true
+		// the ERASE stands: the entry is deleted, and what is left of it goes whatever its version
+		erased, heldTo = true, 0
 		if newest.Removed {
 			self.forgetEntry(path)
 			return nil
@@ -880,8 +978,8 @@ func (self *MailVault) shredWhole(ctx context.Context, path string, erasureId Id
 // Destroys the keys of every version of path under erasureId, newest first, and gives the path's newest version. Each
 // ERASE names the path, so no device reads the entry from the first one on, and only the last says complete. The
 // versions stand as the walk found them: one written since is the next call's, whose keys count against end. Where evs
-// doesn't show the oldest ones and an ERASE went before, what it does show goes too.
-func (self *MailVault) shredKeys(ctx context.Context, path string, erasureId Id, erased bool, end *evsEraseEnd) (*EvsHistoryVersion, error) {
+// doesn't show the oldest ones and an ERASE went before, what it does show goes too. heldTo is shred's.
+func (self *MailVault) shredKeys(ctx context.Context, path string, erasureId Id, erased bool, end *evsEraseEnd, heldTo uint64) (*EvsHistoryVersion, error) {
 	walk := newMailEraseWalk(self.store, path, ErrMailVaultNotShreddable, newEvsErasedStretches(erasureId, self.sidecarId, self.store.Erasures))
 	walk.end = end
 	send := func(keys []*EvsErasedKey, stretch *evsErasedStretch, complete bool) error {
@@ -899,6 +997,10 @@ func (self *MailVault) shredKeys(ctx context.Context, path string, erasureId Id,
 	portions := newMailErasePortions(self.store, func(keys []*EvsErasedKey, stretch *evsErasedStretch) error { return send(keys, stretch, false) })
 	for {
 		version, err := walk.next(ctx)
+		if heldTo != 0 && walk.newest != nil && walk.newest.Version != heldTo {
+			// before the first key is named: the walk's first page gives the newest version
+			return nil, errMailVaultEntryChanged
+		}
 		if errors.Is(err, ErrEvsSlotKeysIncomplete) && 0 < len(portions.keys) && (erased || 0 < portions.sentKeyCount) {
 			if flushErr := portions.flush(walk); flushErr != nil {
 				return nil, flushErr
@@ -969,8 +1071,13 @@ func (self *MailVault) refreshErasures(ctx context.Context) (map[string]Id, erro
 		if !erasure.Completion {
 			for _, path := range mailVaultErasedPaths(erasure.Note) {
 				if erasure.Unchecked {
-					if _, held := self.uncheckedPathIds[path]; !held {
-						self.uncheckedPathIds[path] = erasure.EraserSidecarId
+					erases := self.uncheckedPathErases[path]
+					i := slices.IndexFunc(erases, func(erase mailVaultUncheckedErase) bool { return erase.eraserId == erasure.EraserSidecarId })
+					switch {
+					case i < 0:
+						self.uncheckedPathErases[path] = append(erases, mailVaultUncheckedErase{eraserId: erasure.EraserSidecarId, time: erasure.Time})
+					case erases[i].time.Before(erasure.Time):
+						erases[i].time = erasure.Time
 					}
 					continue
 				}
