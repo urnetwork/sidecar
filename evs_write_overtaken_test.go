@@ -67,7 +67,8 @@ func TestWritesOutlastTheVaultsOtherWriters(t *testing.T) {
 	archive := &threadArchiveReceipt{Label: threadArchiveLabel{Place: place, Archive: NewId(), Thread: NewId(), Revision: NewId(), Inventory: sha256.Sum256(work)}}
 	practices := &threadFinishPolicies{resolve: resolve, writer: func(threadArchivePlace, Id) bool { return true }}
 	practice := ThreadFinishPolicy{Repository: "example.com/app", Practice: ThreadFinishMerge}
-	if _, err := writer.write(t, "erased.txt", []byte("erased")); err != nil {
+	erased, err := writer.write(t, "erased.txt", []byte("erased"))
+	if err != nil {
 		t.Fatal(err)
 	}
 
@@ -95,7 +96,7 @@ func TestWritesOutlastTheVaultsOtherWriters(t *testing.T) {
 			return err
 		}},
 		{label: "a file's removal that its erasure begins with", path: "erased.txt", versions: 2, write: func() error {
-			_, err := writer.repo.fileEraseRemove(ctx, &evsFileEraseTarget{path: "erased.txt", versions: []*EvsHistoryVersion{{Version: 1}}})
+			_, err := writer.repo.fileEraseRemove(ctx, &evsFileEraseTarget{path: "erased.txt", versions: []*EvsHistoryVersion{{Version: erased.PathVersion}}})
 			return err
 		}},
 		{label: "a member's config", path: MemberHarnessConfigPath, versions: 1, write: func() error {
@@ -176,38 +177,142 @@ func TestWritesOutlastAnOvertakenReadAndAParentsConflict(t *testing.T) {
 // Another writer's version that lands while a write is overtaken stands: the write is held to the version its caller
 // read, however often it is planned, and answers that the path moved.
 func TestAnOvertakenWriteIsNotMadeOverAnothers(t *testing.T) {
-	writer := newEvsTestWriter(t)
-	writer.seed(t)
-	first, err := writer.write(t, "a.txt", []byte("first"))
-	if err != nil {
-		t.Fatal(err)
+	for _, byBase := range []bool{false, true} {
+		writer := newEvsTestWriter(t)
+		writer.seed(t)
+		first, err := writer.write(t, "a.txt", []byte("first"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		other := writer.otherWriter(t, "racing writer")
+		// the other's lands past the plans one write makes, and more are overtaken after it
+		lands := writer.test.client.settings.PushRebuildCount + 3
+		plans := 0
+		writer.test.client.SetWritePlanHook(func(context.Context, *EvsWritePlan) error {
+			plans += 1
+			if plans == lands {
+				if _, err := other.write(t, "a.txt", []byte("theirs")); err != nil {
+					t.Error(err)
+				}
+			}
+			if plans <= lands+2 {
+				return errEvsIndexMoved
+			}
+			return nil
+		})
+		write := &EvsPathWrite{Path: "a.txt", Content: strings.NewReader("mine"), IfPushId: &first.PushId}
+		if byBase {
+			write.IfBaseVersion = &first.PathVersion
+		} else {
+			write.IfVersion = &first.PathVersion
+		}
+		_, err = writer.repo.WritePaths(t.Context(), &EvsWritePathsArgs{Writes: []*EvsPathWrite{write}, insists: true})
+		writer.test.client.SetWritePlanHook(nil)
+		// a write on a base version says that the path moved, one held as a creation is names the path as well
+		var conflict *EvsPathConflictError
+		named := errors.As(err, &conflict) && len(conflict.Paths) == 1 && conflict.Paths[0] == "a.txt"
+		if plans != lands || !errors.Is(err, ErrEvsPathMoved) || !byBase && !named {
+			t.Errorf("by base %t: a write another's version came before, after %d plans: %v", byBase, plans, err)
+		}
+		if read, _, err := writer.read(t, "a.txt"); err != nil || string(read) != "theirs" {
+			t.Errorf("by base %t: the path reads %q: %v", byBase, read, err)
+		}
 	}
-	other := writer.otherWriter(t, "racing writer")
-	// the other's lands past the plans one write makes, and more are overtaken after it
-	lands := writer.test.client.settings.PushRebuildCount + 3
-	plans := 0
-	writer.test.client.SetWritePlanHook(func(context.Context, *EvsWritePlan) error {
-		plans += 1
-		if plans == lands {
-			if _, err := other.write(t, "a.txt", []byte("theirs")); err != nil {
-				t.Error(err)
+}
+
+// A write that names no version is held to what its first plan found, as evs holds a plan's push to what the plan read:
+// a version that another device lands while the write is overtaken stands, and the write answers a conflict naming its
+// path. It went over that version, which its caller never read, whether it replaced, created or removed the path, and it
+// brought back a file the other had removed.
+func TestAnOvertakenWriteThatNamesNoVersionIsNotMadeOverAnothers(t *testing.T) {
+	for _, c := range []struct {
+		stands  bool
+		content []byte
+		theirs  []byte
+	}{
+		{stands: true, content: []byte("mine"), theirs: []byte("theirs")},
+		{content: []byte("mine"), theirs: []byte("theirs")},
+		{stands: true, theirs: []byte("theirs")},
+		{stands: true, content: []byte("mine")},
+	} {
+		// the other's lands before the second plan, and past the plans of one write
+		for _, lands := range []int{1, DefaultEvsSettings().PushRebuildCount + 3} {
+			writer := newEvsTestWriter(t)
+			writer.seed(t)
+			if c.stands {
+				if _, err := writer.write(t, "a.txt", []byte("first")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			other := writer.otherWriter(t, "racing writer")
+			plans := 0
+			writer.test.client.SetWritePlanHook(func(context.Context, *EvsWritePlan) error {
+				plans += 1
+				if plans == lands {
+					if _, err := other.write(t, "a.txt", c.theirs); err != nil {
+						t.Error(err)
+					}
+				}
+				if plans <= lands {
+					return errEvsIndexMoved
+				}
+				return nil
+			})
+			_, err := writer.write(t, "a.txt", c.content)
+			writer.test.client.SetWritePlanHook(nil)
+			var conflict *EvsPathConflictError
+			if plans < lands || !errors.As(err, &conflict) || len(conflict.Paths) != 1 || conflict.Paths[0] != "a.txt" {
+				t.Errorf("%+v: a write another's version came before, after %d plans: %v", c, plans, err)
+			}
+			read, _, err := writer.read(t, "a.txt")
+			if c.theirs == nil && !errors.Is(err, ErrEvsPathAbsent) || c.theirs != nil && err != nil || !bytes.Equal(read, c.theirs) {
+				t.Errorf("%+v: the path reads %q after %d plans: %v", c, read, plans, err)
 			}
 		}
-		if plans <= lands+2 {
-			return errEvsIndexMoved
-		}
-		return nil
-	})
-	defer writer.test.client.SetWritePlanHook(nil)
-	_, err = writer.repo.Write(t.Context(), &EvsWriteArgs{
-		Path: "a.txt", Content: strings.NewReader("mine"), Size: 4, IfBaseVersion: &first.PathVersion, IfPushId: &first.PushId,
-	})
-	var conflict *EvsPathConflictError
-	if plans < lands || !errors.As(err, &conflict) || len(conflict.Paths) != 1 {
-		t.Fatalf("a write another's version came before, after %d plans: %v", plans, err)
 	}
-	if read, _, err := writer.read(t, "a.txt"); err != nil || string(read) != "theirs" {
-		t.Fatalf("the path reads %q: %v", read, err)
+}
+
+// The removal of a directory lists the versionless files below it, which its caller names no version of. Where another
+// device writes one of them as the removal's push goes out, evs refuses the push over that file alone, and no history
+// would keep what a removal made again took away: the answer is a conflict naming the file, and its content stands.
+func TestADirectorysRemovalIsNotMadeOverAnothersVersionlessFile(t *testing.T) {
+	writer := newEvsTestWriter(t)
+	writer.server.format2 = true
+	other := writer.otherWriter(t, "racing writer")
+	for _, each := range []*evsTestWriter{writer, other} {
+		each.test.client.SetFormat2Source(func() bool { return true })
+		each.test.client.EnableFormat2Reader()
+	}
+	writer.seed(t)
+	put := func(each *evsTestWriter, content string) error {
+		_, err := each.repo.Write(t.Context(), &EvsWriteArgs{
+			Path: "out/log.bin", Content: strings.NewReader(content), Size: int64(len(content)), Versioning: EvsVersioningOff,
+		})
+		return err
+	}
+	writer.server.know("out/log.bin")
+	if err := put(writer, "first"); err != nil {
+		t.Fatal(err)
+	}
+	writer.server.raceNextPush(func() {
+		if err := put(other, "theirs"); err != nil {
+			t.Error(err)
+		}
+	})
+	_, err := writer.write(t, "out", nil)
+	var conflict *EvsPathConflictError
+	if !errors.As(err, &conflict) || len(conflict.Paths) != 1 || conflict.Paths[0] != "out/log.bin" {
+		t.Errorf("a removal that another device's write below it came before: %v", err)
+	}
+	if read, _, err := evsTestReadFormat2(t, writer, "out/log.bin"); err != nil || string(read) != "theirs" {
+		t.Errorf("the file reads %q: %v", read, err)
+	}
+	// the directory asked of again, as it stands now, goes
+	if _, err := writer.write(t, "out", nil); err != nil {
+		t.Errorf("the removal asked again: %v", err)
+	}
+	if _, _, err := evsTestReadFormat2(t, writer, "out/log.bin"); !errors.Is(err, ErrEvsPathAbsent) {
+		t.Errorf("the file after the removal: %v", err)
 	}
 }
 

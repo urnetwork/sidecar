@@ -358,8 +358,9 @@ func TestEvsWritePlannedAgainTakesTheIndexSlotThatStands(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if version, _ := standing(); version != 1 {
-		t.Fatalf("the slot stands at %d after one write", version)
+	created, pushId := standing()
+	if created == 0 || !bytes.Equal(pushId, first.PushId.Bytes()) {
+		t.Fatalf("the slot stands at %d after one write, not by that write", created)
 	}
 
 	writer.server.raceNextPush(func() {
@@ -376,7 +377,8 @@ func TestEvsWritePlannedAgainTakesTheIndexSlotThatStands(t *testing.T) {
 	if got := writer.server.postCount() - posted; got != 3 {
 		t.Errorf("%d posts", got)
 	}
-	if version, pushId := standing(); version != 3 || !bytes.Equal(pushId, written.PushId.Bytes()) {
+	// the racing write's version, and the write's own over it
+	if version, pushId := standing(); version != created+2 || !bytes.Equal(pushId, written.PushId.Bytes()) {
 		t.Errorf("the slot stands at %d, not at the write's own over the racing one", version)
 	}
 	for path, want := range map[string]string{"notes/mine.txt": "second", "notes/theirs.txt": "theirs"} {

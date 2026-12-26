@@ -387,6 +387,9 @@ type EvsPlanArgs struct {
 	// read. nil for the plan's own. The files the index writer's hook adds are held to none: each plan's hook reads them
 	// anew.
 	heldPushes map[string][]byte
+	// by path, what the first plan of a write that starts over (EvsWritePathsArgs.insists) found where the write names no
+	// version: a later plan that finds a newer one refuses the write (holdsFound). nil holds none.
+	heldVersions map[string]evsFoundVersion
 }
 
 // A planned push. See the file header.
@@ -458,6 +461,8 @@ type EvsWritePlan struct {
 	// the pushes the write's held versions are held to (EvsPlanArgs.heldPushes), nil on a leg that plans none and once
 	// the write's own paths are planned
 	heldPushes map[string][]byte
+	// the versions of the paths the write names none of (EvsPlanArgs.heldVersions), nil from then on too
+	heldVersions map[string]evsFoundVersion
 	// a git plan's: where its writes' bytes come from, and what the push seals beside its update (evs_push.go's
 	// evsGitPushExtras)
 	blobs     EvsGitBlobSource
@@ -858,7 +863,7 @@ func (self *EvsRepo) planWriteOnce(ctx context.Context, args *EvsPlanArgs) (*Evs
 					Generation: args.Generation, keys: result.keys, floors: map[string]uint64{},
 					slotKeyed: evsRepoSlotKeyed(repo), Tainted: args.Tainted, LimitedUse: args.LimitedUse, AgentId: args.AgentId,
 					refName: args.RefName, repoKind: repo.GetKind(), groupInbox: AclRepoIsInbox(repo),
-					budget: budget, heldPushes: args.heldPushes,
+					budget: budget, heldPushes: args.heldPushes, heldVersions: args.heldVersions,
 				}
 				if err := plan.setRef(head, args.RefName, writerIdentity.SidecarId, rekeyOnly); err != nil {
 					return err
@@ -944,7 +949,7 @@ func (self *EvsRepo) planWriteOnce(ctx context.Context, args *EvsPlanArgs) (*Evs
 		plan.Paths = nil
 		// The hook read the versions its files name for this plan alone, and reads them again for the next (§11.14's
 		// conflict row). Held to the first plan's push, a file another push replaced would refuse every plan after it.
-		plan.heldPushes = nil
+		plan.heldPushes, plan.heldVersions = nil, nil
 		extra := plan.indexWrites
 		plan.indexWrites = nil
 		if 0 < len(extra) {
@@ -1202,6 +1207,9 @@ func (self *EvsRepo) planPath(ctx context.Context, plan *EvsWritePlan, result *e
 			return nil, ErrEvsPathMoved
 		}
 	}
+	if write.IfVersion == nil && write.IfBaseVersion == nil && (stands || !write.Remove) && !plan.holdsFound(write, verified) {
+		return nil, newEvsPlannedConflict([]string{write.Path}, []EvsTokenPath{readPath.current})
+	}
 	if write.Remove {
 		if !stands {
 			return nil, ErrEvsPathAbsent
@@ -1350,6 +1358,42 @@ func (self *EvsWritePlan) holdsPush(write *EvsPathWrite, version uint64, verifie
 		self.heldPushes[write.Path] = pushId
 	}
 	return !ok || bytes.Equal(held, pushId)
+}
+
+// What a plan found at a path: the version that stands there, or the removal's; 0 for neither.
+type evsFoundVersion struct {
+	version uint64
+	stands  bool
+}
+
+// Whether no version came to a path since the write's first plan, of a write that names no version of it: this notes at
+// that plan what it found (EvsPlanArgs.heldVersions). evs refuses a push over a version that came after its plan, and a
+// plan made again would put the write's content over that version all the same, unseen by the caller and, on a
+// versionless path, kept nowhere (§11.7's writers row). A path's versions only rise: where the version found is no more,
+// an import or a site loss took it, and the write is held to what the store in use has. Absent at both is no version.
+func (self *EvsWritePlan) holdsFound(write *EvsPathWrite, verified *EvsVerifiedPath) bool {
+	if self.heldVersions == nil {
+		return true
+	}
+	found := evsFoundVersion{stands: verified.Entry != nil}
+	switch base := self.prefixBases[write.Path]; {
+	case base != nil:
+		found.version = base.version
+	case found.stands:
+		found.version = evsVerifiedNewestVersion(verified)
+	case verified.Removal != nil:
+		found.version = verified.Removal.GetPathVersion()
+	}
+	held, ok := self.heldVersions[write.Path]
+	if !ok || found.version < held.version {
+		self.heldVersions[write.Path] = found
+		delete(self.heldPushes, write.Path)
+		held = found
+	}
+	if held.version < found.version {
+		return !held.stands && !found.stands
+	}
+	return self.holdsPush(write, found.version, verified)
 }
 
 // The push a read's version names (EvsPathWrite.IfPushId), nil where the read showed none.
