@@ -204,7 +204,7 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 **The list** (the only TTL table; I-18):
 
 ```yaml
-# metadata_list.yml v114; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
+# metadata_list.yml v119; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
 # §7.9, §10, §11). v6 adds to v5 (2026-11-04) connect-1's ShareCert, api-6's push-token slot sentinels, api-7's
 # {acl_}q, cascade signers, recovery bindings, restored bindings' recovery windows and orphaned networks, api-13's
 # per-eraser closure counters, evs-1's secret kind and orphans, evs-3's creation block, fence time, deleted flag
@@ -680,6 +680,8 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 # v114, updated 2026-12-26 for the support conversation of a deleted account (DESIGN-COMPUTE.md §28.15). support-1's every
 # message, reply, file and log goes with the account, as its feedback does, not only 180 days after its end. Written, and
 # in no release.
+# v119, updated 2026-12-26 for the address of support (DESIGN-COMPUTE.md §5.4). ext-19 also sees a device whose person or
+# agent has turned to support, since the signed policy names support's address. Written, and in no release.
 # The preamble's Community paragraph now covers Pro without a compute plan too (CO-125).
 # Each row gives service, store (tables, Redis families, object families, logs or memory),
 # sees, why, ttl, and owner: the section that designs the value and states its ttl. Withdrawn rows keep
@@ -1441,8 +1443,8 @@ ext-18:
 ext-19:
   service: the storage and CDN at https://apt.ur.io, which serve URnetwork's public files, the compute policy and its daily tickets among them
   store: external
-  sees: from a device whose person or agent has asked for remote models or a cloud computer, about every 6 hours and when a call finds its ticket or its policy has run out, the address and time of the fetch and which policy version and which day's ticket it asks for; the monitoring's own reads; no account, token, cookie or sidecar id
-  why: a device needs the newest signed policy and a current ticket before any remote work, and trusts their signature and not the host (owner decision 1199; DESIGN-COMPUTE.md §5.4)
+  sees: from a device whose person or agent has asked for remote models or a cloud computer or turned to support, about every 6 hours and when a call finds its ticket or its policy has run out, the address and time of the fetch and which policy version and which day's ticket it asks for; the monitoring's own reads; no account, token, cookie or sidecar id
+  why: a device needs the newest signed policy and a current ticket before any remote work, and the policy's support line before it writes to support, and trusts their signature and not the host (owner decision 1199; DESIGN-COMPUTE.md §5.4)
   ttl: the provider's
   owner: DESIGN-COMPUTE.md §5.4
 compute-1:
