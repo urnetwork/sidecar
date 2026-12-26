@@ -214,7 +214,8 @@ func (self *Sidecar) openStorageMigrationClients(
 		NetworkId: identity.NetworkId, EvsUrl: endpoint.Url, Transport: endpoint.Transport,
 		ServiceToken: endpoint.Token, ForgetServiceToken: endpoint.ForgetToken, PeerAuthenticated: endpoint.PeerAuthenticated,
 		Sign: driver.sign, Identity: driver.identity,
-		Gkm: gkm, Store: evsStore, Settings: self.settings.Evs, Clock: self.clock, Log: self.log,
+		Gkm: gkm, Store: evsStore, TemporaryDirectory: self.instance.temporaryDirectory(),
+		Settings: self.settings.Evs, Clock: self.clock, Log: self.log,
 		Config: func() GkmAuthView {
 			if client := follower.Load(); client != nil && client.ctx.Err() == nil && client.Fork() == nil {
 				if state := client.VerifiedState(); state != nil {

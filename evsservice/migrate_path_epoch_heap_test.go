@@ -44,7 +44,7 @@ func TestMigratePathMapSourceOnlyIndexWorkingSet(t *testing.T) {
 		PathMapSha256: sidecar.EvsPathMapSha256([][]byte{raw}),
 	}
 	heapprobe.Run(t, "source-only path map and move index", func() {
-		checked, err := readMigrationPathMap(t.Context(), cluster, "private/", &sidecar.EvsStatement{Push: push}, testId("stage"), fixture.auth, true)
+		checked, err := readMigrationPathMap(t.Context(), t.TempDir(), cluster, "private/", &sidecar.EvsStatement{Push: push}, testId("stage"), fixture.auth, true)
 		if err != nil || len(checked.parts) != 1 || checked.parts[0].transcript != digest {
 			t.Fatalf("map proof: %v", err)
 		}
@@ -59,7 +59,7 @@ func TestMigratePathMapSourceOnlyIndexWorkingSet(t *testing.T) {
 		}
 		defer object.Body.Close()
 		hasher := sidecar.NewEvsPathMapHasher()
-		_, err = scanCopyMapPart(object, hasher, func(item *sidecar.EvsScannedPathMove) error {
+		_, err = scanCopyMapPart(t.TempDir(), object, hasher, func(item *sidecar.EvsScannedPathMove) error {
 			if err := index.addScanned(t.Context(), item, []uint64{1}); err != nil {
 				return err
 			}

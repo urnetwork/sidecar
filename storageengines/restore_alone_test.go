@@ -9,6 +9,7 @@ import (
 	"errors"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -28,6 +29,8 @@ type testIsland struct {
 	instance  *sidecartest.TestInstance
 	running   *sidecar.Sidecar
 	replica   *sidecar.MemberReplica
+	// what the engines of its open store were given
+	host atomic.Pointer[sidecar.ServiceHost]
 	// what the last look of a wait answered
 	lastErr error
 }
@@ -60,7 +63,11 @@ func newTestIslandOn(t *testing.T, ctx context.Context, net *sidecartest.Net, ne
 				sidecar.ApplyMobileEvsSettings(settings.Evs)
 			}
 			settings.Connect.StorageFs = disk
-			settings.Connect.StorageEngines = New(settings.Storage)
+			engines := New(settings.Storage)
+			settings.Connect.StorageEngines = func(host *sidecar.ServiceHost) (sidecar.HttpEngine, sidecar.HttpEngine, error) {
+				island.host.Store(host)
+				return engines(host)
+			}
 			return settings
 		},
 	})

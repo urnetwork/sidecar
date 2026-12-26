@@ -175,6 +175,8 @@ type StorageServiceArgs struct {
 	Fs StorageFs
 	// <state>, read only when Fs is nil.
 	StateDirectory string
+	// ServiceHost.TemporaryDirectory.
+	TemporaryDirectory string
 	// The host's engines. Required.
 	Engines SidecarStorageEngines
 	// §5.4's Storage settings; nil for the defaults.
@@ -547,6 +549,8 @@ func (self *StorageService) open(args *StorageServiceArgs, storageFs StorageFs) 
 		Push:              self.hints,
 		Clock:             self.clock,
 		Gates:             self.gates,
+
+		TemporaryDirectory: args.TemporaryDirectory,
 	}
 	evs, gkm, err := args.Engines(self.host)
 	if err != nil {
