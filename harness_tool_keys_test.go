@@ -94,3 +94,30 @@ func TestHarnessTurnWideCallKeys(t *testing.T) {
 		}
 	}
 }
+
+// Commands that each begin with a cd to a directory of their own hold only that directory, so the shards of a test run at
+// once. One of the same directory or below it, of the whole workspace, or that names git, comes after (DESIGN-COMPUTE §34.6).
+func TestHarnessDirectoryCommandKeys(t *testing.T) {
+	bash := func(command string) []HarnessToolKey {
+		return harnessCallKeys(&harnessTestTool{name: harnessToolBash}, []byte(`{"command":"`+command+`"}`))
+	}
+	shard := bash("cd client && make check")
+	for _, sample := range []struct {
+		command string
+		waits   bool
+	}{
+		{command: "cd server && make check"},
+		{command: "cd server && ls | tee names.txt"},
+		{command: "cd server && make check && cd ../client", waits: true},
+		{command: "cd client && make check", waits: true},
+		{command: "cd client/ui && make check", waits: true},
+		{command: "make check", waits: true},
+		{command: "cd server && git commit -m Change", waits: true},
+	} {
+		queue := &harnessKeyQueue{}
+		queue.reserveCall(NewId(), shard, "earlier")
+		if later := queue.reserveCall(NewId(), bash(sample.command), "later"); (len(later.earlier) != 0) != sample.waits {
+			t.Errorf("%q waits for %d calls beside a command in client, want a wait %t", sample.command, len(later.earlier), sample.waits)
+		}
+	}
+}

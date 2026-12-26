@@ -76,6 +76,15 @@ func TestHarnessHostsStaleLocalSample(t *testing.T) {
 		lease.completed(false)
 		world.clock.Advance(time.Hour)
 	}
+	// a call already in the queue as the machine slept reads the counters itself
+	queued := work
+	queued.optional, queued.targets = true, []harnessHostTarget{{id: sample.SidecarId}}
+	lease, err := world.harness.reserveHost(t.Context(), queued)
+	if err != nil || lease == nil {
+		t.Fatalf("a call in the queue after the sleep: %+v, %v", lease, err)
+	}
+	lease.completed(false)
+	world.clock.Advance(time.Hour)
 	failure = failed
 	if lease, err := agent.localLease(t.Context(), work); err == nil {
 		t.Fatalf("a machine that stopped answering took work: %+v", lease)
@@ -203,7 +212,15 @@ func TestHarnessHostsWaitShownOnce(t *testing.T) {
 	log := harnessCollect(t, agent)
 	sample := testHarnessHostSample(world.clock, Id{1})
 	sample.Load = .95
-	source := HarnessHostSource{SidecarId: sample.SidecarId, Local: true, Allowed: func(context.Context) bool { return true },
+	// each look the waiting call takes at the host asks first whether it may go there
+	type waiterKey struct{}
+	looked := make(chan struct{}, 64)
+	source := HarnessHostSource{SidecarId: sample.SidecarId, Local: true, Allowed: func(ctx context.Context) bool {
+		if ctx.Value(waiterKey{}) != nil {
+			looked <- struct{}{}
+		}
+		return true
+	},
 		Sample: func(context.Context) (*HarnessHostSample, error) {
 			fresh := sample.clone()
 			fresh.At = world.clock.Now()
@@ -223,7 +240,7 @@ func TestHarnessHostsWaitShownOnce(t *testing.T) {
 	refresh()
 	done := make(chan error, 1)
 	go func() {
-		lease, err := agent.localLease(ctx, harnessHostWork{kind: "read", short: true, bounded: true})
+		lease, err := agent.localLease(context.WithValue(ctx, waiterKey{}, true), harnessHostWork{kind: "read", short: true, bounded: true})
 		lease.close()
 		done <- err
 	}()
@@ -237,8 +254,17 @@ func TestHarnessHostsWaitShownOnce(t *testing.T) {
 	}
 	wait(HarnessWaitPhaseStart, "CPU")
 	for range 5 {
+		for 0 < len(looked) {
+			<-looked
+		}
 		world.clock.Advance(time.Second)
 		refresh()
+		// woken by the sample, it looks again and still waits for the same thing
+		select {
+		case <-looked:
+		case <-ctx.Done():
+			t.Fatal("a sample did not wake the waiting call")
+		}
 	}
 	sample.Available = 0
 	sample.Load = .1

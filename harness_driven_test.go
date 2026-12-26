@@ -899,6 +899,68 @@ func TestHarnessDrivenRefusedBeforeItsProcessStands(t *testing.T) {
 	}
 }
 
+// A container whose program asks something before Exec has answered the process, then reads its input for the answer.
+type harnessDrivenAskingContainer struct {
+	line string
+	id   string
+	// Whether the input was free for an answer while no process stood.
+	early    bool
+	answered chan bool
+}
+
+// Runs a process that ends once it read its answer, or as its input ends.
+func (self *harnessDrivenAskingContainer) Exec(ctx context.Context, spec *EnclaveContainerExec) (EnclaveContainerProcess, error) {
+	life, cancel := context.WithCancel(ctx)
+	process := &harnessDrivenTestProcess{cancel: cancel, done: make(chan struct{})}
+	if _, err := spec.Stdout.Write([]byte(self.line + "\n")); err != nil {
+		cancel()
+		return nil, err
+	}
+	if lock := &spec.Stdout.(*harnessDrivenLines).driven.inputLock; lock.TryLock() {
+		self.early = true
+		lock.Unlock()
+	}
+	input := spec.Stdin.(*os.File)
+	context.AfterFunc(life, func() { input.Close() })
+	go func() {
+		defer close(process.done)
+		defer cancel()
+		lines := bufio.NewReader(input)
+		for {
+			line, err := lines.ReadString('\n')
+			if answered := strings.Contains(line, self.id); answered || err != nil {
+				self.answered <- answered
+				return
+			}
+		}
+	}()
+	return process, nil
+}
+
+// What a harness asks as it starts is answered once its process stands and its input can take the answer.
+func TestHarnessDrivenAnswersWhatItAskedBeforeItsProcessStood(t *testing.T) {
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	for _, c := range []struct {
+		name string
+		line string
+		id   string
+	}{
+		{name: HarnessDrivenClaude, line: `{"type":"control_request","request_id":"asked-early","request":{"subtype":"hook_callback"}}`, id: `"asked-early"`},
+		{name: HarnessDrivenCodex, line: `{"id":986543,"method":"example/unknown","params":{}}`, id: "986543"},
+	} {
+		container := &harnessDrivenAskingContainer{line: c.line, id: c.id, answered: make(chan bool, 1)}
+		// it ends with its answer, before it opens
+		if _, err := world.harness.StartDriven(t.Context(), &HarnessDrivenStart{Name: "stackpack", Harness: c.name, Model: harnessTestModel,
+			Container: container, User: "agent", Home: "/home/agent", Workspace: "/work",
+			Check: func(ctx context.Context) error { return nil }}); err == nil {
+			t.Errorf("%s: a harness that ended was started", c.name)
+		}
+		if answered := <-container.answered; !answered || container.early {
+			t.Errorf("%s: what it asked was answered %t, its input free before it stood %t", c.name, answered, container.early)
+		}
+	}
+}
+
 // A harness that ends by itself fails the turn with its status and closes Done.
 func TestHarnessDrivenEnds(t *testing.T) {
 	world := newHarnessDrivenTestWorld(t, HarnessDrivenCodex, func(message string) []*HarnessDrivenStepForTest {
