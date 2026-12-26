@@ -1,4 +1,4 @@
-//go:build !ios_extension
+//go:build !ios_extension && !sidecar_http
 
 // The old versions of a ref by path (evs_old_versions.go), against the stand-in evs at format 2.
 
@@ -154,6 +154,7 @@ func TestOldVersionsRefusalCodes(t *testing.T) {
 		{err: &EvsError{Quota: &protocol.EvsQuotaRefusal{LimitKey: quotaLimitKeyDropsPerDay}}, code: OldVersionsCodeLimit},
 		{err: &EvsError{Quota: &protocol.EvsQuotaRefusal{LimitKey: "evs_stored_bytes"}}, code: OldVersionsCodeStorageFull},
 		{err: &EvsError{Status: 429, Quota: &protocol.EvsQuotaRefusal{LimitKey: "evs_drop_upload_bytes_per_day", RetryAfterMs: 1000}}, code: OldVersionsCodeLimit},
+		{err: fmt.Errorf("a drop past its day: %w", &EvsError{Status: 429, Quota: &protocol.EvsQuotaRefusal{LimitKey: quotaLimitKeyDropUploadBytesPerDay}}), code: OldVersionsCodeLimit},
 	} {
 		if code := OldVersionsRefusalOf(test.err); code != test.code {
 			t.Errorf("%v: %q, want %q", test.err, code, test.code)
