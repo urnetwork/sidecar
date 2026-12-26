@@ -67,6 +67,22 @@ func (self *Sidecar) PlanMemberSuspension(memberId Id, address string, suspends 
 	return suspension, nil
 }
 
+// Whose access ends or comes back, by the address that the signed policy has for them and not by the page's, the role they
+// hold in the Team, and what they lose.
+func (self *Sidecar) memberSuspensionFacts(shown *MemberSuspension) []*ApprovalLine {
+	return harnessSaveFact(func(facts *harnessSaveFacts) {
+		if shown.Suspends {
+			facts.part(HarnessSaveWordMemberSuspended, "a person's access to the Team ends for now")
+		} else {
+			facts.part(HarnessSaveWordMemberRestored, "a person gets their access to the Team back")
+		}
+		facts.person(self.factsView(), shown.MemberId).role(HarnessSaveFactRole, teamAccessRoleName(shown.Role))
+		if shown.Suspends {
+			facts.word(ApprovalLineDetails, ApprovalLineDetails, HarnessSaveWordAccessEnds, "it ends now, on all their devices, and can be given back")
+		}
+	})
+}
+
 // Ends the access of the person of shown, or gives it back, as its digest names it: the browser's key confirms it, and then
 // ask has the server do it, whose error is the answer. ErrMemberPlanChanged where it is about something else by now, before
 // anything is sent.
@@ -82,7 +98,7 @@ func (self *Sidecar) SuspendMember(ctx context.Context, shown *MemberSuspension,
 	if err := still(); err != nil {
 		return err
 	}
-	if err := self.confirmTeamAct(ctx, []byte("ur member suspension 1 "+digest)); err != nil {
+	if err := self.confirmTeamAct(ctx, []byte("ur member suspension 1 "+digest), func() []*ApprovalLine { return self.memberSuspensionFacts(shown) }); err != nil {
 		return err
 	}
 	// their role or this person's can move while the key is asked

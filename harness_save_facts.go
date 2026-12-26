@@ -91,6 +91,8 @@ const (
 	HarnessSaveWordMemberAdmitted    = "member_admitted"
 	HarnessSaveWordMemberRemoved     = "member_removed"
 	HarnessSaveWordMemberInvited     = "member_invited"
+	HarnessSaveWordMemberSuspended   = "member_suspended"
+	HarnessSaveWordMemberRestored    = "member_restored"
 	HarnessSaveWordRoleChanged       = "role_changed"
 	HarnessSaveWordRightsChanged     = "rights_changed"
 	HarnessSaveWordOwnRolesOn        = "own_roles_on"
@@ -113,6 +115,8 @@ const (
 	HarnessSaveWordShareEnded        = "share_ended"
 	HarnessSaveWordMemoryOn          = "memory_on"
 	HarnessSaveWordApprovalsOn       = "automatic_approvals"
+	// What somebody loses whose access ends for now.
+	HarnessSaveWordAccessEnds = "access_ends"
 	// Nobody can open these files any more, on any device.
 	HarnessSaveWordFilesLost = "files_lost"
 	// Another network that nobody can name yet: whoever has the invite's code.
