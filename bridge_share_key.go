@@ -56,6 +56,8 @@ type BridgeShareKeyStore interface {
 	ReadShareKey(ctx context.Context, name string) ([]byte, error)
 	// The names kept under prefix, sorted.
 	ListShareKeys(ctx context.Context, prefix string) ([]string, error)
+	// Drops the seed kept under name: nil for none.
+	DeleteShareKey(ctx context.Context, name string) error
 }
 
 // A key store over a device's own sealed store (the file's comment).
@@ -114,6 +116,14 @@ func (self *bridgeShareKeyLocalStore) ListShareKeys(ctx context.Context, prefix 
 		names = append(names, entry.Name)
 	}
 	return names, nil
+}
+
+// Drops the seed kept under name.
+func (self *bridgeShareKeyLocalStore) DeleteShareKey(ctx context.Context, name string) error {
+	if err := self.store.Remove(name); err != nil && !errors.Is(err, ErrSidecarStoreAbsent) {
+		return err
+	}
+	return nil
 }
 
 // Tunables of a keyring.
@@ -220,6 +230,11 @@ func (self *BridgeShareKeyring) PublicKey(ctx context.Context, shareId Id) ([]by
 		return nil, err
 	}
 	return bridgeShareSigningPublicKey(seed)
+}
+
+// Drops the share's ShareKey, once the share has ended: nothing certifies a signer for it again.
+func (self *BridgeShareKeyring) Delete(ctx context.Context, shareId Id) error {
+	return self.store.DeleteShareKey(ctx, bridgeShareKeyName(shareId))
 }
 
 // The shares whose ShareKey this device holds, in id order.

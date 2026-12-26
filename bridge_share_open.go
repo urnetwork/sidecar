@@ -166,10 +166,7 @@ func OpenBridgeShareRow(seal *BridgeShareSeal, row *BridgeShareRow, settings *Br
 		TargetTableSha256: BridgeShareTableSha256(row.TargetTable), TargetTableVersion: row.TargetTableVersion,
 		AcceptStatus: row.AcceptStatus,
 	}
-	if err := seal.Open(BridgeShareLabelTargets, Id{}, row.TargetTableVersion, row.TargetTable, opened.Targets); err != nil {
-		return nil, err
-	}
-	if err := CheckBridgeShareTargets(opened.Targets, settings); err != nil {
+	if err := openBridgeShareTargets(seal, row.TargetTable, row.TargetTableVersion, opened.Targets, settings); err != nil {
 		return nil, err
 	}
 	if len(row.AliasTable) == 0 {
@@ -219,6 +216,14 @@ func OpenBridgeShareRow(seal *BridgeShareSeal, row *BridgeShareRow, settings *Br
 		return nil, fmt.Errorf("%w: an accepting side with no status", ErrBridgeShareTableInvalid)
 	}
 	return opened, nil
+}
+
+// Opens a sealed target table into targets, held to its form.
+func openBridgeShareTargets(seal *BridgeShareSeal, table []byte, version uint64, targets *bridge.BridgeShareTargets, settings *BridgeLedgerSettings) error {
+	if err := seal.Open(BridgeShareLabelTargets, Id{}, version, table, targets); err != nil {
+		return err
+	}
+	return CheckBridgeShareTargets(targets, settings)
 }
 
 // Holds a share's row to its grant file's pins and opens it (the file's comment): the file's share, the sharing
@@ -272,6 +277,11 @@ func CheckBridgeShareGrant(grant *bridge.BridgeShareGrant) error {
 		return fmt.Errorf("%w: a grant file's keys", ErrBridgeShareTableInvalid)
 	case grant.GetTargetTableVersion() == 0 || grant.GetAliasTableVersion() == 0:
 		return fmt.Errorf("%w: a grant file's versions", ErrBridgeShareTableInvalid)
+	}
+	if grant.GetBlock() != nil {
+		if block, err := bridgePrefixOf(grant.GetBlock()); err != nil || block.length != 16 {
+			return fmt.Errorf("%w: a grant file's block", ErrBridgeShareTableInvalid)
+		}
 	}
 	return nil
 }

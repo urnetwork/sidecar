@@ -165,7 +165,7 @@ func (self *testBridgeShareWorld) acceptedShare() (Id, Id, []byte, []*bridge.Bri
 		{Index: 1, HostSidecarId: far.Bytes(), HostIdentityPublicKey: hostKey, Prefix: testBridgePrefix(192, 168, 9, 9, 32)},
 	}}
 	code, _, shareId := self.invited(targets)
-	accepted, err := self.filer.AcceptInvite(context.Background(), self.confirmed(), code)
+	accepted, err := testBridgeShareAccept(context.Background(), self.filer, self.confirmed(), code)
 	if err != nil || accepted.Status != BridgeShareAcceptStatusActive {
 		self.t.Fatalf("the accept: %+v, %v", accepted, err)
 	}
