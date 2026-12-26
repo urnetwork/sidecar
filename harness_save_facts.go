@@ -79,6 +79,8 @@ const (
 	HarnessSaveFactLostProjects = "lost_projects"
 	HarnessSaveFactLostVaults   = "lost_vaults"
 	HarnessSaveFactLostOthers   = "lost_others"
+	// What goes for good with an enclave that agents worked in.
+	HarnessSaveFactWorkLost = "work_lost"
 	// How many characters of the value before it aren't there.
 	HarnessSaveFactCut = "characters_cut"
 )
@@ -120,6 +122,8 @@ const (
 	HarnessSaveWordAccessEnds = "access_ends"
 	// Nobody can open these files any more, on any device.
 	HarnessSaveWordFilesLost = "files_lost"
+	// Everything on an enclave's machine, and what its agents haven't pushed.
+	HarnessSaveWordWorkLost = "work_lost"
 	// Another network that nobody can name yet: whoever has the invite's code.
 	HarnessSaveWordCodeHolder = "code_holder"
 	// Every agent of the person.
@@ -879,15 +883,20 @@ func (self *ApprovalApprover) ownRequestFacts(ctx context.Context, request *Stor
 	if !self.sidecar.asksInBrowser() {
 		return nil
 	}
-	facts := (&harnessSaveFacts{}).kind(SidecarActionKind(request.Action.Action.GetKind()))
-	render, _, err := self.render(ctx, request)
-	if err != nil || render == nil {
-		return facts.unread(ApprovalLineDetails).made()
-	}
-	for _, line := range render.pageLines() {
-		if !line.Support && line.Id != ApprovalLineAnswerBy {
-			facts.lines = append(facts.lines, line)
+	kind := SidecarActionKind(request.Action.Action.GetKind())
+	facts := (&harnessSaveFacts{}).kind(kind)
+	if render, _, err := self.render(ctx, request); err != nil || render == nil {
+		facts.unread(ApprovalLineDetails)
+	} else {
+		for _, line := range render.pageLines() {
+			if !line.Support && line.Id != ApprovalLineAnswerBy {
+				facts.lines = append(facts.lines, line)
+			}
 		}
+	}
+	if kind == SidecarActionEnclaveDelete {
+		// the request names an incarnation that was let in, so agents may have worked there, and the page isn't to be trusted to say it
+		facts.word(HarnessSaveFactWorkLost, HarnessSaveFactWorkLost, HarnessSaveWordWorkLost, "everything on its machine, and work that its agents haven't pushed to a repository")
 	}
 	return facts.made()
 }

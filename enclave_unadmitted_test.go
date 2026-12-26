@@ -110,7 +110,7 @@ func TestABrowsersOwnRequestSaysWhatItDoes(t *testing.T) {
 		kind SidecarActionKind
 		says []string
 	}{
-		{kind: SidecarActionEnclaveDelete, says: []string{"act: kind_enclave_delete"}},
+		{kind: SidecarActionEnclaveDelete, says: []string{"act: kind_enclave_delete", "work_lost: work_lost"}},
 		{kind: SidecarActionEnclaveCreate, says: []string{"act: kind_enclave_create", "size: cpu-2", "provider: hippius", "price_per_hour: 120000000"}},
 	} {
 		request := testComputeApprovalRequest(t, testComputeStored(t, test.kind))
@@ -121,8 +121,13 @@ func TestABrowsersOwnRequestSaysWhatItDoes(t *testing.T) {
 				t.Errorf("%d: %q isn't in %q", test.kind, line, got)
 			}
 		}
-		if !slices.ContainsFunc(facts, func(line *ApprovalLine) bool { return line.Id == ApprovalLineEnclave && line.Values[0].Text == "builder" }) {
+		if !slices.ContainsFunc(facts, func(line *ApprovalLine) bool {
+			return line.Id == ApprovalLineEnclave && line.Values[0].Text == "builder"
+		}) {
 			t.Errorf("%d: no line names the enclave: %q", test.kind, got)
+		}
+		if says := slices.ContainsFunc(facts, func(line *ApprovalLine) bool { return line.Id == HarnessSaveFactWorkLost }); says != (test.kind == SidecarActionEnclaveDelete) {
+			t.Errorf("%d: that work is lost is said %v: %q", test.kind, says, got)
 		}
 		if slices.ContainsFunc(facts, func(line *ApprovalLine) bool { return line.Support || line.Id == ApprovalLineAnswerBy }) {
 			t.Errorf("%d: an id or a deadline is among %q", test.kind, got)
