@@ -172,6 +172,67 @@ func TestEnclaveModelRouteWaitsForTheHeadsPolicy(t *testing.T) {
 	}
 }
 
+// The relay an enclave's agents serve asks the same of its own head: a device's call that comes in the moment before the
+// policy waits there for it, and one that comes while the policy stands waits for nothing.
+func TestEnclaveModelRelayWaitsForTheHeadsPolicy(t *testing.T) {
+	fixture := newTestConnectionServiceWorldOf(t, AuthFeatureComputePolicy|AuthFeatureEnclaves)
+	clock, core := &testReadRuleClock{}, fixture.core
+	core.clock = clock
+	admit := func(label string) testConfigDevice {
+		incarnation := fixture.net.incarnation(label)
+		fixture.net.mustPost(fixture.consented, bridge.SignedType_SIGNED_SIDECAR_ADMIT, fixture.net.enclaveAdmission(incarnation, fixture.consented.memberId, testConfigId(label)))
+		entry := fixture.net.entries[len(fixture.net.entries)-1]
+		fixture.apply(fixture.member, entry)
+		fixture.apply(fixture.admission, entry)
+		clock.now = time.UnixMilli(fixture.member.State().TimeMs())
+		return incarnation
+	}
+	enclave := admit("relay")
+	core.identity.SidecarId = enclave.sidecarId
+	engine := NewAclEngine(enclave.sidecarId, &sidecarConfigFollowerAclStates{client: fixture.member}, nil, nil)
+	fixture.replica.follower.aclEngine, fixture.acl.args.Engine = engine, engine
+	fixture.compileACL()
+	core.compute.Store(newSidecarComputeComponents(core, []*sidecarComputeRegistration{
+		newSidecarComputeRegistration(fetchEnclaveComponentName, func(*Sidecar) (*fetchEnclaveComponent, error) {
+			return &fetchEnclaveComponent{installed: &testFetchEnclaveEgress{}}, nil
+		}, nil),
+	}))
+	dispatcher := newTestSubprotocol(t, nil).subprotocol
+	core.generation = &sidecarGeneration{ctx: t.Context(), leg: &sidecarConnectGeneration{subprotocol: dispatcher}}
+	if err := core.StartEnclaveModelRelay(t.Context(), enclave.sidecarId); err != nil {
+		t.Fatal(err)
+	}
+	listener := dispatcher.streams.listeners[enclaveModelTarget]
+	if listener == nil {
+		t.Fatal("the relay listens for no model call")
+	}
+	waits := 0
+	clock.waited = func() {
+		waits += 1
+		if waits == 2 {
+			fixture.compileACL()
+		}
+	}
+	call := func() {
+		t.Helper()
+		// a call that names no company is refused once its device is let through
+		if err := listener.accept(t.Context(), &StreamIncoming{Target: enclaveModelTarget, Peer: &SubprotocolPeerIdentity{
+			SidecarId: fixture.consented.sidecarId, Admission: &AclSidecar{},
+		}}); err == nil {
+			t.Fatal("a call that names no company was served")
+		}
+	}
+	call()
+	if waits != 0 {
+		t.Fatalf("a call beside a policy that stands waited %d times", waits)
+	}
+	admit("more agents")
+	call()
+	if waits != 2 {
+		t.Fatalf("a call was judged after %d waits, before the policy of its head was installed", waits)
+	}
+}
+
 // A launch reviewed between any member's statement and the policy compiled from it is judged by that policy, once it is
 // there, and not refused for the moment between (ENC-4). What the policy says of it stands.
 func TestEnclaveLaunchIsJudgedByTheHeadsPolicy(t *testing.T) {

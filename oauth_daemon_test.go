@@ -1725,3 +1725,47 @@ func TestSettledConnectionReadEnds(t *testing.T) {
 		t.Fatal("a held device was read once")
 	}
 }
+
+// A clock whose first wait ends once change has been made: what a read waits for comes with the wait itself.
+type testConnectionWaitClock struct {
+	Clock
+	now    time.Time
+	waits  int
+	change func()
+}
+
+func (self *testConnectionWaitClock) Now() time.Time {
+	return self.now
+}
+
+func (self *testConnectionWaitClock) After(timeout time.Duration) <-chan time.Time {
+	self.waits += 1
+	self.now = self.now.Add(timeout)
+	if change := self.change; change != nil {
+		self.change = nil
+		change()
+	}
+	ended := make(chan time.Time, 1)
+	ended <- self.now
+	return ended
+}
+
+// The service component a Sidecar runs tells a policy that is being installed from none, so its agents' calls wait for
+// the one a statement has just moved.
+func TestSidecarServiceComponentWaitsForAnInstallingPolicy(t *testing.T) {
+	fixture := newTestConnectionServiceWorld(t)
+	fixture.offer(1, testConnectionServiceDefinitions())
+	clock := &testConnectionWaitClock{Clock: RealClock{}, now: testAttestNow, change: fixture.compileACL}
+	fixture.core.clock = clock
+	component, err := newSidecarServiceComponent(fixture.core)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer component.close()
+	entry := fixture.extend(`{"services":["alpha"]}`)
+	fixture.apply(fixture.member, entry)
+	fixture.apply(fixture.admission, entry)
+	if view, connect, err := component.connectPolicy(t.Context(), false); err != nil || view == nil || connect == nil || clock.waits != 1 {
+		t.Fatalf("a call beside a statement was judged by %v after %d waits: %v", connect, clock.waits, err)
+	}
+}
