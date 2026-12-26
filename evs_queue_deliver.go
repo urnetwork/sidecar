@@ -73,9 +73,6 @@ const (
 	evsQueueStatementSealBound = 30 * time.Minute
 )
 
-// The code a change ends refused with past QueueFailureCount failures that gave no final answer.
-const EvsQueueCodeFailed = "EVS_QUEUE_FAILED"
-
 // A change's delivery begins (§22.4), keyed by its queue_id.
 const evsQueueBarrierDeliver = "evs.queue.deliver"
 

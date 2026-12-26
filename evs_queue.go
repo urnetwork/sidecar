@@ -117,6 +117,8 @@ const (
 	EvsQueueCodeBase = "EVS_QUEUE_BASE"
 	// A write this device refused for good on its inputs.
 	EvsQueueCodeInvalid = "EVS_QUEUE_INVALID"
+	// A change that ends refused past QueueFailureCount failures that gave no final answer.
+	EvsQueueCodeFailed = "EVS_QUEUE_FAILED"
 	// A deposit whose saved request evs no longer answers: it may have landed, and is never sealed again
 	// (evs_deposit.go's queue row).
 	EvsQueueCodeUncertain = "EVS_QUEUE_UNCERTAIN"
