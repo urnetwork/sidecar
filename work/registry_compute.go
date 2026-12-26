@@ -15,7 +15,7 @@
 //	compute_reconcile         GAMMA  MG-C2  daily at 04:00 UTC, web search's part with §10.7's
 //	compute_search_tickets    SRCH   MG-C1  every minute
 //	compute_search_purge      SRCH   MG-C1  every 5 minutes
-//	compute_direct_settle     INFER  MG-C1  every minute
+//	compute_direct_settle     INFER  MG-C1  every minute once installed, where a provider is called directly
 //	compute_search_outcomes   SRCH   MG-C2  hourly
 //	compute_suspend           BAL    MG-C1  every minute
 //	compute_promo_lapse       BAL    MG-C1  hourly
@@ -224,6 +224,11 @@ func ComputeJobDesign(settings *ComputeJobSettings) []*ComputeJob {
 	if deps := computeJobDeps.Load(); deps == nil || deps.ProviderBalanceRun == nil {
 		balance.Cadence = ComputeJobCadenceQueued
 	}
+	// direct calls are settled where the host installed the run, which it does where a provider is called directly
+	directSettle := every(ComputeJobDirectSettle, computeJobOwnerInfer, ComputeJobGroupLedger, settings.DirectSettleInterval)
+	if installed := computeDirectSettleRun.Load(); installed == nil || *installed == nil {
+		directSettle.Cadence = ComputeJobCadenceQueued
+	}
 	// the hosted store's hourly charge runs where the host gave its sample, and is bound everywhere else
 	storage := every(ComputeJobStorage, computeJobOwnerBal, ComputeJobGroupLedger, ledger.StorageChargeInterval)
 	if deps := computeJobDeps.Load(); deps == nil || deps.StorageSampler == nil {
@@ -242,7 +247,7 @@ func ComputeJobDesign(settings *ComputeJobSettings) []*ComputeJob {
 		daily(ComputeJobReconcile, computeJobOwnerGamma, ComputeJobGroupProviders, settings.ReconcileTimeOfDay),
 		every(ComputeJobSearchTickets, computeJobOwnerSrch, ComputeJobGroupLedger, settings.SearchTicketsInterval),
 		every(ComputeJobSearchPurge, computeJobOwnerSrch, ComputeJobGroupLedger, settings.SearchPurgeInterval),
-		every(ComputeJobDirectSettle, computeJobOwnerInfer, ComputeJobGroupLedger, settings.DirectSettleInterval),
+		directSettle,
 		every(ComputeJobSearchOutcomes, computeJobOwnerSrch, ComputeJobGroupProviders, settings.SearchOutcomesInterval),
 		every(ComputeJobSuspend, computeJobOwnerBal, ComputeJobGroupLedger, ledger.SuspendInterval),
 		every(ComputeJobPromoLapse, computeJobOwnerBal, ComputeJobGroupLedger, ledger.PromoLapseInterval),
