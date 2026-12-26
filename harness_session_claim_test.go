@@ -1084,6 +1084,19 @@ func TestSessionClaimMakesTheFirstVault(t *testing.T) {
 	}
 }
 
+// The device's own Harness makes that vault: without it the first session of a member with none could take no claim.
+func TestSessionClaimOfADeviceMakesItsVault(t *testing.T) {
+	device, _, _ := newIdentityTestSidecar(t)
+	component, err := newSidecarHarness(device)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer component.close()
+	if claims := component.harness.sessionClaims; claims == nil || claims.makeVault == nil {
+		t.Fatalf("the device's Harness claims its sessions by %+v, which makes no first vault", claims)
+	}
+}
+
 // A daemon files no vault without its person's yes, so a first session it starts says what is missing and how to get it,
 // not only that no claim could be taken.
 func TestSessionClaimSaysThatNoVaultStands(t *testing.T) {

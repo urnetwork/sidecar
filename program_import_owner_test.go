@@ -240,6 +240,17 @@ func TestProgramImportShownAfterRemoval(t *testing.T) {
 		rows[0].Reference.Fields.Commit != strings.Repeat("d", 40) {
 		t.Fatalf("removed row %+v, %v", rows, err)
 	}
+	// the daemon answers ur import show with the same row
+	methods := programPackDaemonMethods(func(context.Context, *DaemonCall) bool { return false }, func(*DaemonCall, string) (*ProgramSettings, error) { return settings, nil })
+	index := slices.IndexFunc(methods, func(method *DaemonMethod) bool { return method.Name == DaemonMethodPackList })
+	params, err := json.Marshal(&ProgramPackRequest{Input: name})
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer, err := methods[index].Handler(t.Context(), &DaemonCall{Hello: &DaemonHello{Mode: DaemonModeControl}, Params: params})
+	if answered, _ := answer.([]*ProgramImportProgress); err != nil || len(answered) != 1 || answered[0].Phase != "removed" || answered[0].Reference.Fields.Commit != strings.Repeat("d", 40) {
+		t.Fatalf("the daemon's answer on the removed import: %+v, %v", answer, err)
+	}
 	if rows, err := settings.ShownPacks(t.Context(), ""); err != nil || len(rows) != 0 {
 		t.Fatalf("the installed list holds a removed row: %+v, %v", rows, err)
 	}

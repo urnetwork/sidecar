@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -137,6 +138,53 @@ func TestAnExportComesInRightAfterARestart(t *testing.T) {
 	phone.expectRestored("imported", StorageRestoredWords)
 	if inUse := phone.inUse(); inUse.Mode != StorageModeNetwork || inUse.HolderId == nil || *inUse.HolderId != nasId {
 		t.Fatalf("the phone uses %+v", inUse)
+	}
+}
+
+// The authority of a config follower that stands as its verified state is first asked for, its own first read of the
+// store in use (SidecarConfigFollower.anchor) just before that.
+type storageRestoreTestFollower struct {
+	*storageJoinTestAuthority
+	sidecar *Sidecar
+	stood   atomic.Bool
+}
+
+func (self *storageRestoreTestFollower) configVerifiedState() *ConfigState {
+	if self.stood.CompareAndSwap(false, true) {
+		self.sidecar.RefreshCurrentStore()
+	}
+	return self.storageJoinTestAuthority.configVerifiedState()
+}
+
+// Words typed right after a restart open the import beside the start of this device's config follower, which reads the
+// store in use for the first time, and stands, between any two of their steps. The import's repos go to the network's
+// store all the same, and not to a ref that names no holder, which is the hosted store.
+func TestAnImportGoesToTheStoreInUseAsTheFollowerStands(t *testing.T) {
+	loss := newStorageRestoreTestLoss(t)
+	nasId := NewId()
+	phone := newStorageRestoreTestPhoneAt(t, loss, &nasId)
+	if err := phone.importExport(t.Context(), loss.folder); err != nil {
+		t.Fatal(err)
+	}
+	phone.reopen()
+	follower := &storageRestoreTestFollower{
+		storageJoinTestAuthority: &storageJoinTestAuthority{testActAuthority: newTestActAuthority(), state: phone.own.log.State()},
+		sidecar:                  phone.sidecar,
+	}
+	phone.sidecar.setAuthority(follower)
+	if inUse, initialized := phone.sidecar.storageJoinInUse(); initialized || follower.stood.Load() {
+		t.Fatalf("the start read the store in use: %+v", inUse)
+	}
+	destination, err := phone.sidecar.importDestination()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, initialized := phone.sidecar.storageJoinInUse(); !initialized || !follower.stood.Load() {
+		t.Fatal("the follower did not stand beside the words")
+	}
+	want := StorageStoreRef{Mode: StorageModeNetwork, HolderId: &nasId, GenesisSha256: storageJoinTestGenesis(phone.own)}
+	if !storageMoveSameRef(destination, want) {
+		t.Fatalf("the import's repos go to %+v, want %+v", destination, want)
 	}
 }
 

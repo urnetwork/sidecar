@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -239,5 +240,32 @@ func TestHarnessChildThreadsOfAClosedCopy(t *testing.T) {
 		if len(open) != variant.want {
 			t.Errorf("%s: the review holds %q, want %d", variant.name, open, variant.want)
 		}
+	}
+}
+
+// A thread log whose versions cannot be read.
+type threadTestLostLog struct {
+	*threadTestLog
+}
+
+// See threadVersionLog.
+func (self *threadTestLostLog) read(context.Context, *ThreadSettings) (map[Id]*ThreadVersion, error, error) {
+	return nil, nil, errors.New("the log cannot be read")
+}
+
+// What a child left and no thread holds is told in this device's log by the child. A repository's folder is what its person
+// calls it, which no log keeps (I-13).
+func TestHarnessChildThreadsNotFiledAreLoggedByTheChild(t *testing.T) {
+	test := newHarnessThreadTestWorld(t, false)
+	log := &testApprovalLogger{}
+	_, versions := newThreadTestStore(nil)
+	test.world.harness.log, test.world.harness.threads.store = log, newThreadStoreOn(&threadTestLostLog{threadTestLog: versions}, nil, nil)
+	agent := test.agent.(*harnessAgent)
+	left := &harnessChildThreads{child: agent, runId: agent.run.Id(), findings: []*Thread{{
+		Title: "The cache", What: ThreadWhatUnpushed, Where: ThreadWhere{Repository: test.clone},
+	}}}
+	agent.fileChildThreads(t.Context(), []*harnessChildThreads{left}, nil)
+	if text := log.all(); !strings.Contains(text, "did not file what child "+agent.Id().String()) || strings.Contains(text, filepath.Base(filepath.Dir(test.clone))) {
+		t.Fatalf("the log says %q", text)
 	}
 }

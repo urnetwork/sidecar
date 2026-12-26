@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -317,6 +318,47 @@ func TestFileFindLead(t *testing.T) {
 		}
 		if strong := settings.CardLeadTierCount <= out.lead; strong != c.strong {
 			t.Errorf("%s in %q leads by %d", c.query, c.names, out.lead)
+		}
+	}
+}
+
+// The words typed in a session show the one strong match's card alone and count the rest. Its list of names shows every
+// match, and so do words that two files match alike.
+func TestFileCardsShowOneStrongMatchAlone(t *testing.T) {
+	core, workspace, agentId := testFileEditorHost(t)
+	write := func(names ...string) {
+		t.Helper()
+		for _, name := range names {
+			if _, err := workspace.WriteFile(name, []byte("words")); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	write("letters/about the attic.md", "notes/attic.md")
+	for _, c := range []struct {
+		what      string
+		namesOnly bool
+		beside    string
+		cards     []string
+		more      int
+	}{
+		{what: "one strong match", cards: []string{"notes/attic.md"}, more: 1},
+		{what: "the list of names", namesOnly: true, cards: []string{"notes/attic.md", "letters/about the attic.md"}},
+		{what: "two that match alike", beside: "work/attic.md", cards: []string{"work/attic.md", "notes/attic.md", "letters/about the attic.md"}},
+	} {
+		if c.beside != "" {
+			write(c.beside)
+		}
+		result, err := core.fileCards(t.Context(), FileOpenArgs{AgentId: agentId.String(), Query: "attic", NamesOnly: c.namesOnly}, true)
+		if err != nil {
+			t.Fatalf("%s: %v", c.what, err)
+		}
+		paths := []string{}
+		for _, card := range result.Cards {
+			paths = append(paths, card.Path)
+		}
+		if !slices.Equal(paths, c.cards) || result.More != c.more {
+			t.Errorf("%s shows %q and %d more, not %q and %d", c.what, paths, result.More, c.cards, c.more)
 		}
 	}
 }

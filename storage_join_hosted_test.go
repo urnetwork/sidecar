@@ -42,6 +42,56 @@ func (self *storageJoinTestDevice) serveHosted(store *storageJoinTestStore) {
 	self.sidecar.sidecarApi = api
 }
 
+// An island is the first of its network's stores to move up only where the listeners name no network store of another
+// device's: its own move is not offered before a list ran, and it is in the pass whose list named none (§11.13.1's
+// upgrade row; HOME-7).
+func TestAnIslandOffersItsMoveUpOnceAListNamedNoNetworkStore(t *testing.T) {
+	for _, beside := range []bool{false, true} {
+		world := newStorageJoinTestWorld(t)
+		island := newStorageJoinTestNet(t, "joined network", "joining phone")
+		island.createRepo("notes")
+		joiner := island.owner
+		joiner.memberId = world.net.ownerMemberId
+		device := newStorageJoinTestDeviceWith(t, world.net.networkId, joiner, &QuotaLimits{Tier: "pro"})
+		if err := device.sidecar.TrustFirstUse(storageJoinTestGenesis(island)); err != nil {
+			t.Fatal(err)
+		}
+		device.sidecar.leg = &sidecarConnectLeg{sidecar: device.sidecar, components: []SidecarComponent{newTestStorageComponent(t, device.sidecar, false)}}
+		tracker := device.sidecar.storeTracker()
+		tracker.stateLock.Lock()
+		tracker.inUse = StorageStoreRef{Mode: StorageModeIsland, HolderId: &joiner.sidecarId, GenesisSha256: storageJoinTestGenesis(island)}
+		tracker.initialized, tracker.provisional = true, false
+		tracker.stateLock.Unlock()
+		device.ownIsland(island)
+		hosted := newStorageJoinTestStore(world.net)
+		hosted.refuse(&ConfigSequencerError{Status: http.StatusConflict, Code: storageLogLocalCode, Err: errors.New("no hosted log")})
+		device.serveHosted(hosted)
+		offers := func(step string, want int) {
+			t.Helper()
+			migrations, err := device.sidecar.StorageMigrations().List()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(migrations) != want || want != 0 && (migrations[0].Reason != SidecarMigrationUpgrade || !migrations[0].Whole) {
+				t.Fatalf("%s, beside a network store %t: the island offers %+v", step, beside, migrations)
+			}
+		}
+
+		// a limits answer before any list
+		if _, err := device.sidecar.ProposeStorageMoves(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		offers("before a list", 0)
+		want := 1
+		if beside {
+			device.listing.set(storageJoinTestEntry(world.holder, SocketStoreAppModeNetwork, storageJoinTestGenesis(world.net)))
+			want = 0
+		}
+		device.pass()
+		offers("in the pass that listed", want)
+	}
+}
+
 // HOME-7's second store (§7.9's join, merge and upgrade rows; D-EVS-80): the NAS's log is the hosted one, and a phone
 // that keeps an island of its own joins it only once its person compared the number and a device there admitted it. Its
 // island's repos then wait as a merge into the hosted store, in place of the whole move up api could no longer take, and

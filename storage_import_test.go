@@ -12,6 +12,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -188,6 +189,61 @@ func TestStorageImportRestoresEntryStates(t *testing.T) {
 	storageExportTestPut(t, other, entryKey(2, "/aa"), []byte("entry "+entryKey(2, "/aa")))
 	if written, err := offer.RestoreInto(ctx, other); !errors.Is(err, sidecar.ErrStorageMigrationIncomplete) || written != 0 {
 		t.Fatalf("a restore over an entry with no state wrote %d objects: %v", written, err)
+	}
+}
+
+// An export's folder that runs opened before each file it opens.
+type storageImportTestFolder struct {
+	sidecar.StorageFolder
+	opened func()
+}
+
+func (self *storageImportTestFolder) OpenFile(name string) (io.ReadCloser, int64, error) {
+	self.opened()
+	return self.StorageFolder.OpenFile(name)
+}
+
+// An entry with the export's bytes and another state that comes to the destination once the restore writes ends it, as one
+// that stood there before does.
+func TestStorageImportStopsAtAnotherEntryStateMadeMeanwhile(t *testing.T) {
+	ctx := t.Context()
+	store := newStorageExportTestStore(t)
+	entryKey := storageImportTestSources(t, store)
+	cluster, err := store.backend.BlobStore().FirstCluster()
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := entryKey(2, "/aa")
+	content := []byte("entry " + key)
+	options := &sidecar.BlobPutOptions{Metadata: map[string]string{sidecar.EvsEntryStateMetadataKey: "removed"}}
+	if _, err := cluster.PutIfNoneMatch(ctx, key, content, options); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	if _, err := store.export(t, root, 0); err != nil {
+		t.Fatal(err)
+	}
+	directory, err := sidecar.NewStorageDirFolder(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	folder := &storageImportTestFolder{StorageFolder: directory, opened: func() {}}
+	offer, err := sidecar.ImportStorageCheck(ctx, folder, &sidecar.StorageExportCheck{NetworkId: store.networkId},
+		&sidecar.StorageExportSettings{PageCount: 3, CopyByteCount: 1024})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(offer.Reader.Close)
+	destination := newStorageExportTestBackend(t, store.clock, nil)
+	madeCount := 0
+	folder.opened = func() {
+		if madeCount == 0 {
+			storageExportTestPut(t, destination, key, content)
+		}
+		madeCount += 1
+	}
+	if _, err := offer.RestoreInto(ctx, destination); !errors.Is(err, sidecar.ErrStorageMigrationIncomplete) || madeCount == 0 {
+		t.Fatalf("a restore beside an entry with no state, %d files opened: %v", madeCount, err)
 	}
 }
 

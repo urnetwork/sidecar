@@ -208,37 +208,44 @@ func (self *sessionClaimVault) failure(ctx context.Context, endpoint *evsHttpEnd
 // Reads one fresh verified version. Unknown fields, duplicate fields and
 // noncanonical encodings are refused rather than treating the file as absent.
 func (self *sessionClaimVault) read(ctx context.Context, runId Id, settings *HarnessSettings) (*sessionClaim, uint64, error) {
+	claim, version, _, err := self.readWithBreak(ctx, runId, settings)
+	return claim, version, err
+}
+
+// read, and for how long at least the store has taken this network's writes without a break, 0 where it gave no claim or
+// did not say (EvsFileInfo.takesWritesMs).
+func (self *sessionClaimVault) readWithBreak(ctx context.Context, runId Id, settings *HarnessSettings) (*sessionClaim, uint64, uint64, error) {
 	ctx, endpoint := self.repo.Client().http.withQueueEndpoint(ctx)
 	if runId == (Id{}) || !self.current(false) || settings.SessionClaimByteCount <= 0 {
-		return nil, 0, ErrSessionClaimUnavailable
+		return nil, 0, 0, ErrSessionClaimUnavailable
 	}
 	buffer := &approvalNoticeBuffer{limit: settings.SessionClaimByteCount}
 	info, err := self.repo.ReadHead(ctx, &EvsReadArgs{Path: self.path(runId), Fresh: true, NoWait: true, MaxByteCount: int64(settings.SessionClaimByteCount)}, buffer)
 	if !self.current(false) {
-		return nil, 0, ErrSessionClaimUnavailable
+		return nil, 0, 0, ErrSessionClaimUnavailable
 	}
 	if ctx.Err() == nil && errors.Is(err, ErrEvsPathAbsent) {
-		return nil, 0, nil
+		return nil, 0, 0, nil
 	}
 	if ctx.Err() != nil || err != nil {
-		return nil, 0, self.failure(ctx, endpoint, err)
+		return nil, 0, 0, self.failure(ctx, endpoint, err)
 	}
 	if info != nil && info.Offline != nil {
 		// this device's copy, which can't say who holds the session now
-		return nil, 0, errSessionClaimStoreAway
+		return nil, 0, 0, errSessionClaimStoreAway
 	}
 	var claim sessionClaim
 	if info == nil || info.Version == 0 || info.IgnoredAbove != 0 || info.RuleState != "" || info.Drop != nil || len(buffer.data) > settings.SessionClaimByteCount ||
 		json.Unmarshal(buffer.data, &claim) != nil || claim.Format != 1 || claim.RunId != runId ||
 		claim.Holder == (Id{}) || claim.Holder != info.SignerSidecarId || claim.LeaseId == (Id{}) ||
 		claim.DurationMillis <= 0 || claim.DurationMillis > settings.SessionClaimMaxDuration.Milliseconds() {
-		return nil, 0, ErrSessionClaimUnavailable
+		return nil, 0, 0, ErrSessionClaimUnavailable
 	}
 	canonical, err := json.Marshal(&claim)
 	if err != nil || !bytes.Equal(canonical, buffer.data) {
-		return nil, 0, ErrSessionClaimUnavailable
+		return nil, 0, 0, ErrSessionClaimUnavailable
 	}
-	return &claim, info.Version, nil
+	return &claim, info.Version, info.takesWritesMs, nil
 }
 
 // Each attempt and each response belong to the selected store. A later
@@ -327,8 +334,9 @@ func (self *sessionClaimVault) writePath(ctx context.Context, path string, conte
 // can establish expiry. Forgetting an observation merely starts a new wait.
 // While the store's holder is away no harness can renew, so the time before
 // it came back counts for nothing. Neither can one while the store is
-// read-only until the network pays, and no read tells that: the term counts
-// from a write of this device's own that the store took.
+// read-only until the network pays: the term counts from a write of this
+// device's own that the store took, and from the end of a read-only period
+// that began after it, which the store's answer to the read tells.
 type sessionClaimObservation struct {
 	attached   bool
 	enrollment *Id
@@ -340,6 +348,8 @@ type sessionClaimObservation struct {
 	since      time.Time
 	// when the store had taken a write of this device's since then, zero while none shows that it takes them
 	writable time.Time
+	// since when it has taken writes without a break, by its answer to the last read, zero where an older store says nothing
+	takesWritesSince time.Time
 }
 
 // A single harness shares its observation history with its session views.
@@ -424,8 +434,8 @@ func (self *harnessSessionClaims) forget(runId Id) {
 
 // Reads a fresh claim, remembering only an uninterrupted version.
 func (self *harnessSessionClaims) observe(ctx context.Context, vault *sessionClaimVault, runId Id) (Id, uint64, error) {
-	moved := vault.moved()
-	claim, version, err := vault.read(ctx, runId, self.settings)
+	moved, begun := vault.moved(), self.clock.Now()
+	claim, version, takesWritesMs, err := vault.readWithBreak(ctx, runId, self.settings)
 	if err != nil {
 		// a store that answered took renewals too, so a read that others overtook leaves the wait as it was
 		if !errors.Is(err, errSessionClaimOvertaken) {
@@ -434,6 +444,13 @@ func (self *harnessSessionClaims) observe(ctx context.Context, vault *sessionCla
 		return Id{}, 0, err
 	}
 	now, writes := self.clock.Now(), vault.current(true)
+	var takesWritesSince time.Time
+	if takesWritesMs != 0 {
+		// an elapsed time, so no two clocks are compared. Counted back from after the answer, it is never too early, and
+		// one longer than any claim's term says no more than that
+		elapsed := min(takesWritesMs, uint64(self.settings.SessionClaimMaxDuration.Milliseconds()))
+		takesWritesSince = now.Add(-time.Duration(elapsed) * time.Millisecond)
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if claim == nil || claim.Released {
@@ -449,12 +466,19 @@ func (self *harnessSessionClaims) observe(ctx context.Context, vault *sessionCla
 	}
 	if ok && !interrupted && seen.attached == (vault.attached != nil) && seen.enrollment == vault.enrollment && seen.swapped == vault.swapped && seen.vaultId == vault.repo.RepoId() &&
 		seen.version == version && seen.claim == *claim && !now.Before(seen.since) {
+		seen.takesWritesSince = takesWritesSince
+		if takesWritesMs == 1 {
+			// the store refuses writes now, or did just now: only another write of this device's shows that it takes them
+			seen.writable = time.Time{}
+		}
+		self.observations[runId] = seen
 		since := seen.writable
 		if !writes {
 			// a device that may not write here can take no session, and only shows who holds this one
 			since = seen.since
 		}
-		if !since.IsZero() && now.Sub(since) >= seen.term() {
+		// the term has to have passed before the store answered, which says nothing of what it refuses from then on
+		if !since.IsZero() && seen.left(since, begun) <= 0 {
 			return Id{}, version, nil
 		}
 	} else if self.settings.SessionClaimObservationCount > 0 {
@@ -472,7 +496,7 @@ func (self *harnessSessionClaims) observe(ctx context.Context, vault *sessionCla
 		}
 		self.observations[runId] = sessionClaimObservation{
 			attached: vault.attached != nil, enrollment: vault.enrollment, swapped: vault.swapped, moved: moved, vaultId: vault.repo.RepoId(),
-			version: version, claim: *claim, since: now,
+			version: version, claim: *claim, since: now, takesWritesSince: takesWritesSince,
 		}
 	}
 	return claim.Holder, version, nil
@@ -481,6 +505,15 @@ func (self *harnessSessionClaims) observe(ctx context.Context, vault *sessionCla
 // How long a device that waits must see the claim unchanged.
 func (self *sessionClaimObservation) term() time.Duration {
 	return time.Duration(self.claim.DurationMillis) * time.Millisecond
+}
+
+// What is left at now of a wait that counts from since, or from the end of the store's last read-only period where that
+// is later.
+func (self *sessionClaimObservation) left(since time.Time, now time.Time) time.Duration {
+	if since.Before(self.takesWritesSince) {
+		since = self.takesWritesSince
+	}
+	return self.term() - now.Sub(since)
 }
 
 // Has this device's wait for each of these sessions count from now on, where none counts yet: one small write shows that
@@ -529,6 +562,25 @@ func (self *harnessSessionClaims) wrote(vault *sessionClaimVault, err error) {
 		}
 		self.observations[runId] = seen
 	}
+}
+
+// How long until none of these sessions' claims can still be its holder's, by what this device last saw of them. That is
+// a term from the first look at a claim, and later where the store was read-only since.
+func (self *harnessSessionClaims) waitsLeft(runIds ...Id) time.Duration {
+	now := self.clock.Now()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	longest := time.Duration(0)
+	for _, runId := range runIds {
+		left := self.settings.SessionClaimDuration
+		if seen, ok := self.observations[runId]; ok && seen.writable.IsZero() {
+			left = seen.term()
+		} else if ok {
+			left = seen.left(seen.writable, now)
+		}
+		longest = max(longest, left)
+	}
+	return longest
 }
 
 // Whether this device has seen the session's claim unchanged for its term, whatever the store took meanwhile.

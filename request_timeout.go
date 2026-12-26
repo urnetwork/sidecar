@@ -26,7 +26,8 @@ type requestTimeoutContext struct {
 }
 
 // ctx, ended with context.DeadlineExceeded once timeout of the request's own work passed on clock, nil for the real
-// one. The answered function ends it and lets its timer go, as context.WithTimeout's does.
+// one, and at once where timeout leaves none. The answered function ends it and lets its timer go, as
+// context.WithTimeout's does.
 func WithRequestTimeout(ctx context.Context, clock Clock, timeout time.Duration) (context.Context, context.CancelFunc) {
 	request := &requestTimeoutContext{done: make(chan struct{})}
 	request.Context = withRequestPause(ctx, func() func() {
@@ -47,6 +48,8 @@ func WithRequestTimeout(ctx context.Context, clock Clock, timeout time.Duration)
 	})
 	if err := ctx.Err(); err != nil {
 		request.end(err)
+	} else if timeout <= 0 {
+		request.end(context.DeadlineExceeded)
 	}
 	return request, func() {
 		stop()
@@ -84,8 +87,13 @@ func (self *requestTimeoutContext) Done() <-chan struct{} {
 	return self.done
 }
 
-// See context.Context.
+// See context.Context. The end of the context this one is made from is this one's at once, as with context.WithTimeout,
+// though the call that tells it (context.AfterFunc) may still be on its way: whoever closed that context and asks here
+// before an answer is handed on would hand it on otherwise.
 func (self *requestTimeoutContext) Err() error {
+	if err := self.Context.Err(); err != nil {
+		self.end(err)
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.err

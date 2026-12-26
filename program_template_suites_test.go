@@ -225,6 +225,112 @@ func TestTemplateGateSaysWhatItCouldNotCompare(t *testing.T) {
 	}
 }
 
+// A base whose suite passes without a test is no broken one: what a change skips there counts against it, with no word on
+// tests that could not be compared.
+func TestTemplateGateHoldsTheFirstTestsOfARepository(t *testing.T) {
+	base, change := map[string]string{"results.txt": ""}, map[string]string{"results.txt": "pass TestAdd\nskip TestSlow\n"}
+	output, passed := newTemplateTestGate(t, base, change).run(t, templateTestGoCheck(), "go", templateTestGoTool, "GITHUB_BASE_REF=main")
+	if passed || strings.Contains(output, "::warning") || !strings.Contains(output, "skipped: acme/store.TestSlow\n") {
+		t.Fatalf("a base without a test: passed %v with %s", passed, output)
+	}
+}
+
+// A report the base has committed is not its suite's word: one whose suite can't start tells no test, whatever the report
+// says of tests that are gone since.
+func TestTemplateGateReadsNoReportTheBaseCommitted(t *testing.T) {
+	report := func(name string) string {
+		return `<?xml version="1.0"?><testsuites><testsuite name="pytest"><testcase classname="tests.test_store" name="` + name + `" time="0.1"/></testsuite></testsuites>` + "\n"
+	}
+	check := ProgramTemplateCheck{Tool: "pytest", Reader: "junit", Command: []string{"uv", "run", "--locked", "pytest", "--junitxml=tests.xml"}, Whole: true, Holds: true}
+	tool := `case "$*" in
+*randomly*) exit 0 ;;
+esac
+if [ "$(cat python.txt)" = 3.15 ]; then echo "no interpreter for 3.15" >&2; exit 2; fi
+cp report.xml tests.xml`
+	base := map[string]string{"python.txt": "3.15\n", "tests.xml": report("test_gone"), "report.xml": report("test_add")}
+	output, passed := newTemplateTestGate(t, base, map[string]string{"python.txt": "3.14\n"}).run(t, check, "uv", tool, "GITHUB_BASE_REF=main")
+	if !passed || strings.Contains(output, "test_gone") || !strings.Contains(output, "::warning title=ur-gate::uv run --locked pytest --junitxml=tests.xml ended with 2 on the branch this goes to and told no test") {
+		t.Fatalf("a base that can't start, with a report of its own: passed %v with %s", passed, output)
+	}
+}
+
+// vitest --reporter=json as the checkout's report.json says it, each @ the checkout's own path. It runs under the packages
+// of its own lockfile alone, where it has one.
+const templateTestVitestTool = `case "$*" in
+*--sequence.shuffle*) exit 0 ;;
+esac
+if [ -f package-lock.json ] && ! cmp -s node_modules/lock package-lock.json; then echo "packages of another lockfile" >&2; exit 1; fi
+sed "s|@|$(pwd -P)|" report.json
+! grep -q '"failed"' report.json`
+
+// The check the gate makes of a JavaScript repository's own tests, and its report of files, each its name, its state and
+// its tests by their names and states.
+func templateTestVitest(files ...[]string) (ProgramTemplateCheck, string) {
+	var rows []string
+	for _, file := range files {
+		var tests []string
+		for i := 2; i < len(file); i += 2 {
+			tests = append(tests, `{"fullName":"`+file[i]+`","status":"`+file[i+1]+`"}`)
+		}
+		rows = append(rows, `{"name":"@/`+file[0]+`","status":"`+file[1]+`","message":"","assertionResults":[`+strings.Join(tests, ",")+`]}`)
+	}
+	check := ProgramTemplateCheck{Tool: "Vitest", Reader: "vitest", Language: "TypeScript and JavaScript", Command: []string{"vitest", "run", "--reporter=json"}, Whole: true, Holds: true}
+	return check, "{\"testResults\":[\n" + strings.Join(rows, ",\n") + "\n]}\n"
+}
+
+// Puts this computer's Node.js, and an npm that lays the packages of the lockfile where it runs and notes itself, among
+// the gate's programs, or skips the test where there is none.
+func (self *templateTestGate) node(t *testing.T) {
+	t.Helper()
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skipf("a runner's node: %v", err)
+	}
+	bin := filepath.Join(self.home, "bin")
+	npm := "#!/bin/sh\n[ \"$1\" = ci ] || exit 64\nmkdir node_modules && cp package-lock.json node_modules/lock && echo \"$PWD\" >> \"$HOME/npm.txt\"\n"
+	if err := errors.Join(os.MkdirAll(bin, 0o755), os.Symlink(node, filepath.Join(bin, "node")), os.WriteFile(filepath.Join(bin, "npm"), []byte(npm), 0o755)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A test file that Vitest can't load holds no test, and its report names the file alone. The change that repairs it may
+// skip what it always skipped, and one that breaks a file fails as ever (§41.15).
+func TestTemplateGateTakesTheRepairOfABrokenVitestFile(t *testing.T) {
+	total := []string{"src/total.test.ts", "passed", "adds", "passed"}
+	check, broken := templateTestVitest([]string{"src/cart.test.ts", "failed"}, total)
+	_, repaired := templateTestVitest([]string{"src/cart.test.ts", "passed", "cart adds", "passed", "cart is slow", "skipped"}, total)
+	run := func(base, change string) (string, bool) {
+		gate := newTemplateTestGate(t, map[string]string{"report.json": base}, map[string]string{"report.json": change})
+		gate.node(t)
+		return gate.run(t, check, "vitest", templateTestVitestTool, "GITHUB_BASE_REF=main")
+	}
+	if output, passed := run(broken, repaired); !passed || !strings.Contains(output, "::warning title=ur-gate::src/cart.test.ts does not run on the branch this goes to") || strings.Contains(output, "skipped: ") {
+		t.Fatalf("the repair: passed %v with %s", passed, output)
+	}
+	if output, passed := run(repaired, broken); passed || !strings.Contains(output, "failed: src/cart.test.ts\n") {
+		t.Fatalf("a change that breaks a file: passed %v with %s", passed, output)
+	}
+}
+
+// The base's copy runs under the packages its own lockfile names, so a change of the lockfile that loses a test answers
+// for it. Where the lockfile stays, the base has the checkout's packages, and nothing is installed again.
+func TestTemplateGateRunsTheBaseUnderItsOwnPackages(t *testing.T) {
+	check, before := templateTestVitest([]string{"src/cart.test.ts", "passed", "cart adds", "passed", "cart drops", "passed"})
+	_, after := templateTestVitest([]string{"src/cart.test.ts", "passed", "cart adds", "passed"})
+	for lock, installs := range map[string]int{"vitest 4\n": 2, "vitest 3\n": 1} {
+		gate := newTemplateTestGate(t, map[string]string{"package-lock.json": "vitest 3\n", ".gitignore": "node_modules\n", "report.json": before},
+			map[string]string{"package-lock.json": lock, "report.json": after})
+		gate.node(t)
+		output, passed := gate.run(t, check, "vitest", templateTestVitestTool, "GITHUB_BASE_REF=main")
+		if passed || strings.Contains(output, "::warning") || !strings.Contains(output, "lost: src/cart.test.ts cart drops\n") {
+			t.Errorf("with %q after \"vitest 3\": passed %v with %s", lock, passed, output)
+		}
+		if installed, err := os.ReadFile(filepath.Join(gate.home, "npm.txt")); err != nil || strings.Count(string(installed), "\n") != installs {
+			t.Errorf("with %q after \"vitest 3\" the packages were installed in %q, not %d times: %v", lock, installed, installs, err)
+		}
+	}
+}
+
 // The base's copy runs under the tools its own lockfile names, so a change that moves them still answers for its tests.
 func TestTemplateGateRunsTheBaseUnderItsOwnTools(t *testing.T) {
 	base := map[string]string{"mise.lock": "go 1.28\n", "go.txt": "1.28\n", "results.txt": "pass TestAdd\npass TestTotal\n"}
