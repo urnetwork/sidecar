@@ -225,54 +225,81 @@ func TestComputeSalesOpenWithNoCredit(t *testing.T) {
 // network by the same calls, closed while the gate names its networks and open by itself once it stands open for all.
 // Where a new network's rules would be on our servers, nobody can say, so it is closed.
 func TestComputeSalesNetworkNotMadeYet(t *testing.T) {
-	world, sales := newTestDirectSales(t)
 	newNetworkId := sidecar.Id(controller.ComputeSalesNewNetworkId)
-	aclGate := newTestCommunityGate()
-	sales.engine.deps.AuthState = NewComputeAuthStateWithOwners(aclGate, &testComputeRevocations{}, newTestCommunityOwners(),
-		func(ctx context.Context, networkId sidecar.Id, communityOwner *sidecar.Id) ComputeAuthAnswer {
-			t.Errorf("the tier of a network nobody has was read")
-			return ComputeAuthUnknown
-		}, sales.clock)
-	requireNew := func(label string, answers bool, want bool) {
-		t.Helper()
-		sales.clock.Advance(computeSalesAnswers.settings.ShowMaxAge)
-		// it says so again after each interval, and the time that passed may have begun before the first one did
-		sales.pass(sales.engine.sales.settings.AnsweringInterval, "a broker says that it answers", func() bool {
-			_, answering, err := sales.redis.Get(t.Context(), ComputeSalesAnsweringRedisKey())
-			return err == nil && answering
-		})
-		asked, opens := sales.clock.Now(), make(chan bool, 1)
-		go func() { opens <- controller.ComputeSalesOpenForNew(sales.env, t.Context()) }()
-		if answers {
-			sales.await(label+": the broker's answer", func() bool { return sales.answeredSince(newNetworkId, asked) })
-		}
-		sales.pass(computeSalesAnswers.settings.PollInterval, label+": the seller's word", func() bool {
-			select {
-			case open := <-opens:
-				if open != want {
-					t.Fatalf("%s: open %t, want %t; the broker's reasons: %v", label, open, want, sales.reasons())
-				}
-				return true
-			default:
-				return false
+	type state struct {
+		label string
+		// takes a world of the state before into this one
+		begin func(world *testDirectWorld, sales *testSales, aclGate *testCommunityGate)
+		// whether the broker can say
+		answers bool
+		open    bool
+	}
+	onServers := &state{label: "rules that would be on our servers", begin: func(*testDirectWorld, *testSales, *testCommunityGate) {}}
+	named := &state{label: "a gate that names its networks", answers: true, begin: func(world *testDirectWorld, sales *testSales, aclGate *testCommunityGate) {
+		aclGate.markLocal(newNetworkId)
+	}}
+	openToAll := &state{label: "a gate open for all", answers: true, open: true, begin: func(world *testDirectWorld, sales *testSales, aclGate *testCommunityGate) {
+		aclGate.markLocal(newNetworkId)
+		sales.gates.OpenService(sidecar.ServiceGateCompute)
+	}}
+	noPolicy := &state{label: "no policy", answers: true, begin: func(world *testDirectWorld, sales *testSales, aclGate *testCommunityGate) {
+		world.stateLock.Lock()
+		defer world.stateLock.Unlock()
+		world.policyOn = false
+	}}
+	// a world for each change: what the broker still reads of the state before the last one would answer for this one
+	for _, change := range [][]*state{{onServers, named}, {named, openToAll}, {openToAll, noPolicy}} {
+		world, sales := newTestDirectSales(t)
+		aclGate := newTestCommunityGate()
+		sales.engine.deps.AuthState = NewComputeAuthStateWithOwners(aclGate, &testComputeRevocations{}, newTestCommunityOwners(),
+			func(ctx context.Context, networkId sidecar.Id, communityOwner *sidecar.Id) ComputeAuthAnswer {
+				t.Errorf("the tier of a network nobody has was read")
+				return ComputeAuthUnknown
+			}, sales.clock)
+		for _, state := range change {
+			state.begin(world, sales, aclGate)
+			sales.requireNew(state.label, state.answers, state.open)
+			if !state.answers {
+				sales.pass(computeSalesAnswers.settings.StatePollInterval, "the broker gives the question up", func() bool {
+					return slices.Contains(sales.reasons(), "a seller's question got no answer: state")
+				})
 			}
+		}
+		if holds, _, _ := world.ledger.state(); len(holds) != 0 {
+			t.Fatal("the question held credit")
+		}
+	}
+}
+
+// Moves the clock past every answer and question and fails unless a payment that makes its network finds sales open or
+// not, on the broker's own answer where it can give one.
+func (self *testSales) requireNew(label string, answers bool, open bool) {
+	self.t.Helper()
+	self.clock.Advance(computeSalesAnswers.settings.ShowMaxAge)
+	since := self.clock.Now()
+	// it says so again after each interval, and the time that passed may have begun before the first one did
+	self.pass(self.engine.sales.settings.AnsweringInterval, "a broker says that it answers", func() bool {
+		_, answering, err := self.redis.Get(self.t.Context(), ComputeSalesAnsweringRedisKey())
+		return err == nil && answering
+	})
+	opens := make(chan bool, 1)
+	go func() { opens <- controller.ComputeSalesOpenForNew(self.env, self.t.Context()) }()
+	if answers {
+		self.await(label+": the broker's answer", func() bool {
+			return self.answeredSince(sidecar.Id(controller.ComputeSalesNewNetworkId), since)
 		})
 	}
-	requireNew("rules that would be on our servers", false, false)
-	sales.pass(computeSalesAnswers.settings.StatePollInterval, "the broker gives the question up", func() bool {
-		return slices.Contains(sales.reasons(), "a seller's question got no answer: state")
+	self.pass(computeSalesAnswers.settings.PollInterval, label+": the seller's word", func() bool {
+		select {
+		case found := <-opens:
+			if found != open {
+				self.t.Fatalf("%s: open %t, want %t; the broker's reasons: %v", label, found, open, self.reasons())
+			}
+			return true
+		default:
+			return false
+		}
 	})
-	aclGate.markLocal(newNetworkId)
-	requireNew("a gate that names its networks", true, false)
-	sales.gates.OpenService(sidecar.ServiceGateCompute)
-	requireNew("a gate open for all", true, true)
-	world.stateLock.Lock()
-	world.policyOn = false
-	world.stateLock.Unlock()
-	requireNew("no policy", true, false)
-	if holds, _, _ := world.ledger.state(); len(holds) != 0 {
-		t.Fatal("the question held credit")
-	}
 }
 
 // The search of a network that accepted its clause opens sales alone; its rules, its clause, the policy's line, the
@@ -487,8 +514,9 @@ func TestComputeSalesCost(t *testing.T) {
 func TestComputeSalesOneReadForANetwork(t *testing.T) {
 	world, sales := newTestDirectSales(t)
 	second := newComputeFixture(t, &computeFixtureOptions{sharedWith: world.fixture, catalogStore: world.catalog})
-	second.engine.startSales()
 	sales.require("a priced model", ComputeSalesInference)
+	// it has no model of its own to sell, so it hears of no question before the answer stands
+	second.engine.startSales()
 	answered := sales.stored(sales.networkId).AtMs
 	for _, engine := range []*ComputeEngine{world.fixture.engine, second.engine} {
 		engine.sales.answer(sales.networkId)
