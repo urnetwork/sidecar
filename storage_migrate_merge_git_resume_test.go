@@ -7,6 +7,7 @@ package sidecar
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -38,11 +39,12 @@ func (self *evsTestPublisher) deleteBranch(name string, sync *evsTestSync) {
 // A move of a repo whose source has the branches main and side, up to its pause in side's import.
 type storageResumeTestGit struct {
 	*storageClashTest
-	args        *StorageMergeArgs
-	destination *evsTestPublisher
-	sync        *evsTestSync
-	mainTip     EvsGitOid
-	sideTip     EvsGitOid
+	args            *StorageMergeArgs
+	sourcePublisher *evsTestPublisher
+	destination     *evsTestPublisher
+	sync            *evsTestSync
+	mainTip         EvsGitOid
+	sideTip         EvsGitOid
 }
 
 // The move, proposed; own is what the destination's main holds, "" for a destination with no branch.
@@ -52,7 +54,9 @@ func newStorageResumeTestGit(t *testing.T, own string) *storageResumeTestGit {
 	destination.writer.test.client.stateLock.Lock()
 	sync := destination.writer.test.client.localTier.(*EvsMounts).gitSync().(*evsTestSync)
 	destination.writer.test.client.stateLock.Unlock()
-	test := &storageResumeTestGit{storageClashTest: newStorageClashTest(t), args: args, destination: destination, sync: sync}
+	test := &storageResumeTestGit{
+		storageClashTest: newStorageClashTest(t), args: args, sourcePublisher: source, destination: destination, sync: sync,
+	}
 	test.mainTip = source.commit(map[string]string{"lib.c": "the source's main\n"})
 	test.sideTip = source.commit(map[string]string{"lib.c": "the source's side\n"})
 	for _, branch := range []struct {
@@ -151,6 +155,37 @@ func TestStorageMigrateGitResumeLeavesACopyWithNewCommits(t *testing.T) {
 	test.resume()
 	if tip := storageMergeGitTestTip(t, test.destination, "main-Pixel"); tip != later {
 		t.Errorf("main-Pixel stands at %s, the person's commit is %s", tip, later)
+	}
+}
+
+// A branch whose history takes several pushes pauses the move after the first of them. The resume brings the rest onto the
+// same branch and asks nothing. It took its own half-way cut for another history: an extension stopped at a clash nobody
+// has, and a merge left the branch half brought, with a whole copy beside it.
+func TestStorageMigrateGitResumeGoesOnWithAHalfBroughtBranch(t *testing.T) {
+	test := newStorageResumeTestGit(t, "")
+	tip := test.mainTip
+	for i := range 40 {
+		tip = test.sourcePublisher.commit(map[string]string{"lib.c": fmt.Sprintf("the source's main, %d\n", i)}, tip)
+	}
+	if _, err := test.sourcePublisher.publish("main", &tip); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { evsImportKillHook = nil }()
+	evsImportKillHook = func(point string) error { return ErrEvsReadStale }
+	paused, err := test.engine().Start(t.Context(), test.migrationId, Id{}, SidecarActConfirmed)
+	if err == nil || paused == nil || paused.State != SidecarMigrationPaused {
+		t.Fatalf("the move held up half-way: %+v, %v", paused, err)
+	}
+	if at := storageMergeGitTestTip(t, test.destination, "main"); at == tip || at == (EvsGitOid{}) {
+		t.Fatalf("main stands at %s after the first push, the source's at %s", at, tip)
+	}
+	evsImportKillHook = nil
+	test.resume()
+	if at := storageMergeGitTestTip(t, test.destination, "main"); at != tip {
+		t.Errorf("main stands at %s, the source's at %s", at, tip)
+	}
+	if left := test.destination.importSources(); left != "" {
+		t.Errorf("a finished move left the import source %s", left)
 	}
 }
 
