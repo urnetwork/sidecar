@@ -338,6 +338,10 @@ func (self *keychain) commitRecords(edit keychainEdit) error {
 		}
 		offset += point.size
 	}
+	if previous != nil {
+		// every record it gave is copied: closed before the swap, since Windows replaces no file that is open
+		previous.Close()
+	}
 	commitErr := writer.commitFile()
 	if !writer.renamed {
 		return commitErr
