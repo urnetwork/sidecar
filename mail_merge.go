@@ -37,7 +37,8 @@
 //	          message
 //	rerun     every write is a deposit ingest takes once by its m/ path, or create-only, so a rerun after a kill
 //	          writes only what the last run had not: a message deposited and not yet ingested is deposited again, and
-//	          ingest finds the first one's m/ standing and only consumes the second
+//	          ingest finds the first one's m/ standing and only consumes the second. What the last run created and
+//	          the destination's people removed since is not created again (storageMergeLanded)
 //	memory    one segment of at most 1 MiB, one month's ids and the listings of the destination's m/ directories it
 //	          met that month are held at once, and for flags one source segment's ops with the SHA-256 of each op the
 //	          destination's month holds; a message goes from the source's blob to the deposit's, never whole in memory
@@ -552,6 +553,8 @@ type mailMergeEvsDestination struct {
 	repo     *EvsRepo
 	store    *mailEvsStore
 	settings *MailStoreSettings
+	// the merge the engine runs, whose earlier runs' files are not created again
+	merge *StorageMergeArgs
 }
 
 // The names under directory, through the destination's store.
@@ -567,8 +570,12 @@ func (self *mailMergeEvsDestination) Deposit(ctx context.Context, plaintext Blob
 	return err
 }
 
-// path created holding content where it stands absent, by a path CAS on none.
+// path created holding content where it stands absent, by a path CAS on none. One an earlier run of the merge created
+// stays as the destination's people left it, a password or a forwarding address they removed since among them.
 func (self *mailMergeEvsDestination) Create(ctx context.Context, path string, content []byte) (bool, error) {
+	if landed, err := storageMergeLandedBytes(ctx, self.merge, self.store.refName, path, content); err != nil || landed {
+		return false, err
+	}
 	_, err := self.store.Write(ctx, []*mailStoreWrite{{Path: path, Content: content}})
 	if mailStoreConflictOn(err, path) {
 		return false, nil
@@ -642,7 +649,7 @@ func storageMergeMail(ctx context.Context, args *StorageMergeArgs) (*StorageMerg
 	return MailMerge(ctx, &MailMergeArgs{
 		Source: newMailEvsStore(args.Source, nil, storeSettings),
 		Destination: &mailMergeEvsDestination{
-			repo: args.Destination, store: newMailEvsStore(args.Destination, nil, storeSettings), settings: storeSettings,
+			repo: args.Destination, store: newMailEvsStore(args.Destination, nil, storeSettings), settings: storeSettings, merge: args,
 		},
 		Settings: settings,
 	})

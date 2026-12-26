@@ -6,6 +6,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"net/http"
@@ -295,4 +296,45 @@ func TestStorageMigrateReplayRetriedForRoomAsksNothing(t *testing.T) {
 		t.Fatalf("the retry: %+v, %v", done, err)
 	}
 	storageResumeTestRequire(t, test.destination, map[string]string{"a.txt": "the phone's", "z-last.txt": "the phone's"})
+}
+
+// Two saved passwords and the forwarding address that a paused mail merge had created, removed in the destination before
+// the resume, one of the passwords erased, stay removed, and one removed there before the merge began is created.
+func TestStorageMigrateMergeMailResumeLeavesRemovedFiles(t *testing.T) {
+	const saved, before, erased = "vault/aa/entry-one", "vault/bb/entry-two", "vault/cc/entry-three"
+	test := newStorageMergeTest(t, protocol.RepoKind_REPO_KIND_MAILBOX)
+	test.destination.world.config.repo.Kind = protocol.RepoKind_REPO_KIND_MAILBOX
+	test.write(test.destination, before, []byte("the source's"))
+	test.write(test.destination, before, nil)
+	test.destination.test.clock.advance(time.Second)
+	test.destination.server.know(saved, erased, MailForwardPath)
+	test.args.BeganMillis = test.args.Destination.Client().clock.Now().UnixMilli()
+	destination := &mailMergeEvsDestination{
+		repo: test.destination.repo, store: newMailEvsStore(test.destination.repo, nil, nil), settings: DefaultMailStoreSettings(), merge: test.args,
+	}
+	for _, path := range []string{saved, erased, MailForwardPath} {
+		if created, err := destination.Create(t.Context(), path, []byte("the source's")); err != nil || !created {
+			t.Fatalf("%s in the first run: %t, %v", path, created, err)
+		}
+		if path == erased {
+			history, err := test.destination.repo.History(t.Context(), &EvsReadArgs{Path: path})
+			if err != nil || len(history.Versions) != 1 || len(history.Versions[0].SlotIds) != 1 {
+				t.Fatalf("%s before its erasure: %+v, %v", path, history, err)
+			}
+			evsTestEraseJudged(t, EvsErasedKey{SlotId: history.Versions[0].SlotIds[0]})
+			test.destination.world.eraseSlotKey(t, history.Versions[0].SlotIds[0])
+		}
+		test.write(test.destination, path, nil)
+	}
+	for path, want := range map[string]bool{saved: false, erased: false, MailForwardPath: false, before: true} {
+		if created, err := destination.Create(t.Context(), path, []byte("the source's")); err != nil || created != want {
+			t.Errorf("%s in the resume: %t, %v", path, created, err)
+		}
+		// by the mailbox's own device: any other's read needs a receipt first (§16.8)
+		content := &bytes.Buffer{}
+		_, err := test.destination.repo.ReadHead(t.Context(), &EvsReadArgs{Path: path, Fresh: true}, content)
+		if want && (err != nil || content.String() != "the source's") || !want && !errors.Is(err, ErrEvsPathAbsent) {
+			t.Errorf("%s after the resume reads %q, %v", path, content, err)
+		}
+	}
 }
