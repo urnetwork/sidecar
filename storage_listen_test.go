@@ -356,43 +356,60 @@ func TestStorageIslandIsListedAgainOnceTheServiceEndedItsListing(t *testing.T) {
 }
 
 // The join's pass, which each entry of the island's log wakes, resets the stream of a device the island's store refuses
-// since: its hints stream told an unpaired or a revoked device of the island's changes for as long as it stayed open.
+// since: its hints stream told an unpaired or a revoked device of the island's changes for as long as it stayed open. So
+// does the listing that a pairing asks for while the registration stands.
 func TestStorageIslandResetsAStreamItsNewestStateRefuses(t *testing.T) {
-	fixture := newTestListenFixture(t)
-	fixture.dialer.IdentityPublicKey = bytes.Repeat([]byte{0x22}, 32)
-	component, held := newTestListedIsland(t, fixture)
-	// the same registration over a scripted service, whose word on a caller the test changes
-	held.Close()
-	service := newTestStorageListenService()
-	listener, err := newStorageListener(t.Context(), fixture.component, service, SocketStoreAppModeIsland, testStoreGenesis, 1024, testStorageHeaderTimeout)
-	if err != nil {
-		t.Fatal(err)
-	}
-	func() {
-		component.stateLock.Lock()
-		defer component.stateLock.Unlock()
-		component.pairingListener = listener
-	}()
-	dialerEnd, err := fixture.open(listener.SocketListener(), fixture.request(testStorageTicket(t, fixture, listener.SocketListener())))
-	if err != nil {
-		t.Fatal(err)
-	}
-	header := StoreOpenHeader(protocol.StoreOpenKind_STORE_OPEN_HINTS)
-	if _, err := dialerEnd.Write(header[:]); err != nil {
-		t.Fatal(err)
-	}
-	testSocketAwait(t, service.served, "a served stream")
-	component.sidecar.storageJoinPass(t.Context())
-	if listener.StreamCount() != 1 {
-		t.Fatal("a standing device lost its stream at a pass")
-	}
-	service.setRefuse(ErrStoragePeerRefused)
-	component.sidecar.storageJoinPass(t.Context())
-	var readBuffer [1]byte
-	_, readErr := dialerEnd.Read(readBuffer[:])
-	var resetErr *socketStreamResetError
-	if !errors.As(readErr, &resetErr) || resetErr.Code != protocol.StreamResetCode_RST_REVOKED {
-		t.Fatalf("the stream of a device the island refuses since: %v", readErr)
+	for name, follow := range map[string]func(component *storageComponent){
+		"the join's pass": func(component *storageComponent) { component.sidecar.storageJoinPass(t.Context()) },
+		"the listing asked for again": func(component *storageComponent) {
+			networkId := func() Id {
+				component.stateLock.Lock()
+				defer component.stateLock.Unlock()
+				return *component.networkId
+			}()
+			if err := component.syncPairingListen(t.Context(), networkId, true); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		fixture := newTestListenFixture(t)
+		fixture.dialer.IdentityPublicKey = bytes.Repeat([]byte{0x22}, 32)
+		component, held := newTestListedIsland(t, fixture)
+		// the same registration over a scripted service, whose word on a caller the test changes
+		held.Close()
+		service := newTestStorageListenService()
+		listener, err := newStorageListener(t.Context(), fixture.component, service, SocketStoreAppModeIsland, testStoreGenesis, 1024, testStorageHeaderTimeout)
+		if err != nil {
+			t.Fatal(err)
+		}
+		func() {
+			component.stateLock.Lock()
+			defer component.stateLock.Unlock()
+			component.pairingListener = listener
+		}()
+		dialerEnd, err := fixture.open(listener.SocketListener(), fixture.request(testStorageTicket(t, fixture, listener.SocketListener())))
+		if err != nil {
+			t.Fatal(err)
+		}
+		header := StoreOpenHeader(protocol.StoreOpenKind_STORE_OPEN_HINTS)
+		if _, err := dialerEnd.Write(header[:]); err != nil {
+			t.Fatal(err)
+		}
+		testSocketAwait(t, service.served, "a served stream")
+		follow(component)
+		if listener.StreamCount() != 1 {
+			t.Fatalf("%s: a standing device lost its stream", name)
+		}
+		service.setRefuse(ErrStoragePeerRefused)
+		follow(component)
+		// the reset comes with the pass itself, so the read finds it; a stream left open ends the read here
+		dialerEnd.SetReadDeadline(time.Now().Add(testSocketAwaitTimeout))
+		var readBuffer [1]byte
+		_, readErr := dialerEnd.Read(readBuffer[:])
+		var resetErr *socketStreamResetError
+		if !errors.As(readErr, &resetErr) || resetErr.Code != protocol.StreamResetCode_RST_REVOKED {
+			t.Fatalf("%s: the stream of a device the island refuses since: %v", name, readErr)
+		}
 	}
 }
 

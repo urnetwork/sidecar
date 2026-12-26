@@ -704,6 +704,14 @@ func TestStorageMigrateKeysDeliverAfterTheDevicesOwnRotation(t *testing.T) {
 	if key, _, found, err := d.client.TestHeldGeneration(world.repoId, 3); err != nil || !found || key == nil {
 		t.Fatalf("a holder of the moved repo holds no key of its newest generation: %v", err)
 	}
+	// a member's recovery wrap that waits has the client catch up in the same way
+	catchUps = 0
+	recovery := caughtUp.(interface {
+		TestRecoveryWrap(ctx context.Context, migrationId sidecar.Id, repoId sidecar.Id, memberId sidecar.Id) error
+	})
+	if err := recovery.TestRecoveryWrap(world.ctx, sidecar.NewId(), world.repoId, world.sharedId); !errors.Is(err, sidecar.ErrStorageMigrateKeysWaits) || catchUps != 1 {
+		t.Fatalf("a recovery wrap that waits after %d catch-ups: %v", catchUps, err)
+	}
 }
 
 func TestStorageMigrateKeysCarryOverGkm(t *testing.T) {

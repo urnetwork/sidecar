@@ -281,6 +281,8 @@ type evsTestWorld struct {
 	nextIndexEpoch uint64
 	// the auth chain value the world's pushes pin, nil for the stand-in config's one value: a real log's A_n
 	authChain []byte
+	// the world's pushes pin the log's Genesis, position 0, as the push that founds a config repo does
+	authAtGenesis bool
 	// the head's index_epoch, which a CUT the push stand-in commits moves to its version (evsTestPushServer.indexEpochs)
 	indexEpoch uint64
 	// each slot a push the stand-in committed introduced, by its 16-byte id, until an ERASE names it: what a read
@@ -730,6 +732,9 @@ func (self *evsTestWorld) push(changes ...*evsTestChange) uint64 {
 	}
 	if self.authVersion != 0 {
 		plan.Auth.Version = self.authVersion
+	}
+	if self.authAtGenesis {
+		plan.Auth.Version = 0
 	}
 	if self.authChain != nil {
 		plan.Auth.Chain = bytes.Clone(self.authChain)

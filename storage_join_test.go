@@ -811,6 +811,17 @@ func TestStorageJoinLooksForItsAdmissionSoonWhileThePersonWaits(t *testing.T) {
 	if status := device.sidecar.StoreJoinStatus(); again != settings.HolderRetryInterval || status.Joined != nil {
 		t.Fatalf("a switch that was held up goes on in %v: %+v", again, status)
 	}
+	// once it has begun, a step of its own that something holds up goes on as soon
+	follower := device.sidecar.ConfigFollower()
+	prepare := follower.args.PrepareStoreJoin
+	follower.args.PrepareStoreJoin = func() (func() error, error) { return nil, errors.New("the clients still end") }
+	for range 3 {
+		again, begun := asked(), device.sidecar.storageJoin().transition
+		if again != settings.HolderRetryInterval || begun == nil || begun.started {
+			t.Fatalf("a switch whose clients still end goes on in %v: %+v", again, begun)
+		}
+	}
+	follower.args.PrepareStoreJoin = prepare
 	if status := device.pass(); status.Joined == nil || status.Joined.HolderId != world.holder.sidecarId {
 		t.Fatalf("the join did not complete once nothing held it up: %+v", status)
 	}

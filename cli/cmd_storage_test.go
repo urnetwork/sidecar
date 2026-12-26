@@ -279,6 +279,12 @@ func TestUrStorageStatusPrintsTheState(t *testing.T) {
 		t.Errorf("hosted with a store still to move: %q", upgraded)
 	}
 	// that store serves until it has moved, so the person learns that it is not open, on whichever plan
+	for _, mode := range []string{"island", "network"} {
+		lines := urStorageStatusLines(&sidecar.DaemonStorageState{Mode: mode, Holder: "desk", HolderThis: true, NotOpen: sidecar.StorageNotOpenDiskFull})
+		if want := "store:      not open: this device's disk is full. Make room, and it opens by itself"; !slices.Contains(lines, want) {
+			t.Errorf("%s: a store in use that is not open: %q lacks %q", mode, lines, want)
+		}
+	}
 	closed := urStorageStatusLines(&sidecar.DaemonStorageState{Mode: "hosted", NotOpen: sidecar.StorageNotOpenDiskFull})
 	if want := "store:      the one on this device, in use until it has moved, is not open: this device's disk is full. Make room, and it opens by itself"; !slices.Contains(closed, want) {
 		t.Errorf("hosted with its store closed: %q", closed)

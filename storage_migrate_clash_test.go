@@ -160,11 +160,18 @@ type storageClashTestConfig struct {
 	stateLock sync.Mutex
 	configs   map[Id]*StorageConfigState
 	signed    []*StorageConfigState
-	// another writer's save, which lands once between a plan's read and its sign
+	// another writer's save, which lands once between a plan's reads and whatever the merge does next
 	meanwhile func()
+	readCount int
 }
 
 func (self *storageClashTestConfig) ReadConfig(ctx context.Context, repo *EvsRepo, maxByteCount int64) (*StorageConfigState, error) {
+	if self.meanwhile != nil {
+		if self.readCount += 1; 2 < self.readCount {
+			// the plan has read both configs
+			self.landMeanwhile()
+		}
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if config := self.configs[repo.repoId]; config != nil {
@@ -176,12 +183,17 @@ func (self *storageClashTestConfig) ReadConfig(ctx context.Context, repo *EvsRep
 	return &StorageConfigState{Policy: []byte("{}")}, nil
 }
 
-// Records what it signs, and makes it the destination's config, as the config writer's save would, over held alone.
-func (self *storageClashTestConfig) SignConfig(ctx context.Context, destination *EvsRepo, held []byte, policy []byte, names []*StorageConfigName) error {
+// Lands the other writer's save that waits, if any.
+func (self *storageClashTestConfig) landMeanwhile() {
 	if meanwhile := self.meanwhile; meanwhile != nil {
-		self.meanwhile = nil
+		self.meanwhile, self.readCount = nil, 0
 		meanwhile()
 	}
+}
+
+// Records what it signs, and makes it the destination's config, as the config writer's save would, over held alone.
+func (self *storageClashTestConfig) SignConfig(ctx context.Context, destination *EvsRepo, held []byte, policy []byte, names []*StorageConfigName) error {
+	self.landMeanwhile()
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if config := self.configs[destination.repoId]; config != nil && !bytes.Equal(config.Policy, held) {

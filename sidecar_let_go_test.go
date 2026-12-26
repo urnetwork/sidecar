@@ -50,6 +50,8 @@ func TestClosedSidecarIsLetGo(t *testing.T) {
 		if err := sidecar.CloseAndWait(ctx); err != nil {
 			t.Fatal(err)
 		}
+		// a listener that the join still has leads to it too
+		sidecar.storageJoin().networkListener = &StorageListener{service: &testSidecarHoldingService{sidecar: sidecar}}
 		closed = weak.Make(sidecar)
 	}) {
 		return
@@ -65,4 +67,10 @@ func TestClosedSidecarIsLetGo(t *testing.T) {
 type testSidecarHoldingLog struct {
 	Logger
 	sidecar atomic.Pointer[Sidecar]
+}
+
+// A store's service that holds the Sidecar it serves for.
+type testSidecarHoldingService struct {
+	StorageListenService
+	sidecar *Sidecar
 }
