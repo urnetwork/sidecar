@@ -138,6 +138,8 @@ type SocketPlatformListener struct {
 	clientInflights map[*socketPlatformClient]int
 	// closed and replaced at each change of streams, which Drain waits on
 	streamsChanged chan struct{}
+	// how many reads of what the registrations report have been numbered (nextReadWithLock)
+	readCount uint64
 }
 
 // A listener of args.Name on every one of args.Clients, registering at once, until ctx ends or Close. It answers once
@@ -436,15 +438,24 @@ func (self *SocketPlatformListener) untrack(stream *socketPlatformStream) {
 	}
 }
 
-// Hands client's count to its registrar, which reports it at the next call, early when it moved enough (§9.5).
+// Numbers a read of something the clients' registrations report, under the lock it is read under, so that a
+// registration drops an older read handed over after a newer one (socketRegistration).
+func (self *SocketPlatformListener) nextReadWithLock() uint64 {
+	self.readCount += 1
+	return self.readCount
+}
+
+// Hands client's count to its registrar, which reports it at the next call, early when it moved enough (§9.5). Of
+// streams that open or end at once the newest count stands, whichever is handed over last.
 func (self *SocketPlatformListener) reportInflight(client *socketPlatformClient) {
-	inflight := func() int {
+	inflight, read := func() (int, uint64) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		return self.clientInflights[client]
+		return self.clientInflights[client], self.nextReadWithLock()
 	}()
+	testHookBarrier("socket.platform_listen.inflight.before", client.admission.listenId.String())
 	if client.registration != nil {
-		client.registration.setInflight(inflight)
+		client.registration.setInflight(inflight, read)
 	}
 }
 
@@ -485,14 +496,16 @@ func (self *SocketPlatformListener) AcceptSocket(ctx context.Context) (*SocketCo
 
 // §9.9's SetServing on every client: false keeps the leases and takes no tickets (§9.5).
 func (self *SocketPlatformListener) SetServing(serving bool) {
-	func() {
+	read := func() uint64 {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.serving = serving
+		return self.nextReadWithLock()
 	}()
 	for _, client := range self.clients {
+		testHookBarrier("socket.platform_listen.serving.before", client.admission.listenId.String())
 		if client.registration != nil {
-			client.registration.setServing(serving)
+			client.registration.setServing(serving, read)
 		}
 	}
 }

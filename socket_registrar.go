@@ -1242,6 +1242,13 @@ type socketRegistration struct {
 	ended       func(status SocketRegistrationStatus)
 	drainHinted func()
 
+	// under the registrar's lock: the number of the newest read of each thing its listener reports as it moves. A
+	// listener reads under its own lock and hands over once it has let go of it, so of two reads at once the older may
+	// come last, which would stand until the next move: the listener numbers its reads, and an older one is dropped.
+	servingRead     uint64
+	grantExpireRead uint64
+	inflightRead    uint64
+
 	// closed once the service's first verdict is in, or the entry or the registrar ends without one
 	verdictDone   chan struct{}
 	verdictOnce   sync.Once
@@ -1270,9 +1277,13 @@ func (self *socketRegistration) resolve(status SocketRegistrationStatus, err err
 	})
 }
 
-// §9.9's SetServing: false keeps the lease and takes no tickets (§9.5).
-func (self *socketRegistration) setServing(serving bool) {
+// §9.9's SetServing: false keeps the lease and takes no tickets (§9.5). read is the listener's number for it.
+func (self *socketRegistration) setServing(serving bool, read uint64) {
 	self.registrar.update(func(state *socketRegistrarState) bool {
+		if read <= self.servingRead {
+			return false
+		}
+		self.servingRead = read
 		return state.setServing(self.listenId, serving)
 	})
 }
@@ -1284,9 +1295,14 @@ func (self *socketRegistration) setTls(alpns []string, certifiedNames []string, 
 	})
 }
 
-// A tls/ entry's stated expiry, 0 for none, sent at once under the same listen_id where it moved.
-func (self *socketRegistration) setGrantExpire(grantExpireMillis int64) {
+// A tls/ entry's stated expiry, 0 for none, sent at once under the same listen_id where it moved. read is the
+// listener's number for it.
+func (self *socketRegistration) setGrantExpire(grantExpireMillis int64, read uint64) {
 	self.registrar.update(func(state *socketRegistrarState) bool {
+		if read <= self.grantExpireRead {
+			return false
+		}
+		self.grantExpireRead = read
 		return state.setGrantExpire(self.listenId, grantExpireMillis)
 	})
 }
@@ -1298,10 +1314,15 @@ func (self *socketRegistration) setDraining(draining bool) {
 	})
 }
 
-// The entry's streams in flight, which each later call reports, early when they moved enough.
-func (self *socketRegistration) setInflight(inflight int) {
+// The entry's streams in flight, which each later call reports, early when they moved enough. read is the listener's
+// number for the count.
+func (self *socketRegistration) setInflight(inflight int, read uint64) {
 	now := self.registrar.clock.Now()
 	self.registrar.update(func(state *socketRegistrarState) bool {
+		if read <= self.inflightRead {
+			return false
+		}
+		self.inflightRead = read
 		return state.setInflight(self.listenId, inflight, now)
 	})
 }

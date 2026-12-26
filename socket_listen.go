@@ -202,6 +202,8 @@ type SocketListener struct {
 	streams     map[*socketListenerStream]bool
 	// closed and replaced at each change of streams, which Drain waits on
 	streamsChanged chan struct{}
+	// how many reads of what the registration reports have been numbered (nextReadWithLock)
+	readCount uint64
 }
 
 var _ net.Listener = (*SocketListener)(nil)
@@ -729,15 +731,25 @@ func (self *SocketComponent) CheckClock() {
 	}
 }
 
-// Hands the count to the registrar, which reports it at the next call, early when it moved enough (§9.5).
+// Numbers a read of something the registration reports, under the lock it is read under, so that the registration drops
+// an older read handed over after a newer one (socketRegistration).
+func (self *SocketListener) nextReadWithLock() uint64 {
+	self.readCount += 1
+	return self.readCount
+}
+
+// Hands the count to the registrar, which reports it at the next call, early when it moved enough (§9.5). Of streams
+// that open or end at once the newest count stands, whichever is handed over last: an older one would have the edges
+// spread visitors by it until the count next moved (§9.7).
 func (self *SocketListener) reportInflight() {
-	registration, inflight := func() (*socketRegistration, int) {
+	registration, inflight, read := func() (*socketRegistration, int, uint64) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		return self.registration, len(self.streams)
+		return self.registration, len(self.streams), self.nextReadWithLock()
 	}()
+	testHookBarrier("socket.listen.inflight.before", self.listenId.String())
 	if registration != nil {
-		registration.setInflight(inflight)
+		registration.setInflight(inflight, read)
 	}
 }
 
@@ -799,10 +811,18 @@ func socketListenStatedExpireMillis(policy SocketPolicy, sidecarId Id, name stri
 	return publishExpireMillis
 }
 
-// States the listen's expiry again as policy reads it now, which the registrar sends at once where it moved: a publish
-// grant renewed, revoked or ended moves what the next call states, and so what Community's service holds the
-// registration to (D-TLS-16). Nothing for a listen that states none, or before its registration is made.
-func (self *SocketListener) restate(policy SocketPolicy) {
+// The number of a read of the config, to state the listen's expiry by (restate): drawn before the config is read, so
+// that of two at once the one that read the newer config stands, as a stream's judgments do (beginJudgment).
+func (self *SocketListener) beginRestate() uint64 {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.nextReadWithLock()
+}
+
+// States the listen's expiry again as policy, the read-th read, has it now, which the registrar sends at once where it
+// moved: a publish grant renewed, revoked or ended moves what the next call states, and so what Community's service
+// holds the registration to (D-TLS-16). Nothing for a listen that states none, or before its registration is made.
+func (self *SocketListener) restate(policy SocketPolicy, read uint64) {
 	if !self.statesExpiry {
 		return
 	}
@@ -814,14 +834,16 @@ func (self *SocketListener) restate(policy SocketPolicy) {
 	if registration == nil {
 		return
 	}
-	registration.setGrantExpire(socketListenStatedExpireMillis(policy, self.statedSidecarId, self.name, self.statedAppMode, self.grantExpireTime, self.clock.Now()))
+	grantExpireMillis := socketListenStatedExpireMillis(policy, self.statedSidecarId, self.name, self.statedAppMode, self.grantExpireTime, self.clock.Now())
+	testHookBarrier("socket.listen.restate.before", self.listenId.String())
+	registration.setGrantExpire(grantExpireMillis, read)
 }
 
 // Re-derives each stream's grant at now against policy (D-SOCK-14), resetting with RST_REVOKED each it no longer
 // allows, and states a tls/ listen's expiry again (restate). Where this device judges its own names, an application
 // listen whose grant is gone ends (holdListenGrant).
 func (self *SocketListener) recheck(policy SocketPolicy) {
-	self.restate(policy)
+	self.restate(policy, self.beginRestate())
 	self.holdListenGrant(policy)
 	streams := func() []*socketListenerStream {
 		self.stateLock.Lock()
@@ -974,14 +996,15 @@ func (self *SocketListener) Drain(ctx context.Context) error {
 
 // §9.9's SetServing: false keeps the lease and takes no tickets (§9.5).
 func (self *SocketListener) SetServing(serving bool) {
-	registration := func() *socketRegistration {
+	registration, read := func() (*socketRegistration, uint64) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.serving = serving
-		return self.registration
+		return self.registration, self.nextReadWithLock()
 	}()
+	testHookBarrier("socket.listen.serving.before", self.listenId.String())
 	if registration != nil {
-		registration.setServing(serving)
+		registration.setServing(serving, read)
 	}
 }
 
@@ -1579,15 +1602,19 @@ func (self *SocketComponent) listenAs(ctx context.Context, address *SocketAddres
 		listener.Close()
 		return nil, err
 	}
+	testHookBarrier("socket.listen.registered.before", listener.listenId.String())
 	func() {
 		listener.stateLock.Lock()
 		defer listener.stateLock.Unlock()
 		listener.registration = registration
 	}()
+	// a stream opened since the service took the lease found no registration to tell
+	listener.reportInflight()
 	if statesExpiry {
 		// a state installed since the args were made found no registration to tell (PolicyChanged)
+		read := listener.beginRestate()
 		_, statedPolicy, _ := self.current()
-		listener.restate(statedPolicy)
+		listener.restate(statedPolicy, read)
 	}
 	status, err := registration.verdict(ctx)
 	if err == nil && status != SocketRegistrationStatusOk {
