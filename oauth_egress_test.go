@@ -644,41 +644,43 @@ func TestServiceEgressPinsExitByClientId(t *testing.T) {
 	}
 }
 
+// A call to a private name goes over the sidecar's own network, and its trace hears of its own connection alone.
+func TestServiceEgressPrivateCallsTraceHearsItsOwnConnectionAlone(t *testing.T) {
+	world := newTestServiceWorld(t)
+	overlay := &testServiceOverlay{server: world.server, events: world.events, sidecar: true, dialing: sidecar.DialsOwnRequestForTest}
+	for _, host := range []*sidecar.ServiceEgressHost{
+		{Name: testServicePrivateHost, Port: 8080, Private: true, PlainHttp: true},
+		{Name: testServicePrivateHost, Port: 443, Private: true, PinnedSpkiSha256: world.authority.pin(t, testServicePrivateHost)},
+	} {
+		session, err := world.egress(t, newTestServiceDialer("device", world.server, world.events), overlay, "", nil).Session(
+			&sidecar.ServiceEgressSessionArgs{Policy: testServiceAutoPolicy(), Hosts: []*sidecar.ServiceEgressHost{host}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer session.Close()
+		url := "https://" + testServicePrivateHost + "/dav/"
+		if host.PlainHttp {
+			url = "http://" + testServicePrivateHost + ":8080/dav/"
+		}
+		ctx, connections := sidecar.CountConnectionsForTest(t.Context())
+		request, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response, err := session.Do(request)
+		if err != nil {
+			t.Fatalf("%s: %v", url, err)
+		}
+		response.Body.Close()
+		if count := connections.Load(); count != 1 {
+			t.Errorf("%s: the call's trace heard %d connections, want its own", url, count)
+		}
+	}
+}
+
 // The write of a session's first exit is a request on the way to the call's own: the call's trace hears of its own
 // connection alone, so a call that got none reads as never sent.
 func TestServiceEgressCallsTraceHearsItsOwnConnectionAlone(t *testing.T) {
-	t.Run("a private name", func(t *testing.T) {
-		world := newTestServiceWorld(t)
-		overlay := &testServiceOverlay{server: world.server, events: world.events, sidecar: true, dialing: sidecar.DialsOwnRequestForTest}
-		for _, host := range []*sidecar.ServiceEgressHost{
-			{Name: testServicePrivateHost, Port: 8080, Private: true, PlainHttp: true},
-			{Name: testServicePrivateHost, Port: 443, Private: true, PinnedSpkiSha256: world.authority.pin(t, testServicePrivateHost)},
-		} {
-			session, err := world.egress(t, newTestServiceDialer("device", world.server, world.events), overlay, "", nil).Session(
-				&sidecar.ServiceEgressSessionArgs{Policy: testServiceAutoPolicy(), Hosts: []*sidecar.ServiceEgressHost{host}})
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer session.Close()
-			url := "https://" + testServicePrivateHost + "/dav/"
-			if host.PlainHttp {
-				url = "http://" + testServicePrivateHost + ":8080/dav/"
-			}
-			ctx, connections := sidecar.CountConnectionsForTest(t.Context())
-			request, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			response, err := session.Do(request)
-			if err != nil {
-				t.Fatalf("%s: %v", url, err)
-			}
-			response.Body.Close()
-			if count := connections.Load(); count != 1 {
-				t.Errorf("%s: the call's trace heard %d connections, want its own", url, count)
-			}
-		}
-	})
 	world := newTestServiceWorld(t)
 	for _, reached := range []bool{false, true} {
 		record := &testServiceRecord{events: world.events}
