@@ -14,12 +14,13 @@ MinIO root user in `docker-compose.yml` is synthetic and reaches nothing but thi
 
 `up` pulls an image this machine does not have. Where nothing may be fetched, `SIDECAR_LOCAL_REDIS_IMAGE` and
 `SIDECAR_LOCAL_MINIO_IMAGE` name images it has: `SIDECAR_LOCAL_REDIS_IMAGE=redis:8-alpine` runs the cluster on the image
-the private test Redis runs on.
+the private test Redis runs on. That image is a later Redis than the design's 8.10.2, so `test` then fails in
+`TestRedisClusterIsTheDesignsShape`, which holds the version, and in nothing else.
 
 ```sh
 local/stack.sh up       # starts the stores and forms the cluster
 local/stack.sh minio    # starts MinIO alone and pulls nothing: what server/sidecar-t3.sh needs of the stack
-local/stack.sh test     # runs the suites on them; make stack-test is the same
+local/stack.sh test     # runs the suites and compute's broker on them; make stack-test is the same
 local/stack.sh status
 local/stack.sh down     # stops them and drops what they held
 ```
