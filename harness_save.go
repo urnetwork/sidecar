@@ -77,6 +77,8 @@ const (
 	HarnessSaveAccessRules HarnessSave = "access_rules"
 	// A share with another network: what is given, taken, turned on or used.
 	HarnessSaveNetworkShare HarnessSave = "network_share"
+	// Old versions of files: what is deleted, and when, or a deletion that is stopped (old_version_acts.go).
+	HarnessSaveOldVersions HarnessSave = "old_versions"
 	// A change of who may do what in the Team, by its exact statements.
 	HarnessSaveTeamChange HarnessSave = "team_change"
 	// An invite into the Team, by its address, role and days (MakeMemberInvite).

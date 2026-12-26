@@ -832,7 +832,8 @@ refused   409 DROP_KIND in config and mailcfg repos; REF_MODE on git-mode refs, 
           of no pending drop on this ref, or one within 60 s of its not_before_ms; 403 below admin scope;
           429 past evs_drops_per_day (§20.4), which counts drops (EvsDropHistory action 1) only: a cancel never
           counts and is never refused by it, so one admin's drops cannot block another's cancel (owner decision 183;
-          D-QUOTA-12); QuotaRefusal at the limit when the kept checkpoint needs an upload
+          D-QUOTA-12); at the storage limit or while spent a kept checkpoint that needs an upload spends the
+          network's evs_drop_upload_bytes_per_day (§20.7's drops row), and past it 429 with when that goes on
 cli       ur history drop <repo>:<path>... [--ref r] [--follow] [--recursive] [--now] [--dry-run] [--confirm
           <path>] [--detach | --resume <preview_id>] [--json] files the mandatory server dry run (11.13), stops on a
           list mismatch, prints what frees and what stays, then asks for the typed path (and the word now with
@@ -3089,9 +3090,9 @@ limit     at the storage limit, and while the network is spent, evs refuses from
           PATH_EPOCH and its maps, DELETE, deletion and restore, EvsReseed), a CUT, whose one staged record only
           replaces its ref's erasure set (11.12), and re-seed uploads, an erasure's
           CLOSURE push with its payload and ?closure=1 uploads within 11.12's rekey bounds, its eraser's own
-          allowance and its turn of §20.7's pacing, a DROP push that uploads no segment (an inline kept checkpoint
-          within 11.12's rekey bound, a re-cited chunk set or a removed boundary; one needing an upload gets
-          QuotaRefusal) and a cancel, its index rewrites waiting as merges do, and config and mailcfg pushes within
+          allowance and its turn of §20.7's pacing, a DROP push (an inline kept checkpoint within 11.12's rekey bound, a
+          re-cited chunk set or a removed boundary; one needing an upload sends it ?drop=1, within §20.7's drops row)
+          and a cancel, its index rewrites waiting as merges do, and config and mailcfg pushes within
           §7.9's limits, so a full network can still change policy and erase, at the floor within the wait below, a
           record entry's `erasure` note waiting until the network is under the limit and not spent (11.12), and an
           index re-entry the erasure needs, which folds its listed run cards again and holds back no file of the
@@ -3444,8 +3445,8 @@ refusal   at the cap, and while the disk's free space is under Storage.ReserveBy
           pushes naming a new segment or inline record, with §20.7's QuotaRefusal {limit_key store_cap, or store_disk
           at the reserve, limit, used, upgrade false} as 403 QUOTA_LIMIT, as at the storage limit and never a 429,
           which refuses nothing (11.8), with no Retry-After, since no purchase or window lifts it (QD-1534); it
-          accepts what that row accepts: maintenance pushes, a CUT, a DROP push that
-          uploads no segment and a cancel, config and mailcfg pushes within §7.9's limits, the log's entries,
+          accepts what that row accepts: maintenance pushes, a CUT, a DROP push, its kept checkpoints' uploads
+          within 256 MiB a UTC day of the holder's own, whatever api set, and a cancel, config and mailcfg pushes within §7.9's limits, the log's entries,
           deletions, a migration's reads and frees, and an erasure's CLOSURE and its ?closure=1 uploads within
           11.12's rekey bounds alone, with no per-eraser rate, allowance or pacing, which divide a hosted network's
           room among its erasers and pace drives networks share, so 11.13's wait row reaches no local store and an
@@ -4725,7 +4726,8 @@ drop      a DROP push also rewrites in place, without the listed versions, each 
           for an evs older than that rule; a DROP that carried rewrites and is refused for their upload, a bucket
           or all shard, with a QuotaRefusal at the storage limit or while spent, or 507 CLUSTER_FULL on a metadata
           cluster at §19.9's cohort limit, is sent again once without them, so a DROP, which frees storage, is
-          never blocked by its index, while a refusal of the DROP without rewrites, its kept head's own upload,
+          never blocked by its index; that send marks its uploads ?drop=1, its kept heads' own, which §20.7's
+          drops row takes at the limit within the network's day, while a refusal of them, past it or on a full cluster,
           goes to the person (limit, above; owner decision 620)
 off       an admin's settings version turns the index off (never the team directory's); that device, or an
           indexer, removes <root> but settings in one push listing each file, whose content the purge deletes,
@@ -5125,8 +5127,8 @@ never     a query, which documents match it, or which trigrams documents share: 
        (admin) EvsReseedRequest, one push, part, seal, slot or EvsReseed a call (11.13's re-seed row; owner
        decision 402);
        DELETE and restore answer 409 STATEMENT_MISSING without their projected RepoDelete or RepoRestore
-  PUT  /evs/v1/repos/<id>/segments/<sid>?push=<push_id>[&closure=1] (rw, deposit; closure: admin, the team
-       directory's included): 200 {EvsUploadReceipt}, or 409 SEGMENT_STALE, or 409 VERSIONING for a kind-5 header naming
+  PUT  /evs/v1/repos/<id>/segments/<sid>?push=<push_id>[&closure=1|&drop=1] (rw, deposit; closure and drop:
+       admin, the team directory's included; both at once INVALID): 200 {EvsUploadReceipt}, or 409 SEGMENT_STALE, or 409 VERSIONING for a kind-5 header naming
        another push, or 503 with Retry-After past the segment cluster's HDD share for the heaviest network
        (11.13's hdd row), or 507 CLUSTER_FULL while the repo's metadata cluster stands at §19.9's cohort limit;
        at the storage limit or while spent, §20.7's QuotaRefusal (402 with upgrade: true and no terms when a

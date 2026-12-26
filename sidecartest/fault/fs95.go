@@ -9,9 +9,11 @@
 //	              directory and one under .ur-index/ (ErrEvsDropPath); a path whose head is versionless
 //	              (ErrEvsDropVersionless); the network's evs_drops_per_day spent by two drops, its next drop 429 while a
 //	              cancel of the first is accepted, at the storage limit too; at the storage limit a drop of a path whose
-//	              head an inline record holds accepted and one whose head needs an upload refused; a cancel within 60 s
+//	              head an inline record holds accepted, and one whose head needs an upload refused once the day's
+//	              allowance for a drop's own uploads is used up; a cancel within 60 s
 //	              of its drop's not_before refused (ErrEvsDropState), the drop then executing. The twin, Fs95Accepted,
-//	              is the same history with the admin's drops accepted and executed
+//	              is the same history with the admin's drops accepted and executed, the one whose head needs an upload at
+//	              the storage limit too
 //	locked        Fs95Locked: a lock filed in a pending drop's window voids it at its start, the job moving it to
 //	              refused {locked} and deleting nothing, its listed versions reading on; in the locked repo the admin's
 //	              client refuses a drop, and the DROP sent anyway gets 409 VERSIONING. The twin, Fs95Unlocked, is the
@@ -157,12 +159,27 @@ func fsDropStorageLimit(world *EvsWorld, limited bool) func(ctx context.Context,
 	}
 }
 
-// A check of a refused drop's error: evs's refusal at the network's storage limit, QUOTA_LIMIT, whichever of the
-// drop's requests met it, the kept head's upload or the DROP push.
-func fsDropStorageRefusal() func(err error) error {
+// A step action: the world's network has used up its day of what a drop uploads at the storage limit.
+func fsDropUploadsSpent(world *EvsWorld) func(ctx context.Context, net *Net) error {
+	return func(ctx context.Context, net *Net) error {
+		refusal, err := net.Fakes().Quota.CountRate(ctx, connect.Id(world.NetworkId), map[string]int64{sidecar.QuotaRateKeyDropUploadBytes: sidecar.QuotaDropUploadMinByteCount}, connect.NewId())
+		if err != nil {
+			return err
+		}
+		if refusal != nil {
+			return fmt.Errorf("the day's allowance was used before: %+v", refusal)
+		}
+		return nil
+	}
+}
+
+// A check of a refused drop's error: evs's refusal of its kept head's upload past the day's allowance, with when it
+// goes on.
+func fsDropUploadRefusal() func(err error) error {
 	return func(err error) error {
-		if !EvsWorldRefusedWith(err, protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_LIMIT) {
-			return errors.New("not evs's QUOTA_LIMIT")
+		refusal, ok := sidecar.EvsErrorOf(err)
+		if !ok || refusal.Status != http.StatusTooManyRequests || refusal.Quota.GetLimitKey() != "evs_drop_upload_bytes_per_day" || refusal.RetryAfter <= 0 {
+			return errors.New("not evs's 429 for the day's allowance of a drop's uploads")
 		}
 		return nil
 	}
@@ -217,10 +234,12 @@ func Fs95Refusals(net *Net) *Schedule {
 		{Actor: "owner", Action: fsDropStorageLimit(world, true)},
 		{Actor: "admin", Action: world.CancelDrop("admin", "a.txt")},
 		{Actor: "check", Action: world.ExpectDropState("a.txt", evsservice.DropStateCancelled)},
-		// the next day, still at the storage limit: an inline head's drop is accepted, one needing an upload refused
+		// the next day, still at the storage limit: an inline head's drop is accepted, and one needing an upload is
+		// refused once the day's allowance for it is used up
 		{Advance: 25 * time.Hour},
 		{Actor: "admin", Action: world.Drop("admin", "s.txt", false)},
-		{Actor: "admin", Action: world.DropRefused("admin", "x.txt", false, fsDropStorageRefusal())},
+		{Actor: "admin", Action: fsDropUploadsSpent(world)},
+		{Actor: "admin", Action: world.DropRefused("admin", "x.txt", false, fsDropUploadRefusal())},
 		{Actor: "owner", Action: fsDropStorageLimit(world, false)},
 		// within 60 s of b.txt's not_before its cancel is refused, and the drop executes
 		{Advance: 7*24*time.Hour - 25*time.Hour - 30*time.Second},
@@ -240,7 +259,7 @@ func Fs95Refusals(net *Net) *Schedule {
 	}...)...)
 	return &Schedule{
 		Id: "FS-95", Steps: steps, Check: fsDropChecks(world), Tiers: []Tier{TierT2, TierT3},
-		Refuses: "a non-admin's drop, a directory's, an index file's and a versionless head's, a drop past the day's limit, one needing an upload at the storage limit, and a cancel within 60 s of not_before",
+		Refuses: "a non-admin's drop, a directory's, an index file's and a versionless head's, a drop past the day's limit, one needing an upload at the storage limit past the day's allowance for it, and a cancel within 60 s of not_before",
 		Twin:    Fs95Accepted,
 	}
 }
@@ -250,7 +269,9 @@ func Fs95Accepted(net *Net) *Schedule {
 	world := NewEvsWorld(net, fs95Settings())
 	steps := fs95History(world)
 	steps = append(steps, []*Step{
+		{Actor: "owner", Action: fsDropStorageLimit(world, true)},
 		{Actor: "admin", Action: world.Drop("admin", "x.txt", true)},
+		{Actor: "owner", Action: fsDropStorageLimit(world, false)},
 		{Actor: "admin", Action: world.Drop("admin", "s.txt", true)},
 		{Actor: "reader", Action: world.HistoryStates("reader", "x.txt", map[int]string{1: sidecar.EvsVersionStateDropped, 2: sidecar.EvsVersionStateDropped})},
 	}...)

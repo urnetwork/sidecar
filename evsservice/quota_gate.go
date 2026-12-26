@@ -5,18 +5,24 @@
 // batches (overshooting by up to a minute), and nothing else is:
 //
 //   - CheckUpload, a segment upload (EVSB-M2-09): refused while the network is over its limit or spent, a
-//     re-seed upload excepted. A ?closure=1 upload goes to ChargeClosure instead.
+//     re-seed upload excepted. A ?closure=1 upload goes to ChargeClosure instead, and a ?drop=1 upload to
+//     ChargeDropUpload.
 //   - CheckPush, step 5c (EVS1-M2-11): a push naming a new segment, a staged segment (format 2's, EVS2-M10-06) or
 //     an inline record is refused, so a push that only removes versionless files, adding none, passes; maintenance,
 //     which adds no payload (CONSUME, BASE, ERASE, PATH_EPOCH and its maps, DELETE, a repo's deletion and
-//     restore, EvsReseed), a CUT, an erasure's CLOSURE, a DROP that uploads no segment, a cancel, and config and
-//     mailcfg pushes, which §7.9's own limits bound, are accepted.
+//     restore, EvsReseed), a CUT, an erasure's CLOSURE, a DROP, whose uploads were charged as they came, a cancel,
+//     and config and mailcfg pushes, which §7.9's own limits bound, are accepted.
 //   - ChargeClosure, a ?closure=1 upload at the limit or while spent: at most 1,088 KiB, the eraser's own 60 a
 //     minute and its turn of the network's pacing (evs_closure_uploads_per_s in equal turns), and its own daily
 //     allowance, never under evs_closure_bytes_floor, all counted by Quota.CountRate on {sq_<network_id>}, a
 //     refusal 429 with retry_after_ms. The eraser is the token's sidecar, so no eraser spends another's.
 //   - ChargeClosureRecords, a CLOSURE push's inline records at the limit or while spent: the eraser's daily
 //     allowance alone.
+//   - ChargeDropUpload, a ?drop=1 upload at the limit or while spent, the newest version a drop writes again: the
+//     network's own daily allowance, evs_drop_upload_bytes_per_day, counted on {sq_<network_id>}, a refusal 429 with
+//     retry_after_ms to the next 00:00 UTC. A person whose storage is full makes room by deleting old versions, and
+//     that must not need room first. Only a DROP push may name such an upload there: any other push naming a new
+//     segment is refused at 5c as always, and GC takes an upload no push names.
 //   - CheckRead, a read by a spent network (quota_read_gate.go): its own repos at evs_unpaid_read_rate, another
 //     network's not at all. A storage limit never touches a read.
 //
@@ -35,9 +41,11 @@
 //
 // A metadata cluster at §19.9's cohort limit holds every repo placed on it to what the limit accepts
 // (cluster_limit.go): QuotaRefusesAtLimit classifies a push alone, and ChargeClosureAtClusterLimit and
-// ChargeClosureRecordsOn hold its closure uploads and records to the closure bounds as at the limit.
+// ChargeClosureRecordsOn hold its closure uploads and records to the closure bounds as at the limit. A drop's own
+// upload has no allowance there: a full cluster takes a DROP that uploads nothing, and refuses one that does.
 //
-// Below the limit and not spent, closure uploads and records are ordinary payload, counted nowhere here.
+// Below the limit and not spent, closure uploads and records and a drop's uploads are ordinary payload, counted
+// nowhere here.
 // Storage quotas are soft (owner decisions 2, 10): until the first list is read, and while reads fail, the
 // last list stands, none at first, so a gate that cannot read errs toward accepting, as CountRate fails open
 // for a window when Redis is lost (§20.7). Safe for concurrent use.
@@ -316,15 +324,22 @@ func (self *QuotaGate) CheckPush(push *QuotaPush) *sidecar.QuotaRefusal {
 		return quotaGraceMailRefusal(grace)
 	}
 	refusal := quotaRefusalForNetwork(overLimit, push.NetworkId)
-	if refusal == nil || !QuotaRefusesAtLimit(push) {
+	if refusal == nil || !QuotaRefusesAtLimit(push) || quotaDropPush(push) {
 		return nil
 	}
 	return refusal
 }
 
+// Whether the push is a drop or its cancel, whose uploads ChargeDropUpload has charged, or took as payload before the
+// network was full. Its other rules hold it to what a drop may write (check_drop.go).
+func quotaDropPush(push *QuotaPush) bool {
+	return push.Flags&uint32(protocol.EvsPushFlag_EVS_PUSH_DROP) != 0
+}
+
 // Whether §20.7's storage limit refuses the push, as it does for a network at its limit or spent and, through the
 // cohort limit, for every repo of a full cluster (cluster_limit.go): it names a new segment or inline record and is
-// none of what the limit accepts. Pure.
+// none of what the limit accepts. A DROP that names a new segment is among what it refuses, which a full cluster
+// holds to, and a network's own limit does not (CheckPush). Pure.
 func QuotaRefusesAtLimit(push *QuotaPush) bool {
 	switch {
 	case push.Authorization || push.Lifecycle:
@@ -360,6 +375,23 @@ func (self *QuotaGate) ChargeClosure(ctx context.Context, networkId connect.Id, 
 	return self.quota.CountRate(ctx, networkId, map[string]int64{
 		sidecar.QuotaRateKeyClosureUpload(eraserId): 1,
 		sidecar.QuotaRateKeyClosureBytes(eraserId):  byteCount,
+	}, debitId)
+}
+
+// A ?drop=1 upload of byteCount to a repo of the network. Below the limit and not spent it is ordinary payload and nil
+// comes back with no host call. At the limit, in a grace or while spent it counts on the network's daily allowance for
+// what its drops write again, under debitId, which a retry of the same upload repeats. An error means the count's
+// outcome is unknown.
+func (self *QuotaGate) ChargeDropUpload(ctx context.Context, networkId connect.Id, byteCount int64, debitId connect.Id) (*sidecar.QuotaRefusal, error) {
+	refusal := self.refusal(networkId)
+	if refusal == nil {
+		return nil, nil
+	}
+	if byteCount < 0 {
+		return refusal, nil
+	}
+	return self.quota.CountRate(ctx, networkId, map[string]int64{
+		sidecar.QuotaRateKeyDropUploadBytes: byteCount,
 	}, debitId)
 }
 
