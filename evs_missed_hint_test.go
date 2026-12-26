@@ -128,7 +128,7 @@ func TestEvsStartReadsWhatItsLastRunDidNot(t *testing.T) {
 // A notice the generation's queue has no place for, or still holds as the generation ends, is dropped, and its version
 // stands as applied: every subscribed repo is read instead.
 func TestEvsComponentReadsEveryRepoWhereItsQueueDroppedANotice(t *testing.T) {
-	for _, dropped := range []string{"by a full queue", "as the generation ended"} {
+	for _, dropped := range []string{"by a full queue", "as the generation ended", "between two generations"} {
 		func() {
 			world, test, changes, commit := newEvsMissedHintWorld(t, false)
 			ctx, cancel := context.WithTimeout(t.Context(), testScaled(30*time.Second))
@@ -167,10 +167,16 @@ func TestEvsComponentReadsEveryRepoWhereItsQueueDroppedANotice(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if taken := component.ReceiveHint(PushTopicEvs(world.repoId), 3, delta); taken == full {
+			if dropped == "between two generations" {
+				endGeneration()
+				component.stateLock.Lock()
+				component.attachment = nil
+				component.stateLock.Unlock()
+			}
+			if taken := component.ReceiveHint(PushTopicEvs(world.repoId), 3, delta); taken != (dropped == "as the generation ended") {
 				t.Fatalf("%s: the hint was taken: %t", dropped, taken)
 			}
-			if !full {
+			if dropped == "as the generation ended" {
 				endGeneration()
 			}
 			if err := changes.await(ctx, later); err != nil {

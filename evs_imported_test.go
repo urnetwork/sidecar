@@ -424,6 +424,22 @@ func TestEvsImportSettlesNothingOnceThePinsWent(t *testing.T) {
 	}
 }
 
+// The imports of a repo stand in the order they came, whichever of them is written again.
+func TestEvsImportsStandInTheOrderTheyCame(t *testing.T) {
+	check := newEvsImportedTestCase(t)
+	repoId, pins := check.world.repoId, check.device(t, newEvsTestStore(t)).client.pins
+	exports := []Id{evsTestId("the first export"), evsTestId("the second export")}
+	for _, migrationId := range append(slices.Clone(exports), exports[0]) {
+		if err := pins.keepImport(repoId, &EvsImportTaken{MigrationId: migrationId, At: check.at, Settled: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	imports, err := pins.Imports(repoId)
+	if err != nil || len(imports) != 2 || imports[0].MigrationId != exports[0] || imports[1].MigrationId != exports[1] {
+		t.Fatalf("the imports after the first was written again: %+v, %v", imports, err)
+	}
+}
+
 // The statement lowers a device's pins once: what the store serves later below them is a rollback, refused and alarmed,
 // on this device started again, and on one that held no pin of the repo when it first met the import.
 func TestEvsImportIsTakenOnce(t *testing.T) {

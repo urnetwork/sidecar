@@ -381,6 +381,31 @@ func TestIndexResumeCutsNoEndedPartAgain(t *testing.T) {
 	world.checkParts(t, erasureId, documents, 3)
 }
 
+// A document that an ended part reached was that part's: the erasure lacks nothing without it, unless the index holds it
+// still. One past the ended parts, or listed below its version, is lacking.
+func TestIndexEraseLacksNothingOfItsEndedParts(t *testing.T) {
+	keys := [][indexIdByteCount]byte{testIndexId("d", 0), testIndexId("d", 1)}
+	slices.SortFunc(keys, compareIndexKeys)
+	ended := indexErasePartProgress{ended: true, through: indexErasurePlace(keys[0])}
+	erasure := &protocol.IndexErasure{Docs: []*protocol.IndexErased{{DocKey: keys[1][:], Version: 2}}}
+	for _, c := range []struct {
+		name     string
+		document *IndexCutDocument
+		parts    indexErasePartProgress
+		want     bool
+	}{
+		{name: "one the ended parts reached", document: &IndexCutDocument{Key: keys[0], Version: 1}, parts: ended},
+		{name: "one they reached that the index holds still", document: &IndexCutDocument{Key: keys[0], Version: 1, Held: true}, parts: ended, want: true},
+		{name: "one no part reached", document: &IndexCutDocument{Key: keys[0], Version: 1}, want: true},
+		{name: "one the erasure lists", document: &IndexCutDocument{Key: keys[1], Version: 2}, parts: ended},
+		{name: "one it lists below its version", document: &IndexCutDocument{Key: keys[1], Version: 3}, parts: ended, want: true},
+	} {
+		if lacks := indexEraseLacks(erasure, []*IndexCutDocument{c.document}, c.parts); lacks != c.want {
+			t.Errorf("%s: lacking %t, want %t", c.name, lacks, c.want)
+		}
+	}
+}
+
 // What the erasure ref says of an erasure's parts: how far the complete ones reach, nothing once an ERASE of the
 // erasure's own took more, which its note tells from one of its index files' keys, and nothing of another erasure's.
 func TestIndexErasePartsReadFromTheErasureRef(t *testing.T) {
