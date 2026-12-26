@@ -226,6 +226,8 @@ type urNetworkClients struct {
 	group          *sidecar.GkmGroupClient
 	removeRecovery func()
 	removeRevoke   func()
+	// the network's storage as ur status last had it counted (daemon_status.go)
+	storageCount urStorageCount
 	// closed once group is built, so a follower asking whether the config key is held asks the group client next
 	groupBuiltSignal chan struct{}
 	evs              *sidecar.EvsClient
@@ -729,6 +731,8 @@ func (self *urNetworkClients) evsClient() (*sidecar.EvsClient, error) {
 		return nil, err
 	}
 	self.running.BindEvsFormat2(client)
+	// a new file is versioned as the repo's, the network's or the platform's rules say
+	self.running.BindEvsVersioningRules(client)
 	// the repo's prefix write rules, read and written through this Sidecar's follower (DESIGN-DETAILS 16.2.5, 16.2.7)
 	prefixRules := self.running.EvsPrefixRulesArgs()
 	// the daemon is a desktop's: it repairs what its mirrors journal (16.2.8's who)
@@ -813,6 +817,14 @@ func (self *urNetworkClients) startLocalTier(client *sidecar.EvsClient, args *si
 		if err := mounts.SetHookCommand(self.args.HookCommand, self.args.HookEnvironment); err != nil {
 			return err
 		}
+	}
+	// ur mount add has a clone's git-lfs move its files through this daemon, as git-remote-ur does
+	agentPath, err := urLfsAgentPath()
+	if err == nil {
+		err = mounts.SetLfsAgentPath(agentPath)
+	}
+	if err != nil {
+		self.log.Warningf("[ur]this daemon cannot name its own ur, so ur mount add sets up no git-lfs: %s", err)
 	}
 	return mounts.Load(self.ctx)
 }

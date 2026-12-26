@@ -334,6 +334,46 @@ func TestUrDaemonFollowsVerifiedForwardApproval(t *testing.T) {
 	}
 }
 
+// ur tun ip <ip> on the bridge ur daemon builds: the person's command claims the address through the network's own filer,
+// so it stands in the log; the same call with no confirmation is refused, and so is a second address.
+func TestUrTunIpClaimsAnAddressInTheLog(t *testing.T) {
+	world := newTestUrFollowWorld(t, 1)
+	network := world.networks[0]
+	running := world.host(network, nil)
+	world.saveBlock(network, 80)
+	key, _, err := sidecar.NewGkmFirstGeneration(network.ConfigRepoId(), network.Id("tun ip config group"), &sidecar.GkmGenerationArgs{
+		Cause: sidecar.GkmCauseRequest, Auth: network.Tip(), Time: network.Clock().Now(), HoldersSha256: make([]byte, sha256.Size),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(running.InstallConfigKeys(testUrForwardKeys{key}))
+	world.standing(running, network)
+	daemon := world.daemon(running)
+
+	client, err := sidecar.DialDaemon(world.ctx, daemon.socketPath, &sidecar.DaemonHello{Mode: sidecar.DaemonModeControl, Version: sidecar.Version})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	if err := client.Call(world.ctx, urMethodTunIp, &urTunParams{Address: "100.80.3.7"}, false, &urTunIpReply{}); err == nil || !strings.Contains(err.Error(), errUrTunIpPerson.Error()) {
+		t.Fatalf("a claim nobody confirmed: %v", err)
+	}
+	ur := func(address string) (string, string, int) {
+		cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+		code := cli.main(world.ctx, []string{"ur", "tun", "ip", address})
+		return stdout.String(), stderr.String(), code
+	}
+	if stdout, stderr, code := ur("100.80.3.7"); code != urExitOk || !strings.Contains(stdout, "claimed    100.80.3.7") {
+		t.Fatalf("ur tun ip 100.80.3.7: %d %s%s", code, stdout, stderr)
+	}
+	network.Sync()
+	world.standing(running, network)
+	if stdout, stderr, code := ur("100.80.3.8"); code == urExitOk {
+		t.Fatalf("a second address: %s%s", stdout, stderr)
+	}
+}
+
 // A control daemon hosting each Sidecar under its network, serving the tun's methods over the world's bridges.
 func (self *testUrFollowWorld) daemon(sidecars ...*sidecar.Sidecar) *testUrDaemon {
 	self.t.Helper()
