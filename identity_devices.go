@@ -287,6 +287,11 @@ func (self *ConfigAuthority) RegisteredKeys(sidecarId Id) []*bridge.KeyRow {
 func (self *ConfigAuthority) EntryTime(n uint64) (time.Time, bool) {
 	self.client.followLock.Lock()
 	defer self.client.followLock.Unlock()
+	return self.entryTimeWithLock(n)
+}
+
+// Runs under client.followLock.
+func (self *ConfigAuthority) entryTimeWithLock(n uint64) (time.Time, bool) {
 	log := self.client.configLog.Load()
 	if log == nil {
 		return time.Time{}, false

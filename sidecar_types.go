@@ -160,6 +160,8 @@ type Sidecar struct {
 	networkStartTold atomic.Value
 	// The store refused the network the person asked this device to start (NetworkStartRefused).
 	networkStartRefusal atomic.Bool
+	// The start of a network by this process, whose first recovery code needs no unlock (identity_recovery_first.go).
+	firstCode sidecarFirstCode
 	// The SidecarOnlyDevice the host heard last (identity_only_device.go).
 	onlyDeviceTold atomic.Value
 	// What the host heard last of this device's wait to be let in (identity_waiting.go).

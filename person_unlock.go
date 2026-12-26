@@ -333,6 +333,15 @@ type PersonUnlockDesk struct {
 	promptTimes  []time.Time
 	declineCount int
 	pausedUntil  time.Time
+	// a person answered a prompt here, or let one pass: this computer can ask
+	asks bool
+}
+
+// Whether a prompt of this desk was on the screen for a person, so that this computer can ask, whatever it says next.
+func (self *PersonUnlockDesk) hasAsked() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.asks
 }
 
 // A desk over unlock, nil for a computer that has none. Real time where clock is nil, no logging where log is.
@@ -449,13 +458,14 @@ func (self *PersonUnlockDesk) outcome(ctx context.Context, promptCtx context.Con
 		asking.cancel = nil
 		refusal = &PersonUnlockRefusal{Reason: PersonUnlockTimedOut}
 	case err == nil:
-		self.declineCount = 0
+		self.declineCount, self.asks = 0, true
 		return nil
 	default:
 		errors.As(err, &refusal)
 	}
 	switch refusal.Reason {
 	case PersonUnlockDeclined, PersonUnlockTimedOut:
+		self.asks = true
 		self.declineCount += 1
 		if self.settings.DeclineMaxCount <= self.declineCount {
 			self.declineCount = 0

@@ -7979,6 +7979,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Answer: On a computer without our Linux service these acts stay unavailable in the two apps: showing a saved password, using a passkey, approving what an agent on that computer asks for, and making a recovery code. The app says why and names the ways out, to install the service or to use another device.
     - The helper comes with the deb, rpm and Arch packages, and is being added to the install archive.
     - Changed by 1233 the same day: the app offers the install itself.
+    - Changed by 1475: a network's first recovery code needs no prompt on a computer that has none.
     - Not built yet (2026-12-24).
 
 1231. **Do the Mac apps keep their sandbox?**
@@ -9118,3 +9119,11 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 1456. **What happens to running cloud computers when support pauses a network’s compute?**
     - Statement: the owner was not asked this one. The lead took it on 2026-12-26 and the owner can change it.
     - Answer: They stop as if the person had stopped them, and what is synced stays. The network’s own computer for mail and search goes on, and the apps say so.
+
+1475. **May somebody's very first computer show their 12 recovery words without asking for the computer's password?**
+    - Statement: told that some computers can't ask for one, a Windows account without a password or the Linux AppImage without our service, and that they refuse the words and point to another device, which that person doesn't have yet, the owner chose “Yes, only the first time (Recommended)” (2026-12-26).
+    - It changes 1230, and 1151's reading for a computer without an unlock, for the first code.
+    - Answer: Yes. The device that started the network gives its first 12 words without the prompt, in the same start, within 5 minutes and while no code exists. Every later code asks as before.
+    - What holds it to that (the lead's reading): the core judges all of it, and no caller's word counts. The signed log says which device was first and that no code exists or waits. The running process says that it made the start, so a restart ends it. A computer that can ask goes on asking, also where its prompt fails. It is for the person's own app or `ur`, never for an agent's program.
+    - Settings shows when the code was made. A refusal names the way out: a password for the account, or our package on Linux.
+    - Built, in no released app (2026-12-26).
