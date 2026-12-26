@@ -264,25 +264,26 @@ func TestProgramScheduleSheetReadsPastAnEntrySentBetween(t *testing.T) {
 			return filed.ScheduleId, nil
 		}
 	}
-	stands := func(t *testing.T, w *testStandingWorld, sheet *sidecar.ProgramSchedules, draft *sidecar.ProgramPageScheduleRequest) sidecar.Id {
+	stands := func(t *testing.T, w *testStandingWorld, sheet *sidecar.ProgramSchedules, draft *sidecar.ProgramPageScheduleRequest) {
 		t.Helper()
 		scheduleId, schedule := file(t, w, sheet, draft)
 		if _, err := schedule(); err != nil {
 			t.Fatal(err)
 		}
 		draft.ScheduleId = scheduleId.String()
-		return scheduleId
 	}
 	for _, step := range []struct {
 		label string
 		act   sheetAct
 	}{
 		{label: "review", act: func(t *testing.T, w *testStandingWorld, sheet *sidecar.ProgramSchedules, draft *sidecar.ProgramPageScheduleRequest) (func() (*sidecar.Id, error), int) {
-			scheduleId := stands(t, w, sheet, draft)
 			return func() (*sidecar.Id, error) {
-				_, err := sheet.Review(t.Context(), w.program.Id, draft)
-				return &scheduleId, err
-			}, 1
+				preview, err := sheet.Review(t.Context(), w.program.Id, draft)
+				if err != nil {
+					return nil, err
+				}
+				return &preview.Approval.Schedule.ScheduleId, nil
+			}, 0
 		}},
 		{label: "schedule", act: func(t *testing.T, w *testStandingWorld, sheet *sidecar.ProgramSchedules, draft *sidecar.ProgramPageScheduleRequest) (func() (*sidecar.Id, error), int) {
 			_, schedule := file(t, w, sheet, draft)

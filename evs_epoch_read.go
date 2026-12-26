@@ -1109,6 +1109,18 @@ func evsReadOvertaken(err error) bool {
 	return errors.Is(err, ErrEvsReadStale) || errors.Is(err, errEvsReadRounds)
 }
 
+// Makes read, one its caller ends without, again where the ref's other writers overtook it (evsReadOvertaken):
+// attemptCount times in all, since a store that fell behind the device's own pin overtakes every one. Any other failure
+// stands, and the last try's.
+func evsReadAgain[T any](ctx context.Context, attemptCount int, read func() (T, error)) (T, error) {
+	for attempt := 1; ; attempt += 1 {
+		result, err := read()
+		if !evsReadOvertaken(err) || ctx.Err() != nil || attemptCount <= attempt {
+			return result, err
+		}
+	}
+}
+
 // Reads paths of a ref by DESIGN-DETAILS 9.2.4's loop (see the file header's read row): each path's request named by
 // the rules, a path with no floor looked up first where they need it, the head verified, the round started again on a
 // head of another epoch state once it is pinned, each path verified in its statements' own epochs and asked once more
@@ -1122,7 +1134,8 @@ func evsReadOvertaken(err error) bool {
 // Other reads of the client may run beside it: each round is judged against the pin and records this call held when
 // it asked, and a head another read raised the pin past while this one was in flight stands as read where the pin
 // store places it on the pinned history; where it cannot, the whole call is read again, fresh, from the records as
-// they then stand, at most ReadStaleRetryCount times before it answers ErrEvsReadStale (evs_pin_store.go's header).
+// they then stand, at most ReadStaleRetryCount times before it answers ErrEvsReadStale (evs_pin_store.go's header). So
+// is one whose epoch state moved at each of its rounds, which answers errEvsReadRounds past them.
 func (self *EvsRepo) readPaths(ctx context.Context, refId Id, paths []*evsReadPath, fresh bool) (*evsReadResult, error) {
 	return self.readPathsWithin(ctx, refId, paths, fresh, nil)
 }
@@ -1133,7 +1146,7 @@ func (self *EvsRepo) readPathsWithin(ctx context.Context, refId Id, paths []*evs
 	defer done()
 	for staleCount := 0; ; staleCount += 1 {
 		result, err := self.readPathsOnce(ctx, refId, paths, fresh, budget)
-		if !errors.Is(err, ErrEvsReadStale) || self.client.settings.ReadStaleRetryCount <= staleCount {
+		if !evsReadOvertaken(err) || self.client.settings.ReadStaleRetryCount <= staleCount {
 			return result, err
 		}
 		fresh = true

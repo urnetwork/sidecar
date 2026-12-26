@@ -486,6 +486,40 @@ func TestEvsStaleEpochAsksAgain(t *testing.T) {
 	}
 }
 
+// evs moves the ref's path epoch at a read's every round until its rounds are over, as removals of several devices one
+// after another do. It answered each round and refused none, so the read is made again as a stale one is, and gives the
+// content. It ended there. An epoch that goes on moving still ends the read, with no alarm.
+func TestEvsReadGoesOnPastItsRoundsAsTheEpochMoves(t *testing.T) {
+	for _, moves := range []uint64{5, 1000} {
+		world := newEvsTestWorld(t)
+		world.push(&evsTestChange{path: "", children: []string{"x"}}, &evsTestChange{path: "x", content: []byte("v1")})
+		reader := world.reader(t, evsTestId("reader"))
+		if _, _, err := evsTestRead(t, reader, world, "x"); err != nil {
+			t.Fatal(err)
+		}
+		reader.client.settings.ReadEpochRoundCount, reader.client.settings.ReadStaleRetryCount = 2, 4
+		epoch := uint64(1)
+		world.beforeRead = func(*protocol.EvsReadRequest) {
+			if moves < epoch {
+				return
+			}
+			epoch += 1
+			world.cutOverTo(epoch)
+			world.copyAll()
+		}
+		content, _, err := evsTestRead(t, reader, world, "x")
+		if moves == 5 && (err != nil || string(content) != "v1" || epoch != moves+1) {
+			t.Errorf("a read as the epoch moved %d times: %q %v", epoch-1, content, err)
+		}
+		if moves != 5 && (!evsReadOvertaken(err) || len(content) != 0) {
+			t.Errorf("a read as the epoch moves at each round: %q %v", content, err)
+		}
+		if alarms := reader.alarms(); len(alarms) != 0 {
+			t.Errorf("after %d moves the reader alarms %v", epoch-1, alarms)
+		}
+	}
+}
+
 // A rooted statement of an epoch the request named no token path in, whose covering prefixes reach the path, takes
 // one second round naming that epoch; evs silent there too is refused. Under the path's token path in another epoch the
 // statement's prefixes would not reach it at all, the hole 9.1 B names.

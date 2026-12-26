@@ -67,6 +67,9 @@ type SkillSettings struct {
 	// How many times a card's write is tried when another write lands first, each try on a fresh read: 3, since only
 	// the member's own devices and agents write the repo. Positive.
 	CardWriteAttemptCount int
+	// How many times a card is read where the repo's other writers overtook the read, which refused nothing: 4, past
+	// evs's own reads again (EvsSettings.ReadStaleRetryCount). Positive.
+	CardReadAttemptCount int
 	// How many parents a message's landing walks up for a child with no repo of its own (AgentsClient.AgentRepo): 16,
 	// deeper than any launch tree a Harness's eight concurrent agents make. Positive.
 	AncestorWalkMaxCount int
@@ -314,6 +317,7 @@ func DefaultSkillSettings() *SkillSettings {
 		CardListMaxCount:      1024,
 		CardKeptByteCount:     8 * 1024 * 1024,
 		CardWriteAttemptCount: 3,
+		CardReadAttemptCount:  4,
 		AncestorWalkMaxCount:  16,
 		EnclaveRepoWait:       2 * time.Second,
 		EnclaveRepoWaitCount:  10,

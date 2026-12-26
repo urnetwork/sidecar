@@ -602,7 +602,7 @@ func (self *EvsRepo) fileEraseEvent(erasure *SidecarErasure) {
 func (self *EvsRepo) fileEraseRemove(ctx context.Context, target *evsFileEraseTarget) (uint64, error) {
 	base := target.versions[0].Version
 	removed, err := self.WritePaths(ctx, &EvsWritePathsArgs{
-		RefName: target.refName, Writes: []*EvsPathWrite{{Path: target.path, Remove: true, IfBaseVersion: &base}},
+		RefName: target.refName, Writes: []*EvsPathWrite{{Path: target.path, Remove: true, IfBaseVersion: &base}}, insists: true,
 	})
 	var conflict *EvsPathConflictError
 	switch {
