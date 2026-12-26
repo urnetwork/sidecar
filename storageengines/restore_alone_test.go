@@ -343,6 +343,21 @@ func TestAPersonWithAnExportAndTheWordsAloneGetsBackIn(t *testing.T) {
 	if !bytes.Equal(held.Bytes(), content) {
 		t.Fatalf("the note reads %q", held.Bytes())
 	}
+	// what a person does next: they go on writing, and may want new words for the ones that were lying about
+	later := []byte("written on the new device")
+	alone.until("the new device writes", func() bool {
+		writing, written := context.WithTimeout(ctx, time.Minute)
+		defer written()
+		_, alone.lastErr = alone.evs().Repo(created.RepoId()).Write(writing, &sidecar.EvsWriteArgs{Path: "later.txt", Content: bytes.NewReader(later), Size: int64(len(later))})
+		return alone.lastErr == nil
+	})
+	alone.until("the new device makes a new code", func() bool {
+		_, alone.lastErr = alone.running.BindRecoveryCode(ctx, enter(newWords()), false, sidecar.SidecarActConfirmed, nil)
+		if alone.lastErr != nil && !errors.Is(alone.lastErr, sidecar.ErrRecoveryBindingNotReady) {
+			t.Fatalf("a new code on the new device: %v", alone.lastErr)
+		}
+		return alone.lastErr == nil
+	})
 
 	// a restore pressed after a set-up writes nothing
 	started := newTestIsland(t, ctx, net, networkId, "started")
