@@ -78,7 +78,7 @@ func TestSupportStateReadsThePersonsGatesWithoutRequestingAToken(t *testing.T) {
 			sources.Tokens = nil
 		}
 		world.client.SetSources(sources)
-		want := SupportStateView{Version: 1, Open: test.reason == "", Reason: test.reason}
+		want := SupportStateView{Version: 1, Open: test.reason == "", Reason: test.reason, Unasked: test.reason == ""}
 		if got, err := world.client.State(); err != nil || got == nil || *got != want {
 			t.Fatalf("state with %+v: %+v, %v", test, got, err)
 		}
@@ -144,7 +144,7 @@ func TestSupportStateSeparatesAnOutageFromAnUnavailableToken(t *testing.T) {
 			t.Fatalf("state: %+v, %v, want %+v", got, err, want)
 		}
 	}
-	stateIs(SupportStateView{Version: 1, Open: true})
+	stateIs(SupportStateView{Version: 1, Open: true, Unasked: true})
 	if err := world.client.pass(); !errors.Is(err, unreachable) {
 		t.Fatalf("first read: %v", err)
 	}
@@ -192,9 +192,9 @@ func TestSupportStateSeparatesAnOutageFromAnUnavailableToken(t *testing.T) {
 	stateIs(SupportStateView{Version: 1, Open: true, ReachedAtMillis: reachedAtMillis})
 
 	world.sources.host = "other.example"
-	stateIs(SupportStateView{Version: 1, Open: true})
+	stateIs(SupportStateView{Version: 1, Open: true, Unasked: true})
 	world.client.SetSources(world.sources.all())
-	stateIs(SupportStateView{Version: 1, Open: true})
+	stateIs(SupportStateView{Version: 1, Open: true, Unasked: true})
 }
 
 // Preserves newer credential observations and isolates reinstalled sources from older polls.
@@ -244,7 +244,7 @@ func TestSupportStateDiscardsLateCredentialResults(t *testing.T) {
 		if err := testSupportStateAwait(t, done, "the older poll"); supportServiceResultOf(err) != SupportLogPostResultUnauthorized {
 			t.Fatalf("the older call's result: %v", err)
 		}
-		want := SupportStateView{Version: 1, Open: true}
+		want := SupportStateView{Version: 1, Open: true, Unasked: replaceSources}
 		if !replaceSources {
 			want.Reached = true
 			want.ReachedAtMillis = reachedAtMillis

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "support": false,
+  "support": true,
   "engines": [
     {
       "platform": "darwin/arm64",

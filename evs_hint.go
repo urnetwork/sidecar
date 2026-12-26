@@ -77,6 +77,19 @@ func (self *evsNoticeCounts) count(repoId Id, refId Id) uint64 {
 	return self.allCount + self.repoIdCounts[repoId] + self.refCounts[evsRefKey{repoId: repoId, refId: refId}]
 }
 
+// The notices received that any ref of the repo may have moved, the same twice only when none came between.
+func (self *evsNoticeCounts) countRepo(repoId Id) uint64 {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	count := self.allCount + self.repoIdCounts[repoId]
+	for key, refCount := range self.refCounts {
+		if key.repoId == repoId {
+			count += refCount
+		}
+	}
+	return count
+}
+
 // The part of a hint every read relies on, in memory alone: the version it names, and its count. Returns the ref it
 // names, false for a delta that names none, which counts for the repo.
 func (self *EvsClient) takeHint(repoId Id, delta []byte) (Id, bool) {
