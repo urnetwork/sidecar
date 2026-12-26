@@ -41,10 +41,8 @@
 //	            listener reads GetPending again; a notice is a hint alone, read from the log, and one no request entry
 //	            backs is ignored and alarmed. Close releases nothing: evs keeps each lease until it lapses, so a closed
 //	            app is still woken, and the next process takes them again. A device that is no approval-capable device
-//	            of its member leases nothing and raises nothing. No app host binds it yet: its leaser over
-//	            EvsRepo.Subscribe and a record with its streams bound are RECORD-M3-12's binding, which no composition
-//	            makes, so until then no approval wakes a phone, the closed direction, and an open app hears a request
-//	            at SidecarApprovals' refresh
+//	            of its member leases nothing and raises nothing. Sidecar.HoldWakeLeases binds it over the evs
+//	            client's subscriptions (sidecar_wake_leases.go), and an app host calls that where this says Resync
 //
 // An approver log that does not say which of its logs is a vault, one a test installs, is leased whole, as every log
 // was before M11 (QD-1009's interim, which D-CTXH-10 ends for the record's own log).
@@ -293,7 +291,7 @@ type ApprovalPhoneLog struct {
 // What a phone's approval part leases through (§11.10's lease row): a lease, a hint calling callback, with no lock
 // held, at each commit that changes a path under it, until release, which drops this callback, and the lease with its
 // last. Leasing again renews it. evs keeps a lease until it lapses unrenewed, whether or not a process holds a
-// callback on it, and hints the client then by §18.7's wake. RECORD-M3-12's binding serves it over EvsRepo.Subscribe;
+// callback on it, and hints the client then by §18.7's wake. approvalPhoneEvsLeaser serves it over EvsRepo.Subscribe;
 // sidecartest's FakeApprovalPhone is T4's surrogate. Safe for concurrent use.
 type ApprovalPhoneLeaser interface {
 	Lease(lease ApprovalPhoneLease, callback func(lease ApprovalPhoneLease)) (release func(), err error)
@@ -320,6 +318,8 @@ type ApprovalPhoneArgs struct {
 
 // What one Resync did.
 type ApprovalPhoneResynced struct {
+	// How many leases this device is to hold. Leased names fewer where one couldn't be taken.
+	LeasesWanted int
 	// Leases taken where this process held none, renewed once ApprovalPhoneLeaseRenewAge old, and released.
 	LeasesTaken    int
 	LeasesRenewed  int
@@ -522,6 +522,7 @@ func (self *ApprovalPhone) Resync(ctx context.Context) (*ApprovalPhoneResynced, 
 	} else if !errors.Is(err, ErrSidecarApprovalNotEligible) {
 		return nil, err
 	}
+	resynced.LeasesWanted = len(wanted)
 	self.holdLeases(args.Leaser, wanted, resynced)
 
 	// what is due now is read now; a hint during the reads stays due for the next Resync
