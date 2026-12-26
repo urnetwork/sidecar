@@ -2,6 +2,7 @@
 # room-test.sh IMAGE KERNEL_PACKAGE TEST_PROGRAM: boots the built image's kernel and root with the core's test program and
 # passes only where every test of the agents' container ran and passed there. The program is this commit's
 # CGO_ENABLED=0 go test -c -tags ur_enclave . The image is never written, the guest has no network, and nothing is measured.
+# The egress modes run in the same way from the terminal's program, built in cli/, with ROOM_TESTS=TestUrEnclaveEgressInTheRoom.
 # It needs qemu-system-x86_64, /dev/kvm, mkfs.ext4, cpio, dpkg-deb, xz and go.
 set -eu
 if test "$#" -ne 3; then
@@ -10,11 +11,11 @@ if test "$#" -ne 3; then
 fi
 image=$1 package=$2 program=$3
 recipe=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-tests='TestEnclaveContainerRunsInTheRoom TestEnclaveContainerReachesOnlyDns TestEnclaveContainerOutlivesThreads TestEnclaveContainerRootsAreApart
+tests=${ROOM_TESTS:-'TestEnclaveContainerRunsInTheRoom TestEnclaveContainerReachesOnlyDns TestEnclaveContainerOutlivesThreads TestEnclaveContainerRootsAreApart
 TestEnclaveContainerRootThatTakesNoFile TestEnclaveContainerAsRootEndsWithItsThread TestHarnessEnclaveFileToolsLinuxRootBound
 TestEnclaveRootHandleKeepsSymlinkInside TestEnclaveContainerNestedUsernsRefused TestEnclaveContainerIoUringAndBpfOff
 TestEnclaveContainerSpoofedSourceDropped TestEnclaveContainerListenInNamespace TestEnclaveContainerLeaderAndExecLeaf
-TestEnclaveContainerExecLimitsHold TestEnclaveFirewallLive'
+TestEnclaveContainerExecLimitsHold TestEnclaveFirewallLive TestEnclaveFirewallEndsWhatDirectLetOut TestEnclaveDaemonRunsInTheRoom'}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 trap 'exit 1' HUP INT TERM
