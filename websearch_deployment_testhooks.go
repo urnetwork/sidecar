@@ -18,11 +18,13 @@ type WebSearchDeploymentTestArgs struct {
 	PolicyStore *ComputePolicyStore
 	PolicyGate  *ComputePolicyGate
 	Pricing     WebSearchPolicy
-	Broker      WebSearchBroker
-	Egress      WebSearchDialer
-	RootCAs     *x509.CertPool
-	Outcomes    *WebSearchOutcomeLog
-	Clock       Clock
+	// Nil asks the device's own compute client, as a release does.
+	Terms    WebSearchTerms
+	Broker   WebSearchBroker
+	Egress   WebSearchDialer
+	RootCAs  *x509.CertPool
+	Outcomes *WebSearchOutcomeLog
+	Clock    Clock
 }
 
 // The fixture catalog supplies prices. The device reads the search line only
@@ -57,12 +59,16 @@ func (self *Sidecar) InstallWebSearchDeploymentForTest(args *WebSearchDeployment
 	if settings == nil {
 		settings = DefaultWebSearchSettings()
 	}
+	terms := args.Terms
+	if terms == nil {
+		terms = &webSearchSidecarTerms{sidecar: self}
+	}
 	client, err := NewWebSearchClient(&WebSearchClientArgs{
 		Settings: settings,
 		Policy: &webSearchDeploymentTestPolicy{
 			WebSearchPolicy: args.Pricing, device: &webSearchSidecarPolicy{sidecar: self, settings: settings},
 		},
-		Broker: args.Broker, Dialer: args.Egress, RootCAs: args.RootCAs, Outcomes: args.Outcomes, Clock: args.Clock,
+		Terms: terms, Broker: args.Broker, Dialer: args.Egress, RootCAs: args.RootCAs, Outcomes: args.Outcomes, Clock: args.Clock,
 		Budget: &webSearchSidecarBudget{sidecar: self}, Log: self.log, Version: self.settings.AppVersion,
 	})
 	if err != nil {

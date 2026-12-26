@@ -13,7 +13,9 @@
 //	          unacknowledged search:parallel answers ask disclosure_required, which ur shows on /dev/tty and the person
 //	          acknowledges by CTRUST's flow before it asks again; personal data answers ask personal_data, which the
 //	          person may confirm on /dev/tty, honored only on a call ur sent confirmed (D-CORE-13); a network scope's
-//	          disclosure answers its refusal, naming --network, since only an Owner or Admin gives that
+//	          disclosure answers its refusal, naming --network, since only an Owner or Admin gives that; terms of the
+//	          network's not yet accepted answer ask terms_required, which ur shows on /dev/tty as ur compute terms
+//	          accept does
 //	harness   a harness process is the caller's ancestor, an agent's shell: never an ask; the search is charged to the
 //	          session's agent (its hello's, else the project's .ur default) and counted toward the nearest run, whose
 //	          taint the URL rule reads; disclosure_required names `ur disclosures` for the person, and personal data
@@ -46,6 +48,7 @@ const (
 	DaemonWebSearchFormatJson      = "json"
 	DaemonWebSearchAskDisclosure   = WebSearchCodeDisclosureRequired
 	DaemonWebSearchAskPersonalData = "personal_data"
+	DaemonWebSearchAskTerms        = WebSearchCodeTermsRequired
 )
 
 var (
@@ -78,6 +81,8 @@ type DaemonWebSearchAsk struct {
 	Summary           string `json:"summary,omitempty"`
 	// The kinds of personal data found, as the person is told them.
 	Kinds []string `json:"kinds,omitempty"`
+	// The version of the network's terms for web search that waits for an Owner's or an Admin's yes.
+	TermsVersion int64 `json:"terms_version,omitempty"`
 }
 
 // web_search's answer: an ask, or the output ur prints, exactly.
@@ -294,7 +299,7 @@ func DaemonWebSearchMethods(backends *DaemonWebSearchBackends) []*DaemonMethod {
 }
 
 // The ask a terminal can answer for err, nil for none: only a caller no harness runs, and only the person's own
-// disclosure (never a network scope's) and personal data no confirmation covered.
+// disclosure (never a network scope's), personal data no confirmation covered, and terms this person may accept.
 func daemonWebSearchAsk(err error, underHarness bool, args *WebSearchSurfaceArgs) *DaemonWebSearchAsk {
 	if underHarness {
 		return nil
@@ -306,6 +311,13 @@ func daemonWebSearchAsk(err error, underHarness bool, args *WebSearchSurfaceArgs
 		}
 		return &DaemonWebSearchAsk{Code: DaemonWebSearchAskDisclosure, DisclosureId: required.Id, DisclosureVersion: required.Version,
 			Summary: required.Summary}
+	}
+	var terms *WebSearchTermsError
+	if errors.As(err, &terms) {
+		if !terms.Terms.MayAccept {
+			return nil
+		}
+		return &DaemonWebSearchAsk{Code: DaemonWebSearchAskTerms, TermsVersion: terms.Terms.WebSearchClause.Version}
 	}
 	if errors.Is(err, ErrWebSearchQueryPersonal) && !args.PersonalConfirmed {
 		return &DaemonWebSearchAsk{Code: DaemonWebSearchAskPersonalData, Kinds: CheckWebSearchQuery(args.Objective, args.Queries).PersonalKinds()}
