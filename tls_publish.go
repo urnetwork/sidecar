@@ -205,6 +205,8 @@ type tlsPublishBackend interface {
 	standingGrant(action *StoredCanonicalAction, now time.Time) bool
 	// AclGrantFiler.priorGrant: the grant a decision on action already activated, and whether it still stands.
 	priorGrant(action *StoredCanonicalAction, detail *SidecarActionDetail, runId *Id, agentId *Id, now time.Time) ([]byte, bool)
+	// Takes a person's request back, answered or not. An error where a use of it may still open something.
+	withdraw(ctx context.Context, approvalId Id) error
 	// Sidecar.Authorize.
 	authorize(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error
 	// Sidecar.EnsureTlsCertificate.
@@ -248,8 +250,8 @@ type tlsPublish struct {
 	alpn []string
 	// 16 random bytes naming this one live publication, which a re-file's action carries (publish_generation; QD-1867)
 	generation []byte
-	// the program that the first request of each re-file named (refileSaid)
-	refileServices map[tlsRefileActionKey]string
+	// what the newest request of each re-file named (refileSaid)
+	refileRequests map[tlsRefileActionKey]tlsRefileAsked
 }
 
 // What a publish's action is kept by (GrantActionKeeper): the name, audience, app mode and sign-in fields its action
@@ -1167,6 +1169,26 @@ func (self *sidecarTlsPublishBackend) config() TlsPublishConfig {
 // See tlsPublishBackend: §5.4's gate.
 func (self *sidecarTlsPublishBackend) authorize(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error {
 	return self.sidecar.Authorize(ctx, action, decision)
+}
+
+// See tlsPublishBackend. A use that is under way isn't taken back by it, so what stands after it is read.
+func (self *sidecarTlsPublishBackend) withdraw(ctx context.Context, approvalId Id) error {
+	gate, err := self.sidecar.ApprovalGate()
+	if err != nil {
+		return err
+	}
+	if err := gate.Inbox().Withdraw(Id{}, Id{}, approvalId, false); err != nil {
+		return err
+	}
+	status, err := gate.Inbox().Status(approvalId)
+	if err != nil {
+		return err
+	}
+	switch status.State {
+	case ApprovalStatusPending, ApprovalStatusApproved, ApprovalStatusUncertain:
+		return fmt.Errorf("%w: an earlier answer is being carried out", ErrTlsPublishUnavailable)
+	}
+	return nil
 }
 
 // See tlsPublishBackend: the certificate manager's order, followed until it issues.

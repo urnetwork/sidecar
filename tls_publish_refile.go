@@ -24,7 +24,8 @@
 //     successor from the next request on.
 //     A person answers the re-file itself where an app gave the name and where the change comes from another device of
 //     theirs (tlsNames.asking): no grant that stands, no scheduled run and no classifier answers it for them, and the
-//     decision is spent only while the program on the port is the one its request named.
+//     decision is spent only while the program on the port is the one its request named. With another one there the
+//     request is taken back, whether or not it was answered, and the change is asked again for that program.
 //  4. Off: where the re-file turns visitors' paying off from ask or required, the front's binds are fenced
 //     (TlsFront.FenceChargeBinds), and the result says the endpoint's charges are to end. The caller, who holds the
 //     network's credential, which this device's client token is not, makes POST /oauth/endpoint-charges-end for each
@@ -257,13 +258,18 @@ func (self *tlsPublisher) refile(ctx context.Context, settings *TlsRefileSetting
 		}
 	}
 	if len(successor) == 0 {
-		if settings.said != nil && !self.refileMaySay(publish, key, settings.said.service) {
-			return nil, fmt.Errorf("%w: another program is on the port than its request named", ErrTlsRefileRefused)
+		if settings.said != nil {
+			asked := self.refileAsked(publish, key)
+			if asked.service != "" && asked.service != settings.said.service {
+				if err := self.backend.withdraw(ctx, asked.approvalId); err != nil {
+					return nil, err
+				}
+			}
 		}
 		if err := self.backend.authorize(ctx, action, settings.Decision); err != nil {
 			// pending, with the request's id, or refused
-			if settings.said != nil && errors.As(err, new(*ApprovalPendingError)) {
-				self.refileSaid(publish, key, settings.said.service)
+			if pending := (*ApprovalPendingError)(nil); settings.said != nil && errors.As(err, &pending) {
+				self.refileSaid(publish, key, tlsRefileAsked{approvalId: pending.ApprovalId, service: settings.said.service})
 			}
 			return nil, err
 		}
@@ -319,26 +325,29 @@ func (self *tlsPublisher) refile(ctx context.Context, settings *TlsRefileSetting
 	return result, nil
 }
 
-// Whether the re-file of key may go to the gate while service is on the port: its request, once it is filed, named a
-// program, and a decision on it is one on that program alone. A request that could name none binds nothing.
-func (self *tlsPublisher) refileMaySay(publish *tlsPublish, key tlsRefileActionKey, service string) bool {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	named := publish.refileServices[key]
-	return named == "" || named == service
+// The newest request of a re-file and the program that it named, empty where it could name none, which binds nothing.
+type tlsRefileAsked struct {
+	approvalId Id
+	service    string
 }
 
-// Keeps the program that the first request of key named.
-func (self *tlsPublisher) refileSaid(publish *tlsPublish, key tlsRefileActionKey, service string) {
+func (self *tlsPublisher) refileAsked(publish *tlsPublish, key tlsRefileActionKey) tlsRefileAsked {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if _, ok := publish.refileServices[key]; ok {
+	return publish.refileRequests[key]
+}
+
+// Keeps what a request named as it was filed. The same request found again says what it said.
+func (self *tlsPublisher) refileSaid(publish *tlsPublish, key tlsRefileActionKey, asked tlsRefileAsked) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if publish.refileRequests[key].approvalId == asked.approvalId {
 		return
 	}
-	if publish.refileServices == nil {
-		publish.refileServices = map[tlsRefileActionKey]string{}
+	if publish.refileRequests == nil {
+		publish.refileRequests = map[tlsRefileActionKey]tlsRefileAsked{}
 	}
-	publish.refileServices[key] = service
+	publish.refileRequests[key] = asked
 }
 
 // Records that api ended the charges of host on port, 0 for 443, under the publication's grant grantId (the file
