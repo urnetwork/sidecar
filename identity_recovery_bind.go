@@ -243,7 +243,7 @@ func (self *Sidecar) BindRecovery(ctx context.Context, binding *RecoveryBinding,
 	}
 	configKey, err := configKeys.CurrentConfigKey(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("%w: no config key: %v", ErrRecoveryBindingNotReady, err)
+		return nil, fmt.Errorf("%w: no config key: %w", ErrRecoveryBindingNotReady, err)
 	}
 	if configKey == nil {
 		return nil, fmt.Errorf("%w: no config key", ErrRecoveryBindingNotReady)

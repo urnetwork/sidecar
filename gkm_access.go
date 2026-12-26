@@ -411,8 +411,13 @@ func (self *gkmGroupManager) commitAndRotateInFlow(ctx context.Context, state Gk
 	if err != nil || !due {
 		return err
 	}
-	if _, err := self.rotateInFlow(ctx, cause); err != nil && !gkmLeafWaits(err) && !errors.Is(err, ErrGkmNotWriter) && !errors.Is(err, ErrGkmAuthAhead) {
-		return err
+	if _, err := self.rotateInFlow(ctx, cause); err != nil {
+		if !gkmLeafWaits(err) && !errors.Is(err, ErrGkmNotWriter) && !errors.Is(err, ErrGkmAuthAhead) {
+			return err
+		}
+		if client.log.V(1).Enabled() {
+			client.log.Infof("[gkm]a rotation that is due waits: %v", err)
+		}
 	}
 	return nil
 }

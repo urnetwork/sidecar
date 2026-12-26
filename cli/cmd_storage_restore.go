@@ -398,8 +398,8 @@ func (self *urStorageRestore) tellWaiting(status *sidecar.DaemonStorageRestoreSt
 }
 
 func (self *urStorageRestore) tellNewCode() {
-	self.cli.printf("Your storage is back, and one step is left. This export holds an open request to let in a device by your 12 words.\n")
-	self.cli.printf("Get new words, which close it: ur keychain recovery-rotate. Until then no other device can use this storage.\n")
+	self.cli.printf("Your storage is back, and one step is left. This export held an open request to let in another device by your 12 words, so somebody else may know them.\n")
+	self.cli.printf("Get new words: ur keychain recovery-rotate. Until then no other device can use this storage.\n")
 }
 
 func (self *urStorageRestore) tellDates(admitsAtMs int64, lapsesAtMs int64) {

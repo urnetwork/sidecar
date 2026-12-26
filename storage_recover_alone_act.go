@@ -13,9 +13,10 @@
 //	go on    StorageRestoreAloneGoOn with the 12 words again, since nothing of them is kept: the anchor and the keys
 //	         (RecoverWithCode), and then every device, request and Delegation the export brought is removed, which ends
 //	         the lock-down
-//	new code a recovery that the export held open by a code of the person's stays, since this device came in by one too and
-//	         its veto would be refused. StorageAloneStatus.NeedsNewCode then asks for a new code (RotateRecovery), which
-//	         closes it and ends the lock-down
+//	new code where the export held a recovery open by a code of the person's, somebody else may know the words.
+//	         StorageAloneStatus.NeedsNewCode then asks for a new code (RotateRecovery), which ends the lock-down. It also
+//	         closes that recovery where this device's admission didn't: its veto would be refused, since it came in by a
+//	         code too
 //	take over the store waits for a device that lost its keys or signed out, and serves nobody else, so the one after it on
 //	         the same disk could never be let in. The words that the record names put this one in its place: the store's
 //	         record alone changes, and this device's own statement waits out the whole window. What the other one filed or
@@ -273,7 +274,8 @@ func (self *Sidecar) StorageRestoreAloneStatus(ctx context.Context) (StorageRest
 // Removes whoever the export brought beside this device: open requests by a code, Delegations, then every other device.
 // The person said at the restore that none of them is left. A store with no lock-down has nothing to remove, and a stop
 // between two removals leaves the rest for the next call. A recovery that this device can't stop stays, and with it the
-// lock-down, until the person makes a new code: StorageAloneStatus.NeedsNewCode.
+// lock-down, until the person makes a new code: StorageAloneStatus.NeedsNewCode. So does the lock-down alone where the
+// admission closed that recovery.
 func (self *Sidecar) StorageRestoreAloneEnd(ctx context.Context, origin SidecarActOrigin, check SidecarPresenceCheck) error {
 	if err := storageMigrateConfirmed(origin); err != nil {
 		return err

@@ -13,10 +13,14 @@
 //	activates  this device's own proposal alone (StorageLogTicks): one the export held open, whose window has long run,
 //	           is not let in behind the person's back
 //	ends       at the entry after which this device stands and nothing the export brought does: every other admission
-//	           revoked or expired, no other proposal open, every Delegation ended (storageAloneEnds)
-//	new code   what is left where the export held a recovery open by a code of the person's. Such a code let this device
-//	           in too, so its veto doesn't end that one (config_recovery_owner.go's contest row). A new code made on it
-//	           does, and from then on this device has the whole veto (StorageAloneStatus.NeedsNewCode)
+//	           revoked or expired, no other proposal open, every Delegation ended (storageAloneEnds), and no new code left
+//	           to make
+//	new code   what is left where the export held a recovery open by a code of the person's: somebody else may know the
+//	           words, so they are replaced on this device before the store serves anybody else
+//	           (StorageAloneStatus.NeedsNewCode). In a network with team_roles this device's admission has closed that
+//	           recovery (configVoidOwnerRecoveries), so the record says that there was one (CodeShared). In one without
+//	           it stays open: such a code let this device in too, so its veto doesn't end that one
+//	           (config_recovery_owner.go's contest row). The new code does, and from then on this device has the whole veto
 //
 // The lock is the recovery's record (storage_recover.go), written before the first object and read as the store opens,
 // before anything is served, so it holds across a restart; a record that does not read fails the open.
@@ -184,6 +188,20 @@ func checkStorageRecoverEmpty(ctx context.Context, backend *StorageBackend) erro
 	return nil
 }
 
+// Whether the export held a recovery open, when it was made, by a code of its one member's, so that somebody else may know
+// the words. The log closes it later, or it lapses, and that changes nothing about who knows them. The person's own, begun
+// on another device or on this one before, reads the same.
+func (self *StorageImportOffer) codeShared() bool {
+	if self.Reader == nil || self.Reader.state == nil {
+		return false
+	}
+	state, exportMs := self.Reader.state, self.Reader.Time().UnixMilli()
+	return slices.ContainsFunc(state.proposalIds(), func(proposalId [sha256.Size]byte) bool {
+		proposal := state.proposals[proposalId]
+		return proposal.windowed() && proposal.open(exportMs)
+	})
+}
+
 // The lock-down of a store its holder restored alone. See the file header. Safe for concurrent use.
 type storageAloneLock struct {
 	control   storageRecoveryControl
@@ -217,7 +235,8 @@ func openStorageAloneLock(ctx context.Context, control storageRecoveryControl, n
 		return nil, nil
 	}
 	return &storageAloneLock{
-		control: control, networkId: networkId, alone: *record.Alone, clock: clock, log: loggerOrDefault(log), on: true,
+		control: control, networkId: networkId, alone: *record.Alone, codeShared: record.CodeShared,
+		clock: clock, log: loggerOrDefault(log), on: true,
 	}, nil
 }
 
@@ -254,10 +273,30 @@ func (self *storageAloneLock) activates(state *ConfigState, proposalId []byte) b
 	return held && window.SidecarId != nil && *window.SidecarId == self.alone.SidecarId && window.MemberId == self.alone.MemberId
 }
 
-// Ends the lock-down once state holds nobody else: the record goes first, so a kill between leaves the next opening to
-// find it ended. A record that does not go keeps the lock.
+// Whether the words that somebody else may know are still to be replaced: the member's code in effect is the one that
+// restored the store, or none is.
+func (self *storageAloneLock) replacesCode(state *ConfigState) bool {
+	if !self.codeShared || state == nil {
+		return self.codeShared
+	}
+	binding := state.CurrentBinding(self.alone.MemberId)
+	return binding == nil || bytes.Equal(binding.GetKeySha256(), self.alone.KeySha256)
+}
+
+// Whether a new code made on this device is what is left: nobody else stands in state, and the export held a recovery
+// open by a code of the person's, or one is open that this device's veto doesn't end.
+func (self *storageAloneLock) needsNewCode(state *ConfigState, nowMs int64) bool {
+	sidecarId := self.alone.SidecarId
+	return storageAloneStands(state, sidecarId, nowMs) &&
+		(self.replacesCode(state) || slices.ContainsFunc(state.proposalIds(), func(proposalId [sha256.Size]byte) bool {
+			return state.proposals[proposalId].open(nowMs) && storageAloneContests(state, proposalId, sidecarId)
+		}))
+}
+
+// Ends the lock-down once state holds nobody else and no new code is left to make: the record goes first, so a kill
+// between leaves the next opening to find it ended. A record that does not go keeps the lock.
 func (self *storageAloneLock) settle(ctx context.Context, state *ConfigState) {
-	if !self.isOn() || !storageAloneEnds(state, self.alone.SidecarId, self.clock.Now()) {
+	if !self.isOn() || !storageAloneEnds(state, self.alone.SidecarId, self.clock.Now()) || self.replacesCode(state) {
 		return
 	}
 	if err := self.control.DeleteControl(ctx, storageRecoveryControlName(self.networkId)); err != nil && !errors.Is(err, ErrBlobNotFound) {
@@ -308,14 +347,6 @@ func storageAloneContests(state *ConfigState, proposalId [sha256.Size]byte, side
 	return state.contests(state.proposals[proposalId], []ConfigSigner{{Kind: ConfigSignerSidecar, SidecarId: sidecarId}})
 }
 
-// Whether a new code made on this device is what is left: nobody else stands in state, and a recovery is open that this
-// device's veto doesn't end.
-func storageAloneNeedsNewCode(state *ConfigState, sidecarId Id, nowMs int64) bool {
-	return storageAloneStands(state, sidecarId, nowMs) && slices.ContainsFunc(state.proposalIds(), func(proposalId [sha256.Size]byte) bool {
-		return state.proposals[proposalId].open(nowMs) && storageAloneContests(state, proposalId, sidecarId)
-	})
-}
-
 // Whether an admission may still act, or act again: neither revoked nor expired.
 func storageAloneAdmissionStands(row *bridge.SidecarRow, nowMs int64) bool {
 	return row.GetRevokedAt() == 0 && (row.GetNotAfter() == 0 || nowMs < row.GetNotAfter())
@@ -339,8 +370,9 @@ type StorageAloneStatus struct {
 	Lapsed bool
 	// This device is admitted. While Locked, the others are still to be removed, or NeedsNewCode says what else is left.
 	Admitted bool
-	// With Admitted: every other device is removed, and the export held a recovery open by a code of the person's, which
-	// only a new code made on this device closes (Sidecar.RotateRecovery). The lock-down ends with it.
+	// With Admitted: every other device is removed, and the export held a recovery open by a code of the person's, so
+	// somebody else may know the words, whether that one is still open or not. The lock-down ends with a new code made on
+	// this device (Sidecar.RotateRecovery).
 	NeedsNewCode bool
 }
 
@@ -358,7 +390,7 @@ func (self *StorageService) AloneStatus(ctx context.Context) (*StorageAloneStatu
 		state := log.State()
 		now := self.clock.Now()
 		if _, status.Admitted = state.standingSidecar(self.alone.alone.SidecarId, now.UnixMilli()); status.Admitted {
-			status.NeedsNewCode = storageAloneNeedsNewCode(state, self.alone.alone.SidecarId, now.UnixMilli())
+			status.NeedsNewCode = self.alone.needsNewCode(state, now.UnixMilli())
 			return nil
 		}
 		for _, row := range state.PendingProposals() {
