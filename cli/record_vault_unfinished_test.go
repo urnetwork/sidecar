@@ -317,6 +317,12 @@ func testVaultMakerBackAfterAnotherDevice(t *testing.T, plan sidecartest.FaultPl
 	world.net.Faults().Clear()
 	world.open(second)
 	made := world.awaitVaultAfter(begun, second)
+	// put in its place: filed, and finished too. While a test waits, 2 minutes of the network's clock pass in 0.6 s, so
+	// a vault the machine takes longer to finish would be one more that nobody finished to the device coming back
+	world.await("the new vault takes writes", func() (bool, string) {
+		active, err := second.MemberReplica().Evs().Repo(made).Activated(world.ctx)
+		return err == nil && active, fmt.Sprint(err)
+	})
 
 	if err := world.instances["first"].Restart(); err != nil {
 		t.Fatal(err)

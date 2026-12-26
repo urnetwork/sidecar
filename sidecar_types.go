@@ -17,6 +17,15 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
+// Since when the start under way gets no further (sidecar_starting.go), on every leg since the Sidecar holds it. The
+// zero value is ready.
+type sidecarStartWatch struct {
+	stateLock sync.Mutex
+	// moves with each progress it makes
+	since    time.Time
+	progress uint64
+}
+
 // One network's sidecar: its own Required client, durable sidecar_id and identity key (D-CORE-4,
 // D-CORE-5). Safe for concurrent use.
 //
@@ -39,10 +48,14 @@ type Sidecar struct {
 	followCoreGates bool
 	// Mirrors lifecycle's state for a caller waiting on a change, and is written only with it.
 	state *MonitorValue[SidecarState]
+	// The acts that wait for the person's key now (presence_act_signs.go).
+	presenceSigns presenceActSigns
 	// Under stateLock: the idle time closed the keychain, so the next use opens it, and the client that it ended is not
 	// back yet.
-	idleLocked     bool
-	resumes        bool
+	idleLocked bool
+	resumes    bool
+	// Under stateLock: what each ends as the network ends here for good (onNetworkEnd).
+	networkEnds    []func()
 	eventCallbacks *CallbackList[func(sidecarQueuedEvent)]
 	// ServiceToken's cache, under its own lock (api_service_token.go).
 	serviceTokens sidecarServiceTokens
@@ -117,7 +130,9 @@ type Sidecar struct {
 	// The k > 1 revocations this device proposed, watched for their completing cosign (identity_revoke_device.go).
 	revokeWatches sidecarRevokeWatches
 	// Community's removals at api, retried one loop at a time (identity_remove_api.go).
-	apiRemovalRetry sidecarApiRemovalRetry
+	apiRemovalRetry sidecarRetryLoop
+	// The statements signed and not landed, posted again one loop at a time (identity_pending.go).
+	pendingStatementRetry sidecarRetryLoop
 	// A code-only recovery's seams and its one-at-a-time lock (identity_recover.go).
 	recoveries sidecarRecoveries
 	// §5.9's search state, the index cache and §5.4's search seams (sidecar_search.go), made on first use. Held as any,
@@ -135,6 +150,8 @@ type Sidecar struct {
 	// The network's config follower, which a host starts (sidecar_config_follower.go). Held as any, as search is: the
 	// forwarding-only leg builds none.
 	configFollower atomic.Value
+	// The network's shares with other networks (network_shares.go).
+	networkShares sidecarNetworkShares
 	// The network whose store answered that it has no log: nobody started it (identity_network_start.go).
 	networkLogAbsent atomic.Pointer[Id]
 	// The SidecarNetworkStart the host heard last.
@@ -149,6 +166,8 @@ type Sidecar struct {
 	memberReplicaLock sync.Mutex
 	memberReplica     interface{ Close() }
 	memberReplicaWake chan struct{}
+	// The start under way (sidecar_starting.go).
+	startWatch sidecarStartWatch
 	// The network's mail (Sidecar.Mail, mail_client.go). Held as any, as search is: the forwarding leg holds no mail.
 	mail atomic.Value
 	// What an executed drop reaches beside the mirror and the index cache (state_drop_apply.go). Held as any, as search
@@ -157,6 +176,8 @@ type Sidecar struct {
 	// An app host's approval parts: the approval log installed in place of the record's, and the phone's part
 	// (record_approval_app.go). Held as any, as search is: the forwarding leg decides no approval.
 	approvalApps atomic.Value
+	// What wakes a phone's closed app (sidecar_wake_leases.go). Held as any, as search is.
+	wakeLeases atomic.Value
 	// DESIGN-COMPUTE §3.3's components, constructed as the Sidecar starts and closed as its run loop ends
 	// (compute_sidecar.go). Held as any, as search is: the forwarding and page Worker legs run no compute.
 	compute atomic.Value
@@ -436,6 +457,9 @@ const (
 	SidecarEventMemberRemoved SidecarEventKind = "member_removed"
 	// A peer's key changed.
 	SidecarEventKeyChanged SidecarEventKind = "key_changed"
+	// This device's log holds a new or a revoked approval key (§16.6): what is shown of the keys, and what a card can be
+	// decided with, is read again.
+	SidecarEventPresenceKeys SidecarEventKind = "presence_keys"
 	// Something this sidecar relies on refused or failed its checks, and no finer kind says so.
 	SidecarEventRefused SidecarEventKind = "refused"
 	// An admission under this member that none of its devices signed (§5.6).
@@ -944,6 +968,8 @@ type SidecarIdentityBinding struct {
 	ClientPublicKey   []byte
 	IdentityPublicKey []byte
 	IssuedAt          time.Time
+	// The device says that it runs in a browser. Whoever admits it marks its admission so (owner decision 1436).
+	Browser bool
 }
 
 // One of this member's admitted sidecars, as Devices() lists them, the calling sidecar first.

@@ -211,8 +211,13 @@ func testSpendSignedBy(t testing.TB, sidecarId Id, key ed25519.PrivateKey, body 
 // body as a presence decision (D-MCP-43): the deciding device's double signature, signer_id its sidecar_id, with key's
 // countersignature over the act of that one decision beside it.
 func testSpendSignedByPresence(t testing.TB, device testConfigDevice, key *testPresenceKey, body *protocol.ApprovalDecision) *bridge.Signed {
+	return testSpendSignedByPresenceAsked(t, testGoodPresenceAssertion(), device, key, body)
+}
+
+// testSpendSignedByPresence with the passkey asked for as assertion says.
+func testSpendSignedByPresenceAsked(t testing.TB, assertion *testPresenceAssertion, device testConfigDevice, key *testPresenceKey, body *protocol.ApprovalDecision) *bridge.Signed {
 	signed := testSpendSignedBy(t, device.sidecarId, device.key, body)
-	key.countersign(t, testGoodPresenceAssertion(), device.sidecarId.Bytes(), []*testPresenceActStatement{{purpose: ApprovalPurpose, signed: signed}})
+	key.countersign(t, assertion, device.sidecarId.Bytes(), []*testPresenceActStatement{{purpose: ApprovalPurpose, signed: signed}})
 	return signed
 }
 
@@ -1151,6 +1156,7 @@ type testSpendFixtureState struct {
 	identityKeys    map[Id][]byte
 	approvalCapable map[[2]Id]bool
 	presenceKeys    []*bridge.KeyRow
+	browsers        []Id
 	rule            *testSpendFixtureRule
 }
 
@@ -1189,6 +1195,11 @@ func (self *testSpendFixtureState) IdentityKey(sidecarId Id) []byte {
 // Whether the fixture lists the pair.
 func (self *testSpendFixtureState) ApprovalCapable(sidecarId Id, memberId Id) bool {
 	return self.approvalCapable[[2]Id{sidecarId, memberId}]
+}
+
+// The devices that the fixture says run in a browser.
+func (self *testSpendFixtureState) Browser(sidecarId Id) bool {
+	return slices.Contains(self.browsers, sidecarId)
 }
 
 // The fixture's row of key_id when it is the member's.

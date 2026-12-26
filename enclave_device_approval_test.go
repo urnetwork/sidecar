@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http
+//go:build !ios_extension && !sidecar_http && !js
 
 // The approval of a person's act on an enclave where the screen that shows the act asks for it itself (WithEnclaveAsk):
 // closed or refused there, or left, the request is withdrawn, and no later approval of it, here or on another device,

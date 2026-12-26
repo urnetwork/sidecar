@@ -4,7 +4,7 @@
 //
 // Every number in a settings struct must be positive: a zero never reads as unlimited or off, because
 // nothing gets that far. A field tagged settings:"zero" gives zero a meaning, which its comment states,
-// and a negative value there is refused all the same.
+// and a negative value there is refused all the same. On a settings struct the tag gives nil a meaning.
 
 package sidecar
 
@@ -111,8 +111,9 @@ func isNetworkLabelRoot(root string) bool {
 	return true
 }
 
-// Walks a settings value, refusing a nil settings struct and a number that is not positive. name
-// says where the walk is, for the error. zeroAllowed is the settings:"zero" tag of the field holding
+// Walks a settings value, refusing a nil settings struct, unless its field gives nil a meaning, and a
+// number that is not positive. name says where the walk is, for the error. zeroAllowed is the
+// settings:"zero" tag of the field holding
 // value. Strings, bools and the logger are not numbers and stay out of it, and validateLeg reads
 // connect's own settings, which keep connect's rules.
 func checkSettingsNumbers(name string, value reflect.Value, zeroAllowed bool) error {
@@ -122,6 +123,9 @@ func checkSettingsNumbers(name string, value reflect.Value, zeroAllowed bool) er
 	switch value.Kind() {
 	case reflect.Pointer:
 		if value.IsNil() {
+			if zeroAllowed {
+				return nil
+			}
 			return refused()
 		}
 		return checkSettingsNumbers(name, value.Elem(), zeroAllowed)

@@ -442,6 +442,10 @@ func configVerifyGenesis(signed *bridge.Signed) (*bridge.Genesis, error) {
 		!configIdentityKeyValid(genesis.GetOwnerIdentityPublicKey()) {
 		return nil, fmt.Errorf("%w: genesis fields", ErrConfigEntryMalformed)
 	}
+	if genesis.GetOwnerCapabilities()&^configCapabilityBrowser != 0 {
+		// the first device is a full one, which only says that it is a browser
+		return nil, fmt.Errorf("%w: genesis capability bits %#x", ErrConfigEntryMalformed, genesis.GetOwnerCapabilities())
+	}
 	if !bytes.Equal(signed.GetSignerId(), genesis.GetOwnerSidecarId()) || len(signed.GetKeyId()) != 0 {
 		return nil, fmt.Errorf("%w: genesis identity signer", ErrConfigEntryMalformed)
 	}

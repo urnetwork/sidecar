@@ -48,7 +48,10 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"time"
 	"unicode/utf8"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The file's path on the member's vault's main ref (DESIGN §16.7).
@@ -123,6 +126,12 @@ type MemberHarnessConfigAuthority interface {
 	ConfigWriter(sidecarId Id, memberId Id) bool
 	// Whether the sidecar may write the member's config on the person's act: approval-capable (DESIGN §16.6).
 	ApprovalCapable(sidecarId Id) bool
+	// Whether the sidecar is a person's browser, whose word alone turns no automatic approvals on (safety_modes_proof.go).
+	Browser(sidecarId Id) bool
+	// The presence key that the sidecar registered for the member under keyId, not revoked and live at the time, or nil.
+	PresenceKey(keyId []byte, sidecarId Id, memberId Id, at time.Time) *bridge.KeyRow
+	// The network these judgments are of.
+	NetworkId() Id
 }
 
 // An authority that can tell since when the member's config writers stand: no version signed at an earlier authorization
@@ -216,6 +225,26 @@ func (self *memberHarnessConfigStateAuthority) OwnDevice(sidecarId Id, memberId 
 func (self *memberHarnessConfigStateAuthority) ApprovalCapable(sidecarId Id) bool {
 	row := self.state.SidecarRow(sidecarId)
 	return row != nil && !configRowEnclave(row) && self.acl.ApprovalCapable(sidecarId)
+}
+
+// The browser bit of the sidecar's row (owner decision 1436).
+func (self *memberHarnessConfigStateAuthority) Browser(sidecarId Id) bool {
+	return self.state.SidecarRow(sidecarId).GetCapabilities()&configCapabilityBrowser != 0
+}
+
+// One of ConfigState's live presence keys, of this member.
+func (self *memberHarnessConfigStateAuthority) PresenceKey(keyId []byte, sidecarId Id, memberId Id, at time.Time) *bridge.KeyRow {
+	for _, key := range self.state.livePresenceKeysAt(sidecarId, at.UnixMilli()) {
+		if bytes.Equal(key.GetKeyId(), keyId) && bytes.Equal(key.GetMemberId(), memberId.Bytes()) {
+			return key
+		}
+	}
+	return nil
+}
+
+// The state's network.
+func (self *memberHarnessConfigStateAuthority) NetworkId() Id {
+	return self.state.NetworkId()
 }
 
 // What a store runs on.
@@ -359,8 +388,11 @@ func (self *MemberHarnessConfigRead) Key(path ...string) (json.RawMessage, bool)
 type MemberHarnessConfig struct {
 	args     *MemberHarnessConfigArgs
 	settings *ModelsKeySettings
-	// whether a write may turn automatic approvals on, whatever key it is for: never in a browser (safety_modes_js.go)
+	// whether a write may turn automatic approvals on, whatever key it is for: in a browser only with the person's proof
+	// (safety_modes_proof.go)
 	turnsApprovalsOn bool
+	// what stands below a browser's version, for its proof
+	approvalTrails safetyApprovalTrails
 
 	// how far each file's versions were read
 	walks *vaultFileWalks
@@ -544,6 +576,16 @@ func (self *MemberHarnessConfig) readFileBelow(ctx context.Context, place *membe
 			if read, err = self.readVersionAt(ctx, place, path, read); err != nil {
 				return nil, err
 			}
+		}
+	}
+	if path == MemberHarnessConfigPath && read.Source == MemberHarnessConfigSourceFile && safetyApprovalWrittenVersion(read) != 0 &&
+		place.authority.Browser(walk.taken.SignerSidecarId) {
+		isProven, err := self.isApprovalsProven(ctx, place, walk.taken, read)
+		if err != nil {
+			return nil, err
+		}
+		if !isProven {
+			read.holdApprovals()
 		}
 	}
 	fold, _ := walk.folded.(*memberSettingsFold)
@@ -763,6 +805,10 @@ func (self *MemberHarnessConfig) updateFileAt(ctx context.Context, place *member
 			// what lies over it may have taken the person's tuned settings back, so they don't ride along with another change
 			edits = append([]*MemberHarnessConfigEdit{{Path: []string{harnessTunedKey}}}, edits...)
 		}
+		if path == MemberHarnessConfigPath {
+			// a proof is of the version it was made for
+			edits = append([]*MemberHarnessConfigEdit{{Path: []string{safetyApprovalProofKey}}}, edits...)
+		}
 		for _, edit := range edits {
 			if data, err = applyHarnessConfigEdit(data, edit); err != nil {
 				return nil, err
@@ -779,19 +825,24 @@ func (self *MemberHarnessConfig) updateFileAt(ctx context.Context, place *member
 			// the same bytes are still written over a version that doesn't count, so this device's is the newest again
 			return read, nil
 		}
-		written := &MemberHarnessConfigRead{
-			Source:          MemberHarnessConfigSourceFile,
-			VaultId:         place.vaultId,
-			WriterSidecarId: place.sidecarId,
-			OlderBelow:      read.OlderBelow,
-			writer:          place.writer,
-			owned:           place.owned,
-			data:            data,
-			object:          object,
-		}
-		written.loadUnconfirmed()
+		written := self.writtenAt(place, read, data, object)
 		if path == MemberHarnessConfigPath && !self.turnsApprovalsOn && safetyApprovalTurnedOn(read, written) {
-			return nil, errSafetyApprovalTurnsOnElsewhere
+			if !gate.provesApprovals() {
+				return nil, errSafetyApprovalTurnsOnElsewhere
+			}
+			proof, err := self.args.Saver.proveSafetyApprovals(ctx, place.vaultId, read.base, safetyApprovalAcknowledgedVersion(written))
+			if err != nil {
+				return nil, err
+			}
+			if data, err = applyHarnessConfigEdit(data, proof); err != nil {
+				return nil, err
+			}
+			if object, err = parseHarnessConfig(data, self.settings); err != nil {
+				return nil, fmt.Errorf("%w: %v", ErrHarnessConfigTooLarge, err)
+			}
+			written = self.writtenAt(place, read, data, object)
+			// the person just confirmed exactly this version
+			gate.confirmed = true
 		}
 		if gate.waits(read) {
 			if err := gate.confirm(ctx, place.vaultId); err != nil {
@@ -822,6 +873,22 @@ func (self *MemberHarnessConfig) updateFileAt(ctx context.Context, place *member
 		return written, nil
 	}
 	return nil, fmt.Errorf("%w: %d tries", ErrHarnessConfigConflict, max(self.settings.ConfigWriteAttemptCount, 1))
+}
+
+// The file as this device is about to write it over read.
+func (self *MemberHarnessConfig) writtenAt(place *memberHarnessConfigPlace, read *MemberHarnessConfigRead, data []byte, object *harnessJsonObject) *MemberHarnessConfigRead {
+	written := &MemberHarnessConfigRead{
+		Source:          MemberHarnessConfigSourceFile,
+		VaultId:         place.vaultId,
+		WriterSidecarId: place.sidecarId,
+		OlderBelow:      read.OlderBelow,
+		writer:          place.writer,
+		owned:           place.owned,
+		data:            data,
+		object:          object,
+	}
+	written.loadUnconfirmed()
+	return written
 }
 
 // The file of a member who has none yet.

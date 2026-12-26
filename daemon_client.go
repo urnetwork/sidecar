@@ -117,6 +117,9 @@ type DaemonRpcErrorData struct {
 	// storage_switching or storage_switching_waits; SidecarDeletionRefusalReason's: account_stands, deletion_unheard or
 	// deletion_no_sign_in; SidecarTakeBackRefusalReason's; or SidecarHostCredentialStoreRefused.
 	Reason string `json:"reason"`
+	// The network's Sidecar here was still starting as the call began (sidecar_starting.go): DaemonStartRuns, so the same
+	// read answers in a moment, or DaemonStartWaits, empty for neither. An act may have been done for all it says.
+	Start string `json:"start,omitempty"`
 	// The device that storage_switching_waits waits for, nil where there is none to name.
 	HolderId *Id `json:"holder_id,omitempty"`
 	// disclosure_required's: the disclosure to accept and its version, models:tiers for the page on who reads a
@@ -126,14 +129,49 @@ type DaemonRpcErrorData struct {
 	Scope      ComputeDisclosureScope `json:"scope,omitempty"`
 }
 
+// DaemonRpcErrorData.Start's values.
+const (
+	DaemonStartRuns = "runs"
+	// The start doesn't get on, or takes longer than one does.
+	DaemonStartWaits = "waits"
+)
+
 // The reasons of a use refused for want of an acceptance, and for a privacy tier that is off.
 const (
 	DaemonReasonDisclosureRequired = ComputeDisclosureCodeRequired
 	DaemonReasonTierOff            = "tier_off"
 )
 
+// The failure of an act on a share with another network. Its answer says why it was refused (BridgeShareRefusalReason),
+// which the other refusals of Bridge's filings don't: they are no share's.
+type daemonShareActError struct {
+	err error
+}
+
+func (self *daemonShareActError) Error() string {
+	return self.err.Error()
+}
+
+func (self *daemonShareActError) Unwrap() error {
+	return self.err
+}
+
 // What the daemon's answer to a call that failed with err tells beside its message, nil for nothing.
 func newDaemonRpcErrorData(err error) *DaemonRpcErrorData {
+	data := daemonRpcReasonOf(err)
+	if starting := (*SidecarStartingError)(nil); errors.As(err, &starting) {
+		if data == nil {
+			data = &DaemonRpcErrorData{}
+		}
+		if data.Start = DaemonStartRuns; starting.Waits {
+			data.Start = DaemonStartWaits
+		}
+	}
+	return data
+}
+
+// The reason of err by its fixed id, with what goes with it, nil for none.
+func daemonRpcReasonOf(err error) *DaemonRpcErrorData {
 	reason := cmp.Or(RecordVaultWaitingReason(err), SidecarDeletionRefusalReason(err), SidecarTakeBackRefusalReason(err))
 	if required := (*DisclosureRequiredError)(nil); reason == "" && errors.As(err, &required) && required.cause == nil {
 		return &DaemonRpcErrorData{Reason: DaemonReasonDisclosureRequired, Disclosure: required.Id, Version: required.Version, Scope: required.Scope}
@@ -146,6 +184,9 @@ func newDaemonRpcErrorData(err error) *DaemonRpcErrorData {
 	}
 	if reason == "" && errors.Is(err, ErrSidecarHostCredentialStore) {
 		reason = SidecarHostCredentialStoreRefused
+	}
+	if refused := (*daemonShareActError)(nil); reason == "" && errors.As(err, &refused) {
+		reason = BridgeShareRefusalReason(err)
 	}
 	if reason == "" {
 		return nil

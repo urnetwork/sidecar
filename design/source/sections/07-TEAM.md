@@ -223,6 +223,9 @@ invite    ur-invite-<invite_id>-<secret>[#<base64url(fragment)>]                
 ### 7.6 SSO, domains, JIT, SCIM
 
 - **OIDC only** (Q-TEAM-4): `network_idp` rows; code flow with PKCE S256, `state` and `nonce`; `private_key_jwt` or a vault-encrypted secret. Identity is `(idp_id, sub)`, never email (OIDC Core §5.7); just-in-time (JIT) provisioning links an existing user only after that user completes a login with its existing credential in the same flow, never by email alone (D-TEAM-23), and a team IdP authenticates only its network. api keeps a sign-in's flow state between its start and `GET /auth/sso/callback` (state, nonce, PKCE code_verifier, IdP, network, redirect and the signed-in user that began it, for D-TEAM-23's link) as JSON under the Redis key `{sso_<state>}`, set with a ttl that is a settings field, 10 minutes by default, and taken with GETDEL, so a replayed `state` finds nothing; it is soft state, with no table and no cookie, and a lost Redis only restarts sign-ins in flight (§19.7; api-3; owner decision 310).
+- **How an app signs in through it** (built in the server, 2026-12-26). The app makes `state` and a PKCE verifier and asks `POST /auth/sso-discover` with the address's domain. The system browser goes to the provider and back to `GET /auth/sso/callback`, which signs nobody in: it returns a one-time code to the app that began, at `<scheme>://oauth/sso` or `https://ur.io/auth/sso/callback`. The app redeems it at `POST /auth/sso-sign-in` with the verifier. Only there is an identity linked: to the person signed in in that app, once they have signed in their own way, and only for an address in one of the team's verified domains. A new member then waits for an admin, and accepts the invite that the admin sends to the address the provider verified. The credential is the person's in that team alone.
+- **What an Owner changes** (owner decision 1442): the provider's secret, its removal, and whether the team takes its sign-ins alone, which starts only once that Owner has signed in through it themselves. Of several providers the team's page names the one in use, the first that was added. A removal lifts the deadlines still ahead. Those that have passed stay, the answer names whom they keep out, and an Owner or Admin lets the ones they choose in again (`POST /network/member-readmit`); nobody comes back by the removal itself.
+- **An Owner whom the provider keeps out** signs in their own way and gets a repair and no session: for ten minutes, by `POST /auth/team-repair`, they read the provider's page and renew its secret, and, while no other Owner can sign in, remove it or end the requirement (owner decision 1453), each once. It is refused to everybody else, to an Owner about whom a proposal is open among them, and the Owners and Admins are told of each.
 - **Domains.** TXT `_urnetwork-challenge.<domain>` (TM:601), whose challenge value api keeps with the domain's verification and daily check times (api-3; owner decision 260), rechecked daily, dropped after 7 failed days, one network per domain, its mail records checked beside it by §15.9.1's check, which never drops a domain; at the first verification api mints the domain's `acme_token`, 16 random bytes in lowercase base32 with no padding, fixed for the row's life, the target `<acme_token>.acme.<root>` of the customer's one-time `_acme-challenge` CNAME (§12.8 step 3); `POST /auth/sso-discover` routes verified domains to their IdP, and SSO-required teams refuse other sign-ins.
 - **JIT and SCIM** (Team v1, Q-TEAM-3). A first IdP login creates a `pending` member, since unsigned IdP data adds no reader; the admin device that admits it issues an invite to the IdP-verified email, from which the member's first device enrolls (§8.5). Without SCIM, `network_member.reauth_deadline` (7 d) bounds access after IdP disablement. SCIM 2.0 (RFC 7643/7644) at `/scim/v2/<network_id>/` takes a hashed bearer (below): `active=false` denies at once and queues a `MemberRevoke` (7.10); until an admin device signs it, members still encrypt to that member's devices, which the console lists, unless `ServiceSettings.scim_signer` names an admin's indexer (§3.6; owner decision 150), which signs such removals of members outside the AdminSet at once (D-TEAM-25). Group changes queue, each up to 7 days for an admin device, a group a team's own role compiles to among them, which is how an identity provider's group maps to a role (7.5; owner decision 911); built-in roles never sync (TM:450-468).
 - **SCIM's bearer and queue** (owner decision 321). The Owner-only Team route `POST /network/scim-token {remove?}` answers `ur-scim-<secret>` once, 32 random bytes in base32 as an invite's are written, and stores only its SHA-256 in the nullable column `network_team.scim_token_sha256` (MG6; api-2); a new bearer replaces the old at once, and `remove` clears the column, which turns SCIM off. api checks a presented bearer's SHA-256 against the column and answers 401 where the column is empty or differs, and SCIM's credential stays apart from CI's `client_credentials` grant. `GET /network/scim-changes` stays the console's and `ur admin`'s; the indexer `scim_signer` names reads the queue through the sidecar-classified `GET /sidecar/scim-changes` (7.4's allowlist), which api serves only to the client whose sidecar the newest projection's `ProjectionSettings.scim_signer` names, answering the queued `member_revoke` changes of members outside the AdminSet by the same rows and 403 to any other client; the daemon there signs those removals at once. That indexer acts on api's unsigned word, so a breached server can have it remove members outside the AdminSet, a denial only, since no reader is added (I-4), on a designation that is the owner's choice (owner decision 150; §2.10).
@@ -667,6 +670,13 @@ message HostedMerge {                  // a device's own store given over to the
   bytes source_genesis_sha256 = 1;     // SHA-256 of that store's Signed Genesis
   bytes migration_id = 2;              // 16 random bytes
   repeated HostedMergeWriter writers = 3;   // ascending by sidecar_id, at most 256
+  repeated HostedMergeRepo repos = 4;  // ascending by repo_id, at most 2,048: what the move brings, and nothing else is
+}
+message HostedMergeRepo {              // a repo as its hidden copy was compared and filed before this entry
+  bytes repo_id = 1;
+  bytes refs_sha256 = 2;               // the RFC 9162 root over its refs' moved heads by ref_id (§11.6's
+                                       //   EvsMoved.refs_proof)
+  bytes group_form_sha256 = 3;         // SHA-256 of the Signed GroupForm that carries its keys
 }
 message HostedMergeWriter {            // a sidecar that wrote sessions there and that this log never admitted
   bytes sidecar_id = 1;
@@ -1195,6 +1205,10 @@ message ProjectionHeader {           // §6 Signed, purpose authority, by a conf
                                      // config head change shrinks (shrink, below), which the writer computes
                                      // from S(version-1) and S(version): 16-byte repo_ids of the rows, in
                                      // ascending byte order, none twice; empty for none
+  uint32 auth_features = 12;         // the features on, from the base that turns team_roles on (§8), else 0
+  ConfigShareRenewal share_renewal = 13;  // set by a base that renews one share's signer with nobody at the
+                                     // device and changes nothing else (§17.9): {share_id = 1,
+                                     // replaced_file_sha256 = 2}
 }
 message ProjectionRows {             // projrows/<network_id>/<rows_sha256>/_: a rows-only verifier's whole
                                      // state at folded_through; for the cascade a *_signer names a
@@ -1366,7 +1380,9 @@ message HostedMergeRow {             // a store given over to the hosted store (
   repeated HostedMergeWriterRow writers = 5;   // verbatim
   uint64 ended_at = 6;               // the retirement's entry; 0 while the designation stands
   bytes ended_by = 7;                // who signed it: the device itself, or an Owner's device that went on without it
+  repeated HostedMergeRepoRow repos = 8;   // verbatim
 }
+message HostedMergeRepoRow { bytes repo_id = 1; bytes refs_sha256 = 2; bytes group_form_sha256 = 3; }
 message HostedMergeWriterRow { bytes sidecar_id = 1; bytes identity_key_sha256 = 2; }
 message IndexerRow {                 // a designation that holds (Indexers)
   bytes sidecar_id = 1;
@@ -1494,6 +1510,9 @@ apply(e)   every admitted sidecar: e.n = my.n + 1 and e.prev_chain = my.A, else 
              checks that the head's bridge ledger (§17.8) equals the fold of the previous head's ledger and
              those statements by the verdicts it judged them, and forks on a difference; a device that starts
              at this base takes the ledger as it takes the rows
+    renewal  a base with share_renewal keeps folded_through and rows_sha256 of the base before and shrinks
+             nothing, or every verifier refuses it, api and the gates included; a reader that opens the head
+             holds it to the renewal's rules (§17.9) and forks on any other difference
     shrunk   (owner decision 315) a verifier present at n-1 recomputes shrunk_repo_ids and forks on a
              difference, and one that starts at this base takes it, so every verifier sets
              AclRepo.holders_shrunk_at = n for exactly those repos (shrink)

@@ -459,6 +459,7 @@ const (
 	ApprovalWordOtherTopic   = "other_topic"
 	ApprovalWordReadByPerson = "read_by_person"
 	ApprovalWordReadByTriage = "read_by_triage"
+	ApprovalWordReadByOwn    = "read_by_own"
 	ApprovalWordTextFile     = "text_file"
 	ApprovalWordPicture      = "picture"
 	// What an enclave is for, an import's internet access beside ApprovalWordInternetExits and ApprovalWordInternetNone,
@@ -753,7 +754,7 @@ var approvalLineForms = map[string]approvalLineForm{
 	"SupportFields.text":       {id: ApprovalLineContent},
 	"SupportFields.client_ref": {support: true},
 	"SupportFields.readers": {id: ApprovalLineReadBy, words: map[uint64]string{supportReaderPerson: ApprovalWordReadByPerson,
-		supportReaderTriage: ApprovalWordReadByTriage}},
+		supportReaderTriage: ApprovalWordReadByTriage, supportReaderOwn: ApprovalWordReadByOwn}},
 	"SupportFields.reader_scope": {support: true},
 	"BundleManifest.events":      {id: ApprovalLineLogEvents, kind: ApprovalValueCount},
 	"BundleManifest.first":       {id: ApprovalLineLogFrom, kind: ApprovalValueTime},

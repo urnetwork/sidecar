@@ -73,11 +73,19 @@ func (self *testBrowserPresenceProvider) Assert(ctx context.Context, keyId []byt
 	}, nil
 }
 
-// A key the protected top-level page made registers on the person's confirmation: its KeyRegister carries no
-// attestation, the key's own proof with the client data exactly as the browser wrote it, and verifies.
-func TestBrowserKeyRegistersFromTheTopLevelPage(t *testing.T) {
+// The world's own device is admitted as a browser.
+func (self *testPresenceWorld) markBrowser() {
+	self.authority.stateLock.Lock()
+	defer self.authority.stateLock.Unlock()
+	self.authority.sidecars[self.sidecarId].Row.Capabilities = configCapabilityBrowser
+}
+
+// A key that the key origin made registers on the person's confirmation: its KeyRegister carries no attestation, the key's
+// own proof with the client data exactly as the browser wrote it, and verifies.
+func TestBrowserKeyRegistersFromTheKeyOrigin(t *testing.T) {
 	world := newTestPresenceWorld(t, bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256)
-	provider := &testBrowserPresenceProvider{testPresenceProvider: world.provider, origin: testPresenceOrigin}
+	world.markBrowser()
+	provider := &testBrowserPresenceProvider{testPresenceProvider: world.provider, origin: testPresenceKeyOrigin, crossOrigin: true, topOrigin: testPresenceOrigin}
 	key, err := world.sidecar.RegisterPresenceKey(t.Context(), provider, SidecarActConfirmed, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -90,7 +98,7 @@ func TestBrowserKeyRegistersFromTheTopLevelPage(t *testing.T) {
 	if err := proto.Unmarshal(posted[0].GetBody(), register); err != nil {
 		t.Fatal(err)
 	}
-	if err := VerifyPresenceRegistration(register, posted[0]); err != nil {
+	if err := VerifyBrowserPresenceRegistration(register, posted[0]); err != nil {
 		t.Errorf("the key's own proof: %v", err)
 	}
 	if len(register.GetAttestation()) != 0 || key.Label != PresenceLabelAsserted {
@@ -106,14 +114,26 @@ func TestBrowserKeyRegistersFromTheTopLevelPage(t *testing.T) {
 	}
 }
 
-// A proof asserted in the key origin's frame under the page, which names the page as its top origin, or in a page of
-// another ur.io origin, signs nothing, and the new key is taken off the authenticator.
+// A browser's proof asserted by ur.io's page, in the key origin's frame under another site, or in a page of another
+// ur.io origin, signs nothing, and neither does one of an app's or a computer's device from the key origin. The new key is
+// taken off the authenticator.
 func TestBrowserKeyFromAnotherOriginRegistersNothing(t *testing.T) {
-	for _, browser := range []*testBrowserPresenceProvider{
-		{origin: strings.Replace(testPresenceOrigin, "https://", "https://sidecar.", 1), crossOrigin: true, topOrigin: testPresenceOrigin},
-		{origin: strings.Replace(testPresenceOrigin, "https://", "https://preview.", 1)},
+	previewOrigin := strings.Replace(testPresenceOrigin, "https://", "https://preview.", 1)
+	for _, c := range []struct {
+		isBrowser bool
+		*testBrowserPresenceProvider
+	}{
+		{true, &testBrowserPresenceProvider{origin: testPresenceOrigin}},
+		{true, &testBrowserPresenceProvider{origin: testPresenceKeyOrigin, crossOrigin: true, topOrigin: "https://phish.example"}},
+		{true, &testBrowserPresenceProvider{origin: previewOrigin}},
+		{false, &testBrowserPresenceProvider{origin: testPresenceKeyOrigin, crossOrigin: true, topOrigin: testPresenceOrigin}},
+		{false, &testBrowserPresenceProvider{origin: previewOrigin}},
 	} {
 		world := newTestPresenceWorld(t, bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256)
+		if c.isBrowser {
+			world.markBrowser()
+		}
+		browser := c.testBrowserPresenceProvider
 		browser.testPresenceProvider = world.provider
 		_, err := world.sidecar.RegisterPresenceKey(t.Context(), browser, SidecarActConfirmed, nil)
 		if !errors.Is(err, ErrSidecarActPresence) {

@@ -248,7 +248,7 @@ func (self *GitRepository) diffWorktreeSides(ctx context.Context, index *GitInde
 			sides[entry.Path] = &gitDiffSide{mode: entry.Mode, oid: entry.Oid}
 			continue
 		}
-		state, err := self.worktree.EntryState(ctx, entry, indexTime)
+		state, err := self.worktree.changeState(ctx, entry, indexTime)
 		if err != nil {
 			return nil, err
 		}

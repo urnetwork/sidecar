@@ -30,7 +30,6 @@ type testModelsSeller struct {
 func testModelsSellerWorld(t *testing.T, sellers []testModelsSeller) (*InferCatalog, *ComputePolicy) {
 	t.Helper()
 	builder, keys, _ := newTestAttestBuilder(t, false, testAttestNow)
-	builder.settings.SellerPolicySignable = true
 	changes := testAttestFirstChanges()
 	changes.Providers, changes.Disclosures = nil, changes.Disclosures[1:]
 	changes.Direct.LimitedUse = []string{sellers[0].provider + "-test-model-27b"}

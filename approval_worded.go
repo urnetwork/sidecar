@@ -82,7 +82,7 @@ var approvalWordedNotes = map[string]bool{
 	ApprovalNoteRequestHighRisk: true, ApprovalNoteRequestReadOutside: true, ApprovalNoteHostInternational: true,
 	ApprovalNoteHolderReads: true, ApprovalNoteHolderReadsMail: true, ApprovalNoteCathedralCommands: true,
 	ApprovalNoteCathedralReadsMail: true, ApprovalNoteIndexerReadsMail: true, ApprovalNoteRunsUnwatched: true,
-	ApprovalNoteSupportReaders: true, ApprovalNoteSupportReadersPerson: true, ApprovalNoteSupportReadersTriage: true,
+	ApprovalNoteSupportReaders: true, ApprovalNoteSupportReadersPerson: true, ApprovalNoteSupportReadersTriage: true, ApprovalNoteSupportReadersOwn: true,
 	ApprovalNoteImportOffline: true, ApprovalNoteImportOnline: true, ApprovalNoteImportReadsAll: true,
 	ApprovalNoteImportReadsRepos: true, ApprovalNoteRequestLong: true, ApprovalNoteRequestNewer: true,
 	ApprovalNoteRequestSealed: true, ApprovalNoteRequestUnread: true, ApprovalNoteRequestMismatch: true,
@@ -218,7 +218,7 @@ var approvalWordedChoices = map[string]bool{
 	ApprovalWordMayConnect: true, ApprovalWordMayAnswer: true, ApprovalWordMayPublish: true,
 	ApprovalWordMayRoute: true, ApprovalWordMayRunHere: true, ApprovalWordBug: true, ApprovalWordFeature: true,
 	ApprovalWordQuestion: true, ApprovalWordPraise: true, ApprovalWordSecurity: true, ApprovalWordOtherTopic: true,
-	ApprovalWordReadByPerson: true, ApprovalWordReadByTriage: true, ApprovalWordTextFile: true,
+	ApprovalWordReadByPerson: true, ApprovalWordReadByTriage: true, ApprovalWordReadByOwn: true, ApprovalWordTextFile: true,
 	ApprovalWordPicture: true, ApprovalWordRunsAgents: true, ApprovalWordRunsSearch: true,
 	ApprovalWordInternetListed: true, ApprovalWordAsksLater: true,
 }

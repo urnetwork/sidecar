@@ -165,6 +165,14 @@ type ApprovalLog interface {
 
 var _ ApprovalLog = (*RecordApprovals)(nil)
 
+// An approval log that keeps what it files on this device until it is sent.
+type approvalFiledSender interface {
+	// Sends it now; what fails goes again with the log's own sends.
+	sendFiled(ctx context.Context) error
+}
+
+var _ approvalFiledSender = (*RecordApprovals)(nil)
+
 // What the requester's approval state runs on, which Sidecar.ApprovalArgs fills from the sidecar's own state and a test
 // from fakes.
 type ApprovalArgs struct {
@@ -225,7 +233,7 @@ const (
 	ApprovalStatusPending ApprovalStatusState = "pending"
 	// An approving decision is kept, with uses left and before its not_after.
 	ApprovalStatusApproved ApprovalStatusState = "approved"
-	// An approver denied it.
+	// An approver denied it, or its person here (ApprovalCancelRow.Refused).
 	ApprovalStatusDenied ApprovalStatusState = "denied"
 	// An approver cancelled it: no new use is taken.
 	ApprovalStatusCancelled ApprovalStatusState = "cancelled"
@@ -288,6 +296,8 @@ func approvalStatusOf(state *ApprovalLedgerState, request *StoredApprovalRequest
 		status.State = ApprovalStatusUncertain
 	case 0 < len(approves) && status.Uses <= uint32(len(state.Reserves)):
 		status.State = ApprovalStatusSpent
+	case state.Cancel != nil && state.Cancel.Refused:
+		status.State = ApprovalStatusDenied
 	case state.Cancel != nil || logCancelled:
 		status.State = ApprovalStatusCancelled
 	case denied:
@@ -380,11 +390,11 @@ type approvalIndexed struct {
 	agentId Id
 	// whether the approval family's log took it
 	filed bool
-	// whether a decision is kept for it, approving or denying
+	// whether a decision is kept for it, approving or denying, the person's no on this sidecar among them
 	decided bool
 	// whether a Cancel row is kept for it
 	cancelled bool
-	// whether that Cancel is the requester's own, and whether its approvers have yet to hear of it
+	// whether that Cancel takes the request back, and whether its approvers have yet to hear of it
 	withdrawn bool
 	untold    bool
 }
@@ -399,10 +409,10 @@ func newApprovalIndexed(request *StoredApprovalRequest, state *ApprovalLedgerSta
 		indexed.agentId = recordIdOf(agentId)
 	}
 	if state != nil {
-		indexed.decided = 0 < len(state.Decisions)
 		indexed.cancelled = state.Cancel != nil
 		indexed.withdrawn = indexed.cancelled && state.Cancel.Withdrawn
-		indexed.untold = indexed.withdrawn && state.Cancel.Person
+		indexed.untold = indexed.cancelled && state.Cancel.Person
+		indexed.decided = 0 < len(state.Decisions) || indexed.cancelled && state.Cancel.Refused
 		for _, row := range state.Rows {
 			switch row.Kind {
 			case ApprovalLedgerFiled:
@@ -441,6 +451,9 @@ type ApprovalInbox struct {
 	logCancelledApprovalIds map[Id]bool
 	// a request was withdrawn whose approvers have yet to hear of it, which Run tells at once
 	withdrawals chan struct{}
+	// the requests this device's own approver decided since Run last looked, and that there are any
+	decidedHere  map[Id]bool
+	decisionHere chan struct{}
 }
 
 // An inbox over args.
@@ -455,6 +468,8 @@ func NewApprovalInbox(args *ApprovalArgs) (*ApprovalInbox, error) {
 		approvalIdRequests:      map[Id]*approvalIndexed{},
 		logCancelledApprovalIds: map[Id]bool{},
 		withdrawals:             make(chan struct{}, 1),
+		decidedHere:             map[Id]bool{},
+		decisionHere:            make(chan struct{}, 1),
 	}, nil
 }
 
@@ -990,18 +1005,145 @@ func (self *ApprovalInbox) cancelsDecision(ctx context.Context, approvalId Id, d
 	return false, nil
 }
 
+// Hears from this device's own approver that a decision on approvalId was filed, which Run then reads at once rather
+// than at its next poll. The id is all it takes: what the log holds is checked as in any poll, and a request that
+// doesn't wait here is nobody's to read.
+func (self *ApprovalInbox) decidedOnThisDevice(approvalId Id) {
+	waits := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if !self.waitsWithLock(approvalId) {
+			return false
+		}
+		self.decidedHere[approvalId] = true
+		return true
+	}()
+	if waits {
+		select {
+		case self.decisionHere <- struct{}{}:
+		default:
+		}
+	}
+}
+
+// Whether approvalId is a request a decision may still come for, as Poll chooses those it asks about.
+func (self *ApprovalInbox) waitsWithLock(approvalId Id) bool {
+	indexed, ok := self.approvalIdRequests[approvalId]
+	return ok && !indexed.cancelled && !indexed.decided && !self.logCancelledApprovalIds[approvalId] &&
+		self.args.Clock.Now().UnixMilli() < indexed.request.Request.GetNotAfterMillis()
+}
+
+// Whether any request waits for a decision here.
+func (self *ApprovalInbox) anyWaits() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for approvalId := range self.approvalIdRequests {
+		if self.waitsWithLock(approvalId) {
+			return true
+		}
+	}
+	return false
+}
+
+// Sends what this device's record still holds, a decision made here among it, and answers once it is out, once it didn't
+// go, or after ApprovalSendTimeout: the log is read where every device reads it, and a long send of something else holds
+// no poll back for longer.
+func (self *ApprovalInbox) sendFiled(ctx context.Context) {
+	record, ok := self.args.Approvals.(approvalFiledSender)
+	if !ok {
+		return
+	}
+	sendCtx, cancel := context.WithTimeout(ctx, self.args.Settings.ApprovalSendTimeout)
+	sent := make(chan error, 1)
+	go func() {
+		defer cancel()
+		sent <- record.sendFiled(sendCtx)
+	}()
+	var err error
+	select {
+	case err = <-sent:
+	case <-sendCtx.Done():
+		err = sendCtx.Err()
+	}
+	if err != nil && ctx.Err() == nil && self.log.V(1).Enabled() {
+		self.log.Infof("[approval]what this device filed waits to be sent: %s", err)
+	}
+}
+
+// Reads the decisions this device's own approver filed. One that can't be read yet is left to the polls.
+func (self *ApprovalInbox) readDecidedHere(ctx context.Context) {
+	approvalIds := func() []Id {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		approvalIds := []Id{}
+		for approvalId := range self.decidedHere {
+			if self.waitsWithLock(approvalId) {
+				approvalIds = append(approvalIds, approvalId)
+			}
+		}
+		clear(self.decidedHere)
+		return approvalIds
+	}()
+	if len(approvalIds) == 0 {
+		return
+	}
+	self.sendFiled(ctx)
+	slices.SortFunc(approvalIds, Id.Cmp)
+	for _, approvalId := range approvalIds {
+		if err := self.pollOne(ctx, approvalId); err != nil && ctx.Err() == nil && self.log.V(1).Enabled() {
+			self.log.Infof("[approval]a decision made here waits for the next poll: %s", err)
+		}
+	}
+}
+
 // Polls every ApprovalPollInterval until ctx ends: the poll behind ur://approval/{id} until the record's hints reach
-// the inbox (RECORD-M3-07's review item).
+// the inbox (RECORD-M3-07's review item). A decision made on this device is read between two polls, which stay.
+//
+// A person who decided and closed the app finds it decided when they open it again: their decision is in this device's
+// journal then, so a request that waits at the start is polled again as soon as the record has sent what it held, and,
+// where that took longer, a few times more in the first seconds (ApprovalStartPollInterval).
 func (self *ApprovalInbox) Run(ctx context.Context) {
-	for {
+	poll := func() {
 		if err := self.Poll(ctx); err != nil && ctx.Err() == nil && self.log.V(1).Enabled() {
 			self.log.Infof("[approval]a poll of the approval log failed: %s", err)
 		}
+	}
+	poll()
+	if self.anyWaits() {
+		self.sendFiled(ctx)
+		poll()
+	}
+	settings := self.args.Settings
+	startAt, sinceStart := settings.ApprovalStartPollInterval, time.Duration(0)
+	for starts := settings.ApprovalStartPollCount; ; starts -= 1 {
+		interval := settings.ApprovalPollInterval
+		if 0 < starts && self.anyWaits() {
+			interval = startAt - sinceStart
+			startAt, sinceStart = 2*startAt, startAt
+		} else {
+			starts = 0
+		}
+		if !self.awaitPoll(ctx, interval) {
+			return
+		}
+		poll()
+	}
+}
+
+// Reads what is decided on this device until the next poll is due, after interval or at a withdrawal, and answers false
+// where ctx ended first.
+func (self *ApprovalInbox) awaitPoll(ctx context.Context, interval time.Duration) bool {
+	due := self.args.Clock.After(interval)
+	for {
 		select {
 		case <-ctx.Done():
-			return
+			return false
+		case <-self.decisionHere:
+			self.readDecidedHere(ctx)
 		case <-self.withdrawals:
-		case <-self.args.Clock.After(self.args.Settings.ApprovalPollInterval):
+			return true
+		case <-due:
+			return true
 		}
 	}
 }

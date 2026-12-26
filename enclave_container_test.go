@@ -50,6 +50,10 @@ func TestEnclaveContainerPlan(t *testing.T) {
 	if argv[0] != settings.SystemdRunPath || nspawn < 0 || !enclaveTestHas(argv[:nspawn], "--scope") {
 		t.Fatalf("the start is not systemd-run's scope around nspawn: %v", argv)
 	}
+	// the OOM killer takes it before the daemon
+	if choom := argv[nspawn-4 : nspawn]; !slices.Equal(choom, []string{settings.ChoomPath, "--adjust", "500", "--"}) {
+		t.Errorf("its OOM score: %v", choom)
+	}
 	// the scope's limits leave the daemon its share, and its devices are closed but for the basics
 	for _, want := range []string{
 		"--unit=ur-agents.scope", "--slice=ur-containers.slice", "--property=Delegate=yes",
@@ -61,8 +65,8 @@ func TestEnclaveContainerPlan(t *testing.T) {
 	}
 	for _, want := range []string{
 		"--keep-unit", "--register=no", "--settings=no", "--machine=ur-agents", "--directory=" + agents.RootPath,
-		"--private-users=524288:65536", "--private-users-ownership=map", "--network-veth", "--resolv-conf=off",
-		"--kill-signal=SIGRTMIN+3", "--oom-score-adjust=500",
+		"--private-users=524288:65536", "--private-users-ownership=off", "--network-veth", "--resolv-conf=off",
+		"--kill-signal=SIGRTMIN+3",
 		"--system-call-filter=~io_uring_setup io_uring_enter io_uring_register userfaultfd",
 		"--bind-ro=/usr/bin/ur:/usr/local/bin/ur",
 		"--bind-ro=/usr/bin/ur:" + settings.SeccompShimMountPath,

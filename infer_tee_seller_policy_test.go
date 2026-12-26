@@ -6,8 +6,8 @@ package sidecar
 
 import "testing"
 
-// Keep old releases able to decode everything which might be published.
-// Independently exercise an upgraded signer on a synthetic policy fixture.
+// The pipeline signs a seller's fields, and refuses them while the switch
+// that keeps them from older releases is off.
 func TestTeePlacementSellerPolicy(t *testing.T) {
 	builder, keys, _ := newTestAttestBuilder(t, false, testAttestNow)
 	changes := testAttestFirstChanges()
@@ -19,6 +19,7 @@ func TestTeePlacementSellerPolicy(t *testing.T) {
 	provider.Models[0].BenchTasks = "tasks-1"
 	provider.Models[0].BenchScore = &score
 	args := &ComputePolicyBuildArgs{Changes: changes}
+	builder.settings.SellerPolicySignable = false
 	if _, err := builder.Build(args); err == nil {
 		t.Fatal("published before reader gate")
 	}

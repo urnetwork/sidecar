@@ -68,6 +68,7 @@ type tlsPublishTestBackend struct {
 	noRule          bool
 	standingCover   bool
 	refileExpiresMs int64
+	withdrawn       []Id
 	// what priorGrant answers
 	priorGrantId []byte
 	priorStands  bool
@@ -153,6 +154,15 @@ func (self *tlsPublishTestBackend) priorGrant(action *StoredCanonicalAction, det
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return slices.Clone(self.priorGrantId), self.priorStands
+}
+
+// The next request is another one, with no answer yet.
+func (self *tlsPublishTestBackend) withdraw(ctx context.Context, approvalId Id) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.withdrawn = append(self.withdrawn, approvalId)
+	self.approved, self.approvalId = false, NewId()
+	return nil
 }
 
 func (self *tlsPublishTestBackend) authorize(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error {

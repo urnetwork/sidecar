@@ -59,9 +59,9 @@ ur socket drain <addr>                  drain the daemon's sockets on <addr>
 - `<addr>` is `[<net>:]<name>` (§9.4). With no `<net>` it is the call's network: `.ur`'s, else the only one hosted.
 - `listen`'s `<target>` is `[<ip>:]<port>`, 127.0.0.1 unless an address is given. While the target refuses, the listen
   keeps its lease and takes no tickets (`serving=false`), and the daemon dials the target again until it answers.
-- An outward name, `tls/` or `smtp/`, passes §5.4's gate first. While a person's decision is awaited, `listen` prints
-  `ur approve <id>` for another approval-capable device and exits 1; the listen runs once it is run again after the
-  approval.
+- An outward name, `tls/` or `smtp/`, passes §5.4's gate first. While a person's decision is awaited, `listen` asks for
+  it on its own terminal, as `ur approve <id>` would, and goes on. Where this computer can't ask, it prints that command
+  with where to run it and exits 1; the listen runs once it is run again after the approval.
 - `--expires` is how long an outward name's grant lasts, a duration such as `36h` or whole days as `7d`, held to the
   requests rule's `maxExpiry`, which refuses a longer one, as `ur bridge public-tls --expires` is; omitted, the rule's
   `expiresDefault`, 1 h unless the document says otherwise (owner decision 687). Run the listen again after the
@@ -112,6 +112,8 @@ ur share rm <token> [--network=<name>]
   resumes where it stopped and spends no second use. `<out>` must not exist. It refuses a sharer whose verified
   identity is not the link's.
 - `rm` ends a share at once: its live streams reset and its link redeems nothing more.
+- The apps make and open the same links (§9.9). A daemon's links are listed and ended here and in the app beside it
+  alike; the links of an app that is its own core, as a phone's, are on that device alone.
 
 ## ur tun (§17.11)
 
@@ -162,8 +164,11 @@ ur bridge close <id> [--reset]                     end a forward, withdraw a rul
 ur bridge egress auto|<exit>[,<exit>]|tag:<t>|none set this device's default route
 ur bridge block [cycle|<cidr>]                     show the network's block, or re-roll or choose it (admins)
 ur bridge invite <target>...                       share targets of this network with one other network (admins)
-ur bridge accept-invite <code>                     accept another network's invite, aliasing its targets (admins)
-ur bridge activate <share_id>                      show an accepted share, then activate it on a yes (admins)
+ur bridge accept-invite <code>                     show another network's invite, then accept it on a yes (admins)
+ur bridge activate <share_id> [--for 1h|1d|7d|30d] show an accepted share, then activate it on a yes (admins)
+ur bridge shares                                   the shares and open invites of both sides, and why one is paused
+ur bridge use <share_id>                           let this device use a share its network accepted
+ur bridge end <share_id>                           end a share from either side, or withdraw an invite (admins)
 ```
 
 - The listing shows pinned and unpinned counts, what the bridge waits on, a block another network on this host
@@ -173,20 +178,31 @@ ur bridge activate <share_id>                      show an accepted share, then 
 - A forward listens on every interface unless a local ip or `--listen` narrows it, and then serves every host that
   reaches the listener: it is listed LAN-exposed, here and in `ur status`, and the command warns. It carries its
   user's own protocol, so no TLS rule applies. It stops at its grant's expiry and when the grant is revoked.
+- A port's label and its hiding, the Bridge page's in the apps, are `ur listeners label`, `hide` and `unhide`.
 - `egress` and `block` ask for a yes on the terminal first, and never run from MCP or a hook.
-- A share takes three admins' acts (§17.9, v1), each asking on the terminal first and never run from MCP or a hook.
+- A share's acts (§17.9, v1) are a person's: each asks on the terminal first, and none is run from MCP or a hook.
   `invite`'s target is `<host>=<cidr>[,tcp:<port>[-<port>]|,udp:<port>[-<port>]]`, the host by its id, private name
-  or overlay address; it prints the share's id and the invite's code, shown once. `accept-invite <code>` prints each
-  target's alias in this network's block and the ShareKey's fingerprint, or why there was no room.
+  or overlay address; it prints the share's id and the invite's code, shown once.
+- `accept-invite <code>` needs a terminal before it looks at the code. It shows what the invite offers, which claims
+  nothing: the other network's name as the server gives it, always with its id beside it, and each target with its
+  protocol and ports. An invite there is no room for is shown and not asked about. On a yes it accepts what was shown,
+  or nothing if the invite changed, and prints each target's alias in this network's block and the ShareKey's
+  fingerprint.
 - `activate <share_id>` is the inviting network's approving admin's, on a device that made the invite, and stays
   apart from the invite, since another admin may approve. It needs a terminal before it reads the share, and shows
   the share there, not on stdout: the network that accepted, each target with its host and its alias in that
   network's block, the ShareKey's fingerprint (its public key's SHA-256 in groups of four hex digits, which
   `accept-invite` printed on the other side, to compare) and both tables' SHA-256 and versions. Only on a yes does it
   activate, and only what was shown: a share that changed in between is refused, and the command shows it again when
-  run again. A share not yet accepted, or refused, is shown and not asked about. The activation files the share's
+  run again. A share not yet accepted, or refused, is shown and not asked about. `--for` is how long
+  the share lasts, 7 days unless given: there is none for good. The activation files the share's
   grant through the approval gate, so it may print `ur approve <id>` and wait as `expose` does. The owner named the
   command (QD-831); §17.11's table names only `invite` and `accept-invite` until the design carries it.
+- `shares` lists what is given and taken, each with the other network's id beside its name: until when it lasts, on
+  which day it pauses unless a device comes online, and why one is paused or has ended. A share whose maker is no
+  admin now is paused and goes on by itself once they are one again. `use` asks for this device's own grant, which an
+  admin of this network approves. `end` shows the share, and on a yes ends it here at once, whether the other network
+  or the server can be reached or not; what didn't reach the server is said, and the same command finishes it.
 - `close` is this file's spelling; §17.11 names none. Closing a forward leaves its grant; `close <grant id>` revokes
   it. `<client>` is a sidecar's id until the daemon follows the network's config, then a private name or an overlay
   address too.
@@ -199,10 +215,18 @@ auth key of at most 5 minutes as `ur login`, got by the device authorization gra
 
 ```text
 ur login --device [--network=<name>] [--replace]
+ur approve login <code> [--network=<name>]      on another terminal of the person's: look at it, and allow it or not
 ```
 
 - ur prints a page to open on another device, the code to enter there, and a consent code. Approve only if the page
   shows that consent code: an agent can drive a browser, so consent stays code-matched.
+- The page is ur.io/authorize/device (§7.8). The code is typed there: the address ur prints never holds it, and the
+  page takes none from its address, so a link that somebody sends starts nothing.
+- `ur approve login` is that page for a person who has only ur, and answers `ur admin --device` too. It signs in on the
+  terminal first, which no agent can, shows the command, the network and the consent code, and asks. A no ends the other
+  terminal's wait.
+- The computer that waits joins the network that the answer was given in: `ur approve login <code> --network=<Team>` is
+  how it changes to a Team, where it still waits to be let in (`ur devices`).
 - ur polls every 5 s, or the interval the issuer sets, slowing by 5 s each time it is asked to, and stops at the code's
   expiry, a denial, or 15 min. The token and its DPoP key are dropped before the daemon is reached; the daemon gets the
   key alone, and nothing ur prints holds the token or the device code.
@@ -339,9 +363,9 @@ ur id ls [--network=<net>]                             every address mailcfg hol
 ur id rm <name> [--network=<net>]
 ```
 
-- `create` and `rm` are outward actions (I-8): each passes §5.4's gate first. While a person's decision is awaited the
-  command prints `ur approve <id>` for another approval-capable device and exits 1; it runs once it is run again
-  after the approval.
+- `create`, `rm` and the groups' commands are outward actions (I-8): each passes §5.4's gate first. While a person's
+  decision is awaited the command asks for it on its own terminal and goes on. Where this computer can't ask, it prints
+  `ur approve <id>` with where to run it and exits 1; it runs once it is run again after the approval.
 - `group-create`, `group-add` and `group-rm` ask on /dev/tty first. A group's repo stores each message once. The
   signed creation marks the inbox and grants deposit to the devices that may run the network's receiver: a Team's
   mail indexers, or on a personal network the member's devices (QD-1177). Members join with `group-add` (§16.11), and
@@ -366,14 +390,37 @@ ur memory (on | off) [--network=<net>]         whether agents may write new ones
   weren't read yet: ur memory ls --older shows them.", and `--older` reads on until it finds them. No agent is given
   them, and `delete` and `clear` don't reach them.
 
-## ur account
+## ur account (DESIGN-UI.md D-UI-141; owner decision 1430)
 
 ```
-ur account                                     the ur.io pages for what only ur.io does
+ur account                                     what there is, a command for each, and ur.io's page for the profile
+ur account name [<name>]                       the account's name, or a new one after a yes on /dev/tty
+ur account delete                              the account goes for good
+ur account sessions                            where the account is signed in, but for this command's own sign-in
+ur account sessions end (<session_id> | --others)
+                                               one signed out, or all but hosted proxies and this computer
+ur account api-keys                            the keys of the person's own programs
+ur account api-keys create <name> [--expires=<duration>]
+ur account api-keys delete <key_id>
+ur account apps                                the sites and applications that the account signs in to
+ur account apps end <app> [--payment]          a site forgotten, or its payment alone ended; or an application's access
 ```
 
-- `ur account` prints addresses and opens nothing: profile, sessions, API keys, the sites that charge you, and deleting
-  the account. The server takes these only from a person's own sign-in, which `ur` never holds.
+- `sessions`, `api-keys` and `apps` take `--network=<net>`: another network that the account signs in to, a Team by its
+  name. Both sign-ins end with the command.
+- Each change is asked on /dev/tty after the apps' own words for what it does. A new key is shown once, on the terminal
+  alone, never on stdout.
+- `end --others` names this computer's own session, so `ur` here stays signed in. Where the daemon can't name it, the
+  question says that `ur` here may be signed out too.
+- The server takes all of this only from a person's own sign-in. `ur` asks for it on /dev/tty, for that one command: an email address or phone number and its password, with the code the server sends where it wants
+  one; or, after Enter alone, a sign-in code from an app or ur.io, for who signs in with Google, Apple or a wallet, or a
+  seed phrase. What is typed is sent to the api alone, kept in memory alone, and the session ends with the command.
+  `UR_API_URL` changes nothing here. An agent's program is refused before anything is asked, and there is no `--yes`.
+- `delete` says what the apps say: what is lost and where it is kept, what isn't saved on this computer, which
+  subscriptions the deletion ends and which it doesn't. What couldn't be read is said too. Then the person types the
+  account's name; anything else keeps the account. The last Owner of a Team is told which Team needs another one first.
+- Once the server said that the account is gone, `ur` erases what this computer keeps of that network, as `ur erase`
+  does. Other networks here stay. An answer that was lost is called that, and nothing is sent again by itself.
 
 ## ur mail (§15.6, §15.15)
 
@@ -391,6 +438,8 @@ ur mail cancel <send_id> [--network=<net>]
 ur mail recipients rm <alias> <recipient> [--network=<net>]
                                     removes an approved recipient of a sending alias (§15.10)
 ur mail place [--network=<net>]     where this device's mail is on a Community network (§15.4)
+ur mail records [--check] [--network=<net>]
+                                    the DNS records that the mail needs, a line for each value: name, type, state, value
 ur mail address add <name> [--json] [--network=<net>]
                                     <name>@<net>.<root>, with mail turned on first where it is off; the person then
                                     also says whether this computer receives the network's mail
@@ -425,6 +474,9 @@ ur mail delete <message>... [--undo] [--network=<net>]
 ur mail block <message> [--unsubscribe] [--network=<net>]
                                     refuses mail from the sender of one message
 ur mail blocked [--json] [--network=<net>]
+ur mail cleanup [--spam] [--network=<net>]
+                                    one sender after another, keep, block or later, then one yes for all; --spam takes
+                                    the senders of Spam alone
 ur mail unblock <sender> [--network=<net>]
 ur mail rule [--json] [--network=<net>]
                                     the rule that unsubscribes from lists you never open: on or off, and what it did
@@ -435,6 +487,9 @@ ur mail keep <sender> [--undo] [--network=<net>]
                                     keeps a list that the rule decided on, or lets the rule decide on it again
 ```
 
+- `ur mail cleanup` is on /dev/tty from end to end. A choice is saved at once and blocks nobody; `q`, or Enter under the
+  summary, keeps the choices for the next time, on any device. The yes names the choices that stood there, so what
+  another device changed since blocks nobody.
 - With mail on, the daemon never idles out (§5.8), and `ur status` adds the same lines.
 - `ur mail address add` says on stderr that mail arrives only while `ur` runs here, and names `ur install-daemon` where
   nothing starts `ur` with the computer. In a network older than mail's rules it says who turns them on, before it asks.
@@ -521,6 +576,36 @@ ur burner put-back <login> [--network=<net>]
   put the login in Trash. It is done after the computer's unlock. A step that failed makes the command exit 1, and running
   it again goes on with it. The account at the site stays, which `ur` says.
 - `put-back` takes a login out of Trash by its id, name or address. An address that was burned stays burned.
+
+`ur burner create` asks for an approval that it waits for on its own terminal, as `ur id create` does.
+
+## ur go run (DESIGN-THIRD-PASS CO-180)
+
+- The folder's repo is found in the clone's own files, a linked work tree's too, so no git is needed on the computer.
+
+## ur harness settings (DESIGN-UI.md A1; owner decision 1430)
+
+```text
+ur harness settings [--when-busy=<choice>] [--hedge=<choice>] [--deadline-minutes=<n>] [--proposal-minutes=<n>]
+                    [--first-pass=<on_or_off>] [--digest=<day_and_time>] [--network=<net>]
+```
+
+- With no option it shows how the person's agents run: what a new one does while another is busy, whether models hedge,
+  the minutes, the first pass, the weekly digest and the default mentor, with the command for the mentor and for the
+  instructions.
+- A change is shown as before and after and asked on /dev/tty. A setting that changed on another device meanwhile is
+  refused, and what was already saved is said.
+
+## ur harness plan (DESIGN-UI.md T25)
+
+```text
+ur harness plan <agent>                               the goal, and the steps under First pass and Later, numbered
+ur harness plan <agent> move <step> [--before=<step>] change the order of what comes later; alone, to the end
+ur harness plan <agent> back <step>                   move a step that was cut back into the first pass
+```
+
+- A step goes by the number shown or by its id. The change is asked on /dev/tty after the plan is shown, and names the
+  revision that was shown, so a plan that changed meanwhile isn't touched. Without a terminal it shows nothing.
 
 ## ur uninstall (§16.7; DESIGN-COMPUTE §8.8)
 
@@ -776,7 +861,9 @@ ur admin changes sign <change> [--network=<name>] [--device]
 
 ```text
 ur admin team [--device]                the plan, its seats and how many wait for one, or what a plan costs
-ur admin team create                    says where a team is made: signed in, by the network's Owner
+ur admin team create [--year] [--seats=<seats>]
+                                        makes this network a team: sign-in, price, a yes, the payment page, and on once
+                                        it is paid
 ur admin team buy [--year] [--seats=<seats>] [--device]
                                         the price, then the payment page's link
 ur admin team seats <seats> [--device]  what the change costs, a question on /dev/tty, then the change
@@ -784,8 +871,11 @@ ur admin team seats <seats> [--device]  what the change costs, a question on /de
 
 - Each server command takes its own agreement in the browser, so `seats` asks for two: one to read the price, one to
   change the seats. `<seats>` is all that the team is to have, not how many to add.
-- `create` runs nothing. The server takes that act from a signed-in Owner alone, never from an admin token, since it is
-  made once and for good.
+- `create` signs the network's owner in on /dev/tty for this command, as `ur account` does: the server takes that act
+  from a signed-in Owner alone, never from an admin token, since it is made once and for good. The person reads the price,
+  what becomes of their Pro and that the network stays a team, says yes, and the network is a team. `ur` prints and opens
+  the payment page, takes no card itself, and goes on once the plan is on. Ctrl-C ends the wait alone. Run again, it goes
+  on with a team that has no plan yet. A network that can't buy a plan is not made a team.
 - `ur admin team` says how much storage with URnetwork the paid seats include, and `seats` with fewer seats from when on it
   is less (owner decision 1341).
 - `buy` charges nothing: a person pays on the payment page. An answer that names no price gives no link.
@@ -802,6 +892,19 @@ things were read and none is there: open threads, folders of sessions with unsav
 run would send and that wait for the person's yes. Otherwise a line names what there is, or what couldn't be read, with the
 command that shows it: `ur threads unsaved` or `ur approve`. An agent's shell is told of neither, and never that nothing is
 left. `ur status` names unsaved work under each network and never says that there is none.
+
+- The weekly summary that `ur harness settings --digest` turns on is one line above the list, here and in the full screen:
+  "Since the last weekly summary: 2 new, 1 waiting for over a week". It counts what is still open, names nothing,
+  and is settled once a person saw it.
+
+## Programs that finished (DESIGN-UI.md Q-UI-99; owner decision 1430)
+
+"program Digest finished: its goal is done", "… stopped", "… failed", and of a schedule that a run of it failed or that
+it is paused.
+
+- After any command at a terminal, on stderr, and in `ur status` as `programs:`. Nothing starts a daemon to ask.
+- The app tells it first where it runs. A notice is settled once it was said. A script and an agent's program read and
+  settle none, and a reason that this ur has no words for waits for one that has.
 
 ## ur program ls: a schedule that waits (DESIGN-COMPUTE §29.10; owner decision 1256)
 
@@ -828,6 +931,46 @@ ur import pull <import> [--branch=<branch>] [--json] [--network=<net>]
   first shows the whole request: where it goes, its title, text, commits and files.
 - A raise that waits for approval changes nothing yet. The same command raises the limit once it is approved.
 
+## ur admin auth-keys (§7.8; owner decision 1430)
+
+```text
+ur admin auth-keys [list] [--network=<net>]
+                                        the keys that bring devices in: every one for an Owner or Admin, else one's own
+ur admin auth-keys create [--expires=<duration>] [--uses=<uses>] [--ephemeral] [--network=<net>]
+                                        a key for `ur connect --token`: a day and one device, unless it says more
+ur admin auth-keys revoke <auth_key_id> [--network=<net>]
+```
+
+- The person signs in on /dev/tty as for `ur account`, since the server lets the one-command admin token make a key and
+  neither list nor end one.
+- `create` says who can use the key and until when, and asks. The key is shown once, on the terminal alone. A device that
+  it brings in still waits for approval. `revoke` ends a key; the devices that it brought in stay.
+
+## ur team leave and ur team delete (§7.5; owner decisions 1430, 1431, 1435)
+
+```text
+ur team leave <team> [--network=<net>] [--device]
+ur team delete <team>
+```
+
+- `<team>` is the Team's exact name. The person reads on /dev/tty what ends and what stays, says yes, and agrees once more
+  in the browser, or with `--device` by its code. Every role may leave; the server refuses the last Owner, and an Owner or
+  Admin without whom too few are left to sign.
+- `ur` says neither that keys changed nor that files are gone: an admin's device confirms the end later.
+- `delete` is an Owner's alone. They sign in on /dev/tty, read what the apps say, and type the Team's name; there is no
+  `--yes`. Once the server said that the Team is gone, this computer erases what it keeps of it. A subscription in the App
+  Store has to be cancelled first, which the server says.
+
+## ur admin domain-mail (§15.9.1, §12.8; owner decision 1430)
+
+```text
+ur admin domain-mail <domain>           a verified domain takes the network's mail
+```
+
+- An Owner or Admin signs in on /dev/tty for this command. They read what the host `mta-sts.<domain>` allows URnetwork and
+  say yes once. Then `ur` opens the DNS host's own page of consent where it has one, or prints the records to set, a line
+  for each value. It changes nothing at the DNS host; `ur mail records --check` looks whether they arrived.
+
 ## ur support (DESIGN-COMPUTE §28.4)
 
 URnetwork's support conversation, the one the app's support tab shows, and the support log. The commands take FB's
@@ -851,6 +994,9 @@ ur support export [<id>] [--out=<file>] [--network=<net>]
 ur support delete <id> [--network=<net>]
                                         the item's bodies and attachments removed at the service, after a yes on
                                         /dev/tty
+ur support erase <id> [--network=<net>]
+                                        the network's own copy too, for good, once the service deleted the item; after a
+                                        yes on /dev/tty
 ur support settings [--network=<net>]   the person's support key: whether agents write to support, and attach logs
 ur support set [--agents=on|off] [--agent-logs=on|off] [--network=<net>]
                                         the person's support key, after a yes on /dev/tty

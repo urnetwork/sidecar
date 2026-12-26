@@ -5,6 +5,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -421,5 +422,23 @@ func TestMemberTeamScopeRequiresTheMatchingSignedBinding(t *testing.T) {
 				t.Fatalf("%s authorized a new scope: %v, %v", kind, current, err)
 			}
 		}()
+	}
+}
+
+// A device names the session that its sign-in names, and none for a token without one.
+func TestOwnSessionId(t *testing.T) {
+	core := newTestSidecar(t)
+	if own, ok := core.OwnSessionId(); ok {
+		t.Errorf("a device without an api names %s", own)
+	}
+	core.sidecarApi = newTestSidecarApi(t, answerWith(200, `{}`))
+	sessionId := Id{0x53, 1}
+	core.sidecarApi.SetByJwt(testClientJwt(fmt.Sprintf(`{"session_id":%q}`, sessionId)))
+	if own, ok := core.OwnSessionId(); !ok || own != sessionId {
+		t.Errorf("the device names %s, %t", own, ok)
+	}
+	core.sidecarApi.SetByJwt(testClientJwt(`{}`))
+	if own, ok := core.OwnSessionId(); ok {
+		t.Errorf("a token without a session names %s", own)
 	}
 }

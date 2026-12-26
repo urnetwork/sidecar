@@ -54,11 +54,16 @@ func (self *mergeArrivalFixture) View(networkId sidecar.Id) (sidecar.GkmAuthView
 	return &mergeArrivalTestView{FakeGkmAuthView: self.check.auth, world: self}, EvsAuthAllowed
 }
 
+// The entry names the copy as it stands, unless the test names repos itself.
 func (self *mergeArrivalTestView) HostedStoreMergeOf(sourceGenesisSha256 [sha256.Size]byte) (sidecar.ConfigHostedMerge, bool) {
 	if self.world.entry == nil || self.world.entry.SourceGenesisSha256 != sourceGenesisSha256 {
 		return sidecar.ConfigHostedMerge{}, false
 	}
-	return *self.world.entry, true
+	entry := *self.world.entry
+	if entry.Repos == nil {
+		entry.Repos = []sidecar.ConfigHostedMergeRepo{self.world.brought()}
+	}
+	return entry, true
 }
 
 func newMergeArrivalFixture(t *testing.T) *mergeArrivalFixture {
@@ -193,17 +198,28 @@ func (self *mergeArrivalFixture) activateWhole() *httptest.ResponseRecorder {
 // The test's expected cut-over covers the known committed ref and the signed fixture form.
 func (self *mergeArrivalFixture) activationDigest() [sha256.Size]byte {
 	self.t.Helper()
-	repoId, refId := self.check.repoId, self.check.refId
-	refs := sidecar.NewEvsMigrationRefsFold(repoId)
-	if head := self.head(); head.Version() != 0 {
-		refs.Add(refId, head.Version(), [sha256.Size]byte(head.Head.GetChain()))
-	}
+	brought := self.brought()
+	return sidecar.EvsMergeActivationDigest(brought.RepoId, self.migrationId, self.genesis, brought.RefsSha256, brought.GroupFormSha256)
+}
+
+// The copy as its own device would file it: the known committed ref and the signed fixture form.
+func (self *mergeArrivalFixture) brought() sidecar.ConfigHostedMergeRepo {
+	self.t.Helper()
+	repoId := self.check.repoId
 	_, form, err := evsNewestGroupForm(self.ctx, self.cluster, repoId,
 		self.settings.ShredListPageCount, self.settings.GenerationRecordMaxByteCount)
 	if err != nil {
 		self.t.Fatal(err)
 	}
-	return sidecar.EvsMergeActivationDigest(repoId, self.migrationId, self.genesis, refs.Digest(), sha256.Sum256(form))
+	return sidecar.ConfigHostedMergeRepo{RepoId: repoId, RefsSha256: self.movedRefs().Digest(), GroupFormSha256: sha256.Sum256(form)}
+}
+
+func (self *mergeArrivalFixture) movedRefs() *sidecar.EvsMovedRefs {
+	refs := sidecar.NewEvsMovedRefs(self.check.repoId)
+	if head := self.head(); head.Version() != 0 {
+		refs.Add(self.check.refId, head.Version(), [sha256.Size]byte(head.Head.GetChain()))
+	}
+	return refs
 }
 
 // The exact migration activation or receipt check.
@@ -213,10 +229,17 @@ func (self *mergeArrivalFixture) activationPath(digest [sha256.Size]byte) string
 
 func (self *mergeArrivalFixture) fileBoundary(sourceGenesis []byte) []byte {
 	self.t.Helper()
+	proof, _ := self.movedRefs().Proof(self.check.refId)
+	return self.boundaryProvenBy(sourceGenesis, proof)
+}
+
+// The boundary of the known committed ref with a proof of the test's choice.
+func (self *mergeArrivalFixture) boundaryProvenBy(sourceGenesis []byte, proof *protocol.EvsMerkleProof) []byte {
+	self.t.Helper()
 	head := self.head()
 	signed, err := sidecar.SignEvsMoved(sidecar.EvsMovedSign(checkTestSign(self.check.otherKey, self.adminId)), &sidecar.EvsMovedArgs{
 		RepoId: self.check.repoId, RefId: self.check.refId, Version: head.Version(), Chain: [sha256.Size]byte(head.Head.GetChain()),
-		MigrationId: self.migrationId, SourceGenesisSha256: sourceGenesis, Auth: self.check.auth.Pin(),
+		MigrationId: self.migrationId, SourceGenesisSha256: sourceGenesis, Auth: self.check.auth.Pin(), RefsProof: proof,
 	})
 	if err != nil {
 		self.t.Fatal(err)
@@ -291,6 +314,62 @@ func TestMigrateMergeOpensOnlyUnderItsEntry(t *testing.T) {
 	world.entry = &ended
 	if recorder := world.activate(); recorder.Code != http.StatusOK {
 		t.Fatalf("a retry after the end: %d %s", recorder.Code, refusalOf(t, recorder).GetCode())
+	}
+}
+
+// A copy opens as what the entry names it to be, and one whose repo the entry doesn't name stays closed: readers go by the
+// entry for as long as the network lives (decision 1439).
+func TestMigrateMergeOpensOnlyWhatItsEntryNames(t *testing.T) {
+	world := newMergeArrivalFixture(t)
+	repoId, refId := world.check.repoId, world.check.refId
+	world.requireCommitted(world.take(world.sourceOnlyPush(refId, 0, sidecar.EvsChainStart(repoId, refId))), 1)
+	world.requireCommitted(world.take(&protocol.EvsMigrateRequest{Moved: world.fileBoundary(world.genesis[:])}), 1)
+	otherRepo, otherRefs, otherForm := world.brought(), world.brought(), world.brought()
+	otherRepo.RepoId = testId("another repo")
+	otherRefs.RefsSha256[0] ^= 1
+	otherForm.GroupFormSha256[0] ^= 1
+	for name, repos := range map[string][]sidecar.ConfigHostedMergeRepo{
+		"no repo": {}, "another repo": {otherRepo}, "other refs": {otherRefs}, "another form": {otherForm},
+	} {
+		world.entry.Repos = repos
+		requireRefusal(t, world.activate(), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_STATEMENT_MISSING)
+		if state := world.repoObject().GetState(); state != protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING {
+			t.Fatalf("an entry of %s moved the arrival to %s", name, state)
+		}
+	}
+	world.entry.Repos = []sidecar.ConfigHostedMergeRepo{world.brought()}
+	// the pins of the move may be gone by then: the entry has the exact copy
+	current := world.appendState(world.check.signingKey, []sidecar.Id{world.check.signerId, world.check.otherId}, world.adminId)
+	world.check.authLog.Retain(current.Pin().GetVersion())
+	if recorder := world.activate(); recorder.Code != http.StatusOK {
+		t.Fatalf("activate: %d %s", recorder.Code, refusalOf(t, recorder).GetCode())
+	}
+}
+
+// A ref's boundary proves the ref among all that move. Where another ref came since, its device files it again at the same
+// head, and that one is kept; until then the copy stays closed, for its files would be unreadable once the device is gone.
+func TestMigrateMergeKeepsTheProofThatCountsNow(t *testing.T) {
+	world := newMergeArrivalFixture(t)
+	repoId, refId := world.check.repoId, world.check.refId
+	world.requireCommitted(world.take(world.sourceOnlyPush(refId, 0, sidecar.EvsChainStart(repoId, refId))), 1)
+	earlier := world.movedRefs()
+	earlier.Add(testId("a ref that went since"), 1, sha256.Sum256([]byte("its history")))
+	stale, _ := earlier.Proof(refId)
+	for name, proof := range map[string]*protocol.EvsMerkleProof{"no proof": nil, "a proof among other refs": stale} {
+		world.requireCommitted(world.take(&protocol.EvsMigrateRequest{Moved: world.boundaryProvenBy(world.genesis[:], proof)}), 1)
+		requireRefusal(t, world.activate(), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE)
+		if state := world.repoObject().GetState(); state != protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING {
+			t.Fatalf("%s moved the arrival to %s", name, state)
+		}
+	}
+	whole := world.fileBoundary(world.genesis[:])
+	world.requireCommitted(world.take(&protocol.EvsMigrateRequest{Moved: whole}), 1)
+	if recorder := world.activate(); recorder.Code != http.StatusOK {
+		t.Fatalf("activate: %d %s", recorder.Code, refusalOf(t, recorder).GetCode())
+	}
+	read := world.read(world.token, &protocol.EvsReadRequest{RefId: refId.Bytes(), Fresh: true})
+	if len(read.objects) != 1 || !bytes.Equal(read.objects[0].GetBody(), whole) {
+		t.Fatal("the ref doesn't serve the proof that counts")
 	}
 }
 
@@ -467,19 +546,31 @@ func TestMigrateMergeRejectsACarriedLadderWithDifferentBytes(t *testing.T) {
 	}
 }
 
-func TestMigrateMergeRefreshesPrunedWitnessWhileHidden(t *testing.T) {
+// A boundary goes on to count once the log no longer keeps its pin, as long as its device may still sign one, and isn't
+// changed for a later one of the same content. One of a device that may not any more counts by the merge entry alone, and
+// before that entry not at all.
+func TestMigrateMergeTakesAPrunedWitnessOfAStandingDevice(t *testing.T) {
 	world := newMergeArrivalFixture(t)
 	repoId, refId := world.check.repoId, world.check.refId
 	world.requireCommitted(world.take(world.sourceOnlyPush(refId, 0, sidecar.EvsChainStart(repoId, refId))), 1)
 	original := world.fileBoundary(world.genesis[:])
 	world.requireCommitted(world.take(&protocol.EvsMigrateRequest{Moved: original}), 1)
-	current := world.appendState(world.check.signingKey, []sidecar.Id{world.check.signerId, world.check.otherId}, world.adminId)
-	world.retainGroupForm()
-	world.check.authLog.Retain(current.Pin().GetVersion())
+	entry := world.entry
+	world.entry = nil
+	prune := func(adminId sidecar.Id) {
+		t.Helper()
+		current := world.appendState(world.check.signingKey, []sidecar.Id{world.check.signerId, world.check.otherId}, adminId)
+		world.retainGroupForm()
+		world.check.authLog.Retain(current.Pin().GetVersion())
+	}
+	prune(world.check.signerId)
 	requireRefusal(t, world.activate(), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE)
 	requireRefusal(t, world.take(&protocol.EvsMigrateRequest{Moved: original}), http.StatusBadRequest, protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
-	replacement := world.fileBoundary(world.genesis[:])
-	world.requireCommitted(world.take(&protocol.EvsMigrateRequest{Moved: replacement}), 1)
+	prune(world.adminId)
+	for _, signed := range [][]byte{original, world.fileBoundary(world.genesis[:])} {
+		world.requireCommitted(world.take(&protocol.EvsMigrateRequest{Moved: signed}), 1)
+	}
+	world.entry = entry
 	if recorder := world.activate(); recorder.Code != http.StatusOK {
 		t.Fatalf("activate: %d %s", recorder.Code, refusalOf(t, recorder).GetCode())
 	}
@@ -487,8 +578,8 @@ func TestMigrateMergeRefreshesPrunedWitnessWhileHidden(t *testing.T) {
 	requireRefusal(t, world.take(&protocol.EvsMigrateRequest{Moved: world.fileBoundary(world.genesis[:])}),
 		http.StatusNotFound, protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND)
 	read := world.read(world.token, &protocol.EvsReadRequest{RefId: refId.Bytes(), Fresh: true})
-	if len(read.objects) != 1 || !bytes.Equal(read.objects[0].GetBody(), replacement) {
-		t.Fatal("the active ref did not serve the refreshed witness")
+	if len(read.objects) != 1 || !bytes.Equal(read.objects[0].GetBody(), original) {
+		t.Fatal("the active ref doesn't serve the witness that was filed first")
 	}
 }
 

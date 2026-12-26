@@ -431,6 +431,16 @@ func (self *SidecarConfigFollower) Client() *ConfigClient {
 	return self.client
 }
 
+// The Genesis of the log that the follower reads, nil until it knows it, and whether it refused its start.
+func (self *SidecarConfigFollower) followedGenesis() (genesisSha256 []byte, refused bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.projection != nil {
+		genesisSha256 = self.projection.genesisChain[:]
+	}
+	return genesisSha256, self.state.Value() == SidecarConfigFollowerRefused
+}
+
 // The exact store selection the follower opened.
 func (self *SidecarConfigFollower) storeJoinSelection() uint64 {
 	self.stateLock.Lock()
@@ -821,7 +831,7 @@ func (self *SidecarConfigFollower) askAnchor() {
 	}
 }
 
-// The selected store's verified join anchor or the enrollment anchor. First use can record an enrollment anchor
+// The anchor of the selected store that this device joined or gave its own over to, or the enrollment anchor. First use can record an enrollment anchor
 // where the host allows it. ErrSidecarConfigRefused ends the follower's start, while other errors are retried.
 func (self *SidecarConfigFollower) anchor(networkId Id) (*SidecarAnchor, error) {
 	joinedRemote := false
@@ -833,6 +843,9 @@ func (self *SidecarConfigFollower) anchor(networkId Id) (*SidecarAnchor, error) 
 		identity := self.sidecar.currentIdentity()
 		joinedRemote = identity != nil && ref.Mode == StorageModeNetwork && ref.HolderId != nil && *ref.HolderId != identity.SidecarId
 		if anchor, err := readJoinedStoreAnchor(self, ref); anchor != nil || err != nil {
+			return anchor, err
+		}
+		if anchor, err := self.sidecar.mergedStorageAnchor(ref); anchor != nil || err != nil {
 			return anchor, err
 		}
 	}
@@ -1113,6 +1126,7 @@ func (self *SidecarConfigFollower) startClient(networkId Id, anchor *SidecarAnch
 	// its first read can have ended before it was the follower's
 	self.sidecar.tellWaiting()
 	go self.tellUpgradeHold(client)
+	go self.sidecar.runShareRenewals(client)
 	return client, nil
 }
 
@@ -1590,6 +1604,12 @@ func (self *sidecarConfigFollowerRows) CheckHead(check *ConfigHeadCheck) (*Confi
 	head, err := readConfigHeadForCheck(ctx, heads, check)
 	if err != nil {
 		return nil, err
+	}
+	if check.Previous != nil && check.PreviousHead == nil {
+		check.PreviousHead = func() (*ConfigHead, error) {
+			base := check.Previous.Base()
+			return heads.ReadConfigHead(ctx, base.GetConfigVersion(), base.GetConfigHeadSha256())
+		}
 	}
 	facts, err := CheckConfigBase(head, check, check.CompileRows)
 	if errors.Is(err, ErrConfigCompileUnavailable) {

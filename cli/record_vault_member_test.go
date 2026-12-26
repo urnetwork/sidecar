@@ -16,6 +16,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/urnetwork/connect"
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -67,6 +68,8 @@ func newTestMemberVaultNetwork(t *testing.T) (*testMemberVaultWorld, *sidecar.Si
 	world := &testMemberVaultWorld{t: t, ctx: ctx, net: net, engines: enginenet.NewEngines(t, net, nil), networkId: sidecar.NewId(), memberId: sidecar.NewId(),
 		instances: map[string]*sidecartest.TestInstance{}}
 	world.engines.Api().SetPersonalOwner(world.networkId, world.memberId)
+	// as much storage as Pro has: with none named, a device that has looked at the limits holds every chat's text back
+	net.Fakes().Quota.SetLimits(connect.Id(world.networkId), &sidecar.QuotaLimits{Tier: "free", Limits: map[string]int64{"storage": 10_000_000_000}})
 	instance, first := world.device("first", nil)
 	keys, err := urDaemonGkmClient(first)
 	if err != nil {
@@ -538,7 +541,13 @@ func (self *testMemberVaultWorld) lookForChat(running *sidecar.Sidecar, runId si
 	}
 	for i, node := range page.Nodes {
 		if node.Invalid != "" || !strings.Contains(string(node.Item), texts[i]) {
-			return fmt.Errorf("node %d, %s: %s %q", i, node.State, node.Item, node.Invalid)
+			holds := []string{}
+			for name, instance := range self.instances {
+				if other := instance.Sidecar(self.networkId); other != nil {
+					holds = append(holds, name+" "+testVaultTextHold(other, vaultId))
+				}
+			}
+			return fmt.Errorf("node %d, %s: %s %q; %s", i, node.State, node.Item, node.Invalid, strings.Join(holds, "; "))
 		}
 	}
 	return nil

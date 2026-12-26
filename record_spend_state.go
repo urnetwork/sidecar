@@ -79,6 +79,9 @@ type SpendState interface {
 	ApprovalCapable(sidecarId Id, memberId Id) bool
 	// The presence key registered to the member under key_id, live at P, else nil. The caller must not change it.
 	PresenceKey(keyId []byte, memberId Id) *bridge.KeyRow
+	// Whether P's admission of the sidecar says that it runs in a browser (DESIGN §7.9's Browsers), whose presence
+	// decisions count only where ur.io's key origin asked for the passkey.
+	Browser(sidecarId Id) bool
 	// The rule that governs action for spender at P at time now, or an error where a rule should govern and none takes
 	// the action: no rule has its rule_id, the rule no longer takes it, or its subject is not the spender.
 	Govern(action *StoredCanonicalAction, spender Id, now time.Time) (SpendRule, error)
@@ -184,6 +187,11 @@ func (self *ConfigSpendState) PresenceKey(keyId []byte, memberId Id) *bridge.Key
 		return nil
 	}
 	return key
+}
+
+// The browser bit of the sidecar's row.
+func (self *ConfigSpendState) Browser(sidecarId Id) bool {
+	return self.config.browser(sidecarId)
 }
 
 // A grant action's requests rule, else the default approvers. See the file header.

@@ -108,14 +108,16 @@ type mailReceiverFactoryArgs struct {
 	receiverWake chan<- struct{}
 	// A phone's: its listener doesn't hold off the idle lock (MailClient.Active).
 	YieldsToIdleLock bool
-	Evs              *EvsClient
-	Config           *MailConfig
-	Api              MailApi
-	Store            SidecarStore
-	Asks             *mailReceiverAsks
-	Settings         *MailReceiveSettings
-	Clock            Clock
-	Log              Logger
+	// A page's: it gives way to the network's other receivers (MailReceiverArgs.YieldsToReceivers).
+	YieldsToReceivers bool
+	Evs               *EvsClient
+	Config            *MailConfig
+	Api               MailApi
+	Store             SidecarStore
+	Asks              *mailReceiverAsks
+	Settings          *MailReceiveSettings
+	Clock             Clock
+	Log               Logger
 }
 
 // The receiver's Changed: asks the component's next pass, once however often it is called before that.
@@ -492,6 +494,10 @@ func (self *MailClient) runGeneration(run *mailComponentRun) {
 		}()
 		// taken before the pass, so a policy that changes while it runs brings the next
 		policyChanged := self.policyChanged()
+		var sidecarChanged <-chan struct{}
+		if self.sidecar != nil {
+			_, sidecarChanged = self.sidecar.WatchMemberReplica()
+		}
 		wait := self.settings.CheckInterval
 		if verifyServer && run.env != nil && run.env.SidecarApi != nil {
 			verifyServer = false
@@ -500,6 +506,8 @@ func (self *MailClient) runGeneration(run *mailComponentRun) {
 		if !self.pass(run) {
 			wait = self.settings.UnboundCheckInterval
 		} else {
+			// bound: what it works on tells of itself from here
+			sidecarChanged = nil
 			run.wakeTrash()
 			run.wakeListRules()
 			if retry := self.passMailBlocks(run); retry > 0 && retry < wait {
@@ -522,6 +530,7 @@ func (self *MailClient) runGeneration(run *mailComponentRun) {
 		case <-run.ctx.Done():
 		case <-changed:
 		case <-policyChanged:
+		case <-sidecarChanged:
 		case <-run.receiverWake:
 		case <-run.verifyRecords:
 			verifyServer = true
@@ -1125,17 +1134,18 @@ func (self *MailClient) startReceiver(run *mailComponentRun, binding *MailBindin
 		return nil, err
 	}
 	args := &mailReceiverFactoryArgs{
-		recordsWake:      run.recordsWake,
-		receiverWake:     run.receiverWake,
-		YieldsToIdleLock: self.Profile().YieldsToIdleLock(),
-		Evs:              binding.Evs,
-		Config:           config,
-		Api:              binding.Api,
-		Store:            self.store,
-		Asks:             self.receiverAsks,
-		Settings:         self.settings.Receive,
-		Clock:            self.clock,
-		Log:              self.log,
+		recordsWake:       run.recordsWake,
+		receiverWake:      run.receiverWake,
+		YieldsToIdleLock:  self.Profile().YieldsToIdleLock(),
+		YieldsToReceivers: self.Profile().YieldsToReceivers(),
+		Evs:               binding.Evs,
+		Config:            config,
+		Api:               binding.Api,
+		Store:             self.store,
+		Asks:              self.receiverAsks,
+		Settings:          self.settings.Receive,
+		Clock:             self.clock,
+		Log:               self.log,
 	}
 	if binding.Config != nil {
 		state, err := binding.Config()

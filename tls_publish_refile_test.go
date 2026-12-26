@@ -25,6 +25,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -281,11 +282,12 @@ func TestTlsRefileThatAsksAPersonIsAnsweredByNoRule(t *testing.T) {
 }
 
 // The person's own yes to the change is taken, once, and a call whose answer was lost asks nobody again. A yes is one to
-// the program that the request named.
+// the program that the request named: with another one on the port the person is asked again, whether that request waits,
+// was approved or is over.
 func TestTlsRefileThatAsksAPersonTakesTheirYes(t *testing.T) {
 	world, publisher, _, _, target := newTlsPublishGateTest(t)
 	world.publishRequests("blog")
-	settings := &TlsPublishSettings{Host: "blog", Target: target}
+	settings := &TlsPublishSettings{Host: "blog", Target: target, Expires: 3 * 24 * time.Hour}
 	_, err := publisher.publish(t.Context(), settings)
 	settings.Decision = world.decision(world.pendingRequest(err))
 	if _, err := publisher.publish(t.Context(), settings); err != nil {
@@ -295,13 +297,35 @@ func TestTlsRefileThatAsksAPersonTakesTheirYes(t *testing.T) {
 		said: &approvalName{host: "blog.acme.example.net", port: 8080, service: "vite"}}
 	_, err = publisher.refile(t.Context(), asked)
 	request := world.pendingRequest(err)
-	filed := world.approvals.filedCount()
-	other := *asked
-	other.said, other.Decision = &approvalName{host: asked.said.host, port: 8080, service: "nginx"}, world.decision(request)
-	if _, err := publisher.refile(t.Context(), &other); !errors.Is(err, ErrTlsRefileRefused) || world.approvals.filedCount() != filed {
-		t.Fatalf("another program under the same yes: %v", err)
+	again := func(what string, service string) {
+		t.Helper()
+		posted := world.api.postCount()
+		asked.said = &approvalName{host: asked.said.host, port: 8080, service: service}
+		_, err := publisher.refile(t.Context(), asked)
+		next := world.pendingRequest(err)
+		if next.ApprovalId() == request.ApprovalId() || next.Request.GetSummary() != asked.said.summary() || world.api.postCount() != posted ||
+			publisher.list()[0].Audience != TlsPublishAudienceMembers {
+			t.Fatalf("%s: %q, %d posted", what, next.Request.GetSummary(), world.api.postCount()-posted)
+		}
+		request = next
 	}
-	asked.Decision = other.Decision
+	again("one that waits", "nginx")
+	gate, err := world.sidecar.ApprovalGate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	decided, err := proto.Marshal(world.decision(request))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := gate.Inbox().Receive(t.Context(), decided); err != nil {
+		t.Fatal(err)
+	}
+	again("one that was approved", "caddy")
+	world.clock.advance(time.UnixMilli(request.Request.GetNotAfterMillis()).Sub(world.clock.Now()) + time.Second)
+	again("one that is over", "vite")
+	filed := world.approvals.filedCount()
+	asked.Decision = world.decision(request)
 	result, err := publisher.refile(t.Context(), asked)
 	if err != nil || result.Publish.Audience != TlsPublishAudienceMembersDevice {
 		t.Fatalf("%+v, %v", result, err)

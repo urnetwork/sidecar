@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -39,9 +40,18 @@ type evacuateFixture struct {
 	stopAt string
 }
 
+// Where a test's spools are made: a folder of its own, and none in a browser's program, whose spools are memory.
+func testSpoolDirectory(t *testing.T) string {
+	t.Helper()
+	if runtime.GOOS == "js" {
+		return ""
+	}
+	return t.TempDir()
+}
+
 func newEvacuateFixture(t *testing.T, adjust func(settings *EvacuatorSettings)) *evacuateFixture {
 	settings := DefaultEvacuatorSettings()
-	settings.SpoolDirectory = t.TempDir()
+	settings.SpoolDirectory = testSpoolDirectory(t)
 	if adjust != nil {
 		adjust(settings)
 	}
@@ -1303,6 +1313,32 @@ func TestEvacuationLeavesABatchItCannotRead(t *testing.T) {
 		}
 		if keys := fixture.keys("meta-1", batchKeyPrefix); !slices.Equal(keys, []string{key}) {
 			t.Fatalf("%s: batches %v", damage, keys)
+		}
+		fixture.requireRecord(place, recordBytes)
+	}
+}
+
+// A disk with no room for the parcel or for the entry that finds it, as a full browser store's: the batches stand, their
+// records are read as before, and the next run with room moves and frees them.
+func TestEvacuationWithNoRoomFreesNothingUnmoved(t *testing.T) {
+	for _, prefix := range []string{parcelKeyPrefix, pidxKeyPrefix} {
+		fixture := newEvacuateFixture(t, nil)
+		place, recordBytes := fixture.commit("a")
+		batches := fixture.keys("meta-1", batchKeyPrefix)
+		fixture.age()
+		// a write that failed is sent once more (sidecar.PutImmutable): a full disk refuses both
+		fixture.host.Blobs.Faults().Add(&sidecartest.FaultPlan{Op: sidecartest.FaultOpPut, KeyPrefix: prefix, Repeat: 1, Result: sidecartest.FailBeforeApply})
+		result, err := fixture.run()
+		if err == nil || result.BatchDeletedCount != 0 || result.MinuteWaitingCount != 1 {
+			t.Fatalf("%s: the run with no room: %v %+v", prefix, err, result)
+		}
+		if left := fixture.keys("meta-1", batchKeyPrefix); len(batches) == 0 || !slices.Equal(left, batches) {
+			t.Fatalf("%s: batches %v of %v", prefix, left, batches)
+		}
+		fixture.requireRecord(place, recordBytes)
+		result = fixture.mustRun()
+		if result.BatchDeletedCount != 1 || result.HasBatches {
+			t.Fatalf("%s: the run with room: %+v", prefix, result)
 		}
 		fixture.requireRecord(place, recordBytes)
 	}

@@ -397,6 +397,7 @@ func newSidecarHarness(sidecar *Sidecar) (*sidecarHarness, error) {
 		Left:            sidecar.leftNetwork,
 		WorkspaceOwners: sidecar.workspaceOwners,
 		WorkspaceState:  sidecar.instance.workspaceDirectory(),
+		WorkspaceParent: sidecar.instance.temporaryDirectory(),
 		Untaken:         sources.Untaken,
 		SkillSettings:   sidecar.settings.Skill,
 		Programs:        sources.Programs,
