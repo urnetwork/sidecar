@@ -331,6 +331,39 @@ func TestARefusedClientOfNoDeviceIsAlarmedAndBindsNothing(t *testing.T) {
 	}
 }
 
+// A client or link target is refused again and again while its lookup waits, as by each flow of a peer that paired again
+// while api is away: the first refusal wakes the binding fetcher, and the next ones wake none, so the retry's wait stands
+// and api is asked no more often than it says. So does one past the bound, which is dropped. Once its lookup had its
+// answer, a refusal is a first one again.
+func TestARefusalOfAClientThatWaitsWakesNoPass(t *testing.T) {
+	component := &BridgeComponent{settings: &BridgeComponentSettings{RefusedClientMaxCount: 2}, bindingsWake: make(chan struct{}, 1)}
+	client := bridgeRefusedClient{clientId: testConfigId("a refused client"), sidecarId: testConfigId("its device")}
+	target := bridgeRefusedClient{sidecarId: client.sidecarId}
+	check := func(what string, refused bridgeRefusedClient, want bool) {
+		t.Helper()
+		component.noteRefusedClient(refused)
+		woken := false
+		select {
+		case <-component.bindingsWake:
+			woken = true
+		default:
+		}
+		if woken != want {
+			t.Errorf("%s: a pass woken %t, want %t", what, woken, want)
+		}
+	}
+	check("a client's first refusal", client, true)
+	check("a refusal while it waits", client, false)
+	check("a link's target of the same device", target, true)
+	check("the target again", target, false)
+	check("one past the bound", bridgeRefusedClient{clientId: testConfigId("another client"), sidecarId: client.sidecarId}, false)
+	if waiting := component.refusedClients.waiting; !slices.Equal(waiting, []bridgeRefusedClient{client, target}) {
+		t.Errorf("waiting are %v, want the client and the target once each", waiting)
+	}
+	component.refusedClients.waiting = nil
+	check("a refusal after the lookup's answer", client, true)
+}
+
 // A device this host dials paired again, and a link to it, still naming its first client, had a contract fail the
 // destination check: the peer's current binding is read at once, though its refresh is hours away, and the next state
 // names the new client, api asked again by itself where it did not answer. A binding that stands as it did, and one that

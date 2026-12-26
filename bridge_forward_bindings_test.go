@@ -659,6 +659,39 @@ func TestACompilesFetchEndsAtTheFirstReadThatDoesNotReachApi(t *testing.T) {
 	check("the retry after the restart", len(waiting), true)
 }
 
+// api's reply for one peer is none of the route's, however often it is asked: that ends no fetch, since api was reached,
+// and every other binding the compile waits for is read. A fetch that ended there would end there each time.
+func TestAReplyThatIsNotTheRoutesEndsNoFetch(t *testing.T) {
+	world := newTestForwarderPairingWorld(t)
+	first := world.pair("first", 1)
+	// under the world's stateLock: the first sidecar asked for, which a fetch that ends there never gets past
+	odd, reads := Id{}, map[Id]int{}
+	world.net.admitDevice(world.host, world.net.device("m tablet", world.peer.memberId), 0)
+	world.publish()
+	world.onBinding = func(sidecarId Id) error {
+		if odd == (Id{}) && sidecarId != world.peer.sidecarId {
+			odd = sidecarId
+		}
+		reads[sidecarId] += 1
+		if sidecarId == odd {
+			return fmt.Errorf("the test's api: %w", ErrSidecarApiReply)
+		}
+		return nil
+	}
+	forwarder := world.forwarder()
+	world.advance(forwarder, world.settings.CompileRetryInterval)
+	world.stateLock.Lock()
+	defer world.stateLock.Unlock()
+	if odd == (Id{}) || world.peerLink != first {
+		t.Errorf("the state links the peer by %s, want %s; the odd reply was for %s; reads %v", world.peerLink, first, odd, reads)
+	}
+	for _, wait := range forwarder.Status().Waits {
+		if wait.Kind == BridgeCompileWaitBinding && reads[wait.SidecarId] == 0 {
+			t.Errorf("the binding of %s was never read: %v", wait.SidecarId, reads)
+		}
+	}
+}
+
 // A VPN component the system restarts while api does not answer, with no new entry to compile, still asks for the
 // binding the state in force lacks: its record tells that api never answered, the start wants one compile, which asks
 // once, and a read without an answer is tried again after a failed compile's wait, 30 s doubling to 10 min. So the worst

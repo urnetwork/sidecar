@@ -1176,7 +1176,8 @@ func (self *Forwarder) fetchBindings(wants []forwarderBindingWant, now time.Time
 			if err != nil && !forwarderBindingRefused(err) {
 				unanswered = append(unanswered, want.sidecarId)
 				var refusal *SidecarApiError
-				unreached := untilUnreached && !errors.As(err, &refusal)
+				// a reply that is not the route's reached api too: one peer's odd record keeps no other's binding back
+				unreached := untilUnreached && !errors.As(err, &refusal) && !errors.Is(err, ErrSidecarApiReply)
 				left := wants[i : i+1]
 				if unreached {
 					// the rest, asked for nothing, have no answer either
