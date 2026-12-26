@@ -584,15 +584,31 @@ func (self *MailIngestor) Wake() {
 }
 
 // Ingests until ctx ends: a pass at the start, at each change of the repo's refs and every ResyncInterval, a failed
-// pass tried again after RetryInterval. Its owner calls it once and tears the ingestor down when it returns.
+// pass tried again after RetryInterval. A repo that can't be watched yet, as a new mailbox before this device holds its
+// key, is asked again at each pass, which come at RetryInterval until the watch stands. Its owner calls it once and
+// tears the ingestor down when it returns.
 func (self *MailIngestor) Run(ctx context.Context) {
-	stop, err := self.repo.Watch(ctx, self.Wake)
-	if err != nil {
-		self.log.Warningf("[mail]ingest %s: no watch, ingesting on the timer alone: %v", self.repoId, err)
-	} else {
-		defer stop()
-	}
+	var stop func()
+	defer func() {
+		if stop != nil {
+			stop()
+		}
+	}()
+	told := false
 	mailRunPasses(ctx, self.clock, self.settings.MinPassInterval, self.wake, func() time.Duration {
+		if stop == nil {
+			// before the pass reads, so a change that it misses brings the next one
+			watch, err := self.repo.Watch(ctx, self.Wake)
+			switch {
+			case err == nil:
+				stop = watch
+			case ctx.Err() != nil:
+				return 0
+			case !told:
+				told = true
+				self.log.Warningf("[mail]ingest %s: no watch yet, ingesting on the timer until one stands: %v", self.repoId, err)
+			}
+		}
 		pass, err := self.Ingest(ctx)
 		if ctx.Err() != nil {
 			return 0
@@ -600,9 +616,9 @@ func (self *MailIngestor) Run(ctx context.Context) {
 		if err != nil && !errors.Is(err, ErrMailNotIngester) {
 			self.log.Warningf("[mail]ingest %s: %v", self.repoId, err)
 		}
-		if err != nil || 0 < pass.Pending || pass.Waiting {
-			// a failed pass, a deposit whose pin this device's state has yet to reach, or a read-only repo, none of
-			// which a hint announces the end of
+		if stop == nil || err != nil || 0 < pass.Pending || pass.Waiting {
+			// no watch, a failed pass, a deposit whose pin this device's state has yet to reach, or a read-only repo:
+			// no hint announces the end of any of them
 			return self.settings.retryWait()
 		}
 		return self.settings.ResyncInterval
