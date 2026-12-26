@@ -682,32 +682,15 @@ func TestUrComputePrintsRefusalCodes(t *testing.T) {
 	}
 }
 
-// ur compute budget lists what each budget holds and what is left of it, where this device counts it, and when a raise
-// of it ends. A device with no budget prints nothing.
-func TestUrComputeBudgetListsWhatIsLeft(t *testing.T) {
+// The budget view is CACL's, not built yet: ur compute budget refuses, naming why, and sends nothing.
+func TestUrComputeBudgetListWaitsForItsView(t *testing.T) {
 	stand := newTestUrComputeStand()
-	left, none := int64(7_100_000_000), int64(0)
-	agentId := sidecar.NewId()
-	stand.replies[sidecar.DaemonMethodComputeBudgets] = []any{
-		&sidecar.DaemonComputeBudgetsReply{Budgets: []*sidecar.ComputeBudgetView{
-			{Subject: sidecar.ComputeBudgetNameCeiling, Period: "day", CapNanoUsd: 20 * urComputeNanoUsdPerUsd, LeftNanoUsd: &none},
-			{Subject: sidecar.ComputeBudgetNameNetwork, Period: "month", CapNanoUsd: 300 * urComputeNanoUsdPerUsd},
-			{Subject: sidecar.ComputeBudgetNameAgent, SubjectId: agentId, Period: "day", CapNanoUsd: 12 * urComputeNanoUsdPerUsd, LeftNanoUsd: &left,
-				RaisedUntilMillis: time.Date(2026, time.December, 27, 9, 0, 0, 0, time.UTC).UnixMilli()},
-		}},
-		&sidecar.DaemonComputeBudgetsReply{},
-	}
 	cli, output := testUrComputeCli(t, stand)
-	for range 2 {
-		if code := cli.main(context.Background(), []string{"ur", "compute", "budget", "ls"}); code != urExitOk {
-			t.Fatalf("exit %d: %s", code, output.stderr.String())
-		}
+	if code := cli.main(context.Background(), []string{"ur", "compute", "budget", "ls"}); code == urExitOk {
+		t.Fatal("listed budgets with no view")
 	}
-	want := "this device and all its agents: $20.00 a day, $0.00 left\n" +
-		"the whole network: $300.00 a month\n" +
-		"agent " + agentId.String() + ": $12.00 a day, $7.10 left, raised until 2026-12-27T09:00:00Z\n"
-	if output.stdout.String() != want {
-		t.Errorf("printed\n%swant\n%s", output.stdout.String(), want)
+	if !strings.Contains(output.stderr.String(), "not built yet") {
+		t.Errorf("stderr: %s", output.stderr.String())
 	}
 }
 
