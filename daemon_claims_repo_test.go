@@ -142,11 +142,11 @@ func TestDaemonFileUrlPathDropsTheSlashBeforeADrive(t *testing.T) {
 		windows bool
 		want    string
 	}{
-		{"/C:/work/notes", true, "C:/work/notes"},
-		{"/d:/notes", true, "d:/notes"},
-		{"/work/notes", true, "/work/notes"},
-		{"/C:/work/notes", false, "/C:/work/notes"},
-		{"/work/notes", false, "/work/notes"},
+		{path: "/C:/work/notes", windows: true, want: "C:/work/notes"},
+		{path: "/d:/notes", windows: true, want: "d:/notes"},
+		{path: "/work/notes", windows: true, want: "/work/notes"},
+		{path: "/C:/work/notes", windows: false, want: "/C:/work/notes"},
+		{path: "/work/notes", windows: false, want: "/work/notes"},
 	} {
 		if path := daemonFileUrlPath(one.path, one.windows); path != one.want {
 			t.Errorf("%s, windows %t: %s, want %s", one.path, one.windows, path, one.want)
