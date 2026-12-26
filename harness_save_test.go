@@ -23,60 +23,12 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// The person at the passkey window of a page that saves.
-type testHarnessSaver struct {
-	t *testing.T
-	// the browser's key, nil for none
-	key *testPresenceKey
-	// what happens while the window is open, before the answer
-	open func(ctx context.Context)
-	// what the key signs in place of what it was asked, nil for that
-	message []byte
-	// the person's answer in place of the key's, nil for that
-	answer SidecarPresenceCheck
-	// the saves asked for, by name, and the providers accepted with them
-	asked   []HarnessSave
-	accepts []string
-	seen    [][]byte
-}
-
-func (self *testHarnessSaver) on(core *Sidecar) {
-	core.SetHarnessSavePresence(func(ctx context.Context, step *HarnessSaveStep) SidecarPresenceCheck {
-		if self.key == nil {
-			return nil
-		}
-		return func(message []byte) (*bridge.WebAuthnEvidence, error) {
-			self.asked = append(self.asked, step.Save)
-			self.accepts = append(self.accepts, step.Accepts)
-			self.seen = append(self.seen, message)
-			if self.open != nil {
-				self.open(ctx)
-			}
-			if self.answer != nil {
-				return self.answer(message)
-			}
-			if self.message != nil {
-				message = self.message
-			}
-			digest := sha256.Sum256(message)
-			return &bridge.WebAuthnEvidence{KeyId: self.key.keyId, Signature: self.key.signDigest(self.t, digest[:])}, nil
-		}
-	})
-}
-
 // A member device that writes its vault, and whose member holds a live presence key of it.
 func newTestHarnessSaver(t *testing.T, config string) (*testSafetyApprovalWorld, *evsTestPushServer, *testHarnessSaver) {
 	t.Helper()
 	world, server := newTestSafetyApprovalWriter(t, config)
-	key := newTestPresenceKey(t, "harness saves", bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256)
-	world.config.registerPresenceKey(world.config.owner, key)
-	// another device's push stands on the log as it is now too, or its pin would fall behind this device's own pushes
-	pin := world.config.log.Pin()
-	world.vault.authVersion, world.vault.authChain = pin.GetVersion(), pin.GetChain()
 	server.know(harnessMemoryPath)
-	saver := &testHarnessSaver{t: t, key: key}
-	saver.on(world.core)
-	return world, server, saver
+	return world, server, world.saver(t)
 }
 
 // The stored preferences as another reader of the vault has them.

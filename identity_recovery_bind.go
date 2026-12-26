@@ -48,6 +48,9 @@ var (
 	ErrRecoveryBindingNotEligible = errors.New("only the member's consented device signs its recovery binding")
 	// No anchored genesis or no config key, so no genesis_sig can be made or no body sealed.
 	ErrRecoveryBindingNotReady = errors.New("this device holds no anchored genesis or no config key yet")
+	// The code of an IT admin or a Network admin takes an Owner's or Admin's approval, which no device can ask for before
+	// the team_roles feature is on (config_recovery_ask.go).
+	ErrRecoveryBindingRolesOff = errors.New("an Owner or Admin has to turn on the team's own roles before an IT admin or a Network admin can ask for a recovery code")
 )
 
 // §5.9's backup rule, which a rotation's result and `ur keychain recovery-rotate` repeat.
@@ -78,8 +81,8 @@ type RecoveryRotation struct {
 	// The entry the statement landed at. Nil while its post is pending (Pending) or it went as a proposal.
 	Entry *bridge.AuthPin
 	// §7.9's 32-byte proposal_id where the statement went as an AuthorityProposal, awaiting cosigns: an Owner's or Admin's
-	// where more than one has to sign, and that of anybody else who holds rights (config_recovery_ask.go). Until it has them
-	// the code counts for nothing, and the one of PreviousKeySha256 stays.
+	// where more than one has to sign, and that of an IT admin, a Network admin and anybody else who holds rights
+	// (config_recovery_ask.go). Until it has them the code counts for nothing, and the one of PreviousKeySha256 stays.
 	ProposalId []byte
 	// The statement is signed and kept, and its post goes again with the same bytes: the code is the member's new
 	// code once it lands.
@@ -197,7 +200,8 @@ func (self *Sidecar) BindRecoveryCode(ctx context.Context, code *RecoveryCode, c
 // a RecoveryRebind naming the one it replaces. origin must be a person's confirmation, on /dev/tty or in an app's UI;
 // check is the presence check a covered act runs. The genesis_sig must verify for this network's anchored genesis
 // before anything is signed. ErrRecoveryBindingGated while the setting is off; ErrRecoveryBindingNotEligible on any
-// device but the member's consented one; ErrRecoveryBindingNotReady with no anchor or config key; the act's errors
+// device but the member's consented one; ErrRecoveryBindingRolesOff where nobody could approve it yet;
+// ErrRecoveryBindingNotReady with no anchor or config key; the act's errors
 // otherwise, a failed presence check signing nothing. ErrSidecarActPending comes with the result: the statement is
 // signed and may land.
 func (self *Sidecar) BindRecovery(ctx context.Context, binding *RecoveryBinding, compromise bool, origin SidecarActOrigin, check SidecarPresenceCheck) (*RecoveryRotation, error) {
@@ -220,6 +224,9 @@ func (self *Sidecar) BindRecovery(ctx context.Context, binding *RecoveryBinding,
 		return nil, ErrRecoveryBindingNotEligible
 	}
 	memberId := own.MemberId
+	if codes, ok := authority.(SidecarAuthorityCodes); ok && codes.CodeNeedsTeamRoles(memberId) {
+		return nil, ErrRecoveryBindingRolesOff
+	}
 	networkId, genesisSha256, err := self.RecoveryAnchor()
 	if err != nil {
 		return nil, err

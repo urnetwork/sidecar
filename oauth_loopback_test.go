@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http
+//go:build !ios_extension && !sidecar_http && !(js && sidecar_page)
 
 // A desktop sign-in's loopback (DESIGN-COMPUTE §25.5's Desktops row; CONN-M13-05) on computetest.FakeOauthIssuer: bound
 // to 127.0.0.1 alone, it takes one request on /cb/<service> and answers a static page with no script, then the port is

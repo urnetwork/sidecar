@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind && !ios_extension && !sidecar_http
+//go:build !ios_extension && !sidecar_http
 
 // A version of a program that a browser saves takes the person's presence key once (owner decisions 1183 and 1185),
 // whichever way it is saved.

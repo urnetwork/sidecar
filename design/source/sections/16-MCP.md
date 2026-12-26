@@ -430,6 +430,17 @@ webauthn-es256 (COSE -7)  FIDO2 keys and Windows Hello through the platform WebA
                           version, so those of before and after a rotation are both listed. The app reads
                           this table through the sdk and keeps none of its own. Exact match, no subdomain or
                           wildcard; tests use fixture origins in testdata/
+webauthn-rs256 (COSE -257)  Windows Hello on the many computers whose security chip makes no P-256 key for it:
+                          webauthn-es256's rows hold, but for the key and its signature
+  key                     KeyRegister.public_key is the RSA modulus alone, big-endian with no zero in front, 2,048
+                          to 4,096 bits, odd; the exponent is 65537 and is no part of the key, so one key has one
+                          form. The key's row fixes its kind: a key_id registers once, so a key of one kind never
+                          becomes another's, and what a key of one kind signed is refused under a row of any other
+  registration            no attestation, KeyRegister.attestation empty: one that carries any is labelled refused
+  per use                 the signature is RSASSA-PKCS1-v1_5 with SHA-256 over authenticatorData ||
+                          SHA-256(clientDataJSON), as WebAuthn has RS256; no other padding or hash is taken
+  asked for               second, after webauthn-es256, so a computer that makes both keeps the P-256 one (built,
+                          not tried on a real Windows yet, 2026-12-24)
 ecdsa-p256-sha256         Secure Enclave keys created with kSecAccessControlUserPresence: the iOS app, and
                           the macOS ur bundle through purego (D-CORE-12); the iOS app's key is also made
                           with kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly, under one name for each
@@ -440,8 +451,8 @@ ecdsa-p256-sha256         Secure Enclave keys created with kSecAccessControlUser
                           device, and none is asked; its label is presence, as every key's is (owner decision 608)
   per use                 DER ECDSA P-256 over §6.9's signed bytes; presence is the registering device's assertion
 countersign               (§7.9's presence row; owner decisions 185, 187) a key's per-use check over an act's
-                          countersigned bytes in place of §6.9's signed bytes, the webauthn-es256 challenge being
-                          base64url(SHA-256(those bytes)), with UV: webauthn-es256 with UV set, and
+                          countersigned bytes in place of §6.9's signed bytes, a WebAuthn key's challenge being
+                          base64url(SHA-256(those bytes)), with UV: a WebAuthn key with UV set, and
                           ecdsa-p256-sha256 only from a key created with kSecAccessControlUserPresence, used
                           through a fresh LAContext with no reuse duration, so each act asks for biometry or the
                           passcode; signCount is not compared, each statement carrying its own nonce (§7.9's

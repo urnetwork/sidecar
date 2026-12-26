@@ -561,8 +561,8 @@ func TestJjRunAsStockAtRandom(t *testing.T) {
 		}
 	}
 	for _, seed := range seeds {
-		t.Run(fmt.Sprint(seed), func(t *testing.T) {
-			t.Parallel()
+		t.Logf("seed %d", seed)
+		func() {
 			test := &jjRandomTest{jjStockTest: &jjStockTest{jjRunTest: newJjRunTest(t), path: path}, stockDir: t.TempDir(), random: rand.New(rand.NewPCG(seed, 14)), theirs: map[string]string{}}
 			if answer, ok := test.try("git", "init", "--colocate", "."); !ok {
 				t.Fatal(answer)
@@ -601,6 +601,6 @@ func TestJjRunAsStockAtRandom(t *testing.T) {
 				}
 				test.operations = append(test.operations, [2]string{newest.id, strings.TrimSpace(id)})
 			}
-		})
+		}()
 	}
 }

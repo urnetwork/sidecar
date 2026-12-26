@@ -109,6 +109,10 @@ func TestEachAdminTeamCommandIsOneTokensCommand(t *testing.T) {
 	if err != nil || urcliCommandScope(login) != "auth_keys" {
 		t.Errorf("v0's key asks %s", urcliCommandScope(login))
 	}
+	// leaving a Team asks a scope that reaches nothing else
+	if scope := urcliCommandScope(&sidecar.AdminCommand{Method: "POST", Path: "/network/member-leave"}); scope != "member_leave" {
+		t.Errorf("leaving a Team asks %s", scope)
+	}
 
 	// a replay's answer carries no secret, which the server never keeps
 	installTestUrAdminRun(t, func(command *sidecar.AdminCommand) string {

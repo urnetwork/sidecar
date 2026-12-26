@@ -10,6 +10,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"go/ast"
 	"go/build"
 	"go/parser"
@@ -21,6 +22,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -171,12 +173,24 @@ func goListDeps(t *testing.T, env []string, args ...string) []string {
 // 4 GiB that way, and one run died of it partway, every test before it passing. The harness ends by
 // reporting what linear memory grew to, which a program never gives back, so a run can be held to a
 // bound.
+//
+// wasm_exec.js's own fs answers a write before the call returns, on the goroutine that wrote. One in a
+// testing/synctest bubble panics there, since the answer enters the bubble again, so the harness answers
+// a moment later, as node's fs does.
 const workerHarness = `
 const fs = require("fs");
 const nodeProcess = process;
 const [wasmPath, wasmExecPath, ...testArgs] = nodeProcess.argv.slice(2);
 delete globalThis.process;
 require(wasmExecPath);
+const writeAtOnce = globalThis.fs.write;
+globalThis.fs.write = (fd, buf, offset, length, position, callback) => {
+	writeAtOnce.call(globalThis.fs, fd, buf, offset, length, position, (err, byteCount) => queueMicrotask(() => {
+		if (!go.exited) {
+			callback(err, byteCount);
+		}
+	}));
+};
 globalThis.workerFetchCalls = [];
 globalThis.fetch = (url, options) => {
 	globalThis.workerFetchCalls.push({url: url, authorization: options.headers.get("authorization")});
@@ -230,6 +244,12 @@ func runInWorkerHarness(t *testing.T, wasmPath string, args ...string) ([]byte, 
 // Runs a js/wasm binary in harness, which is workerHarness or a test's variant of it.
 func runInHarness(t *testing.T, harness string, wasmPath string, extraEnv []string, args ...string) ([]byte, error) {
 	t.Helper()
+	return workerHarnessCommand(t, harness)(wasmPath, extraEnv, args...).CombinedOutput()
+}
+
+// What runs a js/wasm binary in harness, as often as asked and from any goroutine.
+func workerHarnessCommand(t *testing.T, harness string) func(wasmPath string, extraEnv []string, args ...string) *exec.Cmd {
+	t.Helper()
 	// a failure and not a skip: a leg that did not run has not passed
 	node, err := exec.LookPath("node")
 	if err != nil {
@@ -244,9 +264,11 @@ func runInHarness(t *testing.T, harness string, wasmPath string, extraEnv []stri
 		t.Fatal(err)
 	}
 	wasmExecPath := filepath.Join(strings.TrimSpace(string(goroot)), "lib", "wasm", "wasm_exec.js")
-	command := exec.Command(node, append([]string{harnessPath, wasmPath, wasmExecPath}, args...)...)
-	command.Env = append(os.Environ(), extraEnv...)
-	return command.CombinedOutput()
+	return func(wasmPath string, extraEnv []string, args ...string) *exec.Cmd {
+		command := exec.Command(node, append([]string{harnessPath, wasmPath, wasmExecPath}, args...)...)
+		command.Env = append(os.Environ(), extraEnv...)
+		return command
+	}
 }
 
 // The bytes of linear memory a run in the harness grew to, or false when its output does not end the
@@ -432,6 +454,9 @@ func TestWorkerHarnessFinishesEachGcCycleBeforeItsProgramGoesOn(t *testing.T) {
 // that skipped them would still exit 0. The run is held to a quarter of wasm's 4 GiB, where it needs
 // under 200 MB, so memory a change adds fails here by name rather than as an out-of-memory death on
 // some later run.
+//
+// The suite's tests take more than an hour one after another, so many Workers share them, at most eight
+// side by side. A Worker's tests are from all over the list, since the long ones stand together in it.
 func TestHttpLegPassesInAWorker(t *testing.T) {
 	wasmPath := filepath.Join(t.TempDir(), "sidecar.test.wasm")
 
@@ -441,12 +466,57 @@ func TestHttpLegPassesInAWorker(t *testing.T) {
 		t.Fatalf("go test -c: %v\n%s", err, output)
 	}
 
-	// these read the source tree, which a Worker has no file system for
-	skip := "^(TestHookFilesSplitOnTag|TestHooksEmptyWithoutTag|TestAgentMarksAreTakenFromTheTests)$"
-	output, err := runInWorkerHarness(t, wasmPath, "-test.v", "-test.count=1", "-test.skip", skip)
+	listed, err := runInWorkerHarness(t, wasmPath, "-test.list", ".*")
 	if err != nil {
-		t.Fatalf("the leg's tests failed: %v\n%s", err, output)
+		t.Fatalf("the leg's tests are not listed: %v\n%s", err, listed)
 	}
+	// these read the source tree, which a Worker has no file system for
+	skipped := []string{"TestHookFilesSplitOnTag", "TestHooksEmptyWithoutTag", "TestAgentMarksAreTakenFromTheTests"}
+	names, nameByteCount := []string{}, 0
+	for line := range strings.Lines(string(listed)) {
+		name := strings.TrimSpace(line)
+		if (strings.HasPrefix(name, "Test") || strings.HasPrefix(name, "Fuzz") || strings.HasPrefix(name, "Example")) && !slices.Contains(skipped, name) {
+			names = append(names, name)
+			nameByteCount += len(name) + 1
+		}
+	}
+	if len(names) == 0 {
+		t.Fatalf("no tests listed:\n%s", listed)
+	}
+	// wasm_exec.js takes 8 KiB of arguments and environment in all, and the parts' names aren't equally long
+	parts := make([][]string, 1+nameByteCount/(6*1024))
+	for index, name := range names {
+		parts[index%len(parts)] = append(parts[index%len(parts)], name)
+	}
+
+	command := workerHarnessCommand(t, workerHarness)
+	outputs, errs := make([][]byte, len(parts)), make([]error, len(parts))
+	turns := make(chan struct{}, 8)
+	var group sync.WaitGroup
+	for part, names := range parts {
+		group.Go(func() {
+			turns <- struct{}{}
+			defer func() { <-turns }()
+			outputs[part], errs[part] = command(wasmPath, nil, "-test.v", "-test.count=1", "-test.timeout=0", "-test.run", "^("+strings.Join(names, "|")+")$").CombinedOutput()
+		})
+	}
+	group.Wait()
+	for part, output := range outputs {
+		if errs[part] != nil {
+			t.Errorf("the leg's tests failed: %v\n%s", errs[part], output)
+			continue
+		}
+		memoryByteCount, ok := workerHarnessMemoryByteCount(output)
+		if !ok {
+			t.Errorf("no memory report in\n%s", output)
+		} else if maxByteCount := int64(1024 * 1024 * 1024); maxByteCount < memoryByteCount {
+			t.Errorf("the leg's tests grew wasm memory to %d bytes, past %d", memoryByteCount, maxByteCount)
+		}
+	}
+	if t.Failed() {
+		return
+	}
+	output := bytes.Join(outputs, nil)
 	for _, name := range []string{
 		"TestWorkerFetchGetsNoRequestWithAnEmptyServiceUrl",
 		"TestWorkerFetchTakesARelativeUrlFromNetHttp",
@@ -549,15 +619,9 @@ func TestHttpLegPassesInAWorker(t *testing.T) {
 		"TestSafetyNumberTakesTheKeyHash",
 		"TestPairingNumberVector",
 	} {
-		if !strings.Contains(string(output), "--- PASS: "+name+" ") {
-			t.Errorf("%s did not pass\n%s", name, output)
+		if !bytes.Contains(output, []byte("--- PASS: "+name+" ")) {
+			t.Errorf("%s did not pass", name)
 		}
-	}
-	memoryByteCount, ok := workerHarnessMemoryByteCount(output)
-	if !ok {
-		t.Errorf("no memory report in\n%s", output)
-	} else if maxByteCount := int64(1024 * 1024 * 1024); maxByteCount < memoryByteCount {
-		t.Errorf("the leg's tests grew wasm memory to %d bytes, past %d", memoryByteCount, maxByteCount)
 	}
 }
 
