@@ -270,11 +270,11 @@ func TestASilentAgentLeavesTheListAfterAMonth(t *testing.T) {
 		}
 	}
 	days(registered.Add(settings.RetireAfterIdle - 2*settings.RetirePassInterval))
-	// a look at the cards that is over rests a day, which began within the hour
+	// a look at the cards that is over rests until the next, and has only just begun to
 	phone.await("the daily look at the cards is over", func() (bool, string) {
 		rested := phone.net.Clock().Now().Add(settings.RetirePassInterval)
 		return slices.ContainsFunc(phone.net.Clock().PendingTimers(), func(at time.Time) bool {
-			return rested.Add(-time.Hour).Before(at) && !rested.Before(at)
+			return rested.Add(-settings.RetirePassInterval/24).Before(at) && !rested.Before(at)
 		}), "it goes on"
 	})
 	if retired() {
