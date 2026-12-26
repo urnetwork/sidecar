@@ -1273,8 +1273,6 @@ type testFenceValueAddition struct {
 var testFenceValueAdditions = []testFenceValueAddition{
 	{enum: "ApprovalChannel", name: "APPROVAL_CHANNEL_STANDING", number: 5, question: "compute-plan-prog-standing-basis (QD-1520)"},
 	{enum: "MessageType", name: "ENCLAVE_MODEL_OPEN", number: 0x140A, question: "plan-m14-01-enclave-model-stream (QD-2023)"},
-	// Windows Hello makes no other kind on many computers
-	{enum: "KeyAlg", name: "KEY_ALG_WEBAUTHN_RS256", number: 6, question: "owner decision 1272"},
 }
 
 // One value an owner's answer takes out of an enum the design fences, its number reserved.
