@@ -1153,6 +1153,42 @@ func TestConfigClientForkAlarmsAndStops(t *testing.T) {
 	}
 }
 
+// §6.4's alarms row, each standing fork once: another history's page is refused at every read, and alarmed and said in
+// the device's log at the first. The same history again once the log went on is off another pin, and a fork of its own.
+func TestConfigClientAlarmsAStandingForkOnce(t *testing.T) {
+	world := newTestConfigClientWorld(t)
+	net := world.net
+	net.admitMember(net.owner, testConfigId("a"), bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	world.publish()
+	lines := &testLineLogger{}
+	client := world.clientWith(nil, func(args *ConfigClientArgs) { args.Settings.LogSettings.Log = lines })
+	world.caughtUp(client)
+
+	forked := newTestConfigNet(t)
+	for _, member := range []string{"other", "next", "third"} {
+		forked.admitMember(forked.owner, testConfigId(member), bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), testScaled(30*time.Second))
+	defer cancel()
+	refused := func(alarmCount int) {
+		t.Helper()
+		world.projection.publish(forked)
+		for range 3 {
+			if err := client.CatchUp(ctx); !errors.Is(err, ErrConfigRunRefused) {
+				t.Fatalf("another history: %v", err)
+			}
+		}
+		if raised, said := world.headAlarms(SidecarHeadAlarmFork), strings.Count(lines.text(), "run refused at"); raised != alarmCount || said != alarmCount {
+			t.Fatalf("%d alarms and %d lines, want %d of each", raised, said, alarmCount)
+		}
+	}
+	refused(1)
+	net.admitMember(net.owner, testConfigId("b"), bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	world.publish()
+	world.caughtUp(client)
+	refused(2)
+}
+
 // The authority over a client answers from its verified state: admissions, a member's devices, consent, an open
 // proposal, the settings, and the first retained entry at or after a loss time.
 func TestConfigAuthorityAnswersFromTheState(t *testing.T) {

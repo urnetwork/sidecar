@@ -322,6 +322,9 @@ type ConfigLog struct {
 	// once set, every Apply returns it. The follower alone writes it, under stateLock, so its own reads may skip the
 	// lock; every other reader goes through Fork
 	fork *ConfigForkError
+	// the run refused last, which the log names once however often it is served again (applyRun); the applying
+	// goroutine's alone
+	refusedRun ConfigRunError
 	// a rows-only reader opens no config head (config_rows_only.go): its bases skip the head check and its settings
 	// are unknown
 	rowsOnly bool
