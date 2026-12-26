@@ -24140,7 +24140,7 @@ An SSH client asks for a signature over the session, the user and the key. It na
 
 1. The address, the list, `gitHostOpen`, the key's record, the way out, the push and its approval, and port 22. In the core (2026-12-24).
 2. The repositories a person names at a session's start or a program's schedule. In the core (2026-12-24).
-3. The daemon's methods, `git_hosts.*`, the sdk's controller and the screens of the apps for the name, keys, hosts and repositories (2026-12-25).
+3. The daemon's methods, `git_hosts.*`, the sdk's controller, the screens of the apps and a command of `ur` for the name, keys, hosts and repositories (2026-12-25).
 4. ur.io: a browser's copy of the key, the sheet that makes one or takes one, and agents of the page that clone and push. Written (2026-12-26).
 5. Cloud computers. Not built.
 
