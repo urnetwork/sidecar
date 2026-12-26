@@ -102,9 +102,7 @@ type BridgeShareFilerArgs struct {
 	Keys *BridgeShareKeyring
 	// The config repo's generation as this device holds it; nil reads the generation its seals use.
 	Generation func(ctx context.Context) (uint64, error)
-	// The gate a share's grants pass where the sidecar has none installed (network_shares.go); nil is the sidecar's.
-	Authorize func(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error
-	Settings  *BridgeShareFilerSettings
+	Settings   *BridgeShareFilerSettings
 }
 
 // One target of an invite: what a host of the sharing network reaches.
@@ -221,19 +219,16 @@ func (self *BridgeFiler) shareActs(ctx context.Context, origin *BridgeFileOrigin
 	}
 	acts := &bridgeShareActs{settings: DefaultBridgeShareFilerSettings()}
 	if args := self.args.Share; args != nil {
-		acts.api, acts.keys = args.Api, args.Keys
+		acts.keys = args.Keys
 		if args.Settings != nil {
 			acts.settings = args.Settings
 		}
 	}
-	if acts.api == nil {
-		if api := self.args.Sidecar.sidecarApi; api != nil {
-			acts.api = api
-		}
+	api, err := self.shareApi()
+	if err != nil {
+		return nil, err
 	}
-	if acts.api == nil {
-		return nil, fmt.Errorf("%w: no api to reach the share routes", ErrBridgeFileRefused)
-	}
+	acts.api = api
 	view, err := self.view(ctx)
 	if err != nil {
 		return nil, err
@@ -243,6 +238,17 @@ func (self *BridgeFiler) shareActs(ctx context.Context, origin *BridgeFileOrigin
 	}
 	acts.view = view
 	return acts, nil
+}
+
+// The share routes: the filer's own, else the sidecar's api.
+func (self *BridgeFiler) shareApi() (BridgeShareApi, error) {
+	if args := self.args.Share; args != nil && args.Api != nil {
+		return args.Api, nil
+	}
+	if api := self.args.Sidecar.sidecarApi; api != nil {
+		return api, nil
+	}
+	return nil, fmt.Errorf("%w: no api to reach the share routes", ErrBridgeFileRefused)
 }
 
 // share/invite/<share_id hex>.
@@ -882,7 +888,7 @@ func (self *BridgeFiler) fileShareGrant(ctx context.Context, origin *BridgeFileO
 	if err != nil {
 		return nil, Id{}, err
 	}
-	grantId, err := self.authorizeShare(ctx, origin, action)
+	grantId, err := self.authorize(ctx, origin, action)
 	if err != nil {
 		return nil, Id{}, err
 	}
@@ -894,15 +900,6 @@ func (self *BridgeFiler) fileShareGrant(ctx context.Context, origin *BridgeFileO
 		return nil, Id{}, fmt.Errorf("%w: the share's grant was not kept: %w", ErrBridgeFileUncertain, err)
 	}
 	return grantId, ask.ApprovalId, nil
-}
-
-// Runs a share's action through this sidecar's gate, or through the one its host gave the shares alone
-// (BridgeShareFilerArgs.Authorize), and answers its effect's reference.
-func (self *BridgeFiler) authorizeShare(ctx context.Context, origin *BridgeFileOrigin, action *SidecarAction) ([]byte, error) {
-	if args := self.args.Share; args != nil && args.Authorize != nil {
-		return bridgeFileOutcome(action, args.Authorize(ctx, action, origin.Decision))
-	}
-	return self.authorize(ctx, origin, action)
 }
 
 // The share's grant action to present (the file's ActivateShare row): the one its request was filed with, kept in

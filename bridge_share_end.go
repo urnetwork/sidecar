@@ -22,6 +22,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -107,6 +108,21 @@ func (self *BridgeFiler) EndShare(ctx context.Context, origin *BridgeFileOrigin,
 	return ended, nil
 }
 
+// The share whose way in the grant is, by this network's config. False for any other grant.
+func (self *BridgeFiler) shareOfGrant(ctx context.Context, grantId []byte) (Id, bool) {
+	view, err := self.view(ctx)
+	if err != nil || len(grantId) == 0 {
+		return Id{}, false
+	}
+	for _, pin := range ReadBridgeShareGrants(view.head) {
+		if bytes.Equal(pin.GetGrantId(), grantId) {
+			shareId, err := IdFromBytes(pin.GetShareId())
+			return shareId, err == nil
+		}
+	}
+	return Id{}, false
+}
+
 // nil for an api answer that the share is not there: ended already, or by the other side.
 func ignoreShareGone(err error) error {
 	if bridgeShareGone(err) {
@@ -155,34 +171,52 @@ func (self *BridgeFiler) shareSides(ctx context.Context, acts *bridgeShareActs, 
 	return given, taken, nil
 }
 
-// The grants in force by which X lets the other network in under this share: the pin file's, and one whose pin file did
-// not land yet.
+// The grants that stand and let the other network in under this share: the pin file's, one whose pin file did not land
+// yet, and where no other share with that network stands, any other that lets it in. A grant whose asker is no admin now
+// stands too: it would let the other network in again with that person's role (AclState.judgeShareMakers).
 func (self *BridgeFiler) givenGrants(acts *bridgeShareActs, shareId Id) [][]byte {
+	if self.args.Grants == nil {
+		return nil
+	}
+	state := self.args.Grants.engine.State()
+	if state == nil {
+		return nil
+	}
+	nowMs := self.clock.Now().UnixMilli()
 	grantIds := [][]byte{}
-	add := func(grantId []byte) {
-		if len(grantId) == 0 || self.args.Grants == nil || !bridgeShareGrantStands(self.args.Grants, grantId, self.clock.Now()) {
+	add := func(rule *aclRule) {
+		if rule == nil || !rule.standsAt(nowMs) || slices.ContainsFunc(grantIds, func(held []byte) bool { return bytes.Equal(held, rule.row.GetRuleId()) }) {
 			return
 		}
-		for _, held := range grantIds {
-			if bytes.Equal(held, grantId) {
-				return
-			}
-		}
-		grantIds = append(grantIds, bytes.Clone(grantId))
+		grantIds = append(grantIds, bytes.Clone(rule.row.GetRuleId()))
 	}
+	var acceptingNetworkId []byte
+	others := map[string]bool{}
 	for _, pin := range ReadBridgeShareGrants(acts.view.head) {
 		if bytes.Equal(pin.GetShareId(), shareId.Bytes()) {
-			add(pin.GetGrantId())
+			acceptingNetworkId = pin.GetAcceptingNetworkId()
+			add(state.grantRule(pin.GetGrantId()))
+		} else {
+			others[string(pin.GetAcceptingNetworkId())] = true
 		}
 	}
 	record := &bridgeShareInviteRecord{}
-	if found, err := self.loadRecord(bridgeShareInviteRecordName(shareId), record); err == nil && found {
-		add(record.GrantId)
+	if found, err := self.loadRecord(bridgeShareInviteRecordName(shareId), record); err == nil && found && len(record.GrantId) != 0 {
+		add(state.grantRule(record.GrantId))
+	}
+	if len(acceptingNetworkId) != 0 && !others[string(acceptingNetworkId)] {
+		atom := AclDerivedAtom(AclDerivedAtomNetwork, acceptingNetworkId).Bytes()
+		for i := range state.rules {
+			rule := &state.rules[i]
+			if rule.makerId != (Id{}) && len(rule.row.GetSrcAtoms()) == 1 && bytes.Equal(rule.row.GetSrcAtoms()[0], atom) {
+				add(rule)
+			}
+		}
 	}
 	return grantIds
 }
 
-// The grants in force by which Y's devices reach X, while no other share of X's holds an alias here: one grant reaches
+// The grants by which Y's devices reach X, while no other share of X's holds an alias here: one grant reaches
 // all that X shares with this network.
 func (self *BridgeFiler) takenGrants(acts *bridgeShareActs, shareId Id) [][]byte {
 	if self.args.Grants == nil {
@@ -210,7 +244,7 @@ func (self *BridgeFiler) takenGrants(acts *bridgeShareActs, shareId Id) [][]byte
 	grantIds := [][]byte{}
 	for i := range state.rules {
 		rule := &state.rules[i]
-		if rule.activeAt(nowMs) && bridgeShareOutboundRule(rule, sharingNetworkId) {
+		if rule.standsAt(nowMs) && bridgeShareOutboundRule(rule, sharingNetworkId) {
 			grantIds = append(grantIds, bytes.Clone(rule.row.GetRuleId()))
 		}
 	}

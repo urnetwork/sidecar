@@ -6,8 +6,8 @@
 //	keys       ShareKeys lie in this device's sealed store and never leave it (NewBridgeShareKeyLocalStore)
 //	saves      a share's files go into the config through the writer of a person's confirmed saves (ConfigClient.
 //	           ConfirmedWriter); no general writer runs for them
-//	approvals  a share's grant passes the host's approval gate. A host that installs none, an app that runs the core
-//	           itself, gets one for these acts alone: it is never installed, so no other action of the Sidecar passes it
+//	approvals  a share's grant passes the one approval gate of this core (Sidecar.Authorize, approval_host.go), and a core
+//	           with none refuses it
 //
 // A filer stands for one config client, engine and identity, and is made anew when one of them is another.
 
@@ -15,7 +15,6 @@ package sidecar
 
 import (
 	"context"
-	"errors"
 	"net/netip"
 	"slices"
 	"sync"
@@ -27,12 +26,10 @@ import (
 type sidecarNetworkShares struct {
 	lock sync.Mutex
 
-	filer        *BridgeFiler
-	client       *ConfigClient
-	engine       *AclEngine
-	identity     *SidecarIdentity
-	gate         *ApprovalGate
-	removeLookup func()
+	filer    *BridgeFiler
+	client   *ConfigClient
+	engine   *AclEngine
+	identity *SidecarIdentity
 }
 
 // The parts of the share acts that belong to this device, for a filer a host makes itself (`ur` daemon's).
@@ -76,9 +73,6 @@ func (self *Sidecar) NetworkShares() (*BridgeFiler, error) {
 	if err != nil {
 		return nil, err
 	}
-	shareArgs.Authorize = func(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error {
-		return self.authorizeNetworkShare(ctx, engine, client, action, decision)
-	}
 	filer, err := NewBridgeFiler(&BridgeFilerArgs{
 		Sidecar: self, Config: client, Heads: follower.Heads(), Grants: NewAclGrantFiler(self, engine), AclLocal: follower.AclLocal,
 		ConfirmedHeadWriter: func() BridgeHeadWriter {
@@ -92,78 +86,8 @@ func (self *Sidecar) NetworkShares() (*BridgeFiler, error) {
 	if err != nil {
 		return nil, err
 	}
-	shares.dropGate()
 	shares.filer, shares.client, shares.engine, shares.identity = filer, client, engine, identity
 	return filer, nil
-}
-
-// Drops the gate made for a filer before. The lock is held.
-func (self *sidecarNetworkShares) dropGate() {
-	if self.removeLookup != nil {
-		self.removeLookup()
-	}
-	self.gate, self.removeLookup = nil, nil
-}
-
-// Passes a share's grant through the host's gate, or, on a host with none, through the shares' own (the file's comment).
-func (self *Sidecar) authorizeNetworkShare(ctx context.Context, engine *AclEngine, client *ConfigClient, action *SidecarAction, decision *bridge.Signed) error {
-	if !self.mailGateAbsent() {
-		return self.Authorize(ctx, action, decision)
-	}
-	if action == nil || action.Kind != SidecarActionForward || len(action.Canonical) == 0 {
-		return ErrSidecarActionInvalid
-	}
-	if err := self.authorizePolicy(action.Kind); err != nil {
-		return err
-	}
-	gate, err := self.networkShareGate(ctx, engine, client)
-	if err != nil {
-		return err
-	}
-	err = gate.Authorize(ctx, action, decision)
-	if pending := (*ApprovalPendingError)(nil); errors.As(err, &pending) {
-		approvalId := pending.ApprovalId
-		self.emitEvent(SidecarEvent{Kind: SidecarEventApprovalPending, ApprovalId: &approvalId})
-	}
-	return err
-}
-
-// The shares' own gate over this engine and client, reconciled once before it serves.
-func (self *Sidecar) networkShareGate(ctx context.Context, engine *AclEngine, client *ConfigClient) (*ApprovalGate, error) {
-	shares := &self.networkShares
-	shares.lock.Lock()
-	defer shares.lock.Unlock()
-	if shares.engine != engine || shares.client != client {
-		// the network's config was opened again under the act
-		return nil, ErrApprovalNoState
-	}
-	if shares.gate != nil {
-		return shares.gate, nil
-	}
-	follower := self.ConfigFollower()
-	if follower == nil {
-		return nil, ErrApprovalNoState
-	}
-	gate, err := self.newApprovalGate(&ApprovalGateSources{
-		Grants: engine,
-		States: func() (ApprovalStates, error) {
-			if self.ConfigFollower() != follower {
-				return nil, ErrApprovalNoState
-			}
-			return follower.ApprovalStates(client)
-		},
-	})
-	if err != nil {
-		return nil, err
-	}
-	// a component's lookup, which gives way to one a host registers
-	removeLookup := self.registerEffectLookup(SidecarActionForward, NewAclGrantFiler(self, engine).Lookup, true)
-	if _, err := gate.Reconcile(ctx); err != nil {
-		removeLookup()
-		return nil, err
-	}
-	shares.gate, shares.removeLookup = gate, removeLookup
-	return gate, nil
 }
 
 // Something of this network's that a share may name.

@@ -434,6 +434,11 @@ func formatUrBridgeShareState(share *sidecar.BridgeShareStanding) string {
 			return "paused by something in the other network"
 		case sidecar.BridgeShareReasonRenewal:
 			return "paused: open Sidecar on " + device + ", which renews it"
+		case sidecar.BridgeShareReasonMakerLeft:
+			if share.Given {
+				return "paused: who turned it on is no admin of this network now"
+			}
+			return "paused: who accepted it is no admin of this network now"
 		}
 		return "paused"
 	case sidecar.BridgeShareStateEnded:
@@ -443,7 +448,7 @@ func formatUrBridgeShareState(share *sidecar.BridgeShareStanding) string {
 		case sidecar.BridgeShareReasonEndedThere:
 			return "ended by the other network"
 		case sidecar.BridgeShareReasonMakerLeft:
-			return "ended: who made it is no admin of this network any more"
+			return "ended: who made it left the network"
 		case sidecar.BridgeShareReasonAddressesChanged:
 			return "ended: this network's addresses changed"
 		case sidecar.BridgeShareReasonTargetsGone:

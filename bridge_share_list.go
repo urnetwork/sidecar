@@ -18,7 +18,8 @@
 //	unfinished         taken: the accept was cut off; the code finishes it, or an end drops it
 //	waiting            taken: the other network has not turned it on
 //	ready              taken: turned on, and this device has not asked to use it
-//	paused             nobody ended it, and it carries nothing: Reason says why
+//	paused             nobody ended it, and it carries nothing: Reason says why. maker_left is a person who answers for it
+//	                   and is no admin now; it goes on by itself once they are one again, and any admin can end it
 //	ended              over: Reason says why
 
 package sidecar
@@ -130,11 +131,9 @@ func (self *BridgeFiler) ListShares(ctx context.Context) (*BridgeShareList, erro
 		filer: self, view: view, networkId: view.state.NetworkId(), now: self.clock.Now(), listed: map[Id]*BridgeShareListed{}, list: &BridgeShareList{},
 	}
 	if args := self.args.Share; args != nil {
-		reader.api, reader.keys = args.Api, args.Keys
+		reader.keys = args.Keys
 	}
-	if reader.api == nil && self.args.Sidecar.sidecarApi != nil {
-		reader.api = self.args.Sidecar.sidecarApi
-	}
+	reader.api, _ = self.shareApi()
 	if self.args.Grants != nil {
 		reader.acl = self.args.Grants.engine.State()
 	}
@@ -240,12 +239,12 @@ func (self *bridgeShareListReader) pinned(ctx context.Context, shareId Id, pin *
 		standing.Device = rule.makerId
 	}
 	switch {
-	case rule != nil && rule.makerGone:
-		return ended(BridgeShareReasonMakerLeft)
-	case rule == nil || !rule.activeAt(self.now.UnixMilli()):
+	case rule == nil || !rule.standsAt(self.now.UnixMilli()):
 		return ended(BridgeShareReasonTime)
 	case self.endedThere(shareId):
 		return ended(BridgeShareReasonEndedThere)
+	case rule.makerGone && !self.memberStands(rule.makerId):
+		return ended(BridgeShareReasonMakerLeft)
 	case 0 < goneCount && goneCount == len(standing.Targets):
 		if moved {
 			return ended(BridgeShareReasonAddressesChanged)
@@ -253,7 +252,17 @@ func (self *bridgeShareListReader) pinned(ctx context.Context, shareId Id, pin *
 		return ended(BridgeShareReasonTargetsGone)
 	}
 	standing.EndsMs = rule.expiresMs
+	if rule.makerGone {
+		// the share goes on if that person is made an admin again (AclState.judgeShareMakers)
+		standing.State, standing.Reason = BridgeShareStatePaused, BridgeShareReasonMakerLeft
+	}
 	return standing
+}
+
+// Whether the member of a device is still one of this network's.
+func (self *bridgeShareListReader) memberStands(sidecarId Id) bool {
+	memberId, found := configRowMember(self.view.state.SidecarRow(sidecarId))
+	return found && self.view.state.Member(memberId) != nil
 }
 
 // As the compile judges it (bridgeCompiler.shareTargetMoved), by the block this view reads.
@@ -382,12 +391,16 @@ func (self *bridgeShareListReader) held(ctx context.Context, shareId Id, aliases
 	if listed != nil && listed.SharingNetworkName != "" {
 		standing.NetworkName = listed.SharingNetworkName
 	}
-	if _, gone := BridgeShareHolderRemoved(self.view.state, aliases[0].Signer); gone {
-		standing.State, standing.Reason = BridgeShareStateEnded, BridgeShareReasonMakerLeft
-		return standing
-	}
 	if self.endedThere(shareId) {
 		standing.State, standing.Reason = BridgeShareStateEnded, BridgeShareReasonEndedThere
+		return standing
+	}
+	if _, gone := BridgeShareHolderRemoved(self.view.state, aliases[0].Signer); gone {
+		standing.State, standing.Reason = BridgeShareStateEnded, BridgeShareReasonMakerLeft
+		if row := self.view.state.SidecarRow(aliases[0].Signer); row != nil && row.GetRevokedAt() == 0 && self.memberStands(aliases[0].Signer) {
+			// the device still holds the share's key, and its person may be made an admin again
+			standing.State = BridgeShareStatePaused
+		}
 		return standing
 	}
 	// what the other network lets this one reach now: one of the share's hosts at least
@@ -408,6 +421,10 @@ func (self *bridgeShareListReader) held(ctx context.Context, shareId Id, aliases
 			return standing
 		}
 	}
+	if !granted {
+		// its signer is renewed once the other network turned it on (BridgeFiler.shareRenewable)
+		return standing
+	}
 	notAfterMs := int64(0)
 	if use, err := ReadBridgeShareSigner(self.view.head, shareId); err == nil && use != nil {
 		notAfterMs = use.NotAfterMs
@@ -416,11 +433,9 @@ func (self *bridgeShareListReader) held(ctx context.Context, shareId Id, aliases
 		standing.State, standing.Reason = BridgeShareStatePaused, BridgeShareReasonRenewal
 		return standing
 	}
-	if notAfterMs <= self.now.Add(bridgeShareDueWithin).UnixMilli() {
+	// a signer that runs as long as the share does needs no renewal
+	if notAfterMs <= self.now.Add(bridgeShareDueWithin).UnixMilli() && (grantedEndsMs == 0 || notAfterMs < grantedEndsMs) {
 		standing.DueMs = notAfterMs
-	}
-	if !granted {
-		return standing
 	}
 	standing.State = BridgeShareStateReady
 	if self.acl == nil {
