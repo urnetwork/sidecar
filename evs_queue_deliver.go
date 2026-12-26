@@ -23,10 +23,11 @@
 //	outcomes  committed: the push, its version and the path versions kept, the content out of the cache; PATH_CONFLICT,
 //	          evs's or the planner's on a base a newer version passed, and a removal of a path gone: conflict, kept
 //	          against the queue_id and raising evs_conflict {RepoId, RefId, Path: the written path, RequestId: the
-//	          queue_id}, never rebased; an answer evs gave for good: refused with its code; the holder away or the
-//	          generation's end: the change stays and the round stops, and so while the holder has no room for it,
-//	          its store at its cap or its disk full; any other failure the same, counted, and once past
-//	          QueueFailureCount with no attempt open, refused (EVS_QUEUE_FAILED)
+//	          queue_id}, never rebased; an answer evs gave for good: refused with its code; the holder away, sealing
+//	          stopped (ErrHeadStop) until another device confirms the log, or the generation's end: the change stays and
+//	          the round stops, and so while the holder has no room for it, its store at its cap or its disk full; any
+//	          other failure the same, counted, and once past QueueFailureCount with no attempt open, refused
+//	          (EVS_QUEUE_FAILED)
 //	full      that answer alone, never a holder away or an answer lost, shows the holder full on this device too
 //	          (SidecarStorageState.Full), until a change gets through or none waits; in memory, so a restart shows it
 //	          again only once the holder says it again
@@ -391,7 +392,7 @@ func (self *evsQueue) failed(ctx context.Context, record *evsQueueRecord, err er
 		return err
 	}
 	if _, offline := EvsHolderOfflineOf(err); offline || ctx.Err() != nil ||
-		errors.Is(err, errEvsQueueStoreChanged) || errors.Is(err, errEvsQueueFirst) {
+		errors.Is(err, errEvsQueueStoreChanged) || errors.Is(err, errEvsQueueFirst) || errors.Is(err, ErrHeadStop) {
 		return err
 	}
 	if evsQueueFileUnapplied(record, err) {

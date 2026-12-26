@@ -1483,7 +1483,10 @@ func (self *GkmGroupClient) AttachHints(ctx context.Context, hints *GkmHints) {
 	}
 	hints.setWorkWait(self.args.beforeWork)
 	// before any write asks: a group whose repo isn't known counts as shared with somebody else (HeadStopState.SealAllowed)
-	self.logFlowError("heads", self.LoadHeads())
+	if err := self.LoadHeads(); err != nil {
+		self.logFlowError("heads", err)
+		go self.loadHeadsAgain(ctx)
+	}
 	state := func() GkmAuthView {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
