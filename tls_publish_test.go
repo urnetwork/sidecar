@@ -65,13 +65,16 @@ type tlsPublishTestBackend struct {
 	revokeOrigins    []SidecarActOrigin
 	lastStoredAction *StoredCanonicalAction
 	// no requests rule takes the publish, and whether a standing grant covers it then
-	noRule        bool
-	standingCover bool
+	noRule          bool
+	standingCover   bool
+	refileExpiresMs int64
 	// what priorGrant answers
 	priorGrantId []byte
 	priorStands  bool
 	// where set, the outcome an approved gate gives in place of done
 	outcomeState ApprovalOutcomeState
+	// where set, what the certificate's order comes to
+	onCertificate func() error
 }
 
 func newTlsPublishTestBackend(t *testing.T) *tlsPublishTestBackend {
@@ -175,6 +178,9 @@ func (self *tlsPublishTestBackend) ensureCertificate(ctx context.Context) error 
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.certificates += 1
+	if self.onCertificate != nil {
+		return self.onCertificate()
+	}
 	return nil
 }
 
@@ -209,8 +215,11 @@ func (self *tlsPublishTestBackend) revokeGrant(ctx context.Context, grantId []by
 	return nil
 }
 
-// No engine here holds a re-file's predecessor.
+// No engine here holds a re-file's predecessor, unless a test gives its end.
 func (self *tlsPublishTestBackend) refilePredecessor(name string, grantId []byte, now time.Time) (int64, protocol.AclVisitorPays, error) {
+	if self.refileExpiresMs != 0 {
+		return self.refileExpiresMs, protocol.AclVisitorPays_ACL_VISITOR_PAYS_OFF, nil
+	}
 	return 0, 0, ErrTlsRefileRefused
 }
 

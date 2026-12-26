@@ -79,6 +79,9 @@ type TlsSignInEndpoint struct {
 	Published bool `json:"published"`
 	// Some rule of the network gives the name a publish grant (AclState.PublishedNames lists it).
 	Granted bool `json:"granted"`
+	// The one device that the rules let publish the name, where that is another of this member's own, a cloud computer
+	// too: it alone re-files the name's sign-in. nil where they let several, or it is somebody else's.
+	Publisher *Id `json:"publisher,omitempty"`
 	// Every grant the rules give the name agrees. False is the closed reading the gates take.
 	Agreed bool `json:"agreed"`
 	// The grants' audience, app mode, open routes and visitors-pay mode where they agree: empty, false and off where
@@ -208,6 +211,8 @@ type tlsSignInBackend interface {
 	local() *AclLocalPolicy
 	// This device's live publishes.
 	publishes() []*TlsPublishResult
+	// Whether the device is another of this member's own: theirs by its row, or a cloud computer that they sponsor.
+	ownOther(deviceId Id) bool
 	// Nil where this device may save the policy at the newest verified state, else why not: ErrConfigWriterNotWriter,
 	// ErrAclPolicyRole for its member's role.
 	mayEditRules() error
@@ -241,6 +246,10 @@ func tlsSignInStateOf(backend tlsSignInBackend) (*TlsSignInState, error) {
 		}
 		endpoint := endpointOf(name, published.Host, published.Port)
 		endpoint.Granted = true
+		if len(published.Publishers) == 1 && backend.ownOther(published.Publishers[0]) {
+			publisher := published.Publishers[0]
+			endpoint.Publisher = &publisher
+		}
 		endpoint.Agreed = published.Agreed
 		endpoint.Audience = tlsPublishAudienceWord(published.Audience)
 		switch published.AppMode {
@@ -262,7 +271,7 @@ func tlsSignInStateOf(backend tlsSignInBackend) (*TlsSignInState, error) {
 			continue
 		}
 		endpoint := endpointOf(publish.Name, host, port)
-		endpoint.Published = true
+		endpoint.Published, endpoint.Publisher = true, nil
 		endpoint.Url = publish.Url
 		endpoint.ChargesPending = publish.ChargesToEnd
 	}
@@ -516,6 +525,24 @@ func (self *sidecarTlsSignInBackend) local() *AclLocalPolicy {
 // See tlsSignInBackend.
 func (self *sidecarTlsSignInBackend) publishes() []*TlsPublishResult {
 	return self.sidecar.TlsPublishes()
+}
+
+// See tlsSignInBackend.
+func (self *sidecarTlsSignInBackend) ownOther(deviceId Id) bool {
+	identity := self.sidecar.currentIdentity()
+	state, err := self.sidecar.configState()
+	if identity == nil || err != nil || deviceId == identity.SidecarId {
+		return false
+	}
+	memberId, member := configRowMember(state.SidecarRow(identity.SidecarId))
+	if !member {
+		return false
+	}
+	if ownerId, untagged := configRowMember(state.SidecarRow(deviceId)); untagged {
+		return ownerId == memberId
+	}
+	sponsorId, sponsored := state.Sponsor(deviceId)
+	return sponsored && sponsorId == memberId
 }
 
 // See tlsSignInBackend: a confirmed writer runs for the network, and at the newest verified state this device may save the

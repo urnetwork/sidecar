@@ -177,6 +177,7 @@ var approvalWordedLines = map[string]bool{
 	ApprovalLineConnectsFrom: true, ApprovalLineReaches: true, ApprovalLineAllows: true,
 	ApprovalLineAddressRanges: true, ApprovalLineOtherNetwork: true, ApprovalLineExits: true,
 	ApprovalLineSocketName: true, ApprovalLineLocalPort: true, ApprovalLineProtocols: true, ApprovalLineWeight: true,
+	ApprovalLinePublicName: true, ApprovalLinePortProgram: true, ApprovalLineStrangers: true,
 	ApprovalLineSupportItem: true, ApprovalLineSupportKind: true, ApprovalLineReadBy: true,
 	ApprovalLineLogEvents: true, ApprovalLineLogFrom: true, ApprovalLineLogTo: true, ApprovalLineLogSize: true,
 	ApprovalLineFileType: true, ApprovalLineFileSize: true, ApprovalLineEnclaveFor: true, ApprovalLineIdleStop: true,

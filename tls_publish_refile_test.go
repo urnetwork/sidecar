@@ -10,6 +10,8 @@
 //     re-file asked again files nothing, and the publication's end revokes the successor;
 //   - turning visitors' paying off from ask says the endpoint's charges are to end until TlsChargesEnded records them
 //     ended under the successor;
+//   - a re-file that asks a person is answered by none of the rules, evidence and classifiers that would say yes, and
+//     opens nothing without them;
 //   - a name this device does not publish, a publication under a standing grant, and fields no publish takes are
 //     refused, filing nothing.
 //
@@ -19,10 +21,14 @@ package sidecar
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"slices"
 	"testing"
 
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -194,5 +200,113 @@ func TestTlsRefileRefusesWhatNoRefileTakes(t *testing.T) {
 	}
 	if world.approvals.filedCount() != 0 {
 		t.Errorf("%d requests filed", world.approvals.filedCount())
+	}
+}
+
+// A classifier that says yes to all it is asked.
+type testTlsRefileAuto struct {
+	world *testListenGateWorld
+	asked int
+}
+
+func (self *testTlsRefileAuto) AutoVerdict(ctx context.Context, args *ApprovalAutoArgs) ([]byte, error) {
+	self.asked += 1
+	return []byte("yes"), nil
+}
+
+func (self *testTlsRefileAuto) AutoDecision(ctx context.Context, args *ApprovalAutoArgs, verdict []byte) ([]byte, error) {
+	return proto.Marshal(self.world.decision(args.Request))
+}
+
+func (self *testTlsRefileAuto) Declined(ctx context.Context, request *StoredApprovalRequest) {}
+
+// Who said yes to a name for members said nothing of strangers. A change to public that asks a person waits for them,
+// whatever else would say yes: the evidence that decides the same change where nobody is to be asked, a classifier, and
+// a rule of the network by which the name may be public.
+func TestTlsRefileThatAsksAPersonIsAnsweredByNoRule(t *testing.T) {
+	world, publisher, _, _, target := newTlsPublishGateTest(t)
+	gate, err := world.sidecar.ApprovalGate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	publish := func(host string) *TlsPublishResult {
+		t.Helper()
+		world.publishRequests(host)
+		settings := &TlsPublishSettings{Host: host, Target: target, asksPerson: true}
+		_, err := publisher.publish(t.Context(), settings)
+		settings.Decision = world.decision(world.pendingRequest(err))
+		published, err := publisher.publish(t.Context(), settings)
+		if err != nil || published.Audience != TlsPublishAudienceMembers || len(published.GrantId) == 0 {
+			t.Fatalf("%s: %+v, %v", host, published, err)
+		}
+		return published
+	}
+	publish("open")
+	published := publish("blog")
+	auto := &testTlsRefileAuto{world: world}
+	evidence := 0
+	gate.auto = auto
+	gate.harness = approvalHarnessFunc(func(ctx context.Context, action *SidecarAction, request *StoredApprovalRequest) ([]byte, error) {
+		evidence += 1
+		return proto.Marshal(world.decision(request))
+	})
+	// where nobody is to be asked, that evidence is a yes
+	if opened, err := publisher.refile(t.Context(), &TlsRefileSettings{Host: "open", Audience: TlsPublishAudiencePublic}); err != nil || opened.Publish.Audience != TlsPublishAudiencePublic || evidence != 1 {
+		t.Fatalf("%+v, %v, %d", opened, err, evidence)
+	}
+
+	asked := &TlsRefileSettings{Host: "blog", Audience: TlsPublishAudiencePublic, asksPerson: true,
+		said: &approvalName{host: "blog.acme.example.net", port: 8080, service: "vite"}}
+	postCount := world.api.postCount()
+	members := func(what string) {
+		t.Helper()
+		listed := publisher.list()
+		index := slices.IndexFunc(listed, func(result *TlsPublishResult) bool { return bytes.Equal(result.GrantId, published.GrantId) })
+		if index < 0 || listed[index].Audience != TlsPublishAudienceMembers || world.engine.State().grantRule(published.GrantId) == nil ||
+			world.api.postCount() != postCount || evidence != 1 || auto.asked != 0 {
+			t.Fatalf("%s: %+v, %d posted, evidence %d, classifier %d", what, listed, world.api.postCount()-postCount, evidence, auto.asked)
+		}
+	}
+	_, err = publisher.refile(t.Context(), asked)
+	request := world.pendingRequest(err)
+	if request.Request.GetSummary() != asked.said.summary() {
+		t.Fatalf("the request says %q", request.Request.GetSummary())
+	}
+	members("the evidence and the classifier")
+	world.publishStanding("blog", protocol.AclAudience_ACL_AUDIENCE_PUBLIC)
+	if result, err := publisher.refile(t.Context(), asked); err == nil {
+		t.Fatalf("a rule opened the name: %+v", result.Publish)
+	}
+	members("a rule that stands")
+}
+
+// The person's own yes to the change is taken, once, and a call whose answer was lost asks nobody again. A yes is one to
+// the program that the request named.
+func TestTlsRefileThatAsksAPersonTakesTheirYes(t *testing.T) {
+	world, publisher, _, _, target := newTlsPublishGateTest(t)
+	world.publishRequests("blog")
+	settings := &TlsPublishSettings{Host: "blog", Target: target}
+	_, err := publisher.publish(t.Context(), settings)
+	settings.Decision = world.decision(world.pendingRequest(err))
+	if _, err := publisher.publish(t.Context(), settings); err != nil {
+		t.Fatal(err)
+	}
+	asked := &TlsRefileSettings{Host: "blog", Audience: TlsPublishAudienceMembersDevice, asksPerson: true,
+		said: &approvalName{host: "blog.acme.example.net", port: 8080, service: "vite"}}
+	_, err = publisher.refile(t.Context(), asked)
+	request := world.pendingRequest(err)
+	filed := world.approvals.filedCount()
+	other := *asked
+	other.said, other.Decision = &approvalName{host: asked.said.host, port: 8080, service: "nginx"}, world.decision(request)
+	if _, err := publisher.refile(t.Context(), &other); !errors.Is(err, ErrTlsRefileRefused) || world.approvals.filedCount() != filed {
+		t.Fatalf("another program under the same yes: %v", err)
+	}
+	asked.Decision = other.Decision
+	result, err := publisher.refile(t.Context(), asked)
+	if err != nil || result.Publish.Audience != TlsPublishAudienceMembersDevice {
+		t.Fatalf("%+v, %v", result, err)
+	}
+	if again, err := publisher.refile(t.Context(), asked); err != nil || !bytes.Equal(again.Publish.GrantId, result.Publish.GrantId) || world.approvals.filedCount() != filed {
+		t.Fatalf("%+v, %v, %d filed", again, err, world.approvals.filedCount()-filed)
 	}
 }
