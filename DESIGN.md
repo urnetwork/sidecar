@@ -1442,6 +1442,7 @@ Every entry of the owner's record (owner/DECISIONS.md), by number: 1-111 from th
 | <a id="od-1431"></a>1431 | 2026-12-26 | Can a person leave a Team by themselves? | Yes, in every app and in `ur`, in this release. It works like being removed; the last Owner can’t leave. | §7 |
 | <a id="od-1441"></a>1441 | 2026-12-26 | Where does a browser's passkey count? | Only where ur.io's key origin, https://sidecar.ur.io, asked for it in its own document, beside its own words: to make a key, to replace or remove one, and for whatever a browser signs with it. ur.io's own page asks for none. Apps and `ur` stay as they were. For a browser's new key this replaces owner decision 1437's rule that a new key proves itself at the origins of before alone. | §7, §16 |
 | <a id="od-1440"></a>1440 | 2026-12-26 | What may ur.io's page ask of sockets and dns, so that mail reaches a browser alone and leaves it? | Three calls of sockets (register, list the listeners of a name, find) and one more of dns (publish the key that receives mail), for the key origin alone. A browser listens for its network's mail and for nothing else, with the person's passkey, and stops while one of their other devices receives. | §9, §15, §18 |
+| <a id="od-1420"></a>1420 | 2026-12-26 | Which company’s model may support run on? | None in particular: support moves to our own models. The signed list of companies that read for support may be empty, and a company reads only while it is on it. | §2 |
 
 **Programs (CA-108, 30 November).** These answers retain their identifiers in DESIGN-COMPUTE.md, whose section numbers the table uses.
 
@@ -2405,6 +2406,9 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 # name each repo that came, with one digest over its refs' heads and one over the signed form that carries its keys, and
 # evs-29's EvsMoved the way from its ref to the first of them. Written, and in no release. v114 is the support
 # conversation's.
+# v114, updated 2026-12-26 for the support conversation of a deleted account (DESIGN-COMPUTE.md §28.15). support-1's every
+# message, reply, file and log goes with the account, as its feedback does, not only 180 days after its end. Written, and
+# in no release.
 # The preamble's Community paragraph now covers Pro without a compute plan too (CO-125).
 # Each row gives service, store (tables, Redis families, object families, logs or memory),
 # sees, why, ttl, and owner: the section that designs the value and states its ttl. Withdrawn rows keep
@@ -35556,6 +35560,7 @@ Every statement in sidecar/design/PLAN.md (381 lines), traced to the sections th
 ## Appendix G. Server-visible metadata list
 
 §2.8 holds `metadata_list.yml` (v116, updated 2026-12-26 for a person's browsers), the list the product promises: URnetwork's servers never receive plaintext content or keys, in any mode, and see only the values it names (D-TRUST-4), with two bounded exceptions, the platform report listener and the support conversation (§2.8). This appendix no longer copies it, so the two cannot drift. The list has 123 rows, 6 of them withdrawn: connect-1 to connect-5, api-1 to api-15 and api-17, sock-1 to sock-5, evs-1 to evs-30, gkm-1 to gkm-10, tls-1 to tls-5, cert-1 and cert-2, dns-1 and dns-2, smtp-1 to smtp-7, mx-1 to mx-4, ops-1 to ops-3, ext-1 to ext-19, compute-1 to compute-12 and support-1 to support-3; api-12, evs-20, gkm-3, smtp-7, ext-2 and ext-9 are withdrawn and keep their ids, so citations resolve.
+§2.8 holds `metadata_list.yml` (v114, updated 2026-12-26 for the support conversation of a deleted account), the list the product promises: URnetwork's servers never receive plaintext content or keys, in any mode, and see only the values it names (D-TRUST-4), with two bounded exceptions, the platform report listener and the support conversation (§2.8). This appendix no longer copies it, so the two cannot drift. The list has 123 rows, 6 of them withdrawn: connect-1 to connect-5, api-1 to api-15 and api-17, sock-1 to sock-5, evs-1 to evs-30, gkm-1 to gkm-10, tls-1 to tls-5, cert-1 and cert-2, dns-1 and dns-2, smtp-1 to smtp-7, mx-1 to mx-4, ops-1 to ops-3, ext-1 to ext-19, compute-1 to compute-12 and support-1 to support-3; api-12, evs-20, gkm-3, smtp-7, ext-2 and ext-9 are withdrawn and keep their ids, so citations resolve.
 
 ## Appendix H. Research sources
 

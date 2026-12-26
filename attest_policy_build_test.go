@@ -1199,7 +1199,13 @@ func TestComputePolicySupportLineFromTheStore(t *testing.T) {
 	if _, err := store.SupportLine(); !errors.Is(err, errComputePolicySupportAbsent) {
 		t.Fatalf("a policy with no line: %v", err)
 	}
-	with, err := builder.Build(&ComputePolicyBuildArgs{Previous: without.Policy, Changes: &ComputePolicyChangeSet{Support: json.RawMessage(testAttestSupportLine)}, NotAfter: testAttestNow.Add(24 * time.Hour)})
+	// the first company on a line asks people again, even under words that named it before (owner decision 1420)
+	added := &ComputePolicyChangeSet{Support: json.RawMessage(testAttestSupportLine)}
+	_, err = builder.Build(&ComputePolicyBuildArgs{Previous: without.Policy, Changes: added, NotAfter: testAttestNow.Add(24 * time.Hour)})
+	testAttestWantBuildRefused(t, "a first company without a new version", err, errComputePolicyBuildDisclosure)
+	added.Disclosures = []*ComputePolicyDisclosureChange{{Change: ComputePolicyDisclosureFact,
+		Disclosure: testAttestBuildDisclosure(SupportDisclosureId, 2, 0, 0, "support two, which Test triage keeps 30 days")}}
+	with, err := builder.Build(&ComputePolicyBuildArgs{Previous: without.Policy, Changes: added, NotAfter: testAttestNow.Add(24 * time.Hour)})
 	if err != nil {
 		t.Fatal(err)
 	}
