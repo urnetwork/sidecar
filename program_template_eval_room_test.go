@@ -135,6 +135,33 @@ func TestProgramTemplateEvalRoom(t *testing.T) {
 	}
 }
 
+// A suite of an evaluation runs over its own commit's modes with the merged tests' over them, and the checkout keeps the
+// modes that the run's own checks have.
+func TestProgramTemplateEvalCheckModes(t *testing.T) {
+	tool := &ProgramTemplateTool{Tool: "suite", Version: "1", Sha256: strings.Repeat("ab", 32)}
+	pin, ok := tool.digest()
+	if !ok {
+		t.Fatal("the tool has no digest")
+	}
+	executable := EvsGitRawEntry{CanonMode: EvsGitModeExecutable}
+	own := &programTemplateTree{entries: map[string]EvsGitRawEntry{"api/a.go": executable}}
+	run := &programTemplateNativeRun{programTemplateNativeGuest: programTemplateNativeGuest{
+		sandbox: newProgramTemplateSandbox(NewHarnessProcessContainerForTest(t, t.TempDir()), nil, testTemplateNativeSettings(t), ""),
+		tree:    own, laid: true, used: []*ProgramTemplateTool{tool}, pinned: map[string]*ProgramTemplateTool{templateToolKey(tool.Tool, tool.Version): tool},
+	}}
+	run.evals.held = []*programTemplateEvalTree{{at: "base", modes: &programTemplateTree{entries: map[string]EvsGitRawEntry{"run.sh": executable, "tests/plain.txt": executable}}}}
+	check := ProgramTemplateCheck{Tool: tool.Tool, Version: tool.Version, Whole: true,
+		Command: []string{"sh", "-c", "for file in api/a.go run.sh tests/plain.txt tests/run.sh; do if [ -x \"$file\" ]; then echo \"$file\"; fi; done"}}
+	output, exit, err := run.EvalCheck(t.Context(), templateEvalModes{commit: "base", tests: map[string]bool{"tests/run.sh": true, "tests/plain.txt": false}},
+		map[string]string{"api/a.go": "one\n", "run.sh": "make\n", "tests/plain.txt": "notes\n", "tests/run.sh": "want\n"}, check, pin, nil)
+	if err != nil || exit != 0 || string(output) != "run.sh\ntests/run.sh\n" {
+		t.Fatalf("the suite may run %q, %d: %v", output, exit, err)
+	}
+	if run.tree != own {
+		t.Fatal("the checkout keeps an evaluation's modes")
+	}
+}
+
 // A probe that says anything but what a room is ends the evaluation, with the reason.
 func TestProgramTemplateEvalRoomProved(t *testing.T) {
 	sandbox := newProgramTemplateSandbox(&templateAgentTestContainer{tree: map[string]string{}}, nil, testTemplateNativeSettings(t), "")

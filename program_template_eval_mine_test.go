@@ -224,6 +224,43 @@ func TestProgramTemplateEvalTaskModes(t *testing.T) {
 	}
 }
 
+// A link holds no text, so a commit that takes one away or points it elsewhere changed no file that a task could be read
+// from, though what the link named reads as one.
+func TestTemplateHistoryReadsNoLinkThatStood(t *testing.T) {
+	repository := newTemplateTestRepository()
+	commit := func(day int64, parent string, entries ...EvsGitTreeEntry) string {
+		t.Helper()
+		content, err := (&EvsGitTree{Entries: entries}).Encode()
+		if err != nil {
+			t.Fatal(err)
+		}
+		decoded, err := EvsGitCommitDecode(repository.objects[repository.commitOn(t, day, "work\n", map[string]string{"a.go": "one\n"}, parent)].content)
+		if err != nil {
+			t.Fatal(err)
+		}
+		decoded.TreeOid = repository.add(evsGitTreeKind, content)
+		if content, err = decoded.Encode(); err != nil {
+			t.Fatal(err)
+		}
+		return repository.add(evsGitCommitKind, content).String()
+	}
+	entry := func(mode uint32, name, text string) EvsGitTreeEntry {
+		return EvsGitTreeEntry{Mode: mode, Name: []byte(name), Oid: repository.add(evsGitBlobKind, []byte(text))}
+	}
+	base := commit(0, "", entry(EvsGitModeFile, "a.go", "one\n"), entry(EvsGitModeSymlink, "docs", "a.go"), entry(EvsGitModeSymlink, "gone", "a.go"))
+	head := commit(1, base, entry(EvsGitModeFile, "a.go", "two\n"), entry(EvsGitModeSymlink, "docs", "b.go"))
+	var files []templateHistoryFile
+	if err := repository.history().walk(t.Context(), head, 0, func(commit *templateHistoryCommit) (bool, error) {
+		files = commit.files
+		return false, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 1 || files[0].path != "a.go" || files[0].before != "one\n" || files[0].after != "two\n" {
+		t.Fatalf("the commit changed %+v", files)
+	}
+}
+
 // A rule's name stands in the record and in what the person is asked, so one that shows as something else isn't measured.
 func TestProgramTemplateEvalRuleName(t *testing.T) {
 	files := map[string]string{"AGENTS.md": "# Build\nmake\n# Te\u202est\nmake test\n", templateEvalPlanPath: "rule AGENTS.md#Build\nrule AGENTS.md#Te\u202est\n"}

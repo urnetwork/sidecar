@@ -4,9 +4,12 @@
 package sidecar
 
 import (
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
+	"testing/fstest"
 )
 
 // Every shipped template passes, and the same template naming a refused tool in any of its places does not.
@@ -38,5 +41,39 @@ func TestProgramTemplateLicences(t *testing.T) {
 	}
 	if releaseTemplate("guardrails").Template.licenceRefusal([]byte("[]")) == nil {
 		t.Error("a missing list of refused tools passed")
+	}
+}
+
+// A release whose archive names a refused tool offers that template to nobody, and its other template as before.
+func TestProgramTemplateReleaseLeavesOutARefusedTool(t *testing.T) {
+	guardrails, gate := releaseTemplate("guardrails"), releaseTemplate("ci-gate")
+	for _, c := range []struct {
+		tool    string
+		offered int
+	}{{tool: "another-linter", offered: 2}, {tool: "qlty", offered: 1}} {
+		files, rows := fstest.MapFS{}, []ProgramTemplateRow{}
+		for _, released := range []*Program{guardrails, gate} {
+			program := released.clone()
+			program.Template.Sha256 = ""
+			if program.Template.Id == "guardrails" {
+				program.Template.Checks[0].Tool = c.tool
+			}
+			archive, err := encodeAgentxDefinition(program, testAgentxWrittenTime(), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			files["programtemplates/"+program.Template.Id+".agentx"] = &fstest.MapFile{Data: archive}
+			rows = append(rows, ProgramTemplateRow{Id: program.Template.Id, Version: program.Template.Version, Sha256: fmt.Sprintf("%x", sha256.Sum256(archive))})
+		}
+		manifest, err := json.Marshal(rows)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files["programtemplates/manifest.json"] = &fstest.MapFile{Data: manifest}
+		testTemplateReleaseOf(t, files, nil)
+		offered := ProgramTemplates()
+		if len(offered) != c.offered || offered[len(offered)-1].Id != "ci-gate" {
+			t.Errorf("with a check by %s the release offers %+v", c.tool, offered)
+		}
 	}
 }
