@@ -160,6 +160,15 @@ func (self *testCommandWorld) look(t *testing.T) {
 	self.step(t, self.world.harness.hosts.localityInterval(), len(self.hosts))
 }
 
+// Step the clock to the end of the command's wait for its data's full host (K-98). An enclave that frees or wakes
+// meanwhile takes the command only then, five seconds after the command came, whatever it waited for before.
+func (self *testCommandWorld) leaveData(t *testing.T, came time.Time) {
+	t.Helper()
+	self.awaitWait(t, "K-98")
+	until := came.Add(self.world.harness.hosts.settings.LocalityWait)
+	self.step(t, until.Sub(self.world.clock.Now()), 1)
+}
+
 // Where the command went, within the fixture's own bound.
 func (self *testCommandWorld) answer(t *testing.T, placed <-chan testCommandPlaced) testCommandPlaced {
 	t.Helper()
@@ -213,13 +222,16 @@ func TestHarnessHostsCommandWaitsForItsData(t *testing.T) {
 	}
 }
 
-// With no room anywhere a command waits, and starts on the enclave that frees.
+// With no room anywhere a command waits, and starts on the enclave that frees
+// once its data's host, still full, has had its five seconds.
 func TestHarnessHostsCommandWaitsForRoom(t *testing.T) {
 	world := newTestCommandWorld(t, 1, 1)
+	came := world.world.clock.Now()
 	placed := world.place(t, false)
 	world.awaitWait(t, "K-97")
 	world.load(1, .1)
 	world.look(t)
+	world.leaveData(t, came)
 	result := world.answer(t, placed)
 	if result.err != nil || result.host != "build2" {
 		t.Fatalf("the command went to %q, %v", result.host, result.err)
@@ -261,15 +273,17 @@ func TestHarnessHostsCommandLeavesOutSleepingHosts(t *testing.T) {
 	}
 }
 
-// An enclave that was asleep when the command came takes it once it wakes with
-// room, while the others are still full.
+// An enclave that was asleep when the command came and wakes with room takes it
+// at five seconds, while the others are still full.
 func TestHarnessHostsCommandTakesAHostThatWakes(t *testing.T) {
 	world := newTestCommandWorld(t, 1, .1)
 	world.asleep[1] = true
+	came := world.world.clock.Now()
 	placed := world.place(t, false)
 	world.awaitWait(t, "K-97")
 	world.sleep(1, false)
 	world.look(t)
+	world.leaveData(t, came)
 	result := world.answer(t, placed)
 	if result.err != nil || result.host != "build2" {
 		t.Fatalf("the command went to %q, %v", result.host, result.err)
@@ -281,6 +295,7 @@ func TestHarnessHostsCommandTakesAHostThatWakes(t *testing.T) {
 // one it names. It asks them again, and waits for those that answer.
 func TestHarnessHostsCommandOutlastsLostReports(t *testing.T) {
 	world := newTestCommandWorld(t, 1, 1)
+	came := world.world.clock.Now()
 	placed := world.place(t, false)
 	world.awaitWait(t, "K-97")
 	pool := world.world.harness.hosts
@@ -301,11 +316,78 @@ func TestHarnessHostsCommandOutlastsLostReports(t *testing.T) {
 	world.awaitWait(t, "K-97")
 	world.load(1, .1)
 	world.look(t)
+	world.leaveData(t, came)
 	result := world.answer(t, placed)
 	if result.err != nil || result.host != "build2" {
 		t.Fatalf("the command went to %q, %v", result.host, result.err)
 	}
 	result.lease.close()
+}
+
+// A build that found no room anywhere waits for its data's full host once
+// another enclave frees, until five seconds after it came. Which of the two
+// reports first decides nothing. Each look at the hosts is made here.
+func TestHarnessHostsCommandWaitsForItsDataInEitherOrder(t *testing.T) {
+	for _, holderFirst := range []bool{false, true} {
+		func() {
+			defer nameTestCase(t, map[bool]string{false: "the freed one reports first", true: "the data's host reports first"}[holderFirst])()
+			clock := newHarnessTestClock()
+			holder, other := testHarnessHostSample(clock, Id{1}), testHarnessHostSample(clock, Id{2})
+			holder.Load, other.Load = 1, 1
+			h := testHarnessHostPool(t, clock, &holder, &other)
+			pool := h.hosts
+			work := testHarnessHostWork(holder.SidecarId, "build")
+			work.shell = true
+			work.targets = append(work.targets, harnessHostTarget{id: other.SidecarId, transfer: 1})
+			request := &harnessHostRequest{work: work, asked: clock.Now(), until: clock.Now().Add(pool.settings.LocalityWait)}
+			waits := func(when string, locality bool) {
+				t.Helper()
+				answer, err := h.tryHost(t.Context(), pool, request)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if answer.lease != nil {
+					t.Fatalf("%s the build went to %s", when, answer.lease.host.source.SidecarId)
+				}
+				if answer.locality != locality {
+					t.Fatalf("%s the build waits on %q, for its data's host %t, wanted %t", when, answer.on, answer.locality, locality)
+				}
+			}
+			waits("with no room anywhere", false)
+			clock.Advance(pool.localityInterval())
+			reports := func(sample *HarnessHostSample, load float64) {
+				t.Helper()
+				sample.At, sample.Load = clock.Now(), load
+				if _, err := pool.refresh(t.Context(), pool.sources[sample.SidecarId], false); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if holderFirst {
+				reports(&holder, 1)
+				waits("after the full host's report", false)
+				reports(&other, .1)
+			} else {
+				reports(&other, .1)
+				waits("before the full host's report", true)
+				reports(&holder, 1)
+			}
+			waits("after both reports", true)
+			clock.Advance(request.until.Sub(clock.Now()) - time.Nanosecond)
+			waits("just before five seconds", true)
+			clock.Advance(time.Nanosecond)
+			answer, err := h.tryHost(t.Context(), pool, request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if answer.lease == nil {
+				t.Fatalf("at five seconds the build still waits on %q", answer.on)
+			}
+			defer answer.lease.close()
+			if placed := answer.lease.host.source.SidecarId; placed != other.SidecarId {
+				t.Fatalf("at five seconds the build went to %s, wanted %s", placed, other.SidecarId)
+			}
+		}()
+	}
 }
 
 // One lost report of the enclave that holds the data does not end the wait for

@@ -140,8 +140,9 @@ type ProgramSettings struct {
 	ArchiveMemoryMaxByteCount int64 `settings:"zero"`
 	// Schedules per member. Zero allows none.
 	ScheduleMaxCount int
-	// How many times a run that is claimed has its approval and its claim read where the vault's other writers overtook
-	// the read, which refused nothing: 4, past evs's own reads again (EvsSettings.ReadStaleRetryCount). Positive.
+	// How many times a run that is claimed has its approval and its claim read, and what a person does with a schedule
+	// reads the vault, where the vault's other writers overtook the read, which refused nothing: 4, past evs's own reads
+	// again (EvsSettings.ReadStaleRetryCount). Positive.
 	ScheduleReadAttemptCount int
 	// How long a runner waits before it reads its schedules again after a read that failed. Zero never reads again.
 	ScheduleReadRetryInterval time.Duration

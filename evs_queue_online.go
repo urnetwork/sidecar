@@ -151,11 +151,27 @@ func (self *evsQueue) releaseOnline(record *evsQueueRecord, offline *EvsHolderOf
 }
 
 // Whether err is a conflict a queued write ends in: PATH_CONFLICT, evs's or the planner's, a base_version the path
-// moved past, and a removal of a path another removed meanwhile.
+// moved past, and a removal of a path another removed meanwhile. One that names other paths alone is none of its own
+// (evsQueueOvertaken).
 func evsQueueConflictOf(err error) bool {
+	if evsQueueOvertaken(err) {
+		return false
+	}
 	var conflict *EvsPathConflictError
 	return errors.As(err, &conflict) || errors.Is(err, ErrEvsPathMoved) || errors.Is(err, ErrEvsPathAbsent) ||
 		IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_PATH_CONFLICT)
+}
+
+// Whether the ref's other writers overtook every plan of a queued write (evsWriteOvertaken): an index file or a parent
+// directory moved under each, and none of the paths it writes. evs took nothing of it and refused nothing of it, so the
+// change waits and is planned again. A path check's 409 names the paths that moved; one that names none refuses the push
+// itself, and stands.
+func evsQueueOvertaken(err error) bool {
+	var conflict *EvsPathConflictError
+	if errors.As(err, &conflict) && len(conflict.Refusal.Paths) == 0 {
+		return false
+	}
+	return evsWriteOvertaken(err)
 }
 
 // Ends a definitive refusal or gives a recoverable change and its existing sequence to delivery.
@@ -175,7 +191,12 @@ func (self *evsQueue) finishOnlineFailure(record *evsQueueRecord, failure error)
 	// A holder that has just gone is silent before it is known to be away, and the caller's time may run out in that
 	// silence. A deposit, which nobody's later write contradicts, waits for the holder as it does once that is known.
 	silent := record.Kind == EvsQueueKindDeposit && errors.Is(failure, context.DeadlineExceeded)
-	wait := away || silent || unapplied || evsQueueStoreCutover(failure) || errors.Is(failure, errEvsQueueFirst) ||
+	overtaken := evsQueueOvertaken(failure)
+	if overtaken {
+		// evs answered each push of it, so none is open: delivery plans the change again at once
+		record.Attempts = nil
+	}
+	wait := away || silent || unapplied || overtaken || evsQueueStoreCutover(failure) || errors.Is(failure, errEvsQueueFirst) ||
 		errors.Is(failure, errEvsQueueStoreChanged)
 	definitive := refused && pushId != nil && !refusal.OutcomeUnknown && !refusal.RefusesNothing() &&
 		refusal.Code != protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED &&

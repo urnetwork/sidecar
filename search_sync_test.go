@@ -696,8 +696,8 @@ func TestAStaleAllIsNotSearchedWithoutItsBucket(t *testing.T) {
 	}
 }
 
-// A bucket whose copies the cache lost, to its bound or a failed check, fails every search of its ref: the next round
-// that has room for it fetches it again, and one without room pays for nothing it could not keep.
+// A bucket whose copies the cache lost, to its bound or a failed check, is missing from every search of its ref: the next
+// round that has room for it fetches it again, and one without room pays for nothing it could not keep.
 func TestARoundFetchesABucketTheCacheLost(t *testing.T) {
 	world := newTestSyncWorld(t, false)
 	world.push(t, evsTestId("writer"), "first", 3)

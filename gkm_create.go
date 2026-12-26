@@ -165,6 +165,11 @@ func (self *gkmGroupManager) createInFlow(ctx context.Context, args *GkmCreateGr
 			if err != nil {
 				return nil, err
 			}
+			if lost, err := self.dropLostCreate(first); err != nil {
+				return nil, err
+			} else if lost {
+				return nil, fmt.Errorf("%w: repo %s", ErrGkmGroupFormed, self.repoId)
+			}
 			return self.finishCreate(ctx, state, pins.groupId, first)
 		} else if !errors.Is(err, ErrGkmKeyMissing) {
 			return nil, err
@@ -212,14 +217,8 @@ func (self *gkmGroupManager) createInFlow(ctx context.Context, args *GkmCreateGr
 		if taken {
 			// the id is another repo's, or another device formed this repo's group first: this draft goes, its MLS
 			// state with it, and either another id is drawn or the device stops
-			record.create = nil
-			if err := self.putPendingRecord(record); err != nil {
+			if err := self.dropCreate(record); err != nil {
 				return nil, err
-			}
-			if forgetter, ok := client.args.Mls.(MlsGroupForgetter); ok {
-				if err := forgetter.ForgetGroup(draft.groupId); err != nil && !errors.Is(err, ErrMlsGroupUnknown) {
-					return nil, err
-				}
 			}
 			signed, err := client.serviceForm(ctx, self.repoId, Id{})
 			if err != nil {
@@ -279,6 +278,31 @@ func (self *gkmGroupManager) createInFlow(ctx context.Context, args *GkmCreateGr
 		return self.finishCreate(ctx, state, draft.groupId, first)
 	}
 	return nil, fmt.Errorf("%w: every group id drawn was taken", ErrGkmWait)
+}
+
+// Drops this device's draft of the repo's group where first, the generation 1 it took since, is another device's group's,
+// whose deliveries are its former's alone while the repo is keying. False where it holds no such draft.
+func (self *gkmGroupManager) dropLostCreate(first *gkmHeldGeneration) (bool, error) {
+	record, err := self.pendingRecord()
+	if err != nil || record.create == nil || bytes.Equal(record.create.groupId.Bytes(), first.generation.Rotate.GetGroupId()) {
+		return false, err
+	}
+	return true, self.dropCreate(record)
+}
+
+// Drops the record's draft of a creation, its MLS state with it.
+func (self *gkmGroupManager) dropCreate(record *gkmPendingRecord) error {
+	draft := record.create
+	record.create = nil
+	if err := self.putPendingRecord(record); err != nil {
+		return err
+	}
+	if forgetter, ok := self.client.args.Mls.(MlsGroupForgetter); ok {
+		if err := forgetter.ForgetGroup(draft.groupId); err != nil && !errors.Is(err, ErrMlsGroupUnknown) {
+			return err
+		}
+	}
+	return nil
 }
 
 // Whether a creation of the repo's group that this device signed has yet to stage generation 1's deliveries.

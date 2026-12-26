@@ -17,6 +17,10 @@
 // bucket held, so a returned page is never revised. A kept record is opened with RK_g of its generation asked of gkm,
 // one 64 KiB frame decrypted at a time, and its read closes when the search ends.
 //
+// A bucket's file that the cache let go of since the round that brought it (an ERASE took it with its slot key, the
+// cache's bound evicted it, or it no longer opened) holds nothing for a search, as a bad file does: the rest of the index
+// answers, and the ref's coverage counts the gap until the next round fetches what the index lists by then.
+//
 // Beside the engine's own pages, DESIGN-DETAILS 7.7 asks two things of it for an indexer's serving (SEARCH-M10-32):
 // searchCandidatesAfter, the candidates of a set of snapshots after a watermark in 7.2.5's order, at most K and the one
 // after, each its document's current entry; and searchVerifyCandidate, one candidate checked against a host's text.
@@ -28,6 +32,7 @@ package sidecar
 import (
 	"cmp"
 	"context"
+	"errors"
 	"slices"
 	"time"
 
@@ -66,7 +71,8 @@ type searchOpenedRef struct {
 	source  *searchRankSource
 	probe   searchVersionProbe
 	local   *SearchLocalLayer
-	// Versions of the ref the host knew of when the search opened that neither the snapshot nor local holds.
+	// Versions of the ref the host knew of when the search opened that neither the snapshot nor local holds, and one for
+	// each bucket file gone from the cache.
 	uncovered int
 	// Kept records opened for this search, closed at its end.
 	reads []*SearchCacheRecordRead
@@ -205,8 +211,13 @@ func (self *searchOpenedRef) slotOf(ctx context.Context, file *SearchManifestFil
 	return indexDecodeSlot(plaintext, file.ContentSha256[:], self.source.companion, self.engine.format)
 }
 
+// Whether a kept file could not be read because the cache no longer holds it, dropped before or by this very read.
+func searchFileGone(err error) bool {
+	return errors.Is(err, ErrSidecarStoreAbsent) || errors.Is(err, ErrSearchCacheRefetch)
+}
+
 // One bucket's partition: its shards, every writer's slots and large entries with each writer's head and what its
-// manifest's watermark absorbed.
+// manifest's watermark absorbed. A file gone from the cache is left out and counted uncovered (the file header).
 func (self *searchOpenedRef) bucketSource(ctx context.Context, step *searchPlanStep) (*searchPartitionSource, error) {
 	companion := self.source.companion
 	source := &searchPartitionSource{partition: step.partition}
@@ -217,6 +228,14 @@ func (self *searchOpenedRef) bucketSource(ctx context.Context, step *searchPlanS
 		path indexPath
 	}
 	slots := []*slotFile{}
+	// an indexer serves a whole index or none (searchRemoteSnapshotHeld), so a file gone under its serving refuses it
+	gone := func(err error) bool {
+		if self.keys != nil || !searchFileGone(err) {
+			return false
+		}
+		self.uncovered += 1
+		return true
+	}
 	for _, file := range self.snap.Files() {
 		parsed, ok := indexParsePath(file.Path, companion)
 		if !ok || file.Partition.All || parsed.bucketStartDay != step.window.startDay {
@@ -235,12 +254,18 @@ func (self *searchOpenedRef) bucketSource(ctx context.Context, step *searchPlanS
 			}
 		case indexPathBucketShard:
 			shard, err := self.shardSource(ctx, file, parsed.shardNumber)
+			if gone(err) {
+				continue
+			}
 			if err != nil {
 				return nil, err
 			}
 			source.shards = append(source.shards, shard)
 		case indexPathSlot, indexPathLargeEntry:
 			slot, err := self.slotOf(ctx, file)
+			if gone(err) {
+				continue
+			}
 			if err != nil {
 				return nil, err
 			}

@@ -5,7 +5,7 @@
 #        local/stack.sh minio    starts MinIO alone, all that server/sidecar-t3.sh asks of the stack, and pulls nothing
 #        local/stack.sh down     stops them and drops what they held, refused while a test holds them
 #        local/stack.sh status   says what is up
-#        local/stack.sh test     runs the store suites on them, starting the stack if it is down, and
+#        local/stack.sh test     runs the store suites and compute's broker on them, starting the stack if it is down, and
 #                                stopping a stack a test started once no other run still holds it
 #
 # GO names the go to test with, as make check's does. A run of test holds the stack by keeping a process
@@ -28,7 +28,7 @@ minio_health=http://127.0.0.1:59000/minio/health/cluster
 started_mark=/tmp/started-by-test
 holder_name=sidecar-test-stack-holder
 # past any run's own timeouts, so a run that dies stops holding soon after
-holder_seconds=900
+holder_seconds=1200
 # how long, in tenths of a second, a store may take to answer: 60 s
 wait_tenths=600
 holder=""
@@ -126,7 +126,9 @@ status() {
 
 run_suites() {
   (cd "$root" && "$GO" test -count=1 -timeout 280s -tags sidecar_localstack ./sidecartest/localstack) &&
-    (cd "$root" && "$GO" test -count=1 -timeout 280s -tags sidecar_localstack,sidecar_testhooks ./sidecartest/localstack)
+    (cd "$root" && "$GO" test -count=1 -timeout 280s -tags sidecar_localstack,sidecar_testhooks ./sidecartest/localstack) &&
+    # compute's broker and its ledger's projection scripts on the Redis Cluster, which nothing else runs
+    (cd "$root" && "$GO" test -count=1 -timeout 280s -tags sidecar_localstack,sidecar_testhooks -run 'OnTheLocalStack$' ./sidecartest/computetest)
 }
 
 test_stack() {

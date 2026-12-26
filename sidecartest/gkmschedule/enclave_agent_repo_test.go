@@ -117,7 +117,8 @@ func TestGkmEnclaveAgentRepoTheSponsorsDeviceFormsItsGroup(t *testing.T) {
 	}
 }
 
-// A device that follows the RepoCreate forms the group with no hint of gkm's, trying again until evs has placed the repo.
+// A device that follows the RepoCreate forms the group with no hint of gkm's, trying again until evs has placed the repo,
+// each time after twice the wait: the placement mostly follows within moments, and an agent waits for the group.
 func TestGkmEnclaveAgentRepoIsFormedAsItsRepoCreateLands(t *testing.T) {
 	world, a, b, d, _ := newGkmEnclaveAgentRepoWorld(t)
 	b.Offline = true
@@ -135,6 +136,11 @@ func TestGkmEnclaveAgentRepoIsFormedAsItsRepoCreateLands(t *testing.T) {
 	if err := world.Clock.AwaitDeadline(world.Ctx, tryAt); err != nil {
 		t.Fatalf("no second try waits: %v", err)
 	}
+	world.Clock.AdvanceTo(tryAt)
+	tryAt = tryAt.Add(2 * sidecar.DefaultGkmSettings().AgentRepoFormWait)
+	if err := world.Clock.AwaitDeadline(world.Ctx, tryAt); err != nil {
+		t.Fatalf("no third try waits: %v", err)
+	}
 	if world.FormCount() != 0 {
 		t.Fatal("a repo evs has not placed was formed")
 	}
@@ -144,6 +150,55 @@ func TestGkmEnclaveAgentRepoIsFormedAsItsRepoCreateLands(t *testing.T) {
 	world.awaitStaged(staged)
 	if !world.agentActivates(d) {
 		t.Fatal("the enclave does not hold generation 1")
+	}
+}
+
+// The sponsor's devices ask gkm as the RepoCreate lands, moments ahead of the placement, and gkm answers their reads by
+// that 404 for 5 s. The next try forms the group all the same, with no time passed, where the enclave's agent waited 6 s
+// for it (HIMP-7). The device that came second drops its draft, whether it took the first one's generation by then or not:
+// gkm takes generation 1's deliveries from its former alone, so it would send its own for good.
+func TestGkmEnclaveAgentRepoIsFormedPastTheNotFoundGkmCached(t *testing.T) {
+	for _, synced := range []bool{false, true} {
+		world, a, b, d, _ := newGkmEnclaveAgentRepoWorld(t)
+		world.Reconfigure(func(settings *gkmservice.GkmServiceSettings) {
+			settings.Place.NotFoundTtl = sidecar.DefaultEvsRepoPlaceSettings().NotFoundTtl
+		})
+		world.Advance()
+		world.Publish()
+		start := world.Clock.Now()
+		for _, device := range []*FsKeysDevice{a, b} {
+			if err := device.Client.FormAgentRepos(world.Ctx); !sidecar.IsGkmStatus(err, http.StatusNotFound) || world.FormCount() != 0 {
+				t.Fatalf("%s's try before the placement: %v, %d forms", device.Label, err, world.FormCount())
+			}
+		}
+		world.Place(d)
+		if err := a.Client.FormAgentRepos(world.Ctx); err != nil || world.FormCount() != 1 {
+			t.Fatalf("a try right after the placement: %v, %d forms", err, world.FormCount())
+		}
+		if synced {
+			if err := b.Client.SyncRepo(world.Ctx, world.RepoId); err != nil {
+				t.Fatalf("the second device's sync: %v", err)
+			}
+		}
+		if err := b.Client.FormAgentRepos(world.Ctx); err != nil {
+			t.Errorf("the second device's try, synced %t: %v", synced, err)
+		}
+		sent := 0
+		b.Transport.Before = func(request *http.Request) FsKeysFault {
+			if fsKeysGroupCreate(request) || fsKeysFirstWraps(request) {
+				sent += 1
+			}
+			return FsKeysFaultNone
+		}
+		if err := b.Client.FormAgentRepos(world.Ctx); err != nil || sent != 0 {
+			t.Errorf("the second device's next try, synced %t: %v, %d creations or deliveries sent", synced, err, sent)
+		}
+		if !world.agentActivates(d) || world.FormCount() != 1 || world.GenerationCount() != 1 {
+			t.Errorf("the enclave does not hold generation 1 of the one group, synced %t: %d forms", synced, world.FormCount())
+		}
+		if !world.Clock.Now().Equal(start) {
+			t.Error("the clock moved")
+		}
 	}
 }
 
