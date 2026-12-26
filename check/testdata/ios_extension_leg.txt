@@ -339,6 +339,8 @@ mls_treekem.go
 mls_treemath.go
 model_tiers.go
 monitor.go
+network_shares_none.go
+presence_act_signs.go
 protocol/acl.pb.go
 protocol/attest.pb.go
 protocol/config.pb.go
