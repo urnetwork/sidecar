@@ -75,6 +75,11 @@
 // fence: two first registrations at once, on one process or two, may both get in. With no store set every Community
 // entry refuses, the closed direction. The system publish keeps its own lines and takes no unit.
 //
+// A network that keeps its own log has no scope labels at api, and its facts say so (TlsListenFacts.ScopeLabelsLocal;
+// D-ACL-26): its own devices judge its scopes. On the Community view a one-label host is then screened without them and a
+// scope host is refused as above, no state there holding a scope. On a projection, which may hold scopes the facts do not
+// name, every host but @ stays undecided until facts that know the labels are read.
+//
 // FirstListen and LastUnlisten only let go of the hold a Community name's first pass left: §9.4's seams have no other
 // tls/ consumer. Nothing here logs a name (I-13). Safe for concurrent use.
 
@@ -246,6 +251,10 @@ type TlsListenFacts struct {
 	VerifiedDomains    []string `json:"verified_domains,omitempty"`
 	ScopeLabels        []string `json:"scope_labels,omitempty"`
 	ScreenAllowedHosts []string `json:"screen_allowed_hosts,omitempty"`
+	// Whether the network keeps its own log, so api knows none of its scope labels and ScopeLabels, empty then, says
+	// nothing of them (§8.10's Community rule, D-ACL-26). A source that cannot tell which labels stand for any other
+	// reason answers an error, never this.
+	ScopeLabelsLocal bool `json:"scope_labels_local,omitempty"`
 	// 17.2.10's CustomCertified, for every sidecar and owner of the network: each custom_issued row whose custom host is
 	// active and mapped to the owner, with its not_after, and TLS-M6-03's certified aliases. Empty until TLS-M6-05's
 	// model reads them.
@@ -829,8 +838,14 @@ func (self *TlsNamespaceHooks) ValidateListen(ctx context.Context, check *Socket
 		return tlsListenRefused("a publish grant past its time box")
 	}
 	// screen: the apex is the network's label or alias, screened when it was drawn or claimed
-	if host != tlsNamespaceApexHost && self.screen(check.NetworkId, facts, screenHost) != sidecar.ScreenVerdictAllow {
-		return tlsListenRefused("a host the screen does not allow")
+	if host != tlsNamespaceApexHost {
+		if facts.ScopeLabelsLocal {
+			// read while the network kept its own log: the projection's scopes are not in them
+			return fmt.Errorf("%w: no scope labels in the listen facts yet", ErrSocketListenUnavailable)
+		}
+		if self.screen(check.NetworkId, facts, screenHost) != sidecar.ScreenVerdictAllow {
+			return tlsListenRefused("a host the screen does not allow")
+		}
 	}
 	// cert
 	acmeOnly := tlsAcmeOnlyRegistration(check.Registration)
