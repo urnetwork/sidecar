@@ -23,10 +23,12 @@ import (
 
 // One scripted edge listener: how it answers an open.
 type testEdgeListener struct {
-	clientId   Id
-	reject     bool
-	code       protocol.StreamRejectCode
-	timeout    bool
+	clientId Id
+	reject   bool
+	code     protocol.StreamRejectCode
+	timeout  bool
+	// what its open fails with at once, nil for none
+	fails      error
 	dialerFrom Id
 }
 
@@ -129,6 +131,8 @@ func (self *testEdgeFixture) open(ctx context.Context, clientId Id, listenerClie
 		self.waiting <- listenerClientId
 		<-ctx.Done()
 		return nil, &SubprotocolError{Code: protocol.ErrorCode_ERR_DEADLINE_EXCEEDED}
+	case listener.fails != nil:
+		return nil, listener.fails
 	case listener.reject:
 		return nil, &StreamRejectError{Code: listener.code}
 	}
@@ -193,6 +197,39 @@ func TestSocketEdgeDialFallsToTheBackupAtTheAcceptTimeout(t *testing.T) {
 	}
 	if len(finds[0].ClientIds) != 3 || finds[0].Name != "tls/443/blog" || *finds[0].NetworkId != connect.Id(testRegistrarNetworkId) {
 		t.Errorf("find %+v", finds[0])
+	}
+}
+
+// §9.6's first pass of the two tickets at once, with no wait: a primary that answers retry, busy or invalid, or whose
+// open fails in any other way before its accept timeout, gives its visitor to the backup of the same Find, and nothing
+// is reported. The ticket of the stream says that it is the backup's, which tells such a visitor from one the pick sent
+// there (WEB-3).
+func TestSocketEdgeDialFallsToTheBackupAtOnceAfterAFastFailure(t *testing.T) {
+	for _, failed := range []struct {
+		name string
+		err  error
+	}{
+		{name: "retry", err: &StreamRejectError{Code: protocol.StreamRejectCode_SR_RETRY}},
+		{name: "busy", err: &StreamRejectError{Code: protocol.StreamRejectCode_SR_BUSY}},
+		{name: "invalid", err: &StreamRejectError{Code: protocol.StreamRejectCode_SR_INVALID}},
+		{name: "unreachable", err: &SubprotocolError{Code: protocol.ErrorCode_ERR_UNAVAILABLE}},
+	} {
+		primary := &testEdgeListener{clientId: testSocketId("edge listener primary"), fails: failed.err}
+		backup := &testEdgeListener{clientId: testSocketId("edge listener backup")}
+		fixture := newTestEdgeFixture(t, primary, backup)
+		fixture.answers = [][]*testEdgeListener{{primary, backup}}
+		// the clock stands still, so a dial that waited for the accept timeout would never return
+		stream, err := fixture.dialer.Dial(t.Context(), testEdgeRequest())
+		if err != nil {
+			t.Fatalf("%s: %v", failed.name, err)
+		}
+		if !bytes.Equal(stream.Ticket().GetListenerClientId(), backup.clientId.Bytes()) || !stream.Ticket().GetBackup() {
+			t.Errorf("%s: opened to %x, backup %t", failed.name, stream.Ticket().GetListenerClientId(), stream.Ticket().GetBackup())
+		}
+		finds, opens := fixture.recorded()
+		if len(finds) != 1 || len(finds[0].FailedTickets) != 0 || len(opens) != 2 || opens[0].listener != primary.clientId {
+			t.Errorf("%s: %d finds, %d opens", failed.name, len(finds), len(opens))
+		}
 	}
 }
 
