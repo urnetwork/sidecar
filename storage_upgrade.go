@@ -31,8 +31,9 @@ import (
 
 // Gives the storage's moves the mover of teams.
 func init() {
-	// it holds a store open, so with it ur.io's page would have the whole storage service in its program, which opens none
-	if !sidecarEnrolledPageLeg {
+	// it holds a store open, so with it ur.io's page would have the whole storage service in its program, which opens none.
+	// Its other program has both (sidecar_page_whole_leg.go)
+	if !sidecarEnrolledPageLeg || sidecarPageWholeLeg {
 		newStorageTeamMover = makeStorageTeamMover
 	}
 }

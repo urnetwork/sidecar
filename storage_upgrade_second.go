@@ -478,18 +478,7 @@ func (self *storageTeamMover) PauseSession(ctx context.Context, migrationId Id) 
 
 // The sessions that answer on this device now, the oldest first. It starts no session component.
 func (self *storageTeamMover) runningSessions() []HarnessAgent {
-	component, err := sidecarComputeComponent[sidecarHarness](self.sidecar, harnessComponentName)
-	if err != nil {
-		return nil
-	}
-	running := []HarnessAgent{}
-	for _, agent := range component.harness.Agents() {
-		if agent.Running() {
-			running = append(running, agent)
-		}
-	}
-	slices.SortFunc(running, func(a HarnessAgent, b HarnessAgent) int { return strings.Compare(a.Id().String(), b.Id().String()) })
-	return running
+	return self.sidecar.runningSessions()
 }
 
 // See StorageTeamMover. A device is named only where this one let it in itself: the log tells no client's id.
