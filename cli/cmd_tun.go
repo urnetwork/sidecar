@@ -196,11 +196,12 @@ func urTunIp(ctx context.Context, bridges *urBridgeDaemon, networkId sidecar.Id,
 	if err != nil || !claimed.Is4() {
 		return nil, errors.New("ur tun ip takes an IPv4 address, or auto")
 	}
-	if !status.Block.IsValid() {
-		return nil, errors.New("the network has no block yet: its next config head gets one")
-	}
-	if err := urTunCheckClaim(status.Block, claimed); err != nil {
-		return nil, err
+	// a bridge that was built a moment ago may not have read the network's block yet: the filer reads it from the log,
+	// makes each of these checks itself, and refuses where the network has no block
+	if status.Block.IsValid() {
+		if err := urTunCheckClaim(status.Block, claimed); err != nil {
+			return nil, err
+		}
 	}
 	if network.config == nil {
 		return nil, errUrTunIpUnfiled
