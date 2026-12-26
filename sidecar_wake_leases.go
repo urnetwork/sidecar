@@ -129,6 +129,7 @@ func evsLeasesMailbox(state *evsSubscriptionState) bool {
 	return slices.Equal(state.paths, []string{mailMessageFamily})
 }
 
+// Ends the leases that wake this device for requests, and what showed those to the person.
 func (self *sidecarWakeLeases) endApprovals(sidecar *Sidecar) {
 	if phone := sidecar.ApprovalPhone(); phone != nil {
 		phone.Close()
@@ -136,6 +137,7 @@ func (self *sidecarWakeLeases) endApprovals(sidecar *Sidecar) {
 	self.client.subscriber.endEach(func(state *evsSubscriptionState) bool { return state.wakes && !evsLeasesMailbox(state) })
 }
 
+// Ends the lease that wakes this device for mail.
 func (self *sidecarWakeLeases) endMailbox() {
 	self.mailboxId, self.mailboxLease = Id{}, nil
 	self.client.subscriber.endEach(func(state *evsSubscriptionState) bool { return state.wakes && evsLeasesMailbox(state) })
