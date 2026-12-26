@@ -25,7 +25,7 @@ func TestHarnessHostsTurnLiftsTheHelperItWaitsFor(t *testing.T) {
 	}
 	world, agent, pool, sample := newTestHelpWorld(t)
 	testHelpFiles(t, agent, "0123456789", "a.txt")
-	var held, stayed atomic.Bool
+	var held atomic.Bool
 	source := pool.sources[sample.SidecarId]
 	source.Allowed = func(ctx context.Context) bool {
 		if lowest() {
@@ -34,7 +34,7 @@ func TestHarnessHostsTurnLiftsTheHelperItWaitsFor(t *testing.T) {
 			for lowest() {
 				select {
 				case <-guard:
-					stayed.Store(true)
+					t.Error("the turn waited for a helper that stayed at the lowest priority")
 					return false
 				default:
 				}
@@ -54,9 +54,6 @@ func TestHarnessHostsTurnLiftsTheHelperItWaitsFor(t *testing.T) {
 	close(release)
 	if err := agent.WaitForIdle(t.Context()); err != nil {
 		t.Fatal(err)
-	}
-	if stayed.Load() {
-		t.Fatal("the turn waited for a helper that stayed at the lowest priority")
 	}
 	if agent.readAhead.over() {
 		t.Fatal("the helper read on once the turn waited for it")
