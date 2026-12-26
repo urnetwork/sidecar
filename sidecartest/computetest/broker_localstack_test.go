@@ -59,6 +59,8 @@ func newTestBrokerOnTheStack(t *testing.T, handlers map[string]computeservice.Co
 func TestBrokerRunsOnTheLocalStack(t *testing.T) {
 	handler := &testBrokerHandler{rowId: sidecar.NewId()}
 	world, redis := newTestBrokerOnTheStack(t, map[string]computeservice.ComputeHandler{computeservice.ComputeRouteInfer: handler.serve})
+	// admission reads the network's placement before its hold, and a network with no projection answers 503
+	testBrokerPlacementSnapshot(t, world.broker, world.network)
 	ctx := context.Background()
 	key := model.ComputeAbuseHoldRedisKey(world.network.NetworkId)
 	t.Cleanup(func() { redis.Delete(context.Background(), []string{key}) })
