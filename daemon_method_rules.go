@@ -930,6 +930,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"team.changes.sign":                       methodConfirm,
 	"team.changes.sign.begin":                 methodConfirm,
 	"team.changes.sign.finish":                methodConfirm,
+	"team.own":                                methodPersonOnly,
 	"team.read.roles":                         methodPlain,
 	"team.read.scope":                         methodPlain,
 	"team.read.wait":                          methodPlain,
