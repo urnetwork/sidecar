@@ -214,6 +214,8 @@ type SidecarMigrationRepo struct {
 	GrantsRefiled bool `json:"grants_refiled,omitempty"`
 	// When the repo's merge first began to write, in unix ms, kept for every later run of it (StorageMergeArgs).
 	MergeBeganMillis int64 `json:"merge_began_millis,omitempty"`
+	// The git refs the repo's merge has brought whole, each by storageMergeGitMark, noted as each one ends.
+	BroughtGitRefs []string `json:"brought_git_refs,omitempty"`
 	// A scoped listener handler or verified prefix reached the merged step. Older generic replays lack this marker.
 	ListenerMergeApplied bool `json:"listener_merge_applied,omitempty"`
 	// The object a verification found missing or different, which stopped this repo with its source untouched.
@@ -422,6 +424,7 @@ func (self *SidecarMigrationRepo) clone() *SidecarMigrationRepo {
 	copied.ClashId = storageMigrateCloneId(self.ClashId)
 	copied.SourceCutId = storageMigrateCloneId(self.SourceCutId)
 	copied.ActivationDigest = bytes.Clone(self.ActivationDigest)
+	copied.BroughtGitRefs = slices.Clone(self.BroughtGitRefs)
 	copied.Forks = make([]*StorageMigrateFork, len(self.Forks))
 	for i, fork := range self.Forks {
 		forkCopy := *fork
@@ -1061,7 +1064,7 @@ func (self *StorageMigrationEngine) propose(ctx context.Context, proposal *Stora
 		copied.Step = SidecarMigrationStepNone
 		copied.SourceCutId, copied.ActivationDigest = nil, nil
 		copied.BoundaryFiled, copied.GrantsRefiled = false, false
-		copied.ListenerMergeApplied, copied.MergeBeganMillis = false, 0
+		copied.ListenerMergeApplied, copied.MergeBeganMillis, copied.BroughtGitRefs = false, 0, nil
 		copied.ClashId, copied.SameId, copied.Forks = nil, "", nil
 		copied.GroupAddress, copied.Error = "", ""
 		migration.Repos = append(migration.Repos, copied)
