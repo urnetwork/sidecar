@@ -41,6 +41,7 @@ type testWebSearchWorld struct {
 	signer        hpke.PrivateKey
 	line          *sidecar.WebSearchPolicyLine
 	policy        *testWebSearchPolicy
+	terms         *testWebSearchTerms
 	broker        *testWebSearchBroker
 	dialer        *testWebSearchDialer
 	budget        *testWebSearchBudget
@@ -103,6 +104,7 @@ func newTestWebSearchWorld(t *testing.T, args *testWebSearchWorldArgs) *testWebS
 		store:    sidecartest.NewFakeStore(),
 	}
 	world.policy = &testWebSearchPolicy{line: line, price: &sidecar.WebSearchPrice{CatalogVersion: 7, NanoUsdPerSearch: 12_000_000}}
+	world.terms = &testWebSearchTerms{terms: testWebSearchTermsAt(2, true)}
 	world.broker = &testWebSearchBroker{world: world}
 	world.dialer = &testWebSearchDialer{world: world, exits: []string{"exit-a", "exit-b"}}
 	world.budget = &testWebSearchBudget{holds: map[sidecar.Id]int64{}}
@@ -119,6 +121,7 @@ func (self *testWebSearchWorld) newClient() *sidecar.WebSearchClient {
 	client, err := sidecar.NewWebSearchClient(&sidecar.WebSearchClientArgs{
 		Settings:      self.settings,
 		Policy:        self.policy,
+		Terms:         self.terms,
 		Broker:        self.broker,
 		Dialer:        self.dialer,
 		Budget:        self.budget,
