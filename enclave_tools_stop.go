@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // QD-2116. Only the active native tool may request the person's
 // decision. A process or a remote session never supplies that vote.

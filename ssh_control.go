@@ -12,7 +12,6 @@ import (
 	"encoding/json"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"golang.org/x/crypto/ssh"
 )
@@ -54,24 +53,6 @@ type sshPersonSession struct {
 	queue  []*SshTerminalEvent
 	queued int64
 	done   bool
-}
-
-// Decode once, requiring the exact spelling, no aliases, nulls or
-// duplicates, even on requests carrying optional fields.
-func sshControlFields(raw json.RawMessage, dst any, names ...string) bool {
-	var fields map[string]json.RawMessage
-	if !utf8.Valid(raw) || !harnessRemoteBody(raw, &fields) || !harnessRemoteBody(raw, dst) {
-		return false
-	}
-	for _, name := range names {
-		if value, present := fields[name]; present {
-			if bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
-				return false
-			}
-			delete(fields, name)
-		}
-	}
-	return len(fields) == 0
 }
 
 // The authenticated person's own native UI is the only in-process

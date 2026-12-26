@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page
+//go:build !ios_extension && !sidecar_http
 
 // The default cloud minter uses the enrolled sidecar's own API and proof signer (QD-1539, QD-2030).
 // It cannot select an owner, use count, tag or admission. A network indexer enclave requires separate authority.

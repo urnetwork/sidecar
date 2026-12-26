@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page
+//go:build !ios_extension && !sidecar_http
 
 // The VM's single-use invite (D-CORE-26, D-TEAM-40; question storage-plan-cloud-invite-mint, QD-1539): one auth key,
 // single use, expiring at most 15 minutes after it is minted, never pre-approved, on the caller's own membership. Its
