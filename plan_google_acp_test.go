@@ -8,9 +8,7 @@ import (
 	"bufio"
 	"context"
 	"net"
-	"runtime"
 	"testing"
-	"time"
 )
 
 // The agent's end of one ACP stream, which writes the lines a test gives it.
@@ -121,15 +119,7 @@ func TestGoogleAcpAnswersEveryRequest(t *testing.T) {
 	}
 	close(world.resume)
 	// the agent may ask for its next step as it reads the answer, so the slot is free before that leaves
-	guard := time.After(testScaled(30 * time.Second))
-	for !turn.beginPermission(100) {
-		select {
-		case <-guard:
-			t.Fatal("an answered request holds its slot until the answer has left")
-		default:
-			runtime.Gosched()
-		}
-	}
+	awaitTestState(t, "the slot of an answered request whose answer has not left", func() bool { return turn.beginPermission(100) })
 	turn.endPermission()
 	agent.want(`{"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"stopped"}}`)
 	agent.want(`{"jsonrpc":"2.0","id":0,"result":{"outcome":{"optionId":"ok","outcome":"selected"}}}`)
