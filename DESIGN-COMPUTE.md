@@ -10516,12 +10516,23 @@ ask         the auto_verdict entry ─▶ approval_pending to the person's appro
 
 | Who | Setting | Default |
 |---|---|---|
-| The person | Set one mode for all eligible actions in `approvals` in the vault’s `harness/config.json`. Confirm `ur approvals mode auto\|ask` on `/dev/tty` or use the app’s Approvals settings (`AutoApprovals().SetSettings`, DESIGN §5.8’s `approvals.mode`). Refuse tools, MCP and harness callers. Enclaves read the sponsor’s choice (§11.4) | `auto` (CO-40), after acknowledgment of `approvals:auto` |
+| The person | Set one mode for all eligible actions in `approvals` in the vault’s `harness/config.json`. Confirm `ur approvals mode auto\|ask` on `/dev/tty` or use the app’s Approvals settings (`AutoApprovals().SetSettings`, DESIGN §5.8’s `approvals.mode`), or ur.io’s with the passkey (below). Refuse tools, MCP and harness callers. Enclaves read the sponsor’s choice (§11.4) | `auto` (CO-40), after acknowledgment of `approvals:auto` |
 | Network admins | `compute.approvals.auto` is one boolean. False requires `ask`. True respects the person’s choice. Neither setting overrides an always-ask rule. Evidence lists never include `auto` | true |
 
 `ask` takes effect at once, for every approval not yet decided; `auto` from the next approval. The apps' Approvals settings show the single mode and the network’s permission, the disclosure and today's count; `ur approvals [--json]` prints the same.
 
 *Superseded by entry 28 item 11 (QD-1676).* QD-1472’s rule for evidence lists is retired (§16.6).
+
+**From a browser** ([owner decision 1432](DESIGN.md#od-1432)). A person turns automatic approvals on from ur.io too, with their passkey, asked each time, after the same disclosure as in the apps. It then counts for their other devices and their enclaves. Agents that run in the browser itself still ask every time, since no check decides there, and the page says so. A script on ur.io’s page must not be able to do it in the person’s place, so nothing rests on the page’s own code:
+
+- **What is written.** One version of `harness/config.json` holds `approvals` at `auto`, the acknowledgment of `approvals:auto` at the version that was shown, and `approvals_proof`: `{"version": 1, "base", "disclosure", "time_ms", "nonce", "key_id", "authenticator_data", "client_data_json", "signature"}`, byte strings in base64.
+- **What the passkey signs.** DESIGN §7.9’s act of one statement, purpose `approvals-auto`, type `SIGNED_HUMAN_INPUT`, signer the browser’s `sidecar_id`, over a body of fixed size: `0x01`, the nonce (16 bytes), the network, the member, the vault and the browser (16 each), `base` (u64be), the disclosure’s version (u32be) and the time (u64be). `base` is the version of the file this one replaces, 0 for none. A reader builds the body from what it knows itself and takes from the file only what it can’t know.
+- **Who checks it.** Every core that reads the setting, an enclave’s among them, wherever it reads it. Our servers can’t: the file is sealed to the person’s devices. A version by a device whose admission has the browser bit (DESIGN §7.9’s Browsers) counts as on only if its proof verifies with a WebAuthn key which that browser registered for this member, not revoked and live at the version’s time; if the key origin’s own document asked for the passkey, in ur.io’s page or in a window of its own (DESIGN §16.6’s key origin; [owner decision 1441](DESIGN.md#od-1441)), and not ur.io’s page, an app or another site around the key origin; if the version directly replaced `base` and stands within 5 minutes of the proof’s time; and if the disclosure’s version is the acknowledged one. So a proof is of one change and counts once.
+- **Later versions of a browser** that leave the setting alone carry no proof. The reader goes down the file’s versions, at most 256, to one that already said as much and that an app or `ur` wrote or a proof stands behind. A version in between that took it back ends that, and so does one whose bytes are gone.
+- **Else the setting reads as `ask`** and `approvals:auto` as not acknowledged, both among the settings that wait for the person (`unconfirmed`, reason `unproven`), so that another device’s next save of something else doesn’t settle them. Everything else in the file counts as it stands: a missing proof is never an error.
+- **Off needs nothing.** `ask`, or taking the acknowledgment back, takes no proof from any device. The network’s False stays above every person’s `auto`.
+
+ur.io’s page can’t open, fill or read the question: its key origin shows it in a sheet of its own, with the disclosure as the core verified it (DESIGN §18.10), and asks for the passkey from there. The core refuses a browser every other write that would turn them on.
 
 ### 27.11 The disclosure
 

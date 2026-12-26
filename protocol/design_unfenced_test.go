@@ -157,6 +157,7 @@ message RoleRightsRow {
 message SidecarIdentityBinding {
   bytes network_id = 1; bytes sidecar_id = 2; bytes client_id = 3; int64 generation = 4;
   bytes client_public_key = 5; bytes identity_public_key = 6; int64 issued_at_ms = 7;
+  bool browser = 8; // owner decision 1436
 }
 message SignedSidecarIdentityBinding { bytes body = 1; bytes client_signature = 2; bytes identity_signature = 3; }
 

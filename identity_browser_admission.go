@@ -125,9 +125,10 @@ func (self *Sidecar) browserAdmissionRequest(ctx context.Context, target Id, ter
 		}
 		if terms.Mode == BrowserAdmissionMemberPage {
 			// Api checks the same top-level browser binding for both tiers of browser authority.
-			// The member-only capability is selected by the consenting device's confirmed act.
+			// The member-only capability is selected by the consenting device's confirmed act, and says what the device
+			// is whatever its binding says of it.
 			bindingMode = BrowserAdmissionPage
-			caps = 0
+			caps = configCapabilityBrowser
 		}
 	case BrowserAdmissionBurner:
 		mail, ok := authority.(browserMailboxAuthority)

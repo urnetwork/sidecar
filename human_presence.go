@@ -211,6 +211,7 @@ func (self *humanInputDevice) Verify(ctx context.Context, deviceId Id, transcrip
 	}
 	key := approverPresenceKey(authority, identity, own)(signed.GetWebauthn().GetKeyId())
 	if VerifyPresenceSigned(signed, humanInputPurpose, bridge.SignedType_SIGNED_HUMAN_INPUT, identity.IdentityPublicKey, key) != nil ||
+		authorityBrowser(authority, identity.SidecarId) && VerifyBrowserPresenceCountersignature(signed, humanInputPurpose, key) != nil ||
 		ctx.Err() != nil || issued.ctx.Err() != nil || self.owner.clock.Now().UnixMilli() >= issued.untilMs {
 		return ErrHumanInputUnavailable
 	}
