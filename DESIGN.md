@@ -26509,7 +26509,7 @@ disclosed   script running in https://ur.io (served code, Cloudflare's altered p
             as the member while a page is open (§2.8's EX7; owner decision 794)
 ```
 
-**The key origin's own sheets (owner decisions [794](#od-794), 1437 and 1441; DESIGN-UI.md D-UI-59 and D-UI-60).** What ur.io's page must not have, or must not put its own words on, the key origin's document shows and takes itself: a sheet that the page asks for by its name and with ids alone (`sheet_show`; loader.js's `guardedSheets`), and of whose end it hears one word. The sheet's view controller is `frame_only` in sdk's js/page_views.json: the page can neither open it nor read it, and its passkey, its snapshots and its id stay in the key origin.
+**The key origin's own sheets (owner decisions [794](#od-794), 1437, 1441 and 1449; DESIGN-UI.md D-UI-59 and D-UI-60).** What ur.io's page must not have, or must not put its own words on, the key origin's document shows and takes itself: a sheet that the page asks for by its name and with ids alone (`sheet_show`; loader.js's `guardedSheets`), and of whose end it hears one word. The sheet's view controller is `frame_only` in sdk's js/page_views.json: the page can neither open it nor read it, and its passkey, its snapshots and its id stay in the key origin.
 
 ```
 who frames it       https://ur.io alone (frame-ancestors, above), and the frame answers that origin alone
@@ -26553,6 +26553,15 @@ the unlock          before each look at a secret, as the apps ask for the device
                     needs the browser's approval key; without one the sheet says how to get it, and shows nothing
 a copied secret     off the clipboard after a minute while the sheet stands and has the focus, as in the apps; it says
                     that somebody who closes it sooner clears the clipboard themselves
+a typed secret      a provider's key (DESIGN-COMPUTE.md §56) has its field in its own sheet alone. On the person's press it
+                    leaves as bytes beside the request, never in its JSON: the document's bytes go with the message, and
+                    the Worker's and the program's are overwritten once the view controller has its own. No action of
+                    the page takes bytes (sdk's js/gen_views.go). The text of a browser's field can't be overwritten,
+                    only let go of, which the press does, and whatever hides or covers the sheet
+a save in a sheet   what a sheet saves is confirmed apart: the core's own lines of that save stand over the sheet, and a
+                    press on them opens the prompt. Leaving them saves nothing, and the sheet goes on with what it had.
+                    A key with its models and its limit takes the passkey once, as does a change that lets agents do
+                    more with one; a lower limit or fewer models take none
 left alone          it goes after two minutes, and what it shows as soon as its tab is hidden
 ```
 
