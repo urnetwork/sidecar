@@ -132,19 +132,19 @@ func TestNobodyWhoDoesNotCountProposesAnythingElse(t *testing.T) {
 		body       proto.Message
 		want       error
 	}{
-		{"somebody else's code", other, bridge.SignedType_SIGNED_RECOVERY_BIND, net.recoveryBind(key), ErrConfigAuthority},
-		{"the code of somebody without rights", net.holder, bridge.SignedType_SIGNED_RECOVERY_BIND, net.recoveryBind(testConfigRecovery(plainId, "plain")), ErrConfigAuthority},
-		{"their own, without rights", plain, bridge.SignedType_SIGNED_RECOVERY_BIND, net.recoveryBind(testConfigRecovery(plainId, "plain")), ErrConfigAuthority},
-		{"on a device that they never agreed to", letIn, bridge.SignedType_SIGNED_RECOVERY_BIND, net.recoveryBind(key), ErrConfigAuthority},
-		{"in the place of a code they don't have", net.holder, bridge.SignedType_SIGNED_RECOVERY_BIND, stale, ErrConfigRule},
-		{"a rebind of no code", net.holder, bridge.SignedType_SIGNED_RECOVERY_REBIND, net.recoveryRebind(key), ErrConfigRule},
-		{"no whole hash", net.holder, bridge.SignedType_SIGNED_RECOVERY_BIND, short, ErrConfigRule},
-		{"another person's key", net.holder, bridge.SignedType_SIGNED_RECOVERY_BIND, taken, ErrConfigRule},
-		{"the admins", net.holder, bridge.SignedType_SIGNED_ADMIN_SET, net.adminSet(0, memberId), ErrConfigAuthority},
-		{"more rights", net.holder, bridge.SignedType_SIGNED_ROLE_RIGHTS, net.roleRights(testConfigId("second role"), MemberRightRead, plainId), ErrConfigAuthority},
-		{"a person's removal", net.holder, bridge.SignedType_SIGNED_MEMBER_REVOKE, &bridge.MemberRevoke{Header: net.header(), MemberId: otherId.Bytes()}, ErrConfigAuthority},
-		{"a suspension", net.holder, bridge.SignedType_SIGNED_SUSPEND, net.suspension(otherId, "other"), ErrConfigAuthority},
-		{"a device of their own", net.holder, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(letIn, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST), nil},
+		{name: "somebody else's code", signer: other, signedType: bridge.SignedType_SIGNED_RECOVERY_BIND, body: net.recoveryBind(key), want: ErrConfigAuthority},
+		{name: "the code of somebody without rights", signer: net.holder, signedType: bridge.SignedType_SIGNED_RECOVERY_BIND, body: net.recoveryBind(testConfigRecovery(plainId, "plain")), want: ErrConfigAuthority},
+		{name: "their own, without rights", signer: plain, signedType: bridge.SignedType_SIGNED_RECOVERY_BIND, body: net.recoveryBind(testConfigRecovery(plainId, "plain")), want: ErrConfigAuthority},
+		{name: "on a device that they never agreed to", signer: letIn, signedType: bridge.SignedType_SIGNED_RECOVERY_BIND, body: net.recoveryBind(key), want: ErrConfigAuthority},
+		{name: "in the place of a code they don't have", signer: net.holder, signedType: bridge.SignedType_SIGNED_RECOVERY_BIND, body: stale, want: ErrConfigRule},
+		{name: "a rebind of no code", signer: net.holder, signedType: bridge.SignedType_SIGNED_RECOVERY_REBIND, body: net.recoveryRebind(key), want: ErrConfigRule},
+		{name: "no whole hash", signer: net.holder, signedType: bridge.SignedType_SIGNED_RECOVERY_BIND, body: short, want: ErrConfigRule},
+		{name: "another person's key", signer: net.holder, signedType: bridge.SignedType_SIGNED_RECOVERY_BIND, body: taken, want: ErrConfigRule},
+		{name: "the admins", signer: net.holder, signedType: bridge.SignedType_SIGNED_ADMIN_SET, body: net.adminSet(0, memberId), want: ErrConfigAuthority},
+		{name: "more rights", signer: net.holder, signedType: bridge.SignedType_SIGNED_ROLE_RIGHTS, body: net.roleRights(testConfigId("second role"), MemberRightRead, plainId), want: ErrConfigAuthority},
+		{name: "a person's removal", signer: net.holder, signedType: bridge.SignedType_SIGNED_MEMBER_REVOKE, body: &bridge.MemberRevoke{Header: net.header(), MemberId: otherId.Bytes()}, want: ErrConfigAuthority},
+		{name: "a suspension", signer: net.holder, signedType: bridge.SignedType_SIGNED_SUSPEND, body: net.suspension(otherId, "other"), want: ErrConfigAuthority},
+		{name: "a device of their own", signer: net.holder, signedType: bridge.SignedType_SIGNED_SIDECAR_REVOKE, body: net.revocation(letIn, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST), want: nil},
 	} {
 		verdict, _ := net.propose(test.signer, test.signedType, test.body)
 		// a device's own person counts toward its removal where they are protected, as before

@@ -159,8 +159,8 @@ func TestJjToolInGitsPlace(t *testing.T) {
 		ceiling []string
 		want    string
 	}{
-		{HarnessProfileLocal, nil, HarnessToolJj}, {HarnessProfileLocal, []string{HarnessToolGit, HarnessToolJj}, HarnessToolJj},
-		{HarnessProfileLocal, []string{HarnessToolGit}, HarnessToolGit}, {HarnessProfileEnclave, nil, HarnessToolGit},
+		{profile: HarnessProfileLocal, ceiling: nil, want: HarnessToolJj}, {profile: HarnessProfileLocal, ceiling: []string{HarnessToolGit, HarnessToolJj}, want: HarnessToolJj},
+		{profile: HarnessProfileLocal, ceiling: []string{HarnessToolGit}, want: HarnessToolGit}, {profile: HarnessProfileEnclave, ceiling: nil, want: HarnessToolGit},
 	} {
 		if front := registry.frontEnd(HarnessToolGit, row.profile, row.ceiling); front != row.want {
 			t.Errorf("%s with %q gets %s", row.profile, row.ceiling, front)
