@@ -24,12 +24,15 @@ type testStoreKnownClock struct {
 
 	countLock sync.Mutex
 	soonCount int
+	// the newest of them, which runSoon runs
+	soonest func()
 }
 
 func (self *testStoreKnownClock) AfterFunc(timeout time.Duration, function func()) (stop func() bool) {
 	if timeout == self.soon {
 		self.countLock.Lock()
 		self.soonCount += 1
+		self.soonest = function
 		self.countLock.Unlock()
 	}
 	return self.storageLimitsHostTestClock.AfterFunc(timeout, function)
@@ -39,6 +42,14 @@ func (self *testStoreKnownClock) checksSoon() int {
 	self.countLock.Lock()
 	defer self.countLock.Unlock()
 	return self.soonCount
+}
+
+// Runs the check of the caps that is due soon.
+func (self *testStoreKnownClock) runSoon() {
+	self.countLock.Lock()
+	check := self.soonest
+	self.countLock.Unlock()
+	check()
 }
 
 // A running Sidecar that knows no tier, its caps' check due soon, with one session body whose header left and whose text
@@ -131,6 +142,34 @@ func TestSessionTextLeavesOnceTheStoreIsKnown(t *testing.T) {
 	world.checkHeld(t, record, 0)
 	if count := len(world.streams.committed); count != 0 {
 		t.Fatalf("%d more pushes after the text's", count)
+	}
+}
+
+// The caps were checked before the store was known, as a second after a start with no answer yet, and that check's answer
+// is that nothing is known. The hosted store ends the hold all the same, by a check that is due soon instead of at the next
+// interval.
+func TestSessionTextLeavesThoughACheckRanBeforeTheStoreWasKnown(t *testing.T) {
+	running, api, clock, world := newTestStoreKnownWorld(t)
+	clock.runSoon()
+	storage, err := running.SessionStorage()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state := storage.caps.State(); state == nil || !state.StatusUnavailable {
+		t.Fatalf("a check with no store known found %+v", state)
+	}
+	api.setTier("pro")
+	clock.release(t)
+	clock.awaitArmed(t, 2)
+	if soon := clock.checksSoon(); soon != 2 {
+		t.Fatalf("%d checks of the caps due soon once the store is known, want 2", soon)
+	}
+	clock.runSoon()
+	select {
+	case push := <-world.streams.committed:
+		testRecordBodiesAlone(t, push, 1)
+	case <-time.After(sidecarTestTimeout):
+		t.Fatalf("the text stayed on the device after a check that found %+v", storage.caps.State())
 	}
 }
 

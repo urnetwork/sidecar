@@ -204,9 +204,11 @@ func (self *sidecarSession) buildWithLock() error {
 }
 
 // Session text waits on this device while the store in use is not known (SessionCaps.holds). Now it is, or it is another
-// one: on a hosted store the text goes at once, and on Community once the check that is due soon found room.
+// one. On a hosted store that no check asked about yet the text goes at once. Elsewhere it goes once the check that is due
+// soon found room: on Community, and on a hosted store after a check that ran before the store was known, whose answer
+// holds until the next one.
 func (self *sidecarSession) storeKnown(clock Clock, settings *SessionSettings, record *SidecarRecord) {
-	if mode, _ := self.sidecar.sessionStoreSelection(); mode != StorageModeHosted {
+	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		if self.stopTick == nil || self.stopTick() {
@@ -214,8 +216,7 @@ func (self *sidecarSession) storeKnown(clock Clock, settings *SessionSettings, r
 		} else {
 			self.checkSoon = true
 		}
-		return
-	}
+	}()
 	record.writer.signal()
 }
 
