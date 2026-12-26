@@ -134,15 +134,9 @@ func TestHarnessSituationNoteOpensEachPrompt(t *testing.T) {
 
 	// the note's message events come before the person's, hidden from the terminal
 	starts := []string{}
-	for {
-		var event *HarnessEvent
-		select {
-		case event = <-log.events:
-		default:
-		}
-		if event == nil {
-			break
-		}
+	// a listener hears of a run's end on a goroutine of its own, which an idle agent does not wait for
+	events := append(log.until(t, HarnessEventAgentSettled), log.until(t, HarnessEventAgentSettled)...)
+	for _, event := range events {
 		if event.Type != HarnessEventMessageStart {
 			continue
 		}
