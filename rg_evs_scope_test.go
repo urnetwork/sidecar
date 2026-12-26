@@ -371,6 +371,77 @@ func TestRgEvsAsksForADirectoryOnceAHead(t *testing.T) {
 	search()
 }
 
+// The searches of a run open the same files again and again: a text that one of them read, the next one at that head
+// takes from the device's memory, and evs is asked for the head alone. A held text stands for its own version, keeps its
+// writer's trust, goes with an erasure, and costs nothing of what a search may read.
+func TestRgEvsReadsAFileOnceAHead(t *testing.T) {
+	world := newRgEvsFixture(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	client := world.reader.client
+	client.searchNames.Store(true)
+	const fileCount = 12
+	want := ""
+	for index := range fileCount {
+		name := fmt.Sprintf("f%02d.txt", index)
+		world.write(t, name, "needle\n", false)
+		want += "ur://fixture/repo/" + name + ":needle\n"
+	}
+	world.write(t, "foreign.txt", "needle\n", true)
+	ranges := 0
+	world.writer.world.beforeRead = func(read *protocol.EvsReadRequest) { ranges += len(read.GetRanges()) }
+	counted := &rgCountingHandler{handler: world.writer.server}
+	client.http.transport = wrapSidecarApiTransport(&evsTestTransport{handler: counted})
+	access := world.access(false)
+	access.Taint = func(context.Context) error { return nil }
+	marks := 0
+	access.Mark = func(context.Context, HarnessMark) error { marks += 1; return nil }
+	search := func(what string, args ...string) (*RgResult, int) {
+		t.Helper()
+		before := counted.count
+		ranges, marks = 0, 0
+		result, err := access.Search(t.Context(), &RgArgs{Args: append(args, "needle", "ur://fixture/repo")})
+		if err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+		return result, counted.count - before
+	}
+	check := func(what string, read bool) {
+		t.Helper()
+		result, count := search(what)
+		// the foreign file matches too, and is withheld whether its text is held or not
+		if !strings.HasPrefix(result.Text, want) || strings.Contains(result.Text, "foreign.txt") || !strings.Contains(result.Text, "1 files from untrusted writers matched and are withheld") {
+			t.Fatalf("%s printed %q, wanted %q and one file withheld", what, result.Text, want)
+		}
+		if marks != 1 {
+			t.Errorf("%s marked its run %d times for the one file of limited use", what, marks)
+		}
+		if read != (fileCount <= count) || read != (0 < ranges) {
+			t.Errorf("%s made %d requests and read %d ranges of content", what, count, ranges)
+		}
+	}
+	check("the first search", true)
+	check("the second search", false)
+	// a search may read less than one file here, and what the device holds is none of it
+	if result, _ := search("a search of held texts", "--ur-max-read=8"); result.Stop != "" || !strings.HasPrefix(result.Text, want) {
+		t.Errorf("a search of held texts alone stopped with %q after %q", result.Stop, result.Text)
+	}
+	// where the run takes untrusted text in, the held one is still shown as untrusted
+	if result, _ := search("a search that includes untrusted files", "--ur-untrusted=include"); !result.Untrusted || !strings.Contains(result.Text, "ur://fixture/repo/foreign.txt:needle\n") || ranges != 0 {
+		t.Errorf("the held untrusted file came as %+v, after %d ranges of content", result, ranges)
+	}
+	// what a push changed is read anew
+	world.write(t, "f00.txt", "needle again\n", false)
+	want = strings.Replace(want, "f00.txt:needle\n", "f00.txt:needle again\n", 1)
+	if _, err := world.repo.List(t.Context(), &EvsReadArgs{Fresh: true}); err != nil {
+		t.Fatal(err)
+	}
+	if result, _ := search("the first search after a push"); !strings.HasPrefix(result.Text, want) || ranges == 0 {
+		t.Errorf("after a push the search printed %q, wanted %q, with %d ranges of content", result.Text, want, ranges)
+	}
+	check("the second search after the push", false)
+	client.searchTexts.forget(world.repo.repoId)
+	check("the search after an erasure", true)
+}
+
 // Counts the requests a handler serves.
 type rgCountingHandler struct {
 	handler http.Handler

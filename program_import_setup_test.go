@@ -239,6 +239,11 @@ func TestProgramImportSetupStopsBeforePlacement(t *testing.T) {
 			if err != nil || state.Phase != "ready" || host.script != "" || slices.ContainsFunc(host.installs.Items, func(item ProgramImportItem) bool { return item.Kind == "hooks" || item.Kind == "server" }) {
 				t.Fatal(state, err)
 			}
+			// what the review left off goes along, so no plugin's own installer brings it (§43.6)
+			off := slices.DeleteFunc(slices.Clone(review.Items), func(item ProgramImportItem) bool { return item.Enabled })
+			if len(off) == 0 || !slices.EqualFunc(host.installs.Off, off, func(a, b ProgramImportItem) bool { return a.Path == b.Path }) {
+				t.Fatalf("the install is told %+v is off, not %+v", host.installs.Off, off)
+			}
 			continue
 		}
 		if err == nil || len(host.steps) != 0 {

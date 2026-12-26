@@ -24,6 +24,21 @@ func (self *templateTapClock) AfterFunc(timeout time.Duration, function func()) 
 	return func() bool { return false }
 }
 
+// The approval's clock, on which no pause may be set. One that is set there ends at once and is counted, so a wait on the
+// wrong clock is told and doesn't hang.
+type templateTapGateClock struct {
+	Clock
+
+	pauseCount int
+}
+
+// Counts the pause and ends it.
+func (self *templateTapGateClock) AfterFunc(timeout time.Duration, function func()) (stop func() bool) {
+	self.pauseCount += 1
+	function()
+	return func() bool { return false }
+}
+
 // The pause limit runs on the schedule's clock, not on the approval's (DESIGN-COMPUTE §41.12, K-86): a request nobody
 // answered ends the wait there, and an answer already given counts however late the schedule's clock is.
 func TestTemplateTapWaitsOnTheSchedulesClock(t *testing.T) {
@@ -50,8 +65,14 @@ func TestTemplateTapWaitsOnTheSchedulesClock(t *testing.T) {
 			}
 			began, asked := time.Date(2026, 12, 14, 6, 0, 0, 0, time.UTC), world.clock.Now()
 			clock := &templateTapClock{templateTestClock: &templateTestClock{now: began}}
+			gateClock := &templateTapGateClock{Clock: world.gate.args.Clock}
+			world.gate.args.Clock = gateClock
 			host := &templatePullHost{args: templatePullHostArgs{pauseLimit: pause, clock: clock}}
-			if err := host.answered(t.Context(), world.gate, request.ApprovalId(), began.Add(pause)); !errors.Is(err, one.want) || one.want == nil && err != nil {
+			err := host.answered(t.Context(), world.gate, request.ApprovalId(), began.Add(pause))
+			if gateClock.pauseCount != 0 {
+				t.Fatalf("the pause was set on the approval's clock, and the wait ended with %v", err)
+			}
+			if !errors.Is(err, one.want) || one.want == nil && err != nil {
 				t.Fatalf("the wait ended with %v, want %v", err, one.want)
 			}
 			if waited := clock.Now().Sub(began); waited != pause || !world.clock.Now().Equal(asked) {
