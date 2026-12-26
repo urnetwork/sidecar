@@ -21,6 +21,7 @@
 //	compute.statement        a month's statement, named on the device
 //	compute.spend            §9.13's recent UTC spend and all-time totals by one dimension, named on the device
 //	compute.refund           a Stripe lot's unspent part: Confirm, an act on money only a person takes
+//	compute.budgets          this device's budgets and one agent's, with what is left of them here (compute_budget_view.go)
 //	compute.budget.raise     kind 21 through the gate, approval_pending until a person decides
 //
 // Provider decisions, redemption, subscriptions, requests, reserve changes and refunds run only from a control call whose ur confirmed on /dev/tty or in an
@@ -59,6 +60,7 @@ const (
 	DaemonMethodComputeStatement     = "compute.statement"
 	DaemonMethodComputeSpend         = "compute.spend"
 	DaemonMethodComputeRefund        = "compute.refund"
+	DaemonMethodComputeBudgets       = "compute.budgets"
 	DaemonMethodComputeBudgetRaise   = "compute.budget.raise"
 	DaemonMethodComputeOverruns      = "compute.overruns"
 	DaemonMethodComputeAnswerOverrun = "compute.overruns.answer"
@@ -134,6 +136,18 @@ type DaemonComputeStatementParams struct {
 	Network string `json:"network,omitempty"`
 	// YYYY-MM, UTC.
 	Month string `json:"month"`
+}
+
+// compute.budgets's params.
+type DaemonComputeBudgetsParams struct {
+	Network string `json:"network,omitempty"`
+	// An agent's id or its label on this device, for its budgets alone; empty for the device's and its agents'.
+	Agent string `json:"agent,omitempty"`
+}
+
+// compute.budgets's reply.
+type DaemonComputeBudgetsReply struct {
+	Budgets []*ComputeBudgetView `json:"budgets"`
 }
 
 // compute.spend's params.
@@ -522,6 +536,21 @@ func DaemonComputeMethods(backends *DaemonComputeBackends) []*DaemonMethod {
 					return nil, fmt.Errorf("%w: a refund names its lot", errDaemonComputeParams)
 				}
 				return answer(client.Refund(ctx, *params.LotId))
+			},
+		},
+		{
+			Name:    DaemonMethodComputeBudgets,
+			Network: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				params := &DaemonComputeBudgetsParams{}
+				if _, err := open(call, params); err != nil {
+					return nil, err
+				}
+				budgets, err := call.Sidecar.ComputeBudgets(ctx, params.Agent)
+				if err != nil {
+					return nil, err
+				}
+				return &DaemonComputeBudgetsReply{Budgets: budgets}, nil
 			},
 		},
 		{

@@ -54,7 +54,7 @@ var daemonMethodsWithoutConfirm = map[string][]string{
 		"approvals.unlock.policy", "areas",
 		"bridge.devices", "bridge.forwarding.witness", "bridge.status", "burner.ls",
 		"calendar.link.ls", "calendar.link.member", "calendar.link.replace", "calendar.list", "cloud.clouds",
-		"cloud.plan", "cloud.projects", "cloud.stacks", "cloud.status", "compute.balance", "compute.charges",
+		"cloud.plan", "cloud.projects", "cloud.stacks", "cloud.status", "compute.balance", "compute.budgets", "compute.charges",
 		"compute.disclosure.list", "compute.disclosure.policy_version", "compute.invoice", "compute.low",
 		"compute.overruns", "compute.paygo", "compute.spend", "compute.statement", "compute.terms", "compute.tiers",
 		"connections.connect.check", "connections.disconnect.plan", "connections.ls", "connections.services",
