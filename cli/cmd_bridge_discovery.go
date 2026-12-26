@@ -219,7 +219,9 @@ func runUrBridgeShareDevice(ctx context.Context, cli *urCli, network string, dev
 		if waited {
 			return &urExitError{code: urExitFailed, err: fmt.Errorf("approval %s is still pending: run this again once it is decided", reply.ApprovalPendingId)}
 		}
-		cli.printf("approval pending: run ur approve %s on an approval-capable device; waiting\n", reply.ApprovalPendingId)
+		if err := askUrApproval(ctx, cli, *reply.ApprovalPendingId); err != nil {
+			return err
+		}
 		if err := urBridgeWait(ctx, urBridgeCommandSettings.ApprovalWaitTimeout); err != nil {
 			return err
 		}
