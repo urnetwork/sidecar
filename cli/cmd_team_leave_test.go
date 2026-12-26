@@ -27,7 +27,7 @@ func TestUrTeamLeave(t *testing.T) {
 		{name: "yes", yes: "y", answer: `{"left":true,"signature_owed":true}`, runs: 1, says: "You left acme.\n"},
 		{name: "no", yes: "n", says: urTeamStillIn},
 		{name: "the last Owner", yes: "y", answer: `{"error":{"code":"last_owner","message":"m"}}`, runs: 1, exit: urExitFailed, says: "Make somebody else an Owner first, or delete the Team"},
-		{name: "too few admins", yes: "y", answer: `{"error":{"code":"admins_too_few","message":"m"}}`, runs: 1, exit: urExitFailed, says: "lower the number of signatures"},
+		{name: "too few admins", yes: "y", answer: `{"error":{"code":"too_few_admins","message":"m"}}`, runs: 1, exit: urExitFailed, says: "lower the number of signatures"},
 		{name: "another name", yes: "y", answer: `{"error":{"code":"changed","message":"m"}}`, runs: 1, exit: urExitFailed, says: "You are still in the Team."},
 		{name: "a code that ur doesn't know", yes: "y", answer: `{"error":{"code":"new","message":"Synthetic words."}}`, runs: 1, exit: urExitFailed, says: "Synthetic words. " + urTeamStillIn},
 		{name: "refused", yes: "y", err: &urcliHttpError{Status: 403}, runs: 1, exit: urExitFailed, says: urTeamStillIn},
