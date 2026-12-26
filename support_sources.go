@@ -185,6 +185,34 @@ type SupportSources struct {
 	Tokens      SupportTokenSource
 	Network     SupportNetworkSource
 	Secrets     SupportSecretSource
+	// Has newer policies fetched from now on. Nil asks nothing.
+	WantPolicy func()
+	// Whether the person ever agreed to support's notice, at any version, on any of their devices (support_agreement.go);
+	// turned: somebody turned to support since the last call. Nil takes the version that Disclosures holds.
+	Agreed func(ctx context.Context, turned bool) bool
+}
+
+// See Agreed.
+func (self *SupportSources) agreed(ctx context.Context, turned bool) bool {
+	if self.Agreed != nil {
+		return self.Agreed(ctx, turned)
+	}
+	return supportDisclosure(self.Disclosures).Acknowledged != 0
+}
+
+// The version a message goes under, or why none does: the person has not acknowledged the current one, or the signed list
+// holds neither the text nor the address yet, so there is nothing to read and support is not open.
+func (self *SupportSources) approvedDisclosure() (uint32, *SupportRefusalError) {
+	disclosure := supportDisclosure(self.Disclosures)
+	if version := disclosure.approvedVersion(); version != 0 {
+		return version, nil
+	}
+	if disclosure.Current == 0 && self.policyHost() == "" {
+		return 0, supportRefused(SupportRefusalNoHost)
+	}
+	refusal := supportRefused(SupportRefusalDisclosureRequired)
+	refusal.DisclosureId = SupportDisclosureId
+	return 0, refusal
 }
 
 // The host named by the verified policy, empty while the policy names none.

@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !sidecar_page && !ios_extension
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios)) && !ios_extension && !sidecar_http
 
 // The share page's views (DESIGN-COMPUTE §29.11; PROG-M13-16's ProgramSharePage): what /<id> shows anyone with the
 // link, and what /<id>/graph shows a signed-in visitor, from a frozen archive bound to its share record

@@ -9,12 +9,15 @@ import (
 	"errors"
 	"io"
 	"net/netip"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // What the names stand on, scripted. The approvals are the gate's of tlsPublishTestBackend.
@@ -29,6 +32,7 @@ type tlsNamesTestBackend struct {
 	links     bool
 	plan      time.Duration
 	elsewhere bool
+	granted   bool
 	held      bool
 	state     ApprovalStatusState
 	callbacks []func()
@@ -109,6 +113,12 @@ func (self *tlsNamesTestBackend) heldElsewhere(plan *tlsPublishPlan, now time.Ti
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.elsewhere
+}
+
+func (self *tlsNamesTestBackend) grantedElsewhere(plan *tlsPublishPlan, now time.Time) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.granted
 }
 
 func (self *tlsNamesTestBackend) certified() bool { return self.held }
@@ -365,12 +375,16 @@ func TestTlsNamesHoldTheYesToWhatWasShown(t *testing.T) {
 		"another user's program": {end: TlsNameEndChanged, edit: func(world *tlsNamesTestWorld) {
 			world.backend.services[world.port] = &tlsNameService{owner: ListenersOwnerOtherUser, address: world.backend.services[world.port].address}
 		}},
-		"nobody there":        {end: TlsNameEndPortClosed, edit: func(world *tlsNamesTestWorld) { delete(world.backend.services, world.port) }},
-		"another rule":        {end: TlsNameEndChanged, edit: func(world *tlsNamesTestWorld) { world.backend.ruleId = []byte("other") }},
-		"no rule":             {end: TlsNameEndRules, edit: func(world *tlsNamesTestWorld) { world.backend.noRule = true }},
-		"a shorter time":      {end: TlsNameEndChanged, edit: func(world *tlsNamesTestWorld) { world.backend.longest = time.Hour }},
-		"a smaller plan":      {end: TlsNameEndChanged, edit: func(world *tlsNamesTestWorld) { world.backend.plan = time.Hour }},
-		"held by another now": {end: TlsNameEndTaken, edit: func(world *tlsNamesTestWorld) { world.backend.elsewhere = true }},
+		"nobody there":             {end: TlsNameEndPortClosed, edit: func(world *tlsNamesTestWorld) { delete(world.backend.services, world.port) }},
+		"another rule":             {end: TlsNameEndChanged, edit: func(world *tlsNamesTestWorld) { world.backend.ruleId = []byte("other") }},
+		"no rule":                  {end: TlsNameEndRules, edit: func(world *tlsNamesTestWorld) { world.backend.noRule = true }},
+		"a shorter time":           {end: TlsNameEndChanged, edit: func(world *tlsNamesTestWorld) { world.backend.longest = time.Hour }},
+		"a smaller plan":           {end: TlsNameEndChanged, edit: func(world *tlsNamesTestWorld) { world.backend.plan = time.Hour }},
+		"held by another now":      {end: TlsNameEndTaken, edit: func(world *tlsNamesTestWorld) { world.backend.elsewhere = true }},
+		"approved for another too": {end: TlsNameEndTaken, edit: func(world *tlsNamesTestWorld) { world.backend.granted = true }},
+		"the unnamed one started again": {end: TlsNameEndChanged, edit: func(world *tlsNamesTestWorld) {
+			world.backend.services[world.port] = &tlsNameService{name: "vite", owner: ListenersOwnerProgram, address: world.backend.services[world.port].address, socket: 2}
+		}},
 	} {
 		world := newTlsNamesTestWorld(t)
 		world.publish(t)
@@ -463,6 +477,95 @@ func TestTlsNamesEndAsAnotherProgramTakesThePort(t *testing.T) {
 	world.backend.read(world.port, &tlsNameService{name: "nginx", owner: ListenersOwnerProgram})
 	if names := world.names.list().Names; len(names) != 1 || names[0].State != TlsNameOpen {
 		t.Fatalf("%+v", names)
+	}
+}
+
+// A name is one device's. Where another device of the network, as an ur beside a Mac's app, got a person's yes for the
+// very same one, this one closes it, ends its grant and says why.
+func TestTlsNamesAreServedByOneDevice(t *testing.T) {
+	world := newTlsNamesTestWorld(t)
+	world.publish(t)
+	world.backend.approve()
+	world.until(t, TlsNameOpen)
+	world.backend.stateLock.Lock()
+	service := world.backend.services[world.port]
+	world.backend.granted = true
+	world.backend.stateLock.Unlock()
+	world.backend.read(world.port, service)
+	if ended := world.until(t, TlsNameEnded); ended.Ended != TlsNameEndTaken || !world.gate.endpoints[0].closed || len(world.revoked()) != 1 || len(world.publisher.list()) != 0 {
+		t.Fatalf("%+v, closed %v, revoked %x", ended, world.gate.endpoints[0].closed, world.revoked())
+	}
+}
+
+// In an app's sandbox the OS may not say which program is on the port. The request then says none, and the yes is for
+// the socket that was there: it stays open while that one listens, and any other on the port ends it.
+func TestTlsNamesHoldAnUnnamedProgramToItsSocket(t *testing.T) {
+	world := newTlsNamesTestWorld(t)
+	address := world.backend.services[world.port].address
+	socket := func(id uint64) *tlsNameService { return &tlsNameService{user: 501, address: address, socket: id} }
+	world.backend.services[world.port] = socket(7)
+	params := world.ask()
+	if published, err := world.names.publish(t.Context(), params); err != nil || published.Problem != TlsNameProblemChanged {
+		t.Fatalf("a name the computer can't read: %+v, %v", published, err)
+	}
+	params.Service = ""
+	if published, err := world.names.publish(t.Context(), params); err != nil || published.Problem != "" {
+		t.Fatalf("%+v, %v", published, err)
+	}
+	world.until(t, TlsNameAsking)
+	if summary := world.gate.authorized[0].Summary; parseApprovalName(summary) == nil || parseApprovalName(summary).service != "" {
+		t.Fatalf("%q", summary)
+	}
+	world.backend.approve()
+	world.until(t, TlsNameOpen)
+	for range 3 {
+		world.backend.read(world.port, socket(7))
+		world.settled(t)
+	}
+	if name := world.names.list().Names[0]; name.State != TlsNameOpen {
+		t.Fatalf("%+v", name)
+	}
+	for range 2 {
+		world.backend.read(world.port, socket(8))
+		world.settled(t)
+	}
+	if ended := world.until(t, TlsNameEnded); ended.Ended != TlsNameEndChanged || !world.gate.endpoints[0].closed || len(world.revoked()) != 1 {
+		t.Fatalf("%+v, revoked %x", ended, world.revoked())
+	}
+
+	listens := &ListenersSocket{Protocol: protocol.ListenersProtocol_LISTENERS_PROTOCOL_TCP, Bind: netip.MustParseAddr("127.0.0.1"), Port: 3000, Inode: 7, Uid: 501, UidKnown: true}
+	if service := tlsNameServiceOf([]*ListenersSocket{listens}, 3000); service.socket != 7 || service.name != "" || service.own {
+		t.Fatalf("%+v", service)
+	}
+	listens.Owner, listens.Program, listens.Pid = ListenersOwnerProgram, "node", int32(os.Getpid())
+	if service := tlsNameServiceOf([]*ListenersSocket{listens}, 3000); service.socket != 0 || service.name != "node" || !service.own {
+		t.Fatalf("%+v", service)
+	}
+}
+
+// The app that runs its Sidecar itself asks for this computer's names by their own methods and by no other.
+func TestTlsNamesAnswerTheAppOfThisComputer(t *testing.T) {
+	world := newTlsNamesTestWorld(t)
+	core := &Sidecar{leg: &sidecarConnectLeg{components: []SidecarComponent{&TlsComponent{publisher: world.publisher, given: world.names}}}}
+	params, err := json.Marshal(world.ask())
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer, err := core.AnswerTlsNames(t.Context(), TlsMethodNamePublish, params)
+	if published, ok := answer.(*TlsNamePublished); err != nil || !ok || published.Name == nil || published.Name.State != TlsNameAsking || world.served() != 0 {
+		t.Fatalf("%+v, %v", answer, err)
+	}
+	for _, method := range []string{DaemonMethodTlsSetSignIn, DaemonMethodTlsChargesEnded, "tls.publish", ""} {
+		if answer, err := core.AnswerTlsNames(t.Context(), method, nil); err == nil {
+			t.Errorf("%q answered %+v", method, answer)
+		}
+	}
+	// a device whose host gives no names
+	phone := &Sidecar{leg: &sidecarConnectLeg{components: []SidecarComponent{&TlsComponent{publisher: world.publisher}}}}
+	for _, method := range []string{TlsMethodNames, TlsMethodNamePublish} {
+		if _, err := phone.AnswerTlsNames(t.Context(), method, nil); !errors.Is(err, ErrTlsComponentAbsent) {
+			t.Errorf("%s: %v", method, err)
+		}
 	}
 }
 

@@ -1127,34 +1127,35 @@ func (self *sidecarTlsPublishBackend) grantEffect(action *StoredCanonicalAction)
 // See tlsPublishBackend: AclEngine.ActiveGrant on the grant filer's engine, for this sidecar. False with no filer or
 // before enrollment.
 func (self *sidecarTlsPublishBackend) standingGrant(action *StoredCanonicalAction, now time.Time) bool {
-	if self.args == nil || self.args.Grants == nil || self.args.Grants.engine == nil {
+	if self.args == nil || self.args.Grants == nil {
 		return false
 	}
+	engine := self.args.Grants.aclEngine()
 	_, sidecarId, err := self.identity()
-	if err != nil {
+	if engine == nil || err != nil {
 		return false
 	}
-	return self.args.Grants.engine.ActiveGrant(action, sidecarId, now)
+	return engine.ActiveGrant(action, sidecarId, now)
 }
 
 // See tlsPublishBackend, on the grant filer's engine. Refused with no filer, no state or before enrollment.
 func (self *sidecarTlsPublishBackend) refilePredecessor(name string, grantId []byte, now time.Time) (int64, protocol.AclVisitorPays, error) {
-	if self.args == nil || self.args.Grants == nil || self.args.Grants.engine == nil {
+	if self.args == nil || self.args.Grants == nil || self.args.Grants.aclEngine() == nil {
 		return 0, 0, fmt.Errorf("%w: no grant filer", ErrTlsPublishUnavailable)
 	}
 	_, sidecarId, err := self.identity()
 	if err != nil {
 		return 0, 0, err
 	}
-	return tlsRefilePredecessorAt(self.args.Grants.engine.State(), sidecarId, name, grantId, now)
+	return tlsRefilePredecessorAt(self.args.Grants.aclState(), sidecarId, name, grantId, now)
 }
 
 // See tlsPublishBackend, on the grant filer's engine. False with no filer or no state.
 func (self *sidecarTlsPublishBackend) refileCurrent(successor []byte, predecessor []byte, now time.Time) bool {
-	if self.args == nil || self.args.Grants == nil || self.args.Grants.engine == nil {
+	if self.args == nil || self.args.Grants == nil || self.args.Grants.aclEngine() == nil {
 		return false
 	}
-	return tlsRefileCurrentAt(self.args.Grants.engine.State(), successor, predecessor, now)
+	return tlsRefileCurrentAt(self.args.Grants.aclState(), successor, predecessor, now)
 }
 
 // See tlsPublishBackend: AclGrantFiler.priorGrant. None with no filer.

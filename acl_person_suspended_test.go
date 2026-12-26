@@ -1,3 +1,5 @@
+//go:build !sidecar_http
+
 // A person's Suspend at the access rules (§8.8): on a signed log, with the state each reader reads out of it.
 
 package sidecar
