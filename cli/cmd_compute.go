@@ -673,11 +673,16 @@ func runUrComputeBudgetRaise(ctx context.Context, cli *urCli, options docopt.Opt
 			cli.printf("raised     the %s's %s budget from %s to %s\n", subject, args.Period, sidecar.ComputeMoneyText(args.CurrentNanoUsd), sidecar.ComputeMoneyText(args.AmountNanoUsd))
 			return nil
 		}
+		if result.Outcome == sidecar.ComputeBudgetRaiseUncertain {
+			return &urExitError{code: urExitFailed, err: errors.New("it isn't known yet whether the limit was raised: run the same command again, which never raises it twice")}
+		}
 		if result.Outcome != sidecar.ComputeBudgetRaisePending || result.ApprovalId == nil {
 			return fmt.Errorf("the raise answered %q", result.Outcome)
 		}
 		if !prompted {
-			cli.printf("approval pending: run ur approve %s on an approval-capable device; waiting\n", result.ApprovalId)
+			if err := askUrApproval(ctx, cli, *result.ApprovalId); err != nil {
+				return err
+			}
 			prompted = true
 		}
 		if settings.ApprovalWaitTimeout <= waited {

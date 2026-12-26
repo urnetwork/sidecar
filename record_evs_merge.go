@@ -189,7 +189,11 @@ func (self *RecordEvsStreams) MergeDeposit(ctx context.Context, repoId Id, migra
 	if deposit == nil || deposit.Batch == nil || deposit.AuthPin == nil {
 		return nil, fmt.Errorf("%w: a merge deposit of no batch or pin", ErrRecordDraftInvalid)
 	}
-	if deposit.DepositorSidecarId != self.sidecarId() {
+	sidecarId, err := self.sidecarId()
+	if err != nil {
+		return nil, err
+	}
+	if deposit.DepositorSidecarId != sidecarId {
 		return nil, recordEvsMergeRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_REF_MODE)
 	}
 	if deposit.Batch.Size() == 0 {
@@ -265,12 +269,16 @@ func (self *RecordEvsStreams) MergeRefs(ctx context.Context, repoId Id) ([]*Reco
 	if err != nil {
 		return nil, err
 	}
+	sidecarId, err := self.sidecarId()
+	if err != nil {
+		return nil, err
+	}
 	migrationIdHeads := map[Id]*RecordMergeHead{}
 	heads := []*RecordMergeHead{}
 	for _, file := range files {
 		head := migrationIdHeads[file.migrationId]
 		if head == nil {
-			head = &RecordMergeHead{SidecarId: self.sidecarId(), MigrationId: file.migrationId}
+			head = &RecordMergeHead{SidecarId: sidecarId, MigrationId: file.migrationId}
 			migrationIdHeads[file.migrationId] = head
 			heads = append(heads, head)
 		}
@@ -282,7 +290,11 @@ func (self *RecordEvsStreams) MergeRefs(ctx context.Context, repoId Id) ([]*Reco
 // Each waiting deposit of this device's merge ref in version order, its batch opened for its visit alone. Another
 // device's ref holds none here.
 func (self *RecordEvsStreams) ReadMergeDeposits(ctx context.Context, repoId Id, depositorSidecarId Id, migrationId Id, visit func(deposit *RecordStreamDepositVersion) error) error {
-	if depositorSidecarId != self.sidecarId() {
+	sidecarId, err := self.sidecarId()
+	if err != nil {
+		return err
+	}
+	if depositorSidecarId != sidecarId {
 		return nil
 	}
 	files, err := self.mergeFiles(repoId, &migrationId)
@@ -323,8 +335,12 @@ func (self *RecordEvsStreams) ConsumeMerge(ctx context.Context, repoId Id, migra
 	}
 	self.mergeLock.Lock()
 	defer self.mergeLock.Unlock()
+	sidecarId, err := self.sidecarId()
+	if err != nil {
+		return nil, err
+	}
 	files := []*recordEvsMergeFile{}
-	if consume.DepositorSidecarId == self.sidecarId() {
+	if consume.DepositorSidecarId == sidecarId {
 		var err error
 		if files, err = self.mergeFiles(repoId, &migrationId); err != nil {
 			return nil, err
@@ -352,7 +368,11 @@ func (self *RecordEvsStreams) AppendMerged(ctx context.Context, repoId Id, migra
 	if push == nil || len(push.Entries) == 0 || push.AuthPin == nil || 0 < len(push.Bodies) {
 		return nil, fmt.Errorf("%w: a merge stream's push of no entry or pin, or with a body file", ErrRecordDraftInvalid)
 	}
-	if push.WriterSidecarId != self.sidecarId() {
+	sidecarId, err := self.sidecarId()
+	if err != nil {
+		return nil, err
+	}
+	if push.WriterSidecarId != sidecarId {
 		return nil, recordEvsMergeRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_REF_MODE)
 	}
 	self.mergeLock.Lock()
@@ -396,7 +416,10 @@ func (self *RecordEvsStreams) CloseMerged(ctx context.Context, repoId Id, migrat
 	if err != nil {
 		return err
 	}
-	sidecarId := self.sidecarId()
+	sidecarId, err := self.sidecarId()
+	if err != nil {
+		return err
+	}
 	if !EvsRepoAdminIn(state, repoId, sidecarId) {
 		return recordEvsMergeRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE)
 	}
@@ -574,7 +597,11 @@ func (self *RecordEvsStreams) mergeMigrations(ctx context.Context, repoId Id) (m
 	for _, file := range files {
 		migrationText, rest, _ := strings.Cut(strings.TrimPrefix(file.Name, prefix), ".")
 		if migrationId, ok := recordEvsMergeId(migrationText); ok && rest == recordEvsMergeStreamFile {
-			if err := add(self.sidecarId(), migrationId); err != nil {
+			sidecarId, err := self.sidecarId()
+			if err != nil {
+				return nil, err
+			}
+			if err := add(sidecarId, migrationId); err != nil {
 				return nil, err
 			}
 		}

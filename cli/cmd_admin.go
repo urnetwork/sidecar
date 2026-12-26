@@ -17,6 +17,8 @@
 //	                                            still admits (QD-1211, QD-1214); then the MemberRevoke the daemon
 //	                                            signs, which is the removal (§7.10): an AdminSet member's as a
 //	                                            proposal its cosigns complete
+//	ur admin auth-keys [list]|create|revoke     the person's own sign-in in the terminal, no admin token
+//	                                            (cmd_admin_auth_keys.go)
 //	ur admin oauth-clients [list]               GET /network/oauth-clients
 //	ur admin oauth-clients create --scopes=...  POST /network/oauth-clients, its secret printed once
 //	ur admin oauth-clients revoke <id>          POST /network/oauth-client-revoke
@@ -25,6 +27,8 @@
 //	                                            refused here, before any consent, since the authorization URL and
 //	                                            the consent page carry the command's body: the console adds it
 //	ur admin domains add|verify|remove <domain> POST /network/domain-add, domain-verify, domain-remove
+//	ur admin domain-mail <domain>               the person's own sign-in in the terminal, no admin token: the domain's mail
+//	                                            host allowed, then its DNS records (cmd_admin_domain_mail.go)
 //	ur admin audit-webhook [list]               POST /network/audit-webhook {}, the team's SIEM webhooks
 //	ur admin audit-webhook add <url>            POST /network/audit-webhook {url}, its signing key printed once
 //	ur admin audit-webhook remove <id>          POST /network/audit-webhook {remove_webhook_id}

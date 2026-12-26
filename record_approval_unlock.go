@@ -302,8 +302,7 @@ func (self *ApprovalApprover) ApproveUnlocked(ctx context.Context, asked *Approv
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	_, err = self.log.FileDecision(ctx, now.waiting.LogId, storedSigned, nil)
-	return err
+	return self.fileDecision(ctx, now.waiting, storedSigned)
 }
 
 // The review of a request as this device shows it: over the log and the entry it lies in, its stored bytes, and the

@@ -12,8 +12,8 @@
 //	ur id rm <name> [--network=<net>]                    an address's record removed
 //
 // Creating and removing an address are outward actions (I-8): each goes through §5.4's gate, and while a person's
-// decision is awaited the command prints ur approve <id> for another approval-capable device and exits 1, the action
-// running once it is run again after the approval. §15.8 gives create, group-create with --private and group-add;
+// decision is awaited the command asks for it on its own terminal (approve_here.go) and goes on. Where this computer
+// can't ask, it prints ur approve <id> with where to run it and exits 1, the action running once it is run again. §15.8 gives create, group-create with --private and group-add;
 // the rest of these spellings and flags are proposals until cli/UI.md exists (plan-CORE-cli-ui-missing), as
 // cli/UI.md records. Addresses are printed to the person's own terminal and logged nowhere (I-13).
 //
@@ -405,8 +405,8 @@ func runUrId(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	switch {
 	case options["create"] == true:
 		params.Name = urOptionString(options, "<name>")
-		reply := &urIdReply{}
-		if err := cli.callDaemon(ctx, urMethodIdCreate, params, false, reply); err != nil {
+		reply, err := callUrIdApproved(ctx, cli, urMethodIdCreate, params, false)
+		if err != nil {
 			return err
 		}
 		if err := urIdWaiting(ctx, cli, reply); err != nil {
@@ -431,8 +431,8 @@ func runUrId(ctx context.Context, cli *urCli, options docopt.Opts) error {
 			cli.printf("nothing changed\n")
 			return nil
 		}
-		reply := &urIdReply{}
-		if err := cli.callDaemon(ctx, urMethodIdGroupCreate, params, true, reply); err != nil {
+		reply, err := callUrIdApproved(ctx, cli, urMethodIdGroupCreate, params, true)
+		if err != nil {
 			return err
 		}
 		if err := urIdWaiting(ctx, cli, reply); err != nil {
@@ -455,8 +455,8 @@ func runUrId(ctx context.Context, cli *urCli, options docopt.Opts) error {
 			cli.printf("nothing changed\n")
 			return nil
 		}
-		reply := &urIdReply{}
-		if err := cli.callDaemon(ctx, urMethodIdGroupAdd, params, true, reply); err != nil {
+		reply, err := callUrIdApproved(ctx, cli, urMethodIdGroupAdd, params, true)
+		if err != nil {
 			return err
 		}
 		if err := urIdWaiting(ctx, cli, reply); err != nil {
@@ -499,8 +499,8 @@ func runUrId(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return nil
 	case options["rm"] == true:
 		params.Name = urOptionString(options, "<name>")
-		reply := &urIdReply{}
-		if err := cli.callDaemon(ctx, urMethodIdRemove, params, true, reply); err != nil {
+		reply, err := callUrIdApproved(ctx, cli, urMethodIdRemove, params, true)
+		if err != nil {
 			return err
 		}
 		if err := urIdWaiting(ctx, cli, reply); err != nil {

@@ -109,7 +109,7 @@ func (self *Sidecar) openMemberReplicaWith(ctx context.Context, browserSignIn bo
 	runCtx, cancel := context.WithCancel(ctx)
 	replica := &MemberReplica{ctx: runCtx, hostCtx: ctx, cancel: cancel, running: self, identity: *identity,
 		trustFirstUse: browserSignIn || self.Paired() || self.networkStartAsk() != 0, pageConfigWrites: pageConfigWrites,
-		hostApprovals: !browserSignIn || pageConfigWrites}
+		hostApprovals: memberReplicaHostsApprovals(browserSignIn, pageConfigWrites)}
 	if join != nil {
 		replica.presence = join.presence
 	}
@@ -134,6 +134,11 @@ func (self *Sidecar) openMemberReplicaWith(ctx context.Context, browserSignIn bo
 		replica.Close()
 	}()
 	return replica, nil
+}
+
+// Whether a replica's core hosts its network's approval gate: a native app's and a full page's, which act for their person.
+func memberReplicaHostsApprovals(browserSignIn bool, pageConfigWrites bool) bool {
+	return !browserSignIn || pageConfigWrites
 }
 
 // Closes when the replica retires so callers can stop work tied to its store.

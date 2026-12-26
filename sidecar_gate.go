@@ -283,7 +283,7 @@ func (self *Sidecar) tellAuthorized(kind SidecarActionKind, err error) {
 		self.emitEvent(SidecarEvent{Kind: SidecarEventApprovalPending, ApprovalId: &approvalId})
 	default:
 		if refusal := sidecarRefusalIdOf(err); refusal != "" {
-			self.log.Infof("[approval]an action of kind %d was refused: %s", kind, refusal)
+			loggerOrDefault(self.log).Infof("[approval]an action of kind %d was refused: %s", kind, refusal)
 		}
 	}
 }
