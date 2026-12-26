@@ -78,6 +78,8 @@ ROUTES = [
 ("`POST /account/api-key`", "Network (existing route)", "Gains scopes and expiry", "§7.17"),
 ("`POST /network/enroll`", "Public", "Enroll with an auth key", "§7.17"),
 ("`POST /network/member-invite-accept`", "Public", "Accept an invitation", "§7.17"),
+("`GET /network/member-invites`; `POST /network/member-invite-revoke`", "Network, role-gated", "A Team's open invitations, and taking one back", "§7.17"),
+("`POST /sidecar/waiting-refuse`", "Client", "Refuse a device that waits to be let in", "§7.17"),
 ("`POST /auth/sso-discover`; `GET /auth/sso/callback`", "Public", "SSO discovery and callback", "§7.17"),
 ("`/scim/v2/<network_id>/…`", "Public (SCIM bearer)", "SCIM provisioning, Team v1", "§7.17"),
 ("`POST /oauth/device_authorization`; three new `/oauth/token` grants; `/oauth/authorize` for published origins", "Public", "Device flow for `ur-cli`, token exchange and client credentials; edge login", "§7.17"),
