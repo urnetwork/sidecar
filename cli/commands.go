@@ -172,6 +172,10 @@ type urSettings struct {
 	// goes on with it afterwards.
 	SupportEraseWait     time.Duration
 	SupportEraseInterval time.Duration
+	// How long ur admin team create waits for the payment that the person makes on its page, 30 min, past a bank's own
+	// confirmation, and how long between two looks: 3 s.
+	TeamPaidWait     time.Duration
+	TeamPaidInterval time.Duration
 	// How long ur waits before it asks a second time how much unsaved work this computer keeps: 3 s, past a daemon's
 	// first look into the folders after its start (cmd_threads_unsaved.go).
 	KeptCountRetryWait time.Duration
@@ -223,6 +227,8 @@ func defaultUrSettings() *urSettings {
 		ApprovalSeenInterval:      250 * time.Millisecond,
 		SupportEraseWait:          1 * time.Minute,
 		SupportEraseInterval:      1 * time.Second,
+		TeamPaidWait:              30 * time.Minute,
+		TeamPaidInterval:          3 * time.Second,
 		KeptCountRetryWait:        3 * time.Second,
 		// the daemon's own cap on an events wait, so the two have one default
 		StorageEventsWait: sidecar.DefaultSidecarSettings().LocalSettings.EventWaitTimeout,
