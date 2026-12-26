@@ -387,6 +387,11 @@ func (self *harnessSessionLease) renew() error {
 	operation, cancel := self.operation(self.ctx)
 	defer cancel()
 	next, err := self.vault.write(operation, self.claim, version, self.claims.settings)
+	if errors.Is(err, errSessionClaimStoreAway) && operation.Err() != nil {
+		// the device that holds the store just answered this renewal's read, so it is slow and not away: the term, in
+		// which no other device can take the session, runs on
+		err = errSessionClaimUnanswered
+	}
 	if err != nil {
 		if version == 0 {
 			self.firstClaimFailed(begun, err)
