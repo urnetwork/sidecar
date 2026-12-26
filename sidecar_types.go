@@ -436,6 +436,9 @@ const (
 	SidecarEventMemberRemoved SidecarEventKind = "member_removed"
 	// A peer's key changed.
 	SidecarEventKeyChanged SidecarEventKind = "key_changed"
+	// This device's log holds a new or a revoked approval key (§16.6): what is shown of the keys, and what a card can be
+	// decided with, is read again.
+	SidecarEventPresenceKeys SidecarEventKind = "presence_keys"
 	// Something this sidecar relies on refused or failed its checks, and no finer kind says so.
 	SidecarEventRefused SidecarEventKind = "refused"
 	// An admission under this member that none of its devices signed (§5.6).

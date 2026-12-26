@@ -94,6 +94,11 @@ func (self *testComputeHost) SealActionDetail5(ctx context.Context, clear *proto
 	return NewSealedCanonicalAction5(clear, detail, evsTestRepoKey(evsTestId("compute config repo"), 1), self.networkId, cryptorand.Reader)
 }
 
+// Nothing was filed with a host whose gate the test scripts.
+func (self *testComputeHost) FiledActionDetail5(clear *protocol.CanonicalAction, detail *protocol.CanonicalActionDetail5, runId *Id, agentId *Id) (*StoredCanonicalAction, error) {
+	return nil, nil
+}
+
 // What the gate saw.
 func (self *testComputeHost) authorized() []*SidecarAction {
 	self.stateLock.Lock()
