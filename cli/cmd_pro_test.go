@@ -19,6 +19,7 @@ const (
 	testUrProCancel  = "POST /subscription/cancel"
 	testUrProResume  = "POST /subscription/resume"
 
+	testUrProTeam    = `{"team":true,"subscriptions":[{"market":"stripe","term":"month","seats":5,"renews":true,"period_end_time":"2027-01-26T00:00:00Z"}]}`
 	testUrProNone    = `{"subscriptions":[]}`
 	testUrProRunning = `{"subscriptions":[{"store":"stripe","end_time":"2027-01-26T00:00:00Z","auto_renew":true,"can_cancel":true}]}`
 	testUrProEnding  = `{"subscriptions":[{"store":"stripe","end_time":"2027-01-26T00:00:00Z","auto_renew":false,"cancel_at_period_end":true}]}`
@@ -37,8 +38,9 @@ type testUrProStand struct {
 
 func newTestUrProStand(t *testing.T) *testUrProStand {
 	stand := &testUrProStand{}
-	open, wait := urComputeOpenBrowser, urComputeWait
-	t.Cleanup(func() { urComputeOpenBrowser, urComputeWait = open, wait })
+	open, wait, now := urComputeOpenBrowser, urComputeWait, urComputeNow
+	t.Cleanup(func() { urComputeOpenBrowser, urComputeWait, urComputeNow = open, wait, now })
+	urComputeNow = func() time.Time { return time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC) }
 	urComputeOpenBrowser = func(url string) error {
 		stand.opened = append(stand.opened, url)
 		return nil
@@ -55,10 +57,11 @@ func newTestUrProStand(t *testing.T) *testUrProStand {
 
 func testUrProAnswers() map[string]string {
 	return map[string]string{
-		testUrProDetails: testUrProNone,
-		testUrProPrices:  `{"currency":"usd","monthly_usd":4.99,"yearly_usd":39.99,"yearly_trial_days":14}`,
-		testUrProOpen:    `{"ui_mode":"hosted","checkout_url":"https://checkout.example/c/synthetic","session_id":"cs_synthetic"}`,
-		testUrProReport:  `{"status":"pending"}` + "\n" + `{"status":"credited"}`,
+		testUrProDetails:  testUrProNone,
+		testUrTeamBilling: `{"team":false}`,
+		testUrProPrices:   `{"currency":"usd","monthly_usd":4.99,"yearly_usd":39.99,"yearly_trial_days":14}`,
+		testUrProOpen:     `{"ui_mode":"hosted","checkout_url":"https://checkout.example/c/synthetic","session_id":"cs_synthetic"}`,
+		testUrProReport:   `{"status":"pending"}` + "\n" + `{"status":"credited"}`,
 	}
 }
 
@@ -88,7 +91,8 @@ func TestUrProBuys(t *testing.T) {
 		{name: "Pro in a store", args: []string{"pro", "buy", "monthly"}, yes: "y", exit: urExitFailed, answers: map[string]string{testUrProDetails: testUrProInStore}, says: []string{"paid in the App Store", "nothing was charged"}},
 		{name: "a plan that ends", args: []string{"pro", "buy", "monthly"}, yes: "y", exit: urExitFailed, answers: map[string]string{testUrProDetails: testUrProEnding}, says: []string{"until 2027-01-26 already", "ur pro resume"}},
 		{name: "a payment that failed", args: []string{"pro", "buy", "monthly"}, yes: "y", exit: urExitFailed, answers: map[string]string{testUrProDetails: testUrProPastDue}, says: []string{"didn't go through", "https://pay.example/invoice"}},
-		{name: "a plan that can't be read", args: []string{"pro", "buy", "monthly"}, yes: "y", exit: urExitFailed, answers: map[string]string{testUrProDetails: `403 {"error":"Synthetic no."}`}},
+		{name: "a plan that can't be read", args: []string{"pro", "buy", "monthly"}, yes: "y", exit: urExitFailed, answers: map[string]string{testUrProDetails: `503 {"error":"Synthetic no."}`}},
+		{name: "a network that can't be read", args: []string{"pro", "buy", "monthly"}, yes: "y", exit: urExitFailed, answers: map[string]string{testUrTeamBilling: `503 {"error":"Synthetic no."}`}},
 	})
 	if len(stand.opened) != 0 {
 		t.Errorf("a page opened with nothing to pay on it: %q", stand.opened)
@@ -165,7 +169,9 @@ func TestUrProEndsAndResumes(t *testing.T) {
 		{name: "ended", args: []string{"pro", "end"}, yes: "y", route: testUrProCancel, body: `{"store":"stripe"}`,
 			says: []string{"Cancel at the end of the period? You keep Pro until 2027-01-26.", "Canceled. You keep Pro until 2027-01-26, and your card isn't charged again."}},
 		{name: "no", args: []string{"pro", "end"}, says: []string{"nothing changed"}, never: []string{"Canceled"}},
-		{name: "a failed payment", args: []string{"pro", "end"}, yes: "y", route: testUrProCancel, answers: map[string]string{testUrProDetails: testUrProPastDue}, says: []string{"We'll stop retrying your payment, and Pro ends.", "Canceled."}, never: []string{"You keep Pro"}},
+		{name: "a failed payment", args: []string{"pro", "end"}, yes: "y", route: testUrProCancel,
+			answers: map[string]string{testUrProDetails: testUrProPastDue, testUrProCancel: `{"store":"stripe","end_time":"2026-12-26T00:00:00Z","auto_renew":false}`}, says: []string{"We'll stop retrying your payment, and Pro ends.", "Canceled."}, never: []string{"You keep Pro"}},
+		{name: "a failed payment that came in meanwhile", args: []string{"pro", "end"}, yes: "y", route: testUrProCancel, answers: map[string]string{testUrProDetails: testUrProPastDue}, says: []string{"Canceled. You keep Pro until 2027-01-26"}},
 		{name: "ending already", args: []string{"pro", "end"}, yes: "y", answers: map[string]string{testUrProDetails: testUrProEnding}, says: []string{"Pro ends on 2027-01-26 already."}},
 		{name: "nothing to end", args: []string{"pro", "end"}, yes: "y", exit: urExitFailed, answers: map[string]string{testUrProDetails: testUrProNone}, says: []string{"nothing to end"}},
 		{name: "a store's", args: []string{"pro", "end"}, yes: "y", exit: urExitFailed, answers: map[string]string{testUrProDetails: testUrProInStore}, says: []string{"End it there: https://store.example/subscriptions", "nothing changed"}, never: []string{"Canceled"}},
@@ -210,5 +216,33 @@ func TestUrProIsThePersonsAlone(t *testing.T) {
 				t.Errorf("%v for %s: exit %d, %d calls: %q %q", args, way, exit, len(api.calls), stdout, stderr)
 			}
 		}
+	}
+}
+
+// In a Team ur sells no Pro and renews none, whatever else runs there, and one from before can still be ended. Who may
+// not see the bills reads that, and neither a price nor a page.
+func TestUrProInATeam(t *testing.T) {
+	stand := newTestUrProStand(t)
+	answers := testUrProAnswers()
+	answers[testUrTeamBilling] = testUrProTeam
+	answers[testUrProCancel] = `{"store":"stripe","end_time":"2027-01-26T00:00:00Z","auto_renew":false}`
+	answers[testUrProResume] = `{"store":"stripe","end_time":"2027-01-26T00:00:00Z","auto_renew":true}`
+	changes := []string{testUrProOpen, testUrProCancel, testUrProResume}
+	runTestUrAccess(t, changes, answers, nil, []*testUrAccessCase{
+		{name: "no Pro is sold", args: []string{"pro", "buy", "monthly"}, yes: "y", exit: urExitFailed, says: []string{"dana-net is a Team, and its plan takes the place of Pro.", "ur admin team buy", "Nothing was charged"}, never: []string{"$", "Open the payment page"}},
+		{name: "the plan is the Team's", args: []string{"pro"}, says: []string{"dana-net is a Team, with a plan of its own: ur admin team shows it."}, never: []string{"$", "ur pro buy"}},
+		{name: "a Pro from before is shown", args: []string{"pro"}, answers: map[string]string{testUrProDetails: testUrProRunning}, says: []string{"It renews on 2027-01-26", "is a Team"}},
+		{name: "a Pro from before ends", args: []string{"pro", "end"}, yes: "y", route: testUrProCancel, answers: map[string]string{testUrProDetails: testUrProRunning}, says: []string{"Canceled."}},
+		{name: "and isn't renewed", args: []string{"pro", "resume"}, yes: "y", exit: urExitFailed, answers: map[string]string{testUrProDetails: testUrProEnding}, says: []string{"isn't renewed beside it"}},
+	})
+	no := `403 {"error":"Your role in this network does not permit this route."}`
+	answers[testUrTeamBilling], answers[testUrProDetails] = no, no
+	for _, args := range [][]string{{"pro"}, {"pro", "buy", "monthly"}, {"pro", "end"}, {"pro", "resume"}} {
+		runTestUrAccess(t, changes, answers, nil, []*testUrAccessCase{
+			{name: strings.Join(args, " ") + " without the role", args: args, yes: "y", exit: urExitFailed, says: []string{"only an Owner or a Billing admin of this network"}, never: []string{"$", "Open the payment page"}},
+		})
+	}
+	if len(stand.opened) != 0 {
+		t.Errorf("opened %q", stand.opened)
 	}
 }

@@ -15,6 +15,9 @@
 // The server takes these acts from a person's own sign-in, which ur asks for on the terminal and keeps for the one
 // command alone (person_sign_in.go), so no script and no agent's program buys or ends a plan. A plan from an app store is
 // ended in that store, which ur names.
+//
+// A Team has a plan of its own (ur admin team): in a Team ur sells no Pro and renews none, and says so. One that still
+// runs beside it from before can be ended. Whoever the Team lets see no bills hears that, and no price and no page.
 
 package cli
 
@@ -131,7 +134,7 @@ func readUrProPlans(ctx context.Context, person *urPersonSignIn) ([]*urProPlan, 
 		Subscriptions []*urProPlan `json:"subscriptions"`
 	}{}
 	if err := person.send(ctx, http.MethodGet, "/subscription/details", nil, answer); err != nil {
-		return nil, err
+		return nil, urProRoleRefusal(err)
 	}
 	plans := []*urProPlan{}
 	for _, plan := range answer.Subscriptions {
@@ -216,6 +219,24 @@ func runUrPro(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	return runUrAsPerson(ctx, cli, why, urOptionString(options, "--network"), run)
 }
 
+// The server's no to a role that sees no bills, as a member of a Team may have.
+func urProRoleRefusal(err error) error {
+	var refused *urPersonApiError
+	if errors.As(err, &refused) && refused.status == http.StatusForbidden {
+		return errors.New("only an Owner or a Billing admin of this network can see and change what it pays. Nothing changed")
+	}
+	return err
+}
+
+// Whether the network is a Team, whose plan is another than Pro.
+func readUrProTeam(ctx context.Context, person *urPersonSignIn) (bool, error) {
+	billing := &urAdminTeamBilling{}
+	if err := person.send(ctx, http.MethodGet, urAdminTeamBillingPath, nil, billing); err != nil {
+		return false, urProRoleRefusal(err)
+	}
+	return billing.Team, nil
+}
+
 // The plans that run, or what Pro costs where none does.
 func runUrProShow(ctx context.Context, cli *urCli, person *urPersonSignIn) error {
 	plans, err := readUrProPlans(ctx, person)
@@ -224,6 +245,14 @@ func runUrProShow(ctx context.Context, cli *urCli, person *urPersonSignIn) error
 	}
 	for _, plan := range plans {
 		plan.print(cli)
+	}
+	team, err := readUrProTeam(ctx, person)
+	if err != nil {
+		return err
+	}
+	if team {
+		cli.printf("%s is a Team, with a plan of its own: ur admin team shows it.\n", person.name())
+		return nil
 	}
 	if len(plans) != 0 {
 		return nil
@@ -268,6 +297,12 @@ func urProRefusal(code string, message string) error {
 
 // Shows the price, asks, opens the card company's page and waits for the server's word: see the file header.
 func runUrProBuy(ctx context.Context, cli *urCli, person *urPersonSignIn, yearly bool) error {
+	switch team, err := readUrProTeam(ctx, person); {
+	case err != nil:
+		return err
+	case team:
+		return fmt.Errorf("%s is a Team, and its plan takes the place of Pro. ur admin team shows it, and ur admin team buy gets it. Nothing was charged", person.name())
+	}
 	plans, err := readUrProPlans(ctx, person)
 	if err != nil {
 		return err
@@ -456,12 +491,13 @@ func runUrProEnd(ctx context.Context, cli *urCli, person *urPersonSignIn) error 
 	if err != nil {
 		return err
 	}
-	if card.PastDue {
-		cli.printf("Canceled. Your card isn't charged again, and Pro ends.\n")
-		return nil
-	}
 	if change.EndTime != nil {
 		card.EndTime = *change.EndTime
+	}
+	if !urComputeNow().Before(card.EndTime) {
+		// the server ends a plan at once whose payment failed: its period was never paid
+		cli.printf("Canceled. Your card isn't charged again, and Pro ends.\n")
+		return nil
 	}
 	cli.printf("Canceled. You keep Pro until %s, and your card isn't charged again. ur pro resume takes this back until then.\n", card.until())
 	return nil
@@ -480,6 +516,12 @@ func runUrProResume(ctx context.Context, cli *urCli, person *urPersonSignIn) err
 	case !card.CancelAtPeriodEnd:
 		card.print(cli)
 		return nil
+	}
+	switch team, err := readUrProTeam(ctx, person); {
+	case err != nil:
+		return err
+	case team:
+		return fmt.Errorf("%s is a Team, and its plan takes the place of Pro, so Pro isn't renewed beside it. Nothing changed", person.name())
 	}
 	if confirmed, err := person.confirm(cli, fmt.Sprintf("Renew Pro again? Your card is charged on %s and then every period.", card.until())); err != nil || !confirmed {
 		return err
