@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http
 
 // The raises a person approved, as this device's own check takes them (DESIGN-COMPUTE §16.3, §16.4).
 //

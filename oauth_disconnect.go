@@ -465,11 +465,17 @@ type ConnectionReplaceOffer struct {
 	// Where the person removes the app at a provider that ends no single token; read as the offers are listed, and kept
 	// empty.
 	Pages []*ServiceRevocationPage `json:"pages,omitempty"`
+	// The service's name, empty where the policy lists it no more, and whether Begin can sign in again on this device; read
+	// as the offers are listed, and kept empty and false.
+	ServiceName string `json:"service_name,omitempty"`
+	Here        bool   `json:"here,omitempty"`
 }
 
 // What a ConnectionReplace is built on, each read at use.
 type connectionReplaceArgs struct {
-	Client   func() (*ConnectionClient, error)
+	Client func() (*ConnectionClient, error)
+	// The member's calendar links; nil offers none.
+	Links    func() (ConnectionCalendarLinks, error)
 	Notes    *connectionNotes
 	Settings *OauthSettings
 	Clock    Clock
@@ -479,6 +485,7 @@ type connectionReplaceArgs struct {
 // The offers and the person's Replace on one device: see the file header.
 type ConnectionReplace struct {
 	client   func() (*ConnectionClient, error)
+	links    func() (ConnectionCalendarLinks, error)
 	notes    *connectionNotes
 	settings *OauthSettings
 	clock    Clock
@@ -497,7 +504,7 @@ func newConnectionReplace(args *connectionReplaceArgs) (*ConnectionReplace, erro
 	if log == nil {
 		log = NewNoopLogger()
 	}
-	return &ConnectionReplace{client: args.Client, notes: args.Notes, settings: args.Settings, clock: clockOrReal(args.Clock), log: log}, nil
+	return &ConnectionReplace{client: args.Client, links: args.Links, notes: args.Notes, settings: args.Settings, clock: clockOrReal(args.Clock), log: log}, nil
 }
 
 // The name an offer is kept under.
@@ -587,6 +594,10 @@ func (self *ConnectionReplace) Offers(ctx context.Context) ([]*ConnectionReplace
 	if err != nil {
 		return nil, err
 	}
+	me, _, err := store.member(false)
+	if err != nil {
+		return nil, err
+	}
 	self.changeLock.Lock()
 	defer self.changeLock.Unlock()
 	names, err := self.notes.names(connectionOfferPrefix)
@@ -621,6 +632,10 @@ func (self *ConnectionReplace) Offers(ctx context.Context) ([]*ConnectionReplace
 		}
 		offer.Renewed = connectionOfferRenewed(offer, connection)
 		offer.Pages = connectionRevokePages(definition)
+		offer.Here = connectionReplacedHere(connection, definition, me.Platform)
+		if definition != nil {
+			offer.ServiceName = definition.Name
+		}
 		offers = append(offers, offer)
 	}
 	slices.SortStableFunc(offers, func(a *ConnectionReplaceOffer, b *ConnectionReplaceOffer) int {
@@ -632,23 +647,25 @@ func (self *ConnectionReplace) Offers(ctx context.Context) ([]*ConnectionReplace
 	return offers, nil
 }
 
-// Drops every offer of repoId's connection.
+// Drops every offer of repoId's connection or calendar.
 func (self *ConnectionReplace) drop(repoId Id) error {
 	self.changeLock.Lock()
 	defer self.changeLock.Unlock()
-	names, err := self.notes.names(connectionOfferPrefix + repoId.String() + "-")
-	if err != nil {
-		return err
-	}
-	for _, name := range names {
-		if err := self.notes.remove(name); err != nil {
+	for _, prefix := range []string{connectionOfferPrefix, calendarOfferPrefix} {
+		names, err := self.notes.names(prefix + repoId.String() + "-")
+		if err != nil {
 			return err
+		}
+		for _, name := range names {
+			if err := self.notes.remove(name); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
 }
 
-// The person's answer that repoId's connection need not be replaced: its offers go from this device.
+// The person's answer that repoId's connection or calendar need not be replaced: its offers go from this device.
 func (self *ConnectionReplace) Dismiss(ctx context.Context, origin SidecarActOrigin, repoId Id) error {
 	if origin != SidecarActConfirmed {
 		return ErrConnectRefused
@@ -661,6 +678,8 @@ type ConnectionReplaceArgs struct {
 	// The person's confirmation of the act: SidecarActConfirmed alone.
 	Origin SidecarActOrigin
 	RepoId Id
+	// The member the app is signed in as (ConnectArgs.MemberId): another's device ends and begins nothing. Nil names none.
+	MemberId *Id
 	// Android: the definition's private-use scheme in place of its App Link (ConnectArgs.AndroidScheme).
 	AndroidScheme bool
 }
@@ -691,6 +710,9 @@ func (self *ConnectionReplace) Begin(ctx context.Context, args *ConnectionReplac
 	connector := client.connector
 	store, err := connector.store()
 	if err != nil {
+		return nil, err
+	}
+	if err := connector.forMember(args.Origin, store, args.MemberId); err != nil {
 		return nil, err
 	}
 	me, memberId, err := connector.who(args.Origin, store)
@@ -748,7 +770,7 @@ func (self *ConnectionReplace) Begin(ctx context.Context, args *ConnectionReplac
 	if token == nil {
 		return nil, serviceRefusal(ServiceCodeConnectOnDevice, nil, "this device's platform holds no token of the connection: replace it on a device whose platform does, or make it usable here")
 	}
-	flow, err := connector.Begin(ctx, &ConnectArgs{Origin: args.Origin, Purpose: ConnectPurposeReplace, RepoId: args.RepoId, AndroidScheme: args.AndroidScheme})
+	flow, err := connector.Begin(ctx, &ConnectArgs{Origin: args.Origin, Purpose: ConnectPurposeReplace, RepoId: args.RepoId, MemberId: args.MemberId, AndroidScheme: args.AndroidScheme})
 	if err != nil {
 		return nil, err
 	}

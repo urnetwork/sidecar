@@ -26613,6 +26613,14 @@ an act of the page  something pressed on ur.io's own screens that needs the pass
                     may refuse a request and a new device by itself, but dismissing a warning (a new device's alarm, a
                     recovery) takes the person's press in the sheet too, so that no page hides one. A page that
                     doesn't show the sheet within ten seconds has the act end unsigned
+a recovery          its alarms are decided on ur.io as on any app, by whom §7.9 lets, and a person who may not stop one is
+                    offered nothing. Stopping one takes the passkey where the log asks for it and none in a browser that
+                    holds none, since stopping protects. Letting one on, by the signature under the new device's admission
+                    or by putting the alarm away, takes the passkey always: a browser without one can only stop it. The
+                    sheet says whose recovery it is, since when, from when its device gets in, and what becomes of it if
+                    nobody does anything (sidecar's page_approval_recovery.go)
+a copied secret     taken off the clipboard a minute later. Firefox and Safari let no page write there without a press, so
+                    there the sheet says that the copy is still there, and the next press in it takes it off
 making a passkey    always in a window of the key origin's own. The new key is used once there before it counts, and a key
                     that this browser had confirms the new one
 its own window      ends with the frame: once ur.io's page takes the frame away, leaves or reloads, what stands in the window

@@ -174,7 +174,6 @@ const (
 	quotaLimitKeyErasurePushesPerMin    = "evs_erasure_pushes_per_min"
 	quotaLimitKeyDropsPerDay            = "evs_drops_per_day"
 	quotaLimitKeyDropPreviewsPerDay     = "evs_drop_previews_per_day"
-	quotaLimitKeyDropUploadBytesPerDay  = "evs_drop_upload_bytes_per_day"
 	quotaLimitKeyReadReceiptsPerRepoDay = "evs_read_receipts_per_repo_day"
 
 	// The top tier, which no purchase lifts.

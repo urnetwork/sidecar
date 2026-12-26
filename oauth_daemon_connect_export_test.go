@@ -22,6 +22,9 @@ func (self *ConnectDeviceForTest) Daemon(t *testing.T) *ConnectDaemonForTest {
 		newSidecarComputeRegistration(connectComponentName, func(*Sidecar) (*connectComponent, error) {
 			return &connectComponent{connector: self.Connector, client: self.Client, authorizer: &connectAuthorizerHolder{}}, nil
 		}, nil),
+		newSidecarComputeRegistration(connectionLifecycleComponentName, func(*Sidecar) (*connectionLifecycle, error) {
+			return self.Lifecycle().lifecycle, nil
+		}, nil),
 	}))
 	return startTestConnectDaemon(t, core, DaemonConnectionMethods())
 }

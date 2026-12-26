@@ -31,7 +31,7 @@ func newTestShareRenewalNet(t *testing.T) *testShareRenewalNet {
 	net := &testShareRenewalNet{testBridgeLedgerNet: newTestBridgeLedgerNet(t), keys: newTestBridgeShareKeys(t), shareId: testConfigId("a renewed share")}
 	net.holder = net.admitMemberDevice("the share's holder")
 	net.administered(net.holder.memberId)
-	for index, prefix := range []*bridge.BridgeIpv4Prefix{testBridgePrefix(100, 80, 200, 0, 24), testBridgePrefix(100, 80, 201, 0, 32)} {
+	for index, prefix := range []*bridge.BridgeIpv4Prefix{testBridgePrefix(100, 80, 200, 0, 24), testBridgePrefix(100, 80, 201, 1, 32)} {
 		net.mustPost(net.holder, bridge.SignedType_SIGNED_BRIDGE_ALIAS, net.bridgeAliasAt(testBridgeShareAliasBody("a renewed share", uint32(index), prefix), 1))
 	}
 	if reached := net.foldLedger(net.n, nil); reached == 0 {
@@ -226,8 +226,15 @@ func TestAShareRenewalIsItsHoldersWhoIsAnAdminNow(t *testing.T) {
 	}
 	// two devices filed its addresses, so neither took it alone
 	two := newTestShareRenewalNet(t)
-	two.mustPost(two.owner, bridge.SignedType_SIGNED_BRIDGE_ALIAS, two.bridgeAliasAt(testBridgeShareAliasBody("a renewed share", 2, testBridgePrefix(100, 80, 202, 0, 32)), 1))
+	two.mustPost(two.owner, bridge.SignedType_SIGNED_BRIDGE_ALIAS, two.bridgeAliasAt(testBridgeShareAliasBody("a renewed share", 2, testBridgePrefix(100, 80, 202, 1, 32)), 1))
 	two.foldLedger(two.n, nil)
+	filed := map[Id]int{}
+	for _, alias := range two.ledgerOf(two.log).Aliases() {
+		filed[alias.Signer] += 1
+	}
+	if filed[two.holder.sidecarId] != 2 || filed[two.owner.sidecarId] != 1 {
+		t.Fatalf("the aliases in force by device: %v", filed)
+	}
 	two.previous = two.with(two.heads[two.log.State().Base().GetConfigVersion()], path(two), two.signer(3))
 	for _, signer := range []testConfigDevice{two.holder, two.owner} {
 		if err := two.judge(signer.sidecarId, two.renewal(), two.with(two.previous, path(two), two.signer(4))); !errors.Is(err, ErrConfigShareRenewal) {
