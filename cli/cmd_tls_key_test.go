@@ -1,5 +1,5 @@
 // ur tls key rotate: a yes on the terminal reaches the daemon's method with what the person said of the old key, a no
-// reaches nothing, and the method is a confirmed one that only a target hosting Sidecars has.
+// reaches nothing, a device that serves no certificate hears of no old one, and the method is a confirmed one that only a target hosting Sidecars has.
 
 package main
 
@@ -19,18 +19,23 @@ func TestUrTlsKeyRotateAsksThenRotates(t *testing.T) {
 		answer    string
 		callCount int
 		suspected bool
+		serving   bool
 		want      string
+		unwanted  string
 	}{
-		{args: []string{"ur", "tls", "key", "rotate"}, answer: "yes", callCount: 1, want: "a new TLS key is set"},
-		{args: []string{"ur", "tls", "key", "rotate", "--suspected"}, answer: "yes", callCount: 1, suspected: true, want: "the old key's certificates are revoked then"},
+		{args: []string{"ur", "tls", "key", "rotate"}, answer: "yes", callCount: 1, serving: true, want: "a new TLS key is set: the old one serves until the new one's certificate is installed"},
+		{args: []string{"ur", "tls", "key", "rotate"}, answer: "yes", callCount: 1, want: "a new TLS key is set: this device serves no certificate now", unwanted: "the old one serves"},
+		{args: []string{"ur", "tls", "key", "rotate", "--suspected"}, answer: "yes", callCount: 1, suspected: true, want: "a new TLS key is set: this device serves no certificate now", unwanted: "revoked then"},
+		{args: []string{"ur", "tls", "key", "rotate", "--suspected"}, answer: "yes", callCount: 1, suspected: true, serving: true, want: "the old key's certificates are revoked then"},
 		{args: []string{"ur", "tls", "key", "rotate"}, answer: "n", want: "nothing changed"},
 	} {
 		daemon := &testUrBridgeDaemon{}
 		cli, out, _ := startTestUrSocketCli(t, daemon.method(urMethodTlsKeyRotate, true, func(callCount int) (any, error) {
-			return &urTlsKeyRotateReply{}, nil
+			return &urTlsKeyRotateReply{Serving: step.serving}, nil
 		}))
 		cli.openTty = func() (urTty, error) { return &testTty{lines: []string{step.answer}}, nil }
-		if code := cli.main(context.Background(), step.args); code != urExitOk || !strings.Contains(out.String(), step.want) {
+		if code := cli.main(context.Background(), step.args); code != urExitOk || !strings.Contains(out.String(), step.want) ||
+			step.unwanted != "" && strings.Contains(out.String(), step.unwanted) {
 			t.Fatalf("%v answered %q: exit %d, %s", step.args, step.answer, code, out.String())
 		}
 		calls, confirmed := daemon.calls()
