@@ -94,8 +94,21 @@ func TestHarnessHostsEveryEngineCallIsAdmitted(t *testing.T) {
 			_, err := agent.advisoryCall(t.Context(), "Grade the result.", local, harnessAdvisoryJudge)
 			return err
 		},
+		"summary": func() error {
+			_, err := agent.advisoryCall(t.Context(), "Sum up the work.", local, harnessAdvisorySummary)
+			return err
+		},
+		"summary beside a turn": func() error {
+			_, err := agent.advisoryFrom(t.Context(), "Sum up the work.", local, harnessAdvisorySummary, agent.leafNodeId, agent.systemNodeId, nil, newInferCacheLead())
+			return err
+		},
 	}
 	for name, call := range calls {
+		// a lease could wait for the very turn the summary is prepared beside, so that one has its place at the engine alone
+		places := 1
+		if name == "summary beside a turn" {
+			places = 0
+		}
 		for _, later := range []bool{false, true} {
 			sample := testHarnessHostSample(world.clock, Id{1})
 			pool := testHarnessHostPool(t, world.clock, &sample).hosts
@@ -115,7 +128,7 @@ func TestHarnessHostsEveryEngineCallIsAdmitted(t *testing.T) {
 				func() {
 					pool.stateLock.Lock()
 					defer pool.stateLock.Unlock()
-					if len(host.active) != 1 {
+					if len(host.active) != places {
 						t.Errorf("a %s with later %t holds %d places", name, later, len(host.active))
 					}
 					for lease := range host.active {
@@ -134,7 +147,7 @@ func TestHarnessHostsEveryEngineCallIsAdmitted(t *testing.T) {
 			if len(host.active) != 0 {
 				t.Errorf("a finished %s keeps %d places", name, len(host.active))
 			}
-			if measured := host.sample.FirstToken != 0; measured == later {
+			if measured := host.sample.FirstToken != 0; measured != (places == 1 && !later) {
 				t.Errorf("a %s with later %t measured the first pass's first token %t", name, later, measured)
 			}
 			pool.stateLock.Unlock()
