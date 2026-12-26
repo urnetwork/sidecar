@@ -7,9 +7,12 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"net/url"
 	"slices"
 	"testing"
 	"testing/synctest"
@@ -351,5 +354,180 @@ func TestMailBlockSharesOnlyARepoThatReads(t *testing.T) {
 		if !slices.Equal(steps, row.want) {
 			t.Errorf("%s: the steps were %v, not %v", row.what, steps, row.want)
 		}
+	}
+}
+
+// api's token exchange, which grants what is asked, and gkm's answer of one device's ReaderKey.
+type testMailBlockReaderKeys struct {
+	readerKey *bridge.Signed
+}
+
+// See http.RoundTripper.
+func (self *testMailBlockReaderKeys) RoundTrip(request *http.Request) (*http.Response, error) {
+	body := []byte{}
+	if request.Body != nil {
+		defer request.Body.Close()
+		var err error
+		if body, err = io.ReadAll(request.Body); err != nil {
+			return nil, err
+		}
+	}
+	if request.URL.Host == "auth.example" {
+		form, err := url.ParseQuery(string(body))
+		if err != nil {
+			return nil, err
+		}
+		return syntheticResponse(request, http.StatusOK, fmt.Sprintf(`{"access_token":"synthetic-reader-token","expires_in":900,"scope":%q}`, form.Get("scope")), nil), nil
+	}
+	if request.URL.Path != "/gkm/reader-keys" {
+		return nil, fmt.Errorf("synthetic: no answer to %s", request.URL)
+	}
+	reply, err := proto.Marshal(&protocol.GkmReaderKeysReply{ReaderKeys: []*bridge.Signed{self.readerKey}})
+	if err != nil {
+		return nil, err
+	}
+	return syntheticResponse(request, http.StatusOK, string(reply), nil), nil
+}
+
+// The running device of world's client: evs's client is its evs, gkm serves its own ReaderKey, and its verified state
+// holds its identity key.
+func newTestMailBlockPublisher(t *testing.T, world *mailClientTestWorld, evs *EvsClient) *Sidecar {
+	t.Helper()
+	now := world.client.clock.Now()
+	clock := newGkmTestClock()
+	clock.current = now
+	signer := newGkmTestSigner("the receiver")
+	signer.sidecarId = world.device
+	readerKey, _, err := NewGkmReaderKey(signer.sidecarId, now, now.Add(GkmReaderKeyLifetime), signer.sign)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings := validSidecarSettings()
+	settings.Clock = clock
+	device := newSidecarBase(nil, settings)
+	api, err := newSidecarApi(settings, &testMailBlockReaderKeys{readerKey: readerKey}, testApiClock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	api.SetByJwt(testByJwt)
+	installTestDpopSigner(t, api)
+	networkId := testNetworkId
+	device.sidecarApi, device.networkId = api, &networkId
+	device.identity = &SidecarIdentity{NetworkId: networkId, SidecarId: world.device}
+	device.applyTransition(sidecarTransition{to: SidecarStateUnenrolled})
+	device.applyTransition(sidecarTransition{to: SidecarStateOffline, generation: 1})
+	log := &ConfigLog{}
+	log.state.Store(&ConfigState{genesis: &bridge.Genesis{OwnerSidecarId: world.device.Bytes(), OwnerIdentityPublicKey: signer.publicKey()}})
+	config := &ConfigClient{args: &ConfigClientArgs{NetworkId: networkId}, cancel: func() {}}
+	config.configLog.Store(log)
+	device.configFollower.Store(&SidecarConfigFollower{state: NewMonitorValue(SidecarConfigFollowerStanding), client: config, cancel: func() {}})
+	device.leg = &sidecarConnectLeg{sidecar: device, components: []SidecarComponent{&EvsComponent{client: evs}}}
+	return device
+}
+
+// A pass read the decisions, and then Dana's Done on another device published the set with the sender she blocked. The
+// pass takes the decisions again once it has the set's version, finds that set to be the one it would write and leaves
+// it: its own, of the older decisions, let the blocked sender's mail in until a later pass.
+func TestMailBlockPassLeavesTheSetOfANewerChoice(t *testing.T) {
+	world, _, _ := newTestMailUnsubscribeWorld(t, testMailUnsubscribeDefault())
+	ctx, client := t.Context(), world.client
+	batch, err := client.GetBlockBatch(ctx)
+	if err != nil || len(batch.Cards) != 1 {
+		t.Fatalf("batch %+v, %v", batch, err)
+	}
+	stale, err := client.blockBook(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.DecideBlock(ctx, batch.Cards[0].Key, "block"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.FinishBlockBatch(ctx); err != nil {
+		t.Fatal(err)
+	}
+	book, err := client.blockBook(ctx)
+	if err != nil || len(book.blocks()) != 1 || len(stale.blocks()) != 0 {
+		t.Fatalf("the pass read %d blocks before the choice: %v", len(stale.blocks()), err)
+	}
+
+	// the set's repo stands at evs and in the network's log
+	writer, _, _ := newEvsTestDropPusher(t)
+	repoId := writer.world.repoId
+	writer.world.config.repo.Kind, writer.world.config.repo.OwnerMemberId = protocol.RepoKind_REPO_KIND_SECRET, world.member.Bytes()
+	writer.server.know(mailBlockFile)
+	if err := world.repos.file(world.device, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
+		RepoId: repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_SECRET,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	engine := NewAclEngine(world.device, nil, nil, nil)
+	if err := engine.Install(world.repos.state(), nil); err != nil {
+		t.Fatal(err)
+	}
+	device := newTestMailBlockPublisher(t, world, writer.test.client)
+	binding, _, err := client.bound()
+	if err != nil {
+		t.Fatal(err)
+	}
+	copied := *binding
+	copied.Engine, copied.Evs = engine, writer.test.client
+	copied.Config = func() (*ConfigState, error) { return device.ConfigFollower().Client().State(), nil }
+	copied.FileStatement = func(ctx context.Context, signedType bridge.SignedType, body proto.Message) error {
+		return fmt.Errorf("synthetic: a %s with every receiver a device of the owner's", signedType)
+	}
+	client.Bind(&copied)
+	client.stateLock.Lock()
+	client.sidecar = device
+	client.storageStateOverride = func() *SidecarStorageState {
+		return &SidecarStorageState{Mode: string(StorageModeNetwork), HolderId: &world.device}
+	}
+	client.stateLock.Unlock()
+
+	// the set that her Done left there, by its mark, and not yet its receipt
+	publication, err := book.vault.blockPublication(ctx, false)
+	if err != nil || publication == nil {
+		t.Fatalf("no receipt: %v", err)
+	}
+	publication.Repo, publication.MarkKey = repoId, bytes.Repeat([]byte{7}, mailBlockKeySize)
+	if err := publication.save(ctx, book.vault); err != nil {
+		t.Fatal(err)
+	}
+	key, err := book.vault.blockKey(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealer, err := newSidecarDeviceSealer(device)
+	if err != nil {
+		t.Fatal(err)
+	}
+	readers, err := mailBlockReaders(ctx, sealer, repoId, []Id{world.device}, client.clock.Now())
+	if err != nil || len(readers) != 1 {
+		t.Fatalf("%d readers: %v", len(readers), err)
+	}
+	newer, err := json.Marshal(mailBlockEnvelope{Mark: mailBlockMark(publication.MarkKey, mailBlockDigest(key, book.blocks(), readers))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := deviceSealSidecarStore{sidecar: device}
+	if err := store.write(ctx, repoId, []*deviceSealWrite{{Path: mailBlockFile, Content: newer, Versionless: true}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	stands, err := store.readFile(ctx, repoId, mailBlockFile, client.settings.Vault.blockSettings().FileMaxByteCount)
+	if err != nil || stands == nil {
+		t.Fatalf("the newer set reads %+v: %v", stands, err)
+	}
+
+	if err := client.publishMailBlocksOnce(ctx, stale); err != nil {
+		t.Errorf("the pass ended with %v", err)
+	}
+	after, err := store.readFile(ctx, repoId, mailBlockFile, client.settings.Vault.blockSettings().FileMaxByteCount)
+	if err != nil || after == nil {
+		t.Fatalf("after the pass the set reads %+v: %v", after, err)
+	}
+	if !bytes.Equal(after.Content, newer) || after.Version != stands.Version {
+		t.Errorf("the pass wrote its older set over the newer: version %d after %d", after.Version, stands.Version)
+	}
+	if receipt, err := book.vault.blockPublication(ctx, false); err != nil || receipt.Version != stands.Version {
+		t.Errorf("the receipt is %+v, not of version %d: %v", receipt, stands.Version, err)
 	}
 }
