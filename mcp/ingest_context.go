@@ -503,9 +503,8 @@ func (self *Ingest) captureScanResultWithLock(ctx context.Context, run *ingestRu
 		if change.BeforeKnown && change.Before != nil {
 			row.BeforeSha256 = self.sealedBefore(ctx, point, redactor, change)
 		}
-		if len(matches) != 0 {
-			self.noteListedFileWithLock(run, redactor, change)
-		}
+		// whatever was redacted: a listed value the person has not answered for, or keeps, is sealed as written
+		self.noteListedFileWithLock(run, redactor, change)
 		if point != nil && afterSha256 != nil {
 			point.noteSealedAfter(change.Path, scan.ToSeq, change.After, afterSha256)
 		}

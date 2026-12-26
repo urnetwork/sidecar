@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
@@ -127,6 +128,77 @@ func TestScrubAttachedSessionNamesAKeptValuesReader(t *testing.T) {
 	for index, sent := range entry.SentTo {
 		if sent.Kind != sidecar.RedactionSentToHarness || sent.Model != "Claude Code" || sent.RunId == nil || *sent.RunId != runIds[index] {
 			t.Errorf("session %d's read is noted as %+v", index+1, sent)
+		}
+	}
+}
+
+// A token the person has not answered for, or has kept, is sealed as written in all the session's capture writes, and each
+// place it went to is named on it all the same: the harness's own model, the push of its commit, what the vendor syncs and
+// their feedback.
+func TestScrubAttachedSessionNamesWhereAValueSealedAsWrittenWent(t *testing.T) {
+	// a format the person is asked about, where ur's own, as ingestTestSecret has, is redacted with no question
+	token := "ghp_" + strings.Repeat("a1B2c3D4e", 4)
+	for _, state := range []sidecar.RedactionState{sidecar.RedactionStateAsked, sidecar.RedactionStateKept} {
+		restoreEnv := newRestoreTestEnv(t)
+		env := newIngestTestEnv(t)
+		env.cwd = restoreEnv.dir
+		env.restore = NewRestorePoints(&RestorePointsArgs{Clock: env.clock, Ingest: env.server.settings.Ingest})
+		env.install()
+		list, err := sidecar.NewRedactionList(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		env.redactor.SetList(list, func() bool { return true })
+		harness := env.harnessIn(sidecartest.FakeHarnessClaudeCode)
+		harness.SessionStart("s1", "startup")
+		runId := env.runOf("claude", "s1")
+		hook := func(event string, fields map[string]any) {
+			t.Helper()
+			if err := harness.Hook(harness.Payload("s1", event, fields)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		shell := func(command, printed string) {
+			t.Helper()
+			hook("PostToolUse", map[string]any{"tool_name": "Bash", "tool_use_id": "toolu_" + sidecar.NewId().String(), "tool_input": map[string]any{"command": command},
+				"tool_response": map[string]any{"stdout": "", "stderr": printed, "interrupted": false}})
+		}
+		hook("UserPromptSubmit", map[string]any{"prompt": "deploy with " + token})
+		if state == sidecar.RedactionStateKept {
+			if _, err := list.Decide([]*sidecar.RedactionDecision{{EntryId: ingestSentEntry(t, list).Id, Answer: sidecar.RedactionAnswerKeep}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		text := "deploy_with: " + token + "\n"
+		input := map[string]any{"file_path": filepath.Join(env.cwd, "committed.txt"), "content": text}
+		harness.ToolCall("s1", true, "Write", input)
+		restoreEnv.write("committed.txt", text)
+		harness.ToolCall("s1", false, "Write", input)
+		if !slices.ContainsFunc(env.writer.of(sidecar.RecordKindBlob), func(draft *sidecar.RecordDraft) bool {
+			body, ok := draft.Body.(*protocol.BlobBody)
+			return ok && string(body.Content) == text && !body.Redacted
+		}) {
+			t.Fatalf("%s: the file is not sealed as written", state)
+		}
+		restoreEnv.git("commit", "-q", "-a", "-m", "second")
+		shell("git commit -a -m second", "")
+		shell("git push origin main", "To https://git.example/acme/app.git\n   3f4e5a6..8a2b9c0  main -> main\n")
+		env.writeTranscript("s1", "{\"type\":\"system\",\"subtype\":\"bridge_status\",\"content\":\"on\"}\n"+
+			"{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"<command-name>/feedback</command-name>\"}}\n")
+		hook("Stop", nil)
+
+		entry := ingestSentEntry(t, list)
+		went := []string{}
+		for _, sent := range entry.SentTo {
+			if sent.RunId == nil || *sent.RunId != runId || sent.AtMs == 0 {
+				t.Errorf("%s: sent by no run: %+v", state, sent)
+			}
+			went = append(went, sent.Kind+" "+sent.Provider)
+		}
+		slices.Sort(went)
+		if want := []string{"feedback Anthropic", "harness Anthropic", "push git.example/acme/app", "synced Anthropic"}; entry.State != state || !slices.Equal(went, want) {
+			t.Errorf("the token, %s where it should be %s, went to %q, not to %q", entry.State, state, went, want)
 		}
 	}
 }
