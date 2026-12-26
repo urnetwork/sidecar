@@ -355,6 +355,8 @@ func TestUnlockTakesNothingThatLasts(t *testing.T) {
 	}
 	// an address of the person's own
 	newTestUnlockWorld(t).checkUnlock(buildTestAction(t, &protocol.CanonicalAction{Kind: uint32(SidecarActionAliasCreate), Alias: "billing"}), nil, false)
+	newTestUnlockWorld(t).checkUnlock(buildTestAction(t, testCategoryAction("github.com", "")), nil, false)
+	newTestUnlockWorld(t).checkUnlock(buildTestAction(t, testCategoryAction("", "otter-4821")), nil, false)
 	newTestUnlockWorld(t).checkUnlock(buildTestAction(t, template), nil, true)
 	newTestUnlockWorld(t).checkUnlock(buildTestAction(t, template), func(request *protocol.ApprovalRequest) { request.Version, request.Uses = 2, 3 }, true)
 }
@@ -606,22 +608,25 @@ func TestUnlockActSaysWhatIsDone(t *testing.T) {
 		return &protocol.CanonicalAction{Kind: uint32(SidecarActionMail), Recipients: recipients, Preview: "an agent's words"}
 	}
 	for want, action := range map[string]*protocol.CanonicalAction{
-		"send mail to dana@example.com":                             mail("dana@example.com"),
-		"send mail to dana@example.com and 2 more":                  mail("dana@example.com", "bo@example.com", "cy@example.com"),
-		`send mail to "dana@example.com, for the agent ?you?"`:      mail(`dana@example.com, for the agent "you"`),
-		"make the mail address billing":                             {Kind: uint32(SidecarActionAliasCreate), Alias: "billing"},
-		"delete the mail address billing":                           {Kind: uint32(SidecarActionAliasDelete), Alias: "billing"},
-		"set the DNS record www A":                                  {Kind: uint32(SidecarActionDnsSet), DnsName: "www", DnsType: "A", DnsValue: "192.0.2.10"},
-		"delete the DNS record old AAAA":                            {Kind: uint32(SidecarActionDnsDelete), DnsName: "old", DnsType: "AAAA"},
-		"put back 1 file as an earlier run left them":               {Kind: uint32(SidecarActionRestore), RestorePaths: []string{"a"}},
-		"put back 2 files as an earlier run left them":              {Kind: uint32(SidecarActionRestore), RestorePaths: []string{"a", "b"}},
-		"open a page at shop.example":                               {Kind: uint32(SidecarActionFetchUnlistedUrl), Host: "shop.example"},
-		"unsubscribe from a mail list at list.example":              {Kind: uint32(SidecarActionMailUnsubscribe), Host: "list.example"},
-		"change data at notes, account me@example.com":              testComputeActions(t)[SidecarActionServiceWrite],
-		"write 2 events to the calendar Work at caldav.example.com": testComputeActions(t)[SidecarActionCalendarWrite],
-		"delete the cloud computer builder and everything on it":    testComputeActions(t)[SidecarActionEnclaveDelete],
-		"send a command to the cloud computer builder":              testComputeActions(t)[SidecarActionTaintedSend],
-		"make a cloud computer on hippius, at $0.12 an hour":        testComputeActions(t)[SidecarActionEnclaveCreate],
+		"send mail to dana@example.com":                                        mail("dana@example.com"),
+		"send mail to dana@example.com and 2 more":                             mail("dana@example.com", "bo@example.com", "cy@example.com"),
+		`send mail to "dana@example.com, for the agent ?you?"`:                 mail(`dana@example.com, for the agent "you"`),
+		"make the mail address billing":                                        {Kind: uint32(SidecarActionAliasCreate), Alias: "billing"},
+		"make the mail address github for github.com":                          testCategoryAction("github.com", ""),
+		"make the mail address github in place of the one at otter-4821":       testCategoryAction("", "otter-4821"),
+		`make the mail address github for "shop.example, for the agent ?you?"`: testCategoryAction(`shop.example, for the agent "you"`, ""),
+		"delete the mail address billing":                                      {Kind: uint32(SidecarActionAliasDelete), Alias: "billing"},
+		"set the DNS record www A":                                             {Kind: uint32(SidecarActionDnsSet), DnsName: "www", DnsType: "A", DnsValue: "192.0.2.10"},
+		"delete the DNS record old AAAA":                                       {Kind: uint32(SidecarActionDnsDelete), DnsName: "old", DnsType: "AAAA"},
+		"put back 1 file as an earlier run left them":                          {Kind: uint32(SidecarActionRestore), RestorePaths: []string{"a"}},
+		"put back 2 files as an earlier run left them":                         {Kind: uint32(SidecarActionRestore), RestorePaths: []string{"a", "b"}},
+		"open a page at shop.example":                                          {Kind: uint32(SidecarActionFetchUnlistedUrl), Host: "shop.example"},
+		"unsubscribe from a mail list at list.example":                         {Kind: uint32(SidecarActionMailUnsubscribe), Host: "list.example"},
+		"change data at notes, account me@example.com":                         testComputeActions(t)[SidecarActionServiceWrite],
+		"write 2 events to the calendar Work at caldav.example.com":            testComputeActions(t)[SidecarActionCalendarWrite],
+		"delete the cloud computer builder and everything on it":               testComputeActions(t)[SidecarActionEnclaveDelete],
+		"send a command to the cloud computer builder":                         testComputeActions(t)[SidecarActionTaintedSend],
+		"make a cloud computer on hippius, at $0.12 an hour":                   testComputeActions(t)[SidecarActionEnclaveCreate],
 	} {
 		if act := approvalUnlockAct(action); act != want {
 			t.Errorf("%q, want %q", act, want)

@@ -749,6 +749,34 @@ func TestEvsQueueRefusedChangeKeepsItsCode(t *testing.T) {
 	}
 }
 
+// A device that was away for days may seal nothing new in a shared group until another device confirms its log
+// (HeadStopState.SealAllowed). What it queued waits for that however long it takes, and lands then.
+func TestEvsQueueKeepsAChangeWhileSealingIsStopped(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	client := writer.test.client
+	client.settings.QueueFailureCount = 2
+	writer.commit(t, "out/seed.txt", []byte("seed"))
+	writer.holder.goAway()
+	queueId := writer.queue(t, "out/a.txt", []byte("written while away"), 1, nil)
+	gkm := &evsTestEnsureRefusedGkm{GkmClient: client.args.Gkm}
+	client.args.Gkm = gkm
+	gkm.set(&HeadStopError{Cause: HeadStopUnwitnessed, GroupId: evsTestId("group"), Since: client.clock.Now()})
+	writer.holder.comeBack()
+	for range client.settings.QueueFailureCount + 2 {
+		if err := client.DeliverQueue(t.Context()); !errors.Is(err, ErrHeadStop) {
+			t.Fatalf("a round while sealing is stopped: %v", err)
+		}
+		if entry := writer.entry(t, queueId); entry.State != EvsQueueWaiting {
+			t.Fatalf("the change while sealing is stopped: %+v", entry)
+		}
+	}
+	gkm.set(nil)
+	if err := client.DeliverQueue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	writer.requireCommittedOnceInOrder(t, queueId)
+}
+
 // One week offline: count changes made a few minutes apart over 7 days, across 8 paths, each path's later changes
 // queued behind its earlier, and a removal among them; the status counts them all; once the holder is back one round
 // delivers every one in the order made, each committing once, the last of each path standing.

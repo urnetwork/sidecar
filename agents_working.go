@@ -11,6 +11,10 @@
 //
 // What nobody wrote again for ProgramSettings.StatusStaleAfter is at work no more.
 //
+// It says too whether one of those agents waits for the person, which is the dot on Bot's icon (Q-UI-12): this device's
+// Harness says so of its own agents, and every other agent's last status does by its count of waits (QD-1862), for as
+// long as that status is no older than the same limit. An agent that is retired, or whose status ran out, puts no dot.
+//
 // A watch reads at a change alone: an event of the Harness that begins or ends something, a card, a status or a message
 // in the member's agent repos, a state that grows old, and again after a read that failed. It takes no message as seen,
 // which the person's view does (agents_person.go).
@@ -60,10 +64,18 @@ type agentsWorkingArgs struct {
 	clock       Clock
 	program     *ProgramSettings
 	settings    *agentsWorkingSettings
-	// Called on the watch's goroutine at each change of the answer, which is false before the first call.
-	changed func(working bool)
+	// Called on the watch's goroutine at each change of the answer, which is the zero value before the first call.
+	changed func(now AgentsWorking)
 	// Called after each round: a test's. Nil for none.
 	passed func()
+}
+
+// What the member's agents do now, on all of their devices together.
+type AgentsWorking struct {
+	// One is at work.
+	Working bool
+	// One waits for the person: an approval, a question, a limit, a harness's prompt or a setting to confirm.
+	NeedsYou bool
 }
 
 // What a watch is told to read again, and no sooner than when.
@@ -91,7 +103,7 @@ type agentsWorkingWatch struct {
 	repoIds        []Id
 	failureCount   int
 	stopLocal      func()
-	working        bool
+	now            AgentsWorking
 
 	stateLock  sync.Mutex
 	agentsPart agentsWorkingPart
@@ -102,9 +114,10 @@ type agentsWorkingWatch struct {
 	subscribing   sync.WaitGroup
 }
 
-// Watches whether an agent is at work until stop, or until this Sidecar closes: changed is called with each new
-// answer, on the watch's goroutine, and is not called for a first one that is false. stop waits for a call that runs.
-func (self *Sidecar) WatchAgentsWorking(changed func(working bool)) (stop func()) {
+// Watches whether an agent is at work, and whether one waits for the person, until stop, or until this Sidecar closes:
+// changed is called with each new answer, on the watch's goroutine, and is not called for a first one that says neither.
+// stop waits for a call that runs.
+func (self *Sidecar) WatchAgentsWorking(changed func(now AgentsWorking)) (stop func()) {
 	watch := newAgentsWorkingWatch(&agentsWorkingArgs{
 		ctx:         self.ctx,
 		client:      self.AgentsClient,
@@ -178,9 +191,9 @@ func (self *agentsWorkingWatch) run() {
 		if self.ctx.Err() != nil {
 			return
 		}
-		if working := self.atWork(self.args.clock.Now()); working != self.working {
-			self.working = working
-			self.args.changed(working)
+		if now := self.answer(self.args.clock.Now()); now != self.now {
+			self.now = now
+			self.args.changed(now)
 		}
 		if self.args.passed != nil {
 			self.args.passed()
@@ -247,7 +260,7 @@ func (self *agentsWorkingWatch) nextAt(now time.Time) time.Time {
 		}
 	}
 	for _, agent := range self.agents {
-		if agent.State != AgentStateWorking || agent.StatusTime.IsZero() {
+		if agent.State != AgentStateWorking && agent.WorkWaits == nil && agent.Work.statusWaits() == nil || agent.StatusTime.IsZero() {
 			continue
 		}
 		if endsAt := agent.StatusTime.Add(self.args.program.StatusStaleAfter); now.Before(endsAt) {
@@ -496,18 +509,20 @@ func (self *agentsWorkingWatch) subscribe(repoId Id, subscriber agentsRepoSubscr
 }
 
 // The answer at now, from what was read.
-func (self *agentsWorkingWatch) atWork(now time.Time) bool {
-	if now.Before(self.runsUntil) {
-		return true
-	}
+func (self *agentsWorkingWatch) answer(now time.Time) AgentsWorking {
+	answer := AgentsWorking{Working: now.Before(self.runsUntil)}
 	list := &ProgramList{sources: ProgramListSources{SidecarId: self.args.sidecarId()}, settings: *self.args.program}
 	for _, agent := range list.liveAgents(&programListRead{now: now, agents: self.agents, local: self.local}) {
 		if agent.retired || agent.local == nil && self.ownAgentIds[agent.agentId] {
 			continue
 		}
-		if member := list.statusMember(agent, agent.runId, now); member.Reachable && member.Busy == AgentStateWorking {
-			return true
+		member := list.statusMember(agent, agent.runId, now)
+		answer.Working = answer.Working || member.Reachable && member.Busy == AgentStateWorking
+		if agent.measured != nil {
+			answer.NeedsYou = answer.NeedsYou || 0 < len(member.Attention)
+		} else {
+			answer.NeedsYou = answer.NeedsYou || now.Sub(agent.statusTime) < self.args.program.StatusStaleAfter && agent.remoteWaits() != nil
 		}
 	}
-	return false
+	return answer
 }

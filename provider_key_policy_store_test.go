@@ -21,11 +21,12 @@ func TestProviderKeyPolicyStaysAway(t *testing.T) {
 		t.Fatalf("with no policy ever: %v", err)
 	}
 	settings := DefaultComputePolicyBuildSettings()
+	settings.ProviderKeysSignable = false
 	args := &ComputePolicyBuilderArgs{Settings: settings, ReleaseKeys: world.keys.releaseKeys(), Clock: world.clock}
 	changes := testAttestFirstChanges()
 	changes.ProviderKeys = json.RawMessage(`{"off":["openrouter"]}`)
 	if _, err := NewComputePolicyBuilder(args).Build(&ComputePolicyBuildArgs{Changes: changes, NotAfter: testAttestNow.Add(24 * time.Hour)}); !errors.Is(err, errComputePolicyBuildProviderKeys) {
-		t.Errorf("the line is built before every release reads it: %v", err)
+		t.Errorf("the line is built while its switch is off: %v", err)
 	}
 	settings.ProviderKeysSignable = true
 	builder := NewComputePolicyBuilder(args)

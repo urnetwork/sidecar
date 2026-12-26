@@ -1,7 +1,7 @@
 // §15.6's wake hold (MAIL-M8-05) on the router, on a fake clock and a scripted dialer: a receiver that registers 12 s
 // into a hold takes the session, a hold that finds none closes the handshake at 30 s, the 5th hold for a network and
-// one past the process's bound close at once, the hint is a forced MailHint{RECEIVER_NEEDED} to the route's receivers
-// that the hold never waits on, and the hold is off by default. Nothing here sleeps: a step waits on a pipe, a monitor
+// one past the process's or the sender's bound close at once, the hint is a forced MailHint{RECEIVER_NEEDED} to the route's receivers
+// that the hold never waits on, and with the hold off a miss closes at once. Nothing here sleeps: a step waits on a pipe, a monitor
 // or a timer it can see armed.
 
 package mxedgeservice_test
@@ -9,6 +9,8 @@ package mxedgeservice_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net/netip"
 	"strings"
 	"sync"
 	"testing"
@@ -223,39 +225,121 @@ func TestWakeHoldPastTheProcessBoundClosesAtOnce(t *testing.T) {
 	}
 }
 
+// One sender's 5th session missing closes at once while four are held, each for another network, and another sender's
+// is still held: mail to many sleeping devices neither fills the edge nor takes the sender's own sessions, of which half
+// stay for receivers that are there.
+func TestWakeHoldFifthFromASenderClosesAtOnce(t *testing.T) {
+	receiverId := testRouteNetworkId("receiver of a sender")
+	router := newTestWakeRouter(t, nil, []sidecar.Id{receiverId})
+	names := []string{}
+	for index := range 6 {
+		label := fmt.Sprintf("zz98yx7%dwv", index)
+		networkId := testRouteNetworkId("network " + label)
+		router.setRoute(label, &mxedgeservice.MailRoute{NetworkId: networkId, Label: label, Host: "mx", ReceiverSidecarIds: []sidecar.Id{receiverId}})
+		router.host.Quota.SetBalance(connect.Id(networkId), testRouteBalance)
+		router.dialer.answer(&testDialAnswer{err: testSocketError(sidecar.ErrSocketNoListener)})
+		names = append(names, "mx."+label+"."+testRouteRoot)
+	}
+	for index, name := range names[:4] {
+		router.dialFrom(testWakeSenders[0], name)
+		router.service.AwaitWakeHoldCount(index + 1)
+	}
+	fifth, _ := router.dialFrom(testWakeSenders[0], names[4])
+	fifth.expectBytes(testAlertRecord(mxedgeservice.MxTlsAlertInternalError))
+	fifth.expectEnd()
+	router.service.AwaitWakeHoldCount(4)
+	router.dialFrom(testWakeSenders[1], names[5])
+	router.service.AwaitWakeHoldCount(5)
+	if value := router.host.Metrics.Value("urnetwork_mxedge_wake_holds_total", "full"); value != 1 {
+		t.Errorf("%v holds counted full", value)
+	}
+}
+
 // The holds' bounds at §15.6's own numbers: 4 for a network, then 1,000 across networks, the 1,001st refused, and a
-// release making room again. Only a network's first hold is the one that hints.
+// release making room again. Only a network's first hold is the one that hints. Each network has a sender /24 of its own
+// here; TestWakeHoldsBoundsForASender holds the sender's.
 func TestWakeHoldsBoundsAtTheDesignsNumbers(t *testing.T) {
 	settings := testRouterSettings()
-	if settings.WakeHoldCount != 1000 || settings.WakeHoldNetworkCount != 4 || settings.WakeHoldTimeout != 30*time.Second {
+	if !settings.WakeHold || settings.WakeHoldCount != 1000 || settings.WakeHoldNetworkCount != 4 || settings.WakeHoldTimeout != 30*time.Second {
 		t.Fatalf("§15.6 holds 30 s, 1,000 a process and 4 a network, not %v, %d and %d",
 			settings.WakeHoldTimeout, settings.WakeHoldCount, settings.WakeHoldNetworkCount)
 	}
 	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
 	holds := mxedgeservice.NewWakeHolds(t.Context(), nil, settings, clock, sidecartest.NewFakeMetrics(nil))
 	networkIds := []sidecar.Id{}
+	senderOf := func(index int) netip.Addr { return netip.AddrFrom4([4]byte{10, byte(index >> 8), byte(index), 9}) }
 	for index := range 250 {
 		var networkId sidecar.Id
 		networkId[0], networkId[1] = byte(index), byte(index>>8)
 		networkIds = append(networkIds, networkId)
 		for hold := range 4 {
-			first, ok := holds.Acquire(networkId)
+			first, ok := holds.Acquire(networkId, senderOf(index))
 			if !ok || first != (hold == 0) {
 				t.Fatalf("hold %d of network %d: ok %v first %v", hold, index, ok, first)
 			}
 		}
-		if _, ok := holds.Acquire(networkId); ok {
+		if _, ok := holds.Acquire(networkId, senderOf(1000)); ok {
 			t.Fatalf("a 5th hold for network %d", index)
 		}
 	}
 	var lastNetworkId sidecar.Id
 	lastNetworkId[2] = 1
-	if _, ok := holds.Acquire(lastNetworkId); ok {
+	if _, ok := holds.Acquire(lastNetworkId, senderOf(1000)); ok {
 		t.Fatal("a 1,001st hold in the process")
 	}
-	holds.Release(networkIds[7])
-	if first, ok := holds.Acquire(lastNetworkId); !ok || !first {
+	holds.Release(networkIds[7], senderOf(7))
+	if first, ok := holds.Acquire(lastNetworkId, senderOf(1000)); !ok || !first {
 		t.Errorf("after a release: ok %v first %v", ok, first)
+	}
+}
+
+// The sender's bounds: 4 from one address, counted by its /64 for IPv6, and 16 from its /24 or /48, whatever the networks;
+// each release makes room for one again. Both leave half of the sender's session caps.
+func TestWakeHoldsBoundsForASender(t *testing.T) {
+	settings := testRouterSettings()
+	if settings.WakeHoldSenderCount*2 != settings.SenderSessionCount || settings.WakeHoldSenderAggregateCount*2 != settings.SenderAggregateSessionCount {
+		t.Fatalf("%d and %d holds for a sender of %d and %d sessions", settings.WakeHoldSenderCount, settings.WakeHoldSenderAggregateCount,
+			settings.SenderSessionCount, settings.SenderAggregateSessionCount)
+	}
+	for _, family := range [][]string{
+		{"203.0.113.1", "203.0.113.2", "203.0.113.3", "203.0.113.4", "203.0.113.5", "198.51.100.1"},
+		{"2001:db8:1:1::9", "2001:db8:1:2::9", "2001:db8:1:3::9", "2001:db8:1:4::9", "2001:db8:1:5::9", "2001:db8:2::9"},
+	} {
+		clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
+		holds := mxedgeservice.NewWakeHolds(t.Context(), nil, settings, clock, sidecartest.NewFakeMetrics(nil))
+		count := 0
+		acquire := func(sender string) (sidecar.Id, bool) {
+			count += 1
+			var networkId sidecar.Id
+			networkId[0], networkId[1] = byte(count), byte(count>>8)
+			_, ok := holds.Acquire(networkId, netip.MustParseAddr(sender))
+			return networkId, ok
+		}
+		var firstNetworkId sidecar.Id
+		for index, sender := range family[:4] {
+			for hold := range 4 {
+				networkId, ok := acquire(sender)
+				if !ok {
+					t.Fatalf("hold %d of %s refused", hold, sender)
+				}
+				if index == 0 && hold == 0 {
+					firstNetworkId = networkId
+				}
+			}
+			if _, ok := acquire(sender); ok {
+				t.Fatalf("a 5th hold of %s", sender)
+			}
+		}
+		if _, ok := acquire(family[4]); ok {
+			t.Fatalf("a 17th hold of %s's neighbours", family[4])
+		}
+		if _, ok := acquire(family[5]); !ok {
+			t.Fatalf("no hold for %s, which holds none", family[5])
+		}
+		holds.Release(firstNetworkId, netip.MustParseAddr(family[0]))
+		if _, ok := acquire(family[4]); !ok {
+			t.Fatalf("after a release: no hold for %s", family[4])
+		}
 	}
 }
 
@@ -435,17 +519,16 @@ func TestWakeHoldEndsAtADrain(t *testing.T) {
 	}
 }
 
-// Off by default (plan-MAIL-hints' interim): a miss with receivers listed closes at once, as M7's, and hints no one.
-func TestWakeHoldIsOffByDefault(t *testing.T) {
-	if mxedgeservice.DefaultMxEdgeSettings().WakeHold {
-		t.Fatal("the wake hold is on by default")
-	}
+// Turned off, as by a host that can wake no one: a miss with receivers listed closes at once, as M7's, and hints no one.
+func TestWakeHoldTurnedOffClosesAtOnce(t *testing.T) {
 	receiverId := testRouteNetworkId("receiver of the default")
-	router := newTestRouter(t, nil)
+	router := newTestRouter(t, &testRouterOptions{settings: func(settings *mxedgeservice.MxEdgeSettings) {
+		settings.WakeHold = false
+	}})
 	router.setRoute(testRouteLabel, &mxedgeservice.MailRoute{NetworkId: router.networkId, Label: testRouteLabel, Host: "mx", ReceiverSidecarIds: []sidecar.Id{receiverId}})
 	router.dialer.answer(&testDialAnswer{err: testSocketError(sidecar.ErrSocketNoListener)})
 	router.expectClosedHandshake(testSender, testRouteSni, mxedgeservice.MxTlsAlertInternalError)
 	if hints := router.host.Push.AllHints(); len(hints) != 0 {
-		t.Errorf("the default hinted %d", len(hints))
+		t.Errorf("%d hints with the hold off", len(hints))
 	}
 }

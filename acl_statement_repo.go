@@ -411,7 +411,7 @@ func (self *AclState) checkRepoAdmin(statement *AclStatement, admin *protocol.Re
 			return nil, fmt.Errorf("%w: a RepoAdmin add on a deleted repo", ErrConfigRule)
 		}
 		added := self.sidecarState(sidecarId)
-		if added == nil || added.hardDeny(statement.TimeMs) != 0 {
+		if added == nil || self.logDeny(added, statement.TimeMs) != 0 {
 			return nil, fmt.Errorf("%w: a RepoAdmin add of a sidecar that does not stand", ErrConfigRule)
 		}
 		if repo.ownerBound() {

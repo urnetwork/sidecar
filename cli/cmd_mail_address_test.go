@@ -406,3 +406,40 @@ func TestUrMailAddressAddSaysHowMailArrivesAfterARestart(t *testing.T) {
 	}
 	add(false)
 }
+
+// On Community one device has the network's mail. ur asks whether it is gone, and only a yes at the terminal has this
+// device receive in its place: a no and a shell with no terminal change nothing, and a refusal of the core's says why.
+func TestUrMailEnableTakesOverFromAGoneReceiverOnAYes(t *testing.T) {
+	for _, step := range []struct {
+		name      string
+		answer    string
+		noTty     bool
+		chosenErr error
+		code      int
+		asked     string
+		stderr    string
+		chosen    int
+	}{
+		{name: "a no", answer: "n", code: urExitFailed, asked: "gone for good", stderr: "nothing was changed"},
+		{name: "a yes", answer: "yes", code: urExitOk, asked: "don't come along", chosen: 1},
+		{name: "no terminal", noTty: true, code: urExitFailed, stderr: "run ur mail enable in a terminal here"},
+		{name: "another device still receives", answer: "yes", chosenErr: fmt.Errorf("%w: another device of the network receives", sidecar.ErrMailReceiverChoice),
+			code: urExitFailed, asked: "Receive mail here?", stderr: "another of its devices still receives", chosen: 1},
+	} {
+		client := newTestUrMailTerminalClient()
+		client.enableErr, client.chosenErr = sidecar.ErrMailOnReceiver, step.chosenErr
+		cli, terminal := startTestUrMailTerminal(t, client, nil, step.answer)
+		if step.noTty {
+			cli.openTty = func() (urTty, error) { return nil, errors.New("no such device") }
+		}
+		code := cli.main(t.Context(), []string{"ur", "mail", "enable"})
+		_, stderr := terminal.output()
+		asked := terminal.tty.written.String()
+		if code != step.code || !strings.Contains(stderr, step.stderr) || !strings.Contains(asked, step.asked) || step.asked == "" && asked != "" {
+			t.Errorf("%s: exit %d, asked %q, printed %q", step.name, code, asked, stderr)
+		}
+		if client.chosen != step.chosen {
+			t.Errorf("%s: chosen %d times, not %d", step.name, client.chosen, step.chosen)
+		}
+	}
+}

@@ -67,7 +67,7 @@ func (self *ConfigState) goAppSigner(signerId Id, timeMs int64) (Id, bool) {
 	signerMemberId := Id{}
 	_, ok := self.anyMemberDevice(signers, timeMs, func(signerId Id, memberId Id, role bridge.MemberRole) bool {
 		signerMemberId = memberId
-		return self.members[memberId] != nil && acl.ConfigSigner(signerId, memberId)
+		return self.members[memberId] != nil && acl.logSigner(signerId, memberId)
 	})
 	return signerMemberId, ok
 }

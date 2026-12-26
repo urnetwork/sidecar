@@ -8,7 +8,11 @@
 //	              table, one row a target with its host's identity key from X's own state (QD-077), is sealed under K
 //	              at version 1 and posted with the code's SHA-256. The table is immutable: a change is a new invite.
 //	              K and the table's hash are kept in share/invite/<share_id hex> so the activation finds them.
-//	AcceptInvite  Y's admin, with the code. Claims the invite, opens the target table, and runs the preflight on its
+//	LookInvite    Y's admin, with the code. Reads the open invite and opens its target table, claiming nothing and
+//	              telling X nothing: the sharing network, the targets, whether they fit, and the look's digest
+//	              (bridge_share_look.go).
+//	AcceptInvite  Y's admin, with the code and the digest of the look they said yes to. Looks again, refuses an invite
+//	              that is another by now, claims it, holds the claim to the table shown, and runs the preflight on its
 //	              own ledger. A table that can never fit, or one with no room, posts its refusal with a sealed shortfall
 //	              and files nothing. Otherwise: the ShareKey is created; one BridgeAlias a target is filed, with the
 //	              target's host and identity key; once they land, Y's own ledger must show each in force. One that is
@@ -30,8 +34,10 @@
 //	              kept action whose grant has since ended is asked afresh. The grant's id is kept in the record too: a
 //	              grant whose file did not land compiles nothing, and calling again writes the file for that grant
 //	              while it stands, asking for no second one, and once it no longer stands asks for a new one.
+//	UseShare      a device of Y's: its own half of the share (bridge_share_use.go).
 //	RevokeShare   X: the grant's GrantRevoke, which ends the share at every host (the pin file counts only while its
 //	              grant is live).
+//	EndShare      either side, at any state: all of it, at once (bridge_share_end.go).
 //	ReleaseShare  Y: a BridgeAlias release for each alias the share holds, which drain and then free their blocks.
 //
 // Errors name the rule broken, never a table's rows or a key (I-13). Safe for concurrent use.
@@ -167,8 +173,16 @@ type bridgeShareInviteRecord struct {
 	TableKey           []byte `json:"table_key"`
 	TargetTableSha256  []byte `json:"target_table_sha256"`
 	TargetTableVersion uint64 `json:"target_table_version"`
-	// The share's grant once the gate answered it, and the decision it spent under: kept before the pin file is
-	// written, so a call after a kill writes the file for this grant and asks for no second one.
+	// The targets as this device sealed them, deterministic BridgeShareTargets: what its list names them by.
+	Targets []byte `json:"targets,omitempty"`
+	bridgeShareGrantAsk
+}
+
+// A share's grant as this device asks for it, in the record of the share it is for: the sharing side's in its invite's,
+// the accepting side's in share/use/<share_id hex>.
+type bridgeShareGrantAsk struct {
+	// The grant once the gate answered it, and the decision it spent under: kept before the pin file is written, so a call
+	// after a kill writes the file for this grant and asks for no second one.
 	GrantId    []byte `json:"grant_id,omitempty"`
 	ApprovalId Id     `json:"approval_id,omitempty"`
 	// The grant's action as its request was filed, as stored, and the lifetime it was asked for in ms, 0 for its
@@ -205,19 +219,16 @@ func (self *BridgeFiler) shareActs(ctx context.Context, origin *BridgeFileOrigin
 	}
 	acts := &bridgeShareActs{settings: DefaultBridgeShareFilerSettings()}
 	if args := self.args.Share; args != nil {
-		acts.api, acts.keys = args.Api, args.Keys
+		acts.keys = args.Keys
 		if args.Settings != nil {
 			acts.settings = args.Settings
 		}
 	}
-	if acts.api == nil {
-		if api := self.args.Sidecar.sidecarApi; api != nil {
-			acts.api = api
-		}
+	api, err := self.shareApi()
+	if err != nil {
+		return nil, err
 	}
-	if acts.api == nil {
-		return nil, fmt.Errorf("%w: no api to reach the share routes", ErrBridgeFileRefused)
-	}
+	acts.api = api
 	view, err := self.view(ctx)
 	if err != nil {
 		return nil, err
@@ -227,6 +238,17 @@ func (self *BridgeFiler) shareActs(ctx context.Context, origin *BridgeFileOrigin
 	}
 	acts.view = view
 	return acts, nil
+}
+
+// The share routes: the filer's own, else the sidecar's api.
+func (self *BridgeFiler) shareApi() (BridgeShareApi, error) {
+	if args := self.args.Share; args != nil && args.Api != nil {
+		return args.Api, nil
+	}
+	if api := self.args.Sidecar.sidecarApi; api != nil {
+		return api, nil
+	}
+	return nil, fmt.Errorf("%w: no api to reach the share routes", ErrBridgeFileRefused)
 }
 
 // share/invite/<share_id hex>.
@@ -243,6 +265,9 @@ func bridgeShareAcceptRecordName(shareId Id) string {
 func (self *BridgeFiler) Invite(ctx context.Context, origin *BridgeFileOrigin, request *BridgeShareInviteRequest) (*BridgeShareInvite, error) {
 	acts, err := self.shareActs(ctx, origin)
 	if err != nil {
+		return nil, err
+	}
+	if err := self.shareStorage(); err != nil {
 		return nil, err
 	}
 	if request == nil || len(request.Targets) == 0 {
@@ -293,15 +318,19 @@ func (self *BridgeFiler) Invite(ctx context.Context, origin *BridgeFileOrigin, r
 	})
 	testHookBarrier("bridge_share.invite.after", networkId.String())
 	if err != nil {
-		return nil, fmt.Errorf("%w: the invite was not taken: %w", ErrBridgeFileRefused, err)
+		return nil, fmt.Errorf("%w: the invite was not taken: %w", ErrBridgeFileRefused, bridgeShareApiError(err))
 	}
 	if reply == nil || reply.ShareId == (Id{}) {
 		return nil, fmt.Errorf("%w: the invite's answer names no share", ErrBridgeFileUncertain)
 	}
+	targetBytes, err := proto.MarshalOptions{Deterministic: true}.Marshal(targets)
+	if err != nil {
+		return nil, err
+	}
 	// a kill before this leaves an invite no one holds the code of: the admin invites again
 	if err := self.saveRecord(bridgeShareInviteRecordName(reply.ShareId), &bridgeShareInviteRecord{
 		Version: bridgeFileRecordVersion, ShareId: reply.ShareId, TableKey: seal.TableKey(),
-		TargetTableSha256: BridgeShareTableSha256(sealed), TargetTableVersion: 1,
+		TargetTableSha256: BridgeShareTableSha256(sealed), TargetTableVersion: 1, Targets: targetBytes,
 	}); err != nil {
 		return nil, fmt.Errorf("%w: the invite's key was not kept: %w", ErrBridgeFileUncertain, err)
 	}
@@ -456,46 +485,44 @@ func (self *BridgeFiler) refuseShare(ctx context.Context, acts *bridgeShareActs,
 	return fmt.Errorf("%w: %w", ErrBridgeFileRefused, refusal)
 }
 
-// Accepts an invite by its code (the file's AcceptInvite row). A refusal for size or room is posted to the sharing
+// Accepts an invite by its code (the file's AcceptInvite row), as LookInvite showed it: shown is that look's Digest, and
+// an invite that is another by now is refused with nothing claimed. A refusal for size or room is posted to the sharing
 // network and answered as a *BridgeShareRefusal under ErrBridgeFileRefused.
-func (self *BridgeFiler) AcceptInvite(ctx context.Context, origin *BridgeFileOrigin, code []byte) (*BridgeShareAccepted, error) {
+func (self *BridgeFiler) AcceptInvite(ctx context.Context, origin *BridgeFileOrigin, code []byte, shown []byte) (*BridgeShareAccepted, error) {
 	acts, err := self.shareActs(ctx, origin)
 	if err != nil {
 		return nil, err
 	}
-	if len(code) != bridgeShareCodeByteCount {
-		return nil, fmt.Errorf("%w: a code of %d bytes", ErrBridgeFileRefused, len(code))
-	}
-	var writer BridgeHeadWriter
-	if self.args.HeadWriter != nil {
-		writer = self.args.HeadWriter()
-	}
+	writer := self.confirmedHeadWriter()
 	if acts.keys == nil || writer == nil {
 		// checked before anything is claimed or filed: an accept that cannot write its signer accepts nothing
 		return nil, fmt.Errorf("%w: this device holds no share keyring or runs no config writer", ErrBridgeFileRefused)
 	}
-	networkId := acts.view.state.NetworkId()
-	codeHash := sha256.Sum256(code)
-	row, err := acts.api.ClaimBridgeShare(ctx, codeHash[:])
-	if err != nil {
-		return nil, fmt.Errorf("%w: the invite was not claimed: %w", ErrBridgeFileRefused, err)
-	}
-	if row == nil || row.ShareId == (Id{}) || row.SharingNetworkId == (Id{}) || row.SharingNetworkId == networkId {
-		return nil, fmt.Errorf("%w: the claim names no share of another network", ErrBridgeFileRefused)
-	}
-	shareId := row.ShareId
-	seal, err := NewBridgeShareSeal(code, row.SharingNetworkId, acts.settings.Seal)
+	look, seal, err := self.lookInvite(ctx, acts, code)
 	if err != nil {
 		return nil, err
 	}
-	// the target table alone: this side is this device's to make
-	opened, err := OpenBridgeShareRow(seal, &BridgeShareRow{
-		ShareId: shareId, SharingNetworkId: row.SharingNetworkId, TargetTable: row.TargetTable, TargetTableVersion: row.TargetTableVersion,
-	}, self.settings.Ledger)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrBridgeFileRefused, err)
+	if !bytes.Equal(look.Digest, shown) {
+		return nil, fmt.Errorf("%w: %w: the invite is not the one shown", ErrBridgeFileRefused, ErrBridgeShareTableMismatch)
 	}
-	targets := opened.Targets
+	networkId := acts.view.state.NetworkId()
+	codeHash := sha256.Sum256(code)
+	row, err := acts.api.ClaimBridgeShare(ctx, codeHash[:], look.TargetTableSha256)
+	if err != nil {
+		return nil, fmt.Errorf("%w: the invite was not claimed: %w", ErrBridgeFileRefused, bridgeShareApiError(err))
+	}
+	if row == nil || row.ShareId == (Id{}) || row.SharingNetworkId != look.SharingNetworkId {
+		return nil, fmt.Errorf("%w: the claim names no share of the network shown", ErrBridgeFileRefused)
+	}
+	shareId := row.ShareId
+	// what was claimed is what was shown, whatever the server answers
+	if !bytes.Equal(BridgeShareTableSha256(row.TargetTable), look.TargetTableSha256) || row.TargetTableVersion != look.TargetTableVersion {
+		if err := acts.api.DeleteBridgeShare(ctx, shareId); err != nil {
+			self.log.Warningf("bridge share %s: a claim of another table was not withdrawn: %v", shareId, err)
+		}
+		return nil, fmt.Errorf("%w: %w: the invite is not the one shown", ErrBridgeFileRefused, ErrBridgeShareTableMismatch)
+	}
+	targets := &bridge.BridgeShareTargets{Targets: look.Targets}
 	accepted := &BridgeShareAccepted{ShareId: shareId, SharingNetworkId: row.SharingNetworkId}
 
 	// a completion a kill left unanswered is posted again as it was
@@ -599,10 +626,6 @@ func (self *BridgeFiler) AcceptInvite(ctx context.Context, origin *BridgeFileOri
 		}
 	}
 
-	// the first signer, before the sharing network is told the share is active
-	if err := self.writeShareSigner(ctx, acts, writer, view, shareId); err != nil {
-		return nil, err
-	}
 	sealedAliases, err := seal.Seal(BridgeShareLabelAliases, networkId, 1, &bridge.BridgeShareAliases{Aliases: aliases}, self.random)
 	if err != nil {
 		return nil, err
@@ -615,6 +638,14 @@ func (self *BridgeFiler) AcceptInvite(ctx context.Context, origin *BridgeFileOri
 	if err != nil {
 		return nil, err
 	}
+	// what this device's list names the share's targets by; the config holds their addresses here alone
+	if err := self.saveTakenShare(shareId, look, accept, 1); err != nil {
+		return nil, fmt.Errorf("%w: the share's targets were not kept: %w", ErrBridgeFileUncertain, err)
+	}
+	// the first signer, before the sharing network is told the share is active
+	if err := self.writeShareSigner(ctx, acts, writer, view, shareId); err != nil {
+		return nil, err
+	}
 	if err := self.completeShare(ctx, acts, &bridgeShareAcceptRecord{
 		Version: bridgeFileRecordVersion, ShareId: shareId, Status: string(BridgeShareAcceptStatusActive), Accept: accept, AliasTableVersion: 1,
 	}); err != nil {
@@ -624,21 +655,23 @@ func (self *BridgeFiler) AcceptInvite(ctx context.Context, origin *BridgeFileOri
 	return accepted, nil
 }
 
+// The config repo's generation as this device holds it (BridgeShareFilerArgs.Generation).
+func (self *BridgeFiler) shareGeneration(ctx context.Context) (uint64, error) {
+	if args := self.args.Share; args != nil && args.Generation != nil {
+		return args.Generation(ctx)
+	}
+	repoKey, err := self.sealKey(ctx)
+	if err != nil {
+		return 0, err
+	}
+	return repoKey.Generation(), nil
+}
+
 // Writes the share's first signer where the head holds none a sidecar would sign with.
 func (self *BridgeFiler) writeShareSigner(ctx context.Context, acts *bridgeShareActs, writer BridgeHeadWriter, view *bridgeFileView, shareId Id) error {
-	generation := uint64(0)
-	if args := self.args.Share; args != nil && args.Generation != nil {
-		held, err := args.Generation(ctx)
-		if err != nil {
-			return fmt.Errorf("%w: the config's generation: %w", ErrBridgeFileRefused, err)
-		}
-		generation = held
-	} else {
-		repoKey, err := self.sealKey(ctx)
-		if err != nil {
-			return fmt.Errorf("%w: the config's generation: %w", ErrBridgeFileRefused, err)
-		}
-		generation = repoKey.Generation()
+	generation, err := self.shareGeneration(ctx)
+	if err != nil {
+		return fmt.Errorf("%w: the config's generation: %w", ErrBridgeFileRefused, err)
 	}
 	if use, err := ReadBridgeShareSigner(view.head, shareId); err == nil && use != nil && generation <= use.Generation &&
 		BridgeShareSignerUsable(use, 0, self.clock.Now().UnixMilli()) == nil {
@@ -739,11 +772,11 @@ func (self *BridgeFiler) ActivateShare(ctx context.Context, origin *BridgeFileOr
 	if err != nil {
 		return nil, err
 	}
-	grants := self.args.Grants
-	var writer BridgeHeadWriter
-	if self.args.HeadWriter != nil {
-		writer = self.args.HeadWriter()
+	if err := self.shareStorage(); err != nil {
+		return nil, err
 	}
+	grants := self.args.Grants
+	writer := self.confirmedHeadWriter()
 	if grants == nil || writer == nil {
 		return nil, fmt.Errorf("%w: this device files no grant or runs no config writer", ErrBridgeFileRefused)
 	}
@@ -788,49 +821,22 @@ func (self *BridgeFiler) ActivateShare(ctx context.Context, origin *BridgeFileOr
 	}
 	slices.Sort(destinations)
 	slices.Sort(prefixes)
-	now := self.clock.Now()
-	expiresMs := int64(0)
-	if 0 < lifetime {
-		expiresMs = now.Add(lifetime).UnixMilli()
-	}
-	grantId, approvalId := record.GrantId, record.ApprovalId
-	if len(grantId) == 0 || !bridgeShareGrantStands(grants, grantId, now) {
-		// a share's grant is a dial grant (§8.11; QD-820): the forward kind's, naming the other network, its detail sealed
-		detail := &protocol.CanonicalActionDetail{GrantDst: prefixes}
-		fresh, err := grants.Action(ctx, &protocol.CanonicalAction{Kind: uint32(SidecarActionForward)}, &AclGrantRequest{
-			Subject: acts.view.self, GrantDst: destinations, GrantAllow: []string{"dial"}, ExpiresMs: expiresMs,
-			Detail:         detail,
-			ShareNetworkId: opened.AcceptingNetworkId,
-		}, now)
-		if err != nil {
-			return nil, err
-		}
-		stored, err := self.shareGrantAction(origin, opened.ShareId, record, fresh, detail, lifetime, now)
-		if err != nil {
-			return nil, err
-		}
-		effect := &bridgeShareGrantEffect{inner: grants.Effect(stored)}
-		action, err := self.newAction(origin, stored, effect, nil)
-		if err != nil {
-			return nil, err
-		}
-		if grantId, err = self.authorize(ctx, origin, action); err != nil {
-			return nil, err
-		}
-		if len(grantId) == 0 {
-			return nil, fmt.Errorf("%w: the share's grant answered no id", ErrBridgeFileUncertain)
-		}
-		approvalId = effect.approvalId
-		record.GrantId, record.ApprovalId = bytes.Clone(grantId), approvalId
-		if err := self.saveRecord(bridgeShareInviteRecordName(opened.ShareId), record); err != nil {
-			return nil, fmt.Errorf("%w: the share's grant was not kept: %w", ErrBridgeFileUncertain, err)
-		}
+	// a share's grant is a dial grant (§8.11; QD-820): the forward kind's, naming the other network, its detail sealed
+	grantId, approvalId, err := self.fileShareGrant(ctx, origin, &record.bridgeShareGrantAsk, &AclGrantRequest{
+		Subject: acts.view.self, GrantDst: destinations, GrantAllow: []string{"dial"},
+		Detail:         &protocol.CanonicalActionDetail{GrantDst: prefixes},
+		ShareNetworkId: opened.AcceptingNetworkId,
+	}, lifetime, func() error { return self.saveRecord(bridgeShareInviteRecordName(opened.ShareId), record) })
+	if err != nil {
+		return nil, err
 	}
 	pin := &bridge.BridgeShareGrant{
 		ShareId: opened.ShareId.Bytes(), GrantId: bytes.Clone(grantId), ShareKeySha256: bridgeCompileKeyHash(opened.SharePublicKey),
 		TargetTableSha256: bytes.Clone(opened.TargetTableSha256), TableKey: bytes.Clone(record.TableKey),
 		AcceptingNetworkId: opened.AcceptingNetworkId.Bytes(), AliasTableSha256: bytes.Clone(opened.AliasTableSha256),
 		TargetTableVersion: opened.TargetTableVersion, AliasTableVersion: opened.AliasTableVersion,
+		// the block the targets were read in: one inside it is served only while it is this network's
+		Block: proto.CloneOf(acts.view.block.GetIpv4Prefix()),
 	}
 	if err := CheckBridgeShareGrant(pin); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrBridgeFileRefused, err)
@@ -865,18 +871,65 @@ func bridgeShareGrantStands(grants *AclGrantFiler, grantId []byte, now time.Time
 	return rule != nil && rule.activeAt(now.UnixMilli())
 }
 
+// Asks for a share's grant through §5.4's gate and answers its id and the decision it spent, or the grant ask names while
+// it stands. save keeps ask's record: before the gate files a request, and once it answered a grant. lifetime is the
+// grant's, 0 for its rule's default.
+func (self *BridgeFiler) fileShareGrant(ctx context.Context, origin *BridgeFileOrigin, ask *bridgeShareGrantAsk, request *AclGrantRequest,
+	lifetime time.Duration, save func() error) ([]byte, Id, error) {
+	grants, now := self.args.Grants, self.clock.Now()
+	if 0 < len(ask.GrantId) && bridgeShareGrantStands(grants, ask.GrantId, now) {
+		return bytes.Clone(ask.GrantId), ask.ApprovalId, nil
+	}
+	if 0 < lifetime {
+		request.ExpiresMs = now.Add(lifetime).UnixMilli()
+	}
+	fresh, err := grants.Action(ctx, &protocol.CanonicalAction{Kind: uint32(SidecarActionForward)}, request, now)
+	if err != nil {
+		return nil, Id{}, err
+	}
+	stored, err := self.shareGrantAction(origin, ask, fresh, request.Detail, lifetime, now, save)
+	if err != nil {
+		return nil, Id{}, err
+	}
+	effect := &bridgeShareGrantEffect{inner: grants.Effect(stored)}
+	action, err := self.newAction(origin, stored, effect, nil)
+	if err != nil {
+		return nil, Id{}, err
+	}
+	grantId, err := self.authorize(ctx, origin, action)
+	if errors.Is(err, ErrApprovalDenied) || errors.Is(err, ErrApprovalCancelled) {
+		// the answer to this request is said once; the same action asked again would be answered by it until it expires,
+		// and a person who asks again after it asks anew
+		ask.GrantAction, ask.GrantLifetimeMs = nil, 0
+		if saveErr := save(); saveErr != nil {
+			return nil, Id{}, errors.Join(err, fmt.Errorf("%w: the share's refused request was not let go: %w", ErrBridgeFileUncertain, saveErr))
+		}
+	}
+	if err != nil {
+		return nil, Id{}, err
+	}
+	if len(grantId) == 0 {
+		return nil, Id{}, fmt.Errorf("%w: the share's grant answered no id", ErrBridgeFileUncertain)
+	}
+	ask.GrantId, ask.ApprovalId = bytes.Clone(grantId), effect.approvalId
+	if err := save(); err != nil {
+		return nil, Id{}, fmt.Errorf("%w: the share's grant was not kept: %w", ErrBridgeFileUncertain, err)
+	}
+	return grantId, ask.ApprovalId, nil
+}
+
 // The share's grant action to present (the file's ActivateShare row): the one its request was filed with, kept in
-// record, while its expiry is ahead, it was asked for the same lifetime, and fresh, the action built now, differs from
+// ask, while its expiry is ahead, it was asked for the same lifetime, and fresh, the action built now, differs from
 // it in its expiry and its detail's seal alone, the detail sealed in it opening to detail; and while the grant a
-// decision on it activated has not ended. Else fresh, kept in record in its place before the gate files its request.
+// decision on it activated has not ended. Else fresh, kept in ask in its place before the gate files its request.
 // A kept action that does not parse or open is not presented, the closed direction: its request is filed afresh.
-func (self *BridgeFiler) shareGrantAction(origin *BridgeFileOrigin, shareId Id, record *bridgeShareInviteRecord, fresh *StoredCanonicalAction,
-	detail *protocol.CanonicalActionDetail, lifetime time.Duration, now time.Time) (*StoredCanonicalAction, error) {
+func (self *BridgeFiler) shareGrantAction(origin *BridgeFileOrigin, ask *bridgeShareGrantAsk, fresh *StoredCanonicalAction,
+	detail *protocol.CanonicalActionDetail, lifetime time.Duration, now time.Time, save func() error) (*StoredCanonicalAction, error) {
 	kept := func() *StoredCanonicalAction {
-		if len(record.GrantAction) == 0 || record.GrantLifetimeMs != lifetime.Milliseconds() {
+		if len(ask.GrantAction) == 0 || ask.GrantLifetimeMs != lifetime.Milliseconds() {
 			return nil
 		}
-		kept, err := ParseStoredCanonicalAction(record.GrantAction)
+		kept, err := ParseStoredCanonicalAction(ask.GrantAction)
 		if err != nil || kept.Action.GetExpiresMillis() <= now.UnixMilli() || fresh.Action.GetExpiresMillis() < kept.Action.GetExpiresMillis() {
 			return nil
 		}
@@ -897,8 +950,8 @@ func (self *BridgeFiler) shareGrantAction(origin *BridgeFileOrigin, shareId Id, 
 	if kept != nil {
 		return kept, nil
 	}
-	record.GrantAction, record.GrantLifetimeMs = bytes.Clone(fresh.Bytes), lifetime.Milliseconds()
-	if err := self.saveRecord(bridgeShareInviteRecordName(shareId), record); err != nil {
+	ask.GrantAction, ask.GrantLifetimeMs = bytes.Clone(fresh.Bytes), lifetime.Milliseconds()
+	if err := save(); err != nil {
 		return nil, fmt.Errorf("%w: the share's grant action was not kept: %w", ErrBridgeFileUncertain, err)
 	}
 	return fresh, nil

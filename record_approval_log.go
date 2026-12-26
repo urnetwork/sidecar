@@ -102,6 +102,8 @@ type RecordPendingApproval struct {
 	WriterSidecarId Id
 	// When the writer filed it, by its own clock; zero for an entry that names no time.
 	RaisedAt time.Time
+	// The device that asked no longer waits for it (record_approval_retired.go): approving it does nothing.
+	Retired bool
 }
 
 // The route of this device's approval-family entries: its author's vault, and whether it deposits there.
@@ -128,7 +130,8 @@ func (self *RecordApprovals) FileRequest(request *StoredApprovalRequest) (*Recor
 	return self.fileOwn(request, RecordKindApproval, request.Bytes)
 }
 
-// Files what this device says of its own request, the request itself or its withdrawal, by the request's route.
+// Files what this device says of its own request, the request itself, its withdrawal or that nobody waits for it, by the
+// request's route.
 func (self *RecordApprovals) fileOwn(request *StoredApprovalRequest, kind RecordKind, stored []byte) (*RecordEntryRef, error) {
 	auth := self.writer.auth()
 	teamRecordId, _ := recordTeamLogs(auth)
@@ -162,7 +165,8 @@ func (self *RecordApprovals) fileOwn(request *StoredApprovalRequest, kind Record
 		// no run: an app's or a person's command; a request the ledger marked tainted seals tainted
 		draft.NoSession = !request.Request.GetTainted()
 	}
-	if agentId := request.Request.GetAgentId(); len(agentId) != 0 {
+	if agentId := request.Request.GetAgentId(); len(agentId) != 0 && kind != RecordKindApprovalUse {
+		// a use names no agent, as FileUse's
 		id := recordIdOf(agentId)
 		draft.AgentId = &id
 	}
@@ -172,7 +176,7 @@ func (self *RecordApprovals) fileOwn(request *StoredApprovalRequest, kind Record
 	}
 	// its notice, where this device writes its own stream of its author's vault: a deposit or a team record's request
 	// has none here
-	if holder := self.notices.Load(); holder != nil && !ref.Spooled && !teamOnly {
+	if holder := self.notices.Load(); holder != nil && !ref.Spooled && !teamOnly && kind != RecordKindApprovalUse {
 		if route, err := self.route(); err == nil && !route.deposit && route.logId == ref.LogId {
 			if kind == RecordKindApproval {
 				holder.noter.noteRequest(ref, request)
@@ -218,6 +222,11 @@ func (self *RecordApprovals) appendOne(draft *RecordDraft) (*RecordEntryRef, err
 		return nil, err
 	}
 	return refs[0], nil
+}
+
+// Sends what this device filed and no log holds yet, as SidecarRecord.Land does before a write-ahead act.
+func (self *RecordApprovals) sendFiled(ctx context.Context) error {
+	return self.writer.Flush(ctx)
 }
 
 // The request entry of approvalId in logId, read by this device's reader.
@@ -469,6 +478,7 @@ func (self *RecordApprovals) pendingIn(ctx context.Context, logId Id) ([]*Record
 			answered[approvalId] = true
 		}
 	}
+	retired := self.retiredIn(logId)
 	pending := []*RecordPendingApproval{}
 	for _, entry := range entries {
 		if entry.Kind() != RecordKindApproval || entry.Body == nil {
@@ -496,6 +506,9 @@ func (self *RecordApprovals) pendingIn(ctx context.Context, logId Id) ([]*Record
 			item.Refused = fmt.Errorf("%w: the entry's action_id is not its request's", ErrRecordStoredInvalid)
 		} else {
 			item.Request = request
+			item.Retired = slices.ContainsFunc(retired[request.ApprovalId()], func(retired *approvalRetired) bool {
+				return retired.of(request, item.WriterSidecarId)
+			})
 		}
 		pending = append(pending, item)
 	}

@@ -22,7 +22,8 @@
 //     unlisted_url_in_query
 //  5. limits     RunSearchMaxCount a run, shared by its agents and growing with them (harness_run_allowance.go), and
 //     AgentSearchMaxCount an AgentSearchWindow an agent: limit
-//  6. search     by the x402 client, charged to the run's agent; before the paid retry leaves, the payment's nonce and
+//  6. search     by the x402 client, which sends nothing before the network accepted the terms published now
+//     (websearch_terms.go), charged to the run's agent; before the paid retry leaves, the payment's nonce and
 //     minute go out as the tool's update, which HARN journals, so the charge check counts a search whose answer is
 //     lost
 //  7. result     the model's text (websearch_render.go), untrusted, so the run taints before it returns; details of

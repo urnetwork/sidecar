@@ -426,7 +426,7 @@ func (self *Sidecar) itemSafetyNumber(authority SidecarAuthority, item *sidecarA
 	if item.Kind != SidecarApprovalAdmission && item.Kind != SidecarApprovalAdmissionAlarm {
 		return ""
 	}
-	anchor, err := self.Anchor()
+	genesisSha256, err := self.followedGenesis()
 	if err != nil {
 		return ""
 	}
@@ -441,7 +441,7 @@ func (self *Sidecar) itemSafetyNumber(authority SidecarAuthority, item *sidecarA
 	if !known {
 		return ""
 	}
-	number, err := SafetyNumber(anchor.GenesisSha256, identityKeySha256)
+	number, err := SafetyNumber(genesisSha256, identityKeySha256)
 	if err != nil {
 		return ""
 	}
@@ -588,4 +588,21 @@ func (self *Sidecar) DecideApproval(ctx context.Context, approvalId Id, decision
 		return err
 	}
 	return decideErr
+}
+
+// Marks an item decided, as DecideApproval does once its decision's statement is signed.
+func (self *Sidecar) closeApprovalItem(approvalId Id, decision string) error {
+	self.alarms.stateLock.Lock()
+	defer self.alarms.stateLock.Unlock()
+	record, err := self.loadAlarmRecord()
+	if err != nil {
+		return err
+	}
+	for _, held := range record.Items {
+		if held.ItemId == approvalId {
+			held.Decided = true
+			held.Decision = decision
+		}
+	}
+	return self.persistAlarmRecord(record)
 }

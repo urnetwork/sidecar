@@ -670,6 +670,9 @@ type recordWriter struct {
 	// what is owed for a draft the drain sealed at ref, which its caller could not know (record_approval_log.go); nil
 	// owes nothing
 	drained func(draft *recordSpoolDraft, ref *RecordEntryRef)
+	// takes each context entry once it is kept, with no lock of the writer's held: the run it starts or resumes counts
+	// in the day's inventory (record_inventory.go). Set before the record is shared; nil counts none
+	contextWritten func(draft *RecordDraft)
 	// the other ledgers a draft's team entry is copied to (record_other_ledger.go); nil copies to none
 	ledgerCopies func(kind RecordKind, runId *Id, body []byte) []Id
 	// how long a riding entry waits for a push to carry it (DESIGN-COMPUTE §24.5); non-positive sends it as any
@@ -1186,7 +1189,18 @@ func (self *recordWriter) sealArgs(draft *recordSpoolDraft, route *recordRoute, 
 
 // Appends draft: section 4.2's route, then section 5.3's seal and journal, or the spool. See the file's header.
 func (self *recordWriter) Append(draft *RecordDraft) ([]*RecordEntryRef, error) {
-	return self.appendAtHead(draft, nil)
+	refs, err := self.appendAtHead(draft, nil)
+	if err == nil && draft.Kind == RecordKindContext {
+		self.noteRun(draft)
+	}
+	return refs, err
+}
+
+// Has the run a context draft is about counted in the day's inventory, whether or not the draft is written.
+func (self *recordWriter) noteRun(draft *RecordDraft) {
+	if self.contextWritten != nil {
+		self.contextWritten(draft)
+	}
 }
 
 // Appends through the usual routing and spool ordering. A supplied head is checked at signing time.
@@ -1683,6 +1697,21 @@ func (self *recordWriter) load() error {
 	if err != nil {
 		return err
 	}
+	// a log may hold bodies with no entry left to push
+	heldLogIds, err := self.chain.logIdsUnder(recordHeldBodyDirectory)
+	if err != nil {
+		return err
+	}
+	// a push of bodies alone names no journaled entry: that it committed shows by a document it no longer has
+	bodiesTaken := map[Id]bool{}
+	for _, plan := range plans {
+		if 0 < len(plan.Entries) {
+			continue
+		}
+		if bodiesTaken[plan.LogId], err = self.bodiesTaken(plan); err != nil {
+			return err
+		}
+	}
 	pendingLogEntries := map[Id][]*RecordSealedEntry{}
 	for _, logId := range logIds {
 		pending, err := self.chain.Pending(logId)
@@ -1722,7 +1751,7 @@ func (self *recordWriter) load() error {
 		for _, entry := range pendingLogEntries[plan.LogId] {
 			delete(missing, entry.Seq)
 		}
-		if len(missing) != 0 {
+		if len(missing) != 0 || bodiesTaken[plan.LogId] {
 			binding, ok := self.boundStreams().(recordQueueBinding)
 			if !ok {
 				return ErrRecordStreamsUnavailable
@@ -1760,9 +1789,12 @@ func (self *recordWriter) load() error {
 				queue.firstRidingMillis = self.clock.Now().UnixMilli()
 			}
 		}
+		for _, logId := range heldLogIds {
+			self.queueWithLock(logId).bodiesHeld = true
+		}
 		for _, plan := range plans {
 			queue := self.queueWithLock(plan.LogId)
-			if !queue.adoptPlanWithLock(plan) {
+			if bodiesTaken[plan.LogId] || !queue.adoptPlanWithLock(plan) {
 				// a plan naming a seq no longer journaled committed before the kill
 				committedPlans = append(committedPlans, plan)
 			}

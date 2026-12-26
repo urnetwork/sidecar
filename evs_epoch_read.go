@@ -651,6 +651,8 @@ type evsClientEpochs struct {
 	shown map[evsRefKey]uint64
 	// per repo, the newest generation this device's own EnsureWritable returned, which a mapper starts at once for
 	writable map[Id]uint64
+	// what this device wrote last at a path (evs_read_along.go)
+	along map[evsAlongKey]*evsAlong
 }
 
 // A cached listing's key.
@@ -677,6 +679,7 @@ func newEvsClientEpochs() *evsClientEpochs {
 		committed:    map[evsRefKey]uint64{},
 		shown:        map[evsRefKey]uint64{},
 		writable:     map[Id]uint64{},
+		along:        map[evsAlongKey]*evsAlong{},
 	}
 }
 

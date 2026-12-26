@@ -177,7 +177,7 @@ func TestKeysAddSshOnTheTerminal(t *testing.T) {
 		t.Errorf("the daemon received %q", target.sshFiles[0])
 	}
 	keyId := sha256.Sum256(ed25519Key.Marshal())
-	if want := fmt.Sprintf("ssh key %x registered, KEY_ALG_SSH_ED25519, %s, its SSHSIG resting on a 256-bit curve (§2.6)\n", keyId, fingerprint); !strings.Contains(stdout.String(), want) {
+	if want := fmt.Sprintf("ssh key %x registered, KEY_ALG_SSH_ED25519, %s, its SSHSIG resting on a 256-bit curve\n", keyId, fingerprint); !strings.Contains(stdout.String(), want) {
 		t.Errorf("the registration's line: %s", stdout.String())
 	}
 

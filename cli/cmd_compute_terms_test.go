@@ -111,7 +111,7 @@ func TestTermsAnswerShowsWhoAndWhen(t *testing.T) {
 		"terms       version 1\n",
 		"accepted    web_search version 2, by member " + earlier.MemberId.String() + ", 2026-11-20T09:30:00Z\n",
 		"accepted    compute version 1",
-		"an earlier clause accepted; version 3 is published",
+		"an earlier clause accepted; version 3 is published, and no search runs before it is accepted",
 		"accept      open to this person",
 	} {
 		if !strings.Contains(output.stdout.String(), want) {
@@ -123,6 +123,20 @@ func TestTermsAnswerShowsWhoAndWhen(t *testing.T) {
 	}
 	if !strings.Contains(output.stdout.String(), `"terms_version": 1`) || !strings.Contains(output.stdout.String(), `"search_current": false`) {
 		t.Errorf("--json printed:\n%s", output.stdout.String())
+	}
+}
+
+// The clause accepted reads with the service's word on whether searches are open.
+func TestTermsSayWhetherSearchesAreOpen(t *testing.T) {
+	for want, open := range map[string]bool{"clause version 3 accepted, and searches are open": true, "clause version 3 accepted; searches aren't open now": false} {
+		stand := newTestUrComputeTermsStand(true)
+		terms := *stand.replies[sidecar.DaemonMethodComputeTermsAccept].(*sidecar.ComputeTerms)
+		terms.SearchOpen = open
+		stand.replies[sidecar.DaemonMethodComputeTerms] = &terms
+		cli, output, _ := testUrComputeTermsCli(t, stand, []string{})
+		if code := cli.main(context.Background(), []string{"ur", "compute", "terms"}); code != urExitOk || !strings.Contains(output.stdout.String(), want) {
+			t.Errorf("open %t: exit %d, printed:\n%s", open, code, output.stdout.String())
+		}
 	}
 }
 
@@ -206,7 +220,7 @@ func TestTermsRefusedUnderAHarness(t *testing.T) {
 	if calls, _, _ := stand.recorded(); slices.Contains(calls, sidecar.DaemonMethodComputeTermsAccept) {
 		t.Errorf("the acceptance ran: %v", calls)
 	}
-	if !strings.Contains(output.stderr.String(), "never under a harness process") {
+	if !strings.Contains(output.stderr.String(), "only a person accepts") {
 		t.Errorf("stderr: %s", output.stderr.String())
 	}
 	// reading the terms under a harness is any member device's to do

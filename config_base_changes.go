@@ -33,6 +33,8 @@
 //
 // A reader that starts at a base has no base before it to compare with, and takes it as it takes any first base.
 //
+// A base that says it only renews a share's signer is held to that whoever signed it (config_share_renewal.go).
+//
 // On every leg, the sidecar_http page Worker's included: root Id, no connect type.
 
 package sidecar

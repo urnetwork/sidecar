@@ -106,6 +106,8 @@ func (self *SupportRefusalError) Error() string {
 		return fmt.Sprintf("%s: retry after %s", self.Refusal, self.RetryAfter.Round(time.Second))
 	case SupportRefusalDisclosureRequired:
 		return fmt.Sprintf("%s: %s; the person reads it in the app's settings or with ur disclosures ack %s", self.Refusal, self.DisclosureId, self.DisclosureId)
+	case SupportRefusalNoHost:
+		return fmt.Sprintf("%s: support's conversation isn't open yet: reach support through the app's form", self.Refusal)
 	case SupportRefusalRating:
 		return fmt.Sprintf("%s: kind review takes a rating from %d to %d; kind fix_check takes worked, yes or no; no other kind takes either",
 			self.Refusal, SupportRatingMin, SupportRatingMax)
@@ -212,6 +214,18 @@ func supportFileType(file *SupportFile, maxByteCount int64) (uint32, error) {
 		return fileType, nil
 	}
 	return 0, supportRefused(SupportRefusalFileRefused)
+}
+
+// Checks the file at index of a message as Send checks one whose bytes it is given: an app's first answer as the person
+// adds it, where the app has no disk to name it by (SupportCheckFileSource).
+func SupportCheckFile(file *SupportFile, index int, settings *SupportSettings) error {
+	if index < 0 || settings.FileMaxCount <= index {
+		return supportFileRefused(index)
+	}
+	if _, err := supportFileType(file, settings.FileMaxByteCount); err != nil {
+		return supportFileRefused(index)
+	}
+	return nil
 }
 
 // The signatures that name a file's type by its first bytes (§28.7's PNG and JPEG).

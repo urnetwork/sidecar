@@ -69,7 +69,7 @@ func TestAnotherDeviceTunesHere(t *testing.T) {
 	if most := max(shown.Estimate.MostNanoUsd, shown.Estimate.Limit.NanoUsd); started.Limit.NanoUsd != most {
 		t.Fatalf("a limit of %d where %d is the most", started.Limit.NanoUsd, most)
 	}
-	tuner := service.service.tuners[service.target]
+	tuner := service.world.tuner
 	for state := StateRunning; state == StateRunning; {
 		_, changed := tuner.Changes()
 		view, err := tuner.Show(started.Id)
@@ -121,7 +121,7 @@ func TestAnotherDeviceTunesHere(t *testing.T) {
 // Going on from another device keeps the limit the person gave, or takes a higher one up to what is left at most.
 func TestAnotherDeviceGoesOnHere(t *testing.T) {
 	service := newTestService(t)
-	tuner := service.service.tuners[service.target]
+	tuner := service.world.tuner
 	started, err := tuner.Start(t.Context(), testModel, Limit{NanoUsd: 100 * testCent})
 	if err != nil {
 		t.Fatal(err)
@@ -163,8 +163,8 @@ func TestAnotherDeviceGoesOnHere(t *testing.T) {
 // A price the person entered for a key stays on the computer that holds the key.
 func TestAnEnteredPriceStaysHere(t *testing.T) {
 	service := newTestService(t)
-	tuner := service.service.tuners[service.target]
-	models := tuner.args.Models.(*testModels)
+	tuner := service.world.tuner
+	models := service.world.models
 	models.entry = testKeyEntry("anthropickey", "glm-5.2", testPrice(1, .1, 1, 5))
 	shown := &EstimateView{}
 	if refusal := service.ask(MethodEstimate, &Params{Model: testKeyModel}, shown); refusal != "" || shown.Subject.Price != nil || shown.Estimate.MostNanoUsd == 0 {

@@ -79,6 +79,8 @@ func (self *testBudgetRaiseState) ApprovalCapable(sidecarId sidecar.Id, memberId
 	return false
 }
 
+func (self *testBudgetRaiseState) Browser(sidecarId sidecar.Id) bool { return false }
+
 func (self *testBudgetRaiseState) PresenceKey(keyId []byte, memberId sidecar.Id) *bridge.KeyRow {
 	return nil
 }

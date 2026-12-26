@@ -279,6 +279,199 @@ func TestJjRunConflict(t *testing.T) {
 	}
 }
 
+// A part of a change that others stand on goes into one before it: every change after that stands once, on the new
+// version of what it stood on.
+func TestJjRunSquashMovesWhatComesAfterOnce(t *testing.T) {
+	repository := newJjRunTest(t)
+	for _, name := range []string{"first", "second", "third", "fourth"} {
+		repository.write(name+".txt", name+"\n")
+		if name == "third" {
+			repository.write("part.txt", "for the first\n")
+		}
+		repository.must("commit", "-m", name)
+	}
+	repository.must("squash", "--from", "@--", "--into", "@----", "-u", "part.txt")
+	count, expected := 0, []string{"fourth", "third", "second", "first"}
+	for commit := repository.commit(repository.current().parents[0]); ; commit = repository.commit(commit.parents[0]) {
+		if commit.subject() != expected[count] {
+			t.Fatalf("change %d before the current one is %q", count+1, commit.subject())
+		}
+		if count += 1; count == len(expected) {
+			break
+		}
+	}
+	logged := repository.must("log", "-r", "all()")
+	for _, name := range expected {
+		if strings.Count(logged, name) != 1 {
+			t.Fatalf("%s stands %d times:\n%s", name, strings.Count(logged, name), logged)
+		}
+	}
+	if shown := repository.must("diff", "--name-only", "-r", "@----"); strings.TrimSpace(shown) != "first.txt\npart.txt" {
+		t.Fatalf("the first change has %q", shown)
+	}
+}
+
+// What is written where one version of a conflict has no file gives it one: the conflict stays, and its markers are never
+// a settled file's lines.
+func TestJjRunConflictWithAMissingVersion(t *testing.T) {
+	repository := newJjRunTest(t)
+	repository.write("other.txt", "base\n")
+	repository.must("commit", "-m", "base")
+	base := repository.current().parents[0]
+	repository.write("a.txt", "left\n")
+	repository.must("commit", "-m", "left")
+	left := repository.commit(repository.current().parents[0])
+	repository.must("new", base.String(), "-m", "right")
+	repository.write("a.txt", "right\n")
+	repository.must("rebase", "-d", left.change[:12])
+	text, _ := repository.read("a.txt")
+	at := strings.Index(text, "=======\n")
+	if !repository.current().tree.conflicted() || at < 0 {
+		t.Fatalf("two new files of one name are %q", text)
+	}
+	edited := text[:at] + "in the base\n" + text[at:]
+	repository.write("a.txt", edited)
+	repository.must("status")
+	if !repository.current().tree.conflicted() {
+		t.Fatal("a line written for the missing version settled the conflict, its markers in the file")
+	}
+	if content, _ := repository.read("a.txt"); content != edited {
+		t.Fatalf("the edited conflict is %q", content)
+	}
+	repository.must("new")
+	if content, _ := repository.read("a.txt"); !strings.Contains(content, "in the base\n=======\n") {
+		t.Fatalf("the change after it shows %q", content)
+	}
+	repository.write("a.txt", "both\n")
+	repository.must("squash", "-u")
+	if repository.commit(repository.current().parents[0]).tree.conflicted() {
+		t.Fatal("the settled conflict still stands")
+	}
+}
+
+// A merge that moves together with one of its parents keeps the other, and what that holds.
+func TestJjRunRebaseKeepsAMergesOtherParent(t *testing.T) {
+	repository := newJjRunTest(t)
+	add := func(name string, parents ...string) *jjCommit {
+		repository.must(append([]string{"new", "-m", name}, parents...)...)
+		repository.write(name+".txt", name+"\n")
+		repository.must("status")
+		return repository.current()
+	}
+	base := add("base")
+	side := add("side", base.change[:12])
+	moved := add("moved", base.change[:12])
+	merge := add("merge", moved.change[:12], side.change[:12])
+	target := add("target", base.change[:12])
+	repository.must("rebase", "-r", moved.change[:12]+" | "+merge.change[:12], "-d", target.change[:12])
+	repository.must("edit", merge.change[:12])
+	parents := repository.current().parents
+	if len(parents) != 2 || repository.commit(parents[0]).change != moved.change || parents[1] != side.oid || repository.commit(parents[0]).parents[0] != target.oid {
+		t.Fatalf("the merge stands on %v", parents)
+	}
+	if _, held := repository.read("side.txt"); !held {
+		t.Fatal("what the other parent holds is gone from the merge")
+	}
+}
+
+// A conflict that is not of files is a text that says what stands against what. An edit that leaves that standing is no
+// answer: it is named, stays out of the change and isn't written over. New content in the text's place settles it.
+func TestJjRunConflictOfAFolder(t *testing.T) {
+	repository := newJjRunTest(t)
+	repository.write("a.txt", "base\n")
+	repository.must("commit", "-m", "base")
+	base := repository.current().parents[0]
+	repository.write("both", "a file\n")
+	repository.must("commit", "-m", "left")
+	left := repository.commit(repository.current().parents[0])
+	repository.must("new", base.String(), "-m", "right")
+	repository.write("both/b.txt", "a folder\n")
+	repository.must("rebase", "-d", left.change[:12])
+	conflicted := repository.current()
+	text, _ := repository.read("both")
+	if !conflicted.tree.conflicted() || !strings.HasPrefix(text, "Conflict:\n") || !strings.Contains(text, "  Adding tree with id ") {
+		t.Fatalf("the conflict of a file and a folder shows %q", text)
+	}
+	edited := text + "a note\n"
+	repository.write("both", edited)
+	if answer := repository.must("status"); !strings.Contains(answer, "both: still says what is in conflict") {
+		t.Fatalf("the edited text isn't named: %s", answer)
+	}
+	if !repository.current().tree.same(conflicted.tree) {
+		t.Fatal("the edited text went into the change")
+	}
+	repository.refused("would be overwritten", "new", base.String())
+	if content, _ := repository.read("both"); content != edited {
+		t.Fatalf("the edited text was written over: %q", content)
+	}
+	repository.write("both", "one file for both\n")
+	repository.must("status")
+	if repository.current().tree.conflicted() {
+		t.Fatal("the settled change is still in conflict")
+	}
+	if shown := repository.must("file", "show", "both"); shown != "one file for both\n" {
+		t.Fatalf("the change has %q", shown)
+	}
+}
+
+// A link that cancels among a conflict's versions leaves the files' lines to settle, not a text about them.
+func TestJjConflictWhereALinkCancels(t *testing.T) {
+	repository := newJjRunTest(t).repository()
+	trees := &jjTrees{objects: repository.objects, settings: repository.settings}
+	value := func(mode uint32, text string) jjValue {
+		oid, err := trees.writeText(text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return jjValue{mode: mode, oid: oid}
+	}
+	link := value(EvsGitModeSymlink, "none.txt")
+	left, base, right := value(EvsGitModeFile, "left\n"), value(EvsGitModeFile, "base\n"), value(EvsGitModeFile, "right\n")
+	shown := func(values ...jjValue) string {
+		file, err := trees.conflictFile(t.Context(), values, []string{"one", "two", "three", "four", "five"}[:len(values)])
+		if err != nil {
+			t.Fatal(err)
+		}
+		text, err := trees.readText(t.Context(), file.written.oid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return text
+	}
+	if text := shown(left, link, link, base, right); !strings.HasPrefix(text, "<<<<<<< ") || !strings.Contains(text, "left\n") || !strings.Contains(text, "right\n") {
+		t.Fatalf("a link that cancels leaves %q", text)
+	}
+	if text := shown(left, link, right); !strings.HasPrefix(text, "Conflict:\n") || !strings.Contains(text, "Removing symlink with id ") {
+		t.Fatalf("a link that both sides wrote a file for is shown as %q", text)
+	}
+}
+
+// A commit whose every child is put elsewhere stays, where it stands or where it goes.
+func TestJjRunRebaseKeepsACommitWithoutChildren(t *testing.T) {
+	repository := newJjRunTest(t)
+	for _, name := range []string{"first", "second", "third"} {
+		repository.write(name+".txt", name+"\n")
+		repository.must("commit", "-m", name)
+	}
+	third := repository.commit(repository.current().parents[0])
+	second := repository.commit(third.parents[0])
+	first := repository.commit(second.parents[0])
+	repository.must("rebase", "-r", second.change[:12], "-d", first.change[:12])
+	logged := repository.must("log", "-r", "all()")
+	for _, name := range []string{"first", "second", "third"} {
+		if !strings.Contains(logged, name) {
+			t.Fatalf("%s is gone:\n%s", name, logged)
+		}
+	}
+	if moved := repository.commit(repository.current().parents[0]); moved.change != third.change || moved.parents[0] != first.oid {
+		t.Fatalf("what came after stands on %v", moved.parents)
+	}
+	repository.must("rebase", "-s", third.change[:12], "-d", "root()")
+	if logged := repository.must("log", "-r", "all()"); !strings.Contains(logged, "first") || !strings.Contains(logged, "second") {
+		t.Fatalf("what is left without a child is gone:\n%s", logged)
+	}
+}
+
 // Bookmarks are git's branches, move forward alone unless told otherwise, and follow a change that is written again.
 func TestJjRunBookmarks(t *testing.T) {
 	repository := newJjRunTest(t)

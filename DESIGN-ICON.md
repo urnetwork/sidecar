@@ -141,6 +141,8 @@ Bot's icon reads the same state as the dots on Bot's own screens, so the two can
 
 **In words.** The tab's accessible name gains the busy dot's word: "Bot, Working". It's read when the person reaches the tab, not announced at each change.
 
+**Needs you.** It moves nothing. Bot's tab has the platform's own badge without a number, a dot, while an agent waits for the person (`SidecarShellTab.NeedsYou`; DESIGN-UI.md Q-UI-12), whether the icon turns or not, and its accessible name gains "Needs you". The dot is as late as the motion is.
+
 **Out of sight.** Nothing is drawn while the app is hidden.
 
 ## 6. On each platform

@@ -76,6 +76,8 @@ type forwarderCompiled struct {
 	ForwardDelegationId []byte `json:"forward_delegation_id,omitempty"`
 	// The Community paired reach answers used by this compile.
 	CommunityPairedDigest []byte `json:"community_paired_digest,omitempty"`
+	// The private names' zones used by this compile (BridgeNameZones.digest), empty for none.
+	NameZonesDigest []byte `json:"name_zones_digest,omitempty"`
 }
 
 // The stored compile record, nil for none.
@@ -358,11 +360,11 @@ func (self *Forwarder) compile() (forwarderCompileOutcome, bool) {
 		SidecarId:        self.args.SidecarId,
 		DedicatedHarness: bridgeSupportsDedicatedHarness(self.args.Sink),
 		Bindings:         self.bindings.Snapshot(),
-		NameZones:        self.args.NameZones,
 		Settings:         self.settings.Compile,
 	}
-	if self.args.PublishedNames != nil {
-		local.PublishedNames = self.args.PublishedNames()
+	nameZones := self.NameZones()
+	if nameZones != nil {
+		local.NameZones, local.PublishedNames = nameZones.Zones, nameZones.PublishedNames
 	}
 	pairedDigest, err := self.args.Community.compileLocal(local)
 	if err != nil {
@@ -416,6 +418,7 @@ func (self *Forwarder) compile() (forwarderCompileOutcome, bool) {
 		LinkTargets:           slices.Clone(compiled.LinkTargets),
 		StateByteCount:        int64(len(stateBytes)),
 		CommunityPairedDigest: pairedDigest,
+		NameZonesDigest:       nameZones.digest(),
 	}
 	if compiled.Block != nil {
 		record.Block, _ = forwarderMarshal(compiled.Block)

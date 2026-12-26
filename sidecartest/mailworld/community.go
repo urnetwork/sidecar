@@ -72,6 +72,23 @@ type MailCommunityWorldSettings struct {
 	Community *sidecar.MailCommunitySettings
 	// Every receiver's settings; nil takes the defaults.
 	Receiver *sidecar.MailReceiverSettings
+	// The world's clock, a T3 Net's; nil starts one of the world's own.
+	Clock *sidecartest.FakeClock
+	// The Redis the router and the world's services run on, server's on T3 (mailIslandStores); nil keeps the fake
+	// host's.
+	Redis sidecar.Redis
+}
+
+// MailWorldSettings.Stores of a world whose mail repos are on a device's own disk, host's, and whose router reads the
+// mailbox's route in redis, server's on T3; nil, T2's, for no redis. The blobs stay the device's on every tier: a
+// network that keeps its own storage has none with our servers.
+func mailIslandStores(host *sidecartest.FakeHost, redis sidecar.Redis) func(service string) *sidecar.ServiceHost {
+	if redis == nil {
+		return nil
+	}
+	return func(service string) *sidecar.ServiceHost {
+		return &sidecar.ServiceHost{Redis: redis, Blobs: host.ServiceHost().Blobs}
+	}
 }
 
 // A change any part of the world makes that a step may wait on: the list, a device's alarms, a publication.
@@ -498,12 +515,18 @@ func NewMailCommunityWorld(t testing.TB, settings *MailCommunityWorldSettings) *
 	mailSettings.Front = world.find
 	mailSettings.MatchBinding = world.matchBinding
 
-	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
+	clock := resolved.Clock
+	if clock == nil {
+		clock = sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
+	}
 	world.Faults = sidecartest.NewFaultQueue()
 	world.Host = sidecartest.NewFakeHost(t.Context(), clock, world.Faults, nil, nil)
 	// D's island store, on a disk before anything is written to it
 	if err := world.Host.Blobs.UseLocal(nil); err != nil {
 		t.Fatal(err)
+	}
+	if stores := mailIslandStores(world.Host, resolved.Redis); stores != nil {
+		mailSettings.Stores = stores
 	}
 	world.Mail = NewMailWorld(t, world.Host, clock, mailSettings)
 	world.Receiver = world.Device("D", receiverSigner.SidecarId, true)

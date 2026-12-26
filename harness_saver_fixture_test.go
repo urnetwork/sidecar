@@ -46,7 +46,7 @@ func (self *testHarnessSaver) on(core *Sidecar) {
 				message = self.message
 			}
 			if self.key.webAuthn() {
-				evidence, signature := self.key.assert(self.t, testGoodPresenceAssertion(), message)
+				evidence, signature := self.key.assert(self.t, testKeyOriginAssertion(), message)
 				evidence.KeyId, evidence.Signature = self.key.keyId, signature
 				return evidence, nil
 			}

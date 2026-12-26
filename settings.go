@@ -192,6 +192,10 @@ type SidecarSettings struct {
 	// kill or a lost answer leaves it pending, retried with the same bytes (§5.6's sign row, §5.9). 7 days, §7.9's
 	// most, a reading: §5.6 sets none shorter, and a cosign at k > 1 needs the whole of it.
 	StatementTimeout time.Duration
+	// How long what an act signed waits before it is posted again, after a post whose answer was lost or a log this
+	// device did not reach (identity_pending.go): 30 s, doubled after each round that leaves one, to at most ten times
+	// it. Non-positive is the default.
+	StatementRetryInterval time.Duration
 	// How long a change of the admins' roles waits for their signatures (identity_role_change.go), at most
 	// StatementTimeout: 3 days.
 	RoleChangeTimeout time.Duration
@@ -630,6 +634,14 @@ type SidecarDirectorySettings struct {
 	// network's session takes its text. False, the default until M10's rollout reaches a deployment, keeps M6's texts,
 	// whose tool is directory_list.
 	SearchInstructions bool
+	// Whether a device announces to its team what nobody chose to show there: each agent run as it starts (§16.11's start
+	// row, `claims` auto) and each repo made before the directory (its default row). False, the default until the owner
+	// turns it on: a run stays off, whatever its session's claims value, and a repo is announced by a person's act alone.
+	AnnounceUnasked bool
+	// Whether members ask each other for access through the directory (§16.11's requests). It is the one switch over
+	// asking, answering and the unattended filing of a team's first directory. False, the default until the owner turns
+	// it on: no full core starts the directory, no request is bound, and a new repo is offered to no team that has none.
+	AccessRequests bool
 }
 
 // §13.8's device key and the self-signed leaf a device presents until §13 issues it (§15.5, §11.11). The
@@ -1077,7 +1089,7 @@ func DefaultGkmSettings() *GkmSettings {
 func (self *GkmSettings) validate() error {
 	switch {
 	case GkmReaderKeyLifetime < self.ReaderKeyLifetime || self.ReaderKeyLifetime <= self.ReaderKeyReplaceAge:
-		return fmt.Errorf("%w: Gkm.ReaderKeyLifetime past §10.5's bound or not past its replacement", errInvalidSettings)
+		return fmt.Errorf("%w: Gkm.ReaderKeyLifetime past its bound or not past its replacement", errInvalidSettings)
 	case 0 < self.ReaderKeyRetryWait && (self.ReaderKeyRetryFactor < 1 || self.ReaderKeyRetryMaxWait < self.ReaderKeyRetryWait):
 		return fmt.Errorf("%w: Gkm.ReaderKeyRetryFactor below 1 or ReaderKeyRetryMaxWait below its first wait", errInvalidSettings)
 	case self.KeyPackageCount < self.KeyPackageLowCount:
@@ -1534,6 +1546,7 @@ func DefaultSidecarSettings() *SidecarSettings {
 		ApiClockMaxRoundTrip:       30 * time.Second,
 		ApiClockRetryShift:         5 * time.Second,
 		StatementTimeout:           7 * 24 * time.Hour,
+		StatementRetryInterval:     30 * time.Second,
 		RoleChangeTimeout:          3 * 24 * time.Hour,
 		PendingRemoveRetryInterval: 30 * time.Second,
 		MemberJoinInterval:         6 * time.Hour,

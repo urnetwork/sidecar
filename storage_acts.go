@@ -8,6 +8,10 @@
 //	SetStorageCache      the cache cap of a store another device holds: bytes, none or default, at once, since a
 //	                     cache only evicts clean content; kept in storage.state over Storage.CacheByteCount, and the
 //	                     running evs client's cache is held to it before the act answers (applyStorageCache)
+//	SetStorageKeepOffline
+//	                     a repository whose cached files no cap takes, on a device whose store another device holds: at
+//	                     once, kept in the cache itself (EvsClient.SetCacheKeepOffline). It fetches nothing: what this
+//	                     device read of the repository, and reads from then on, stays
 //	SetStorageCap        the held store's cap: bytes or none, the person's confirmed act on the store's holder alone
 //	DesignateStoreHolder the network's store indexer, an Owner's act (§7.9's store indexer): a daemon its store admits
 //	                     or the network's indexer enclave, by an IndexerSet with store (storage.designate's act)
@@ -61,6 +65,9 @@ const (
 const (
 	daemonStorageRefusedHosted    = "a hosted network's storage is URnetwork's: there is no cap to set here"
 	daemonStorageRefusedNotHolder = "only the device that holds the store sets its cap"
+	storageRefusedOfflineHosted   = "a hosted network's storage is URnetwork's: a device keeps no repository offline there"
+	storageRefusedOfflineHolder   = "this device holds the store, so everything in it is here already"
+	storageRefusedOfflineRepo     = "this network has no such repository"
 	storageRefusedBackupHost      = "only a phone's island goes into its OS backup"
 	storageRefusedBackupIsland    = "only the island this phone holds goes into its OS backup"
 )
@@ -130,6 +137,49 @@ func (self *Sidecar) SetStorageCache(choice string, byteCount int64) error {
 	err := self.applyStorageCache()
 	self.StorageChanged()
 	return err
+}
+
+// Keeps a repository offline on this device, or stops (storage.keep_offline; DESIGN-UI.md's Keep offline, D-UI-7): the
+// files of it that this device has read, and those it reads from then on, stay in its cache whatever the cap, so they open
+// while the store's holder is away. Nothing is fetched for it. Stopping lets the cap take them at once. Refused, as a
+// *StorageRefusalError, on a hosted network, on the store's holder, and for a repository the network does not have.
+func (self *Sidecar) SetStorageKeepOffline(repoId Id, keep bool) error {
+	state := self.StorageStatus()
+	switch {
+	case state.Mode == string(StorageModeHosted):
+		return &StorageRefusalError{Code: StorageRefusalRefused, Message: storageRefusedOfflineHosted}
+	case state.HolderThis:
+		return &StorageRefusalError{Code: StorageRefusalRefused, Message: storageRefusedOfflineHolder}
+	}
+	client := self.EvsClient()
+	if client == nil {
+		return ErrEvsNoConfig
+	}
+	if keep {
+		config, err := self.configState()
+		if err != nil {
+			return err
+		}
+		if config.Repo(repoId) == nil {
+			return &StorageRefusalError{Code: StorageRefusalRefused, Message: storageRefusedOfflineRepo}
+		}
+	}
+	if err := client.SetCacheKeepOffline(repoId, keep); err != nil {
+		return err
+	}
+	self.StorageChanged()
+	return nil
+}
+
+// The repositories this device keeps offline, in id order: none on a hosted network, on the store's holder and before
+// this device's client runs.
+func (self *Sidecar) StorageKeptOffline() ([]Id, error) {
+	state := self.StorageStatus()
+	client := self.EvsClient()
+	if state.Mode == string(StorageModeHosted) || state.HolderThis || client == nil {
+		return []Id{}, nil
+	}
+	return client.CacheKeptOfflineRepos()
 }
 
 // Sets the held store's cap: choice bytes or none (storage.cap), kept in storage.state and applied at once. A person's

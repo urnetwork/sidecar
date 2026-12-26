@@ -136,6 +136,28 @@ func VerifyPresenceCountersignature(signed *bridge.Signed, purpose string, key *
 	return bridge.VerifyPresenceCountersign(signed, purpose, keyAlg, key.GetPublicKey())
 }
 
+// VerifyPresenceCountersignature for an act that a browser signs (Browsers, §7.9): the passkey must have been asked for by
+// ur.io's key origin itself, beside its own words of what is approved, so that no script on ur.io's page can borrow a touch
+// for an act that it words. A key that doesn't say where it was asked is none of a browser's.
+func VerifyBrowserPresenceCountersignature(signed *bridge.Signed, purpose string, key *bridge.KeyRow) error {
+	keyAlg, err := PresenceKeyAlg(key)
+	if err != nil {
+		return err
+	}
+	if signed != nil && !bytes.Equal(signed.GetWebauthn().GetKeyId(), key.GetKeyId()) {
+		return fmt.Errorf("%w: the countersignature names another key", bridge.ErrSignedEvidence)
+	}
+	return bridge.VerifyKeyOriginCountersign(signed, purpose, keyAlg, key.GetPublicKey())
+}
+
+// The check of a countersignature by a device that is a browser or isn't.
+func verifyPresenceCountersignatureOf(isBrowser bool, signed *bridge.Signed, purpose string, key *bridge.KeyRow) error {
+	if isBrowser {
+		return VerifyBrowserPresenceCountersignature(signed, purpose, key)
+	}
+	return VerifyPresenceCountersignature(signed, purpose, key)
+}
+
 // Checks a presence key's own signature over the KeyRegister that registers it (§16.6's register row; QD-086). register
 // is signed's body as ParseConfigStatement parsed it, and signed the statement as received, whose identity signature
 // and rule are the caller's (TEAM-M2-06).
@@ -151,6 +173,21 @@ func VerifyPresenceCountersignature(signed *bridge.Signed, purpose string, key *
 // from other bytes is refused. A KeyRegister of purpose sshsig carries no proof and is refused here: its rule checks
 // that fields 9 and 10 are empty instead.
 func VerifyPresenceRegistration(register *protocol.KeyRegister, signed *bridge.Signed) error {
+	return verifyPresenceRegistration(register, signed, bridge.VerifySigned)
+}
+
+// VerifyPresenceRegistration for a key that a browser registers (Browsers, §7.9): a passkey whose own proof ur.io's key
+// origin asked for itself.
+func VerifyBrowserPresenceRegistration(register *protocol.KeyRegister, signed *bridge.Signed) error {
+	return verifyPresenceRegistration(register, signed, bridge.VerifyKeyOriginSigned)
+}
+
+// The two checks above, the proof's signature checked by verify.
+func verifyPresenceRegistration(
+	register *protocol.KeyRegister,
+	signed *bridge.Signed,
+	verify func(signed *bridge.Signed, purpose string, expectedType bridge.SignedType, keyAlg bridge.SignedKeyAlg, publicKey []byte) error,
+) error {
 	if register == nil || signed == nil {
 		return fmt.Errorf("%w: no KeyRegister", ErrPresenceRegistration)
 	}
@@ -200,7 +237,7 @@ func VerifyPresenceRegistration(register *protocol.KeyRegister, signed *bridge.S
 		}
 		proofSigned.Webauthn = evidence
 	}
-	err = bridge.VerifySigned(
+	err = verify(
 		proofSigned,
 		PresenceKeyProofPurpose,
 		bridge.SignedType_SIGNED_KEY_REGISTER,

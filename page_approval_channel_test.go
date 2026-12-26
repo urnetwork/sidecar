@@ -128,9 +128,9 @@ func TestPageWorkerSignsAnApprovalOnThePage(t *testing.T) {
 	if item.Id != request.ApprovalId().String() || item.Channel != "device" || !strings.Contains(item.Text, "198.51.100.7") || item.Page == nil {
 		t.Fatalf("wrong approval card: %+v", item)
 	}
-	// the page's own request takes presence, which this page has none of: shown, decided by nothing
+	// the page's own request takes presence, which this page has none of: shown, and only the person's no is taken
 	if ownItem := view.Items[1]; ownItem.Id != own.ApprovalId().String() || ownItem.Channel != "presence" ||
-		ownItem.Presence != PagePresenceUnavailable || len(ownItem.Decisions) != 0 {
+		ownItem.Presence != PagePresenceUnavailable || !slices.Equal(ownItem.Decisions, []string{SidecarDecisionDeny}) {
 		t.Fatalf("own approval card: %+v", ownItem)
 	}
 	decision := PageApprovalDecision{ApprovalId: request.ApprovalId(), Decision: SidecarDecisionApprove}
@@ -175,7 +175,7 @@ func TestPageWorkerSignsAnApprovalOnThePage(t *testing.T) {
 }
 
 // The page's own request to receive the network's mail is a card there, with the one sentence that says what a yes
-// allows and for how long; without a presence key it is shown and decides nothing.
+// allows and for how long; without a presence key it is shown and takes the person's no alone.
 func TestPageApprovalShowsItsOwnRequestToReceiveMail(t *testing.T) {
 	world := newTestApproverWorld(t)
 	t.Cleanup(world.sidecar.InstallApproverLog(world.log))
@@ -202,7 +202,7 @@ func TestPageApprovalShowsItsOwnRequestToReceiveMail(t *testing.T) {
 	if item.Id != request.ApprovalId().String() || item.SidecarId != own.String() || item.Meaning != want || !strings.Contains(item.Text, want) {
 		t.Errorf("the card %+v", item)
 	}
-	if item.Channel != "presence" || item.Presence != PagePresenceUnavailable || len(item.Decisions) != 0 {
+	if item.Channel != "presence" || item.Presence != PagePresenceUnavailable || !slices.Equal(item.Decisions, []string{SidecarDecisionDeny}) {
 		t.Errorf("without a presence key: %+v", item)
 	}
 }

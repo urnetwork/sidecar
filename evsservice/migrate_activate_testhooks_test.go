@@ -47,6 +47,7 @@ func TestMigrateSealRechecksTheBoundaryOnResume(t *testing.T) {
 	head := world.head()
 	next := world.sourceOnlyPush(refId, 1, [32]byte(head.Head.GetChain()))
 	path := world.activationPath(world.activationDigest())
+	world.entry.Repos = []sidecar.ConfigHostedMergeRepo{world.brought()}
 	if filed := world.call(world.token, http.MethodPut, path, nil); filed.Code != http.StatusOK {
 		t.Fatalf("file what the copy opens as: %d %s", filed.Code, refusalOf(t, filed).GetCode())
 	}
@@ -73,10 +74,8 @@ func TestMigrateActivationSettlesAPausedWitnessReplacement(t *testing.T) {
 	world := newMergeArrivalFixture(t)
 	repoId, refId := world.check.repoId, world.check.refId
 	world.requireCommitted(world.take(world.sourceOnlyPush(refId, 0, sidecar.EvsChainStart(repoId, refId))), 1)
-	world.requireCommitted(world.take(&protocol.EvsMigrateRequest{Moved: world.fileBoundary(world.genesis[:])}), 1)
-	current := world.appendState(world.check.signingKey, []sidecar.Id{world.check.signerId, world.check.otherId}, world.adminId)
-	world.retainGroupForm()
-	world.check.authLog.Retain(current.Pin().GetVersion())
+	// one that doesn't prove its ref among all that move is replaced at the same head
+	world.requireCommitted(world.take(&protocol.EvsMigrateRequest{Moved: world.boundaryProvenBy(world.genesis[:], nil)}), 1)
 	replacement := world.fileBoundary(world.genesis[:])
 	reached := atBarrierOnce(t, BarrierMigrateWitnessPutBefore, barrierRefKey(repoId, refId), func() {
 		if len(world.repoObject().GetMigrationWitnessUpdate()) == 0 {

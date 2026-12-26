@@ -505,6 +505,15 @@ func (self *memberRecordSearchScan) expired(entry *RecordReadEntry, copy *Record
 	return !memberSearchCopyVisible(self.now, self.day, self.policy[entry.Kind().Class()], copy)
 }
 
+// Whether this device may do the index's larger work now, a merge or a whole build (§11.14's devices row): ur daemon,
+// else a device that charges on an unmetered network and saves no power.
+func (self *Sidecar) mayWorkOnIndex() bool {
+	conditions, _ := self.SearchConditions()
+	fg, _ := self.SearchForeground()
+	current := searchConditionsOf(conditions, fg, self.settings.Search.RemoteServe)
+	return current.DaemonHost || current.OnCharge() && !current.Metered() && !current.Paused()
+}
+
 // Installs the repo's own versionless index writer beside the ordinary content commit on supported hosts.
 func (self *Sidecar) BindSearchWrites(evs *EvsClient) error {
 	if evs == nil || evs.args == nil || evs.args.Identity == nil {
@@ -512,14 +521,9 @@ func (self *Sidecar) BindSearchWrites(evs *EvsClient) error {
 	}
 	format := DefaultIndexFormatSettings()
 	writer, err := newIndexWriter(&indexWriterArgs{client: evs, settings: format, clock: self.clock, log: self.log,
-		store:   func(repo *EvsRepo, name []byte) indexRefStore { return newIndexEvsStore(repo, name, false) },
-		isAdmin: func(repo Id) func(*indexFileVersion) bool { judge, _ := evs.Repo(repo).indexAdmins(); return judge },
-		mayMerge: func() bool {
-			conditions, _ := self.SearchConditions()
-			fg, _ := self.SearchForeground()
-			current := searchConditionsOf(conditions, fg, self.settings.Search.RemoteServe)
-			return current.DaemonHost || current.OnCharge() && !current.Metered() && !current.Paused()
-		},
+		store:    func(repo *EvsRepo, name []byte) indexRefStore { return newIndexEvsStore(repo, name, false) },
+		isAdmin:  func(repo Id) func(*indexFileVersion) bool { judge, _ := evs.Repo(repo).indexAdmins(); return judge },
+		mayMerge: self.mayWorkOnIndex,
 	})
 	if err != nil {
 		return err

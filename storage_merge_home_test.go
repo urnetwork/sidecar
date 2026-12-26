@@ -419,7 +419,7 @@ func (self *storageMergeTestHome) give() error {
 	if err := self.component.stopMergedLog(ctx, service, false, self.moveId); err != nil {
 		return err
 	}
-	return self.component.giveStoreOver(ctx, service, self, false, self.moveId, nil)
+	return self.component.giveStoreOver(ctx, service, self, false, self.moveId, nil, nil)
 }
 
 // See configDeltaPoster: the entry lands, or doesn't, as the world has it.
@@ -829,4 +829,100 @@ func TestStorageMergeAStoreWhoseLogCannotStopIsRead(t *testing.T) {
 		t.Fatal("a log that can't be stopped opened the store")
 	}
 	home.takes("after the next look", false)
+}
+
+// Once the store at home is given over, the device follows the network's log, by the anchor that the merge's mark holds and
+// over a restart, and says and signs with that log's Genesis. What followed its own log is replaced once, also where
+// that fails at first, and nothing seals for the store that was given over meanwhile.
+func TestADeviceThatGaveItsStoreOverFollowsTheNetworksLog(t *testing.T) {
+	world := newStorageMergeHomeWorld(t)
+	device := newStorageJoinTestDevice(t, world.home.networkId, world.laptop)
+	own, network := storageJoinTestGenesis(world.home), storageJoinTestGenesis(world.hosted)
+	if err := persistSidecarAnchor(device.sidecar.currentCoreSecrets(), &SidecarAnchor{Source: SidecarAnchorFirstUse, GenesisSha256: own}); err != nil {
+		t.Fatal(err)
+	}
+	device.sidecar.SetCurrentStoreGenesis(own)
+	mark := world.sent()
+	mark.GivenAt = mark.SeenAt
+	keep := func(mark *storageMergeMark) {
+		t.Helper()
+		if err := device.sidecar.updateStorageStateRecord(func(record *StorageStateRecord) { record.StoreMerge = mark }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	keep(mark)
+	anchored := func(when string, source SidecarAnchorSource, genesisSha256 []byte) {
+		t.Helper()
+		follower := &SidecarConfigFollower{sidecar: device.sidecar, settings: DefaultSidecarConfigFollowerSettings()}
+		anchor, err := follower.anchor(world.home.networkId)
+		if err != nil || anchor.Source != source || !slices.Equal(anchor.GenesisSha256, genesisSha256) ||
+			source == SidecarAnchorStoreMerge && !proto.Equal(anchor.Head, mark.seen()) {
+			t.Fatalf("%s: the anchor %+v, %v", when, anchor, err)
+		}
+	}
+	anchored("while its own store is in use", SidecarAnchorFirstUse, own)
+	hosted := true
+	device.limits = &QuotaLimits{Tier: storageTierPro, StorageHosted: &hosted}
+	device.sidecar.setStorageLimits(device.limits)
+	if _, err := device.sidecar.CompleteStoreMoveTo(StorageStoreRef{Mode: StorageModeHosted, GenesisSha256: network}); err != nil {
+		t.Fatal(err)
+	}
+	anchored("once it was given over", SidecarAnchorStoreMerge, network)
+	untrusted := mark.clone()
+	untrusted.Trusted, untrusted.Sent = false, false
+	keep(untrusted)
+	anchored("a log that nobody here trusts", SidecarAnchorFirstUse, own)
+	keep(mark)
+	device.restart()
+	anchored("after a restart", SidecarAnchorStoreMerge, network)
+	if genesisSha256, err := device.sidecar.followedGenesis(); err != nil || !slices.Equal(genesisSha256, network) {
+		t.Fatalf("the device names the log %x, %v", genesisSha256, err)
+	}
+
+	sidecar := device.sidecar
+	follow := func(genesisSha256 []byte) *SidecarConfigFollower {
+		ctx, cancel := context.WithCancel(t.Context())
+		t.Cleanup(cancel)
+		follower := &SidecarConfigFollower{sidecar: sidecar, ctx: ctx, cancel: cancel, state: NewMonitorValue(SidecarConfigFollowerStanding),
+			projection: &sidecarConfigFollowerProjection{genesisChain: [sha256.Size]byte(genesisSha256)}}
+		sidecar.configFollower.Store(follower)
+		return follower
+	}
+	paused := func() bool {
+		statuses := &sidecar.headCheckStatuses
+		statuses.stateLock.Lock()
+		defer statuses.stateLock.Unlock()
+		return statuses.sealPaused
+	}
+	mover := &storageTeamMover{sidecar: sidecar}
+	failed, starts := errors.New("no client yet"), 0
+	previous := follow(own)
+	var replacement *SidecarConfigFollower
+	previous.args = &SidecarConfigFollowerArgs{PrepareStoreJoin: func() (func() error, error) {
+		if !previous.isClosed() || !sidecar.StorageJoinRebinding() || !paused() {
+			t.Error("the clients of the store that was given over are replaced while they still work")
+		}
+		return func() error {
+			if starts++; starts == 1 {
+				return failed
+			}
+			replacement = follow(network)
+			return nil
+		}, nil
+	}}
+	if err := mover.changeFollower(t.Context(), network); !errors.Is(err, failed) || sidecar.StorageJoinRebinding() || !paused() {
+		t.Fatalf("a start that failed: %v, switching %t, sealing paused %t", err, sidecar.StorageJoinRebinding(), paused())
+	}
+	for range 2 {
+		if err := mover.changeFollower(t.Context(), network); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if starts != 2 || replacement == nil || sidecar.ConfigFollower() != replacement || !paused() {
+		t.Fatalf("%d starts, sealing paused %t", starts, paused())
+	}
+	mover.followerChanged()
+	if err := mover.changeFollower(t.Context(), network); err != nil || starts != 2 || replacement.isClosed() || paused() {
+		t.Fatalf("a follower of the network's log was replaced: %v, %d starts, sealing paused %t", err, starts, paused())
+	}
 }

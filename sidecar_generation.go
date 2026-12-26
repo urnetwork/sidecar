@@ -154,9 +154,9 @@ func (self *Sidecar) startGeneration(args *sidecarGenerationArgs) {
 	defer clear(args.connectIdentitySeed)
 	generationNumber := args.identity.Generation
 	// what a kill or a lost answer left pending as the generation starts, read before its token is installed: the
-	// repost below posts these alone, so a statement an act keeps once the generation runs stays its caller's to post
-	// again (ErrSidecarActPending), and a repost that runs late never posts it beside that caller, past a re-check the
-	// caller has since made (D-TEAM-29's re-check before each post or retry)
+	// repost below posts these alone, so a statement an act keeps once the generation runs stays its act's to post, and
+	// the retry loop's after it (ErrSidecarActPending), and a repost that runs late never posts it beside them, past a
+	// re-check made since (D-TEAM-29's re-check before each post or retry)
 	startPendings, startPendingsErr := self.pendingStatements()
 	// The generation's proof signer and token are installed before the status names the generation, so a host
 	// or component that acts on that status finds them. A refused move takes them back out.
@@ -285,8 +285,8 @@ func (self *Sidecar) startGeneration(args *sidecarGenerationArgs) {
 		// and Online names a generation Status and the components already see
 		generation.leg.start()
 	}
-	// what was pending at the start goes again, the same bytes, on the new generation's token (§5.6's sign row); one
-	// still pending waits for the next start or a caller's PostPendingStatements
+	// what was pending at the start goes again, the same bytes, on the new generation's token (§5.6's sign row); what
+	// an act signed and is still pending goes round in the retry loop (retryPendingStatements)
 	repostKey := args.identity.SidecarId.String()
 	go func() {
 		defer close(generation.pendingDone)
@@ -297,6 +297,7 @@ func (self *Sidecar) startGeneration(args *sidecarGenerationArgs) {
 		}
 		if err != nil && generationCtx.Err() == nil {
 			self.log.Infof("[identity]pending statements stay pending: %s", err)
+			self.retryPendingStatements()
 		}
 		testHookBarrier("sidecar.generation.repost.after", repostKey)
 	}()

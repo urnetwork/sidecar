@@ -37,6 +37,8 @@
 //	          device's own island admits paired (bit 5) under the same identity key, the pairing having compared it.
 //	          The person's word stands for that Genesis, whichever holder lists it, in memory, so a restart before the
 //	          join compares again
+//	keeps     a device whose own store holds anything that can't follow it yet stays with that store, however it was
+//	          let in, and its status says so (storage_join_keep.go)
 //	admission the store's device admits this device by an ordinary SidecarAdmit; each pass reads a chosen candidate's log
 //	          again, and once it admits this device standing, unpaired, unsuspended and under its identity key, and
 //	          still designates the holder, the join verifies: the holder source names the holder, storage.join keeps
@@ -140,6 +142,9 @@ const (
 	StorageJoinCompare StorageJoinStage = "compare"
 	// The person chose a store and the switch to it is still pending.
 	StorageJoinAdmission StorageJoinStage = "admission"
+	// This device stays with its own store: it holds something, and nothing brings that to the network's yet
+	// (storage_join_keep.go).
+	StorageJoinKeepsOwn StorageJoinStage = "keeps_own"
 	// The join verified: this device uses the network store.
 	StorageJoinJoined StorageJoinStage = "joined"
 )
@@ -168,6 +173,9 @@ type StorageJoinCandidate struct {
 	Declined bool
 	// The store's verified state admits this device standing, unpaired, under its identity key.
 	Admitted bool
+	// This device's own store holds something that couldn't follow it there, so it doesn't join
+	// (storage_join_keep.go).
+	KeepsOwn bool
 	// The holder answered 409 local_store_moved naming the holder that took the store, nil for none.
 	MovedTo *Id
 	// Why the entry was refused, "" for none. Names no id or digest.
@@ -292,6 +300,8 @@ type storageJoin struct {
 	completing *StorageJoinCandidate
 	// a retired client's writes are being waited for (AwaitRetiredStorageWrites)
 	finishingWrites bool
+	// the storage's event told this last (tellStorageApart)
+	apartTold string
 	// when the change of stores under way began, for as long as rebinding is set, and what stops its look at
 	// SwitchingWaitsAfter
 	switchingSince time.Time
@@ -452,9 +462,13 @@ func storageJoinStageOf(status *StorageJoinStatus) StorageJoinStage {
 	if status.Joined != nil {
 		return StorageJoinJoined
 	}
-	compare := false
+	compare, keepsOwn := false, false
 	for _, candidate := range status.Candidates {
 		if !candidate.Verified || candidate.Declined {
+			continue
+		}
+		if candidate.KeepsOwn {
+			keepsOwn = true
 			continue
 		}
 		if candidate.Confirmed {
@@ -463,6 +477,8 @@ func storageJoinStageOf(status *StorageJoinStatus) StorageJoinStage {
 		compare = true
 	}
 	switch {
+	case keepsOwn:
+		return StorageJoinKeepsOwn
 	case compare:
 		return StorageJoinCompare
 	case status.Offline:
@@ -1008,6 +1024,7 @@ func (self *Sidecar) storageJoinList(ctx context.Context, settings *SidecarStora
 	join.stateLock.Unlock()
 
 	own, ownState := self.storageJoinOwnStore()
+	keepsOwn := self.storageJoinKeepsOwn(ctx)
 	for holderId, candidate := range kept {
 		if candidate.Declined {
 			continue
@@ -1021,7 +1038,7 @@ func (self *Sidecar) storageJoinList(ctx context.Context, settings *SidecarStora
 		}
 		candidate.MovedTo = nil
 		candidate.head = nil
-		candidate.Verified, candidate.Admitted, candidate.Refused = false, false, ""
+		candidate.Verified, candidate.Admitted, candidate.KeepsOwn, candidate.Refused = false, false, false, ""
 		var moved *StorageLogMovedError
 		switch {
 		case errors.As(err, &moved):
@@ -1055,6 +1072,7 @@ func (self *Sidecar) storageJoinList(ctx context.Context, settings *SidecarStora
 			candidate.joiningKeySha256 = sha256.Sum256(identity.IdentityPublicKey)
 			candidate.SafetyNumber = number
 			candidate.Admitted = storageJoinAdmits(verified.state, identity, now)
+			candidate.KeepsOwn = keepsOwn(verified.genesisSha256[:])
 			if !candidate.Confirmed {
 				switch {
 				case bytes.Equal(own, verified.genesisSha256[:]):
@@ -1094,6 +1112,8 @@ func (self *Sidecar) storageJoinList(ctx context.Context, settings *SidecarStora
 		}
 		offline = false
 		switch {
+		case candidate.KeepsOwn:
+			// a later list looks again: what this device holds may be gone by then
 		case candidate.Confirmed && candidate.Admitted && chosen == nil:
 			chosen = candidate.clone()
 		case candidate.Confirmed:
@@ -1109,6 +1129,7 @@ func (self *Sidecar) storageJoinList(ctx context.Context, settings *SidecarStora
 	join.islandEntries = listing.islandEntries
 	join.stateLock.Unlock()
 	join.changed()
+	self.tellStorageApart()
 
 	if chosen != nil && self.storageJoinComplete(ctx, chosen) {
 		join.resetRetry()
@@ -1158,7 +1179,8 @@ func storageJoinAdmits(state *ConfigState, identity *SidecarIdentity, now time.T
 
 // A fresh follower must reach the joined store's pinned head before it can publish readiness.
 func (self *Sidecar) storageJoinComplete(ctx context.Context, candidate *StorageJoinCandidate) bool {
-	if ctx.Err() != nil || !candidate.Verified || !candidate.Confirmed || !candidate.Admitted || !self.storageJoinIdentityMatches(candidate) {
+	if ctx.Err() != nil || !candidate.Verified || !candidate.Confirmed || !candidate.Admitted || candidate.KeepsOwn ||
+		!self.storageJoinIdentityMatches(candidate) {
 		return false
 	}
 	if _, err := self.refreshCurrentStore(); err != nil {

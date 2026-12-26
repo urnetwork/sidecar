@@ -1,16 +1,18 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The wizard's create of an enclave kind in the person's own cloud (DESIGN-COMPUTE §11.7's steps there; D-ENC-19,
 // D-ENC-20; STORAGE-814's T71): the engine's steps (cloud_wizard.go) with the enclave's own at four of them, each
 // through the provider (cloud_enclave.go), on a wizard whose CloudWizardArgs.Enclaves is set:
 //
 //	invite     the enclave's id, B for its first incarnation naming the cloud and no broker, and the nonce its evidence
-//	           binds (CloudEnclaveProvider.NewBootstrap), kept in the stack record before the VM is made
+//	           binds (CloudEnclaveProvider.NewBootstrap), kept in the stack record before the VM is made; refused where
+//	           the image's signed release could not admit it (CheckRelease)
 //	create     the adapter writes B and the nonce to the VM's metadata beside the invite; an adapter that cannot delete
 //	           the VM alone (CloudVmDeleter) makes no enclave, refused before anything is made
 //	evidence   the evidence framed onto the VM's serial console, verified and matched to the sidecar its boot line named
-//	           (Verify), any refusal deleting the VM alone, its data disk kept (D-ENC-19); the evidence
-//	           is checked against the very fields the person approved for the stack
+//	           (Verify), any refusal deleting the VM, and its data disk only where it is the empty one this start made
+//	           (D-ENC-19, cloud_enclave_refused.go); the evidence is checked against the very fields the person approved
+//	           for the stack
 //	admit      the verified sidecar admitted with bit 4, beside bit 3 for an agents' enclave (Admit); once the newest
 //	           verified state admits it, the settings sealed to its P go over the overlay (SealSettings, SendSettings);
 //	           create answers pending "admission" while the admission waits for the log or for an Owner's or Admin's
@@ -36,6 +38,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -112,6 +117,15 @@ func (self *CloudWizard) checkEnclaveAdapter(kind string, adapter CloudAdapter) 
 	return nil
 }
 
+// Refuses, before anything is made, an enclave that would get the network's mail while none may (ErrIndexerEnclaveMail).
+// The network's search and its mirror need no more than what the wizard checks.
+func (self *CloudWizard) checkEnclaveMail(kind string, services []string) error {
+	if cloudEnclaveKind(kind) && slices.Contains(services, "mail") && (self.args.Sidecar == nil || !self.args.Sidecar.enclaveMailOpen()) {
+		return cloudRefusal(CloudCodeNotReleased, ErrIndexerEnclaveMail.Error())
+	}
+	return nil
+}
+
 // The role B names for an enclave kind.
 func cloudEnclaveRole(kind string) protocol.EnclaveRole {
 	if kind == CloudKindIndexerEnclave {
@@ -129,12 +143,13 @@ func cloudEnclaveSettingsRole(kind string) string {
 }
 
 // The invite step's enclave part: the enclave's id, B and nonce made into record, once.
-func (self *cloudCreateRun) makeEnclaveBootstrap(record *CloudStackRecord) error {
+func (self *cloudCreateRun) makeEnclaveBootstrap(ctx context.Context, record *CloudStackRecord) error {
 	if !cloudEnclaveKind(record.Kind) || self.wizard.args.Enclaves == nil || record.EnclaveId != nil {
 		return nil
 	}
+	provider := self.wizard.args.Enclaves
 	enclaveId := NewEnclaveId()
-	bootstrap, nonce, err := self.wizard.args.Enclaves.NewBootstrap(&CloudEnclaveBootstrapArgs{
+	bootstrap, nonce, err := provider.NewBootstrap(&CloudEnclaveBootstrapArgs{
 		Cloud: record.Cloud, Role: cloudEnclaveRole(record.Kind), EnclaveId: enclaveId,
 	})
 	switch {
@@ -145,14 +160,36 @@ func (self *cloudCreateRun) makeEnclaveBootstrap(record *CloudStackRecord) error
 	case err != nil:
 		return err
 	}
+	if err := provider.CheckRelease(ctx, &CloudEnclaveReleaseArgs{
+		Bootstrap: bootstrap, MachineType: record.MachineType, Vcpus: cloudShapeVcpus(record.Shape),
+	}); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return cloudRefusal(CloudCodeEvidence, "this device could not check the enclave's image against its signed release: nothing was made")
+	}
 	record.EnclaveId, record.Bootstrap, record.Nonce = &enclaveId, bootstrap, nonce
 	return nil
 }
 
+// The vCPUs of a shape, cpu-<count> (§11.3's table); 0 for a shape of another form, which no release lists.
+func cloudShapeVcpus(shape string) uint32 {
+	count, found := strings.CutPrefix(shape, "cpu-")
+	vcpus, err := strconv.ParseUint(count, 10, 32)
+	if !found || err != nil {
+		return 0
+	}
+	return uint32(vcpus)
+}
+
 // A stack's VM as the provider reads and deletes it, through the stack's adapter.
 type cloudEnclaveStackVm struct {
-	adapter      CloudAdapter
-	deleter      CloudVmDeleter
+	adapter CloudAdapter
+	deleter CloudVmDeleter
+	wizard  *CloudWizard
+	record  *CloudStackRecord
+	// what DeleteVm left, one of CloudNameLeft's values
+	left         string
 	stack        *CloudStackResources
 	maxByteCount int64
 }
@@ -162,50 +199,59 @@ func (self *cloudEnclaveStackVm) ReadConsole(ctx context.Context) ([]byte, error
 	return self.adapter.ReadConsole(ctx, self.stack, self.maxByteCount)
 }
 
-// See CloudEnclaveVm.
-func (self *cloudEnclaveStackVm) DeleteVm(ctx context.Context) error {
-	return self.deleter.DeleteVm(ctx, self.stack)
-}
-
 // The evidence step of an enclave kind (the file's comment).
 func (self *cloudCreateRun) enclaveEvidence(ctx context.Context, record *CloudStackRecord) error {
 	if record.SidecarId == nil || record.Resources == nil {
 		return fmt.Errorf("%w: no enrolled VM to verify", ErrCloud)
 	}
 	wizard := self.wizard
+	switch record.Resources.Names[CloudNameLeft] {
+	case CloudLeftDisk, CloudLeftNothing:
+		// refused before, and its VM is gone: there is no evidence to wait for
+		return cloudEnclaveRefused(record)
+	}
 	// verified by this wizard already, the step not yet written: the nonce is spent, so the pass is taken as kept
 	if run := wizard.enclaveRun(record.StackId); run != nil && run.verified != nil && bytes.Equal(run.nonce, record.Nonce) &&
 		run.verified.SidecarId == *record.SidecarId {
+		record.dropMadeDisk()
 		return nil
 	}
 	deleter, ok := self.adapter.(CloudVmDeleter)
 	if !ok {
 		return cloudRefusal(CloudCodeNotOffered, "the cloud's adapter cannot delete an enclave's VM alone")
 	}
-	vm := &cloudEnclaveStackVm{adapter: self.adapter, deleter: deleter, stack: record.Resources, maxByteCount: wizard.settings.ConsoleReadMaxByteCount}
+	vm := &cloudEnclaveStackVm{
+		adapter: self.adapter, deleter: deleter, wizard: wizard, record: record, stack: record.Resources,
+		maxByteCount: wizard.settings.ConsoleReadMaxByteCount,
+	}
 	stored, err := ParseStoredCanonicalAction(record.EnclaveAction)
 	if err != nil {
 		return err
 	}
 	verified, err := wizard.args.Enclaves.Verify(ctx, &CloudEnclaveVerifyArgs{
-		Approved:  stored.Action.GetEnclave(),
-		Region:    record.Resources.Region,
-		Bootstrap: record.Bootstrap,
-		Nonce:     record.Nonce,
-		Enrolled:  CloudEnclaveEnrolled{SidecarId: *record.SidecarId, SafetyNumber: record.SafetyNumber},
-		Vm:        vm,
+		Approved:    stored.Action.GetEnclave(),
+		Region:      record.Resources.Region,
+		MachineType: record.MachineType,
+		Vcpus:       cloudShapeVcpus(record.Shape),
+		Bootstrap:   record.Bootstrap,
+		Nonce:       record.Nonce,
+		Enrolled:    CloudEnclaveEnrolled{SidecarId: *record.SidecarId, SafetyNumber: record.SafetyNumber},
+		Vm:          vm,
 	})
 	switch {
 	case errors.Is(err, ErrCloudEnclaveVmStands):
-		return cloudRefusal(CloudCodeEvidence, "the VM's evidence was refused and its VM could not be deleted: delete the stack")
+		record.keepLeft(CloudLeftVm)
+		return cloudEnclaveRefused(record)
 	case errors.Is(err, ErrCloudEnclaveEvidence), errors.Is(err, ErrCloudEnclaveEnrolled):
-		return cloudRefusal(CloudCodeEvidence, "the VM's evidence was refused: its VM was deleted, its data disk kept")
+		record.keepLeft(vm.left)
+		return cloudEnclaveRefused(record)
 	case errors.Is(err, ErrCloudEnclaveInvalid):
 		return cloudRefusal(CloudCodeEvidence, "the stack's B is no enclave's in the person's own cloud")
 	case err != nil:
 		return err
 	}
 	wizard.keepEnclaveRun(record.StackId, &cloudEnclaveRun{nonce: bytes.Clone(record.Nonce), verified: verified})
+	record.dropMadeDisk()
 	return nil
 }
 

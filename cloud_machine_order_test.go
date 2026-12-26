@@ -34,6 +34,7 @@ func TestWizardListsAmdFirst(t *testing.T) {
 // The own-cloud adapter is reached without installing any compute service.
 func TestEnclaveOwnCloudGoesOn(t *testing.T) {
 	world := newTestCloudWizardWorld(t)
+	world.releaseEnclaves()
 	plan, err := world.wizard.Plan(t.Context(), &CloudPlanArgs{Cloud: CloudGcp, Kind: CloudKindAgentsEnclave, Shape: "cpu-2", Region: "us-central1"})
 	if err != nil || plan.MachineType != "n2d-standard-2" || plan.Price == nil {
 		t.Fatal("customer-cloud plan", plan, err)

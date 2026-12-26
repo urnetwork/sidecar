@@ -96,7 +96,7 @@ var (
 	// An act with no statement, or one run twice.
 	ErrSidecarActState = errors.New("the act has no statement, or has run")
 	// The act signed and kept its statements, and a post's answer was lost or api was unavailable: they stay pending
-	// and go again with the same bytes (PostPendingStatements). The decision is made; nothing is to be signed again.
+	// and go again on their own with the same bytes (retryPendingStatements). The decision is made; nothing is to be signed again.
 	ErrSidecarActPending = errors.New("the statements are signed and pending: their post goes again")
 )
 
@@ -148,6 +148,9 @@ type sidecarAct struct {
 	// set by CountersignedBytes and Countersign
 	countersigned []byte
 	presence      bool
+	// the person's key confirms the act though the log asks none of it, which it then carries as it carries one the log
+	// asks for; never the other way round
+	keyed bool
 	// asked once the check passed and right before the first signature, nil for nothing to ask: what the person confirmed
 	// may no longer hold by then, and an error signs nothing
 	ready func() error
@@ -368,12 +371,12 @@ func (self *sidecarAct) digests() [][sha256.Size]byte {
 
 // The act's countersigned bytes, and whether the log requires a presence check over them: true when §7.9's presence
 // row covers any of its statements as this sidecar signs them (SidecarAuthority.PresenceRequired), read here, never
-// from a caller. A remote-mode app's first call (CORE-M8-03).
+// from a caller, or the act is keyed. A remote-mode app's first call (CORE-M8-03).
 func (self *sidecarAct) CountersignedBytes() ([]byte, bool, error) {
 	if len(self.statements) == 0 || self.ran {
 		return nil, false, ErrSidecarActState
 	}
-	presence := false
+	presence := self.keyed
 	for _, statement := range self.statements {
 		if self.authority.PresenceRequired(&SidecarStatement{SignerId: self.identity.SidecarId, Type: statement.signedType, Body: statement.body}) {
 			presence = true
@@ -401,6 +404,15 @@ func (self *sidecarAct) countersignatureAt(evidence *bridge.WebAuthnEvidence, in
 	return countersignature, nil
 }
 
+// Whether the network's log says that the sidecar runs in a browser (Browsers, §7.9). False where nothing says so.
+func authorityBrowser(authority SidecarAuthority, sidecarId Id) bool {
+	if authority == nil {
+		return false
+	}
+	own := authority.Admission(sidecarId)
+	return own != nil && own.Row.GetCapabilities()&configCapabilityBrowser != 0
+}
+
 // Takes evidence over the countersigned bytes CountersignedBytes answered, verifying it for every statement against
 // the live presence key its key_id names (VerifyPresenceCountersignature), as api and every member device will. A
 // remote-mode app's second call (CORE-M8-03). ErrSidecarActPresence when it does not verify.
@@ -420,6 +432,7 @@ func (self *sidecarAct) Countersign(evidence *bridge.WebAuthnEvidence) error {
 	if key == nil {
 		return fmt.Errorf("%w: no live presence key of this sidecar's has that key_id", ErrSidecarActPresence)
 	}
+	isBrowser := authorityBrowser(self.authority, self.identity.SidecarId)
 	for index, statement := range self.statements {
 		countersignature, err := self.countersignatureAt(evidence, index)
 		if err != nil {
@@ -431,7 +444,7 @@ func (self *sidecarAct) Countersign(evidence *bridge.WebAuthnEvidence) error {
 			Type:     uint32(statement.signedType),
 			Webauthn: countersignature,
 		}
-		if err := VerifyPresenceCountersignature(signed, statement.purpose, key); err != nil {
+		if err := verifyPresenceCountersignatureOf(isBrowser, signed, statement.purpose, key); err != nil {
 			return fmt.Errorf("%w: %w", ErrSidecarActPresence, err)
 		}
 	}
@@ -488,7 +501,9 @@ func (self *Sidecar) presenceCountersignature(
 	if err != nil {
 		return nil, err
 	}
-	evidence, err := check(bridge.PresenceActBytes(identity.SidecarId.Bytes(), 1, root))
+	asked := bridge.PresenceActBytes(identity.SidecarId.Bytes(), 1, root)
+	defer self.presenceSigns.note(asked, presenceActSignOf(purpose, signedType, body))()
+	evidence, err := check(asked)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrSidecarActPresence, err)
 	}
@@ -509,7 +524,7 @@ func (self *Sidecar) presenceCountersignature(
 		Type:     uint32(signedType),
 		Webauthn: countersignature,
 	}
-	if err := VerifyPresenceCountersignature(countersigned, purpose, row); err != nil {
+	if err := verifyPresenceCountersignatureOf(authorityBrowser(self.authority(), identity.SidecarId), countersigned, purpose, row); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrSidecarActPresence, err)
 	}
 	return countersignature, nil
@@ -609,7 +624,14 @@ func (self *sidecarAct) sign(ctx context.Context, check SidecarPresenceCheck) ([
 		if check == nil {
 			return nil, fmt.Errorf("%w: the log requires a presence check and none was given", ErrSidecarActPresence)
 		}
-		evidence, err := check(bytes.Clone(self.countersigned))
+		evidence, err := func() (*bridge.WebAuthnEvidence, error) {
+			signs := make([]PresenceActSign, 0, len(self.statements))
+			for _, statement := range self.statements {
+				signs = append(signs, presenceActSignOf(statement.purpose, statement.signedType, statement.body))
+			}
+			defer self.sidecar.presenceSigns.note(self.countersigned, signs...)()
+			return check(bytes.Clone(self.countersigned))
+		}()
 		if err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrSidecarActPresence, err)
 		}
@@ -696,6 +718,8 @@ func (self *sidecarAct) file(ctx context.Context, signedStatements []*sidecarPen
 			if errors.Is(err, ErrSidecarActRefused) {
 				return pins, err
 			}
+			// the person is told that it goes again, so it does, whether or not anybody asks
+			self.sidecar.retryPendingStatements()
 			return pins, fmt.Errorf("%w: %w", ErrSidecarActPending, err)
 		}
 		// nil for a stale revocation dropped unposted, its Worker holding a leaf again

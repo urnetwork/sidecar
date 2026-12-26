@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // QD-2195. T3 may show an already verifiable price on the connected
 // account. It cannot obtain a new plan or ask a cloud for a price.
@@ -60,7 +60,7 @@ func cloudConnectedAws(settings *CloudSettings, request CloudPlanArgs, machine s
 // repriced disk or a new SKU invalidates even an unchanged total.
 func (self *CloudWizard) connectedPrice(request CloudPlanArgs, account string) *cloudConnectedRate {
 	adapter, err := self.checkOffer(&request)
-	if err != nil || !cloudEnclaveKind(request.Kind) || account == "" {
+	if err != nil || !cloudEnclaveKind(request.Kind) || account == "" || self.canMake(adapter, request.Kind) != nil {
 		return nil
 	}
 	offer := self.settings.Clouds[request.Cloud]

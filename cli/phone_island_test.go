@@ -5,7 +5,10 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
 	"io/fs"
+	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
@@ -27,9 +30,11 @@ type testPhoneIsland struct {
 	networkId sidecar.Id
 	directory string
 	instance  *sidecartest.TestInstance
+	// what a test changes in the app's settings
+	change []func(settings *sidecar.SidecarSettings)
 }
 
-func newTestPhoneIsland(t *testing.T, start func(running *sidecar.Sidecar) error) *testPhoneIsland {
+func newTestPhoneIsland(t *testing.T, start func(running *sidecar.Sidecar) error, change ...func(settings *sidecar.SidecarSettings)) *testPhoneIsland {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*urTestTimeout)
 	t.Cleanup(cancel)
@@ -39,7 +44,7 @@ func newTestPhoneIsland(t *testing.T, start func(running *sidecar.Sidecar) error
 	if err != nil {
 		t.Fatal(err)
 	}
-	phone := &testPhoneIsland{t: t, ctx: ctx, net: net, api: api, networkId: sidecar.NewId(), directory: t.TempDir()}
+	phone := &testPhoneIsland{t: t, ctx: ctx, net: net, api: api, networkId: sidecar.NewId(), directory: t.TempDir(), change: change}
 	api.SetPersonalOwner(phone.networkId, sidecar.NewId())
 	phone.instance, err = net.StartInstance("phone", &sidecartest.TestInstanceArgs{
 		Foreground: sidecar.SidecarForegroundSettings{ForegroundOnly: true},
@@ -62,18 +67,26 @@ func (self *testPhoneIsland) settings() *sidecar.SidecarSettings {
 	}
 	settings.Connect.StorageFs = disk
 	settings.Connect.StorageEngines = storageengines.New(settings.Storage)
+	for _, change := range self.change {
+		change(settings)
+	}
 	return settings
 }
 
 // Lets time pass five times as fast as a person's clock, for the waits between a component's tries, until the function it
 // answers is called. The store's limits run on it too: any faster, and a loaded disk's requests end before their answer.
 func (self *testPhoneIsland) passTime() (stop func()) {
-	ctx, cancel := context.WithCancel(self.ctx)
+	return passTestTime(self.ctx, self.net)
+}
+
+// testPhoneIsland.passTime for any test's net: what a call tries again after a wait moves only while time passes.
+func passTestTime(ctx context.Context, net *sidecartest.Net) (stop func()) {
+	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		for ctx.Err() == nil {
-			self.net.Clock().Advance(100 * time.Millisecond)
+			net.Clock().Advance(100 * time.Millisecond)
 			select {
 			case <-ctx.Done():
 			case <-time.After(20 * time.Millisecond):
@@ -152,7 +165,11 @@ func TestAPhoneAloneHoldsItsNetworksFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, evs := phone.open()
+	running, evs := phone.open()
+	// its own storage's log is one that it compares with other devices, of which there is none yet
+	if compared := running.Status(); !compared.Witnesses || !compared.WitnessedAt.IsZero() || len(compared.Unverified) != 0 {
+		t.Errorf("the comparison with other devices: %t, at %s, %d unverified", compared.Witnesses, compared.WitnessedAt, len(compared.Unverified))
+	}
 	before := phone.net.Clock().Now()
 	created, err := evs.CreateRepo(phone.ctx, &sidecar.EvsCreateRepoArgs{Kind: protocol.RepoKind_REPO_KIND_GENERAL})
 	if err != nil {
@@ -193,5 +210,112 @@ func TestAPhoneAloneHoldsItsNetworksFiles(t *testing.T) {
 	}
 	if held != nil && (len(held.SignedGenesis) != 0 || len(held.Entries) != 0) {
 		t.Fatalf("api holds %d entries of the phone's log", len(held.Entries))
+	}
+}
+
+// The device that had a Community network's mail is gone: api says that mail is on, and this one's store holds none of
+// it. A plain turning on makes nothing here, and the person's choice of this device makes the network's mail in its own
+// store, so that it has a mailbox to receive into. An agent chooses nothing.
+func TestADeviceTakesTheMailOverFromAGoneReceiver(t *testing.T) {
+	starting := true
+	phone := newTestPhoneIsland(t, func(running *sidecar.Sidecar) error {
+		if starting {
+			startUrConfigFollower(running, sidecar.NewNoopLogger())
+		}
+		return nil
+	})
+	running, err := phone.instance.AddSidecarIn(phone.networkId, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop := phone.passTime()
+	_, err = running.ConfigFollower().WaitStanding(phone.ctx)
+	stop()
+	if err != nil {
+		t.Fatalf("the first setup: %v", err)
+	}
+	starting = false
+	if err := phone.instance.Restart(); err != nil {
+		t.Fatal(err)
+	}
+	running, _ = phone.open()
+	// the sockets service lists nobody on the network's names: the device that received is gone
+	phone.api.ServeService("sockets", http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path != "/socket/listeners" {
+			http.Error(writer, "not served", http.StatusNotFound)
+			return
+		}
+		json.NewEncoder(writer).Encode(&sidecar.SocketListenersResult{Listeners: []*sidecar.SocketListenersEntry{}})
+	}))
+	sockets, err := running.NewSocketComponent(phone.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := running.AddComponent(sockets); err != nil {
+		sockets.Close()
+		t.Fatal(err)
+	}
+	mail, err := running.StartMail()
+	if err != nil {
+		t.Fatal(err)
+	}
+	phone.api.SetMailEnabled(phone.networkId)
+	stop = phone.passTime()
+	defer stop()
+	// asks again until the device's parts are up, which until then answer an error that waits names
+	started := func(what string, waits func(err error) bool, ask func() error) error {
+		t.Helper()
+		for {
+			err := ask()
+			if !waits(err) {
+				return err
+			}
+			select {
+			case <-phone.ctx.Done():
+				t.Fatalf("%s: %v", what, err)
+			case <-time.After(20 * time.Millisecond):
+			}
+		}
+	}
+	mailRepos := func() int {
+		t.Helper()
+		acl, err := running.ConfigFollower().Client().State().Acl()
+		if err != nil {
+			t.Fatal(err)
+		}
+		count := 0
+		for _, repo := range acl.Rows().GetRepos() {
+			if repo.GetKind() == protocol.RepoKind_REPO_KIND_MAILCFG || repo.GetKind() == protocol.RepoKind_REPO_KIND_MAILBOX {
+				count += 1
+			}
+		}
+		return count
+	}
+	if err := started("mail", func(err error) bool { return errors.Is(err, sidecar.ErrMailUnbound) }, func() error {
+		_, err := mail.Enable(phone.ctx)
+		return err
+	}); !errors.Is(err, sidecar.ErrMailOnReceiver) {
+		t.Fatalf("a plain turning on: %v", err)
+	}
+	if err := started("sockets", func(err error) bool { return err != nil }, func() error {
+		_, err := running.ListSocketListeners(phone.ctx, &sidecar.SocketAddress{Name: "smtp/25/mx"})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mail.ChooseReceiverHere(phone.ctx, sidecar.SidecarActMcp); !errors.Is(err, sidecar.ErrMailReceiverChoice) {
+		t.Fatalf("an agent's choice: %v", err)
+	}
+	if count := mailRepos(); count != 0 {
+		t.Fatalf("%d repos of mail before the person's choice", count)
+	}
+	if _, err := mail.ChooseReceiverHere(phone.ctx, sidecar.SidecarActConfirmed); err != nil {
+		t.Fatalf("the person's choice: %v", err)
+	}
+	if count := mailRepos(); count != 2 {
+		t.Fatalf("%d repos of mail after it", count)
+	}
+	if !mail.EnabledHere() {
+		t.Error("this device doesn't receive")
 	}
 }

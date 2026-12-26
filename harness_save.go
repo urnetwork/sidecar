@@ -2,9 +2,10 @@
 
 // What a person saves and their agents follow later, without the person seeing it then: the standing instructions, a
 // remembered text, memory switched on again, defaults that let an agent take more time or more runs, a mentor, a
-// reviewer, a version of a program, the models agents use, a provider that work may go to, and a provider that the whole
-// network stops using or uses again. In a browser each such save takes the person's presence key once (owner decisions
-// 1179, 1183, 1185 and 1186), since whoever runs the page could save it otherwise:
+// reviewer, a version of a program, the models agents use, the settings that a removed device left open, a provider that
+// work may go to, and a provider that the whole network stops using or uses again. In a browser each such save takes the
+// person's presence key once (owner decisions 1179, 1183, 1185 and 1186), since whoever runs the page could save it
+// otherwise:
 //
 //	where     in the two writers nearly all of it goes through, a member's config (MemberHarnessConfigStore) and the
 //	          versions of programs (ProgramStore), and not on the screens. A browser refuses a save there that nobody
@@ -24,7 +25,8 @@
 // An access rule that a person adds from Bridge is asked for in the same way (owner decision 1165; listeners_rule_plan.go),
 // though no agent follows it. So are an address that a Go app may open and more money for its day (owner decision 1294;
 // go_apps_save.go), and each change of who may do what in a Team: a role, another admin's change, the rights of an own
-// role, turning own roles on, and the Team's deletion (owner decision 1316; identity_role_change.go, team_roles_on.go,
+// role, turning own roles on, a person's removal, an invite, and the Team's deletion (owner decision 1316;
+// identity_role_change.go, team_roles_on.go, config_member_remove_browser.go, identity_member_invite_browser.go,
 // identity_team_deletion.go). The network's log asks a countersignature for most of those, but only of a device that has
 // a presence key, and a browser without one would sign with nobody asked.
 //
@@ -63,6 +65,8 @@ const (
 	HarnessSaveProgram HarnessSave = "program"
 	// Which models agents use, and how.
 	HarnessSaveModels HarnessSave = "models"
+	// The settings that a device left open which was removed, each as the person was shown it (ConfirmMemberSettings).
+	HarnessSaveSettings HarnessSave = "settings"
 	// What a provider sees, accepted for every later run.
 	HarnessSaveDisclosure HarnessSave = "disclosure"
 	// A provider that the whole network stops using, or uses again.
@@ -71,8 +75,14 @@ const (
 	HarnessSaveAccessRule HarnessSave = "access_rule"
 	// Any other change of the network's policy: its rules, groups and own roles.
 	HarnessSaveAccessRules HarnessSave = "access_rules"
+	// A share with another network: what is given, taken, turned on or used.
+	HarnessSaveNetworkShare HarnessSave = "network_share"
+	// Old versions of files: what is deleted, and when, or a deletion that is stopped (old_version_acts.go).
+	HarnessSaveOldVersions HarnessSave = "old_versions"
 	// A change of who may do what in the Team, by its exact statements.
 	HarnessSaveTeamChange HarnessSave = "team_change"
+	// An invite into the Team, by its address, role and days (MakeMemberInvite).
+	HarnessSaveTeamInvite HarnessSave = "team_invite"
 	// The deletion of the whole Team (ConfirmTeamDeletion).
 	HarnessSaveTeamDelete HarnessSave = "team_delete"
 	// A Team's own roles, turned on for good.

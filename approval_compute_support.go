@@ -55,7 +55,10 @@ const (
 // The only signed reader sets for a kind 27 floor action (QD-2129).
 const (
 	supportReaderPerson = 1
+	// a person, and an AI agent whose model a company on the support line's list runs
 	supportReaderTriage = 2
+	// a person, and an AI agent on models URnetwork runs itself: the list is empty
+	supportReaderOwn = 3
 )
 
 // Lead both the request summary and the approver's local rendering with the same signed reader set.
@@ -65,6 +68,8 @@ func supportReaderNotice(readers uint32) string {
 		return "A person on URnetwork's support team will read this message."
 	case supportReaderTriage:
 		return "A person on URnetwork's support team, the AI agent and its model's provider will read this message."
+	case supportReaderOwn:
+		return "A person on URnetwork's support team and an AI agent on our own machines will read this message."
 	}
 	return ""
 }

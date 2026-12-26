@@ -190,11 +190,20 @@ type MailInboxMessage struct {
 	TlsLabel string `json:"tls_label"`
 	// A sign-in code ingest found in it, "" for none.
 	Code string `json:"code,omitempty"`
+	// It has arrived and waits (MailInboxPage.Waiting): ReadMessage, SetMessageFlags and the rest don't know it yet.
+	Waiting bool `json:"waiting,omitempty"`
 }
 
 // One page as ListSelected answers it.
 type MailInboxPage struct {
 	Messages []*MailInboxMessage `json:"messages"`
+	// On the first page alone, mail that has arrived and is in no folder yet, newest first: in a downgrade's grace the
+	// mailbox takes no writes until the network pays or its mail moves (mail_grace.go). What the folder and the
+	// selection would show of it once it is written, at most the page's limit. Beside the page's messages, whose
+	// limit and cursor don't count it.
+	Waiting []*MailInboxMessage `json:"waiting,omitempty"`
+	// More mail waits than Waiting shows.
+	WaitingMore bool `json:"waiting_more,omitempty"`
 	// What the next page takes as its cursor; "" after the last.
 	NextCursor string `json:"next_cursor,omitempty"`
 	// Records, references and ops passed over in the months the pages read, never shown (MailView).
@@ -400,6 +409,7 @@ func mailInboxMessageOf(viewEntry *MailViewEntry, root string, kinds map[string]
 		Trust:           string(MailTrustMember),
 		TlsLabel:        mailLabelName(entry.GetTlsLabel()),
 		Code:            entry.GetOneTimeCode(),
+		Waiting:         viewEntry.Waiting,
 	}
 	if label, reverseAlias := mailInboxBurnerOf(root, entry.GetAddress()); label != "" {
 		message.BurnerLabel = label
@@ -521,7 +531,28 @@ func (self *MailClient) ListSelected(ctx context.Context, selection *MailInboxSe
 		label, _ := mailInboxBurnerOf(root, address)
 		return label != "" && labels[label]
 	}
+	messageOf := func(entry *MailViewEntry) *MailInboxMessage {
+		message := mailInboxMessageOf(entry, root, kinds)
+		if message.BurnerLabel != "" {
+			message.CategoryLabel = mailBurnerCategoryOf(categories, message.BurnerLabel)
+		}
+		return message
+	}
 	page := &MailInboxPage{Messages: []*MailInboxMessage{}}
+	if scan.After == nil {
+		var waiting []*MailViewEntry
+		waiting, page.WaitingMore = self.waitingEntries(ctx, scan)
+		for _, entry := range waiting {
+			if !selects(entry.Entry) {
+				continue
+			}
+			if limit <= len(page.Waiting) {
+				page.WaitingMore = true
+				break
+			}
+			page.Waiting = append(page.Waiting, messageOf(entry))
+		}
+	}
 	scanned := 0
 	for {
 		listed, err := view.List(ctx, scan)
@@ -532,11 +563,7 @@ func (self *MailClient) ListSelected(ctx context.Context, selection *MailInboxSe
 		for index, entry := range listed.Entries {
 			scanned += 1
 			if selects(entry.Entry) {
-				message := mailInboxMessageOf(entry, root, kinds)
-				if message.BurnerLabel != "" {
-					message.CategoryLabel = mailBurnerCategoryOf(categories, message.BurnerLabel)
-				}
-				page.Messages = append(page.Messages, message)
+				page.Messages = append(page.Messages, messageOf(entry))
 			}
 			if limit <= len(page.Messages) || settings.SelectScanMaxCount <= scanned {
 				// the page's last entry with none after it ends the list here

@@ -1,6 +1,7 @@
 // GET /sidecar/waiting: the devices this sidecar's own member set up in the network that wait to be let in, for `ur
 // devices` on a computer that is the person's only other device. api's word authorizes nothing: OpenDeviceAdmission
-// reads the device's own binding, and a person compares its safety number.
+// reads the device's own binding, and a person compares its safety number. POST /sidecar/waiting-refuse takes one off
+// that list (identity_waiting_refuse.go).
 
 package sidecar
 
@@ -11,8 +12,11 @@ import (
 	"unicode/utf8"
 )
 
-// The route as errors name it.
-const sidecarWaitingRoute = "GET /sidecar/waiting"
+// The routes as errors name them.
+const (
+	sidecarWaitingRoute       = "GET /sidecar/waiting"
+	sidecarWaitingRefuseRoute = "POST /sidecar/waiting-refuse"
+)
 
 // The most devices an answer lists, and the most bytes of one's name.
 const (
@@ -61,4 +65,37 @@ func (self *SidecarApi) Waiting(ctx context.Context) ([]*SidecarWaitingDevice, e
 		seen[device.SidecarId] = true
 	}
 	return answer.Devices, nil
+}
+
+// POST /sidecar/waiting-refuse's body.
+type sidecarWaitingRefuseWire struct {
+	SidecarId Id `json:"sidecar_id"`
+}
+
+// Its answer, whose error object, in a 200, is a refusal.
+type sidecarWaitingRefuseReply struct {
+	Error *sidecarApiResultError `json:"error"`
+}
+
+// POST /sidecar/waiting-refuse: ends the client of a device that waits to be let in. Its refusal is a *SidecarApiError
+// whose Code says why.
+func (self *SidecarApi) RefuseWaiting(ctx context.Context, sidecarId Id) error {
+	if sidecarId == (Id{}) {
+		return fmt.Errorf("sidecar api %s: %w", sidecarWaitingRefuseRoute, ErrSidecarApiArgs)
+	}
+	reply := &sidecarWaitingRefuseReply{}
+	err := self.sendJson(ctx, &sidecarApiRequest{
+		route:     sidecarWaitingRefuseRoute,
+		operation: "waiting_refuse",
+		method:    "POST",
+		url:       self.settings.ApiUrl + "/sidecar/waiting-refuse",
+		bearer:    true,
+	}, &sidecarWaitingRefuseWire{SidecarId: sidecarId}, reply)
+	if err != nil {
+		return err
+	}
+	if reply.Error != nil {
+		return reply.Error.apiError(sidecarWaitingRefuseRoute)
+	}
+	return nil
 }

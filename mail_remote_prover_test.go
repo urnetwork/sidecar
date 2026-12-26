@@ -698,7 +698,7 @@ func TestMailRemoteProverBurnerReplyNeedsALiveLabel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	info, err := config.CreateBurnerRecord(ctx, &MailCreateBurnerArgs{Alias: "shop", MailboxRepoId: pair.mailboxId})
+	info, err := config.CreateBurnerRecord(ctx, &MailCreateBurnerArgs{Alias: "shop", Site: "shop.example", MailboxRepoId: pair.mailboxId})
 	if err != nil {
 		t.Fatal(err)
 	}

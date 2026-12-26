@@ -25,6 +25,12 @@ type SidecarHeadCheckStatus interface {
 	Unverified() [][]byte
 }
 
+// An installed state says here whether it checks the storage the network is on now, as a daemon's checks none that is
+// hosted. One without this checks whatever it is installed for.
+type sidecarHeadCheckRuns interface {
+	runsHeadCheck() bool
+}
+
 // The installed §6.4 state, under its own lock.
 type sidecarHeadCheckStatuses struct {
 	stateLock sync.Mutex
@@ -59,7 +65,8 @@ func (self *Sidecar) InstallHeadCheckStatus(status SidecarHeadCheckStatus) func(
 	}
 }
 
-// Fills status's witnessed_at and UNVERIFIED pins from the installed §6.4 state, copies sharing nothing.
+// Fills status's witnessed_at, UNVERIFIED pins and unwitnessed removals from the installed §6.4 state, copies sharing
+// nothing.
 func (self *Sidecar) fillHeadCheckStatus(status *SidecarStatus) {
 	self.headCheckStatuses.stateLock.Lock()
 	headCheck := self.headCheckStatuses.status
@@ -67,9 +74,16 @@ func (self *Sidecar) fillHeadCheckStatus(status *SidecarStatus) {
 	if headCheck == nil {
 		return
 	}
+	if runs, ok := headCheck.(sidecarHeadCheckRuns); ok && !runs.runsHeadCheck() {
+		return
+	}
+	status.Witnesses = true
 	status.WitnessedAt = headCheck.WitnessedAt()
 	for _, pin := range headCheck.Unverified() {
 		status.Unverified = append(status.Unverified, bytes.Clone(pin))
+	}
+	if revoker, ok := headCheck.(interface{ UnwitnessedRevocations() []uint64 }); ok {
+		status.UnwitnessedRevocations = revoker.UnwitnessedRevocations()
 	}
 }
 
@@ -140,6 +154,20 @@ func (self *Sidecar) headSealAllowedAt(groupId Id, generation *uint64) error {
 		return stops.SealAllowed(groupId)
 	}
 	return nil
+}
+
+// What a revocation this device signed asks of the installed §6.4 state. HeadStopState implements it, and the member's
+// witness for its store's. Safe for concurrent use.
+type sidecarHeadCheckRevoker interface {
+	TrackRevocation(position uint64)
+}
+
+// Hands a revocation this device signed to the installed §6.4 state, which shows it unwitnessed until a peer holds it.
+// Nothing takes it on a host that runs no HeadCheck.
+func (self *Sidecar) trackHeadRevocation(position uint64) {
+	if revoker, ok := self.headCheckStops().(sidecarHeadCheckRevoker); ok {
+		revoker.TrackRevocation(position)
+	}
 }
 
 // Hands a fork found outside HeadCheck to the installed §6.4 state, which stops sealing in what it is in. Nothing takes
