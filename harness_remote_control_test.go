@@ -395,6 +395,56 @@ func TestHarnessRemoteControlActsOnEndedLink(t *testing.T) {
 	}
 }
 
+// DUE-24. A person who opens a host again just as its link breaks reads the
+// host's agents over a new link. The list or the models are only read, so
+// where the host can't be dialed the view is told so, not that it may not ask.
+func TestHarnessRemoteControlListsAgainAsItsLinkEnds(t *testing.T) {
+	core, devices, name, count, _ := testHarnessRemoteControl(t)
+	control := core.NewHarnessRemoteControl(t.Context())
+	defer control.Close()
+	opened, err := control.Call(t.Context(), &HarnessRemoteParams{Operation: "manage", Harness: name})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, _ := harnessWatchId(opened.View)
+	host := control.views[id].link.host
+	act := func(operation, body string) (*HarnessRemoteReply, error) {
+		return control.Call(t.Context(), &HarnessRemoteParams{Operation: operation, Harness: name, View: opened.View, Body: json.RawMessage(body)})
+	}
+	// The view finds the link up, and it ends as the request is written to it.
+	cut := func() {
+		host.lock.Lock()
+		defer host.lock.Unlock()
+		codec := host.link.codec
+		codec.link.(*sshDeviceLink).transmit = &testRemoteControlCut{cut: codec.Close}
+	}
+	cut()
+	listed, err := act("manage", `{}`)
+	if err != nil || count.Load() != 2 || listed.View != opened.View || len(listed.Agents) != 1 || listed.Agents[0].Id != devices.agent.id {
+		t.Fatalf("a list whose link ended as it was asked for: %+v, %v after %d dials", listed, err, count.Load())
+	}
+
+	host.lock.Lock()
+	open := host.open
+	host.lock.Unlock()
+	dials := func(open func(context.Context, string) (*HarnessRemoteSession, error)) {
+		host.lock.Lock()
+		defer host.lock.Unlock()
+		host.open = open
+	}
+	for operation, body := range map[string]string{"manage": `{}`, "models": `{"task":"chat"}`} {
+		cut()
+		dials(func(context.Context, string) (*HarnessRemoteSession, error) { return nil, errors.New("no route to it") })
+		if _, err := act(operation, body); !errors.Is(err, ErrHarnessRemoteReconnecting) {
+			t.Fatalf("%s whose link ended as it was asked for, on a host that can't be dialed: %v", operation, err)
+		}
+		dials(open)
+		if _, err := act("manage", `{}`); err != nil {
+			t.Fatalf("a list once the host is back: %v", err)
+		}
+	}
+}
+
 // A registry of launches in memory.
 func testHarnessOpenRuns(t *testing.T) *harnessStoreOpenRuns {
 	t.Helper()
