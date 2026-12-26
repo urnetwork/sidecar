@@ -134,6 +134,115 @@ func TestStorageMigrateKeysRejectsAReformedSourceWithStaleLocalPins(t *testing.T
 	}
 }
 
+// A move's source client keeps its records apart from the device's own and starts with none, and nothing in a merge's copy
+// asks it for a key: the form's carry takes the source's ladder by itself, and what the source gained until the form.
+func TestStorageMigrateKeysCarryFromASourceClientWithNoRecords(t *testing.T) {
+	source := newGkmFenceWorld(t)
+	mover, other := source.flows[source.b], source.flows[source.a]
+	sourceGenesis := sha256.Sum256([]byte("source carry genesis"))
+	destGenesis := sha256.Sum256([]byte("destination carry genesis"))
+	form, err := proto.Marshal(&protocol.GroupForm{
+		RepoId: source.repoId.Bytes(), GroupId: source.groupId.Bytes(), Generation: 1, Auth: source.state().Pin(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	signedForm, err := other.signer.Sign("group-form", bridge.SignedType_SIGNED_GROUP_FORM, form, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	source.store.repoForms[source.repoId][0] = signedForm
+	rotate := func() {
+		t.Helper()
+		if _, err := other.client.RotateRepo(source.ctx, source.repoId); err != nil {
+			t.Fatal(err)
+		}
+		if err := mover.client.SyncRepo(source.ctx, source.repoId); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rotate()
+	scoped, err := sidecar.NewGkmGroupClient(&sidecar.GkmGroupClientArgs{
+		SidecarId: mover.id, Api: source.store.api(mover.label, mover.id), Sign: mover.signer.Sign,
+		Secrets: newGkmFakeSecrets(), Clock: source.clock,
+		HeldKey: func(repoId sidecar.Id, generation uint64) *sidecar.EvsRepoKey {
+			key, _, _, err := mover.client.TestHeldGeneration(repoId, generation)
+			if err != nil {
+				return nil
+			}
+			return key
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	scoped.AuthAdvanced(&migrateKeysAuthView{GkmAuthView: source.state(), genesis: sourceGenesis})
+
+	destination := newGkmWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	destination.repoId, destination.repo.RepoId = source.repoId, source.repoId.Bytes()
+	destination.devices = append(destination.devices, source.b)
+	destination.repo.Admins = []*protocol.AclRepoAdminRow{{SidecarId: mover.id.Bytes(), At: 1}}
+	destination.grant(true, source.b)
+	destStore := newGkmFakeStore(t, source.clock)
+	destClient, err := sidecar.NewGkmGroupClient(&sidecar.GkmGroupClientArgs{
+		SidecarId: mover.id, Api: destStore.api(mover.label, mover.id), Sign: mover.signer.Sign,
+		Secrets: newGkmFakeSecrets(), Clock: source.clock,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	destClient.AuthAdvanced(&migrateKeysAuthView{GkmAuthView: destination.state(), genesis: destGenesis})
+	cut := errors.New("the program ended")
+	freezes := 0
+	api, err := sidecar.NewStorageMigrateVerifiedGkmKeys(&sidecar.StorageMigrateGkmCarryArgs{
+		Source: scoped, Destination: destClient, SourceGenesis: sourceGenesis, DestinationGenesis: destGenesis,
+		FreezeSource: func(ctx context.Context, moveId sidecar.Id, repoId sidecar.Id) (func(), error) {
+			if freezes += 1; freezes == 1 {
+				return nil, cut
+			}
+			return func() {}, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys, err := sidecar.NewStorageMigrateKeys(sidecartest.NewFakeStore().Root(), api, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	migrationId := sidecar.NewId()
+	if err := keys.Form(source.ctx, migrationId, source.repoId); !errors.Is(err, cut) || len(destStore.repoForms[source.repoId]) != 0 {
+		t.Fatalf("a form with the source not frozen: %v", err)
+	}
+	// the client read the ladder once, and the source rotated before the form was signed
+	if _, err := scoped.CurrentRepoKey(source.ctx, source.repoId); err != nil {
+		t.Fatal(err)
+	}
+	rotate()
+	for range 2 {
+		if err := keys.Form(source.ctx, migrationId, source.repoId); err != nil {
+			t.Fatalf("the form: %v", err)
+		}
+	}
+	forms := destStore.repoForms[source.repoId]
+	if len(forms) != 1 {
+		t.Fatalf("the destination holds %d forms", len(forms))
+	}
+	formed := &protocol.GroupForm{}
+	if err := proto.Unmarshal(forms[0].GetBody(), formed); err != nil {
+		t.Fatal(err)
+	}
+	newest := uint64(source.store.newestGeneration(source.groupId))
+	if formed.GetGeneration() != newest || newest < 3 {
+		t.Fatalf("the form carries generation %d of %d", formed.GetGeneration(), newest)
+	}
+	for generation := uint64(1); generation <= newest; generation += 1 {
+		if key, _, found, err := destClient.TestHeldGeneration(source.repoId, generation); err != nil || !found || key == nil {
+			t.Fatalf("the destination's client can't open generation %d: %v", generation, err)
+		}
+	}
+}
+
 // The cause of generation at gkm's group.
 func storageMigrateKeysCause(t *testing.T, world *gkmReformWorld, groupId sidecar.Id, generation int) sidecar.GkmCause {
 	t.Helper()
