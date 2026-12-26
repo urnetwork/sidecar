@@ -147,6 +147,53 @@ func TestUrBridgePublicTlsRawLinkAndTheWaitRunningOut(t *testing.T) {
 	}
 }
 
+// A publish for whoever has the link prints it once and says what it is; the status, which any program may read, has
+// none. --new-link asks for another by the publish's name, without a confirmation. One that couldn't be made says so.
+func TestUrBridgePublicTlsPrintsTheLinkOnce(t *testing.T) {
+	publish := &sidecar.DaemonTlsPublishStatus{
+		Name: "tls/8443/blog", Url: "https://blog.abcdefghij.sidecar.example:8443", Audience: "link", AppMode: "http", Passthrough: sidecar.TlsPublishPassthrough, Serving: true,
+	}
+	published, linked := &testUrBridgeDaemon{}, &testUrBridgeDaemon{}
+	cli, out, stderr := startTestUrSocketCli(t,
+		published.method(sidecar.DaemonMethodTlsPublish, false, func(callCount int) (any, error) {
+			if callCount == 1 {
+				return &sidecar.DaemonTlsPublishReply{Publish: publish, Link: publish.Url + "/one"}, nil
+			}
+			return &sidecar.DaemonTlsPublishReply{Publish: publish}, nil
+		}),
+		linked.method(sidecar.TlsMethodNameLink, false, func(callCount int) (any, error) {
+			return &sidecar.TlsNamePublished{Name: &sidecar.TlsName{Key: publish.Name, Link: publish.Url + "/two"}}, nil
+		}),
+		(&testUrBridgeDaemon{}).method(sidecar.DaemonMethodTlsStatus, false, func(callCount int) (any, error) {
+			return &sidecar.DaemonTlsStatusReply{Publishes: []*sidecar.DaemonTlsPublishStatus{publish}}, nil
+		}))
+	run := func(args ...string) string {
+		t.Helper()
+		out.Reset()
+		if code := cli.main(context.Background(), append([]string{"ur", "bridge", "public-tls"}, args...)); code != urExitOk {
+			t.Fatalf("%v: exit %d: %s", args, code, stderr.String())
+		}
+		return out.String()
+	}
+	if printed := run("blog:8080", "--port=8443", "--audience=link"); strings.Count(printed, publish.Url+"/one") != 1 || !strings.Contains(printed, "the link is a secret") {
+		t.Fatalf("the publish: %s", printed)
+	}
+	if printed := run("--status"); strings.Contains(printed, "/one") || strings.Contains(printed, "secret") {
+		t.Fatalf("the status: %s", printed)
+	}
+	if printed := run("--new-link", "blog", "--port=8443", "--network=acme"); !strings.Contains(printed, publish.Url+"/two") || !strings.Contains(printed, "the link before it has ended") {
+		t.Fatalf("a new one: %s", printed)
+	}
+	calls, confirmed := linked.calls()
+	params := &sidecar.TlsNameKeyParams{}
+	if err := json.Unmarshal(calls[0], params); err != nil || confirmed[0] || params.Key != "tls/8443/blog" || params.Network != "acme" {
+		t.Fatalf("the params: %+v, confirmed %v, %v", params, confirmed, err)
+	}
+	if printed := run("blog:8080", "--port=8443", "--audience=link"); !strings.Contains(printed, "ur bridge public-tls --new-link blog") {
+		t.Fatalf("no link: %s", printed)
+	}
+}
+
 // --stop ends the publish unconfirmed, the subject's own filing, and exits 1 for a name this device does not publish;
 // --status lists the publishes, the certificates and a degraded CT watch.
 func TestUrBridgePublicTlsStopAndStatus(t *testing.T) {
