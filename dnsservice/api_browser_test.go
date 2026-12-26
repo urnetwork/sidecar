@@ -23,8 +23,8 @@ func testDnsCorsHeaders(recorder *httptest.ResponseRecorder) []string {
 	return names
 }
 
-// The listed origin reads GET /dns/zone and its refusals. Another origin, the page's own site among them, a write from the
-// listed one and any other route name no origin, so a browser hands the page nothing; and no origin stands for a token.
+// The listed origin reads GET /dns/zone and POST /dns/key-record and their refusals. Another origin, the page's own site
+// among them, any other write from the listed one and any other route name no origin, so a browser hands the page nothing; and no origin stands for a token.
 func TestDnsZoneRouteAnswersTheListedOriginAlone(t *testing.T) {
 	zone := &sidecar.DnsZone{Root: edgeTestRoot, Label: "label0001", Version: 7}
 	api := newTestRecordsApi(t, &fakeRecordStore{zone: zone}, nil)
@@ -77,6 +77,22 @@ func TestDnsZoneRouteAnswersTheListedOriginAlone(t *testing.T) {
 		preflight.Header().Get("Access-Control-Allow-Credentials") != "" || preflight.Body.Len() != 0 {
 		t.Errorf("the listed origin's preflight: %d %v", preflight.Code, preflight.Header())
 	}
+	// a page that receives mail publishes its key, under the same token, grant and attestation as an app
+	write := ask(http.MethodPost, sidecar.DnsKeyRecordPath, testDnsBrowserOrigin, "")
+	if write.Code != http.StatusUnauthorized || write.Header().Get("Access-Control-Allow-Origin") != testDnsBrowserOrigin {
+		t.Errorf("a key with no token: %d %v", write.Code, write.Header())
+	}
+	preflight = ask(http.MethodOptions, sidecar.DnsKeyRecordPath, testDnsBrowserOrigin, "")
+	if preflight.Code != http.StatusNoContent || preflight.Header().Get("Access-Control-Allow-Methods") != http.MethodPost ||
+		preflight.Header().Get("Access-Control-Allow-Headers") != "Authorization, Content-Type" ||
+		preflight.Header().Get("Access-Control-Allow-Credentials") != "" {
+		t.Errorf("a key's preflight: %d %v", preflight.Code, preflight.Header())
+	}
+	for _, method := range []string{http.MethodPost, http.MethodOptions} {
+		if recorder := ask(method, sidecar.DnsKeyRecordPath, "https://ur.io", api.token); len(testDnsCorsHeaders(recorder)) != 0 {
+			t.Errorf("%s of a key from another origin: %d %v", method, recorder.Code, recorder.Header())
+		}
+	}
 	for _, other := range []struct{ method, path string }{
 		{http.MethodPost, sidecar.DnsRecordsPath},
 		{http.MethodOptions, sidecar.DnsRecordsPath},
@@ -102,24 +118,13 @@ func TestDnsZoneRouteWithNoListOpensToNoPage(t *testing.T) {
 	}
 }
 
-// Only an exact https origin of a public name can be listed; a dns.yml with another never serves.
+// Only an exact https origin of a public name can be listed (package pageorigin); a dns.yml with another never serves.
 func TestDnsBrowserOriginsAreExact(t *testing.T) {
-	check := func(origin string) error {
+	for origin, valid := range map[string]bool{testDnsBrowserOrigin: true, "https://*.ur.io": false, "*": false} {
 		settings := dnsservice.DefaultDnsSettings()
-		before := settings.Validate()
 		settings.Api.BrowserOrigins = []string{origin}
-		if before != nil {
-			t.Fatal(before)
-		}
-		return settings.Validate()
-	}
-	if err := check(testDnsBrowserOrigin); err != nil {
-		t.Error(err)
-	}
-	for _, origin := range []string{"", "*", "null", "https://*.ur.io", "http://sidecar.ur.io", "https://sidecar.ur.io/", "https://sidecar.ur.io:443", "https://Sidecar.ur.io",
-		"https://localhost", "https://a.localhost", "https://127.0.0.1", "https://[::1]", "https://a@sidecar.ur.io", "https://sidecar.ur.io?x", "sidecar.ur.io"} {
-		if err := check(origin); err == nil {
-			t.Errorf("%q can be listed", origin)
+		if err := settings.Validate(); (err == nil) != valid {
+			t.Errorf("%q: %v", origin, err)
 		}
 	}
 }

@@ -34,6 +34,7 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/pageorigin"
 	"gopkg.in/yaml.v3"
 )
 
@@ -254,7 +255,7 @@ type DnsApiDeps struct {
 
 // One route: its method, path, the class it takes, a second class for the one route two callers share
 // (canary-report), whether it takes a sidecar's service token in place of an internal bearer, whether it
-// changes zone data, whether a page of api.browser_origins may read its answer (api_browser.go), and its handler.
+// changes zone data, whether a page of api.browser_origins may read its answer (package pageorigin), and its handler.
 type dnsApiRoute struct {
 	method       string
 	path         string
@@ -339,7 +340,7 @@ func NewDnsApi(ctx context.Context, host *sidecar.ServiceHost, settings *DnsSett
 	for _, route := range self.routes() {
 		mux.HandleFunc(route.method+" "+route.path, self.guard(route))
 		if route.browser && 0 < len(settings.Api.BrowserOrigins) {
-			mux.HandleFunc(http.MethodOptions+" "+route.path, self.servePreflight(route.method))
+			mux.HandleFunc(http.MethodOptions+" "+route.path, pageorigin.Preflight(settings.Api.BrowserOrigins, route.method))
 		}
 	}
 	self.handler = mux
@@ -358,7 +359,7 @@ func (self *DnsApi) routes() []*dnsApiRoute {
 func (self *DnsApi) guard(route *dnsApiRoute) http.HandlerFunc {
 	return func(writer http.ResponseWriter, request *http.Request) {
 		if route.browser {
-			self.allowBrowserOrigin(writer, request)
+			pageorigin.Allow(self.settings.Api.BrowserOrigins, writer, request)
 		}
 		if route.serviceToken {
 			if request = self.authenticateServiceToken(writer, request); request == nil {
