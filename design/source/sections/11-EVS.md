@@ -619,6 +619,10 @@ file  evs_write on file-mode    path-level CAS: each changed file      evs lands
 exact     an authorized file-mode writer may also sign EXACT_HEAD to require the current version and chain at
           commit (11.8 step 5f). A reader replaying the chain checks that such a statement names its immediate
           predecessor's version and chain. The ordinary file-mode path rule above still admits disjoint pushes.
+overtaken a file-mode write by a person, an approval or an agent's tool that the ref's other writers overtook at every
+          plan, an index file or a parent directory moving under each and none of its own paths, starts over up to 8
+          times (`PushOvertakenCount`), held to the versions its first plan found, so it never replaces another
+          writer's version
 set       the ref's first push sets ref_mode in its statement and the head; another mode is refused (409 REF_MODE);
           only git-mode refs take overlays (below), which are git mode
 replay    replaying readers of a git-mode ref check TIP; that the update's stated old tip is the ref's; that every
@@ -2256,7 +2260,9 @@ queue     a push made while the holder is unreachable is accepted locally and ke
           conflicts resolve with evs's version checks as today: a git-mode update whose base the tip passed gets 412
           TIP and settle moves its commits to a conflict branch, a file write whose IfVersion a newer version passed
           gets PATH_CONFLICT (11.20's Write), which its caller resolves as it does online, and merges stay the
-          device's own
+          device's own; a file write that other writers overtook at every plan (11.7's overtaken row) is no conflict
+          and no failure: its round ends and counts nothing against it, it keeps its place, and the next round plans
+          it again, a path it was to create held to its absence
 offline   while the holder is unreachable reads come from the cache, as verified when fetched and as of the device's
           pins; a read of uncached content waits for the holder, the apps showing it as "on <indexer>, offline",
           <indexer> the holder's name, and a caller that asks not to wait, an MCP tool among them (§16), gets at once
