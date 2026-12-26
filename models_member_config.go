@@ -819,7 +819,9 @@ func (self *MemberHarnessConfig) updateFileAt(ctx context.Context, place *member
 				return nil, err
 			}
 		}
-		read, err := self.readFileAt(ctx, place, path)
+		read, err := evsReadAgain(ctx, self.settings.ConfigReadAttemptCount, func() (*MemberHarnessConfigRead, error) {
+			return self.readFileAt(ctx, place, path)
+		})
 		if err != nil {
 			return nil, err
 		}

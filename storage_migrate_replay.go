@@ -299,9 +299,10 @@ func storageMigrateReplayResume(ctx context.Context, args *StorageMergeArgs, ref
 	return replayed, newest.Version, false, nil
 }
 
-// Whether err is a version check's refusal: evs's 409 PATH_CONFLICT, or the planner's own moved path. One that only the
-// destination's other writers' index files or directories met (evsWriteOvertaken) says nothing of the path: the merge's
-// writes start over on it (insists), and one that stays overtaken is the merge's error, on which the move pauses.
+// Whether err is a version check's refusal: evs's 409 PATH_CONFLICT, or the planner's own moved path. A write that the
+// destination's other writers overtook (evsWriteOvertaken) says nothing of its path: taken for a refusal, it gave a file
+// that only the source changed a copy beside it, let a deletion go, or reopened a clash nobody has. One that stays
+// overtaken though it starts over (insists) is the merge's error, on which the move pauses.
 func storageMergeConflicted(err error) bool {
 	if evsWriteOvertaken(err) {
 		return false
