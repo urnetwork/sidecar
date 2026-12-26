@@ -16456,6 +16456,8 @@ left      each other device begins a new island, with a directory, a Genesis and
           before. What it had signed in the store left stands there. That store's holder answers it one read, the log
           up to its own leave (GET /network/config/projection), so a device that was away learns why it is refused:
           it finds the island that lists the store's Genesis and believes only a log that continues its own pin.
+          It looks as the holder falls silent, again after as long as the silence lasted, 30 s to 10 min, and at
+          once as the device itself is back on the network and the holder does not answer it.
           While it goes over, a second or two, a call of the person's waits for the new island's first state
           (Storage.Device.StoreClientsTimeout, 20 s) and is then refused in a person's words; a join does the same
 frees     the device that held the store before opens it again beside its new island, for its own jobs alone, at every
