@@ -455,7 +455,7 @@ func (self *providerKeyMessagesStream) end() error {
 		self.answer.cut = true
 		return nil
 	case "refusal":
-		return &ProviderKeyError{Fault: ProviderKeyFaultRequest, Provider: ProviderKeyAnthropic, Status: 200, Text: "The model declined to answer."}
+		return &ProviderKeyError{Fault: ProviderKeyFaultRequest, Provider: ProviderKeyAnthropic, Status: 200, Text: NewProviderWords("The model declined to answer.")}
 	}
 	return providerKeyStreamFailed("its answer ended in a way nobody here knows")
 }

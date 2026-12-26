@@ -56,7 +56,7 @@ type HarnessUiFacts struct {
 	// who may add credit, where the person may not
 	Buyer string `json:"buyer,omitempty"`
 	// what the company of a provider key said: its words, never ours, and for this person's screen alone
-	ProviderText ProviderWords `json:"provider_text,omitempty"`
+	ProviderText ProviderWords `json:"provider_text,omitzero"`
 	// the plan at its limit, by its id, and when a plan's or a key's limit ends, in unix milliseconds
 	Plan      string `json:"plan,omitempty"`
 	ResetAtMs int64  `json:"reset_at_ms,omitempty"`

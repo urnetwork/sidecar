@@ -512,7 +512,7 @@ func TestProviderKeyErrorTextHoldsNoKey(t *testing.T) {
 	online.serve(testProviderKeyAnthropicHost, testProviderKeyAnswer(http.StatusUnauthorized, fmt.Sprintf(`{"error":{"type":"authentication_error","message":"no such key: %s***%s","metadata":{"sent":"%s"}}}`, key[:9], key[len(key)-4:], key)))
 	_, err := desktop.keys.CheckTyped(t.Context(), testProviderKeySave(key))
 	answered := (*ProviderKeyError)(nil)
-	if !errors.As(err, &answered) || answered.Text != "no such key: [removed]" {
+	if !errors.As(err, &answered) || answered.Text.Shown() != "no such key: [removed]" {
 		t.Errorf("the check's error: %+v", answered)
 	}
 }
