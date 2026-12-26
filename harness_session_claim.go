@@ -376,9 +376,10 @@ func (self *harnessSessionClaims) observe(ctx context.Context, vault *sessionCla
 	moved := vault.moved()
 	claim, version, err := vault.read(ctx, runId, self.settings)
 	if err != nil {
-		self.stateLock.Lock()
-		delete(self.observations, runId)
-		self.stateLock.Unlock()
+		// a store that answered took renewals too, so a read that others overtook leaves the wait as it was
+		if !errors.Is(err, errSessionClaimOvertaken) {
+			self.forget(runId)
+		}
 		return Id{}, 0, err
 	}
 	now := self.clock.Now()

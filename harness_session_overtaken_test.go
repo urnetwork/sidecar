@@ -206,6 +206,79 @@ func TestSessionClaimOvertakenAtAHolderKeepsItsTerm(t *testing.T) {
 	successor.release()
 }
 
+// Another device writes to the vault, and the writer's device learns of that head before the answer to the read it has
+// under way.
+func testSessionClaimOvertakeRead(t *testing.T, ctx context.Context, writer *evsTestWriter, others *harnessSessionClaims) {
+	t.Helper()
+	other, err := others.open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer.server.know("notes.txt")
+	if _, err := other.repo.Write(ctx, &EvsWriteArgs{Path: "notes.txt", Content: strings.NewReader("hours"), Size: 5}); err != nil {
+		t.Fatal(err)
+	}
+	world := writer.world
+	version, chain := world.head()
+	if err := writer.test.client.pins.Raise(&EvsPin{RepoId: world.repoId, RefId: world.refId, Version: version, Chain: chain}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Waits until the store has the request that held takes.
+func awaitSessionClaimHeld(t *testing.T, ctx context.Context, held *evsTestHeld) {
+	t.Helper()
+	select {
+	case <-held.held:
+	case <-ctx.Done():
+		t.Fatal("the store was not asked")
+	}
+}
+
+// PROG-3, QD-2094. A claim whose device is gone lapses for one that waits for the session, though the vault's other
+// writers overtake a read of it: the store answered, so its holder could have renewed it. The wait began anew, and the
+// start that read again was refused for a full term more.
+func TestSessionClaimLapsesThroughAnOvertakenRead(t *testing.T) {
+	runId := NewId()
+	writer, claims, others := testSessionClaimPair(t, runId)
+	hold := &evsTestHold{handler: writer.server}
+	client := writer.test.client
+	client.http.transport = wrapSidecarApiTransport(&evsTestTransport{handler: hold})
+	client.settings.ReadStaleRetryCount = 0
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	gone, err := others.acquire(ctx, runId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gone.release()
+	gone.cancel()
+	<-gone.done
+	if _, err := claims.acquire(ctx, runId); !errors.Is(err, ErrSessionClaimHeld) {
+		t.Fatal("the session was taken at once", err)
+	}
+	claims.clock.(*harnessTestClock).Advance(claims.settings.SessionClaimDuration)
+
+	read := hold.arm(evsTestIsRead, false)
+	defer read.let()
+	observed := make(chan error, 1)
+	go func() {
+		_, err := claims.holder(ctx, runId)
+		observed <- err
+	}()
+	awaitSessionClaimHeld(t, ctx, read)
+	testSessionClaimOvertakeRead(t, ctx, writer, others)
+	read.let()
+	if err := <-observed; !errors.Is(err, errSessionClaimOvertaken) {
+		t.Fatal("nobody overtook the read", err)
+	}
+	successor, err := claims.acquire(ctx, runId)
+	if err != nil {
+		t.Fatal("a claim that lapsed still holds the session after a read that others overtook", err)
+	}
+	successor.release()
+}
+
 // PROG-3, QD-2227. An enclave run's companion is written beside its claim, among the same writers. The first writes that
 // they overtook refused the run's start. The companion's own path is still held to the version its writer read.
 func TestSessionClaimCompanionOutlastsTheVaultsOtherWriters(t *testing.T) {
