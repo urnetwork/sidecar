@@ -1189,6 +1189,8 @@ func (self *evsSubscriber) endWithLock(state *evsSubscriptionState) []*evsEndedL
 	return self.endLeasesWithLock(state.takeRetiredLeases(), state.unanswered)
 }
 
+// Hands leases to the rounds that delete them, and answers them. again is for leases that evs may have made without an
+// answer reaching this device.
 func (self *evsSubscriber) endLeasesWithLock(leases []*evsSubscriptionView, again bool) []*evsEndedLease {
 	ended := []*evsEndedLease{}
 	for _, lease := range leases {

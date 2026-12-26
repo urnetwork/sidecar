@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"runtime"
 	"slices"
 	"sync"
 	"testing"
@@ -317,14 +318,8 @@ func TestASubscribeUnderWayAtCloseLeavesNoLease(t *testing.T) {
 		defer close(closed)
 		test.client.Close()
 	}()
-	for subscriber := test.client.subscriber; ; time.Sleep(time.Millisecond) {
-		subscriber.stateLock.Lock()
-		closing := subscriber.closing
-		subscriber.stateLock.Unlock()
-		if closing {
-			break
-		}
-	}
+	// it leases nothing any more, and waits for the POST that is out
+	testAwaitParked(t, "select", "(*evsSubscriber).awaitAnswers")
 	close(answer)
 	<-closed
 	<-subscribed
@@ -359,22 +354,36 @@ type evsPhoneWorld struct {
 	evs    *evsTestClient
 }
 
-// A clock whose waits end soon, so the rounds of a client that runs them take turns with the test.
+// A clock that stands, for a client that runs its rounds: they wait for a time ahead until something wakes them, and a
+// request's pause before its next try is over at once.
 type evsPhoneClock struct {
 	*evsTestClock
 }
 
-func (self *evsPhoneClock) After(timeout time.Duration) <-chan time.Time {
-	return time.After(min(timeout, 5*time.Millisecond))
+// See ClockAt.
+func (self *evsPhoneClock) AfterAt(at time.Time) <-chan time.Time {
+	if self.Now().Before(at) {
+		return make(chan time.Time)
+	}
+	return self.After(0)
+}
+
+// See ClockAt.
+func (self *evsPhoneClock) AfterFuncAt(at time.Time, function func()) (stop func() bool) {
+	return self.AfterFunc(max(0, at.Sub(self.Now())), function)
 }
 
 // Waits until exactly the leases want stand.
 func (self *evsTestLeases) await(t *testing.T, want []string) {
 	t.Helper()
 	slices.Sort(want)
-	for deadline := time.Now().Add(sidecarTestTimeout); !slices.Equal(self.fields(), want); time.Sleep(time.Millisecond) {
-		if deadline.Before(time.Now()) {
+	deadline := time.After(sidecarTestTimeout)
+	for !slices.Equal(self.fields(), want) {
+		select {
+		case <-deadline:
 			t.Fatalf("leases %q, want %q", self.fields(), want)
+		default:
+			runtime.Gosched()
 		}
 	}
 }
@@ -440,17 +449,11 @@ func TestAClosedSidecarLeavesTheLeasesThatWakeIt(t *testing.T) {
 		t.Fatalf("a closed app is woken by the leases %q, want %q", got, want)
 	}
 	held := world.sidecar.wakeLeasesState()
-	for deadline := time.Now().Add(sidecarTestTimeout); ; time.Sleep(time.Millisecond) {
+	testAwaitDone(t, "the closed Sidecar's process to let go of its parts", func() bool {
 		held.holdLock.Lock()
-		mailbox := held.mailboxLease
-		held.holdLock.Unlock()
-		if mailbox == nil && phone.isClosed() {
-			break
-		}
-		if deadline.Before(time.Now()) {
-			t.Fatal("the process still holds its parts after the Sidecar closed")
-		}
-	}
+		defer held.holdLock.Unlock()
+		return held.mailboxLease == nil && phone.isClosed()
+	})
 	posts, deletes := world.leases.postCount(), world.leases.deleteCount()
 	if _, err := world.sidecar.HoldWakeLeases(t.Context()); !errors.Is(err, ErrWakeLeasesNoEvs) {
 		t.Errorf("a closed Sidecar holds leases: %v", err)

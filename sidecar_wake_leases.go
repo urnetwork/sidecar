@@ -49,6 +49,7 @@ type sidecarWakeLeases struct {
 	mailboxLease *EvsSubscription
 }
 
+// What HoldWakeLeases keeps between its calls, made at the first.
 func (self *Sidecar) wakeLeasesState() *sidecarWakeLeases {
 	if leases, ok := self.wakeLeases.Load().(*sidecarWakeLeases); ok {
 		return leases
@@ -100,6 +101,7 @@ func (self *sidecarWakeLeases) end(sidecar *Sidecar) {
 	self.letGo(sidecar)
 }
 
+// Forgets the leases of the client before, and what they told. holdLock is held.
 func (self *sidecarWakeLeases) letGo(sidecar *Sidecar) {
 	if phone := sidecar.ApprovalPhone(); phone != nil {
 		phone.Close()
@@ -150,6 +152,7 @@ type approvalPhoneEvsLeaser struct {
 
 var _ ApprovalPhoneLeaser = (*approvalPhoneEvsLeaser)(nil)
 
+// Leases through client until ctx ends.
 func newApprovalPhoneEvsLeaser(ctx context.Context, client *EvsClient) *approvalPhoneEvsLeaser {
 	return &approvalPhoneEvsLeaser{ctx: ctx, client: client}
 }
