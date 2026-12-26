@@ -39,6 +39,8 @@ func newTestDaemonCloud(t *testing.T, clientId string) *testDaemonCloud {
 	})}
 	gcp := sidecar.DefaultCloudGcpSettings()
 	gcp.OauthClientId, gcp.OauthIssuer = clientId, sidecartest.FakeGcpOauthIssuer
+	// a build that names an image, so that a sign-in client is all it may lack
+	gcp.KindImages = map[string]string{sidecar.CloudKindIndexer: "projects/synthetic/global/images/family/ur-indexer"}
 	// no app callback: the device's loopback takes the redirect, as ur's adapter has it
 	self.world = sidecar.NewCloudGcpDaemonWorldForTest(t, gcp, self.fake.EndpointUrls(), self.fake.Transport(), self.fake.MtlsTransport, "")
 	clock.clock = self.world.Clock()
@@ -237,14 +239,14 @@ func TestDaemonCloudSignInIsThePersonsAlone(t *testing.T) {
 	}
 }
 
-// A release that names no sign-in client offers no sign-in, and one that is asked all the same is refused.
+// A release that names no sign-in client doesn't offer the cloud, and a sign-in that is asked all the same is refused.
 func TestDaemonCloudOffersNoSignInWithoutAClient(t *testing.T) {
 	for _, clientId := range []string{"", testCloudGcpClientId} {
 		cloud := newTestDaemonCloud(t, clientId)
 		client := cloud.daemon.Dial(sidecar.DaemonModeControl, "")
 		offers := []*sidecar.CloudOffer{}
-		if err := client.Call(t.Context(), sidecar.DaemonMethodCloudClouds, &sidecar.DaemonCloudStackParams{}, false, &offers); err != nil || len(offers) != 1 ||
-			offers[0].SignIn != (clientId != "") {
+		if err := client.Call(t.Context(), sidecar.DaemonMethodCloudClouds, &sidecar.DaemonCloudStackParams{}, false, &offers); err != nil ||
+			(len(offers) == 1 && offers[0].SignIn) != (clientId != "") || clientId == "" && len(offers) != 0 {
 			t.Errorf("the offers with client %q: %+v, %v", clientId, offers, err)
 		}
 		if clientId != "" {
