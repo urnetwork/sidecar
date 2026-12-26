@@ -376,7 +376,7 @@ func (self *SidecarConfigFollower) trustFirstOwnerGenesis(ctx context.Context, s
 	}
 	defer evs.Close()
 	args := &ConfigBootstrapArgs{
-		NetworkId: networkId, SidecarId: identity.SidecarId, IdentityPublicKey: identity.IdentityPublicKey,
+		NetworkId: networkId, SidecarId: identity.SidecarId, IdentityPublicKey: identity.IdentityPublicKey, Browser: identity.Browser,
 		OwnerMemberId: draft.OwnerMemberId, ConfigRepoId: draft.RepoId, GenesisTime: time.UnixMilli(draft.TimeMillis),
 		Sign: func(purpose string, signedType bridge.SignedType, body []byte) (*bridge.Signed, error) {
 			return running.Sign(purpose, signedType, body, nil)

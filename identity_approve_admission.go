@@ -120,7 +120,7 @@ func (self *Sidecar) OpenDeviceAdmission(ctx context.Context, sidecarId Id, memb
 	if err != nil {
 		return Id{}, err
 	}
-	identityPublicKey, err := self.waitingDeviceKey(ctx, identity, sidecarId)
+	binding, err := self.waitingDeviceBinding(ctx, identity, sidecarId)
 	if err != nil {
 		return Id{}, err
 	}
@@ -132,10 +132,11 @@ func (self *Sidecar) OpenDeviceAdmission(ctx context.Context, sidecarId Id, memb
 	if current.SidecarId != identity.SidecarId || current.NetworkId != identity.NetworkId {
 		return Id{}, ErrSidecarActNoAuthority
 	}
-	request := &SidecarAdmissionRequest{SidecarId: sidecarId, MemberId: memberId, IdentityPublicKey: identityPublicKey}
+	request := &SidecarAdmissionRequest{SidecarId: sidecarId, MemberId: memberId, IdentityPublicKey: binding.IdentityPublicKey,
+		Capabilities: binding.browserCapability()}
 	if admissions, ok := authority.(SidecarAdmissionAuthority); ok {
 		for _, proposal := range admissions.AdmissionProposals() {
-			if proposal.SidecarId == sidecarId && proposal.MemberId == memberId && proposal.Capabilities == 0 &&
+			if proposal.SidecarId == sidecarId && proposal.MemberId == memberId && proposal.Capabilities == request.Capabilities &&
 				bytes.Equal(proposal.IdentityPublicKey, request.IdentityPublicKey) {
 				return sidecarApprovalItemId(SidecarApprovalAdmission, proposal.ProposalId, 0), nil
 			}
@@ -144,9 +145,9 @@ func (self *Sidecar) OpenDeviceAdmission(ctx context.Context, sidecarId Id, memb
 	return self.OpenAdmission(request)
 }
 
-// The identity key of a device that enrolled in identity's network, which the device's own binding signed: api names the
-// binding, and nothing api says of the device counts without it.
-func (self *Sidecar) waitingDeviceKey(ctx context.Context, identity *SidecarIdentity, sidecarId Id) ([]byte, error) {
+// The binding of a device that enrolled in identity's network, with the identity key that signed it and whether the
+// device runs in a browser: api names the binding, and nothing api says of the device counts without it.
+func (self *Sidecar) waitingDeviceBinding(ctx context.Context, identity *SidecarIdentity, sidecarId Id) (*SidecarIdentityBinding, error) {
 	record, err := self.sidecarApi.GetIdentity(ctx, sidecarId, 0)
 	if err != nil {
 		return nil, err
@@ -159,7 +160,7 @@ func (self *Sidecar) waitingDeviceKey(ctx context.Context, identity *SidecarIden
 		!bytes.Equal(record.IdentityPublicKey, binding.IdentityPublicKey) {
 		return nil, ErrSidecarAdmissionIdentity
 	}
-	return binding.IdentityPublicKey, nil
+	return binding, nil
 }
 
 // Opens an admission item for a member's new device, which PendingApprovals lists with its safety

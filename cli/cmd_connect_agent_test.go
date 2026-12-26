@@ -155,48 +155,51 @@ func TestAnAgentSignsInAnEmptyEphemeralMachineOnce(t *testing.T) {
 	}
 }
 
-func TestAnAgentSignsInNothingElse(t *testing.T) {
+// A key for a lasting device, whatever the flag says.
+func TestAnAgentSignsInNoLastingDevice(t *testing.T) {
+	testAnAgentSignsInNothing(t, false, []string{"--ephemeral"}, sidecar.ErrSidecarEnrollFirstEphemeral, nil)
+}
+
+func TestAnAgentSignsInNothingWithoutTheFlag(t *testing.T) {
+	testAnAgentSignsInNothing(t, true, nil, sidecar.ErrDaemonFirstSignIn, nil)
+}
+
+func TestAnAgentSignsInNoFolderThatHadANetwork(t *testing.T) {
+	testAnAgentSignsInNothing(t, true, []string{"--ephemeral"}, sidecar.ErrDaemonFirstSignIn, func(machine *testConnectMachine) {
+		if err := os.WriteFile(filepath.Join(machine.stateDirectory, "sidecar.json"), []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+func TestAnAgentSignsInNoMachineThePersonSignedIn(t *testing.T) {
+	testAnAgentSignsInNothing(t, true, []string{"--ephemeral"}, sidecar.ErrDaemonFirstSignIn, func(machine *testConnectMachine) {
+		if err := machine.daemon.AddSidecar(sidecar.NewId(), &sidecar.Sidecar{}); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+// `ur connect` with args below an agent, on a machine that prepare, where given, had its way with first: it answers want and
+// changes nothing.
+func testAnAgentSignsInNothing(t *testing.T, ephemeralKey bool, args []string, want error, prepare func(machine *testConnectMachine)) {
+	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("no owner-only file mode")
 	}
-	for _, c := range []struct {
-		when         string
-		prepare      func(machine *testConnectMachine)
-		ephemeralKey bool
-		args         []string
-		want         error
-	}{
-		{when: "a key for a lasting device, whatever the flag says", args: []string{"--ephemeral"}, want: sidecar.ErrSidecarEnrollFirstEphemeral},
-		{when: "without the flag", ephemeralKey: true, want: sidecar.ErrDaemonFirstSignIn},
-		{when: "a folder that had a network", ephemeralKey: true, args: []string{"--ephemeral"}, want: sidecar.ErrDaemonFirstSignIn,
-			prepare: func(machine *testConnectMachine) {
-				if err := os.WriteFile(filepath.Join(machine.stateDirectory, "sidecar.json"), []byte("{}"), 0o600); err != nil {
-					t.Fatal(err)
-				}
-			}},
-		{when: "a machine the person signed in", ephemeralKey: true, args: []string{"--ephemeral"}, want: sidecar.ErrDaemonFirstSignIn,
-			prepare: func(machine *testConnectMachine) {
-				if err := machine.daemon.AddSidecar(sidecar.NewId(), &sidecar.Sidecar{}); err != nil {
-					t.Fatal(err)
-				}
-			}},
-	} {
-		t.Run(c.when, func(t *testing.T) {
-			machine := newTestConnectMachine(t, "bash", "claude")
-			if c.prepare != nil {
-				c.prepare(machine)
-			}
-			before := len(machine.daemon.Sidecars())
-			if code, stdout, stderr := machine.connect(t, c.ephemeralKey, c.args...); code == urExitOk || !strings.Contains(stderr, c.want.Error()) {
-				t.Errorf("exit %d, %q, %q", code, stdout, stderr)
-			}
-			if hosted := machine.daemon.Sidecars(); len(hosted) != before {
-				t.Errorf("the daemon hosts %d networks", len(hosted))
-			}
-			if network, ok := sidecar.DaemonEphemeralNetworkOf(machine.stateDirectory); ok {
-				t.Errorf("a network is noted: %+v", network)
-			}
-		})
+	machine := newTestConnectMachine(t, "bash", "claude")
+	if prepare != nil {
+		prepare(machine)
+	}
+	before := len(machine.daemon.Sidecars())
+	if code, stdout, stderr := machine.connect(t, ephemeralKey, args...); code == urExitOk || !strings.Contains(stderr, want.Error()) {
+		t.Errorf("exit %d, %q, %q", code, stdout, stderr)
+	}
+	if hosted := machine.daemon.Sidecars(); len(hosted) != before {
+		t.Errorf("the daemon hosts %d networks", len(hosted))
+	}
+	if network, ok := sidecar.DaemonEphemeralNetworkOf(machine.stateDirectory); ok {
+		t.Errorf("a network is noted: %+v", network)
 	}
 }
 
@@ -223,40 +226,38 @@ func TestAServersScriptSignsItsMachineIn(t *testing.T) {
 // yes all the same, nor for a call without the yes (owner decisions 1171 and 1178). A refused one changed nothing: the
 // network is still hosted, and no pass wrap was written, since the person can still set the first pass.
 func TestAnAgentsShellSignsNothingOutAndSetsNoPass(t *testing.T) {
-	for _, c := range []struct {
-		starters  []string
-		confirmed bool
-		want      string
-	}{
-		{starters: []string{"bash", "claude"}, confirmed: true, want: sidecar.ErrDaemonMethodPersonOnly.Error()},
-		{starters: []string{"bash"}, want: "confirmation"},
+	testShellSignsNothingOutAndSetsNoPass(t, true, sidecar.ErrDaemonMethodPersonOnly.Error(), "bash", "claude")
+}
+
+func TestAShellSignsNothingOutAndSetsNoPassUnasked(t *testing.T) {
+	testShellSignsNothingOutAndSetsNoPass(t, false, "confirmation", "bash")
+}
+
+func testShellSignsNothingOutAndSetsNoPass(t *testing.T, confirmed bool, want string, starters ...string) {
+	t.Helper()
+	machine := newTestConnectMachine(t, starters...)
+	if err := machine.daemon.AddSidecar(machine.networkId, &sidecar.Sidecar{}); err != nil {
+		t.Fatal(err)
+	}
+	client, err := sidecar.DialDaemon(t.Context(), machine.socketPath, &sidecar.DaemonHello{Mode: sidecar.DaemonModeControl, Version: sidecar.Version})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	for method, params := range map[string]any{
+		urMethodLogout:         nil,
+		urMethodKeychainPass:   &urPassChangeParams{NewPass: []byte("an agent's pass")},
+		urMethodKeychainRotate: &urPassParams{Pass: []byte("an agent's pass")},
 	} {
-		t.Run(strings.Join(c.starters, " below "), func(t *testing.T) {
-			machine := newTestConnectMachine(t, c.starters...)
-			if err := machine.daemon.AddSidecar(machine.networkId, &sidecar.Sidecar{}); err != nil {
-				t.Fatal(err)
-			}
-			client, err := sidecar.DialDaemon(t.Context(), machine.socketPath, &sidecar.DaemonHello{Mode: sidecar.DaemonModeControl, Version: sidecar.Version})
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer client.Close()
-			for method, params := range map[string]any{
-				urMethodLogout:         nil,
-				urMethodKeychainPass:   &urPassChangeParams{NewPass: []byte("an agent's pass")},
-				urMethodKeychainRotate: &urPassParams{Pass: []byte("an agent's pass")},
-			} {
-				if err := client.Call(t.Context(), method, params, c.confirmed, nil); err == nil || !strings.Contains(err.Error(), c.want) {
-					t.Errorf("%s: %v", method, err)
-				}
-			}
-			if hosted := machine.daemon.Sidecars(); len(hosted) != 1 {
-				t.Errorf("the daemon hosts %d networks", len(hosted))
-			}
-			if err := machine.instance.ChangePass(nil, []byte("the person's pass")); err != nil {
-				t.Errorf("a pass was set: %v", err)
-			}
-		})
+		if err := client.Call(t.Context(), method, params, confirmed, nil); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v", method, err)
+		}
+	}
+	if hosted := machine.daemon.Sidecars(); len(hosted) != 1 {
+		t.Errorf("the daemon hosts %d networks", len(hosted))
+	}
+	if err := machine.instance.ChangePass(nil, []byte("the person's pass")); err != nil {
+		t.Errorf("a pass was set: %v", err)
 	}
 }
 

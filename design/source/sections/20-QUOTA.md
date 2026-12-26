@@ -103,7 +103,7 @@ team:                                   # owner decisions 27, 122, 911, 922, 929
                                         # one price in every region and store; Stripe holds only price ids (20.9)
   included_seats: 3                     # in the subscription, the store's or Stripe's; Auditor and Billing admin
                                         # never count (20.5)
-  seat_quotas: [data, smtp_connections_per_day, dns_entries, tls_endpoints]  # each Pro's times the paid
+  seat_quotas: [data, storage, smtp_connections_per_day, dns_entries, tls_endpoints]  # each Pro's times the paid
                                         # seats, pooled; every other key keeps its team value
   credit_line: 10tib                    # the team_credit balance that transfer overage draws, last (20.9)
   overage_usd:                          # a missing price withholds that overage (20.5)

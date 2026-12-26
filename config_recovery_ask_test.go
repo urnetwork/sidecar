@@ -1,5 +1,6 @@
-// Asking for a recovery code (config_recovery_ask.go; owner decision 1406) on the test network: who may ask and for what,
-// what counts until the k have signed, and what closes a code that waits, at every kind of reader and across bases.
+// Asking for a recovery code (config_recovery_ask.go; owner decisions 1406 and 1411) on the test network: who may ask and
+// for what, what counts until the k have signed, and what closes a code that waits, at every kind of reader and across
+// bases.
 
 package sidecar
 
@@ -49,6 +50,13 @@ func (self *testRoleRights) codes(what string, memberId Id, counts []byte, waits
 func TestSomebodyWithAnOwnRolesRightAsksForTheirCode(t *testing.T) {
 	net := newTestRoleRights(t)
 	net.give(net.roleId, MemberRightRead|MemberRightPolicy, net.holder.memberId)
+	net.asksTwice()
+}
+
+// Has the holder, who doesn't count, ask for a first code and for another one, and checks each step.
+func (self *testRoleRights) asksTwice() {
+	net, t := self, self.t
+	t.Helper()
 	memberId := net.holder.memberId
 	first, second := testConfigRecovery(memberId, "first"), testConfigRecovery(memberId, "second")
 
@@ -132,19 +140,19 @@ func TestNobodyWhoDoesNotCountProposesAnythingElse(t *testing.T) {
 		body       proto.Message
 		want       error
 	}{
-		{"somebody else's code", other, bridge.SignedType_SIGNED_RECOVERY_BIND, net.recoveryBind(key), ErrConfigAuthority},
-		{"the code of somebody without rights", net.holder, bridge.SignedType_SIGNED_RECOVERY_BIND, net.recoveryBind(testConfigRecovery(plainId, "plain")), ErrConfigAuthority},
-		{"their own, without rights", plain, bridge.SignedType_SIGNED_RECOVERY_BIND, net.recoveryBind(testConfigRecovery(plainId, "plain")), ErrConfigAuthority},
-		{"on a device that they never agreed to", letIn, bridge.SignedType_SIGNED_RECOVERY_BIND, net.recoveryBind(key), ErrConfigAuthority},
-		{"in the place of a code they don't have", net.holder, bridge.SignedType_SIGNED_RECOVERY_BIND, stale, ErrConfigRule},
-		{"a rebind of no code", net.holder, bridge.SignedType_SIGNED_RECOVERY_REBIND, net.recoveryRebind(key), ErrConfigRule},
-		{"no whole hash", net.holder, bridge.SignedType_SIGNED_RECOVERY_BIND, short, ErrConfigRule},
-		{"another person's key", net.holder, bridge.SignedType_SIGNED_RECOVERY_BIND, taken, ErrConfigRule},
-		{"the admins", net.holder, bridge.SignedType_SIGNED_ADMIN_SET, net.adminSet(0, memberId), ErrConfigAuthority},
-		{"more rights", net.holder, bridge.SignedType_SIGNED_ROLE_RIGHTS, net.roleRights(testConfigId("second role"), MemberRightRead, plainId), ErrConfigAuthority},
-		{"a person's removal", net.holder, bridge.SignedType_SIGNED_MEMBER_REVOKE, &bridge.MemberRevoke{Header: net.header(), MemberId: otherId.Bytes()}, ErrConfigAuthority},
-		{"a suspension", net.holder, bridge.SignedType_SIGNED_SUSPEND, net.suspension(otherId, "other"), ErrConfigAuthority},
-		{"a device of their own", net.holder, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(letIn, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST), nil},
+		{name: "somebody else's code", signer: other, signedType: bridge.SignedType_SIGNED_RECOVERY_BIND, body: net.recoveryBind(key), want: ErrConfigAuthority},
+		{name: "the code of somebody without rights", signer: net.holder, signedType: bridge.SignedType_SIGNED_RECOVERY_BIND, body: net.recoveryBind(testConfigRecovery(plainId, "plain")), want: ErrConfigAuthority},
+		{name: "their own, without rights", signer: plain, signedType: bridge.SignedType_SIGNED_RECOVERY_BIND, body: net.recoveryBind(testConfigRecovery(plainId, "plain")), want: ErrConfigAuthority},
+		{name: "on a device that they never agreed to", signer: letIn, signedType: bridge.SignedType_SIGNED_RECOVERY_BIND, body: net.recoveryBind(key), want: ErrConfigAuthority},
+		{name: "in the place of a code they don't have", signer: net.holder, signedType: bridge.SignedType_SIGNED_RECOVERY_BIND, body: stale, want: ErrConfigRule},
+		{name: "a rebind of no code", signer: net.holder, signedType: bridge.SignedType_SIGNED_RECOVERY_REBIND, body: net.recoveryRebind(key), want: ErrConfigRule},
+		{name: "no whole hash", signer: net.holder, signedType: bridge.SignedType_SIGNED_RECOVERY_BIND, body: short, want: ErrConfigRule},
+		{name: "another person's key", signer: net.holder, signedType: bridge.SignedType_SIGNED_RECOVERY_BIND, body: taken, want: ErrConfigRule},
+		{name: "the admins", signer: net.holder, signedType: bridge.SignedType_SIGNED_ADMIN_SET, body: net.adminSet(0, memberId), want: ErrConfigAuthority},
+		{name: "more rights", signer: net.holder, signedType: bridge.SignedType_SIGNED_ROLE_RIGHTS, body: net.roleRights(testConfigId("second role"), MemberRightRead, plainId), want: ErrConfigAuthority},
+		{name: "a person's removal", signer: net.holder, signedType: bridge.SignedType_SIGNED_MEMBER_REVOKE, body: &bridge.MemberRevoke{Header: net.header(), MemberId: otherId.Bytes()}, want: ErrConfigAuthority},
+		{name: "a suspension", signer: net.holder, signedType: bridge.SignedType_SIGNED_SUSPEND, body: net.suspension(otherId, "other"), want: ErrConfigAuthority},
+		{name: "a device of their own", signer: net.holder, signedType: bridge.SignedType_SIGNED_SIDECAR_REVOKE, body: net.revocation(letIn, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST), want: nil},
 	} {
 		verdict, _ := net.propose(test.signer, test.signedType, test.body)
 		// a device's own person counts toward its removal where they are protected, as before
@@ -174,16 +182,23 @@ func (self *testRoleRights) signedAsk(device testConfigDevice, key testConfigRec
 	}
 }
 
+// Something that happens while the holder's code waits.
+type testWaitingCode struct {
+	name string
+	// what makes the holder somebody who asks, nil for a right by an own role
+	begin func(net *testRoleRights)
+	// the holder counts then: their code takes one more signature
+	counts bool
+	act    func(net *testRoleRights, next testConfigRecoveryKey)
+	stays  bool
+	// the person can ask again at once
+	again bool
+}
+
 // What a code that waits closes by, and what it doesn't: at every reader, with the proposal and what closes it folded
 // together, apart, or both in a base's tail. A closed one is signed no more, and what counted before still does.
 func TestACodeThatWaitsCloses(t *testing.T) {
-	for _, test := range []struct {
-		name  string
-		act   func(net *testRoleRights, next testConfigRecoveryKey)
-		stays bool
-		// the person can ask again at once
-		again bool
-	}{
+	for _, test := range []testWaitingCode{
 		{name: "their rights go", act: func(net *testRoleRights, _ testConfigRecoveryKey) { net.give(net.roleId, 0) }},
 		{name: "they leave the role", act: func(net *testRoleRights, _ testConfigRecoveryKey) {
 			net.give(net.roleId, MemberRightRead, testConfigId("bystander"))
@@ -222,45 +237,58 @@ func TestACodeThatWaitsCloses(t *testing.T) {
 			net.signed(bridge.SignedType_SIGNED_MEMBER_REVOKE, &bridge.MemberRevoke{Header: net.header(), MemberId: testConfigId("bystander").Bytes()}, net.owner, net.adminB)
 		}},
 	} {
-		for _, folds := range []string{"between", "after", "tail"} {
-			net := newTestRoleRights(t)
-			memberId := net.holder.memberId
-			net.person("bystander")
+		test.run(t)
+	}
+}
+
+func (self testWaitingCode) run(t *testing.T) {
+	t.Helper()
+	for _, folds := range []string{"between", "after", "tail"} {
+		net := newTestRoleRights(t)
+		memberId := net.holder.memberId
+		net.person("bystander")
+		if self.begin == nil {
 			net.give(net.roleId, MemberRightRead, memberId)
-			old, asked, next := testConfigRecovery(memberId, "old"), testConfigRecovery(memberId, "asked"), testConfigRecovery(memberId, "next")
+		} else {
+			self.begin(net)
+		}
+		old, asked, next := testConfigRecovery(memberId, "old"), testConfigRecovery(memberId, "asked"), testConfigRecovery(memberId, "next")
+		if self.counts {
+			net.signed(bridge.SignedType_SIGNED_RECOVERY_BIND, net.recoveryBind(old), net.holder, net.adminB)
+		} else {
 			net.signedAsk(net.holder, old)
-			before := net.n
-			proposalId := net.ask(net.holder, asked)
-			if folds == "between" {
-				net.foldAll()
-			}
-			test.act(net, next)
-			switch folds {
-			case "after":
-				net.foldAll()
-			case "tail":
-				if verdict := net.fold(net.adminB, before, net.log.State().Base().GetConfigVersion()); !verdict.Accepted() {
-					t.Fatalf("%s: the base over the tail: %v", test.name, verdict.Refusal)
-				}
-			}
-			net.everyReaderAgrees()
-			what := test.name + ", folds " + folds
-			state := net.log.State()
-			waiting := state.WaitingRecoveryKey(memberId)
-			if held := bytes.Equal(waiting, asked.sha256()); held != test.stays {
-				t.Errorf("%s: the code still waits: %t", what, held)
-			}
-			if member := state.Member(memberId); member != nil && !bytes.Equal(member.GetRecoveryKeySha256(), old.sha256()) {
-				t.Errorf("%s: the code that counted is gone", what)
-			}
-			if verdict := net.cosign(net.adminB, proposalId); verdict.Accepted() != test.stays {
-				t.Errorf("%s: signed: %v", what, verdict.Refusal)
-			}
-			if test.again {
-				net.signedAsk(net.holder, testConfigRecovery(memberId, "again"))
-			}
+		}
+		before := net.n
+		proposalId := net.ask(net.holder, asked)
+		if folds == "between" {
 			net.foldAll()
 		}
+		self.act(net, next)
+		switch folds {
+		case "after":
+			net.foldAll()
+		case "tail":
+			if verdict := net.fold(net.adminB, before, net.log.State().Base().GetConfigVersion()); !verdict.Accepted() {
+				t.Fatalf("%s: the base over the tail: %v", self.name, verdict.Refusal)
+			}
+		}
+		net.everyReaderAgrees()
+		what := self.name + ", folds " + folds
+		state := net.log.State()
+		waiting := state.WaitingRecoveryKey(memberId)
+		if held := bytes.Equal(waiting, asked.sha256()); held != self.stays {
+			t.Errorf("%s: the code still waits: %t", what, held)
+		}
+		if member := state.Member(memberId); member != nil && !bytes.Equal(member.GetRecoveryKeySha256(), old.sha256()) {
+			t.Errorf("%s: the code that counted is gone", what)
+		}
+		if verdict := net.cosign(net.adminB, proposalId); verdict.Accepted() != self.stays {
+			t.Errorf("%s: signed: %v", what, verdict.Refusal)
+		}
+		if self.again {
+			net.signedAsk(net.holder, testConfigRecovery(memberId, "again"))
+		}
+		net.foldAll()
 	}
 }
 

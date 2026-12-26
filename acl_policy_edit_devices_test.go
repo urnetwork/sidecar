@@ -61,9 +61,11 @@ func newTestAclDevicesWorld(t *testing.T) *testAclDevicesWorld {
 	return self
 }
 
-// Waits for both devices to stand at the tip.
+// Waits for both devices to stand at the tip. A device's own save lands without the world's hand, so the world reads the
+// log first: before that its tip is the one from before the save, at which the other device already stands.
 func (self *testAclDevicesWorld) both() {
 	self.t.Helper()
+	self.network.Sync()
 	self.standing(self.computer, self.network)
 	self.standing(self.phone, self.network)
 }

@@ -82,8 +82,8 @@ func (self *pageHarnessBinding) current() bool {
 	if client == nil || client.Fork() != nil || client.State() != state {
 		return false
 	}
-	own := PageDeviceAdmission(state, identity, false)
-	return own != nil && own.MemberId == self.member && own.Row.GetCapabilities() == 0
+	own := pageMemberAdmission(state, identity)
+	return own != nil && own.MemberId == self.member
 }
 
 // Never substitute a new generation or fresh SSH enrollment for a stale
@@ -106,8 +106,8 @@ func (self *pageHarnessRemote) bind() (*pageHarnessBinding, error) {
 	if err != nil || identity == nil || identity.Generation <= 0 {
 		return nil, ErrHarnessRpcRefused
 	}
-	own := PageDeviceAdmission(state, identity, false)
-	if own == nil || own.Row.GetCapabilities() != 0 {
+	own := pageMemberAdmission(state, identity)
+	if own == nil {
 		return nil, ErrHarnessRpcRefused
 	}
 	generation, err := overlay.network.Generation()

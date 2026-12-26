@@ -189,6 +189,19 @@ func (self *listenersDesktopTestAuthority) ApprovalCapable(sidecarId Id) bool {
 	return gkmRowStanding(row) && gkmRowMemberDevice(row) && !gkmRowReadOnly(row)
 }
 
+// No browser stands in this fixture, so no presence key is asked for.
+func (self *listenersDesktopTestAuthority) Browser(sidecarId Id) bool {
+	return false
+}
+
+func (self *listenersDesktopTestAuthority) PresenceKey(keyId []byte, sidecarId Id, memberId Id, at time.Time) *bridge.KeyRow {
+	return nil
+}
+
+func (self *listenersDesktopTestAuthority) NetworkId() Id {
+	return self.networkId
+}
+
 // A network identifier on a separate synthetic member-config authority, for an otherwise valid foreign ACK.
 type listenersDesktopTestForeignAuthority struct {
 	MemberHarnessConfigAuthority

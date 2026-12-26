@@ -46,6 +46,7 @@ const storageWithoutFileName = "storage.without"
 // on.
 const storageWithoutHeardInterval = 3 * time.Minute
 
+// Gives the config log's side the end of a removed device's turn, which a build without the storage's moves doesn't have.
 func init() {
 	endRemovedStorageTurn = func(ctx context.Context, sidecar *Sidecar, sidecarId Id, entry *bridge.AuthPin) {
 		(&storageMoveWithout{sidecar: sidecar}).endRemoved(ctx, sidecarId, entry)
@@ -103,11 +104,13 @@ type StorageMoveHoldersError struct {
 	Devices []*StorageServedDevice
 }
 
+// See error.
 func (self *StorageMoveHoldersError) Error() string {
 	return fmt.Sprintf("storage: %d of the network's other devices may have the keys of what the device that is gone brought: turn them on first, for a few minutes, or remove those that won't come back",
 		len(self.Devices))
 }
 
+// The refusal beneath.
 func (self *StorageMoveHoldersError) Unwrap() error {
 	return ErrStorageMigrationIncomplete
 }
@@ -127,6 +130,7 @@ type storageWithoutRecord struct {
 	Waits bool `json:"waits,omitempty"`
 }
 
+// One repo whose keys this device missed, and when it first did.
 type storageWithoutAsk struct {
 	RepoId Id    `json:"repo_id"`
 	AtMs   int64 `json:"at_ms"`
@@ -527,6 +531,7 @@ func (self *storageGivenOpener) mayHold(state *ConfigState, acl *AclState, repoI
 	return standing && self.mayRead(acl, repoId, sidecarId)
 }
 
+// Whether the log lets the device read the repo now.
 func (self *storageGivenOpener) mayRead(acl *AclState, repoId Id, sidecarId Id) bool {
 	return acl.EvsAccess(AclSidecarSubject(sidecarId), repoId, AclTokenAudienceEvs, self.now).Rights.Has(AclEvsRead)
 }
@@ -672,6 +677,7 @@ type storageLeave struct {
 	trashNames []string
 }
 
+// newStorageLeave of this member by the log as the device has it, and without one where it has none.
 func (self *Sidecar) storageLeaveOf(repoIds []Id) *storageLeave {
 	state, err := self.verifiedConfigState()
 	if err != nil {

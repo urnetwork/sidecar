@@ -43,7 +43,36 @@ import (
 // The capability bits a SidecarAdmit may carry; any other is refused, so a bit an older reader cannot read grants
 // nothing it would miss.
 const configKnownCapabilities = uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY) |
-	uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_INVITED)
+	uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_INVITED) | configCapabilityBrowser
+
+// Capability bit 6, browser: a member's device that runs in a browser (owner decision 1436). It only takes away: no rule
+// allows anything for it, a device without it stands as it did before the bit, and only a member device's admission
+// carries it (config_admit.go's member device rules, configVerifyGenesis). A browser says it of itself in its signed
+// binding, which whoever admits the device reads.
+const configCapabilityBrowser = uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_BROWSER)
+
+// Whether an admission's capabilities are those of a page that is a full device of its member: none, or the mark of a
+// browser alone, which is what such a page is. The checks that let a page act as its member's device ask this, never a
+// comparison with 0, and nothing else asks it.
+func PageMemberCapabilities(capabilities uint32) bool {
+	return capabilities&^configCapabilityBrowser == 0
+}
+
+// The bit that an admission of the device carries for what its binding says of it, 0 for a device that runs in no browser.
+func (self *SidecarIdentityBinding) browserCapability() uint32 {
+	if self != nil && self.Browser {
+		return configCapabilityBrowser
+	}
+	return 0
+}
+
+// SidecarIdentityBinding's, for this device's own identity.
+func (self *SidecarIdentity) browserCapability() uint32 {
+	if self != nil && self.Browser {
+		return configCapabilityBrowser
+	}
+	return 0
+}
 
 // Capability bit 4, persistent_disk: an enclave incarnation whose data disk outlives it (Enclave admissions, Indexers;
 // owner decisions 816, 817). Only an enclave admission carries it, bit 3's or one under tag:enclave-<id>, so it rides
@@ -666,7 +695,12 @@ func (self *ConfigState) canAdmitSidecar(admit *protocol.SidecarAdmit, admission
 	// The ordinary member admission at a join replaces a standing bit-5 admission under the same key. As whose device it
 	// may, checkAdmissionPosition says: an entry's effect reads no feature.
 	return row.GetRevokedAt() == 0 && row.GetRevokeReason() == 0 && row.GetAdmittedAt() <= at &&
-		admit.GetCapabilities()&^configKnownCapabilities == 0
+		admit.GetCapabilities()&^configKnownCapabilities == 0 && configKeepsBrowser(row, admit)
+}
+
+// Whether an admission that replaces row leaves a browser marked as one.
+func configKeepsBrowser(row *bridge.SidecarRow, admit *protocol.SidecarAdmit) bool {
+	return row.GetCapabilities()&configCapabilityBrowser&^admit.GetCapabilities() == 0
 }
 
 // Judge a replacement at the signed pin and at the position carrying the admission, including when a
@@ -792,6 +826,8 @@ func configCheckSidecarAdmit(state *ConfigState, statement *configStatement) err
 		return fmt.Errorf("%w: a tagged or ephemeral admission needs a not_after to come", ErrConfigRule)
 	case admit.GetCapabilities()&^configKnownCapabilities != 0:
 		return fmt.Errorf("%w: unknown capability bits %#x", ErrConfigRule, admit.GetCapabilities()&^configKnownCapabilities)
+	case !memberDevice && admit.GetCapabilities()&configCapabilityBrowser != 0:
+		return fmt.Errorf("%w: bit 6 on an admission that is no member device's", ErrConfigRule)
 	}
 	if configSignedByDelegation(statement.signers) {
 		if err := state.checkDelegationAdmission(statement, admit, admission); err != nil {
