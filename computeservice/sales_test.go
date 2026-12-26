@@ -182,6 +182,20 @@ func TestComputeSalesInference(t *testing.T) {
 	sales.require("a network an operator holds")
 }
 
+// A network with no credit at all reads as open, since it is the one that buys its first: its own call is refused for
+// its balance alone, and the question neither reads the balance nor holds anything.
+func TestComputeSalesOpenWithNoCredit(t *testing.T) {
+	world, sales := newTestDirectSales(t)
+	world.ledger.stateLock.Lock()
+	world.ledger.balanceNanoUsd, world.ledger.exposureNanoUsd = 0, 0
+	world.ledger.stateLock.Unlock()
+	sales.require("a network with no credit", ComputeSalesInference)
+	if holds, _, _ := world.ledger.state(); len(holds) != 0 {
+		t.Fatalf("the question asked for %d holds", len(holds))
+	}
+	requireDirectRefusal(t, world.authorize(world.request(testComputeId("request-1"), "body")), ComputeRefusalInsufficientQuota, string(controller.ComputeRefusalBalance))
+}
+
 // A network that isn't made yet, an agent's without an account: asked as one network nobody has, judged as a Community
 // network by the same calls, closed while the gate names its networks and open by itself once it stands open for all.
 // Where a new network's rules would be on our servers, nobody can say, so it is closed.
