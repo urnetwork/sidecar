@@ -110,7 +110,9 @@ alarms   FORK, PROOF OF WITHHOLDING, UNVERIFIED and the 24 h alarm raise §5.4's
            withheld, unverified, unwitnessed) with both pins and the peer's sidecar_id, each standing one once:
            a head evs or a holder serves off a ref's pin is refused at every read and alarmed at the first, and
            another such head is another fork, at most 16 while the pin stands
-           (EvsSettings.HeadForkAlarmCount), the count anew once the pin moves; Status() shows
+           (EvsSettings.HeadForkAlarmCount), the count anew once the pin moves; so is a second value at a repo
+           key's pin and another history of the configuration log at this device's own
+           (GkmSettings and ConfigClientSettings, a HeadForkAlarmCount of 16 each); Status() shows
            witnessed_at and each UNVERIFIED pin held, and `ur status` both, each removal no other device is
            known to hold yet, and why content refused since the start waits, with what ends it; a push reset
            that lowers a durable topic raises the
