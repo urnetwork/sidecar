@@ -313,6 +313,62 @@ func TestStorageWholeStopsNoLogItsStoreRefuses(t *testing.T) {
 	}
 }
 
+// A kill can fall between the log's writing here and the migration's record of it, and other devices may have filed here
+// since: the next run finds the log held past the tip this device verified and asks its source for nothing.
+func TestStorageWholeTakesALogItsStoreHoldsNoSecondTime(t *testing.T) {
+	world := newTestConfigClientWorld(t)
+	net := world.net
+	net.consentedMember("m")
+	net.fold(net.owner, net.n, 2)
+	world.publish()
+	client := world.client(nil)
+	world.caughtUp(client)
+	ctx, networkId := t.Context(), net.networkId
+	device := newStorageJoinTestDevice(t, networkId, net.owner)
+	device.sidecar.clock = &identityTestClock{current: time.UnixMilli(net.timeMs)}
+	setTestStorageMode(t, device.sidecar, StorageModeIsland, net.owner.sidecarId)
+	follower := device.sidecar.ConfigFollower()
+	func() {
+		follower.stateLock.Lock()
+		defer follower.stateLock.Unlock()
+		follower.client = client
+	}()
+	follower.moveTo(SidecarConfigFollowerStanding, "")
+	component := newTestStorageComponent(t, device.sidecar, false)
+	component.Opened(&SidecarStoreEnv{NetworkId: networkId, Log: device.sidecar.log})
+	service := component.Service()
+	if service == nil {
+		t.Fatal("the island did not open")
+	}
+	read := errors.New("the source was asked for its log")
+	whole := &storageWholeDown{
+		sidecar: device.sidecar, service: service, source: StorageStoreRef{Mode: StorageModeHosted},
+		log: &testLogReleaser{ConfigProjectionReader: &testConfigAdopter{err: read}},
+	}
+	if run, err := whole.readRun(ctx, NewId(), NewId()); run != nil || !errors.Is(err, read) {
+		t.Fatalf("with no log here: %v, %v", run, err)
+	}
+
+	// the log is written, and an entry another device filed here follows it
+	verified := client.State().Pin()
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_MEMBER_ADMIT, net.memberAdmitStatement("another"))
+	sequencer := service.ConfigSequencer()
+	run, err := verifyConfigAdoptRun(sequencer.settings.Verifier, net.signedGenesis, net.entries, maps.Clone(net.source.rows))
+	if err != nil {
+		t.Fatal(err)
+	}
+	run.descended = true
+	if err := sequencer.WriteRun(ctx, networkId, run); err != nil {
+		t.Fatal(err)
+	}
+	if proto.Equal(verified, run.Tip()) {
+		t.Fatal("the log here did not go on past what this device verified")
+	}
+	if run, err := whole.readRun(ctx, NewId(), NewId()); run != nil || err != nil {
+		t.Fatalf("with the log here: %v, %v", run, err)
+	}
+}
+
 // api refuses a tip it was handed alone a second time where the plan has fallen since its answer was lost, or its log
 // admits this device no longer: the held log goes on only beside a log of api's that is stopped at that tip or gone, and
 // one api went on with is handed over.

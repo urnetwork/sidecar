@@ -22,12 +22,8 @@ func TestAgentsEnclaveReadsItsSponsorsAcknowledgments(t *testing.T) {
 	ctx := t.Context()
 	world := newTestEnclaveSponsorWorld(t)
 	net, core := world.net, world.core
-	store, err := newComputeDisclosureStore(core)
-	if err != nil {
-		t.Fatal(err)
-	}
 	registry := newTestDisclosureRegistry(t, &testDisclosureSource{policy: testDisclosurePolicy(t)})
-	acks, err := NewComputeDisclosureAcks(&ComputeDisclosureAcksArgs{Store: store, Registry: registry})
+	acks, _, _, err := newComputeDisclosureParts(core, registry, registry.Settings())
 	if err != nil {
 		t.Fatal(err)
 	}

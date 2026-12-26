@@ -354,6 +354,8 @@ type mcpHooks struct {
 	statusWriterOf func(network McpNetwork) (HookStatusWriter, bool)
 	// whether Grok Build's TUI has its own entries under a GROK_HOME, nil for never
 	grokTuiInstalled func(grokHome string) bool
+	// hears of a run's events that no daemon took (hook_note.go)
+	missed HookMissedFunction
 }
 
 // Sets what holds a PreToolUse's paths (MCP-M3-20).

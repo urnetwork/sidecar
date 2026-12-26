@@ -22,6 +22,11 @@ func KeepProgramEndsForTest(t *testing.T, scheduler *ProgramScheduler) func() in
 	}
 }
 
+// Has a run end with result, as a template's run sets its own.
+func EndProgramRunForTest(start *ProgramScheduledStart, result *ProgramTemplateRunResult) {
+	start.result = result
+}
+
 // Has a run's delivery stand at a draft that its host has, as the runner keeps it before it waits for CI.
 func StandProgramDraftForTest(start *ProgramScheduledStart, pull string) error {
 	head := "0000000000000000000000000000000000000001"

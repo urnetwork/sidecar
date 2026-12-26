@@ -527,3 +527,155 @@ func TestMailClientLateDeviceAdministersItsMailbox(t *testing.T) {
 		t.Fatalf("a removed admin filed itself again: %t, after %d statements", administers(), count)
 	}
 }
+
+// The component does that by itself: a pass asks for the device's RepoAdmin, and while the device waits for its seat the
+// next pass comes as soon as the wait for it says, not a check interval later.
+func TestMailComponentFilesALateDevicesRepoAdminOnItsNextPass(t *testing.T) {
+	world := newMailClientTestWorld(t)
+	mailboxId := world.enable()
+	world.device = world.repos.fixture.device(world.member, world.device.Bytes())
+	late := world.device
+	world.repos.rebuild()
+	world.client = world.newClient()
+	clock, settings := newTestConfigClock(), world.client.settings
+	world.client.clock = clock
+	settings.UnboundCheckInterval, settings.CheckInterval = 7*time.Second+123*time.Millisecond, 7*time.Minute+123*time.Millisecond
+	ctx, cancel := context.WithCancel(t.Context())
+	// the network's status as the client knows it already, so a pass's read of it changes nothing and wakes no other
+	status, err := world.api.MailStatus(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.client.takeNetworkStatus(world.client.currentEnableSequence(), status)
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		world.client.runGeneration(&mailComponentRun{ctx: ctx, cancel: cancel})
+	}()
+	defer func() {
+		cancel()
+		<-ended
+	}()
+	// the wait the generation arms after a pass: the ingestor beside it arms others
+	passed := func() time.Duration {
+		for {
+			if wait := <-clock.armed; wait == settings.UnboundCheckInterval || wait == settings.CheckInterval {
+				return wait
+			}
+		}
+	}
+	filed := func() int { return world.repos.filedCount(bridge.SignedType_SIGNED_REPO_ADMIN) }
+	before := filed()
+	if wait := passed(); wait != settings.UnboundCheckInterval || filed() != before {
+		t.Fatalf("a device with no seat passes again after %s, %d statements filed", wait, filed()-before)
+	}
+	world.repos.setKeyed(late, mailboxId, true)
+	clock.Advance(settings.UnboundCheckInterval)
+	if wait := passed(); wait != settings.CheckInterval || filed() != before+1 {
+		t.Fatalf("a device just seated passes again after %s, %d statements filed", wait, filed()-before)
+	}
+}
+
+// What the component's ingestor erases goes from the device's own copies too, and an erasure begun is journaled on the
+// device: its ingest arguments carry both.
+func TestMailComponentsIngestorErasesTheDevicesOwnCopies(t *testing.T) {
+	world := newMailClientTestWorld(t)
+	mailboxId := world.enable()
+	received := world.ingest.depositMessage(testMailIngestMessage("Old trash", "stood in Trash for 30 days"))
+	world.ingestAll(mailboxId)
+	if list, err := world.client.List(t.Context(), &MailListArgs{}); err != nil || len(list.Entries) != 1 {
+		t.Fatalf("the mailbox before the erasure: %+v, %v", list, err)
+	}
+	binding, _, err := world.client.bound()
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := world.client.ingestArgs(&mailComponentRun{ctx: t.Context()}, binding)
+	if args.Purge == nil || args.Journal == nil {
+		t.Fatalf("an erasure takes the device's own copies with %v and is journaled in %v", args.Purge, args.Journal)
+	}
+	before, _ := world.client.imapHints.Get()
+	if err := args.Purge.PurgeMail(t.Context(), mailboxId, []Id{received.id}); err != nil {
+		t.Fatal(err)
+	}
+	view, err := world.client.view()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after, _ := world.client.imapHints.Get(); after == before || view.months != nil {
+		t.Errorf("after an erasure the mail apps are told nothing or %d months stay in memory", len(view.months))
+	}
+}
+
+// The world's view once the network's log has turned enclaves on.
+type mailClientTestEnclaveView struct {
+	*aclTestView
+}
+
+// Whether feature is the one this log turned on.
+func (self *mailClientTestEnclaveView) AuthFeatureOn(feature AuthFeature) bool {
+	return feature == AuthFeatureEnclaves
+}
+
+// An agents' enclave reads its sponsor's mail as one of their devices (DESIGN-COMPUTE 11.4), and that is all its component
+// does: it holds no mailbox of its own, so a pass binds the reads and ends, and it receives and sends nothing.
+func TestMailClientOnAnAgentsEnclaveReadsItsSponsorsMail(t *testing.T) {
+	ctx := t.Context()
+	world := newMailClientTestWorld(t)
+	mailboxId := world.enable()
+	if _, err := world.client.CreateAlias(ctx, &MailAliasCreateArgs{LocalPart: "sales"}); err != nil {
+		t.Fatal(err)
+	}
+	world.ingest.depositMessage(testMailIngestMessage("Welcome", "Your code is 482913."))
+	world.ingestAll(mailboxId)
+
+	incarnationId, fixture := NewId(), world.repos.fixture
+	tagIds := []Id{EnclaveTagAtom(), EnclaveIdTagAtom(NewId())}
+	row := &bridge.SidecarRow{
+		SidecarId: incarnationId.Bytes(), MemberId: world.member.Bytes(), Sponsor: world.member.Bytes(), AdmittedAt: fixture.next(),
+		AdmittedTimeMs: 1, NotAfter: time.Now().Add(time.Hour).UnixMilli(),
+		Capabilities: uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_ENCLAVE),
+	}
+	for _, tagId := range tagIds {
+		row.TagIds = append(row.TagIds, tagId.Bytes())
+	}
+	fixture.view.sidecars[incarnationId] = &AclSidecar{Row: row, MemberId: world.member, TagIds: tagIds}
+	fixture.view.sponsors[incarnationId] = world.member
+	state, err := NewAclState(fixture.rows, &mailClientTestEnclaveView{aclTestView: fixture.view})
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.device = incarnationId
+	client := world.newClient()
+	binding, _, err := client.bound()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := binding.Engine.Install(state, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	page, err := client.List(ctx, &MailListArgs{})
+	if err != nil || len(page.Entries) != 1 {
+		t.Fatalf("the sponsor's mail lists %+v: %v", page, err)
+	}
+	entry := page.Entries[0].Entry
+	if byAddress, err := client.ListAddress(ctx, entry.GetAddress(), &MailListArgs{}); err != nil || len(byAddress.Entries) != 1 {
+		t.Errorf("the sponsor's mail of one address lists %+v: %v", byAddress, err)
+	}
+	read, err := client.Read(ctx, &MailReadArgs{Month: MailYearMonthOf(testMailIngestReceiveMillis), Id: mailEntryId(entry)})
+	if err != nil || !strings.Contains(read.Text, "482913") {
+		t.Errorf("the sponsor's message reads %+v: %v", read, err)
+	}
+	if own, err := client.mailboxId(); !errors.Is(err, ErrMailNoMailbox) {
+		t.Errorf("the enclave has a mailbox of its own, %s: %v", own, err)
+	}
+	if !client.pass(&mailComponentRun{ctx: ctx}) {
+		t.Error("a pass on the enclave had nothing bound")
+	}
+	client.stateLock.Lock()
+	defer client.stateLock.Unlock()
+	if client.receiverStatus.Problem != "an agents' enclave receives no mail" || client.senderStatus.Problem != "an agents' enclave sends no mail" {
+		t.Errorf("after a pass the receiver is %+v and the sender %+v", client.receiverStatus, client.senderStatus)
+	}
+}

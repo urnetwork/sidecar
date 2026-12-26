@@ -1022,10 +1022,8 @@ func storageCurrentRemoteTestAwaitReport(t *testing.T, store *storageRemoteStore
 	})
 }
 
-// Waits until no dial of the holder in use runs and nothing reads its status. That reading dials, takes the idle streams
-// and has its time limit on the test's clock, so a test has it end before it takes the holder away, ends the idle streams,
-// counts the dials or moves the clock past the limit. The dial that brought the holder back comes first: it asks for the
-// reading at its end, when the storage event may have told the test already.
+// Waits until no dial of the holder in use runs and nothing reads its status. The dial comes first: it asks for the reading
+// at its end, when the storage event may have told the test already.
 func storageCurrentRemoteTestAwaitQuiet(t *testing.T, device *Sidecar) {
 	t.Helper()
 	store := device.storageRemoteInUse()
@@ -1035,6 +1033,24 @@ func storageCurrentRemoteTestAwaitQuiet(t *testing.T, device *Sidecar) {
 		return store.link.dialingCount == 0
 	})
 	storageCurrentRemoteTestAwaitReport(t, store)
+}
+
+// Waits until the holder reads reachable and the reading of its status that this brings is over, before the test's own next
+// request. That reading dials, takes idle streams and has its time limit on the test's clock. Beside a request of the test's
+// one of the two dials can be left over, whose stream is idle only once the test has ended the idle streams already.
+func storageCurrentRemoteTestAwaitBack(t *testing.T, device *Sidecar, states chan *SidecarStorageState) {
+	t.Helper()
+	storageCurrentRemoteTestAwaitReachable(t, states, true)
+	storageCurrentRemoteTestAwaitQuiet(t, device)
+}
+
+// Reaches the holder before the test's first request, which would else have the status read beside it.
+func storageCurrentRemoteTestReach(t *testing.T, device *Sidecar, states chan *SidecarStorageState) {
+	t.Helper()
+	if err := device.RetryStoreHolder(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	storageCurrentRemoteTestAwaitBack(t, device, states)
 }
 
 // Waits until done, a state that no event tells of.
@@ -1382,10 +1398,10 @@ func TestStorageCurrentRemoteHolderOfflineInEveryClient(t *testing.T) {
 	reader := world.reader(t, evsTestId("reader"))
 	handle := storageCurrentRemoteTestUse(t, reader, device)
 	ctx := t.Context()
+	storageCurrentRemoteTestReach(t, device, states)
 	if _, _, err := evsTestRead(t, reader, world, "a.txt"); err != nil {
 		t.Fatal(err)
 	}
-	storageCurrentRemoteTestAwaitReachable(t, states, true)
 	gkm := storeHandleTestGkm(t, handle.Gkm())
 	log, err := handle.LogClient()
 	if err != nil {
@@ -1437,7 +1453,6 @@ func TestStorageCurrentRemoteHolderOfflineInEveryClient(t *testing.T) {
 	}
 
 	// the holder goes away: every client answers EVS_HOLDER_OFFLINE, since the first failure
-	storageCurrentRemoteTestAwaitQuiet(t, device)
 	holder.goAway()
 	storageCurrentRemoteTestCloseIdle(handle)
 	holder.dialCount()
@@ -1466,7 +1481,7 @@ func TestStorageCurrentRemoteHolderOfflineInEveryClient(t *testing.T) {
 	holder.dialCount()
 	clock.flushArmed()
 	clock.advance(30 * time.Second)
-	storageCurrentRemoteTestAwaitReachable(t, states, true)
+	storageCurrentRemoteTestAwaitBack(t, device, states)
 	if err := calls["evs"](); err != nil {
 		t.Fatalf("a read after the redial: %v", err)
 	}
@@ -1476,7 +1491,6 @@ func TestStorageCurrentRemoteHolderOfflineInEveryClient(t *testing.T) {
 
 	// a dial that fails for another reason answers the same error, from that failure on, and each call dials again
 	dispatcher := errors.New("a dispatcher error")
-	storageCurrentRemoteTestAwaitQuiet(t, device)
 	holder.fail(dispatcher)
 	storageCurrentRemoteTestCloseIdle(handle)
 	holder.dialCount()
@@ -1496,7 +1510,7 @@ func TestStorageCurrentRemoteHolderOfflineInEveryClient(t *testing.T) {
 	if err := device.RetryStoreHolder(ctx); err != nil {
 		t.Fatalf("a retry once the dial passes: %v", err)
 	}
-	storageCurrentRemoteTestAwaitReachable(t, states, true)
+	storageCurrentRemoteTestAwaitBack(t, device, states)
 	if err := calls["evs"](); err != nil {
 		t.Fatalf("after the failure passed: %v", err)
 	}
@@ -1514,7 +1528,6 @@ func TestStorageCurrentRemoteHolderOfflineInEveryClient(t *testing.T) {
 			return err
 		},
 	} {
-		storageCurrentRemoteTestAwaitQuiet(t, device)
 		holder.goAway()
 		storageCurrentRemoteTestCloseIdle(handle)
 		clock.advance(time.Hour)
@@ -1528,14 +1541,13 @@ func TestStorageCurrentRemoteHolderOfflineInEveryClient(t *testing.T) {
 		clock.awaitArmed(t, time.Second)
 		holder.comeBack()
 		clock.advance(time.Second)
-		storageCurrentRemoteTestAwaitReachable(t, states, true)
+		storageCurrentRemoteTestAwaitBack(t, device, states)
 		if err := call(ctx); err != nil {
 			t.Fatalf("the %s once the holder is back: %v", name, err)
 		}
 	}
 
 	// the person's retry redials at once
-	storageCurrentRemoteTestAwaitQuiet(t, device)
 	holder.goAway()
 	storageCurrentRemoteTestCloseIdle(handle)
 	clock.advance(time.Hour)
@@ -1546,7 +1558,7 @@ func TestStorageCurrentRemoteHolderOfflineInEveryClient(t *testing.T) {
 	if err := device.RetryStoreHolder(ctx); err != nil {
 		t.Fatalf("the retry once the holder is back: %v", err)
 	}
-	storageCurrentRemoteTestAwaitReachable(t, states, true)
+	storageCurrentRemoteTestAwaitBack(t, device, states)
 	if err := calls["evs"](); err != nil {
 		t.Fatalf("after the retry: %v", err)
 	}
@@ -1568,11 +1580,10 @@ func TestStorageCurrentRemoteDeviceReconnected(t *testing.T) {
 		_, err := reader.client.Repo(world.repoId).ReadHead(t.Context(), &EvsReadArgs{Path: "a.txt", Fresh: true, NoWait: true}, &bytes.Buffer{})
 		return err
 	}
+	storageCurrentRemoteTestReach(t, device, states)
 	if err := read(); err != nil {
 		t.Fatal(err)
 	}
-	storageCurrentRemoteTestAwaitReachable(t, states, true)
-	storageCurrentRemoteTestAwaitQuiet(t, device)
 	holder.dialCount()
 	generation.connectionChanged(true)
 	if dials := holder.dialCount(); dials != 0 {
@@ -1580,7 +1591,6 @@ func TestStorageCurrentRemoteDeviceReconnected(t *testing.T) {
 	}
 
 	for _, holderFirst := range []bool{true, false} {
-		storageCurrentRemoteTestAwaitQuiet(t, device)
 		holder.goAway()
 		storageCurrentRemoteTestCloseIdle(handle)
 		// past the wait of the round before
@@ -1603,7 +1613,7 @@ func TestStorageCurrentRemoteDeviceReconnected(t *testing.T) {
 			holder.comeBack()
 			clock.advance(time.Second)
 		}
-		storageCurrentRemoteTestAwaitReachable(t, states, true)
+		storageCurrentRemoteTestAwaitBack(t, device, states)
 		if err := read(); err != nil {
 			t.Fatalf("a read once the device is back: %v", err)
 		}
@@ -1619,6 +1629,7 @@ func TestStorageCurrentRemoteHolderBackIsReachableAsItsRedialEnds(t *testing.T) 
 	world.push(&evsTestChange{path: "a.txt", content: []byte("1")})
 	holder := newStorageCurrentRemoteTestHolder(t, world)
 	device := newStorageCurrentRemoteTestDevice(t, holder, newTestArmedClock())
+	states := storageCurrentRemoteTestStates(device)
 	reader := world.reader(t, evsTestId("reader"))
 	handle := storageCurrentRemoteTestUse(t, reader, device)
 	store := device.storageRemoteInUse()
@@ -1636,10 +1647,10 @@ func TestStorageCurrentRemoteHolderBackIsReachableAsItsRedialEnds(t *testing.T) 
 		_, err := reader.client.Repo(world.repoId).ReadHead(t.Context(), &EvsReadArgs{Path: "a.txt", Fresh: true, NoWait: true}, &bytes.Buffer{})
 		return err
 	}
+	storageCurrentRemoteTestReach(t, device, states)
 	if err := read(); err != nil {
 		t.Fatal(err)
 	}
-	storageCurrentRemoteTestAwaitQuiet(t, device)
 	holder.goAway()
 	storageCurrentRemoteTestCloseIdle(handle)
 	if err := read(); !errors.Is(err, ErrEvsHolderOffline) {
@@ -1678,10 +1689,10 @@ func TestStorageCurrentRemoteHolderSpeaks(t *testing.T) {
 		_, err := reader.client.Repo(world.repoId).ReadHead(t.Context(), &EvsReadArgs{Path: "a.txt", Fresh: true, NoWait: true}, &bytes.Buffer{})
 		return err
 	}
+	storageCurrentRemoteTestReach(t, device, states)
 	if err := read(); err != nil {
 		t.Fatal(err)
 	}
-	storageCurrentRemoteTestAwaitReachable(t, states, true)
 	// speaks as sidecarId, which must bring no dial
 	ignored := func(what string, sidecarId Id) {
 		t.Helper()
@@ -1698,7 +1709,6 @@ func TestStorageCurrentRemoteHolderSpeaks(t *testing.T) {
 		}
 	}
 	for _, storeFirst := range []bool{true, false} {
-		storageCurrentRemoteTestAwaitQuiet(t, device)
 		holder.goAway()
 		storageCurrentRemoteTestCloseIdle(handle)
 		// past the window in which the word of the round before keeps the short schedule
@@ -1723,12 +1733,11 @@ func TestStorageCurrentRemoteHolderSpeaks(t *testing.T) {
 			holder.comeBack()
 			clock.advance(time.Second)
 		}
-		storageCurrentRemoteTestAwaitReachable(t, states, true)
+		storageCurrentRemoteTestAwaitBack(t, device, states)
 		if err := read(); err != nil {
 			t.Fatalf("a read once the holder is back: %v", err)
 		}
 		// the holder's word had the redials go on the short schedule for this long, also those of the next time it is away
-		storageCurrentRemoteTestAwaitQuiet(t, device)
 		clock.advance(device.storageRemoteInUse().link.settings.HolderWaitWindow)
 	}
 

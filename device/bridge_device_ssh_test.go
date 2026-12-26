@@ -13,6 +13,7 @@ import (
 	"github.com/urnetwork/connect/protocol"
 
 	"github.com/urnetwork/sidecar/device"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
@@ -145,5 +146,60 @@ func TestBridgeAppSshOutboundRoute(t *testing.T) {
 	}
 	if addr, ok := desktop.bridge.DeviceSshAddress(netId, peer); !ok || addr != route.Address {
 		t.Fatal("listener-independent desktop resolution failed")
+	}
+}
+
+// Where a session's delegation gave no principal, the refusal of its flow to the SSH port says what was wrong with it, at
+// each place a delegation is refused: the person sees which of the two devices to look at.
+func TestBridgeDeviceSshTellsTheDelegationsFault(t *testing.T) {
+	expired := principalTestDelegation()
+	expired.NotAfterMs = egressTestTimeMs - 1
+	otherClient := principalTestContractOf(3, principalTestSigned(t, principalTestDelegation()))
+	otherClient.sealedSubject = sidecartest.BridgeFixtureClientId(egressTestTagged)
+	peer := connect.Peer{
+		ProvideMode: protocol.ProvideMode_Network, ContractClass: connect.ContractClassData, SourceSubject: sidecartest.BridgeFixtureClientId(egressTestUntagged),
+		SourceNetwork: connect.Id(egressTestNetworkId), WindowDelegation: principalTestSigned(t, principalTestDelegation()),
+	}
+	told := []string{}
+	for _, c := range []struct {
+		name   string
+		verify func(policy *device.BridgeEgressPolicy) *connect.BridgePrincipal
+		why    string
+	}{
+		{name: "no session key", verify: func(policy *device.BridgeEgressPolicy) *connect.BridgePrincipal {
+			return policy.VerifyPrincipal(connect.TransferPath{SourceId: principalTestWindowId}, peer)
+		}, why: "verified no key"},
+		{name: "no delegation", verify: verifyContractForTest(principalTestContractOf(1, nil)), why: "carries no delegation"},
+		{name: "an expired delegation", verify: verifyContractForTest(principalTestContractOf(2, principalTestSigned(t, expired))), why: bridge.ErrWindowDelegationExpired.Error()},
+		{name: "another device's client", verify: verifyContractForTest(otherClient), why: "not the delegation's device's"},
+	} {
+		test := newEgressTest(t, device.BridgePolicyProfileHost, device.PostureEnforcingNoDocument, egressTestFixture())
+		told = told[:0]
+		settings := device.DefaultBridgeSettings()
+		settings.Clock = test.clock
+		settings.DeviceSsh = &device.BridgeDeviceSsh{
+			Endpoint: connect.NewEgressTcpEndpoint(func(context.Context, connect.BridgePrincipal) (net.Conn, error) { return nil, net.ErrClosed }),
+			Refused:  func(_ connect.Id, reason string) { told = append(told, reason) },
+		}
+		policy := device.NewBridgeEgressPolicy(device.BridgePolicyProfileHost, settings)
+		policy.Publish(test.input)
+		flow := egressTestFlow(egressTestUntagged, connect.IpProtocolTcp, "100.80.1.2:22")
+		flow.SourceSubjectSidecarHeld = true
+		if flow.Principal = c.verify(policy); flow.Principal != nil {
+			t.Fatalf("%s gave a principal", c.name)
+		}
+		if decision := policy.ResolveEgress(flow); decision.LocalTcp != nil {
+			t.Fatalf("%s: the flow was taken", c.name)
+		}
+		if len(told) != 1 || !strings.Contains(told[0], "no delegation that checks: ") || !strings.Contains(told[0], c.why) {
+			t.Errorf("%s: told %q", c.name, told)
+		}
+	}
+}
+
+// What a policy says of contract's principal.
+func verifyContractForTest(contract principalTestContract) func(policy *device.BridgeEgressPolicy) *connect.BridgePrincipal {
+	return func(policy *device.BridgeEgressPolicy) *connect.BridgePrincipal {
+		return policy.VerifyPrincipalForTest(contract.sourceId, contract.sessionKey, contract.sealedNetwork, contract.sealedSubject, contract.delegation)
 	}
 }
