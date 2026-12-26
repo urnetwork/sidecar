@@ -369,6 +369,18 @@ func VerifyEvsMovedInRepo(state GkmAuthView, signedBytes []byte, repoId Id) (*Ev
 	return boundary, nil
 }
 
+// Whether sidecarId administers repoId in state, standing there now.
+func evsAdminStands(state GkmAuthView, repoId Id, sidecarId Id) (bool, error) {
+	row := state.SidecarRow(sidecarId)
+	if row == nil || row.GetRevokedAt() != 0 || row.GetParkedAt() != 0 {
+		return false, nil
+	}
+	if view, ok := state.(evsMovedAdminView); ok {
+		return view.EvsAdminAtPin(repoId, sidecarId)
+	}
+	return EvsRepoAdminIn(state, repoId, sidecarId), nil
+}
+
 // An EvsMoved signed at a pin before what state retains (notRetained), as every one is to a device that joined at a later
 // base: taken from a signer that this log admitted at that pin and that is an admin of the repo still, which could sign
 // the same at a pin of today. One by a signer that is no admin any more is refused.
