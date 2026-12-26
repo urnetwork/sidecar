@@ -92,7 +92,7 @@ func (self *Sidecar) AskHarnessManagement(ctx context.Context, target Id, expire
 	if _, agent := HarnessCallFromContext(ctx); agent || self == nil || target == (Id{}) {
 		return nil, ErrHarnessRpcRefused
 	}
-	local, err := self.sshAttachIdentity()
+	local, err := self.followedSshIdentity(ctx)
 	if err != nil {
 		return nil, err
 	}

@@ -58,7 +58,7 @@ func (self *Sidecar) openSshDeviceHarness(ctx context.Context, target RemoteHarn
 		target.EnclaveId != (Id{}) || target.Incarnation != 0 || target.Name != "device:"+target.DeviceId.String() {
 		return nil, ErrHarnessRpcRefused
 	}
-	local, err := self.sshAttachIdentity()
+	local, err := self.followedSshIdentity(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -123,15 +123,18 @@ func (self *sshDeviceIdentity) openAttachChannel(ctx context.Context, conn net.C
 		HostKeyAlgorithms: []string{ssh.KeyAlgoED25519},
 		HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
 			// Judge the key under the newest configuration this device was told of.
-			sshFollowConfig(ctx, self.registry.client, self.settings)
-			if enclave != nil {
-				if verifier == nil {
-					return ErrSshDeviceKeyRefused
+			if enclave != nil && verifier == nil {
+				return ErrSshDeviceKeyRefused
+			}
+			if err := self.checkFollowed(ctx, func() error {
+				if enclave == nil {
+					return self.registry.VerifyDeviceHostKey(deviceId, key)
 				}
 				if !enclave.matchesKey(self.registry, deviceId, key) {
 					return errSshEnclaveHostKey
 				}
-			} else if err := self.registry.VerifyDeviceHostKey(deviceId, key); err != nil {
+				return nil
+			}); err != nil {
 				return err
 			}
 			hostKey = key

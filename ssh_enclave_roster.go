@@ -124,8 +124,7 @@ func (self *Sidecar) openSshEnclaveHarness(ctx context.Context, target RemoteHar
 		dial == nil || !strings.HasPrefix(target.Name, "enclave:") || !sshLaunchAllowed(ctx, target.writer, session, origin, probe) {
 		return nil, ErrHarnessRpcRefused
 	}
-	self.followSshConfig(ctx)
-	local, err := self.sshAttachIdentity()
+	local, err := self.followedSshIdentity(ctx)
 	if err != nil || local.network != target.NetworkId || local.device != target.CallerId || local.device == target.writer {
 		return nil, ErrSshDeviceKeyRefused
 	}

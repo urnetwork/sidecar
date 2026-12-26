@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"net"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -457,4 +458,55 @@ func TestSshCommandRouteFollowsConfig(t *testing.T) {
 			}
 		}
 	})
+}
+
+// A clock that calls read before each reading.
+type testReadClock struct {
+	Clock
+	read func()
+}
+
+// The time, once read has returned.
+func (self *testReadClock) Now() time.Time {
+	self.read()
+	return self.Clock.Now()
+}
+
+// The network's configuration moves at one look at it after another while a phone opens a link to a desktop, and to an
+// agents' enclave. Every look judges the change that came, which takes nothing from either end, and none refuses the link.
+func TestSshHandshakeFollowsConfig(t *testing.T) {
+	for _, enclave := range []bool{false, true} {
+		for look := int64(1); ; look++ {
+			var world *testSshDevices
+			var verifier *EnclaveVerifier
+			var host *sshEnclaveInstance
+			if enclave {
+				caller, verify, instance := testSshIncarnation(t)
+				world, verifier, host = caller, verify.verifier, instance
+			} else {
+				world = newTestSshDevices(t)
+			}
+			client := world.server.local.registry.client
+			client.position = NewMonitorValue(world.net.n)
+			client.stopped = NewMonitorValue[*ConfigForkError](nil)
+			var looks atomic.Int64
+			client.clock = &testReadClock{Clock: client.clock, read: func() {
+				if looks.Add(1) == look {
+					world.net.admitRemoteHarnessDevice("tablet")
+				}
+			}}
+			ctx, conn, done := world.connect(t)
+			_, err := world.local.openAttachChannel(ctx, conn, world.server.local.device, Id{}, world.sign, HarnessPersonOrigin(), true, host, verifier)
+			if err != nil {
+				t.Fatalf("enclave %t: a change at look %d refused the link: %v, and its host said %v", enclave, look, err, <-done)
+			}
+			<-done
+			if looks.Load() < look {
+				if look < 3 {
+					t.Fatalf("enclave %t: a link took %d looks at the configuration", enclave, look-1)
+				}
+				break
+			}
+		}
+	}
 }
