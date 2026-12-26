@@ -8,8 +8,9 @@
 //	                     falls by it and so does settled; then the host's partial refund on the lot's PaymentIntent,
 //	                     idempotent by the lot, so a retry answers its first result and refunds nothing twice. Whole
 //	                     cents go back; a part of a cent stays in the lot to spend. A store's lot, a promotion, an
-//	                     operator's credit, a reversed lot and one past 30 days are refused not_refundable: a store's
-//	                     refunds are the store's, which reverse the lot (§9.12)
+//	                     operator's credit, a pay-as-you-go block, whose invoice may not be paid yet, a reversed lot
+//	                     and one past 30 days are refused not_refundable: a store's refunds are the store's, which
+//	                     reverse the lot (§9.12)
 //	ComputeRefundCharge  a charge's credit back (§9.6): `sidecarctl compute adjust --refund` and an upheld dispute write
 //	                     a negative charge of the refunded kind, its subject the refunded charge, carrying its member,
 //	                     agent, model, provider and enclave, under the refunded charge's UUIDv5 key and its first
@@ -108,9 +109,10 @@ func computeWholeCents(nanoUsd int64) int64 {
 	return max(nanoUsd, 0) / (model.ComputeCreditNanoUsd / 100)
 }
 
-// Whether lot is a Stripe lot that money bought, a purchase or a subscription grant, and not reversed.
+// Whether lot is a Stripe lot that a payment bought, a purchase or a subscription grant, and not reversed. A
+// pay-as-you-go block is billed later and names its meter's usage, not a payment that could go back.
 func computeLotStripePaid(lot *model.ComputeLot) bool {
-	return lot.Market == model.ComputeMarketStripe && lot.Kind.Paid() && lot.ReversedTime == nil
+	return lot.Market == model.ComputeMarketStripe && lot.Kind.Paid() && lot.Kind != model.ComputeLotKindPaygoBlock && lot.ReversedTime == nil
 }
 
 // One self-serve refund (POST api/compute/refund), as the route reads it.
