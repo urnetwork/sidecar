@@ -260,6 +260,12 @@ func TestARuleIsAddedInABrowserOnlyWithThePersonsKey(t *testing.T) {
 	if len(asked) != 1 || asked[0] != sidecar.HarnessSaveAccessRule {
 		t.Errorf("asked for %v", asked)
 	}
+	if result, err := running.SetTlsRoutes(ctx, network.NetworkId(), testTlsRulesFollowName, testTlsRulesFollowRoutes, sidecar.SidecarActConfirmed); err == nil {
+		t.Errorf("a public name's routes were saved without the person's key: %+v", result)
+	}
+	if len(asked) != 2 || asked[1] != sidecar.HarnessSaveAccessRules {
+		t.Errorf("asked for %v", asked)
+	}
 	if after := network.Heads().Version(); after != version {
 		t.Fatalf("the head moved from %d to %d", version, after)
 	}

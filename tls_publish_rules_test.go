@@ -31,6 +31,7 @@ type tlsSignInTestBackend struct {
 	namesErr    error
 	localPolicy *AclLocalPolicy
 	published   []*TlsPublishResult
+	ownOthers   []Id
 	writer      bool
 	// the source the saves edit, a document's or a block-alone record's; nil for none
 	source  []byte
@@ -60,6 +61,10 @@ func (self *tlsSignInTestBackend) publishes() []*TlsPublishResult {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.published
+}
+
+func (self *tlsSignInTestBackend) ownOther(deviceId Id) bool {
+	return slices.Contains(self.ownOthers, deviceId)
 }
 
 func (self *tlsSignInTestBackend) mayEditRules() error {
@@ -170,6 +175,20 @@ func TestTlsPublishRulesStateJoinsGrantsPublishesAndTheBlock(t *testing.T) {
 		`"open_routes":false,"visitor_pays":"off","routes":[{"prefix":"/","mode":"required"}],"invites":[]}]}`
 	if string(encoded) != want {
 		t.Errorf("the state\n%s\nwant\n%s", encoded, want)
+	}
+	// the one other device of the person's own that may publish a name is named: nobody else's nor this one, nor one of
+	// several, nor where this device publishes it
+	other, second := NewId(), NewId()
+	backend.ownOthers = []Id{other, second}
+	for name, publishers := range map[string][]Id{"one other": {other}, "not theirs": {NewId()}, "several": {other, second}, "none": nil} {
+		backend.names[0].Publishers, backend.names[1].Publishers = publishers, publishers
+		state, err := tlsSignInStateOf(backend)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if publisher := state.Endpoints[1].Publisher; (publisher != nil) != (name == "one other") || publisher != nil && *publisher != other || state.Endpoints[0].Publisher != nil {
+			t.Errorf("%s: %v, %v", name, publisher, state.Endpoints[0].Publisher)
+		}
 	}
 	// paying turned off here says so until api ended what visitors agreed to, and only then
 	for _, pending := range []bool{true, false} {
