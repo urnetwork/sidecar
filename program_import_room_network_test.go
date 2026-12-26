@@ -523,49 +523,53 @@ func TestProgramImportGateOverlappingConnections(t *testing.T) {
 	}
 }
 
-// A name that a setup asked for and is not connected to keeps no other from its connection, however many there are.
+// A name that a setup asked for and is not connected to keeps no other from its connection, however many there are. Each
+// waits for its connection before the next is asked for, so the last alone could find no place.
 func TestProgramImportGateQuietNames(t *testing.T) {
-	_, world, _ := newImportGateTest(t)
-	quiet := DefaultProgramImportGateSettings().ConnectionMaxCount
-	last := netip.Addr{}
-	for i := range quiet + 1 {
-		host := fmt.Sprintf("part%d.mirror.example", i)
-		func() {
-			world.stateLock.Lock()
-			defer world.stateLock.Unlock()
-			world.answers[host] = []netip.Addr{netip.MustParseAddr("192.0.2.10")}
-		}()
-		_, addresses := world.ask(t, dnsmessage.TypeA, host)
-		if len(addresses) != 1 {
-			t.Fatal(host, addresses)
+	synctest.Test(t, func(t *testing.T) {
+		_, world, _ := newImportGateTest(t)
+		quiet := DefaultProgramImportGateSettings().ConnectionMaxCount
+		last := netip.Addr{}
+		for i := range quiet + 1 {
+			synctest.Wait()
+			host := fmt.Sprintf("part%d.mirror.example", i)
+			func() {
+				world.stateLock.Lock()
+				defer world.stateLock.Unlock()
+				world.answers[host] = []netip.Addr{netip.MustParseAddr("192.0.2.10")}
+			}()
+			_, addresses := world.ask(t, dnsmessage.TypeA, host)
+			if len(addresses) != 1 {
+				t.Fatal(host, addresses)
+			}
+			last = addresses[0]
 		}
-		last = addresses[0]
-	}
-	result := make(chan error, 1)
-	go func() {
-		result <- func() error {
-			conn, err := world.connect(netip.AddrPortFrom(last, serviceEgressHttpsPort).String())
+		result := make(chan error, 1)
+		go func() {
+			result <- func() error {
+				conn, err := world.connect(netip.AddrPortFrom(last, serviceEgressHttpsPort).String())
+				if err != nil {
+					return err
+				}
+				defer conn.Close()
+				if _, err := conn.Write([]byte("hello")); err != nil {
+					return err
+				}
+				if body, err := io.ReadAll(conn); err != nil || string(body) != "package bytes" {
+					return errors.Join(errors.New("it carried "+string(body)), err)
+				}
+				return nil
+			}()
+		}()
+		select {
+		case err := <-result:
 			if err != nil {
-				return err
+				t.Fatal(err)
 			}
-			defer conn.Close()
-			if _, err := conn.Write([]byte("hello")); err != nil {
-				return err
-			}
-			if body, err := io.ReadAll(conn); err != nil || string(body) != "package bytes" {
-				return errors.Join(errors.New("it carried "+string(body)), err)
-			}
-			return nil
-		}()
-	}()
-	select {
-	case err := <-result:
-		if err != nil {
-			t.Fatal(err)
+		case <-time.After(30 * time.Second):
+			t.Fatalf("%d quiet names keep the next one from its connection", quiet)
 		}
-	case <-time.After(30 * time.Second):
-		t.Fatalf("%d quiet names keep the next one from its connection", quiet)
-	}
+	})
 }
 
 // A public address that turned private since its answer is not dialled.

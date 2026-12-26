@@ -75,12 +75,46 @@ func (self *ProgramFinishWorldForTest) Bind(t *testing.T, core *Sidecar) {
 	core.configFollower.Store(self.follower)
 }
 
-// A verified grant must still become unusable when a later fork is detected.
-func (self *ProgramFinishWorldForTest) Check(t *testing.T, ctx context.Context, core *Sidecar, id Id, action []byte) {
+// A verified grant stands beside a cancel that no device of its member signed, which the phone's record answers holds, and
+// must still become unusable when a later fork is detected.
+func (self *ProgramFinishWorldForTest) Check(t *testing.T, ctx context.Context, core *Sidecar, answers *SidecarRecord, id Id, action []byte) {
 	t.Helper()
-	grant, err := core.programScheduleApproval(ctx, id)
-	if err != nil || grant == nil || grant.member != self.requester.memberId || !bytes.Equal(action, grant.action) {
-		t.Fatal("signed standing action did not verify", err)
+	verifies := func(what string) {
+		t.Helper()
+		grant, err := core.programScheduleApproval(ctx, id)
+		if err != nil || grant == nil || grant.member != self.requester.memberId || !bytes.Equal(action, grant.action) {
+			t.Fatalf("%s: signed standing action did not verify: %v", what, err)
+		}
+	}
+	verifies("the grant alone")
+	record, err := core.Record()
+	if err != nil {
+		t.Fatal(err)
+	}
+	vault, ok := recordProgramVault(self.Auth(), self.requester.sidecarId)
+	if !ok {
+		t.Fatal("the requester holds no vault")
+	}
+	_, request, ok := record.Approvals().requestEntry(vault, id)
+	if !ok {
+		t.Fatal("the vault holds no request of the grant")
+	}
+	body := testRecordStored(t, &protocol.ApprovalCancel{ApprovalId: id.Bytes()})
+	if _, err := answers.Approvals().appendOne(&RecordDraft{
+		Kind: RecordKindApprovalCancel, Source: RecordSourceApprover, NoSession: true, ActionId: bytes.Clone(request.GetActionId()),
+		StoredBody: testRecordStored(t, &bridge.Signed{
+			Body: body, SignerId: self.phone.sidecarId.Bytes(), Type: uint32(bridge.SignedType_SIGNED_APPROVAL_CANCEL),
+			Signature: testRecordSigningKey(self.net.owner.key).Sign(ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_CANCEL, body),
+		}),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := answers.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	verifies("beside a colleague's cancel")
+	if cancels, _ := record.Reader().EntriesOfKinds(vault, 0, RecordKindApprovalCancel); len(cancels) != 1 {
+		t.Fatalf("the check read %d cancels", len(cancels))
 	}
 	client := self.follower.Client()
 	client.startFork.Store(&ConfigForkError{N: self.net.n})

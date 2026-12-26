@@ -125,18 +125,36 @@ func TestPlanLeaveRefusesALoginNotShown(t *testing.T) {
 
 // A login made while the act was ending others stands, and is named as one the person was not shown.
 func TestPlanLeaveEndsNoLoginMadeMeanwhile(t *testing.T) {
-	fixture := newTestSigninWorld(t)
-	shown := fixture.connect().Entry.RepoId
-	made, err := fixture.code("approve").Wait(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	ended, err := fixture.end.Leave(t.Context(), sidecar.SidecarActConfirmed, []sidecar.Id{shown}, false)
-	if !errors.Is(err, sidecar.ErrConnectionDisconnectChanged) || len(ended) != 1 || ended[0].RepoId != shown {
-		t.Fatalf("ended %+v, %v", ended, err)
-	}
-	if other := made.Entry.RepoId; !fixture.world.Deleted(shown) || fixture.world.Deleted(other) || fixture.world.Connection(other).State != sidecar.ConnectionStateActive {
-		t.Error("a login the person was not shown was ended")
+	for name, leave := range map[string]func(fixture *testSigninWorld, shown sidecar.Id, signIn func()) ([]*sidecar.PlanEnded, error){
+		"the logins' own end": func(fixture *testSigninWorld, shown sidecar.Id, signIn func()) ([]*sidecar.PlanEnded, error) {
+			signIn()
+			return fixture.end.Leave(t.Context(), sidecar.SidecarActConfirmed, []sidecar.Id{shown}, false)
+		},
+		"the member's Leave": func(fixture *testSigninWorld, shown sidecar.Id, signIn func()) ([]*sidecar.PlanEnded, error) {
+			fixture.deviceA.AfterLeaveCheckForTest(signIn)
+			left, err := fixture.deviceA.Device.Lifecycle().Leave().Leave(t.Context(), &sidecar.ConnectionLeaveArgs{Origin: sidecar.SidecarActConfirmed, RepoIds: []sidecar.Id{shown}})
+			if left == nil {
+				return nil, err
+			}
+			return left.Plans, err
+		},
+	} {
+		fixture := newTestSigninWorld(t)
+		shown := fixture.connect().Entry.RepoId
+		var made sidecar.Id
+		ended, err := leave(fixture, shown, func() {
+			result, err := fixture.code("approve").Wait(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			made = result.Entry.RepoId
+		})
+		if !errors.Is(err, sidecar.ErrConnectionDisconnectChanged) || len(ended) != 1 || ended[0].RepoId != shown {
+			t.Fatalf("%s ended %+v, %v", name, ended, err)
+		}
+		if !fixture.world.Deleted(shown) || fixture.world.Deleted(made) || fixture.world.Connection(made).State != sidecar.ConnectionStateActive {
+			t.Errorf("%s ended a login the person was not shown", name)
+		}
 	}
 }
 
@@ -298,6 +316,16 @@ func TestPlanDisconnectAfterALostRenewal(t *testing.T) {
 	left, err := fixture.deviceA.Device.Lifecycle().Leave().Leave(t.Context(), &sidecar.ConnectionLeaveArgs{Origin: sidecar.SidecarActConfirmed})
 	if err != nil || len(left.Plans) != 1 || !fixture.world.Deleted(id) {
 		t.Fatalf("a lost renewal stops the person from leaving: %+v, %v", left, err)
+	}
+	id = fixture.connect().Entry.RepoId
+	fixture.abandonRenewal(id, true)
+	replacing, err := fixture.end.Replace(t.Context(), &sidecar.PlanReplaceArgs{Origin: sidecar.SidecarActConfirmed, PlanId: sidecar.PlanIdChatGpt})
+	if err != nil {
+		t.Fatalf("a lost renewal keeps the login from being replaced: %v", err)
+	}
+	replacing.Browser.Close()
+	if !replacing.Ended.Revoked || fixture.world.Connection(id).State != sidecar.ConnectionStateRejected {
+		t.Fatalf("the replaced login stands: %+v", replacing.Ended)
 	}
 }
 

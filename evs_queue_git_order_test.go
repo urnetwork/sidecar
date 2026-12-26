@@ -236,3 +236,43 @@ func TestEvsQueueGitDeliversToItsOwnStoreWhatWaitedForTheLastHolder(t *testing.T
 	}
 	stands(next, 3)
 }
+
+// The store moves whole to another holder between two pushes of one branch that both wait: they are one run there, so the
+// next holder takes both in one push.
+func TestEvsQueueGitSendsOneRunAcrossAWholeMove(t *testing.T) {
+	ctx := t.Context()
+	publisher := newEvsTestPublisher(t)
+	receiver := newEvsTestReceiver(t, publisher)
+	writer := evsGitQueueWriter(t, publisher)
+	client := writer.test.client
+	dir := receiver.clone()
+	push := func(text string) EvsGitOid {
+		t.Helper()
+		tip := receiver.commit(dir, map[string]string{"edit.txt": text})
+		if output, ok := receiver.push(dir, "origin", "HEAD:refs/heads/main"); !ok {
+			t.Fatal(output)
+		}
+		return tip
+	}
+	writer.holder.goAway()
+	push("at the last holder")
+	writer.holder.holderId = evsTestId("the next ordered holder")
+	writer.hold(t)
+	tip := push("at the next holder")
+	if client.QueueCount() != 2 {
+		t.Fatalf("%d pushes wait", client.QueueCount())
+	}
+	writer.holder.comeBack()
+	pushes := writer.holder.pushCount()
+	if err := client.DeliverQueue(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if delivered := writer.holder.pushCount() - pushes; delivered != 1 || client.QueueCount() != 0 {
+		t.Fatalf("the run went out in %d pushes, and %d changes wait", delivered, client.QueueCount())
+	}
+	device := newEvsTestDevice(t, publisher, "checking device")
+	device.replay("main")
+	if got := device.local("refs/heads/main"); !evsOidEqual(got, &tip) || receiver.headVersion("main") != 1 {
+		t.Fatalf("the store holds main at %v, version %d", got, receiver.headVersion("main"))
+	}
+}
