@@ -35,7 +35,7 @@
 //	           its statement's time. A dead reseed record goes with nothing else: the reseed mode's step 6 writes no
 //	           slot, and no part call does, so none it lists is its own; a seal lists none
 //
-// A kept record's bytes go to the run's spool, a local file, so a run holds no batch in memory past its parse, and
+// A kept record's bytes go to the run's spool (evacuate_spool.go), so a run holds no batch in memory past its parse, and
 // its segments and a dead record's slots are read from the new-objects list of its payload or part.
 
 package evsservice
@@ -44,7 +44,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -125,46 +124,6 @@ func placeKey(place *protocol.EvsPlace) string {
 // Whether two places name the same bytes.
 func placesEqual(a *protocol.EvsPlace, b *protocol.EvsPlace) bool {
 	return a != nil && b != nil && comparePlaces(a, b) == 0 && a.GetLength() == b.GetLength()
-}
-
-// The run's spool: kept records' bytes in a local file, appended and read back by offset.
-type evacuateSpool struct {
-	file      *os.File
-	byteCount int64
-}
-
-// A new spool file in directory, the system's temporary directory when empty.
-func newEvacuateSpool(directory string) (*evacuateSpool, error) {
-	file, err := os.CreateTemp(directory, "evs-evacuate-*.spool")
-	if err != nil {
-		return nil, err
-	}
-	return &evacuateSpool{file: file}, nil
-}
-
-// Appends recordBytes and gives where they start.
-func (self *evacuateSpool) append(recordBytes []byte) (int64, error) {
-	offset := self.byteCount
-	if _, err := self.file.WriteAt(recordBytes, offset); err != nil {
-		return 0, err
-	}
-	self.byteCount += int64(len(recordBytes))
-	return offset, nil
-}
-
-// The byteCount bytes at offset.
-func (self *evacuateSpool) read(offset int64, byteCount int) ([]byte, error) {
-	recordBytes := make([]byte, byteCount)
-	if _, err := self.file.ReadAt(recordBytes, offset); err != nil {
-		return nil, err
-	}
-	return recordBytes, nil
-}
-
-// Closes and removes the file.
-func (self *evacuateSpool) close() {
-	self.file.Close()
-	os.Remove(self.file.Name())
 }
 
 // The repo as repo/ and hold/ show it now, each cached at most 5 s (§11.13's skip row), hold/ read last and held to
