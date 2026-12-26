@@ -15,7 +15,8 @@
 //	          tried again after the outbox's waits
 //	cards     once a day, the cards of this device's agents whose key was ended (agents_end.go) are retired, and from
 //	          any device of the person's own those of agents not heard from for SkillSettings.RetireAfterIdle (§20.5).
-//	          A pass that failed is tried again after the outbox's waits
+//	          A pass that failed is tried again after the outbox's waits. A member without agents has a pass once the
+//	          network's log moves on, which is how the first one shows
 //
 // Nothing runs while the app is in the background, or before the device has an identity and a client. Where nothing
 // waits, and for a member without agents, the clock is asked for nothing.
@@ -42,8 +43,9 @@ type agentsUpkeep struct {
 	workers sync.WaitGroup
 	// a message stays in the outbox after its first write failed
 	kept chan struct{}
-	// the network's log moved on
-	entries chan struct{}
+	// the network's log moved on, told to the deposits' round and to the cards'
+	entries     chan struct{}
+	cardEntries chan struct{}
 	// an agent ended here whose card still stands
 	ended chan struct{}
 }
@@ -54,6 +56,7 @@ func init() {
 	registerSidecarEntryListener(func(sidecar *Sidecar, entry *SidecarAuthorityEntry) {
 		if entry == nil || entry.Applied {
 			sidecar.tellAgentsUpkeep(func(upkeep *agentsUpkeep) chan struct{} { return upkeep.entries })
+			sidecar.tellAgentsUpkeep(func(upkeep *agentsUpkeep) chan struct{} { return upkeep.cardEntries })
 		}
 	})
 }
@@ -65,7 +68,7 @@ func newSidecarAgentsUpkeep(sidecar *Sidecar) (*agentsUpkeep, error) {
 		settings = DefaultSkillSettings()
 	}
 	upkeep := &agentsUpkeep{sidecar: sidecar, settings: settings, kept: make(chan struct{}, 1), entries: make(chan struct{}, 1),
-		ended: make(chan struct{}, 1)}
+		cardEntries: make(chan struct{}, 1), ended: make(chan struct{}, 1)}
 	upkeep.ctx, upkeep.cancel = context.WithCancel(sidecar.ctx)
 	for _, run := range []func(){upkeep.runOutbox, upkeep.runInbox, upkeep.runDeposits, upkeep.runCards} {
 		upkeep.workers.Add(1)
@@ -367,12 +370,18 @@ func (self *agentsUpkeep) runCards() {
 			}
 			continue
 		}
-		if !self.hasNoAgents(err) {
+		// the member's first agent comes with an entry of the log; what failed otherwise waits for its next try
+		var entries chan struct{}
+		if self.hasNoAgents(err) {
+			entries = self.cardEntries
+		} else {
 			retry.again()
 		}
 		select {
 		case <-self.ctx.Done():
 			return
+		case <-entries:
+			retry.reset()
 		case <-changes.generation:
 			retry.reset()
 		case <-changes.replica:
