@@ -316,6 +316,41 @@ func TestADirectorysRemovalIsNotMadeOverAnothersVersionlessFile(t *testing.T) {
 	}
 }
 
+// Another device removes the file, or the directory it is in, while a write that names no version of it is overtaken, and
+// evs keeps no marker of the removal any more: it serves the path as absent, which names no version. The write is a
+// conflict all the same. It took the absence for a store that had lost the file, and brought the file back.
+func TestAnOvertakenWriteBringsNoRemovedFileBack(t *testing.T) {
+	for _, removed := range []string{"kept/a.txt", "kept"} {
+		writer := newEvsTestWriter(t)
+		writer.seed(t)
+		if _, err := writer.write(t, "kept/a.txt", []byte("first")); err != nil {
+			t.Fatal(err)
+		}
+		other := writer.otherWriter(t, "racing writer")
+		plans := 0
+		writer.test.client.SetWritePlanHook(func(context.Context, *EvsWritePlan) error {
+			if plans += 1; plans != 1 {
+				return nil
+			}
+			if _, err := other.write(t, removed, nil); err != nil {
+				t.Error(err)
+			}
+			evsTestServeAbsent(writer.world, "kept/a.txt", true)
+			return errEvsIndexMoved
+		})
+		posted := writer.server.postCount()
+		_, err := writer.write(t, "kept/a.txt", []byte("mine"))
+		writer.test.client.SetWritePlanHook(nil)
+		var conflict *EvsPathConflictError
+		if !errors.As(err, &conflict) || len(conflict.Paths) != 1 || conflict.Paths[0] != "kept/a.txt" {
+			t.Errorf("%s removed: a write of the file: %v", removed, err)
+		}
+		if count := writer.server.postCount() - posted; count != 1 {
+			t.Errorf("%s removed: %d posts, the removal's among them", removed, count)
+		}
+	}
+}
+
 // A write overtaken at every plan ends all the same, with nothing written: one that insists after PushOvertakenCount new
 // starts, and one that a later pass makes again after the plans of one.
 func TestAnAlwaysOvertakenWriteEnds(t *testing.T) {
