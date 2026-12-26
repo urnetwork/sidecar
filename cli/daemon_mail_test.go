@@ -675,6 +675,29 @@ func testUrMailInboxMessage(n byte, trust sidecar.MailTrust) *sidecar.MailInboxM
 	}
 }
 
+// Outside mail that only waits, in a downgrade's grace, taints the caller's runs as a listed message does, and a taint
+// that fails answers none of it.
+func TestUrMailListTaintsForOutsideMailThatWaits(t *testing.T) {
+	waiting := testUrMailInboxMessage(1, sidecar.MailTrustUntrusted)
+	waiting.Waiting = true
+	target := &testUrMailInboxTarget{client: &testUrMailInboxClient{
+		page: &sidecar.MailInboxPage{Messages: []*sidecar.MailInboxMessage{}, Waiting: []*sidecar.MailInboxMessage{waiting}},
+	}}
+	control := dialTestUrMailDaemon(t, startTestControlDaemon(t, target, nil), sidecar.DaemonModeControl)
+	page := &sidecar.MailInboxPage{}
+	if err := control.Call(t.Context(), urMethodMailList, map[string]any{"network": "acme"}, false, page); err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Waiting) != 1 || !page.Waiting[0].Waiting || len(target.taints) != 1 || target.pids[0] != os.Getpid() {
+		t.Fatalf("the page %+v, taints %v by %v", page, target.taints, target.pids)
+	}
+	target.taintErr = errors.New("the run took no taint")
+	refused := &sidecar.MailInboxPage{}
+	if err := control.Call(t.Context(), urMethodMailList, map[string]any{"network": "acme"}, false, refused); err == nil || len(refused.Waiting) != 0 {
+		t.Fatalf("after a taint that failed: %+v, %v", refused, err)
+	}
+}
+
 // mail.list and mail.read taint the caller's runs by the pid the system reports before outside mail goes out, and a
 // member's mail alone taints nothing; a failed taint answers nothing of the mail; the list's folder, selection, cursor
 // and limit reach the core as sent, and a folder or cursor out of shape is refused before it.

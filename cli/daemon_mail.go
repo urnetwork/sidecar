@@ -755,7 +755,7 @@ func urMailInboxMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				if slices.ContainsFunc(page.Messages, untrusted) {
+				if slices.ContainsFunc(page.Messages, untrusted) || slices.ContainsFunc(page.Waiting, untrusted) {
 					if err := taint(ctx, call, params.Network); err != nil {
 						return nil, err
 					}
