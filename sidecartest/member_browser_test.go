@@ -339,6 +339,24 @@ func TestWhoInvitesFromABrowser(t *testing.T) {
 	}
 }
 
+// The person's yes names the role, the address and the days that they were shown: whatever else a page asks for with it is
+// another invite, which they were not asked about.
+func TestAnInvitesYesNamesItsRole(t *testing.T) {
+	shown := testInviteAsk(bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	if again := testInviteAsk(bridge.MemberRole_MEMBER_ROLE_MEMBER); again.Digest() != shown.Digest() {
+		t.Fatal("the same invite has two digests")
+	}
+	owner, other, longer := *shown, *shown, *shown
+	owner.Role = bridge.MemberRole_MEMBER_ROLE_OWNER
+	other.Email = "x" + other.Email
+	longer.ExpireDays += 1
+	for name, ask := range map[string]*sidecar.MemberInviteAsk{"as an Owner": &owner, "at another address": &other, "for longer": &longer} {
+		if ask.Digest() == shown.Digest() {
+			t.Errorf("%s: the yes to %+v takes %+v", name, shown, ask)
+		}
+	}
+}
+
 // The person's key says yes to the address, the role and the days before the server is asked, and this device alone then
 // holds what lets the person's device in: the link does it, and the bearer that the page saw doesn't.
 func TestABrowserInvitesOnlyWithThePersonsKey(t *testing.T) {
