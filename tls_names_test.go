@@ -714,15 +714,20 @@ func TestHarnessNamesChangeIsAskedOfAPerson(t *testing.T) {
 	if said := parseApprovalName(filed.Summary); !filed.asksPerson || said == nil || said.host != "blog."+tlsCertTestLabel+"."+tlsCertTestRoot || said.port != world.port || said.service != "vite" {
 		t.Fatalf("the request is %+v", filed)
 	}
-	// the yes was to vite
+	// the yes was to vite, so it is taken back and the change is asked again for what is there now
 	world.gate.approve()
-	count := len(world.gate.authorized)
+	asked := world.gate.approvalId
 	func() {
 		world.backend.stateLock.Lock()
 		defer world.backend.stateLock.Unlock()
 		world.backend.services[world.port] = &tlsNameService{name: "nginx", owner: ListenersOwnerProgram}
 	}()
-	if reply := change(); reply.Refusal != HarnessNamesRefusalRefused || len(world.gate.authorized) != count || world.publisher.list()[0].Audience != TlsPublishAudienceMembers {
-		t.Fatalf("%+v, %d asked", reply, len(world.gate.authorized)-count)
+	answer = &DaemonTlsSetSignInReply{}
+	if reply := change(); json.Unmarshal(reply.Answer, answer) != nil || answer.ApprovalId == nil || *answer.ApprovalId == asked || answer.Publish != nil ||
+		!slices.Equal(world.gate.withdrawn, []Id{asked}) || world.publisher.list()[0].Audience != TlsPublishAudienceMembers {
+		t.Fatalf("%+v, taken back %v", reply, world.gate.withdrawn)
+	}
+	if said := parseApprovalName(world.gate.authorized[len(world.gate.authorized)-1].Summary); said == nil || said.service != "nginx" {
+		t.Fatalf("%+v", said)
 	}
 }
