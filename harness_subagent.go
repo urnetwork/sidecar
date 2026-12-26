@@ -252,8 +252,9 @@ func (self *HarnessSubagent) observe(event *HarnessEvent) {
 			self.resolvedWithLock(call.ApprovalId.String())
 		}
 	case HarnessEventMessageEnd:
+		// an ended run's last answer is its result, which an earlier message still queued at the close never replaces
 		message := &HarnessPiMessage{}
-		if own && event.Decode("message", message) && message.Role() == HarnessPiRoleAssistant {
+		if own && !self.ended && event.Decode("message", message) && message.Role() == HarnessPiRoleAssistant {
 			if text := message.Text(); text != "" {
 				self.words = text
 			}
@@ -300,7 +301,7 @@ func (self *HarnessSubagent) workEnded() {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.resting, self.restSeq = resting, restSeq
-	// a closed agent's events are delivered no more
+	// a closed agent emits no more, and the end does not wait for what is still queued of its events
 	self.endWithLock(closed)
 }
 
