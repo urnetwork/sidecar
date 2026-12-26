@@ -145,7 +145,7 @@ func providerKeyDisclosureOf(policy *ComputePolicy, id string, settings *Compute
 			carried.Version == newest.Version && carried.Revision <= newest.Revision {
 			continue
 		}
-		if _, _, fault := computeDisclosureEntryTake(carried, settings); fault == "" {
+		if _, _, fault := computeDisclosureEntryTake(carried, policy, settings); fault == "" {
 			newest = carried
 		}
 	}
