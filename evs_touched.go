@@ -10,6 +10,11 @@
 // there. Where this device cannot tell, its caller is given nothing and reads everything: a log past the catch-up
 // budget or one that does not chain, a re-seeded ref, a change of path epoch, an ERASE this device has since learned
 // of, whose keys may be a held file's, and a repo whose reads a rule or a listener's slots judge.
+//
+// A file that was read at the first head and that no push touched up to the second needs no second look at the pushes
+// between: its read record is raised to the second head (raiseUntouched), as a read there would raise it, so its next
+// read asks for the pushes after that alone. Nothing else raises it: neither a head without the walk to it, nor a walk
+// this device could not check whole, nor one whose pushes may have touched the file.
 
 package sidecar
 
@@ -154,4 +159,30 @@ func (self *evsTouched) touches(path string) bool {
 		}
 	}
 	return false
+}
+
+// Raises path's read record from read, the head it was read at, to head, and answers whether it stands there. The caller
+// holds head of the walks from read that touchedSince checked, none of which touched path, and reseedCount from before
+// head was read. The record keeps its entry, floor and epoch, as no push of the walks gave the file another version or
+// the ref another epoch. One that another read, an eviction or a reseed moved from read since is left as it is.
+func (self *EvsRepo) raiseUntouched(path string, read *evsHeadMark, head *evsHeadMark, reseedCount uint64) bool {
+	pins := self.client.pins
+	record, ok, err := pins.ReadRecord(self.repoId, read.refId, path)
+	if err != nil || !ok || record.PinVersion != read.version || record.PinChain == nil || *record.PinChain != read.chain {
+		return false
+	}
+	if head == nil || head.refId != read.refId || pins.reseedCount(self.repoId, read.refId) != reseedCount {
+		return false
+	}
+	if head.version == read.version {
+		return head.chain == read.chain
+	}
+	chain := head.chain
+	record.PinVersion, record.PinChain, record.UsedAt, record.search = head.version, &chain, self.client.clock.Now(), nil
+	if err := pins.RaiseReadRecords(self.repoId, []*EvsReadRecord{record}); err != nil {
+		return false
+	}
+	// nothing is raised above the ref's pin, nor over what another read raised meanwhile
+	record, ok, err = pins.ReadRecord(self.repoId, read.refId, path)
+	return err == nil && ok && record.PinVersion == head.version && record.PinChain != nil && *record.PinChain == chain
 }
