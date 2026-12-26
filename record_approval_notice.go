@@ -1100,8 +1100,12 @@ func (self *ApprovalNoticeEvsVault) RemoveNotice(ctx context.Context, path strin
 	return approvalNoticeWriteError(err)
 }
 
-// A write's error, a path CAS's conflict as ErrApprovalNoticeConflict.
+// A write's error, a path CAS's conflict as ErrApprovalNoticeConflict. One that the vault's other writers overtook is
+// none (evsWriteOvertaken): no other write of the notice landed, so it stays owed.
 func approvalNoticeWriteError(err error) error {
+	if evsWriteOvertaken(err) {
+		return err
+	}
 	var conflict *EvsPathConflictError
 	if errors.As(err, &conflict) || errors.Is(err, ErrEvsPathMoved) {
 		return fmt.Errorf("%w: %w", ErrApprovalNoticeConflict, err)

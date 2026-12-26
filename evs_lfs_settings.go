@@ -255,5 +255,5 @@ func (self *EvsLfsStore) SetWindow(ctx context.Context, windowDays uint32) (*Evs
 		// versioning 0, though the store's objects are 1 (QD-258)
 		Options: &EvsWriteOptions{Reserved: EvsReservedLfs, Versioning: EvsVersioningOn},
 	}
-	return self.repo.WritePaths(ctx, &EvsWritePathsArgs{RefName: EvsLfsRefName, Writes: []*EvsPathWrite{write}})
+	return self.repo.WritePaths(ctx, &EvsWritePathsArgs{RefName: EvsLfsRefName, Writes: []*EvsPathWrite{write}, insists: true})
 }

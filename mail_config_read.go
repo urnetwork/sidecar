@@ -169,7 +169,7 @@ func (self *mailConfigEvsStore) ReadVersion(ctx context.Context, path string, ve
 
 // A removal through evs, held to ifVersion.
 func (self *mailConfigEvsStore) Remove(ctx context.Context, path string, ifVersion uint64) error {
-	_, err := self.repo.WritePaths(ctx, &EvsWritePathsArgs{RefName: self.refName, Writes: []*EvsPathWrite{{Path: path, Remove: true, IfVersion: &ifVersion}}})
+	_, err := self.repo.WritePaths(ctx, &EvsWritePathsArgs{RefName: self.refName, Writes: []*EvsPathWrite{{Path: path, Remove: true, IfVersion: &ifVersion}}, insists: true})
 	if errors.Is(err, ErrEvsPathMoved) || evsCreationConflict(err) {
 		return &MailStoreConflictError{Paths: []string{path}}
 	}

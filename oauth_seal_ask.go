@@ -1114,7 +1114,7 @@ func writeDeviceSealPaths(ctx context.Context, client *EvsClient, repoId Id, wri
 	}
 	repo := client.Repo(repoId)
 	if head == nil {
-		_, err = repo.WritePaths(ctx, &EvsWritePathsArgs{Writes: pathWrites})
+		_, err = repo.WritePaths(ctx, &EvsWritePathsArgs{Writes: pathWrites, insists: true})
 	} else {
 		_, err = repo.writeSealPathsAtHead(ctx, pathWrites, *head)
 	}

@@ -405,7 +405,7 @@ func (self *EvsRepo) dropSend(ctx context.Context, refName []byte, spec *evsDrop
 	if len(all) == 0 {
 		return self.dropChangeless(ctx, refName, spec)
 	}
-	result, plan, err := self.writePathsPlanned(ctx, &EvsWritePathsArgs{RefName: refName, Writes: all}, extras)
+	result, plan, err := self.writePathsPlanned(ctx, &EvsWritePathsArgs{RefName: refName, Writes: all, insists: true}, extras)
 	var conflict *EvsPathConflictError
 	switch {
 	case err != nil && rewrites != nil && evsDropRewritesMoved(evsWrittenConflict(err, all, plan), rewrites):
