@@ -33,6 +33,7 @@ type MemberReplica struct {
 	hints            *GkmHints
 	upkeep           *GkmUpkeep
 	removeRecovery   func()
+	removeRevoke     func()
 	follower         *SidecarConfigFollower
 	closeOnce        sync.Once
 
@@ -245,6 +246,9 @@ func (self *MemberReplica) Close() {
 		if self.evs != nil {
 			self.evs.Close()
 		}
+		if self.removeRevoke != nil {
+			self.removeRevoke()
+		}
 		if self.removeRecovery != nil {
 			self.removeRecovery()
 		}
@@ -353,6 +357,8 @@ func (self *MemberReplica) open() error {
 	keys.GkmGroupClient = group
 	self.group = group
 	self.installRecovery(group)
+	// a device or person removed here loses the keys at once (identity_revoke_group.go)
+	self.removeRevoke = running.InstallGroupRevokeEffects(group)
 	group.AttachHints(self.ctx, self.hints)
 	args, err := running.EvsClientArgs(keys, self.verifiedConfig, nil)
 	if err != nil {

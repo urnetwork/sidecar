@@ -142,6 +142,20 @@ func (self *Sidecar) headSealAllowedAt(groupId Id, generation *uint64) error {
 	return nil
 }
 
+// What a revocation this device signed asks of the installed §6.4 state. HeadStopState implements it, and the member's
+// witness for its store's. Safe for concurrent use.
+type sidecarHeadCheckRevoker interface {
+	TrackRevocation(position uint64)
+}
+
+// Hands a revocation this device signed to the installed §6.4 state, which shows it unwitnessed until a peer holds it.
+// Nothing takes it on a host that runs no HeadCheck.
+func (self *Sidecar) trackHeadRevocation(position uint64) {
+	if revoker, ok := self.headCheckStops().(sidecarHeadCheckRevoker); ok {
+		revoker.TrackRevocation(position)
+	}
+}
+
 // Hands a fork found outside HeadCheck to the installed §6.4 state, which stops sealing in what it is in. Nothing takes
 // it where none is installed, as on a host that runs no HeadCheck: the fork's own alarm was raised either way.
 func (self *Sidecar) reportHeadFork(fork HeadFork) {
