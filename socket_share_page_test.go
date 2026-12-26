@@ -16,15 +16,18 @@ import (
 type testPageShares struct {
 	*testShareFixture
 	page *SidecarPageFileShares
+	// each share that has ended, once nothing of it is left
+	ended chan string
 }
 
 func newTestPageShares(t *testing.T, maxByteCount int64) *testPageShares {
 	t.Helper()
-	fixture := &testPageShares{testShareFixture: newTestShareFixture(t)}
+	fixture := &testPageShares{testShareFixture: newTestShareFixture(t), ended: make(chan string, 64)}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	fixture.page = newSidecarPageFileShares(ctx, testNetworkId, fixture.backend, maxByteCount, fixture.clock, NewNoopLogger())
 	fixture.page.shares.shares.dialerSidecarId = fixture.net.dialerSidecarId
+	fixture.page.shares.shares.ended = func(token string) { fixture.ended <- token }
 	return fixture
 }
 
@@ -67,10 +70,8 @@ func TestPageShareServesFromMemoryUntilItEnds(t *testing.T) {
 		t.Errorf("got %d bytes, %d told", len(part.Content()), last)
 	}
 	// its only use is done, which ends it and lets go of the file
-	for deadline := time.Now().Add(30 * time.Second); fixture.heldByteCount() != 0; time.Sleep(time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatal("the file stays in memory after the last use")
-		}
+	if token := testSocketAwait(t, fixture.ended, "end of the share"); token != share.Token || fixture.heldByteCount() != 0 {
+		t.Fatal("the file stays in memory after the last use")
 	}
 	if err := fixture.page.Remove(share.Token); !errors.Is(err, ErrShareNone) {
 		t.Errorf("a remove after its end: %v", err)
