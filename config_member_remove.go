@@ -229,7 +229,8 @@ func (self *Sidecar) memberRevokeState() (*ConfigState, error) {
 // also where the log asks for no check. An error of either signs nothing.
 type memberRevokeAsking struct {
 	// Asks the person over the act's countersigned bytes, where no presence check covers them.
-	person func(ctx context.Context, countersigned []byte) error
+	// facts makes the lines of what the act does.
+	person func(ctx context.Context, countersigned []byte, facts func() []*ApprovalLine) error
 	// Runs after the person's yes and right before the signature.
 	confirmed func() error
 }
@@ -292,7 +293,7 @@ func (self *Sidecar) signMemberRevoke(ctx context.Context, plan *MemberRevokePla
 	case covered && check == nil:
 		return nil, ErrSidecarActPresence
 	case !covered && asking != nil:
-		if err := asking.person(ctx, countersigned); err != nil {
+		if err := asking.person(ctx, countersigned, func() []*ApprovalLine { return self.signedActFacts(act.statements) }); err != nil {
 			return nil, err
 		}
 	}

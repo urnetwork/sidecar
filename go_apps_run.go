@@ -525,7 +525,7 @@ func (self *GoApps) Answer(ctx context.Context, key string, questionKey string, 
 		return goAppRefusal(GoAppRefusedFailed, "that is no answer to this question", nil)
 	}
 	// asked before the run's grants are taken: nothing else of the run waits for the person
-	confirm := self.confirmPublish(key, run.FileSha256, []*GoAppPermission{permission})
+	confirm := self.confirmPublish(key, record.Name, run.FileSha256, []*GoAppPermission{permission})
 	if err := confirm(ctx); err != nil {
 		return err
 	}

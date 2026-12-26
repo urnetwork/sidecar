@@ -336,7 +336,7 @@ func (self *Sidecar) tlsBlockSaveAsked(ctx context.Context, planned func() (*Con
 		return nil, err
 	}
 	confirmed, digest := plan.saved()
-	asked, err := self.confirmAclDocument(ctx, HarnessSaveAccessRules, confirmed, tip, digest)
+	asked, err := self.confirmAclDocument(ctx, HarnessSaveAccessRules, confirmed, tip, digest, plan.facts)
 	if err != nil {
 		return nil, err
 	}
@@ -350,6 +350,14 @@ func (self *Sidecar) tlsBlockSaveAsked(ctx context.Context, planned func() (*Con
 		}
 	}
 	return TlsBlockSave(ctx, writer, plan, tip)
+}
+
+// What the save changes, in the document or in the record.
+func (self *TlsBlockSavePlan) facts() []*ApprovalLine {
+	if self.document == nil {
+		return aclPolicyFacts(self.BaseHead.File(ConfigHeadTlsPath), self.record, nil)
+	}
+	return aclPolicyFacts(self.BaseHead.File(ConfigHeadPolicyPath), self.source, self.document.Preview.changedResolutions())
 }
 
 // What plan writes, the document or the record, and the digest of whom its names stand for: a record names nobody but

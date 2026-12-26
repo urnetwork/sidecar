@@ -1036,18 +1036,24 @@ func (self *Sidecar) confirmAclSave(ctx context.Context, save HarnessSave, plan 
 	if err != nil {
 		return false, err
 	}
-	return self.confirmAclDocument(ctx, save, document, plan.ref, plan.Digest)
+	return self.confirmAclDocument(ctx, save, document, plan.ref, plan.Digest, func() []*ApprovalLine {
+		return aclPolicyFacts(plan.BaseHead.File(ConfigHeadPolicyPath), document, plan.Preview.changedResolutions())
+	})
 }
 
 // Asks whether document takes its place at tip, by the presence key: ErrSidecarActPresence for every answer but the
-// person's yes. digest is the plan's, which says whom each name of the document stands for.
-func (self *Sidecar) confirmAclDocument(ctx context.Context, save HarnessSave, document []byte, tip *ConfigHeadTip, digest [sha256.Size]byte) (asked bool, err error) {
+// person's yes. digest is the plan's, which says whom each name of the document stands for, and facts makes the lines of what
+// changes.
+func (self *Sidecar) confirmAclDocument(ctx context.Context, save HarnessSave, document []byte, tip *ConfigHeadTip, digest [sha256.Size]byte,
+	facts func() []*ApprovalLine) (asked bool, err error) {
 	content := binary.BigEndian.AppendUint64(nil, tip.Version)
 	content = append(append(content, tip.Chain[:]...), digest[:]...)
-	gate, err := self.openHarnessSave(&harnessSaving{save: save, content: append(content, document...)})
+	saving := &harnessSaving{save: save, content: append(content, document...)}
+	gate, err := self.openHarnessSave(saving)
 	if err != nil || !gate.waits(nil) {
 		return false, err
 	}
+	saving.facts = facts()
 	// the policy is the network's, which every question names, and in no vault
 	return true, gate.confirm(ctx, Id{})
 }

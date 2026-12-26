@@ -181,7 +181,7 @@ func TestHarnessSaveTakesAnAnswerOnce(t *testing.T) {
 // other's answer.
 func TestHarnessSaveQuestionsOpenAtOnceAreApart(t *testing.T) {
 	world, server, saver := newTestHarnessSaver(t, `{"version":1}`)
-	saving := &harnessSaving{save: HarnessSaveInstructions, content: []byte("text")}
+	saving := &harnessSaving{save: HarnessSaveInstructions, content: []byte("text"), facts: testHarnessSaveFacts("text")}
 	other := make(chan *bridge.WebAuthnEvidence, 1)
 	first := true
 	saver.answer = func(message []byte) (*bridge.WebAuthnEvidence, error) {
@@ -517,7 +517,7 @@ func TestHarnessSaveOfChoicesTakesPresence(t *testing.T) {
 	}
 	models := func(change *InferModelsChange) func(*Sidecar) error {
 		return func(core *Sidecar) error {
-			saving := &harnessSaving{save: HarnessSaveModels, content: []byte("change")}
+			saving := &harnessSaving{save: HarnessSaveModels, content: []byte("change"), facts: inferModelsFacts(change)}
 			_, err := core.SetModelsKey(t.Context(), testMemberConfigConfirmed.of(saving), change.Apply)
 			return err
 		}
