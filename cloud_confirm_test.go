@@ -169,7 +169,8 @@ func TestCloudBrowserActsWaitForThePerson(t *testing.T) {
 		lines map[string]string
 	}{
 		{call: "stop", asked: "cloud_stopped press", act: func() error { return world.wizard.Stop(t.Context(), stackId) }},
-		{call: "start", asked: "cloud_started passkey", act: func() error { return world.wizard.Start(t.Context(), stackId) }},
+		{call: "start", asked: "cloud_started passkey", act: func() error { return world.wizard.Start(t.Context(), stackId) },
+			lines: map[string]string{HarnessSaveFactCloudMonth: fmt.Sprint(71_000_000 * 730)}},
 		{call: "resize", asked: "cloud_resized passkey", act: func() error {
 			_, err := world.wizard.Resize(t.Context(), stackId, "cpu-4", 100)
 			return err
@@ -437,6 +438,27 @@ func TestCloudBrowserMakingAtAnUnknownPriceTakesThePasskeyAgain(t *testing.T) {
 	}
 	if asked := person.take(); asked != "cloud_made passkey, cloud_goes_on passkey" {
 		t.Fatalf("asked %q", asked)
+	}
+}
+
+// A start costs money, and one that the cloud gives no price for says so and is still the person's to make.
+func TestCloudBrowserStartsAMachineThatNobodyCanPrice(t *testing.T) {
+	world, person := newTestCloudWizardWorld(t), &testCloudPerson{}
+	if _, err := world.wizard.Create(t.Context(), testCloudCreateParams()); err != nil {
+		t.Fatal(err)
+	}
+	stackId := world.onlyStackId(t)
+	world.network.confirms = person.confirm
+	started := world.adapter.count("start")
+	world.adapter.failOnce["plan"] = errors.New("a synthetic failure of the price list")
+	if err := world.wizard.Start(t.Context(), stackId); err != nil {
+		t.Fatal(err)
+	}
+	if lines := testCloudFactTexts(person.acts[0]); lines[HarnessSaveFactCloudMonth] != HarnessSaveWordCloudNoPrice {
+		t.Fatalf("lines %v", lines)
+	}
+	if asked := person.take(); asked != "cloud_started passkey" || world.adapter.count("start") != started+1 {
+		t.Fatalf("asked %q, started %d times", asked, world.adapter.count("start")-started)
 	}
 }
 

@@ -961,7 +961,12 @@ func (self *CloudWizard) Start(ctx context.Context, stackId Id) error {
 	if err := self.checkEnclaveTier(ctx, read.Record.Kind, read.Record.Cloud, read.Record.MachineType); err != nil {
 		return err
 	}
-	if err := self.confirm(ctx, &cloudAct{word: HarnessSaveWordCloudStarted, record: read.Record}); err != nil {
+	act := &cloudAct{word: HarnessSaveWordCloudStarted, record: read.Record, isPriced: true}
+	if self.network.cloudConfirms() {
+		// a start that nobody can price goes on, and says so
+		act.price = self.priceOf(ctx, read.Record)
+	}
+	if err := self.confirm(ctx, act); err != nil {
 		return err
 	}
 	return adapter.Start(ctx, read.Record.Resources)
