@@ -283,7 +283,7 @@ func TestNothingButThePersonsOwnMessageStartsATurn(t *testing.T) {
 	send := testDaemonAgentsMethod(t, (&testDaemonAgentsCaller{underHarness: true}).methods(turns.laptop), DaemonMethodAgentsSend)
 	orchestrator := env.boss.AgentId
 	// the person's thread to every agent
-	toAll := AgentThreadId("")
+	toAll := ""
 	ways := []struct {
 		what  string
 		write func(body string) error
@@ -341,7 +341,7 @@ func TestNothingButThePersonsOwnMessageStartsATurn(t *testing.T) {
 		{what: "the person to every agent", write: func(body string) error {
 			sent, err := turns.phone.SendAsPerson(ctx, &AgentPersonSendArgs{Broadcast: true, Body: body})
 			if err == nil {
-				toAll = AgentThreadId(sent.Thread)
+				toAll = sent.Thread
 			}
 			if err == nil && (sent.RecipientState != "" || sent.RecipientStopped) {
 				t.Fatalf("who writes to every agent hears of one: %+v", sent)
@@ -349,7 +349,7 @@ func TestNothingButThePersonsOwnMessageStartsATurn(t *testing.T) {
 			return err
 		}},
 		{what: "the person to every agent, in the same thread", write: func(body string) error {
-			_, err := turns.phone.SendAsPerson(ctx, &AgentPersonSendArgs{To: agentMessageToAll, Thread: string(toAll), Body: body})
+			_, err := turns.phone.SendAsPerson(ctx, &AgentPersonSendArgs{To: agentMessageToAll, Thread: toAll, Body: body})
 			return err
 		}},
 	}
@@ -381,7 +381,7 @@ func TestNothingButThePersonsOwnMessageStartsATurn(t *testing.T) {
 		t.Fatal("what went to every agent did not reach each in a turn of its own")
 	}
 	turns.harness.router.script(harnessTextCall("Two."))
-	if _, err := turns.phone.SendAsPerson(ctx, &AgentPersonSendArgs{To: "docs", Thread: string(toAll), Body: "how many are yours?"}); err != nil {
+	if _, err := turns.phone.SendAsPerson(ctx, &AgentPersonSendArgs{To: "docs", Thread: toAll, Body: "how many are yours?"}); err != nil {
 		t.Fatal(err)
 	}
 	turns.requests(other, "the person's answer to one agent in a thread to all", 4)
