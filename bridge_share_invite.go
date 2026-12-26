@@ -891,6 +891,14 @@ func (self *BridgeFiler) fileShareGrant(ctx context.Context, origin *BridgeFileO
 		return nil, Id{}, err
 	}
 	grantId, err := self.authorize(ctx, origin, action)
+	if errors.Is(err, ErrApprovalDenied) || errors.Is(err, ErrApprovalCancelled) {
+		// the answer to this request is said once; the same action asked again would be answered by it until it expires,
+		// and a person who asks again after it asks anew
+		ask.GrantAction, ask.GrantLifetimeMs = nil, 0
+		if saveErr := save(); saveErr != nil {
+			return nil, Id{}, errors.Join(err, fmt.Errorf("%w: the share's refused request was not let go: %w", ErrBridgeFileUncertain, saveErr))
+		}
+	}
 	if err != nil {
 		return nil, Id{}, err
 	}
