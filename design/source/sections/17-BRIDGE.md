@@ -893,13 +893,12 @@ X's host hook: FriendsAndFamily from Y, To in A_i -> T_i      Y's routers: A_i -
 share signers (D-BRIDGE-17)
 ShareKey     an owner-bound `secret` of Y's approving admin (§11.12), as §13.8 keeps an account key, never in
              the config, so it reaches only §8.5's readers of that secret; it signs only ShareCerts
-ShareSigner  at accept, and whenever a ShareKey holder that writes the config sees a newer generation g of
-             Y's config (§10.5), the holder replaces the share's BridgeShareSigner {share_id, g, a fresh seed,
-             its ShareCert} in a config head at g, unless it already names g, and replaces it again, with a
-             fresh seed and cert at g, when the cert has under 3 days left, unprompted as §7.9's folds are:
-             every cert certifies a seed of its own, so one seed rides one file, in a head sealed at the
-             generation its cert names, and a renewal that §10.6's gate refuses is dropped and made again at
-             the new generation (DESIGN-DETAILS.md section 12); §10.6's write gate takes a write at g only
+ShareSigner  the accept writes the first, on a person's yes. While the share stands, the holder replaces the
+             share's BridgeShareSigner {share_id, g, a fresh seed, its ShareCert} at each newer generation g
+             of Y's config (§10.5), and at g when the cert has under 6 days left, with nobody at the device
+             (share renewal, below): every cert certifies a seed of its own, so one seed rides one file, in a
+             head sealed at the generation its cert names, and a renewal that §10.6's gate refuses is dropped
+             and made again at the new generation (DESIGN-DETAILS.md section 12); §10.6's write gate takes a write at g only
              while g covers the config's holders_shrunk_at, so a sidecar that has stopped reading Y's config
              gets no later signer or cert; a ShareSigner signs only share-link WindowDelegations
 file         a BridgeShareSigner is a config file, not a statement, with no Signed or SignedType of its own:
@@ -928,6 +927,35 @@ bound        a sidecar Y removed is admitted on new contracts until a later gene
              renewal for 7 days the share lapses for everyone; a reaped Delegation-admitted agent signs while
              it reads Y's config (§10.5); a removed holder device, or a holder member leaving the AdminSet, can
              certify until X revokes the share, so Y's devices raise a SidecarEvent naming it, and X re-invites
+```
+
+```text
+share renewal (decided 2026-12-26, 1434 and 1438; written, its tests not run yet)
+what         the one change of a network's config that no person confirms: one share's BridgeShareSigner
+             replaced by another of the same share under the same ShareKey, 7 days at most
+who          the device that took the share, which alone holds its ShareKey and filed its aliases, while it
+             stands and its member is an admin in the log right under the base
+when         at start, each hour and at each entry of the log, if the signer is of an older generation or has
+             under 6 days left. The newest log is read first, so a device that slept signs nothing on what it
+             knew then; a pass with nothing due asks nobody
+only while   Y's aliases stand; the server's row is the one accepted: both networks, both tables by hash and
+             version; it isn't paused; and X lets one of the share's hosts at least in, for a time that isn't
+             over. The new cert ends with that time, so the 1 hour, 1, 7 or 30 days run from X's yes. How
+             long the share lasts is X's grant in X's own log all the same: a cert past it opens nothing
+writer       RenewShareSigner, in no general writer's hands and handed no edit: the file must stand in the
+             newest base's head, so a renewal never makes a share or brings one back; it signs nothing while
+             anybody's pushed change, or a fold of the log, waits for its base
+every        api, the gates and keyless devices refuse a base marked share_renewal whose fold or rows moved,
+verifier     or that shrinks a repo's holders (§7.9)
+full readers compare the head with the one before it, and fork unless the share's file alone differs, its cert
+             verifies under the ShareKey of the file it replaces, at that generation or a newer one, and the
+             base's signer is the device that filed the share's aliases, still an admin's
+X's hosts    as before: only a cert under the ShareKey X pinned, and only the tables X pinned
+limits       the mark holds what runs unattended, not a thief: an admin's stolen device can still sign an
+             ordinary base. A change that somebody pushed and whose base got lost holds renewals back until
+             the next save
+the person   from 3 days before the signer's end the list says "Ends <date> unless <device> comes online";
+             after it "Paused. Open Sidecar on <device>"
 ```
 
 - **Isolation.** Only sidecar-owned Required hosts holding a share grant turn `FriendsAndFamilyEgress()` on; sdk providers never do. The principal's verified share and network, never an address, select the aliases, which resolve only to that share's targets through maps, dialable hosted addresses and served prefixes: never rule 4, rule 0's listeners, unmapped loopback, another host's address or an exit (owner decision 11). NAT state is per source path and 5-tuple (connect/ip.go:2072-2098), so foreign flows share no entry with local ones; replies carry the alias back unrewritten. Foreign flows are shed first under NAT pressure. Reach events name the source network (§16).

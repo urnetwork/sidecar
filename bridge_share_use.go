@@ -44,6 +44,12 @@ type bridgeShareTakenRecord struct {
 	SharingNetworkName string `json:"sharing_network_name,omitempty"`
 	// deterministic BridgeShareTargets
 	Targets []byte `json:"targets"`
+	// The share as it was accepted, which a renewal holds the server's row to (bridge_share_renew.go).
+	SharingNetworkId   Id     `json:"sharing_network_id"`
+	TargetTableSha256  []byte `json:"target_table_sha256"`
+	TargetTableVersion uint64 `json:"target_table_version"`
+	AliasTableSha256   []byte `json:"alias_table_sha256"`
+	AliasTableVersion  uint64 `json:"alias_table_version"`
 }
 
 func bridgeShareUseRecordName(shareId Id) string {
@@ -54,14 +60,16 @@ func bridgeShareTakenRecordName(shareId Id) string {
 	return bridgeFileShareTakenPrefix + hex.EncodeToString(shareId.Bytes())
 }
 
-// Keeps what the look showed of a share this device takes.
-func (self *BridgeFiler) saveTakenShare(shareId Id, look *BridgeShareLook) error {
+// Keeps what the look showed of a share this device takes, and the completion accept it answers with, of version.
+func (self *BridgeFiler) saveTakenShare(shareId Id, look *BridgeShareLook, accept []byte, version uint64) error {
 	targets, err := proto.MarshalOptions{Deterministic: true}.Marshal(&bridge.BridgeShareTargets{Targets: look.Targets})
 	if err != nil {
 		return err
 	}
 	return self.saveRecord(bridgeShareTakenRecordName(shareId), &bridgeShareTakenRecord{
 		Version: bridgeFileRecordVersion, ShareId: shareId, SharingNetworkName: look.SharingNetworkName, Targets: targets,
+		SharingNetworkId: look.SharingNetworkId, TargetTableSha256: look.TargetTableSha256, TargetTableVersion: look.TargetTableVersion,
+		AliasTableSha256: BridgeShareTableSha256(accept), AliasTableVersion: version,
 	})
 }
 
