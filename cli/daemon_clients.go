@@ -1014,6 +1014,15 @@ func (self *urNetworkGkm) EnsureWritable(ctx context.Context, repoId sidecar.Id)
 }
 
 // The group client's, ErrGkmUnavailable before it is built.
+func (self *urNetworkGkm) EnsureSealable(ctx context.Context, configRepoId sidecar.Id) (*sidecar.EvsRepoKey, error) {
+	group, err := self.group()
+	if err != nil {
+		return nil, err
+	}
+	return group.EnsureSealable(ctx, configRepoId)
+}
+
+// The group client's, ErrGkmUnavailable before it is built.
 func (self *urNetworkGkm) DropKey(ctx context.Context, repoId sidecar.Id) (*sidecar.GkmDropKey, error) {
 	group, err := self.group()
 	if err != nil {
