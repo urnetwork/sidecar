@@ -98,6 +98,7 @@ type shareCtxReader struct {
 	reader io.Reader
 }
 
+// Reads on until ctx ends. See io.Reader.
 func (self *shareCtxReader) Read(p []byte) (int, error) {
 	if err := self.ctx.Err(); err != nil {
 		return 0, err
