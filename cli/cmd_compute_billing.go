@@ -88,6 +88,16 @@ func readUrComputePaygo(ctx context.Context, person *urPersonSignIn) (*urCompute
 	return nil, errors.New("the server didn't say whether credit is added by itself")
 }
 
+// A server that takes the change from ur.io's page alone refuses the sign-in itself, though this person may make the
+// change: they hear where. Any other error stays as it is.
+func urComputePaygoRefusal(err error) error {
+	var refused *urPersonApiError
+	if errors.As(err, &refused) && refused.status == http.StatusForbidden && refused.code == "credential_refused" {
+		return fmt.Errorf("automatic credit is turned on and off on ur.io's page, signed in as the Owner or a Billing admin: %s", urComputeCommandSettings.PaygoUrl)
+	}
+	return err
+}
+
 // The meter, for someone who may change it.
 func manageUrComputePaygo(ctx context.Context, person *urPersonSignIn) (*urComputePaygoMeter, error) {
 	meter, err := readUrComputePaygo(ctx, person)
@@ -146,7 +156,7 @@ func runUrComputePaygoOn(ctx context.Context, cli *urCli, options docopt.Opts) e
 		if err := person.send(ctx, http.MethodPost, urComputePaygoPath, map[string]any{
 			"on": true, "threshold_nano_usd": next.ThresholdNanoUsd, "bill_at_nano_usd": next.BillAtNanoUsd, "cap_nano_usd": next.CapNanoUsd,
 		}, answer); err != nil {
-			return fmt.Errorf("no page opened, and nothing changed: %w", err)
+			return fmt.Errorf("no page opened, and nothing changed: %w", urComputePaygoRefusal(err))
 		}
 		if !isUrBillingPage(answer.CheckoutUrl) {
 			return errors.New("the server gave no page to set it up on, and nothing changed. Try again later")
@@ -199,7 +209,7 @@ func runUrComputePaygoOff(ctx context.Context, cli *urCli, options docopt.Opts) 
 		}
 		answer := &urComputePaygoMeter{}
 		if err := person.send(ctx, http.MethodPost, urComputePaygoPath, map[string]any{"on": false}, answer); err != nil {
-			return err
+			return urComputePaygoRefusal(err)
 		}
 		if answer.State != urComputePaygoOff || answer.CheckoutUrl != "" {
 			return errors.New("the server didn't say that automatic credit is off. ur compute paygo shows how it stands")
