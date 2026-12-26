@@ -133,6 +133,48 @@ func (self *testCommandWorld) awaitWait(t *testing.T, row string) {
 	})
 }
 
+// Step the clock by that much, once count waits are set for the time it then shows. The clock stands still between two
+// steps, so a wait that begins after the step made for it counts from where that one ended, and nothing ends it.
+func (self *testCommandWorld) step(t *testing.T, by time.Duration, count int) {
+	t.Helper()
+	clock := self.world.clock
+	due := clock.Now().Add(by)
+	awaitTestState(t, "what the clock's next step is for is set", func() bool {
+		clock.stateLock.Lock()
+		defer clock.stateLock.Unlock()
+		set := 0
+		for _, timer := range clock.timers {
+			if timer.at.Equal(due) {
+				set++
+			}
+		}
+		return count <= set
+	})
+	clock.Advance(by)
+}
+
+// Step the clock to a waiting command's next look at each enclave, and no further: a step that passes the end of a read
+// under way loses that report.
+func (self *testCommandWorld) look(t *testing.T) {
+	t.Helper()
+	self.step(t, self.world.harness.hosts.localityInterval(), len(self.hosts))
+}
+
+// Where the command went, within the fixture's own bound.
+func (self *testCommandWorld) answer(t *testing.T, placed <-chan testCommandPlaced) testCommandPlaced {
+	t.Helper()
+	select {
+	case result := <-placed:
+		return result
+	case <-time.After(testScaled(30 * time.Second)):
+		for _, wait := range self.world.harness.RunWaits(self.agent.run.Id()).Open {
+			t.Errorf("the command still waits on %s, %s", wait.Row, wait.On)
+		}
+		t.Fatal("the command was not placed")
+	}
+	panic("unreachable")
+}
+
 // A build waits for the full enclave that holds its data, goes there when it
 // frees in time, and goes to the next one at five seconds.
 func TestHarnessHostsCommandWaitsForItsData(t *testing.T) {
@@ -146,7 +188,7 @@ func TestHarnessHostsCommandWaitsForItsData(t *testing.T) {
 	if _, err := pool.refresh(ctx, pool.sourceSnapshot()[Id{1}], false); err != nil {
 		t.Fatal(err)
 	}
-	if placed := <-first; placed.err != nil || placed.host != "build1" {
+	if placed := world.answer(t, first); placed.err != nil || placed.host != "build1" {
 		t.Fatalf("freed in time, the build went to %q, %v", placed.host, placed.err)
 	} else {
 		placed.lease.close()
@@ -157,14 +199,14 @@ func TestHarnessHostsCommandWaitsForItsData(t *testing.T) {
 	}
 	second := world.place(t, false)
 	world.awaitWait(t, "K-98")
-	world.world.clock.Advance(5 * time.Second)
-	placed := <-second
+	world.step(t, 5*time.Second, 1)
+	placed := world.answer(t, second)
 	if placed.err != nil || placed.host != "build2" || !placed.lease.request.work.shell {
 		t.Fatalf("at five seconds the build went to %q, %v", placed.host, placed.err)
 	}
 	placed.lease.close()
 	// A short command does not wait for its data's host.
-	if placed := <-world.place(t, true); placed.err != nil || placed.host != "build2" {
+	if placed := world.answer(t, world.place(t, true)); placed.err != nil || placed.host != "build2" {
 		t.Fatalf("a short command went to %q, %v", placed.host, placed.err)
 	} else {
 		placed.lease.close()
@@ -177,8 +219,8 @@ func TestHarnessHostsCommandWaitsForRoom(t *testing.T) {
 	placed := world.place(t, false)
 	world.awaitWait(t, "K-97")
 	world.load(1, .1)
-	world.world.clock.Advance(6 * time.Second)
-	result := <-placed
+	world.look(t)
+	result := world.answer(t, placed)
 	if result.err != nil || result.host != "build2" {
 		t.Fatalf("the command went to %q, %v", result.host, result.err)
 	}
@@ -194,27 +236,27 @@ func TestHarnessHostsCommandWaitsForRoom(t *testing.T) {
 func TestHarnessHostsCommandLeavesOutSleepingHosts(t *testing.T) {
 	world := newTestCommandWorld(t, .1, .1)
 	world.asleep[0] = true
-	if placed := <-world.place(t, false); placed.err != nil || placed.host != "build2" {
+	if placed := world.answer(t, world.place(t, false)); placed.err != nil || placed.host != "build2" {
 		t.Fatalf("the command went to %q, %v", placed.host, placed.err)
 	} else {
 		placed.lease.close()
 	}
 	// One that fell asleep since its last report takes nothing either.
 	world = newTestCommandWorld(t, .1, .1)
-	placed := <-world.place(t, false)
+	placed := world.answer(t, world.place(t, false))
 	if placed.err != nil || placed.host != "build1" {
 		t.Fatalf("the command went to %q, %v", placed.host, placed.err)
 	}
 	placed.lease.close()
 	world.sleep(0, true)
 	world.world.clock.Advance(2 * time.Second)
-	if placed = <-world.place(t, false); placed.err != nil || placed.host != "build2" {
+	if placed = world.answer(t, world.place(t, false)); placed.err != nil || placed.host != "build2" {
 		t.Fatalf("the command went to the sleeping %q, %v", placed.host, placed.err)
 	}
 	placed.lease.close()
 	world = newTestCommandWorld(t, .1, .1)
 	world.asleep[0], world.asleep[1] = true, true
-	if placed := <-world.place(t, false); placed.err != nil || placed.lease != nil || placed.host != "" {
+	if placed := world.answer(t, world.place(t, false)); placed.err != nil || placed.lease != nil || placed.host != "" {
 		t.Fatalf("the command went to %q, %v", placed.host, placed.err)
 	}
 }
@@ -227,8 +269,8 @@ func TestHarnessHostsCommandTakesAHostThatWakes(t *testing.T) {
 	placed := world.place(t, false)
 	world.awaitWait(t, "K-97")
 	world.sleep(1, false)
-	world.world.clock.Advance(world.world.harness.hosts.settings.SampleInterval)
-	result := <-placed
+	world.look(t)
+	result := world.answer(t, placed)
 	if result.err != nil || result.host != "build2" {
 		t.Fatalf("the command went to %q, %v", result.host, result.err)
 	}
@@ -245,7 +287,8 @@ func TestHarnessHostsCommandOutlastsLostReports(t *testing.T) {
 	pool.stateLock.Lock()
 	world.lost[0], world.lost[1] = 1, 1
 	pool.stateLock.Unlock()
-	world.world.clock.Advance(pool.settings.SampleInterval)
+	// One look at each. With a second one in the same step, one enclave can answer again before the other's report is lost.
+	world.look(t)
 	awaitTestState(t, "the enclaves are asked again", func() bool {
 		pool.stateLock.Lock()
 		defer pool.stateLock.Unlock()
@@ -257,8 +300,8 @@ func TestHarnessHostsCommandOutlastsLostReports(t *testing.T) {
 	}
 	world.awaitWait(t, "K-97")
 	world.load(1, .1)
-	world.world.clock.Advance(pool.settings.SampleInterval)
-	result := <-placed
+	world.look(t)
+	result := world.answer(t, placed)
 	if result.err != nil || result.host != "build2" {
 		t.Fatalf("the command went to %q, %v", result.host, result.err)
 	}
@@ -384,7 +427,7 @@ func TestHarnessHostsCommandLeavesOutSilentHosts(t *testing.T) {
 		return host != nil && host.reachable && !host.sample.At.IsZero()
 	})
 	world.world.clock.Advance(pool.settings.SampleInterval)
-	placed := <-command
+	placed := world.answer(t, command)
 	if placed.err != nil || placed.host != "build2" {
 		t.Fatalf("the command went to %q, %v", placed.host, placed.err)
 	}
@@ -406,7 +449,7 @@ func TestHarnessHostsCommandStaysOnceTainted(t *testing.T) {
 			if err := mark(world); err != nil {
 				t.Fatal(err)
 			}
-			if placed := <-world.place(t, false); placed.err != nil || placed.lease != nil {
+			if placed := world.answer(t, world.place(t, false)); placed.err != nil || placed.lease != nil {
 				t.Fatalf("the command was placed on %q, %v", placed.host, placed.err)
 			}
 			if links := len(world.world.harness.hosts.links); links != 0 {
@@ -427,8 +470,8 @@ func TestHarnessHostsCommandStopsWaitingOnceTainted(t *testing.T) {
 		t.Fatal(err)
 	}
 	pool := world.world.harness.hosts
-	world.world.clock.Advance(pool.settings.SampleInterval)
-	if result := <-placed; result.err != nil || result.lease != nil || result.host != "" {
+	world.look(t)
+	if result := world.answer(t, placed); result.err != nil || result.lease != nil || result.host != "" {
 		t.Fatalf("the command went to %q, %v", result.host, result.err)
 	}
 	pool.stateLock.Lock()
@@ -440,12 +483,49 @@ func TestHarnessHostsCommandStopsWaitingOnceTainted(t *testing.T) {
 	}
 }
 
+// A run that reads something untrusted just after its waiting command was asked whether it may still leave its host ends
+// the wait too. The watch of the hosts says so once and ends, so a look at the hosts that is under way then may not go
+// on to wait for the next change, which nobody makes.
+func TestHarnessHostsCommandHearsWhatChangesDuringItsLook(t *testing.T) {
+	clock := newHarnessTestClock()
+	full := testHarnessHostSample(clock, Id{1})
+	full.Load = 1
+	h := testHarnessHostPool(t, clock, &full)
+	pool := h.hosts
+	work := testHarnessHostWork(full.SidecarId, "build")
+	work.shell = true
+	tainted := false
+	work.allowed = func() bool {
+		if tainted {
+			return false
+		}
+		tainted = true
+		pool.stateLock.Lock()
+		defer pool.stateLock.Unlock()
+		pool.changedWithLock()
+		return true
+	}
+	request := &harnessHostRequest{work: work, asked: clock.Now(), until: clock.Now().Add(pool.settings.LocalityWait)}
+	answer, err := h.tryHost(t.Context(), pool, request)
+	if err != nil || answer.lease != nil {
+		t.Fatalf("the full host was given: %+v, %v", answer, err)
+	}
+	select {
+	case <-answer.changed:
+	default:
+		t.Fatalf("the command waits on %q and does not hear that it may no longer go there", answer.on)
+	}
+	if _, err := h.tryHost(t.Context(), pool, request); !errors.Is(err, errHarnessNoHost) {
+		t.Fatalf("the command of a tainted run still waits for a host: %v", err)
+	}
+}
+
 // A command that says nothing of a setup has its data on the host it names
 // first. It goes there while there is room, and waits for it before it leaves.
 func TestHarnessHostsCommandWithNoSetupKeepsItsHost(t *testing.T) {
 	world := newTestCommandWorld(t, .5, .1)
 	world.hosts[1].setup = nil
-	placed := <-world.place(t, false)
+	placed := world.answer(t, world.place(t, false))
 	if placed.err != nil || placed.host != "build1" {
 		t.Fatalf("with room on build1 the command went to %q, %v", placed.host, placed.err)
 	}
@@ -454,8 +534,8 @@ func TestHarnessHostsCommandWithNoSetupKeepsItsHost(t *testing.T) {
 	world.world.clock.Advance(2 * time.Second)
 	waiting := world.place(t, false)
 	world.awaitWait(t, "K-98")
-	world.world.clock.Advance(world.world.harness.hosts.settings.LocalityWait)
-	if placed = <-waiting; placed.err != nil || placed.host != "build2" {
+	world.step(t, world.world.harness.hosts.settings.LocalityWait, 1)
+	if placed = world.answer(t, waiting); placed.err != nil || placed.host != "build2" {
 		t.Fatalf("after the wait the command went to %q, %v", placed.host, placed.err)
 	}
 	placed.lease.close()
@@ -466,7 +546,7 @@ func TestHarnessHostsCommandWithNoSetupKeepsItsHost(t *testing.T) {
 // would refuse, and which is not sent. A host that fails to answer is lost.
 func TestHarnessHostsReadGivenUpKeepsTheHost(t *testing.T) {
 	world := newTestCommandWorld(t, .1, .1)
-	placed := <-world.place(t, false)
+	placed := world.answer(t, world.place(t, false))
 	if placed.err != nil {
 		t.Fatal(placed.err)
 	}
