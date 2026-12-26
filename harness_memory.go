@@ -273,7 +273,7 @@ func (self *harnessMemoryStore) checkedEntry(entry HarnessMemoryEntry, limit int
 		return HarnessMemoryEntry{}, err
 	}
 	for _, field := range []*string{&entry.Text, &entry.Why, &entry.How} {
-		*field = self.cut(*field, limit)
+		*field = strings.ToValidUTF8((*field)[:min(len(*field), limit)], "")
 	}
 	if strings.TrimSpace(entry.Text) == "" {
 		return HarnessMemoryEntry{}, errHarnessMemoryInvalid
