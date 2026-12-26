@@ -788,7 +788,8 @@ func (self *EvsClient) awaitFirstGeneration(ctx context.Context, repoId Id, wait
 			// armed before the look, so a generation taken between them wakes the wait
 			_, taken = keys.RepoKeyHeld(repoId)
 		}
-		key, err := self.args.Gkm.CurrentRepoKey(ctx, repoId)
+		// each look answers at once, since the next comes after wait whatever this device's log lacks (gkm_pin_wait.go)
+		key, err := self.args.Gkm.CurrentRepoKey(withoutGkmPinWait(ctx), repoId)
 		if err == nil && key != nil {
 			return nil
 		}

@@ -18,6 +18,8 @@
 //	shares       DaemonSockets.CheckClock: ur share's shares, ended at their expire_millis (socket_share.go)
 //	rounds       HeadStopState.CheckClock: §6.4's hourly HeadCheck round, asked for where the device slept past it, since
 //	             the bound without a witness counts the sleep; Sidecar.CheckClock reaches it as the installed stop state
+//	runs         Harness.checkClock: the runs whose session claim's term ended, which another device may have taken
+//	             (harness_session_lease.go); Sidecar.CheckClock reaches it as the installed Harness
 //
 // Revocations need none: each acts at once, by a policy change, a reread of a grant or the posture's own denial. New
 // work needs none either, since each edge reads the wall clock as it admits: a ticket's expiry, a forward's expiry for
@@ -44,14 +46,17 @@ type SidecarClockComponent interface {
 var _ SidecarClockComponent = (*SocketComponent)(nil)
 
 // Has every listed component that waits for a wall-clock end read the clock again at once (the file's comment): the
-// sockets component's streams' grant ends among them, and the installed stop state. Safe from any goroutine and never
-// blocks; a Sidecar with no connect leg, or none listed, and no stop state does nothing.
+// sockets component's streams' grant ends among them, the installed stop state and the Harness. Safe from any goroutine
+// and never blocks; a Sidecar with no connect leg, or none listed, no stop state and no Harness does nothing.
 func (self *Sidecar) CheckClock() {
 	if stops, ok := self.headCheckStops().(SidecarClockComponent); ok {
 		stops.CheckClock()
 	}
 	if leg, ok := self.leg.(interface{ checkComponentClocks() }); ok {
 		leg.checkComponentClocks()
+	}
+	if component, err := sidecarComputeComponent[sidecarHarness](self, harnessComponentName); err == nil {
+		component.harness.checkClock()
 	}
 }
 

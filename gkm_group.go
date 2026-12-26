@@ -227,6 +227,8 @@ type GkmGroupClient struct {
 	hintedGroupIdLooks map[Id]int
 	// what HeadCheck and the acks read from memory: each held repo's pins and its tree's leaves (gkm_pins.go)
 	repoIdHeads map[Id]*gkmRepoHead
+	// the forks alarmed at each pin, each once (gkm_pins.go); its own lock
+	forks *evsForkAlarms
 	// when a late ask for a GroupInfo or a waiting leaf's want last went, by repo (H2)
 	repoIdWantAskedAt map[Id]time.Time
 	// why each moved repo's deliveries waited so far, which the log gets once a reason
@@ -295,6 +297,7 @@ func NewGkmGroupClient(args *GkmGroupClientArgs) (*GkmGroupClient, error) {
 		hintedGroupIdLooks: map[Id]int{},
 		rebindWake:         make(chan struct{}, 1),
 		repoIdHeads:        map[Id]*gkmRepoHead{},
+		forks:              newEvsForkAlarms(),
 		repoIdWantAskedAt:  map[Id]time.Time{},
 		statePosition:      NewMonitorValue(uint64(0)),
 	}, nil

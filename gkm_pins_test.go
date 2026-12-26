@@ -17,6 +17,7 @@ import (
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // TestPinsNeverFall, the generation pin: a second commitment at this device's generation, shown by a head or a
@@ -173,6 +174,51 @@ func TestAStoreThatRollsBackForks(t *testing.T) {
 	}
 	if _, err := b.client.EnsureWritable(world.ctx, world.repoId); err == nil {
 		t.Errorf("a seal after the store rolled back")
+	}
+	for _, alarm := range b.alarms {
+		if alarm.Kind != sidecar.GkmAlarmHead {
+			t.Errorf("an alarm that is no head_alarm: %+v", alarm)
+		}
+	}
+}
+
+// §6.4's alarms row, each standing fork once: a store that serves another GenRotate at this device's generation is
+// refused at every sync, and alarmed at the first, and so is the same value a peer shows. A store that then serves
+// nothing there is another fork, and so is one at the pin the chain moved to since.
+func TestAStandingKeyForkIsAlarmedOnce(t *testing.T) {
+	world := newGkmEngineWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	b := world.flows[world.b]
+	generations := world.store.groupGenerations[world.groupId]
+	other := world.generation(world.first, world.a, nil, sidecar.GkmCauseRequest, nil)
+	refused := func(served []*bridge.Signed, alarmCount int, what string) {
+		t.Helper()
+		world.store.groupGenerations[world.groupId] = served
+		for range 3 {
+			if err := b.client.SyncRepo(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmAuthOffChain) {
+				t.Fatalf("%s: %v", what, err)
+			}
+			if _, err := b.client.EnsureWritable(world.ctx, world.repoId); err == nil {
+				t.Fatalf("%s: a seal at a forked pin", what)
+			}
+		}
+		if len(b.alarms) != alarmCount {
+			t.Fatalf("%s: %d alarms, want %d: %+v", what, len(b.alarms), alarmCount, b.alarms)
+		}
+	}
+	refused(append(generations[:0:0], other.signed), 1, "another GenRotate at the pinned generation")
+	peerId := world.c.id
+	if standing, err := b.client.ObserveGenHead(world.repoId, other.key.GenHead(), &peerId); err != nil || standing != sidecar.GkmPinForked || len(b.alarms) != 1 {
+		t.Fatalf("a peer that shows the same value: %d %v, %d alarms", standing, err, len(b.alarms))
+	}
+	refused(nil, 2, "no GenRotate at the pinned generation")
+	refused(append(generations[:0:0], other.signed), 2, "the first fork again")
+
+	world.store.groupGenerations[world.groupId] = generations
+	if _, err := b.client.RotateRepo(world.ctx, world.repoId); err != nil {
+		t.Fatal(err)
+	}
+	if standing, err := b.client.ObserveGenHead(world.repoId, other.key.GenHead(), &peerId); err != nil || standing != sidecar.GkmPinForked || len(b.alarms) != 3 {
+		t.Fatalf("the value again once the pin moved: %d %v, %d alarms", standing, err, len(b.alarms))
 	}
 	for _, alarm := range b.alarms {
 		if alarm.Kind != sidecar.GkmAlarmHead {

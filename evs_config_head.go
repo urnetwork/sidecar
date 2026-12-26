@@ -367,6 +367,10 @@ func (self *EvsConfigHeadReader) read(ctx context.Context, configVersion uint64,
 		return nil, fmt.Errorf("%w: %w", ErrConfigHeadUnavailable, ctx.Err())
 	}
 	defer func() { <-self.turn }()
+	// The turn's holder waits for no key pinned above this device's state: the follow that would bring the state reads a
+	// base's head and a new head's rows in this turn too, so each would wait for the other. The head is withheld, and
+	// read again with the next follow.
+	ctx = withoutGkmPinWait(ctx)
 	// a read that waited its turn behind one of the same head
 	if head := self.cachedHead(configVersion, named); head != nil {
 		return head, nil

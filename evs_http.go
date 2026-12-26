@@ -657,6 +657,15 @@ type evsHttpQueueEndpoint struct {
 	owner      *evsHttp
 	configured *evsHttpEndpoint
 	endpoint   *evsHttpEndpoint
+	// the store answered a request of the operation, whatever it said, while the operation still had time
+	answered atomic.Bool
+}
+
+// Whether the store selected for ctx's operation answered any request of it, though the operation may have ended with
+// one that it did not: a device that holds the store and answers is not away.
+func evsQueueEndpointAnswered(ctx context.Context) bool {
+	selected, ok := ctx.Value(evsHttpQueueEndpointKey{}).(*evsHttpQueueEndpoint)
+	return ok && selected.answered.Load()
 }
 
 // A nil configured endpoint means the client uses its default route. Keep the same selection through the write,
@@ -1139,6 +1148,9 @@ func (self *evsHttp) sendOnce(ctx context.Context, call *evsCall) (*evsHttpRespo
 		}
 		// a transport error may hold the url, which holds only ids, but never the token
 		return nil, fmt.Errorf("evs %s: %w", call.route, storeTransportFailure{error: err})
+	}
+	if selected, ok := ctx.Value(evsHttpQueueEndpointKey{}).(*evsHttpQueueEndpoint); ok && ctx.Err() == nil {
+		selected.answered.Store(true)
 	}
 	if response.StatusCode == http.StatusOK || (call.accepted && response.StatusCode == http.StatusAccepted) {
 		// the body's reader ends the deadline once it is closed

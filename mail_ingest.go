@@ -72,6 +72,7 @@
 //	trash     a pass ends by erasing what has stood in trash for its 30 days (mail_erase_trash.go), at most once a
 //	          TrashInterval and only on a device that administers the repo; a failure is logged and never fails the
 //	          pass, whose mail is in already
+//	alarm     an alarm of a deposit that is left standing is raised once, not at each pass that meets it again
 //	waits     while the repo is read-only, the hosted store in a downgrade's grace (MailIngestArgs.Waits; D-MAIL-20,
 //	          D-MAIL-21; mail_grace.go), a pass reads, writes, consumes and alarms nothing, and tries again after
 //	          RetryInterval; MailIngestor.Waiting shows the standing deposits from this device's own read meanwhile
@@ -95,6 +96,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/mail"
 	"sync"
 	"time"
@@ -515,6 +517,10 @@ type MailIngestor struct {
 	// When this device last looked for trash to erase, on the eraser's trash clock; zero before the first time. Under
 	// passLock.
 	lastTrashTime time.Time
+	// The alarms raised of what still stands as the last whole pass left it, and those the pass that runs has met. Under
+	// passLock.
+	raisedAlarms map[MailIngestAlarm]bool
+	metAlarms    map[MailIngestAlarm]bool
 	// One pending wake.
 	wake chan struct{}
 }
@@ -591,7 +597,10 @@ func newMailIngestor(repoId Id, repo mailIngestRepo, store mailStore, args *Mail
 		clock:      clockOrReal(args.Clock),
 		log:        log,
 		settings:   settings,
-		wake:       make(chan struct{}, 1),
+
+		raisedAlarms: map[MailIngestAlarm]bool{},
+		metAlarms:    map[MailIngestAlarm]bool{},
+		wake:         make(chan struct{}, 1),
 	}
 }
 
@@ -717,9 +726,12 @@ func (self *MailIngestor) Ingest(ctx context.Context) (*MailIngestPass, error) {
 	// the read above names what it erased, so none of that is written again. Its error is answered once the mail is in,
 	// and the next pass takes it up again after RetryInterval.
 	erasedErr := self.reconcileErased(ctx)
+	clear(self.metAlarms)
 	if err := self.ingestRefs(ctx, pass); err != nil {
 		return pass, errors.Join(err, erasedErr)
 	}
+	// the pass read every ref, so an alarm it did not meet is of a deposit that no longer stands
+	self.raisedAlarms = maps.Clone(self.metAlarms)
 	self.eraseTrash(ctx)
 	return pass, erasedErr
 }
@@ -849,10 +861,14 @@ func mailDepositGone(openError *EvsDepositOpenError) bool {
 	return errors.Is(openError.Err, ErrEvsSealInvalid) || errors.Is(openError.Err, ErrEvsObjectMissing) || errors.Is(openError.Err, ErrEvsEntryRefused)
 }
 
-// One alarm to the caller's sink.
+// One alarm to the caller's sink: once for a deposit that stands, however many passes meet it, for a pass runs at each
+// change of the mailbox. A restart says it again. Under passLock.
 func (self *MailIngestor) alarm(kind MailIngestAlarmKind, depositorId Id, messageId Id) {
-	if self.args.Alarm != nil {
-		self.args.Alarm(&MailIngestAlarm{Kind: kind, RepoId: self.repoId, DepositorId: depositorId, MessageId: messageId})
+	alarm := MailIngestAlarm{Kind: kind, RepoId: self.repoId, DepositorId: depositorId, MessageId: messageId}
+	raised := self.raisedAlarms[alarm]
+	self.raisedAlarms[alarm], self.metAlarms[alarm] = true, true
+	if !raised && self.args.Alarm != nil {
+		self.args.Alarm(&alarm)
 	}
 }
 

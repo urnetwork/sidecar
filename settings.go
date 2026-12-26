@@ -896,6 +896,9 @@ type GkmSettings struct {
 	// the call: 3. Nothing reached gkm, so a write goes again as a read does. A refusal for good, as invalid_grant or
 	// no enrolled client, ends the call at once. Non-positive asks once.
 	ExchangeRetryCount int
+	// How many values that do not extend a repo's pin raise head_alarm (fork) while the pin stands where it is, each once
+	// (gkm_pins.go): 16, as EvsSettings.HeadForkAlarmCount. Non-positive bounds nothing.
+	HeadForkAlarmCount int
 	// The most one answer may hold: 16 MiB, past an epochs page carrying a 1,000-leaf group's sealed GroupInfo of
 	// about 2.8 MB (§10.6's sizes), and past the dark MLS code's, about 8 MB with QD-1733's credential carrying the
 	// whole double key, and past a reader-keys answer of 256 Signed ReaderKeys of 4.7 KB (owner decision 821).
@@ -1103,6 +1106,7 @@ func DefaultGkmSettings() *GkmSettings {
 		ReadRetryWait:                1 * time.Second,
 		ExchangeScopeWaitTimeout:     5 * time.Second,
 		ExchangeRetryCount:           3,
+		HeadForkAlarmCount:           16,
 		ReplyMaxByteCount:            16 * 1024 * 1024,
 		ResyncInterval:               1 * time.Hour,
 		HintPendingCount:             4096,

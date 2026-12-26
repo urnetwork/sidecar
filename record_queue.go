@@ -312,6 +312,8 @@ func (self *evsQueue) deliverRecord(ctx context.Context, selected *evsQueueRecor
 	if writer == nil {
 		return ErrRecordStreamsUnavailable
 	}
+	// under the pump's lock no key is waited for, as in the pump
+	ctx = withoutGkmPinWait(ctx)
 	writer.pumpLock.Lock()
 	defer writer.pumpLock.Unlock()
 	streams, ok := writer.boundStreams().(*RecordEvsStreams)

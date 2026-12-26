@@ -15,6 +15,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -307,6 +308,25 @@ func TestSearchToolsSayWhyAQueryIsRefused(t *testing.T) {
 		_, err := tools.Search(t.Context(), &SearchToolEnv{Session: evsTestId("session")}, test.args)
 		if told := harnessSearchError(err); !errors.Is(err, test.want) || told != test.told {
 			t.Errorf("%d bytes, regex %t: %v, told as %q", len(test.args.Query), test.args.Regex, err, told)
+		}
+	}
+}
+
+// A search that could not be made for another reason is not told as a network without a search engine, which an agent
+// takes for a thing that waiting does not change: a store that is away, a key that has not come, and any other failure.
+func TestAnAgentsSearchSaysWhyItCouldNotBeMade(t *testing.T) {
+	for _, test := range []struct {
+		err  error
+		told error
+	}{
+		{err: fmt.Errorf("open: %w", &EvsHolderOfflineError{}), told: errHarnessSearchUnanswered},
+		{err: fmt.Errorf("open: %w", ErrEvsFirstKeyWaits), told: errHarnessSearchKeyWaits},
+		{err: fmt.Errorf("open: %w", ErrSidecarStoreLocked), told: errHarnessSearchLocked},
+		{err: fmt.Errorf("open: %w", ErrSidecarSearchUnavailable), told: errHarnessSearchUnavailable},
+		{err: errors.New("a disk that failed"), told: errHarnessSearchFailed},
+	} {
+		if told := harnessSearchError(test.err); told != test.told {
+			t.Errorf("%v: told as %q, want %q", test.err, told, test.told)
 		}
 	}
 }
