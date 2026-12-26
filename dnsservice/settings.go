@@ -22,6 +22,8 @@ import (
 
 	"github.com/miekg/dns"
 	"gopkg.in/yaml.v3"
+
+	"github.com/urnetwork/sidecar/pageorigin"
 )
 
 // R-DNS-7's bound on a negative TTL, in seconds: a requirement, so not a setting.
@@ -361,6 +363,10 @@ type DnsApiSettings struct {
 	// The most bytes a POST /dns/records body may hold (DNS-M5-12): far above any write §12.7's caps let
 	// a zone hold. Must be positive.
 	RecordsRequestMaxByteCount int `yaml:"records_request_max_bytes"`
+	// The page origins whose browsers may read the answers of GET /dns/zone and POST /dns/key-record, which a page's
+	// mail needs (package pageorigin; §18.8): ur.io's key origin, https://sidecar.ur.io, exactly. None unless an
+	// environment names one.
+	BrowserOrigins []string `yaml:"browser_origins"`
 	// The most bytes a POST acme-challenge body may hold: a name and two digests, many times over. Must
 	// be positive.
 	ChallengeRequestMaxByteCount int `yaml:"challenge_request_max_bytes"`
@@ -1160,6 +1166,11 @@ func (self *DnsApiSettings) validate() error {
 		return errors.New("edge_report_fresh_s is not positive")
 	case self.EdgeReportKeepSeconds <= self.EdgeReportFreshSeconds:
 		return errors.New("edge_report_keep_s is not above edge_report_fresh_s")
+	}
+	for _, origin := range self.BrowserOrigins {
+		if err := pageorigin.Check(origin); err != nil {
+			return fmt.Errorf("api.browser_origins: %w", err)
+		}
 	}
 	return nil
 }

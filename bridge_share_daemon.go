@@ -1,19 +1,25 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
 
 // The daemon's share methods (BRIDGE-M6-03; §17.9, §17.11; DESIGN-DETAILS 12.2.7; QD-831; I-8, I-13): what
-// `ur bridge invite`, `ur bridge accept-invite` and `ur bridge activate` call, each over one network's backend, whose
-// acts are BridgeFiler's (bridge_share_invite.go).
+// `ur bridge invite`, `accept-invite`, `activate`, `shares`, `use` and `end` and the desktop apps call, each over one
+// network's backend, whose acts are BridgeFiler's (bridge_share_invite.go). Their params and answers are
+// bridge_share_wire.go's.
 //
 //	bridge.invite         seals the targets and posts the invite; answers the share's id and the code, once
-//	bridge.accept_invite  accepts an invite by its code; answers the aliases in force, or the refusal's figures
+//	bridge.look_invite    what an invite's code offers, claiming nothing and telling the other network nothing
+//	bridge.accept_invite  accepts an invite by its code and the digest of what bridge.look_invite showed; answers the
+//	                      aliases in force, or the refusal's figures
 //	bridge.activate       the sharing network's approving admin's two calls on one share. Without a preview digest it
 //	                      answers the share as PreviewShare opens it (Y's network, each target with its alias, the
 //	                      ShareKey's fingerprint, both tables' hashes) and the preview's digest, and files nothing.
 //	                      With the digest the person confirmed, it opens the share again, refuses it unless it still
 //	                      digests to what was shown, and runs ActivateShare on that preview, which refuses a row that
 //	                      changed after its own fetch; it answers the filing, or the approval it waits on
+//	bridge.use_share      this device's own half of a share its network took; answers as bridge.activate's filing does
+//	bridge.end_share      ends a share from either side, or withdraws an open invite
+//	bridge.shares         the shares given and taken, and with candidates what the network can share. It changes nothing
 //
-// All three are DaemonMethod{Confirm: true}: the daemon runs them only from control with the ur's confirmation, never
+// All but bridge.shares are DaemonMethod{Confirm: true}: the daemon runs them only from control with the ur's confirmation, never
 // from mcp or hook (D-CORE-9), and the filer holds them to a person's confirmation and an admin's device again. A
 // backend that offers no share acts answers ErrDaemonBridgeUnwired. bridge.activate's first call carries the
 // confirmation too, since the filer opens a share only for a confirmed origin: ur sends it only with a terminal to ask
@@ -31,177 +37,33 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"encoding/base64"
-	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/netip"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// The share's control methods.
-const (
-	DaemonMethodBridgeInvite       = "bridge.invite"
-	DaemonMethodBridgeAcceptInvite = "bridge.accept_invite"
-	DaemonMethodBridgeActivate     = "bridge.activate"
-)
-
-// The format values of what ur shows of a share: the preview digest's domain, and the hex digits of each group of a
-// ShareKey's fingerprint.
-const (
-	bridgeSharePreviewDigestDomain       = "urnetwork-sidecar-v1/bridge-share-preview"
-	bridgeShareKeyFingerprintGroupDigits = 4
-)
-
 // The share acts a backend offers beside DaemonBridgeBackend's filings: BridgeFiler's own.
 type DaemonBridgeShareBackend interface {
 	Invite(ctx context.Context, origin *BridgeFileOrigin, request *BridgeShareInviteRequest) (*BridgeShareInvite, error)
-	AcceptInvite(ctx context.Context, origin *BridgeFileOrigin, code []byte) (*BridgeShareAccepted, error)
+	LookInvite(ctx context.Context, origin *BridgeFileOrigin, code []byte) (*BridgeShareLook, error)
+	AcceptInvite(ctx context.Context, origin *BridgeFileOrigin, code []byte, shown []byte) (*BridgeShareAccepted, error)
 	PreviewShare(ctx context.Context, origin *BridgeFileOrigin, shareId Id) (*BridgeSharePreview, error)
 	ActivateShare(ctx context.Context, origin *BridgeFileOrigin, preview *BridgeSharePreview, lifetime time.Duration) (*BridgeFiling, error)
+	UseShare(ctx context.Context, origin *BridgeFileOrigin, shareId Id, lifetime time.Duration) (*BridgeFiling, error)
+	EndShare(ctx context.Context, origin *BridgeFileOrigin, shareId Id) (*BridgeShareEnded, error)
+	ListShares(ctx context.Context) (*BridgeShareList, error)
+	ShareCandidates(ctx context.Context) ([]*BridgeShareCandidate, error)
 }
 
 var _ DaemonBridgeShareBackend = (*BridgeFiler)(nil)
 
-// One target of bridge.invite.
-type DaemonBridgeShareTargetParams struct {
-	// The host as a person names it: a sidecar id, a private name or an overlay address.
-	Host string `json:"host"`
-	// What the host reaches for the other network: an IPv4 prefix.
-	Prefix string `json:"prefix"`
-	// "" for every protocol, or tcp or udp with ports.
-	Protocol  string `json:"protocol,omitempty"`
-	FirstPort uint32 `json:"first_port,omitempty"`
-	LastPort  uint32 `json:"last_port,omitempty"`
-}
-
-// bridge.invite's params.
-type DaemonBridgeInviteParams struct {
-	Network string                           `json:"network,omitempty"`
-	Targets []*DaemonBridgeShareTargetParams `json:"targets"`
-}
-
-// bridge.invite's answer. Code is shown to the person once and kept nowhere.
-type DaemonBridgeInviteReply struct {
-	ShareId    Id         `json:"share_id"`
-	Code       string     `json:"code"`
-	UseCount   int        `json:"use_count,omitempty"`
-	ExpireTime *time.Time `json:"expire_time,omitempty"`
-}
-
-// bridge.accept_invite's params.
-type DaemonBridgeAcceptInviteParams struct {
-	Network string `json:"network,omitempty"`
-	Code    string `json:"code"`
-}
-
-// One alias of an accepted share: the target's index and its block in this network's upper half.
-type DaemonBridgeShareAlias struct {
-	Index    uint32 `json:"index"`
-	HostBits uint32 `json:"host_bits"`
-	Length   uint32 `json:"length"`
-}
-
-// bridge.accept_invite's answer: the share active with its aliases, or refused with the room there was.
-type DaemonBridgeAcceptInviteReply struct {
-	ShareId          *Id                       `json:"share_id,omitempty"`
-	SharingNetworkId *Id                       `json:"sharing_network_id,omitempty"`
-	Status           string                    `json:"status"`
-	Aliases          []*DaemonBridgeShareAlias `json:"aliases,omitempty"`
-	// The ShareKey's fingerprint (FormatBridgeShareKeyFingerprint) for an active share: what the sharing network's
-	// approving admin is shown before activating, for the two admins to compare.
-	ShareKeyFingerprint string `json:"share_key_fingerprint,omitempty"`
-	// A refusal's figures: the target that did not fit and its length, the addresses free, and the largest free block.
-	RefusedIndex      uint32 `json:"refused_index,omitempty"`
-	RefusedLength     uint32 `json:"refused_length,omitempty"`
-	FreeAddressCount  uint32 `json:"free_address_count,omitempty"`
-	LargestFreeLength uint32 `json:"largest_free_length,omitempty"`
-}
-
-// bridge.activate's params. Without PreviewDigest the call answers the share's preview and files nothing; with it, the
-// call activates the share as that preview showed it.
-type DaemonBridgeActivateParams struct {
-	Network string `json:"network,omitempty"`
-	ShareId Id     `json:"share_id"`
-	// The preview's digest the person confirmed, hex, as DaemonBridgeSharePreview.PreviewDigest answered it.
-	PreviewDigest string `json:"preview_digest,omitempty"`
-}
-
-// One target of a share as its approving admin is shown it, with the alias the accepting network gave it.
-type DaemonBridgeShareTarget struct {
-	Index uint32 `json:"index"`
-	// The host of this network that serves the target.
-	HostSidecarId Id `json:"host_sidecar_id"`
-	// What the host reaches for the other network: an IPv4 prefix.
-	Prefix string `json:"prefix"`
-	// "" for every protocol, or tcp or udp with its port ranges, each "<port>" or "<first>-<last>".
-	Protocol string   `json:"protocol,omitempty"`
-	Ports    []string `json:"ports,omitempty"`
-	// Its block in the accepting network's upper half; nil until that network accepted.
-	Alias *DaemonBridgeShareAlias `json:"alias,omitempty"`
-}
-
-// bridge.activate's answer to a call with no preview digest: the share as its approving admin is shown it before
-// approving (DESIGN-DETAILS 12.2.7's activate row), as PreviewShare opened it, and the digest a confirmed call sends
-// back. A confirmed call with the digest answers DaemonBridgeFilingReply instead.
-type DaemonBridgeSharePreview struct {
-	ShareId Id `json:"share_id"`
-	// Y, the network that accepted the invite; nil while the invite is open.
-	AcceptingNetworkId *Id `json:"accepting_network_id,omitempty"`
-	// network_bridge_share.accept_status: "" while the invite is open, active, or a refusal's.
-	Status  string                     `json:"status"`
-	Targets []*DaemonBridgeShareTarget `json:"targets"`
-	// The ShareKey's fingerprint (FormatBridgeShareKeyFingerprint); empty unless the share is active.
-	ShareKeyFingerprint string `json:"share_key_fingerprint,omitempty"`
-	// Each table's SHA-256 as the row stores it, hex, and its version: what the activation pins. The alias table's
-	// are empty while the invite is open.
-	TargetTableSha256  string `json:"target_table_sha256"`
-	TargetTableVersion uint64 `json:"target_table_version"`
-	AliasTableSha256   string `json:"alias_table_sha256,omitempty"`
-	AliasTableVersion  uint64 `json:"alias_table_version,omitempty"`
-	// A refusal's figures, as bridge.accept_invite answers them.
-	RefusedIndex      uint32 `json:"refused_index,omitempty"`
-	RefusedLength     uint32 `json:"refused_length,omitempty"`
-	FreeAddressCount  uint32 `json:"free_address_count,omitempty"`
-	LargestFreeLength uint32 `json:"largest_free_length,omitempty"`
-	// What the confirmed call sends back, hex: the SHA-256 of everything the activation is held to.
-	PreviewDigest string `json:"preview_digest"`
-}
-
-// An invite's code as a person carries it: base64url of its 32 bytes, unpadded.
-func FormatBridgeShareCode(code []byte) string {
-	return base64.RawURLEncoding.EncodeToString(code)
-}
-
-// A ShareKey's fingerprint as ur shows it on both sides of a share: the SHA-256 of its public key in lowercase hex, in
-// groups of four digits, which the two networks' admins can read to each other.
-func FormatBridgeShareKeyFingerprint(sharePublicKey []byte) string {
-	sum := sha256.Sum256(sharePublicKey)
-	digits := hex.EncodeToString(sum[:])
-	groups := make([]string, 0, len(digits)/bridgeShareKeyFingerprintGroupDigits)
-	for start := 0; start < len(digits); start += bridgeShareKeyFingerprintGroupDigits {
-		groups = append(groups, digits[start:start+bridgeShareKeyFingerprintGroupDigits])
-	}
-	return strings.Join(groups, " ")
-}
-
-// The code a person typed, or ErrDaemonBridgeParams for text that is none. The error never quotes the text.
-func ParseBridgeShareCode(text string) ([]byte, error) {
-	code, err := base64.RawURLEncoding.DecodeString(strings.TrimSpace(text))
-	if err != nil || len(code) != bridgeShareCodeByteCount {
-		return nil, fmt.Errorf("%w: an invite's code is %d characters of base64url", ErrDaemonBridgeParams, base64.RawURLEncoding.EncodedLen(bridgeShareCodeByteCount))
-	}
-	return code, nil
-}
-
 // The share methods, registered beside Methods' on a network's daemon target.
 func (self *DaemonBridges) ShareMethods() []*DaemonMethod {
-	return []*DaemonMethod{
+	methods := []*DaemonMethod{
 		{
 			Name:    DaemonMethodBridgeInvite,
 			Network: true,
@@ -241,7 +103,123 @@ func (self *DaemonBridges) ShareMethods() []*DaemonMethod {
 				return self.ActivateShare(ctx, call.NetworkId, call.Sidecar, daemonBridgeOrigin(call), params)
 			},
 		},
+		{
+			Name:    DaemonMethodBridgeLookInvite,
+			Network: true,
+			Confirm: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				params := &DaemonBridgeLookInviteParams{}
+				if err := decodeDaemonBridgeParams(call, params); err != nil {
+					return nil, err
+				}
+				return self.LookInvite(ctx, call.NetworkId, call.Sidecar, daemonBridgeOrigin(call), params)
+			},
+		},
+		{
+			Name:    DaemonMethodBridgeShares,
+			Network: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				params := &DaemonBridgeSharesParams{}
+				if err := decodeDaemonBridgeParams(call, params); err != nil {
+					return nil, err
+				}
+				return self.ListShares(ctx, call.NetworkId, call.Sidecar, params)
+			},
+		},
+		{
+			Name:    DaemonMethodBridgeUseShare,
+			Network: true,
+			Confirm: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				params := &DaemonBridgeNetworkShareParams{}
+				if err := decodeDaemonBridgeParams(call, params); err != nil {
+					return nil, err
+				}
+				return self.UseShare(ctx, call.NetworkId, call.Sidecar, daemonBridgeOrigin(call), params)
+			},
+		},
+		{
+			Name:    DaemonMethodBridgeEndShare,
+			Network: true,
+			Confirm: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				params := &DaemonBridgeNetworkShareParams{}
+				if err := decodeDaemonBridgeParams(call, params); err != nil {
+					return nil, err
+				}
+				return self.EndShare(ctx, call.NetworkId, call.Sidecar, daemonBridgeOrigin(call), params)
+			},
+		},
 	}
+	for _, method := range methods {
+		handler := method.Handler
+		method.Handler = func(ctx context.Context, call *DaemonCall) (any, error) {
+			answer, err := handler(ctx, call)
+			if err != nil {
+				return answer, &daemonShareActError{err: err}
+			}
+			return answer, nil
+		}
+	}
+	return methods
+}
+
+// What the code offers, with nothing claimed. The daemon runs it only for a person's confirmed control call.
+func (self *DaemonBridges) LookInvite(ctx context.Context, networkId Id, running *Sidecar, origin *BridgeFileOrigin, params *DaemonBridgeLookInviteParams) (*BridgeShareOffer, error) {
+	_, shares, err := self.shareBackend(ctx, networkId, running, origin)
+	if err != nil {
+		return nil, err
+	}
+	code, err := ParseBridgeShareCode(params.Code)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrDaemonBridgeParams, err)
+	}
+	look, err := shares.LookInvite(ctx, origin, code)
+	if err != nil {
+		return nil, err
+	}
+	return BridgeShareOfferOf(look), nil
+}
+
+// The network's shares. It changes nothing, and its row keeps it from an agent's shell.
+func (self *DaemonBridges) ListShares(ctx context.Context, networkId Id, running *Sidecar, params *DaemonBridgeSharesParams) (*DaemonBridgeSharesReply, error) {
+	backend, err := self.backend(ctx, networkId, running)
+	if err != nil {
+		return nil, err
+	}
+	shares, ok := backend.(DaemonBridgeShareBackend)
+	if !ok {
+		return nil, ErrDaemonBridgeUnwired
+	}
+	reply := &DaemonBridgeSharesReply{}
+	if reply.List, err = shares.ListShares(ctx); err != nil {
+		return nil, err
+	}
+	if params.Candidates {
+		if reply.Candidates, err = shares.ShareCandidates(ctx); err != nil {
+			return nil, err
+		}
+	}
+	return reply, nil
+}
+
+// Asks that this device may use a share its network took, for as long as a grant runs at the most. The daemon runs it
+// only for a person's confirmed control call.
+func (self *DaemonBridges) UseShare(ctx context.Context, networkId Id, running *Sidecar, origin *BridgeFileOrigin, params *DaemonBridgeNetworkShareParams) (*DaemonBridgeFilingReply, error) {
+	_, shares, err := self.shareBackend(ctx, networkId, running, origin)
+	if err != nil {
+		return nil, err
+	}
+	return daemonBridgeFilingReply(shares.UseShare(ctx, origin, params.ShareId, BridgeShareUseLifetime))
+}
+
+// Ends a share from this side, or withdraws its invite. The daemon runs it only for a person's confirmed control call.
+func (self *DaemonBridges) EndShare(ctx context.Context, networkId Id, running *Sidecar, origin *BridgeFileOrigin, params *DaemonBridgeNetworkShareParams) (*BridgeShareEnded, error) {
+	_, shares, err := self.shareBackend(ctx, networkId, running, origin)
+	if err != nil {
+		return nil, err
+	}
+	return shares.EndShare(ctx, origin, params.ShareId)
 }
 
 // The network's backend and its share acts, for a person's confirmed call alone.
@@ -324,9 +302,13 @@ func (self *DaemonBridges) AcceptInvite(ctx context.Context, networkId Id, runni
 	}
 	code, err := ParseBridgeShareCode(params.Code)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", ErrDaemonBridgeParams, err)
 	}
-	accepted, err := shares.AcceptInvite(ctx, origin, code)
+	shown, err := hex.DecodeString(params.Digest)
+	if err != nil || len(shown) != sha256.Size {
+		return nil, fmt.Errorf("%w: an accept sends back the digest of the invite the person was shown", ErrDaemonBridgeParams)
+	}
+	accepted, err := shares.AcceptInvite(ctx, origin, code, shown)
 	if refusal := (*BridgeShareRefusal)(nil); errors.As(err, &refusal) {
 		status := BridgeShareAcceptStatusRefusedNoSpace
 		if errors.Is(refusal.Reason, ErrBridgeShareTooLarge) {
@@ -402,35 +384,11 @@ func (self *DaemonBridges) ActivateShare(ctx context.Context, networkId Id, runn
 	if !bytes.Equal(bridgeSharePreviewDigest(preview), shown) {
 		return nil, fmt.Errorf("%w: %w: the share changed after it was shown: ur bridge activate shows it as it is now", ErrBridgeFileRefused, ErrBridgeShareTableMismatch)
 	}
-	// 0 is the grant's rule's lifetime
-	return daemonBridgeFilingReply(shares.ActivateShare(ctx, origin, preview, 0))
-}
-
-// A preview's digest: SHA-256 over the domain, a 0x00, the share's id and Y's, then the status, each table's hash and
-// version and the ShareKey, each variable field after its length as a u64be. Everything ActivateShare holds a preview
-// to is in it, and the target table's hash besides, so a confirmation sends back exactly what the person saw.
-func bridgeSharePreviewDigest(preview *BridgeSharePreview) []byte {
-	hash := sha256.New()
-	hash.Write([]byte(bridgeSharePreviewDigestDomain))
-	hash.Write([]byte{0x00})
-	hash.Write(preview.ShareId.Bytes())
-	hash.Write(preview.AcceptingNetworkId.Bytes())
-	writeUint64 := func(value uint64) {
-		var encoded [8]byte
-		binary.BigEndian.PutUint64(encoded[:], value)
-		hash.Write(encoded[:])
+	lifetime, err := BridgeShareLifetimeOf(params.LifetimeSeconds)
+	if err != nil {
+		return nil, err
 	}
-	writeField := func(field []byte) {
-		writeUint64(uint64(len(field)))
-		hash.Write(field)
-	}
-	writeField([]byte(preview.Status))
-	writeField(preview.TargetTableSha256)
-	writeUint64(preview.TargetTableVersion)
-	writeField(preview.AliasTableSha256)
-	writeUint64(preview.AliasTableVersion)
-	writeField(preview.SharePublicKey)
-	return hash.Sum(nil)
+	return daemonBridgeFilingReply(shares.ActivateShare(ctx, origin, preview, lifetime))
 }
 
 // The preview as bridge.activate answers it (DaemonBridgeSharePreview). The filer checked both tables' form as it
@@ -473,11 +431,7 @@ func daemonBridgeSharePreviewOf(preview *BridgeSharePreview) (*DaemonBridgeShare
 			return nil, fmt.Errorf("%w: %w: target %d's protocol", ErrBridgeFileRefused, ErrBridgeShareTableInvalid, target.GetIndex())
 		}
 		for _, ports := range target.GetPorts() {
-			text := strconv.FormatUint(uint64(ports.GetFirst()), 10)
-			if ports.GetFirst() != ports.GetLast() {
-				text += "-" + strconv.FormatUint(uint64(ports.GetLast()), 10)
-			}
-			shownTarget.Ports = append(shownTarget.Ports, text)
+			shownTarget.Ports = append(shownTarget.Ports, bridgeSharePortsText(ports))
 		}
 		if alias := indexAliases[target.GetIndex()]; alias != nil {
 			shownTarget.Alias = &DaemonBridgeShareAlias{Index: alias.GetIndex(), HostBits: alias.GetAliasHostBits(), Length: alias.GetLength()}

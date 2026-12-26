@@ -140,6 +140,9 @@ message EvsMoved {                      // §6 Signed, purpose evs-moved, by a r
   bytes migration_id = 5;               // the migration's identity, 16 random bytes
   bytes source_genesis_sha256 = 6;      // SHA-256 of the source store's Signed Genesis
   AuthPin auth = 7;                     // the destination log pin at which the driver signs as a repo admin
+  EvsMerkleProof refs_proof = 8;        // from this ref's leaf to the root over the repo's moved refs, which the log's
+                                        // merge entry names (HostedMergeRepo.refs_sha256); its leaf stays empty, since a
+                                        // reader hashes the fields above. Absent where no entry names the repo
 }
 message EvsDropHistory {                // a DROP push's payload body (format 2; 11.7)
   bytes drop_id = 1;                    // 16 random bytes drawn per statement; a retry of the statement keeps it

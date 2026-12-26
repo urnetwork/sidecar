@@ -173,6 +173,9 @@ type SidecarConfigFollowerArgs struct {
 	PrepareStoreJoin func() (start func() error, err error)
 	// The host's already-built key and file clients for HeadCheck. It reads from memory and does no I/O.
 	HeadCheckClients func() (*GkmGroupClient, *EvsClient)
+	// Hosts the network's approval gate for as long as the follower stands (approval_host.go), on a host with nothing else
+	// that does: a phone's, a Mac's or a full page's own core.
+	HostApprovals bool
 }
 
 // One network's config follower on its Sidecar (the file's comment).
@@ -426,6 +429,16 @@ func (self *SidecarConfigFollower) Client() *ConfigClient {
 		return nil
 	}
 	return self.client
+}
+
+// The Genesis of the log that the follower reads, nil until it knows it, and whether it refused its start.
+func (self *SidecarConfigFollower) followedGenesis() (genesisSha256 []byte, refused bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.projection != nil {
+		genesisSha256 = self.projection.genesisChain[:]
+	}
+	return genesisSha256, self.state.Value() == SidecarConfigFollowerRefused
 }
 
 // The exact store selection the follower opened.
@@ -818,7 +831,7 @@ func (self *SidecarConfigFollower) askAnchor() {
 	}
 }
 
-// The selected store's verified join anchor or the enrollment anchor. First use can record an enrollment anchor
+// The anchor of the selected store that this device joined or gave its own over to, or the enrollment anchor. First use can record an enrollment anchor
 // where the host allows it. ErrSidecarConfigRefused ends the follower's start, while other errors are retried.
 func (self *SidecarConfigFollower) anchor(networkId Id) (*SidecarAnchor, error) {
 	joinedRemote := false
@@ -830,6 +843,9 @@ func (self *SidecarConfigFollower) anchor(networkId Id) (*SidecarAnchor, error) 
 		identity := self.sidecar.currentIdentity()
 		joinedRemote = identity != nil && ref.Mode == StorageModeNetwork && ref.HolderId != nil && *ref.HolderId != identity.SidecarId
 		if anchor, err := readJoinedStoreAnchor(self, ref); anchor != nil || err != nil {
+			return anchor, err
+		}
+		if anchor, err := self.sidecar.mergedStorageAnchor(ref); anchor != nil || err != nil {
 			return anchor, err
 		}
 	}
@@ -1110,6 +1126,7 @@ func (self *SidecarConfigFollower) startClient(networkId Id, anchor *SidecarAnch
 	// its first read can have ended before it was the follower's
 	self.sidecar.tellWaiting()
 	go self.tellUpgradeHold(client)
+	go self.sidecar.runShareRenewals(client)
 	return client, nil
 }
 
@@ -1245,6 +1262,12 @@ func (self *SidecarConfigFollower) stand(networkId Id, sidecarId Id, client *Con
 	}); ok {
 		removeAuthority = host.installForwardingSources(client, removeAuthority)
 	}
+	serveApprovals := func() {}
+	if host, ok := any(self).(interface {
+		hostApprovals(*AclEngine, *ConfigClient, func()) (func(), func())
+	}); ok && self.args.HostApprovals {
+		removeAuthority, serveApprovals = host.hostApprovals(engine, client, removeAuthority)
+	}
 	kept := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -1267,6 +1290,7 @@ func (self *SidecarConfigFollower) stand(networkId Id, sidecarId Id, client *Con
 		}
 	}
 	if self.moveTo(SidecarConfigFollowerStanding, "") {
+		go serveApprovals()
 		self.sidecar.memberReplicaChanged()
 		if storageJoinFollowerStanding != nil {
 			storageJoinFollowerStanding(self.sidecar)
@@ -1580,6 +1604,12 @@ func (self *sidecarConfigFollowerRows) CheckHead(check *ConfigHeadCheck) (*Confi
 	head, err := readConfigHeadForCheck(ctx, heads, check)
 	if err != nil {
 		return nil, err
+	}
+	if check.Previous != nil && check.PreviousHead == nil {
+		check.PreviousHead = func() (*ConfigHead, error) {
+			base := check.Previous.Base()
+			return heads.ReadConfigHead(ctx, base.GetConfigVersion(), base.GetConfigHeadSha256())
+		}
 	}
 	facts, err := CheckConfigBase(head, check, check.CompileRows)
 	if errors.Is(err, ErrConfigCompileUnavailable) {

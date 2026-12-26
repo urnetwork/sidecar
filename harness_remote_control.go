@@ -13,6 +13,7 @@ import (
 	"io"
 	"strings"
 	"sync"
+	"unicode/utf8"
 )
 
 // The network's existing daemon control method, never a public endpoint.
@@ -67,6 +68,8 @@ type HarnessRemoteReply struct {
 	Starts map[string]uint64 `json:"starts,omitempty"`
 	// of a tune
 	Tune *HarnessTuneReply `json:"tune,omitempty"`
+	// of a names
+	Names *HarnessNamesReply `json:"names,omitempty"`
 }
 
 // The ordinary root launch has no caller-selected profile, program or
@@ -722,6 +725,12 @@ func (self *harnessRemoteControlView) call(ctx context.Context, p *HarnessRemote
 			return nil, ErrHarnessRpcRefused
 		}
 		reply.Tune, err = self.link.Tune(ctx, &args)
+	case HarnessRemoteNames:
+		var args HarnessNamesCall
+		if self.session != nil || !harnessRemoteBody(p.Body, &args) {
+			return nil, ErrHarnessRpcRefused
+		}
+		reply.Names, err = self.link.Names(ctx, &args)
 	case HarnessRemoteStopAsking:
 		var args HarnessStopAskingCall
 		if self.session != nil || !harnessRemoteBody(p.Body, &args) {
@@ -755,4 +764,22 @@ func (self *harnessRemoteControlView) call(ctx context.Context, p *HarnessRemote
 		return nil, ErrHarnessRpcRefused
 	}
 	return reply, nil
+}
+
+// Decode once, requiring the exact spelling, no aliases, nulls or
+// duplicates, even on requests carrying optional fields.
+func sshControlFields(raw json.RawMessage, dst any, names ...string) bool {
+	var fields map[string]json.RawMessage
+	if !utf8.Valid(raw) || !harnessRemoteBody(raw, &fields) || !harnessRemoteBody(raw, dst) {
+		return false
+	}
+	for _, name := range names {
+		if value, present := fields[name]; present {
+			if bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
+				return false
+			}
+			delete(fields, name)
+		}
+	}
+	return len(fields) == 0
 }

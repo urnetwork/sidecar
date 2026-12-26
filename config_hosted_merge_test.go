@@ -96,6 +96,11 @@ func TestHostedMergeEntryOutOfForm(t *testing.T) {
 	net := newTestConfigNet(t)
 	laptop := net.designated("laptop")
 	one, two := net.device("one", net.ownerMemberId), net.device("two", net.ownerMemberId)
+	digest := sha256.Sum256([]byte("a digest"))
+	repo := func(first int) *protocol.HostedMergeRepo {
+		repoId := Id{byte(1 + first>>8), byte(first)}
+		return &protocol.HostedMergeRepo{RepoId: repoId.Bytes(), RefsSha256: digest[:], GroupFormSha256: digest[:]}
+	}
 	for name, change := range map[string]func(entry *protocol.IndexerSet){
 		"no Genesis":         func(entry *protocol.IndexerSet) { entry.Merge.SourceGenesisSha256 = nil },
 		"no move":            func(entry *protocol.IndexerSet) { entry.Merge.MigrationId = nil },
@@ -103,8 +108,20 @@ func TestHostedMergeEntryOutOfForm(t *testing.T) {
 		"a short key's hash": func(entry *protocol.IndexerSet) { entry.Merge.Writers[0].IdentityKeySha256 = []byte("short") },
 		"writers unordered":  func(entry *protocol.IndexerSet) { slices.Reverse(entry.Merge.Writers) },
 		"a writer twice":     func(entry *protocol.IndexerSet) { entry.Merge.Writers[1] = entry.Merge.Writers[0] },
-		"a store's bit":      func(entry *protocol.IndexerSet) { entry.Store = true },
-		"services":           func(entry *protocol.IndexerSet) { entry.SealedServices = []byte("services") },
+		"repos unordered":    func(entry *protocol.IndexerSet) { entry.Merge.Repos = []*protocol.HostedMergeRepo{repo(2), repo(1)} },
+		"a repo twice":       func(entry *protocol.IndexerSet) { entry.Merge.Repos = []*protocol.HostedMergeRepo{repo(1), repo(1)} },
+		"no repo's id":       func(entry *protocol.IndexerSet) { entry.Merge.Repos[0].RepoId = nil },
+		"a zero repo":        func(entry *protocol.IndexerSet) { entry.Merge.Repos[0].RepoId = make([]byte, len(Id{})) },
+		"no refs' digest":    func(entry *protocol.IndexerSet) { entry.Merge.Repos[0].RefsSha256 = nil },
+		"a short form's":     func(entry *protocol.IndexerSet) { entry.Merge.Repos[0].GroupFormSha256 = digest[1:] },
+		"too many repos": func(entry *protocol.IndexerSet) {
+			entry.Merge.Repos = nil
+			for i := range ConfigHostedMergeRepoMaxCount + 1 {
+				entry.Merge.Repos = append(entry.Merge.Repos, repo(i))
+			}
+		},
+		"a store's bit": func(entry *protocol.IndexerSet) { entry.Store = true },
+		"services":      func(entry *protocol.IndexerSet) { entry.SealedServices = []byte("services") },
 		"network scope": func(entry *protocol.IndexerSet) {
 			entry.Scope, entry.SealedServices = protocol.IndexerScope_INDEXER_SCOPE_NETWORK, []byte("services")
 		},
@@ -119,6 +136,7 @@ func TestHostedMergeEntryOutOfForm(t *testing.T) {
 		},
 	} {
 		entry := net.hostedMergeSet(laptop, "laptop", one, two)
+		entry.Merge.Repos = []*protocol.HostedMergeRepo{repo(1), repo(2)}
 		change(entry)
 		if verdict := net.post(laptop, bridge.SignedType_SIGNED_INDEXER_SET, entry); verdict.Accepted() {
 			t.Errorf("%s was taken", name)
@@ -227,7 +245,10 @@ func TestHostedMergeEntrySurvivesABaseUnchanged(t *testing.T) {
 	net := newTestConfigNet(t)
 	laptop := net.designated("laptop")
 	old := net.device("an old phone", net.ownerMemberId)
-	net.mustPost(laptop, bridge.SignedType_SIGNED_INDEXER_SET, net.hostedMergeSet(laptop, "laptop", old))
+	entry := net.hostedMergeSet(laptop, "laptop", old)
+	digest, otherDigest := sha256.Sum256([]byte("a digest")), sha256.Sum256([]byte("another digest"))
+	entry.Merge.Repos = []*protocol.HostedMergeRepo{{RepoId: testConfigId("a repo").Bytes(), RefsSha256: digest[:], GroupFormSha256: digest[:]}}
+	net.mustPost(laptop, bridge.SignedType_SIGNED_INDEXER_SET, entry)
 	state := net.log.State()
 	held, err := net.log.foldRows(state, &bridge.ProjectionHeader{FoldedThrough: net.n})
 	if err != nil {
@@ -241,6 +262,13 @@ func TestHostedMergeEntrySurvivesABaseUnchanged(t *testing.T) {
 		"another device":    func(rows *bridge.ProjectionRows) { rows.HostedMerges[0].SidecarId = net.owner.sidecarId.Bytes() },
 		"another key":       func(rows *bridge.ProjectionRows) { rows.HostedMerges[0].Writers[0].IdentityKeySha256[0] ^= 1 },
 		"a writer left out": func(rows *bridge.ProjectionRows) { rows.HostedMerges[0].Writers = nil },
+		// as a program that doesn't know the repos folds them
+		"the repos left out": func(rows *bridge.ProjectionRows) { rows.HostedMerges[0].Repos = nil },
+		"another repo": func(rows *bridge.ProjectionRows) {
+			rows.HostedMerges[0].Repos[0].RepoId = testConfigId("another repo").Bytes()
+		},
+		"other refs":   func(rows *bridge.ProjectionRows) { rows.HostedMerges[0].Repos[0].RefsSha256 = otherDigest[:] },
+		"another form": func(rows *bridge.ProjectionRows) { rows.HostedMerges[0].Repos[0].GroupFormSha256 = otherDigest[:] },
 		"ended": func(rows *bridge.ProjectionRows) {
 			rows.HostedMerges[0].EndedAt, rows.HostedMerges[0].EndedBy = net.n, laptop.sidecarId.Bytes()
 		},

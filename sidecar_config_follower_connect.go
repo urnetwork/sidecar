@@ -87,7 +87,7 @@ func (self *MemberReplica) installRecovery(group *GkmGroupClient) {
 }
 
 // Readies what runs the enrolled device’s record writer, resumes pending erasures and keeps the member's vault made with
-// its client generation, and answers what starts it. The vault's keeper is made here, before the writer is bound to the
+// its client generation, and answers what starts it, the team's directory with it. The vault's keeper is made here, before the writer is bound to the
 // network: bound first, it could seal for a vault that nobody finished.
 func (self *SidecarConfigFollower) attachRecord(record *SidecarRecord, config *ConfigClient, evs *EvsClient) (func() (func(), error), error) {
 	vault, err := newRecordVaultMember(record, config, evs, func(ctx context.Context) error {
@@ -101,6 +101,19 @@ func (self *SidecarConfigFollower) attachRecord(record *SidecarRecord, config *C
 	return func() (func(), error) {
 		component := NewRecordComponent(record).(*recordComponent)
 		component.vault = vault
-		return self.sidecar.AddComponent(component)
+		removeRecord, err := self.sidecar.AddComponent(component)
+		if err != nil || !self.args.HostApprovals {
+			return removeRecord, err
+		}
+		// the team's directory acts for its person, as the gate does, so a host with none reads it alone
+		removeDirectory, err := self.hostDirectory(record, config, evs)
+		if err != nil {
+			removeRecord()
+			return nil, err
+		}
+		return func() {
+			removeDirectory()
+			removeRecord()
+		}, nil
 	}, nil
 }

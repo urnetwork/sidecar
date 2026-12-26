@@ -314,7 +314,9 @@ func (self *goAppSidecarMember) open(state *ConfigState) error {
 	settings.CacheByteCount = self.network.settings.JoinCacheByteCount
 	if self.evs, err = NewEvsClient(&EvsClientArgs{NetworkId: networkId, EvsUrl: evs.Url, Transport: evs.Transport, ServiceToken: evs.Token,
 		ForgetServiceToken: evs.ForgetToken, PeerAuthenticated: evs.PeerAuthenticated, Sign: self.sign,
-		Identity: func() *SidecarIdentity { return self.identity.clone() }, Gkm: &goAppKeys{gkmRefusingClient: gkmRefusingClient{}, member: self}, Store: store,
+		// this member's own instance is memory alone
+		TemporaryDirectory: sidecar.instance.temporaryDirectory(),
+		Identity:           func() *SidecarIdentity { return self.identity.clone() }, Gkm: &goAppKeys{gkmRefusingClient: gkmRefusingClient{}, member: self}, Store: store,
 		Config: func() GkmAuthView {
 			if _, state, _, err := self.network.delegations.log(); err == nil {
 				return state

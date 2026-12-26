@@ -63,6 +63,9 @@ type DaemonCall struct {
 	// The ur that sent the call confirmed it on /dev/tty or in an app's UI (D-CORE-13). Only control mode sets it;
 	// any same-uid process can forge it (owner decision 47).
 	Confirmed bool
+	// The person's other device sent it over a management link (Sidecar.answerNames), so Confirmed says that they opened
+	// the link and not that they confirmed this call.
+	linked bool
 	// Closed once the session's caller is gone: its connection ended or failed, or it sent a line past the request
 	// bound. The handler's context does not end with it, so a call a caller left still finishes as before; a long
 	// poll ends its wait on it (daemon_events.go). Nil, which never closes, for a call no session reader watches.
@@ -292,6 +295,10 @@ func (self *Daemon) dispatch(line []byte, session *daemonSession, run func(handl
 	call.Agent = agent
 	handled = true
 	var sign *agentSign
+	var start *SidecarStart
+	if call.Sidecar != nil {
+		start = call.Sidecar.StartOf()
+	}
 	result, err, timedOut := run(func(ctx context.Context) (any, error) {
 		defer self.endParams(call.Params)
 		peerCtx := withDaemonPeer(ctx, hello)
@@ -313,7 +320,7 @@ func (self *Daemon) dispatch(line []byte, session *daemonSession, run func(handl
 		if response != nil {
 			failure := err
 			if call.Sidecar != nil {
-				failure = call.Sidecar.StorageFailure(err)
+				failure = start.Failure(call.Sidecar.StorageFailure(err))
 			}
 			response.Error.Data = newDaemonRpcErrorData(failure)
 			if sign != nil {

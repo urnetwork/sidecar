@@ -30,6 +30,16 @@ func PageDeviceAdmission(state *ConfigState, identity *SidecarIdentity, ephemera
 	return own
 }
 
+// PageDeviceAdmission of a page that is a full device of its member, nil for every other: a page that only reads, a
+// burner, and an admission with any bit but a browser's own mark. What a page does as its member's device asks this.
+func pageMemberAdmission(state *ConfigState, identity *SidecarIdentity) *AclSidecar {
+	own := PageDeviceAdmission(state, identity, false)
+	if own == nil || !PageMemberCapabilities(own.Row.GetCapabilities()) {
+		return nil
+	}
+	return own
+}
+
 // Opens the browser's replica with the same confirmed config writer as a native
 // host. The staged page host selects this only on the full member leg.
 func (self *Sidecar) OpenFullPageMemberReplica(ctx context.Context) (*MemberReplica, error) {
@@ -64,7 +74,7 @@ func (self *MemberReplica) pageMemberStanding() error {
 		return ErrSidecarActNoAuthority
 	}
 	row := state.SidecarRow(identity.SidecarId)
-	if row == nil || row.GetCapabilities() != 0 {
+	if row == nil || !PageMemberCapabilities(row.GetCapabilities()) {
 		return ErrSidecarApprovalNotEligible
 	}
 	own := PageDeviceAdmission(state, identity, false)

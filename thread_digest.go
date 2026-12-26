@@ -43,6 +43,8 @@ type threadReminders struct {
 	local     threadFoldersLocal
 	changed   chan struct{}
 	wake      func()
+	// the checks that failed one after another, which only the monitor counts
+	failedCount int
 }
 
 // Decode only after consuming all authenticated bytes. A missing setting is off.
@@ -195,43 +197,65 @@ func threadDigestChanges(versions []*ThreadVersion, settings *ThreadSettings, pr
 	return digest
 }
 
+// When a check that failed at now is tried again.
+func (self *threadReminders) retry(now time.Time, settings *ThreadSettings) time.Time {
+	delay := settings.DigestRetryDelay
+	for i := 0; i < self.failedCount && 0 < delay && delay < settings.FolderInterval; i++ {
+		delay *= 2
+	}
+	self.failedCount++
+	if delay <= 0 {
+		delay = settings.FolderInterval
+	}
+	return now.Add(min(delay, settings.FolderInterval))
+}
+
 // A disabled schedule has no timer or vault read. Never advance a failed or partial reading.
 func (self *threadReminders) poll(ctx context.Context, store HarnessThreads) time.Time {
+	next, ok := self.check(ctx, store)
+	if !ok {
+		return self.retry(store.Now(), store.Settings())
+	}
+	self.failedCount = 0
+	return next
+}
+
+// One check, and when the next is due: zero for none. ok is false where it could not be made.
+func (self *threadReminders) check(ctx context.Context, store HarnessThreads) (next time.Time, ok bool) {
 	self.stateLock.Lock()
 	state, err := self.load()
 	self.stateLock.Unlock()
 	now := store.Now()
-	retry := now.Add(store.Settings().FolderInterval)
 	if err != nil {
-		return retry
+		return time.Time{}, false
 	}
 	if state.Weekly == nil {
-		return time.Time{}
+		return time.Time{}, true
 	}
 	previous := time.UnixMilli(state.CheckedMillis).In(now.Location())
 	due := state.Weekly.next(previous)
 	if now.Before(due) {
-		return due
+		return due, true
 	}
 	versions, err := store.List(ctx)
 	if err != nil {
-		return retry
+		return time.Time{}, false
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	current, err := self.load()
 	if err != nil || current.Weekly == nil || *current.Weekly != *state.Weekly || current.CheckedMillis != state.CheckedMillis {
-		return retry
+		return time.Time{}, false
 	}
 	current.Pending = threadDigestChanges(versions, store.Settings(), previous, now)
 	current.CheckedMillis = now.UnixMilli()
 	if err := self.save(current); err != nil {
-		return retry
+		return time.Time{}, false
 	}
 	if current.Pending != nil && self.wake != nil {
 		self.wake()
 	}
-	return current.Weekly.next(now)
+	return current.Weekly.next(now), true
 }
 
 // Resolve notice ids against this member's live review. Ignore resolved work and changed waiting states.

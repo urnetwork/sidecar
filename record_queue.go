@@ -344,9 +344,10 @@ func (self *evsQueue) rebuildRecord(
 			return nil, err
 		}
 		replacement.PushId = pushId
-		if plan.Deposit {
+		switch {
+		case plan.Deposit:
 			replacement.DepositId = placeId
-		} else {
+		case 0 < len(plan.Entries):
 			replacement.SlotId = placeId
 			if record.Record.Recount {
 				counter, err := RecordStreamCounter(ctx, writer.boundStreams(), plan.LogId, writer.sidecarId)
@@ -378,6 +379,7 @@ func (self *evsQueue) rebuildRecord(
 				}
 			}
 		}
+		// a push of bodies alone has no slot, and its bodies stand where their headers do
 		if err := writer.installPlan(&replacement); err != nil {
 			return nil, err
 		}

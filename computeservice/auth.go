@@ -147,6 +147,8 @@ type ComputeAdmissionCheck func(request *ComputeRequest) *ComputeRefusal
 type computeNamedAdmissionCheck struct {
 	name  string
 	check ComputeAdmissionCheck
+	// it judges the request's address, which a network alone has none of (sales_answer.go)
+	address bool
 }
 
 // The checks areas registered, in registration order.
@@ -155,7 +157,18 @@ var computeAdmissionChecks = []*computeNamedAdmissionCheck{}
 // Registers a check every admission route runs, from an area's file at init. An empty name, a name taken and a nil
 // check panic.
 func registerComputeAdmissionCheck(name string, check ComputeAdmissionCheck) {
-	if name == "" || check == nil {
+	registerComputeNamedAdmissionCheck(&computeNamedAdmissionCheck{name: name, check: check})
+}
+
+// Registers a check as registerComputeAdmissionCheck does, one that judges the address a request came from.
+func registerComputeAddressAdmissionCheck(name string, check ComputeAdmissionCheck) {
+	registerComputeNamedAdmissionCheck(&computeNamedAdmissionCheck{name: name, check: check, address: true})
+}
+
+// See registerComputeAdmissionCheck.
+func registerComputeNamedAdmissionCheck(named *computeNamedAdmissionCheck) {
+	name := named.name
+	if name == "" || named.check == nil {
 		panic(errors.New("a compute admission check needs a name and a function"))
 	}
 	for _, registered := range computeAdmissionChecks {
@@ -163,7 +176,7 @@ func registerComputeAdmissionCheck(name string, check ComputeAdmissionCheck) {
 			panic(fmt.Errorf("compute admission check %q registered twice", name))
 		}
 	}
-	computeAdmissionChecks = append(computeAdmissionChecks, &computeNamedAdmissionCheck{name: name, check: check})
+	computeAdmissionChecks = append(computeAdmissionChecks, named)
 }
 
 // The gate an area registered, nil until one does.

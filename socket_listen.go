@@ -1281,6 +1281,9 @@ func (self *SocketComponent) listenAs(ctx context.Context, address *SocketAddres
 	if err != nil {
 		return nil, err
 	}
+	if err := self.settings.Names.checkListen(name); err != nil {
+		return nil, err
+	}
 	switch namespace {
 	case SocketNamespaceApplication, SocketNamespaceTls, SocketNamespaceSmtp:
 	case SocketNamespaceShare:

@@ -254,10 +254,12 @@ func TestBridgeShareSignerRenewerMakesNoPassAfterItsContextEnds(t *testing.T) {
 		clock := newTlsWaitEndingClock(t, holder.world.clock.Now(), settings.RenewInterval)
 		passCount := &atomic.Int64{}
 		renewer, err := NewBridgeShareSignerRenewer(&BridgeShareSignerRenewerArgs{
-			Keyring:    holder.keys.keyring,
-			Config:     testBridgeFileConfig{net: holder.world.net},
-			Heads:      holder.world.heads,
-			HeadWriter: func() BridgeHeadWriter { return testBridgeShareHolderWriter{holder: holder} },
+			Keyring:   holder.keys.keyring,
+			Config:    testBridgeFileConfig{net: holder.world.net},
+			Heads:     holder.world.heads,
+			Writer:    func() BridgeShareSignerWriter { return testBridgeShareHolderWriter{holder: holder} },
+			CatchUp:   holder.catchUp,
+			Renewable: holder.renewable,
 			// each pass reads the generation first, once for a share that is not due
 			Generation: func(ctx context.Context) (uint64, error) {
 				passCount.Add(1)

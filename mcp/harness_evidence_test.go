@@ -44,6 +44,8 @@ func (self *fakeHarnessStates) IdentityKey(sidecarId sidecar.Id) []byte {
 func (self *fakeHarnessStates) ApprovalCapable(sidecarId sidecar.Id, memberId sidecar.Id) bool {
 	return sidecarId == self.requester && memberId == self.member
 }
+func (self *fakeHarnessStates) Browser(sidecarId sidecar.Id) bool { return false }
+
 func (self *fakeHarnessStates) PresenceKey(keyId []byte, memberId sidecar.Id) *bridge.KeyRow {
 	return nil
 }

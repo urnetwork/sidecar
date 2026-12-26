@@ -31,8 +31,9 @@ import (
 
 // Gives the storage's moves the mover of teams.
 func init() {
-	// it holds a store open, so with it ur.io's page would have the whole storage service in its program, which opens none
-	if !sidecarEnrolledPageLeg {
+	// it holds a store open, so with it ur.io's page would have the whole storage service in its program, which opens none.
+	// Its other program has both (sidecar_page_whole_leg.go)
+	if !sidecarEnrolledPageLeg || sidecarPageWholeLeg {
 		newStorageTeamMover = makeStorageTeamMover
 	}
 }
@@ -55,6 +56,8 @@ type storageTeamMover struct {
 	sidecar *Sidecar
 	// which of these clients run an app that reads the hosted designation; a seam for tests
 	readsDesignation func(ctx context.Context, clientIds []Id) map[Id]bool
+	// this device's way to the network's log after it gave its own store over, nil for none under way
+	change *storageFollowerChange
 }
 
 var _ StorageTeamMover = (*storageTeamMover)(nil)

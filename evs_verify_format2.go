@@ -211,8 +211,12 @@ func (self *EvsVerifier) versioningContext(statement *EvsStatement, repoId Id, r
 	if err != nil {
 		return nil, err
 	}
-	state, err := newest.At(push.GetAuth())
-	unjudged := errors.Is(err, ErrGkmAuthNotRetained)
+	// nor is a merged one's, which lies in the log that its store left (storage_migrate_boundary.go)
+	state, unjudged := newest, statement.movedUnjudged
+	if !unjudged {
+		state, err = newest.At(push.GetAuth())
+		unjudged = errors.Is(err, ErrGkmAuthNotRetained)
+	}
 	switch {
 	case unjudged:
 		state = newest

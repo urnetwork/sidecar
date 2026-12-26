@@ -184,9 +184,11 @@ type ComputeEngine struct {
 	serviceLog      ComputeServiceLog
 	approvalGate    ComputeApprovalGate
 	admissionChecks []ComputeAdmissionCheck
-	metrics         *computeMetrics
-	routes          []*ComputeRoute
-	handler         http.Handler
+	// the admission checks a network alone answers: all but those of a request's address
+	networkChecks []ComputeAdmissionCheck
+	metrics       *computeMetrics
+	routes        []*ComputeRoute
+	handler       http.Handler
 	// the provider adapters this deployment enables, and their gating (provider_registry.go)
 	providers     *ComputeProviderRegistry
 	chutesBalance *ComputeProviderBalanceJob
@@ -234,10 +236,15 @@ func NewComputeEngine(ctx context.Context, host *sidecar.ServiceHost, settings *
 		approvalGate = computeApprovalGate
 	}
 	admissionChecks := []ComputeAdmissionCheck{}
+	networkChecks := []ComputeAdmissionCheck{}
 	for _, registered := range computeAdmissionChecks {
 		admissionChecks = append(admissionChecks, registered.check)
+		if !registered.address {
+			networkChecks = append(networkChecks, registered.check)
+		}
 	}
 	admissionChecks = append(admissionChecks, deps.testAdmissionChecks...)
+	networkChecks = append(networkChecks, deps.testAdmissionChecks...)
 	handlers := registeredComputeRouteHandlers()
 	if deps.testHandlers != nil {
 		handlers = deps.testHandlers
@@ -257,6 +264,7 @@ func NewComputeEngine(ctx context.Context, host *sidecar.ServiceHost, settings *
 		serviceLog:      serviceLog,
 		approvalGate:    approvalGate,
 		admissionChecks: admissionChecks,
+		networkChecks:   networkChecks,
 		metrics:         newComputeMetrics(host.Metrics),
 		routes:          computeRoutes(handlers),
 		inFlightCount:   sidecar.NewMonitorValue(0),
@@ -599,22 +607,27 @@ func (self *ComputeEngine) authenticate(request *ComputeRequest) bool {
 
 // Step 3: §19.11's compute gate. false once it has answered the refusal.
 func (self *ComputeEngine) checkGate(request *ComputeRequest) bool {
-	gates := self.host.GatesOrClosed()
-	gate := gates.Service(sidecar.ServiceGateCompute)
-	open := gate.Enabled()
-	if request.Caller != nil {
-		open = gate.Admits(request.Caller.Principal.NetworkId)
-	}
-	if open && request.route.Write() {
-		open = gate.Writes()
-	}
-	if open {
+	if self.gateOpen(request.route, request.Caller) {
 		return true
 	}
+	gates := self.host.GatesOrClosed()
 	self.metrics.gateClosed.Add(1, request.route.Name)
 	// a closed gate is asked again at the interval the host rereads it (§19.11)
 	request.Refuse(&ComputeRefusal{Code: ComputeRefusalUnavailable, RetryAfter: gates.RetryAfter()})
 	return false
+}
+
+// Whether §19.11's compute gate lets caller, nil for a route that takes none, through to route now.
+func (self *ComputeEngine) gateOpen(route *ComputeRoute, caller *ComputeCaller) bool {
+	gate := self.host.GatesOrClosed().Service(sidecar.ServiceGateCompute)
+	open := gate.Enabled()
+	if caller != nil {
+		open = gate.Admits(caller.Principal.NetworkId)
+	}
+	if open && route.Write() {
+		open = gate.Writes()
+	}
+	return open
 }
 
 // Notes a fault the design says alarms.
