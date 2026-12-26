@@ -209,3 +209,56 @@ func TestHarnessSummaryListsRecordedWork(t *testing.T) {
 		t.Fatalf("no calls listed %q", section)
 	}
 }
+
+// PAR-10. The summary a model wrote need not name what the run did, so the context after a compaction lists it, and so
+// does the one after a summary prepared ahead of its turn.
+func TestHarnessCompactionsListRecordedWork(t *testing.T) {
+	for _, prepared := range []bool{false, true} {
+		entry := testInferRemoteEntry("engy", "glm-5.2", ComputeLabelA1, InferEffortHigh)
+		entry.ContextWindow = 32768
+		router := newHarnessScriptedRouter(t, entry)
+		world := newHarnessTestWorld(t, router, nil, nil)
+		agent := world.agent(t, nil).(*harnessAgent)
+		now := world.clock.Now().UnixMilli()
+		call := &HarnessPiMessage{}
+		if err := json.Unmarshal([]byte(`{"role":"assistant","content":[{"type":"toolCall","id":"1","name":"write","arguments":{"path":"out.md"}}]}`), call); err != nil {
+			t.Fatal(err)
+		}
+		add := func(messages ...*HarnessPiMessage) {
+			t.Helper()
+			for _, message := range messages {
+				if _, err := agent.journalMessage(t.Context(), message, false, ""); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		newest := NewHarnessPiUserMessage(strings.Repeat("B", 20000), nil, now)
+		add(NewHarnessPiUserMessage("Write it.", nil, now), call, NewHarnessPiToolResultMessage("1", "write", []*HarnessPiBlock{NewHarnessPiTextBlock("Saved.")}, nil, false, now),
+			NewHarnessPiUserMessage(strings.Repeat("A", 84000), nil, now))
+		router.script(harnessTextCall("Saved earlier work"), harnessTextCall("Done."))
+		if prepared {
+			if err := agent.compactIfDue(t.Context()); err != nil || agent.ahead == nil {
+				t.Fatalf("no summary is prepared: %v", err)
+			}
+			<-agent.ahead.done
+			add(newest)
+			if err := agent.compactIfDue(t.Context()); err != nil || agent.ahead != nil {
+				t.Fatalf("the prepared summary is not used: %v", err)
+			}
+		} else {
+			add(newest)
+			if err := agent.Compact(t.Context(), ""); err != nil {
+				t.Fatal(err)
+			}
+		}
+		harnessPromptIdle(t, agent, "Go on.")
+		sent := router.made()
+		read := strings.Builder{}
+		for _, message := range sent[len(sent)-1].Messages {
+			read.WriteString(message.Text())
+		}
+		if len(sent) != 2 || !strings.Contains(read.String(), "Saved earlier work") || !strings.Contains(read.String(), "write out.md") {
+			t.Fatalf("prepared %t: after %d calls the model reads no list of the work", prepared, len(sent))
+		}
+	}
+}

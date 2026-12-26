@@ -126,6 +126,37 @@ func testHarnessReviewDeliveryCheck(t *testing.T, replies []string, failed bool)
 	}
 }
 
+// A check whose answer the provider counted while the broker was away is no free one: it costs its worst case.
+func TestHarnessReviewCostsItsWorstCaseWithoutACharge(t *testing.T) {
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	agent := world.agent(t, &HarnessAgentSpec{Budget: &HarnessBudget{Id: NewId(), RunNanoUsd: 3 * harnessRunBudgetTestWorstCase}}).(*harnessAgent)
+	selection, err := agent.harness.modelEntry(t.Context(), agent.currentModel())
+	if err != nil {
+		t.Fatal(err)
+	}
+	budget, err := agent.reserveReview(selection)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer budget.close()
+	agent.startAmplifier()
+	state := &harnessDeliveryReviewer{agent: agent, model: selection, budget: budget,
+		dispatch: func(_ context.Context, _ *InferRequest, _ *InferCatalogResolution, receive func(*InferEvent)) error {
+			receive(&InferEvent{Kind: InferEventText, Text: `{"pass":true,"severity":"none","criteria":["Correct?"],"reasons":[]}`})
+			receive(&InferEvent{Kind: InferEventUsage, Usage: &InferUsage{InputTokens: 12, OutputTokens: 3, chargeUnknown: true}})
+			receive(&InferEvent{Kind: InferEventEnd})
+			return nil
+		}}
+	state.task.Task.Request = "answer the question"
+	messages := []*HarnessPiMessage{}
+	if retry, end := state.delivery(t.Context(), "the answer", nil, &messages); retry || end != nil || state.last == nil {
+		t.Fatalf("retry=%t end=%v last=%+v", retry, end, state.last)
+	}
+	if budget.worst == 0 || state.last.Cost != budget.worst || budget.cost != budget.worst {
+		t.Fatalf("the check reads %d and its budget %d, want the worst case %d", state.last.Cost, budget.cost, budget.worst)
+	}
+}
+
 // A foreground transition releases the idle holds. An old pointer may
 // not dispatch, and a consumed check is never bought a second time.
 func TestHarnessReviewResumeBudget(t *testing.T) {

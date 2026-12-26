@@ -212,7 +212,30 @@ func (self *Sidecar) forgetEndedNetwork(ctx context.Context, networkId Id) error
 			return ctx.Err()
 		}
 	}
+	if err := self.awaitNetworkLeft(ctx); err != nil {
+		return err
+	}
 	return self.instance.forgetNetwork(networkId)
+}
+
+// Waits until the run loop has moved the Sidecar off the network that a logout took away. The pass that ends the generation
+// does so after it, and until then the status names a device that is gone, and the person's next enrollment is refused as a
+// second one. A Sidecar whose loop has ended moves no more.
+func (self *Sidecar) awaitNetworkLeft(ctx context.Context) error {
+	for self.done != nil {
+		state, changed := self.state.Get()
+		if state != SidecarStateOnline && state != SidecarStateOffline {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-self.done:
+			return nil
+		case <-changed:
+		}
+	}
+	return nil
 }
 
 // Gives the Sidecar back the network of a logout that ended before its wipe, its caller's time over or a file refused:

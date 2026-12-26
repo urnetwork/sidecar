@@ -320,6 +320,9 @@ func TestCloudDaemonCreateEnclaveToAdmissionAndSettings(t *testing.T) {
 			record.SidecarId == nil || *record.SidecarId != world.enrolled.SidecarId || world.adapter.count("create") != 1 {
 			t.Fatalf("%s: the first call: %+v, %+v", role, created, record)
 		}
+		if created.Label != ComputeLabelA1 || created.Holder != "Google Cloud" {
+			t.Errorf("%s: verified, the create answers the label %q by %q", role, created.Label, created.Holder)
+		}
 		bootstrap, err := ParseEnclaveBootstrap(record.Bootstrap, DefaultEnclaveFormatSettings())
 		if err != nil {
 			t.Fatal(err)
@@ -391,6 +394,9 @@ func TestCloudDaemonCreateEnclaveToAdmissionAndSettings(t *testing.T) {
 		if rpcErr := world.rpc.call(t, DaemonModeControl, DaemonMethodCloudStatus, &DaemonCloudStackParams{StackId: record.StackId}, false, status); rpcErr != nil ||
 			status.Record.Step != CloudStepDesignate || status.Vm == nil || status.Vm.State != "running" {
 			t.Fatalf("%s: cloud.status: %+v, %+v", role, status, rpcErr)
+		}
+		if status.Label != ComputeLabelA1 || status.Holder != "Google Cloud" {
+			t.Errorf("%s: the stack's card says %q by %q", role, status.Label, status.Holder)
 		}
 		for _, path := range world.transport.calledPaths() {
 			if strings.Contains(path, "/compute") {

@@ -525,3 +525,50 @@ func TestEvsMountsOpenPastOneThatDoesNot(t *testing.T) {
 		}
 	}
 }
+
+// Git copies its template into a repository it makes, sample hooks that everybody may read among it. A mount's
+// repository lies in <state> and takes none of it.
+func TestEvsMountTakesNothingOfGitsTemplate(t *testing.T) {
+	system := evsTestGitRunner(t)
+	scratch := t.TempDir()
+	template := filepath.Join(scratch, "template")
+	if err := os.MkdirAll(filepath.Join(template, "hooks"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(template, "hooks", "pre-commit.sample"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitPath := filepath.Join(scratch, "git")
+	script := "#!/bin/sh\nGIT_TEMPLATE_DIR='" + template + "' exec '" + system.Path() + "' \"$@\"\n"
+	if err := os.WriteFile(gitPath, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	git, err := NewEvsGitRunner(t.Context(), gitPath, t.TempDir(), DefaultEvsSettings(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// this git copies the template into a repository made with no word of it
+	plain := filepath.Join(scratch, "plain")
+	if _, err := git.Run(t.Context(), "", "init", "--bare", "--quiet", plain); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(plain, "hooks", "pre-commit.sample")); err != nil {
+		t.Fatalf("the template is not taken where nothing is said of it: %v", err)
+	}
+	client := newEvsTestClient(t, http.NotFoundHandler(), newEvsTestStore(t)).client
+	if _, err := NewEvsMounts(client, t.TempDir(), git); err != nil {
+		t.Fatal(err)
+	}
+	info, err := client.Repo(evsTestId("a mount with no template")).Mount(t.Context(), &EvsMountArgs{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := filepath.WalkDir(info.BareDir, func(path string, entry fs.DirEntry, err error) error {
+		if err == nil && strings.HasSuffix(entry.Name(), ".sample") {
+			t.Errorf("the mount took %s of git's template", path)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}

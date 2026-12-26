@@ -10,6 +10,7 @@ package sidecar_test
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -184,5 +185,29 @@ func TestCalendarGraphReminder(t *testing.T) {
 	two.Reminders = []int{10, 60}
 	if _, err := client.Add(ctx, two, nil); sidecar.CalendarErrorCodeOf(err) != sidecar.CalendarCodeInvalidEvent || len(fake.Writes()) != len(writes) {
 		t.Errorf("two reminders: %v, %d writes", err, len(fake.Writes())-len(writes))
+	}
+}
+
+// Each guest goes to Microsoft as what they are: one who need not come stays optional, a room stays a room, and only a
+// guest nobody marked is required.
+func TestCalendarGraphGuestsKeepTheirKinds(t *testing.T) {
+	fake, client, clock, _ := newTestCalendarGraph(t)
+	event := testCalendarGoogleEvent(t, clock, 0)
+	event.Attendees = []*sidecar.CalendarAttendee{{Address: "bo@calendar.example"}, {Address: "cy@calendar.example", Role: "OPT-PARTICIPANT"},
+		{Address: "harbour@calendar.example", Kind: "resource"}}
+	if _, err := client.Add(t.Context(), event, nil); err != nil {
+		t.Fatal(err)
+	}
+	writes := fake.Writes()
+	sent := struct {
+		Attendees []struct {
+			Type string `json:"type"`
+		} `json:"attendees"`
+	}{}
+	if err := json.Unmarshal(writes[len(writes)-1].Body, &sent); err != nil {
+		t.Fatal(err)
+	}
+	if len(sent.Attendees) != 3 || sent.Attendees[0].Type != "required" || sent.Attendees[1].Type != "optional" || sent.Attendees[2].Type != "resource" {
+		t.Fatalf("the guests sent: %+v", sent.Attendees)
 	}
 }
