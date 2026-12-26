@@ -3,6 +3,7 @@
 //	ur account                 the pages of ur.io for the profile, the sessions, API keys and a site's charges
 //	ur account name            GET /network/user: the account's name
 //	ur account name <name>     POST /network/user/update, after a yes on the terminal
+//	ur account delete          the account goes for good (cmd_account_delete.go)
 //
 // The server takes these acts only from a person's own sign-in, which ur asks for on the terminal and keeps for the one
 // command alone (person_sign_in.go).
@@ -30,17 +31,20 @@ var urAccountPages = []*urAccountPage{
 	{does: "where you are signed in", at: "https://ur.io/app/account/sessions"},
 	{does: "API keys", at: "https://ur.io/app/account/api-keys"},
 	{does: "sites you signed in to, and stopping a charge", at: "https://ur.io/app/account/connected-apps"},
-	{does: "delete the account", at: "https://ur.io/app/account/settings"},
+	{does: "delete the account", at: "ur account delete"},
 }
 
 func init() {
 	registerUrCommand(&urCommand{
 		name: "account",
 		usage: `  ur account
-  ur account name [<name>]`,
-		summary: "your account's name, and the ur.io pages for your profile, sessions, API keys, a site's charges and deleting the account",
+  ur account name [<name>]
+  ur account delete`,
+		summary: "your account's name, deleting the account, and the ur.io pages for your profile, sessions, API keys and a site's charges",
 		run: func(ctx context.Context, cli *urCli, options docopt.Opts) error {
 			switch {
+			case urOptionBool(options, "delete"):
+				return runUrAccountDelete(ctx, cli)
 			case urOptionBool(options, "name"):
 				return runUrAccountName(ctx, cli, urOptionString(options, "<name>"))
 			}
