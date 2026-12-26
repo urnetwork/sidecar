@@ -113,6 +113,33 @@ func TestAFollowersHostHasTheGateWithItsAuthority(t *testing.T) {
 	}
 }
 
+// With the gate come the lookups of the network's zone, from its own client, so a write there that a person approved can
+// be spent; with it they go. A device with no such client asks for none.
+func TestAFollowersHostLooksUpWritesToItsZone(t *testing.T) {
+	kinds := []SidecarActionKind{SidecarActionDnsSet, SidecarActionDnsDelete}
+	owner, follower, engine, config := newTestApprovalHost(t)
+	remove, _ := follower.hostApprovals(engine, config, func() {})
+	for _, kind := range kinds {
+		if err := owner.OutwardActionReady(kind); !errors.Is(err, ErrApprovalNoLookup) {
+			t.Fatalf("with no client, kind %d: %v", kind, err)
+		}
+	}
+	remove()
+	owner.sidecarApi = newTestSidecarApi(t, answerWith(503, `{}`))
+	remove, _ = follower.hostApprovals(engine, config, func() {})
+	for _, kind := range kinds {
+		if err := owner.OutwardActionReady(kind); err != nil {
+			t.Fatalf("kind %d: %v", kind, err)
+		}
+	}
+	remove()
+	for _, kind := range kinds {
+		if owner.effectLookup(kind) != nil {
+			t.Fatalf("kind %d is still looked up", kind)
+		}
+	}
+}
+
 // A gate that the host installed itself is kept, over the follower's coming and going.
 func TestAFollowersHostKeepsAGateThatStands(t *testing.T) {
 	owner, follower, engine, config := newTestApprovalHost(t)
