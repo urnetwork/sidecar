@@ -114,6 +114,7 @@ func printUrStatus(cli *urCli, reply *urStatusReply) {
 			fmt.Fprintf(out, "  version:  %s: %s\n", urNewerVersionNeeds, cli.newerVersionWay(reply))
 		}
 		printUrNetworkConfig(cli, &network)
+		printUrNetworkWitness(out, &network)
 		printUrNetworkStanding(out, &network)
 		printUrNoRecoveryCode(out, &network)
 		if network.kept != nil {
