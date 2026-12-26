@@ -1372,14 +1372,19 @@ func (self *MailClient) addGroupMember(ctx context.Context, group string, expect
 	return repos.addGroupMember(ctx, config, group, expectedGroupRepoId, memberId)
 }
 
-// The zone's row as the component last read it, each retiring alias whose tombstone time has come on the client's
-// clock left out, since from then on it names no network (§12.5): mail under it is refused then, with no pass between.
+// The zone's row as the component last read it. Before any was read it is the row the network's label table holds, which
+// api's label read feeds too (dns_label_refresh.go), so a device that can't reach the dns block still knows its own mail
+// domain. Each retiring alias whose tombstone time has come on the client's clock is left out, since from then on it names
+// no network (§12.5): mail under it is refused then, with no pass between.
 func (self *MailClient) networkRow() NetworkLabelRow {
 	row := func() NetworkLabelRow {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		return self.zoneRow
 	}()
+	if row.Label == "" {
+		row = self.sidecar.networkLabelTableRow()
+	}
 	return networkLabelRowAt(row, self.clock.Now())
 }
 

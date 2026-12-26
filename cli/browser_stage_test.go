@@ -3,6 +3,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/connect"
 	"github.com/urnetwork/sidecar"
@@ -82,6 +84,18 @@ func TestStagedBrowserMemberServices(t *testing.T) {
 	}
 	if err := record.PrepareDirectWrites(ctx); err != nil {
 		t.Fatal(err)
+	}
+	// evs tells the vault's maker a look later that the vault takes writes, and what it writes before then waits in its spool
+	for {
+		err := record.VaultReady()
+		if err == nil {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("the vault takes no captures: %v", err)
+		case <-time.After(100 * time.Millisecond):
+		}
 	}
 	note := "The first signed note in this browser fixture."
 	refs, err := record.Writer().Append(&sidecar.RecordDraft{Kind: sidecar.RecordKindNote, Source: sidecar.RecordSourceAgent, NoSession: true, Body: &protocol.CoordinationBody{Text: note}})

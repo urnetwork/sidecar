@@ -637,6 +637,29 @@ func (self *Sidecar) NetworkLabels() (*NetworkLabelTable, error) {
 	return labels, nil
 }
 
+// The network's row in its label table under the Sidecar's user root, the zero row while the table holds none or does not
+// open, and for no Sidecar. It carries what api's label answer or an earlier zone gave: the names, and no record of the zone.
+func (self *Sidecar) networkLabelTableRow() NetworkLabelRow {
+	if self == nil || self.settings == nil {
+		return NetworkLabelRow{}
+	}
+	root := canonicalNetworkLabelRoot(self.settings.UserRoot)
+	networkId := self.knownNetworkId()
+	if root == "" || networkId == nil {
+		return NetworkLabelRow{}
+	}
+	labels, err := self.NetworkLabels()
+	if err != nil {
+		return NetworkLabelRow{}
+	}
+	for _, row := range labels.Networks() {
+		if row.Root == root && row.NetworkId == *networkId {
+			return row
+		}
+	}
+	return NetworkLabelRow{}
+}
+
 // Attaches watch, whose last pass SidecarStatus reports as "zone watch degraded"; nil detaches it.
 func (self *Sidecar) SetDnsWatch(watch *DnsWatch) {
 	self.dns.stateLock.Lock()
