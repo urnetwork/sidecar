@@ -172,6 +172,50 @@ func TestMailDesktopSendsWhileHolderAway(t *testing.T) {
 	}
 }
 
+// The store moves whole to another holder while an away-send waits: its record still joins the entry's change there, and
+// still goes in place of the record that joined it before, so both reach the next holder in one push.
+func TestMailRecordJoinsItsEntryAcrossAWholeMove(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	client := writer.test.client
+	ctx := t.Context()
+	writer.commit(t, "notes/seed.txt", []byte("seed"))
+	effectKey := testMailOutboxEffectKey()
+	outbox, mailbox := newTestMailHolderOutbox(t, writer, newTestMailOutboxSigner(testMailId(0xd4)), effectKey)
+	writer.holder.goAway()
+	sendId := newMailOutboxSendId()
+	if queued, err := outbox.Queue(ctx, testMailOutboxQueueArgs(effectKey, testMailOutboxMessage(sendId))); err != nil || !queued.Created {
+		t.Fatalf("a queue away from the holder %+v: %v", queued, err)
+	}
+	updateTime := time.UnixMilli(testMailIngestPushMillis)
+	started := []*SmtpDomainOutcome{{Domain: "outside.example", Outcome: SmtpOutcomeQueued, UpdateTime: updateTime}}
+	sent := []*SmtpDomainOutcome{{Domain: "outside.example", Mode: SmtpModeBdat, Outcome: SmtpOutcomeSent, UpdateTime: updateTime, TlsLevel: SmtpTlsLevelDane}}
+	outboxPath, _ := MailOutboxPath(effectKey)
+	outcomePath, _ := MailOutcomePath(effectKey)
+
+	writer.holder.holderId = evsTestId("the next holder")
+	writer.hold(t)
+	for _, outcomes := range [][]*SmtpDomainOutcome{started, sent} {
+		if err := mailbox.WriteOutcomes(ctx, effectKey, outcomes); err != nil {
+			t.Fatalf("the record's write after the move: %v", err)
+		}
+		waiting, err := client.QueueWaiting(false)
+		if err != nil || len(waiting) != 1 || !slices.Equal(waiting[0].Paths, []string{outboxPath, outcomePath}) {
+			t.Fatalf("the waiting changes after the move %+v: %v", waiting, err)
+		}
+	}
+	writer.holder.comeBack()
+	pushes := writer.holder.pushCount()
+	if err := client.DeliverQueue(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if delivered := writer.holder.pushCount() - pushes; delivered != 1 {
+		t.Fatalf("the away-send reached the next holder in %d pushes", delivered)
+	}
+	if named, read, err := mailbox.ReadSendOutcomes(ctx, effectKey); err != nil || named != sendId || len(read) != 1 || *read[0] != *sent[0] {
+		t.Fatalf("or/ at the next holder: %s %+v, %v", named, read, err)
+	}
+}
+
 // The round row (see the file header): the join waits out a delivery round's hold on the entry's change.
 func TestMailOutboxRecordWaitsOutARoundHoldingItsEntry(t *testing.T) {
 	writer := newEvsQueueTestWriter(t)
