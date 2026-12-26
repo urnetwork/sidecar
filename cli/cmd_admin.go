@@ -33,6 +33,11 @@
 //	                                            authorization URL and the consent page carry, holds a commitment to
 //	                                            it alone; the secret follows once the person agreed
 //	                                            (sidecar.AdminCommandSecret)
+//	ur admin idp [list]|secret|remove|require   the Team's providers, a new client secret, a removal and whether the
+//	                                            Team takes its provider's sign-ins alone (cmd_admin_idp.go)
+//	ur admin idp readmit|repair                 somebody back in whom a removal left outside, and an Owner whom the
+//	                                            provider keeps out: the person's own sign-in in the terminal, no admin
+//	                                            token (cmd_admin_idp.go)
 //	ur admin domains add|verify|remove <domain> POST /network/domain-add, domain-verify, domain-remove
 //	ur admin domain-mail <domain>               the person's own sign-in in the terminal, no admin token: the domain's mail
 //	                                            host allowed, then its DNS records (cmd_admin_domain_mail.go)
@@ -149,9 +154,19 @@ var (
 		run:   runUrAdminScimChanges,
 	})
 	_ = registerUrAdminPart(&urAdminPart{
-		word:  "idp",
-		usage: []string{"  ur admin idp add --issuer=<issuer> --client-id=<client_id> [--client-auth=<client_auth>] [--device]"},
-		run:   runUrAdminIdp,
+		word: "idp",
+		usage: []string{
+			"  ur admin idp [list] [--device]",
+			"  ur admin idp add --issuer=<issuer> --client-id=<client_id> [--client-auth=<client_auth>] [--device]",
+			"  ur admin idp secret <idp_id> [--device]",
+			"  ur admin idp remove <idp_id> [--device]",
+			"  ur admin idp require (on|off) [--device]",
+			"  ur admin idp readmit <member> --network=<name>",
+			"  ur admin idp repair [--network=<name>]",
+			"  ur admin idp repair (secret|remove) [<idp_id>] [--network=<name>]",
+			"  ur admin idp repair require off [--network=<name>]",
+		},
+		run: runUrAdminIdp,
 	})
 	_ = registerUrAdminPart(&urAdminPart{
 		word: "domains",
@@ -726,8 +741,19 @@ const (
 	urAdminIdpClientAuthClientSecret  = "client_secret"
 )
 
-// ur admin idp add.
+// ur admin idp: add here, the rest in cmd_admin_idp.go.
 func runUrAdminIdp(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	switch {
+	case urOptionBool(options, "add"):
+	case urOptionBool(options, "repair"):
+		return runUrAdminIdpRepair(ctx, cli, options)
+	case urOptionBool(options, "readmit"):
+		return runUrAdminIdpReadmit(ctx, cli, options)
+	case urOptionBool(options, "secret"), urOptionBool(options, "remove"), urOptionBool(options, "require"):
+		return runUrAdminIdpChange(ctx, cli, options)
+	default:
+		return runUrAdminIdpList(ctx, cli, options)
+	}
 	issuer, _ := options.String("--issuer")
 	clientId, _ := options.String("--client-id")
 	clientAuth, _ := options.String("--client-auth")
