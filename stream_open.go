@@ -94,6 +94,9 @@ func (self *Subprotocol) OpenStream(ctx context.Context, clientId Id, request *S
 			if refusal := self.restrictedOpenRefusal(peerId, request.Restricted); refusal != nil {
 				return nil, helloSerial, refusal
 			}
+			if identity, _, ok := self.peerVerifiedIdentity(peerId); ok && self.peerSuspended(identity) {
+				return nil, helloSerial, &SubprotocolError{Code: protocol.ErrorCode_ERR_PERMISSION_DENIED, Message: "the peer is suspended"}
+			}
 		}
 		openCtx, cancelOpen := self.clockContextAt(ctx, deadline)
 		stopOnClose := context.AfterFunc(self.ctx, cancelOpen)

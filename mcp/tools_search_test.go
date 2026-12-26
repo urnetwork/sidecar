@@ -403,3 +403,20 @@ func FuzzSearchToolArguments(f *testing.F) {
 		}
 	})
 }
+
+// search's text says that a push made without an index may be missing, and names the tool and the command that open
+// such files.
+func TestMcpSearchTextNamesWhatTheIndexLacks(t *testing.T) {
+	for _, entry := range testMcpCatalogDocument(t).Tools {
+		if entry.Name != "search" {
+			continue
+		}
+		for _, words := range []string{"without an index may be missing", "evs_rg", "`ur rg`"} {
+			if !strings.Contains(entry.Description, words) {
+				t.Errorf("search's text lacks %q: %s", words, entry.Description)
+			}
+		}
+		return
+	}
+	t.Fatal("the catalog has no search tool")
+}

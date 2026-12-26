@@ -21,6 +21,8 @@
 //	         in the same remote Community store
 //	         (RecordReceipts' day), so a re-read deposits nothing; this client keeps no plaintext, and whatever caches
 //	         decrypted bytes (§5.9's caches) reads them without reaching the gate again
+//	ended    whether this sidecar still reads the repo is asked at each read, before its receipt, a standing one too
+//	         (needsReceipt, evs_read_access.go)
 //	objects  what the read decrypts: each chain's segments and slots; a listing names none, since a name table is no
 //	         object a receipt can name, and passes with no receipt (EVS1-M2-29's reading)
 //
