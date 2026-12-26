@@ -126,6 +126,9 @@ type EnclaveSettings struct {
 	SettingsFileMaxByteCount int
 	// The versions of the file a read walks back past ones it takes nothing from before it reads as unreadable. 32.
 	SettingsReadVersionMaxCount int
+	// How many times the file is read where the vault's other writers overtook the read, which refused nothing. 4, past
+	// evs's own reads again (EvsSettings.ReadStaleRetryCount). Positive.
+	SettingsReadAttemptCount int
 	// Readings of the member's whole directory of files a lookup makes while pushes move the vault's head under it, the
 	// first among them, before it is refused as moved. 5.
 	SettingsWalkMaxCount int
@@ -230,6 +233,7 @@ func DefaultEnclaveSettings() *EnclaveSettings {
 		Tiers:                       DefaultEnclaveTierLimits(),
 		SettingsFileMaxByteCount:    256 * 1024,
 		SettingsReadVersionMaxCount: 32,
+		SettingsReadAttemptCount:    4,
 		SettingsWalkMaxCount:        5,
 		SettingsRemovedNameMaxCount: 64,
 		SettingsIncarnationMaxCount: 16,

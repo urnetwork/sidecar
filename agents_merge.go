@@ -982,7 +982,9 @@ type agentsMergeContent struct {
 }
 
 // Writes file create-only as this device's push, content in place of its bytes where given: true where it landed,
-// false where the destination holds the path, whose content stays.
+// false where the destination holds the path, whose content stays. A push refused only because the vault's other writers
+// moved the index or a directory above the path says nothing of the path: the copy starts over, and one that stays
+// overtaken is the merge's error, which a later try takes up, never a file taken for held.
 func (self *agentsMergeRun) write(ctx context.Context, file *agentsMergeCopy, content *agentsMergeContent) (bool, error) {
 	absent := uint64(0)
 	write := &EvsPathWrite{Path: file.path, IfVersion: &absent, Options: &EvsWriteOptions{Versioning: file.versioning}}
@@ -999,12 +1001,12 @@ func (self *agentsMergeRun) write(ctx context.Context, file *agentsMergeCopy, co
 		write.inboxMessage = &evsInboxMessageGrant{path: file.path}
 	}
 	_, err := self.destination.WritePaths(ctx, &EvsWritePathsArgs{
-		Writes: []*EvsPathWrite{write}, Tainted: file.tainted, LimitedUse: file.limitedUse,
+		Writes: []*EvsPathWrite{write}, Tainted: file.tainted, LimitedUse: file.limitedUse, insists: true,
 	})
 	switch {
 	case err == nil:
 		return true, nil
-	case storageMergeConflicted(err):
+	case storageMergeConflicted(err) && !evsWriteOvertaken(err):
 		return false, nil
 	}
 	return false, err
