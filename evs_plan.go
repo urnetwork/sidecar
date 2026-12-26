@@ -793,7 +793,7 @@ func (self *EvsRepo) PlanWrite(ctx context.Context, args *EvsPlanArgs) (*EvsWrit
 	// first one's head; every path's own newest is what its batch read, which 5g holds it to at commit
 	readBatch := func(batch []string, fresh bool) error {
 		return func() error {
-			result, err := self.readWithin(ctx, args.RefId, batch, 0, fresh, budget)
+			result, err := self.readPathsWithin(ctx, args.RefId, self.alongPaths(args.RefId, batch), fresh, budget)
 			if err != nil {
 				return err
 			}

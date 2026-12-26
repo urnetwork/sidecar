@@ -275,6 +275,31 @@ func (self *evsReadResult) pathOf(verified *EvsVerifiedPath) *evsReadPath {
 	return nil
 }
 
+// The ranges that open a locator's record: its segment's header and the record, or a staged segment whole. None for a
+// record that the entry itself holds.
+func evsLocatorRanges(locator *protocol.EvsLocator) ([]*protocol.EvsReadRange, error) {
+	headerByteCount := uint32(evsSegmentKeyedHeaderByteCount)
+	switch protocol.EvsLocatorKind(locator.GetKind()) {
+	case protocol.EvsLocatorKind_EVS_LOCATOR_SEGMENT:
+	case protocol.EvsLocatorKind_EVS_LOCATOR_VERSIONLESS_SEGMENT:
+		headerByteCount = evsKind5KeyedRecordOffset
+	default:
+		return nil, nil
+	}
+	if locator.GetStaged() {
+		// at most 16 KiB, served whole from its push's record or from seg/
+		through := uint64(locator.GetOffset()) + uint64(locator.GetLength())
+		if EvsStagedSegmentMaxByteCount < through {
+			return nil, fmt.Errorf("%w: a staged locator past %d bytes", ErrEvsEntryRefused, EvsStagedSegmentMaxByteCount)
+		}
+		return []*protocol.EvsReadRange{{SegmentId: locator.GetId(), Offset: 0, Length: uint32(through)}}, nil
+	}
+	return []*protocol.EvsReadRange{
+		{SegmentId: locator.GetId(), Offset: 0, Length: headerByteCount},
+		{SegmentId: locator.GetId(), Offset: locator.GetOffset(), Length: locator.GetLength()},
+	}, nil
+}
+
 // Fetches the ranges and slots a version's chain needs that the reply did not carry, in one more round.
 func (self *EvsRepo) fetchMissing(ctx context.Context, result *evsReadResult, entry *protocol.EvsEntryVersion) error {
 	return self.fetchVersionMissing(ctx, result, entry, nil)
@@ -294,30 +319,14 @@ func (self *EvsRepo) fetchVersionMissing(ctx context.Context, result *evsReadRes
 	}
 	ranges := []*protocol.EvsReadRange{}
 	for _, locator := range entry.GetChain() {
-		headerByteCount := uint32(evsSegmentKeyedHeaderByteCount)
-		switch protocol.EvsLocatorKind(locator.GetKind()) {
-		case protocol.EvsLocatorKind_EVS_LOCATOR_SEGMENT:
-		case protocol.EvsLocatorKind_EVS_LOCATOR_VERSIONLESS_SEGMENT:
-			headerByteCount = evsKind5KeyedRecordOffset
-		default:
-			continue
+		needed, err := evsLocatorRanges(locator)
+		if err != nil {
+			return err
 		}
-		if locator.GetStaged() {
-			// at most 16 KiB, served whole from its push's record or from seg/
-			through := uint64(locator.GetOffset()) + uint64(locator.GetLength())
-			if EvsStagedSegmentMaxByteCount < through {
-				return fmt.Errorf("%w: a staged locator past %d bytes", ErrEvsEntryRefused, EvsStagedSegmentMaxByteCount)
+		for _, readRange := range needed {
+			if _, ok := result.objects.segmentRange(readRange.GetSegmentId(), readRange.GetOffset(), readRange.GetLength()); !ok {
+				ranges = append(ranges, readRange)
 			}
-			if _, ok := result.objects.segmentRange(locator.GetId(), 0, uint32(through)); !ok {
-				ranges = append(ranges, &protocol.EvsReadRange{SegmentId: locator.GetId(), Offset: 0, Length: uint32(through)})
-			}
-			continue
-		}
-		if _, ok := result.objects.segmentRange(locator.GetId(), 0, headerByteCount); !ok {
-			ranges = append(ranges, &protocol.EvsReadRange{SegmentId: locator.GetId(), Offset: 0, Length: headerByteCount})
-		}
-		if _, ok := result.objects.segmentRange(locator.GetId(), locator.GetOffset(), locator.GetLength()); !ok {
-			ranges = append(ranges, &protocol.EvsReadRange{SegmentId: locator.GetId(), Offset: locator.GetOffset(), Length: locator.GetLength()})
 		}
 	}
 	slotIds := [][]byte{}
