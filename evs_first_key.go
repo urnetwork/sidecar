@@ -34,6 +34,10 @@ func (self *EvsClient) awaitFirstKey(ctx context.Context, repoId Id, clock Clock
 		return false, nil
 	}
 	var ended <-chan time.Time
+	// what a look itself waits, for the log entry a delivery was made at (gkm_pin_wait.go), counts within the bound
+	began := clock.Now()
+	looks, endLooks := context.WithTimeout(ctx, timeout)
+	defer endLooks()
 	for {
 		// armed before the look, so a key taken between them wakes the wait
 		taken := self.firstKeyTaken(repoId)
@@ -41,11 +45,11 @@ func (self *EvsClient) awaitFirstKey(ctx context.Context, repoId Id, clock Clock
 			return false, nil
 		}
 		// a delivery that came since this device last looked is opened here
-		if _, err := self.args.Gkm.CurrentRepoKey(ctx, repoId); !gkmKeyOnItsWay(err) {
+		if _, err := self.args.Gkm.CurrentRepoKey(looks, repoId); !gkmKeyOnItsWay(err) {
 			return false, ctx.Err()
 		}
 		if ended == nil {
-			ended = clock.After(timeout)
+			ended = clock.After(timeout - clock.Now().Sub(began))
 		}
 		select {
 		case <-taken:

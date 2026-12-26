@@ -44,6 +44,10 @@ func (self *MailClient) awaitSeat(ctx context.Context, seat mailSeat) error {
 		return nil
 	}
 	var timeout <-chan time.Time
+	// what a look itself waits, for the log entry a key was made at (gkm_pin_wait.go), counts within the bound
+	began := self.clock.Now()
+	looks, endLooks := context.WithTimeout(ctx, self.settings.SeatTimeout)
+	defer endLooks()
 	for {
 		// each armed before the look, so what lands between them wakes the wait
 		changed := func() chan struct{} {
@@ -52,12 +56,12 @@ func (self *MailClient) awaitSeat(ctx context.Context, seat mailSeat) error {
 			return self.changed
 		}()
 		configMoved := self.configMoved()
-		missing, taken := self.seatMissing(ctx, seat)
+		missing, taken := self.seatMissing(looks, seat)
 		if !missing {
 			return nil
 		}
 		if timeout == nil {
-			timeout = self.clock.After(self.settings.SeatTimeout)
+			timeout = self.clock.After(self.settings.SeatTimeout - self.clock.Now().Sub(began))
 		}
 		select {
 		case <-changed:
