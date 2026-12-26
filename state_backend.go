@@ -100,7 +100,8 @@ type SidecarStoreBackendFile interface {
 	// Makes what was written survive a power cut.
 	Sync() error
 	// Ends the file and swaps it in at path whole, making path's directories as needed. A reader
-	// sees the old file or this one, never a part (§22.9's no torn writes).
+	// sees the old file or this one, never a part (§22.9's no torn writes). A caller that reads the file at path closes
+	// it first, as before a Remove: Windows replaces and removes none that is open.
 	Rename(path string) error
 	// Drops the file. Does nothing after Rename, and is safe to call again.
 	Discard() error
