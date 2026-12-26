@@ -292,6 +292,48 @@ func TestSchedulerReadsPastAnEntrySentBetween(t *testing.T) {
 	}
 }
 
+// Streams whose listing at is overtaken by the vault's other writers, as evs's reads again were.
+type testScheduleOvertaken struct {
+	sidecar.RecordStreams
+	at    int
+	count int
+}
+
+func (self *testScheduleOvertaken) Streams(ctx context.Context, logId sidecar.Id) ([]*sidecar.RecordStreamHead, error) {
+	if self.count++; self.count == self.at {
+		return nil, sidecar.ErrEvsReadStale
+	}
+	return self.RecordStreams.Streams(ctx, logId)
+}
+
+// PROG-3. The vault's other writers overtake one read of an occurrence, whichever it is. One before the claim is written
+// leaves the occurrence due for the watch's next try. One after it is made again: the run starts, once. It was used up
+// with nothing run, although nothing had been refused.
+func TestSchedulerRunsPastAnOvertakenRead(t *testing.T) {
+	again := 0
+	for at := 1; ; at++ {
+		r := newTestProgramRunner(t, 30*time.Minute)
+		overtaken := &testScheduleOvertaken{RecordStreams: r.world.device.tap.RecordStreams, at: at}
+		r.world.device.tap.RecordStreams = overtaken
+		r.world.records.clock.AdvanceTo(r.activated.Add(time.Hour))
+		result, err := r.scheduler.RunDue(t.Context(), r.schedule)
+		if overtaken.count < at {
+			if err != nil || again == 0 {
+				t.Fatalf("an occurrence made %d reads, %d of them again: %v", overtaken.count, again, err)
+			}
+			return
+		}
+		if r.calls.Load() == 0 && errors.Is(err, sidecar.ErrEvsReadStale) {
+			result, err = r.scheduler.RunDue(t.Context(), r.schedule)
+		} else if err == nil {
+			again++
+		}
+		if r.calls.Load() != 1 || err == nil && result.Outcome != sidecar.ProgramScheduleCompleted {
+			t.Errorf("with its read %d overtaken an occurrence ran %d times: %+v, %v", at, r.calls.Load(), result, err)
+		}
+	}
+}
+
 // The context of a read that ends with its caller, as a view closed while it loads does.
 type testScheduleCutOffKey struct{}
 

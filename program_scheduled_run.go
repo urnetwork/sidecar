@@ -381,7 +381,16 @@ func (self *ProgramScheduler) claim(ctx context.Context, scheduleId Id, expected
 // Revalidate the claimed head and its original signed activation. Return
 // only the scope obtained by checking the signed decision, never a caller's
 // edited scope, and never launch on a narrowed or changed head unseen here.
+// A read of the vault that its other writers overtook is made again (evsReadAgain): the claim is written by then, so an
+// occurrence that gave up here would be used up with nothing run, and a run at work would end as refused.
 func (self *ProgramScheduler) checked(ctx context.Context, scheduleId Id, result *ProgramScheduleResult, activation *programScheduleVersion) (*ProgramScheduledStart, error) {
+	return evsReadAgain(ctx, self.Standing.program.ScheduleReadAttemptCount, func() (*ProgramScheduledStart, error) {
+		return self.checkedOnce(ctx, scheduleId, result, activation)
+	})
+}
+
+// One such check.
+func (self *ProgramScheduler) checkedOnce(ctx context.Context, scheduleId Id, result *ProgramScheduleResult, activation *programScheduleVersion) (*ProgramScheduledStart, error) {
 	if err := self.Eligible(ctx, self.RunnerId); err != nil {
 		return nil, err
 	}
