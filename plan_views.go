@@ -230,7 +230,8 @@ type DaemonPlanParams struct {
 
 // The constant errors a plan's control method may answer.
 func planControlErrors() []error {
-	return []error{ErrGooglePlanGateway, ErrGooglePlanVersion, ErrGooglePlanMachine, ErrGooglePlanRestart, ErrGooglePlanStopped, ErrPlanSigninDark, ErrPlanSigninRefused, ErrPlanNotConnected, ErrPlanNotRevoked, ErrPlanWaitingForDevice, ErrPlanEndNoCopy, ErrPlanOff, ErrConnectDeclined, ErrPlanSigninExpired, ErrPlanSigninPlatform, ErrPlanSigninDenied, ErrPlanSigninLapsed, ErrPlanSigninFailed, ErrPlanAccountMismatch, ErrPlanTierRefused, ErrPlanSigninUnanswered, ErrPlanSigninUnkept, ErrPlanSigninUnheard, ErrServiceEgressUnavailable, context.Canceled, context.DeadlineExceeded}
+	return []error{ErrGooglePlanGateway, ErrGooglePlanVersion, ErrGooglePlanMachine, ErrGooglePlanRestart, ErrGooglePlanStopped, ErrPlanSigninDark, ErrPlanSigninRefused, ErrPlanNotConnected, ErrPlanNotRevoked, ErrPlanWaitingForDevice, ErrPlanEndNoCopy, ErrPlanOff, ErrConnectDeclined, ErrPlanSigninExpired, ErrPlanSigninPlatform, ErrPlanSigninDenied, ErrPlanSigninLapsed, ErrPlanSigninFailed, ErrPlanAccountMismatch, ErrPlanTierRefused, ErrPlanSigninUnanswered, ErrPlanSigninUnkept, ErrPlanSigninUnheard, ErrServiceEgressUnavailable, context.Canceled, context.DeadlineExceeded,
+		ErrPlanLoginStands, ErrPlanSigninSpent, ErrPlanSigninRedirect, ErrPlanDiscovery, ErrPlanLoginChanged, ErrPlanVaultUnanswered}
 }
 
 // The constant error whose words another device's daemon sent, nil for any other text.
@@ -271,7 +272,22 @@ func PlanControlError(err error) error {
 	if errors.As(err, &disclosure) {
 		return disclosure
 	}
+	if errors.Is(err, ErrConnectionDisconnectChanged) || errors.Is(err, errDeviceSealConflict) {
+		return ErrPlanLoginChanged
+	}
+	if planVaultFailed(err) {
+		return ErrPlanVaultUnanswered
+	}
 	return ErrPlanSigninRefused
+}
+
+// Whether err is the vault's or its key service's, a refusal or no answer. A person who is told that only a person signs
+// in cannot do anything about one.
+func planVaultFailed(err error) bool {
+	// through an unsettled push too, which EvsErrorOf reads as no refusal
+	var evs *EvsError
+	var gkm *GkmError
+	return errors.As(err, &evs) || errors.As(err, &gkm) || StoreUnanswered(err)
 }
 
 // A confirmed control method. A phone can read the desktop's reports but
