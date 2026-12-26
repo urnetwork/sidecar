@@ -213,6 +213,9 @@ type StorageServiceArgs struct {
 	// api's word on whether an ephemeral sidecar's clients are gone, which a reap asks (storage_log_tick.go); nil reaps
 	// none.
 	ClientsGone StorageLogClientsGone
+	// Told once a restored store's lock-down ended (storage_recover_alone.go), before the log lets go of the entry that ended
+	// it, so it answers at once and asks the store nothing. Nil tells nobody.
+	AloneEnded func()
 	// Resumes migrate/'s records (§11.12), after the store opens and before it serves; nil resumes nothing.
 	ResumeMigrations func(ctx context.Context, service *StorageService) error
 	// Where the tasks log a failed run; nil is the leg's default.
@@ -471,6 +474,9 @@ func (self *StorageService) open(args *StorageServiceArgs, storageFs StorageFs) 
 	}
 	// before anything reads or serves the store: a half restored one fails the open
 	self.alone, err = openStorageAloneLock(self.ctx, self.backend, self.networkId, self.clock, args.Log)
+	if self.alone != nil {
+		self.alone.ended = args.AloneEnded
+	}
 	if err != nil {
 		return err
 	}

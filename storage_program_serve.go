@@ -497,6 +497,11 @@ func (self *storageProgramHost) SendWakes(ctx context.Context, items []*SidecarH
 	return results, err
 }
 
+// See StorageHeldHost. A page that is gone reads the store when it opens again.
+func (self *storageProgramHost) AloneEnded() {
+	go self.side.call(context.Background(), "alone_ended", &storageProgramAsk{StoreId: self.storeId}, nil, nil)
+}
+
 // One of the Sidecar's own routes on a store: each request goes to the page's program with the peer that the store judged.
 type storageProgramMounted struct {
 	side *storageProgramSide

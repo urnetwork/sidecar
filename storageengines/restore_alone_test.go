@@ -123,6 +123,38 @@ func (self *testIsland) until(what string, is func() bool) {
 	}
 }
 
+// Closed once this device heard a storage event at which the restore reads as over, as the app's host reads it.
+func (self *testIsland) restoreOver() <-chan struct{} {
+	over := make(chan struct{})
+	events := make(chan struct{}, 1)
+	ctx, cancel := context.WithCancel(self.ctx)
+	self.t.Cleanup(cancel)
+	context.AfterFunc(ctx, self.running.AddEventCallback(func(event sidecar.SidecarEvent) {
+		if event.Kind != sidecar.SidecarEventStorage {
+			return
+		}
+		select {
+		case events <- struct{}{}:
+		default:
+		}
+	}))
+	running := self.running
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-events:
+			}
+			if phase, _, err := running.StorageRestoreAloneStatus(ctx); err == nil && phase == sidecar.StorageRestoreAloneNone {
+				close(over)
+				return
+			}
+		}
+	}()
+	return over
+}
+
 func (self *testIsland) untilPhase(phase sidecar.StorageRestoreAlonePhase) *sidecar.StorageAloneStatus {
 	self.t.Helper()
 	var status *sidecar.StorageAloneStatus
@@ -282,11 +314,17 @@ func TestAPersonWithAnExportAndTheWordsAloneGetsBackIn(t *testing.T) {
 		_, status, err := alone.running.StorageRestoreAloneStatus(ctx)
 		return err == nil && status != nil && status.Admitted
 	})
+	over := alone.restoreOver()
 	done, err := alone.running.StorageRestoreAloneGoOn(ctx, enter(words), sidecar.SidecarActConfirmed, nil)
 	if err != nil || done.Phase != sidecar.SidecarRecoveryAnchored {
 		t.Fatalf("the words after the wait: %+v %v", done, err)
 	}
 	alone.untilPhase(sidecar.StorageRestoreAloneNone)
+	select {
+	case <-over:
+	case <-ctx.Done():
+		t.Fatal("no event says that the restore is over, so the app goes on showing its wait")
+	}
 	client, err := alone.running.ConfigFollower().WaitStanding(ctx)
 	if err != nil {
 		t.Fatalf("the restored network: %v (%+v)", err, alone.running.ConfigFollower().Status())

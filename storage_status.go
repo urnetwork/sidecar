@@ -333,6 +333,18 @@ func (self *Sidecar) StorageChanged() {
 	}
 }
 
+// Raises a storage event though the state may be the one raised last: a restored store's lock-down is none of its fields,
+// and a page that shows the restore, the app's host and `ur daemon`'s listeners read it again at the event.
+func (self *Sidecar) tellStorageAloneEnded() {
+	state := self.StorageStatus()
+	func() {
+		self.storage.stateLock.Lock()
+		defer self.storage.stateLock.Unlock()
+		self.storageRaisedWithLock(state, self.clock.Now())
+	}()
+	self.emitEvent(SidecarEvent{Kind: SidecarEventStorage, Storage: state.clone()})
+}
+
 // Notes state as raised at now and drops the queue-only event waiting, which state's count overtakes.
 func (self *Sidecar) storageRaisedWithLock(state *SidecarStorageState, now time.Time) {
 	device := &self.storage

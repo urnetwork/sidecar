@@ -185,8 +185,12 @@ type storageAloneLock struct {
 	control   storageRecoveryControl
 	networkId Id
 	alone     StorageRecoverAlone
-	clock     Clock
-	log       Logger
+	// the record's CodeShared: the words of alone are to be replaced
+	codeShared bool
+	clock      Clock
+	log        Logger
+	// told once the lock-down ended, nil for nobody. It answers at once: the log still holds the entry that ended it
+	ended func()
 
 	stateLock sync.Mutex
 	on        bool
@@ -256,9 +260,14 @@ func (self *storageAloneLock) settle(ctx context.Context, state *ConfigState) {
 		self.log.Warningf("[storage]the restored store stays locked, its record not removed: %s", err)
 		return
 	}
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	self.on = false
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.on = false
+	}()
+	if self.ended != nil {
+		self.ended()
+	}
 }
 
 // Whether this device stands in state and nothing else an export brought does: no other admission that is neither revoked

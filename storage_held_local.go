@@ -92,6 +92,7 @@ func (self *storageLocalKeeper) OpenHeld(ctx context.Context, args *StorageHeldA
 		serviceArgs.ClientsGone = args.Host.ClientsGone
 		serviceArgs.HostedLog = args.Host.HostedLog
 		serviceArgs.HostedRepos = args.Host.HostedRepos
+		serviceArgs.AloneEnded = args.Host.AloneEnded
 	}
 	service, err := OpenStorageService(serviceArgs)
 	if err != nil {

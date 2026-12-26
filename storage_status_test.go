@@ -64,6 +64,26 @@ func (self *testStorageClock) waiting() int {
 	return count
 }
 
+// A restored store's lock-down is none of the state's fields, so its end is told though the state is the one told last, and a
+// change after it is told as before.
+func TestStorageEventAtTheEndOfARestoresLockDown(t *testing.T) {
+	sidecar := newTestStorageStatusSidecar(t, &testStorageClock{now: time.Unix(1_800_000_000, 0)})
+	events := recordStorageEvents(sidecar)
+	sidecar.StorageChanged()
+	sidecar.StorageChanged()
+	if list := events.list(); len(list) != 1 {
+		t.Fatalf("an unchanged state raised %d events", len(list))
+	}
+	sidecar.tellStorageAloneEnded()
+	if list := events.list(); len(list) != 2 || !storageStatesEqual(list[0], list[1]) {
+		t.Fatalf("the lock-down's end: %+v", list)
+	}
+	sidecar.StorageChanged()
+	if list := events.list(); len(list) != 2 {
+		t.Fatalf("an unchanged state after it raised %d events", len(list))
+	}
+}
+
 // Moves the clock by, running each call now due on this goroutine.
 func (self *testStorageClock) advance(by time.Duration) {
 	self.stateLock.Lock()

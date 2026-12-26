@@ -87,6 +87,8 @@ type storageRecoverLockTest struct {
 	clock   *sidecartest.FakeClock
 	engines *storageServiceTestEngines
 	service *sidecar.StorageService
+	// how the store read each time it said that its lock-down ended
+	ended []*sidecar.StorageAloneStatus
 }
 
 func newStorageRecoverLockTest(t *testing.T) *storageRecoverLockTest {
@@ -142,6 +144,14 @@ func (self *storageRecoverLockTest) openService() (*sidecar.StorageService, erro
 	return sidecar.OpenStorageService(&sidecar.StorageServiceArgs{
 		NetworkId: self.alone.store.networkId, Fs: self.disk, Engines: self.engines.build, Clock: self.clock,
 		OsClock: newStorageTestOsClock(self.clock), HolderId: func() sidecar.Id { return self.alone.sidecarId },
+		// on the goroutine of the statement that ended it
+		AloneEnded: func() {
+			status, err := self.service.AloneStatus(context.Background())
+			if err != nil {
+				status = nil
+			}
+			self.ended = append(self.ended, status)
+		},
 	})
 }
 
@@ -373,10 +383,16 @@ func TestStorageRecoverAloneServesItsDeviceUntilNobodyElseStands(t *testing.T) {
 			t.Fatalf("with %d of %d steps to come: %+v", len(steps)-i, len(steps), status)
 		}
 		test.servesAlone(t, "between the steps")
+		if len(test.ended) != 0 {
+			t.Fatalf("the lock-down's end was told with %d of %d steps to come", len(steps)-i, len(steps))
+		}
 		test.post(t, step)
 	}
 	if status := test.status(t); status.Locked {
 		t.Fatalf("nobody else stands: %+v", status)
+	}
+	if len(test.ended) != 1 || test.ended[0] == nil || test.ended[0].Locked {
+		t.Fatalf("the lock-down's end was told %d times: %+v", len(test.ended), test.ended)
 	}
 	test.open(t)
 	if status := test.status(t); status.Locked {
