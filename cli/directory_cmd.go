@@ -1181,6 +1181,108 @@ func urDirectoryDecideParamsOf(options docopt.Opts, now time.Time) (*sidecar.Dae
 	return params, narrow, nil
 }
 
+// The request a person is about to decide on, read before they are asked, since its id alone doesn't say what a yes
+// gives. The names and the reason in it are other people's words, so the daemon taints the runs above the caller first;
+// without a terminal nothing is read. With narrow, the grant is for the requesting sidecar alone, which params then names
+// and whose own access the answer tells.
+func urDirectoryDecideRequest(ctx context.Context, cli *urCli, params *sidecar.DaemonDirectoryDecideParams, narrow bool) (*urDirectoryRequestItem, error) {
+	tty, err := cli.openTty()
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errUrNoTty, err)
+	}
+	tty.Close()
+	reply := &urDirectoryRequestsReply{}
+	if err := cli.callDaemon(ctx, urMethodDirectoryRequests, &urDirectoryRequestsParams{Network: params.Network, RequestId: &params.RequestId,
+		Untrusted: sidecar.DaemonDirectoryUntrustedInclude}, false, reply); err != nil {
+		return nil, err
+	}
+	if len(reply.Requests) != 1 || reply.Requests[0].RequestId != params.RequestId || reply.Requests[0].Stub == nil {
+		return nil, fmt.Errorf("no request %s shows here", params.RequestId)
+	}
+	item := reply.Requests[0]
+	if item.Names == nil {
+		item.Names = &sidecar.DirectoryRequestNames{}
+	}
+	if !narrow {
+		return item, nil
+	}
+	params.ForSidecarId = &item.RequesterSidecarId
+	item.Names.Stands = nil
+	if item.Stub.TargetKind == "repo" {
+		repoId, err := sidecar.ParseId(item.Stub.Target)
+		if err != nil {
+			return nil, err
+		}
+		access := &sidecar.RepoAccess{}
+		if err := cli.callDaemon(ctx, urMethodDirectoryAccess, &urDirectoryAccessParams{Network: params.Network, RepoId: repoId}, false, access); err != nil {
+			return nil, err
+		}
+		for _, row := range access.Rows {
+			if row.Subject == item.RequesterSidecarId {
+				item.Names.Stands = row
+			}
+		}
+	}
+	return item, nil
+}
+
+// When the access that an approval of item gives ends, with chosen the person's own choice, 0 for none: never later
+// than asked, and for one sidecar never without an end, as the core has it.
+func urDirectoryDecideEnd(item *urDirectoryRequestItem, chosen int64, narrow bool, now time.Time) int64 {
+	asked := item.Stub.GrantExpiresMillis
+	if asked != 0 && (chosen == 0 || asked < chosen) {
+		return asked
+	}
+	if chosen == 0 && (narrow || !item.SubjectIsMember) {
+		return now.Add(sidecar.DefaultDirectoryRequestSettings().SidecarGrantExpiry).UnixMilli()
+	}
+	return chosen
+}
+
+// What a person reads before they decide: who asks for what, and for a yes whom it lets in, until when, and which access
+// it takes the place of. Other people's words are quoted.
+func urDirectoryDecideQuestion(item *urDirectoryRequestItem, approve bool, narrow bool, endMillis int64) string {
+	named := func(kind string, name string, id sidecar.Id) string {
+		if name == "" {
+			return fmt.Sprintf("%s %s", kind, id)
+		}
+		return fmt.Sprintf("%s %q (%s)", kind, name, id)
+	}
+	names := item.Names
+	who := named("sidecar", names.DeviceName, item.RequesterSidecarId)
+	if names.MemberId != (sidecar.Id{}) {
+		who = named("member", names.MemberName, names.MemberId) + " on " + who
+	}
+	what := item.Target
+	if names.ProjectName != "" {
+		what += fmt.Sprintf(" (%q)", names.ProjectName)
+	}
+	lines := []string{fmt.Sprintf("Request %s: %s asks for %s access to %s.", item.RequestId, who, item.Stub.Access, what)}
+	if item.Reason != "" {
+		lines = append(lines, fmt.Sprintf("Their words: %q", item.Reason))
+	}
+	if !approve {
+		return strings.Join(append(lines, "Deny it?"), "\n")
+	}
+	whom := "all their devices"
+	if narrow || !item.SubjectIsMember {
+		whom = "that sidecar alone"
+	}
+	lines = append(lines, fmt.Sprintf("A yes gives it to %s, %s.", whom, urDirectoryUntil(endMillis)))
+	if stands := names.Stands; stands != nil {
+		lines = append(lines, fmt.Sprintf("It takes the place of the access they have now: %s, %s.", urDirectoryRoleName(stands.Role), urDirectoryUntil(stands.ExpiresMillis)))
+	}
+	return strings.Join(append(lines, "Approve it?"), "\n")
+}
+
+// How long access lasts, in words, 0 for no end.
+func urDirectoryUntil(millis int64) string {
+	if millis == 0 {
+		return "until it is taken back"
+	}
+	return "until " + time.UnixMilli(millis).UTC().Format(time.RFC3339)
+}
+
 // approve or deny: a person's decision, confirmed on /dev/tty.
 func runUrDirectoryDecide(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	approve := urOptionBool(options, "approve")
@@ -1188,23 +1290,18 @@ func runUrDirectoryDecide(ctx context.Context, cli *urCli, options docopt.Opts) 
 	if err != nil {
 		return err
 	}
-	if narrow {
-		reply := &urDirectoryRequestsReply{}
-		if err := cli.callDaemon(ctx, urMethodDirectoryRequests, &urDirectoryRequestsParams{Network: params.Network, RequestId: &params.RequestId}, false, reply); err != nil {
-			return err
-		}
-		if len(reply.Requests) != 1 {
-			return fmt.Errorf("no request %s shows here", params.RequestId)
-		}
-		requesterId := reply.Requests[0].RequesterSidecarId
-		params.ForSidecarId = &requesterId
+	item, err := urDirectoryDecideRequest(ctx, cli, params, narrow)
+	if err != nil {
+		return err
 	}
-	method, verb := sidecar.DaemonMethodDirectoryDeny, "Deny"
+	method := sidecar.DaemonMethodDirectoryDeny
 	if approve {
-		method, verb = sidecar.DaemonMethodDirectoryApprove, "Approve"
+		method = sidecar.DaemonMethodDirectoryApprove
+		// what the question says is what is signed
+		params.GrantExpiresMillis = urDirectoryDecideEnd(item, params.GrantExpiresMillis, narrow, time.Now())
 	}
 	decided := &sidecar.DirectoryDecided{}
-	question := fmt.Sprintf("%s request %s?", verb, params.RequestId)
+	question := urDirectoryDecideQuestion(item, approve, narrow, params.GrantExpiresMillis)
 	if err := urDirectoryConfirmedCall(ctx, cli, method, params, question, decided); err != nil {
 		return err
 	}
@@ -1265,15 +1362,11 @@ func runUrDirectoryAccess(ctx context.Context, cli *urCli, options docopt.Opts) 
 		return err
 	}
 	for _, row := range access.Rows {
-		until := "until it is taken back"
-		if row.ExpiresMillis != 0 {
-			until = "until " + time.UnixMilli(row.ExpiresMillis).UTC().Format(time.RFC3339)
-		}
 		kind := "sidecar"
 		if row.SubjectIsMember {
 			kind = "member"
 		}
-		cli.printf("%s %s, %s, %s\n", kind, row.Subject, urDirectoryRoleName(row.Role), until)
+		cli.printf("%s %s, %s, %s\n", kind, row.Subject, urDirectoryRoleName(row.Role), urDirectoryUntil(row.ExpiresMillis))
 	}
 	if len(access.Rows) == 0 {
 		cli.printf("nobody has access by name\n")
