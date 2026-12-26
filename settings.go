@@ -630,6 +630,10 @@ type SidecarDirectorySettings struct {
 	// network's session takes its text. False, the default until M10's rollout reaches a deployment, keeps M6's texts,
 	// whose tool is directory_list.
 	SearchInstructions bool
+	// Whether a device announces to its team what nobody chose to show there: each agent run as it starts (§16.11's start
+	// row, `claims` auto) and each repo made before the directory (its default row). False, the default until the owner
+	// turns it on: a run stays off, whatever its session's claims value, and a repo is announced by a person's act alone.
+	AnnounceUnasked bool
 }
 
 // §13.8's device key and the self-signed leaf a device presents until §13 issues it (§15.5, §11.11). The
