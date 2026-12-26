@@ -13,7 +13,6 @@ package sidecar
 //	to anybody else   nothing: a person who may not stop it is shown it and decides nothing
 
 import (
-	"context"
 	"fmt"
 	"slices"
 )
@@ -37,14 +36,14 @@ func pageApprovalLetsRun(kind string) bool {
 	return kind == SidecarApprovalRecoveryWindow
 }
 
-// What a recovery's device says of itself, by approval id, and the address of a member, "" where none is known.
-type pageRecoveryClaims struct {
+// What a new device says of itself, by approval id, and the address of a member, "" where none is known.
+type pageDeviceClaims struct {
 	deviceNames map[Id]string
 	email       func(memberId Id) string
 }
 
-// What is said of each of pending that is about a recovery, by its approval id.
-func (self *PageApprovalChannel) pageRecoveries(ctx context.Context, pending []*SidecarApprovalItem) map[Id]*PageApprovalRecovery {
+// What is said of each of pending that is about a recovery, by its approval id. claims are those of all of pending.
+func (self *PageApprovalChannel) pageRecoveries(pending []*SidecarApprovalItem, claims *pageDeviceClaims) map[Id]*PageApprovalRecovery {
 	recoveries := map[Id]*PageApprovalRecovery{}
 	for _, item := range pending {
 		switch item.Kind {
@@ -59,8 +58,6 @@ func (self *PageApprovalChannel) pageRecoveries(ctx context.Context, pending []*
 	if len(recoveries) == 0 {
 		return recoveries
 	}
-	// all of them at once, as the page's own list asks, since a device that is left out is asked for again
-	claims := self.recoveryClaims(ctx, pending)
 	ownMemberId := self.ownMemberId()
 	window := sidecarAuthorityRecoverySettings(self.sidecar.authority()).Window
 	for _, item := range pending {
