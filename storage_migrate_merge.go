@@ -381,6 +381,31 @@ func (self *storageMigrationRun) prepareMergeAcross(ctx context.Context, targetI
 	return self.prepareReadmit(ctx)
 }
 
+// A merge into another log's repo whose key has not reached this device yet: the source stays cut, and the run asks again
+// before it stops paused (retryKeys).
+type storageMigrateMergeKeyError struct {
+	err error
+}
+
+// What the merge waits for, and what the key client said.
+func (self *storageMigrateMergeKeyError) Error() string {
+	return "storage: this device waits for its key of the repo it merges into: " + self.err.Error()
+}
+
+// The cause, and that the source is not released.
+func (self *storageMigrateMergeKeyError) Unwrap() []error {
+	return []error{errStorageMigrateSourcePending, self.err}
+}
+
+// Whether a merge's error is a key on its way to this device. The key client says so in other words where a merge reads,
+// and it reads first, than where it writes: CurrentRepoKey's ErrGkmUnavailable, with no generation held or none opened,
+// EnsureWritable's ErrGkmKeyMissing, and ErrGkmAuthAhead of a delivery ahead of the log as read here. A gkm that gives no
+// answer is no such wait: the run stops for its store.
+func storageMigrateKeyWaits(err error) bool {
+	return !StoreUnanswered(err) && (errors.Is(err, ErrGkmKeyMissing) || errors.Is(err, ErrGkmUnavailable) ||
+		errors.Is(err, ErrGkmAuthAhead) || errors.Is(err, ErrEvsKeyMissing))
+}
+
 // The merge step: the clash's merge by kind, or a same-id repo's later versions (storage_migrate_replay.go), a
 // prefix's none. A refusal reopens the clash without merge; a version check a same-id repo's replay meets reopens it
 // as diverged.
@@ -419,9 +444,8 @@ func (self *storageMigrationRun) merge(ctx context.Context, repo *SidecarMigrati
 		}
 	}
 	if _, err := merge(ctx, args); err != nil {
-		if self.mergeAccess != nil && (errors.Is(err, ErrGkmKeyMissing) || errors.Is(err, ErrEvsKeyMissing)) {
-			// this device's key of the destination's repo has not reached it yet
-			return errors.Join(errStorageMigrateSourcePending, err)
+		if self.mergeAccess != nil && storageMigrateKeyWaits(err) {
+			return &storageMigrateMergeKeyError{err: err}
 		}
 		if errors.Is(err, errStorageConfigReviewChanged) {
 			return self.reopen(ctx, repo, "", err)
