@@ -19,10 +19,11 @@ table inet ur_enclave {
 		iifname "ve-ur-edit" ip saddr != 10.88.0.6 drop
 		iifname "ve-ur-edit" meta nfproto ipv6 drop
 		tcp dport 25 drop
-		ct state established,related accept
+		oifname "ve-ur-agents" ct state established,related accept
 		iifname "ve-ur-agents" oifname "ur-ur" accept
 		iifname "ve-ur-agents" oifname "ve-ur-edit" drop
 		iifname "ve-ur-agents" accept
+		oifname "ve-ur-edit" ct state established,related accept
 		iifname "ve-ur-edit" oifname "ur-ur" accept
 		iifname "ve-ur-edit" oifname "ve-ur-agents" drop
 		iifname "ve-ur-edit" accept
