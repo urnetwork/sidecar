@@ -326,7 +326,13 @@ func templateAgentStop(agent *harnessAgent, reason string) error {
 	agent.stateLock.Lock()
 	defer agent.stateLock.Unlock()
 	// the person reads the text alone; what broke is for the device's own log
-	return &templateRunStop{text: "its agent stopped before it finished; nothing was pushed", err: fmt.Errorf("%w: %s, %s", ErrProgramScheduledStopped, reason, agent.lastError)}
+	text, cause := "its agent stopped before it finished; nothing was pushed", agent.lastError
+	if reason == HarnessStopAborted && cause == harnessStopUnclaimed {
+		text = "its agent stopped before it finished, because " + cause + "; nothing was pushed"
+	} else if reason == HarnessStopAborted && cause == "" {
+		text, cause = "its agent was stopped before it finished; nothing was pushed", "it was told to stop"
+	}
+	return &templateRunStop{text: text, err: fmt.Errorf("%w: %s, %s", ErrProgramScheduledStopped, reason, cause)}
 }
 
 // The template's instructions with the run's checks and its limits (§41.9). A cell the bench hasn't measured gives the

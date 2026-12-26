@@ -140,3 +140,45 @@ func TestHarnessPlanFirstReadsOnUntilGo(t *testing.T) {
 		t.Fatalf("after Go %q, %v", data, err)
 	}
 }
+
+// A plan that does not fit the person's deadline is cut before its card is shown, so the person is asked about the plan
+// that fits, and the turn that cuts it is told of no card.
+func TestHarnessPlanFirstShowsThePlanThatFits(t *testing.T) {
+	router := newHarnessScriptedRouter(t)
+	world := newHarnessTestWorld(t, router, map[string]*HarnessToolSpec{AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan]}, nil)
+	t.Cleanup(func() { world.clock.Advance(time.Second) })
+	agent := world.agent(t, &HarnessAgentSpec{Name: "planner"}).(*harnessAgent)
+	t.Cleanup(world.harness.UiBroker().AttachPerson(agent.Run().Id()))
+	log := harnessCollect(t, agent)
+	const draft = `{"goal":"Report","done":"It parses","deadline":"in 20 minutes","first_pass":["count","charts"],"steps":[` +
+		`{"id":"count","title":"Count rows","state":"todo","estimate":6},` +
+		`{"id":"charts","title":"Draw charts","state":"todo","estimate":9,"after":["count"]}]}`
+	fitted := strings.Replace(strings.Replace(draft, `["count","charts"]`, `["count"]`, 1), `"estimate":9`, `"estimate":9,"pass":"later"`, 1)
+	router.script(harnessToolsCall([3]string{"draft", AgentToolWorkPlan, draft}), harnessToolsCall([3]string{"cut", AgentToolWorkPlan, fitted}),
+		harnessTextCall("Ready."))
+	if err := agent.Prompt(t.Context(), "/plan Count and draw in 20 minutes", nil); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		<-router.called
+	}
+	for index, shown := range []bool{false, false, true} {
+		told, err := json.Marshal(router.made()[index])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(told), "The plan waits for your person's Go") != shown {
+			t.Fatalf("request %d reads that a card is on show: %t, want %t", index, !shown, shown)
+		}
+	}
+	events := log.until(t, HarnessEventUiRequest)
+	request := events[len(events)-1].UiRequest()
+	if _, card := agent.currentPlan(); request.Title != "Review the plan\n"+card {
+		t.Fatalf("the person is asked about\n%s\nwhile the plan is\n%s", request.Title, card)
+	}
+	choice := "Stop"
+	if err := world.harness.UiBroker().Respond(&HarnessUiResponse{Id: request.Id, Value: &choice}); err != nil {
+		t.Fatal(err)
+	}
+	log.until(t, HarnessEventAgentSettled)
+}

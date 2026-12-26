@@ -267,24 +267,26 @@ func (self *pushAttempt) readGateView() *pushOutcome {
 	return nil
 }
 
-// The places of the window versions after the head's folded_through whose digest may touch a changed path or a
-// prefix holding it: what the newest rule reads for this push (§11.8 step 4's statements).
+// The places of the window versions after the head's folded_through that may touch a changed path or a prefix holding
+// it, by their digest and the paths they are known to change: what the newest rule reads for this push (§11.8 step 4's
+// statements).
 func (self *pushAttempt) windowPlacesTouching(head *protocol.EvsHead) []*protocol.EvsPlace {
 	window, err := EvsHeadWindow(head)
 	if err != nil {
 		return nil
 	}
 	first := EvsHeadWindowFirstVersion(head)
+	tokenPaths := make([]sidecar.EvsTokenPath, len(self.payload.Changes))
+	for i, change := range self.payload.Changes {
+		tokenPaths[i] = change.TokenPath
+	}
 	places := []*protocol.EvsPlace{}
 	for i, entry := range window {
 		if first+uint64(i) <= head.GetFoldedThrough() {
 			continue
 		}
-		for _, change := range self.payload.Changes {
-			if entry.PathsDigest.MayChange(change.TokenPath) {
-				places = append(places, entry.Place)
-				break
-			}
+		if self.engine.records.mayTouchAny(self.cluster.ClusterId(), entry, self.repoId, self.refId, tokenPaths) {
+			places = append(places, entry.Place)
 		}
 	}
 	return places

@@ -870,6 +870,49 @@ func TestCalendarDispatchOccurrence(t *testing.T) {
 	}
 }
 
+// An approved change of a series' start takes the series' removed and changed occurrences with it, so that the day the person
+// took out stays out and the day with a title of its own keeps it.
+func TestCalendarDispatchSeriesMovesItsExceptions(t *testing.T) {
+	world := newTestCalendarDispatch(t)
+	series := world.series("kkkkkkkkkkkkkkkk1111111111111111@uid.calendar.example")
+	second, third := series.Start.AddDate(0, 0, 1), series.Start.AddDate(0, 0, 2)
+	carry := func(event *sidecar.CalendarActionEvent) *sidecar.CalendarEvent {
+		t.Helper()
+		use := world.use(world.action(event), []uint32{0}, world.stand.clock.Now().Add(time.Hour))
+		if outcome, err := world.dispatch(context.Background(), use); err != nil || outcome.State != sidecar.ApprovalOutcomeDone {
+			t.Fatalf("operation %d: %+v, %v", event.Operation, outcome, err)
+		}
+		read, err := world.client.Get(context.Background(), series.Uid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return read
+	}
+	occurrence := func(start time.Time) *sidecar.CalendarEvent {
+		event := *series
+		event.Start, event.End, event.Recurrence, event.RecurrenceId = start, start.Add(series.End.Sub(series.Start)), "", start
+		return &event
+	}
+	read := carry(&sidecar.CalendarActionEvent{Operation: 3, Event: occurrence(second), Occurrence: second, Expected: series.Revision})
+	before, named := occurrence(third), occurrence(third)
+	named.Title = "Standup with Bo"
+	read = carry(&sidecar.CalendarActionEvent{Operation: 2, Event: named, Before: before, Occurrence: third, Expected: read.Revision})
+	if len(read.ExceptionDates) != 1 || len(read.Overrides) != 1 {
+		t.Fatalf("the series before its move: %+v", read)
+	}
+
+	later := *read
+	later.Start, later.End = read.Start.Add(time.Hour), read.End.Add(time.Hour)
+	read = carry(&sidecar.CalendarActionEvent{Operation: 2, Event: &later, Before: read, Expected: read.Revision})
+	if !read.Start.Equal(series.Start.Add(time.Hour)) || len(read.ExceptionDates) != 1 || !read.ExceptionDates[0].Equal(second.Add(time.Hour)) {
+		t.Errorf("the series starts %s, without %v", read.Start, read.ExceptionDates)
+	}
+	if len(read.Overrides) != 1 || read.Overrides[0].Title != "Standup with Bo" || !read.Overrides[0].RecurrenceId.Equal(third.Add(time.Hour)) ||
+		!read.Overrides[0].Start.Equal(third.Add(time.Hour)) {
+		t.Errorf("the occurrence with a title of its own: %+v", read.Overrides)
+	}
+}
+
 // An all-day series' occurrence is named by its date: changed, it is written as that day's override, one day long; removed,
 // as that day's EXDATE.
 func TestCalendarDispatchAllDayOccurrence(t *testing.T) {

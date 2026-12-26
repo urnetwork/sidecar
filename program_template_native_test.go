@@ -357,6 +357,34 @@ func TestProgramTemplateRepositories(t *testing.T) {
 	}
 }
 
+// The enclave writes to a repository on evs by its own right, which no approval gives it, so where it has none the person
+// is told before they approve anything: its first run would only stop there.
+func TestProgramTemplateOfferNeedsAWriter(t *testing.T) {
+	writer := newEvsTestWriter(t)
+	writer.world.mode = protocol.EvsRefMode_EVS_REF_GIT
+	writer.server.know("go.mod")
+	if _, err := writer.repo.WriteAtTip(t.Context(), &EvsWriteAtTipArgs{Path: "go.mod", Content: strings.NewReader("module example\n"), AgentLabel: "agent one"}); err != nil {
+		t.Fatal(err)
+	}
+	settings := testTemplateNativeSettings(t)
+	repositories := newProgramTemplateRepositories(func() *EvsClient { return writer.test.client }, settings)
+	defer repositories.Close()
+	approved := &programTemplateApproved{RunnerId: NewId(), Runner: "build box", Model: "synthetic-model"}
+	writers := map[Id]bool{}
+	native := &programTemplateNative{settings: settings, repositories: repositories,
+		writes: func(repoId, runner Id) bool { return repoId == writer.world.repoId && writers[runner] }}
+	offer, err := native.TemplateOffer(approved.bind(t.Context()), ProgramTemplateOwner{}, writer.world.repoId.String(), "build")
+	var refusal *programTemplateRefusal
+	if offer != nil || !errors.As(err, &refusal) || refusal.reason != "build box can't write to this repository. Give it access as a writer first." {
+		t.Fatalf("a template for an enclave that only reads was offered: %+v, %v", offer, err)
+	}
+	writers[approved.RunnerId] = true
+	offer, err = native.TemplateOffer(approved.bind(t.Context()), ProgramTemplateOwner{}, writer.world.repoId.String(), "build")
+	if err != nil || offer.RunnerId != approved.RunnerId || offer.Files["go.mod"] == "" {
+		t.Fatalf("the template for an enclave that writes: %+v, %v", offer, err)
+	}
+}
+
 // A pack is taken only whole: each object once, in order, under the pack's own checksum and the bounds.
 func TestProgramTemplatePackRead(t *testing.T) {
 	settings := DefaultProgramTemplateDeliverySettings()

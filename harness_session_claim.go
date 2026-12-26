@@ -11,7 +11,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"slices"
 	"sync"
 	"time"
@@ -36,6 +35,8 @@ var (
 	// The network's store is read-only until it is paid for, whichever device writes, so no device can take a session
 	// either. A lease outlives it as it does an absent holder, since local models run in every state of the balance.
 	errSessionClaimStoreReadOnly = fmt.Errorf("%w: your storage is read-only until it is paid for", ErrSessionClaimUnavailable)
+	// The session's claim is of another version than the write was made for. Whose that is only a read tells.
+	errSessionClaimMoved = fmt.Errorf("%w: it was written since it was read", ErrSessionClaimUnavailable)
 )
 
 // The holder's verified device identity. A claimant may show this error to
@@ -181,18 +182,19 @@ func (self *sessionClaimVault) moved() <-chan struct{} {
 
 // What a read or a write that failed with err says of the claim. Any answer counts, a refusal too, but one that the
 // vault's other writers overtook each time says nothing of the claim, whichever device holds the store, and neither does
-// a 429, which refuses nothing: the store, or the balancer before it, is busy and is asked again later. Another device's
-// silence can last, so a lease outlives it. A store URnetwork hosts and one this device holds are answerable at once, so
-// their silence is asked again within the lease's term and never past it. So is another device's where the time ended
-// after it had answered a part of the read or the write, as where others overtook its first tries: it is not away.
+// a 429, which refuses nothing: the store, or the balancer before it, is busy and is asked again later. Nor does a
+// request that never went, since api gave no token for it now, or gkm no key. Another device's silence can last, so a
+// lease outlives it. A store URnetwork hosts and one this device holds are answerable at once, so their silence is asked
+// again within the lease's term and never past it. So is another device's where the time ended after it had answered a
+// part of the read or the write, as where others overtook its first tries: it is not away.
 func (self *sessionClaimVault) failure(ctx context.Context, endpoint *evsHttpEndpoint, err error) error {
 	if evsWriteOvertaken(err) || evsReadOvertaken(err) {
 		return errSessionClaimOvertaken
 	}
-	if refusal, ok := EvsErrorOf(err); ok && ctx.Err() == nil && refusal.Status == http.StatusTooManyRequests && refusal.RefusesNothing() {
-		return errSessionClaimUnanswered
-	}
 	if ctx.Err() == nil && !harnessStoreAway(err) {
+		if StoreUnanswered(err) {
+			return errSessionClaimUnanswered
+		}
 		// this can end a run, which would else close with no word in the log of why
 		self.repo.Client().log.Warningf("[harness]the store refused a session's claim: %v", err)
 		return ErrSessionClaimUnavailable
@@ -243,8 +245,15 @@ func (self *sessionClaimVault) read(ctx context.Context, runId Id, settings *Har
 // enrollment, a write refusal, and an ambiguous result grant no rights.
 func (self *sessionClaimVault) write(ctx context.Context, claim sessionClaim, version uint64, settings *HarnessSettings) (uint64, error) {
 	data, err := json.Marshal(&claim)
-	if err != nil || len(data) > settings.SessionClaimByteCount || !self.current(true) ||
-		claim.Holder != self.device || !claim.Released && self.attached != nil && !self.attached(ctx) || ctx.Err() != nil {
+	if err != nil || len(data) > settings.SessionClaimByteCount || !self.current(true) || claim.Holder != self.device {
+		return 0, ErrSessionClaimUnavailable
+	}
+	attached := claim.Released || self.attached == nil || self.attached(ctx)
+	if ctx.Err() != nil {
+		// the time ended before the store was asked, so nothing refused the claim
+		return 0, errSessionClaimUnanswered
+	}
+	if !attached {
 		return 0, ErrSessionClaimUnavailable
 	}
 	return self.put(ctx, self.path(claim.RunId), data, &version)
@@ -276,6 +285,10 @@ func (self *sessionClaimVault) put(ctx context.Context, path string, content []b
 		// the time ended in a later try, but the store had answered: another device that holds it is not away, and an
 		// absent holder's lease would go on past the term in which no other device can take the session
 		return 0, errSessionClaimUnanswered
+	}
+	var conflict *EvsPathConflictError
+	if ctx.Err() == nil && errors.As(err, &conflict) && 0 < len(conflict.Paths) {
+		return 0, errSessionClaimMoved
 	}
 	if ctx.Err() != nil || err != nil {
 		return 0, self.failure(ctx, endpoint, err)

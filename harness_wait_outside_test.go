@@ -5,6 +5,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -151,6 +153,50 @@ func (self *testSilentRecords) RoundTrip(request *http.Request) (*http.Response,
 	self.once.Do(func() { close(self.asked) })
 	<-request.Context().Done()
 	return nil, request.Context().Err()
+}
+
+// An egress that reaches nothing until the fetch ends.
+type testSilentEgress struct {
+	once  sync.Once
+	asked chan struct{}
+}
+
+// See ServiceEgressDialer.
+func (self *testSilentEgress) Session(ctx context.Context, args *ServiceEgressDialArgs) (ServiceEgressDialSession, error) {
+	self.once.Do(func() { close(self.asked) })
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+// Google's endorsement of a launch is waited for as the maker's other records are (K-2): its run shows the wait, and the
+// run's limit ends the fetch, which the limit's own words then say.
+func TestHarnessRunLimitEndsTheEndorsementsFetch(t *testing.T) {
+	tdx := newTestTdxWorld(t)
+	egress := &testSilentEgress{asked: make(chan struct{})}
+	client, err := NewAttestCollateralClient(&AttestCollateralClientArgs{Settings: tdx.settings, CacheUrl: "https://collateral.example",
+		Egress: egress, Clock: tdx.clock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	world, agent := testAgentNearItsLimit(t)
+	ctx := agent.workContext(t.Context())
+	answers := make(chan error, 1)
+	go func() {
+		_, err := client.gceEndorsement(ctx, ComputePolicyCpuSnp, bytes.Repeat([]byte{0xab}, attestRtmrByteCount))
+		answers <- err
+	}()
+	<-egress.asked
+	rows := []string{}
+	for _, record := range world.harness.RunWaits(agent.Run().Id()).Open {
+		rows = append(rows, record.Row)
+	}
+	if !slices.Contains(rows, "K-2") {
+		t.Errorf("while the endorsement is fetched the run waits for %v", rows)
+	}
+	world.clock.Advance(10 * time.Second)
+	if err := <-answers; AttestCollateralCheckOf(err) != AttestCollateralCheckUnavailable || !errors.Is(err, errHarnessWaitRunLimit) {
+		t.Fatalf("an endorsement's fetch cut at the run's limit answered %v", err)
+	}
 }
 
 // Nor does it refuse the instances, or end what an earlier read of them assigned, where the records it was reading are the

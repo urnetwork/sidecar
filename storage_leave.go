@@ -8,7 +8,10 @@
 //	         of this device's open
 //	away     a device that was off, or whose holder went on before it read that far, finds the holder silent: it looks for
 //	         the island that lists the store's Genesis and reads there the log to its own end, which an island answers a
-//	         device it left (StoragePeerLeft). The log is the one it followed, so only what continues its own pin counts
+//	         device it left (StoragePeerLeft). The log is the one it followed, so only what continues its own pin counts.
+//	         It looks as the holder falls silent, then after as long as the silence lasted, between HolderRetryInterval
+//	         and HolderRetryMaxInterval, and at once as it is back on the network itself (redialStoreHolder), or as the
+//	         holder speaks again after a silence and serves no store (storeHolderHeard)
 //	what     a new island, never one this device had before: the store it founded may be the very one that went, and what
 //	         an older one held went into the network's. Its directory is drawn first and kept in storage.state
 //	         (StoresOwn), then the clients are rebuilt on it, and its follower makes its Genesis as a first use does,
