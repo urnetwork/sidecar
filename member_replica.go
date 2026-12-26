@@ -368,6 +368,8 @@ func (self *MemberReplica) open() error {
 	// a move while the clients took their endpoints: each takes the newest store the listener heard
 	self.keepStoreClients(moves, nil, self.evs)
 	running.BindEvsFormat2(self.evs)
+	// a new file is versioned as the repo's, the network's or the platform's rules say
+	running.BindEvsVersioningRules(self.evs)
 	self.evs.EnablePrefixRules(running.EvsPrefixRulesArgs())
 	running.BindMemberSearch(self.ctx, func() (*EvsClient, error) {
 		evs := self.Evs()

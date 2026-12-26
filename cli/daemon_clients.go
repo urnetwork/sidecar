@@ -699,6 +699,8 @@ func (self *urNetworkClients) evsClient() (*sidecar.EvsClient, error) {
 		return nil, err
 	}
 	self.running.BindEvsFormat2(client)
+	// a new file is versioned as the repo's, the network's or the platform's rules say
+	self.running.BindEvsVersioningRules(client)
 	// the repo's prefix write rules, read and written through this Sidecar's follower (DESIGN-DETAILS 16.2.5, 16.2.7)
 	prefixRules := self.running.EvsPrefixRulesArgs()
 	// the daemon is a desktop's: it repairs what its mirrors journal (16.2.8's who)
