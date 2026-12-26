@@ -149,6 +149,20 @@ func CrossImportReadsFixture(t *testing.T, store *ProgramStore, ref *ProgramImpo
 	return len(rows), reads, err
 }
 
+// CrossProgramReadsFixture answers how many reads of the person's programs act made on store's own device, where write
+// crosses each read that crossed says, by its number from 1.
+func CrossProgramReadsFixture(t *testing.T, store *ProgramStore, crossed func(read int) bool, write func(), act func()) int {
+	t.Helper()
+	scope, err := store.readableVaultScope()
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner, reads := &programImportOwner{store: store, scope: scope}, 0
+	defer moveImportVault(t, owner, importVaultCrossed, func() bool { reads++; return crossed(reads) }, write)()
+	act()
+	return reads
+}
+
 // CheckImportRecoveryFixture takes up what was left on store's own device, where one room's record does not read.
 func CheckImportRecoveryFixture(t *testing.T, store *ProgramStore) {
 	t.Helper()

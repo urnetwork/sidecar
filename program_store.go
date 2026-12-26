@@ -509,6 +509,17 @@ func (self *ProgramStore) DefinitionSnapshot(ctx context.Context) (*ProgramDefin
 	return snapshot, nil
 }
 
+// DefinitionSnapshot for a person's act or page. A read that another sync crossed found nothing wrong with their
+// programs, so it is made again, tryMaxCount reads in all: its own sync waits that one out.
+func (self *ProgramStore) definitions(ctx context.Context, tryMaxCount int) (*ProgramDefinitionSnapshot, error) {
+	for try := 1; ; try++ {
+		view, err := self.DefinitionSnapshot(ctx)
+		if err == nil || !errors.As(err, new(*programReadCrossed)) || tryMaxCount <= try {
+			return view, err
+		}
+	}
+}
+
 // Orders the selected versions as the native definition list exposes them.
 func programVersionsInOrder(newest map[Id]*ProgramVersion) []*ProgramVersion {
 	versions := make([]*ProgramVersion, 0, len(newest))
