@@ -701,6 +701,14 @@ func (self *SidecarConfigFollower) followingClient() *ConfigClient {
 	return self.client
 }
 
+// Has the client follow now where the log has an entry n that it hasn't applied. A client that hasn't started reads the
+// whole log as it does.
+func (self *SidecarConfigFollower) followTo(n uint64) {
+	if client := self.followingClient(); client != nil && client.appliedPosition() < n {
+		client.requestFollow()
+	}
+}
+
 // A team hint from the running generation, to the client.
 func (self *SidecarConfigFollower) receiveNotice(notice PushNotice) {
 	if client := self.followingClient(); client != nil {

@@ -545,6 +545,33 @@ func TestOwnResourceFilingFromAnyMode(t *testing.T) {
 	}
 }
 
+// A statement that landed has the follower read the log on to its entry with no hint of it, and one at an entry that the
+// follower has already applied has it read nothing.
+func TestALandedStatementHasTheLogFollowed(t *testing.T) {
+	sidecar, _, deltaApi := newActTestSidecar(t)
+	client := &ConfigClient{wake: make(chan struct{}, 1), position: NewMonitorValue[uint64](101)}
+	sidecar.configFollower.Store(&SidecarConfigFollower{client: client, state: NewMonitorValue(SidecarConfigFollowerStanding)})
+	// testDeltaApi's entries begin at 101
+	for index, wakes := range []int{0, 1} {
+		act, err := sidecar.newAct(SidecarActConfirmed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := act.Add(bridge.SignedType_SIGNED_GRANT_REVOKE, &bridge.GrantRevoke{GrantId: NewId().Bytes()}); err != nil {
+			t.Fatal(err)
+		}
+		if pins, err := act.Run(t.Context(), nil); err != nil || len(pins) != 1 || pins[0].GetVersion() != uint64(101+index) {
+			t.Fatalf("statement %d landed at %v: %v", index, pins, err)
+		}
+		if len(client.wake) != wakes {
+			t.Errorf("after the entry %d the follower was woken %d times", 101+index, len(client.wake))
+		}
+	}
+	if len(deltaApi.postsSoFar()) != 2 {
+		t.Errorf("%d posts", len(deltaApi.postsSoFar()))
+	}
+}
+
 // Every statement but an own-resource filing needs the person's confirmation, and a statement with no header field
 // or a type the identity key does not sign as a statement is refused before anything is built.
 func TestOtherStatementsNeedConfirm(t *testing.T) {

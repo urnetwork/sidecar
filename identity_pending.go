@@ -437,11 +437,20 @@ func (self *Sidecar) postPendingStatement(ctx context.Context, pending *sidecarP
 	}
 	self.noteRecoveryPosted(id, pin.GetVersion())
 	// before it leaves the pending records, so whoever reads those first and the landed ones after misses it in neither
-	self.landed.note(self.knownNetworkId(), pin.GetVersion(), pending.signed)
+	self.noteLanded(pin, pending.signed)
 	if err := self.dropPendingStatement(pending); err != nil {
 		return nil, err
 	}
 	return pin, nil
+}
+
+// Notes the entry that a statement of this device's landed at, and has the log's follower read on to it now. The hint
+// of the entry may come late or never: a browser that keeps the log itself is told of none.
+func (self *Sidecar) noteLanded(pin *bridge.AuthPin, signed []byte) {
+	self.landed.note(self.knownNetworkId(), pin.GetVersion(), signed)
+	if follower, ok := self.configFollower.Load().(interface{ followTo(n uint64) }); ok {
+		follower.followTo(pin.GetVersion())
+	}
 }
 
 // Whether a statement is a revocation that waits for an absent holder and goes first (the file header's revocation
