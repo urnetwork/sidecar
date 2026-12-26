@@ -57,11 +57,23 @@ type PageApprovalItem struct {
 	// What is said of a recovery, on its alarms and on the admission that it began (page_approval_recovery.go); nil for
 	// any other card.
 	Recovery *PageApprovalRecovery `json:"recovery,omitempty"`
-	entry    *pageApprovalEntryRef
+	// What the request for a new device says of it, on any other admission and on the alarm of one; nil on every other card.
+	// It is no part of Confirmation: a name that came later changes nothing that is decided.
+	Claims *PageApprovalClaims `json:"claims,omitempty"`
+	entry  *pageApprovalEntryRef
 	// A request on the presence channel, this sidecar's own, or a recovery that the browser's key alone lets on: whether
 	// this browser can decide it (PagePresenceReady), may enroll a key first (PagePresenceEnroll) or has no presence
 	// (PagePresenceUnavailable).
 	Presence string `json:"presence,omitempty"`
+}
+
+// What a request to let a device in says of the device, which nobody checked (SidecarAdmissionClaims).
+type PageApprovalClaims struct {
+	// The name that the device gives itself.
+	DeviceName string `json:"device_name,omitempty"`
+	// Whose it is said to be: this person's own, or the address of whom, "" where none is known.
+	Mine        bool   `json:"mine,omitempty"`
+	MemberEmail string `json:"member_email,omitempty"`
 }
 
 // A snapshot of pending cards, with the revision that the next watch waits on.
@@ -183,7 +195,9 @@ func (self *PageApprovalChannel) pending(ctx context.Context) (*PageApprovalView
 		return nil, nil, err
 	}
 	items := []PageApprovalItem{}
-	recoveries := self.pageRecoveries(ctx, pending)
+	// all of them at once, since a device that is left out is asked for again
+	claims := self.deviceClaims(ctx, pending)
+	recoveries := self.pageRecoveries(pending, claims)
 	for _, item := range pending {
 		recovery := recoveries[item.ApprovalId]
 		if (item.Kind != SidecarApprovalAdmission && item.Kind != SidecarApprovalAdmissionAlarm && recovery == nil) || len(item.Decisions) == 0 {
@@ -201,7 +215,9 @@ func (self *PageApprovalChannel) pending(ctx context.Context) (*PageApprovalView
 		if item.SafetyNumber == "" && !pageApprovalLetsRun(item.Kind) {
 			view.Decisions = slices.DeleteFunc(view.Decisions, func(decision string) bool { return decision == SidecarDecisionApprove })
 		}
-		if recovery != nil && !self.recoveryCard(&view, recovery) {
+		if recovery == nil {
+			view.Claims = self.claimsOf(item, claims)
+		} else if !self.recoveryCard(&view, recovery) {
 			continue
 		}
 		items = append(items, view)
@@ -256,12 +272,34 @@ func (self *PageApprovalChannel) pending(ctx context.Context) (*PageApprovalView
 		return slices.ContainsFunc(decided, func(id Id) bool { return item.Id == id.String() })
 	})
 	for i := range items {
+		card := items[i]
+		card.Claims = nil
 		items[i].Confirmation = self.confirmation(struct {
 			Card  PageApprovalItem
 			Entry *pageApprovalEntryRef
-		}{Card: items[i], Entry: items[i].entry})
+		}{Card: card, Entry: card.entry})
 	}
 	return &PageApprovalView{Items: items, Revision: pageApprovalDigest(items)}, approver, nil
+}
+
+// What item's card says of its device, nil for nothing. The person whom this browser invited is named by its own record where
+// the network has no address for them.
+func (self *PageApprovalChannel) claimsOf(item *SidecarApprovalItem, claims *pageDeviceClaims) *PageApprovalClaims {
+	says := PageApprovalClaims{DeviceName: claims.deviceNames[item.ApprovalId]}
+	if item.MemberId != nil && *item.MemberId != (Id{}) {
+		ownMemberId, _ := self.sidecar.OwnMemberId()
+		says.Mine = *item.MemberId == ownMemberId
+		if !says.Mine {
+			says.MemberEmail = claims.email(*item.MemberId)
+		}
+	}
+	if says.MemberEmail == "" && !says.Mine && item.Invite != nil {
+		says.MemberEmail = item.Invite.Email
+	}
+	if says == (PageApprovalClaims{}) {
+		return nil
+	}
+	return &says
 }
 
 // The hex SHA-256 of value's JSON.
@@ -525,7 +563,8 @@ func (self *PageApprovalChannel) decide(ctx context.Context, decision PageApprov
 			}
 			recheck = func(ctx context.Context) error { return nil }
 			_, state := self.presenceState()
-			presence = keyed || state == PagePresenceReady
+			// refusing signs nothing and asks for no key, so a key that is busy elsewhere holds it up no more
+			presence = !refuses && (keyed || state == PagePresenceReady)
 		}
 		decided := func(err error) {
 			if err == nil || errors.Is(err, ErrSidecarActPending) {

@@ -334,6 +334,41 @@ func TestDenyOnThePageRefusesAWaitingDevice(t *testing.T) {
 	}
 }
 
+// The key origin's sheet names the device that is refused by the Worker's own card (decision 1476). A name that came after the
+// person read the card changes nothing of what they decide.
+func TestACardNamesTheDeviceThatWaits(t *testing.T) {
+	world := newTestCleanupWorld(t, 100, nil)
+	channel, err := newPageApprovalChannel(t.Context(), world.sidecar, func() error { return nil }, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer channel.Close()
+	request := &SidecarAdmissionRequest{SidecarId: NewId(), MemberId: world.device.memberId, IdentityPublicKey: bytes.Repeat([]byte{7}, bridge.SigningPublicKeySize)}
+	if _, err := world.sidecar.OpenAdmission(request); err != nil {
+		t.Fatal(err)
+	}
+	card := func() PageApprovalItem {
+		t.Helper()
+		view, err := channel.Pending(t.Context(), "")
+		if err != nil || len(view.Items) != 1 {
+			t.Fatalf("pending: %+v %v", view, err)
+		}
+		return view.Items[0]
+	}
+	unnamed := card()
+	world.sidecar.admissionNames.Store(request.SidecarId, &sidecarAdmissionName{name: "Studio Mac", askedAt: world.sidecar.clock.Now()})
+	named := card()
+	if unnamed.Claims != nil && unnamed.Claims.DeviceName != "" || named.Claims == nil || named.Claims.DeviceName != "Studio Mac" {
+		t.Fatalf("named %+v, then %+v", unnamed.Claims, named.Claims)
+	}
+	if named.Confirmation != unnamed.Confirmation {
+		t.Error("the name is a part of what is confirmed")
+	}
+	if named.Recovery != nil || named.SidecarId != request.SidecarId.String() {
+		t.Errorf("the card is %+v", named)
+	}
+}
+
 func TestPageWorkerApprovesOnlyTheSelectedCalendarEvents(t *testing.T) {
 	world := newTestCalendarApproveWorld(t)
 	entry := world.save("fixture", "calendar")

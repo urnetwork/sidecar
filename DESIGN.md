@@ -26429,9 +26429,11 @@ an act of the page  something pressed on ur.io's own screens that needs the pass
                     lays by itself: what every agent of the person or the network follows from then on, or, for an act that
                     is no save, what it signs, by kind and by the name in the signed statement. One sheet at a time; the
                     next waits. An approval shows the card as the Worker has it, not as the page drew it. The page
-                    may refuse a request and a new device by itself, but dismissing a warning (a new device's alarm, a
-                    recovery) takes the person's press in the sheet too, so that no page hides one. A page that
-                    doesn't show the sheet within ten seconds has the act end unsigned
+                    may refuse a request by itself. Refusing a new device takes the person's press in the sheet, which
+                    names the device, since it leaves the network's list for everybody, and asks for no passkey, since it
+                    gives nobody anything (decision 1476). Dismissing a warning (a new device's alarm, a recovery) takes
+                    the press too, so that no page hides one. A page that doesn't show the sheet within ten seconds has
+                    the act end unsigned
 a recovery          its alarms are decided on ur.io as on any app, by whom §7.9 lets, and a person who may not stop one is
                     offered nothing. Stopping one takes the passkey where the log asks for it and none in a browser that
                     holds none, since stopping protects. Letting one on, by the signature under the new device's admission
