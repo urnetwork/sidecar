@@ -403,6 +403,9 @@ message EvsMoved {                      // §6 Signed, purpose evs-moved, by a r
   bytes migration_id = 5;               // the migration's identity, 16 random bytes
   bytes source_genesis_sha256 = 6;      // SHA-256 of the source store's Signed Genesis
   AuthPin auth = 7;                     // the destination log pin at which the driver signs as a repo admin
+  EvsMerkleProof refs_proof = 8;        // from this ref's leaf to the root over the repo's moved refs, which the log's
+                                        // merge entry names (HostedMergeRepo.refs_sha256); its leaf stays empty, since a
+                                        // reader hashes the fields above. Absent where no entry names the repo
 }
 message EvsDropHistory {                // a DROP push's payload body (format 2; 11.7)
   bytes drop_id = 1;                    // 16 random bytes drawn per statement; a retry of the statement keeps it
@@ -3395,7 +3398,11 @@ join      a device learns that its network has a network store, and its holder, 
           while the device changes over it reaches neither store, so a read or a save that fails meanwhile answers
           storage_switching beside its error, in the daemon's answer and to an app (StorageFailure), and
           storage_switching_waits with the holder's sidecar_id once that has gone on for 60 s and the holder doesn't
-          answer: it goes on when the holder is online
+          answer: it goes on when the holder is online;
+          a read that fails while a device still starts, after an unlock, a set-up or a page's load, its log being read
+          and checked and its mail bound, says that too (StartOf, start beside the daemon's error): the screen goes on
+          loading and reads again as the device stands, and shows the failure where no connection holds the start up or
+          it gets no further for 30 s
 move      moving store to another indexer, or removing the store indexer, moves the whole store to the new indexer or
           to one chosen device, whose island it becomes, the wizard on an Owner's device signing the new designation
           or the retire. After removal to one device every other device has an unpaired island. Reach
@@ -3547,7 +3554,14 @@ boundary  a merged repo's history keeps its statements, chains and signatures, t
           destination pin is pruned before activation, the driver verifies the source's stopped head again and files
           a witness of that same head at a retained destination pin. Only the hidden arrival can replace it. The
           replacement's signed bytes are staged by SHA-256 and its prior ETag is reserved in repo/ until settled,
-          so activation and retry cannot change an active repo's witness. `ur evs log` marks the
+          so activation and retry cannot change an active repo's witness. Once the driver's device was removed, or a
+          reader's log no longer keeps the EvsMoved's pin, the log's merge entry judges instead (7.9's
+          HostedMergeRepo): it names per repo the root over the refs' moved heads, which the EvsMoved's refs_proof
+          leads to, and the hash of the form that carries the keys, both filed before the entry was signed. So what a
+          device brought in stays readable for the network's life, that device adds nothing to it, and one removed as
+          compromised from the entry or earlier vouches for nothing; evs opens a copy only as the entry names it
+          (decision 1439). An EvsMoved that is lost with the hosted store (§19.10) isn't filed again by anybody: the
+          history below it is then unreadable for a reader that needs the EvsMoved to judge it. `ur evs log` marks the
           boundary as moved from that store; a merged record-class singleton, a member's vault, takes its source's
           entries in a stream of its own that the ingester fills from the merge's ref and that EvsMoved closes, each
           entry keeping the source's log_id, bytes, signature and writer's chain, judged with no pin (11.12's vault
