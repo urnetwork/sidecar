@@ -58,6 +58,8 @@ const (
 	CloudCodeReplaced = "CLOUD_REPLACED"
 	// The app is signed in as another member than the one this device belongs to.
 	CloudCodeOtherMember = "CLOUD_OTHER_MEMBER"
+	// the sign-in is to another project or account than the stack's, and nothing was changed
+	CloudCodeOtherAccount = "CLOUD_OTHER_ACCOUNT"
 )
 
 // Every CloudError, for errors.Is.

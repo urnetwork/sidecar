@@ -339,6 +339,21 @@ func cloudAwsMissingToMake(config *cloudAwsConfig, kind string) string {
 	return ""
 }
 
+// The stack by its name in the region. Its account is the one the person signs in to in the console, which only the
+// finished stack tells.
+func (self *cloudAwsAdapter) PlanStack(ctx context.Context, args *CloudCreateArgs) (*CloudStackResources, error) {
+	return cloudAwsPlanStack(args)
+}
+
+// See cloudAwsAdapter.PlanStack.
+func cloudAwsPlanStack(args *CloudCreateArgs) (*CloudStackResources, error) {
+	if args == nil || args.StackId == (Id{}) || args.Plan == nil || args.Plan.Cloud != CloudAws {
+		return nil, cloudRefusal(CloudCodeInvalid, "no AWS stack to plan")
+	}
+	return &CloudStackResources{StackId: args.StackId, Cloud: CloudAws, Region: args.Plan.Region,
+		Names: map[string]string{cloudAwsNameStack: cloudAwsStackName(args.StackId)}}, nil
+}
+
 // Refuses: an AWS stack is made by the person in their console (BeginConsoleCreate), never by the device.
 func (self *cloudAwsAdapter) CreateStack(ctx context.Context, args *CloudCreateArgs) (*CloudStackResources, error) {
 	return nil, cloudRefusal(CloudCodeSignIn, "an AWS stack is made in the person's own console from its quick-create link")
@@ -404,7 +419,7 @@ func (self *cloudAwsAdapter) EndSignIn(ctx context.Context, start *CloudSignInSt
 		return nil, cloudRefusal(CloudCodeSignIn, "the Return to the app link names another region")
 	}
 	if scope := start.scope; scope != nil && scope.account != "" && identities.account != scope.account {
-		return nil, cloudRefusal(CloudCodeSignIn, "the Return to the app link names another account")
+		return nil, start.otherAccount()
 	}
 	credential := &CloudCredential{
 		Cloud: CloudAws, StackId: state.stackId, Account: identities.account, Region: identities.region,
@@ -715,8 +730,21 @@ func cloudAwsOfferedMachineTypes(offer *CloudOfferSettings) []string {
 // Terminates the VM, deletes its data volume, and deletes each trust anchor the stack's resources name, this device's
 // last, which ends its access. What the role cannot delete stays: the stack's network, role and profile, which the
 // person deletes with the stack in the console. A volume still attached while the VM terminates is refused
-// CLOUD_CONFLICT, and a second delete goes on from there.
+// CLOUD_CONFLICT, and a second delete goes on from there. A stack that is only planned is looked for first, which needs
+// the credential that Return to the app brings: the person may have approved it in the console without coming back.
 func (self *cloudAwsAdapter) Delete(ctx context.Context, stack *CloudStackResources) error {
+	if stack != nil && stack.Cloud == CloudAws && stack.Names[cloudAwsNameInstance] == "" {
+		credential, err := self.args.Credentials.Get(stack.StackId)
+		if err != nil {
+			return err
+		}
+		if credential == nil {
+			return cloudRefusal(CloudCodeSignIn, "this device can't see whether the stack was made: open Return to the app in its outputs, or delete it in the AWS console")
+		}
+		if stack, err = self.FindStack(ctx, stack.StackId); err != nil || stack == nil {
+			return err
+		}
+	}
 	session, instanceId, err := self.resourceSession(ctx, stack, cloudAwsNameInstance)
 	if err != nil {
 		return err

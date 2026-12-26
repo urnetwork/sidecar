@@ -907,6 +907,14 @@ func (self *CloudWorldAdapter) Plan(ctx context.Context, args *sidecar.CloudPlan
 	return plan, err
 }
 
+// The fake's names for the stack. No call of the cloud's.
+func (self *CloudWorldAdapter) PlanStack(ctx context.Context, args *sidecar.CloudCreateArgs) (*sidecar.CloudStackResources, error) {
+	if err := self.bind(args.StackId); err != nil {
+		return nil, err
+	}
+	return self.inner.PlanStack(ctx, args)
+}
+
 // Makes the stack under the kept credential the person's sign-in binds to it, and boots its VM where AutoBoot holds.
 func (self *CloudWorldAdapter) CreateStack(ctx context.Context, args *sidecar.CloudCreateArgs) (*sidecar.CloudStackResources, error) {
 	if err := self.bind(args.StackId); err != nil {

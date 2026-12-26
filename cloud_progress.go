@@ -8,6 +8,7 @@
 package sidecar
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"time"
@@ -132,7 +133,7 @@ func (self *CloudWizard) create(ctx context.Context, params *CloudCreateParams, 
 // The record's state without the VM's, and what the vault holds of the stack, where the read did not fail. Read the
 // running mark first so a step finishing during the read may cause one more poll, never a resume on an older record.
 func (self *CloudWizard) recordStatus(ctx context.Context, stackId Id) (*CloudStackStatus, *CloudStackRead, error) {
-	progress, _ := self.createProgress(stackId)
+	progress, signIn := self.createProgress(stackId)
 	status := &CloudStackStatus{
 		StackId: stackId, Running: progress.running, Pending: progress.pending,
 		Code: progress.code, Message: progress.message,
@@ -156,7 +157,25 @@ func (self *CloudWizard) recordStatus(ctx context.Context, stackId Id) (*CloudSt
 	if status.Unfinished {
 		self.dropEnclaveRun(stackId)
 	}
+	status.Unfinished = status.Unfinished || self.cutOff(read.Record, progress, signIn)
+	if status.Unfinished && status.Code == "" {
+		status.Message = cloudCutOffText(cmp.Or(read.Record.Resources, read.Record.Planned))
+	}
 	return status, read, nil
+}
+
+// Whether record is a making that was cut off: it names nothing made, no run here is at it or waits for the person, and
+// no other device can still be. What it left may cost money, so the stack is told of until it is deleted.
+func (self *CloudWizard) cutOff(record *CloudStackRecord, progress cloudCreateProgress, signIn *CloudSignInStart) bool {
+	now := self.args.Now()
+	waits := progress.pending != "" && (progress.pending != CloudPendingSignIn || signIn != nil && now.Before(time.UnixMilli(signIn.ExpiresMs)))
+	if record.Resources != nil || progress.running || progress.direct || waits || self.isMaking(record) {
+		return false
+	}
+	if selfId, err := self.network.cloudWizardSidecarId(); err == nil && record.CreatorSidecarId == selfId {
+		return true
+	}
+	return record.InviteExpiresMs != 0 && !now.Before(time.UnixMilli(record.InviteExpiresMs))
 }
 
 // The record and VM state. A console's one-use page stays off every read reply.
@@ -188,7 +207,8 @@ func (self *CloudWizard) stackStatus(ctx context.Context, stackId Id, listing bo
 }
 
 // The credential inventory, including a deleted record and a failed VM read under their own ids, and after it the
-// member's stacks that only a device names which counts no longer (cloud_claim.go).
+// member's other stacks: those that this device keeps no credential for, whether another device made them or their making
+// was cut off, and those that only a device names which counts no longer (cloud_claim.go).
 func (self *CloudWizard) Stacks(ctx context.Context) ([]*CloudStackStatus, error) {
 	ids, err := self.args.Credentials.StackIds()
 	if err != nil {
@@ -208,16 +228,16 @@ func (self *CloudWizard) Stacks(ctx context.Context) ([]*CloudStackStatus, error
 		}
 		statuses = append(statuses, status)
 	}
-	claimed, err := self.claimStatuses(ctx, ids)
+	others, err := self.otherStatuses(ctx, ids)
 	if err != nil {
 		return nil, err
 	}
-	return append(statuses, claimed...), nil
+	return append(statuses, others...), nil
 }
 
-// The enclaves this device made that can no longer be finished (CloudStackStatus.Unfinished), from the vault's records
-// alone: no cloud is called and no sign-in is needed, so an app's first page can ask each time it opens. Their rows
-// carry no Vm. A record that does not read is left out and hides no other; Stacks shows it with its error.
+// The stacks that were not finished (CloudStackStatus.Unfinished), from the vault's records alone: no cloud is called
+// and no sign-in is needed, so an app's first page can ask each time it opens. Their rows carry no Vm. A record that does
+// not read is left out and hides no other; Stacks shows it with its error.
 func (self *CloudWizard) UnfinishedStacks(ctx context.Context) ([]*CloudStackStatus, error) {
 	ids, err := self.args.Credentials.StackIds()
 	if err != nil {
@@ -230,6 +250,15 @@ func (self *CloudWizard) UnfinishedStacks(ctx context.Context) ([]*CloudStackSta
 			return nil, ctx.Err()
 		}
 		if err == nil && status.Unfinished {
+			statuses = append(statuses, status)
+		}
+	}
+	others, err := self.otherStatuses(ctx, ids)
+	if err != nil && len(statuses) == 0 {
+		return nil, err
+	}
+	for _, status := range others {
+		if status.Unfinished {
 			statuses = append(statuses, status)
 		}
 	}

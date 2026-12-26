@@ -1,10 +1,12 @@
 // ur cloud: the servers sidecar runs in the person's own cloud (DESIGN-COMPUTE §11.3), those among them whose only record
 // a removed device wrote:
 //
-//	ur cloud                  this device's servers, and the ones nobody has checked since their device was removed
+//	ur cloud                  your servers, those that were never finished, and the ones nobody has checked since their
+//	                          device was removed
 //	ur cloud delete <stack>   asks the cloud what the server is, signing in where that is needed, shows its answer on
 //	                          /dev/tty and deletes the server and its disk on a yes there. --cloud names another cloud
-//	                          to look in than a removed device's record does
+//	                          to look in than a removed device's record does. Of a server that was never finished it
+//	                          deletes what was made, by its names
 //	ur cloud forget <stack>   takes a server nobody has checked off the list. It touches no cloud
 //
 // The yes is never read from stdin, argv or MCP. What is shown before it is the cloud's word, not the record's, and the
@@ -113,6 +115,8 @@ func urCloudLines(status *sidecar.CloudStackStatus) []string {
 		return append(lines, "    Take it off this list: ur cloud forget "+status.StackId.String())
 	}
 	switch {
+	case status.Unfinished:
+		return []string{line + "  not finished", "    " + sidecar.HarnessSanitizeLine(status.Message), "    Delete it: ur cloud delete " + status.StackId.String()}
 	case status.Deleted:
 		return []string{line + "  deleted"}
 	case status.Code != "":
@@ -171,6 +175,9 @@ func (self *urCloudAct) delete(ctx context.Context) error {
 	if err := self.show(""); err != nil {
 		return err
 	}
+	if self.status.Unfinished && self.status.Record != nil && self.status.Record.Resources == nil {
+		return self.deleteUnfinished(ctx)
+	}
 	facts, err := self.facts(ctx)
 	if urCloudErrorCode(err) == sidecar.CloudCodeSignIn {
 		if err := self.signIn(ctx); err != nil {
@@ -215,6 +222,49 @@ func (self *urCloudAct) delete(ctx context.Context) error {
 			return err
 		}
 		params.DeleteStore = confirmed
+	}
+	self.cli.printf("nothing changed\n")
+	return nil
+}
+
+// Deletes whatever a making that was cut off left behind: there may be no server for the cloud to name, and still a disk
+// or a network. The person signs in where the cloud asks for it. Where it can't be looked at, only their word that
+// nothing is left there takes it off the list.
+func (self *urCloudAct) deleteUnfinished(ctx context.Context) error {
+	if err := self.show(sidecar.HarnessSanitizeLine(self.status.Message)); err != nil {
+		return err
+	}
+	confirmed, err := confirmOnTty(self.cli, "delete what was made of this server?")
+	params := &sidecar.DaemonCloudDeleteParams{Network: self.network, StackId: self.status.StackId}
+	for asks := 0; confirmed && err == nil; asks += 1 {
+		err = self.cli.callDaemonWithin(ctx, urCloudDeleteTimeout, sidecar.DaemonMethodCloudDelete, params, true, nil)
+		if err == nil {
+			self.cli.printf("deleted\n")
+			return nil
+		}
+		if code := urCloudErrorCode(err); code != sidecar.CloudCodeSignIn && code != sidecar.CloudCodeAccessRemoved || params.Removed {
+			return err
+		}
+		if asks == 0 {
+			signInErr := self.signIn(ctx)
+			if signInErr == nil {
+				err = nil
+				continue
+			}
+			if urCloudErrorCode(signInErr) == sidecar.CloudCodeOtherAccount {
+				return signInErr
+			}
+			err = signInErr
+		}
+		if showErr := self.show(sidecar.HarnessSanitizeLine(err.Error())); showErr != nil {
+			return showErr
+		}
+		if confirmed, err = confirmOnTty(self.cli, "is nothing of it left in your cloud's own console? If something is, it goes on costing money"); confirmed {
+			params.Removed = true
+		}
+	}
+	if err != nil {
+		return err
 	}
 	self.cli.printf("nothing changed\n")
 	return nil
@@ -267,7 +317,7 @@ func (self *urCloudAct) project(ctx context.Context, start *sidecar.CloudSignInS
 	var recorded string
 	if claim := self.status.Claim; claim != nil && claim.Record != nil && claim.Record.Resources != nil {
 		recorded = claim.Record.Resources.Account
-	} else if record := self.status.Record; record != nil && record.Resources != nil {
+	} else if record := self.status.Record; record != nil && (record.Resources != nil || record.Planned != nil) {
 		// a checked stack names its project, and the sign-in takes no other
 		return "{}", nil
 	}

@@ -25,6 +25,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -182,9 +183,10 @@ func (self *CloudWizard) claimPage(cloud string, stackId Id, region string) (str
 	return page, err == nil
 }
 
-// The rows of the vault's stacks only a claim names, this device's own left out. A listing that fails is an error: its
-// servers must not look as if there were none.
-func (self *CloudWizard) claimStatuses(ctx context.Context, ownIds []Id) ([]*CloudStackStatus, error) {
+// The rows of the vault's stacks that this device keeps no credential for: those a record names, and those only a claim
+// does. No cloud is asked, since none would answer this device. A listing that fails is an error: its servers must not
+// look as if there were none.
+func (self *CloudWizard) otherStatuses(ctx context.Context, ownIds []Id) ([]*CloudStackStatus, error) {
 	listing, ok := self.args.Stacks.(cloudStackListing)
 	if !ok {
 		return nil, nil
@@ -205,13 +207,31 @@ func (self *CloudWizard) claimStatuses(ctx context.Context, ownIds []Id) ([]*Clo
 			statuses = append(statuses, status)
 		} else if claim != nil {
 			statuses = append(statuses, self.claimStatus(stackId, claim))
+		} else if status := self.otherStatus(ctx, stackId); status != nil {
+			statuses = append(statuses, status)
 		}
 	}
 	if 0 < moreCount && 0 < len(statuses) {
 		last := statuses[len(statuses)-1]
-		last.Message = fmt.Sprintf("%s. Not listed: %d more", last.Message, moreCount)
+		last.Message = strings.TrimPrefix(fmt.Sprintf("%s. Not listed: %d more", last.Message, moreCount), ". ")
 	}
 	return statuses, nil
+}
+
+// The row of a stack with a record that counts and no credential here, nil where there is none any more.
+func (self *CloudWizard) otherStatus(ctx context.Context, stackId Id) *CloudStackStatus {
+	status, _, err := self.recordStatus(ctx, stackId)
+	if err != nil {
+		status.Code, status.Message = cloudProgressError(err)
+		return status
+	}
+	if status.Record == nil {
+		return nil
+	}
+	if status.Record.Resources != nil && status.Code == "" {
+		status.Code, status.Message = CloudCodeSignIn, "this device isn't signed in to manage this server: it is "+cloudPlaceText(status.Record.Resources)
+	}
+	return status
 }
 
 // Refuses a sign-in that could end in nothing: a cloud that answers only the device that made the stack.

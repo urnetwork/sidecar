@@ -257,7 +257,7 @@ func (self *fakeCloudAdapter) run(op string, stackId sidecar.Id, body func(stack
 	}
 	stack := self.cloud.stacks[stackId]
 	if stack == nil || stack.state == FakeCloudGone {
-		if op == "find" {
+		if op == "find" || op == "delete" {
 			return body(nil)
 		}
 		return &sidecar.CloudError{Code: sidecar.CloudCodeUnknownStack, Reason: "the cloud holds no such stack"}
@@ -283,6 +283,26 @@ func (self *fakeCloudAdapter) Plan(ctx context.Context, args *sidecar.CloudPlanA
 	}, nil
 }
 
+// The names under the credential's account that CreateStack takes.
+func (self *fakeCloudAdapter) PlanStack(ctx context.Context, args *sidecar.CloudCreateArgs) (*sidecar.CloudStackResources, error) {
+	credential, err := self.credential(args.StackId)
+	if err != nil {
+		return nil, err
+	}
+	if credential == nil {
+		return nil, &sidecar.CloudError{Code: sidecar.CloudCodeSignIn, Reason: "this device keeps no credential for the stack"}
+	}
+	return self.names(args, credential), nil
+}
+
+func (self *fakeCloudAdapter) names(args *sidecar.CloudCreateArgs, credential *sidecar.CloudCredential) *sidecar.CloudStackResources {
+	name := "ur-" + args.StackId.String()
+	return &sidecar.CloudStackResources{
+		StackId: args.StackId, Cloud: self.cloud.cloud, Account: credential.Account, Region: args.Plan.Region,
+		Names: map[string]string{"instance": name, "disk": name + "-data"},
+	}
+}
+
 // Makes the stack under the credential's account, its invite in the VM's metadata.
 func (self *fakeCloudAdapter) CreateStack(ctx context.Context, args *sidecar.CloudCreateArgs) (*sidecar.CloudStackResources, error) {
 	credential, err := self.credential(args.StackId)
@@ -297,11 +317,7 @@ func (self *fakeCloudAdapter) CreateStack(ctx context.Context, args *sidecar.Clo
 	if stack, ok := self.cloud.stacks[args.StackId]; ok && stack.state != FakeCloudGone {
 		return nil, &sidecar.CloudError{Code: sidecar.CloudCodeConflict, Reason: "the stack's resources exist"}
 	}
-	name := "ur-" + args.StackId.String()
-	resources := &sidecar.CloudStackResources{
-		StackId: args.StackId, Cloud: self.cloud.cloud, Account: credential.Account, Region: args.Plan.Region,
-		Names: map[string]string{"instance": name, "disk": name + "-data"},
-	}
+	resources := self.names(args, credential)
 	stack := &fakeCloudStack{
 		resources: resources, plan: *args.Plan, invite: args.Invite, state: FakeCloudRunning, inviteCount: 1,
 		bootstrap: slices.Clone(args.Bootstrap), nonce: slices.Clone(args.Nonce),
@@ -386,6 +402,9 @@ func (self *fakeCloudAdapter) Resize(ctx context.Context, resources *sidecar.Clo
 // Deletes the VM and its disk.
 func (self *fakeCloudAdapter) Delete(ctx context.Context, resources *sidecar.CloudStackResources) error {
 	return self.run("delete", resources.StackId, func(stack *fakeCloudStack) error {
+		if stack == nil {
+			return nil
+		}
 		stack.state = FakeCloudGone
 		stack.console = nil
 		stack.invite = ""

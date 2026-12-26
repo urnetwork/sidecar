@@ -74,15 +74,18 @@ type cloudProgramSignIn struct {
 // What an adapter reads of a cloudSignInScope.
 type cloudProgramSignInScope struct {
 	SidecarId      Id     `json:"sidecar_id"`
+	Cloud          string `json:"cloud,omitempty"`
 	Region         string `json:"region,omitempty"`
 	Account        string `json:"account,omitempty"`
 	Claimed        bool   `json:"claimed,omitempty"`
 	ClaimedAccount string `json:"claimed_account,omitempty"`
+	Planned        bool   `json:"planned,omitempty"`
 }
 
 // The acts of an adapter, by the methods of CloudAdapter and of what an adapter can do besides.
 const (
 	cloudProgramPlan            = "plan"
+	cloudProgramPlanStack       = "plan_stack"
 	cloudProgramCreateStack     = "create_stack"
 	cloudProgramFindStack       = "find_stack"
 	cloudProgramReadConsole     = "read_console"

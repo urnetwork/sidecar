@@ -53,6 +53,8 @@ type CloudCreateArgs struct {
 	// AWS's user data lines (QD-1840), each base64url. Neither is a secret. Nil for a cloud indexer.
 	Bootstrap []byte
 	Nonce     []byte
+	// Where PlanStack put the stack, as its record keeps it: CreateStack makes it there and nowhere else.
+	Planned *CloudStackResources
 }
 
 // A stack's resources as its cloud names them: the account (a GCP project or an AWS account number) and region, and
@@ -89,6 +91,11 @@ type CloudAdapter interface {
 	Cloud() string
 	// The plan's machine type and price, refusing CLOUD_NOT_OFFERED what the cloud does not offer there.
 	Plan(ctx context.Context, args *CloudPlanArgs) (*CloudPlan, error)
+	// Where the stack of args is going to be, by names alone, which the wizard writes to its record before anything is
+	// made: from then on whatever a making leaves behind can be found and deleted. It makes nothing and asks the cloud
+	// nothing. CLOUD_SIGN_IN where no sign-in says in whose account. Account is empty where only the finished stack
+	// tells it (AWS).
+	PlanStack(ctx context.Context, args *CloudCreateArgs) (*CloudStackResources, error)
 	// Creates the stack: the VM, its data disk, and what the kept credential needs (the device's identity in the
 	// cloud's trust store). Never reruns blind: the wizard calls FindStack first.
 	CreateStack(ctx context.Context, args *CloudCreateArgs) (*CloudStackResources, error)
@@ -96,7 +103,8 @@ type CloudAdapter interface {
 	// Empty where it lacks nothing. It asks the cloud nothing, and the wizard offers and makes nothing with an answer
 	// (CloudWizard.canMake).
 	MissingToMake(kind string) string
-	// The stack labelled, tagged or named with stackId, nil without error where the cloud holds none.
+	// The stack labelled, tagged or named with stackId, nil without error where the cloud holds none. One whose making was
+	// cut off right after its VM is finished first, so that this device can act on it.
 	FindStack(ctx context.Context, stackId Id) (*CloudStackResources, error)
 	// The VM's serial console output, at most maxByteCount bytes, refused whole past that.
 	ReadConsole(ctx context.Context, stack *CloudStackResources, maxByteCount int64) ([]byte, error)
@@ -106,7 +114,9 @@ type CloudAdapter interface {
 	Stop(ctx context.Context, stack *CloudStackResources) error
 	// Moves the VM to machineType and grows its data disk to dataDiskGiB (0: unchanged); a disk never shrinks.
 	Resize(ctx context.Context, stack *CloudStackResources, machineType string, dataDiskGiB int64) error
-	// Deletes the VM and its data disk, and the stack's identities; nothing of the stack is left.
+	// Deletes the VM and its data disk, and the stack's identities; nothing of the stack is left. What is gone already
+	// counts as deleted, so stack may also be PlanStack's, of which any part was made or none. Nil only where the cloud
+	// itself answered for every part: a cloud that this device can't ask is an error.
 	Delete(ctx context.Context, stack *CloudStackResources) error
 	// Adds a device's identity to the stack's trust store (a provider on GCP, a trust anchor on AWS).
 	AddIdentity(ctx context.Context, stack *CloudStackResources, identity *CloudDeviceIdentity) error

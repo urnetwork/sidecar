@@ -341,6 +341,14 @@ type cloudGcpDeviceCa struct {
 	CertificateSha256 string
 }
 
+// Binds the instance role on the stack's VM and on its disk.
+func (self *cloudGcpApi) bindCompute(ctx context.Context, token []byte, stack *cloudGcpStack) error {
+	if err := self.bindResource(ctx, token, stack, "instances", stack.Instance); err != nil {
+		return err
+	}
+	return self.bindResource(ctx, token, stack, "disks", stack.Disk)
+}
+
 // Makes the whole stack under the setup token (the file headers' order): the APIs, the project number, the account and
 // roles, the pool with the device's provider, the account's and the project's bindings, then the network, disk and VM,
 // and last the instance role on the VM and disk. Answers the stack with its project number set.
@@ -377,8 +385,7 @@ func (self *cloudGcpApi) createStack(ctx context.Context, token []byte, args *cl
 		func() error { return self.bindAccount(ctx, token, stack) },
 		func() error { return self.bindProject(ctx, token, stack, true) },
 		func() error { return self.createCompute(ctx, token, args) },
-		func() error { return self.bindResource(ctx, token, stack, "instances", stack.Instance) },
-		func() error { return self.bindResource(ctx, token, stack, "disks", stack.Disk) },
+		func() error { return self.bindCompute(ctx, token, stack) },
 	}
 	for _, step := range steps {
 		if err := step(); err != nil {

@@ -383,6 +383,14 @@ func (self *cloudProgramAdapter) Plan(ctx context.Context, args *CloudPlanArgs) 
 	return answer.Plan, nil
 }
 
+func (self *cloudProgramAdapter) PlanStack(ctx context.Context, args *CloudCreateArgs) (*CloudStackResources, error) {
+	answer, err := self.act(ctx, cloudProgramPlanStack, &cloudProgramAsk{Create: args})
+	if err != nil {
+		return nil, err
+	}
+	return answer.Stack, nil
+}
+
 func (self *cloudProgramAdapter) CreateStack(ctx context.Context, args *CloudCreateArgs) (*CloudStackResources, error) {
 	answer, err := self.act(ctx, cloudProgramCreateStack, &cloudProgramAsk{Create: args})
 	if err != nil {
@@ -466,8 +474,8 @@ func newCloudProgramSignIn(start *CloudSignInStart) (*cloudProgramSignIn, error)
 		if key, ok := start.AdapterState().(cloudProgramSignInKey); ok {
 			signIn := &cloudProgramSignIn{Id: Id(key), ExpiresMs: start.ExpiresMs, StackId: start.stackId}
 			if scope := start.scope; scope != nil {
-				signIn.Scope = &cloudProgramSignInScope{SidecarId: scope.sidecarId, Region: scope.region, Account: scope.account,
-					Claimed: scope.claimed, ClaimedAccount: scope.claimedAccount}
+				signIn.Scope = &cloudProgramSignInScope{SidecarId: scope.sidecarId, Cloud: scope.cloud, Region: scope.region, Account: scope.account,
+					Claimed: scope.claimed, ClaimedAccount: scope.claimedAccount, Planned: scope.planned}
 			}
 			return signIn, nil
 		}

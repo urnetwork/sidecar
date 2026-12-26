@@ -209,6 +209,8 @@ func (self *CloudProgram) act(ctx context.Context, ask *cloudProgramAsk, tell *s
 	switch ask.Method {
 	case cloudProgramPlan:
 		answer.Plan, err = adapter.Plan(ctx, ask.Plan)
+	case cloudProgramPlanStack:
+		answer.Stack, err = adapter.PlanStack(ctx, ask.Create)
 	case cloudProgramCreateStack:
 		answer.Stack, err = adapter.CreateStack(ctx, ask.Create)
 	case cloudProgramFindStack:
@@ -329,8 +331,8 @@ func (self *cloudProgramServed) startOf(signIn *cloudProgramSignIn, end bool) (*
 	start := &CloudSignInStart{Url: begun.Url, ExpiresMs: signIn.ExpiresMs, stackId: signIn.StackId, adapterState: begun.adapterState}
 	ask := &cloudProgramSignInAsk{HostId: self.id, SignInId: signIn.Id}
 	if scope := signIn.Scope; scope != nil {
-		start.scope = &cloudSignInScope{sidecarId: scope.SidecarId, region: scope.Region, account: scope.Account,
-			claimed: scope.Claimed, claimedAccount: scope.ClaimedAccount}
+		start.scope = &cloudSignInScope{sidecarId: scope.SidecarId, cloud: scope.Cloud, region: scope.Region, account: scope.Account,
+			claimed: scope.Claimed, claimedAccount: scope.ClaimedAccount, planned: scope.Planned}
 		start.current = func(ctx context.Context) error {
 			return self.ask(ctx, cloudProgramCallSignInCheck, ask, nil)
 		}

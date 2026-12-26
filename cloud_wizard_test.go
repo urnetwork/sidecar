@@ -154,9 +154,11 @@ type testCloudStack struct {
 type testCloudAdapter struct {
 	stateLock sync.Mutex
 	cloud     string
-	stacks    map[Id]*testCloudStack
-	calls     []string
-	failOnce  map[string]error
+	// where a stack goes, "synthetic-project" by default
+	account  string
+	stacks   map[Id]*testCloudStack
+	calls    []string
+	failOnce map[string]error
 	// CreateStack makes the stack, then answers this error, as a lost answer would
 	loseCreateAnswer error
 	silent           bool
@@ -222,17 +224,35 @@ func (self *testCloudAdapter) Plan(ctx context.Context, args *CloudPlanArgs) (*C
 	}, nil
 }
 
+// The names that CreateStack takes.
+func (self *testCloudAdapter) PlanStack(ctx context.Context, args *CloudCreateArgs) (*CloudStackResources, error) {
+	if err := self.call("plan_stack"); err != nil {
+		return nil, err
+	}
+	return self.names(args), nil
+}
+
+func (self *testCloudAdapter) names(args *CloudCreateArgs) *CloudStackResources {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	account := self.account
+	if account == "" {
+		account = "synthetic-project"
+	}
+	return &CloudStackResources{
+		StackId: args.StackId, Cloud: self.cloud, Account: account, Region: args.Plan.Region,
+		Names: map[string]string{"instance": "ur-" + args.StackId.String(), "disk": "ur-" + args.StackId.String() + "-data"},
+	}
+}
+
 // Makes the stack with the invite in its metadata.
 func (self *testCloudAdapter) CreateStack(ctx context.Context, args *CloudCreateArgs) (*CloudStackResources, error) {
 	if err := self.call("create"); err != nil {
 		return nil, err
 	}
+	resources := self.names(args)
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	resources := &CloudStackResources{
-		StackId: args.StackId, Cloud: self.cloud, Account: "synthetic-project", Region: args.Plan.Region,
-		Names: map[string]string{"instance": "ur-" + args.StackId.String(), "disk": "ur-" + args.StackId.String() + "-data"},
-	}
 	stack := &testCloudStack{resources: resources, invite: args.Invite, state: "running"}
 	if !self.silent {
 		safety := self.vmSafety

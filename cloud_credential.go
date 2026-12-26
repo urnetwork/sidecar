@@ -53,6 +53,9 @@ type cloudSignInScope struct {
 	// look, and the sign-in adds nothing to the stack.
 	claimed        bool
 	claimedAccount string
+	// The stack's making was cut off, and nothing says how much of it stands. The sign-in only lets a delete, or its
+	// creator's next run, act there.
+	planned bool
 }
 
 // Whether an open sign-in for self is still one for what current reads now.
@@ -77,6 +80,11 @@ type CloudSignInStart struct {
 	recordDevice func(context.Context, *CloudCredential) error
 	scope        *cloudSignInScope
 	current      func(context.Context) error
+}
+
+// The refusal of a sign-in to another project or account than the one its stack is in.
+func (self *CloudSignInStart) otherAccount() error {
+	return cloudOtherAccount(&CloudStackResources{StackId: self.stackId, Cloud: self.scope.cloud, Account: self.scope.account, Region: self.scope.region})
 }
 
 // Checks the existing resource and device again after a wait, before using the sign-in's authority.
