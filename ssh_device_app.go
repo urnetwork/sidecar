@@ -193,7 +193,7 @@ func (self *appSshHost) open(ctx context.Context, network, device Id, gate *sshE
 			self.count.Add(-1)
 		}
 	}()
-	local, err := self.core.sshAttachIdentity()
+	local, err := self.core.followedSshIdentity(ctx)
 	if err != nil || local.network != network || local.device == device || device == (Id{}) {
 		return nil, ErrHarnessRpcRefused
 	}

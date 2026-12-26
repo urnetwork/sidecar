@@ -106,6 +106,14 @@ func (self *sshDeviceBridge) accept(ctx context.Context, who connect.BridgePrinc
 		return nil, err
 	}
 	endpoint, err := self.current()
+	if err != nil && !self.enclave {
+		// the network's own configuration may have moved as the session came; no lock is held while that is followed
+		err = self.owner.checkSshFollowed(ctx, func() error {
+			var err error
+			endpoint, err = self.current()
+			return err
+		})
+	}
 	if err != nil {
 		upstream.Close()
 		server.Close()

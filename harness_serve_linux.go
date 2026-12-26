@@ -58,17 +58,7 @@ func (self *EnclaveSshBinding) StartHarness(ctx context.Context, container *Encl
 		return nil, ErrEnclaveDaemonUnavailable
 	}
 	verified := func(ctx context.Context) (*EnclaveDaemonSponsorSettings, error) {
-		if !local.active() || !self.host.matchesKey(local.registry, local.device, local.signer.PublicKey()) {
-			return nil, ErrSshDeviceKeyRefused
-		}
-		settings, err := read(ctx)
-		if err != nil {
-			return nil, err
-		}
-		if err := self.host.checkSponsorSettings(settings); err != nil {
-			return nil, err
-		}
-		return settings, nil
+		return self.host.sponsorSettings(ctx, local, read)
 	}
 	observe := func(ctx context.Context) (*harnessCrossingView, error) {
 		settings, err := verified(ctx)

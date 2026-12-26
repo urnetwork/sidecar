@@ -90,6 +90,32 @@ func (self *Sidecar) followSshConfig(ctx context.Context) {
 	}
 }
 
+// Make a check of this device's own key under the newest configuration it was
+// told of. Another device can change that at any moment, also between a wait
+// for it and the look at the key, which then refuses for as long as it takes to
+// follow the change. So the check is made again under each one that arrives,
+// for a bounded time, and only one that stands refuses.
+func (self *Sidecar) checkSshFollowed(ctx context.Context, check func() error) error {
+	authority, ok := self.authority().(*ConfigAuthority)
+	if !ok || authority == nil || self.settings == nil {
+		return check()
+	}
+	return sshCheckFollowed(ctx, authority.client, self.settings.Ssh, check)
+}
+
+// sshAttachIdentity as checkSshFollowed makes it.
+func (self *Sidecar) followedSshIdentity(ctx context.Context) (*sshDeviceIdentity, error) {
+	var local *sshDeviceIdentity
+	if err := self.checkSshFollowed(ctx, func() error {
+		var err error
+		local, err = self.sshAttachIdentity()
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	return local, nil
+}
+
 // Both registrations and the caller's identity must stand at one pin.
 type sshDeviceGrant struct {
 	// An enclave grant uses the independently admitted host key and role.

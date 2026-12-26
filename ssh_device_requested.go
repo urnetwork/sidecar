@@ -88,7 +88,7 @@ func (self *Sidecar) RequestHarnessManagement(ctx context.Context, target Id, ex
 	if _, agent := HarnessCallFromContext(ctx); agent || target == (Id{}) {
 		return ErrHarnessRpcRefused
 	}
-	local, err := self.sshAttachIdentity()
+	local, err := self.followedSshIdentity(ctx)
 	if err != nil {
 		return err
 	}
@@ -141,7 +141,7 @@ func (self *Sidecar) requestedDeviceManagement(ctx context.Context, name string)
 	if _, agent := HarnessCallFromContext(ctx); agent {
 		return nil, true, ErrHarnessRpcRefused
 	}
-	local, err := self.sshAttachIdentity()
+	local, err := self.followedSshIdentity(ctx)
 	if err != nil {
 		return nil, false, nil
 	}

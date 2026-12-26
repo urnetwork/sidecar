@@ -427,6 +427,10 @@ func storageMergeLanded(ctx context.Context, args *StorageMergeArgs, refName []b
 			// erased there since, which nothing brings back
 			return true, nil
 		}
+		if mailMergeGone(err) || errors.Is(err, ErrEvsCollected) {
+			// nothing left to tell it by: the source's comes over as one that never arrived
+			continue
+		}
 		if err != nil {
 			return false, err
 		}
