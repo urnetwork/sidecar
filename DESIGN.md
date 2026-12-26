@@ -21005,7 +21005,17 @@ webauthn-es256 (COSE -7)  FIDO2 keys and Windows Hello through the platform WebA
                           its current signer's certificate, which for a rotated key depends on the Android
                           version, so those of before and after a rotation are both listed. The app reads
                           this table through the sdk and keeps none of its own. Exact match, no subdomain or
-                          wildcard; tests use fixture origins in testdata/
+                          wildcard, and refused where the client data says that a page of another origin was above
+                          the one that asked (crossOrigin or a topOrigin); tests use fixture origins in testdata/
+  the key origin          https://sidecar.ur.io, a name of its own beside that table (webAuthnKeyOrigin; owner
+                          decision 1437): for countersignatures alone, so that a passkey is asked for beside the key
+                          origin's own words, where ur.io's page neither has the challenge nor can change them. Taken
+                          in ur.io's page (crossOrigin with topOrigin https://ur.io, or with none, as Safari writes
+                          it, the key origin's frame-ancestors then being what names ur.io) and in a window of its
+                          own; under any other page refused. No passkey is made there and no KeyRegister's own proof
+                          is taken from there. Chrome asks in such a frame from version 84. Safari and Firefox get a
+                          window of the key origin's own instead (18.8). Where neither can ask, the key origin shows
+                          its words first, and ur.io's page asks after them
 webauthn-rs256 (COSE -257)  Windows Hello on the many computers whose security chip makes no P-256 key for it:
                           webauthn-es256's rows hold, but for the key and its signature
   key                     KeyRegister.public_key is the RSA modulus alone, big-endian with no zero in front, 2,048
@@ -26323,6 +26333,31 @@ disclosed   script running in https://ur.io (served code, Cloudflare's altered p
             since its Worker runs no HeadCheck; from M13a whoever controls what the key origin serves can act
             as the member while a page is open (§2.8's EX7; owner decision 794)
 ```
+
+**The key origin's own sheets (owner decisions 794 and 1437; DESIGN-UI.md D-UI-59 and D-UI-60).** What ur.io's page must not have, or must not put its own words on, the key origin's document shows and takes itself: a sheet that the page asks for by its name and with ids alone (`sheet_show`; loader.js's `guardedSheets`), and of whose end it hears one word. The sheet's view controller is `frame_only` in sdk's js/page_views.json: the page can neither open it nor read it, and its passkey, its snapshots and its id stay in the key origin.
+
+```
+who frames it       https://ur.io alone (frame-ancestors, above), and the frame answers that origin alone
+under a cover       Chromium tells a frame whether the person sees all of it (IntersectionObserver's isVisible): while
+                    something of the page lies over the sheet, cuts it, fades it or shrinks it, no button answers and a
+                    secret is taken out of the document. Nor does a button answer in the first second after what stands
+                    there changed or was uncovered, to a script's click, or, for one that decides for the person, before
+                    the end of the sheet was on the screen
+other browsers      Safari and Firefox don't tell a frame that, so there the sheet stands in a window of the key origin's
+                    own, on which no page can draw. The press that opens it is all that a page could steal
+the passkey         asked for in the sheet, beside its words (16.6's key origin row). Where a browser doesn't let the
+                    frame ask, its words come first and ur.io's page asks after them, for a countersignature alone
+the unlock          before each look at a secret, as the apps ask for the device's: the passkey this browser holds for
+                    its device, over "urnetwork-sidecar-v1/key-origin-unlock" || 0x00 || 32 random bytes of the Worker's,
+                    used once (KeyOriginUnlockBytes). The Worker takes it from the key origin's document alone, ur.io's
+                    page never being asked for it, and it is no signature of anything: no purpose begins that way. It
+                    needs the browser's approval key; without one the sheet says how to get it, and shows nothing
+a copied secret     off the clipboard after a minute while the sheet stands and has the focus, as in the apps; it says
+                    that somebody who closes it sooner clears the clipboard themselves
+left alone          it goes after two minutes, and what it shows as soon as its tab is hidden
+```
+
+Known limits. No frame can stop a page of ur.io's that somebody else has changed from drawing a sheet of its own that looks like this one: it can ask the person to type or paste a secret there, a password they just copied included, open a real sheet for another login than the one pressed (the sheet names the site and the name itself), or open none. So a sheet makes a key before it asks for one, and the page never asks for a secret itself. What such a page still can't get: what a sheet shows or takes, the unlock or an approval without the person's passkey beside the key origin's own words, or a press on a sheet it covers. A fault of the browser that lets a page read its whole process is §2.10's row on the renderer, not this one's.
 
 **The script policy of /app ([owner decision 1239](#od-1239); not joined yet, 2026-12-24).** It is the policy that [owner decision 794](#od-794) asks for, for the pages that hold the frame. Apple's sign-in works there without Apple's own script. Until it stands, the pages for members stay off.
 

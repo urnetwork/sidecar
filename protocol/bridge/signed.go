@@ -33,6 +33,9 @@ const signedBytesPrefix = "urnetwork-sidecar-v1/"
 // Names the countersigned bytes' domain and is no §6.11 purpose, so signed bytes never reach it.
 const presenceActPurpose = "presence-act"
 
+// Names what a passkey signs for the key origin's own sheet (KeyOriginUnlockBytes), and is no purpose either.
+const keyOriginUnlockPurpose = "key-origin-unlock"
+
 // The purposes of what the authorization log carries: §7.9's records, §8.8's statements and §17.8's.
 const (
 	SignedPurposeAuthority = "authority"
@@ -276,7 +279,9 @@ func verifySignedMessage(
 
 		// The challenge is the SHA-256 of the signed bytes, so it covers the type.
 		signedBytes := SignedBytes(purpose, expectedType, signed.GetBody())
-		if err := checkWebAuthnAssertion(evidence, signedBytes, origins); err != nil {
+		if err := checkWebAuthnAssertion(evidence, signedBytes, func(clientData *webAuthnClientData) bool {
+			return clientData.asTopDocument(origins)
+		}); err != nil {
 			return err
 		}
 		return verifyWebAuthnSignature(evidence, signed.GetSignature(), keyAlg, publicKey)
@@ -319,7 +324,7 @@ func signedTypeRegistered(signedType SignedType) bool {
 // Whether the purpose keeps a statement's signed bytes apart from every other's: a 0x00 would let two purposes and
 // types encode alike, and "presence-act" would reach the countersigned bytes' domain.
 func signedPurposeUsable(purpose string) bool {
-	return purpose != "" && purpose != presenceActPurpose && strings.IndexByte(purpose, 0x00) < 0
+	return purpose != "" && purpose != presenceActPurpose && purpose != keyOriginUnlockPurpose && strings.IndexByte(purpose, 0x00) < 0
 }
 
 // Refuses a presence key's signature anywhere but its KeyRegister's own proof, purpose key-proof and type
