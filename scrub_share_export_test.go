@@ -9,8 +9,6 @@ import (
 	"errors"
 	"reflect"
 	"slices"
-	"strings"
-	"testing"
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -239,22 +237,16 @@ func (self *scrubEnclaveAuth) programRunnerVault(runner Id) (Id, Id, bool) {
 	return self.member, self.vault, self.Enclave(runner)
 }
 
-// Gives the pass a person's memory that holds notes. The answer says whether any version of it that opens holds text.
-func (self *ScrubShareForTest) HoldMemoryForTest(t *testing.T, notes ...string) func(text string) bool {
-	t.Helper()
-	world := newTestScrubMemoryWorld(t)
-	world.list = self.list
-	for _, note := range notes {
-		world.note(note)
-	}
-	self.share.memory = world.memory
-	return func(text string) bool {
-		t.Helper()
-		for _, held := range world.opens() {
-			if strings.Contains(held, text) {
-				return true
-			}
-		}
-		return false
-	}
+// A spool with the redactor of a person's device.
+type testScrubDisclosureSpool struct {
+	RecordSpool
+	redactor *Redactor
+}
+
+// See SidecarRecord.exportRedactor.
+func (self *testScrubDisclosureSpool) Redactor() *Redactor { return self.redactor }
+
+// Has record read its entries by redactor, as a device's spool gives its own.
+func (self *SidecarRecord) RedactForTest(redactor *Redactor) {
+	self.writer.spool = &testScrubDisclosureSpool{RecordSpool: self.writer.spool, redactor: redactor}
 }
