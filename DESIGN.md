@@ -15740,7 +15740,11 @@ join      a device learns that its network has a network store, and its holder, 
           while the device changes over it reaches neither store, so a read or a save that fails meanwhile answers
           storage_switching beside its error, in the daemon's answer and to an app (StorageFailure), and
           storage_switching_waits with the holder's sidecar_id once that has gone on for 60 s and the holder doesn't
-          answer: it goes on when the holder is online
+          answer: it goes on when the holder is online;
+          a read that fails while a device still starts, after an unlock, a set-up or a page's load, its log being read
+          and checked and its mail bound, says that too (StartOf, start beside the daemon's error): the screen goes on
+          loading and reads again as the device stands, and shows the failure where no connection holds the start up or
+          it gets no further for 30 s
 move      moving store to another indexer, or removing the store indexer, moves the whole store to the new indexer or
           to one chosen device, whose island it becomes, the wizard on an Owner's device signing the new designation
           or the retire. After removal to one device every other device has an unpaired island. Reach

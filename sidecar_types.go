@@ -17,6 +17,15 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
+// Since when the start under way gets no further (sidecar_starting.go), on every leg since the Sidecar holds it. The
+// zero value is ready.
+type sidecarStartWatch struct {
+	stateLock sync.Mutex
+	// moves with each progress it makes
+	since    time.Time
+	progress uint64
+}
+
 // One network's sidecar: its own Required client, durable sidecar_id and identity key (D-CORE-4,
 // D-CORE-5). Safe for concurrent use.
 //
@@ -149,6 +158,8 @@ type Sidecar struct {
 	memberReplicaLock sync.Mutex
 	memberReplica     interface{ Close() }
 	memberReplicaWake chan struct{}
+	// The start under way (sidecar_starting.go).
+	startWatch sidecarStartWatch
 	// The network's mail (Sidecar.Mail, mail_client.go). Held as any, as search is: the forwarding leg holds no mail.
 	mail atomic.Value
 	// What an executed drop reaches beside the mirror and the index cache (state_drop_apply.go). Held as any, as search
