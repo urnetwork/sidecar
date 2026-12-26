@@ -238,11 +238,12 @@ func newMailSidecarReceiverFactory(sidecar *Sidecar) mailReceiverFactory {
 			Admit: func(ctx context.Context, metadata []byte, spkiSha256 []byte) bool {
 				return strict.AdmitMetadata(ctx, metadata, receive.Session.IngressMaxByteCount, spkiSha256)
 			},
-			Community:   newMailSidecarReceiverCommunity(sidecar, identity.SidecarId),
-			TlsSettings: sidecar.settings.Tls,
-			Clock:       args.Clock,
-			Log:         args.Log,
-			Settings:    receive.Receiver,
+			Community:         newMailSidecarReceiverCommunity(sidecar, identity.SidecarId),
+			YieldsToReceivers: args.YieldsToReceivers,
+			TlsSettings:       sidecar.settings.Tls,
+			Clock:             args.Clock,
+			Log:               args.Log,
+			Settings:          receive.Receiver,
 		})
 		if err != nil {
 			closeParts()
@@ -305,6 +306,22 @@ func newMailSidecarReceiverCommunity(sidecar *Sidecar, sidecarId Id) *MailReceiv
 		},
 		Alarm: func(reason SidecarMailReceiverAlarm, sidecarId Id) {
 			sidecar.emitEvent(SidecarEvent{Kind: SidecarEventMailReceiverAlarm, SidecarId: &sidecarId, MailReceiverAlarm: reason})
+		},
+		InBrowser: func(sidecarId Id) bool {
+			authority, ok := sidecar.authority().(*ConfigAuthority)
+			if !ok {
+				return false
+			}
+			state := authority.client.State()
+			return state != nil && state.SidecarRow(sidecarId).GetCapabilities()&configCapabilityBrowser != 0
+		},
+		Granted: func() bool {
+			client, ok := sidecar.mail.Load().(*MailClient)
+			if !ok {
+				return false
+			}
+			binding, _, err := client.bound()
+			return err == nil && client.mayReceive(binding)
 		},
 		Settings: settings,
 	}
