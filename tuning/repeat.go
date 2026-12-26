@@ -16,7 +16,7 @@ import (
 // added, not rounds. Only a claim of better settings for a model it names can be repeated. Nothing here signs or ships
 // anything.
 func Repeat(ctx context.Context, settings *Settings, claim *Claim, check []*bench.Task, fresh []*bench.Task, runs []*Run) (*Result, error) {
-	if claim.Unlisted() || claim.Result.Verdict != paired.Better {
+	if claim.Unlisted() || claim.Unfinished || claim.Result.Verdict != paired.Better {
 		return nil, fmt.Errorf("%w: it is information only", ErrClaim)
 	}
 	release, tuned := claim.Result.Release.Arm, claim.Result.Tuned.Arm
