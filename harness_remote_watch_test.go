@@ -4,6 +4,7 @@ package sidecar
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"maps"
 	"slices"
@@ -353,6 +354,9 @@ func TestHarnessRemoteManagementDialsAgain(t *testing.T) {
 		}
 		<-RealClock{}.After(world.local.settings.RemoteHarnessProbeInterval)
 		synctest.Wait()
+		if opens != 3 {
+			t.Fatalf("dialed %d times once the interval had passed", opens)
+		}
 		if err := act(); err != nil || opens != 3 {
 			t.Fatalf("an act after the scheduled dial: %v after %d dials", err, opens)
 		}
@@ -458,6 +462,26 @@ func TestHarnessWatchStart(t *testing.T) {
 		if got := (&harnessWatchStart{From: c.from, Lost: c.lost}).valid(&c.options); got != c.valid {
 			t.Errorf("a start at %v without all of %v for %+v is valid: %t", c.from, c.lost, c.options, got)
 		}
+	}
+}
+
+// A watch whose host answers with a cursor nobody asked for begins nowhere: it keeps the cursors it had, and says the
+// host is wrong.
+func TestHarnessWatchRefusesAStartNobodyAskedFor(t *testing.T) {
+	agent := NewId().String()
+	begin := func(seq uint64) (*harnessRemoteEventStream, error) {
+		watch := &harnessRemoteEventStream{options: &HarnessWatchOptions{From: map[string]uint64{agent: 3}}, cursor: map[string]uint64{agent: 3}}
+		data, err := json.Marshal(&harnessWatchStart{From: map[string]uint64{agent: seq}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return watch, watch.begin(&HarnessRpcResponse{Data: data})
+	}
+	if watch, err := begin(3); err != nil || watch.start == nil || watch.cursor[agent] != 3 {
+		t.Fatalf("a watch that begins where it was asked to: %+v, %v", watch, err)
+	}
+	if watch, err := begin(4); !errors.Is(err, ErrHarnessRpcMalformed) || watch.start != nil || watch.cursor[agent] != 3 {
+		t.Fatalf("a watch that begins past what was asked for: %+v, %v", watch, err)
 	}
 }
 

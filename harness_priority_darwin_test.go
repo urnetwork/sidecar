@@ -11,6 +11,29 @@ import (
 	"testing"
 )
 
+// DUE-22. A call that comes to the process's first thread is lowered on another one. The system names the first thread
+// that asks as that one, so the call comes to it whatever the scheduler does.
+func TestHarnessPriorityMovesOffTheFirstThread(t *testing.T) {
+	system := harnessDarwinMain
+	t.Cleanup(func() { harnessDarwinMain = system })
+	var first atomic.Uintptr
+	harnessDarwinMain = func() func() int32 {
+		return func() int32 {
+			thread := harnessCurrentThread()
+			first.CompareAndSwap(0, thread)
+			if first.Load() == thread {
+				return 1
+			}
+			return 0
+		}
+	}
+	var lowered uintptr
+	harnessPriorityWorker(harnessUtility, func() { lowered = harnessCurrentThread() })
+	if first.Load() == 0 || lowered == 0 || lowered == first.Load() {
+		t.Fatalf("the call was lowered on thread %x, and the first thread is %x", lowered, first.Load())
+	}
+}
+
 // DUE-22: a thread ends with the lowered call it ran, all but the process's
 // first, which would stay lowered as long as the process. None is run there.
 func TestHarnessPriorityNotOnTheMainThread(t *testing.T) {

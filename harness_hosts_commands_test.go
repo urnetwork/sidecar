@@ -566,6 +566,23 @@ func TestHarnessWriterMergedCopyRemoved(t *testing.T) {
 	child.stateLock.Lock()
 	child.running = false
 	child.stateLock.Unlock()
+	// the writer rests, and an agent it launched still works in its run
+	launched, err = world.harness.Launch(t.Context(), child.Id(), &HarnessLaunchSpec{Name: "helper", Model: harnessTestModel})
+	if err != nil {
+		t.Fatal(err)
+	}
+	helper := launched.(*harnessAgent)
+	helper.stateLock.Lock()
+	helper.running = true
+	helper.stateLock.Unlock()
+	parent.closeMergedChildren([]harnessChildBranch{branch})
+	if !present() {
+		t.Fatal("the copy went although the writer's own child is working")
+	}
+	helper.stateLock.Lock()
+	helper.running = false
+	helper.stateLock.Unlock()
+	helper.Close()
 	parent.closeMergedChildren([]harnessChildBranch{branch})
 	if present() {
 		t.Fatal("the merged copy still holds its storage")

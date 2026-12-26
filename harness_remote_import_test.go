@@ -5,6 +5,7 @@ package sidecar
 // An import's name in a view of its enclave from another device (harness_remote_import.go).
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
 )
@@ -66,4 +67,37 @@ func TestHarnessRemoteControlViewKeepsTheTypedName(t *testing.T) {
 	if delivered.Enclave != "enclave:stackpack" || event.Enclave != "enclave:pack-1" {
 		t.Fatalf("the view showed %q, and the shared event became %q", delivered.Enclave, event.Enclave)
 	}
+}
+
+// The name the member's list shows for the enclave of an import that record holds, which the enclave's host calls pack-1.
+func ImportEnclaveRowFixture(t *testing.T, record *SidecarRecord, enclaveId Id) string {
+	t.Helper()
+	core, net := testRemoteHarnessController(t)
+	core.settings.Program = DefaultProgramSettings()
+	func() {
+		core.records.stateLock.Lock()
+		defer core.records.stateLock.Unlock()
+		core.records.forNetworkWithLock(net.networkId)
+		core.records.record = record
+	}()
+	detach, err := core.InstallRemoteHarnessHost(RemoteHarnessHost{
+		Enclaves: func(context.Context, Id) ([]RemoteHarnessEnclave, error) {
+			return []RemoteHarnessEnclave{{Name: "pack-1", EnclaveId: enclaveId, Incarnation: 1, State: "running"}}, nil
+		},
+		Observe: func(context.Context, RemoteHarnessTarget) (*RemoteHarnessObservation, error) {
+			return &RemoteHarnessObservation{Allowed: true, Answered: true}, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer detach()
+	list, _, _, err := core.remoteHarnessTargets(t.Context(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Harnesses) != 1 || list.Harnesses[0].Id != "enclave:pack-1" {
+		t.Fatalf("the member's list is %+v", list.Harnesses)
+	}
+	return list.Harnesses[0].Name
 }

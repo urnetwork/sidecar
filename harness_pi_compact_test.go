@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"bytes"
+	"strings"
 	"testing"
 )
 
@@ -71,5 +72,20 @@ func TestHarnessPiCompactOnePass(t *testing.T) {
 	raw[2] = 'b'
 	if string(got) != `{"a":1}` {
 		t.Errorf("a later change to its source changed the value: %q", got)
+	}
+}
+
+// DUE-29. A value already in Pi's form is read once however deep it is, where the rewrite reads all that is left of it
+// anew at each level and allocates there.
+func TestHarnessPiCompactReadsDepthOnce(t *testing.T) {
+	const depth = 64
+	deep := []byte(strings.Repeat("[", depth) + strings.Repeat("]", depth))
+	allocated := testing.AllocsPerRun(10, func() {
+		if _, err := harnessPiCompact(deep); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if depth <= allocated {
+		t.Fatalf("%d levels in Pi's form took %v allocations", depth, allocated)
 	}
 }
