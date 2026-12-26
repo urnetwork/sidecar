@@ -270,15 +270,15 @@ func TestASilentAgentLeavesTheListAfterAMonth(t *testing.T) {
 	if retired() {
 		t.Fatal("the agent left the list before a month of silence")
 	}
-	for range 4 {
+	// a step ends the requests of the pass it meets, whose next one is a step later, so each leaves a pass its time
+	for !retired() {
 		phone.net.Clock().Advance(settings.RetirePassInterval)
-		time.Sleep(20 * time.Millisecond)
-	}
-	phone.await("the silent agent stays in the list", func() (bool, string) {
-		view, err := client.Card(phone.ctx, "fix")
-		if err != nil {
-			return false, err.Error()
+		stop := phone.passTime()
+		select {
+		case <-phone.ctx.Done():
+			t.Fatal("the silent agent stays in the list")
+		case <-time.After(time.Second):
 		}
-		return view.Card.IsRetired(), "its card stands"
-	})
+		stop()
+	}
 }
