@@ -65,7 +65,6 @@ import (
 	"io"
 	"iter"
 	"net/http"
-	"slices"
 	"strings"
 	"sync"
 
@@ -354,7 +353,9 @@ func (self *EvsClient) preDecrypt(ctx context.Context, repoId Id, refId Id, obje
 	return nil
 }
 
-// An owner-bound repo needs a receipt from a live sidecar that does not write it.
+// An owner-bound repo needs a receipt from a live sidecar that reads it and does not write it. Each read is judged at
+// its own time (acl_share_read.go), whatever is cached or was receipted before: one by a sidecar that no longer reads
+// the repo, as at a share's end, is refused with ErrAclShareReadRefused, which the receipt gate's error wraps.
 func (self *EvsClient) needsReceipt(repoId Id) (bool, error) {
 	state, err := self.verifier.config()
 	if err != nil {
@@ -372,7 +373,14 @@ func (self *EvsClient) needsReceipt(repoId Id) (bool, error) {
 		// the gate refuses, and like any read without a config to judge by, a caller waits for one
 		return false, fmt.Errorf("%w: %w: %w", ErrEvsReceiptGate, ErrEvsNoConfig, ErrSidecarNoIdentity)
 	}
-	return !slices.Contains(state.RepoWriters(repoId), identity.SidecarId), nil
+	read, err := self.shareRead(state, repoId, identity.SidecarId)
+	if err != nil {
+		return false, fmt.Errorf("%w: %w", ErrEvsReceiptGate, err)
+	}
+	if !read.Allowed {
+		return false, fmt.Errorf("%w: %w: %s", ErrEvsReceiptGate, ErrAclShareReadRefused, read.Reason)
+	}
+	return read.RequiresReceipt, nil
 }
 
 // A path as its raw names, refusing an empty component, and the empty path, which only a read names (the root).
