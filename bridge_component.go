@@ -42,7 +42,8 @@
 // the compile's inputs. So are the binding of a client the device role refused and the current one of the target of a
 // link that was refused or got no session (bridge_refused_client.go). A read of any of them that api does not answer, a
 // peer's first binding among them, is tried again after CompileRetryInterval, doubling to CompileRetryMaxInterval, with
-// no compile and no refusal; api's answer that it has none is asked for again by the next compile or refresh alone.
+// no compile and no refusal; api's answer that it has none is asked for again by the next compile or refresh alone. A
+// refresh comes BindingRefreshInterval after api's last answer, whatever passes a compile or a refusal woke meanwhile.
 // Community paired reach answers are fetched separately and refreshed on storage changes.
 // Logs and alarms name opaque ids, never a prefix, an address or a name (I-13).
 //
@@ -56,6 +57,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/netip"
 	"slices"
 	"sync"
@@ -143,7 +145,7 @@ type BridgeComponentSettings struct {
 	CatchUpAlarmTimeout time.Duration
 	// The longest a WindowDelegation this sidecar signs lives: 168 h, the longest a window client does (§7.4).
 	WindowDelegationMaxLifetime time.Duration
-	// How often a current binding is fetched again: 6 h.
+	// How long after api last answered for a binding it is fetched again: 6 h.
 	BindingRefreshInterval time.Duration
 	// How long a client id stays among a subject's after it stopped being current: 7 days (QD-161).
 	BindingRetainTimeout time.Duration
@@ -1359,34 +1361,40 @@ func (self *BridgeComponent) loadBindings(env *SidecarEnv) {
 	}
 }
 
-// The binding fetcher: after each compile, and each BindingRefreshInterval, every binding a compile waits for and every
+// The binding fetcher: after each compile, and as the first refresh comes, every binding a compile waits for and every
 // current one past its refresh, one loaded from the store included, verified and kept, a share link host's under the
 // network and key its alias pinned; that of each client or link target the device role refused
 // (bridge_refused_client.go); and the rows of the shares a compile waits for, and each ShareTableRefreshInterval those it
-// compiled. After a pass with a read api did not answer, the next comes at the retry (bindingsTimeout), and does not ask
-// again for a binding api answered it has none of. A change wants a compile, from the pass's reading of the clock, taken
-// before its first fetch (wantCompileAt). Off the compile's path. No pass starts once the component has closed, a wake or
-// a timer taken as it closed included, so no binding expires and no cache is saved past the end, and a closed component
-// asks the clock for nothing.
+// compiled. A refresh is BindingRefreshInterval after api last answered for the binding, that it has none included, so
+// passes that come meanwhile do not put it off, and a pass nothing woke does not ask again for one api had none of within
+// it: a held binding costs one request a refresh, however many passes there are. After a pass with a read api did not
+// answer, the next comes at the retry (bindingsTimer). A change wants a compile, from the pass's reading of the clock,
+// taken before its first fetch (wantCompileAt). Off the compile's path. No pass starts once the component has closed, a
+// wake or a timer taken as it closed included, so no binding expires and no cache is saved past the end, and a closed
+// component asks the clock for nothing.
 func (self *BridgeComponent) fetchBindings() {
 	// a share link host's network and pinned key, by its sidecar_id, kept for its refreshes
 	shareHosts := map[Id]BridgeCompileWait{}
 	sharesRefreshedAt := time.Time{}
-	// when a pass last asked for every binding wanted, and those api has answered since that it has none of
-	askedAllAt, none := time.Time{}, []Id{}
+	// when api last answered that it has none of a binding a compile waits for, ms since the epoch
+	noneMs := map[Id]int64{}
+	// when the first binding is to be read again, zero while no pass has read any
+	refreshAt := time.Time{}
 	defer close(self.bindingsDone)
 	// select takes any of its ready cases at random: a wake or a timer taken as the component closed reads as the end
 	for self.ctx.Err() == nil {
-		retry := false
+		woken := false
 		select {
 		case <-self.ctx.Done():
 		case <-self.bindingsWake:
-		case <-self.clock.After(self.bindingsTimeout()):
-			retry = 0 < self.refusedClients.retry
+			woken = true
+		case <-self.bindingsTimer(refreshAt):
 		}
 		if self.ctx.Err() != nil {
 			return
 		}
+		// a pass that can read nothing leaves the next to a whole interval, or to the compile that wakes it
+		refreshAt = time.Time{}
 		var api *SidecarApi
 		var store SidecarStore
 		var compiled *BridgeCompiled
@@ -1421,10 +1429,13 @@ func (self *BridgeComponent) fetchBindings() {
 				}
 			}
 		}
-		if retry && now.Sub(askedAllAt) < self.settings.BindingRefreshInterval {
-			wanted = slices.DeleteFunc(wanted, func(sidecarId Id) bool { return slices.Contains(none, sidecarId) })
-		} else {
-			askedAllAt, none = now, none[:0]
+		maps.DeleteFunc(noneMs, func(sidecarId Id, _ int64) bool { return !slices.Contains(wanted, sidecarId) })
+		if !woken {
+			wanted = slices.DeleteFunc(wanted, func(sidecarId Id) bool {
+				answeredMs, none := noneMs[sidecarId]
+				elapsedMs := now.UnixMilli() - answeredMs
+				return none && 0 <= elapsedMs && elapsedMs < self.settings.BindingRefreshInterval.Milliseconds()
+			})
 		}
 		slices.SortFunc(wanted, Id.Cmp)
 		// whether api answered for a sidecar, whose time the store keeps, whether a compile's input changed, and whether
@@ -1434,7 +1445,12 @@ func (self *BridgeComponent) fetchBindings() {
 			binding, err := self.fetchBinding(api, state, shareHosts, sidecarId)
 			if err != nil {
 				if forwarderBindingRefused(err) {
-					none = append(none, sidecarId)
+					if self.bindings.Current(sidecarId) != nil {
+						// the current one stands, and is due again from this answer
+						self.bindings.Answered(sidecarId, now)
+						read = true
+					}
+					noneMs[sidecarId] = now.UnixMilli()
 				} else {
 					unanswered = true
 				}
@@ -1444,11 +1460,16 @@ func (self *BridgeComponent) fetchBindings() {
 				continue
 			}
 			read = true
+			delete(noneMs, sidecarId)
 			changed = self.bindings.Record(binding, now) || changed
 		}
 		if api != nil {
 			refusedRead, refusedChanged := self.fetchRefusedClients(api, state, shareHosts, unanswered, now)
 			read, changed = refusedRead || read, refusedChanged || changed
+			refreshAt = self.bindings.RefreshAt(self.settings.BindingRefreshInterval)
+			for _, answeredMs := range noneMs {
+				refreshAt = bridgeBindingEarlierRefresh(refreshAt, answeredMs, self.settings.BindingRefreshInterval)
+			}
 		}
 		changed = self.bindings.Expire(now) || changed
 		changed = self.refreshShareTables(compiled, now, &sharesRefreshedAt) || changed

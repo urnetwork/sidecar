@@ -187,7 +187,8 @@ type ForwarderSettings struct {
 	// GroupFormMaxCount. A list past it is not followed, and generations stay listed in the group held.
 	ConfigFormMaxCount int
 	// How long a client id stays among a subject's after it stopped being current, the most kept a subject, and the
-	// most bindings fetched after one compile: 7 days (QD-161), 16 and 64.
+	// most bindings fetched after one compile, and at one of the loop's turns between compiles: 7 days (QD-161), 16
+	// and 64. A compile that waits for more goes on from where the last one's fetch stopped.
 	BindingRetainTimeout time.Duration
 	BindingMaxCount      int
 	BindingFetchMaxCount int
@@ -699,8 +700,10 @@ type Forwarder struct {
 	// when the bindings are read again after a read api did not answer, zero for none, and how many such in a row
 	bindingsRetryAt    time.Time
 	bindingsRetryCount int
-	// the peers whose binding the last compile waited for and its fetch did not bring
+	// the peers whose binding the last compile waited for and no read has brought, by sidecar_id
 	bindingWaits []forwarderBindingWait
+	// the last of the peers a compile's fetch asked for, which the next one's goes on from
+	bindingsFetchedId Id
 	// the alarms the last compile's state raised, so a repeat is not raised again
 	raisedCompileAlarms []BridgeAlarm
 	// the head_alarm conditions standing, by their names (the file's comment), each with the kind it was raised as
@@ -1119,6 +1122,10 @@ func (self *Forwarder) start() {
 		self.wantCompileAt(startedAt)
 	case decision.State == BridgeSinkEnforcing && !slices.Equal(compiled.NameZones, self.nameZones):
 		// zones handed while no Forwarder ran, or taken just before a kill: the state in force answers the old ones
+		self.wantCompileAt(startedAt)
+	case decision.State == BridgeSinkEnforcing && self.args.Binding != nil && compiled.BindingsUnanswered:
+		// a binding the state in force lacks, which api had not answered for before the restart: which peers' went with
+		// the process, so one compile asks for it, and waits for the next read as any compile does
 		self.wantCompileAt(startedAt)
 	}
 }

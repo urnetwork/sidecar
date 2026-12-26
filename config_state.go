@@ -485,6 +485,21 @@ func (self *ConfigState) findIdentityKey(sidecarId Id) ([]byte, error) {
 	return nil, nil
 }
 
+// The hash of the key IdentityKey answers, which the sidecar's row holds, so a caller that keeps the hash alone reads no
+// key from a store; false for a sidecar the state does not know.
+func (self *ConfigState) IdentityKeyHash(sidecarId Id) ([bridge.SigningKeyHashSize]byte, bool) {
+	if row := self.sidecars[sidecarId]; row != nil && len(row.GetIdentityKeySha256()) != 0 {
+		if len(row.GetIdentityKeySha256()) != bridge.SigningKeyHashSize {
+			return [bridge.SigningKeyHashSize]byte{}, false
+		}
+		return [bridge.SigningKeyHashSize]byte(row.GetIdentityKeySha256()), true
+	}
+	if self.genesis != nil && bytes.Equal(self.genesis.GetOwnerSidecarId(), sidecarId.Bytes()) {
+		return bridge.SigningKeyHash(self.genesis.GetOwnerIdentityPublicKey()), true
+	}
+	return [bridge.SigningKeyHashSize]byte{}, false
+}
+
 // Whether publicKey is the identity key the log admits sidecarId under, judged by its row's hash alone
 // (identity_key_sha256; D-TEAM-44), so a caller that presents its key needs no look-up and no store: the key is the
 // row's when it hashes to it. A Genesis owner's row that holds no hash, and the owner's device before base 1, take

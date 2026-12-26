@@ -137,13 +137,18 @@ func (self *BridgeComponent) noteRefusedClient(refused bridgeRefusedClient) {
 	}
 }
 
-// How long the binding fetcher waits for its next pass with nothing to wake it: the refresh, or the retry of a lookup
-// or a binding's read that got no answer.
-func (self *BridgeComponent) bindingsTimeout() time.Duration {
+// Fires as the binding fetcher's next pass comes with nothing to wake it: at the retry of a lookup or a binding's read
+// that got no answer, else at refreshAt, when the first binding is to be read again, and never later than a whole
+// interval from now, as where the clock was set back or refreshAt is zero, no pass having read any.
+func (self *BridgeComponent) bindingsTimer(refreshAt time.Time) <-chan time.Time {
+	refresh := self.settings.BindingRefreshInterval
 	if retry := self.refusedClients.retry; 0 < retry {
-		return min(retry, self.settings.BindingRefreshInterval)
+		return self.clock.After(min(retry, refresh))
 	}
-	return self.settings.BindingRefreshInterval
+	if refreshAt.IsZero() || refresh < refreshAt.Sub(self.clock.Now()) {
+		return self.clock.After(refresh)
+	}
+	return ClockAfterAt(self.clock, refreshAt)
 }
 
 // Looks up each refused client and link target that waits (the file's comment) and answers whether a binding was read,

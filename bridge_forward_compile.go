@@ -31,7 +31,9 @@
 // failed leaves the state in force and nothing pending (QD-621). A failed or deferred compile is wanted again after
 // CompileRetryInterval, doubling to CompileRetryMaxInterval. A generation that arrived in step 2 left its bodies
 // unjudged in this compile's judge, and a binding the compile waited for is fetched after it, off its memory: each
-// wants one more compile. One whose fetch api did not answer is read again between compiles, below.
+// wants one more compile. At most BindingFetchMaxCount are, each compile going on from where the last one's fetch
+// stopped, so one that waits for more, api holding none for the first, still comes to them all. One whose fetch api did
+// not answer, or that no fetch has asked for yet, is read between compiles, below.
 //
 // Between compiles run reads the held bindings again (DESIGN-DETAILS 12.2.4's current row, as a daemon's component does
 // in bridge_component.go and bridge_refused_client.go), off any compile's memory, each verified under the identity key
@@ -41,12 +43,16 @@
 //	refused   at once, once the device role refused what a client the peer has replaced would explain (ReadBindingAgain)
 //	no answer read again after the wait a failed compile has, CompileRetryInterval doubling to CompileRetryMaxInterval;
 //	          so is a peer's first binding, which the last compile waited for and api did not answer its fetch
+//	not asked a binding the last compile waited for past the BindingFetchMaxCount of its fetch, at the loop's next turns,
+//	          as many a turn, once: api's answer that it holds none leaves it to a refusal or a later compile's fetch
 //	changed   wants a compile, whose state has the new client: the same binding again wants none, and one that does not
 //	          verify leaves the held one as it is
 //
 // Their waits are the loop's own, which stop while the device sleeps, so none wakes a phone: one that came due then is
 // read at the device's next wake (CheckClock). After a restart the bindings are in the store alone, for want of a judged
-// state to verify them under: the first that is to be read again wants one compile, which loads them.
+// state to verify them under: the first that is to be read again wants one compile, which loads them. So does the start
+// itself where the compile's record tells that a binding the state in force lacks had no answer yet; that compile asks
+// for it, and a read without an answer waits from there as any does.
 //
 // The judge holds the rows decoded and the head's files whole for the compile's life, which is what the admission
 // estimate counts. Reading both from the sealed store a row at a time is the review phase's storage-backed compile
@@ -95,6 +101,8 @@ type forwarderCompiled struct {
 	CommunityPairedDigest []byte `json:"community_paired_digest,omitempty"`
 	// The zones its names answer under, none in a record written before a hand-off carried them.
 	NameZones []string `json:"name_zones,omitempty"`
+	// Whether the state lacks a binding api has not answered for, which a restart asks for with a compile of its own.
+	BindingsUnanswered bool `json:"bindings_unanswered,omitempty"`
 }
 
 // The stored compile record, nil for none.
@@ -429,6 +437,7 @@ func (self *Forwarder) compile() (forwarderCompileOutcome, bool) {
 
 	// 6 release: the record, then what the store no longer needs. A kill before the record leaves a state in force the
 	// Forwarder signs for only after its next compile.
+	self.keepBindingWaits(state, compiled.Waits)
 	record := &forwarderCompiled{
 		Format:                forwarderCompiledFormat,
 		PinVersion:            pin.GetVersion(),
@@ -438,6 +447,7 @@ func (self *Forwarder) compile() (forwarderCompileOutcome, bool) {
 		StateByteCount:        int64(len(stateBytes)),
 		CommunityPairedDigest: pairedDigest,
 		NameZones:             slices.Clone(self.nameZones),
+		BindingsUnanswered:    self.bindingWaitUnanswered(),
 	}
 	if compiled.Block != nil {
 		record.Block, _ = forwarderMarshal(compiled.Block)
@@ -459,23 +469,12 @@ func (self *Forwarder) compile() (forwarderCompileOutcome, bool) {
 		}
 	}
 	self.wantedGenerations = self.wantedGenerations[:0]
-	// the bindings one fetch asks for, each with the identity key it is verified under: no more than fetchBindings
-	// fetches, and none with nothing to fetch them from, since each key is read from the key store, which keeps few in
-	// memory, and a network of 1,000 devices none of whose bindings are held waits for about 1,000
-	bindingWants := []forwarderBindingWant{}
 	for _, wait := range compiled.Waits {
-		switch wait.Kind {
-		case BridgeCompileWaitGeneration:
+		if wait.Kind == BridgeCompileWaitGeneration {
 			self.wantedGenerations = append(self.wantedGenerations, wait.Generation)
-		case BridgeCompileWaitBinding:
-			if self.args.Binding == nil || self.settings.BindingFetchMaxCount <= len(bindingWants) {
-				continue
-			}
-			if identityKey := state.IdentityKey(wait.SidecarId); 0 < len(identityKey) {
-				bindingWants = append(bindingWants, forwarderBindingWant{sidecarId: wait.SidecarId, identityKey: identityKey})
-			}
 		}
 	}
+	bindingWants := self.nextBindingWants(state)
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -499,11 +498,11 @@ func (self *Forwarder) compile() (forwarderCompileOutcome, bool) {
 	if changed {
 		again = true
 	}
-	self.keepBindingWaits(bindingWants, unanswered)
 	if 0 < len(unanswered) && !self.bindingsRetryAt.After(bindingsAt) {
 		// a wait that already runs is kept, so compiles that follow each other do not put the read off
 		self.retryBindingsAfter(bindingsAt)
 	}
+	self.recordBindingWaits()
 	if keysWait {
 		// a generation still waits for its wrap: the retry asks late and compiles what it then opens
 		return forwarderCompileRetry, again
@@ -931,28 +930,87 @@ func (self forwarderBindingStore) Directory(name string, class string) (SidecarS
 	return nil, fmt.Errorf("%w: a forwarding store has no directories", ErrSidecarStoreName)
 }
 
-// A binding a compile waited for and its fetch did not bring, with the hash of the identity key its judged state admits
-// for the sidecar. The key store finds the key: at 1,984 bytes a peer it does not stay in memory between compiles.
+// A binding a compile waited for and no read has brought, with the hash of the identity key its judged state admits for
+// the sidecar. The key store finds the key: at 1,984 bytes a peer it does not stay in memory between compiles.
 type forwarderBindingWait struct {
 	sidecarId       Id
 	identityKeyHash [bridge.SigningKeyHashSize]byte
-	// api did not answer the last read of it, so it is read again with no refusal (readBindingsAgain). An answer that
-	// there is none clears it: the peer's first refusal or the next compile asks again.
+	// api has not answered for it, no read having asked yet or the last one having got no answer, so it is read with no
+	// refusal (readBindingsAgain). An answer that there is none clears it: the peer's first refusal or a later compile's
+	// fetch asks again.
 	unanswered bool
 }
 
-// Keeps which of a compile's wants its fetch did not bring, in place of the last compile's, so a refusal of one, or a
-// fetch api left unanswered, has it read again with no compile (bindingWant). On run's goroutine.
-func (self *Forwarder) keepBindingWaits(wants []forwarderBindingWant, unanswered []Id) {
+// Keeps every binding a compile waits for, by sidecar_id, in place of the last compile's, whose answers of none stand,
+// so a refusal of any of them, or no answer from api yet, has it read with no compile (bindingWant). A network of 1,000
+// devices none of whose bindings are held waits for about 1,000, so only the hash of each key is taken. On run's
+// goroutine.
+func (self *Forwarder) keepBindingWaits(state *ConfigState, waits []BridgeCompileWait) {
+	answered := map[Id]bool{}
+	for _, wait := range self.bindingWaits {
+		answered[wait.sidecarId] = !wait.unanswered
+	}
 	self.bindingWaits = nil
-	for _, want := range wants[:min(len(wants), self.settings.BindingFetchMaxCount)] {
-		if held := self.bindings.Current(want.sidecarId); held != nil && bytes.Equal(held.IdentityPublicKey, want.identityKey) {
+	if self.args.Binding == nil || self.settings.BindingFetchMaxCount == 0 {
+		return
+	}
+	for _, wait := range waits {
+		if wait.Kind != BridgeCompileWaitBinding {
 			continue
 		}
-		self.bindingWaits = append(self.bindingWaits, forwarderBindingWait{
-			sidecarId: want.sidecarId, identityKeyHash: bridge.SigningKeyHash(want.identityKey), unanswered: slices.Contains(unanswered, want.sidecarId),
-		})
+		if identityKeyHash, known := state.IdentityKeyHash(wait.SidecarId); known {
+			self.bindingWaits = append(self.bindingWaits, forwarderBindingWait{
+				sidecarId: wait.SidecarId, identityKeyHash: identityKeyHash, unanswered: !answered[wait.SidecarId],
+			})
+		}
 	}
+	slices.SortFunc(self.bindingWaits, func(a forwarderBindingWait, b forwarderBindingWait) int { return a.sidecarId.Cmp(b.sidecarId) })
+}
+
+// The bindings this compile's fetch asks for, each with the identity key it is verified under: BindingFetchMaxCount of
+// those it waits for at most, from the one after the last the compile before asked for, round to the first again. No more,
+// since each key is read from the key store, which keeps few in memory. On run's goroutine.
+func (self *Forwarder) nextBindingWants(state *ConfigState) []forwarderBindingWant {
+	from := max(0, slices.IndexFunc(self.bindingWaits, func(wait forwarderBindingWait) bool { return 0 < wait.sidecarId.Cmp(self.bindingsFetchedId) }))
+	wants := []forwarderBindingWant{}
+	for i := range min(len(self.bindingWaits), self.settings.BindingFetchMaxCount) {
+		sidecarId := self.bindingWaits[(from+i)%len(self.bindingWaits)].sidecarId
+		self.bindingsFetchedId = sidecarId
+		if identityKey := state.IdentityKey(sidecarId); 0 < len(identityKey) {
+			wants = append(wants, forwarderBindingWant{sidecarId: sidecarId, identityKey: identityKey})
+		}
+	}
+	return wants
+}
+
+// Has the compile's record tell a restart whether api has still not answered for a binding the state lacks (start). It is
+// written only where that changed, and a write that failed is tried again after the next reads. On run's goroutine.
+func (self *Forwarder) recordBindingWaits() {
+	unanswered := self.bindingWaitUnanswered()
+	record := func() *forwarderCompiled {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.compiled == nil || self.compiled.BindingsUnanswered == unanswered {
+			return nil
+		}
+		record := *self.compiled
+		record.BindingsUnanswered = unanswered
+		return &record
+	}()
+	if record == nil {
+		return
+	}
+	recordBytes, err := json.Marshal(record)
+	if err == nil {
+		err = self.records.write(forwarderCompiledName, recordBytes)
+	}
+	if err != nil {
+		self.log.Warningf("[forward]%s the compile's record was not kept: %v", self.args.NetworkId, err)
+		return
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.compiled = record
 }
 
 // The store a compile's log keeps the keys its entries carry in, and finds them in by hash: the one the ConfigLog
@@ -1001,7 +1059,7 @@ func (self *Forwarder) takeRefusedPeers() {
 	}
 }
 
-// Whether the last compile waited for a binding whose read api has not answered. On run's goroutine.
+// Whether the last compile waited for a binding api has not answered for. On run's goroutine.
 func (self *Forwarder) bindingWaitUnanswered() bool {
 	return slices.ContainsFunc(self.bindingWaits, func(wait forwarderBindingWait) bool { return wait.unanswered })
 }
@@ -1030,8 +1088,8 @@ func (self *Forwarder) bindingsDueAt(now time.Time) time.Time {
 	return laterTime(due, self.bindingsRetryAt)
 }
 
-// Reads again the binding of each refused peer that waits, of each the last compile waited for with no answer from api,
-// and of each held one past its refresh, at most BindingFetchMaxCount of them, the rest at the loop's next turns. A
+// Reads again the binding of each refused peer that waits, of each the last compile waited for with no answer from api
+// yet, and of each held one past its refresh, at most BindingFetchMaxCount of them, the rest at the loop's next turns. A
 // binding that changed wants a compile, dated as the next retry is by now, the loop's reading before the first read
 // (wantCompileAt). On run's goroutine, outside a compile.
 func (self *Forwarder) readBindingsAgain(now time.Time) {
@@ -1083,6 +1141,7 @@ func (self *Forwarder) readBindingsAgain(now time.Time) {
 	} else {
 		self.bindingsRetryAt, self.bindingsRetryCount = time.Time{}, 0
 	}
+	self.recordBindingWaits()
 	if changed {
 		self.wantCompileAt(now)
 	}
@@ -1122,6 +1181,11 @@ func (self *Forwarder) fetchBindings(wants []forwarderBindingWant, now time.Time
 			}
 			if err != nil && !forwarderBindingRefused(err) {
 				unanswered = append(unanswered, want.sidecarId)
+				for i := range self.bindingWaits {
+					if self.bindingWaits[i].sidecarId == want.sidecarId {
+						self.bindingWaits[i].unanswered = true
+					}
+				}
 				var refusal *SidecarApiError
 				if untilUnreached && !errors.As(err, &refusal) {
 					break
