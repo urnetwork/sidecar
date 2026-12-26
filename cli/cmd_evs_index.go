@@ -9,7 +9,8 @@
 //	ur evs index <repo_id> status [--ref=<ref>]...            each root's state, window, files and bytes apart from
 //	                                                          content (EvsRepo.IndexStatus)
 //	ur evs index <repo_id> rebuild [--ref=<ref>] [--companion] the root rebuilt whole from the text under the lock
-//	                                                          (EvsRepo.IndexRebuild)
+//	                                                          (EvsRepo.IndexRebuild): a mailbox's or a group inbox's,
+//	                                                          and any other repo's is refused before the question
 //
 // on, off, window and rebuild are Confirm methods: the person answers yes on /dev/tty first, and no MCP or hook
 // session runs them, so MCP never writes settings or turns the index off (D-MCP-17). A person who is no admin of the
@@ -23,6 +24,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"time"
 
 	"github.com/docopt/docopt-go"
 
@@ -36,6 +38,9 @@ const (
 	urMethodEvsIndexRebuild  = "evs.index.rebuild"
 )
 
+// How long ur waits for a rebuild, which reads every message of the mailbox.
+const urEvsIndexRebuildTimeout = time.Hour
+
 func init() {
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urEvsIndexMethods)
 }
@@ -47,6 +52,20 @@ type urEvsIndexParams struct {
 	WindowDays uint32   `json:"window_days,omitempty"`
 	Refs       []string `json:"refs,omitempty"`
 	Companion  bool     `json:"companion,omitempty"`
+	// Of evs.index.status: no status, only whether evs.index.rebuild has the text it would build from.
+	ForRebuild bool `json:"for_rebuild,omitempty"`
+}
+
+// A rebuild of an index that no reader of this device gives the text for.
+var errUrEvsIndexNoRebuild = errors.New("ur evs index rebuild builds a mailbox's or a group inbox's index, and not this one")
+
+// What a rebuild takes: the first ref named, or ur/index.
+func (self *urEvsIndexParams) rebuildArgs() *sidecar.EvsIndexRebuildArgs {
+	args := &sidecar.EvsIndexRebuildArgs{Companion: self.Companion}
+	if names := self.refNames(); 0 < len(names) {
+		args.RefName = names[0]
+	}
+	return args
 }
 
 // The refs named, as EvsRepo takes them: nil names main.
@@ -183,6 +202,13 @@ func urEvsIndexMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
+				if params.ForRebuild {
+					err := repo.IndexRebuilds(params.rebuildArgs())
+					if errors.Is(err, sidecar.ErrEvsIndexNoText) {
+						err = errUrEvsIndexNoRebuild
+					}
+					return &urEvsRepoReply{}, err
+				}
 				status, err := repo.IndexStatus(ctx, &sidecar.EvsIndexStatusArgs{RefNames: params.refNames()})
 				if err != nil {
 					return nil, err
@@ -198,11 +224,7 @@ func urEvsIndexMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				args := &sidecar.EvsIndexRebuildArgs{Companion: params.Companion}
-				if names := params.refNames(); 0 < len(names) {
-					args.RefName = names[0]
-				}
-				result, err := repo.IndexRebuild(ctx, args)
+				result, err := repo.IndexRebuild(ctx, params.rebuildArgs())
 				if err != nil {
 					return nil, err
 				}
@@ -254,6 +276,14 @@ func runUrEvsIndex(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	default:
 		return errors.New("ur evs index takes on, off, window, status or rebuild")
 	}
+	if method == urMethodEvsIndexRebuild {
+		// before the question: nobody confirms what can't be done
+		asked := *params
+		asked.ForRebuild = true
+		if err := cli.callDaemon(ctx, urMethodEvsIndexStatus, &asked, false, nil); err != nil {
+			return err
+		}
+	}
 	confirmed := false
 	if question != "" {
 		answer, err := confirmOnTty(cli, question)
@@ -266,8 +296,12 @@ func runUrEvsIndex(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		}
 		confirmed = true
 	}
+	timeout := cli.settings.CallTimeout
+	if method == urMethodEvsIndexRebuild {
+		timeout = max(timeout, urEvsIndexRebuildTimeout)
+	}
 	reply := &urEvsRepoReply{}
-	if err := cli.callDaemon(ctx, method, params, confirmed, reply); err != nil {
+	if err := cli.callDaemonWithin(ctx, timeout, method, params, confirmed, reply); err != nil {
 		return err
 	}
 	for _, line := range reply.Lines {

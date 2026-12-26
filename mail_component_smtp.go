@@ -131,7 +131,7 @@ func newMailSidecarSender(client *MailClient, run *mailComponentRun, memberId, m
 	}
 	pins := NewSmtpPinStore(store, settings, clock, client.log)
 	policy := NewSmtpTlsPolicy(NewSmtpDane(resolver.Anchors, clock, nil), NewSmtpMtaSts(resolver.Doh, mailSenderMtaStsTransport(sidecar, env.SidecarApi), store, settings, clock),
-		pins, NewSmtpTlsAllowanceStore(store, settings, clock), sidecar, resolver.Doh, nil, settings, clock)
+		pins, client.tlsAllowances(), sidecar, resolver.Doh, nil, settings, clock)
 	dkim := NewSmtpDkimKeys(sidecar.instance.secrets(client.networkId, SmtpDkimSecretsNamespace), env.SidecarApi, settings, clock, client.log)
 	authority := mailSenderRecordLookup(root, resolver.Doh, clock, settings.DkimAnswerLookupTimeout)
 	dkim.SetDomainAnswers(&SmtpDkimDomainAnswers{Doh: resolver.Doh, Root: root, authority: authority, event: sidecar.emitEvent, zone: network.Label + "." + root,
