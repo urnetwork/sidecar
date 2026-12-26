@@ -66,6 +66,32 @@ func TestHarnessFirstPassNotice(t *testing.T) {
 	}
 }
 
+// DUE-4. The device's own Harness sends the notice: its summons of the first pass publishes the result.
+func TestSidecarHarnessSendsItsFirstPassNotice(t *testing.T) {
+	core, _ := newTestRemoteHarnessRoster(t)
+	component, err := newSidecarHarness(core)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer component.close()
+	published := make(chan struct{}, 1)
+	notice := component.component.notice
+	notice.publish = func(context.Context) error {
+		published <- struct{}{}
+		return errors.New("the vault is not reachable")
+	}
+	notice.attach(t.Context(), func(context.Context, Id) error { return nil })
+	if component.harness.firstPassWake == nil {
+		t.Fatal("the device's Harness has no way to summon a phone")
+	}
+	component.harness.firstPassWake()
+	select {
+	case <-published:
+	case <-t.Context().Done():
+		t.Fatal(t.Context().Err())
+	}
+}
+
 // DUE-4. Api wakes a device at most once an hour, whoever asks, so a notice refused for that hour is asked for once more
 // as it ends: at the time api named or, where it named none, an hour on, by whichever client generation runs then. A
 // device is owed one, whatever the number of runs, and none once a later run's notice woke it. Any other refusal owes

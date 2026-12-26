@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"slices"
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -109,7 +110,7 @@ func TestStorageMigrateMergeGitBringsItsLfsObjects(t *testing.T) {
 			index := source.writer.world.otherRef(EvsIndexRefName)
 			index.mode = protocol.EvsRefMode_EVS_REF_FILE
 			evsPrefixTestSealName(t, index, string(EvsIndexRefName))
-			index.push(&evsTestChange{path: "a segment", content: []byte("the source's own index")})
+			storageMergeIndexTestPush(index)
 			if row.held {
 				if _, err := NewEvsLfsStore(source.writer.repo).Put(t.Context(), oid, int64(len(content)), bytes.NewReader(content)); err != nil {
 					t.Fatal(err)
@@ -147,6 +148,13 @@ func TestStorageMigrateMergeGitBringsItsLfsObjects(t *testing.T) {
 			}
 		}()
 	}
+}
+
+// Writes one file every reader takes on ur/index, under directories that list it: a merge that walks the ref finds it.
+func storageMergeIndexTestPush(index *evsTestWorld) {
+	root := indexRootPrefix + "1"
+	index.push(&evsTestChange{path: "", children: []string{root}}, &evsTestChange{path: root, children: []string{"settings"}},
+		&evsTestChange{path: root + "/settings", content: []byte("the source's own index")})
 }
 
 // A same-id replay carries the git-lfs objects the source stored past the fork and the window it set there. Where both
@@ -188,6 +196,10 @@ func TestStorageMigrateReplayCarriesTheGitLfsStore(t *testing.T) {
 						&StorageMigrateFork{RefId: writer.world.refId, Version: mainVersion})
 				}
 			}
+			index := test.source.world.otherRef(EvsIndexRefName)
+			index.mode = protocol.EvsRefMode_EVS_REF_FILE
+			evsPrefixTestSealName(t, index, string(EvsIndexRefName))
+			storageMergeIndexTestPush(index)
 			setWindow(test.source, 30)
 			if _, err := NewEvsLfsStore(test.source.repo).Put(t.Context(), oid, int64(len(content)), bytes.NewReader(content)); err != nil {
 				t.Fatal(err)
@@ -201,12 +213,16 @@ func TestStorageMigrateReplayCarriesTheGitLfsStore(t *testing.T) {
 			if result, err := storageMigrateReplay(t.Context(), args); err != nil || result.Beside != 0 {
 				t.Fatalf("the replay: %+v, %v", result, err)
 			}
+			listing, err := test.destination.repo.ListRefs(t.Context(), nil)
+			if err != nil || slices.ContainsFunc(listing.Refs, func(head *protocol.EvsHeadSummary) bool { return bytes.Equal(head.GetRefId(), index.refId.Bytes()) }) {
+				t.Fatalf("with the source's own index the destination lists %+v, %v", listing, err)
+			}
 			out := &bytes.Buffer{}
 			if _, err := NewEvsLfsStore(test.destination.repo).Get(t.Context(), oid, out); err != nil || !bytes.Equal(out.Bytes(), content) {
 				t.Fatalf("the destination gives %d bytes: %v", out.Len(), err)
 			}
 			settings := &bytes.Buffer{}
-			_, err := test.destination.repo.ReadHead(t.Context(), &EvsReadArgs{RefName: EvsLfsRefName, Path: EvsLfsSettingsPath, Fresh: true}, settings)
+			_, err = test.destination.repo.ReadHead(t.Context(), &EvsReadArgs{RefName: EvsLfsRefName, Path: EvsLfsSettingsPath, Fresh: true}, settings)
 			if err != nil || !bytes.Equal(settings.Bytes(), EncodeEvsLfsSettings(row.window)) {
 				t.Fatalf("the destination's settings: %q, %v", settings, err)
 			}

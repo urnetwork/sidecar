@@ -394,6 +394,20 @@ func (self *ProgramSettings) currentImport(ctx context.Context, name string) (*P
 	return item, state, host, err
 }
 
+// The page an act answers with once it is done. Nobody is held to it, so it is read again as any page is where the import
+// moved under it (InstalledPacks): refused, it would tell the person that what they did had failed.
+func (self *ProgramSettings) actedImport(ctx context.Context, name string) (item *ProgramImportProgress, state *programImportState, err error) {
+	var clock Clock
+	if host, ok := self.ImportHost.(programImportLiveHost); ok {
+		clock = host.importClock()
+	}
+	err = self.readImport(ctx, clock, func() (err error) {
+		item, state, _, err = self.currentImport(ctx, name)
+		return err
+	})
+	return item, state, err
+}
+
 // Consume an exact personal decision. A stale, unanswered or uncertain
 // action does not become a second attempt on the next invocation.
 func (self *ProgramSettings) ControlPack(ctx context.Context, request *ProgramPackControl, confirmed bool) (*ProgramImportProgress, error) {
@@ -476,10 +490,10 @@ func (self *ProgramSettings) ControlPack(ctx context.Context, request *ProgramPa
 	if err != nil {
 		return nil, err
 	}
-	latest, after, _, err := self.currentImport(ctx, name)
+	latest, after, err := self.actedImport(ctx, name)
 	if action == "stop" && errors.Is(err, ErrProgramImportChanged) {
 		// the stop is made, and its machine goes from stopping to stopped once by itself: read again what that step passed
-		latest, after, _, err = self.currentImport(ctx, name)
+		latest, after, err = self.actedImport(ctx, name)
 	}
 	if err != nil {
 		return nil, err
@@ -551,6 +565,6 @@ func (self *ProgramSettings) setupPackAgain(ctx context.Context, item *ProgramIm
 	if _, err := self.replacePack(ctx, host, before, after, entryId); err != nil {
 		return nil, err
 	}
-	latest, _, _, err := self.currentImport(ctx, before.Name)
+	latest, _, err := self.actedImport(ctx, before.Name)
 	return latest, err
 }

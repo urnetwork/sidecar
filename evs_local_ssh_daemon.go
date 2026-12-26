@@ -245,9 +245,12 @@ func (self daemonGitSshConfigRights) allowed(ctx context.Context, running *Sidec
 	if !ok || running.settings == nil {
 		return ErrSshDeviceKeyRefused
 	}
-	// a revocation this device was told of counts before it is followed: the registry answers nothing until then
-	sshFollowConfig(ctx, registry.client, running.settings.Ssh)
-	return registry.gitAllowed(host, key, service, repoId)
+	// A revocation this device was told of counts before it is followed: the registry answers nothing until then. So
+	// nothing is refused under a config that is on its way either: another entry may come right behind the one waited for,
+	// and a refusal here ends a fetch or a push that runs.
+	return sshCheckFollowed(ctx, registry.client, running.settings.Ssh, func() error {
+		return registry.gitAllowed(host, key, service, repoId)
+	})
 }
 
 // See daemonGitSshRights.

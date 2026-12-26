@@ -94,6 +94,42 @@ func TestHarnessEarlySiblingFileActivity(t *testing.T) {
 	}
 }
 
+// The sibling of a read whose details no session entry can hold keeps the text alone, as the read's own entry does. An
+// early read of a cut response has no other entry, and a refusal here ended the run.
+func TestHarnessEarlySiblingDetailsPastEntryCap(t *testing.T) {
+	world := newGitTestToolWorld(t, nil)
+	journal := newHarnessTestJournal(t)
+	agent := &harnessAgent{harness: &Harness{settings: DefaultHarnessSettings(), clock: newHarnessTestClock(), journal: journal}, workspace: world.workspace, run: world.run, id: world.run.AgentId()}
+	early := &harnessEarlyRead{entryId: NewHarnessPiEntryId()}
+	past := &sessionItemCapError{byteCount: 1 << 20, partCount: 1}
+	kept := []*HarnessPiMessage{}
+	journal.gate = func(node *HarnessJournalNode) error {
+		message := node.Entry.Message()
+		if message == nil {
+			t.Fatal("the sibling is no message")
+		}
+		if 0 < len(message.Details()) {
+			return past
+		}
+		kept = append(kept, message)
+		return nil
+	}
+	result := func(readResult bool) *harnessCallResult {
+		return &harnessCallResult{toolCall: &HarnessPiToolCall{Id: "call_1", Name: "read"}, keep: true, builtIn: true, readResult: readResult,
+			text: "the result text", details: []byte(`{"days":[]}`)}
+	}
+	if err := early.journalAside(t.Context(), agent, result(true)); err != nil || len(kept) != 1 {
+		t.Fatalf("a read past the entry's cap: %v, %d entries kept", err, len(kept))
+	}
+	if text := kept[0].Text(); text != "the result text" {
+		t.Errorf("the entry keeps the text %q", text)
+	}
+	// the details of any other result may be a receipt, which is never left out unsaid
+	if err := early.journalAside(t.Context(), agent, result(false)); !errors.Is(err, past) || len(kept) != 1 {
+		t.Errorf("a result that is no read's: %v, %d entries kept", err, len(kept))
+	}
+}
+
 // A resumed approval delivers a new message. No late activity can be
 // mistaken for a link belonging to its original provisional receipt.
 func TestHarnessParallelParkedFileActivity(t *testing.T) {

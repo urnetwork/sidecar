@@ -6,6 +6,7 @@ package sidecar
 import (
 	"bytes"
 	"io"
+	"slices"
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -76,5 +77,43 @@ func TestEvsReadObjectsKeepTheLongerOfTwoRangesOfASegment(t *testing.T) {
 		if held, ok := one.slot(slotId); !ok || string(held) != body {
 			t.Fatalf("the read holds the slot as %q, not %q", held, body)
 		}
+	}
+}
+
+// A chain's records may lie in one segment, whose header is asked for once, and a version seen twice adds nothing.
+func TestEvsReadMissingAsksForASegmentsHeaderOnce(t *testing.T) {
+	objects := newEvsReadObjects(&EvsClient{args: &EvsClientArgs{Store: newEvsTestStore(t)}, settings: DefaultEvsSettings()})
+	defer objects.close()
+	one, other := bytes.Repeat([]byte{0x31}, 32), bytes.Repeat([]byte{0x32}, 32)
+	entry, want := &protocol.EvsEntryVersion{}, [][3]uint32{}
+	for _, record := range []struct {
+		segmentId []byte
+		offset    uint32
+		header    bool
+	}{
+		{segmentId: one, offset: 4096, header: true},
+		{segmentId: one, offset: 8192},
+		{segmentId: other, offset: 4096, header: true},
+	} {
+		entry.Chain = append(entry.Chain, &protocol.EvsLocator{
+			Kind: uint32(protocol.EvsLocatorKind_EVS_LOCATOR_SEGMENT), Id: record.segmentId, Offset: record.offset, Length: 1024,
+		})
+		if record.header {
+			want = append(want, [3]uint32{uint32(record.segmentId[0]), 0, evsSegmentKeyedHeaderByteCount})
+		}
+		want = append(want, [3]uint32{uint32(record.segmentId[0]), record.offset, 1024})
+	}
+	missing := &evsReadMissing{}
+	for range 2 {
+		if err := missing.add(objects, entry); err != nil {
+			t.Fatal(err)
+		}
+	}
+	asked := [][3]uint32{}
+	for _, wanted := range missing.ranges {
+		asked = append(asked, [3]uint32{uint32(wanted.GetSegmentId()[0]), wanted.GetOffset(), wanted.GetLength()})
+	}
+	if !slices.Equal(asked, want) {
+		t.Errorf("the read asks for %v, want %v", asked, want)
 	}
 }

@@ -179,3 +179,54 @@ func TestNoPassTakesTheTokenOfALogoutAway(t *testing.T) {
 		t.Error("a pass took the logout's token away")
 	}
 }
+
+// A context that takes the run loop's next step each time its bearer is about to wait, so a wait meets each state of the
+// loop once and in its order, with no other goroutine.
+type testRunLoopStepContext struct {
+	context.Context
+	step func()
+}
+
+// Takes the next step before the wait begins.
+func (self testRunLoopStepContext) Done() <-chan struct{} {
+	self.step()
+	return self.Context.Done()
+}
+
+// The pass that ends a signed-out device's generation moves the Sidecar off the network only after it. A logout that
+// returned between the two left the device on, and the person's next enrollment was refused as a second one.
+func TestLogoutReturnsOnceTheDeviceIsOffItsNetwork(t *testing.T) {
+	world := newRecoverTestWorld(t, false)
+	running, networkId := world.sidecar, world.net.networkId
+	// as the logout of a device whose generation runs reaches the wipe, its run loop in no pass
+	loopEnded := make(chan struct{})
+	running.done = loopEnded
+	defer close(loopEnded)
+	running.reconciledInstanceState.Set(SidecarInstanceOpen)
+	running.runningGenerationNumber.Set(1)
+	running.networkId = nil
+	stepCount := 0
+	ctx := testRunLoopStepContext{Context: t.Context(), step: func() {
+		stepCount += 1
+		if stepCount == 1 {
+			running.runningGenerationNumber.Set(0)
+			return
+		}
+		running.leaveForUnenrolled("")
+	}}
+	if status := running.Status(); status.State != SidecarStateOffline || status.Generation != 1 {
+		t.Fatalf("the fixture's device is %+v", status)
+	}
+	if err := running.forgetEndedNetwork(ctx, networkId); err != nil {
+		t.Fatal(err)
+	}
+	if status := running.Status(); status.State != SidecarStateUnenrolled {
+		t.Errorf("after the logout's wipe the device is %+v", status)
+	}
+	if err := running.checkEnrollable(&SidecarEnrollCredential{}); errors.Is(err, ErrSidecarEnrolled) {
+		t.Errorf("the next enrollment is refused: %v", err)
+	}
+	if stepCount != 2 {
+		t.Errorf("the logout waited %d times, for the generation's end and the state after it", stepCount)
+	}
+}
