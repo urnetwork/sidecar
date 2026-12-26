@@ -123,6 +123,13 @@ type sidecarPageSize struct {
 	byteCount int64
 	// how many parts its data section has
 	segmentCount int
+	// the program that it was packed from, which still has every function's whole name
+	unpacked []byte
+}
+
+// Whether the program has a function whose name begins so. Go's table of names ends each with a zero.
+func (self *sidecarPageSize) hasFunction(start string) bool {
+	return bytes.Contains(self.unpacked, []byte("\x00"+start))
 }
 
 // §18.10's gate, and a browser's limit on the segments: past one fails, so exactly it passes.
@@ -148,6 +155,34 @@ type sidecarPageProgram struct {
 	target string
 	// what it weighed when it was cut from the main, packed. Its gate is that plus sidecarPageGateMarginPercent
 	measuredByteCount int64
+	// how the names begin of functions that it has and the main must not have: what it was cut from the main for
+	ownFunctions []string
+}
+
+// What a page loads when it needs it stays out of what it loads each time: one call to it from the main would bring all of
+// it back, and the main's own gate would see that only once its room is used up.
+func (self *checkSettings) sidecarPageSlipFindings(main *sidecarPageSize) []string {
+	findings := []string{}
+	for _, program := range self.sidecarPagePrograms {
+		for _, start := range program.ownFunctions {
+			if main.hasFunction(start) {
+				findings = append(findings, findingf("the sidecar_page js leg's main has %s, which %s is there for (§18.10): find the call that links it, and ask that program instead",
+					start, program.name))
+			}
+		}
+	}
+	return findings
+}
+
+// A name that its own program no longer has would let its code slip back unseen.
+func sidecarPageOwnFunctionFindings(program *sidecarPageProgram, size *sidecarPageSize) []string {
+	findings := []string{}
+	for _, start := range program.ownFunctions {
+		if !size.hasFunction(start) {
+			findings = append(findings, findingf("%s has no function whose name begins with %s: name what it has now in sidecarPagePrograms", program.name, start))
+		}
+	}
+	return findings
 }
 
 // Such a program's gate, and a browser's limit on its segments.
@@ -217,8 +252,9 @@ func (self *repository) buildSidecarPageMain(t testing.TB, linkerFlags string, o
 // The page Worker's main, stripped and packed as sdk's make build_sidecar_page_wasm does, as its gate reads it.
 func (self *repository) measureSidecarPage(t testing.TB, overlay string) *sidecarPageSize {
 	t.Helper()
-	packedPath := filepath.Join(t.TempDir(), "sidecar.wasm")
-	arguments := []string{"run", sidecarPagePackPattern, "build", "-o", packedPath}
+	directory := t.TempDir()
+	packedPath, unpackedPath := filepath.Join(directory, "sidecar.wasm"), filepath.Join(directory, "sidecar.unpacked.wasm")
+	arguments := []string{"run", sidecarPagePackPattern, "build", "-o", packedPath, "-unpacked", unpackedPath}
 	if overlay != "" {
 		arguments = append(arguments, "-overlay", overlay)
 	}
@@ -228,7 +264,7 @@ func (self *repository) measureSidecarPage(t testing.TB, overlay string) *sideca
 		t.Fatal(err)
 	}
 	t.Logf("packed: %s", bytes.TrimSpace(output))
-	return readSidecarPageSize(t, packedPath)
+	return readSidecarPageSize(t, packedPath, unpackedPath)
 }
 
 // Builds a program that ur.io loads beside that main as a release does, by its target in sdk's js/Makefile, and answers what
@@ -242,10 +278,11 @@ func (self *repository) measureSidecarPageProgram(t testing.TB, program *sidecar
 	if output, err := command.CombinedOutput(); err != nil {
 		t.Fatalf("make %s: %v\n%s", program.target, err, output)
 	}
-	return readSidecarPageSize(t, filepath.Join(directory, program.name))
+	return readSidecarPageSize(t, filepath.Join(directory, program.name),
+		filepath.Join(directory, strings.TrimSuffix(program.name, ".wasm")+".unpacked.wasm"))
 }
 
-func readSidecarPageSize(t testing.TB, packedPath string) *sidecarPageSize {
+func readSidecarPageSize(t testing.TB, packedPath string, unpackedPath string) *sidecarPageSize {
 	t.Helper()
 	module, err := os.ReadFile(packedPath)
 	if err != nil {
@@ -255,7 +292,11 @@ func readSidecarPageSize(t testing.TB, packedPath string) *sidecarPageSize {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &sidecarPageSize{byteCount: int64(len(module)), segmentCount: segmentCount}
+	unpacked, err := os.ReadFile(unpackedPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &sidecarPageSize{byteCount: int64(len(module)), segmentCount: segmentCount, unpacked: unpacked}
 }
 
 // The verdict at its edges, and the gate's own figures: §18.10's margin over the spike's full build, which the record
@@ -326,6 +367,30 @@ func TestSizeFailsOnAPageProgramOverItsGate(t *testing.T) {
 			fmt.Sprintf("%s is %d B packed, over its %d B gate", program.name, gate+1, gate))
 		wantFindings(t, settings.sidecarPageProgramFindings(program, &sidecarPageSize{segmentCount: settings.sidecarPageMaxSegmentCount + 1}),
 			fmt.Sprintf("%s has %d data segments", program.name, settings.sidecarPageMaxSegmentCount+1))
+	}
+}
+
+// Code that a program beside the main is there for fails the gate as soon as the main links any of it, however small it is,
+// and so does a name that the program itself no longer has.
+func TestSizeFailsOnCodeOfAnotherProgramInTheMain(t *testing.T) {
+	settings := defaultCheckSettings()
+	main := &sidecarPageSize{unpacked: []byte("go:buildid\x00github.com/urnetwork/sidecar/zk/vole.FormatId\x00github.com/urnetwork/sidecar/smtpproof.(*Prover).Measure\x00")}
+	wantFindings(t, settings.sidecarPageSlipFindings(main))
+	for _, program := range settings.sidecarPagePrograms {
+		if len(program.ownFunctions) == 0 {
+			t.Errorf("%s: nothing says which code it is there for", program.name)
+		}
+		for _, start := range program.ownFunctions {
+			slipped := &sidecarPageSize{unpacked: append(bytes.Clone(main.unpacked), start+"Slipped\x00"...)}
+			wantFindings(t, settings.sidecarPageSlipFindings(slipped), "main has "+start+", which "+program.name+" is there for")
+		}
+		whole := &sidecarPageSize{unpacked: []byte("\x00" + strings.Join(program.ownFunctions, "Kept\x00") + "\x00")}
+		wantFindings(t, sidecarPageOwnFunctionFindings(program, whole))
+		wants := []string{}
+		for _, start := range program.ownFunctions {
+			wants = append(wants, program.name+" has no function whose name begins with "+start)
+		}
+		wantFindings(t, sidecarPageOwnFunctionFindings(program, main), wants...)
 	}
 }
 
