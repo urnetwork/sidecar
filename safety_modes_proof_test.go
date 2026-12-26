@@ -66,7 +66,7 @@ func (self *testApprovalProofWorld) proven(base uint64, change func(made *testAp
 			Version: safetyApprovalProofVersion, Base: base, Disclosure: 2, TimeMillis: self.now.UnixMilli(), Nonce: slices.Repeat([]byte{7}, 16),
 		},
 		networkId: self.authority.networkId, memberId: self.member, vaultId: self.vaultId, sidecarId: self.browser,
-		key: self.passkey, assertion: testGoodPresenceAssertion(), purpose: safetyApprovalProofPurpose,
+		key: self.passkey, assertion: testKeyOriginAssertion(), purpose: safetyApprovalProofPurpose,
 	}
 	if change != nil {
 		change(made)
@@ -128,6 +128,10 @@ func TestThePasskeysProofTurnsApprovalsOn(t *testing.T) {
 	world = newTestApprovalProofWorld(t, person)
 	world.vault.put(world.browser, world.proven(0, nil))
 	world.expect("the first settings", true)
+
+	world = newTestApprovalProofWorld(t, person)
+	world.vault.put(world.browser, world.proven(0, func(made *testApprovalProof) { made.assertion.topOrigin = "" }))
+	world.expect("in a window of the key origin's own", true)
 
 	world = newTestApprovalProofWorld(t, person)
 	world.vault.put(world.phone, []byte(testApprovalsAsk))
@@ -197,7 +201,17 @@ func TestNothingButTheProofOfThisChangeTurnsApprovalsOn(t *testing.T) {
 			world.authority.presenceKeys = []*bridge.KeyRow{world.keyRow(made.key, world.browser, world.member)}
 		}),
 		"another site's passkey window": write(func(world *testApprovalProofWorld, made *testApprovalProof) {
-			made.assertion.origin = "https://example.com"
+			made.assertion.origin, made.assertion.topOrigin = "https://example.com", ""
+		}),
+		// a script there can ask for this very proof, under words of its own
+		"a passkey asked for by ur.io's page": write(func(world *testApprovalProofWorld, made *testApprovalProof) {
+			made.assertion.origin, made.assertion.topOrigin = testPresenceOrigin, ""
+		}),
+		"a passkey asked for in an Android app": write(func(world *testApprovalProofWorld, made *testApprovalProof) {
+			made.assertion.origin, made.assertion.topOrigin = bridge.WebAuthnAndroidOrigins()[0], ""
+		}),
+		"the key origin's frame on another site": write(func(world *testApprovalProofWorld, made *testApprovalProof) {
+			made.assertion.topOrigin = "https://phish.example"
 		}),
 		"a passkey that asked nobody": write(func(world *testApprovalProofWorld, made *testApprovalProof) { made.assertion.flags = 0x01 }),
 		"another act":                 write(func(world *testApprovalProofWorld, made *testApprovalProof) { made.purpose = harnessSavePurpose }),

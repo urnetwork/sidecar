@@ -1438,6 +1438,7 @@ Every entry of the owner's record (owner/DECISIONS.md), by number: 1-111 from th
 | <a id="od-1411"></a>1411 | 2026-12-26 | Who gives a recovery code to an IT admin or a Network admin? | The same rule: they ask for it on their own device, and an Owner or Admin approves it. | §7 |
 | <a id="od-1432"></a>1432 | 2026-12-26 | Can a person turn Automatic approvals on from ur.io in the browser? | Yes, with their passkey, asked each time it is turned on, after the same explanation as in the apps. It counts for their cloud computers and other devices. Agents that run in the browser itself still ask every time, because the check that decides doesn't run there. | [DESIGN-COMPUTE.md §27.10](DESIGN-COMPUTE.md) |
 | <a id="od-1436"></a>1436 | 2026-12-26 | Does a Team's record say which of a person's devices run in a browser? | Yes, with one bit in the device's admission. It only takes rights away, and it stays for as long as the device does. | §7 |
+| <a id="od-1441"></a>1441 | 2026-12-26 | Where does a browser's passkey count? | Only where ur.io's key origin, https://sidecar.ur.io, asked for it in its own document, beside its own words: to make a key, to replace or remove one, and for whatever a browser signs with it. ur.io's own page asks for none. Apps and `ur` stay as they were. For a browser's new key this replaces owner decision 1437's rule that a new key proves itself at the origins of before alone. | §7, §16 |
 
 **Programs (CA-108, 30 November).** These answers retain their identifiers in DESIGN-COMPUTE.md, whose section numbers the table uses.
 

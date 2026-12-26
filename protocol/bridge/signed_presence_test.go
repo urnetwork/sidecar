@@ -1094,13 +1094,31 @@ func TestTheKeyOriginCountersignsUnderUrIoAlone(t *testing.T) {
 				SignedKeyAlgWebAuthnEs256, publicKey)},
 			"a new key's proof": {passes: c.proves, err: VerifySigned(proof.sign(t, key, testProofPurpose, testProofType, testBody),
 				testProofPurpose, testProofType, SignedKeyAlgWebAuthnEs256, publicKey)},
+			// what counts for a browser: every place above that is the key origin's, and no other
+			"a browser's countersignature": {passes: c.countersigns && c.origin == keyOrigin, err: VerifyKeyOriginCountersign(countersigned,
+				statement.purpose, SignedKeyAlgWebAuthnEs256, publicKey)},
+			"a browser's new key's proof": {passes: c.countersigns && c.origin == keyOrigin, err: VerifyKeyOriginSigned(proof.sign(t, key, testProofPurpose, testProofType, testBody),
+				testProofPurpose, testProofType, SignedKeyAlgWebAuthnEs256, publicKey)},
+			"a browser's new key": {passes: c.countersigns && c.origin == keyOrigin, err: CheckKeyOriginRegistrationClientData(
+				fmt.Appendf(nil, `{"type":"webauthn.create","challenge":"AA","origin":%q%s}`, c.origin, c.rest))},
 		} {
 			if answer.passes != (answer.err == nil) || !answer.passes && !errors.Is(answer.err, ErrSignedEvidence) {
 				t.Errorf("%s from %s with %q: %v", name, c.origin, c.rest, answer.err)
 			}
 		}
 	}
-	// and no key is made there
+	// an answer to a get makes no key, and a key that doesn't say where it was asked is none of a browser's
+	if err := CheckKeyOriginRegistrationClientData(fmt.Appendf(nil, `{"type":"webauthn.get","challenge":"AA","origin":%q}`, keyOrigin)); !errors.Is(err, ErrSignedEvidence) {
+		t.Errorf("a get as a create: %v", err)
+	}
+	good := testCountersignedAct(t, statements, testWebAuthnPresenceCheck(t, key, func(assertion *testWebAuthnAssertion) { place(assertion, keyOrigin, "") }))[0]
+	if err := VerifyKeyOriginCountersign(good, statement.purpose, SignedKeyAlgEcdsaP256, publicKey); !errors.Is(err, ErrSignedKey) {
+		t.Errorf("a platform key's countersignature: %v", err)
+	}
+	if err := VerifyKeyOriginSigned(&Signed{}, testProofPurpose, testProofType, SignedKeyAlgEcdsaP256, publicKey); !errors.Is(err, ErrSignedKey) {
+		t.Errorf("a platform key's proof: %v", err)
+	}
+	// and no app's key is made there
 	for _, rest := range []string{"", `,"crossOrigin":true,"topOrigin":"https://ur.io"`} {
 		made := fmt.Appendf(nil, `{"type":"webauthn.create","challenge":"AA","origin":%q%s}`, keyOrigin, rest)
 		if err := CheckWebAuthnRegistrationClientData(made); !errors.Is(err, ErrSignedEvidence) {
