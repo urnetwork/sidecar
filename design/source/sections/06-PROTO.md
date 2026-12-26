@@ -462,15 +462,15 @@ A woken device resyncs with its holder, never with api, and api's resets and `ve
 message Signed {
   bytes body = 1; bytes signer_id = 2; bytes key_id = 3; bytes signature = 4;
   WebAuthnEvidence webauthn = 5;   // a presence key's evidence: for Signed's own signature
-                                   //   by a webauthn-es256 key, or, key_id set, §7.9's
+                                   //   by a WebAuthn key, or, key_id set, §7.9's
                                    //   presence countersignature beside an identity key's
   uint32 type = 6;                 // SignedType (§6.11)
   bytes public_key = 7;            // the signing key (below), where a verifier may hold only its hash
 }  // signed bytes: "urnetwork-sidecar-v1/" || purpose || 0x00 || u32be(type) || body
 message WebAuthnEvidence {
-  bytes authenticator_data = 1; bytes client_data_json = 2;   // webauthn-es256 keys only
+  bytes authenticator_data = 1; bytes client_data_json = 2;   // webauthn-es256 and webauthn-rs256 keys only
   bytes key_id = 3;              // countersignature: the presence key's KeyRegister key_id
-  bytes signature = 4;           // countersignature: its DER ECDSA P-256 signature (§16.6)
+  bytes signature = 4;           // countersignature: its signature, as the key's profile has it (§16.6)
   uint32 act_size = 5;           // m, the act's statements: 1 to 65,535
   uint32 act_index = 6;          // this statement's leaf, 0 to m - 1
   repeated bytes act_path = 7;   // its RFC 9162 §2.1.3 inclusion path, at most 16 hashes

@@ -225,7 +225,7 @@ func TestProviderKeyCall(t *testing.T) {
 	price := testProviderKeyTwoPrices()
 	want := price.cost(&InferUsage{InputTokens: 4312, CachedTokens: 4000, CacheWriteTokens: 300, OutputTokens: 89})
 	usage := testProviderKeyUsageOf(events)
-	if usage == nil || usage.InputTokens != 4312 || usage.OutputTokens != 89 || int64(usage.ChargeNanoUsd) != want || want <= 0 || usage.modelExit != ModelEgressDevice {
+	if usage == nil || usage.InputTokens != 4312 || usage.OutputTokens != 89 || int64(usage.ChargeNanoUsd) != want || want <= 0 || usage.modelExit != ModelEgressDevice.onLeg(modelEgressInPage) {
 		t.Errorf("counted %+v, want %d", usage, want)
 	}
 	if spent, held := world.month(world.entry); spent != want || held != 0 {
@@ -246,6 +246,11 @@ func TestProviderKeyCall(t *testing.T) {
 
 // What a call holds to, each refusing before anything is sent, held or asked of the provider, and with what it is told.
 func TestProviderKeyCallRefused(t *testing.T) {
+	// a call leaves by the device, or by an exit where the build can't, so each build is refused the other way out
+	otherExit := AclComputeModelEgressAuto
+	if modelEgressInPage {
+		otherExit = AclComputeModelEgressDevice
+	}
 	for name, test := range map[string]struct {
 		model  string
 		change func(t *testing.T, world *testProviderKeyCallWorld)
@@ -261,7 +266,7 @@ func TestProviderKeyCallRefused(t *testing.T) {
 		"a list without addresses": {model: testProviderKeyQwen, change: func(t *testing.T, world *testProviderKeyCallWorld) {
 			world.block.network.Providers = []string{"workkey", "anthropickey"}
 		}, code: InferErrorModelRefused, reason: "provider"},
-		"the network's rule on exits": {change: func(t *testing.T, world *testProviderKeyCallWorld) { world.block.network.Egress = "auto" }, code: InferErrorModelRefused, reason: inferRefusedRuleModelEgress},
+		"the network's rule on exits": {change: func(t *testing.T, world *testProviderKeyCallWorld) { world.block.network.Egress = otherExit }, code: InferErrorModelRefused, reason: inferRefusedRuleModelEgress},
 		"the models key doesn't read": {change: func(t *testing.T, world *testProviderKeyCallWorld) { world.key.err = errors.New("no") }, code: InferErrorModelRefused, reason: "allow"},
 		"the provider is turned off":  {change: func(t *testing.T, world *testProviderKeyCallWorld) { world.allowErr = ErrProviderKeyOff }, code: InferErrorModelRefused, reason: inferRefusedRuleKeyProviderOff},
 		"a policy that doesn't read":  {change: func(t *testing.T, world *testProviderKeyCallWorld) { world.allowErr = ErrProviderKeyPolicyUnread }, code: InferErrorModelRefused, reason: inferRefusedRuleKeyUnread},
@@ -306,7 +311,7 @@ func TestProviderKeyCallRefused(t *testing.T) {
 		if spent, held := world.month(world.entry); spent != before || held != 0 {
 			t.Errorf("a refused call left %d spent and %d held", spent-before, held)
 		}
-		if failed.ProviderText != "" || strings.Contains(failed.Error(), "acme") {
+		if failed.ProviderText.Shown() != "" || strings.Contains(failed.Error(), "acme") {
 			t.Errorf("the refusal says %s", failed)
 		}
 	}

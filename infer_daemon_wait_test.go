@@ -103,6 +103,13 @@ func (self *testInferRunBounded) hear(t *testing.T, kind InferEventKind) {
 				return
 			}
 		case end := <-self.ended:
+			// what the caller heard before the end is there already
+			self.ended <- end
+			for 0 < len(self.heard) {
+				if event := <-self.heard; event.Kind == kind {
+					return
+				}
+			}
 			t.Fatalf("infer.run ended before %s: %+v", kind, end)
 		case <-time.After(sidecarTestTimeout):
 			t.Fatalf("no %s came", kind)

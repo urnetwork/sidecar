@@ -245,7 +245,7 @@ func TestKeychainRecoveryRotateSaysThatTheCodeDoesNotCountYet(t *testing.T) {
 			t.Fatalf("exit %d, %d bindings", code, len(target.bindings))
 		}
 		written := tty.written.String()
-		if !strings.Contains(written, "This code doesn't count yet.") || !strings.Contains(written, fmt.Sprintf("ur admin changes sign %x", proposalId)) ||
+		if !strings.Contains(written, "This code doesn't count yet. An Owner or Admin has to approve it, and nobody approves their own:") || !strings.Contains(written, fmt.Sprintf("ur admin changes sign %x", proposalId)) ||
 			strings.Contains(written, "Keep the old code until they do.") != (replaced != nil) || strings.Contains(written, "you have none in effect until they do.") != (replaced == nil) {
 			t.Errorf("replaces %t: %q", replaced != nil, written)
 		}

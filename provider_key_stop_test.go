@@ -45,7 +45,7 @@ func TestProviderKeyStopAsks(t *testing.T) {
 				t.Cleanup(world.harness.UiBroker().AttachPerson(agent.Run().Id()))
 			}
 			run := &testPlanLimitRun{t: t, router: router, world: world, agent: agent, log: harnessCollect(t, agent)}
-			failure := &InferError{Code: InferErrorKeyLimit, Reason: InferKeyLimitReasonProvider, Model: testProviderKeyOpus, Message: "no money left", RetryAtMs: 7, ProviderText: "top up"}
+			failure := &InferError{Code: InferErrorKeyLimit, Reason: InferKeyLimitReasonProvider, Model: testProviderKeyOpus, Message: "no money left", RetryAtMs: 7, ProviderText: NewProviderWords("top up")}
 			router.script(&harnessScriptedCall{refuse: failure}, harnessTextCall("resumed"))
 			agent.Prompt(t.Context(), "go", nil)
 			if !test.detached {

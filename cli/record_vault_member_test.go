@@ -207,6 +207,12 @@ func (self *testMemberVaultWorld) setCode(running *sidecar.Sidecar) string {
 	if err != nil {
 		self.t.Fatal(err)
 	}
+	// what the device's own client presents: a read of the network's config, which each of its devices has
+	configRepoId, err := sidecar.IdFromBytes(running.ConfigFollower().VerifiedState().Genesis().GetConfigRepoId())
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	api.SetRepoScopes([]sidecar.GkmRepoScope{{RepoId: configRepoId, Role: sidecar.GkmScopeRoleRead}})
 	var rotation *sidecar.RecoveryRotation
 	self.during("the recovery code", func() error {
 		return self.again(func() (bool, error) {
@@ -454,7 +460,7 @@ func (self *testUrFollowWorld) handKey(holder *sidecar.Sidecar, other *sidecar.S
 	return err
 }
 
-// How many refs the vault has, through clients of the store opened for this alone.
+// How many refs the vault has, through clients of the store opened for this alone; none while its maker is still placing it.
 func (self *testMemberVaultWorld) vaultRefCount(running *sidecar.Sidecar, vaultId sidecar.Id) int {
 	self.t.Helper()
 	store, err := running.OpenStorageMigrationStore(self.ctx, sidecar.StorageStoreRef{Mode: sidecar.StorageModeHosted, GenesisSha256: self.anchor.GenesisSha256})
@@ -470,6 +476,10 @@ func (self *testMemberVaultWorld) vaultRefCount(running *sidecar.Sidecar, vaultI
 		self.t.Fatal(err)
 	}
 	listing, err := store.Evs.Repo(vaultId).ListRefs(self.ctx, nil)
+	if sidecar.IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND) {
+		// its maker files it in the network's log before it places it, so for a moment the log names a vault its store doesn't have
+		return 0
+	}
 	if err != nil || !listing.All {
 		self.t.Fatalf("the vault's refs: %+v %v", listing, err)
 	}
@@ -528,7 +538,7 @@ func (self *testMemberVaultWorld) lookForChat(running *sidecar.Sidecar, runId si
 	}
 	for i, node := range page.Nodes {
 		if node.Invalid != "" || !strings.Contains(string(node.Item), texts[i]) {
-			return fmt.Errorf("node %d: %s %q", i, node.Item, node.Invalid)
+			return fmt.Errorf("node %d, %s: %s %q", i, node.State, node.Item, node.Invalid)
 		}
 	}
 	return nil

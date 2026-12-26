@@ -31,6 +31,8 @@
 //	                that is not (KF7). A token refused for good, the exchange's or gkm's 401, is no unreachability:
 //	                the write ends at step 2 with that refusal and seals nothing from the keychain
 //	                (gkmTokenRefused), so a revoked device's own lagging state never carries its write
+//	EnsureSealable  EnsureWritable for a statement's sealed body in the config repo, whose heads a plain member's
+//	                device never writes though it files statements: step 1 asks for no right to write there
 //	ForgetRepo      §11.12's shred: every record of the repo in the keychain, its RK_g, GenRotates, draft, pins,
 //	                pending and sync records, the copies a move's clients keep of them under gkm/migrate/, and its
 //	                group's MLS state. Each device runs it by itself for a repo its state shows deleted with now
@@ -273,11 +275,23 @@ func (self *GkmGroupClient) EnsureWritable(ctx context.Context, repoId Id) (*Evs
 		return nil, err
 	}
 	defer manager.flowLock.Unlock()
-	return manager.ensureWritableInFlow(ctx)
+	return manager.ensureWritableInFlow(ctx, false)
 }
 
-// EnsureWritable with the group's flow held.
-func (self *gkmGroupManager) ensureWritableInFlow(ctx context.Context) (*EvsRepoKey, error) {
+// The generation the sealed body of a statement goes under, in the config repo: EnsureWritable for a device that writes
+// none of its heads. Every member's device files statements, as the one that binds a recovery code, and may rotate the
+// config's group (§10.9), while only a config writer's writes heads.
+func (self *GkmGroupClient) EnsureSealable(ctx context.Context, configRepoId Id) (*EvsRepoKey, error) {
+	manager := self.manager(configRepoId)
+	if err := recordLockContext(ctx, &manager.flowLock); err != nil {
+		return nil, err
+	}
+	defer manager.flowLock.Unlock()
+	return manager.ensureWritableInFlow(ctx, true)
+}
+
+// EnsureWritable with the group's flow held, or EnsureSealable for a statement.
+func (self *gkmGroupManager) ensureWritableInFlow(ctx context.Context, statement bool) (*EvsRepoKey, error) {
 	client := self.client
 	state, err := client.currentState()
 	if err != nil {
@@ -289,7 +303,8 @@ func (self *gkmGroupManager) ensureWritableInFlow(ctx context.Context) (*EvsRepo
 		return nil, fmt.Errorf("%w: repo %s", ErrGkmNoRepo, self.repoId)
 	}
 	row := state.SidecarRow(client.args.SidecarId)
-	if !gkmRowStanding(row) || gkmRowReadOnly(row) || !gkmWrites(state, self.repoId, client.args.SidecarId) {
+	writes := gkmWrites(state, self.repoId, client.args.SidecarId) || statement && repo.GetKind() == protocol.RepoKind_REPO_KIND_CONFIG
+	if !gkmRowStanding(row) || gkmRowReadOnly(row) || !writes {
 		return nil, ErrGkmNotWriter
 	}
 	if err := GkmDirectoryRepoCheck(repo); err != nil {

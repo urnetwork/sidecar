@@ -1,4 +1,4 @@
-//go:build (ur_engine || darwin || (android && (arm64 || amd64))) && !ios_extension && !sidecar_http
+//go:build (ur_engine || darwin || (android && cgo && (arm64 || amd64))) && !ios_extension && !sidecar_http
 
 // LiteRT-LM's C API through purego (DESIGN-COMPUTE §6.5, D-INFER-2): the backend the ur-engine helper drives, and the one
 // the phones' and the macOS apps drive in their own process, over the library in their bundle (infer_engine_bundled.go).
@@ -6,7 +6,8 @@
 // link no binding and no LiteRT-LM symbol, and nothing here runs with the daemon's keys. The executable is cli built
 // with that tag, whose cli/main_ur_engine.go calls InferEngineHelperMain (QD-1401). No cgo of ours: purego loads the C
 // library and calls it, and one callback, made once, carries every stream's chunks by an integer key. On Android purego's
-// own dlopen is a cgo file (check/settings_test.go's thirdPartyCgoFiles).
+// own dlopen is a cgo file (check/settings_test.go's thirdPartyCgoFiles): the app's bind has cgo, and an Android build
+// without it, as a test's is where there is no NDK, has no engine.
 //
 // What it holds to (§6.5):
 //

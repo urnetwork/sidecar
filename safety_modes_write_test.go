@@ -21,6 +21,7 @@ func TestMemberConfigWriteInABrowserTurnsNoApprovalsOn(t *testing.T) {
 	const asks = `{"version":1,"approvals":{"mode":"ask"},"models":{"tee_only":true},"compute":{"disclosures":{"search:web":1}}}`
 	const decides = `{"version":1,"compute":{"disclosures":{"search:web":1}}}`
 	const unread = `{"version":1,"compute":{"disclosures":{"approvals:auto":2,"search:web":"one"}}}`
+	person := newTestMemberConfigPerson(t)
 	for _, test := range []struct {
 		name    string
 		stored  string
@@ -43,7 +44,7 @@ func TestMemberConfigWriteInABrowserTurnsNoApprovalsOn(t *testing.T) {
 		{name: "an acknowledgment taken back", stored: unread, edits: []*MemberHarnessConfigEdit{edit("", "compute", "disclosures")}, refused: false},
 	} {
 		for _, browser := range []bool{true, false} {
-			world := newTestMemberConfigWorld(t)
+			world := newTestMemberConfigWorldOf(t, person)
 			if world.store.turnsApprovalsOn != safetyApprovalTurnsAutoOn {
 				t.Fatal("a store does not follow its build")
 			}
@@ -51,7 +52,7 @@ func TestMemberConfigWriteInABrowserTurnsNoApprovalsOn(t *testing.T) {
 			if test.stored != "" {
 				world.vault.put(world.laptop, []byte(test.stored))
 			}
-			_, err := world.store.Update(t.Context(), testMemberConfigConfirmed, func(*MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
+			_, err := world.store.Update(t.Context(), testMemberConfigDeclared, func(*MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
 				return test.edits, nil
 			})
 			refused := browser && test.refused

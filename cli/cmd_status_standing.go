@@ -130,9 +130,9 @@ func printUrNoRecoveryCode(out io.Writer, network *urNetworkStatus) {
 // What a person reads whose new code others still have to sign, with whether an older one counts until then.
 func urWaitingRecoveryCodeWords(replaces bool) string {
 	if replaces {
-		return "your new 12 words don't count yet: an Owner or another admin has to approve them. Your old ones work until then, so keep them"
+		return "your new 12 words don't count yet: an Owner or Admin other than you has to approve them. Your old ones work until then, so keep them"
 	}
-	return "your 12 words don't count yet: an Owner or another admin has to approve them. Until then you have none that work"
+	return "your 12 words don't count yet: an Owner or Admin other than you has to approve them. Until then you have none that work"
 }
 
 const (

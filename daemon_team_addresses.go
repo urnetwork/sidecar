@@ -11,6 +11,7 @@ import (
 // ids as text, which encoding/json makes of no Id by itself.
 type DaemonTeamAddresses map[Id]string
 
+// The ids as text; null for no addresses.
 func (self DaemonTeamAddresses) MarshalJSON() ([]byte, error) {
 	if self == nil {
 		return []byte("null"), nil

@@ -27,9 +27,25 @@ type networkRecovery struct {
 
 // The code has anchored the config key. Its follower must finish verifying the config before recovering data repos.
 func (self *networkRecovery) RunRecovery(ctx context.Context, args *GkmRecoverArgs) ([]*GkmRecoveryRepo, error) {
+	if err := self.awaitStanding(ctx); err != nil {
+		return nil, err
+	}
+	return self.GkmGroupClient.RunRecovery(ctx, args)
+}
+
+// Opens the config key by the code on a device that was let in, and waits until its follower stands by it.
+func (self *networkRecovery) OpenConfigByRecovery(ctx context.Context, args *GkmRecoverArgs) error {
+	if err := self.GkmGroupClient.OpenConfigByRecovery(ctx, args); err != nil {
+		return err
+	}
+	return self.awaitStanding(ctx)
+}
+
+// Waits until the config follower stands, which has the config key now.
+func (self *networkRecovery) awaitStanding(ctx context.Context) error {
 	follower := self.running.ConfigFollower()
 	if follower == nil {
-		return nil, ErrConfigHeadUnavailable
+		return ErrConfigHeadUnavailable
 	}
 	// AnchorRecovery installed the generation before the identity record advanced to anchored. Wake a
 	// follower that saw the key in that interval and correctly withheld another full pass.
@@ -37,13 +53,11 @@ func (self *networkRecovery) RunRecovery(ctx context.Context, args *GkmRecoverAr
 	client := follower.client
 	follower.stateLock.Unlock()
 	if client == nil {
-		return nil, ErrConfigHeadUnavailable
+		return ErrConfigHeadUnavailable
 	}
 	client.requestFollow()
-	if _, err := follower.WaitStanding(ctx); err != nil {
-		return nil, err
-	}
-	return self.GkmGroupClient.RunRecovery(ctx, args)
+	_, err := follower.WaitStanding(ctx)
+	return err
 }
 
 // Reads the config repo id from the genesis of the group's verified state.

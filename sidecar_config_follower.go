@@ -548,7 +548,14 @@ func (self *SidecarConfigFollower) Rows() ConfigRowsSource {
 	return &sidecarConfigFollowerRows{follower: self}
 }
 
-// The writable config generation for a new sealed statement on this network's standing log.
+// A key client that gives a statement's sealed body its generation on a device that writes no config head: GkmGroupClient.
+type gkmStatementSealer interface {
+	EnsureSealable(ctx context.Context, configRepoId Id) (*EvsRepoKey, error)
+}
+
+var _ gkmStatementSealer = (*GkmGroupClient)(nil)
+
+// The config generation for a new sealed statement on this network's standing log, on any device that may file one.
 func (self *SidecarConfigFollower) CurrentConfigKey(ctx context.Context) (*EvsRepoKey, error) {
 	client := self.Client()
 	if client == nil || client.Fork() != nil || self.args == nil || self.args.Gkm == nil {
@@ -561,6 +568,9 @@ func (self *SidecarConfigFollower) CurrentConfigKey(ctx context.Context) (*EvsRe
 	repoId, err := IdFromBytes(state.Genesis().GetConfigRepoId())
 	if err != nil {
 		return nil, err
+	}
+	if sealer, ok := self.args.Gkm.(gkmStatementSealer); ok {
+		return sealer.EnsureSealable(ctx, repoId)
 	}
 	return self.args.Gkm.EnsureWritable(ctx, repoId)
 }

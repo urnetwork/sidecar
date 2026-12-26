@@ -9,7 +9,6 @@ package sidecar_test
 import (
 	"bytes"
 	"context"
-	"errors"
 	"net/http"
 	"slices"
 	"strings"
@@ -224,15 +223,6 @@ func TestDirectPathByChoiceUnavailable(t *testing.T) {
 	sessions, _, dials := world.egress.state()
 	if len(sessions) != 1 || sessions[0].RequiredCountry != "ca" || dials != 0 {
 		t.Fatal("another way was tried")
-	}
-}
-
-// Fails unless err says that its call may have been paid as want does (decision 1246).
-func testDirectMaybeCharged(t *testing.T, err error, want bool) {
-	t.Helper()
-	var failure *sidecar.InferError
-	if !errors.As(err, &failure) || failure.MaybeCharged() != want {
-		t.Errorf("%v says that it may be charged: %t", err, !want)
 	}
 }
 

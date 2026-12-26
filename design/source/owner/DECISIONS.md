@@ -8843,3 +8843,74 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
         - A Go app that an agent runs has no network.
         - Connections to and from the person’s own network are asked for by exact name and for the exact file, and logged under the app’s name and hash.
     - Being built (2026-12-25).
+
+1396. **May a folder that is closed at home for the storage move stay closed when the move has to wait?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-25, “Accept the default/recommended answer to all questions until i say otherwise.” (1380), and they can change it.
+    - Answer: No. A folder is not closed while more than 20 MB of it are left to bring, or while payment, Wi-Fi or room is missing, and its last piece goes over mobile data too. If our servers refuse it or the disk is full, it opens again at home at once, and after 10 minutes for any other reason. It stays closed only while our servers don’t answer, and the page says that changes to it wait.
+
+1397. **Is a Go app’s own signature for what it writes built before the release?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-25, “Accept the default/recommended answer to all questions until i say otherwise.” (1380), and they can change it.
+    - It follows from the owner’s rule that a Go app acts as itself and never as the person.
+    - Answer: Yes, as a piece of its own. Until it is there, nothing says to the person that a change was signed by the app itself.
+
+1398. **May somebody who manages a Team be suspended as a person when nobody else could end that suspension?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-25, “Accept the default/recommended answer to all questions until i say otherwise.” (1380), and they can change it.
+    - Answer: No. If the others together could not end it again, the suspension is refused. Suspending a single device works as before.
+
+1399. **Which parts of “a Go app acts as itself” come after the release?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-25, “Accept the default/recommended answer to all questions until i say otherwise.” (1380), and they can change it.
+    - It narrows 1397.
+    - Answer: Go apps sign their file reads and writes themselves. Two parts come later. Listening and dialing on ur.net stay signed by the person’s device, with the app’s name and hash in both devices’ logs. With a store on another device of the network, a Go app’s file calls are refused with a clear error.
+
+1400. **What happens to a second device’s folders when that device is lost before it handed over their keys?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-25, “Accept the default/recommended answer to all questions until i say otherwise.” (1380), and they can change it.
+    - Answer: They lie with us and nobody can read them, as they would be gone had the device been lost a minute earlier with its store. The page names such folders, and a second yes goes on without them. A stolen device can be removed at any time. Closing that gap comes after the release.
+
+1401. **How do the two models that run on a device get to the repository that ships them?**
+    - Statement: the owner’s own, 2026-12-25: “we already have enough space on git-lfs. use lfs”
+    - Answer: With git-lfs, as the release’s order says.
+
+1402. **Does the release wait for the last measurements of the skills check?**
+    - Statement: the owner chose “After the release (Recommended)” on 2026-12-25.
+    - Answer: No. The four that are left, two on Codex and two on our own harness, come after it.
+
+1403. **Does a computer that was set to keep full copies stay untrimmed?**
+    - Statement: the owner chose “Keep the exception (Recommended)” on 2026-12-25.
+    - It confirms 1383, which the lead had taken.
+    - Answer: Yes.
+
+1404. **May the server’s own tests run on this computer?**
+    - Statement: the owner’s own, 2026-12-25: “go ahead”
+    - Answer: Yes, on fresh databases of their own. It concerns the work and changes nothing in the design.
+
+1405. **May a device that an Owner’s recovery code let in stop another recovery by that code?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-25 and the owner can change it.
+    - It follows from 1368.
+    - Answer: No, and an older such device can’t either. A restored store closes a recovery that the export held open by a new recovery code, made on the device that was let in, and names that as its next step.
+
+1406. **Who gives a recovery code to somebody who holds rights by one of a Team’s own roles and is no Owner or Admin?**
+    - Statement: the owner chose “They ask, an admin approves (Recommended)” on 2026-12-25.
+    - Answer: They ask for it on their own device, whether it is their first or replaces one, and an Owner or Admin approves it.
+    - Being built (2026-12-25).
+
+1407. **May all of this release’s own tests run on this computer?**
+    - Statement: the owner chose “Yes, all of them (Recommended)” on 2026-12-25.
+    - It widens 1404.
+    - Answer: Yes, and again as often as repairs need it, the server’s only on fresh databases of their own. It doesn’t cover real servers, accounts, payments or mail, or a change to the system itself. It concerns the work and changes nothing in the design.
+
+1408. **Whom does the guard take a caller for where a hosted Sidecar has no store?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-25, “Accept the default/recommended answer to all questions until i say otherwise.” (1380), and they can change it.
+    - Answer: For an agent, as before. That is the strict side.
+
+1409. **May the iPhone’s network extension carry the log’s rules for Go apps?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-25, “Accept the default/recommended answer to all questions until i say otherwise.” (1380), and they can change it.
+    - Answer: Yes, the rules alone, which every reader needs to judge the log alike. No Go app runs or is built there.
+
+1410. **Is an answer charged that the provider itself breaks off?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-25, “Accept the default/recommended answer to all questions until i say otherwise.” (1380), and they can change it.
+    - Answer: No. An answer that the person stops is charged by what was made (1283).
+
+1411. **Who gives a recovery code to an IT admin or a Network admin?**
+    - Statement: the owner chose “Same rule, an admin approves (Recommended)”; the answer was seen on 2026-12-26.
+    - It follows 1406, which is about the rights of an own role.
+    - Answer: They ask for it on their own device, whether it is their first or replaces one, and an Owner or Admin approves it.

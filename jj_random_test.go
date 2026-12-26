@@ -45,6 +45,9 @@ type jjRandomTest struct {
 // The ids a label or a marker names, which differ between the sides.
 var jjRandomIds = regexp.MustCompile(`\b[k-z]{8} [0-9a-f]{8}\b`)
 
+// A line that opens, parts or ends a conflict in a file.
+var jjRandomMarkers = regexp.MustCompile(`^(<{7,}|\|{7,}|={7,}|>{7,}|\+{7,}|-{7,}|%{7,}|\\{7,})`)
+
 func (self *jjRandomTest) fail(format string, args ...any) {
 	self.t.Helper()
 	self.t.Fatalf("%s\nafter\n  %s", fmt.Sprintf(format, args...), strings.Join(self.history, "\n  "))
@@ -269,6 +272,17 @@ func (self *jjRandomTest) edit() {
 	if ours := shown(self.dir); strings.Contains(ours, jjNoLineEnd) || ours != shown(self.stockDir) {
 		// one conflict, shown in two ways: see same
 		return
+	} else if kind < 10 && strings.HasPrefix(ours, "Conflict:\n") && strings.Contains(ours, " with id ") {
+		// ur jj settles such a conflict by what is written in the text's place, and stock jj by no edit
+		// (DESIGN-COMPUTE.md 52.4): TestJjRunConflictOfAFolder
+		return
+	}
+	// markers that an edit breaks are the file's own lines from then on, and each side's hold commit ids of its own
+	if ours := shown(self.dir); strings.Contains(ours, "ID") {
+		lines := slices.Collect(strings.Lines(ours))
+		if kind == 8 || 5 <= kind && kind < 8 && at < len(lines) && jjRandomMarkers.MatchString(lines[at]) {
+			return
+		}
 	}
 	self.history = append(self.history, fmt.Sprintf("(edit %s: %d %q at %d)", name, kind, line, at))
 	for _, directory := range []string{self.dir, self.stockDir} {
@@ -420,7 +434,18 @@ func (self *jjRandomTest) sameRead(commits []*jjRandomCommit) {
 				continue
 			}
 		}
-		if ok != (result.ExitCode == 0) || ok && sorted(strings.Fields(string(result.Stdout))) != sorted(strings.Fields(answer)) {
+		our, their := strings.Fields(string(result.Stdout)), strings.Fields(answer)
+		if ok && args[0][0] == "diff" {
+			// a file whose conflict is the same one is no change to ur jj, and stock jj names it with nothing to show
+			their = slices.DeleteFunc(their, func(name string) bool {
+				if slices.Contains(our, name) {
+					return false
+				}
+				shown, ok := self.try(append(append([]string{"--ignore-working-copy", "diff", "--git"}, args[1][2:]...), name)...)
+				return ok && strings.TrimSpace(shown) == fmt.Sprintf("diff --git a/%[1]s b/%[1]s", name)
+			})
+		}
+		if ok != (result.ExitCode == 0) || ok && sorted(our) != sorted(their) {
 			self.fail("ur jj %q answered %d %s%s\nand jj %q %v %s", args[0], result.ExitCode, result.Stdout, result.Stderr, args[1], ok, answer)
 		}
 	}
@@ -561,8 +586,8 @@ func TestJjRunAsStockAtRandom(t *testing.T) {
 		}
 	}
 	for _, seed := range seeds {
-		t.Run(fmt.Sprint(seed), func(t *testing.T) {
-			t.Parallel()
+		t.Logf("seed %d", seed)
+		func() {
 			test := &jjRandomTest{jjStockTest: &jjStockTest{jjRunTest: newJjRunTest(t), path: path}, stockDir: t.TempDir(), random: rand.New(rand.NewPCG(seed, 14)), theirs: map[string]string{}}
 			if answer, ok := test.try("git", "init", "--colocate", "."); !ok {
 				t.Fatal(answer)
@@ -601,6 +626,6 @@ func TestJjRunAsStockAtRandom(t *testing.T) {
 				}
 				test.operations = append(test.operations, [2]string{newest.id, strings.TrimSpace(id)})
 			}
-		})
+		}()
 	}
 }

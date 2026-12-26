@@ -97,8 +97,8 @@ func TestUrStatusSaysThatThereAreNoTwelveWords(t *testing.T) {
 		export   bool
 		waits    string
 	}{
-		"one that waits":     {standing: &urNetworkStanding{State: sidecar.SidecarWaitAdmitted, NoCode: true, CodeWaits: true}, waits: "you have none that work"},
-		"another that waits": {standing: &urNetworkStanding{State: sidecar.SidecarWaitAdmitted, CodeWaits: true}, waits: "Your old ones work until then"},
+		"one that waits":     {standing: &urNetworkStanding{State: sidecar.SidecarWaitAdmitted, NoCode: true, CodeWaits: true}, waits: "an Owner or Admin other than you has to approve them. Until then you have none that work"},
+		"another that waits": {standing: &urNetworkStanding{State: sidecar.SidecarWaitAdmitted, CodeWaits: true}, waits: "an Owner or Admin other than you has to approve them. Your old ones work until then"},
 		"not known":          {},
 		"a code that counts": {standing: &urNetworkStanding{State: sidecar.SidecarWaitAdmitted}},
 		"none":               {standing: &urNetworkStanding{State: sidecar.SidecarWaitAdmitted, NoCode: true}, words: true},

@@ -12,6 +12,10 @@
 //	code   the member's binding in effect at the newest state, read from api first, so a code that was replaced or
 //	       voided opens nothing
 //	key    the vault's alone, held to its signed generation before it is kept (GkmGroupClient.OpenVaultByRecovery)
+//	first  the network's config's, where nobody was left to give this device that one either. Until it has it, its log
+//	       stays unconfirmed and nothing here can be judged by it. The code opens its own copy, and the config that it
+//	       opens has to chain to the genesis the code signed, as for a device that comes in by a code (RecoverWithCode's
+//	       anchor), before the key is kept
 //
 // It files no statement, changes no device and no binding, and rotates nothing. The code and what it derives are in
 // memory for this one act.
@@ -84,6 +88,12 @@ type sidecarVaultRecovery interface {
 
 var _ sidecarVaultRecovery = (*GkmGroupClient)(nil)
 
+// What opens the config's key by a code at gkm for a device that was let in, and then waits until its log stands: the
+// network's recovery (InstallNetworkRecovery).
+type sidecarConfigRecovery interface {
+	OpenConfigByRecovery(ctx context.Context, args *GkmRecoverArgs) error
+}
+
 // An authority that also names a member's vault as this device may read it.
 type sidecarVaultAuthority interface {
 	memberVault(sidecarId Id, memberId Id) (Id, error)
@@ -117,8 +127,8 @@ func configMemberVault(state *ConfigState, sidecarId Id, memberId Id) (Id, error
 // this answers. origin must be the person's confirmation, on /dev/tty or in an app's UI (D-CORE-13). Refusals, each
 // with nothing kept: ErrSidecarActMode, ErrSidecarNoIdentity, ErrSidecarActNoAuthority, ErrSidecarRecoveryUnavailable,
 // ErrSidecarRecoveryUnanchored, ErrSidecarVaultCodeDevice, ErrSidecarVaultCodeNotApproved, ErrSidecarRecoveryUnbound and
-// its ErrSidecarRecoveryNoBinding, a vault that isn't made yet (RecordVaultWaitingReason) and ErrSidecarVaultCodeNoKey; else the error of a server that
-// didn't answer.
+// its ErrSidecarRecoveryNoBinding, a vault that isn't made yet (RecordVaultWaitingReason), ErrSidecarVaultCodeNoKey, and
+// ErrSidecarRecoveryStopped for a network the code never signed; else the error of a server that didn't answer.
 func (self *Sidecar) OpenVaultWithCode(ctx context.Context, code *RecoveryCode, origin SidecarActOrigin) error {
 	if code == nil {
 		return fmt.Errorf("%w: no recovery code", ErrSidecarApiArgs)
@@ -150,11 +160,16 @@ func (self *Sidecar) OpenVaultWithCode(ctx context.Context, code *RecoveryCode, 
 		return ErrSidecarRecoveryUnanchored
 	}
 	authority := self.authority()
+	recoveryArgs := self.recoveryArgs()
 	if authority == nil {
-		return ErrSidecarActNoAuthority
+		if err := self.openConfigWithCode(ctx, identity, secrets, keys, recoveryArgs); err != nil {
+			return err
+		}
+		if authority = self.authority(); authority == nil {
+			return ErrSidecarActNoAuthority
+		}
 	}
 	vaults, named := authority.(sidecarVaultAuthority)
-	recoveryArgs := self.recoveryArgs()
 	if !named || recoveryArgs == nil {
 		return ErrSidecarRecoveryUnavailable
 	}
@@ -170,24 +185,9 @@ func (self *Sidecar) OpenVaultWithCode(ctx context.Context, code *RecoveryCode, 
 			return err
 		}
 	}
-
-	byJwt, err := loadSidecarByJwt(secrets)
+	memberId, err := self.checkVaultCode(authority, identity, secrets, keySha256)
 	if err != nil {
 		return err
-	}
-	memberId, ok := sidecarJwtRecoveryMemberId(byJwt)
-	if !ok {
-		return fmt.Errorf("%w: the client token names no member", ErrSidecarRecoveryUnbound)
-	}
-	if !self.admittedBy(authority) || authority.Admission(identity.SidecarId).MemberId != memberId {
-		return ErrSidecarVaultCodeDevice
-	}
-	binding := authority.CurrentBinding(memberId)
-	if binding == nil {
-		return ErrSidecarRecoveryNoBinding
-	}
-	if !bytes.Equal(binding.GetKeySha256(), keySha256) {
-		return ErrSidecarRecoveryUnbound
 	}
 	vaultId, err := vaults.memberVault(identity.SidecarId, memberId)
 	if err != nil {
@@ -198,4 +198,79 @@ func (self *Sidecar) OpenVaultWithCode(ctx context.Context, code *RecoveryCode, 
 		return err
 	}
 	return groups.OpenVaultByRecovery(ctx, &GkmRecoveryBinding{MemberId: memberId, PrivateKey: privateKey, KeySha256: keySha256}, vaultId)
+}
+
+// The member this device's own token names, where authority lets the device in as theirs and the code of keySha256 is
+// their binding in effect.
+func (self *Sidecar) checkVaultCode(authority SidecarAuthority, identity *SidecarIdentity, secrets SidecarSecrets, keySha256 []byte) (Id, error) {
+	byJwt, err := loadSidecarByJwt(secrets)
+	if err != nil {
+		return Id{}, err
+	}
+	memberId, ok := sidecarJwtRecoveryMemberId(byJwt)
+	if !ok {
+		return Id{}, fmt.Errorf("%w: the client token names no member", ErrSidecarRecoveryUnbound)
+	}
+	if !self.admittedBy(authority) || authority.Admission(identity.SidecarId).MemberId != memberId {
+		return Id{}, ErrSidecarVaultCodeDevice
+	}
+	binding := authority.CurrentBinding(memberId)
+	if binding == nil {
+		return Id{}, ErrSidecarRecoveryNoBinding
+	}
+	if !bytes.Equal(binding.GetKeySha256(), keySha256) {
+		return Id{}, ErrSidecarRecoveryUnbound
+	}
+	return memberId, nil
+}
+
+// OpenVaultWithCode's first step on a device whose log is unconfirmed since nobody gave it the config's key: nil once
+// the log stands. The same device and code as for the vault, judged by the unconfirmed log, and the anchor's proof
+// before anything is kept. ErrSidecarActNoAuthority where the device isn't that far.
+func (self *Sidecar) openConfigWithCode(ctx context.Context, identity *SidecarIdentity, secrets SidecarSecrets, keys *RecoveryKeys, recoveryArgs *SidecarRecoveryArgs) error {
+	if recoveryArgs == nil || recoveryArgs.JoiningAuthority == nil {
+		return ErrSidecarActNoAuthority
+	}
+	authority := recoveryArgs.JoiningAuthority()
+	if authority == nil {
+		return ErrSidecarActNoAuthority
+	}
+	view, views := authority.(SidecarRecoveryLogView)
+	groups, opens := recoveryArgs.Groups.(sidecarConfigRecovery)
+	if !views || !opens || recoveryArgs.Heads == nil {
+		return ErrSidecarRecoveryUnavailable
+	}
+	recoveryCatchUp(ctx, authority)
+	keySha256 := keys.KeySha256()
+	memberId, err := self.checkVaultCode(authority, identity, secrets, keySha256)
+	if err != nil {
+		return err
+	}
+	privateKey, err := keys.XwingPrivateKey()
+	if err != nil {
+		return err
+	}
+	var log *SidecarRecoveryLog
+	for range recoveryAnchorAttempts {
+		if log, err = view.RecoveryLog(); err != nil {
+			return err
+		}
+		err = groups.OpenConfigByRecovery(ctx, &GkmRecoverArgs{
+			Binding:      &GkmRecoveryBinding{MemberId: memberId, PrivateKey: privateKey, KeySha256: keySha256},
+			ConfigRepoId: log.ConfigRepoId,
+			Anchor: func(ctx context.Context, key *EvsRepoKey) error {
+				return proveRecoveryAnchor(ctx, key, authority, recoveryArgs.Heads, log, identity.NetworkId, memberId, keys)
+			},
+		})
+		if !errors.Is(err, errRecoveryAnchorMoved) || ctx.Err() != nil {
+			break
+		}
+	}
+	if errors.Is(err, ErrGkmRecoveryAnchor) {
+		// it keeps no key, and without one it goes on with nothing
+		self.log.Errorf("[identity]the network's config does not chain to the genesis this device's member's code signed")
+		self.emitEvent(SidecarEvent{Kind: SidecarEventHeadAlarm, HeadAlarm: SidecarHeadAlarmFork, Evidence: [2][]byte{configPinBytes(log.BasePin), nil}})
+		return fmt.Errorf("%w: %w", ErrSidecarRecoveryStopped, err)
+	}
+	return err
 }

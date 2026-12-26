@@ -342,6 +342,7 @@ type storageMoveJob struct {
 	reportedAt time.Time
 }
 
+// Says that this build moves a network's storage to our servers.
 func init() {
 	storageMovesToHosted = true
 }

@@ -179,6 +179,7 @@ func templateService(t *testing.T) (*testStandingWorld, *sidecar.ProgramStanding
 		t.Fatal(err)
 	}
 	sidecar.StandingReviewersForTest(standing)
+	sidecar.ConfirmStandingSavesForTest(t, standing)
 	return world, standing, host, &sidecar.ProgramTemplateRequest{Template: "guardrails", Repository: "acme/service"}
 }
 
