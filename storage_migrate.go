@@ -212,6 +212,8 @@ type SidecarMigrationRepo struct {
 	SourceCutId *Id `json:"source_cut_id,omitempty"`
 	// The destination accepted the source repo's admissible grants before the group was formed.
 	GrantsRefiled bool `json:"grants_refiled,omitempty"`
+	// When the repo's merge first began to write, in unix ms, kept for every later run of it (StorageMergeArgs).
+	MergeBeganMillis int64 `json:"merge_began_millis,omitempty"`
 	// A scoped listener handler or verified prefix reached the merged step. Older generic replays lack this marker.
 	ListenerMergeApplied bool `json:"listener_merge_applied,omitempty"`
 	// The object a verification found missing or different, which stopped this repo with its source untouched.

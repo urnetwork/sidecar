@@ -109,7 +109,10 @@ type StorageMergeArgs struct {
 	// A same-id replay's: whether a path both sides changed keeps both (a diverged repo's merge) or stops the replay
 	// as ErrStorageMergeConflict (a repo that extended the destination at its detection).
 	KeepBoth bool
-	Settings *StorageMergeSettings
+	// When an earlier run of this merge began to write, in unix ms, 0 for its first run: a file that run wrote is not
+	// written again, whatever the destination's people did with it since (storageMergeLanded).
+	BeganMillis int64
+	Settings    *StorageMergeSettings
 }
 
 // What a merge did, for the wizard's summary.
@@ -440,6 +443,14 @@ func (self *storageMigrationRun) merge(ctx context.Context, repo *SidecarMigrati
 	if repo.Kind != protocol.RepoKind_REPO_KIND_CONFIG {
 		// a config is signed through its writer, never deposited into
 		if err := self.prepareMergeAcross(ctx, args.Destination.RepoId()); err != nil {
+			return err
+		}
+	}
+	args.BeganMillis = repo.MergeBeganMillis
+	if repo.MergeBeganMillis == 0 {
+		// before its first write, by the clock its pushes are signed with
+		repo.MergeBeganMillis = self.destination.clock.Now().UnixMilli()
+		if err := self.save(); err != nil {
 			return err
 		}
 	}

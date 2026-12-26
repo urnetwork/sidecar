@@ -1,0 +1,226 @@
+//go:build !sidecar_http && !sidecar_page && !js && !ios && !android && !sdk_mobile_bind && !ios_extension && !windows
+
+// A merge that a store's other writers paused half-way, resumed after the destination's people changed, deleted or
+// renamed what it had written by then.
+
+package sidecar
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"testing"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// Holds up every write of path that client makes, as others who move the index under each of its plans do, until the
+// answered function is called.
+func storageResumeTestHold(client *EvsClient, path string) func() {
+	client.SetWritePlanHook(func(ctx context.Context, plan *EvsWritePlan) error {
+		if slices.ContainsFunc(plan.Paths, func(planned *EvsPlannedPath) bool { return planned.Path == path }) {
+			return errEvsIndexMoved
+		}
+		return nil
+	})
+	return func() { client.SetWritePlanHook(nil) }
+}
+
+// Requires every path of want to read its content from writer's store, an empty one to be absent.
+func storageResumeTestRequire(t *testing.T, writer *evsTestWriter, want map[string]string) {
+	t.Helper()
+	for path, content := range want {
+		read, _, err := writer.read(t, path)
+		if content == "" && !errors.Is(err, ErrEvsPathAbsent) || content != "" && (err != nil || string(read) != content) {
+			t.Errorf("%s reads %q, %v; wanted %q", path, read, err, content)
+		}
+	}
+}
+
+// The clash test of the repos of merge's two stores, which meet by their name.
+func storageResumeTestClash(t *testing.T, merge *storageMergeTest) *storageClashTest {
+	t.Helper()
+	test := newStorageClashTest(t)
+	test.sourceClient, test.destinationClient = merge.source.test.client, merge.destination.test.client
+	test.repos = []*SidecarMigrationRepo{{RepoId: merge.source.world.repoId, Kind: protocol.RepoKind_REPO_KIND_GENERAL, Name: "notes", Admin: true}}
+	test.held = []*SidecarMigrationRepo{{RepoId: merge.destination.world.repoId, Kind: protocol.RepoKind_REPO_KIND_GENERAL, Name: "notes"}}
+	return test
+}
+
+// A merge of two repos of one name pauses half-way. Until the resume the person edits one file it brought, deletes a
+// second, and settles two that both sides had: the copy beside one goes, and of the other the copy alone stays. The
+// resume, on an engine started anew, brings the file that was left and leaves the rest as the person did.
+func TestStorageMigrateMergeResumeKeepsWhatWasDoneMeanwhile(t *testing.T) {
+	merge := newStorageMergeTest(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	for path, content := range map[string]string{
+		"a-edited.txt": "from the phone", "b-deleted.txt": "from the phone", "c-both.txt": "the phone's", "d-both.txt": "the phone's", "z-last.txt": "from the phone",
+	} {
+		merge.write(merge.source, path, []byte(content))
+	}
+	for _, path := range []string{"c-both.txt", "d-both.txt"} {
+		merge.write(merge.destination, path, []byte("the store's"))
+	}
+	merge.destination.server.know("a-edited (Pixel).txt", "b-deleted (Pixel).txt", "c-both (Pixel).txt", "d-both (Pixel).txt", "z-last (Pixel).txt")
+	test := storageResumeTestClash(t, merge)
+	engine := test.engine()
+	test.propose(engine)
+	clash := storageClashTestClashOf(t, test.startClashed(engine), test.repos[0])
+	release := storageResumeTestHold(test.destinationClient, "z-last.txt")
+	paused, err := engine.ResolveClash(t.Context(), *clash.ClashId, string(SidecarMigrationMerge), SidecarActConfirmed)
+	if err == nil || paused == nil || paused.State != SidecarMigrationPaused {
+		t.Fatalf("the merge held up half-way: %+v, %v", paused, err)
+	}
+	storageResumeTestRequire(t, merge.destination, map[string]string{
+		"a-edited.txt": "from the phone", "b-deleted.txt": "from the phone", "c-both (Pixel).txt": "the phone's", "d-both (Pixel).txt": "the phone's", "z-last.txt": "",
+	})
+	person := merge.destination.otherWriter(t, "laptop")
+	for path, content := range map[string][]byte{
+		"a-edited.txt": []byte("edited since"), "b-deleted.txt": nil, "c-both (Pixel).txt": nil, "d-both.txt": nil,
+	} {
+		if _, err := person.write(t, path, content); err != nil {
+			t.Fatal(err)
+		}
+	}
+	release()
+	done, err := test.engine().Resume(t.Context(), test.migrationId, SidecarActConfirmed)
+	if err != nil || done.State != SidecarMigrationDone {
+		t.Fatalf("the resume: %+v, %v", done, err)
+	}
+	storageResumeTestRequire(t, merge.destination, map[string]string{
+		"a-edited.txt": "edited since", "a-edited (Pixel).txt": "", "b-deleted.txt": "", "b-deleted (Pixel).txt": "",
+		"c-both.txt": "the store's", "c-both (Pixel).txt": "", "d-both.txt": "", "d-both (Pixel).txt": "the phone's",
+		"z-last.txt": "from the phone",
+	})
+}
+
+// What a person wrote in the destination themselves is no file the merge brought: the source's goes beside it on a
+// resume as on a first run, on this device too, and a file the destination held and lost before the merge arrives.
+func TestStorageMigrateMergeResumeStillBringsWhatNeverArrived(t *testing.T) {
+	merge := newStorageMergeTest(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	for _, path := range []string{"a-first.txt", "b-old.txt", "z-last.txt"} {
+		merge.write(merge.source, path, []byte("from the phone"))
+	}
+	merge.write(merge.destination, "b-old.txt", []byte("from the phone"))
+	merge.write(merge.destination, "b-old.txt", nil)
+	merge.destination.test.clock.advance(time.Second)
+	merge.destination.server.know("z-last (Pixel).txt")
+	test := storageResumeTestClash(t, merge)
+	engine := test.engine()
+	test.propose(engine)
+	clash := storageClashTestClashOf(t, test.startClashed(engine), test.repos[0])
+	release := storageResumeTestHold(test.destinationClient, "b-old.txt")
+	paused, err := engine.ResolveClash(t.Context(), *clash.ClashId, string(SidecarMigrationMerge), SidecarActConfirmed)
+	if err == nil || paused == nil || paused.State != SidecarMigrationPaused {
+		t.Fatalf("the merge held up half-way: %+v, %v", paused, err)
+	}
+	release()
+	merge.write(merge.destination, "z-last.txt", []byte("made here meanwhile"))
+	done, err := engine.Resume(t.Context(), test.migrationId, SidecarActConfirmed)
+	if err != nil || done.State != SidecarMigrationDone {
+		t.Fatalf("the resume: %+v, %v", done, err)
+	}
+	storageResumeTestRequire(t, merge.destination, map[string]string{
+		"a-first.txt": "from the phone", "b-old.txt": "from the phone", "z-last.txt": "made here meanwhile", "z-last (Pixel).txt": "from the phone",
+	})
+}
+
+// A repo that extends the destination's pauses half-way through its later versions, and the destination's people change
+// one file it brought and delete another. The resume brings the rest and asks nothing: it stopped at a clash nobody has.
+func TestStorageMigrateReplayResumeKeepsWhatWasDoneMeanwhile(t *testing.T) {
+	test := newStorageSameIdTest(t, map[string]string{"a-edited.txt": "at the fork", "b-deleted.txt": "at the fork", "c-brought-back.txt": "at the fork"})
+	for path, content := range map[string][]byte{
+		"a-edited.txt": []byte("the phone's"), "b-deleted.txt": []byte("the phone's"), "c-brought-back.txt": nil, "z-last.txt": []byte("the phone's"),
+	} {
+		test.write(test.source, path, content)
+	}
+	test.destination.server.know("a-edited (Pixel).txt", "b-deleted (Pixel).txt")
+	engine := test.engine()
+	test.propose(engine)
+	// the removal goes last, after every file the source holds
+	release := storageResumeTestHold(test.destinationClient, "z-last.txt")
+	paused, err := engine.Start(t.Context(), test.migrationId, Id{}, SidecarActConfirmed)
+	if err == nil || paused == nil || paused.State != SidecarMigrationPaused {
+		t.Fatalf("the move held up half-way: %+v, %v", paused, err)
+	}
+	storageSameIdRequire(t, test.destination, "a-edited.txt", "the phone's")
+	person := test.destination.otherWriter(t, "laptop")
+	for path, content := range map[string][]byte{"a-edited.txt": []byte("edited since"), "b-deleted.txt": nil} {
+		if _, err := person.write(t, path, content); err != nil {
+			t.Fatal(err)
+		}
+	}
+	release()
+	done, err := test.engine().Resume(t.Context(), test.migrationId, SidecarActConfirmed)
+	if err != nil || done.State != SidecarMigrationDone || len(done.Clashes) != 0 {
+		t.Fatalf("the resume: %+v, %v", done, err)
+	}
+	storageResumeTestRequire(t, test.destination, map[string]string{
+		"a-edited.txt": "edited since", "a-edited (Pixel).txt": "", "b-deleted.txt": "", "b-deleted (Pixel).txt": "",
+		"c-brought-back.txt": "", "z-last.txt": "the phone's",
+	})
+}
+
+// A diverged repo's merge pauses half-way, and the person deletes the copy it had put beside a file both had changed.
+// The resume does not bring it back.
+func TestStorageMigrateReplayResumeLeavesADeletedCopyDeleted(t *testing.T) {
+	test := newStorageSameIdTest(t, map[string]string{"a-both.txt": "at the fork"})
+	test.write(test.source, "a-both.txt", []byte("the phone's"))
+	test.write(test.source, "z-last.txt", []byte("the phone's"))
+	test.write(test.destination, "a-both.txt", []byte("the store's"))
+	test.destination.server.know("a-both (Pixel).txt")
+	engine := test.engine()
+	test.propose(engine)
+	clash := storageClashTestClashOf(t, test.startClashed(engine), test.repos[0])
+	release := storageResumeTestHold(test.destinationClient, "z-last.txt")
+	paused, err := engine.ResolveClash(t.Context(), *clash.ClashId, string(SidecarMigrationMerge), SidecarActConfirmed)
+	if err == nil || paused == nil || paused.State != SidecarMigrationPaused {
+		t.Fatalf("the merge held up half-way: %+v, %v", paused, err)
+	}
+	storageSameIdRequire(t, test.destination, "a-both (Pixel).txt", "the phone's")
+	if _, err := test.destination.otherWriter(t, "laptop").write(t, "a-both (Pixel).txt", nil); err != nil {
+		t.Fatal(err)
+	}
+	release()
+	done, err := test.engine().Resume(t.Context(), test.migrationId, SidecarActConfirmed)
+	if err != nil || done.State != SidecarMigrationDone {
+		t.Fatalf("the resume: %+v, %v", done, err)
+	}
+	storageResumeTestRequire(t, test.destination, map[string]string{
+		"a-both.txt": "the store's", "a-both (Pixel).txt": "", "z-last.txt": "the phone's",
+	})
+}
+
+// An address a paused merge had brought, removed in the destination before the resume, stays removed.
+func TestStorageMigrateMergeMailcfgResumeLeavesARemovedAddress(t *testing.T) {
+	test := newStorageMergeTest(t, protocol.RepoKind_REPO_KIND_MAILCFG)
+	me, mailbox := test.source.world.signer.sidecarId, evsTestId("source mailbox")
+	test.args.Targets[mailbox] = evsTestId("destination mailbox")
+	record := func(mailbox Id) []byte {
+		raw, err := proto.MarshalOptions{Deterministic: true}.Marshal(&protocol.MailAddress{Mailbox: mailbox.Bytes(), Creator: me.Bytes()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	const removed, last = "addr/aa/sam@example.com", "addr/bb/ann@example.com"
+	test.write(test.source, removed, record(mailbox))
+	test.write(test.source, last, record(mailbox))
+	test.args.BeganMillis = test.args.Destination.Client().clock.Now().UnixMilli()
+	release := storageResumeTestHold(test.destination.test.client, last)
+	if _, err := storageMergeMailcfg(t.Context(), test.args); !evsWriteOvertaken(err) {
+		t.Fatalf("the merge held up half-way: %v", err)
+	}
+	release()
+	test.require(removed, record(evsTestId("destination mailbox")))
+	test.write(test.destination, removed, nil)
+	result, err := storageMergeMailcfg(t.Context(), test.args)
+	if err != nil || *result != (StorageMergeResult{Written: 1, Kept: 1}) {
+		t.Fatalf("the resume: %+v, %v", result, err)
+	}
+	if read, _, err := test.destination.read(t, removed); !errors.Is(err, ErrEvsPathAbsent) {
+		t.Errorf("the removed address reads %q, %v", read, err)
+	}
+}
