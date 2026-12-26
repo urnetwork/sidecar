@@ -72,6 +72,7 @@ func runUrAdminMemberSuspend(ctx context.Context, cli *urCli, options docopt.Opt
 	fmt.Fprintf(tty, "suspend member %s\n", memberId)
 	fmt.Fprint(tty, "  Their access ends now, on all their devices. They stay in the Team, and you can give their access back.\n")
 	fmt.Fprint(tty, "  Their devices keep what they already have, and the Team's keys don't change: only a removal does that.\n")
+	fmt.Fprint(tty, "  Apps they approved for the Team, and sites they let the Team pay at, have to be approved again.\n")
 	tty.Close()
 	confirmed, err := confirmOnTty(cli, "end this person's access?")
 	if err != nil {
