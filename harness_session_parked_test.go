@@ -7,17 +7,35 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
 
+// The first device's way to the store, which a takeover closes for its duration.
+type testParkedStore struct {
+	next http.RoundTripper
+	// held for reading by each request, and for writing while none may pass
+	passing sync.RWMutex
+}
+
+// Serves the request once the way is open.
+func (self *testParkedStore) RoundTrip(request *http.Request) (*http.Response, error) {
+	self.passing.RLock()
+	defer self.passing.RUnlock()
+	return self.next.RoundTrip(request)
+}
+
 // Reopen a registered run under the first of two independent signing clients.
 // A second client can observe and then take over its unchanged lease.
 func testParkedClaimAgent(t *testing.T, world *harnessTestWorld, original *harnessAgent, tools map[string]*HarnessToolSpec) (*harnessAgent, *harnessSessionClaims) {
 	t.Helper()
-	_, first, second := testSessionClaimPair(t, original.run.Id())
+	writer, first, second := testSessionClaimPair(t, original.run.Id())
+	client := writer.test.client
+	client.args.Transport = &testParkedStore{next: client.args.Transport}
+	client.http.transport = wrapSidecarApiTransport(client.args.Transport)
 	restart, err := NewHarness(&HarnessArgs{
 		Router: world.router, Journal: world.journal, Skill: world.skill, Runs: world.runs,
 		Clock: first.clock, Tools: tools, TurnHooks: map[string]HarnessTurnHook{},
@@ -43,7 +61,9 @@ func testParkedClaimAgent(t *testing.T, world *harnessTestWorld, original *harne
 }
 
 // Only the observing device's clock advances. A local deadline check on the
-// first device still passes even though the signed owner has changed.
+// first device still passes even though the signed owner has changed. A model
+// call or a tool has the claim read beside it, and such a read may still be
+// under way here: it waits, or it would end the lease before the check.
 func testParkedTakeover(t *testing.T, agent *harnessAgent, second *harnessSessionClaims) *harnessSessionLease {
 	t.Helper()
 	ctx := t.Context()
@@ -51,6 +71,9 @@ func testParkedTakeover(t *testing.T, agent *harnessAgent, second *harnessSessio
 		t.Fatal("missing incumbent", err)
 	}
 	second.clock.(*harnessTestClock).Advance(91 * time.Second)
+	store := agent.lease.vault.repo.Client().args.Transport.(*testParkedStore)
+	store.passing.Lock()
+	defer store.passing.Unlock()
 	current, err := second.acquire(ctx, agent.run.Id())
 	if err != nil {
 		t.Fatal(err)
