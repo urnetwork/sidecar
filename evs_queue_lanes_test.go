@@ -11,6 +11,7 @@
 //	         nothing is sent, and one that comes during a round ends it, however many repos are held
 //	pauses   each held repo is tried again after a pause of its own that grows; a round for a new change elsewhere asks
 //	         nothing for them
+//	asks     a repo that is asked to wait is tried a few times in a round, not as often as a write online
 //	records  a log's durable answer is acknowledged past a held repo, over a restart that forgot what was held
 
 package sidecar
@@ -206,6 +207,48 @@ func TestEvsQueueStopsAtWhatEveryChangeWouldMeet(t *testing.T) {
 			}
 			writer.requireCommittedOnceInOrder(t, firstId)
 			further.requireCommittedOnceInOrder(t, furtherId)
+		})
+	}
+}
+
+// A repo that is asked to wait keeps the others waiting no longer than a read would: a few tries a second apart, and
+// none where it is asked for a longer wait than that.
+func TestEvsQueueAsksARepoThatWaitsOnlyAFewTimes(t *testing.T) {
+	for name, retryAfterMs := range map[string]uint32{"no time named": 0, "a minute": 60 * 1000} {
+		t.Run(name, func(t *testing.T) {
+			writer := newEvsQueueTestWriter(t)
+			held, _ := writer.other(t, "held repo")
+			held.commit(t, "seed.txt", []byte("seed"))
+			writer.holder.goAway()
+			heldId := held.queue(t, "a.txt", []byte("held"), 1, nil)
+			freeId := writer.queue(t, "a.txt", []byte("free"), 2, nil)
+			writer.holder.comeBack()
+			code := protocol.EvsRefusalCode_EVS_REFUSAL_WAIT
+			status, _ := EvsRefusalStatus(code)
+			held.refusePushes(status, code, false, nil)
+			held.server.stateLock.Lock()
+			for _, refusal := range held.server.pushRefusals {
+				refusal.reply.RetryAfterMs = retryAfterMs
+			}
+			held.server.stateLock.Unlock()
+			settings := writer.test.client.settings
+			tries, pushes := 1+settings.ReadRetryCount, writer.holder.pushCount()
+			if retryAfterMs != 0 {
+				tries = 1
+			}
+			stopped, heldBy := writer.test.client.writeQueue().deliverRound(t.Context(), true)
+			if stopped != nil || !IsEvsRefusal(heldBy, code) {
+				t.Fatalf("the round: stopped by %v, held by %v", stopped, heldBy)
+			}
+			writer.requireCommittedOnceInOrder(t, freeId)
+			if pushed := writer.holder.pushCount() - pushes; pushed != tries+1 {
+				t.Fatalf("%d pushes in the round, want %d of the repo that waits and one of the other", pushed, tries)
+			}
+			held.takePushes()
+			if err := writer.test.client.DeliverQueue(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			held.requireCommittedOnceInOrder(t, heldId)
 		})
 	}
 }

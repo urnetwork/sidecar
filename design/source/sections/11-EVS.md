@@ -2181,7 +2181,8 @@ behind    a change that waits holds up only what must come after it (owner decis
           token, another store in use, a revocation that goes first, a stop of the network's own log. Anything else,
           as a key that is missing, a rotation, a closed write gate, a fork, a move, an attempt not yet resolved or an
           answer that didn't come, holds up the later changes of its own repo, and the round goes on with the others. A
-          stop of one group's sealing holds that group's repos. Each held repo is tried again after a pause of its own,
+          stop of one group's sealing holds that group's repos. Within a round a request that is asked to wait goes
+          again a few times at most, as a read does. Each held repo is tried again after a pause of its own,
           and a new write to another repo goes to the store at once, neither waiting for it nor queued behind it. So
           what a device writes to one repo can land before what it wrote earlier to another. One thing is written in
           an order across repos: a built Go app's program goes to the project's repo, and the record that names it to

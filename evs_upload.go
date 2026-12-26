@@ -495,6 +495,9 @@ func (self *EvsRepo) uploadSegment(ctx context.Context, segment *EvsSealedSegmen
 // A store whose holder is another device that could not be dialed (*EvsHolderOfflineError; storage_current_remote.go)
 // ends the call at once too: nothing was sent, the holder's link redials on its own, and the caller queues the write
 // or shows the holder offline (D-SDK-37), which PushRetryCount tries a second apart would only delay.
+//
+// In a round of the write queue a call goes again only as often as a read does, ReadRetryCount times, and not past a
+// wait of ReadRetryMaxWait: the change stays queued, and the other repos' changes go on (owner decision 1464).
 func (self *EvsClient) retryRefusingNothing(ctx context.Context, call func() error) error {
 	return self.retryRefusingNothingExcept(ctx, call, nil)
 }
@@ -504,6 +507,11 @@ func (self *EvsClient) retryRefusingNothing(ctx context.Context, call func() err
 func (self *EvsClient) retryRefusingNothingExcept(ctx context.Context, call func() error, stop func(*EvsError) bool) error {
 	// the first of the exchange's invalid_scope answers to this call, zero while none came
 	var scopeRefusedAt time.Time
+	retryCount, retryMaxWait := self.settings.PushRetryCount, time.Duration(0)
+	if inEvsQueueRound(ctx) {
+		// other changes wait behind this one, and the write queue has pauses of its own
+		retryCount, retryMaxWait = min(retryCount, self.settings.ReadRetryCount), self.settings.ReadRetryMaxWait
+	}
 	for attempt := 0; ; attempt += 1 {
 		if err := self.checkQueuedSend(ctx); err != nil {
 			return err
@@ -518,7 +526,7 @@ func (self *EvsClient) retryRefusingNothingExcept(ctx context.Context, call func
 			errors.Is(err, errEvsQueueStoreChanged) {
 			return err
 		}
-		if self.settings.PushRetryCount <= attempt {
+		if retryCount <= attempt {
 			return err
 		}
 		wait := self.settings.ReadRetryWait
@@ -558,6 +566,9 @@ func (self *EvsClient) retryRefusingNothingExcept(ctx context.Context, call func
 		}
 		// a retry's wait, cut at the scope wait's end, a time waited for itself (QD-1425)
 		wait = min(wait, self.settings.PushRetryMaxWait)
+		if 0 < retryMaxWait && retryMaxWait < wait {
+			return err
+		}
 		var retry <-chan time.Time
 		if scopeWaitEnd.IsZero() {
 			retry = self.clock.After(wait)
