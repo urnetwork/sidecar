@@ -677,12 +677,16 @@ func (self *ApprovalApprover) Decide(ctx context.Context, approvalId Id, decisio
 	}
 	verdict := protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE
 	uses := uint32(0)
+	// what the person's own key says yes to
+	facts := []*ApprovalLine{}
 	if decision.Decision == SidecarDecisionDeny {
 		verdict = protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY
 	} else if uses, err = approvalDecisionUses(request, decision.Uses); err != nil {
 		return err
-	} else if _, _, err := self.approvable(ctx, request); err != nil {
+	} else if render, _, err := self.approvable(ctx, request); err != nil {
 		return err
+	} else {
+		facts = render.keyedFacts()
 	}
 	pin := authority.Pin()
 	body, err := approvalDecisionBody(request, pin, own.MemberId, channel, verdict, uses, selected)
