@@ -102,6 +102,31 @@ func TestPlanSecondAccountDecisionIsBoundAndSingleUse(t *testing.T) {
 	}
 }
 
+// The person may take longer over the two accounts than any request to the daemon may work (DESIGN.md §5.8).
+func TestPlanSecondAccountWaitsForItsPersonPastTheRequestTimeout(t *testing.T) {
+	plans := &sidecarPlans{}
+	page := &PlanPresentation{Id: PlanIdGrok, Standing: "A", New: "B"}
+	clock := newPresenceActTestClock()
+	timeout := DefaultSidecarSettings().LocalSettings.RequestTimeout
+	ctx, cancel := WithRequestTimeout(t.Context(), clock, timeout)
+	defer cancel()
+	answer, err := plans.askPlanAccount(ctx, page, func(string, any) error {
+		clock.advance(2 * timeout)
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return plans.answerPlanAccount(page.Id, page.Confirmation, true)
+	})
+	if err != nil || answer != "replace" {
+		t.Fatalf("a decision its person took %s over: %q, %v", 2*timeout, answer, err)
+	}
+	// what the request does after the person answered is its own work again
+	clock.advance(timeout)
+	if err := ctx.Err(); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("the request goes on past its timeout after the wait: %v", err)
+	}
+}
+
 // No control mode of the container exposes a plan or stream method.
 func TestPlanEnclaveContainerSeesNoToken(t *testing.T) {
 	for _, mode := range []string{DaemonModeMcp, DaemonModeControl, DaemonModeHook} {

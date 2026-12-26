@@ -244,6 +244,8 @@ func (self *PlanSigninBrowser) Wait(ctx context.Context) (*PlanSigninResult, err
 	}
 	wait := &HarnessWait{Row: "K-87", Cause: HarnessWaitPerson, Holds: HarnessWaitHoldsCall, On: "your plan sign-in in the browser",
 		Deadline: self.request.expiresAt}
+	// the person's time ends at the request's own life, and is none of the work a daemon and its caller bound (§5.8)
+	resume := pauseRequest(ctx)
 	redirect, err := waitForWork(ctx, clock, wait, func(ctx context.Context) (*url.URL, error) {
 		select {
 		case redirect := <-self.loopback.Taken():
@@ -254,6 +256,7 @@ func (self *PlanSigninBrowser) Wait(ctx context.Context) (*PlanSigninResult, err
 			return nil, ctx.Err()
 		}
 	})
+	resume()
 	switch {
 	case err == nil:
 		return self.Complete(ctx, redirect.String())
