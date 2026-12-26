@@ -131,6 +131,14 @@ func (self *harnessSessionClaims) acquireVersion(ctx context.Context, runId Id, 
 		return nil, ErrSessionClaimUnavailable
 	}
 	if holder != (Id{}) {
+		if err := self.startWaits(attempt, vault, runId); errors.Is(err, errSessionClaimStoreReadOnly) && self.sawTerm(runId) {
+			// the claim would be free by now, and its holder can't renew it there either
+			self.forget(runId)
+			return nil, err
+		} else if err != nil && holder == vault.device {
+			// this device's own earlier claim, which it asks for again sooner than after a term that has not begun
+			return nil, err
+		}
 		return nil, &SessionClaimHeldError{Holder: holder}
 	}
 	claim := sessionClaim{Format: 1, RunId: runId, Holder: vault.device, LeaseId: NewId(), DurationMillis: term.Milliseconds()}
@@ -141,14 +149,17 @@ func (self *harnessSessionClaims) acquireVersion(ctx context.Context, runId Id, 
 	if err != nil && !unclaimed {
 		// A competing first writer that won the CAS also has a name.
 		if winner, _, readErr := self.observe(attempt, vault, runId); readErr == nil && winner != (Id{}) {
+			_ = self.startWaits(attempt, vault, runId)
 			return nil, &SessionClaimHeldError{Holder: winner}
 		}
 		if errors.Is(err, errSessionClaimStoreReadOnly) {
 			// the session's holder can't renew there either, so its unchanged claim shows no lapse
+			self.wrote(vault, err)
 			self.forget(runId)
 		}
 		return nil, err
 	}
+	self.wrote(vault, err)
 	lease.claim = claim
 	lease.ctx, lease.cancel = context.WithCancel(context.Background())
 	lease.done = make(chan struct{})
@@ -419,6 +430,7 @@ func (self *harnessSessionLease) write(version uint64) (time.Time, uint64, error
 	operation, cancel := self.operation(self.ctx)
 	defer cancel()
 	next, err := self.vault.write(operation, self.claim, version, self.claims.settings)
+	self.claims.wrote(self.vault, err)
 	if errors.Is(err, errSessionClaimStoreAway) && operation.Err() != nil {
 		// the device that holds the store just answered this renewal's read, so it is slow and not away: the term, in
 		// which no other device can take the session, runs on
