@@ -197,11 +197,19 @@ func TestTheComputeBlockStopsHeldComputers(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			fixture := newComputeFixture(t, &computeFixtureOptions{handlers: computeRouteHandlers})
+			settings := DefaultComputeEngineSettings()
+			settings.Providers = testComputeProviderSettings("main", ComputeDeploymentProduction, ComputeProviderIdCathedral)
+			fixture := newComputeFixture(t, &computeFixtureOptions{settings: settings, handlers: computeRouteHandlers})
 			engine := fixture.engine
+			// no room is deleted at a seller that the installation doesn't reach
+			engine.providers.statuses = &testEnclaveGatedStatuses{}
+			seller, ok := engine.providers.adapters[ComputeProviderIdCathedral].(*CathedralEnclaveProvider)
+			if !ok {
+				t.Fatal("the engine has no adapter of the rooms' seller")
+			}
 			engine.deps.enclaves = broker
 			engine.deps.EnclaveRecoveryHeld = func(context.Context) bool { return c.recovery }
-			rooms.installation = &enclaveBrokerInstallation{engine: engine}
+			rooms.installation = &enclaveBrokerInstallation{engine: engine, provider: seller}
 			// a turn of a length that no other timer has: both loops wait for their next one, so the first is over
 			rooms.settings.BalanceStopInterval = 1234567 * time.Microsecond
 			next := fixture.clock.Now().Add(rooms.settings.BalanceStopInterval)
