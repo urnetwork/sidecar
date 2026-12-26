@@ -359,6 +359,13 @@ func (self *harnessMemoryStore) savingOf(edit *HarnessMemoryEdit) (*harnessSavin
 	if edit != nil && edit.Text != nil {
 		saving.save = HarnessSaveMemoryText
 	}
+	saving.facts = harnessSaveFact(func(facts *harnessSaveFacts) {
+		if saving.save == HarnessSaveMemoryText {
+			facts.agent("").whole(HarnessSaveFactMemory, *edit.Text)
+		} else {
+			facts.part(HarnessSaveWordMemoryOn, "agents remember again").agent("")
+		}
+	})
 	saving.needed = func(read *MemberHarnessConfigRead) bool {
 		if edit.Text == nil && (edit.Disable == nil || *edit.Disable) {
 			return false

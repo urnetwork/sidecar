@@ -830,7 +830,7 @@ func (self *Sidecar) InferSetModels(ctx context.Context, change *InferModelsChan
 	if err != nil {
 		return nil, err
 	}
-	saving := &harnessSaving{save: HarnessSaveModels, content: content}
+	saving := &harnessSaving{save: HarnessSaveModels, content: content, facts: inferModelsFacts(change)}
 	written, err := self.SetModelsKey(ctx, (&MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed, Answers: change.answers()}).of(saving), apply)
 	if err != nil {
 		return nil, err

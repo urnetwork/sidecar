@@ -124,6 +124,9 @@ type harnessSaving struct {
 	accepts string
 	content []byte
 	needed  func(read *MemberHarnessConfigRead) bool
+	// what the person confirms, line by line, made from the values that are written (harness_save_facts.go). A browser asks
+	// for no save without; set before confirm
+	facts []*ApprovalLine
 	// whether the person was shown what turns automatic approvals on, so that a browser may ask them for its proof
 	provesApprovals bool
 }
@@ -183,7 +186,7 @@ func (self *harnessSaveGate) confirm(ctx context.Context, vaultId Id) error {
 
 // Has a live presence key of this device's member confirm the save's bytes. ErrSidecarActPresence for everything else.
 func (self *Sidecar) checkHarnessSavePresence(ctx context.Context, vaultId Id, saving *harnessSaving) error {
-	_, err := self.askHarnessSavePresence(ctx, &HarnessSaveStep{Save: saving.save, Accepts: saving.accepts}, harnessSavePurpose,
+	_, err := self.askHarnessSavePresence(ctx, &HarnessSaveStep{Save: saving.save, Accepts: saving.accepts, Facts: saving.facts}, harnessSavePurpose,
 		func(nonce harnessSaveNonce, networkId, memberId, sidecarId Id) []byte {
 			return harnessSaveBody(nonce, networkId, memberId, vaultId, saving)
 		})
@@ -191,9 +194,13 @@ func (self *Sidecar) checkHarnessSavePresence(ctx context.Context, vaultId Id, s
 }
 
 // Asks the person for step: a live presence key of this device's member countersigns body under purpose, body over the
-// question's own bytes and the network, the member and this device. ErrSidecarActPresence for everything else.
+// question's own bytes and the network, the member and this device. ErrSidecarActPresence for everything else, and
+// ErrHarnessConfigRefused, with nobody asked, where nothing says what the save does.
 func (self *Sidecar) askHarnessSavePresence(ctx context.Context, step *HarnessSaveStep, purpose string,
 	body func(nonce harnessSaveNonce, networkId, memberId, sidecarId Id) []byte) (*bridge.WebAuthnEvidence, error) {
+	if err := checkHarnessSaveFacts(step.Save, step.Facts); err != nil {
+		return nil, err
+	}
 	saveCtx := ctx
 	ctx, cancel := context.WithCancel(saveCtx)
 	defer cancel()
@@ -211,7 +218,7 @@ func (self *Sidecar) askHarnessSavePresence(ctx context.Context, step *HarnessSa
 	stop := self.clock.AfterFunc(harnessSaveWait, cancel)
 	defer stop()
 	evidence, err := self.presenceCountersignature(purpose, bridge.SignedType_SIGNED_HUMAN_INPUT,
-		body(nonce, identity.NetworkId, own.MemberId, identity.SidecarId), check, approverPresenceKey(authority, identity, own))
+		body(nonce, identity.NetworkId, own.MemberId, identity.SidecarId), check, approverPresenceKey(authority, identity, own), step.Facts)
 	if err != nil {
 		return nil, err
 	}

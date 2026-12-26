@@ -38,7 +38,10 @@ func (self *Sidecar) ConfirmTeamDeletion(ctx context.Context, networkId Id, netw
 		return ErrSidecarApprovalAuthority
 	}
 	content := binary.BigEndian.AppendUint32(append(networkId.Bytes(), memberId.Bytes()...), uint32(len(networkName)))
-	gate, err := self.openHarnessSave(&harnessSaving{save: HarnessSaveTeamDelete, content: append(content, networkName...)})
+	gate, err := self.openHarnessSave(&harnessSaving{save: HarnessSaveTeamDelete, content: append(content, networkName...),
+		facts: harnessSaveFact(func(facts *harnessSaveFacts) {
+			self.networkFact(facts.part(HarnessSaveWordTeamDeleted, "the Team is deleted for everybody in it"))
+		})})
 	if err != nil {
 		return err
 	}

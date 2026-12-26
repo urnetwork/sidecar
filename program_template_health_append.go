@@ -99,51 +99,54 @@ func (self *ProgramStore) replaceTemplateHealth(ctx context.Context, request *Pr
 		return ErrProgramConfirmationRequired
 	}
 	// ProgramStore.put's order: what allows the write, then the person, then the write
-	gate, err := self.saver.openHarnessSave(&harnessSaving{save: HarnessSaveProgram,
-		content: slices.Concat(request.ProgramId.Bytes(), request.EntryId.Bytes(), reviewed)})
+	saving := &harnessSaving{save: HarnessSaveProgram, content: slices.Concat(request.ProgramId.Bytes(), request.EntryId.Bytes(), reviewed)}
+	gate, err := self.saver.openHarnessSave(saving)
 	if err != nil {
 		return err
 	}
 	if gate.waits(nil) {
-		vaultId, err := self.writeTemplateHealth(ctx, request, resume, reviewed, false)
+		vaultId, name, err := self.writeTemplateHealth(ctx, request, resume, reviewed, false)
 		if err != nil {
 			return err
 		}
+		saving.facts = harnessSaveFact(func(facts *harnessSaveFacts) {
+			facts.name(ApprovalLineProgram, name).whole(HarnessSaveFactVersion, string(reviewed))
+		})
 		if err := gate.confirm(ctx, vaultId); err != nil {
 			return err
 		}
 	}
-	_, err = self.writeTemplateHealth(ctx, request, resume, reviewed, true)
+	_, _, err = self.writeTemplateHealth(ctx, request, resume, reviewed, true)
 	return err
 }
 
-// The replacement's checks and, with writes set, its record. Answers the vault it belongs to.
-func (self *ProgramStore) writeTemplateHealth(ctx context.Context, request *ProgramTemplateCheckRequest, resume bool, reviewed []byte, writes bool) (Id, error) {
+// The replacement's checks and, with writes set, its record. Answers the vault it belongs to and the program's name.
+func (self *ProgramStore) writeTemplateHealth(ctx context.Context, request *ProgramTemplateCheckRequest, resume bool, reviewed []byte, writes bool) (Id, string, error) {
 	self.record.programWriteLock.Lock()
 	defer self.record.programWriteLock.Unlock()
 	write, err := self.healthWrite(ctx, request.ProgramId, request.EntryId)
 	if err != nil {
-		return Id{}, err
+		return Id{}, "", err
 	}
 	version := write.previous.version
 	limit := self.settings.TemplateMaxByteCount
 	next, err := request.change(version, version.health, resume, true, limit)
 	if err != nil {
-		return Id{}, err
+		return Id{}, "", err
 	}
 	if err := version.health.checkReplacement(version.Program.Template, next, reviewed, limit); err != nil {
-		return Id{}, err
+		return Id{}, "", err
 	}
 	if err := version.health.checkPersonalReplay(version, reviewed, limit); err != nil {
-		return Id{}, err
+		return Id{}, "", err
 	}
 	if !self.templatePersonalWrite(write.scope) {
-		return Id{}, ErrProgramPersonAct
+		return Id{}, "", ErrProgramPersonAct
 	}
 	if writes {
 		_, err = self.appendHealth(ctx, write, reviewed, RecordSourceApprover, false)
 	}
-	return write.scope.vaultId, err
+	return write.scope.vaultId, version.Program.Name, err
 }
 
 // Bind the single run and its activation to the committed schedule claim.

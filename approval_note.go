@@ -217,16 +217,6 @@ const (
 	ApprovalValueMember = "member"
 )
 
-// One value of a note.
-type ApprovalNoteValue struct {
-	// The name the note's words give it: count. For content the line it stands on, an ApprovalField* id: url, host.
-	Id string `json:"id"`
-	// An ApprovalValue* kind.
-	Kind   string `json:"kind_id"`
-	Text   string `json:"text,omitempty"`
-	Number int64  `json:"number,omitempty"`
-}
-
 // One sentence of an approval page.
 type ApprovalNote struct {
 	// An ApprovalNote* id.
