@@ -605,6 +605,8 @@ type AgentSendToolResult struct {
 	To string `json:"to"`
 	// The recipient's state from its status (§20.7), offline among them; empty for a message to every agent.
 	RecipientState string `json:"recipient_state,omitempty"`
+	// The recipient was stopped, and reads the message at its next prompt.
+	RecipientStopped bool `json:"recipient_stopped,omitempty"`
 	// A retry found the message already written.
 	Duplicate bool `json:"duplicate,omitempty"`
 	// When a duplicate was sent, RFC 3339, where the approval it was sent under says it.
@@ -617,6 +619,7 @@ func agentSendToolResultOf(sent *AgentSendResult) *AgentSendToolResult {
 	result := &AgentSendToolResult{
 		Id: message.Id.String(), Thread: message.Thread.String(), Repo: agentCardIdText(sent.RepoId), Seq: message.Seq,
 		Kind: string(message.Kind), To: agentMessageToAll, RecipientState: string(sent.RecipientState), Duplicate: sent.Duplicate,
+		RecipientStopped: sent.RecipientStopped,
 	}
 	if message.To != nil {
 		result.To = string(message.To.Name)
@@ -637,7 +640,10 @@ func (self *AgentSendToolResult) text() string {
 		}
 		text = fmt.Sprintf("Not sent again: this same message to %s was already sent%s, in thread %s.", self.To, at, self.Thread)
 	}
-	if self.RecipientState != "" {
+	switch {
+	case self.RecipientStopped:
+		text += fmt.Sprintf(" %s was stopped, and reads it at its next prompt.", self.To)
+	case self.RecipientState != "":
 		text += fmt.Sprintf(" %s is %s.", self.To, self.RecipientState)
 	}
 	return text

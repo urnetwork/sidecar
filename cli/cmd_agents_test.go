@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/urnetwork/sidecar"
@@ -22,6 +23,8 @@ import (
 type testUrAgentsDaemon struct {
 	stateLock sync.Mutex
 	calls     []testUrAgentsCall
+	// fix was stopped
+	isStopped atomic.Bool
 }
 
 type testUrAgentsCall struct {
@@ -57,7 +60,7 @@ func (self *testUrAgentsDaemon) register(daemon *sidecar.Daemon) {
 		{Name: sidecar.DaemonMethodAgentsSend, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 			record(sidecar.DaemonMethodAgentsSend, call)
 			return &sidecar.DaemonAgentsSendReply{AgentSendToolResult: &sidecar.AgentSendToolResult{
-				Id: "00", Thread: "11", Seq: 1, Kind: "message", To: "fix", RecipientState: "idle"}, Person: call.Confirmed}, nil
+				Id: "00", Thread: "11", Seq: 1, Kind: "message", To: "fix", RecipientState: "idle", RecipientStopped: self.isStopped.Load()}, Person: call.Confirmed}, nil
 		}},
 		{Name: sidecar.DaemonMethodAgentsRevoke, Confirm: true, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 			record(sidecar.DaemonMethodAgentsRevoke, call)
@@ -159,6 +162,22 @@ func TestAgentsLsWithholdsOffATerminal(t *testing.T) {
 	}
 	if err := json.Unmarshal(terminal.callsOf(sidecar.DaemonMethodAgentsList)[0].params, params); err != nil || params.Untrusted != "include" {
 		t.Fatalf("at a terminal: %+v, %v", params, err)
+	}
+}
+
+// Who writes to an agent that was stopped hears that no turn starts on it.
+func TestAgentsSendSaysThatTheAgentWasStopped(t *testing.T) {
+	fake, cli, stdout, stderr := testUrAgentsWorld(t, false)
+	for _, isStopped := range []bool{false, true} {
+		fake.isStopped.Store(isStopped)
+		cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"y"}}, nil }
+		stdout.Reset()
+		if code := testUrRun(cli, "agents", "send", "fix", "How close?"); code != urExitOk {
+			t.Fatalf("exit %d: %s", code, stderr.String())
+		}
+		if out := stdout.String(); strings.Contains(out, "fix is idle") == isStopped || strings.Contains(out, "fix was stopped, and reads it at its next prompt") != isStopped {
+			t.Fatalf("stopped %t: %q", isStopped, out)
+		}
 	}
 }
 
