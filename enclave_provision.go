@@ -147,6 +147,9 @@ func (self *enclaveAttempt) current(ctx context.Context) error {
 	if err := launcher.actor(&review); err != nil {
 		return err
 	}
+	if err := launcher.mailRole(review.Role); err != nil {
+		return err
+	}
 	if review != self.review {
 		return ErrEnclaveLaunchChanged
 	}

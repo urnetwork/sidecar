@@ -11,6 +11,7 @@
 //	address   a message wakes only the agent whose member, name and, where set, own agent repo its to names, never one
 //	          that matches by label alone; a message to "*" in the agents repo goes to every watched agent; an agent is
 //	          never handed its own message (its verified agent)
+//	harness   a Harness's own runs hold a message until their next request and wake for none (agents_harness_inbox.go)
 //	closed    a message to an agent whose run is closed, or whose host is down, waits in the inbox: AgentsClient.Untaken
 //	          answers every message of each thread its runs have not taken, by the thread and message ids the taken
 //	          record holds, a late one whose seq falls below the last taken included, so none is lost or taken twice
@@ -54,6 +55,14 @@ type AgentInboxDelivery interface {
 	// Hands one message to name's run: queued for its next turn, and with Wake an idle agent woken. A nil error takes
 	// the message: the watch records it taken.
 	Deliver(ctx context.Context, delivery *AgentDelivery) error
+}
+
+// A delivery whose runs read a message later than they are handed it: it holds the message meanwhile, and records it
+// taken itself once a run's journal has it.
+type agentInboxHolder interface {
+	AgentInboxDelivery
+	// Whether message is not to be handed now: name's run holds it already, or all that it takes at once.
+	Holds(name AgentName, message *AgentMessageRead) bool
 }
 
 // One message for one agent.
@@ -230,8 +239,13 @@ type AgentWatchArgs struct {
 	// Only an authenticated management link can consume reserved prompts. Ordinary watchers ignore them.
 	management func(context.Context, *AgentMessageRead)
 	// The agents this host runs, by name: their own inboxes and the agents repo's threads to every agent.
-	Agents   []AgentName
-	Delivery AgentInboxDelivery
+	Agents []AgentName
+	// The agents in place of Agents, read at each pass: a host's whose runs open and close while it watches.
+	AgentNames func() []AgentName
+	// Reads every repo of the member, as agent_inbox does, so that an agent hears the answer in a thread it opened in
+	// another agent's repo, and passes over what went to every agent before the agent started.
+	MemberRepos bool
+	Delivery    AgentInboxDelivery
 	// The person's me on this device, by its name, "" for none: its inbox's and the agents repo's threads go to Person.
 	Me     AgentName
 	Person func(message *AgentThreadMessage)
@@ -270,7 +284,7 @@ type agentsRepoSubscriber interface {
 
 // Starts a watch over args (see the file header), its first pass at once.
 func (self *AgentsClient) Watch(ctx context.Context, args *AgentWatchArgs) (*AgentInboxWatch, error) {
-	if args == nil || (0 < len(args.Agents) && args.Delivery == nil && args.management == nil) || (args.Me != "" && args.Person == nil) {
+	if args == nil || ((0 < len(args.Agents) || args.AgentNames != nil) && args.Delivery == nil && args.management == nil) || (args.Me != "" && args.Person == nil) {
 		return nil, fmt.Errorf("%w: a watch's delivery", errInvalidSettings)
 	}
 	if _, err := self.placeWithRepo(); err != nil {
@@ -427,7 +441,11 @@ func (self *AgentInboxWatch) targets(ctx context.Context, place *agentsPlace) ([
 		targets = append(targets, &agentWatchTarget{name: name, card: read.Card, inboxId: inboxId, person: person})
 		return nil
 	}
-	for _, name := range self.args.Agents {
+	names := self.args.Agents
+	if self.args.AgentNames != nil {
+		names = self.args.AgentNames()
+	}
+	for _, name := range names {
 		if err := add(name, false); err != nil {
 			return nil, err
 		}
@@ -456,6 +474,9 @@ func (self *AgentInboxWatch) addressed(place *agentsPlace, target *agentWatchTar
 	}
 	to := message.Message.To
 	if to == nil {
+		if self.args.MemberRepos && message.Time.Before(target.card.Started) {
+			return false
+		}
 		return repoId == place.agentsRepoId || (repoId == place.teamInboxId && repoId != (Id{}))
 	}
 	if to.MemberId != place.memberId || to.Name != target.name {
@@ -464,7 +485,7 @@ func (self *AgentInboxWatch) addressed(place *agentsPlace, target *agentWatchTar
 	if to.RepoId != (Id{}) && to.RepoId != target.card.AgentRepo {
 		return false
 	}
-	return repoId == target.inboxId || repoId == place.agentsRepoId || (repoId == place.teamInboxId && repoId != (Id{}))
+	return self.args.MemberRepos || repoId == target.inboxId || repoId == place.agentsRepoId || (repoId == place.teamInboxId && repoId != (Id{}))
 }
 
 // One pass: every watched repo's threads read, each message for a watched recipient that it has not taken delivered.
@@ -478,8 +499,16 @@ func (self *AgentInboxWatch) pass() error {
 	if err != nil {
 		return err
 	}
+	if self.args.MemberRepos && len(targets) == 0 {
+		return nil
+	}
 	repoIds := []Id{place.agentsRepoId}
-	if place.teamInboxId != (Id{}) {
+	if self.args.MemberRepos {
+		if repoIds, err = agentsMemberRepos(ctx, self.client, place); err != nil {
+			return err
+		}
+	}
+	if place.teamInboxId != (Id{}) && !slices.Contains(repoIds, place.teamInboxId) {
 		// a Team's inbox every agent of the network reads (§20.4)
 		repoIds = append(repoIds, place.teamInboxId)
 	}
@@ -567,6 +596,10 @@ func (self *AgentInboxWatch) deliverThread(ctx context.Context, place *agentsPla
 				// waits in the inbox for the run to reopen (Untaken)
 				continue
 			}
+			holder, isHolder := self.args.Delivery.(agentInboxHolder)
+			if isHolder && holder.Holds(target.name, message) {
+				continue
+			}
 			// from outside the member it wakes only an answer to the agent's own thread, and otherwise waits for a turn
 			// its person drives (agents_wake.go's outside row)
 			outside, answers := AgentWakeOutside(place.memberId, target.card, thread, i)
@@ -587,6 +620,9 @@ func (self *AgentInboxWatch) deliverThread(ctx context.Context, place *agentsPla
 			err = self.args.Delivery.Deliver(ctx, &AgentDelivery{Agent: target.name, Message: message, Wake: wake, Taints: message.Trust.Taints()})
 			if err != nil {
 				return err
+			}
+			if isHolder {
+				continue
 			}
 			if err := self.taken.Take(target.name, thread.Thread, message.Message.Id); err != nil {
 				return err

@@ -447,23 +447,6 @@ func (self *Sidecar) RevokeCleanup(ctx context.Context, approvalId Id, origin Si
 	return revocation, revokeErr
 }
 
-// Marks an item decided, as DecideApproval does once its decision's statement is signed.
-func (self *Sidecar) closeApprovalItem(approvalId Id, decision string) error {
-	self.alarms.stateLock.Lock()
-	defer self.alarms.stateLock.Unlock()
-	record, err := self.loadAlarmRecord()
-	if err != nil {
-		return err
-	}
-	for _, held := range record.Items {
-		if held.ItemId == approvalId {
-			held.Decided = true
-			held.Decision = decision
-		}
-	}
-	return self.persistAlarmRecord(record)
-}
-
 // Signs item's revoke: the list at the tip, the shown one's ListId or ErrSidecarCleanupStale, then one act of
 // SidecarRevoke{removed} for each listed Worker, an AdminSet member's at k > 1 as its own AuthorityProposal, under one
 // presence check where the log covers the act. A list with no Worker signs nothing. Answers what the act signed, which

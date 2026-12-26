@@ -135,6 +135,8 @@ type Sidecar struct {
 	pendingStatementRetry sidecarRetryLoop
 	// A code-only recovery's seams and its one-at-a-time lock (identity_recover.go).
 	recoveries sidecarRecoveries
+	// This device's own statements by the entry api answered, which its log may not show yet (identity_pending.go).
+	landed sidecarLandedStatements
 	// §5.9's search state, the index cache and §5.4's search seams (sidecar_search.go), made on first use. Held as any,
 	// so this file, which the forwarding leg links, names none of their types: that leg runs no search (§18.10).
 	search atomic.Value
@@ -211,6 +213,10 @@ type Sidecar struct {
 	// The newest generation a confirmed rejection ended. It does not start again: a re-enrollment binds
 	// the next one (D-CORE-8).
 	endedGeneration int64
+	// Why it ended, which outlasts a lock of the keychain (identity_deleted_question.go).
+	endedReason sidecarEndedReason
+	// How often the connection came back, as the host heard of it (ConnectionReturned).
+	connectionReturns *MonitorValue[uint64]
 	// The instance state the run loop last acted on, so Failed alarms once each time it is entered.
 	instanceState SidecarInstanceState
 	// Closing seals admission. Closed also revokes the enrollment used
@@ -397,6 +403,16 @@ type SidecarEffectHolder interface {
 	// nil while the effect's store's holder answers, or where the effect needs no other device (a hosted store, this
 	// device the holder); else an error an *EvsHolderOfflineError is in, which the refusal carries as it is.
 	HolderAway() error
+}
+
+// An effect that sets a state which something later can take back (owner decision 1461). The gate answers the same action
+// asked again with its finished use only while the effect stands, and asks afresh once it does not, or where that is not
+// known. An effect without this is a deed: its finished use answers for as long as the approval is kept.
+type SidecarEffectStanding interface {
+	SidecarEffect
+	// Whether what the finished use of effectKey did, effectRef its reference, still holds: by what this device last knew,
+	// and by what it did itself since, though nothing it reads shows that yet. An error says that it is not known.
+	Stands(ctx context.Context, effectKey []byte, effectRef []byte) (bool, error)
 }
 
 // The signed fields a run needs for the note on an immediate device
@@ -899,10 +915,16 @@ type SidecarStatus struct {
 	// The bound client generation (§5.5): Offline and Online name the generation whose client is in that state, and
 	// every other state the one the keychain binds.
 	Generation int64
+	// Whether this device compares its copy of the network's log with other devices' (HeadCheck, §6.4). False: nothing
+	// here does, and the two below say nothing.
+	Witnesses bool
 	// The newest consistent HeadCheck witness (§6.4). Zero: none yet.
 	WitnessedAt time.Time
 	// The open UNVERIFIED auth pins (§6.4), as AuthPin bytes. Empty: none.
 	Unverified [][]byte
+	// The log positions of the removals this device signed that no other device has been seen to hold (§7.10's confirm
+	// row), lowest first. Empty: none, or nothing here compares the log with another device's.
+	UnwitnessedRevocations []uint64
 	// "zone watch degraded": a resolver of D-TRUST-9's zone watch failed at its last pass (DnsWatch).
 	ZoneWatchDegraded bool
 	// "CT watch degraded": D-TLS-8's CT watch could not read a source, the rows or verified config at its last pass.
@@ -996,6 +1018,9 @@ type MemberDevice struct {
 	AdmittedAt   time.Time
 	// Its newest leaf change in a group this device is a leaf of. Zero: none seen.
 	LastChange time.Time
+	// It brought its own storage into the network, and a loss from this time on loses none of it. No choice of a time starts
+	// earlier by itself. Zero: it brought none, or no time can reach back there.
+	KeepsFilesFrom time.Time
 }
 
 // One row of a DeviceRevokePlan.
@@ -1030,13 +1055,15 @@ type DeviceRevokePlan struct {
 	Signatures int
 	// Set from the log, never by the caller: RevokeDevice needs presence (§5.6's approval).
 	Presence bool
+	// What no device could open any more after it, nil for nothing (identity_revoke_loses.go).
+	Loses *DeviceRevokeLoses
 }
 
 // Every refusal of PreviewDeviceRevoke and RevokeDevice.
 type DeviceRevokeError struct {
 	// §5.6's REVOKE_ codes.
 	Code string
-	// REVOKE_PARKS_SELF: the entry that puts this sidecar in P.
+	// REVOKE_PARKS_SELF: the entry that puts this sidecar in P. REVOKE_LOSES_FILES: the first position that loses nothing.
 	Position uint64
 }
 

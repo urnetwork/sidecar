@@ -425,6 +425,49 @@ func TestUrAgents(t *testing.T) {
 	}
 }
 
+// A search that ended says complete only where the changes not yet searchable were counted and are none; where nobody
+// counted them, the coverage line and the status say so and give no 0. The exit codes stay.
+func TestUrSearchSaysWhatNobodyCounted(t *testing.T) {
+	none, two := 0, 2
+	for _, c := range []struct {
+		name      string
+		uncovered *int
+		search    string
+		status    string
+	}{
+		{name: "not counted", search: "; not known whether every file is in the index", status: "  not known whether every file is in the index"},
+		{name: "counted, none", uncovered: &none, search: "; complete", status: "  0 changes not yet searchable"},
+		{name: "counted, two", uncovered: &two, search: "; 2 changes not yet searchable", status: "  2 changes not yet searchable"},
+	} {
+		fake, cli, stdout, stderr := testUrSearchWorld(t, false)
+		fake.results[0].Coverage[0].Uncovered = c.uncovered
+		fake.status.Repos[0].Uncovered = c.uncovered
+		if code := testUrRun(cli, "search", "rotate keys"); code != urExitOk {
+			t.Fatalf("%s: exit %d: %s", c.name, code, stderr.String())
+		}
+		if !strings.HasSuffix(stdout.String(), c.search+"\n") {
+			t.Errorf("%s: the coverage line of %q", c.name, stdout.String())
+		}
+		stdout.Reset()
+		if code := testUrRun(cli, "search", "status"); code != urExitOk {
+			t.Fatalf("%s: exit %d: %s", c.name, code, stderr.String())
+		}
+		if !strings.Contains(stdout.String(), "0 B missing"+c.status+"\n") {
+			t.Errorf("%s: the status %q", c.name, stdout.String())
+		}
+	}
+	// one ref that nobody counted leaves the whole search not counted
+	fake, cli, stdout, stderr := testUrSearchWorld(t, false)
+	fake.results[0].Coverage[0].Uncovered = &none
+	fake.results[0].Coverage = append(fake.results[0].Coverage, &sidecar.SearchToolCoverage{RepoId: "repo-b", RefId: "ref-b", State: "searched"})
+	if code := testUrRun(cli, "search", "rotate keys"); code != urExitOk {
+		t.Fatalf("exit %d: %s", code, stderr.String())
+	}
+	if !strings.HasSuffix(stdout.String(), "; not known whether every file is in the index\n") {
+		t.Errorf("a ref not counted beside one that is: %q", stdout.String())
+	}
+}
+
 // ur search status prints each repo's state; ur search sync asks for the repo, more, evict and policy it names.
 func TestUrSearchStatusAndSync(t *testing.T) {
 	fake, cli, stdout, stderr := testUrSearchWorld(t, false)

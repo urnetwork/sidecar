@@ -360,15 +360,19 @@ func (self *urPersonSignIn) send(ctx context.Context, method string, path string
 	refused := &struct {
 		Code string `json:"code"`
 	}{}
-	if status == http.StatusForbidden && json.Unmarshal(answer, refused) == nil && refused.Code == urSignInAgainCode {
+	if json.Unmarshal(answer, refused) != nil {
+		refused.Code = ""
+	}
+	if status == http.StatusForbidden && refused.Code == urSignInAgainCode {
 		return errors.New("this needs a sign-in from today, and that code was made by an older one. Sign in again in the app or on ur.io, make a new code there and run this again")
 	}
-	return &urPersonApiError{status: status, err: urApiRefusal(path, status, answer)}
+	return &urPersonApiError{status: status, code: refused.Code, err: urApiRefusal(path, status, answer)}
 }
 
-// The server's no, with its status.
+// The server's no, with its status and its code, "" where it has none.
 type urPersonApiError struct {
 	status int
+	code   string
 	err    error
 }
 

@@ -31,6 +31,8 @@ type testAdmissionAuthority struct {
 	sidecars     map[Id]*AclSidecar
 	catchUp      func(ctx context.Context) error
 	catchUpCount int
+	// whom an active Suspend names
+	suspended map[Id]bool
 	// no side holds it installed: a sidecar whose follower has not started
 	detached bool
 }
@@ -75,6 +77,23 @@ func (self *testAdmissionAuthority) edit(sidecarId Id, edit func(row *bridge.Sid
 	edit(admission.Row)
 	self.sidecars[sidecarId] = admission
 	self.advanceWithLock()
+}
+
+// Suspends a sidecar, or lifts that, at the next position, its row as it was.
+func (self *testAdmissionAuthority) suspend(sidecarId Id, suspended bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.suspended == nil {
+		self.suspended = map[Id]bool{}
+	}
+	self.suspended[sidecarId] = suspended
+	self.advanceWithLock()
+}
+
+func (self *testAdmissionAuthority) Suspended(sidecarId Id) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.suspended[sidecarId]
 }
 
 func (self *testAdmissionAuthority) advanceWithLock() {

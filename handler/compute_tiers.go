@@ -281,7 +281,7 @@ func ComputePrivateTiersOf(env operator.Env, ctx context.Context, caller *Comput
 		return nil, err
 	}
 	answer := &computePrivateTiers{
-		SalesOpen: controller.ComputeSalesOpen(env, ctx, caller.NetworkId),
+		SalesOpen: controller.ComputeSalesShown(env, ctx, caller.NetworkId),
 		Plans:     public.Plans, PriceList: prices,
 		MayBuy: caller.MayBuy(),
 		Paygo:  ComputePaygoBodyOf(ledger, paygo), NetworkPlan: networkPlan,

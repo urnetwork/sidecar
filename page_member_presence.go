@@ -21,7 +21,7 @@
 //	          are read again (page_approval_channel.go)
 //
 // Where the leg has no browser presence (the sidecar_http leg, or a page that turned none on), the page's own
-// requests show unavailable and decide nothing. Safe for concurrent use.
+// requests show unavailable and take the person's no alone. Safe for concurrent use.
 
 package sidecar
 

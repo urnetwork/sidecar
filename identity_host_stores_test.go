@@ -17,9 +17,11 @@ import (
 )
 
 // The constant ships empty, so every version counts until D-SDK-11's release sets it, to a version above every extension
-// released with a readable token: their versions are dates, and 2026.12.20 is one of them.
+// released with a readable token: their versions are dates, and every nightly's release page carries the extension.
+// 2026.12.25 is the newest nightly there was on 2026-12-26 (the newest with a release page: 2026.12.24); one made
+// later of an extension that isn't clean moves this up.
 func TestHostStoreCountsEveryExtensionVersionUntilTheCleanRelease(t *testing.T) {
-	const newestReadable = "2026.12.20"
+	const newestReadable = "2026.12.25"
 	if hostStoreExtensionCleanVersion != "" && !hostExtensionVersionPersists(newestReadable, hostStoreExtensionCleanVersion) {
 		t.Fatalf("the clean version %q lets a released extension pass that keeps a readable token", hostStoreExtensionCleanVersion)
 	}

@@ -120,6 +120,7 @@ func TestEvsOwnerBoundReadGateStopsWithoutIdentity(t *testing.T) {
 		t.Fatalf("the configured receipt gate with no live identity returned %v after %d deposits", err, deposits)
 	}
 	active = &SidecarIdentity{NetworkId: testNetworkId, SidecarId: evsTestId("authorized vault reader")}
+	writer.world.config.readers = append(writer.world.config.readers, active.SidecarId)
 	if err := preDecrypt(); err != nil || deposits != 1 {
 		t.Fatalf("the reader's receipt check returned %v after %d deposits", err, deposits)
 	}

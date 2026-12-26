@@ -534,7 +534,7 @@ func (self *urCli) printAclPlan(reply *urAclPlanReply) {
 		}
 	}
 	for _, unseated := range reply.Unseated {
-		self.printf("%s cannot seat %d of its %d reading devices, which wait keyless (§8.12)\n", unseated.RepoId, len(unseated.SidecarIds), unseated.ReaderCount)
+		self.printf("%s cannot seat %d of its %d reading devices, which can't open it yet\n", unseated.RepoId, len(unseated.SidecarIds), unseated.ReaderCount)
 	}
 	for _, resolution := range reply.Resolutions {
 		switch {

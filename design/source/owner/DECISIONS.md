@@ -8893,12 +8893,228 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Answer: They ask for it on their own device, whether it is their first or replaces one, and an Owner or Admin approves it.
     - Being built (2026-12-25).
 
-1411. **Who gives a recovery code to an IT admin or a Network admin?**
-    - Statement: the owner chose “Same rule, an admin approves (Recommended)” on 2026-12-26.
-    - It extends 1406.
-    - Answer: The same rule: they ask for it on their own device, and an Owner or Admin approves it.
+1407. **May all of this release’s own tests run on this computer?**
+    - Statement: the owner chose “Yes, all of them (Recommended)” on 2026-12-25.
+    - It widens 1404.
+    - Answer: Yes, and again as often as repairs need it, the server’s only on fresh databases of their own. It doesn’t cover real servers, accounts, payments or mail, or a change to the system itself. It concerns the work and changes nothing in the design.
 
-1420. **Which company's model may support run on?**
-    - Statement: the owner said on 2026-12-26 that support moves to our own private models, so that support is not to be tied to one company's.
+1408. **Whom does the guard take a caller for where a hosted Sidecar has no store?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-25, “Accept the default/recommended answer to all questions until i say otherwise.” (1380), and they can change it.
+    - Answer: For an agent, as before. That is the strict side.
+
+1409. **May the iPhone’s network extension carry the log’s rules for Go apps?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-25, “Accept the default/recommended answer to all questions until i say otherwise.” (1380), and they can change it.
+    - Answer: Yes, the rules alone, which every reader needs to judge the log alike. No Go app runs or is built there.
+
+1410. **Is an answer charged that the provider itself breaks off?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-25, “Accept the default/recommended answer to all questions until i say otherwise.” (1380), and they can change it.
+    - Answer: No. An answer that the person stops is charged by what was made (1283).
+
+1411. **Who gives a recovery code to an IT admin or a Network admin?**
+    - Statement: the owner chose “Same rule, an admin approves (Recommended)”; the answer was seen on 2026-12-26.
+    - It follows 1406, which is about the rights of an own role.
+    - Answer: They ask for it on their own device, whether it is their first or replaces one, and an Owner or Admin approves it.
+
+1412. **What happens to the backup branches of the website’s repository?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-25, “Accept the default/recommended answer to all questions until i say otherwise.” (1380), and they can change it.
+    - Answer: They stay as they are, and nothing is deleted.
+    - It concerns the work and changes nothing in the design.
+
+1413. **Are the faults of the Android app’s restore repaired in this release?**
+    - Statement: the owner was not asked this one by itself. The lead took it under their word of 2026-12-25, “Accept the default/recommended answer to all questions until i say otherwise.” (1380), and they can change it.
+    - Answer: Yes.
+
+1414. **May the image for a private cloud computer be built on this computer?**
+    - Statement: the owner’s own, 2026-12-26: “go ahead”
+    - Answer: Yes, once, and its checks run without network.
+    - It concerns the work and changes nothing in the design.
+
+1415. **May the draft texts of ur.io’s pages for Burner and Bot, and of the beta, be used?**
+    - Statement: the owner chose “Yes, as written (Recommended)” on 2026-12-26.
+    - Answer: Yes, as written, and translated into the other languages in this release.
+
+1416. **Do links to ur.io’s app pages open in the iPhone, iPad and Mac apps?**
+    - Statement: the owner chose “In this release” on 2026-12-26.
+    - Answer: Yes, in this release.
+
+1417. **Do both stores’ answers on data follow the privacy page?**
+    - Statement: the owner chose “Yes, now, before Sidecar (Recommended)” on 2026-12-26.
+    - Answer: Yes, already ahead of this release. What Sidecar adds comes with it.
+
+1418. **What does the server keep of the token of a sign-in with Google, Microsoft or X?**
+    - Statement: the owner chose “Yes, both (Recommended)” on 2026-12-26.
+    - Answer: Only what signing in needs, so no name and no picture, in tokens kept earlier too.
+
+1419. **Which sentences does ur.io’s privacy page get ahead of this release?**
+    - Statement: the owner chose “Yes, all of Part 1 (Recommended)” on 2026-12-26.
+    - Answer: All that are true already, with a new date and a notice on the home page. Those on Sidecar wait for its release.
+
+1420. **Which company’s model may support run on?**
+    - Statement: the owner said on 2026-12-26 that support moves to our own private models, so that it is not to be tied to one company’s.
     - Answer: None in particular: support moves to our own models. The signed list of companies that read for support may be empty, and a company reads only while it is on it.
-    - Our own models may read where the list is empty. Who works on the messages is a setting of the servers, and no company's name stands in the code or in the fixed texts.
+    - Who works on the messages is a setting of the servers, and no company’s name stands in the code or in the fixed texts.
+
+1421. **What follows when a restored export held another open recovery by the same words?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-26 and the owner can change it.
+    - It extends 1405.
+    - Answer: The restore ends with “Create a new code”, and the store serves only its own device until that is done.
+
+1422. **Which sentences of the privacy page are corrected before they go up?**
+    - Statement: the owner chose “Yes, all five (Recommended)” on 2026-12-26.
+    - It corrects 1419.
+    - Answer: Five, on devices, on speed and city while sharing, on the company that sends our mail, and two that are left out.
+
+1423. **Must each app be able to use the whole of Sidecar by itself?**
+    - Statement: the owner’s own, 2026-12-26: “We have a goal that any app must be able to fully use sidecar just from that app. The tests need to make sure that is possible.”
+    - Answer: Yes, on iPhone, iPad, Android, Mac, Windows, Linux, in the browser and with `ur`, shown by tests that start as the app does. The release waits for it.
+
+1424. **Where does a compute balance bar stand?**
+    - Statement: the owner asked for it on 2026-12-26.
+    - Answer: Under every transfer balance bar, in the apps and on ur.io. A tap opens the history of what compute cost and of the credits.
+
+1425. **Does the clean-up of sign-in tokens also empty the name field that was filled from them?**
+    - Statement: the owner chose “Yes, empty it too (Recommended)” on 2026-12-26.
+    - It extends 1418.
+    - Answer: Yes, where it equals the token’s name. A name that somebody typed in stays.
+
+1426. **Where does the storage that a plan includes stand in the compute balance?**
+    - Statement: the owner asked for it on 2026-12-26.
+    - It follows 1341 and 1424.
+    - Answer: At the start of the bar, since it is used before any of the balance.
+
+1427. **Can ur.io set up machines in a person’s own cloud?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-26 by 1423, and the owner can change it.
+    - It replaces DESIGN-UI.md’s D-UI-94.
+    - Answer: Yes, by a program of its own that loads only for that. Its key can’t leave the browser, and the cloud’s sign-in stays in memory.
+
+1428. **May ur.io’s page read the network’s own zone, to bring a burned address back?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-26 by 1423, and the owner can change it.
+    - Answer: Yes, with the person’s own token, and from the key origin alone.
+
+1429. **When does the compute balance show?**
+    - Statement: the owner’s own, 2026-12-26: “the compute balance should only show when the beta is turned on”
+    - It narrows 1424.
+    - Answer: Only where Burner and Bot are on for the account. Elsewhere nothing of it is read.
+
+1430. **Is what one app can do built in every app?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-26 by 1423, and the owner can change it.
+    - Answer: Yes, unless the platform doesn’t allow it.
+
+1431. **Can a person leave a Team by themselves?**
+    - Statement: the owner chose “Yes, in this release (Recommended)” on 2026-12-26.
+    - Answer: Yes, in every app and in `ur`, in this release. It works like being removed; the last Owner can’t leave.
+    - Their access ends at once, their own account stays, and the Team keeps its data.
+
+1432. **Can a person turn Automatic approvals on from ur.io in the browser?**
+    - Statement: the owner chose “Yes, with the passkey (Recommended)” on 2026-12-26.
+    - Answer: Yes, with their passkey, asked each time it is turned on, after the same explanation as in the apps. It counts for their cloud computers and other devices. Agents that run in the browser itself still ask every time, because the check that decides doesn’t run there.
+
+1433. **Which apps can share with another network?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-26 by 1423, and the owner can change it.
+    - Answer: Every app, as `ur` does: a file by link, and chosen devices and services with one other network.
+
+1434. **Is sharing a device or service with another network part of this release?**
+    - Statement: the owner chose “Yes, in this release” on 2026-12-26.
+    - Answer: Yes, in the core, in `ur` and in every app. The release waits for it.
+
+1435. **May an Owner or Admin leave a Team whose changes need several signatures?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-26 and the owner can change it.
+    - It narrows 1431.
+    - Answer: Only while as many admins stay as the Team’s changes need signatures. The message says what to do first.
+
+1436. **Does a Team’s record say which of a person’s devices run in a browser?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-26 and the owner can change it.
+    - Answer: Yes, with one bit in the device’s admission. It only takes rights away, and it stays for as long as the device does.
+    - Other devices then don’t take Automatic approvals that a browser turned on without the passkey’s proof.
+
+1437. **Where on ur.io is a passkey’s yes given?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-26 and the owner can change it.
+    - Answer: Inside the key origin’s own frame, so that ur.io’s page can’t change what is signed.
+    - For making a passkey 1441 replaces it.
+
+1438. **How long does a share with another network last?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-26 and the owner can change it.
+    - It keeps 74.
+    - Answer: 1 hour, or 1, 7 or 30 days, with 7 preset. It is looked at before it is accepted, its certificate is renewed without anybody, and either side ends it.
+
+1439. **Does what a device brought into a network stay readable after that device is removed?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-26 and the owner can change it.
+    - It follows 1339.
+    - Answer: Yes, exactly what it brought, which the network’s log names by digests, and nothing that it signs later.
+
+1440. **What may ur.io’s page ask of sockets and dns, so that mail reaches a browser alone and leaves it?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-26 by 1423, and the owner can change it.
+    - Answer: Three calls of sockets (register, list the listeners of a name, find) and one more of dns (publish the key that receives mail), for the key origin alone. A browser listens for its network’s mail and for nothing else, with the person’s passkey, and stops while one of their other devices receives.
+
+1441. **Where does a browser’s passkey count?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-26 and the owner can change it.
+    - It replaces what 1437 says of making a passkey.
+    - Answer: Only where ur.io’s key origin, https://sidecar.ur.io, asked for it in its own document, beside its own words: to make a key, to replace or remove one, and for whatever a browser signs with it. ur.io’s own page asks for none. Apps and `ur` stay as they were. For a browser’s new key this replaces owner decision 1437’s rule that a new key proves itself at the origins of before alone.
+
+1442. **What can an Owner do whom the Team’s required sign-in keeps out?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-26 and the owner can change it.
+    - Answer: Sign in their own way for one thing, the repair of the Team’s sign-in provider. It is logged, and the Team’s Owners and Admins hear of it.
+    - 1453 narrows it.
+
+1443. **Can every app give a port a public name?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-26 by 1423, and the owner can change it.
+    - Answer: Yes, with an approval that names it. Private cloud computers don’t have it in this release.
+
+1444. **What do the four settings about announced ports do in the browser?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-26 and the owner can change it.
+    - Answer: Nothing, since a browser announces no ports. A computer’s own settings are changed on that computer.
+
+1445. **Does a tuning outlive an update of the app?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-26 and the owner can change it.
+    - Answer: Yes. Its earlier runs count, and the person goes on with it, never the app by itself. Where the model, its settings or the tasks changed, the runs can only be sent, without a verdict.
+
+1446. **May an admin be removed when a Team then couldn’t change its admins any more?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-26 and the owner can change it.
+    - It follows 1398 and 1435.
+    - Answer: No, the removal is refused with the reason, and the person’s access can be ended at once instead. An account’s deletion goes on, and asks first for the signature that is owed.
+
+1447. **Does the weekly summary of open work come to the browser?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-26 by 1423, and the owner can change it.
+    - Answer: Yes, as each device’s own setting. It shows in the page and is never pushed. A model on the device can’t be chosen there, since a browser runs none.
+
+1448. **What does the tool take that builds the signed list of sellers?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-26 and the owner can change it.
+    - It follows 1248.
+    - Answer: Only real and complete values, in staging and in production, with no way round.
+
+1449. **Can a person enter their own keys on ur.io?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-26 by 1423, and the owner can change it.
+    - Answer: Yes, for providers, for SSH and for Git hosts, each typed in the key origin’s own sheet and never on the page.
+    - Signing in to a connected service stays in the apps in this release.
+
+1450. **What happens to parts that are written and that nothing connects?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-26 and the owner can change it.
+    - Answer: They are connected in this release where the design promises them. The others are offered nowhere.
+    - 1454 names the rest.
+
+1451. **Can every app delete old versions of files?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-26 by 1423, and the owner can change it.
+    - Answer: Yes. A phone’s own backup never holds Sidecar’s files (1122).
+
+1452. **Which of the older gaps are closed in this release?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-26 by 1423, and the owner can change it.
+    - Answer: Notes and settings can stay when a device is removed, a waiting device can be refused, a Team’s open invites are listed and can be taken back, and an approval that did nothing says so.
+
+1453. **When may that Owner do more than give the provider a new secret?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-26 and the owner can change it.
+    - It narrows 1442.
+    - Answer: Only while no other Owner of the Team can sign in. Then they may remove the provider or stop requiring it.
+
+1454. **Which parts that nothing connected come now, and which later?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-26 and the owner can change it.
+    - It completes 1450.
+    - Answer: Now: a share’s end closes a file at once, a removed device’s open streams end, an agent’s key can be ended, and agents’ messages are sent again after a failure. Later: the two local Git servers, and filling in missing search indexes.
+
+1455. **How does the Android app from Google Play approve where no passkey can be made?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-26 and the owner can change it.
+    - It widens 1154.
+    - Answer: With an approval key in the phone’s own Keystore, unlocked by finger, face or PIN.
+
+1456. **What happens to running cloud computers when support pauses a network’s compute?**
+    - Statement: the owner was not asked this one. The lead took it on 2026-12-26 and the owner can change it.
+    - Answer: They stop as if the person had stopped them, and what is synced stays. The network’s own computer for mail and search goes on, and the apps say so.

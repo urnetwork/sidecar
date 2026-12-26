@@ -68,8 +68,9 @@ func TestAShareIsRenewedOnlyWhileItStandsAsItWasAccepted(t *testing.T) {
 			}
 		},
 		"its person no admin": func(self *world) {
-			other, _ := self.net.consentedMember("another owner")
-			self.administered(self.net.owner, []Id{other})
+			other, otherDevice := self.net.consentedMember("another owner")
+			self.administered(self.net.owner, []Id{self.net.ownerMemberId, other})
+			self.administered(otherDevice, []Id{other})
 		},
 		"taken by another device": func(self *world) {
 			if err := self.filer.removeRecord(bridgeShareTakenRecordName(self.shareId)); err != nil {

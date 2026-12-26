@@ -7,9 +7,10 @@
 // excepted. A DROP whose index rewrites take a bucket shard, an upload, is refused for it and lands on its second send
 // without them, the listed versions staying in the shard, masked by the kept version's entry, while the backfill's
 // rewrite waits, each look refused with its floor kept, and gone once it runs with the limit lifted; a DROP whose
-// rewrites are all staged lands at once with them; a DROP whose kept head needs an upload is refused with or without
-// rewrites, evs's refusal going back to the person as it is, and lands with its rewrites when the command is run again
-// once the limit lifts. Each holds at the storage limit's 403 QUOTA_LIMIT and on a full cluster's 507 CLUSTER_FULL
+// rewrites are all staged lands at once with them; a DROP whose kept head needs an upload lands at the storage limit
+// within the network's day of a drop's own uploads, and past it, on a full cluster and at an evs that knows no such
+// upload is refused with or without rewrites, evs's refusal going back to the person as it is, and lands with its
+// rewrites when the command is run again once the limit lifts. Each holds at the storage limit's 403 QUOTA_LIMIT and on a full cluster's 507 CLUSTER_FULL
 // with its wait; while spent the 402 is answered as the 403, the hook never asked again; and a 507 at the push itself,
 // step 5c's, recorded, is answered as an upload's.
 
@@ -43,6 +44,10 @@ type evsTestDropLimitGate struct {
 
 	stateLock sync.Mutex
 	limit     evsTestDropLimit
+	// at the storage limit: how many more uploads marked as a drop's own pass, and whether one past them is refused as
+	// evs refuses it, 429 to the day's end; without that evs knows no such mark
+	dropUploadCount     int
+	dropUploadsHaveADay bool
 	// the uploads and pushes refused so far
 	refusedUploadCount int
 	refusedPushCount   int
@@ -74,6 +79,37 @@ func (self *evsTestDropLimitGate) set(limit evsTestDropLimit) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.limit = limit
+}
+
+// Lets count uploads marked as a drop's own pass at the storage limit, and refuses the next one for the day.
+func (self *evsTestDropLimitGate) allowDropUploads(count int) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.dropUploadCount, self.dropUploadsHaveADay = count, true
+}
+
+// What becomes of an upload marked as a drop's own: whether it passes, else its refusal.
+func (self *evsTestDropLimitGate) dropUpload(request *http.Request, limit evsTestDropLimit) (bool, *evsTestRefusal) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	switch {
+	case limit != evsTestDropLimitStorage || !self.dropUploadsHaveADay || request.URL.Query().Get("drop") != "1":
+		self.refusedUploadCount += 1
+		return false, evsTestDropLimitRefusal(limit)
+	case 0 < self.dropUploadCount:
+		self.dropUploadCount -= 1
+		return true, nil
+	}
+	self.refusedUploadCount += 1
+	return false, evsTestDropDayRefusal()
+}
+
+// evs's refusal of a drop's own upload past the network's day, with when it goes on.
+func evsTestDropDayRefusal() *evsTestRefusal {
+	return &evsTestRefusal{status: http.StatusTooManyRequests, reply: &protocol.EvsRefusalReply{
+		Code: protocol.EvsRefusalCode_EVS_REFUSAL_RESOURCE_EXHAUSTED, RetryAfterMs: uint32((5 * time.Hour).Milliseconds()),
+		Quota: &protocol.EvsQuotaRefusal{LimitKey: "evs_drop_upload_bytes_per_day", Limit: 1, Used: 1, RetryAfterMs: uint32((5 * time.Hour).Milliseconds())},
+	}}
 }
 
 // The uploads and the pushes refused so far.
@@ -109,11 +145,10 @@ func (self *evsTestDropLimitGate) ServeHTTP(writer http.ResponseWriter, request 
 	switch {
 	case limit == evsTestDropLimitNone:
 	case request.Method == http.MethodPut && strings.Contains(path, "/segments/"):
-		self.stateLock.Lock()
-		self.refusedUploadCount += 1
-		self.stateLock.Unlock()
-		evsTestRefuse(writer, evsTestDropLimitRefusal(limit))
-		return
+		if passes, refusal := self.dropUpload(request, limit); !passes {
+			evsTestRefuse(writer, refusal)
+			return
+		}
 	case request.Method == http.MethodPost && strings.HasSuffix(path, "/push"):
 		body, _ := io.ReadAll(request.Body)
 		request.Body = io.NopCloser(bytes.NewReader(body))
@@ -169,7 +204,7 @@ func (self *evsTestDropLimitGate) refusesPush(body []byte) bool {
 	case flags&uint32(protocol.EvsPushFlag_EVS_PUSH_CLOSURE) != 0:
 		return false
 	case flags&uint32(protocol.EvsPushFlag_EVS_PUSH_DROP|protocol.EvsPushFlag_EVS_PUSH_CUT) != 0:
-		return newSegmentCount != 0
+		return newSegmentCount != 0 && !self.dropUploadsHaveADay
 	}
 	return newSegmentCount != 0 || stagedSegmentCount != 0 || inlineRecordCount != 0
 }
@@ -554,6 +589,45 @@ func testDropLimitRefusedForItsKeptHead(t *testing.T, limit evsTestDropLimit) {
 // At the storage limit a kept head that needs an upload is refused it, and the 403 QUOTA_LIMIT goes back to the person.
 func TestEvsDropAtTheLimitRefusedForItsKeptHead(t *testing.T) {
 	testDropLimitRefusedForItsKeptHead(t, evsTestDropLimitStorage)
+}
+
+// A full storage takes the newest version a drop writes again, its upload marked as the drop's own, within the network's
+// day: the drop lands at once, and no write's upload is marked, which stays refused. Past the day the refusal goes back
+// to the person after one upload, not tried again before it goes on.
+func TestEvsDropAtTheLimitUploadsItsKeptHead(t *testing.T) {
+	writer, server, capture, _ := testIndexDropEvsWorld(t)
+	gate := newEvsTestDropLimitGate(t, capture)
+	evsTestDropHistory(t, writer, server, "big.bin", 40000, 3)
+	evsTestDropHistory(t, writer, server, "next.bin", 40000, 3)
+	drop := func(path string) (*EvsDropHistoryResult, error) {
+		t.Helper()
+		preview, err := writer.repo.DropHistoryPreview(context.Background(), &EvsDropPreviewArgs{Paths: []string{path}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return writer.repo.DropHistory(context.Background(), &EvsDropHistoryArgs{PreviewId: preview.PreviewId, ConfirmPath: path})
+	}
+	gate.set(evsTestDropLimitStorage)
+	gate.allowDropUploads(1)
+	_, err := writer.write(t, "c.bin", bytes.Repeat([]byte("payload at the limit "), 4000))
+	testDropLimitGoesBack(t, err, evsTestDropLimitStorage)
+	refusedUploads, refusedPushes := gate.refused()
+	if result, err := drop("big.bin"); err != nil || len(result.Pushes) != 1 {
+		t.Fatalf("the DROP at the limit: %+v, %v", result, err)
+	}
+	if uploads, pushes := gate.refused(); uploads != refusedUploads || pushes != refusedPushes {
+		t.Fatalf("%d uploads and %d pushes refused of the DROP", uploads-refusedUploads, pushes-refusedPushes)
+	}
+	_, err = drop("next.bin")
+	if refusal, ok := EvsErrorOf(err); !ok || !refusal.dropUploadsSpent() || refusal.RetryAfter != 5*time.Hour || OldVersionsRefusalOf(err) != OldVersionsCodeLimit {
+		t.Fatalf("a DROP past the day: %v", err)
+	}
+	if uploads, _ := gate.refused(); uploads != refusedUploads+1 {
+		t.Fatalf("%d uploads refused past the day, want the one", uploads-refusedUploads)
+	}
+	if drops := capture.drops(t); len(drops) != 1 {
+		t.Fatalf("%d DROP pushes posted", len(drops))
+	}
 }
 
 // QD-1099's other half: on a full cluster a kept head that needs an upload is refused it, 507 CLUSTER_FULL, and that

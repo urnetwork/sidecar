@@ -119,8 +119,7 @@ type GatewayServerArgs struct {
 	Random io.Reader
 	// The process table a run handle's liveness reads: the system's when nil.
 	Processes ProcessTable
-	// The server's default budgets for an agent (§16.4), CACL's view; nil until it lands, and until then a grant names
-	// no budget of its own (gateway_grant.go).
+	// The server's default budgets for an agent (§16.4): nil is the network's own (GatewayBudgetNetwork).
 	BudgetDefaults func(ctx context.Context, network GatewayNetwork, agentId Id) (*GatewayBudgetCaps, error)
 	// Files kind 21 for a grant's raise (§16.3): nil is the network's compute client's RaiseBudget.
 	RaiseBudget func(ctx context.Context, network GatewayNetwork, args *ComputeBudgetRaiseArgs) (*ComputeBudgetRaiseResult, error)

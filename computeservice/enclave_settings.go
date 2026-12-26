@@ -20,7 +20,7 @@ type EnclaveOrchestratorSettings struct {
 	// Retain the events of a removed enclave for 90 days. Sweep at most 128 enclaves in one pass.
 	RemovedRetention time.Duration
 	SweepMaxCount    int
-	// Poll the private primary for due stop intents, also following a broker restart.
+	// Poll the private primary for due stop intents and for a held network's rooms, also following a broker restart.
 	BalanceStopInterval time.Duration
 	// Between two passes over every room under way, running or not yet gone: its timeout, the provider's own word on it,
 	// and a destruction left unfinished. Each pass takes at most SweepMaxCount and goes on from there.

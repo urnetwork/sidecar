@@ -52,8 +52,8 @@
 //
 // Not here: the settings file's signer, which the view judges where it reads it (SEARCH-M10-08); indexed_through,
 // which searchSyncCoverage computes where one is given (SEARCH-M10-12's reader), and reads 0, claiming nothing, where
-// none is; the erasure and drop paths, which call EndRepo and the cache's DropRetained and, with the slot keys an
-// ERASE names, its DropErasedSlotKeys (CORE-M10-04; QD-845).
+// none is; what an ERASE and a lost read take from the cache, which the host asks for (search_sync_erase.go,
+// search_member_erase.go; search_member_host.go's dropLostReads; CORE-M10-04; QD-845).
 //
 // On every leg but ios_extension: root Id, no connect type. Safe for concurrent use.
 
@@ -260,6 +260,12 @@ type searchSyncRef struct {
 	open map[*SearchSyncSnapshot]bool
 	// Unknown paths already alarmed, by path and version, so a round does not alarm one file twice.
 	alarmed map[string]uint64
+	// Unfollow's: no round starts on the ref and no snapshot of it opens any more.
+	unfollowed bool
+	// A round holds roundLock and may store what it read.
+	inRound bool
+	// The order this ref was followed in, which orders the locks of two refs of one key (dropAndReset).
+	serial uint64
 }
 
 // A repo's leading-edge hint state (QD-048).
@@ -275,7 +281,11 @@ type SearchSync struct {
 
 	stateLock sync.Mutex
 	refs      map[[2]Id]*searchSyncRef
-	hints     map[Id]*searchSyncHints
+	// Refs no longer followed that a round still runs on or an open snapshot still reads: a drop waits for the first and
+	// ends the second, as on a followed ref.
+	leaving    map[*searchSyncRef]bool
+	nextSerial uint64
+	hints      map[Id]*searchSyncHints
 	// A repo's open queries, including completed cursors whose hit references still live.
 	repoEnds         map[Id]chan struct{}
 	removeDeleteHook func()
@@ -307,6 +317,7 @@ func newSearchSync(args *searchSyncArgs) (*SearchSync, error) {
 	engine := &SearchSync{
 		args:     &copied,
 		refs:     map[[2]Id]*searchSyncRef{},
+		leaving:  map[*searchSyncRef]bool{},
 		hints:    map[Id]*searchSyncHints{},
 		repoEnds: map[Id]chan struct{}{},
 		wake:     make(chan struct{}, 1),
@@ -339,15 +350,53 @@ func (self *SearchSync) Follow(args *searchSyncRefArgs) error {
 		ref.args = args
 		return nil
 	}
-	self.refs[key] = &searchSyncRef{args: args, open: map[*SearchSyncSnapshot]bool{}, alarmed: map[string]uint64{}}
+	self.nextSerial += 1
+	self.refs[key] = &searchSyncRef{args: args, open: map[*SearchSyncSnapshot]bool{}, alarmed: map[string]uint64{}, serial: self.nextSerial}
 	return nil
 }
 
-// Stops following a ref. Its files stay until DropRef or eviction takes them; open snapshots keep theirs.
+// Stops following a ref. Its files stay until DropRef or eviction takes them; open snapshots keep theirs, and a round
+// running on it finishes, which a drop of its repo still waits for.
 func (self *SearchSync) Unfollow(repoId Id, refId Id) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	delete(self.refs, [2]Id{repoId, refId})
+	key := [2]Id{repoId, refId}
+	ref := self.refs[key]
+	if ref == nil {
+		return
+	}
+	delete(self.refs, key)
+	ref.unfollowed = true
+	if ref.inRound || 0 < len(ref.open) {
+		self.leaving[ref] = true
+	}
+}
+
+// Claims ref for a round, under its round lock: false once it is no longer followed, as for a round that waited while a
+// lost read dropped the repo, so nothing is stored after the drop.
+func (self *SearchSync) beginRound(ref *searchSyncRef) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if ref.unfollowed {
+		return false
+	}
+	ref.inRound = true
+	return true
+}
+
+// Ends ref's round, before its round lock goes.
+func (self *SearchSync) endRound(ref *searchSyncRef) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	ref.inRound = false
+	self.leftWithLock(ref)
+}
+
+// Forgets an unfollowed ref that no round runs on and no snapshot reads.
+func (self *SearchSync) leftWithLock(ref *searchSyncRef) {
+	if ref.unfollowed && !ref.inRound && len(ref.open) == 0 {
+		delete(self.leaving, ref)
+	}
 }
 
 // The barrier key of a ref: <repo>:<ref>, a pair of ids, since a slash would read as a path to §22.8's barrier rule.
@@ -514,7 +563,7 @@ func (self *SearchSync) runRef(ctx context.Context, ref *searchSyncRef) {
 	ref.running = false
 	ref.roundAt = now
 	if err != nil {
-		if !errors.Is(err, context.Canceled) {
+		if !errors.Is(err, context.Canceled) && !errors.Is(err, ErrSearchSyncUnfollowed) {
 			self.args.log.Warningf("[search]a sync round failed: %s", err)
 		}
 		if ref.retry <= 0 {
@@ -603,6 +652,11 @@ func (self *SearchSync) Close() {
 	cancel, done := self.cancel, self.done
 	snapshots := []*SearchSyncSnapshot{}
 	for _, ref := range self.refs {
+		for snapshot := range ref.open {
+			snapshots = append(snapshots, snapshot)
+		}
+	}
+	for ref := range self.leaving {
 		for snapshot := range ref.open {
 			snapshots = append(snapshots, snapshot)
 		}
@@ -782,6 +836,10 @@ func (self *SearchSync) lastError(repoId Id, refId Id) error {
 func (self *SearchSync) roundWithRun(ctx context.Context, ref *searchSyncRef, more bool, run *searchSyncMoreRun) error {
 	ref.roundLock.Lock()
 	defer ref.roundLock.Unlock()
+	if !self.beginRound(ref) {
+		return ErrSearchSyncUnfollowed
+	}
+	defer self.endRound(ref)
 	ref.moreRun = run
 	defer func() { ref.moreRun = nil }()
 	if err := self.load(ref); err != nil {
@@ -1188,6 +1246,10 @@ func (self *SearchSync) Snapshot(repoId Id, refId Id) (*SearchSyncSnapshot, erro
 	// never waits for a round: the manifest is read and the snapshot counted open in one step under the state lock,
 	// so a swap after it keeps every file and run the snapshot names until it is released (retire reads the open set)
 	self.stateLock.Lock()
+	if ref.unfollowed {
+		self.stateLock.Unlock()
+		return nil, ErrSearchSyncUnfollowed
+	}
 	manifest, table := ref.manifest, ref.table
 	if manifest == nil || !manifest.readyForRoot(indexRepoRoot(ref.args.repoKind, ref.args.groupInbox)) {
 		self.stateLock.Unlock()
@@ -1224,7 +1286,7 @@ func (self *SearchSync) Snapshot(repoId Id, refId Id) (*SearchSyncSnapshot, erro
 	return snapshot, nil
 }
 
-// Drops the cache of a repo's followed refs, or with nil of every ref, by drop, and resets what the sync holds in
+// Drops the cache of a repo's refs, followed or leaving, or with nil of every ref, by drop, and resets what the sync holds in
 // memory of each (QD-1025): its manifest, its plan, their serials and its version table, unloaded, so its next round
 // loads the emptied cache and fetches the latest set again, and all where it is kept. A round running on one of them
 // finishes first. Each ref's round lock and load lock are held across the drop and the reset, so no round and no load
@@ -1233,30 +1295,31 @@ func (self *SearchSync) Snapshot(repoId Id, refId Id) (*SearchSyncSnapshot, erro
 // triggers and times, its alarms and its last round's error stay. Answers the drop's error; the reset runs either way,
 // since a drop that failed may still have removed part of what the state names.
 func (self *SearchSync) dropAndReset(repoId *Id, drop func() error) error {
-	keys, refs := func() ([][2]Id, []*searchSyncRef) {
+	refs := func() []*searchSyncRef {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		keys := [][2]Id{}
-		for key := range self.refs {
-			if repoId == nil || key[0] == *repoId {
-				keys = append(keys, key)
+		refs := []*searchSyncRef{}
+		for _, ref := range self.refs {
+			if repoId == nil || ref.args.repoId == *repoId {
+				refs = append(refs, ref)
+			}
+		}
+		for ref := range self.leaving {
+			if repoId == nil || ref.args.repoId == *repoId {
+				refs = append(refs, ref)
 			}
 		}
 		// one order for every drop's locks, so two drops at once never each hold one the other waits on
-		slices.SortFunc(keys, func(a [2]Id, b [2]Id) int {
-			return cmp.Or(compareIndexKeys(a[0], b[0]), compareIndexKeys(a[1], b[1]))
+		slices.SortFunc(refs, func(a *searchSyncRef, b *searchSyncRef) int {
+			return cmp.Or(compareIndexKeys(a.args.repoId, b.args.repoId), compareIndexKeys(a.args.refId, b.args.refId), cmp.Compare(a.serial, b.serial))
 		})
-		refs := make([]*searchSyncRef, 0, len(keys))
-		for _, key := range keys {
-			refs = append(refs, self.refs[key])
-		}
-		return keys, refs
+		return refs
 	}()
 	err := func() error {
-		for index, ref := range refs {
+		for _, ref := range refs {
 			if !ref.roundLock.TryLock() {
 				// a round runs on the ref: nothing of the drop runs before it ends
-				testHookBarrier("search.sync.drop.waiting", searchSyncBarrierKey(keys[index][0], keys[index][1]))
+				testHookBarrier("search.sync.drop.waiting", searchSyncBarrierKey(ref.args.repoId, ref.args.refId))
 				ref.roundLock.Lock()
 			}
 			defer ref.roundLock.Unlock()
@@ -1318,13 +1381,19 @@ func (self *SearchSync) EndRepo(repoId Id) {
 		delete(self.repoEnds, repoId)
 	}
 	snapshots := []*SearchSyncSnapshot{}
-	for key, ref := range self.refs {
-		if key[0] != repoId {
-			continue
+	ofRepo := func(ref *searchSyncRef) {
+		if ref.args.repoId != repoId {
+			return
 		}
 		for snapshot := range ref.open {
 			snapshots = append(snapshots, snapshot)
 		}
+	}
+	for _, ref := range self.refs {
+		ofRepo(ref)
+	}
+	for ref := range self.leaving {
+		ofRepo(ref)
 	}
 	self.stateLock.Unlock()
 	for _, snapshot := range snapshots {
@@ -1476,6 +1545,7 @@ func (self *SearchSyncSnapshot) end() {
 		engine.stateLock.Lock()
 		close(self.ended)
 		delete(self.ref.open, self)
+		engine.leftWithLock(self.ref)
 		versions := self.versions
 		engine.stateLock.Unlock()
 		if versions != nil {

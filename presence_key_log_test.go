@@ -31,15 +31,15 @@ func (self *testPresenceLogApi) RoundTrip(request *http.Request) (*http.Response
 	return response, err
 }
 
-// A member's admitted device that follows its network's log, the follow at most followTimeout long.
-func newTestPresenceLogDevice(t *testing.T, followTimeout time.Duration) (*Sidecar, *ConfigClient, *testPresenceLogApi) {
+// A member's device, admitted with capabilities, that follows its network's log, the follow at most followTimeout long.
+func newTestPresenceLogDevice(t *testing.T, followTimeout time.Duration, capabilities uint32) (*Sidecar, *ConfigClient, *testPresenceLogApi) {
 	t.Helper()
 	world := newTestConfigClientWorld(t)
 	net := world.net
 	memberId, laptop := net.consentedMember("m")
 	device := net.device("the only device", memberId)
 	running := newTestBridgeFileSidecar(t, net.networkId, device.sidecarId)
-	admit := net.admission(device, nil, false, 0, 0)
+	admit := net.admission(device, nil, false, 0, capabilities)
 	admit.IdentityPublicKey = bytes.Clone(running.currentIdentity().IdentityPublicKey)
 	net.mustPost(laptop, bridge.SignedType_SIGNED_SIDECAR_ADMIT, admit)
 
@@ -111,7 +111,7 @@ func addTestPageKey(t *testing.T, channel *PageApprovalChannel, browser *testPag
 
 // A person adds their first key in the browser: once the page says so, the card's own read finds the key.
 func TestAPagesFirstKeyIsThereOnceItIsAdded(t *testing.T) {
-	running, _, _ := newTestPresenceLogDevice(t, testScaled(30*time.Second))
+	running, _, _ := newTestPresenceLogDevice(t, testScaled(30*time.Second), configCapabilityBrowser)
 	channel, browser := newTestPresenceLogPage(t, running)
 	changed := testPageChange(channel)
 	if addTestPageKey(t, channel, browser) {
@@ -129,7 +129,7 @@ func TestAPagesFirstKeyIsThereOnceItIsAdded(t *testing.T) {
 
 // Where the entry comes later than one follow, the page hears that the key still waits, and is told when it is here.
 func TestAPageIsToldWhenItsLateKeyIsThere(t *testing.T) {
-	running, client, api := newTestPresenceLogDevice(t, testScaled(time.Second))
+	running, client, api := newTestPresenceLogDevice(t, testScaled(time.Second), configCapabilityBrowser)
 	api.late = true
 	channel, browser := newTestPresenceLogPage(t, running)
 	if !addTestPageKey(t, channel, browser) {
@@ -156,7 +156,7 @@ func TestAPageIsToldWhenItsLateKeyIsThere(t *testing.T) {
 // The same on a phone or a computer: the key can be asked right after it was added, and no longer right after it was
 // removed, and each entry tells the app's screens.
 func TestADevicesKeyIsThereOnceItIsAddedAndGoneOnceItIsRemoved(t *testing.T) {
-	running, _, _ := newTestPresenceLogDevice(t, testScaled(30*time.Second))
+	running, _, _ := newTestPresenceLogDevice(t, testScaled(30*time.Second), 0)
 	told := make(chan struct{}, 8)
 	t.Cleanup(running.AddEventCallback(func(event SidecarEvent) {
 		if event.Kind == SidecarEventPresenceKeys {

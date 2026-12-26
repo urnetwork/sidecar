@@ -678,6 +678,8 @@ const (
 	DaemonMethodConnectionsConnectCheck   = "connections.connect.check"
 	DaemonMethodConnectionsConnect        = "connections.connect"
 	DaemonMethodConnectionsEgress         = "connections.egress"
+	DaemonMethodConnectionsReplaceLs      = "connections.replace.ls"
+	DaemonMethodConnectionsReplaceDismiss = "connections.replace.dismiss"
 	DaemonNotifyConnectionsConnectBrowser = "connections.connect.browser"
 )
 
@@ -730,10 +732,16 @@ type DaemonConnectionDisconnectParams struct {
 	Anyway      bool   `json:"anyway,omitempty"`
 }
 
+// connections.replace.dismiss's params: the connection or the calendar that connections.replace.ls named.
+type DaemonConnectionReplaceDismissParams struct {
+	Network string `json:"network,omitempty"`
+	RepoId  Id     `json:"repo_id"`
+}
+
 // connections.connect.check's and connections.connect's params (DESIGN-COMPUTE §15.1's ur connect rows): a new
 // connection of a policy's service, or of a person's own definition by its issuer (desktops), or a sign-in again for a
-// connection by its repo or its label: a feature added, the connection made usable on this device, or one that its
-// provider ended connected again.
+// connection by its repo or its label: a feature added, the connection made usable on this device, one that its provider
+// ended connected again, or one a removed device could read replaced (ConnectionReplace.Begin).
 type DaemonConnectionConnectParams struct {
 	Network string         `json:"network,omitempty"`
 	Purpose ConnectPurpose `json:"purpose"`

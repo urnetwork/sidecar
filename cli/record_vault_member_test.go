@@ -68,8 +68,10 @@ func newTestMemberVaultNetwork(t *testing.T) (*testMemberVaultWorld, *sidecar.Si
 	world := &testMemberVaultWorld{t: t, ctx: ctx, net: net, engines: enginenet.NewEngines(t, net, nil), networkId: sidecar.NewId(), memberId: sidecar.NewId(),
 		instances: map[string]*sidecartest.TestInstance{}}
 	world.engines.Api().SetPersonalOwner(world.networkId, world.memberId)
-	// as much storage as Pro has: with none named, a device that has looked at the limits holds every chat's text back
-	net.Fakes().Quota.SetLimits(connect.Id(world.networkId), &sidecar.QuotaLimits{Tier: "free", Limits: map[string]int64{"storage": 10_000_000_000}})
+	// what api says of a Pro network with its storage with us: the store is the engines' and no device's own, and it has room.
+	// With no storage named, a device that has looked at the limits holds every chat's text back
+	hosted := true
+	net.Fakes().Quota.SetLimits(connect.Id(world.networkId), &sidecar.QuotaLimits{Tier: "pro", Limits: map[string]int64{"storage": 10_000_000_000}, StorageHosted: &hosted})
 	instance, first := world.device("first", nil)
 	keys, err := urDaemonGkmClient(first)
 	if err != nil {

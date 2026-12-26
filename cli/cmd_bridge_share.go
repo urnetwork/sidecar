@@ -428,6 +428,8 @@ func formatUrBridgeShareState(share *sidecar.BridgeShareStanding) string {
 		switch share.Reason {
 		case string(sidecar.BridgeSharePauseOwnPlan):
 			return "paused: this network's plan has no sharing with other networks"
+		case string(sidecar.BridgeSharePauseOwnStorage):
+			return "paused: it needs this network's storage with URnetwork for now"
 		case string(sidecar.BridgeSharePauseOwnStanding):
 			return "paused: this network may not share now"
 		case string(sidecar.BridgeSharePauseOtherNetwork):
@@ -497,6 +499,9 @@ func runUrBridgeShares(ctx context.Context, cli *urCli, network string, asJson b
 	}
 	if reply.List.Cut {
 		cli.printf("There are more shares than this list holds.\n")
+	}
+	if reply.List.Blocked == sidecar.BridgeSharesBlockedOwnStorage {
+		cli.printf("Sharing with another network needs your storage with URnetwork for now.\n")
 	}
 	return nil
 }

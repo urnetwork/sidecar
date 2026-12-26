@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The kept credential on AWS (D-ENC-21; DESIGN-COMPUTE.md §11.3): IAM Roles Anywhere's CreateSession, signed
 // AWS4-X509-ECDSA-SHA256 with the device's own P-256 key and presenting its certificate, which the stack's trust

@@ -690,14 +690,16 @@ func TestADeviceAloneSealsOnAfterARestart(t *testing.T) {
 			})
 			witness := newPageWitness(ctx, running, newPageWitnessSources(running), DefaultPageWitnessSettings())
 			witness.localOnly = true
-			if _, err := witness.stopState(&SidecarEnv{Identity: identity}, storeRef); err != nil {
+			// what the witness asks once the generation's transport stands, which none does here
+			stops, err := witness.stopState(&SidecarEnv{Identity: identity}, storeRef)
+			if err != nil {
 				t.Fatal(err)
 			}
-			if err := witness.SealAllowed(groupId); err != nil && start == "the first start" {
+			if err := stops.SealAllowed(groupId); err != nil && start == "the first start" {
 				t.Fatalf("%s, %s: %v", c.name, start, err)
 			}
 			clock.Advance(73 * time.Hour)
-			err = witness.SealAllowed(groupId)
+			err = stops.SealAllowed(groupId)
 			if stop := (&HeadStopError{}); c.stops != errors.As(err, &stop) || c.stops && stop.Cause != HeadStopUnwitnessed || !c.stops && err != nil {
 				t.Fatalf("%s, 73 hours after %s: %v", c.name, start, err)
 			}
@@ -739,7 +741,7 @@ func TestHeadsThatDoNotReadAtTheStartAreReadAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	group, err := NewGkmGroupClient(&GkmGroupClientArgs{
-		SidecarId: enrollment.sidecarId, NetworkId: enrollment.networkId, Api: &GkmApi{}, Secrets: secrets, Store: instance.Store(&enrollment.networkId),
+		SidecarId: enrollment.sidecarId, NetworkId: enrollment.networkId, Api: &GkmApi{}, Secrets: secrets,
 		Sign:  func(string, bridge.SignedType, []byte, *Id) (*bridge.Signed, error) { return nil, ErrSidecarClosed },
 		Clock: clock, Log: NewNoopLogger(),
 	})

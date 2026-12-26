@@ -512,6 +512,18 @@ func PlanAclSave(ctx context.Context, input *AclSaveInput) (*AclSavePlan, error)
 		return nil, err
 	}
 
+	if !head.HasFile(ConfigHeadSocketKeyPath) {
+		// a network from before the first head held K_sock gets it with this save (AclSave), so a document that names
+		// an application's socket compiles here as it will there
+		socketKey, err := MarshalSocketKeyFile(NewSocketKeyFile())
+		if err != nil {
+			return nil, err
+		}
+		if head, err = head.WithFile(ConfigHeadSocketKeyPath, socketKey); err != nil {
+			return nil, err
+		}
+	}
+
 	compileRows := ConfigCompileRowsOf(input.State)
 	compile, err := NewAclCompileInput(head, compileRows)
 	if err != nil {
@@ -791,6 +803,10 @@ func AclSave(ctx context.Context, writer *ConfigWriter, plan *AclSavePlan) (*bri
 			if next, err = next.withFileOf(path, plan.Head); err != nil {
 				return nil, err
 			}
+		}
+		if !next.HasFile(ConfigHeadSocketKeyPath) {
+			// the K_sock the plan compiled under; one the network has is the writer's to change (config_socket_key.go)
+			return next.withFileOf(ConfigHeadSocketKeyPath, plan.Head)
 		}
 		return next, nil
 	}})

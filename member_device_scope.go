@@ -315,6 +315,7 @@ func (self *MemberDeviceScope) Devices(ctx context.Context) (*MemberDeviceInvent
 		return nil, ErrMemberDeviceScopeUnavailable
 	}
 	names := source.host.deviceNames()
+	authority := &memberDevicePreviewAuthority{ConfigAuthority: source.authority, log: source.log}
 	for _, id := range state.SidecarIds() {
 		row := state.SidecarRow(id)
 		member, untagged := configRowMember(row)
@@ -334,6 +335,8 @@ func (self *MemberDeviceScope) Devices(ctx context.Context) (*MemberDeviceInvent
 			CanApprove:   acl.ApprovalCapable(id),
 			State:        memberDeviceState(&AclSidecar{Row: row}, state.Suspended(id)),
 			RevokeReason: memberDeviceRevokeReason(row),
+
+			KeepsFilesFrom: deviceKeepsFromTime(authority, id),
 		}
 		if admittedMillis := row.GetAdmittedTimeMs(); admittedMillis > 0 {
 			device.AdmittedAt = time.UnixMilli(admittedMillis)

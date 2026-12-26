@@ -47,6 +47,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -82,6 +83,84 @@ type sidecarPendingStatement struct {
 	// read back from the pending records, so an earlier post of it may have landed; false for an act's own statement
 	// on its first post
 	stored bool
+}
+
+// How many of its own landed statements the sidecar keeps in memory: far more than land between two reads of the log.
+const sidecarLandedStatementMaxCount = 256
+
+// One of this sidecar's own statements, by the entry api answered for it.
+type sidecarLandedStatement struct {
+	n      uint64
+	signed []byte
+}
+
+// The newest statements this sidecar posted since it started, by entry: what it did itself, though the log it reads may
+// not show it yet (unshownStatements). In memory alone, so after a start the log is read to its end once before its
+// state is taken for the whole (ConfigClient.Followed).
+type sidecarLandedStatements struct {
+	stateLock sync.Mutex
+	networkId Id
+	// in entry order
+	statements []sidecarLandedStatement
+	// the newest entry given up for room
+	droppedThrough uint64
+}
+
+// Notes that signed landed at entry n of networkId's log; a statement answered again keeps its one row.
+func (self *sidecarLandedStatements) note(networkId *Id, n uint64, signed []byte) {
+	if networkId == nil || n == 0 {
+		return
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.networkId != *networkId {
+		self.networkId, self.statements, self.droppedThrough = *networkId, nil, 0
+	}
+	index, found := slices.BinarySearchFunc(self.statements, n, func(statement sidecarLandedStatement, n uint64) int {
+		return cmp.Compare(statement.n, n)
+	})
+	if found || n <= self.droppedThrough {
+		return
+	}
+	self.statements = slices.Insert(self.statements, index, sidecarLandedStatement{n: n, signed: bytes.Clone(signed)})
+	if sidecarLandedStatementMaxCount < len(self.statements) {
+		self.droppedThrough = self.statements[0].n
+		self.statements = slices.Delete(self.statements, 0, 1)
+	}
+}
+
+// Those of networkId's log past entry n, in entry order, and false where some of them were given up for room.
+func (self *sidecarLandedStatements) after(networkId Id, n uint64) ([][]byte, bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.networkId != networkId {
+		return nil, true
+	}
+	after := [][]byte{}
+	for _, statement := range self.statements {
+		if n < statement.n {
+			after = append(after, statement.signed)
+		}
+	}
+	return after, self.droppedThrough <= n
+}
+
+// This sidecar's own statements that networkId's log at entry n does not show: those that landed past it, in entry
+// order, and those still pending, which may have landed or may yet. An error where they are not all known.
+func (self *Sidecar) unshownStatements(networkId Id, n uint64) (landed [][]byte, pending [][]byte, err error) {
+	// the pending ones first: one that lands meanwhile is noted as landed before it is dropped
+	pendings, err := self.pendingStatements()
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, statement := range pendings {
+		pending = append(pending, statement.signed)
+	}
+	landed, all := self.landed.after(networkId, n)
+	if !all {
+		return nil, nil, fmt.Errorf("%w: more of this device's own statements landed than it keeps", ErrSidecarStoreFailed)
+	}
+	return landed, pending, nil
 }
 
 // The signed browser admission that must land before its dependent statement can be posted.
@@ -357,6 +436,8 @@ func (self *Sidecar) postPendingStatement(ctx context.Context, pending *sidecarP
 		return nil, err
 	}
 	self.noteRecoveryPosted(id, pin.GetVersion())
+	// before it leaves the pending records, so whoever reads those first and the landed ones after misses it in neither
+	self.landed.note(self.knownNetworkId(), pin.GetVersion(), pending.signed)
 	if err := self.dropPendingStatement(pending); err != nil {
 		return nil, err
 	}

@@ -37,6 +37,14 @@ type testActAuthority struct {
 	callbacks *CallbackList[SidecarAuthorityEntryFunction]
 }
 
+// sidecarId's device is a browser by the log, which takes such a device's key and its signatures only from the key origin's
+// own document.
+func (self *testActAuthority) markBrowser(sidecarId Id) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.sidecars[sidecarId].Row.Capabilities = configCapabilityBrowser
+}
+
 func newTestActAuthority() *testActAuthority {
 	chain := sha256.Sum256([]byte("a pin"))
 	return &testActAuthority{

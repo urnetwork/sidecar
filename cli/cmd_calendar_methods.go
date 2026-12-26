@@ -17,7 +17,7 @@ import (
 )
 
 // What a guarded calendar method answers a caller under a harness.
-var errUrCalendarUnderHarness = errors.New("a calendar link is set, removed and made the default by a person, never under a harness process (§23.6)")
+var errUrCalendarUnderHarness = errors.New("only a person links a calendar, removes one or makes it the default, not a program that an agent started")
 
 // The methods a harness's process may not call.
 var urCalendarGuardedMethods = []string{

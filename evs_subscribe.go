@@ -304,6 +304,8 @@ type evsSubscriber struct {
 	erasedVersions map[Id]uint64
 	erasedRepoIds  map[Id]bool
 	erasedWake     chan struct{}
+	// whoever else holds copies of what an ERASE names, a device's search cache among them, by listenerSeq
+	erasedListeners map[int]func(repoId Id)
 }
 
 // A listener of one repo's changes, or every repo's.
@@ -938,18 +940,23 @@ func (self *evsSubscriber) takeOver(wanted *evsSubscriptionState) (id Id, renews
 
 // Ends the subscriptions that an earlier process left to wake the app and that nothing in this one has taken over.
 func (self *evsSubscriber) endKept() {
-	kept := func() []Id {
+	self.endEach(func(state *evsSubscriptionState) bool { return state.kept })
+}
+
+// Ends the subscriptions for which ends says so, whichever process made each. It is asked under stateLock.
+func (self *evsSubscriber) endEach(ends func(state *evsSubscriptionState) bool) {
+	ended := func() []Id {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		kept := []Id{}
+		ended := []Id{}
 		for id, state := range self.subscriptions {
-			if state.kept {
-				kept = append(kept, id)
+			if ends(state) {
+				ended = append(ended, id)
 			}
 		}
-		return kept
+		return ended
 	}()
-	for _, id := range kept {
+	for _, id := range ended {
 		self.unsubscribe(id)
 	}
 }
@@ -1133,22 +1140,44 @@ func (self *evsSubscriber) notePinned(head *EvsVerifiedHead) {
 	}
 }
 
-// A pin of repoId's erasure ref at version: one past the last wakes the pass over the cache.
+// Calls listener with a repo each time a pin of its erasure ref rises, whichever call of the client raised it, until
+// remove. The listener does no I/O and never blocks.
+func (self *EvsClient) addErasedListener(listener func(repoId Id)) (remove func()) {
+	subscriber := self.subscriber
+	subscriber.stateLock.Lock()
+	defer subscriber.stateLock.Unlock()
+	subscriber.listenerSeq += 1
+	listenerId := subscriber.listenerSeq
+	if subscriber.erasedListeners == nil {
+		subscriber.erasedListeners = map[int]func(repoId Id){}
+	}
+	subscriber.erasedListeners[listenerId] = listener
+	return func() {
+		subscriber.stateLock.Lock()
+		defer subscriber.stateLock.Unlock()
+		delete(subscriber.erasedListeners, listenerId)
+	}
+}
+
+// A pin of repoId's erasure ref at version: one past the last wakes the pass over the cache, and tells the listeners.
 func (self *evsSubscriber) noteErased(repoId Id, version uint64) {
-	rose := func() bool {
+	rose, listeners := func() (bool, []func(repoId Id)) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		if version <= self.erasedVersions[repoId] {
-			return false
+			return false, nil
 		}
 		self.erasedVersions[repoId] = version
 		self.erasedRepoIds[repoId] = true
-		return true
+		return true, slices.Collect(maps.Values(self.erasedListeners))
 	}()
 	if rose {
 		select {
 		case self.erasedWake <- struct{}{}:
 		default:
+		}
+		for _, listener := range listeners {
+			listener(repoId)
 		}
 	}
 }

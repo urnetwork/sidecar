@@ -26,8 +26,8 @@ package fault
 // under a slot-keyed repo's keys, as a group inbox keeps it; the mailbox case at the later of M10-out and M7-out, the
 // record-class index on ur/index with RECORD-M10-01 and MAIL-M10-02's callers); a reader dropping its local overlay,
 // vocabulary entries, a retained bucket and journaled companion entries on the ERASE's hint (CORE-M10-04's
-// SearchCache.ApplyErase and the host's SearchDeleteHooks, not wired; the world's devices hear no hint and mask by the
-// set at their next round); an iOS-only eraser fetching only the files holding the document (the eraser finds all's
+// SearchCache.ApplyErase, called by a member's host, search_member_erase.go; the world's devices hear no hint, masking by
+// the set at their next round); an iOS-only eraser fetching only the files holding the document (the eraser finds all's
 // shards by reading every doc table, not a/m's days: SEARCH-M10-17's draft); a shard whose canonical rebuild in blocks
 // of 64 outgrows its replaced length, which TestRewriteWithoutTheProbeKeepsThePartition and
 // TestRewriteWithoutOnRandomShards hold to the replaced partition and pad_generation; an ephemeral sidecar's cache on

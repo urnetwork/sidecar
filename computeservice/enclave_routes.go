@@ -266,13 +266,22 @@ type enclaveBalanceDirectory interface {
 	balanceRestart(context.Context, EnclaveIncarnation) (bool, error)
 }
 
-// Why an incarnation ended that nobody asked to end, as a code for its card: the provider lost its machine, or the
-// balance ran out. A cause this can't read is left out, and a device then starts nothing on its own.
+// Why an incarnation ended that nobody in the network asked to end, as a code for its card: the provider lost its
+// machine, an operator's hold paused the network's compute, or the balance ran out. While a hold stands it is the answer
+// for every stopped computer, since none starts before it ends, and never which class it is for (§17.3). A cause this
+// can't read is left out, and a device then starts nothing on its own.
 func (self *EnclaveBroker) failure(ctx context.Context, row *EnclaveRecord) string {
 	switch {
 	case row.State == enclaveFailed && row.StateCause == EnclaveCauseProviderLost:
 		return sidecar.EnclaveFailureLost
 	case row.State == enclaveStopping || row.State == enclaveStopped:
+		if holds, ok := self.records.(enclaveHoldDirectory); ok && row.Role != protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER {
+			if held, err := holds.holdStands(ctx, row.Ref.NetworkId); err != nil {
+				return ""
+			} else if held {
+				return sidecar.EnclaveFailureHold
+			}
+		}
 		if records, ok := self.records.(enclaveBalanceDirectory); ok {
 			if restart, err := records.balanceRestart(ctx, row.Ref); err == nil && restart {
 				return sidecar.EnclaveFailureBalance

@@ -17,20 +17,6 @@ import (
 	"time"
 )
 
-// The zones a network's private names answer under, the label's own first, and the labels its zone publishes.
-type BridgeNameZones struct {
-	Zones          []string
-	PublishedNames []string
-}
-
-// Whether the two hold the same zones and names in the same order. Nil holds none.
-func (self *BridgeNameZones) equal(other *BridgeNameZones) bool {
-	if self == nil || other == nil {
-		return self == other
-	}
-	return slices.Equal(self.Zones, other.Zones) && slices.Equal(self.PublishedNames, other.PublishedNames)
-}
-
 // How often FollowBridgeNameZones reads again with no change told.
 type BridgeNameZonesSettings struct {
 	// The wait after a read that found no label or no zone, doubling to ResyncInterval: 1 min, the label refresh's own
@@ -45,9 +31,10 @@ func DefaultBridgeNameZonesSettings() *BridgeNameZonesSettings {
 	return &BridgeNameZonesSettings{RetryInterval: time.Minute, ResyncInterval: time.Hour}
 }
 
-// Calls set with the network's zones and published names, first as the label table holds them, then on each change,
-// until ctx ends or the answer is called, which waits for a call in flight. Nil settings are the defaults. Returns at
-// once: set is called on one goroutine of its own, in order.
+// Calls set with the network's zones and published names, first as the label table holds them, with nil published names,
+// then as the zone's first read has them, changed or not, and then on each change, until ctx ends or the answer is
+// called, which waits for a call in flight. Nil settings are the defaults. Returns at once: set is called on one
+// goroutine of its own, in order.
 func (self *Sidecar) FollowBridgeNameZones(ctx context.Context, settings *BridgeNameZonesSettings, set func(names *BridgeNameZones)) func() {
 	if settings == nil {
 		settings = DefaultBridgeNameZonesSettings()
@@ -59,7 +46,7 @@ func (self *Sidecar) FollowBridgeNameZones(ctx context.Context, settings *Bridge
 		clock := clockOrReal(self.clock)
 		var held *BridgeNameZones
 		take := func(names *BridgeNameZones) {
-			if ctx.Err() == nil && names != nil && !names.equal(held) {
+			if ctx.Err() == nil && names != nil && (!names.equal(held) || held.PublishedNames == nil && names.PublishedNames != nil) {
 				held = names
 				set(names)
 			}

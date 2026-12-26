@@ -241,8 +241,8 @@ type StorageTeamMover interface {
 	Others(ctx context.Context) ([]StorageTeamDevice, error)
 }
 
-// Makes a Sidecar's mover: storage_upgrade.go sets it. Nil in ur.io's page, whose program opens no store: nothing moves from
-// there, and our servers say which device moves what.
+// Makes a Sidecar's mover: storage_upgrade.go sets it. Nil in ur.io's everyday program, which opens no store. A browser
+// whose storage moves runs the page's whole program for that time (the tag sidecar_page_whole), which has the mover.
 var newStorageTeamMover func(sidecar *Sidecar) StorageTeamMover
 
 // What the runner knows of a move beside its record.

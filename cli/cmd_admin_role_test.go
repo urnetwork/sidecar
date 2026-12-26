@@ -171,6 +171,24 @@ func TestUrAdminChangesSayWhatTheyDo(t *testing.T) {
 			t.Errorf("%s: %q, not %q, words %t", change, lines[0], want, said)
 		}
 	}
+	// a member's enclave, with what it reaches, and one that the daemon says nothing of
+	enclave := &sidecar.TeamAccessProposal{Change: sidecar.TeamAccessChangeEnclaveAdmit, MemberId: &member, SidecarId: &device,
+		Enclave: &sidecar.TeamAccessEnclave{NotAfterMs: 1798156800000, IdentityKeySha256: strings.Repeat("cd", 32)}}
+	lets, said := names.proposalLines(enclave, nil, true)
+	if text := strings.Join(lets, "\n"); !said || !strings.Contains(text, "a cloud computer that agents of member "+member.String()+" work on") ||
+		!strings.Contains(text, "everything that their own devices do") || !strings.Contains(text, enclave.Enclave.IdentityKeySha256) {
+		t.Errorf("a member's enclave: %s, words %t", text, said)
+	}
+	if ids := urTeamProposalGains(enclave); len(ids) != 1 || ids[0] != member {
+		t.Errorf("whose enclave it is: %v", ids)
+	}
+	if !slices.Contains(urTeamSignedHere, sidecar.TeamAccessChangeEnclaveAdmit) {
+		t.Error("ur signs no enclave's admission")
+	}
+	enclave.Enclave = nil
+	if _, said := names.proposalLines(enclave, nil, true); said {
+		t.Error("an enclave that nothing is known of has words")
+	}
 	// a code in the place of another, with what it opens
 	code, _ := names.proposalLines(&sidecar.TeamAccessProposal{Change: sidecar.TeamAccessChangeRecoveryCode, MemberId: &member, Replaces: true}, nil, true)
 	if text := strings.Join(code, "\n"); !strings.Contains(text, "their old one stops working") || !strings.Contains(text, "let in their next device") || !strings.Contains(text, "told you themselves") {

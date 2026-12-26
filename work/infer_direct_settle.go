@@ -3,9 +3,11 @@
 // nonce or hash in their three states, a hold pending 24 hours released at no charge. The logic is computeservice's
 // ComputeDirectSettleJob, which sidecar/work may not import, an engine being no client package's to import (§4.4): the
 // process that runs taskworker builds the job over its Env, its providers' registry and their hotkeys' public sides,
-// and installs its Run here (InstallComputeDirectSettle). A process that installed none fails each run with
-// ErrComputeJobDepsNotInstalled, which waits on server/task's backoff, so nothing is settled or released from a process
-// that cannot reach the providers, and compute_op_recover's day still releases every row open past it.
+// and installs its Run here (InstallComputeDirectSettle) before it binds the schedule. A process that installed none,
+// as where no provider is called directly, binds the name and schedules nothing (ComputeJobDesign), and a run queued
+// there fails with ErrComputeJobDepsNotInstalled, which waits on server/task's backoff, so nothing is settled or
+// released from a process that cannot reach the providers, and compute_op_recover's day still releases every row open
+// past it.
 //
 // The install is read at each run, so it is safe for concurrent use.
 

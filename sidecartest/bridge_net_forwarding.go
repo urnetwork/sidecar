@@ -511,6 +511,8 @@ type bridgeNetAppHost struct {
 
 	stateLock sync.Mutex
 	forwarder *sidecar.Forwarder
+	// the private names' zones the app handed over, which a restart keeps, nil before
+	nameZones *sidecar.BridgeNameZones
 	// the feed the Forwarder reads through, nil without Community
 	community *sidecar.ForwarderCommunity
 	alarms    []BridgeNetForwarderAlarm
@@ -703,6 +705,9 @@ func (self *BridgeNetHost) startForwarder(restart *BridgeNetForwarderRestart) er
 			return err
 		}
 	}
+	app.stateLock.Lock()
+	nameZones := app.nameZones
+	app.stateLock.Unlock()
 	forwarder, err := sidecar.NewForwarder(self.ctx, &sidecar.ForwarderArgs{
 		NetworkId:     world.NetworkId(),
 		SidecarId:     self.Device.SidecarId(),
@@ -717,6 +722,7 @@ func (self *BridgeNetHost) startForwarder(restart *BridgeNetForwarderRestart) er
 		Store:         app.forwarderStore,
 		Keys:          app.keys,
 		Sink:          app.sink,
+		NameZones:     nameZones,
 		HeapInUse: func() int64 {
 			return app.gate.pass(self.ctx)
 		},
@@ -804,6 +810,18 @@ func (self *BridgeNetHost) Forwarder() *sidecar.Forwarder {
 	self.app.stateLock.Lock()
 	defer self.app.stateLock.Unlock()
 	return self.app.forwarder
+}
+
+// The app hands the private names' zones to the component (§12.9), which keeps them over a restart of its Forwarder and
+// gives them to the one running.
+func (self *BridgeNetHost) HandNameZones(names *sidecar.BridgeNameZones) {
+	self.app.stateLock.Lock()
+	self.app.nameZones = names
+	forwarder := self.app.forwarder
+	self.app.stateLock.Unlock()
+	if forwarder != nil {
+		forwarder.SetNameZones(names)
+	}
 }
 
 // The app host's own forwarding Delegation, whose reader key opens the config's generations.

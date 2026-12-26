@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The wizard's first-boot identity check (D-CORE-26). The console names the candidate.
 // The current signed binding supplies its keys. Admission and enclave evidence are separate steps.
