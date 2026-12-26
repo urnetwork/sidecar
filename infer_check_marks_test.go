@@ -8,6 +8,28 @@ import (
 	"testing"
 )
 
+// A Sidecar as the apps have it has every source that a remote model needs, so none waits for one. A run's marks come from
+// its store and a gateway call's from the gateway that bound it, and what neither can read refuses the call.
+func TestSidecarChecksHaveEveryRequiredSource(t *testing.T) {
+	checker := newInferSidecarChecker(newTestSidecar(t), DefaultInferSettings()).(*inferSourceChecker)
+	if checker.sourcesErr != nil || 0 < len(checker.sources.unwired()) {
+		t.Fatalf("remote models wait for %v: %v", checker.sources.unwired(), checker.sourcesErr)
+	}
+	ctx := context.Background()
+	if _, err := checker.sources.Marks.RunMarks(ctx, NewId()); !errors.Is(err, ErrRunMarksUnread) {
+		t.Errorf("the marks of a run that no store holds: %v", err)
+	}
+	for _, binding := range []*InferBinding{nil, {GrantId: NewId(), Handle: "codex-1"}} {
+		if _, err := checker.sources.Marks.BindingMarks(ctx, binding); !errors.Is(err, ErrRunMarksUnread) {
+			t.Errorf("the marks of a binding that no gateway made: %v", err)
+		}
+	}
+	bound := &InferBinding{GrantId: NewId(), marks: func(ctx context.Context) ([]string, error) { return []string{inferMarkLimitedUse}, nil }}
+	if marks, err := checker.sources.Marks.BindingMarks(ctx, bound); err != nil || len(marks) != 1 || marks[0] != inferMarkLimitedUse {
+		t.Errorf("the marks of a bound call: %v %v", marks, err)
+	}
+}
+
 // A run carrying limited_use reaches a remote model only where the policy's limited_use line lists it, whatever its
 // label, AP included, and is refused service_model before anyone is asked a disclosure; a listed model runs, and so
 // does a local one; an unmarked run reaches every model.
