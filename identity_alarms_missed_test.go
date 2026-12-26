@@ -142,6 +142,31 @@ func TestAnAdmissionWhileTheDeviceWasOffAlarms(t *testing.T) {
 	world.raised(SidecarEventAdmissionAlarm, 2)
 }
 
+// A device let in under the member and revoked again, both while the laptop was off, is told once it stands, as every
+// admission none of their devices signed is (§5.6), and asks nobody's consent, there being nothing left to consent to.
+func TestADeviceRemovedWhileTheLaptopWasOffIsToldAndAsksNoConsent(t *testing.T) {
+	world := newMissedAlarmWorld(t)
+	net := world.net
+	world.start()
+	world.end()
+	foreign := net.device("m unknown device", world.memberId)
+	net.admitDevice(net.owner, foreign, 0)
+	at := net.n
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(foreign, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
+	world.start()
+	if alarms := world.raised(SidecarEventAdmissionAlarm, 1); alarms[0].SidecarId == nil || *alarms[0].SidecarId != foreign.sidecarId {
+		t.Errorf("the alarm names %v", alarms[0].SidecarId)
+	}
+	world.raised(SidecarEventApprovalPending, 0)
+	if items := testPendingOfKind(t, world.laptop, SidecarApprovalAdmissionAlarm); len(items) != 1 || items[0].Position != at {
+		t.Errorf("the approvals: %+v, not one of the entry at %d", items, at)
+	}
+
+	world.end()
+	world.start()
+	world.raised(SidecarEventAdmissionAlarm, 1)
+}
+
 // A new device hears of what its member's admissions brought since its own, and of nothing before.
 func TestANewDeviceAlarmsOnNothingBeforeItsOwnAdmission(t *testing.T) {
 	config := newTestConfigClientWorld(t)
@@ -300,39 +325,46 @@ func TestARecoveryWhileTheDeviceWasOffIsTold(t *testing.T) {
 }
 
 // A recovery the laptop's person vetoed, whose veto never landed, is told though a base folded it past what api keeps: the
-// recovered device stands in the rows.
+// recovered device stands in the rows, one revoked as lost meanwhile too, which its person may yet revoke for compromise.
 func TestAVetoedRecoveryThatTookEffectPastRetentionIsTold(t *testing.T) {
-	world := newMissedAlarmWorld(t)
-	net := world.net
-	key := testConfigRecovery(net.ownerMemberId, "owner")
-	net.mustPost(net.owner, bridge.SignedType_SIGNED_RECOVERY_BIND, net.recoveryBind(key))
-	_, proposalId := world.recovery(key, "recovered device")
-	world.start()
-	world.raised(SidecarEventRecoveryWindow, 1)
-	record, err := world.laptop.loadAlarmRecord()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, item := range record.Items {
-		if item.ProposalId == hex.EncodeToString(proposalId) {
-			if err := world.laptop.closeApprovalItem(item, SidecarDecisionDeny, false); err != nil {
-				t.Fatal(err)
+	for _, revoked := range []bool{false, true} {
+		world := newMissedAlarmWorld(t)
+		net := world.net
+		key := testConfigRecovery(net.ownerMemberId, "owner")
+		net.mustPost(net.owner, bridge.SignedType_SIGNED_RECOVERY_BIND, net.recoveryBind(key))
+		recovered, proposalId := world.recovery(key, "recovered device")
+		world.start()
+		world.raised(SidecarEventRecoveryWindow, 1)
+		record, err := world.laptop.loadAlarmRecord()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, item := range record.Items {
+			if item.ProposalId == hex.EncodeToString(proposalId) {
+				if err := world.laptop.closeApprovalItem(item, SidecarDecisionDeny, false); err != nil {
+					t.Fatal(err)
+				}
 			}
 		}
-	}
 
-	world.activated(proposalId)
-	net.fold(net.owner, net.n, 2)
-	net.admitMember(net.owner, testConfigId("somebody else"), bridge.MemberRole_MEMBER_ROLE_MEMBER)
-	net.fold(net.owner, net.n, 3)
-	world.retain()
-	world.follow()
-	if net.log.State().proposals[[32]byte(proposalId)] != nil {
-		t.Fatal("the newest base still names the recovery")
-	}
-	world.raised(SidecarEventRecoveryUnseen, 1)
-	if items := testPendingOfKind(t, world.laptop, SidecarApprovalRecoveryUnseen); len(items) != 1 {
-		t.Errorf("the approvals: %+v", items)
+		world.activated(proposalId)
+		if revoked {
+			net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(recovered, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
+		}
+		net.fold(net.owner, net.n, 2)
+		net.admitMember(net.owner, testConfigId("somebody else"), bridge.MemberRole_MEMBER_ROLE_MEMBER)
+		net.fold(net.owner, net.n, 3)
+		world.retain()
+		world.follow()
+		if net.log.State().proposals[[32]byte(proposalId)] != nil {
+			t.Fatal("the newest base still names the recovery")
+		}
+		if alarms := world.raised(SidecarEventRecoveryUnseen, 1); alarms[0].SidecarId == nil || *alarms[0].SidecarId != recovered.sidecarId {
+			t.Errorf("revoked %t: the alarm names %v", revoked, alarms[0].SidecarId)
+		}
+		if items := testPendingOfKind(t, world.laptop, SidecarApprovalRecoveryUnseen); len(items) != 1 {
+			t.Errorf("revoked %t: the approvals: %+v", revoked, items)
+		}
 	}
 }
 

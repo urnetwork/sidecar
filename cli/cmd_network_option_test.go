@@ -27,6 +27,8 @@ type testUrNamedTarget struct {
 	entryId      sidecar.Id
 	proposalId   []byte
 	delegationId []byte
+	// whether a login offers to bind the member's recovery code
+	offersBind bool
 }
 
 func (self *testUrNamedTarget) named(call string, network string) {
@@ -152,7 +154,7 @@ func (self *testUrNamedTarget) recoveryAnchor(network string) (sidecar.Id, []byt
 
 func (self *testUrNamedTarget) islandRecoveryBindOffer(network string) (bool, error) {
 	self.named("recovery offer", network)
-	return false, nil
+	return self.offersBind, nil
 }
 
 func (self *testUrNamedTarget) bindRecovery(ctx context.Context, network string, binding *sidecar.RecoveryBinding, compromise bool) (*sidecar.RecoveryRotation, error) {
@@ -414,6 +416,38 @@ func TestCommandsNameTheNetworkOfTheirOption(t *testing.T) {
 				t.Errorf("%s reached %q, want %q", strings.Join(args, " "), calls, want)
 			}
 		}
+	}
+}
+
+// What ur login offers once the device is in, the member's recovery code and a presence key, acts on the network it has
+// just signed in to: a daemon that hosts another one too refuses a call that names none, and the offer was not made.
+func TestLoginOffersActOnTheNetworkSignedInTo(t *testing.T) {
+	target := &testUrNamedTarget{networkId: sidecar.NewId(), proposalId: bytes.Repeat([]byte{0xab}, 32), offersBind: true}
+	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		noStores := func() []sidecar.SidecarHostCredentialStore { return nil }
+		if err := registerUrDaemonMethods(daemon, "test", target, osKeyStoreKeyFile, noStores); err != nil {
+			t.Fatal(err)
+		}
+		if err := daemon.RegisterMethod(&sidecar.DaemonMethod{Name: urMethodLoginAdmission, Handler: func(context.Context, *sidecar.DaemonCall) (any, error) {
+			return &urLoginAdmissionReply{NetworkId: target.networkId, Admitted: true}, nil
+		}}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+	cli.login = func(context.Context, *urCli, string) (string, func(), error) {
+		return "ur-authkey-synthetic", func() {}, nil
+	}
+	words, _, _ := testRecoveryBindCode(t)
+	tty := &testTty{lines: []string{"yes", words, "yes"}}
+	cli.openTty = func() (urTty, error) { return tty, nil }
+	code := cli.main(t.Context(), []string{"ur", "login"})
+	want := []string{}
+	for _, call := range []string{"recovery anchor", "recovery offer", "recovery bind", "approvals", "presence keys", "ssh keys", "presence key add"} {
+		want = append(want, call+" "+target.networkId.String())
+	}
+	if calls := target.take(); code != urExitOk || !slices.Equal(calls, want) {
+		t.Errorf("ur login: exit %d after %q, want %q: %s%s", code, calls, want, stdout, stderr)
 	}
 }
 

@@ -251,9 +251,9 @@ func runUrKeysList(ctx context.Context, cli *urCli, options docopt.Opts) error {
 // ur login's offer (§16.6's first run row): where this host has an authenticator and holds no key of the member, the
 // person is asked on /dev/tty to register one, so a single-device member need not rest on harness evidence. With no
 // terminal, or no authenticator, nothing is offered.
-func urOfferPresenceKey(ctx context.Context, cli *urCli) error {
+func urOfferPresenceKey(ctx context.Context, cli *urCli, network string) error {
 	reply := &urPresenceKeysReply{}
-	if err := cli.callDaemon(ctx, urMethodKeysList, nil, false, reply); err != nil || !reply.Authenticator {
+	if err := cli.callDaemon(ctx, urMethodKeysList, &urNetworkParams{Network: network}, false, reply); err != nil || !reply.Authenticator {
 		return nil
 	}
 	for _, key := range reply.Keys {
@@ -265,5 +265,5 @@ func urOfferPresenceKey(ctx context.Context, cli *urCli) error {
 	if err != nil || !confirmed {
 		return nil
 	}
-	return urAddPresenceKey(ctx, cli, "")
+	return urAddPresenceKey(ctx, cli, network)
 }

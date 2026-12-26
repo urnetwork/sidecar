@@ -46,6 +46,14 @@ func TestCloudStackWriteIsCompareAndSet(t *testing.T) {
 	if err != nil || again.Record == nil || again.Record.Step != CloudStepInvite || !cloudStackRecordsEqual(again.Record, written.Record) {
 		t.Fatalf("the record after a conflict: %+v, %v", again, err)
 	}
+	// another push's version of the same number is not the one that was read
+	world.store.vault.anotherPush(CloudStackPath(stackId))
+	if _, err := stacks.Write(t.Context(), again, nil); CloudErrorCode(err) != CloudCodeConflict {
+		t.Fatalf("a removal of another push's version: %v", err)
+	}
+	if again, err = stacks.Read(t.Context(), stackId); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := stacks.Write(t.Context(), again, nil); err != nil {
 		t.Fatal(err)
 	}

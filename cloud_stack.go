@@ -234,11 +234,13 @@ type CloudStackRead struct {
 	StackId Id
 	// The record, nil where none was written or the newest one taken is a removal.
 	Record *CloudStackRecord
-	// the path's newest version, which a write is made on, and the vault read
-	base      uint64
-	vaultId   Id
-	memberId  Id
-	sidecarId Id
+	// the path's newest version, which a write is made on, the push that made it, zero for none (EvsPathWrite.IfPushId),
+	// and the vault read
+	base       uint64
+	basePushId Id
+	vaultId    Id
+	memberId   Id
+	sidecarId  Id
 }
 
 // Where the wizard keeps its stack records.
@@ -339,7 +341,7 @@ func (self *cloudVaultStackStore) read(ctx context.Context, stackId Id, fresh bo
 		if history.Versions[0] == nil {
 			return nil, ErrCloudStackUnreadable
 		}
-		read.base = history.Versions[0].Version
+		read.base, read.basePushId = history.Versions[0].Version, history.Versions[0].PushId
 	}
 	for i, version := range history.Versions {
 		if self.settings.StackReadVersionMaxCount <= i {
@@ -423,7 +425,7 @@ func (self *cloudVaultStackStore) Write(ctx context.Context, read *CloudStackRea
 	if place.vaultId != read.vaultId {
 		return nil, cloudRefusal(CloudCodeConflict, "a read of another vault")
 	}
-	write := &EvsPathWrite{Path: CloudStackPath(read.StackId), IfBaseVersion: &read.base}
+	write := &EvsPathWrite{Path: CloudStackPath(read.StackId), IfBaseVersion: &read.base, IfPushId: evsNamedPush(read.basePushId)}
 	var data []byte
 	if record != nil {
 		if record.StackId != read.StackId {
@@ -455,7 +457,7 @@ func (self *cloudVaultStackStore) Write(ctx context.Context, read *CloudStackRea
 		}
 	}
 	if result != nil && 0 < len(result.PathVersions) {
-		written.base = result.PathVersions[0]
+		written.base, written.basePushId = result.PathVersions[0], result.PushId
 	}
 	return written, nil
 }

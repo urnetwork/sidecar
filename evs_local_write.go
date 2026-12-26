@@ -88,7 +88,7 @@ func (self *EvsRepo) WriteAtTip(ctx context.Context, args *EvsWriteAtTipArgs) (*
 	if err != nil {
 		return nil, err
 	}
-	lookupArgs := &EvsLookupArgs{RefName: refName, Path: args.Path, BaseVersion: args.BaseVersion, Remove: args.Remove}
+	lookupArgs := &EvsLookupArgs{RefName: refName, Path: args.Path, BaseVersion: args.BaseVersion, BasePushId: args.BasePushId, Remove: args.Remove}
 	if !args.Remove {
 		oid, err := evsGitBlobOidOf(args.Content)
 		if err != nil {
@@ -99,11 +99,11 @@ func (self *EvsRepo) WriteAtTip(ctx context.Context, args *EvsWriteAtTipArgs) (*
 	identity := self.client.args.Identity()
 	tries := max(1, self.client.settings.WriteAtTipTryCount)
 	for try := 0; try < tries; try += 1 {
-		newest, err := self.pathNewestVersion(ctx, refName, args.Path)
+		atBase, err := self.pathAtBase(ctx, refName, args)
 		if err != nil {
 			return nil, err
 		}
-		if newest != args.BaseVersion {
+		if !atBase {
 			return nil, ErrEvsPathMoved
 		}
 		if err := mount.sync.Replay(ctx, refId); err != nil {

@@ -97,20 +97,21 @@ func evsGitCommitterNameValid(label string) bool {
 	return label != "" && !strings.ContainsAny(label, "<>\n\x00") && strings.TrimSpace(label) == label
 }
 
-// The path's newest version on the ref, a standing file's or its removal's, 0 for a path never written: what a try
-// holds to its base version.
-func (self *EvsRepo) pathNewestVersion(ctx context.Context, refName []byte, path string) (uint64, error) {
-	history, err := self.History(ctx, &EvsReadArgs{RefName: refName, Path: path, Fresh: true})
+// Whether the path's newest version on the ref, a standing file's or its removal's, 0 for a path never written, is the
+// one the write was made on, by the push the write names, if any: what a try holds to its base version.
+func (self *EvsRepo) pathAtBase(ctx context.Context, refName []byte, args *EvsWriteAtTipArgs) (bool, error) {
+	history, err := self.History(ctx, &EvsReadArgs{RefName: refName, Path: args.Path, Fresh: true})
 	if errors.Is(err, ErrEvsPathAbsent) {
-		return 0, nil
+		return args.BaseVersion == 0, nil
 	}
 	if err != nil {
-		return 0, err
+		return false, err
 	}
 	if len(history.Versions) == 0 {
-		return 0, nil
+		return args.BaseVersion == 0, nil
 	}
-	return history.Versions[0].Version, nil
+	newest := history.Versions[0]
+	return newest.Version == args.BaseVersion && (args.BasePushId == nil || *args.BasePushId == newest.PushId), nil
 }
 
 // Commits a path's write or removal on a shared git-mode ref's tip through the bundled git: see the file header.
@@ -129,7 +130,7 @@ func (self *EvsRepo) writeAtTipBundled(ctx context.Context, args *EvsWriteAtTipA
 	if identity == nil {
 		return nil, fmt.Errorf("%w: no identity to commit as", ErrEvsWriteInvalid)
 	}
-	lookupArgs := &EvsLookupArgs{RefName: refName, Path: args.Path, BaseVersion: args.BaseVersion, Remove: args.Remove}
+	lookupArgs := &EvsLookupArgs{RefName: refName, Path: args.Path, BaseVersion: args.BaseVersion, BasePushId: args.BasePushId, Remove: args.Remove}
 	if !args.Remove {
 		oid, err := evsGitBlobOidOf(args.Content)
 		if err != nil {
@@ -139,11 +140,11 @@ func (self *EvsRepo) writeAtTipBundled(ctx context.Context, args *EvsWriteAtTipA
 	}
 	tries := max(1, self.client.settings.WriteAtTipTryCount)
 	for try := 0; try < tries; try += 1 {
-		newest, err := self.pathNewestVersion(ctx, refName, args.Path)
+		atBase, err := self.pathAtBase(ctx, refName, args)
 		if err != nil {
 			return nil, err
 		}
-		if newest != args.BaseVersion {
+		if !atBase {
 			return nil, ErrEvsPathMoved
 		}
 		commit, err := self.writeAtTipTry(ctx, refName, args, identity.ClientId)
