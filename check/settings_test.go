@@ -276,7 +276,7 @@ func defaultCheckSettings() *checkSettings {
 				"github.com/urnetwork/sidecar/gkmservice.",
 			}},
 			{name: "sidecar-proof.wasm", target: "build_sidecar_proof_wasm", measuredByteCount: 3837930, ownFunctions: []string{
-				"github.com/urnetwork/sidecar/smtpproof.ProveEncodedPart",
+				"github.com/urnetwork/sidecar/smtpproof" + ".ProveEncodedPart",
 				"github.com/urnetwork/sidecar/zk/vole.Prove",
 			}},
 		},
