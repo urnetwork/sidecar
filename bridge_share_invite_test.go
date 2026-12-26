@@ -612,11 +612,20 @@ func TestAcceptPlansAgainWhenItsAliasIsVoid(t *testing.T) {
 	world := newTestBridgeShareWorld(t, true)
 	ctx := context.Background()
 	code, seal, shareId := world.invited(testBridgeShareTargets(24, 24))
-	// lands after the accept read its state and before it files: the first /24 of the upper half
-	world.heads.beforeRead = []func(){func() { world.competitor(0x8000, 24) }}
-	accepted, err := testBridgeShareAccept(ctx, world.filer, world.confirmed(), code)
+	look, err := world.filer.LookInvite(ctx, world.confirmed(), code)
 	if err != nil {
 		t.Fatal(err)
+	}
+	// lands after the accept read its state and before it files: the first /24 of the upper half
+	world.heads.beforeRead = []func(){func() { world.competitor(0x8000, 24) }}
+	posts := world.api.postCount()
+	accepted, err := world.filer.AcceptInvite(ctx, world.confirmed(), code, look.Digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// two aliases, the release of the one that landed, and two again
+	if filed := world.api.postCount() - posts; filed != 5 {
+		t.Fatalf("the accept filed %d statements", filed)
 	}
 	if accepted.Status != BridgeShareAcceptStatusActive || len(accepted.Aliases) != 2 {
 		t.Fatalf("the accept: %+v", accepted)
@@ -644,6 +653,10 @@ func TestAcceptRefusesNoSpaceAfterThreePlans(t *testing.T) {
 	world := newTestBridgeShareWorld(t, true)
 	ctx := context.Background()
 	code, seal, shareId := world.invited(testBridgeShareTargets(24, 24))
+	look, err := world.filer.LookInvite(ctx, world.confirmed(), code)
+	if err != nil {
+		t.Fatal(err)
+	}
 	// each view the accept takes is followed by another accept's alias at the block it will plan first
 	next := uint32(0x8000)
 	take := func() {
@@ -654,7 +667,7 @@ func TestAcceptRefusesNoSpaceAfterThreePlans(t *testing.T) {
 	world.server.onComplete = nil
 	hooked := &testBridgeShareVoidingConfig{testBridgeFileConfig: testBridgeFileConfig{net: world.net}, world: world, take: take}
 	world.filer.args.Config = hooked
-	_, err := testBridgeShareAccept(ctx, world.filer, world.confirmed(), code)
+	_, err = world.filer.AcceptInvite(ctx, world.confirmed(), code, look.Digest)
 	refusal := (*BridgeShareRefusal)(nil)
 	if !errors.As(err, &refusal) || !errors.Is(err, ErrBridgeShareNoSpace) {
 		t.Fatalf("an accept that lost three plans: %v", err)
