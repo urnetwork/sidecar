@@ -7,7 +7,8 @@
 //
 //	device    the world's device verifies an incarnation's evidence with an EnclaveVerifier of its own over the
 //	          caller's ATTEST front door and policy (CloudWorldEnclaves; the policy stands in for the device's
-//	          PolicyCurrent, whose production release key no test policy is signed by), admits it through an
+//	          PolicyCurrent, whose production release key no test policy is signed by) and against the image's signed
+//	          release, read and checked as in production but for whose keys signed it, admits it through an
 //	          EnclaveAdmitter over its own follower's verified state, and its wizard takes the CloudEnclaveProvider
 //	          over both, so B, the nonce, Verify, Admit with bit 4, the settings sealed to P and the designation are
 //	          the product's. Each verification's outcome goes to the world's support log (CloudWorld.EnclaveOutcomes),
@@ -45,6 +46,8 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/urnetwork/connect/releasesig"
+
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -65,6 +68,12 @@ type CloudWorldEnclaves struct {
 	Attest *sidecar.AttestVerifier
 	// The newest verified policy, which the verifier, B's image and the admission's not_after read. Required.
 	Policy func() (*sidecar.ComputePolicy, error)
+	// What the device holds the evidence to beside the policy (sidecar's cloud_enclave_release.go): where it reads the
+	// image's signed release and Google's endorsements, the keys the release is checked under in place of the built-in
+	// ones, and the vendors' collateral past any cache. Required.
+	Release     sidecar.CloudEnclaveReleaseSource
+	ReleaseKeys *releasesig.Keys
+	Collateral  *sidecar.AttestCollateralClient
 }
 
 // The tun interface the guest's host firewall names, as the image's unit sets it.
@@ -176,8 +185,9 @@ func (self *cloudWorldSupportLog) events() []sidecar.SupportLogCode {
 // creation, which the fixture's genesis predates).
 func (self *CloudWorld) startEnclaves(enclaves *CloudWorldEnclaves) {
 	self.t.Helper()
-	if enclaves.Tee == nil || enclaves.Attest == nil || enclaves.Policy == nil {
-		self.t.Fatal("the world's enclaves need a TEE, an attestation verifier and a policy")
+	if enclaves.Tee == nil || enclaves.Attest == nil || enclaves.Policy == nil || enclaves.Release == nil ||
+		enclaves.ReleaseKeys == nil || enclaves.Collateral == nil {
+		self.t.Fatal("the world's enclaves need a TEE, an attestation verifier, a policy, a release with its keys, and collateral")
 	}
 	state := &cloudWorldEnclaveState{settings: enclaves, supportLog: &cloudWorldSupportLog{}, guests: map[sidecar.Id]*cloudWorldEnclaveGuest{}}
 	device := self.Host.Sidecar.Sidecar()
@@ -200,8 +210,9 @@ func (self *CloudWorld) startEnclaves(enclaves *CloudWorldEnclaves) {
 	}
 	state.provider, err = sidecar.NewCloudEnclaveProvider(&sidecar.CloudEnclaveProviderArgs{
 		Sidecar: device, Verifier: verifier, Admitter: admitter, Policy: enclaves.Policy, Settings: self.cloudSettings.Enclave,
-		Clock: self.net.Clock(),
-		// the world's TEE and verifier stand for a release whose signed image the evidence is judged against
+		Release: enclaves.Release, ReleaseKeys: enclaves.ReleaseKeys, Collateral: enclaves.Collateral, Clock: self.net.Clock(),
+		// the wizard's machines are n2d and m6a by name, whose own evidence can't pass yet; the world's TEE gives them a TDX
+		// quote and a Genoa report, which are judged against the release as any
 		ReleaseMissing: func(cloud string) string { return "" },
 	})
 	if err != nil {

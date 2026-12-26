@@ -5,7 +5,8 @@
 // through the provider (cloud_enclave.go), on a wizard whose CloudWizardArgs.Enclaves is set:
 //
 //	invite     the enclave's id, B for its first incarnation naming the cloud and no broker, and the nonce its evidence
-//	           binds (CloudEnclaveProvider.NewBootstrap), kept in the stack record before the VM is made
+//	           binds (CloudEnclaveProvider.NewBootstrap), kept in the stack record before the VM is made; refused where
+//	           the image's signed release could not admit it (CheckRelease)
 //	create     the adapter writes B and the nonce to the VM's metadata beside the invite; an adapter that cannot delete
 //	           the VM alone (CloudVmDeleter) makes no enclave, refused before anything is made
 //	evidence   the evidence framed onto the VM's serial console, verified and matched to the sidecar its boot line named
@@ -36,6 +37,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
+	"strings"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -129,12 +132,13 @@ func cloudEnclaveSettingsRole(kind string) string {
 }
 
 // The invite step's enclave part: the enclave's id, B and nonce made into record, once.
-func (self *cloudCreateRun) makeEnclaveBootstrap(record *CloudStackRecord) error {
+func (self *cloudCreateRun) makeEnclaveBootstrap(ctx context.Context, record *CloudStackRecord) error {
 	if !cloudEnclaveKind(record.Kind) || self.wizard.args.Enclaves == nil || record.EnclaveId != nil {
 		return nil
 	}
+	provider := self.wizard.args.Enclaves
 	enclaveId := NewEnclaveId()
-	bootstrap, nonce, err := self.wizard.args.Enclaves.NewBootstrap(&CloudEnclaveBootstrapArgs{
+	bootstrap, nonce, err := provider.NewBootstrap(&CloudEnclaveBootstrapArgs{
 		Cloud: record.Cloud, Role: cloudEnclaveRole(record.Kind), EnclaveId: enclaveId,
 	})
 	switch {
@@ -145,8 +149,26 @@ func (self *cloudCreateRun) makeEnclaveBootstrap(record *CloudStackRecord) error
 	case err != nil:
 		return err
 	}
+	if err := provider.CheckRelease(ctx, &CloudEnclaveReleaseArgs{
+		Bootstrap: bootstrap, MachineType: record.MachineType, Vcpus: cloudShapeVcpus(record.Shape),
+	}); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return cloudRefusal(CloudCodeEvidence, "this device could not check the enclave's image against its signed release: nothing was made")
+	}
 	record.EnclaveId, record.Bootstrap, record.Nonce = &enclaveId, bootstrap, nonce
 	return nil
+}
+
+// The vCPUs of a shape, cpu-<count> (§11.3's table); 0 for a shape of another form, which no release lists.
+func cloudShapeVcpus(shape string) uint32 {
+	count, found := strings.CutPrefix(shape, "cpu-")
+	vcpus, err := strconv.ParseUint(count, 10, 32)
+	if !found || err != nil {
+		return 0
+	}
+	return uint32(vcpus)
 }
 
 // A stack's VM as the provider reads and deletes it, through the stack's adapter.
@@ -188,12 +210,14 @@ func (self *cloudCreateRun) enclaveEvidence(ctx context.Context, record *CloudSt
 		return err
 	}
 	verified, err := wizard.args.Enclaves.Verify(ctx, &CloudEnclaveVerifyArgs{
-		Approved:  stored.Action.GetEnclave(),
-		Region:    record.Resources.Region,
-		Bootstrap: record.Bootstrap,
-		Nonce:     record.Nonce,
-		Enrolled:  CloudEnclaveEnrolled{SidecarId: *record.SidecarId, SafetyNumber: record.SafetyNumber},
-		Vm:        vm,
+		Approved:    stored.Action.GetEnclave(),
+		Region:      record.Resources.Region,
+		MachineType: record.MachineType,
+		Vcpus:       cloudShapeVcpus(record.Shape),
+		Bootstrap:   record.Bootstrap,
+		Nonce:       record.Nonce,
+		Enrolled:    CloudEnclaveEnrolled{SidecarId: *record.SidecarId, SafetyNumber: record.SafetyNumber},
+		Vm:          vm,
 	})
 	switch {
 	case errors.Is(err, ErrCloudEnclaveVmStands):

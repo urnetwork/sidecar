@@ -15,7 +15,8 @@ func TestFs145(t *testing.T) {
 }
 
 // An indexer enclave on GCP's TDX and an agents' enclave on AWS's SEV-SNP admitted with bit 4 once the device verified
-// their evidence, and six refused, each VM deleted alone with its disk kept and nothing admitted.
+// their evidence against the policy and the signed release; nine made and refused, each VM deleted alone with its disk
+// kept and nothing admitted; and nine never made, for a fault of the release.
 func TestFs145CloudEnclavesAdmittedOnlyOnVerifiedEvidence(t *testing.T) {
 	fsCloudRun(t, "FS-145", Fs145Evidence)
 }
