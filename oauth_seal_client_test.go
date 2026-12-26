@@ -1,3 +1,6 @@
+//go:build !ios_extension && !sidecar_http
+
+// The seal keeper's store and host over a Sidecar with a config log and an evs client.
 package sidecar
 
 import (

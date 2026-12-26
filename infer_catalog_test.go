@@ -10,6 +10,9 @@ import (
 	"testing"
 )
 
+// The model a Harness test talks to: canonical engy-glm-5.2-high, a remote entry whose window a test may change.
+const harnessTestModel = "engy-glm-5.2-high"
+
 // A remote entry, whole: a TEE entry for a TEE label, else a direct one, its default its last effort.
 func testInferRemoteEntry(provider string, model string, label ComputeLabel, efforts ...InferEffort) *InferCatalogEntry {
 	kind := InferCatalogKindDirect

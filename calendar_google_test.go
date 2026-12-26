@@ -307,6 +307,31 @@ func TestCalendarGoogleSeriesKeepsItsDates(t *testing.T) {
 	}
 }
 
+// A series with a date line that does not read is no series of the tools': one read without that date would be written
+// back without it.
+func TestCalendarGoogleSeriesWithAnUnreadDate(t *testing.T) {
+	fake, client, _ := newTestCalendarGoogle(t)
+	ctx := t.Context()
+	put := func(line string) {
+		t.Helper()
+		event := `{"id":"standup00001","summary":"Stand-up","start":{"dateTime":"2026-12-14T09:30:00Z","timeZone":"UTC"},` +
+			`"end":{"dateTime":"2026-12-14T10:00:00Z","timeZone":"UTC"},"iCalUID":"standup@studio.example",` +
+			`"recurrence":["RRULE:FREQ=WEEKLY;COUNT=3","` + line + `"]}`
+		if _, _, err := fake.PutGoogleEvent(testCalendarGoogleAccount, "work@calendar.example", []byte(event)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put("EXDATE:20261221T093000Z")
+	if series, err := client.Get(ctx, "standup@studio.example"); err != nil || len(series.ExceptionDates) != 1 {
+		t.Fatalf("a date that reads: %+v, %v", series, err)
+	}
+	// the provider takes a fraction of a second, which no iCalendar time has
+	put("EXDATE;VALUE=DATE-TIME:20261221T093000.5")
+	if series, err := client.Get(ctx, "standup@studio.example"); sidecar.CalendarErrorCodeOf(err) != sidecar.CalendarCodeNotFound {
+		t.Fatalf("a date that does not read: %+v, %v", series, err)
+	}
+}
+
 // An event as the fake Google holds it, in the fields a change must leave alone or set.
 type testCalendarGoogleHeld struct {
 	Start     map[string]string `json:"start"`

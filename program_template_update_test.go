@@ -28,17 +28,6 @@ func testEarlierTemplate(t *testing.T, version string) *Program {
 	return program
 }
 
-// Reads files and report as the release until the test ends.
-func testTemplateReleaseOf(t *testing.T, files fstest.MapFS, report []byte) {
-	t.Helper()
-	release := &templateReleaseSource{files: templateRelease, report: report}
-	if files != nil {
-		release.files = files
-	}
-	previous := templateReleaseStandIn.Swap(release)
-	t.Cleanup(func() { templateReleaseStandIn.Store(previous) })
-}
-
 // One claimed occurrence of program's own approved schedule.
 func testTemplateOccurrence(t *testing.T, program *Program) (context.Context, *ProgramScheduler, *ProgramScheduledStart) {
 	t.Helper()

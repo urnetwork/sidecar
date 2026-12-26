@@ -114,7 +114,7 @@ func TestAttachedOwner(t *testing.T) {
 		}
 	}
 	// every way to a run opens the vault, and hears it there
-	core := testComputeSidecar()
+	core := &Sidecar{}
 	core.compute.Store(newSidecarComputeComponents(core, []*sidecarComputeRegistration{
 		newSidecarComputeRegistration(agentsComponentName, func(*Sidecar) (*AgentsClient, error) { return world.client(world.cloud), nil }, nil)}))
 	if vault, err := core.attachedVault(); vault != nil || !errors.Is(err, errAttachedOwner) {
