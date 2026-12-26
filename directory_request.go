@@ -253,6 +253,7 @@ type directoryRequestFiling struct {
 	runId      *Id
 	timeMillis int64
 	notAfter   int64
+	noticePath string
 }
 
 // The requests of one network's team directory, as this sidecar files, reads and decides them.
@@ -274,6 +275,9 @@ type DirectoryAccessRequests struct {
 	leases map[string]func()
 	filed  []*directoryRequestFiling
 	closed bool
+	// see followWakePaths
+	wakePathsFollower func(ctx context.Context)
+	wakePathsFollowed bool
 }
 
 // This client's requests, made unbound at the first ask: BindRequests binds their seams.
@@ -351,7 +355,12 @@ func (self *Sidecar) BindDirectoryRequests(binding *DirectoryRequestsBinding) *D
 // read_only client, ErrDirectoryNone without a directory, a *DirectoryLimitError past a limit,
 // ErrDirectoryRequestsClosed for a closed target and *ApprovalPendingError while an endorsement is awaited.
 func (self *DirectoryClient) Request(ctx context.Context, ask *DirectoryRequestAsk) (*DirectoryRequestFiled, error) {
-	return self.Requests().File(ctx, ask)
+	requests := self.Requests()
+	filed, err := requests.File(ctx, ask)
+	if err == nil {
+		requests.wakePathsMayDiffer(ctx)
+	}
+	return filed, err
 }
 
 // The requests filter keeps, the older first: this sidecar's own in any state, and others' that stand under their
@@ -808,7 +817,7 @@ func (self *DirectoryAccessRequests) File(ctx context.Context, ask *DirectoryReq
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.filed = append(self.filed, &directoryRequestFiling{
-			requestId: requestId, runId: ask.RunId, timeMillis: nowMillis, notAfter: request.NotAfterMillis,
+			requestId: requestId, runId: ask.RunId, timeMillis: nowMillis, notAfter: request.NotAfterMillis, noticePath: noticePath,
 		})
 	}()
 	filed := &DirectoryRequestFiled{

@@ -262,16 +262,7 @@ func (self *DirectoryAccessRequests) maintainLeases(fold *directoryRequestFold) 
 	if self.client.PhoneNotices() != nil {
 		return
 	}
-	wanted := map[string]bool{}
-	for _, prefix := range self.approverPrefixes() {
-		wanted[prefix] = true
-	}
-	for _, view := range fold.views {
-		if view.Mine && (view.State == DirectoryRequestPending || view.State == DirectoryRequestDenied) {
-			// a denied one is still leased until it is closed, so a repo approval that a denial beat still arrives
-			wanted[view.NoticePath] = true
-		}
-	}
+	wanted := self.leasePaths(fold)
 	releases := []func(){}
 	missing := []string{}
 	func() {
@@ -310,6 +301,90 @@ func (self *DirectoryAccessRequests) maintainLeases(fold *directoryRequestFold) 
 		if !kept {
 			release()
 		}
+	}
+}
+
+func (self *DirectoryAccessRequests) leasePaths(fold *directoryRequestFold) map[string]bool {
+	paths := map[string]bool{}
+	for _, prefix := range self.approverPrefixes() {
+		paths[prefix] = true
+	}
+	for _, view := range fold.views {
+		if view.Mine && (view.State == DirectoryRequestPending || view.State == DirectoryRequestDenied) {
+			// a denied one is still leased until it is closed, so a repo approval that a denial beat still arrives
+			paths[view.NoticePath] = true
+		}
+	}
+	return paths
+}
+
+// What wakes a phone that keeps the whole directory while its app is closed (sidecar_wake_leases.go): the directory, and in
+// order the paths that maintainLeases holds while it is open. No path where the network has no directory, and none once this
+// device doesn't stand in the network any more. It reads the directory first where this process hasn't yet, since what isn't
+// read would count as asked by nobody.
+func (self *DirectoryAccessRequests) wakePaths(ctx context.Context) (Id, []string, error) {
+	auth := self.client.auth()
+	if _, unread := auth.(DirectoryAuthUnavailable); unread {
+		return Id{}, nil, ErrDirectoryAuthUnavailable
+	}
+	directoryId, ok := auth.Directory()
+	if !ok {
+		return Id{}, nil, nil
+	}
+	standing, err := auth.SignerStanding(self.client.sidecarId, auth.Pin())
+	if err != nil {
+		return Id{}, nil, err
+	}
+	if standing != DirectoryStandingStanding {
+		return directoryId, nil, nil
+	}
+	if !self.client.hasRead(directoryId) {
+		if err := self.client.Sync(ctx); err != nil {
+			return Id{}, nil, err
+		}
+	}
+	fold, err := self.fold(ctx)
+	if err != nil {
+		return Id{}, nil, err
+	}
+	paths := self.leasePaths(fold)
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		for _, filing := range self.filed {
+			if _, read := fold.byId[filing.requestId]; !read && fold.nowMillis <= filing.notAfter {
+				// no sync has read it back yet
+				paths[filing.noticePath] = true
+			}
+		}
+	}()
+	return directoryId, slices.Sorted(maps.Keys(paths)), nil
+}
+
+// Calls follower, with no lock held, each time that wakePaths may answer something else: after each sync's upkeep, and as
+// this device has filed a request. It takes the place of the last one.
+func (self *DirectoryAccessRequests) followWakePaths(follower func(ctx context.Context)) {
+	first := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.wakePathsFollower = follower
+		first := !self.wakePathsFollowed
+		self.wakePathsFollowed = true
+		return first
+	}()
+	if first {
+		self.client.addSyncHook(self.wakePathsMayDiffer)
+	}
+}
+
+func (self *DirectoryAccessRequests) wakePathsMayDiffer(ctx context.Context) {
+	follower := func() func(ctx context.Context) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.wakePathsFollower
+	}()
+	if follower != nil {
+		follower(ctx)
 	}
 }
 

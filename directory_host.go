@@ -6,7 +6,8 @@
 //
 //	bound      the cards over the follower's evs client, and the authorization state as its config client has it
 //	run        the client's sync loop on each client generation, and after a sync the requests' repair and receipts, the
-//	           decisions' resume and a removed member's cleanup
+//	           decisions' resume and a removed member's cleanup. On a phone that a wake alone lets run it reads, and
+//	           writes nothing (Sidecar.onlyWoken)
 //	filed      a team's directory by the first config writer's device to see none (D-TEAM-28), unattended
 //	unasked    nothing: no run, and no repo that no person chose to show (SidecarDirectorySettings.AnnounceUnasked)
 //	requests   a person's own request for a general repo, and the person's decision on one. An approval signs that repo's
@@ -67,6 +68,10 @@ func (self *SidecarConfigFollower) hostDirectory(record *SidecarRecord, config *
 			return DirectoryAuthUnavailable{}
 		}
 		return NewDirectoryAuthView(state)
+	})
+	client.HoldUpkeep(func() (bool, <-chan struct{}) {
+		_, changed := self.sidecar.wakes.Get()
+		return self.sidecar.onlyWoken(), changed
 	})
 	// the endorsement stays unbound: an agent's request is its person's to make
 	self.sidecar.BindDirectoryRequests(&DirectoryRequestsBinding{

@@ -2703,7 +2703,9 @@ phones        keep cards only while the directory view is open, up to PhoneMeter
               178), and fetches buckets and all only for its fallback (§11.14's failover row; §18.4): no
               designated search indexer answering, remote search off, or a notice not yet answered; they lease
               notices for this member's targets and each own pending request's notice path, so requests and
-              decisions, denials included, wake them (M8)
+              decisions, denials included, wake them (M8). A phone that keeps the directory whole while its app is
+              open holds those same paths for its closed app beside its approvals' lease (HoldWakeLeases, §18.7), and
+              none once it is suspended or removed; a wake alone lets it read the directory, never write there
 console       the page Worker shows read-only views and files no request or decision (read_only, until
               M13a makes ur.io's page Worker a full member device; owner decision 794)
 sdk           GetDirectory() *SidecarDirectory, nil outside a team network: List, Get, SetRuns, SetWorker,
