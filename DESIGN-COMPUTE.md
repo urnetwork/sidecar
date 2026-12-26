@@ -6190,7 +6190,8 @@ func (self *SidecarSshSession) Write(data []byte) error
 func (self *SidecarSshSession) Resize(cols int, rows int) error
 func (self *SidecarSshSession) Close()
 func (self *Sidecar) Agents() *SidecarAgents            // List() json; Send(json) json; Broadcast(json) json;
-                                                        // Inbox(json) json; Graph(json) json (§20.8), retired agents too when asked; AddListener(...)
+                                                        // Inbox(json) json; Graph(json) json (§20.8), retired agents too when asked; AddListener(...);
+                                                        // End(name), the person's own act alone: an agent of this device ends for good (§20.5)
 func (self *Sidecar) Calendar() *SidecarCalendar        // Links() json, never a secret; SetLink(json) error, its
                                                         // secret from the app's secure field; Connect(provider,
                                                         // listener) error, the OAuth forms by a connection (§25); RemoveLink(label) error;
@@ -7484,6 +7485,8 @@ A name is `[a-z0-9][a-z0-9-]{0,47}`, unique among the member's agents in the net
 - A network with agent repos turned off still refuses, from the last verified state. So does a device that has never seen that state.
 
 A card is retired, not deleted, when its agent ends for good (`AgentRevoke`, an enclave removed) or has written no status for 30 days: the Harness, or for an idle card any device of its member, sets `"retired"`, and the name is reusable 30 days later, as an overlay address's tombstone is (DESIGN §17.4). `agent_list` and `agent_find` skip retired cards, `agent_list` returning them when asked (`include_retired`, 20.10), and an agent that runs again after its card retired registers again.
+
+**The person ends an agent** (owner decisions 285 and 1423), in any app on the agent's page or with `ur agents revoke <name>`, on the device the agent works on, for only that device holds its key: the key is deleted, its runs that are at work in the Harness there stop, and its card retires. It can't be undone; an agent that takes the name later is a new one. It doesn't stop a session of another program, such as Claude Code, which goes on without the agent's name. An app offers it only where the device's list says `here`, so never for the person's `me`, another member's agent or another device's. No tool of an agent's reaches it: the daemon's `agents.revoke` takes it only as the person's confirmed act and refuses an agent's shell.
 
 ### 20.6 Status and summaries
 
