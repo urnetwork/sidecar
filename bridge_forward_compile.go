@@ -38,7 +38,8 @@
 //
 // Between compiles run reads the held bindings again (DESIGN-DETAILS 12.2.4's current row, as a daemon's component does
 // in bridge_component.go and bridge_refused_client.go), off any compile's memory, each verified under the identity key
-// the held one was, the key a judged state admitted for its sidecar:
+// the held one was, the key a judged state admitted for its sidecar. A binding carries that key and is held to its hash,
+// which the state's row names, so none waits for a source of the key itself:
 //
 //	refresh   BindingRefreshInterval after api last answered for it, a time the store keeps over a restart
 //	refused   at once, once the device role refused what a client the peer has replaced would explain (ReadBindingAgain)
@@ -475,7 +476,7 @@ func (self *Forwarder) compile() (forwarderCompileOutcome, bool) {
 			self.wantedGenerations = append(self.wantedGenerations, wait.Generation)
 		}
 	}
-	bindingWants := self.nextBindingWants(state)
+	bindingWants := self.nextBindingWants()
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -898,10 +899,11 @@ func (self *Forwarder) trimStore(state *ConfigState, baseHeader *bridge.Projecti
 	}
 }
 
-// A binding a compile waited for, with the identity key its judged state admits for the sidecar.
+// A binding to read, with the hash of the identity key a judged state admits for its sidecar, which the key the binding
+// carries must have (ConfigState.IdentityKeyMatches' rule; D-TEAM-44).
 type forwarderBindingWant struct {
-	sidecarId   Id
-	identityKey []byte
+	sidecarId       Id
+	identityKeyHash [bridge.SigningKeyHashSize]byte
 }
 
 // The Forwarder's store as the binding cache writes to it: a SidecarStore with no directories, which keeps the cache's
@@ -970,18 +972,15 @@ func (self *Forwarder) keepBindingWaits(state *ConfigState, waits []BridgeCompil
 	slices.SortFunc(self.bindingWaits, func(a forwarderBindingWait, b forwarderBindingWait) int { return a.sidecarId.Cmp(b.sidecarId) })
 }
 
-// The bindings this compile's fetch asks for, each with the identity key it is verified under: BindingFetchMaxCount of
-// those it waits for at most, from the one after the last the compile before asked for, round to the first again. No more,
-// since each key is read from the key store, which keeps few in memory. On run's goroutine.
-func (self *Forwarder) nextBindingWants(state *ConfigState) []forwarderBindingWant {
+// The bindings this compile's fetch asks for: BindingFetchMaxCount of those it waits for at most, from the one after the
+// last the compile before asked for, round to the first again. On run's goroutine.
+func (self *Forwarder) nextBindingWants() []forwarderBindingWant {
 	from := max(0, slices.IndexFunc(self.bindingWaits, func(wait forwarderBindingWait) bool { return 0 < wait.sidecarId.Cmp(self.bindingsFetchedId) }))
 	wants := []forwarderBindingWant{}
 	for i := range min(len(self.bindingWaits), self.settings.BindingFetchMaxCount) {
-		sidecarId := self.bindingWaits[(from+i)%len(self.bindingWaits)].sidecarId
-		self.bindingsFetchedId = sidecarId
-		if identityKey := state.IdentityKey(sidecarId); 0 < len(identityKey) {
-			wants = append(wants, forwarderBindingWant{sidecarId: sidecarId, identityKey: identityKey})
-		}
+		wait := self.bindingWaits[(from+i)%len(self.bindingWaits)]
+		self.bindingsFetchedId = wait.sidecarId
+		wants = append(wants, forwarderBindingWant{sidecarId: wait.sidecarId, identityKeyHash: wait.identityKeyHash})
 	}
 	return wants
 }
@@ -1017,7 +1016,7 @@ func (self *Forwarder) recordBindingWaits() {
 }
 
 // The store a compile's log keeps the keys its entries carry in, and finds them in by hash: the one the ConfigLog
-// settings name, else the forwarder's own. Between compiles a key is found there too (bindingWant).
+// settings name, else the forwarder's own.
 func (self *Forwarder) logSigningKeys() *SigningKeyStore {
 	if self.settings.ConfigLog != nil && self.settings.ConfigLog.SigningKeys != nil {
 		return self.settings.ConfigLog.SigningKeys
@@ -1025,21 +1024,17 @@ func (self *Forwarder) logSigningKeys() *SigningKeyStore {
 	return self.signingKeys
 }
 
-// What a read of sidecarId's binding is verified under, off a compile: the identity key the last compile waited for it
-// with, else the held binding's, which a judged state admitted. False for a sidecar the last compile neither held a
-// binding of nor waited for. On run's goroutine.
+// What a read of sidecarId's binding is verified under, off a compile: the hash of the identity key the last compile
+// waited for it with, else of the held binding's, which a judged state admitted. The key itself is looked up nowhere, so
+// a peer whose key no source answers for between compiles is read as any other. False for a sidecar the last compile
+// neither held a binding of nor waited for. On run's goroutine.
 func (self *Forwarder) bindingWant(sidecarId Id) (forwarderBindingWant, bool) {
 	index := slices.IndexFunc(self.bindingWaits, func(wait forwarderBindingWait) bool { return wait.sidecarId == sidecarId })
 	if index != -1 {
-		identityKey, err := self.logSigningKeys().Lookup(self.ctx, self.bindingWaits[index].identityKeyHash)
-		if err != nil {
-			self.log.Warningf("[forward]%s the identity key of %s did not read: %v", self.args.NetworkId, sidecarId, err)
-			return forwarderBindingWant{}, false
-		}
-		return forwarderBindingWant{sidecarId: sidecarId, identityKey: identityKey}, true
+		return forwarderBindingWant{sidecarId: sidecarId, identityKeyHash: self.bindingWaits[index].identityKeyHash}, true
 	}
 	if held := self.bindings.Current(sidecarId); held != nil {
-		return forwarderBindingWant{sidecarId: sidecarId, identityKey: held.IdentityPublicKey}, true
+		return forwarderBindingWant{sidecarId: sidecarId, identityKeyHash: bridge.SigningKeyHash(held.IdentityPublicKey)}, true
 	}
 	return forwarderBindingWant{}, false
 }
@@ -1112,19 +1107,12 @@ func (self *Forwarder) readBindingsAgain(now time.Time) {
 	wanted := func(sidecarId Id) bool {
 		return slices.ContainsFunc(wants, func(want forwarderBindingWant) bool { return want.sidecarId == sidecarId })
 	}
-	for i := range self.bindingWaits {
-		wait := &self.bindingWaits[i]
+	for _, wait := range self.bindingWaits {
 		if self.settings.BindingFetchMaxCount <= len(wants) {
 			break
 		}
-		if !wait.unanswered || wanted(wait.sidecarId) {
-			continue
-		}
-		if want, known := self.bindingWant(wait.sidecarId); known {
-			wants = append(wants, want)
-		} else {
-			// no key to verify it under: only the next compile can have it read
-			wait.unanswered = false
+		if wait.unanswered && !wanted(wait.sidecarId) {
+			wants = append(wants, forwarderBindingWant{sidecarId: wait.sidecarId, identityKeyHash: wait.identityKeyHash})
 		}
 	}
 	for _, sidecarId := range self.bindings.Due(now, self.settings.BindingRefreshInterval) {
@@ -1157,11 +1145,11 @@ func forwarderBindingRefused(err error) bool {
 	return errors.Is(err, ErrSidecarBindingInvalid) || errors.As(err, &refusal) && refusal.Status == http.StatusNotFound
 }
 
-// Fetches bindings, those a compile waited for or those read again, each verified under the identity key a judged state
-// admitted, and keeps them as answered at now, with when the next is due. Whether anything a compile reads changed, which
-// wants one more, and the sidecars whose read api left unanswered. With untilUnreached the reads end at the first that
-// did not reach api, since each of the rest could hold the loop for FetchTimeout too. Off the compile's memory, on run's
-// goroutine.
+// Fetches bindings, those a compile waited for or those read again, each verified under the identity key it carries, which
+// must have the hash a judged state admitted, and keeps them as answered at now, with when the next is due. Whether
+// anything a compile reads changed, which wants one more, and the sidecars whose read api left unanswered. With
+// untilUnreached the reads end at the first that did not reach api, since each of the rest could hold the loop for
+// FetchTimeout too. Off the compile's memory, on run's goroutine.
 func (self *Forwarder) fetchBindings(wants []forwarderBindingWant, now time.Time, untilUnreached bool) (changed bool, unanswered []Id) {
 	changed = self.bindings.Expire(now)
 	read := false
@@ -1178,7 +1166,9 @@ func (self *Forwarder) fetchBindings(wants []forwarderBindingWant, now time.Time
 				if err != nil {
 					return nil, err
 				}
-				return VerifyBridgeBinding(signedBinding, self.args.NetworkId, want.sidecarId, want.identityKey)
+				return verifyBridgeBinding(signedBinding, self.args.NetworkId, want.sidecarId, func(_ Id, identityPublicKey []byte) bool {
+					return bridge.SigningKeyHash(identityPublicKey) == want.identityKeyHash
+				})
 			}()
 			if err != nil && self.log.V(1).Enabled() {
 				self.log.Infof("[forward]%s no binding for %s: %v", self.args.NetworkId, want.sidecarId, err)

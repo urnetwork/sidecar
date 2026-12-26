@@ -2,12 +2,13 @@
 // again keeps its sidecar_id and takes a new client, which no entry of the log tells a phone's VPN component. Each held
 // binding is read again BindingRefreshInterval after api last answered for it, over a restart too, and a peer's at once
 // when the device role refused what its new client would explain. A first binding whose fetch api did not answer is asked
-// for again too, over a restart as well, and one past the most a fetch asks for is asked for in its turn. All in the test
-// clock's time, which moves only here.
+// for again too, over a restart as well, and one past the most a fetch asks for is asked for in its turn. None of the
+// reads needs a source of the peer's identity key. All in the test clock's time, which moves only here.
 
 package sidecar
 
 import (
+	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -365,6 +366,61 @@ func TestTheForwarderAsksAgainForAFirstBindingApiDidNotAnswer(t *testing.T) {
 		if alarms := forwarder.Status().Alarms; len(alarms) != 0 {
 			t.Errorf("%s: the reads raised %v", outage.name, alarms)
 		}
+	}
+}
+
+// The key route of an api that is away.
+type testForwarderAwayKeys struct{}
+
+func (self testForwarderAwayKeys) GetSigningKey(ctx context.Context, keyHash [bridge.SigningKeyHashSize]byte) ([]byte, error) {
+	return nil, errors.New("the test's api is unreachable")
+}
+
+// A peer the last compile waited for, whose identity key no source answers for between compiles, as once the key store
+// lost it while api's key route is away, is read as any other: its binding carries the key, which the row's hash admits.
+// One whose first read api did not answer is linked at the retry, a failed compile's wait later, and one that takes its
+// first client later is linked at its first refusal. Each was dropped for want of the key and left without a link until
+// the next compile or start. A binding another device signed for the peer is refused by the same hash.
+func TestTheForwarderReadsAPeersBindingWhoseIdentityKeyNoSourceAnswersFor(t *testing.T) {
+	for _, readBy := range []string{"a retry", "a refusal"} {
+		world := newTestForwarderPairingWorld(t)
+		retry := world.settings.CompileRetryInterval
+		keys := newConfigSigningKeyStoreOn(nil, nil, testForwarderAwayKeys{})
+		world.settings.ConfigLog.SigningKeys = keys
+		peerKeyHash := bridge.SigningKeyHash(world.peer.publicKey())
+		if readBy == "a retry" {
+			world.setOutage(errors.New("the test's api is unreachable"))
+		}
+		forwarder := world.forwarder()
+		world.mark(forwarder)
+		if world.readsBefore == 0 {
+			t.Fatalf("CONTROL FAILED: %s: no compile asked for the peer's binding", readBy)
+		}
+		// the compile's judge kept the key as the peer's admission carried it
+		keys.forget(peerKeyHash)
+		if _, err := keys.Lookup(t.Context(), peerKeyHash); err == nil || errors.Is(err, ErrSigningKeyUnknown) {
+			t.Fatalf("CONTROL FAILED: %s: the peer's key read with %v, want no answer", readBy, err)
+		}
+
+		linked, reads := Id{}, 1
+		if readBy == "a retry" {
+			linked = world.pair("first", 1)
+			world.setOutage(nil)
+			world.advance(forwarder, retry-time.Millisecond)
+			world.check(readBy+", short of its wait", forwarder, 0, 0, Id{})
+			world.advance(forwarder, time.Millisecond)
+		} else {
+			world.pairBy(world.net.owner, "a client another device's key signed for", 1)
+			forwarder.ReadBindingAgain(world.peer.sidecarId)
+			world.settle(forwarder)
+			world.check(readBy+", a binding under another key", forwarder, 1, 0, Id{})
+			linked, reads = world.pair("first", 1), 2
+			forwarder.ReadBindingAgain(world.peer.sidecarId)
+			world.settle(forwarder)
+		}
+		world.check(readBy+", the peer's first binding", forwarder, reads, 1, linked, linked)
+		world.advance(forwarder, retry)
+		world.check(readBy+", a wait later", forwarder, reads, 1, linked, linked)
 	}
 }
 
