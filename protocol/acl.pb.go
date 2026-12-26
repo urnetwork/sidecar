@@ -1422,7 +1422,7 @@ type AclRule struct {
 	OpenRoutes bool `protobuf:"varint,13,opt,name=open_routes,json=openRoutes,proto3" json:"open_routes,omitempty"` // a publish's: some route of its endpoint's table is optional or public,
 	// so §21's checks read the name as reachable by anyone (§13.7)
 	VisitorPays    AclVisitorPays `protobuf:"varint,14,opt,name=visitor_pays,json=visitorPays,proto3,enum=urnetwork.sidecar.AclVisitorPays" json:"visitor_pays,omitempty"` // a publish's (§13.7)
-	MakerSidecarId []byte         `protobuf:"bytes,15,opt,name=maker_sidecar_id,json=makerSidecarId,proto3" json:"maker_sidecar_id,omitempty"`                             // a share grant's (§8.11): the sidecar that asked for it, whose member's
+	MakerSidecarId []byte         `protobuf:"bytes,15,opt,name=maker_sidecar_id,json=makerSidecarId,proto3" json:"maker_sidecar_id,omitempty"`                             // a share grant's (§8.11): the sidecar that asked for it. Its member's
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
 }

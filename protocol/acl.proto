@@ -232,8 +232,8 @@ message AclRule {
   bool open_routes = 13;                  // a publish's: some route of its endpoint's table is optional or public,
                                           // so §21's checks read the name as reachable by anyone (§13.7)
   AclVisitorPays visitor_pays = 14;       // a publish's (§13.7)
-  bytes maker_sidecar_id = 15;            // a share grant's (§8.11): the sidecar that asked for it, whose member's
-                                          // leaving, or no longer being an admin, ends the grant
+  bytes maker_sidecar_id = 15;            // a share grant's (§8.11): the sidecar that asked for it. Its member's
+                                          // leaving ends the grant, which waits while that member is no admin
 }
 
 message AclRequestRule {
