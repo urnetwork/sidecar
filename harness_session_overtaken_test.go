@@ -206,9 +206,8 @@ func TestSessionClaimOvertakenAtAHolderKeepsItsTerm(t *testing.T) {
 	successor.release()
 }
 
-// Another device writes to the vault, and the writer's device learns of that head before the answer to the read it has
-// under way.
-func testSessionClaimOvertakeRead(t *testing.T, ctx context.Context, writer *evsTestWriter, others *harnessSessionClaims) {
+// Another device writes to the vault, which the writer's device does not learn of.
+func testSessionClaimOthersWrite(t *testing.T, ctx context.Context, writer *evsTestWriter, others *harnessSessionClaims) {
 	t.Helper()
 	other, err := others.open()
 	if err != nil {
@@ -218,6 +217,14 @@ func testSessionClaimOvertakeRead(t *testing.T, ctx context.Context, writer *evs
 	if _, err := other.repo.Write(ctx, &EvsWriteArgs{Path: "notes.txt", Content: strings.NewReader("hours"), Size: 5}); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// Another device writes to the vault, and the writer's device learns of that head before the answer to the read it has
+// under way. The answer's own head must be one the device never held (testSessionClaimOthersWrite before the read): one
+// it held is placed, and the read stands.
+func testSessionClaimOvertakeRead(t *testing.T, ctx context.Context, writer *evsTestWriter, others *harnessSessionClaims) {
+	t.Helper()
+	testSessionClaimOthersWrite(t, ctx, writer, others)
 	world := writer.world
 	version, chain := world.head()
 	if err := writer.test.client.pins.Raise(&EvsPin{RepoId: world.repoId, RefId: world.refId, Version: version, Chain: chain}); err != nil {
@@ -259,6 +266,7 @@ func TestSessionClaimLapsesThroughAnOvertakenRead(t *testing.T) {
 	}
 	claims.clock.(*harnessTestClock).Advance(claims.settings.SessionClaimDuration)
 
+	testSessionClaimOthersWrite(t, ctx, writer, others)
 	read := hold.arm(evsTestIsRead, false)
 	defer read.let()
 	observed := make(chan error, 1)
@@ -299,6 +307,7 @@ func TestSessionClaimStartOvertakenAtAHolderIsNotAway(t *testing.T) {
 		t.Fatalf("the session is held by %s, not %s: %v", holder, lease.claim.Holder, err)
 	}
 
+	testSessionClaimOthersWrite(t, ctx, writer.evsTestWriter, others)
 	overtaken := hold.arm(evsTestIsRead, false)
 	defer overtaken.let()
 	started := make(chan error, 1)

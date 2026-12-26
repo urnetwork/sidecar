@@ -272,6 +272,7 @@ func TestEnclaveSettingsDefaults(t *testing.T) {
 		"KeeperEndTryCount":           {settings.KeeperEndTryCount, 5},
 		"SettingsFileMaxByteCount":    {settings.SettingsFileMaxByteCount, 256 * 1024},
 		"SettingsReadVersionMaxCount": {settings.SettingsReadVersionMaxCount, 32},
+		"SettingsReadAttemptCount":    {settings.SettingsReadAttemptCount, 4},
 		"SettingsWalkMaxCount":        {settings.SettingsWalkMaxCount, 5},
 		"SettingsRemovedNameMaxCount": {settings.SettingsRemovedNameMaxCount, 64},
 		"SettingsIncarnationMaxCount": {settings.SettingsIncarnationMaxCount, 16},

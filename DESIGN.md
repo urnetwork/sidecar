@@ -16130,7 +16130,10 @@ clash     the two logs each name their own of what a network or a member holds o
           vault or agents repo that stands meets the destination's of its kind and owner by the logs' rows, whatever
           their ids, and is never placed beside it, where the first by log position alone is read. The addresses and
           the mail may merge: the merge writes them again as this device, committed at the holder and never queued,
-          by its own keys of the destination's repo, and waits while it has none. The source is cut first, and freed
+          by its own keys of the destination's repo, and waits while it has none, as a device that the destination's
+          log just admitted does until another device has handed it that key (§10.6): the run goes on with the other
+          repos and tries that merge again as it does a key delivery that waits (the keys row), before it stops paused
+          and leaves it to the next one. The source is cut first, and freed
           only once the destination's log still names that repo and every ref of it answers fresh from what this
           device wrote and pinned. A vault may merge too (11.12's vault row), each entry as its writer signed it, so
           the destination's log must name every writer the source's vault has: with one it does not, the merge writes

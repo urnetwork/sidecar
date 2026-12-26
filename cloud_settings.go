@@ -83,6 +83,9 @@ type CloudSettings struct {
 	StackRecordMaxByteCount int
 	// The most versions of a stack record a read walks back over before it refuses the file.
 	StackReadVersionMaxCount int
+	// How many times a stack record is read where the vault's other writers overtook the read, which refused nothing: 4,
+	// past evs's own reads again (EvsSettings.ReadStaleRetryCount). Positive.
+	StackReadAttemptCount int
 	// The most devices one stack record lists.
 	StackDeviceMaxCount int
 	// How long a device's stack CA is valid; the leaves it issues stay inside it.
@@ -196,6 +199,7 @@ func DefaultCloudSettings() *CloudSettings {
 		ConsoleReadMaxByteCount:  1024 * 1024,
 		StackRecordMaxByteCount:  64 * 1024,
 		StackReadVersionMaxCount: 16,
+		StackReadAttemptCount:    4,
 		StackDeviceMaxCount:      16,
 		CaLifetime:               10 * 365 * 24 * time.Hour,
 		LeafRenewBefore:          30 * 24 * time.Hour,
