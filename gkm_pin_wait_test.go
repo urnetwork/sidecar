@@ -263,3 +263,44 @@ func TestAWriteWhoseLogDoesNotComeSaysWhatItNeeds(t *testing.T) {
 		}
 	}
 }
+
+// A generation whose maker joined the network at an entry this device has yet to read is not judged by a state that does
+// not know its maker: with no log to ask it waits and alarms nobody, and once the log is read the same key is taken.
+func TestAKeyOfADeviceAdmittedAheadOfTheLogIsNotRefused(t *testing.T) {
+	world := newGkmEngineWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	behind := gkmPinBehindWriter(world)
+	world.stateFor()
+	world.advance(time.Minute)
+	if _, err := world.flows[world.a].client.RotateRepo(world.ctx, world.repoId); err != nil {
+		t.Fatal(err)
+	}
+	if err := gkmPinBehindTake(behind); err != nil {
+		t.Fatalf("the generation before: %v", err)
+	}
+	newcomer := world.admitAgent("newcomer", true)
+	tip := world.stateFor(behind.gkmWorldDevice)
+	if err := world.flows[world.a].client.DeliverLate(world.ctx, world.repoId, gkmHintRecipient(newcomer.gkmWorldDevice)); err != nil {
+		t.Fatalf("the newcomer's first key: %v", err)
+	}
+	if err := gkmPinBehindTake(newcomer); err != nil {
+		t.Fatalf("the newcomer's first key: %v", err)
+	}
+	world.advance(time.Minute)
+	if key, err := newcomer.client.RotateRepo(world.ctx, world.repoId); err != nil || key.Generation() != 3 {
+		t.Fatalf("the newcomer's rotation: %v", err)
+	}
+
+	if _, err := behind.client.EnsureWritable(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmAuthAhead) {
+		t.Errorf("a key of a maker this state does not know, pinned above it: %v", err)
+	}
+	if len(behind.alarms) != 0 {
+		t.Errorf("it alarmed %+v", behind.alarms[0])
+	}
+	behind.client.AuthAdvanced(tip)
+	if key, err := behind.client.EnsureWritable(world.ctx, world.repoId); err != nil || key.Generation() != 3 {
+		t.Errorf("the key once the log is read: %v", err)
+	}
+	if len(behind.alarms) != 0 {
+		t.Errorf("it alarmed %+v once the log was read", behind.alarms[0])
+	}
+}
