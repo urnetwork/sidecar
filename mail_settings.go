@@ -84,6 +84,9 @@ type MailSettings struct {
 	// shortest wait after a shred that failed or was cut off.
 	TrashShredInterval time.Duration
 	TrashRetryInterval time.Duration
+	// How often the component asks whether a mail repo's index still needs its one whole build, at most
+	// (mail_component_index.go).
+	IndexLookInterval time.Duration
 	// Local report and approval bounds. Nil disables guided suggestions.
 	Guided *MailGuidedSettings
 	// How often it looks while the Sidecar holds nothing to bind yet: no evs component, or no verified state, which
@@ -132,6 +135,7 @@ func DefaultMailSettings() *MailSettings {
 		RecordsCheckInterval:        24 * time.Hour,
 		TrashShredInterval:          24 * time.Hour,
 		TrashRetryInterval:          10 * time.Minute,
+		IndexLookInterval:           time.Hour,
 		Guided:                      DefaultMailGuidedSettings(),
 		UnboundCheckInterval:        30 * time.Second,
 		GroupWatchMaxCount:          64,
@@ -156,7 +160,7 @@ func (self *MailSettings) valid() bool {
 		(self.Remote == nil || self.Remote.valid()) && (self.RemoteWake == nil || self.RemoteWake.valid()) &&
 		0 < self.ReadMaxByteCount && 0 < self.ReadHeaderValueMaxByteCount && 0 < self.ReadHeaderMaxCount &&
 		0 < self.ApprovalPendingMaxCount && 0 < self.AddressScanMaxCount && 0 < self.CheckInterval && 0 < self.UnboundCheckInterval && 0 < self.GroupWatchMaxCount &&
-		0 < self.IndexerKeyTimeout && 0 < self.TrashShredInterval && 0 < self.TrashRetryInterval
+		0 < self.IndexerKeyTimeout && 0 < self.TrashShredInterval && 0 < self.TrashRetryInterval && 0 < self.IndexLookInterval
 }
 
 // §18.4's values for an app host of profile (MAIL-M8-04): the profile, which listens only while the app is open and

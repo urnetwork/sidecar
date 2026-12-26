@@ -31,6 +31,8 @@
 //	trash     on a goroutine of its own, what has stood 30 days in the trash of the mailbox and of each inbox this
 //	          device administers is erased, once a day; each pass makes a consented device the mailbox's admin first
 //	          (mail_component_trash.go)
+//	index     on a goroutine of its own, the one whole build of each mail repo's search index that mail from before it
+//	          needs (mail_component_index.go)
 //	idle      Active while mail is on, so a daemon with mail on never idles out (§5.8); `ur status` says so and
 //	          prompts for a mail indexer until one stands (§15.6)
 //
@@ -157,6 +159,8 @@ type mailComponentRun struct {
 	smtp             *mailComponentSmtp
 	// one pending look of the trash's goroutine (mail_component_trash.go)
 	trashWake chan struct{}
+	// one pending look of the index build's goroutine (mail_component_index.go)
+	indexWake chan struct{}
 	// one pending look of the rules' goroutine (mail_list_rule_run.go)
 	listRulesWake chan struct{}
 }
@@ -455,6 +459,7 @@ func (self *MailClient) seams() *mailComponentSeams {
 func (self *MailClient) runGeneration(run *mailComponentRun) {
 	defer self.stopRun(run)
 	defer self.startTrash(run)()
+	defer self.startIndexBuild(run)()
 	defer self.watchMailBlocks(run)()
 	defer self.startListRules(run)()
 	// The push callback never touches storage and coalesces overlapping requests.
@@ -501,6 +506,7 @@ func (self *MailClient) runGeneration(run *mailComponentRun) {
 			wait = self.settings.UnboundCheckInterval
 		} else {
 			run.wakeTrash()
+			run.wakeIndexBuild()
 			run.wakeListRules()
 			if retry := self.passMailBlocks(run); retry > 0 && retry < wait {
 				wait = retry
