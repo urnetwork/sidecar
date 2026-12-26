@@ -55,11 +55,13 @@ func TestUrDaemonLogHoldsWhatStderrGets(t *testing.T) {
 	}
 	file.start()
 	log.Infof("[ur]joining with %s", key)
+	_, invite, _ := newTestUrTeamInvite(t)
+	log.Infof("[ur]invited by %s", invite)
 	log.Errorf("[ur]two\nlines")
 	file.end(errors.New("synthetic end"), sidecar.SupportLogStopReasonFailed)
 	log.Infof("[ur]after the end")
 
-	want := []string{"W [ur]no key store: synthetic", "I [ur]joining with ", "E [ur]two", "  lines", "E [ur]the daemon ended: synthetic end"}
+	want := []string{"W [ur]no key store: synthetic", "I [ur]joining with ", "I [ur]invited by ", "E [ur]two", "  lines", "E [ur]the daemon ended: synthetic end"}
 	lines := strings.Split(strings.TrimSpace(testUrDaemonLogs(t, state)[urDaemonLogFileName]), "\n")
 	if len(lines) != len(want) {
 		t.Fatalf("the log: %q", lines)
@@ -69,8 +71,8 @@ func TestUrDaemonLogHoldsWhatStderrGets(t *testing.T) {
 			t.Errorf("line %d: %q, want %q", index, line, stamped)
 		}
 	}
-	if said := stderr.String() + strings.Join(lines, "\n"); strings.Contains(said, strings.Repeat("a", 64)) {
-		t.Fatalf("a key reached the log: %s", said)
+	if said := stderr.String() + strings.Join(lines, "\n"); strings.Contains(said, strings.Repeat("a", 64)) || strings.Contains(said, invite) {
+		t.Fatalf("a key or an invite reached the log: %s", said)
 	}
 	if runtime.GOOS != "windows" {
 		for path, mode := range map[string]fs.FileMode{urDaemonLogDirectoryName: 0o700, filepath.Join(urDaemonLogDirectoryName, urDaemonLogFileName): 0o600} {

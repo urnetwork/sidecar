@@ -1597,5 +1597,7 @@ func (self *EvsRepo) finishRead(ctx context.Context, refId Id, keys *evsReadKeys
 		round.objects.close()
 		return nil, err
 	}
-	return &evsReadResult{refId: refId, head: head, keys: keys, paths: paths, replies: verifiedPaths, objects: round.objects}, nil
+	return &evsReadResult{
+		refId: refId, head: head, keys: keys, paths: paths, replies: verifiedPaths, objects: round.objects, takesWritesMs: round.reply.takesWritesMs,
+	}, nil
 }

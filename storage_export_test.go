@@ -87,6 +87,9 @@ func storageExportTestObjects(t *testing.T, objects sidecar.StorageExportObjects
 		if err != nil {
 			t.Fatal(err)
 		}
+		if 2 < len(page) {
+			t.Fatalf("a page of at most 2 objects holds %d", len(page))
+		}
 		for _, object := range page {
 			body, err := objects.Open(ctx, object)
 			if err != nil {

@@ -148,6 +148,12 @@ func newSupportReadingFixture(t *testing.T) *supportReadingFixture {
 // Opens the keychain with an identity that the fixture's actual signed config admitted.
 func newSupportReadingFixtureWithNetwork(t *testing.T, net *testConfigNet, device testConfigDevice, now time.Time) *supportReadingFixture {
 	t.Helper()
+	return newSupportReadingFixtureWithAttempts(t, net, device, now, supportReadingAttemptCount)
+}
+
+// The same with the scope's attempts a test sets.
+func newSupportReadingFixtureWithAttempts(t *testing.T, net *testConfigNet, device testConfigDevice, now time.Time, attemptCount int) *supportReadingFixture {
+	t.Helper()
 	enrollment := &testEnrollment{networkId: net.networkId, sidecarId: device.sidecarId, keys: supportReadingKeys(t, device)}
 	backend := &supportReadingProbe{
 		SidecarStoreBackend: NewSidecarMemoryBackend(),
@@ -155,7 +161,7 @@ func newSupportReadingFixtureWithNetwork(t *testing.T, net *testConfigNet, devic
 	}
 	settings := DefaultSupportSettings()
 	settings.ScopeRetryInterval = supportReadingRetryInterval
-	settings.ScopeAttemptCount = supportReadingAttemptCount
+	settings.ScopeAttemptCount = attemptCount
 	clock := &supportReadingClock{at: now}
 	_, running := newSupportEnrolledSidecar(t, enrollment, backend, clock, settings)
 	ctx, cancel := context.WithCancel(t.Context())
@@ -767,6 +773,24 @@ func TestSupportPageTriesABusyScopeAgain(t *testing.T) {
 		t.Fatalf("waited %d times for two calls of %d attempts", waited, attemptCount)
 	}
 	fixture.requireBadge(t, 1)
+}
+
+// A client generation's start holds the scope's locks one after another, for longer than one keychain write: with the
+// settings a device runs, a page tries for half a second at least before it says that support is not available.
+func TestSupportPageWaitsOutAStartByDefault(t *testing.T) {
+	net, settings := newTestConfigNet(t), DefaultSupportSettings()
+	fixture := newSupportReadingFixtureWithAttempts(t, net, net.owner, time.Now(), settings.ScopeAttemptCount)
+	fixture.running.enrollLock.Lock()
+	waits := fixture.clock.waits.Load()
+	page, err := fixture.running.SupportPageForNetwork(t.Context(), fixture.enrollment.networkId, &SupportPageArgs{Limit: 1})
+	waited := time.Duration(fixture.clock.waits.Load()-waits) * settings.ScopeRetryInterval
+	fixture.running.enrollLock.Unlock()
+	if page != nil || !errors.Is(err, ErrSupportUnavailable) {
+		t.Fatalf("a scope held throughout answered %+v, %v", page, err)
+	}
+	if waited < 500*time.Millisecond {
+		t.Fatalf("a page gave up after %s", waited)
+	}
 }
 
 // A writer's scope is taken as a page's is: a step that ends between two attempts lets Send and the outbox's pass take

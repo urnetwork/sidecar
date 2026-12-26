@@ -482,6 +482,37 @@ func (self *Redactor) WithoutCutEnd(redacted []byte) []byte {
 	return redacted[:len(scrubUncut(self.activeList(), self.scrub, string(redacted)))]
 }
 
+// Where text, redacted already, may be cut at end: before a value of the list that stands across it as written, one that is
+// asked about or kept. The person may redact it later, and nothing finds half a value (DESIGN-COMPUTE §37.8's cut row).
+func (self *Redactor) WholeEnd(text []byte, end int) int {
+	if list := self.activeList(); list != nil && 0 < end && end < len(text) {
+		return list.wholeEnd(text, end)
+	}
+	return end
+}
+
+// WholeEnd by this list. One that does not read left no text to cut.
+func (self *RedactionList) wholeEnd(text []byte, end int) int {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.loadWithLock() != nil {
+		return end
+	}
+	reach := self.longestWithLock() * scrubEncodedByteCount
+	from := max(end-reach, 0)
+	candidates := scrubFindCandidates(text[from:min(end+reach, len(text))], false, self.decodeSettingsWithLock(), self.windowCandidatesWithLock)
+	for moved := true; moved; {
+		moved = false
+		for i := range candidates {
+			candidate := &candidates[i]
+			if from+candidate.start < end && end < from+candidate.end && (candidate.entry != nil || self.lookupWithLock(candidate.value) != nil) {
+				end, moved = from+candidate.start, true
+			}
+		}
+	}
+	return end
+}
+
 // text[start:end], a part about to show alone, narrowed so that it holds no part of a value the list hides, only whole ones,
 // which the check of what shows then finds. Nothing of text shows where the list does not read.
 func (self *RedactionList) wholeValues(text []byte, start int, end int) (int, int) {

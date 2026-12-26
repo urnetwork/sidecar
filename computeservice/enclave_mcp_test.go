@@ -500,7 +500,7 @@ func (self *testMcpEnclaveScene) birthRequest(provider ComputeProviderId) *Encla
 // AGENT-7 (§51.6): the agent's call authorizes exactly the launch it asks for. On any other terms the orchestrator
 // refuses it as it refuses a launch past its approval: nothing is recorded, held, reserved or sent to a provider.
 func TestMcpEnclaveBirthIsExactlyItsCall(t *testing.T) {
-	changes := []string{"", "shape", "price", "provider", "egress", "enclave", "network", "call", "action", "month", "kept", "role"}
+	changes := []string{"", "shape", "price", "terms", "provider", "egress", "enclave", "network", "bootstrap", "call", "action", "month", "kept", "role"}
 	for _, change := range changes {
 		scene := newTestMcpEnclaveScene(t)
 		calls := []string{}
@@ -514,6 +514,15 @@ func TestMcpEnclaveBirthIsExactlyItsCall(t *testing.T) {
 			request.Spec.ShapeId = "cpu-4"
 		case "price":
 			request.PricePerHourNanoUsd++
+		case "terms":
+			// a launch and an action that agree, on a price the call did not name
+			request.PricePerHourNanoUsd++
+			ref := EnclaveIncarnation{NetworkId: request.NetworkId, EnclaveId: request.Spec.EnclaveId, Incarnation: 1}
+			action, err := mcpEnclaveCallAction(ref, ComputeProviderIdCathedral, request.Shape, request.PricePerHourNanoUsd, request.Egress)
+			if err != nil {
+				t.Fatal(err)
+			}
+			request.ApprovedAction = action
 		case "provider":
 			request = scene.birthRequest(ComputeProviderIdReference)
 		case "egress":
@@ -525,6 +534,18 @@ func TestMcpEnclaveBirthIsExactlyItsCall(t *testing.T) {
 			request.NetworkId = sidecar.NewId()
 			ref := EnclaveIncarnation{NetworkId: request.NetworkId, EnclaveId: request.Spec.EnclaveId, Incarnation: 1}
 			request.Spec = testEnclaveLaunchSpec(t, ref, request.SidecarId, request.Role, formats)
+		case "bootstrap":
+			// the launch's own enclave, told of another broker
+			bootstrap, err := sidecar.NewEnclaveBootstrap(&sidecar.EnclaveBootstrapArgs{
+				EnclaveId: request.Spec.EnclaveId, Incarnation: 1, NetworkId: request.NetworkId, SidecarId: request.SidecarId,
+				Role: request.Role, ImageVersion: request.Spec.ImageVersion, BrokerUrl: "https://other-broker.example",
+				PayloadRootSha256: make([]byte, sha256.Size),
+			}, formats)
+			if err != nil {
+				t.Fatal(err)
+			}
+			bootstrapSha256 := sidecar.EnclaveBootstrapSha256(bootstrap)
+			request.Spec.Bootstrap, request.Spec.BootstrapSha256 = bootstrap, bootstrapSha256[:]
 		case "call":
 			request.birthKey = mcpEnclaveBirthKey(scene.birthArgs("second").Birth)
 		case "action":

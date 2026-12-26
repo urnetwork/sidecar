@@ -439,3 +439,23 @@ func TestMcpUntrustedItemsPointers(t *testing.T) {
 		t.Errorf("unfenced data %+v", whole)
 	}
 }
+
+// A release read is screened as any result is: by the token forms alone, and over what its text says once it is decoded.
+func TestReleaseReadWithTokenAtALinesStartRefused(t *testing.T) {
+	env := newTestToolEnvWith(t, func(catalog *McpCatalog) {
+		AddTool(catalog, &McpToolSpec[testToolIn]{Name: "test_release", Tier: McpTierRead, Description: "answers the release's text", Release: true},
+			func(ctx context.Context, call *McpCall, in *testToolIn, result *McpResult) (*testToolOut, error) {
+				result.SetSource("test:release")
+				return &testToolOut{Text: in.Text}, nil
+			})
+	})
+	conn := env.conn("2025-06-18")
+	token := "ur_sk_" + "synthetic0value"
+	response := env.callTool(conn, "2025-06-18", "test_release", map[string]any{"text": "the settings\n" + token})
+	if response.Error == nil || response.Error.Code != McpCodeResultRefused || strings.Contains(string(response.Result), token) {
+		t.Errorf("a token at a line's start: %+v", response.Error)
+	}
+	if response := env.callTool(conn, "2025-06-18", "test_release", map[string]any{"text": "the settings\nare fine"}); response.Error != nil {
+		t.Errorf("text with no token: %+v", response.Error)
+	}
+}

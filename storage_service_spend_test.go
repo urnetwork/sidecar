@@ -8,9 +8,7 @@ package sidecar
 import (
 	"path/filepath"
 	"testing"
-	"time"
 
-	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -18,16 +16,7 @@ import (
 // forward or listen its person approved with 403 config_refused, and its gate and exports read the grant as void.
 func TestStorageServiceActivatesAnApprovedGrant(t *testing.T) {
 	net := newTestSpendNet(t)
-	net.log.settings.AclSpendCheck = NewSpendCheck(nil)
-	ruleId := testConfigId("store spend rule").Bytes()
-	net.withDialRule(ruleId, []Id{AclAutogroupAtom(protocol.AclAutogroup_ACL_AUTOGROUP_SELF)}, 1)
-	grant := testSpendGrantAction(t, ruleId, net.laptop.sidecarId, aclTestDst(net.phone.sidecarId))
-	approvalId := NewId()
-	decision := net.deviceDecision(net.phone, grant, approvalId, net.member, net.laptop.sidecarId)
-	grantId := AclGrantId(approvalId, grant.PayloadSha256())
-	activate := net.sign(net.laptop, bridge.SignedType_SIGNED_GRANT_ACTIVATE, &protocol.GrantActivate{
-		Header: net.header(), GrantId: grantId[:], CanonicalAction: grant.Bytes, Decisions: []*bridge.Signed{decision.Signed},
-	})
+	activate := net.approvedDial("store spend rule")
 
 	disk, err := NewStorageOsFs(filepath.Join(t.TempDir(), "store"))
 	if err != nil {
@@ -67,10 +56,6 @@ func TestStorageServiceActivatesAnApprovedGrant(t *testing.T) {
 	for i, entry := range net.entries[1:] {
 		put(ConfigEntryKey(net.networkId, uint64(i+2)), entry)
 	}
-	at := time.UnixMilli(net.timeMs)
-	reaches := func(acl *AclState) bool {
-		return acl.Reach(AclSidecarSubject(net.laptop.sidecarId), AclSidecarSubject(net.phone.sidecarId), at).Allowed
-	}
 
 	// what the store answers a device's post of the activation
 	if err := service.ConfigSequencer().WithNetwork(t.Context(), net.networkId, func(log *ConfigLog) error {
@@ -91,7 +76,7 @@ func TestStorageServiceActivatesAnApprovedGrant(t *testing.T) {
 		if err := gate.AwaitVersion(t.Context(), net.networkId, net.n); err != nil {
 			t.Fatal(err)
 		}
-		if snapshot, _ := gate.State(net.networkId); snapshot == nil || !reaches(snapshot.Acl) {
+		if snapshot, _ := gate.State(net.networkId); snapshot == nil || !net.dials(snapshot.Acl) {
 			t.Errorf("the store's %s gate does not hold the approved grant", name)
 		}
 	}
@@ -105,7 +90,7 @@ func TestStorageServiceActivatesAnApprovedGrant(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reaches(acl) {
+	if !net.dials(acl) {
 		t.Error("an export of the store does not hold the approved grant")
 	}
 }

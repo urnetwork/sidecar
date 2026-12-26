@@ -8,6 +8,7 @@ package sidecar_test
 import (
 	"bytes"
 	"errors"
+	"slices"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
@@ -441,5 +442,36 @@ func TestRecordRequesterLooksPastAnothersRequestInItsVault(t *testing.T) {
 		if err != nil || !proto.Equal(decision.Signed, want.Signed) {
 			t.Errorf("the requester reads %+v and not the admin's decision: %v", decision, err)
 		}
+	}
+}
+
+// The logs an inbox follows for its answers are those its requests are answered in: the author's vault, whose hints come
+// from the record's own streams. A device that only deposits there follows none.
+func TestRecordAnswersAreHintedByTheVaultTheyAreIn(t *testing.T) {
+	world := newTestRecordWorld(t)
+	requester, phone := world.device(true), world.device(true)
+	request := testRecordParsedRequest(t, world.approvalRequest(requester, testRecordDnsSet(t, "198.51.100.7").Bytes, "set it", nil))
+	requesterRecord, phoneRecord := requester.open(), phone.open()
+	if _, err := requesterRecord.Approvals().FileRequest(request); err != nil {
+		t.Fatal(err)
+	}
+	if err := requesterRecord.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	streams, _, logIds := requesterRecord.Approvals().AnswerLogs()
+	if !slices.Equal(logIds, []sidecar.Id{world.vaultId}) {
+		t.Fatalf("a requester's answers are read from %v", logIds)
+	}
+	hinted := make(chan struct{}, 8)
+	defer streams.Subscribe(logIds[0], func(sidecar.Id) { hinted <- struct{}{} })()
+	if _, err := phoneRecord.Approvals().FileCancel(t.Context(), world.vaultId, phone.cancel(request)); err != nil {
+		t.Fatal(err)
+	}
+	if err := phoneRecord.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	testRecordAwaitCommit(t, hinted)
+	if _, _, logIds := world.device(false).open().Approvals().AnswerLogs(); len(logIds) != 0 {
+		t.Fatalf("a depositor's answers are read from %v", logIds)
 	}
 }

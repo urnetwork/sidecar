@@ -539,6 +539,38 @@ func TestPlanSaveBesideAnotherDevicesHalfMadeRepo(t *testing.T) {
 	}
 }
 
+// The same before the login is written: a sign-in that finds the other device's repo with its key on the way waits for it.
+func TestPlanSaveAfterAnotherDevicesHalfMadeRepo(t *testing.T) {
+	_, unkeyed, _, _ := testPlanRepoErrors()
+	world, member, _, desktop := newTestPlanWorld(t)
+	world.clock.firesWaits = true
+	other, reads := world.newRepo(member), 0
+	desktop.repos.failReads(func(repoId Id) error {
+		if repoId != other {
+			return nil
+		}
+		if reads += 1; reads == 1 {
+			return unkeyed
+		}
+		return nil
+	})
+	_, waits := world.clock.waitCount.Get()
+	done := make(chan error, 1)
+	go func() {
+		_, err := desktop.plans.Save(t.Context(), testPlanGrokSave("renewal-1", "access-1", testPlanHostIdDesktop))
+		done <- err
+	}()
+	select {
+	case <-waits:
+		world.clock.Advance(desktop.plans.settings.SignInRepoWait)
+	case err := <-done:
+		t.Fatalf("the sign-in waited for no repo: %v", err)
+	}
+	if err := <-done; err != nil || reads < 2 {
+		t.Fatalf("after %d reads of the other repo: %v", reads, err)
+	}
+}
+
 // A sign-in that stopped before its repo's group formed leaves the person's other logins and connections readable, and
 // a repo whose key this device lacks still refuses the listing, at once, as it may hold a login.
 func TestPlanListPassesOverARepoThatHoldsNone(t *testing.T) {

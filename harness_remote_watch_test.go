@@ -4,6 +4,7 @@ package sidecar
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"maps"
 	"slices"
@@ -353,6 +354,9 @@ func TestHarnessRemoteManagementDialsAgain(t *testing.T) {
 		}
 		<-RealClock{}.After(world.local.settings.RemoteHarnessProbeInterval)
 		synctest.Wait()
+		if opens != 3 {
+			t.Fatalf("dialed %d times once the interval had passed", opens)
+		}
 		if err := act(); err != nil || opens != 3 {
 			t.Fatalf("an act after the scheduled dial: %v after %d dials", err, opens)
 		}
@@ -458,6 +462,26 @@ func TestHarnessWatchStart(t *testing.T) {
 		if got := (&harnessWatchStart{From: c.from, Lost: c.lost}).valid(&c.options); got != c.valid {
 			t.Errorf("a start at %v without all of %v for %+v is valid: %t", c.from, c.lost, c.options, got)
 		}
+	}
+}
+
+// A watch whose host answers with a cursor nobody asked for begins nowhere: it keeps the cursors it had, and says the
+// host is wrong.
+func TestHarnessWatchRefusesAStartNobodyAskedFor(t *testing.T) {
+	agent := NewId().String()
+	begin := func(seq uint64) (*harnessRemoteEventStream, error) {
+		watch := &harnessRemoteEventStream{options: &HarnessWatchOptions{From: map[string]uint64{agent: 3}}, cursor: map[string]uint64{agent: 3}}
+		data, err := json.Marshal(&harnessWatchStart{From: map[string]uint64{agent: seq}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return watch, watch.begin(&HarnessRpcResponse{Data: data})
+	}
+	if watch, err := begin(3); err != nil || watch.start == nil || watch.cursor[agent] != 3 {
+		t.Fatalf("a watch that begins where it was asked to: %+v, %v", watch, err)
+	}
+	if watch, err := begin(4); !errors.Is(err, ErrHarnessRpcMalformed) || watch.start != nil || watch.cursor[agent] != 3 {
+		t.Fatalf("a watch that begins past what was asked for: %+v, %v", watch, err)
 	}
 }
 
@@ -706,5 +730,49 @@ func TestHarnessRemoteViewTellsOfAGap(t *testing.T) {
 		if raw, gap, err := view.read(); err != nil || len(raw) != want.count || gap != want.gap {
 			t.Fatalf("read %d gave %d events, gap %t, %v; want %+v", i, len(raw), gap, err, want)
 		}
+	}
+}
+
+// A view on another device is shown each event though the run's work is being counted just then: the watch lists the
+// agents before every event it passes on, and that list waited for the count.
+func TestHarnessRemoteWatchCountsNoWork(t *testing.T) {
+	world := newTestSshDevices(t)
+	testHarnessManagementHost(t, world, false)
+	h, agent := world.server.target, world.agent
+	h.viewLog()
+	host := &harnessManagementHost{
+		name: "device:" + world.desktop.sidecarId.String(), core: &Sidecar{settings: &SidecarSettings{Ssh: world.local.settings}},
+		owners: map[*HarnessManagement]bool{},
+	}
+	host.open = func(ctx context.Context, target string) (*HarnessRemoteSession, error) {
+		_, conn, _ := world.connect(t)
+		args, err := world.local.openSession(ctx, conn, world.desktop.sidecarId, Id{}, world.sign)
+		if err != nil {
+			return nil, err
+		}
+		args.targetName = target
+		return newHarnessRemoteEndpoint(ctx, args, HarnessRpcCaller, HarnessRpcModeManage)
+	}
+	view, err := host.acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer view.Close()
+	events := make(chan *HarnessEvent, 4)
+	if err := view.Watch(t.Context(), &HarnessWatchOptions{}, func(event *HarnessEvent) { events <- event }); err != nil {
+		t.Fatal(err)
+	}
+	agent.workActivity.stateLock.Lock()
+	defer agent.workActivity.stateLock.Unlock()
+	if err := h.Emit(agent.id, NewHarnessAgentStartEvent()); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case event := <-events:
+		if event.Type != HarnessEventAgentStart || event.Agent != agent.id.String() {
+			t.Fatalf("the view was shown %+v", event)
+		}
+	case <-time.After(world.local.settings.ExecTimeout):
+		t.Fatal("the view waited for the run's work to be counted")
 	}
 }

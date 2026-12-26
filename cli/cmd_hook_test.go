@@ -10,11 +10,13 @@ package main
 // moves; and each wait ends on its event, on the hook's exit, or short of the test's own deadline.
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"math"
+	"net"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -66,6 +68,9 @@ func newTestHookCli(t *testing.T, socketPath string) (*urCli, *bytes.Buffer, *by
 	cli.ingest.HookTaskTimeout = 2 * exitTimeout
 	cli.ingest.HookTaskAskTimeout = exitTimeout
 	cli.ingest.HookContextTimeout = exitTimeout
+	// never the state folder of whoever runs the test, where a hook would leave its note
+	stateDirectory := t.TempDir()
+	cli.stateDirectory = func(instance string) (string, error) { return stateDirectory, nil }
 	return cli, stdout, stderr
 }
 
@@ -74,6 +79,8 @@ type testHookDial struct {
 	deadline    time.Time
 	hasDeadline bool
 	dialTime    time.Time
+	// closed once the dial returned, its hello answered
+	returned chan struct{}
 }
 
 // Records each dial cli makes, in order.
@@ -82,14 +89,17 @@ func recordTestHookDials(cli *urCli) chan *testHookDial {
 	dial := cli.dialDaemon
 	cli.dialDaemon = func(ctx context.Context, socketPath string, hello *sidecar.DaemonHello) (*sidecar.DaemonClient, error) {
 		deadline, hasDeadline := ctx.Deadline()
-		dials <- &testHookDial{deadline: deadline, hasDeadline: hasDeadline, dialTime: time.Now()}
+		made := &testHookDial{deadline: deadline, hasDeadline: hasDeadline, dialTime: time.Now(), returned: make(chan struct{})}
+		dials <- made
+		defer close(made.returned)
 		return dial(ctx, socketPath, hello)
 	}
 	return dials
 }
 
 // Checks that the next dial, whose call the daemon took, ends bound after the hook's start: between the run's start
-// plus the bound and the dial's time plus it.
+// plus the bound and the dial's time plus it. It returns once the hook read the hello's answer: the event comes with the
+// hello, so the daemon may take it first, and only a hook past that answer waits for its call's.
 func checkTestHookBound(t *testing.T, dials chan *testHookDial, startTime time.Time, bound time.Duration) {
 	t.Helper()
 	var dial *testHookDial
@@ -103,6 +113,7 @@ func checkTestHookBound(t *testing.T, dials chan *testHookDial, startTime time.T
 	} else if dial.deadline.Before(startTime.Add(bound)) || dial.dialTime.Add(bound).Before(dial.deadline) {
 		t.Errorf("the hook's call ends %s after the run started, not %s after the hook did", dial.deadline.Sub(startTime), bound)
 	}
+	<-dial.returned
 }
 
 // A daemon whose hook.event a test controls: each call is handed to calls, and answered once the test closes its
@@ -276,30 +287,39 @@ func (self *testHookDeadline) pass() {
 // The payload reaches the daemon whole, in hook mode with the harness named, and Claude Code's stdout stays empty,
 // since its SessionStart puts stdout into the model's context and this daemon gives none.
 func TestHookPassesPayloadWhole(t *testing.T) {
-	directory := shortTestDirectory(t)
-	hookDaemon := startTestHookDaemon(t, directory)
-	cli, stdout, stderr := newTestHookCli(t, filepath.Join(directory, "s"))
-	// the folder of the Grok Build TUI that may run the hook, which the daemon looks for its entries in
-	grokHome := filepath.Join(directory, "grok-home")
-	cli.getenv = func(name string) string {
-		if name == "GROK_HOME" {
-			return grokHome
+	for _, row := range []struct {
+		args []string
+		tui  bool
+	}{
+		{args: []string{"claude"}},
+		// the entry the Grok Build TUI's own configuration runs names it, so the daemon tells it from grok's hooks
+		{args: []string{"grok", "--tui"}, tui: true},
+	} {
+		directory := shortTestDirectory(t)
+		hookDaemon := startTestHookDaemon(t, directory)
+		cli, stdout, stderr := newTestHookCli(t, filepath.Join(directory, "s"))
+		// the folder of the Grok Build TUI that may run the hook, which the daemon looks for its entries in
+		grokHome := filepath.Join(directory, "grok-home")
+		cli.getenv = func(name string) string {
+			if name == "GROK_HOME" {
+				return grokHome
+			}
+			return ""
 		}
-		return ""
-	}
-	payload := `{"session_id":"s1","cwd":"/tmp/sidecartest/project","hook_event_name":"SessionStart","source":"startup"}`
-	finished := runTestHook(t.Context(), cli, payload, "claude")
-	call := hookDaemon.next(t, finished)
-	close(call.release)
-	if code := awaitTestHook(t, finished); code != urExitOk {
-		t.Fatalf("exit %d; stderr %q", code, stderr.String())
-	}
-	if call.hello.Mode != sidecar.DaemonModeHook || call.hello.Harness != "claude" || string(call.params.Payload) != payload ||
-		call.params.ByteCount != int64(len(payload)) || call.params.Oversize || call.params.Tui || call.params.GrokHome != grokHome {
-		t.Errorf("the daemon took %+v %+v", call.hello, call.params)
-	}
-	if stdout.Len() != 0 || stderr.Len() != 0 {
-		t.Errorf("stdout %q, stderr %q", stdout.String(), stderr.String())
+		payload := `{"session_id":"s1","cwd":"/tmp/sidecartest/project","hook_event_name":"SessionStart","source":"startup"}`
+		finished := runTestHook(t.Context(), cli, payload, row.args...)
+		call := hookDaemon.next(t, finished)
+		close(call.release)
+		if code := awaitTestHook(t, finished); code != urExitOk {
+			t.Fatalf("%v: exit %d; stderr %q", row.args, code, stderr.String())
+		}
+		if call.hello.Mode != sidecar.DaemonModeHook || call.hello.Harness != row.args[0] || string(call.params.Payload) != payload ||
+			call.params.ByteCount != int64(len(payload)) || call.params.Oversize || call.params.Tui != row.tui || call.params.GrokHome != grokHome {
+			t.Errorf("%v: the daemon took %+v %+v", row.args, call.hello, call.params)
+		}
+		if stdout.Len() != 0 || stderr.Len() != 0 {
+			t.Errorf("%v: stdout %q, stderr %q", row.args, stdout.String(), stderr.String())
+		}
 	}
 }
 
@@ -428,6 +448,76 @@ func TestPreToolUseWaitsForPaths(t *testing.T) {
 	}
 	if stderr.Len() != 0 {
 		t.Errorf("the ack was not waited for: stderr %q", stderr.String())
+	}
+}
+
+// A daemon too busy to answer the hello within the hook's bound has the event all the same, since it came with the hello:
+// the record of REC-6's session lost its prompt where the hook waited for that answer first, and nothing said so. The
+// hook starts no daemon beside the busy one and, with nothing lost, says nothing; a required one still stops its harness.
+func TestHookLeavesItsEventWithABusyDaemon(t *testing.T) {
+	socketPath := filepath.Join(shortTestDirectory(t), "s")
+	listener, err := net.Listen("unix", socketPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	const prompt = `{"session_id":"s1","hook_event_name":"UserPromptSubmit","prompt":"Split the parser"}`
+	// past the 8 KiB that macOS keeps for a local socket's reader
+	result := `{"session_id":"s1","hook_event_name":"PostToolUse","tool_name":"Bash","tool_use_id":"t1","tool_input":{"command":"ls"},"tool_response":"` +
+		strings.Repeat("a", 100*1024) + `"}`
+	for _, test := range []struct {
+		args    []string
+		payload string
+		code    int
+	}{
+		{args: []string{"claude"}, payload: prompt, code: urExitOk},
+		{args: []string{"claude"}, payload: result, code: urExitOk},
+		{args: []string{"claude", "--required"}, payload: prompt, code: urExitHookRequired},
+	} {
+		cli, stdout, stderr := newTestHookCli(t, socketPath)
+		cli.spawnDaemon = func(args []string) error {
+			t.Errorf("%v: another daemon was started beside the busy one: %q", test.args, args)
+			return nil
+		}
+		deadline := newTestHookDeadline(t)
+		finished := runTestHook(deadline, cli, test.payload, test.args...)
+		session, err := listener.Accept()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer session.Close()
+		reader := bufio.NewReader(session)
+		if _, err := reader.ReadBytes('\n'); err != nil {
+			t.Fatalf("%v: the hook sent no hello: %s", test.args, err)
+		}
+		// the daemon has the hello and answers nothing until the hook's time is up
+		deadline.pass()
+		if code := awaitTestHook(t, finished); code != test.code || stdout.Len() != 0 || (stderr.Len() != 0) != (test.code != urExitOk) {
+			t.Errorf("%v: exit %d, stdout %q, stderr %q", test.args, code, stdout.String(), stderr.String())
+		}
+		line, err := reader.ReadBytes('\n')
+		if err != nil {
+			t.Fatalf("%v: the hook left with its event: %s", test.args, err)
+		}
+		var call struct {
+			Method string              `json:"method"`
+			Params mcp.HookEventParams `json:"params"`
+		}
+		if err := json.Unmarshal(line, &call); err != nil || call.Method != mcp.McpHookMethod || string(call.Params.Payload) != test.payload {
+			t.Errorf("%v: the hook left %d bytes that are not its event of %d: %v", test.args, len(line), len(test.payload), err)
+		}
+	}
+}
+
+// A hook whose time is up before it reached a daemon has lost its event, and says so.
+func TestHookSaysThatItsEventIsLost(t *testing.T) {
+	cli, stdout, stderr := newTestHookCli(t, filepath.Join(shortTestDirectory(t), "s"))
+	cli.spawnDaemon = func(args []string) error { return nil }
+	deadline := newTestHookDeadline(t)
+	deadline.pass()
+	code := awaitTestHook(t, runTestHook(deadline, cli, `{"session_id":"s1","hook_event_name":"SessionEnd","reason":"exit"}`, "claude"))
+	if code != urExitOk || stdout.Len() != 0 || !strings.Contains(stderr.String(), "did not take the event: no answer in time") {
+		t.Errorf("exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
 	}
 }
 
@@ -580,7 +670,8 @@ func TestHookRequiredWaitsForABusyDaemon(t *testing.T) {
 	hookDaemon := startTestHookDaemon(t, directory)
 	cli, _, stderr := newTestHookCli(t, filepath.Join(directory, "s"))
 	cli.ingest.HookExitTimeout = 0
-	finished := runTestHook(t.Context(), cli, `{"session_id":"s1","hook_event_name":"SessionStart","source":"startup"}`, "claude", "--required")
+	// an event with no longer bound of its own, as a session's start has: only --required has this one wait
+	finished := runTestHook(t.Context(), cli, `{"session_id":"s1","hook_event_name":"SessionEnd","reason":"prompt_input_exit"}`, "claude", "--required")
 	call := hookDaemon.next(t, finished)
 	close(call.release)
 	if code := awaitTestHook(t, finished); code != urExitOk || stderr.Len() != 0 {

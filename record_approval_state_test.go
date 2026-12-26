@@ -1048,3 +1048,55 @@ func TestApprovalRequestEndsWithItsAsker(t *testing.T) {
 		t.Fatal("a request was made for an asker that waits no more", err)
 	}
 }
+
+// The activations of an engine's network: like AclGrantActivations' own, none before the engine holds a state.
+type testEngineActivations struct {
+	*AclGrantActivations
+	inbox  *ApprovalInbox
+	held   testActivations
+	asked  chan struct{}
+	asking sync.Once
+}
+
+func (self *testEngineActivations) ActivationApprovals(ctx context.Context, approvalId Id, action *StoredCanonicalAction) [][]byte {
+	if self.engine.State() != nil {
+		return self.held[approvalId]
+	}
+	// an ask with the wake already taken: only that wake brings the next one
+	if _, activated := self.inbox.answers.moved(); activated != nil {
+		self.asking.Do(func() { close(self.asked) })
+	}
+	return nil
+}
+
+// A requester that reads no vault hears its grant's activation as the network's log moves its installed state, with no
+// poll between: the world's clock ends no wait.
+func TestInboxHearsAnActivationAsTheNetworksLogMoves(t *testing.T) {
+	world := newTestApprovalWorld(t)
+	world.args.Approvals = &testDepositOnlyLog{testApprovalLog: world.log}
+	world.args.Settings.ApprovalHintInterval = 0
+	followups := newTestAclFollowupsWorld(t)
+	engine := NewAclEngine(testConfigId("a requester with no vault"), nil, nil, &AclEngineSettings{ClockSkew: 0})
+	activations := &testEngineActivations{
+		AclGrantActivations: NewAclGrantActivations(engine, nil), inbox: world.inbox, held: testActivations{}, asked: make(chan struct{}),
+	}
+	world.args.Activations = activations
+	decided := make(chan struct{})
+	defer world.inbox.AddUpdateCallback(func(Id) { close(decided) })()
+
+	request := world.pendingRequest(world.gate.Authorize(t.Context(), world.action(world.mailAction("ben@friend.example")), nil))
+	activations.held[request.ApprovalId()] = [][]byte{world.approve(request)}
+	ctx, cancel := context.WithCancel(t.Context())
+	var running sync.WaitGroup
+	running.Go(func() { world.inbox.Run(ctx) })
+	defer running.Wait()
+	defer cancel()
+	testAwait(t, activations.asked, "an ask while the network's log is followed")
+	if err := engine.Install(followups.state(t, aclTestEnginePin(1, "activated")), nil); err != nil {
+		t.Fatal(err)
+	}
+	testAwait(t, decided, "the approval that the activation carries")
+	if state := world.status(request.ApprovalId()); state != ApprovalStatusApproved {
+		t.Fatalf("the request reads %s", state)
+	}
+}

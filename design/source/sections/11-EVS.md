@@ -1665,6 +1665,18 @@ exact     An authenticated fresh single-ref read of a file-mode or uncreated ref
           EXACT_HEAD in 11.8 (EvsHeadSummary.supports_exact_head, bool field 18). Listings, streams and cached
           reads omit it. Missing or false leaves the native ACL client at its preview (§7.9). Older hosts reject
           the signed flag. Older readers of either format need an upgrade to replay past a flagged version.
+writes    Beside the head of a fresh single-ref read, the reply tells a device of the repo's own network for how many
+          milliseconds at least the store has refused no write of the network's for its plan or its payment
+          (EvsReadFrame.takes_writes_ms, uint64 field 9), so that a device waiting for a session's claim sees a
+          read-only period it was refused nothing in (DESIGN-COMPUTE §7.10, QD-2094). An elapsed time, so no two
+          clocks are compared, and never longer than is sure: 1 while the over-limit list names the network, and
+          then the time since the first list without it, or since this process's first list where that is later,
+          less QuotaGateSettings.OverLimitSpread (30 s), since another host may go on by the list before. A
+          Community holder, which judges its store alone and at every write, takes nothing off. 0 or missing where
+          evs can't say: before its first list, to another network's device, on any other read, and from an older
+          evs. While api gives no list the last one stands here as it does for refusals (§11.13), so a host that
+          can't read it again for longer than those 30 s may still refuse what another says it takes (QD-2094 names
+          what that leaves open). It is evs's own word, unsigned: a reader may only wait longer for it, never less
 streams   POST .../read {refs: up to 64 (ref_id, pin_version)} (r) reads a record-class repo's owned streams: per
           ref, the head summary and the Signed EvsPush of every version after its pin with the entries those
           versions create, their records and slots, in one framed stream of at most 4 MiB, a ref past it
@@ -1873,6 +1885,7 @@ message EvsReadFrame {                  // u32be(length) then this, one part by 
   bool end = 7;
   EvsRefusalReply error = 8;            // the reply could not be finished: the last frame, in end's place
                                         //   (owner decision 378)
+  uint64 takes_writes_ms = 9;           // beside a fresh single-ref read's head (writes, above); 0 where evs can't say
 }
 message EvsReadPathReply {              // one path: its version, its listing, or what stands for them
   repeated bytes token_path = 1;
@@ -4342,7 +4355,8 @@ left      each other device begins a new island, with a directory, a Genesis and
           up to its own leave (GET /network/config/projection), so a device that was away learns why it is refused:
           it finds the island that lists the store's Genesis and believes only a log that continues its own pin.
           It looks as the holder falls silent, again after as long as the silence lasted, 30 s to 10 min, and at
-          once as the device itself is back on the network and the holder does not answer it.
+          once as the device itself is back on the network, or first hears the holder speak again, and the holder does
+          not answer it.
           While it goes over, a second or two, a call of the person's waits for the new island's first state
           (Storage.Device.StoreClientsTimeout, 20 s) and is then refused in a person's words; a join does the same
 frees     the device that held the store before opens it again beside its new island, for its own jobs alone, at every

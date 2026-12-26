@@ -184,6 +184,27 @@ func TestComputeOverrunAnswerLiftsThePauseHere(t *testing.T) {
 	}
 }
 
+// An answer the broker took lifts the pause as it returns, with no read in between; one it refused lifts nothing.
+func TestComputeOverrunAnswerTakenLiftsThePauseAtOnce(t *testing.T) {
+	status := http.StatusBadGateway
+	host := newTestComputeHost(t, testComputeApi(map[string]func(*http.Request, []byte) (int, string){
+		"POST /compute/overruns": func(*http.Request, []byte) (int, string) { return status, `{"revision":3}` },
+	}))
+	client := newTestComputeClient(t, host, nil)
+	paused := func(provider string) *ComputeProviderStatus {
+		return &ComputeProviderStatus{Provider: provider, State: "paused", Open: true, Revision: 2}
+	}
+	client.observeOverruns(&ComputeOverrunsView{CanAnswer: true, Providers: []*ComputeProviderStatus{paused("engy"), paused("saygm")}}, host.networkId)
+	decision := ComputeProviderDecision{Provider: "saygm", Answer: "keep", Revision: 2}
+	if err := client.postOverrun(t.Context(), decision); err == nil || !slices.Equal(client.pausedProviders, []string{"engy", "saygm"}) {
+		t.Fatalf("an answer the broker did not take left %v paused: %v", client.pausedProviders, err)
+	}
+	status = http.StatusOK
+	if err := client.postOverrun(t.Context(), decision); err != nil || !slices.Equal(client.pausedProviders, []string{"engy"}) {
+		t.Fatalf("the answered provider still waits here: %v, %v", client.pausedProviders, err)
+	}
+}
+
 // A device that starts again holds no cursor. Its first read says nothing of a kept provider's overrun on an earlier day,
 // tells of one from today, and the next overrun notifies as before.
 func TestComputeOverrunKeptIsNotToldAgainAfterAStart(t *testing.T) {
@@ -297,6 +318,13 @@ func TestComputeOverrunNamesAnotherMembersAgent(t *testing.T) {
 	world := newTestComputeLabelWorld()
 	memberId, agentId := NewId(), NewId()
 	world.members[memberId] = "cleo"
+	transport := testComputeApi(map[string]func(*http.Request, []byte) (int, string){
+		"GET /compute/overruns": func(*http.Request, []byte) (int, string) {
+			return http.StatusOK, fmt.Sprintf(`{"providers":[{"provider":"saygm","state":"in_use","revision":1,"count":1}],"overruns":[{"charge_id":%q,"agent_id":%q,`+
+				`"member_id":%q,"provider":3,"catalog_id":"saygm-synthetic","binding_budget":"agent_day","amount_nano_usd":2000000000,"overrun_nano_usd":1950000000,`+
+				`"settle_time_ms":1795000000000}]}`, NewId(), agentId, memberId)
+		},
+	})
 	item := &ComputeOverrunItem{Provider: 3, AgentId: &agentId, MemberId: &memberId, AmountNanoUsd: 2_000_000_000, OverrunNanoUsd: 1_950_000_000, BindingBudget: "agent_day"}
 	for _, want := range []string{"agent of cleo", "build-helper"} {
 		item.nameBy(world.labeler())
@@ -305,6 +333,14 @@ func TestComputeOverrunNamesAnotherMembersAgent(t *testing.T) {
 		}
 		if text := item.DirectCharge().Text(); text != "SayGM charged $2.00: $1.95 past "+want+"'s daily budget." {
 			t.Errorf("the overrun reads %q", text)
+		}
+		// the device's own read of the broker's answer, which gives the ids alone
+		view, err := newTestComputeClient(t, newTestComputeHost(t, transport), world.sources()).Overruns(t.Context(), "")
+		if err != nil || len(view.Overruns) != 1 {
+			t.Fatalf("the network's overruns: %+v, %v", view, err)
+		}
+		if read := view.Overruns[0]; read.AgentName == nil || read.AgentName.Text != want || read.ProviderSlug != "saygm" {
+			t.Errorf("the read overrun is %s's, %+v, want %s", read.ProviderSlug, read.AgentName, want)
 		}
 		world.members[memberId] = "you"
 		world.agents[agentId] = &ComputeAgentCard{Name: "build-helper", MemberId: &memberId, Trusted: true}

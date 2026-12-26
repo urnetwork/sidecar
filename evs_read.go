@@ -548,6 +548,8 @@ type evsReadResult struct {
 	// set only by ReadHead and ReadVersion: keeps the version the read released for this device's searches
 	// (evs_search_text.go), nil where none confirms against it
 	searchText func(version uint64, content *Blob)
+	// evsReadReply.takesWritesMs of the round that answered
+	takesWritesMs uint64
 }
 
 // One round's reply: its parts as they arrived and their objects, its head verified but not pinned, and the ref pin
@@ -793,6 +795,8 @@ type evsReadReply struct {
 	behind     uint64
 	paths      []*protocol.EvsReadPathReply
 	endpoint   *evsHttpEndpoint
+	// EvsReadFrame.takes_writes_ms, the store's own unsigned word, 0 where it gave none.
+	takesWritesMs uint64
 	// The ref's Signed EvsReseed as evs keeps it, served after a head below the request's pin_version (§11.13;
 	// QD-725); nil when the reply carried none. Unverified: EvsVerifier.AcceptReseed checks it. A merged ref's
 	// EvsMoved, which the same frame carries with every head, is never left here (acceptMovedServed).
@@ -872,7 +876,7 @@ func (self *EvsClient) readReplyWithin(response *evsHttpResponse, budget *BlobBu
 				objects.close()
 				return nil, nil, fmt.Errorf("%w: a second head", ErrEvsReplyInvalid)
 			}
-			reply.head = frame.GetHead()
+			reply.head, reply.takesWritesMs = frame.GetHead(), frame.GetTakesWritesMs()
 		}
 		if frame.GetStatement() != nil {
 			reply.statements = append(reply.statements, frame.GetStatement())
@@ -1088,6 +1092,7 @@ func (self *EvsRepo) readFileOnce(ctx context.Context, refId Id, args *EvsReadAr
 	if err != nil {
 		return nil, err
 	}
+	takesWritesMs := result.takesWritesMs
 	walk := &evsPrefixRead{}
 	if ruled != nil && args.Version == 0 {
 		// the effective version: evs's newest one this device does not ignore (DESIGN-DETAILS 16.2.5)
@@ -1157,6 +1162,7 @@ func (self *EvsRepo) readFileOnce(ctx context.Context, refId Id, args *EvsReadAr
 		}
 		info.Path = args.Path
 		info.IgnoredAbove, info.RuleState = walk.ignoredAbove, walk.state
+		info.takesWritesMs = takesWritesMs
 		if keep != nil {
 			keep(ctx, result, verified, args, info)
 		}
@@ -1205,6 +1211,7 @@ func (self *EvsRepo) readFileOnce(ctx context.Context, refId Id, args *EvsReadAr
 	info.Mode, info.GitOid, info.Size = fields.GetMode(), oid, fields.GetSize()
 	info.Path = args.Path
 	info.IgnoredAbove, info.RuleState = walk.ignoredAbove, walk.state
+	info.takesWritesMs = takesWritesMs
 	if keep != nil {
 		keep(ctx, result, verified, args, info)
 	}

@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"os"
@@ -197,6 +198,22 @@ func TestHarnessReviewSendAnywayAfterOtherWork(t *testing.T) {
 	draft.Text = "Synthetic totals"
 	if err := held.releaseDelivery(t.Context(), request); err != nil || !held.review.released || gate.approvals != 1 {
 		t.Fatalf("Send anyway was refused after the run's other work: %v, %d approvals", err, gate.approvals)
+	}
+	// the mail sender plans the message once more as it goes out, and holds it to the same, though a file that the
+	// reviewer read is another by now
+	held.review.files = harnessReviewedFiles{"total.txt": sha256.Sum256([]byte("as the reviewer read it"))}
+	replan := func(call *HarnessCall) error {
+		mail := harnessMailDraftRequest(call, draft, harnessMailOrigin{}, action, func(context.Context, *HarnessCall, *MailSendArgs) (harnessMailOrigin, *mailSendPlan, *StoredCanonicalAction, error) {
+			return harnessMailOrigin{}, &mailSendPlan{fromAddress: draft.From, recipients: draft.To}, action, nil
+		})
+		_, err := mail.Effect.(*mailSendEffect).replan(t.Context())
+		return err
+	}
+	if err := replan(held); err != nil {
+		t.Fatalf("a message sent anyway was refused as it went out: %v", err)
+	}
+	if err := replan(passed); !errors.Is(err, errHarnessMailSend) {
+		t.Fatalf("a passed verdict let a message out after a later change: %v", err)
 	}
 }
 

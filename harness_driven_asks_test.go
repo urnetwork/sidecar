@@ -9,6 +9,7 @@ import (
 	"bufio"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -123,6 +124,175 @@ func TestHarnessDrivenDeniesAPromptPastThoseThatWait(t *testing.T) {
 		if err := turn.finish(); err != nil {
 			t.Errorf("%s: the turn ended with %v", c.harness, err)
 		}
+	}
+}
+
+// A turn Codex starts by itself between turn/start and its answer is not the message's either: its prompt is declined
+// unseen, its words are not shown and its end is not the message's, while what the message's own turn said by then shows.
+func TestHarnessDrivenTellsTurnsApartOnceItsMessageHasOne(t *testing.T) {
+	const (
+		mineStarted    = `{"method":"turn/started","params":{"threadId":"","turn":{"id":"mine"}}}`
+		mineSays       = `{"method":"item/agentMessage/delta","params":{"threadId":"","turnId":"mine","itemId":"m1","delta":"Heard"}}`
+		mineSaysMore   = `{"method":"item/agentMessage/delta","params":{"threadId":"","turnId":"mine","itemId":"m1","delta":" you."}}`
+		mineCompleted  = `{"method":"turn/completed","params":{"threadId":"","turn":{"id":"mine","status":"completed"}}}`
+		otherStarted   = `{"method":"turn/started","params":{"threadId":"","turn":{"id":"other"}}}`
+		otherSays      = `{"method":"item/agentMessage/delta","params":{"threadId":"","turnId":"other","itemId":"m2","delta":"Nobody asked."}}`
+		otherCalls     = `{"method":"item/started","params":{"threadId":"","turnId":"other","item":{"type":"commandExecution","id":"c1","command":"ls"}}}`
+		otherAsks      = `{"id":7,"method":"item/commandExecution/requestApproval","params":{"threadId":"","turnId":"other","itemId":"c1","command":"ls","cwd":"/work"}}`
+		otherCompleted = `{"method":"turn/completed","params":{"threadId":"","turn":{"id":"other","status":"completed"}}}`
+		started        = `"result":{"turn":{"id":"mine"}}`
+		refused        = `"error":{"message":"no turn now"}`
+		declined       = `{"id":7,"result":{"decision":"decline"}}`
+		stopped        = `"method":"turn/interrupt","params":{"threadId":"","turnId":"other"}`
+	)
+	for _, c := range []struct {
+		name string
+		// what Codex writes before its answer to turn/start, the answer, and what it writes then
+		before []string
+		answer string
+		after  []string
+		// what it is answered at once with the answer, what the message's turn shows, and how that ends
+		answered []string
+		says     string
+		fails    string
+	}{
+		{name: "another turn's prompt", before: []string{otherStarted, otherSays, otherCalls, otherAsks}, answer: started,
+			after: []string{mineStarted, mineSays, mineSaysMore, mineCompleted}, answered: []string{declined, stopped}, says: "Heard you."},
+		{name: "another turn's end", before: []string{otherStarted, otherSays, otherCompleted}, answer: started,
+			after: []string{mineStarted, mineSays, mineSaysMore, mineCompleted}, says: "Heard you."},
+		{name: "both turns at once", before: []string{mineStarted, mineSays, otherStarted, otherSays, otherAsks}, answer: started,
+			after: []string{mineSaysMore, mineCompleted}, answered: []string{declined, stopped}, says: "Heard you."},
+		{name: "the whole of the message's turn", before: []string{otherStarted, otherCompleted, mineStarted, mineSays, mineSaysMore, mineCompleted}, answer: started,
+			says: "Heard you."},
+		{name: "a message that is refused", before: []string{otherStarted, otherSays, otherCalls, otherAsks}, answer: refused,
+			answered: []string{declined, stopped}, fails: "no turn now"},
+	} {
+		driven, link, turn, answers := newHarnessDrivenAskTest(t, HarnessDrivenCodex, DefaultHarnessDrivenSettings(), true)
+		receive := func(lines ...string) {
+			t.Helper()
+			for _, line := range lines {
+				if err := link.receive([]byte(line)); err != nil {
+					t.Fatalf("%s: %s: %v", c.name, line, err)
+				}
+			}
+		}
+		ended, err := link.begin("go", turn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if request, err := answers.ReadString('\n'); err != nil || !strings.Contains(request, `"id":1,"method":"turn/start"`) {
+			t.Fatalf("%s: the message went as %q, %v", c.name, request, err)
+		}
+		// nothing is written until every answer that is due waits
+		driven.inputLock.Lock()
+		receive(c.before...)
+		if len(turn.asks) != 0 || len(turn.calls) != 0 || turn.stream != nil || len(ended) != 0 || len(driven.answers) != 0 {
+			t.Errorf("%s: before it was told apart it reached the message's turn: %d prompts, %d calls, text %t, ended %t, %d answers", c.name,
+				len(turn.asks), len(turn.calls), turn.stream != nil, len(ended) != 0, len(driven.answers))
+		}
+		receive(`{"id":1,` + c.answer + `}`)
+		waiting := len(driven.answers)
+		driven.inputLock.Unlock()
+		got := []string{}
+		for range waiting {
+			answer, err := answers.ReadString('\n')
+			if err != nil {
+				t.Fatalf("%s: %v", c.name, err)
+			}
+			got = append(got, answer)
+		}
+		if len(got) != len(c.answered) || slices.ContainsFunc(c.answered, func(want string) bool {
+			return !slices.ContainsFunc(got, func(answer string) bool { return strings.Contains(answer, want) })
+		}) {
+			t.Errorf("%s: it was answered %q, want %q", c.name, got, c.answered)
+		}
+		if len(turn.asks) != 0 || len(turn.calls) != 0 {
+			t.Errorf("%s: another turn reached the message's: %d prompts, %d calls", c.name, len(turn.asks), len(turn.calls))
+		}
+		receive(c.after...)
+		select {
+		case err := <-ended:
+			if (err == nil) != (c.fails == "") || err != nil && !strings.Contains(err.Error(), c.fails) {
+				t.Errorf("%s: the message's turn ended with %v, want %q", c.name, err, c.fails)
+			}
+		default:
+			t.Errorf("%s: the message's turn did not end", c.name)
+		}
+		if err := turn.finish(); err != nil {
+			t.Errorf("%s: the turn's record: %v", c.name, err)
+		}
+		says := ""
+		for _, message := range *turn.newMessages {
+			says += message.Text()
+		}
+		if says != c.says {
+			t.Errorf("%s: the message's turn shows %q, want %q", c.name, says, c.says)
+		}
+	}
+}
+
+// A prompt of the message's own turn that Codex took back before its answer to turn/start leaves no card with the person.
+func TestHarnessDrivenPromptTakenBackBeforeItsTurnIsKnown(t *testing.T) {
+	_, link, turn, _ := newHarnessDrivenAskTest(t, HarnessDrivenCodex, DefaultHarnessDrivenSettings(), true)
+	if _, err := link.begin("go", turn); err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range []string{
+		`{"id":7,"method":"item/commandExecution/requestApproval","params":{"threadId":"","turnId":"mine","command":"ls","cwd":"/work"}}`,
+		`{"method":"serverRequest/resolved","params":{"threadId":"","requestId":7}}`,
+		`{"id":1,"result":{"turn":{"id":"mine"}}}`,
+	} {
+		if err := link.receive([]byte(line)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(turn.asks) != 1 {
+		t.Errorf("%d prompts came to the message's turn, want the one", len(turn.asks))
+	}
+	gone := make(chan struct{})
+	go func() {
+		defer close(gone)
+		turn.asking.Wait()
+	}()
+	select {
+	case <-gone:
+	case <-time.After(testScaled(60 * time.Second)):
+		t.Error("the card still waits for the person")
+	}
+	if err := turn.finish(); err != nil {
+		t.Error(err)
+	}
+}
+
+// What waits for Codex's answer to turn/start is bounded: past HeldMaxByteCount it is refused, as for a line too long.
+func TestHarnessDrivenHoldsOnlySoMuchForATurnsId(t *testing.T) {
+	line := `{"method":"item/agentMessage/delta","params":{"threadId":"","turnId":"other","itemId":"m1","delta":"On and on."}}`
+	settings := DefaultHarnessDrivenSettings()
+	settings.HeldMaxByteCount = 2 * len(line)
+	_, link, turn, _ := newHarnessDrivenAskTest(t, HarnessDrivenCodex, settings, true)
+	for _, answer := range []string{`{"id":1,"result":{"turn":{"id":"mine"}}}`, `{"id":2,"result":{"turn":{"id":"mine"}}}`} {
+		if _, err := link.begin("go", turn); err != nil {
+			t.Fatal(err)
+		}
+		// each answer frees what waited for it
+		for _, line := range []string{line, line, answer, line} {
+			if err := link.receive([]byte(line)); err != nil {
+				t.Fatalf("%s: %v", line, err)
+			}
+		}
+	}
+	if _, err := link.begin("go", turn); err != nil {
+		t.Fatal(err)
+	}
+	var err error
+	for range 3 {
+		if err != nil {
+			t.Fatalf("it was refused before the bound: %v", err)
+		}
+		err = link.receive([]byte(line))
+	}
+	if err == nil {
+		t.Error("more than HeldMaxByteCount waits")
 	}
 }
 

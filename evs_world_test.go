@@ -215,6 +215,8 @@ type evsTestWorld struct {
 	directoriesUnnumbered bool
 	headOverride          *protocol.EvsHeadSummary
 	headOnlyExact         bool
+	// for how long the store says it has taken the network's writes, nil as an older store that says nothing
+	takesWrites func() time.Duration
 	// Whether a read of the repo's erasure ref answers that nothing was ever erased, rather than a refusal.
 	nothingErased bool
 	// Whether a listing of the repo's refs says that the host takes back what a loss cost it.
@@ -1208,6 +1210,9 @@ func (self *evsTestWorld) ServeHTTP(writer http.ResponseWriter, request *http.Re
 			summary.SupportsExactHead = true
 		}
 		frames := []*protocol.EvsReadFrame{{Head: summary}}
+		if self.takesWrites != nil && read.GetFresh() {
+			frames[0].TakesWritesMs = uint64(max(1, self.takesWrites().Milliseconds()))
+		}
 		head := uint64(len(self.commits))
 		first := read.GetPinVersion() + 1
 		if self.window < int(head)-int(read.GetPinVersion()) {

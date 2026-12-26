@@ -209,3 +209,75 @@ func TestHarnessSummaryListsRecordedWork(t *testing.T) {
 		t.Fatalf("no calls listed %q", section)
 	}
 }
+
+// PAR-10. The summary a model wrote need not name what the run did, so the context after a compaction lists it, and so
+// does the one after a summary prepared ahead of its turn.
+func TestHarnessCompactionsListRecordedWork(t *testing.T) {
+	for _, prepared := range []bool{false, true} {
+		entry := testInferRemoteEntry("engy", "glm-5.2", ComputeLabelA1, InferEffortHigh)
+		entry.ContextWindow = 32768
+		router := newHarnessScriptedRouter(t, entry)
+		world := newHarnessTestWorld(t, router, nil, nil)
+		agent := world.agent(t, nil).(*harnessAgent)
+		ctx, cancel := context.WithTimeout(t.Context(), testScaled(10*time.Second))
+		defer cancel()
+		now := world.clock.Now().UnixMilli()
+		call := &HarnessPiMessage{}
+		if err := json.Unmarshal([]byte(`{"role":"assistant","content":[{"type":"toolCall","id":"1","name":"write","arguments":{"path":"out.md"}}]}`), call); err != nil {
+			t.Fatal(err)
+		}
+		add := func(messages ...*HarnessPiMessage) {
+			t.Helper()
+			for _, message := range messages {
+				if _, err := agent.journalMessage(ctx, message, false, ""); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		threshold, keep := harnessWorkingBudget(world.harness.settings, entry)
+		perToken := int64(world.harness.settings.TokenEstimateByteCount)
+		// The message after the call passes what a cut keeps, so the cut comes right before it and the call is summarized
+		// with the large message that led to it. What is kept is far below the line where the next summary is prepared.
+		early := threshold - threshold/5
+		later := strings.Repeat("B", int(perToken*(keep+200)))
+		newest := NewHarnessPiUserMessage(strings.Repeat("C", int(perToken*(threshold-early+200))), nil, now)
+		add(NewHarnessPiUserMessage(strings.Repeat("A", int(perToken*(early-keep))), nil, now), call,
+			NewHarnessPiToolResultMessage("1", "write", []*HarnessPiBlock{NewHarnessPiTextBlock("Saved.")}, nil, false, now), NewHarnessPiUserMessage(later, nil, now))
+		router.script(harnessTextCall("Saved earlier work"), harnessTextCall("Done."))
+		if prepared {
+			if err := agent.compactIfDue(ctx); err != nil || agent.ahead == nil {
+				t.Fatalf("no summary is prepared: %v", err)
+			}
+			select {
+			case <-agent.ahead.done:
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+			add(newest)
+			if err := agent.compactIfDue(ctx); err != nil || agent.ahead != nil {
+				t.Fatalf("the prepared summary is not used: %v", err)
+			}
+		} else {
+			add(newest)
+			if err := agent.Compact(ctx, ""); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// past the early line the prompt would prepare another summary beside its own call, and either could come first
+		if tokens := agent.contextTokens(); early <= tokens {
+			t.Fatalf("prepared %t: the context still takes %d tokens of %d after its compaction", prepared, tokens, early)
+		}
+		harnessPromptIdle(t, agent, "Go on.")
+		if err := agent.WaitForIdle(ctx); err != nil {
+			t.Fatal(err)
+		}
+		sent := router.made()
+		read := strings.Builder{}
+		for _, message := range sent[len(sent)-1].Messages {
+			read.WriteString(message.Text())
+		}
+		if len(sent) != 2 || !strings.Contains(read.String(), "Saved earlier work") || !strings.Contains(read.String(), "write out.md") {
+			t.Fatalf("prepared %t: after %d calls the model reads no list of the work", prepared, len(sent))
+		}
+	}
+}

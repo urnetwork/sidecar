@@ -6,7 +6,9 @@
 package sidecar
 
 import (
+	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -207,4 +209,24 @@ func TestClockAfterAtOnTheRealClockFiresAPassedTimeAtOnce(t *testing.T) {
 		close(called)
 	})
 	testAwait(t, called, "the call at a passed time")
+}
+
+// The real clock's timer calls a function set for a time through the wait that reads the wall clock again
+// (TestClockAfterFuncReachedOutlastsAStepBack has that wait on a wall clock set back), and a clock that only builds on the
+// real one, which keeps a time of its own, does not.
+func TestClockAfterFuncAtWaitsOnTheRealClockForItsTime(t *testing.T) {
+	for _, step := range []struct {
+		clock Clock
+		waits bool
+	}{{clock: RealClock{}, waits: true}, {clock: &sleepingTestClock{}}} {
+		called := make(chan string, 1)
+		ClockAfterFuncAt(step.clock, step.clock.Now(), func() {
+			stack := make([]byte, 64*1024)
+			called <- string(stack[:runtime.Stack(stack, false)])
+		})
+		stack := testAwait(t, called, "the call at the time")
+		if waits := strings.Contains(stack, "(*clockReachedWait).timerEnded("); waits != step.waits {
+			t.Errorf("%T: called by the wait that reads the clock again %v, want %v:\n%s", step.clock, waits, step.waits, stack)
+		}
+	}
 }

@@ -128,3 +128,61 @@ func TestRequestTimeoutEndsWithItsContext(t *testing.T) {
 		t.Fatalf("a request its caller left ended with %v", left.Err())
 	}
 }
+
+// A context that ended, whose word to what is made from it is still on its way: it runs nothing it is asked to run then.
+type testUntoldContext struct {
+	context.Context
+	done chan struct{}
+}
+
+// See context.Context.
+func (self *testUntoldContext) Done() <-chan struct{} {
+	return self.done
+}
+
+// See context.Context.
+func (self *testUntoldContext) Err() error {
+	select {
+	case <-self.done:
+		return context.Canceled
+	default:
+		return nil
+	}
+}
+
+// What context.AfterFunc calls for a context of a type of its own.
+func (self *testUntoldContext) AfterFunc(func()) func() bool {
+	return func() bool { return true }
+}
+
+// Whoever asks a request whether it ended is told at once, before any word of the end arrives, as context.WithTimeout's
+// answers: of the end of the context it is made from, and of a timeout that leaves no time. Asked and told so, it is done.
+func TestRequestTimeoutTellsItsEndAtOnce(t *testing.T) {
+	outer := &testUntoldContext{Context: context.Background(), done: make(chan struct{})}
+	ctx, cancel := WithRequestTimeout(outer, newPresenceActTestClock(), 30*time.Second)
+	defer cancel()
+	if err := ctx.Err(); err != nil {
+		t.Fatalf("a request under way ended with %v", err)
+	}
+	close(outer.done)
+	spent, cancelSpent := WithRequestTimeout(context.Background(), newPresenceActTestClock(), 0)
+	defer cancelSpent()
+	for _, ended := range []struct {
+		name string
+		ctx  context.Context
+		want error
+	}{
+		{"whose context ended", ctx, context.Canceled},
+		{"with no time", spent, context.DeadlineExceeded},
+	} {
+		if err := ended.ctx.Err(); !errors.Is(err, ended.want) {
+			t.Errorf("a request %s says that it ended with %v, not %v", ended.name, err, ended.want)
+			continue
+		}
+		select {
+		case <-ended.ctx.Done():
+		default:
+			t.Errorf("a request %s says so and is not done", ended.name)
+		}
+	}
+}

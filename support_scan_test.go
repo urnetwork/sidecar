@@ -83,6 +83,12 @@ func TestSupportScanReadsThePersonsList(t *testing.T) {
 		t.Fatalf("the person's confirmed message with a list that does not read: %v", err)
 	}
 	world.host.scanShared = nil
+	// nor is one sent, or refused for another reason, where the values this device keeps do not read
+	world.host.matcherErr = ErrSidecarStoreLocked
+	if _, err := world.send(world.harnessArgs("the sync stops", testSupportCleanRun("call-4"))); !errors.Is(err, ErrSupportUnchecked) || !errors.Is(err, ErrSidecarStoreLocked) {
+		t.Fatalf("a message whose values do not read: %v", err)
+	}
+	world.host.matcherErr = nil
 	if result, err := world.send(world.harnessArgs("the sync stops", testSupportCleanRun("call-3"))); err != nil || result.Outcome != SupportOutcomeQueued {
 		t.Fatalf("a plain message: %v", err)
 	}

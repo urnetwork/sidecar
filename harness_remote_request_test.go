@@ -144,6 +144,16 @@ func TestHarnessManagementRequestRefused(t *testing.T) {
 func TestHarnessManagementAsksInTurn(t *testing.T) {
 	owner := newTestHarnessManagementOwner()
 	owner.answer = &ApprovalPendingError{ApprovalId: testConfigId("approval")}
+	request := owner.source.request
+	owner.source.request = func(ctx context.Context, expires time.Time) error {
+		select {
+		case owner.source.turn <- struct{}{}:
+			t.Error("another ask took its turn before this one was filed")
+			<-owner.source.turn
+		default:
+		}
+		return request(ctx, expires)
+	}
 	expires := time.UnixMilli(1_800_000_000_000)
 	owner.source.turn <- struct{}{}
 	gone, cancel := context.WithCancel(t.Context())
@@ -243,5 +253,48 @@ func TestHarnessRemoteRequestManageClosed(t *testing.T) {
 	}
 	if len(transport.posts) != 0 {
 		t.Fatalf("%d statements were filed", len(transport.posts))
+	}
+}
+
+// Two surfaces of one device that ask at once take turns, though each asks through a source of its own: the second finds
+// the first one's request filed and asks the owner nothing more.
+func TestHarnessManagementAsksOfOneDeviceTakeTurns(t *testing.T) {
+	device, net, client, transport := newTestSshRegistration(t)
+	registrations := slices.DeleteFunc(slices.Clone(sidecarComputeRegistrations), func(registration *sidecarComputeRegistration) bool {
+		return registration.name != sshKeysComponentName && registration.name != remoteHarnessComponentName
+	})
+	components := newSidecarComputeComponents(device, registrations)
+	device.compute.Store(components)
+	defer components.close()
+	keys, err := device.SshDeviceKeys()
+	if err != nil {
+		t.Fatal(err)
+	}
+	laptop := net.admitRemoteHarnessDevice("laptop")
+	if err := transport.publish(); err != nil {
+		t.Fatal(err)
+	}
+	if err := keys.Register(t.Context(), SidecarActConfirmed, nil); err != nil {
+		t.Fatal(err)
+	}
+	client.position = NewMonitorValue(net.n)
+	client.stopped = NewMonitorValue[*ConfigForkError](nil)
+	defer device.InstallGate(newTestApprovalWorld(t).gate)()
+	component, err := sidecarComputeComponent[remoteHarnessComponent](device, remoteHarnessComponentName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	component.askTurn <- struct{}{}
+	ctx, leave := context.WithCancel(t.Context())
+	defer leave()
+	asked := make(chan error, 1)
+	go func() {
+		_, err := device.AskHarnessManagement(ctx, laptop.sidecarId, time.Time{})
+		asked <- err
+	}()
+	awaitTestParked(t, "an ask beside another surface's", "select", "sidecar.(*harnessManagementSource).stand", asked)
+	leave()
+	if err := <-asked; !errors.Is(err, context.Canceled) {
+		t.Fatalf("an ask whose surface left answered %v", err)
 	}
 }

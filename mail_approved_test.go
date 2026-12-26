@@ -411,3 +411,35 @@ func TestMailApprovedRecipientRecordedByASendTriedAgain(t *testing.T) {
 		t.Fatal("the send tried again recorded no approval")
 	}
 }
+
+// The mail client a running device binds asks the installed approval gate which sends it holds a use of, so the send
+// that a restart or a refusal interrupted goes back to the gate that spent it, whatever its recipient's record says.
+func TestMailClientReadsTheGatesHeldUses(t *testing.T) {
+	world := newTestApprovalWorld(t)
+	running, _, _ := newIdentityTestSidecar(t)
+	t.Cleanup(running.InstallGate(world.gate))
+	client, err := NewMailClient(&MailClientArgs{NetworkId: testNetworkId, SidecarId: NewId(), Store: newTestMemoryStore()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(client.Close)
+	client.sidecar = running
+	client.bindFromSidecar(t.Context(), nil)
+	stored := world.mailAction("someone@example.com")
+	held := func() bool {
+		client.stateLock.Lock()
+		defer client.stateLock.Unlock()
+		if client.binding.SendReserved == nil {
+			t.Fatal("the mail client asks no gate for its held uses")
+		}
+		return client.binding.SendReserved(stored, &world.runId, &world.agentId)
+	}
+	request := world.approved(stored)
+	if held() {
+		t.Fatal("an approval not used yet reads as used")
+	}
+	world.reserveDirect(request, stored)
+	if !held() {
+		t.Fatal("a held use was not found")
+	}
+}

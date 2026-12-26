@@ -78,6 +78,36 @@ func TestProgramImportApprovalModelPrice(t *testing.T) {
 			t.Fatalf("the card with the price %q: %v\n%s", test.price, rendered.Compute.Withheld, rendered.Text())
 		}
 	}
+
+	// the approver of a device reads the price of the model that its request names, for the card it shows
+	approver := NewApprovalApprover(&Sidecar{}, nil).WithDetailOpener5(testComputeDetailOpener{})
+	if approver.importPrices == nil {
+		t.Fatal("a device's approver reads no import's price")
+	}
+	approver.disclosures = disclosures
+	for _, test := range []struct {
+		prices testApprovalImportPrices
+		words  string
+	}{
+		{prices: testApprovalImportPrices{testComputeImportDetail().Import.Model: price.Text() + " per million tokens"}, words: "Its model costs $0.0468 input, $0.00468 cached input, $1.50 output per million tokens."},
+		{prices: testApprovalImportPrices{"another-model": price.Text()}, words: "This device can't read its model's price."},
+	} {
+		approver.importPrices = test.prices
+		rendered, _, err := approver.render(t.Context(), testComputeApprovalRequest(t, stored))
+		if err != nil || !rendered.Whole() || !strings.Contains(rendered.Text(), test.words) {
+			t.Fatalf("the approver's card with the prices %v: %v\n%s", test.prices, err, rendered.Text())
+		}
+	}
+}
+
+// The words of each model's price by its id, as the device's catalog holds them.
+type testApprovalImportPrices map[string]string
+
+func (self testApprovalImportPrices) ApprovalImportPrice(ctx context.Context, model string) (string, error) {
+	if price, ok := self[model]; ok {
+		return price, nil
+	}
+	return "", ErrProgramImportUnavailable
 }
 
 // A setup's minutes are signed with the import's other values and shown on its card. An import signed before its values had

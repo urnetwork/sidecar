@@ -120,6 +120,33 @@ func TestFileDraftBodyIsEncodedAsItIsRead(t *testing.T) {
 	if took := result.AllocedBytesPerOp(); int64(len(text)/4) < took {
 		t.Errorf("writing two texts of %d bytes took %d", len(text), took)
 	}
+	// the checkpoint hands its vault that body, not a copy of it
+	result = testing.Benchmark(func(b *testing.B) {
+		b.ReportAllocs()
+		draft := &fileDraftCheckpoint{id: testConfigId("draft"), vault: &testReadingFileDraftVault{}}
+		body := &fileDraftBody{Format: 1, Base: text, Edited: text}
+		for range b.N {
+			if err := draft.replace(b.Context(), body); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+	if took := result.AllocedBytesPerOp(); int64(len(text)/4) < took {
+		t.Errorf("a checkpoint of two texts of %d bytes took %d", len(text), took)
+	}
+}
+
+// A vault that reads each draft to its end and keeps none.
+type testReadingFileDraftVault struct {
+	fileDraftVault
+}
+
+// The next version, once the body was read.
+func (self *testReadingFileDraftVault) replace(ctx context.Context, id Id, version uint64, data BlobSource) (uint64, error) {
+	if _, err := io.Copy(io.Discard, NewBlobReader(data)); err != nil {
+		return 0, err
+	}
+	return version + 1, nil
 }
 
 // An empty edit recovers from a new checkpoint object. Device B cannot

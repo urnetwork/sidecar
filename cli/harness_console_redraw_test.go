@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -89,5 +90,48 @@ func TestUrHarnessConsoleRedrawsAfterARedaction(t *testing.T) {
 	}
 	if !slices.Equal(afters, []uint64{0, 1, 0, 2}) {
 		t.Fatalf("the console read the run after %v", afters)
+	}
+}
+
+// The attached console itself draws the run again: its last frame before the run closes shows the masked prompt, and it
+// holds nothing of the value.
+func TestUrHarnessConsoleAttachedRedrawsAfterARedaction(t *testing.T) {
+	const value, marker = "synthetic-lilac-sample", "[REDACTED:redact:0a1b2c3d]"
+	fake := newTestUrHarnessDaemon()
+	daemon := startTestUrDaemon(t, shortTestDirectory(t), fake.register)
+	cli, _, _ := newTestUrCli(daemon.socketPath)
+	transcript := &urHarnessConsoleTranscript{data: make([]byte, 0, 4096)}
+	newRenderer := func() *sidecar.HarnessTerminalRenderer {
+		return sidecar.NewHarnessTerminalRenderer(&sidecar.HarnessTerminalRendererArgs{Out: transcript})
+	}
+	view := &urHarnessView{cli: cli, person: true, settled: make(chan struct{}, 1), agent: &sidecar.HarnessAgentReply{}, renderer: newRenderer()}
+	client, err := view.openEventSession(t.Context(), &sidecar.HarnessAgentParams{}, view.agent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	screen := &urHarnessLiveScreen{view: view, transcript: transcript, newRenderer: newRenderer, shortGuide: true, settings: defaultUrHarnessConsoleSettings()}
+	prompt := func(text string) string {
+		return fmt.Sprintf(`{"type":"message_end","agent":%q,"seq":1,"message":{"role":"user","content":[{"type":"text","text":%q}]}}`, view.agent.Agent, text)
+	}
+	redaction := fmt.Sprintf(`{"type":"redaction","agent":%q,"seq":2,"state":"redacted"}`, view.agent.Agent)
+	fake.queue(1, false, prompt("use "+value))
+	fake.queue(2, false, redaction)
+	fake.queue(2, false, prompt("use "+marker), redaction)
+	fake.queue(2, true)
+
+	frames := &bytes.Buffer{}
+	size := urHarnessConsoleSize{columns: 100, rows: 20}
+	terminal := &urHarnessConsoleTerminal{output: frames, size: func() (urHarnessConsoleSize, error) { return size, nil }}
+	if err := screen.attach(t.Context(), client, terminal, &size, nil); !errors.Is(err, errUrHarnessRunClosed) {
+		t.Fatalf("the console ended with %v", err)
+	}
+	if !strings.Contains(frames.String(), value) {
+		t.Fatal("the console never showed the value, so its redraw shows nothing")
+	}
+	if last := screen.layout(size).screen(); strings.Contains(last, value) || !strings.Contains(last, marker) {
+		t.Errorf("the console last drew %q", last)
+	}
+	if bytes.Contains(transcript.data[:cap(transcript.data)], []byte(value)) {
+		t.Error("the console still holds the value")
 	}
 }

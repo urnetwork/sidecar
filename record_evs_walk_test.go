@@ -342,3 +342,24 @@ func TestRecordStreamPartsReachPastTheNewestBase(t *testing.T) {
 		t.Fatalf("a stream read whole ends at %d", through)
 	}
 }
+
+// What the weekly BASE removed is gone from a read that covers the pushes before it, whether the device reads on from the
+// version it held or walks the stream from its start.
+func TestRecordStreamReadsLeaveOutWhatABaseRemoved(t *testing.T) {
+	world, reader, streams := testRecordWalkStream(t, 20)
+	// the writer is the repo's admin, whose BASE may remove
+	world.config.repo.Admins = []*protocol.AclRepoAdminRow{{SidecarId: world.signer.sidecarId.Bytes()}}
+	world.nextFlags = uint32(protocol.EvsPushFlag_EVS_PUSH_BASE)
+	world.push(&evsTestChange{path: "e/0/0/3"})
+	testRecordWalkPush(world, 22)
+	fresh, err := NewRecordEvsStreams(&RecordEvsStreamsArgs{Client: reader.client, Store: newEvsTestStore(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, streams := range map[string]*RecordEvsStreams{"reads on": streams, "walks from the start": fresh} {
+		read := testRecordWalkRead(t, world, streams, 0)
+		if len(read) != 20 || slices.Contains(read, "3:entry 3") || !slices.Contains(read, "4:entry 4") || read[19] != "22:entry 22" {
+			t.Errorf("a device that %s reads %v", name, read)
+		}
+	}
+}

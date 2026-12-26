@@ -240,4 +240,19 @@ func TestScrubRedactedOriginalIsRefused(t *testing.T) {
 	if !allowed(holding) {
 		t.Error("refused the header of an erased entry")
 	}
+
+	// a value the person has not answered for stands in the entry as written, so its opening waits for them to keep it
+	token := testScrubToken("ghp_", testScrubAlnum, 36, 117)
+	asked, _ := redactor.RedactKind(RecordKindSessionEntry, []byte("push with "+token))
+	if string(asked) != "push with "+token {
+		t.Fatalf("sealed as %q", asked)
+	}
+	waiting := seal(string(asked))
+	if allowed(waiting) {
+		t.Error("opened an original with a value nobody answered for")
+	}
+	testAnswerAll(t, list, RedactionAnswerKeep)
+	if !allowed(waiting) {
+		t.Error("refused an original with a value the person kept")
+	}
 }

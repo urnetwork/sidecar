@@ -360,6 +360,26 @@ func TestThreadContainerDropWaitsForTheEnclave(t *testing.T) {
 	}
 }
 
+// A holder whose name nobody knows still holds the work: the drop waits for it, named as what it is.
+func TestThreadContainerDropWaitsForAHolderWithoutAName(t *testing.T) {
+	world := newTestThreadEnclave(t)
+	filed := world.file(t, "unmerged:fix-cache")
+	world.away = true
+	nameless := func(ctx context.Context, holder Id) *threadContainerFiles {
+		files := world.files(ctx, holder)
+		if files != nil {
+			files.name = ""
+		}
+		return files
+	}
+	work := &world.device.threads.work
+	work.container, work.drops.container = nameless, nameless
+	world.decide(t, filed, ThreadDrop)
+	if waiting := world.thread(t, filed); waiting.State != ThreadStateOpen || waiting.DropMillis == 0 || waiting.Next != "Drop waits for the device that holds the work" {
+		t.Fatalf("waiting as %+v", waiting)
+	}
+}
+
 // Another of the person's devices neither carries the drop out nor restores from this device's archive.
 func TestThreadContainerDropIsItsOwnDevices(t *testing.T) {
 	world := newTestThreadEnclave(t)

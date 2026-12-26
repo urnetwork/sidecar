@@ -44,3 +44,32 @@ func (self *ConnectDeviceForTest) AdmitVersionlessForTest(admitted bool) {
 func (self *ConnectDeviceForTest) AwaitVersionlessForTest(await func(ctx context.Context, timeout time.Duration) (bool, error)) {
 	self.repos.awaitVersionless = await
 }
+
+// Another device of the person's is making a repo of theirs: this device's first count reads of it find its key still on
+// its way, and the store's waits for it run on clock. Answers how many reads it has had.
+func (self *PlanDeviceForTest) HalfMadeRepoForTest(count int, clock Clock) (reads func() int) {
+	made, readCount := self.Device.world.world.newRepo(self.Device.world.Member), 0
+	self.Plans.connections.clock = clock
+	self.Device.repos.failReads(func(repoId Id) error {
+		if repoId != made {
+			return nil
+		}
+		if readCount += 1; readCount <= count {
+			return ErrGkmKeyMissing
+		}
+		return nil
+	})
+	return func() int { return readCount }
+}
+
+// Runs then once this device's next Leave has held the person's logins against what it showed them, before it ends them.
+func (self *PlanDeviceForTest) AfterLeaveCheckForTest(then func()) {
+	lifecycle := self.Device.Lifecycle().lifecycle
+	plans, askCount := lifecycle.leave.plans, 0
+	lifecycle.leave.plans = func() (*PlanEnd, error) {
+		if askCount += 1; askCount == 2 {
+			then()
+		}
+		return plans()
+	}
+}

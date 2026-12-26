@@ -236,6 +236,11 @@ func TestAConnectionReportLeavesARefusalStanding(t *testing.T) {
 			t.Fatalf("connected %t: lifecycle %+v", connected, sidecar.lifecycle)
 		}
 	}
+	// nor does the report of a store that failed under that generation's connection
+	sidecar.subprotocolStoreFailed(1)
+	if sidecar.lifecycle != refused {
+		t.Fatalf("after a store failure: lifecycle %+v", sidecar.lifecycle)
+	}
 }
 
 // A refused generation's client may connect again just as the refusal took it Offline. The refusal still ends it.

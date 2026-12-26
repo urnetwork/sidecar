@@ -118,9 +118,21 @@ func TestRegisterChildUsesAncestorRepo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// where a child's messages land is read from its ancestors' cards: its own, just written, names no repo
+	repos, reads := laptop.args.Repo, 0
+	laptop.args.Repo = func(repoId Id) AgentsRepoAccess {
+		repo := repos(repoId)
+		if repo == nil {
+			return nil
+		}
+		return &testCountedHistoryRepo{AgentsRepoAccess: repo, path: AgentCardPath("flaky"), count: &reads}
+	}
 	grandchild, err := laptop.Register(world.ctx, &AgentRegisterArgs{Name: "flaky", Parent: "tests", ChildOfHarness: true, Harness: "ur 1.0"})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if reads != 1 {
+		t.Errorf("the registration read its own card %d times", reads)
 	}
 	for _, registration := range []*AgentRegistration{child, grandchild} {
 		if registration.Card.AgentRepo != (Id{}) || registration.InboxRepoId != parent.Card.AgentRepo {

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"sync/atomic"
 	"testing"
 
@@ -159,6 +160,38 @@ func TestHarnessRemoteControlLaunchWatched(t *testing.T) {
 	}
 }
 
+// A person's launch on an enclave makes the member's agents repo first, which no enclave makes: with the repo refused
+// nothing is launched, and on their own device, which makes the repo itself, nothing is made here.
+func TestHarnessRemoteControlLaunchOpensTheRepoForAnEnclave(t *testing.T) {
+	core, devices, name, _, _ := testHarnessRemoteControl(t)
+	host := newHarnessTestWorld(t, nil, nil, &HarnessArgs{OpenRuns: testHarnessOpenRuns(t)})
+	devices.server.target = host.harness
+	cards := newTestAgentCardsWorld(t)
+	testAddComputeEntries(core, testAreasEntry(agentsComponentName, cards.client(cards.laptop)))
+	view, err := core.OpenHarnessManagement(t.Context(), name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer view.Close()
+	launch := func() error {
+		_, err := view.Launch(t.Context(), &HarnessAgentSpec{Name: "builder", Model: harnessTestModel, Instructions: "Stand by."})
+		return err
+	}
+	if err := launch(); err != nil || len(cards.created) != 0 {
+		t.Fatalf("a launch on a device: %v, %d repos made", err, len(cards.created))
+	}
+	view.host.name = "enclave:build"
+	refused := errors.New("no room for a repo")
+	cards.createRefusals = map[Id]error{cards.laptop: refused}
+	if err := launch(); !errors.Is(err, refused) || len(host.harness.Agents()) != 1 {
+		t.Fatalf("a launch with no agents repo: %v, %d agents on the host", err, len(host.harness.Agents()))
+	}
+	cards.createRefusals = nil
+	if err := launch(); err != nil || len(host.harness.Agents()) != 2 || !slices.Equal(cards.created, []protocol.RepoKind{protocol.RepoKind_REPO_KIND_AGENTS}) {
+		t.Fatalf("a launch on an enclave: %v, repos made %v", err, cards.created)
+	}
+}
+
 // DUE-21 and DUE-24. A surface that manages a host launches an agent there and
 // attaches to its session once the agent has answered its first prompt.
 func TestHarnessRemoteControlAttachLaunched(t *testing.T) {
@@ -250,6 +283,34 @@ func TestHarnessRemoteControlLinkFollowsConfig(t *testing.T) {
 	}
 	if placed.current(t.Context()) {
 		t.Fatal("a child goes on on a host with no live key")
+	}
+}
+
+// A configuration that arrives while a host's list is read refuses that list, though it takes no host away. The host
+// that was asked for is then found under the new one.
+func TestHarnessRemoteTargetsFollowAConfigMidRead(t *testing.T) {
+	core, net := testRemoteHarnessController(t)
+	core.settings, core.networkId = DefaultSidecarSettings(), &net.networkId
+	desktop := net.admitRemoteHarnessDevice("desktop")
+	net.registerRemoteHarnessKey(desktop, "desktop ssh", bridge.KeyPurpose_KEY_PURPOSE_SSH)
+	probes := 0
+	detach, err := core.InstallRemoteHarnessHost(RemoteHarnessHost{
+		Observe: func(context.Context, RemoteHarnessTarget) (*RemoteHarnessObservation, error) {
+			probes += 1
+			if probes == 1 {
+				net.admitRemoteHarnessDevice("tablet")
+			}
+			return &RemoteHarnessObservation{Allowed: true, Answered: true}, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer detach()
+	name := "device:" + desktop.sidecarId.String()
+	_, targets, _, err := core.remoteHarnessTargets(t.Context(), name)
+	if err != nil || probes != 2 || targets[name].DeviceId != desktop.sidecarId || !targets[name].currentScope() {
+		t.Fatalf("a tablet that joined during the read left %d targets after %d probes: %v", len(targets), probes, err)
 	}
 }
 

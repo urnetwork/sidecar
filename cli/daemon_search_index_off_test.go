@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -46,7 +47,8 @@ func TestDaemonSearchNamedRepoScansGrantedFileWithIndexOff(t *testing.T) {
 	if err != nil || refId == (sidecar.Id{}) {
 		t.Fatalf("main ref in repo %s: %s, %v", repoId, refId, err)
 	}
-	readerRepo := testDaemonGitReader(t, world, engines, writer, reader, repoId).Repo(repoId)
+	readerEvs := testDaemonGitReader(t, world, engines, writer, reader, repoId)
+	readerRepo := readerEvs.Repo(repoId)
 	listing, err := readerRepo.List(world.ctx, &sidecar.EvsReadArgs{RefName: sidecar.EvsMainRefName, Fresh: true})
 	if err != nil || listing == nil || listing.RefId != refId || listing.HeadVersion != commit.Version ||
 		!slices.ContainsFunc(listing.Entries, func(entry *sidecar.EvsListEntry) bool { return string(entry.Name) == path }) {
@@ -92,6 +94,27 @@ func TestDaemonSearchNamedRepoScansGrantedFileWithIndexOff(t *testing.T) {
 		t.Fatalf("indexed query returned %d hits, want the written file", len(indexed.Hits))
 	}
 	docKey := checkDaemonSearchFileHit(t, indexed.Hits[0], network, repoId, refId, path, commit.PathVersion)
+
+	// `ur evs index <repo> status` says how far each ref is searchable, a line under its root
+	methods := urEvsIndexMethods(&testUrEvsTarget{client: readerEvs})
+	statusOf := slices.IndexFunc(methods, func(method *sidecar.DaemonMethod) bool { return method.Name == urMethodEvsIndexStatus })
+	if statusOf < 0 {
+		t.Fatal("the daemon serves no index status")
+	}
+	encoded, err := json.Marshal(&urEvsIndexParams{RepoId: repoId.String()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	shown, err := methods[statusOf].Handler(world.ctx, &sidecar.DaemonCall{Params: encoded})
+	if err != nil {
+		t.Fatal(err)
+	}
+	covered := "  ref " + refId.String() + ": searchable through version "
+	if lines := shown.(*urEvsRepoReply).Lines; !slices.ContainsFunc(lines, func(line string) bool {
+		return strings.HasPrefix(line, covered) && strings.HasSuffix(line, ", 0 change(s) not yet searchable")
+	}) {
+		t.Fatalf("the status of a searched repo does not say how far it is searchable: %q", lines)
+	}
 
 	off, err := writerRepo.IndexSettings(world.ctx, &sidecar.EvsIndexSettingsArgs{Action: sidecar.EvsIndexOff})
 	if err != nil || off == nil || len(off.Roots) != 1 || off.Roots[0] == nil {

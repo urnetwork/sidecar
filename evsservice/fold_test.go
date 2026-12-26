@@ -630,6 +630,59 @@ func TestAPageOutTheBudgetRefusesIsFinishedOffTheReplyPath(t *testing.T) {
 	}
 }
 
+// A process that keeps as many refs as it may forgets none whose fold or page-out waits for budget off the reply path.
+// Forgotten, the ref's next commit would start the same work a second time, and ask the budget again.
+func TestAFullMapKeepsTheRefWhoseWorkWaitsOffTheReplyPath(t *testing.T) {
+	files := []sidecar.EvsTokenPath{worldPath("a"), worldPath("b"), worldPath("c")}
+	for _, tc := range []struct {
+		name  string
+		start func(world *evsWorld) func()
+	}{
+		{name: "a path epoch's fold", start: func(world *evsWorld) func() {
+			for version := uint64(1); version <= 10; version += 1 {
+				world.push(world.nextWrite(files[version%3]))
+			}
+			return func() {
+				readAt := world.clock.Now()
+				if _, err := world.folder.FoldAll(world.ctx, world.foldCluster, world.repoId, world.refId, world.head, readAt, readAt.Add(5*time.Second)); !errors.Is(err, ErrEvsFoldDeferred) {
+					t.Fatalf("a fold with no budget: %v", err)
+				}
+			}
+		}},
+		{name: "a page-out", start: func(world *evsWorld) func() {
+			push := func() {
+				if _, err := world.commit(world.pageOutStep(), world.nextWrite(files[world.head.Version()%3])); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for world.head.Version() < EvsWindowPageOutEntryCount {
+				push()
+			}
+			return push
+		}},
+	} {
+		func() {
+			world := newEvsWorld(t)
+			world.folder.settings.FoldRefStateCount = 1
+			work := tc.start(world)
+			budget := newGatedBudget(world.host.Budget)
+			world.folder.budget = budget
+			_, finished := world.folder.BackgroundFolds()
+			work()
+			awaitClosed(t, budget.waiting, tc.name+" in P2's queue")
+
+			world.folder.NoteCommit("meta-1", world.repoId, testId("another ref"), &protocol.EvsHead{Version: 1})
+			tries := budget.tries()
+			work()
+			if asked := budget.tries() - tries; asked != 0 {
+				t.Errorf("%s: %d writes asked for beside the one that waits, once another ref came", tc.name, asked)
+			}
+			budget.open()
+			awaitClosed(t, finished, tc.name+" off the reply path")
+		}()
+	}
+}
+
 // FS-58: folds blocked until the window reaches 255, when the next push gets 429 FOLD_BEHIND with retry_after_ms and
 // commits nothing; released, each push pages one page out until the window is back under 127.
 func TestFoldsBlockedUntilTheWindowReaches255ThenReleased(t *testing.T) {
@@ -1326,6 +1379,33 @@ func TestFolderEndTakesItsIdleWaits(t *testing.T) {
 	if pending := clock.PendingTimers(); len(pending) != 0 {
 		t.Errorf("%d waits outlive the folder", len(pending))
 	}
+	// a wait that came due as the folder ended, beside a fold still under way, begins no other
+	ref := foldRef{repoId: world.repoId, refId: world.refId}
+	func() {
+		folder.stateLock.Lock()
+		defer folder.stateLock.Unlock()
+		folder.refStates[ref].running = true
+	}()
+	folder.ctx = &onceLiveContext{Context: t.Context()}
+	folder.runIdleFold(ref)
+	if pending := clock.PendingTimers(); len(pending) != 0 {
+		t.Errorf("a wait due as the folder ended left %d more", len(pending))
+	}
+}
+
+// A context that ends right after it was first asked.
+type onceLiveContext struct {
+	context.Context
+	asked bool
+}
+
+// Nil the first time, then its end.
+func (self *onceLiveContext) Err() error {
+	if !self.asked {
+		self.asked = true
+		return nil
+	}
+	return context.Canceled
 }
 
 // A clock that tells when the one AfterFunc set on it is stopped.

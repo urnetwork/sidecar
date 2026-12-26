@@ -774,3 +774,35 @@ func TestSidecarForegroundFillReadRequiresItsOriginalGenerationAndAuthority(t *t
 		t.Fatalf("the former generation could publish under an open grant: %v", err)
 	}
 }
+
+// The follower that a member replica opens may begin a Genesis where its host may: an app's, which is a device client's
+// child, for its network or its own island, and a full member page's for its own browser's island. No other's may.
+func TestMemberReplicaFollowerBeginsItsHostsGenesis(t *testing.T) {
+	for _, host := range []struct{ child, page bool }{{}, {child: true}, {page: true}} {
+		synctest.Test(t, func(t *testing.T) {
+			instance, enrollment := newTestEnrolledInstance(t)
+			anchor := [32]byte{1}
+			if err := persistSidecarAnchor(enrollment.secrets, &SidecarAnchor{GenesisSha256: anchor[:], Source: SidecarAnchorInvite}); err != nil {
+				t.Fatal(err)
+			}
+			policy := SidecarForegroundSettings{ForegroundOnly: true, InitiallyPaused: true}
+			local, _, _ := openForegroundTestInstance(t, instance, &enrollment.networkId, policy)
+			awaitSidecarStatus(t, local, atStatus(SidecarStateOffline, 1))
+			record, ok := local.networkRecordOf(enrollment.networkId)
+			if !ok {
+				t.Fatal("the device has no network record")
+			}
+			record.Child = host.child
+			if err := instance.RecordNetwork(record); err != nil {
+				t.Fatal(err)
+			}
+			replica, err := local.openMemberReplicaWithPageWriter(t.Context(), false, host.page)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if args := replica.follower.args; args.BootstrapFirstOwner != host.child || args.BootstrapOwnIsland != host.page {
+				t.Errorf("%+v: its follower may begin the network's Genesis %t, its own island's %t", host, args.BootstrapFirstOwner, args.BootstrapOwnIsland)
+			}
+		})
+	}
+}

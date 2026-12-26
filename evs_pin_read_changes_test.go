@@ -138,11 +138,14 @@ func TestEvsReadRecordsRaisedBesideTheWholeFile(t *testing.T) {
 
 	settings.HeadReadChangeCount = 0
 	before := world.store.directoryCommits["read-changes"]
-	want["mail/04"] = 30
-	if err := world.raise("mail/04", 30); err != nil {
-		t.Fatal(err)
+	// the change file left from before holds mail/03 at its older version, and is not laid over what is written after it
+	for _, path := range []string{"mail/04", "mail/03"} {
+		want[path] = 30
+		if err := world.raise(path, 30); err != nil {
+			t.Fatal(err)
+		}
+		world.check("with no change file, "+path, want)
 	}
-	world.check("with no change file", want)
 	if changes := world.store.directoryCommits["read-changes"]; changes != before {
 		t.Errorf("%d writes of the changes with none kept", changes-before)
 	}

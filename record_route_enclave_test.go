@@ -6,6 +6,7 @@ package sidecar
 import (
 	"crypto/sha256"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -203,6 +204,41 @@ func TestAgentsEnclaveDisclosesNothingOfItsSponsorsVault(t *testing.T) {
 		}
 		if routes, err := writerOf(net.sponsorDevice.sidecarId).routesOf(draft); err != nil || !routes.vaultEntry || routes.vault.logId != vaultId {
 			t.Errorf("%s: the sponsor's file receipt goes to %+v, %v", phase.name, routes, err)
+		}
+	}
+}
+
+// The enclave's daemon claims a session in its sponsor's vault, where it then records the run, and takes in no deposits
+// there: those stay the owner's devices' to ingest.
+func TestAnAgentsEnclaveClaimsItsSessionsInItsSponsorsVault(t *testing.T) {
+	net := newTestEnclaveNet(t)
+	vaultId, runner := net.sponsorVaultRunner(true)
+	state := net.log.State()
+	auth := newConfigRecordAuth(state, time.UnixMilli(state.TimeMs()))
+	for _, device := range []struct {
+		name    string
+		id      Id
+		ingests []Id
+	}{{name: "the enclave", id: runner.sidecarId, ingests: []Id{}}, {name: "its sponsor's device", id: net.sponsorDevice.sidecarId, ingests: []Id{vaultId}}} {
+		local := newSearchTestSidecar(t, nil)
+		running := local.sidecar
+		if _, err := local.instance.createKeychain(net.networkId); err != nil {
+			t.Fatal(err)
+		}
+		running.networkId = &net.networkId
+		running.identity = &SidecarIdentity{NetworkId: net.networkId, SidecarId: device.id, ClientId: NewId(), Generation: 1}
+		evs := &EvsClient{args: &EvsClientArgs{NetworkId: net.networkId, Identity: func() *SidecarIdentity { return running.identity }}, http: &evsHttp{}}
+		running.leg = &sidecarConnectLeg{sidecar: running, components: []SidecarComponent{&EvsComponent{client: evs}}}
+		record, err := running.Record()
+		if err != nil {
+			t.Fatal(err)
+		}
+		record.Bind(RecordStreamsUnavailable{}, func() RecordAuthView { return auth })
+		if vault, err := running.sessionClaimVault(); err != nil || vault.repo.RepoId() != vaultId || !vault.current(true) {
+			t.Errorf("%s may write no claim in the vault: %v", device.name, err)
+		}
+		if logIds := record.ingestedLogs(auth); !slices.Equal(logIds, device.ingests) {
+			t.Errorf("%s ingests %v, want %v", device.name, logIds, device.ingests)
 		}
 	}
 }

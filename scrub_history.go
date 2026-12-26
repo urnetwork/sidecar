@@ -35,9 +35,11 @@ func (self *SidecarRecord) exportRedactor(given *Redactor) *Redactor {
 	return nil
 }
 
-// Whether this device's list leaves body as it is. An opening is exact, so
-// one the list would mask cannot be sent. A host without a list has none to
-// apply, and one that cannot be read refuses.
+// Whether this device's list leaves body as it is for a reader outside. An
+// opening is exact, so one the list would mask cannot be sent, and neither
+// can one that holds a value the person has not answered for: like a shared
+// write, it takes what they kept alone (DESIGN-COMPUTE §37.21). A host without
+// a list has none to apply, and one that cannot be read refuses.
 func (self *SidecarRecord) redactionAllows(kind RecordKind, body []byte) bool {
 	redactor := self.exportRedactor(nil)
 	if redactor == nil {
@@ -47,7 +49,9 @@ func (self *SidecarRecord) redactionAllows(kind RecordKind, body []byte) bool {
 	if list == nil {
 		return true
 	}
-	_, count, err := (scrubHistory{RedactionList: list}).projectHistoryFields(kind, body)
+	// a match in what the redactor sealed waits for an answer, on this device's list or on another's
+	_, sealed := recordRedactedKind(kind)
+	_, count, err := (scrubHistory{RedactionList: list, asked: true, keptOnly: sealed}).projectHistoryFields(kind, body)
 	return err == nil && count == 0
 }
 
@@ -58,6 +62,8 @@ type scrubHistory struct {
 	preview bool
 	// Memory can retain a candidate only after an explicit Keep.
 	keptOnly bool
+	// Masks a listed value nobody answered for beside those the person redacted.
+	asked bool
 	// Only a local owner preview collects affected repository identifiers.
 	fileNames map[Id]bool
 	// An authorized background pass inspects these same decoded fields
@@ -107,7 +113,8 @@ func (self scrubHistory) projectHistoryWithLock(text []byte) ([]byte, int) {
 			if candidate.class != ScrubClassAlways && entry != nil && entry.Class != ScrubClassAlways && entry.State == RedactionStateKept {
 				continue
 			}
-		} else if (self.preview || candidate.class != ScrubClassAlways) && (entry == nil || entry.State != RedactionStateRedact) {
+		} else if (self.preview || candidate.class != ScrubClassAlways) && (entry == nil ||
+			entry.State != RedactionStateRedact && !(self.asked && entry.State == RedactionStateAsked)) {
 			continue
 		}
 		rule := candidate.rule

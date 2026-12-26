@@ -7,7 +7,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -18,8 +17,6 @@ type testUrEnclaveRelease struct {
 	list  sidecar.HarnessReleaseList
 	reads atomic.Int32
 	filed atomic.Bool
-	// Closed once the person has approved the release, nil where they approve at once.
-	approved chan struct{}
 }
 
 // Other networks have no access to the inventory.
@@ -46,13 +43,6 @@ func (self *testUrEnclaveRelease) Release(ctx context.Context, list *sidecar.Har
 		return sidecar.ErrSidecarGateDenied
 	}
 	self.filed.Store(true)
-	if self.approved != nil {
-		select {
-		case <-self.approved:
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-	}
 	return nil
 }
 
@@ -60,7 +50,7 @@ func (self *testUrEnclaveRelease) Release(ctx context.Context, list *sidecar.Har
 func TestUrEnclaveReleaseWaitsForItsPerson(t *testing.T) {
 	held := &sidecar.HarnessHeldVersion{HarnessHoldVersion: sidecar.HarnessHoldVersion{RepoId: sidecar.NewId(), Path: "notes/plan.md", Version: 3},
 		PushId: sidecar.NewId(), WriterId: sidecar.NewId(), AgentId: sidecar.NewId(), RunId: sidecar.NewId(), Tainted: true, ProvenanceKnown: true, Attributed: true}
-	target := &testUrEnclaveRelease{approved: make(chan struct{})}
+	target := &testUrEnclaveRelease{}
 	target.id = sidecar.NewId()
 	held.Ref = held.HarnessHoldVersion.Ref()
 	target.list = sidecar.HarnessReleaseList{Name: "studio", EnclaveId: target.id, GuestId: sidecar.NewId(), Incarnation: 6,
@@ -72,13 +62,14 @@ func TestUrEnclaveReleaseWaitsForItsPerson(t *testing.T) {
 	}
 	daemon := startTestControlDaemon(t, target, nil)
 	cli, output, stderr := newTestUrCli(daemon.socketPath)
-	cli.settings.CallTimeout = 2 * time.Second
-	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"y"}}, nil }
-	approving := time.AfterFunc(3*time.Second, func() { close(target.approved) })
-	defer approving.Stop()
+	cli.openTty = func() (urTty, error) {
+		// from the answer on, the time a request may take has passed before the daemon hears of the release
+		lapseTestUrCallTimeout(t, cli)
+		return &testTty{lines: []string{"y"}}, nil
+	}
 	if code := cli.main(t.Context(), []string{"ur", "enclave", "release", "studio", held.Ref, "--network=work"}); code != urExitOk ||
 		!strings.Contains(output.String(), "Release submitted") {
-		t.Fatalf("a release approved after three seconds ended with %d: %s%s", code, output.String(), stderr.String())
+		t.Fatalf("a release approved later than a request may take ended with %d: %s%s", code, output.String(), stderr.String())
 	}
 }
 

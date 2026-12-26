@@ -88,3 +88,33 @@ func TestHarnessRubricMentorGradesRepairedResult(t *testing.T) {
 		t.Fatalf("%d calls were made, want one grade of each result by the mentor", len(requests))
 	}
 }
+
+// BOT-12. A paired mentor that grades by criteria is asked below its grade how the work was done, which the memory's
+// entry of a passed result says.
+func TestHarnessRubricMentorSaysHowForTheMemory(t *testing.T) {
+	router := newHarnessScriptedRouter(t, testInferRemoteEntry("engy", "glm-5.2", ComputeLabelA1, InferEffortHigh), testInferRemoteEntry("engy", "mentor", ComputeLabelA1, InferEffortHigh))
+	world := newHarnessTestWorld(t, router, nil, nil)
+	agent := world.agent(t, &HarnessAgentSpec{Mentor: "engy-mentor-high"}).(*harnessAgent)
+	log := harnessCollect(t, agent)
+	router.script(harnessTextCall("Ready."), harnessTextCall("PASS"))
+	if err := agent.Prompt(t.Context(), "Say when you are ready.", nil); err != nil {
+		t.Fatal(err)
+	}
+	log.until(t, HarnessEventAgentSettled)
+	// the grade below is of a new item, in a run whose person keeps a memory
+	agent.stateLock.Lock()
+	agent.mentor.consults, agent.mentor.delivered, agent.mentor.changed = 0, false, false
+	agent.stateLock.Unlock()
+	agent.memory.vault = NewId()
+	const approach = "Read plan.md first.\nThen wrote the columns in its order."
+	router.script(harnessTextCall(testRubricAnswer("name,plan", "columns in the requested order", true) + "\nHOW\n" + approach))
+	checks := agent.amplifier.checks
+	if got := agent.withGrade(t.Context(), checks, agent.grade(t.Context(), "name,plan", "name,plan", checks)); got.status != "passed" || agent.memory.approach != approach {
+		t.Fatalf("the grade is %+v, and the memory says the work was done by %q", got, agent.memory.approach)
+	}
+	requests := router.made()
+	asked := requests[len(requests)-1]
+	if text := asked.Messages[len(asked.Messages)-1].Text(); asked.Model != "engy-mentor-high" || !strings.Contains(text, harnessMemoryGradeAsk) {
+		t.Fatalf("%s was not asked how the work was done", asked.Model)
+	}
+}

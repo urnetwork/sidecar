@@ -5,8 +5,14 @@ package sidecar
 // A dial to a listener on a paired island.
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
 	"errors"
+	"net/http"
 	"testing"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The dialer of a device paired with the listener's island (§9.9's Pairing): it blinds under its own island's K_sock,
@@ -67,5 +73,59 @@ func TestSocketPairedTokenIsTheReachAnswersAlone(t *testing.T) {
 		} else if token != nil || !errors.Is(err, ErrSocketNoListener) {
 			t.Errorf("%s: %v", c.name, err)
 		}
+	}
+}
+
+// `ur share get` of a paired island's device goes by the token path that device's reach answer gives: under this
+// island's own K_sock the share's name finds nothing there, and the person reads that nobody shares it (WEB-5). One
+// that gives no reach has no listener, and no Find is made for it.
+func TestSocketShareDialAsksByThePairedDevicesReach(t *testing.T) {
+	instance, _, _ := enrolledInstance(t)
+	deviceId, peerId := NewId(), NewId()
+	device := newTestStorageSidecar(t, instance, deviceId)
+	device.setIdentity(nil, &SidecarIdentity{SidecarId: deviceId, NetworkId: testNetworkId})
+	device.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+	defer device.closeIslandPairings()
+
+	name := "share/" + testSocketShareToken
+	path, peerKey := bytes.Repeat([]byte{7}, 2*socketTokenByteCount), []byte("the paired device's identity key")
+	away := false
+	deps := &device.islandPairings().deps
+	deps.admission = func(Id) islandPairingAdmission {
+		return islandPairingAdmission{standing: true, identityKeySha256: bridge.SigningKeyHash(peerKey)}
+	}
+	deps.candidates = func(context.Context) ([]*IslandPairingCandidate, error) {
+		return []*IslandPairingCandidate{{SidecarId: peerId, ClientId: NewId()}}, nil
+	}
+	deps.post = func(ctx context.Context, candidate *IslandPairingCandidate, request *IslandPairingRequest) (*islandPairingPosted, error) {
+		if away {
+			return nil, errors.New("the stream did not open")
+		}
+		reach := &PairReach{Sockets: []*PairReachSocket{{Name: name, TokenPaths: [][]byte{path}}}}
+		return &islandPairingPosted{answer: &IslandPairingAnswer{State: IslandPairingAnswerReach, Reach: reach}, identityPublicKey: peerKey}, nil
+	}
+
+	finds := []*SocketFindArgs{}
+	api, _ := newTestSocketsApi(t, &scriptedApiTransport{answer: func(request *http.Request, body []byte) (*http.Response, error) {
+		args := &SocketFindArgs{}
+		if err := json.Unmarshal(body, args); err != nil {
+			return nil, err
+		}
+		finds = append(finds, args)
+		return syntheticResponse(request, http.StatusOK, `{"error":{"code":"no_listener"}}`, nil), nil
+	}})
+	component := &SocketComponent{
+		host: device, networkId: testNetworkId, settings: DefaultSidecarSocketSettings(), clock: newTestSocketClock(), log: NewNoopLogger(),
+		registrar:  &socketRegistrar{state: &socketRegistrarState{ring: newTestSocketRing(t, "this island", "", 0)}},
+		generation: &socketGeneration{subprotocol: &Subprotocol{}, sidecarApi: api, identity: &SidecarIdentity{SidecarId: deviceId, NetworkId: testNetworkId}},
+		labels:     &SocketNetworkLabels{Label: "abcdefghij"}, policy: newTestSocketPolicy(5),
+	}
+	for _, away = range []bool{false, true} {
+		if _, err := component.dialShare(t.Context(), &SocketAddress{Name: name}, peerId); !errors.Is(err, ErrSocketNoListener) {
+			t.Fatalf("a paired device that is away %t: %v", away, err)
+		}
+	}
+	if len(finds) != 1 || !bytes.Equal(finds[0].NameToken, path) {
+		t.Fatalf("%d Finds, not one by the reach answer's token path", len(finds))
 	}
 }

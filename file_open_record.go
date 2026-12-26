@@ -59,7 +59,8 @@ func (self *Sidecar) fileRecorder() (*SidecarRecord, *Redactor, Id, error) {
 	return record, redactor, vault, nil
 }
 
-// A resolved path that would be redacted must not be recorded as a link.
+// A resolved path that would be redacted must not be recorded as a link. An exported copy's, kind 8, stands in a
+// disclosure, which takes no replacement, so there a value nobody answered for refuses it as well.
 func filePersonLink(revision *fileEditorVersion, kind uint32, redactor *Redactor) (*protocol.FileLink, error) {
 	if revision == nil || revision.link == nil || fileVersionToken(revision.link) != revision.token || revision.token == "" {
 		return nil, ErrFileVersionChanged
@@ -71,7 +72,7 @@ func filePersonLink(revision *fileEditorVersion, kind uint32, redactor *Redactor
 		return nil, ErrFileVersionChanged
 	}
 	for _, value := range []string{link.Path, link.Written} {
-		if _, matches := redactor.Redact([]byte(value)); len(matches) != 0 {
+		if _, matches := redactor.RedactAt(&RedactWhere{Masked: kind == 8}, []byte(value)); len(matches) != 0 {
 			return nil, errHarnessDesignNotAllowed
 		}
 	}
@@ -247,6 +248,13 @@ func (self *Sidecar) fileExportEnd(id, ticket string, destination *FileDestinati
 	return self.recordFileExport(editor, ticket, destination)
 }
 
+// Where a copy went as its disclosure names it. A disclosure takes no replacement, so a value nobody answered for is its
+// marker there.
+func fileDisclosureTarget(redactor *Redactor, target string) string {
+	label, _ := redactor.RedactKind(RecordKindDisclosure, []byte(strings.Join(strings.Fields(target), " ")))
+	return indexCutUtf8(string(label), DefaultRecordBodySettings().FileTargetByteCount)
+}
+
 // Files what the platform did with a copy. The caller holds the session.
 func (self *Sidecar) recordFileExport(editor *fileOpenSession, ticket string, destination *FileDestination) (*FileDestination, error) {
 	var told *FileDestination
@@ -259,8 +267,7 @@ func (self *Sidecar) recordFileExport(editor *fileOpenSession, ticket string, de
 			return ErrFileExportCanceled
 		}
 		kind := map[string]uint32{"share": 1, "folder": 2, "download": 3}[handoff.owed.Kind]
-		label, _ := redactor.Redact([]byte(strings.Join(strings.Fields(handoff.owed.Target), " ")))
-		target := indexCutUtf8(string(label), DefaultRecordBodySettings().FileTargetByteCount)
+		target := fileDisclosureTarget(redactor, handoff.owed.Target)
 		body := &protocol.DisclosureBody{Act: RecordDisclosureActFile, Destination: kind, Target: target, File: handoff.link}
 		draft := &RecordDraft{Kind: RecordKindDisclosure, Source: RecordSourceApprover, NoSession: true, LogId: &vault, Body: body}
 		// the exported link is the session's too, where the file was opened from one
