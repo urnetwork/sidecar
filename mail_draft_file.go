@@ -13,6 +13,7 @@
 //	bounds      MailDraftSettings.FileMaxCount files and FilesMaxByteCount together, which in base64 stay under the
 //	            deposit's own bound. A domain's own bound is the check's to say (MailClient.CheckSend)
 //	gone        with the draft: dropped, sent or erased. The component's sweep takes those of a draft that was never kept
+//	browser     a page holds them in memory alone, and they end with it (MailDraftSettings.FilesInMemory)
 //
 // No agent attaches one: a harness's send with files is refused, and a paired device's too, since its receiver has none
 // of this device's files.
@@ -81,7 +82,7 @@ func (self *MailClient) AttachDraftFile(ctx context.Context, draftId Id, name st
 	if _, err := self.draftMember(); err != nil {
 		return nil, err
 	}
-	held, err := self.store.List(mailDraftFilePrefix + draftId.String() + "/")
+	held, err := self.draftFiles.List(mailDraftFilePrefix + draftId.String() + "/")
 	if err != nil {
 		return nil, err
 	}
@@ -104,7 +105,7 @@ func (self *MailClient) AttachDraftFile(ctx context.Context, draftId Id, name st
 	}()
 	file := &MailDraftFile{Id: NewId()}
 	storeName := mailDraftFileName(draftId, file.Id)
-	writer, err := self.store.Create(storeName)
+	writer, err := self.draftFiles.Create(storeName)
 	if err != nil {
 		return nil, err
 	}
@@ -173,7 +174,7 @@ func (self *MailClient) DetachDraftFile(ctx context.Context, draftId Id, fileId 
 	if draftId == (Id{}) || fileId == (Id{}) {
 		return fmt.Errorf("%w: a draft's file has an id", ErrMailClientInvalid)
 	}
-	return self.store.Remove(mailDraftFileName(draftId, fileId))
+	return self.draftFiles.Remove(mailDraftFileName(draftId, fileId))
 }
 
 // Takes a draft and its files.
@@ -182,12 +183,12 @@ func (self *MailClient) removeDraft(draftId Id) error {
 	if err := self.store.Remove(mailDraftName(draftId)); err != nil {
 		return err
 	}
-	files, err := self.store.List(mailDraftFilePrefix + draftId.String() + "/")
+	files, err := self.draftFiles.List(mailDraftFilePrefix + draftId.String() + "/")
 	if err != nil {
 		return err
 	}
 	for _, file := range files {
-		if err := self.store.Remove(file.Name); err != nil {
+		if err := self.draftFiles.Remove(file.Name); err != nil {
 			return err
 		}
 	}
@@ -200,7 +201,7 @@ func (self *MailClient) removeDraft(draftId Id) error {
 // Takes the files that no kept draft names, which an app left behind as it closed, and none of a draft that this run
 // attached to.
 func (self *MailClient) sweepDraftFiles(drafts []*MailDraft) error {
-	files, err := self.store.List(mailDraftFilePrefix)
+	files, err := self.draftFiles.List(mailDraftFilePrefix)
 	if err != nil {
 		return err
 	}
@@ -236,7 +237,7 @@ func (self *MailClient) sweepDraftFiles(drafts []*MailDraft) error {
 		if attached {
 			continue
 		}
-		if err := self.store.Remove(file.Name); err != nil {
+		if err := self.draftFiles.Remove(file.Name); err != nil {
 			return err
 		}
 	}
@@ -357,7 +358,7 @@ func mailSendWriteFiles(out io.Writer, boundary string, files []*MailDraftFile, 
 // Opens a file attached to a draft, as mailSendWriteFiles reads it.
 func (self *MailClient) draftFileOpener(draftId Id) func(file *MailDraftFile) (io.ReadCloser, error) {
 	return func(file *MailDraftFile) (io.ReadCloser, error) {
-		return self.store.Open(mailDraftFileName(draftId, file.Id))
+		return self.draftFiles.Open(mailDraftFileName(draftId, file.Id))
 	}
 }
 

@@ -27,6 +27,10 @@ func init() {
 // (support_push_topic.go).
 func newSidecarSupportClient(sidecar *Sidecar) (*SupportClient, error) {
 	supportLog, _ := sidecar.settings.SupportLog.(*SupportLog)
+	if page, ok := sidecar.settings.SupportLog.(memberPageSupportWriter); ok {
+		// a page's: what it hands to components still only writes (support_log_member_page.go)
+		supportLog = page.ring
+	}
 	policy := &computePolicySupportSource{sidecar: sidecar}
 	client, err := NewSupportClient(&SupportClientArgs{
 		Host:     sidecar,
