@@ -185,6 +185,31 @@ func CutProgramReadFixture(t *testing.T, store *ProgramStore, cut func(), act fu
 	return done
 }
 
+// CutImportInstallationFixture proves the installation of the import at programId, which this device holds a receipt of,
+// and calls cut, a read of the vault that ends unfinished, as soon as the person's programs are read for it. It answers
+// whether it did, and why the installation is not proved.
+func CutImportInstallationFixture(t *testing.T, store *ProgramStore, programId Id, cut func()) (bool, error) {
+	t.Helper()
+	owner, done := newImportVaultOwner(t, store, &importVaultRooms{}), false
+	version, err := store.Get(t.Context(), programId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt, err := importReceiptFor(owner.member.LocalStore(), owner.networkId, owner.deviceId, owner.scope, version)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := receipt.save(ProgramSha256{1}, NewId()); err != nil {
+		t.Fatal(err)
+	}
+	defer besideImportVault(t, owner, importVaultMoved, func() bool { return !done }, func() { done = true; cut() })()
+	install, err := owner.installation(t.Context(), version.EntryId, Id{}, ProgramSha256{})
+	if err == nil && (install.receipt.installedEntryId != version.EntryId || len(install.enclaveIds) != 1) {
+		t.Errorf("the installation: %+v", install)
+	}
+	return done, err
+}
+
 // CheckImportRecoveryFixture takes up what was left on store's own device, where one room's record does not read.
 func CheckImportRecoveryFixture(t *testing.T, store *ProgramStore) {
 	t.Helper()

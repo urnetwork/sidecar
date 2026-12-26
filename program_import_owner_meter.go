@@ -112,15 +112,17 @@ func (self *programImportOwner) installation(ctx context.Context, entryId, encla
 	if selected == nil {
 		return nil, ErrProgramImportChanged
 	}
-	proof := &programDefinitionView{}
-	history, complete, err := self.store.readProgramHistory(ctx, self.scope.vaultId, nil, proof)
-	if err != nil || !complete || proof.log == nil {
+	// The record's place alone: view proved the history whole, and a read of the vault cut off since then moves nothing.
+	moved := false
+	if err := self.store.record.Reader().viewSynced(ctx, self.scope.vaultId, nil, func(log *recordReadLog) {
+		moved = log == nil || log.searchRevision != view.Cursor.revision
+	}); err != nil {
 		return nil, ErrProgramImportChanged
 	}
-	if proof.revision != view.Cursor.revision {
+	if moved {
 		return nil, importMoved("its record", nil)
 	}
-	v, ids, err := importLineage(history, selected.EntryId)
+	v, ids, err := importLineage(view.history, selected.EntryId)
 	if err != nil {
 		return nil, err
 	}

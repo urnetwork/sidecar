@@ -10,14 +10,24 @@ import (
 	"github.com/urnetwork/sidecar"
 )
 
+// A read of the vault on device that lists a push and then ends with its caller, which leaves the reader's log with it unread.
+func testReadCutOff(t *testing.T, device *testRecordDevice, record *sidecar.SidecarRecord, vaultId sidecar.Id) func() {
+	t.Helper()
+	device.tap.RecordStreams = &testScheduleCutOffs{testScheduleListings: &testScheduleListings{
+		RecordStreams: device.tap.RecordStreams, between: func(int) {},
+	}}
+	return func() {
+		if err := record.Reader().Sync(context.WithValue(t.Context(), testScheduleCutOffKey{}, true), vaultId); !errors.Is(err, context.Canceled) {
+			t.Errorf("the read cut off: %v", err)
+		}
+	}
+}
+
 // Another read of the vault that ends with its caller, between a write's own sync and its look at what that read, leaves
 // the reader's log with a push unread. Nothing in the vault is amiss, so a person's new program is not refused (§29.13).
 func TestProgramStorePutsPastAReadCutOff(t *testing.T) {
 	world := newTestRecordWorld(t)
 	device := world.device(true)
-	device.tap.RecordStreams = &testScheduleCutOffs{testScheduleListings: &testScheduleListings{
-		RecordStreams: device.tap.RecordStreams, between: func(int) {},
-	}}
 	record := device.open()
 	store := testOpenProgramStore(t, record)
 	testPutVaultProgram(t, store, testVaultProgram(), nil, sidecar.RecordSourceApprover)
@@ -27,11 +37,7 @@ func TestProgramStorePutsPastAReadCutOff(t *testing.T) {
 	program := testVaultProgram()
 	var ref *sidecar.RecordEntryRef
 	var err error
-	cut := sidecar.CutProgramReadFixture(t, store, func() {
-		if err := record.Reader().Sync(context.WithValue(t.Context(), testScheduleCutOffKey{}, true), world.vaultId); !errors.Is(err, context.Canceled) {
-			t.Errorf("the read cut off: %v", err)
-		}
-	}, func() {
+	cut := sidecar.CutProgramReadFixture(t, store, testReadCutOff(t, device, record, world.vaultId), func() {
 		ref, err = store.Put(t.Context(), &sidecar.ProgramPutArgs{Program: program, Source: sidecar.RecordSourceApprover, Confirmed: true})
 	})
 	if !cut || err != nil {
@@ -42,5 +48,69 @@ func TestProgramStorePutsPastAReadCutOff(t *testing.T) {
 	}
 	if version, err := store.Get(t.Context(), program.Id); err != nil || version.EntryId != ref.EntryId {
 		t.Errorf("the new program: %+v, %v", version, err)
+	}
+}
+
+// The details of a template's checks go by what each of its looks at the vault read itself: neither another read of the vault
+// that is cut off beside one, nor a new version of the program that arrives once the last has read it, makes a proved
+// history one that cannot be proved (§41.13).
+func TestProgramTemplateChecksReadPastAReadCutOff(t *testing.T) {
+	world, standing, _, request := templateService(t)
+	world.gate.approved = true
+	preview, err := standing.PreviewTemplate(t.Context(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.PreviewSha256 = preview.PreviewSha256
+	installed, err := standing.InstallTemplate(t.Context(), request, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var view *sidecar.ProgramTemplateChecksView
+	open := func() { view, err = world.standing.TemplateChecks(t.Context(), installed.Program) }
+	if open(); err != nil || view == nil || len(view.Rows) == 0 {
+		t.Fatalf("the check details: %+v, %v", view, err)
+	}
+	shown := view.EntryId
+	cut := sidecar.CutProgramReadFixture(t, world.store, testReadCutOff(t, world.device, world.record, world.records.vaultId), open)
+	if !cut || err != nil || view == nil || view.EntryId != shown {
+		t.Errorf("the check details beside a read cut off (%t): %+v, %v", cut, view, err)
+	}
+
+	writer := world.records.device(true).open()
+	other := testOpenProgramStore(t, writer)
+	const last = 2
+	reads := sidecar.CrossProgramReadsFixture(t, world.store, func(read int) bool { return read == last }, func() {
+		version, err := other.Get(t.Context(), installed.Program)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		version.Program.Favorite = !version.Program.Favorite
+		testPutVaultProgram(t, other, version.Program, &version.EntryId, sidecar.RecordSourceApprover)
+		if err := writer.Flush(t.Context()); err != nil {
+			t.Error(err)
+		}
+	}, open)
+	if reads < last || err != nil || view == nil || view.EntryId != shown {
+		t.Errorf("the check details, a new version after look %d of %d: %+v, %v", last, reads, view, err)
+	}
+	if open(); err != nil || view == nil || view.EntryId == shown {
+		t.Errorf("the check details once the new version is read: %+v, %v", view, err)
+	}
+}
+
+// Nor does one refuse what a person does with their import, whose installation is proved from its programs' own read (§43.13).
+func TestProgramImportInstallationReadsPastAReadCutOff(t *testing.T) {
+	world := newTestRecordWorld(t)
+	device := world.device(true)
+	record := device.open()
+	store := testOpenProgramStore(t, record)
+	id, _ := sidecar.InstallImportFixture(t, store)
+	if err := record.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if cut, err := sidecar.CutImportInstallationFixture(t, store, id, testReadCutOff(t, device, record, world.vaultId)); !cut || err != nil {
+		t.Errorf("the installation beside a read cut off (%t): %v", cut, err)
 	}
 }

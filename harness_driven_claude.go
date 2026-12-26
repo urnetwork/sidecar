@@ -11,6 +11,9 @@
 //	      turn's end
 //	mode  manual, so each call that needs approval is asked. A session in a mode that would decide by itself is ended
 //	none  what a subagent says stays inside the call that started it, though its prompts reach the person all the same
+//	own   nothing on its lines names the message a turn is for. Its turns come one after another, and a result lists the
+//	      model's messages its turn began, so a turn of its own whose first began before the person's message went out is
+//	      told apart to its end. One that begins after that is not
 package sidecar
 
 import (
@@ -41,6 +44,8 @@ type harnessClaudeLink struct {
 	streamed map[string]bool
 	source   string
 	shown    bool
+	// the model's message that began while no message of the person's was being worked on, "" once its turn ended
+	strayId string
 }
 
 // A link to driven with no request waiting.
@@ -63,6 +68,8 @@ type harnessClaudeEvent struct {
 	IsError         bool                  `json:"is_error"`
 	Result          string                `json:"result"`
 	Errors          []string              `json:"errors"`
+	// Of a result: the model's messages its turn began.
+	BegunMessageIds []string `json:"begun_message_ids"`
 }
 
 // A control request of its own.
@@ -267,7 +274,11 @@ func (self *harnessClaudeLink) receive(line []byte) error {
 		}
 		return nil
 	case "result":
-		self.finished(event)
+		stray := self.strayId != "" && slices.Contains(event.BegunMessageIds, self.strayId)
+		self.strayId = ""
+		if !stray {
+			self.finished(event)
+		}
 		return nil
 	}
 	turn := self.current()
@@ -277,11 +288,16 @@ func (self *harnessClaudeLink) receive(line []byte) error {
 	if turn == nil {
 		if event.Type == "stream_event" && event.Event != nil && event.Event.Type == "message_start" {
 			// a turn nobody's message started spends without the person knowing, and has nobody to answer to
+			self.strayId = event.Event.Message.Id
 			self.answer(func() error {
 				self.stop()
 				return nil
 			})
 		}
+		return nil
+	}
+	if self.strayId != "" {
+		// it goes on until it is stopped, and the person's message waits for that
 		return nil
 	}
 	switch {
@@ -312,7 +328,7 @@ func (self *harnessClaudeLink) answered(response *harnessClaudeResponse) {
 	}
 }
 
-// The model's text as it comes. Only the reader's goroutine uses source and streamed.
+// The model's text as it comes. Only the reader's goroutine uses source, streamed and strayId.
 func (self *harnessClaudeLink) stream(turn *harnessDrivenTurn, event *harnessClaudeStream) {
 	switch event.Type {
 	case "message_start":
@@ -392,7 +408,7 @@ func (self *harnessClaudeLink) asked(event *harnessClaudeEvent) {
 	}
 	turn := self.current()
 	switch {
-	case turn == nil:
+	case turn == nil || self.strayId != "":
 		self.answer(func() error {
 			return decide(false, nil, "No message is being worked on, so nobody was asked and it was denied.")
 		})
