@@ -1561,7 +1561,10 @@ storage     one IndexedDB database per person of a network, urnetwork-sidecar-v1
             instance row's Web Lock covers everything a Worker writes (owner decision 217); a database that an
             earlier build named by the network alone, urnetwork-sidecar-v1-<network_id>, opens only for the
             member whom its own stored client token names, and stays closed and unchanged for anyone else;
-            same-site with ur.io, so not partitioned in first-party use (§22.9's reload test checks it);
+            same-site with ur.io, so first-party there and kept (§22.9's reload test checks it); Safari also
+            keeps it apart by the page's origin, so a window of the key origin's own finds none of it, reads no
+            storage and only shows what the frame draws in it (below), and a second page origin would be a
+            second browser device; in a frame its indexedDB.databases() lists nothing, so nothing asks that;
             the search cache is its own IndexedDB store, written only by the lock holder (D-SDK-24); a browser
             clears an origin's storage bucket in its entirety (https://storage.spec.whatwg.org/, §7), every
             network's keychain, MLS state and token with the cache: under storage pressure unless the bucket is
