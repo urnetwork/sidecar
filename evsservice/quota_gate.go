@@ -21,8 +21,9 @@
 //   - ChargeDropUpload, a ?drop=1 upload at the limit or while spent, the newest version a drop writes again: the
 //     network's own daily allowance, evs_drop_upload_bytes_per_day, counted on {sq_<network_id>}, a refusal 429 with
 //     retry_after_ms to the next 00:00 UTC. A person whose storage is full makes room by deleting old versions, and
-//     that must not need room first. Only a DROP push may name such an upload there: any other push naming a new
-//     segment is refused at 5c as always, and GC takes an upload no push names.
+//     that must not need room first. Only a DROP push may name such an upload there, and only while its uploads are no
+//     larger than the versions it writes again (QuotaPush.DropGrows): any other push naming a new segment is refused
+//     at 5c as always, and GC takes an upload no push names.
 //   - CheckRead, a read by a spent network (quota_read_gate.go): its own repos at evs_unpaid_read_rate, another
 //     network's not at all. A storage limit never touches a read.
 //
@@ -108,6 +109,8 @@ type QuotaPush struct {
 	// A push to a DEPOSIT ref in a MAILBOX repo, or in a general repo whose projected inbox is GROUP or ADMIN
 	// (QuotaMailRepo): what a lapse's grace takes up to the paid limit. A vault or record deposit is never mail.
 	MailDeposit bool
+	// A DROP that uploads more than the versions it writes again held (check_drop.go's dropUploadsFit).
+	DropGrows bool
 }
 
 // Whether a repo of kind and projected inbox holds mail (§15.4): a MAILBOX, or a general repo whose inbox is GROUP or
@@ -324,14 +327,14 @@ func (self *QuotaGate) CheckPush(push *QuotaPush) *sidecar.QuotaRefusal {
 		return quotaGraceMailRefusal(grace)
 	}
 	refusal := quotaRefusalForNetwork(overLimit, push.NetworkId)
-	if refusal == nil || !QuotaRefusesAtLimit(push) || quotaDropPush(push) {
+	if refusal == nil || !QuotaRefusesAtLimit(push) || quotaDropPush(push) && !push.DropGrows {
 		return nil
 	}
 	return refusal
 }
 
 // Whether the push is a drop or its cancel, whose uploads ChargeDropUpload has charged, or took as payload before the
-// network was full. Its other rules hold it to what a drop may write (check_drop.go).
+// network was full, and which passes at the limit while they are no larger than what it writes again (DropGrows).
 func quotaDropPush(push *QuotaPush) bool {
 	return push.Flags&uint32(protocol.EvsPushFlag_EVS_PUSH_DROP) != 0
 }
