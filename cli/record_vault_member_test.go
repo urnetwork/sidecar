@@ -538,7 +538,7 @@ func (self *testMemberVaultWorld) lookForChat(running *sidecar.Sidecar, runId si
 	}
 	for i, node := range page.Nodes {
 		if node.Invalid != "" || !strings.Contains(string(node.Item), texts[i]) {
-			return fmt.Errorf("node %d: %s %q", i, node.Item, node.Invalid)
+			return fmt.Errorf("node %d, %s: %s %q", i, node.State, node.Item, node.Invalid)
 		}
 	}
 	return nil
