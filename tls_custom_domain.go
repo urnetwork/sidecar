@@ -565,7 +565,8 @@ func (self *TlsCustomDomainOrderer) localKeyFile(domain string) ([]byte, error) 
 // The account's key from the key file this desktop reads, from the account's repo or its local copy, checked
 // against the row (17.2.3); the local copy is replaced after each read that passes. The copy goes first where it holds
 // the next key the row records and no repo's file does: a repo put back to a day before the change still holds the
-// current key, and the CA may take the next one alone by now, which nothing else on our side holds.
+// current key, and the CA may take the next one alone by now, which nothing else on our side holds. Of the two repos of a
+// change that moves the key, the one it goes to is read first where its file alone holds the next key.
 func (self *TlsCustomDomainOrderer) accountKey(ctx context.Context, account *TlsCustomAccount) (*TlsCustomKeyFile, *ecdsa.PrivateKey, uint64, error) {
 	candidates := [][]byte{}
 	// what the repo the row names holds
@@ -583,6 +584,9 @@ func (self *TlsCustomDomainOrderer) accountKey(ctx context.Context, account *Tls
 	}
 	holdsNext := func(data []byte) bool {
 		return 0 < len(account.NextKeyThumbprint) && tlsCustomKeyFileHolds(data, account, account.NextKeyThumbprint)
+	}
+	if len(candidates) == 2 && !holdsNext(candidates[0]) && holdsNext(candidates[1]) {
+		slices.Reverse(candidates)
 	}
 	// where this desktop's copy stands among them, past the last where it has none
 	copyIndex := len(candidates)
