@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The GCP adapter's API against sidecartest's FakeGcp (STORAGE-814 T66; FS-143, FS-144): what a create makes and that
 // it makes only that, a rerun finding what an earlier run made, and the stack's names. The world here is shared by the

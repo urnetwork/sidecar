@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The end of a page's Google sign-in against FakeGcp, where one revocation ends every token of the account: it comes as
 // soon as nothing needs the token, and never while a setup beside it still runs.

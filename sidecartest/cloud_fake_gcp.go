@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && (!js || sidecar_page) && !ios_extension
 
 // A fake of the Google Cloud REST APIs the wizard's GCP adapter calls (§22.4, owner decision 817, STORAGE-814 T66):
 // one project in memory on the test's clock, reached through Transport, or MtlsTransport for the STS's mTLS endpoint,

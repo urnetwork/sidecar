@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // ur.io's sign-in at Google against FakeGcp: the token comes in the fragment of the page that Google goes back to, with no
 // code and no client's secret, and nothing in the redirect but this sign-in's own answer is taken.

@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The bridge the GCP adapter's tests of package sidecar_test reach its API through (STORAGE-814 T66): they need
 // sidecartest's FakeGcp, and sidecartest imports this package, so they cannot be this package's own tests. Each method
