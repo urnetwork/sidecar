@@ -567,8 +567,8 @@ func (self *harnessSessionLease) verify(ctx context.Context) bool {
 
 // The version at which the store has this claim, 0 for none yet. errSessionClaimStoreAway where
 // the store's holder gave no answer and everything this device can judge itself
-// still holds, errSessionClaimUnanswered where any other store gave none; any
-// other error where the lease is lost or ctx ended.
+// still holds, errSessionClaimUnanswered where any other store gave none or the
+// time ended first; any other error where the lease is lost.
 func (self *harnessSessionLease) check(ctx context.Context) (uint64, error) {
 	self.stateLock.Lock()
 	version := self.version
@@ -592,7 +592,18 @@ func (self *harnessSessionLease) check(ctx context.Context) (uint64, error) {
 	} else if err != nil || !self.stands(claim, current, version) {
 		return 0, ErrSessionClaimUnavailable
 	}
-	if !self.vault.current(true) || self.vault.attached != nil && !self.vault.attached(operation) || operation.Err() != nil || !self.live() {
+	if !self.vault.current(true) {
+		return 0, ErrSessionClaimUnavailable
+	}
+	attached := self.vault.attached == nil || self.vault.attached(operation)
+	if !self.live() {
+		return 0, ErrSessionClaimUnavailable
+	}
+	if operation.Err() != nil {
+		// the time ended before the answer was judged, which says nothing of the claim
+		return 0, errSessionClaimUnanswered
+	}
+	if !attached {
 		return 0, ErrSessionClaimUnavailable
 	}
 	return current, err

@@ -245,8 +245,15 @@ func (self *sessionClaimVault) read(ctx context.Context, runId Id, settings *Har
 // enrollment, a write refusal, and an ambiguous result grant no rights.
 func (self *sessionClaimVault) write(ctx context.Context, claim sessionClaim, version uint64, settings *HarnessSettings) (uint64, error) {
 	data, err := json.Marshal(&claim)
-	if err != nil || len(data) > settings.SessionClaimByteCount || !self.current(true) ||
-		claim.Holder != self.device || !claim.Released && self.attached != nil && !self.attached(ctx) || ctx.Err() != nil {
+	if err != nil || len(data) > settings.SessionClaimByteCount || !self.current(true) || claim.Holder != self.device {
+		return 0, ErrSessionClaimUnavailable
+	}
+	attached := claim.Released || self.attached == nil || self.attached(ctx)
+	if ctx.Err() != nil {
+		// the time ended before the store was asked, so nothing refused the claim
+		return 0, errSessionClaimUnanswered
+	}
+	if !attached {
 		return 0, ErrSessionClaimUnavailable
 	}
 	return self.put(ctx, self.path(claim.RunId), data, &version)
