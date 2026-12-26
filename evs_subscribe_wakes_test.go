@@ -284,7 +284,12 @@ func TestAGoneRepoOwesNoDelete(t *testing.T) {
 		world.push(&evsTestChange{path: "docs/a", content: []byte("a")})
 		test := newEvsPhoneSubscribeTest(t, world, leases, store)
 		subscribeEvsTest(t, test, world, &EvsSubscribeArgs{})
-		leases.answerDeletes(http.StatusNotFound, code)
+		// a code with another's status is no answer of evs's
+		status, ok := EvsRefusalStatus(code)
+		if !ok {
+			t.Fatalf("%s has no status", code)
+		}
+		leases.answerDeletes(status, code)
 		test.client.Close()
 		if files, err := store.List(evsSubscriptionDirectory); err != nil || len(files) != 0 {
 			t.Errorf("%s left %d files, %v", code, len(files), err)

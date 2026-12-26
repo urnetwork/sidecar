@@ -466,6 +466,17 @@ func (self *mailRemoteBurnerEffect) Run(ctx context.Context, effectKey []byte) (
 	return wire.EffectRef, nil
 }
 
+var _ SidecarEffectStanding = (*mailRemoteBurnerEffect)(nil)
+
+// See SidecarEffectStanding: the receiver still lists the burner the use made, not burned.
+func (self *mailRemoteBurnerEffect) Stands(ctx context.Context, effectKey []byte, effectRef []byte) (bool, error) {
+	_, err := self.call.recordedBurner(ctx, effectRef, self.site)
+	if errors.Is(err, ErrMailConfigBurned) || errors.Is(err, ErrMailConfigNotMade) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // A burner made through the receiver (CreateBurner on a paired device; the file header's remote row): its canonical
 // action names the site and the local part the receiver's mailcfg names, so this device's gate holds and reserves the act as it
 // would the local one.

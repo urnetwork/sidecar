@@ -5,8 +5,11 @@
 //	miss    the session's first Find and open answers no listener, or sockets unavailable (§15.4's row), and its route
 //	        lists receivers whose key is published (MailRoute.ReceiverSidecarIds). A route with none holds nothing: no
 //	        receiver could be woken, and none serves before its key is published (§15.5)
-//	bounds  at most WakeHoldCount (1,000) sessions held at once in this process and WakeHoldNetworkCount (4) for one
-//	        network; past either a miss closes in the handshake at once, as M7's does
+//	bounds  at most WakeHoldCount (1,000) sessions held at once in this process, WakeHoldNetworkCount (4) for one
+//	        network, WakeHoldSenderCount (4) from one sender /64 or /32 and WakeHoldSenderAggregateCount (16) from its
+//	        /48 or /24; past any a miss closes in the handshake at once, as M7's does. A held session stays in its
+//	        sender's session caps, so the sender's bounds, half of those, keep one that writes to many sleeping devices
+//	        from spending the sessions it needs for receivers that are there, and from filling the process alone
 //	hint    a network's first hold hints its receivers: a forced MailHint{RECEIVER_NEEDED, host} on topic mail, its
 //	        version the clock's milliseconds (plan-MAIL-hints #3), through ServiceHost.Push.HintSidecars on a goroutine
 //	        of its own, within WakeHintTimeout and at most WakeHintCount in flight, past which the hint is dropped and
@@ -19,9 +22,8 @@
 //	        answer, a drain or the engine's close: it closes in the handshake as M7's does, the closed-handshake memory
 //	        written first. The sender is not read while held, so a byte it sends stays in its socket for the splice
 //	        (FI-11), and one that left is found when its alert is written
-//	off     MxEdgeSettings.WakeHold is false by default: until plan-KEYS-hint-addressing's internal route lets a host
-//	        resolve a sidecar to its client with no Postgres, every hint is lost, and plan-MAIL-hints' interim keeps
-//	        M7's close
+//	off     MxEdgeSettings.WakeHold false closes each miss at once, as M7 does. A host that can't resolve a sidecar to its
+//	        client (plan-KEYS-hint-addressing) loses every hint, and is to set it
 //
 // Nothing here logs or counts a network, a name or an address (I-13). Safe for concurrent use.
 
@@ -30,6 +32,7 @@ package mxedgeservice
 import (
 	"context"
 	"errors"
+	"net/netip"
 	"sync"
 	"time"
 
@@ -84,6 +87,8 @@ type mxWakeHolds struct {
 
 	stateLock       sync.Mutex
 	networkIdCounts map[sidecar.Id]int
+	// by mxSenderPrefixes' two prefixes, whose lengths differ
+	senderCounts map[netip.Prefix]int
 }
 
 // Holds on settings' bounds, their hints through push, which may be nil, on ctx.
@@ -98,12 +103,14 @@ func newMxWakeHolds(ctx context.Context, push sidecar.Push, settings *MxEdgeSett
 		hintSlots:       make(chan struct{}, settings.WakeHintCount),
 		holdCount:       sidecar.NewMonitorValue(0),
 		networkIdCounts: map[sidecar.Id]int{},
+		senderCounts:    map[netip.Prefix]int{},
 	}
 }
 
-// Takes one hold for networkId: false past either bound or once a drain has begun. first is whether it is the
-// network's only hold now, whose session hints.
-func (self *mxWakeHolds) acquire(networkId sidecar.Id) (first bool, ok bool) {
+// Takes one hold for networkId's session from sender: false past a bound or once a drain has begun. first is whether it
+// is the network's only hold now, whose session hints.
+func (self *mxWakeHolds) acquire(networkId sidecar.Id, sender netip.Addr) (first bool, ok bool) {
+	senderPrefix, aggregatePrefix := mxSenderPrefixes(sender)
 	select {
 	case <-self.draining:
 		return false, false
@@ -115,20 +122,25 @@ func (self *mxWakeHolds) acquire(networkId sidecar.Id) (first bool, ok bool) {
 	if self.settings.WakeHoldCount <= count || self.settings.WakeHoldNetworkCount <= self.networkIdCounts[networkId] {
 		return false, false
 	}
+	if self.settings.WakeHoldSenderCount <= self.senderCounts[senderPrefix] ||
+		self.settings.WakeHoldSenderAggregateCount <= self.senderCounts[aggregatePrefix] {
+		return false, false
+	}
+	self.senderCounts[senderPrefix] += 1
+	self.senderCounts[aggregatePrefix] += 1
 	self.networkIdCounts[networkId] += 1
 	self.holdCount.Set(count + 1)
 	return self.networkIdCounts[networkId] == 1, true
 }
 
 // Gives back a hold acquire took.
-func (self *mxWakeHolds) release(networkId sidecar.Id) {
+func (self *mxWakeHolds) release(networkId sidecar.Id, sender netip.Addr) {
+	senderPrefix, aggregatePrefix := mxSenderPrefixes(sender)
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if count := self.networkIdCounts[networkId]; count <= 1 {
-		delete(self.networkIdCounts, networkId)
-	} else {
-		self.networkIdCounts[networkId] = count - 1
-	}
+	mxCapDecrement(self.networkIdCounts, networkId)
+	mxCapDecrement(self.senderCounts, senderPrefix)
+	mxCapDecrement(self.senderCounts, aggregatePrefix)
 	self.holdCount.Update(func(count int) int { return count - 1 })
 }
 
@@ -208,17 +220,17 @@ func mxWakeHoldMiss(err error) bool {
 
 // Step 6's miss under the hold (see the file header): the stream a retry opened and its grant expiry, or the error
 // the session closes on, missErr itself where nothing was held. Called with the session's lease and caps held.
-func (self *MxEdgeService) holdForReceiver(route *MailRoute, missErr error, dial mxRouterDial) (MxEdgeStream, uint64, error) {
+func (self *MxEdgeService) holdForReceiver(route *MailRoute, sender netip.Addr, missErr error, dial mxRouterDial) (MxEdgeStream, uint64, error) {
 	holds := self.router.holds
 	if !self.settings.WakeHold || holds == nil || len(route.ReceiverSidecarIds) == 0 || !mxWakeHoldMiss(missErr) {
 		return nil, 0, missErr
 	}
-	first, ok := holds.acquire(route.NetworkId)
+	first, ok := holds.acquire(route.NetworkId, sender)
 	if !ok {
 		self.metrics.wakeHolds.Add(1, mxWakeHoldResultFull)
 		return nil, 0, missErr
 	}
-	defer holds.release(route.NetworkId)
+	defer holds.release(route.NetworkId, sender)
 	testHookBarrier("mxedge.wake_hold.begin", "")
 	if first && errors.Is(missErr, sidecar.ErrSocketNoListener) {
 		holds.hint(route)

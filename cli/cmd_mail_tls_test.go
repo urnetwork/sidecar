@@ -38,6 +38,14 @@ func (self *testUrMailTlsClient) AllowUnauthenticated(ctx context.Context, recip
 	return nil
 }
 
+func (self *testUrMailTlsClient) EndUnauthenticated(ctx context.Context, recipientDomain string, origin sidecar.SidecarActOrigin) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.asked = append(self.asked, fmt.Sprintf("end %s %d", recipientDomain, origin))
+	self.allowances = slices.DeleteFunc(self.allowances, func(allowance *sidecar.SmtpTlsAllowance) bool { return allowance.RecipientDomain == recipientDomain })
+	return self.err
+}
+
 func (self *testUrMailTlsClient) UnauthenticatedAllowances() ([]*sidecar.SmtpTlsAllowance, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -103,6 +111,33 @@ func TestUrMailTlsAllowsOneDomainUntilADate(t *testing.T) {
 	}
 }
 
+// A yes on the terminal ends one before its time, and ur says that a message already waiting keeps its domains. A no and
+// no terminal end nothing.
+func TestUrMailTlsEndsADomain(t *testing.T) {
+	client := &testUrMailTlsClient{allowances: []*sidecar.SmtpTlsAllowance{{RecipientDomain: "outside.example"}}}
+	daemon := startTestControlDaemon(t, &testUrMailTlsTarget{client: client}, nil)
+	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+	command := []string{"ur", "mail", "tls", "end", "outside.example"}
+	if code := cli.main(t.Context(), command); code == urExitOk {
+		t.Error("no terminal, and it went through")
+	}
+	tty := &testTty{lines: []string{"n", "y"}}
+	cli.openTty = func() (urTty, error) { return tty, nil }
+	if code := cli.main(t.Context(), command); code != urExitOk || len(client.calls()) != 0 || !strings.Contains(stdout.String(), "nothing changed") {
+		t.Errorf("a no: exit %d, the core was asked %q", code, client.calls())
+	}
+	stdout.Reset()
+	if code := cli.main(t.Context(), command); code != urExitOk || !strings.Contains(stdout.String(), "keeps the domains it was written with") {
+		t.Errorf("a yes: exit %d: %q %q", code, stdout.String(), stderr.String())
+	}
+	if asked := client.calls(); !slices.Equal(asked, []string{fmt.Sprintf("end outside.example %d", sidecar.SidecarActConfirmed)}) {
+		t.Errorf("the core was asked %q", asked)
+	}
+	if err := cli.callDaemon(t.Context(), urMethodMailTlsEnd, &urMailTlsParams{Domain: "outside.example"}, false, nil); err == nil || len(client.calls()) != 1 {
+		t.Errorf("an unconfirmed call: %v, the core was asked %q", err, client.calls())
+	}
+}
+
 // No terminal, no end and a time out of shape ask the core for nothing.
 func TestUrMailTlsAllowsNothingWithoutAPersonAndAnEnd(t *testing.T) {
 	client := &testUrMailTlsClient{}
@@ -131,8 +166,8 @@ func TestUrMailTlsAllowsNothingWithoutAPersonAndAnEnd(t *testing.T) {
 	}
 }
 
-// A caller with no pid, one under a hosted network's Harness run, and one that no person confirmed reach neither method,
-// and the table that the daemon's dispatch reads refuses agents both.
+// A caller with no pid, one under a hosted network's Harness run, and one that no person confirmed reach no method,
+// and the table that the daemon's dispatch reads refuses agents them all.
 func TestUrMailTlsIsNoAgents(t *testing.T) {
 	client := &testUrMailTlsClient{}
 	target := &testUrMailTlsTarget{client: client}
@@ -142,7 +177,7 @@ func TestUrMailTlsIsNoAgents(t *testing.T) {
 	}
 	hello := &sidecar.DaemonHello{Mode: sidecar.DaemonModeControl, PeerPid: int64(os.Getpid())}
 	methods := urMailTlsMethods(target)
-	if len(methods) != 2 {
+	if len(methods) != 3 {
 		t.Fatalf("%d methods", len(methods))
 	}
 	for _, method := range methods {

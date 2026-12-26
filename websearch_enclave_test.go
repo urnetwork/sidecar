@@ -184,6 +184,14 @@ func (self *testWebSearchEnclaveBudget) Release(holdId Id) error {
 	return nil
 }
 
+// The terms of a network that accepted them, its searches open.
+type testWebSearchOpenTerms struct{}
+
+func (testWebSearchOpenTerms) Terms(ctx context.Context) (*ComputeTerms, error) {
+	return &ComputeTerms{TermsVersion: 1, WebSearchClause: &ComputeTermsClause{Version: 1, Text: "synthetic terms"},
+		SearchAccepted: true, SearchCurrent: true, SearchOpen: true}, nil
+}
+
 // A broker no search reaches here.
 type testWebSearchEnclaveBroker struct{}
 
@@ -202,6 +210,7 @@ func TestWebSearchEnclaveAutoEgress(t *testing.T) {
 	dialer, budget := &testWebSearchEnclaveDialer{}, &testWebSearchEnclaveBudget{}
 	client, err := NewWebSearchClient(&WebSearchClientArgs{
 		Policy: &testWebSearchToolPolicy{offered: true},
+		Terms:  testWebSearchOpenTerms{},
 		Broker: &testWebSearchEnclaveBroker{},
 		Dialer: dialer,
 		Budget: budget,

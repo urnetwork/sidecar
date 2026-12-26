@@ -57,6 +57,71 @@ func TestMailTlsAllowIsThePersonsAlone(t *testing.T) {
 	}
 }
 
+// The person ends an allowance before its time: no agent does, no approval is asked, a restart brings none back, a
+// message queued before keeps its domains and one after carries none. The used approval doesn't bring it back either.
+func TestMailTlsAllowEndsForGood(t *testing.T) {
+	world, _, _ := newMailSendTestWorld(t)
+	signer := newTestMailOutboxSigner(world.device)
+	testMailSendBindOutbox(world, signer, testMailOutboxStanding(AbuseStandingStandard, true))
+	until := world.client.clock.Now().Add(48 * time.Hour)
+	for _, domain := range []string{"outside.example", "elsewhere.example"} {
+		if err := world.client.AllowUnauthenticated(t.Context(), domain, until, SidecarActConfirmed); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before, err := world.client.Send(t.Context(), testMailSubmitDraft())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, origin := range []SidecarActOrigin{SidecarActMcp, SidecarActHook, SidecarActUnconfirmed, 0} {
+		if err := world.client.EndUnauthenticated(t.Context(), "outside.example", origin); !errors.Is(err, ErrMailTlsAllowPerson) {
+			t.Errorf("origin %d: %v", origin, err)
+		}
+	}
+	if err := world.client.EndUnauthenticated(t.Context(), "not a domain", SidecarActConfirmed); !errors.Is(err, ErrSmtpTlsRequest) {
+		t.Errorf("no domain: %v", err)
+	}
+	if allowances, err := world.client.UnauthenticatedAllowances(); err != nil || len(allowances) != 2 {
+		t.Fatalf("before the end: %v, %v", allowances, err)
+	}
+	// it needs no approval, and none that stands is no error
+	actionsBefore, _ := world.gate.counts()
+	for range 2 {
+		if err := world.client.EndUnauthenticated(t.Context(), "Outside.Example.", SidecarActConfirmed); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if actions, _ := world.gate.counts(); actions != actionsBefore {
+		t.Errorf("the end asked the gate %d times", actions-actionsBefore)
+	}
+
+	for name, client := range map[string]*MailClient{"here": world.client, "after a restart": world.newClient()} {
+		allowances, err := client.UnauthenticatedAllowances()
+		if err != nil || len(allowances) != 1 || allowances[0].RecipientDomain != "elsewhere.example" {
+			t.Errorf("%s: %v, %v", name, allowances, err)
+		}
+	}
+	if domains := testMailTlsQueuedDomains(t, world, signer, before); !slices.Equal(domains, []string{"outside.example", "elsewhere.example"}) {
+		t.Errorf("the message queued before carries %v", domains)
+	}
+	draft := testMailSubmitDraft()
+	draft.Subject = "Plans again"
+	after, err := world.client.Send(t.Context(), draft)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if domains := testMailTlsQueuedDomains(t, world, signer, after); !slices.Equal(domains, []string{"elsewhere.example"}) {
+		t.Errorf("a message after the end carries %v", domains)
+	}
+	if err := world.client.AllowUnauthenticated(t.Context(), "outside.example", until, SidecarActConfirmed); !errors.Is(err, ErrSmtpTlsAllowanceNotKept) {
+		t.Errorf("the used approval again: %v", err)
+	}
+	if err := world.client.AllowUnauthenticated(t.Context(), "outside.example", until.Add(time.Hour), SidecarActConfirmed); err != nil {
+		t.Errorf("another time: %v", err)
+	}
+}
+
 // The choice waits for the person's approval, holds for its own domain until it ends, survives a restart, and goes with
 // each message this device queues, which carries no domain before it and none that wasn't chosen.
 func TestMailTlsAllowGoesWithTheMessage(t *testing.T) {

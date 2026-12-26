@@ -194,7 +194,7 @@ func TestPageWorkerKeepsDeviceForAnotherSidecarsRequest(t *testing.T) {
 	}
 }
 
-// A page with no browser presence shows its own request unavailable and enrolls nothing.
+// A page with no browser presence shows its own request unavailable, takes the person's no alone and enrolls nothing.
 func TestPageWithoutPresenceShowsItsOwnRequestUnavailable(t *testing.T) {
 	world := newTestApproverWorld(t)
 	t.Cleanup(world.sidecar.InstallApproverLog(world.log))
@@ -205,7 +205,7 @@ func TestPageWithoutPresenceShowsItsOwnRequestUnavailable(t *testing.T) {
 	}
 	defer channel.Close()
 	card := testPageCard(t, channel, request.ApprovalId())
-	if card.Presence != PagePresenceUnavailable || len(card.Decisions) != 0 {
+	if card.Presence != PagePresenceUnavailable || !slices.Equal(card.Decisions, []string{SidecarDecisionDeny}) {
 		t.Fatalf("own card: %+v", card)
 	}
 	status, err := channel.PresenceStatus(t.Context())
@@ -217,7 +217,11 @@ func TestPageWithoutPresenceShowsItsOwnRequestUnavailable(t *testing.T) {
 	}
 	decision := PageApprovalDecision{ApprovalId: request.ApprovalId(), Decision: SidecarDecisionApprove, Confirmation: card.Confirmation}
 	if _, err := channel.DecideWithPresence(t.Context(), decision); !errors.Is(err, ErrSidecarApprovalDecision) || world.decisionCount() != 0 {
-		t.Fatalf("an undecidable own card: %v", err)
+		t.Fatalf("an approval of the own card: %v", err)
+	}
+	decision.Decision = SidecarDecisionDeny
+	if step, err := channel.DecideWithPresence(t.Context(), decision); err != nil || step != nil || len(world.log.cancels) != 1 || world.decisionCount() != 0 {
+		t.Fatalf("a no to the own card: %+v %v, %d cancels, %d decisions", step, err, len(world.log.cancels), world.decisionCount())
 	}
 }
 
@@ -394,8 +398,8 @@ func TestPageDeniesItsOwnRequestWithNoKey(t *testing.T) {
 		card := testPageCard(t, channel, request.ApprovalId())
 		filed := len(world.log.cancels)
 		step, err := channel.DecideWithPresence(t.Context(), PageApprovalDecision{ApprovalId: request.ApprovalId(), Decision: SidecarDecisionDeny, Confirmation: card.Confirmation})
-		if err != nil || !step.Done || step.Ceremony != nil {
-			t.Fatalf("presence %s: %+v %v", card.Presence, step, err)
+		if err != nil || step != nil {
+			t.Fatalf("a no that asks for no key is decided at once: presence %s, %+v %v", card.Presence, step, err)
 		}
 		if len(world.log.cancels) != filed+1 || world.decisionCount() != 0 {
 			t.Errorf("presence %s: %d cancels, %d decisions", card.Presence, len(world.log.cancels)-filed, world.decisionCount())
@@ -410,7 +414,7 @@ func TestPageDeniesItsOwnRequestWithNoKey(t *testing.T) {
 	enrollTestPageKey(t, world, channel, newTestPageBrowser(t))
 	deny("198.51.100.11")
 	card = testPageCard(t, channel, request.ApprovalId())
-	if step, err := channel.DecideWithPresence(t.Context(), PageApprovalDecision{ApprovalId: request.ApprovalId(), Decision: SidecarDecisionApprove, Confirmation: card.Confirmation}); err != nil || step.Ceremony == nil {
+	if step, err := channel.DecideWithPresence(t.Context(), PageApprovalDecision{ApprovalId: request.ApprovalId(), Decision: SidecarDecisionApprove, Confirmation: card.Confirmation}); err != nil || step == nil || step.Ceremony == nil {
 		t.Errorf("an approval with a key: %+v %v", step, err)
 	}
 }
@@ -511,6 +515,7 @@ func TestPagePresenceCheckAsksThePageOnce(t *testing.T) {
 func TestPagePresenceCheckRefusesAPageThatLostItsStanding(t *testing.T) {
 	world := newTestApproverWorld(t)
 	t.Cleanup(world.sidecar.InstallApproverLog(world.log))
+	world.authority.markBrowser(world.sidecar.currentIdentity().SidecarId)
 	var lost atomic.Bool
 	channel, err := newPageApprovalChannel(t.Context(), world.sidecar, func() error {
 		if lost.Load() {
@@ -546,6 +551,7 @@ func TestPagePresenceCheckRefusesAPageThatLostItsStanding(t *testing.T) {
 func newTestPageRevoke(t *testing.T, authorize func() error) (*revokeTestWorld, *PageApprovalChannel, *DeviceRevokePlan) {
 	t.Helper()
 	world, _ := newRevokePresenceWorld(t)
+	world.authority.markBrowser(world.sidecar.currentIdentity().SidecarId)
 	channel, err := newPageApprovalChannel(t.Context(), world.sidecar, authorize, nil)
 	if err != nil {
 		t.Fatal(err)

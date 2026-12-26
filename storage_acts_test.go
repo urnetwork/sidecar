@@ -206,6 +206,74 @@ func TestStorageCacheChoiceHoldsTheEvsCache(t *testing.T) {
 	}
 }
 
+// A repository kept offline on a device whose store another device holds stays in the cache of the evs client that device
+// runs, whatever the cap, until it is let go; the holder, a hosted network and an unknown repository are refused.
+func TestStorageKeepOfflineHoldsTheEvsCache(t *testing.T) {
+	instance, enrollment := newTestEnrolledInstance(t)
+	settings := testSidecarSettings(newTestSidecarPlatform())
+	settings.Storage = DefaultSidecarStorageSettings()
+	running := newTestRunningSidecar(t, instance, &enrollment.networkId, settings)
+	awaitSidecarStatus(t, running, atStatus(SidecarStateOffline, 1))
+	args, err := running.EvsClientArgs(&evsTestGkm{}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	args.Transport = &evsTestTransport{handler: http.NotFoundHandler()}
+	client, err := NewEvsClient(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(client.Close)
+	if _, err := running.AddComponent(NewEvsComponent(client)); err != nil {
+		t.Fatal(err)
+	}
+	refused := func(why string, repoId Id, keep bool) {
+		t.Helper()
+		var refusal *StorageRefusalError
+		if err := running.SetStorageKeepOffline(repoId, keep); !errors.As(err, &refusal) || refusal.Code != StorageRefusalRefused {
+			t.Errorf("%s: %v", why, err)
+		}
+		if kept, err := running.StorageKeptOffline(); err != nil || len(kept) != 0 {
+			t.Errorf("%s: %v kept, %v", why, kept, err)
+		}
+	}
+	net := newTestConfigNet(t)
+	repoId := net.createRepo("kept offline")
+	running.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+	refused("the holder", repoId, true)
+	otherId := NewId()
+	running.setStorageHolderSource(func() (*Id, string, bool) { return &otherId, "nas", true })
+	config := &ConfigClient{}
+	config.configLog.Store(net.log)
+	running.authorities.authority = &ConfigAuthority{client: config}
+	refused("an unknown repository", NewId(), true)
+
+	segmentId, content := evsMirrorCacheTestSegment("kept", 1000)
+	if err := client.cacheSegment(repoId, segmentId, bytes.NewReader(content), int64(len(content)), 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := running.SetStorageKeepOffline(repoId, true); err != nil {
+		t.Fatal(err)
+	}
+	if kept, err := running.StorageKeptOffline(); err != nil || len(kept) != 1 || kept[0] != repoId {
+		t.Fatalf("kept offline: %v %v", kept, err)
+	}
+	if err := running.SetStorageCache(StorageCacheBytes, 1); err != nil {
+		t.Fatal(err)
+	}
+	if usage, err := client.CacheUsage(); err != nil || usage.FileCount != 1 {
+		t.Fatalf("the cap took a repository kept offline: %+v %v", usage, err)
+	}
+	if err := running.SetStorageKeepOffline(repoId, false); err != nil {
+		t.Fatal(err)
+	}
+	if usage, err := client.CacheUsage(); err != nil || usage.FileCount != 0 {
+		t.Fatalf("let go, the cap took nothing: %+v %v", usage, err)
+	}
+	running.setStorageLimits(&QuotaLimits{Tier: "team"})
+	refused("a hosted network", repoId, true)
+}
+
 // A cap that can't be read evicts nothing: the client starts with none, and a later try that fails leaves the one it has.
 func TestStorageCacheCapUnreadEvictsNothing(t *testing.T) {
 	test := evsMirrorCacheTestClient(t)

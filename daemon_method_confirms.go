@@ -59,7 +59,7 @@ var daemonMethodsWithoutConfirm = map[string][]string{
 		"compute.overruns", "compute.paygo", "compute.spend", "compute.statement", "compute.terms", "compute.tiers",
 		"connections.connect.check", "connections.disconnect.plan", "connections.ls", "connections.services",
 		"connections.services.shown", "connections.show", "connections.statuses", "daemon.background",
-		"devices.list", "devices.preview", "devices.proposal", "devices.waiting", "directory.access", "directory.claims",
+		"devices.list", "devices.preview", "devices.proposal", "devices.waiting", "directory.claims",
 		"directory.list", "directory.projects",
 		"directory.requests", "directory.runs.show",
 		"enclave.indexer_shape", "enclave.list", "enclave.machines",
@@ -114,7 +114,7 @@ var daemonMethodsWithoutConfirm = map[string][]string{
 	},
 	daemonNeedsNoYesPersonAlone: {
 		"acl.push.plan", "acl.source", "approvals.standing", "bridge.expose", "bridge.forward", "bridge.forwarding.setup", "bridge.shares", "burner.create", "cloud.facts",
-		"compute.budget.raise", "devices.keep", "directory.cancel", "git.front", "git_hosts.host.check", "goapps.keep", "goapps.kept",
+		"compute.budget.raise", "devices.keep", "directory.access", "directory.cancel", "git.front", "git_hosts.host.check", "goapps.keep", "goapps.kept",
 		"goapps.kept.remove", "goapps.places", "goapps.prepare", "goapps.review", "goapps.withdraw",
 		"human.waiting", "id.create", "kept.count", "kept.list", "kept.push", "mail.attach_file",
 		"mail.detach_file", "mail.drafts",
@@ -141,7 +141,7 @@ var daemonMethodsWithoutConfirm = map[string][]string{
 	daemonNeedsNoYesHere: {
 		"compute.needed", "compute.not_now", "directory.runs.keep", "directory.worker", "evs.repair", "evs.retry",
 		"listeners.prompt", "listeners.refresh", "models.pull", "models.remove", "record.export",
-		"record.log.checkpoint", "search.policy", "search.sync", "storage.cache", "storage.export", "support.export",
+		"record.log.checkpoint", "search.policy", "search.sync", "storage.cache", "storage.export", "storage.keep_offline", "support.export",
 		"support.wake", "telemetry.reload",
 	},
 }

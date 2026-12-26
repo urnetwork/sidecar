@@ -75,9 +75,7 @@ func (self *testBrowserPresenceProvider) Assert(ctx context.Context, keyId []byt
 
 // The world's own device is admitted as a browser.
 func (self *testPresenceWorld) markBrowser() {
-	self.authority.stateLock.Lock()
-	defer self.authority.stateLock.Unlock()
-	self.authority.sidecars[self.sidecarId].Row.Capabilities = configCapabilityBrowser
+	self.authority.markBrowser(self.sidecarId)
 }
 
 // A key that the key origin made registers on the person's confirmation: its KeyRegister carries no attestation, the key's

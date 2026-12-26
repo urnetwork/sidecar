@@ -232,6 +232,20 @@ func TestMcpWebSearchDisclosureRequired(t *testing.T) {
 	}
 }
 
+// Terms the network hasn't accepted answer terms_required, naming who accepts them and where, and that nothing was sent:
+// no MCP call accepts them.
+func TestMcpWebSearchTermsRequired(t *testing.T) {
+	refused := mcpWebSearchError(&sidecar.WebSearchError{Code: sidecar.WebSearchCodeTermsRequired})
+	if refused != errMcpWebSearchTerms {
+		t.Fatalf("the refusal %v", refused)
+	}
+	for _, want := range []string{"terms_required:", "an Owner or an Admin", "ur compute terms accept", "Nothing was sent"} {
+		if !strings.Contains(refused.Error(), want) {
+			t.Errorf("the refusal lacks %q: %v", want, refused)
+		}
+	}
+}
+
 // Personal data refuses with no prompt; a secret refuses; neither text nor match is in the refusal.
 func TestMcpWebSearchQueryRefusals(t *testing.T) {
 	env := newTestMcpWebSearchEnv(t)

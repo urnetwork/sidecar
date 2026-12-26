@@ -135,6 +135,8 @@ type Sidecar struct {
 	pendingStatementRetry sidecarRetryLoop
 	// A code-only recovery's seams and its one-at-a-time lock (identity_recover.go).
 	recoveries sidecarRecoveries
+	// This device's own statements by the entry api answered, which its log may not show yet (identity_pending.go).
+	landed sidecarLandedStatements
 	// §5.9's search state, the index cache and §5.4's search seams (sidecar_search.go), made on first use. Held as any,
 	// so this file, which the forwarding leg links, names none of their types: that leg runs no search (§18.10).
 	search atomic.Value
@@ -211,6 +213,10 @@ type Sidecar struct {
 	// The newest generation a confirmed rejection ended. It does not start again: a re-enrollment binds
 	// the next one (D-CORE-8).
 	endedGeneration int64
+	// Why it ended, which outlasts a lock of the keychain (identity_deleted_question.go).
+	endedReason sidecarEndedReason
+	// How often the connection came back, as the host heard of it (ConnectionReturned).
+	connectionReturns *MonitorValue[uint64]
 	// The instance state the run loop last acted on, so Failed alarms once each time it is entered.
 	instanceState SidecarInstanceState
 	// Closing seals admission. Closed also revokes the enrollment used
@@ -397,6 +403,16 @@ type SidecarEffectHolder interface {
 	// nil while the effect's store's holder answers, or where the effect needs no other device (a hosted store, this
 	// device the holder); else an error an *EvsHolderOfflineError is in, which the refusal carries as it is.
 	HolderAway() error
+}
+
+// An effect that sets a state which something later can take back (owner decision 1461). The gate answers the same action
+// asked again with its finished use only while the effect stands, and asks afresh once it does not, or where that is not
+// known. An effect without this is a deed: its finished use answers for as long as the approval is kept.
+type SidecarEffectStanding interface {
+	SidecarEffect
+	// Whether what the finished use of effectKey did, effectRef its reference, still holds: by what this device last knew,
+	// and by what it did itself since, though nothing it reads shows that yet. An error says that it is not known.
+	Stands(ctx context.Context, effectKey []byte, effectRef []byte) (bool, error)
 }
 
 // The signed fields a run needs for the note on an immediate device
@@ -906,6 +922,9 @@ type SidecarStatus struct {
 	WitnessedAt time.Time
 	// The open UNVERIFIED auth pins (§6.4), as AuthPin bytes. Empty: none.
 	Unverified [][]byte
+	// The log positions of the removals this device signed that no other device has been seen to hold (§7.10's confirm
+	// row), lowest first. Empty: none, or nothing here compares the log with another device's.
+	UnwitnessedRevocations []uint64
 	// "zone watch degraded": a resolver of D-TRUST-9's zone watch failed at its last pass (DnsWatch).
 	ZoneWatchDegraded bool
 	// "CT watch degraded": D-TLS-8's CT watch could not read a source, the rows or verified config at its last pass.

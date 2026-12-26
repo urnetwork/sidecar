@@ -458,6 +458,19 @@ func (self *enclaveEgressDirectEffect) Run(ctx context.Context, effectKey []byte
 	return nil, fmt.Errorf("%w: the settings moved under every write", ErrSidecarEffectNotDone)
 }
 
+var _ SidecarEffectStanding = (*enclaveEgressDirectEffect)(nil)
+
+// See SidecarEffectStanding: the enclave's settings file still turns it direct under this use's key. A move off direct
+// clears both, and another use's direct is that use's.
+func (self *enclaveEgressDirectEffect) Stands(ctx context.Context, effectKey []byte, effectRef []byte) (bool, error) {
+	read, err := self.egress.args.Settings.Read(ctx, self.enclaveId)
+	if err != nil {
+		return false, err
+	}
+	return read.File != nil && EnclaveEgressMode(read.File.Egress) == EnclaveEgressDirect &&
+		read.File.EgressOffEffectKey == hex.EncodeToString(effectKey), nil
+}
+
 // ur tun's side of a mode: its default routes, IPv6's among them, through the tun or not (ur tun's exits; DESIGN
 // §17.11). The block and granted prefixes stay the tun's in every mode. The daemon's (ENC-M14-15) wraps its tun.
 type EnclaveEgressTun interface {

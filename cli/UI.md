@@ -303,6 +303,13 @@ ur keychain recovery-rotate     makes them later, or replaces them
 - While no code of the person's counts, `ur status` says so under the network, with the command. `ur connect --token` says
   the same on a terminal and asks nothing.
 
+## ur storage offline (D-UI-7)
+
+- `ur storage offline <repo> on` keeps the files of a repository that were opened on this device, and those opened from then
+  on, whatever the cache's cap, so they open while the store's holder is away. It fetches nothing, and the answer says so.
+  `off` lets the cache take them again. `ur storage status` names each repository kept so.
+- Refused on the store's holder, which has everything already, and on a hosted network.
+
 ## ur storage restore (§11.13; owner decision 1271)
 
 ```text
@@ -454,6 +461,9 @@ ur mail tls [--network=<net>]       the domains that mail goes to from this devi
                                     authenticated (§14.4), each with its end
 ur mail tls allow <domain> --until=<date> [--network=<net>]
                                     allows one until then: asked on /dev/tty, then approved. The person's alone
+ur mail tls end <domain> [--network=<net>]
+                                    ends one before its time, asked on /dev/tty. A message that already waits keeps the
+                                    domains it was written with
 ur mail place [--network=<net>]     where this device's mail is on a Community network (§15.4)
 ur mail records [--check] [--network=<net>]
                                     the DNS records that the mail needs, a line for each value: name, type, state, value
