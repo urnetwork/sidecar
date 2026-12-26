@@ -133,7 +133,7 @@ type evacuateSpool struct {
 	byteCount int64
 }
 
-// A new spool file in directory, the system's temporary directory when empty.
+// A new spool file in directory, a host's TemporaryDirectory, and the system's when empty.
 func newEvacuateSpool(directory string) (*evacuateSpool, error) {
 	file, err := os.CreateTemp(directory, "evs-evacuate-*.spool")
 	if err != nil {

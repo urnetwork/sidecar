@@ -348,17 +348,16 @@ func (self *osStoreBackend) WalkDirectFiles(directory string, visit func(string)
 	}
 }
 
-// Empties <state>/tmp, each file one a writer never finished, nothing having renamed it out, and takes
-// away each network's scratch directory, whose files no restart reads. Nothing is synced: a power cut
-// that puts a file back leaves one the next start sweeps again.
+// Empties <state>/tmp, each entry one that a killed run left (temporaryDirectory), a file a writer never finished among
+// them, nothing having renamed it out, and takes away each network's scratch directory, whose files no restart reads.
+// Nothing is synced: a power cut that puts a file back leaves one the next start sweeps again.
 func (self *osStoreBackend) RemoveTemp() error {
 	entries, err := os.ReadDir(self.tempDirectory)
 	if err != nil {
 		return storeFault(err)
 	}
 	for _, entry := range entries {
-		err := os.Remove(filepath.Join(self.tempDirectory, entry.Name()))
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := os.RemoveAll(filepath.Join(self.tempDirectory, entry.Name())); err != nil {
 			return storeFault(err)
 		}
 	}

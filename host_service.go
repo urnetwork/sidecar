@@ -54,6 +54,9 @@ type ServiceHost struct {
 	Gates ServiceGates
 	// §11.13's write budget, one per process (host_budget.go).
 	Budget WriteBudget
+	// The absolute directory for an engine's own temporary files, "" for the system's. A phone's system has none that an app
+	// may write, so a device's store has one in the app's own files (SidecarInstance.temporaryDirectory).
+	TemporaryDirectory string
 	// §21.7's standing and network_verified, from memory the host fills off the path (host_abuse.go).
 	// Nil has loaded no network, so a host that forgets it has every gate that reads it refuse.
 	Abuse AbuseGate
