@@ -219,7 +219,18 @@ func (self *memoryStoreBackend) Open(path string) (io.ReadCloser, error) {
 	if !ok {
 		return nil, ErrSidecarStoreAbsent
 	}
-	return io.NopCloser(bytes.NewReader(content)), nil
+	return memoryStoreReader{Reader: bytes.NewReader(content)}, nil
+}
+
+// A file's bytes open for reading. It seeks as an OS file's reader does, so a record deep in a sealed file costs the
+// chunk it is in and not every chunk before it (keys_keychain_stream.go's seekKeychainValue).
+type memoryStoreReader struct {
+	*bytes.Reader
+}
+
+// Holds nothing to give back.
+func (self memoryStoreReader) Close() error {
+	return nil
 }
 
 // A buffer, which reaches the map at Rename.
