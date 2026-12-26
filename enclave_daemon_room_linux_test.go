@@ -254,4 +254,7 @@ func TestEnclaveDaemonRunsInTheRoom(t *testing.T) {
 	if _, err := container.runningLeader(); err == nil {
 		t.Error("the container still runs")
 	}
+	if installed, err := firewall.Installed(); err != nil || len(installed.Containers) != 0 {
+		t.Errorf("after the stop: the firewall holds %+v, %v", installed, err)
+	}
 }
