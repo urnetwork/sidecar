@@ -1316,11 +1316,11 @@ func (self *agentsTurnHook) TurnEnd(agent HarnessAgent) {
 	var summary *AgentSummary
 	switch {
 	case outcome.Mechanical:
-		runId := Id{}
-		if run := agent.Run(); run != nil {
-			runId = run.Id()
+		var facts *AgentSummaryFactSet
+		if native, ok := agent.(*harnessAgent); ok {
+			facts = native.redactedSummaryFacts()
 		}
-		summary = clock.MechanicalSummary(agentsRunSummaryFacts(agent.Id(), runId))
+		summary = clock.MechanicalSummary(facts)
 	case outcome.Remind:
 		agent.Steer(AgentSummaryReminderText)
 	}

@@ -289,6 +289,8 @@ type harnessAgent struct {
 	environmentRead bool
 	repositoryTest  string
 	enclaveDir      string
+	// What the run touched and ran, for a mechanical summary (agents_summary.go). The turn loop's alone.
+	summaryFacts AgentSummaryFactSet
 	// Authenticated person messages, protected by stateLock.
 	memory            harnessMemoryPrompt
 	memoryWaiting     harnessMemoryWaiting
