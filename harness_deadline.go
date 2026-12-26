@@ -566,6 +566,13 @@ func (self *harnessAgent) restoreDeadline(nodes []*HarnessJournalNode) error {
 			}
 			continue
 		}
+		if kind == harnessRefusalEntry {
+			record := &harnessRefusalRecord{}
+			if !node.Untrusted && !node.untrustedAccounting && json.Unmarshal(entry.Field("data"), record) == nil {
+				self.childRefusals.restore(record)
+			}
+			continue
+		}
 		if kind == harnessStepEntry {
 			// replayWork has read the step itself, and the child may be gone
 			var receipt harnessStepReceipt
