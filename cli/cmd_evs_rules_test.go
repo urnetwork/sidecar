@@ -85,7 +85,7 @@ func TestDaemonRunsThePrefixRulesDarkAtLaunch(t *testing.T) {
 		{"ur", "evs", "repair", repoId.String(), "src/main.go"},
 	} {
 		cli, _, stderr := newTestUrCli(daemon.socketPath)
-		if code := cli.main(context.Background(), args); code == urExitOk || !strings.Contains(stderr.String(), "deferred past launch (QD-1032)") {
+		if code := cli.main(context.Background(), args); code == urExitOk || !strings.Contains(stderr.String(), "deferred past launch:") {
 			t.Errorf("%v: exit %d: %s", args, code, stderr.String())
 		}
 	}
