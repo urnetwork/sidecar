@@ -3319,10 +3319,10 @@ also dropped CTEST-M13-07's Playwright suite.
 #### The build's questions, 22 to 25 December 2026
 
 Building the tests raised 136 questions, 78 to 103 of them between the evening of 24 December and noon of the 25th, and
-104 to 136 that afternoon. The
-owner answered 1 to 6 and 8 one at a time on 2026-12-22, each by the option in quotation marks. For the rest the owner's standing word holds: "Accept default and recommended choices from here on
-out, until i say otherwise" (2026-12-22 14:10), and again "Accept the default/recommended answer to all questions until i
-say otherwise." (2026-12-23). *Taken* below is what the build chose under that word. The owner has not read each one, and
+104 to 136 that afternoon. The owner answered 1 to 6 and 8 one at a time on 2026-12-22, each by the option in quotation
+marks. For the rest the owner's standing word holds: "Accept default and recommended choices from here on out, until i
+say otherwise" (2026-12-22 14:10), and again "Accept the default/recommended answer to all questions until i say
+otherwise." (2026-12-23). *Taken* below is what the build chose under that word. The owner has not read each one, and
 may turn any of them around. **Owner** marks a row that asks for the owner's own answer or reading before a release. A
 number without a row of its own was replaced by the one its row names.
 
@@ -3451,7 +3451,7 @@ number without a row of its own was replaced by the one its row names.
 | 129 | What of a step whose file a strong harness refused? | Taken: the step stays open and the clock keeps its minutes, and no first version is delivered while the file is missing. A refused edit of a file that exists fails no step | DESIGN-COMPUTE §35.7, §35.8; [DUE-6](#due-6), [DUE-10](#due-10) |
 | 130 | Does every entry of the network's config end a member's open search? | Taken: no, only one that changes a right, a receipt duty or a path rule it rests on | DESIGN §16.10; [FIND-2](#find-2) |
 | 131 | When does STORE-3 start its NAS again? | Taken: once the machine's clock was seen to step | [STORE-3](#store-3) |
-| 132 | Does a save keep to its version where the import had settled before the save began? | By the version's number alone. **Not built** when this was written: the caller would name the push it read as well | DESIGN §11.13.1's older row |
+| 132 | Does a save keep to its version where the import had settled before the save began? | Taken: yes, where the caller names the push it read beside the version, as the file editor, an enclave's settings, a cloud stack's record and the Harness's `evs_write` and `evs_delete` do. **Not covered**: a caller that names none, as the MCP server's tools, is held by the number | DESIGN §11.13.1's older row |
 | 133 | How soon is a link asked about that was refused after it had a session? | Taken: while packets go to it, at most once each `LinkDownTimeout` (30 s), until a contract is granted or a session opens | DESIGN-DETAILS §12.2.4; [NET-1](#net-1) |
 | 134 | How is a refused file known after the daemon's restart? | Taken: by the parser's own words, which start with the file's name. A template's attempt that lacks its refused file counts as one of its three. **Not covered**: a child without a plan step that ended before the restart, a step moved to another host, and a write refused only after the person approved it | DESIGN-COMPUTE §35.7, §35.8 |
 | 135 | How soon does the daemon ask again for a binding that api did not answer? | Taken: after 5 s, doubling to 5 min. An answer that there is none is not asked again so | DESIGN-DETAILS §12.2.4 |
@@ -22755,7 +22755,7 @@ test (what it drives, its harness, what it waited on) is in this file at sidecar
 
 **They say what is scheduled, not what has passed.** The pass counts come from the qualifying campaign of
 `tests/RUN-ALL.md` (10.7) and are added at its end. The pass over the whole schedule on the day's last build had not run
-when this was written (2026-12-25, about 18:30), so no count of passes stands here.
+when this was written (2026-12-25, about 18:00), so no count of passes stands here.
 
 - [11.1](#111-how-to-read-the-tables) says how to read the tables.
 - [11.2](#112-the-counts) counts the cases, variants and tests by area.
