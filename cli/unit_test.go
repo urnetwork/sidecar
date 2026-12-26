@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/docopt/docopt-go"
+	"github.com/urnetwork/sidecar"
 )
 
 // Rewrites testdata/unit's golden files from the code, for a reviewed change to a unit.
@@ -296,6 +297,24 @@ func TestOnlyAUnitsDaemonIsAlwaysOn(t *testing.T) {
 		if alwaysOn := urDaemonAlwaysOn(options); alwaysOn != step.alwaysOn {
 			t.Errorf("%q is always on: %t", step.args, alwaysOn)
 		}
+	}
+}
+
+// The settings ur daemon hands its Sidecars say so too, read before its --port, whose refusal ends this run.
+func TestAnEphemeralUnitsDaemonRunsItsSidecarsAsNotAlwaysOn(t *testing.T) {
+	cli, _, _ := newTestUrCli(filepath.Join(shortTestDirectory(t), "s"))
+	cli.instance = "test"
+	var settings *sidecar.SidecarSettings
+	cli.serviceUrls = func(asked *sidecar.SidecarSettings) error {
+		settings = asked
+		return nil
+	}
+	err := runUrDaemon(t.Context(), cli, docopt.Opts{"--unit": true, "--ephemeral": true, "--port": "none"})
+	if err == nil || !strings.Contains(err.Error(), "--port") || settings == nil {
+		t.Fatalf("the daemon ended with %v, its settings read: %t", err, settings != nil)
+	}
+	if settings.Enclave.AlwaysOn {
+		t.Error("an ephemeral daemon's device may keep an enclave")
 	}
 }
 
