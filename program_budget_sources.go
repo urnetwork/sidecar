@@ -1,8 +1,7 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http
 
 // The program list's spend and a run's ceilings read the device's budget view: §9.13's spend view through the compute
-// broker's client, and the compute block's caps through the budget ledger. The page leg has neither
-// (program_budget_sources_js.go).
+// broker's client, and the compute block's caps through the budget ledger.
 
 package sidecar
 

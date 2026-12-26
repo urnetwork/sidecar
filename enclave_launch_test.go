@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // Kind 19 on a synthetic device. No broker, service token, remote host or real
 // provisioning is used. The signed config, sealed action and gate dispatch are real.

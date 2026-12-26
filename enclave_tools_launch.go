@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // A tool may only request the same sealed high-risk review a member
 // sees. Only the gate's effect can enter the provisioning client.

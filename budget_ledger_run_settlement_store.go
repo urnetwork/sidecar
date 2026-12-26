@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http
 
 // A private settlement store for an independently anchored fixture authority. It keeps an exact V2
 // admission snapshot and ordered verified settlement evidence in the same sealed ledger file.

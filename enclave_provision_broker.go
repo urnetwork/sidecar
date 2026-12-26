@@ -1,7 +1,7 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The room host (DESIGN-COMPUTE §4.7, §11.7, §11.11; QD-1632, QD-1698): what a person's own device brings to an enclave
-// that URnetwork's broker starts for it, on every computer and phone that opens a Sidecar. It is installed where nothing
+// that URnetwork's broker starts for it, on every computer, phone and browser that opens a Sidecar. It is installed where nothing
 // else provides an enclave (EnclaveClientSettings.Rooms), and offers a machine only while two sides both say so:
 //
 //	offered   the server's price list names a seller this build knows, with its shape and price (GET /compute/tiers,
@@ -45,12 +45,11 @@ type enclaveRoomHost struct {
 }
 
 var _ EnclaveProvisionSource = (*enclaveRoomHost)(nil)
-var _ ProgramTemplateProvider = (*enclaveRoomHost)(nil)
 var _ EnclaveStartAuthority = (*enclaveRoomHost)(nil)
 var _ enclavePredecessorHost = (*enclaveRoomHost)(nil)
 var _ enclaveIncarnationHost = (*enclaveRoomHost)(nil)
 
-// Lets provisionHost build the room host, which a browser's build has no part for.
+// Lets provisionHost build the room host, in ur.io's page too.
 func init() {
 	provisionEnclaveRooms = newEnclaveRoomHost
 }

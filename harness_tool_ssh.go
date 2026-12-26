@@ -7,29 +7,6 @@ import (
 	"encoding/json"
 )
 
-// Resolve a native agent that is still in this Harness under exactly
-// this id and run. A detached or replaced caller cannot borrow a gate.
-func (self *Harness) enclaveCall(ctx context.Context, call *HarnessCall) (*EnclaveTools, error) {
-	if self == nil || call == nil || call.run == nil || call.agent == nil || call.agent.harness != self || call.agent.id != call.agentId ||
-		call.agent.lifeCtx == nil || call.agent.profile != call.profile || call.run.AgentId() != call.agentId || call.toolCallId == "" {
-		return nil, ErrSidecarGateDenied
-	}
-	runs, ok := self.runs.(*harnessSidecarRuns)
-	if !ok || runs == nil || runs.sidecar == nil {
-		return nil, ErrSidecarGateDenied
-	}
-	active := func(ctx context.Context) bool {
-		agent, ok := self.Agent(call.agentId)
-		if !ok || agent != call.agent || ctx.Err() != nil || call.agent.lifeCtx.Err() != nil {
-			return false
-		}
-		call.agent.stateLock.Lock()
-		defer call.agent.stateLock.Unlock()
-		return !call.agent.closed && call.agent.run == call.run
-	}
-	return runs.sidecar.EnclaveTools(ctx, call.run.Id(), call.agentId, active, call.run.Taint)
-}
-
 // Both profiles understand the tool. Neither has a fallback to a
 // local command where the measured sponsor route is unavailable.
 type harnessSshExec struct{ harness *Harness }

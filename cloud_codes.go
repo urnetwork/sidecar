@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page
+//go:build !ios_extension && !sidecar_http
 
 // The cloud wizard's refusal codes (STORAGE-814 T65; FS-143, FS-144): what the apps and ur show for a refused plan,
 // create or delete. A refusal names its code and a reason in words, never a credential, a token, an invite or an

@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http
 
 // Projects private run accounting from exact reservations and verified terminal facts. The projection
 // owns no ledger, provider, evidence source or authority to commit its result.

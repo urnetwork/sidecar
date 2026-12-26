@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The room host's own readings: what the server offers, what the member's record says of an end, and what an attempt
 // that was never admitted leaves behind. No broker is contacted.
