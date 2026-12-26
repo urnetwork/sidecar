@@ -348,6 +348,18 @@ func urStorageNotOpenLines(code string) []string {
 	return []string{"not open:   the storage on this computer: " + why}
 }
 
+// What a person reads while this device goes on with a storage of its own beside its network's, "" else. An export is the
+// copy that they can take of it.
+func urStorageApartText(state *sidecar.DaemonStorageState) string {
+	switch state.Apart {
+	case sidecar.StorageApartKeeps:
+		return "This device keeps its own storage. Its files can't move to your network's storage yet, so your other devices don't show them."
+	case sidecar.StorageApartOutside:
+		return "This device keeps its own storage. It can't join your network's storage yet, so your other devices don't show what you save here."
+	}
+	return ""
+}
+
 // The mode, or that it isn't known: api hasn't told the plan yet.
 func urStorageModeText(state *sidecar.DaemonStorageState) string {
 	if state.Mode == "" {
@@ -362,6 +374,9 @@ func urStorageStatusLines(state *sidecar.DaemonStorageState) []string {
 		return []string{"the daemon answered no storage state"}
 	}
 	lines := append(urStorageWhereLines(state), "mode:       "+urStorageModeText(state))
+	if apart := urStorageApartText(state); apart != "" {
+		lines = append(lines, "apart:      "+apart)
+	}
 	if state.Mode == "hosted" || state.Mode == "" {
 		return lines
 	}

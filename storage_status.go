@@ -118,7 +118,19 @@ type SidecarStorageState struct {
 	// Counts on with each change of a move to our servers that no other field shows, so that a page that shows the move
 	// reads it again.
 	MoveVersion int64
+	// Why this device goes on with a storage of its own beside its network's, one of StorageApart's, "" where it doesn't.
+	Apart string
 }
+
+// The values of SidecarStorageState.Apart, on every leg. The person is told each, for the network's files aren't here and
+// what is saved here isn't there. Nothing is lost by either, and the device works as before.
+const (
+	// What this device holds can't move to the network's storage yet.
+	StorageApartKeeps = "keeps_own"
+	// It holds nothing, or that isn't known, and can't join the network's storage yet: a person would have to compare a
+	// number first, which no page offers (Sidecar.ConfirmStoreJoin).
+	StorageApartOutside = "outside"
+)
 
 // The kinds QuotaLimits.GraceKind holds, on every leg (§20.7).
 const (

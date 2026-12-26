@@ -82,6 +82,7 @@ type DaemonStorageState struct {
 	IncludedBytes   int64  `json:"included_bytes,omitempty"`
 	CanMoveToHosted bool   `json:"can_move_to_hosted,omitempty"`
 	MoveVersion     int64  `json:"move_version,omitempty"`
+	Apart           string `json:"apart,omitempty"`
 }
 
 // A time in unix milliseconds, 0 for none.
@@ -135,6 +136,7 @@ func NewDaemonStorageState(state *SidecarStorageState) *DaemonStorageState {
 		IncludedBytes:   state.IncludedBytes,
 		CanMoveToHosted: state.CanMoveToHosted,
 		MoveVersion:     state.MoveVersion,
+		Apart:           state.Apart,
 	}
 	if state.HolderId != nil {
 		holderId := *state.HolderId
