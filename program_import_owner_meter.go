@@ -88,7 +88,7 @@ func (self *programImportOwner) installation(ctx context.Context, entryId, encla
 	if err := self.liveCurrent(ctx); err != nil {
 		return nil, err
 	}
-	view, err := self.store.DefinitionSnapshot(ctx)
+	view, err := self.definitions(ctx)
 	if err != nil || view == nil || view.Cursor.scope != self.scope {
 		return nil, ErrProgramImportChanged
 	}

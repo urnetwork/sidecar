@@ -521,6 +521,36 @@ func TestMailMemberDeviceKeyReadsAVerifiedLog(t *testing.T) {
 	}
 }
 
+// Leaves state's index as a verified log leaves it: each row's facts without the identity key, which the view alone has.
+func testMailIndexWithoutKeys(state *AclState) {
+	for index := range state.sidecars {
+		facts := *state.sidecars[index].facts
+		facts.IdentityKey = nil
+		state.sidecars[index].facts = &facts
+	}
+}
+
+// SendResult finds a send the device just queued over an index with no keys, as a verified log's is.
+func TestMailSendResultReadsAnEntryOverAVerifiedLog(t *testing.T) {
+	world := newMailSendResultTestWorld(t)
+	sent, err := world.client.Send(t.Context(), testMailSubmitDraft())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, state, err := world.client.state()
+	if err != nil {
+		t.Fatal(err)
+	}
+	testMailIndexWithoutKeys(state)
+	result, err := world.client.SendResult(t.Context(), sent.SendId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if words := testMailSendResultWords(result); !slices.Equal(words, []string{"outside.example:queued", "elsewhere.example:queued"}) {
+		t.Errorf("the queued send reads %v", words)
+	}
+}
+
 // The send world's parts on a device that holds no key of the mailbox yet: every listing and subscription is refused
 // until the key comes.
 type mailSendWatchKeylessParts struct {
@@ -530,6 +560,11 @@ type mailSendWatchKeylessParts struct {
 	// a subscription that was refused, and the wake of the one that stands
 	refused chan struct{}
 	stands  chan func()
+	// a listing the key let through, where a test takes it
+	listed chan struct{}
+	// whether every subscription is refused, the key held or not; and what runs before one stands, nil for nothing
+	unfollowed bool
+	standing   func()
 }
 
 // The world's mailbox, its lists refused with the key.
@@ -539,12 +574,19 @@ func (self *mailSendWatchKeylessParts) store(repoId Id) mailStore {
 
 // Refused, and told, until the key is here; then changed is handed over.
 func (self *mailSendWatchKeylessParts) follow(ctx context.Context, repoId Id, paths []string, changed func()) (func(), error) {
-	if err := self.keyErr(); err != nil {
+	err := self.keyErr()
+	if err == nil && self.unfollowed {
+		err = errors.New("the store takes no subscription")
+	}
+	if err != nil {
 		select {
 		case self.refused <- struct{}{}:
 		default:
 		}
 		return nil, err
+	}
+	if self.standing != nil {
+		self.standing()
 	}
 	self.stands <- changed
 	return func() {}, nil
@@ -571,17 +613,16 @@ func (self *mailSendWatchKeylessStore) List(ctx context.Context, directory strin
 	if err := self.parts.keyErr(); err != nil {
 		return nil, err
 	}
+	select {
+	case self.parts.listed <- struct{}{}:
+	default:
+	}
 	return self.mailStore.List(ctx, directory)
 }
 
-// A phone's mail starts before the mailbox's key reaches it, so the watch's first read and subscription are both
-// refused. Once the key is there the watch follows or/ within its retry, not at its next interval, and the phone hears
-// of the next send.
-func TestMailSendWatchAsksAgainUntilTheKeyComes(t *testing.T) {
-	world := newMailSendResultTestWorld(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-	defer cancel()
-	parts := &mailSendWatchKeylessParts{mailSendTestParts: world.parts, refused: make(chan struct{}, 1), stands: make(chan func(), 1)}
+// The watch of a phone over parts, its interval too long to come in a test, and the mail_send events it raises.
+func testMailSendWatch(t *testing.T, world *mailSendResultTestWorld, parts *mailSendWatchKeylessParts) (*MailClient, <-chan Id) {
+	t.Helper()
 	settings := *world.client.outboxSettings()
 	settings.SendWatchInterval, settings.SendWatchRetryInterval = time.Hour, time.Millisecond
 	mailSettings := *world.client.settings
@@ -597,6 +638,82 @@ func TestMailSendWatchAsksAgainUntilTheKeyComes(t *testing.T) {
 		}
 	}
 	phone.Bind(&copied)
+	return phone, raised
+}
+
+// A read of or/ that was refused is made again on the retry by itself: here no subscription ever stands to wake it.
+func TestMailSendWatchReadsAgainWithoutASubscription(t *testing.T) {
+	world := newMailSendResultTestWorld(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	parts := &mailSendWatchKeylessParts{mailSendTestParts: world.parts, unfollowed: true,
+		refused: make(chan struct{}, 1), listed: make(chan struct{}, 1)}
+	phone, _ := testMailSendWatch(t, world, parts)
+	phone.followSends(&mailComponentRun{ctx: ctx, cancel: cancel})
+	// the watch subscribes after its first read, which so was refused
+	select {
+	case <-parts.refused:
+	case <-ctx.Done():
+		t.Fatal("the watch never subscribed")
+	}
+	func() {
+		parts.keyLock.Lock()
+		defer parts.keyLock.Unlock()
+		parts.keyed = true
+	}()
+	select {
+	case <-parts.listed:
+	case <-ctx.Done():
+		t.Fatal("the watch did not read or/ again once the key came")
+	}
+}
+
+// What changed after the watch's last read and before its subscription stood is told by neither, so the watch reads once
+// more as the subscription stands.
+func TestMailSendWatchReadsOnceItsSubscriptionStands(t *testing.T) {
+	world := newMailSendResultTestWorld(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	asked, stand := make(chan struct{}), make(chan struct{})
+	parts := &mailSendWatchKeylessParts{mailSendTestParts: world.parts, keyed: true, stands: make(chan func(), 1), standing: func() {
+		close(asked)
+		<-stand
+	}}
+	phone, raised := testMailSendWatch(t, world, parts)
+	now := time.UnixMilli(testMailIngestPushMillis)
+	sendId, effectKey := NewId(), testMailOutboxEffectKey()
+	world.plantOutbox(effectKey, sendId)
+	world.writeOutcomes(effectKey, &SmtpDomainOutcome{Domain: "a.example", Outcome: SmtpOutcomeQueued, UpdateTime: now})
+	phone.followSends(&mailComponentRun{ctx: ctx, cancel: cancel})
+	select {
+	case <-asked:
+	case <-ctx.Done():
+		t.Fatal("the watch never subscribed")
+	}
+	if !phone.sendWatchState().isStarted() {
+		t.Fatal("the watch subscribed before its first read")
+	}
+	world.writeOutcomes(effectKey, &SmtpDomainOutcome{Domain: "a.example", Mode: SmtpModeBdat, Outcome: SmtpOutcomeSent, UpdateTime: now, TlsLevel: SmtpTlsLevelDane})
+	close(stand)
+	select {
+	case got := <-raised:
+		if got != sendId {
+			t.Errorf("raised for %s, want %s", got, sendId)
+		}
+	case <-ctx.Done():
+		t.Fatal("the phone never heard of what changed before its subscription stood")
+	}
+}
+
+// A phone's mail starts before the mailbox's key reaches it, so the watch's first read and subscription are both
+// refused. Once the key is there the watch follows or/ within its retry, not at its next interval, and the phone hears
+// of the next send.
+func TestMailSendWatchAsksAgainUntilTheKeyComes(t *testing.T) {
+	world := newMailSendResultTestWorld(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	parts := &mailSendWatchKeylessParts{mailSendTestParts: world.parts, refused: make(chan struct{}, 1), stands: make(chan func(), 1)}
+	phone, raised := testMailSendWatch(t, world, parts)
 
 	now := time.UnixMilli(testMailIngestPushMillis)
 	sendId, effectKey := NewId(), testMailOutboxEffectKey()

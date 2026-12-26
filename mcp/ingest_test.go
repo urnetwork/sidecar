@@ -512,6 +512,7 @@ func TestClosedIngestWaitsForNoRun(t *testing.T) {
 	if !waits(idle) || !waits(tail) {
 		t.Fatalf("a run at work waits at %v, not for its idle coverage and its tail", env.clock.PendingTimers())
 	}
+	redactors := env.ingest.redactors
 	env.ingest.redactors = func(network McpNetwork) (*sidecar.Redactor, error) { return nil, errors.New("signed out") }
 	env.ingest.Close(t.Context())
 	if waits(idle) || waits(tail) {
@@ -520,6 +521,13 @@ func TestClosedIngestWaitsForNoRun(t *testing.T) {
 	harness.Hook(harness.Payload("s1", "Stop", nil))
 	if waits(idle) || waits(tail) {
 		t.Errorf("an event after the close armed a wait at %v", env.clock.PendingTimers())
+	}
+	// nor for a session that starts after it, though its network answers
+	env.ingest.redactors = redactors
+	env.writeTranscript("s2", "{}\n")
+	harness.SessionStart("s2", "startup")
+	if waits(idle) || waits(tail) {
+		t.Errorf("a session begun after the close armed a wait at %v", env.clock.PendingTimers())
 	}
 }
 
@@ -1337,15 +1345,54 @@ func TestScrubAttachedSessionUsesList(t *testing.T) {
 	if len(env.writer.of(sidecar.RecordKindTranscript)) == 0 {
 		t.Fatal("missing transcript")
 	}
-	for _, draft := range env.writer.drafts {
-		body, err := proto.Marshal(draft.Body)
-		if err != nil || bytes.Contains(body, []byte(value)) || bytes.Contains(body, []byte(envValue)) {
-			t.Fatalf("unredacted session data in %s", draft.Kind)
+	kinds := func(drafts []*sidecar.RecordDraft, value string) map[sidecar.RecordKind]bool {
+		held := map[sidecar.RecordKind]bool{}
+		for _, draft := range drafts {
+			body, err := proto.Marshal(draft.Body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if bytes.Contains(body, []byte(value)) {
+				held[draft.Kind] = true
+			}
 		}
+		return held
+	}
+	if held := kinds(env.writer.drafts, value); len(held) != 0 {
+		t.Fatalf("a redacted value is sealed as written in %v", held)
+	}
+	if held := kinds(env.writer.drafts, envValue); !held[sidecar.RecordKindTranscript] || !held[sidecar.RecordKindContext] {
+		t.Fatalf("a value nobody answered for is sealed as written in %v alone", held)
 	}
 	view, err := list.List()
 	if err != nil || len(view.Asks) != 1 || view.Asks[0].RunId == nil || *view.Asks[0].RunId != env.runOf("claude", "s1") {
 		t.Fatal("the question did not belong to the attached run")
+	}
+
+	// once the person redacts it, no session's entries hold it
+	decisions := []*sidecar.RedactionDecision{}
+	for _, entry := range view.Entries {
+		if entry.State == sidecar.RedactionStateAsked {
+			decisions = append(decisions, &sidecar.RedactionDecision{EntryId: entry.Id, Answer: sidecar.RedactionAnswerRedact})
+		}
+	}
+	if _, err := list.Decide(decisions); err != nil || len(decisions) != 1 {
+		t.Fatalf("%d values were asked about: %v", len(decisions), err)
+	}
+	before := len(env.writer.drafts)
+	env.writeTranscript("s2", `{"text":"`+value+" "+envValue+`"}`+"\n")
+	harness.SessionStart("s2", "startup")
+	harness.Hook(harness.Payload("s2", "UserPromptSubmit", map[string]any{"prompt": "use " + value + " " + envValue}))
+	harness.SessionEnd("s2", "exit")
+	after := env.writer.drafts[before:]
+	if !slices.ContainsFunc(after, func(draft *sidecar.RecordDraft) bool { return draft.Kind == sidecar.RecordKindTranscript }) {
+		t.Fatal("missing the second session's transcript")
+	}
+	if held := kinds(after, envValue); len(held) != 0 {
+		t.Fatalf("a value the person redacted is sealed as written in %v", held)
+	}
+	if view, err := list.List(); err != nil || len(view.Asks) != 1 || view.Asks[0].Open() {
+		t.Fatalf("an answered value was asked about again: %+v, %v", view, err)
 	}
 	if raw, err := os.ReadFile(path); err != nil || !bytes.Contains(raw, []byte(value)) {
 		t.Fatal("changed a harness-owned transcript without consent")

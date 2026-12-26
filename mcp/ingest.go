@@ -496,9 +496,12 @@ func (self *Ingest) redactor(network McpNetwork) (*sidecar.Redactor, error) {
 	return self.redactors(network)
 }
 
+// Where the list says that a value of an attached session was met. A format value.
+const ingestRedactPlace = "attached_harness"
+
 // text redacted, each match a redaction gap on the run and a read of the harness's own model's. The run's lock is held.
 func (self *Ingest) redact(ctx context.Context, run *ingestRun, redactor *sidecar.Redactor, text []byte) []byte {
-	redacted, matches := redactor.RedactSentAt(&sidecar.RedactWhere{RunId: &run.runId, Place: "attached_harness"}, text, self.readersWithLock(run)...)
+	redacted, matches := redactor.RedactSentAt(&sidecar.RedactWhere{RunId: &run.runId, Place: ingestRedactPlace}, text, self.readersWithLock(run)...)
 	for range matches {
 		self.gap(ctx, run.network, run.networkId, run.runId, sidecar.RecordCoverageGapRedaction)
 	}
@@ -818,4 +821,14 @@ func ingestCut(text []byte, byteCount int64) ([]byte, bool) {
 		cut = byteCount
 	}
 	return text[:cut], true
+}
+
+// ingestCut of text the redactor read whole, before a value that is sealed as written and would stand there in part: the
+// person may redact it later, and nothing finds half a value (DESIGN-COMPUTE §37.8's cut row).
+func ingestCutRedacted(redactor *sidecar.Redactor, redacted []byte, byteCount int64) ([]byte, bool) {
+	cut, truncated := ingestCut(redacted, byteCount)
+	if truncated {
+		cut = cut[:redactor.WholeEnd(redacted, len(cut))]
+	}
+	return cut, truncated
 }

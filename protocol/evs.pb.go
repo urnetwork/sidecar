@@ -7507,14 +7507,16 @@ func (x *EvsReadRef) GetPinVersion() uint64 {
 type EvsReadFrame struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// parts by its set fields, the last with end set
-	Head          *EvsHeadSummary   `protobuf:"bytes,1,opt,name=head,proto3" json:"head,omitempty"`           // first, and in a streams read first for each ref
-	Statement     *EvsReadStatement `protobuf:"bytes,2,opt,name=statement,proto3" json:"statement,omitempty"` // each version after the pin, in order
-	Behind        uint64            `protobuf:"varint,3,opt,name=behind,proto3" json:"behind,omitempty"`      // the pin is older than the window: the first missing version
-	More          uint64            `protobuf:"varint,4,opt,name=more,proto3" json:"more,omitempty"`          // a streams read stopped at its 4 MiB: this ref's next version
-	Path          *EvsReadPathReply `protobuf:"bytes,5,opt,name=path,proto3" json:"path,omitempty"`           // a path's, then each of a directory's deltas in a frame of its own
-	Object        *EvsReadObject    `protobuf:"bytes,6,opt,name=object,proto3" json:"object,omitempty"`
-	End           bool              `protobuf:"varint,7,opt,name=end,proto3" json:"end,omitempty"`
-	Error         *EvsRefusalReply  `protobuf:"bytes,8,opt,name=error,proto3" json:"error,omitempty"` // the reply could not be finished: the last frame in end's place, UNAVAILABLE,
+	Head      *EvsHeadSummary   `protobuf:"bytes,1,opt,name=head,proto3" json:"head,omitempty"`           // first, and in a streams read first for each ref
+	Statement *EvsReadStatement `protobuf:"bytes,2,opt,name=statement,proto3" json:"statement,omitempty"` // each version after the pin, in order
+	Behind    uint64            `protobuf:"varint,3,opt,name=behind,proto3" json:"behind,omitempty"`      // the pin is older than the window: the first missing version
+	More      uint64            `protobuf:"varint,4,opt,name=more,proto3" json:"more,omitempty"`          // a streams read stopped at its 4 MiB: this ref's next version
+	Path      *EvsReadPathReply `protobuf:"bytes,5,opt,name=path,proto3" json:"path,omitempty"`           // a path's, then each of a directory's deltas in a frame of its own
+	Object    *EvsReadObject    `protobuf:"bytes,6,opt,name=object,proto3" json:"object,omitempty"`
+	End       bool              `protobuf:"varint,7,opt,name=end,proto3" json:"end,omitempty"`
+	Error     *EvsRefusalReply  `protobuf:"bytes,8,opt,name=error,proto3" json:"error,omitempty"` // the reply could not be finished: the last frame in end's place, UNAVAILABLE,
+	// which a reader answers as that refusal (QD-662)
+	TakesWritesMs uint64 `protobuf:"varint,9,opt,name=takes_writes_ms,json=takesWritesMs,proto3" json:"takes_writes_ms,omitempty"` // beside a fresh single-ref read's head, to the repo's own network: for how
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -7603,6 +7605,13 @@ func (x *EvsReadFrame) GetError() *EvsRefusalReply {
 		return x.Error
 	}
 	return nil
+}
+
+func (x *EvsReadFrame) GetTakesWritesMs() uint64 {
+	if x != nil {
+		return x.TakesWritesMs
+	}
+	return 0
 }
 
 type EvsHeadSummary struct {
@@ -9557,7 +9566,7 @@ const file_protocol_evs_proto_rawDesc = "" +
 	"EvsReadRef\x12\x15\n" +
 	"\x06ref_id\x18\x01 \x01(\fR\x05refId\x12\x1f\n" +
 	"\vpin_version\x18\x02 \x01(\x04R\n" +
-	"pinVersion\"\xf3\x02\n" +
+	"pinVersion\"\x9b\x03\n" +
 	"\fEvsReadFrame\x125\n" +
 	"\x04head\x18\x01 \x01(\v2!.urnetwork.sidecar.EvsHeadSummaryR\x04head\x12A\n" +
 	"\tstatement\x18\x02 \x01(\v2#.urnetwork.sidecar.EvsReadStatementR\tstatement\x12\x16\n" +
@@ -9566,7 +9575,8 @@ const file_protocol_evs_proto_rawDesc = "" +
 	"\x04path\x18\x05 \x01(\v2#.urnetwork.sidecar.EvsReadPathReplyR\x04path\x128\n" +
 	"\x06object\x18\x06 \x01(\v2 .urnetwork.sidecar.EvsReadObjectR\x06object\x12\x10\n" +
 	"\x03end\x18\a \x01(\bR\x03end\x128\n" +
-	"\x05error\x18\b \x01(\v2\".urnetwork.sidecar.EvsRefusalReplyR\x05error\"\xd9\x05\n" +
+	"\x05error\x18\b \x01(\v2\".urnetwork.sidecar.EvsRefusalReplyR\x05error\x12&\n" +
+	"\x0ftakes_writes_ms\x18\t \x01(\x04R\rtakesWritesMs\"\xd9\x05\n" +
 	"\x0eEvsHeadSummary\x12\x15\n" +
 	"\x06ref_id\x18\x01 \x01(\fR\x05refId\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\x04R\aversion\x12\x14\n" +

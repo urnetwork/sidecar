@@ -114,7 +114,7 @@ func (self *Ingest) tailTranscriptWithLock(ctx context.Context, run *ingestRun, 
 			// the line was cut before the redactor read it, maybe inside a value
 			redacted = redactor.WithoutCutEnd(redacted)
 		}
-		redacted, cut := ingestCut(redacted, cap)
+		redacted, cut := ingestCutRedacted(redactor, redacted, cap)
 		if cut && !truncated {
 			truncated = true
 			self.gap(ctx, run.network, run.networkId, run.runId, sidecar.RecordCoverageGapTruncation)

@@ -259,6 +259,10 @@ type attachedStartResult struct {
 }
 
 var errAttachedStale = errors.New("stale")
+
+// The store did not answer for the session's claim, or the check ended with its
+// caller. A task waits for the next pass, and nothing refuses it for that.
+var errAttachedUnanswered = fmt.Errorf("%w: the store gave no answer", errAttachedStale)
 var errAttachedInput = errors.New("invalid_request")
 var errAttachedDisclosure = errors.New("disclosure_required")
 

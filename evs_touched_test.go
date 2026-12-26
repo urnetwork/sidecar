@@ -75,3 +75,84 @@ func TestEvsTouchedSinceNamesWhatPushesTouched(t *testing.T) {
 		}
 	}
 }
+
+// The read record of a file that no push touched between two heads is raised to the second one, its entry as it was.
+// It is left where it stands when it isn't the first head's, when the ref was re-seeded meanwhile, and when the second
+// head is none, another ref's or above what this device pinned.
+func TestEvsRaiseUntouchedRaisesOnlyTheFirstHeadsRecord(t *testing.T) {
+	writer := newEvsTestWriter(t)
+	names := []string{"raised", "forked", "again", "reseeded", "no-head", "other-ref", "past-pin", "unread"}
+	for _, name := range names {
+		if _, err := writer.write(t, "f/"+name, []byte("first")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx := context.Background()
+	reader := writer.otherWriter(t, "raising reader").repo
+	pins := reader.client.pins
+	read := func(name string) *evsHeadMark {
+		t.Helper()
+		result, err := reader.read(ctx, writer.world.refId, []string{"f/" + name}, 0, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result.objects.close()
+		mark := reader.headMarkAt(result.refId, result.head.Version, result.head.Chain)
+		if mark == nil {
+			t.Fatalf("the head %s was read at gives no mark", name)
+		}
+		return mark
+	}
+	var first *evsHeadMark
+	for _, name := range names[:len(names)-1] {
+		first = read(name)
+	}
+	reseedCount := pins.reseedCount(reader.repoId, first.refId)
+	if _, err := writer.write(t, "g/other", []byte("second")); err != nil {
+		t.Fatal(err)
+	}
+	second := read("again")
+	forked, otherRef, past := *first, *second, *second
+	forked.chain[0] ^= 1
+	otherRef.refId = evsTestId("another ref")
+	past.version += 1
+	for _, test := range []struct {
+		name        string
+		read        *evsHeadMark
+		head        *evsHeadMark
+		reseedCount uint64
+		raised      bool
+	}{
+		{name: "raised", read: first, head: second, reseedCount: reseedCount, raised: true},
+		{name: "forked", read: &forked, head: second, reseedCount: reseedCount},
+		{name: "again", read: first, head: second, reseedCount: reseedCount},
+		{name: "reseeded", read: first, head: second, reseedCount: reseedCount + 1},
+		{name: "no-head", read: first, reseedCount: reseedCount},
+		{name: "other-ref", read: first, head: &otherRef, reseedCount: reseedCount},
+		{name: "past-pin", read: first, head: &past, reseedCount: reseedCount},
+		{name: "unread", read: first, head: second, reseedCount: reseedCount},
+	} {
+		before, held, err := pins.ReadRecord(reader.repoId, first.refId, "f/"+test.name)
+		if err != nil || held != (test.name != "unread") {
+			t.Fatalf("%s: a record %t before, %v", test.name, held, err)
+		}
+		if raised := reader.raiseUntouched("f/"+test.name, test.read, test.head, test.reseedCount); raised != test.raised {
+			t.Errorf("%s: raised %t", test.name, raised)
+		}
+		after, stands, err := pins.ReadRecord(reader.repoId, first.refId, "f/"+test.name)
+		if err != nil || stands != held {
+			t.Fatalf("%s: a record %t after, %v", test.name, stands, err)
+		}
+		if !held {
+			continue
+		}
+		want := *before
+		if test.raised {
+			want.PinVersion, want.PinChain = second.version, &second.chain
+		}
+		if after.PinVersion != want.PinVersion || *after.PinChain != *want.PinChain || after.EntryVersion != want.EntryVersion ||
+			after.CommitVersion != want.CommitVersion || after.Floor != want.Floor || after.PinEpoch != want.PinEpoch {
+			t.Errorf("%s: the record %+v, want %+v", test.name, after, &want)
+		}
+	}
+}

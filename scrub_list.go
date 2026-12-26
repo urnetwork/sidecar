@@ -109,6 +109,9 @@ var (
 type RedactWhere struct {
 	RunId *Id
 	Place string
+	// Whether a value nobody answered for is its marker here whatever ScrubSettings.KeepNewValuesUntilAnswered says: in
+	// what no later answer takes it out of, and in what is refused whole for one.
+	Masked bool
 }
 
 // Each destination's kind. Format values.
@@ -857,7 +860,8 @@ func (self *RedactionList) markerWithLock(rule string, value []byte) string {
 }
 
 // What the redactor does with one candidate. live is the check before a model call, where a value asked about or
-// kept goes as written; else seal, where a value asked about goes as written only under KeepNewValuesUntilAnswered.
+// kept goes as written; else seal, where a value asked about goes as written only under KeepNewValuesUntilAnswered, and
+// nowhere that where says Masked.
 // Answers whether to redact, the marker, and the entry, nil where none is kept (PII, a full list).
 func (self *RedactionList) considerWithLock(candidate *scrubCandidate, where *RedactWhere, live bool, now time.Time) (bool, string, *RedactionEntry) {
 	if candidate.class == ScrubClassPii {
@@ -894,7 +898,7 @@ func (self *RedactionList) considerWithLock(candidate *scrubCandidate, where *Re
 	if live {
 		return false, marker, entry
 	}
-	return self.following.Load() || !self.settings.KeepNewValuesUntilAnswered, marker, entry
+	return self.following.Load() || !self.settings.KeepNewValuesUntilAnswered || where != nil && where.Masked, marker, entry
 }
 
 // A new entry for candidate: redact by rule for ur's formats, asked and in its run's ask for every other.

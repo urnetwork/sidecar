@@ -1149,6 +1149,7 @@ barrier session.search.member.delivery.before session_search_member.go
 barrier session_journal.work_check.after_pending session_journal.go
 barrier setup_cache.rename.after smtpproof/setup_cache.go
 barrier setup_cache.rename.before smtpproof/setup_cache.go
+barrier setup_fetch.rename.before smtpproof/setup_fetch.go
 barrier setup_keys.shape_state.after smtpproof/setup_keys.go
 barrier setup_keys.shape_state.before smtpproof/setup_keys.go
 barrier sidecar.attach.after sidecar_component.go
@@ -1199,6 +1200,12 @@ barrier smtpedge.send_log.after smtpedgeservice/send_log.go
 barrier smtpedge.send_log.before smtpedgeservice/send_log.go
 barrier socket.admission.replay.after socket_admission.go
 barrier socket.admission.replay.before socket_admission.go
+barrier socket.listen.inflight.before socket_listen.go
+barrier socket.listen.registered.before socket_listen.go
+barrier socket.listen.restate.before socket_listen.go
+barrier socket.listen.serving.before socket_listen.go
+barrier socket.platform_listen.inflight.before socket_platform_listen.go
+barrier socket.platform_listen.serving.before socket_platform_listen.go
 barrier socket.registrations.after socket_registrar.go
 barrier socket.registrations.before socket_registrar.go
 barrier socket.share.reserve.after socket_share.go

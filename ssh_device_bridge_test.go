@@ -170,3 +170,16 @@ func TestSshOwnKeyFollowsConfig(t *testing.T) {
 		}
 	}
 }
+
+// A device proves an enclave's host key with the SSH key it registered. One that has made none is told that, and not that
+// its store lacks a file.
+func TestEnclaveHostKeyRefusesADeviceThatMadeNoSshKey(t *testing.T) {
+	device, net, client, _ := newTestSshRegistration(t)
+	client.position = NewMonitorValue(net.n)
+	client.stopped = NewMonitorValue[*ConfigForkError](nil)
+	testSshComponent(t, device)
+	route, err := (&enclaveBrokerSource{device: device}).hostKeyRoute(t.Context())
+	if route != nil || !errors.Is(err, ErrSshDeviceKeyRefused) || errors.Is(err, ErrSidecarStoreAbsent) {
+		t.Fatalf("a device with no SSH key: %+v, %v", route, err)
+	}
+}

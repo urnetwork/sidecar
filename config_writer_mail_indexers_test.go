@@ -119,9 +119,13 @@ func TestAWriterFoldsForTheMailIndexersAsMailIsTurnedOn(t *testing.T) {
 		name string
 		tag  string
 		fold bool
+		// by the device's mail client as it turns the network's mail on, and not by the writer alone
+		enable bool
 	}{
 		{name: "a network with tag:mail", tag: "mail", fold: true},
 		{name: "a network without", tag: "build"},
+		{name: "a network with tag:mail whose device turns mail on", tag: "mail", fold: true, enable: true},
+		{name: "a network without whose device turns mail on", tag: "build", enable: true},
 	} {
 		world := newTestWriterWorld(t)
 		restore := sidecar.RegisterConfigAclCompiler(func(head *sidecar.ConfigHead, rows *sidecar.ConfigCompileRows) (*protocol.AclRows, error) {
@@ -156,8 +160,11 @@ func TestAWriterFoldsForTheMailIndexersAsMailIsTurnedOn(t *testing.T) {
 		world.caughtUp(client)
 		world.clock.Advance(time.Second)
 
-		pin, err := writer.FoldForMailIndexers(world.ctx)
-		if err != nil || (pin != nil) != c.fold {
+		if c.enable {
+			if err := sidecar.EnableMailOverConfigForTest(t, client); err != nil {
+				t.Fatalf("%s: %v", c.name, err)
+			}
+		} else if pin, err := writer.FoldForMailIndexers(world.ctx); err != nil || (pin != nil) != c.fold {
 			t.Fatalf("%s: turning mail on published %v: %v", c.name, pin, err)
 		}
 		state := world.caughtUp(client)

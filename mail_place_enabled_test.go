@@ -76,3 +76,29 @@ func TestMailPlaceAsksTheNetworkBeforeTheFirstPass(t *testing.T) {
 		t.Fatal("a device with no api takes mail for on")
 	}
 }
+
+// The place that the device's own binding gives is asked for the same way: an island device that knows no receiver says
+// that the mail is on another device before any pass of its own has read so, and is local where mail is off.
+func TestMailPlaceOfAnIslandDeviceBeforeTheFirstPass(t *testing.T) {
+	ctx := context.Background()
+	world := newMailClientTestWorld(t)
+	instance, _, _ := enrolledInstance(t)
+	device := newTestStorageSidecar(t, instance, world.device)
+	device.setStorageLimits(&QuotaLimits{Tier: storageTierPro, Limits: map[string]int64{storageLimitsHostedKey: 0}})
+	if mode := device.StorageMode(); mode != StorageModeIsland {
+		t.Fatalf("the device's network is %s", mode)
+	}
+	for _, c := range []struct {
+		enabled bool
+		kind    MailPlaceKind
+	}{
+		{enabled: true, kind: MailPlaceOnReceiver},
+		{enabled: false, kind: MailPlaceLocal},
+	} {
+		world.api.status = &MailNetworkStatus{Enabled: c.enabled}
+		place, err := (&mailRemoteSidecar{sidecar: device, client: world.newClient()}).Place(ctx, false)
+		if err != nil || place.Kind != c.kind || place.Receiver != nil {
+			t.Fatalf("with mail on %t the mail is at %+v: %v", c.enabled, place, err)
+		}
+	}
+}

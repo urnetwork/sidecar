@@ -666,6 +666,8 @@ func (self *harnessRgTool) redact(ctx context.Context, text []byte) ([]byte, err
 	}
 	if self.access != nil && self.access.Redactor != nil {
 		where.RunId = evsReadContextOf(ctx).RunId
+		// one token as written refuses the whole result, so a value nobody answered for is its marker there
+		where.Masked = self.access.Secret != nil || self.access.Shown != nil
 		clean, _ := self.access.Redactor.RedactAt(where, text)
 		return clean, nil
 	}

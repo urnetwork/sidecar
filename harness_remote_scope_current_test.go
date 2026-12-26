@@ -6,6 +6,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -156,5 +157,65 @@ func TestRemoteHarnessEnclaveLinkStandsUnderALaterConfiguration(t *testing.T) {
 		net.revocation(incarnation, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED))
 	if studio.standing() {
 		t.Fatal("the link survives the enclave's admission")
+	}
+}
+
+// ENC-2. An agent started in the person's own enclave goes on past a later statement in the network's log, as the one it
+// makes itself with its first message is, and ends with the enclave's admission.
+func TestStartedEnclaveChildOutlivesALaterConfiguration(t *testing.T) {
+	core, net := testRemoteHarnessController(t)
+	enclaveId, caller := NewEnclaveId(), net.sponsorDevice.sidecarId
+	incarnation := net.incarnation("studio incarnation 1")
+	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.enclaveAdmission(incarnation, net.member, enclaveId))
+	detach, err := core.InstallRemoteHarnessHost(RemoteHarnessHost{
+		Enclaves: func(context.Context, Id) ([]RemoteHarnessEnclave, error) {
+			return []RemoteHarnessEnclave{{Name: "studio", EnclaveId: enclaveId, SidecarId: incarnation.sidecarId, Incarnation: 1, State: "running"}}, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer detach()
+	fields := testEnclaveBootstrapVectorFields()[0].args(t)
+	fields.EnclaveId, fields.NetworkId, fields.SidecarId, fields.Incarnation = enclaveId, net.networkId, incarnation.sidecarId, 1
+	bootstrap, err := NewEnclaveBootstrap(fields, DefaultEnclaveFormatSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := MarshalEnclaveSettingsFile(&EnclaveSettingsFile{
+		Version: 1, EnclaveId: enclaveId, Name: "studio", Shape: "cpu-4", Role: "agents", Provider: "reference", Label: "AP", Egress: string(EnclaveEgressNone),
+		Incarnations: []*EnclaveProvisionState{{Incarnation: 1, Step: EnclaveStepRunning, Tries: 1, Bootstrap: bootstrap, SidecarId: &incarnation.sidecarId}},
+	}, DefaultEnclaveSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	vault := newTestEnclaveStoreWorld()
+	vault.authority = &testMemberConfigAuthority{members: map[Id]Id{caller: net.member}, consented: map[Id]bool{caller: true},
+		approvalCapable: map[Id]bool{caller: true}, vaults: map[Id]Id{net.member: vault.vaultId}}
+	vault.vault.put(EnclaveSettingsPath(enclaveId), caller, data)
+	components := core.compute.Load().(*sidecarComputeComponents)
+	core.compute.Store(&sidecarComputeComponents{entries: append(slices.Clone(components.entries), &sidecarComputeEntry{
+		registration: &sidecarComputeRegistration{name: sidecarModelsComponentName}, component: &sidecarModels{enclaves: vault.storeOf(t, caller)}})})
+	t.Cleanup(func() { core.compute.Store(components) })
+
+	_, targets, _, err := core.remoteHarnessList(t.Context(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	started := &harnessChildGrant{owner: core, target: targets["enclave:studio"], parent: &harnessAgent{}}
+	if started.reach, err = core.childReach(t.Context(), started.target); err != nil {
+		t.Fatal(err)
+	}
+	if !started.stands(t.Context()) {
+		t.Fatal("an agent was refused as it was started")
+	}
+	net.admitRemoteHarnessDevice("tablet")
+	if started.target.currentScope() || !started.stands(t.Context()) {
+		t.Fatal("an agent in an enclave ended as a tablet joined")
+	}
+	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_REVOKE,
+		net.revocation(incarnation, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED))
+	if started.stands(t.Context()) {
+		t.Fatal("an agent goes on in an enclave whose admission ended")
 	}
 }
