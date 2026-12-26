@@ -339,6 +339,10 @@ func TestVersioningRulesReachTheDaemonsAndTheAppsWrites(t *testing.T) {
 	if err := running.SaveVersioningRules(ctx, off("logs/**"), sidecar.SidecarActConfirmed); err != nil {
 		t.Fatal(err)
 	}
+	// the store learns the network's new head, as a server's does by itself
+	if err := engines.Sync(ctx, networkId); err != nil {
+		t.Fatal(err)
+	}
 	write(daemon, repoId, "logs/before")
 	write(daemon, repoId, "logs/after")
 	write(daemon, repoId, "media/after")
@@ -354,6 +358,9 @@ func TestVersioningRulesReachTheDaemonsAndTheAppsWrites(t *testing.T) {
 
 	filer := sidecar.NewAclRepoVersioningFiler(running, keys.EnsureWritable)
 	if err := filer.File(ctx, &sidecar.AclRepoVersioningRequest{RepoId: ownRepoId, Rules: off("media/**")}, sidecar.SidecarActConfirmed, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := engines.Sync(ctx, networkId); err != nil {
 		t.Fatal(err)
 	}
 	tip := running.ConfigFollower().Client().State().Pin().GetVersion()
