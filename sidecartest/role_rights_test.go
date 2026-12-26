@@ -83,8 +83,10 @@ func TestAnOwnRolesRightsAreGivenThroughTheDaemon(t *testing.T) {
 	if rights := world.admission.State().Rights(kim); !rights.Has(sidecar.MemberRightDevices) || rights.Has(sidecar.MemberRightPeople) {
 		t.Errorf("kim's rights: %v", rights.Names())
 	}
-	// what they hold by it gives nobody a right
-	refused("a holder", "kim", *params, sidecar.ErrSidecarRightsNotHeld)
+	// what they hold by it gives nobody a right, and not them another one
+	more := *params
+	more.Rights = []string{"read", "devices", "people"}
+	refused("a holder", "kim", more, sidecar.ErrSidecarRightsNotHeld)
 }
 
 // Somebody who manages by an own role asks for their recovery code and an Admin signs it, having read whose it is and
