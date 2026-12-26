@@ -1071,8 +1071,9 @@ done        "<name> is revoked. Your other devices are changing the keys to ever
             "Also paused or stopped since you checked: <items>."
 refusals    REVOKE_PARKS_SELF: "<name> added or confirmed this device after <time>, so revoking it
             from here would pause this device too. Pick a later time if you still had <name> then,
-            choose It's lost, or revoke it from another device."; REVOKE_STALE: "Something changed.
-            Check the list again.", with the new plan; REVOKE_REFUSED: "The network didn't accept
+            choose It's lost, or revoke it from another device."; REVOKE_LOSES_FILES: "Files
+            that this device brought in would no longer open.", with the plan's counts and time;
+            REVOKE_STALE: "Something changed. Check the list again.", with the new plan; REVOKE_REFUSED: "The network didn't accept
             this, so nothing changed."; UNAVAILABLE: "Can't reach URnetwork, so nothing changed."
 ```
 - **Key store (D-SDK-15).** Statuses follow §5.9's store states (D-CORE-15): only Absent, for a network with no recorded `sidecar_id`, creates a root key.

@@ -10,6 +10,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -531,6 +532,10 @@ func TestHarnessSaveOfChoicesTakesPresence(t *testing.T) {
 	approvals := func(core *Sidecar) error {
 		return core.SetSafetyApprovalSettings(t.Context(), testMemberConfigConfirmed, `{"mode":"ask"}`)
 	}
+	answered := func(core *Sidecar) error {
+		_, err := core.ConfirmMemberSettings(t.Context(), testMemberConfigConfirmed, []MemberSettingAnswer{{Name: "models.tee_only", Value: json.RawMessage(`true`)}})
+		return err
+	}
 	tuned := func(row *HarnessTunedRow) func(*Sidecar) error {
 		return func(core *Sidecar) error {
 			store, err := core.MemberHarnessConfig()
@@ -556,9 +561,10 @@ func TestHarnessSaveOfChoicesTakesPresence(t *testing.T) {
 		"no longer cache": {save: func(core *Sidecar) error {
 			return core.SetHarnessCacheLonger(t.Context(), longer, testMemberConfigConfirmed)
 		}, asked: []HarnessSave{HarnessSaveModels}},
-		"a provider's new text":      {save: accept(2), asked: []HarnessSave{HarnessSaveDisclosure}, accepts: "example"},
-		"a provider's accepted text": {save: accept(1), still: true},
-		"every approval asked for":   {save: approvals},
+		"a provider's new text":        {save: accept(2), asked: []HarnessSave{HarnessSaveDisclosure}, accepts: "example"},
+		"a provider's accepted text":   {save: accept(1), still: true},
+		"every approval asked for":     {save: approvals},
+		"a setting that was left open": {save: answered, asked: []HarnessSave{HarnessSaveSettings}},
 		"a tuning's settings": {save: tuned(testTunedRow(&InferCatalogEntry{Provider: "local", Model: "test"}, HarnessTunedSettings{Guards: HarnessSwitchOn})),
 			asked: []HarnessSave{HarnessSaveModels}},
 		"the release's settings again": {save: tuned(nil)},
@@ -606,11 +612,12 @@ func TestHarnessSaveNamesEveryWriter(t *testing.T) {
 		"harness_tuned_settings.go":      {"saving"},
 		"infer_cache_longer.go":          {"saving"},
 		"safety_modes.go":                {"saving"},
+		// the answers to the settings that a removed device left open
+		"models_member_unconfirmed.go": {"HarnessSaveSettings"},
 		// no browser has these
 		"disclosure_personal_review.go": {""},
 		"enclave_indexer_grant.go":      {"", ""},
 		"harness_hosts_member.go":       {""},
-		"models_member_unconfirmed.go":  {""},
 		"program_refine_owner.go":       {""},
 		// the versions of programs
 		"program_editor_review.go":         {"HarnessSaveProgram"},

@@ -84,6 +84,7 @@ var urDeviceRefusalTexts = map[string]string{
 	sidecar.DeviceRevokeCodeParksSelf:  "from there the revocation would park this device too",
 	sidecar.DeviceRevokeCodeStale:      "the plan changed since it was shown: run the command again and read the new one",
 	sidecar.DeviceRevokeCodeRefused:    "the network refused the statement",
+	sidecar.DeviceRevokeCodeLosesFiles: "files that the device brought in would no longer open, and nobody was shown that: run the command again and read the plan",
 	sidecar.DeviceRevokeCodeMoving:     "your storage is still moving to URnetwork from that device. If it's lost or stolen, remove it now with --compromise. Otherwise let it finish, or continue without it: ur storage migrate",
 }
 
@@ -233,6 +234,40 @@ func urPrintVoidedBindingNote(tty io.Writer, items []*sidecar.DaemonDeviceRevoke
 	fmt.Fprintln(tty, "  until then no code admits a device for that member: an admin admits one, which reads no owner-bound repo until its owner's consented device approves it")
 }
 
+// What stands under the files a removal loses, {since} being the first time that keeps them. An alarm's says no time: it
+// would talk the person into sparing a device that isn't theirs.
+const (
+	urRevokeLosesOwn      = "if the device was still yours then, --since={since} or later keeps them"
+	urRevokeLosesProposed = "a removal from {since} on would keep them"
+	urRevokeLosesAlarm    = "If you didn't add this device, these aren't your files."
+)
+
+// What a removal makes unreadable for good, after the plan's rows, and one of the lines above. Nothing for a plan that
+// loses nothing.
+func urPrintRevokeLoses(tty io.Writer, loses *sidecar.DaemonDeviceRevokeLoses, hint string) {
+	if loses == nil {
+		return
+	}
+	counts := []string{}
+	for _, one := range []struct {
+		count        int
+		single, many string
+	}{{loses.Projects, "project", "projects"}, {loses.Vaults, "vault", "vaults"}, {loses.Others, "store of agents, programs or mail", "stores of agents, programs or mail"}} {
+		switch {
+		case one.count == 1:
+			counts = append(counts, "1 "+one.single)
+		case 1 < one.count:
+			counts = append(counts, fmt.Sprintf("%d %s", one.count, one.many))
+		}
+	}
+	fmt.Fprintf(tty, "  NO LONGER OPEN, on any device, for good: %s that this device brought in\n", strings.Join(counts, ", "))
+	since := strconv.FormatUint(loses.KeepsFromN, 10)
+	if loses.KeepsFromMs != 0 {
+		since = time.UnixMilli(loses.KeepsFromMs).UTC().Format(time.RFC3339Nano)
+	}
+	fmt.Fprintf(tty, "  %s\n", strings.ReplaceAll(hint, "{since}", since))
+}
+
 // One row of a plan as the terminal shows it.
 func urDeviceRevokeItemLine(item *sidecar.DaemonDeviceRevokeItem) string {
 	effect := map[string]string{
@@ -360,6 +395,7 @@ func runUrDevicesRevoke(ctx context.Context, cli *urCli, options docopt.Opts) er
 		fmt.Fprintln(tty, line)
 	}
 	urPrintVoidedBindingNote(tty, plan.Items)
+	urPrintRevokeLoses(tty, plan.Loses, urRevokeLosesOwn)
 	if 0 < len(planKeyIds) && !plan.Presence {
 		fmt.Fprintln(tty, "  no key is revoked: this device holds no presence key to revoke one under")
 	}
@@ -374,7 +410,11 @@ func runUrDevicesRevoke(ctx context.Context, cli *urCli, options docopt.Opts) er
 	if err != nil {
 		return err
 	}
-	confirmed, err := confirmOnTty(cli, "Revoke it?")
+	question, loses := "Revoke it?", ""
+	if plan.Loses != nil {
+		question, loses = "Revoke it, and never open these files again?", plan.Loses.Digest
+	}
+	confirmed, err := confirmOnTty(cli, question)
 	if err != nil {
 		return err
 	}
@@ -384,9 +424,20 @@ func runUrDevicesRevoke(ctx context.Context, cli *urCli, options docopt.Opts) er
 	}
 	reply := &sidecar.DaemonDevicesRevokeReply{}
 	if err := cli.callDaemonPresence(ctx, sidecar.DaemonMethodDevicesRevoke,
-		&sidecar.DaemonDevicesRevokeParams{Network: network, PlanId: plan.PlanId, RevokeKeyIds: revokeKeyIds, Keep: keep}, reply); err != nil {
+		&sidecar.DaemonDevicesRevokeParams{Network: network, PlanId: plan.PlanId, RevokeKeyIds: revokeKeyIds, Keep: keep, Loses: loses}, reply); err != nil {
 		return err
 	}
+	if err := urPrintDeviceRevoked(cli, plan, reply); err != nil {
+		return err
+	}
+	if keep {
+		urPrintRevokeKept(cli, reply.Kept)
+	}
+	return nil
+}
+
+// What came of signing a plan: the refusal's error, or what was revoked.
+func urPrintDeviceRevoked(cli *urCli, plan *sidecar.DaemonDeviceRevokePlan, reply *sidecar.DaemonDevicesRevokeReply) error {
 	for _, item := range reply.Joined {
 		cli.printf("joined since the plan was shown:%s\n", urDeviceRevokeItemLine(item))
 	}
@@ -406,9 +457,6 @@ func runUrDevicesRevoke(ctx context.Context, cli *urCli, options docopt.Opts) er
 		cli.printf("signed, but the network hasn't confirmed it yet: this computer sends it again by itself until it has\n")
 	default:
 		cli.printf("device %s revoked at entry %d\n", plan.SidecarId, reply.Position)
-	}
-	if keep {
-		urPrintRevokeKept(cli, reply.Kept)
 	}
 	return nil
 }

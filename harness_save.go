@@ -2,9 +2,10 @@
 
 // What a person saves and their agents follow later, without the person seeing it then: the standing instructions, a
 // remembered text, memory switched on again, defaults that let an agent take more time or more runs, a mentor, a
-// reviewer, a version of a program, the models agents use, a provider that work may go to, and a provider that the whole
-// network stops using or uses again. In a browser each such save takes the person's presence key once (owner decisions
-// 1179, 1183, 1185 and 1186), since whoever runs the page could save it otherwise:
+// reviewer, a version of a program, the models agents use, the settings that a removed device left open, a provider that
+// work may go to, and a provider that the whole network stops using or uses again. In a browser each such save takes the
+// person's presence key once (owner decisions 1179, 1183, 1185 and 1186), since whoever runs the page could save it
+// otherwise:
 //
 //	where     in the two writers nearly all of it goes through, a member's config (MemberHarnessConfigStore) and the
 //	          versions of programs (ProgramStore), and not on the screens. A browser refuses a save there that nobody
@@ -64,6 +65,8 @@ const (
 	HarnessSaveProgram HarnessSave = "program"
 	// Which models agents use, and how.
 	HarnessSaveModels HarnessSave = "models"
+	// The settings that a device left open which was removed, each as the person was shown it (ConfirmMemberSettings).
+	HarnessSaveSettings HarnessSave = "settings"
 	// What a provider sees, accepted for every later run.
 	HarnessSaveDisclosure HarnessSave = "disclosure"
 	// A provider that the whole network stops using, or uses again.
