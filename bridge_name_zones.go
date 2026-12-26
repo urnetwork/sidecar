@@ -17,20 +17,6 @@ import (
 	"time"
 )
 
-// The zones a network's private names answer under, the label's own first, and the labels its zone publishes.
-type BridgeNameZones struct {
-	Zones          []string
-	PublishedNames []string
-}
-
-// Whether the two hold the same zones and names in the same order. Nil holds none.
-func (self *BridgeNameZones) equal(other *BridgeNameZones) bool {
-	if self == nil || other == nil {
-		return self == other
-	}
-	return slices.Equal(self.Zones, other.Zones) && slices.Equal(self.PublishedNames, other.PublishedNames)
-}
-
 // How often FollowBridgeNameZones reads again with no change told.
 type BridgeNameZonesSettings struct {
 	// The wait after a read that found no label or no zone, doubling to ResyncInterval: 1 min, the label refresh's own
