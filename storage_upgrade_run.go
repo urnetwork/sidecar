@@ -146,6 +146,8 @@ func storageUpgradeMissing(err error) error {
 	case IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_PAYMENT):
 		return fmt.Errorf("%w: %w", ErrStorageMoveUnpaid, err)
 	case IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_LIMIT), IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_CLUSTER_FULL),
+		// a request to this device's own store that waited for another one too long, and changed nothing
+		errors.Is(err, ErrBlobHeld), errors.Is(err, errStorageDeadline),
 		storageMigrateRetryableRepoError(err):
 		return fmt.Errorf("%w: %w", ErrStorageMoveAway, err)
 	}

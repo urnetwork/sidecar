@@ -367,6 +367,19 @@ func TestStorageUpgradeHomeFollowsTheHostedLog(t *testing.T) {
 				t.Fatalf("%q, pruned %t: %v", stop, pruned, cut)
 			}
 			world.source = world.open(world.sourceCluster, world.sourceControl, nil)
+			// the device follows the log from here before it finishes this copy: what a cut left of it is read, or the
+			// answer names the hosted store
+			left, err := world.source.Read(t.Context(), world.world.NetworkId(), 0)
+			if half := pruned && stop != ""; half {
+				var refusal *sidecar.ConfigSequencerError
+				if !errors.As(err, &refusal) || refusal.Code != "local_store_moved" || refusal.Holder != (sidecar.Id{}) {
+					t.Fatalf("%q, pruned %t: a half written copy answers a read %v", stop, pruned, err)
+				}
+			} else if err != nil {
+				t.Fatalf("%q, pruned %t: a read after the cut: %v", stop, pruned, err)
+			} else if there := world.log(world.hosted); !pruned && !slices.EqualFunc(left.Entries, there.Entries[:len(left.Entries)], bytes.Equal) {
+				t.Fatalf("%q: the copy that a cut left is no beginning of the hosted log", stop)
+			}
 			if err := world.follow(); err != nil {
 				t.Fatalf("%q, pruned %t: the next read: %v", stop, pruned, err)
 			}

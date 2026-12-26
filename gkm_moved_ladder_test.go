@@ -72,6 +72,14 @@ func TestGkmMovedLadderRequiresDestinationOwnerAndExactSourceBytes(t *testing.T)
 	if err != nil || carried.Digest != move.Digest || form.GetGeneration() != 1 {
 		t.Fatalf("the destination owner's moved form: %v", err)
 	}
+	// a device that joined at a later base retains no state at the form's pin: the signer's right of today is asked
+	joined := &gkmPrunedView{GkmAuthView: destination.state(), before: view.Pin().GetVersion()}
+	if _, _, err := sidecar.GkmVerifyMovedGroupForm(joined, source.repoId, sign(owner)); err != nil {
+		t.Fatalf("the owner's moved form past what is retained: %v", err)
+	}
+	if _, _, err := sidecar.GkmVerifyMovedGroupForm(joined, source.repoId, sign(other)); !errors.Is(err, sidecar.ErrGkmNotWriter) {
+		t.Fatalf("a moved form by another member's admin past what is retained: %v", err)
+	}
 	facts := &sidecar.GkmGroupFormFacts{GroupId: newGroup, PreviousGroupId: source.groupId, Generation: 1, Moved: carried}
 	if _, err := sidecar.GkmVerifyMovedGeneration(source.repoId, facts, 1, func(uint64) ([]byte, error) { return raw, nil }); err != nil {
 		t.Fatalf("the source-only signer's exact carried generation: %v", err)
@@ -85,6 +93,19 @@ func TestGkmMovedLadderRequiresDestinationOwnerAndExactSourceBytes(t *testing.T)
 	if _, err := sidecar.GkmVerifyMovedGeneration(source.repoId, facts, 1, func(uint64) ([]byte, error) { return otherBytes, nil }); !errors.Is(err, sidecar.ErrGkmAuthentication) {
 		t.Fatalf("a carried generation with different signed bytes: %v", err)
 	}
+}
+
+// A state that retains none at or before a position.
+type gkmPrunedView struct {
+	sidecar.GkmAuthView
+	before uint64
+}
+
+func (self *gkmPrunedView) At(pin *bridge.AuthPin) (sidecar.GkmAuthView, error) {
+	if pin.GetVersion() <= self.before {
+		return nil, sidecar.ErrGkmAuthNotRetained
+	}
+	return self.GkmAuthView.At(pin)
 }
 
 // An independent destination writer takes its first carried key over an authenticated LATE delivery and
@@ -116,6 +137,50 @@ func TestGkmMovedFirstWriterRotatesWithTheDriverOffline(t *testing.T) {
 	key, err = writer.client.EnsureWritable(destination.ctx, repoId)
 	if err != nil || key == nil || key.Generation() != 2 || destination.store.callCount("ClaimGeneration") != 1 {
 		t.Fatalf("a second write changed the first rotation: %v %v", key, err)
+	}
+}
+
+// A device that joins after a move, before anybody wrote to the repo, gets its keys from any writer that is there: the carried
+// generation covers no holder of this log, so the writer's next pass rotates past it, and the new device opens both.
+func TestGkmMovedKeysReachADeviceThatJoinsAfterTheMove(t *testing.T) {
+	destination := newGkmBareFlowWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	driver, writer := destination.flows[destination.a], destination.flows[destination.b]
+	writer.mls = nil
+	writer.restart()
+	destView := destination.stateFor()
+	repoId := destination.repoId
+	carried, _ := stageMovedGkmGroup(t, destination, destView, driver, false, writer)
+	driver.stateless = true
+	if err := writer.client.SyncRepo(destination.ctx, repoId); err != nil {
+		t.Fatalf("the writer's sync: %v", err)
+	}
+
+	joined := destination.flow(destination.admit("joined"))
+	joined.mls = nil
+	joined.restart()
+	destination.grant(false, joined.gkmWorldDevice)
+	destination.stateFor()
+	pending, _, err := writer.client.KeyDeliveryPending(destination.ctx, repoId)
+	if err != nil || !pending {
+		t.Fatalf("nothing is pending for the new device: %t %v", pending, err)
+	}
+	if err := writer.client.RunPending(destination.ctx, repoId); err != nil {
+		t.Fatalf("the writer's pass: %v", err)
+	}
+	if err := joined.client.SyncRepo(destination.ctx, repoId); err != nil {
+		t.Fatalf("the new device's sync: %v", err)
+	}
+	for generation := uint64(1); generation <= 2; generation += 1 {
+		key, err := joined.client.RepoKey(destination.ctx, repoId, generation)
+		if err != nil || key == nil || key.Generation() != generation {
+			t.Fatalf("the new device's key of generation %d: %v", generation, err)
+		}
+		if generation == 1 && !bytes.Equal(key.Commitment(), carried.key.Commitment()) {
+			t.Fatal("the new device opened another key than the one that was carried")
+		}
+	}
+	if len(joined.alarms) != 0 || len(writer.alarms) != 0 {
+		t.Fatalf("alarms: %v %v", joined.alarms, writer.alarms)
 	}
 }
 

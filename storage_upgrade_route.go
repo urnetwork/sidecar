@@ -43,6 +43,8 @@ type storageHostedView struct {
 type storageHostedReposArgs struct {
 	// Where the list is kept.
 	Store func() (SidecarStore, error)
+	// Whether the device follows the network's log, nil for always.
+	Follows func() bool
 	// nil while the device has verified no log.
 	View func() *storageHostedView
 	// Whether the store in use goes into the hosted one as a second device's does (storage_merge_home.go), nil for never.
@@ -186,6 +188,18 @@ func (self *storageHostedRepos) keepWithLock() {
 // (storageSecondRun.follow), and this store's log is never read there.
 func (self *storageHostedRepos) merging() bool {
 	return self.args.Merging != nil && self.args.Merging()
+}
+
+// See storageRepoRoute. A device that follows no log knows no repo of the network, but what it kept of a move holds from its
+// start on, before its follower runs.
+func (self *storageHostedRepos) follows() bool {
+	if self.args.Follows == nil || self.args.Follows() {
+		return true
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.loadWithLock()
+	return self.logThere || len(self.repoIds) != 0
 }
 
 // Whether the repo is with the hosted store, as far as this device knows.
@@ -567,6 +581,10 @@ func newSidecarHostedRepos(tracker *storageStoreTracker) *storageHostedRepos {
 			}
 			store, _, err := sidecar.storageStateStore()
 			return store, err
+		},
+		Follows: func() bool {
+			sidecar := device.Value()
+			return sidecar != nil && sidecar.ConfigFollower() != nil
 		},
 		View: storageHostedViewOf(device),
 		Merging: func() bool {

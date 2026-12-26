@@ -425,7 +425,7 @@ func (self *Sidecar) itemSafetyNumber(authority SidecarAuthority, item *sidecarA
 	if item.Kind != SidecarApprovalAdmission && item.Kind != SidecarApprovalAdmissionAlarm {
 		return ""
 	}
-	anchor, err := self.Anchor()
+	genesisSha256, err := self.followedGenesis()
 	if err != nil {
 		return ""
 	}
@@ -440,7 +440,7 @@ func (self *Sidecar) itemSafetyNumber(authority SidecarAuthority, item *sidecarA
 	if !known {
 		return ""
 	}
-	number, err := SafetyNumber(anchor.GenesisSha256, identityKeySha256)
+	number, err := SafetyNumber(genesisSha256, identityKeySha256)
 	if err != nil {
 		return ""
 	}

@@ -342,6 +342,51 @@ func TestStorageComponentKeepsTheStoreInUseOpenAfterAnUpgrade(t *testing.T) {
 	}
 }
 
+// A program that starts opens its store before it has read who it is from its keychain, with no answer of api's: what the
+// network stored is still on this device after an upgrade, and the device's clients reach it offline. A device whose id is
+// about to be replaced opens nothing by the old one.
+func TestStorageComponentOpensTheStoreInUseAtAnOfflineStartAfterAnUpgrade(t *testing.T) {
+	for _, network := range []bool{false, true} {
+		instance, _, _ := enrolledInstance(t)
+		record := instance.Networks()[0]
+		thisId := record.SidecarId
+		before := newTestStorageSidecar(t, instance, thisId)
+		before.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+		if network {
+			before.setStorageHolderSource(func() (*Id, string, bool) { return &thisId, "desk", true })
+		}
+		before.RefreshCurrentStore()
+		hosted := true
+		before.setStorageLimits(&QuotaLimits{Tier: storageTierPro, StorageHosted: &hosted})
+
+		started := newTestStorageSidecar(t, instance, thisId)
+		started.setIdentity(nil, nil)
+		component := newTestStorageComponent(t, started, false)
+		started.leg = &sidecarConnectLeg{sidecar: started, components: []SidecarComponent{component}}
+		component.Opened(&SidecarStoreEnv{NetworkId: testNetworkId, Log: started.log})
+		if component.Service() == nil || component.network != network {
+			t.Fatalf("network store %t: the store in use is not open at a start", network)
+		}
+		started.setIdentity(nil, &SidecarIdentity{SidecarId: thisId, NetworkId: testNetworkId})
+		if handle := started.CurrentStore(); handle.Err() != nil || storageRefHosted(handle.Ref()) {
+			t.Fatalf("network store %t: the clients use %+v: %v", network, handle.Ref(), handle.Err())
+		}
+		component.Locked()
+
+		// a machine restored from a copy has another's id until it was replaced
+		started.setIdentity(nil, nil)
+		if err := instance.editDocumentWithLock(func(document *sidecarStateDocument) error {
+			document.NetworkRecords[0].ReplaceRequired = true
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if id := started.committedDeviceId(); id != nil {
+			t.Fatalf("a restored machine goes by the id %s", id)
+		}
+	}
+}
+
 // Why no store is open can be asked: a browser that keeps none says so, and the next opening that works ends it.
 func TestStorageComponentSaysWhyItsStoreIsNotOpen(t *testing.T) {
 	instance, _, _ := enrolledInstance(t)

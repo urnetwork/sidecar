@@ -603,8 +603,8 @@ func (self *storageSecondRun) openUnknown(ctx context.Context, hosted *ConfigSta
 	return nil
 }
 
-// This device's clients use the hosted store from here on, and take up the groups that the merge formed there before
-// anything else is written.
+// This device's clients use the hosted store from here on and follow its log, and take up the groups that the merge formed
+// there before anything else is written.
 func (self *storageSecondRun) follow(ctx context.Context) error {
 	sidecar := self.mover.sidecar
 	if inUse, _ := sidecar.storageJoinInUse(); !storageRefHosted(inUse) {
@@ -615,8 +615,12 @@ func (self *storageSecondRun) follow(ctx context.Context) error {
 	followCtx, cancel := context.WithTimeout(ctx, storageSecondFollowTimeout)
 	defer cancel()
 	for {
+		if err := self.mover.changeFollower(followCtx, self.migration.Destination.GenesisSha256); err != nil {
+			return err
+		}
 		state, err := sidecar.verifiedConfigState()
 		if err == nil && bytes.Equal(state.genesisChain[:], self.migration.Destination.GenesisSha256) {
+			self.mover.followerChanged()
 			break
 		}
 		select {

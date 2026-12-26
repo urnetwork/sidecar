@@ -81,6 +81,29 @@ func TestEvsMovedVerifiesTheSignedPinAfterAdminRemoval(t *testing.T) {
 	if _, err := VerifyEvsMoved(current, boundary, world.repoId, world.refId); !errors.Is(err, ErrGkmAuthNotRetained) {
 		t.Fatalf("a pruned authorization pin: %v", err)
 	}
+	// a device that joined at a later base takes it from a signer that is an admin still, under its own key alone
+	joined := newEvsTestWorld(t)
+	joined.repoId, joined.config.repo = world.repoId, historical.repo
+	joined.config.pinVersion, joined.config.atErr = 2, ErrGkmAuthNotRetained
+	joined.config.identityKeys, joined.config.rows = historical.identityKeys, historical.rows
+	if _, err := VerifyEvsMoved(joined.config, boundary, world.repoId, world.refId); err != nil {
+		t.Fatalf("a standing admin's boundary at a pruned pin: %v", err)
+	}
+	impostor := newEvsTestSigner("impostor")
+	forged, err := SignEvsMoved((&evsTestSigner{sidecarId: admin.sidecarId, privateKey: impostor.privateKey}).sign, args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := VerifyEvsMoved(joined.config, forged, world.repoId, world.refId); !errors.Is(err, ErrEvsStatementRefused) {
+		t.Fatalf("a forged boundary at a pruned pin: %v", err)
+	}
+	stranger, err := SignEvsMoved(impostor.sign, args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := VerifyEvsMoved(joined.config, stranger, world.repoId, world.refId); !errors.Is(err, ErrEvsStatementRefused) {
+		t.Fatalf("a stranger's boundary at a pruned pin: %v", err)
+	}
 	current.atErr = nil
 	args.Auth.Chain[0] ^= 1
 	fork, err := SignEvsMoved(admin.sign, args)
@@ -544,6 +567,77 @@ func TestEvsMovedPayloadIsHeldToTheUnjudgedRules(t *testing.T) {
 	}
 	if err := reader.client.verifier.VerifyPayloadRefRules(verified, world.repoId, world.refId, verified.Changes, nil); err != nil {
 		t.Fatalf("a moved statement's payload: %v", err)
+	}
+}
+
+// What a second device brought in stays readable for a reader of format 2, though its pins lie in the log that the device
+// left: the versions' rules are held to the repo as it is now, and a statement above the boundary is judged at its pin still.
+func TestEvsMovedVersionsReadWithTheirPinsInTheLeftLog(t *testing.T) {
+	world := newEvsTestWorld(t)
+	world.push(&evsTestChange{path: "a.txt", content: []byte("1")})
+	world.push(&evsTestChange{path: "a.txt", content: []byte("2")})
+	admin := evsMovedTestAdmin(world)
+	offChain := func() {
+		world.config.stateLock.Lock()
+		defer world.config.stateLock.Unlock()
+		world.config.atErr = ErrGkmAuthOffChain
+	}
+	reader := evsTestFormat2Reader(t, world)
+	evsMovedTestAccept(t, world, admin, reader, 2)
+	offChain()
+	if content, _, err := evsTestRead(t, reader, world, "a.txt"); err != nil || string(content) != "2" {
+		t.Fatalf("a file that was brought in: %q %v", content, err)
+	}
+	evsTestRequireNoAlarm(t, "what was brought in", reader)
+
+	above := newEvsTestWorld(t)
+	above.push(&evsTestChange{path: "a.txt", content: []byte("1")})
+	above.push(&evsTestChange{path: "a.txt", content: []byte("2")})
+	admin = evsMovedTestAdmin(above)
+	reader = evsTestFormat2Reader(t, above)
+	evsMovedTestAccept(t, above, admin, reader, 1)
+	world = above
+	offChain()
+	if _, _, err := evsTestRead(t, reader, above, "a.txt"); !errors.Is(err, ErrEvsStatementRefused) {
+		t.Fatalf("a push above the boundary with a pin off this log: %v", err)
+	}
+}
+
+// The commits that a merged git ref carries are checked with the key that this store's log admits their pusher with, and a
+// DROP in its history is taken as it was there, but proves no deletion here.
+func TestEvsMovedSignersAreHeldToThisLogsKeys(t *testing.T) {
+	world := newEvsTestWorld(t)
+	world.push(&evsTestChange{path: "a.txt", content: []byte("1")})
+	admin := evsMovedTestAdmin(world)
+	reader := world.reader(t, evsTestId("reader"))
+	verifier := reader.client.verifier
+	plain := world.commits[0].parsed
+	evsMovedTestAccept(t, world, admin, reader, 1)
+	moved, err := verifier.verifyAlone(t.Context(), plain.Bytes, world.repoId, world.refId, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.config.stateLock.Lock()
+	world.config.atErr = ErrGkmAuthOffChain
+	world.config.stateLock.Unlock()
+	if key, err := verifier.signerIdentityKey(moved); err != nil || !bytes.Equal(key, world.signer.publicKey()) {
+		t.Fatalf("a merged push's key: %x %v", key, err)
+	}
+	if _, err := verifier.signerIdentityKey(plain); !errors.Is(err, ErrEvsStatementRefused) {
+		t.Fatalf("a push that no merge brought: %v", err)
+	}
+	if err := evsDropSignedBy(verifier, moved, world.repoId, false); err != nil {
+		t.Fatalf("a merged statement's drop: %v", err)
+	}
+	if err := evsDropSignerProved(verifier, moved, world.repoId); !errors.Is(err, ErrEvsDropUnproved) {
+		t.Fatalf("a merged drop deletes here: %v", err)
+	}
+	if err := evsDropSignedBy(verifier, plain, world.repoId, false); !errors.Is(err, ErrEvsStatementRefused) {
+		t.Fatalf("a drop that no merge brought: %v", err)
+	}
+	evsMovedTestUnadmit(world)
+	if _, err := verifier.signerIdentityKey(moved); !errors.Is(err, ErrConfigSignerNotAdmitted) {
+		t.Fatalf("a pusher that this log never admitted: %v", err)
 	}
 }
 

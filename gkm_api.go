@@ -681,7 +681,7 @@ type gkmHostedKey struct{}
 // objects have to be at both (gkm_upkeep.go).
 func (self *GkmApi) hostedBeside() bool {
 	route := self.currentEndpoint().repoRoute
-	if route == nil {
+	if route == nil || !route.follows() {
 		return false
 	}
 	route.wake()
@@ -693,7 +693,7 @@ func (self *GkmApi) hostedBeside() bool {
 func (self *GkmApi) doOnce(ctx context.Context, call *gkmCall, scopes []string) (int, []byte, []string, error) {
 	endpoint := self.currentEndpoint()
 	route := endpoint.repoRoute
-	if route == nil {
+	if route == nil || !route.follows() {
 		return self.doAt(ctx, call, scopes, endpoint)
 	}
 	type answer struct {

@@ -500,7 +500,7 @@ func (self *GitRepository) stageTracked(ctx context.Context, index *GitIndex) (*
 		if entry.Stage != 0 || entry.Unwritten || entry.Mode == EvsGitModeGitlink {
 			continue
 		}
-		state, err := self.worktree.EntryState(ctx, entry, indexTime)
+		state, err := self.worktree.changeState(ctx, entry, indexTime)
 		if err != nil {
 			return nil, err
 		}

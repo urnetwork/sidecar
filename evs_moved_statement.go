@@ -14,7 +14,8 @@
 //	         says
 //	whole    a whole move needs none: its pins lie in the log it carries (D-EVS-82)
 //
-// A legacy EvsMoved without a signed pin is still judged at the newest state.
+// A legacy EvsMoved without a signed pin is still judged at the newest state, and so is one whose pin the reader no longer
+// retains, whose signer this log must have admitted at that pin as well.
 //
 // The migrate route verifies the driver's boundary against the destination's staged head and migration.
 
@@ -337,6 +338,9 @@ func VerifyEvsMovedInRepo(state GkmAuthView, signedBytes []byte, repoId Id) (*Ev
 	}
 	if boundary.Auth != nil {
 		at, err := state.At(boundary.Auth)
+		if errors.Is(err, ErrGkmAuthNotRetained) {
+			return verifyEvsMovedPastRetention(state, signed, boundary, err)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("%w: an EvsMoved's destination authorization: %w", ErrEvsStatementRefused, err)
 		}
@@ -360,6 +364,27 @@ func VerifyEvsMovedInRepo(state GkmAuthView, signedBytes []byte, repoId Id) (*Ev
 		return nil, fmt.Errorf("%w: an EvsMoved by a non-admin", ErrEvsStatementRefused)
 	}
 	if err := bridge.VerifySigned(signed, evsMovedPurpose, bridge.SignedType_SIGNED_EVS_MOVED, bridge.SignedKeyAlgSigning, state.IdentityKey(boundary.SignerId)); err != nil {
+		return nil, fmt.Errorf("%w: an EvsMoved's signature: %w", ErrEvsStatementRefused, err)
+	}
+	return boundary, nil
+}
+
+// An EvsMoved signed at a pin before what state retains (notRetained), as every one is to a device that joined at a later
+// base: taken from a signer that this log admitted at that pin and that is an admin of the repo still, which could sign
+// the same at a pin of today. One by a signer that is no admin any more is refused.
+func verifyEvsMovedPastRetention(state GkmAuthView, signed *bridge.Signed, boundary *EvsMovedBoundary, notRetained error) (*EvsMovedBoundary, error) {
+	admin, err := evsAdminStands(state, boundary.RepoId, boundary.SignerId)
+	if err != nil {
+		return nil, fmt.Errorf("%w: the EvsMoved's destination policy: %w", ErrEvsNoConfig, err)
+	}
+	if !admin {
+		return nil, fmt.Errorf("%w: an EvsMoved's destination authorization: %w", ErrEvsStatementRefused, notRetained)
+	}
+	identityKey, err := evsUnjudgedSignerKey(state, boundary.SignerId, boundary.Auth)
+	if err != nil {
+		return nil, err
+	}
+	if err := bridge.VerifySigned(signed, evsMovedPurpose, bridge.SignedType_SIGNED_EVS_MOVED, bridge.SignedKeyAlgSigning, identityKey); err != nil {
 		return nil, fmt.Errorf("%w: an EvsMoved's signature: %w", ErrEvsStatementRefused, err)
 	}
 	return boundary, nil

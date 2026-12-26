@@ -245,7 +245,8 @@ func (self *FakeApi) logMoveStep(ctx context.Context, client *fakeApiClient, ste
 			return say(answer)
 		}
 	}
-	run, err := sidecar.VerifyConfigHandoff(args.Genesis, args.Entries, args.Rows, args.ConfigPushes)
+	// by the rules that this api's own log judges by, as api does (server's model/network_log_arrival.go)
+	run, err := self.configCore().VerifyConfigHandoff(args.Genesis, args.Entries, args.Rows, args.ConfigPushes)
 	if err != nil || run.State().NetworkId() != networkId {
 		return forbid("config_refused")
 	}

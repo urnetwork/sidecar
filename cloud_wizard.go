@@ -1197,7 +1197,7 @@ func (self *Sidecar) cloudWizardSidecarId() (Id, error) {
 
 // The anchor, the authority's head and, where a store is designated, its holder.
 func (self *Sidecar) cloudInviteAnchor() (*CloudInviteAnchor, error) {
-	anchor, err := self.Anchor()
+	genesisSha256, err := self.followedGenesis()
 	if err != nil {
 		return nil, err
 	}
@@ -1205,7 +1205,7 @@ func (self *Sidecar) cloudInviteAnchor() (*CloudInviteAnchor, error) {
 	if authority == nil || authority.Pin() == nil {
 		return nil, ErrSidecarActNoAuthority
 	}
-	result := &CloudInviteAnchor{GenesisSha256: anchor.GenesisSha256, Head: authority.Pin()}
+	result := &CloudInviteAnchor{GenesisSha256: genesisSha256, Head: authority.Pin()}
 	if holder, held, err := self.cloudStoreHolder(); err == nil && held {
 		result.HolderSidecarId = &holder
 	}

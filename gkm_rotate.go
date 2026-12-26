@@ -678,8 +678,12 @@ func (self *gkmGroupManager) openGenerationKey(state GkmAuthView, groupId Id, ge
 			}
 		}
 	}
-	if client.args.HeldKey != nil {
-		if held := client.args.HeldKey(self.repoId, generation.Rotate.GetGeneration()); held != nil {
+	heldKey := client.args.HeldKey
+	if heldKey == nil && moved == nil && generation.SignerId == client.args.SidecarId && gkmPinStanding(state, generation.Rotate.GetAuth()) == nil {
+		heldKey = client.args.OwnKey
+	}
+	if heldKey != nil {
+		if held := heldKey(self.repoId, generation.Rotate.GetGeneration()); held != nil {
 			// another log can state the same C_g, under a pin of its own
 			if opened, err := OpenEvsRepoKey(generation, held.repoKey); err == nil && opened.groupId == held.groupId && proto.Equal(opened.auth, held.auth) {
 				return opened, refusedDeliveries, nil

@@ -622,6 +622,11 @@ func (self *GkmGroupClient) DeliverMigration(ctx context.Context, repoId Id, rec
 		return 0, err
 	}
 	if late == nil {
+		if late, err = manager.openedLateDeliveryInFlow(ctx); err != nil {
+			return 0, err
+		}
+	}
+	if late == nil {
 		return GkmMigrationWaits, nil
 	}
 	held := false
@@ -807,6 +812,35 @@ func (self *gkmGroupManager) lateDeliveryInFlow() (*gkmLateDelivery, error) {
 		return nil, nil
 	}
 	return &gkmLateDelivery{state: state, pins: pins, top: top, at: at, holders: holders}, nil
+}
+
+// lateDeliveryInFlow once more, where the newest generation is held without its key: this device's own client may have made
+// it a moment before this one saw it (GkmGroupClientArgs.OwnKey), or its delivery came since.
+func (self *gkmGroupManager) openedLateDeliveryInFlow(ctx context.Context) (*gkmLateDelivery, error) {
+	client := self.client
+	state, err := client.currentState()
+	if err != nil {
+		return nil, err
+	}
+	pins, err := client.repoPins(self.repoId)
+	if err != nil {
+		return nil, err
+	}
+	top, err := client.newestHeldGeneration(self.repoId)
+	if err != nil {
+		return nil, err
+	}
+	if top.key != nil || top.poisoned || client.authForked() || self.checkRecordsLog(state) != nil {
+		return nil, nil
+	}
+	if err := self.openHeldGenerationInFlow(ctx, state, pins.groupId, top); err != nil {
+		return nil, err
+	}
+	late, err := self.lateDeliveryInFlow()
+	if errors.Is(err, ErrGkmAuthAhead) {
+		return nil, nil
+	}
+	return late, err
 }
 
 // DeliverLate, with the group's flow held.
