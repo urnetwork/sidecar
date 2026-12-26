@@ -252,6 +252,9 @@ func TestHarnessCompactionsListRecordedWork(t *testing.T) {
 			}
 		}
 		harnessPromptIdle(t, agent, "Go on.")
+		if err := agent.WaitForIdle(t.Context()); err != nil {
+			t.Fatal(err)
+		}
 		sent := router.made()
 		read := strings.Builder{}
 		for _, message := range sent[len(sent)-1].Messages {
