@@ -241,6 +241,7 @@ type MemberRemovalOwed struct {
 	AskedAt  time.Time
 }
 
+// Keeps removal before the server is asked for it, so that a closed page can still sign it later.
 func (self *Sidecar) keepRemovalOwed(removal *MemberRemoval) error {
 	secrets := self.currentCoreSecrets()
 	if secrets == nil {
@@ -256,6 +257,7 @@ func (self *Sidecar) keepRemovalOwed(removal *MemberRemoval) error {
 	return secrets.Put(memberRemovalOwedPrefix+removal.MemberId.String(), record)
 }
 
+// Forgets memberId's removal: it is signed, or the server refused it.
 func (self *Sidecar) dropRemovalOwed(memberId Id) error {
 	secrets := self.currentCoreSecrets()
 	if secrets == nil {
