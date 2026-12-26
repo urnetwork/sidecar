@@ -54,7 +54,7 @@ func TestAPreflightAnswersItsRouteAlone(t *testing.T) {
 		Preflight([]string{testOrigin}, method)(recorder, request)
 		return recorder
 	}
-	for method, headers := range map[string]string{http.MethodGet: "Authorization", http.MethodPost: "Authorization, Content-Type"} {
+	for method, headers := range map[string]string{http.MethodGet: "Authorization, Cache-Control", http.MethodPost: "Authorization, Content-Type"} {
 		answer := ask(method, testOrigin)
 		if answer.Code != http.StatusNoContent || answer.Body.Len() != 0 || answer.Header().Get("Access-Control-Allow-Methods") != method ||
 			answer.Header().Get("Access-Control-Allow-Headers") != headers || answer.Header().Get("Access-Control-Allow-Credentials") != "" {
