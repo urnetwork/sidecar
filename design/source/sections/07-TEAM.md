@@ -1192,6 +1192,10 @@ message ProjectionHeader {           // §6 Signed, purpose authority, by a conf
                                      // config head change shrinks (shrink, below), which the writer computes
                                      // from S(version-1) and S(version): 16-byte repo_ids of the rows, in
                                      // ascending byte order, none twice; empty for none
+  uint32 auth_features = 12;         // the features on, from the base that turns team_roles on (§8), else 0
+  ConfigShareRenewal share_renewal = 13;  // set by a base that renews one share's signer with nobody at the
+                                     // device and changes nothing else (§17.9): {share_id = 1,
+                                     // replaced_file_sha256 = 2}
 }
 message ProjectionRows {             // projrows/<network_id>/<rows_sha256>/_: a rows-only verifier's whole
                                      // state at folded_through; for the cascade a *_signer names a
@@ -1491,6 +1495,9 @@ apply(e)   every admitted sidecar: e.n = my.n + 1 and e.prev_chain = my.A, else 
              checks that the head's bridge ledger (§17.8) equals the fold of the previous head's ledger and
              those statements by the verdicts it judged them, and forks on a difference; a device that starts
              at this base takes the ledger as it takes the rows
+    renewal  a base with share_renewal keeps folded_through and rows_sha256 of the base before and shrinks
+             nothing, or every verifier refuses it, api and the gates included; a reader that opens the head
+             holds it to the renewal's rules (§17.9) and forks on any other difference
     shrunk   (owner decision 315) a verifier present at n-1 recomputes shrunk_repo_ids and forks on a
              difference, and one that starts at this base takes it, so every verifier sets
              AclRepo.holders_shrunk_at = n for exactly those repos (shrink)

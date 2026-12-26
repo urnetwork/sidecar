@@ -62,8 +62,11 @@ func (self *BridgeFiler) lookInvite(ctx context.Context, acts *bridgeShareActs, 
 	if err != nil {
 		return nil, nil, fmt.Errorf("%w: the invite was not read: %w", ErrBridgeFileRefused, err)
 	}
-	if invite == nil || invite.SharingNetworkId == (Id{}) || invite.SharingNetworkId == acts.view.state.NetworkId() {
+	if invite == nil || invite.SharingNetworkId == (Id{}) {
 		return nil, nil, fmt.Errorf("%w: the invite is no other network's", ErrBridgeFileRefused)
+	}
+	if invite.SharingNetworkId == acts.view.state.NetworkId() {
+		return nil, nil, fmt.Errorf("%w: %w", ErrBridgeFileRefused, ErrBridgeShareOwnInvite)
 	}
 	seal, err := NewBridgeShareSeal(code, invite.SharingNetworkId, acts.settings.Seal)
 	if err != nil {

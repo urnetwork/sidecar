@@ -623,14 +623,6 @@ func (self *BridgeFiler) AcceptInvite(ctx context.Context, origin *BridgeFileOri
 		}
 	}
 
-	// what this device's list names the share's targets by; the config holds their addresses here alone
-	if err := self.saveTakenShare(shareId, look); err != nil {
-		return nil, fmt.Errorf("%w: the share's targets were not kept: %w", ErrBridgeFileUncertain, err)
-	}
-	// the first signer, before the sharing network is told the share is active
-	if err := self.writeShareSigner(ctx, acts, writer, view, shareId); err != nil {
-		return nil, err
-	}
 	sealedAliases, err := seal.Seal(BridgeShareLabelAliases, networkId, 1, &bridge.BridgeShareAliases{Aliases: aliases}, self.random)
 	if err != nil {
 		return nil, err
@@ -643,6 +635,14 @@ func (self *BridgeFiler) AcceptInvite(ctx context.Context, origin *BridgeFileOri
 	if err != nil {
 		return nil, err
 	}
+	// what this device's list names the share's targets by; the config holds their addresses here alone
+	if err := self.saveTakenShare(shareId, look, accept, 1); err != nil {
+		return nil, fmt.Errorf("%w: the share's targets were not kept: %w", ErrBridgeFileUncertain, err)
+	}
+	// the first signer, before the sharing network is told the share is active
+	if err := self.writeShareSigner(ctx, acts, writer, view, shareId); err != nil {
+		return nil, err
+	}
 	if err := self.completeShare(ctx, acts, &bridgeShareAcceptRecord{
 		Version: bridgeFileRecordVersion, ShareId: shareId, Status: string(BridgeShareAcceptStatusActive), Accept: accept, AliasTableVersion: 1,
 	}); err != nil {
@@ -652,21 +652,23 @@ func (self *BridgeFiler) AcceptInvite(ctx context.Context, origin *BridgeFileOri
 	return accepted, nil
 }
 
+// The config repo's generation as this device holds it (BridgeShareFilerArgs.Generation).
+func (self *BridgeFiler) shareGeneration(ctx context.Context) (uint64, error) {
+	if args := self.args.Share; args != nil && args.Generation != nil {
+		return args.Generation(ctx)
+	}
+	repoKey, err := self.sealKey(ctx)
+	if err != nil {
+		return 0, err
+	}
+	return repoKey.Generation(), nil
+}
+
 // Writes the share's first signer where the head holds none a sidecar would sign with.
 func (self *BridgeFiler) writeShareSigner(ctx context.Context, acts *bridgeShareActs, writer BridgeHeadWriter, view *bridgeFileView, shareId Id) error {
-	generation := uint64(0)
-	if args := self.args.Share; args != nil && args.Generation != nil {
-		held, err := args.Generation(ctx)
-		if err != nil {
-			return fmt.Errorf("%w: the config's generation: %w", ErrBridgeFileRefused, err)
-		}
-		generation = held
-	} else {
-		repoKey, err := self.sealKey(ctx)
-		if err != nil {
-			return fmt.Errorf("%w: the config's generation: %w", ErrBridgeFileRefused, err)
-		}
-		generation = repoKey.Generation()
+	generation, err := self.shareGeneration(ctx)
+	if err != nil {
+		return fmt.Errorf("%w: the config's generation: %w", ErrBridgeFileRefused, err)
 	}
 	if use, err := ReadBridgeShareSigner(view.head, shareId); err == nil && use != nil && generation <= use.Generation &&
 		BridgeShareSignerUsable(use, 0, self.clock.Now().UnixMilli()) == nil {
@@ -889,6 +891,14 @@ func (self *BridgeFiler) fileShareGrant(ctx context.Context, origin *BridgeFileO
 		return nil, Id{}, err
 	}
 	grantId, err := self.authorize(ctx, origin, action)
+	if errors.Is(err, ErrApprovalDenied) || errors.Is(err, ErrApprovalCancelled) {
+		// the answer to this request is said once; the same action asked again would be answered by it until it expires,
+		// and a person who asks again after it asks anew
+		ask.GrantAction, ask.GrantLifetimeMs = nil, 0
+		if saveErr := save(); saveErr != nil {
+			return nil, Id{}, errors.Join(err, fmt.Errorf("%w: the share's refused request was not let go: %w", ErrBridgeFileUncertain, saveErr))
+		}
+	}
 	if err != nil {
 		return nil, Id{}, err
 	}

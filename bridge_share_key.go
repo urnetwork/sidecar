@@ -263,6 +263,11 @@ func (self *BridgeShareKeyring) Shares(ctx context.Context) ([]Id, error) {
 // Certifies a new ShareSigner of generation g for the share (the file's Certify row): the BridgeShareSigner file,
 // its seed new, never one a cert rode before.
 func (self *BridgeShareKeyring) Certify(ctx context.Context, shareId Id, generation uint64) (*bridge.BridgeShareSigner, error) {
+	return self.CertifyUntil(ctx, shareId, generation, 0)
+}
+
+// Certify with a cert that runs no longer than endsMs, when the share itself ends; 0 for one with no end known.
+func (self *BridgeShareKeyring) CertifyUntil(ctx context.Context, shareId Id, generation uint64, endsMs int64) (*bridge.BridgeShareSigner, error) {
 	if generation == 0 {
 		return nil, fmt.Errorf("%w: no generation to certify", ErrBridgeFileRefused)
 	}
@@ -279,11 +284,15 @@ func (self *BridgeShareKeyring) Certify(ctx context.Context, shareId Id, generat
 	if err != nil {
 		return nil, err
 	}
+	notAfterMs := self.clock.Now().Add(self.settings.CertLifetime).UnixMilli()
+	if endsMs != 0 {
+		notAfterMs = min(notAfterMs, endsMs)
+	}
 	cert := &bridge.ShareCert{
 		ShareId:          shareId.Bytes(),
 		ConfigGeneration: generation,
 		SignerPublicKey:  signerPublicKey,
-		NotAfterMs:       self.clock.Now().Add(self.settings.CertLifetime).UnixMilli(),
+		NotAfterMs:       notAfterMs,
 	}
 	signedCert, err := bridge.ShareCertSigned(cert, shareSeed, self.settings.Cert)
 	if err != nil {

@@ -106,6 +106,49 @@ func TestVerifyBaseKeylessRefusesEachCheck(t *testing.T) {
 	}
 }
 
+// A base that says it renews a share's signer keeps the fold and the rows of the base before it, names a new head and
+// shrinks nothing: whoever opens no head refuses one that says so and moved any of them.
+func TestVerifyBaseKeylessHoldsAShareRenewalToItsRows(t *testing.T) {
+	renewal := func() *ConfigShareRenewal {
+		return &ConfigShareRenewal{ShareId: bytes.Repeat([]byte{0x21}, 16), ReplacedFileSha256: bytes.Repeat([]byte{0x22}, sha256.Size)}
+	}
+	previous := func() *ProjectionHeader {
+		header := newTestBase().header
+		return &ProjectionHeader{ConfigVersion: header.GetConfigVersion() - 1, FoldedThrough: header.GetFoldedThrough(), RowsSha256: header.GetRowsSha256(), RowsByteCount: header.GetRowsByteCount()}
+	}
+	cases := []struct {
+		name   string
+		header func(header *ProjectionHeader)
+		before func(header *ProjectionHeader)
+		passes bool
+	}{
+		{name: "a renewal", passes: true},
+		{name: "a fold with it", before: func(header *ProjectionHeader) { header.FoldedThrough -= 1 }},
+		{name: "other rows", before: func(header *ProjectionHeader) { header.RowsSha256 = bytes.Repeat([]byte{0x23}, sha256.Size) }},
+		{name: "rows of another size", before: func(header *ProjectionHeader) { header.RowsByteCount += 1 }},
+		{name: "the head before it", before: func(header *ProjectionHeader) { header.ConfigVersion += 1 }},
+		{name: "a repo that shrinks", header: func(header *ProjectionHeader) { header.ShrunkRepoIds = [][]byte{bytes.Repeat([]byte{0x24}, 16)} }},
+		{name: "no share", header: func(header *ProjectionHeader) { header.ShareRenewal.ShareId = nil }},
+		{name: "no file replaced", header: func(header *ProjectionHeader) { header.ShareRenewal.ReplacedFileSha256 = nil }},
+		{name: "a field this reader doesn't know", header: func(header *ProjectionHeader) {
+			header.ShareRenewal.ProtoReflect().SetUnknown([]byte{0x1a, 0x01, 0x00})
+		}},
+	}
+	for _, c := range cases {
+		base, before := newTestBase(), previous()
+		base.header.ShareRenewal = renewal()
+		if c.header != nil {
+			c.header(base.header)
+		}
+		if c.before != nil {
+			c.before(before)
+		}
+		if _, err := VerifyBaseKeyless(base.entry(t), testBaseKey.PublicKey(), base.rows, before); (err == nil) != c.passes || !c.passes && !errors.Is(err, ErrBaseRefused) {
+			t.Errorf("%s: %v", c.name, err)
+		}
+	}
+}
+
 // Rows over 4 MiB are refused whatever their hash says.
 func TestVerifyBaseKeylessRefusesRowsOver4MiB(t *testing.T) {
 	base := newTestBase()

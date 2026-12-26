@@ -430,6 +430,8 @@ type configWriterPlan struct {
 	pushes        [][]byte
 	rows          []byte
 	threshold     uint32
+	// set alone by a plan that renews a share's signer (RenewShareSigner)
+	renewal *bridge.ConfigShareRenewal
 	// the tip (n, A_n) the plan was made or last kept at, the only one signBase signs it at: its fold, rows and pushes
 	// were judged against the newest base there
 	tipN     uint64
@@ -960,6 +962,9 @@ func (self *ConfigWriter) signBase(plan *configWriterPlan) ([]byte, error) {
 			return fmt.Errorf("the base's own shrinks: %w", err)
 		}
 		header.ShrunkRepoIds = shrunkRepoIds
+		if header.ShareRenewal = plan.renewal; plan.renewal != nil && len(shrunkRepoIds) != 0 {
+			return fmt.Errorf("%w: it would shrink a repo's holders", ErrConfigShareRenewal)
+		}
 		return nil
 	}()
 	if err != nil {
