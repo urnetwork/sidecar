@@ -49,6 +49,14 @@ const (
 	HarnessSaveFactGains      = "gains"
 	HarnessSaveFactLoses      = "loses"
 	HarnessSaveFactSignatures = "signatures_needed"
+	// How many admins must sign a change of the Team from now on.
+	HarnessSaveFactAdminsNeeded = "admins_needed"
+	// A registered key or an agent's delegation, by its id in the log.
+	HarnessSaveFactKey = "registered_key"
+	// From when what a device or an agent did doesn't count.
+	HarnessSaveFactUndoneFrom = "undone_from"
+	// The SHA-256 of a machine's own key, which its people can compare.
+	HarnessSaveFactIdentityKey = "identity_key"
 	// The network or the Team, by the name in this device's own token and its id.
 	HarnessSaveFactNetwork = "network"
 	// How many days an invite holds.
@@ -98,6 +106,7 @@ const (
 	HarnessSaveWordOwnRolesOn        = "own_roles_on"
 	HarnessSaveWordTeamDeleted       = "team_deleted"
 	HarnessSaveWordDeviceAdmitted    = "device_admitted"
+	HarnessSaveWordEnclaveAdmitted   = "enclave_admitted"
 	HarnessSaveWordDeviceRevoked     = "device_revoked"
 	HarnessSaveWordDeviceSuspended   = "device_suspended"
 	HarnessSaveWordDeviceUnsuspended = "device_unsuspended"
@@ -115,6 +124,22 @@ const (
 	HarnessSaveWordShareEnded        = "share_ended"
 	HarnessSaveWordMemoryOn          = "memory_on"
 	HarnessSaveWordApprovalsOn       = "automatic_approvals"
+	HarnessSaveWordAdminsNeeded      = "admins_needed_changed"
+	// What a person's enclave can do: all that their own devices can read and change.
+	HarnessSaveWordEnclaveReach      = "enclave_reach"
+	HarnessSaveWordKeyRevoked        = "key_revoked"
+	HarnessSaveWordSshKeyRevoked     = "ssh_key_revoked"
+	HarnessSaveWordKeyRegistered     = "key_registered"
+	HarnessSaveWordDeviceConfirmed   = "device_confirmed"
+	HarnessSaveWordOwnerConfirmed    = "owner_confirmed"
+	HarnessSaveWordRecoveryStopped   = "recovery_stopped"
+	HarnessSaveWordDelegationRevoked = "delegation_revoked"
+	// What it did since it was lost counts no more.
+	HarnessSaveWordUndone = "undone"
+	// The person whose device this is.
+	HarnessSaveWordYou = "you"
+	// One signature has to be an Owner's, and is none yet.
+	HarnessSaveWordOwnerNeeded = "owner_needed"
 	// What somebody loses whose access ends for now.
 	HarnessSaveWordAccessEnds = "access_ends"
 	// Nobody can open these files any more, on any device.
@@ -173,8 +198,10 @@ func approvalFactWhole(id string, text string) []*ApprovalNoteValue {
 type harnessSaveFacts struct {
 	approvalBodyLines
 	parts int
-	// what a removal's loss is read from, set for the statements of an act
+	// what a removal's loss is read from, the log's newest state and this device's person, set for the statements of an act
 	authority SidecarAuthority
+	state     *ConfigState
+	ownId     Id
 }
 
 // Starts the next thing that the save does.
@@ -185,9 +212,9 @@ func (self *harnessSaveFacts) part(word string, text string) *harnessSaveFacts {
 	return self
 }
 
-// The lines, without a number where there is one thing.
+// The lines, without a number where all of them are of one thing.
 func (self *harnessSaveFacts) made() []*ApprovalLine {
-	if self.parts < 2 {
+	if self.parts < 2 && !slices.ContainsFunc(self.lines, func(line *ApprovalLine) bool { return line.Entry == 0 }) {
 		for _, line := range self.lines {
 			line.Entry = 0
 		}
@@ -279,10 +306,12 @@ func (self *harnessSaveFacts) address(addresses ...string) *harnessSaveFacts {
 	return self.names(HarnessSaveFactAddress, texts)
 }
 
-// Adds a person: the address that the signed policy gives them, or that it gives none, and their id. view is nil where this
-// device can't read the policy.
+// Adds a person: the address that the signed policy gives them, that it gives none, or that it is the person of this device,
+// and their id. view is nil where this device can't read the policy.
 func (self *harnessSaveFacts) person(view *TeamAccessView, memberId Id) *harnessSaveFacts {
-	if view == nil {
+	if self.ownId == memberId && memberId != (Id{}) {
+		self.word(HarnessSaveFactAddress, HarnessSaveFactAddress, HarnessSaveWordYou, "you")
+	} else if view == nil {
 		self.unread(HarnessSaveFactAddress)
 	} else if addresses := view.memberAddresses(memberId); len(addresses) != 0 {
 		self.address(addresses...)
@@ -347,10 +376,14 @@ func (self *Sidecar) factsView() *TeamAccessView {
 }
 
 // What the statements of an act of the network's log do at this device's newest verified state, each by its own bytes: a
-// proposal's by what it proposes, a cosignature's by what waits for it. Nil where none of them is about the network's people
-// and devices, or can be read here: the sheet then has the statements' names alone, and refuses a save.
+// proposal's by what it proposes, a cosignature's by what waits for it. Nil where none of them can be said here: a browser
+// then asks nobody.
 func (self *Sidecar) signedActFacts(statements []*sidecarActStatement) []*ApprovalLine {
 	facts, view, names, read := &harnessSaveFacts{authority: self.authority()}, self.factsView(), self.deviceNames(), false
+	if holder, ok := facts.authority.(configStateAuthority); ok {
+		facts.state = holder.configVerifiedState()
+	}
+	facts.ownId, _ = self.OwnMemberId()
 	for _, statement := range statements {
 		read = facts.statement(view, names, statement.purpose, statement.signedType, statement.body) || read
 	}
@@ -368,27 +401,22 @@ func (self *Sidecar) saysFilesLost(statements []*sidecarActStatement) bool {
 // Adds what one statement does, and answers whether this device can say it. One that it can't is there by its type's name.
 func (self *harnessSaveFacts) statement(view *TeamAccessView, names map[Id]string, purpose string, signedType bridge.SignedType, body []byte) bool {
 	unknown := func() bool {
-		self.part("", strings.ToLower(strings.TrimPrefix(signedType.String(), "SIGNED_"))).unread(ApprovalLineDetails)
+		name := strings.ToLower(strings.TrimPrefix(signedType.String(), "SIGNED_"))
+		self.part(name, name).unread(ApprovalLineDetails)
 		return false
 	}
 	message, err := ParseConfigStatement(purpose, signedType, body)
 	if err != nil {
 		return unknown()
 	}
-	if revoke, ok := message.(*bridge.SidecarRevoke); ok {
-		// said without the access view too, so that what a removal loses never waits for one
-		sidecarId, err := IdFromBytes(revoke.GetSidecarId())
-		if err != nil {
-			return unknown()
-		}
-		self.change(view, names, &TeamAccessProposal{Change: TeamAccessChangeDeviceRevoke, SidecarId: &sidecarId})
-		self.filesLost(revoke)
+	if self.named(view, names, message) {
 		return true
 	}
 	if view == nil {
 		return unknown()
 	}
-	statement, needed := &configStatement{signedType: signedType, purpose: purpose, body: message}, 1
+	state := view.source.State
+	statement, needed, needsOwner := &configStatement{signedType: signedType, purpose: purpose, body: message}, 1, false
 	switch message := message.(type) {
 	case *protocol.AuthorityProposal:
 		proposed := bridge.SignedType(message.GetStatementType())
@@ -397,41 +425,190 @@ func (self *harnessSaveFacts) statement(view *TeamAccessView, names map[Id]strin
 			return unknown()
 		}
 		statement = &configStatement{signedType: proposed, purpose: configStatementTypes[proposed].purpose, body: proposedMessage}
-		needed, _ = view.source.State.Threshold()
+		needed, _ = state.Threshold()
+		signed := *statement
+		signed.signers, signed.timeMs = []ConfigSigner{{Kind: ConfigSignerSidecar, SidecarId: view.source.SidecarId}}, max(state.TimeMs(), view.nowMs)
+		needsOwner = state.lacksOwner(&signed)
 	case *protocol.AuthorityCosign:
 		id := [sha256.Size]byte{}
 		copy(id[:], message.GetProposalId())
-		held := view.source.State.proposals[id]
+		held := state.proposals[id]
 		if held == nil {
 			return unknown()
 		}
-		statement, needed = held.statement, view.proposal(held).Needed
+		proposal := view.proposal(held)
+		statement, needed, needsOwner = held.statement, proposal.Needed, proposal.NeedsOwner
 	}
-	change := &TeamAccessProposal{}
-	view.describe(change, statement)
-	if !change.Shown {
-		return unknown()
+	if !self.named(view, names, statement.body) {
+		change := &TeamAccessProposal{}
+		view.describe(change, statement)
+		if !change.Shown || !self.change(view, names, change) {
+			return unknown()
+		}
 	}
-	before := len(self.lines)
-	self.change(view, names, change)
-	if revoke, ok := statement.body.(*bridge.SidecarRevoke); ok {
-		self.filesLost(revoke)
+	signatures := []*ApprovalNoteValue{}
+	if 1 < needed {
+		signatures = append(signatures, &ApprovalNoteValue{Id: HarnessSaveFactSignatures, Kind: ApprovalValueCount, Number: int64(needed)})
 	}
-	if 1 < needed && before < len(self.lines) {
-		self.count(HarnessSaveFactSignatures, HarnessSaveFactSignatures, needed)
+	if needsOwner {
+		signatures = append(signatures, approvalLineWord(HarnessSaveWordOwnerNeeded, "an Owner has to sign it too"))
+	}
+	if len(signatures) != 0 {
+		self.add(HarnessSaveFactSignatures, HarnessSaveFactSignatures, signatures...)
 	}
 	return true
 }
 
-// Adds a change of the network's people or devices as the access view describes it.
-func (self *harnessSaveFacts) change(view *TeamAccessView, names map[Id]string, change *TeamAccessProposal) {
+// The log's newest state that this device verified, an empty one where it has none.
+func (self *harnessSaveFacts) stateOf(view *TeamAccessView) *ConfigState {
+	switch {
+	case view != nil:
+		return view.source.State
+	case self.state != nil:
+		return self.state
+	}
+	return &ConfigState{}
+}
+
+// Adds what a statement does that itself names its device, person, key or agent, which takes no policy to say. False for
+// any other, and for one of these that this device can't tell.
+func (self *harnessSaveFacts) named(view *TeamAccessView, names map[Id]string, message proto.Message) bool {
+	state := self.stateOf(view)
+	id, change := func(idBytes []byte) *Id {
+		if id, err := IdFromBytes(idBytes); err == nil {
+			return &id
+		}
+		return nil
+	}, ""
+	var sidecarId, memberId *Id
+	switch message := message.(type) {
+	case *bridge.SidecarRevoke:
+		change, sidecarId = TeamAccessChangeDeviceRevoke, id(message.GetSidecarId())
+	case *bridge.Suspend:
+		change, sidecarId = TeamAccessChangeSuspend, id(message.GetSubject())
+	case *bridge.Unsuspend:
+		change, sidecarId = TeamAccessChangeUnsuspend, id(message.GetSubject())
+	case *protocol.RecoveryBind, *protocol.RecoveryRebind:
+		if view != nil {
+			// which also finds one that another code overtook
+			return false
+		}
+		memberBytes, _, _, _, _ := configRecoveryBindingFields(message)
+		if memberId = id(memberBytes); memberId == nil {
+			return false
+		}
+		return self.change(view, names, &TeamAccessProposal{Change: TeamAccessChangeRecoveryCode, MemberId: memberId})
+	case *protocol.KeyRevoke:
+		row := state.keys[string(message.GetKeyId())]
+		switch row.GetPurpose() {
+		case bridge.KeyPurpose_KEY_PURPOSE_PRESENCE:
+			self.part(HarnessSaveWordKeyRevoked, "a passkey is removed")
+		case bridge.KeyPurpose_KEY_PURPOSE_SSHSIG, bridge.KeyPurpose_KEY_PURPOSE_SSH:
+			self.part(HarnessSaveWordSshKeyRevoked, "an SSH key is removed")
+		default:
+			return false
+		}
+		if signerId := id(row.GetSigner()); signerId != nil {
+			self.devices(ApprovalLineDevice, names, *signerId)
+		}
+		self.code(HarnessSaveFactKey, message.GetKeyId())
+		return true
+	case *protocol.KeyRegister:
+		if memberId = id(message.GetMemberId()); memberId == nil || message.GetPurpose() != bridge.KeyPurpose_KEY_PURPOSE_PRESENCE {
+			return false
+		}
+		self.part(HarnessSaveWordKeyRegistered, "a passkey is added").person(view, *memberId).code(HarnessSaveFactKey, message.GetKeyId()).until(message.GetNotAfter())
+		return true
+	case *protocol.AdmissionConfirm:
+		return self.confirmed(view, names, HarnessSaveWordDeviceConfirmed, "a new device is confirmed", id(message.GetSidecarId()))
+	case *protocol.OwnerConfirm:
+		return self.confirmed(view, names, HarnessSaveWordOwnerConfirmed, "a new device is confirmed by its person", id(message.GetSidecarId()))
+	case *protocol.RecoveryVeto:
+		proposalId := [sha256.Size]byte{}
+		copy(proposalId[:], message.GetProposalId())
+		held := state.proposals[proposalId]
+		if held == nil {
+			return false
+		}
+		memberBytes, _, _, _, _ := configRecoveryBindingFields(held.statement.body)
+		if memberId = id(memberBytes); memberId == nil {
+			return false
+		}
+		self.part(HarnessSaveWordRecoveryStopped, "a recovery is stopped").person(view, *memberId)
+		return true
+	case *protocol.DelegationRevoke:
+		self.part(HarnessSaveWordDelegationRevoked, "an agent's access is taken back").code(HarnessSaveFactKey, message.GetDelegationId())
+		if sinceN := message.GetSinceN(); sinceN != 0 {
+			self.undoneFrom(nil, sinceN)
+		}
+		return true
+	default:
+		return false
+	}
+	if sidecarId == nil {
+		return false
+	}
+	self.change(view, names, &TeamAccessProposal{Change: change, SidecarId: sidecarId})
+	if revoke, ok := message.(*bridge.SidecarRevoke); ok && revoke.GetReason() == bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_COMPROMISE {
+		self.undoneFrom(sidecarId, revoke.GetSinceN())
+		self.filesLost(revoke)
+	}
+	return true
+}
+
+// Adds an id or a key's name as the log has it.
+func (self *harnessSaveFacts) code(id string, held []byte) *harnessSaveFacts {
+	self.add(id, id, &ApprovalNoteValue{Id: id, Kind: ApprovalValueCode, Text: hex.EncodeToString(held)})
+	return self
+}
+
+// Adds that a device is confirmed, and whose the log says it is.
+func (self *harnessSaveFacts) confirmed(view *TeamAccessView, names map[Id]string, word string, text string, sidecarId *Id) bool {
+	if sidecarId == nil {
+		return false
+	}
+	self.part(word, text).devices(ApprovalLineDevice, names, *sidecarId)
+	if memberId, err := IdFromBytes(self.stateOf(view).sidecars[*sidecarId].GetMemberId()); err == nil {
+		self.person(view, memberId)
+	} else {
+		self.unread(HarnessSaveFactAddress)
+	}
+	return true
+}
+
+// Adds that what a device or an agent did from entry n on counts no more, and when that entry was. sidecarId is nil for an
+// agent's. A start after the newest entry is the one from which nothing that the device brought is lost.
+func (self *harnessSaveFacts) undoneFrom(sidecarId *Id, n uint64) {
+	self.word(ApprovalLineDetails, ApprovalLineDetails, HarnessSaveWordUndone, "what it did since it was lost counts no more")
+	at := time.Time{}
+	if revokes, ok := self.authority.(SidecarRevokeAuthority); ok {
+		found := false
+		if at, found = revokes.EntryTime(n); !found && sidecarId != nil && self.authority.Pin().GetVersion() < n {
+			at = deviceKeepsFromTime(self.authority, *sidecarId)
+		}
+	}
+	if at.IsZero() {
+		self.unread(HarnessSaveFactUndoneFrom)
+		return
+	}
+	self.add(HarnessSaveFactUndoneFrom, HarnessSaveFactUndoneFrom, &ApprovalNoteValue{Id: HarnessSaveFactUndoneFrom, Kind: ApprovalValueTime, Number: at.UnixMilli()})
+}
+
+// Adds a change of the network's people or devices as the access view describes it, and answers whether there are lines for
+// its kind.
+func (self *harnessSaveFacts) change(view *TeamAccessView, names map[Id]string, change *TeamAccessProposal) bool {
 	switch change.Change {
 	case TeamAccessChangeRoles:
+		if change.NeededAfter != 0 {
+			self.part(HarnessSaveWordAdminsNeeded, "how many admins must sign changes").
+				count(ApprovalLineWas, ApprovalLineWas, change.NeededBefore)
+			self.count(HarnessSaveFactAdminsNeeded, HarnessSaveFactAdminsNeeded, change.NeededAfter)
+		}
 		for _, role := range change.Roles {
 			self.part(HarnessSaveWordRoleChanged, "a person's role changes").person(view, role.MemberId).
 				role(ApprovalLineWas, role.Before).role(HarnessSaveFactRole, role.After)
 		}
-		if len(change.Roles) == 0 {
+		if len(change.Roles) == 0 && change.NeededAfter == 0 {
 			self.part(HarnessSaveWordRoleChanged, "a person's role changes").unread(HarnessSaveFactAddress)
 		}
 	case TeamAccessChangeMemberAdmit:
@@ -460,23 +637,44 @@ func (self *harnessSaveFacts) change(view *TeamAccessView, names map[Id]string, 
 		if 0 < len(change.Tags) {
 			self.names(ApprovalLineTag, change.Tags)
 		}
+	case TeamAccessChangeEnclaveAdmit:
+		self.part(HarnessSaveWordEnclaveAdmitted, "a person's cloud computer is let in").devices(ApprovalLineDevice, names, *change.SidecarId).
+			person(view, *change.MemberId)
+		tags := []*ApprovalNoteValue{}
+		for _, tag := range change.Tags {
+			tags = append(tags, approvalFactText(ApprovalLineTag, tag)...)
+		}
+		self.add(ApprovalLineTag, ApprovalLineTag, append(tags, &ApprovalNoteValue{Id: ApprovalLineTag, Kind: ApprovalValueCode, Text: change.Enclave.TagId.String()})...)
+		self.add(HarnessSaveFactIdentityKey, HarnessSaveFactIdentityKey,
+			&ApprovalNoteValue{Id: HarnessSaveFactIdentityKey, Kind: ApprovalValueCode, Text: change.Enclave.IdentityKeySha256})
+		self.until(change.Enclave.NotAfterMs).
+			word(ApprovalLineDetails, ApprovalLineDetails, HarnessSaveWordEnclaveReach, "it can read and change all that the person's own devices can")
 	case TeamAccessChangeDeviceRevoke:
 		self.part(HarnessSaveWordDeviceRevoked, "a device is removed").devices(ApprovalLineDevice, names, *change.SidecarId)
-	case TeamAccessChangeSuspend:
-		self.part(HarnessSaveWordDeviceSuspended, "a device is paused").devices(ApprovalLineDevice, names, *change.SidecarId)
-	case TeamAccessChangeUnsuspend:
-		self.part(HarnessSaveWordDeviceUnsuspended, "a device goes on").devices(ApprovalLineDevice, names, *change.SidecarId)
+	case TeamAccessChangeSuspend, TeamAccessChangeUnsuspend:
+		// the log names a person and one of their devices alike
+		person, again := self.stateOf(view).Member(*change.SidecarId) != nil, change.Change == TeamAccessChangeUnsuspend
+		switch {
+		case person && again:
+			self.part(HarnessSaveWordMemberRestored, "a person gets their access to the Team back").person(view, *change.SidecarId)
+		case person:
+			self.part(HarnessSaveWordMemberSuspended, "a person's access to the Team ends for now").person(view, *change.SidecarId)
+		case again:
+			self.part(HarnessSaveWordDeviceUnsuspended, "a device goes on").devices(ApprovalLineDevice, names, *change.SidecarId)
+		default:
+			self.part(HarnessSaveWordDeviceSuspended, "a device is paused").devices(ApprovalLineDevice, names, *change.SidecarId)
+		}
 	case TeamAccessChangeRecoveryCode:
 		self.part(HarnessSaveWordRecoveryCode, "a person gets a recovery code").person(view, *change.MemberId)
+	default:
+		return false
 	}
+	return true
 }
 
-// Adds what no device opens any more once this removal is signed, and how many of each kind, as the removal's own plan finds
-// them in the log. Where this device can't look, the line says so.
+// Adds what no device opens any more once this removal of a device that somebody else may have used is signed, and how many of
+// each kind, as the removal's own plan finds them in the log. Where this device can't look, the line says so.
 func (self *harnessSaveFacts) filesLost(revoke *bridge.SidecarRevoke) {
-	if revoke.GetReason() != bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_COMPROMISE {
-		return
-	}
 	var target *AclSidecar
 	sidecarId, err := IdFromBytes(revoke.GetSidecarId())
 	if err == nil && self.authority != nil {
@@ -506,11 +704,31 @@ func (self *harnessSaveFacts) ownRole(view *TeamAccessView, roleId Id) *harnessS
 	return self
 }
 
+// What the person's own key says yes to where it approves a request that this device filed: what the request is, and the lines
+// of its approval page (approval_page.go).
+func (self *ApprovalRender) keyedFacts() []*ApprovalLine {
+	facts := []*ApprovalLine{{Id: HarnessSaveFactAct, Name: HarnessSaveFactAct, Values: []*ApprovalNoteValue{approvalLineWord(string(self.Kind), self.KindName)}}}
+	for _, line := range self.pageLines() {
+		if len(line.Values) == 0 {
+			empty := *line
+			empty.Values = []*ApprovalNoteValue{approvalLineWord(ApprovalWordNone, "none")}
+			line = &empty
+		}
+		facts = append(facts, line)
+	}
+	return facts
+}
+
 // What a save of the network's policy changes: each rule that comes or goes, whom a name stands for from now on, and the
 // changed lines of the document, which hold everything else too.
 func aclPolicyFacts(before []byte, after []byte, resolutions []AclSaveResolution) []*ApprovalLine {
 	facts := &harnessSaveFacts{}
-	was, now := aclPolicyRulesOf(before), aclPolicyRulesOf(after)
+	was, wasRead := aclPolicyRulesOf(before)
+	now, nowRead := aclPolicyRulesOf(after)
+	if !wasRead || !nowRead {
+		// beside one that doesn't read, every rule of the other would seem to come or go
+		was, now = nil, nil
+	}
 	for text, rule := range aclPolicyRulesBeside(now, was) {
 		word, english := HarnessSaveWordRuleAdded, "a rule is added"
 		if strings.HasPrefix(text, TeamAccessRuleRequest) {
@@ -522,6 +740,9 @@ func aclPolicyFacts(before []byte, after []byte, resolutions []AclSaveResolution
 		facts.part(HarnessSaveWordRuleRemoved, "a rule is removed").rule(rule)
 	}
 	facts.part(HarnessSaveWordPolicyChanged, "the network's policy changes")
+	if !wasRead || !nowRead {
+		facts.unread(ApprovalLineDetails)
+	}
 	for _, resolution := range resolutions {
 		values := append(approvalFactText(HarnessSaveFactStandsFor, resolution.Text), &ApprovalNoteValue{
 			Id: HarnessSaveFactStandsFor, Kind: ApprovalValueCode, Text: resolution.Id.String(),
@@ -532,16 +753,16 @@ func aclPolicyFacts(before []byte, after []byte, resolutions []AclSaveResolution
 	return facts.made()
 }
 
-// The rules of a policy's source by their kind and what they say, each with how often it is there. None for a source that
-// does not parse, whose lines say it all.
-func aclPolicyRulesOf(source []byte) map[string][]*AclPolicyRuleFields {
+// The rules of a policy's source by their kind and what they say, each with how often it is there, and whether the source
+// reads.
+func aclPolicyRulesOf(source []byte) (map[string][]*AclPolicyRuleFields, bool) {
 	rules := map[string][]*AclPolicyRuleFields{}
 	if len(source) == 0 {
-		return rules
+		return rules, true
 	}
 	policy, err := ParseAclPolicy(source)
 	if err != nil {
-		return rules
+		return nil, false
 	}
 	add := func(kind string, rule *AclPolicyRuleFields) {
 		if text, err := json.Marshal(rule); err == nil {
@@ -555,7 +776,7 @@ func aclPolicyRulesOf(source []byte) map[string][]*AclPolicyRuleFields {
 	for i := range policy.Requests {
 		add(TeamAccessRuleRequest, aclPolicyFieldsOfRequest(&policy.Requests[i]))
 	}
-	return rules
+	return rules, true
 }
 
 // The rules that are in rules more often than in others, in the order of what they say.

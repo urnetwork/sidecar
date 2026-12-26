@@ -140,7 +140,7 @@ func (self *ApprovalApprover) ApproveKeyed(ctx context.Context, asked *ApprovalU
 		return err
 	}
 	signed, err := self.sidecar.signPresenceCountersigned(ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, body, check,
-		approverPresenceKey(authority, identity, own))
+		approverPresenceKey(authority, identity, own), nil)
 	if err != nil {
 		return err
 	}
