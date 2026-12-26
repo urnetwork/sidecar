@@ -14,7 +14,7 @@
 //
 // An agent's events go to its subscribers and to the Harness's, each through its own bounded queue, so a slow view
 // never holds a loop: past the queue a message_update is dropped, message_end carrying the whole message, and a view
-// that falls further behind is unsubscribed.
+// that falls further behind is unsubscribed. A close drops nothing: a view that is behind still gets what is queued.
 //
 // Safe for concurrent use.
 
@@ -338,8 +338,8 @@ func newHarnessSubscriber(settings *HarnessSettings, listener func(event *Harnes
 	return subscriber
 }
 
-// Delivers queued events in order. Graceful close retains queued final work;
-// unsubscribe or overflow stops without draining.
+// Delivers queued events in order. Graceful close still delivers what is
+// queued; unsubscribe or overflow stops without draining.
 func (self *harnessSubscriber) run() {
 	for {
 		select {
@@ -353,15 +353,17 @@ func (self *harnessSubscriber) run() {
 		case <-self.done:
 			return
 		case <-self.graceful:
-			self.drainWork()
+			self.drain()
 			return
 		}
 	}
 }
 
-// Keeps the remaining work updates at a graceful close. The producer and
-// other subscribers never wait for a blocked callback.
-func (self *harnessSubscriber) drainWork() {
+// Delivers the events still queued at a graceful close, no more than the
+// queue holds: whoever waits for one of them, as for a parked call's
+// call_resumed, hears it only here. The producer, the close and other
+// subscribers never wait for a blocked callback.
+func (self *harnessSubscriber) drain() {
 	for {
 		select {
 		case <-self.done:
@@ -370,9 +372,7 @@ func (self *harnessSubscriber) drainWork() {
 		}
 		select {
 		case event := <-self.queue:
-			if event.Type == HarnessEventWorkUpdate {
-				self.listener(event)
-			}
+			self.listener(event)
 		default:
 			return
 		}
@@ -467,7 +467,7 @@ func (self *harnessSubscribers) deliver(event *HarnessEvent) {
 	}
 }
 
-// Closes each subscribed view after its queued work updates.
+// Closes each subscribed view after its queued events.
 func (self *harnessSubscribers) close() {
 	self.stateLock.Lock()
 	subscribers := self.idSubs
