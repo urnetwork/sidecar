@@ -891,7 +891,13 @@ func (self *Sidecar) indexerNamesEnclave(designation *IndexerDesignation, statem
 		return false
 	}
 	state, err := self.verifiedConfigState()
-	return err == nil && configRowEnclave(state.SidecarRow(subjectId))
+	if err != nil {
+		return false
+	}
+	// the network's indexer enclave is admitted by its tags alone, an agents' enclave with bit 3 too
+	row := state.SidecarRow(subjectId)
+	_, enclave := ConfigRowEnclaveAdmission(row)
+	return enclave || configRowEnclave(row)
 }
 
 // Designates an indexer (§7.9's IndexerSet; TEAM-M2-18; D-TEAM-27, D-TEAM-35) as the person confirmed it (origin,
