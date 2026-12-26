@@ -684,6 +684,9 @@ func (self *computeHarnessTool) Execute(ctx context.Context, callId string, args
 		return staged, nil
 	}
 	outcome := call.Outcome()
+	if outcome != nil && outcome.State == ApprovalOutcomeUncertain {
+		return nil, fmt.Errorf("it isn't known yet whether the budget was raised; ask your person to look before you ask for another raise")
+	}
 	if outcome == nil || outcome.State != ApprovalOutcomeDone {
 		return nil, fmt.Errorf("the budget raise did not complete; ask your person to check its approval")
 	}

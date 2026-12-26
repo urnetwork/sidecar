@@ -61,9 +61,10 @@ const (
 
 // What became of a raise above the default (§16.3).
 const (
-	GatewayRaiseDone     = ComputeBudgetRaiseDone
-	GatewayRaisePending  = ComputeBudgetRaisePending
-	GatewayRaiseNotFiled = "not_filed"
+	GatewayRaiseDone      = ComputeBudgetRaiseDone
+	GatewayRaisePending   = ComputeBudgetRaisePending
+	GatewayRaiseUncertain = ComputeBudgetRaiseUncertain
+	GatewayRaiseNotFiled  = "not_filed"
 )
 
 var (
@@ -961,6 +962,9 @@ func (self *GatewayServer) MakeGrant(ctx context.Context, hello *DaemonHello, pa
 			outcome.Outcome, outcome.ApprovalId = GatewayRaisePending, result.ApprovalId
 		case result.Outcome == ComputeBudgetRaiseDone:
 			outcome.Outcome = GatewayRaiseDone
+		case result.Outcome == ComputeBudgetRaiseUncertain:
+			outcome.Outcome, outcome.Reason = GatewayRaiseUncertain, "it isn't known yet whether the limit was raised"
+			continue
 		default:
 			outcome.Outcome, outcome.Reason = GatewayRaiseNotFiled, fmt.Sprintf("the raise answered %q", result.Outcome)
 			continue

@@ -30,6 +30,7 @@
 package sidecar
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -867,7 +868,7 @@ type ComputeBudgetRaiseArgs struct {
 // What a filed raise came to: done once the approved raise reached the broker, or pending on the approval a person
 // decides.
 type ComputeBudgetRaiseResult struct {
-	// done or approval_pending.
+	// done, approval_pending or uncertain.
 	Outcome    string `json:"outcome"`
 	ApprovalId *Id    `json:"approval_id,omitempty"`
 }
@@ -876,6 +877,9 @@ type ComputeBudgetRaiseResult struct {
 const (
 	ComputeBudgetRaiseDone    = "done"
 	ComputeBudgetRaisePending = "approval_pending"
+	// The approved raise was sent and no answer came: whether the limit was raised isn't known yet. The same raise asked
+	// again goes on under its one use, so it never raises twice.
+	ComputeBudgetRaiseUncertain = "uncertain"
 )
 
 // Kind 21's effect for one stored action, BAL-M12-16's ComputeBudgetRaiseEffect, which sends the approved raise to
@@ -894,8 +898,8 @@ func registerComputeBudgetRaiseEffect(effect func(client *ComputeClient, action 
 // Files kind 21 (§16.3) for args through §5.4's gate: a version-5 compute_budget_raise action, its BudgetFields in
 // field 43 and its sealed detail naming a gateway grant where args does, which a person approves on an
 // approval-capable device, never an agent's own (§27.4: the classifier never decides kind 21). Answers
-// approval_pending with the approval's id while the person decides, and done once the approved raise reached the
-// broker; a retry presents the action its request was filed with, so after the decision it spends it, after a restart
+// approval_pending with the approval's id while the person decides, done once the broker kept the approved raise, an error
+// for one it refused, and uncertain while its answer is missing; a retry presents the action its request was filed with, so after the decision it spends it, after a restart
 // too. Refused before anything is filed while BAL-M12-16's effect is not in
 // this build (ErrComputeBudgetRaiseUnavailable).
 func (self *ComputeClient) RaiseBudget(ctx context.Context, args *ComputeBudgetRaiseArgs) (*ComputeBudgetRaiseResult, error) {
@@ -918,7 +922,14 @@ func (self *ComputeClient) RaiseBudget(ctx context.Context, args *ComputeBudgetR
 	if err != nil {
 		return nil, err
 	}
-	return &ComputeBudgetRaiseResult{Outcome: ComputeBudgetRaiseDone}, nil
+	// the gate answers nil for whatever became of the use
+	switch outcome := action.Outcome; {
+	case outcome != nil && outcome.State == ApprovalOutcomeDone:
+		return &ComputeBudgetRaiseResult{Outcome: ComputeBudgetRaiseDone}, nil
+	case outcome != nil && outcome.State == ApprovalOutcomeNotDone:
+		return nil, cmp.Or(outcome.Err, ErrSidecarEffectNotDone)
+	}
+	return &ComputeBudgetRaiseResult{Outcome: ComputeBudgetRaiseUncertain}, nil
 }
 
 // Kind 21's action for args, built and sealed as RaiseBudget files it, and its effect, which a caller hands its own

@@ -96,3 +96,52 @@ func TestARaiseAskedAgainUsesItsRequest(t *testing.T) {
 		world.open()
 	}
 }
+
+// An approved raise is done only once the broker kept it: one it refused is an error, and one whose answer was lost is
+// uncertain, never done or refused, and goes on under its one approval when it is asked again.
+func TestARaiseIsDoneOnlyOnceItIsKept(t *testing.T) {
+	registered := computeBudgetRaiseEffectSource
+	t.Cleanup(func() { computeBudgetRaiseEffectSource = registered })
+	world := newTestApprovalWorld(t)
+	world.lookups[SidecarActionComputeBudgetRaise] = world.effect.lookup
+	computeBudgetRaiseEffectSource = func(client *ComputeClient, action *StoredCanonicalAction) SidecarEffect { return world.effect }
+	host := &testComputeApprovalHost{testComputeHost: newTestComputeHost(t, testComputeApi(nil)), world: world}
+	client := newTestComputeClient(t, host, nil)
+	grantId := NewId()
+	raise := func(amountNanoUsd int64) (*ComputeBudgetRaiseResult, error) {
+		return client.RaiseBudget(t.Context(), &ComputeBudgetRaiseArgs{GrantId: &grantId, Period: "month", AmountNanoUsd: amountNanoUsd, CurrentNanoUsd: 1})
+	}
+	approved := func(amountNanoUsd int64) Id {
+		t.Helper()
+		result, err := raise(amountNanoUsd)
+		if err != nil || result.Outcome != ComputeBudgetRaisePending || result.ApprovalId == nil {
+			t.Fatalf("%+v, %v", result, err)
+		}
+		world.log.putDecision(*result.ApprovalId, world.approve(world.pendingRequest(&ApprovalPendingError{ApprovalId: *result.ApprovalId})))
+		if err := world.inbox.Poll(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		return *result.ApprovalId
+	}
+
+	first := approved(2)
+	world.effect.setAnswer(errors.New("the answer was lost"))
+	for range 2 {
+		if result, err := raise(2); err != nil || result.Outcome != ComputeBudgetRaiseUncertain {
+			t.Fatalf("a lost answer reads %+v, %v", result, err)
+		}
+	}
+	world.effect.setAnswer(nil)
+	if result, err := raise(2); err != nil || result.Outcome != ComputeBudgetRaiseDone {
+		t.Fatalf("asked again: %+v, %v", result, err)
+	}
+	if _, effectCount := world.effect.counts(); effectCount != 1 || world.status(first) != ApprovalStatusSpent {
+		t.Fatalf("%d raises, the approval is %s", effectCount, world.status(first))
+	}
+
+	approved(3)
+	world.effect.setAnswer(ErrSidecarEffectNotDone)
+	if result, err := raise(3); !errors.Is(err, ErrSidecarEffectNotDone) {
+		t.Fatalf("a refused raise reads %+v, %v", result, err)
+	}
+}
