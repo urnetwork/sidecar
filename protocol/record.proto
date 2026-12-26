@@ -647,7 +647,7 @@ message PermissionBody {                    // permission: a harness's own step,
 }
 message ApprovalUseBody {                   // approval_use: §16.6's "an approval entry per use"
   bytes approval_id = 1; uint32 use_index = 2; bytes payload_sha256 = 3; bytes effect_key = 4;
-  uint32 state = 5;                         // §16.6's Outcome: 1 done, 2 not_done, 3 uncertain
+  uint32 state = 5;                         // §16.6's Outcome: 1 done, 2 not_done, 3 uncertain; 4 retired: no use
   bytes effect_ref = 6; int64 reserved_millis = 7; int64 outcome_millis = 8;
 }
 message RouteBody {                         // route (M4)

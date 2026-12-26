@@ -930,9 +930,13 @@ message PermissionBody {                    // permission: a harness's own step,
 }
 message ApprovalUseBody {                   // approval_use: §16.6's "an approval entry per use"
   bytes approval_id = 1; uint32 use_index = 2; bytes payload_sha256 = 3; bytes effect_key = 4;
-  uint32 state = 5;                         // §16.6's Outcome: 1 done, 2 not_done, 3 uncertain
+  uint32 state = 5;                         // §16.6's Outcome: 1 done, 2 not_done, 3 uncertain; 4 retired: no use
   bytes effect_ref = 6; int64 reserved_millis = 7; int64 outcome_millis = 8;
-}
+}                                           // state 4: the device that asked no longer waits (§16.6's withdrawn), with
+                                            // no effect_key, effect_ref, use_index or reserved_millis. It counts only
+                                            // by the request's own requester and for its payload_sha256, takes nothing
+                                            // off a list, cancels nothing and is never counted as a use; a reader
+                                            // that doesn't know a state counts no use from it
 message RouteBody {                         // route (M4)
   uint32 event = 1;                         // 1 opened, 2 closed
   uint32 kind = 2;                          // 1 forward, 2 expose, 3 route, 4 map (§17.8)

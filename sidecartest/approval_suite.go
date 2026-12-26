@@ -487,6 +487,10 @@ func (self *ApprovalWorldLog) FileWithdrawal(request *sidecar.StoredApprovalRequ
 	return &sidecar.RecordEntryRef{LogId: sidecar.NewId(), EntryId: sidecar.NewId()}, nil
 }
 
+func (self *ApprovalWorldLog) FileRetired(request *sidecar.StoredApprovalRequest) (*sidecar.RecordEntryRef, error) {
+	return &sidecar.RecordEntryRef{LogId: sidecar.NewId(), EntryId: sidecar.NewId()}, nil
+}
+
 // Every approval a request was filed under, in the order filed.
 func (self *ApprovalWorldLog) ApprovalIds() []sidecar.Id {
 	self.stateLock.Lock()
