@@ -235,6 +235,7 @@ func (self *sessionClaimVault) write(ctx context.Context, claim sessionClaim, ve
 		versioning = EvsVersioningOff
 	}
 	var result *EvsWritePathsResult
+	overtaken := false
 	for {
 		result, err = self.repo.WritePaths(ctx, &EvsWritePathsArgs{Writes: []*EvsPathWrite{{
 			Path: self.path(claim.RunId), Content: bytes.NewReader(data), IfVersion: &version,
@@ -242,7 +243,11 @@ func (self *sessionClaimVault) write(ctx context.Context, claim sessionClaim, ve
 		}}})
 		// where many agents work in one vault at once, their writes can overtake every plan one write makes: the claim
 		// asks again for as long as it has
-		if !evsWriteOvertaken(err) || ctx.Err() != nil || !self.current(true) {
+		if !evsWriteOvertaken(err) {
+			break
+		}
+		overtaken = true
+		if ctx.Err() != nil || !self.current(true) {
 			break
 		}
 	}
@@ -251,6 +256,11 @@ func (self *sessionClaimVault) write(ctx context.Context, claim sessionClaim, ve
 	}
 	if ctx.Err() == nil && IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_PAYMENT) {
 		return 0, errSessionClaimStoreReadOnly
+	}
+	if ctx.Err() != nil && overtaken {
+		// the time ended in a later try, but the store had answered: another device that holds it is not away, and an
+		// absent holder's lease would go on past the term in which no other device can take the session
+		return 0, errSessionClaimUnanswered
 	}
 	if ctx.Err() != nil || err != nil {
 		return 0, self.failure(ctx, endpoint, err)

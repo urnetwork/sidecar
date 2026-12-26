@@ -69,3 +69,76 @@ func TestSessionClaimOutlastsTheVaultsOtherWriters(t *testing.T) {
 		t.Fatalf("a session that is held was claimed again: %v", err)
 	}
 }
+
+// PROG-3, QD-2094. A device that holds the store and answers is not away. Where the vault's other writers overtake each
+// plan of a claim's renewals until their time is over, the lease asks again within its term and ends with it, before
+// another device can take the session. It went on without a term, as under an absent holder.
+func TestSessionClaimOvertakenAtAHolderKeepsItsTerm(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	runId := NewId()
+	claims, second := testSessionClaimPairOn(t, writer.evsTestWriter, runId)
+	clock, settings := claims.clock.(*harnessTestClock), claims.settings
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	// While others write, a renewal's first write is overtaken at each plan, and its time ends as the second is planned.
+	var others atomic.Bool
+	var plans atomic.Int64
+	planned := make(chan struct{})
+	writer.test.client.SetWritePlanHook(func(renewal context.Context, plan *EvsWritePlan) error {
+		if !others.Load() {
+			return nil
+		}
+		if plans.Add(1)%int64(writer.test.client.settings.PushRebuildCount+2) == 0 {
+			select {
+			case planned <- struct{}{}:
+			case <-ctx.Done():
+			}
+			<-renewal.Done()
+		}
+		return errEvsIndexMoved
+	})
+	defer writer.test.client.SetWritePlanHook(nil)
+
+	lease, err := claims.acquire(ctx, runId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.release()
+	if _, err := second.acquire(ctx, runId); !errors.Is(err, ErrSessionClaimHeld) {
+		t.Fatal("the session was taken at once", err)
+	}
+	others.Store(true)
+	defer others.Store(false)
+	begun := clock.Now()
+	ends := begun.Add(settings.SessionClaimDuration)
+	awaitSessionExpiryTimer(t, ctx, clock, begun.Add(settings.SessionClaimRenewAfter))
+	for renewal := begun.Add(settings.SessionClaimRenewAfter); renewal.Before(ends); renewal = renewal.Add(2 * settings.SessionClaimTimeout) {
+		clock.Advance(renewal.Sub(clock.Now()))
+		select {
+		case <-planned:
+		case <-ctx.Done():
+			t.Fatal("the claim was not written again")
+		}
+		clock.Advance(settings.SessionClaimTimeout)
+		awaitSessionExpiryTimer(t, ctx, clock, clock.Now().Add(settings.SessionClaimTimeout))
+		if !lease.live() || lease.ctx.Err() != nil {
+			t.Fatal("a renewal that came to no write ended the lease within its term")
+		}
+	}
+	clock.Advance(ends.Sub(clock.Now()))
+	select {
+	case <-lease.done:
+	case <-ctx.Done():
+		t.Fatal("a lease nothing renewed outlived its term at a holder that answers")
+	}
+	if lease.live() {
+		t.Fatal("a lease nothing renewed still speaks for the session")
+	}
+	others.Store(false)
+	second.clock.(*harnessTestClock).Advance(second.settings.SessionClaimDuration)
+	successor, err := second.acquire(ctx, runId)
+	if err != nil {
+		t.Fatal("the session's next device was refused after the term", err)
+	}
+	successor.release()
+}
