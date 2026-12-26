@@ -117,7 +117,7 @@ func (self *testRenewalWorld) head(state *sidecar.ConfigState) *sidecar.ConfigHe
 	return head
 }
 
-// Another owner with a device of their own.
+// Another owner, with a device of their own that they agreed to by the invite they came with.
 func (self *testRenewalWorld) secondOwner() testWriterDevice {
 	self.t.Helper()
 	if _, err := self.admitMember("second owner"); err != nil {
@@ -127,6 +127,7 @@ func (self *testRenewalWorld) secondOwner() testWriterDevice {
 	if _, err := self.api.AppendStatement(self.ctx, self.networkId, self.statement(self.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, &protocol.SidecarAdmit{
 		Header: self.header(), NetworkId: self.networkId.Bytes(), SidecarId: device.sidecarId.Bytes(),
 		IdentityPublicKey: device.publicKey(), IdentityAlg: "mldsa65-ed25519", MemberId: device.memberId.Bytes(),
+		Capabilities: uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_INVITED),
 	})); err != nil {
 		self.t.Fatal(err)
 	}
