@@ -15,7 +15,8 @@
 //	          them in order as ever
 //	waiting   MailIngestor.Waiting and MailClient.WaitingMail (mail_grace_waiting.go): the standing deposits read and built as ingest would
 //	          write them, labels, scores and all, from this device's own read, written nowhere and consumed by no one,
-//	          which a list shows beside the mailbox's own (MailWaitingViewEntries, MailViewEntry.Waiting); at most
+//	          which a list's first page shows beside the mailbox's own (MailClient.ListSelected, MailInboxPage.Waiting;
+//	          MailWaitingViewEntries, MailViewEntry.Waiting); at most
 //	          WaitingMaxCount, read in ingest's order, the list saying where more stand unread
 //	sends     the internet recipients of a send answer internet_waits, nothing kept, queued or gated for them, and no
 //	          sent copy is kept, since the hosted outbox and sent copies take no writes (D-SMTP-24); a same-network
@@ -112,8 +113,8 @@ type MailWaitingList struct {
 
 // The repo's standing deposits, each read and built as Ingest would write it (the file header's waiting row), with
 // nothing written, consumed or alarmed: what a device shows while the repo is read-only. A deposit ingest would leave
-// standing or settle with no message, a receipt, one not judged yet, an erased one or one refused, is not shown; one
-// that does not open is passed over. Safe beside a running pass, which it does not wait for.
+// standing or settle with no message, a receipt, one not judged yet, an erased one or one refused, is not shown, nor is
+// a blocked sender's; one that does not open is passed over. Safe beside a running pass, which it does not wait for.
 func (self *MailIngestor) Waiting(ctx context.Context) (*MailWaitingList, error) {
 	list := &MailWaitingList{Waiting: []*MailWaiting{}}
 	if self.authority == nil || !self.authority.Ingests(self.repoId, self.sidecarId) {
@@ -155,7 +156,8 @@ func (self *MailIngestor) Waiting(ctx context.Context) (*MailWaitingList, error)
 				if err != nil {
 					return err
 				}
-				if verdict != mailDepositWrite {
+				if verdict != mailDepositWrite || prepared.blocked {
+					// a blocked sender's goes to the trash, so it is no mail to wait for
 					return nil
 				}
 				list.Waiting = append(list.Waiting, &MailWaiting{

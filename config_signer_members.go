@@ -1,3 +1,5 @@
+//go:build !ios_extension
+
 // Whose signatures a statement or an activation rests on, for whoever keeps the log: api counts nobody it suspended,
 // though the log, whose rules every reader applies, knows nothing of that (DESIGN §7.10).
 

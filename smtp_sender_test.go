@@ -124,14 +124,15 @@ func TestSmtpSenderOutcomesReachTheResult(t *testing.T) {
 		t.Errorf("a refused MAIL's dsns %s", testDsnText(dsns))
 	}
 
-	// a self-signed MX the device's DoH does not name: TL4, refused inside the handshake with no allowance
+	// a self-signed MX the device's DoH does not name: TL4, refused inside the handshake with no allowance. The outcome
+	// keeps the level, by which an app offers the person to allow the domain
 	world = newTestSenderWorld(t, nil)
 	if err := world.tls.world.SetMx(testTlsOtherZone, &sidecar.SmtpMxHost{Preference: 10, Host: testTlsOtherHost}); err != nil {
 		t.Fatal(err)
 	}
 	unauthenticated := world.tls.addMx(t, testTlsOtherHost, testTlsOtherAddress, nil)
 	result = world.send(world.message([]string{"bob@" + testTlsOtherZone}, nil, "body\r\n"))
-	if outcome := testDomainOutcome(t, result, testTlsOtherZone); outcome.Outcome != sidecar.SmtpOutcomeTlsRefused || outcome.TlsLevel != sidecar.SmtpTlsLevelUnreached {
+	if outcome := testDomainOutcome(t, result, testTlsOtherZone); outcome.Outcome != sidecar.SmtpOutcomeTlsRefused || outcome.TlsLevel != sidecar.SmtpTlsLevelUnauthenticated {
 		t.Errorf("TL4: %+v", outcome)
 	}
 	if secure, transactions := testTlsMxSaw(unauthenticated); secure != 0 || transactions != 0 {
@@ -139,6 +140,15 @@ func TestSmtpSenderOutcomesReachTheResult(t *testing.T) {
 	}
 	if dsns := world.mailbox.Dsns(); len(dsns) != 1 || !bytes.Contains(dsns[0].Dsn, []byte(sidecar.SmtpTlsRefusalStatus)) {
 		t.Errorf("TL4's dsns %s", testDsnText(dsns))
+	}
+
+	// the same server where a better one answered before: nobody may lift that, so the outcome names no level
+	if _, err := world.pins.Raise(testTlsOtherZone, testTlsOtherHost, sidecar.SmtpTlsLevelDane); err != nil {
+		t.Fatal(err)
+	}
+	result = world.send(world.message([]string{"bob@" + testTlsOtherZone}, nil, "body\r\n"))
+	if outcome := testDomainOutcome(t, result, testTlsOtherZone); outcome.Outcome != sidecar.SmtpOutcomeTlsRefused || outcome.TlsLevel != sidecar.SmtpTlsLevelUnreached {
+		t.Errorf("below the pin: %+v", outcome)
 	}
 }
 
@@ -176,7 +186,7 @@ func TestSmtpSenderHoldsAMailWhosePolicyCannotBeFetched(t *testing.T) {
 	}
 	world.tls.clock.Advance(world.settings.RetryGiveUpTimeout)
 	outcome := send(message)
-	if dsns := world.mailbox.Dsns(); outcome.Outcome != sidecar.SmtpOutcomeTlsRefused || len(world.mx.Transactions()) != 2 || len(dsns) != 1 || !bytes.Contains(dsns[0].Dsn, []byte(sidecar.SmtpTlsRefusalStatus)) {
+	if dsns := world.mailbox.Dsns(); outcome.Outcome != sidecar.SmtpOutcomeTlsRefused || outcome.TlsLevel != sidecar.SmtpTlsLevelUnreached || len(world.mx.Transactions()) != 2 || len(dsns) != 1 || !bytes.Contains(dsns[0].Dsn, []byte(sidecar.SmtpTlsRefusalStatus)) {
 		t.Fatalf("at the end: %+v, %d transactions, dsns %s", outcome, len(world.mx.Transactions()), testDsnText(dsns))
 	}
 }
