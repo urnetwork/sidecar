@@ -40,6 +40,7 @@ import (
 
 	operator "github.com/urnetwork/operator-core"
 
+	"github.com/urnetwork/sidecar/controller"
 	"github.com/urnetwork/sidecar/model"
 )
 
@@ -118,6 +119,10 @@ type ComputeStatementLotBody struct {
 	LapsedNanoUsd    *int64      `json:"lapsed_nano_usd,omitempty"`
 	// What of it went back to the person who paid (§9.12).
 	RefundedNanoUsd *int64 `json:"refunded_nano_usd,omitempty"`
+	// What of it can go back to its card now, and until when it can be asked for (POST /compute/refund); absent where
+	// nothing can, and for a caller who may not refund.
+	RefundableNanoUsd *int64 `json:"refundable_nano_usd,omitempty"`
+	RefundUntilMs     *int64 `json:"refund_until_ms,omitempty"`
 }
 
 // GET /compute/statement's answer.
@@ -351,12 +356,27 @@ func NewComputeStatementHandler(settings *model.ComputeLedgerSettings) ComputeAp
 		var days []*model.ComputeChargeDay
 		lots := []*model.ComputeLot{}
 		var monthBefore *time.Time
+		clock, err := env.Clock()
+		if err != nil {
+			return nil, err
+		}
+		var refundable map[operator.Id]*controller.ComputeLotRefundable
+		// what a refund would return, for one who may ask for it
+		readRefundable := func(tx operator.DbTx) (err error) {
+			if computeApiMayRefund(caller) == nil {
+				refundable, err = controller.ComputeLotsRefundableInTx(env, ctx, tx, settings, caller.NetworkId, lots, clock.Now())
+			}
+			return err
+		}
 		err = db.Tx(ctx, func(tx operator.DbTx) error {
 			var err error
-			lots = lots[:0]
+			lots, refundable = lots[:0], nil
 			if lotsAlone {
 				lots, monthBefore, err = model.ComputeLotsToMonthInTx(env, ctx, tx, caller.NetworkId, month, settings.LotsPageRowCount, settings.AnswerMaxRowCount)
-				return err
+				if err != nil {
+					return err
+				}
+				return readRefundable(tx)
 			}
 			days, err = model.ComputeStatementDaysInTx(env, ctx, tx, caller.NetworkId, memberId, month, settings.AnswerMaxRowCount)
 			if err != nil {
@@ -367,7 +387,10 @@ func NewComputeStatementHandler(settings *model.ComputeLedgerSettings) ComputeAp
 				return nil
 			}
 			lots, err = model.ComputeStatementLotsInTx(env, ctx, tx, caller.NetworkId, month, settings.AnswerMaxRowCount-len(days))
-			return err
+			if err != nil {
+				return err
+			}
+			return readRefundable(tx)
 		}, operator.DbIsolationRepeatableRead, operator.DbReadOnly)
 		if errors.Is(err, model.ErrComputeAnswerTooLarge) {
 			return nil, computeApiRefusal(http.StatusRequestEntityTooLarge, ComputeApiRefusalTooLarge)
@@ -376,6 +399,12 @@ func NewComputeStatementHandler(settings *model.ComputeLedgerSettings) ComputeAp
 			return nil, err
 		}
 		answer := ComputeStatementAnswerOf(month, days, lots)
+		for _, lot := range answer.Lots {
+			if back := refundable[lot.LotId]; back != nil {
+				until := back.UntilTime.UnixMilli()
+				lot.RefundableNanoUsd, lot.RefundUntilMs = &back.AmountNanoUsd, &until
+			}
+		}
 		if lotsAlone {
 			before := ""
 			if monthBefore != nil {

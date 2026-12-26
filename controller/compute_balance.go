@@ -129,6 +129,25 @@ func ComputeBalanceWithPeriodOf(env operator.Env, ctx context.Context, settings 
 	return computeBalanceOf(env, ctx, settings, networkId, true)
 }
 
+// What a network can spend of balance with heldNanoUsd in open holds: a hold that stands on an enclave's month, which the
+// balance leaves out already, isn't taken away twice.
+func computeAvailableOf(balance *model.ComputeAccountBalance, heldNanoUsd int64) int64 {
+	return balance.BalanceNanoUsd - heldNanoUsd + balance.ReserveHeldNanoUsd
+}
+
+// What networkId can spend in tx, as ComputeBalanceOf answers it.
+func computeAvailableInTx(env operator.Env, ctx context.Context, tx operator.DbTx, settings *model.ComputeLedgerSettings, networkId operator.Id) (int64, error) {
+	balance, err := model.ComputeAccountBalanceInTx(env, ctx, tx, settings, networkId)
+	if err != nil {
+		return 0, err
+	}
+	held, err := model.ComputeHeldInTx(env, ctx, tx, settings, networkId, nil)
+	if err != nil {
+		return 0, err
+	}
+	return computeAvailableOf(balance, held), nil
+}
+
 func computeBalanceOf(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, networkId operator.Id, withPeriod bool) (*ComputeBalanceState, error) {
 	clock, err := env.Clock()
 	if err != nil {
@@ -163,7 +182,7 @@ func computeBalanceOf(env operator.Env, ctx context.Context, settings *model.Com
 		}
 		state.HeldNanoUsd = held
 		state.BalanceNanoUsd = balance.BalanceNanoUsd
-		state.AvailableNanoUsd = balance.BalanceNanoUsd - held + balance.ReserveHeldNanoUsd
+		state.AvailableNanoUsd = computeAvailableOf(balance, held)
 		state.PromoNanoUsd = projection.PromoNanoUsd
 		if withPeriod {
 			tier, err := model.ComputeTierGetInTx(env, ctx, tx, networkId, false)
