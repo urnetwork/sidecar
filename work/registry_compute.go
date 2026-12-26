@@ -257,9 +257,7 @@ func ComputeJobDesign(settings *ComputeJobSettings) []*ComputeJob {
 
 // The design jobs whose areas have not registered their logic. An area removes its job in the change that registers
 // it.
-var computeJobUnbuilt = []string{
-	ComputeJobReconcile,
-}
+var computeJobUnbuilt = []string{}
 
 // The design jobs listed unbuilt, a copy.
 func ComputeJobUnbuilt() []string {
