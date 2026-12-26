@@ -704,7 +704,7 @@ func (self *ApprovalInbox) intake(decision *StoredApprovalDecision, storedSigned
 			return false, fmt.Errorf("%w: an act that may already have been done needs a person's decision", ErrApprovalRefused)
 		}
 		if approvalChannelUnlock(decision) {
-			if err := approvalUnlockTakes(request.Action, self.args.SidecarId); err != nil {
+			if err := approvalUnlockHere(request.Action, self.args.SidecarId, state.Person); err != nil {
 				return false, fmt.Errorf("%w: %w", ErrApprovalRefused, err)
 			}
 		}
@@ -1227,12 +1227,14 @@ func (self *ApprovalRouter) fileVersion(ctx context.Context, action *SidecarActi
 	if err != nil {
 		return nil, err
 	}
+	// an act that lasts and that the person starts asks anew beside a request nobody can say that of
+	starts := personStarts(ctx, action) && approvalUnlockStarts(stored, self.args.SidecarId) == nil
 	self.fileLock.Lock()
 	defer self.fileLock.Unlock()
 	if version != approvalRequestVersion3 {
 		waiting := self.inbox.waitingFor(stored, action.Detail, action.RunId, action.AgentId, tainted, uses, self.args.Clock.Now(),
 			func(request *StoredApprovalRequest) bool {
-				return approvalAnswersEarlier(action, request, self.args.SidecarId)
+				return approvalAnswersEarlier(action, request, self.args.SidecarId) && (!starts || self.inbox.startedByPerson(request))
 			})
 		if waiting != nil {
 			if _, exact := action.Effect.(approvalToolLaunch); exact {
@@ -1250,7 +1252,7 @@ func (self *ApprovalRouter) fileVersion(ctx context.Context, action *SidecarActi
 	if err != nil {
 		return nil, err
 	}
-	if err := self.args.Ledger.Append(request.ApprovalId(), &ApprovalRequestRow{Request: request.Bytes}); err != nil {
+	if err := self.args.Ledger.Append(request.ApprovalId(), &ApprovalRequestRow{Request: request.Bytes, Person: starts}); err != nil {
 		return nil, err
 	}
 	self.inbox.index(newApprovalIndexed(request, nil))

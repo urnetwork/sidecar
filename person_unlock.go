@@ -56,6 +56,10 @@ const (
 	// and the same for an agent that had read content from outside.
 	PersonUnlockApproveLasting        PersonUnlockPurpose = "approve_lasting"
 	PersonUnlockApproveLastingOutside PersonUnlockPurpose = "approve_lasting_outside"
+	// One request that the person started themselves at this computer and whose yes lasts, which the unlock alone approves
+	// (owner decision 1472), and the same where it was filed in a run that had read content from outside.
+	PersonUnlockApproveStart        PersonUnlockPurpose = "approve_start"
+	PersonUnlockApproveStartOutside PersonUnlockPurpose = "approve_start_outside"
 	// One act that a key held here then signs, since the network's policy takes no unlock for it (owner decision 1288), and
 	// the same for an agent that had read content from outside.
 	PersonUnlockApproveKey        PersonUnlockPurpose = "approve_key"
@@ -80,6 +84,9 @@ const (
 // ur next to (owner decision 1226).
 const personUnlockMailOff = "ur mail disable"
 
+// How the person ends what PersonUnlockApproveStart allows: where the app has it, and ur's command.
+const personUnlockTakeBack = "in the app under Settings, Approvals, or with \"ur approvals take-back\""
+
 // What the person is asked to allow. A login's purposes take Site and Account, one line each, and either may be empty.
 type PersonUnlockPrompt struct {
 	Purpose PersonUnlockPurpose
@@ -90,8 +97,8 @@ type PersonUnlockPrompt struct {
 	// person has that name, else empty.
 	Device        string
 	DeviceShortId string
-	// A request's: what it does and to what, as ApprovalUnlockAsk.Act has it, the name of the agent that asks, which is
-	// the agent's own choice and may be empty, and the code the app shows beside the request.
+	// A request's: what it does and to what, as ApprovalUnlockAsk.Act has it, the name of the agent that asks or whose limit
+	// the person raises, which is the agent's own choice and may be empty, and the code the app shows beside the request.
 	Act   string
 	Agent string
 	Code  string
@@ -111,7 +118,7 @@ const personUnlockFolderNameMaxCount = 3
 func (self *PersonUnlockPrompt) request() bool {
 	switch self.Purpose {
 	case PersonUnlockApprove, PersonUnlockApproveOutside, PersonUnlockApproveLasting, PersonUnlockApproveLastingOutside,
-		PersonUnlockApproveKey, PersonUnlockApproveKeyOutside, PersonUnlockMailReceive:
+		PersonUnlockApproveKey, PersonUnlockApproveKeyOutside, PersonUnlockApproveStart, PersonUnlockApproveStartOutside, PersonUnlockMailReceive:
 		return true
 	}
 	return false
@@ -221,6 +228,11 @@ func (self *PersonUnlockPrompt) Words() string {
 			return "approve: " + request + ". Your key approves this, and it lasts until you take it back in the app"
 		case PersonUnlockApproveLastingOutside:
 			return "approve: " + request + ". Your key approves this, and it lasts until you take it back in the app. The agent had read content from outside"
+		case PersonUnlockApproveStart:
+			return "approve: " + request + ". This lasts until its end or until you take it back, " + personUnlockTakeBack
+		case PersonUnlockApproveStartOutside:
+			return "approve: " + request + ". This lasts until its end or until you take it back, " + personUnlockTakeBack +
+				". It was asked for beside content from outside"
 		case PersonUnlockApproveKey:
 			return "approve: " + request + ". Your key approves this: your network takes no approval by this computer's unlock alone"
 		case PersonUnlockApproveKeyOutside:

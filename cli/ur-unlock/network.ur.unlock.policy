@@ -158,6 +158,26 @@
     </defaults>
   </action>
 
+  <action id="network.ur.unlock.approve-start">
+    <description>Approve one request of yours that lasts</description>
+    <message>ur was asked to approve: $(act), $(asker) (request $(code)). This lasts until its end or until you take it back, in the app under Settings, Approvals, or with "ur approvals take-back". Unlock only if you have read this request in the app or with "ur approve".</message>
+    <defaults>
+      <allow_any>auth_self</allow_any>
+      <allow_inactive>auth_self</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
+
+  <action id="network.ur.unlock.approve-start-outside">
+    <description>Approve one request of yours that lasts, asked for beside content from outside</description>
+    <message>ur was asked to approve: $(act), $(asker) (request $(code)). This lasts until its end or until you take it back, in the app under Settings, Approvals, or with "ur approvals take-back". It was asked for beside content from outside. Unlock only if you have read this request in the app or with "ur approve".</message>
+    <defaults>
+      <allow_any>auth_self</allow_any>
+      <allow_inactive>auth_self</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
+
   <action id="network.ur.unlock.mail-receive">
     <description>Receive mail on this computer</description>
     <message>ur was asked to let this computer $(act), $(asker) (request $(code)). This lasts until you stop receiving mail on this computer, in the app or with "ur mail disable". Unlock only if you have read this request in the app or with "ur approve".</message>
