@@ -89,6 +89,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -257,17 +258,17 @@ func gkmParseGroupForm(state GkmAuthView, repoId Id, signed *bridge.Signed) (*gk
 	}
 	if moved != nil {
 		at, err := gkmMovedFormAuth(state, form.auth)
-		switch {
-		case err == nil:
-			state = at
-		case errors.Is(err, ErrGkmAuthNotRetained):
-			// signed before what this device retains, as every one is to a device that joined at a later base: its signer
-			// must be allowed at the state now, where it could sign another
-		default:
+		if errors.Is(err, ErrGkmAuthNotRetained) {
+			// signed before what this device retains, as every one is to a device that joined at a later base
+			at = nil
+		} else if err != nil {
 			return nil, err
 		}
-		if err := GkmFormSignerAllowed(state, repoId, signerId); err != nil {
+		if err := gkmMovedFormAllowed(state, at, repoId, signerId, signed, moved); err != nil {
 			return nil, err
+		}
+		if at != nil {
+			state = at
 		}
 	}
 	publicKey, err := GkmIdentityKeys(state)(signerId)
@@ -282,6 +283,37 @@ func gkmParseGroupForm(state GkmAuthView, repoId Id, signed *bridge.Signed) (*gk
 		return nil, err
 	}
 	return form, nil
+}
+
+// Whether the form that carries a moved repo's keys counts. at is its pin's state, nil where newest doesn't retain it. Its
+// signer must be allowed at the pin where that is retained. One that is allowed still could sign the same today. For any
+// other, which could sign under a date before its removal, and past retention, the entry of the store that the keys come
+// from judges by the form's exact bytes (evs_moved_refs.go; decision 1439): the keys outlive the device that brought them,
+// and it can sign no other form. Without an entry only a signer that is allowed still counts.
+func gkmMovedFormAllowed(newest GkmAuthView, at GkmAuthView, repoId Id, signerId Id, signed *bridge.Signed, moved *GkmMovedLadder) error {
+	entry, given := hostedMergeEntryIn(newest, moved.SourceGenesis)
+	if at != nil {
+		if err := GkmFormSignerAllowed(at, repoId, signerId); err != nil {
+			return err
+		}
+	}
+	if at != nil || !given {
+		if err := GkmFormSignerAllowed(newest, repoId, signerId); err == nil || !given {
+			return err
+		}
+	}
+	brought, err := hostedMergeBrought(newest, entry, repoId, signerId, moved.MigrationId)
+	if err != nil {
+		return fmt.Errorf("%w: a GroupForm of moved keys: %w", ErrGkmNotWriter, err)
+	}
+	signedBytes, err := gkmSignedBytes(signed)
+	if err != nil {
+		return err
+	}
+	if sha256.Sum256(signedBytes) != brought.GroupFormSha256 {
+		return fmt.Errorf("%w: a GroupForm of moved keys: %w: another form", ErrGkmNotWriter, errMergeEntryVouchesNot)
+	}
+	return nil
 }
 
 // What a server reads of a GroupForm to resolve a statement's gen/<g> through a repo's forms (plan-KEYS-reform-ladder

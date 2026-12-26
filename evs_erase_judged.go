@@ -53,20 +53,6 @@ func evsIsErase(statement *EvsVerifiedStatement) bool {
 	return statement.Statement.Push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_ERASE) != 0
 }
 
-// The first position a compromise revocation of the row's device reaches back to, false for a device without one.
-func sidecarRowCompromisedSince(row *bridge.SidecarRow) (uint64, bool) {
-	revokedAt := row.GetRevokedAt()
-	var since uint64
-	if revokedAt != 0 {
-		for _, span := range row.GetCascades() {
-			if revokedAt <= span.GetUntil() && (since == 0 || span.GetFrom() < since) {
-				since = span.GetFrom()
-			}
-		}
-	}
-	return since, since != 0
-}
-
 // Whether what signerId signed at pin in repoId counts by what newest holds, the statement verified: a pin newest
 // retains was held to the state there then, and past it the signer's right as an admin today answers. earlier is whether
 // this device judged it before.

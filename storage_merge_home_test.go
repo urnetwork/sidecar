@@ -419,7 +419,7 @@ func (self *storageMergeTestHome) give() error {
 	if err := self.component.stopMergedLog(ctx, service, false, self.moveId); err != nil {
 		return err
 	}
-	return self.component.giveStoreOver(ctx, service, self, false, self.moveId, nil)
+	return self.component.giveStoreOver(ctx, service, self, false, self.moveId, nil, nil)
 }
 
 // See configDeltaPoster: the entry lands, or doesn't, as the world has it.

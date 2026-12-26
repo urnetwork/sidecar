@@ -342,7 +342,7 @@ func TestEvsMovedDropIsReadByItsVersionAndProvesNoDeletion(t *testing.T) {
 	committed := world.commits[version-1]
 	drop := &EvsMirrorDrop{RefId: world.refId, Version: version, DropId: target.pushed.DropId}
 	walked := &EvsVerifiedStatement{Version: version, Statement: committed.parsed, Chain: committed.chain}
-	later := &EvsVerifiedHead{RepoId: world.repoId, RefId: world.refId, Version: version + 1, Statements: []*EvsVerifiedStatement{walked}}
+	later := &EvsVerifiedHead{RepoId: world.repoId, RefId: world.refId, FromVersion: version - 1, Version: version + 1, Statements: []*EvsVerifiedStatement{walked}}
 	cancel := &protocol.EvsDropHistory{CancelsVersion: version, CancelsDropId: target.pushed.DropId.Bytes()}
 	read := func() (preview error, cache error, deletes error) {
 		_, preview = target.writer.repo.dropStatement(ctx, head, target.status)

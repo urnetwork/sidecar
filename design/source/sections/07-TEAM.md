@@ -665,6 +665,13 @@ message HostedMerge {                  // a device's own store given over to the
   bytes source_genesis_sha256 = 1;     // SHA-256 of that store's Signed Genesis
   bytes migration_id = 2;              // 16 random bytes
   repeated HostedMergeWriter writers = 3;   // ascending by sidecar_id, at most 256
+  repeated HostedMergeRepo repos = 4;  // ascending by repo_id, at most 2,048: what the move brings, and nothing else is
+}
+message HostedMergeRepo {              // a repo as its hidden copy was compared and filed before this entry
+  bytes repo_id = 1;
+  bytes refs_sha256 = 2;               // the RFC 9162 root over its refs' moved heads by ref_id (§11.6's
+                                       //   EvsMoved.refs_proof)
+  bytes group_form_sha256 = 3;         // SHA-256 of the Signed GroupForm that carries its keys
 }
 message HostedMergeWriter {            // a sidecar that wrote sessions there and that this log never admitted
   bytes sidecar_id = 1;
@@ -1363,7 +1370,9 @@ message HostedMergeRow {             // a store given over to the hosted store (
   repeated HostedMergeWriterRow writers = 5;   // verbatim
   uint64 ended_at = 6;               // the retirement's entry; 0 while the designation stands
   bytes ended_by = 7;                // who signed it: the device itself, or an Owner's device that went on without it
+  repeated HostedMergeRepoRow repos = 8;   // verbatim
 }
+message HostedMergeRepoRow { bytes repo_id = 1; bytes refs_sha256 = 2; bytes group_form_sha256 = 3; }
 message HostedMergeWriterRow { bytes sidecar_id = 1; bytes identity_key_sha256 = 2; }
 message IndexerRow {                 // a designation that holds (Indexers)
   bytes sidecar_id = 1;

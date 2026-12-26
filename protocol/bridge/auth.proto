@@ -104,7 +104,11 @@ message HostedMergeRow {
   uint64 ended_at = 6;                   // the entry that retired the device's designation; 0 while it stands
   bytes ended_by = 7;                    // who signed that: the device itself once everything arrived, or an Owner's
                                          //   device that went on without it; empty while it stands
+  repeated HostedMergeRepoRow repos = 8;   // verbatim: what a device believes of that store once it was removed, or once
+                                         //   the log no longer keeps the pins of the move
 }
+
+message HostedMergeRepoRow { bytes repo_id = 1; bytes refs_sha256 = 2; bytes group_form_sha256 = 3; }
 
 message HostedMergeWriterRow { bytes sidecar_id = 1; bytes identity_key_sha256 = 2; }
 

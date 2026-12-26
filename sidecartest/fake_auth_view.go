@@ -204,6 +204,16 @@ func (self *FakeGkmAuthView) HostedStoreMerges() []sidecar.ConfigHostedMerge {
 	return slices.Clone(self.fixture.HostedStoreMerges)
 }
 
+// The entry of the store whose Genesis has this hash.
+func (self *FakeGkmAuthView) HostedStoreMergeOf(sourceGenesisSha256 [sha256.Size]byte) (sidecar.ConfigHostedMerge, bool) {
+	for _, merge := range self.fixture.HostedStoreMerges {
+		if merge.SourceGenesisSha256 == sourceGenesisSha256 {
+			return merge, true
+		}
+	}
+	return sidecar.ConfigHostedMerge{}, false
+}
+
 func (self *FakeGkmAuthView) Pin() *bridge.AuthPin {
 	return proto.Clone(self.pin).(*bridge.AuthPin)
 }
