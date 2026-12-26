@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/miekg/dns"
@@ -85,6 +86,37 @@ func TestFeedLoopReloadsAndPostsItsDiffOverHttp(t *testing.T) {
 	})
 	if len(diffs) != 1 || diffs[0].ReplacedSerial != lost || diffs[0].Serial != restoreSerial {
 		t.Errorf("diffs %v", diffs)
+	}
+}
+
+// An answer that points elsewhere fails the call. net/http would follow it, and take the bearer along on the same host.
+func TestDnsFeedHttpFollowsNoRedirect(t *testing.T) {
+	api := newTestApi(t, nil)
+	var asked, elsewhere atomic.Int64
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/elsewhere" {
+			elsewhere.Add(1)
+			return
+		}
+		asked.Add(1)
+		http.Redirect(w, r, "/elsewhere", http.StatusTemporaryRedirect)
+	}))
+	defer server.Close()
+	feed, err := dnsservice.NewDnsFeedHttp(server.URL, apiTestBearers[dnsservice.DnsCallerEdge], server.Client(), api.settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := feed.Journal(t.Context(), edgeTestRoot, 0); !errors.Is(err, dnsservice.ErrDnsFeedRefused) {
+		t.Errorf("journal: %v", err)
+	}
+	if _, err := feed.Snapshot(t.Context(), edgeTestRoot); !errors.Is(err, dnsservice.ErrDnsFeedRefused) {
+		t.Errorf("snapshot: %v", err)
+	}
+	if err := feed.ReloadDiff(t.Context(), &dnsservice.DnsReloadDiff{Root: edgeTestRoot, ReplacedSerial: 1, Serial: 2}); !errors.Is(err, dnsservice.ErrDnsFeedRefused) {
+		t.Errorf("reload-diff: %v", err)
+	}
+	if asked.Load() != 3 || elsewhere.Load() != 0 {
+		t.Errorf("the block was asked %d times, and the address it pointed to %d times", asked.Load(), elsewhere.Load())
 	}
 }
 
