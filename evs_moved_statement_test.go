@@ -1,3 +1,5 @@
+//go:build !ios_extension && !sidecar_http
+
 // EvsMoved (evs_moved_statement.go) and the boundary row (storage_migrate_boundary.go): what the driver signs is what
 // a reader takes from a repo admin alone, for its own repo, ref and head; a merged history whose signer this store does
 // not admit reads at or below its EvsMoved and refuses without it; a push above the boundary is judged in this store's
