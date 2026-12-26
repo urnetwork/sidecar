@@ -6,7 +6,7 @@
 // (evs_queue_deliver.go), conflicts settling as evs's version checks settle them online.
 //
 //	when     only a client whose store another device holds (EvsClient.cacheHolder): a Write or a Deposit queues where
-//	         a change already waits, so none overtakes one made before it, or where its own try met the holder away
+//	         a change already waits that it must come after (the order row), or where its own try met the holder away
 //	         (EVS_HOLDER_OFFLINE), the attempt it may have sent kept with it; on Pro's and Team's hosted store, on an
 //	         island and on the holder itself nothing queues, and a caller hears every error as before
 //	record   queue/r/<seq> in the evs component's sealed store: its queue_id (an Id, which §16.5 shows as
@@ -37,6 +37,9 @@
 //	         held released; a new path joins with the base the write carries. The joined writes are named in the
 //	         record (joining) before their content is kept, and applied after; the replaced contents (released) leave
 //	         the cache last; so a kill leaves the change as it was or as joined, and the next load drops the rest
+//	order    a repo's changes for one store are a lane, delivered in the order made. One that gets nowhere for a reason of
+//	         its repo's holds its lane alone (evs_queue_deliver.go's held row; owner decision 1464): a write to another
+//	         repo neither queues behind it nor waits for it, and After names a change of the same lane always
 //	index    queue/p/<key>: a path's newest waiting change and the version this device last wrote it at; queue/k/<key>:
 //	         an effect key's change; each key an HMAC under the queue's own key (queue/key), so no path or effect key
 //	         shows in a name (I-13). A load rebuilds both from the records
@@ -71,6 +74,7 @@ import (
 	"fmt"
 	"hash"
 	"io"
+	"maps"
 	"runtime"
 	"slices"
 	"strings"
@@ -452,8 +456,13 @@ type evsQueue struct {
 	recordOwner *evsRecordQueueOwner
 	// One position per admitted plan, rebuilt from the waiting records at startup.
 	recordSeqs map[Id]uint64
-	// Each source's durable changes, including those a foreground caller owns.
-	pendingBySource map[evsCacheStoreRef]int
+	// Each lane's waiting changes, the oldest first, those a foreground caller owns among them. A change with no source
+	// is in none
+	lanes map[evsQueueLane][]uint64
+	// the lanes whose oldest change got nowhere, in memory alone: a start tries each again
+	held map[evsQueueLane]*evsQueueHold
+	// the next round tries every held lane, whatever its pause (retryHeld)
+	retryAll atomic.Bool
 	// the highest seq kept, waiting or ended
 	lastSeq uint64
 	// the holder the newest change was made away from
@@ -478,6 +487,59 @@ type evsQueue struct {
 	// a test's kill: called at each of delivery's kill points (evs_queue_deliver.go), its error ending the round there
 	// as a kill would, nothing after it written. Nil in a build's own use.
 	killAt func(point string) error
+}
+
+// What one order of delivery holds within (owner decision 1464): a repo's changes for one store. A change is held up by
+// those of its own lane made before it, and by no other lane's.
+type evsQueueLane struct {
+	source evsCacheStoreRef
+	repoId Id
+}
+
+// A lane whose oldest change a round couldn't deliver, for a reason of its own.
+type evsQueueHold struct {
+	// the rounds in a row that got nothing on there
+	stalls int
+	// when it is tried again
+	until time.Time
+	// the round under way tries it
+	due bool
+}
+
+// Adds a change to its lane as it starts to wait; the caller holds the queue's lock. A seq is never lower than one that
+// was given before, so the lane stays in order.
+func (self *evsQueue) enterLaneWithLock(record *evsQueueRecord) {
+	if record.Source != nil {
+		lane := evsQueueLane{source: *record.Source, repoId: record.RepoId}
+		self.lanes[lane] = append(self.lanes[lane], record.Seq)
+	}
+}
+
+// Takes a change that waits no longer out of its lane, which got on and is held no more; the caller holds the queue's
+// lock.
+func (self *evsQueue) leaveLaneWithLock(record *evsQueueRecord) {
+	if record.Source == nil {
+		return
+	}
+	lane := evsQueueLane{source: *record.Source, repoId: record.RepoId}
+	delete(self.held, lane)
+	if index, found := slices.BinarySearch(self.lanes[lane], record.Seq); found {
+		self.lanes[lane] = slices.Delete(self.lanes[lane], index, index+1)
+	}
+	if len(self.lanes[lane]) == 0 {
+		delete(self.lanes, lane)
+	}
+}
+
+// Whether a new change of repoId for source has a waiting one to come after: any that waits, but for those of another
+// lane that is held. The caller holds the queue's lock.
+func (self *evsQueue) behindWithLock(source evsCacheStoreRef, repoId Id) bool {
+	for lane := range self.lanes {
+		if lane.source == source && (lane.repoId == repoId || self.held[lane] == nil) {
+			return true
+		}
+	}
+	return false
 }
 
 // The delivery's seams (evs_queue_deliver.go, which sets them where it links): nil on the legs that reach no store
@@ -643,7 +705,7 @@ func (self *evsQueue) loadWithLock() error {
 		return err
 	}
 	waiting := int64(0)
-	pendingBySource := map[evsCacheStoreRef]int{}
+	lanes := map[evsQueueLane][]uint64{}
 	recordSeqs := map[Id]uint64{}
 	lastSeq := uint64(0)
 	var holderId *Id
@@ -696,7 +758,8 @@ func (self *evsQueue) loadWithLock() error {
 			}
 		}
 		if record.Source != nil {
-			pendingBySource[*record.Source] += 1
+			lane := evsQueueLane{source: *record.Source, repoId: record.RepoId}
+			lanes[lane] = append(lanes[lane], record.Seq)
 		}
 		if record.Kind == EvsQueueKindRecord {
 			if _, exists := recordSeqs[record.QueueId]; exists || record.Record == nil || record.Source == nil {
@@ -755,7 +818,7 @@ func (self *evsQueue) loadWithLock() error {
 	if self.key == nil {
 		// no change was ever queued nor noted
 		self.lastSeq = lastSeq
-		self.pendingBySource = pendingBySource
+		self.lanes = lanes
 		self.recordSeqs = recordSeqs
 		self.waitingCount.Store(waiting)
 		self.loaded = true
@@ -804,7 +867,8 @@ func (self *evsQueue) loadWithLock() error {
 	self.lastSeq = lastSeq
 	self.holderId, self.holder = holderId, holder
 	self.conflicts, self.refused = conflicts, refused
-	self.pendingBySource = pendingBySource
+	self.lanes = lanes
+	maps.DeleteFunc(self.held, func(lane evsQueueLane, _ *evsQueueHold) bool { return len(lanes[lane]) == 0 })
 	self.recordSeqs = recordSeqs
 	self.waitingCount.Store(waiting)
 	self.loaded = true
@@ -1033,7 +1097,7 @@ func (self *evsQueue) enqueueWrite(ctx context.Context, repo *EvsRepo, input *ev
 		if err := self.checkNewEffectWithLock(args.EffectKey); err != nil {
 			return nil, err
 		}
-		if input.onlyBehind && self.pendingBySource[input.source] == 0 && args.IfQueued == nil {
+		if input.onlyBehind && args.IfQueued == nil && !self.behindWithLock(input.source, repo.repoId) {
 			return nil, nil
 		}
 		store, err := self.store()
@@ -1100,7 +1164,7 @@ func (self *evsQueue) enqueueWrite(ctx context.Context, repo *EvsRepo, input *ev
 			Filling: true, State: EvsQueueWaiting, Source: &input.source,
 		}
 		foreground := input.online
-		if self.pendingBySource[input.source] != 0 {
+		if self.behindWithLock(input.source, repo.repoId) {
 			foreground = nil
 		}
 		self.noteHolderWithLock(record, input.offline)
@@ -1158,7 +1222,7 @@ func (self *evsQueue) enqueueDeposit(repo *EvsRepo, input *evsQueueDepositInput)
 			Filling: true, State: EvsQueueWaiting, Source: &input.source,
 		}
 		foreground := input.online
-		if self.pendingBySource[input.source] != 0 {
+		if self.behindWithLock(input.source, repo.repoId) {
 			foreground = nil
 		}
 		self.noteHolderWithLock(record, nil)
@@ -1242,9 +1306,7 @@ func (self *evsQueue) publishWithLock(store SidecarStore, record *evsQueueRecord
 		self.loaded = false
 		self.client.log.Warningf("[evs]the write queue's index of change %s: %v", record.QueueId, err)
 	}
-	if record.Source != nil {
-		self.pendingBySource[*record.Source] += 1
-	}
+	self.enterLaneWithLock(record)
 	if record.Kind == EvsQueueKindRecord {
 		self.recordSeqs[record.QueueId] = record.Seq
 	}
@@ -1527,19 +1589,38 @@ func (self *evsQueue) contentBlob(repoId Id, queueId Id, content *evsQueueConten
 	return blob, nil
 }
 
-// The oldest record for the selected source. Other stores' records remain visible in status.
+// The oldest waiting record, of source where one is named. Other stores' records remain visible in status.
 func (self *evsQueue) oldest(source *evsCacheStoreRef) (*evsQueueRecord, error) {
 	self.lock.Lock()
 	defer self.lock.Unlock()
-	return self.oldestWithLock(source)
+	return self.oldestWithLock(source, nil)
 }
 
-// oldest for a delivery round, the record it answers picked until release, so no join rewrites the change while the
-// round delivers it from this copy (the file header's join row).
+// The oldest waiting record of repoId for source, whatever holds its lane: nothing of the lane goes before it.
+func (self *evsQueue) oldestOf(source evsCacheStoreRef, repoId Id) (*evsQueueRecord, error) {
+	self.lock.Lock()
+	defer self.lock.Unlock()
+	return self.oldestWithLock(&source, func(lane evsQueueLane) bool { return lane.repoId == repoId })
+}
+
+// The oldest waiting record for source that a change of repoId would have to come after, or that is repoId's own: past
+// the other lanes that are held. What a pump of repoId's own may dispatch, where the answer is its record.
+func (self *evsQueue) oldestBefore(source evsCacheStoreRef, repoId Id) (*evsQueueRecord, error) {
+	self.lock.Lock()
+	defer self.lock.Unlock()
+	return self.oldestWithLock(&source, func(lane evsQueueLane) bool { return lane.repoId == repoId || self.held[lane] == nil })
+}
+
+// The oldest waiting record for source of a lane that isn't held, or whose turn to be tried again has come, for a
+// delivery round: picked until release, so no join rewrites the change while the round delivers it from this copy (the
+// file header's join row). Nil where the round has nothing left to try.
 func (self *evsQueue) pick(source *evsCacheStoreRef) (*evsQueueRecord, error) {
 	self.lock.Lock()
 	defer self.lock.Unlock()
-	record, err := self.oldestWithLock(source)
+	record, err := self.oldestWithLock(source, func(lane evsQueueLane) bool {
+		hold := self.held[lane]
+		return hold == nil || hold.due
+	})
 	if err == nil && record != nil {
 		queueId := record.QueueId
 		self.picked, self.pickedDone = &queueId, make(chan struct{})
@@ -1566,39 +1647,110 @@ func (self *evsQueue) pickedWithLock(queueId Id) <-chan struct{} {
 	return self.pickedDone
 }
 
-// See oldest; the caller holds the queue's lock.
-func (self *evsQueue) oldestWithLock(source *evsCacheStoreRef) (*evsQueueRecord, error) {
+// The oldest waiting record, with source of its lanes that takes accepts, all with nil: errEvsQueueStoreChanged where
+// nothing waits for source, and errEvsQueueOnline where a foreground caller owns it. The caller holds the queue's lock.
+func (self *evsQueue) oldestWithLock(source *evsCacheStoreRef, takes func(lane evsQueueLane) bool) (*evsQueueRecord, error) {
 	if err := self.loadWithLock(); err != nil {
 		return nil, err
 	}
 	if self.waitingCount.Load() == 0 && len(self.foreground) == 0 {
 		return nil, nil
 	}
-	if source != nil && self.pendingBySource[*source] == 0 {
-		return nil, errEvsQueueStoreChanged
-	}
 	store, err := self.store()
 	if err != nil {
 		return nil, err
 	}
-	entries, err := store.List(evsQueueWaitingPrefix)
-	if err != nil {
-		return nil, err
-	}
-	for _, entry := range entries {
-		record, err := self.readRecord(store, entry.Name)
-		if err != nil {
+	name := ""
+	if source == nil {
+		entries, err := store.List(evsQueueWaitingPrefix)
+		if err != nil || len(entries) == 0 {
 			return nil, err
 		}
-		if source != nil && (record.Source == nil || *record.Source != *source) {
-			continue
+		name = entries[0].Name
+	} else {
+		oldest, waits := uint64(0), false
+		for lane, seqs := range self.lanes {
+			if lane.source != *source {
+				continue
+			}
+			waits = true
+			if (takes == nil || takes(lane)) && (oldest == 0 || seqs[0] < oldest) {
+				oldest = seqs[0]
+			}
 		}
-		if self.foreground[record.QueueId] {
-			return nil, errEvsQueueOnline
+		if !waits {
+			return nil, errEvsQueueStoreChanged
 		}
-		return record, nil
+		if oldest == 0 {
+			return nil, nil
+		}
+		name = evsQueueWaitingName(oldest)
 	}
-	return nil, nil
+	record, err := self.readRecord(store, name)
+	if err != nil {
+		if errors.Is(err, ErrSidecarStoreAbsent) {
+			// the lanes and the records differ: the next call reads them again
+			self.loaded = false
+		}
+		return nil, err
+	}
+	if self.foreground[record.QueueId] {
+		return nil, errEvsQueueOnline
+	}
+	return record, nil
+}
+
+// Lets the round about to begin for source try the held lanes whose pause is over, every one with all. A lane of another
+// store, for which no round comes meanwhile, is held no more.
+func (self *evsQueue) beginRound(source evsCacheStoreRef, all bool) {
+	self.lock.Lock()
+	defer self.lock.Unlock()
+	all = self.retryAll.Swap(false) || all
+	maps.DeleteFunc(self.held, func(lane evsQueueLane, _ *evsQueueHold) bool { return lane.source != source })
+	now := self.client.clock.Now()
+	for _, hold := range self.held {
+		hold.due = all || !now.Before(hold.until)
+	}
+}
+
+// Holds record's lane after a round that got nothing on there: its next try comes after a pause that grows, and no
+// other lane waits for it.
+func (self *evsQueue) holdLane(record *evsQueueRecord, pause func(stalls int) time.Duration) {
+	self.lock.Lock()
+	defer self.lock.Unlock()
+	lane := evsQueueLane{repoId: record.RepoId}
+	if record.Source != nil {
+		lane.source = *record.Source
+	}
+	hold := self.held[lane]
+	if hold == nil {
+		hold = &evsQueueHold{}
+	}
+	if self.held == nil {
+		self.held = map[evsQueueLane]*evsQueueHold{}
+	}
+	hold.stalls, hold.due = hold.stalls+1, false
+	hold.until = self.client.clock.Now().Add(pause(hold.stalls))
+	self.held[lane] = hold
+}
+
+// How long until the first held lane is tried again, false where none is held.
+func (self *evsQueue) nextHeld() (time.Duration, bool) {
+	self.lock.Lock()
+	defer self.lock.Unlock()
+	var next time.Time
+	for _, hold := range self.held {
+		if next.IsZero() || hold.until.Before(next) {
+			next = hold.until
+		}
+	}
+	return max(0, next.Sub(self.client.clock.Now())), !next.IsZero()
+}
+
+// Has the next round try every held lane, as when what one of them waited for is here. Never blocks.
+func (self *evsQueue) retryHeld() {
+	self.retryAll.Store(true)
+	self.wakeDelivery()
 }
 
 // Keeps a waiting record as it now stands: what delivery writes before each POST, and its failures.
@@ -1643,12 +1795,7 @@ func (self *evsQueue) end(record *evsQueueRecord) error {
 		if !foreground {
 			self.waitingCount.Add(-1)
 		}
-		if record.Source != nil {
-			self.pendingBySource[*record.Source] -= 1
-			if self.pendingBySource[*record.Source] == 0 {
-				delete(self.pendingBySource, *record.Source)
-			}
-		}
+		self.leaveLaneWithLock(record)
 		switch record.State {
 		case EvsQueueConflict:
 			self.conflicts += 1

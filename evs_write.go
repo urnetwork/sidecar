@@ -53,7 +53,8 @@
 //
 // On Community, Write is the write queue's (evs_queue.go; §11.11's queue row, D-SDK-37, D-MCP-36): a write made while
 // a change waits in the queue, or one naming a queued change (`queued:<id>`, EvsWriteArgs.IfQueued), is queued behind
-// it at once, so none overtakes a change made before it; one whose try meets the store's holder away
+// it at once, so none overtakes a change made before it, but for one that another repo alone holds up; one whose try
+// meets the store's holder away
 // (EVS_HOLDER_OFFLINE) is queued with the attempt the try may have sent, which delivery resolves from the history
 // before anything is sent again. Its answer names its queue_id (EvsWriteResult.Queued), and the version each committed
 // write landed at is noted, a later queued write of the path being held to it. WritePaths queues nothing: its callers,

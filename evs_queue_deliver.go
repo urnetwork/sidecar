@@ -2,7 +2,8 @@
 
 // The write queue's delivery (evs_queue.go; §11.11's queue and settle rows, §7.10's queued revocation; D-EVS-76,
 // D-SDK-37, D-MCP-36; FS-130, FI-32): once the store's holder answers, the device's pending revocations go first,
-// then each queued change in the order made, one at a time, each sealed to the generation then current.
+// then each queued change in the order made, one at a time, each sealed to the generation then current. A change that
+// gets nowhere holds up those of its own repo made after it, and no other repo's.
 //
 //	first     EvsClientArgs.QueueFirst: the pending statements posted again, removals at api first; while a revocation
 //	          this device signed is still pending, no change is delivered (§7.10)
@@ -28,17 +29,28 @@
 //	          decision 1458)
 //	passes    what can pass never ends a change, however long it lasts (evsQueuePasses): the holder away, its disk or the
 //	          network's storage full, evs too busy, a rotation that waits, a key or a token missing for the moment, this
-//	          device locked, sealing stopped (ErrHeadStop) until another device confirms the log, the generation's end.
-//	          The change stays, the round stops, and the next one comes after a pause that doubles up to
-//	          QueueRetryMaxInterval. QueueWaits names the cause where all changes wait for the same one
-//	counts    a failure of which nothing says either: the change stays and the round stops as well, but past
+//	          device locked, sealing stopped (ErrHeadStop) until another device confirms the log, the generation's end
+//	stops     what every change would meet (evsQueue.stops) ends the round: the holder away, no room, evs too busy or
+//	          failing, this device locked, its disk full, no token, another store in use, a revocation first. The next
+//	          round comes after a pause that doubles up to QueueRetryMaxInterval. QueueWaits names the cause where a
+//	          person can do something about it
+//	held      anything else is of the change's repo alone: a key that is missing, a rotation, a closed gate, a fork, a
+//	          move, an attempt not yet resolved, an answer that didn't come. It holds that repo's lane, the repo's
+//	          changes for the store, and the round goes on with the others (owner decision 1464). Each held lane is
+//	          tried again after a pause of its own, which grows the same way, so a round for a new change elsewhere reads
+//	          none of its content again. The order within a repo is the order made; between repos nothing relies on one:
+//	          a message and its copy, and a message's outcomes, are one push (mail_send_copy_queue.go), and a record's
+//	          log is a repo of its own
+//	counts    a failure of which nothing says either: the change stays and holds its lane as well, but past
 //	          QueueFailureCount of them with no attempt open it ends refused (EVS_QUEUE_FAILED), so that it holds up no
-//	          other for good
+//	          later one of its repo for good
 //	pick      a round delivers each change from the copy evsQueue.pick read, the change picked until the round lets it
 //	          go, so no join (evs_queue_join.go) rewrites it meanwhile and none of a join's writes is lost to the copy
 //	loop      a round at each change queued, the holder link's change of state, an endpoint swap, room made at a full
 //	          holder, which is asked every QueueRetryInterval, and after the pause while a change waits, until the
-//	          generation's ctx ends (EvsComponent.Attach), which an unlock begins anew; DeliverQueue runs one round now
+//	          generation's ctx ends (EvsComponent.Attach), which an unlock begins anew. A round at a change queued or
+//	          after a pause leaves the held lanes whose pause isn't over; any other, the first one, and DeliverQueue,
+//	          which runs one now, try every lane
 //
 // The legs that reach a store another device holds: every leg but the forwarding role's and the page's, as
 // storage_current_remote.go. Safe for concurrent use: one round at a time.
@@ -47,6 +59,7 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -64,7 +77,8 @@ import (
 func init() {
 	evsQueueRunLoop = runEvsQueueDelivery
 	evsQueueDeliverOnce = func(ctx context.Context, client *EvsClient) error {
-		return client.writeQueue().deliverRound(ctx)
+		stopped, held := client.writeQueue().deliverRound(ctx, true)
+		return cmp.Or(stopped, held)
 	}
 }
 
@@ -100,28 +114,33 @@ const (
 // Runs delivery rounds until ctx ends: see the file header's loop row.
 func runEvsQueueDelivery(ctx context.Context, client *EvsClient) {
 	queue := client.writeQueue()
-	stalls := 0
+	stalls, all := 0, true
 	for ctx.Err() == nil {
 		// before the round, so a change of state meanwhile is not missed
 		changed, swapped := client.holderChanged(), client.http.endpointSwapped()
 		ended := queue.endedCount.Load()
-		err := queue.deliverRound(ctx)
+		stopped, held := queue.deliverRound(ctx, all)
 		if ctx.Err() != nil {
 			return
 		}
-		if err != nil && client.log.V(1).Enabled() {
+		if err := cmp.Or(stopped, held); err != nil && client.log.V(1).Enabled() {
 			client.log.Infof("[evs]the write queue's round: %v", err)
 		}
-		switch _, away := EvsHolderOfflineOf(err); {
-		case err == nil, away, ended != queue.endedCount.Load():
+		all = false
+		switch _, away := EvsHolderOfflineOf(stopped); {
+		case stopped == nil, away, ended != queue.endedCount.Load():
 			stalls = 0
 		default:
 			stalls += 1
 		}
 		waitCtx, stop := context.WithCancel(ctx)
 		var retry <-chan time.Time
-		if err != nil || 0 < queue.waitingCount.Load() {
-			retry = client.clock.After(evsQueuePause(client.settings, queue.waitsNow(), stalls))
+		if stopped != nil || 0 < queue.waitingCount.Load() {
+			pause := evsQueuePause(client.settings, queue.waitsNow(), stalls)
+			if next, ok := queue.nextHeld(); ok && stopped == nil && 0 < next {
+				pause = next
+			}
+			retry = client.clock.After(pause)
 		}
 		var room <-chan struct{}
 		if queue.waitsNow() == EvsQueueWaitsFull {
@@ -131,19 +150,20 @@ func runEvsQueueDelivery(ctx context.Context, client *EvsClient) {
 		case <-ctx.Done():
 		case <-queue.wake:
 		case <-changed:
-			stalls = 0
+			stalls, all = 0, true
 		case <-swapped:
-			stalls = 0
+			stalls, all = 0, true
 		case <-room:
-			stalls = 0
+			stalls, all = 0, true
 		case <-retry:
 		}
 		stop()
 	}
 }
 
-// How long the queue waits after its stalls-th round in a row that got nothing on: QueueRetryInterval, twice as long
-// each time, at most QueueRetryMaxInterval. A locked device is asked at the first pace, which costs nothing.
+// How long the queue, or a held lane, waits after its stalls-th round in a row that got nothing on: QueueRetryInterval,
+// twice as long each time, at most QueueRetryMaxInterval. A locked device is asked at the first pace, which costs
+// nothing.
 func evsQueuePause(settings *EvsSettings, waits EvsQueueWaits, stalls int) time.Duration {
 	pause := settings.QueueRetryInterval
 	if waits == EvsQueueWaitsLocked {
@@ -212,37 +232,48 @@ func (self *evsQueue) noteWaits(err error) {
 	}
 }
 
-// One round (the file header): each waiting change in the order made, checking QueueFirst before each delivery.
-func (self *evsQueue) deliverRound(ctx context.Context) (err error) {
+// One round (the file header): each waiting change in the order made, checking QueueFirst before each delivery, past the
+// lanes that are held and not yet to be tried again, none with all. Answers what stopped the round, and the first error
+// that held a lane.
+func (self *evsQueue) deliverRound(ctx context.Context, all bool) (stopped error, held error) {
 	self.deliverLock.Lock()
 	defer self.deliverLock.Unlock()
 	defer func() {
 		if ctx.Err() == nil {
-			self.noteWaits(err)
+			self.noteWaits(stopped)
 		}
 	}()
 	dispatch, endpoint := self.client.http.withQueueEndpoint(ctx)
 	source, sourceErr := self.client.queueSource(endpoint)
 	if sourceErr != nil {
 		if record, err := self.oldest(nil); err != nil || record == nil {
-			return err
+			return err, nil
 		}
-		return sourceErr
+		return sourceErr, nil
 	}
+	self.beginRound(source, all)
 	delivered := false
 	for {
 		if err := ctx.Err(); err != nil {
-			return err
+			return err, held
 		}
 		record, err := self.pick(&source)
 		if delivered && errors.Is(err, errEvsQueueStoreChanged) {
-			return nil
+			return nil, held
 		}
 		if err != nil || record == nil {
-			return err
+			return err, held
 		}
-		if err := self.deliverPicked(dispatch, record); err != nil {
-			return err
+		err = self.deliverPicked(dispatch, record)
+		if err != nil && (ctx.Err() != nil || self.stops(err)) {
+			return err, held
+		}
+		if err != nil {
+			self.holdLane(record, func(stalls int) time.Duration {
+				return evsQueuePause(self.client.settings, EvsQueueWaitsNone, stalls)
+			})
+			held = cmp.Or(held, err)
+			continue
 		}
 		delivered = true
 	}
@@ -519,6 +550,52 @@ func evsQueuePasses(err error) bool {
 	return errors.As(err, &cut) || errors.As(err, &network)
 }
 
+// The errors that every change would meet: this device's, and those of the store in use (the file header's stops row).
+var evsQueueStoppingErrors = []error{
+	errEvsQueueKilled, errEvsQueueFilling, errEvsQueueFirst, errEvsQueueStoreChanged, ErrSidecarStoreLocked,
+	ErrSidecarNoIdentity, ErrEvsUnauthorized, errEvsNoServiceToken, syscall.ENOSPC,
+}
+
+// evs's refusals that are the whole store's or this device's, beside those of no room. The others that pass, BUSY and
+// WAIT among them, are of one repo or ref.
+var evsQueueStoreCodes = map[protocol.EvsRefusalCode]bool{
+	protocol.EvsRefusalCode_EVS_REFUSAL_RESOURCE_EXHAUSTED: true,
+	protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE:        true,
+	protocol.EvsRefusalCode_EVS_REFUSAL_UNAUTHENTICATED:    true,
+	protocol.EvsRefusalCode_EVS_REFUSAL_TIME_AHEAD:         true,
+}
+
+// Whether every change would meet err, so that the round stops: see the file header's stops row. Three are of one repo
+// for all their name: sealing stopped for a group (HeadStopError) is of that group's repos, so a person's own go on
+// while a shared one waits for a witness; a token names its repo, so one refused for its scope leaves the others'; and
+// no config is the device's only where it has none at all, not where its state lacks the repo or is behind the repo's
+// head.
+func (self *evsQueue) stops(err error) bool {
+	if _, offline := EvsHolderOfflineOf(err); offline {
+		return true
+	}
+	if sidecarServiceTokenRefusalOf(err).scopeRefused {
+		return false
+	}
+	if errors.Is(err, ErrEvsNoConfig) {
+		if _, none := self.client.verifier.config(); none != nil {
+			return true
+		}
+	}
+	for _, stopping := range evsQueueStoppingErrors {
+		if errors.Is(err, stopping) {
+			return true
+		}
+	}
+	var stop *HeadStopError
+	if errors.Is(err, ErrHeadStop) && !errors.As(err, &stop) {
+		return true
+	}
+	evsError, answered := EvsErrorOf(err)
+	return answered && !evsError.OutcomeUnknown && (evsQueueFullCodes[evsError.Code] || evsQueueStoreCodes[evsError.Code] ||
+		evsError.Code == protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED && evsError.RefusesNothing())
+}
+
 // The one cause that every change waits for, where err names one a person can do something about.
 func evsQueueWaitsOf(err error) EvsQueueWaits {
 	if err == nil {
@@ -534,7 +611,7 @@ func evsQueueWaitsOf(err error) EvsQueueWaits {
 }
 
 // A change that met err with no conflict: it stays where err can pass, ends refused where evs answered for good or the
-// write is refused on its inputs, and else stays, counted, until QueueFailureCount; the round stops wherever it stays.
+// write is refused on its inputs, and else stays, counted, until QueueFailureCount.
 // The attempts this delivery kept SENT stay open only where err leaves their outcome unknown: the holder or the link
 // gone mid-request, evs's unknown outcome, the round's ctx ending. An answer evs gave closes them (I-EVS-3: no push id
 // a refusal answered commits), and an error of the write's own inputs comes before anything is sent or after evs

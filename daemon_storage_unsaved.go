@@ -51,17 +51,19 @@ type DaemonStorageUnsavedChange struct {
 	Code string `json:"code,omitempty"`
 	Repo Id     `json:"repo"`
 	// The ref in hex, "" for main.
-	Ref         string `json:"ref,omitempty"`
-	Path        string `json:"path,omitempty"`
-	Remove      bool   `json:"remove,omitempty"`
-	ByteCount   int64  `json:"byte_count"`
-	SidecarId   *Id    `json:"sidecar_id,omitempty"`
-	AgentId     *Id    `json:"agent_id,omitempty"`
-	MadeMs      int64  `json:"made_ms"`
-	EndedMs     int64  `json:"ended_ms"`
-	CanSave     bool   `json:"can_save,omitempty"`
-	CanRetry    bool   `json:"can_retry,omitempty"`
-	RetryBeside bool   `json:"retry_beside,omitempty"`
+	Ref       string `json:"ref,omitempty"`
+	Path      string `json:"path,omitempty"`
+	Remove    bool   `json:"remove,omitempty"`
+	ByteCount int64  `json:"byte_count"`
+	SidecarId *Id    `json:"sidecar_id,omitempty"`
+	AgentId   *Id    `json:"agent_id,omitempty"`
+	MadeMs    int64  `json:"made_ms"`
+	EndedMs   int64  `json:"ended_ms"`
+	CanSave   bool   `json:"can_save,omitempty"`
+	// Reads there are recorded at the store, so no copy leaves this device (EvsQueueKept.SaveRecorded).
+	SaveRecorded bool `json:"save_recorded,omitempty"`
+	CanRetry     bool `json:"can_retry,omitempty"`
+	RetryBeside  bool `json:"retry_beside,omitempty"`
 }
 
 // Every method's reply.
@@ -82,7 +84,7 @@ func NewDaemonStorageUnsavedChange(kept *EvsQueueKept) *DaemonStorageUnsavedChan
 		Id: kept.QueueId, Kind: string(kept.Kind), Reason: string(kept.Reason), Code: kept.Code, Repo: kept.RepoId,
 		Ref: hex.EncodeToString(kept.RefName), Path: kept.Path, Remove: kept.Remove, ByteCount: kept.ByteCount,
 		SidecarId: kept.SidecarId, AgentId: kept.AgentId, MadeMs: kept.MadeTime.UnixMilli(), EndedMs: kept.EndedTime.UnixMilli(),
-		CanSave: kept.CanSave, CanRetry: kept.CanRetry, RetryBeside: kept.RetryBeside,
+		CanSave: kept.CanSave, SaveRecorded: kept.SaveRecorded, CanRetry: kept.CanRetry, RetryBeside: kept.RetryBeside,
 	}
 }
 

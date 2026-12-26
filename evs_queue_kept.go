@@ -103,6 +103,9 @@ type EvsQueueKept struct {
 	// What the person can do with it, beside discarding it.
 	CanSave  bool
 	CanRetry bool
+	// It has a content, and no copy leaves this device: reading there is recorded at the store (§9.8's receipts), and
+	// nothing the store never took can be named in such a record. A try or a discard is what is left.
+	SaveRecorded bool
 	// A try puts it beside the newer version.
 	RetryBeside bool
 }
@@ -162,23 +165,43 @@ func (self *evsQueue) keptOf(record *evsQueueRecord) *EvsQueueKept {
 		kept.SidecarId = &sidecarId
 	}
 	readable := record.Code != EvsQueueCodeContent
+	recorded := self.readsRecorded(record)
 	switch {
 	case record.Kind == EvsQueueKindDeposit:
 		kept.Kind = EvsQueueKeptDeposit
 		kept.CanSave, kept.CanRetry = readable, readable
 	case record.Outbox:
 		kept.Kind = EvsQueueKeptMail
-		kept.CanSave = readable && record.outboxEntry() != nil
+		kept.CanSave = readable && !recorded && record.outboxEntry() != nil
+		kept.SaveRecorded = readable && recorded && record.outboxEntry() != nil
 		kept.CanRetry = readable
 	case 0 < len(record.Writes):
 		write := record.Writes[0]
 		files := evsQueueFilesKind(self.repoKind(record.RepoId))
 		kept.Path, kept.Remove = write.writtenPath(), write.Remove
-		kept.CanSave = readable && !write.Remove && files
+		kept.CanSave = readable && !recorded && !write.Remove && files
+		kept.SaveRecorded = readable && recorded && !write.Remove && files
 		kept.RetryBeside = readable && !write.Remove && files && record.State == EvsQueueConflict
 		kept.CanRetry = readable && (record.State == EvsQueueRefused || kept.RetryBeside)
 	}
 	return kept
+}
+
+// Whether a read of record's file is recorded with a receipt first, which no change the store never took can have: so
+// taken too while this device has no state to tell by, and not where its state holds no such repo any more.
+func (self *evsQueue) readsRecorded(record *evsQueueRecord) bool {
+	if record.Kind != EvsQueueKindFile {
+		return false
+	}
+	state, err := self.client.verifier.config()
+	if err != nil {
+		return true
+	}
+	if state.Repo(record.RepoId) == nil {
+		return false
+	}
+	needs, err := self.client.needsReceipt(record.RepoId)
+	return needs || err != nil
 }
 
 // An outbox change's write of the message to send, nil where it has none.
@@ -277,14 +300,6 @@ func (self *EvsClient) QueueKeptContent(ctx context.Context, queueId Id, out io.
 		}
 		if held == nil {
 			return nil, 0, 0, ErrEvsQueueKeptSave
-		}
-		if queue.repoKind(record.RepoId) != protocol.RepoKind_REPO_KIND_UNSPECIFIED && record.Kind == EvsQueueKindFile {
-			if needs, err := self.needsReceipt(record.RepoId); err != nil {
-				return nil, 0, 0, err
-			} else if needs {
-				// no committed object stands to name in a receipt, as for a queued change's read
-				return nil, 0, 0, ErrEvsReceiptGate
-			}
 		}
 		blob, err := queue.contentBlob(record.RepoId, queueId, held, self.newBlobBudget())
 		if err != nil {

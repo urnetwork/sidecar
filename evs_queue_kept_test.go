@@ -407,6 +407,38 @@ func TestEvsQueueKeepsAConflictAndSavesItBeside(t *testing.T) {
 	writer.kept(t, 0)
 }
 
+// Where a read is recorded at the store first, no copy of a change it never took leaves this device, and the list says
+// so instead of offering one; trying again and discarding stay.
+func TestEvsQueueKeepsNoCopyWhereAReadIsRecorded(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	client := writer.test.client
+	writer.world.config.repo.Kind = protocol.RepoKind_REPO_KIND_AGENT
+	writer.holder.goAway()
+	queueId := writer.queue(t, "notes/a.md", []byte("written while away"), 1, nil)
+	writer.holder.comeBack()
+	writer.refuseNext(protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE)
+	if err := client.DeliverQueue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if row := writer.kept(t, 1)[0]; !row.CanSave || row.SaveRecorded || !row.CanRetry {
+		t.Fatalf("the row of a repo this device writes: %+v", row)
+	}
+	writer.world.config.stateLock.Lock()
+	writer.world.config.writers = nil
+	writer.world.config.stateLock.Unlock()
+	if row := writer.kept(t, 1)[0]; row.CanSave || !row.SaveRecorded || !row.CanRetry {
+		t.Fatalf("the row of a repo this device only reads: %+v", row)
+	}
+	out := &bytes.Buffer{}
+	if n, err := client.QueueKeptContent(t.Context(), queueId, out); !errors.Is(err, ErrEvsQueueKeptSave) || n != 0 || out.Len() != 0 {
+		t.Fatalf("a copy of it: %d bytes, %v", n, err)
+	}
+	if err := client.QueueKeptDiscard(queueId); err != nil {
+		t.Fatal(err)
+	}
+	writer.kept(t, 0)
+}
+
 // A refused change that is tried again while a newer change of the same file waits goes beside it too.
 func TestEvsQueueRetriesBesideANewerWaitingChange(t *testing.T) {
 	writer := newEvsQueueTestWriter(t)

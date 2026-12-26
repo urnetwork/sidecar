@@ -15,10 +15,12 @@ import (
 )
 
 func TestUrStorageUnsaved(t *testing.T) {
-	noteId, mailId, agentId := sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
+	noteId, mailId, agentId, leftId, ruledId := sidecar.NewId(), sidecar.NewId(), sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
 	list := &sidecar.DaemonStorageUnsavedReply{Waiting: 2, Changes: []*sidecar.DaemonStorageUnsavedChange{
 		{Id: noteId, Kind: "file", Reason: "newer_version", Path: "docs/Notes.md", ByteCount: 2048, AgentId: &agentId, MadeMs: 1, CanSave: true, CanRetry: true, RetryBeside: true},
 		{Id: mailId, Kind: "mail", Reason: "refused", Code: "INVALID", ByteCount: 1024, MadeMs: 1, CanSave: true, CanRetry: true},
+		{Id: leftId, Kind: "deposit", Reason: "uncertain", Code: sidecar.EvsQueueCodeUncertain, ByteCount: 1024, MadeMs: 1, CanSave: true, CanRetry: true},
+		{Id: ruledId, Kind: "file", Reason: "no_access", Code: "SCOPE", Path: "cases/7.md", ByteCount: 1024, MadeMs: 1, SaveRecorded: true, CanRetry: true},
 	}}
 	replies := map[string]*sidecar.DaemonStorageUnsavedReply{
 		sidecar.DaemonMethodStorageUnsaved:        list,
@@ -58,6 +60,8 @@ func TestUrStorageUnsaved(t *testing.T) {
 			"2 still wait to be saved", noteId.String() + ": docs/Notes.md, 2 KiB", "written by an agent here on ", "not saved: the file has a newer version",
 			"you can: save; retry, which saves it beside the newer version; discard",
 			mailId.String() + ": a message to send, 1 KiB", "the storage doesn't take it (INVALID)", "you can: save; retry; discard",
+			leftId.String() + ": something left for somebody else, 1 KiB", "you can: save; retry, and then it may arrive twice; discard",
+			"not saved: you or this device may no longer write there\n  you can: retry; discard\n  no copy can be saved: opening a file of this folder is recorded",
 		}},
 		{words: []string{"save", noteId.String(), directory}, says: []string{"saved as /copies/Notes.md"},
 			asks: []string{sidecar.DaemonMethodStorageUnsavedSave + " " + noteId.String() + " " + directory}},

@@ -60,16 +60,23 @@ func urUnsavedLines(change *sidecar.DaemonStorageUnsavedChange) []string {
 	if change.CanSave {
 		acts = append(acts, "save")
 	}
-	if change.CanRetry && change.RetryBeside {
+	switch {
+	case change.CanRetry && change.RetryBeside:
 		acts = append(acts, "retry, which saves it beside the newer version")
-	} else if change.CanRetry {
+	case change.CanRetry && change.Reason == string(sidecar.EvsQueueReasonUncertain):
+		acts = append(acts, "retry, and then it may arrive twice")
+	case change.CanRetry:
 		acts = append(acts, "retry")
 	}
-	return []string{
+	lines := []string{
 		fmt.Sprintf("%s: %s", change.Id, urUnsavedWhatText(change)),
 		fmt.Sprintf("  %s here on %s, not saved: %s", who, time.UnixMilli(change.MadeMs).Format("2006-01-02 15:04"), urUnsavedReasonText(change)),
 		"  you can: " + strings.Join(append(acts, "discard"), "; "),
 	}
+	if change.SaveRecorded {
+		lines = append(lines, "  no copy can be saved: opening a file of this folder is recorded, and that needs the storage to have it")
+	}
+	return lines
 }
 
 // Calls one of the methods; a refusal is an error in words.
