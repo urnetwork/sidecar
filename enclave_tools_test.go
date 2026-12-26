@@ -327,3 +327,70 @@ func TestEnclaveToolsStandWhenARepoIsMade(t *testing.T) {
 		t.Fatal("the call went on after a key was revoked")
 	}
 }
+
+// The card an agent's tool shows says the egress in force, as the person's own card does: the network's none stands over
+// the auto its enclave was made with (§11.8).
+func TestEnclaveToolsCardShowsTheEgressInForce(t *testing.T) {
+	core, net := newTestRemoteHarnessRoster(t)
+	core.settings = DefaultSidecarSettings()
+	file, _, _ := testEnclaveSettingsFile(t, EnclaveStepRunning)
+	guest := net.incarnation("the incarnation of a card")
+	file.Provider, file.Label, file.Egress = EnclaveProviderCathedral, "", string(EnclaveEgressAuto)
+	file.Incarnations[0].SidecarId = &guest.sidecarId
+	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.enclaveAdmission(guest, net.member, file.EnclaveId))
+	rows, err := bridgeRowsWithEgress(nil, EnclaveTagAtom(), bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE)
+	if err != nil {
+		t.Fatal(err)
+	}
+	net.withAclRows(func(acl *protocol.AclRows) { acl.Bridge = rows })
+
+	member := newTestEnclaveStoreWorld()
+	deviceId := net.sponsorDevice.sidecarId
+	member.authority.members[deviceId], member.authority.consented[deviceId] = net.member, true
+	member.authority.vaults[net.member] = member.vaultId
+	store, directory := testEnclaveDirectoryStore(t, member, deviceId)
+	data, err := MarshalEnclaveSettingsFile(file, store.settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	directory.save(t, deviceId, file.EnclaveId, file.Name)
+	directory.put(EnclaveSettingsPath(file.EnclaveId), deviceId, data)
+
+	disclosures := newTestDisclosureAckWorld(t)
+	// the enclave's disclosure counts from its second version on
+	disclosures.source.policy.Disclosure(EnclaveCathedralDisclosureId).Version = 2
+	terms, err := disclosures.registry.Disclosure(EnclaveCathedralDisclosureId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := disclosures.acks.Ack(t.Context(), testDisclosureConfirmed(EnclaveCathedralDisclosureId, terms.Version())); err != nil {
+		t.Fatal(err)
+	}
+	core.compute.Store(&sidecarComputeComponents{entries: []*sidecarComputeEntry{
+		testAreasEntry(computeDisclosureComponentName, &computeDisclosureComponent{check: disclosures.check}),
+	}})
+	runs, err := core.Runs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := &RunFile{RunId: NewId(), Harness: "claude"}
+	if err := runs.Create(t.Context(), run); err != nil {
+		t.Fatal(err)
+	}
+	scope, err := core.CaptureMemberTeamScope(t.Context(), net.member)
+	if err != nil {
+		t.Fatal(err)
+	}
+	place, err := store.place()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tools := &EnclaveTools{core: core, store: store, place: place, scope: scope, run: run.RunId, live: func(context.Context) bool { return true }}
+	cards, err := tools.Cards(t.Context(), file.Name)
+	if err != nil || len(cards) != 1 {
+		t.Fatalf("the agent's enclaves are %+v, %v", cards, err)
+	}
+	if cards[0].Egress != string(EnclaveEgressNone) {
+		t.Fatalf("the card says %s where the network lets no enclave out", cards[0].Egress)
+	}
+}

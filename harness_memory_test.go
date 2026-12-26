@@ -10,7 +10,9 @@ import (
 	"errors"
 	"io"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 // Map the separate memory file into a fresh single-file test backend.
@@ -193,6 +195,55 @@ func TestHarnessMemoryCheckedWork(t *testing.T) {
 	guard.checks.status = "none"
 	if unchecked, ok := (&harnessMemoryPrompt{task: memory.task}).checkedWork(run, guard, 1024); ok {
 		t.Fatalf("unchecked work left %+v", unchecked)
+	}
+}
+
+// PAR-11. A reply that is there waits for no store: what its run learned is kept behind the run once the store has had
+// MemoryKeepTimeout, as the run itself writes it.
+func TestHarnessMemoryOfAnAnsweredRunWaitsForNoStore(t *testing.T) {
+	member, server := newTestSafetyApprovalWriter(t, `{"version":1}`)
+	server.know(harnessMemoryPath)
+	settings := DefaultHarnessSettings()
+	world := newHarnessTestWorld(t, nil, nil, &HarnessArgs{Settings: settings})
+	world.harness.network = &harnessSidecarNetwork{sidecar: member.core}
+	agent := world.agent(t, nil).(*harnessAgent)
+	agent.memory.vault = member.vault.repoId
+	agent.memory.notes = []HarnessMemoryEntry{{Id: NewId(), Run: agent.run.Id(), Source: "human", Kind: harnessMemoryPreference,
+		Text: "Write short sentences.", Why: "as requested", How: "in every reply"}}
+	agent.amplifier.checks.status = "passed"
+	storage, err := member.core.memoryStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	answered := make(chan struct{})
+	release := sync.OnceFunc(func() { close(answered) })
+	defer release()
+	server.onPush = func(*EvsStatement) {
+		world.clock.Advance(settings.MemoryKeepTimeout)
+		<-answered
+	}
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		agent.finishMemory(t.Context())
+	}()
+	select {
+	case <-finished:
+	case <-time.After(testScaled(30 * time.Second)):
+		t.Fatal("the run waits for the store past MemoryKeepTimeout")
+	}
+	if len(agent.memory.saved) != 0 {
+		t.Fatal("the run took a write the store has not answered for a kept one")
+	}
+	release()
+	agent.summaries.Wait()
+	raw, err := storage.store.readFileAt(t.Context(), storage.place, harnessMemoryPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	memory, err := storage.read(raw)
+	if err != nil || len(memory.Entries) != 1 || memory.Entries[0].Run != agent.run.Id() {
+		t.Fatalf("the store that answered later holds %+v, %v", memory, err)
 	}
 }
 

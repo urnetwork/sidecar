@@ -6,9 +6,27 @@
 package sidecar
 
 import (
+	"bytes"
 	"errors"
 	"testing"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
+
+// A device over store as it starts, whose holder of the config log can go away.
+func evsConfigHeadKeptTestDevice(t *testing.T, world *evsTestWorld, store SidecarStore) (*EvsClient, *evsQueueTestHolder) {
+	t.Helper()
+	test := newEvsTestClient(t, world, store)
+	test.client.args.Gkm = world.gkm
+	test.client.args.Config = func() GkmAuthView { return world.config }
+	identity := &SidecarIdentity{NetworkId: testNetworkId, SidecarId: evsTestId("reader"), ClientId: evsTestId("reader client")}
+	test.client.args.Identity = func() *SidecarIdentity { return identity }
+	holder := &evsQueueTestHolder{next: &evsTestTransport{handler: world}, holderId: evsTestId("holder")}
+	if err := test.client.SetStoreEndpoint(StorageEndpoint{Url: "https://evs.example", Transport: holder, PeerAuthenticated: true}); err != nil {
+		t.Fatal(err)
+	}
+	return test.client, holder
+}
 
 // A device that starts again with its store away reads the head its log stands on as it verified it before, credit for
 // anonymous_eu included, and no other: not a tip nothing named, not another chain value, and nothing for a reader that
@@ -25,16 +43,8 @@ func TestEvsConfigHeadIsKeptOverARestartWhileTheStoreIsAway(t *testing.T) {
 	// the device started again: a client and a reader that hold nothing in memory, over the store on its disk
 	start := func(keep bool) (*EvsConfigHeadReader, *evsQueueTestHolder) {
 		t.Helper()
-		test := newEvsTestClient(t, world, store)
-		test.client.args.Gkm = world.gkm
-		test.client.args.Config = func() GkmAuthView { return world.config }
-		identity := &SidecarIdentity{NetworkId: testNetworkId, SidecarId: evsTestId("reader"), ClientId: evsTestId("reader client")}
-		test.client.args.Identity = func() *SidecarIdentity { return identity }
-		holder := &evsQueueTestHolder{next: &evsTestTransport{handler: world}, holderId: evsTestId("holder")}
-		if err := test.client.SetStoreEndpoint(StorageEndpoint{Url: "https://evs.example", Transport: holder, PeerAuthenticated: true}); err != nil {
-			t.Fatal(err)
-		}
-		reader, err := NewEvsConfigHeadReader(&EvsConfigHeadReaderArgs{Repo: test.client.Repo(world.repoId), KeepHeads: keep})
+		client, holder := evsConfigHeadKeptTestDevice(t, world, store)
+		reader, err := NewEvsConfigHeadReader(&EvsConfigHeadReaderArgs{Repo: client.Repo(world.repoId), KeepHeads: keep})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -68,8 +78,9 @@ func TestEvsConfigHeadIsKeptOverARestartWhileTheStoreIsAway(t *testing.T) {
 	}
 	world.push(&evsTestChange{path: ConfigHeadPolicyPath, content: []byte("a tip no base names yet"), segment: true})
 	tipVersion, tipChain := world.head()
-	if tip, err := reader.read(ctx, tipVersion, tipChain[:], nil); err != nil || string(tip.File(ConfigHeadPolicyPath)) != "a tip no base names yet" {
-		t.Fatalf("the tip: %v", err)
+	if tip, err := reader.CurrentConfigHeadTip(ctx); err != nil || tip.Version != tipVersion || tip.Chain != tipChain ||
+		string(tip.Head.File(ConfigHeadPolicyPath)) != "a tip no base names yet" {
+		t.Fatalf("the tip: %+v, %v", tip, err)
 	}
 
 	reader, holder := start(true)
@@ -114,4 +125,53 @@ func TestEvsConfigHeadIsKeptOverARestartWhileTheStoreIsAway(t *testing.T) {
 	reader, holder = start(true)
 	holder.goAway()
 	refused("a head two bases passed, looked back at since", reader, version, chain)
+}
+
+// A head read at an anchor, as a jump to a base the device did not follow to reads it, and one the member replica's
+// reader read are kept over a restart too.
+func TestEvsConfigHeadReadAtAnAnchorOrByTheReplicaIsKept(t *testing.T) {
+	ctx := t.Context()
+	world := newEvsTestWorld(t)
+	policy := evsConfigHeadTestContent(t, ConfigHeadPolicyPath, 4096)
+	version, chain := evsConfigHeadTestPush(t, world, newTestConfigNet(t).signedGenesis, map[string][]byte{ConfigHeadPolicyPath: policy})
+	anchor := &testEvsConfigAnchor{
+		genesis: &bridge.Genesis{ConfigRepoId: world.repoId.Bytes()},
+		keys:    map[Id][]byte{world.signer.sidecarId: world.signer.publicKey()},
+	}
+	ofReplica := func(client *EvsClient) (*EvsConfigHeadReader, error) {
+		return (&MemberReplica{evs: client}).headReader(anchor.genesis)
+	}
+	ofRepo := func(client *EvsClient) (*EvsConfigHeadReader, error) {
+		return NewEvsConfigHeadReader(&EvsConfigHeadReaderArgs{Repo: client.Repo(world.repoId), KeepHeads: true})
+	}
+	for _, read := range []struct {
+		name   string
+		reader func(client *EvsClient) (*EvsConfigHeadReader, error)
+		first  func(reader *EvsConfigHeadReader) (*ConfigHead, error)
+	}{
+		{name: "at an anchor", reader: ofRepo, first: func(reader *EvsConfigHeadReader) (*ConfigHead, error) {
+			return reader.ReadConfigHeadAtAnchor(ctx, version, chain[:], anchor)
+		}},
+		{name: "by the member replica", reader: ofReplica, first: func(reader *EvsConfigHeadReader) (*ConfigHead, error) {
+			return reader.ReadConfigHead(ctx, version, chain[:])
+		}},
+	} {
+		store := newEvsTestStore(t)
+		client, _ := evsConfigHeadKeptTestDevice(t, world, store)
+		reader, err := read.reader(client)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := read.first(reader); err != nil {
+			t.Fatalf("the head read %s: %v", read.name, err)
+		}
+		client, holder := evsConfigHeadKeptTestDevice(t, world, store)
+		if reader, err = read.reader(client); err != nil {
+			t.Fatal(err)
+		}
+		holder.goAway()
+		if kept, err := reader.ReadConfigHead(ctx, version, chain[:]); err != nil || !bytes.Equal(kept.File(ConfigHeadPolicyPath), policy) {
+			t.Errorf("the head read %s before the restart, with the store away: %v", read.name, err)
+		}
+	}
 }

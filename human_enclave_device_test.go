@@ -120,6 +120,28 @@ func TestHumanEnclaveReaderKey(t *testing.T) {
 	refused("a key past its end", guest.id, hash[:])
 }
 
+// The command itself says so: it answered as if no such enclave ran, and sent the person to start one that did.
+func TestHumanEnclaveBeginUnresolved(t *testing.T) {
+	core := newTestSafetyApprovalWorld(t, `{"version":1}`).core
+	models, err := core.models()
+	if err != nil {
+		t.Fatal(err)
+	}
+	world := newTestEnclaveStoreWorld()
+	store, directory := testEnclaveDirectoryStore(t, world, world.phone)
+	directory.saveAt(t, world.laptop, "studio", EnclaveStepRunning)
+	models.enclaves = store
+	for _, test := range []struct {
+		name string
+		want error
+	}{{name: "studio", want: errHumanEnclaveUnknown}, {name: "nowhere", want: ErrHumanInputEnclave}} {
+		session, err := humanEnclaveDeviceHost(core, true).Begin(t.Context(), HumanInputRequest{RunId: NewId(), Tool: "ur bash", Call: "echo hi"}, test.name)
+		if session != nil || err != test.want {
+			t.Errorf("a command in %q answered %v, want %v", test.name, err, test.want)
+		}
+	}
+}
+
 // A device that holds no enclave asks nothing and says why.
 func TestHumanEnclaveNone(t *testing.T) {
 	network := testNetworkId

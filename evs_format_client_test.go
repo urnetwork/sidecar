@@ -139,6 +139,16 @@ func TestEvsFormat2GateOfAHeldStoreStandsOffline(t *testing.T) {
 		}
 	}
 
+	// that answer opens format 2 in api's own stores alone: one a device holds, whose holder has not turned it on, would
+	// refuse the first small file
+	core.generation.coreByRequests, storage.Format2 = true, false
+	for _, mode := range []StorageMode{StorageModeIsland, StorageModeNetwork} {
+		if admitted, _ := gate(mode, SidecarStateOffline); admitted {
+			t.Errorf("api's gate opened format 2 on the %s store", mode)
+		}
+	}
+	storage.Format2 = true
+
 	// a page's token was refreshed: what api answered to the one before it says nothing until core is read again
 	core.generation.coreByRequests = true
 	core.sidecarApi.SetByJwt(testByJwt + "-refreshed")
