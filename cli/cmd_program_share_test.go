@@ -103,7 +103,7 @@ func TestUrProgramSharePrintsLinkOnceApproved(t *testing.T) {
 	if out := stdout.String(); out != "Shared program "+program.String()+": "+link+"\n" {
 		t.Fatalf("stdout: %q", out)
 	}
-	if !strings.Contains(stderr.String(), "Waiting for approval "+approval.String()) || strings.Count(stderr.String(), "Waiting") != 1 {
+	if !strings.Contains(stderr.String(), "Waiting for approval "+approval.String()+": run ur approve "+approval.String()) || strings.Count(stderr.String(), "Waiting") != 1 {
 		t.Fatalf("stderr: %q", stderr.String())
 	}
 }

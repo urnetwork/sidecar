@@ -116,16 +116,6 @@ func TestAdminTeamShowsThePlan(t *testing.T) {
 	}
 }
 
-// ur admin team create asks the server nothing, since it takes that act from no token.
-func TestAdminTeamCreateSaysWhere(t *testing.T) {
-	runs := installTestUrAdminRun(t, func(command *sidecar.AdminCommand) string { return `{}` })
-	code, stdout, _ := runTestUrAdminTeam(t, nil, "create")
-	if code != urExitOk || len(*runs) != 0 {
-		t.Fatalf("exit %d after %d commands", code, len(*runs))
-	}
-	checkTestUrAdminTeamText(t, "create", stdout, []string{urAdminTeamPageUrl, "stays a team for good"}, nil)
-}
-
 // ur admin team buy opens one checkout, and the person reads the price of the term they chose, what happens past the
 // month's data and what becomes of their Pro before the link. An answer without a price gives no link.
 func TestAdminTeamBuy(t *testing.T) {

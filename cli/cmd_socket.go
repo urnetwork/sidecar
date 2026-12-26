@@ -162,13 +162,18 @@ func runUrSocketListen(ctx context.Context, cli *urCli, address string, target s
 	if err != nil {
 		return err
 	}
-	reply := &sidecar.DaemonSocketListenReply{}
+	var reply *sidecar.DaemonSocketListenReply
 	params := &sidecar.DaemonSocketListenParams{Network: network, Address: address, Target: target, ExpiresMs: expires.Milliseconds()}
-	if err := cli.callDaemon(ctx, sidecar.DaemonMethodSocketListen, params, true, reply); err != nil {
+	where, err := callUrApproved(ctx, cli, func() (*sidecar.Id, error) {
+		reply = &sidecar.DaemonSocketListenReply{}
+		err := cli.callDaemon(ctx, sidecar.DaemonMethodSocketListen, params, true, reply)
+		return reply.ApprovalId, err
+	})
+	if err != nil {
 		return err
 	}
-	if reply.ApprovalId != nil {
-		cli.printf("approval pending: run ur approve %s on another approval-capable device, then run this listen again\n", reply.ApprovalId)
+	if where != "" {
+		cli.printf("approval pending: run %s, then run this listen again\n", where)
 		return &urExitError{code: urExitFailed, err: errors.New("the listen waits on that approval")}
 	}
 	if reply.Status != nil {
