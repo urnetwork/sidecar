@@ -125,6 +125,46 @@ func TestHarnessListLiveWithoutCards(t *testing.T) {
 	}
 }
 
+// A live list takes the version of a host's Harness from the cards its agents wrote, which the host's answer names not.
+func TestHarnessListLiveNamesTheVersion(t *testing.T) {
+	core, net := newTestRemoteHarnessRoster(t)
+	device := net.admitRemoteHarnessDevice("desktop")
+	net.registerRemoteHarnessKey(device, "desktop", bridge.KeyPurpose_KEY_PURPOSE_SSH)
+	cards := newTestAgentCardsWorld(t)
+	cards.members[device.sidecarId], cards.consented[device.sidecarId] = cards.member, true
+	cards.registerAll(cards.client(device.sidecarId), "builder")
+	reader := cards.client(cards.laptop)
+	registrations := []*sidecarComputeRegistration{newSidecarComputeRegistration(agentsComponentName, func(*Sidecar) (*AgentsClient, error) { return reader, nil }, nil)}
+	for _, registration := range sidecarComputeRegistrations {
+		if registration.name == remoteHarnessComponentName {
+			registrations = append(registrations, registration)
+		}
+	}
+	components := newSidecarComputeComponents(core, registrations)
+	old := core.compute.Swap(components)
+	t.Cleanup(func() {
+		core.compute.Store(old)
+		components.close()
+	})
+	detach, err := core.InstallRemoteHarnessHost(RemoteHarnessHost{
+		Observe: func(context.Context, RemoteHarnessTarget) (*RemoteHarnessObservation, error) {
+			return &RemoteHarnessObservation{Allowed: true, Answered: true}, nil
+		},
+		ListAgents: func(context.Context, RemoteHarnessTarget) ([]HarnessManageAgent, error) {
+			return []HarnessManageAgent{{Name: "asked", Id: NewId(), Model: "fixture/example", Status: AgentStateWaiting}}, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer detach()
+	ctx := harnessCallContext(t.Context(), &HarnessCall{run: &HarnessRun{}, profile: HarnessProfileLocal, toolName: HarnessToolList})
+	result, err := (&harnessListTool{sidecar: core}).Execute(ctx, "1", []byte(`{"live":true}`), nil)
+	if err != nil || !strings.Contains(result.Text, "harness ur 1.0, link up") || !strings.Contains(result.Text, "name: asked") || strings.Contains(result.Text, "builder") {
+		t.Fatalf("the live list: %+v, %v", result, err)
+	}
+}
+
 // A failed taint cannot release the included text, and the verified
 // member's own untainted status needs no taint to read.
 func TestHarnessListUntrustedIncludeTaintsFirst(t *testing.T) {
