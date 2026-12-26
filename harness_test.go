@@ -18,9 +18,6 @@ import (
 	"time"
 )
 
-// The model a Harness test talks to: canonical engy-glm-5.2-high, a remote entry whose window a test may change.
-const harnessTestModel = "engy-glm-5.2-high"
-
 // A fixed time for entries a test builds.
 var testHarnessTime = time.Date(2026, time.November, 24, 12, 0, 0, 0, time.UTC)
 

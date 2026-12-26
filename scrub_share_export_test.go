@@ -236,3 +236,17 @@ func (self *scrubEnclaveAuth) HistoryHolders(repoId Id) []Id {
 func (self *scrubEnclaveAuth) programRunnerVault(runner Id) (Id, Id, bool) {
 	return self.member, self.vault, self.Enclave(runner)
 }
+
+// A spool with the redactor of a person's device.
+type testScrubDisclosureSpool struct {
+	RecordSpool
+	redactor *Redactor
+}
+
+// See SidecarRecord.exportRedactor.
+func (self *testScrubDisclosureSpool) Redactor() *Redactor { return self.redactor }
+
+// Has record read its entries by redactor, as a device's spool gives its own.
+func (self *SidecarRecord) RedactForTest(redactor *Redactor) {
+	self.writer.spool = &testScrubDisclosureSpool{RecordSpool: self.writer.spool, redactor: redactor}
+}

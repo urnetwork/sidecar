@@ -12,6 +12,17 @@ import (
 	"testing/fstest"
 )
 
+// Reads files and report as the release until the test ends.
+func testTemplateReleaseOf(t *testing.T, files fstest.MapFS, report []byte) {
+	t.Helper()
+	release := &templateReleaseSource{files: templateRelease, report: report}
+	if files != nil {
+		release.files = files
+	}
+	previous := templateReleaseStandIn.Swap(release)
+	t.Cleanup(func() { templateReleaseStandIn.Store(previous) })
+}
+
 // Every shipped template passes, and the same template naming a refused tool in any of its places does not.
 func TestProgramTemplateLicences(t *testing.T) {
 	programs := readTemplateRelease(templateRelease)
