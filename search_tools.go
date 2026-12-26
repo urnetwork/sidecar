@@ -301,11 +301,13 @@ type SearchToolResult struct {
 
 // search_agents' result.
 type SearchAgentsToolResult struct {
-	Groups   []*SearchToolGroup `json:"groups"`
-	Counts   SearchToolCounts   `json:"counts"`
-	Complete bool               `json:"complete"`
-	Tainted  bool               `json:"tainted"`
-	Trust    string             `json:"trust"`
+	Groups []*SearchToolGroup `json:"groups"`
+	// As search's: without it, an answer of no groups beside a gap says that nobody works on the task.
+	Coverage []*SearchToolCoverage `json:"coverage"`
+	Counts   SearchToolCounts      `json:"counts"`
+	Complete bool                  `json:"complete"`
+	Tainted  bool                  `json:"tainted"`
+	Trust    string                `json:"trust"`
 }
 
 // A search's progress (§16.10's async row): partitions searched of the total, "search more"'s bytes, changes not yet
@@ -1056,7 +1058,8 @@ func (self *SearchTools) agents(ctx context.Context, env *SearchToolEnv, args *S
 	}
 	self.engine.cursors.noteHits(env.Session, agents.cursor, agents.hits, self.settings.OpenHitCount)
 	result := &SearchAgentsToolResult{
-		Groups: []*SearchToolGroup{}, Complete: agents.Complete, Tainted: agents.Untrusted, Trust: string(agents.Trust),
+		Groups: []*SearchToolGroup{}, Coverage: searchToolCoverageOf(&agents.progress), Complete: agents.Complete, Tainted: agents.Untrusted,
+		Trust: string(agents.Trust),
 		Counts: SearchToolCounts{
 			Confirmed: agents.Counts.Confirmed, Possible: agents.Counts.Possible, Near: agents.Counts.Near, Masked: agents.Counts.Masked,
 			Repos: agents.Counts.Repos, Excluded: agents.Counts.Excluded, UntrustedWithheld: agents.UntrustedWithheld + agents.SecretWithheld,

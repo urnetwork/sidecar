@@ -11950,6 +11950,50 @@
                   "additionalProperties": false
                 }
               },
+              "coverage": {
+                "type": [
+                  "null",
+                  "array"
+                ],
+                "items": {
+                  "type": [
+                    "null",
+                    "object"
+                  ],
+                  "properties": {
+                    "network": {
+                      "type": "string"
+                    },
+                    "repo_id": {
+                      "type": "string"
+                    },
+                    "ref_id": {
+                      "type": "string"
+                    },
+                    "indexed_through": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "uncovered": {
+                      "type": "integer"
+                    },
+                    "latest_from": {
+                      "type": "string"
+                    },
+                    "all": {
+                      "type": "string"
+                    },
+                    "state": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "repo_id",
+                    "state"
+                  ],
+                  "additionalProperties": false
+                }
+              },
               "counts": {
                 "type": "object",
                 "properties": {
@@ -11998,6 +12042,7 @@
             },
             "required": [
               "groups",
+              "coverage",
               "counts",
               "complete",
               "tainted",

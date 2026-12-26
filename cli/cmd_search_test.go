@@ -439,6 +439,12 @@ func TestUrAgents(t *testing.T) {
 	if code := testUrRun(emptyCli, "agents", "task"); code != urSearchExitNone {
 		t.Errorf("no group: exit %d", code)
 	}
+	// an index that could not be looked in whole is no answer that nobody works on it
+	gap, gapCli, gapStdout, _ := testUrSearchWorld(t, false)
+	gap.agents = &sidecar.SearchAgentsToolResult{Complete: true, Coverage: []*sidecar.SearchToolCoverage{{RepoId: "repo-a", RefId: "ref-a", State: "searched", Uncovered: 1}}}
+	if code := testUrRun(gapCli, "agents", "task"); code != urSearchExitPartial || !strings.Contains(gapStdout.String(), "partial: 1 recent change not yet searchable") {
+		t.Errorf("no group beside a gap: exit %d, %q", code, gapStdout.String())
+	}
 }
 
 // ur search status prints each repo's state; ur search sync asks for the repo, more, evict and policy it names.
