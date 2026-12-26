@@ -30,6 +30,8 @@ type templateTestSteps struct {
 	fix      func(request ProgramTemplateFixRequest) map[string]string
 	witness  map[string]bool
 	evidence ProgramTemplateFinishEvidence
+	// What the worker says instead of any evidence.
+	refuses  error
 	reply    string
 	requests []ProgramTemplateFixRequest
 	commands [][]string
@@ -65,9 +67,9 @@ func (self *templateTestSteps) RegressionFailures(ctx context.Context, base, can
 	return maps.Clone(self.witness), ctx.Err()
 }
 
-// The evidence set.
+// The evidence set, or the worker's refusal.
 func (self *templateTestSteps) FinishEvidence(ctx context.Context, base, candidate map[string]string) (ProgramTemplateFinishEvidence, error) {
-	return self.evidence, ctx.Err()
+	return self.evidence, errors.Join(self.refuses, ctx.Err())
 }
 
 // A run of one released template's rows of one language on a repository's files.
@@ -373,6 +375,53 @@ func TestProgramTemplateFuzzRun(t *testing.T) {
 		}
 		if got, want := strings.Join(notes, "\n"), "flaky Flaky crash in parse/FuzzHeader: 1 of 3, 1 hits\nquiet parse/FuzzLine: 1 CPU-minutes, coverage flat since minute 0"; got != want {
 			t.Errorf("the person reads %q, want %q", got, want)
+		}
+	}
+}
+
+// A sweep and a fixed crash are judged by what the run's own checks and replays said (§41.17, §41.18). Their worker, whose
+// enclave has nothing to say of either, isn't asked, so its refusal ends no run that is finished.
+func TestProgramTemplateRunnersOwnEvidence(t *testing.T) {
+	const crash = "go test fuzz v1\nstring(\"(\")\n"
+	hit := "ur-fuzz from 0\nur-fuzz hit 5838cdfa " + base64.StdEncoding.EncodeToString([]byte(crash)) + "\n"
+	for _, row := range []struct {
+		template, tool string
+		// The file that the fix changes.
+		file        string
+		base, fixed map[string]string
+		// The template's own row on the base, its replay of what it found there and on the fixed work.
+		found, replay, clean string
+	}{
+		{template: "dead-code", tool: "deadcode", file: "cart/cart.go",
+			base:  map[string]string{"go.mod": "module acme.example/api\n", "cart/cart.go": "package cart\n\n// Deprecated: use total.\nfunc oldTotal() {}\n"},
+			fixed: map[string]string{"go.mod": "module acme.example/api\n", "cart/cart.go": "package cart\n"},
+			found: `[{"Name":"cart","Path":"acme.example/api/cart","Funcs":[{"Name":"oldTotal","Position":{"File":"cart/cart.go","Line":4,"Col":6},"Generated":false}]}]`, clean: "[]"},
+		{template: "properties", tool: "go fuzz", file: "parse/parse.go",
+			base:  map[string]string{"go.mod": "module acme.example/api\n", "parse/parse.go": "package parse // broken\n", "parse/parse_test.go": "package parse\nfunc FuzzParse(f *testing.F) {}\n"},
+			fixed: map[string]string{"go.mod": "module acme.example/api\n", "parse/parse.go": "package parse // fixed\n", "parse/parse_test.go": "package parse\nfunc FuzzParse(f *testing.F) {}\n", "parse/testdata/fuzz/FuzzParse/5838cdfa": crash},
+			found: hit + strings.Repeat("ur-fuzz replay fail\n", 3) + "ur-fuzz end 40\n", replay: strings.Repeat("ur-fuzz replay fail\n", 3) + "ur-fuzz end 0\n", clean: strings.Repeat("ur-fuzz replay pass\n", 3) + "ur-fuzz end 0\n"},
+	} {
+		run, work := newTemplateTestSteps(row.template, "Go", row.base, row.tool)
+		withTemplateTestSuite(run)
+		run.settings.TemplateFuzzTargetTimeout = 10 * time.Second
+		work.refuses = errors.New("nothing was finished")
+		work.check = func(tree map[string]string, check ProgramTemplateCheck) string {
+			switch {
+			case check.Whole:
+				return templateSuiteOutput("TestCart")
+			case tree[row.file] == row.fixed[row.file]:
+				return row.clean
+			case check.Reader != "deadcode" && check.Command[5] != "":
+				return row.replay
+			}
+			return row.found
+		}
+		work.fix = func(request ProgramTemplateFixRequest) map[string]string { return maps.Clone(row.fixed) }
+		ctx, cancel := context.WithTimeout(t.Context(), time.Hour)
+		result, err := run.run(ctx)
+		cancel()
+		if err != nil || result.fixed != 1 || result.left != 0 || result.tree[row.file] != row.fixed[row.file] {
+			t.Errorf("%s: %+v: %v", row.template, result, err)
 		}
 	}
 }
