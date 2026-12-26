@@ -572,16 +572,25 @@ func (self *harnessParkedCalls) watch(entry *harnessParkedCall) {
 	}
 }
 
+// How the message that ends a parked call goes on before the call's own answer, which a run opened again reads there
+// (harness_deadline_refused_kept.go).
+const (
+	harnessParkedRanWords         = "it was approved and ran: "
+	harnessParkedRefusedWords     = "it was approved, and refused at its check: "
+	harnessParkedFileRanWords     = "the editor released the file and the checked write ran: "
+	harnessParkedFileRefusedWords = "the editor released the file, but the write was refused: "
+)
+
 // Makes entry's call again now its approval moved. Answers true once the call is settled: it ran, or was refused at
 // its check; false where it parked again, on the same approval (a decision the gate did not count) or a new one.
 func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParkedCall) bool {
 	expired := "its approval expired before the call could run"
-	refused := "it was approved, and refused at its check: "
-	succeeded := "it was approved and ran: "
+	refused := harnessParkedRefusedWords
+	succeeded := harnessParkedRanWords
 	if entry.view.Row == "K-102" {
 		expired = "in_use: the edit wait expired before the call could run"
-		refused = "the editor released the file, but the write was refused: "
-		succeeded = "the editor released the file and the checked write ran: "
+		refused = harnessParkedFileRefusedWords
+		succeeded = harnessParkedFileRanWords
 	}
 
 	claim := entry.agent.workspaceRef.keyQueue.reserveCall(entry.agent.id, entry.agent.callKeys(entry.tool, entry.toolCall.Arguments), entry.toolCall.Id)
@@ -658,6 +667,7 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 		if err != nil {
 			result.isError = true
 			result.text = err.Error()
+			result.noteUnparsed(err)
 		} else if ran != nil && ran.result != nil {
 			result.taintJob = ran.taintJob
 			result.files = ran.files

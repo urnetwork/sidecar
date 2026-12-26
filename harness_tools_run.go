@@ -229,9 +229,7 @@ func (self *harnessAgent) invokeCall(ctx context.Context, run *HarnessRun, toolC
 	if err != nil {
 		result.text = err.Error()
 		result.isError = true
-		if unparsed := (*harnessUnparsedError)(nil); errors.As(err, &unparsed) {
-			result.unparsedPath = unparsed.path
-		}
+		result.noteUnparsed(err)
 		return result
 	}
 	result.taintJob = ran.taintJob

@@ -1,6 +1,7 @@
 //go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
 
-// The refused files (§35.7) that no recorded call of the agent's own tells of: a child's that was closed since.
+// The refused files (§35.7) that no recorded call of the agent's own tells of: a child's that was closed since, and one of
+// a write that waited for the person.
 package sidecar
 
 import (
@@ -8,6 +9,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The registry as a device's store lists it, the oldest run first, so a child is opened again after its parent.
@@ -133,6 +136,87 @@ func TestHarnessDeadlineHoldsAnEndedChildsRefusalAfterARestart(t *testing.T) {
 		}
 		if files := testRefusedCheckpoint(t, world, again, results[0]); !slices.Equal(files, []string{"a.json", "b.json"}) {
 			t.Fatalf("%+v: the first pass holds %q", each, files)
+		}
+	}
+}
+
+// DUE-6. A write waits for the person, who edits the file or is asked for a yes, and is refused only then, since it
+// doesn't parse. The agent is held to the file from there on, and so is the one a restart opens from its journal, until
+// the next write that waited lands.
+func TestHarnessDeadlineHoldsAFileRefusedAfterAWait(t *testing.T) {
+	for _, edited := range []bool{true, false} {
+		specs := map[string]*HarnessToolSpec{"write": harnessToolSpecs["write"]}
+		approval := newHarnessApprovalWorld(t, nil)
+		network := &fileEditTestNetwork{harnessTestNetwork: newHarnessTestNetwork(), registry: &fileEditors{sessions: map[string]*fileOpenSession{}}}
+		args := &HarnessArgs{Network: network}
+		if !edited {
+			request, write := approval.request(t), &harnessWriteTool{}
+			specs["write"] = harnessTestSpec(&harnessTestOutwardTool{harnessTestTool: &harnessTestTool{name: "write", schema: write.Schema(),
+				tier: HarnessToolTierOutward, execute: write.Execute,
+				outward: func(*HarnessCall, []byte) (*HarnessAuthorizeRequest, error) {
+					again := *request
+					return &again, nil
+				}}}, false, HarnessProfileLocal)
+			args = &HarnessArgs{Gate: approval.gate, Approvals: approval.approvals}
+		}
+		world := newHarnessTestWorld(t, nil, specs, args)
+		t.Cleanup(func() { world.clock.Advance(time.Second) })
+		world.harness.reviewSettings = harnessTestSingleWorkerSettings
+		approval.gate.runs = world.runs
+		agent := world.agent(t, nil).(*harnessAgent)
+		log := harnessCollect(t, agent)
+		editor := &fileOpenSession{device: network.identity.SidecarId, holdKey: fileHoldKey{workspace: agent.workspace, path: "a.json"}}
+		network.registry.sessions["editor"] = editor
+		for i, each := range []struct {
+			call, write string
+			want        map[string]bool
+		}{
+			{call: "broken", write: `{"path":"./a.json","content":"{\"totals\":"}`, want: map[string]bool{"a.json": true}},
+			{call: "mended", write: `{"path":"./a.json","content":"{\"totals\":[]}"}`, want: map[string]bool{}},
+		} {
+			if edited {
+				network.registry.hold(editor, true)
+			}
+			world.router.script(harnessToolsCall([3]string{each.call, "write", each.write}), harnessTextCall("It waits."), harnessTextCall("Noted."))
+			if i == 0 {
+				harnessPromptIdle(t, agent, "Write the totals")
+			} else {
+				// the same request goes on, and its next write needs a yes of its own
+				approval.gate.stateLock.Lock()
+				approval.gate.approvalId = NewId()
+				approval.gate.stateLock.Unlock()
+				if err := agent.deliverStepMessage(t.Context(), HarnessRunOrigin(agent.run.Id(), agent.id, false), "Write them again", nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			parked := log.until(t, HarnessEventCallParked)
+			view := parked[len(parked)-1].ParkedCall()
+			if err := agent.WaitForIdle(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if edited {
+				network.registry.hold(editor, false)
+			} else {
+				approval.approvals.decide(view.ApprovalId, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, ApprovalStatusApproved)
+			}
+			agent.parkedWorkers.Wait()
+			if err := agent.WaitForIdle(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if held := agent.refusedFiles(); !maps.Equal(held, each.want) {
+				t.Fatalf("edited %t: after %q the agent is held to %v, not %v", edited, each.call, held, each.want)
+			}
+			nodes, err := (&harnessTestRunReader{journal: world.journal}).Nodes(t.Context(), agent.run.Id())
+			if err != nil {
+				t.Fatal(err)
+			}
+			again := &harnessAgent{harness: world.harness, id: agent.id, run: agent.run}
+			if err := again.restoreDeadline(nodes); err != nil {
+				t.Fatal(err)
+			}
+			if held := again.refusedFiles(); !maps.Equal(held, each.want) {
+				t.Fatalf("edited %t: after %q the agent opened again is held to %v, not %v", edited, each.call, held, each.want)
+			}
 		}
 	}
 }

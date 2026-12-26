@@ -4,6 +4,7 @@ package sidecar
 
 import (
 	"context"
+	"errors"
 	"strings"
 )
 
@@ -26,6 +27,13 @@ type harnessUnparsedError struct {
 	// The file in the workspace's own form.
 	path string
 	err  error
+}
+
+// Keeps with a failed call's result the file that a parse gate refused to change, if that is why it failed.
+func (self *harnessCallResult) noteUnparsed(err error) {
+	if unparsed := (*harnessUnparsedError)(nil); errors.As(err, &unparsed) {
+		self.unparsedPath = unparsed.path
+	}
 }
 
 // The parser's words alone.

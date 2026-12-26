@@ -220,8 +220,8 @@ func (self *harnessAgent) refusedMakes() []string {
 	return files
 }
 
-// Takes one journaled message of a reopened run: the answer of a write or an edit. calls holds the calls of the messages
-// before it.
+// Takes one journaled message of a reopened run: the answer of a write or an edit, or the message that ends one which
+// waited for the person. calls holds the calls of the messages before it.
 func (self *harnessAgent) replayRefusal(calls map[string]*HarnessPiToolCall, message *HarnessPiMessage) {
 	if message == nil {
 		return
@@ -234,6 +234,23 @@ func (self *harnessAgent) replayRefusal(calls map[string]*HarnessPiToolCall, mes
 	case HarnessPiRoleToolResult:
 		if call := calls[message.ToolCallId()]; call != nil {
 			self.replayWrite(call, text, message.IsError())
+		}
+	case HarnessPiRoleUser:
+		for _, call := range calls {
+			ended, ok := strings.CutPrefix(text, harnessParkedEndText(call.Id, call.Name))
+			if !ok {
+				continue
+			}
+			for _, words := range []string{harnessParkedRefusedWords, harnessParkedFileRefusedWords} {
+				if _, answer, refused := strings.Cut(ended, "): "+words); refused {
+					self.replayWrite(call, answer, true)
+				}
+			}
+			for _, words := range []string{harnessParkedRanWords, harnessParkedFileRanWords} {
+				if _, answer, ran := strings.Cut(ended, "): "+words); ran {
+					self.replayWrite(call, answer, false)
+				}
+			}
 		}
 	}
 }

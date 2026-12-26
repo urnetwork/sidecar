@@ -13897,8 +13897,8 @@ checks    when the last pass-1 step ends, the run's outcome checks (§31.7) run 
           passes; while such a refused file is missing no first pass is delivered as ready: the check at the end
           of the agent's turn fails and names the open step, and at the deadline 35.9's partial delivery names
           it as missing. A file refused to a child counts for the agent whose plan makes it, and after a restart
-          of the daemon the run's journal still tells what was refused to the agent and to its children, closed
-          ones too
+          of the daemon the run's journal still tells what was refused to the agent, at once or after a wait for
+          the person, and to its children, closed ones too
 green     the first green run of those checks is the first pass's checkpoint: a commit on the run's branch,
           or, for outputs outside a repository, an EVS snapshot of what the plan's makes name, which the record
           names (§24.4); the first pass isn't edited after it but by a later item, since runs that kept editing
