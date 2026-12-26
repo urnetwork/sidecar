@@ -414,6 +414,29 @@ func TestMemoryHoldsTheMarkerUntilThePersonAnswers(t *testing.T) {
 	}
 }
 
+// What a checked run leaves is cut to its limit. A value the person kept stands there whole or not at all, or a Redact
+// they choose later would leave its first half (§37.8's cut row).
+func TestMemoryIsCutBeforeAKeptValue(t *testing.T) {
+	world := newTestScrubMemoryWorld(t)
+	redactor, token := world.storage.redactor, testScrubToken("ghp_", testScrubAlnum, 36, 402)
+	redactor.SetList(world.list, func() bool { return true })
+	const opening = "it pushes with "
+	text := opening + token + " each night"
+	redactor.Redact([]byte(text))
+	testAnswerAll(t, world.list, RedactionAnswerKeep)
+	for limit, want := range map[int]string{len(opening) + 12: opening, len(opening) + len(token): opening + token, len(text): text} {
+		work, err := world.storage.checkedEntry(HarnessMemoryEntry{Text: text, Why: text, How: text}, limit)
+		if err != nil || work.Text != want || work.Why != want || work.How != want {
+			t.Errorf("cut at %d a checked run leaves %+v, not %q: %v", limit, work, want, err)
+		}
+		repair := HarnessMemoryEntry{Kind: harnessMemoryRepair, Text: text, Why: text, How: text, PassedCheck: text}
+		repair.boundRepair(limit, world.storage.cut)
+		if repair.Text != want || repair.Why != want || repair.How != want || repair.PassedCheck != want || repair.Ambiguous != (limit < len(text)) {
+			t.Errorf("cut at %d a repair leaves %+v, not %q", limit, repair, want)
+		}
+	}
+}
+
 // Gives the pass a person's memory that holds notes. The answer says whether any version of it that opens holds text.
 func (self *ScrubShareForTest) HoldMemoryForTest(t *testing.T, notes ...string) func(text string) bool {
 	t.Helper()

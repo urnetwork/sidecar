@@ -222,6 +222,16 @@ func (self *harnessMemoryStore) redact(entry *HarnessMemoryEntry) error {
 	return nil
 }
 
+// text, redacted already, cut to at most limit bytes: before a value the person kept that would stand there in part, since
+// they may redact it later and nothing finds half a value (DESIGN-COMPUTE §37.8's cut row).
+func (self *harnessMemoryStore) cut(text string, limit int) string {
+	end := min(len(text), limit)
+	if self.redactor != nil {
+		end = self.redactor.WholeEnd([]byte(text), end)
+	}
+	return strings.ToValidUTF8(text[:end], "")
+}
+
 // One typed transaction. The closure runs again on a competing device's write.
 func (self *harnessMemoryStore) update(ctx context.Context, change func(*HarnessMemory) error) (*HarnessMemory, error) {
 	read, err := self.write(ctx, self, func(read *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
@@ -315,7 +325,7 @@ func (self *harnessMemoryStore) append(ctx context.Context, vault Id, entries []
 		if err := self.redact(&notes[i]); err != nil {
 			return err
 		}
-		notes[i].boundRepair(settings.MemoryEvidenceByteCount)
+		notes[i].boundRepair(settings.MemoryEvidenceByteCount, self.cut)
 	}
 	_, err := self.update(ctx, func(memory *HarnessMemory) error {
 		if memory.Disabled || memory.Vault != vault {

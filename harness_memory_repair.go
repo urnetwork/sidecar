@@ -50,15 +50,15 @@ func (self *harnessRepairHistory) entry(run Id, task harnessPersonMessage, check
 }
 
 // Redact the whole message before applying a storage bound. A truncated match cannot establish
-// that two separate repairs really had the same cause.
-func (self *HarnessMemoryEntry) boundRepair(limit int) {
+// that two separate repairs really had the same cause. cut is the store's.
+func (self *HarnessMemoryEntry) boundRepair(limit int, cut func(text string, limit int) string) {
 	if self.Kind != harnessMemoryRepair || limit <= 0 {
 		return
 	}
 	for _, field := range []*string{&self.Text, &self.Why, &self.How, &self.PassedCheck} {
 		if len(*field) > limit {
 			self.Ambiguous = true
-			*field = strings.ToValidUTF8((*field)[:limit], "")
+			*field = cut(*field, limit)
 		}
 	}
 }
