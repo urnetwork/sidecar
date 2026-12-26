@@ -65,7 +65,7 @@ func TestAFetchedFileIsClosedBeforeItsRename(t *testing.T) {
 	renames := 0
 	t.Cleanup(func() { sidecar.SetTestHooks(nil) })
 	sidecar.SetTestHooks(&sidecar.TestHooks{Barrier: func(name string, key string) {
-		if name != "setup_fetch.rename.before" || key != file.Name {
+		if name != "setup_fetch.rename.before" || key != file.Sha256 {
 			return
 		}
 		renames += 1
