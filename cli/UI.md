@@ -173,6 +173,7 @@ ur bridge activate <share_id>                      show an accepted share, then 
 - A forward listens on every interface unless a local ip or `--listen` narrows it, and then serves every host that
   reaches the listener: it is listed LAN-exposed, here and in `ur status`, and the command warns. It carries its
   user's own protocol, so no TLS rule applies. It stops at its grant's expiry and when the grant is revoked.
+- A port's label and its hiding, the Bridge page's in the apps, are `ur listeners label`, `hide` and `unhide`.
 - `egress` and `block` ask for a yes on the terminal first, and never run from MCP or a hook.
 - A share takes three admins' acts (§17.9, v1), each asking on the terminal first and never run from MCP or a hook.
   `invite`'s target is `<host>=<cidr>[,tcp:<port>[-<port>]|,udp:<port>[-<port>]]`, the host by its id, private name
@@ -204,6 +205,8 @@ ur approve login <code> [--network=<name>]      on another terminal of the perso
 
 - ur prints a page to open on another device, the code to enter there, and a consent code. Approve only if the page
   shows that consent code: an agent can drive a browser, so consent stays code-matched.
+- The page is ur.io/authorize/device (§7.8). The code is typed there: the address ur prints never holds it, and the
+  page takes none from its address, so a link that somebody sends starts nothing.
 - `ur approve login` is that page for a person who has only ur, and answers `ur admin --device` too. It signs in on the
   terminal first, which no agent can, shows the command, the network and the consent code, and asks. A no ends the other
   terminal's wait.
