@@ -109,12 +109,22 @@ func urLoginNetwork(ctx context.Context, cli *urCli, lost *urNetworkStatus, name
 func offerUrLogin(ctx context.Context, cli *urCli, network string) error {
 	// D-CORE-25: an island's first device offers the member's existing recovery code before any new one
 	if err := offerIslandRecoveryBind(ctx, cli, network); err != nil {
-		return fmt.Errorf("this device is signed in, but your recovery code was not bound here: %w. To try again, run ur keychain recovery-bind", err)
+		return fmt.Errorf("this device is signed in, but your recovery code was not bound here: %w. To try again, run ur keychain recovery-bind%s", err, urNetworkHint(ctx, cli, network))
 	}
 	if cli.offerPresenceKey != nil {
 		if err := cli.offerPresenceKey(ctx, cli, network); err != nil {
-			return fmt.Errorf("this device is signed in, but no presence key was registered: %w. To try again, run ur keys add-presence", err)
+			return fmt.Errorf("this device is signed in, but no presence key was registered: %w. To try again, run ur keys add-presence%s", err, urNetworkHint(ctx, cli, network))
 		}
 	}
 	return nil
+}
+
+// The option that names network in a command ur tells a person to run, empty where the daemon hosts no other: the only one
+// needs no name.
+func urNetworkHint(ctx context.Context, cli *urCli, network string) string {
+	status := &urStatusReply{}
+	if err := cli.callDaemon(ctx, urMethodStatus, &urStatusParams{}, false, status); err != nil || network == "" || len(status.Networks) < 2 {
+		return ""
+	}
+	return " --network=" + network
 }
