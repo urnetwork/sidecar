@@ -7,6 +7,8 @@ package sidecar
 import (
 	"errors"
 	"fmt"
+	"net"
+	"net/http"
 	"slices"
 	"sync"
 	"testing"
@@ -240,5 +242,73 @@ func TestFileNamesReadAgainIsBounded(t *testing.T) {
 		if names != nil || !errors.Is(err, ErrEvsIndexExcluded) || freshReads != fresh*(restartCount+1) {
 			t.Errorf("with %d readings again, %d heads read: %+v, %v", restartCount, freshReads, names, err)
 		}
+	}
+}
+
+// A transport whose every dial is refused, as with no way out to the network.
+type fileNamesTestUnplugged struct{}
+
+func (self fileNamesTestUnplugged) RoundTrip(request *http.Request) (*http.Response, error) {
+	return nil, &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("no route to host")}
+}
+
+// FILE-8, FILE-9. A find while nothing reaches the hosted store, or its front says it is down, answers from the names
+// this device holds and says since when, as it does while another device that holds the store is away. What the store
+// itself refuses is told.
+func TestFileNamesAreTheHeldOnesWhileTheStoreIsAway(t *testing.T) {
+	answers := func(status int) http.RoundTripper {
+		return &evsTestTransport{handler: http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) { writer.WriteHeader(status) })}
+	}
+	for _, c := range []struct {
+		name      string
+		transport http.RoundTripper
+		held      bool
+	}{
+		{name: "nothing reaches it", transport: fileNamesTestUnplugged{}, held: true},
+		{name: "its front has no store behind it", transport: answers(http.StatusBadGateway), held: true},
+		{name: "it refuses the read", transport: answers(http.StatusForbidden)},
+	} {
+		writer, _, _ := newFileNamesTestReader(t)
+		if names, err := writer.repo.FileNames(t.Context(), nil, false); err != nil || names.OfflineSince != "" || !slices.Equal(fileNamesTestPaths(names), fileNamesTestNotes) {
+			t.Fatalf("online %+v, %v", names, err)
+		}
+		writer.test.client.http.transport = wrapSidecarApiTransport(c.transport)
+		names, err := writer.repo.FileNames(t.Context(), nil, false)
+		switch {
+		case !c.held:
+			if refusal, ok := EvsErrorOf(err); !ok || refusal.Status != http.StatusForbidden {
+				t.Errorf("%s: %+v, %v", c.name, names, err)
+			}
+		case err != nil || names.OfflineSince == "" || !slices.Equal(fileNamesTestPaths(names), fileNamesTestNotes):
+			t.Errorf("%s: %+v, %v", c.name, names, err)
+		}
+	}
+}
+
+// FILE-8. A find says which hosts it did not search by the names their person gave them: a device attached by its id is
+// called what the network's config calls it, and one it names nowhere keeps its id.
+func TestFileHostsAreCalledByTheirNames(t *testing.T) {
+	world := newTestBridgeCompileNet(t)
+	world.namesFile = testConfigMarshal(t, &protocol.ConfigNameTable{Names: []*protocol.ConfigName{
+		{SidecarId: world.peer.sidecarId.Bytes(), Name: "studio"},
+	}})
+	client := &ConfigClient{}
+	client.configLog.Store(world.log)
+	base := world.log.State().Base()
+	held := configClientLocalHead{version: base.GetConfigVersion(), head: world.view().Head()}
+	copy(held.chain[:], base.GetConfigHeadSha256())
+	client.localHead.Store(&held)
+
+	device, unnamedId := &Sidecar{}, NewId()
+	device.authorities.authority = &ConfigAuthority{client: client}
+	device.setIdentity(nil, &SidecarIdentity{SidecarId: NewId()})
+	own := device.Identity().SidecarId
+	device.editors().hostDevices = map[string]Id{
+		"device:" + world.peer.sidecarId.String(): own, "device:" + unnamedId.String(): own, "enclave:build1": own, "device:" + NewId().String(): NewId(),
+	}
+	want := []string{"build1", "studio", unnamedId.String()}
+	slices.Sort(want)
+	if hosts := device.fileHosts(); !slices.Equal(hosts, want) {
+		t.Errorf("the find says it did not search %q, want %q", hosts, want)
 	}
 }
