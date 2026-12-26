@@ -173,12 +173,13 @@ Every other right needs `read` beside it. The rest can't be given to an own role
 6. **Only a person's own device** signs it or uses a right: no tagged, short-lived or read-only device, no enclave, agent or recovery key. A right never reaches the devices of the role's tag.
 7. **A removed person leaves every row.** If one of a row's signers proves to have been in a thief's hands, the row is emptied, and the page asks for it to be given again.
 
-**A holder's recovery code** (owner decision 1406; in the core, its tests not run yet, 2026-12-25). Somebody who holds a right by an own role and is no Owner or Admin can't make or replace their recovery code alone, since rule 5 protects them as an admin. They ask for it: their own device makes the code and proposes it, and it counts once as many Owners and Admins have signed as a change of an admin's code needs. That is the only thing they may propose.
+**A recovery code that somebody asks for** (owner decisions 1406 and 1411; in the core, 2026-12-26). An IT admin, a Network admin, and somebody who holds a right by an own role and is no Owner or Admin can't make or replace their recovery code alone. They are protected as an admin is, the last of them by rule 5, and their own signature doesn't count. They ask for it: their own device makes the code and proposes it, and it counts once as many Owners and Admins have signed as a change of an admin's code needs. That is the only thing they may propose. A Billing admin, an Auditor and a Member aren't protected, so they make theirs alone.
 
 - **Until then the old code keeps working,** and the new one lets nobody in. The page and `ur status` say so, so that nobody throws the old words away.
 - **Who signs sees** whose code it is, whether it's their first or replaces one, and that it lets in that person's next device. Nobody sees the code itself.
 - **One waits for each person.** A newer one takes the place of the older, so somebody who lost the words that wait just makes new ones.
 - **It ends** when the person's role or rights change, when they or the device that asked are removed or suspended, or when another code of theirs takes effect. They can ask again.
+- **A Team made before this release** has to turn its own roles on first (`team_roles`, 7.9), also for an IT admin or a Network admin. Until then their device says so and makes no code.
 
 A person's rights are those of their built-in role together with those of every own role whose row names them. No reader, server or page derives a right from the policy, a group, a tag or the provider's directory, and a right that isn't in the table is refused. A Team has at most 64 roles with rights and 1,024 people in one. The same feature (`team_roles`, 7.9) brings two rules for the built-in roles: giving or taking the role Billing admin needs an Owner's signature, and a new base may change only what its signer may change.
 
@@ -461,9 +462,10 @@ IndexerSet{sidecar_id, scope: network | member, retire, services:      network: 
                                                                        scope (Indexers; owner decision 816)
 RecoveryBind{member_id, xwing_public_key, signing_public_key,          the member's consented device (§8.5);
              prev_sha256 (the replaced binding's key hash),            authority for an AdminSet member and
-             genesis_sig (Recovery's anchor)}; RecoveryRebind{...,     for a holder of an own role's right,
-             reason: routine | lost | compromise} succeeds it          who asks for it (asking, below); in
-                                                                       the log only member_id, reason,
+             genesis_sig (Recovery's anchor)}; RecoveryRebind{...,     for a holder of an own role's right;
+             reason: routine | lost | compromise} succeeds it          who of them is no Owner or Admin asks
+                                                                       for it (asking, below); in the log
+                                                                       only member_id, reason,
                                                                        prev_sha256 and the signing key's hash
                                                                        show, the rest sealed as rule bodies
                                                                        are (§17.8)
@@ -874,7 +876,7 @@ sealed  u64be(g) || nonce (24 random B) || XChaCha20-Poly1305(K, nonce, pt, aad)
 
 **`mail_rules`, bit 32 (owner decision 1241; in the core and in no release, 2026-12-25).** The default policies' mail rules (owner decisions 1151, 1152, 1224) are a feature of their own, with an implicit fragment of its own. The implicit document stays, byte for byte, what every earlier build compiled, since a device stops at a base whose rows it compiles otherwise. A new network's first head turns the feature on. In a network made before, nothing changes until an Owner or an Admin turns it on: no member holds an address of their own, and a device asks for a network's mail a week at a time. With it on, each member has the addresses that lead to their own mailbox, a device's permission to receive lasts until it is taken back, and an Owner's and Admin's devices have the groups' addresses. Every server runs this release before an app that makes networks goes out. The implicit document's file, `acl_implicit.hujson`, never changes again: a new default rule comes as a feature's fragment. `ur mail status` says where the rules are off, and every app's mail page has a button for those who may turn them on. A Team with a document of its own adds the rules to it itself.
 
-**`team_roles`, bit 64 (owner decisions 1286, 1290 and 1315; being built, 2026-12-25).** It turns on a Team's own roles: the policy's `roles` (§8.5), `RoleRights`, how somebody with a right by one asks for their recovery code (owner decision 1406), and an Owner's signature where 7.5 asks for one. A new Team has it from its first base. In a Team made before, an Owner or Admin turns it on once, at the first own role. The prompt names the devices that stop there until they are updated, and says that those don't learn of a removal until then. It can't be turned off again. A device without the feature holds at that base, as for every feature, so none reads the rights as more or fewer than they are.
+**`team_roles`, bit 64 (owner decisions 1286, 1290 and 1315; being built, 2026-12-25).** It turns on a Team's own roles: the policy's `roles` (§8.5), `RoleRights`, how an IT admin, a Network admin and somebody with a right by an own role ask for their recovery code (owner decisions 1406, 1411), and an Owner's signature where 7.5 asks for one. A new Team has it from its first base. In a Team made before, an Owner or Admin turns it on once, at the first own role. The prompt names the devices that stop there until they are updated, and says that those don't learn of a removal until then. It can't be turned off again. A device without the feature holds at that base, as for every feature, so none reads the rights as more or fewer than they are.
 
 **A first set-up that an update interrupts (2026-12-25; in the core and in no release).** The draft of a network's first records keeps the settings that its first push sealed, and every later push of that draft seals the same ones. So a set-up that is finished after an update comes out without the features that are newer than its draft, `mail_rules` among them. Its Owner turns them on as in an older network.
 
@@ -941,17 +943,18 @@ counted     distinct member_ids among the AdminSet's Owners and Admins at the co
             its own new device (owner decision 112) and for revoking another of its own devices (§5.6; 7.10's
             stale row); each signer's presence key countersigns as the presence row asks; read_only devices
             never count
-asking      a member with a right by an own role (RoleRights) who is no Owner or Admin counts toward no k, and
-            their consented device proposes one thing, their own RecoveryBind or RecoveryRebind, which holds
-            every other rule of a binding (owner decision 1406). Its kind is authority; its own signature
-            counts as none of the k, so it never completes at its entry, not at k = 1 either. Until it
-            completes, the binding in effect stays and the proposed one signs, admits and opens nothing. One
-            is open for each member: a newer one closes the older. An entry closes it that changes the
-            member's built-in role or their rights by own roles, removes or suspends them, revokes, parks or
-            suspends the device that proposed it, or puts another binding of theirs into effect or voids
+asking      an IT admin, a Network admin and a member with a right by an own role (RoleRights) who is no Owner
+            or Admin count toward no k, and their consented device proposes one thing, their own RecoveryBind
+            or RecoveryRebind, which holds every other rule of a binding (owner decisions 1406, 1411). Its kind
+            is authority; its own signature counts as none of the k, so it never completes at its entry, not at
+            k = 1 either. Until it completes, the binding in effect stays and the proposed one signs, admits and
+            opens nothing. One is open for each member: a newer one closes the older. An entry closes it that
+            changes the member's built-in role or their rights by own roles, removes or suspends them, revokes,
+            parks or suspends the device that proposed it, or puts another binding of theirs into effect or voids
             theirs. Each reader judges that by the state before and after the entry, never by the time, so a
-            fold, a tail applied again, StateAt and a replay of the records agree. It stands with a RoleRights
-            row, so from team_roles on, and has no feature bit of its own
+            fold, a tail applied again, StateAt and a replay of the records agree. It stands from team_roles
+            on, for the two built-in roles as for a RoleRights row, and has no feature bit of its own: the base
+            that turns team_roles on folds through its tip, so no entry is judged both ways
 completion  the entry holding the k-th valid counted signature or, for a statement Recovery's window holds
             pending, the window's activation; the statement takes effect at that position, its causal identity
 k = 1       a single signed statement with no recovery-key signature needs no proposal

@@ -121,6 +121,40 @@ func TestRemoteAppSignsNoOwnRequest(t *testing.T) {
 	}
 }
 
+// ur.io approves what the browser filed itself on the page it was started on, by the passkey. Another device's request
+// is refused there, whoever names it: this device's key alone would answer it.
+func TestOwnRequestDecisionRefusesAnothersRequest(t *testing.T) {
+	world := newTestApproverWorld(t)
+	identity := world.sidecar.currentIdentity()
+	local := world.approver.ForHost(ApprovalHostAppLocal)
+	own := world.put(identity.SidecarId, testApproverDnsSet(t, "198.51.100.7"), "")
+	other := world.put(world.requesterId, testApproverDnsSet(t, "198.51.100.8"), "")
+	key, keyId := addTestPresenceKey(t, world.authority)
+	world.authority.stateLock.Lock()
+	world.authority.liveKeys[len(world.authority.liveKeys)-1].MemberId = world.memberId.Bytes()
+	world.authority.stateLock.Unlock()
+	seen := []byte{}
+	check := testPresenceCheck(t, key, keyId, &seen)
+	for _, given := range []SidecarPresenceCheck{nil, check} {
+		decision := testShownApproval(other)
+		decision.OwnRequest = true
+		if err := local.Decide(t.Context(), other.ApprovalId(), decision, SidecarActConfirmed, given); !errors.Is(err, ErrSidecarApprovalNotEligible) {
+			t.Errorf("another device's request: %v", err)
+		}
+	}
+	if world.decisionCount() != 0 || len(seen) != 0 {
+		t.Fatalf("%d decisions filed, presence asked over %d bytes", world.decisionCount(), len(seen))
+	}
+	decision := testShownApproval(own)
+	decision.OwnRequest = true
+	if err := local.Decide(t.Context(), own.ApprovalId(), decision, SidecarActConfirmed, check); err != nil {
+		t.Fatal(err)
+	}
+	if world.decisionCount() != 1 || len(seen) == 0 {
+		t.Fatalf("%d decisions filed, presence asked over %d bytes", world.decisionCount(), len(seen))
+	}
+}
+
 // An iOS or Android app in local mode signs another sidecar's request by device and its own by presence through the
 // app's check over the decision's §6.9 bytes; with no check, or a check the person refused, its own request signs
 // nothing.
