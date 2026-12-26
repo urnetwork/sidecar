@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -362,5 +363,50 @@ func TestEvsExportIsNoRepositoryBeforeTheDiskHoldsIt(t *testing.T) {
 	}
 	if left, _ := filepath.Glob(filepath.Join(dir, "objects", "tmp-*")); len(left) != 0 {
 		t.Errorf("left beside the objects: %v", left)
+	}
+}
+
+// An export ends only once the disk holds the name that makes it a repository: a power failure after its word left a
+// folder that git took for none, and the next export into it removed it all. One whose drive does not take that name
+// is no repository, and an export into its folder makes it anew.
+func TestEvsExportEndsOnceTheDiskHoldsItsHead(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "ended.git")
+	headAt := filepath.Join(dir, "HEAD")
+	begin := func() *evsGitObjectWriter {
+		writer, err := newEvsGitObjectWriter(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if writer.refsOids["refs/heads/main"], err = writer.write(evsGitBlobKind, []byte("kept in place of the repo\n")); err != nil {
+			t.Fatal(err)
+		}
+		return writer
+	}
+	// whether HEAD stood as each sync of the folder began
+	headStood := []bool{}
+	gone := errors.New("the drive is gone")
+	writer := begin()
+	writer.syncFolder = func(string) error {
+		_, err := os.Lstat(headAt)
+		headStood = append(headStood, err == nil)
+		if err == nil {
+			return gone
+		}
+		return nil
+	}
+	if err := writer.finish(); !errors.Is(err, gone) {
+		t.Errorf("an export whose drive went before it took HEAD: %v", err)
+	}
+	if !slices.Equal(headStood, []bool{false, true}) {
+		t.Errorf("whether HEAD stood at each sync: %v", headStood)
+	}
+	if _, err := os.Lstat(headAt); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("it is a repository all the same: %v", err)
+	}
+	if err := begin().finish(); err != nil {
+		t.Fatal(err)
+	}
+	if head, err := os.ReadFile(headAt); err != nil || string(head) != "ref: refs/heads/main\n" {
+		t.Errorf("made anew: %q %v", head, err)
 	}
 }

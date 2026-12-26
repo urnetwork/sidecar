@@ -127,6 +127,7 @@ func (self *DirectoryClient) View(args *DirectoryViewArgs) (*DirectoryView, erro
 		return nil, err
 	}
 	copy.store.cardsOnDisk = self.viewStore != nil
+	copy.lossCards = self.boundCards
 	if err := copy.store.Load(directoryId); err != nil {
 		return nil, err
 	}

@@ -300,6 +300,9 @@ type testDirectoryLossCards struct {
 
 	taken       []*sidecar.RecordStreamLoss
 	lookedCount int
+	// what evs's statements say when asked, and how often they were asked for
+	kept       []*sidecar.RecordStreamLoss
+	askedCount int
 	// what each look answers instead, while it is set
 	lookErr error
 }
@@ -324,7 +327,8 @@ func (self *testDirectoryLossCards) StreamRefId(ctx context.Context, repoId side
 }
 
 func (self *testDirectoryLossCards) StreamCuts(ctx context.Context, repoId sidecar.Id, refIds []sidecar.Id) ([]*sidecar.RecordStreamLoss, error) {
-	return nil, nil
+	self.askedCount += 1
+	return self.kept, nil
 }
 
 func (self *testDirectoryLossCards) LookStreams(ctx context.Context, repoId sidecar.Id, writerSidecarIds []sidecar.Id) error {
@@ -364,6 +368,50 @@ func TestDirectorySyncReadsAgainPastASignedLoss(t *testing.T) {
 	}
 	if alarms := reader.alarmReasons(); len(alarms) != 0 || cards.lookedCount != 1 {
 		t.Errorf("the loss raised %v, after %d looks", alarms, cards.lookedCount)
+	}
+}
+
+// A phone's view reads the directory from its start, so a writer's chain has the gap that a loss left each time one opens:
+// the view asks evs for the statement by the phone's own binding, once while it is open, and raises nothing. A gap that no
+// statement explains alarms there as on any device.
+func TestDirectoryViewGoesOnPastASignedLoss(t *testing.T) {
+	world := newTestDirectoryWorld(t, nil)
+	writer := world.writer()
+	world.publish()
+	writer.push(1)
+	// the push that the store lost, after which the writer went on at its next seq
+	writer.sealPush()
+	writer.counter -= 1
+	writer.push(1)
+	loss := &sidecar.RecordStreamLoss{
+		RefId: sidecartest.FakeRecordStreamRefId(world.directoryId, writer.sidecarId), IncidentId: []byte("synthetic incident"), Version: 1,
+	}
+	for _, c := range []struct {
+		kept   []*sidecar.RecordStreamLoss
+		alarms []sidecar.SidecarRecordAlarm
+	}{
+		{kept: []*sidecar.RecordStreamLoss{loss}, alarms: []sidecar.SidecarRecordAlarm{}},
+		{alarms: []sidecar.SidecarRecordAlarm{sidecar.SidecarRecordAlarmChainGap}},
+	} {
+		phone := world.reader(nil)
+		cards := &testDirectoryLossCards{DirectoryCards: world.cardsFor(world.readerId), writerId: writer.sidecarId, loss: loss, kept: c.kept}
+		phone.client.Bind(cards, nil)
+		view, err := phone.client.View(&sidecar.DirectoryViewArgs{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for range 2 {
+			if err := view.Fetch(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if coverage := view.Coverage(); !coverage.Complete {
+			t.Errorf("a view that read every stream: %+v", coverage)
+		}
+		if alarms := phone.alarmReasons(); !slices.Equal(alarms, c.alarms) || cards.askedCount != 1 {
+			t.Errorf("%d statements kept: alarms %v, and evs was asked %d times", len(c.kept), alarms, cards.askedCount)
+		}
+		view.Close()
 	}
 }
 

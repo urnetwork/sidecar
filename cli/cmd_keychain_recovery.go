@@ -341,9 +341,9 @@ func bindExistingRecoveryCode(ctx context.Context, cli *urCli, network string, a
 // D-CORE-25's offer at ur login, before any new code: where the daemon says this device is an island's first and its
 // member has no binding there, asks on /dev/tty whether to bind the member's existing code. A daemon that does not
 // answer the anchor yet (no Genesis anchored) offers nothing; ur keychain recovery-bind runs it later.
-func offerIslandRecoveryBind(ctx context.Context, cli *urCli) error {
+func offerIslandRecoveryBind(ctx context.Context, cli *urCli, network string) error {
 	anchor := &urRecoveryAnchorReply{}
-	if err := cli.callDaemon(ctx, urMethodKeychainRecoveryAnchor, nil, false, anchor); err != nil || !anchor.OfferIslandBind {
+	if err := cli.callDaemon(ctx, urMethodKeychainRecoveryAnchor, &urNetworkParams{Network: network}, false, anchor); err != nil || !anchor.OfferIslandBind {
 		return nil
 	}
 	tty, err := cli.openTty()
@@ -358,5 +358,5 @@ func offerIslandRecoveryBind(ctx context.Context, cli *urCli) error {
 		cli.printf("no recovery code bound here: ur keychain recovery-bind binds an existing one, ur keychain recovery-rotate makes a new one\n")
 		return nil
 	}
-	return bindExistingRecoveryCode(ctx, cli, "", anchor)
+	return bindExistingRecoveryCode(ctx, cli, network, anchor)
 }
