@@ -182,6 +182,13 @@ func EnclaveEgressStateOf(spec *BridgeLedgerEgress, file *EnclaveSettingsFile) *
 	return state
 }
 
+// file as a move off direct to mode leaves it, before the mode's own row is filed.
+func enclaveEgressOffDirect(file *EnclaveSettingsFile, mode EnclaveEgressMode) *EnclaveSettingsFile {
+	off := *file
+	off.Egress, off.EgressOffEffectKey = string(mode), ""
+	return &off
+}
+
 // The enclave's egress once direct ends: what holds beneath it.
 func enclaveEgressUnderDirect(spec *BridgeLedgerEgress, file *EnclaveSettingsFile) *EnclaveEgressState {
 	if file != nil && EnclaveEgressMode(file.Egress) == EnclaveEgressDirect {
@@ -329,9 +336,7 @@ func (self *EnclaveEgress) set(ctx context.Context, origin *BridgeFileOrigin, re
 	}
 	var narrowed *EnclaveSettingsRead
 	if current.Mode == EnclaveEgressDirect {
-		file := *read.File
-		file.Egress, file.EgressOffEffectKey = string(request.Mode), ""
-		if narrowed, err = self.args.Settings.Write(ctx, read, &file); err != nil {
+		if narrowed, err = self.args.Settings.Write(ctx, read, enclaveEgressOffDirect(read.File, request.Mode)); err != nil {
 			return nil, err
 		}
 		current, _, err = self.Current(ctx, request.EnclaveId)

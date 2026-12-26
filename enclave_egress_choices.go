@@ -110,8 +110,10 @@ func (self *EnclaveEgressReview) destination(facts *EnclaveEgressObservation) er
 }
 
 // A device or network override takes precedence over the sponsor's tag.
-// Direct may not turn off a required default. On moving off direct the
-// underlying bridge mode takes effect first, including its none restriction.
+// Direct may not turn off a required default. On moving off direct what the
+// settings file then says takes effect first, before the new row is filed,
+// including its none restriction: the review states that mode, so the check
+// after our own write finds the same one.
 func (self *EnclaveEgressReview) policy(specs []*BridgeLedgerEgress, file *EnclaveSettingsFile, facts *EnclaveEgressObservation) error {
 	id := self.Target.EnclaveId
 	spec := enclaveEgressSpecOf(specs, id, self.Target.SidecarId)
@@ -120,6 +122,9 @@ func (self *EnclaveEgressReview) policy(specs []*BridgeLedgerEgress, file *Encla
 	}
 	effective := EnclaveEgressStateOf(spec, file)
 	underlying := enclaveEgressUnderDirect(spec, file)
+	if effective.Mode == EnclaveEgressDirect && self.Mode != EnclaveEgressDirect {
+		underlying = EnclaveEgressStateOf(spec, enclaveEgressOffDirect(file, self.Mode))
+	}
 	self.Current, self.BridgeMode, self.BridgeExit = effective.Mode, underlying.Mode, underlying.Exit
 	self.RequireDefault = effective.RequireDefaultEgress || EnclaveEgressStateOf(enclaveEgressSpecOf(specs, id, Id{}), nil).RequireDefaultEgress
 	if self.RequireDefault && self.Mode != EnclaveEgressExits {
