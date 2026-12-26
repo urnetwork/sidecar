@@ -1,0 +1,113 @@
+<style>
+/* Bot's run (T1) while a private model answers: the head, pills, rows and foot BotRunPage.kt and BotThreadRows.kt draw,
+   with the app's tab bar under them. Bot's icon is DESIGN-ICON.md's busy drawing, turning once in 4 s.
+   Two turns of one session share the space under the pills and take the round's two halves (24s in all): a lease
+   read from the mail inbox, then the inbox's events added to the calendar (DESIGN-COMPUTE.md 23.10).
+   Motion is CSS only, has no ids, and animates only opacity and transform. Everything that comes in has --t, the
+   second of the round it is there, and one shared animation that keeps it gone for 9s before that; a turn is
+   in view for less than that, so each part is gone from the moment its turn comes in until its own second.
+   It plays only while the deck's --d is 1, and from the start each time: a paused animation turns --d into
+   --ui-tee-on (none below 1, block at 1), which is the display of .ui-tee-loop, so its children start new when it
+   comes back. The value is none by a plain rule first and the moving parts sit under the loop, not on it: Firefox
+   needs both to start them new. Where that is not supported the loop is always there, and the delays that grow
+   with 1 - --d hold the round still until the slice opens.
+   Without motion (prefers-reduced-motion, or the mock's ?rm=1) every animation is off: the second turn stands
+   finished and the busy drawing is level. */
+.ui-tee .ui-tee-head { display: flex; align-items: center; gap: 7px; height: 38px; margin-top: 9px; }
+.ui-tee .ui-tee-head b { font-weight: 400; font-size: 16px; }
+.ui-tee .ui-tee-head span { color: #989898; font-size: 13px; }
+.ui-tee .ui-tee-head svg.i { color: #989898; }
+.ui-tee .ui-tee-head svg.i + svg.i { margin-left: auto; color: #f8f8f8; transform: rotate(90deg); }
+.ui-tee .ui-tee-pills { display: flex; gap: 4px; margin-top: 2px; }
+.ui-tee .ui-tee-pills span { display: flex; align-items: center; gap: 4px; height: 27px; padding: 0 8px; border: 1px solid rgba(255, 255, 255, 0.3); border-radius: 14px; font-size: 13px; white-space: nowrap; }
+.ui-tee .ui-tee-pills svg { width: 15px; height: 15px; fill: currentColor; }
+.ui-tee .ui-tee-gate { position: relative; }
+.ui-tee .ui-tee-s1, .ui-tee .ui-tee-s2 { position: absolute; left: 0; right: 0; top: 0; }
+.ui-tee .ui-tee-s1 { opacity: 0; }
+.ui-tee .ui-tee-you { display: flex; gap: 7px; margin-top: 15px; font-size: 16px; line-height: 23px; font-weight: 500; }
+.ui-tee .ui-tee-you b { color: #638bfc; }
+.ui-tee .card { margin-top: 10px; padding: 8px 12px 9px; }
+.ui-tee .card code { display: block; font-size: 12.5px; line-height: 19px; letter-spacing: 0; white-space: pre; }
+.ui-tee .card code b { font-weight: 400; color: #638bfc; }
+.ui-tee .card code + code + code { margin-top: 2px; color: #989898; }
+.ui-tee .ui-tee-turn { position: relative; margin-top: 10px; }
+.ui-tee .ui-tee-turn .card { margin-top: 0; }
+.ui-tee .ui-tee-cal div, .ui-tee .ui-tee-cal p { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin: 0; font-size: 14px; line-height: 20px; white-space: nowrap; }
+.ui-tee .ui-tee-cal div { margin-bottom: 2px; }
+.ui-tee .ui-tee-cal i { font-style: normal; font-size: 13px; color: #989898; }
+.ui-tee .ui-tee-cal p i { color: #87fb67; }
+.ui-tee .ui-tee-say { margin: 0; font-size: 16px; line-height: 23px; text-wrap: pretty; }
+.ui-tee .ui-tee-ran { margin: 9px 0 0; color: #b4b4b4; font-size: 14px; line-height: 20px; }
+.ui-tee .ui-tee-ran b { font-weight: 400; white-space: nowrap; }
+.ui-tee .ui-tee-wait { position: absolute; left: 1px; top: 5px; width: 14px; height: 14px; box-sizing: border-box; border: 2px solid #989898; border-top-color: transparent; border-radius: 50%; opacity: 0; }
+.ui-tee .ui-tee-reply { position: absolute; left: 12px; right: 4px; bottom: 104px; display: flex; align-items: center; }
+.ui-tee .ui-tee-reply span { flex: 1; height: 42px; display: flex; align-items: center; padding: 0 14px; border: 1px solid rgba(255, 255, 255, 0.3); border-radius: 12px; background: #1c1c1c; color: #808080; font-size: 15px; }
+.ui-tee .ui-tee-reply svg.i { width: 22px; height: 22px; margin: 0 9px; color: #808080; }
+.ui-tee .ui-tee-reply svg.i + svg.i { margin-left: 3px; color: #f8f8f8; transform: rotate(90deg); }
+.ui-tee .ui-tee-tabs { position: absolute; left: 0; right: 0; bottom: 40px; display: grid; grid-template-columns: repeat(5, 1fr); }
+.ui-tee .ui-tee-tabs span { display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 12px; line-height: 14px; font-weight: 700; letter-spacing: 0.02em; }
+.ui-tee .ui-tee-tabs svg { width: 30px; height: 30px; color: #989898; }
+.ui-tee .ui-tee-tabs svg.i { stroke-width: 1.5; }
+.ui-tee .ui-tee-tabs .ui-tee-busy { width: 37.5px; height: 37.5px; margin: -3.75px; }
+
+@keyframes ui-tee-gate { 0%, 99.9% { --ui-tee-on: none; } 100% { --ui-tee-on: block; } }
+@keyframes ui-tee-s1 { 0% { opacity: 0; } 1.46%, 47.08% { opacity: 1; } 48.54%, 100% { opacity: 0; } }
+@keyframes ui-tee-s2 { 0%, 50% { opacity: 0; } 51.46%, 97.08% { opacity: 1; } 98.54%, 100% { opacity: 0; } }
+@keyframes ui-tee-in { 0%, 36.67% { opacity: 0; } 37.5%, 99% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes ui-tee-wait { 0%, 34.17% { opacity: 0; transform: rotate(0turn); } 34.67%, 36.92% { opacity: 1; } 37.5%, 100% { opacity: 0; transform: rotate(1turn); } }
+@keyframes ui-tee-turn { to { transform: rotate(1turn); } }
+@supports (transition-behavior: allow-discrete) {
+  .ui-tee .ui-tee-gate { --ui-tee-on: none; animation: ui-tee-gate 1s linear both paused; animation-delay: calc(var(--d, 1) * -1s); }
+}
+.ui-tee .ui-tee-loop { display: var(--ui-tee-on, block); }
+.ui-tee .ui-tee-s1, .ui-tee .ui-tee-s2 { animation: ui-tee-s1 24s linear infinite backwards; animation-delay: calc((1 - var(--d, 1)) * 1000000s); }
+.ui-tee .ui-tee-s2 { animation-name: ui-tee-s2; }
+.ui-tee .ui-tee-say span, .ui-tee .ui-tee-ran, .ui-tee .ui-tee-cal, .ui-tee .ui-tee-cal p, .ui-tee .ui-tee-cal i, .ui-tee .ui-tee-wait { animation: ui-tee-in 24s linear infinite backwards; animation-delay: calc(var(--t) - 9s + (1 - var(--d, 1)) * 1000000s); }
+.ui-tee .ui-tee-wait { animation-name: ui-tee-wait; }
+.ui-tee .ui-tee-busy { animation: ui-tee-turn 4s linear infinite; animation-delay: calc((1 - var(--d, 1)) * 1000000s); }
+.ui-tee:is(:root:has(.teardown.rm) *) * { --ui-tee-on: block; animation: none !important; }
+@media (prefers-reduced-motion: reduce) { .ui-tee * { --ui-tee-on: block; animation: none !important; } }
+</style>
+<div class="ui ui-tee">
+  <div class="ui-tee-head"><b>inbox</b><span>2%</span><svg class="i"><use href="#i-chevd"/></svg><svg class="i"><use href="#i-more"/></svg></div>
+  <div class="ui-tee-pills"><span>This device</span><span>Qwen4 35B A3B</span><span><svg viewBox="-160 -160 320 320"><path d="M148 64l-1-102-1-7-2-5-4-7-3-2-4-3-7-4-4-1-5 0-2-1-1-2-1-6-2-5-2-4-3-5-5-4-5-2-5-2-6-1-2 0-1-2 0-5-2-5-2-4-3-4-4-4-4-2-5-2-5-1-90 1-4 0-5 2-7 4-5 6-3 6-1 8-1 2-2 1-5 1-5 1-4 3-4 4-3 4-2 3-1 4 0 5-1 2-1 0-7 1-5 3-6 4-3 6-2 4 0 6 0 76 1 4 1 4 4 5 5 5 5 2 7 1 2 1 0 1 1 5 1 4 2 3 2 3 4 3 4 2 9 2 1 1 0 4 1 3 4 6 2 3 4 2 6 2 70 0 3-1 3-1 6-4 2-3 2-4 1-3 0-4 1-1 1-1 6-1 3-1 3-2 3-3 2-4 2-9 1 0 5-1 5-2 3-3 3-5 1-6 0-57-1-6-3-4-3-3-3-2-4-1-3 0-1-1-1-1-1-5-3-5-3-3-2-1-8-2-1-5-2-5-3-3-4-2-6-1-49 0-4 1-4 3-4 4-2 8-1 1-5 1-3 2-2 2-2 2-2 7-5 1-2 1-3 3-2 3-1 5 0 43 1 5 3 4 4 2 6 1 1 6 3 4 4 2 5 1 1 5 2 3 4 3 4 1a5 5 0 0 0 0 -10l-1-1-1-4-2-4-3-2-6-2-2-6-2-4-4-2-5-1-1-1 0-42 1-2 3 0 3-1 4-2 2-4 2-6 0-1 6-1 3-2 2-2 3-4 1-6 1-1 50 0 1 1 0 4 1 3 3 4 5 4 3 1 4 0 1 1 1 7 3 5 5 3 4 1 4 1 1 1 0 1 0 57-1 1-4 0-3 1-3 2-3 2-2 2-2 4-1 3-1 4-1 2-5 0-3 1-3 2-3 3-4 5-1 4 0 4-1 1-2 1-65-1-2-1 0-4-2-5-2-3-2-3-3-3-4-1-3-2-5 0-1-1-1-5-1-4-2-4-3-3-3-3-3-2-5-1-5-1-1-1-1-1 1-78 1-1 6 0 4-2 4-2 3-3 3-3 2-4 2-5 0-5 2-2 6-1 4-1 5-2 3-3 4-4 2-4 1-4 1-7 1-1 2-1 88 0 2 1 1 1 0 6 2 6 2 4 3 4 4 3 5 3 6 2 6 0 2 2 0 1 1 7 1 4 3 5 4 5 4 3 4 2 5 2 8 2 2 1 1 1-1 102a14 14 0 0 0 28 1z"/></svg>1</span><span>$12.40</span></div>
+  <div class="ui-tee-gate"><div class="ui-tee-loop">
+    <div class="ui-tee-s1">
+      <div class="ui-tee-you"><b>›</b><span>Can I end my lease early?</span></div>
+      <div class="card"><code><b>mail_read</b></code><code>ur://mail/sam@bitprecipice.ur.network</code><code>Marta · Your lease
+Either side may end it with
+60 days’ written notice.</code></div>
+      <div class="ui-tee-turn">
+        <i class="ui-tee-wait" style="--t:1s"></i>
+        <p class="ui-tee-say"><span style="--t:1s">Yes.</span> <span style="--t:1.43s">The</span> <span style="--t:1.53s">lease</span> <span style="--t:1.70s">Marta</span> <span style="--t:1.88s">sent</span> <span style="--t:1.99s">you</span> <span style="--t:2.08s">lets</span> <span style="--t:2.2s">you</span> <span style="--t:2.29s">leave</span> <span style="--t:2.4s">with</span> <span style="--t:2.49s">60</span> <span style="--t:2.59s">days’</span> <span style="--t:2.7s">written</span> <span style="--t:2.85s">notice,</span> <span style="--t:3.08s">and</span> <span style="--t:3.19s">after</span> <span style="--t:3.32s">the</span> <span style="--t:3.48s">first</span> <span style="--t:3.61s">year</span> <span style="--t:3.72s">there</span> <span style="--t:3.88s">is</span> <span style="--t:3.97s">no</span> <span style="--t:4.12s">fee.</span> <span style="--t:4.55s">Tell</span> <span style="--t:4.64s">me</span> <span style="--t:4.73s">your</span> <span style="--t:4.84s">move-out</span> <span style="--t:4.99s">date</span> <span style="--t:5.09s">and</span> <span style="--t:5.22s">I’ll</span> <span style="--t:5.35s">draft</span> <span style="--t:5.46s">the</span> <span style="--t:5.59s">email.</span></p>
+        <p class="ui-tee-ran" style="--t:6.29s"><b>Qwen4 35B A3B · <i class="pill">Privacy light</i></b> <b>this answer <span data-price="qwen4-35b-a3b:answer">$0.0003</span> · this run <span data-price="qwen4-35b-a3b:run">$0.0006</span></b></p>
+      </div>
+    </div>
+    <div class="ui-tee-s2">
+      <div class="ui-tee-you"><b>›</b><span>Add all upcoming events in my inbox to my calendar</span></div>
+      <div class="card"><code><b>mail_list</b></code><code>ur://mail/sam@bitprecipice.ur.network</code></div>
+      <div class="ui-tee-turn">
+        <i class="ui-tee-wait" style="--t:12.95s"></i>
+        <div class="card ui-tee-cal" style="--t:12.95s">
+          <div><code><b>calendar_add</b></code><i style="--t:15.2s">Approved</i></div>
+          <p style="--t:13s"><span>Dentist · Tue, Jan 12, 9:30</span><i style="--t:15.9s">Added</i></p>
+          <p style="--t:13.6s"><span>Dinner with Dana · Sat, Jan 16, 19:00</span><i style="--t:16.6s">Added</i></p>
+          <p style="--t:14.2s"><span>Flight to Lisbon · Fri, Mar 12, 8:05</span><i style="--t:17.3s">Added</i></p>
+        </div>
+      </div>
+      <div class="ui-tee-turn">
+        <i class="ui-tee-wait" style="--t:18.3s"></i>
+        <p class="ui-tee-say"><span style="--t:18.3s">All</span> <span style="--t:18.43s">three</span> <span style="--t:18.57s">are</span> <span style="--t:18.74s">on</span> <span style="--t:18.87s">your</span> <span style="--t:19s">calendar</span> <span style="--t:19.14s">now.</span></p>
+        <p class="ui-tee-ran" style="--t:19.84s"><b>Qwen4 35B A3B · <i class="pill">Privacy light</i></b> <b>this answer <span data-price="qwen4-35b-a3b:answer-2">$0.0004</span> · this run <span data-price="qwen4-35b-a3b:run-2">$0.0016</span></b></p>
+      </div>
+    </div>
+  </div></div>
+  <div class="ui-tee-reply"><span>Reply to inbox</span><svg class="i"><use href="#i-up"/></svg><svg class="i"><use href="#i-more"/></svg></div>
+  <div class="ui-tee-tabs">
+    <span><svg class="i"><use href="#i-globe"/></svg>Connect</span>
+    <span><svg viewBox="0 0 32 32" fill="currentColor" fill-rule="evenodd"><path fill-opacity=".8" d="M20.8638 12.3a3.45 3.45 0 1 0 6.9 0a3.45 3.45 0 1 0 -6.9 0ZM22.0368 12.3a2.277 2.277 0 1 0 4.554 0a2.277 2.277 0 1 0 -4.554 0ZM22.5198 12.3a0.6555 0.6555 0 1 0 1.311 0a0.6555 0.6555 0 1 0 -1.311 0ZM24.7968 12.3a0.6555 0.6555 0 1 0 1.311 0a0.6555 0.6555 0 1 0 -1.311 0ZM20.8638 21.9a3.45 3.45 0 1 0 6.9 0a3.45 3.45 0 1 0 -6.9 0ZM22.0368 21.9a2.277 2.277 0 1 0 4.554 0a2.277 2.277 0 1 0 -4.554 0ZM22.5198 21.9a0.6555 0.6555 0 1 0 1.311 0a0.6555 0.6555 0 1 0 -1.311 0ZM24.7968 21.9a0.6555 0.6555 0 1 0 1.311 0a0.6555 0.6555 0 1 0 -1.311 0ZM12.55 26.7a3.45 3.45 0 1 0 6.9 0a3.45 3.45 0 1 0 -6.9 0ZM13.723 26.7a2.277 2.277 0 1 0 4.554 0a2.277 2.277 0 1 0 -4.554 0ZM14.206 26.7a0.6555 0.6555 0 1 0 1.311 0a0.6555 0.6555 0 1 0 -1.311 0ZM16.483 26.7a0.6555 0.6555 0 1 0 1.311 0a0.6555 0.6555 0 1 0 -1.311 0ZM4.2362 21.9a3.45 3.45 0 1 0 6.9 0a3.45 3.45 0 1 0 -6.9 0ZM5.4092 21.9a2.277 2.277 0 1 0 4.554 0a2.277 2.277 0 1 0 -4.554 0ZM5.8922 21.9a0.6555 0.6555 0 1 0 1.311 0a0.6555 0.6555 0 1 0 -1.311 0ZM8.1692 21.9a0.6555 0.6555 0 1 0 1.311 0a0.6555 0.6555 0 1 0 -1.311 0ZM4.2362 12.3a3.45 3.45 0 1 0 6.9 0a3.45 3.45 0 1 0 -6.9 0ZM5.4092 12.3a2.277 2.277 0 1 0 4.554 0a2.277 2.277 0 1 0 -4.554 0ZM5.8922 12.3a0.6555 0.6555 0 1 0 1.311 0a0.6555 0.6555 0 1 0 -1.311 0ZM8.1692 12.3a0.6555 0.6555 0 1 0 1.311 0a0.6555 0.6555 0 1 0 -1.311 0Z"/><path d="M10.8 7.1a5.2 5.2 0 1 0 10.4 0a5.2 5.2 0 1 0 -10.4 0ZM13.192 6.58a0.884 0.884 0 1 0 1.768 0a0.884 0.884 0 1 0 -1.768 0ZM17.04 6.58a0.884 0.884 0 1 0 1.768 0a0.884 0.884 0 1 0 -1.768 0ZM18.5428 8.6392A3.146 3.146 0 0 1 13.4572 8.6392A0.442 0.442 0 0 1 14.1696 8.1192A2.262 2.262 0 0 0 17.8304 8.1192A0.442 0.442 0 0 1 18.5428 8.6392Z"/></svg>Burner</span>
+    <span><svg class="ui-tee-busy" viewBox="-200 -200 400 400"><path fill="#19151a" d="M-171 56l2 5 2 5 3 4 4 4 6 4 4 2 5 1 7 1 2 0 3 3 1 2 25-3-1-5-2-6-4-5-4-4-5-3-5-3-5-1-7-1-2-1-2-2-2-2zM-38 30l1 3 2 1 7 2 1 6 2 2 2 1 4 1 14 0 0-7-15 0-1-1 0-5-2-2-3-2-4-1-1-1z"/><path fill="#221b24" d="M-133 86l1 8 2 5 2 5 5 6 5 4 5 3 7 2 7 1 4-25-7-1-2-1-2-1-1-2 0-8-2-5zM-51 8l0 8 2 4 2 2 2 1 5 2 1 1 0 3 1 2 3 3 2 1 3-7-2-1 0-5-2-3-3-2-5-1-1 0 0-8z"/><path fill="#2c202e" d="M-102 120l4 0 3 3 1 2 0 7 25-5-1-7-1-6-3-5-4-5-5-4-6-3-5-2-7 0zM-51-15l0 28 8 0 0-28z"/><path fill="#352538" d="M-94 125l0 6 2 6 3 5 4 5 5 4 5 3 6 1 7 1 0-25-3 0-3-1-1-2 0-3zM-39-32l-2 1-3 0-2 1-2 2-2 2-1 4 0 11 8 0 0-11 1-1 4 0 2-1 2-2 2-2z"/><path fill="#3e2a42" d="M-67 156l30 0 0-25-27 0zM-27-45l-1 2-3 0-3 1-2 2-3 4 0 4-2 1 3 8 3-2 2-2 1-3 1-3 1-1 6-2 2-2 2-3z"/><path fill="#47304c" d="M-41 156l27 0 0-24-27-1zM-9-56l-9 0-4 1-2 2-1 2-1 2-1 4-1 1 3 8 3-1 2-3 1-2 1-4 1-1 1-1 7 0z"/><path fill="#503556" d="M-18 156l26-1 0-23-26 0zM10-56l-24 0 0 8 24 0z"/><path fill="#5a3a60" d="M3 155l26 0 0-23-26 0zM32-52l-3-3-4-1-19 0 0 8 17 0 2 1z"/><path fill="#63406a" d="M24 155l21 0 6-1-5-22-22 0zM42-42l-2-1-5-1-1-1 0-4-2-3-3-3-3-1-2 8 1 2 1 5 2 3 4 3 6 1z"/><path fill="#6c4574" d="M44 155l5 0 5-1 4-2 4-3 4-3 3-5 3-4 1-4-23-6 0 2-2 2-2 1-2 0zM52-30l-2 0-2-1-1-5-3-4-3-3-5 0 0 9 1 0 1 1 1 5 3 4 4 3 5 1z"/><path fill="#754a7e" d="M71 138l2-6 1-8 2-3-14-18-5 4-3 6-2 6-1 7-1 2zM62-8l0-11-1-5-2-2-3-2-3-1-3-1-4 9 5 1 2 1 0 11z"/><path fill="#7e5088" d="M75 122l3-2 7-1 6-2-9-21-8 1-6 2-6 4-5 4zM62 11l0-24-9 0 0 24z"/><path fill="#885591" d="M84 119l4-1 5-2 3-2 4-3 3-4 3-5 1-4 1-5-23-2 0 2-1 2-2 1-1 0zM58 35l3-4 1-4 0-20-9 0 0 19-1 1z"/><path fill="#915a9b" d="M107 99l1-10 2-2 1-1-10-21-6 5-3 3-3 4-3 7-1 8zM47 45l1-5 1-1 1-1 5-1 3-2 3-3 1-4-9-2-2 2-5 1-4 3-3 4-1 5z"/><path fill="#9a5fa5" d="M110 86l2-1 5 0 5-1 4-2 4-3-13-17-2 1-7 0-5 1-4 3-4 3zM33 56l0-1 1-2 7-1 4-3 2-4 1-5-10-2 0 3-1 1-6 2-3 1-2 2-2 4-1 5z"/><path fill="#a365af" d="M124 83l4-2 3-2 4-4 2-4 2-4 1-4 1-9-22 0-1 5-1 2-2 1zM9 69l12 0 5-2 3-2 2-3 1-3 1-4-9-5-1 3-1 4-1 1-1 1-11 0z"/><path fill="#ad6ab9" d="M141 57l0-24-22 0 0 24zM-14 69l28 0 0-10-28-1z"/><path fill="#b66fc3" d="M141 37l0-25-22 0 0 25zM-42 58l1 3 2 3 3 3 3 1 4 1 19 0 0-11-19 0-1 0-1-2z"/><path fill="#bf75cd" d="M141 17l-1-27-21 0 0 27zM-59 39l1 4 1 2 2 4 5 3 6 1 2 1 1 6 2 5 9-8-2-7-3-4-3-2-2-1-6-1-1-1 0-2z"/><path fill="#c87ad7" d="M140-5l0-28-21 0 0 28zM-76 19l0 6 2 5 2 2 3 2 3 2 5 0 1 1 1 2 1 4 1 3 10-5-1-6-2-5-3-2-3-2-3-1-3 0-2-1-1-2 0-3z"/><path fill="#d17fe1" d="M140-28l0-14-2-8-1-4-4-4-3-3-4-3-10 19 2 2 1 2 0 13zM-77-16l1 40 11-2 0-38z"/><path fill="#db84eb" d="M131-60l-4-3-4-2-4-1-8-1-2-2-1-2-21 1 1 5 2 4 3 5 3 4 4 3 4 1 4 2 7 0 2 2zM-59-49l0 2-2 0-5 1-4 2-3 3-2 3-2 6 0 20 12 0 1-21 1-1 4 0 3-1 4-3 4-4 1-5z"/><path fill="#e48af5" d="M108-70l-1-7-1-4-2-5-4-4-4-4-4-2-5-1-6-1-2-1-1-1-17 11 3 5 6 4 6 2 7 1 3 1 1 3 1 6 1 5zM-8-85l-18 1-3 0-4 2-3 3-2 3-2 4 0 5-1 1-2 1-4 0-4 2-2 2-3 2-2 5-1 6 10 7 2-4 1-5 0-1 2-1 3-1 4-1 5-3 3-5 1-3 1-4 1-2 2-1 16 0z"/><path fill="#ed8fff" d="M79-99l-2-2 0-6-1-4-2-3-2-3-3-4-3-2-4-2-4-2-6 0-47 0-42 0-5 1-3 1-4 2-3 3-3 3-3 4-1 3-1 4 0 5-2 2-2 1-5 1-4 1-4 2-3 2-4 4-2 5-2 5 0 5-1 2-2 1-5 1-4 1-6 3-3 3-2 3-2 4-1 3-1 5 1 81 1 7 2 3 2 3 4 3 3 2 4 2 7 1 2 1 1 2 0 4 1 4 4 6 4 4 3 2 4 1 6 1 2 1 1 2 0 4 1 3 3 5 4 4 5 3 3 1 4 1 75-1 4 0 3-2 3-2 3-3 3-5 1-3 0-5 2-3 1 0 4-1 4-1 4-2 3-3 2-3 2-3 1-3 0-4 1-2 2-1 6-1 4-2 4-3 3-5 1-4 1-3 0-66-1-3-2-6-2-3-3-2-4-2-7-2-2-1-1-1-1-5-1-3-1-3-3-3-5-3-3-1-4 0-2-1-1-2 0-5-2-3-2-4-4-3-3-1-5-1-47 0 0 13 46 1 2 0 2 2 0 4 1 3 3 5 3 3 3 1 4 1 3 1 2 0 1 2 0 5 2 3 3 5 3 3 3 1 8 2 2 1 0 1 0 66 0 2-2 2-5 0-4 2-5 3-3 3-2 3-1 4 0 4-1 2-2 1-4 1-4 1-3 2-3 2-3 3-2 3-1 3-1 7-1 1-2 1-72 0-2-1-1-1-1-1-1-5-1-4-1-3-3-4-4-2-3-2-4-1-5-1-2-2-1-1-1-5-1-4-2-4-3-3-3-3-3-2-4-1-6-1-2-1-1-3 0-81 1-2 2-1 6-1 4-1 4-2 4-3 2-3 2-4 2-4 0-6 2-3 2-1 5 0 5-1 3-2 4-4 4-4 2-3 1-5 1-7 2-2 2 0 90 0 2 1 1 2 1 7 2 6 3 4 4 4z"/></svg>Bot</span>
+    <span><svg class="i"><use href="#i-chat"/></svg>Support</span>
+    <span><svg class="i"><use href="#i-user"/></svg>Account</span>
+  </div>
+</div>

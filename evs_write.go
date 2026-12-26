@@ -348,6 +348,14 @@ func (self *EvsRepo) writePaths(ctx context.Context, args *EvsWritePathsArgs, ex
 	return result, nil
 }
 
+// Whether err ended a write that the ref's other writers overtook each time it was planned: an index file or a parent
+// directory moved under every plan, and none of the paths the write names. Nothing of it was taken and nothing refused,
+// so a caller that can't go on without the write makes it once more.
+func evsWriteOvertaken(err error) bool {
+	var conflict *EvsPathConflictError
+	return errors.Is(err, errEvsIndexMoved) || errors.As(err, &conflict) && len(conflict.Paths) == 0
+}
+
 // evs's 409 PATH_CONFLICT to a push of plan, as an *EvsPathConflictError naming the writes whose token paths it
 // names, in the writes' order; any other error, and the planner's own conflict, as it is.
 func evsWrittenConflict(err error, writes []*EvsPathWrite, plan *EvsWritePlan) error {

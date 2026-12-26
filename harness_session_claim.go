@@ -166,12 +166,12 @@ func (self *sessionClaimVault) moved() <-chan struct{} {
 	return self.holderMoved()
 }
 
-// What a read or a write that failed with err says of the claim. Any answer counts, a refusal too, but a read that the
+// What a read or a write that failed with err says of the claim. Any answer counts, a refusal too, but one that the
 // vault's other writers overtook each time says nothing of the claim, whichever device holds the store. Another device's
 // silence can last, so a lease outlives it. A store URnetwork hosts and one this device holds are answerable at once, so
 // their silence is asked again within the lease's term and never past it.
 func (self *sessionClaimVault) failure(ctx context.Context, endpoint *evsHttpEndpoint, err error) error {
-	if ctx.Err() == nil && evsReadOvertaken(err) {
+	if evsWriteOvertaken(err) || ctx.Err() == nil && evsReadOvertaken(err) {
 		return errSessionClaimUnanswered
 	}
 	if ctx.Err() == nil && !harnessStoreAway(err) {
@@ -234,10 +234,18 @@ func (self *sessionClaimVault) write(ctx context.Context, claim sessionClaim, ve
 	if self.repo.Client().Format2Admitted() {
 		versioning = EvsVersioningOff
 	}
-	result, err := self.repo.WritePaths(ctx, &EvsWritePathsArgs{Writes: []*EvsPathWrite{{
-		Path: self.path(claim.RunId), Content: bytes.NewReader(data), IfVersion: &version,
-		Options: &EvsWriteOptions{Versioning: versioning},
-	}}})
+	var result *EvsWritePathsResult
+	for {
+		result, err = self.repo.WritePaths(ctx, &EvsWritePathsArgs{Writes: []*EvsPathWrite{{
+			Path: self.path(claim.RunId), Content: bytes.NewReader(data), IfVersion: &version,
+			Options: &EvsWriteOptions{Versioning: versioning},
+		}}})
+		// where many agents work in one vault at once, their writes can overtake every plan one write makes: the claim
+		// asks again for as long as it has
+		if !evsWriteOvertaken(err) || ctx.Err() != nil || !self.current(true) {
+			break
+		}
+	}
 	if !self.current(true) {
 		return 0, ErrSessionClaimUnavailable
 	}

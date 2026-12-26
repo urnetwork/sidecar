@@ -1,0 +1,31 @@
+<style>
+.ui-tls .ui-tls-facts { padding-top: 7px; padding-bottom: 7px; }
+.ui-tls .row .e .go { font-size: 15px; }
+.ui-tls .ui-tls-pub { display: block; padding: 14px 0 15px; }
+.ui-tls .ui-tls-name { font-size: 16px; line-height: 1.25; overflow-wrap: anywhere; }
+.ui-tls .ui-tls-to { display: flex; justify-content: space-between; align-items: baseline; font-size: 16px; line-height: 1.25; color: #989898; margin-top: 3px; }
+.ui-tls .ui-tls-to .go { font-size: 15px; }
+.ui-tls .ui-tls-hint { font-size: 14px; line-height: 1.4; color: #989898; margin-top: 10px; }
+.ui-tls .ui-tls-hint span { white-space: nowrap; }
+.ui-tls .ui-tls-hint b { font-weight: 400; color: #f8f8f8; white-space: nowrap; }
+</style>
+<div class="ui ui-tls">
+  <div class="bar"><svg class="i"><use href="#i-back"/></svg><b>home-server</b><span></span></div>
+  <div class="card ui-tls-facts">
+    <div class="kv"><span>Device</span><span>Your other device</span></div>
+    <div class="kv"><span>Address</span><span>100.72.0.5</span></div>
+  </div>
+  <div class="sec">Public names</div>
+  <div class="card">
+    <div class="row ui-tls-pub">
+      <div class="ui-tls-name">https://blog.bitprecipice.ur.network</div>
+      <div class="ui-tls-to"><span>→ :8080</span><span class="go">Open</span></div>
+      <div class="ui-tls-hint"><span>Anyone on the internet</span> · <b>the key stays on this device</b></div>
+    </div>
+  </div>
+  <div class="sec">Services</div>
+  <div class="card">
+    <div class="row"><div class="m"><div class="t">100.72.0.5:8080</div><div class="s">Reachable · TCP · Blog</div></div><div class="e"><span class="go">Copy</span></div></div>
+    <div class="row"><div class="m"><div class="t">100.72.0.5:5000</div><div class="s">Reachable · TCP · Notes</div></div><div class="e"><span class="go">Copy</span></div></div>
+  </div>
+</div>
