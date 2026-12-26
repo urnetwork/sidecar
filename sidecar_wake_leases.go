@@ -1,4 +1,4 @@
-//go:build !ios_extension
+//go:build !ios_extension && !sidecar_http
 
 // What wakes a phone whose app is closed (§18.7, §16.6's phone row, §15.4; owner decisions 88, 573): evs hints a client
 // about a repo only while a lease of it stands, and a closed app has none but those it left. An app host calls
