@@ -279,6 +279,64 @@ func TestJjRunConflict(t *testing.T) {
 	}
 }
 
+// A part of a change that others stand on goes into one before it: every change after that stands once, on the new
+// version of what it stood on.
+func TestJjRunSquashMovesWhatComesAfterOnce(t *testing.T) {
+	repository := newJjRunTest(t)
+	for _, name := range []string{"first", "second", "third", "fourth"} {
+		repository.write(name+".txt", name+"\n")
+		if name == "third" {
+			repository.write("part.txt", "for the first\n")
+		}
+		repository.must("commit", "-m", name)
+	}
+	repository.must("squash", "--from", "@--", "--into", "@----", "-u", "part.txt")
+	count, expected := 0, []string{"fourth", "third", "second", "first"}
+	for commit := repository.commit(repository.current().parents[0]); ; commit = repository.commit(commit.parents[0]) {
+		if commit.subject() != expected[count] {
+			t.Fatalf("change %d before the current one is %q", count+1, commit.subject())
+		}
+		if count += 1; count == len(expected) {
+			break
+		}
+	}
+	logged := repository.must("log", "-r", "all()")
+	for _, name := range expected {
+		if strings.Count(logged, name) != 1 {
+			t.Fatalf("%s stands %d times:\n%s", name, strings.Count(logged, name), logged)
+		}
+	}
+	if shown := repository.must("diff", "--name-only", "-r", "@----"); strings.TrimSpace(shown) != "first.txt\npart.txt" {
+		t.Fatalf("the first change has %q", shown)
+	}
+}
+
+// A commit whose every child is put elsewhere stays, where it stands or where it goes.
+func TestJjRunRebaseKeepsACommitWithoutChildren(t *testing.T) {
+	repository := newJjRunTest(t)
+	for _, name := range []string{"first", "second", "third"} {
+		repository.write(name+".txt", name+"\n")
+		repository.must("commit", "-m", name)
+	}
+	third := repository.commit(repository.current().parents[0])
+	second := repository.commit(third.parents[0])
+	first := repository.commit(second.parents[0])
+	repository.must("rebase", "-r", second.change[:12], "-d", first.change[:12])
+	logged := repository.must("log", "-r", "all()")
+	for _, name := range []string{"first", "second", "third"} {
+		if !strings.Contains(logged, name) {
+			t.Fatalf("%s is gone:\n%s", name, logged)
+		}
+	}
+	if moved := repository.commit(repository.current().parents[0]); moved.change != third.change || moved.parents[0] != first.oid {
+		t.Fatalf("what came after stands on %v", moved.parents)
+	}
+	repository.must("rebase", "-s", third.change[:12], "-d", "root()")
+	if logged := repository.must("log", "-r", "all()"); !strings.Contains(logged, "first") || !strings.Contains(logged, "second") {
+		t.Fatalf("what is left without a child is gone:\n%s", logged)
+	}
+}
+
 // Bookmarks are git's branches, move forward alone unless told otherwise, and follow a change that is written again.
 func TestJjRunBookmarks(t *testing.T) {
 	repository := newJjRunTest(t)

@@ -381,7 +381,8 @@ func (self *jjCommand) rebase(ctx context.Context, parents map[EvsGitOid][]EvsGi
 		if !given {
 			wanted = commit.parents
 		}
-		for _, parent := range wanted {
+		// a parent that was replaced goes first too, as what stands in its place may itself move
+		for _, parent := range slices.Concat(wanted, self.nowAll(wanted)) {
 			if err := visit(parent); err != nil {
 				return err
 			}
