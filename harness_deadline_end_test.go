@@ -203,6 +203,10 @@ func TestHarnessDeadlineOfAnItemLeavesItsRunsRetry(t *testing.T) {
 		RetryAtMs: world.clock.Now().Add(DefaultHarnessSettings().RetryMaxWait).UnixMilli()}}, harnessTextCall("The next letter is answered."))
 	harnessPromptIdle(t, agent, "Go on with the letters.")
 	run.waits(t, "K-7")
+	// what would end the wait early is set before the wait is told, and nothing is: not the item's own time either
+	if limits := agent.testLimits(); len(limits) != 0 {
+		t.Fatalf("the run's retry would end at %v", limits)
+	}
 	// past the item's own time and its grace
 	world.clock.Advance(13 * time.Minute)
 	if view := world.harness.RunWaits(agent.run.Id()); len(view.Open) != 1 || view.Open[0].Row != "K-7" {
