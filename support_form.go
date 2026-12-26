@@ -214,6 +214,18 @@ func supportFileType(file *SupportFile, maxByteCount int64) (uint32, error) {
 	return 0, supportRefused(SupportRefusalFileRefused)
 }
 
+// Checks the file at index of a message as Send checks one whose bytes it is given: an app's first answer as the person
+// adds it, where the app has no disk to name it by (SupportCheckFileSource).
+func SupportCheckFile(file *SupportFile, index int, settings *SupportSettings) error {
+	if index < 0 || settings.FileMaxCount <= index {
+		return supportFileRefused(index)
+	}
+	if _, err := supportFileType(file, settings.FileMaxByteCount); err != nil {
+		return supportFileRefused(index)
+	}
+	return nil
+}
+
 // The signatures that name a file's type by its first bytes (§28.7's PNG and JPEG).
 var (
 	supportPngSignature  = []byte("\x89PNG\r\n\x1a\n")
