@@ -528,7 +528,13 @@ func (self *testMemberVaultWorld) lookForChat(running *sidecar.Sidecar, runId si
 	}
 	for i, node := range page.Nodes {
 		if node.Invalid != "" || !strings.Contains(string(node.Item), texts[i]) {
-			return fmt.Errorf("node %d: %s %q", i, node.Item, node.Invalid)
+			held := map[string][]uint64{}
+			for name, instance := range self.instances {
+				if record, err := instance.Sidecar(self.networkId).Record(); err == nil {
+					held[name], _ = record.HeldBodies(vaultId)
+				}
+			}
+			return fmt.Errorf("node %d of vault %s at %d, %s, its body held at %v: %s %q", i, vaultId, node.Seq, node.State, held, node.Item, node.Invalid)
 		}
 	}
 	return nil
