@@ -24,11 +24,13 @@ type testFileShares struct {
 	*testShareFixture
 	own   string
 	files *SidecarFileShares
+	// each share that has ended, once nothing of it is left
+	ended chan string
 }
 
 func newTestFileShares(t *testing.T) *testFileShares {
 	t.Helper()
-	fixture := &testFileShares{testShareFixture: newTestShareFixture(t)}
+	fixture := &testFileShares{testShareFixture: newTestShareFixture(t), ended: make(chan string, 64)}
 	fixture.own = filepath.Join(fixture.directory, "own")
 	fixture.open()
 	return fixture
@@ -40,6 +42,7 @@ func (self *testFileShares) open() {
 	self.t.Cleanup(cancel)
 	self.files = newSidecarFileShares(ctx, testNetworkId, self.backend, self.own, self.clock, NewNoopLogger())
 	self.files.shares.dialerSidecarId = self.net.dialerSidecarId
+	self.files.shares.ended = func(token string) { self.ended <- token }
 	self.shares = self.files.shares
 }
 
@@ -66,13 +69,14 @@ func testPathGone(path string) bool {
 	return errors.Is(err, os.ErrNotExist)
 }
 
-// Waits for path to go, which the end of a share does on its own goroutine.
-func testAwaitPathGone(t *testing.T, path string) {
-	t.Helper()
-	for deadline := time.Now().Add(30 * time.Second); !testPathGone(path); time.Sleep(time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatalf("%s stays", filepath.Base(path))
-		}
+// Waits for the end of share, which comes on a goroutine of its own, and holds it to have taken the copy.
+func (self *testFileShares) awaitEnd(share *SidecarFileShare) {
+	self.t.Helper()
+	if token := testSocketAwait(self.t, self.ended, "end of the share"); token != share.Token {
+		self.t.Fatal("another share ended")
+	}
+	if !testPathGone(filepath.Join(self.own, share.Token)) {
+		self.t.Error("the copy stays after the end")
 	}
 }
 
@@ -112,7 +116,7 @@ func TestFileShareHasItsCopyUntilItEnds(t *testing.T) {
 		t.Errorf("progress ended at %d of %d", last, size)
 	}
 	// its only use is done, which ends it and deletes the file
-	testAwaitPathGone(t, filepath.Join(fixture.own, share.Token))
+	fixture.awaitEnd(share)
 	fixture.checkPicked(picked, "after the last use")
 }
 
@@ -135,7 +139,7 @@ func TestFileShareExpiryDeletesItsCopy(t *testing.T) {
 	fixture := newTestFileShares(t)
 	share, picked := fixture.add("notes.txt", 0)
 	fixture.clock.advance(time.Hour)
-	testAwaitPathGone(t, filepath.Join(fixture.own, share.Token))
+	fixture.awaitEnd(share)
 	fixture.checkPicked(picked, "after the expiry")
 }
 
@@ -291,10 +295,11 @@ func TestFileShareCloseEndsACopyThatIsMade(t *testing.T) {
 	fixture.checkPicked(picked, "after the close")
 
 	fixture.open()
-	entered, leave := make(chan struct{}), make(chan struct{})
-	fixture.files.shares.copying = func() {
+	// the copy goes on only once the close has begun
+	entered, shares := make(chan struct{}), fixture.files.shares
+	shares.copying = func() {
 		close(entered)
-		<-leave
+		<-shares.ctx.Done()
 	}
 	added := make(chan error, 1)
 	go func() {
@@ -302,23 +307,18 @@ func TestFileShareCloseEndsACopyThatIsMade(t *testing.T) {
 		added <- err
 	}()
 	testSocketAwait(t, entered, "the copy to begin")
-	closed := make(chan struct{})
+	closed := make(chan int, 1)
 	go func() {
-		defer close(closed)
 		fixture.files.Close()
+		// at once, as an erase would find it
+		entries, _ := os.ReadDir(fixture.own)
+		closed <- len(entries)
 	}()
-	select {
-	case <-closed:
-		t.Error("the close did not wait for the copy")
-	case <-time.After(50 * time.Millisecond):
+	if copies := testSocketAwait(t, closed, "end of the close"); copies != 0 {
+		t.Errorf("%d copies stay after the close", copies)
 	}
-	close(leave)
-	testSocketAwait(t, closed, "the close")
-	if err := <-added; !errors.Is(err, context.Canceled) {
+	if err := testSocketAwait(t, added, "end of the add"); !errors.Is(err, context.Canceled) {
 		t.Errorf("the add that was cut off: %v", err)
-	}
-	if entries, _ := os.ReadDir(fixture.own); len(entries) != 0 {
-		t.Errorf("%d copies stay after the close", len(entries))
 	}
 	fixture.checkPicked(picked, "after a copy that was cut off")
 }
@@ -344,25 +344,31 @@ func TestFileShareGetRefusesAnotherNetwork(t *testing.T) {
 func TestFileSharesWaitWithNoShare(t *testing.T) {
 	fixture := newTestFileShares(t)
 	interval := fixture.shares.settings.ResumeInterval
+	// with no room in it an add is taken only where run waits for one, and run arms no timer on its way there
+	fixture.shares.added = make(chan struct{})
+	awaitsAnAdd := func(when string) {
+		t.Helper()
+		select {
+		case fixture.shares.added <- struct{}{}:
+		case <-time.After(testSocketAwaitTimeout):
+			t.Fatalf("run waits for no add %s", when)
+		}
+		fixture.clock.awaitArmed(t, interval)
+	}
 	fixture.clock.flushArmed()
 	go fixture.shares.run()
-	select {
-	case wait := <-fixture.clock.armed:
-		t.Fatalf("no share yet, and a wait of %s", wait)
-	case <-time.After(100 * time.Millisecond):
-	}
+	awaitsAnAdd("before the first share")
+
 	share, _ := fixture.add("notes.txt", 0)
-	fixture.clock.awaitArmed(t, interval)
+	for range 2 {
+		fixture.clock.advance(interval)
+		fixture.clock.awaitArmed(t, interval)
+	}
 	if err := fixture.files.Remove(share.Token); err != nil {
 		t.Fatal(err)
 	}
-	fixture.clock.flushArmed()
 	fixture.clock.advance(interval)
-	select {
-	case wait := <-fixture.clock.armed:
-		t.Errorf("no share any more, and a wait of %s", wait)
-	case <-time.After(100 * time.Millisecond):
-	}
+	awaitsAnAdd("after the last one ended")
 }
 
 func TestShareFileName(t *testing.T) {
