@@ -71,7 +71,7 @@ const urKeyStoreDirectoryName = "keystore"
 func init() {
 	registerUrCommand(&urCommand{
 		name:    "daemon",
-		usage:   "  ur daemon [--auto-spawned | --unit] [--allow-older] [--app-ur=<path>] [--ephemeral] [--port=<port>] [--listen=<ip>...] [--mcp-evs-read-extension=<name>] [--cloud-boot=<cloud>]",
+		usage:   "  ur daemon [--auto-spawned | --unit] [--app-started] [--allow-older] [--app-ur=<path>] [--ephemeral] [--port=<port>] [--listen=<ip>...] [--mcp-evs-read-extension=<name>] [--cloud-boot=<cloud>]",
 		summary: "run the instance's daemon in the foreground",
 		run:     runUrDaemon,
 	})
@@ -306,6 +306,9 @@ type urDaemonNetwork struct {
 	inApp bool
 	// daemon.end was called (cmd_install_daemon.go)
 	endedForGood atomic.Bool
+	// the URnetwork app started this daemon (--app-started), and its erase was asked for (app_daemon_left.go)
+	appStarted   bool
+	erasesLeft   atomic.Bool
 	supportLog   sidecar.SupportLogWriter
 	log          sidecar.Logger
 	instance     *sidecar.SidecarInstance
@@ -1120,6 +1123,9 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 			return
 		}
 		cli.inApp.waitForLate()
+		if network != nil && network.erasesLeft.Load() {
+			runErr = errors.Join(runErr, daemon.EraseInstanceLeft(context.WithoutCancel(ctx), cli.instance, sidecar.SidecarActConfirmed))
+		}
 		if cli.beforeDaemonUnlock != nil {
 			cli.beforeDaemonUnlock(stateDirectory)
 		}
@@ -1127,6 +1133,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	}()
 	autoSpawned, _ := options.Bool("--auto-spawned")
 	unit, _ := options.Bool("--unit")
+	appStarted, _ := options.Bool("--app-started")
 	appUr, _ := options.String("--app-ur")
 	if appUr != "" {
 		if !filepath.IsAbs(appUr) {
@@ -1328,7 +1335,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		localInference = startUrLocalInference(ctx, stateDirectory, settings, daemon, log)
 		defer localInference.close()
 	}
-	network = &urDaemonNetwork{inApp: cli.inApp != nil, supportLog: settings.SupportLog, log: log, instance: instance, keyStore: keyStore, daemon: daemon, stop: closeSidecar, tlsSettings: urDesktopTlsSettings(),
+	network = &urDaemonNetwork{inApp: cli.inApp != nil, appStarted: appStarted && autoSpawned && !ephemeral, supportLog: settings.SupportLog, log: log, instance: instance, keyStore: keyStore, daemon: daemon, stop: closeSidecar, tlsSettings: urDesktopTlsSettings(),
 		dnsWatchSettings: sidecar.DefaultDnsWatchComponentSettings(), localInference: localInference, tuning: tunes}
 	if settings.Search.RemoteServe {
 		network.searchBudget, err = sidecar.NewSidecarRemoteBudget(settings.Search, settings.Clock)
