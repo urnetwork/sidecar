@@ -77,6 +77,45 @@ func TestABrowsersApprovalIsSpentFromTheKeyOriginAlone(t *testing.T) {
 	}
 }
 
+// A passkey that the member's phone registered and that their browser has too, as one that syncs: beside what the browser
+// signs it counts from the key origin alone, and beside what the phone signs as before. The log takes from a browser no key
+// that another device registered, wherever it was touched.
+func TestAPhonesPasskeyInABrowserCountsFromTheKeyOriginAlone(t *testing.T) {
+	net := newTestSpendNet(t)
+	browser := net.device("spend member browser", net.member)
+	net.admitDevice(net.laptop, browser, configCapabilityBrowser)
+	synced := newTestPresenceKey(t, "synced", bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256)
+	net.registerPresenceKey(net.phone, synced)
+	net.registerPresenceKey(browser, newTestPresenceKey(t, "the browser's own", bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256))
+
+	action := testSpendDnsAction(t, "192.0.2.16")
+	state, input := net.spendState(false), net.input(action, net.laptop.sidecarId)
+	body := testSpendDecisionBody(action, NewId(), net.member, protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE, net.laptop.sidecarId,
+		net.log.State().Pin(), net.timeMs+testConfigHourMs)
+	for _, place := range testAskedPlaces() {
+		for _, c := range []struct {
+			name   string
+			device testConfigDevice
+			counts bool
+		}{{"in the browser", browser, place.inBrowser}, {"on the phone", net.phone, place.countersigns}} {
+			want := SpendRefusalSignature
+			if c.counts {
+				want = ""
+			}
+			signed := testSpendSignedByPresenceAsked(t, place.assertion, c.device, synced, body)
+			testSpendExpect(t, c.name+" at "+place.name, Spendable(testSpendParse(t, signed), input, state, nil), want)
+		}
+	}
+	for _, place := range testAskedPlaces() {
+		admit := net.sign(browser, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.admission(net.device("next "+place.name, net.member), nil, false, 0, 0))
+		act := []*testPresenceActStatement{testConfigActStatement(t, admit)}
+		synced.countersign(t, place.assertion, browser.sidecarId.Bytes(), act)
+		if verdict := net.pushSigned(act[0].signed); !errors.Is(verdict.Refusal, ErrConfigPresence) {
+			t.Errorf("the log takes the phone's key from the browser at %s: %v", place.name, verdict.Refusal)
+		}
+	}
+}
+
 // A device signs nothing that the log would refuse: its own check holds a browser to the key origin before it posts.
 func TestABrowserSignsNothingTouchedOnUrIosPage(t *testing.T) {
 	for _, isBrowser := range []bool{true, false} {
