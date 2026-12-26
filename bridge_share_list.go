@@ -115,6 +115,8 @@ type BridgeShareList struct {
 	Unread bool `json:"unread,omitempty"`
 	// More stand than api listed.
 	Cut bool `json:"cut,omitempty"`
+	// Why this device's person can't share now, a BridgeSharesBlocked* value, "" where they can.
+	Blocked string `json:"blocked,omitempty"`
 }
 
 // How soon before its signer's end a share taken says that it needs its device: three days, below which the renewer has
@@ -128,7 +130,8 @@ func (self *BridgeFiler) ListShares(ctx context.Context) (*BridgeShareList, erro
 		return nil, err
 	}
 	reader := &bridgeShareListReader{
-		filer: self, view: view, networkId: view.state.NetworkId(), now: self.clock.Now(), listed: map[Id]*BridgeShareListed{}, list: &BridgeShareList{},
+		filer: self, view: view, networkId: view.state.NetworkId(), now: self.clock.Now(), listed: map[Id]*BridgeShareListed{},
+		list: &BridgeShareList{Blocked: self.shareBlocked(view)},
 	}
 	if args := self.args.Share; args != nil {
 		reader.keys = args.Keys

@@ -12,6 +12,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net"
+	"net/http"
 	"slices"
 	"strconv"
 	"strings"
@@ -22,6 +24,9 @@ import (
 
 // Text that is no invite's code.
 var ErrBridgeShareCode = errors.New("not an invite's code")
+
+// The code of an invite that this network made itself.
+var ErrBridgeShareOwnInvite = errors.New("the invite is this network's own")
 
 // The format values of what ur shows of a share: the preview digest's domain, and the hex digits of each group of a
 // ShareKey's fingerprint.
@@ -153,4 +158,93 @@ func bridgeSharePortsText(ports *bridge.BridgePortRange) string {
 		text += "-" + strconv.FormatUint(uint64(ports.GetLast()), 10)
 	}
 	return text
+}
+
+// Why a share act was refused, for what an app tells the person. Wire values (DaemonRpcErrorData.Reason).
+const (
+	BridgeShareRefusedChanged    = "share_changed"
+	BridgeShareRefusedNoCode     = "share_no_code"
+	BridgeShareRefusedOwn        = "share_own"
+	BridgeShareRefusedNoRoom     = "share_no_room"
+	BridgeShareRefusedTooLarge   = "share_too_large"
+	BridgeShareRefusedPlan       = "share_plan"
+	BridgeShareRefusedStanding   = "share_standing"
+	BridgeShareRefusedNotAllowed = "share_not_allowed"
+	BridgeShareRefusedOffline    = "share_offline"
+)
+
+// Why err refused a share act, a BridgeShareRefused* value: nothing was done. "" for one that leaves open what was done,
+// and for an error that no filing of Bridge's gives. Any other filing of Bridge's that was refused reads as a share's.
+func BridgeShareRefusalReason(err error) string {
+	refusal, refused := (*BridgeShareRefusal)(nil), (*SidecarApiError)(nil)
+	switch {
+	case err == nil || errors.Is(err, ErrBridgeFileUncertain):
+		return ""
+	case errors.As(err, &refusal):
+		if bridgeShareRefusedReason(refusal) == BridgeShareReasonTooLarge {
+			return BridgeShareRefusedTooLarge
+		}
+		return BridgeShareRefusedNoRoom
+	case errors.Is(err, ErrBridgeShareTableMismatch):
+		return BridgeShareRefusedChanged
+	case errors.Is(err, ErrBridgeShareOwnInvite):
+		return BridgeShareRefusedOwn
+	case errors.Is(err, ErrBridgeShareCode), errors.Is(err, ErrBridgeShareSeal):
+		// a table that the code doesn't open is no invite of the code's
+		return BridgeShareRefusedNoCode
+	case !errors.Is(err, ErrBridgeFileRefused):
+		return ""
+	case !errors.As(err, &refused):
+		var unanswered net.Error
+		if errors.As(err, &unanswered) {
+			return BridgeShareRefusedOffline
+		}
+		return BridgeShareRefusedNotAllowed
+	case refused.Code == bridgeShareApiCodePlan:
+		return BridgeShareRefusedPlan
+	case refused.Code == bridgeShareApiCodeStanding:
+		return BridgeShareRefusedStanding
+	case refused.Status == http.StatusForbidden:
+		// api holds an admin's device to nothing else here
+		return BridgeShareRefusedPlan
+	case refused.Status == http.StatusNotFound && refused.Route == bridgeShareAcceptRoute:
+		return BridgeShareRefusedNoCode
+	case refused.Status == http.StatusConflict:
+		return BridgeShareRefusedChanged
+	case http.StatusInternalServerError <= refused.Status:
+		return BridgeShareRefusedOffline
+	}
+	return BridgeShareRefusedNotAllowed
+}
+
+// Api's codes of a refusal, where it gives one, and the route of a look and a claim.
+const (
+	bridgeShareApiCodePlan     = "share_plan"
+	bridgeShareApiCodeStanding = "share_standing"
+	bridgeShareAcceptRoute     = "POST /acl/accept-invite"
+)
+
+// Why this device's person can't share with other networks now (BridgeShareList.Blocked), "" where they can.
+const (
+	BridgeSharesBlockedNotAdmin = "not_admin"
+	BridgeSharesBlockedDevice   = "device"
+	BridgeSharesBlockedPlan     = "plan"
+)
+
+// The plan's limit that lets a network share with others (§20.4).
+const bridgeShareLimitKey = "acl_network_shares"
+
+// Why this device's person can't share with other networks, a BridgeSharesBlocked* value.
+func (self *BridgeFiler) shareBlocked(view *bridgeFileView) string {
+	args := self.args.Share
+	switch {
+	case args == nil || args.Keys == nil || self.confirmedHeadWriter() == nil:
+		return BridgeSharesBlockedDevice
+	case !view.signerAdmin():
+		return BridgeSharesBlockedNotAdmin
+	}
+	if limits, ok := self.args.Sidecar.StorageLimits(); ok && limits.Enforced && limits.Limits[bridgeShareLimitKey] == 0 {
+		return BridgeSharesBlockedPlan
+	}
+	return ""
 }
