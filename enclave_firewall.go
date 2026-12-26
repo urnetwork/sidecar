@@ -96,13 +96,14 @@ var enclaveFirewallInterfaceName = &lazyRegexp{expression: `^[A-Za-z0-9][A-Za-z0
 // What is no internet, though a provider's network answers there: the special-purpose ranges, link-local with its
 // metadata service among them, and Azure's platform address, which is formally a public one. Each sorted as nft lists a
 // set, which writes 224.0.0.0/4 and 240.0.0.0/4 as one, and no two of them touch: a set that reads back otherwise fails
-// the firewall. IPv6's are the daemon's alone, since a container has no IPv6.
+// the firewall. IPv6's are the daemon's alone, since a container has no IPv6; they hold the ranges that carry an IPv4
+// address inside, NAT64's two and 6to4, by which a gateway could reach the same IPv4 ones.
 var (
 	enclaveFirewallInsidePrefixes = []string{
 		"0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "168.63.129.16", "169.254.0.0/16", "172.16.0.0/12",
 		"192.0.0.0/24", "192.168.0.0/16", "198.18.0.0/15", "224.0.0.0/3",
 	}
-	enclaveFirewallInsideIpv6Prefixes = []string{"64:ff9b::/96", "fc00::/7", "fe80::/10", "ff00::/8"}
+	enclaveFirewallInsideIpv6Prefixes = []string{"64:ff9b::/96", "64:ff9b:1::/48", "2002::/16", "fc00::/7", "fe80::/10", "ff00::/8"}
 )
 
 var (
