@@ -336,6 +336,13 @@ func TestHarnessRemoteControlActsOnEndedLink(t *testing.T) {
 	if _, err := ended.ManageAgent(t.Context(), agentId, HarnessRpcPrompt, "Go on."); !errors.As(err, &unsent) {
 		t.Fatalf("an act on a link that had ended: %v", err)
 	}
+	// with its one slot taken by another act, the link's end is all that this one can meet
+	ended.busy <- struct{}{}
+	_, err = ended.ManageAgent(t.Context(), agentId, HarnessRpcPrompt, "Go on.")
+	<-ended.busy
+	if !errors.As(err, &unsent) || !errors.Is(err, ErrHarnessRpcClosed) || !errors.Is(view.unsent(t.Context(), err), ErrHarnessRemoteReconnecting) {
+		t.Fatalf("an act that waited for an ended link: %v", err)
+	}
 	if lost := errors.New("the link ended before its answer"); view.unsent(t.Context(), lost) != lost {
 		t.Fatal("an act that may have been sent reads as unsent")
 	}
