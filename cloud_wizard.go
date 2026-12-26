@@ -684,7 +684,7 @@ func (self *cloudCreateRun) createStack(ctx context.Context, record *CloudStackR
 	if begun := record.Planned; begun != nil {
 		// an earlier run may have left something there, which a look or a making anywhere else would pass over
 		if planned.Account != begun.Account {
-			return "", cloudOtherAccount(begun)
+			return "", cloudOtherAccount()
 		}
 		planned = begun
 	}
@@ -860,6 +860,8 @@ type CloudStackStatus struct {
 	Unfinished bool   `json:"unfinished,omitempty"`
 	Code       string `json:"code,omitempty"`
 	Message    string `json:"message,omitempty"`
+	// What a start whose enclave was refused left in the person's cloud (cloud_enclave_refused.go).
+	Left *CloudStackLeft `json:"left,omitempty"`
 	// In place of a record, with CLOUD_UNCHECKED: what a device wrote that counts no longer (cloud_claim.go).
 	Claim *CloudStackClaim `json:"claim,omitempty"`
 	// An enclave's pill, and that its switch is off (EnclaveSummary).
@@ -1014,23 +1016,14 @@ func (self *CloudWizard) isMaking(record *CloudStackRecord) bool {
 	return 0 < left && left <= 2*self.settings.StepTimeout
 }
 
-// Where a stack is, as the person finds it in their cloud's own console.
-func cloudPlaceText(resources *CloudStackResources) string {
-	switch {
-	case resources.Cloud == CloudGcp:
-		return "in Google Cloud, project " + resources.Account + ", region " + resources.Region
-	case resources.Account == "":
-		return "in AWS, region " + resources.Region + ", stack " + resources.Names[cloudAwsNameStack]
-	}
-	return "in AWS, account " + resources.Account + ", region " + resources.Region
-}
-
-// What is left of a stack whose making was cut off, and where: planned, nil where nothing was begun in the cloud.
+// What is left of a stack whose making was cut off: in planned's place, nil where nothing was begun in the cloud. Its
+// project or account is CloudStackLeft's to name.
 func cloudCutOffText(planned *CloudStackResources) string {
 	if planned == nil {
 		return "setting this server up stopped before anything was made"
 	}
-	return "setting this server up stopped before it was finished, and your cloud goes on charging you for what was made until it is removed: " + cloudPlaceText(planned)
+	return "setting this server up stopped before it was finished, and " + cloudPersonName(planned.Cloud) + " goes on charging you for what was made in region " +
+		planned.Region + " until it is removed"
 }
 
 // A refusal to delete a stack whose making was cut off, which says what stays and where. Any other failure is err, which
@@ -1044,8 +1037,8 @@ func cloudCutOffError(planned *CloudStackResources, err error) error {
 }
 
 // The refusal of a sign-in that is to another project or account than the stack's.
-func cloudOtherAccount(stack *CloudStackResources) error {
-	return cloudRefusal(CloudCodeOtherAccount, "this sign-in is to another project or account, and nothing was changed. The server is "+cloudPlaceText(stack))
+func cloudOtherAccount() error {
+	return cloudRefusal(CloudCodeOtherAccount, "this sign-in is to another project or account than the one this server is in, or can't reach it: nothing was changed")
 }
 
 // Takes away this device's key, CA and credential for the stack read names, then its record.

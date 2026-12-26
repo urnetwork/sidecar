@@ -82,11 +82,6 @@ type CloudSignInStart struct {
 	current      func(context.Context) error
 }
 
-// The refusal of a sign-in to another project or account than the one its stack is in.
-func (self *CloudSignInStart) otherAccount() error {
-	return cloudOtherAccount(&CloudStackResources{StackId: self.stackId, Cloud: self.scope.cloud, Account: self.scope.account, Region: self.scope.region})
-}
-
 // Checks the existing resource and device again after a wait, before using the sign-in's authority.
 func (self *CloudSignInStart) checkScope(ctx context.Context) error {
 	if self.current != nil {

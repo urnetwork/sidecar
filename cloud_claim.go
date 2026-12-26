@@ -183,9 +183,9 @@ func (self *CloudWizard) claimPage(cloud string, stackId Id, region string) (str
 	return page, err == nil
 }
 
-// The rows of the vault's stacks that this device keeps no credential for: those a record names, and those only a claim
-// does. No cloud is asked, since none would answer this device. A listing that fails is an error: its servers must not
-// look as if there were none.
+// The rows of the vault's stacks that this device keeps no credential for: those being made or never finished, and those
+// only a claim names. No cloud is asked, since none would answer this device. A listing that fails is an error: its
+// servers must not look as if there were none.
 func (self *CloudWizard) otherStatuses(ctx context.Context, ownIds []Id) ([]*CloudStackStatus, error) {
 	listing, ok := self.args.Stacks.(cloudStackListing)
 	if !ok {
@@ -218,18 +218,19 @@ func (self *CloudWizard) otherStatuses(ctx context.Context, ownIds []Id) ([]*Clo
 	return statuses, nil
 }
 
-// The row of a stack with a record that counts and no credential here, nil where there is none any more.
+// The row of a stack with a record that counts and no credential here, whose making is under way on this device or was cut
+// off on any: nil for one that was finished, which is listed where a credential is kept for it.
 func (self *CloudWizard) otherStatus(ctx context.Context, stackId Id) *CloudStackStatus {
 	status, _, err := self.recordStatus(ctx, stackId)
 	if err != nil {
 		status.Code, status.Message = cloudProgressError(err)
 		return status
 	}
-	if status.Record == nil {
+	if status.Record == nil || status.Record.Resources != nil {
 		return nil
 	}
-	if status.Record.Resources != nil && status.Code == "" {
-		status.Code, status.Message = CloudCodeSignIn, "this device isn't signed in to manage this server: it is "+cloudPlaceText(status.Record.Resources)
+	if selfId, err := self.network.cloudWizardSidecarId(); !status.Unfinished && (err != nil || status.Record.CreatorSidecarId != selfId) {
+		return nil
 	}
 	return status
 }

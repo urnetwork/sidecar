@@ -116,15 +116,35 @@ func urCloudLines(status *sidecar.CloudStackStatus) []string {
 	}
 	switch {
 	case status.Unfinished:
-		return []string{line + "  not finished", "    " + sidecar.HarnessSanitizeLine(status.Message), "    Delete it: ur cloud delete " + status.StackId.String()}
+		lines := append([]string{line + "  not finished", "    " + sidecar.HarnessSanitizeLine(status.Message)}, urCloudLeftLines(status.Left)...)
+		return append(lines, "    Delete it: ur cloud delete "+status.StackId.String())
 	case status.Deleted:
 		return []string{line + "  deleted"}
 	case status.Code != "":
-		return []string{line + "  " + sidecar.HarnessSanitizeLine(status.Message)}
+		lines := []string{line + "  " + sidecar.HarnessSanitizeLine(status.Message)}
+		if left := status.Left; left != nil {
+			lines = append(append(lines, urCloudLeftLines(left)...), "    Delete it: ur cloud delete "+status.StackId.String())
+		}
+		return lines
 	case status.Vm != nil:
 		return []string{line + "  " + sidecar.HarnessSanitizeLine(status.Vm.State)}
 	}
 	return []string{line}
+}
+
+// Where in the person's cloud what is left stands, none for nil: a refusal's own words never name the project or account.
+func urCloudLeftLines(left *sidecar.CloudStackLeft) []string {
+	if left == nil {
+		return nil
+	}
+	place := []string{urCloudName(left.Cloud)}
+	for _, part := range []string{left.Account, left.Region} {
+		if part != "" {
+			place = append(place, sidecar.HarnessSanitizeLine(part))
+		}
+	}
+	names := slices.DeleteFunc([]string{left.Stack, left.Vm, left.Disk}, func(name string) bool { return name == "" })
+	return []string{"    Left in " + strings.Join(place, ", ") + ": " + sidecar.HarnessSanitizeLine(strings.Join(names, " "))}
 }
 
 // Where a claimed server comes from, in one sentence.
@@ -231,7 +251,8 @@ func (self *urCloudAct) delete(ctx context.Context) error {
 // or a network. The person signs in where the cloud asks for it. Where it can't be looked at, only their word that
 // nothing is left there takes it off the list.
 func (self *urCloudAct) deleteUnfinished(ctx context.Context) error {
-	if err := self.show(sidecar.HarnessSanitizeLine(self.status.Message)); err != nil {
+	lines := append([]string{sidecar.HarnessSanitizeLine(self.status.Message)}, urCloudLeftLines(self.status.Left)...)
+	if err := self.show(strings.Join(lines, "\n")); err != nil {
 		return err
 	}
 	confirmed, err := confirmOnTty(self.cli, "delete what was made of this server?")

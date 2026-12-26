@@ -1085,6 +1085,32 @@ func (self *CloudWorldAdapter) DeleteVm(ctx context.Context, stack *sidecar.Clou
 	return err
 }
 
+// What the fake says of the stack's data disk.
+func (self *CloudWorldAdapter) DataDisk(ctx context.Context, stack *sidecar.CloudStackResources) (*sidecar.CloudDataDisk, error) {
+	disks, ok := self.inner.(sidecar.CloudMadeDiskDeleter)
+	if !ok {
+		return nil, errors.New("the fake tells of no disk")
+	}
+	var disk *sidecar.CloudDataDisk
+	err := self.do("disk", stack.StackId, func() error {
+		var err error
+		disk, err = disks.DataDisk(ctx, stack)
+		return err
+	})
+	return disk, err
+}
+
+// Deletes the data disk alone, by its own id.
+func (self *CloudWorldAdapter) DeleteDataDisk(ctx context.Context, stack *sidecar.CloudStackResources, diskId string) error {
+	disks, ok := self.inner.(sidecar.CloudMadeDiskDeleter)
+	if !ok {
+		return errors.New("the fake deletes no disk alone")
+	}
+	return self.do("delete_disk", stack.StackId, func() error {
+		return disks.DeleteDataDisk(ctx, stack, diskId)
+	})
+}
+
 // The device's cloud keychain namespace (the file's comment).
 type cloudWorldSecrets struct {
 	stateLock sync.Mutex

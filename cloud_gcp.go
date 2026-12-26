@@ -321,8 +321,8 @@ const (
 	cloudGcpNameZone           = "zone"
 	cloudGcpNameNetwork        = "network"
 	cloudGcpNameSubnetwork     = "subnetwork"
-	cloudGcpNameInstance       = "instance"
-	cloudGcpNameDisk           = "disk"
+	cloudGcpNameInstance       = CloudNameInstance
+	cloudGcpNameDisk           = CloudNameDisk
 	cloudGcpNameServiceAccount = "service_account"
 	cloudGcpNamePool           = "pool"
 	cloudGcpNameInstanceRole   = "instance_role"
@@ -608,7 +608,10 @@ type cloudGcpComputeOperation struct {
 	Status string `json:"status"`
 	Zone   string `json:"zone"`
 	Region string `json:"region"`
-	Error  *struct {
+	// insert, delete and the like, and the unique id of the very resource it works on.
+	Type     string `json:"operationType"`
+	TargetId string `json:"targetId"`
+	Error    *struct {
 		Errors []struct {
 			Code string `json:"code"`
 		} `json:"errors"`
@@ -1122,7 +1125,7 @@ func (self *CloudGcpAdapter) CreateStack(ctx context.Context, args *CloudCreateA
 	}
 	if stack.Project != setup.project {
 		// a sign-in to another project came meanwhile
-		return nil, cloudOtherAccount(planned)
+		return nil, cloudOtherAccount()
 	}
 	token, err := self.setupToken(setup)
 	if err != nil {
@@ -1150,7 +1153,11 @@ func (self *CloudGcpAdapter) CreateStack(ctx context.Context, args *CloudCreateA
 	if !own {
 		self.endSetup(Id{}, setup)
 	}
-	return self.resourcesOf(stack), nil
+	resources := self.resourcesOf(stack)
+	if create.madeDiskId != "" && cloudGcpKindIsEnclave(create.Kind) {
+		resources.Names[CloudNameMadeDisk] = create.madeDiskId
+	}
+	return resources, nil
 }
 
 // The stack labelled with stackId, nil where its project holds none: read under the device's kept credential where it
@@ -1333,10 +1340,48 @@ func (self *CloudGcpAdapter) RemoveIdentity(ctx context.Context, resources *Clou
 }
 
 // Deletes the stack's VM alone under the kept credential, its data disk and the stack's identities kept: what an
-// enclave whose evidence was refused loses (D-ENC-19).
+// enclave whose evidence was refused loses first (D-ENC-19). Run again after an answer that was lost, Google refuses the
+// credential the VM that is gone, which its disk, still read, tells from an access taken away.
 func (self *CloudGcpAdapter) DeleteVm(ctx context.Context, resources *CloudStackResources) error {
 	return self.withKept(ctx, resources, func(stack *cloudGcpStack, token []byte) error {
-		return self.api.deleteInstance(ctx, token, stack)
+		err := self.api.deleteInstance(ctx, token, stack)
+		if errors.Is(err, errCloudGcpDenied) {
+			if instance, readErr := self.api.instance(ctx, token, stack); readErr == nil && instance == nil {
+				return nil
+			}
+		}
+		return err
+	})
+}
+
+// What Google says of the stack's data disk under the kept credential.
+func (self *CloudGcpAdapter) DataDisk(ctx context.Context, resources *CloudStackResources) (*CloudDataDisk, error) {
+	var disk *CloudDataDisk
+	err := self.withKept(ctx, resources, func(stack *cloudGcpStack, token []byte) error {
+		read, err := self.api.disk(ctx, token, stack)
+		if err == nil && read != nil {
+			disk = read.facts(stack)
+		}
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return disk, nil
+}
+
+// Deletes the stack's data disk under the kept credential, read again first: only the disk of id diskId, attached to
+// nothing.
+func (self *CloudGcpAdapter) DeleteDataDisk(ctx context.Context, resources *CloudStackResources, diskId string) error {
+	return self.withKept(ctx, resources, func(stack *cloudGcpStack, token []byte) error {
+		read, err := self.api.disk(ctx, token, stack)
+		if err != nil {
+			return err
+		}
+		if read == nil || diskId == "" || read.Id != diskId || len(read.Users) != 0 {
+			return cloudRefusal(CloudCodeConflict, "the stack's data disk is another one or in use")
+		}
+		return self.api.deleteDisk(ctx, token, stack)
 	})
 }
 
@@ -1346,7 +1391,8 @@ func (self *CloudGcpAdapter) DeleteVm(ctx context.Context, resources *CloudStack
 // device never came to keep a credential. Each part goes by its name, and only Google's answer that there is none counts
 // as gone. Without a setup the kept credential deletes the VM and its disk, which its role allows and which the person pays
 // for, and the rest needs the person's Google sign-in: CLOUD_SIGN_IN, so the wizard keeps the stack's record and key,
-// and the delete run again after a sign-in for the stack removes what is left.
+// and the delete run again after a sign-in for the stack removes what is left. Of a refused enclave the VM, and perhaps
+// the disk, went before (CloudNameLeft), and Google refuses the kept credential what is gone: that is no refusal here.
 func (self *CloudGcpAdapter) Delete(ctx context.Context, resources *CloudStackResources) error {
 	stack, err := cloudGcpStackOf(resources)
 	if err != nil {
@@ -1362,6 +1408,12 @@ func (self *CloudGcpAdapter) Delete(ctx context.Context, resources *CloudStackRe
 			return err
 		}
 		defer clear(token)
+		if credential == nil {
+			// a making cut off before its first act left these off, and Google then refuses the look instead of answering it
+			if err := self.api.enableServices(ctx, token, stack.Project); err != nil {
+				return cloudGcpEngineError(err)
+			}
+		}
 		if err := self.api.deleteCompute(ctx, token, stack); err != nil {
 			return cloudGcpEngineError(err)
 		}
@@ -1374,9 +1426,16 @@ func (self *CloudGcpAdapter) Delete(ctx context.Context, resources *CloudStackRe
 		self.forgetKept(stack.StackId, nil)
 		return nil
 	}
-	if err := self.withKeptStack(ctx, stack, func(token []byte) error {
+	left := resources.Names[CloudNameLeft]
+	err = self.withKeptStack(ctx, stack, func(token []byte) error {
+		if left != "" {
+			if instance, err := self.api.instance(ctx, token, stack); err == nil && instance == nil {
+				return self.api.deleteDisk(ctx, token, stack)
+			}
+		}
 		return self.api.deleteCompute(ctx, token, stack)
-	}); err != nil {
+	})
+	if err != nil && !(left == CloudLeftNothing && CloudErrorCode(err) == CloudCodeAccessRemoved) {
 		return err
 	}
 	return cloudRefusal(CloudCodeSignIn, "the VM and its disk are deleted; sign in to Google Cloud on this device to remove the stack's network, service account, roles and pool")
@@ -1644,7 +1703,7 @@ func (self *CloudGcpAdapter) EndSignIn(ctx context.Context, start *CloudSignInSt
 	existingResource := read.Project == ""
 	if scope := start.scope; scope != nil && scope.account != "" {
 		if read.Project != "" && read.Project != scope.account {
-			return nil, start.otherAccount()
+			return nil, cloudOtherAccount()
 		}
 		read.Project = scope.account
 	}
@@ -1668,7 +1727,7 @@ func (self *CloudGcpAdapter) EndSignIn(ctx context.Context, start *CloudSignInSt
 	number, err := self.api.projectNumber(ctx, token, read.Project)
 	if err != nil {
 		if scope := start.scope; scope != nil && scope.account != "" && (errors.Is(err, errCloudGcpNotFound) || errors.Is(err, errCloudGcpDenied)) {
-			return nil, start.otherAccount()
+			return nil, cloudOtherAccount()
 		}
 		if errors.Is(err, errCloudGcpNotFound) {
 			return nil, cloudRefusal(CloudCodeInvalid, "the Google account reaches no such project")

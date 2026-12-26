@@ -329,3 +329,9 @@ func HoldCloudSignInForTest(start *CloudSignInStart, stackId Id, expiresAt time.
 	start.stackId = stackId
 	start.ExpiresMs = expiresAt.UnixMilli()
 }
+
+// The same for a stack whose making was cut off, with what the wizard read of it from its record.
+func HoldCloudPlannedSignInForTest(start *CloudSignInStart, planned *CloudStackResources, expiresAt time.Time) {
+	HoldCloudSignInForTest(start, planned.StackId, expiresAt)
+	start.scope = &cloudSignInScope{cloud: planned.Cloud, region: planned.Region, account: planned.Account, planned: true}
+}

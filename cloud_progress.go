@@ -149,7 +149,7 @@ func (self *CloudWizard) recordStatus(ctx context.Context, stackId Id) (*CloudSt
 		self.dropEnclaveRun(stackId)
 		return status, read, nil
 	}
-	status.Record = read.Record
+	status.Record, status.Left = read.Record, cloudStackLeft(read.Record)
 	if cloudEnclaveKind(read.Record.Kind) && self.args.Sidecar != nil {
 		status.Tier, status.TierOff = self.args.Sidecar.enclaveTiers(ctx).of(read.Record.Cloud, cloudEnclaveLabel(read.Record.Cloud, read.Record.MachineType))
 	}
@@ -160,6 +160,10 @@ func (self *CloudWizard) recordStatus(ctx context.Context, stackId Id) (*CloudSt
 	status.Unfinished = status.Unfinished || self.cutOff(read.Record, progress, signIn)
 	if status.Unfinished && status.Code == "" {
 		status.Message = cloudCutOffText(cmp.Or(read.Record.Resources, read.Record.Planned))
+	}
+	if read.Record.Planned != nil && !status.Unfinished {
+		// it is being made
+		status.Left = nil
 	}
 	return status, read, nil
 }
@@ -202,13 +206,21 @@ func (self *CloudWizard) stackStatus(ctx context.Context, stackId Id, listing bo
 	}
 	if status.Record.Resources != nil {
 		status.Vm, err = adapter.Status(ctx, status.Record.Resources)
+		if CloudErrorCode(err) == CloudCodeAccessRemoved && status.Record.Resources.Names[CloudNameLeft] == CloudLeftNothing {
+			// the device's access was to the VM and disk, which its own refusal deleted
+			status.Vm, err = &CloudVmStatus{State: "gone"}, nil
+		}
+		if err == nil && status.Code == "" && !status.Running && status.Record.Resources.Names[CloudNameLeft] != "" {
+			// the refusal outlives the process that ran the create, on each of the person's devices
+			status.Code, status.Message = cloudProgressError(cloudEnclaveRefused(status.Record))
+		}
 	}
 	return status, err
 }
 
 // The credential inventory, including a deleted record and a failed VM read under their own ids, and after it the
-// member's other stacks: those that this device keeps no credential for, whether another device made them or their making
-// was cut off, and those that only a device names which counts no longer (cloud_claim.go).
+// member's other stacks (cloud_claim.go): those whose making is under way here or was cut off on any of their devices, and
+// those that only a device names which counts no longer.
 func (self *CloudWizard) Stacks(ctx context.Context) ([]*CloudStackStatus, error) {
 	ids, err := self.args.Credentials.StackIds()
 	if err != nil {

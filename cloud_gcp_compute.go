@@ -20,11 +20,14 @@ package sidecar
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -51,6 +54,9 @@ type cloudGcpCreateArgs struct {
 	Invite    string
 	Bootstrap string
 	Nonce     string
+
+	// Google's id of the data disk createCompute's own insert made; "" where the disk was there before.
+	madeDiskId string
 }
 
 // The path of a project's compute resource.
@@ -187,18 +193,25 @@ func (self *cloudGcpApi) instanceBody(args *cloudGcpCreateArgs) (map[string]any,
 	return body, nil
 }
 
-// Inserts at path, taking a 409 as made, and waits for the insert's operation.
-func (self *cloudGcpApi) insertCompute(ctx context.Context, token []byte, project string, path string, body any) error {
+// Inserts at path, taking a 409 as made, and waits for the insert's operation: the id of what this very insert made, ""
+// where it was there before or Google didn't name it.
+func (self *cloudGcpApi) insertCompute(ctx context.Context, token []byte, project string, path string, body any) (string, error) {
 	operation := &cloudGcpComputeOperation{}
 	err := self.call(ctx, token, http.MethodPost, CloudGcpServiceCompute, cloudGcpComputePath(project, path), body,
 		operation)
 	if errors.Is(err, errCloudGcpExists) {
-		return nil
+		return "", nil
 	}
 	if err != nil {
-		return err
+		return "", err
 	}
-	return self.waitComputeOperation(ctx, token, project, operation)
+	if err := self.waitComputeOperation(ctx, token, project, operation); err != nil {
+		return "", err
+	}
+	if operation.Type != "insert" || operation.TargetId == "0" {
+		return "", nil
+	}
+	return operation.TargetId, nil
 }
 
 // Makes the stack's network, subnetwork, data disk and VM under the setup token, each found where a run made it. The
@@ -217,17 +230,22 @@ func (self *cloudGcpApi) createCompute(ctx context.Context, token []byte, args *
 		return fmt.Errorf("%w: no data disk size", errCloudGcpSettings)
 	}
 	steps := []struct {
-		path string
-		body any
+		path       string
+		body       any
+		isDataDisk bool
 	}{
 		{path: "/global/networks", body: self.networkBody(stack)},
 		{path: "/regions/" + url.PathEscape(stack.Region) + "/subnetworks", body: self.subnetworkBody(stack)},
-		{path: "/zones/" + url.PathEscape(stack.Zone) + "/disks", body: self.diskBody(stack, dataDiskType, args.DataDiskGiB)},
+		{path: "/zones/" + url.PathEscape(stack.Zone) + "/disks", body: self.diskBody(stack, dataDiskType, args.DataDiskGiB), isDataDisk: true},
 		{path: "/zones/" + url.PathEscape(stack.Zone) + "/instances", body: instance},
 	}
 	for _, step := range steps {
-		if err := self.insertCompute(ctx, token, stack.Project, step.path, step.body); err != nil {
+		madeId, err := self.insertCompute(ctx, token, stack.Project, step.path, step.body)
+		if err != nil {
 			return err
+		}
+		if step.isDataDisk {
+			args.madeDiskId = madeId
 		}
 	}
 	return nil
@@ -333,22 +351,86 @@ func (self *cloudGcpApi) instance(ctx context.Context, token []byte, stack *clou
 	return instance, nil
 }
 
-// The data disk's size in GiB, 0 without error where it is gone.
-func (self *cloudGcpApi) diskGiB(ctx context.Context, token []byte, stack *cloudGcpStack) (int64, error) {
-	disk := &struct {
-		Name   string `json:"name"`
-		SizeGb string `json:"sizeGb"`
-	}{}
+// A data disk as disks.get answers it: what is read of it.
+type cloudGcpDisk struct {
+	Id     string            `json:"id"`
+	Name   string            `json:"name"`
+	SizeGb string            `json:"sizeGb"`
+	Labels map[string]string `json:"labels"`
+	// The machines it is attached to, by their urls.
+	Users          []string `json:"users"`
+	LastAttachedAt string   `json:"lastAttachTimestamp"`
+	LastDetachedAt string   `json:"lastDetachTimestamp"`
+	// Whether Google names anything it was made or is copied from.
+	hasSource bool
+}
+
+// Reads the disk, and as its source every field Google names one in, also one it adds later: an image's, a snapshot's,
+// another disk's, or the primary disk that this one follows.
+func (self *cloudGcpDisk) UnmarshalJSON(data []byte) error {
+	type plain cloudGcpDisk
+	read := plain{}
+	if err := json.Unmarshal(data, &read); err != nil {
+		return err
+	}
+	fields := map[string]json.RawMessage{}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	for field, value := range fields {
+		if strings.HasPrefix(field, "source") || strings.HasPrefix(field, "async") {
+			read.hasSource = read.hasSource || !slices.Contains([]string{"null", `""`, "{}", "[]"}, string(value))
+		}
+	}
+	*self = cloudGcpDisk(read)
+	return nil
+}
+
+// The disk as the wizard judges it for stack.
+func (self *cloudGcpDisk) facts(stack *cloudGcpStack) *CloudDataDisk {
+	facts := &CloudDataDisk{
+		Id: self.Id, IsLabelled: self.Labels[cloudGcpStackLabel] == stack.label(), IsMadeEmpty: !self.hasSource,
+		WasDetached: self.LastDetachedAt != "",
+	}
+	for _, user := range self.Users {
+		if strings.HasSuffix(user, "/projects/"+stack.Project+"/zones/"+stack.Zone+"/instances/"+stack.Instance) {
+			facts.IsOnVm = true
+		} else {
+			facts.IsOnOther = true
+		}
+	}
+	// a time that does not read stays zero, which proves nothing
+	if attachedAt, err := time.Parse(time.RFC3339, self.LastAttachedAt); err == nil {
+		facts.AttachedAt = attachedAt
+	}
+	return facts
+}
+
+// The stack's data disk, nil without error where it is gone.
+func (self *cloudGcpApi) disk(ctx context.Context, token []byte, stack *cloudGcpStack) (*cloudGcpDisk, error) {
+	disk := &cloudGcpDisk{}
 	path := cloudGcpComputePath(stack.Project, "/zones/"+url.PathEscape(stack.Zone)+"/disks/"+url.PathEscape(stack.Disk))
 	err := self.call(ctx, token, http.MethodGet, CloudGcpServiceCompute, path, nil, disk)
 	if errors.Is(err, errCloudGcpNotFound) {
-		return 0, nil
+		return nil, nil
 	}
 	if err != nil {
+		return nil, err
+	}
+	if disk.Name != stack.Disk {
+		return nil, fmt.Errorf("%w: the disk does not read", errCloudGcpResponse)
+	}
+	return disk, nil
+}
+
+// The data disk's size in GiB, 0 without error where it is gone.
+func (self *cloudGcpApi) diskGiB(ctx context.Context, token []byte, stack *cloudGcpStack) (int64, error) {
+	disk, err := self.disk(ctx, token, stack)
+	if err != nil || disk == nil {
 		return 0, err
 	}
 	size, err := strconv.ParseInt(disk.SizeGb, 10, 64)
-	if err != nil || disk.Name != stack.Disk || size <= 0 {
+	if err != nil || size <= 0 {
 		return 0, fmt.Errorf("%w: the disk does not read", errCloudGcpResponse)
 	}
 	return size, nil
@@ -491,6 +573,11 @@ func (self *cloudGcpApi) deleteCompute(ctx context.Context, token []byte, stack 
 	return self.deleteZonal(ctx, token, stack,
 		"/zones/"+url.PathEscape(stack.Zone)+"/instances/"+url.PathEscape(stack.Instance),
 		"/zones/"+url.PathEscape(stack.Zone)+"/disks/"+url.PathEscape(stack.Disk))
+}
+
+// Deletes the stack's data disk alone, gone already counting as deleted. Google refuses one that a machine uses.
+func (self *cloudGcpApi) deleteDisk(ctx context.Context, token []byte, stack *cloudGcpStack) error {
+	return self.deleteZonal(ctx, token, stack, "/zones/"+url.PathEscape(stack.Zone)+"/disks/"+url.PathEscape(stack.Disk))
 }
 
 // Deletes the stack's VM alone, gone already counting as deleted: its data disk, attached with autoDelete off, stays

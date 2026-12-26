@@ -474,7 +474,7 @@ func newCloudProgramSignIn(start *CloudSignInStart) (*cloudProgramSignIn, error)
 		if key, ok := start.AdapterState().(cloudProgramSignInKey); ok {
 			signIn := &cloudProgramSignIn{Id: Id(key), ExpiresMs: start.ExpiresMs, StackId: start.stackId}
 			if scope := start.scope; scope != nil {
-				signIn.Scope = &cloudProgramSignInScope{SidecarId: scope.sidecarId, Cloud: scope.cloud, Region: scope.region, Account: scope.account,
+				signIn.Scope = &cloudProgramSignInScope{SidecarId: scope.sidecarId, Region: scope.region, Account: scope.account,
 					Claimed: scope.claimed, ClaimedAccount: scope.claimedAccount, Planned: scope.planned}
 			}
 			return signIn, nil
@@ -565,6 +565,19 @@ func (self *cloudProgramGcp) ReplaceInvite(ctx context.Context, stack *CloudStac
 // See CloudVmDeleter.
 func (self *cloudProgramGcp) DeleteVm(ctx context.Context, stack *CloudStackResources) error {
 	return self.do(ctx, cloudProgramDeleteVm, &cloudProgramAsk{Stack: stack})
+}
+
+// See CloudMadeDiskDeleter, for this and the next.
+func (self *cloudProgramGcp) DataDisk(ctx context.Context, stack *CloudStackResources) (*CloudDataDisk, error) {
+	answer, err := self.act(ctx, cloudProgramDataDisk, &cloudProgramAsk{Stack: stack})
+	if err != nil {
+		return nil, err
+	}
+	return answer.Disk, nil
+}
+
+func (self *cloudProgramGcp) DeleteDataDisk(ctx context.Context, stack *CloudStackResources, diskId string) error {
+	return self.do(ctx, cloudProgramDeleteDataDisk, &cloudProgramAsk{Stack: stack, Text: diskId})
 }
 
 // See cloudStackNames.

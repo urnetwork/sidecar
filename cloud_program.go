@@ -45,7 +45,7 @@ type cloudProgramAsk struct {
 	MachineType string                `json:"machine_type,omitempty"`
 	DataDiskGiB int64                 `json:"data_disk_gib,omitempty"`
 	ByteCount   int64                 `json:"byte_count,omitempty"`
-	// an invite, a certificate's SHA-256, a redirect, or a sign-in's answer
+	// an invite, a certificate's SHA-256, a disk's id, a redirect, or a sign-in's answer
 	Text string `json:"text,omitempty"`
 }
 
@@ -55,6 +55,7 @@ type cloudProgramAnswer struct {
 	Stack      *CloudStackResources `json:"stack,omitempty"`
 	Facts      *CloudStackFacts     `json:"facts,omitempty"`
 	Status     *CloudVmStatus       `json:"status,omitempty"`
+	Disk       *CloudDataDisk       `json:"disk,omitempty"`
 	SignIn     *cloudProgramSignIn  `json:"sign_in,omitempty"`
 	Projects   []*CloudProject      `json:"projects,omitempty"`
 	Credential *CloudCredential     `json:"credential,omitempty"`
@@ -74,7 +75,6 @@ type cloudProgramSignIn struct {
 // What an adapter reads of a cloudSignInScope.
 type cloudProgramSignInScope struct {
 	SidecarId      Id     `json:"sidecar_id"`
-	Cloud          string `json:"cloud,omitempty"`
 	Region         string `json:"region,omitempty"`
 	Account        string `json:"account,omitempty"`
 	Claimed        bool   `json:"claimed,omitempty"`
@@ -94,6 +94,8 @@ const (
 	cloudProgramResize          = "resize"
 	cloudProgramDelete          = "delete"
 	cloudProgramDeleteVm        = "delete_vm"
+	cloudProgramDataDisk        = "data_disk"
+	cloudProgramDeleteDataDisk  = "delete_data_disk"
 	cloudProgramAddIdentity     = "add_identity"
 	cloudProgramRemoveIdentity  = "remove_identity"
 	cloudProgramIdentityPresent = "identity_present"

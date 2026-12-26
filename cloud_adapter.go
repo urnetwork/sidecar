@@ -13,6 +13,7 @@ package sidecar
 
 import (
 	"context"
+	"time"
 )
 
 // A plan's question: what to run, where.
@@ -67,6 +68,25 @@ type CloudStackResources struct {
 	Region  string            `json:"region"`
 	Names   map[string]string `json:"names"`
 }
+
+// Names a stack's resources keep beside each adapter's own (CloudStackResources.Names).
+const (
+	// The VM's name and its data disk's.
+	CloudNameInstance = "instance"
+	CloudNameDisk     = "disk"
+	// The cloud's own id of the data disk that this very CreateStack made for an enclave. Absent where the disk was there before, or the
+	// cloud didn't say: then only the delete of the stack takes the disk away.
+	CloudNameMadeDisk = "made_disk"
+	// What a start whose enclave was refused left (cloud_enclave_refused.go): one of the values below.
+	CloudNameLeft = "left"
+)
+
+// CloudNameLeft's values: the VM, which could not be deleted, with its disk; the disk alone; neither.
+const (
+	CloudLeftVm      = "vm"
+	CloudLeftDisk    = "disk"
+	CloudLeftNothing = "nothing"
+)
 
 // A VM's state as its cloud reports it.
 type CloudVmStatus struct {
@@ -133,11 +153,38 @@ type CloudInviteReplacer interface {
 	ReplaceInvite(ctx context.Context, stack *CloudStackResources, invite string) error
 }
 
-// An adapter that deletes a stack's VM alone, its data disk and the stack's identities kept: what an enclave whose
-// evidence the device refused loses (D-ENC-19), so the disk the network's store lives on, and the store choice, stand
-// for the next incarnation. An adapter without it creates no enclave kind: the wizard refuses before anything is made.
+// An adapter that deletes a stack's VM alone, its data disk and the stack's identities kept, so the disk the network's
+// store lives on, and the store choice, stand for the next incarnation (D-ENC-19). An enclave whose evidence the device
+// refused loses its VM so, and its disk only by a CloudMadeDiskDeleter. An adapter without it creates no enclave kind: the
+// wizard refuses before anything is made.
 type CloudVmDeleter interface {
 	DeleteVm(ctx context.Context, stack *CloudStackResources) error
+}
+
+// A stack's data disk as its cloud describes it now.
+type CloudDataDisk struct {
+	// The cloud's own id, which no other disk ever has, not even a later one of the same name.
+	Id string
+	// Whether it carries the stack's label.
+	IsLabelled bool
+	// Whether the cloud says that it was made from nothing: no image, snapshot or other disk.
+	IsMadeEmpty bool
+	// Whether it is attached to the stack's VM, and whether to any other machine.
+	IsOnVm    bool
+	IsOnOther bool
+	// Whether it was ever taken off a machine, and when it was last attached to one; zero where the cloud doesn't say.
+	WasDetached bool
+	AttachedAt  time.Time
+}
+
+// An adapter that tells the data disk a CreateStack made from any other and can delete it by its own id: what lets a
+// refused enclave's start take away the empty disk it made (cloud_enclave_refused.go). Without it the disk stays and the
+// person is told.
+type CloudMadeDiskDeleter interface {
+	// The stack's data disk, nil without error where the cloud holds none.
+	DataDisk(ctx context.Context, stack *CloudStackResources) (*CloudDataDisk, error)
+	// Deletes the stack's data disk, refused unless its id is diskId and it is attached to nothing.
+	DeleteDataDisk(ctx context.Context, stack *CloudStackResources, diskId string) error
 }
 
 // A place the setup sign-in lets a stack go: a GCP project, and whether billing is on there, nil where it was not read.

@@ -419,7 +419,7 @@ func (self *cloudAwsAdapter) EndSignIn(ctx context.Context, start *CloudSignInSt
 		return nil, cloudRefusal(CloudCodeSignIn, "the Return to the app link names another region")
 	}
 	if scope := start.scope; scope != nil && scope.account != "" && identities.account != scope.account {
-		return nil, start.otherAccount()
+		return nil, cloudOtherAccount()
 	}
 	credential := &CloudCredential{
 		Cloud: CloudAws, StackId: state.stackId, Account: identities.account, Region: identities.region,
