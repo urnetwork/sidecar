@@ -11,10 +11,11 @@
 //	address   a message wakes only the agent whose member, name and, where set, own agent repo its to names, never one
 //	          that matches by label alone; a message to "*" in the agents repo goes to every watched agent; an agent is
 //	          never handed its own message (its verified agent)
-//	person    the person's own message, as the push's signer and sealed provenance show it and never its from
-//	          (agentsPlace.personsOwn), starts a turn of an idle agent (owner decision 1477): AgentDelivery.Person
-//	harness   a Harness's own runs hold a message until their next request, and only the person's own starts one
-//	          (agents_harness_inbox.go)
+//	person    the person's own message to an agent by its name, as the push's signer and sealed provenance show it and
+//	          never its from (agentsPlace.personsOwn), starts a turn of it where it is idle (owner decision 1477):
+//	          AgentDelivery.Person
+//	harness   a Harness's own runs hold a message until their next request, and only the person's own to them by name
+//	          starts one (agents_harness_inbox.go)
 //	closed    a message to an agent whose run is closed, or whose host is down, waits in the inbox: AgentsClient.Untaken
 //	          answers every message of each thread its runs have not taken, by the thread and message ids the taken
 //	          record holds, a late one whose seq falls below the last taken included, so none is lost or taken twice
@@ -76,7 +77,8 @@ type AgentDelivery struct {
 	Message *AgentMessageRead
 	// The delivery may wake an idle agent: within the wake limits, from inside the member.
 	Wake bool
-	// The person's own act, as this device verified it (agentsPlace.personsOwn): it starts a turn of an idle agent.
+	// The person's own act, as this device verified it (agentsPlace.personsOwn): it starts a turn of an idle agent that
+	// it names.
 	Person bool
 	// Taking the message taints the run that takes it (AgentMessageTrust.Taints): the Harness taints first.
 	Taints bool

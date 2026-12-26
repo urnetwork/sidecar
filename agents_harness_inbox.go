@@ -7,11 +7,14 @@
 //	          the run's next request to its model. What another agent, a program or another member wrote starts no request
 //	          by itself, neither for an idle agent nor for one about to finish, so no agent spends the person's money
 //	          because another wrote to it
-//	person    the person's own message starts a turn of an idle agent (owner decision 1477), once a pass of the watch has
-//	          handed over what waits, so that several start one turn. One that comes during a run is read before its next
-//	          request, and starts a run where that run ended without one. Each starts one run at most, so none that
-//	          fails starts again by itself. Whose message it is comes from what the device verified
-//	          (agentsPlace.personsOwn), and nothing that a message, a tool or a hook says of itself changes it
+//	person    the person's own message to an agent by its name starts a turn of it where it is idle (owner decision
+//	          1477), once a pass of the watch has handed over what waits, so that several start one turn. One that comes
+//	          during a run is read before its next request, and starts a run where that run ended without one. Each
+//	          starts one run at most, so none that fails starts again by itself. Whose message it is comes from what the
+//	          device verified (agentsPlace.personsOwn), and nothing that a message, a tool or a hook says of itself
+//	          changes it
+//	all       one to every agent starts none, so that a line to all doesn't put each agent to work at the person's
+//	          expense: each reads it in its next turn. A reply to one agent in such a thread names it
 //	stands    no turn starts of an agent that was stopped, is paused, has ended, or whose session another device has:
 //	          the message waits for the next prompt, and the agent's status says that it was stopped. Nor for a message
 //	          written longer ago than SkillSettings.OfflineAfter, when this device read as offline to who wrote it, so
@@ -64,7 +67,7 @@ type agentsHeldMessage struct {
 	read *AgentMessageRead
 	// the person's own act (AgentDelivery.Person)
 	person bool
-	// it starts a turn of its agent where that is idle, and has started none yet
+	// it is to its agent by name, starts a turn of it where that is idle, and has started none yet
 	startsTurn bool
 	// the run's journal has it, and the device's store does not say so yet
 	isDelivered bool
@@ -154,13 +157,14 @@ func (self *agentsHarnessInbox) Holds(name AgentName, message *AgentMessageRead,
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	// what agents wrote never keeps the person's own waiting
+	// neither what agents wrote nor what went to every agent keeps the person's own to this one waiting
+	toAgent := person && !message.Message.ToAll()
 	count, byteCount := 0, 0
 	for _, held := range self.held[agent.id] {
 		if held.read.Message.Id == message.Message.Id && held.read.Message.Thread == message.Message.Thread {
 			return true
 		}
-		if held.person != person {
+		if (held.person && !held.read.Message.ToAll()) != toAgent {
 			continue
 		}
 		count += 1
@@ -170,20 +174,21 @@ func (self *agentsHarnessInbox) Holds(name AgentName, message *AgentMessageRead,
 }
 
 // Holds one message for its agent's run. What the watch would let wake an idle agent waits for the next turn here too, but
-// for the person's own, which startTurns starts one for.
+// for the person's own to it by name, which startTurns starts one for.
 func (self *agentsHarnessInbox) Deliver(ctx context.Context, delivery *AgentDelivery) error {
 	agent := self.openAgent(delivery.Agent)
 	if agent == nil {
 		return ErrHarnessAgentUnknown
 	}
-	startsTurn := delivery.Person && agent.harness.clock.Now().Sub(delivery.Message.Time) < self.settings.OfflineAfter
+	startsTurn := delivery.Person && !delivery.Message.Message.ToAll() &&
+		agent.harness.clock.Now().Sub(delivery.Message.Time) < self.settings.OfflineAfter
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.held[agent.id] = append(self.held[agent.id], &agentsHeldMessage{read: delivery.Message, person: delivery.Person, startsTurn: startsTurn})
 	return nil
 }
 
-// Starts a turn of each idle agent that the person wrote to: after a pass of the watch.
+// Starts a turn of each idle agent that the person wrote to by its name: after a pass of the watch.
 func (self *agentsHarnessInbox) startTurns() {
 	for _, agent := range self.openAgents() {
 		self.startTurn(agent)

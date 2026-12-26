@@ -1,10 +1,11 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
 
-// The person's own message starts a turn of an idle agent, and nothing else does (owner decision 1477): from this device
-// and from another of theirs, several at once one turn, one that comes during a run no second one where the run reads it.
-// No message of an agent, a tool, an agent's shell, another member, a tagged sidecar or a push that only says it is the
-// person's starts any. An agent that was stopped or has ended stays as it is, and so does one that hears of an old
-// message. No message is tried twice. The daemon as ur starts it is in cli/agents_inbox_daemon_test.go.
+// The person's own message to an agent by its name starts a turn of it where it is idle, and nothing else does (owner
+// decision 1477): from this device and from another of theirs, several at once one turn, one that comes during a run no
+// second one where the run reads it. No message of the person to every agent starts any, and none of an agent, a tool, an
+// agent's shell, another member, a tagged sidecar or a push that only says it is the person's. An agent that was stopped
+// or has ended stays as it is, and so does one that hears of an old message. No message is tried twice. The daemon as ur
+// starts it is in cli/agents_inbox_daemon_test.go.
 
 package sidecar
 
@@ -241,7 +242,7 @@ func TestNothingButThePersonsOwnMessageStartsATurn(t *testing.T) {
 	ctx := world.ctx
 	// so that each is handed over, whatever came before it
 	world.settings.MaxWakesPerSender, world.settings.MaxWakesPerHour = 100, 100
-	agent := turns.agent("helper")
+	agent, other := turns.agent("helper"), turns.agent("docs")
 	card, err := turns.laptop.Card(ctx, "helper")
 	if err != nil {
 		t.Fatal(err)
@@ -281,6 +282,8 @@ func TestNothingButThePersonsOwnMessageStartsATurn(t *testing.T) {
 	}
 	send := testDaemonAgentsMethod(t, (&testDaemonAgentsCaller{underHarness: true}).methods(turns.laptop), DaemonMethodAgentsSend)
 	orchestrator := env.boss.AgentId
+	// the person's thread to every agent
+	toAll := AgentThreadId("")
 	ways := []struct {
 		what  string
 		write func(body string) error
@@ -335,12 +338,26 @@ func TestNothingButThePersonsOwnMessageStartsATurn(t *testing.T) {
 			forge(world.cloud, body, func(message *AgentMessage, version *testAgentsVersion) {})
 			return nil
 		}},
+		{what: "the person to every agent", write: func(body string) error {
+			sent, err := turns.phone.SendAsPerson(ctx, &AgentPersonSendArgs{Broadcast: true, Body: body})
+			if err == nil {
+				toAll = AgentThreadId(sent.Thread)
+			}
+			if err == nil && (sent.RecipientState != "" || sent.RecipientStopped) {
+				t.Fatalf("who writes to every agent hears of one: %+v", sent)
+			}
+			return err
+		}},
+		{what: "the person to every agent, in the same thread", write: func(body string) error {
+			_, err := turns.phone.SendAsPerson(ctx, &AgentPersonSendArgs{To: agentMessageToAll, Thread: string(toAll), Body: body})
+			return err
+		}},
 	}
 	for _, way := range ways {
 		if err := way.write("a message from " + way.what); err != nil {
 			t.Fatalf("%s: %v", way.what, err)
 		}
-		turns.requests(agent, way.what, 1)
+		turns.requests(agent, way.what, 2)
 		if held := turns.holds(agent, "a message from "+way.what); held == way.outside {
 			t.Fatalf("%s: handed over %t", way.what, held)
 		}
@@ -352,9 +369,45 @@ func TestNothingButThePersonsOwnMessageStartsATurn(t *testing.T) {
 	// among them the person's own starts one
 	turns.harness.router.script(harnessTextCall("Five."))
 	turns.say(turns.phone, "helper", "how many are there?")
-	turns.requests(agent, "the person's own", 2)
-	if turns.heard("how many are there?") != 1 || turns.heard("a message from another agent") != 1 {
-		t.Fatal("the person's turn did not read what waited")
+	turns.requests(agent, "the person's own", 3)
+	for _, text := range []string{"how many are there?", "a message from another agent"} {
+		if turns.heard(text) != 1 {
+			t.Fatalf("the person's turn did not read %q", text)
+		}
+	}
+	// what they wrote to every agent waits for each one's own turn, and an answer to one in that thread is to it by name
+	const said = "a message from the person to every agent, in the same thread"
+	if turns.heard(said) != 1 || !turns.holds(other, said) {
+		t.Fatal("what went to every agent did not reach each in a turn of its own")
+	}
+	turns.harness.router.script(harnessTextCall("Two."))
+	if _, err := turns.phone.SendAsPerson(ctx, &AgentPersonSendArgs{To: "docs", Thread: string(toAll), Body: "how many are yours?"}); err != nil {
+		t.Fatal(err)
+	}
+	turns.requests(other, "the person's answer to one agent in a thread to all", 4)
+	if turns.heard("how many are yours?") != 1 || turns.heard(said) != 1 || turns.holds(agent, "how many are yours?") {
+		t.Fatal("the answer to one agent did not reach it alone, with what waited for it")
+	}
+}
+
+// As many messages to every agent as a turn takes at once keep none to one agent by name waiting.
+func TestWhatWentToEveryAgentHoldsUpNoMessageByName(t *testing.T) {
+	turns := newTestPersonTurns(t)
+	turns.env.world.settings.InboxResultMessageCount = 1
+	agent := turns.agent("helper")
+	turns.listen()
+	if _, err := turns.phone.SendAsPerson(turns.env.world.ctx, &AgentPersonSendArgs{Broadcast: true, Body: "we close at six"}); err != nil {
+		t.Fatal(err)
+	}
+	turns.requests(agent, "a message to every agent", 1)
+	if !turns.holds(agent, "we close at six") {
+		t.Fatal("a message to every agent was not handed over")
+	}
+	turns.harness.router.script(harnessTextCall("Five."))
+	turns.say(turns.phone, "helper", "how many are there?")
+	turns.requests(agent, "a message by name", 2)
+	if turns.heard("how many are there?") != 1 || turns.heard("we close at six") != 1 {
+		t.Fatal("the turn did not read both")
 	}
 }
 

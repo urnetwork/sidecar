@@ -1,8 +1,8 @@
 //go:build !ios_extension && !sidecar_http
 
 // Messages to an agent's inbox in its run (DESIGN-COMPUTE §20.7): what waits is put before the next request the run makes
-// anyway. Only the person's own message starts a run where the agent is idle (owner decision 1477, startInboxRun). No
-// other wakes an idle agent or keeps a finishing one at work.
+// anyway. Only the person's own message to the agent by its name starts a run where it is idle (owner decision 1477,
+// startInboxRun). No other wakes an idle agent or keeps a finishing one at work.
 
 package sidecar
 
