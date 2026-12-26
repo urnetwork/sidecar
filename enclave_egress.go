@@ -73,7 +73,8 @@ type EnclaveEgressSettings struct {
 	// Where the kernel's settings live, the tun's forwarding among them, which a container's replies through the tun
 	// need (enclave_egress_linux.go).
 	ProcSysPath string
-	// Where the kernel lists its IPv4 routes, whose default one's interfaces forward under direct.
+	// Where the kernel lists its IPv4 routes, whose default one's interfaces forward under direct: the reading thread's own
+	// list. /proc/net is the first thread's, which may be in a container's network just then (enclaveContainerInNetns).
 	RoutesPath string
 }
 
@@ -86,7 +87,7 @@ func DefaultEnclaveEgressSettings() *EnclaveEgressSettings {
 		FileHold:          5 * time.Minute,
 		LinkRetryInterval: 10 * time.Second,
 		ProcSysPath:       "/proc/sys",
-		RoutesPath:        "/proc/net/route",
+		RoutesPath:        "/proc/thread-self/net/route",
 	}
 }
 
