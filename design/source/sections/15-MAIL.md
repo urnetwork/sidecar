@@ -332,8 +332,8 @@ group:<group>       a general repo on a file-mode ref, whose readers are the gro
   o/<h>/<effect_key>    outbox: internet mail until it is sent, by the device that wrote it or by
                         another prover host of the member's (§14, D-SMTP-18), created only if absent
                         (15.10; §16 D-MCP-11), a forward's key derived from its message id; removed
-                        once sent and past its approval's retry window; it carries a phone's approved
-                        TL4 domains, tl4_domains, with the approval's id (§14.4); its bytes u32be(length)
+                        once sent and past its approval's retry window; it carries the TL4
+                        domains its person allowed, tl4_domains (§14.4); its bytes u32be(length)
                         || Signed || the message, the Signed of type SIGNED_SMTP_OUTBOX (0x1601, purpose
                         smtp-outbox) over SmtpOutboxEntry{effect_key, message_sha256, sender, recipients,
                         flags, tl4_domains, create_time_ms, approval_not_after}; mailboxes only
