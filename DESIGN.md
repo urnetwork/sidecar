@@ -26390,7 +26390,9 @@ a recovery          its alarms are decided on ur.io as on any app, by whom §7.9
                     sheet says whose recovery it is, since when, from when its device gets in, and what becomes of it if
                     nobody does anything (sidecar's page_approval_recovery.go)
 a copied secret     taken off the clipboard a minute later. Firefox and Safari let no page write there without a press, so
-                    there the sheet says that the copy is still there, and the next press in it takes it off
+                    there the sheet says that the copy is still there, and the next press in it takes it off. A sheet that
+                    nobody touches for two minutes ends; with a copy still to be taken off, all it showed goes, its view
+                    controller and the unlock with it, and that one sentence stays until the press
 making a passkey    always in a window of the key origin's own. The new key is used once there before it counts, and a key
                     that this browser had confirms the new one
 its own window      ends with the frame: once ur.io's page takes the frame away, leaves or reloads, what stands in the window
