@@ -75,9 +75,16 @@ func serviceHumanRefusal(err error) *ServiceError {
 
 // See SidecarAskingEffect. Only a call of the native loop asks ahead: it parks while the person answers, and is made
 // again with their answer in hand. Any other caller holds its one call open while its request asks.
-func (self *serviceWriteEffect) Asks(ctx context.Context) bool {
+func (self *serviceWriteEffect) Asks(ctx context.Context, effectKey []byte) bool {
 	call, native := HarnessCallFromContext(ctx)
-	return native && call.human == nil && self.arguments.human && self.arguments.asked == nil
+	if !native || call.human != nil || !self.arguments.human || self.arguments.asked != nil {
+		return false
+	}
+	if len(effectKey) == 0 {
+		return true
+	}
+	kept, err := self.component.entries.Find(effectKey)
+	return err == nil && kept == nil
 }
 
 // See SidecarAskingEffect: the body as the person's input fills it, kept for the request where nothing was left to ask.

@@ -68,7 +68,7 @@ type approvalSpendPlan struct {
 	automatic *approvalAutoReceipt
 	// step 3's stale: the run is tainted and the request was not
 	stale bool
-	// step 3 passed, and the effect asks the person for its private input before the Reserve
+	// step 3 passed, or the use is reserved already, and the effect asks the person for its private input before it runs
 	asks bool
 }
 
@@ -151,14 +151,18 @@ func (self *ApprovalGate) spendOnce(ctx context.Context, action *SidecarAction, 
 	if plan.retry && approvalIsCommand(stored) {
 		return self.reconcileUse(spendCtx, approvalId, plan, kind, action.RunId)
 	}
-	completeBy := time.UnixMilli(plan.notAfterMillis).Add(self.args.Settings.ApprovalCompleteTimeout)
-	if plan.retry && self.args.Clock.Now().After(completeBy) {
+	if plan.retry && self.args.Clock.Now().After(self.completeBy(plan)) {
 		return self.reconcileUse(spendCtx, approvalId, plan, kind, action.RunId)
 	}
 	if resting, ok := action.Effect.(SidecarRestingEffect); ok {
 		resting.HeldTo(plan.rests)
 	}
 	return self.runEffect(spendCtx, action, approvalId, plan, kind)
+}
+
+// Until when a retry of the plan's use may run its effect again; past it, it only reconciles.
+func (self *ApprovalGate) completeBy(plan *approvalSpendPlan) time.Time {
+	return time.UnixMilli(plan.notAfterMillis).Add(self.args.Settings.ApprovalCompleteTimeout)
 }
 
 // Steps 1 to 4 under the approval's mutex: the request binds this requester, run, agent and action; spendable; the
@@ -252,8 +256,12 @@ func (self *ApprovalGate) planWithHold(ctx context.Context, hold *ApprovalHold, 
 	}
 	plan.notAfterMillis = budget.NotAfterMillis
 
-	// 2: the retry path
+	// 2: the retry path. A use reserved before a crash lost what the person typed with it, so it is asked for again here:
+	// asked for by the effect itself, the wait would end the use not_done
 	if existing != nil {
+		if asking, ok := action.Effect.(SidecarAskingEffect); ok && !now.After(self.completeBy(plan)) {
+			plan.asks = asking.Asks(ctx, existing.EffectKey)
+		}
 		return plan, nil
 	}
 
@@ -304,7 +312,7 @@ func (self *ApprovalGate) planWithHold(ctx context.Context, hold *ApprovalHold, 
 			return nil, err
 		}
 	}
-	if asking, ok := action.Effect.(SidecarAskingEffect); ok && asking.Asks(ctx) {
+	if asking, ok := action.Effect.(SidecarAskingEffect); ok && asking.Asks(ctx, nil) {
 		plan.asks = true
 		return plan, nil
 	}
