@@ -257,6 +257,74 @@ func TestAMessageBetweenAgentsReachesTheNextTurnAndStartsNone(t *testing.T) {
 	}
 }
 
+// The person ends an agent at work by the daemon's method, as ur agents revoke calls it once they said yes: its run
+// stops, its key is gone and it leaves the list.
+func TestThePersonEndsAnAgentAtWork(t *testing.T) {
+	daemon := newTestAgentsDaemon(t)
+	ctx := daemon.world.ctx
+	agent, err := daemon.harness().NewAgent(ctx, &sidecar.HarnessAgentSpec{Name: "fix", Model: computetest.ScriptedModelDefaultName})
+	if err != nil {
+		t.Fatal(err)
+	}
+	daemon.prompt(agent, "Look after the limiter.")
+	card, err := daemon.client().Card(ctx, "fix")
+	if err != nil {
+		t.Fatal(err)
+	}
+	methods := urAgentsMethods(&urDaemonNetwork{})
+	index := slices.IndexFunc(methods, func(method *sidecar.DaemonMethod) bool { return method.Name == sidecar.DaemonMethodAgentsRevoke })
+	if index < 0 || !methods[index].Confirm {
+		t.Fatal("the daemon has no method that ends an agent on the person's yes alone")
+	}
+	revoke := func(name string) (*sidecar.AgentEnd, error) {
+		t.Helper()
+		params, err := json.Marshal(&sidecar.DaemonAgentsRevokeParams{Name: name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		answer, err := methods[index].Handler(ctx, &sidecar.DaemonCall{Params: params, Sidecar: daemon.running, Confirmed: true})
+		if err != nil {
+			return nil, err
+		}
+		return answer.(*sidecar.AgentEnd), nil
+	}
+	for _, name := range []string{"nobody", string(sidecar.AgentNameMe)} {
+		if _, err := revoke(name); !errors.Is(err, sidecar.ErrAgentNotHere) {
+			t.Fatalf("the end of %s: %v", name, err)
+		}
+	}
+
+	// a turn that waits for its model's answer
+	stall := computetest.NewScriptedStall(0)
+	if err := daemon.model.Script(&computetest.ScriptedTurn{Text: []string{"On it."}, Stall: stall}); err != nil {
+		t.Fatal(err)
+	}
+	if err := agent.Prompt(ctx, "Go on.", nil); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-stall.Reached():
+	case <-ctx.Done():
+		t.Fatal("the turn asked its model nothing")
+	}
+	end, err := revoke("fix")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if end.Name != "fix" || end.Stopped != 1 || !end.Retired {
+		t.Fatalf("the end of an agent at work: %+v", end)
+	}
+	if err := agent.WaitForIdle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if ended, err := daemon.running.AgentRevoked(card.Card.AgentId); err != nil || !ended {
+		t.Fatalf("the agent's key stands: %v", err)
+	}
+	if after, err := daemon.client().Card(ctx, "fix"); err != nil || !after.Card.IsRetired() {
+		t.Fatalf("the ended agent is in the list: %v", err)
+	}
+}
+
 // Two members' daemons in one network, an agent on each: fix is the first member's, asker the other's.
 type testAgentsMembers struct {
 	t           *testing.T

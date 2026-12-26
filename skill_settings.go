@@ -36,6 +36,9 @@ type SkillSettings struct {
 	NameSuffixMax int
 	// How long a card waits with no status before any device of its member retires it (§20.5): 30 days. Positive.
 	RetireAfterIdle time.Duration
+	// How long this device rests between two passes that retire the cards of agents that ended or fell silent: a day,
+	// which RetireAfterIdle's month doesn't notice. Positive.
+	RetirePassInterval time.Duration
 	// How long after a card is retired its name may be taken by another agent (§20.5, as an overlay address's tombstone
 	// is, DESIGN §17.4): 30 days. Not negative.
 	NameReuseAfter time.Duration
@@ -264,6 +267,7 @@ func DefaultSkillSettings() *SkillSettings {
 		NameDerivedWordCount:  4,
 		NameSuffixMax:         99,
 		RetireAfterIdle:       30 * 24 * time.Hour,
+		RetirePassInterval:    24 * time.Hour,
 		NameReuseAfter:        30 * 24 * time.Hour,
 		CardMaxByteCount:      4 * 1024,
 		CardFieldMaxByteCount: 128,

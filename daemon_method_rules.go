@@ -282,6 +282,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"agents.graph":              methodContent | methodTaints,
 	"agents.inbox":              methodContent | methodTaints,
 	"agents.list":               methodContent | methodTaints,
+	"agents.revoke":             methodConfirm,
 	"agents.send":               methodAsksAncestry | methodTaints,
 	"agents.watch":              methodContent | methodTaints,
 	"agents.working":            methodPlain,

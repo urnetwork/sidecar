@@ -7,6 +7,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -154,4 +155,116 @@ func TestAMessageWhoseWriteWasCutOffIsSentByTheAppItself(t *testing.T) {
 	if texts, rewritten := phone.inbox(running, "fix"); len(texts) != 2 || rewritten != 0 {
 		t.Fatalf("fix's inbox holds %q, %d written again", texts, rewritten)
 	}
+}
+
+// The person ends an agent while nothing can be written: its key is gone at once, and the app takes the agent off the
+// list by itself. A message the agent still had waiting is not sent.
+func TestAnEndedAgentLeavesTheListAndSendsNothingMore(t *testing.T) {
+	phone, running := newTestAgentsPhone(t, "asker", "fix")
+	t.Cleanup(func() { sidecar.SetTestHooks(nil) })
+	client, err := running.AgentsClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// ends what is under way at the barrier named, as when the connection is lost there
+	cutOffAt := func(barrier string) context.Context {
+		ctx, cancel := context.WithCancel(phone.ctx)
+		t.Cleanup(cancel)
+		sidecar.SetTestHooks(&sidecar.TestHooks{Barrier: func(name string, key string) {
+			if name == barrier {
+				cancel()
+			}
+		}})
+		return ctx
+	}
+	if _, err := client.Send(cutOffAt("agents_thread.write.before"), &sidecar.AgentSendArgs{From: "fix", To: "asker", Body: "too late"}); err == nil {
+		t.Fatal("the message was sent before the agent ended")
+	}
+	end, err := running.EndAgent(cutOffAt("identity.agent_subkey.revoke.after"), "fix")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sidecar.SetTestHooks(nil)
+	if end.Name != "fix" || end.Retired {
+		t.Fatalf("the end of an agent whose card could not be written: %+v", end)
+	}
+	if _, err := running.EndAgent(phone.ctx, "fix"); !errors.Is(err, sidecar.ErrAgentNotHere) {
+		t.Fatalf("an agent ended twice: %v", err)
+	}
+	phone.await("the ended agent stays in the list", func() (bool, string) {
+		view, err := client.Card(phone.ctx, "fix")
+		if err != nil {
+			return false, err.Error()
+		}
+		return view.Card.IsRetired(), "its card stands"
+	})
+	if view, err := client.Card(phone.ctx, "asker"); err != nil || view.Card.IsRetired() {
+		t.Fatalf("another agent ended with it: %v", err)
+	}
+	// longer than the outbox waits for its next try
+	phone.net.Clock().Advance(sidecar.DefaultSkillSettings().WatchRetryWait)
+	phone.await("the outbox still holds the ended agent's message", func() (bool, string) {
+		sent, err := client.FlushOutbox(phone.ctx)
+		if err != nil {
+			return false, err.Error()
+		}
+		return len(sent) == 0, "it was sent"
+	})
+	if texts, _ := phone.inbox(running, "asker"); len(texts) != 0 {
+		t.Fatalf("an ended agent's messages were sent: %q", texts)
+	}
+	if _, err := client.Send(phone.ctx, &sidecar.AgentSendArgs{From: "fix", To: "asker", Body: "still here"}); err == nil {
+		t.Fatal("an ended agent sent a message")
+	}
+	// the name starts another agent, under another name for now
+	next, err := client.Register(phone.ctx, &sidecar.AgentRegisterArgs{Name: "fix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if next.Name != "fix-2" {
+		t.Fatalf("a new agent took the ended one's name: %s", next.Name)
+	}
+}
+
+// An agent nobody heard from for a month leaves the list by itself, while the app stays open.
+func TestASilentAgentLeavesTheListAfterAMonth(t *testing.T) {
+	phone, running := newTestAgentsPhone(t, "fix")
+	client, err := running.AgentsClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings := sidecar.DefaultSkillSettings()
+	registered := phone.net.Clock().Now()
+	// whether the card, once it can be read, says so
+	retired := func() bool {
+		t.Helper()
+		isRetired := false
+		phone.await("the agent's card", func() (bool, string) {
+			view, err := client.Card(phone.ctx, "fix")
+			if err != nil {
+				return false, err.Error()
+			}
+			isRetired = view.Card.IsRetired()
+			return true, ""
+		})
+		return isRetired
+	}
+	for phone.net.Clock().Now().Before(registered.Add(settings.RetireAfterIdle - 2*settings.RetirePassInterval)) {
+		phone.net.Clock().Advance(settings.RetirePassInterval)
+		time.Sleep(20 * time.Millisecond)
+	}
+	if retired() {
+		t.Fatal("the agent left the list before a month of silence")
+	}
+	for range 4 {
+		phone.net.Clock().Advance(settings.RetirePassInterval)
+		time.Sleep(20 * time.Millisecond)
+	}
+	phone.await("the silent agent stays in the list", func() (bool, string) {
+		view, err := client.Card(phone.ctx, "fix")
+		if err != nil {
+			return false, err.Error()
+		}
+		return view.Card.IsRetired(), "its card stands"
+	})
 }

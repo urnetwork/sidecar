@@ -13,6 +13,9 @@
 //	          person's me, is read into their inboxes, as the network's rules allow each sender (agents_deposit.go). A
 //	          network whose only devices are the person's own has nobody to read from. A watch that did not start is
 //	          tried again after the outbox's waits
+//	cards     once a day, the cards of this device's agents whose key was ended (agents_end.go) are retired, and from
+//	          any device of the person's own those of agents not heard from for SkillSettings.RetireAfterIdle (§20.5).
+//	          A pass that failed is tried again after the outbox's waits
 //
 // Nothing runs while the app is in the background, or before the device has an identity and a client. Where nothing
 // waits, and for a member without agents, the clock is asked for nothing.
@@ -41,6 +44,8 @@ type agentsUpkeep struct {
 	kept chan struct{}
 	// the network's log moved on
 	entries chan struct{}
+	// an agent ended here whose card still stands
+	ended chan struct{}
 }
 
 // Registers the upkeep, which every Sidecar on a compute leg then runs until it ends.
@@ -59,9 +64,10 @@ func newSidecarAgentsUpkeep(sidecar *Sidecar) (*agentsUpkeep, error) {
 	if settings == nil {
 		settings = DefaultSkillSettings()
 	}
-	upkeep := &agentsUpkeep{sidecar: sidecar, settings: settings, kept: make(chan struct{}, 1), entries: make(chan struct{}, 1)}
+	upkeep := &agentsUpkeep{sidecar: sidecar, settings: settings, kept: make(chan struct{}, 1), entries: make(chan struct{}, 1),
+		ended: make(chan struct{}, 1)}
 	upkeep.ctx, upkeep.cancel = context.WithCancel(sidecar.ctx)
-	for _, run := range []func(){upkeep.runOutbox, upkeep.runInbox, upkeep.runDeposits} {
+	for _, run := range []func(){upkeep.runOutbox, upkeep.runInbox, upkeep.runDeposits, upkeep.runCards} {
 		upkeep.workers.Add(1)
 		go func() {
 			defer upkeep.workers.Done()
@@ -333,6 +339,66 @@ func (self *agentsUpkeep) runDeposits() {
 			return
 		}
 	}
+}
+
+// The cards' rounds: see the file header.
+func (self *agentsUpkeep) runCards() {
+	retry := &agentsUpkeepRetry{upkeep: self}
+	defer retry.clear()
+	for self.ctx.Err() == nil {
+		changes := self.changes()
+		var err error
+		if !self.work(func(ctx context.Context) { err = self.retireCards(ctx) }) {
+			return
+		}
+		if err == nil {
+			// a day's rest, however often the device is connected meanwhile, unless an agent ends
+			retry.reset()
+			rested := make(chan struct{})
+			stop := self.sidecar.clock.AfterFunc(self.settings.RetirePassInterval, func() { close(rested) })
+			select {
+			case <-self.ctx.Done():
+			case <-self.ended:
+			case <-rested:
+			}
+			stop()
+			if self.ctx.Err() != nil {
+				return
+			}
+			continue
+		}
+		if !self.hasNoAgents(err) {
+			retry.again()
+		}
+		select {
+		case <-self.ctx.Done():
+			return
+		case <-changes.generation:
+			retry.reset()
+		case <-changes.replica:
+			retry.reset()
+		case <-self.ended:
+			retry.reset()
+		case <-retry.due:
+		}
+		retry.clear()
+	}
+}
+
+// Retires the cards that are due.
+func (self *agentsUpkeep) retireCards(ctx context.Context) error {
+	client, err := self.sidecar.AgentsClient()
+	if err != nil {
+		return err
+	}
+	if _, err := client.RetireRevoked(ctx); err != nil {
+		return err
+	}
+	if _, err := client.RetireIdle(ctx); err != nil && !errors.Is(err, ErrAgentsNotWriter) {
+		return err
+	}
+	// a machine's own sidecar retires its own agents alone
+	return nil
 }
 
 // Whether err says, by the network's log as this device verified it, that the member has no agents: only the log or
