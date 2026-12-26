@@ -293,6 +293,20 @@ func waitDaemonSearchReaderFormat2(t *testing.T, world *testUrFollowWorld, write
 	}
 }
 
+// Has the first network's repos read by grants alone: until a network writes a policy, each of its members reads and
+// writes every general repo, with no grant to take back.
+func readTestReposByGrantsAlone(t *testing.T, world *testUrFollowWorld, engines *enginenet.Engines, devices ...*sidecar.Sidecar) {
+	t.Helper()
+	network := world.networks[0]
+	network.SaveAclPolicy([]byte(`{"grants": []}`), nil)
+	if err := engines.Sync(world.ctx, network.NetworkId()); err != nil {
+		t.Fatal(err)
+	}
+	for _, device := range devices {
+		world.standing(device, network)
+	}
+}
+
 func dialDaemonSearchReaders(t *testing.T, world *testUrFollowWorld, devices []daemonSearchReaderDevices, wrap ...func(*sidecar.DaemonMethod)) *sidecar.DaemonClient {
 	t.Helper()
 	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {

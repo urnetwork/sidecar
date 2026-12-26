@@ -17,7 +17,9 @@ func TestUrDaemonHoldsAProgramsBudgetToTheNetworksPolicy(t *testing.T) {
 	const usd int64 = 1_000_000_000
 	world := newTestUrFollowWorld(t, 1)
 	network := world.networks[0]
-	network.SetServiceSettings(&protocol.ServiceSettings{AuthFeatures: uint32(sidecar.AuthFeatureComputePolicy)})
+	if !network.State().AuthFeatureOn(sidecar.AuthFeatureComputePolicy) {
+		network.SetServiceSettings(&protocol.ServiceSettings{AuthFeatures: uint32(sidecar.AuthFeatureComputePolicy)})
+	}
 	network.SaveAclPolicy([]byte(`{
 		"grants": [],
 		"compute": {"budgets": [{"subjects": ["autogroup:member"], "per": "agent", "day_usd": 2, "month_usd": 20}]},

@@ -23,6 +23,7 @@ func TestDaemonSearchDropsTheCacheOfARepoItNoLongerReads(t *testing.T) {
 	world, engines, devices := newDaemonSearchReaderWorld(t, 1, true)
 	pair := devices[0]
 	writer, reader := pair.writer, pair.reader
+	readTestReposByGrantsAlone(t, world, engines, writer, reader)
 	keys, err := urDaemonGkmClient(writer)
 	if err != nil {
 		t.Fatal(err)
@@ -77,11 +78,24 @@ func TestDaemonSearchDropsTheCacheOfARepoItNoLongerReads(t *testing.T) {
 			t.Fatalf("the reader caches nothing of repo %d: %+v", index, held)
 		}
 	}
-	takeBack := func(repoId sidecar.Id) {
+	takeBack := func(repoId sidecar.Id) *bridge.AuthPin {
 		t.Helper()
-		if _, err := engines.PostStatement(world.ctx, writer, bridge.SignedType_SIGNED_REPO_REVOKE, func(header *bridge.StatementHeader) proto.Message {
+		pin, err := engines.PostStatement(world.ctx, writer, bridge.SignedType_SIGNED_REPO_REVOKE, func(header *bridge.StatementHeader) proto.Message {
 			return &protocol.RepoRevoke{Header: header, RepoId: repoId.Bytes(), Subject: reader.Identity().SidecarId.Bytes()}
-		}); err != nil {
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pin
+	}
+	// the reader's follower asks for the revocation itself: a hint of it reaches a follower only while time passes
+	learns := func(running *sidecar.Sidecar, pin *bridge.AuthPin) {
+		t.Helper()
+		client, err := running.ConfigFollower().WaitStanding(world.ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := client.WaitFor(world.ctx, pin.GetVersion()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -109,7 +123,7 @@ func TestDaemonSearchDropsTheCacheOfARepoItNoLongerReads(t *testing.T) {
 		}
 	}
 
-	takeBack(repoIds[0])
+	learns(reader, takeBack(repoIds[0]))
 	awaitGone(reader, 0)
 	if held := heldIn(reader, 1); held == nil || len(held.Files) == 0 {
 		t.Fatalf("the other repo's cache went too: %+v", held)
@@ -121,12 +135,12 @@ func TestDaemonSearchDropsTheCacheOfARepoItNoLongerReads(t *testing.T) {
 
 	// a grant taken back while the device opens nothing: its next start finds the files by their names
 	pair.readerInstance.Instance().Lock()
-	takeBack(repoIds[1])
+	pin := takeBack(repoIds[1])
 	if err := pair.readerInstance.Restart(); err != nil {
 		t.Fatal(err)
 	}
 	again := pair.readerInstance.Sidecar(pair.networkId)
-	world.standing(again, world.networks[0])
+	learns(again, pin)
 	awaitGone(again, 1)
 
 	for _, repoId := range repoIds {

@@ -24,6 +24,7 @@ func TestUrEvsRekeyWritesARepoAgainAfterAReaderLeft(t *testing.T) {
 	world, engines, devices := newDaemonSearchReaderWorld(t, 1, true)
 	pair := devices[0]
 	writer, reader := pair.writer, pair.reader
+	readTestReposByGrantsAlone(t, world, engines, writer, reader)
 	keys, err := urDaemonGkmClient(writer)
 	if err != nil {
 		t.Fatal(err)

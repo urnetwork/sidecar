@@ -68,9 +68,12 @@ func TestUrDaemonsRemovalOfADeviceChangesTheKeysAtOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	content := []byte("read by both devices")
+	// a write that a loaded machine's store refused for now is tried again after a wait
+	stop := passTestTime(ctx, net)
 	if _, err := evs.Repo(repoId).Write(ctx, &sidecar.EvsWriteArgs{Path: "note", Content: bytes.NewReader(content), Size: int64(len(content))}); err != nil {
 		t.Fatal(err)
 	}
+	stop()
 	if !slices.Contains(client.State().RepoReaders(repoId), first.Identity().SidecarId) {
 		t.Fatal("the first device does not read the repo")
 	}
