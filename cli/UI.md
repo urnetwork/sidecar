@@ -112,6 +112,8 @@ ur share rm <token> [--network=<name>]
   resumes where it stopped and spends no second use. `<out>` must not exist. It refuses a sharer whose verified
   identity is not the link's.
 - `rm` ends a share at once: its live streams reset and its link redeems nothing more.
+- The apps make and open the same links (§9.9). A daemon's links are listed and ended here and in the app beside it
+  alike; the links of an app that is its own core, as a phone's, are on that device alone.
 
 ## ur tun (§17.11)
 
