@@ -15,6 +15,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	"golang.org/x/crypto/ssh"
+
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -306,6 +308,9 @@ func newTestRemoteChildParent(t *testing.T) *testRemoteChildParent {
 			}
 			return nil, ErrHarnessRpcRefused
 		},
+		scheduler: func(context.Context, RemoteHarnessTarget) (*HarnessHostSample, error) {
+			return nil, errors.New("the host tells nothing of its resources")
+		},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -342,6 +347,52 @@ func newTestRemoteChildParent(t *testing.T) *testRemoteChildParent {
 	world.name, world.target, world.wrap = name, target, wrap
 	return world
 }
+
+// A link to the other device that a start can use, over a grant that stands: what makes the start's session, by the check
+// it keeps to, and the host's end.
+func (self *testRemoteChildParent) linkedHost(t *testing.T) (dial func(authorize func(ctx context.Context, link HarnessAttachLink, _ Id) error) *HarnessRemoteSession, far HarnessAttachLink) {
+	t.Helper()
+	devices := newTestSshDevices(t)
+	host := devices.server.local
+	host.registry.client.position = NewMonitorValue(devices.net.n)
+	host.registry.client.stopped = NewMonitorValue[*ConfigForkError](nil)
+	grant := &sshDeviceGrant{
+		local: host, source: AclSidecarSubject(devices.local.device), sourceKey: devices.local.signer.PublicKey(),
+		target: host.device, targetKey: host.signer.PublicKey(),
+	}
+	if err := grant.verifyFollowed(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	header := HarnessAttachHeader{SidecarId: self.target.CallerId, Mode: HarnessAttachModeCarried, Origin: HarnessRunOrigin(self.parent.run.Id(), self.parent.id, false)}
+	near, far := NewHarnessAttachPipe(&header, nil)
+	return func(authorize func(ctx context.Context, link HarnessAttachLink, _ Id) error) *HarnessRemoteSession {
+		link := &sshDeviceLink{
+			launchOnly: true, grant: grant, conn: &testSshDeviceConn{HarnessAttachLink: near}, channel: &testSshPipeChannel{pipe: near},
+			stop: func() bool { return true }, header: header,
+		}
+		codec := NewHarnessRpcCodec(link, HarnessRpcCaller, nil)
+		codec.mode = HarnessRpcModeManage
+		return &HarnessRemoteSession{
+			codec: codec, peer: self.target.CallerId, runLaunch: true, busy: make(chan struct{}, 1), closed: make(chan struct{}),
+			stop: func() bool { return true }, authorize: authorize,
+		}
+	}, far
+}
+
+// A carried pipe as the ssh channel that a link reads and writes.
+type testSshPipeChannel struct {
+	ssh.Channel
+	pipe HarnessAttachLink
+}
+
+// The pipe's bytes.
+func (self *testSshPipeChannel) Read(data []byte) (int, error) { return self.pipe.Read(data) }
+
+// Onto the pipe.
+func (self *testSshPipeChannel) Write(data []byte) (int, error) { return self.pipe.Write(data) }
+
+// Ends the pipe for both sides.
+func (self *testSshPipeChannel) Close() error { return self.pipe.Close() }
 
 // DUE-17. An agent that starts two helpers in one answer has the first one's keys and repo written as it asks for the
 // second. That waits for the write, and is judged by the configuration after it rather than refused at once.
@@ -474,47 +525,25 @@ func TestHarnessRemoteChildStartsAgainWhenItsLinkSendsNothing(t *testing.T) {
 	}}); err != nil {
 		t.Fatal(err)
 	}
-	// a grant between two devices that stands, for the link to rest on
-	devices := newTestSshDevices(t)
-	host := devices.server.local
-	host.registry.client.position = NewMonitorValue(devices.net.n)
-	host.registry.client.stopped = NewMonitorValue[*ConfigForkError](nil)
-	grant := &sshDeviceGrant{
-		local: host, source: AclSidecarSubject(devices.local.device), sourceKey: devices.local.signer.PublicKey(),
-		target: host.device, targetKey: host.signer.PublicKey(),
-	}
-	if err := grant.verifyFollowed(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	near, far := NewHarnessAttachPipe(nil, nil)
+	dial, far := world.linkedHost(t)
 	tainted, looks := []bool{}, 0
 	world.reached = func() { tainted = append(tainted, run.Tainted()) }
 	world.link = func() *HarnessRemoteSession {
 		if run.Tainted() {
 			return nil
 		}
-		link := &sshDeviceLink{
-			launchOnly: true, grant: grant, conn: &testSshDeviceConn{HarnessAttachLink: near}, stop: func() bool { return true },
-			header: HarnessAttachHeader{SidecarId: world.target.CallerId, Mode: HarnessAttachModeCarried, Origin: HarnessRunOrigin(run.Id(), world.parent.id, false)},
-		}
-		codec := NewHarnessRpcCodec(link, HarnessRpcCaller, nil)
-		codec.mode = HarnessRpcModeManage
-		return &HarnessRemoteSession{
-			codec: codec, peer: world.target.CallerId, runLaunch: true, busy: make(chan struct{}, 1), closed: make(chan struct{}),
-			stop: func() bool { return true },
-			authorize: func(ctx context.Context, link HarnessAttachLink, _ Id) error {
-				if looks += 1; looks == 2 {
-					// another child's answer, read after the first look at the link
-					if err := run.Taint(t.Context(), RunTaintUntrustedData); err != nil {
-						t.Error(err)
-					}
+		return dial(func(ctx context.Context, link HarnessAttachLink, _ Id) error {
+			if looks += 1; looks == 2 {
+				// another child's answer, read after the first look at the link
+				if err := run.Taint(t.Context(), RunTaintUntrustedData); err != nil {
+					t.Error(err)
 				}
-				if !sshDeviceRunFollow(link, HarnessRunOrigin(run.Id(), world.parent.id, run.Tainted())) {
-					return ErrHarnessRpcRefused
-				}
-				return nil
-			},
-		}
+			}
+			if !sshDeviceRunFollow(link, HarnessRunOrigin(run.Id(), world.parent.id, run.Tainted())) {
+				return ErrHarnessRpcRefused
+			}
+			return nil
+		})
 	}
 	child, err := world.harness.launchRemote(t.Context(), world.parent, world.target, &HarnessLaunchSpec{
 		Name: "helper", Model: harnessTestModel, Instructions: "Summarize this task", Deadline: world.wrap,
@@ -529,5 +558,101 @@ func TestHarnessRemoteChildStartsAgainWhenItsLinkSendsNothing(t *testing.T) {
 	// the refused link closed with nothing written to it
 	if sent, err := io.ReadAll(far); err != nil || len(sent) != 0 {
 		t.Errorf("the host was sent %q, %v", sent, err)
+	}
+}
+
+// DUE-17. A parent whose program is not the one its card names starts no agent on another device. The agent hears only that
+// it was refused, and this device's log says why.
+func TestHarnessRemoteChildRefusedForItsProgramSaysWhyInTheLog(t *testing.T) {
+	world := newTestRemoteChildParent(t)
+	if err := world.client.WriteStatus(t.Context(), &AgentStatusWrite{Name: AgentName(world.parent.name), Status: &AgentStatus{
+		State: AgentStateWorking, RunId: world.parent.run.Id(), Activity: "planning", Updated: world.cards.now(),
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	// its prompt was the person's own, as only such a parent's program can be read on the other device
+	program := NewId()
+	world.parent.spec.Program, world.parent.ordinaryPrompt = &program, true
+	child, err := world.harness.launchRemote(t.Context(), world.parent, world.target, &HarnessLaunchSpec{
+		Name: "helper", Model: harnessTestModel, Instructions: "Summarize this task", Deadline: world.wrap,
+	})
+	if child != nil || err == nil || err.Error() != ErrHarnessRpcRefused.Error() {
+		t.Fatalf("the start answered %v, %v", child, err)
+	}
+	for _, line := range []string{"its parent's program", "the parent is in another program"} {
+		if !strings.Contains(world.log.all(), line) {
+			t.Errorf("the log lacks %q:\n%s", line, world.log.all())
+		}
+	}
+}
+
+// A child whose time runs out while its host works on is ended by this device, which closes the link: its log says that,
+// where it told of a link that ended. As long as the child runs, its parent's run reads the host it is on (DUE-17, DUE-20).
+func TestHarnessRemoteChildFollowedUntilItsTimeRunsOut(t *testing.T) {
+	world := newTestRemoteChildParent(t)
+	run, clock := world.parent.run, world.harness.clock.(*harnessTestClock)
+	if err := world.client.WriteStatus(t.Context(), &AgentStatusWrite{Name: AgentName(world.parent.name), Status: &AgentStatus{
+		State: AgentStateWorking, RunId: run.Id(), Activity: "planning", Updated: world.cards.now(),
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	local := testHarnessHostSample(clock, world.target.CallerId)
+	pool := testHarnessHostPool(t, clock, &local).hosts
+	world.harness.hosts = pool
+	watched := func() bool { return pool.sourceSnapshot()[world.target.writer].run == run.Id() }
+
+	dial, far := world.linkedHost(t)
+	world.reached = func() {}
+	world.link = func() *HarnessRemoteSession {
+		return dial(func(context.Context, HarnessAttachLink, Id) error { return nil })
+	}
+	host := NewHarnessRpcCodec(far, HarnessRpcReceiver, nil)
+	host.mode = HarnessRpcModeManage
+	followed := make(chan struct{})
+	go func() {
+		for {
+			cmd, err := host.ReadCommand()
+			if err != nil {
+				return
+			}
+			if cmd.Type != HarnessRpcLaunchAgent {
+				// the question for the child's end stays open, so nothing but its time ends the link
+				close(followed)
+				return
+			}
+			reply, err := NewHarnessRpcSuccess(cmd.Id, cmd.Type, &harnessChildRegistration{Agent: NewId(), Run: NewId(), Card: NewId(), Name: "helper"})
+			if err == nil {
+				err = host.WriteResponse(reply)
+			}
+			if err != nil {
+				t.Error(err)
+			}
+		}
+	}()
+	child, err := world.harness.launchRemote(t.Context(), world.parent, world.target, &HarnessLaunchSpec{
+		Name: "helper", Model: harnessTestModel, Instructions: "Summarize this task", Deadline: world.wrap,
+	})
+	if err != nil || child == nil {
+		t.Fatalf("the start answered %v:\n%s", err, world.log.all())
+	}
+	wait := func(what string, done <-chan struct{}) {
+		t.Helper()
+		select {
+		case <-done:
+		case <-time.After(testScaled(30 * time.Second)):
+			t.Fatalf("%s never came:\n%s", what, world.log.all())
+		}
+	}
+	wait("the question for the child's end", followed)
+	if !watched() {
+		t.Error("the run does not read the host its child works on")
+	}
+	clock.Advance(world.wrap.Sub(clock.Now()))
+	wait("the child's end", child.done)
+	if watched() {
+		t.Error("the run reads the host on after its child ended")
+	}
+	if line := "an agent on another device gave no answer: its time ran out"; !strings.Contains(world.log.all(), line) {
+		t.Errorf("the log lacks %q:\n%s", line, world.log.all())
 	}
 }

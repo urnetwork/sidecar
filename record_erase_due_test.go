@@ -205,13 +205,14 @@ func TestRecordEraseOpenedAgainByALateCopyIsTakenUp(t *testing.T) {
 	ctx := t.Context()
 	world, index, devices, taps := testShareIndexed(t)
 	laptop, desktop := devices[0], devices[1]
-	phone, depositor := world.device(true).open(), world.device(false).open()
+	phone, tablet, depositor := world.device(true).open(), world.device(true).open(), world.device(false).open()
 	ref := testRecordAppend(t, depositor, testRecordNote(nil, "a note"))
 	if err := depositor.Flush(ctx); err != nil {
 		t.Fatal(err)
 	}
-	// the phone's copy waits in its writer
+	// the phone's copy waits in its writer, and the tablet's
 	testEraseIngest(t, phone, world.vaultId, false)
+	testEraseIngest(t, tablet, world.vaultId, false)
 	testEraseIngest(t, laptop.record, world.vaultId, true)
 	result, err := laptop.record.Eraser().Erase(ctx, &sidecar.RecordEraseArgs{
 		LogId: world.vaultId, EntryIds: []sidecar.Id{ref.EntryId}, Reason: sidecar.RecordErasureReasonPerson, Confirmed: true,
@@ -247,6 +248,22 @@ func TestRecordEraseOpenedAgainByALateCopyIsTakenUp(t *testing.T) {
 	// ended for good: the next look takes nothing up
 	if taken, err := laptop.record.Eraser().ResumeOthers(ctx, world.vaultId); err != nil || len(taken) != 0 {
 		t.Fatalf("a look after its end: %+v, %v", taken, err)
+	}
+	// until the tablet's copy, later still, opens it once more: this process ended it, and takes it up again
+	if err := tablet.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// the desktop is back and ends what it had begun, takes that copy too, and goes away again
+	if err := desktop.record.Eraser().Resume(ctx); err != nil {
+		t.Fatal(err)
+	}
+	index.FailNext("cut", errTestEraseIndexKilled)
+	if lates, err := desktop.record.Eraser().EraseLateCopies(ctx, world.vaultId); !errors.Is(err, errTestEraseIndexKilled) {
+		t.Fatalf("the tablet's late copy's erasure killed before its CUT: %+v, %v", lates, err)
+	}
+	index.Advance(25*time.Hour + time.Minute)
+	if taken, err := laptop.record.Eraser().ResumeOthers(ctx, world.vaultId); err != nil || len(taken) != 1 || taken[0].ErasureId != result.ErasureId || !taken[0].Index.Completed {
+		t.Fatalf("a day after the tablet's late copy the laptop takes up %+v, %v", taken, err)
 	}
 }
 
@@ -313,5 +330,41 @@ func TestRecordRetentionBaseLeavesAnErasureThatHasNotEnded(t *testing.T) {
 	}
 	if removed, err := desktop.record.Retention().Base(ctx, world.vaultId); err != nil || removed != 1 {
 		t.Fatalf("a BASE after the erasure's end removed %d files: %v", removed, err)
+	}
+}
+
+// So does one that finds a late copy of an ended erasure: until that copy's key is gone too, the weekly BASE leaves the
+// entry's every file, by which the device that erases the copy lists the index.
+func TestRecordRetentionBaseLeavesTheFilesOfALateCopy(t *testing.T) {
+	ctx := t.Context()
+	world, _, devices, _ := testShareIndexed(t)
+	laptop, desktop := devices[0], devices[1]
+	phone, depositor := world.device(true).open(), world.device(false).open()
+	ref := testRecordAppend(t, depositor, testRecordNote(nil, "a note"))
+	if err := depositor.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// the phone's copy waits in its writer
+	testEraseIngest(t, phone, world.vaultId, false)
+	testEraseIngest(t, laptop.record, world.vaultId, true)
+	result, err := laptop.record.Eraser().Erase(ctx, &sidecar.RecordEraseArgs{
+		LogId: world.vaultId, EntryIds: []sidecar.Id{ref.EntryId}, Reason: sidecar.RecordErasureReasonPerson, Confirmed: true,
+	})
+	if err != nil || result.Index == nil || !result.Index.Completed {
+		t.Fatalf("the erasure: %+v, %v", result, err)
+	}
+	if err := phone.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	base := &testRetentionBase{}
+	desktop.record.Retention().SetBase(base.base)
+	if removed, err := desktop.record.Retention().Base(ctx, world.vaultId); err != nil || removed != 0 {
+		t.Fatalf("a BASE beside a late copy that opens removed %d files: %v", removed, err)
+	}
+	if _, err := desktop.record.Eraser().EraseLateCopies(ctx, world.vaultId); err != nil {
+		t.Fatal(err)
+	}
+	if removed, err := desktop.record.Retention().Base(ctx, world.vaultId); err != nil || removed != 2 {
+		t.Fatalf("a BASE past the late copy's erasure removed %d files: %v", removed, err)
 	}
 }

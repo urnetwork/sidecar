@@ -158,6 +158,24 @@ func (self *RepoIndexForTest) InstallWriter(t *testing.T) {
 func (self *RepoIndexForTest) KeepLocal() func(t *testing.T, refName []byte, version uint64, paths ...string) []string {
 	local := newSearchLocalWrites()
 	self.host.args.committed = local.commit
+	return self.localHeld(local)
+}
+
+// The same for the host that a Sidecar binds to the client itself, until the test ends: what its own searches read.
+func (self *RepoIndexForTest) KeepLocalOfASidecar(t *testing.T) func(t *testing.T, refName []byte, version uint64, paths ...string) []string {
+	t.Helper()
+	running := newSearchTestSidecar(t, nil).sidecar
+	running.searchOf().writes.Store(true)
+	remove, err := running.bindRepoIndex(t.Context(), self.client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(remove)
+	return self.localHeld(running.searchOf().local)
+}
+
+// See KeepLocal.
+func (self *RepoIndexForTest) localHeld(local *searchLocalWrites) func(t *testing.T, refName []byte, version uint64, paths ...string) []string {
 	return func(t *testing.T, refName []byte, version uint64, paths ...string) []string {
 		t.Helper()
 		build, err := self.host.open(t.Context(), self.repoId, true)

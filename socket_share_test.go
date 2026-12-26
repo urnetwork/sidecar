@@ -1141,3 +1141,22 @@ func TestShareGetNamesItsOwnDiskWhenItRefusesTheBytes(t *testing.T) {
 		t.Fatalf("the get again: %v", err)
 	}
 }
+
+// A new device's first socket call may be a share, before anything read the network's label: the share reads it for its
+// link, and one that finds none to read is refused with nothing written.
+func TestShareAddReadsALabelTheSocketsDoNotHold(t *testing.T) {
+	fixture := newTestShareFixture(t)
+	fixture.backend.labelUnread.Store(true)
+	path := fixture.file("data.bin", testShareContent)
+	if link := fixture.add(path, 1, time.Hour); link.NetworkLabel != "abcdefghij" {
+		t.Errorf("the link names %q", link.NetworkLabel)
+	}
+	fixture.backend.labelValue = ""
+	params := fixture.params(path, 1, time.Hour)
+	_, err := fixture.shares.add(t.Context(), params)
+	fixture.shares.stateLock.Lock()
+	defer fixture.shares.stateLock.Unlock()
+	if !errors.Is(err, ErrSocketUnavailable) || len(fixture.shares.tokenShares) != 1 || fixture.shares.tokenShares[params.Token] != nil {
+		t.Errorf("a share with no label to read: %v, %d shares", err, len(fixture.shares.tokenShares))
+	}
+}

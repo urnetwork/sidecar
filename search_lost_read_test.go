@@ -241,3 +241,69 @@ func TestAnErasureWaitsForTheIndexCacheToOpen(t *testing.T) {
 	}
 	index.expect("once the cache opened", index.stays, index.other)
 }
+
+// The look is bound with the device's record: once the follower binds that, the index of a repo whose grant ended while
+// the laptop was off goes with no search and no call of anybody's, and the vault's stays.
+func TestALostReadsIndexGoesAsTheRecordIsBound(t *testing.T) {
+	net := newTestConfigNet(t)
+	dana, laptop := net.consentedMember("dana")
+	vaultId, repoId := testConfigId("dana's vault"), testConfigId("a repo she reads")
+	net.mustPost(laptop, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{Header: net.header(), RepoId: vaultId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_VAULT})
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{Header: net.header(), RepoId: repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL})
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_GRANT, &protocol.RepoGrant{
+		Header: net.header(), RepoId: repoId.Bytes(), Subject: dana.Bytes(), Role: protocol.RepoGrantRole_REPO_GRANT_ROLE_READER,
+	})
+	source, _ := newTestMemberReposOf(t, net, laptop, testConfigId("directory repo"))
+	running := source.host.running
+	index := newTestErasedIndex(t, running, vaultId, repoId)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_REVOKE, &protocol.RepoRevoke{Header: net.header(), RepoId: repoId.Bytes(), Subject: dana.Bytes()})
+	index.expect("before the record is bound", index.erased, index.stays, index.retained, index.other)
+
+	config := &ConfigClient{args: &ConfigClientArgs{NetworkId: net.networkId}, callbacks: NewCallbackList[SidecarAuthorityEntryFunction]()}
+	config.configLog.Store(net.log)
+	evs := newEvsTestWorldOf(t, vaultId).reader(t, laptop.sidecarId).client
+	evs.args.NetworkId, evs.args.Identity = net.networkId, running.Identity
+	running.leg = &sidecarConnectLeg{sidecar: running, components: []SidecarComponent{&EvsComponent{client: evs}}}
+	follower := &SidecarConfigFollower{
+		sidecar: running, ctx: t.Context(), client: config, clock: running.clock, log: NewNoopLogger(), state: NewMonitorValue(SidecarConfigFollowerStanding),
+		args: &SidecarConfigFollowerArgs{RecordEvs: func() (*EvsClient, error) { return evs, nil }},
+	}
+	stop, err := follower.bindRecord(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	timeout := time.After(sidecarTestTimeout)
+	// before the deletion and past it
+	for range 2 {
+		select {
+		case ended := <-index.ended:
+			if ended != repoId {
+				t.Errorf("the lost read ended the searches of repo %s", ended)
+			}
+		case <-timeout:
+			stop()
+			t.Fatal("the laptop's record is bound and the lost repo's index stays")
+		}
+	}
+	index.expect("once the record is bound", index.erased, index.stays, index.retained)
+
+	// that look is over, and only the entry that ends her reading of the vault wakes the next
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(laptop, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
+	for _, callback := range config.callbacks.Get() {
+		callback(&SidecarAuthorityEntry{})
+	}
+	timeout = time.After(sidecarTestTimeout)
+	for range 2 {
+		select {
+		case ended := <-index.ended:
+			if ended != vaultId {
+				t.Errorf("the entry ended the searches of repo %s", ended)
+			}
+		case <-timeout:
+			stop()
+			t.Fatal("the laptop is removed at an entry and its vault's index stays")
+		}
+	}
+	stop()
+	index.expect("once the laptop is removed")
+}
