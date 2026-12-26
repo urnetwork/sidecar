@@ -580,7 +580,8 @@ func TestHookRequiredWaitsForABusyDaemon(t *testing.T) {
 	hookDaemon := startTestHookDaemon(t, directory)
 	cli, _, stderr := newTestHookCli(t, filepath.Join(directory, "s"))
 	cli.ingest.HookExitTimeout = 0
-	finished := runTestHook(t.Context(), cli, `{"session_id":"s1","hook_event_name":"SessionStart","source":"startup"}`, "claude", "--required")
+	// an event with no longer bound of its own, as a session's start has: only --required has this one wait
+	finished := runTestHook(t.Context(), cli, `{"session_id":"s1","hook_event_name":"SessionEnd","reason":"prompt_input_exit"}`, "claude", "--required")
 	call := hookDaemon.next(t, finished)
 	close(call.release)
 	if code := awaitTestHook(t, finished); code != urExitOk || stderr.Len() != 0 {
