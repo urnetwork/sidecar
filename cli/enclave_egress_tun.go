@@ -91,7 +91,9 @@ func (self *urEnclaveEgressTun) SetEgress(ctx context.Context, mode sidecar.Encl
 	if mode == sidecar.EnclaveEgressAuto {
 		self.destination.SetOn(true)
 	}
-	self.resolver.SetOn(mode != sidecar.EnclaveEgressNone)
+	if mode != sidecar.EnclaveEgressNone {
+		self.resolver.SetOn(true)
+	}
 	return nil
 }
 
