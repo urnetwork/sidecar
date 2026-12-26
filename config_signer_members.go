@@ -1,3 +1,5 @@
+//go:build !ios_extension
+
 // Whose signatures a statement or an activation rests on, for whoever keeps the log: api counts nobody it suspended,
 // though the log, whose rules every reader applies, knows nothing of that (DESIGN §7.10).
 
@@ -44,6 +46,7 @@ func (self *ConfigState) ProposalMemberIds(proposalId []byte) []Id {
 	return self.addProposalMembers([]Id{}, proposalId)
 }
 
+// memberIds with those of the proposal's signers that it lacks.
 func (self *ConfigState) addProposalMembers(memberIds []Id, proposalId []byte) []Id {
 	if len(proposalId) != sha256.Size {
 		return memberIds
@@ -58,6 +61,7 @@ func (self *ConfigState) addProposalMembers(memberIds []Id, proposalId []byte) [
 	return memberIds
 }
 
+// memberIds with signer's member, unless it is there already or signer is nobody's.
 func (self *ConfigState) addSignerMember(memberIds []Id, signer ConfigSigner) []Id {
 	memberId := signer.MemberId
 	if signer.Kind == ConfigSignerSidecar {
