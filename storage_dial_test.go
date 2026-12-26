@@ -331,7 +331,7 @@ func (self *testHeardLink) set(away bool, onDial func()) {
 // The holder speaks, and the store redials where the link says so, as Sidecar.storeHolderHeard does. Whether it did.
 func (self *testHeardLink) speak(t *testing.T, answer bool) bool {
 	t.Helper()
-	if !self.link.heard(answer) {
+	if redials, _ := self.link.heard(answer); !redials {
 		return false
 	}
 	self.link.Retry(t.Context())
@@ -410,7 +410,7 @@ func TestStorageDialHolderLinkIsNotToldByItsOwnDial(t *testing.T) {
 	test := newTestHeardLink(t)
 	brought := 0
 	test.set(true, func() {
-		if test.link.heard(true) {
+		if redials, _ := test.link.heard(true); redials {
 			brought += 1
 		}
 	})

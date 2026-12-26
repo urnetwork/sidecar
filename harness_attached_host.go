@@ -216,9 +216,15 @@ func (self *AttachedHarnessHost) Observe(ctx context.Context, relay *AttachedHar
 	if err != nil {
 		return err
 	}
-	if previous != nil && !self.holdsRegistration(ctx, vault, previous) {
-		self.forget(event.Session)
-		return errors.Join(errAttachedStale, self.publish(ctx))
+	if previous != nil {
+		// Without the store's answer the event still changes the session here,
+		// and publish asks again before it offers that.
+		if held, over := self.checkRegistration(ctx, vault, previous); over {
+			self.forget(event.Session)
+			return errors.Join(errAttachedStale, self.publish(ctx))
+		} else if !held && ctx.Err() != nil {
+			return errors.Join(errAttachedStale, ctx.Err())
+		}
 	}
 	// SessionStart is a new adapter registration, even if its process,
 	// session label and member are unchanged. It must reacquire the CAS.
@@ -401,20 +407,26 @@ func (self *AttachedHarnessHost) publish(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), vault.agents.settings.Attached.WatchTimeout)
 	defer cancel()
 	sessions := []*attachedSession{}
-	var refused error
+	var refused, unanswered error
 	for key, row := range self.sessions {
-		held := self.holdsRegistration(ctx, vault, row) && vault.paths.enabled(row.session.Harness, row.session.Version, row.session.Path)
+		held, over := self.checkRegistration(ctx, vault, row)
+		over = over || !vault.paths.enabled(row.session.Harness, row.session.Version, row.session.Path)
 		var cause error
-		if held {
+		if held && !over {
 			cause = self.eligible(ctx, vault, row.relay)
 		}
 		if ctx.Err() != nil {
 			// Out of time, which says nothing of the session: the retry asks again.
 			break
 		}
-		if !held {
+		if over {
 			self.forget(key)
 			continue
+		}
+		if !held {
+			// Nor does a store that did not answer for its claim.
+			unanswered = errAttachedStale
+			break
 		}
 		if cause != nil {
 			refused = errors.Join(refused, self.closeIneligible(ctx, vault, row, cause))
@@ -431,7 +443,7 @@ func (self *AttachedHarnessHost) publish(ctx context.Context) error {
 			device = name
 		}
 	}
-	if err = ctx.Err(); err == nil {
+	if err = errors.Join(ctx.Err(), unanswered); err == nil {
 		err = vault.publish(ctx, device, sessions)
 	}
 	if len(sessions) > 0 || err != nil {

@@ -205,6 +205,8 @@ type harnessTestNetwork struct {
 	secret string
 	// a credential of the daemon's own, "" for none
 	credential string
+	// what the person's list keeps, which a shared write may hold
+	kept []string
 	// EvsRepoRemotes' answer, nil for a network that can tell none
 	remotes func(kinds map[Id]protocol.RepoKind) map[Id]EvsRepoRemote
 }
@@ -352,6 +354,9 @@ func (self *harnessTestNetwork) CredentialMatcher() (func(text []byte) bool, err
 
 // Scans as the product does, with a redactor made for the call.
 func (self *harnessTestNetwork) ScanSharedWrite(text []byte) ([]RedactMatch, error) {
+	for _, kept := range self.kept {
+		text = bytes.ReplaceAll(text, []byte(kept), nil)
+	}
 	redactor, err := NewRedactor(rand.Reader)
 	if err != nil {
 		return nil, err
@@ -776,6 +781,11 @@ func TestHarnessEvsWriteMessageSecretRefused(t *testing.T) {
 	}
 	if result, err := world.call(t, HarnessToolEvsWrite, string(args)); !errors.Is(err, errHarnessEvsSecret) || result != nil || len(repo.written()) != 0 {
 		t.Fatal("the shared write must refuse the credential in its message before writing")
+	}
+	// one the person chose to keep is theirs to share: the network's own scan decides, which reads their list
+	network.kept = []string{token}
+	if _, err := world.call(t, HarnessToolEvsWrite, string(args)); err != nil || len(repo.written()) != 1 {
+		t.Fatalf("a write of a kept value: %d written, %v", len(repo.written()), err)
 	}
 }
 

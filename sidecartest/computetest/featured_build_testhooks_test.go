@@ -144,7 +144,8 @@ func TestProgramFeaturedBuildNamesTheGate(t *testing.T) {
 		return candidate
 	}
 	missing := world.candidate(computetest.FakePackInfra, "", 0)
-	missing.Skill.Folders[0].Path = "skills/none"
+	// the licence is read from the tree, so one the review left out is no second gate
+	missing.Skill.Folders[0].Path, missing.Skill.Folders[0].Licence = "skills/none", ""
 	cases := []struct {
 		gate      string
 		candidate *sidecar.ProgramFeaturedCandidate

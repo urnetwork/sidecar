@@ -64,7 +64,7 @@ func TestProgramImportMemberVaultKeepsNoVersions(t *testing.T) {
 }
 
 // A device that does not administer the vault removes an import's archives and asks evs for no ERASE, which only the
-// vault's administrator may sign.
+// vault's administrator may sign. Nor does it list the keys one would name, which takes every version an update replaced.
 func TestProgramImportMemberVaultErase(t *testing.T) {
 	writer, enclaveId := newEvsTestWriter(t), NewId()
 	vault := &programImportMemberVault{client: func() *EvsClient { return writer.test.client }}
@@ -74,15 +74,34 @@ func TestProgramImportMemberVaultErase(t *testing.T) {
 		if err := vault.write(t.Context(), vaultId, path, strings.NewReader("archive"), 7); err != nil {
 			t.Fatal(err)
 		}
+		replaced := writer.entry(t, path).GetVersion()
+		if err := vault.write(t.Context(), vaultId, path, strings.NewReader("updated"), 7); err != nil {
+			t.Fatal(err)
+		}
+		func() {
+			writer.world.stateLock.Lock()
+			defer writer.world.stateLock.Unlock()
+			delete(writer.world.paths[path].versions, replaced)
+		}()
 	}
 	if administers, err := vault.administers(writer.repo); err != nil || administers {
 		t.Fatalf("a device with no admin row administers the vault: %t, %v", administers, err)
+	}
+	// evs answers a removal and refuses an ERASE that anyone else signs
+	removals := 0
+	writer.server.onPush = func(statement *EvsStatement) {
+		if removals++; statement.Push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_ERASE) != 0 {
+			t.Error("a device that does not administer the vault asked evs for an ERASE")
+		}
 	}
 	for range 2 {
 		// again once they are gone
 		if err := vault.erase(t.Context(), vaultId, snapshot, pack); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if removals != 2 {
+		t.Fatalf("%d removals of two archives", removals)
 	}
 	for _, path := range []string{snapshot, pack} {
 		if err := vault.read(t.Context(), vaultId, path, 16, &bytes.Buffer{}); !errors.Is(err, ErrEvsPathAbsent) {

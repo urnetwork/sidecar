@@ -69,8 +69,8 @@ func (self *AttachedHarnessHost) closeIneligible(ctx context.Context, vault *att
 		if _, err := vault.taskOrigin(opening); err != nil {
 			continue
 		}
-		if !self.holdsRegistration(ctx, vault, row) {
-			if ctx.Err() == nil {
+		if held, over := self.checkRegistration(ctx, vault, row); !held {
+			if over {
 				self.forget(row.session.Session)
 			}
 			return errors.Join(failed, errAttachedStale)

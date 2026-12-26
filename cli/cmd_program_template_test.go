@@ -5,7 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -119,5 +121,53 @@ func TestUrProgramTemplateEnd(t *testing.T) {
 		if text := urProgramTemplateEnd(&one.result); text != one.text {
 			t.Errorf("%s ends with %q, not %q", name, text, one.text)
 		}
+	}
+}
+
+// An install the person approves, and the first run after it, take longer than a call may take: at the command and in the
+// console alike only the connection is under CallTimeout. The daemon answers once the connection's time has passed.
+func TestUrProgramTemplateInstallOutlastsTheCallTimeout(t *testing.T) {
+	// the context of the newest connection, which ends as CallTimeout does
+	var connecting atomic.Pointer[context.Context]
+	started := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		for _, method := range []*sidecar.DaemonMethod{
+			{Name: sidecar.DaemonMethodProgramTemplatePreview, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				return &sidecar.ProgramTemplatePreview{PreviewSha256: "synthetic-preview", CanInstall: true, Name: "Guardrails"}, nil
+			}},
+			{Name: sidecar.DaemonMethodProgramTemplateInstall, Confirm: true, Long: true, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				select {
+				case <-(*connecting.Load()).Done():
+					return &sidecar.ProgramTemplateResult{Pending: "review"}, nil
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+			}},
+		} {
+			if err := daemon.RegisterMethod(method); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	cli, stdout, stderr := newTestUrCli(started.socketPath)
+	cli.settings.CallTimeout = 2 * time.Second
+	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"y"}}, nil }
+	dial := cli.dialDaemon
+	cli.dialDaemon = func(ctx context.Context, socketPath string, hello *sidecar.DaemonHello) (*sidecar.DaemonClient, error) {
+		connecting.Store(&ctx)
+		return dial(ctx, socketPath, hello)
+	}
+	if code := cli.main(t.Context(), []string{"ur", "program", "new", "--template", "guardrails", "--repo", "acme/api"}); code != urExitOk || stdout.String() != "Waiting for approval review\n" {
+		t.Errorf("the command: exit %d, %q, %q", code, stdout.String(), stderr.String())
+	}
+
+	view := &urHarnessView{cli: cli, network: "net", person: true}
+	console, err := openUrTemplateConsole(view, "acme/api")
+	if err != nil {
+		t.Fatal(err)
+	}
+	console.preview = &sidecar.ProgramTemplatePreview{PreviewSha256: "synthetic-preview"}
+	console.file(t.Context(), view)
+	if console.message != "Waiting for approval review" {
+		t.Errorf("the console: %q", console.message)
 	}
 }

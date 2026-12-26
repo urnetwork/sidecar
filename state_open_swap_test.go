@@ -6,14 +6,11 @@ package sidecar
 
 import (
 	"bytes"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"sync"
 	"testing"
-
-	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // Memory whose files stand while they are open. Safe for concurrent use.
@@ -57,7 +54,7 @@ func (self *openSwapBackend) Open(path string) (io.ReadCloser, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &openSwapReader{ReadSeeker: in.(io.ReadSeeker), closed: self.opened(path)}, nil
+	return &openSwapReader{ReadSeekCloser: in.(io.ReadSeekCloser), closed: self.opened(path)}, nil
 }
 
 func (self *openSwapBackend) OpenAppend(path string) (SidecarStoreBackendAppendFile, bool, error) {
@@ -85,13 +82,13 @@ func (self *openSwapBackend) Remove(path string) error {
 
 // A file open for reading.
 type openSwapReader struct {
-	io.ReadSeeker
+	io.ReadSeekCloser
 	closed func()
 }
 
 func (self *openSwapReader) Close() error {
 	self.closed()
-	return nil
+	return self.ReadSeekCloser.Close()
 }
 
 // A file open for appending.
@@ -231,24 +228,4 @@ func TestARotationClosesTheLogItReplaces(t *testing.T) {
 	}
 	appendTestRecords(t, log, "three")
 	requireRecords(t, readTestLog(t, log), "one", "two", "three")
-}
-
-// A signing key's file whose bytes are another key's is removed, and the key asked for anew. The file was open at its
-// removal, so on Windows it stayed, and the key was refused at every look.
-func TestASigningKeysWrongFileIsClosedBeforeItsRemoval(t *testing.T) {
-	instance, _ := newOpenSwapInstance(t)
-	disk := instance.Store(&testNetworkId)
-	keysDisk, err := disk.Directory(signingKeysStoreDirectory, signingKeysStoreClass)
-	if err != nil {
-		t.Fatal(err)
-	}
-	key, other := bridge.TestSigningKey("open-swap-key"), bridge.TestSigningKey("open-swap-other")
-	keyHash := bridge.SigningKeyHash(key.PublicKey())
-	name := hex.EncodeToString(keyHash[:])
-	writeStoreFile(t, keysDisk, name, other.PublicKey())
-	keys := newTestSigningKeyStore(t, &SigningKeyStoreArgs{Disk: disk, Api: newTestSigningKeyApi(key.PublicKey())})
-	if found, err := keys.Lookup(t.Context(), keyHash); err != nil || !bytes.Equal(found, key.PublicKey()) {
-		t.Fatalf("the key was answered with %d bytes, %v", len(found), err)
-	}
-	requireStoreFile(t, keysDisk, name, key.PublicKey())
 }

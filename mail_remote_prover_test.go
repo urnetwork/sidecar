@@ -274,6 +274,56 @@ func TestMailRemoteProverSendJustAfterOpeningGoesToTheReceiver(t *testing.T) {
 	}
 }
 
+// Asks an action's mayAsk first, as the approval gate does, and leaves the person to answer whatever it lets through.
+type mailRemoteStandingTestGate struct {
+	askedCount int
+}
+
+func (self *mailRemoteStandingTestGate) Authorize(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error {
+	if action.mayAsk != nil {
+		if err := action.mayAsk(ctx); err != nil {
+			return err
+		}
+	}
+	self.askedCount += 1
+	return &ApprovalPendingError{ApprovalId: evsTestId("pending approval")}
+}
+
+// See MailConfigGate. No use of its own is ever recorded.
+func (self *mailRemoteStandingTestGate) RegisterEffectLookup(kind SidecarActionKind, lookup SidecarEffectLookup) func() {
+	return func() {}
+}
+
+// While its network may not send internet mail, a send from a paired device asks nobody and reaches no outbox, as one
+// at the receiver itself (mail_send_gate.go). On a verified account the same draft asks the person.
+func TestMailRemoteProverAsksNobodyWhileTheNetworkMayNotSend(t *testing.T) {
+	pair := newMailRemoteProverTestPair(t, true, true)
+	device, gate := pair.paired.client, &mailRemoteStandingTestGate{}
+	draft := &MailSendArgs{From: testMailSendFrom, To: []string{testMailRemoteProverInternet}, Subject: "Plans", Text: "Lunch at noon."}
+	stand := func(verified bool) {
+		bound, _, err := device.bound()
+		if err != nil {
+			t.Fatal(err)
+		}
+		standing := *bound
+		standing.Gate, standing.Standing = gate, testMailOutboxStanding(AbuseStandingStandard, verified)
+		device.Bind(&standing)
+	}
+	stand(false)
+	result, err := device.Send(t.Context(), draft)
+	if err != nil || result.SendId != (Id{}) || len(result.Recipients) != 1 || result.Recipients[0].Outcome != MailSendInternetRefused || gate.askedCount != 0 {
+		t.Fatalf("a send the network may not make: %+v, %v, after %d questions", result, err, gate.askedCount)
+	}
+	stand(true)
+	var pending *ApprovalPendingError
+	if _, err := device.Send(t.Context(), draft); !errors.As(err, &pending) || gate.askedCount != 1 {
+		t.Fatalf("the same draft on a verified account: %v, after %d questions", err, gate.askedCount)
+	}
+	if queued := len(testMailSendOutbox(t, pair.receiver)); queued != 0 {
+		t.Fatalf("the receiver queued %d sends nobody approved", queued)
+	}
+}
+
 // FS-148's send case with a desktop receiver, as the root package holds it: E's internet send passes E's gate alone,
 // R's gate asked nothing, and R queues it in its own outbox under the key E's gate reserved, signed by R, keeping the
 // sent copy and delivering the member part; a retry runs nothing again and leaves one entry; E reads the send's

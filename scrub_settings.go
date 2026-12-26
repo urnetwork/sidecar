@@ -51,10 +51,10 @@ type ScrubSettings struct {
 	// The names whose values the exact kind matches, by suffix, uppercase: _TOKEN, _KEY, _SECRET and _PASSWORD
 	// (§37.5's exact row).
 	ExactVariableSuffixes []string
-	// Whether a new value is sealed as written until the person answers, as the owner chose (CO-75): false still, so a
-	// new value is sealed as its marker and asked about, failing closed. The history rewrite that can take a value out
-	// of what was sealed is built (§37.9, scrub_rewrite.go), and turning this on is a release's decision; the live check
-	// sends a new value as written either way, as CO-75 has it (question scrub-redactor-live-check-keep-until-answered).
+	// Whether a new value is sealed as written until the person answers: true, as the owner chose (CO-75, Q-SCRUB-1:
+	// "Kept until you answer"). A Redact then has the history rewrite take it out of what was sealed (§37.9,
+	// scrub_rewrite.go). ur's own formats and PEM private keys are redacted at once either way, and the live check sends
+	// a new value as written either way. False seals a new value as its marker while its question is open.
 	KeepNewValuesUntilAnswered bool
 	// The most detached local entries a history preview reads at once.
 	HistoryPageCount int
@@ -122,7 +122,7 @@ func DefaultScrubSettings() *ScrubSettings {
 		PairLineCount:              5,
 		ExactMinByteCount:          8,
 		ExactVariableSuffixes:      []string{"_TOKEN", "_KEY", "_SECRET", "_PASSWORD"},
-		KeepNewValuesUntilAnswered: false,
+		KeepNewValuesUntilAnswered: true,
 		HistoryPageCount:           64,
 		HistorySyncTimeout:         10 * time.Second,
 		ShareVersionCount:          256,
