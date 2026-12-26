@@ -220,6 +220,11 @@ func (self *RecordApprovals) appendOne(draft *RecordDraft) (*RecordEntryRef, err
 	return refs[0], nil
 }
 
+// Sends what this device filed and no log holds yet, as SidecarRecord.Land does before a write-ahead act.
+func (self *RecordApprovals) sendFiled(ctx context.Context) error {
+	return self.writer.Flush(ctx)
+}
+
 // The request entry of approvalId in logId, read by this device's reader.
 func (self *RecordApprovals) requestEntry(logId Id, approvalId Id) (*RecordReadEntry, *protocol.ApprovalRequest, bool) {
 	for _, entry := range self.reader.Entries(logId) {
