@@ -378,9 +378,9 @@ func (self *Sidecar) awaitRecoveryAuthority(ctx context.Context, settings *Stora
 	}
 }
 
-// RecoverWithCode, again while this device's store does not serve the log's newest base yet, as right after the
-// admission or a start. Nothing of the words is kept, so the person would have to enter them again. The last error is
-// returned once settings.ReadTimeout is over.
+// RecoverWithCode, again while this device's store doesn't answer yet (storageAloneUnread), as right after the admission
+// or a start. Nothing of the words is kept, so the person would have to enter them again. The last error is returned once
+// settings.ReadTimeout is over.
 func (self *Sidecar) recoverWithCodeOnceRead(ctx context.Context, code *RecoveryCode, origin SidecarActOrigin, settings *StorageRecoverAloneSettings) (*SidecarRecovery, error) {
 	if code == nil {
 		return self.RecoverWithCode(ctx, nil, origin)
@@ -392,7 +392,7 @@ func (self *Sidecar) recoverWithCodeOnceRead(ctx context.Context, code *Recovery
 		// a try erases the code it is given
 		try := *code
 		recovery, err := self.RecoverWithCode(ctx, &try, origin)
-		if !errors.Is(err, ErrConfigHeadUnavailable) {
+		if !storageAloneUnread(err) {
 			return recovery, err
 		}
 		select {
@@ -401,6 +401,16 @@ func (self *Sidecar) recoverWithCodeOnceRead(ctx context.Context, code *Recovery
 			return recovery, err
 		}
 	}
+}
+
+// Whether err only says that the store doesn't answer yet: it serves no newest base, or its key service can't tell for now,
+// which refuses nothing.
+func storageAloneUnread(err error) bool {
+	if errors.Is(err, ErrConfigHeadUnavailable) {
+		return true
+	}
+	gkmError, answered := GkmErrorOf(err)
+	return answered && gkmError.RefusesNothing()
 }
 
 // Who restores: this device, the export's member, and the hash of the key code derives, which goes on living.

@@ -8,6 +8,7 @@ package sidecar
 
 import (
 	"errors"
+	"net/http"
 	"testing"
 	"time"
 )
@@ -37,6 +38,19 @@ func TestTheWordsOfARestoredStoreAreEnteredOnceWhileItReadsItsLog(t *testing.T) 
 	}
 	if !code.erased || len(world.heads.reads) != 4 || len(world.api.postsSoFar(t)) != 1 {
 		t.Fatalf("erased %t, head reads %v, admissions posted %d", code.erased, world.heads.reads, len(world.api.postsSoFar(t)))
+	}
+
+	// nor does the store's key service answer at once
+	world = newRecoverTestWorld(t, false)
+	world.sidecar.clock = &hastyTestClock{identityTestClock: world.clock}
+	world.groups.unanswered = 3
+	code = recoverTestCode(t, world.words)
+	recovery, err = world.sidecar.recoverWithCodeOnceRead(t.Context(), code, SidecarActConfirmed, DefaultStorageRecoverAloneSettings())
+	if err != nil || recovery.Phase != SidecarRecoveryAnchored || !code.erased || world.groups.unanswered != 0 || len(world.api.postsSoFar(t)) != 1 {
+		t.Fatalf("the words, entered once while the key service doesn't answer: %+v %v", recovery, err)
+	}
+	if storageAloneUnread(&GkmError{Status: http.StatusForbidden}) || storageAloneUnread(ErrSidecarRecoveryStopped) || storageAloneUnread(nil) {
+		t.Fatal("a refusal, or no error, is asked for again")
 	}
 
 	world = newRecoverTestWorld(t, false)
