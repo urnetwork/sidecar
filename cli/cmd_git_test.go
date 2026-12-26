@@ -7,6 +7,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -75,6 +76,20 @@ func TestUrGitPassesArgvAndExitStatus(t *testing.T) {
 	// help and version flags are git's to answer, not ur's
 	if code := testUrRun(cli, "git", "-h"); code != 0 || strings.Join(fake.params[2].Args, "|") != "-h" {
 		t.Fatalf("ur git -h: %d, %+v", code, fake.params)
+	}
+}
+
+// ur git's own failure is printed without the Team invite it names.
+func TestUrGitErrorPrintsNoInvite(t *testing.T) {
+	cli, _, stderr := newTestUrCli(filepath.Join(shortTestDirectory(t), "s"))
+	_, bearer, _ := newTestUrTeamInvite(t)
+	cli.cwd = func() (string, error) { return "/work/repo", nil }
+	cli.spawnDaemon = func(args []string) error { return errors.New("the host refused " + bearer) }
+	if code := testUrRun(cli, "git", "status"); code != urExitFailed || !strings.Contains(stderr.String(), "the host refused ") {
+		t.Fatalf("exit %d: %q", code, stderr.String())
+	}
+	if strings.Contains(stderr.String(), bearer) {
+		t.Errorf("ur git printed an invite: %q", stderr.String())
 	}
 }
 

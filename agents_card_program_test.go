@@ -8,6 +8,7 @@ package sidecar
 import (
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -155,6 +156,25 @@ func TestCardProgramOnChildRepoCreation(t *testing.T) {
 		if err != nil || view.Card.Program != card.Program || (view.Card.AgentRepo == (Id{})) != moved {
 			t.Fatalf("child card with moved=%t = %+v, %v", moved, view, err)
 		}
+	}
+}
+
+// The Harness's own registration says that a schedule started the agent: two programs whose agents ask for one name get
+// a card each, and neither run writes over the other's.
+func TestHarnessRegistersScheduledProgramsApart(t *testing.T) {
+	env := newTestAgentThreadEnv(t)
+	skill := NewAgentsHarnessSkill(&AgentsHarnessSkillArgs{Client: func() (*AgentsClient, error) { return env.laptop, nil }, Harness: "ur test"})
+	names := []string{}
+	for _, program := range []Id{testConfigId("sweep"), testConfigId("guardrails")} {
+		name, err := skill.Register(env.world.ctx, &HarnessAgentRegistration{AgentId: NewId(), RunId: NewId(), Name: "fixer",
+			Model: "local-gemma", Program: &program, scheduled: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		names = append(names, name)
+	}
+	if !slices.Equal(names, []string{"fixer", "fixer-2"}) {
+		t.Fatalf("two programs' agents registered as %q", names)
 	}
 }
 

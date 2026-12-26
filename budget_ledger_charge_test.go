@@ -18,3 +18,12 @@ func TestDeviceBudgetsCountCharges(t *testing.T) {
 	world.standing(running, network)
 	sidecar.VerifyDeviceBudgetsCountChargesForTest(t, running)
 }
+
+// An enrolled device's budgets name the agents that work in its Harness.
+func TestComputeBudgetsNameHarnessAgents(t *testing.T) {
+	world := newConfigFollowWorld(t, 1, nil)
+	network := world.networks[0]
+	running := world.host(network, nil)
+	world.standing(running, network)
+	sidecar.VerifyComputeBudgetsNameHarnessAgentsForTest(t, running)
+}
