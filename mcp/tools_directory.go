@@ -287,7 +287,8 @@ func mcpDirectoryRequestError(err error) error {
 	case errors.Is(err, sidecar.ErrDirectoryFormatInvalid):
 		return errMcpDirectoryTarget
 	}
-	return errMcpFailed
+	// one of no class here is told as any tool's is (mcpWireError)
+	return err
 }
 
 func init() {

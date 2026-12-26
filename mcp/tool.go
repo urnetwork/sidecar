@@ -659,7 +659,8 @@ func mcpDecodeInput[In any](inResolved *jsonschema.Resolved, arguments []byte, m
 
 // err as it may reach the caller: an error whose text holds a credential or a token form becomes "the tool failed",
 // so no error echoes a secret, whoever wrote it (I-7). While the daemon's credentials cannot be read, only the
-// framework's and the server's own errors pass, whose texts are constant.
+// framework's and the server's own errors pass, whose texts are constant; for any other the caller is told of a lock or a
+// sign-out that came during the call, which is why they cannot be read.
 func mcpCheckedError(call *McpCall, err error) error {
 	// nil matches the redactor's token forms alone
 	var matcher *sidecar.SecretMatcher
@@ -669,6 +670,12 @@ func mcpCheckedError(call *McpCall, err error) error {
 			var mcpError *McpError
 			var wire *jsonrpc.Error
 			if !errors.As(err, &mcpError) && !errors.As(err, &wire) {
+				switch {
+				case errors.Is(buildErr, sidecar.ErrSidecarStoreLocked):
+					return errMcpLocked
+				case errors.Is(buildErr, sidecar.ErrSidecarNoIdentity):
+					return errMcpUnenrolled
+				}
 				return errMcpFailed
 			}
 		} else {
