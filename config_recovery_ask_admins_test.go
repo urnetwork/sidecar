@@ -257,17 +257,17 @@ func TestAnItAdminProposesTheirOwnCodeAlone(t *testing.T) {
 			signedType bridge.SignedType
 			body       proto.Message
 		}{
-			{"somebody else's code", net.holder, bridge.SignedType_SIGNED_RECOVERY_REBIND, net.recoveryRebind(testConfigRecovery(otherId, "other's next"))},
-			{"an Admin's code", net.holder, bridge.SignedType_SIGNED_RECOVERY_BIND, net.recoveryBind(testConfigRecovery(net.adminB.memberId, "admin b"))},
-			{"a member's code", net.holder, bridge.SignedType_SIGNED_RECOVERY_BIND, net.recoveryBind(testConfigRecovery(plainId, "plain"))},
-			{"on a device that they never agreed to", letIn, bridge.SignedType_SIGNED_RECOVERY_BIND, net.recoveryBind(key)},
-			{"another person's key", net.holder, bridge.SignedType_SIGNED_RECOVERY_BIND, taken},
-			{"in the place of a code they don't have", net.holder, bridge.SignedType_SIGNED_RECOVERY_BIND, stale},
-			{"themself as Admin", net.holder, bridge.SignedType_SIGNED_ADMIN_SET, net.setOf(bridge.MemberRole_MEMBER_ROLE_ADMIN, memberId)},
-			{"rights for themself", net.holder, bridge.SignedType_SIGNED_ROLE_RIGHTS, net.roleRights(net.roleId, MemberRightRead|MemberRightPeople, memberId)},
-			{"an Admin's removal", net.holder, bridge.SignedType_SIGNED_MEMBER_REVOKE, &bridge.MemberRevoke{Header: net.header(), MemberId: net.adminC.memberId.Bytes()}},
-			{"an Admin's device", net.holder, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.admission(net.device("admin b's next", net.adminB.memberId), nil, false, 0, 0)},
-			{"another IT admin's device", net.holder, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.admission(net.device("other's next", otherId), nil, false, 0, 0)},
+			{name: "somebody else's code", signer: net.holder, signedType: bridge.SignedType_SIGNED_RECOVERY_REBIND, body: net.recoveryRebind(testConfigRecovery(otherId, "other's next"))},
+			{name: "an Admin's code", signer: net.holder, signedType: bridge.SignedType_SIGNED_RECOVERY_BIND, body: net.recoveryBind(testConfigRecovery(net.adminB.memberId, "admin b"))},
+			{name: "a member's code", signer: net.holder, signedType: bridge.SignedType_SIGNED_RECOVERY_BIND, body: net.recoveryBind(testConfigRecovery(plainId, "plain"))},
+			{name: "on a device that they never agreed to", signer: letIn, signedType: bridge.SignedType_SIGNED_RECOVERY_BIND, body: net.recoveryBind(key)},
+			{name: "another person's key", signer: net.holder, signedType: bridge.SignedType_SIGNED_RECOVERY_BIND, body: taken},
+			{name: "in the place of a code they don't have", signer: net.holder, signedType: bridge.SignedType_SIGNED_RECOVERY_BIND, body: stale},
+			{name: "themself as Admin", signer: net.holder, signedType: bridge.SignedType_SIGNED_ADMIN_SET, body: net.setOf(bridge.MemberRole_MEMBER_ROLE_ADMIN, memberId)},
+			{name: "rights for themself", signer: net.holder, signedType: bridge.SignedType_SIGNED_ROLE_RIGHTS, body: net.roleRights(net.roleId, MemberRightRead|MemberRightPeople, memberId)},
+			{name: "an Admin's removal", signer: net.holder, signedType: bridge.SignedType_SIGNED_MEMBER_REVOKE, body: &bridge.MemberRevoke{Header: net.header(), MemberId: net.adminC.memberId.Bytes()}},
+			{name: "an Admin's device", signer: net.holder, signedType: bridge.SignedType_SIGNED_SIDECAR_ADMIT, body: net.admission(net.device("admin b's next", net.adminB.memberId), nil, false, 0, 0)},
+			{name: "another IT admin's device", signer: net.holder, signedType: bridge.SignedType_SIGNED_SIDECAR_ADMIT, body: net.admission(net.device("other's next", otherId), nil, false, 0, 0)},
 		} {
 			if verdict, _ := net.propose(test.signer, test.signedType, test.body); verdict.Accepted() {
 				t.Errorf("%s proposes %s", role, test.name)

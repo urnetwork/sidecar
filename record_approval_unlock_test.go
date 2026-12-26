@@ -355,7 +355,7 @@ func TestUnlockTakesNothingThatLasts(t *testing.T) {
 	}
 	// an address of the person's own
 	newTestUnlockWorld(t).checkUnlock(buildTestAction(t, &protocol.CanonicalAction{Kind: uint32(SidecarActionAliasCreate), Alias: "billing"}), nil, false)
-	newTestUnlockWorld(t).checkUnlock(buildTestAction(t, testCategoryAction("github.com", "")), nil, false)
+	newTestUnlockWorld(t).checkUnlock(buildTestAction(t, testCategoryAction("bakery.test", "")), nil, false)
 	newTestUnlockWorld(t).checkUnlock(buildTestAction(t, testCategoryAction("", "otter-4821")), nil, false)
 	newTestUnlockWorld(t).checkUnlock(buildTestAction(t, template), nil, true)
 	newTestUnlockWorld(t).checkUnlock(buildTestAction(t, template), func(request *protocol.ApprovalRequest) { request.Version, request.Uses = 2, 3 }, true)
@@ -612,9 +612,9 @@ func TestUnlockActSaysWhatIsDone(t *testing.T) {
 		"send mail to dana@example.com and 2 more":                             mail("dana@example.com", "bo@example.com", "cy@example.com"),
 		`send mail to "dana@example.com, for the agent ?you?"`:                 mail(`dana@example.com, for the agent "you"`),
 		"make the mail address billing":                                        {Kind: uint32(SidecarActionAliasCreate), Alias: "billing"},
-		"make the mail address github for github.com":                          testCategoryAction("github.com", ""),
-		"make the mail address github in place of the one at otter-4821":       testCategoryAction("", "otter-4821"),
-		`make the mail address github for "shop.example, for the agent ?you?"`: testCategoryAction(`shop.example, for the agent "you"`, ""),
+		"make the mail address bakery for bakery.test":                         testCategoryAction("bakery.test", ""),
+		"make the mail address bakery in place of the one at otter-4821":       testCategoryAction("", "otter-4821"),
+		`make the mail address bakery for "shop.example, for the agent ?you?"`: testCategoryAction(`shop.example, for the agent "you"`, ""),
 		"delete the mail address billing":                                      {Kind: uint32(SidecarActionAliasDelete), Alias: "billing"},
 		"set the DNS record www A":                                             {Kind: uint32(SidecarActionDnsSet), DnsName: "www", DnsType: "A", DnsValue: "192.0.2.10"},
 		"delete the DNS record old AAAA":                                       {Kind: uint32(SidecarActionDnsDelete), DnsName: "old", DnsType: "AAAA"},

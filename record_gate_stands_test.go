@@ -112,7 +112,8 @@ func (self *testApprovalWorld) passes(name string, action *SidecarAction, ran in
 // while a value stands its use answers for it, with nothing run and nothing asked.
 func TestAFinishedUseAnswersAgainOnlyWhileItStands(t *testing.T) {
 	for _, inRun := range []bool{true, false} {
-		t.Run(fmt.Sprintf("in a run %t", inRun), func(t *testing.T) {
+		func() {
+			t.Log(fmt.Sprintf("in a run %t", inRun))
 			world := newTestApprovalWorld(t)
 			setting := &testStandingSetting{}
 			act := func(recipient string) *SidecarAction {
@@ -141,7 +142,7 @@ func TestAFinishedUseAnswersAgainOnlyWhileItStands(t *testing.T) {
 					t.Fatal("a use that stands filed another request")
 				}
 			}
-		})
+		}()
 	}
 }
 
@@ -192,7 +193,8 @@ func TestAUseThatDidNothingAnswersForAMinute(t *testing.T) {
 // asks for the template or not. Another action of the template spends as before.
 func TestATemplatesUseThatIsOverSpendsNoOther(t *testing.T) {
 	for _, asksTemplate := range []bool{false, true} {
-		t.Run(fmt.Sprintf("asks for the template %t", asksTemplate), func(t *testing.T) {
+		func() {
+			t.Log(fmt.Sprintf("asks for the template %t", asksTemplate))
 			world := newTestApprovalWorld(t)
 			setting := &testStandingSetting{}
 			template := world.sendTemplate("a@example.com", "b@example.com")
@@ -213,7 +215,7 @@ func TestATemplatesUseThatIsOverSpendsNoOther(t *testing.T) {
 				t.Fatalf("%d uses of the template are taken", len(reserves))
 			}
 			world.passes("the third use", act("three", "a@example.com"), 1)
-		})
+		}()
 	}
 }
 

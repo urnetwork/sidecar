@@ -10,7 +10,7 @@ import (
 	"github.com/urnetwork/sidecar/dnsservice"
 )
 
-const testDnsBrowserOrigin = "https://sidecar.ur.io"
+const testDnsBrowserOrigin = "https://sidecar.page.example"
 
 // The CORS headers of an answer, by which a browser lets a page read it.
 func testDnsCorsHeaders(recorder *httptest.ResponseRecorder) []string {
@@ -62,7 +62,7 @@ func TestDnsZoneRouteAnswersTheListedOriginAlone(t *testing.T) {
 			t.Errorf("the listed origin with token %q: %d %v", token, recorder.Code, recorder.Header())
 		}
 	}
-	for _, origin := range []string{"", "null", "https://ur.io", "https://sidecar.ur.io.example", "https://a.sidecar.ur.io", "http://sidecar.ur.io", "https://SIDECAR.ur.io", "https://sidecar.ur.io:443", "https://sidecar.ur.io:8443", "https://sidecar.ur.io."} {
+	for _, origin := range []string{"", "null", "https://page.example", "https://sidecar.page.example.test", "https://a.sidecar.page.example", "http://sidecar.page.example", "https://SIDECAR.page.example", "https://sidecar.page.example:443", "https://sidecar.page.example:8443", "https://sidecar.page.example."} {
 		if recorder := ask(http.MethodGet, sidecar.DnsZonePath, origin, api.token); len(testDnsCorsHeaders(recorder)) != 0 {
 			t.Errorf("origin %q reads the zone: %v", origin, recorder.Header())
 		}
@@ -88,7 +88,7 @@ func TestDnsZoneRouteAnswersTheListedOriginAlone(t *testing.T) {
 		preflight.Header().Get("Access-Control-Allow-Credentials") != "" {
 		t.Errorf("a key's preflight: %d %v", preflight.Code, preflight.Header())
 	}
-	for _, origin := range []string{"https://ur.io", "http://sidecar.ur.io", "https://sidecar.ur.io:443", "https://sidecar.ur.io."} {
+	for _, origin := range []string{"https://page.example", "http://sidecar.page.example", "https://sidecar.page.example:443", "https://sidecar.page.example."} {
 		for _, method := range []string{http.MethodPost, http.MethodOptions} {
 			if recorder := ask(method, sidecar.DnsKeyRecordPath, origin, api.token); len(testDnsCorsHeaders(recorder)) != 0 {
 				t.Errorf("%s of a key from %s: %d %v", method, origin, recorder.Code, recorder.Header())
@@ -122,7 +122,7 @@ func TestDnsZoneRouteWithNoListOpensToNoPage(t *testing.T) {
 
 // Only an exact https origin of a public name can be listed (package pageorigin); a dns.yml with another never serves.
 func TestDnsBrowserOriginsAreExact(t *testing.T) {
-	for origin, valid := range map[string]bool{testDnsBrowserOrigin: true, "https://*.ur.io": false, "*": false, "https://sidecar.ur.io.": false} {
+	for origin, valid := range map[string]bool{testDnsBrowserOrigin: true, "https://*.page.example": false, "*": false, "https://sidecar.page.example.": false} {
 		settings := edgeTestSettings(t)
 		settings.Api.BrowserOrigins = []string{origin}
 		if err := settings.Validate(); (err == nil) != valid || err != nil && !strings.Contains(err.Error(), "api.browser_origins") {

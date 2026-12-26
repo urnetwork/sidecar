@@ -1179,7 +1179,7 @@ type SidecarSocketSettings struct {
 	// The listeners list (§9.6, D-SOCK-22; socket_listeners.go). nil takes DefaultSidecarSocketListenersSettings.
 	Listeners *SidecarSocketListenersSettings
 	// The names this device keeps to, whatever the network's policy would allow it (socket_names_held.go): ur.io's
-	// page's. nil has a meaning, it holds the device to none, and a page's Worker is refused with it (validate).
+	// page's. Zero (nil) holds the device to none, and a page's Worker is refused with it (validate).
 	Names *SidecarSocketNamesSettings `settings:"zero"`
 }
 

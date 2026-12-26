@@ -58,40 +58,39 @@ func TestUrHarnessPlan(t *testing.T) {
 		{words: []string{"move", "3", "--before=3"}, fails: errUrHarnessPlanLater},
 		{words: []string{"move", "9"}, fails: errUrHarnessPlanStep},
 	} {
-		t.Run(strings.Join(test.words, " "), func(t *testing.T) {
-			cli, stdout, stderr := newTestUrCli(daemon.socketPath)
-			tty := &testTty{}
-			if test.answer != "" {
-				tty.lines = []string{test.answer}
+		t.Log(strings.Join(test.words, " "))
+		cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+		tty := &testTty{}
+		if test.answer != "" {
+			tty.lines = []string{test.answer}
+		}
+		cli.openTty = func() (urTty, error) { return tty, nil }
+		code := cli.main(t.Context(), append([]string{"ur", "harness", "plan", "writer", "--network=personal"}, test.words...))
+		if (code == urExitOk) != (test.fails == nil) || test.fails != nil && !strings.Contains(stderr.String(), test.fails.Error()) {
+			t.Fatalf("exit %d: %s", code, stderr.String())
+		}
+		for _, words := range []string{"Prepare the report\nFirst pass\n  1  [Doing] Write the report · skeleton\nLater\n",
+			"  2  [To do] OAuth login · about 40 min · cut: 40 min behind\n  3  [To do] An index\n  4  [Done] Archive\n"} {
+			if !strings.Contains(stdout.String(), words) {
+				t.Fatalf("the plan doesn't show %q: %s", words, stdout.String())
 			}
-			cli.openTty = func() (urTty, error) { return tty, nil }
-			code := cli.main(t.Context(), append([]string{"ur", "harness", "plan", "writer", "--network=personal"}, test.words...))
-			if (code == urExitOk) != (test.fails == nil) || test.fails != nil && !strings.Contains(stderr.String(), test.fails.Error()) {
-				t.Fatalf("exit %d: %s", code, stderr.String())
+		}
+		if !strings.Contains(tty.written.String(), test.asks) {
+			t.Fatalf("asked %q", tty.written.String())
+		}
+		select {
+		case params := <-moves:
+			if test.move == nil {
+				t.Fatalf("moved without a yes: %+v", params.Move)
 			}
-			for _, words := range []string{"Prepare the report\nFirst pass\n  1  [Doing] Write the report · skeleton\nLater\n",
-				"  2  [To do] OAuth login · about 40 min · cut: 40 min behind\n  3  [To do] An index\n  4  [Done] Archive\n"} {
-				if !strings.Contains(stdout.String(), words) {
-					t.Fatalf("the plan doesn't show %q: %s", words, stdout.String())
-				}
+			test.move.Revision, test.move.WorkRevision = 3, 7
+			if params.Run != run || *params.Move != *test.move {
+				t.Fatalf("moved %+v of %s", params.Move, params.Run)
 			}
-			if !strings.Contains(tty.written.String(), test.asks) {
-				t.Fatalf("asked %q", tty.written.String())
+		default:
+			if test.move != nil {
+				t.Fatal("lost the confirmed move")
 			}
-			select {
-			case params := <-moves:
-				if test.move == nil {
-					t.Fatalf("moved without a yes: %+v", params.Move)
-				}
-				test.move.Revision, test.move.WorkRevision = 3, 7
-				if params.Run != run || *params.Move != *test.move {
-					t.Fatalf("moved %+v of %s", params.Move, params.Run)
-				}
-			default:
-				if test.move != nil {
-					t.Fatal("lost the confirmed move")
-				}
-			}
-		})
+		}
 	}
 }

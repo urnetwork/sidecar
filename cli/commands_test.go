@@ -71,21 +71,31 @@ type testUrDaemon struct {
 // whether an agent calls, and takes a network that can't answer for a yes.
 func newTestUrHosted(t *testing.T) func(networkId sidecar.Id) *sidecar.Sidecar {
 	t.Helper()
+	hosted, end := startTestUrHosted(t)
+	t.Cleanup(end)
+	return hosted
+}
+
+// newTestUrHosted until end, for a test each of whose cases has a test network: a program runs one at a time.
+func startTestUrHosted(t *testing.T) (hosted func(networkId sidecar.Id) *sidecar.Sidecar, end func()) {
+	t.Helper()
 	net := sidecartest.NewNet(t.Context(), nil)
-	t.Cleanup(net.Close)
 	instance, err := net.StartInstance("hosted", nil)
 	if err != nil {
+		net.Close()
 		t.Fatal(err)
 	}
-	t.Cleanup(instance.Close)
 	return func(networkId sidecar.Id) *sidecar.Sidecar {
-		t.Helper()
-		running, err := instance.AddSidecarIn(networkId, nil)
-		if err != nil {
-			t.Fatal(err)
+			t.Helper()
+			running, err := instance.AddSidecarIn(networkId, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return running
+		}, func() {
+			instance.Close()
+			net.Close()
 		}
-		return running
-	}
 }
 
 // Starts a daemon in directory, with register run on it before it serves.

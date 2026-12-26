@@ -200,28 +200,20 @@ func (self *tlsNamesTestWorld) publish(t *testing.T) *TlsName {
 // Waits until the newest name stands as state.
 func (self *tlsNamesTestWorld) until(t *testing.T, state string) *TlsName {
 	t.Helper()
-	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(2 * time.Millisecond) {
-		names := self.names.list().Names
-		if len(names) != 0 && names[0].State == state {
-			return names[0]
+	var newest *TlsName
+	testAwaitDone(t, "a name that is "+state, func() bool {
+		if names := self.names.list().Names; len(names) != 0 {
+			newest = names[0]
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("no name is %s: %+v", state, names)
-		}
-	}
+		return newest != nil && newest.State == state
+	})
+	return newest
 }
 
 // Waits until the open name has looked at the last read of the poll.
 func (self *tlsNamesTestWorld) settled(t *testing.T) {
 	t.Helper()
-	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(time.Millisecond) {
-		if self.backend.looked() {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the open name didn't look at the port again")
-		}
-	}
+	testAwaitDone(t, "the open name to look at the port again", self.backend.looked)
 }
 
 func (self *tlsNamesTestWorld) served() int {
@@ -583,7 +575,7 @@ func TestTlsNamesAskAPersonForAChange(t *testing.T) {
 		host   string
 		linked bool
 		person bool
-	}{{"demo", false, true}, {"demo", true, true}, {"blog", false, false}, {"blog", true, true}, {"none", true, true}, {"none", false, false}} {
+	}{{host: "demo", linked: false, person: true}, {host: "demo", linked: true, person: true}, {host: "blog", linked: false, person: false}, {host: "blog", linked: true, person: true}, {host: "none", linked: true, person: true}, {host: "none", linked: false, person: false}} {
 		settings := &TlsRefileSettings{Host: asked.host, Audience: TlsPublishAudiencePublic, linked: asked.linked}
 		change, err := world.names.asking(t.Context(), settings)
 		if err != nil || change.asksPerson != asked.person || change.Audience != settings.Audience || settings.asksPerson {
@@ -640,11 +632,13 @@ func TestTlsNamesSayWhyTheyEnded(t *testing.T) {
 		}},
 		{end: TlsNameEndTime, grant: true, do: func(world *tlsNamesTestWorld) {
 			world.backend.approve()
-			world.until(t, TlsNameOpen)
-			for len(world.names.list().Names) != 0 && world.names.list().Names[0].State == TlsNameOpen {
-				world.clock.Advance(24 * time.Hour)
-				time.Sleep(time.Millisecond)
+			until := time.UnixMilli(world.until(t, TlsNameOpen).UntilMs)
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			defer cancel()
+			if err := world.clock.AwaitTimerAt(ctx, until); err != nil {
+				t.Fatalf("an open name doesn't wait for its end: %v", err)
 			}
+			world.clock.Advance(until.Sub(world.clock.Now()))
 		}},
 		{end: TlsNameEndStopped, do: func(world *tlsNamesTestWorld) {
 			if _, err := world.names.stop(t.Context(), world.names.list().Names[0].Key); err != nil {
@@ -682,11 +676,7 @@ func TestTlsNamesEndAtARestart(t *testing.T) {
 		if ended.Ended != TlsNameEndRestarted || ended.ApprovalId != nil || ended.Name != "demo" || ended.Port != world.port || ended.ExpiresMs != world.ask().ExpiresMs {
 			t.Fatalf("%+v", ended)
 		}
-		for deadline := time.Now().Add(20 * time.Second); len(world.names.owed()) != 0; time.Sleep(2 * time.Millisecond) {
-			if time.Now().After(deadline) {
-				t.Fatal("the restart left something behind")
-			}
-		}
+		testAwaitDone(t, "the restart to leave nothing behind", func() bool { return len(world.names.owed()) == 0 })
 		if world.served() != served || len(world.gate.authorized) != asked || (len(world.revoked()) == 1) != open || (len(world.backend.withdrawn) == 1) == open {
 			t.Fatalf("open %v: revoked %x, taken back %v", open, world.revoked(), world.backend.withdrawn)
 		}

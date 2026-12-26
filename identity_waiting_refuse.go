@@ -29,6 +29,7 @@ type SidecarRefuseError struct {
 	Code string
 }
 
+// What became of the waiting device, or who may refuse it, by the code.
 func (self *SidecarRefuseError) Error() string {
 	switch self.Code {
 	case SidecarRefuseSettled:

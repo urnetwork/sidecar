@@ -26,6 +26,20 @@ func testAwaitParked(t *testing.T, state string, functions ...string) {
 	}
 }
 
+// Waits until done, for a change of another goroutine's that nothing tells. What tells its change is waited for itself.
+func testAwaitDone(t *testing.T, what string, done func() bool) {
+	t.Helper()
+	deadline := time.After(ScaledForTest(30 * time.Second))
+	for !done() {
+		select {
+		case <-deadline:
+			t.Fatalf("waited in vain for %s", what)
+		default:
+			runtime.Gosched()
+		}
+	}
+}
+
 // Whether a goroutine stands as testAwaitParked says, now.
 func testIsParked(state string, functions ...string) bool {
 	stacks := make([]byte, 1024*1024)

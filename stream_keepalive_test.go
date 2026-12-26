@@ -188,8 +188,8 @@ func TestStreamSuspendedPeerResets(t *testing.T) {
 		stream *SubprotocolStream
 		local  bool
 	}{
-		"the one it opened, here": {theirsAccepted, true}, "the one it opened, there": {theirs, false},
-		"the one opened to it, here": {ours, true}, "the one opened to it, there": {oursAccepted, false},
+		"the one it opened, here": {stream: theirsAccepted, local: true}, "the one it opened, there": {stream: theirs, local: false},
+		"the one opened to it, here": {stream: ours, local: true}, "the one opened to it, there": {stream: oursAccepted, local: false},
 	} {
 		if _, err := end.stream.Read(make([]byte, 8)); !errors.As(err, &resetErr) || resetErr.Code != protocol.StreamResetCode_RST_REVOKED || resetErr.Local != end.local {
 			t.Errorf("a suspended peer's stream, %s, reads %v", name, err)

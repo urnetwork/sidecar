@@ -82,58 +82,57 @@ func TestAPersonsNoOnTheAskingComputerLasts(t *testing.T) {
 		name string
 		host ApprovalHost
 		key  bool
-	}{{"windows and linux", ApprovalHostAppRemote, false}, {"windows and linux with a key", ApprovalHostAppRemote, true},
-		{"ur", ApprovalHostDaemon, false}, {"ur with a key", ApprovalHostDaemon, true}, {"phone and browser", ApprovalHostAppLocal, true}} {
-		t.Run(c.name, func(t *testing.T) {
-			world := newTestRefuseWorld(t)
-			if c.key {
-				addTestPresenceKey(t, world.person.authority)
-				world.person.authority.stateLock.Lock()
-				world.person.authority.liveKeys[len(world.person.authority.liveKeys)-1].MemberId = world.person.memberId.Bytes()
-				world.person.authority.stateLock.Unlock()
+	}{{name: "windows and linux", host: ApprovalHostAppRemote, key: false}, {name: "windows and linux with a key", host: ApprovalHostAppRemote, key: true},
+		{name: "ur", host: ApprovalHostDaemon, key: false}, {name: "ur with a key", host: ApprovalHostDaemon, key: true}, {name: "phone and browser", host: ApprovalHostAppLocal, key: true}} {
+		t.Log(c.name)
+		world := newTestRefuseWorld(t)
+		if c.key {
+			addTestPresenceKey(t, world.person.authority)
+			world.person.authority.stateLock.Lock()
+			world.person.authority.liveKeys[len(world.person.authority.liveKeys)-1].MemberId = world.person.memberId.Bytes()
+			world.person.authority.stateLock.Unlock()
+		}
+		request := world.ask("someone@example.com")
+		if err := world.deny(c.host, request); err != nil {
+			t.Fatal(err)
+		}
+		if world.person.decisionCount() != 0 || len(world.person.log.cancels) != 1 {
+			t.Errorf("%d decisions, %d cancels", world.person.decisionCount(), len(world.person.log.cancels))
+		}
+		filed := world.log.filedCount()
+		refused := func(when string) {
+			t.Helper()
+			if err := world.gate.Authorize(t.Context(), world.action(world.mailAction("someone@example.com")), nil); !errors.Is(err, ErrApprovalDenied) {
+				t.Errorf("%s, the same act: %v", when, err)
 			}
-			request := world.ask("someone@example.com")
-			if err := world.deny(c.host, request); err != nil {
-				t.Fatal(err)
+			if got := world.status(request.ApprovalId()); got != ApprovalStatusDenied {
+				t.Errorf("%s, the request is %s", when, got)
 			}
-			if world.person.decisionCount() != 0 || len(world.person.log.cancels) != 1 {
-				t.Errorf("%d decisions, %d cancels", world.person.decisionCount(), len(world.person.log.cancels))
-			}
-			filed := world.log.filedCount()
-			refused := func(when string) {
-				t.Helper()
-				if err := world.gate.Authorize(t.Context(), world.action(world.mailAction("someone@example.com")), nil); !errors.Is(err, ErrApprovalDenied) {
-					t.Errorf("%s, the same act: %v", when, err)
-				}
-				if got := world.status(request.ApprovalId()); got != ApprovalStatusDenied {
-					t.Errorf("%s, the request is %s", when, got)
-				}
-			}
-			refused("refused")
-			world.restart()
-			refused("after a restart")
-			// its cancel went out once, and the poll has nothing left to tell
-			if err := world.inbox.Poll(t.Context()); err != nil {
-				t.Fatal(err)
-			}
-			if told := world.log.withdrawnIds(); len(told) != 0 {
-				t.Errorf("told again of %v", told)
-			}
-			// a yes that comes later opens nothing
-			if _, err := world.inbox.Receive(t.Context(), world.approveOn(request, false, 1)); err != nil {
-				t.Fatal(err)
-			}
-			refused("after a later yes")
-			if _, effects := world.effect.counts(); effects != 0 || world.log.filedCount() != filed {
-				t.Errorf("%d effects, %d filed after the no", effects, world.log.filedCount()-filed)
-			}
-			// the no is to this act of this run alone
-			world.ask("other@example.com")
-			again := world.action(world.mailAction("someone@example.com"))
-			other := testConfigId("approval world other agent")
-			again.AgentId = &other
-			world.pendingRequest(world.gate.Authorize(t.Context(), again, nil))
-		})
+		}
+		refused("refused")
+		world.restart()
+		refused("after a restart")
+		// its cancel went out once, and the poll has nothing left to tell
+		if err := world.inbox.Poll(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if told := world.log.withdrawnIds(); len(told) != 0 {
+			t.Errorf("told again of %v", told)
+		}
+		// a yes that comes later opens nothing
+		if _, err := world.inbox.Receive(t.Context(), world.approveOn(request, false, 1)); err != nil {
+			t.Fatal(err)
+		}
+		refused("after a later yes")
+		if _, effects := world.effect.counts(); effects != 0 || world.log.filedCount() != filed {
+			t.Errorf("%d effects, %d filed after the no", effects, world.log.filedCount()-filed)
+		}
+		// the no is to this act of this run alone
+		world.ask("other@example.com")
+		again := world.action(world.mailAction("someone@example.com"))
+		other := testConfigId("approval world other agent")
+		again.AgentId = &other
+		world.pendingRequest(world.gate.Authorize(t.Context(), again, nil))
 	}
 }
 
@@ -174,55 +173,51 @@ func (self *testAwayApproverLog) FileCancel(ctx context.Context, logId Id, store
 // What the asking agent took back, what ran out, and what the person took off the list without a no say nothing of a later
 // request.
 func TestOnlyTheNoRefusesALaterRequest(t *testing.T) {
-	asksAnew := func(t *testing.T, world *testRefuseWorld, request *StoredApprovalRequest) {
-		t.Helper()
+	for _, c := range []struct {
+		name string
+		end  func(world *testRefuseWorld, request *StoredApprovalRequest)
+		want ApprovalStatusState
+	}{
+		{name: "taken back", want: ApprovalStatusCancelled, end: func(world *testRefuseWorld, request *StoredApprovalRequest) {
+			if err := world.inbox.Withdraw(world.runId, world.agentId, request.ApprovalId(), false); err != nil {
+				t.Fatal(err)
+			}
+			// a no that comes after it changes nothing about it
+			if err := world.deny(ApprovalHostAppRemote, request); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{name: "ran out", want: ApprovalStatusExpired, end: func(world *testRefuseWorld, request *StoredApprovalRequest) {
+			func() {
+				world.clock.stateLock.Lock()
+				defer world.clock.stateLock.Unlock()
+				world.clock.at = time.UnixMilli(request.Request.GetNotAfterMillis()).Add(time.Minute)
+			}()
+			if kept, err := world.inbox.refuse(request); kept || err != nil {
+				t.Errorf("a no to what ran out: %t, %v", kept, err)
+			}
+		}},
+	} {
+		world := newTestRefuseWorld(t)
+		request := world.ask("someone@example.com")
+		c.end(world, request)
+		if got := world.status(request.ApprovalId()); got != c.want {
+			t.Errorf("%s: the request is %s", c.name, got)
+		}
 		world.restart()
 		anew := world.pendingRequest(world.gate.Authorize(t.Context(), world.action(world.mailAction("someone@example.com")), nil))
 		if anew.ApprovalId() == request.ApprovalId() {
-			t.Error("the old request answered")
+			t.Errorf("%s: the old request answered", c.name)
 		}
 	}
-	t.Run("taken back", func(t *testing.T) {
-		world := newTestRefuseWorld(t)
-		request := world.ask("someone@example.com")
-		if err := world.inbox.Withdraw(world.runId, world.agentId, request.ApprovalId(), false); err != nil {
-			t.Fatal(err)
-		}
-		// a no that comes after it changes nothing about it
-		if err := world.deny(ApprovalHostAppRemote, request); err != nil {
-			t.Fatal(err)
-		}
-		if got := world.status(request.ApprovalId()); got != ApprovalStatusCancelled {
-			t.Errorf("the request is %s", got)
-		}
-		asksAnew(t, world, request)
-	})
-	t.Run("ran out", func(t *testing.T) {
-		world := newTestRefuseWorld(t)
-		request := world.ask("someone@example.com")
-		func() {
-			world.clock.stateLock.Lock()
-			defer world.clock.stateLock.Unlock()
-			world.clock.at = time.UnixMilli(request.Request.GetNotAfterMillis()).Add(time.Minute)
-		}()
-		if kept, err := world.inbox.refuse(request); kept || err != nil {
-			t.Errorf("a no to what ran out: %t, %v", kept, err)
-		}
-		if got := world.status(request.ApprovalId()); got != ApprovalStatusExpired {
-			t.Errorf("the request is %s", got)
-		}
-		asksAnew(t, world, request)
-	})
-	t.Run("cancelled", func(t *testing.T) {
-		world := newTestRefuseWorld(t)
-		request := world.ask("someone@example.com")
-		if err := world.person.approver.Cancel(t.Context(), request.ApprovalId(), SidecarActConfirmed); err != nil {
-			t.Fatal(err)
-		}
-		if got := world.status(request.ApprovalId()); got == ApprovalStatusDenied {
-			t.Error("a cancel stands as a no")
-		}
-	})
+	world := newTestRefuseWorld(t)
+	request := world.ask("someone@example.com")
+	if err := world.person.approver.Cancel(t.Context(), request.ApprovalId(), SidecarActConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	if got := world.status(request.ApprovalId()); got == ApprovalStatusDenied {
+		t.Error("a cancel stands as a no")
+	}
 }
 
 // A no on one screen while the yes to the same request is used: the act is done and the person is told that the no came too

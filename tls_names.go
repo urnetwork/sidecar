@@ -84,6 +84,7 @@ type tlsNameService struct {
 	socket uint64
 }
 
+// Whether both are the same program of the same user, so that a name given to one may stay open for the other.
 func (self *tlsNameService) is(other *tlsNameService) bool {
 	return self != nil && other != nil && self.name == other.name && self.owner == other.owner && self.user == other.user && self.own == other.own && self.socket == other.socket
 }
@@ -125,6 +126,7 @@ type tlsNameRow struct {
 	NameHost string `json:"name_host"`
 }
 
+// The file whole.
 type tlsNamesState struct {
 	Version int           `json:"version"`
 	Rows    []*tlsNameRow `json:"rows"`
@@ -150,6 +152,7 @@ type tlsNameHeld struct {
 	end string
 }
 
+// Ends the name for end, the first reason given being the one that stays.
 func (self *tlsNameHeld) stop(end string) {
 	func() {
 		self.stateLock.Lock()
@@ -161,16 +164,19 @@ func (self *tlsNameHeld) stop(end string) {
 	self.cancel()
 }
 
+// Why it is to end, empty while it is not.
 func (self *tlsNameHeld) stopped() string {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.end
 }
 
+// Lets the publish answer: the request is filed, or it is known why there is none.
 func (self *tlsNameHeld) file() {
 	self.filedOnce.Do(func() { close(self.filed) })
 }
 
+// The public names of the ports of this computer. Safe for concurrent use.
 type tlsNames struct {
 	ctx       context.Context
 	cancel    context.CancelFunc
@@ -194,6 +200,8 @@ func newTlsNames(ctx context.Context, publisher *tlsPublisher, args *TlsComponen
 	return openTlsNames(ctx, publisher, &sidecarTlsNamesBackend{sidecar: args.sidecar, args: args.Publish}, args.Manager.Store, args.Manager.Clock, args.Manager.Log)
 }
 
+// Opens the kept names over backend. None is open after a start: what was is ended, and what it still owes the network
+// is paid in the background.
 func openTlsNames(ctx context.Context, publisher *tlsPublisher, backend tlsNamesBackend, store SidecarStore, clock Clock, log Logger) *tlsNames {
 	if clock == nil {
 		clock = &RealClock{}
@@ -227,16 +235,19 @@ func openTlsNames(ctx context.Context, publisher *tlsPublisher, backend tlsNames
 	return self
 }
 
+// Whether an ended name has a grant to end or a request to take back.
 func (self *tlsNameRow) owes() bool {
 	return self.State == TlsNameEnded && (len(self.GrantId) != 0 || self.OwedAsk != nil)
 }
 
+// Warns, where there is a log.
 func (self *tlsNames) logf(format string, args ...any) {
 	if self.log != nil {
 		self.log.Warningf(format, args...)
 	}
 }
 
+// The kept rows, none where no file is.
 func (self *tlsNames) read() ([]*tlsNameRow, error) {
 	reader, err := self.store.Open(tlsNamesFile)
 	if errors.Is(err, ErrSidecarStoreAbsent) {
@@ -260,6 +271,7 @@ func (self *tlsNames) read() ([]*tlsNameRow, error) {
 	return state.Rows, nil
 }
 
+// Keeps every row.
 func (self *tlsNames) writeWithLock() error {
 	data, err := json.Marshal(&tlsNamesState{Version: tlsNamesVersion, Rows: self.rows})
 	if err != nil {
@@ -291,6 +303,7 @@ func (self *tlsNames) change(key string, edit func(row *tlsNameRow)) {
 	}
 }
 
+// A copy of key's row, nil for none.
 func (self *tlsNames) row(key string) *tlsNameRow {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -381,6 +394,7 @@ func (self *tlsNames) asks(host string) bool {
 	return self.asksWithLock(host)
 }
 
+// asks, for a caller that holds stateLock.
 func (self *tlsNames) asksWithLock(host string) bool {
 	return slices.ContainsFunc(self.rows, func(row *tlsNameRow) bool { return row.State != TlsNameEnded && row.NameHost == host })
 }
@@ -945,6 +959,7 @@ func (self *tlsNames) repay() {
 	}
 }
 
+// Copies of the ended names that owe the network something.
 func (self *tlsNames) owed() []*tlsNameRow {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

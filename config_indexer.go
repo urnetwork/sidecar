@@ -769,6 +769,7 @@ type IndexerStoreElsewhereError struct {
 	Stores []*StoreElsewhere
 }
 
+// Says that others hold a store, or that a paired device does, which has its own way out.
 func (self *IndexerStoreElsewhereError) Error() string {
 	reason := indexerStoreRefusedOthers
 	if slices.ContainsFunc(self.Stores, func(store *StoreElsewhere) bool { return store.Paired }) {
@@ -777,6 +778,7 @@ func (self *IndexerStoreElsewhereError) Error() string {
 	return indexerStoreRefused(reason).Error()
 }
 
+// So that a caller who only asks whether the designation was refused needs no case for this one.
 func (self *IndexerStoreElsewhereError) Unwrap() error {
 	return ErrIndexerStoreRefused
 }

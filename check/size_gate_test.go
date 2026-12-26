@@ -67,7 +67,7 @@ func TestPageLegSizeGate(t *testing.T) {
 	plantByteCount := max(settings.sidecarPageMaxByteCount-size.byteCount, 0) + plantedPastTheGateByteCount
 	directory := t.TempDir()
 	plantPath := filepath.Join(directory, "planted_page_size_js.go")
-	plant := "//go:build js && wasm && sidecar_page\n\npackage main\n\nimport (\n\t\"os\"\n\n\t\"github.com/urnetwork/sidecar/storageengines\"\n)\n\nvar plantedPageTable = \"" +
+	plant := "//go:build js && wasm && sidecar_page\n\npackage main\n\nimport (\n\t\"os\"\n\n\t\"" + repository.modulePath + "/storageengines\"\n)\n\nvar plantedPageTable = \"" +
 		plantedTable(int(plantByteCount)) + "\"\n\nfunc init() {\n\tif 1000000 < len(os.Args) {\n\t\t_, _, err := storageengines.New(nil)(nil)\n\t\tprintln(plantedPageTable[len(os.Args)%len(plantedPageTable)], err)\n\t}\n}\n"
 	if err := os.WriteFile(plantPath, []byte(plant), 0o600); err != nil {
 		t.Fatal(err)

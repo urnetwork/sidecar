@@ -97,7 +97,7 @@ func TestAPhonesPasskeyInABrowserCountsFromTheKeyOriginAlone(t *testing.T) {
 			name   string
 			device testConfigDevice
 			counts bool
-		}{{"in the browser", browser, place.inBrowser}, {"on the phone", net.phone, place.countersigns}} {
+		}{{name: "in the browser", device: browser, counts: place.inBrowser}, {name: "on the phone", device: net.phone, counts: place.countersigns}} {
 			want := SpendRefusalSignature
 			if c.counts {
 				want = ""

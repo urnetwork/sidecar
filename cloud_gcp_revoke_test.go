@@ -101,11 +101,12 @@ func TestCloudGcpPageTokenEndsWithTheSetup(t *testing.T) {
 			}
 		},
 	} {
-		t.Run(name, func(t *testing.T) {
+		func() {
+			t.Log(name)
 			device := newTestCloudGcpWorld(t).adapterDeviceOf(t, nil, true)
 			end(t, device)
 			device.ended(t, 1)
-		})
+		}()
 	}
 }
 

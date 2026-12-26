@@ -207,7 +207,8 @@ func (self *testDnsKeepingBlock) held() []string {
 // written, and answers a second waiter, also while the zone the server reads out shows none of this device's writes.
 func TestADnsRecordSetAndSetBackIsWrittenEachTime(t *testing.T) {
 	for _, behind := range []bool{false, true} {
-		t.Run(fmt.Sprintf("the zone read behind %t", behind), func(t *testing.T) {
+		func() {
+			t.Log(fmt.Sprintf("the zone read behind %t", behind))
 			gate, block, _, act := newTestStandsDns(t)
 			if behind {
 				block.behind = cloneDnsZone(block.zone)
@@ -219,15 +220,15 @@ func TestADnsRecordSetAndSetBackIsWrittenEachTime(t *testing.T) {
 				act  *testStandingAct
 				want []string
 			}{
-				{first, []string{"192.0.2.44"}}, {second, []string{"192.0.2.45"}}, {first, []string{"192.0.2.44"}},
-				{removal, nil}, {first, []string{"192.0.2.44"}}, {removal, nil},
+				{act: first, want: []string{"192.0.2.44"}}, {act: second, want: []string{"192.0.2.45"}}, {act: first, want: []string{"192.0.2.44"}},
+				{act: removal, want: nil}, {act: first, want: []string{"192.0.2.44"}}, {act: removal, want: nil},
 			} {
 				gate.asksAndStands(step.act)
 				if held := block.held(); !slices.Equal(held, step.want) {
 					t.Fatalf("step %d, %s: the zone holds %v", index+1, step.act.name, held)
 				}
 			}
-		})
+		}()
 	}
 }
 
@@ -364,7 +365,7 @@ func TestMailMadeAgainAfterItIsGoneIsMade(t *testing.T) {
 
 	label := ""
 	category := &testStandingAct{name: "the category", do: func() error {
-		info, err := phone.config.CreateBurnerRecord(ctx, &MailCreateBurnerArgs{Alias: "github", Site: "github.com", MailboxRepoId: testMailConfigMailboxId})
+		info, err := phone.config.CreateBurnerRecord(ctx, &MailCreateBurnerArgs{Alias: "bakery", Site: "bakery.test", MailboxRepoId: testMailConfigMailboxId})
 		if err == nil {
 			label = info.Label
 		}

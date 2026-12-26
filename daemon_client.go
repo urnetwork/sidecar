@@ -148,10 +148,12 @@ type daemonShareActError struct {
 	err error
 }
 
+// The failure's own text.
 func (self *daemonShareActError) Error() string {
 	return self.err.Error()
 }
 
+// The failure itself, for errors.Is and errors.As.
 func (self *daemonShareActError) Unwrap() error {
 	return self.err
 }

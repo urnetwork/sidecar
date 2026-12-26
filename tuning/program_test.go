@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/bench/paired"
+	"github.com/urnetwork/sidecar/sidecartest"
 )
 
 // One end of a port in memory. Both ends close together, as the program's Worker ends.
@@ -64,18 +66,18 @@ func newTestPage(t *testing.T, play func(arm Arm, task string, number int) testO
 	world := newTestWorld(t, play)
 	self := &testPage{testService: &testService{t: t, support: &testSupport{}, target: &sidecar.Sidecar{}, service: NewService(&ServiceArgs{}), world: world}}
 	self.service.support = func(*sidecar.Sidecar) (support, error) { return self.support, nil }
-	self.reload(time.Hour)
+	self.reload(sidecar.RealClock{})
 	return self
 }
 
 // The page as it is loaded anew, over the store it had.
-func (self *testPage) reload(idleTimeout time.Duration) {
+func (self *testPage) reload(clock sidecar.Clock) {
 	store, err := openStore(self.world.store)
 	if err != nil {
 		self.t.Fatal(err)
 	}
 	self.tunings = newProgramTunings(&programTuningsArgs{Models: modelsOf(self.world.models), Store: store, Open: self.open, Version: "1.2.3",
-		WatchWait: time.Hour, IdleTimeout: idleTimeout, Clock: sidecar.RealClock{}})
+		WatchWait: time.Hour, IdleTimeout: time.Hour, Clock: clock})
 	self.t.Cleanup(self.tunings.Close)
 	self.service.stateLock.Lock()
 	defer self.service.stateLock.Unlock()
@@ -220,7 +222,7 @@ func TestProgramIsLost(t *testing.T) {
 			if _, err := pageCall[View](page, MethodStart, &Params{Model: testModel, Limit: &Limit{NanoUsd: 1}}); err == nil {
 				t.Fatal("tunings that closed started one")
 			}
-			page.reload(time.Hour)
+			page.reload(sidecar.RealClock{})
 		}
 		models.stateLock.Lock()
 		holds = false
@@ -300,23 +302,33 @@ func TestProgramEndsWhenIdle(t *testing.T) {
 	})
 	models := page.world.models
 	models.held, models.release = make(chan struct{}, 1000), make(chan struct{})
-	page.reload(5 * time.Millisecond)
+	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
+	page.reload(clock)
 	started, err := pageCall[View](page, MethodStart, &Params{Model: testModel, Limit: &Limit{NanoUsd: 100_000_000_000}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	<-models.held
 	program := page.opened()[0]
+	// its time comes twice, and each time it says that it is at work
+	clock.Advance(2 * time.Hour)
 	select {
 	case <-program.ended:
 		t.Fatal("a program with a run in it ended")
-	case <-time.After(100 * time.Millisecond):
+	default:
 	}
 	close(models.release)
-	select {
-	case <-program.ended:
-	case <-time.After(time.Minute):
-		t.Fatal("the program stays")
+	deadline := time.After(time.Minute)
+	for ended := false; !ended; {
+		clock.Advance(time.Hour)
+		select {
+		case <-program.ended:
+			ended = true
+		case <-deadline:
+			t.Fatal("the program stays")
+		default:
+			runtime.Gosched()
+		}
 	}
 	status, err := pageCall[StatusView](page, MethodStatus, &Params{Id: started.Id.String()})
 	if err != nil || status.Tunings[0].State != StateDone || len(page.opened()) != 2 {

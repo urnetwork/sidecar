@@ -38,6 +38,7 @@ type CloudProgram struct {
 	hosts     map[Id]*cloudProgramServed
 }
 
+// Nothing runs until the page's program opens a stream (ServeConn).
 func NewCloudProgram(args *CloudProgramArgs) *CloudProgram {
 	self := &CloudProgram{side: newStorageProgramSide(args.Dial), clock: clockOrReal(args.Clock), tls: args.Tls, hosts: map[Id]*cloudProgramServed{}}
 	if self.tls == nil {
@@ -90,12 +91,14 @@ func (self *CloudProgram) served(id Id) *cloudProgramServed {
 	return served
 }
 
+// Whether no act runs and none did for cloudProgramHostIdle.
 func (self *cloudProgramServed) idleSince(now time.Time) bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.acts == 0 && self.lastAct.Add(cloudProgramHostIdle).Before(now)
 }
 
+// An act's end, from which its idle time counts. Sign-ins past their time go.
 func (self *cloudProgramServed) done() {
 	now := self.program.clock.Now()
 	self.stateLock.Lock()
@@ -151,6 +154,7 @@ func (self *cloudProgramServed) adapter(ctx context.Context, cloud string) (Clou
 	return adapter, nil
 }
 
+// Both clouds' adapters, whose keychain and keys are the page's and whose connections go through it.
 func (self *cloudProgramServed) newAdapters(host *cloudProgramHost) (map[string]CloudAdapter, error) {
 	secrets := &cloudProgramSecrets{served: self}
 	keyring, err := NewCloudKeyring(&CloudKeyringArgs{Secrets: secrets, Hardware: &cloudProgramKeys{served: self}, Now: self.program.clock.Now, Settings: host.Settings})
@@ -193,6 +197,7 @@ func (self *cloudProgramServed) transport(certificate *tls.Certificate) *http.Tr
 	}
 }
 
+// One call to the page's program.
 func (self *cloudProgramServed) ask(ctx context.Context, name string, args any, result any) error {
 	return self.program.side.call(ctx, name, args, result, nil)
 }
@@ -362,12 +367,14 @@ type cloudProgramSecrets struct {
 	served *cloudProgramServed
 }
 
+// One act on the page's keychain.
 func (self *cloudProgramSecrets) ask(act string, name string, value []byte) (*cloudProgramSecretAnswer, error) {
 	answer := &cloudProgramSecretAnswer{}
 	err := self.served.ask(context.Background(), cloudProgramCallSecret, &cloudProgramSecretAsk{HostId: self.served.id, Act: act, Name: name, Value: value}, answer)
 	return answer, err
 }
 
+// ErrSidecarStoreAbsent where the page keeps nothing under name.
 func (self *cloudProgramSecrets) Get(name string) ([]byte, error) {
 	answer, err := self.ask(cloudProgramSecretGet, name, nil)
 	if err != nil {
@@ -379,16 +386,19 @@ func (self *cloudProgramSecrets) Get(name string) ([]byte, error) {
 	return answer.Value, nil
 }
 
+// Keeps value under name, in place of what stood there.
 func (self *cloudProgramSecrets) Put(name string, value []byte) error {
 	_, err := self.ask(cloudProgramSecretPut, name, value)
 	return err
 }
 
+// Takes away what is kept under name.
 func (self *cloudProgramSecrets) Delete(name string) error {
 	_, err := self.ask(cloudProgramSecretDelete, name, nil)
 	return err
 }
 
+// The names kept that begin with prefix.
 func (self *cloudProgramSecrets) List(prefix string) ([]string, error) {
 	answer, err := self.ask(cloudProgramSecretList, prefix, nil)
 	if err != nil {
@@ -402,6 +412,7 @@ type cloudProgramKeys struct {
 	served *cloudProgramServed
 }
 
+// A signer that has the public key here and asks the page's program for each signature.
 func (self *cloudProgramKeys) CloudSigner(stackId Id, create bool) (crypto.Signer, error) {
 	signer := &cloudProgramSigner{served: self.served, stackId: stackId}
 	answer := &cloudProgramSignAnswer{}
@@ -431,10 +442,12 @@ type cloudProgramSigner struct {
 	public  *ecdsa.PublicKey
 }
 
+// The stack's public key, as the page named it when the signer was made.
 func (self *cloudProgramSigner) Public() crypto.PublicKey {
 	return self.public
 }
 
+// Refuses: a browser's key signs whole messages (SignMessage).
 func (self *cloudProgramSigner) Sign(random io.Reader, digest []byte, options crypto.SignerOpts) ([]byte, error) {
 	return nil, errors.New("the stack's key signs no digest")
 }

@@ -32,6 +32,7 @@ func (self *Sidecar) programShareListening(ctx context.Context, host string) map
 	return programShareListeningOf(listed)
 }
 
+// The devices that serve one of listed's listeners now; one that drains takes nobody new and doesn't count.
 func programShareListeningOf(listed *SocketListeners) map[Id]bool {
 	listening := map[Id]bool{}
 	for _, listener := range listed.Listeners {

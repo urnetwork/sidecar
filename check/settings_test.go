@@ -271,25 +271,25 @@ func defaultCheckSettings() *checkSettings {
 		sidecarPageGateMarginPercent: 10,
 		sidecarPagePrograms: []*sidecarPageProgram{
 			{name: "sidecar-store.wasm", target: "build_sidecar_store_wasm", measuredByteCount: 39088098, ownFunctions: []string{
-				"github.com/urnetwork/sidecar/storageengines.",
-				"github.com/urnetwork/sidecar/evsservice.",
-				"github.com/urnetwork/sidecar/gkmservice.",
+				sidecarBasePath + "/storageengines.",
+				sidecarBasePath + "/evsservice.",
+				sidecarBasePath + "/gkmservice.",
 			}},
 			{name: "sidecar-proof.wasm", target: "build_sidecar_proof_wasm", measuredByteCount: 3837930, ownFunctions: []string{
-				"github.com/urnetwork/sidecar/smtpproof.ProveEncodedPart",
-				"github.com/urnetwork/sidecar/zk/vole.Prove",
+				sidecarBasePath + "/smtpproof.ProveEncodedPart",
+				sidecarBasePath + "/zk/vole.Prove",
 			}},
 			{name: "sidecar-tuning.wasm", target: "build_sidecar_tuning_wasm", measuredByteCount: 19992994, ownFunctions: []string{
-				"github.com/urnetwork/sidecar/tuning.NewTuner",
-				"github.com/urnetwork/sidecar/tuning.CheckClaim",
-				"github.com/urnetwork/sidecar/tuning.ServeProgram",
-				"github.com/urnetwork/sidecar/bench.Check",
+				sidecarBasePath + "/tuning.NewTuner",
+				sidecarBasePath + "/tuning.CheckClaim",
+				sidecarBasePath + "/tuning.ServeProgram",
+				sidecarBasePath + "/bench.Check",
 			}},
 			{name: "sidecar-cloud.wasm", target: "build_sidecar_cloud_wasm", measuredByteCount: 32116314, ownFunctions: []string{
 				// not its constructor, whose name begins the one of the page's own side of it, NewCloudProgramPage
-				"github.com/urnetwork/sidecar.(*CloudProgram).",
-				"github.com/urnetwork/sidecar.(*CloudGcpAdapter).",
-				"github.com/urnetwork/sidecar.(*cloudAwsAdapter).",
+				sidecarBasePath + ".(*CloudProgram).",
+				sidecarBasePath + ".(*CloudGcpAdapter).",
+				sidecarBasePath + ".(*cloudAwsAdapter).",
 			}},
 		},
 		sidecarPageLinkerFlags:        "-s -w",

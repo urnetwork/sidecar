@@ -241,12 +241,12 @@ func TestTlsBlockSaveIsThePlanThatWasAsked(t *testing.T) {
 		shown, now *TlsBlockSavePlan
 		same       bool
 	}{
-		"the same document":                  {document("a", 1), document("a", 1), true},
-		"another document":                   {document("a", 1), document("b", 1), false},
-		"a name stands for somebody else":    {document("a", 1), document("a", 2), false},
-		"the same record":                    {record("a"), record("a"), true},
-		"another record":                     {record("a"), record("b"), false},
-		"a first document came with its own": {record("a"), document("a", 1), false},
+		"the same document":                  {shown: document("a", 1), now: document("a", 1), same: true},
+		"another document":                   {shown: document("a", 1), now: document("b", 1), same: false},
+		"a name stands for somebody else":    {shown: document("a", 1), now: document("a", 2), same: false},
+		"the same record":                    {shown: record("a"), now: record("a"), same: true},
+		"another record":                     {shown: record("a"), now: record("b"), same: false},
+		"a first document came with its own": {shown: record("a"), now: document("a", 1), same: false},
 	} {
 		saver.asked = nil
 		next := []*TlsBlockSavePlan{plans.shown, plans.now}

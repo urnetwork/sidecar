@@ -118,40 +118,42 @@ func (self *testOwedWorld) rotated() {
 // A device is removed while no config head can be saved: the config repo's store is away, or another writer's head lands
 // first each time. The removal answers without an error and stands, and the key is owed: it is the old one still, and the
 // next head this device saves, a setting's, draws it again.
-func TestARemovalStandsAndOwesTheSocketKeyWhereNoHeadIsSaved(t *testing.T) {
-	for name, meets := range map[string]func(ref *testOwedRef){
-		"the store is away": func(ref *testOwedRef) {
-			away := func(ctx context.Context) error { return sidecar.ErrEvsHolderOffline }
-			ref.meets(away, away)
-		},
-		"another head lands first each time": func(ref *testOwedRef) {
-			ref.meets(nil, func(ctx context.Context) error {
-				return fmt.Errorf("%w: another writer's landed first", sidecar.ErrConfigHeadConflict)
-			})
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			world := newTestOwedWorld(t)
-			ctx, cancel := context.WithTimeout(world.ctx, configFollowTestTimeout)
-			defer cancel()
-			meets(world.ref)
-			entry, _, err := world.running.RevokeDevice(ctx, world.plan, nil, nil)
-			if err != nil {
-				t.Fatalf("the removal failed for its head: %v", err)
-			}
-			world.removed(entry)
-			if !bytes.Equal(world.file().GetCurrentKey(), world.made.GetCurrentKey()) {
-				t.Fatal("a head was saved")
-			}
-
-			world.ref.meets(nil, nil)
-			on := true
-			if _, err := world.running.SaveServiceSettings(ctx, &sidecar.ServiceSettingsChange{MailStrict: &on}, sidecar.SidecarActConfirmed); err != nil {
-				t.Fatal(err)
-			}
-			world.rotated()
-		})
+func testARemovalOwesTheSocketKey(t *testing.T, meets func(ref *testOwedRef)) {
+	t.Helper()
+	world := newTestOwedWorld(t)
+	ctx, cancel := context.WithTimeout(world.ctx, configFollowTestTimeout)
+	defer cancel()
+	meets(world.ref)
+	entry, _, err := world.running.RevokeDevice(ctx, world.plan, nil, nil)
+	if err != nil {
+		t.Fatalf("the removal failed for its head: %v", err)
 	}
+	world.removed(entry)
+	if !bytes.Equal(world.file().GetCurrentKey(), world.made.GetCurrentKey()) {
+		t.Fatal("a head was saved")
+	}
+
+	world.ref.meets(nil, nil)
+	on := true
+	if _, err := world.running.SaveServiceSettings(ctx, &sidecar.ServiceSettingsChange{MailStrict: &on}, sidecar.SidecarActConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	world.rotated()
+}
+
+func TestARemovalStandsAndOwesTheSocketKeyWhileTheStoreIsAway(t *testing.T) {
+	testARemovalOwesTheSocketKey(t, func(ref *testOwedRef) {
+		away := func(ctx context.Context) error { return sidecar.ErrEvsHolderOffline }
+		ref.meets(away, away)
+	})
+}
+
+func TestARemovalStandsAndOwesTheSocketKeyWhereAnotherHeadLandsFirst(t *testing.T) {
+	testARemovalOwesTheSocketKey(t, func(ref *testOwedRef) {
+		ref.meets(nil, func(ctx context.Context) error {
+			return fmt.Errorf("%w: another writer's landed first", sidecar.ErrConfigHeadConflict)
+		})
+	})
 }
 
 // The config repo's store takes the read and never answers. The removal's answer comes once RevocationAnswerWait is over,
