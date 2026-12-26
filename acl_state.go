@@ -169,6 +169,10 @@ type aclRule struct {
 	index int32
 	// false for an activated grant whose requests rule the rows no longer hold (FS-14)
 	enabled bool
+	// a share grant's asker (AclRule.maker_sidecar_id), and that its member is no admin of the network now, which pauses
+	// the grant (judgeShareMakers); the zero id for every other rule
+	makerId   Id
+	makerGone bool
 	// ms since the epoch; 0 none
 	expiresMs int64
 	// a bit per AclAction value
@@ -207,9 +211,14 @@ func (self *aclRule) allows(action protocol.AclAction) bool {
 	return self.actions&(1<<uint32(action)) != 0
 }
 
-// Whether the rule is in force at nowMs: not ended, and unexpired, an expiry taking effect at exactly its
-// time (§8.6's rows(t)).
+// Whether the rule is in force at nowMs: it stands, and a share's asker is still an admin.
 func (self *aclRule) activeAt(nowMs int64) bool {
+	return !self.makerGone && self.standsAt(nowMs)
+}
+
+// Whether the rule has not ended at nowMs: neither revoked nor expired, an expiry taking effect at exactly its time
+// (§8.6's rows(t)). A share's grant that stands while its asker is no admin is in force again once that person is one.
+func (self *aclRule) standsAt(nowMs int64) bool {
 	return self.enabled && (self.expiresMs == 0 || nowMs < self.expiresMs)
 }
 
@@ -440,10 +449,26 @@ func NewAclState(rows *protocol.AclRows, view AclAuthView) (*AclState, error) {
 		return nil, err
 	}
 	self.indexSidecars(sidecarListedAtoms)
+	self.judgeShareMakers()
 	self.replayConsent()
 	self.indexAgentsVaults()
 	self.judgeShares()
 	return self, nil
+}
+
+// Holds each share grant whose asker's member left the network or is no admin of it: a way in for another network stands
+// on an admin who answers for it (§17.9; decision 1434). Who left does not come back as the same member, so that grant is
+// over. Who is made an admin again answers for it again, and the grant goes on until its time ends or somebody ends the
+// share, which revokes it in this state too. The asker's device being revoked alone changes nothing.
+func (self *AclState) judgeShareMakers() {
+	for i := range self.rules {
+		rule := &self.rules[i]
+		if rule.makerId == (Id{}) {
+			continue
+		}
+		maker := self.sidecarState(rule.makerId)
+		rule.makerGone = maker == nil || !aclSignerAdmin(maker)
+	}
 }
 
 // The dense index of an atom, a new one for an atom first seen.
@@ -553,6 +578,13 @@ func (self *AclState) indexRules() error {
 			}
 		}
 		rule.portsLimited = row.GetPortsLimited()
+		if makerBytes := row.GetMakerSidecarId(); len(makerBytes) != 0 {
+			makerId, err := aclRowsId(makerBytes, fmt.Sprintf("rules[%d].maker_sidecar_id", i))
+			if err != nil {
+				return err
+			}
+			rule.makerId = makerId
+		}
 	}
 	self.indexRouteAdvertisers()
 

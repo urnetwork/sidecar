@@ -33,6 +33,10 @@ import (
 // deletes them here too, or saves their files, and tries again.
 var ErrStorageMergeDeletedThere = errors.New("storage: the network deleted folders that this device still uses")
 
+// The store here holds more repos than the network's log names for one move (ConfigHostedMergeRepoMaxCount), and one that it
+// doesn't name never opens. The person deletes some here, and tries again.
+var ErrStorageMergeTooMany = errors.New("storage: this device holds more folders, agents and lists than one move takes")
+
 // What the record of a second device's storage holds beside every migration's. Its Repos are those that keep their ids.
 type SidecarMigrationSecond struct {
 	// What both sides have once, each with the network's own, which it's brought together with after the change-over.
@@ -501,18 +505,7 @@ func (self *storageTeamMover) PauseSession(ctx context.Context, migrationId Id) 
 
 // The sessions that answer on this device now, the oldest first. It starts no session component.
 func (self *storageTeamMover) runningSessions() []HarnessAgent {
-	component, err := sidecarComputeComponent[sidecarHarness](self.sidecar, harnessComponentName)
-	if err != nil {
-		return nil
-	}
-	running := []HarnessAgent{}
-	for _, agent := range component.harness.Agents() {
-		if agent.Running() {
-			running = append(running, agent)
-		}
-	}
-	slices.SortFunc(running, func(a HarnessAgent, b HarnessAgent) int { return strings.Compare(a.Id().String(), b.Id().String()) })
-	return running
+	return self.sidecar.runningSessions()
 }
 
 // See StorageTeamMover. A device is named only where this one let it in itself: the log tells no client's id.

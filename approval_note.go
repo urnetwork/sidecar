@@ -95,6 +95,7 @@ const (
 	ApprovalNoteSupportReaders       = "support_readers"
 	ApprovalNoteSupportReadersPerson = "support_readers_person"
 	ApprovalNoteSupportReadersTriage = "support_readers_triage"
+	ApprovalNoteSupportReadersOwn    = "support_readers_own"
 	// An import's network, and what it can read.
 	ApprovalNoteImportOffline    = "import_offline"
 	ApprovalNoteImportOnline     = "import_online"
@@ -215,16 +216,6 @@ const (
 	// Text, a member's id.
 	ApprovalValueMember = "member"
 )
-
-// One value of a note.
-type ApprovalNoteValue struct {
-	// The name the note's words give it: count. For content the line it stands on, an ApprovalField* id: url, host.
-	Id string `json:"id"`
-	// An ApprovalValue* kind.
-	Kind   string `json:"kind_id"`
-	Text   string `json:"text,omitempty"`
-	Number int64  `json:"number,omitempty"`
-}
 
 // One sentence of an approval page.
 type ApprovalNote struct {
@@ -360,6 +351,8 @@ func supportReaderNote(readers uint32) *ApprovalNote {
 		return approvalNoteSaying(ApprovalNoteSupportReadersPerson, supportReaderNotice(readers))
 	case supportReaderTriage:
 		return approvalNoteSaying(ApprovalNoteSupportReadersTriage, supportReaderNotice(readers))
+	case supportReaderOwn:
+		return approvalNoteSaying(ApprovalNoteSupportReadersOwn, supportReaderNotice(readers))
 	}
 	return nil
 }

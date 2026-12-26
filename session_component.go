@@ -37,7 +37,9 @@ type sidecarSession struct {
 	storage   *SessionStorage
 	// stops the caps' tick; nil while none runs
 	stopTick func() bool
-	closed   bool
+	// a tick under way arms the next one as the first, since the store in use changed as it ran
+	checkSoon bool
+	closed    bool
 }
 
 // Registers the component, which every Sidecar on a compute leg then constructs.
@@ -60,6 +62,7 @@ func init() {
 		component.stateLock.Lock()
 		defer component.stateLock.Unlock()
 		component.closed = true
+		component.sidecar.storeTracker().setKnownListener(nil)
 		if component.stopTick != nil {
 			component.stopTick()
 			component.stopTick = nil
@@ -193,9 +196,28 @@ func (self *sidecarSession) buildWithLock() error {
 	// (session_local_copy.go)
 	record.KeepSessionText(store, settings)
 	self.journal, self.caps, self.storage = journal, caps, storage
+	// before the mode is read, so a store that becomes known now is either read here or heard of
+	sidecar.storeTracker().setKnownListener(func() { self.storeKnown(args.Clock, settings, record) })
 	mode, _ := sidecar.sessionStoreSelection()
 	self.armTickWithLock(args.Clock, settings, mode != StorageModeHosted)
 	return nil
+}
+
+// Session text waits on this device while the store in use is not known (SessionCaps.holds). Now it is, or it is another
+// one. On a hosted store that no check asked about yet the text goes at once. Elsewhere it goes once the check that is due
+// soon found room: on Community, and on a hosted store after a check that ran before the store was known, whose answer
+// holds until the next one.
+func (self *sidecarSession) storeKnown(clock Clock, settings *SessionSettings, record *SidecarRecord) {
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.stopTick == nil || self.stopTick() {
+			self.armTickWithLock(clock, settings, true)
+		} else {
+			self.checkSoon = true
+		}
+	}()
+	record.writer.signal()
 }
 
 // The storage limit's key in QuotaLimits (§20.4's storage).
@@ -222,6 +244,8 @@ func (self *sidecarSession) armTickWithLock(clock Clock, settings *SessionSettin
 		}
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		self.armTickWithLock(clock, settings, false)
+		soon := self.checkSoon
+		self.checkSoon = false
+		self.armTickWithLock(clock, settings, soon)
 	})
 }

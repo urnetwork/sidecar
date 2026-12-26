@@ -6,11 +6,9 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"hash"
 	"net/http"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -38,33 +36,48 @@ func EvsMergeExpectationOf(object *protocol.EvsRepoObject) (arrivalId Id, expect
 // The destination's active incarnation differs from the one the mover expects.
 var errStorageMigrateActivationChanged = errors.New("storage: the destination does not prove this activation")
 
-// Folds every nonempty ref in ref ID order at a verified migration boundary.
+// Folds every nonempty ref in ref ID order at a verified migration boundary to the root that EvsMovedRefs gives for them,
+// holding one digest per level.
 type EvsMigrationRefsFold struct {
-	digest hash.Hash
+	repoId Id
+	peaks  []evsMigrationRefsPeak
+}
+
+// A subtree of 2^height leaves.
+type evsMigrationRefsPeak struct {
+	height int
+	digest [sha256.Size]byte
 }
 
 // Starts the fold for a repo, including the case with no committed history.
 func NewEvsMigrationRefsFold(repoId Id) *EvsMigrationRefsFold {
-	digest := sha256.New()
-	digest.Write([]byte("urnetwork/evs-migration-refs/v1\x00"))
-	digest.Write(repoId.Bytes())
-	return &EvsMigrationRefsFold{digest: digest}
+	return &EvsMigrationRefsFold{repoId: repoId}
 }
 
 // Adds a verified ref boundary. Version zero has no committed history and does not enter the fold.
 func (self *EvsMigrationRefsFold) Add(refId Id, version uint64, chain [sha256.Size]byte) {
-	if version != 0 {
-		var number [8]byte
-		binary.BigEndian.PutUint64(number[:], version)
-		self.digest.Write(refId.Bytes())
-		self.digest.Write(number[:])
-		self.digest.Write(chain[:])
+	if version == 0 {
+		return
 	}
+	peak := evsMigrationRefsPeak{digest: EvsMerkleLeafHash(evsMovedRefLeaf(self.repoId, refId, version, chain))}
+	for last := len(self.peaks) - 1; 0 <= last && self.peaks[last].height == peak.height; last-- {
+		peak = evsMigrationRefsPeak{height: peak.height + 1, digest: evsMerkleNodeHash(self.peaks[last].digest[:], peak.digest[:])}
+		self.peaks = self.peaks[:last]
+	}
+	self.peaks = append(self.peaks, peak)
 }
 
 // The digest of the ordered inventory.
 func (self *EvsMigrationRefsFold) Digest() [sha256.Size]byte {
-	return [sha256.Size]byte(self.digest.Sum(nil))
+	if len(self.peaks) == 0 {
+		return sha256.Sum256(nil)
+	}
+	last := len(self.peaks) - 1
+	root := self.peaks[last].digest
+	for i := last - 1; 0 <= i; i-- {
+		root = evsMerkleNodeHash(self.peaks[i].digest[:], root[:])
+	}
+	return root
 }
 
 // Binds publication to the chosen source, exact EVS heads and the signed GKM carry selected by the mover.

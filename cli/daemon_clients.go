@@ -209,6 +209,7 @@ type urNetworkClients struct {
 	removeRecovery func()
 	// the network's storage as ur status last had it counted (daemon_status.go)
 	storageCount urStorageCount
+	removeRevoke func()
 	// closed once group is built, so a follower asking whether the config key is held asks the group client next
 	groupBuiltSignal chan struct{}
 	evs              *sidecar.EvsClient
@@ -333,7 +334,7 @@ func retireUrNetworkClientsForJoin(running *sidecar.Sidecar) {
 func (self *urNetworkClients) close() {
 	var hints *sidecar.GkmHints
 	var upkeep *sidecar.GkmUpkeep
-	var removeRecovery func()
+	var removeRecovery, removeRevoke func()
 	closed := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -341,7 +342,7 @@ func (self *urNetworkClients) close() {
 			return false
 		}
 		self.closed = true
-		hints, upkeep, removeRecovery = self.hints, self.upkeep, self.removeRecovery
+		hints, upkeep, removeRecovery, removeRevoke = self.hints, self.upkeep, self.removeRecovery, self.removeRevoke
 		return true
 	}()
 	if !closed {
@@ -351,6 +352,9 @@ func (self *urNetworkClients) close() {
 		self.removeStore()
 	}
 	self.cancel()
+	if removeRevoke != nil {
+		removeRevoke()
+	}
 	if removeRecovery != nil {
 		removeRecovery()
 	}
@@ -544,6 +548,8 @@ func (self *urNetworkClients) groupClient() (*sidecar.GkmGroupClient, error) {
 			return false
 		}
 		self.removeRecovery = self.running.InstallNetworkRecovery(group)
+		// a device or person removed here loses the keys at once
+		self.removeRevoke = self.running.InstallGroupRevokeEffects(group)
 		self.group = group
 		return true
 	}()

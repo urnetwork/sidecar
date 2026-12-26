@@ -17,6 +17,9 @@ type fileExportTicket struct {
 	action string
 	link   *protocol.FileLink
 	vault  Id
+	// what is handed out, of the file at this place
+	path string
+	data []byte
 }
 
 // The handoff owns its own bytes. An empty file is an empty base64
@@ -27,7 +30,7 @@ func (self *fileOpenSession) prepareExport(current *fileEditorVersion, action st
 	}
 	key := newFileIdentity()
 	ticket := hex.EncodeToString(key[:])
-	self.export = &fileExportTicket{id: ticket, action: action, link: link, vault: vault}
+	self.export = &fileExportTicket{id: ticket, action: action, link: link, vault: vault, path: current.path, data: current.data}
 	return &FileExportData{Ticket: ticket, Name: path.Base(current.path), Content: append([]byte{}, current.data...), Version: current.token, Warning: FileExportWarning}, nil
 }
 

@@ -380,28 +380,6 @@ type DaemonBridgeExposeParams struct {
 	ExpiresMs int64 `json:"expires_ms,omitempty"`
 }
 
-// What a filing answers: the ids it filed, or the approval it waits on.
-type DaemonBridgeFilingReply struct {
-	// The decision the filing waits for: `ur approve <id>` on an approval-capable device, then the call again.
-	ApprovalPendingId *Id `json:"approval_pending_id,omitempty"`
-	// An exposure's or a closed rule's id, hex.
-	RuleId string `json:"rule_id,omitempty"`
-	// A forward's or a revoked grant's id, hex.
-	GrantId string `json:"grant_id,omitempty"`
-	// The decision a filing spent under; nil under a standing grant.
-	ApprovalId *Id `json:"approval_id,omitempty"`
-	// This host's overlay address a map answers on, and whether this call filed it.
-	Address      string `json:"address,omitempty"`
-	AddressFiled bool   `json:"address_filed,omitempty"`
-	// bridge.forward's listener.
-	Forward *DaemonBridgeForwardStatus `json:"forward,omitempty"`
-	// bridge.close ended a forward the daemon held.
-	ForwardClosed bool `json:"forward_closed,omitempty"`
-	// bridge.block's block in force and the one draining.
-	Block         string `json:"block,omitempty"`
-	PreviousBlock string `json:"previous_block,omitempty"`
-}
-
 // bridge.forward's params (§17.11's forward client:port[:local ip]:local port).
 type DaemonBridgeForwardParams struct {
 	Network string `json:"network,omitempty"`

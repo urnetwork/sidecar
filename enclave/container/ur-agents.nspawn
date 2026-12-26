@@ -9,19 +9,19 @@
 #   MemoryMax=75%
 #   CPUWeight=50
 #   TasksMax=8192
+# and choom gives it the OOM score 500 from outside.
 
 [Exec]
 Boot=no
 Parameters=/usr/local/lib/ur/ur-enclave-seccomp -- /lib/systemd/systemd
 PrivateUsers=524288:65536
 KillSignal=SIGRTMIN+3
-OOMScoreAdjust=500
 SystemCallFilter=~io_uring_setup io_uring_enter io_uring_register userfaultfd
 LinkJournal=no
 ResolvConf=off
 
 [Files]
-PrivateUsersOwnership=map
+PrivateUsersOwnership=off
 BindReadOnly=/usr/bin/ur:/usr/local/bin/ur
 BindReadOnly=/usr/bin/ur:/usr/local/lib/ur/ur-enclave-seccomp
 BindReadOnly=/var/lib/ur/scratch/containers/ur-agents/resolv.conf:/etc/resolv.conf

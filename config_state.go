@@ -608,6 +608,19 @@ func (self *Sidecar) OwnMemberId() (Id, bool) {
 	return configRowMember(row)
 }
 
+// The session of the sign-in that this device works by, which the person's own list of sessions names: false for a token
+// that names none.
+func (self *Sidecar) OwnSessionId() (Id, bool) {
+	if self.sidecarApi == nil {
+		return Id{}, false
+	}
+	sessionId, err := ParseId(parseSidecarJwt(self.sidecarApi.currentByJwt()).stringClaim("session_id"))
+	if err != nil || sessionId == (Id{}) {
+		return Id{}, false
+	}
+	return sessionId, true
+}
+
 // Whether the row is a member device: untagged, not ephemeral and no paired admission (§7.9's leaves row). A paired
 // device (capability bit 5) is admitted for reach alone (D-TEAM-41, D-TEAM-42), so it is no member device at any reader:
 // no signer, leaf, live_since, consent, approval, directory writer or remote search requester.

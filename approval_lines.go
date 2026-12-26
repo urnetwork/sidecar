@@ -31,23 +31,6 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// One line of an approval page.
-type ApprovalLine struct {
-	// An ApprovalLine* id, or an ApprovalField* one where the two say the same; empty for a field this build has no form
-	// for, which an app shows under Name.
-	Id string `json:"id,omitempty"`
-	// The field as the terminal names it: send.text.
-	Name string `json:"name"`
-	// Which entry of several it belongs to, from 1: the second file's path. 0 where there is one.
-	Entry int `json:"entry,omitempty"`
-	// What the field holds, in order: several for a list. A text of several lines is one value.
-	Values []*ApprovalNoteValue `json:"values"`
-	// Words an agent or somebody else wrote, which keep their mark: a message's text, the agent's reason.
-	Outside bool `json:"outside,omitempty"`
-	// Only support asks for it.
-	Support bool `json:"support,omitempty"`
-}
-
 // The line's values in English, one under the other, as an app that knows none of their kinds shows them.
 func (self *ApprovalLine) Text() string {
 	texts := make([]string, 0, len(self.Values))
@@ -284,6 +267,11 @@ const (
 	ApprovalLineLocalPort  = "local_port"
 	ApprovalLineProtocols  = "protocols"
 	ApprovalLineWeight     = "weight"
+	// A public name for a port (approval_lines_name.go): the whole name, the program behind it, and that strangers can
+	// reach it.
+	ApprovalLinePublicName  = "public_name"
+	ApprovalLinePortProgram = "port_program"
+	ApprovalLineStrangers   = "strangers"
 	// A message to URnetwork's support: the item it continues, what it is about, who reads it, and the app's log and the
 	// files in it.
 	ApprovalLineSupportItem = "support_item"
@@ -454,6 +442,7 @@ const (
 	ApprovalWordOtherTopic   = "other_topic"
 	ApprovalWordReadByPerson = "read_by_person"
 	ApprovalWordReadByTriage = "read_by_triage"
+	ApprovalWordReadByOwn    = "read_by_own"
 	ApprovalWordTextFile     = "text_file"
 	ApprovalWordPicture      = "picture"
 	// What an enclave is for, an import's internet access beside ApprovalWordInternetExits and ApprovalWordInternetNone,
@@ -748,7 +737,7 @@ var approvalLineForms = map[string]approvalLineForm{
 	"SupportFields.text":       {id: ApprovalLineContent},
 	"SupportFields.client_ref": {support: true},
 	"SupportFields.readers": {id: ApprovalLineReadBy, words: map[uint64]string{supportReaderPerson: ApprovalWordReadByPerson,
-		supportReaderTriage: ApprovalWordReadByTriage}},
+		supportReaderTriage: ApprovalWordReadByTriage, supportReaderOwn: ApprovalWordReadByOwn}},
 	"SupportFields.reader_scope": {support: true},
 	"BundleManifest.events":      {id: ApprovalLineLogEvents, kind: ApprovalValueCount},
 	"BundleManifest.first":       {id: ApprovalLineLogFrom, kind: ApprovalValueTime},
@@ -927,12 +916,15 @@ func approvalMailLines(preview string) []*ApprovalLine {
 func (self *ApprovalRender) pageLines() []*ApprovalLine {
 	mail := approvalMailLines(self.mailPreview)
 	lines := append(append([]*ApprovalLine{}, self.Lines...), mail...)
-	preview := self.Preview
+	preview, summary := self.Preview, self.Summary
 	if mail != nil {
 		preview = ""
 	}
+	if self.name != nil {
+		lines, summary = append(lines, self.name.lines(self.strangers)...), ""
+	}
 	for _, said := range []struct{ id, name, text string }{
-		{id: ApprovalLineAgentReason, name: "summary", text: self.Summary}, {id: ApprovalLinePreview, name: "preview", text: preview},
+		{id: ApprovalLineAgentReason, name: "summary", text: summary}, {id: ApprovalLinePreview, name: "preview", text: preview},
 	} {
 		if said.text != "" {
 			line := approvalLineSaying(said.id, said.name, approvalContent(said.id, said.text))

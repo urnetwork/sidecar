@@ -111,7 +111,8 @@ func (self *Sidecar) OpenStorageMigrationStore(ctx context.Context, ref StorageS
 }
 
 // OpenStorageMigrationStore for the store a merge writes into, whose log is another. A commitment is public to a store,
-// so that log can state one of this device's own under other members: no key is taken from the keychain for it.
+// so that log can state one of this device's own under other members: no key is taken from the keychain for it, but for a
+// generation that this device made there itself (GkmGroupClientArgs.OwnKey).
 func (self *Sidecar) OpenStorageMergeDestination(ctx context.Context, ref StorageStoreRef) (*StorageMigrationStoreClients, error) {
 	return self.openStorageMigrationStore(ctx, ref, self.StoreHandle(ref), nil)
 }
@@ -214,7 +215,8 @@ func (self *Sidecar) openStorageMigrationClients(
 		NetworkId: identity.NetworkId, EvsUrl: endpoint.Url, Transport: endpoint.Transport,
 		ServiceToken: endpoint.Token, ForgetServiceToken: endpoint.ForgetToken, PeerAuthenticated: endpoint.PeerAuthenticated,
 		Sign: driver.sign, Identity: driver.identity,
-		Gkm: gkm, Store: evsStore, Settings: self.settings.Evs, Clock: self.clock, Log: self.log,
+		Gkm: gkm, Store: evsStore, TemporaryDirectory: self.instance.temporaryDirectory(),
+		Settings: self.settings.Evs, Clock: self.clock, Log: self.log,
 		Config: func() GkmAuthView {
 			if client := follower.Load(); client != nil && client.ctx.Err() == nil && client.Fork() == nil {
 				if state := client.VerifiedState(); state != nil {
@@ -301,6 +303,9 @@ func (self *Sidecar) storageMigrationGroupClient(
 	groupArgs.ReaderPrivateKey = reader.ReaderPrivateKey
 	// and a generation the device made has no wrap for it
 	groupArgs.HeldKey = heldKey
+	if heldKey == nil {
+		groupArgs.OwnKey = self.GkmHeldKey
+	}
 	// a scope's records are of its own store's log alone
 	groupArgs.EnrolledLog = nil
 	groupArgs.Sign = driver.sign

@@ -282,6 +282,7 @@ func (self *Sidecar) Enroll(ctx context.Context, credential *SidecarEnrollCreden
 		ClientId:   result.ClientId,
 		Generation: generation,
 		IssuedAt:   self.clock.Now(),
+		Browser:    previous != nil && previous.identity.Browser,
 	}, keys.identitySeed, keys.clientKeySeed)
 	if err != nil {
 		return abandon(err)

@@ -363,7 +363,7 @@ func decideUrRequest(ctx context.Context, cli *urCli, approvalId sidecar.Id, opt
 		fmt.Fprintln(tty, sidecar.ApprovalPrintable(line))
 	}
 	switch {
-	case item.Channel == "presence":
+	case item.Channel == "presence" && decision == sidecar.SidecarDecisionApprove:
 		fmt.Fprintln(tty, "This is this sidecar's own request: your presence key signs it, never this device alone.")
 	case item.Channel == "unlock" && decision == sidecar.SidecarDecisionApprove:
 		fmt.Fprintf(tty, "This is this computer's own request, code %s. Unlock only if the prompt shows that code.\n", sidecar.ApprovalPrintable(item.Code))

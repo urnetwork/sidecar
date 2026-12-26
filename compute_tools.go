@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http
 
 // The compute tools (DESIGN-COMPUTE §7.5, §9.10, §9.13, §15.2, §16.3, D-BAL-7, D-BAL-8, Q-BAL-11; BAL-M12-20): what an
 // agent asks of the compute balance, in the Harness through HARN's registry and over MCP (sidecar/mcp/tools_compute.go),
@@ -684,6 +684,9 @@ func (self *computeHarnessTool) Execute(ctx context.Context, callId string, args
 		return staged, nil
 	}
 	outcome := call.Outcome()
+	if outcome != nil && outcome.State == ApprovalOutcomeUncertain {
+		return nil, fmt.Errorf("it isn't known yet whether the budget was raised; ask your person to look before you ask for another raise")
+	}
 	if outcome == nil || outcome.State != ApprovalOutcomeDone {
 		return nil, fmt.Errorf("the budget raise did not complete; ask your person to check its approval")
 	}

@@ -25,6 +25,8 @@ type testHarnessSaver struct {
 	asked   []HarnessSave
 	accepts []string
 	seen    [][]byte
+	// the lines beside each, as the key origin's sheet gets them: by the bytes that are signed
+	facts [][]*ApprovalLine
 }
 
 func (self *testHarnessSaver) on(core *Sidecar) {
@@ -36,6 +38,7 @@ func (self *testHarnessSaver) on(core *Sidecar) {
 			self.asked = append(self.asked, step.Save)
 			self.accepts = append(self.accepts, step.Accepts)
 			self.seen = append(self.seen, message)
+			self.facts = append(self.facts, core.presenceSigns.factsOf(message))
 			if self.open != nil {
 				self.open(ctx)
 			}
@@ -44,6 +47,11 @@ func (self *testHarnessSaver) on(core *Sidecar) {
 			}
 			if self.message != nil {
 				message = self.message
+			}
+			if self.key.webAuthn() {
+				evidence, signature := self.key.assert(self.t, testKeyOriginAssertion(), message)
+				evidence.KeyId, evidence.Signature = self.key.keyId, signature
+				return evidence, nil
 			}
 			digest := sha256.Sum256(message)
 			return &bridge.WebAuthnEvidence{KeyId: self.key.keyId, Signature: self.key.signDigest(self.t, digest[:])}, nil
@@ -54,7 +62,13 @@ func (self *testHarnessSaver) on(core *Sidecar) {
 // Has the device's member hold a live presence key and answer with it what the device saves.
 func (self *testMemberConfigCore) saver(t *testing.T) *testHarnessSaver {
 	t.Helper()
-	key := newTestPresenceKey(t, "harness saves", bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256)
+	return self.saverWith(t, bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256)
+}
+
+// The same with a key of alg: a passkey's is KEY_ALG_WEBAUTHN_ES256.
+func (self *testMemberConfigCore) saverWith(t *testing.T, alg bridge.KeyAlg) *testHarnessSaver {
+	t.Helper()
+	key := newTestPresenceKey(t, "harness saves", alg)
 	self.config.registerPresenceKey(self.config.owner, key)
 	// another device's push stands on the log as it is now too, or its pin would fall behind this device's own pushes
 	pin := self.config.log.Pin()

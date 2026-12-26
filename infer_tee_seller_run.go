@@ -4,8 +4,8 @@
 // person turned on Any verified seller for the model, the run's first call of it compares the verified sellers of the
 // same weights, and the run keeps the one it chose to its end.
 //
-//	off      nothing is compared unless this build reads a seller's own price (infer_tee_seller_price.go), and no signed
-//	         policy has the weights, scores and price lists a choice needs while SellerPolicySignable is false
+//	off      nothing is compared unless this build reads a seller's own price (infer_tee_seller_price.go), and a
+//	         policy without the weights, scores and price lists a choice needs offers nothing to compare
 //	consent  models.any_seller names the model. It is read again at each call, so turning it off ends the choice
 //	budget   a seller whose worst case is higher than the picked one's is no offer, and the run's budgets admit each call
 //	         as the picked seller's. So no choice lets a refused call through. A run stays where it started though the

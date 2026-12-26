@@ -13,10 +13,14 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"strings"
 	"testing"
 
 	"golang.org/x/sys/unix"
 )
+
+// The host interface of the test's namespace.
+const testEnclaveLiveInterface = "eth-test"
 
 // What the live tests need, or why they skip.
 func testEnclaveLiveNeeds(t *testing.T, tools ...string) {
@@ -49,7 +53,7 @@ func testEnclaveLiveSend(mark uint32, port int) error {
 }
 
 // A non-blocking TCP connect to port on a documentation address through a socket marked with mark: nil where the SYN
-// left (the connect is in progress), the error where the output chain dropped it.
+// left. The kernel says EINPROGRESS of a SYN that the output chain dropped too, so the interface's count decides.
 func testEnclaveLiveConnect(mark uint32, port int) error {
 	socket, err := unix.Socket(unix.AF_INET, unix.SOCK_STREAM|unix.SOCK_NONBLOCK, 0)
 	if err != nil {
@@ -59,11 +63,35 @@ func testEnclaveLiveConnect(mark uint32, port int) error {
 	if err := unix.SetsockoptInt(socket, unix.SOL_SOCKET, unix.SO_MARK, int(mark)); err != nil {
 		return err
 	}
-	err = unix.Connect(socket, &unix.SockaddrInet4{Port: port, Addr: [4]byte{198, 51, 100, 7}})
-	if errors.Is(err, unix.EINPROGRESS) {
-		return nil
+	before, err := testEnclaveLiveSent()
+	if err != nil {
+		return err
 	}
-	return err
+	if err := unix.Connect(socket, &unix.SockaddrInet4{Port: port, Addr: [4]byte{198, 51, 100, 7}}); err != nil && !errors.Is(err, unix.EINPROGRESS) {
+		return err
+	}
+	after, err := testEnclaveLiveSent()
+	if err != nil {
+		return err
+	}
+	if after == before {
+		return errors.New("no SYN left")
+	}
+	return nil
+}
+
+// How many packets the test's interface has sent, in the calling thread's namespace.
+func testEnclaveLiveSent() (string, error) {
+	text, err := os.ReadFile("/proc/thread-self/net/dev")
+	if err != nil {
+		return "", err
+	}
+	for line := range strings.Lines(string(text)) {
+		if fields := strings.Fields(line); len(fields) == 17 && fields[0] == testEnclaveLiveInterface+":" {
+			return fields[10], nil
+		}
+	}
+	return "", errors.New("the interface isn't there")
 }
 
 // The table in a namespace of the test's own: read back as rendered; an unmarked send out of the host interface
@@ -82,10 +110,10 @@ func TestEnclaveFirewallLive(t *testing.T) {
 			}
 			for _, args := range [][]string{
 				{"link", "set", "lo", "up"},
-				{"link", "add", "eth-test", "type", "dummy"},
-				{"addr", "add", "192.0.2.10/24", "dev", "eth-test"},
-				{"link", "set", "eth-test", "up"},
-				{"route", "add", "default", "via", "192.0.2.1", "dev", "eth-test"},
+				{"link", "add", testEnclaveLiveInterface, "type", "dummy"},
+				{"addr", "add", "192.0.2.10/24", "dev", testEnclaveLiveInterface},
+				{"link", "set", testEnclaveLiveInterface, "up"},
+				{"route", "add", "default", "via", "192.0.2.1", "dev", testEnclaveLiveInterface},
 			} {
 				if output, err := exec.Command("/usr/sbin/ip", args...).CombinedOutput(); err != nil {
 					return errors.New(string(output))

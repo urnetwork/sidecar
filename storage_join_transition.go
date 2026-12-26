@@ -47,9 +47,7 @@ func (self *Sidecar) startStorageJoinTransition(ctx context.Context, candidate *
 		join.stateLock.Unlock()
 		return false
 	}
-	join.rebinding.Store(true)
-	join.switchingSince = self.clock.Now()
-	join.stopSwitching = self.clock.AfterFunc(self.storageSwitchingWaitsAfter(), join.switchingChanged)
+	join.beginSwitchingWithLock(self)
 	join.stateLock.Unlock()
 	join.switchingChanged()
 	if err := self.keepStorageJoinAnchor(candidate); err != nil {
@@ -159,6 +157,14 @@ func (self *Sidecar) finishStorageJoinTransition(cancelled bool) {
 	self.finishStoreJoinSealing(cancelled)
 	join.endSwitching()
 	self.memberReplicaChanged()
+}
+
+// A change of stores is under way: nobody opens clients of their own until it is over. Under stateLock, and
+// switchingChanged follows without it.
+func (self *storageJoin) beginSwitchingWithLock(sidecar *Sidecar) {
+	self.rebinding.Store(true)
+	self.switchingSince = sidecar.clock.Now()
+	self.stopSwitching = sidecar.clock.AfterFunc(sidecar.storageSwitchingWaitsAfter(), self.switchingChanged)
 }
 
 // The change of stores is over, or was given up.

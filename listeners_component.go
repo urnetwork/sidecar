@@ -182,6 +182,8 @@ type ListenersComponent struct {
 	viewer *ListenersViewer
 	// one disclosure prompt's read and record of its moments at a time (listeners_app.go)
 	promptLock sync.Mutex
+	// see onSocketsRead
+	socketsReadCallbacks *CallbackList[func()]
 
 	stateLock sync.Mutex
 	// the component's own labels, opened as first needed
@@ -224,13 +226,14 @@ func NewListenersComponent(args *ListenersComponentArgs) (*ListenersComponent, e
 		clock = RealClock{}
 	}
 	component := &ListenersComponent{
-		args:            args,
-		settings:        settings,
-		clock:           clock,
-		log:             loggerOrDefault(args.Log),
-		confirmation:    &listenersConfirmation{store: args.Store},
-		ackReady:        make(chan struct{}),
-		watchRoundEnded: make(chan struct{}),
+		args:                 args,
+		settings:             settings,
+		clock:                clock,
+		log:                  loggerOrDefault(args.Log),
+		confirmation:         &listenersConfirmation{store: args.Store},
+		ackReady:             make(chan struct{}),
+		watchRoundEnded:      make(chan struct{}),
+		socketsReadCallbacks: NewCallbackList[func()](),
 	}
 	if args.ViewNetwork != nil && args.ViewFiles != nil {
 		viewer, err := NewListenersViewer(&ListenersViewerArgs{
@@ -413,6 +416,9 @@ func (self *ListenersComponent) Bind(host *ListenersHost) (func(), error) {
 				OnDump: func(dump *ListenersDump) {
 					// through the lock, since the first dump may end before the publisher is made
 					self.rebuild(false)
+					for _, callback := range self.socketsReadCallbacks.Get() {
+						callback()
+					}
 				},
 				Clock:    self.clock,
 				Log:      self.log,
@@ -836,6 +842,47 @@ func (self *ListenersComponent) DumpNow(ctx context.Context) (*ListenersList, er
 		return nil, err
 	}
 	return &ListenersList{File: publication.file, Own: publication.own, Listed: publication.listed}, nil
+}
+
+// The OS's sockets as they are now, on a device that lists them; ErrListenersNoDiscovery on one that doesn't.
+func (self *ListenersComponent) socketsNow(ctx context.Context) ([]*ListenersSocket, error) {
+	binding := self.currentBinding()
+	if binding == nil {
+		return nil, ErrListenersUnbound
+	}
+	if binding.poller == nil {
+		return nil, ErrListenersNoDiscovery
+	}
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-binding.poller.Ask():
+	}
+	sockets, read := self.socketsRead()
+	if !read {
+		return nil, ErrListenersNoDiscovery
+	}
+	return sockets, nil
+}
+
+// The OS's sockets as the component's own poll last read them, and whether it has.
+func (self *ListenersComponent) socketsRead() ([]*ListenersSocket, bool) {
+	binding := self.currentBinding()
+	if binding == nil || binding.poller == nil {
+		return nil, false
+	}
+	dump := binding.poller.Last()
+	if dump == nil {
+		return nil, false
+	}
+	return dump.Sockets, true
+}
+
+// Calls callback after each read of the component's own poll, on its goroutine, so it must not block; the answer
+// removes it.
+func (self *ListenersComponent) onSocketsRead(callback func()) func() {
+	id := self.socketsReadCallbacks.Add(callback)
+	return func() { self.socketsReadCallbacks.Remove(id) }
 }
 
 // What this device's publishing stands at, for ur status and the apps' Listeners section (LSTN-M13-13, LSTN-M13-14):

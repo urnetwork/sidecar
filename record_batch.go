@@ -27,8 +27,10 @@
 // what it waits beside, so a header never waits behind a later entry. A body-apart entry's body rides in the push
 // that carries its header, at s/<n>, the n of its e/<n>, unless its log's bodies are held: then the header goes alone,
 // the plan says so, and once the push commits the body waits in bodies/<log_id>/<n>, before the journal record that
-// held it is acknowledged; a later push of the log the hold no longer stops carries waiting bodies beside its entries,
-// and the files go once that push is settled. A deposit carries every entry whole, so a depositor holds no body.
+// held it is acknowledged. What waits there goes once the hold ends, in the order of its headers: beside the entries of
+// a push that is due, else in a push of bodies alone, which has no entry and no slot (buildBodiesPlan). Whoever ends a
+// hold signals the loop, so nothing asks again and again, and a log that holds bodies is found again at a start. The
+// files go once that push is settled. A deposit carries every entry whole, so a depositor holds no body.
 //
 // Barriers: record.push.before and record.push.after around each send, keyed by the log, with no lock held.
 
@@ -93,6 +95,9 @@ type recordLogQueue struct {
 	firstRidingMillis int64
 	// the newest seq of an entry that sends at once: a batch is due while a seq at or below it waits
 	flushThroughSeq uint64
+	// whether the log may have bodies in the body store, their headers committed: a push of bodies alone is looked for
+	// then, once nothing holds them
+	bodiesHeld bool
 	// the plan outstanding, nil for none
 	plan *recordPushPlan
 	// the plan's own entries by seq, with their keys
@@ -479,6 +484,9 @@ func (self *recordWriter) nextWake() (time.Time, bool) {
 				at = nowMillis
 			}
 			consider(max(at, queue.nextAttemptMillis))
+		case queue.bodiesHeld && nowMillis < queue.nextAttemptMillis:
+			// a push of bodies alone was refused; what still holds them back wakes the loop when it ends
+			consider(queue.nextAttemptMillis)
 		}
 	}
 	if self.spoolBacklog && 0 < self.drainRetryMillis {
@@ -532,6 +540,9 @@ func (self *recordWriter) pump(ctx context.Context, force bool) error {
 				return err
 			}
 			progressed, err := self.pumpLog(ctx, logId, force)
+			if err == nil && !progressed {
+				progressed, err = self.pumpHeldBodies(ctx, logId, force)
+			}
 			if err != nil {
 				errs = append(errs, err)
 				break
@@ -592,12 +603,45 @@ func (self *recordWriter) pumpLog(ctx context.Context, logId Id, force bool) (bo
 		}
 		plan = built
 	}
+	return self.dispatch(ctx, plan)
+}
+
+// Sends the bodies held of logId in a push of their own once nothing holds them: true once one committed. Called where
+// pumpLog had nothing to send, so no entry of the log is due and no plan outstanding, or its next attempt is not yet due.
+// The start's own pass (adopt) sends none: a fresh signature waits for signed entries alone.
+func (self *recordWriter) pumpHeldBodies(ctx context.Context, logId Id, force bool) (bool, error) {
+	auth := self.auth()
+	if deposit, ok := recordLogMode(auth, self.sidecarId, logId); deposit || !ok {
+		return false, nil
+	}
+	nowMillis := self.clock.Now().UnixMilli()
+	if !func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		queue := self.queueWithLock(logId)
+		return queue.bodiesHeld && queue.plan == nil && (force || queue.nextAttemptMillis <= nowMillis)
+	}() {
+		return false, nil
+	}
+	plan, err := self.buildBodiesPlan(ctx, auth, logId)
+	if err != nil {
+		self.backoff(logId)
+		return false, err
+	}
+	if plan == nil {
+		return false, nil
+	}
+	return self.dispatch(ctx, plan)
+}
+
+// Sends an installed plan by the binding's queue where it has one, else at once: true once it committed.
+func (self *recordWriter) dispatch(ctx context.Context, plan *recordPushPlan) (bool, error) {
 	if binding, ok := self.boundStreams().(recordQueueBinding); ok {
 		if err := binding.dispatchRecord(ctx, self, plan); err != nil {
 			return false, err
 		}
 	} else if plan.Order != nil {
-		self.backoff(logId)
+		self.backoff(plan.LogId)
 		return false, ErrRecordStreamsUnavailable
 	} else if err := self.sendDirect(ctx, plan); err != nil {
 		return false, err
@@ -1082,7 +1126,8 @@ func (self *recordWriter) keepDeposit(plan *recordPushPlan, commit *RecordStream
 // Settles a committed plan: the journal acknowledged, the counter raised, the plan file removed, the queue cleared and
 // the hooks called. A kill anywhere here leaves a plan that reads committed or retries to the same commit.
 func (self *recordWriter) finishCommittedPlan(plan *recordPushPlan) error {
-	if !plan.Deposit {
+	// a push of bodies alone takes no counter
+	if !plan.Deposit && 0 < len(plan.Entries) {
 		if err := self.writeCounter(plan.LogId, plan.lastCounter()); err != nil {
 			return err
 		}
@@ -1328,8 +1373,71 @@ func (self *recordWriter) storeHeldBodies(plan *recordPushPlan) error {
 		if err := self.chain.writeFile(recordHeldBodyName(plan.LogId, planEntry.Counter), content); err != nil {
 			return fmt.Errorf("record: a held body: %w", err)
 		}
+		self.setBodiesHeld(plan.LogId, true)
 	}
 	return nil
+}
+
+// Whether plan, read back after a restart, has a body whose document is gone, which only its commit takes away.
+func (self *recordWriter) bodiesTaken(plan *recordPushPlan) (bool, error) {
+	files, err := self.store.List(recordHeldBodyDirectory + "/" + recordChainIdText(plan.LogId) + "/")
+	if err != nil {
+		return false, err
+	}
+	held := map[string]bool{}
+	for _, file := range files {
+		held[file.Name] = true
+	}
+	return slices.ContainsFunc(plan.Bodies, func(body *recordPlanBody) bool {
+		return body == nil || !held[recordHeldBodyName(plan.LogId, body.Counter)]
+	}), nil
+}
+
+// Notes whether logId may have bodies in the body store (recordLogQueue.bodiesHeld).
+func (self *recordWriter) setBodiesHeld(logId Id, held bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.queueWithLock(logId).bodiesHeld = held
+}
+
+// Whether logId's session bodies stay on this device now: by the hold SetBodyHold set, else, before the session
+// component opened, while no history may leave (historyBytesLeft), which is asked only where own says that a body of
+// this writer's would go. A hold is never one body's own: it says what is known of the store at this moment, that it is
+// full, away or not known yet (SessionCaps), so it ends for all of the log's bodies at once.
+func (self *recordWriter) holdsBodies(logId Id, own bool) bool {
+	self.stateLock.Lock()
+	hold := self.holdBodies
+	self.stateLock.Unlock()
+	if hold != nil {
+		return hold(logId)
+	}
+	return own && self.historyBytesLeft(logId) == 0
+}
+
+// Adds to plan, a stream push, the oldest bodies the writer holds for its log that fit it and the store's room: their
+// headers went before. The answer is whether any are held at all.
+func (self *recordWriter) planHeldBodies(plan *recordPushPlan) (bool, error) {
+	held, err := self.heldBodies(plan.LogId)
+	if err != nil || len(held) == 0 {
+		return false, err
+	}
+	// Only the oldest fitting prefix can join a new plan. The writer's own
+	// entries already count in the journal. These bodies no longer do.
+	room := plan.afterIngested(self.historyBytesLeft(plan.LogId))
+	for _, body := range held[:min(len(held), recordPushEntryCount(self.settings))] {
+		if room >= 0 {
+			if body.byteCount() >= room {
+				break
+			}
+			room -= body.byteCount()
+		}
+		path, err := RecordBodyPath(body.Counter)
+		if err != nil {
+			return true, err
+		}
+		plan.Bodies = append(plan.Bodies, &recordPlanBody{Seq: body.Seq, Counter: body.Counter, Path: path})
+	}
+	return true, nil
 }
 
 // Takes away each held body's file whose document is gone, a kill's leftover between the two.
