@@ -572,11 +572,7 @@ func (self *gitRepositorySidecarNetwork) directory() bool {
 
 // See gitRepositoryNetwork: api's last word on the tier, where no directory stands and members may ask for access.
 func (self *gitRepositorySidecarNetwork) hasTeam() bool {
-	if self.directory() {
-		return true
-	}
-	limits, ok := self.sidecar.StorageLimits()
-	return self.sidecar.settings.Directory.AccessRequests && ok && limits != nil && limits.Tier == quotaTierTeam
+	return self.directory() || self.sidecar.offersTeamProjects()
 }
 
 // See gitRepositoryNetwork.

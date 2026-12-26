@@ -3,6 +3,7 @@
 package sidecar
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -46,7 +47,7 @@ func TestTeamProjectsAsEachReadsThem(t *testing.T) {
 	}
 	project := seen[0]
 	if !project.Shown || project.Name != "Design notes" || project.MemberName != "owner@example.com" || project.DeviceName != "Owner's laptop" ||
-		!project.Open || !project.Read || project.Write || project.Own || project.Admin || project.UntilMillis == 0 || len(project.Access) != 0 {
+		!project.Open || !project.Read || project.Write || project.Own || project.Admin || !project.Named || project.UntilMillis == 0 || len(project.Access) != 0 {
 		t.Errorf("a teammate reads %+v", project)
 	}
 	own := test.view(owner, test.net.ownerMemberId).projects(items, &TeamProjectsArgs{})[0]
@@ -69,6 +70,28 @@ func TestTeamProjectsAsEachReadsThem(t *testing.T) {
 	}
 	if other := test.view(readerDevice, test.reader).projects(items, &TeamProjectsArgs{MemberId: &test.writer}); len(other) != 0 {
 		t.Errorf("another member's projects: %+v", other)
+	}
+}
+
+// While asking is off no project is listed and none can be shown, and the repo's admin still reads who has access.
+func TestTeamProjectsOffKeepTheAdminsList(t *testing.T) {
+	test := newTestRepoAccess(t)
+	if _, err := test.sidecar.TeamProjects(t.Context(), nil); !errors.Is(err, ErrDirectoryNone) {
+		t.Fatalf("a list while it is off: %v", err)
+	}
+	projects, err := test.sidecar.TeamProjects(t.Context(), &TeamProjectsArgs{RepoId: &test.repoId})
+	if err != nil || len(projects) != 1 || projects[0].Offered || projects[0].Shown || !projects[0].Admin || len(projects[0].Access) != 2 {
+		t.Fatalf("the admin's own: %+v, %v", projects, err)
+	}
+	if _, err := test.sidecar.AnnounceRepoToTeam(t.Context(), &DirectoryRepoAnnounceArgs{RepoId: test.repoId, DisplayName: "A project", Confirmed: true}); !errors.Is(err, ErrDirectoryNone) {
+		t.Fatalf("shown while it is off: %v", err)
+	}
+	if posts := test.deltaApi.postsSoFar(); len(posts) != 0 {
+		t.Fatalf("%d statements posted", len(posts))
+	}
+	test.sidecar.identity.SidecarId = NewId()
+	if projects, err := test.sidecar.TeamProjects(t.Context(), &TeamProjectsArgs{RepoId: &test.repoId}); err != nil || len(projects) != 0 {
+		t.Fatalf("another device reads %+v, %v", projects, err)
 	}
 }
 

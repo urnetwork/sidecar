@@ -39,8 +39,9 @@ type TeamProject struct {
 	// Untrusted text, "" for a repo that is not shown.
 	Name        string `json:"name,omitempty"`
 	Description string `json:"description,omitempty"`
-	// The team's directory shows it.
-	Shown bool `json:"shown,omitempty"`
+	// The team's directory shows it; and whether showing one, and asking for one, is on here.
+	Shown   bool `json:"shown,omitempty"`
+	Offered bool `json:"offered,omitempty"`
 	// Who shows it, and the device they did it on, which decides on requests; zero for a repo that is not shown.
 	MemberId   Id     `json:"member_id"`
 	MemberName string `json:"member_name,omitempty"`
@@ -52,10 +53,11 @@ type TeamProject struct {
 	Open  bool `json:"open,omitempty"`
 	Read  bool `json:"read,omitempty"`
 	Write bool `json:"write,omitempty"`
-	// What this device may do there now, by any rule or grant, and when this person's access by name ends: 0 for never,
-	// and for access that is not by name.
+	// What this device may do there now, by any rule or grant; whether this person has access by name, which an approval
+	// would replace, and when that ends, 0 for never.
 	MayRead     bool  `json:"may_read,omitempty"`
 	MayWrite    bool  `json:"may_write,omitempty"`
+	Named       bool  `json:"named,omitempty"`
 	UntilMillis int64 `json:"until_millis,omitempty"`
 	// This person's newest request, from whichever of their devices; nil for none and for one they took back.
 	Request *TeamProjectRequest `json:"request,omitempty"`
@@ -143,13 +145,53 @@ func (self *Sidecar) DirectoryRequestNames(ctx context.Context, requests []*Dire
 	return named
 }
 
-// The team's projects, by name. ErrDirectoryNone where the network has no directory, or this device starts none.
+// Whether this network's people can show each other projects and ask for access: it is a team, by its directory or by
+// api's last word on its tier, and SidecarDirectorySettings.AccessRequests is on.
+func (self *Sidecar) offersTeamProjects() bool {
+	if !self.settings.Directory.AccessRequests {
+		return false
+	}
+	if self.Directory() != nil {
+		return true
+	}
+	limits, ok := self.StorageLimits()
+	return ok && limits != nil && limits.Tier == quotaTierTeam
+}
+
+// Shows a general repo to the team, as DirectoryClient.AnnounceRepo does, on the person's word. A team without a
+// directory gets its first one where this device may file it, else ErrDirectoryPrivateNeedsDirectory with nothing
+// written. A private marker, and any repo while SidecarDirectorySettings.AccessRequests is off, readies none.
+func (self *Sidecar) AnnounceRepoToTeam(ctx context.Context, args *DirectoryRepoAnnounceArgs) (*DirectoryRepoWrite, error) {
+	if args == nil {
+		return nil, ErrDirectoryNone
+	}
+	if self.Directory() == nil && args.Confirmed && !args.Private && self.offersTeamProjects() {
+		access, err := self.RepoAccess(args.RepoId)
+		if err != nil {
+			return nil, err
+		}
+		if !access.Admin {
+			return nil, ErrRepoAccessAdmin
+		}
+		if err := self.readyPrivateRepo(ctx, self.EvsClient(), &EvsCreateRepoArgs{Kind: protocol.RepoKind_REPO_KIND_GENERAL, Private: true}); err != nil {
+			return nil, err
+		}
+	}
+	client := self.Directory()
+	if client == nil {
+		return nil, ErrDirectoryNone
+	}
+	return client.AnnounceRepo(ctx, args)
+}
+
+// The team's projects, by name. ErrDirectoryNone where offersTeamProjects says no, but for one repo by its id: whom its
+// admins gave access is read, and ended, without a directory too.
 func (self *Sidecar) TeamProjects(ctx context.Context, args *TeamProjectsArgs) ([]*TeamProject, error) {
 	if args == nil {
 		args = &TeamProjectsArgs{}
 	}
-	client := self.Directory()
-	if client == nil {
+	offered := self.offersTeamProjects()
+	if !offered && args.RepoId == nil {
 		return nil, ErrDirectoryNone
 	}
 	identity := self.Identity()
@@ -160,18 +202,20 @@ func (self *Sidecar) TeamProjects(ctx context.Context, args *TeamProjectsArgs) (
 	if err != nil {
 		return nil, err
 	}
-	// asks for a sync too, since a person is about to read
-	requests, err := client.GetRequests(ctx, nil)
-	if err != nil && !errors.Is(err, ErrDirectoryLimitsUnavailable) {
-		return nil, err
-	}
-	items, err := client.List(&DirectoryFilter{Kind: DirectoryAnnouncementKindRepo})
-	if err != nil {
-		return nil, err
+	var requests []*DirectoryRequestView
+	var items []*DirectoryItem
+	if client := self.Directory(); client != nil && offered {
+		// asks for a sync too, since a person is about to read
+		if requests, err = client.GetRequests(ctx, nil); err != nil && !errors.Is(err, ErrDirectoryLimitsUnavailable) {
+			return nil, err
+		}
+		if items, err = client.List(&DirectoryFilter{Kind: DirectoryAnnouncementKindRepo}); err != nil {
+			return nil, err
+		}
 	}
 	view := &teamProjectsView{
 		state: state, sidecarId: identity.SidecarId, memberId: state.memberIdOf(identity.SidecarId),
-		now: clockOrReal(self.clock).Now().UnixMilli(), requests: requests, names: self.teamProjectNames(ctx), forAgent: args.ForAgent,
+		now: clockOrReal(self.clock).Now().UnixMilli(), requests: requests, names: self.teamProjectNames(ctx), forAgent: args.ForAgent, offered: offered,
 	}
 	return view.projects(items, args), nil
 }
@@ -186,6 +230,7 @@ type teamProjectsView struct {
 	requests []*DirectoryRequestView
 	names    *teamProjectNames
 	forAgent bool
+	offered  bool
 }
 
 func (self *teamProjectsView) projects(items []*DirectoryItem, args *TeamProjectsArgs) []*TeamProject {
@@ -217,7 +262,7 @@ func (self *teamProjectsView) project(repoId Id, item *DirectoryItem) *TeamProje
 	if err != nil || self.state.Repo(repoId).GetInbox() != protocol.RepoInbox_REPO_INBOX_NONE {
 		return nil
 	}
-	project := &TeamProject{RepoId: repoId, MayRead: access.Read, MayWrite: access.Write, Admin: access.Admin, Request: self.request(repoId)}
+	project := &TeamProject{RepoId: repoId, Offered: self.offered, MayRead: access.Read, MayWrite: access.Write, Admin: access.Admin, Request: self.request(repoId)}
 	if item != nil {
 		what := item.Announcement.GetWhat()
 		project.Shown, project.Name, project.Description = true, what.GetTitle(), what.GetDescription()
@@ -232,7 +277,7 @@ func (self *teamProjectsView) project(repoId Id, item *DirectoryItem) *TeamProje
 	}
 	for _, row := range access.Rows {
 		if row.isOf(self.sidecarId, self.memberId) {
-			project.UntilMillis = row.ExpiresMillis
+			project.Named, project.UntilMillis = true, row.ExpiresMillis
 		}
 		if !access.Admin || self.forAgent {
 			continue
