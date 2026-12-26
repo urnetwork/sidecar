@@ -1436,9 +1436,11 @@ Every entry of the owner's record (owner/DECISIONS.md), by number: 1-111 from th
 | <a id="od-1405"></a>1405 | 2026-12-25 | May a device that an Owner’s recovery code let in stop another recovery by that code? | No; a restored store closes one that the export held open by a new recovery code. | §5 |
 | <a id="od-1406"></a>1406 | 2026-12-25 | Who gives a recovery code to somebody who holds rights by one of a Team’s own roles and is no Owner or Admin? | They ask for it on their own device, and an Owner or Admin approves it. | §7 |
 | <a id="od-1411"></a>1411 | 2026-12-26 | Who gives a recovery code to an IT admin or a Network admin? | The same rule: they ask for it on their own device, and an Owner or Admin approves it. | §7 |
+| <a id="od-1431"></a>1431 | 2026-12-26 | Can a person leave a Team by themselves? | Yes, in every app and in `ur`, in this release. It works like being removed; the last Owner can’t leave. | §7 |
 | <a id="od-1432"></a>1432 | 2026-12-26 | Can a person turn Automatic approvals on from ur.io in the browser? | Yes, with their passkey, asked each time it is turned on, after the same explanation as in the apps. It counts for their cloud computers and other devices. Agents that run in the browser itself still ask every time, because the check that decides doesn't run there. | [DESIGN-COMPUTE.md §27.10](DESIGN-COMPUTE.md) |
 | <a id="od-1436"></a>1436 | 2026-12-26 | Does a Team's record say which of a person's devices run in a browser? | Yes, with one bit in the device's admission. It only takes rights away, and it stays for as long as the device does. | §7 |
 | <a id="od-1441"></a>1441 | 2026-12-26 | Where does a browser's passkey count? | Only where ur.io's key origin, https://sidecar.ur.io, asked for it in its own document, beside its own words: to make a key, to replace or remove one, and for whatever a browser signs with it. ur.io's own page asks for none. Apps and `ur` stay as they were. For a browser's new key this replaces owner decision 1437's rule that a new key proves itself at the origins of before alone. | §7, §16 |
+| <a id="od-1446"></a>1446 | 2026-12-26 | What if a removal leaves too few admins to sign? | It waits, and the person’s access can be ended at once, reversibly. An identity provider’s end always ends the access; the removal itself waits. An account’s deletion goes on, after a warning. | §7 |
 
 **Programs (CA-108, 30 November).** These answers retain their identifiers in DESIGN-COMPUTE.md, whose section numbers the table uses.
 
@@ -7312,6 +7314,14 @@ A person's rights are those of their built-in role together with those of every 
 | Delete my account | A member can do this from a Team credential. Remove their memberships, sign-ins and user row. Keep the Team. Refuse before changing anything if the member is the last Owner of any Team. Identify it and explain the handover or Team deletion choices. |
 | Delete the Team | Require the Owner role. The personal-network deletion check remains the personal network’s `admin_user_id`. Apply the retention rules in §§2.8 and 12.5. On ur.io a browser that is no device of the Team may ask for it too, with the Team's name typed and a fresh sign-in (owner decisions [1356](#od-1356), [1364](#od-1364); no code yet, 2026-12-25). |
 
+**Leaving a Team** ([owner decision 1431](#od-1431); in the server, the sdk and the core, tests not run yet, 2026-12-26). `POST /network/member-leave` ends the caller's own membership, whatever their role, and nobody else's. It is a removal in every way but who asks: the same denial in one transaction, the same `MemberRevoke` owed to an admin's device (an Owner's needs another Owner), and the Team keeps its data, its tagged agents and its cloud computers. The Team's log records `member.leave` by the person. They can't sign that `MemberRevoke` themselves, since a target's own signature counts for no `MemberRevoke` (7.9). So the confirmation says that the access ends now and that the Team's keys change once an admin confirms.
+
+- *Who asks.* The person's own signed-in network credential, no older than an admin route takes. `ur team leave` asks by one consented command (7.8), whose admin token has the scope `member_leave`: it reaches that route alone, names that Team and that person, is spent once and lives 5 minutes. Every role may consent to it, for their own membership only. A client token, an API key, an OAuth client, MCP and a harness are refused.
+- *What it names.* `network_id`, the Team's exact name and the person's `member_id`. Whatever isn't so any more is refused with `changed`, so an old request ends no later membership of the same person.
+- *The last Owner* stays (`last_owner`), counted under the same lock as at a removal, so of two Owners who leave at once one stays.
+- *The last signature.* A change of the admins needs k signatures (7.9), and somebody who is gone gives none, though the log counts them until their `MemberRevoke` lands. An Owner or Admin whose leaving would take the last signature that such a change needs is refused: `admins_unsigned` while the others have an earlier end to confirm, and `too_few_admins` otherwise. A Team whose log its own devices keep is asked for its last Owner alone, since api doesn't know its k.
+- *Offline* nothing is sent or kept for later. After a lost answer the app looks whether the person is still in the Team, and never sends it again by itself.
+
 **Deletion requests (QD-2014).** An empty `POST /auth/network-delete` always means Delete my account, including from a Team sign-in. Remove the caller’s personal network if present, subject to its store checks. Before any store step and again at commit, reject a last Owner across any Team and name the Team that needs another Owner or its own deletion. Preserve every Team on this path. Only an explicit `TeamDelete` or `teamDelete` confirmation calls `POST /network/team-delete`. At preflight and at commit match `network_id`, `network_name` and `member_id` to the active Team, its exact name and the caller’s live Owner membership. Preserve protected credentials and the billing scope of the selected action. Neither path can fall through to the other. Give each person left without a network exactly one empty personal network in the removal transaction.
 
 **Subscription warning and payout keys (QD-2022, QD-2063, QD-2065).** Scope the warning sheet to the current sign-in. From a Team show a general subscription caution. Open personal billing links only from the personal network. The sheet marks its subscription details and portal requests with `account_deletion=true`. After authentication reject that scope on Team credentials, including credentials issued before a conversion. Discard replies after the identity changes.
@@ -9110,7 +9120,7 @@ no code     lacking the member's consent, an admin re-add restores team repos on
 ### 7.10 Removal, and consistency with MLS (§10)
 
 ```text
-trigger  admin: member-remove, remove-client, a page Worker's stale predecessors at its admission
+trigger  a person's own member-leave (7.5; owner decision 1431) | admin: member-remove, remove-client, a page Worker's stale predecessors at its admission
          (stale) | member: own device (§5.6), a re-enrolled page Worker's stale predecessors included |
          SCIM active=false | ephemeral reap
 api      tokens, keys, auth codes, listeners, publishes and certificates end, and DKIM selectors and a
@@ -9127,7 +9137,7 @@ api      tokens, keys, auth codes, listeners, publishes and certificates end, an
          Redis has it, and so does every charge the member let the network pay for at a published site
          (§13.7): its grants with this network as payer are revoked, its sign-ins there ask again and its
          codes answer nothing, while what the person pays with its own network or for another team stands;
-         these two hold for member-remove, SCIM active=false and DELETE, a deleted account, the log's
+         these two hold for member-remove, member-leave, SCIM active=false and DELETE, a deleted account, the log's
          MemberRevoke and a deleted team (built in the server, not joined yet, 2026-12-24);
          a member's removal also ends the invites the person made, the one they accepted, and the open ones
          to their addresses: the one they joined with and every verified one they sign in with (7.5;
@@ -9223,6 +9233,34 @@ cards    from n' (for a reap, its tick's position), every reader masks in the te
          lists each (§16.11)
 confirm  the revoking device shows the revocation unwitnessed as §6.4's revoker row says
 ```
+
+**Suspended members** ([owner decision 1446](#od-1446); in the server, the sdk and `ur`, tests not run yet, 2026-12-26). A change of a Team's admins needs signatures, and somebody who is gone still counts until their `MemberRevoke` is signed. So api asks, before it ends the membership of an Owner or Admin, whether enough are left to sign.
+
+```text
+strands   with this person gone, fewer than the k signatures that a change of the admins needs are left among the
+          log's Owners and Admins who are still members, the suspended among them since they can be brought back;
+          or, for an Owner, no other Owner with access is left. While an end is owed, a Team that can lose nobody
+          more is "one_left" (at k >= 2 alone) and one with too few left is "short": the members' list names it, and
+          the notice of an end that is owed says it in one sentence more
+removal   by a person (member-remove): refused with admins_unsigned and the ends to sign first, too_few_admins, or
+          log_unread for a log that didn't read; the same answer says that member-suspend ends the access now
+IdP       SCIM's active=false or DELETE always ends the access and answers its protocol's 200 or 204, also for the
+          last Owner, whose membership and role stay. The end itself waits, a task tries it every 5 minutes, and
+          Owners and Admins are told why it waits. active=true takes back what the IdP did, never what a person did
+deletion  an account's deletion goes on. GET /account/removal-teams tells the person before it which Teams still
+          need their signature and for what, and they can sign it before they go
+suspend   member-suspend sets pending, the one answer that every credential check asks, so sign-ins, devices, API
+          keys and auth keys reach nothing from the commit on, and work again after member-restore. Applications
+          the person approved and charges they let the Team pay end for good, as at a removal. The row, the role,
+          the seat, the devices and the log stay: members still encrypt to the person's devices, which reach
+          nothing at our servers, as after a removal nobody signed yet
+signs     api takes no config statement that rests on a suspended member's signature, and activates no proposal that
+          one signed while they are suspended. The log's own rules are unchanged, so nobody else has to know of it
+who       suspend: whom the caller may remove, never themselves, and never the last Owner. Restore: the same; while
+          no live Owner is left, an Admin brings back an Owner, and nobody else of the AdminSet
+```
+
+Whoever signed a proposal before they went counts in it for its 7 days ([§7.9](#79-the-config-repo-customer-held-key-authority-x3)), and a target's own signature counts for no `MemberRevoke`. Where the last end was not signed in time, the Team, its data and its members go on. Its admins, their number of signatures and the two ends can't be changed any more, and nobody can repair that, support included: the way out is a new Team.
 
 - **No committer online:** the gate refuses writes until any writer, wrapped ones included, claims a covering generation (§10.5); removed devices keep only what they could decrypt (lazy revocation, PLAN.md:47-50). No server transaction changes readers (owner decisions [5](#od-5), [59](#od-59)).
 - **Sponsors** ([owner decision 83](#od-83)): but for their enclave incarnations, which carry bit 3 and are revoked with their devices, each a removal rotating every group it held ([owner decision 775](#od-775)), a removed member's tagged agents keep their tags' grants, their directory cards and their api credentials, minted on the team's owner of record (7.5; [owner decision 700](#od-700)); until an admin's `SponsorSet`, `autogroup:sponsor`, and so `autogroup:dst-owner` for them ([owner decision 180](#od-180)), resolves to `autogroup:admin`, which their cards show as who, and their approval requests go to the team record (§8.4, §16.8, §16.11).
@@ -9388,7 +9426,8 @@ All three rename routes (server/controller/account_controller.go:13,160-256) cal
 - **API routes:** all in connect/api/bringyour.yml (new 403 `RolePermissionRefused`), route_authz.go and sdk/api_network_credential.go:57.
 
   ```text
-  Network, role-gated  POST /network/team-create; GET /network/members; POST /network/member-invite|member-remove;
+  Network, role-gated  POST /network/team-create; GET /network/members; POST /network/member-invite|member-remove|
+                       member-leave;
                        POST /auth/network-switch; POST /network/idp; POST /network/domain-add|domain-verify|
                        domain-remove; GET|POST /network/auth-keys|oauth-clients; POST /network/auth-key-revoke|
                        oauth-client-revoke|audit-webhook; GET /network/admin-events|scim-changes;
@@ -35194,7 +35233,7 @@ Compiled from the sections' Interfaces subsections and the tables they point to 
 | `POST /sidecar/hint` | Client (any sidecar client, bounded by 600 items a minute per network; §7.4's allowlist; QD-1571) | A Community store's holder asks api to hint 1 to 64 targets `{sidecar_id, topic evs:<repo_id>, version, kind}`, with no hint bytes, as an owning service would, so a target whose app sleeps is woken; 600 items a minute per network, then 429 (D-PROTO-24; [owner decision 816](#od-816)) | §6.8, §6.16 |
 | `POST /sidecar/close` | Public: the 128-bit close capability minted with the ephemeral client (§7.7), in a text/plain body | An ephemeral page's best-effort unload beacon from the key-origin document, reaping that client at once when the capability matches its lease row's `close_sha256` (D-SDK-17) | §6.16, §18.8 |
 | `POST /network/team-create` | Network, role-gated | Convert the caller's personal network into a team in place ([owner decision 934](#od-934)) | §7.17 |
-| `GET /network/members`; `POST /network/member-invite`, `/member-remove` | Network, role-gated | Members and invitations | §7.17 |
+| `GET /network/members`; `POST /network/member-invite`, `/member-remove`, `/member-leave` | Network, role-gated | Members and invitations | §7.17 |
 | `POST /auth/network-switch` | Network, role-gated | Switch the active network | §7.17 |
 | `POST /network/idp` | Network, role-gated | Configure the team's OIDC IdP | §7.17 |
 | `POST /network/domain-add`, `/domain-verify`, `/domain-remove` | Network, role-gated | Verified domains | §7.17 |
