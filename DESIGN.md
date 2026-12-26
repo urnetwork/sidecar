@@ -18589,6 +18589,16 @@ The version 7 request (§16.8) keeps the predecessor’s expiry. While approval 
 
 Flags: `--port` (443, or a listed port), `--expires`, `--audience`, `--alpn`, `--tcp` (`AppMode` raw, with `--audience public`, or `link`, which writes a client key and certificate whose `link_spki_sha256` the request carries), `--proxy-protocol`; `--sign-in`, the one switch, which publishes under `accounts`, or `--audience`'s choice, with every route required ([owner decision 811](#od-811)); `--route <prefix>=required|optional|public`, repeatable, which writes the endpoint's route table in the config repo; `--visitors-pay off|ask|required` ([owner decision 812](#od-812)). The MCP tool `tls_publish` passes the same gate (§16.5).
 
+**From an app.** A person gives a TCP port of a computer of theirs a public name from any app (BR2, BR6). The computer does it and the app only asks: on the computer itself by `tls.name_publish`, from another device of the person's by the operation `names` of the management link. Only the person at a device that may start agents there is answered. An agent, a program, another member and a device that left the network are refused, and the link takes no routes and no invites.
+
+1. The computer checks what it is asked, whatever the app checked. The port has a listener that answers and is neither `ur`'s own nor an agent's page. The name is one label that no other device holds. The audience and the time are within a requests rule and, on Community, within 7 days.
+2. It files the request itself. A person must answer this very request: no grant that stands covers it, no rule and no classifier answers it, and a name that no requests rule takes is refused. The approval says the port, the program that listens there, the whole name, who may open it, until when, and that strangers can reach it where that is so.
+3. At the yes, before the decision is spent, it reads the program, the rule and the longest time again. If one differs from what was shown, it opens nothing and takes the request back, and the person asks again. It reads the program once more after the listener stands, since the certificate can take minutes. The app may be closed meanwhile.
+4. The person ends a name at once and without an approval. The listener goes first, then the grant. A name also ends by its time.
+5. When `ur` restarts, no such name opens again by itself. It is shown as ended for that reason, its grant is ended and its open request is taken back. The person can fill in the same request again with one tap.
+
+An enclave gives no port a public name: a public way in would change what an enclave promises and its measured image. A phone and a browser publish none either.
+
 ### 13.11 Alternatives considered
 
 | Option | Pros | Cons | Verdict |

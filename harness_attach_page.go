@@ -244,7 +244,7 @@ func (self *pageHarnessRemote) Call(ctx context.Context, raw json.RawMessage) (a
 		if json.Unmarshal(raw, &fields) != nil || fields["harness"] != nil || fields["view"] != nil {
 			return nil, ErrHarnessSpecInvalid
 		}
-	case "manage", "attach", "list", "watch", "launch", "command", "respond_ui", "events", "unmanage", HarnessRemoteTune, HarnessRemoteStopAsking:
+	case "manage", "attach", "list", "watch", "launch", "command", "respond_ui", "events", "unmanage", HarnessRemoteTune, HarnessRemoteStopAsking, HarnessRemoteNames:
 	default:
 		return nil, ErrHarnessSpecInvalid
 	}
@@ -318,9 +318,11 @@ func pageHarnessFields(raw json.RawMessage, group string) bool {
 				return false
 			}
 		case "params":
-			// of a tune
 			switch name {
+			// of a tune
 			case "model", "id", "after":
+			// of a names
+			case "network", "name", "audience", "visitor_pays", "open_routes", "grant_id", "port", "service", "expires_ms", "key":
 			case "limit", "shown":
 				if !pageHarnessFields(value, "limit") {
 					return false

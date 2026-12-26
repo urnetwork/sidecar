@@ -838,6 +838,27 @@ func (self *ListenersComponent) DumpNow(ctx context.Context) (*ListenersList, er
 	return &ListenersList{File: publication.file, Own: publication.own, Listed: publication.listed}, nil
 }
 
+// The OS's sockets as they are now, on a device that lists them; ErrListenersNoDiscovery on one that doesn't.
+func (self *ListenersComponent) socketsNow(ctx context.Context) ([]*ListenersSocket, error) {
+	binding := self.currentBinding()
+	if binding == nil {
+		return nil, ErrListenersUnbound
+	}
+	if binding.poller == nil {
+		return nil, ErrListenersNoDiscovery
+	}
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-binding.poller.Ask():
+	}
+	dump := binding.poller.Last()
+	if dump == nil {
+		return nil, ErrListenersNoDiscovery
+	}
+	return dump.Sockets, nil
+}
+
 // What this device's publishing stands at, for ur status and the apps' Listeners section (LSTN-M13-13, LSTN-M13-14):
 // no entry, address or program of the list, only why it waits and counts (I-13).
 type ListenersPublishStatus struct {
