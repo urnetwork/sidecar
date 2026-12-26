@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"path/filepath"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -27,6 +28,16 @@ func serveTestKeyStore(t *testing.T, path string) *computer.KeyStore {
 	store := computer.ServeKeyStore(listener)
 	t.Cleanup(func() { store.Close() })
 	return store
+}
+
+// What the desktop's own view of its key store calls each item, in order.
+func testKeyStoreLabels(desktop *computer.KeyStore) []string {
+	labels := []string{}
+	for _, item := range desktop.Items(nil) {
+		labels = append(labels, item.Label)
+	}
+	slices.Sort(labels)
+	return labels
 }
 
 // ur's store over the bus at path, as Linux's newOsKeyStore has it.
@@ -63,6 +74,13 @@ func TestSecretServiceClientReachesABusThatCameBack(t *testing.T) {
 	held := desktop.Items(map[string]string{"application": secretServiceApplication})
 	if len(held) != 1 || held[0].Label != "ur unlock key" {
 		t.Errorf("the key store holds %+v", held)
+	}
+	// another kind of item says in the desktop's own list which it is
+	if status := store.PutSecret(urAgentWalletItemPrefix+"synthetic", []byte("synthetic key")); status != sidecar.SidecarKeyStoreOk {
+		t.Fatalf("a wallet key's write answers %v: %v", status, desktop.Err())
+	}
+	if labels := testKeyStoreLabels(desktop); !slices.Equal(labels, []string{"ur agent wallet key", "ur unlock key"}) {
+		t.Errorf("the desktop lists %q", labels)
 	}
 	desktop.Close()
 	if _, status := store.GetSecret("synthetic-item"); status != sidecar.SidecarKeyStoreFailed {
