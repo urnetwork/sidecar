@@ -623,6 +623,8 @@ func TestHarnessDrivenStopsATurnNobodyStarted(t *testing.T) {
 	world.start(t)
 	world.say(t, "one")
 	world.settled(t, HarnessStopEnded)
+	// the stand-in answers no turn/start while its own turn is under way, so one sent before the stop would wait for good
+	awaitTestState(t, "the stop of its own turn", func() bool { return 0 < world.program.Stops() })
 	world.say(t, "two")
 	world.settled(t, HarnessStopEnded)
 	if stops := world.program.Stops(); stops != 1 {
