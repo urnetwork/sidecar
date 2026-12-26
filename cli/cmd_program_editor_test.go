@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -120,5 +121,46 @@ func TestUrProgramEditorExactSelection(t *testing.T) {
 		if !strings.Contains(tty.written.String(), text) || strings.Contains(stdout.String()+stderr.String(), text) {
 			t.Fatalf("private text not confined to terminal: %q", text)
 		}
+	}
+}
+
+// The editor's model may work longer than any other call to the daemon takes: a proposal given up would have spent its
+// review and the model's charges.
+func TestUrProgramEditorWaitsForItsModel(t *testing.T) {
+	original := sidecar.NewId()
+	proposed := make(chan struct{})
+	started := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		for name, handler := range map[string]func(ctx context.Context) (any, error){
+			sidecar.DaemonMethodProgramEditor: func(context.Context) (any, error) {
+				return &sidecar.ProgramEditorReview{ReviewId: "review", ProgramId: original, Goal: "synthetic goal", Model: "local-test"}, nil
+			},
+			sidecar.DaemonMethodProgramPropose: func(ctx context.Context) (any, error) {
+				select {
+				case <-proposed:
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+				return &sidecar.ProgramEditorPreview{Proposal: "first", ProgramId: sidecar.NewId(), ParentId: original, Goal: "synthetic goal", Model: "local-test", Name: "Proposed"}, nil
+			},
+			sidecar.DaemonMethodProgramDecide: func(context.Context) (any, error) {
+				return &sidecar.ProgramEditorPreview{Discarded: true}, nil
+			},
+		} {
+			if err := daemon.RegisterMethod(&sidecar.DaemonMethod{Name: name, Long: name == sidecar.DaemonMethodProgramPropose, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				return handler(ctx)
+			}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	cli, _, stderr := newTestUrCli(started.socketPath)
+	cli.settings.CallTimeout = 2 * time.Second
+	tty := &testTty{lines: []string{"no", "yes", ""}}
+	cli.openTty = func() (urTty, error) { return tty, nil }
+	proposing := time.AfterFunc(3*time.Second, func() { close(proposed) })
+	defer proposing.Stop()
+	args := []string{"ur", "program", "export", original.String(), "-o", "report.agentx", "--goal=synthetic goal"}
+	if code := cli.main(t.Context(), args); code != urExitOk || !strings.Contains(tty.written.String(), "Proposed") {
+		t.Fatalf("a proposal the model took three seconds over ended with %d: %s%s", code, tty.written.String(), stderr.String())
 	}
 }
