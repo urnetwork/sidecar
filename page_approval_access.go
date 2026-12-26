@@ -4,10 +4,12 @@ package sidecar
 
 // page_approval_access.go -- a teammate's request for a repo (§16.11) among an open page's cards: read, confirmed and
 // decided as the page's other cards are, over the directory's own Decide, whose checks it adds to and never replaces.
-// The person may give less time than was asked, never more, and no other access than was asked.
+// The person may give less time than was asked, never more, and no other access than was asked. An approval takes the
+// browser's key, so a page that holds none offers a denial alone and says how a key is added; a denial takes none.
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"time"
 )
@@ -58,11 +60,16 @@ func (self *PageApprovalChannel) accessItems(ctx context.Context) []PageApproval
 	if self.access == nil {
 		return nil
 	}
+	_, presenceState := self.presenceState()
 	items := []PageApprovalItem{}
 	for _, request := range self.access.pending(ctx) {
-		items = append(items, PageApprovalItem{Id: request.RequestId.String(), Kind: SidecarApprovalAccessRequest,
+		item := PageApprovalItem{Id: request.RequestId.String(), Kind: SidecarApprovalAccessRequest,
 			SidecarId: request.RequesterSidecarId.String(), MemberId: request.Access.MemberId, Access: request.Access,
-			Decisions: []string{SidecarDecisionApprove, SidecarDecisionDeny}})
+			Decisions: []string{SidecarDecisionDeny}, Presence: presenceState}
+		if presenceState == PagePresenceReady {
+			item.Decisions = []string{SidecarDecisionApprove, SidecarDecisionDeny}
+		}
+		items = append(items, item)
 	}
 	return items
 }
@@ -71,6 +78,9 @@ func (self *PageApprovalChannel) accessItems(ctx context.Context) []PageApproval
 func (self *PageApprovalChannel) accessRun(item PageApprovalItem, decision PageApprovalDecision) (
 	run func(ctx context.Context, check SidecarPresenceCheck) error, recheck func(ctx context.Context) error) {
 	run = func(ctx context.Context, check SidecarPresenceCheck) error {
+		if decision.Decision == SidecarDecisionApprove && check == nil {
+			return fmt.Errorf("%w: a page gives access with the browser's key alone", ErrSidecarActPresence)
+		}
 		return self.access.decide(ctx, &DirectoryDecideArgs{
 			RequestId: decision.ApprovalId, Approve: decision.Decision == SidecarDecisionApprove, Check: check,
 			GrantExpiresMillis: pageAccessUntil(item.Access, decision.AccessHours, clockOrReal(self.sidecar.clock).Now()),

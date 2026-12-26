@@ -10,8 +10,9 @@
 //	filed      a team's directory by the first config writer's device to see none (D-TEAM-28), unattended
 //	unasked    nothing: no run, and no repo that no person chose to show (SidecarDirectorySettings.AnnounceUnasked)
 //	requests   a person's own request for a general repo, and the person's decision on one. An approval signs that repo's
-//	           RepoGrant as their confirmed act, with the presence check the log asks. No request is endorsed, so an
-//	           agent and a tagged sidecar ask for nothing, and a tool's or a program's call neither asks nor decides
+//	           RepoGrant as their confirmed act, with the presence check the log asks, and in a browser with one always.
+//	           No request is endorsed, so an agent and a tagged sidecar ask for nothing, and a tool's or a program's call
+//	           neither asks nor decides
 //	not given  an owner-bound repo and reach to a worker or a socket: neither is signed, and no such approval is spent
 //
 // It judges nothing itself: who decides is DirectoryAuthView's to say, and what a RepoGrant gives is the log's.
@@ -43,6 +44,9 @@ type hostedDirectory struct {
 	sidecar *Sidecar
 	config  *ConfigClient
 	evs     *EvsClient
+	// a browser: an approval takes the person's key though the log asks none of it, so that no script of a page gives a
+	// repo away, and a browser without a key gives none
+	keyed bool
 }
 
 // Starts the network's directory over the follower's clients, unless SidecarDirectorySettings.AccessRequests is off. The
@@ -59,7 +63,7 @@ func (self *SidecarConfigFollower) hostDirectory(record *SidecarRecord, config *
 	if err != nil {
 		return nil, err
 	}
-	hosted := &hostedDirectory{sidecar: self.sidecar, config: config, evs: evs}
+	hosted := &hostedDirectory{sidecar: self.sidecar, config: config, evs: evs, keyed: harnessSavesInBrowser}
 	active := self.recordClientActive(config)
 	client.Bind(cards, func() DirectoryAuthView {
 		state := config.State()
@@ -170,6 +174,7 @@ func (self *hostedDirectory) SignRepoAccess(ctx context.Context, access *Directo
 	if err != nil {
 		return nil, err
 	}
+	act.keyed = self.keyed
 	if state := self.config.State(); state != nil && state.repoAccessBarred(access.RepoId, access.Subject, act.identity.SidecarId) {
 		return nil, fmt.Errorf("%w: an admin of the network took it back, and gives it again", ErrDirectoryAccessNotGiven)
 	}
