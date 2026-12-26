@@ -217,8 +217,16 @@ func (self *GkmGroupClient) pinsMoved(repoId Id, stored *gkmRepoPins, next *gkmR
 
 // Reads every held repo's pins, and for each group this device is a leaf of its epoch's leaves, into memory: what
 // GenHeads, GroupHeads and AckGroups answer from. Run once when the client starts and at each resync; every pin's
-// move keeps it current between.
+// move keeps it current between, and one that moves while this reads stays.
 func (self *GkmGroupClient) LoadHeads() error {
+	repoIdPins := map[Id]*gkmRepoPins{}
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		for repoId, head := range self.repoIdHeads {
+			repoIdPins[repoId] = head.pins
+		}
+	}()
 	repoIds, err := self.heldRepoIds()
 	if err != nil {
 		return err
@@ -233,6 +241,11 @@ func (self *GkmGroupClient) LoadHeads() error {
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	for repoId, head := range self.repoIdHeads {
+		if head.pins != repoIdPins[repoId] {
+			repoIdHeads[repoId] = head
+		}
+	}
 	self.repoIdHeads = repoIdHeads
 	return nil
 }
