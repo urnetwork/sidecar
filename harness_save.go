@@ -71,6 +71,8 @@ const (
 	HarnessSaveAccessRule HarnessSave = "access_rule"
 	// Any other change of the network's policy: its rules, groups and own roles.
 	HarnessSaveAccessRules HarnessSave = "access_rules"
+	// A share with another network: what is given, taken, turned on or used.
+	HarnessSaveNetworkShare HarnessSave = "network_share"
 	// A change of who may do what in the Team, by its exact statements.
 	HarnessSaveTeamChange HarnessSave = "team_change"
 	// The deletion of the whole Team (ConfirmTeamDeletion).
@@ -81,8 +83,6 @@ const (
 	HarnessSaveGoAppPublish HarnessSave = "go_app_publish"
 	// More money that a Go app may spend in a day.
 	HarnessSaveGoAppBudget HarnessSave = "go_app_budget"
-	// A share with another network: what is given, taken, turned on or used.
-	HarnessSaveNetworkShare HarnessSave = "network_share"
 
 	// The one approvals setting. A browser only turns it to ask, which takes no presence.
 	harnessSaveApprovals HarnessSave = "approvals"
