@@ -38,6 +38,7 @@ type testUrDevices struct {
 	waiting   *sidecar.DaemonDevicesWaitingReply
 	preview   *sidecar.DaemonDevicesPreviewReply
 	revoke    *sidecar.DaemonDevicesRevokeReply
+	refuse    sidecar.DaemonDevicesRefuseReply
 	keep      sidecar.DaemonDevicesKeepReply
 	proposal  *sidecar.DaemonDevicesProposalReply
 	cosign    *sidecar.DaemonDevicesCosignReply
@@ -68,6 +69,7 @@ func (self *testUrDevices) methods() []*sidecar.DaemonMethod {
 		method(sidecar.DaemonMethodDevicesPreview, false, func() any { return self.preview }),
 		method(sidecar.DaemonMethodDevicesKeep, false, func() any { return &self.keep }),
 		method(sidecar.DaemonMethodDevicesRevoke, true, func() any { return self.revoke }),
+		method(sidecar.DaemonMethodDevicesRefuse, true, func() any { return &self.refuse }),
 		method(sidecar.DaemonMethodDevicesProposal, false, func() any { return self.proposal }),
 		method(sidecar.DaemonMethodDevicesCosign, true, func() any { return self.cosign }),
 	}
@@ -157,9 +159,10 @@ func TestDevicesListsWhatWaits(t *testing.T) {
 		t.Fatalf("exit %d: %s", code, stderr.String())
 	}
 	lines := strings.Split(strings.TrimSpace(stdout.String()), "\n")
-	if len(lines) != 4 || !strings.HasPrefix(lines[0], thisId.String()) || !strings.HasPrefix(lines[1], phoneId.String()+"  ") ||
+	if len(lines) != 5 || !strings.HasPrefix(lines[0], thisId.String()) || !strings.HasPrefix(lines[1], phoneId.String()+"  ") ||
 		!strings.HasSuffix(lines[1], "  waits to be let in, set up 2027-01-15T08:00:00Z") || strings.Contains(stdout.String(), "\x1b") ||
-		!strings.HasPrefix(lines[2], tabletId.String()+"  -  waits") || !strings.Contains(lines[3], "ur approve device <sidecar_id>") {
+		!strings.HasPrefix(lines[2], tabletId.String()+"  -  waits") || !strings.Contains(lines[3], "ur approve device <sidecar_id>") ||
+		!strings.Contains(lines[4], "ur devices refuse <sidecar_id>") {
 		t.Errorf("the list: %q", stdout.String())
 	}
 
@@ -168,6 +171,38 @@ func TestDevicesListsWhatWaits(t *testing.T) {
 	if code := cli.main(context.Background(), []string{"ur", "devices"}); code != urExitOk || !strings.HasPrefix(stdout.String(), thisId.String()) ||
 		strings.Contains(stdout.String(), "ur approve device") || !strings.Contains(stderr.String(), "can't be listed now") {
 		t.Errorf("without the server: exit %d: %q %q", code, stdout.String(), stderr.String())
+	}
+}
+
+// ur devices refuse asks on the terminal, sends the one device, and says why nothing came of it.
+func TestDevicesRefuse(t *testing.T) {
+	phoneId := sidecar.NewId()
+	for _, c := range []struct {
+		name, device, answer, code, want string
+		calls                            int
+	}{
+		{name: "a no", device: phoneId.String(), answer: "n", want: "the device still waits"},
+		{name: "no id", device: "phone", answer: "y", want: "supply the sidecar ID"},
+		{name: "a yes", device: phoneId.String(), answer: "y", calls: 1},
+		{name: "in already", device: phoneId.String(), answer: "y", code: sidecar.SidecarRefuseSettled, want: "let in or taken out already", calls: 1},
+		{name: "gone", device: phoneId.String(), answer: "y", code: sidecar.SidecarRefuseGone, want: "waits no more", calls: 1},
+		{name: "another's", device: phoneId.String(), answer: "y", code: sidecar.SidecarRefuseForbidden, want: "an Owner, Admin or IT admin", calls: 1},
+	} {
+		devices := &testUrDevices{}
+		if c.code != "" {
+			devices.refuse.Refusal = &sidecar.DaemonDeviceRefusal{Code: c.code}
+		}
+		cli, stdout, stderr := newTestUrCli(startTestDevicesDaemon(t, devices).socketPath)
+		tty := &testTty{lines: []string{c.answer}}
+		cli.openTty = func() (urTty, error) { return tty, nil }
+		code := cli.main(t.Context(), []string{"ur", "devices", "refuse", c.device})
+		if (code == urExitOk) != (c.want == "") || !strings.Contains(stderr.String(), c.want) || c.want == "" && !strings.Contains(stdout.String(), "is refused") {
+			t.Errorf("%s: exit %d: %q %q", c.name, code, stdout, stderr)
+		}
+		calls := devices.callsOf(sidecar.DaemonMethodDevicesRefuse)
+		if len(calls) != c.calls || c.calls == 1 && (!calls[0].confirmed || !strings.Contains(string(calls[0].params), phoneId.String())) {
+			t.Errorf("%s: %d calls", c.name, len(calls))
+		}
 	}
 }
 
