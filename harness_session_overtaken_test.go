@@ -319,6 +319,71 @@ func TestSessionClaimStartOvertakenAtAHolderIsNotAway(t *testing.T) {
 	}
 }
 
+// PROG-3, QD-2094. A run sat out its store's holder, past its claim's term. The holder answers again, but the vault's
+// other writers overtake each renewal, while another device can see the claim lapse from then on. So the run has one
+// more term to renew it in. It went on without one.
+func TestSessionClaimOvertakenAsItsHolderReturnsHasATerm(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	runId := NewId()
+	claims, _ := testSessionClaimPairOn(t, writer.evsTestWriter, runId)
+	clock, settings := claims.clock.(*harnessTestClock), claims.settings
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	// While others write, a renewal's first write is overtaken at each plan, and its time ends as the second is planned.
+	var others atomic.Bool
+	var plans atomic.Int64
+	planned := make(chan struct{})
+	writer.test.client.SetWritePlanHook(func(renewal context.Context, plan *EvsWritePlan) error {
+		if !others.Load() {
+			return nil
+		}
+		if plans.Add(1)%int64(writer.test.client.settings.PushRebuildCount+2) == 0 {
+			select {
+			case planned <- struct{}{}:
+			case <-renewal.Done():
+			}
+			<-renewal.Done()
+		}
+		return errEvsIndexMoved
+	})
+	defer writer.test.client.SetWritePlanHook(nil)
+	lease, err := claims.acquire(ctx, runId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.release()
+	writer.holder.goAway()
+	testSessionClaimHolderAway(t, ctx, lease, 4)
+
+	others.Store(true)
+	defer others.Store(false)
+	writer.holder.comeBack()
+	returned := clock.Now().Add(settings.SessionClaimRenewAfter)
+	ends := returned.Add(settings.SessionClaimDuration)
+	for renewal := returned; renewal.Before(ends); renewal = renewal.Add(2 * settings.SessionClaimTimeout) {
+		awaitSessionExpiryTimer(t, ctx, clock, renewal)
+		if !lease.live() || lease.ctx.Err() != nil {
+			t.Fatal("a renewal that came to no write ended the lease within its term")
+		}
+		clock.Advance(renewal.Sub(clock.Now()))
+		select {
+		case <-planned:
+		case <-ctx.Done():
+			t.Fatal("the claim was not written again")
+		}
+		clock.Advance(settings.SessionClaimTimeout)
+	}
+	clock.Advance(ends.Sub(clock.Now()))
+	select {
+	case <-lease.done:
+	case <-ctx.Done():
+		t.Fatal("a lease nothing renewed outlived a term at a holder that answers")
+	}
+	if lease.live() {
+		t.Fatal("a lease nothing renewed still speaks for the session")
+	}
+}
+
 // PROG-3, QD-2227. An enclave run's companion is written beside its claim, among the same writers. The first writes that
 // they overtook refused the run's start. The companion's own path is still held to the version its writer read.
 func TestSessionClaimCompanionOutlastsTheVaultsOtherWriters(t *testing.T) {
