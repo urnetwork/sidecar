@@ -61,9 +61,10 @@ func (self *gitMemoryWorkspace) hostStorePlace() gitStorePlace {
 	return &gitMemoryStorePlace{worktree: self}
 }
 
-// The worktree's name as its store keeps it: absolute, which a name of this device's disk never is here.
+// The worktree's name, absolute as a directory's, for what knows a worktree by it: its store, and the clones at work now. No
+// other agent's worktree has it.
 func (self *gitMemoryWorkspace) directory() string {
-	return path.Join("/", self.root)
+	return path.Join("/", self.workspace.id.String(), self.root)
 }
 
 // The store's files.

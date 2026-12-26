@@ -42,6 +42,8 @@ type harnessMemoryEntry struct {
 
 // One agent's workspace in memory.
 type harnessMemoryWorkspace struct {
+	// tells its worktrees from another agent's in a folder of the same name
+	id           Id
 	clock        Clock
 	names        workspaceNames
 	capByteCount int64
@@ -65,6 +67,7 @@ type harnessMemoryWorkspace struct {
 // A fresh, empty workspace using the Harness clock and memory cap.
 func newHarnessMemoryWorkspace(args *harnessWorkspaceArgs) *harnessMemoryWorkspace {
 	return &harnessMemoryWorkspace{
+		id:           NewId(),
 		clock:        clockOrReal(args.Clock),
 		capByteCount: args.CapByteCount,
 		entries:      map[string]*harnessMemoryEntry{".": {directory: true}},

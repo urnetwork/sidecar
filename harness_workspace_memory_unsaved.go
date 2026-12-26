@@ -95,7 +95,7 @@ func (self *harnessMemoryWorkspace) unsavedWork(ctx context.Context) (*HarnessMe
 	}
 	work := &HarnessMemoryWork{}
 	// git writes as it opens a repository, so it reads one that is the count's own; the files themselves are shared
-	still := &harnessMemoryWorkspace{clock: self.clock, capByteCount: 2 * self.capByteCount, entries: maps.Clone(entries), heldByteCount: heldByteCount, pathLocks: map[string]*sync.Mutex{}}
+	still := &harnessMemoryWorkspace{id: self.id, clock: self.clock, capByteCount: 2 * self.capByteCount, entries: maps.Clone(entries), heldByteCount: heldByteCount, pathLocks: map[string]*sync.Mutex{}}
 	for _, root := range roots {
 		changed, commitCount, err := still.unsavedRepository(ctx, root)
 		if err != nil {

@@ -167,6 +167,13 @@ func TestGitPageOutsideHostStore(t *testing.T) {
 	if held := stores(); len(held) != 2 {
 		t.Errorf("%q", held)
 	}
+	other, err := newGitMemoryWorkspace(newHarnessMemoryWorkspace(&harnessWorkspaceArgs{CapByteCount: 4096}), "app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if own, err := newGitMemoryWorkspace(agent.workspace, "app"); err != nil || own.directory() == other.directory() {
+		t.Errorf("two agents' folders are one to a clone: %s, %v", other.directory(), err)
+	}
 	if len(agent.workspace.stores.files) != 0 || len(agent.workspace.stores.locks) != 0 {
 		t.Errorf("%d files and %d locks stay after the commands", len(agent.workspace.stores.files), len(agent.workspace.stores.locks))
 	}
