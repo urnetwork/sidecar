@@ -212,10 +212,16 @@ auth key of at most 5 minutes as `ur login`, got by the device authorization gra
 
 ```text
 ur login --device [--network=<name>] [--replace]
+ur approve login <code> [--network=<name>]      on another terminal of the person's: look at it, and allow it or not
 ```
 
 - ur prints a page to open on another device, the code to enter there, and a consent code. Approve only if the page
   shows that consent code: an agent can drive a browser, so consent stays code-matched.
+- `ur approve login` is that page for a person who has only ur, and answers `ur admin --device` too. It signs in on the
+  terminal first, which no agent can, shows the command, the network and the consent code, and asks. A no ends the other
+  terminal's wait.
+- The computer that waits joins the network that the answer was given in: `ur approve login <code> --network=<Team>` is
+  how it changes to a Team, where it still waits to be let in (`ur devices`).
 - ur polls every 5 s, or the interval the issuer sets, slowing by 5 s each time it is asked to, and stops at the code's
   expiry, a denial, or 15 min. The token and its DPoP key are dropped before the daemon is reached; the daemon gets the
   key alone, and nothing ur prints holds the token or the device code.
@@ -463,6 +469,9 @@ ur mail delete <message>... [--undo] [--network=<net>]
 ur mail block <message> [--unsubscribe] [--network=<net>]
                                     refuses mail from the sender of one message
 ur mail blocked [--json] [--network=<net>]
+ur mail cleanup [--spam] [--network=<net>]
+                                    one sender after another, keep, block or later, then one yes for all; --spam takes
+                                    the senders of Spam alone
 ur mail unblock <sender> [--network=<net>]
 ur mail rule [--json] [--network=<net>]
                                     the rule that unsubscribes from lists you never open: on or off, and what it did
@@ -473,6 +482,9 @@ ur mail keep <sender> [--undo] [--network=<net>]
                                     keeps a list that the rule decided on, or lets the rule decide on it again
 ```
 
+- `ur mail cleanup` is on /dev/tty from end to end. A choice is saved at once and blocks nobody; `q`, or Enter under the
+  summary, keeps the choices for the next time, on any device. The yes names the choices that stood there, so what
+  another device changed since blocks nobody.
 - With mail on, the daemon never idles out (§5.8), and `ur status` adds the same lines.
 - `ur mail address add` says on stderr that mail arrives only while `ur` runs here, and names `ur install-daemon` where
   nothing starts `ur` with the computer. In a network older than mail's rules it says who turns them on, before it asks.
@@ -864,6 +876,15 @@ things were read and none is there: open threads, folders of sessions with unsav
 run would send and that wait for the person's yes. Otherwise a line names what there is, or what couldn't be read, with the
 command that shows it: `ur threads unsaved` or `ur approve`. An agent's shell is told of neither, and never that nothing is
 left. `ur status` names unsaved work under each network and never says that there is none.
+
+## Programs that finished (DESIGN-UI.md Q-UI-99; owner decision 1430)
+
+"program Digest finished: its goal is done", "… stopped", "… failed", and of a schedule that a run of it failed or that
+it is paused.
+
+- After any command at a terminal, on stderr, and in `ur status` as `programs:`. Nothing starts a daemon to ask.
+- The app tells it first where it runs. A notice is settled once it was said. A script and an agent's program read and
+  settle none, and a reason that this ur has no words for waits for one that has.
 
 ## ur program ls: a schedule that waits (DESIGN-COMPUTE §29.10; owner decision 1256)
 
