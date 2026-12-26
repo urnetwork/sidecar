@@ -219,7 +219,7 @@ func TestApprovalLinesFinishedKinds(t *testing.T) {
 		// the page's own lines are of no field
 		if !used[id] && !slices.Contains([]string{ApprovalLineAgentReason, ApprovalLinePreview, ApprovalLineAnswerBy, ApprovalLineRunId, ApprovalLineAgentId,
 			ApprovalLineSubject, ApprovalLineConversation, ApprovalLineFiles, ApprovalLineFileNames, ApprovalLineFilesUnnamed,
-			ApprovalLineAnswersTo, ApprovalLineUnshown}, id) {
+			ApprovalLineAnswersTo, ApprovalLineUnshown, ApprovalLinePublicName, ApprovalLinePortProgram, ApprovalLineStrangers}, id) {
 			t.Errorf("no field stands under %s", id)
 		}
 	}

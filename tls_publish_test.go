@@ -72,6 +72,8 @@ type tlsPublishTestBackend struct {
 	priorStands  bool
 	// where set, the outcome an approved gate gives in place of done
 	outcomeState ApprovalOutcomeState
+	// where set, what the certificate's order comes to
+	onCertificate func() error
 }
 
 func newTlsPublishTestBackend(t *testing.T) *tlsPublishTestBackend {
@@ -175,6 +177,9 @@ func (self *tlsPublishTestBackend) ensureCertificate(ctx context.Context) error 
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.certificates += 1
+	if self.onCertificate != nil {
+		return self.onCertificate()
+	}
 	return nil
 }
 

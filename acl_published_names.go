@@ -112,6 +112,33 @@ func (self *AclState) PublishedNames(now time.Time) []*AclPublishedName {
 	return names
 }
 
+// Whether another sidecar than sidecarId holds a rule that names this very host, no pattern, so that the name is its
+// own, and sidecarId is under no such rule.
+func (self *AclState) publishHeldElsewhere(sidecarId Id, socketName string, host string, now time.Time) bool {
+	if self == nil {
+		return false
+	}
+	nowMs := now.UnixMilli()
+	elsewhere := false
+	for i := range self.sidecars {
+		subject := AclSidecarSubject(self.sidecars[i].id)
+		resolved := self.resolve(&subject, nowMs)
+		if resolved.deny != 0 {
+			continue
+		}
+		named := false
+		rules := self.publishRules(&resolved, socketName, host, nowMs, false)
+		self.publishClassRules(&resolved, socketName, host, nowMs, rules.class, false, func(rule *aclRule) {
+			named = named || slices.Contains(rule.publicNames, host) || slices.Contains(rule.publicNames, socketName)
+		})
+		if named && self.sidecars[i].id == sidecarId {
+			return false
+		}
+		elsewhere = elsewhere || named
+	}
+	return elsewhere
+}
+
 // The hosts and ports a pass reads, each sorted and once: the file header's names.
 func (self *AclState) publishedNameCandidates(nowMs int64) (hosts []string, ports []int) {
 	hostSet := map[string]bool{}
