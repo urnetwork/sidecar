@@ -9,7 +9,11 @@
 //	         again. A message whose own deletion began goes on in the trash's pass (mail_component_trash.go)
 //	keep     nothing goes. This device notes what was kept, in the mail component's sealed store, and doesn't ask about
 //	         it again. What the same device is found to have deleted besides is asked about
-//	shown    an answer names what the person was shown, by its hash: one that came to more or less since does nothing
+//	shown    an answer names what the person was shown, by its hash: one that came to more or less since does nothing,
+//	         and neither does one about a login of which another version stands now. A message is written once, under its
+//	         id. Each login is compared again as its deletion begins, and the first that changed ends the answer
+//	newer    a login that was changed or used after that device deleted it isn't what it deleted: it stays, and nobody
+//	         is asked about it (MailVault.UncheckedDeletions)
 //	the person  the yes is theirs, on the device: an app calls this once its device confirmed it, ur daemon asks for the
 //	         computer's unlock itself before anything is deleted (mail_unchecked_daemon.go), and no ur command, tool or
 //	         agent's session reaches it
@@ -25,6 +29,7 @@ package sidecar
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"maps"
@@ -47,7 +52,7 @@ type mailUncheckedKeptFile struct {
 
 // What one removed device had deleted and nobody answered about yet.
 type mailUncheckedItems struct {
-	loginIds   []Id
+	logins     []*MailVaultUncheckedEntry
 	loginNames []string
 	messages   []MailUncheckedMessage
 }
@@ -57,17 +62,21 @@ func (self *mailUncheckedItems) review(sidecarId Id) string {
 	digest := sha256.New()
 	digest.Write([]byte("mail-unchecked\x00"))
 	digest.Write(sidecarId[:])
-	loginIds := slices.SortedFunc(slices.Values(self.loginIds), Id.Cmp)
+	logins := slices.SortedFunc(slices.Values(self.logins), func(a *MailVaultUncheckedEntry, b *MailVaultUncheckedEntry) int {
+		return a.EntryId.Cmp(b.EntryId)
+	})
+	digest.Write(binary.BigEndian.AppendUint64(nil, uint64(len(logins))))
+	for _, login := range logins {
+		digest.Write(login.EntryId[:])
+		digest.Write(binary.BigEndian.AppendUint64(nil, login.Version))
+	}
 	messageIds := []Id{}
 	for _, message := range self.messages {
 		messageIds = append(messageIds, message.MessageId)
 	}
 	slices.SortFunc(messageIds, Id.Cmp)
-	for _, ids := range [][]Id{loginIds, messageIds} {
-		for _, id := range ids {
-			digest.Write(id[:])
-		}
-		digest.Write([]byte{0})
+	for _, messageId := range messageIds {
+		digest.Write(messageId[:])
 	}
 	return hex.EncodeToString(digest.Sum(nil))
 }
@@ -85,7 +94,7 @@ func (self *MailClient) UncheckedDeletions(ctx context.Context) ([]*MailUnchecke
 		}
 		return answer.Reviews, nil
 	}
-	items, _, err := self.uncheckedItems(ctx)
+	items, _, err := self.uncheckedItems(ctx, false)
 	if err != nil {
 		return nil, err
 	}
@@ -95,9 +104,10 @@ func (self *MailClient) UncheckedDeletions(ctx context.Context) ([]*MailUnchecke
 	}
 	reviews := []*MailUncheckedReview{}
 	for sidecarId, item := range items {
+		loginNames := item.loginNames[:min(len(item.loginNames), mailUncheckedNameMaxCount)]
 		reviews = append(reviews, &MailUncheckedReview{
-			SidecarId: sidecarId, Device: names[sidecarId], LoginCount: len(item.loginIds), MessageCount: len(item.messages),
-			LoginNames: item.loginNames[:min(len(item.loginNames), mailUncheckedNameMaxCount)], Review: item.review(sidecarId),
+			SidecarId: sidecarId, Device: names[sidecarId], LoginCount: len(item.logins), MessageCount: len(item.messages),
+			LoginNames: loginNames, LoginMoreCount: len(item.logins) - len(loginNames), Review: item.review(sidecarId),
 		})
 	}
 	slices.SortFunc(reviews, func(a *MailUncheckedReview, b *MailUncheckedReview) int {
@@ -132,7 +142,7 @@ func (self *MailClient) AnswerUncheckedDeletions(ctx context.Context, args *Mail
 		}
 		return answer.Answered, nil
 	}
-	items, kept, err := self.uncheckedItems(ctx)
+	items, kept, err := self.uncheckedItems(ctx, true)
 	if err != nil {
 		return nil, err
 	}
@@ -143,8 +153,8 @@ func (self *MailClient) AnswerUncheckedDeletions(ctx context.Context, args *Mail
 	if args.Answer == MailUncheckedDelete {
 		return self.deleteUnchecked(ctx, item)
 	}
-	for _, loginId := range item.loginIds {
-		kept[loginId] = true
+	for _, login := range item.logins {
+		kept[login.EntryId] = true
 	}
 	for _, message := range item.messages {
 		kept[message.MessageId] = true
@@ -157,13 +167,14 @@ func (self *MailClient) AnswerUncheckedDeletions(ctx context.Context, args *Mail
 }
 
 // What each removed device had deleted and nobody answered about, and the ids that the person kept and that are still in
-// question: a kept one that went since is forgotten at the next answer.
-func (self *MailClient) uncheckedItems(ctx context.Context) (map[Id]*mailUncheckedItems, map[Id]bool, error) {
+// question: a kept one that went since is forgotten at the next answer. fresh reads the logins as they are now, past
+// every cache, for an answer.
+func (self *MailClient) uncheckedItems(ctx context.Context, fresh bool) (map[Id]*mailUncheckedItems, map[Id]bool, error) {
 	vault, err := self.Vault()
 	if err != nil {
 		return nil, nil, err
 	}
-	deletions, err := vault.UncheckedDeletions(ctx)
+	deletions, err := vault.UncheckedDeletions(ctx, fresh)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -188,22 +199,14 @@ func (self *MailClient) uncheckedItems(ctx context.Context) (map[Id]*mailUncheck
 		return items[sidecarId]
 	}
 	for _, deletion := range deletions {
-		for _, entryId := range deletion.EntryIds {
-			entry, _, err := vault.openEntry(ctx, entryId)
-			switch {
-			case errors.Is(err, ErrMailVaultEntryAbsent), errors.Is(err, ErrMailVaultEntryDeleted):
-				// gone meanwhile, or in Trash by the person's own hand
-				continue
-			case err != nil && !errors.Is(err, ErrMailVaultEntryInvalid):
-				return nil, nil, err
-			}
-			row := rowOf(deletion.EraserSidecarId, entryId)
+		for _, login := range deletion.Entries {
+			row := rowOf(deletion.EraserSidecarId, login.EntryId)
 			if row == nil {
 				continue
 			}
-			row.loginIds = append(row.loginIds, entryId)
-			if err == nil {
-				if name := mailVaultLoginName(entry); name != "" {
+			row.logins = append(row.logins, login)
+			if login.entry != nil {
+				if name := mailVaultLoginName(login.entry); name != "" {
 					row.loginNames = append(row.loginNames, name)
 				}
 			}
@@ -250,12 +253,20 @@ func (self *MailClient) mailboxEraser() (*MailEraser, Id, error) {
 	return eraser, mailboxId, err
 }
 
-// Deletes item for good, the logins and then the mail, until all of it went or storage makes the next wait.
+// Deletes item for good, the logins and then the mail, until all of it went, storage makes the next wait or a login
+// turns out to be another than the person was shown. ErrMailUncheckedChanged where that is so of the first.
 func (self *MailClient) deleteUnchecked(ctx context.Context, item *mailUncheckedItems) (*MailUncheckedAnswered, error) {
-	answered := &MailUncheckedAnswered{LoginLeftCount: len(item.loginIds), MessageLeftCount: len(item.messages)}
+	answered := &MailUncheckedAnswered{LoginLeftCount: len(item.logins), MessageLeftCount: len(item.messages)}
 	err := func() error {
-		for _, loginId := range item.loginIds {
-			err := self.DeleteVaultEntry(ctx, loginId)
+		vault, err := self.Vault()
+		if err != nil {
+			return err
+		}
+		for _, login := range item.logins {
+			err := vault.deleteEntryAt(ctx, login.EntryId, login.Version)
+			if errors.Is(err, errMailVaultEntryChanged) {
+				return ErrMailUncheckedChanged
+			}
 			if err != nil && !errors.Is(err, ErrMailVaultPartLeft) && !errors.Is(err, ErrMailVaultEntryAbsent) {
 				return err
 			}

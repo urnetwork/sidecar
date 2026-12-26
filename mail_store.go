@@ -752,15 +752,37 @@ func (self *mailEvsStore) readAtHolder(ctx context.Context, path string, maxByte
 	return content, info.Version, nil
 }
 
+// path's standing version with its number and its push's time, as Read answers it or, fresh, as the holder does now.
+// ErrMailStoreQueued where a change of path waits on this device, which is newer than any version that stands.
+func (self *mailEvsStore) ReadStanding(ctx context.Context, path string, maxByteCount int, fresh bool) ([]byte, *mailStanding, error) {
+	var content []byte
+	var info *EvsFileInfo
+	var err error
+	if fresh {
+		content, info, err = self.readInfoAtHolder(ctx, path, maxByteCount)
+	} else {
+		content, info, err = self.readInfo(ctx, path, maxByteCount, false)
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	return content, &mailStanding{version: info.Version, time: info.Time}, nil
+}
+
 // readAtHolder with all the version's push says of it.
 func (self *mailEvsStore) readInfoAtHolder(ctx context.Context, path string, maxByteCount int) ([]byte, *EvsFileInfo, error) {
+	return self.readInfo(ctx, path, maxByteCount, true)
+}
+
+// readInfoAtHolder, or from the head cache as Read answers a path that no change waits for.
+func (self *mailEvsStore) readInfo(ctx context.Context, path string, maxByteCount int, fresh bool) ([]byte, *EvsFileInfo, error) {
 	ctx = self.readContext(ctx)
 	if _, waiting, err := self.repo.QueuedVersion(self.refName, path); err != nil || waiting {
 		return nil, nil, errors.Join(err, mailStoreQueuedErr(waiting))
 	}
 	out := &mailBoundedBuffer{maxByteCount: maxByteCount}
 	_, _, segment := parseMailIndexPath(path)
-	info, err := self.repo.readHeadContent(ctx, &EvsReadArgs{RefName: self.refName, Path: path, Fresh: true, NoWait: true}, out, segment)
+	info, err := self.repo.readHeadContent(ctx, &EvsReadArgs{RefName: self.refName, Path: path, Fresh: fresh, NoWait: fresh || self.outbox}, out, segment)
 	if err != nil {
 		if errors.Is(err, ErrMailStoreTooLarge) {
 			return nil, nil, ErrMailStoreTooLarge

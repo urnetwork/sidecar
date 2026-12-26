@@ -29,6 +29,8 @@ type MailUncheckedReview struct {
 	MessageCount int    `json:"message_count"`
 	// What the first of the logins are called, those that have a name, by name.
 	LoginNames []string `json:"login_names,omitempty"`
+	// How many of the logins LoginNames leaves out: those past the first, and those without a name.
+	LoginMoreCount int `json:"login_more_count,omitempty"`
 	// What the person answers, for AnswerUncheckedDeletions.
 	Review string `json:"review"`
 }

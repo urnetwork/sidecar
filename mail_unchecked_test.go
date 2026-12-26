@@ -6,9 +6,13 @@
 package sidecar
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
+	"time"
 )
 
 // The parts of a client whose vault stands on a store of its own.
@@ -133,7 +137,7 @@ func TestMailUncheckedDeletionsWaitForThePerson(t *testing.T) {
 	all := []bool{true, true}
 
 	review := unchecked.review(world.client)
-	if review == nil || review.LoginCount != 2 || review.MessageCount != 2 || !slices.Equal(review.LoginNames, unchecked.names) || review.Review == "" {
+	if review == nil || review.LoginCount != 2 || review.MessageCount != 2 || !slices.Equal(review.LoginNames, unchecked.names) || review.LoginMoreCount != 0 || review.Review == "" {
 		t.Fatalf("asked about: %+v, want the logins %q", review, unchecked.names)
 	}
 	world.pass()
@@ -205,6 +209,106 @@ func TestMailUncheckedDeletionsWaitForThePerson(t *testing.T) {
 	world.client.vaults = map[Id]*MailVault{}
 	if reviews, err := world.client.UncheckedDeletions(ctx); !errors.Is(err, ErrMailVaultNotConsented) {
 		t.Errorf("a device that isn't consented read %+v, %v", reviews, err)
+	}
+}
+
+// What the person changes after the removed device's deletion is theirs: such a login stands and nobody asks about it. One
+// that changes while the question is shown, or while the yes is carried out, stands too, and the page is read again.
+func TestMailUncheckedDeletionsLeaveWhatChangedSince(t *testing.T) {
+	ctx := t.Context()
+	unchecked := newMailUncheckedTestCase(t)
+	world := newMailTrashTestWorldOf(t, unchecked.erase)
+	unchecked.use(world.mailClientTestWorld, world.mailboxId)
+	change := func(loginId Id, password string) {
+		t.Helper()
+		entry, err := world.client.VaultEntry(ctx, loginId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		entry.Password = password
+		if _, err := world.client.PutVaultEntry(ctx, entry); err != nil {
+			t.Fatal(err)
+		}
+	}
+	yes := func(review *MailUncheckedReview) (*MailUncheckedAnswered, error) {
+		t.Helper()
+		return world.client.AnswerUncheckedDeletions(ctx, &MailUncheckedAnswerArgs{
+			SidecarId: review.SidecarId, Answer: MailUncheckedDelete, Review: review.Review, Confirmed: true,
+		})
+	}
+	all := []bool{true, true}
+
+	// changed while the question is shown, and then no longer asked about
+	shown := unchecked.review(world.client)
+	unchecked.logins.pushAfterErase(24 * time.Hour)
+	change(unchecked.loginIds[0], "a newer password")
+	if answered, err := yes(shown); !errors.Is(err, ErrMailUncheckedChanged) {
+		t.Fatalf("a yes over the older password: %+v, %v", answered, err)
+	}
+	unchecked.stands("after a yes over the older password", all, all)
+	review := unchecked.review(world.client)
+	if review == nil || review.LoginCount != 1 || len(review.LoginNames) != 1 || review.MessageCount != 2 {
+		t.Fatalf("asked about after the change: %+v", review)
+	}
+	answered, err := yes(review)
+	if err != nil || *answered != (MailUncheckedAnswered{LoginCount: 1, MessageCount: 2}) {
+		t.Fatalf("deleted: %+v, %v", answered, err)
+	}
+	unchecked.stands("after a yes to the rest", []bool{false, false}, []bool{true, false})
+	if entry, err := world.client.VaultEntry(ctx, unchecked.loginIds[0]); err != nil || entry.GetPassword() != "a newer password" {
+		t.Fatalf("the changed login: %v", err)
+	}
+
+	// changed by another device while the yes is carried out: what went is told, and the changed one stands
+	unchecked = newMailUncheckedTestCase(t)
+	world = newMailTrashTestWorldOf(t, unchecked.erase)
+	unchecked.use(world.mailClientTestWorld, world.mailboxId)
+	review = unchecked.review(world.client)
+	unchecked.logins.pushAfterErase(24 * time.Hour)
+	last := slices.Index(unchecked.loginIds, slices.MaxFunc(unchecked.loginIds, Id.Cmp))
+	unchecked.logins.beforeErase = func() { change(unchecked.loginIds[last], "a newer password") }
+	answered, err = yes(review)
+	if err != nil || *answered != (MailUncheckedAnswered{LoginCount: 1, LoginLeftCount: 1, MessageLeftCount: 2}) {
+		t.Fatalf("deleted in part: %+v, %v", answered, err)
+	}
+	unchecked.stands("after a change during the deletion", all, []bool{last == 0, last == 1})
+	if review := unchecked.review(world.client); review == nil || review.LoginCount != 0 || review.MessageCount != 2 {
+		t.Fatalf("asked about after it: %+v", review)
+	}
+}
+
+// A row names the first 20 logins and says how many more there are.
+func TestMailUncheckedDeletionsCountWhatTheyDoNotName(t *testing.T) {
+	unchecked := newMailUncheckedTestCase(t)
+	world := newMailTrashTestWorldOf(t, unchecked.erase)
+	unchecked.use(world.mailClientTestWorld, world.mailboxId)
+	if review := unchecked.review(world.client); review.LoginCount != 2 || review.LoginMoreCount != 0 {
+		t.Fatalf("two logins: %+v", review)
+	}
+
+	// 21 that stand, the case's two among them, and one more whose key went
+	note := MailVaultPath(unchecked.loginIds[0]) + "\n" + MailVaultPath(unchecked.loginIds[1])
+	for i := range mailUncheckedNameMaxCount - 1 {
+		entry, err := world.client.PutVaultEntry(t.Context(), testMailVaultEntry(fmt.Sprintf("more%d@otter-4821.acme.root.example", i), "a synthetic password"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		note += "\n" + MailVaultPath(recordIdOf(entry.GetEntryId()))
+	}
+	burnt, err := world.client.PutVaultEntry(t.Context(), testMailVaultEntry("burnt2@otter-4821.acme.root.example", "a synthetic password"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	burntPath := MailVaultPath(recordIdOf(burnt.GetEntryId()))
+	unchecked.logins.sign(t, []byte(note+"\n"+burntPath), burntPath)
+	unchecked.useClient(world.client)
+	review := unchecked.review(world.client)
+	if review == nil || review.LoginCount != mailUncheckedNameMaxCount+1 || len(review.LoginNames) != mailUncheckedNameMaxCount || review.LoginMoreCount != 1 {
+		t.Fatalf("%d logins: %+v", mailUncheckedNameMaxCount+1, review)
+	}
+	data, err := json.Marshal(review)
+	if err != nil || !bytes.Contains(data, []byte(`"login_more_count":1`)) {
+		t.Fatalf("told as %s, %v", data, err)
 	}
 }
 
