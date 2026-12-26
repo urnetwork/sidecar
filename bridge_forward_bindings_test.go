@@ -517,6 +517,92 @@ func TestTheForwarderComesToEveryBindingItsCompileWaitsFor(t *testing.T) {
 	}
 }
 
+// A phone out of reach of api sends one request for the bindings its compile waits for, not one for each, since any of
+// them can hold the Forwarder's loop, and the app's calls into it, for FetchTimeout: so does the compile a restart then
+// wants. Each of the others is read at the retry all the same, one api had answered it has none of included, which the
+// compile would have asked for again.
+func TestACompilesFetchEndsAtTheFirstReadThatDoesNotReachApi(t *testing.T) {
+	world := newTestForwarderPairingWorld(t)
+	for i := range 3 {
+		world.net.admitDevice(world.host, world.net.device(fmt.Sprintf("m tablet %d", i), world.peer.memberId), 0)
+	}
+	world.publish()
+	// under the world's stateLock
+	away, reads := false, map[Id]int{}
+	world.onBinding = func(sidecarId Id) error {
+		reads[sidecarId] += 1
+		if away {
+			return errors.New("the test's api is unreachable")
+		}
+		return nil
+	}
+	setAway := func(value bool) {
+		world.stateLock.Lock()
+		defer world.stateLock.Unlock()
+		away = value
+	}
+	// checks the reads since the last call: count of them, or with each, one of every binding waited for
+	waiting := []Id{}
+	check := func(what string, count int, each bool) {
+		t.Helper()
+		world.stateLock.Lock()
+		defer world.stateLock.Unlock()
+		total := 0
+		for _, sidecarCount := range reads {
+			total += sidecarCount
+		}
+		if total != count {
+			t.Fatalf("%s: %d reads, want %d: %v", what, total, count, reads)
+		}
+		for _, sidecarId := range waiting {
+			if each && reads[sidecarId] != 1 {
+				t.Fatalf("%s: the binding of %s was read %d times, want once: %v", what, sidecarId, reads[sidecarId], reads)
+			}
+		}
+		reads = map[Id]int{}
+	}
+
+	forwarder := world.forwarder()
+	for _, wait := range forwarder.Status().Waits {
+		if wait.Kind == BridgeCompileWaitBinding {
+			waiting = append(waiting, wait.SidecarId)
+		}
+	}
+	if len(waiting) < 4 {
+		t.Fatalf("CONTROL FAILED: the state waits for %v, want four bindings or more", waiting)
+	}
+	// api answered the start's reads: it has none of them
+	world.stateLock.Lock()
+	away, reads = true, map[Id]int{}
+	world.stateLock.Unlock()
+	if err := forwarder.SetNameZones([]string{"net.zone.example"}); err != nil {
+		t.Fatal(err)
+	}
+	world.settle(forwarder)
+	check("a compile with api out of reach", 1, false)
+	setAway(false)
+	world.advance(forwarder, world.settings.CompileRetryInterval-time.Millisecond)
+	check("short of the retry", 0, false)
+	world.advance(forwarder, time.Millisecond)
+	check("the retry", len(waiting), true)
+
+	setAway(true)
+	if err := forwarder.SetNameZones([]string{"net.ur.example"}); err != nil {
+		t.Fatal(err)
+	}
+	world.settle(forwarder)
+	check("one more compile with api out of reach", 1, false)
+	forwarder.Close()
+	restarted := world.forwarder()
+	if status := restarted.Status(); status.CompileCount != 1 {
+		t.Fatalf("CONTROL FAILED: the restart compiled %d states, want one", status.CompileCount)
+	}
+	check("the restart's compile with api out of reach", 1, false)
+	setAway(false)
+	world.advance(restarted, world.settings.CompileRetryInterval)
+	check("the retry after the restart", len(waiting), true)
+}
+
 // A VPN component the system restarts while api does not answer, with no new entry to compile, still asks for the
 // binding the state in force lacks: its record tells that api never answered, the start wants one compile, which asks
 // once, and a read without an answer is tried again after a failed compile's wait, 30 s doubling to 10 min. So the worst
