@@ -487,6 +487,45 @@ func TestSessionClaimReadOnlyTimeShowsNoLapse(t *testing.T) {
 	taken.release()
 }
 
+// A store that can leave the writer's device without an answer. silence names the requests it is silent to, nil for none.
+// unanswered waits for the next of them and moves the clock past the time its caller gives it, after which the store takes
+// it all the same. A read of a claim that stands makes two requests, the head and then the content: one made once that time
+// is over is no longer waited for, and holds nothing up.
+func testSessionClaimSilence(t *testing.T, ctx context.Context, writer *evsTestWriter, claims *harnessSessionClaims) (silence func(takes func(*http.Request) bool), unanswered func()) {
+	t.Helper()
+	var stateLock sync.Mutex
+	var silent func(*http.Request) bool
+	silence = func(takes func(*http.Request) bool) {
+		stateLock.Lock()
+		defer stateLock.Unlock()
+		silent = takes
+	}
+	asked := make(chan struct{})
+	writer.test.client.http.transport = wrapSidecarApiTransport(&evsTestTransport{handler: http.HandlerFunc(func(answer http.ResponseWriter, request *http.Request) {
+		stateLock.Lock()
+		takes := silent
+		stateLock.Unlock()
+		if takes != nil && takes(request) && request.Context().Err() == nil {
+			select {
+			case asked <- struct{}{}:
+			case <-request.Context().Done():
+			}
+			<-request.Context().Done()
+		}
+		writer.server.ServeHTTP(answer, request)
+	})})
+	unanswered = func() {
+		t.Helper()
+		select {
+		case <-asked:
+		case <-ctx.Done():
+			t.Fatal("the store was not asked again")
+		}
+		claims.clock.(*harnessTestClock).Advance(claims.settings.SessionClaimTimeout)
+	}
+	return silence, unanswered
+}
+
 // A store that was read-only and then gives no answer at all may have been paid for since, and another device may hold the
 // session. So a claimed session's term runs again from the last refusal and ends the run, as it does where a store
 // URnetwork hosts is out of reach. A session with no claim in the store is one that no other device can know of: its run
@@ -498,6 +537,7 @@ func TestSessionClaimReadOnlyStoreGoneSilent(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 		defer cancel()
 		clock, settings := claims.clock.(*harnessTestClock), claims.settings
+		silence, unanswered := testSessionClaimSilence(t, ctx, writer, claims)
 		refuse := func() (lift func()) {
 			return testSessionClaimRefusals(writer, http.StatusPaymentRequired, protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_PAYMENT)
 		}
@@ -524,34 +564,12 @@ func TestSessionClaimReadOnlyStoreGoneSilent(t *testing.T) {
 		}
 		ends := clock.Now().Add(settings.SessionClaimDuration)
 
-		onRead := func(hook func(*protocol.EvsReadRequest)) {
-			writer.world.stateLock.Lock()
-			defer writer.world.stateLock.Unlock()
-			writer.world.beforeRead = hook
-		}
-		defer onRead(nil)
-		reading, given := make(chan struct{}), make(chan struct{})
-		onRead(func(*protocol.EvsReadRequest) {
-			for _, step := range []chan struct{}{reading, given} {
-				select {
-				case step <- struct{}{}:
-				case <-ctx.Done():
-				}
-			}
-		})
+		defer silence(nil)
+		silence(evsTestIsRead)
 		// renewals that get no answer in time, as long as the next one is due before the term could end
 		clock.Advance(settings.SessionClaimRenewAfter)
 		for {
-			for _, step := range []chan struct{}{reading, given} {
-				if step == given {
-					clock.Advance(settings.SessionClaimTimeout)
-				}
-				select {
-				case <-step:
-				case <-ctx.Done():
-					t.Fatal("the store was not asked again")
-				}
-			}
+			unanswered()
 			next := clock.Now().Add(settings.SessionClaimTimeout)
 			awaitSessionExpiryTimer(t, ctx, clock, next)
 			if !lease.live() {
@@ -562,7 +580,7 @@ func TestSessionClaimReadOnlyStoreGoneSilent(t *testing.T) {
 			}
 			clock.Advance(settings.SessionClaimTimeout)
 		}
-		onRead(nil)
+		silence(nil)
 		if claimed {
 			clock.Advance(settings.SessionClaimTimeout)
 			select {
@@ -594,44 +612,7 @@ func TestSessionClaimFirstClaimWithoutAnAnswer(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 		defer cancel()
 		clock, settings := claims.clock.(*harnessTestClock), claims.settings
-
-		// the requests whose answer comes too late, nil for none, and the two steps of each such request
-		var stateLock sync.Mutex
-		var silent func(*http.Request) bool
-		silence := func(takes func(*http.Request) bool) {
-			stateLock.Lock()
-			defer stateLock.Unlock()
-			silent = takes
-		}
-		asked, given := make(chan struct{}), make(chan struct{})
-		writer.test.client.http.transport = wrapSidecarApiTransport(&evsTestTransport{handler: http.HandlerFunc(func(answer http.ResponseWriter, request *http.Request) {
-			stateLock.Lock()
-			takes := silent
-			stateLock.Unlock()
-			if takes != nil && takes(request) {
-				for _, step := range []chan struct{}{asked, given} {
-					select {
-					case step <- struct{}{}:
-					case <-ctx.Done():
-					}
-				}
-			}
-			writer.server.ServeHTTP(answer, request)
-		})})
-		unanswered := func() {
-			t.Helper()
-			for _, step := range []chan struct{}{asked, given} {
-				if step == given {
-					clock.Advance(settings.SessionClaimTimeout)
-				}
-				select {
-				case <-step:
-				case <-ctx.Done():
-					t.Fatal("the store was not asked again")
-				}
-			}
-		}
-
+		silence, unanswered := testSessionClaimSilence(t, ctx, writer, claims)
 		lift := testSessionClaimRefusals(writer, http.StatusPaymentRequired, protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_PAYMENT)
 		lease, err := claims.acquire(ctx, runId)
 		if err != nil {
