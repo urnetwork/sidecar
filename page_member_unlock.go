@@ -20,7 +20,11 @@ import (
 // Asks the person for this browser's passkey and answers nil once they gave it. ask hands on the one ceremony, as
 // PresenceCheck's; ErrPresenceNoKey where this browser holds no live key of this device.
 func (self *PageApprovalChannel) Unlock(ctx context.Context, ask func(step *PagePresenceStep)) error {
-	check := self.PresenceCheck(ctx, ask)
+	return self.unlockBy(self.PresenceCheck(ctx, ask))
+}
+
+// Unlock's proof over a check that a session gave, nil for a browser without a live key.
+func (self *PageApprovalChannel) unlockBy(check SidecarPresenceCheck) error {
 	if check == nil {
 		return ErrPresenceNoKey
 	}
