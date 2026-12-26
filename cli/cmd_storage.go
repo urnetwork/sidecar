@@ -286,9 +286,10 @@ func urStorageHolderText(state *sidecar.DaemonStorageState) string {
 }
 
 // The owner's words for where a Community network's data lives (§18.5's fixed "where"; DESIGN-UI.md's ST3; owner
-// decision 816's answer 16), and the one line of a compute plan and of Team (ST3).
+// decision 816's answer 16), and the one line of a compute plan and of Team (ST3). No app puts a phone's storage into its
+// backup yet, so nothing is said of one (owner decision 1122).
 const (
-	urStorageWhereCommunity = "Your data lives on your devices, and in your phone's encrypted backup with Apple or Google if backup is on."
+	urStorageWhereCommunity = "Your data lives on your devices."
 	urStorageWhereHosted    = "Compute plans and Team keep a hosted copy of your storage, encrypted so only your devices can read it."
 )
 

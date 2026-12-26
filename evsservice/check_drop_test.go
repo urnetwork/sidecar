@@ -13,6 +13,7 @@ package evsservice
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -643,6 +644,147 @@ func TestCheckDropWrittenChunks(t *testing.T) {
 			requireCheckPass(t, c.name, refusal)
 		} else {
 			requireCheckRefusal(t, c.name, refusal, EvsCheckReasonDropBoundary)
+		}
+	}
+}
+
+// 5c of a DROP at the storage limit weighs all its uploads, as their receipts count them, against the versions it writes
+// again: the same content in Padmé's next size passes, more than it is refused as the storage limit whatever its
+// locators say or its day still has, an upload no head names counts too, and under the limit nothing is weighed.
+func TestCheckStorageLimitDropUploadsNoMoreThanItReplaces(t *testing.T) {
+	fixture := newCheckFixture(t)
+	const replacedByteCount = 64 * 1024
+	refusal := fixture.quota.atLimit(connect.Id(fixture.networkId))
+	chunkByteCount := sidecar.EvsRecordByteCount(sidecar.EvsChunkByteCount)
+	segment := func(id [32]byte, byteCount uint64) *protocol.EvsLocator {
+		return &protocol.EvsLocator{Kind: uint32(protocol.EvsLocatorKind_EVS_LOCATOR_SEGMENT), Id: id[:], Length: uint32(byteCount)}
+	}
+	viewOf := func(replaced []*protocol.EvsLocator, headByteCount uint64, uploadByteCounts ...uint64) *PushView {
+		uploadIds := [][32]byte{}
+		view := dropTestView(t, fixture, func(plan *sidecar.EvsPushPlan, base []byte) []byte {
+			for i, byteCount := range uploadByteCounts {
+				uploadId, object, _ := fixture.upload(fmt.Sprintf("weighed %d", i), fixture.now.Add(-time.Minute), fixture.signerId)
+				object.PaddedSize = sidecar.EvsPadme(byteCount)
+				uploadIds = append(uploadIds, uploadId)
+				plan.NewObjects = append(plan.NewObjects, object)
+			}
+			return fixture.fileEntry(plan, 2, replaced)
+		})
+		entry, err := parseEvsEntryVersion(view.Payload.Changes[0].EntryVersion)
+		if err != nil {
+			t.Fatal(err)
+		}
+		entry.Chain = []*protocol.EvsLocator{segment(uploadIds[0], headByteCount)}
+		entryBytes, err := proto.MarshalOptions{Deterministic: true}.Marshal(entry)
+		if err != nil {
+			t.Fatal(err)
+		}
+		view.Payload.Changes[0].EntryVersion = entryBytes
+		return view
+	}
+	old := []*protocol.EvsLocator{segment([32]byte{1}, replacedByteCount)}
+	for _, c := range []struct {
+		name          string
+		replaced      []*protocol.EvsLocator
+		headByteCount uint64
+		uploads       []uint64
+		passes        bool
+	}{
+		{name: "the same content", replaced: old, headByteCount: replacedByteCount, uploads: []uint64{replacedByteCount + sidecar.EvsSegmentHeaderByteCount}, passes: true},
+		{name: "a chain of a base and its change", replaced: []*protocol.EvsLocator{segment([32]byte{1}, replacedByteCount), segment([32]byte{2}, 1000)},
+			headByteCount: replacedByteCount, uploads: []uint64{replacedByteCount + 1000}, passes: true},
+		{name: "a head twice the old one", replaced: old, headByteCount: 2 * replacedByteCount, uploads: []uint64{2 * replacedByteCount}},
+		{name: "a large upload whose locator says little", replaced: old, headByteCount: replacedByteCount, uploads: []uint64{chunkByteCount}},
+		{name: "a second upload no head names", replaced: old, headByteCount: replacedByteCount, uploads: []uint64{replacedByteCount, replacedByteCount}},
+	} {
+		view := viewOf(c.replaced, c.headByteCount, c.uploads...)
+		got := checkStorageLimit(view)
+		if c.passes {
+			requireCheckPass(t, c.name, got)
+			continue
+		}
+		if got == nil || got.Reason != EvsCheckReasonQuota || got.Quota == nil || *got.Quota != *refusal {
+			t.Errorf("%s got %v", c.name, got)
+		}
+		part := viewOf(c.replaced, c.headByteCount, c.uploads...)
+		part.Stage = PushStagePart
+		requireCheckPass(t, c.name+", a part, weighed at the seal", checkStorageLimit(part))
+	}
+	below := newCheckFixture(t)
+	view := viewOf(old, 2*replacedByteCount, 2*replacedByteCount)
+	view.Quota = below.quota.gate
+	requireCheckPass(t, "a head twice the old one under the limit", checkStorageLimit(view))
+}
+
+// The day's allowance is not room to store more in: at the storage limit a ?drop=1 upload is taken, and the DROP that
+// names it is refused when its head is larger than the version it replaces, nothing written. Its twin, x's newest
+// content uploaded again, commits.
+func TestPushDropAtTheLimitRefusedForALargerHead(t *testing.T) {
+	const headByteCount = 64 * 1024
+	for _, larger := range []bool{true, false} {
+		fixture := newDropTestFixture(t, 1)
+		networkId := connect.Id(fixture.check.networkId)
+		fixture.auth.setRepo(fixture.check.repoId, &EvsRepoFacts{Kind: protocol.RepoKind_REPO_KIND_GENERAL, NetworkId: fixture.check.networkId})
+		uploaded := func(plan *sidecar.EvsPushPlan, version uint64, fill byte, mark string) *protocol.EvsUploadReceipt {
+			t.Helper()
+			segment := testSegment(fixture.check.repoId, headByteCount, fill)
+			segmentId := sha256.Sum256(segment)
+			path := "/evs/v1/repos/" + sidecar.EvsKeyId(fixture.check.repoId) + "/segments/" + hex.EncodeToString(segmentId[:]) +
+				"?push=" + sidecar.EvsKeyId(plan.PushId) + mark
+			request := httptest.NewRequestWithContext(fixture.ctx, http.MethodPut, path, bytes.NewReader(segment))
+			request.Header.Set("Authorization", "Bearer "+fixture.adminToken())
+			recorder := httptest.NewRecorder()
+			fixture.engine.Handler().ServeHTTP(recorder, request)
+			if recorder.Code != http.StatusOK {
+				t.Fatalf("an upload answered %d (%s)", recorder.Code, refusalOf(t, recorder).GetCode())
+			}
+			receipt := &protocol.EvsUploadReceipt{}
+			if err := proto.Unmarshal(recorder.Body.Bytes(), receipt); err != nil {
+				t.Fatal(err)
+			}
+			plan.NewObjects = []*sidecar.EvsNewObject{{
+				Kind: protocol.EvsNewObjectKind_EVS_NEW_OBJECT_SEGMENT, Id: segmentId[:], PaddedSize: receipt.GetPaddedSize(),
+				UploadDay: uint32(receipt.GetUploadMs() / evsUploadDayMs),
+			}}
+			plan.Changes = []*sidecar.EvsPlannedChange{{
+				TokenPath: fixture.x, BaseEntryVersion: version - 1,
+				EntryVersion: fixture.check.fileEntry(plan, version, []*protocol.EvsLocator{{
+					Kind: uint32(protocol.EvsLocatorKind_EVS_LOCATOR_SEGMENT), Id: segmentId[:], Offset: 104, Length: headByteCount - 104,
+				}}),
+			}}
+			return receipt
+		}
+		if !larger {
+			// x's newest is as large as what the drop writes again
+			plan := fixture.plan()
+			receipt := uploaded(plan, 2, 0x5a, "")
+			body := fixture.body(plan)
+			body.Receipts = []*protocol.EvsUploadReceipt{receipt}
+			fixture.requireCommitted(fixture.post(fixture.token(fixture.check.signerId), body), 2)
+			fixture.awaitStepEights()
+			fixture.newest = 2
+			digest := sha256.Sum256(plan.Changes[0].EntryVersion)
+			fixture.hashes[2] = digest[:]
+		}
+		fixture.check.quota.host.Quota.SetLimits(networkId, &sidecar.QuotaLimits{Tier: "pro", Limits: map[string]int64{"evs_drop_upload_bytes_per_day": 1024 * 1024 * 1024}})
+		fixture.check.quota.atLimit(networkId)
+
+		before := fixture.head().Version()
+		plan, _ := fixture.dropPlan(false, fixture.listedBelow(fixture.newest+1))
+		receipt := uploaded(plan, fixture.newest+1, 0x5b, "&drop=1")
+		body := fixture.bodyFormat2(plan)
+		body.Receipts = []*protocol.EvsUploadReceipt{receipt}
+		answered := fixture.post(fixture.adminToken(), body)
+		if !larger {
+			fixture.requireCommitted(answered, before+1)
+			continue
+		}
+		requireRefusal(t, answered, http.StatusPaymentRequired, protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_PAYMENT)
+		if key := refusalOf(t, answered).GetQuota().GetLimitKey(); key != "storage" {
+			t.Fatalf("refused by %q", key)
+		}
+		if after := fixture.head().Version(); after != before {
+			t.Fatalf("the head moved from %d to %d", before, after)
 		}
 	}
 }

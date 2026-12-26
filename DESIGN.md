@@ -28831,8 +28831,11 @@ drops    a person whose storage is full makes room by deleting old versions, whi
          writes again, counts on the network's evs_drop_upload_bytes_per_day a UTC day (20.4) and passes, and past it
          answers 429 with retry_after_ms to the next 00:00 UTC; no eraser's allowance is spent by it, and below the
          limit nothing is counted; at step 5c only a DROP push may name a new segment there, so an ordinary push that
-         names a ?drop=1 upload is refused as any is, and §11.13's sweep takes an upload no push names; a metadata
-         cluster at §19.9's cohort limit has no such allowance and refuses a DROP that uploads 507 CLUSTER_FULL
+         names a ?drop=1 upload is refused as any is, and §11.13's sweep takes an upload no push names; the allowance
+         is no room to store more in: there a DROP's new segments, by their receipts' bytes, may be no larger in all
+         than the chains that the heads naming them replace, with an eighth for Padmé and 1 KiB a segment and a head
+         beside, or it is refused as payload is; a metadata cluster at §19.9's cohort limit has no such allowance and
+         refuses a DROP that uploads 507 CLUSTER_FULL
 wait     an allowance covers ⌊allowance / 1,088 KiB⌋ full i/ segment or index file re-keys a UTC day, 60 by
          default and 3 at the floor; an eraser sizes each CLOSURE, with its ERASE, to what remains of its
          allowance (QuotaLimits gives the allowance, and only its own closures spend it), splitting a larger

@@ -106,7 +106,7 @@ func TestUrStorageStatusReadsTheIsland(t *testing.T) {
 		t.Fatalf("exit %d: %s", code, stderr.String())
 	}
 	out := stdout.String()
-	if !strings.HasPrefix(out, "Your data lives on your devices, and in your phone's encrypted backup with Apple or Google if backup is on.\n"+
+	if !strings.HasPrefix(out, "Your data lives on your devices.\n"+
 		"On this device (desk).\n") ||
 		!strings.Contains(out, "mode:       island") || !strings.Contains(out, "holder:     this device (desk)") ||
 		!strings.Contains(out, "store:      3 MiB, no cap; disk 100 GiB, 40 GiB free") {
@@ -128,7 +128,7 @@ func TestUrStorageStatusPrintsTheState(t *testing.T) {
 		Queued: 12, Migrations: 1, Migration: "pending", MigrationBytes: 5 << 20,
 	})
 	for i, want := range []string{
-		"Your data lives on your devices, and in your phone's encrypted backup with Apple or Google if backup is on.",
+		"Your data lives on your devices.",
 		"On nas, your store indexer.",
 		"mode:       network",
 		"holder:     nas " + indexerId.String() + ", offline",

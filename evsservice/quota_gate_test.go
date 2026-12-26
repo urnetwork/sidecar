@@ -81,6 +81,7 @@ func quotaGateKinds(networkId connect.Id) []struct {
 		{name: "a CLOSURE with its payload", push: &QuotaPush{NetworkId: networkId, Flags: flag(protocol.EvsPushFlag_EVS_PUSH_CLOSURE), NewSegmentCount: 2, InlineRecordCount: 1}, passes: true},
 		{name: "a DROP uploading nothing", push: &QuotaPush{NetworkId: networkId, Flags: flag(protocol.EvsPushFlag_EVS_PUSH_DROP), InlineRecordCount: 1}, passes: true},
 		{name: "a DROP needing an upload", push: &QuotaPush{NetworkId: networkId, Flags: flag(protocol.EvsPushFlag_EVS_PUSH_DROP), NewSegmentCount: 1}, passes: true},
+		{name: "a DROP uploading more than it replaces", push: &QuotaPush{NetworkId: networkId, Flags: flag(protocol.EvsPushFlag_EVS_PUSH_DROP), NewSegmentCount: 1, DropGrows: true}, passes: false},
 		{name: "a repo's deletion or restore", push: &QuotaPush{NetworkId: networkId, Lifecycle: true}, passes: true},
 		{name: "a config push", push: &QuotaPush{NetworkId: networkId, Authorization: true, InlineRecordCount: 3}, passes: true},
 	}
