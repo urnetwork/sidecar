@@ -232,12 +232,12 @@ func TestUrComputeStatusSaysWhatWasUsed(t *testing.T) {
 		{},
 	} {
 		stand.reset()
-		output.stdout.Reset()
+		before := len(output.stdout.String())
 		stand.replies[sidecar.DaemonMethodComputeBalance] = []any{&sidecar.ComputeBalance{State: sidecar.ComputeAccountStateActive, Period: r.period}}
 		if code := cli.main(context.Background(), []string{"ur", "compute", "status"}); code != urExitOk {
 			t.Fatalf("status ended with %d: %s", code, output.stderr.String())
 		}
-		printed := output.stdout.String()
+		printed := output.stdout.String()[before:]
 		if r.want == "" && strings.Contains(printed, "used  ") || !strings.Contains(printed, r.want) {
 			t.Errorf("want %q, printed:\n%s", r.want, printed)
 		}
