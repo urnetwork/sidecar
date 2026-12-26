@@ -112,6 +112,8 @@ type CloudWizard struct {
 	creates map[Id]cloudCreateProgress
 	// the setup sign-ins open, by id
 	signIns map[Id]*CloudSignInStart
+	// the ended sign-in for a new stack whose making has not begun, zero for none
+	newSignInId Id
 	// the claimed servers whose confirmed delete hasn't ended, by stack (cloud_claim.go)
 	begunDeletes map[Id]*CloudStackFacts
 	// the enclave creates' verified passes, admissions and sealed settings, by stack (cloud_enclave_create.go)
@@ -469,11 +471,22 @@ func (self *CloudWizard) checkEnclaveTier(ctx context.Context, kind string, clou
 }
 
 // The steps after read's, each written once done.
-func (self *CloudWizard) runCreate(ctx context.Context, read *CloudStackRead) (*CloudCreateResult, error) {
+func (self *CloudWizard) runCreate(ctx context.Context, read *CloudStackRead) (result *CloudCreateResult, err error) {
 	adapter, _, err := self.adapter(read.Record.Cloud)
 	if err != nil {
 		return nil, err
 	}
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.newSignInId = Id{}
+	}()
+	stackId := read.Record.StackId
+	defer func() {
+		if leaver, ok := adapter.(CloudSetupLeaver); ok && err != nil {
+			leaver.LeaveSetup(stackId)
+		}
+	}()
 	run := &cloudCreateRun{wizard: self, adapter: adapter}
 	run.keep = func(ctx context.Context, record *CloudStackRecord) error {
 		written, err := self.keepPartial(ctx, read, record)
@@ -1252,6 +1265,9 @@ func (self *CloudWizard) SignInEnd(ctx context.Context, signInId Id, answer stri
 	// a new stack's sign-in keeps nothing here: the adapter holds its setup until CreateStack keeps the device's
 	// credential for the stack it made (question cloud-gcp-setup-sign-in-new-stack, QD-1857)
 	if credential.StackId == (Id{}) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.newSignInId = signInId
 		return credential, nil
 	}
 	if start.scope != nil && (start.scope.claimed || start.scope.planned) && len(credential.Identifiers) == 0 {
@@ -1274,16 +1290,28 @@ func (self *CloudWizard) SignInEnd(ctx context.Context, signInId Id, answer stri
 	return credential, nil
 }
 
-// Lets go of the open sign-in signInId, which its person left: what its adapter holds goes at once. None is not an
-// error, since one may lapse or end meanwhile.
+// Lets go of the sign-in signInId, which its person left while it was open or before a stack was begun with it: what its
+// adapter holds goes at once. None is not an error, since one may lapse or end meanwhile.
 func (self *CloudWizard) SignInLeave(signInId Id) {
-	start := func() *CloudSignInStart {
+	start, isNew := func() (*CloudSignInStart, bool) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		start := self.signIns[signInId]
 		delete(self.signIns, signInId)
-		return start
+		isNew := signInId != (Id{}) && self.newSignInId == signInId
+		if isNew {
+			self.newSignInId = Id{}
+		}
+		return start, isNew
 	}()
+	if isNew {
+		// Google's alone is held for a new stack
+		if adapter, _, err := self.adapter(CloudGcp); err == nil {
+			if leaver, ok := adapter.(CloudSetupLeaver); ok {
+				leaver.LeaveSetup(Id{})
+			}
+		}
+	}
 	if start == nil {
 		return
 	}

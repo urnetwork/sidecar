@@ -482,6 +482,12 @@ func (self *testCloudGcpWorld) cloudSettings() *sidecar.CloudSettings {
 // A new device with an empty keychain, on settings, nil for the world's.
 func (self *testCloudGcpWorld) adapterDevice(t *testing.T, settings *sidecar.CloudSettings) *testCloudGcpAdapterDevice {
 	t.Helper()
+	return self.adapterDeviceOf(t, settings, false)
+}
+
+// The same, which is ur.io's page where browser holds.
+func (self *testCloudGcpWorld) adapterDeviceOf(t *testing.T, settings *sidecar.CloudSettings, browser bool) *testCloudGcpAdapterDevice {
+	t.Helper()
 	if settings == nil {
 		settings = self.cloudSettings()
 	}
@@ -499,6 +505,7 @@ func (self *testCloudGcpWorld) adapterDevice(t *testing.T, settings *sidecar.Clo
 		HttpClient:    &http.Client{Transport: self.fake.Transport()},
 		MtlsTransport: self.fake.MtlsTransport,
 		RedirectUri:   testCloudGcpRedirectUri,
+		Browser:       browser,
 		Settings:      settings,
 	})
 	if err != nil {
