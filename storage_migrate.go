@@ -1774,7 +1774,10 @@ func (self *storageMigrationRun) steps(ctx context.Context) error {
 	}
 	if !migration.Detected {
 		if self.whole == nil {
-			if err := self.detect(ctx); err != nil {
+			if err := self.detect(ctx); evsReadOvertaken(err) {
+				// a store's other writers overtook every try of a read, which refused nothing: the resume detects again
+				return errors.Join(errStorageMigrateRetryPending, err)
+			} else if err != nil {
 				return err
 			}
 		}
