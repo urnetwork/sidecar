@@ -8,10 +8,25 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"errors"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
+
+// Asks the person at once for the request that their act on an enclave filed. An error is their no: the request is
+// withdrawn on every device and the act ends with it. nil lets the act wait for the request's answer, theirs here or
+// another device's.
+type EnclaveAsk func(ctx context.Context, approvalId Id, requestSha256 string) error
+
+// The context's key of an EnclaveAsk.
+type enclaveAskContextKey struct{}
+
+// Gives ask to a person's act on an enclave, for a screen that asks them itself. The request then lives no longer than
+// the act: where ctx ends first it is withdrawn too, so that no later answer is asked for on the act's account.
+func WithEnclaveAsk(ctx context.Context, ask EnclaveAsk) context.Context {
+	return context.WithValue(ctx, enclaveAskContextKey{}, ask)
+}
 
 // One authenticated decision, with no automatic channel or standing
 // substitution. The gate rechecks the complete set before spending it.
@@ -61,9 +76,27 @@ func (self *Sidecar) enclaveDeviceDecision(ctx context.Context, canonical []byte
 	id := request.ApprovalId()
 	enclaveRequestFiled(ctx, id, request.Sha256())
 	self.emitEvent(SidecarEvent{Kind: SidecarEventApprovalPending, ApprovalId: &id})
+	ask, _ := ctx.Value(enclaveAskContextKey{}).(EnclaveAsk)
+	if runId != nil || agentId != nil {
+		// an agent's release is no act of a person's that a page shows
+		ask = nil
+	}
+	var asked chan error
+	if ask != nil {
+		asked = make(chan error, 1)
+		go func() {
+			asked <- ask(ctx, id, request.Sha256Hex())
+		}()
+	}
+	left := func(err error) error {
+		if ask == nil {
+			return err
+		}
+		return errors.Join(err, self.withdrawEnclaveRequest(id))
+	}
 	for {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return nil, left(err)
 		}
 		status, err := gate.inbox.freshStatus(ctx, id)
 		if err != nil {
@@ -95,7 +128,12 @@ func (self *Sidecar) enclaveDeviceDecision(ctx context.Context, canonical []byte
 			}
 			select {
 			case <-ctx.Done():
-				return nil, ctx.Err()
+				return nil, left(ctx.Err())
+			case err := <-asked:
+				asked = nil
+				if err != nil {
+					return nil, left(err)
+				}
 			case <-changed:
 			case <-gate.args.Clock.After(wait):
 			}
