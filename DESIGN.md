@@ -21301,7 +21301,14 @@ withdrawn   the requester's own cancel (built, not joined yet, 2026-12-24). When
             for requests in the member's own vault that the call's device, run and agent made
             (DESIGN-COMPUTE.md §36.13). A cancel in the log before the requester took up a decision wins over
             it. Where a program, a parent agent or a deadline did it, the request is retired on the requester
-            alone (QD-2017)
+            alone (QD-2017), and no cancel is signed
+retired     a request so retired that no decision had answered (built, not joined yet, 2026-12-26): the requester
+            files one approval_use entry with state 4, retired, and no use, in the request's log by the request's
+            own route, trying again until the log took it. It counts only by the device that asked, for that very
+            request. The request stays in every approver's list until it runs out, marked as no longer waited
+            for: an approval would do nothing, so the approver's device signs none and says so, and a denial is
+            signed as for any other. One approved before stands as it was approved. A reader that doesn't know
+            the state counts no use from it
 expiry      a local use is reserved until not_after and completes until not_after + 10 min; a server-gated
             use is reserved until not_after - 60 s, a first presentation past not_after (server time) is
             refused, and a replay gets its stored result while the row lasts; past these, a retry only reconciles
