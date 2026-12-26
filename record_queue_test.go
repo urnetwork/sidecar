@@ -249,6 +249,46 @@ func TestRecordQueueRebuildKeepsPositionAndBatch(t *testing.T) {
 	}
 }
 
+// A push of bodies alone that was refused goes again under a new id, with the same bodies, still with no slot, and reads
+// back after a restart.
+func TestRecordQueueRebuildsAPushOfBodiesAlone(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	record := queuedRecordDepositor(t, writer, testRecordStore(t))
+	recordWriter := record.writer
+	path, err := RecordBodyPath(7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, plan, err := recordWriter.newPlan(t.Context(), recordWriter.auth(), writer.world.repoId)
+	if err != nil || plan.Order == nil {
+		t.Fatalf("a plan with no place in the queue: %+v, %v", plan, err)
+	}
+	plan.Bodies = []*recordPlanBody{{Seq: 9, Counter: 7, Path: path}}
+	if err := recordWriter.installPlan(plan); err != nil {
+		t.Fatal(err)
+	}
+	queue := writer.test.client.writeQueue()
+	entry, err := queue.admitRecord(recordWriter, plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry.Record.Rebuild, entry.Record.Recount = &plan.PushId, true
+	replacement, err := queue.rebuildRecord(ctx, recordWriter, entry, plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept, err := recordWriter.readPlans()
+	if err != nil || len(kept) != 1 {
+		t.Fatalf("the plan does not read back: %d, %v", len(kept), err)
+	}
+	for _, got := range []*recordPushPlan{replacement, kept[0]} {
+		if got.PushId == plan.PushId || got.SlotId != (Id{}) || len(got.Entries) != 0 || len(got.Bodies) != 1 || *got.Bodies[0] != *plan.Bodies[0] ||
+			got.Order == nil || got.Order.QueueId != plan.Order.QueueId {
+			t.Fatalf("the rebuilt push %+v of %+v", got, plan)
+		}
+	}
+}
+
 func TestRecordQueueKeepsRequiredReceiptsAndApprovalNoticesDirect(t *testing.T) {
 	writer := newEvsQueueTestWriter(t)
 	record := queuedRecordDepositor(t, writer, testRecordStore(t))

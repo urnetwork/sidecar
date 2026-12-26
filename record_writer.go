@@ -1683,6 +1683,21 @@ func (self *recordWriter) load() error {
 	if err != nil {
 		return err
 	}
+	// a log may hold bodies with no entry left to push
+	heldLogIds, err := self.chain.logIdsUnder(recordHeldBodyDirectory)
+	if err != nil {
+		return err
+	}
+	// a push of bodies alone names no journaled entry: that it committed shows by a document it no longer has
+	bodiesTaken := map[Id]bool{}
+	for _, plan := range plans {
+		if 0 < len(plan.Entries) {
+			continue
+		}
+		if bodiesTaken[plan.LogId], err = self.bodiesTaken(plan); err != nil {
+			return err
+		}
+	}
 	pendingLogEntries := map[Id][]*RecordSealedEntry{}
 	for _, logId := range logIds {
 		pending, err := self.chain.Pending(logId)
@@ -1722,7 +1737,7 @@ func (self *recordWriter) load() error {
 		for _, entry := range pendingLogEntries[plan.LogId] {
 			delete(missing, entry.Seq)
 		}
-		if len(missing) != 0 {
+		if len(missing) != 0 || bodiesTaken[plan.LogId] {
 			binding, ok := self.boundStreams().(recordQueueBinding)
 			if !ok {
 				return ErrRecordStreamsUnavailable
@@ -1760,9 +1775,12 @@ func (self *recordWriter) load() error {
 				queue.firstRidingMillis = self.clock.Now().UnixMilli()
 			}
 		}
+		for _, logId := range heldLogIds {
+			self.queueWithLock(logId).bodiesHeld = true
+		}
 		for _, plan := range plans {
 			queue := self.queueWithLock(plan.LogId)
-			if !queue.adoptPlanWithLock(plan) {
+			if bodiesTaken[plan.LogId] || !queue.adoptPlanWithLock(plan) {
 				// a plan naming a seq no longer journaled committed before the kill
 				committedPlans = append(committedPlans, plan)
 			}

@@ -610,7 +610,7 @@ func (self *RecordEvsStreams) post(ctx context.Context, repoId Id, route string,
 
 // Commits push to this sidecar's own stream of repoId: see the file header's stream, rows, journal and pin rows.
 func (self *RecordEvsStreams) Append(ctx context.Context, repoId Id, push *RecordStreamPush) (*RecordStreamCommit, error) {
-	if push == nil || len(push.Entries) == 0 || push.AuthPin == nil {
+	if push == nil || push.AuthPin == nil || !push.Carries() {
 		return nil, fmt.Errorf("%w: a stream push of no entry or pin", ErrRecordDraftInvalid)
 	}
 	if push.WriterSidecarId != self.sidecarId() {
@@ -623,8 +623,10 @@ func (self *RecordEvsStreams) Append(ctx context.Context, repoId Id, push *Recor
 // Commits push to refName, an owned ref of this sidecar's, under its push id. mergeId, nil for a record stream, tells a
 // merge stream's push from another of the same content.
 func (self *RecordEvsStreams) appendTo(ctx context.Context, repoId Id, refName []byte, mergeId *Id, push *RecordStreamPush) (*RecordStreamCommit, error) {
-	if err := checkRecordSlotRows(push.SlotRows); err != nil {
-		return nil, err
+	if 0 < len(push.Entries) {
+		if err := checkRecordSlotRows(push.SlotRows); err != nil {
+			return nil, err
+		}
 	}
 	for _, entry := range push.Entries {
 		if entry == nil || entry.Entry == nil {
@@ -671,14 +673,12 @@ func (self *RecordEvsStreams) appendTo(ctx context.Context, repoId Id, refName [
 			}
 			files = append(files, &EvsStreamFile{Path: body.Path, Content: NewBlobReader(body.Body), Size: body.Body.Size()})
 		}
-		built, err := repo.BuildStreamPush(ctx, &EvsStreamPushArgs{
-			RefName:  refName,
-			PushId:   push.PushId,
-			SlotId:   push.SlotId,
-			SlotKeys: func(fek *EvsFekKey) ([]*protocol.EvsSlotKey, error) { return wrapRecordSlotRows(fek, push.SlotRows) },
-			Files:    files,
-			AuthPin:  push.AuthPin,
-		})
+		args := &EvsStreamPushArgs{RefName: refName, PushId: push.PushId, Files: files, AuthPin: push.AuthPin}
+		if 0 < len(push.Entries) {
+			args.SlotId = push.SlotId
+			args.SlotKeys = func(fek *EvsFekKey) ([]*protocol.EvsSlotKey, error) { return wrapRecordSlotRows(fek, push.SlotRows) }
+		}
+		built, err := repo.BuildStreamPush(ctx, args)
 		if err != nil {
 			return nil, recordEvsRefusal(err)
 		}
