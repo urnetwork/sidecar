@@ -107,6 +107,9 @@ func (self *harnessThreadReceiver) current(ctx context.Context, agent *harnessAg
 	if !sshAgentManagement(self.link) || !self.server.mayListAgents(ctx, self.link, self.peer) {
 		return false
 	}
+	if _, ok := sshRequestedAgent(self.link, row.Id, true); !ok {
+		return false
+	}
 	active, ok := self.server.harness.agentOf(row.Id)
 	if !ok || active != agent {
 		return false

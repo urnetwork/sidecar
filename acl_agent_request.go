@@ -99,3 +99,35 @@ func (self *AclState) requestedAgentGrant(source, destination AclSubject, agentI
 	}
 	return grants[0]
 }
+
+// Stands where a grant's id does for a device that was given agents one by one, each under a grant of its own. No grant
+// has it for an id, which is longer.
+var aclGrantsOfSingleAgents = []byte("agents")
+
+// By what source may manage agents on destination: the id of a grant of them all, else aclGrantsOfSingleAgents where one
+// of a single agent stands, else nil. With prior, that answer alone while it holds, so that a live link never passes from
+// one to the other.
+func (self *AclState) requestedManagement(source, destination AclSubject, now time.Time, prior []byte) []byte {
+	if !bytes.Equal(prior, aclGrantsOfSingleAgents) {
+		if grantId := self.requestedHarnessGrant(source, destination, now, prior); grantId != nil || len(prior) != 0 {
+			return grantId
+		}
+	}
+	if len(self.requestedAgentGrants(source, destination, now)) == 0 {
+		return nil
+	}
+	return aclGrantsOfSingleAgents
+}
+
+// The grant that keeps the way from source to destination open: one of every agent there, else the one of a single agent
+// that ends last. What the way may be used for is asked at each use.
+func (self *AclState) requestedReach(source, destination AclSubject, now time.Time) []byte {
+	if grantId := self.requestedHarnessGrant(source, destination, now, nil); grantId != nil {
+		return grantId
+	}
+	grants := self.requestedAgentGrants(source, destination, now)
+	if len(grants) == 0 {
+		return nil
+	}
+	return slices.MaxFunc(grants, func(a, b *aclAgentGrant) int { return cmp.Compare(a.expiresMs, b.expiresMs) }).grantId
+}

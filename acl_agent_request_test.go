@@ -238,21 +238,36 @@ func TestAgentRequestSaysWhatItGives(t *testing.T) {
 // implements the feature.
 func newTestAgentRequestNet(t *testing.T, on bool) *testEnclaveNet {
 	t.Helper()
-	saved := authFeatureRegistrations
-	t.Cleanup(func() { authFeatureRegistrations = saved })
-	authFeatureRegistrations = slices.Clone(saved)
-	registerAuthFeature(AuthFeatureAgentRequests, nil)
+	testAgentRequestsImplemented(t)
 	net := newTestEnclaveNet(t)
 	if on {
-		net.source.settings[[sha256.Size]byte(testConfigHeadSha256(3))] = &protocol.ServiceSettings{AuthFeatures: uint32(AuthFeatureEnclaves | AuthFeatureAgentRequests)}
-		if verdict := net.fold(net.owner, net.n, 3); !verdict.Accepted() {
-			t.Fatalf("the base that turns it on: %v", verdict.Refusal)
-		}
+		testAgentRequestsOn(t, net)
 	}
 	if net.log.State().AuthFeatureOn(AuthFeatureAgentRequests) != on {
 		t.Fatalf("the feature is on: %v", !on)
 	}
 	return net
+}
+
+// A build that implements the feature, until the test ends.
+func testAgentRequestsImplemented(t *testing.T) {
+	if AuthFeaturesImplemented()&AuthFeatureAgentRequests != 0 {
+		// an earlier round of the same test
+		return
+	}
+	saved := authFeatureRegistrations
+	t.Cleanup(func() { authFeatureRegistrations = saved })
+	authFeatureRegistrations = slices.Clone(saved)
+	registerAuthFeature(AuthFeatureAgentRequests, nil)
+}
+
+// The base of net's owner that turns the feature on, its second.
+func testAgentRequestsOn(t *testing.T, net *testEnclaveNet) {
+	t.Helper()
+	net.source.settings[[sha256.Size]byte(testConfigHeadSha256(3))] = &protocol.ServiceSettings{AuthFeatures: uint32(AuthFeatureEnclaves | AuthFeatureAgentRequests)}
+	if verdict := net.fold(net.owner, net.n, 3); !verdict.Accepted() {
+		t.Fatalf("the base that turns it on: %v", verdict.Refusal)
+	}
 }
 
 // The owner's device asks, for one agent on the member's device, under request.
@@ -386,6 +401,13 @@ func TestAgentRequestReachesOneAgent(t *testing.T) {
 	}
 	if acl.requestedHarnessGrant(from, to, at, nil) != nil || acl.requestedHarnessGrant(from, to, at, prompt) != nil {
 		t.Error("a grant of one agent is one of every agent there")
+	}
+	if by := acl.requestedManagement(from, to, at, nil); !bytes.Equal(by, aclGrantsOfSingleAgents) || !bytes.Equal(acl.requestedManagement(from, to, at, by), by) ||
+		acl.requestedManagement(from, to, at, prompt) != nil || acl.requestedManagement(from, to, time.UnixMilli(endMs+1), by) != nil {
+		t.Error("agents given one by one keep a link in another way")
+	}
+	if !bytes.Equal(acl.requestedReach(from, to, at), look) || acl.requestedReach(to, from, at) != nil {
+		t.Error("the way stays open for another grant than the last to end")
 	}
 	denied := from
 	denied.Deny = AclReasonAbuseHalt
