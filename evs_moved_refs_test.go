@@ -16,22 +16,6 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// A network's log years after a move: the pin of what the move's device signed is in at's hands, and the merge entry stands.
-type evsMovedEntryConfig struct {
-	*evsTestConfig
-	entry *ConfigHostedMerge
-	at    func(pin *bridge.AuthPin) (GkmAuthView, error)
-}
-
-func (self *evsMovedEntryConfig) At(pin *bridge.AuthPin) (GkmAuthView, error) { return self.at(pin) }
-
-func (self *evsMovedEntryConfig) HostedStoreMergeOf(sourceGenesisSha256 [sha256.Size]byte) (ConfigHostedMerge, bool) {
-	if self.entry == nil || self.entry.SourceGenesisSha256 != sourceGenesisSha256 {
-		return ConfigHostedMerge{}, false
-	}
-	return *self.entry, true
-}
-
 // The fold that evs makes and the tree that the mover makes give one root, and each ref's proof reaches it from that ref at
 // that head alone.
 func TestEvsMovedRefsProveThemselvesOneByOne(t *testing.T) {
