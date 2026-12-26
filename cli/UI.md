@@ -369,14 +369,26 @@ ur memory (on | off) [--network=<net>]         whether agents may write new ones
 ## ur account (DESIGN-UI.md D-UI-141; owner decision 1430)
 
 ```
-ur account                                     the ur.io pages for the rest of the account
+ur account                                     what there is, a command for each, and ur.io's page for the profile
 ur account name [<name>]                       the account's name, or a new one after a yes on /dev/tty
 ur account delete                              the account goes for good
+ur account sessions                            where the account is signed in, but for this command's own sign-in
+ur account sessions end (<session_id> | --others)
+                                               one signed out, or all but hosted proxies and this computer
+ur account api-keys                            the keys of the person's own programs
+ur account api-keys create <name> [--expires=<duration>]
+ur account api-keys delete <key_id>
+ur account apps                                the sites and applications that the account signs in to
+ur account apps end <app> [--payment]          a site forgotten, or its payment alone ended; or an application's access
 ```
 
-- `ur account` prints addresses and opens nothing: profile, sessions, API keys and the sites that charge you.
-- The server takes a change of the name and the deletion only from a person's own sign-in. `ur` asks for it on /dev/tty,
-  for that one command: an email address or phone number and its password, with the code the server sends where it wants
+- `sessions`, `api-keys` and `apps` take `--network=<net>`: another network that the account signs in to, a Team by its
+  name. Both sign-ins end with the command.
+- Each change is asked on /dev/tty after the apps' own words for what it does. A new key is shown once, on the terminal
+  alone, never on stdout.
+- `end --others` names this computer's own session, so `ur` here stays signed in. Where the daemon can't name it, the
+  question says that `ur` here may be signed out too.
+- The server takes all of this only from a person's own sign-in. `ur` asks for it on /dev/tty, for that one command: an email address or phone number and its password, with the code the server sends where it wants
   one; or, after Enter alone, a sign-in code from an app or ur.io, for who signs in with Google, Apple or a wallet, or a
   seed phrase. What is typed is sent to the api alone, kept in memory alone, and the session ends with the command.
   `UR_API_URL` changes nothing here. An agent's program is refused before anything is asked, and there is no `--yes`.
@@ -865,16 +877,35 @@ ur import pull <import> [--branch=<branch>] [--json] [--network=<net>]
   first shows the whole request: where it goes, its title, text, commits and files.
 - A raise that waits for approval changes nothing yet. The same command raises the limit once it is approved.
 
-## ur team leave (§7.5; owner decisions 1431, 1435)
+## ur admin auth-keys (§7.8; owner decision 1430)
+
+```text
+ur admin auth-keys [list] [--network=<net>]
+                                        the keys that bring devices in: every one for an Owner or Admin, else one's own
+ur admin auth-keys create [--expires=<duration>] [--uses=<uses>] [--ephemeral] [--network=<net>]
+                                        a key for `ur connect --token`: a day and one device, unless it says more
+ur admin auth-keys revoke <auth_key_id> [--network=<net>]
+```
+
+- The person signs in on /dev/tty as for `ur account`, since the server lets the one-command admin token make a key and
+  neither list nor end one.
+- `create` says who can use the key and until when, and asks. The key is shown once, on the terminal alone. A device that
+  it brings in still waits for approval. `revoke` ends a key; the devices that it brought in stay.
+
+## ur team leave and ur team delete (§7.5; owner decisions 1430, 1431, 1435)
 
 ```text
 ur team leave <team> [--network=<net>] [--device]
+ur team delete <team>
 ```
 
 - `<team>` is the Team's exact name. The person reads on /dev/tty what ends and what stays, says yes, and agrees once more
   in the browser, or with `--device` by its code. Every role may leave; the server refuses the last Owner, and an Owner or
   Admin without whom too few are left to sign.
 - `ur` says neither that keys changed nor that files are gone: an admin's device confirms the end later.
+- `delete` is an Owner's alone. They sign in on /dev/tty, read what the apps say, and type the Team's name; there is no
+  `--yes`. Once the server said that the Team is gone, this computer erases what it keeps of it. A subscription in the App
+  Store has to be cancelled first, which the server says.
 
 ## ur admin domain-mail (§15.9.1, §12.8; owner decision 1430)
 

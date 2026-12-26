@@ -31,9 +31,14 @@ const urTeamStillIn = "nothing changed, you are still in the Team"
 func init() {
 	registerUrCommand(&urCommand{
 		name:    "team",
-		usage:   "  ur team leave <team> [--network=<net>] [--device]",
-		summary: "leave a Team",
-		run:     runUrTeamLeave,
+		usage:   "  ur team leave <team> [--network=<net>] [--device]\n  ur team delete <team>",
+		summary: "leave a Team, or delete it",
+		run: func(ctx context.Context, cli *urCli, options docopt.Opts) error {
+			if urOptionBool(options, "delete") {
+				return runUrTeamDelete(ctx, cli, urOptionString(options, "<team>"))
+			}
+			return runUrTeamLeave(ctx, cli, options)
+		},
 	})
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urTeamOwnMethods)
 }
@@ -42,11 +47,14 @@ type urTeamOwnParams struct {
 	Network string `json:"network,omitempty"`
 }
 
-// This computer's own place in a network: ids alone. The daemon refuses it to an agent's shell, since leaving is the
-// person's own act.
+// This computer's own place in a network: ids alone. The daemon refuses it to an agent's shell, since leaving and ending
+// a session are the person's own acts.
 type urTeamOwnReply struct {
 	NetworkId sidecar.Id `json:"network_id"`
-	MemberId  sidecar.Id `json:"member_id"`
+	// nil where this computer is no member's yet
+	MemberId *sidecar.Id `json:"member_id,omitempty"`
+	// the session that this computer works by, nil where its sign-in names none (cmd_account_sessions.go)
+	SessionId *sidecar.Id `json:"session_id,omitempty"`
 }
 
 func urTeamOwnMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
@@ -60,11 +68,14 @@ func urTeamOwnMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			if call.Sidecar == nil {
 				return nil, sidecar.ErrSidecarActNoAuthority
 			}
-			memberId, ok := call.Sidecar.OwnMemberId()
-			if !ok {
-				return nil, errors.New("this computer is no member's yet, so ur can't tell whose place in the Team would end")
+			own := &urTeamOwnReply{NetworkId: call.NetworkId}
+			if memberId, ok := call.Sidecar.OwnMemberId(); ok {
+				own.MemberId = &memberId
 			}
-			return &urTeamOwnReply{NetworkId: call.NetworkId, MemberId: memberId}, nil
+			if sessionId, ok := call.Sidecar.OwnSessionId(); ok {
+				own.SessionId = &sessionId
+			}
+			return own, nil
 		},
 	}}
 }
@@ -90,6 +101,9 @@ func runUrTeamLeave(ctx context.Context, cli *urCli, options docopt.Opts) error 
 	if err := cli.callDaemon(ctx, urMethodTeamOwn, &urTeamOwnParams{Network: urOptionString(options, "--network")}, false, own); err != nil {
 		return err
 	}
+	if own.MemberId == nil {
+		return errors.New("this computer is no member's yet, so ur can't tell whose place in the Team would end")
+	}
 	tty, err := cli.openTty()
 	if err != nil {
 		return fmt.Errorf("%w: %w", errUrNoTty, err)
@@ -110,7 +124,7 @@ func runUrTeamLeave(ctx context.Context, cli *urCli, options docopt.Opts) error 
 		cli.printf("%s\n", urTeamStillIn)
 		return nil
 	}
-	command, err := urAdminCommand(http.MethodPost, "/network/member-leave", &urTeamLeaveArgs{NetworkId: own.NetworkId, NetworkName: name, MemberId: own.MemberId})
+	command, err := urAdminCommand(http.MethodPost, "/network/member-leave", &urTeamLeaveArgs{NetworkId: own.NetworkId, NetworkName: name, MemberId: *own.MemberId})
 	if err != nil {
 		return err
 	}

@@ -8,8 +8,8 @@ import (
 	"testing"
 )
 
-// ur account names a page of the site for each act that only ur.io takes, and ur's own command for the two that it does
-// itself since owner decision 1430. It needs no daemon and starts none.
+// ur account names a page of the site for what only ur.io shows, and ur's own command for each act that it does itself since
+// owner decision 1430. It needs no daemon and starts none.
 func TestUrAccountNamesThePages(t *testing.T) {
 	cli, stdout, stderr := newTestUrCli(filepath.Join(shortTestDirectory(t), "none.sock"))
 	cli.spawnDaemon = func(args []string) error {
@@ -33,10 +33,10 @@ func TestUrAccountNamesThePages(t *testing.T) {
 		}
 		pages = append(pages, strings.TrimPrefix(page.Path, "/app/account/"))
 	}
-	if want := []string{"profile", "sessions", "api-keys", "connected-apps"}; !slices.Equal(pages, want) {
+	if want := []string{"profile"}; !slices.Equal(pages, want) {
 		t.Errorf("ur account names %q, want %q", pages, want)
 	}
-	if want := []string{"ur account name", "ur account delete"}; !slices.Equal(commands, want) {
+	if want := []string{"ur account name", "ur account sessions", "ur account api-keys", "ur account apps", "ur account delete"}; !slices.Equal(commands, want) {
 		t.Errorf("ur account names the commands %q, want %q", commands, want)
 	}
 }

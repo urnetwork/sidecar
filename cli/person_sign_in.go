@@ -272,6 +272,76 @@ func (self *urPersonSignIn) take(byJwt string) error {
 	return nil
 }
 
+// Goes on in the network called name, one that the person's own account signs in to, with a sign-in there; the one before
+// ends. "" and the sign-in's own network change nothing.
+func (self *urPersonSignIn) goTo(ctx context.Context, cli *urCli, name string) error {
+	if name == "" || name == self.networkName || name == self.networkId.String() {
+		return nil
+	}
+	list := &struct {
+		Networks []*struct {
+			NetworkId   sidecar.Id `json:"network_id"`
+			NetworkName string     `json:"network_name"`
+		} `json:"networks"`
+	}{}
+	if err := self.send(ctx, http.MethodGet, "/account/networks", nil, list); err != nil {
+		return err
+	}
+	for _, network := range list.Networks {
+		if network == nil || network.NetworkName != name && network.NetworkId.String() != name {
+			continue
+		}
+		answer := &struct {
+			ByJwt string           `json:"by_jwt"`
+			Error *urPersonRefusal `json:"error"`
+		}{}
+		if err := self.send(ctx, http.MethodPost, "/auth/network-switch", map[string]any{"network_id": network.NetworkId}, answer); err != nil {
+			return err
+		}
+		if answer.Error != nil {
+			return errors.New(answer.Error.line())
+		}
+		before := *self
+		if err := self.take(answer.ByJwt); err != nil {
+			return err
+		}
+		before.close(ctx, cli)
+		if self.networkId != network.NetworkId {
+			return errors.New("the server signed in to another network than the one asked for: nothing changed")
+		}
+		return nil
+	}
+	return fmt.Errorf("your account has no network called %s", sidecar.HarnessSanitizeLine(name))
+}
+
+// Asks a yes or no on the terminal after lines, what the person has to know first. A no says that nothing changed.
+func (self *urPersonSignIn) confirm(cli *urCli, question string, lines ...string) (bool, error) {
+	tty, err := cli.openTty()
+	if err != nil {
+		return false, fmt.Errorf("%w: %w", errUrNoTty, err)
+	}
+	for _, line := range lines {
+		fmt.Fprintf(tty, "%s\n", line)
+	}
+	tty.Close()
+	confirmed, err := confirmOnTty(cli, question)
+	if err == nil && !confirmed {
+		cli.printf("nothing changed\n")
+	}
+	return confirmed && err == nil, err
+}
+
+// Shows a secret once, on the person's terminal alone: never on stdout, which a program may keep.
+func (self *urPersonSignIn) showOnce(cli *urCli, what string, secret string) error {
+	tty, err := cli.openTty()
+	if err != nil {
+		return fmt.Errorf("%w: %w", errUrNoTty, err)
+	}
+	defer tty.Close()
+	_, err = fmt.Fprintf(tty, "%s\n%s\n", what, sidecar.HarnessSanitizeLine(secret))
+	return err
+}
+
 // One call of the api as the person, whose answer goes to out. An answer that says no is an error with the server's
 // words; one that needs a more recent sign-in says so.
 func (self *urPersonSignIn) send(ctx context.Context, method string, path string, body any, out any) error {

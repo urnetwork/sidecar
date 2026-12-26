@@ -282,10 +282,19 @@ func runUrAccountDelete(ctx context.Context, cli *urCli) error {
 	if deletedNetworkId == nil && person.memberId == nil {
 		deletedNetworkId = &person.networkId
 	}
-	if deletedNetworkId == nil || !slices.Contains(urNetworkIdsHere(ctx, cli), *deletedNetworkId) {
+	if deletedNetworkId == nil {
 		return nil
 	}
-	params := &urEraseParams{Network: deletedNetworkId.String(), DeletedNetworkId: deletedNetworkId, ByJwt: byJwt}
+	return eraseUrDeletedNetwork(ctx, cli, *deletedNetworkId, byJwt)
+}
+
+// Erases what this computer keeps of a network that the server just deleted, as the sign-in byJwt that deleted it. A
+// computer that keeps nothing of it does nothing.
+func eraseUrDeletedNetwork(ctx context.Context, cli *urCli, networkId sidecar.Id, byJwt string) error {
+	if !slices.Contains(urNetworkIdsHere(ctx, cli), networkId) {
+		return nil
+	}
+	params := &urEraseParams{Network: networkId.String(), DeletedNetworkId: &networkId, ByJwt: byJwt}
 	if err := cli.callDaemon(ctx, urMethodErase, params, true, nil); err != nil {
 		return fmt.Errorf("what this computer keeps of the network is still here: run ur erase. %w", err)
 	}

@@ -42,7 +42,7 @@ func TestUrTeamLeave(t *testing.T) {
 		}
 		t.Cleanup(func() { urAdminRunCommand = previous })
 		cli, stdout, stderr := startTestUrSocketCli(t, &sidecar.DaemonMethod{Name: urMethodTeamOwn, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
-			return &urTeamOwnReply{NetworkId: networkId, MemberId: memberId}, nil
+			return &urTeamOwnReply{NetworkId: networkId, MemberId: &memberId}, nil
 		}})
 		tty := &testTty{lines: []string{test.yes}}
 		cli.openTty = func() (urTty, error) { return tty, nil }
@@ -71,8 +71,9 @@ func TestUrTeamLeaveNeedsAMemberAndATerminal(t *testing.T) {
 	if exit := testUrRun(cli, "team", "leave", "acme"); exit != urExitFailed || len(*runs) != 0 || !strings.Contains(stderr.String(), "is no member's yet") {
 		t.Errorf("a computer that isn't in: exit %d, %d commands: %q %q", exit, len(*runs), stdout, stderr)
 	}
+	memberId := sidecar.NewId()
 	cli, _, stderr = startTestUrSocketCli(t, &sidecar.DaemonMethod{Name: urMethodTeamOwn, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
-		return &urTeamOwnReply{NetworkId: networkId, MemberId: sidecar.NewId()}, nil
+		return &urTeamOwnReply{NetworkId: networkId, MemberId: &memberId}, nil
 	}})
 	if exit := testUrRun(cli, "team", "leave", "acme"); exit != urExitFailed || len(*runs) != 0 {
 		t.Errorf("no terminal: exit %d, %d commands: %q", exit, len(*runs), stderr)
