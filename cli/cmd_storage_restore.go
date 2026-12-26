@@ -308,7 +308,7 @@ func (self *urStorageRestore) restore(ctx context.Context, dir string) error {
 	if export == nil {
 		return urStorageRestoreError(sidecar.DaemonStorageRestoreUnchecked)
 	}
-	self.cli.printf("This export was made on %s. Everything newer will be gone.\n", urStorageRestoreTime(export.TimeMs))
+	self.cli.printf("This export was made on %s. Everything newer will be gone. What was erased since then comes back.\n", urStorageRestoreTime(export.TimeMs))
 	self.cli.printf("It holds %s.\n", urStorageSizeText(export.ByteCount))
 	self.cli.printf("Devices in this export:\n")
 	for _, device := range export.Devices {
