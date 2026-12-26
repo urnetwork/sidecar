@@ -2,13 +2,20 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"net/http"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol/bridge"
+	"github.com/urnetwork/sidecar/sidecartest"
 )
 
 // A daemon answering the mount methods for one directory's repo, keeping what each call asked.
@@ -213,6 +220,82 @@ func TestUrConfirmedCommandsHaveAStatementPoster(t *testing.T) {
 	}
 	if _, err := urConfirmedStatements(&urDaemonNetwork{}, ""); err == nil {
 		t.Fatal("a daemon that hosts no network answered a poster")
+	}
+}
+
+// A target whose files client holds no poster, as the daemon's, and whose confirmed commands file through the person's.
+type testUrStatementTarget struct {
+	urDaemonTarget
+	client *sidecar.EvsClient
+	filed  []bridge.SignedType
+	stop   error
+}
+
+func (self *testUrStatementTarget) evsClientOf(network string) (*sidecar.EvsClient, error) {
+	return self.client, nil
+}
+
+func (self *testUrStatementTarget) confirmedStatements(network string) (sidecar.EvsFileStatementFunction, error) {
+	return func(ctx context.Context, signedType bridge.SignedType, body proto.Message) error {
+		self.filed = append(self.filed, signedType)
+		return self.stop
+	}, nil
+}
+
+// A store that no call may reach.
+type testUrNoStore struct{}
+
+func (testUrNoStore) RoundTrip(request *http.Request) (*http.Response, error) {
+	return nil, errors.New("no store in this test")
+}
+
+// Each command a person confirms hands its yes to what it does: a repo made for a mount, one deleted and one restored.
+func TestUrConfirmedCommandsFileThroughThePersonsPoster(t *testing.T) {
+	client, err := sidecar.NewEvsClient(&sidecar.EvsClientArgs{
+		NetworkId:    sidecar.NewId(),
+		EvsUrl:       "https://evs.example",
+		Transport:    testUrNoStore{},
+		ServiceToken: func(ctx context.Context, resource string, scopes []string) (string, error) { return "token", nil },
+		Sign: func(purpose string, signedType bridge.SignedType, body []byte, agentId *sidecar.Id) (*bridge.Signed, error) {
+			return nil, errors.New("no signer in this test")
+		},
+		Identity: func() *sidecar.SidecarIdentity { return &sidecar.SidecarIdentity{} },
+		Gkm:      &testUrGkmClient{},
+		Store:    sidecartest.NewFakeStore().Root(),
+		Log:      sidecar.NewNoopLogger(),
+		Settings: sidecar.DefaultEvsSettings(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(client.Close)
+	target := &testUrStatementTarget{client: client, stop: errors.New("the person's poster was asked")}
+	run := func(methods []*sidecar.DaemonMethod, name string, params any) error {
+		t.Helper()
+		index := slices.IndexFunc(methods, func(method *sidecar.DaemonMethod) bool { return method.Name == name })
+		if index < 0 {
+			t.Fatalf("no method %s", name)
+		}
+		encoded, err := json.Marshal(params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = methods[index].Handler(t.Context(), &sidecar.DaemonCall{Params: encoded, Confirmed: true})
+		return err
+	}
+	if err := run(urMountMethods(target), urMethodMountCreate, &urMountRepoParams{Dir: filepath.Join(t.TempDir(), "notes")}); !errors.Is(err, target.stop) {
+		t.Errorf("a repo made for a mount: %v", err)
+	}
+	repo := &urEvsRepoParams{RepoId: sidecar.NewId().String()}
+	if err := run(urEvsRepoMethods(target), urMethodEvsDelete, repo); !errors.Is(err, target.stop) {
+		t.Errorf("a repo deleted: %v", err)
+	}
+	if want := []bridge.SignedType{bridge.SignedType_SIGNED_REPO_CREATE, bridge.SignedType_SIGNED_REPO_DELETE}; !slices.Equal(target.filed, want) {
+		t.Errorf("the person's poster was asked for %v, want %v", target.filed, want)
+	}
+	// a restore looks for the deletion to undo in the config, which this client has none of, only once it has a poster
+	if err := run(urEvsRepoMethods(target), urMethodEvsRestore, repo); !errors.Is(err, sidecar.ErrEvsNoConfig) {
+		t.Errorf("a repo restored: %v", err)
 	}
 }
 

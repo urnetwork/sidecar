@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"strings"
 	"testing"
 	"time"
 )
@@ -113,6 +114,26 @@ func TestProgramImportPrivateRead(t *testing.T) {
 		}
 		if _, err := gate.AdmitCall(t.Context(), run.NetworkId, run.RunId, &run.AgentId, "mail_send", []byte(`{}`), true, false); err == nil || len(host.seen) == 0 || host.seen[len(host.seen)-1].Private {
 			t.Fatalf("a send, contained %t: %v, asked %+v", contained, err, host.seen)
+		}
+	}
+}
+
+// The card of a private read says where the person's data goes, which its arguments do not. Another write's says nothing of it.
+func TestProgramImportCardSaysWhereAPrivateReadGoes(t *testing.T) {
+	for _, private := range []bool{false, true} {
+		write := ProgramImportWrite{Execution: ProgramImportExecution{EnclaveId: NewId(), MemberId: NewId(), AgentId: NewId()}, Name: "Stackpack",
+			Operation: "mail_read", Arguments: []byte(`{"id":"202612/1"}`), Private: private}
+		raw, err := programCanonicalJson(write)
+		if err != nil {
+			t.Fatal(err)
+		}
+		card, err := write.card(sha256.Sum256(raw), testServiceSecrets{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := card.Action.GetSend().GetText()
+		if !strings.Contains(text, `{"id":"202612/1"}`) || strings.Contains(text, "your private data. It goes into Stackpack's container") != private {
+			t.Errorf("a read that is private %t shows %q", private, text)
 		}
 	}
 }

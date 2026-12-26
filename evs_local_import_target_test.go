@@ -169,6 +169,25 @@ func TestEvsLocalImportAsksForATargetItsMountHoldsDeleted(t *testing.T) {
 	}
 }
 
+// What a device left behind is not brought again where its store holds it already, though another device put it there
+// while this one was off and its mount holds nothing of the branch yet.
+func TestEvsQueueOfALeftDeviceAsksForABranchItsMountHoldsNothingOf(t *testing.T) {
+	publisher, _ := newEvsTestImporter(t)
+	tip := publisher.commit(map[string]string{"topic.txt": "made while this device was off"})
+	if _, err := publisher.publish("topic", &tip); err != nil {
+		t.Fatal(err)
+	}
+	other := publisher.commit(map[string]string{"topic.txt": "never published"})
+	for _, want := range []struct {
+		tip    EvsGitOid
+		stands bool
+	}{{tip: tip, stands: true}, {tip: other}} {
+		if stands, err := publisher.writer.repo.gitTipStands(t.Context(), []byte("topic"), want.tip); err != nil || stands != want.stands {
+			t.Errorf("topic stands at %v: %t, %v, want %t", want.tip, stands, err, want.stands)
+		}
+	}
+}
+
 // An import that was cut off, and whose target came to keep files, says how it ends, and ends so.
 func TestEvsLocalImportIntoWhatCameToKeepFilesSaysHowItEnds(t *testing.T) {
 	publisher, sync := newEvsTestImporter(t)

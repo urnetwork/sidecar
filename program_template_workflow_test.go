@@ -5,6 +5,7 @@ package sidecar
 
 import (
 	"cmp"
+	"crypto/sha256"
 	"errors"
 	"os"
 	"os/exec"
@@ -229,6 +230,35 @@ jobs:
 	}
 }
 
+// What a repository has is merged into, as its pull request shows: the gate joins the workflow that its changes already run,
+// and a tool's settings file keeps what the team wrote in it.
+func TestProgramTemplatePreviewMergesWhatARepositoryHas(t *testing.T) {
+	const workflow, settings = ".github/workflows/ci.yml", ".config/nextest.toml"
+	standing := &ProgramStanding{program: *DefaultProgramSettings()}
+	files := map[string]string{"Cargo.toml": "[package]\nname = \"engine\"\n", "src/lib.rs": "fn engine() {}\n",
+		settings: "# the team's own\n[profile.default]\nretries = 2\n",
+		workflow: "on: pull_request\njobs:\n  lint:\n    runs-on: ubuntu-latest\n    steps:\n      - run: make lint # quick\n"}
+	preview, err := standing.detectTemplate(&ProgramTemplateRequest{Template: "ci-gate", Repository: "acme/engine"}, releaseTemplate("ci-gate"), &ProgramTemplateRepository{
+		Base: "base", RunnerId: NewId(), Runner: "build1", Zone: "UTC", Model: harnessTestModel, Hosted: true, Actions: true, Files: files,
+		ReleaseTool: func(tool, version string) (ProgramSha256, bool) { return sha256.Sum256([]byte(tool + version)), true }}, "acme/engine", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changes := map[string]ProgramTemplateChange{}
+	for _, change := range preview.Files {
+		changes[change.Path] = change
+	}
+	for path, holds := range map[string][]string{settings: {"# the team's own\n", "retries = 2\n", "flaky-result = \"fail\"\n"}, workflow: {"make lint # quick", templateGateChecks, templateGateName}} {
+		change := changes[path]
+		if change.Action != "merge" || slices.ContainsFunc(holds, func(text string) bool { return !strings.Contains(change.After, text) }) {
+			t.Errorf("%s is to be written as %q: %s", path, change.Action, change.After)
+		}
+	}
+	if own, second := changes[".github/workflows/ur-ci-gate.yml"]; second {
+		t.Errorf("the gate has a workflow of its own beside the repository's: %s", own.After)
+	}
+}
+
 // A phone app reads no workflow, so it refuses the gate for a repository that has
 // one of its own, and offers it where the gate's own file is what a computer
 // writes too.
@@ -310,6 +340,24 @@ exit 10`
 		command.Stdin = strings.NewReader(steps[len(steps)-1].Run)
 		if output, err := command.CombinedOutput(); err != nil {
 			t.Errorf("%s's job is no shell: %v %s", row.Id, err, output)
+		}
+	}
+}
+
+// cargo-mutants marks its survivors itself, and a line keeps one mark however many of them it has, on a pull request and in
+// the whole run (§41.16).
+func TestProgramTemplateCargoMutantsLines(t *testing.T) {
+	job := testTemplateWorkflowJobs(t, templateWorkflow(&ProgramTemplatePreview{Template: "mutation", Checks: []ProgramTemplateCheck{
+		{Tool: "cargo-mutants", Command: []string{"cargo", "mutants"}, Holds: true},
+	}}))["checks"]
+	tools := map[string]string{"git": "exit 0", "cargo": `echo "::warning file=src/lib.rs,line=12,col=5,title=Missed mutant::replace add with 0"
+echo "::warning file=src/lib.rs,line=12,col=9,title=Missed mutant::replace + with -"
+echo "::warning file=src/lib.rs,line=30,col=9,title=Missed mutant::replace < with <="
+exit 2`}
+	for _, env := range [][]string{{"GITHUB_BASE_REF=main"}, nil} {
+		output, passed := testTemplateStep(t, job, env, tools)
+		if passed || strings.Count(output, "::warning file=") != 2 || !strings.Contains(output, "line=12,col=5,") || !strings.Contains(output, "line=30,") {
+			t.Errorf("under %q: passed %v with %s", env, passed, output)
 		}
 	}
 }

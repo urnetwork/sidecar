@@ -479,6 +479,21 @@ func TestEvsMovedHistoryPinnedInTheSourceLogReads(t *testing.T) {
 		if err := evsDropSignedBy(verifier, statement, world.repoId, false); err != nil {
 			t.Errorf("a DROP of the source's log: %v", err)
 		}
+		importBody, err := proto.Marshal(&protocol.EvsImport{RepoId: world.repoId.Bytes(), RefId: world.refId.Bytes()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		signedImport, err := source.sign(evsImportPurpose, bridge.SignedType_SIGNED_EVS_IMPORT, importBody, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		signedImportBytes, err := proto.Marshal(signedImport)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if evsImport, err := verifier.verifyImport(signedImportBytes, world.repoId, statement); err != nil || !bytes.Equal(evsImport.GetRepoId(), world.repoId.Bytes()) {
+			t.Errorf("a push's import of the source's log, its signer admitted here %t: %v, %v", admitted, evsImport, err)
+		}
 
 		// above the boundary a pin off this chain is a fork
 		evsMovedTestDestinationWriter(world)
@@ -1200,4 +1215,71 @@ func TestEvsMovedFoldRefusesExcessStatementObjects(t *testing.T) {
 	if !errors.Is(err, ErrEvsReplyInvalid) {
 		t.Fatalf("a page with excess statement objects: %v", err)
 	}
+}
+
+// Four readers take a statement of the ref's log beside its walk: a DROP on its approval card, the time of the oldest
+// version a mirror lacks, the devices that had read a version, and the pushes that changed a name. Each places it at or
+// below the ref's EvsMoved, where this store admits none of the source's signers.
+func TestEvsMovedStatementsReadBesideTheWalkStand(t *testing.T) {
+	ctx := t.Context()
+	world := newEvsTestDroppedWorld(t)
+	source := world.signer.sidecarId
+	world.push(&evsTestChange{path: "a.txt", content: []byte("1")})
+	version, _ := world.drop("a.txt", "what stays")
+	world.push(&evsTestChange{path: "b.txt", content: []byte("2")})
+	headVersion, _ := world.head()
+	admin := evsMovedTestAdmin(world)
+	evsMovedTestUnadmit(world)
+	reader := world.reader(t, evsTestId("reader"))
+	evsMovedTestAccept(t, world, admin, reader, headVersion)
+	repo := reader.client.Repo(world.repoId)
+	// the history is walked and pinned once, so a later read's head walks none of it
+	evsTestVerifiedHistory(t, reader, world)
+	head, err := repo.readHeadAlone(ctx, world.refId, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, walked := head.StatementAt(version); walked || head.Version != headVersion {
+		t.Fatalf("a head at %d walks the DROP at %d again: %t", head.Version, version, walked)
+	}
+
+	pushId := world.commits[version-1].parsed.Push.GetPushId()
+	if statement, err := repo.dropStatement(ctx, head, &protocol.EvsDropStatus{Version: version, PushId: pushId}); err != nil || statement.Version != version {
+		t.Errorf("the DROP of the source's log: %+v, %v", statement, err)
+	}
+	mirror, err := NewEvsMirror(reader.client, world.repoId, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	written := evsTime(world.commits[0].parsed.Push.GetTimeMs())
+	if at, known, err := mirror.firstMissingTime(ctx, world.refId, 1, nil); err != nil || !known || !at.Equal(written) {
+		t.Errorf("the oldest version a mirror lacks is of %s, known %t, %v; want %s", at, known, err, written)
+	}
+	if syncs, err := repo.signedSyncs(ctx, world.refId); err != nil || uint64(len(syncs[source])) != headVersion {
+		t.Errorf("the source's writer showed %d reads by its %d pushes, %v", len(syncs[source]), headVersion, err)
+	}
+	seen := []uint64{}
+	if err := repo.eachLogged(ctx, world.refId, 1, headVersion, func(signer Id, statement *EvsVerifiedStatement) (bool, error) {
+		seen = append(seen, statement.Version)
+		return true, nil
+	}); err != nil || uint64(len(seen)) != headVersion {
+		t.Errorf("the log's pushes read for names are %v, %v", seen, err)
+	}
+	evsTestRequireNoAlarm(t, "the statements of the source's log", reader)
+}
+
+// A dropped version's DROP, which evs serves with the version past the reader's walk, stands at or below the ref's
+// EvsMoved as every statement there does, its signer no sidecar of this store.
+func TestEvsMovedDropServedWithItsVersionStands(t *testing.T) {
+	world := newEvsTestDropReadWorld(t, true)
+	source := world.writer.world
+	headVersion, _ := source.head()
+	admin := evsMovedTestAdmin(source)
+	evsMovedTestUnadmit(source)
+	evsMovedTestAccept(t, source, admin, world.reader, headVersion)
+	evsTestVerifiedHistory(t, world.reader, source)
+	if _, err := world.readVersion(3); !errors.Is(err, ErrEvsDropped) {
+		t.Fatalf("a version the source dropped: %v", err)
+	}
+	evsTestRequireNoAlarm(t, "a DROP of the source's log", world.reader)
 }

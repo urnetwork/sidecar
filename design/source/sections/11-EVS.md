@@ -1674,8 +1674,9 @@ writes    Beside the head of a fresh single-ref read, the reply tells a device o
           less QuotaGateSettings.OverLimitSpread (30 s), since another host may go on by the list before. A
           Community holder, which judges its store alone and at every write, takes nothing off. 0 or missing where
           evs can't say: before its first list, to another network's device, on any other read, and from an older
-          evs. While api gives no list the last one stands here as it does for refusals (§11.13). It is evs's own
-          word, unsigned: a reader may only wait longer for it, never less
+          evs. While api gives no list the last one stands here as it does for refusals (§11.13), so a host that
+          can't read it again for longer than those 30 s may still refuse what another says it takes (QD-2094 names
+          what that leaves open). It is evs's own word, unsigned: a reader may only wait longer for it, never less
 streams   POST .../read {refs: up to 64 (ref_id, pin_version)} (r) reads a record-class repo's owned streams: per
           ref, the head summary and the Signed EvsPush of every version after its pin with the entries those
           versions create, their records and slots, in one framed stream of at most 4 MiB, a ref past it

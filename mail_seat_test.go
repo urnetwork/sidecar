@@ -56,6 +56,7 @@ type mailSeatTestWorld struct {
 	clock     *testConfigClock
 	configId  Id
 	mailboxId Id
+	groupId   Id
 	burner    *MailBurnerCreated
 }
 
@@ -79,6 +80,7 @@ func newMailSeatTestWorld(t *testing.T) *mailSeatTestWorld {
 		mailBurnerTestWorld: world,
 		keys:                &mailSeatTestKeys{mailReposTestGkm: &mailReposTestGkm{world: world.repos, sidecarId: world.device}, taken: map[Id]chan struct{}{}},
 		clock:               newTestConfigClock(),
+		groupId:             group.RepoId(),
 		burner:              burner,
 	}
 	if self.mailboxId, err = world.client.mailboxId(); err != nil {
@@ -191,6 +193,12 @@ func TestMailActsWaitForAJustEnrolledDevicesKey(t *testing.T) {
 		"burn a burner": func(ctx context.Context, world *mailSeatTestWorld, client *MailClient) error {
 			return client.Burn(ctx, world.burner.Address)
 		},
+		"take from a group": func(ctx context.Context, world *mailSeatTestWorld, client *MailClient) error {
+			return client.RemoveGroupMember(ctx, "team", world.member)
+		},
+		"remove a group's address": func(ctx context.Context, world *mailSeatTestWorld, client *MailClient) error {
+			return client.DeleteGroupAddress(ctx, "team", world.groupId, MailConfigActionArgs{})
+		},
 	} {
 		world := newMailSeatTestWorld(t)
 		// the vault opens at once here: this is mailcfg's wait
@@ -211,6 +219,13 @@ func TestMailActsWaitForAJustEnrolledDevicesKey(t *testing.T) {
 		},
 		"name an inbox": func(ctx context.Context, client *MailClient) error {
 			return client.SetInboxSettings(ctx, &MailInboxPreferenceUpdate{Address: "old@acme." + testMailIngestRoot, DisplayName: &displayName})
+		},
+		"keep a login": func(ctx context.Context, client *MailClient) error {
+			_, err := client.PutVaultEntry(ctx, testMailVaultEntry("old@acme."+testMailIngestRoot, "synthetic password"))
+			return err
+		},
+		"see the spam notice": func(ctx context.Context, client *MailClient) error {
+			return client.SetSpamReportPreference(ctx, &MailSpamReportPreferenceUpdate{NoticeSeen: true})
 		},
 	} {
 		// these write the member's mailbox too, whose key may come second

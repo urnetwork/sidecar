@@ -122,7 +122,7 @@ func (self *Daemon) ServeAppGroupSockets() []string {
 	}
 	listening := []string{}
 	for _, path := range paths {
-		listener, err := listenDaemon(path)
+		listener, err := listenDaemon(path, self.settings.Local)
 		if err != nil {
 			// the error names the path, which names the user's home: never logged (I-13)
 			self.log.Warningf("[daemon]an app-group socket did not open")

@@ -126,6 +126,8 @@ func TestAgyHookCommandIsSilentOnDaemonRefusal(t *testing.T) {
 	const payload = `{"transcriptPath":"` + path + `","conversationId":"fixture-conversation"}`
 	for _, required := range []bool{false, true} {
 		cli, stdout, stderr := newTestUrCli("fixture-unused")
+		stateDirectory := t.TempDir()
+		cli.stateDirectory = func(instance string) (string, error) { return stateDirectory, nil }
 		cli.stdin = strings.NewReader(payload)
 		cli.cwd = func() (string, error) { return "/fixture/agy", nil }
 		dialed := false

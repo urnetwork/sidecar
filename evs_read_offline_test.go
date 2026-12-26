@@ -2103,7 +2103,7 @@ func evsReadOfflineReenterOnUpgrade(t *testing.T, client *EvsClient, repoId Id, 
 func TestEvsReadOfflineVerifiesCancelTargetsThroughTheFullMirror(t *testing.T) {
 	for _, scenario := range []string{
 		"wrong version", "wrong digest", "empty marker", "old proof", "lost statement",
-		"exact guard", "unplaced exact guard", "reentrant upgrade",
+		"exact guard", "unplaced exact guard", "reentrant upgrade", "moved history",
 	} {
 		func(t *testing.T) {
 			ctx := t.Context()
@@ -2185,9 +2185,16 @@ func TestEvsReadOfflineVerifiesCancelTargetsThroughTheFullMirror(t *testing.T) {
 				if err := evsCacheWriteJson(store, key, &guard); err != nil {
 					t.Fatal(err)
 				}
-			case "empty marker", "lost statement", "reentrant upgrade":
+			case "empty marker", "lost statement", "reentrant upgrade", "moved history":
 				if err := evsCacheWriteBytes(store, name, nil); err != nil {
 					t.Fatal(err)
+				}
+				if scenario == "moved history" {
+					// a merge moved the ref here since, to a store that admits the source's writer nowhere
+					headVersion, _ := writer.world.head()
+					admin := evsMovedTestAdmin(writer.world)
+					evsMovedTestUnadmit(writer.world)
+					evsMovedTestAccept(t, writer.world, admin, world.reader, headVersion)
 				}
 				if scenario == "lost statement" {
 					if err := mirror.Store().Remove(EvsMirrorStatementKey(refId, target)); err != nil {

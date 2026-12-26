@@ -216,6 +216,8 @@ func (self *ServiceGateForTest) Authorize(ctx context.Context, action *SidecarAc
 // What a test's service world is built with.
 type ServiceWorldArgsForTest struct {
 	HumanInput *HumanInput
+	// What a call answers where this device cannot ask the person; nil for the plain refusal.
+	HumanRefusal func(ctx context.Context) error
 	// The service component's clock, or nil for the device's.
 	Clock Clock
 	// Nil takes the defaults.
@@ -278,6 +280,7 @@ func NewServiceWorldForTest(t *testing.T, device *ConnectDeviceForTest, args *Se
 	}
 	world.Entries = newServiceEffectStore(func() (SidecarStore, error) { return device.Notes, nil }, settings, device.world.Clock())
 	world.Component = world.NewComponent(world.Entries)
+	world.Component.humanRefusal = args.HumanRefusal
 	world.NewRun()
 	return world
 }
@@ -324,6 +327,20 @@ func (self *ServiceWorldForTest) NewComponent(entries ServiceEffectEntries) *Ser
 		self.t.Fatal(err)
 	}
 	return component
+}
+
+// Has the policy's read of this number, counted from now, meet a statement that has just moved the head, whose policy is
+// installed by the read after it. Tells how many reads there were.
+func (self *ServiceWorldForTest) MovePolicyAtRead(unread int) func() int {
+	policy, reads := self.Component.policy, 0
+	self.Component.policyInstalling = func() bool { return false }
+	self.Component.policy = func() (*ComputePolicyView, error) {
+		if reads += 1; reads == unread {
+			return nil, ErrComputePolicyUnread
+		}
+		return policy()
+	}
+	return func() int { return reads }
 }
 
 // A new run of the world's agent, untainted and unmarked, which the world's calls are made in from now on.

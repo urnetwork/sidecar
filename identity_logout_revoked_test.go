@@ -37,6 +37,15 @@ func TestLogoutEndsUnenrolledWhateverItReadOfItsRevocation(t *testing.T) {
 	if status := world.sidecar.Status(); status.State != SidecarStateUnenrolled || status.Reason != "" {
 		t.Errorf("a check that ended after the logout left the device %s %s", status.State, status.Reason)
 	}
+	// nor does it end the device the person enrolls next, whose generations count from 1 again
+	if err := world.enroll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
+	world.sidecar.enterRevoked(1, identity.SidecarId)
+	if status := world.sidecar.Status(); status.State != SidecarStateOffline || status.Reason != "" {
+		t.Errorf("a check of the signed out device left the next one %s %s", status.State, status.Reason)
+	}
 }
 
 // api ends a removed device's client on the log's entry and refuses its token from then on. A device that another device

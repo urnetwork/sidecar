@@ -662,6 +662,67 @@ func TestEvsQueueGitConflictOrderAfterRestart(t *testing.T) {
 	evsGitQueuePinAt(t, mount, waiting[2].QueueId, nil)
 }
 
+// The store moves whole to another holder between two changes of one branch that both wait, and the branch then meets
+// another device's: both go to the conflict branch, across a restart in the middle of it.
+func TestEvsQueueGitConflictTakesChangesAcrossAWholeMove(t *testing.T) {
+	ctx := t.Context()
+	publisher, receiver, writer, start, a, id := evsGitQueueLegacy(t)
+	refId := publisher.ref("main").refId
+	git := receiver.mount.receiver
+	writer.holder.goAway()
+	writer.holder.holderId = evsTestId("the next ordered holder")
+	writer.hold(t)
+	c := publisher.commit(map[string]string{"edit.txt": "C"}, a)
+	device := &evsTestDevice{t: t, publisher: publisher, mount: receiver.mount}
+	device.hold(c)
+	cmd := &evsGitReceiveCommand{gitRef: "refs/heads/main", old: &a, new: &c}
+	if got := git.receiveOwned(ctx, refId, EvsMainRefName, cmd); got != "ok refs/heads/main" || !cmd.queued {
+		t.Fatal(got)
+	}
+	waiting, err := writer.test.client.QueueWaiting(false)
+	if err != nil || len(waiting) != 2 || waiting[0].QueueId != id {
+		t.Fatalf("waiting: %+v, %v", waiting, err)
+	}
+	writer.holder.comeBack()
+	remote := publisher.commit(map[string]string{"edit.txt": "other"}, start)
+	if _, err := publisher.publish("main", &remote); err != nil {
+		t.Fatal(err)
+	}
+	cut := errors.New("interrupted queue handoff")
+	q := writer.test.client.writeQueue()
+	q.killAt = func(got string) error {
+		if got == "git.conflict.target" {
+			return cut
+		}
+		return nil
+	}
+	if err := git.engine.Replay(ctx, refId); !errors.Is(err, cut) {
+		t.Fatalf("missing cut: %v", err)
+	}
+	q.killAt = nil
+	pending, err := git.engine.state.journal(refId)
+	if err != nil || pending.Conflict == nil {
+		t.Fatalf("handoff: %+v, %v", pending, err)
+	}
+	name := string(pending.Conflict.RefName)
+	publisher.ref(name)
+	evsRestartGitQueue(t, writer, receiver)
+	client := writer.test.client
+	if err := client.DeliverQueue(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, change := range waiting {
+		writer.requireCommitted(t, change.QueueId)
+	}
+	verify := newEvsTestDevice(t, publisher, "checking device")
+	verify.replay("main")
+	verify.replay(name)
+	if client.QueueCount() != 0 || !evsOidEqual(verify.local(evsGitBranchPrefix+name), &c) || !evsOidEqual(verify.local("refs/heads/main"), &remote) {
+		t.Fatalf("%d changes wait, the conflict branch at %v, main at %v", client.QueueCount(),
+			verify.local(evsGitBranchPrefix+name), verify.local("refs/heads/main"))
+	}
+}
+
 // A failed shared receive can leave a linked RECEIVED. A matching branch alone is ambiguous because another
 // replay or local operation can install the same object. Only the hidden witness proves our transaction ran.
 func TestEvsQueueGitSharedAdmissionWitness(t *testing.T) {

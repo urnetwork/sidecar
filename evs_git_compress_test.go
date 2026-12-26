@@ -18,7 +18,7 @@ import (
 )
 
 // STORE-3, DESIGN 11.15: 512 objects written one after another take less of the heap each than half of a new
-// compressor, as an export's loose objects and as a pack's entries, and every loose one reads back as written.
+// compressor, as an export's loose objects, as a pack's entries and as the bundled git's own, and every loose one reads back as written.
 func TestEvsGitObjectsShareTheirCompressors(t *testing.T) {
 	const objectCount = 512
 	allocated := func(work func()) uint64 {
@@ -70,7 +70,20 @@ func TestEvsGitObjectsShareTheirCompressors(t *testing.T) {
 			}
 		}
 	})
-	for name, byteCount := range map[string]uint64{"an export's loose objects": loose, "a pack's entries": packed} {
+	fileSystem, closeFileSystem, err := NewGitOsFileSystem(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeFileSystem()
+	store := newGitObjectStore(fileSystem, DefaultGitSettings())
+	kept := allocated(func() {
+		for index, oid := range oids {
+			if written, err := store.WriteGitObject(evsGitBlobKind, contentOf(index)); err != nil || written != oid {
+				t.Fatalf("the repository's object %d is %x, want %x: %v", index, written, oid, err)
+			}
+		}
+	})
+	for name, byteCount := range map[string]uint64{"an export's loose objects": loose, "a pack's entries": packed, "a repository's loose objects": kept} {
 		if each := byteCount / objectCount; compressorByteCount/2 < each {
 			t.Errorf("%s take %d bytes of the heap each, a new compressor %d", name, each, compressorByteCount)
 		}

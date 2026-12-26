@@ -114,6 +114,31 @@ func (self *Ingest) reopenWithLock(run *ingestRun) {
 	run.dirty = true
 }
 
+// Has the coverage of a run name events that no daemon took, which its file counts by now (hook_note.go): a live run's
+// next one does, an ended run's is sealed again, and a run this process has not met, as one no event of which was taken,
+// is covered once it idles.
+func (self *Ingest) noteMissed(ctx context.Context, missed *HookMissed) error {
+	run, err := self.runFor(ctx, missed.Network, missed.NetworkId, missed.RunId)
+	if err != nil {
+		return err
+	}
+	if self.restore != nil {
+		self.restore.NoteGap(missed.NetworkId, missed.RunId)
+	}
+	run.runLock.Lock()
+	defer run.runLock.Unlock()
+	defer self.saveRunWithLock(run)
+	if run.state.Harness == "" {
+		run.state.Harness, run.state.SessionId = missed.Harness, missed.SessionId
+	}
+	if run.state.Covered {
+		self.sealAnswerWithLock(ctx, run)
+	} else if run.idleStop == nil {
+		self.armIdleWithLock(run)
+	}
+	return nil
+}
+
 // The run's file, for the gaps its coverage names. One that is missing or does not decode has lost them, which is a gap
 // itself; an error is a file no one can read now, as while the network is Locked, whose gaps wait for it.
 func (self *Ingest) coverageFileWithLock(run *ingestRun) (*sidecar.RunFile, error) {
