@@ -66,7 +66,10 @@ func (self *SupportClient) postScope(item *supportOutboxItem) (string, error) {
 		}
 		item.Scope = scope
 	default:
-		return "", &supportConsentHold{hold: SupportHoldNewDraft}
+		// a list that shrank still covers what was written under the longer one
+		if !line.coveredBy(item.Scope) {
+			return "", &supportConsentHold{hold: SupportHoldNewDraft}
+		}
 	}
 	if err := self.checkAgentReaders(self.ctx, item); err != nil {
 		return "", err

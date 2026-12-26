@@ -95,6 +95,7 @@ const (
 	ApprovalNoteSupportReaders       = "support_readers"
 	ApprovalNoteSupportReadersPerson = "support_readers_person"
 	ApprovalNoteSupportReadersTriage = "support_readers_triage"
+	ApprovalNoteSupportReadersOwn    = "support_readers_own"
 	// An import's network, and what it can read.
 	ApprovalNoteImportOffline    = "import_offline"
 	ApprovalNoteImportOnline     = "import_online"
@@ -360,6 +361,8 @@ func supportReaderNote(readers uint32) *ApprovalNote {
 		return approvalNoteSaying(ApprovalNoteSupportReadersPerson, supportReaderNotice(readers))
 	case supportReaderTriage:
 		return approvalNoteSaying(ApprovalNoteSupportReadersTriage, supportReaderNotice(readers))
+	case supportReaderOwn:
+		return approvalNoteSaying(ApprovalNoteSupportReadersOwn, supportReaderNotice(readers))
 	}
 	return nil
 }

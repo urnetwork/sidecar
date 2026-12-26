@@ -30,7 +30,7 @@ func (self testSupportGrant) ActiveGrant(action *StoredCanonicalAction, spender 
 func testSupportReaderPolicy(t *testing.T, world *testSupportWorld, readers uint32) (*ComputePolicy, supportReaderPair) {
 	t.Helper()
 	if readers == supportReaderTriage {
-		world.sources.readers = []*SupportSubprocessor{{Name: "Synthetic provider", Purpose: "triage", Retention: "none"}}
+		world.sources.readers = []*SupportSubprocessor{{Name: "Synthetic provider", Purpose: "triage", Retention: "0 days", Hosts: []string{"model.example.com"}}}
 	}
 	line, err := world.sources.SupportLine()
 	if err != nil {
@@ -119,7 +119,7 @@ func TestSupportFloorPersonalAndTeam(t *testing.T) {
 }
 
 func TestSupportFloorShowsVerifiedReadersAndAsksForEachMessage(t *testing.T) {
-	for _, readers := range []uint32{supportReaderPerson, supportReaderTriage} {
+	for _, readers := range []uint32{supportReaderPerson, supportReaderTriage, supportReaderOwn} {
 		world := newTestSupportWorld(t)
 		_, pair := testSupportReaderPolicy(t, world, readers)
 		result, err := world.send(world.harnessArgs("the first issue", testSupportCleanRun("first")))
@@ -136,7 +136,7 @@ func TestSupportFloorShowsVerifiedReadersAndAsksForEachMessage(t *testing.T) {
 		card := RenderApprovalRequestCompute(&ApprovalComputeRenderArgs{Request: testComputeApprovalRequest(t, action)})
 		for _, text := range []string{world.host.requests[0].Summary, card.Meaning} {
 			if !strings.HasPrefix(text, "A person") || strings.Contains(text, "model's provider") != (readers == supportReaderTriage) ||
-				strings.Contains(text, "Synthetic provider") || strings.Contains(text, "Anthropic") {
+				strings.Contains(text, "our own machines") != (readers == supportReaderOwn) || strings.Contains(text, "Synthetic provider") {
 				t.Fatalf("inaccurate floor prompt %q", text)
 			}
 		}

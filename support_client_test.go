@@ -844,14 +844,17 @@ func TestSupportPostsOnlyToThePolicysHostOverTls(t *testing.T) {
 }
 
 func TestSupportPolicyLineParsesStrictly(t *testing.T) {
-	line, err := ParseSupportPolicyLine([]byte(`{"host":"support.example.com","subprocessors":[{"name":"Anthropic","purpose":"triage","retention":"30 days"}]}`))
+	line, err := ParseSupportPolicyLine([]byte(`{"host":"support.example.com","subprocessors":[{"name":"Fixture company","purpose":"triage","retention":"30 days","hosts":["model.example.com"]}]}`))
 	if err != nil || line.Host != "support.example.com" || len(line.Subprocessors) != 1 {
 		t.Fatalf("%+v, %v", line, err)
 	}
 	for _, refused := range []string{
 		`{"host":"support.example.com","extra":1}`,
 		`{"host":"support.example.com:443"}`,
-		`{"host":"support.example.com","subprocessors":[{"name":"Anthropic"}]}`,
+		`{"host":"support.example.com","subprocessors":[{"name":"Fixture company"}]}`,
+		`{"host":"support.example.com","subprocessors":[{"name":"Fixture company","purpose":"triage","retention":"30 days"}]}`,
+		`{"host":"support.example.com","subprocessors":[{"name":"Fixture company","purpose":"triage","retention":"a while","hosts":["model.example.com"]}]}`,
+		`{"host":"support.example.com","subprocessors":[{"name":"Fixture company","purpose":"triage","retention":"30 days","hosts":["10.0.0.1"]}]}`,
 		`{"host":"support.example.com"} {}`,
 	} {
 		if _, err := ParseSupportPolicyLine([]byte(refused)); err == nil {

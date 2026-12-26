@@ -25,7 +25,7 @@ func (self *testSupportPolicyProvider) SupportLine() (*SupportPolicyLine, error)
 	if err != nil {
 		return nil, err
 	}
-	line.Subprocessors = []*SupportSubprocessor{{Name: self.provider, Purpose: "Synthetic ticket triage", Retention: "No retention"}}
+	line.Subprocessors = []*SupportSubprocessor{{Name: self.provider, Purpose: "Synthetic ticket triage", Retention: "0 days", Hosts: []string{"model.example.com"}}}
 	return line, nil
 }
 
@@ -99,16 +99,17 @@ func TestSupportQueuedApprovalWaitsForItsDisclosure(t *testing.T) {
 	}
 }
 
-// A verified policy renewal preserves queued work; a host or reader change with the same consent does not.
+// A verified policy renewal and a list of companies that shrank preserve queued work; another host, a further company or
+// a longer retention does not.
 func TestSupportQueuedScopeUsesVerifiedRecipients(t *testing.T) {
-	for _, change := range []string{"renewal", "host", "reader", "retention", "legacy"} {
+	for _, change := range []string{"renewal", "gone", "shorter", "own", "host", "reader", "retention", "legacy"} {
 		func(t *testing.T) {
 			world := newTestSupportWorld(t)
 			attest := newTestAttestStoreWorld(t)
 			store := attest.open(t, 0)
 			providers := []*SupportSubprocessor{
-				{Name: "Fixture model A", Purpose: "Synthetic ticket triage", Retention: "No retention"},
-				{Name: "Fixture model B", Purpose: "Synthetic classification", Retention: "One day"},
+				{Name: "Fixture model A", Purpose: "Synthetic ticket triage", Retention: "0 days", Hosts: []string{"model.example.com"}},
+				{Name: "Fixture model B", Purpose: "Synthetic classification", Retention: "1 day", Hosts: []string{"model.example.com"}},
 			}
 			when := func(version int, host string, readers []*SupportSubprocessor) {
 				t.Helper()
@@ -133,12 +134,18 @@ func TestSupportQueuedScopeUsesVerifiedRecipients(t *testing.T) {
 			}
 			host, readers := testSupportServiceHost, []*SupportSubprocessor{providers[1], providers[0]}
 			switch change {
+			case "gone":
+				readers = readers[1:]
+			case "shorter":
+				readers[0] = &SupportSubprocessor{Name: "Fixture model B", Purpose: "Synthetic classification", Retention: "0 days", Hosts: []string{"other.example.com"}}
+			case "own":
+				readers = []*SupportSubprocessor{}
 			case "host":
 				host = "changed.example.com"
 			case "reader":
-				readers[0] = &SupportSubprocessor{Name: "Fixture model C", Purpose: "Synthetic classification", Retention: "One day"}
+				readers[0] = &SupportSubprocessor{Name: "Fixture model C", Purpose: "Synthetic classification", Retention: "1 day", Hosts: []string{"model.example.com"}}
 			case "retention":
-				readers[0] = &SupportSubprocessor{Name: "Fixture model B", Purpose: "Synthetic classification", Retention: "Two days"}
+				readers[0] = &SupportSubprocessor{Name: "Fixture model B", Purpose: "Synthetic classification", Retention: "2 days", Hosts: []string{"model.example.com"}}
 			case "legacy":
 				if err := world.client.changeOutboxItem(draft.ClientRef, func(item *supportOutboxItem) { item.Scope = "" }); err != nil {
 					t.Fatal(err)
@@ -146,10 +153,10 @@ func TestSupportQueuedScopeUsesVerifiedRecipients(t *testing.T) {
 			}
 			when(2, host, readers)
 			world.pass()
-			if change == "renewal" {
+			if slices.Contains([]string{"renewal", "gone", "shorter", "own"}, change) {
 				posts := world.service.snapshot()
 				if len(posts) != 1 || posts[0].idempotencyKey != draft.ClientRef {
-					t.Fatal("a signed policy renewal and reordered readers interrupted delivery under the same scope")
+					t.Fatalf("%s: nobody more reads, and delivery stopped", change)
 				}
 				return
 			}
