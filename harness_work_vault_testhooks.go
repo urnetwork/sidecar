@@ -33,6 +33,25 @@ func SetHarnessVaultTestRouter(factory func() (InferRouter, error)) (func(), err
 	return nil, errors.New("the inference component is not registered")
 }
 
+// How many messages of other agents sidecar holds for the runs that are open on it, until each run's next request.
+func HarnessHeldMessageCountForTest(sidecar *Sidecar) (int, error) {
+	harness, err := sidecar.Harness()
+	if err != nil {
+		return 0, err
+	}
+	inbox, ok := harness.untaken.(*agentsHarnessInbox)
+	if !ok {
+		return 0, errors.New("the harness holds no agents' messages")
+	}
+	inbox.stateLock.Lock()
+	defer inbox.stateLock.Unlock()
+	count := 0
+	for _, held := range inbox.held {
+		count += len(held)
+	}
+	return count, nil
+}
+
 // Binds the local fixture's config poster before it registers a native agent.
 func SetHarnessVaultTestStatementPoster(sidecar *Sidecar, poster EvsFileStatementFunction) (func(), error) {
 	evs := sidecar.EvsClient()

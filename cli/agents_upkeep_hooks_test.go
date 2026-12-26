@@ -8,6 +8,8 @@ package cli
 import (
 	"context"
 	"errors"
+	"runtime"
+	"slices"
 	"testing"
 	"time"
 
@@ -70,11 +72,10 @@ func (self *testPhoneIsland) await(what string, done func() (bool, string)) {
 		if ok {
 			return
 		}
-		select {
-		case <-self.ctx.Done():
+		if self.ctx.Err() != nil {
 			self.t.Fatalf("%s: %v; %s", what, self.ctx.Err(), sees)
-		case <-time.After(20 * time.Millisecond):
 		}
+		runtime.Gosched()
 	}
 }
 
@@ -249,16 +250,26 @@ func TestASilentAgentLeavesTheListAfterAMonth(t *testing.T) {
 		})
 		return isRetired
 	}
-	for phone.net.Clock().Now().Before(registered.Add(settings.RetireAfterIdle - 2*settings.RetirePassInterval)) {
+	// a day passes once the last look at the cards is over: it rests a day, which began within the hour
+	day := func() {
+		t.Helper()
+		phone.await("the daily look at the cards is over", func() (bool, string) {
+			rested := phone.net.Clock().Now().Add(settings.RetirePassInterval)
+			pending := phone.net.Clock().PendingTimers()
+			return slices.ContainsFunc(pending, func(at time.Time) bool {
+				return rested.Add(-time.Hour).Before(at) && !rested.Before(at)
+			}), "it goes on"
+		})
 		phone.net.Clock().Advance(settings.RetirePassInterval)
-		time.Sleep(20 * time.Millisecond)
+	}
+	for phone.net.Clock().Now().Before(registered.Add(settings.RetireAfterIdle - 2*settings.RetirePassInterval)) {
+		day()
 	}
 	if retired() {
 		t.Fatal("the agent left the list before a month of silence")
 	}
 	for range 4 {
-		phone.net.Clock().Advance(settings.RetirePassInterval)
-		time.Sleep(20 * time.Millisecond)
+		day()
 	}
 	phone.await("the silent agent stays in the list", func() (bool, string) {
 		view, err := client.Card(phone.ctx, "fix")

@@ -108,6 +108,11 @@ func (self *testAgentsDaemon) prepare() {
 	}
 }
 
+// Lets a second pass at the daemon, whose storage works on a real disk.
+func (self *testAgentsDaemon) passSecond() {
+	testPassStep(self.world.ctx, self.world.net.Clock(), time.Second)
+}
+
 func (self *testAgentsDaemon) client() *sidecar.AgentsClient {
 	self.t.Helper()
 	client, err := self.running.AgentsClient()
@@ -188,18 +193,16 @@ func (self *testAgentsDaemon) hears(agent sidecar.HarnessAgent, text string) []b
 		if read := self.prompt(agent, fmt.Sprintf("Anything new? (%d)", count)); bytes.Contains(read, []byte(text)) {
 			return read
 		}
-		self.world.net.Clock().Advance(time.Second)
-		select {
-		case <-self.world.ctx.Done():
+		if self.world.ctx.Err() != nil {
 			self.t.Fatalf("no turn read %q", text)
-		case <-time.After(50 * time.Millisecond):
 		}
+		self.passSecond()
 	}
 }
 
 func TestAMessageBetweenAgentsReachesTheNextTurnAndStartsNone(t *testing.T) {
 	daemon := newTestAgentsDaemon(t)
-	ctx, clock := daemon.world.ctx, daemon.world.net.Clock()
+	ctx := daemon.world.ctx
 	agent, err := daemon.harness().NewAgent(ctx, &sidecar.HarnessAgentSpec{Name: "fix", Model: computetest.ScriptedModelDefaultName})
 	if err != nil {
 		t.Fatal(err)
@@ -212,10 +215,18 @@ func TestAMessageBetweenAgentsReachesTheNextTurnAndStartsNone(t *testing.T) {
 	const first = "the limiter fails on Mondays"
 	daemon.send(&sidecar.AgentSendArgs{From: "asker", To: "fix", Body: first})
 	before := len(daemon.model.Calls())
-	for range 20 {
-		// long enough for the message to be held for the run
-		clock.Advance(time.Second)
-		time.Sleep(20 * time.Millisecond)
+	for {
+		held, err := sidecar.HarnessHeldMessageCountForTest(daemon.running)
+		if err != nil || ctx.Err() != nil {
+			t.Fatalf("the message is not held for the run: %v, %v", err, ctx.Err())
+		}
+		if held != 0 {
+			break
+		}
+		daemon.passSecond()
+	}
+	if err := agent.WaitForIdle(ctx); err != nil {
+		t.Fatal(err)
 	}
 	if calls := len(daemon.model.Calls()); calls != before {
 		t.Fatalf("a message woke an idle agent, which made %d calls", calls-before)
@@ -367,12 +378,10 @@ func TestASummaryWrittenForAnAgentHasItsFacts(t *testing.T) {
 			}
 			return
 		}
-		clock.Advance(time.Second)
-		select {
-		case <-ctx.Done():
+		if ctx.Err() != nil {
 			t.Fatalf("no summary was written: %+v, %v", read, err)
-		case <-time.After(20 * time.Millisecond):
 		}
+		daemon.passSecond()
 	}
 }
 
@@ -399,12 +408,10 @@ func (self *testAgentsDaemon) inventories(count int) []*protocol.InventoryBody {
 			}
 			return bodies
 		}
-		self.world.net.Clock().Advance(time.Second)
-		select {
-		case <-self.world.ctx.Done():
+		if self.world.ctx.Err() != nil {
 			self.t.Fatalf("%d inventories, not %d", len(entries), count)
-		case <-time.After(20 * time.Millisecond):
 		}
+		self.passSecond()
 	}
 }
 
@@ -540,12 +547,10 @@ func TestAMessageFromAnotherMembersAgentIsReadIntoTheInbox(t *testing.T) {
 			}
 			return
 		}
-		world.net.Clock().Advance(time.Second)
-		select {
-		case <-world.ctx.Done():
+		if world.ctx.Err() != nil {
 			t.Fatalf("the message is not in the inbox: %v", err)
-		case <-time.After(20 * time.Millisecond):
 		}
+		testPassStep(world.ctx, world.net.Clock(), time.Second)
 	}
 }
 
