@@ -141,7 +141,8 @@ type DirectoryRequestView struct {
 // What a filer asks.
 type DirectoryRequestAsk struct {
 	Target *protocol.RequestTarget
-	// A repo's RepoGrantRole, 1 deposit, 2 reader, 3 writer; a worker's or a socket's AclAction dial.
+	// A repo's RepoGrantRole, 1 deposit, 2 reader, 3 writer, and 0 for reader, so nobody asks for more than to look
+	// without saying so; a worker's or a socket's AclAction dial.
 	Role uint32
 	// The grant's expiry asked, 0 for the approver's default.
 	GrantExpiresMillis int64
@@ -315,8 +316,12 @@ func (self *DirectoryClient) BindRequests(binding *DirectoryRequestsBinding) *Di
 // leaves them nil: the decider's journal over its approval ledger, the action detail's sealer and opener, and the
 // access_request and access_decided events. The limits, the endorsement, the statement signer and the receipts are
 // the composition's to pass; each left nil refuses what needs it. What the daemon's composition calls beside the
-// directory's component; nil in a network whose client cannot be made yet.
+// directory's component; nil in a network whose client cannot be made yet, and while SidecarDirectorySettings.AccessRequests
+// is off, which leaves every request, decision and cancel unbound.
 func (self *Sidecar) BindDirectoryRequests(binding *DirectoryRequestsBinding) *DirectoryAccessRequests {
+	if !self.settings.Directory.AccessRequests {
+		return nil
+	}
 	client, err := self.DirectoryClient()
 	if err != nil {
 		return nil
@@ -625,6 +630,11 @@ func (self *DirectoryAccessRequests) File(ctx context.Context, ask *DirectoryReq
 		return nil, err
 	}
 	reach := targetKind != DirectoryTargetKindRepo
+	if !reach && ask.Role == 0 {
+		looking := *ask
+		looking.Role = uint32(protocol.RepoGrantRole_REPO_GRANT_ROLE_READER)
+		ask = &looking
+	}
 	memberId, isMember := auth.MemberOf(sidecarId)
 	filedBy := ask.FiledBy
 	if !isMember {

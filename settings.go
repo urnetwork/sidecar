@@ -634,6 +634,10 @@ type SidecarDirectorySettings struct {
 	// row, `claims` auto) and each repo made before the directory (its default row). False, the default until the owner
 	// turns it on: a run stays off, whatever its session's claims value, and a repo is announced by a person's act alone.
 	AnnounceUnasked bool
+	// Whether members ask each other for access through the directory (§16.11's requests). It is the one switch over
+	// asking, answering and the unattended filing of a team's first directory. False, the default until the owner turns
+	// it on: no full core starts the directory, no request is bound, and a new repo is offered to no team that has none.
+	AccessRequests bool
 }
 
 // §13.8's device key and the self-signed leaf a device presents until §13 issues it (§15.5, §11.11). The

@@ -15,13 +15,21 @@ import (
 type testCheckedStatements struct {
 	*testStatements
 	notGiven bool
-	answer   func() error
-	asked    int
+	// the calls left that end with no connection, before anything is asked or signed
+	offline int
+	answer  func() error
+	asked   int
 }
+
+var errTestOffline = errors.New("no connection")
 
 func (self *testCheckedStatements) SignRepoAccess(ctx context.Context, access *sidecar.DirectoryRepoAccess) ([]byte, error) {
 	if self.notGiven {
 		return nil, sidecar.ErrDirectoryAccessNotGiven
+	}
+	if 0 < self.offline {
+		self.offline -= 1
+		return nil, errTestOffline
 	}
 	self.asked += 1
 	if self.answer == nil {
@@ -94,6 +102,70 @@ func TestADecisionPutAwayCanBeApprovedLater(t *testing.T) {
 	env.mustDecide(env.approver, filed.RequestId, true)
 	if statements.signCount != 1 || len(env.log.positions) != 1 {
 		t.Fatalf("%d signed, %d filed", statements.signCount, len(env.log.positions))
+	}
+}
+
+// An approval that a lost connection cut short before anything was signed, taken up by a sync where the log asks the
+// person's check: a sync can't ask them, so nothing is signed, then or later, and they can still deny.
+func TestADecisionCutShortIsNotSignedBySyncWithoutTheirCheck(t *testing.T) {
+	env := newTestDecideEnv(t)
+	filed := env.mustFile(env.requester, env.ask())
+	statements := &testCheckedStatements{testStatements: env.statements[env.approver.writer.sidecarId], offline: 1}
+	env.bindPerson(env.approver, statements, nil)
+	if _, err := env.decide(env.approver, filed.RequestId, true); !errors.Is(err, errTestOffline) {
+		t.Fatalf("an approval with no connection answered %v", err)
+	}
+	// a restart, and the sync that takes the decision up with nobody there to check
+	env.bindPerson(env.approver, statements, nil)
+	if _, err := env.approver.client.ResumeDecisions(t.Context()); !errors.Is(err, sidecar.ErrSidecarActPresence) {
+		t.Fatalf("the sync that took it up answered %v", err)
+	}
+	// from now on a check would be passed, so whatever still held the approval would sign it
+	statements.answer = func() error { return nil }
+	for range 2 {
+		if _, err := env.approver.client.ResumeDecisions(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		env.upkeep(env.approver)
+	}
+	if statements.asked != 1 || statements.signCount != 0 || len(env.log.positions) != 0 {
+		t.Fatalf("asked %d times, %d signed, %d filed", statements.asked, statements.signCount, len(env.log.positions))
+	}
+	if view := env.request(env.approver, filed.RequestId); view.State != sidecar.DirectoryRequestPending || !view.Decidable {
+		t.Fatalf("the request reads %s, decidable %t", view.State, view.Decidable)
+	}
+	env.mustDecide(env.approver, filed.RequestId, false)
+	env.upkeep(env.requester)
+	if view := env.request(env.requester, filed.RequestId); view.State != sidecar.DirectoryRequestDenied {
+		t.Fatalf("the asker reads %s", view.State)
+	}
+	if statements.signCount != 0 || len(env.log.positions) != 0 {
+		t.Fatal("a denial signed a grant")
+	}
+}
+
+// A request that names no access asks to look only, and an approval of it gives no more.
+func TestARequestAsksToLookOnlyUnlessItSaysMore(t *testing.T) {
+	env := newTestDecideEnv(t)
+	ask := env.ask()
+	ask.Role = 0
+	filed := env.mustFile(env.requester, ask)
+	if ask.Role != 0 {
+		t.Error("the caller's own request was changed")
+	}
+	if view := env.request(env.approver, filed.RequestId); view.Request.GetRole() != uint32(protocol.RepoGrantRole_REPO_GRANT_ROLE_READER) {
+		t.Fatalf("the request asks for role %d", view.Request.GetRole())
+	}
+	env.mustDecide(env.approver, filed.RequestId, true)
+	accesses := env.statements[env.approver.writer.sidecarId].accesses
+	if len(accesses) != 1 || accesses[0].Role != uint32(protocol.RepoGrantRole_REPO_GRANT_ROLE_READER) {
+		t.Fatalf("given: %+v", accesses)
+	}
+	writing := env.ask()
+	writing.Role = uint32(protocol.RepoGrantRole_REPO_GRANT_ROLE_WRITER)
+	more := env.mustFile(env.requester, writing)
+	if view := env.request(env.approver, more.RequestId); view.Request.GetRole() != writing.Role {
+		t.Fatalf("a request to write asks for role %d", view.Request.GetRole())
 	}
 }
 

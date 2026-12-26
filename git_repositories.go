@@ -551,6 +551,10 @@ func (self *gitRepositorySidecarNetwork) private(ctx context.Context, team bool)
 		}
 		return false, nil
 	}
+	if team && !self.sidecar.settings.Directory.AccessRequests {
+		// nothing files a first directory for it, so the choice would be lost
+		return false, ErrDirectoryPrivateNeedsDirectory
+	}
 	// either choice is kept by the directory's entry alone, so it stands before the repository does; a repository that is
 	// resumed isn't asked for it on its own
 	return !team, self.sidecar.readyPrivateRepo(ctx, self.sidecar.EvsClient(), &EvsCreateRepoArgs{Kind: protocol.RepoKind_REPO_KIND_GENERAL, Private: true})
@@ -566,10 +570,13 @@ func (self *gitRepositorySidecarNetwork) directory() bool {
 	return ok
 }
 
-// See gitRepositoryNetwork: api's last word on the tier, where no directory stands.
+// See gitRepositoryNetwork: api's last word on the tier, where no directory stands and members may ask for access.
 func (self *gitRepositorySidecarNetwork) hasTeam() bool {
+	if self.directory() {
+		return true
+	}
 	limits, ok := self.sidecar.StorageLimits()
-	return self.directory() || ok && limits != nil && limits.Tier == quotaTierTeam
+	return self.sidecar.settings.Directory.AccessRequests && ok && limits != nil && limits.Tier == quotaTierTeam
 }
 
 // See gitRepositoryNetwork.

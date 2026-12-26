@@ -551,8 +551,9 @@ func (self *DirectoryAccessRequests) Decide(ctx context.Context, args *Directory
 	return self.decideNow(ctx, journal, &directoryDecideState{requestId: args.RequestId, intent: intent, noticePushId: noticePushId})
 }
 
-// advance for the person who decides now. A check they put away, or an access this device never gives, ends the journal
-// with nothing signed, so no later sync signs what they turned away from and they can still deny.
+// advance for the person who decides now, and for a sync that takes their decision up. A check they put away or that a
+// sync cannot ask them, or an access this device never gives, ends the journal with nothing signed, so no later sync
+// signs what they turned away from and they can still decide.
 func (self *DirectoryAccessRequests) decideNow(ctx context.Context, journal *DirectoryDecideJournal, state *directoryDecideState) (*DirectoryDecided, error) {
 	decided, err := self.advance(ctx, journal, state)
 	if err == nil || state.statement != nil || !(errors.Is(err, ErrSidecarActPresence) || errors.Is(err, ErrDirectoryAccessNotGiven)) {
@@ -850,7 +851,7 @@ func (self *DirectoryAccessRequests) resumeDecisionsWithLock(ctx context.Context
 		if state.ended != "" || state.intent.NotAfterMillis+grace < nowMillis {
 			continue
 		}
-		decided, err := self.advance(ctx, journal, state)
+		decided, err := self.decideNow(ctx, journal, state)
 		if err != nil {
 			if firstErr == nil {
 				firstErr = fmt.Errorf("directory decide: resume: %w", err)

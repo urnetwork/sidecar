@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"net/http"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
@@ -177,5 +178,97 @@ func TestCreatedRepoShown(t *testing.T) {
 		if createdRepoShown(created) {
 			t.Errorf("repo %d is shown with nobody's choice", index)
 		}
+	}
+}
+
+// With members' requests off, a full core starts no directory: nothing is filed, sent or bound, though the network is a
+// team's and this is its owner's device. A request, a decision and a cancel are refused even where a directory stands,
+// and no new repo is offered to a team that has none.
+func TestAccessRequestsOffFilesSendsAndBindsNothing(t *testing.T) {
+	owner, follower, _, config := newTestApprovalHost(t)
+	if owner.settings.Directory.AccessRequests {
+		t.Fatal("members' requests are on by default")
+	}
+	owner.storage.limits.limits = &QuotaLimits{Tier: quotaTierTeam}
+	routes := []string{}
+	evs := newEvsTestClient(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		routes = append(routes, request.Method+" "+request.URL.Path)
+	}), newEvsTestStore(t))
+	remove, err := follower.hostDirectory(nil, config, evs.client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer remove()
+	if owner.Directory() != nil {
+		t.Error("a directory shows")
+	}
+	repositories := &gitRepositorySidecarNetwork{sidecar: owner}
+	if repositories.hasTeam() {
+		t.Error("a new repository is offered to the team")
+	}
+	if requests := owner.BindDirectoryRequests(&DirectoryRequestsBinding{Statements: &hostedDirectory{sidecar: owner, config: config}}); requests != nil {
+		t.Error("the requests are bound")
+	}
+	client, err := owner.DirectoryClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	team := NewDirectoryAuthTestNetwork(t)
+	client.Bind(nil, func() DirectoryAuthView { return team.View() })
+	if bound := client.Requests().bound(); bound.Statements != nil || bound.Limits != nil || bound.Receipts != nil {
+		t.Errorf("bound: %+v", bound)
+	}
+	ask := &DirectoryRequestAsk{Target: &protocol.RequestTarget{RepoId: NewId().Bytes()}, FiledBy: DirectoryFiledByPerson}
+	if filed, err := client.Request(t.Context(), ask); err == nil {
+		t.Errorf("a request was filed: %+v", filed)
+	}
+	for _, approve := range []bool{true, false} {
+		if decided, err := client.Decide(t.Context(), &DirectoryDecideArgs{RequestId: NewId(), Approve: approve}); err == nil {
+			t.Errorf("a decision was taken: %+v", decided)
+		}
+	}
+	if err := client.Cancel(t.Context(), NewId()); err == nil {
+		t.Error("a request was cancelled")
+	}
+	if len(evs.poster.filed) != 0 || len(routes) != 0 {
+		t.Errorf("filed %v, sent %v", evs.poster.filed, routes)
+	}
+
+	owner.settings.Directory.AccessRequests = true
+	if !repositories.hasTeam() {
+		t.Error("with requests on, a new repository is not offered to the team")
+	}
+	if owner.BindDirectoryRequests(&DirectoryRequestsBinding{Person: directoryPersonCall}) == nil || client.Requests().bound().Person == nil {
+		t.Error("with requests on, they are not bound")
+	}
+}
+
+// A team's first directory is filed by its owner's device, once api puts the network in the team tier: not before, and
+// not by another member's device.
+func TestHostedDirectoryFilesATeamsFirstDirectory(t *testing.T) {
+	hosted, _, _, net := newTestHostedDirectory(t)
+	evs := newEvsTestClient(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {}), newEvsTestStore(t))
+	hosted.evs = evs.client
+	nothing := func(when string) {
+		t.Helper()
+		if filed, err := hosted.fileDirectory(t.Context()); filed || err != nil || len(evs.poster.filed) != 0 {
+			t.Fatalf("%s: %t, %v, filed %v", when, filed, err, evs.poster.filed)
+		}
+	}
+	_, member := net.consentedMember("a teammate")
+	hosted.sidecar.identity.SidecarId = net.owner.sidecarId
+	nothing("before api answered")
+	hosted.sidecar.storage.limits.limits = &QuotaLimits{Tier: "personal"}
+	nothing("a personal network")
+	hosted.sidecar.storage.limits.limits = &QuotaLimits{Tier: quotaTierTeam}
+	hosted.sidecar.identity.SidecarId = member.sidecarId
+	nothing("a member's device")
+	hosted.sidecar.identity.SidecarId = net.owner.sidecarId
+	_, err := hosted.fileDirectory(t.Context())
+	if len(evs.poster.filed) != 1 || evs.poster.filed[0] != bridge.SignedType_SIGNED_REPO_CREATE {
+		t.Fatalf("filed %v, %v", evs.poster.filed, err)
+	}
+	if create, ok := evs.poster.bodies[0].(*protocol.RepoCreate); !ok || create.GetKind() != protocol.RepoKind_REPO_KIND_DIRECTORY {
+		t.Fatalf("filed %v", evs.poster.bodies[0])
 	}
 }

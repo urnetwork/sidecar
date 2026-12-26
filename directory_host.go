@@ -45,8 +45,12 @@ type hostedDirectory struct {
 	evs     *EvsClient
 }
 
-// Starts the network's directory over the follower's clients. The answer ends it.
+// Starts the network's directory over the follower's clients, unless SidecarDirectorySettings.AccessRequests is off. The
+// answer ends it.
 func (self *SidecarConfigFollower) hostDirectory(record *SidecarRecord, config *ConfigClient, evs *EvsClient) (func(), error) {
+	if !self.sidecar.settings.Directory.AccessRequests {
+		return func() {}, nil
+	}
 	client, err := self.sidecar.DirectoryClient()
 	if err != nil {
 		return nil, err
@@ -165,6 +169,9 @@ func (self *hostedDirectory) SignRepoAccess(ctx context.Context, access *Directo
 	act, err := self.sidecar.newAct(SidecarActConfirmed)
 	if err != nil {
 		return nil, err
+	}
+	if state := self.config.State(); state != nil && state.repoAccessBarred(access.RepoId, access.Subject, act.identity.SidecarId) {
+		return nil, fmt.Errorf("%w: an admin of the network took it back, and gives it again", ErrDirectoryAccessNotGiven)
 	}
 	if err := act.Add(bridge.SignedType_SIGNED_REPO_GRANT, &protocol.RepoGrant{
 		RepoId:  access.RepoId.Bytes(),
