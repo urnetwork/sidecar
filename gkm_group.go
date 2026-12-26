@@ -1477,6 +1477,8 @@ func (self *GkmGroupClient) AttachHints(ctx context.Context, hints *GkmHints) {
 		return
 	}
 	hints.setWorkWait(self.args.beforeWork)
+	// before any write asks: a group whose repo isn't known counts as shared with somebody else (HeadStopState.SealAllowed)
+	self.logFlowError("heads", self.LoadHeads())
 	state := func() GkmAuthView {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -1561,7 +1563,10 @@ func (self *GkmGroupClient) AttachHints(ctx context.Context, hints *GkmHints) {
 				}
 			}
 		}
-		hints.AddResync(syncReadable)
+		hints.AddResync(func(ctx context.Context) {
+			self.logFlowError("heads", self.LoadHeads())
+			syncReadable(ctx)
+		})
 		hints.SetHandler(protocol.GkmHintKind_GKM_HINT_PENDING, func(ctx context.Context, wake *GkmHintWake) {
 			if wake.GroupId == nil {
 				syncReadable(ctx)
