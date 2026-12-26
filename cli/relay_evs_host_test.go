@@ -134,7 +134,7 @@ func testRelayEvsRunning(t *testing.T, daemonName, relayName string, discover, a
 	defer cancel()
 	settings := mcp.NewMcpServerSettings(sidecar.DefaultSidecarSettings(), sidecar.Version)
 	server := mcp.NewMcpServer(&testRelayEvsHost{}, settings)
-	if err := installUrMcpCatalog(ctx, server, nil, daemonName); err != nil {
+	if err := installUrMcpCatalog(ctx, server, nil, daemonName, nil); err != nil {
 		t.Fatal(err)
 	}
 	left, right := net.Pipe()

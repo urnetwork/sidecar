@@ -215,6 +215,8 @@ type urBridgeBuildArgs struct {
 	Forwards func(networkId sidecar.Id) []*sidecar.DaemonBridgeForwardStatus
 	// The shared bridge backends for device attachment, never a separate listener.
 	DaemonBridges func() *sidecar.DaemonBridges
+	// What tells the daemon's MCP sessions of each network's changes (daemon_mcp_watch.go). Nil tells them of none.
+	McpWatches *urMcpWatches
 }
 
 // A builder of a network's bridge over the daemon's config follower for it (urBridgeDaemonArgs.Build): the follower's
@@ -261,6 +263,7 @@ func newUrBridgeBuild(args *urBridgeBuildArgs) urBridgeBuildFunction {
 			StateDirectory:   args.StateDirectory,
 			DaemonListeners:  args.daemonListeners,
 			SidecarSettings:  args.Settings,
+			McpWatches:       args.McpWatches,
 			Log:              args.Log,
 		})
 		if err != nil {

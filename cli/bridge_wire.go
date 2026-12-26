@@ -189,6 +189,8 @@ type urBridgeWireArgs struct {
 	EnclaveEgressNone bool
 	// Only an agents' measured daemon supplies the dedicated endpoint.
 	EnclaveSsh *connect.EgressTcpEndpoint
+	// What tells the MCP sessions of this network's changes while the bridge stands, nil for none.
+	McpWatches *urMcpWatches
 	Log        sidecar.Logger
 }
 

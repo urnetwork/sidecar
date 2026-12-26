@@ -103,10 +103,16 @@ func newUrBridgeFilingNetwork(wire *urBridgeWire, running *sidecar.Sidecar, foll
 		// DESIGN-COMPUTE §27.9: the device's classifier decides a taint-driven request first; with none, the person
 		Auto: urBridgeAutoApprover(running),
 	})
+	// before the gate looks for what was decided meanwhile, so an agent that waits hears of that too
+	endMcpWatch := func() {}
+	if err == nil {
+		endMcpWatch = wire.args.McpWatches.watch(wire.args.NetworkId, running, client)
+	}
 	if err == nil && gate != nil {
 		_, err = gate.Reconcile(wire.host.ctx)
 	}
 	if err != nil {
+		endMcpWatch()
 		if removeGate != nil {
 			removeGate()
 		}
@@ -126,6 +132,7 @@ func newUrBridgeFilingNetwork(wire *urBridgeWire, running *sidecar.Sidecar, foll
 	}
 	network.discovery = discovery
 	network.close = func() {
+		endMcpWatch()
 		if discovery != nil {
 			discovery.close()
 		}
