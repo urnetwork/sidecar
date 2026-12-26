@@ -433,6 +433,8 @@ func (self *Sidecar) deriveDeviceRevoke(authority SidecarAuthority, identity *Si
 	default:
 		plan.Presence = authority.PresenceRequired(deviceRevokeStatement(identity.SidecarId, bridge.SignedType_SIGNED_KEY_REVOKE, &protocol.KeyRevoke{}))
 	}
+	// what is lost is said by the key origin's sheet, which stands in front of the passkey alone
+	plan.Presence = plan.Presence || plan.Loses != nil && self.asksInBrowser()
 	names := self.deviceNames()
 	plan.Name = names[sidecarId]
 	nameDeviceRevokeItems(plan.Items, names)

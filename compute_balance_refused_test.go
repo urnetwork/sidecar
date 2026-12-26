@@ -74,7 +74,8 @@ func (self *testBalanceService) balanceReads() int {
 	return self.reads
 }
 
-// A remote call refused for the balance raises compute_low on this device with no poll and no hint.
+// A remote call refused for the balance raises compute_low on this device with no hint, and long before the hourly poll,
+// which keeps its default here: the test is over by then.
 func TestAComputeCallRefusedForTheBalanceTellsOfItAtOnce(t *testing.T) {
 	instance, enrollment := newTestEnrolledInstance(t)
 	service := &testBalanceService{refusal: `{"code":"insufficient_quota","reason":"balance"}`}
@@ -82,8 +83,7 @@ func TestAComputeCallRefusedForTheBalanceTellsOfItAtOnce(t *testing.T) {
 	platform.connected.Set(true)
 	settings := testSidecarSettings(platform)
 	settings.Infer.ComputeServiceUrl = "https://compute.example"
-	settings.Compute.BalancePollInterval = 0
-	settings.Compute.BalanceReadMinInterval = 0
+	settings.Compute.BalanceReadMinInterval = time.Millisecond
 	running := newTestRunningSidecar(t, instance, &enrollment.networkId, settings)
 	low := make(chan SidecarEvent, 4)
 	remove := running.AddEventCallback(func(event SidecarEvent) {

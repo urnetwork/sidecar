@@ -7,6 +7,7 @@
 package sidecartest
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -322,15 +323,31 @@ func TestABrowserEndsAPersonsAccessOnlyWithTheirKey(t *testing.T) {
 		sent += 1
 		return nil
 	}
-	asked := []sidecar.HarnessSave{}
-	testNoKey(owner, &asked)
+	// the key origin's sheet says whose access it is and what they lose, and never the address that the page gave
+	said := [][]string{}
+	owner.SetHarnessSavePresence(func(ctx context.Context, step *sidecar.HarnessSaveStep) sidecar.SidecarPresenceCheck {
+		lines := []string{string(step.Save)}
+		for _, line := range step.Facts {
+			for _, value := range line.Values {
+				lines = append(lines, line.Id+" "+cmp.Or(value.Text, value.Id))
+				if value.Kind == sidecar.ApprovalValueWord {
+					lines[len(lines)-1] = line.Id + " " + value.Id
+				}
+			}
+		}
+		said = append(said, lines)
+		return nil
+	})
 	for _, plan := range []*sidecar.MemberSuspension{ends, returns} {
 		if err := owner.SuspendMember(world.admission.Context(), plan, send); !errors.Is(err, sidecar.ErrSidecarActPresence) || sent != 0 {
 			t.Errorf("without the key: %v, sent %d", err, sent)
 		}
 	}
-	if len(asked) != 2 {
-		t.Errorf("asked %v", asked)
+	who := []string{"address address_unsigned", "member " + world.memberIds["lin"].String(), "role role_admin"}
+	want := [][]string{slices.Concat([]string{"team_change", "act member_suspended"}, who, []string{"details access_ends"}),
+		slices.Concat([]string{"team_change", "act member_restored"}, who)}
+	if !slices.EqualFunc(said, want, slices.Equal) {
+		t.Errorf("the sheet says %q, not %q", said, want)
 	}
 	owner.SetHarnessSavePresence(nil)
 	if err := owner.SuspendMember(world.admission.Context(), ends, send); err != nil || sent != 1 {

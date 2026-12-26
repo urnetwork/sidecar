@@ -27,8 +27,8 @@ type ComputeClientSettings struct {
 	WaitSavingMaxCount int
 	// How often the client reads the balance while no client generation holds the compute push topic, the path
 	// compute-plan-compute-low-delivery settles (QD-1238): 1 hour. While a generation holds it, each hint and resync
-	// prompts a read instead, so a device online with push never polls. Non-positive turns the poll off, leaving
-	// hints, refused holds and the surfaces' own reads.
+	// prompts a read instead, so a device online with push never polls. Hints, refused holds and the surfaces' own
+	// reads don't wait for it. It is positive as every number here is: no value turns the poll off.
 	BalancePollInterval time.Duration
 	// The least time between two reads of the balance that a hint, a resync or a refused hold asks for: 5 s, so a
 	// burst of refusals, or a hint racing one, reads once. A surface's own Balance call is never held back.

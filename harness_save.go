@@ -161,6 +161,11 @@ func (self *Sidecar) SetHarnessSavePress(press func(ctx context.Context, step *H
 	self.savePress.Store(&press)
 }
 
+// Whether this device is a browser's, where the page may say anything: only the key origin's sheet and the passkey count.
+func (self *Sidecar) asksInBrowser() bool {
+	return harnessSavesInBrowser || self != nil && self.savePresence.Load() != nil
+}
+
 // One save from its first check to its write. A lost race has the writer start over, and the person isn't asked again.
 type harnessSaveGate struct {
 	sidecar   *Sidecar
@@ -172,7 +177,7 @@ type harnessSaveGate struct {
 // one for each save, so what nobody declared is refused in a browser wherever it comes from. An app and ur have the
 // person confirm a save before it reaches the core, and are asked nothing. A nil Sidecar has nobody to ask.
 func (self *Sidecar) openHarnessSave(saving *harnessSaving) (*harnessSaveGate, error) {
-	asks := harnessSavesInBrowser || self != nil && self.savePresence.Load() != nil
+	asks := self.asksInBrowser()
 	if asks && saving == nil {
 		return nil, fmt.Errorf("%w: a browser saves only what the person confirmed", ErrHarnessConfigRefused)
 	}

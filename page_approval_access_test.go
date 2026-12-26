@@ -88,8 +88,11 @@ func testPageAccessDecision(t *testing.T, channel *PageApprovalChannel, request 
 // A page approves a teammate's request with the confirmation of the card that the person saw, once, and for no more
 // than was asked.
 func TestPageApprovesARequestForAccess(t *testing.T) {
-	asked := time.Now().Add(7 * 24 * time.Hour).UnixMilli()
-	channel, host, request := newTestPageAccess(t, PageApprovalAccess{RepoId: "r", ProjectName: "Notes", PersonName: "ben@example.com", Access: "reader", AskedUntilMillis: asked})
+	channel, host, request := newTestPageAccess(t, PageApprovalAccess{RepoId: "r", ProjectName: "Notes", PersonName: "ben@example.com", Access: "reader"})
+	// the page counts on the sidecar's clock, which stands on a date of its own here
+	clock := clockOrReal(channel.sidecar.clock)
+	asked := clock.Now().Add(7 * 24 * time.Hour).UnixMilli()
+	request.Access.AskedUntilMillis = asked
 	decision := testPageAccessDecision(t, channel, request, SidecarDecisionApprove)
 	for name, wrong := range map[string]func(decision *PageApprovalDecision){
 		"no confirmation":      func(decision *PageApprovalDecision) { decision.Confirmation = "" },
@@ -111,7 +114,7 @@ func TestPageApprovesARequestForAccess(t *testing.T) {
 		t.Fatalf("without the key: %v, %d decided", err, len(host.decided))
 	}
 	decision.AccessHours = 1
-	from := clockOrReal(channel.sidecar.clock).Now().Add(time.Hour).UnixMilli()
+	from := clock.Now().Add(time.Hour).UnixMilli()
 	if err := host.approve(t, channel, decision); err != nil || len(host.decided) != 1 {
 		t.Fatalf("with the key: %v, %d decided", err, len(host.decided))
 	}

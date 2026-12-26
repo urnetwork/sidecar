@@ -73,6 +73,11 @@ const (
 	HarnessSaveFactMinutesAsked = "minutes_asked"
 	// A Go app.
 	HarnessSaveFactGoApp = "go_app"
+	// What a device's removal makes unreadable for good (identity_revoke_loses.go): that it does, and how many of each.
+	HarnessSaveFactFilesLost    = "files_lost"
+	HarnessSaveFactLostProjects = "lost_projects"
+	HarnessSaveFactLostVaults   = "lost_vaults"
+	HarnessSaveFactLostOthers   = "lost_others"
 	// How many characters of the value before it aren't there.
 	HarnessSaveFactCut = "characters_cut"
 )
@@ -86,6 +91,8 @@ const (
 	HarnessSaveWordMemberAdmitted    = "member_admitted"
 	HarnessSaveWordMemberRemoved     = "member_removed"
 	HarnessSaveWordMemberInvited     = "member_invited"
+	HarnessSaveWordMemberSuspended   = "member_suspended"
+	HarnessSaveWordMemberRestored    = "member_restored"
 	HarnessSaveWordRoleChanged       = "role_changed"
 	HarnessSaveWordRightsChanged     = "rights_changed"
 	HarnessSaveWordOwnRolesOn        = "own_roles_on"
@@ -108,6 +115,10 @@ const (
 	HarnessSaveWordShareEnded        = "share_ended"
 	HarnessSaveWordMemoryOn          = "memory_on"
 	HarnessSaveWordApprovalsOn       = "automatic_approvals"
+	// What somebody loses whose access ends for now.
+	HarnessSaveWordAccessEnds = "access_ends"
+	// Nobody can open these files any more, on any device.
+	HarnessSaveWordFilesLost = "files_lost"
 	// Another network that nobody can name yet: whoever has the invite's code.
 	HarnessSaveWordCodeHolder = "code_holder"
 	// Every agent of the person.
@@ -162,6 +173,8 @@ func approvalFactWhole(id string, text string) []*ApprovalNoteValue {
 type harnessSaveFacts struct {
 	approvalBodyLines
 	parts int
+	// what a removal's loss is read from, set for the statements of an act
+	authority SidecarAuthority
 }
 
 // Starts the next thing that the save does.
@@ -337,7 +350,7 @@ func (self *Sidecar) factsView() *TeamAccessView {
 // proposal's by what it proposes, a cosignature's by what waits for it. Nil where none of them is about the network's people
 // and devices, or can be read here: the sheet then has the statements' names alone, and refuses a save.
 func (self *Sidecar) signedActFacts(statements []*sidecarActStatement) []*ApprovalLine {
-	facts, view, names, read := &harnessSaveFacts{}, self.factsView(), self.deviceNames(), false
+	facts, view, names, read := &harnessSaveFacts{authority: self.authority()}, self.factsView(), self.deviceNames(), false
 	for _, statement := range statements {
 		read = facts.statement(view, names, statement.purpose, statement.signedType, statement.body) || read
 	}
@@ -347,6 +360,11 @@ func (self *Sidecar) signedActFacts(statements []*sidecarActStatement) []*Approv
 	return facts.made()
 }
 
+// Whether the lines of these statements say that files are lost. Nobody is asked to confirm a loss that they don't.
+func (self *Sidecar) saysFilesLost(statements []*sidecarActStatement) bool {
+	return slices.ContainsFunc(self.signedActFacts(statements), func(line *ApprovalLine) bool { return line.Id == HarnessSaveFactFilesLost })
+}
+
 // Adds what one statement does, and answers whether this device can say it. One that it can't is there by its type's name.
 func (self *harnessSaveFacts) statement(view *TeamAccessView, names map[Id]string, purpose string, signedType bridge.SignedType, body []byte) bool {
 	unknown := func() bool {
@@ -354,7 +372,20 @@ func (self *harnessSaveFacts) statement(view *TeamAccessView, names map[Id]strin
 		return false
 	}
 	message, err := ParseConfigStatement(purpose, signedType, body)
-	if err != nil || view == nil {
+	if err != nil {
+		return unknown()
+	}
+	if revoke, ok := message.(*bridge.SidecarRevoke); ok {
+		// said without the access view too, so that what a removal loses never waits for one
+		sidecarId, err := IdFromBytes(revoke.GetSidecarId())
+		if err != nil {
+			return unknown()
+		}
+		self.change(view, names, &TeamAccessProposal{Change: TeamAccessChangeDeviceRevoke, SidecarId: &sidecarId})
+		self.filesLost(revoke)
+		return true
+	}
+	if view == nil {
 		return unknown()
 	}
 	statement, needed := &configStatement{signedType: signedType, purpose: purpose, body: message}, 1
@@ -383,6 +414,9 @@ func (self *harnessSaveFacts) statement(view *TeamAccessView, names map[Id]strin
 	}
 	before := len(self.lines)
 	self.change(view, names, change)
+	if revoke, ok := statement.body.(*bridge.SidecarRevoke); ok {
+		self.filesLost(revoke)
+	}
 	if 1 < needed && before < len(self.lines) {
 		self.count(HarnessSaveFactSignatures, HarnessSaveFactSignatures, needed)
 	}
@@ -434,6 +468,29 @@ func (self *harnessSaveFacts) change(view *TeamAccessView, names map[Id]string, 
 		self.part(HarnessSaveWordDeviceUnsuspended, "a device goes on").devices(ApprovalLineDevice, names, *change.SidecarId)
 	case TeamAccessChangeRecoveryCode:
 		self.part(HarnessSaveWordRecoveryCode, "a person gets a recovery code").person(view, *change.MemberId)
+	}
+}
+
+// Adds what no device opens any more once this removal is signed, and how many of each kind, as the removal's own plan finds
+// them in the log. Where this device can't look, the line says so.
+func (self *harnessSaveFacts) filesLost(revoke *bridge.SidecarRevoke) {
+	if revoke.GetReason() != bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_COMPROMISE {
+		return
+	}
+	var target *AclSidecar
+	sidecarId, err := IdFromBytes(revoke.GetSidecarId())
+	if err == nil && self.authority != nil {
+		target = self.authority.Admission(sidecarId)
+	}
+	if target == nil {
+		self.unread(HarnessSaveFactFilesLost)
+		return
+	}
+	if loses := deviceRevokeLosesOf(self.authority, target, sidecarId, revoke.GetSinceN()); loses != nil {
+		self.word(HarnessSaveFactFilesLost, HarnessSaveFactFilesLost, HarnessSaveWordFilesLost, "nobody can open these files any more, on any device")
+		self.count(HarnessSaveFactLostProjects, HarnessSaveFactLostProjects, loses.Projects)
+		self.count(HarnessSaveFactLostVaults, HarnessSaveFactLostVaults, loses.Vaults)
+		self.count(HarnessSaveFactLostOthers, HarnessSaveFactLostOthers, loses.Others)
 	}
 }
 
