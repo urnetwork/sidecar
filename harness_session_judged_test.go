@@ -4,7 +4,10 @@ package sidecar
 
 import (
 	"context"
+	"errors"
+	"net/http"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -202,6 +205,57 @@ func testSessionClaimPastItsRead(t *testing.T, attached bool) {
 			case <-ctx.Done():
 				t.Fatal("a lease that is over still renews")
 			}
+		}
+	}
+}
+
+// QD-2094. The store is not even asked where api gives this device no token for it, as while api restarts when the token
+// that was kept is due for a new one. That refuses nothing, so the renewal is asked again within the term. It was taken
+// for the store's refusal and ended the run. A device that api refuses for good still loses its session.
+func TestSessionClaimOutlivesAnApiThatGivesNoToken(t *testing.T) {
+	for _, api := range []struct {
+		err   error
+		final bool
+	}{
+		{err: &SidecarApiError{Status: http.StatusServiceUnavailable}},
+		{err: &SidecarApiError{Status: http.StatusTooManyRequests}},
+		{err: errors.New("no answer")},
+		{err: &SidecarApiError{Status: http.StatusBadRequest, Code: "invalid_grant"}, final: true},
+		{err: ErrSidecarServiceTokenNoClient, final: true},
+	} {
+		runId := NewId()
+		writer, claims, _ := testSessionClaimPair(t, runId)
+		var down atomic.Bool
+		var asked atomic.Int64
+		token := writer.test.client.http.serviceToken
+		writer.test.client.http.serviceToken = func(ctx context.Context, resource string, scopes []string) (string, error) {
+			if down.Load() {
+				asked.Add(1)
+				return "", api.err
+			}
+			return token(ctx, resource, scopes)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), testScaled(10*time.Second))
+		defer cancel()
+		lease, err := claims.acquire(ctx, runId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer lease.release()
+		down.Store(true)
+		err = lease.renew()
+		if asked.Load() == 0 || !errors.Is(err, ErrSessionClaimUnavailable) || errors.Is(err, errSessionClaimUnanswered) == api.final {
+			t.Fatalf("a renewal for which api gave no token, %v: %v", api.err, err)
+		}
+		if lease.verify(ctx) || (lease.ctx.Err() != nil) != api.final {
+			t.Fatalf("a use of the lease for which api gave no token, %v: it ended %t", api.err, lease.ctx.Err() != nil)
+		}
+		down.Store(false)
+		if api.final {
+			continue
+		}
+		if err := lease.renew(); err != nil || !lease.verify(ctx) {
+			t.Fatal("the claim was not renewed once api gave tokens again", err)
 		}
 	}
 }
