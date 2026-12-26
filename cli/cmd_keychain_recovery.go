@@ -150,7 +150,7 @@ func drawUrRecoveryCode(ctx context.Context, cli *urCli, anchor *sidecar.DaemonR
 	}
 	switch {
 	case len(reply.ProposalId) != 0:
-		fmt.Fprintf(tty, "This code doesn't count yet. An Owner or another admin has to approve it: ur admin changes sign %x on their device.%s they do.\n", reply.ProposalId, keep)
+		fmt.Fprintf(tty, "This code doesn't count yet. An Owner or Admin has to approve it, and nobody approves their own: ur admin changes sign %x on their device.%s they do.\n", reply.ProposalId, keep)
 	case reply.Pending:
 		fmt.Fprintf(tty, "The binding is signed and its post is still going.%s ur status shows it landed.\n", keep)
 	default:
@@ -220,7 +220,7 @@ func bindExistingRecoveryCode(ctx context.Context, cli *urCli, anchor *sidecar.D
 	}
 	switch {
 	case len(reply.ProposalId) != 0:
-		cli.printf("this recovery code doesn't count yet: an Owner or another admin has to approve it with ur admin changes sign %x\n", reply.ProposalId)
+		cli.printf("this recovery code doesn't count yet: an Owner or Admin has to approve it, and nobody approves their own, with ur admin changes sign %x\n", reply.ProposalId)
 	case reply.Pending || reply.RewrapPending:
 		cli.printf("recovery code bound, pending\n")
 	default:

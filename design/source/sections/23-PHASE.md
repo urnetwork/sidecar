@@ -407,7 +407,7 @@ The other decisions of that day belong to the thing that they change: the Androi
 
 **Taken with the recommended answer (owner decision 1380).** Since 2026-12-25 the lead takes the recommended answer to open questions, on the owner's word, and the owner can change each. For the first release that gave:
 
-- A computer that was set to keep full copies isn't trimmed (owner decision 1383).
+- A computer that was set to keep full copies isn't trimmed (owner decisions 1383 and 1403).
 - Nothing is deleted when a plan ends (owner decision 1384). The compute plans include the same 10 GB as Pro, and Pro may move its storage without buying a Team (owner decision 1386).
 - The release doesn't wait for old versions of files to be deleted for good, as long as evs's format 2 is off (owner decision 1385; DESIGN-COMPUTE.md §52.10).
 - A Go app has no push limit of its own, an auth key's name isn't kept with us, Linux has no page for passkeys, and its notice about a budget names the provider alone (owner decision 1388).
@@ -417,5 +417,11 @@ The other decisions of that day belong to the thing that they change: the Androi
 - ur.io's member pages are switched on once everything they need is in place (owner decision 1393).
 - What may only deposit into the second device's storage is connected again after the merge (owner decision 1394; §20.4).
 - A Go app connects only to the hosts allowed for the exact file. One that is open to the public can't call another service, and one that an agent runs has no network (owner decision 1395; being built, 2026-12-25; DESIGN-COMPUTE.md §58.6).
+- A folder that is closed at home for the storage move never stays closed because the move waits (owner decision 1396; §20.4).
+- A Go app signs its own file reads and writes (owner decision 1397). Its own signature for connections on ur.net, and its files where another device holds the store, come after the release (owner decision 1399; DESIGN-COMPUTE.md §58.6).
+- Somebody who manages a Team can't be suspended as a person when nobody else could end it (owner decision 1398).
+- When a second device is lost before it handed over its folders' keys, the page names those folders, and a second yes goes on without them (owner decision 1400; §7.9).
+
+**The owner's own, 2026-12-25.** The two models that run on a device ship with git-lfs (owner decision 1401). The last four measurements of the skills check come after the release (owner decision 1402). The server's own tests may run on the computer where the work is done, on fresh databases of their own (owner decision 1404).
 
 23.6 is re-read at every Gn-in; work after M9 and M10, RS3 included, is 23.4's "Later"; M10's later cases are re-read at M5's, M6's, M7's and M8's Gn-in; owner decision 816's placement (D-PHASE-13), the owner's answer 17, is re-read at M2's and M5's Gn-in, and its last round's (D-PHASE-15) at M5's, M7's and M8's; owner decision 817's (R-PHASE-14, D-PHASE-14) is re-read at M8's Gn-in, with Google's verification (23.7).

@@ -131,7 +131,7 @@ An enclave is inside its member's TB1 like a cloud agent's VM (owner decision 49
 | api's tokens and `rev/` objects (§7.8) | RSA-3072 and ML-DSA-65, both of which must verify (D-TEAM-43) | never; DPoP's proof, by the ClientKey, guards only a stolen token; an ID token for an outside relying party is RS256 |
 | Visitor tokens (§13.7) | HS256 only, a compact JWT with HMAC-SHA256 under a fresh 32-byte secret for each endpoint generation (QD-1781, QD-2170). It expires within five minutes and by the end of both the session and the grant. | never |
 | Socket tickets (§9.6) | HMAC-SHA256 under the listener's lease key (D-SOCK-23) | the Ed25519 signature beside it, kept as evidence, which admits nothing |
-| Presence keys (§16.6) | P-256, always beside the deciding device's double signature (D-MCP-43) | that a person was there, never the decision |
+| Presence keys (§16.6) | P-256, or RSA of 2,048 to 4,096 bits where Windows Hello makes no other kind, always beside the deciding device's double signature (D-MCP-43) | that a person was there, never the decision |
 | Published names' certificates, the mail host's, DNSSEC (§12.6, §13.8, §15.5) | ECDSA P-384 | a visitor's or a sender's own session where its software has no ML-KEM, and whatever CA that software trusts |
 | DKIM (§14.6) | RSA-2048 | never |
 | Mail's zero-knowledge proofs (§14.5) | BN254 in the code; SHA-256 with AES-128 or ChaCha12 and no curve once owner decision 1214's proof is built | that a proof is true, so abuse control alone; what it hides stays hidden (owner decision 821's answer 8). Never, with the new proof |

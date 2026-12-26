@@ -258,6 +258,9 @@ ur keychain recovery-rotate     makes them later, or replaces them
 - On an account's first device `ur login` waits, at most 15 s, until its storage is set up, and asks on /dev/tty "get your
   12 words now?". Where the network's storage is this computer's own, it first offers to bind words the person already
   has, and says that the words bring nothing back without an export (`ur storage export <dir>`).
+- An IT admin, a Network admin and somebody who manages by one of the team's own roles ask for the words: they count once an
+  Owner or Admin has approved them (`ur admin changes sign <id>`), and nobody approves their own. Until then `ur status`
+  says that they wait. A team made before this release turns own roles on first.
 - The words are bound after the person's unlock and shown once, on /dev/tty alone. A no, a refused unlock or no terminal
   leaves the login standing, and the command that makes them is named.
 - While no code of the person's counts, `ur status` says so under the network, with the command. `ur connect --token` says

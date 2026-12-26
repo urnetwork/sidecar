@@ -1170,6 +1170,9 @@ use       the recipient opens only a delivery to itself and to a key it holds wh
                                                written (D-KEYS-27)
   GET  /gkm/groups/<id>                        the GroupForm that names the group, and nothing else
   GET  /gkm/repos/<id>/forms                   r, rw, admin: the repo's Signed GroupForms, oldest first
+  GET  /gkm/repos/<id>/holder?without=         r, rw, admin, from an Owner's own device alone: whether another device
+                                               than the caller and without was given a generation or made one, and
+                                               which; 503 where gkm can't tell
   POST /gkm/repos/<id>/forms                   admin: a re-form only (10.8), writing the new group's owner
                                                marker first; 409 on other bytes, and at the marker for a group
                                                id another repo's marker holds (D-KEYS-27)
