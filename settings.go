@@ -1077,7 +1077,7 @@ func DefaultGkmSettings() *GkmSettings {
 func (self *GkmSettings) validate() error {
 	switch {
 	case GkmReaderKeyLifetime < self.ReaderKeyLifetime || self.ReaderKeyLifetime <= self.ReaderKeyReplaceAge:
-		return fmt.Errorf("%w: Gkm.ReaderKeyLifetime past §10.5's bound or not past its replacement", errInvalidSettings)
+		return fmt.Errorf("%w: Gkm.ReaderKeyLifetime past its bound or not past its replacement", errInvalidSettings)
 	case 0 < self.ReaderKeyRetryWait && (self.ReaderKeyRetryFactor < 1 || self.ReaderKeyRetryMaxWait < self.ReaderKeyRetryWait):
 		return fmt.Errorf("%w: Gkm.ReaderKeyRetryFactor below 1 or ReaderKeyRetryMaxWait below its first wait", errInvalidSettings)
 	case self.KeyPackageCount < self.KeyPackageLowCount:

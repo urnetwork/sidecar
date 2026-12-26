@@ -284,7 +284,7 @@ func TestUrComputeRedeemRefusedUnderAHarness(t *testing.T) {
 	if calls, _, _ := stand.recorded(); len(calls) != 0 {
 		t.Errorf("the redeem method ran: %v", calls)
 	}
-	if !strings.Contains(output.stderr.String(), "never under a harness process") {
+	if !strings.Contains(output.stderr.String(), "only a person redeems") {
 		t.Errorf("stderr: %s", output.stderr.String())
 	}
 	// the guard is the daemon's: a caller it cannot name is refused too
@@ -545,9 +545,9 @@ func TestUrComputePrintsRefusalCodes(t *testing.T) {
 		code string
 		fix  string
 	}{
-		{code: "may_not_see", fix: "your role sees no charges or spend"},
-		{code: "consented_device_required", fix: "your own consented device"},
-		{code: "not_built", fix: "does not serve this route yet"},
+		{code: "may_not_see", fix: "your role can't see the network's charges and spending"},
+		{code: "consented_device_required", fix: "only on a device of your own"},
+		{code: "not_built", fix: "This isn't available yet."},
 		{code: "something_new", fix: ""},
 	} {
 		stand := newTestUrComputeStand()

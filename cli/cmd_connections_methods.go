@@ -18,7 +18,7 @@ import (
 )
 
 // What a guarded connections method answers a caller under a harness.
-var errUrConnectionsUnderHarness = errors.New("a service is connected, disconnected and rerouted by a person, never under a harness process (§25.5)")
+var errUrConnectionsUnderHarness = errors.New("only a person connects, disconnects or reroutes a service, not a program that an agent started")
 
 // The methods a harness's process may not call.
 var urConnectionsGuardedMethods = []string{

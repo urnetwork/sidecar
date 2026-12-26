@@ -765,7 +765,7 @@ func (self *SidecarApi) ComputeBalance(ctx context.Context) (*ComputeBalance, er
 		return nil, computeReplyError(computeBalanceRoute, "a required field is absent")
 	}
 	if !answer.State.Valid() {
-		return nil, computeReplyError(computeBalanceRoute, "a state §9.9 does not name")
+		return nil, computeReplyError(computeBalanceRoute, "an unknown state")
 	}
 	if *answer.HeldNanoUsd < 0 || answer.PromoNanoUsd < 0 || *answer.UpdateTimeMs < 0 {
 		return nil, computeReplyError(computeBalanceRoute, "a negative hold, promotion or time")

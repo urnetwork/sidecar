@@ -127,7 +127,7 @@ const (
 var (
 	// Not one of §2.8's ids: an unknown family, capitals, an empty or oversize slug, a space, a second colon. The text
 	// never repeats what was given.
-	ErrComputeDisclosureIdInvalid = errors.New("not a disclosure id of §2.8's families")
+	ErrComputeDisclosureIdInvalid = errors.New("not a known kind of disclosure id")
 	// No verified compute policy on this device, so no disclosure text can be shown: policy_unavailable.
 	ErrComputeDisclosurePolicyUnavailable = errors.New(ComputeDisclosureCodePolicyUnavailable + ": this device holds no verified compute policy, so it shows no disclosure")
 	// The newest verified policy carries no disclosure of the id, so nothing that waits on it can be acknowledged.
@@ -160,7 +160,7 @@ func ParseComputeDisclosureId(text string, settings *ComputeDisclosureSettings) 
 	id := ComputeDisclosureId{Family: ComputeDisclosureFamily(family), Slug: slug}
 	fixedSlugs, fixedFamily := computeDisclosureFixedSlugs[id.Family]
 	if !fixedFamily && !slices.Contains(computeDisclosureOpenFamilies, id.Family) {
-		return ComputeDisclosureId{}, fmt.Errorf("%w: a family §2.8 does not name", ErrComputeDisclosureIdInvalid)
+		return ComputeDisclosureId{}, fmt.Errorf("%w: an unknown kind of disclosure", ErrComputeDisclosureIdInvalid)
 	}
 	if slug == "" || settings.IdSlugMaxByteCount < len(slug) {
 		return ComputeDisclosureId{}, fmt.Errorf("%w: a slug empty or past %d bytes", ErrComputeDisclosureIdInvalid, settings.IdSlugMaxByteCount)
@@ -176,7 +176,7 @@ func ParseComputeDisclosureId(text string, settings *ComputeDisclosureSettings) 
 		}
 	}
 	if fixedFamily && !slices.Contains(fixedSlugs, slug) {
-		return ComputeDisclosureId{}, fmt.Errorf("%w: a slug outside §2.8's ids of the %s family", ErrComputeDisclosureIdInvalid, family)
+		return ComputeDisclosureId{}, fmt.Errorf("%w: an unknown id of the %s kind", ErrComputeDisclosureIdInvalid, family)
 	}
 	return id, nil
 }

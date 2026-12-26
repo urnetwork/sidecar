@@ -95,7 +95,7 @@ func NewSearchPolicy(args *SearchPolicyArgs) (*SearchPolicy, error) {
 	}
 	settings := args.Settings
 	if !isSearchPolicy(settings.AllPolicy) {
-		return nil, fmt.Errorf("%w: Search.AllPolicy is not one of §18.4's modes", errInvalidSettings)
+		return nil, fmt.Errorf("%w: Search.AllPolicy is not a known mode", errInvalidSettings)
 	}
 	if settings.BackgroundByteCount <= 0 || settings.MoreByteCount <= 0 || settings.MeteredMoreByteCount <= 0 ||
 		settings.HeadRefreshInterval <= 0 || settings.AllCacheByteCount < 0 || settings.UnusedAllAge < 0 {

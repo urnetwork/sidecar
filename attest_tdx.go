@@ -434,7 +434,7 @@ func attestTdxTcb(policy *ComputePolicy, tcbInfo *tdxpcs.TcbInfo, identity *tdxp
 			}
 			status = ComputePolicyTdxSwHardeningNeeded
 		default:
-			return "", nil, fmt.Errorf("status %s, which §5.3 never allows", level.TcbStatus)
+			return "", nil, fmt.Errorf("status %s, which is never allowed", level.TcbStatus)
 		}
 	}
 	var qe *tdxpcs.TcbLevel

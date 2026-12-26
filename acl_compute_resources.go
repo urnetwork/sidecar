@@ -169,7 +169,7 @@ func parseAclComputeResource(scheme string, value string) (AclResource, error) {
 			selector.Kind == AclSelectorSidecar, selector.Kind == AclSelectorAutogroup:
 			return AclResource{Kind: AclResourceListener, Subject: selector}, nil
 		}
-		return AclResource{}, aclPolicyRefusal("a listener: selector of a kind §26.7 does not name")
+		return AclResource{}, aclPolicyRefusal("a listener: selector of an unknown kind")
 	}
 	return AclResource{}, aclPolicyUnknown("not a resource")
 }
@@ -289,7 +289,7 @@ func (self *aclPolicyReader) checkComputeDestinations(rule *aclPolicyRule, keys 
 		case own != nil && !slices.Contains(own, action):
 			return self.refuse(aclPolicyRefusal("an action this destination does not take"))
 		case own == nil && aclComputeAction(action) && !ssh && !attach:
-			return self.refuse(aclPolicyRefusal("an action of §16.2's on a destination that does not take it"))
+			return self.refuse(aclPolicyRefusal("a compute action on a destination that does not take it"))
 		}
 	}
 	return nil
@@ -325,7 +325,7 @@ func (self *aclCompiler) checkComputeActions(actions []protocol.AclAction) error
 			feature = AuthFeatureEnclaves
 		}
 		if aclComputeAction(action) && self.input.AuthFeatures&feature == 0 {
-			return aclCompileRefusal("an action of §16.2's while the network's %s feature is off", feature)
+			return aclCompileRefusal("a compute action while the network's %s feature is off", feature)
 		}
 	}
 	return nil

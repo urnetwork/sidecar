@@ -75,7 +75,7 @@ func (self *SidecarSettings) validate() error {
 		return fmt.Errorf("%w: StreamChunkByteCount is past StreamData's limit", errInvalidSettings)
 	}
 	if !slices.Contains([]string{"background", "wifi_charging", "on_demand", "never"}, self.Search.AllPolicy) {
-		return fmt.Errorf("%w: Search.AllPolicy is not one of §18.4's modes", errInvalidSettings)
+		return fmt.Errorf("%w: Search.AllPolicy is not a known mode", errInvalidSettings)
 	}
 	if !slices.Contains([]string{"on", "own", "off"}, self.Search.RemoteMode) {
 		return fmt.Errorf("%w: Search.RemoteMode is not on, own or off", errInvalidSettings)

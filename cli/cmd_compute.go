@@ -95,7 +95,7 @@ var (
 )
 
 // Where the device's budget view is not built yet: CACL's (C§16.4).
-var errUrComputeBudgetsUnbuilt = errors.New("the device's budgets are not built yet (CACL's view of §16.4): nothing to show or raise from")
+var errUrComputeBudgetsUnbuilt = errors.New("this device's limits can't be read yet: there is nothing to show or raise")
 
 // One of the device's budgets as CACL's view gives it.
 type urComputeBudget struct {
@@ -215,41 +215,41 @@ func (self *urComputeRefusalError) Error() string {
 func urComputeRefusalFix(code string) string {
 	switch code {
 	case "may_not_buy":
-		return "only an Owner, a Billing admin or a member the policy grants compute:buy buys or redeems (§9.10)"
+		return "Only an Owner or a Billing admin can add credit."
 	case "may_not_see":
-		return "your role sees no charges or spend: an Owner, Billing admin, Admin, Network admin, IT admin or Auditor sees the network's, a Member their own (§9.10)"
+		return "your role can't see the network's charges and spending. An Owner, an admin or an Auditor can, and a Member sees their own"
 	case "consented_device_required":
-		return "the spend view answers only on your own consented device: untagged, neither ephemeral nor admitted by a Delegation (§14.3)"
+		return "the spending shows only on a device of your own, not on a server or a device that a service added"
 	case "role_required":
-		return "an Owner or a Billing admin refunds (§9.12)"
+		return "only an Owner or a Billing admin can refund credit"
 	case "credential_refused":
-		return "these routes take no agent's or MCP credential: run ur at your own terminal"
+		return "only a person can ask this: run ur at your own terminal"
 	case "not_built":
-		return "the server does not serve this route yet"
+		return "This isn't available yet."
 	case "bad_request":
-		return "the request did not take the route's form: check the command's arguments"
+		return "the server didn't understand the request: look at what you typed"
 	case "internal":
 		return "the server failed: try again later"
 	case "sales_closed":
-		return "credits go on sale once something your network may use can spend them (Q-BAL-13)"
+		return "Credit isn't on sale right now."
 	case "own_storage":
 		return "this network's settings and files are kept on your own devices, and a plan needs them with URnetwork. Whether they can move there: ur storage migrate"
 	case "code_unknown":
-		return "no promotion code reads so: check it, case aside"
+		return "That code isn't known."
 	case "code_ended":
-		return "the code's campaign has ended or its redemptions are spent"
+		return "That code's offer has ended."
 	case "code_redeemed":
-		return "this network has redeemed this code already"
+		return "That code was already redeemed."
 	case "redeemed_recently":
-		return "a network redeems one code in 30 days (§9.11)"
+		return "This network redeemed a code in the last 30 days. Try again later."
 	case "paid_lot_required":
-		return "this code is for a network that has bought credit: buy a pack first"
+		return "This code needs a purchase on this network first."
 	case "daily_limit":
-		return "today's purchases and codes reach the daily limit: try again tomorrow, UTC"
+		return "This network can't add more credit today. Try again tomorrow."
 	case "balance_cap":
-		return "the balance would pass its $10,000 cap"
+		return "The balance is at its limit, so no more credit can be added."
 	case "rate_limited":
-		return "five codes failed today: try again tomorrow, UTC"
+		return "Too many tries. Try again tomorrow."
 	}
 	return ""
 }

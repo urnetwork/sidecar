@@ -237,7 +237,7 @@ func urDirectoryCommandMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				}
 				err = client.SetRuns(ctx, resolution.ProjectKey, claims)
 				if errors.Is(err, sidecar.ErrDirectoryRunsConfigUnavailable) {
-					return &urDirectoryRunsKept{Reason: "the harness config's writer is not built yet (QD-577), so the member's value is kept on this device only"}, nil
+					return &urDirectoryRunsKept{Reason: "the value is kept on this device only: it can't be shared with the network yet"}, nil
 				}
 				if err != nil {
 					return nil, err
