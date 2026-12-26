@@ -257,6 +257,30 @@ func TestAPreApprovalOnCommunityNamesTheStoresHolder(t *testing.T) {
 	}
 }
 
+// An island has a holder too, the device that makes the key, and no store that another device could join: a bundle made as
+// the network leaves the hosted tier names nobody, where the key's device would have looked for a network store.
+func TestAPreApprovalNamesNoIslandsHolder(t *testing.T) {
+	world := newTestPreApprovalWorld(t, true)
+	world.sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierPro})
+	world.onWraps = func() {
+		world.sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+	}
+	text, err := world.preApprove(world.args(1, time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mode, holderId, _ := world.sidecar.storageModeAndHolder(); mode != StorageModeIsland || holderId == nil {
+		t.Fatalf("the device's store is %s of %v", mode, holderId)
+	}
+	authKey, err := ParseAuthKey(text, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if holder := authKey.Bundle().HolderSidecarId; len(holder) != 0 {
+		t.Errorf("the bundle names %x as a store's holder", holder)
+	}
+}
+
 // A follower whose log never reaches the entry it is asked for.
 type testUnreadConfig struct {
 	testForwardingConfig

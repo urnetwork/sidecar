@@ -101,3 +101,40 @@ func TestEphemeralSidecarEndsItsClient(t *testing.T) {
 		}
 	}
 }
+
+// A client that api refused is gone, and its ephemeral sidecar enrolls again as its next generation: the end gives back the
+// client that runs, by that client's own capability.
+func TestAReenrolledEphemeralSidecarEndsItsNewClient(t *testing.T) {
+	const first, second = "synthetic-first-capability", "synthetic-second-capability"
+	world := newTestEnrollWorld(t)
+	api := &testEphemeralApi{testEnrollApi: world.api, capability: first}
+	world.sidecar.sidecarApi.setTransport(api)
+	if err := world.sidecar.Enroll(t.Context(), &SidecarEnrollCredential{AuthKey: testAuthKeyBearer(), Ephemeral: true}); err != nil {
+		t.Fatal(err)
+	}
+	world.platform.awaitOpened(t, 1)
+	for {
+		// the client opens before its generation is published
+		number, changed := world.sidecar.runningGenerationNumber.Get()
+		if number == 1 {
+			break
+		}
+		<-changed
+	}
+	world.sidecar.runningGeneration().tokenManager.Load().end(SidecarReasonRefused)
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateUnenrolled, 1))
+	api.capability = second
+	if err := world.sidecar.Enroll(t.Context(), &SidecarEnrollCredential{AuthKey: testAuthKeyBearer(), Ephemeral: true}); err != nil {
+		t.Fatal(err)
+	}
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 2))
+	if err := world.sidecar.CloseAndWait(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := world.sidecar.EndEphemeralClient(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if closes, _ := api.closed(); !slices.Equal(closes, []string{"text/plain " + second}) {
+		t.Errorf("the end posted %q", closes)
+	}
+}
