@@ -80,6 +80,7 @@ index-vectors:
 # What apps build Go apps with (DESIGN-COMPUTE §58.3, §58.10): Go's compiler and linker as one program, natively for
 # GO_APPS_NATIVE's desktops and as wasm, with the standard library, in the new folder GO_APPS_TOOLCHAIN. gotoolchain
 # holds what it made to cmd/gotoolchain/toolchain.sum. The library has ur/, the package that Go apps call sidecar with.
+# It has ur.io's driver too, go-build.wasm, which the sdk's TestGoAppEnginePage builds with.
 GO_APPS_TOOLCHAIN ?= $(CURDIR)/build/go-apps
 GO_APPS_NATIVE ?= $(shell $(GO) env GOHOSTOS)/$(shell $(GO) env GOHOSTARCH)
 
@@ -87,7 +88,7 @@ GO_APPS_NATIVE ?= $(shell $(GO) env GOHOSTOS)/$(shell $(GO) env GOHOSTARCH)
 GO_APPS_UR ?= $(GO_APPS_TOOLCHAIN)-ur/ur$(shell $(GO) env GOEXE)
 
 go-apps-toolchain:
-	$(GO) run ./cmd/gotoolchain build -native "$(GO_APPS_NATIVE)" -bridge ur -out "$(GO_APPS_TOOLCHAIN)"
+	$(GO) run ./cmd/gotoolchain build -native "$(GO_APPS_NATIVE)" -bridge ur -driver cmd/goappbuild -out "$(GO_APPS_TOOLCHAIN)"
 	$(GO) run ./cmd/gotoolchain embed -toolchain "$(GO_APPS_TOOLCHAIN)" -into cli/gotool -out "$(GO_APPS_TOOLCHAIN)-ur/overlay"
 	cd cli && $(GO) build -trimpath -overlay "$(abspath $(GO_APPS_TOOLCHAIN))-ur/overlay/overlay.json" -o "$(abspath $(GO_APPS_UR))" ./ur
 
