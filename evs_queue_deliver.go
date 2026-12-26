@@ -23,7 +23,7 @@
 //	outcomes  committed: the push, its version and the path versions kept, the content out of the cache; PATH_CONFLICT,
 //	          evs's or the planner's on a base a newer version passed, and a removal of a path gone: conflict, kept
 //	          against the queue_id and raising evs_conflict {RepoId, RefId, Path: the written path, RequestId: the
-//	          queue_id}, never rebased; an answer evs gave for good: refused with its code; the holder away or the
+//	          queue_id}, never rebased, its content kept for the person to choose (evs_queue_conflict.go); an answer evs gave for good: refused with its code; the holder away or the
 //	          generation's end: the change stays and the round stops; any other failure the same, counted, and once
 //	          past QueueFailureCount with no attempt open, refused (EVS_QUEUE_FAILED)
 //	pick      a round delivers each change from the copy evsQueue.pick read, the change picked until the round lets it
@@ -394,6 +394,7 @@ func (self *evsQueue) failed(ctx context.Context, record *evsQueueRecord, err er
 // Ends a change in a conflict with code, raising evs_conflict for each written path (the file header's outcomes row).
 func (self *evsQueue) conflict(ctx context.Context, repo *EvsRepo, record *evsQueueRecord, code string) error {
 	record.State, record.Code = EvsQueueConflict, code
+	record.Kept = evsQueueKeepsConflict(repo, record)
 	if err := self.end(record); err != nil {
 		return err
 	}

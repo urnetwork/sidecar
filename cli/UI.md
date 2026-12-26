@@ -274,6 +274,19 @@ ur keychain recovery-rotate     makes them later, or replaces them
   `off` lets the cache take them again. `ur storage status` names each repository kept so.
 - Refused on the store's holder, which has everything already, and on a hosted network.
 
+## ur storage conflicts (§11.11's queue row; T45)
+
+- A file changed on this device while the storage's device was away, and changed there too, keeps both versions until the
+  person chooses. `ur storage status` counts them; `ur storage conflicts` lists each with when it changed here, and when and by
+  which device there. Where the other version can't be read now, its line says so.
+- `ur storage conflicts save <id> <dir>` saves both as files in a folder, never over a file that is there. Nothing changes in
+  the network.
+- `ur storage conflicts take <id> mine | theirs | both` shows both versions and asks y/N on the terminal, saying what is given
+  up: mine keeps theirs among the old versions, unless the file keeps none; theirs deletes the only copy of this device's; both
+  writes this device's beside the other as "name (copy)". If the file changed again meanwhile nothing is done, and it says to
+  look again.
+- Only the person gets these: an agent's shell is refused all three.
+
 ## ur storage restore (§11.13; owner decision 1271)
 
 ```text
