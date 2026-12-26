@@ -154,8 +154,8 @@ func (self *Sidecar) reconcileOpen() {
 	identity := record.identity
 	if identity.Generation <= endedGeneration {
 		// refused: only a re-enrollment, which binds the next generation, goes on (D-CORE-8)
-		if self.lifecycleState() == SidecarStateLocked {
-			self.leaveForUnenrolled("")
+		if state := self.lifecycleState(); state == SidecarStateLocked || state == SidecarStateUnenrolled {
+			self.leaveForUnenrolled(self.expiredReason(identity.Generation))
 		}
 		self.stopGeneration()
 		return
