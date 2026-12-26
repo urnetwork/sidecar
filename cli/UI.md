@@ -596,6 +596,17 @@ ur harness settings [--when-busy=<choice>] [--hedge=<choice>] [--deadline-minute
 - A change is shown as before and after and asked on /dev/tty. A setting that changed on another device meanwhile is
   refused, and what was already saved is said.
 
+## ur harness plan (DESIGN-UI.md T25)
+
+```text
+ur harness plan <agent>                               the goal, and the steps under First pass and Later, numbered
+ur harness plan <agent> move <step> [--before=<step>] change the order of what comes later; alone, to the end
+ur harness plan <agent> back <step>                   move a step that was cut back into the first pass
+```
+
+- A step goes by the number shown or by its id. The change is asked on /dev/tty after the plan is shown, and names the
+  revision that was shown, so a plan that changed meanwhile isn't touched. Without a terminal it shows nothing.
+
 ## ur uninstall (§16.7; DESIGN-COMPUTE §8.8)
 
 What `ur install` wrote into a harness, taken out again (owner decision 819), each harness named by its executable

@@ -92,7 +92,7 @@ type urTeamLeaveArgs struct {
 var urTeamLeaveRefusals = map[string]string{
 	"last_owner":      "you are the Team's last Owner. Make somebody else an Owner first, or delete the Team",
 	"admins_unsigned": "an admin who left or was removed still counts in this Team. Ask the other admins to confirm that first. Then you can leave",
-	"admins_too_few":  "without you, too few admins are left to change the Team's admins. Let somebody else become an Owner or Admin first, or lower the number of signatures",
+	"too_few_admins":  "without you, too few admins are left to change the Team's admins. Let somebody else become an Owner or Admin first, or lower the number of signatures",
 	"changed":         "the Team or your place in it changed, or that isn't its name. You are still in the Team. Please look again",
 }
 
