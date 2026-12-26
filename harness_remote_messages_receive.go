@@ -34,10 +34,15 @@ func harnessRemoteText(message *HarnessPiMessage, redactor *Redactor, secrets *S
 		return nil
 	}
 	data := []byte(message.Text())
-	if secrets.Matches(data) {
+	if secrets.MatchesCredential(data) {
 		data = []byte("[redacted]")
 	}
-	clean, _ := redactor.Redact(data)
+	// one token as written withholds the message whole, so a value nobody answered for, which the vault holds as written,
+	// is its marker here (DESIGN-COMPUTE §37.7's marker row)
+	clean, _ := redactor.RedactAt(&RedactWhere{Masked: true}, data)
+	if secrets.Matches(clean) {
+		clean = []byte("[redacted]")
+	}
 	switch message.Role() {
 	case HarnessPiRoleUser:
 		return NewHarnessPiUserMessage(string(clean), nil, message.TimestampMs())

@@ -205,7 +205,9 @@ func (self *harnessMemoryStore) read(read *MemberHarnessConfigRead) (*HarnessMem
 	return memory, nil
 }
 
-// Redact each text separately before any bytes can enter durable storage.
+// Redact each text separately before any bytes can enter durable storage. The memory keeps no credential: a value the
+// person has not answered for is its marker here at once, while the record holds it as written (DESIGN-COMPUTE §31.12,
+// §37.7).
 func (self *harnessMemoryStore) redact(entry *HarnessMemoryEntry) error {
 	if self.redactor == nil {
 		return ErrHarnessConfigUnavailable
@@ -214,10 +216,20 @@ func (self *harnessMemoryStore) redact(entry *HarnessMemoryEntry) error {
 		if *field == "" {
 			continue
 		}
-		clean, _ := self.redactor.Redact([]byte(*field))
+		clean, _ := self.redactor.RedactAt(&RedactWhere{Masked: true}, []byte(*field))
 		*field = string(clean)
 	}
 	return nil
+}
+
+// text, redacted already, cut to at most limit bytes: before a value the person kept that would stand there in part, since
+// they may redact it later and nothing finds half a value (DESIGN-COMPUTE §37.8's cut row).
+func (self *harnessMemoryStore) cut(text string, limit int) string {
+	end := min(len(text), limit)
+	if self.redactor != nil {
+		end = self.redactor.WholeEnd([]byte(text), end)
+	}
+	return strings.ToValidUTF8(text[:end], "")
 }
 
 // One typed transaction. The closure runs again on a competing device's write.
@@ -235,6 +247,10 @@ func (self *harnessMemoryStore) update(ctx context.Context, change func(*Harness
 		for i := range memory.Entries {
 			if err := self.redact(&memory.Entries[i]); err != nil {
 				return nil, err
+			}
+			// what the memory's limit cut away may have been all the words, and no memory opens with a note that has none
+			if strings.TrimSpace(memory.Entries[i].Text) == "" {
+				memory.Entries[i].Text = "…"
 			}
 		}
 		memory.Vault, memory.Version = Id{}, 0
@@ -313,7 +329,7 @@ func (self *harnessMemoryStore) append(ctx context.Context, vault Id, entries []
 		if err := self.redact(&notes[i]); err != nil {
 			return err
 		}
-		notes[i].boundRepair(settings.MemoryEvidenceByteCount)
+		notes[i].boundRepair(settings.MemoryEvidenceByteCount, self.cut)
 	}
 	_, err := self.update(ctx, func(memory *HarnessMemory) error {
 		if memory.Disabled || memory.Vault != vault {

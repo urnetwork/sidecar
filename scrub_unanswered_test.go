@@ -213,6 +213,25 @@ func TestHarnessPromptsAreSealedAsTheListStands(t *testing.T) {
 	}
 }
 
+// What a refining run's trial leaves is sealed in its session as written and cut to its limit, so it ends before a value
+// that would stand there in part: a Redact later finds only whole ones. A shorter one is sealed whole.
+func TestRefineReceiptEndsBeforeAValue(t *testing.T) {
+	world := newHarnessRecordTestWorld(t, nil, nil)
+	world.sessions.redactor.SetList(newTestRedactionList(t, nil, 310), func() bool { return true })
+	agent := world.agent(t, &HarnessAgentSpec{Name: "refiner"}).(*harnessAgent)
+	token := testScrubToken("ghp_", testScrubAlnum, 36, 310)
+	filling := strings.Repeat("x", agent.harness.settings.RefineByteCount-11) + " "
+	for answer, want := range map[string]string{filling + token + " at last": filling, "push with " + token: "push with " + token} {
+		trial := &harnessRefineTrial{}
+		if err := trial.finish(agent, answer); err != nil {
+			t.Fatal(err)
+		}
+		if trial.receipt != want {
+			t.Errorf("an answer of %d bytes is sealed as %d, ending %q", len(answer), len(trial.receipt), trial.receipt[max(0, len(trial.receipt)-50):])
+		}
+	}
+}
+
 // A thread's words end before a value a cut would leave in part, as any text sealed as written does.
 func TestScrubThreadCutEndsBeforeAValue(t *testing.T) {
 	redactor, _ := newTestUnansweredRedactor(t, 308)
