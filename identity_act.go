@@ -461,15 +461,16 @@ func (self *sidecarAct) Countersign(evidence *bridge.WebAuthnEvidence) error {
 // identity key signs (presenceCountersignature). A check that fails or is refused, or evidence that names no key the
 // caller takes or does not verify, signs nothing: ErrSidecarActPresence. The act is the statement's own and goes
 // through no runner: the caller files the Signed where its kind goes (record_approval_decide.go), and §7.9's presence
-// row covers no approval.
+// row covers no approval. facts are the lines of what it does, for a browser's own sheet, nil elsewhere.
 func (self *Sidecar) signPresenceCountersigned(
 	purpose string,
 	signedType bridge.SignedType,
 	body []byte,
 	check SidecarPresenceCheck,
 	key func(keyId []byte) *bridge.KeyRow,
+	facts []*ApprovalLine,
 ) (*bridge.Signed, error) {
-	countersignature, err := self.presenceCountersignature(purpose, signedType, body, check, key, nil)
+	countersignature, err := self.presenceCountersignature(purpose, signedType, body, check, key, facts)
 	if err != nil {
 		return nil, err
 	}

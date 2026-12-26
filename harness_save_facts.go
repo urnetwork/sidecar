@@ -20,6 +20,7 @@ package sidecar
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -78,6 +79,8 @@ const (
 	HarnessSaveFactLostProjects = "lost_projects"
 	HarnessSaveFactLostVaults   = "lost_vaults"
 	HarnessSaveFactLostOthers   = "lost_others"
+	// What goes for good with an enclave that agents worked in.
+	HarnessSaveFactWorkLost = "work_lost"
 	// How many characters of the value before it aren't there.
 	HarnessSaveFactCut = "characters_cut"
 )
@@ -119,10 +122,14 @@ const (
 	HarnessSaveWordAccessEnds = "access_ends"
 	// Nobody can open these files any more, on any device.
 	HarnessSaveWordFilesLost = "files_lost"
+	// Everything on an enclave's machine, and what its agents haven't pushed.
+	HarnessSaveWordWorkLost = "work_lost"
 	// Another network that nobody can name yet: whoever has the invite's code.
 	HarnessSaveWordCodeHolder = "code_holder"
 	// Every agent of the person.
 	HarnessSaveWordAllAgents = "all_agents"
+	// A kind of request, before its name: kind_enclave_delete.
+	harnessSaveWordKind = "kind_"
 	// A built-in role, before its name in TeamAccess: role_admin.
 	harnessSaveWordRole = "role_"
 	// One right, before its name: right_policy.
@@ -862,6 +869,36 @@ var harnessSaveAudienceWords = map[string]string{
 	TlsPublishAudienceMembers: ApprovalWordNetworkMembers, TlsPublishAudienceMembersDevice: ApprovalWordVerifiedMembers,
 	TlsPublishAudienceLink: ApprovalWordSignedLink, TlsPublishAudienceInvited: ApprovalWordInvited, TlsPublishAudienceAccounts: ApprovalWordAnyAccount,
 	TlsPublishAudiencePublic: ApprovalWordEveryone,
+}
+
+// Starts what a request of kind does.
+func (self *harnessSaveFacts) kind(kind SidecarActionKind) *harnessSaveFacts {
+	name := approvalKindName(kind)
+	return self.part(harnessSaveWordKind+name, strings.ReplaceAll(name, "_", " "))
+}
+
+// What a request of this browser's own does, which its person's key approves with no approval page before it: the lines
+// that the page would have, from the request's own bytes, without its ids and its deadline. nil where no browser asks.
+func (self *ApprovalApprover) ownRequestFacts(ctx context.Context, request *StoredApprovalRequest) []*ApprovalLine {
+	if !self.sidecar.asksInBrowser() {
+		return nil
+	}
+	kind := SidecarActionKind(request.Action.Action.GetKind())
+	facts := (&harnessSaveFacts{}).kind(kind)
+	if render, _, err := self.render(ctx, request); err != nil || render == nil {
+		facts.unread(ApprovalLineDetails)
+	} else {
+		for _, line := range render.pageLines() {
+			if !line.Support && line.Id != ApprovalLineAnswerBy {
+				facts.lines = append(facts.lines, line)
+			}
+		}
+	}
+	if kind == SidecarActionEnclaveDelete {
+		// the request names an incarnation that was let in, so agents may have worked there, and the page isn't to be trusted to say it
+		facts.word(HarnessSaveFactWorkLost, HarnessSaveFactWorkLost, HarnessSaveWordWorkLost, "everything on its machine, and work that its agents haven't pushed to a repository")
+	}
+	return facts.made()
 }
 
 // What saves nothing without its lines.
