@@ -112,7 +112,8 @@ func urProgramSelect(ctx context.Context, cli *urCli, network string, id sidecar
 	}
 	params.EditorReview = review.ReviewId
 	preview := &sidecar.ProgramEditorPreview{}
-	if err := cli.callDaemon(ctx, sidecar.DaemonMethodProgramPropose, params, true, preview); err != nil {
+	// as long as the model works: one given up would have spent the review and the model's charges
+	if err := cli.awaitDaemon(ctx, sidecar.DaemonMethodProgramPropose, params, true, preview); err != nil {
 		return nil, err
 	}
 	for {
