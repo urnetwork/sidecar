@@ -326,13 +326,13 @@ func (self *Sidecar) StorageStoreRefs() (current StorageStoreRef, inUse StorageS
 // current, that is the one the network used before, until a move took what is in it.
 func (self *Sidecar) ownStoreInUse() (mode StorageMode, own bool, err error) {
 	mode, holderId, _ := self.storageModeAndHolder()
-	identity := self.currentIdentity()
+	deviceId := self.committedDeviceId()
 	if mode == StorageModeHosted {
 		inUse, err := self.refreshCurrentStore()
 		if err != nil {
 			return mode, false, err
 		}
-		if identity == nil || inUse.HolderId == nil || *inUse.HolderId != identity.SidecarId {
+		if deviceId == nil || inUse.HolderId == nil || *inUse.HolderId != *deviceId {
 			return mode, false, nil
 		}
 		mode, holderId = inUse.Mode, inUse.HolderId
@@ -341,9 +341,28 @@ func (self *Sidecar) ownStoreInUse() (mode StorageMode, own bool, err error) {
 	case StorageModeIsland:
 		return mode, true, nil
 	case StorageModeNetwork:
-		return mode, identity != nil && holderId != nil && *holderId == identity.SidecarId, nil
+		return mode, deviceId != nil && holderId != nil && *holderId == *deviceId, nil
 	}
 	return mode, false, nil
+}
+
+// This device's id in its network. The store opens at a start before the run loop reads the keychain's identity, so until
+// then it is the id that sidecar.json committed with that identity: without it a device whose plan had changed didn't open
+// the store that still holds its files before api answered, and offline not at all. nil where that id is about to be
+// replaced: a start over that waits, or a machine that was restored.
+func (self *Sidecar) committedDeviceId() *Id {
+	if identity := self.currentIdentity(); identity != nil {
+		return &identity.SidecarId
+	}
+	networkId := self.enrolledNetworkId()
+	if self.instance == nil || networkId == nil || self.instance.startOverPending(*networkId) || self.instance.networkRestored(networkId) {
+		return nil
+	}
+	record, recorded := self.networkRecordOf(*networkId)
+	if !recorded || record.SidecarId == (Id{}) {
+		return nil
+	}
+	return &record.SidecarId
 }
 
 // Whether the mode is known: api answered the limits, or storage.state kept the last answer's mode. Until then
