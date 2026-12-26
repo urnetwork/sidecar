@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -31,10 +32,16 @@ func newTestRefuseWorld(t *testing.T) *testRefuseWorld {
 	person := newTestApproverWorld(t)
 	person.approver.unlockStates = func() (ApprovalStates, error) { return nil, errors.New("no policy") }
 	world := &testRefuseWorld{testApprovalWorld: newTestApprovalWorld(t), person: person}
-	// one computer asks and answers, at one time
-	world.spend.laptop = person.sidecar.currentIdentity().SidecarId
-	world.states.approvers = []Id{person.memberId}
+	// one computer of one member asks and answers, at one time
+	hostId := person.sidecar.currentIdentity().SidecarId
+	person.memberId = world.spend.member
+	person.authority.stateLock.Lock()
+	person.authority.sidecars[hostId] = &AclSidecar{Row: &bridge.SidecarRow{SidecarId: hostId.Bytes(), MemberId: person.memberId.Bytes()}, MemberId: person.memberId}
+	person.authority.consents[[2]Id{hostId, person.memberId}] = true
+	person.authority.stateLock.Unlock()
+	world.spend.laptop = hostId
 	world.clock.at = person.sidecar.clock.Now()
+	world.spend.nowMs = world.clock.at.UnixMilli()
 	world.restart()
 	return world
 }
@@ -48,11 +55,16 @@ func (self *testRefuseWorld) restart() {
 func (self *testRefuseWorld) ask(recipient string) *StoredApprovalRequest {
 	self.t.Helper()
 	request := self.pendingRequest(self.gate.Authorize(self.t.Context(), self.action(self.mailAction(recipient)), nil))
+	self.show(request)
+	return request
+}
+
+// Puts request in the log its person reads.
+func (self *testRefuseWorld) show(request *StoredApprovalRequest) {
 	self.person.log.stateLock.Lock()
 	defer self.person.log.stateLock.Unlock()
 	self.person.log.pending = append(self.person.log.pending,
 		&RecordPendingApproval{LogId: self.person.vaultId, EntryId: NewId(), Request: request, RaisedAt: self.clock.Now()})
-	return request
 }
 
 func (self *testRefuseWorld) deny(host ApprovalHost, request *StoredApprovalRequest) error {
@@ -109,7 +121,7 @@ func TestAPersonsNoOnTheAskingComputerLasts(t *testing.T) {
 			}
 			// a yes that comes later opens nothing
 			if _, err := world.inbox.Receive(t.Context(), world.approveOn(request, false, 1)); err != nil {
-				t.Logf("a later yes: %v", err)
+				t.Fatal(err)
 			}
 			refused("after a later yes")
 			if _, effects := world.effect.counts(); effects != 0 || world.log.filedCount() != filed {
@@ -211,6 +223,74 @@ func TestOnlyTheNoRefusesALaterRequest(t *testing.T) {
 			t.Error("a cancel stands as a no")
 		}
 	})
+}
+
+// A no on one screen while the yes to the same request is used: the act is done and the person is told that the no came too
+// late, or it is refused and never runs. No cancel is filed over an act that ran.
+func TestANoAgainstAUse(t *testing.T) {
+	ran, refused := 0, 0
+	check := func(world *testRefuseWorld, request *StoredApprovalRequest, useErr error, denyErr error) {
+		t.Helper()
+		_, effects := world.effect.counts()
+		status, cancels := world.status(request.ApprovalId()), len(world.person.log.cancels)
+		switch {
+		case effects == 1 && useErr == nil && errors.Is(denyErr, ErrApprovalUsed) && errors.Is(denyErr, ErrSidecarApprovalUnknown) &&
+			status == ApprovalStatusSpent && cancels == 0 && world.state(request.ApprovalId()).Cancel == nil:
+			ran += 1
+		case effects == 0 && (errors.Is(useErr, ErrApprovalDenied) || errors.Is(useErr, ErrApprovalCancelled)) && denyErr == nil &&
+			status == ApprovalStatusDenied && cancels == 1:
+			refused += 1
+		default:
+			t.Fatalf("%d effects, the use %v, the no %v, the request %s, %d cancels", effects, useErr, denyErr, status, cancels)
+		}
+	}
+	use := func(world *testRefuseWorld, stored *StoredCanonicalAction) error {
+		return world.gate.Authorize(t.Context(), world.action(stored), nil)
+	}
+	for _, first := range []string{"the use", "the no"} {
+		world := newTestRefuseWorld(t)
+		stored := world.mailAction("someone@example.com")
+		request := world.approved(stored)
+		world.show(request)
+		var useErr, denyErr error
+		if first == "the use" {
+			useErr = use(world, stored)
+			denyErr = world.deny(ApprovalHostAppRemote, request)
+		} else {
+			denyErr = world.deny(ApprovalHostAppRemote, request)
+			useErr = use(world, stored)
+		}
+		check(world, request, useErr, denyErr)
+	}
+	if ran != 1 || refused != 1 {
+		t.Fatalf("one after the other: %d ran, %d refused", ran, refused)
+	}
+	for range 60 {
+		world := newTestRefuseWorld(t)
+		stored := world.mailAction("someone@example.com")
+		request := world.approved(stored)
+		world.show(request)
+		var group sync.WaitGroup
+		start := make(chan struct{})
+		var useErr, denyErr error
+		group.Go(func() { <-start; useErr = use(world, stored) })
+		group.Go(func() { <-start; denyErr = world.deny(ApprovalHostAppRemote, request) })
+		close(start)
+		group.Wait()
+		check(world, request, useErr, denyErr)
+	}
+	t.Logf("%d ran, %d refused", ran, refused)
+
+	// a template in use: the person is told so, and what it has left ends with a cancel, as before
+	world := newTestRefuseWorld(t)
+	request, _ := world.approvedTemplate(world.mailTemplate("a@example.com", "b@example.com"), 3)
+	world.show(request)
+	if err := use(world, world.mailAction("a@example.com")); err != nil {
+		t.Fatal(err)
+	}
+	if err := world.deny(ApprovalHostAppRemote, request); !errors.Is(err, ErrApprovalUsed) || len(world.person.log.cancels) != 1 {
+		t.Errorf("a template in use: %v, %d cancels", err, len(world.person.log.cancels))
+	}
 }
 
 // The no is the person's: not an unconfirmed call's, not a program's, not one to other bytes under the same id, and the

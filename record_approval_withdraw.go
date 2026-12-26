@@ -19,7 +19,8 @@
 //	          row, marked refused, and the same cancel in the log, but the request stands as denied, so the same act of
 //	          that run and agent is refused and not filed again, after a restart too. It opens nothing, so it needs no
 //	          unlock, no presence key and no signature of a decision, and it is this ledger's word alone: a cancel in the
-//	          log refuses nothing, whoever filed it. Only the approver's side writes it, on the person's confirmation
+//	          log refuses nothing, whoever filed it. Only the approver's side writes it, on the person's confirmation.
+//	          A no and a use at the same moment leave one of the two: the no, or the use, which the person is then told
 //
 // Safe for concurrent use.
 
@@ -37,6 +38,9 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
+
+// The person's no came once the request was approved and in use. It waits no more, so an app reads its list again.
+var ErrApprovalUsed = fmt.Errorf("%w: it was approved before this no came, and is in use", ErrSidecarApprovalUnknown)
 
 // A ledger row noting that the approval family's log took the cancel of a request a person withdrew.
 const ApprovalLedgerWithdrawalFiled ApprovalLedgerRowKind = "withdrawal_filed"
@@ -78,8 +82,8 @@ func (self *ApprovalHold) refuse(signerSidecarId Id) error {
 }
 
 // Keeps the person's no to shown, a request of this sidecar's own, and answers whether it stands. It doesn't where the
-// ledger holds no such request or other bytes under its id, and where the request is over already: taken back, used or
-// run out.
+// ledger holds no such request or other bytes under its id, and where the request was taken back or ran out. One that is
+// in use already is ErrApprovalUsed, so that nobody reads a no over an act that ran.
 func (self *ApprovalInbox) refuse(shown *StoredApprovalRequest) (bool, error) {
 	if err := self.ensureLoaded(); err != nil {
 		return false, err
@@ -93,11 +97,14 @@ func (self *ApprovalInbox) refuse(shown *StoredApprovalRequest) (bool, error) {
 		if err != nil {
 			return false, false, err
 		}
+		if !bytes.Equal(state.Request, shown.Bytes) {
+			return false, false, nil
+		}
+		if 0 < len(state.Reserves) {
+			return false, false, ErrApprovalUsed
+		}
 		if state.Cancel != nil {
 			return state.Cancel.Refused, false, nil
-		}
-		if !bytes.Equal(state.Request, shown.Bytes) || 0 < len(state.Reserves) {
-			return false, false, nil
 		}
 		switch approvalStatusOf(state, shown, self.logCancelled(approvalId), self.args.Clock.Now()).State {
 		case ApprovalStatusPending, ApprovalStatusApproved:
