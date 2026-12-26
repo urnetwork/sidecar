@@ -37,6 +37,12 @@ func pageApprovalLetsRun(kind string) bool {
 	return kind == SidecarApprovalRecoveryWindow
 }
 
+// What a recovery's device says of itself, by approval id, and the address of a member, "" where none is known.
+type pageRecoveryClaims struct {
+	deviceNames map[Id]string
+	email       func(memberId Id) string
+}
+
 // What is said of each of pending that is about a recovery, by its approval id.
 func (self *PageApprovalChannel) pageRecoveries(ctx context.Context, pending []*SidecarApprovalItem) map[Id]*PageApprovalRecovery {
 	recoveries := map[Id]*PageApprovalRecovery{}
@@ -54,9 +60,8 @@ func (self *PageApprovalChannel) pageRecoveries(ctx context.Context, pending []*
 		return recoveries
 	}
 	// all of them at once, as the page's own list asks, since a device that is left out is asked for again
-	claims := self.sidecar.AdmissionClaims(ctx, pending)
+	claims := self.recoveryClaims(ctx, pending)
 	ownMemberId, _ := self.sidecar.OwnMemberId()
-	emails := self.sidecar.computeConfigMemberEmails()
 	window := sidecarAuthorityRecoverySettings(self.sidecar.authority()).Window
 	for _, item := range pending {
 		recovery := recoveries[item.ApprovalId]
@@ -66,10 +71,10 @@ func (self *PageApprovalChannel) pageRecoveries(ctx context.Context, pending []*
 		if item.MemberId != nil && *item.MemberId != (Id{}) {
 			recovery.Mine = *item.MemberId == ownMemberId
 			if !recovery.Mine {
-				recovery.MemberEmail = sidecarClaimText(emails[*item.MemberId], sidecarAdmissionEmailCharacterCount)
+				recovery.MemberEmail = claims.email(*item.MemberId)
 			}
 		}
-		recovery.DeviceName = claims[item.ApprovalId].DeviceName
+		recovery.DeviceName = claims.deviceNames[item.ApprovalId]
 		says := &ApprovalRecovery{Kind: item.Kind, StopBy: item.StopBy, Alone: item.Alone, Mine: recovery.Mine,
 			DenyAsksSignature: item.DenyAsksSignature && slices.Contains(item.Decisions, SidecarDecisionDeny)}
 		if !item.ActivatesAfter.IsZero() {
