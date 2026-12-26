@@ -2,9 +2,9 @@
 
 // The sidecar's egress (fetch_egress.go; DESIGN-COMPUTE §22.4's Path, Address checks and Ports rows; R-FETCH-3,
 // R-FETCH-5, D-FETCH-2, D-FETCH-4, IC-7): a session's window is a real connect.Tun inside connect's IpMux, its link an
-// in-process exit, connect's LocalUserNat, whose every dial the test maps to computetest.FakeWeb's listeners or to a
-// test DoH server at a TEST-NET address and records, so a lookup and a GET are seen leaving through the exit and
-// nothing else is dialed. The egress's own bounds run on sidecartest's fake clock.
+// in-process exit (testEgressExit), connect's LocalUserNat outside the page's program, whose every dial the test maps
+// to computetest.FakeWeb's listeners or to a test DoH server at a TEST-NET address and records, so a lookup and a GET
+// are seen leaving through the exit and nothing else is dialed. The egress's own bounds run on sidecartest's fake clock.
 
 package sidecar_test
 
@@ -387,13 +387,11 @@ func (self *testEgressLinks) askedArgs() []*sidecar.SidecarEgressLinkArgs {
 	return slices.Clone(self.asked)
 }
 
-// One link: an in-process exit, connect's LocalUserNat, whose TCP dials go where route sends them and whose UDP dials
-// all fail.
+// One link: an in-process exit whose TCP dials go where route sends them and which dials no UDP.
 type testEgressLink struct {
 	exitId    sidecar.Id
 	country   string
-	nat       *connect.LocalUserNat
-	remove    func()
+	exit      *testEgressExit
 	unnamed   bool
 	askedExit chan struct{}
 	askOnce   sync.Once
@@ -402,19 +400,8 @@ type testEgressLink struct {
 }
 
 func newTestEgressLink(ctx context.Context, exitId sidecar.Id, route func(ctx context.Context, network string, address string) (net.Conn, error), receive connect.ReceivePacketFunction) *testEgressLink {
-	settings := connect.DefaultLocalUserNatSettings()
-	tcpSettings := *settings.TcpBufferSettings
-	tcpSettings.DialContextSettings = &connect.DialContextSettings{DialContext: route}
-	settings.TcpBufferSettings = &tcpSettings
-	udpSettings := *settings.UdpBufferSettings
-	udpSettings.DialContextSettings = &connect.DialContextSettings{DialContext: func(ctx context.Context, network string, address string) (net.Conn, error) {
-		return nil, errors.New("the test exit dials no udp")
-	}}
-	settings.UdpBufferSettings = &udpSettings
-	settings.Log = connect.NewNoopLogger()
-	nat := connect.NewLocalUserNat(ctx, "test exit", settings)
-	link := &testEgressLink{exitId: exitId, nat: nat, closed: make(chan struct{})}
-	link.remove = nat.AddReceivePacketCallback(receive)
+	link := &testEgressLink{exitId: exitId, closed: make(chan struct{})}
+	link.exit = newTestEgressExit(ctx, link.Source(), route, receive)
 	return link
 }
 
@@ -427,7 +414,7 @@ func (self *testEgressLink) ProvideMode() connectprotocol.ProvideMode {
 }
 
 func (self *testEgressLink) SendPacket(source connect.TransferPath, provideMode connectprotocol.ProvideMode, packet []byte, timeout time.Duration) bool {
-	return self.nat.SendPacket(source, provideMode, packet, timeout)
+	return self.exit.send(source, provideMode, packet, timeout)
 }
 
 func (self *testEgressLink) Exit() (sidecar.Id, string, bool, <-chan struct{}) {
@@ -445,8 +432,7 @@ func (self *testEgressLink) Exit() (sidecar.Id, string, bool, <-chan struct{}) {
 func (self *testEgressLink) Close() {
 	self.closeOnce.Do(func() {
 		close(self.closed)
-		self.remove()
-		self.nat.Close()
+		self.exit.close()
 	})
 }
 
