@@ -227,3 +227,60 @@ func TestSessionClaimEndsAtTheClockCheckAfterASleep(t *testing.T) {
 		t.Fatal("the run that ended displaced its successor")
 	}
 }
+
+// PROG-3, QD-2094. A store with too many requests at once, as while a batch of agents claims its sessions, answers 429,
+// which refuses nothing. It proves no claim, but it ends none either: the renewal is asked again within the term. It was
+// taken for the store's refusal and ended the run.
+func TestSessionClaimOutlivesABusyStore(t *testing.T) {
+	for _, held := range []bool{false, true} {
+		var busy atomic.Bool
+		var asked atomic.Int64
+		handler := func(writer *evsTestWriter) http.Handler {
+			return http.HandlerFunc(func(answer http.ResponseWriter, request *http.Request) {
+				if busy.Load() && (evsTestIsRead(request) || evsTestIsPush(request)) {
+					asked.Add(1)
+					answer.WriteHeader(http.StatusTooManyRequests)
+					return
+				}
+				writer.server.ServeHTTP(answer, request)
+			})
+		}
+		var writer *evsTestWriter
+		if held {
+			// another device's store
+			queued := newEvsQueueTestWriter(t)
+			writer = queued.evsTestWriter
+			queued.holder.next = &evsTestTransport{handler: handler(writer)}
+		} else {
+			writer = newEvsTestWriter(t)
+			writer.test.client.http.transport = wrapSidecarApiTransport(&evsTestTransport{handler: handler(writer)})
+		}
+		runId := NewId()
+		claims, _ := testSessionClaimPairOn(t, writer, runId)
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		lease, err := claims.acquire(ctx, runId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer lease.release()
+		busy.Store(true)
+		defer busy.Store(false)
+		if lease.verify(ctx) || asked.Load() == 0 {
+			t.Fatal("a store that took no request proved the claim")
+		}
+		if err := lease.renew(); !errors.Is(err, errSessionClaimUnanswered) {
+			t.Fatalf("a renewal at a busy store: %v", err)
+		}
+		if lease.ctx.Err() != nil || !lease.live() {
+			t.Fatal("a busy store ended a run whose claim still stands")
+		}
+		if _, err := claims.acquire(ctx, NewId()); !errors.Is(err, ErrSessionClaimUnavailable) || errors.Is(err, errSessionClaimStoreAway) {
+			t.Fatalf("a session was started at a busy store: %v", err)
+		}
+		busy.Store(false)
+		if err := lease.renew(); err != nil || !lease.verify(ctx) {
+			t.Fatal("the claim was not renewed once the store took requests again", err)
+		}
+	}
+}

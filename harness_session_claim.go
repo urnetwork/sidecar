@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"sync"
 	"time"
 
@@ -169,13 +170,17 @@ func (self *sessionClaimVault) moved() <-chan struct{} {
 }
 
 // What a read or a write that failed with err says of the claim. Any answer counts, a refusal too, but one that the
-// vault's other writers overtook each time says nothing of the claim, whichever device holds the store. Another device's
+// vault's other writers overtook each time says nothing of the claim, whichever device holds the store, and neither does
+// a 429, which refuses nothing: the store, or the balancer before it, is busy and is asked again later. Another device's
 // silence can last, so a lease outlives it. A store URnetwork hosts and one this device holds are answerable at once, so
 // their silence is asked again within the lease's term and never past it. So is another device's where the time ended
 // after it had answered a part of the read or the write, as where others overtook its first tries: it is not away.
 func (self *sessionClaimVault) failure(ctx context.Context, endpoint *evsHttpEndpoint, err error) error {
 	if evsWriteOvertaken(err) || evsReadOvertaken(err) {
 		return errSessionClaimOvertaken
+	}
+	if refusal, ok := EvsErrorOf(err); ok && ctx.Err() == nil && refusal.Status == http.StatusTooManyRequests && refusal.RefusesNothing() {
+		return errSessionClaimUnanswered
 	}
 	if ctx.Err() == nil && !harnessStoreAway(err) {
 		// this can end a run, which would else close with no word in the log of why
