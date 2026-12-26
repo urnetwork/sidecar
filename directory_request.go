@@ -222,6 +222,9 @@ type DirectoryRequestsBinding struct {
 	Limits func(ctx context.Context) (*QuotaLimits, error)
 	// The endorsement; unbound, only a person's own request is filed.
 	Endorse DirectoryEndorser
+	// Refuses a call that is no person's own act: an agent's tool or a program that calls this process. Asked before a
+	// person's request, a decision and a cancel, with nothing written. Nil refuses none, where the caller already did.
+	Person func(ctx context.Context) error
 	// Seals a reach action's detail (Sidecar.SealActionDetail); unbound, no worker request is filed.
 	Sealer CanonicalActionDetailSealer
 	Events DirectoryRequestEvents
@@ -630,6 +633,11 @@ func (self *DirectoryAccessRequests) File(ctx context.Context, ask *DirectoryReq
 	}
 	if filedBy != DirectoryFiledByPerson && filedBy != DirectoryFiledByAgent && filedBy != DirectoryFiledByTaggedSidecar {
 		return nil, directoryRefusal("filed_by %d", filedBy)
+	}
+	if ask.FiledBy == DirectoryFiledByPerson && binding.Person != nil {
+		if err := binding.Person(ctx); err != nil {
+			return nil, err
+		}
 	}
 	notAfter := ask.NotAfter
 	if notAfter == 0 {
