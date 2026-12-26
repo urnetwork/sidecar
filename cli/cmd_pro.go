@@ -496,8 +496,9 @@ func runUrProEnd(ctx context.Context, cli *urCli, person *urPersonSignIn) error 
 	if change.EndTime != nil {
 		card.EndTime = *change.EndTime
 	}
-	if !urComputeNow().Before(card.EndTime) {
-		// the server ends a plan at once whose payment failed: its period was never paid
+	if card.PastDue && card.EndTime.Before(urComputeNow().Add(24*time.Hour)) {
+		// the server ends a plan at once whose payment failed, since its period was never paid. Its clock and this one may
+		// differ
 		cli.printf("Canceled. Your card isn't charged again, and Pro ends.\n")
 		return nil
 	}
