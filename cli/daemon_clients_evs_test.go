@@ -215,6 +215,7 @@ func TestDaemonServesAGitSessionOverEvs(t *testing.T) {
 	if err := engines.Sync(world.ctx, networkId); err != nil {
 		t.Fatal(err)
 	}
+	awaitTestUrOwnVault(t, world.ctx, world.net, engines, running)
 	gkm, err := urDaemonGkmClient(running)
 	if err != nil {
 		t.Fatal(err)
