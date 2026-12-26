@@ -110,8 +110,13 @@ func TestThreadWaitingDropIsCarriedOutByItsHolder(t *testing.T) {
 		default:
 			t.Errorf("%s: reading the review on the laptop woke no one", variant.name)
 		}
-		if err := h.threads.work.carryDrops(ctx); (err != nil) != variant.foreign {
-			t.Fatalf("%s: %v", variant.name, err)
+		if variant.foreign {
+			if err := h.threads.work.carryDrops(ctx); err == nil {
+				t.Fatalf("%s: a drop its device takes no approval of was carried out", variant.name)
+			}
+		} else if next := drops.nextCleanup(ctx); next.Equal(h.clock.Now().Add(drops.settings.FolderInterval)) {
+			// the monitor's round, which comes again that soon only where a part of it failed
+			t.Fatalf("%s: the laptop's round failed", variant.name)
 		}
 		after, err := store.Get(ctx, filed.Thread.Id)
 		if err != nil {
