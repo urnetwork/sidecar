@@ -140,9 +140,18 @@ func (self *SshDeviceEndpoint) Serve(ctx context.Context, conn net.Conn) error {
 			return nil, nil
 		},
 		VerifiedPublicKeyCallback: func(meta ssh.ConnMetadata, key ssh.PublicKey, _ *ssh.Permissions, algorithm string) (*ssh.Permissions, error) {
-			sshFollowConfig(ctx, self.local.registry.client, self.local.settings)
-			peer, live := self.local.registry.Sidecar(key)
-			if !live || algorithm != ssh.KeyAlgoED25519 || meta.User() != "agent" && (meta.User() != "root" || self.enclave == nil || self.commands == nil) {
+			var peer Id
+			if err := self.local.checkFollowed(ctx, func() error {
+				owner, live := self.local.registry.Sidecar(key)
+				if !live {
+					return ErrSshDeviceKeyRefused
+				}
+				peer = owner
+				return nil
+			}); err != nil {
+				return nil, err
+			}
+			if algorithm != ssh.KeyAlgoED25519 || meta.User() != "agent" && (meta.User() != "root" || self.enclave == nil || self.commands == nil) {
 				return nil, ErrSshDeviceKeyRefused
 			}
 			candidate := &sshDeviceGrant{

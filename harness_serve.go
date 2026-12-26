@@ -119,6 +119,25 @@ func (self *sshEnclaveInstance) checkSponsorSettings(settings *EnclaveDaemonSpon
 	return nil
 }
 
+// The sponsor's settings as read gives them now, to the enclave local runs in
+// alone, whose own key must stand first. Every run's model call, command and
+// file change reads them, so one that comes as another device changes the
+// network waits for that change and is not refused (verifyOwnKey).
+func (self *sshEnclaveInstance) sponsorSettings(ctx context.Context, local *sshDeviceIdentity,
+	read func(context.Context) (*EnclaveDaemonSponsorSettings, error)) (*EnclaveDaemonSponsorSettings, error) {
+	if err := self.verifyOwnKey(ctx, local); err != nil {
+		return nil, err
+	}
+	settings, err := read(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := self.checkSponsorSettings(settings); err != nil {
+		return nil, err
+	}
+	return settings, nil
+}
+
 // Inference can read the two settings covered by the current sponsor.
 // The role supplies no member store and exposes no write operation.
 func (self *enclaveHarnessRole) sponsorConfig(ctx context.Context) (*MemberHarnessConfigRead, error) {

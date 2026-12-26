@@ -361,8 +361,7 @@ type enclaveHostKeyRoute struct {
 // ErrSshDeviceKeyRefused while this device's SSH key is not registered, ErrRemoteHarnessUnavailable while its host
 // has no overlay dial.
 func (self *enclaveBrokerSource) hostKeyRoute(ctx context.Context) (*enclaveHostKeyRoute, error) {
-	self.device.followSshConfig(ctx)
-	local, err := self.device.sshAttachIdentity()
+	local, err := self.device.followedSshIdentity(ctx)
 	if errors.Is(err, ErrSidecarStoreAbsent) {
 		return nil, fmt.Errorf("%w: this device has made none", ErrSshDeviceKeyRefused)
 	}
