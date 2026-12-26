@@ -996,6 +996,28 @@ func TestSearchEngineDropCacheSyncsAgain(t *testing.T) {
 	}
 }
 
+// A search takes no hit from an index that is not the one its repo is searched by now, as a mailbox's of the build before
+// its extractor is, and the repo's status says so before anyone searches.
+func TestSearchEngineStatusNamesAnIndexNoSearchTakes(t *testing.T) {
+	world := newTestEngineWorld(t, nil, testEngineDocument(t, "doc", 1, 1, "notes/harbor.md", "Harbor lights\nthe evening boat"))
+	repoId := world.sync.repoId
+	if status, err := world.engine.Status(&repoId); err != nil || len(status.Excluded) != 0 {
+		t.Fatalf("the status of an index in use is %+v, %v", status, err)
+	}
+	world.scope.repos[0].Kind = protocol.RepoKind_REPO_KIND_MAILBOX
+	status, err := world.engine.Status(&repoId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hits, progress := world.all(t, &SearchRequest{Text: "harbor"})
+	if len(hits) != 0 || len(progress.Excluded) != 1 || progress.Excluded[0].Reason != SearchExcludedUnbuilt {
+		t.Fatalf("a search takes %v from it, excluding %+v", testHitPaths(hits), progress.Excluded)
+	}
+	if len(status.Excluded) != 1 || status.Excluded[0].RepoId != repoId || status.Excluded[0].Reason != SearchExcludedUnbuilt {
+		t.Fatalf("the status says nothing of it: %+v", status)
+	}
+}
+
 // QD-1025: a drop of one repo's cache resets that repo's sync state alone. The other repo's manifest, plan and version
 // table stay as the sync held them, its files stay cached and its snapshot open, its hits are found with no round
 // between and its next round fetches nothing; the dropped repo's open snapshot ends, its search reads it as unbuilt,

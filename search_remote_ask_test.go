@@ -860,8 +860,8 @@ func TestAnIndexersMemberIsNamed(t *testing.T) {
 		}
 		count += 1
 	}
-	if count < 2 {
-		t.Fatalf("the phone lists %d indexers", count)
+	if count < 2 || named == (Id{}) {
+		t.Fatalf("the phone lists %d indexers and names the member %s", count, named)
 	}
 }
 

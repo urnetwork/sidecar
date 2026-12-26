@@ -330,6 +330,26 @@ func TestEvsQueueFollowsAStoreThatMovedWhole(t *testing.T) {
 	}
 }
 
+// A caller's context whose time runs out as the test says, not by a clock.
+type evsQueueRunOutTestContext struct {
+	context.Context
+	done chan struct{}
+}
+
+func (self *evsQueueRunOutTestContext) Done() <-chan struct{} {
+	return self.done
+}
+
+// The deadline's error once done is closed.
+func (self *evsQueueRunOutTestContext) Err() error {
+	select {
+	case <-self.done:
+		return context.DeadlineExceeded
+	default:
+		return nil
+	}
+}
+
 // A deposit whose caller runs out of time while the holder is silent answers that it waits, since its kept record
 // delivers it: a caller told that it failed would deposit it again.
 func TestEvsQueueKeepsADepositItsCallerRanOutOfTimeFor(t *testing.T) {
@@ -356,16 +376,20 @@ func TestEvsQueueKeepsADepositItsCallerRanOutOfTimeFor(t *testing.T) {
 				NotAfter: writer.test.clock.Now().Add(time.Hour),
 			}}
 			segments := &evsTestTransport{handler: http.HandlerFunc(writer.server.serveSegment)}
+			ctx := &evsQueueRunOutTestContext{Context: t.Context(), done: make(chan struct{})}
 			unanswered := 0
 			writer.holder.next = evsTestRoundTripFunc(func(request *http.Request) (*http.Response, error) {
 				if request.Method != tc.silent {
 					return segments.RoundTrip(request)
 				}
+				if unanswered == 0 {
+					close(ctx.done)
+				}
 				unanswered += 1
 				return nil, context.DeadlineExceeded
 			})
 			body := []byte("the holder said nothing")
-			result, err := writer.repo.Deposit(t.Context(), &EvsDepositArgs{Body: bytes.NewReader(body), Size: int64(len(body))})
+			result, err := writer.repo.Deposit(ctx, &EvsDepositArgs{Body: bytes.NewReader(body), Size: int64(len(body))})
 			if err != nil || result == nil || result.Queued == nil || unanswered == 0 {
 				t.Fatalf("a deposit its caller ran out of time for: %+v, %v, %d unanswered", result, err, unanswered)
 			}

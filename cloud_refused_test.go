@@ -6,6 +6,7 @@
 package sidecar
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -90,5 +91,55 @@ func TestCloudWaitingStepsOutliveTheirWaits(t *testing.T) {
 	}
 	if settings.stepTimeout(CloudStepCreate) != settings.StepTimeout || settings.StepTimeout <= time.Minute {
 		t.Errorf("the create step ends after %s", settings.stepTimeout(CloudStepCreate))
+	}
+}
+
+// A cloud that replaces invites and keeps the end of the first call the wizard makes to it in each step.
+type testCloudStepEndsAdapter struct {
+	*testCloudReplacingAdapter
+	ends map[string]time.Time
+}
+
+func (self *testCloudStepEndsAdapter) keepEnd(ctx context.Context, call string) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if _, kept := self.ends[call]; !kept {
+		self.ends[call], _ = ctx.Deadline()
+	}
+}
+
+// Keeps the create step's end.
+func (self *testCloudStepEndsAdapter) CreateStack(ctx context.Context, args *CloudCreateArgs) (*CloudStackResources, error) {
+	self.keepEnd(ctx, "create")
+	return self.testCloudReplacingAdapter.CreateStack(ctx, args)
+}
+
+// Keeps the boot step's end.
+func (self *testCloudStepEndsAdapter) ReadConsole(ctx context.Context, stack *CloudStackResources, maxByteCount int64) ([]byte, error) {
+	self.keepEnd(ctx, "console")
+	return self.testCloudReplacingAdapter.ReadConsole(ctx, stack, maxByteCount)
+}
+
+// A create gives its boot step the whole of both invites' waits beside the step's own time, and no other step more than
+// that time: a boot step that ended with the others would end before its first invite lapses, and a slow first boot
+// would never get its second invite. The world's clock passes the waits, so only each call's own end says how long the
+// step had.
+func TestCloudCreateGivesTheBootStepItsWaits(t *testing.T) {
+	world := newTestCloudWizardWorld(t)
+	adapter := &testCloudStepEndsAdapter{testCloudReplacingAdapter: &testCloudReplacingAdapter{testCloudAdapter: world.adapter}, ends: map[string]time.Time{}}
+	world.adapter.silent = true
+	world.rebuild(t, adapter)
+	start := time.Now()
+	_, err := world.wizard.Create(t.Context(), testCloudCreateParams())
+	if CloudErrorCode(err) != CloudCodeEnroll || len(world.adapter.replaced) != 1 {
+		t.Fatalf("a VM that never boots: %d invites replaced, %v", len(world.adapter.replaced), err)
+	}
+	end := time.Now()
+	create, boot := adapter.ends["create"], adapter.ends["console"]
+	if create.IsZero() || end.Add(world.settings.StepTimeout).Before(create) {
+		t.Errorf("the create step had until %s, past its own time", create)
+	}
+	if waits := 2 * world.settings.InviteLifetime; boot.Before(start.Add(world.settings.StepTimeout + waits)) {
+		t.Errorf("the boot step had %s, within its waits of %s", boot.Sub(start), waits)
 	}
 }
