@@ -546,7 +546,10 @@ func TestMigrateMergeRejectsACarriedLadderWithDifferentBytes(t *testing.T) {
 	}
 }
 
-func TestMigrateMergeRefreshesPrunedWitnessWhileHidden(t *testing.T) {
+// A boundary goes on to count once the log no longer keeps its pin, as long as its device may still sign one, and isn't
+// changed for a later one of the same content. One of a device that may not any more counts by the merge entry alone, and
+// before that entry not at all.
+func TestMigrateMergeTakesAPrunedWitnessOfAStandingDevice(t *testing.T) {
 	world := newMergeArrivalFixture(t)
 	repoId, refId := world.check.repoId, world.check.refId
 	world.requireCommitted(world.take(world.sourceOnlyPush(refId, 0, sidecar.EvsChainStart(repoId, refId))), 1)
@@ -554,13 +557,19 @@ func TestMigrateMergeRefreshesPrunedWitnessWhileHidden(t *testing.T) {
 	world.requireCommitted(world.take(&protocol.EvsMigrateRequest{Moved: original}), 1)
 	entry := world.entry
 	world.entry = nil
-	current := world.appendState(world.check.signingKey, []sidecar.Id{world.check.signerId, world.check.otherId}, world.adminId)
-	world.retainGroupForm()
-	world.check.authLog.Retain(current.Pin().GetVersion())
+	prune := func(adminId sidecar.Id) {
+		t.Helper()
+		current := world.appendState(world.check.signingKey, []sidecar.Id{world.check.signerId, world.check.otherId}, adminId)
+		world.retainGroupForm()
+		world.check.authLog.Retain(current.Pin().GetVersion())
+	}
+	prune(world.check.signerId)
 	requireRefusal(t, world.activate(), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE)
 	requireRefusal(t, world.take(&protocol.EvsMigrateRequest{Moved: original}), http.StatusBadRequest, protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
-	replacement := world.fileBoundary(world.genesis[:])
-	world.requireCommitted(world.take(&protocol.EvsMigrateRequest{Moved: replacement}), 1)
+	prune(world.adminId)
+	for _, signed := range [][]byte{original, world.fileBoundary(world.genesis[:])} {
+		world.requireCommitted(world.take(&protocol.EvsMigrateRequest{Moved: signed}), 1)
+	}
 	world.entry = entry
 	if recorder := world.activate(); recorder.Code != http.StatusOK {
 		t.Fatalf("activate: %d %s", recorder.Code, refusalOf(t, recorder).GetCode())
@@ -569,8 +578,8 @@ func TestMigrateMergeRefreshesPrunedWitnessWhileHidden(t *testing.T) {
 	requireRefusal(t, world.take(&protocol.EvsMigrateRequest{Moved: world.fileBoundary(world.genesis[:])}),
 		http.StatusNotFound, protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND)
 	read := world.read(world.token, &protocol.EvsReadRequest{RefId: refId.Bytes(), Fresh: true})
-	if len(read.objects) != 1 || !bytes.Equal(read.objects[0].GetBody(), replacement) {
-		t.Fatal("the active ref did not serve the refreshed witness")
+	if len(read.objects) != 1 || !bytes.Equal(read.objects[0].GetBody(), original) {
+		t.Fatal("the active ref doesn't serve the witness that was filed first")
 	}
 }
 
