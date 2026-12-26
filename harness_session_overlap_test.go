@@ -450,3 +450,59 @@ func TestSessionClaimOutlivesItsOwnLateRenewal(t *testing.T) {
 		}
 	}
 }
+
+// TMPL-15, DESIGN-COMPUTE 41.9. A run that ends with its claim on its session stops at nobody's word, so it says why: to
+// who watches it, and in the words for a scheduled run's person. It ended "aborted" with no reason. One that was told to
+// stop shows no error, and its device's log still says what stopped it.
+func TestSessionClaimThatEndsSaysWhyItsRunStopped(t *testing.T) {
+	owner, agent, _ := testSessionClaimSidecar(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	router := agent.harness.router.(*harnessScriptedRouter)
+	log := &harnessEventLog{events: make(chan *HarnessEvent, 4096)}
+	// the harness's view: the agent's own ends with its close, whatever it had yet to deliver
+	defer agent.harness.Subscribe(func(event *HarnessEvent) { log.events <- event })()
+	clock, settings := agent.lease.claims.clock.(*harnessTestClock), agent.lease.claims.settings
+	for _, stop := range []struct {
+		end    func()
+		shown  string
+		text   string
+		logged string
+	}{
+		{end: agent.Abort, text: "its agent was stopped before it finished; nothing was pushed", logged: "aborted, it was told to stop"},
+		{end: func() {
+			clock.Sleep(settings.SessionClaimDuration)
+			owner.CheckClock()
+		}, shown: harnessStopUnclaimed, text: "its agent stopped before it finished, because " + harnessStopUnclaimed + "; nothing was pushed", logged: "aborted, " + harnessStopUnclaimed},
+	} {
+		call := harnessTextCall("reply")
+		call.release = make(chan struct{})
+		router.script(call)
+		if err := agent.Prompt(ctx, "work", nil); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-router.called:
+		case <-ctx.Done():
+			t.Fatal("the model was not called")
+		}
+		stop.end()
+		events := log.until(t, HarnessEventAgentSettled)
+		if err := agent.WaitForIdle(ctx); err != nil {
+			t.Fatal(err)
+		}
+		var shown string
+		events[len(events)-1].Decode("errorMessage", &shown)
+		if reason := harnessStopReason(events[len(events)-1]); reason != HarnessStopAborted || shown != stop.shown {
+			t.Fatalf("the run ended %q and says %q, not %q", reason, shown, stop.shown)
+		}
+		err := templateAgentStop(agent, HarnessStopAborted)
+		if words := templateStopWords(err); words != stop.text {
+			t.Fatalf("the person reads %q, not %q", words, stop.text)
+		}
+		if cause := templateStopCause(err); !errors.Is(err, ErrProgramScheduledStopped) || !strings.HasSuffix(cause.Error(), stop.logged) {
+			t.Fatalf("the device's log says %v, not %q", cause, stop.logged)
+		}
+	}
+	agent.waitWorkClosed()
+}
