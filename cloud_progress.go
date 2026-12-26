@@ -19,9 +19,10 @@ const CloudCodeUnavailable = "CLOUD_UNAVAILABLE"
 
 // Progress beyond the persisted step. A direct caller expects its next resume to wait for the result.
 type cloudCreateProgress struct {
-	running  bool
-	direct   bool
-	pending  string
+	running bool
+	direct  bool
+	pending string
+	// the console page that waits for the person
 	signInId Id
 	code     string
 	message  string
@@ -94,11 +95,11 @@ func (self *CloudWizard) create(ctx context.Context, params *CloudCreateParams, 
 	progress, signIn := self.createProgress(stackId)
 	if launch == nil || (params.NewStackId == nil && (params.StackId == nil || progress.direct)) {
 		result, err := self.runCreate(ctx, read)
-		if launch != nil && (err != nil || (result != nil && result.Pending != "")) {
-			self.setCreateProgress(stackId, cloudCreateProgress{direct: true})
-		} else {
-			self.setCreateProgress(stackId, cloudCreateProgress{})
+		stopped := cloudCreateProgress{direct: launch != nil && (err != nil || result != nil && result.Pending != "")}
+		if err == nil && result != nil && result.SignIn != nil {
+			stopped.signInId = result.SignIn.SignInId
 		}
+		self.setCreateProgress(stackId, stopped)
 		return result, err
 	}
 	if read.Record.Step == CloudStepDesignate {
@@ -172,8 +173,8 @@ func (self *CloudWizard) recordStatus(ctx context.Context, stackId Id) (*CloudSt
 // no other device can still be. What it left may cost money, so the stack is told of until it is deleted.
 func (self *CloudWizard) cutOff(record *CloudStackRecord, progress cloudCreateProgress, signIn *CloudSignInStart) bool {
 	now := self.args.Now()
-	waits := progress.pending != "" && (progress.pending != CloudPendingSignIn || signIn != nil && now.Before(time.UnixMilli(signIn.ExpiresMs)))
-	if record.Resources != nil || progress.running || progress.direct || waits || self.isMaking(record) {
+	waits := progress.pending != "" && progress.pending != CloudPendingSignIn || signIn != nil && now.Before(time.UnixMilli(signIn.ExpiresMs))
+	if record.Resources != nil || progress.running || waits || self.isMaking(record) {
 		return false
 	}
 	if selfId, err := self.network.cloudWizardSidecarId(); err == nil && record.CreatorSidecarId == selfId {
