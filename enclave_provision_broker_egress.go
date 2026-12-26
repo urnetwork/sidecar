@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The room host's side of an enclave's egress (DESIGN-COMPUTE §11.8; EnclaveEgressHost): this device's own filer, over
 // the config that it follows now, and what a review states of the running incarnation: the broker's view, the exit that a
