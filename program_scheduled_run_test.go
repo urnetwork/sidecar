@@ -313,6 +313,7 @@ func TestSchedulerRunsPastAnOvertakenRead(t *testing.T) {
 	again := 0
 	for at := 1; ; at++ {
 		r := newTestProgramRunner(t, 30*time.Minute)
+		sidecar.StandingReviewersReadForTest(r.world.standing)
 		overtaken := &testScheduleOvertaken{RecordStreams: r.world.device.tap.RecordStreams, at: at}
 		r.world.device.tap.RecordStreams = overtaken
 		r.world.records.clock.AdvanceTo(r.activated.Add(time.Hour))

@@ -22,6 +22,19 @@ func StandingReviewersForTest(standing *ProgramStanding) {
 	}
 }
 
+// Has the fixture's reviewers check the program in the store they were given first, as this device's own do.
+func StandingReviewersReadForTest(standing *ProgramStanding) {
+	resolve := standing.reviewers
+	standing.reviewers = func(ctx context.Context, program *Program, entryId Id, store *ProgramStore) (map[string]ProgramStandingReviewer, error) {
+		if store != nil {
+			if err := store.checkReviewProgram(ctx, program, entryId); err != nil {
+				return nil, err
+			}
+		}
+		return resolve(ctx, program, entryId, store)
+	}
+}
+
 // Preserve old canonical bytes while refusing unknown prices, an extra
 // recipient under an old card, and a review over the narrowed budget.
 func TestProgramStandingResolvedReviewers(t *testing.T) {
