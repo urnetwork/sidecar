@@ -61,8 +61,9 @@ func (self *PageApprovalChannel) pageRecoveries(ctx context.Context, pending []*
 	}
 	// all of them at once, as the page's own list asks, since a device that is left out is asked for again
 	claims := self.recoveryClaims(ctx, pending)
-	ownMemberId, _ := self.sidecar.OwnMemberId()
-	window := sidecarAuthorityRecoverySettings(self.sidecar.authority()).Window
+	authority := self.sidecar.authority()
+	ownMemberId := self.memberIdUnder(authority)
+	window := sidecarAuthorityRecoverySettings(authority).Window
 	for _, item := range pending {
 		recovery := recoveries[item.ApprovalId]
 		if recovery == nil {
@@ -88,6 +89,18 @@ func (self *PageApprovalChannel) pageRecoveries(ctx context.Context, pending []*
 		}
 	}
 	return recoveries
+}
+
+// Whose device this is by the authority that names the recoveries' members too, the zero id where it names none.
+func (self *PageApprovalChannel) memberIdUnder(authority SidecarAuthority) Id {
+	identity := self.sidecar.currentIdentity()
+	if identity == nil || authority == nil {
+		return Id{}
+	}
+	if own := authority.Admission(identity.SidecarId); own != nil {
+		return own.MemberId
+	}
+	return Id{}
 }
 
 // Puts recovery on its card with what a page offers of the decisions that the card has. False for a card that this person
