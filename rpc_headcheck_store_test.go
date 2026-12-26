@@ -757,16 +757,13 @@ func TestHeadsThatDoNotReadAtTheStartAreReadAgain(t *testing.T) {
 		t.Fatal("a group nothing was read of is held")
 	}
 	secrets.unread.Store(false)
-	for passed := time.Duration(0); ; passed += time.Second {
-		if _, held := group.GenHead(groupId); held {
-			break
-		}
-		if 30*time.Minute <= passed {
-			t.Fatal("what the device holds was not read again")
-		}
-		clock.Advance(time.Second)
-		time.Sleep(5 * time.Millisecond)
-	}
+	// the next try is a pause away, and not an hour
+	testAwaitParked(t, "select", "(*GkmGroupClient).loadHeadsAgain")
+	clock.Advance(gkmHeadsRetryTimeout)
+	testAwaitDone(t, "what the device holds to be read again", func() bool {
+		_, held := group.GenHead(groupId)
+		return held
+	})
 	secrets.unread.Store(true)
 	if err := group.LoadHeads(); !errors.Is(err, ErrSidecarClosed) {
 		t.Fatalf("a load that reads nothing: %v", err)
