@@ -111,7 +111,7 @@ func TestPageApprovesARequestForAccess(t *testing.T) {
 		t.Fatalf("without the key: %v, %d decided", err, len(host.decided))
 	}
 	decision.AccessHours = 1
-	from := time.Now().Add(time.Hour).UnixMilli()
+	from := clockOrReal(channel.sidecar.clock).Now().Add(time.Hour).UnixMilli()
 	if err := host.approve(t, channel, decision); err != nil || len(host.decided) != 1 {
 		t.Fatalf("with the key: %v, %d decided", err, len(host.decided))
 	}

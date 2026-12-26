@@ -114,7 +114,7 @@ func testApprovalLineFields(row *CanonicalActionKindFields) []protoreflect.Field
 		}
 	}
 	action := (&protocol.CanonicalAction{}).ProtoReflect().Descriptor().Fields()
-	for _, number := range slices.Concat(row.Required, row.Optional, row.Version2, row.Version5, row.Version6, row.Version7) {
+	for _, number := range slices.Concat(row.Required, row.Optional, row.Version2, row.Version5, row.Version6, row.Version7, row.Version9) {
 		switch number {
 		case canonicalActionFieldKind, canonicalActionFieldVersion, canonicalActionFieldScope, approvalRenderPreviewField, canonicalActionFieldSealedDetail:
 		default:
