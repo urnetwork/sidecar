@@ -210,6 +210,8 @@ func newTestEnclaveLaunch(t *testing.T, owner bool) *testEnclaveLaunch {
 		seal: func(ctx context.Context, clear *protocol.CanonicalAction, detail *protocol.CanonicalActionDetail5) (*StoredCanonicalAction, error) {
 			return NewSealedCanonicalAction5(clear, detail, testConfigSealKey(testActionDetailGeneration), net.log.State().NetworkId(), testActionDetailRandom())
 		},
+		// as once the network's mail may go to an enclave (TestTheNetworksMailGoesToNoEnclaveYet has the build as it is)
+		mailOpen: func() bool { return true },
 	}
 	t.Cleanup(device.InstallGate(test))
 	t.Cleanup(device.RegisterEffectLookup(SidecarActionEnclaveCreate, test.Lookup))
