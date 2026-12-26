@@ -462,6 +462,35 @@ func (self *Harness) publishSessionAgent(agent *harnessAgent) error {
 	return nil
 }
 
+// Reads the clock again after this device slept or its clock was set forward: ends each run whose claim's term is over by
+// it. The lease's timers stop while the device sleeps, so the calls and commands under way would go on after it wakes for
+// what was left of them, while another device may have taken the session (QD-2094). It never blocks.
+func (self *Harness) checkClock() {
+	leases := []*harnessSessionLease{}
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		for _, agent := range self.agents {
+			if agent.lease != nil {
+				leases = append(leases, agent.lease)
+			}
+		}
+	}()
+	for _, lease := range leases {
+		lease.checkTerm()
+	}
+}
+
+// Ends the lease where its term is over. A clock that was set back shows none: the next use and the next renewal judge
+// that.
+func (self *harnessSessionLease) checkTerm() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if !self.away && !clockBeforeEnd(self.claims.clock.Now(), self.until) {
+		self.cancel()
+	}
+}
+
 // Cancellation ends work immediately and then drains the agent.
 func (self *harnessAgent) closeOnLeaseLoss() {
 	if self.lease != nil {

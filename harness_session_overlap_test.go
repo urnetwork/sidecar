@@ -189,3 +189,41 @@ func TestSessionClaimHolderThatAnswersNothingIsAway(t *testing.T) {
 	clock.Advance(settings.SessionClaimRenewAfter)
 	awaitSessionClaimRenewal(t, ctx, lease, version)
 }
+
+// QD-2094, §17.8. A device that sleeps past its claim's term wakes with the lease's timers as they stood, and another one
+// may hold the session by then. The clock check at its wake ends the run and what it has under way at once. They went on
+// until the timers had run out the time slept.
+func TestSessionClaimEndsAtTheClockCheckAfterASleep(t *testing.T) {
+	owner, agent, peer := testSessionClaimSidecar(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	lease, runId := agent.lease, agent.Run().Id()
+	clock, settings := lease.claims.clock.(*harnessTestClock), lease.claims.settings
+	awaitSessionExpiryTimer(t, ctx, clock, clock.Now().Add(settings.SessionClaimRenewAfter))
+	if _, err := peer.acquire(ctx, runId); !errors.Is(err, ErrSessionClaimHeld) {
+		t.Fatal("the session was taken at once", err)
+	}
+	clock.Sleep(settings.SessionClaimRenewAfter)
+	owner.CheckClock()
+	if lease.ctx.Err() != nil {
+		t.Fatal("a clock check ended a run within its claim's term")
+	}
+	clock.Sleep(settings.SessionClaimDuration)
+	peer.clock.(*harnessTestClock).Advance(peer.settings.SessionClaimDuration)
+	successor, err := peer.acquire(ctx, runId)
+	if err != nil {
+		t.Fatal("the session's next device was refused after the term", err)
+	}
+	defer successor.release()
+	if lease.ctx.Err() != nil {
+		t.Fatal("the lease's timers ran while the device slept")
+	}
+	owner.CheckClock()
+	if lease.ctx.Err() == nil {
+		t.Fatal("a run went on as its device woke, beside the one of the device that took the session")
+	}
+	agent.waitWorkClosed()
+	if !successor.verify(ctx) {
+		t.Fatal("the run that ended displaced its successor")
+	}
+}
