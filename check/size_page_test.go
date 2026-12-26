@@ -2,10 +2,9 @@
 
 // make size's sidecar_page js leg (§18.10, §4.9; owner decision 794): ur.io's page Worker's main, sdk's
 // cmd/sidecarwasm built GOOS=js -tags sidecar_page, stripped and packed as a release serves it (sdk's cmd/packwasm
-// builds it and leaves out what a page doesn't read), against its gate, the size spike's measured stripped size
-// plus its margin, and against the number of data segments a browser takes. Unlike the sidecar_http leg's probe, which
-// keeps the root's whole exported surface alive and reads high, this builds the main itself, since the spike measured
-// the main and the gate stands on that figure. The verdict and the spike's record are read here, which make check runs;
+// builds it and leaves out what a page doesn't read), against the owner's limit (decision 1492), and against the number of
+// data segments a browser takes. Unlike the sidecar_http leg's probe, which keeps the root's whole exported surface alive
+// and reads high, this builds the main itself, since the limit is for the main. The verdict and the spike's record are read here, which make check runs;
 // the build is make size's (size_gate_test.go), and the spike's own run is make page-leg-spike's
 // (page_leg_spike_test.go).
 

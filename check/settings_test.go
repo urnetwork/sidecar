@@ -32,8 +32,8 @@ type rowSwitches struct {
 	iosExtensionSizeGate bool
 	// §18.10 and §4.18, from M2: make size holds the sidecar_http js leg to its goal and miss rule.
 	sidecarHttpSizeGate bool
-	// §18.10 and §4.7, from M13a: make size holds the sidecar_page js leg, ur.io's page Worker's main, to its gate, the
-	// size spike's measured stripped size plus its margin (owner decision 794). Held since HARN-M13-01 measured it.
+	// §18.10 and §4.7, from M13a: make size holds the sidecar_page js leg, ur.io's page Worker's main, to the owner's limit
+	// (decision 1492). Held since HARN-M13-01 measured it.
 	sidecarPageSizeGate bool
 	// §18.10 and §22.5's §18 row, from M10: the ios_extension legs compile no index or search file and neither
 	// evsindex.pb.go nor search.pb.go (SEARCH-M10-41). Held since QD-988's split (sdk-m10-01-ios-leg-links-index-code)
