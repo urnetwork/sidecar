@@ -156,8 +156,10 @@ type ComputeClient struct {
 	notNow    map[string]time.Time
 	// By enclave, the end of the last month whose renewal was raised to this device's person; nil until it is read.
 	monthsRaised map[string]int64
-	// Roles can change without an account version change. A newer read supersedes the old device warning.
+	// Counts the balance reads in the order they were sent.
 	balanceRead uint64
+	// What the newest answer says of a suspended network's hosted files.
+	storageNotice computeStorageNotice
 	// How many client generations hold the compute push topic now.
 	pushHolders int
 	closed      bool
@@ -338,6 +340,7 @@ func (self *ComputeClient) readBalanceWith(ctx context.Context, complete func(co
 	if complete != nil && !sameEnrollment() {
 		return nil, errComputeBalanceScope
 	}
+	self.observeStorage(identity, read, balance)
 	self.observe(balance)
 	if complete != nil {
 		if err := complete(ctx, balance); err != nil {
@@ -345,13 +348,7 @@ func (self *ComputeClient) readBalanceWith(ctx context.Context, complete func(co
 		}
 	}
 	if deadline := balance.StorageDeleteTime; deadline != nil {
-		current := func() bool {
-			self.stateLock.Lock()
-			defer self.stateLock.Unlock()
-			return !self.closed && read == self.balanceRead
-		}()
-		if !current || ctx.Err() != nil || !sameEnrollment() || !self.clock.Now().Before(*deadline) ||
-			!self.low.currentSuspension(balance.Version) {
+		if !self.storageDue() || ctx.Err() != nil || !sameEnrollment() || !self.clock.Now().Before(*deadline) {
 			balance.StorageDeleteTime = nil
 		}
 	}
@@ -1202,6 +1199,41 @@ func (self *ComputeClient) ask() {
 	case self.asks <- struct{}{}:
 	default:
 	}
+}
+
+// What one answer says of a suspended network's hosted files, and which answer it is.
+type computeStorageNotice struct {
+	// Whose answer it is; nil before any.
+	identity *SidecarIdentity
+	version  uint64
+	read     uint64
+	// Whether it gives this person the day the files are deleted.
+	due bool
+}
+
+// Keeps what the answer to a read says of the hosted files, unless a newer answer is kept: one at a higher version, or
+// at the same version to a read sent later, since roles change without a version.
+func (self *ComputeClient) observeStorage(identity *SidecarIdentity, read uint64, balance *ComputeBalance) {
+	if identity == nil || !computeSpendIdentityMatches(identity, self.host.currentIdentity()) {
+		return
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	kept := self.storageNotice
+	if kept.identity != nil && computeSpendIdentityMatches(kept.identity, identity) &&
+		(balance.Version < kept.version || balance.Version == kept.version && read < kept.read) {
+		return
+	}
+	self.storageNotice = computeStorageNotice{identity: identity, version: balance.Version, read: read, due: balance.StorageDeleteTime != nil}
+}
+
+// Whether the newest answer gives this person the day the hosted files are deleted: an answer from before a payment or
+// a change of role must not offer it again. A read that still waits for its answer, or that got none, takes nothing
+// back, so a person who asks while the daemon reads for itself is told the day.
+func (self *ComputeClient) storageDue() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.storageNotice.due
 }
 
 // Moves compute_low by a read of the balance: the state applied in version order, its notice raised once a change,
