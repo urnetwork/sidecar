@@ -732,3 +732,47 @@ func TestHarnessRemoteViewTellsOfAGap(t *testing.T) {
 		}
 	}
 }
+
+// A view on another device is shown each event though the run's work is being counted just then: the watch lists the
+// agents before every event it passes on, and that list waited for the count.
+func TestHarnessRemoteWatchCountsNoWork(t *testing.T) {
+	world := newTestSshDevices(t)
+	testHarnessManagementHost(t, world, false)
+	h, agent := world.server.target, world.agent
+	h.viewLog()
+	host := &harnessManagementHost{
+		name: "device:" + world.desktop.sidecarId.String(), core: &Sidecar{settings: &SidecarSettings{Ssh: world.local.settings}},
+		owners: map[*HarnessManagement]bool{},
+	}
+	host.open = func(ctx context.Context, target string) (*HarnessRemoteSession, error) {
+		_, conn, _ := world.connect(t)
+		args, err := world.local.openSession(ctx, conn, world.desktop.sidecarId, Id{}, world.sign)
+		if err != nil {
+			return nil, err
+		}
+		args.targetName = target
+		return newHarnessRemoteEndpoint(ctx, args, HarnessRpcCaller, HarnessRpcModeManage)
+	}
+	view, err := host.acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer view.Close()
+	events := make(chan *HarnessEvent, 4)
+	if err := view.Watch(t.Context(), &HarnessWatchOptions{}, func(event *HarnessEvent) { events <- event }); err != nil {
+		t.Fatal(err)
+	}
+	agent.workActivity.stateLock.Lock()
+	defer agent.workActivity.stateLock.Unlock()
+	if err := h.Emit(agent.id, NewHarnessAgentStartEvent()); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case event := <-events:
+		if event.Type != HarnessEventAgentStart || event.Agent != agent.id.String() {
+			t.Fatalf("the view was shown %+v", event)
+		}
+	case <-time.After(world.local.settings.ExecTimeout):
+		t.Fatal("the view waited for the run's work to be counted")
+	}
+}

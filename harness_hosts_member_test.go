@@ -269,10 +269,20 @@ func TestHarnessHostsFailedWriteIsMadeAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	world.harness.hosts = pool
+	next := func(of string, times <-chan time.Time) time.Time {
+		t.Helper()
+		select {
+		case at := <-times:
+			return at
+		case <-time.After(testScaled(30 * time.Second)):
+			t.Fatalf("no %s of the status came", of)
+			return time.Time{}
+		}
+	}
 	stop := agent.reportHosts(t.Context())
-	<-reads
+	next("read", reads)
 	world.harness.hostSaves.Wait()
-	if at := <-saves; !at.Equal(started) {
+	if at := next("write", saves); !at.Equal(started) {
 		t.Fatalf("the first status is of %s, want %s", at, started)
 	}
 	due := started
@@ -282,16 +292,16 @@ func TestHarnessHostsFailedWriteIsMadeAgain(t *testing.T) {
 		}
 		due = due.Add(settings.SampleInterval)
 		world.clock.Advance(settings.SampleInterval)
-		<-reads
+		next("read", reads)
 		if i == 0 {
-			if at := <-saves; !at.Equal(due) {
+			if at := next("write", saves); !at.Equal(due) {
 				t.Fatalf("the status was written again at %s, want the next report's %s", at, due)
 			}
 		}
 	}
 	stop()
 	world.harness.hostSaves.Wait()
-	if at := <-saves; !at.Equal(due) || len(saves) != 0 {
+	if at := next("write", saves); !at.Equal(due) || len(saves) != 0 {
 		t.Fatalf("the status was kept at %s and %d times more, want the run's end at %s alone", at, len(saves), due)
 	}
 }
