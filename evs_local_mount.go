@@ -532,7 +532,8 @@ func (self *EvsMounts) Add(ctx context.Context, repoId Id, args *EvsMountArgs) (
 					return nil, err
 				}
 			}
-			// the clone's git-lfs agent, so its objects move through the daemon (§11.11's agent row)
+			// the clone's git-lfs agent, so its objects move through the daemon (§11.11's agent row), on the mount's own
+			// network where the daemon hosts several
 			self.stateLock.Lock()
 			lfsAgentPath := self.lfsAgentPath
 			self.stateLock.Unlock()
@@ -541,7 +542,7 @@ func (self *EvsMounts) Add(ctx context.Context, repoId Id, args *EvsMountArgs) (
 				if err != nil {
 					return nil, err
 				}
-				if err := EvsLfsConfigureClone(ctx, self.git, strings.TrimSpace(string(gitDir)), lfsAgentPath, EvsLfsAgentArgsFor("id:"+repoId.String())); err != nil {
+				if err := EvsLfsConfigureClone(ctx, self.git, strings.TrimSpace(string(gitDir)), lfsAgentPath, EvsLfsAgentArgsFor(self.client.NetworkId().String()+"/id:"+repoId.String())); err != nil {
 					return nil, err
 				}
 			}

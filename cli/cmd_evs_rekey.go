@@ -55,36 +55,36 @@ func init() {
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urEvsRekeyMethods)
 }
 
-// What the rekey methods act on: a target hosting a Sidecar with an evs client.
+// What the rekey methods act on: a target hosting a Sidecar with an evs client, of the network a call names
+// (namedSidecar).
 type urEvsRekeyTarget interface {
 	// Starts request's job, or resumes the repo's unfinished one, and answers where it starts from.
-	startRekey(request *sidecar.GkmRekeyRequest) (*sidecar.GkmRekeyProgress, error)
+	startRekey(network string, request *sidecar.GkmRekeyRequest) (*sidecar.GkmRekeyProgress, error)
 	// The repo's job, false when it has none.
-	rekeyProgress(repoId sidecar.Id) (*sidecar.GkmRekeyProgress, bool, error)
+	rekeyProgress(network string, repoId sidecar.Id) (*sidecar.GkmRekeyProgress, bool, error)
 }
 
-// The only hosted network's rekey jobs.
-func (self *urDaemonNetwork) rekey() (*sidecar.GkmRekey, error) {
+func (self *urDaemonNetwork) rekey(network string) (*sidecar.GkmRekey, error) {
 	if urDaemonRekey == nil {
 		return nil, errUrNoRekey
 	}
-	running, err := self.onlySidecar()
+	running, err := self.namedSidecar(network)
 	if err != nil {
 		return nil, err
 	}
 	return urDaemonRekey(running)
 }
 
-func (self *urDaemonNetwork) startRekey(request *sidecar.GkmRekeyRequest) (*sidecar.GkmRekeyProgress, error) {
-	rekey, err := self.rekey()
+func (self *urDaemonNetwork) startRekey(network string, request *sidecar.GkmRekeyRequest) (*sidecar.GkmRekeyProgress, error) {
+	rekey, err := self.rekey(network)
 	if err != nil {
 		return nil, err
 	}
 	return rekey.Start(request)
 }
 
-func (self *urDaemonNetwork) rekeyProgress(repoId sidecar.Id) (*sidecar.GkmRekeyProgress, bool, error) {
-	rekey, err := self.rekey()
+func (self *urDaemonNetwork) rekeyProgress(network string, repoId sidecar.Id) (*sidecar.GkmRekeyProgress, bool, error) {
+	rekey, err := self.rekey(network)
 	if err != nil {
 		return nil, false, err
 	}
@@ -93,9 +93,11 @@ func (self *urDaemonNetwork) rekeyProgress(repoId sidecar.Id) (*sidecar.GkmRekey
 
 // evs.rekey.start's and evs.rekey.status's params. Refs are ref names as text.
 type urEvsRekeyParams struct {
-	RepoId sidecar.Id `json:"repo_id"`
-	Refs   []string   `json:"refs,omitempty"`
-	Paths  []string   `json:"paths,omitempty"`
+	// The daemon's network, where it hosts several. Empty for the only one hosted.
+	Network string     `json:"network,omitempty"`
+	RepoId  sidecar.Id `json:"repo_id"`
+	Refs    []string   `json:"refs,omitempty"`
+	Paths   []string   `json:"paths,omitempty"`
 }
 
 // A ref a job skipped.
@@ -166,7 +168,7 @@ func urEvsRekeyMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 					}
 					request.RefNames = append(request.RefNames, []byte(ref))
 				}
-				progress, err := rekey.startRekey(request)
+				progress, err := rekey.startRekey(params.Network, request)
 				if err != nil {
 					return nil, err
 				}
@@ -180,7 +182,7 @@ func urEvsRekeyMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				progress, known, err := rekey.rekeyProgress(params.RepoId)
+				progress, known, err := rekey.rekeyProgress(params.Network, params.RepoId)
 				if err != nil {
 					return nil, err
 				}
@@ -200,9 +202,10 @@ func runUrEvsRekey(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	if err != nil {
 		return fmt.Errorf("%q is no repo id", repoIdText)
 	}
+	params := &urEvsRekeyParams{Network: urOptionString(options, "--network"), RepoId: repoId}
 	reply := &urEvsRekeyReply{}
 	if urOptionBool(options, "--status") {
-		if err := cli.callDaemon(ctx, urMethodEvsRekeyStatus, &urEvsRekeyParams{RepoId: repoId}, false, reply); err != nil {
+		if err := cli.callDaemon(ctx, urMethodEvsRekeyStatus, params, false, reply); err != nil {
 			return err
 		}
 		if !reply.Known {
@@ -212,7 +215,6 @@ func runUrEvsRekey(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		printUrEvsRekey(cli, repoId, reply)
 		return nil
 	}
-	params := &urEvsRekeyParams{RepoId: repoId}
 	if refs, ok := options["--ref"].([]string); ok {
 		params.Refs = refs
 	}
