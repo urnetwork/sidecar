@@ -118,6 +118,7 @@ func TestAPagesReceiverFinishesAMessageBeforeItGivesWay(t *testing.T) {
 	})
 	sessions := make(chan context.Context, 1)
 	page.world.receiver.args.Serve = func(ctx context.Context, stream *MailReceiverStream) {
+		page.world.streams <- stream // the handshake below waits for it
 		sessions <- ctx
 		<-release
 		stream.Tls.Close()
