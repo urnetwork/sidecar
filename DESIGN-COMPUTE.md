@@ -14767,6 +14767,20 @@ decide    only Finish or Drop: no snooze and no "keep open" mark; a thread nobod
           count and, past 7 days waiting on the person, amber (Q-THR-2, Q-THR-12)
 ```
 
+**One notice for every app** (2026-12-26). The sdk's `LeftOpenNotice` controller has the week's notice for every app and
+`ur`: a key and two counts, what is new and what began to wait on the person for more than a week, and no title, since a
+notification can be read on a locked screen. An app says that it told it once the system has the notification, and until
+then the same notice is given again. A device that was off for weeks gives one notice for all of them. A check that fails,
+as while an app's storage is still opening, is tried again after 5 seconds, each further failure doubling that up to 15
+minutes; before, the next try was always 15 minutes away, longer than a browser's page is usually open. A device
+looks at the date every 15 minutes while the digest is on, since a timer stands still while a computer sleeps and one set
+for next week would come days late.
+
+**On ur.io/app** (DESIGN.md owner decision 1447). A browser turns the digest on for itself. The page isn't woken while it
+is closed, so the notice is a row in the Bot when the page is open at the time chosen, else once when it is next opened
+after it, until the person opens the review or presses Got it; never twice, and never as a push. One line under the switch
+says so.
+
 ### 36.16 Programs
 
 Program runs leave the most behind with nobody watching (D-THR-13):
