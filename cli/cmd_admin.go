@@ -719,7 +719,7 @@ func runUrAdminScimChanges(ctx context.Context, cli *urCli, options docopt.Opts)
 }
 
 // The IdP client authentications. A client_secret IdP's secret would show in the authorization URL ur prints and
-// opens, and on the consent page, so the command carries a commitment to it in its place (owner decision 1451), and
+// opens, and on the consent page, so the command carries a commitment to it in its place, and
 // the server refuses at its consent a command that carries the secret.
 const (
 	urAdminIdpClientAuthPrivateKeyJwt = "private_key_jwt"

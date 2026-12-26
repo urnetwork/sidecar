@@ -1,6 +1,6 @@
 //go:build !ios_extension
 
-// A secret that a Team command needs and nobody is shown (DESIGN §7.8, owner decision 1451): an IdP's client secret with
+// A secret that a Team command needs and nobody is shown (DESIGN §7.8): an IdP's client secret with
 // `ur admin idp add`. A command's body rides in the authorization URL and shows on the consent page, so it carries only a
 // commitment to the secret:
 //

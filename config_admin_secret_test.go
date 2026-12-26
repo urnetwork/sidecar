@@ -1,6 +1,6 @@
 package sidecar
 
-// A command's secret and the commitment its consented body carries (owner decision 1451): the bytes both ends compute,
+// A command's secret and the commitment its consented body carries: the bytes both ends compute,
 // what does not match, and that the secret prints as nothing. The vector was computed outside this repository.
 
 import (
