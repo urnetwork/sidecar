@@ -251,8 +251,9 @@ func (self *AclState) routeRules(source AclSubject, via AclSubject, nowMs int64)
 }
 
 // The egress mode the rows' BridgeRows give a subject (§17.9's egress spec): the mode of the row naming its sidecar or
-// client id, else of the first row, in the rows' subject order, naming an atom it holds, which is the spec whose exits
-// 12.2.4's step 7 takes; auto where no row names it. Every row is exits or none, since auto removes a subject's row
+// client id, else for an enclave's sidecar of tag:enclave's row, the network's policy for all of them (QD-1698), else of
+// the first row, in the rows' subject order, naming an atom it holds, which is the spec whose exits 12.2.4's step 7
+// takes; auto where no row names it. Every row is exits or none, since auto removes a subject's row
 // (bridge_rows.go), so a mode other than auto is what the contract gate refuses Public contracts on (§8.10). Bytes no
 // verifier folded, or a field this build cannot name, anywhere in the section, its route rows included, read as none,
 // the closed direction ParseBridgeRows takes. A hard-denied subject is answered too: every gate refuses it on its own.
@@ -278,7 +279,7 @@ func (self *AclState) egressMode(resolved *aclResolved) bridge.BridgeEgressMode 
 	if self.bridgeMalformed {
 		return bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE
 	}
-	var direct, held bridge.BridgeEgressMode
+	var direct, enclaves, held bridge.BridgeEgressMode
 	data := self.rows.GetBridge()
 	for 0 < len(data) {
 		number, wireType, n := protowire.ConsumeTag(data)
@@ -302,6 +303,8 @@ func (self *AclState) egressMode(resolved *aclResolved) bridge.BridgeEgressMode 
 		switch {
 		case direct == bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_UNSPECIFIED && resolved.subject.Id == subject:
 			direct = mode
+		case enclaves == bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_UNSPECIFIED && subject == EnclaveTagAtom() && holdsAtom(subject):
+			enclaves = mode
 		case held == bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_UNSPECIFIED && holdsAtom(subject):
 			held = mode
 		}
@@ -309,6 +312,8 @@ func (self *AclState) egressMode(resolved *aclResolved) bridge.BridgeEgressMode 
 	switch {
 	case direct != bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_UNSPECIFIED:
 		return direct
+	case enclaves != bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_UNSPECIFIED:
+		return enclaves
 	case held != bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_UNSPECIFIED:
 		return held
 	}
