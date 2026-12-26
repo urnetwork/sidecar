@@ -241,12 +241,14 @@ func (self *Sidecar) SignMemberRevoke(ctx context.Context, memberId Id, planId s
 	if planId != plan.PlanId() {
 		return nil, ErrMemberPlanChanged
 	}
-	return self.signMemberRevoke(ctx, plan, check)
+	return self.signMemberRevoke(ctx, plan, check, nil)
 }
 
 // The act of plan, just read at the newest state, on a confirmation the caller has established: a person's, or for the
-// indexer ServiceSettings.scim_signer names, that designation (config_scim_signer.go).
-func (self *Sidecar) signMemberRevoke(ctx context.Context, plan *MemberRevokePlan, check SidecarPresenceCheck) (*MemberRevocation, error) {
+// indexer ServiceSettings.scim_signer names, that designation (config_scim_signer.go). confirmed, where it is given,
+// runs after the person's own yes and right before the signature, and its error signs nothing: a browser's removal
+// (config_member_remove_browser.go), whose key is asked also where the log asks for no check.
+func (self *Sidecar) signMemberRevoke(ctx context.Context, plan *MemberRevokePlan, check SidecarPresenceCheck, confirmed func() error) (*MemberRevocation, error) {
 	memberId := plan.MemberId
 	authority := self.authority()
 	if authority == nil {
@@ -275,11 +277,18 @@ func (self *Sidecar) signMemberRevoke(ctx context.Context, plan *MemberRevokePla
 		return nil, err
 	}
 	// the act's own reading of the log decides the check, whatever the caller expected
-	if _, covered, err := act.CountersignedBytes(); err != nil {
+	countersigned, covered, err := act.CountersignedBytes()
+	switch {
+	case err != nil:
 		return nil, err
-	} else if covered && check == nil {
+	case covered && check == nil:
 		return nil, ErrSidecarActPresence
+	case !covered && confirmed != nil:
+		if err := self.confirmTeamAct(ctx, countersigned); err != nil {
+			return nil, err
+		}
 	}
+	act.ready = confirmed
 	revocation := &MemberRevocation{Plan: plan}
 	if proposal {
 		revocation.ProposalId = act.proposalId(0)
