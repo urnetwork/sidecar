@@ -425,6 +425,38 @@ func TestUrStorageMigrateStopsWithNothingSent(t *testing.T) {
 	}
 }
 
+// Where the store to be left was removed, the person is asked what the move does: the storage stays on the one device they
+// chose, alone, moved there or kept where it is. Every other move asks as before.
+func TestUrStorageMigrateAsksWhetherTheStorageStaysAlone(t *testing.T) {
+	scene := newTestUrMigrationScene()
+	phoneId := sidecar.NewId()
+	phone := sidecar.DaemonStorageStore{Mode: string(sidecar.StorageModeIsland), HolderId: &phoneId, Name: "sam-phone"}
+	for _, c := range []struct {
+		name     string
+		reason   sidecar.SidecarMigrationReason
+		choice   string
+		question string
+	}{
+		{name: "to the other device", reason: sidecar.SidecarMigrationStoreRemoved, choice: "1", question: "to nas, and keep it there alone? Nothing is freed until"},
+		{name: "where it is", reason: sidecar.SidecarMigrationStoreRemoved, choice: "2", question: "Keep it on sam-phone alone?"},
+		{name: "an upgrade", reason: sidecar.SidecarMigrationUpgrade, choice: "1", question: "to nas? Nothing is freed until"},
+	} {
+		migration := scene.migration(sidecar.SidecarMigrationPending, false, "", "")
+		migration.Reason, migration.Source, migration.Choices = string(c.reason), phone, []sidecar.DaemonStorageStore{migration.Choices[0], phone}
+		migrations := &testUrMigrations{lists: [][]*sidecar.DaemonStorageMigration{{migration}}}
+		cli, _, tty, stderr := newTestMigrateUrCli(startTestMigrationsDaemon(t, migrations).socketPath, c.choice, "n")
+		if code := cli.main(t.Context(), []string{"ur", "storage", "migrate"}); code != urExitOk {
+			t.Errorf("%s: exit %d, %s", c.name, code, stderr.String())
+		}
+		if acts := migrations.actsTaken(); len(acts) != 0 {
+			t.Errorf("%s: sent %d acts on a no", c.name, len(acts))
+		}
+		if asked := tty.written.String(); !strings.Contains(asked, c.question) || (c.reason == sidecar.SidecarMigrationStoreRemoved) != strings.Contains(asked, "alone?") {
+			t.Errorf("%s asks %q", c.name, asked)
+		}
+	}
+}
+
 // --resolve answers one clash: an answer it does not offer and a clash no migration holds are refused with nothing
 // sent; an offered one is asked y/N and sent confirmed with its migration.
 func TestUrStorageMigrateResolveAnswersOneClash(t *testing.T) {
