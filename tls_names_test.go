@@ -30,6 +30,10 @@ type tlsNamesTestBackend struct {
 	held      bool
 	state     ApprovalStatusState
 	callbacks []func()
+	reads     *CallbackList[func()]
+	// the reads of the poll, and those that an open name looked at
+	readCount int
+	lookCount int
 	withdrawn []Id
 }
 
@@ -51,6 +55,37 @@ func (self *tlsNamesTestBackend) service(ctx context.Context, port int) (*tlsNam
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.services[port], nil
+}
+
+func (self *tlsNamesTestBackend) serviceRead(port int) (*tlsNameService, bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.lookCount = self.readCount
+	return self.services[port], true
+}
+
+func (self *tlsNamesTestBackend) servicesRead(callback func()) func() {
+	id := self.reads.Add(callback)
+	return func() { self.reads.Remove(id) }
+}
+
+// The listeners' own poll reads service on port, nil for nobody.
+func (self *tlsNamesTestBackend) read(port int, service *tlsNameService) {
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.services[port] = service
+		self.readCount += 1
+	}()
+	for _, callback := range self.reads.Get() {
+		callback()
+	}
+}
+
+func (self *tlsNamesTestBackend) looked() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.lookCount == self.readCount
 }
 
 func (self *tlsNamesTestBackend) rule(plan *tlsPublishPlan, now time.Time) ([]byte, time.Duration, error) {
@@ -127,7 +162,7 @@ func newTlsNamesTestWorld(t *testing.T) *tlsNamesTestWorld {
 	gate.current = world.clock.Now()
 	world.backend = &tlsNamesTestBackend{gate: gate, services: map[int]*tlsNameService{
 		world.port: {name: "vite", owner: ListenersOwnerProgram, address: address.Addr()},
-	}, ruleId: []byte("rule"), longest: 30 * 24 * time.Hour, state: ApprovalStatusPending}
+	}, ruleId: []byte("rule"), longest: 30 * 24 * time.Hour, state: ApprovalStatusPending, reads: NewCallbackList[func()]()}
 	world.open(t)
 	return world
 }
@@ -160,6 +195,19 @@ func (self *tlsNamesTestWorld) until(t *testing.T, state string) *TlsName {
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("no name is %s: %+v", state, names)
+		}
+	}
+}
+
+// Waits until the open name has looked at the last read of the poll.
+func (self *tlsNamesTestWorld) settled(t *testing.T) {
+	t.Helper()
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(time.Millisecond) {
+		if self.backend.looked() {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the open name didn't look at the port again")
 		}
 	}
 }
@@ -358,6 +406,113 @@ func TestTlsNamesLookAgainOnceTheNameStands(t *testing.T) {
 	}
 }
 
+// The person approved one program. While the name is open, another program or another user's on the port ends it, as does
+// one that can't be named in two reads. A port with nobody on it ends nothing, nor does the same program started again.
+func TestTlsNamesEndAsAnotherProgramTakesThePort(t *testing.T) {
+	for _, over := range []struct {
+		name  string
+		reads func(shown *tlsNameService) []*tlsNameService
+		ends  bool
+	}{
+		{name: "another program", ends: true, reads: func(shown *tlsNameService) []*tlsNameService {
+			return []*tlsNameService{{name: "nginx", owner: ListenersOwnerProgram, address: shown.address}}
+		}},
+		{name: "another program after nobody", ends: true, reads: func(shown *tlsNameService) []*tlsNameService {
+			return []*tlsNameService{nil, {name: "nginx", owner: ListenersOwnerProgram, address: shown.address}}
+		}},
+		{name: "another user's of the same name", ends: true, reads: func(shown *tlsNameService) []*tlsNameService {
+			return []*tlsNameService{{name: shown.name, owner: shown.owner, user: shown.user + 1, address: shown.address}}
+		}},
+		{name: "ur itself", ends: true, reads: func(shown *tlsNameService) []*tlsNameService {
+			return []*tlsNameService{{name: shown.name, owner: shown.owner, own: true, address: shown.address}}
+		}},
+		{name: "one that can't be named", ends: true, reads: func(shown *tlsNameService) []*tlsNameService {
+			return []*tlsNameService{{address: shown.address}, {address: shown.address}}
+		}},
+		{name: "nobody", reads: func(shown *tlsNameService) []*tlsNameService { return []*tlsNameService{nil, nil} }},
+		{name: "the same one started again", reads: func(shown *tlsNameService) []*tlsNameService {
+			again := *shown
+			return []*tlsNameService{nil, {address: shown.address}, &again}
+		}},
+	} {
+		world := newTlsNamesTestWorld(t)
+		world.publish(t)
+		world.backend.approve()
+		world.until(t, TlsNameOpen)
+		shown := world.backend.services[world.port]
+		for _, service := range over.reads(shown) {
+			world.backend.read(world.port, service)
+			world.settled(t)
+		}
+		if over.ends {
+			if ended := world.until(t, TlsNameEnded); ended.Ended != TlsNameEndChanged || !world.gate.endpoints[0].closed || len(world.revoked()) != 1 || len(world.publisher.list()) != 0 {
+				t.Errorf("%s: %+v, closed %v, revoked %x", over.name, ended, world.gate.endpoints[0].closed, world.revoked())
+			}
+		} else if name := world.names.list().Names[0]; name.State != TlsNameOpen || len(world.revoked()) != 0 {
+			t.Errorf("%s: %+v, revoked %x", over.name, name, world.revoked())
+		}
+	}
+	// the names of the terminal are its own to end
+	world := newTlsNamesTestWorld(t)
+	world.gate.approve()
+	if _, err := world.publisher.publish(t.Context(), &TlsPublishSettings{Host: "blog", Target: strconv.Itoa(world.port)}); err != nil {
+		t.Fatal(err)
+	}
+	world.backend.read(world.port, &tlsNameService{name: "nginx", owner: ListenersOwnerProgram})
+	if names := world.names.list().Names; len(names) != 1 || names[0].State != TlsNameOpen {
+		t.Fatalf("%+v", names)
+	}
+}
+
+// A change of who may open a name that an app gave is asked of a person, and so is any that comes over a link. The
+// request says the name, the program and nothing that isn't so. The terminal's own names are changed as before.
+func TestTlsNamesAskAPersonForAChange(t *testing.T) {
+	world := newTlsNamesTestWorld(t)
+	world.publish(t)
+	world.backend.approve()
+	world.until(t, TlsNameOpen)
+	if _, err := world.publisher.publish(t.Context(), &TlsPublishSettings{Host: "blog", Target: strconv.Itoa(world.port)}); err != nil {
+		t.Fatal(err)
+	}
+	for _, asked := range []struct {
+		host   string
+		linked bool
+		person bool
+	}{{"demo", false, true}, {"demo", true, true}, {"blog", false, false}, {"blog", true, true}, {"none", true, true}, {"none", false, false}} {
+		settings := &TlsRefileSettings{Host: asked.host, Audience: TlsPublishAudiencePublic, linked: asked.linked}
+		change, err := world.names.asking(t.Context(), settings)
+		if err != nil || change.asksPerson != asked.person || change.Audience != settings.Audience || settings.asksPerson {
+			t.Fatalf("%+v: %+v, %v", asked, change, err)
+		}
+		if asked.host == "none" {
+			if change.said != nil {
+				t.Fatalf("%+v: %+v", asked, change.said)
+			}
+			continue
+		}
+		host := asked.host + "." + tlsCertTestLabel + "." + tlsCertTestRoot
+		if change.said == nil || *change.said != (approvalName{host: host, port: world.port, service: "vite"}) {
+			t.Fatalf("%+v: %+v", asked, change.said)
+		}
+	}
+	// a device that keeps no names still asks a person for what comes over a link
+	if change, err := (*tlsNames)(nil).asking(t.Context(), &TlsRefileSettings{Host: "demo", linked: true}); err != nil || !change.asksPerson {
+		t.Fatalf("%+v, %v", change, err)
+	}
+	// another program came between two reads: the name ends, and nothing is asked
+	func() {
+		world.backend.stateLock.Lock()
+		defer world.backend.stateLock.Unlock()
+		world.backend.services[world.port] = &tlsNameService{name: "nginx", owner: ListenersOwnerProgram, address: world.backend.services[world.port].address}
+	}()
+	if change, err := world.names.asking(t.Context(), &TlsRefileSettings{Host: "demo", Audience: TlsPublishAudiencePublic}); !errors.Is(err, ErrTlsRefileRefused) {
+		t.Fatalf("%+v, %v", change, err)
+	}
+	if ended := world.until(t, TlsNameEnded); ended.Ended != TlsNameEndChanged {
+		t.Fatalf("%+v", ended)
+	}
+}
+
 // A no, no answer, no certificate and the time each end the name, say why, and leave no grant.
 func TestTlsNamesSayWhyTheyEnded(t *testing.T) {
 	for _, over := range []struct {
@@ -529,5 +684,45 @@ func TestHarnessNamesAnswer(t *testing.T) {
 	}
 	if reply := ask(TlsMethodNames, map[string]any{"routes": []string{"/"}}); reply.Refusal != HarnessNamesRefusalInvalid {
 		t.Errorf("a field the method doesn't have: %+v", reply)
+	}
+}
+
+// Who may open a name is changed over a link only with a person's answer to that very change, whoever opened the name.
+// Its request says the same as a new name's, and a yes counts for the program that it named.
+func TestHarnessNamesChangeIsAskedOfAPerson(t *testing.T) {
+	world := newTlsNamesTestWorld(t)
+	world.gate.approve()
+	if _, err := world.publisher.publish(t.Context(), &TlsPublishSettings{Host: "blog", Target: strconv.Itoa(world.port)}); err != nil {
+		t.Fatal(err)
+	}
+	world.gate.approved, world.gate.refileExpiresMs = false, world.clock.Now().Add(24*time.Hour).UnixMilli()
+	networkId := testNetworkId
+	core := &Sidecar{networkId: &networkId, leg: &sidecarConnectLeg{components: []SidecarComponent{&TlsComponent{publisher: world.publisher, given: world.names}}}}
+	change := func() *HarnessNamesReply {
+		t.Helper()
+		reply, err := core.answerNames(t.Context(), &HarnessNamesCall{Method: DaemonMethodTlsSetSignIn, Params: json.RawMessage(`{"name":"tls/443/blog","audience":"public"}`)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return reply
+	}
+	answer := &DaemonTlsSetSignInReply{}
+	if reply := change(); json.Unmarshal(reply.Answer, answer) != nil || answer.ApprovalId == nil || *answer.ApprovalId != world.gate.approvalId || answer.Publish != nil {
+		t.Fatalf("%+v", reply)
+	}
+	filed := world.gate.authorized[len(world.gate.authorized)-1]
+	if said := parseApprovalName(filed.Summary); !filed.asksPerson || said == nil || said.host != "blog."+tlsCertTestLabel+"."+tlsCertTestRoot || said.port != world.port || said.service != "vite" {
+		t.Fatalf("the request is %+v", filed)
+	}
+	// the yes was to vite
+	world.gate.approve()
+	count := len(world.gate.authorized)
+	func() {
+		world.backend.stateLock.Lock()
+		defer world.backend.stateLock.Unlock()
+		world.backend.services[world.port] = &tlsNameService{name: "nginx", owner: ListenersOwnerProgram}
+	}()
+	if reply := change(); reply.Refusal != HarnessNamesRefusalRefused || len(world.gate.authorized) != count || world.publisher.list()[0].Audience != TlsPublishAudienceMembers {
+		t.Fatalf("%+v, %d asked", reply, len(world.gate.authorized)-count)
 	}
 }
