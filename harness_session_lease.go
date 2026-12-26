@@ -42,6 +42,8 @@ type harnessSessionLease struct {
 	stopExpiry func() bool
 	// the store's holder gave the last renewal no answer, or the store is read-only, and the term doesn't run
 	away bool
+	// when the last renewal that a read-only store refused was begun, zero where the term stands still for another reason
+	refused time.Time
 	// Installed before publication. Cleanup is conditional on this exact
 	// companion version even if the old claim has already expired.
 	enclaveVersion uint64
@@ -167,7 +169,15 @@ func (self *harnessSessionLease) install(start time.Time, version uint64) bool {
 	if self.stopExpiry != nil {
 		self.stopExpiry()
 	}
-	self.version, self.start, self.until, self.away = version, start, until, false
+	self.version = version
+	self.runTermWithLock(start, until)
+	return true
+}
+
+// Ends the lease at until, unless a renewal moves that or finds a reason for the term to stand still.
+func (self *harnessSessionLease) runTermWithLock(start time.Time, until time.Time) {
+	version := self.version
+	self.start, self.until, self.away, self.refused = start, until, false, time.Time{}
 	self.stopExpiry = ClockAfterFuncAtAsync(self.claims.clock, until, func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -175,7 +185,6 @@ func (self *harnessSessionLease) install(start time.Time, version uint64) bool {
 			self.cancel()
 		}
 	})
-	return true
 }
 
 // Starts a lease at version 0, which has no claim in the store and so no term. The first renewal the store takes writes
@@ -196,16 +205,31 @@ func (self *harnessSessionLease) stands(claim *sessionClaim, current uint64, ver
 }
 
 // Keeps a lease that is still good past its term, until the store's holder answers or the store takes writes again.
-// False where it is already over.
-func (self *harnessSessionLease) waitOut() bool {
+// refused is when the renewal began that a read-only store refused, zero for an absent holder. False where the lease is
+// already over.
+func (self *harnessSessionLease) waitOut(refused time.Time) bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.ctx.Err() != nil || !self.away && sessionLeaseElapsed(self.start, self.claims.clock.Now(), self.until) {
 		return false
 	}
-	self.away = true
+	self.away, self.refused = true, refused
 	self.stopExpiry()
 	return true
+}
+
+// Whether a lease whose renewal the store never answered goes on for now. A store that was read-only when it last
+// answered may take another device's claim since, so the term runs again from that answer: silence never extends it. A
+// session with no claim in the store is one no other device can know of, and waits on.
+func (self *harnessSessionLease) outlastsSilence() bool {
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.away && !self.refused.IsZero() && self.version != 0 {
+			self.runTermWithLock(self.refused, self.refused.Add(time.Duration(self.claim.DurationMillis)*time.Millisecond))
+		}
+	}()
+	return self.live()
 }
 
 // A local admission fence. A stopped elapsed clock during sleep cannot extend the wall deadline.
@@ -296,11 +320,12 @@ func (self *harnessSessionLease) maintain() {
 		}
 		// taken before the attempt, so a holder that returns during it is asked again at once
 		moved = self.vault.moved()
+		begun := self.claims.clock.Now()
 		if err := self.renew(); err == nil {
 			renewAt, moved = self.nextRenewal(), nil
-		} else if (errors.Is(err, errSessionClaimStoreAway) || errors.Is(err, errSessionClaimStoreReadOnly)) && self.waitOut() {
+		} else if errors.Is(err, errSessionClaimStoreAway) && self.waitOut(time.Time{}) || errors.Is(err, errSessionClaimStoreReadOnly) && self.waitOut(begun) {
 			renewAt = self.claims.clock.Now().Add(self.claims.settings.SessionClaimRenewAfter)
-		} else if errors.Is(err, errSessionClaimUnanswered) && self.live() {
+		} else if errors.Is(err, errSessionClaimUnanswered) && self.outlastsSilence() {
 			// no other device can take the session within the term, which ends this lease where no answer comes
 			renewAt = self.claims.clock.Now().Add(self.claims.settings.SessionClaimTimeout)
 		} else {

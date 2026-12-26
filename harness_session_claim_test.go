@@ -446,6 +446,103 @@ func TestSessionClaimOutlivesAReadOnlyStore(t *testing.T) {
 	}
 }
 
+// A store that was read-only and then gives no answer at all may have been paid for since, and another device may hold the
+// session. So a claimed session's term runs again from the last refusal and ends the run, as it does where a store
+// URnetwork hosts is out of reach. A session with no claim in the store is one that no other device can know of: its run
+// goes on, and is claimed once the store takes it (QD-2094).
+func TestSessionClaimReadOnlyStoreGoneSilent(t *testing.T) {
+	for _, claimed := range []bool{true, false} {
+		runId := NewId()
+		writer, claims, _ := testSessionClaimPair(t, runId)
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		clock, settings := claims.clock.(*harnessTestClock), claims.settings
+		refuse := func() (lift func()) {
+			return testSessionClaimRefusals(writer, http.StatusPaymentRequired, protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_PAYMENT)
+		}
+		var lift func()
+		if !claimed {
+			lift = refuse()
+		}
+		lease, err := claims.acquire(ctx, runId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer lease.release()
+		if claimed {
+			lift = refuse()
+		}
+		// past the term of a claim that is not renewed
+		for elapsed := time.Duration(0); elapsed <= settings.SessionClaimDuration; elapsed += settings.SessionClaimRenewAfter {
+			awaitSessionExpiryTimer(t, ctx, clock, clock.Now().Add(settings.SessionClaimRenewAfter))
+			clock.Advance(settings.SessionClaimRenewAfter)
+		}
+		awaitSessionExpiryTimer(t, ctx, clock, clock.Now().Add(settings.SessionClaimRenewAfter))
+		if !lease.live() {
+			t.Fatal("a read-only store ended the lease")
+		}
+		ends := clock.Now().Add(settings.SessionClaimDuration)
+
+		onRead := func(hook func(*protocol.EvsReadRequest)) {
+			writer.world.stateLock.Lock()
+			defer writer.world.stateLock.Unlock()
+			writer.world.beforeRead = hook
+		}
+		defer onRead(nil)
+		reading, given := make(chan struct{}), make(chan struct{})
+		onRead(func(*protocol.EvsReadRequest) {
+			for _, step := range []chan struct{}{reading, given} {
+				select {
+				case step <- struct{}{}:
+				case <-ctx.Done():
+				}
+			}
+		})
+		// renewals that get no answer in time, as long as the next one is due before the term could end
+		clock.Advance(settings.SessionClaimRenewAfter)
+		for {
+			for _, step := range []chan struct{}{reading, given} {
+				if step == given {
+					clock.Advance(settings.SessionClaimTimeout)
+				}
+				select {
+				case <-step:
+				case <-ctx.Done():
+					t.Fatal("the store was not asked again")
+				}
+			}
+			next := clock.Now().Add(settings.SessionClaimTimeout)
+			awaitSessionExpiryTimer(t, ctx, clock, next)
+			if !lease.live() {
+				t.Fatal("silence ended the lease within its term")
+			}
+			if !next.Before(ends) {
+				break
+			}
+			clock.Advance(settings.SessionClaimTimeout)
+		}
+		onRead(nil)
+		if claimed {
+			clock.Advance(settings.SessionClaimTimeout)
+			select {
+			case <-lease.done:
+			case <-ctx.Done():
+				t.Fatal("a lease outlived its term in a store that gave no answer")
+			}
+			if lease.live() {
+				t.Fatal("a lease nothing renewed still speaks for the session")
+			}
+			continue
+		}
+		lift()
+		clock.Advance(settings.SessionClaimTimeout)
+		awaitSessionClaimRenewal(t, ctx, lease, 0)
+		if !lease.verify(ctx) {
+			t.Fatal("a session no other device could know of ended while its store was silent")
+		}
+	}
+}
+
 // Local models run in every state of the balance, so a session no device ever claimed starts in a read-only store, and is
 // claimed once the store takes writes. The claim decides as ever: a second holder of the same session then ends.
 func TestSessionClaimStartsInAReadOnlyStore(t *testing.T) {
