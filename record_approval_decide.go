@@ -687,12 +687,18 @@ func (self *ApprovalApprover) Decide(ctx context.Context, approvalId Id, decisio
 	}
 	var signed *bridge.Signed
 	if channel == protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE {
+		facts := []*ApprovalLine(nil)
+		if decision.OwnRequest {
+			// any other was decided on a page that shows it
+			facts = self.ownRequestFacts(ctx, request)
+		}
 		signed, err = self.sidecar.signPresenceCountersigned(
 			ApprovalPurpose,
 			bridge.SignedType_SIGNED_APPROVAL_DECISION,
 			body,
 			check,
 			approverPresenceKey(authority, identity, own),
+			facts,
 		)
 	} else {
 		signed, err = self.sidecar.Sign(ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, body, nil)

@@ -140,7 +140,7 @@ func TestABrowserSignsNothingTouchedOnUrIosPage(t *testing.T) {
 					evidence, signature := key.assert(t, place.assertion, message)
 					evidence.KeyId, evidence.Signature = key.keyId, signature
 					return evidence, nil
-				}, func([]byte) *bridge.KeyRow { return row })
+				}, func([]byte) *bridge.KeyRow { return row }, nil)
 			if (err == nil) != want || err != nil && !errors.Is(err, ErrSidecarActPresence) {
 				t.Errorf("a touch at %s, in a browser %t: %v", place.name, isBrowser, err)
 			}

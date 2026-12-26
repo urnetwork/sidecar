@@ -20,6 +20,7 @@ package sidecar
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -123,6 +124,8 @@ const (
 	HarnessSaveWordCodeHolder = "code_holder"
 	// Every agent of the person.
 	HarnessSaveWordAllAgents = "all_agents"
+	// A kind of request, before its name: kind_enclave_delete.
+	harnessSaveWordKind = "kind_"
 	// A built-in role, before its name in TeamAccess: role_admin.
 	harnessSaveWordRole = "role_"
 	// One right, before its name: right_policy.
@@ -862,6 +865,31 @@ var harnessSaveAudienceWords = map[string]string{
 	TlsPublishAudienceMembers: ApprovalWordNetworkMembers, TlsPublishAudienceMembersDevice: ApprovalWordVerifiedMembers,
 	TlsPublishAudienceLink: ApprovalWordSignedLink, TlsPublishAudienceInvited: ApprovalWordInvited, TlsPublishAudienceAccounts: ApprovalWordAnyAccount,
 	TlsPublishAudiencePublic: ApprovalWordEveryone,
+}
+
+// Starts what a request of kind does.
+func (self *harnessSaveFacts) kind(kind SidecarActionKind) *harnessSaveFacts {
+	name := approvalKindName(kind)
+	return self.part(harnessSaveWordKind+name, strings.ReplaceAll(name, "_", " "))
+}
+
+// What a request of this browser's own does, which its person's key approves with no approval page before it: the lines
+// that the page would have, from the request's own bytes, without its ids and its deadline. nil where no browser asks.
+func (self *ApprovalApprover) ownRequestFacts(ctx context.Context, request *StoredApprovalRequest) []*ApprovalLine {
+	if !self.sidecar.asksInBrowser() {
+		return nil
+	}
+	facts := (&harnessSaveFacts{}).kind(SidecarActionKind(request.Action.Action.GetKind()))
+	render, _, err := self.render(ctx, request)
+	if err != nil || render == nil {
+		return facts.unread(ApprovalLineDetails).made()
+	}
+	for _, line := range render.pageLines() {
+		if !line.Support && line.Id != ApprovalLineAnswerBy {
+			facts.lines = append(facts.lines, line)
+		}
+	}
+	return facts.made()
 }
 
 // What saves nothing without its lines.
