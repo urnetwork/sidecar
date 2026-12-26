@@ -119,6 +119,10 @@ func (self *harnessSessionClaims) acquireVersion(ctx context.Context, runId Id, 
 	for errors.Is(err, errSessionClaimOvertaken) && attempt.Err() == nil {
 		// where many agents work in one vault at once, their writes can overtake every read one makes
 		holder, version, err = self.observe(attempt, vault, runId)
+		if attempt.Err() != nil && errors.Is(err, errSessionClaimStoreAway) {
+			// the time ended in a later try, but the store had answered: another device that holds it is not away
+			err = errSessionClaimOvertaken
+		}
 	}
 	if err != nil {
 		return nil, err
@@ -242,15 +246,21 @@ func (self *harnessSessionLease) waitOut(refused time.Time) bool {
 	return true
 }
 
-// Whether a lease whose renewal the store never answered goes on for now. A store that was read-only when it last
-// answered may take another device's claim since, so the term runs again from that answer: silence never extends it. A
-// session with no claim in the store is one no other device can know of, and waits on.
-func (self *harnessSessionLease) outlastsSilence() bool {
+// Whether a lease whose renewal, begun at begun, the store never answered goes on for now. A store that was read-only
+// when it last answered may take another device's claim since, so the term runs again from that answer: silence never
+// extends it. A holder that was away and now answers, but only with what others overtook, may take one from this renewal
+// on, so the term runs again from there. A session with no claim in the store is one no other device can know of, and
+// waits on.
+func (self *harnessSessionLease) outlastsSilence(begun time.Time) bool {
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		if self.away && !self.refused.IsZero() && !self.until.IsZero() {
-			self.runTermWithLock(self.refused, self.refused.Add(time.Duration(self.claim.DurationMillis)*time.Millisecond))
+		if self.away && !self.until.IsZero() {
+			start := self.refused
+			if start.IsZero() {
+				start = begun
+			}
+			self.runTermWithLock(start, start.Add(time.Duration(self.claim.DurationMillis)*time.Millisecond))
 		}
 	}()
 	return self.live()
@@ -349,7 +359,7 @@ func (self *harnessSessionLease) maintain() {
 			renewAt, moved = self.nextRenewal(), nil
 		} else if errors.Is(err, errSessionClaimStoreAway) && self.waitOut(time.Time{}) || errors.Is(err, errSessionClaimStoreReadOnly) && self.waitOut(begun) {
 			renewAt = self.claims.clock.Now().Add(self.claims.settings.SessionClaimRenewAfter)
-		} else if errors.Is(err, errSessionClaimUnanswered) && self.outlastsSilence() {
+		} else if errors.Is(err, errSessionClaimUnanswered) && self.outlastsSilence(begun) {
 			// no other device can take the session within the term, which ends this lease where no answer comes
 			renewAt = self.claims.clock.Now().Add(self.claims.settings.SessionClaimTimeout)
 		} else {
