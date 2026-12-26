@@ -1,4 +1,5 @@
 //go:generate sh -c "curl https://publicsuffix.org/list/public_suffix_list.dat >public_suffix_list.txt"
+//go:generate go test -run TestICANNRules -args -write
 
 // Package publicsuffix implements a public suffix list to look up the
 // organizational domain for a given host name. Organizational domains can be
@@ -45,7 +46,9 @@ var (
 	publicsuffixList List
 )
 
-//go:embed public_suffix_list.txt
+// public_suffix_list.txt without what ParseList leaves out (icann_test.go; urnetwork's change, URNETWORK.md).
+//
+//go:embed icann_rules.txt
 var publicsuffixData []byte
 
 // builtinList parses the embedded list at its first lookup rather than at package
