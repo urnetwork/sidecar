@@ -152,6 +152,9 @@ type SidecarRequestItem struct {
 	// every other.
 	UnlockRefused PersonUnlockReason
 	Instead       []string
+	// The device that asked no longer waits for it, as after its run ended: an approval does nothing, and is refused
+	// (ErrApprovalRetired). Decisions are as for any other.
+	Retired bool
 	// approve and deny where this device may answer, empty where it may not.
 	Decisions []string
 	// A calendar write's cards, one per event with its switch, and the link as this device read it (§23.9); nil for
@@ -515,7 +518,7 @@ func (self *ApprovalApprover) Pending(ctx context.Context) ([]*SidecarRequestIte
 	}
 	apps.forgetCodes(coded, counts)
 	for _, waiting := range pending {
-		item := &SidecarRequestItem{LogId: waiting.LogId, EntryId: waiting.EntryId, RaisedAt: waiting.RaisedAt, Decisions: []string{}}
+		item := &SidecarRequestItem{LogId: waiting.LogId, EntryId: waiting.EntryId, RaisedAt: waiting.RaisedAt, Retired: waiting.Retired, Decisions: []string{}}
 		if waiting.Refused != nil || waiting.Request == nil {
 			item.Refused = "this device will not render it"
 			if waiting.Refused != nil {
@@ -617,6 +620,9 @@ func (self *ApprovalApprover) Decide(ctx context.Context, approvalId Id, decisio
 	request := waiting.Request
 	if decision.RequestSha256 != request.Sha256Hex() {
 		return ErrApprovalNotShown
+	}
+	if waiting.Retired && decision.Decision == SidecarDecisionApprove {
+		return ErrApprovalRetired
 	}
 	channel, decisions := self.channel(waiting, identity, own)
 	asks := channel == ApprovalChannelUnlock || self.asksKey(channel)

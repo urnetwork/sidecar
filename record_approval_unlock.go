@@ -201,6 +201,9 @@ func (self *ApprovalApprover) UnlockAsk(ctx context.Context, approvalId Id) (*Ap
 	if err != nil {
 		return nil, err
 	}
+	if waiting.Retired {
+		return nil, ErrApprovalRetired
+	}
 	return self.unlockAsk(ctx, waiting, identity, own)
 }
 

@@ -161,6 +161,8 @@ type ApprovalLog interface {
 	FileUse(use *protocol.ApprovalUseBody, runId *Id, actionId []byte) (*RecordEntryRef, error)
 	// Files the cancel of a request filed here, its Signed as stored, where the request went (record_approval_withdraw.go).
 	FileWithdrawal(request *StoredApprovalRequest, storedSigned []byte) (*RecordEntryRef, error)
+	// Files that this device no longer waits for a request filed here (record_approval_retired.go).
+	FileRetired(request *StoredApprovalRequest) (*RecordEntryRef, error)
 }
 
 var _ ApprovalLog = (*RecordApprovals)(nil)
@@ -387,6 +389,8 @@ type approvalIndexed struct {
 	// whether that Cancel is the requester's own, and whether its approvers have yet to hear of it
 	withdrawn bool
 	untold    bool
+	// where no person did it, whether the log has yet to say that nobody waits for it (record_approval_retired.go)
+	unretired bool
 }
 
 // The index entry of a stored request, filed and decided as its rows say.
@@ -403,12 +407,13 @@ func newApprovalIndexed(request *StoredApprovalRequest, state *ApprovalLedgerSta
 		indexed.cancelled = state.Cancel != nil
 		indexed.withdrawn = indexed.cancelled && state.Cancel.Withdrawn
 		indexed.untold = indexed.withdrawn && state.Cancel.Person
+		indexed.unretired = indexed.withdrawn && !state.Cancel.Person && !indexed.decided
 		for _, row := range state.Rows {
 			switch row.Kind {
 			case ApprovalLedgerFiled:
 				indexed.filed = true
 			case ApprovalLedgerWithdrawalFiled:
-				indexed.untold = false
+				indexed.untold, indexed.unretired = false, false
 			}
 		}
 	}

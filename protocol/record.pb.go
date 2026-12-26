@@ -5203,7 +5203,7 @@ type ApprovalUseBody struct {
 	UseIndex       uint32                 `protobuf:"varint,2,opt,name=use_index,json=useIndex,proto3" json:"use_index,omitempty"`
 	PayloadSha256  []byte                 `protobuf:"bytes,3,opt,name=payload_sha256,json=payloadSha256,proto3" json:"payload_sha256,omitempty"`
 	EffectKey      []byte                 `protobuf:"bytes,4,opt,name=effect_key,json=effectKey,proto3" json:"effect_key,omitempty"`
-	State          uint32                 `protobuf:"varint,5,opt,name=state,proto3" json:"state,omitempty"` // §16.6's Outcome: 1 done, 2 not_done, 3 uncertain
+	State          uint32                 `protobuf:"varint,5,opt,name=state,proto3" json:"state,omitempty"` // §16.6's Outcome: 1 done, 2 not_done, 3 uncertain; 4 retired: no use
 	EffectRef      []byte                 `protobuf:"bytes,6,opt,name=effect_ref,json=effectRef,proto3" json:"effect_ref,omitempty"`
 	ReservedMillis int64                  `protobuf:"varint,7,opt,name=reserved_millis,json=reservedMillis,proto3" json:"reserved_millis,omitempty"`
 	OutcomeMillis  int64                  `protobuf:"varint,8,opt,name=outcome_millis,json=outcomeMillis,proto3" json:"outcome_millis,omitempty"`
