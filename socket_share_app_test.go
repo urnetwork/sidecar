@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -200,6 +201,51 @@ func TestFileShareFailedAddLeavesThePickedFile(t *testing.T) {
 	}
 	if _, err := fixture.files.Add(context.Background(), &SidecarFileShareArgs{Path: fixture.directory, Uses: 1}); !errors.Is(err, ErrShareNotFile) {
 		t.Errorf("a folder: %v", err)
+	}
+}
+
+// A named pipe is refused at once, by an app's add and by the hash of `ur share add`: an open of one waits for its other
+// end, and nobody has it.
+func TestFileShareRefusesAPipe(t *testing.T) {
+	fixture := newTestFileShares(t)
+	pipe := filepath.Join(fixture.directory, "pipe")
+	if err := syscall.Mkfifo(pipe, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(fixture.directory, "link")
+	if err := os.Symlink(pipe, link); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{pipe, link} {
+		for what, call := range map[string]func() error{
+			"add": func() error {
+				_, err := fixture.files.Add(context.Background(), &SidecarFileShareArgs{Path: path, Uses: 1})
+				return err
+			},
+			"hash": func() error {
+				_, _, _, err := HashShareFile(context.Background(), path, 1<<10)
+				return err
+			},
+		} {
+			refused := make(chan error, 1)
+			go func() { refused <- call() }()
+			select {
+			case err := <-refused:
+				if !errors.Is(err, ErrShareNotFile) {
+					t.Errorf("%s of %s: %v", what, filepath.Base(path), err)
+				}
+			case <-time.After(30 * time.Second):
+				t.Errorf("%s of %s waits for the pipe's other end", what, filepath.Base(path))
+				// both ends at once let it go, so that the fixture can close
+				if file, err := os.OpenFile(pipe, os.O_RDWR|syscall.O_NONBLOCK, 0); err == nil {
+					<-refused
+					file.Close()
+				}
+			}
+		}
+	}
+	if entries, _ := os.ReadDir(fixture.own); len(entries) != 0 {
+		t.Errorf("%d copies of a pipe", len(entries))
 	}
 }
 
