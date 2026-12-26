@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -86,15 +87,13 @@ func TestStagedBrowserMemberServices(t *testing.T) {
 		t.Fatal(err)
 	}
 	// evs tells the vault's maker a look later that the vault takes writes, and what it writes before then waits in its spool
-	for {
-		err := record.VaultReady()
-		if err == nil {
-			break
-		}
+	deadline := time.After(time.Minute)
+	for err := record.VaultReady(); err != nil; err = record.VaultReady() {
 		select {
-		case <-ctx.Done():
+		case <-deadline:
 			t.Fatalf("the vault takes no captures: %v", err)
-		case <-time.After(100 * time.Millisecond):
+		default:
+			runtime.Gosched()
 		}
 	}
 	note := "The first signed note in this browser fixture."
