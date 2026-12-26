@@ -87,3 +87,18 @@ func TestSecretRepoIsMadeByThePersonsYesOnADaemon(t *testing.T) {
 		t.Errorf("evs was asked %q, want %q", routes, want)
 	}
 }
+
+// A connection made on another of the person's devices ends on this one too: it joins the admins of the connection's secret
+// repo first, and the log takes the deletion of it then.
+func TestSecretRepoOfAnotherDeviceIsDeletedHere(t *testing.T) {
+	test := newEvsTestClient(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {}), newEvsTestStore(t))
+	admins := []*protocol.AclRepoAdminRow{{SidecarId: evsTestId("phone").Bytes()}}
+	view := &evsTestRepoView{row: &protocol.AclRepo{Admins: admins}}
+	test.client.args.Config = func() GkmAuthView { return view }
+	if err := (&Sidecar{}).deleteSecretRepo(t.Context(), test.client, evsTestId("repo")); err != nil {
+		t.Fatal(err)
+	}
+	if want := []bridge.SignedType{bridge.SignedType_SIGNED_REPO_ADMIN, bridge.SignedType_SIGNED_REPO_DELETE}; !slices.Equal(test.poster.filed, want) {
+		t.Fatalf("the device filed %v, want %v", test.poster.filed, want)
+	}
+}
