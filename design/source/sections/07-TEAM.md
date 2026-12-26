@@ -1724,7 +1724,8 @@ handoff    a migration that moves a whole store (§11.12: a designation's seedin
            from the retention point, then stops at its tip, answering each later append 409 local_store_moved
            with the destination's sidecar_id, and the destination, api by adoption for the hosted store
            (upgrade, below), verifies the log and sequences from tip+1; the source, still serving the objects
-           until each repo's move completes, judges the pushes it takes against the log's new holder, and the
+           until each repo's move completes, judges the pushes it takes against the log's new holder (a
+           destination lost before the end is replaced by §11.13.1's rule of a lost mover, D-EVS-83), and the
            destination judges each copied statement's pin against that log; then the config and each repo move
            (§11.13.1); a device follows that answer only to the holder that the store's designation, or for
            the hosted store its tier, names; after a removal to one device, the other devices bootstrap
