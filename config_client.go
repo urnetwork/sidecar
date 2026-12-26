@@ -246,6 +246,9 @@ type ConfigClientSettings struct {
 	// Where that doubling stops while this device's own disk is full: 1 min, since the person who makes room waits for
 	// what comes back.
 	DiskRetryMaxInterval time.Duration
+	// How many heads off this device's pin raise head_alarm (fork) while the pin stands where it is, each once: 16, as
+	// EvsSettings.HeadForkAlarmCount. Non-positive bounds nothing.
+	HeadForkAlarmCount int
 	// How long after a holder first names a tip below this device's pin it is asked again, and still names one, before
 	// the rollback head_alarm (§6.4), and the same for a device's store that ends below a hint and its withheld one: 1
 	// minute, past a holder that restarts, moves or lags for a moment and is then current.
@@ -284,6 +287,7 @@ func DefaultConfigClientSettings() *ConfigClientSettings {
 		FollowTimeout:            60 * time.Second,
 		RetryInterval:            10 * time.Second,
 		DiskRetryMaxInterval:     1 * time.Minute,
+		HeadForkAlarmCount:       16,
 		RollbackConfirmInterval:  1 * time.Minute,
 		StartReadTimeout:         20 * time.Second,
 		MaxPagesPerFollow:        64,
@@ -431,6 +435,8 @@ type ConfigClient struct {
 	readHinted uint64
 	// set once api serves less than this device holds proof of
 	withheldSince time.Time
+	// the refused runs alarmed at each pin, each once (raisesRunFork); its own lock
+	forks *evsForkAlarms
 	// when the holder first named a tip below floor, zero while its log reaches it (checkRollback)
 	rollbackSince time.Time
 	// since when a device's store has ended below a hinted position, zero for none (checkWithheld)
@@ -546,6 +552,7 @@ func NewConfigClient(ctx context.Context, args *ConfigClientArgs) (*ConfigClient
 		log:                   loggerOrDefault(settings.Log),
 		ctx:                   cancelCtx,
 		cancel:                cancel,
+		forks:                 newEvsForkAlarms(),
 		callbacks:             NewCallbackList[SidecarAuthorityEntryFunction](),
 		bridgeJudgedCallbacks: NewCallbackList[func()](),
 		wake:                  make(chan struct{}, 1),
@@ -2189,7 +2196,7 @@ func (self *ConfigClient) onApplyError(log *ConfigLog, err error) {
 	}
 	if !errors.As(err, &fork) {
 		runError := &ConfigRunError{}
-		if errors.As(err, &runError) && runError.HasLocalChain {
+		if errors.As(err, &runError) && runError.HasLocalChain && self.raisesRunFork(log.Pin(), runError) {
 			self.emit(SidecarEvent{Kind: SidecarEventHeadAlarm, HeadAlarm: SidecarHeadAlarmFork,
 				Evidence: [2][]byte{configPinBytes(&bridge.AuthPin{Version: runError.N, Chain: runError.LocalChain[:]}),
 					configPinBytes(&bridge.AuthPin{Version: runError.N, Chain: runError.RemoteChain[:]})}})
@@ -2206,6 +2213,13 @@ func (self *ConfigClient) onApplyError(log *ConfigLog, err error) {
 	if self.args.ReportFork != nil {
 		self.args.ReportFork(HeadFork{Kind: HeadForkAuth, Local: localBytes, Remote: remoteBytes, Refused: fork.Refused != nil})
 	}
+}
+
+// Whether a refused run is a fork not yet alarmed at pin. The log goes on standing at its pin, so each follow, from its
+// retry on, meets the same run again: refused at every read and alarmed at the first (§6.4's alarms row).
+func (self *ConfigClient) raisesRunFork(pin *bridge.AuthPin, run *ConfigRunError) bool {
+	held := evsForkPin{repoId: self.args.NetworkId, head: evsForkHead{version: pin.GetVersion(), chain: sha256.Sum256(pin.GetChain())}}
+	return self.forks.raises(held, evsForkHead{version: run.N, chain: run.RemoteChain}, self.settings.HeadForkAlarmCount)
 }
 
 // Raises upgrade_required for a hold, once a hold (§16.6's hold): the features the network turned on that this
