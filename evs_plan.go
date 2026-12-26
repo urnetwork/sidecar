@@ -1385,6 +1385,10 @@ func (self *EvsWritePlan) holdsFound(write *EvsPathWrite, verified *EvsVerifiedP
 		found.version = verified.Removal.GetPathVersion()
 	}
 	held, ok := self.heldVersions[write.Path]
+	if ok && held.stands && !found.stands && verified.WalkedRemoval != nil {
+		// removed since, by a removal that evs keeps no marker of any more, which so names no version
+		return false
+	}
 	if !ok || found.version < held.version {
 		self.heldVersions[write.Path] = found
 		delete(self.heldPushes, write.Path)
