@@ -377,12 +377,44 @@ func (self *harnessSessionLease) nextRenewal() time.Time {
 
 // One renewal. It writes over the version just read: an earlier one whose answer
 // was lost with the link may have raised it, and the lease id proves it ours.
+// The store also finishes a write whose sender gave up on it, so an earlier one
+// can land after that read. This one is then made again over what the next read
+// finds, which ends the lease where it is another device's claim.
 func (self *harnessSessionLease) renew() error {
 	begun := self.claims.clock.Now()
 	version, err := self.check(self.ctx)
 	if err != nil {
 		return err
 	}
+	unclaimed := version == 0
+	start, next, err := self.write(version)
+	for errors.Is(err, errSessionClaimMoved) {
+		current, checkErr := self.check(self.ctx)
+		if checkErr != nil {
+			err = checkErr
+			break
+		}
+		if current <= version {
+			// a store that refuses the write and shows no other version is asked no more
+			break
+		}
+		version = current
+		start, next, err = self.write(version)
+	}
+	if err != nil {
+		if unclaimed {
+			self.firstClaimFailed(begun, err)
+		}
+		return err
+	}
+	if !self.install(start, next) {
+		return ErrSessionClaimUnavailable
+	}
+	return nil
+}
+
+// Writes the claim over version, and answers when that began, from which the term counts, and the version written.
+func (self *harnessSessionLease) write(version uint64) (time.Time, uint64, error) {
 	start := self.claims.clock.Now()
 	operation, cancel := self.operation(self.ctx)
 	defer cancel()
@@ -392,16 +424,7 @@ func (self *harnessSessionLease) renew() error {
 		// which no other device can take the session, runs on
 		err = errSessionClaimUnanswered
 	}
-	if err != nil {
-		if version == 0 {
-			self.firstClaimFailed(begun, err)
-		}
-		return err
-	}
-	if !self.install(start, next) {
-		return ErrSessionClaimUnavailable
-	}
-	return nil
+	return start, next, err
 }
 
 // One bounded request to the store.

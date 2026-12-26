@@ -3,13 +3,19 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"io"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // A store at another device that can leave requests without an answer, and takes nothing of those.
@@ -298,6 +304,149 @@ func TestSessionClaimOutlivesABusyStore(t *testing.T) {
 		busy.Store(false)
 		if err := lease.renew(); err != nil || !lease.verify(ctx) {
 			t.Fatal("the claim was not renewed once the store took requests again", err)
+		}
+	}
+}
+
+// A store that finishes a push whose sender gave up on it, as evs does (evsservice's newAttemptContext), when the test
+// says so.
+type sessionLateTestStore struct {
+	handler http.Handler
+	// the pushes it has and did not answer, each landed by calling it
+	late chan func()
+
+	stateLock sync.Mutex
+	// leaves the next push unanswered
+	holds bool
+	// called with each request before it is served, nil for none
+	before func(*http.Request)
+}
+
+func (self *sessionLateTestStore) ServeHTTP(answer http.ResponseWriter, request *http.Request) {
+	self.stateLock.Lock()
+	holds, before := self.holds && evsTestIsPush(request), self.before
+	if holds {
+		self.holds = false
+	}
+	self.stateLock.Unlock()
+	if !holds {
+		if before != nil {
+			before(request)
+		}
+		self.handler.ServeHTTP(answer, request)
+		return
+	}
+	body, _ := io.ReadAll(request.Body)
+	push := request.Clone(context.WithoutCancel(request.Context()))
+	push.Body = io.NopCloser(bytes.NewReader(body))
+	self.late <- func() { self.handler.ServeHTTP(httptest.NewRecorder(), push) }
+	<-request.Context().Done()
+}
+
+// Leaves the next push unanswered, and has before called with each request that is served from here on.
+func (self *sessionLateTestStore) next(holds bool, before func(*http.Request)) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.holds, self.before = holds, before
+}
+
+// TMPL-15, QD-2094. A busy store finishes a renewal that its lease gave up on while the next one is under way, before that
+// one is planned or before its push. The claim that it finds is its own, so the next renewal goes over it and the run goes
+// on. It was taken for the store's refusal and ended the run. Another device's claim in that place still ends it.
+func TestSessionClaimOutlivesItsOwnLateRenewal(t *testing.T) {
+	for _, landing := range []string{"before the plan", "before the push", "another device's", "first claim", "first claim, another device's"} {
+		landing, first := strings.CutPrefix(landing, "first claim")
+		landing = strings.TrimPrefix(landing, ", ")
+		runId := NewId()
+		writer, claims, second := testSessionClaimPair(t, runId)
+		store := &sessionLateTestStore{handler: writer.server, late: make(chan func(), 1)}
+		writer.test.client.http.transport = wrapSidecarApiTransport(&evsTestTransport{handler: store})
+		clock, settings := claims.clock.(*harnessTestClock), claims.settings
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		lift := func() {}
+		if first {
+			// a run that started without a claim, whose first renewal writes it
+			lift = testSessionClaimRefusals(writer, http.StatusPaymentRequired, protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_PAYMENT)
+		}
+		lease, err := claims.acquire(ctx, runId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lift()
+		defer lease.release()
+		defer store.next(false, nil)
+		awaitSessionExpiryTimer(t, ctx, clock, clock.Now().Add(settings.SessionClaimRenewAfter))
+		version := lease.version
+
+		// how many reads a renewal makes of the claim before it plans its write
+		var reads atomic.Int64
+		store.next(false, func(request *http.Request) {
+			if evsTestIsRead(request) {
+				reads.Add(1)
+			}
+		})
+		if !lease.verify(ctx) || reads.Load() == 0 {
+			t.Fatal("the claim was not read at the store")
+		}
+
+		store.next(true, nil)
+		clock.Advance(settings.SessionClaimRenewAfter)
+		var land func()
+		select {
+		case land = <-store.late:
+		case <-ctx.Done():
+			t.Fatal("the claim was not renewed")
+		}
+		if landing == "another device's" {
+			land = func() {
+				vault, err := second.open()
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				claim := lease.claim
+				claim.Holder, claim.LeaseId = vault.device, NewId()
+				if _, err := vault.write(ctx, claim, version, second.settings); err != nil {
+					t.Errorf("another device's claim: %v", err)
+				}
+			}
+		}
+		clock.Advance(settings.SessionClaimTimeout)
+		awaitSessionExpiryTimer(t, ctx, clock, clock.Now().Add(settings.SessionClaimTimeout))
+		if lease.ctx.Err() != nil {
+			t.Fatal("a renewal without an answer ended the lease")
+		}
+
+		var landed sync.Once
+		store.next(false, func(request *http.Request) {
+			due := evsTestIsPush(request)
+			if landing != "before the push" {
+				due = evsTestIsRead(request) && reads.Add(-1) < 0
+			}
+			if due {
+				landed.Do(land)
+			}
+		})
+		clock.Advance(settings.SessionClaimTimeout)
+		renewed := func() bool {
+			lease.stateLock.Lock()
+			defer lease.stateLock.Unlock()
+			return version < lease.version
+		}
+		awaitTestState(t, "the renewal ends", func() bool { return renewed() || lease.ctx.Err() != nil })
+		if landing == "another device's" {
+			if renewed() || lease.live() {
+				t.Fatal("a session that another device took meanwhile was renewed")
+			}
+			continue
+		}
+		if lease.ctx.Err() != nil || !lease.live() {
+			t.Fatalf("the session's own late renewal, which landed %q while the next one was made, ended the run", landing)
+		}
+		// the late one and the one that went over it
+		if !lease.verify(ctx) || lease.version != version+2 {
+			t.Fatalf("the claim is at version %d after %d", lease.version, version)
 		}
 	}
 }
