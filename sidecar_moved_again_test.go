@@ -12,6 +12,7 @@ import (
 	"maps"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -317,6 +318,44 @@ func TestAHoldBeginsAnewForALaterEnd(t *testing.T) {
 		requireHeld("while the later hold lasts", 2*hold, true)
 		requireHeld("the later hold is over", 2*hold+time.Minute, false)
 	}
+}
+
+// A keeper's turn is counted anew the same way: from the later end, not from the one that a base passed.
+func TestAKeepersTurnBeginsAnewForALaterEnd(t *testing.T) {
+	net := newTestConfigNet(t)
+	first, second, third := net.admitAdmin("lost phone"), net.admitAdmin("second admin"), net.admitAdmin("third admin")
+	repoId := net.movedRepo(net.owner, "a repo moved in")
+	for _, device := range []testConfigDevice{first, second, third} {
+		net.repoAdmin(net.owner, repoId, device.sidecarId, protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD)
+	}
+	store := &testMovedAgainStore{repoId: repoId, signerId: first.sidecarId, state: net.log.State}
+	start := time.UnixMilli(net.log.State().TimeMs())
+	net.revokeLost(net.owner, first.sidecarId)
+	// the last of those left once the second admin is gone too, so its turn is the second
+	signers := slices.DeleteFunc(net.log.State().movedSigners(repoId, nil), func(signerId Id) bool { return signerId == second.sidecarId })
+	if len(signers) != 2 {
+		t.Fatalf("%d devices may sign once both ended", len(signers))
+	}
+	keeperId := signers[1]
+	client := store.client(keeperId)
+	turnWait := client.settings.MovedAgainTurnWait
+	pass := func(name string, at time.Time, wantSigned int, wantWait time.Duration) {
+		t.Helper()
+		wait, err := client.signMovedAgainPass(t.Context(), net.log.State(), keeperId, at, false)
+		if err != nil || store.signCount != wantSigned || wantWait != 0 && wait != wantWait {
+			t.Fatalf("%s: signed %d times, waits %s, %v", name, store.signCount, wait, err)
+		}
+	}
+	pass("the first end", start, 0, 0)
+	state := net.log.State()
+	if verdict := net.fold(net.owner, state.Pin().GetVersion(), state.Base().GetConfigVersion()); !verdict.Accepted() {
+		t.Fatalf("the base past the first end: %v", verdict.Refusal)
+	}
+	store.signerId = second.sidecarId
+	net.revokeLost(net.owner, second.sidecarId)
+	later := start.Add(10 * turnWait)
+	pass("a later end", later, 0, turnWait)
+	pass("the turn since the later end", later.Add(turnWait), 1, 0)
 }
 
 // The log gives the end of a role no position. What a device that goes with its role moved in holds a base as any other's
@@ -868,5 +907,50 @@ func TestAHeldBaseWaitsForAConfigThatStands(t *testing.T) {
 	}
 	if client.movedAgain.swapHeld(false) {
 		t.Error("held still, with its save made")
+	}
+}
+
+// The removals a SCIM signer signs sign first for what each leaving member moved in, as a person's removal does. Nobody
+// is there to ask, so stores that refuse the signing keep no removal back.
+func TestTheScimSignerSignsForWhatALeaverMovedIn(t *testing.T) {
+	for _, refused := range []error{nil, errTestMovedAgainAway} {
+		net := newTestConfigNet(t)
+		leaver, phone := net.consentedMember("queued leaver")
+		stores := net.movedReposOfPhone(phone, 2)
+		sidecar, authority, deltaApi, _ := newTestMemberRemoveSidecar(t, net)
+		// the owner's device, which reads the repos and may sign there once the phone is gone, is the scim_signer
+		func() {
+			sidecar.stateLock.Lock()
+			defer sidecar.stateLock.Unlock()
+			sidecar.identity.SidecarId = net.owner.sidecarId
+		}()
+		net.designateScimSigner(net.owner.sidecarId, 2)
+		authority.setState(net.log.State())
+		sidecar.leg = &sidecarConnectLeg{sidecar: sidecar, components: []SidecarComponent{&EvsComponent{client: stores.client(net.owner.sidecarId)}}}
+		pauses := atomic.Int64{}
+		stores.sign = func(ctx context.Context, repoId Id) error {
+			if pauses.Load() != 1 {
+				t.Errorf("repo %s is signed for on the time of the request that asks, %d pauses", repoId, pauses.Load())
+			}
+			if posts := deltaApi.postsSoFar(); len(posts) != 0 {
+				t.Errorf("repo %s is signed for after %d statements went out", repoId, len(posts))
+			}
+			return refused
+		}
+		signer := NewConfigScimSigner(t.Context(), sidecar, &testScimChangeSource{memberIds: []Id{leaver}}, &ConfigScimSignerSettings{PassMaxCount: 64})
+		defer signer.Close()
+		pass, err := signer.Pass(withRequestPause(t.Context(), func() func() {
+			pauses.Add(1)
+			return func() { pauses.Add(-1) }
+		}))
+		if err != nil || !slices.Equal(pass.Signed, []Id{leaver}) || len(deltaApi.postsSoFar()) != 1 {
+			t.Fatalf("stores that answer %v: %+v, %v, %d statements", refused, pass, err, len(deltaApi.postsSoFar()))
+		}
+		if pauses.Load() != 0 {
+			t.Errorf("stores that answer %v: %d pauses outlast the pass", refused, pauses.Load())
+		}
+		if _, signedIds := stores.take(); len(signedIds) != 2 {
+			t.Errorf("stores that answer %v: %d of 2 repos were signed for before the removal", refused, len(signedIds))
+		}
 	}
 }

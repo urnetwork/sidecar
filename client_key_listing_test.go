@@ -161,3 +161,34 @@ func TestPushClientTellsOfEachResidentsStart(t *testing.T) {
 		t.Errorf("two residents' resets told of %d more", count)
 	}
 }
+
+// A running generation looks at its own key at its resident's reset, and at a reconnect, which a platform that hosts no
+// push follows with no reset.
+func TestAGenerationLooksAtItsKeyAtEachNewResident(t *testing.T) {
+	instance, enrollment := newTestEnrolledInstance(t)
+	platform := newTestSidecarPlatform()
+	sidecar := newTestRunningSidecar(t, instance, &enrollment.networkId, testSidecarSettings(platform))
+	awaitTestRunningGeneration(sidecar, 1)
+	generation := sidecar.runningGeneration().leg.(*sidecarConnectGeneration)
+	// the listing reads both only once a resident's start is told, and none was yet
+	keys := newTestClientKeyPlatform()
+	keys.listed = &connect.GetClientKeyResult{}
+	close(keys.started)
+	generation.keyListing.keys, generation.keyListing.read = keys, keys.read
+
+	generation.subprotocol.receive(connect.SourceId(connect.ControlId), testPushFrame(t, protocol.MessageType_PUSH_RESET, &protocol.PushReset{
+		Epoch: 1, Complete: true,
+	}), connect.Peer{TransportType: connect.TransportTypeH1})
+	testAwait(t, keys.reads, "the look at the resident's reset")
+	testAwait(t, keys.published, "the key's publication at the resident's reset")
+
+	for _, step := range []struct {
+		connected bool
+		state     SidecarState
+	}{{connected: true, state: SidecarStateOnline}, {connected: false, state: SidecarStateOffline}, {connected: true, state: SidecarStateOnline}} {
+		platform.connected.Set(step.connected)
+		awaitSidecarStatus(t, sidecar, atStatus(step.state, 1))
+	}
+	testAwait(t, keys.reads, "the look at a reconnect")
+	testAwait(t, keys.published, "the key's publication at a reconnect")
+}

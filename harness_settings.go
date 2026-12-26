@@ -40,6 +40,9 @@ type HarnessDrivenSettings struct {
 	// How many answers to the harness's own requests may wait for it to read them before nothing more of its output is
 	// read, so one that asks and reads nothing takes no more of this side's memory: 64. Below one is one.
 	AnswerMaxCount int
+	// How many bytes of Codex's output may wait for its answer to turn/start, which says what of them is the message's
+	// own turn: 32 MiB, as much as one line. More ends the harness. Non-positive lets nothing wait.
+	HeldMaxByteCount int
 	// What is kept of the end of the harness's error output, for the error a failed one ends with: 4 KiB.
 	ErrorMaxByteCount int
 	// The longest name of a tool that a permission card's one line shows whole: 120 characters.
@@ -57,6 +60,7 @@ func DefaultHarnessDrivenSettings() *HarnessDrivenSettings {
 		StopTimeout:           10 * time.Second,
 		LineMaxByteCount:      32 * 1024 * 1024,
 		AnswerMaxCount:        64,
+		HeldMaxByteCount:      32 * 1024 * 1024,
 		ErrorMaxByteCount:     4 * 1024,
 		ToolNameCharCount:     120,
 		CommandAboutCharCount: 200,
