@@ -29,6 +29,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/docopt/docopt-go"
@@ -74,6 +75,8 @@ type urIndexerParams struct {
 	Services []int32 `json:"services,omitempty"`
 	// indexer.designate: this device holds the network store (IndexerSet.store).
 	Store bool `json:"store,omitempty"`
+	// With Store: the devices with a store of their own that the question named.
+	BesideIds []sidecar.Id `json:"beside_ids,omitempty"`
 }
 
 // One indexer as indexer.list answers it.
@@ -151,6 +154,7 @@ func urIndexerDesignationMethods(_ urDaemonTarget) []*sidecar.DaemonMethod {
 						Scope:     protocol.IndexerScope(params.Scope),
 						Services:  services,
 						Store:     true,
+						BesideIds: params.BesideIds,
 						ConfigKey: follower.CurrentConfigKey,
 					}, sidecar.SidecarActConfirmed, nil)
 				}
@@ -218,17 +222,24 @@ func urIndexerServices(options docopt.Opts) ([]protocol.IndexerService, error) {
 	return services, nil
 }
 
-// Why this device can't hold the network's store: stores are the other devices' that have their own. Nothing was changed.
-func urIndexerStoreElsewhere(stores []*sidecar.StoreElsewhere) error {
+// The devices of stores in a line, as they're named to the person.
+func urIndexerStoreNames(stores []*sidecar.StoreElsewhere) string {
 	names := []string{}
 	for _, store := range stores {
 		names = append(names, urLastingDevice(store.Name, &store.SidecarId))
 	}
-	have := "these devices have storage of their own, and their files can't move to this one yet"
-	if len(names) == 1 {
-		have = "another device has storage of its own, and its files can't move to this one yet"
-	}
-	return fmt.Errorf("%s: %s. Nothing was changed", have, strings.Join(names, ", "))
+	return strings.Join(names, ", ")
+}
+
+// Why this device can't hold the network's store while it's paired with the devices of stores, and what the person can
+// do. Nothing was changed.
+func urIndexerStorePaired(stores []*sidecar.StoreElsewhere) error {
+	return fmt.Errorf("this device is paired with devices that have storage of their own: %s. The pairs would end if this device "+
+		"held the storage for all, and the files of those devices can't move here yet. Nothing was changed.\n"+
+		"You can leave it like this: every device keeps its files, and paired devices reach each other's services.\n"+
+		"To go on anyway, end each pair with `ur pair rm <device>` and run this again. Those devices keep their files, but they and "+
+		"this one no longer reach each other's services, and they can't be paired again while this device holds the storage",
+		urIndexerStoreNames(stores))
 }
 
 // ur indexer: the list, or a designation or retirement confirmed on the terminal.
@@ -282,14 +293,19 @@ func runUrIndexer(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		params.Services = append(params.Services, int32(service))
 		names = append(names, strings.ToLower(strings.TrimPrefix(service.String(), "INDEXER_SERVICE_")))
 	}
+	beside := []*sidecar.StoreElsewhere{}
 	if store {
 		// refused before the question; the act looks again
 		reply := &urIndexersReply{}
 		if err := cli.callDaemon(ctx, urMethodIndexerList, &urIndexerListParams{Network: network, Stores: true}, false, reply); err != nil {
 			return err
 		}
-		if 0 < len(reply.Stores) {
-			return urIndexerStoreElsewhere(reply.Stores)
+		beside = reply.Stores
+		if paired := slices.DeleteFunc(slices.Clone(beside), func(store *sidecar.StoreElsewhere) bool { return !store.Paired }); 0 < len(paired) {
+			return urIndexerStorePaired(paired)
+		}
+		for _, store := range beside {
+			params.BesideIds = append(params.BesideIds, store.SidecarId)
 		}
 	}
 	question := fmt.Sprintf("designate this device as the %s indexer for %s?", urIndexerScopeName(scope), strings.Join(names, ", "))
@@ -301,8 +317,12 @@ func runUrIndexer(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		} else {
 			question += ", keeping the services it indexes now, if any"
 		}
-		question += ". This computer can't see every device that has storage of its own: such a device keeps it and doesn't " +
-			"use this store yet. Go on?"
+		question += ". "
+		if 0 < len(beside) {
+			question += "These devices have storage of their own: " + urIndexerStoreNames(beside) + ". "
+		}
+		question += "This computer can't see every device that has storage of its own. Each such device keeps its files there and " +
+			"doesn't use this store yet. Go on?"
 	}
 	confirmed, err := confirmOnTty(cli, question)
 	if err != nil {

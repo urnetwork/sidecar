@@ -134,13 +134,15 @@ func TestIndexerStoreDesignatesThisHost(t *testing.T) {
 	}
 	quota.SetLimits(connect.Id(networkId), &sidecar.QuotaLimits{Tier: "free", Limits: map[string]int64{}})
 
-	// while other devices are known to have a store of their own the command names them and leaves no trace: no question,
-	// no entry, no unit of the daemon
-	before, unnamed := catchUp(), sidecar.NewId()
-	elsewhere = append(elsewhere, &sidecar.StoreElsewhere{SidecarId: sidecar.NewId(), Name: "fixture\nlaptop\u202e"}, &sidecar.StoreElsewhere{SidecarId: unnamed})
-	if code, shown := command("add", "--store"); code == urExitOk || !strings.Contains(shown, "storage of their own") ||
-		!strings.Contains(shown, "fixture laptop, "+unnamed.String()+". Nothing was changed") {
-		t.Fatalf("a store designation beside other devices' stores: %d %s", code, shown)
+	// while this device is paired with others that have a store of their own the command names them, says what the person
+	// can do and leaves no trace: no question, no entry, no unit of the daemon
+	before, unnamed, listed := catchUp(), sidecar.NewId(), sidecar.NewId()
+	elsewhere = append(elsewhere, &sidecar.StoreElsewhere{SidecarId: sidecar.NewId(), Name: "fixture\nlaptop\u202e", Paired: true},
+		&sidecar.StoreElsewhere{SidecarId: unnamed, Paired: true}, &sidecar.StoreElsewhere{SidecarId: listed})
+	if code, shown := command("add", "--store"); code == urExitOk || !strings.Contains(shown, "storage of their own: fixture laptop, "+unnamed.String()+". ") ||
+		!strings.Contains(shown, "Nothing was changed") || !strings.Contains(shown, "You can leave it like this") ||
+		!strings.Contains(shown, "`ur pair rm <device>`") || strings.Contains(shown, listed.String()) {
+		t.Fatalf("a store designation beside paired devices' stores: %d %s", code, shown)
 	}
 	if questions := asked(); len(questions) != 0 {
 		t.Fatalf("asked %v", questions)
@@ -154,13 +156,15 @@ func TestIndexerStoreDesignatesThisHost(t *testing.T) {
 	if len(ran) != 0 {
 		t.Fatalf("a refused designation ran %v", ran)
 	}
-	elsewhere = elsewhere[:0]
 
+	// a device that isn't paired loses nothing by it: the question names it
+	elsewhere = elsewhere[2:]
 	code, shown := command("add", "--store")
 	if code != urExitOk || !strings.Contains(shown, "store indexer") {
 		t.Fatalf("the store designation: %d %s", code, shown)
 	}
 	if questions := asked(); len(questions) != 1 || !strings.Contains(questions[0], "store indexer") || !strings.Contains(questions[0], "keeping the services") ||
+		!strings.Contains(questions[0], "These devices have storage of their own: "+listed.String()+". ") ||
 		!strings.Contains(questions[0], "can't see every device that has storage of its own") {
 		t.Fatalf("asked %v", questions)
 	}

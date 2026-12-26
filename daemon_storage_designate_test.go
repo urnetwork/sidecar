@@ -123,9 +123,9 @@ func TestDaemonStorageDesignateRefusesBeforeSigning(t *testing.T) {
 	}
 }
 
-// This device isn't made the network's store while another is known to have one of its own, by a pair or by api's list:
-// the refusal tells the caller which, and nothing is signed. A device alone is asked nothing more, nor is one of a
-// hosted network.
+// This device isn't made the network's store while it's paired with a device that has one of its own, nor while api lists
+// another such device that the person wasn't shown: the refusal tells the caller which, and nothing is signed. A device
+// alone is asked nothing more, nor is one of a hosted network.
 func TestDaemonStorageDesignateRefusesBesideOtherStores(t *testing.T) {
 	net := newTestConfigNet(t)
 	paired := net.device("a paired laptop", net.ownerMemberId)
@@ -141,45 +141,59 @@ func TestDaemonStorageDesignateRefusesBesideOtherStores(t *testing.T) {
 		{SidecarId: NewId(), AppMode: SocketStoreAppModeNetwork, Serving: true},
 	}}, error(nil)
 	sidecar.setStorageJoinList(func(ctx context.Context) (*SocketListeners, error) { return listeners, failure })
-	designate := func() error {
-		return sidecar.DesignateIndexerSidecar(t.Context(), &IndexerDesignation{Scope: protocol.IndexerScope_INDEXER_SCOPE_NETWORK, Store: true}, SidecarActConfirmed, nil)
+	designate := func(shown ...Id) error {
+		return sidecar.DesignateIndexerSidecar(t.Context(), &IndexerDesignation{Scope: protocol.IndexerScope_INDEXER_SCOPE_NETWORK, Store: true, BesideIds: shown}, SidecarActConfirmed, nil)
 	}
-	refused := func(when string, ids ...Id) {
+	refused := func(when string, reason string, shown []Id, ids ...Id) {
 		t.Helper()
 		var elsewhere *IndexerStoreElsewhereError
-		err := designate()
+		err := designate(shown...)
 		if !errors.As(err, &elsewhere) || !errors.Is(err, ErrIndexerStoreRefused) || len(elsewhere.Stores) != len(ids) {
 			t.Fatalf("%s: %v", when, err)
 		}
 		for _, id := range ids {
-			if !slices.ContainsFunc(elsewhere.Stores, func(store *StoreElsewhere) bool { return store.SidecarId == id }) {
+			if !slices.ContainsFunc(elsewhere.Stores, func(store *StoreElsewhere) bool {
+				return store.SidecarId == id && store.Paired == (id == paired.sidecarId)
+			}) {
 				t.Errorf("%s: a device isn't named", when)
 			}
 			if strings.Contains(err.Error(), id.String()) {
 				t.Errorf("%s: the refusal's text names an id", when)
 			}
 		}
-		if err := sidecar.DesignateStoreIndexer(t.Context(), &DaemonStorageDesignateParams{}, SidecarActConfirmed); !storageRefusalIs(err, indexerStoreRefusedOthers) {
+		if err := sidecar.DesignateStoreIndexer(t.Context(), &DaemonStorageDesignateParams{}, SidecarActConfirmed); !storageRefusalIs(err, reason) {
 			t.Errorf("%s, by storage.designate: %v", when, err)
 		}
 	}
-	allowed := func(when string) {
+	allowed := func(when string, shown ...Id) {
 		t.Helper()
 		var elsewhere *IndexerStoreElsewhereError
-		if err := designate(); errors.As(err, &elsewhere) {
+		if err := designate(shown...); errors.As(err, &elsewhere) {
 			t.Errorf("%s: %v", when, err)
 		}
 	}
 
 	allowed("a device alone")
 	listeners.Listeners = append(listeners.Listeners, &SocketListenerInfo{SidecarId: live, AppMode: SocketStoreAppModeIsland})
-	refused("a live store", live)
+	refused("a live store", indexerStoreRefusedOthers, nil, live)
+	refused("a live store, and another that was shown", indexerStoreRefusedOthers, []Id{NewId()}, live)
+	allowed("a live store that was shown", live)
 	net.admitDevice(net.owner, paired, configCapabilityPaired)
 	authority.setState(net.log.State())
-	refused("a live store and a pair", live, paired.sidecarId)
+	refused("a live store and a pair", indexerStoreRefusedPaired, nil, live, paired.sidecarId)
+	refused("a pair that was shown", indexerStoreRefusedPaired, []Id{live, paired.sidecarId}, paired.sidecarId)
 	failure = errors.New("api doesn't answer")
 	listeners = nil
-	refused("a pair alone, with no list", paired.sidecarId)
+	refused("a pair alone, with no list", indexerStoreRefusedPaired, nil, paired.sidecarId)
+
+	// the pair ended here, and the other device still listens for it
+	listeners, failure = &SocketListeners{Listeners: []*SocketListenerInfo{{SidecarId: paired.sidecarId, AppMode: SocketStoreAppModeIsland}}}, nil
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(paired, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED))
+	authority.setState(net.log.State())
+	if stores := sidecar.StoresElsewhere(t.Context()); len(stores) != 1 || stores[0].SidecarId != paired.sidecarId || stores[0].Paired {
+		t.Errorf("a device that is paired no more is listed as %+v", stores)
+	}
+	allowed("a device that is paired no more and was shown", paired.sidecarId)
 
 	sidecar.setStorageLimits(&QuotaLimits{Tier: "team"})
 	if stores := sidecar.StoresElsewhere(t.Context()); len(stores) != 0 {

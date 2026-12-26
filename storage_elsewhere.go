@@ -2,10 +2,11 @@
 
 // Which other devices of the network are known to have a store of their own (decision 1460). A device can't follow its
 // network's new store while its own holds something, so one that would hold the store is told whom it would leave out,
-// before anything is signed (DesignateIndexerSidecar). Known are:
+// before anything is signed (DesignateIndexerSidecar). With a paired one it's refused, as the pair would end. Known are:
 //
 //	paired  the devices that this device's own log admits as a pair's other side (bit 5): each has a log of its own
-//	live    the devices that listen now for a pair, by api's list of them (evs/store, marked island)
+//	live    the devices that listen now for a pair or for a paired device, by api's list of them (evs/store, marked
+//	        island)
 //
 // A device that is neither, or a list that can't be read, says nothing: `ur indexer add --store` tells the person so before
 // they answer.
@@ -33,6 +34,7 @@ func (self *Sidecar) StoresElsewhere(ctx context.Context) []*StoreElsewhere {
 		// a hosted store is everybody's, and nobody holds one instead of it
 		return nil
 	}
+	// by device, whether it's paired with this one
 	found := map[Id]bool{}
 	if state, err := self.verifiedConfigState(); err == nil {
 		nowMs := self.clock.Now().UnixMilli()
@@ -49,7 +51,7 @@ func (self *Sidecar) StoresElsewhere(ctx context.Context) []*StoreElsewhere {
 	if listeners != nil {
 		for _, listener := range listeners.Listeners {
 			if listener != nil && listener.AppMode == SocketStoreAppModeIsland {
-				found[listener.SidecarId] = true
+				found[listener.SidecarId] = found[listener.SidecarId]
 			}
 		}
 	}
@@ -59,8 +61,8 @@ func (self *Sidecar) StoresElsewhere(ctx context.Context) []*StoreElsewhere {
 	}
 	names := self.deviceNames()
 	stores := []*StoreElsewhere{}
-	for sidecarId := range found {
-		stores = append(stores, &StoreElsewhere{SidecarId: sidecarId, Name: names[sidecarId]})
+	for sidecarId, paired := range found {
+		stores = append(stores, &StoreElsewhere{SidecarId: sidecarId, Name: names[sidecarId], Paired: paired})
 	}
 	slices.SortFunc(stores, func(a *StoreElsewhere, b *StoreElsewhere) int {
 		return cmp.Or(cmp.Compare(a.Name, b.Name), a.SidecarId.Cmp(b.SidecarId))
