@@ -38,9 +38,10 @@ func testScrubToken(prefix string, class string, count int, seed uint64) string 
 
 // The test tokens' character classes.
 const (
-	testScrubAlnum = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
-	testScrubUpper = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
-	testScrubB64   = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+	testScrubAlnum  = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+	testScrubUpper  = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+	testScrubB64    = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+	testScrubInvite = "abcdefghijklmnopqrstuvwxyz234567"
 )
 
 // A list's store in memory, counting its writes.

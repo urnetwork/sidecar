@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"sync/atomic"
 	"testing"
 
@@ -156,6 +157,38 @@ func TestHarnessRemoteControlLaunchWatched(t *testing.T) {
 	rows, err := view.Agents(t.Context())
 	if err != nil || len(rows) != 1 || rows[0].Id != id || count.Load() != 1 {
 		t.Fatalf("after the launch: %+v, %v, %d dials", rows, err, count.Load())
+	}
+}
+
+// A person's launch on an enclave makes the member's agents repo first, which no enclave makes: with the repo refused
+// nothing is launched, and on their own device, which makes the repo itself, nothing is made here.
+func TestHarnessRemoteControlLaunchOpensTheRepoForAnEnclave(t *testing.T) {
+	core, devices, name, _, _ := testHarnessRemoteControl(t)
+	host := newHarnessTestWorld(t, nil, nil, &HarnessArgs{OpenRuns: testHarnessOpenRuns(t)})
+	devices.server.target = host.harness
+	cards := newTestAgentCardsWorld(t)
+	testAddComputeEntries(core, testAreasEntry(agentsComponentName, cards.client(cards.laptop)))
+	view, err := core.OpenHarnessManagement(t.Context(), name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer view.Close()
+	launch := func() error {
+		_, err := view.Launch(t.Context(), &HarnessAgentSpec{Name: "builder", Model: harnessTestModel, Instructions: "Stand by."})
+		return err
+	}
+	if err := launch(); err != nil || len(cards.created) != 0 {
+		t.Fatalf("a launch on a device: %v, %d repos made", err, len(cards.created))
+	}
+	view.host.name = "enclave:build"
+	refused := errors.New("no room for a repo")
+	cards.createRefusals = map[Id]error{cards.laptop: refused}
+	if err := launch(); !errors.Is(err, refused) || len(host.harness.Agents()) != 1 {
+		t.Fatalf("a launch with no agents repo: %v, %d agents on the host", err, len(host.harness.Agents()))
+	}
+	cards.createRefusals = nil
+	if err := launch(); err != nil || len(host.harness.Agents()) != 2 || !slices.Equal(cards.created, []protocol.RepoKind{protocol.RepoKind_REPO_KIND_AGENTS}) {
+		t.Fatalf("a launch on an enclave: %v, repos made %v", err, cards.created)
 	}
 }
 

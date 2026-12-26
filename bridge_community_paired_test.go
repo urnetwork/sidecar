@@ -430,6 +430,12 @@ func TestBridgePairedUnclaimedDeviceAnswersSshWhereItSays(t *testing.T) {
 		len(rules.GetAddresses()) != 1 || bridgeAddressOf(rules.GetAddresses()[0]).String() != address {
 		t.Errorf("a claimed device holds %v, answers at %d and states %s", rules.GetAddresses(), rules.GetPairedSshAddress(), claimed)
 	}
+	// while the claim's body waits for its key the device's address is not known, and it states none it would not answer at
+	state := net.log.State()
+	waiting := &bridgeFileView{block: &bridge.BridgeBlock{Ipv4Prefix: CommunityBridgeBlock(net.networkId)}, ledger: state.Bridge().Open(&BridgeLedgerReader{State: state})}
+	if address, _, err := pairReachAddress(net.networkId, own.sidecarId, waiting); !errors.Is(err, ErrPairReachNoAddress) {
+		t.Errorf("a device whose claim waits for its body states %q, %v", address, err)
+	}
 }
 
 // A host whose island is paired with a phone, compiled with no document: its state while the pairing stands and once the

@@ -7,6 +7,7 @@ package sidecar
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -341,6 +342,63 @@ func TestHarnessInboxOffersAgainWhatAnEndedRunNeverHeard(t *testing.T) {
 	env.world.timers.Advance(env.world.settings.WatchRetryWait)
 	if heard := world.nextInboxCall(t, ctx, fix); !strings.Contains(heard, "not heard yet") {
 		t.Fatalf("the next run heard %q", heard)
+	}
+}
+
+// Messages that queue behind the one that wakes a run are taken into its first request together. A run that ends while
+// it journals them, here on the second's own entry, offers that one again: the first is in the session's journal.
+func TestHarnessInboxOffersAgainALateMessageItsRunCouldNotJournal(t *testing.T) {
+	env := newTestAgentDeliverEnv(t)
+	settings := DefaultHarnessSettings()
+	settings.AgentConcurrentCount = 1
+	inboxes := newAgentsHarnessInboxes(func() (*AgentsClient, error) { return env.laptop, nil }, NewNoopLogger())
+	world := newHarnessTestWorld(t, nil, nil, &HarnessArgs{Untaken: inboxes, Settings: settings})
+	ctx, cancel := context.WithTimeout(t.Context(), testScaled(30*time.Second))
+	defer cancel()
+	release := make(chan struct{})
+	world.router.script(&harnessScriptedCall{events: harnessTextCall("working").events, release: release})
+	worker := world.agent(t, &HarnessAgentSpec{Name: "worker"})
+	fix := world.agent(t, &HarnessAgentSpec{Name: "fix"})
+	queued, waiting := subscribeInboxQueued(t, fix, "second message"), harnessCollect(t, fix)
+	if err := worker.Prompt(ctx, "work", nil); err != nil {
+		t.Fatal(err)
+	}
+	world.nextInboxCall(t, ctx, worker)
+	send := func(body string) {
+		t.Helper()
+		if _, err := env.laptop.Send(env.world.ctx, &AgentSendArgs{From: "orchestrator", To: "fix", Body: body}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// the first wakes the run, which waits for the worker's slot, and the second queues behind it
+	send("first message")
+	waiting.until(t, HarnessEventWait)
+	send("second message")
+	select {
+	case <-queued:
+	case <-ctx.Done():
+		t.Fatal("the second message never queued")
+	}
+	func() {
+		world.journal.stateLock.Lock()
+		defer world.journal.stateLock.Unlock()
+		world.journal.gate = func(node *HarnessJournalNode) error {
+			if line, err := node.Entry.Json(); err != nil || strings.Contains(string(line), "second message") {
+				return errors.New("no room on the device")
+			}
+			return nil
+		}
+	}()
+	close(release)
+	if events := waiting.until(t, HarnessEventAgentSettled); harnessStopReason(events[len(events)-1]) != HarnessStopError {
+		t.Fatalf("the run did not end on its journal: %v", harnessEventTypesOf(events))
+	}
+	if err := fix.WaitForIdle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	untaken, err := env.laptop.Untaken(env.world.ctx, &AgentUntakenArgs{Agent: "fix"})
+	if err != nil || len(untaken) != 1 || untaken[0].Message.Body != "second message" {
+		t.Fatalf("the message the run could not journal does not wait: %d, %v", len(untaken), err)
 	}
 }
 

@@ -8,12 +8,19 @@ package sidecar
 
 import (
 	"errors"
+	"slices"
 	"testing"
 )
 
 // A registry entry that constructed component under name.
 func testAreasEntry(name string, component any) *sidecarComputeEntry {
 	return &sidecarComputeEntry{registration: &sidecarComputeRegistration{name: name}, component: component}
+}
+
+// Gives sidecar components beside those it constructed.
+func testAddComputeEntries(sidecar *Sidecar, entries ...*sidecarComputeEntry) {
+	standing := sidecar.compute.Load().(*sidecarComputeComponents)
+	sidecar.compute.Store(&sidecarComputeComponents{entries: append(slices.Clone(standing.entries), entries...)})
 }
 
 // A registry entry whose constructor failed under name.

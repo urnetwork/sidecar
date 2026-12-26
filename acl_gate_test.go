@@ -319,6 +319,45 @@ func TestAclGateResumesAboveItsPinAfterRetention(t *testing.T) {
 	}
 }
 
+// A log restored from a base past the held log's pin keeps the held log's keys: the base's rows name a device's key by its
+// hash alone, and an entry after it that this device signs, here the admission of its member's second device, applies.
+func TestAclGateRestoredLogKeepsTheHeldKeys(t *testing.T) {
+	net := newTestConfigNet(t)
+	member, laptop := net.consentedMember("restored member")
+	source := newAclGateTestSource()
+	source.publish(net)
+	cache, loads := newAclGateTestCache(t, source, newAclGateTestClock(), nil)
+	cache.Changed(net.networkId)
+	if load := aclGateTestNextLoad(t, loads); load.err != nil {
+		t.Fatal(load.err)
+	}
+	// folded too, so that what is retained starts past the entry after the gate's pin and no run applies to its log
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_MEMBER_ADMIT, net.memberAdmitStatement("folded member"))
+	net.foldPast(net.n)
+	source.publish(net)
+	retained := net.log.Retained().Entries
+	source.stateLock.Lock()
+	source.rewrite = func(_ Id, _ *bridge.AuthPin, _ [][]byte) [][]byte { return retained }
+	source.stateLock.Unlock()
+	cache.Changed(net.networkId)
+	if load := aclGateTestNextLoad(t, loads); load.err != nil || !proto.Equal(load.pin, net.log.Pin()) {
+		t.Fatalf("the retained log: %+v, %v", load.pin, load.err)
+	}
+	phone := net.device("restored member phone", member)
+	net.admitDevice(laptop, phone, 0)
+	source.publish(net)
+	source.stateLock.Lock()
+	source.rewrite = nil
+	source.stateLock.Unlock()
+	cache.Changed(net.networkId)
+	if load := aclGateTestNextLoad(t, loads); load.err != nil || !proto.Equal(load.pin, net.log.Pin()) {
+		t.Fatalf("the admission after the restored base: %+v, %v", load.pin, load.err)
+	}
+	if snapshot, _ := cache.State(net.networkId); snapshot == nil || !snapshot.Acl.Admitted(phone.sidecarId) {
+		t.Fatal("the restored log refused an admission a device of its base signed")
+	}
+}
+
 // A run with a gap, or carrying a second A_n at a position the gate holds, is refused with an alarm, and the old state
 // keeps serving; proj/'s true run then moves it on.
 func TestAclGateRefusesAGapAndAForkWithAnAlarm(t *testing.T) {
@@ -403,6 +442,42 @@ func TestAclGateReadThatEndedIsNoFork(t *testing.T) {
 		load := aclGateTestNextLoad(t, loads)
 		if stats := cache.Stats(); !errors.Is(load.err, c.ended) || !errors.Is(load.err, ErrConfigFork) || stats.AlarmCount != 0 || stats.LoadFailureCount != 1 {
 			t.Errorf("%s: %v, %+v", c.name, load.err, stats)
+		}
+	}
+}
+
+// The same for a gate that holds a log: the read that ended is that of a base above its pin, reached entry by entry or
+// in a log retained from that base on.
+func TestAclGateHeldReadThatEndedIsNoFork(t *testing.T) {
+	for _, retained := range []bool{false, true} {
+		net := newTestConfigNet(t)
+		source := newAclGateTestSource()
+		source.publish(net)
+		cache, loads := newAclGateTestCache(t, source, newAclGateTestClock(), nil)
+		cache.Changed(net.networkId)
+		if load := aclGateTestNextLoad(t, loads); load.err != nil {
+			t.Fatal(load.err)
+		}
+		net.mustPost(net.owner, bridge.SignedType_SIGNED_MEMBER_ADMIT, net.memberAdmitStatement("a"))
+		net.foldPast(net.n)
+		source.publish(net)
+		source.stateLock.Lock()
+		if retained {
+			entries := net.log.Retained().Entries
+			source.rewrite = func(_ Id, _ *bridge.AuthPin, _ [][]byte) [][]byte { return entries }
+		}
+		source.rowsStarted = make(chan struct{}, 1)
+		source.stateLock.Unlock()
+		cache.Changed(net.networkId)
+		select {
+		case <-source.rowsStarted:
+		case load := <-loads:
+			t.Fatalf("retained %t: the load read no rows: %v", retained, load.err)
+		}
+		cache.Close()
+		load := aclGateTestNextLoad(t, loads)
+		if stats := cache.Stats(); !errors.Is(load.err, context.Canceled) || stats.AlarmCount != 0 || stats.LoadFailureCount != 1 {
+			t.Errorf("retained %t: %v, %+v", retained, load.err, stats)
 		}
 	}
 }
