@@ -1071,6 +1071,8 @@ func (self *SidecarConfigFollower) startClient(networkId Id, anchor *SidecarAnch
 			// §17.4 and QD-1205: a head that holds no bridge block gets one from this writer's next head, and a
 			// block whose signer no longer stands is signed again there
 			BridgeBlock: self.sidecar.withBridgeBlock,
+			// §9.4: K_sock is made, rotated and settled in this writer's next head
+			SocketKey: WithSocketKey,
 		}
 		if judge := client.logSettings.BridgeBodyJudge; judge != nil {
 			args.BridgeFold = judge.Fold

@@ -232,6 +232,11 @@ type configHeadFile struct {
 	digest [sha256.Size]byte
 	// a read of the blob failed, so the evs reader reads this version again rather than answer it
 	failed atomic.Bool
+	// The authorization positions of the newest pushes that wrote this path, the one that wrote this version last and
+	// the one before it first, two at most: each push's own signed pin, as the evs reader verified it. None for a file
+	// no push has written yet, and where the ref doesn't say. What a fresh K_sock covers is judged by them
+	// (config_socket_key.go).
+	pushedAt []uint64
 
 	// a fold's own shape, kept once read (foldShape)
 	shapeLock sync.Mutex
@@ -697,6 +702,25 @@ func (self *ConfigHead) WithFold(records []ConfigFoldRecord, foldedThrough uint6
 		return nil, err
 	}
 	return self.withChanges(map[string][]byte{ConfigFoldPath(self.FoldCount() + 1): foldBytes})
+}
+
+// The time of the record at n in the head's folds, false for none: one fold read from its file.
+func (self *ConfigHead) recordTimeMs(n uint64) (int64, bool, error) {
+	for i, shape := range self.folds {
+		if n <= shape.after || shape.foldedThrough < n {
+			continue
+		}
+		fold, err := self.foldAt(uint64(i) + 1)
+		if err != nil {
+			return 0, false, err
+		}
+		for _, record := range fold.GetRecords() {
+			if record.GetN() == n {
+				return record.GetTimeMs(), true, nil
+			}
+		}
+	}
+	return 0, false, nil
 }
 
 // The head with one file set, or removed for nil data: a policy edit, a ServiceSettings, a K_sock rotation.

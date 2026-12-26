@@ -143,6 +143,8 @@ type evsConfigHeadPath struct {
 	push          *protocol.EvsPush
 	commitVersion uint64
 	tokenPath     EvsTokenPath
+	// the authorization positions of the last two pushes that wrote the file, the newest last (configHeadFile.pushedAt)
+	pushedAt []uint64
 	// the standing version as kept on disk once read, nil before (owner decision 815)
 	file *configHeadFile
 }
@@ -843,6 +845,7 @@ func (self *evsConfigHeadReplay) apply(ctx context.Context, keys *evsReadKeys, s
 			}
 			path.entry, path.entryBytes = entry, change.EntryVersion
 			path.push, path.commitVersion = push, statement.Version
+			path.pushedAt = append(slices.Clone(path.pushedAt[max(len(path.pushedAt)-1, 0):]), push.GetAuth().GetVersion())
 			path.tokenPath = slices.Clone(change.TokenPath)
 			path.file = nil
 		default:
@@ -905,6 +908,8 @@ func (self *EvsConfigHeadReader) readFiles(ctx context.Context, head *EvsVerifie
 			if err != nil {
 				return nil, err
 			}
+			// the file is this version's alone, and nothing holds it yet
+			file.pushedAt = path.pushedAt
 			// the version is its blob's now: its entry, which carries a file of up to EvsInlineMaxByteCount sealed
 			// inline, and its push's payload it slices are let go (owner decision 815)
 			path.file = file

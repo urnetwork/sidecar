@@ -210,9 +210,10 @@ func (self *Sidecar) runRevokeEffects(ctx context.Context, sidecarId Id, entry *
 // A revocation's own save (the file's effects row; QD-1205): once this device's follower applied entry, the config
 // writer it keeps for confirmed saves saves a head where the network's bridge block needs one, its record signed again
 // where the revocation left its signer no longer standing, so a reader holding none, a new device's, takes it from that
-// head on. Nothing where no ConfigClient is installed, no writer runs, this device writes no config head, or the block
-// needs no head; a failure is logged, and the next Owner's or Admin's head re-signs it, whichever head that lands on.
-// Each wait is bounded by the writer's PublishTimeout.
+// head on, and where its K_sock does, drawn again since who left held it (§9.4; config_socket_key.go). Nothing where no
+// ConfigClient is installed, no writer runs, this device writes no config head, or neither needs a head; a failure is
+// logged, and the next head of a device that may do either does it, whichever head that lands on. Each wait is bounded
+// by the writer's PublishTimeout.
 func (self *Sidecar) saveBridgeBlockAfter(ctx context.Context, entry *bridge.AuthPin) {
 	authority, ok := self.authority().(*ConfigAuthority)
 	if !ok || entry == nil {
@@ -229,7 +230,7 @@ func (self *Sidecar) saveBridgeBlockAfter(ctx context.Context, entry *bridge.Aut
 		return client.WaitFor(waitCtx, entry.GetVersion())
 	}()
 	if err != nil {
-		self.log.Warningf("[identity]the bridge block was not looked at after the revocation at %d: %s", entry.GetVersion(), err)
+		self.log.Warningf("[identity]the bridge block and K_sock were not looked at after the revocation at %d: %s", entry.GetVersion(), err)
 		return
 	}
 	if !state.IsConfigWriter(writer.args.SidecarId) {
@@ -238,9 +239,9 @@ func (self *Sidecar) saveBridgeBlockAfter(ctx context.Context, entry *bridge.Aut
 	pin, err := writer.SaveBridgeBlock(ctx)
 	switch {
 	case err != nil:
-		self.log.Warningf("[identity]the bridge block's head after the revocation at %d was not saved: %s", entry.GetVersion(), err)
+		self.log.Warningf("[identity]the head for the bridge block and K_sock after the revocation at %d was not saved: %s", entry.GetVersion(), err)
 	case pin != nil:
-		self.log.Infof("[identity]the bridge block carried in the base at %d after the revocation at %d", pin.GetVersion(), entry.GetVersion())
+		self.log.Infof("[identity]the bridge block and K_sock stand in the base at %d after the revocation at %d", pin.GetVersion(), entry.GetVersion())
 	}
 }
 
