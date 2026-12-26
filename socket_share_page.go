@@ -32,6 +32,7 @@ type shareFiles interface {
 	drop(token string)
 }
 
+// One of them, open to be read.
 type shareFile interface {
 	io.ReadSeeker
 	io.Closer
@@ -41,8 +42,10 @@ type shareFile interface {
 // The host's disk.
 type shareDisk struct{}
 
+// See shareFiles.
 func (self shareDisk) stat(path string) (os.FileInfo, error) { return os.Stat(path) }
 
+// See shareFiles.
 func (self shareDisk) open(path string) (shareFile, error) { return os.Open(path) }
 
 // An app's own files are its folder's (dropOwnFile), and a daemon's are the person's.
@@ -59,18 +62,24 @@ type socketShareRecords interface {
 // A page keeps no record: what a share decides by is its state in memory, which each row is applied to as well.
 type sharePageRecords struct{}
 
+// See socketShareRecords.
 func (self sharePageRecords) log(token string) (SidecarStoreLog, error) { return self, nil }
 
+// See socketShareRecords.
 func (self sharePageRecords) tokens() ([]string, error) { return nil, nil }
 
+// See socketShareRecords.
 func (self sharePageRecords) read(token string) (*socketShareState, error) {
 	return nil, ErrSidecarStoreAbsent
 }
 
+// See socketShareRecords.
 func (self sharePageRecords) remove(token string) error { return nil }
 
+// Keeps nothing. See SidecarStoreLog.
 func (self sharePageRecords) Append(record []byte) error { return nil }
 
+// Has nothing to read. See SidecarStoreLog.
 func (self sharePageRecords) Read(visit func(index uint64, record []byte) error) error {
 	return ErrSidecarStoreAbsent
 }
@@ -85,6 +94,7 @@ type sharePageFiles struct {
 	heldByteSize int64
 }
 
+// One picked file, which is its own fs.FileInfo.
 type sharePagePicked struct {
 	name    string
 	content []byte
@@ -102,6 +112,7 @@ func (self *sharePageFiles) hold(token string, name string, content []byte) (str
 	return "/" + token + "/" + name, nil
 }
 
+// The picked file of the share that path names, fs.ErrNotExist once it ended.
 func (self *sharePageFiles) at(path string) (*sharePagePicked, error) {
 	token, _, _ := strings.Cut(strings.TrimPrefix(path, "/"), "/")
 	self.stateLock.Lock()
@@ -112,10 +123,12 @@ func (self *sharePageFiles) at(path string) (*sharePagePicked, error) {
 	return nil, fs.ErrNotExist
 }
 
+// See shareFiles.
 func (self *sharePageFiles) stat(path string) (os.FileInfo, error) {
 	return self.at(path)
 }
 
+// See shareFiles.
 func (self *sharePageFiles) open(path string) (shareFile, error) {
 	picked, err := self.at(path)
 	if err != nil {
@@ -124,6 +137,7 @@ func (self *sharePageFiles) open(path string) (shareFile, error) {
 	return &sharePageReader{Reader: bytes.NewReader(picked.content), picked: picked}, nil
 }
 
+// See shareFiles.
 func (self *sharePageFiles) drop(token string) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -133,6 +147,7 @@ func (self *sharePageFiles) drop(token string) {
 	}
 }
 
+// Lets go of every file.
 func (self *sharePageFiles) clear() {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -140,22 +155,35 @@ func (self *sharePageFiles) clear() {
 	self.heldByteSize = 0
 }
 
+// A picked file, open to be read from its begin.
 type sharePageReader struct {
 	*bytes.Reader
 	picked *sharePagePicked
 }
 
+// Has nothing to close. See io.Closer.
 func (self *sharePageReader) Close() error { return nil }
 
+// See shareFile.
 func (self *sharePageReader) Stat() (os.FileInfo, error) { return self.picked, nil }
 
 // A picked file's info: its bytes never change, so neither does its time.
-func (self *sharePagePicked) Name() string       { return self.name }
-func (self *sharePagePicked) Size() int64        { return int64(len(self.content)) }
-func (self *sharePagePicked) Mode() fs.FileMode  { return 0o600 }
+func (self *sharePagePicked) Name() string { return self.name }
+
+// See fs.FileInfo.
+func (self *sharePagePicked) Size() int64 { return int64(len(self.content)) }
+
+// See fs.FileInfo.
+func (self *sharePagePicked) Mode() fs.FileMode { return 0o600 }
+
+// See fs.FileInfo.
 func (self *sharePagePicked) ModTime() time.Time { return time.Unix(0, sharePageFileMtimeNanos) }
-func (self *sharePagePicked) IsDir() bool        { return false }
-func (self *sharePagePicked) Sys() any           { return nil }
+
+// See fs.FileInfo.
+func (self *sharePagePicked) IsDir() bool { return false }
+
+// See fs.FileInfo.
+func (self *sharePagePicked) Sys() any { return nil }
 
 const sharePageFileMtimeNanos = 1
 
@@ -275,18 +303,23 @@ func (self *SidecarPageFileShares) Get(ctx context.Context, link *ShareLink, par
 // A part as SharePart writes it, always at its end.
 type sharePagePartFile SharePagePart
 
+// Adds p at the end. See io.Writer.
 func (self *sharePagePartFile) Write(p []byte) (int, error) {
 	self.content = append(self.content, p...)
 	return len(p), nil
 }
 
+// Moves nothing: a get only ever goes on at the end. See io.Seeker.
 func (self *sharePagePartFile) Seek(offset int64, whence int) (int64, error) { return offset, nil }
 
+// See sharePartFile.
 func (self *sharePagePartFile) Truncate(size int64) error {
 	self.content = self.content[:size]
 	return nil
 }
 
+// See sharePartFile.
 func (self *sharePagePartFile) Sync() error { return nil }
 
+// See sharePartFile.
 func (self *sharePagePartFile) Close() error { return nil }

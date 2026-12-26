@@ -122,6 +122,7 @@ func GetShare(ctx context.Context, link *ShareLink, outPath string, chunkByteCou
 	return getSharePart(ctx, link, part, dial)
 }
 
+// Redeems link into part over what dial answers, and closes the part. See GetShare.
 func getSharePart(ctx context.Context, link *ShareLink, part *SharePart, dial func(ctx context.Context) (stream io.ReadWriter, abort func(), err error)) error {
 	stream, abort, err := dial(ctx)
 	if err != nil {
