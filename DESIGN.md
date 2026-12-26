@@ -5770,7 +5770,14 @@ plan      PreviewDeviceRevoke derives at the tip: since_n as above, the first en
           revoked answers that entry and, under Presence, its key items still registered, which
           RevokeDevice then revokes alone; compromise after a lost or removed revocation, any of
           the three after an unpaired one (QD-1561), or from an earlier since_n than a standing
-          compromise one, signs anew
+          compromise one, signs anew. A compromise plan that reaches back to a merge entry of the
+          target's (decision 1439) names what no device opens any more once it is signed: the
+          projects, vaults and other stores that entry names and that still stand, and the first
+          position and loss time that lose nothing, with a digest of all that. RevokeDevice and the
+          cosign sign such a plan only with that digest, which a surface sends once the person was
+          shown the counts, so an older one is refused by name. A loss time after a merge entry that
+          is the newest of all proposes the position after it: the act then signs Suspend{target}
+          first, whose entry is that position. An alarm's own answer starts after such an entry too
 sign      RevokeDevice re-derives the plan at the tip it signs at, answering REVOKE_STALE only if
           its PlanId changed and REVOKE_PARKS_SELF if P now holds this sidecar, while park and
           void items that records entered after the preview add, each resting on a signature in
@@ -5804,6 +5811,9 @@ codes     REVOKE_SELF         the target is this sidecar: sign out instead
           REVOKE_MOVING       an ordinary removal of the device that the network's storage still comes
                               from: go on without it, or remove it as lost or stolen (compromise),
                               which nothing holds up
+          REVOKE_LOSES_FILES  the plan starts on or before the entry by which the target brought its
+                              storage in (§7.9, HostedMerge), so no device could open those files
+                              any more, and the call didn't carry the plan's own digest of that loss
           REVOKE_STALE        the plan's PlanId changed at the tip: preview again
           REVOKE_REFUSED      api, on Community the store's holder, or a verifier refused a
                               statement at the tip, or none landed by its not_after
@@ -25758,8 +25768,9 @@ done        "<name> is revoked. Your other devices are changing the keys to ever
             "Also paused or stopped since you checked: <items>."
 refusals    REVOKE_PARKS_SELF: "<name> added or confirmed this device after <time>, so revoking it
             from here would pause this device too. Pick a later time if you still had <name> then,
-            choose It's lost, or revoke it from another device."; REVOKE_STALE: "Something changed.
-            Check the list again.", with the new plan; REVOKE_REFUSED: "The network didn't accept
+            choose It's lost, or revoke it from another device."; REVOKE_LOSES_FILES: "Files
+            that this device brought in would no longer open.", with the plan's counts and time;
+            REVOKE_STALE: "Something changed. Check the list again.", with the new plan; REVOKE_REFUSED: "The network didn't accept
             this, so nothing changed."; UNAVAILABLE: "Can't reach URnetwork, so nothing changed."
 ```
 - **Key store (D-SDK-15).** Statuses follow §5.9's store states (D-CORE-15): only Absent, for a network with no recorded `sidecar_id`, creates a root key.

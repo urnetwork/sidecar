@@ -518,6 +518,50 @@ func TestRevokeSaysWhatAVoidedRecoveryCodeLeaves(t *testing.T) {
 	}
 }
 
+// A removal after which files no longer open says how many and what keeps them, and names what it was shown to the daemon;
+// ur approve <proposal_id> does the same.
+func TestRevokeSaysWhichFilesNoLongerOpen(t *testing.T) {
+	phoneId, digest := sidecar.NewId(), strings.Repeat("5e", 32)
+	loses := &sidecar.DaemonDeviceRevokeLoses{Projects: 3, Vaults: 1, KeepsFromN: 18, KeepsFromMs: 1_800_000_000_001, Digest: digest}
+	plan := testDevicesPlan(phoneId)
+	plan.Reason, plan.SinceN, plan.Loses = sidecar.DeviceRevokeCompromise, 17, loses
+	devices := &testUrDevices{
+		preview: &sidecar.DaemonDevicesPreviewReply{Plan: plan},
+		revoke:  &sidecar.DaemonDevicesRevokeReply{Position: 30},
+		proposal: &sidecar.DaemonDevicesProposalReply{Proposal: &sidecar.DaemonDeviceRevokeProposal{
+			ProposalId: digest, SidecarId: phoneId, MemberId: sidecar.NewId(), Reason: sidecar.DeviceRevokeCompromise, SinceN: 17,
+			Items: []*sidecar.DaemonDeviceRevokeItem{}, Loses: loses,
+		}},
+		cosign: &sidecar.DaemonDevicesCosignReply{Position: 33},
+	}
+	daemon := startTestDevicesDaemon(t, devices)
+	for _, c := range []struct {
+		args   []string
+		method string
+		keeps  string
+	}{
+		{[]string{"ur", "devices", "revoke", phoneId.String(), "--compromise", "--since=17"}, sidecar.DaemonMethodDevicesRevoke, "--since=2027-01-15T08:00:00.001Z or later keeps them"},
+		{[]string{"ur", "approve", digest}, sidecar.DaemonMethodDevicesCosign, "a removal from 2027-01-15T08:00:00.001Z on would keep them"},
+	} {
+		cli, _, stderr := newTestUrCli(daemon.socketPath)
+		tty := &testTty{lines: []string{"yes"}}
+		cli.openTty = func() (urTty, error) { return tty, nil }
+		if code := cli.main(t.Context(), c.args); code != urExitOk {
+			t.Fatalf("%v: exit %d: %q", c.args, code, stderr.String())
+		}
+		shown := tty.written.String()
+		for _, said := range []string{"NO LONGER OPEN, on any device, for good: 3 projects, 1 vault that", c.keeps, "and never open these files again?"} {
+			if !strings.Contains(shown, said) {
+				t.Errorf("%v did not say %q: %q", c.args, said, shown)
+			}
+		}
+		calls := devices.callsOf(c.method)
+		if len(calls) != 1 || !strings.Contains(string(calls[0].params), `"loses":"`+digest+`"`) {
+			t.Fatalf("%v: the calls: %+v", c.args, calls)
+		}
+	}
+}
+
 // A refusal ends the command with its code and what it means, REVOKE_PARKS_SELF naming its entry, before any question;
 // a refused presence check after the yes is REVOKE_CANCELLED; and at k > 1 the command prints the proposal to approve.
 func TestRevokePrintsRefusalsAndTheProposal(t *testing.T) {

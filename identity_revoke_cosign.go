@@ -73,6 +73,8 @@ type DeviceRevokeProposal struct {
 	Suspended bool
 	// Set from the log, never by the caller: this device's cosign needs its presence check.
 	Presence bool
+	// What no device could open any more after it, nil for nothing (identity_revoke_loses.go).
+	Loses *DeviceRevokeLoses
 	// The exact revocation and its standing position, for cloud cleanup when this device's cosign completes it.
 	revokeBody []byte
 	revokedAt  uint64
@@ -132,6 +134,9 @@ func (self *Sidecar) deriveRevokeProposal(authority SidecarAuthority, identity *
 	if target := authority.Admission(targetId); target != nil {
 		plan.MemberId = target.MemberId
 		plan.revokedAt = target.Row.GetRevokedAt()
+		if revoke.GetReason() == bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_COMPROMISE {
+			plan.Loses = deviceRevokeLosesOf(authority, target, targetId, plan.SinceN)
+		}
 	}
 	for _, signer := range row.GetSigners() {
 		plan.Signers = append(plan.Signers, bytes.Clone(signer.GetSigner()))
@@ -167,8 +172,15 @@ func (self *Sidecar) deriveRevokeProposal(authority SidecarAuthority, identity *
 // says who asked: anything but a person's confirmation is ErrSidecarActMode with nothing signed (D-CORE-13). check is
 // the presence check as an act takes it, nil only where the log does not cover the cosign. Every refusal of §5.6's is
 // a *DeviceRevokeError with its code; ErrSidecarRevokeProposalUnknown for a proposal that is not open;
-// ErrSidecarActPending means the cosign is signed and its post goes again.
+// ErrSidecarActPending means the cosign is signed and its post goes again. A proposal that loses files is
+// REVOKE_LOSES_FILES here: see CosignRevokeProposalLosing.
 func (self *Sidecar) CosignRevokeProposal(ctx context.Context, proposalId []byte, origin SidecarActOrigin, check SidecarPresenceCheck) (*bridge.AuthPin, error) {
+	return self.CosignRevokeProposalLosing(ctx, proposalId, nil, origin, check)
+}
+
+// CosignRevokeProposal by a person who was shown what it loses. loses is that DeviceRevokeLoses' Digest, empty for a
+// proposal that loses nothing.
+func (self *Sidecar) CosignRevokeProposalLosing(ctx context.Context, proposalId []byte, loses []byte, origin SidecarActOrigin, check SidecarPresenceCheck) (*bridge.AuthPin, error) {
 	if origin != SidecarActConfirmed {
 		return nil, ErrSidecarActMode
 	}
@@ -186,6 +198,9 @@ func (self *Sidecar) CosignRevokeProposal(ctx context.Context, proposalId []byte
 		revokes.Suspended(identity.SidecarId) || plan.SidecarId == identity.SidecarId ||
 		slices.ContainsFunc(plan.Signers, func(signer []byte) bool { return bytes.Equal(signer, identity.SidecarId.Bytes()) }) {
 		return nil, &DeviceRevokeError{Code: DeviceRevokeCodeNotCapable}
+	}
+	if err := plan.Loses.accepted(loses); err != nil {
+		return nil, err
 	}
 	if plan.Presence && check == nil {
 		return nil, &DeviceRevokeError{Code: DeviceRevokeCodeCancelled}

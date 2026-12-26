@@ -64,7 +64,8 @@ import (
 // Refuses the ordinary removal of the device that the network's storage still comes from (REVOKE_MOVING): what isn't with
 // the hosted store yet is on that device alone. The person goes on without it instead (StorageMoves.GoOnWithout), which ends
 // that first. One that is lost or stolen is removed at any time, as a compromise: its designation and its merge entry stay,
-// so going on without it opens what it brought afterwards too.
+// so what it brought opens still where the loss came after that entry. For a loss on or before it, the plan names what no
+// device opens any more (DeviceRevokeLoses).
 func (self *Sidecar) checkRevokeMoving(sidecarId Id, reason string) error {
 	state, err := self.verifiedConfigState()
 	if err != nil {
@@ -497,13 +498,22 @@ func (self *Sidecar) RevokeDevice(ctx context.Context, planId Id, revokeKeyIds [
 // RevokeDevice with its whole result: the items that joined since the preview and the keys revoked beside the entry
 // and the proposal. origin says who asked: anything but a person's confirmation, MCP's, a hook's or an unconfirmed
 // control call's, is ErrSidecarActMode with nothing signed (D-CORE-13). check is the presence check as an act takes
-// it. On REVOKE_REFUSED and ErrSidecarActPending the result says what landed before.
+// it. On REVOKE_REFUSED and ErrSidecarActPending the result says what landed before. A plan that loses files is
+// REVOKE_LOSES_FILES here: it's RevokeDeviceChosen that takes the person's word for that.
 func (self *Sidecar) RevokeDevicePlan(ctx context.Context, planId Id, revokeKeyIds [][]byte, origin SidecarActOrigin, check SidecarPresenceCheck) (*DeviceRevocation, error) {
-	return self.revokeDevicePlan(ctx, planId, revokeKeyIds, origin, check, false)
+	return self.revokeDevicePlan(ctx, planId, &DeviceRevokeChoice{RevokeKeyIds: revokeKeyIds}, origin, check)
 }
 
-// RevokeDevicePlan, and isKept where the person keeps the device's notes and settings as they were shown.
-func (self *Sidecar) revokeDevicePlan(ctx context.Context, planId Id, revokeKeyIds [][]byte, origin SidecarActOrigin, check SidecarPresenceCheck, isKept bool) (*DeviceRevocation, error) {
+// RevokeDevicePlan as the person chose it.
+func (self *Sidecar) RevokeDeviceChosen(ctx context.Context, planId Id, choice *DeviceRevokeChoice, origin SidecarActOrigin, check SidecarPresenceCheck) (*DeviceRevocation, error) {
+	if choice.Keep {
+		return self.revokeDeviceKeeping(ctx, planId, choice, origin, check)
+	}
+	return self.revokeDevicePlan(ctx, planId, choice, origin, check)
+}
+
+// Signs the plan of planId as choice says.
+func (self *Sidecar) revokeDevicePlan(ctx context.Context, planId Id, choice *DeviceRevokeChoice, origin SidecarActOrigin, check SidecarPresenceCheck) (*DeviceRevocation, error) {
 	if origin != SidecarActConfirmed {
 		return nil, ErrSidecarActMode
 	}
@@ -527,6 +537,10 @@ func (self *Sidecar) revokeDevicePlan(ctx context.Context, planId Id, revokeKeyI
 	if plan.PlanId != planId {
 		return nil, &DeviceRevokeError{Code: DeviceRevokeCodeStale}
 	}
+	if err := plan.Loses.accepted(choice.Loses); err != nil {
+		return nil, err
+	}
+	revokeKeyIds := choice.RevokeKeyIds
 	revocation := &DeviceRevocation{PlanId: planId, SidecarId: plan.SidecarId, VaultRead: vaultRead}
 	// park and void items that entered after the preview join unasked
 	for _, item := range plan.Items {
@@ -562,8 +576,24 @@ func (self *Sidecar) revokeDevicePlan(ctx context.Context, planId Id, revokeKeyI
 	}
 	proposal := false
 	var cloudRevokeBody []byte
+	suspend := func() error {
+		suspendId := make([]byte, len(Id{}))
+		if _, err := io.ReadFull(rand.Reader, suspendId); err != nil {
+			return fmt.Errorf("no randomness for a suspend id: %w", err)
+		}
+		return act.Add(bridge.SignedType_SIGNED_SUSPEND, &bridge.Suspend{Subject: plan.SidecarId.Bytes(), SuspendId: suspendId})
+	}
+	// the revocation's or the proposal's place in the act
+	revokeAt := 0
 	if derivation.signsRevoke {
 		revoke := &bridge.SidecarRevoke{SidecarId: plan.SidecarId.Bytes(), Reason: derivation.reason, SinceN: plan.SinceN}
+		if derivation.holdsFirst {
+			// its entry is where the revocation starts, so that it covers nothing from before
+			if err := suspend(); err != nil {
+				return nil, err
+			}
+			revokeAt = len(act.statements)
+		}
 		if 1 < plan.Signatures {
 			proposal = true
 			proposedBytes, err := act.proposedStatementBytes(revoke)
@@ -577,19 +607,17 @@ func (self *Sidecar) revokeDevicePlan(ctx context.Context, planId Id, revokeKeyI
 			}); err != nil {
 				return nil, err
 			}
-			// the target loses scope at once, while cosigns are due
-			suspendId := make([]byte, len(Id{}))
-			if _, err := io.ReadFull(rand.Reader, suspendId); err != nil {
-				return nil, fmt.Errorf("no randomness for a suspend id: %w", err)
-			}
-			if err := act.Add(bridge.SignedType_SIGNED_SUSPEND, &bridge.Suspend{Subject: plan.SidecarId.Bytes(), SuspendId: suspendId}); err != nil {
-				return nil, err
+			if !derivation.holdsFirst {
+				// the target loses scope at once, while cosigns are due
+				if err := suspend(); err != nil {
+					return nil, err
+				}
 			}
 		} else {
 			if err := act.Add(bridge.SignedType_SIGNED_SIDECAR_REVOKE, revoke); err != nil {
 				return nil, err
 			}
-			cloudRevokeBody = act.statements[0].body
+			cloudRevokeBody = act.statements[revokeAt].body
 		}
 	}
 	// a KeyRevoke of each selected key only with presence evidence, else none
@@ -615,7 +643,7 @@ func (self *Sidecar) revokeDevicePlan(ctx context.Context, planId Id, revokeKeyI
 		return nil, &DeviceRevokeError{Code: DeviceRevokeCodeCancelled}
 	}
 	if proposal {
-		revocation.ProposalId = act.proposalId(0)
+		revocation.ProposalId = act.proposalId(revokeAt)
 	}
 	var watch *sidecarRevokeWatch
 	var keepWatch bool
@@ -623,7 +651,7 @@ func (self *Sidecar) revokeDevicePlan(ctx context.Context, planId Id, revokeKeyI
 		// Capture an exact applied entry even when it overtakes the post's answer.
 		watch = &sidecarRevokeWatch{
 			proposalId: revocation.ProposalId, sidecarId: plan.SidecarId,
-			cloud: &deviceCloudRevokeWatch{cloud: cloud, authority: authority, revoke: cloudRevokeBody, notAfterMs: act.statements[0].notAfterMs},
+			cloud: &deviceCloudRevokeWatch{cloud: cloud, authority: authority, revoke: cloudRevokeBody, notAfterMs: act.statements[revokeAt].notAfterMs},
 		}
 		self.addRevokeWatch(watch)
 		defer func() {
@@ -634,13 +662,15 @@ func (self *Sidecar) revokeDevicePlan(ctx context.Context, planId Id, revokeKeyI
 	}
 
 	if derivation.signsRevoke {
-		self.keepRevokeAnswer(preview, isKept, &deviceRevokeAnswer{
-			After: derivation.at.GetVersion(), UntilMillis: act.statements[0].notAfterMs, StatementId: act.statementId(0), Word: vaultRead,
+		self.keepRevokeAnswer(preview, choice.Keep, &deviceRevokeAnswer{
+			After: derivation.at.GetVersion(), UntilMillis: act.statements[revokeAt].notAfterMs, StatementId: act.statementId(revokeAt), Word: vaultRead,
 		})
 	}
 	testHookBarrier("identity.revoke.sign.before", plan.SidecarId.String())
 	pins, runErr := act.Run(ctx, check)
 	testHookBarrier("identity.revoke.sign.after", plan.SidecarId.String())
+	// the entry of the revocation or of its proposal
+	pins = pins[min(revokeAt, len(pins)):]
 	if derivation.signsRevoke && runErr != nil && !errors.Is(runErr, ErrSidecarActPending) && (len(pins) == 0 || pins[0] == nil) {
 		self.dropRevokeAnswer(plan.SidecarId)
 	}
@@ -719,12 +749,21 @@ func (self *Sidecar) PreviewApprovalRevoke(approvalId Id) (*DeviceRevokePlan, er
 	return self.previewCloudRevoke(self.ctx, derivation), nil
 }
 
-// The plan of an alarm item's revoke answer: compromise, from the position the alarm fixed.
+// The plan of an alarm item's revoke answer: compromise, from the position the alarm fixed, or from the first one after it
+// that loses no files (identity_revoke_loses.go).
 func (self *Sidecar) deriveApprovalRevoke(authority SidecarAuthority, identity *SidecarIdentity, item *sidecarApprovalRecord) (*deviceRevokeDerivation, error) {
 	if item.SidecarId == nil || item.Position == 0 {
 		return nil, ErrSidecarApprovalUnknown
 	}
-	return self.deriveDeviceRevoke(authority, identity, *item.SidecarId, DeviceRevokeCompromise, time.Time{}, item.Position, true)
+	derive := func(sinceN uint64) (*deviceRevokeDerivation, error) {
+		return self.deriveDeviceRevoke(authority, identity, *item.SidecarId, DeviceRevokeCompromise, time.Time{}, sinceN, true)
+	}
+	derivation, err := derive(item.Position)
+	if err == nil && derivation.plan.Loses != nil {
+		// the person chose no time, so it takes none of what the device brought in. The device's own page can start earlier
+		return derive(derivation.plan.Loses.KeepsFromN)
+	}
+	return derivation, err
 }
 
 // An alarm item's revoke answer: the compromise revocation of its device from the alarm's position, through

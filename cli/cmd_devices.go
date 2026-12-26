@@ -84,6 +84,7 @@ var urDeviceRefusalTexts = map[string]string{
 	sidecar.DeviceRevokeCodeParksSelf:  "from there the revocation would park this device too",
 	sidecar.DeviceRevokeCodeStale:      "the plan changed since it was shown: run the command again and read the new one",
 	sidecar.DeviceRevokeCodeRefused:    "the network refused the statement",
+	sidecar.DeviceRevokeCodeLosesFiles: "files that the device brought in would no longer open, and nobody was shown that: run the command again and read the plan",
 	sidecar.DeviceRevokeCodeMoving:     "your storage is still moving to URnetwork from that device. If it's lost or stolen, remove it now with --compromise. Otherwise let it finish, or continue without it: ur storage migrate",
 }
 
@@ -233,6 +234,36 @@ func urPrintVoidedBindingNote(tty io.Writer, items []*sidecar.DaemonDeviceRevoke
 	fmt.Fprintln(tty, "  until then no code admits a device for that member: an admin admits one, which reads no owner-bound repo until its owner's consented device approves it")
 }
 
+// What a removal makes unreadable for good, after the plan's rows, and how to keep it. Nothing for a plan that loses
+// nothing.
+func urPrintRevokeLoses(tty io.Writer, loses *sidecar.DaemonDeviceRevokeLoses, isProposed bool) {
+	if loses == nil {
+		return
+	}
+	counts := []string{}
+	for _, one := range []struct {
+		count        int
+		single, many string
+	}{{loses.Projects, "project", "projects"}, {loses.Vaults, "vault", "vaults"}, {loses.Others, "store of agents, programs or mail", "stores of agents, programs or mail"}} {
+		switch {
+		case one.count == 1:
+			counts = append(counts, "1 "+one.single)
+		case 1 < one.count:
+			counts = append(counts, fmt.Sprintf("%d %s", one.count, one.many))
+		}
+	}
+	fmt.Fprintf(tty, "  NO LONGER OPEN, on any device, for good: %s that this device brought in\n", strings.Join(counts, ", "))
+	since := strconv.FormatUint(loses.KeepsFromN, 10)
+	if loses.KeepsFromMs != 0 {
+		since = time.UnixMilli(loses.KeepsFromMs).UTC().Format(time.RFC3339Nano)
+	}
+	if isProposed {
+		fmt.Fprintf(tty, "  a removal from %s on would keep them\n", since)
+		return
+	}
+	fmt.Fprintf(tty, "  if the device was still yours then, --since=%s or later keeps them\n", since)
+}
+
 // One row of a plan as the terminal shows it.
 func urDeviceRevokeItemLine(item *sidecar.DaemonDeviceRevokeItem) string {
 	effect := map[string]string{
@@ -360,6 +391,7 @@ func runUrDevicesRevoke(ctx context.Context, cli *urCli, options docopt.Opts) er
 		fmt.Fprintln(tty, line)
 	}
 	urPrintVoidedBindingNote(tty, plan.Items)
+	urPrintRevokeLoses(tty, plan.Loses, false)
 	if 0 < len(planKeyIds) && !plan.Presence {
 		fmt.Fprintln(tty, "  no key is revoked: this device holds no presence key to revoke one under")
 	}
@@ -374,7 +406,11 @@ func runUrDevicesRevoke(ctx context.Context, cli *urCli, options docopt.Opts) er
 	if err != nil {
 		return err
 	}
-	confirmed, err := confirmOnTty(cli, "Revoke it?")
+	question, loses := "Revoke it?", ""
+	if plan.Loses != nil {
+		question, loses = "Revoke it, and never open these files again?", plan.Loses.Digest
+	}
+	confirmed, err := confirmOnTty(cli, question)
 	if err != nil {
 		return err
 	}
@@ -384,7 +420,7 @@ func runUrDevicesRevoke(ctx context.Context, cli *urCli, options docopt.Opts) er
 	}
 	reply := &sidecar.DaemonDevicesRevokeReply{}
 	if err := cli.callDaemonPresence(ctx, sidecar.DaemonMethodDevicesRevoke,
-		&sidecar.DaemonDevicesRevokeParams{Network: network, PlanId: plan.PlanId, RevokeKeyIds: revokeKeyIds, Keep: keep}, reply); err != nil {
+		&sidecar.DaemonDevicesRevokeParams{Network: network, PlanId: plan.PlanId, RevokeKeyIds: revokeKeyIds, Keep: keep, Loses: loses}, reply); err != nil {
 		return err
 	}
 	for _, item := range reply.Joined {
