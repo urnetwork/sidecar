@@ -196,7 +196,7 @@ func (self *ConfigState) checkHostedIndexerSet(statement *configStatement, subje
 		if err := self.checkHostedMergeEnd(designation, subjectId); err != nil {
 			return err
 		}
-		if _, standing := self.standingSidecar(subjectId, statement.timeMs); standing && !self.Suspended(subjectId) &&
+		if _, standing := self.standingSidecar(subjectId, statement.timeMs); standing && !self.suspendNames(subjectId) &&
 			statement.signers[0].SidecarId == subjectId {
 			return nil
 		}
@@ -355,7 +355,7 @@ func (self *ConfigState) Indexers() []ConfigIndexer {
 		row := self.indexers[key]
 		subject := self.sidecars[key.sidecarId]
 		if key.scope == protocol.IndexerScope_INDEXER_SCOPE_HOSTED ||
-			subject == nil || subject.GetRevokedAt() != 0 || subject.GetParkedAt() != 0 || acl.Suspended(key.sidecarId) {
+			subject == nil || subject.GetRevokedAt() != 0 || subject.GetParkedAt() != 0 || acl.suspendNames(key.sidecarId) {
 			continue
 		}
 		indexers = append(indexers, self.configIndexer(key, row))
@@ -587,7 +587,7 @@ func (self *ConfigState) searchIndexersAt(searcherId Id, repoId Id, services fun
 	subjects := []searchScopes{}
 	for _, indexer := range self.Indexers() {
 		offered, opened := services(indexer)
-		if !opened || !slices.Contains(offered, protocol.IndexerService_INDEXER_SERVICE_SEARCH) {
+		if !opened || !slices.Contains(offered, protocol.IndexerService_INDEXER_SERVICE_SEARCH) || acl.Suspended(indexer.SidecarId) {
 			continue
 		}
 		if len(subjects) == 0 || subjects[len(subjects)-1].sidecarId != indexer.SidecarId {
@@ -814,7 +814,7 @@ func CheckStoreDesignation(state *ConfigState, signerId Id, designation *Indexer
 		subjectId = signerId
 	}
 	subject, standing := state.standingSidecar(subjectId, max(state.timeMs, nowMs))
-	if !standing || subject.GetParkedAt() != 0 || state.Suspended(subjectId) {
+	if !standing || subject.GetParkedAt() != 0 || state.suspendNames(subjectId) {
 		return Id{}, indexerStoreRefused(indexerStoreRefusedSubject)
 	}
 	enclave, isEnclave := ConfigRowEnclaveAdmission(subject)
@@ -846,7 +846,7 @@ func (self *ConfigState) standingEnclaveIncarnation(enclaveId Id, nowMs int64) (
 		if !ok || enclave.Agents || enclave.EnclaveTagId != tagId {
 			continue
 		}
-		if _, standing := self.standingSidecar(sidecarId, nowMs); standing && row.GetParkedAt() == 0 && !self.Suspended(sidecarId) {
+		if _, standing := self.standingSidecar(sidecarId, nowMs); standing && row.GetParkedAt() == 0 && !self.suspendNames(sidecarId) {
 			found = append(found, sidecarId)
 		}
 	}

@@ -20,6 +20,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"math/bits"
 	"net/netip"
 	"slices"
@@ -27,6 +28,7 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // What allowed a check, or why it refused.
@@ -226,7 +228,8 @@ func (self *AclState) resolve(subject *AclSubject, nowMs int64) aclResolved {
 			resolved.owner = subject.MemberId
 			resolved.hasOwner = true
 		}
-		if self.suspended[subject.Id] {
+		if self.suspendNames(subject.Id) || subject.MemberId != (Id{}) && self.suspendNames(subject.MemberId) {
+			// a person's app device or login stops with the person
 			resolved.deny = AclReasonSuspended
 		}
 	case AclSubjectRemote:
@@ -269,6 +272,55 @@ func (self *aclSidecarState) hardDeny(nowMs int64) AclReason {
 		return AclReasonSuspended
 	}
 	return 0
+}
+
+// The hard deny a check of the log goes by. Every reader of one log must judge it alike, so a Suspend of the sidecar's
+// person counts there as the config counts it, from team_roles on (ConfigState.signingSidecar); an access asks hardDeny.
+func (self *AclState) logDeny(sidecar *aclSidecarState, nowMs int64) AclReason {
+	reason := sidecar.hardDeny(nowMs)
+	if reason == AclReasonSuspended && !self.logSuspended(sidecar) {
+		return 0
+	}
+	return reason
+}
+
+// Whether a check of the log takes the sidecar for suspended: see logDeny.
+func (self *AclState) logSuspended(sidecar *aclSidecarState) bool {
+	return sidecar.suspended && (!sidecar.personSuspended || self.logCountsPersons())
+}
+
+// Whether a check of a log, the network's own or one that its members sign, stops a sidecar for its person's Suspend.
+func (self *AclState) logCountsPersons() bool {
+	view, tells := self.view.(aclRecordedFeatureView)
+	return tells && view.recordedFeatureOn(AuthFeatureTeamRoles)
+}
+
+// Whether a Suspend that is still active, from at or before position, stopped the row's sidecar for a check of a log
+// (logSuspended).
+func (self *AclState) logSuspendedSince(row *bridge.SidecarRow, position uint64) bool {
+	itself, person := configRowSuspended(recordIdOf(row.GetSidecarId()), row, func(subjectId Id) bool {
+		return slices.ContainsFunc(self.rows.GetSuspensions(), func(suspension *protocol.AclSuspension) bool {
+			return bytes.Equal(suspension.GetSubject(), subjectId.Bytes()) && suspension.GetAt() <= position
+		})
+	})
+	return itself || person && self.logCountsPersons()
+}
+
+// What a view says of the features the log's checks go by (ConfigState.recordedFeatureOn).
+type aclRecordedFeatureView interface {
+	recordedFeatureOn(feature AuthFeature) bool
+}
+
+// The sidecar as the count of who holds a repo's keys takes it (repoHolders): a Suspend of its person leaves the count,
+// and the config group's leaves, as they were, and so no key is drawn again for it. No gate hands such a device a key or
+// a file meanwhile, and at the Unsuspend it reads on at once.
+func (self *aclSidecarState) asKeyHolder() *aclSidecarState {
+	if !self.personSuspended {
+		return self
+	}
+	holder := *self
+	holder.suspended, holder.keyHolder = false, true
+	return &holder
 }
 
 // Whether a subject that is no indexed sidecar holds an atom.

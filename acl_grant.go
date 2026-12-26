@@ -491,7 +491,7 @@ func (self *AclState) grantTouches(ask *AclGrantAsk, action *protocol.CanonicalA
 			socket := aclSocketTarget{tokenPaths: target.GetSocketTokens()}
 			for i := range self.sidecars {
 				listener := &self.sidecars[i]
-				if listener.hardDeny(nowMs) == 0 && self.sidecarListensOnTarget(listener, &socket, nowMs) {
+				if self.logDeny(listener, nowMs) == 0 && self.sidecarListensOnTarget(listener, &socket, nowMs) {
 					touch(listener)
 				}
 			}

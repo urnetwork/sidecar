@@ -754,7 +754,7 @@ func (self *AclState) repoHolders(repoId Id, right AclEvsRights, now time.Time) 
 	nowMs := now.UnixMilli()
 	holders := []Id{}
 	for i := range self.sidecars {
-		sidecar := &self.sidecars[i]
+		sidecar := self.sidecars[i].asKeyHolder()
 		if self.sidecarEvsAccess(sidecar, repoId, AclTokenAudienceEvs, nowMs).Rights.Has(right) {
 			holders = append(holders, sidecar.id)
 		}

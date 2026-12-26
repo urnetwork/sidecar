@@ -250,10 +250,15 @@ type aclSidecarState struct {
 	facts *AclSidecar
 	class AclSubjectClass
 	// an ordinary admission names a member or tags. An agents' incarnation names both and can hold a vault separately.
-	valid      bool
-	revoked    bool
-	parked     bool
-	suspended  bool
+	valid     bool
+	revoked   bool
+	parked    bool
+	suspended bool
+	// suspended, and by its person's Suspend alone (configRowSuspended), which the log's own checks count from team_roles
+	// on (logDeny) and the count of who holds a repo's keys never does (asKeyHolder)
+	personSuspended bool
+	// a copy that repoHolders judges, its person's Suspend left out (asKeyHolder)
+	keyHolder  bool
 	memberGone bool
 	notAfterMs int64
 	tagged     bool
@@ -1041,18 +1046,21 @@ func (self *AclState) indexSidecars(sidecarListedAtoms map[Id][]int32) {
 // Classes one admission and gathers what a check reads of it.
 func (self *AclState) newSidecarState(sidecarId Id, facts *AclSidecar, listedAtoms []int32) aclSidecarState {
 	row := facts.Row
+	itself, person := configRowSuspended(sidecarId, row, self.suspendNames)
 	sidecar := aclSidecarState{
 		id:           sidecarId,
 		facts:        facts,
 		revoked:      row.GetRevokedAt() != 0,
 		parked:       self.view.Parked(sidecarId),
-		suspended:    self.suspended[sidecarId],
+		suspended:    itself || person,
 		notAfterMs:   row.GetNotAfter(),
 		tagged:       0 < len(facts.TagIds),
 		ephemeral:    facts.Ephemeral,
 		readOnly:     facts.hasCapability(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY),
 		memberId:     facts.MemberId,
 		configWriter: self.view.IsConfigWriter(sidecarId),
+
+		personSuspended: person && !itself,
 	}
 	// a Go app's sidecar takes the one atom of its file and no autogroup (acl_go_app.go)
 	if self.indexGoApp(&sidecar) {
@@ -1205,8 +1213,19 @@ func (self *AclState) ConfigRepoId() (Id, bool) {
 	return self.configRepoId, self.configRepoId != (Id{})
 }
 
-// Whether an active Suspend names the subject (plan-ACL-folded-grant-state #1), for §7.9's leaves rule.
+// Whether an active Suspend stops the subject: one that names it, or for a person's untagged device one that names the
+// person (configRowSuspended). What every access asks. A check of the log asks suspendNames, and logDeny for a person's.
 func (self *AclState) Suspended(subjectId Id) bool {
+	if self.suspendNames(subjectId) {
+		return true
+	}
+	sidecar := self.sidecarState(subjectId)
+	return sidecar != nil && sidecar.suspended
+}
+
+// Whether an active Suspend names the subject itself (plan-ACL-folded-grant-state #1), for §7.9's leaves rule and the
+// log's other checks.
+func (self *AclState) suspendNames(subjectId Id) bool {
 	return self.suspended[subjectId]
 }
 

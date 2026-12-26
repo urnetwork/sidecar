@@ -593,6 +593,14 @@ func configRowMember(row *bridge.SidecarRow) (Id, bool) {
 	return memberId, err == nil
 }
 
+// Whom an active Suspend stops at a sidecar's row: the sidecar itself, and the person whose untagged device it is. The
+// one rule for it: the config judges signatures by it (suspendedSidecar) and the acl every access (newSidecarState). A
+// tagged sidecar is stopped by a Suspend of its own alone, whoever owns or sponsors it.
+func configRowSuspended(sidecarId Id, row *bridge.SidecarRow, suspends func(subjectId Id) bool) (itself bool, person bool) {
+	memberId, untagged := configRowMember(row)
+	return suspends(sidecarId), untagged && suspends(memberId)
+}
+
 // The member this device is of, as the newest verified state admits it: false for a tagged sidecar, one that is revoked
 // or not admitted yet, and where no state reads.
 func (self *Sidecar) OwnMemberId() (Id, bool) {
@@ -747,10 +755,17 @@ func (self *ConfigState) ReposGrantedToAtoms(atoms []Id, at time.Time) []Id {
 	return acl.ReposGrantedToAtoms(atoms, at)
 }
 
-// Whether an active Suspend names the subject (§8.8), as the acl part folds them.
+// Whether an active Suspend stops the subject (§8.8), as the acl part folds them: one that names it, or for a person's
+// untagged device one that names the person.
 func (self *ConfigState) Suspended(subjectId Id) bool {
 	acl, err := self.Acl()
 	return err == nil && acl.Suspended(subjectId)
+}
+
+// Whether an active Suspend names the subject itself, which the log's checks ask (AclState.suspendNames).
+func (self *ConfigState) suspendNames(subjectId Id) bool {
+	acl, err := self.Acl()
+	return err == nil && acl.suspendNames(subjectId)
 }
 
 // The state's rows in ProjectionRows' form, each list in id order and acl deterministically encoded, so two states

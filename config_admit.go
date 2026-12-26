@@ -329,7 +329,7 @@ func configScimSignerSigns(state *ConfigState, signers []ConfigSigner, timeMs in
 			return false
 		}
 		row, standing := state.standingSidecar(signer.SidecarId, timeMs)
-		return standing && !configRowReadOnly(row) && !state.Suspended(signer.SidecarId) && state.isScimSigner(signer.SidecarId)
+		return standing && !configRowReadOnly(row) && !state.suspendNames(signer.SidecarId) && state.isScimSigner(signer.SidecarId)
 	})
 }
 
@@ -655,7 +655,7 @@ func (self *ConfigState) canAdmitSidecar(admit *protocol.SidecarAdmit, admission
 	}
 	memberId, _ := configRowMember(row)
 	acl, err := self.aclOf(nil)
-	if err != nil || self.members[memberId] == nil || acl.Suspended(id) || acl.Suspended(memberId) || acl.Suspended(admission.memberId) {
+	if err != nil || self.members[memberId] == nil || acl.suspendNames(id) || acl.suspendNames(memberId) || acl.suspendNames(admission.memberId) {
 		return false
 	}
 	at := admit.GetHeader().GetAt().GetVersion()
@@ -741,7 +741,7 @@ func (self *ConfigState) checkPairReplacementSigners(statement *configStatement,
 	}
 	if _, ok := self.anyMemberDevice(statement.signers, statement.timeMs, func(signerId Id, memberId Id, role bridge.MemberRole) bool {
 		return signerId != admission.sidecarId && role == bridge.MemberRole_MEMBER_ROLE_OWNER && acl.ConsentedFor(signerId, memberId) &&
-			!acl.Suspended(signerId) && !acl.Suspended(memberId)
+			!acl.suspendNames(signerId) && !acl.suspendNames(memberId)
 	}); !ok {
 		return fmt.Errorf("%w: a paired device's full admission needs an Owner's device", ErrConfigAuthority)
 	}
@@ -844,7 +844,7 @@ func (self *ConfigState) implicitTagAdmitSigner(statement *configStatement, admi
 		return ConfigSigner{}, false
 	}
 	return self.anyMemberDevice(statement.signers, statement.timeMs, func(signerId Id, memberId Id, role bridge.MemberRole) bool {
-		return signerId != admission.sidecarId && !acl.Suspended(signerId) &&
+		return signerId != admission.sidecarId && !acl.suspendNames(signerId) &&
 			(role == bridge.MemberRole_MEMBER_ROLE_OWNER || role == bridge.MemberRole_MEMBER_ROLE_ADMIN)
 	})
 }

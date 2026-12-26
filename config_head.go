@@ -897,11 +897,7 @@ func CheckConfigHeadWriter(state *ConfigState, sidecarId Id) error {
 // Whether the device, or the person it belongs to, is suspended at state. Whoever keeps the log takes no base from it
 // (ConfigLog.CheckBase). A reader doesn't ask, since a base it refuses is a fork.
 func (self *ConfigState) suspendsWriter(sidecarId Id) bool {
-	if aclRowsSuspends(self.aclRows, sidecarId) {
-		return true
-	}
-	memberId, untagged := configRowMember(self.sidecars[sidecarId])
-	return untagged && aclRowsSuspends(self.aclRows, memberId)
+	return self.suspendedSidecar(sidecarId, self.sidecars[sidecarId])
 }
 
 // CheckConfigHeadWriter of a device that would sign a base, which it doesn't while it is suspended.

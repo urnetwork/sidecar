@@ -87,7 +87,7 @@ func (self *ConfigState) approvalCapableSigner(signers []ConfigSigner, memberId 
 		return false
 	}
 	_, ok := self.anyMemberDevice(signers, timeMs, func(signerId Id, signerMemberId Id, role bridge.MemberRole) bool {
-		return signerMemberId == memberId && acl.ApprovalCapable(signerId) && acl.ConsentedFor(signerId, memberId)
+		return signerMemberId == memberId && acl.logSigner(signerId, memberId)
 	})
 	return ok
 }
