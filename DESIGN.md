@@ -15986,7 +15986,10 @@ older     an import merges a store as old as its export, so a device that went o
           longer holds. A save or lookup that is under way as an import lowers a pin is made again on the store in
           use, at most `ReadStaleRetryCount` (4) times, and stays held to the push that made the version it first
           found: where the store in use has another push at that number, the save is a conflict and the lookup answers
-          `other`, and nothing is written. A worktree whose last git fetch passed a version the import took is told
+          `other`, and nothing is written. Where the import settled before the save began, a caller that names the
+          push it read beside the version is held to that push too, as the file editor, an enclave's settings, a cloud
+          stack's record and the Harness's `evs_write` and `evs_delete` (`base_push_id`) do; one that names none, as
+          the MCP server's tools, is held by the number. A worktree whose last git fetch passed a version the import took is told
           to clone again into another folder; it keeps its files and its commits, also those never pushed.
           Each ERASE it holds that the export predates it sends to the destination again before that
           first read answers (11.12's residual row), and holds on to for another import, whatever it destroyed. Each
