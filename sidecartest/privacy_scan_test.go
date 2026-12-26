@@ -686,6 +686,57 @@ func TestScanReadsAroundSparseEscapes(t *testing.T) {
 	}
 }
 
+// Where a body holds not even the first bytes of what is looked for, the view its escapes open is read where such bytes
+// could start over an escape, not over the length of the longest key before each: with a key of thousands of bytes, a
+// server's log was read whole again for each of its views. A key that starts in a body and goes on over an escape is
+// found all the same, in one whose chunks an earlier scan read too. The bytes are seeded.
+func TestScanReadsOnlyTheEscapesOfABareBody(t *testing.T) {
+	source := rand.NewChaCha8([32]byte{0x18})
+	key, random := make([]byte, 4096), make([]byte, 768*1024)
+	source.Read(key)
+	source.Read(random)
+	// no mark of an escape and no stream's first bytes stand in it
+	text := base64.RawStdEncoding.EncodeToString(random)
+	const pieceByteCount = 4096
+	var bare strings.Builder
+	escapeCount := 0
+	for at := 0; at < len(text); at += 2 * pieceByteCount {
+		bare.WriteString(text[at:at+pieceByteCount] + "=41" + text[at+pieceByteCount:at+2*pieceByteCount] + "%41")
+		escapeCount++
+	}
+	whole, chunked := NewPrivacyCapture(), NewPrivacyCapture()
+	chunked.HoldChunks()
+	for _, capture := range []*PrivacyCapture{whole, chunked} {
+		capture.AddSecret("a long key", key)
+		scan := func(body string) []*PrivacyFinding {
+			return capture.ScanItems([]*PrivacyItem{capture.handlerItem("evs response body", []byte(body))}).Findings
+		}
+		if findings := scan(bare.String()); len(findings) != 0 {
+			t.Errorf("%d findings in a body without the key", len(findings))
+		}
+		// quoted-printable, percent, and each within the other
+		limit := int64(4 * escapeCount * privacyValueMinByteCount)
+		if read := capture.matcher.viewReadByteCount.Load(); read == 0 || limit < read {
+			t.Errorf("%d bytes read of the views of a body with %d escapes of each kind, want at most %d", read, escapeCount, limit)
+		}
+		keyText := hex.EncodeToString(key)
+		before, after := text[:8*pieceByteCount], text[8*pieceByteCount:16*pieceByteCount]
+		// within a pattern's first bytes, and far past them
+		for _, at := range []int{3, 5000} {
+			body := before + keyText[:at] + "=\r\n" + keyText[at:] + after
+			for _, body := range []string{body, body + "and what a later answer adds"} {
+				findings := scan(body)
+				if len(findings) != 1 || findings[0].View != "quoted-printable" || findings[0].Form != "hex" || findings[0].Offset != int64(len(before)) {
+					t.Errorf("a key cut after %d bytes: %d findings in a body of %d bytes, want it once, in its quoted-printable view", at, len(findings), len(body))
+				}
+			}
+		}
+	}
+	if chunked.matcher.repeatedByteCount.Load() == 0 {
+		t.Error("the scan read every chunk again, so no body was judged by what an earlier scan read of it")
+	}
+}
+
 type testReaderFunc func(body []byte) (int, error)
 
 func (self testReaderFunc) Read(body []byte) (int, error) { return self(body) }
