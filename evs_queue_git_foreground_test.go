@@ -103,3 +103,44 @@ func TestEvsQueueFileWaitsForUnansweredForegroundGit(t *testing.T) {
 		t.Fatal("an unanswered shared push was treated as a local acceptance")
 	}
 }
+
+// A push to a store this device holds itself, received while a change it had made for the store's last holder still
+// waited, goes to the store at once where that change went in before the push took its place in the queue: it was refused
+// with "the ref's state cannot be read".
+func TestEvsQueueGitPushAsTheOwnStoresLastWaitingChangeGoesIn(t *testing.T) {
+	ctx := t.Context()
+	publisher := newEvsTestPublisher(t)
+	receiver := newEvsTestReceiver(t, publisher)
+	writer := evsGitQueueWriter(t, publisher)
+	client := writer.test.client
+	writer.holder.goAway()
+	file, err := evsGitQueueFile(t, writer)
+	if err != nil || file == nil || file.Queued == nil {
+		t.Fatalf("queue FILE: %+v, %v", file, err)
+	}
+	writer.takeOver(t, writer.holder.genesis)
+
+	git, refId := receiver.mount.receiver, publisher.ref("main").refId
+	tip := publisher.commit(map[string]string{"edit.txt": "A"})
+	bound, _ := client.http.withQueueEndpoint(ctx)
+	source, err := client.gitJournalSource(bound)
+	if err != nil || source == nil {
+		t.Fatalf("the source while the change waits: %+v, %v", source, err)
+	}
+	if err := client.DeliverQueue(ctx); err != nil {
+		t.Fatal(err)
+	}
+	writer.requireCommitted(t, file.Queued.QueueId)
+	err = git.withApply(bound, refId, func() error {
+		journal := &EvsJournalRef{RefName: EvsMainRefName, Source: source}
+		update := journal.add(nil, &tip, EvsJournalReceived, EvsJournalKindReceive, writer.test.clock.Now())
+		return git.reserveGit(bound, refId, journal, update, &evsGitReceiveCommand{gitRef: "refs/heads/main", new: &tip}, &evsQueueOnline{})
+	})
+	if err != nil {
+		t.Fatalf("the push once nothing waits: %v", err)
+	}
+	journal, err := git.engine.state.journal(refId)
+	if err != nil || len(journal.Updates) != 1 || journal.Updates[0].Queue != nil || journal.Source != nil || client.QueueCount() != 0 {
+		t.Fatalf("the push does not go to the store at once: %+v, %v, %d changes wait", journal, err, client.QueueCount())
+	}
+}
