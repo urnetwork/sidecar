@@ -1055,7 +1055,9 @@ judged    at the delivery's auth, a STAGED one's being gen/<g>'s, only from my p
           it, one I cannot reach being withheld (§7.9's retain row); one before my previous base I do not
           judge, and it counts against no one. The call of a write, a read or a deposit that meets such a one asks
           the log for its entry, waits GkmSettings.AuthPinWaitTimeout (60 s) for it and goes on, or ends saying
-          which entry it needs and how far this device read; a config follow's own calls never wait
+          which entry it needs and how far this device read; a config follow's own calls never wait, nor
+          does a read of a config head, whose turn that follow needs, or the record's loop, which serves every
+          log: each asks again later
 history   a delivery valid at its own state stays valid after its recipient's or signer's revocation, a key
           replacement or a replay, and poisons nothing later
 use       the recipient opens only a delivery to itself and to a key it holds whose body verifies and whose
