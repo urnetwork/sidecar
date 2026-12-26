@@ -11,7 +11,8 @@
 //	           one label, start, stop, setMachineType (stopped alone), setMetadata (the fingerprint read), resize
 //	           (never smaller), delete, setIamPolicy on an instance or disk, and the serial port read from an offset,
 //	           paged and keeping only the latest bytes as Compute Engine does; operations answer DONE, or RUNNING for
-//	           as many reads as SetOperationReads says
+//	           as many reads as SetOperationReads says; an insert's names the id of what it made, and a disk says which
+//	           VMs it is attached to and when it was last attached and taken off, or what SetDiskField says in its place
 //	project    Resource Manager's get, search and the project's IAM policy (version 3, its etag checked); Service
 //	           Usage's batchEnable; Cloud Billing's billingInfo
 //	sign-in    Google's authorize step as Approve or Deny stand for the person, and its token endpoint checking the
@@ -32,6 +33,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -117,10 +119,22 @@ type fakeGcpInstance struct {
 
 // One disk the fake holds.
 type fakeGcpDisk struct {
+	id     string
 	zone   string
 	sizeGb int64
 	labels map[string]string
 	policy []fakeGcpBinding
+	// when it was last attached to a VM and taken off one, zero for never
+	attachedAt time.Time
+	detachedAt time.Time
+	// what its answer says beside or in place of all this
+	fields map[string]any
+}
+
+// What an operation says of the resource it works on.
+type fakeGcpTarget struct {
+	operationType string
+	id            string
 }
 
 // One authorization code the fake issued: what the token endpoint checks it against.
@@ -147,6 +161,7 @@ type FakeGcp struct {
 	instances      map[string]*fakeGcpInstance
 	operationReads int
 	operations     map[string]int
+	targets        map[string]fakeGcpTarget
 	projectPolicy  []fakeGcpBinding
 	policyEtag     int
 	billing        bool
@@ -177,6 +192,7 @@ func NewFakeGcp(args *FakeGcpArgs) *FakeGcp {
 		disks:        map[string]*fakeGcpDisk{},
 		instances:    map[string]*fakeGcpInstance{},
 		operations:   map[string]int{},
+		targets:      map[string]fakeGcpTarget{},
 		billing:      true,
 		iam:          newFakeGcpIam(),
 	}
@@ -271,6 +287,48 @@ func (self *FakeGcp) SetOperationReads(reads int) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.operationReads = reads
+}
+
+// A disk of name in zone with nothing on it, as one that was there before the stack is.
+func (self *FakeGcp) AddDisk(zone string, name string, sizeGb int64, labels map[string]string) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.disks[name] = &fakeGcpDisk{id: fakeGcpResourceId(), zone: zone, sizeGb: sizeGb, labels: labels}
+}
+
+// The disk's own id, "" where the fake holds none of the name.
+func (self *FakeGcp) DiskId(name string) string {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if disk := self.disks[name]; disk != nil {
+		return disk.id
+	}
+	return ""
+}
+
+// The disk answers value for field from now on, nil to answer the fake's own again.
+func (self *FakeGcp) SetDiskField(name string, field string, value any) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	disk := self.disks[name]
+	if disk == nil {
+		return fmt.Errorf("fake gcp holds no disk %s", name)
+	}
+	if disk.fields == nil {
+		disk.fields = map[string]any{}
+	}
+	disk.fields[field] = value
+	if value == nil {
+		delete(disk.fields, field)
+	}
+	return nil
+}
+
+// A resource's id as Compute Engine gives one: a decimal number, never given twice.
+func fakeGcpResourceId() string {
+	value := make([]byte, 8)
+	rand.Read(value)
+	return strconv.FormatUint(binary.BigEndian.Uint64(value)|1<<62, 10)
 }
 
 // The scope the token endpoint grants, as granular consent would narrow it.
@@ -581,6 +639,16 @@ func (self *FakeGcp) operationWithLock(request *http.Request, scope string, targ
 	return fakeGcpAnswer(request, http.StatusOK, self.operationBodyWithLock(scope, name, target))
 }
 
+// The operation of an insert that made name, whose resource has id.
+func (self *FakeGcp) insertOperationWithLock(request *http.Request, scope string, name string, id string) *http.Response {
+	value := make([]byte, 8)
+	rand.Read(value)
+	operation := "operation-" + hex.EncodeToString(value)
+	self.operations[operation] = self.operationReads
+	self.targets[operation] = fakeGcpTarget{operationType: "insert", id: id}
+	return fakeGcpAnswer(request, http.StatusOK, self.operationBodyWithLock(scope, operation, name))
+}
+
 // An operation's body, RUNNING while it has reads left.
 func (self *FakeGcp) operationBodyWithLock(scope string, name string, target string) map[string]any {
 	status := "DONE"
@@ -588,6 +656,9 @@ func (self *FakeGcp) operationBodyWithLock(scope string, name string, target str
 		status = "RUNNING"
 	}
 	body := map[string]any{"kind": "compute#operation", "name": name, "status": status, "targetLink": target}
+	if target, ok := self.targets[name]; ok {
+		body["operationType"], body["targetId"] = target.operationType, target.id
+	}
 	switch {
 	case strings.HasPrefix(scope, "zones/"):
 		body["zone"] = "https://compute.gcp.example/compute/v1/projects/" + self.args.Project + "/" + scope
@@ -673,7 +744,7 @@ func (self *FakeGcp) computeWithLock(call *fakeGcpRequest) *http.Response {
 					labels[key] = fmt.Sprint(value)
 				}
 			}
-			self.disks[name] = &fakeGcpDisk{zone: parts[1], sizeGb: size, labels: labels}
+			self.disks[name] = &fakeGcpDisk{id: fakeGcpResourceId(), zone: parts[1], sizeGb: size, labels: labels}
 			return nil
 		})
 	case len(parts) == 3 && parts[0] == "zones" && parts[2] == "instances" && call.method == http.MethodPost:
@@ -731,7 +802,11 @@ func (self *FakeGcp) insertWithLock(call *fakeGcpRequest, permission string, sco
 	if refused := insert(body, name); refused != nil {
 		return refused
 	}
-	return self.operationWithLock(call.request, scope, name)
+	id := fakeGcpResourceId()
+	if permission == "compute.disks.create" {
+		id = self.disks[name].id
+	}
+	return self.insertOperationWithLock(call.request, scope, name, id)
 }
 
 // The last segment of a resource url.
@@ -782,10 +857,52 @@ func (self *FakeGcp) insertInstanceWithLock(request *http.Request, zone string, 
 		labels: labels, metadata: metadata, fingerprint: fakeGcpFingerprint(metadata),
 	}
 	self.instances[name] = vm
+	for _, disk := range self.attachedWithLock(vm) {
+		disk.attachedAt = self.args.Clock.Now()
+	}
 	if self.bootSerial != "" {
 		vm.serial = []byte(self.bootSerial)
 	}
 	return nil
+}
+
+// The disks of the fake's that vm has attached.
+func (self *FakeGcp) attachedWithLock(vm *fakeGcpInstance) []*fakeGcpDisk {
+	attached := []*fakeGcpDisk{}
+	disks, _ := vm.body["disks"].([]any)
+	for _, raw := range disks {
+		entry, _ := raw.(map[string]any)
+		if source, _ := entry["source"].(string); source != "" {
+			if disk := self.disks[fakeGcpLast(source)]; disk != nil {
+				attached = append(attached, disk)
+			}
+		}
+	}
+	return attached
+}
+
+// A disk as disks.get answers it.
+func (self *FakeGcp) diskBodyWithLock(name string, disk *fakeGcpDisk) map[string]any {
+	body := map[string]any{"id": disk.id, "name": name, "sizeGb": strconv.FormatInt(disk.sizeGb, 10), "labels": disk.labels}
+	users := []string{}
+	for instance, vm := range self.instances {
+		if slices.Contains(self.attachedWithLock(vm), disk) {
+			users = append(users, "https://compute.gcp.example/compute/v1/projects/"+self.args.Project+"/zones/"+vm.zone+"/instances/"+instance)
+		}
+	}
+	if 0 < len(users) {
+		body["users"] = users
+	}
+	if !disk.attachedAt.IsZero() {
+		body["lastAttachTimestamp"] = disk.attachedAt.Format(time.RFC3339Nano)
+	}
+	if !disk.detachedAt.IsZero() {
+		body["lastDetachTimestamp"] = disk.detachedAt.Format(time.RFC3339Nano)
+	}
+	for field, value := range disk.fields {
+		body[field] = value
+	}
+	return body
 }
 
 // A metadata fingerprint: a digest of the items.
@@ -891,6 +1008,9 @@ func (self *FakeGcp) instanceWithLock(call *fakeGcpRequest, zone string, name st
 	switch verb {
 	case "":
 		if call.method == http.MethodDelete {
+			for _, disk := range self.attachedWithLock(vm) {
+				disk.detachedAt = self.args.Clock.Now()
+			}
 			delete(self.instances, name)
 			return self.operationWithLock(request, scope, name)
 		}
@@ -989,20 +1109,14 @@ func (self *FakeGcp) diskWithLock(call *fakeGcpRequest, zone string, name string
 	case "":
 		if call.method == http.MethodDelete {
 			for _, vm := range self.instances {
-				disks, _ := vm.body["disks"].([]any)
-				for _, raw := range disks {
-					attached, _ := raw.(map[string]any)
-					if source, _ := attached["source"].(string); fakeGcpLast(source) == name {
-						return fakeGcpError(request, http.StatusBadRequest, "RESOURCE_IN_USE_BY_ANOTHER_RESOURCE")
-					}
+				if slices.Contains(self.attachedWithLock(vm), disk) {
+					return fakeGcpError(request, http.StatusBadRequest, "RESOURCE_IN_USE_BY_ANOTHER_RESOURCE")
 				}
 			}
 			delete(self.disks, name)
 			return self.operationWithLock(request, "zones/"+zone, name)
 		}
-		return fakeGcpAnswer(request, http.StatusOK, map[string]any{
-			"name": name, "sizeGb": strconv.FormatInt(disk.sizeGb, 10), "labels": disk.labels,
-		})
+		return fakeGcpAnswer(request, http.StatusOK, self.diskBodyWithLock(name, disk))
 	case "resize":
 		read := struct {
 			SizeGb string `json:"sizeGb"`

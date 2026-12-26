@@ -116,7 +116,13 @@ func urCloudLines(status *sidecar.CloudStackStatus) []string {
 	case status.Deleted:
 		return []string{line + "  deleted"}
 	case status.Code != "":
-		return []string{line + "  " + sidecar.HarnessSanitizeLine(status.Message)}
+		lines := []string{line + "  " + sidecar.HarnessSanitizeLine(status.Message)}
+		if left := status.Left; left != nil {
+			// a refusal's own words never name the project or account
+			lines = append(lines, "    Left in "+urCloudName(left.Cloud)+", "+sidecar.HarnessSanitizeLine(left.Account)+", "+sidecar.HarnessSanitizeLine(left.Region)+": "+
+				sidecar.HarnessSanitizeLine(strings.TrimSpace(left.Vm+" "+left.Disk)), "    Delete it: ur cloud delete "+status.StackId.String())
+		}
+		return lines
 	case status.Vm != nil:
 		return []string{line + "  " + sidecar.HarnessSanitizeLine(status.Vm.State)}
 	}

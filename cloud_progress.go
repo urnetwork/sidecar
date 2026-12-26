@@ -148,7 +148,7 @@ func (self *CloudWizard) recordStatus(ctx context.Context, stackId Id) (*CloudSt
 		self.dropEnclaveRun(stackId)
 		return status, read, nil
 	}
-	status.Record = read.Record
+	status.Record, status.Left = read.Record, cloudStackLeft(read.Record)
 	if cloudEnclaveKind(read.Record.Kind) && self.args.Sidecar != nil {
 		status.Tier, status.TierOff = self.args.Sidecar.enclaveTiers(ctx).of(read.Record.Cloud, cloudEnclaveLabel(read.Record.Cloud, read.Record.MachineType))
 	}
@@ -183,6 +183,14 @@ func (self *CloudWizard) stackStatus(ctx context.Context, stackId Id, listing bo
 	}
 	if status.Record.Resources != nil {
 		status.Vm, err = adapter.Status(ctx, status.Record.Resources)
+		if CloudErrorCode(err) == CloudCodeAccessRemoved && status.Record.Resources.Names[CloudNameLeft] == CloudLeftNothing {
+			// the device's access was to the VM and disk, which its own refusal deleted
+			status.Vm, err = &CloudVmStatus{State: "gone"}, nil
+		}
+		if err == nil && status.Code == "" && !status.Running && status.Record.Resources.Names[CloudNameLeft] != "" {
+			// the refusal outlives the process that ran the create, on each of the person's devices
+			status.Code, status.Message = cloudProgressError(cloudEnclaveRefused(status.Record))
+		}
 	}
 	return status, err
 }

@@ -10,8 +10,9 @@
 //	create     the adapter writes B and the nonce to the VM's metadata beside the invite; an adapter that cannot delete
 //	           the VM alone (CloudVmDeleter) makes no enclave, refused before anything is made
 //	evidence   the evidence framed onto the VM's serial console, verified and matched to the sidecar its boot line named
-//	           (Verify), any refusal deleting the VM alone, its data disk kept (D-ENC-19); the evidence
-//	           is checked against the very fields the person approved for the stack
+//	           (Verify), any refusal deleting the VM, and its data disk only where it is the empty one this start made
+//	           (D-ENC-19, cloud_enclave_refused.go); the evidence is checked against the very fields the person approved
+//	           for the stack
 //	admit      the verified sidecar admitted with bit 4, beside bit 3 for an agents' enclave (Admit); once the newest
 //	           verified state admits it, the settings sealed to its P go over the overlay (SealSettings, SendSettings);
 //	           create answers pending "admission" while the admission waits for the log or for an Owner's or Admin's
@@ -173,8 +174,12 @@ func cloudShapeVcpus(shape string) uint32 {
 
 // A stack's VM as the provider reads and deletes it, through the stack's adapter.
 type cloudEnclaveStackVm struct {
-	adapter      CloudAdapter
-	deleter      CloudVmDeleter
+	adapter CloudAdapter
+	deleter CloudVmDeleter
+	wizard  *CloudWizard
+	record  *CloudStackRecord
+	// what DeleteVm left, one of CloudNameLeft's values
+	left         string
 	stack        *CloudStackResources
 	maxByteCount int64
 }
@@ -184,27 +189,31 @@ func (self *cloudEnclaveStackVm) ReadConsole(ctx context.Context) ([]byte, error
 	return self.adapter.ReadConsole(ctx, self.stack, self.maxByteCount)
 }
 
-// See CloudEnclaveVm.
-func (self *cloudEnclaveStackVm) DeleteVm(ctx context.Context) error {
-	return self.deleter.DeleteVm(ctx, self.stack)
-}
-
 // The evidence step of an enclave kind (the file's comment).
 func (self *cloudCreateRun) enclaveEvidence(ctx context.Context, record *CloudStackRecord) error {
 	if record.SidecarId == nil || record.Resources == nil {
 		return fmt.Errorf("%w: no enrolled VM to verify", ErrCloud)
 	}
 	wizard := self.wizard
+	switch record.Resources.Names[CloudNameLeft] {
+	case CloudLeftDisk, CloudLeftNothing:
+		// refused before, and its VM is gone: there is no evidence to wait for
+		return cloudEnclaveRefused(record)
+	}
 	// verified by this wizard already, the step not yet written: the nonce is spent, so the pass is taken as kept
 	if run := wizard.enclaveRun(record.StackId); run != nil && run.verified != nil && bytes.Equal(run.nonce, record.Nonce) &&
 		run.verified.SidecarId == *record.SidecarId {
+		record.dropMadeDisk()
 		return nil
 	}
 	deleter, ok := self.adapter.(CloudVmDeleter)
 	if !ok {
 		return cloudRefusal(CloudCodeNotOffered, "the cloud's adapter cannot delete an enclave's VM alone")
 	}
-	vm := &cloudEnclaveStackVm{adapter: self.adapter, deleter: deleter, stack: record.Resources, maxByteCount: wizard.settings.ConsoleReadMaxByteCount}
+	vm := &cloudEnclaveStackVm{
+		adapter: self.adapter, deleter: deleter, wizard: wizard, record: record, stack: record.Resources,
+		maxByteCount: wizard.settings.ConsoleReadMaxByteCount,
+	}
 	stored, err := ParseStoredCanonicalAction(record.EnclaveAction)
 	if err != nil {
 		return err
@@ -221,15 +230,18 @@ func (self *cloudCreateRun) enclaveEvidence(ctx context.Context, record *CloudSt
 	})
 	switch {
 	case errors.Is(err, ErrCloudEnclaveVmStands):
-		return cloudRefusal(CloudCodeEvidence, "the VM's evidence was refused and its VM could not be deleted: delete the stack")
+		record.keepLeft(CloudLeftVm)
+		return cloudEnclaveRefused(record)
 	case errors.Is(err, ErrCloudEnclaveEvidence), errors.Is(err, ErrCloudEnclaveEnrolled):
-		return cloudRefusal(CloudCodeEvidence, "the VM's evidence was refused: its VM was deleted, its data disk kept")
+		record.keepLeft(vm.left)
+		return cloudEnclaveRefused(record)
 	case errors.Is(err, ErrCloudEnclaveInvalid):
 		return cloudRefusal(CloudCodeEvidence, "the stack's B is no enclave's in the person's own cloud")
 	case err != nil:
 		return err
 	}
 	wizard.keepEnclaveRun(record.StackId, &cloudEnclaveRun{nonce: bytes.Clone(record.Nonce), verified: verified})
+	record.dropMadeDisk()
 	return nil
 }
 

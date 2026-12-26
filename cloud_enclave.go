@@ -24,9 +24,10 @@
 //	           record active and of the double key, its binding verified and naming B's network and that sidecar, its
 //	           safety number the boot line's, and its identity key's hash and ClientKey exactly the ones the evidence
 //	           binds, so a VM that enrolled and another that attested are never taken for one
-//	delete     any refusal above deletes the VM, never its data disk, so the disk the store lives on and the network's
-//	           store choice stand for the next incarnation (D-ENC-19); a cancelled wait deletes nothing, the engine's
-//	           rerun resuming from the stack's record
+//	delete     any refusal above deletes the VM, and its data disk only where it is the empty one that the same start made
+//	           (cloud_enclave_refused.go), so a disk the store lives on and the network's store choice stand for the next
+//	           incarnation (D-ENC-19); a cancelled wait deletes nothing, the engine's rerun resuming from the stack's
+//	           record
 //	admit      ENC-M14-09's admission of the enrolled sidecar with bit 4, persistent_disk, on every cloud enclave
 //	           (D-ENC-19), beside bit 3 for an agents' enclave; not_after the matched profile's expires
 //	settings   once admitted, the settings sealed to the P the evidence bound under B's binding, with the genesis anchor
@@ -75,10 +76,10 @@ var (
 	// provider. Nothing was read; the VM stands.
 	ErrCloudEnclaveInvalid = errors.New("cloud enclave: not an enclave in the person's own cloud")
 	// The console carried no evidence in time, or evidence that is malformed or of another VM: the VM was deleted, its
-	// data disk kept.
+	// data disk with it only where this start made it empty.
 	ErrCloudEnclaveEvidence = errors.New("cloud enclave: the VM's evidence was refused and the VM deleted")
-	// The sidecar the VM enrolled as is not the one its evidence binds, or does not verify: the VM was deleted, its
-	// data disk kept.
+	// The sidecar the VM enrolled as is not the one its evidence binds, or does not verify: the VM was deleted, its data
+	// disk as above.
 	ErrCloudEnclaveEnrolled = errors.New("cloud enclave: the enrolled sidecar is not the attested VM's")
 	// An agents' enclave named as the network's store indexer: only the indexer enclave holds the store. Nothing was
 	// signed.
@@ -136,7 +137,8 @@ func (self *CloudEnclaveSettings) evidenceSettings(cloud string) (CloudEnclaveEv
 type CloudEnclaveVm interface {
 	// The VM's serial console output from its start, one fresh snapshot each call.
 	ReadConsole(ctx context.Context) ([]byte, error)
-	// Deletes the VM alone; its data disk, which outlives it, stays.
+	// Deletes the refused VM. Its data disk, which outlives a VM, stays unless it is the empty one the same start made
+	// (cloud_enclave_refused.go). An error means the VM stands.
 	DeleteVm(ctx context.Context) error
 }
 

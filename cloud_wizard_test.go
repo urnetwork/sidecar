@@ -147,6 +147,8 @@ type testCloudStack struct {
 	invite    string
 	console   []byte
 	state     string
+	// the data disk as the cloud describes it, nil once deleted
+	disk *CloudDataDisk
 }
 
 // A cloud in memory: its stacks, every call by name, and the errors given once. A created VM writes its boot line at
@@ -168,6 +170,10 @@ type testCloudAdapter struct {
 	enclaveConsole func(args *CloudCreateArgs) []byte
 	// what each created stack's metadata held beside its invite
 	created []*CloudCreateArgs
+	// the create finds the data disk there, and so names none that it made
+	diskFound bool
+	// changes what the cloud says of a data disk, before the VM is gone and after
+	diskEdit func(disk *CloudDataDisk, isVmGone bool)
 	// what the test took from the build, by kind (MissingToMake)
 	missing map[string]string
 }
@@ -233,7 +239,9 @@ func (self *testCloudAdapter) CreateStack(ctx context.Context, args *CloudCreate
 		StackId: args.StackId, Cloud: self.cloud, Account: "synthetic-project", Region: args.Plan.Region,
 		Names: map[string]string{"instance": "ur-" + args.StackId.String(), "disk": "ur-" + args.StackId.String() + "-data"},
 	}
-	stack := &testCloudStack{resources: resources, invite: args.Invite, state: "running"}
+	stack := &testCloudStack{resources: resources, invite: args.Invite, state: "running", disk: &CloudDataDisk{
+		Id: "disk of " + args.StackId.String(), IsLabelled: true, IsMadeEmpty: true, IsOnVm: true, AttachedAt: time.UnixMilli(1_700_000_000_000),
+	}}
 	if !self.silent {
 		safety := self.vmSafety
 		if safety == "" {
@@ -253,7 +261,12 @@ func (self *testCloudAdapter) CreateStack(ctx context.Context, args *CloudCreate
 		self.loseCreateAnswer = nil
 		return nil, err
 	}
-	return resources, nil
+	// the stack found later names no disk as made
+	made := cloneCloudStackRecord(&CloudStackRecord{Resources: resources}).Resources
+	if !self.diskFound && cloudEnclaveKind(args.Plan.Kind) {
+		made.Names[CloudNameMadeDisk] = stack.disk.Id
+	}
+	return made, nil
 }
 
 // The stack by its label.
@@ -333,7 +346,43 @@ func (self *testCloudAdapter) DeleteVm(ctx context.Context, stack *CloudStackRes
 	defer self.stateLock.Unlock()
 	if found, ok := self.stacks[stack.StackId]; ok {
 		found.console, found.state = nil, "gone"
+		if found.disk != nil {
+			found.disk.IsOnVm, found.disk.WasDetached = false, true
+		}
 	}
+	return nil
+}
+
+// What the cloud says of the stack's data disk, as diskEdit has it.
+func (self *testCloudAdapter) DataDisk(ctx context.Context, stack *CloudStackResources) (*CloudDataDisk, error) {
+	if err := self.call("disk"); err != nil {
+		return nil, err
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	found, ok := self.stacks[stack.StackId]
+	if !ok || found.disk == nil {
+		return nil, nil
+	}
+	disk := *found.disk
+	if self.diskEdit != nil {
+		self.diskEdit(&disk, found.state == "gone")
+	}
+	return &disk, nil
+}
+
+// Deletes the data disk alone.
+func (self *testCloudAdapter) DeleteDataDisk(ctx context.Context, stack *CloudStackResources, diskId string) error {
+	if err := self.call("delete_disk"); err != nil {
+		return err
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	found, ok := self.stacks[stack.StackId]
+	if !ok || found.disk == nil || found.disk.Id != diskId || found.disk.IsOnVm {
+		return cloudRefusal(CloudCodeConflict, "another disk, or one in use")
+	}
+	found.disk = nil
 	return nil
 }
 

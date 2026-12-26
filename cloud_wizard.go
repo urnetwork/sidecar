@@ -825,6 +825,8 @@ type CloudStackStatus struct {
 	Unfinished bool   `json:"unfinished,omitempty"`
 	Code       string `json:"code,omitempty"`
 	Message    string `json:"message,omitempty"`
+	// What a start whose enclave was refused left in the person's cloud (cloud_enclave_refused.go).
+	Left *CloudStackLeft `json:"left,omitempty"`
 	// In place of a record, with CLOUD_UNCHECKED: what a device wrote that counts no longer (cloud_claim.go).
 	Claim *CloudStackClaim `json:"claim,omitempty"`
 	// An enclave's pill, and that its switch is off (EnclaveSummary).
