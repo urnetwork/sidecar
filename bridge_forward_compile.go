@@ -361,7 +361,7 @@ func (self *Forwarder) compile() (forwarderCompileOutcome, bool) {
 	// 4 compile
 	if !self.bindingsLoaded {
 		self.bindingsLoaded = true
-		if err := self.bindings.Load(forwarderBindingStore{ForwarderStore: self.args.Store}, self.args.NetworkId, state.IdentityKey); err != nil {
+		if err := self.bindings.Load(forwarderBindingStore{ForwarderStore: self.args.Store}, self.args.NetworkId, state.IdentityKeyMatches); err != nil {
 			self.log.Warningf("[forward]%s the binding cache did not load: %v", self.args.NetworkId, err)
 		}
 	}

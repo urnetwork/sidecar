@@ -30,6 +30,11 @@ func (self *EvsGitReceiver) reserveGit(ctx context.Context, refId Id, journal *E
 	if err != nil {
 		return err
 	}
+	if source == nil && len(journal.Updates) == 1 && update.State == EvsJournalReceived {
+		// the last change that waited for this device's own store went in since the receive asked: with none left to go
+		// behind, this one goes to the store at once
+		journal.Source = nil
+	}
 	if err := journal.checkSource(source); err != nil {
 		return err
 	}
