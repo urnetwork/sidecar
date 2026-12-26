@@ -1,5 +1,5 @@
 // ur evs's §11 parts (§11.12, §18.5; EVS1-M2-38): a repo's files and life through the daemon's evs client, each a
-// control method over the only hosted network's client (urEvsTarget):
+// control method over the evs client of the network --network names, which every part takes (urEvsTarget):
 //
 //	ur evs ls <repo_id> [-l] [--ref=<ref>] [<path>]           a directory's children, verified; -l shows each file's
 //	                                                          versioning setting, on, off or index (EVS2-M10-16)
@@ -59,6 +59,8 @@ func init() {
 
 // The params every part takes: the repo, a ref's name, and the part's own.
 type urEvsRepoParams struct {
+	// The daemon's network, where it hosts several. Empty for the only one hosted.
+	Network string   `json:"network,omitempty"`
 	RepoId  string   `json:"repo_id"`
 	Ref     string   `json:"ref,omitempty"`
 	Path    string   `json:"path,omitempty"`
@@ -77,13 +79,13 @@ type urEvsRepoReply struct {
 	Lines []string `json:"lines"`
 }
 
-// The repo the params name, on the only hosted network's client.
+// The repo the params name, on the client of the network they name.
 func urEvsRepoOf(evs urEvsTarget, params *urEvsRepoParams) (*sidecar.EvsClient, *sidecar.EvsRepo, sidecar.Id, error) {
 	repoId, err := sidecar.EvsGitRepoOf("id:" + params.RepoId)
 	if err != nil {
 		return nil, nil, sidecar.Id{}, errors.New("no repo id")
 	}
-	client, err := evs.evsClient()
+	client, err := evs.evsClientOf(params.Network)
 	if err != nil {
 		return nil, nil, sidecar.Id{}, err
 	}
@@ -155,7 +157,7 @@ func urEvsRepoMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			if err != nil {
 				return nil, err
 			}
-			statements, err := urConfirmedStatements(target)
+			statements, err := urConfirmedStatements(target, params.Network)
 			if err != nil {
 				return nil, err
 			}
@@ -169,7 +171,7 @@ func urEvsRepoMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			if err != nil {
 				return nil, err
 			}
-			statements, err := urConfirmedStatements(target)
+			statements, err := urConfirmedStatements(target, params.Network)
 			if err != nil {
 				return nil, err
 			}
@@ -241,7 +243,7 @@ func urEvsRepoMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			if err != nil {
 				return nil, err
 			}
-			return urEvsMountStatus(ctx, evs, mount)
+			return urEvsMountStatus(ctx, evs, params.Network, mount)
 		}),
 	}
 }
@@ -264,8 +266,8 @@ func urEvsMountOf(evs urEvsTarget, params *urEvsRepoParams) (*sidecar.EvsLocalRe
 }
 
 // The mount's open work, a line each (DESIGN-DETAILS 8.2.6, 8.2.7, 8.2.8, 8.5).
-func urEvsMountStatus(ctx context.Context, evs urEvsTarget, mount *sidecar.EvsLocalRepo) ([]string, error) {
-	client, err := evs.evsClient()
+func urEvsMountStatus(ctx context.Context, evs urEvsTarget, network string, mount *sidecar.EvsLocalRepo) ([]string, error) {
+	client, err := evs.evsClientOf(network)
 	if err != nil {
 		return nil, err
 	}
@@ -432,7 +434,7 @@ func listingPath(path string) string {
 // Runs one of the parts: its params from the options, a yes on the terminal for delete and restore, and each line of
 // its answer printed.
 func runUrEvsRepo(ctx context.Context, cli *urCli, options docopt.Opts, part string) error {
-	params := &urEvsRepoParams{RepoId: urOptionString(options, "<repo_id>")}
+	params := &urEvsRepoParams{Network: urOptionString(options, "--network"), RepoId: urOptionString(options, "<repo_id>")}
 	if _, err := sidecar.EvsGitRepoOf("id:" + params.RepoId); err != nil {
 		return fmt.Errorf("%q is no repo id", params.RepoId)
 	}

@@ -33,14 +33,14 @@ func init() {
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urEvsNameMethods)
 }
 
-// What the name methods act on: the hosted network's Sidecar.
+// What the name methods act on: the Sidecar of the network a call names (namedSidecar).
 type urEvsNameTarget interface {
-	repoNames() (map[sidecar.Id]string, error)
-	setRepoName(ctx context.Context, repoId sidecar.Id, name string) error
+	repoNames(network string) (map[sidecar.Id]string, error)
+	setRepoName(ctx context.Context, network string, repoId sidecar.Id, name string) error
 }
 
-func (self *urDaemonNetwork) repoNames() (map[sidecar.Id]string, error) {
-	running, err := self.prefixRulesSidecar()
+func (self *urDaemonNetwork) repoNames(network string) (map[sidecar.Id]string, error) {
+	running, err := self.prefixRulesSidecar(network)
 	if err != nil {
 		return nil, err
 	}
@@ -51,8 +51,8 @@ func (self *urDaemonNetwork) repoNames() (map[sidecar.Id]string, error) {
 	return names, nil
 }
 
-func (self *urDaemonNetwork) setRepoName(ctx context.Context, repoId sidecar.Id, name string) error {
-	running, err := self.prefixRulesSidecar()
+func (self *urDaemonNetwork) setRepoName(ctx context.Context, network string, repoId sidecar.Id, name string) error {
+	running, err := self.prefixRulesSidecar(network)
 	if err != nil {
 		return err
 	}
@@ -61,8 +61,10 @@ func (self *urDaemonNetwork) setRepoName(ctx context.Context, repoId sidecar.Id,
 
 // evs.name's params: an empty name takes the repo's back.
 type urEvsNameParams struct {
-	RepoId string `json:"repo_id"`
-	Name   string `json:"name,omitempty"`
+	// The daemon's network, where it hosts several. Empty for the only one hosted.
+	Network string `json:"network,omitempty"`
+	RepoId  string `json:"repo_id"`
+	Name    string `json:"name,omitempty"`
 }
 
 // One named repo.
@@ -86,7 +88,11 @@ func urEvsNameMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 		{
 			Name: urMethodEvsNames,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
-				names, err := named.repoNames()
+				params := &urNetworkParams{}
+				if err := decodeUrParams(call, params); err != nil {
+					return nil, err
+				}
+				names, err := named.repoNames(params.Network)
 				if err != nil {
 					return nil, err
 				}
@@ -111,7 +117,7 @@ func urEvsNameMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err != nil {
 					return nil, errors.New("no repo id")
 				}
-				return struct{}{}, named.setRepoName(ctx, repoId, params.Name)
+				return struct{}{}, named.setRepoName(ctx, params.Network, repoId, params.Name)
 			},
 		},
 	}
@@ -119,7 +125,9 @@ func urEvsNameMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 
 // Runs ur evs name: the listing prints; a change asks on the terminal first.
 func runUrEvsName(ctx context.Context, cli *urCli, options docopt.Opts) error {
-	params := &urEvsNameParams{RepoId: urOptionString(options, "<repo_id>"), Name: urOptionString(options, "<name>")}
+	params := &urEvsNameParams{
+		Network: urOptionString(options, "--network"), RepoId: urOptionString(options, "<repo_id>"), Name: urOptionString(options, "<name>"),
+	}
 	if params.RepoId != "" {
 		repoId, err := sidecar.ParseId(params.RepoId)
 		if err != nil {
@@ -130,7 +138,7 @@ func runUrEvsName(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	takeBack := urOptionBool(options, "--clear")
 	if params.Name == "" && !takeBack {
 		reply := &urEvsNamesReply{}
-		if err := cli.callDaemon(ctx, urMethodEvsNames, nil, false, reply); err != nil {
+		if err := cli.callDaemon(ctx, urMethodEvsNames, &urNetworkParams{Network: params.Network}, false, reply); err != nil {
 			return err
 		}
 		listed := false

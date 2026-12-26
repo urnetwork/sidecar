@@ -978,6 +978,43 @@ func TestMailEraseFormat2JournalThatDoesNotReadKeepsItsErasure(t *testing.T) {
 	}
 }
 
+// An erasure a kill left journaled, whose month's i/ segment does not open by then, stays journaled and holds back neither
+// a resume nor another month's erasure. Once the segment opens it is finished under its own id.
+func TestMailEraseFormat2JournaledMonthThatDoesNotOpenHoldsBackNoOther(t *testing.T) {
+	oldMonth := MailYearMonth(202001)
+	world := newMailEraseIndexTestWorld(t)
+	ctx := t.Context()
+	ids := world.ingestMessages("Later")
+	oldId := world.writeMessage(oldMonth, 1)
+	eraserId := NewId()
+	eraser, _ := world.format2Eraser(eraserId, world.journal, nil)
+	killed := errors.New("killed after the CUT")
+	world.eraseFailure = killed
+	if erasure, err := eraser.Erase(ctx, oldMonth, []Id{oldId}); !errors.Is(err, killed) || erasure != nil || world.journal.count() != 1 {
+		t.Fatalf("the kill: %+v, %v, %d journaled", erasure, err, world.journal.count())
+	}
+	var cutId Id
+	for erasureId := range world.listed {
+		cutId = erasureId
+	}
+	restarted, _ := world.format2Eraser(eraserId, world.journal, nil)
+	opened := restarted.store
+	restarted.store = &mailEraseUnopenedTestStore{
+		mailEraseTestStore: world.eraseStore, unopened: []string{MailIndexPath(oldMonth, 0)}, err: ErrEvsSealInvalid,
+	}
+	if resumed, err := restarted.Resume(ctx); err != nil || len(resumed) != 0 || world.journal.count() != 1 {
+		t.Fatalf("the resume: %+v, %v, %d journaled", resumed, err, world.journal.count())
+	}
+	if erasure, err := restarted.Erase(ctx, world.month, ids); err != nil || erasure == nil || erasure.State != MailErasureDone {
+		t.Fatalf("another month's erasure: %+v, %v", erasure, err)
+	}
+	restarted.store = opened
+	if resumed, err := restarted.Resume(ctx); err != nil || len(resumed) != 1 || resumed[0].ErasureId != cutId ||
+		resumed[0].State != MailErasureDone || world.journal.count() != 0 {
+		t.Fatalf("once the segment opens: %+v, %v, %d journaled", resumed, err, world.journal.count())
+	}
+}
+
 // What destroys nothing: a CUT evs refused, after which the journal holds nothing; a batch past one CUT's documents;
 // and an index the eraser cannot reach.
 func TestMailEraseFormat2RefusalsDestroyNothing(t *testing.T) {

@@ -31,8 +31,10 @@ func init() {
 
 // What ur evs lfs window asks: the repo and the days.
 type urEvsLfsWindowParams struct {
-	RepoId string `json:"repo_id"`
-	Days   uint32 `json:"days"`
+	// The daemon's network, where it hosts several. Empty for the only one hosted.
+	Network string `json:"network,omitempty"`
+	RepoId  string `json:"repo_id"`
+	Days    uint32 `json:"days"`
 }
 
 // The method over target, when it hosts a Sidecar.
@@ -48,7 +50,7 @@ func urEvsLfsMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			if err := decodeUrParams(call, params); err != nil {
 				return nil, err
 			}
-			_, repo, _, err := urEvsRepoOf(evs, &urEvsRepoParams{RepoId: params.RepoId})
+			_, repo, _, err := urEvsRepoOf(evs, &urEvsRepoParams{Network: params.Network, RepoId: params.RepoId})
 			if err != nil {
 				return nil, err
 			}
@@ -68,7 +70,7 @@ func runUrEvsLfs(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	if !urOptionBool(options, "window") {
 		return errors.New("ur evs lfs takes window")
 	}
-	params := &urEvsLfsWindowParams{RepoId: urOptionString(options, "<repo_id>")}
+	params := &urEvsLfsWindowParams{Network: urOptionString(options, "--network"), RepoId: urOptionString(options, "<repo_id>")}
 	if _, err := sidecar.EvsGitRepoOf("id:" + params.RepoId); err != nil {
 		return fmt.Errorf("%q is no repo id", params.RepoId)
 	}

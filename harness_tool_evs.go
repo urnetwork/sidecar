@@ -77,8 +77,7 @@ const (
 	harnessEvsDeleteDescription  = "Removes a file of a repo on the version it was read at, as one signed push; a shared repo's agent-config file is an outward action that waits for approval."
 )
 
-// The tools' argument schemas, MCP's arguments but network, which the Harness's own network fixes, and with base_push_id,
-// which MCP's do not take yet.
+// The tools' argument schemas, MCP's arguments but network, which the Harness's own network fixes.
 var (
 	harnessEvsReposSchema = []byte(`{"type":"object","properties":{},"additionalProperties":false}`)
 	harnessEvsListSchema  = []byte(`{"type":"object","properties":{` +

@@ -689,6 +689,75 @@ func TestABindingWhoseIdentityKeyDoesNotReadIsAskedForAgain(t *testing.T) {
 	awaitState("a refused client's lookup", firstClientId, pairedClientId)
 }
 
+// A daemon that restarts while api is away, so that no source answers with its peer's identity key, keeps the binding its
+// store holds of the peer: the state's row names the key by its hash, and the binding carries the key. Its first state
+// binds the peer's client as before the restart. A stored binding under a key the row does not name is dropped.
+func TestABindingKeptOverARestartNeedsNoSourceOfItsIdentityKey(t *testing.T) {
+	keys := &testBridgeAwayKeys{}
+	keyStore := newConfigSigningKeyStoreOn(nil, nil, keys)
+	world := newTestBridgeComponentWorld(t)
+	world.client = world.clientWith(nil, func(args *ConfigClientArgs) {
+		args.Store = newTestConfigClientStore()
+		args.Settings.LogSettings.SigningKeys = keyStore
+	})
+	world.caughtUp(world.client)
+	peerId := world.peer.sidecarId
+	identities := &testBridgeIdentities{events: world.events, current: map[Id][]byte{}, byClient: map[Id]testBridgeIdentityAnswer{}}
+	for _, test := range []struct {
+		name string
+		// whose identity key signed the stored binding of the peer
+		signer testConfigDevice
+		kept   bool
+	}{
+		{name: "a binding by the peer's key", signer: world.peer, kept: true},
+		{name: "a binding by another device's key", signer: world.host},
+	} {
+		clientId := identities.pair(t, world.net.networkId, testConfigDevice{sidecarId: peerId, key: test.signer.key}, test.name, 1)
+		want := []Id{}
+		if test.kept {
+			want = append(want, clientId)
+		}
+		identities.stateLock.Lock()
+		signed := identities.byClient[clientId].signed
+		identities.stateLock.Unlock()
+		binding, err := VerifyBridgeBinding(signed, world.net.networkId, peerId, test.signer.publicKey())
+		if err != nil {
+			t.Fatal(err)
+		}
+		stored := NewBridgeBindingCache(world.settings.BindingRetainTimeout, world.settings.BindingMaxCount)
+		stored.Record(binding, world.clock.Now())
+		env, end := world.generation()
+		t.Cleanup(end)
+		env.Store, env.SidecarApi = newTestConfigClientStore(), newTestSidecarApi(t, identities)
+		if err := stored.Save(env.Store); err != nil {
+			t.Fatal(err)
+		}
+
+		keys.away.Store(true)
+		keyStore.forget(bridge.SigningKeyHash(world.peer.publicKey()))
+		if _, err := world.client.KeptState().findIdentityKey(peerId); err == nil {
+			t.Fatal("a source answers with the peer's identity key")
+		}
+		sink := &testBridgeRefusingSink{testBridgeSink: &testBridgeSink{events: world.events, hook: testBridgeHook{}, decision: BridgeSinkDecision{State: BridgeSinkLegacy}}}
+		component := world.component()
+		stateCount := testBridgeEventCount(world, "state ")
+		// the store is read before the first compile
+		if err := component.Attach(env); err != nil {
+			t.Fatal(err)
+		}
+		if err := component.SetDeviceRole(sink); err != nil {
+			t.Fatal(err)
+		}
+		world.events.waitFor(t, "a state after the restart", func(event string) bool {
+			return stateCount < testBridgeEventCount(world, "state ")
+		})
+		if clientIds := sink.clientIds(t, peerId); !slices.Equal(clientIds, want) {
+			t.Errorf("%s: the peer's clients after a restart while api is away are %v, want %v", test.name, clientIds, want)
+		}
+		component.Close()
+	}
+}
+
 // Api's answer that it has no binding of a peer is an answer: no retry asks for it again, neither where a compile's
 // first read had it nor where a retry did, and the refresh finds the binding the peer has by then.
 func TestABindingApiHasNoneOfIsNotAskedForAgainBeforeItsRefresh(t *testing.T) {

@@ -35,9 +35,10 @@ type harnessSessionLease struct {
 	// a turn asked for the claim to be read again
 	asked chan struct{}
 
-	stateLock  sync.Mutex
-	version    uint64
-	start      time.Time
+	stateLock sync.Mutex
+	version   uint64
+	start     time.Time
+	// zero while the session has no claim that the store could have
 	until      time.Time
 	stopExpiry func() bool
 	// the store's holder gave the last renewal no answer, or the store is read-only, and the term doesn't run
@@ -167,7 +168,7 @@ func (self *harnessSessionLease) install(start time.Time, version uint64) bool {
 	defer self.stateLock.Unlock()
 	now := self.claims.clock.Now()
 	if self.ctx.Err() != nil || sessionLeaseElapsed(start, now, until) ||
-		self.version != 0 && (version <= self.version || start.Before(self.start) || !self.away && sessionLeaseElapsed(self.start, now, self.until)) {
+		!self.until.IsZero() && (version <= self.version || start.Before(self.start) || !self.away && sessionLeaseElapsed(self.start, now, self.until)) {
 		return false
 	}
 	if self.stopExpiry != nil {
@@ -197,6 +198,20 @@ func (self *harnessSessionLease) startUnclaimed(start time.Time) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.start, self.away, self.stopExpiry = start, true, func() bool { return false }
+}
+
+// What the first claim of a session, written at start and failed with err, leaves of the term. One that got no answer may
+// stand in the store, where another device can see it lapse, so the term runs from that write. One that a read-only
+// store refused leaves the session without a claim, and so without a term.
+func (self *harnessSessionLease) firstClaimFailed(start time.Time, err error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if errors.Is(err, errSessionClaimUnanswered) {
+		self.stopExpiry()
+		self.runTermWithLock(start, start.Add(time.Duration(self.claim.DurationMillis)*time.Millisecond))
+	} else if errors.Is(err, errSessionClaimStoreReadOnly) {
+		self.until, self.away = time.Time{}, true
+	}
 }
 
 // Whether what the store has of the session leaves it to this lease: the lease's own claim, no older than version, or no
@@ -229,7 +244,7 @@ func (self *harnessSessionLease) outlastsSilence() bool {
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		if self.away && !self.refused.IsZero() && self.version != 0 {
+		if self.away && !self.refused.IsZero() && !self.until.IsZero() {
 			self.runTermWithLock(self.refused, self.refused.Add(time.Duration(self.claim.DurationMillis)*time.Millisecond))
 		}
 	}()
@@ -357,6 +372,9 @@ func (self *harnessSessionLease) renew() error {
 	defer cancel()
 	next, err := self.vault.write(operation, self.claim, version, self.claims.settings)
 	if err != nil {
+		if version == 0 {
+			self.firstClaimFailed(start, err)
+		}
 		return err
 	}
 	if !self.install(start, next) {

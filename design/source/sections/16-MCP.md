@@ -81,8 +81,8 @@ evs_history(repo, path, cursor?) -> versions   evs_read(repo, path or hit, versi
 evs_find(query?, pattern?, path?, limit?, everywhere?) -> files, each with why it matched (DESIGN-COMPUTE.md §39.12)
 evs_rg(args) -> text, exit_code, stop?, untrusted?
                  args is one list of rg argument strings. The tool passes them directly, without a shell.
-evs_write(repo, path, content, base_version, message, versioning?) -> version
-evs_delete(repo, path, base_version)
+evs_write(repo, path, content, base_version, base_push_id?, message, versioning?) -> version
+evs_delete(repo, path, base_version, base_push_id?)
                  a file-mode ref lands by path-level CAS; on a git-mode ref the daemon commits through its local
                  tier (§11.11) on the current tip, rebuilt on a newer tip (up to 3 tries) while the path is
                  unchanged since base_version (owner decision 141); a daemon with no local tier answers
@@ -95,7 +95,11 @@ evs_delete(repo, path, base_version)
                  the drop (EVS_DROPPED), and a pending one reads with a warning; evs_read reads a file only
                  up to Mcp.ResourceByteCount (16 MiB), and the Harness's only up to 256 KiB, the most its
                  result returns (DESIGN-COMPUTE.md §7.5), each refusing a larger file by its sealed size,
-                 unread (owner decision 815)
+                 unread (owner decision 815); evs_read and evs_history give a version's push_id, and evs_write or
+                 evs_delete may name it as base_push_id beside base_version, here and in the Harness's tools of these
+                 names: where another push's version stands at that number, as after an import (§11.13.1's older row),
+                 the call is a conflict with nothing written, a git-mode commit and an approved agent-config write
+                 too, and one that names none is held by the number
 evs_drop_preview(repo, path, follow?) -> versions, frees_bytes, shared_bytes, inline_bytes, young, list_match,
                  preview_id: §11.13's server dry run for an admin-scoped sidecar, on Community its store's
                  holder's, which evs_drop_previews_per_day does not bind (§11.13.1, D-QUOTA-16; owner decision
