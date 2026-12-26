@@ -478,6 +478,37 @@ func TestEvsCacheShowsWhatADropItsMirrorSawTakenBackListed(t *testing.T) {
 	runtime.KeepAlive(test.device)
 }
 
+// The same where a merge moved the ref past both: the mirror places the DROP and its cancel by the EvsMoved above them,
+// though this store admits their signer no more.
+func TestEvsCacheShowsWhatAMovedDropTakenBackListed(t *testing.T) {
+	world := newEvsTestDroppedWorld(t)
+	draft := evsTestContent("draft", 300*1024)
+	world.push(&evsTestChange{path: "a.txt", content: draft, segment: true})
+	test := newEvsCacheDestroyedTest(t, world, nil)
+	client := test.reader.client
+	// a minute after the world's pushes
+	test.reader.clock.advance(time.Date(2026, time.January, 1, 0, 1, 0, 0, time.UTC).Sub(test.reader.clock.Now()))
+	test.expect(client, "a.txt", draft)
+	windowMs := DefaultEvsFormatSettings().DropWindowMs()
+	version, dropId := world.dropAfter("a.txt", "what stays", windowMs)
+	world.cancelDrop(dropId, version)
+	headVersion, _ := world.head()
+	admin := evsMovedTestAdmin(world)
+	evsMovedTestUnadmit(world)
+	evsMovedTestAccept(t, world, admin, test.reader, headVersion)
+	mirror, err := NewEvsMirror(client, world.repoId, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result, err := mirror.Sync(t.Context()); err != nil || result.MissingCount != 0 {
+		t.Fatalf("the mirror's sync of the moved history: %+v, %v", result, err)
+	}
+	test.goAway()
+	test.reader.clock.advance(time.Duration(windowMs) * time.Millisecond)
+	test.expect(client, "a.txt", draft)
+	runtime.KeepAlive(test.device)
+}
+
 // A device that was gone for longer than its catch-up budget is sent no statement of the DROP: it asks the repo's drop
 // table, and what the DROP lists goes.
 func TestEvsCacheAsksForTheDropsOfAGap(t *testing.T) {

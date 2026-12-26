@@ -12,6 +12,7 @@ import (
 	"errors"
 	"io"
 	"maps"
+	"os/exec"
 	"slices"
 	"strings"
 	"testing"
@@ -33,13 +34,15 @@ type templateFixture struct {
 	files        map[string]string
 	onChanges    func()
 	// What each next opening of the workspace answers first.
-	refuse   []error
-	opens    int
-	checks   int
-	tamper   bool
-	repin    bool
-	broken   bool
-	extra    bool
+	refuse []error
+	opens  int
+	checks int
+	tamper bool
+	repin  bool
+	broken bool
+	extra  bool
+	// the command its checks need and the runner lacks
+	missing  string
 	delivery *sidecar.ProgramTemplateDelivery
 	// hears each opening's context, which holds the claim of an install the enclave does
 	opened func(ctx context.Context)
@@ -116,6 +119,9 @@ func (self *templateFixture) Check(ctx context.Context, check sidecar.ProgramTem
 	self.checks++
 	if environment["DO_NOT_TRACK"] != "1" || environment["GOTELEMETRY"] != "off" || verified != sha256.Sum256([]byte(check.Tool+" "+check.Version)) {
 		return nil, 1, sidecar.ErrProgramInvalid
+	}
+	if self.missing != "" {
+		return nil, 0, &exec.Error{Name: self.missing, Err: exec.ErrNotFound}
 	}
 	if self.broken {
 		return nil, 1, nil
@@ -309,6 +315,11 @@ func TestProgramTemplateEnclaveRefusals(t *testing.T) {
 		t.Fatal("broken output", err)
 	}
 	host.broken = false
+	host.missing = "uv"
+	if _, err := standing.InstallTemplate(t.Context(), request, true); err == nil || !strings.Contains(err.Error(), " can't run: uv isn't installed in "+preview.Runner) || host.delivery != nil {
+		t.Fatal("a runner without the checks' command", err)
+	}
+	host.missing = ""
 	host.extra = true
 	result, err := standing.InstallTemplate(t.Context(), request, true)
 	if err != nil || !result.Parked || host.delivery.Draft || !host.delivery.Parked {

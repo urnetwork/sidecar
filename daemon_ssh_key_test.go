@@ -391,6 +391,15 @@ func TestSshKeyActsAnswerOnceThisDevicesLogHoldsThem(t *testing.T) {
 	}); len(keys) != 0 {
 		t.Fatalf("the keys after the removal: %+v", keys)
 	}
+	// a presence key's registration too, since the person's next act needs the device to know of the key
+	var presenceKey *SidecarPresenceKey
+	keysAfter("a presence key's registration", func() (err error) {
+		presenceKey, err = device.RegisterPresenceKey(ctx, newTestPresenceProvider(t, bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256), SidecarActConfirmed, nil)
+		return err
+	})
+	if live := client.State().LiveKeys(net.sponsorDevice.sidecarId); len(live) != 1 || !bytes.Equal(live[0].GetKeyId(), presenceKey.KeyId) {
+		t.Fatalf("the presence keys after the registration of %x: %+v", presenceKey.KeyId, live)
+	}
 
 	// a store out of reach: the act landed, and answers within its bound
 	device.settings.ActFollowTimeout = time.Millisecond

@@ -677,6 +677,56 @@ func TestDirectoryMaintainReposGoesPastARepoItCannotWrite(t *testing.T) {
 	}
 }
 
+// A record writer that refuses the announcement of one repo, as evs refuses one file's push.
+type testDirectoryRefusingWriter struct {
+	sidecar.RecordWriter
+	refused sidecar.Id
+	err     error
+}
+
+func (self *testDirectoryRefusingWriter) Append(draft *sidecar.RecordDraft) ([]*sidecar.RecordEntryRef, error) {
+	if item, ok := draft.Body.(*protocol.Announcement); ok && sidecar.Id(item.GetWhere().GetRepoId()) == self.refused {
+		return nil, self.err
+	}
+	return self.RecordWriter.Append(draft)
+}
+
+// The same past a repo whose write is refused, which is no fault of the item itself.
+func TestDirectoryMaintainReposGoesPastARefusedAppend(t *testing.T) {
+	world := newTestDirectoryWorld(t, nil)
+	writer := world.memberWriter(sidecar.NewId())
+	world.publish()
+	repos := map[sidecar.Id]bool{}
+	for range 4 {
+		repos[world.createRepo(protocol.RepoKind_REPO_KIND_GENERAL, nil, writer)] = true
+	}
+	world.directoryFixture.Repos[world.directoryId].Admins[0].At = world.directoryAuth.Tip().Pin().GetVersion() + 1
+	world.publish()
+	refusing := &testDirectoryRefusingWriter{err: errors.New("the push was refused")}
+	// the first in the state's own order, so every other comes after it
+	for _, repo := range world.directoryAuth.Tip().Repos() {
+		if repos[repo.RepoId] {
+			refusing.refused = repo.RepoId
+			break
+		}
+	}
+	device := world.deviceWith(writer, nil)
+	refusing.RecordWriter = device.record.Writer()
+	device.testDirectoryReader = world.clientWith(writer.sidecarId, refusing, false, &testDirectoryClientOptions{sign: writer.sign})
+	device.mustSync(t)
+	writes, err := device.client.MaintainRepos(t.Context())
+	if !errors.Is(err, refusing.err) {
+		t.Fatalf("the refused write: %v", err)
+	}
+	written := map[sidecar.Id]bool{}
+	for _, write := range writes {
+		written[sidecar.Id(write.Item.GetWhere().GetRepoId())] = true
+	}
+	if len(writes) != len(repos)-1 || len(written) != len(writes) || written[refusing.refused] {
+		t.Fatalf("%d of %d other repos announced", len(writes), len(repos)-1)
+	}
+}
+
 // A directory a person filed after the Team deleted another announces no repo that stood before it on a device's own
 // word: the marker that kept one private went with the deleted directory, and nothing says which had one. A person's own
 // announcement shows it.

@@ -123,7 +123,7 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 					PairLineCount:              5,
 					ExactMinByteCount:          8,
 					ExactVariableSuffixes:      []string{"_TOKEN", "_KEY", "_SECRET", "_PASSWORD"},
-					KeepNewValuesUntilAnswered: false,
+					KeepNewValuesUntilAnswered: true,
 					HistoryPageCount:           64,
 					HistorySyncTimeout:         10 * time.Second,
 					ShareVersionCount:          256,
@@ -183,6 +183,12 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 				// §36.14: the wait for a session's open threads at its start, and the most of them
 				HookContextTimeout:   8 * time.Second,
 				HookContextByteCount: 10000,
+				// §16.7: the note a hook leaves of an event no daemon took, and how many wait for one
+				HookNoteTimeout:      100 * time.Millisecond,
+				HookNoteCount:        256,
+				HookNoteSessionCount: 16,
+				HookNoteByteCount:    4 * 1024,
+				HookNoteKeepTimeout:  30 * 24 * time.Hour,
 				// §16.6's taint row: 60 s either side of a call, and a config check every 5 min
 				HookLapseTimeout:    60 * time.Second,
 				ConfigCheckInterval: 5 * time.Minute,

@@ -1078,6 +1078,13 @@ func TestSharedWriteRefusesACredential(t *testing.T) {
 	if len(repo.writes) != 0 || len(repo.atTips) != 0 {
 		t.Errorf("a refused write reached the repo: %d writes, %d commits", len(repo.writes), len(repo.atTips))
 	}
+	// one the person chose to keep is theirs to share: the network's own scan decides, which reads their list
+	env.tools.keepValue(token)
+	if response := env.callTool(conn, "2025-11-25", "evs_write", map[string]any{
+		"repo": env.general.String(), "path": "notes.md", "base_version": 0, "content": "push with " + token, "message": "for " + token,
+	}); response.Error != nil {
+		t.Errorf("a write of a kept value: %+v", response.Error)
+	}
 }
 
 // A git-mode ref's write rebuilds on a newer tip inside EvsRepo.WriteAtTip, up to the evs settings' tries, three by

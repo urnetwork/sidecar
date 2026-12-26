@@ -37,6 +37,16 @@
 // (cluster_limit.go): QuotaRefusesAtLimit classifies a push alone, and ChargeClosureAtClusterLimit and
 // ChargeClosureRecordsOn hold its closure uploads and records to the closure bounds as at the limit.
 //
+// TakesWritesFor says for how long at least the store has refused a network nothing for its plan, which a fresh read's
+// answer tells the network's own devices (EvsReadFrame.takes_writes_ms; QD-2094). It is never longer than is sure:
+//
+//   - While the list names the network it is zero, and it counts from the read that first left it out.
+//   - Another host may still refuse by the list before, so OverLimitSpread comes off. A gate that reads the list at every
+//     check judges its store alone, and nothing comes off.
+//   - A host that starts knows of nothing before its first list, and counts from there. So a restart is a break too, but
+//     one that ends: it can make a wait for a session begin anew, and never for good.
+//   - Before a first list it is unknown. While api gives no list it goes by the last one, as every refusal here does.
+//
 // Below the limit and not spent, closure uploads and records are ordinary payload, counted nowhere here.
 // Storage quotas are soft (owner decisions 2, 10): until the first list is read, and while reads fail, the
 // last list stands, none at first, so a gate that cannot read errs toward accepting, as CountRate fails open
@@ -47,6 +57,8 @@ package evsservice
 import (
 	"context"
 	"errors"
+	"iter"
+	"maps"
 	"sync"
 	"time"
 
@@ -70,15 +82,25 @@ type QuotaGateSettings struct {
 	OverLimitTimeout time.Duration
 	// Reads the in-process quota at each decision so a changed local cap takes effect immediately.
 	OverLimitEveryCheck bool
+	// How much later than this host another host of the store may still refuse a network that the list no longer names:
+	// 30 s, which holds two of its rereads where one failed (22 s) and what api's own caches keep of a plan (5 s).
+	OverLimitSpread time.Duration
+	// How long a network that left the list is remembered by itself, 1 h. One that left earlier counts as a break of every
+	// network's writes, so what is remembered stays small and no answer is longer than is sure.
+	OverLimitLeftDuration time.Duration
+	// Times the rereads and what TakesWritesFor counts. nil takes the host's.
+	Clock sidecar.Clock
 	// A spent network's reads (quota_read_gate.go). nil takes the defaults.
 	Read *QuotaReadSettings
 }
 
 func DefaultQuotaGateSettings() *QuotaGateSettings {
 	return &QuotaGateSettings{
-		OverLimitInterval: 5 * time.Second,
-		OverLimitTimeout:  4 * time.Second,
-		Read:              DefaultQuotaReadSettings(),
+		OverLimitInterval:     5 * time.Second,
+		OverLimitTimeout:      4 * time.Second,
+		OverLimitSpread:       30 * time.Second,
+		OverLimitLeftDuration: time.Hour,
+		Read:                  DefaultQuotaReadSettings(),
 	}
 }
 
@@ -134,6 +156,9 @@ type QuotaGate struct {
 	stateLock sync.Mutex
 	overLimit *sidecar.QuotaOverLimit
 	readTime  time.Time
+	// when each network that was on the list had left it, and since when no other was refused, zero while that is unknown
+	networkIdLeftTimes map[connect.Id]time.Time
+	takesWritesSince   time.Time
 }
 
 // The gate over host.Quota, its first read started at once. settings may be nil for the defaults. Close ends
@@ -158,15 +183,24 @@ func newQuotaGate(ctx context.Context, host *sidecar.ServiceHost, settings *Quot
 		return nil, errors.New("the quota gate needs ServiceHost.Quota")
 	}
 	cancelCtx, cancel := context.WithCancel(ctx)
-	clock := host.ClockOrReal()
-	return &QuotaGate{
-		ctx:      cancelCtx,
-		cancel:   cancel,
-		settings: settings,
-		clock:    clock,
-		quota:    host.Quota,
-		reads:    newQuotaReadGate(clock, host.Quota, settings.Read),
-	}, nil
+	clock := settings.Clock
+	if clock == nil {
+		clock = host.ClockOrReal()
+	}
+	self := &QuotaGate{
+		ctx:                cancelCtx,
+		cancel:             cancel,
+		settings:           settings,
+		clock:              clock,
+		quota:              host.Quota,
+		reads:              newQuotaReadGate(clock, host.Quota, settings.Read),
+		networkIdLeftTimes: map[connect.Id]time.Time{},
+	}
+	if settings.OverLimitEveryCheck {
+		// every refusal of the store is this gate's, and it has made none
+		self.takesWritesSince = clock.Now()
+	}
+	return self, nil
 }
 
 // Ends the rereads. The last list stands.
@@ -206,11 +240,62 @@ func (self *QuotaGate) refresh(ctx context.Context) {
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
+		self.noteLeftWithLock(overLimit, readTime)
 		self.overLimit = overLimit
 		self.readTime = readTime
 	}()
 	// Update the limits of the spent networks reading here under the same bound.
 	self.reads.refresh(readCtx, overLimit)
+}
+
+// Notes which networks of the last list the next one, read at readTime, no longer refuses.
+func (self *QuotaGate) noteLeftWithLock(next *sidecar.QuotaOverLimit, readTime time.Time) {
+	if self.takesWritesSince.IsZero() {
+		self.takesWritesSince = readTime
+	}
+	if last := self.overLimit; last != nil {
+		for _, networkIds := range []iter.Seq[connect.Id]{
+			maps.Keys(last.StorageNetworkIdRefusals), maps.Keys(last.GraceNetworks), maps.Keys(last.SpentNetworkIdRefusals),
+		} {
+			for networkId := range networkIds {
+				if quotaRefusalForNetwork(next, networkId) == nil {
+					self.networkIdLeftTimes[networkId] = readTime
+				}
+			}
+		}
+	}
+	for networkId, leftTime := range self.networkIdLeftTimes {
+		if self.settings.OverLimitLeftDuration < readTime.Sub(leftTime) {
+			delete(self.networkIdLeftTimes, networkId)
+			if self.takesWritesSince.Before(leftTime) {
+				self.takesWritesSince = leftTime
+			}
+		}
+	}
+}
+
+// For how long at least the store has refused the network no write for its plan, zero while it does. false while that is
+// unknown. See the file header.
+func (self *QuotaGate) TakesWritesFor(networkId connect.Id) (time.Duration, bool) {
+	if self.settings.OverLimitEveryCheck {
+		self.refresh(self.ctx)
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.takesWritesSince.IsZero() {
+		return 0, false
+	}
+	if quotaRefusalForNetwork(self.overLimit, networkId) != nil {
+		return 0, true
+	}
+	since := self.takesWritesSince
+	if leftTime := self.networkIdLeftTimes[networkId]; since.Before(leftTime) {
+		since = leftTime
+	}
+	if !self.settings.OverLimitEveryCheck {
+		since = since.Add(self.settings.OverLimitSpread)
+	}
+	return max(0, self.clock.Now().Sub(since)), true
 }
 
 // The refusal the list holds for the network, in the order storage, grace, spent; nil while it is under the

@@ -2548,7 +2548,7 @@ func TestTeePathRechecksAnonymousAtSend(t *testing.T) {
 
 // The broker relayed an answer and gave no charge: the usage says so, since a cost of nothing would read as a free call.
 func TestInferTeeUsageSaysItsChargeHasNotCome(t *testing.T) {
-	path := &inferTeePath{log: NewNoopLogger()}
+	path := &inferTeePath{log: NewNoopLogger(), supportLog: SupportLogOrNone(nil)}
 	sealed := &InferUsage{InputTokens: 12, OutputTokens: 3, ChargeNanoUsd: 7}
 	for _, sample := range []struct {
 		charge  func() *inferTeeCharge

@@ -158,6 +158,9 @@ type StorageHolderLinkArgs struct {
 	Holder  *StorageHolder
 	// A test's or a host's own dial of the holder, in place of Sidecar's.
 	Dial StorageHolderDial
+	// Called as the holder answered a dial, once the link is online and before the dial's caller has its stream. nil for
+	// none.
+	Answered func()
 	// How long a dial waits for its listener's ACCEPT; 0 is SidecarSocketSettings.DialAcceptTimeout.
 	AcceptTimeout time.Duration
 	// HolderRetryInterval, HolderRetryMaxInterval, HolderWaitWindow, Device.ListenRetryInterval, StreamCount and
@@ -170,6 +173,7 @@ type StorageHolderLinkArgs struct {
 // A device's link to its holder: see the file header.
 type StorageHolderLink struct {
 	dial     StorageHolderDial
+	answered func()
 	settings *SidecarStorageSettings
 	clock    Clock
 
@@ -238,6 +242,7 @@ func NewStorageHolderLink(args *StorageHolderLinkArgs) (*StorageHolderLink, erro
 	ctx, cancel := context.WithCancel(context.Background())
 	self := &StorageHolderLink{
 		dial:     dial,
+		answered: args.Answered,
 		settings: settings,
 		clock:    clockOrReal(args.Clock),
 		ctx:      ctx,
@@ -282,6 +287,9 @@ func (self *StorageHolderLink) dialOnce(ctx context.Context, kind protocol.Store
 		switch {
 		case err == nil:
 			self.noteAnswer()
+			if self.answered != nil {
+				self.answered()
+			}
 			return conn, nil
 		case !storageHolderAway(err):
 			return nil, err
@@ -371,21 +379,22 @@ func (self *StorageHolderLink) Await() {
 }
 
 // The holder spoke on its verified session: answer for an answer to something this device sent, else a word of its own.
-// Whether to redial at once, which the caller does. An offline link that hears its holder has no reason to sit out waits
-// that grew while the holder said nothing, so the first word begins the short schedule and the long one anew as well. The
-// words that follow within twice HolderRetryInterval bring a redial only once the short schedule's wait since the last has
-// passed, 1 s doubling to HolderRetryInterval, and one that comes sooner brings the armed redial forward to that time. The
-// schedules begin anew once for each time the holder was reached, and else once a HolderRetryMaxInterval, for a holder that
-// goes on speaking and serves no store. An answer while this link dials is that dial's own Hello, whose end says more.
-func (self *StorageHolderLink) heard(answer bool) bool {
+// Whether to redial at once, which the caller does, and whether the word began the schedules anew. An offline link that
+// hears its holder has no reason to sit out waits that grew while the holder said nothing, so the first word begins the
+// short schedule and the long one anew as well. The words that follow within twice HolderRetryInterval bring a redial only
+// once the short schedule's wait since the last has passed, 1 s doubling to HolderRetryInterval, and one that comes sooner
+// brings the armed redial forward to that time. The schedules begin anew once for each time the holder was reached, and
+// else once a HolderRetryMaxInterval, for a holder that goes on speaking and serves no store. An answer while this link
+// dials is that dial's own Hello, whose end says more.
+func (self *StorageHolderLink) heard(answer bool) (redials bool, anew bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.ctx.Err() != nil || answer && 0 < self.dialingCount {
-		return false
+		return false, false
 	}
 	if !self.offline {
 		self.words += 1
-		return false
+		return false, false
 	}
 	now := self.clock.Now()
 	first := self.heardAt.IsZero() || 2*self.settings.HolderRetryInterval <= now.Sub(self.heardAt)
@@ -396,12 +405,13 @@ func (self *StorageHolderLink) heard(answer bool) bool {
 		if !self.redialing && due.Before(self.redialAt) {
 			self.armRedialAfterWithLock(due.Sub(now))
 		}
-		return false
+		return false, false
 	}
 	self.heardAt = now
 	self.heardInterval = self.shortIntervalWithLock(self.heardInterval)
-	if first && (self.heardAnewAt.IsZero() || self.heardAnewAnswers != self.answers ||
-		self.settings.HolderRetryMaxInterval <= now.Sub(self.heardAnewAt)) {
+	anew = first && (self.heardAnewAt.IsZero() || self.heardAnewAnswers != self.answers ||
+		self.settings.HolderRetryMaxInterval <= now.Sub(self.heardAnewAt))
+	if anew {
 		self.heardAnewAt = now
 		self.heardAnewAnswers = self.answers
 		self.interval = self.settings.HolderRetryInterval
@@ -411,7 +421,7 @@ func (self *StorageHolderLink) heard(answer bool) bool {
 			self.armRedialWithLock()
 		}
 	}
-	return true
+	return true, anew
 }
 
 // The short schedule's wait after last, 0 for its first. Called with stateLock held.

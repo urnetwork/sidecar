@@ -209,6 +209,47 @@ func TestMigratePriorWitnessKeepsTheLegacyRecoveryMarker(t *testing.T) {
 	}
 }
 
+// A log's state that names its config writers, none of them left.
+type priorWitnessTestView struct {
+	*sidecartest.FakeGkmAuthView
+	repo *protocol.AclRepo
+}
+
+func (self *priorWitnessTestView) Repo(repoId sidecar.Id) *protocol.AclRepo { return self.repo }
+
+func (self *priorWitnessTestView) IsConfigWriter(sidecarId sidecar.Id) bool { return false }
+
+func (self *priorWitnessTestView) Acl() (*sidecar.AclState, error) {
+	return nil, errors.New("no roles in this state")
+}
+
+// The device that recovered a Team's record into the store it leaves is no admin of it any more, as its person's role ended.
+// What it signed of the record's past is still taken along, until its own row in the record is removed.
+func TestMigratePriorWitnessOutlivesItsSignersRole(t *testing.T) {
+	check := newCheckFixture(t)
+	engine := &EvsEngine{settings: DefaultEvsSettings()}
+	chain := sidecar.EvsChainStart(check.repoId, check.refId)
+	raw, err := sidecar.SignEvsReseed(checkTestSign(check.otherKey, check.otherId), check.repoId, check.refId, 1, chain, []byte("earlier recovery"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := &protocol.AclRepoAdminRow{SidecarId: check.otherId.Bytes(), Signer: check.otherId.Bytes(), At: 1}
+	view := &priorWitnessTestView{FakeGkmAuthView: check.auth, repo: &protocol.AclRepo{
+		RepoId: check.repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_TEAM_RECORD, Admins: []*protocol.AclRepoAdminRow{row},
+	}}
+	if sidecar.EvsRepoAdminIn(view, check.repoId, check.otherId) {
+		t.Fatal("the device administers the record past its person's role")
+	}
+	witness, err := engine.migrationPriorWitness(view, check.repoId, nil, raw)
+	if err != nil || witness.refId != check.refId || witness.version != 1 || !bytes.Equal(witness.signed, raw) {
+		t.Fatalf("the witness of a device whose person's role ended: %+v, %v", witness, err)
+	}
+	row.RemovedAt = 9
+	if _, err := engine.migrationPriorWitness(view, check.repoId, nil, raw); !errors.Is(err, sidecar.ErrEvsStatementRefused) {
+		t.Fatalf("the witness of a device whose row was removed: %v", err)
+	}
+}
+
 func (self *mergeArrivalFixture) bindWhole(path string, floor uint64) {
 	self.t.Helper()
 	response := self.call(self.token, http.MethodPost, self.wholeOpenPath(path, floor), &protocol.EvsMigrateRequest{})

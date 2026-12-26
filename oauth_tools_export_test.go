@@ -329,6 +329,20 @@ func (self *ServiceWorldForTest) NewComponent(entries ServiceEffectEntries) *Ser
 	return component
 }
 
+// Has the policy's read of this number, counted from now, meet a statement that has just moved the head, whose policy is
+// installed by the read after it. Tells how many reads there were.
+func (self *ServiceWorldForTest) MovePolicyAtRead(unread int) func() int {
+	policy, reads := self.Component.policy, 0
+	self.Component.policyInstalling = func() bool { return false }
+	self.Component.policy = func() (*ComputePolicyView, error) {
+		if reads += 1; reads == unread {
+			return nil, ErrComputePolicyUnread
+		}
+		return policy()
+	}
+	return func() int { return reads }
+}
+
 // A new run of the world's agent, untainted and unmarked, which the world's calls are made in from now on.
 func (self *ServiceWorldForTest) NewRun() {
 	self.run = newHarnessTestRun(self.t, self.runs, &HarnessRunArgs{AgentId: self.agentId, Gate: self.Gate, Approvals: self.approvals, Emit: self.emitter.emit})

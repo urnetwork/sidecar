@@ -62,6 +62,7 @@ func TestProgramTemplateGuardHoldsEverySetting(t *testing.T) {
 		".ruff.toml": "Ruff", "tools/pyrightconfig.json": "basedpyright", ".importlinter": "import-linter", ".rustfmt.toml": "rustfmt", ".cargo/config.toml": "Cargo", "engine/.cargo/config": "Cargo", ".cargo/mutants.toml": "cargo-mutants",
 		"rust-toolchain.toml": "Cargo", "app/build.gradle.kts": "detekt", "gradle/libs.versions.toml": "Gradle", "Package.swift": "Swift", ".editorconfig": "ktlint", "staticcheck.conf": "staticcheck", "mise.toml": "mise",
 		".biome.json": "Biome", "web/.biome.jsonc": "Biome", ".stryker.config.json": "StrykerJS", ".swift-version": "SwiftFormat", "mise.local.toml": "mise", ".gitignore": "Prettier", "web/.gitignore": "Black", ".ignore": "Ruff",
+		".pytest.ini": "pytest", "api/.pytest.toml": "pytest", "setup.cfg": "pytest",
 	} {
 		names[name] = tool
 	}

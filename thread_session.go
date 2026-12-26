@@ -67,7 +67,13 @@ func (self *Harness) SessionThreads(ctx context.Context, source ThreadSource, wh
 		if len(result) >= settings.ListMaxCount {
 			break
 		}
-		result = append(result, harnessThreadLine(v, now, t.State == ThreadStateDropped))
+		line := harnessThreadLine(v, now, t.State == ThreadStateDropped)
+		if vault, ok := store.(*ThreadStore); ok {
+			if line, err = vault.toolLine(line); err != nil {
+				return nil, err
+			}
+		}
+		result = append(result, line)
 	}
 	return result, nil
 }

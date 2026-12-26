@@ -107,3 +107,25 @@ func TestEvsQueueRemovalGoesPastAChangeWaitingForRoom(t *testing.T) {
 	}
 	writer.requireCommittedOnceInOrder(t, removalId, waitingId, ownRemovalId)
 }
+
+// The same where the store moved whole to another holder while both waited: the removal still goes ahead there.
+func TestEvsQueueRemovalGoesPastInAStoreThatMovedWhole(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	client := writer.test.client
+	writer.commit(t, "full/old.txt", []byte("large and old"))
+	writer.holder.goAway()
+	waitingId := writer.queue(t, "full/new.txt", []byte("waits for room"), 1, nil)
+	removalId := writer.queue(t, "full/old.txt", nil, 2, nil)
+	writer.holder.holderId = evsTestId("the next holder")
+	writer.hold(t)
+	writer.holder.comeBack()
+	writer.refuseForRoom("store_cap", 1)
+	if err := client.DeliverQueue(t.Context()); !IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_LIMIT) {
+		t.Fatalf("the round at the cap: %v", err)
+	}
+	writer.requireCommitted(t, removalId)
+	if err := client.DeliverQueue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	writer.requireCommittedOnceInOrder(t, removalId, waitingId)
+}

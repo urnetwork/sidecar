@@ -520,6 +520,16 @@ func TestUrProgramShowsPlanGraph(t *testing.T) {
 	}
 }
 
+// The list says of an import that its repository was removed, which nothing else in its row does.
+func TestUrProgramListSaysWhatIsRemoved(t *testing.T) {
+	for _, removed := range []bool{false, true} {
+		text := urProgramRowText(&sidecar.ProgramListRow{Name: "digest", Kind: sidecar.ProgramKindImport, Removed: removed})
+		if strings.Contains(text, "  removed") != removed {
+			t.Errorf("an import that is removed %t reads %q", removed, text)
+		}
+	}
+}
+
 // The list says of a scheduled program when it runs next, and what came of its last run where that didn't run to its end
 // (DESIGN-COMPUTE §29.10).
 func TestUrProgramListSaysWhatTheLastRunCameTo(t *testing.T) {

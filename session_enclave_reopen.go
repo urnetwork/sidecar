@@ -8,9 +8,9 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"maps"
 	"slices"
 	"sync"
-	"time"
 )
 
 // One active measured service, enrollment, store and verified generation.
@@ -30,7 +30,6 @@ type sessionEnclaveTransfer struct {
 	card         enclaveCardTransfer
 	claimVersion uint64
 	heldVersion  uint64
-	term         time.Duration
 	lease        *harnessSessionLease
 	tip          Id
 	model        string
@@ -108,10 +107,35 @@ func (self *sessionEnclaveSuccessor) candidate(ctx context.Context, id Id, trans
 		return nil
 	}
 	return &sessionEnclaveTransfer{host: self, held: held, card: card, claimVersion: version,
-		heldVersion: heldVersion, term: time.Duration(claim.DurationMillis) * time.Millisecond}
+		heldVersion: heldVersion}
 }
 
-// Wait once for the longest candidate term, outside daemon readiness.
+// Waits until none of these sessions' claims, each at the version given, can still be its holder's, or until ctx ends.
+// One wait is a term, and another follows only where the store was read-only during it, or may have been. A claim that
+// moved on, or that can't be read, is waited for no more, and is its taker's to judge.
+func (self *harnessSessionClaims) awaitLapse(ctx context.Context, vault *sessionClaimVault, runIdVersions map[Id]uint64) error {
+	held := maps.Clone(runIdVersions)
+	for 0 < len(held) {
+		runIds := slices.Collect(maps.Keys(held))
+		if err := self.startWaits(ctx, vault, runIds...); err != nil && ctx.Err() == nil {
+			vault.repo.Client().log.Warningf("[harness]the store did not take a write before a wait for a session's claim: %v", err)
+		}
+		select {
+		case <-self.clock.After(self.waitsLeft(runIds...)):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		for _, runId := range runIds {
+			if holder, version, err := self.observe(ctx, vault, runId); err != nil || holder == (Id{}) || version != held[runId] {
+				delete(held, runId)
+			}
+		}
+	}
+	return ctx.Err()
+}
+
+// Wait for the longest candidate term, outside daemon readiness, and on
+// only where the store was read-only meanwhile.
 // Each contender must still pass the ordinary elapsed-time observation
 // and the exact predecessor version CAS. No failed effect is retried.
 func (self *Harness) reopenEnclaveRuns(ctx context.Context, role harnessCrossingRole, agents *AgentsClient, transfers map[AgentName]enclaveCardTransfer) {
@@ -140,8 +164,7 @@ func (self *Harness) reopenEnclaveRuns(ctx context.Context, role harnessCrossing
 		return
 	}
 	var pending []*sessionEnclaveTransfer
-	var claimed []Id
-	var term time.Duration
+	claimed := map[Id]uint64{}
 	for _, child := range list.Entries {
 		if child == nil || child.Held || ctx.Err() != nil {
 			continue
@@ -155,23 +178,14 @@ func (self *Harness) reopenEnclaveRuns(ctx context.Context, role harnessCrossing
 				return
 			}
 			pending = append(pending, transfer)
-			claimed = append(claimed, id)
-			term = max(term, transfer.term)
+			claimed[id] = transfer.claimVersion
 		}
 	}
 	if len(pending) == 0 {
 		return
 	}
-	if err := self.sessionClaims.startWaits(ctx, vault, claimed...); err != nil && ctx.Err() == nil {
-		self.log.Warningf("[harness]the store did not take a write before the wait for a lost enclave's runs: %v", err)
-	}
-	wake := make(chan struct{})
-	stop := self.clock.AfterFunc(term, func() { close(wake) })
-	defer stop()
-	select {
-	case <-ctx.Done():
+	if err := self.sessionClaims.awaitLapse(ctx, vault, claimed); err != nil {
 		return
-	case <-wake:
 	}
 	for _, transfer := range pending {
 		if ctx.Err() != nil {

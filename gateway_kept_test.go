@@ -59,22 +59,33 @@ func (self *testGatewayFrontWorld) awaitIdle() {
 // KeptResponseLife more, and leaves the kept file to the next start.
 func TestGatewayFrontsEndTakesItsKeptWaits(t *testing.T) {
 	world := newTestGatewayFrontWorld(t, nil)
-	clock := &testGatewayStopClock{Clock: world.clock, life: world.fronts.settings.KeptResponseLife, stopped: make(chan struct{})}
-	world.fronts.clock = clock
+	watched := func() *testGatewayStopClock {
+		clock := &testGatewayStopClock{Clock: world.clock, life: world.fronts.settings.KeptResponseLife, stopped: make(chan struct{})}
+		world.fronts.clock = clock
+		return clock
+	}
+	restart := func(what string, clock *testGatewayStopClock) {
+		t.Helper()
+		world.restart(false)
+		select {
+		case <-clock.stopped:
+		case <-time.After(testGatewayWait):
+			t.Fatalf("the wait of the answer %s outlives its fronts", what)
+		}
+	}
+	clock := watched()
 	world.router.script(&testGatewayTurn{text: []string{"a whole answer"}, usage: &InferUsage{InputTokens: 9, OutputTokens: 4}})
 	key := map[string]string{"Idempotency-Key": "synthetic-operation-end"}
 	first := world.serveAs(context.Background(), world.caller, gatewayResponsesFront{}, testGatewayCodexBody(true), key)
 	world.awaitIdle()
-	world.restart(false)
-	select {
-	case <-clock.stopped:
-	case <-time.After(testGatewayWait):
-		t.Fatal("the kept answer's wait outlives its fronts")
-	}
+	restart("kept as it ended", clock)
+	clock = watched()
 	second := world.serveAs(context.Background(), world.caller, gatewayResponsesFront{}, testGatewayCodexBody(true), key)
 	if second.Body.String() != first.Body.String() {
 		t.Errorf("the next start answers otherwise:\n%s\n%s", first.Body.String(), second.Body.String())
 	}
+	// the next start's fronts read it back, and wait for its end anew
+	restart("read back", clock)
 }
 
 // A kept answer whose life ends while a start reads the files is dropped as any other: it neither stays in the table nor

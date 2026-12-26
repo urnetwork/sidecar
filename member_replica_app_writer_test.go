@@ -7,6 +7,7 @@ package sidecar
 import (
 	"errors"
 	"testing"
+	"testing/synctest"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -143,5 +144,25 @@ func TestMemberReplicaKeepsTheLogAsItsHostDoes(t *testing.T) {
 		if kept := replica.followerSettings(); kept.ConfigClient.RetainFullTail != retain || !kept.TrustFirstUse {
 			t.Fatalf("a host that keeps the whole log %t follows with %+v", retain, kept.ConfigClient)
 		}
+	}
+}
+
+// The replica an app's host opens follows the config with that same measure of the log.
+func TestMemberReplicaOpensItsFollowerByItsHostsLog(t *testing.T) {
+	for _, retain := range []bool{false, true} {
+		synctest.Test(t, func(t *testing.T) {
+			instance, enrollment := newTestEnrolledInstance(t)
+			policy := SidecarForegroundSettings{ForegroundOnly: true, InitiallyPaused: true}
+			local, _, _ := openForegroundTestInstance(t, instance, &enrollment.networkId, policy)
+			awaitSidecarStatus(t, local, atStatus(SidecarStateOffline, 1))
+			local.settings.RetainFullAuthLog = retain
+			replica, err := local.OpenMemberReplica(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if kept := replica.follower.settings.ConfigClient.RetainFullTail; kept != retain {
+				t.Errorf("a host that keeps the whole log %t follows with one that keeps it %t", retain, kept)
+			}
+		})
 	}
 }

@@ -10,6 +10,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"net/http"
 	"slices"
@@ -459,6 +460,81 @@ func TestStorageMoveLeavesAnEmptyVaultOut(t *testing.T) {
 	}
 	if have := propose(true, empty); !slices.Equal(have, []Id{empty.RepoId}) {
 		t.Errorf("a whole move names %v, not the store's empty vault", have)
+	}
+}
+
+// The device's own two uses of the rule: the join that takes an island into another store records no merge for an empty
+// vault alone, and the sign-out of the island's device shows no such vault as a loss. A repo beside it, and what the vault
+// holds, are in both.
+func TestAnIslandsEmptyVaultIsNoMergeAndNoLoss(t *testing.T) {
+	for _, row := range []struct {
+		name  string
+		notes bool
+		size  uint64
+	}{{name: "an empty vault"}, {name: "an empty vault beside notes", notes: true}, {name: "a vault in use", size: 64}} {
+		world := newStorageClashTest(t)
+		island := newStorageJoinTestNet(t, "joined network", "vault phone")
+		vaultId := testConfigId("the phone's vault")
+		island.mustPost(island.owner, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
+			Header: island.header(), RepoId: vaultId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_VAULT,
+		})
+		world.source.sizes[evsUrlId(vaultId)] = row.size
+		want := []Id{}
+		if row.size != 0 {
+			want = append(want, vaultId)
+		}
+		if row.notes {
+			notesId := island.createRepo("notes")
+			world.source.sizes[evsUrlId(notesId)] = 512
+			want = append(want, notesId)
+		}
+		device := newStorageJoinTestDevice(t, island.networkId, island.owner)
+		if err := device.sidecar.TrustFirstUse(storageJoinTestGenesis(island)); err != nil {
+			t.Fatal(err)
+		}
+		device.ownIsland(island)
+		device.pass()
+		device.sidecar.leg = &sidecarConnectLeg{sidecar: device.sidecar, components: []SidecarComponent{&EvsComponent{client: world.sourceClient}}}
+		engine := world.engine()
+		engine.enrollment = device.sidecar.migrationEnrollment()
+		device.sidecar.migrationEngine.value = engine
+		device.sidecar.ctx = t.Context()
+		driveOnline(t, device.sidecar, 1)
+		// the sign-out reads the network's repos from the follower of its config
+		client := &ConfigClient{position: NewMonitorValue(uint64(0))}
+		client.configLog.Store(island.log)
+		device.sidecar.authorities.authority = &ConfigAuthority{client: client}
+
+		review, err := device.sidecar.ReviewLogout()
+		if err != nil {
+			t.Fatalf("%s: %v", row.name, err)
+		}
+		lost := []Id{}
+		for _, repo := range review.OnlyCopies {
+			lost = append(lost, repo.RepoId)
+		}
+		if !slices.Equal(lost, want) {
+			t.Errorf("%s: a sign-out would lose %v, not %v", row.name, lost, want)
+		}
+
+		holderId := NewId()
+		destination := StorageStoreRef{Mode: StorageModeNetwork, HolderId: &holderId, GenesisSha256: bytes.Repeat([]byte{2}, sha256.Size)}
+		if err := device.sidecar.proposeIslandMerge(t.Context(), destination); err != nil {
+			t.Fatalf("%s: %v", row.name, err)
+		}
+		migrations, err := engine.List()
+		if err != nil {
+			t.Fatal(err)
+		}
+		merged := []Id{}
+		for _, migration := range migrations {
+			for _, repo := range migration.Repos {
+				merged = append(merged, repo.RepoId)
+			}
+		}
+		if len(migrations) != min(1, len(want)) || !slices.Equal(merged, want) {
+			t.Errorf("%s: %d merges of %v were recorded, not of %v", row.name, len(migrations), merged, want)
+		}
 	}
 }
 

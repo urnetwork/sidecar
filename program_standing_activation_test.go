@@ -354,7 +354,7 @@ func testStandingActivation(t *testing.T, mode standingActivationMode, setup sta
 	}
 	assertStandingActivation(t, requester, answers, world.vaultId, request, filed.ScheduleId, filed.ScheduleEntryId, program, grant)
 	if signed != nil {
-		signed.Check(t, ctx, requester, approvalId, request.Action.Bytes)
+		signed.Check(t, ctx, requester, answers, approvalId, request.Action.Bytes)
 		runBranch(signed, record, answers, filed.ScheduleId)
 	}
 }

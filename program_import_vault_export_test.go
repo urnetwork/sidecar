@@ -74,15 +74,20 @@ func newImportVaultOwner(t *testing.T, store *ProgramStore, rooms *importVaultRo
 	return owner
 }
 
-// BindImportFixture takes a Get's last step for the import ref names, on store's own device, and answers how many of its
-// looks began again. Until moves of them did, write is called and synced at the last check of each read of the person's
-// programs, so what the look goes by next is another record. This device has no receipt of the import, so a look whose
-// record stands still ends there.
-func BindImportFixture(t *testing.T, store *ProgramStore, ref *ProgramImportReference, moves int, write func()) (int, error) {
+// When another device's write reaches this one beside a read of the person's programs, which asks for their rights twice
+// once its own sync is over.
+const (
+	// As the read is checked, which crosses it.
+	importVaultCrossed = 1 + iota
+	// As the read is answered, so what comes next goes by another record.
+	importVaultMoved
+)
+
+// Calls write at that point of each read of the person's programs for which moves says so, and has this device sync it.
+// The caller calls the function it answers when it is done.
+func moveImportVault(t *testing.T, owner *programImportOwner, at int, moves func() bool, write func()) func() {
 	t.Helper()
-	owner, rereads := newImportVaultOwner(t, store, &importVaultRooms{}), 0
-	owner.settings.importReread = func(error) { rereads++ }
-	reader, writer := store.record.Reader(), store.record.writer
+	reader, writer := owner.store.record.Reader(), owner.store.record.writer
 	log := reader.readLog(owner.scope.vaultId)
 	readSync := func() uint64 {
 		reader.stateLock.Lock()
@@ -95,9 +100,7 @@ func BindImportFixture(t *testing.T, store *ProgramStore, ref *ProgramImportRefe
 		writer.authFunc = auth
 	}
 	_, _, auth := writer.binding()
-	defer bind(auth)
-	// A read asks for the person's rights twice once its sync is over: for what it read, then for what it answers.
-	synced, asks := readSync(), 2
+	synced, asks := readSync(), importVaultMoved
 	bind(func() RecordAuthView {
 		if !log.syncLock.TryLock() {
 			// the sync's own
@@ -107,7 +110,7 @@ func BindImportFixture(t *testing.T, store *ProgramStore, ref *ProgramImportRefe
 		if number := readSync(); number != synced {
 			synced, asks = number, 0
 		}
-		if asks++; asks == 2 && rereads < moves {
+		if asks++; asks == at && moves() {
 			write()
 			if err := reader.Sync(t.Context(), owner.scope.vaultId); err != nil {
 				t.Error(err)
@@ -116,8 +119,34 @@ func BindImportFixture(t *testing.T, store *ProgramStore, ref *ProgramImportRefe
 		}
 		return auth()
 	})
+	return func() { bind(auth) }
+}
+
+// BindImportFixture takes a Get's last step for the import ref names, on store's own device, and answers how many of its
+// looks began again. Until moves of them did, write moves the record under each. This device has no receipt of the
+// import, so a look whose record stands still ends there.
+func BindImportFixture(t *testing.T, store *ProgramStore, ref *ProgramImportReference, moves int, write func()) (int, error) {
+	t.Helper()
+	owner, rereads := newImportVaultOwner(t, store, &importVaultRooms{}), 0
+	owner.settings.importReread = func(error) { rereads++ }
+	defer moveImportVault(t, owner, importVaultMoved, func() bool { return rereads < moves }, write)()
 	err := owner.bindImportRuntime(t.Context(), ref)
 	return rereads, err
+}
+
+// CrossImportReadsFixture answers how many reads of the person's programs one act on their imports made, where write
+// crosses each read that crossed says, by its number from 1. The act is the page of what is installed, whose rows it
+// answers, or with a ref a Get's last step.
+func CrossImportReadsFixture(t *testing.T, store *ProgramStore, ref *ProgramImportReference, crossed func(read int) bool, write func()) (int, int, error) {
+	t.Helper()
+	owner, reads := newImportVaultOwner(t, store, &importVaultRooms{}), 0
+	defer moveImportVault(t, owner, importVaultCrossed, func() bool { reads++; return crossed(reads) }, write)()
+	if ref != nil {
+		err := owner.bindImportRuntime(t.Context(), ref)
+		return 0, reads, err
+	}
+	rows, err := owner.settings.InstalledPacks(t.Context(), "")
+	return len(rows), reads, err
 }
 
 // CheckImportRecoveryFixture takes up what was left on store's own device, where one room's record does not read.

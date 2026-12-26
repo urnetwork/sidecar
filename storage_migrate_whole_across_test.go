@@ -11,6 +11,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"maps"
 	"net/http"
 	"slices"
 	"testing"
@@ -50,6 +51,79 @@ func (self *storageAcrossTestNet) designate(device testConfigDevice, from testCo
 func (self *storageAcrossTestNet) store(device testConfigDevice) StorageStoreRef {
 	holderId := device.sidecarId
 	return StorageStoreRef{Mode: StorageModeNetwork, HolderId: &holderId, GenesisSha256: storageJoinTestGenesis(self.net)}
+}
+
+// The device that takes the network's store over listens for the others as the store's log becomes its own. Each pass since
+// the empty store opened found no log that names this device, so the next is as far off as HolderRetryInterval by then, and
+// no other device finds the store before it. No clock moves here: the pass that listens comes of the wake alone.
+func TestTheStoresNextHolderListensAsItsLogArrives(t *testing.T) {
+	ctx := t.Context()
+	net := newStorageJoinTestNet(t, "moving network", "designating device")
+	signer := newTestSocketSigner("listener")
+	across := &storageAcrossTestNet{
+		net: net, holder: net.device("holder", net.ownerMemberId),
+		next: testConfigDevice{sidecarId: signer.sidecarId, memberId: net.ownerMemberId, key: signer.privateKey},
+	}
+	net.admitDevice(net.owner, across.holder, 0)
+	net.admitDevice(net.owner, across.next, 0)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(across.holder))
+	across.designate(across.next, across.holder)
+
+	device := newStorageJoinTestDevice(t, net.networkId, across.next)
+	sidecar := device.sidecar
+	socket := newTestListenFixtureIn(t, net.networkId)
+	sidecar.setIdentity(nil, socket.generation.identity)
+	component := newTestStorageComponent(t, sidecar, false)
+	sidecar.leg = &sidecarConnectLeg{sidecar: sidecar, components: []SidecarComponent{component, socket.component}}
+	sidecar.setStorageHolderSource(func() (*Id, string, bool) { return &across.next.sidecarId, "", true })
+	component.Opened(&SidecarStoreEnv{NetworkId: net.networkId})
+	service := component.Service()
+	if service == nil {
+		t.Fatal("the network service did not open")
+	}
+	gate := &storageAuthTestStates{}
+	gate.install(t, net.log.State())
+	var source AclContractStateSource = gate
+	service.states.source.Store(&source)
+
+	join, wait := sidecar.storageJoin(), time.Duration(0)
+	for range 6 {
+		wait = sidecar.storageJoinPass(ctx)
+		if join.networkListener != nil {
+			t.Fatal("a store with no log listens")
+		}
+	}
+	if wait != 30*time.Second {
+		t.Fatalf("the passes that found no log are %v apart by now", wait)
+	}
+	select {
+	case <-join.wake:
+	default:
+	}
+	sequencer := service.ConfigSequencer()
+	run, err := verifyConfigAdoptRun(sequencer.settings.Verifier, net.signedGenesis, net.entries, maps.Clone(net.source.rows))
+	if err != nil {
+		t.Fatal(err)
+	}
+	run.descended = true
+	whole := &storageWholeDown{sidecar: sidecar, service: service, source: across.store(across.holder)}
+	if err := whole.writeReleased(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-join.wake:
+	default:
+		t.Fatalf("the log's arrival did not wake the join, which listens for the other devices %v later", wait)
+	}
+	sidecar.storageJoinPass(ctx)
+	if join.networkListener == nil {
+		t.Fatalf("the pass the log's arrival woke does not listen: %s", join.listenReason)
+	}
+	page := testSocketAwait(t, socket.service.pages, "the store's registration")
+	if len(page.Registrations) != 1 || page.Registrations[0].Name != SocketStoreName ||
+		!bytes.Equal(page.Registrations[0].StoreGenesis, storageJoinTestGenesis(net)) {
+		t.Fatalf("the registered store: %+v", page.Registrations)
+	}
 }
 
 // The device the log names proposes the store's whole move to itself, once; the holder, a device not named and one with

@@ -30,6 +30,7 @@ import (
 	"maps"
 	"regexp"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
@@ -206,7 +207,7 @@ func (self *ThreadStore) redactWords(thread *Thread) {
 		}
 		text, matches := log.redactor.RedactKind(RecordKindThread, []byte(*field))
 		if !bytes.Equal([]byte(*field), text) {
-			*field = threadTextCut(string(text), maxCharCount)
+			*field = log.cut(string(text), maxCharCount)
 		}
 		for range matches {
 			log.record.writer.countGap(thread.Source.RunId, RecordCoverageGapRedaction)
@@ -277,7 +278,33 @@ func (self *ThreadStore) cutWords(text string, maxCharCount int) (string, int) {
 		return threadTextCut(text, maxCharCount), 0
 	}
 	clean, matches := log.redactor.RedactKind(RecordKindThread, []byte(text))
-	return threadTextCut(string(clean), maxCharCount), len(matches)
+	return log.cut(string(clean), maxCharCount), len(matches)
+}
+
+// line as a tool of an attached session answers it: a value the person has not answered for, which a thread holds as
+// written, is its marker, since a result with one token in it is refused whole.
+func (self *ThreadStore) toolLine(line string) (string, error) {
+	log, ok := self.log.(*threadRecordLog)
+	if !ok || log.redactor.activeList() == nil {
+		return line, nil
+	}
+	clean, _, err := log.redactor.projectDetached([]byte(line))
+	return string(clean), err
+}
+
+// text's first maxCharCount characters as threadTextCut cuts them, text redacted already: before a value that would stand
+// there in part.
+func (self *threadRecordLog) cut(text string, maxCharCount int) string {
+	cut := threadTextCut(text, maxCharCount)
+	whole := threadTextCut(text, len(text)+1)
+	if cut == whole || cut == "" {
+		return cut
+	}
+	at := len(strings.TrimSuffix(cut, "…"))
+	if end := self.redactor.WholeEnd([]byte(whole), at); end < at {
+		return whole[:end] + "…"
+	}
+	return cut
 }
 
 // The device this store writes for, zero for a store with no record.

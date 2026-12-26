@@ -645,6 +645,18 @@ func TestProgramShareServeRefreshedByTheDevicesOwnShares(t *testing.T) {
 	if asked() {
 		t.Error("two shares before one pass asked for two")
 	}
+	// the device's own shares tell it of each share they make
+	shares, err := newSidecarProgramShares(device)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer shares.unregister()
+	if asked() {
+		t.Fatal("making none asked for a pass")
+	}
+	if shares.made(); !asked() {
+		t.Error("a share the device made asked for no pass")
+	}
 }
 
 // With no active share no host registers; a share registers its host at the next pass, a second share on it adds no

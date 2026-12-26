@@ -36,6 +36,7 @@ type fakeMcpToolNetwork struct {
 	allowed     []McpAccess
 	repoKinds   map[sidecar.Id]protocol.RepoKind
 	credentials [][]byte
+	keptValues  []string
 	matcherErr  error
 	// why the shared write's scan cannot run, nil where it can
 	scanErr error
@@ -103,10 +104,22 @@ func (self *fakeMcpToolNetwork) SecretMatcher() (*sidecar.SecretMatcher, error) 
 	return sidecar.NewSecretMatcher(self.credentials, nil), nil
 }
 
-// The rules alone, as a network with no person's list.
+// Has the person's list keep value, which a shared write may then hold.
+func (self *fakeMcpToolNetwork) keepValue(value string) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.keptValues = append(self.keptValues, value)
+}
+
+// The rules, past the values the person's list keeps.
 func (self *fakeMcpToolNetwork) ScanSharedWrite(text []byte) ([]sidecar.RedactMatch, error) {
 	if self.scanErr != nil {
 		return nil, self.scanErr
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for _, kept := range self.keptValues {
+		text = bytes.ReplaceAll(text, []byte(kept), nil)
 	}
 	redactor, err := sidecar.NewRedactor(rand.Reader)
 	if err != nil {
