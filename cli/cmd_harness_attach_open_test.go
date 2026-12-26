@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -130,6 +131,46 @@ func TestUrHarnessAttachOpensTheAgentsFile(t *testing.T) {
 	daemon.calls = nil
 	if remote.leaveFiles(t.Context()); len(daemon.calls) != 0 {
 		t.Errorf("a terminal that holds no session let %q go", daemon.calls)
+	}
+}
+
+// The daemon's side of a terminal whose editor saves: it says when the terminal holds the agent's session.
+type testUrAttachedSave struct {
+	*testUrAttachedFiles
+	attached chan struct{}
+}
+
+func (self *testUrAttachedSave) Call(ctx context.Context, method string, params any, confirmed bool, result any) error {
+	err := self.testUrAttachedFiles.Call(ctx, method, params, confirmed, result)
+	if p := params.(*sidecar.HarnessRemoteParams); err == nil && p.Operation == "attach" && p.View == "" {
+		close(self.attached)
+	}
+	return err
+}
+
+// A save in the editor waits for the agent's host. The terminal is the editor's meanwhile, and holds the agent's session
+// again as soon as the host is back, so that the save goes on.
+func TestUrHarnessAttachHoldsTheSessionAgainWhileTheEditorSaves(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	cli, _, _ := newTestUrCli("unreachable")
+	daemon := &testUrAttachedSave{attached: make(chan struct{}), testUrAttachedFiles: &testUrAttachedFiles{t: t, view: sidecar.NewId().String(),
+		row: sidecar.HarnessManageAgent{Id: sidecar.NewId(), Run: sidecar.NewId(), Name: "build"}}}
+	view := &urHarnessView{cli: cli, person: true, json: true, network: "example",
+		agent: &sidecar.HarnessAgentReply{Agent: daemon.row.Id.String(), Run: daemon.row.Run.String()}}
+	remote := &urHarnessAttach{view: view, name: "enclave:build1", client: daemon, handle: daemon.view, filed: true, reconnecting: true}
+	if err := remote.aside(ctx, func() error {
+		select {
+		case <-daemon.attached:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}); err != nil {
+		t.Fatalf("the save went on with %v, and the terminal asked for %q", err, daemon.calls)
+	}
+	if remote.files == "" || remote.files != daemon.held {
+		t.Fatalf("the terminal holds %q of the session %q", remote.files, daemon.held)
 	}
 }
 
