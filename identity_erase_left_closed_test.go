@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 )
@@ -102,11 +103,16 @@ func TestErasingAllThatEarlierSignInsLeft(t *testing.T) {
 	}
 }
 
-// A state that nothing can read still says that it is there, and goes by the same yes.
+// A state that nothing can read still says that it is there, and goes by the same yes: of every network, since nothing
+// says whose it is.
 func TestErasingAStateThatCannotBeRead(t *testing.T) {
 	world := newTestNetworkEraseWorld(t)
 	world.instance.Close()
 	if err := os.WriteFile(filepath.Join(world.directory, stateJsonPath), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	const beside = "of-no-network"
+	if err := os.WriteFile(filepath.Join(world.directory, beside), []byte(beside), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	args := func() *SidecarInstanceArgs {
@@ -128,7 +134,18 @@ func TestErasingAStateThatCannotBeRead(t *testing.T) {
 	if left, err := SidecarStateLeftOf(args()); err != nil || left.Some {
 		t.Fatalf("after the erase: %+v, %v", left, err)
 	}
-	world.assertOwn(t, false)
+	// nothing says which networks these were, and the question says that what every earlier sign-in left goes
+	for _, path := range append(slices.Clone(world.own), world.other...) {
+		if world.exists(t, path) || world.exists(t, filepath.ToSlash(filepath.Dir(path))) {
+			t.Errorf("%s stayed, or its folder", path)
+		}
+	}
+	if world.exists(t, keychainWrapPath(world.networkId)) {
+		t.Error("a key stayed")
+	}
+	if !world.exists(t, beside) {
+		t.Error("a file that is kept for no network went too")
+	}
 }
 
 // A computer's instance by its name: nothing is made where nothing is, and a daemon that has it keeps it whole.
