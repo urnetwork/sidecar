@@ -382,7 +382,7 @@ type testUrEvsLockTarget struct {
 	filed []string
 }
 
-func (self *testUrEvsLockTarget) fileRepoLock(ctx context.Context, repoId sidecar.Id, lock bool) error {
+func (self *testUrEvsLockTarget) fileRepoLock(ctx context.Context, network string, repoId sidecar.Id, lock bool) error {
 	self.filed = append(self.filed, fmt.Sprintf("%s %v", repoId, lock))
 	return nil
 }

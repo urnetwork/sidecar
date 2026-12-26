@@ -119,10 +119,11 @@ A folder's repo for stock git: the daemon serves it from a plain bare repository
 and verifies what it hands git.
 
 ```text
-ur mount add <dir> [--repo=<repo_id>] [--agent=<label>] [--private]
-ur mount share <dir> <member_id> [--write]
+ur mount add <dir> [--repo=<repo_id>] [--agent=<label>] [--private] [--network=<network>]
+ur mount share <dir> <member_id> [--write] [--network=<network>]
 ```
 
+- `--network` names the network where the daemon hosts several. Without it several are refused, with their names.
 - `add` without `--repo` mounts the repo the folder is mounted for already, or makes one named as the folder is, after
   the person's yes on /dev/tty. It prints the bare repository's path, the `ur://` name another device clones, the ssh
   host key, and git's http address.

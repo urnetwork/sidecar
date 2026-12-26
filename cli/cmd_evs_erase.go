@@ -1,8 +1,8 @@
 // ur evs erase and ur evs erasures (§11.12's file and holders rows; STORE-4): one file's content destroyed for good, and
 // who may still hold a copy of what was erased.
 //
-//	ur evs erase <repo_id> <path> [--ref=<ref>] [--dry-run]
-//	ur evs erasures <repo_id> [--json]
+//	ur evs erase <repo_id> <path> [--ref=<ref>] [--dry-run] [--network=<network>]
+//	ur evs erasures <repo_id> [--json] [--network=<network>]
 //
 //	erase     previews what the erasure destroys and which devices would keep a copy until they next sync, then asks on
 //	          the controlling terminal for the path and for the word erase, and erases what was previewed: a write that
@@ -50,6 +50,8 @@ var errUrEvsEraseHarness = errors.New("an erasure is a person's own act: run ur 
 // What the three methods ask: the repo; the file by its ref and path for a preview; and for an erasure, the preview,
 // with what the person typed.
 type urEvsEraseParams struct {
+	// The daemon's network, where it hosts several. Empty for the only one hosted.
+	Network     string `json:"network,omitempty"`
 	RepoId      string `json:"repo_id"`
 	Ref         string `json:"ref,omitempty"`
 	Path        string `json:"path,omitempty"`
@@ -111,11 +113,11 @@ type urEvsEraseTarget interface {
 
 // The repo params name on the hosted client, for a caller no agent runs, with this network's device names.
 func (self *urDaemonNetwork) evsEraseRepo(ctx context.Context, params *urEvsEraseParams) (*sidecar.EvsRepo, map[sidecar.Id]string, error) {
-	running, err := self.onlySidecar()
+	running, err := self.namedSidecar(params.Network)
 	if err != nil {
 		return nil, nil, err
 	}
-	_, repo, _, err := urEvsRepoOf(self, &urEvsRepoParams{RepoId: params.RepoId})
+	_, repo, _, err := urEvsRepoOf(self, &urEvsRepoParams{Network: params.Network, RepoId: params.RepoId})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -128,8 +130,8 @@ func (self *urDaemonNetwork) evsEraseRepo(ctx context.Context, params *urEvsEras
 }
 
 // Refuses a caller an agent runs under.
-func (self *urDaemonNetwork) evsEraseCaller(ctx context.Context, pid int) error {
-	running, err := self.onlySidecar()
+func (self *urDaemonNetwork) evsEraseCaller(ctx context.Context, network string, pid int) error {
+	running, err := self.namedSidecar(network)
 	if err != nil {
 		return err
 	}
@@ -140,7 +142,7 @@ func (self *urDaemonNetwork) evsEraseCaller(ctx context.Context, pid int) error 
 }
 
 func (self *urDaemonNetwork) evsErasePreview(ctx context.Context, params *urEvsEraseParams, pid int) (*urEvsErasePreviewReply, error) {
-	if err := self.evsEraseCaller(ctx, pid); err != nil {
+	if err := self.evsEraseCaller(ctx, params.Network, pid); err != nil {
 		return nil, err
 	}
 	repo, names, err := self.evsEraseRepo(ctx, params)
@@ -159,7 +161,7 @@ func (self *urDaemonNetwork) evsErasePreview(ctx context.Context, params *urEvsE
 }
 
 func (self *urDaemonNetwork) evsErase(ctx context.Context, params *urEvsEraseParams, pid int) (*urEvsErasure, error) {
-	if err := self.evsEraseCaller(ctx, pid); err != nil {
+	if err := self.evsEraseCaller(ctx, params.Network, pid); err != nil {
 		return nil, err
 	}
 	repo, _, err := self.evsEraseRepo(ctx, params)
@@ -305,7 +307,9 @@ func printUrEvsErasePreview(out io.Writer, preview *urEvsErasePreviewReply) {
 
 // ur evs erase: see the file header.
 func runUrEvsErase(ctx context.Context, cli *urCli, options docopt.Opts) error {
-	params := &urEvsEraseParams{RepoId: urOptionString(options, "<repo_id>"), Ref: urHistoryOption(options, "--ref")}
+	params := &urEvsEraseParams{
+		Network: urOptionString(options, "--network"), RepoId: urOptionString(options, "<repo_id>"), Ref: urHistoryOption(options, "--ref"),
+	}
 	paths := urOptionStrings(options, "<path>")
 	if len(paths) != 1 {
 		return errors.New("ur evs erase takes one path")
@@ -340,7 +344,9 @@ func runUrEvsErase(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return errors.New("nothing was erased")
 	}
 	erased := &urEvsErasure{}
-	erase := &urEvsEraseParams{RepoId: params.RepoId, PreviewId: preview.PreviewId, ConfirmPath: preview.Path, ConfirmWord: word}
+	erase := &urEvsEraseParams{
+		Network: params.Network, RepoId: params.RepoId, PreviewId: preview.PreviewId, ConfirmPath: preview.Path, ConfirmWord: word,
+	}
 	if err := cli.awaitDaemon(ctx, urMethodEvsErase, erase, true, erased); err != nil {
 		return err
 	}
@@ -378,7 +384,8 @@ func urEvsErasureState(erasure *urEvsErasure) string {
 // ur evs erasures: see the file header.
 func runUrEvsErasures(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	reply := &urEvsErasuresReply{}
-	if err := cli.callDaemon(ctx, urMethodEvsErasures, &urEvsEraseParams{RepoId: urOptionString(options, "<repo_id>")}, false, reply); err != nil {
+	params := &urEvsEraseParams{Network: urOptionString(options, "--network"), RepoId: urOptionString(options, "<repo_id>")}
+	if err := cli.callDaemon(ctx, urMethodEvsErasures, params, false, reply); err != nil {
 		return err
 	}
 	if urOptionBool(options, "--json") {
