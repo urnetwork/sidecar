@@ -374,10 +374,12 @@ type MailClient struct {
 	networkId Id
 	sidecarId Id
 	store     SidecarStore
-	secrets   SidecarSecrets
-	settings  *MailSettings
-	clock     Clock
-	log       Logger
+	// the files of messages that are being written (mail_draft_file.go)
+	draftFiles SidecarStore
+	secrets    SidecarSecrets
+	settings   *MailSettings
+	clock      Clock
+	log        Logger
 	// the Sidecar the component binds from, nil for a client a host binds itself
 	sidecar *Sidecar
 	// rises at each message this device's ingest writes: IDLE's hint (mail_imap.go)
@@ -563,6 +565,10 @@ func NewMailClient(args *MailClientArgs) (*MailClient, error) {
 
 		receiverAsks:   newMailReceiverAsks(args.Store),
 		receivingHints: NewMonitorValue(uint64(0)),
+	}
+	client.draftFiles = args.Store
+	if client.draftSettings().FilesInMemory {
+		client.draftFiles = newSearchMemoryStore()
 	}
 	client.receiverAsks.once = func() bool { return client.Profile() == MailHostProfilePage }
 	return client, nil

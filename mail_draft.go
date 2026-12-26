@@ -24,6 +24,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"runtime"
 	"slices"
 	"time"
 )
@@ -49,11 +50,17 @@ type MailDraftSettings struct {
 	// the 50 a message comes to at most (MailSendSettings.MessageMaxByteCount).
 	FileMaxCount      int
 	FilesMaxByteCount int64
+	// The files are held in memory and in no store. A browser keeps nothing of a person's message, and what it writes
+	// of one would stay behind where a tab is closed over it.
+	FilesInMemory bool
 }
 
 // The one default.
 func DefaultMailDraftSettings() *MailDraftSettings {
-	return &MailDraftSettings{MaxCount: 200, MaxByteCount: 4 * 1024 * 1024, ErasedTimeout: 3 * time.Second, FileMaxCount: 50, FilesMaxByteCount: 35 * 1000 * 1000}
+	return &MailDraftSettings{
+		MaxCount: 200, MaxByteCount: 4 * 1024 * 1024, ErasedTimeout: 3 * time.Second,
+		FileMaxCount: 50, FilesMaxByteCount: 35 * 1000 * 1000, FilesInMemory: runtime.GOOS == "js",
+	}
 }
 
 // Whether the settings exist and every limit is positive.
