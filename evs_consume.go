@@ -62,6 +62,9 @@ type EvsDeposit struct {
 	EntryVersion uint64
 	Size         uint64
 	SlotId       Id
+	// Whether a merge brought it in with its ref (storage_migrate_boundary.go): AuthPin then lies in the log that its store
+	// left, which nothing here judges.
+	movedUnjudged bool
 }
 
 // A standing deposit that did not open, so its visit never ran: which one, by its id and the version its push
@@ -269,6 +272,8 @@ func (self *EvsRepo) readDeposits(ctx context.Context, depositorId Id, afterVers
 	if err != nil {
 		return err
 	}
+	// the head read above took the ref's boundary
+	boundary := self.client.MovedBoundary(self.repoId, refId)
 	for _, standing := range deposits {
 		if standing.Version <= afterVersion {
 			continue
@@ -277,6 +282,7 @@ func (self *EvsRepo) readDeposits(ctx context.Context, depositorId Id, afterVers
 		if err != nil {
 			return err
 		}
+		deposit.movedUnjudged = boundary != nil && deposit.Version <= boundary.Version
 		if opens != nil && !opens(deposit) {
 			continue
 		}
