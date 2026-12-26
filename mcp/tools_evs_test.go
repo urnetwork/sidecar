@@ -1288,6 +1288,11 @@ func TestPrefixRuleRefusalAnswersItsDetailAndNoPath(t *testing.T) {
 		if !strings.Contains(text, "EVS_PREFIX_RULE ("+string(detail)+")") || strings.Contains(text, "secret-name") || answers[text] {
 			t.Errorf("%s: %q", detail, text)
 		}
+		// and so it reaches the agent; a rule set not synced yet may be at its next call
+		wire := mcpWireError(answer)
+		if _, retryable := mcpErrorCode(t, wire); wire.Error() != text || retryable != (detail == sidecar.EvsPrefixDetailPending) {
+			t.Errorf("%s reaches the agent as %q, retryable %t", detail, wire, retryable)
+		}
 		answers[text] = true
 	}
 	for _, detail := range []sidecar.AclPrefixDetail{sidecar.AclPrefixDetailBase, sidecar.AclPrefixDetailTag} {
@@ -1298,6 +1303,9 @@ func TestPrefixRuleRefusalAnswersItsDetailAndNoPath(t *testing.T) {
 	}
 	if text := mcpEvsError(&sidecar.EvsPrefixRuleError{}).Error(); !strings.Contains(text, "EVS_PREFIX_RULE") {
 		t.Errorf("no detail: %q", text)
+	}
+	if text := mcpWireError(mcpEvsError(&sidecar.EvsPrefixRuleError{})).Error(); !strings.Contains(text, "EVS_PREFIX_RULE") {
+		t.Errorf("no detail reaches the agent as %q", text)
 	}
 }
 

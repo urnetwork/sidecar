@@ -428,17 +428,17 @@ func mcpEvsPrefixRuleError(err error) error {
 	return errMcpEvsPrefixRule
 }
 
-// EVS_PREFIX_RULE's answers by detail.
+// EVS_PREFIX_RULE's answers by detail. A set this device has not synced yet may be readable at the next call.
 var (
-	errMcpEvsPrefixRule  = errors.New("EVS_PREFIX_RULE: the repo's prefix rules hold this path")
-	errMcpEvsPrefixRules = map[string]error{
-		"refused":     errors.New("EVS_PREFIX_RULE (refused): the repo's prefix rules do not give this device the path"),
-		"pending":     errors.New("EVS_PREFIX_RULE (pending): a rule set of the repo is not readable on this device yet"),
-		"update":      errors.New("EVS_PREFIX_RULE (update): a rule set of the repo needs a later release"),
-		"depth":       errors.New("EVS_PREFIX_RULE (depth): too many ignored versions lie over the path"),
-		"unavailable": errors.New("EVS_PREFIX_RULE (unavailable): the version the rules allow is gone from evs and this device holds no copy"),
-		"base":        errors.New("EVS_PREFIX_RULE (base): a new shared branch holds a file outside this device's prefixes"),
-		"tag":         errors.New("EVS_PREFIX_RULE (tag): a tag reaches a file outside this device's prefixes"),
+	errMcpEvsPrefixRule  = NewMcpError(McpCodeRefused, "EVS_PREFIX_RULE: the repo's prefix rules hold this path", false)
+	errMcpEvsPrefixRules = map[string]*McpError{
+		"refused":     NewMcpError(McpCodeRefused, "EVS_PREFIX_RULE (refused): the repo's prefix rules do not give this device the path", false),
+		"pending":     NewMcpError(McpCodeUnavailable, "EVS_PREFIX_RULE (pending): a rule set of the repo is not readable on this device yet", true),
+		"update":      NewMcpError(McpCodeFailedPrecondition, "EVS_PREFIX_RULE (update): a rule set of the repo needs a later release", false),
+		"depth":       NewMcpError(McpCodeFailedPrecondition, "EVS_PREFIX_RULE (depth): too many ignored versions lie over the path", false),
+		"unavailable": NewMcpError(McpCodeFailedPrecondition, "EVS_PREFIX_RULE (unavailable): the version the rules allow is gone from evs and this device holds no copy", false),
+		"base":        NewMcpError(McpCodeRefused, "EVS_PREFIX_RULE (base): a new shared branch holds a file outside this device's prefixes", false),
+		"tag":         NewMcpError(McpCodeRefused, "EVS_PREFIX_RULE (tag): a tag reaches a file outside this device's prefixes", false),
 	}
 )
 
