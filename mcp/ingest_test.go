@@ -512,6 +512,7 @@ func TestClosedIngestWaitsForNoRun(t *testing.T) {
 	if !waits(idle) || !waits(tail) {
 		t.Fatalf("a run at work waits at %v, not for its idle coverage and its tail", env.clock.PendingTimers())
 	}
+	redactors := env.ingest.redactors
 	env.ingest.redactors = func(network McpNetwork) (*sidecar.Redactor, error) { return nil, errors.New("signed out") }
 	env.ingest.Close(t.Context())
 	if waits(idle) || waits(tail) {
@@ -520,6 +521,13 @@ func TestClosedIngestWaitsForNoRun(t *testing.T) {
 	harness.Hook(harness.Payload("s1", "Stop", nil))
 	if waits(idle) || waits(tail) {
 		t.Errorf("an event after the close armed a wait at %v", env.clock.PendingTimers())
+	}
+	// nor for a session that starts after it, though its network answers
+	env.ingest.redactors = redactors
+	env.writeTranscript("s2", "{}\n")
+	harness.SessionStart("s2", "startup")
+	if waits(idle) || waits(tail) {
+		t.Errorf("a session begun after the close armed a wait at %v", env.clock.PendingTimers())
 	}
 }
 
