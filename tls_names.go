@@ -636,10 +636,9 @@ func (self *tlsNames) run(ctx context.Context, held *tlsNameHeld) {
 		// the component closes: the next start says so and ends what stands
 		return
 	}
-	if stopped := held.stopped(); stopped != "" {
-		end = stopped
-	}
-	self.settle(held, end)
+	// from here on a list says this end, also while the name is taken down
+	held.stop(end)
+	self.settle(held, held.stopped())
 }
 
 // Files the request, waits for the yes, opens the name and holds it until it ends, and answers why.
@@ -910,12 +909,8 @@ func (self *tlsNames) settle(held *tlsNameHeld, end string) {
 	}
 	self.publisher.forget(held.settings)
 	owes := len(grantId) != 0 || owedAsk != nil
-	func() {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		delete(self.held, held.key)
-	}()
 	self.change(held.key, func(row *tlsNameRow) {
+		delete(self.held, held.key)
 		row.State, row.Ended, row.ApprovalId, row.GrantId, row.OwedAsk = TlsNameEnded, end, nil, grantId, owedAsk
 	})
 	close(held.over)
@@ -987,21 +982,26 @@ func (self *tlsNames) shown(key string) *TlsName {
 // registration as its key.
 func (self *tlsNames) list() *TlsNames {
 	names := &TlsNames{Names: []*TlsName{}}
-	live := self.publisher.lives()
+	live := map[string]*tlsPublish{}
 	gone := []*tlsNameHeld{}
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
+		// read with the rows: against an earlier read, a name that opened since would look ended at the terminal
+		live = self.publisher.lives()
 		for _, row := range self.rows {
 			name := row.TlsName
 			if publish := live[tlsNameOf(row.NameHost)]; row.State != TlsNameEnded {
 				delete(live, tlsNameOf(row.NameHost))
 				if row.State == TlsNameOpen && publish == nil {
-					// ended at the terminal
+					// ended at the terminal, unless it is being taken down for a reason of its own
+					name.State, name.Ended = TlsNameEnded, TlsNameEndStopped
 					if held := self.held[row.Key]; held != nil {
 						gone = append(gone, held)
+						if end := held.stopped(); end != "" {
+							name.Ended = end
+						}
 					}
-					name.State, name.Ended = TlsNameEnded, TlsNameEndStopped
 				} else if row.State == TlsNameOpen {
 					// on the answer's copy, never in the row, which is kept
 					name.Audience, name.Link = publish.result.Audience, publish.link
