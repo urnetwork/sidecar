@@ -300,6 +300,7 @@ barrier daemon.presence.hold.after daemon_approvals.go
 barrier daemon.presence.hold.before daemon_approvals.go
 barrier daemon.presence.prompt.after daemon_approvals.go
 barrier daemon.presence.prompt.before daemon_approvals.go
+barrier daemon_lock.opened daemon_lock_unix.go
 barrier directory.announce.after directory_repo.go
 barrier directory.announce.before directory_repo.go
 barrier directory.cancel.entry.after directory_decide.go
@@ -332,6 +333,7 @@ barrier directory.revoke.filed directory_revoke.go
 barrier directory.revoke.journaled directory_revoke.go
 barrier directory.run.after directory_run.go
 barrier directory.run.before directory_run.go
+barrier directory.run.forget.before directory_run.go
 barrier directory.sync.after directory_sync.go
 barrier directory.sync.before directory_sync.go
 barrier directory.worker.after directory_worker.go
@@ -1144,6 +1146,7 @@ barrier session.search.member.delivery.before session_search_member.go
 barrier session_journal.work_check.after_pending session_journal.go
 barrier setup_cache.rename.after smtpproof/setup_cache.go
 barrier setup_cache.rename.before smtpproof/setup_cache.go
+barrier setup_fetch.rename.before smtpproof/setup_fetch.go
 barrier setup_keys.shape_state.after smtpproof/setup_keys.go
 barrier setup_keys.shape_state.before smtpproof/setup_keys.go
 barrier sidecar.attach.after sidecar_component.go
