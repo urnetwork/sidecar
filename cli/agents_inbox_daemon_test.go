@@ -274,6 +274,19 @@ func TestThePersonEndsAnAgentAtWork(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// what the list says of whether the agent can be ended here
+	requireHere := func(expected bool) {
+		t.Helper()
+		list, err := daemon.client().List(ctx, &sidecar.AgentListArgs{IncludeRetired: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		index := slices.IndexFunc(list.Agents, func(entry *sidecar.AgentListEntry) bool { return entry.Name == "fix" })
+		if index < 0 || list.Agents[index].Here != expected {
+			t.Fatalf("the list says something else than that fix works here: %t", expected)
+		}
+	}
+	requireHere(true)
 	methods := urAgentsMethods(&urDaemonNetwork{})
 	index := slices.IndexFunc(methods, func(method *sidecar.DaemonMethod) bool { return method.Name == sidecar.DaemonMethodAgentsRevoke })
 	if index < 0 || !methods[index].Confirm {
@@ -326,6 +339,7 @@ func TestThePersonEndsAnAgentAtWork(t *testing.T) {
 	if after, err := daemon.client().Card(ctx, "fix"); err != nil || !after.Card.IsRetired() {
 		t.Fatalf("the ended agent is in the list: %v", err)
 	}
+	requireHere(false)
 }
 
 // An agent that worked long and left its reminders unanswered has a summary written for it, with what the person last asked

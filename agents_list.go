@@ -75,6 +75,9 @@ type AgentListEntry struct {
 	AgentRepo string `json:"agent_repo,omitempty"`
 	Started   string `json:"started,omitempty"`
 	Retired   string `json:"retired,omitempty"`
+	// It works on the device that answers, so its person can end it there (agents_end.go): never the person's own agent, one
+	// that ended, or one of another device.
+	Here bool `json:"here,omitempty"`
 	// The status: its state (offline past SkillSettings.OfflineAfter, "" for none written), how old it is, what the
 	// agent does and its task, and its run.
 	State      string `json:"state,omitempty"`
@@ -179,6 +182,20 @@ func agentListEntryOf(read *AgentRead, now time.Time) *AgentListEntry {
 	return entry
 }
 
+// Whether the agent of card works on this device and has its key here: see AgentListEntry.Here. False while that can't be
+// read.
+func (self *AgentsClient) worksHere(card *AgentCard) bool {
+	if card.Person() || card.IsRetired() || self.args.AgentRevoked == nil {
+		return false
+	}
+	sidecarId, err := self.args.Self()
+	if err != nil || card.SidecarId != sidecarId {
+		return false
+	}
+	ended, err := self.args.AgentRevoked(card.AgentId)
+	return err == nil && !ended
+}
+
 // The list's stub of stub.
 func agentListStubOf(stub *AgentStub) *AgentListStub {
 	return &AgentListStub{
@@ -217,7 +234,9 @@ func (self *AgentsClient) List(ctx context.Context, args *AgentListArgs) (*Agent
 			list.UntrustedWithheld += 1
 			continue
 		}
-		list.Agents = append(list.Agents, agentListEntryOf(agent, now))
+		entry := agentListEntryOf(agent, now)
+		entry.Here = self.worksHere(agent.Card.Card)
+		list.Agents = append(list.Agents, entry)
 	}
 	return list, nil
 }
