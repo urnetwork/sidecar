@@ -761,6 +761,32 @@ func (self *harnessSaveFacts) setTo(name string, value []byte) *harnessSaveFacts
 	return self
 }
 
+// What the person's answers about settings that a device left open write: each setting by its name in the file, with the
+// value that counts from now on, "none" for the default. The text that all agents follow stands as a text, and automatic
+// approvals that go on stand by themselves too.
+func memberSettingsFacts(answers []MemberSettingAnswer) []*ApprovalLine {
+	return harnessSaveFact(func(facts *harnessSaveFacts) {
+		approves := false
+		for _, answer := range answers {
+			text, value := "", bytes.TrimSpace(answer.Value)
+			if bytes.Equal(value, []byte("null")) {
+				value = nil
+			}
+			if answer.Name == harnessInstructionsKey && value != nil && json.Unmarshal(value, &text) == nil {
+				facts.whole(HarnessSaveFactInstructions, text)
+			} else {
+				facts.setTo(answer.Name, value)
+			}
+			if mode, err := parseSafetyApprovalMode(value); answer.Name == harnessApprovalsKey && err == nil && mode == safetyApprovalModeAuto {
+				approves = true
+			}
+		}
+		if approves {
+			facts.part(HarnessSaveWordApprovalsOn, "automatic approvals are turned on").agent("")
+		}
+	})
+}
+
 // The same facts for one line of its own.
 func harnessSaveFact(add func(facts *harnessSaveFacts)) []*ApprovalLine {
 	facts := &harnessSaveFacts{}

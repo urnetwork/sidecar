@@ -26594,6 +26594,14 @@ disclosed   script running in https://ur.io (served code, Cloudflare's altered p
 
 **The key origin's own sheets (owner decisions [794](#od-794), [1437](#od-1437), [1441](#od-1441) and 1449; DESIGN-UI.md D-UI-59 and D-UI-60).** What ur.io's page must not have, or must not put its own words on, the key origin's document shows and takes itself: a sheet that the page asks for by its name and with ids alone (`sheet_show`; loader.js's `guardedSheets`), and of whose end it hears one word. The sheet's view controller is `frame_only` in sdk's js/page_views.json: the page can neither open it nor read it, and its passkey, its snapshots and its id stay in the key origin.
 
+**What a sheet says of an act (decision 1463).** ur.io's page isn't trusted, so it could show one change and have another signed. For every act that gives somebody access, a role or money, or that puts words into the agents' mouths, the sheet therefore names who, what and how much, and nothing in it comes from the page or points to it.
+
+- **Where the lines come from.** The act itself makes them in the Worker's core, from the values that it writes, or from the statements of the network's log that it has signed (harness_save_facts.go). A person stands there by the address that the signed policy has, else by their member id with a warning; a rule by its source, its target and its end; a changed policy by its changed lines; and what agents follow by its whole text.
+- **What binds them.** They are kept under the SHA-256 of the very bytes that the passkey signs, and reach the key origin with that ceremony. The lines of one act can't stand over another's.
+- **Without them nobody is asked.** The core, the Worker and the key origin each refuse a save that has none, and loader.js's `saveFacts` lists the lines that each kind of save has to bring, so a new kind can't forget them.
+- **Others' words.** Names and texts stand as text. Control characters and marks of direction are written out, and a name that is too long is cut with a line that says how much is missing. A line or a word that the sheet has no text for is shown under the core's own name.
+- **Long texts** stand whole, and the button to confirm waits until their end was on the screen.
+
 ```
 who frames it       https://ur.io alone (frame-ancestors, above), and the frame answers that origin alone
 under a cover       Chromium tells a frame whether the person sees all of it (IntersectionObserver's isVisible): while
