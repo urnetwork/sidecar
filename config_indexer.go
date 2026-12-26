@@ -704,6 +704,9 @@ type IndexerDesignation struct {
 	Services []protocol.IndexerService
 	// IndexerSet.store: the subject holds the Community network's store (owner decision 816; D-TEAM-35).
 	Store bool
+	// With Store and this device the subject: the devices with a store of their own (Sidecar.StoresElsewhere) that the
+	// person was shown before their yes. One that isn't among them, or that is paired with this device, refuses it.
+	BesideIds []Id
 	// The network's indexer enclave (DESIGN-COMPUTE.md §11.10) in place of SidecarId. With Store, the subject is the
 	// admission of its one standing incarnation, which readers hold to bit 4, since a store designation never names
 	// an enclave_id; without, the designation names the enclave_id.
@@ -740,12 +743,46 @@ const (
 	indexerStoreRefusedRetire   = "this device is the store indexer: its designation goes only with the store's move (ur storage migrate)"
 	indexerStoreRefusedServices = "the standing designation's services do not open here, so they cannot be kept"
 	indexerStoreRefusedState    = "no verified config state"
+	indexerStoreRefusedOthers   = "other devices have storage of their own that the question didn't name"
+	indexerStoreRefusedPaired   = "this device is paired with others that have storage of their own, and their files can't move here yet. " +
+		"End those pairs first (ur pair rm), and each device goes on with its own files"
 )
 
 // A refusal for reason.
 func indexerStoreRefused(reason string) error {
 	return fmt.Errorf("%w: %s", ErrIndexerStoreRefused, reason)
 }
+
+// Another device that has a store of its own.
+type StoreElsewhere struct {
+	SidecarId Id     `json:"sidecar_id"`
+	Name      string `json:"name,omitempty"`
+	// it's paired with this device
+	Paired bool `json:"paired,omitempty"`
+}
+
+// A store designation is refused beside stores of other devices: what those hold can't move into this one yet, so their
+// devices wouldn't join it (storage_join_keep.go). A pair would end by it (acl_state.go), so the person ends it first.
+// Any other device loses nothing, so it's enough that the person was shown it (IndexerDesignation.BesideIds). It wraps
+// ErrIndexerStoreRefused. Its text names no device; who shows it to the person names Stores.
+type IndexerStoreElsewhereError struct {
+	Stores []*StoreElsewhere
+}
+
+func (self *IndexerStoreElsewhereError) Error() string {
+	reason := indexerStoreRefusedOthers
+	if slices.ContainsFunc(self.Stores, func(store *StoreElsewhere) bool { return store.Paired }) {
+		reason = indexerStoreRefusedPaired
+	}
+	return indexerStoreRefused(reason).Error()
+}
+
+func (self *IndexerStoreElsewhereError) Unwrap() error {
+	return ErrIndexerStoreRefused
+}
+
+// Which other devices are known to have a store of their own (storage_elsewhere.go); nil on the legs that list none.
+var storesElsewhere func(self *Sidecar, ctx context.Context) []*StoreElsewhere
 
 // The verified state of an authority that is the config follower's (ConfigAuthority), or embeds it.
 type configStateAuthority interface {
@@ -905,8 +942,10 @@ func (self *Sidecar) indexerNamesEnclave(designation *IndexerDesignation, statem
 // A store designation is for a network that keeps its own storage, Community's or Pro's without a compute plan (owner
 // decision 816; CO-125), and an Owner's act: on a compute plan or a Team, with the tier not known yet, on an app's or a
 // browser's role naming itself, and wherever CheckStoreDesignation refuses, nothing is signed and the answer wraps
-// ErrIndexerStoreRefused. A re-designation of the store indexer at network scope that drops store keeps it: the store
-// moves or goes only by a migration, which signs the new and old designations itself (storage-moves).
+// ErrIndexerStoreRefused. So is this device's own while it's paired with one that has a store of its own, or while there is
+// another such device that the person wasn't shown (IndexerStoreElsewhereError). A re-designation of the store indexer at
+// network scope that drops store keeps it: the store moves or goes only by a migration, which signs the new and old
+// designations itself (storage-moves).
 func (self *Sidecar) DesignateIndexerSidecar(ctx context.Context, designation *IndexerDesignation, origin SidecarActOrigin, check SidecarPresenceCheck) error {
 	if designation == nil {
 		return errors.New("no designation")
@@ -939,6 +978,15 @@ func (self *Sidecar) DesignateIndexerSidecar(ctx context.Context, designation *I
 		subjectId, err := CheckStoreDesignation(state, identity.SidecarId, designation, self.clock.Now().UnixMilli())
 		if err != nil {
 			return err
+		}
+		// the one that is the store indexer already is only confirmed
+		if _, stands := state.StoreIndexer(); !stands && subjectId == identity.SidecarId && storesElsewhere != nil {
+			stores := slices.DeleteFunc(storesElsewhere(self, ctx), func(store *StoreElsewhere) bool {
+				return !store.Paired && slices.Contains(designation.BesideIds, store.SidecarId)
+			})
+			if 0 < len(stores) {
+				return &IndexerStoreElsewhereError{Stores: stores}
+			}
 		}
 		statement.SidecarId = subjectId.Bytes()
 		statement.Store = true
