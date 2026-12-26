@@ -17,6 +17,8 @@
 //	                                            still admits (QD-1211, QD-1214); then the MemberRevoke the daemon
 //	                                            signs, which is the removal (§7.10): an AdminSet member's as a
 //	                                            proposal its cosigns complete
+//	ur admin auth-keys [list]|create|revoke     the person's own sign-in in the terminal, no admin token
+//	                                            (cmd_admin_auth_keys.go)
 //	ur admin oauth-clients [list]               GET /network/oauth-clients
 //	ur admin oauth-clients create --scopes=...  POST /network/oauth-clients, its secret printed once
 //	ur admin oauth-clients revoke <id>          POST /network/oauth-client-revoke
