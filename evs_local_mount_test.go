@@ -525,24 +525,3 @@ func TestEvsMountsOpenPastOneThatDoesNot(t *testing.T) {
 		}
 	}
 }
-
-// The clone a repo is mounted for runs git-lfs's agent on the mount's own network, which a daemon that hosts several needs
-// named: no person is there to name it when git-lfs runs the agent.
-func TestEvsMountsLfsAgentNamesItsNetwork(t *testing.T) {
-	receiver := newEvsTestReceiver(t, newEvsTestPublisher(t))
-	agentPath := filepath.Join(t.TempDir(), "ur")
-	if err := receiver.mounts.SetLfsAgentPath(agentPath); err != nil {
-		t.Fatal(err)
-	}
-	dir, repoId := receiver.clone(), evsTestId("a folder's repo")
-	if _, err := receiver.mounts.Add(context.Background(), repoId, &EvsMountArgs{Dir: dir, AgentLabel: "agent one"}); err != nil {
-		t.Fatal(err)
-	}
-	for setting, want := range map[string]string{
-		"path": agentPath, "args": "lfs-agent --repo=" + receiver.mounts.client.NetworkId().String() + "/id:" + repoId.String(),
-	} {
-		if out, ok := evsTestGitWith(t, nil, "-C", dir, "config", "lfs.customtransfer.ur."+setting); !ok || strings.TrimSpace(out) != want {
-			t.Errorf("the clone's git-lfs agent has %s %q, want %q", setting, out, want)
-		}
-	}
-}

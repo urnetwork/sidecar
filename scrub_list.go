@@ -444,6 +444,23 @@ type RedactionListArgs struct {
 	Random io.Reader
 }
 
+// One cut between two pieces of a session part (scrub_rescan_cut.go): of which part, in which run, and after how many of its pieces.
+type scrubRescanCutKey struct {
+	runId      Id
+	partSha256 [sha256.Size]byte
+	count      uint32
+	after      uint32
+}
+
+// The two ends at a cut, nil for the one whose piece was not looked through yet.
+type scrubRescanCut struct {
+	before []byte
+	after  []byte
+	// whether before starts, and after ends, where the part does
+	starts bool
+	ends   bool
+}
+
 // The person's redaction list (the file's comment).
 type RedactionList struct {
 	store    RedactionListStore
@@ -466,6 +483,8 @@ type RedactionList struct {
 	rescanned        map[Id]bool
 	rescannedNews    bool
 	rescanCover      int
+	// The ends of the pieces of session parts it looked through, until the pieces beside them are too (scrub_rescan_cut.go).
+	rescanCuts map[scrubRescanCutKey]*scrubRescanCut
 	// A wake after a durable change. It carries no private list data.
 	historyWake chan<- struct{}
 	// the same for the pass that shares the list with the person's other devices (scrub_share.go)

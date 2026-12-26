@@ -79,6 +79,9 @@ type ScrubSettings struct {
 	// How far before the last finished scan of history the next one reads again: 1 hour, past any skew between the
 	// clocks that stamped the two.
 	RewriteScanOverlapTimeout time.Duration
+	// How many bytes on each side of the cut between two pieces of a session part a rescan reads again, joined, for a value
+	// that stands across it: 64 KiB, past any private key's block. Non-positive reads none (scrub_rescan_cut.go).
+	RescanCutByteCount int
 	// The most entries of a Team's record one notice names to one person: 256. The rest follow once some of these are
 	// erased (§37.21, scrub_flag.go).
 	TeamFlagEntryCount int
@@ -129,6 +132,7 @@ func DefaultScrubSettings() *ScrubSettings {
 		RewriteBodyCount:           8,
 		RewriteTakeoverTimeout:     10 * time.Minute,
 		RewriteScanOverlapTimeout:  time.Hour,
+		RescanCutByteCount:         64 * 1024,
 		TeamFlagEntryCount:         256,
 		TeamFlagByteCount:          48 * 1024,
 		TeamFlagLifeTimeout:        30 * 24 * time.Hour,

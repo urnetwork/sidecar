@@ -410,8 +410,10 @@ type SidecarEffectHolder interface {
 // and what the person typed would never be sent.
 type SidecarAskingEffect interface {
 	SidecarEffect
-	// Whether something is still to be asked before the effect runs. False once Ask answered nil.
-	Asks(ctx context.Context) bool
+	// Whether something is still to be asked before the effect runs. False once Ask answered nil. effectKey is the key of
+	// a use reserved before, as by a call a crash cut short, and nil ahead of the Reserve: false too where the effect may
+	// have happened under it, since it then answers what it kept and takes no input.
+	Asks(ctx context.Context, effectKey []byte) bool
 	// Asks for it, holding none of the gate's locks. An error, that the call waits among them, is the call's own and
 	// spends nothing.
 	Ask(ctx context.Context) error
