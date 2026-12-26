@@ -67,7 +67,7 @@ type StorageMergeSettings struct {
 	// 4 KiB: the most bytes of a review item's label, the wizard's line, which shows a tag's owners and a rule whole;
 	// settings with a longer one are not offered.
 	ConfigLabelMaxByteCount int
-	// 10,000: the most git refs a migration's record notes as brought, 35 bytes each beside its 1 MiB bound. One past
+	// 10,000: the most git refs a migration's record notes as brought, 35 bytes each, a small part of its bound. One past
 	// them is compared with the destination's alone at a resume, which may bring again a ref deleted there since.
 	BroughtGitRefMaxCount int
 	// The mail merge's (mail_merge.go).
