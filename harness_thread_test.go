@@ -307,11 +307,14 @@ func TestThreadEndCheckFilesForAnAgentWithoutThreadFile(t *testing.T) {
 func TestThreadEndCheckWeakFilesItselfWithoutAFollowUp(t *testing.T) {
 	world := newHarnessThreadTestWorld(t, true)
 	world.router.script(harnessTextCall("Done. Want me to push it?"))
-	log := harnessCollect(t, world.agent)
-	if err := world.agent.Prompt(context.Background(), "Fix the cache.", nil); err != nil {
-		t.Fatal(err)
-	}
-	events := log.until(t, HarnessEventAgentSettled)
+	log, threads := harnessCollect(t, world.agent), world.store.log.(*threadTestLog)
+	var events []*HarnessEvent
+	threads.readsBounded(t, func() {
+		if err := world.agent.Prompt(context.Background(), "Fix the cache.", nil); err != nil {
+			t.Fatal(err)
+		}
+		events = log.until(t, HarnessEventAgentSettled)
+	})
 	requests := world.router.made()
 	if len(requests) != 1 {
 		t.Fatalf("%d model calls: a weak harness gets no follow-up", len(requests))
@@ -329,8 +332,10 @@ func TestThreadEndCheckWeakFilesItselfWithoutAFollowUp(t *testing.T) {
 	}
 	// A new message from the person answers the question in view but leaves the branch alone.
 	world.router.script(harnessTextCall("Nothing else to do."))
-	harnessPromptIdle(t, world.agent, "Leave it here.")
-	log.until(t, HarnessEventAgentSettled)
+	threads.readsBounded(t, func() {
+		harnessPromptIdle(t, world.agent, "Leave it here.")
+		log.until(t, HarnessEventAgentSettled)
+	})
 	if next := world.counted(t); len(next) != 1 || next[branch.Title] == nil || next[branch.Title].Id != branch.Id {
 		t.Fatalf("a second prompt should leave the branch alone: %v", next)
 	}
@@ -351,7 +356,10 @@ func TestThreadEndCheckFilesAStoppedRunsQuestion(t *testing.T) {
 		Questions: []HarnessQuestion{{Question: "Which cache size?", Header: "Size", Recommended: &recommended,
 			Options: []HarnessQuestionOption{{Label: "64 MiB"}, {Label: "128 MiB"}}}},
 	})
-	views := native.threadsLeftOpen(nil, &harnessRunEnd{stopReason: HarnessStopAborted, aborted: true})
+	var views []*HarnessThreadView
+	world.store.log.(*threadTestLog).readsBounded(t, func() {
+		views = native.threadsLeftOpen(nil, &harnessRunEnd{stopReason: HarnessStopAborted, aborted: true})
+	})
 	counted := world.counted(t)
 	asked := counted["Which cache size?"]
 	if asked == nil || asked.What != ThreadWhatAsked || asked.Found || asked.DefaultChoice != "64 MiB" {

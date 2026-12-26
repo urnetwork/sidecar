@@ -14,7 +14,7 @@ import (
 // in ranked order, however often it settles after that.
 func TestHarnessLaterListBecomesOneThread(t *testing.T) {
 	const plan = `{"goal":"Plan the market","done":"Every part parses","first_pass":["stalls"],"estimate":3,"deadline":"20 minutes","later":[{"text":"Draw the map","kind":"do","why":"guests asked"},{"text":"Place the signs","kind":"do","why":"guests asked"}],"steps":[{"id":"stalls","title":"Place the stalls","state":"doing","makes":["stalls.json"],"estimate":3},{"id":"map","title":"Draw the map","state":"todo","pass":"later","makes":["map.json"],"estimate":2},{"id":"signs","title":"Place the signs","state":"todo","pass":"later","makes":["signs.json"],"estimate":30}]}`
-	store, _ := newThreadTestStore(nil)
+	store, log := newThreadTestStore(nil)
 	world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{
 		"write": harnessToolSpecs["write"], AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan],
 	}, &HarnessArgs{Threads: store})
@@ -44,15 +44,17 @@ func TestHarnessLaterListBecomesOneThread(t *testing.T) {
 	}
 	// past the grace too, which the open step would fit
 	world.clock.Advance(26 * time.Minute)
-	for range 2 {
-		// each wakes the stopped run, which settles without asking its model
-		if err := agent.deliverRunMessage(t.Context(), HarnessRunOrigin(agent.run.Id(), agent.id, false), "A job ended."); err != nil {
-			t.Fatal(err)
+	log.readsBounded(t, func() {
+		for range 2 {
+			// each wakes the stopped run, which settles without asking its model
+			if err := agent.deliverRunMessage(t.Context(), HarnessRunOrigin(agent.run.Id(), agent.id, false), "A job ended."); err != nil {
+				t.Fatal(err)
+			}
+			if err := agent.WaitForIdle(t.Context()); err != nil {
+				t.Fatal(err)
+			}
 		}
-		if err := agent.WaitForIdle(t.Context()); err != nil {
-			t.Fatal(err)
-		}
-	}
+	})
 	open := later()
 	if len(open) != 1 || open[0].Title != "2 left for later" || open[0].Next != "Plan these next, in order: Draw the map; Place the signs" ||
 		open[0].State != ThreadStateOpen || *open[0].Source.RunId != agent.run.Id() {
