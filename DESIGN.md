@@ -1620,7 +1620,7 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 **The list** (the only TTL table; I-18):
 
 ```yaml
-# metadata_list.yml v106; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
+# metadata_list.yml v107; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
 # §7.9, §10, §11). v6 adds to v5 (2026-11-04) connect-1's ShareCert, api-6's push-token slot sentinels, api-7's
 # {acl_}q, cascade signers, recovery bindings, restored bindings' recovery windows and orphaned networks, api-13's
 # per-eraser closure counters, evs-1's secret kind and orphans, evs-3's creation block, fence time, deleted flag
@@ -2060,6 +2060,8 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 # invitation, the opaque id the IdP was answered for the person, so that what the IdP says of it later reaches the member.
 # v106, updated 2026-12-25 for a direct call asked for again just after it settled (DESIGN-COMPUTE §6.6), adds no row: compute-1
 # keeps, for at most an hour, that a request was served, with no nonce.
+# v107, updated 2026-12-26 for a session's claim over a store's read-only period (§11.9; DESIGN-COMPUTE §7.10), adds no row:
+# evs-9 tells a network's own devices for how long the store has taken its writes, and remembers for 1 h when it began to.
 # Each row gives service, store (tables, Redis families, object families, logs or memory),
 # sees, why, ttl, and owner: the section that designs the value and states its ttl. Withdrawn rows keep
 # their ids so citations resolve. Public: this list ships in DESIGN.md on the public sidecar repo (owner
@@ -2333,9 +2335,9 @@ evs-8:
 evs-9:
   service: evs and taskworker's drop jobs report; api stores; taskworker's nightly pass counts
   store: api-13's rows, through ServiceHost.Quota.ReportUsage; Redis {evsn_<night>} (the nightly pass's per-shard sums)
-  sees: in 60 s usage batches, transfer bytes per caller network and stored-byte deltas per repo network, a drop job's as it deletes included; the over-limit list evs reads every 5 s; a quota refusal's retry delay and whether a purchase lifts its limit; per night, each shard job's stored-byte sum per network and which shards of which metadata clusters reported, which a closing job writes as each network's count once all have (owner decision 198)
+  sees: in 60 s usage batches, transfer bytes per caller network and stored-byte deltas per repo network, a drop job's as it deletes included; the over-limit list evs reads every 5 s, and when a network left it; beside a fresh single-ref read's head, computed for that reply only and told only to a device of the repo's own network, for how long at least the store has refused no write of the network's for its plan; a quota refusal's retry delay and whether a purchase lifts its limit; per night, each shard job's stored-byte sum per network and which shards of which metadata clusters reported, which a closing job writes as each network's count once all have (owner decision 198)
   why: soft storage quotas and transfer debits (owner decisions 2, 10; §20.6)
-  ttl: as api-13; stored bytes counted nightly by §20.7's stored rule (§11.13); {evsn_} 48 h, outside the rdb bundles (D-OPS-16), a night that some shard never finished, or whose sums Redis lost, leaving the old count
+  ttl: as api-13; when a network left the over-limit list 1 h, in each evs process's memory alone; stored bytes counted nightly by §20.7's stored rule (§11.13); {evsn_} 48 h, outside the rdb bundles (D-OPS-16), a night that some shard never finished, or whose sums Redis lost, leaving the old count
   owner: §11.13
 evs-10:
   service: "the file cluster (MinIO: the metadata clusters and the segment cluster); taskworker's write-budget governor"
@@ -13780,6 +13782,17 @@ exact     An authenticated fresh single-ref read of a file-mode or uncreated ref
           EXACT_HEAD in 11.8 (EvsHeadSummary.supports_exact_head, bool field 18). Listings, streams and cached
           reads omit it. Missing or false leaves the native ACL client at its preview (§7.9). Older hosts reject
           the signed flag. Older readers of either format need an upgrade to replay past a flagged version.
+writes    Beside the head of a fresh single-ref read, the reply tells a device of the repo's own network for how many
+          milliseconds at least the store has refused no write of the network's for its plan or its payment
+          (EvsReadFrame.takes_writes_ms, uint64 field 9), so that a device waiting for a session's claim sees a
+          read-only period it was refused nothing in (DESIGN-COMPUTE §7.10, QD-2094). An elapsed time, so no two
+          clocks are compared, and never longer than is sure: 1 while the over-limit list names the network, and
+          then the time since the first list without it, or since this process's first list where that is later,
+          less QuotaGateSettings.OverLimitSpread (30 s), since another host may go on by the list before. A
+          Community holder, which judges its store alone and at every write, takes nothing off. 0 or missing where
+          evs can't say: before its first list, to another network's device, on any other read, and from an older
+          evs. While api gives no list the last one stands here as it does for refusals (§11.13). It is evs's own
+          word, unsigned: a reader may only wait longer for it, never less
 streams   POST .../read {refs: up to 64 (ref_id, pin_version)} (r) reads a record-class repo's owned streams: per
           ref, the head summary and the Signed EvsPush of every version after its pin with the entries those
           versions create, their records and slots, in one framed stream of at most 4 MiB, a ref past it
@@ -13988,6 +14001,7 @@ message EvsReadFrame {                  // u32be(length) then this, one part by 
   bool end = 7;
   EvsRefusalReply error = 8;            // the reply could not be finished: the last frame, in end's place
                                         //   (owner decision 378)
+  uint64 takes_writes_ms = 9;           // beside a fresh single-ref read's head (writes, above); 0 where evs can't say
 }
 message EvsReadPathReply {              // one path: its version, its listing, or what stands for them
   repeated bytes token_path = 1;
@@ -16457,7 +16471,8 @@ left      each other device begins a new island, with a directory, a Genesis and
           up to its own leave (GET /network/config/projection), so a device that was away learns why it is refused:
           it finds the island that lists the store's Genesis and believes only a log that continues its own pin.
           It looks as the holder falls silent, again after as long as the silence lasted, 30 s to 10 min, and at
-          once as the device itself is back on the network and the holder does not answer it.
+          once as the device itself is back on the network, or first hears the holder speak again, and the holder does
+          not answer it.
           While it goes over, a second or two, a call of the person's waits for the new island's first state
           (Storage.Device.StoreClientsTimeout, 20 s) and is then refused in a person's words; a join does the same
 frees     the device that held the store before opens it again beside its new island, for its own jobs alone, at every
@@ -21868,7 +21883,7 @@ Sources (2026-11-03; edit payloads and `session_title` re-read 2026-11-05): http
 
 - **How.** `ur hook` passes its stdin to the daemon (hello mode `hook`) and exits 0 within 300 ms (`Ingest.HookExitTimeout`), with five exceptions, each where the harness's next step needs the daemon's answer: a PreToolUse waits until the daemon holds the paths it names, at most `Ingest.HookPathTimeout` (10 s; else their before is unknown, below); a `--required` hook, whose failure stops the harness (§7.9; [owner decision 305](#od-305)), gives a busy daemon the same 10 s; the hook at the end of a turn, once the daemon has said within 150 ms that it holds a task for the session, waits until the task is handed over, at most `Ingest.HookTaskTimeout` (20 s; DESIGN-COMPUTE §7.12); a SessionStart whose harness takes context from it waits for the open threads of the session's folder, at most `Ingest.HookContextTimeout` (8 s; DESIGN-COMPUTE §36.14); and, on a host holding M's presence key, a PermissionRequest (Grok Build: `beforeMCPExecution`) for an O tool waits until the presence prompt ends, at most `Ingest.PresencePromptTimeout` (60 s): the key signed, allow (`decision.behavior: allow`; Grok Build `permission: allow`); the person refused, deny; the bound reached or no prompt available, no decision (Claude Code and Codex exit 0 with no output, the normal flow; Grok Build `permission: ask`), the O call then returning pending for `ur approve`; nothing is signed on a refusal or a timeout. `ur install` writes `timeout: 75` on those hook entries, since Claude Code and Codex default to 600 s and Cursor's hooks, the format Grok Build reads, state only a platform default, and EXT-1 checks that an allow suppresses the harness's own prompt under `permissions.ask`, which Claude Code still evaluates: should a prompt still show, the person sees two and the key alone counts. Events bind to a run by (harness, `session_id`), and an MCP session joins it through the peer pids' ancestry.
 - **Spool.** Capture spools locally, encrypted (1 GiB cap); a locked daemon seals to a spool public key (`crypto/hpke`, rotated at each unlock), so capture continues while locked. On Community the pushes built from it wait in the write queue while the store's holder is unreachable, never evicted (§11.11; [owner decision 816](#od-816)).
-- **Redact before seal.** The `urn_`, `ur-authkey-` (with any `#` bundle), `ur-invite-` (with any `#` fragment; §7.5) and `ur_sk_` formats and PEM private keys become `[REDACTED:<rule>:<8 hex of HMAC(K_r, value)>]`, K_r the member's redaction key, always and with no ask; any other match of the secret rules, a vendored gitleaks rule subset (MIT), JWTs, high-entropy assignments and DESIGN-COMPUTE.md §37.5's additions, each matched in its decoded forms too, becomes that marker once the member chooses to redact it, and until they answer is sealed as written and asked about once, the member's decision kept on their redaction list by the value's keyed hash, never the value, and a value redacted later rewritten in every entry that holds it (16.8; DESIGN-COMPUTE.md §37.5 to §37.9, CO-74, CO-75); a tagged sidecar, which holds no redaction key, redacts every match, as before; under the harness config's `record.redact.pii`, `hash` by default from M3, email addresses and E.164 phone numbers become that marker with rule `pii-email` or `pii-phone`, each a redaction in the run's Coverage, but not in RECORD.md's kinds 54 and 55, the session entries, which keep them as written, the secret rules applying still; `ur harness export` and `ur record export --bodies` hash them in what they write, and disclosure packets carry them as sealed, their confirmations counting them ([owner decision 757](#od-757), which amends [owner decision 452](#od-452)'s PII hashing; DESIGN-COMPUTE.md §24.9); shared writes refuse on a match the member hasn't kept (DESIGN-COMPUTE.md §37.7).
+- **Redact before seal.** The `urn_`, `ur-authkey-` (with any `#` bundle), `ur-invite-` (with any `#` fragment; §7.5) and `ur_sk_` formats and PEM private keys become `[REDACTED:<rule>:<8 hex of HMAC(K_r, value)>]`, K_r the member's redaction key, always and with no ask; any other match of the secret rules, a vendored gitleaks rule subset (MIT), JWTs, high-entropy assignments and DESIGN-COMPUTE.md §37.5's additions, each matched in its decoded forms too, becomes that marker once the member chooses to redact it, and until they answer is sealed as written and asked about once (its marker meanwhile in a kind that takes no replacement, and no text cut inside it), the member's decision kept on their redaction list by the value's keyed hash, never the value, and a value redacted later rewritten in every entry that holds it (16.8; DESIGN-COMPUTE.md §37.5 to §37.9, CO-74, CO-75); a tagged sidecar, which holds no redaction key, redacts every match, as before; under the harness config's `record.redact.pii`, `hash` by default from M3, email addresses and E.164 phone numbers become that marker with rule `pii-email` or `pii-phone`, each a redaction in the run's Coverage, but not in RECORD.md's kinds 54 and 55, the session entries, which keep them as written, the secret rules applying still; `ur harness export` and `ur record export --bodies` hash them in what they write, and disclosure packets carry them as sealed, their confirmations counting them ([owner decision 757](#od-757), which amends [owner decision 452](#od-452)'s PII hashing; DESIGN-COMPUTE.md §24.9); shared writes refuse on a match the member hasn't kept (DESIGN-COMPUTE.md §37.7).
 - **Private redaction list.** RECORD.md sections 6.3 and 6.4 give kind 62 to decisions by full HMAC and epoch, kind 63 to the rewritten view, and kind 44 to each holder's confirmation. Keep all three in the owner's sealed vault, outside audit and team readers. Every consented device takes the others' verified decisions, by strength (DESIGN-COMPUTE 37.6). Show device-only scope until the shared key record holds the list's epochs (QD-1937, QD-2021).
 - **Limits** (settings): 1 MiB per hook payload or tool body; a control line at most `LocalSettings.RequestByteCount` (4 MiB, a 1 MiB body at up to 4x escaping), a longer one closing its session; files over 8 MiB by hash and size; 256 MiB per run-hour; vault bytes count toward storage (§20), on Community toward its holder's cap where one is set ([owner decision 816](#od-816)). For Harness and gateway runs every item a model read or wrote is kept, parts whole up to 64 MiB in 8 MiB blobs, under the same 256 MiB a run-hour, the gateway's session entries beside hooks, telemetry and transcripts, and web search results the MCP tool served stubbed in the gateway's entries and in ingested transcripts ([owner decision 757](#od-757); DESIGN-COMPUTE.md §24.5, §24.8, §24.9). Every cut, missed event, changed config or event lost with a closed session is a coverage gap.
 
@@ -35722,7 +35737,7 @@ Every statement in sidecar/design/PLAN.md (381 lines), traced to the sections th
 
 ## Appendix G. Server-visible metadata list
 
-§2.8 holds `metadata_list.yml` (v106, updated 2026-12-25 for a direct call asked for again just after it settled), the list the product promises: URnetwork's servers never receive plaintext content or keys, in any mode, and see only the values it names (D-TRUST-4), with two bounded exceptions, the platform report listener and the support conversation (§2.8). This appendix no longer copies it, so the two cannot drift. The list has 121 rows, 5 of them withdrawn: connect-1 to connect-5, api-1 to api-15 and api-17, sock-1 to sock-5, evs-1 to evs-30, gkm-1 to gkm-10, tls-1 to tls-5, cert-1 and cert-2, dns-1 and dns-2, smtp-1 to smtp-7, mx-1 to mx-4, ops-1 to ops-3, ext-1 to ext-17, compute-1 to compute-12 and support-1 to support-3; api-12, evs-20, gkm-3, ext-2 and ext-9 are withdrawn and keep their ids, so citations resolve.
+§2.8 holds `metadata_list.yml` (v107, updated 2026-12-26 for a session's claim over a store's read-only period), the list the product promises: URnetwork's servers never receive plaintext content or keys, in any mode, and see only the values it names (D-TRUST-4), with two bounded exceptions, the platform report listener and the support conversation (§2.8). This appendix no longer copies it, so the two cannot drift. The list has 121 rows, 5 of them withdrawn: connect-1 to connect-5, api-1 to api-15 and api-17, sock-1 to sock-5, evs-1 to evs-30, gkm-1 to gkm-10, tls-1 to tls-5, cert-1 and cert-2, dns-1 and dns-2, smtp-1 to smtp-7, mx-1 to mx-4, ops-1 to ops-3, ext-1 to ext-17, compute-1 to compute-12 and support-1 to support-3; api-12, evs-20, gkm-3, ext-2 and ext-9 are withdrawn and keep their ids, so citations resolve.
 
 ## Appendix H. Research sources
 

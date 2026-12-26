@@ -689,7 +689,9 @@ func (self *RecordProjection) Query(ctx context.Context, args *RecordQueryArgs) 
 		}
 	}
 	pieces := sessionExportPieces(auth, log.LogId, requested, entries)
-	var history scrubHistory
+	// An agent reads these rows in a result that is refused whole for one token in it. A value the person has not
+	// answered for, which the entry holds as written, is its marker here.
+	history := scrubHistory{keptOnly: true}
 	if redactor := self.record.exportRedactor(nil); redactor != nil {
 		history.RedactionList = redactor.activeList()
 	}
@@ -704,6 +706,11 @@ func (self *RecordProjection) Query(ctx context.Context, args *RecordQueryArgs) 
 				row.Stub, row.StubReason = true, RecordStubNoBody
 			} else if count > 0 {
 				delete(fields, "links")
+				row.Fields = fields
+			}
+		} else if _, sealed := recordRedactedKind(row.Kind); sealed && !row.Stub && history.RedactionList != nil {
+			if fields, count, err := history.projectHistoryFields(row.Kind, pick.entry.Body); err == nil && count > 0 {
+				recordQueryLeaveOut(fields)
 				row.Fields = fields
 			}
 		}

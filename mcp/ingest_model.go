@@ -148,7 +148,7 @@ func (self *Ingest) captureModelCallWithLock(ctx context.Context, run *ingestRun
 	}
 	text := func(value string) string {
 		redacted := self.redact(ctx, run, redactor, []byte(value))
-		cut, truncated := ingestCut(redacted, self.settings.ModelCallFieldByteCount)
+		cut, truncated := ingestCutRedacted(redactor, redacted, self.settings.ModelCallFieldByteCount)
 		if truncated {
 			self.gap(ctx, run.network, run.networkId, run.runId, sidecar.RecordCoverageGapTruncation)
 		}

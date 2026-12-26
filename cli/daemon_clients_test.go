@@ -514,6 +514,51 @@ func TestDaemonChoosesEachKeyClientFromItsRow(t *testing.T) {
 	}
 }
 
+// A state that counts who looks for a repo in it.
+type testUrRepoCountView struct {
+	sidecar.GkmAuthView
+	reads atomic.Int64
+}
+
+func (self *testUrRepoCountView) Repo(repoId sidecar.Id) *protocol.AclRepo {
+	self.reads.Add(1)
+	return nil
+}
+
+// Once the group client is built each of those calls is its to answer, here as one of a process that does not hold the
+// network's state.
+func TestDaemonKeyClientsAnswersAreItsGroupClients(t *testing.T) {
+	world := newTestUrFollowWorld(t, 1)
+	network := world.networks[0]
+	running := world.host(network, nil)
+	world.standing(running, network)
+	api, _, err := testUrClientsOf(running).intake()
+	if err != nil {
+		t.Fatal(err)
+	}
+	args, err := running.GkmGroupClientArgs(api, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	args.HoldsState = func() bool { return false }
+	group, err := sidecar.NewGkmGroupClient(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, repoId, keys := world.ctx, network.ConfigRepoId(), &urNetworkGkm{clients: &urNetworkClients{group: group}}
+	_, adoptErr := keys.AdoptReform(ctx, repoId)
+	_, handErr := keys.HandOnRepoKey(ctx, repoId)
+	for what, err := range map[string]error{"a moved group": adoptErr, "a vouch": keys.VouchMovedForm(ctx, repoId), "a key handed on": handErr} {
+		if err == nil || !strings.Contains(err.Error(), "does not hold the network's state") {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+	state := &testUrRepoCountView{}
+	if _, owed, err := keys.MovedFormOwed(ctx, state, repoId); owed || err != nil || state.reads.Load() == 0 {
+		t.Errorf("who vouches: %t, %v, the state read %d times", owed, err, state.reads.Load())
+	}
+}
+
 // A follower's rows-only state, at a position of its own, that counts who asks for it.
 type testUrUnconfirmedView struct {
 	sidecar.GkmAuthView

@@ -335,6 +335,11 @@ func TestSearchNoIndexScan(t *testing.T) {
 			t.Errorf("%s: match %d", hit.row.locator, hit.match)
 		}
 	}
+	// a position that holds no document, an erased entry's or one no search takes, is passed
+	gaps := scan(append(testSearchScan{nil, texts[0], nil}, texts[2]), 0)
+	if !gaps.done || gaps.position != 4 || !slices.Equal(testHitLocators(gaps.hits), []string{"off/0.md", "off/2.md"}) {
+		t.Fatalf("past positions with no document: %+v %v", gaps, testHitLocators(gaps.hits))
+	}
 	if _, err := searchNoIndexScan(context.Background(), &searchScanArgs{query: query, normalizer: normalizer, settings: settings}); err == nil {
 		t.Error("a scan of no source ran")
 	}

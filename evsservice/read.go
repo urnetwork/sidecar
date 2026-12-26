@@ -99,6 +99,8 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/urnetwork/connect"
+
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -155,6 +157,7 @@ func (self *EvsEngine) serveRead(request *EvsRequest) {
 		read.unavailableOn(err)
 		return
 	}
+	reply.takesWritesMs = read.takesWritesMs()
 	read.stream(reply)
 }
 
@@ -182,6 +185,8 @@ type readReply struct {
 	statements []*protocol.EvsReadStatement
 	behind     uint64
 	paths      []*protocol.EvsReadPathReply
+	// EvsReadFrame.takes_writes_ms, beside the head.
+	takesWritesMs uint64
 	// The ref's Signed EvsMoved, or its Signed EvsReseed if the head is below the reader's pin.
 	reseed []byte
 }
@@ -411,6 +416,25 @@ func (self *readAttempt) headSummary() *protocol.EvsHeadSummary {
 		summary.Chain = chain[:]
 	}
 	return summary
+}
+
+// For how long at least the store has refused no write of the repo's network for its plan (QuotaGate.TakesWritesFor), at
+// least 1 so that 0 says nothing: for a read that is not fresh, for another network's device, which is told nothing of
+// what this one pays, and where this host doesn't know.
+func (self *readAttempt) takesWritesMs() uint64 {
+	uploads := self.engine.deps.Uploads
+	if !self.body.GetFresh() || uploads == nil || uploads.Quota == nil {
+		return 0
+	}
+	facts, answer := self.engine.deps.AuthState.Repo(self.request.Principal, self.repoId)
+	if answer != EvsAuthAllowed || facts == nil || facts.NetworkId != networkIdOf(self.request.Principal) {
+		return 0
+	}
+	takes, known := uploads.Quota.TakesWritesFor(connect.Id(facts.NetworkId))
+	if !known {
+		return 0
+	}
+	return uint64(max(1, takes.Milliseconds()))
 }
 
 // Round 1: every path's entry and the window records the newest rule may read, together.
