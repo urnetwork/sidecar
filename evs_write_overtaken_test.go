@@ -67,7 +67,8 @@ func TestWritesOutlastTheVaultsOtherWriters(t *testing.T) {
 	archive := &threadArchiveReceipt{Label: threadArchiveLabel{Place: place, Archive: NewId(), Thread: NewId(), Revision: NewId(), Inventory: sha256.Sum256(work)}}
 	practices := &threadFinishPolicies{resolve: resolve, writer: func(threadArchivePlace, Id) bool { return true }}
 	practice := ThreadFinishPolicy{Repository: "example.com/app", Practice: ThreadFinishMerge}
-	if _, err := writer.write(t, "erased.txt", []byte("erased")); err != nil {
+	erased, err := writer.write(t, "erased.txt", []byte("erased"))
+	if err != nil {
 		t.Fatal(err)
 	}
 
@@ -95,7 +96,7 @@ func TestWritesOutlastTheVaultsOtherWriters(t *testing.T) {
 			return err
 		}},
 		{label: "a file's removal that its erasure begins with", path: "erased.txt", versions: 2, write: func() error {
-			_, err := writer.repo.fileEraseRemove(ctx, &evsFileEraseTarget{path: "erased.txt", versions: []*EvsHistoryVersion{{Version: 1}}})
+			_, err := writer.repo.fileEraseRemove(ctx, &evsFileEraseTarget{path: "erased.txt", versions: []*EvsHistoryVersion{{Version: erased.PathVersion}}})
 			return err
 		}},
 		{label: "a member's config", path: MemberHarnessConfigPath, versions: 1, write: func() error {
@@ -176,38 +177,46 @@ func TestWritesOutlastAnOvertakenReadAndAParentsConflict(t *testing.T) {
 // Another writer's version that lands while a write is overtaken stands: the write is held to the version its caller
 // read, however often it is planned, and answers that the path moved.
 func TestAnOvertakenWriteIsNotMadeOverAnothers(t *testing.T) {
-	writer := newEvsTestWriter(t)
-	writer.seed(t)
-	first, err := writer.write(t, "a.txt", []byte("first"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	other := writer.otherWriter(t, "racing writer")
-	// the other's lands past the plans one write makes, and more are overtaken after it
-	lands := writer.test.client.settings.PushRebuildCount + 3
-	plans := 0
-	writer.test.client.SetWritePlanHook(func(context.Context, *EvsWritePlan) error {
-		plans += 1
-		if plans == lands {
-			if _, err := other.write(t, "a.txt", []byte("theirs")); err != nil {
-				t.Error(err)
+	for _, byBase := range []bool{false, true} {
+		writer := newEvsTestWriter(t)
+		writer.seed(t)
+		first, err := writer.write(t, "a.txt", []byte("first"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		other := writer.otherWriter(t, "racing writer")
+		// the other's lands past the plans one write makes, and more are overtaken after it
+		lands := writer.test.client.settings.PushRebuildCount + 3
+		plans := 0
+		writer.test.client.SetWritePlanHook(func(context.Context, *EvsWritePlan) error {
+			plans += 1
+			if plans == lands {
+				if _, err := other.write(t, "a.txt", []byte("theirs")); err != nil {
+					t.Error(err)
+				}
 			}
+			if plans <= lands+2 {
+				return errEvsIndexMoved
+			}
+			return nil
+		})
+		write := &EvsPathWrite{Path: "a.txt", Content: strings.NewReader("mine"), IfPushId: &first.PushId}
+		if byBase {
+			write.IfBaseVersion = &first.PathVersion
+		} else {
+			write.IfVersion = &first.PathVersion
 		}
-		if plans <= lands+2 {
-			return errEvsIndexMoved
+		_, err = writer.repo.WritePaths(t.Context(), &EvsWritePathsArgs{Writes: []*EvsPathWrite{write}, insists: true})
+		writer.test.client.SetWritePlanHook(nil)
+		// a write on a base version says that the path moved, one held as a creation is names the path as well
+		var conflict *EvsPathConflictError
+		named := errors.As(err, &conflict) && len(conflict.Paths) == 1 && conflict.Paths[0] == "a.txt"
+		if plans != lands || !errors.Is(err, ErrEvsPathMoved) || !byBase && !named {
+			t.Errorf("by base %t: a write another's version came before, after %d plans: %v", byBase, plans, err)
 		}
-		return nil
-	})
-	defer writer.test.client.SetWritePlanHook(nil)
-	_, err = writer.repo.Write(t.Context(), &EvsWriteArgs{
-		Path: "a.txt", Content: strings.NewReader("mine"), Size: 4, IfBaseVersion: &first.PathVersion, IfPushId: &first.PushId,
-	})
-	var conflict *EvsPathConflictError
-	if plans < lands || !errors.As(err, &conflict) || len(conflict.Paths) != 1 {
-		t.Fatalf("a write another's version came before, after %d plans: %v", plans, err)
-	}
-	if read, _, err := writer.read(t, "a.txt"); err != nil || string(read) != "theirs" {
-		t.Fatalf("the path reads %q: %v", read, err)
+		if read, _, err := writer.read(t, "a.txt"); err != nil || string(read) != "theirs" {
+			t.Errorf("by base %t: the path reads %q: %v", byBase, read, err)
+		}
 	}
 }
 
