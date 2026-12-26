@@ -88,8 +88,8 @@ var daemonMethodsWithoutConfirm = map[string][]string{
 		"search.agents", "search.status", "secrets.choices", "secrets.list", "share.list", "sidecar.enrollment",
 		"sidecar.paused", "socket.list", "socket.listeners", "socket.local", "status", "status.context",
 		"status.coverage", "status.directory", "status.disclosures", "status.discovery", "status.hooks",
-		"status.infer", "status.listeners", "status.prefix", "status.settings", "status.shared_blocks",
-		"status.telemetry", "status.versionless", "storage.kept", "storage.kept.contents", "storage.look_for_team",
+		"status.infer", "status.listeners", "status.path_epoch", "status.prefix", "status.settings", "status.shared_blocks",
+		"status.telemetry", "storage.kept", "storage.kept.contents", "storage.look_for_team",
 		"storage.migrations", "storage.pairings", "storage.restore.status", "storage.status",
 		"support.caller", "support.erase_progress", "support.logs", "support.ls", "support.page",
 		"support.reading_scope", "support.settings", "support.show", "support.state", "support.state_watch",
@@ -122,9 +122,10 @@ var daemonMethodsWithoutConfirm = map[string][]string{
 		"mail.read_file", "mail.read_picture", "mail.read_sent", "mail.send", "mail.waiting_sends",
 		"members.invite.inviter", "members.invite.list", "members.joins.read", "members.joins.take",
 		"provider_key.list", "provider_key.members", "provider_key.recheck", "provider_key.text",
-		"provider_key.usage", "settings.review", "team.access", "team.access.check", "team.access.edit.plan", "team.access.sessions.plan", "team.own",
-		"team.rights.plan", "team.roles.on.plan", "team.roles.plan", "tls.name_choices", "tls.name_forget",
-		"tls.name_publish", "tls.name_stop", "tls.names", "tls.publish",
+		"provider_key.usage", "record.log.refused", "record.log.refused.open", "settings.review", "status.versionless",
+		"storage.conflicts", "storage.conflicts.save", "team.access", "team.access.check", "team.access.edit.plan",
+		"team.access.sessions.plan", "team.own", "team.rights.plan", "team.roles.on.plan", "team.roles.plan", "tls.name_choices",
+		"tls.name_forget", "tls.name_publish", "tls.name_stop", "tls.names", "tls.publish",
 		// plans of the person's own acts
 		"calendar.link.check", "enclave.again_offer", "enclave.again_wait", "enclave.change_plan", "enclave.egress_plan", "enclave.held", "enclave.keeper_plan",
 		"enclave.launch_plan", "mail.indexer_plan",
@@ -139,7 +140,7 @@ var daemonMethodsWithoutConfirm = map[string][]string{
 	daemonNeedsNoYesHere: {
 		"compute.needed", "compute.not_now", "directory.runs.keep", "directory.worker", "evs.repair", "evs.retry",
 		"listeners.prompt", "listeners.refresh", "models.pull", "models.remove", "record.export",
-		"record.log.checkpoint", "search.policy", "search.sync", "storage.cache", "storage.export", "support.export",
+		"record.log.checkpoint", "search.policy", "search.sync", "storage.cache", "storage.export", "storage.keep_offline", "support.export",
 		"support.wake", "telemetry.reload",
 	},
 }

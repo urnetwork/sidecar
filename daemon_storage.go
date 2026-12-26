@@ -8,6 +8,9 @@
 //	                its Owner lines (QD-1877)
 //	storage.cache   plain, at once, since a cache only evicts clean content: {cache: bytes|none|default, byte_count},
 //	                kept in storage.state over Storage.CacheByteCount
+//	storage.keep_offline
+//	                plain, at once: {repo_id, keep}, a repository whose cached files the cache's cap leaves, which fetches
+//	                nothing and is refused on the holder and on a hosted network. storage.status lists them (kept_offline)
 //	storage.cap     Confirm: {cap: bytes|none, byte_count}, kept in storage.state over Storage.CapByteCount and set on
 //	                the store this device holds at once. A cap refuses the network's writes, so it runs only from a
 //	                control call the person confirmed on /dev/tty or in an app's UI, never from hook or mcp mode
@@ -33,9 +36,10 @@ import (
 
 // The methods.
 const (
-	DaemonMethodStorageStatus = "storage.status"
-	DaemonMethodStorageCache  = "storage.cache"
-	DaemonMethodStorageCap    = "storage.cap"
+	DaemonMethodStorageStatus      = "storage.status"
+	DaemonMethodStorageCache       = "storage.cache"
+	DaemonMethodStorageKeepOffline = "storage.keep_offline"
+	DaemonMethodStorageCap         = "storage.cap"
 )
 
 // §5.4's SidecarStorageState as the methods and events carry it, its times in unix milliseconds.
@@ -63,6 +67,7 @@ type DaemonStorageState struct {
 	CacheBytes      int64  `json:"cache_bytes,omitempty"`
 	CacheCapBytes   int64  `json:"cache_cap_bytes,omitempty"`
 	Queued          int    `json:"queued,omitempty"`
+	Conflicts       int    `json:"conflicts,omitempty"`
 	HolderReachable bool   `json:"holder_reachable,omitempty"`
 	HolderRestored  bool   `json:"holder_restored,omitempty"`
 	MigrationBytes  int64  `json:"migration_bytes,omitempty"`
@@ -115,6 +120,7 @@ func NewDaemonStorageState(state *SidecarStorageState) *DaemonStorageState {
 		CacheBytes:      state.CacheBytes,
 		CacheCapBytes:   state.CacheCapBytes,
 		Queued:          state.Queued,
+		Conflicts:       state.Conflicts,
 		HolderReachable: state.HolderReachable,
 		HolderRestored:  state.HolderRestored,
 		MigrationBytes:  state.MigrationBytes,
@@ -151,6 +157,13 @@ type DaemonStorageCacheParams struct {
 	ByteCount int64 `json:"byte_count,omitempty"`
 }
 
+// storage.keep_offline's params.
+type DaemonStorageKeepOfflineParams struct {
+	Network string `json:"network,omitempty"`
+	RepoId  Id     `json:"repo_id"`
+	Keep    bool   `json:"keep"`
+}
+
 // storage.cap's params.
 type DaemonStorageCapParams struct {
 	Network string `json:"network,omitempty"`
@@ -166,6 +179,37 @@ type DaemonStorageReply struct {
 	Refusal *DaemonStorageRefusal `json:"refusal,omitempty"`
 	// storage.status alone: this device is an Owner's (Sidecar.StorageOwnerDevice; QD-1877). It grants nothing.
 	OwnerDevice bool `json:"owner_device,omitempty"`
+	// storage.status alone: why the store this device is to hold isn't open (Sidecar.StorageOpenError), one of the
+	// DaemonStorageNotOpen codes; "" while it is open and on a device that is to hold none.
+	NotOpen string `json:"not_open,omitempty"`
+	// storage.status and storage.keep_offline: the repositories this device keeps offline, in id order.
+	KeptOffline []Id `json:"kept_offline,omitempty"`
+}
+
+// Why a device's own store isn't open.
+const (
+	DaemonStorageNotOpenUnsupported = "unsupported"
+	DaemonStorageNotOpenHeld        = "held"
+	DaemonStorageNotOpenDiskFull    = "disk_full"
+	DaemonStorageNotOpenUnreachable = "unreachable"
+	DaemonStorageNotOpenFailed      = "failed"
+)
+
+// StorageOpenError's answer as storage.status carries it: a code, since the error can name a path of this computer.
+func daemonStorageNotOpen(err error) string {
+	switch {
+	case err == nil:
+		return ""
+	case errors.Is(err, ErrStorageUnsupported):
+		return DaemonStorageNotOpenUnsupported
+	case errors.Is(err, ErrStorageHeld):
+		return DaemonStorageNotOpenHeld
+	case errors.Is(err, ErrStorageDiskFull):
+		return DaemonStorageNotOpenDiskFull
+	case errors.Is(err, ErrStorageStoreUnreachable):
+		return DaemonStorageNotOpenUnreachable
+	}
+	return DaemonStorageNotOpenFailed
 }
 
 // Params that are not a storage method's, as a choice the acts do not take is (storage_acts.go). The text names nothing
@@ -199,7 +243,7 @@ func DaemonStorageMethods(daemon *Daemon) []*DaemonMethod {
 	status := func(running *Sidecar) (any, error) {
 		return &DaemonStorageReply{Storage: NewDaemonStorageState(running.StorageStatus())}, nil
 	}
-	return []*DaemonMethod{
+	return append(daemonStorageConflictMethods(), []*DaemonMethod{
 		{
 			Name:    DaemonMethodStorageStatus,
 			Network: true,
@@ -207,9 +251,36 @@ func DaemonStorageMethods(daemon *Daemon) []*DaemonMethod {
 				if err := decodeDaemonStorageParams(call, &DaemonStorageStatusParams{}); err != nil {
 					return nil, err
 				}
+				// a cache that doesn't read is the cache's own to say: the status stands without its list
+				keptOffline, _ := call.Sidecar.StorageKeptOffline()
 				return &DaemonStorageReply{
 					Storage: NewDaemonStorageState(call.Sidecar.StorageStatus()), OwnerDevice: call.Sidecar.StorageOwnerDevice(),
+					NotOpen: daemonStorageNotOpen(call.Sidecar.StorageOpenError()), KeptOffline: keptOffline,
 				}, nil
+			},
+		},
+		{
+			Name:    DaemonMethodStorageKeepOffline,
+			Network: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				params := &DaemonStorageKeepOfflineParams{}
+				if err := decodeDaemonStorageParams(call, params); err != nil {
+					return nil, err
+				}
+				if params.RepoId == (Id{}) {
+					return nil, errDaemonStorageParams
+				}
+				if err := call.Sidecar.SetStorageKeepOffline(params.RepoId, params.Keep); err != nil {
+					if reply := daemonStorageRefusal(err); reply != nil {
+						return reply, nil
+					}
+					return nil, err
+				}
+				keptOffline, err := call.Sidecar.StorageKeptOffline()
+				if err != nil {
+					return nil, err
+				}
+				return &DaemonStorageReply{Storage: NewDaemonStorageState(call.Sidecar.StorageStatus()), KeptOffline: keptOffline}, nil
 			},
 		},
 		{
@@ -252,5 +323,5 @@ func DaemonStorageMethods(daemon *Daemon) []*DaemonMethod {
 				return status(call.Sidecar)
 			},
 		},
-	}
+	}...)
 }

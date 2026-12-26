@@ -27,7 +27,8 @@
 //	          stopped (ErrHeadStop) until another device confirms the log, or the generation's end: the change stays and
 //	          the round stops, and so while the holder has no room for it, its store at its cap or its disk full; any
 //	          other failure the same, counted, and once past QueueFailureCount with no attempt open, refused
-//	          (EVS_QUEUE_FAILED)
+//	          (EVS_QUEUE_FAILED). What a person wrote in a conflict or a refused change stays until the person has decided
+//	          (evs_queue_conflict.go; owner decision 1466)
 //	full      that answer alone, never a holder away or an answer lost, shows the holder full on this device too
 //	          (SidecarStorageState.Full), until a change gets through or none waits; in memory, so a restart shows it
 //	          again only once the holder says it again
@@ -292,6 +293,9 @@ func (self *evsQueue) deliverFile(ctx context.Context, record *evsQueueRecord) e
 				return err
 			}
 			if !landed {
+				if record.BaseRefused, err = self.refusalOf(*write.After); err != nil {
+					return err
+				}
 				return self.conflict(ctx, repo, record, EvsQueueCodeBase)
 			}
 			pathWrite.IfVersion = &version
@@ -411,21 +415,18 @@ func (self *evsQueue) failed(ctx context.Context, record *evsQueueRecord, err er
 		record.Attempts = nil
 		if !evsError.RefusesNothing() && evsError.Code != protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED {
 			// evs's answer for good, its code kept
-			record.State, record.Code = EvsQueueRefused, strings.TrimPrefix(evsError.Code.String(), "EVS_REFUSAL_")
-			return self.end(record)
+			return self.refuse(record, strings.TrimPrefix(evsError.Code.String(), "EVS_REFUSAL_"))
 		}
 	}
 	for _, invalid := range evsQueueInvalidErrors {
 		if errors.Is(err, invalid) {
 			record.Attempts = nil
-			record.State, record.Code = EvsQueueRefused, EvsQueueCodeInvalid
-			return self.end(record)
+			return self.refuse(record, EvsQueueCodeInvalid)
 		}
 	}
 	record.Failures += 1
 	if self.client.settings.QueueFailureCount <= record.Failures && len(record.Attempts) == 0 {
-		record.State, record.Code = EvsQueueRefused, EvsQueueCodeFailed
-		return self.end(record)
+		return self.refuse(record, EvsQueueCodeFailed)
 	}
 	if keepErr := self.keep(record); keepErr != nil {
 		return keepErr
@@ -433,9 +434,17 @@ func (self *evsQueue) failed(ctx context.Context, record *evsQueueRecord, err er
 	return err
 }
 
+// Ends a change refused for good with code, what a person wrote kept (the file header's outcomes row).
+func (self *evsQueue) refuse(record *evsQueueRecord, code string) error {
+	record.State, record.Code = EvsQueueRefused, code
+	record.Kept = evsQueueKeepsFile(self.client.Repo(record.RepoId), record)
+	return self.end(record)
+}
+
 // Ends a change in a conflict with code, raising evs_conflict for each written path (the file header's outcomes row).
 func (self *evsQueue) conflict(ctx context.Context, repo *EvsRepo, record *evsQueueRecord, code string) error {
 	record.State, record.Code = EvsQueueConflict, code
+	record.Kept = evsQueueKeepsFile(repo, record)
 	if err := self.end(record); err != nil {
 		return err
 	}
@@ -469,6 +478,19 @@ func (self *evsQueue) landedVersion(successor *evsQueueRecord, queueId Id, path 
 		return record.PathVersions[i], true, nil
 	}
 	return 0, false, nil
+}
+
+// Why the change a queued one was based on was refused for good, its own base's reason where it had one; "" where it wasn't,
+// or where only its content here was lost, which says nothing of the later one's.
+func (self *evsQueue) refusalOf(queueId Id) (string, error) {
+	record, err := self.endedRecord(queueId)
+	switch {
+	case err != nil || record == nil:
+		return "", err
+	case record.State == EvsQueueRefused && record.Code != EvsQueueCodeContent:
+		return record.Code, nil
+	}
+	return record.BaseRefused, nil
 }
 
 // Resolves attempts from the history (the file header's resolve row): the attempt found committed and the version it

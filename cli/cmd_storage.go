@@ -8,6 +8,8 @@
 //	                           reached: asked y/N on /dev/tty, then sent confirmed (storage.cap, a Confirm method)
 //	ur storage cache <size>|none|default
 //	                           this device's cache of a store another device holds, at once (storage.cache)
+//	ur storage conflicts       what was written here while the store's device was away and didn't get there
+//	                           (cmd_storage_conflicts.go)
 //	ur storage export|import|migrate
 //	                           the store's export, an export's check and the migration wizard (cmd_storage_migrate.go)
 //	ur storage restore         an export brought back with the 12 words where no other device is left
@@ -40,6 +42,11 @@ func init() {
 			"  ur storage status [--network=<name>]",
 			"  ur storage cap <size> [--network=<name>]",
 			"  ur storage cache <size> [--network=<name>]",
+			"  ur storage offline <repo> (on | off) [--network=<name>]",
+			"  ur storage conflicts [--network=<name>]",
+			"  ur storage conflicts save <id> <dir> [--network=<name>]",
+			"  ur storage conflicts take <id> (mine | theirs | both) [--network=<name>]",
+			"  ur storage conflicts delete <id> [--network=<name>]",
 			"  ur storage export <dir> [--network=<name>]",
 			"  ur storage import <dir> [--network=<name>]",
 			"  ur storage restore [<dir>] [--device] [--network=<name>]",
@@ -76,7 +83,7 @@ func runUrStorage(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		if reply.Refusal != nil {
 			return urStorageRefusalError(reply.Refusal)
 		}
-		for _, line := range slices.Concat(urStorageStatusLines(reply.Storage), urStorageStatusMoveLines(ctx, cli, network)) {
+		for _, line := range slices.Concat(urStorageStatusLines(reply.Storage), urStorageNotOpenLines(reply.NotOpen), urStorageKeptOfflineLines(reply.KeptOffline), urStorageStatusMoveLines(ctx, cli, network)) {
 			cli.printf("%s\n", line)
 		}
 		return nil
@@ -84,6 +91,10 @@ func runUrStorage(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return runUrStorageCap(ctx, cli, network, urOptionString(options, "<size>"))
 	case urOptionBool(options, "cache"):
 		return runUrStorageCache(ctx, cli, network, urOptionString(options, "<size>"))
+	case urOptionBool(options, "offline"):
+		return runUrStorageOffline(ctx, cli, network, urOptionString(options, "<repo>"), urOptionBool(options, "on"))
+	case urOptionBool(options, "conflicts"):
+		return runUrStorageConflicts(ctx, cli, network, options)
 	case urOptionBool(options, "export"):
 		return runUrStorageExport(ctx, cli, network, urOptionString(options, "<dir>"))
 	case urOptionBool(options, "restore"):
@@ -163,6 +174,36 @@ func runUrStorageCache(ctx context.Context, cli *urCli, network string, size str
 		cli.printf("cache capped at %s\n", urStorageSizeText(params.ByteCount))
 	}
 	return nil
+}
+
+// ur storage offline: at once, since it fetches nothing and only holds back what the cache's cap would take.
+func runUrStorageOffline(ctx context.Context, cli *urCli, network string, repo string, keep bool) error {
+	repoId, err := sidecar.EvsGitRepoOf("id:" + strings.TrimPrefix(repo, "id:"))
+	if err != nil {
+		return err
+	}
+	reply := &sidecar.DaemonStorageReply{}
+	if err := cli.callDaemon(ctx, sidecar.DaemonMethodStorageKeepOffline, &sidecar.DaemonStorageKeepOfflineParams{Network: network, RepoId: repoId, Keep: keep}, false, reply); err != nil {
+		return err
+	}
+	if reply.Refusal != nil {
+		return urStorageRefusalError(reply.Refusal)
+	}
+	if keep {
+		cli.printf("%s stays on this device: the files of it that you have opened here, and those you open from now on, open offline too\n", repoId)
+	} else {
+		cli.printf("%s is no longer kept offline: the cache lets its files go as it needs the room\n", repoId)
+	}
+	return nil
+}
+
+// The repositories kept offline, a line each.
+func urStorageKeptOfflineLines(repoIds []sidecar.Id) []string {
+	lines := []string{}
+	for _, repoId := range repoIds {
+		lines = append(lines, "offline:    keeps what was opened of "+repoId.String())
+	}
+	return lines
 }
 
 // A refusal as ur's error.
@@ -288,6 +329,26 @@ func urStorageMovingText(state *sidecar.DaemonStorageState) string {
 	return "Your storage is moving. Try again in a moment."
 }
 
+// Why this computer's own store isn't open (DaemonStorageReply.NotOpen), one line, none while it is.
+func urStorageNotOpenLines(code string) []string {
+	why := ""
+	switch code {
+	case "":
+		return nil
+	case sidecar.DaemonStorageNotOpenUnsupported:
+		why = "this system can't keep one"
+	case sidecar.DaemonStorageNotOpenHeld:
+		why = "another program on this computer has it open. Close that program, then restart ur"
+	case sidecar.DaemonStorageNotOpenDiskFull:
+		why = "the disk is full. Free some space, then restart ur"
+	case sidecar.DaemonStorageNotOpenUnreachable:
+		why = "the program that holds it stopped. Start that program again, or restart ur"
+	default:
+		why = "opening it failed. ur doctor checks this computer, and the daemon's log has the reason"
+	}
+	return []string{"not open:   the storage on this computer: " + why}
+}
+
 // The mode, or that it isn't known: api hasn't told the plan yet.
 func urStorageModeText(state *sidecar.DaemonStorageState) string {
 	if state.Mode == "" {
@@ -346,6 +407,9 @@ func urStorageStatusLines(state *sidecar.DaemonStorageState) []string {
 	}
 	if 0 < state.Queued {
 		lines = append(lines, fmt.Sprintf("queued:     %d changes waiting for %s", state.Queued, urStorageHolderText(state)))
+	}
+	if 0 < state.Conflicts {
+		lines = append(lines, fmt.Sprintf("conflicts:  %d written here and not in the storage: ur storage conflicts shows each, why, and what you can do", state.Conflicts))
 	}
 	if state.Clearable {
 		lines = append(lines, "note:       this browser may clear this island with its site data")

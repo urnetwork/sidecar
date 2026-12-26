@@ -14464,7 +14464,7 @@ import      ur evs import <dir> [<ref>]: a repo admin's daemon fetches <dir>'s h
             that <dir>'s own git-lfs store holds, so the tip check refuses only what neither store holds
 ```
 
-**Binding (owner decisions [84](#od-84), [130](#od-130); D-TRUST-8).** Listeners bind all interfaces unless `--listen` narrows them (cli/UI.md:11). Plain http with Basic auth, which git needs before 2.46 (https://github.com/git/git/blob/v2.46.0/Documentation/RelNotes/2.46.0.txt), answers only on 127.0.0.1 and ::1; beyond loopback the mount serves only ssh, whose host key `ur mount` prints, or https with the device's §13 certificate, else a self-signed one whose fingerprint it prints (§15.10). HTTP checks Host; an ssh key maps to the sidecar or an isolated agent (§5.5). The http front, on loopback and off, takes Basic with username `ur` and a per-mount secret, 32 random bytes `ur mount add` draws and keeps in the sealed store (§5.9), compared in constant time, else 401; `git-credential-ur` (§4.10, §7.17), which `ur mount add` and, once it is built, `ur mount share` set as the clone's `credential.<url>.helper`, dials the daemon's control socket, whose peer-uid check (§5.8) is the real authentication, and prints the username and secret for a host and port the daemon serves, nothing for any other. The secret never enters a remote URL, an environment variable, MCP output or a log, and grants only what the daemon grants its OS user, as §15.10's credential does ([owner decision 47](#od-47)); no service token is involved, so I-7 takes no exception.
+**Binding (owner decisions [84](#od-84), [130](#od-130); D-TRUST-8).** Listeners bind all interfaces unless `--listen` narrows them (cli/UI.md:11). Plain http with Basic auth, which git needs before 2.46 (https://github.com/git/git/blob/v2.46.0/Documentation/RelNotes/2.46.0.txt), answers only on 127.0.0.1 and ::1; beyond loopback the mount serves only ssh, whose host key `ur mount` prints, or https with the device's §13 certificate, else a self-signed one whose fingerprint it prints (§15.10). HTTP checks Host; an ssh key maps to the sidecar or an isolated agent (§5.5). The http front, on loopback and off, takes Basic with username `ur` and a per-mount secret, 32 random bytes `ur mount add` draws and keeps in the sealed store (§5.9), compared in constant time, else 401; `git-credential-ur` (§4.10, §7.17), which `ur mount add` and, once it is built, `ur mount share` set as the clone's `credential.<url>.helper`, dials the daemon's control socket, whose peer-uid check (§5.8) is the real authentication, and prints the username and secret for a host and port the daemon serves, nothing for any other. The secret never enters a remote URL, an environment variable, MCP output or a log, and grants only what the daemon grants its OS user, as §15.10's credential does ([owner decision 47](#od-47)); no service token is involved, so I-7 takes no exception. **Not started yet (2026-12-26):** no daemon runs the http or the ssh front, so `ur mount add` prints no host key and `git-credential-ur` gives no secret. It names what works: the repo's `ur://` address, for cloning and pushing, and the bare repository's path, for reading.
 
 **Refs (D-EVS-28):**
 
@@ -14637,7 +14637,10 @@ queue     a push made while the holder is unreachable is accepted locally and ke
           conflicts resolve with evs's version checks as today: a git-mode update whose base the tip passed gets 412
           TIP and settle moves its commits to a conflict branch, a file write whose IfVersion a newer version passed
           gets PATH_CONFLICT (11.20's Write), which its caller resolves as it does online, and merges stay the
-          device's own
+          device's own; in a repo where people keep files, what was written here and ended in a conflict, or was
+          refused for good, stays on this device, past the time an outcome is kept and past a share's end, until the
+          person decides: mine, theirs or both for a conflict, a deletion for a refused change, and either saved as a
+          file first (owner decision 1466; `ur storage conflicts`)
 offline   while the holder is unreachable reads come from the cache, as verified when fetched and as of the device's
           pins; a read of uncached content waits for the holder, the apps showing it as "on <indexer>, offline",
           <indexer> the holder's name, and a caller that asks not to wait, an MCP tool among them (§16), gets at once
@@ -25212,7 +25215,8 @@ func (self *SidecarEvs) Write(repoId *Id, path string, data []byte, versioning s
 // once a storage event says the holder is back; Write's push waits in the write queue (§11.11's journal), its
 // result's Value queued, and lands once the holder is back, a newer version there answering PATH_CONFLICT at
 // delivery, raised as evs_conflict, which the app resolves as it does a 409 online (§11.11's queue row), never
-// rebased unseen; on a holder, and on a hosted store, these calls run as above
+// rebased unseen; what a person wrote and the holder refuses for good is listed beside the conflicts with why, to save
+// or delete (owner decision 1466); on a holder, and on a hosted store, these calls run as above
 func (self *SidecarEvs) AddRepoChangeListener(repoId *Id, listener SidecarRepoChangeListener) Sub
 func (self *SidecarEvs) VerifiedSince(repoId *Id, refId *Id) int64 // ms: §5.4's evs_gap time for the ref, the newest
 	// re-pin past §11.9's budget; 0 when nothing was skipped; a seam for a later view, no UI (owner rule 6)

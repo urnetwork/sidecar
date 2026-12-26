@@ -82,6 +82,9 @@ type SidecarStorageState struct {
 	// Pushes in the write queue, not yet delivered to the holder (§11.11): the quiet sync status, never the migration
 	// bar.
 	Queued int
+	// Changes made here while the holder was away that didn't land, because the file changed there too or the store refused
+	// them for good, and that the person hasn't decided on yet (storage_conflicts.go).
+	Conflicts int
 	// The holder answered within Storage.HolderRetryInterval.
 	HolderReachable bool
 	// This device's store was restored from an export and is still locked (storage_recover_alone.go), which nobody

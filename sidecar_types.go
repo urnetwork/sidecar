@@ -903,6 +903,9 @@ type SidecarStatus struct {
 	WitnessedAt time.Time
 	// The open UNVERIFIED auth pins (§6.4), as AuthPin bytes. Empty: none.
 	Unverified [][]byte
+	// The log positions of the removals this device signed that no other device has been seen to hold (§7.10's confirm
+	// row), lowest first. Empty: none, or nothing here compares the log with another device's.
+	UnwitnessedRevocations []uint64
 	// "zone watch degraded": a resolver of D-TRUST-9's zone watch failed at its last pass (DnsWatch).
 	ZoneWatchDegraded bool
 	// "CT watch degraded": D-TLS-8's CT watch could not read a source, the rows or verified config at its last pass.
