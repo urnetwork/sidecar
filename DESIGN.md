@@ -1436,7 +1436,7 @@ Every entry of the owner's record (owner/DECISIONS.md), by number: 1-111 from th
 | <a id="od-1405"></a>1405 | 2026-12-25 | May a device that an Owner’s recovery code let in stop another recovery by that code? | No; a restored store closes one that the export held open by a new recovery code. | §5 |
 | <a id="od-1406"></a>1406 | 2026-12-25 | Who gives a recovery code to somebody who holds rights by one of a Team’s own roles and is no Owner or Admin? | They ask for it on their own device, and an Owner or Admin approves it. | §7 |
 | <a id="od-1411"></a>1411 | 2026-12-26 | Who gives a recovery code to an IT admin or a Network admin? | The same rule: they ask for it on their own device, and an Owner or Admin approves it. | §7 |
-| <a id="od-1420"></a>1420 | 2026-12-26 | Which company's model may support run on? | None in particular: support moves to our own models. The signed list of companies that read for support may be empty, and a company reads only while it is on it. | §2 |
+| <a id="od-1420"></a>1420 | 2026-12-26 | Which company’s model may support run on? | None in particular: support moves to our own models. The signed list of companies that read for support may be empty, and a company reads only while it is on it. | §2 |
 
 **Programs (CA-108, 30 November).** These answers retain their identifiers in DESIGN-COMPUTE.md, whose section numbers the table uses.
 
@@ -2389,8 +2389,9 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 # 1392). api-7 names the time of a recovery binding's entry, by which its age is judged, the entry from which on an
 # Owner's recovery by it takes its signatures, and whether an open one goes in by the code alone. In the code, the last
 # being changed there, and in no release.
-# v114, updated 2026-12-26 for the support conversation of a deleted account. support-1: every message, reply, file and
-# log goes with the account, as its feedback does, not only 180 days after its end. Written, and in no release.
+# v114, updated 2026-12-26 for the support conversation of a deleted account (DESIGN-COMPUTE.md §28.15). support-1's every
+# message, reply, file and log goes with the account, as its feedback does, not only 180 days after its end. Written, and
+# in no release.
 # The preamble's Community paragraph now covers Pro without a compute plan too (CO-125).
 # Each row gives service, store (tables, Redis families, object families, logs or memory),
 # sees, why, ttl, and owner: the section that designs the value and states its ttl. Withdrawn rows keep
@@ -35399,7 +35400,7 @@ Every statement in sidecar/design/PLAN.md (381 lines), traced to the sections th
 
 ## Appendix G. Server-visible metadata list
 
-§2.8 holds `metadata_list.yml` (v113, updated 2026-12-25 for the first rules on an Owner's recovery code in a Team), the list the product promises: URnetwork's servers never receive plaintext content or keys, in any mode, and see only the values it names (D-TRUST-4), with two bounded exceptions, the platform report listener and the support conversation (§2.8). This appendix no longer copies it, so the two cannot drift. The list has 123 rows, 6 of them withdrawn: connect-1 to connect-5, api-1 to api-15 and api-17, sock-1 to sock-5, evs-1 to evs-30, gkm-1 to gkm-10, tls-1 to tls-5, cert-1 and cert-2, dns-1 and dns-2, smtp-1 to smtp-7, mx-1 to mx-4, ops-1 to ops-3, ext-1 to ext-19, compute-1 to compute-12 and support-1 to support-3; api-12, evs-20, gkm-3, smtp-7, ext-2 and ext-9 are withdrawn and keep their ids, so citations resolve.
+§2.8 holds `metadata_list.yml` (v114, updated 2026-12-26 for the support conversation of a deleted account), the list the product promises: URnetwork's servers never receive plaintext content or keys, in any mode, and see only the values it names (D-TRUST-4), with two bounded exceptions, the platform report listener and the support conversation (§2.8). This appendix no longer copies it, so the two cannot drift. The list has 123 rows, 6 of them withdrawn: connect-1 to connect-5, api-1 to api-15 and api-17, sock-1 to sock-5, evs-1 to evs-30, gkm-1 to gkm-10, tls-1 to tls-5, cert-1 and cert-2, dns-1 and dns-2, smtp-1 to smtp-7, mx-1 to mx-4, ops-1 to ops-3, ext-1 to ext-19, compute-1 to compute-12 and support-1 to support-3; api-12, evs-20, gkm-3, smtp-7, ext-2 and ext-9 are withdrawn and keep their ids, so citations resolve.
 
 ## Appendix H. Research sources
 

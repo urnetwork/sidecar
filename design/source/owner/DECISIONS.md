@@ -8897,3 +8897,8 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Statement: the owner chose “Same rule, an admin approves (Recommended)” on 2026-12-26.
     - It extends 1406.
     - Answer: The same rule: they ask for it on their own device, and an Owner or Admin approves it.
+
+1420. **Which company's model may support run on?**
+    - Statement: the owner said on 2026-12-26 that support moves to our own private models, so that support is not to be tied to one company's.
+    - Answer: None in particular: support moves to our own models. The signed list of companies that read for support may be empty, and a company reads only while it is on it.
+    - Our own models may read where the list is empty. Who works on the messages is a setting of the servers, and no company's name stands in the code or in the fixed texts.

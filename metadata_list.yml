@@ -471,8 +471,9 @@
 # 1392). api-7 names the time of a recovery binding's entry, by which its age is judged, the entry from which on an
 # Owner's recovery by it takes its signatures, and whether an open one goes in by the code alone. In the code, the last
 # being changed there, and in no release.
-# v114, updated 2026-12-26 for the support conversation of a deleted account. support-1: every message, reply, file and
-# log goes with the account, as its feedback does, not only 180 days after its end. Written, and in no release.
+# v114, updated 2026-12-26 for the support conversation of a deleted account (DESIGN-COMPUTE.md §28.15). support-1's every
+# message, reply, file and log goes with the account, as its feedback does, not only 180 days after its end. Written, and
+# in no release.
 # The preamble's Community paragraph now covers Pro without a compute plan too (CO-125).
 # Each row gives service, store (tables, Redis families, object families, logs or memory),
 # sees, why, ttl, and owner: the section that designs the value and states its ttl. Withdrawn rows keep
