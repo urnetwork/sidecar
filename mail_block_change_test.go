@@ -32,27 +32,26 @@ func TestMailBlockChangeOutlivesADevicesOwnWrite(t *testing.T) {
 		t.Fatalf("batch %+v, %v", batch, err)
 	}
 	key := batch.Cards[0].Key
-	// change, with another device's write of the record between its read and its own write
-	meet := func(change func(book *mailBlockBook) error) error {
-		met := false
-		_, err := client.changeBlock(ctx, key, func(book *mailBlockBook) error {
-			if !met {
-				met = true
-				other, err := client.blockBook(ctx)
-				if err != nil {
-					t.Fatal(err)
-				}
-				written := *other.decisions[key]
-				written.Trained = true
-				if err := other.save(ctx, []*mailBlockDecision{&written}, true); err != nil {
-					t.Fatal(err)
-				}
+	store := client.partsOverride.(*mailCodesTestParts).vaultStore
+	// act, with another device's write of the record between its read and its own write
+	meet := func(act func() error) error {
+		store.beforeWrite = func() {
+			other, err := client.blockBook(ctx)
+			if err != nil {
+				t.Fatal(err)
 			}
-			return change(book)
-		})
-		return err
+			written := *other.decisions[key]
+			written.Trained = true
+			if err := other.save(ctx, []*mailBlockDecision{&written}, true); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return act()
 	}
-	if err := meet(func(book *mailBlockBook) error { return book.decide(ctx, key, "keep") }); !errors.Is(err, ErrMailStoreConflict) {
+	decide := func(choice string) func() error {
+		return func() error { return client.DecideBlock(ctx, key, choice) }
+	}
+	if err := meet(decide("keep")); !errors.Is(err, ErrMailStoreConflict) {
 		t.Fatalf("a card of an open batch took the later of two choices: %v", err)
 	}
 	if err := client.DecideBlock(ctx, key, "block"); err != nil {
@@ -61,19 +60,19 @@ func TestMailBlockChangeOutlivesADevicesOwnWrite(t *testing.T) {
 	if _, err := client.FinishBlockBatch(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := meet(func(book *mailBlockBook) error { return book.decide(ctx, key, "keep") }); err != nil {
+	if err := meet(decide("keep")); err != nil {
 		t.Fatalf("change the block to Keep: %v", err)
 	}
 	if _, err := client.FinishBlockBatch(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := meet(func(book *mailBlockBook) error { return book.decide(ctx, key, "block") }); err != nil {
+	if err := meet(decide("block")); err != nil {
 		t.Fatalf("change the Keep to a block: %v", err)
 	}
 	if _, err := client.FinishBlockBatch(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := meet(func(book *mailBlockBook) error { return book.unblock(ctx, key) }); err != nil {
+	if err := meet(func() error { return client.Unblock(ctx, key) }); err != nil {
 		t.Fatalf("unblock: %v", err)
 	}
 	history, err := client.GetBlockHistory(ctx)

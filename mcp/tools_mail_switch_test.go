@@ -96,6 +96,52 @@ func TestContainerReachesNoMailbox(t *testing.T) {
 	}
 }
 
+// The evs calls of an enclave's container, which holds its person's mailbox closed.
+type testMcpContainerEvs struct {
+	*fakeMcpEvsNetwork
+}
+
+// See mcpContainerNetwork.
+func (self *testMcpContainerEvs) McpContainerMailbox() error {
+	return errMcpMailCalendarEnclave
+}
+
+// The evs tools and ur://evs hold to it: a device's own harness reads a path of the mailbox, and the container's harness
+// neither reads nor writes one, while a repo beside it answers.
+func TestContainerEvsCallsReachNoMailbox(t *testing.T) {
+	const version = "2025-11-25"
+	const path, words = "notes/a.md", "a synthetic note"
+	env := newTestEvsToolEnv(t)
+	mailbox, open := env.general, env.vault
+	env.tools.repoKinds[mailbox] = protocol.RepoKind_REPO_KIND_MAILBOX
+	env.tools.repoKinds[open] = protocol.RepoKind_REPO_KIND_GENERAL
+	for _, repoId := range []sidecar.Id{mailbox, open} {
+		env.put(repoId, path, words, env.tools.identity.SidecarId)
+	}
+	calls := func(conn *testMcpConn, repoId sidecar.Id) map[string]*testMcpResponse {
+		return map[string]*testMcpResponse{
+			"evs_read":  env.callTool(conn, version, "evs_read", map[string]any{"repo": repoId.String(), "path": path}),
+			"evs_write": env.callTool(conn, version, "evs_write", map[string]any{"repo": repoId.String(), "path": "notes/b.md", "content": words, "base_version": 0}),
+			"ur://evs":  conn.call("resources/read", map[string]any{"uri": McpEvsUri(repoId, path)}),
+		}
+	}
+	for name, answer := range calls(env.conn(version), mailbox) {
+		if answer.Error != nil {
+			t.Fatalf("a device's own %s of its mailbox answered %s", name, answer.Error.Message)
+		}
+	}
+	env.daemon.hostNetwork(env.networkId, &testMcpContainerEvs{fakeMcpEvsNetwork: env.evs})
+	conn := env.conn(version)
+	for name, answer := range calls(conn, mailbox) {
+		if answer.Error == nil || answer.Error.Code != McpCodeRefused || !strings.Contains(answer.Error.Message, "private_container") {
+			t.Errorf("the container's %s of the mailbox answered %s, %+v", name, answer.Result, answer.Error)
+		}
+	}
+	if answer := calls(conn, open)["evs_read"]; answer.Error != nil || !strings.Contains(string(answer.Result), words) {
+		t.Errorf("the container's evs_read of a repo beside it answered %s, %+v", answer.Result, answer.Error)
+	}
+}
+
 // A hosted daemon with no verified admission cannot reach either the mailbox switch or the calendar core via MCP.
 func TestHostedMcpMailCalendarNeedsVerifiedAdmission(t *testing.T) {
 	network := &mcpSidecarNetwork{Sidecar: &sidecar.Sidecar{}}
