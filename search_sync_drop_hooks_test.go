@@ -8,6 +8,7 @@ package sidecar
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"testing"
 )
@@ -84,5 +85,66 @@ func TestADropWaitsForTheRunningRound(t *testing.T) {
 	}
 	if hits, _ := world.all(t, &SearchRequest{Text: "harbor"}); !slices.Equal(testHitPaths(hits), []string{"notes/harbor.md", "notes/quay.md"}) {
 		t.Fatalf("after the drop and a round, hits %v", testHitPaths(hits))
+	}
+}
+
+// §5.9's delete row where a round still runs on a ref the scope let go, as a search that read the newer log leaves it: the
+// lost read's drop waits for that round, so what it stored goes too, and a round that waited behind the drop stores
+// nothing after it.
+func TestALostReadWaitsForTheRoundOfARefNoLongerFollowed(t *testing.T) {
+	world := newTestEngineWorld(t, nil, testEngineDocument(t, "doc", 1, 1, "notes/harbor.md", "Harbor lights\nthe evening boat"))
+	synced := world.sync
+	cache, repoId, refId := synced.cache.cache, synced.repoId, synced.refId
+	synced.head.push(t, evsTestId("writer"), testEngineDocument(t, "doc", 2, 1, "notes/quay.md", "Quay\nthe harbor wall"))
+	inFetch := make(chan struct{})
+	release := make(chan struct{})
+	synced.source.beforeFetch[synced.source.fetchCalls] = func() {
+		close(inFetch)
+		<-release
+	}
+	waited := make(chan struct{})
+	SetTestHooks(&TestHooks{Barrier: func(name string, barrierKey string) {
+		if name == "search.sync.drop.waiting" && barrierKey == searchSyncBarrierKey(repoId, refId) {
+			close(waited)
+			close(release)
+		}
+	}})
+	t.Cleanup(func() { SetTestHooks(nil) })
+	synced.sync.stateLock.Lock()
+	ref := synced.sync.refs[[2]Id{repoId, refId}]
+	synced.sync.stateLock.Unlock()
+	roundErr := make(chan error, 1)
+	go func() {
+		roundErr <- synced.sync.RunRound(context.Background(), repoId, refId, false)
+	}()
+	<-inFetch
+	synced.sync.Unfollow(repoId, refId)
+	err := synced.sync.dropAndReset(&repoId, func() error { return cache.ApplyLostRead(t.Context(), repoId, nil) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := <-roundErr; err != nil {
+		t.Fatal(err)
+	}
+	SetTestHooks(nil)
+	select {
+	case <-waited:
+	default:
+		t.Fatal("the drop never waited for the round")
+	}
+	if err := synced.sync.round(t.Context(), ref, false); !errors.Is(err, ErrSearchSyncUnfollowed) {
+		t.Fatalf("a round of the ref after the drop: %v", err)
+	}
+	if held, err := cache.Ref(repoId, refId); err != nil || held != nil {
+		t.Fatalf("the lost repo is still held: %+v, %v", held, err)
+	}
+	if repoIds, err := cache.RepoIds(); err != nil || len(repoIds) != 0 {
+		t.Fatalf("files of the lost repo stay: %v, %v", repoIds, err)
+	}
+	synced.sync.stateLock.Lock()
+	leaving := len(synced.sync.leaving)
+	synced.sync.stateLock.Unlock()
+	if leaving != 0 {
+		t.Fatalf("%d refs are still kept as leaving", leaving)
 	}
 }

@@ -1025,6 +1025,33 @@ func (self *SearchCache) DropRef(repoId Id, refId Id) error {
 	return nil
 }
 
+// The repos the cache holds files of, sorted, read off the files' names: what a device that starts again compares with
+// what it still reads (search_member_host.go).
+func (self *SearchCache) RepoIds() ([]Id, error) {
+	self.operationLock.Lock()
+	defer self.operationLock.Unlock()
+	entries, err := self.store.List("")
+	if err != nil {
+		return nil, err
+	}
+	held := map[Id]bool{}
+	repoIds := []Id{}
+	for _, entry := range entries {
+		// searchCacheRefName's first part
+		name, _, _ := strings.Cut(entry.Name, "/")
+		decoded, err := hex.DecodeString(name)
+		if err != nil {
+			continue
+		}
+		if repoId, err := IdFromBytes(decoded); err == nil && !held[repoId] {
+			held[repoId] = true
+			repoIds = append(repoIds, repoId)
+		}
+	}
+	slices.SortFunc(repoIds, Id.Cmp)
+	return repoIds, nil
+}
+
 // Drops everything the cache holds of a repo, every ref of it.
 func (self *SearchCache) DropRepo(repoId Id) error {
 	self.operationLock.Lock()

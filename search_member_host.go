@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -23,6 +24,9 @@ type memberSearchHost struct {
 	buildLock sync.Mutex
 	engine    *SearchEngine
 	syncer    *SearchSync
+	source    *memberSearchSource
+	// the network's log moved, or its follower stands: the cache is looked through for repos this device no longer reads
+	readsMoved chan struct{}
 }
 
 // Binds the hosted network's existing clients. The cache and queries open on first use, after enrollment.
@@ -30,7 +34,7 @@ func (self *Sidecar) BindMemberSearch(ctx context.Context, clients func() (*EvsC
 	if clients == nil {
 		return
 	}
-	host := &memberSearchHost{running: self, ctx: ctx, clients: clients}
+	host := &memberSearchHost{running: self, ctx: ctx, clients: clients, readsMoved: make(chan struct{}, 1)}
 	search := self.searchOf()
 	search.stateLock.Lock()
 	search.member = host
@@ -80,7 +84,11 @@ func (self *memberSearchHost) open() (*SearchEngine, error) {
 	}
 	running := self.running
 	follower := running.ConfigFollower()
-	if follower == nil || follower.Client() == nil || !running.Admitted() {
+	if follower == nil {
+		return nil, ErrSidecarSearchUnavailable
+	}
+	config := follower.Client()
+	if config == nil || !running.Admitted() {
 		return nil, ErrSidecarSearchUnavailable
 	}
 	evs, err := self.clients()
@@ -129,9 +137,41 @@ func (self *memberSearchHost) open() (*SearchEngine, error) {
 		syncer.Close()
 		return nil, err
 	}
+	removeHooks, err := cache.AddDeleteHooks(&SearchDeleteHooks{Forget: source.forget})
+	if err != nil {
+		engine.Close()
+		syncer.Close()
+		return nil, err
+	}
+	// Each entry of the network's log may take a read away. The cache of what is gone goes on run's goroutine.
+	removeEntries := config.AddEntryCallback(func(*SidecarAuthorityEntry) { self.askReads() })
+	context.AfterFunc(self.ctx, func() {
+		removeEntries()
+		removeHooks()
+	})
 	syncer.Start(self.ctx)
-	self.engine, self.syncer = engine, syncer
+	self.engine, self.syncer, self.source = engine, syncer, source
+	self.askReads()
 	return engine, nil
+}
+
+// Asks run to look through the cache, without waiting.
+func (self *memberSearchHost) askReads() {
+	select {
+	case self.readsMoved <- struct{}{}:
+	default:
+	}
+}
+
+// Drops the cache of every repo this device lost the read of, once the engine is open.
+func (self *memberSearchHost) dropLostReads() {
+	if _, err := self.open(); err != nil {
+		return
+	}
+	self.buildLock.Lock()
+	source := self.source
+	self.buildLock.Unlock()
+	source.dropLostReads(self.ctx)
 }
 
 // The record retention and the file view belong to the same authorized member.
@@ -142,7 +182,10 @@ type memberSearchSource struct {
 	policy     *SearchPolicy
 	followLock sync.Mutex
 	followed   map[[2]Id]bool
-	record     *SidecarRecord
+	// under followLock: the repos the cache may hold files of, nil until its names are read, which finds what a run
+	// before this one left
+	cached map[Id]bool
+	record *SidecarRecord
 }
 
 // Refuses pending, closed, locked, replaced or freshly revoked identities.
@@ -302,9 +345,97 @@ func (self *memberSearchSource) repos(ctx context.Context, mailboxes map[Id]memb
 				delete(self.followed, key)
 			}
 		}
+	} else {
+		// the log moved meanwhile, and this read of it may have followed a repo again after its cache went
+		self.host.askReads()
 	}
 	self.followLock.Unlock()
 	return repos, nil
+}
+
+// Deletes every cached index file of a repo this device no longer reads (§5.9's delete row, D-CORE-16), as a share or
+// grant taken back or run out leaves it, or the repo's deletion: its files, derived data and masks, what the sync holds
+// of it, and the searches open on it. It judges by the network's newest verified log alone. A read refused for want of a
+// key is no lost read, and neither is a suspension or a parked device, whose reads return when it is lifted. Only the
+// cache goes, which a later read fetches again; the repo itself is never touched. A repo whose drop failed is tried again
+// at the next look.
+func (self *memberSearchSource) dropLostReads(ctx context.Context) {
+	log := self.host.running.log
+	cache := self.syncer.args.cache
+	self.followLock.Lock()
+	known := self.cached != nil
+	self.followLock.Unlock()
+	if !known {
+		repoIds, err := cache.RepoIds()
+		if err != nil {
+			log.Warningf("[search]the cache's repos were not read: %s", err)
+			return
+		}
+		self.followLock.Lock()
+		if self.cached == nil {
+			self.cached = map[Id]bool{}
+		}
+		for _, repoId := range repoIds {
+			self.cached[repoId] = true
+		}
+		for key := range self.followed {
+			self.cached[key[0]] = true
+		}
+		self.followLock.Unlock()
+	}
+	state := self.state()
+	if state == nil {
+		return
+	}
+	acl, err := state.Acl()
+	if err != nil {
+		return
+	}
+	self.followLock.Lock()
+	repoIds := slices.SortedFunc(maps.Keys(self.cached), Id.Cmp)
+	self.followLock.Unlock()
+	for _, repoId := range memberSearchLostReads(acl, self.record.writer.sidecarId, repoIds, self.host.running.clock.Now()) {
+		if ctx.Err() != nil {
+			return
+		}
+		// a round running on the repo ends first, so it stores nothing after the drop
+		err := self.syncer.dropAndReset(&repoId, func() error { return cache.ApplyLostRead(ctx, repoId, nil) })
+		if err != nil {
+			log.Warningf("[search]the cache of a repo no longer read was not dropped whole: %s", err)
+			continue
+		}
+		self.followLock.Lock()
+		delete(self.cached, repoId)
+		self.followLock.Unlock()
+	}
+}
+
+// Of repoIds, those acl gives the device no read of at now; none where the device itself is suspended or parked.
+func memberSearchLostReads(acl *AclState, sidecarId Id, repoIds []Id, now time.Time) []Id {
+	subject := AclSidecarSubject(sidecarId)
+	lost := []Id{}
+	for _, repoId := range repoIds {
+		access := acl.EvsAccess(subject, repoId, AclTokenAudienceEvs, now)
+		switch {
+		case access.Reason == AclReasonSuspended || access.Reason == AclReasonParked:
+			return nil
+		case !access.Rights.Has(AclEvsRead):
+			lost = append(lost, repoId)
+		}
+	}
+	return lost
+}
+
+// Forgets the follows of a repo whose cached files a lost read deletes, or of one index ref of it (SearchDeleteHooks).
+func (self *memberSearchSource) forget(repoId Id, refId *Id) {
+	self.followLock.Lock()
+	defer self.followLock.Unlock()
+	for key := range self.followed {
+		if key[0] == repoId && (refId == nil || key[1] == *refId) {
+			self.syncer.Unfollow(key[0], key[1])
+			delete(self.followed, key)
+		}
+	}
 }
 
 // Checks row shape against this verified repo's document class before ranking or opening its text.
@@ -554,6 +685,9 @@ func (self *memberSearchSource) follow(repo *SearchScopeRepo, ref *SearchScopeRe
 			self.followed = make(map[[2]Id]bool)
 		}
 		self.followed[key] = nonWriter
+		if self.cached != nil {
+			self.cached[repo.RepoId] = true
+		}
 	}
 	self.followLock.Unlock()
 	snapshot, err := self.syncer.Snapshot(repo.RepoId, indexId)
@@ -622,11 +756,15 @@ func (self *memberSearchHost) run() {
 	defer stop()
 	timer := self.running.clock.After(self.running.settings.Search.ResyncInterval)
 	_, foregroundChange := self.running.SearchForeground()
+	awaiting := false
 	for {
 		reason := SearchSyncResync
 		select {
 		case <-self.ctx.Done():
 			return
+		case <-self.readsMoved:
+			self.dropLostReads()
+			continue
 		case <-wake:
 		case <-foregroundChange:
 			foreground, changed := self.running.SearchForeground()
@@ -638,10 +776,23 @@ func (self *memberSearchHost) run() {
 		case <-timer:
 			timer = self.running.clock.After(self.running.settings.Search.ResyncInterval)
 		}
-		if engine, err := self.open(); err == nil {
-			if err := engine.refreshScope(self.ctx, nil); err == nil {
-				engine.args.Sync.triggerAll(reason)
+		engine, err := self.open()
+		if err != nil {
+			if follower := self.running.ConfigFollower(); follower != nil && !awaiting {
+				// a device that starts again looks through its cache once it knows what it reads
+				awaiting = true
+				go func() {
+					if _, err := follower.WaitStanding(self.ctx); err == nil {
+						self.askReads()
+					}
+				}()
 			}
+			continue
+		}
+		// a grant that ran out since the last look moved no log
+		self.dropLostReads()
+		if err := engine.refreshScope(self.ctx, nil); err == nil {
+			engine.args.Sync.triggerAll(reason)
 		}
 	}
 }
