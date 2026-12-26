@@ -1297,11 +1297,11 @@ func TestEvsCreateRepoByAnAgentWaitsForAMemberDevicesGroup(t *testing.T) {
 }
 
 // A clock whose waits never end: what goes on goes on for another reason.
-type evsTestStillClock struct {
+type evsTestUntoldClock struct {
 	*evsTestClock
 }
 
-func (self *evsTestStillClock) After(timeout time.Duration) <-chan time.Time {
+func (self *evsTestUntoldClock) After(timeout time.Duration) <-chan time.Time {
 	return nil
 }
 
@@ -1320,7 +1320,7 @@ func TestEvsCreateRepoByAnAgentActivatesAsItTakesTheKey(t *testing.T) {
 	view := &evsTestAgentView{row: &bridge.SidecarRow{SidecarId: identity.SidecarId.Bytes(), TagIds: [][]byte{evsTestId("tag").Bytes()}}}
 	test.client.args.Config = func() GkmAuthView { return view }
 	keys := newEvsTestFirstKeyGkm()
-	test.client.args.Gkm, test.client.clock = keys, &evsTestStillClock{evsTestClock: test.clock}
+	test.client.args.Gkm, test.client.clock = keys, &evsTestUntoldClock{evsTestClock: test.clock}
 	created := make(chan error, 1)
 	go func() {
 		_, err := test.client.CreateRepo(ctx, &EvsCreateRepoArgs{Kind: protocol.RepoKind_REPO_KIND_GENERAL})
