@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // What a cloud enclave's evidence is held to beside the policy, as the device reads it (DESIGN-COMPUTE §11.3, §11.5,
 // §11.7's step 6 in the person's own cloud, D-ENC-20, D-ENC-22, FS-145; STORAGE-814's T70 and T71): the signed files of

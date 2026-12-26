@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // What an enclave in the person's own cloud still lacks before its evidence can pass (CloudEnclaveProviderArgs.
 // ReleaseMissing), which the wizard's one rule asks before it offers or makes one (CloudWizard.canMake):
