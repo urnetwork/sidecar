@@ -697,6 +697,8 @@ type tlsFrontFixture struct {
 	edgeNetworkId Id
 	networkId     Id
 	sidecarId     Id
+	// the endpoint makes its own links (tls_publish_link_test.go)
+	ownLinks bool
 	// TlsEdgeOpen's and the ticket's grant expiry
 	grantExpireMillis uint64
 	// where reach receipts go; nil writes none
@@ -828,6 +830,7 @@ func newTlsFrontFixture(t *testing.T, configure func(fixture *tlsFrontFixture)) 
 		Listener:  fixture.listener,
 		NetworkId: fixture.networkId,
 		SidecarId: fixture.sidecarId,
+		ownLinks:  fixture.ownLinks,
 		Policy:    fixture.policy,
 		Certificate: func(serverName string) (*tls.Certificate, error) {
 			if fixture.onCertificate != nil {
