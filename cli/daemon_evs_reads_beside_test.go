@@ -336,7 +336,8 @@ func TestDaemonPushesOnAClockTenMinutesOffBesideOtherReads(t *testing.T) {
 	const readerCount = 4
 	for _, offset := range []time.Duration{0, -10 * time.Minute, 10 * time.Minute} {
 		// each in a network of its own, whose hooks go with it
-		t.Run(offset.String(), func(t *testing.T) {
+		t.Log(offset.String())
+		func() {
 			world := newTestUrEvsReadsWorld(t)
 			if err := world.write("first"); err != nil {
 				t.Fatal(err)
@@ -406,7 +407,7 @@ func TestDaemonPushesOnAClockTenMinutesOffBesideOtherReads(t *testing.T) {
 			}
 			t.Logf("offset %s: %d callers held in %d read requests after %d exchanges, %d of them refused for the clock; answers %v",
 				offset, readerCount+1, heldCount, exchangeCount, refusedCount, statuses)
-		})
+		}()
 	}
 }
 

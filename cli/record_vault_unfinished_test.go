@@ -156,7 +156,8 @@ func (self *testMemberVaultWorld) awaitVaultAfter(begun sidecar.Id, devices ...*
 // device of theirs has a vault that takes writes without a person doing anything, and a third reads what it holds.
 func TestVaultOfALostMakerIsFinishedByTheNextDevice(t *testing.T) {
 	for _, stands := range []string{testVaultFiled, testVaultPlaced, testVaultFormed} {
-		t.Run(stands, func(t *testing.T) {
+		t.Log(stands)
+		func() {
 			world, begun, devices := newTestUnfinishedVaultWorld(t, stands, "second")
 			second := devices[0]
 			world.open(second)
@@ -171,7 +172,7 @@ func TestVaultOfALostMakerIsFinishedByTheNextDevice(t *testing.T) {
 				t.Fatalf("the member's vault was %s and is %s", vaultId, again)
 			}
 			world.awaitChat(third, run.RunId, "the delivery comes on Tuesday")
-		})
+		}()
 	}
 }
 
@@ -179,7 +180,8 @@ func TestVaultOfALostMakerIsFinishedByTheNextDevice(t *testing.T) {
 // is left, each reads the other's chat in it, and it stays the member's.
 func TestVaultOfALostMakerReplacedByTwoDevicesAtOnceIsOne(t *testing.T) {
 	for _, stands := range []string{testVaultFiled, testVaultFormed} {
-		t.Run(stands, func(t *testing.T) {
+		t.Log(stands)
+		func() {
 			world, begun, devices := newTestUnfinishedVaultWorld(t, stands, "second", "third")
 			second, third := devices[0], devices[1]
 			for _, running := range devices {
@@ -199,7 +201,7 @@ func TestVaultOfALostMakerReplacedByTwoDevicesAtOnceIsOne(t *testing.T) {
 			if again := world.awaitVaultAfter(begun, devices...); again != vaultId {
 				t.Fatalf("the member's vault was %s and is %s", vaultId, again)
 			}
-		})
+		}()
 	}
 }
 
@@ -207,7 +209,8 @@ func TestVaultOfALostMakerReplacedByTwoDevicesAtOnceIsOne(t *testing.T) {
 // meanwhile is in it.
 func TestVaultOfARestartedMakerIsFinishedByIt(t *testing.T) {
 	for _, c := range testVaultMakerStops {
-		t.Run(c.name, func(t *testing.T) {
+		t.Log(c.name)
+		func() {
 			world, first := newTestMemberVaultNetwork(t)
 			begun := world.stopMaker(first, c.plan)
 			run := &sidecar.SessionRun{RunId: sidecar.NewId()}
@@ -226,7 +229,7 @@ func TestVaultOfARestartedMakerIsFinishedByIt(t *testing.T) {
 				t.Fatalf("the member's vault was %s and is %s", begun, again)
 			}
 			world.awaitChat(second, run.RunId, "the delivery comes on Tuesday")
-		})
+		}()
 	}
 }
 
@@ -271,7 +274,8 @@ func (self *testMemberVaultWorld) stopMaker(first *sidecar.Sidecar, plan sidecar
 // had written before it went is read on the other.
 func TestVaultMakerBackAfterAnotherDeviceReplacedItsVault(t *testing.T) {
 	for _, c := range testVaultMakerStops {
-		t.Run(c.name, func(t *testing.T) {
+		t.Log(c.name)
+		func() {
 			world, maker := newTestMemberVaultNetwork(t)
 			first, second := world.admitStandingBy("second", maker)
 			begun := world.stopMaker(first, c.plan)
@@ -293,7 +297,7 @@ func TestVaultMakerBackAfterAnotherDeviceReplacedItsVault(t *testing.T) {
 				t.Fatalf("the member's vault was %s and is %s", made, again)
 			}
 			world.awaitChat(second, run.RunId, "the delivery comes on Tuesday")
-		})
+		}()
 	}
 }
 
@@ -302,7 +306,8 @@ func TestVaultMakerBackAfterAnotherDeviceReplacedItsVault(t *testing.T) {
 // before it hears what it deleted, and goes on at its next start.
 func TestVaultFinishedAsAnotherDevicePutsItAwayIsRestored(t *testing.T) {
 	for _, stops := range []bool{false, true} {
-		t.Run(fmt.Sprintf("stops %v", stops), func(t *testing.T) {
+		t.Logf("stops %v", stops)
+		func() {
 			world, maker := newTestMemberVaultNetwork(t)
 			first, second := world.admitStandingBy("second", maker)
 			begun := world.stopMaker(first, testVaultStopKeyed.plan)
@@ -344,7 +349,7 @@ func TestVaultFinishedAsAnotherDevicePutsItAwayIsRestored(t *testing.T) {
 			}
 			world.awaitRestored(begun, first, second)
 			world.awaitChat(second, run.RunId, "the delivery comes on Tuesday")
-		})
+		}()
 	}
 }
 
@@ -463,7 +468,8 @@ func (self *testMemberVaultWorld) awaitRestored(begun sidecar.Id, devices ...*si
 // finished, in order.
 func TestNothingIsSealedForAVaultNobodyFinished(t *testing.T) {
 	for _, c := range testVaultMakerStops {
-		t.Run(c.name, func(t *testing.T) {
+		t.Log(c.name)
+		func() {
 			world, first := newTestMemberVaultNetwork(t)
 			begun := world.stopMaker(first, c.plan)
 			record, err := first.Record()
@@ -496,7 +502,7 @@ func TestNothingIsSealedForAVaultNobodyFinished(t *testing.T) {
 			if err != nil || len(refs) != 1 || refs[0].Spooled || refs[0].LogId != begun {
 				t.Fatalf("a note once the vault is finished: %+v %v", refs, err)
 			}
-		})
+		}()
 	}
 }
 

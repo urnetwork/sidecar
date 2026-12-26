@@ -181,7 +181,8 @@ func TestAnAgentSignsInNothingElse(t *testing.T) {
 				}
 			}},
 	} {
-		t.Run(c.when, func(t *testing.T) {
+		t.Log(c.when)
+		func() {
 			machine := newTestConnectMachine(t, "bash", "claude")
 			if c.prepare != nil {
 				c.prepare(machine)
@@ -196,7 +197,7 @@ func TestAnAgentSignsInNothingElse(t *testing.T) {
 			if network, ok := sidecar.DaemonEphemeralNetworkOf(machine.stateDirectory); ok {
 				t.Errorf("a network is noted: %+v", network)
 			}
-		})
+		}()
 	}
 }
 
@@ -231,7 +232,8 @@ func TestAnAgentsShellSignsNothingOutAndSetsNoPass(t *testing.T) {
 		{starters: []string{"bash", "claude"}, confirmed: true, want: sidecar.ErrDaemonMethodPersonOnly.Error()},
 		{starters: []string{"bash"}, want: "confirmation"},
 	} {
-		t.Run(strings.Join(c.starters, " below "), func(t *testing.T) {
+		t.Log(strings.Join(c.starters, " below "))
+		func() {
 			machine := newTestConnectMachine(t, c.starters...)
 			if err := machine.daemon.AddSidecar(machine.networkId, &sidecar.Sidecar{}); err != nil {
 				t.Fatal(err)
@@ -256,7 +258,7 @@ func TestAnAgentsShellSignsNothingOutAndSetsNoPass(t *testing.T) {
 			if err := machine.instance.ChangePass(nil, []byte("the person's pass")); err != nil {
 				t.Errorf("a pass was set: %v", err)
 			}
-		})
+		}()
 	}
 }
 
