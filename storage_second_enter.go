@@ -204,6 +204,19 @@ func (self *storageSecondSplit) record(migration *SidecarMigration, byteRate int
 	}
 }
 
+// What a person has to settle here before anything moves, as an error that ends the move with the store here in use: repos
+// that the network deleted, and more repos than one move brings. Nil for nothing.
+func (self *storageSecondSplit) check() error {
+	if err := storageSecondDeletedError(self.deletedThere); err != nil {
+		return err
+	}
+	if over := len(self.moving) - ConfigHostedMergeRepoMaxCount; 0 < over {
+		return fmt.Errorf("%w: it holds %d and a move takes %d. Nothing was moved. Delete %d that you don't need on this device, then start again",
+			ErrStorageMergeTooMany, len(self.moving), ConfigHostedMergeRepoMaxCount, over)
+	}
+	return nil
+}
+
 // The repos that the network deleted and this device still uses, as an error that ends the move; nil for none.
 func storageSecondDeletedError(repos []*SidecarMigrationRepo) error {
 	if len(repos) == 0 {
@@ -390,7 +403,7 @@ func (self *storageSecondRun) enter(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := storageSecondDeletedError(split.deletedThere); err != nil {
+	if err := split.check(); err != nil {
 		return err
 	}
 	split.record(self.migration, self.mover.byteRate())

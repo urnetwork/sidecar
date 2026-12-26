@@ -175,12 +175,8 @@ func testInferModelsOfferPolicy(t *testing.T, world *testAttestGateWorld, change
 	if err != nil {
 		t.Fatal(err)
 	}
-	builder := NewComputePolicyBuilder(&ComputePolicyBuilderArgs{Clock: world.clock})
-	built, err := builder.Build(&ComputePolicyBuildArgs{Previous: previous, Changes: changes})
-	if err != nil {
-		t.Fatal(err)
-	}
-	policy, err := world.policyStore.Offer(built.Document, testAttestSignAt(t, world.keys.release, world.verifier.Namespace(), built.Document, world.clock.Now()))
+	document := testAttestVectorNext(t, previous, changes, world.clock.Now())
+	policy, err := world.policyStore.Offer(document, testAttestSignAt(t, world.keys.release, world.verifier.Namespace(), document, world.clock.Now()))
 	if err != nil {
 		t.Fatal(err)
 	}

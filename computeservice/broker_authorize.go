@@ -416,78 +416,13 @@ func (self *computeDirectAuthorize) serve(request *ComputeRequest) {
 		request.Refuse(refusal)
 		return
 	}
-	catalogModel := computeDirectCatalogModel(version, call.name)
-	if catalogModel == nil {
-		request.Refuse(&ComputeRefusal{Code: ComputeRefusalModelRefused, Reason: ComputeDirectRefusedCatalog})
+	offer, refusal := self.offer(request.Ctx, caller, policy, version, call.name, parsed.GetModel())
+	if refusal != nil {
+		request.Refuse(refusal)
 		return
 	}
-	providerId := ComputeProviderId(call.name.Provider)
-	providerCode, known := ComputeProviderCodeOf(providerId)
-	if !known {
-		request.Refuse(&ComputeRefusal{Code: ComputeRefusalModelRefused, Reason: ComputeDirectRefusedCatalog})
-		return
-	}
-	// 4: the adapter and the policy's target
-	adapter, err := self.providers().Enabled(request.Ctx, providerId)
-	if err != nil {
-		request.Refuse(&ComputeRefusal{Code: ComputeRefusalCapacity, Reason: ComputeDirectCapacityProvider, RetryAfter: settings.DirectCapacityRetryAfter})
-		return
-	}
-	adapterTarget, err := adapter.DirectTarget(call.name.Model)
-	if err != nil || adapterTarget == nil {
-		request.Refuse(&ComputeRefusal{Code: ComputeRefusalModelRefused, Reason: ComputeDirectRefusedPolicy})
-		return
-	}
-	// what is signed is the policy's: an adapter's method and path the policy does not list, or a host or receiver
-	// other than the policy's, is signed for by no one
-	target, err := computeDirectTargetFromPolicy(policy, providerId, call.name.Model, adapterTarget.Method, adapterTarget.Path)
-	if err != nil || adapterTarget.Provider != providerId || adapterTarget.Host != target.Host ||
-		adapterTarget.ReceiverHotkey != target.ReceiverHotkey {
-		request.Refuse(&ComputeRefusal{Code: ComputeRefusalModelRefused, Reason: ComputeDirectRefusedPolicy})
-		return
-	}
-	// 5: the network's floor and providers
-	rows, ok := self.rows(caller)
-	if !ok {
-		request.Unavailable()
-		return
-	}
-	if slices.Contains(rows.GetDirectStopped(), call.name.Provider) {
-		request.Refuse(&ComputeRefusal{Code: ComputeRefusalModelRefused, Reason: ComputeDirectRefusedStopped})
-		return
-	}
-	gate := sidecar.NewComputeModelGate(computeDirectNetworkModels(rows), nil, settings.infer())
-	if err := gate.Allows(parsed.GetModel(), sidecar.ComputeLabelNone); err != nil {
-		reason := string(sidecar.ComputeModelRuleFloor)
-		var refused *sidecar.ComputeModelRefusedError
-		if errors.As(err, &refused) {
-			reason = string(refused.Rule)
-		}
-		request.Refuse(&ComputeRefusal{Code: ComputeRefusalModelRefused, Reason: reason})
-		return
-	}
-	// 6: K_P and the provider's lookups
-	signer := engine.deps.HotkeySigner
-	if signer == nil {
-		request.Refuse(&ComputeRefusal{Code: ComputeRefusalCapacity, Reason: ComputeDirectCapacitySigner, RetryAfter: settings.DirectCapacityRetryAfter})
-		return
-	}
-	hotkey, err := signer.Hotkey(providerId)
-	if err != nil || hotkey == nil || len(hotkey.PublicKey) == 0 || !slices.Contains(computeBtauthSchemes, hotkey.Scheme) ||
-		!computeBtauthLineText(hotkey.Ss58) {
-		request.Refuse(&ComputeRefusal{Code: ComputeRefusalCapacity, Reason: ComputeDirectCapacitySigner, RetryAfter: settings.DirectCapacityRetryAfter})
-		return
-	}
-	flights := &computeDirectFlights{engine: engine, hotkey: hotkey.PublicKey, settings: settings}
-	failing, err := flights.lookupFailing(request.Ctx)
-	if err != nil {
-		request.Unavailable()
-		return
-	}
-	if failing {
-		request.Refuse(&ComputeRefusal{Code: ComputeRefusalCapacity, Reason: ComputeDirectCapacityLookup, RetryAfter: settings.DirectLookupFailingHold})
-		return
-	}
+	target, rows, signer, hotkey, flights := offer.target, offer.rows, offer.signer, offer.hotkey, offer.flights
+	providerId, providerCode := offer.providerId, offer.providerCode
 	// 7: the nonce, within its skew, then once
 	now := request.Now()
 	skew := time.Unix(0, call.nonce).Sub(now)
@@ -505,7 +440,7 @@ func (self *computeDirectAuthorize) serve(request *ComputeRequest) {
 		return
 	}
 	// 8: a retry of the request
-	if refusal := self.retire(request, flights, adapter, caller.NetworkId, call, now); refusal != nil {
+	if refusal := self.retire(request, flights, offer.adapter, caller.NetworkId, call, now); refusal != nil {
 		request.Refuse(refusal)
 		return
 	}
@@ -517,33 +452,15 @@ func (self *computeDirectAuthorize) serve(request *ComputeRequest) {
 		return
 	}
 	// 10: the hold, its input at a cache write's price where that passes the input's (entry 25 §50.11)
-	declared, err := model.ComputeWorstCase(catalogModel.GetContextWindow(), catalogModel.GetMaxOutput(),
-		computeCatalogWorstInputPrice(catalogModel), catalogModel.GetOutputNanoUsdPerMillion())
-	if err != nil {
-		request.Refuse(&ComputeRefusal{Code: ComputeRefusalModelRefused, Reason: ComputeDirectRefusedCatalog})
-		return
-	}
-	costliest, priceRead, ok := self.costliest(request.Ctx, version, providerId, declared)
-	if !ok {
-		request.Refuse(&ComputeRefusal{Code: ComputeRefusalCapacity, Reason: ComputeDirectCapacityLedger, RetryAfter: settings.DirectCapacityRetryAfter})
+	hold, refusal := self.holdOf(request.Ctx, caller.NetworkId, version, offer)
+	if refusal != nil {
+		request.Refuse(refusal)
 		return
 	}
 	var memberId *sidecar.Id
 	if !caller.Tagged() && caller.MemberId != (sidecar.Id{}) {
 		id := caller.MemberId
 		memberId = &id
-	}
-	allowed, err := self.ledger().DirectAllowed(request.Ctx, caller.NetworkId, providerCode)
-	switch {
-	case errors.Is(err, model.ErrComputeHoldPathUnbuilt):
-		request.Refuse(&ComputeRefusal{Code: ComputeRefusalCapacity, Reason: ComputeDirectCapacityLedger, RetryAfter: settings.DirectCapacityRetryAfter})
-		return
-	case err != nil:
-		request.Unavailable()
-		return
-	case !allowed:
-		request.Refuse(&ComputeRefusal{Code: ComputeRefusalModelRefused, Reason: ComputeDirectRefusedPaused})
-		return
 	}
 	if refusal := engine.paymentPause(request.Ctx); refusal != nil {
 		request.Refuse(refusal)
@@ -560,9 +477,9 @@ func (self *computeDirectAuthorize) serve(request *ComputeRequest) {
 		CatalogId:          call.name.Provider + "-" + call.name.Model,
 		CatalogVersion:     int64(version.Version),
 		Provider:           providerCode,
-		PriceRead:          priceRead,
-		HoldNanoUsd:        declared,
-		CostliestNanoUsd:   costliest,
+		PriceRead:          hold.priceRead,
+		HoldNanoUsd:        hold.nanoUsd,
+		CostliestNanoUsd:   hold.costliestNanoUsd,
 	})
 	switch {
 	case errors.Is(err, model.ErrComputeHoldPathUnbuilt):
@@ -614,7 +531,7 @@ func (self *computeDirectAuthorize) serve(request *ComputeRequest) {
 			request.Refuse(refusal)
 			return
 		}
-		signature, err = signer.SignBtauth(request.Ctx, providerId, message, &ComputeHotkeySpend{RequestId: opKey, NanoUsd: declared})
+		signature, err = signer.SignBtauth(request.Ctx, providerId, message, &ComputeHotkeySpend{RequestId: opKey, NanoUsd: hold.nanoUsd})
 		testHookBarrier(BarrierComputeDirectSignAfter, barrierKey)
 	}
 	var signed *computeBtauthSigned
@@ -649,6 +566,132 @@ func (self *computeDirectAuthorize) serve(request *ComputeRequest) {
 		SettlementEpoch: epoch,
 		BrokerTimeMs:    request.Now().UnixMilli(),
 	})
+}
+
+// One direct model as a caller may be let through to it now (steps 3 to 6 of the file header): what the steps after
+// them hold, sign and record by.
+type computeDirectOffer struct {
+	catalogModel *protocol.InferCatalogModel
+	providerId   ComputeProviderId
+	providerCode ComputeProviderCode
+	adapter      ComputeProvider
+	target       *ComputeDirectTarget
+	rows         *protocol.AclComputeRows
+	signer       ComputeHotkeySigner
+	hotkey       *ComputeHotkey
+	flights      *computeDirectFlights
+}
+
+// Steps 3 to 6 for model, which name was read from, in version and under policy: the offer, else the refusal. It writes nothing, so
+// the answer whether credit can be spent (inference_sales.go) asks it as a call does.
+func (self *computeDirectAuthorize) offer(ctx context.Context, caller *ComputeCaller, policy *sidecar.ComputePolicy, version *ComputeCatalogVersion, name *sidecar.InferModelName, model string) (*computeDirectOffer, *ComputeRefusal) {
+	engine := self.engine
+	settings := engine.brokerSettings()
+	catalogModel := computeDirectCatalogModel(version, name)
+	if catalogModel == nil {
+		return nil, &ComputeRefusal{Code: ComputeRefusalModelRefused, Reason: ComputeDirectRefusedCatalog}
+	}
+	providerId := ComputeProviderId(name.Provider)
+	providerCode, known := ComputeProviderCodeOf(providerId)
+	if !known {
+		return nil, &ComputeRefusal{Code: ComputeRefusalModelRefused, Reason: ComputeDirectRefusedCatalog}
+	}
+	// 4: the adapter and the policy's target
+	adapter, err := self.providers().Enabled(ctx, providerId)
+	if err != nil {
+		return nil, &ComputeRefusal{Code: ComputeRefusalCapacity, Reason: ComputeDirectCapacityProvider, RetryAfter: settings.DirectCapacityRetryAfter}
+	}
+	adapterTarget, err := adapter.DirectTarget(name.Model)
+	if err != nil || adapterTarget == nil {
+		return nil, &ComputeRefusal{Code: ComputeRefusalModelRefused, Reason: ComputeDirectRefusedPolicy}
+	}
+	// what is signed is the policy's: an adapter's method and path the policy does not list, or a host or receiver
+	// other than the policy's, is signed for by no one
+	target, err := computeDirectTargetFromPolicy(policy, providerId, name.Model, adapterTarget.Method, adapterTarget.Path)
+	if err != nil || adapterTarget.Provider != providerId || adapterTarget.Host != target.Host ||
+		adapterTarget.ReceiverHotkey != target.ReceiverHotkey {
+		return nil, &ComputeRefusal{Code: ComputeRefusalModelRefused, Reason: ComputeDirectRefusedPolicy}
+	}
+	// 5: the network's floor and providers
+	rows, ok := self.rows(caller)
+	if !ok {
+		return nil, NewComputeRefusal(ComputeRefusalUnavailable)
+	}
+	if slices.Contains(rows.GetDirectStopped(), name.Provider) {
+		return nil, &ComputeRefusal{Code: ComputeRefusalModelRefused, Reason: ComputeDirectRefusedStopped}
+	}
+	gate := sidecar.NewComputeModelGate(computeDirectNetworkModels(rows), nil, settings.infer())
+	if err := gate.Allows(model, sidecar.ComputeLabelNone); err != nil {
+		reason := string(sidecar.ComputeModelRuleFloor)
+		var refused *sidecar.ComputeModelRefusedError
+		if errors.As(err, &refused) {
+			reason = string(refused.Rule)
+		}
+		return nil, &ComputeRefusal{Code: ComputeRefusalModelRefused, Reason: reason}
+	}
+	// 6: K_P and the provider's lookups
+	signer := engine.deps.HotkeySigner
+	if signer == nil {
+		return nil, &ComputeRefusal{Code: ComputeRefusalCapacity, Reason: ComputeDirectCapacitySigner, RetryAfter: settings.DirectCapacityRetryAfter}
+	}
+	hotkey, err := signer.Hotkey(providerId)
+	if err != nil || hotkey == nil || len(hotkey.PublicKey) == 0 || !slices.Contains(computeBtauthSchemes, hotkey.Scheme) ||
+		!computeBtauthLineText(hotkey.Ss58) {
+		return nil, &ComputeRefusal{Code: ComputeRefusalCapacity, Reason: ComputeDirectCapacitySigner, RetryAfter: settings.DirectCapacityRetryAfter}
+	}
+	flights := &computeDirectFlights{engine: engine, hotkey: hotkey.PublicKey, settings: settings}
+	failing, err := flights.lookupFailing(ctx)
+	if err != nil {
+		return nil, NewComputeRefusal(ComputeRefusalUnavailable)
+	}
+	if failing {
+		return nil, &ComputeRefusal{Code: ComputeRefusalCapacity, Reason: ComputeDirectCapacityLookup, RetryAfter: settings.DirectLookupFailingHold}
+	}
+	return &computeDirectOffer{
+		catalogModel: catalogModel,
+		providerId:   providerId,
+		providerCode: providerCode,
+		adapter:      adapter,
+		target:       target,
+		rows:         rows,
+		signer:       signer,
+		hotkey:       hotkey,
+		flights:      flights,
+	}, nil
+}
+
+// What one direct call of an offer holds.
+type computeDirectHold struct {
+	// the declared model's worst case, and the provider's costliest
+	nanoUsd          int64
+	costliestNanoUsd int64
+	priceRead        int64
+}
+
+// Step 10 up to the hold itself: what a call of offer holds of networkId's balance, else the refusal, which a provider
+// paused for the network answers too. It writes nothing.
+func (self *computeDirectAuthorize) holdOf(ctx context.Context, networkId sidecar.Id, version *ComputeCatalogVersion, offer *computeDirectOffer) (*computeDirectHold, *ComputeRefusal) {
+	settings := self.engine.brokerSettings()
+	catalogModel := offer.catalogModel
+	declared, err := model.ComputeWorstCase(catalogModel.GetContextWindow(), catalogModel.GetMaxOutput(),
+		computeCatalogWorstInputPrice(catalogModel), catalogModel.GetOutputNanoUsdPerMillion())
+	if err != nil {
+		return nil, &ComputeRefusal{Code: ComputeRefusalModelRefused, Reason: ComputeDirectRefusedCatalog}
+	}
+	costliest, priceRead, ok := self.costliest(ctx, version, offer.providerId, declared)
+	if !ok {
+		return nil, &ComputeRefusal{Code: ComputeRefusalCapacity, Reason: ComputeDirectCapacityLedger, RetryAfter: settings.DirectCapacityRetryAfter}
+	}
+	allowed, err := self.ledger().DirectAllowed(ctx, networkId, offer.providerCode)
+	switch {
+	case errors.Is(err, model.ErrComputeHoldPathUnbuilt):
+		return nil, &ComputeRefusal{Code: ComputeRefusalCapacity, Reason: ComputeDirectCapacityLedger, RetryAfter: settings.DirectCapacityRetryAfter}
+	case err != nil:
+		return nil, NewComputeRefusal(ComputeRefusalUnavailable)
+	case !allowed:
+		return nil, &ComputeRefusal{Code: ComputeRefusalModelRefused, Reason: ComputeDirectRefusedPaused}
+	}
+	return &computeDirectHold{nanoUsd: declared, costliestNanoUsd: costliest, priceRead: priceRead}, nil
 }
 
 // Step 8 (see the file header): nil where no earlier authorization of the request stands or its hold was released;

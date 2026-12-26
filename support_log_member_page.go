@@ -1,8 +1,9 @@
 //go:build !ios_extension && !sidecar_http
 
 // The protected member page's local support ring (DESIGN-COMPUTE §28.7). It keeps the eight field-free CACL events
-// under the member's sealed network state. The host gets a writer and lifecycle only, so its support client cannot
-// obtain a bundle from the page ring.
+// under the member's sealed network state. The host and the components get a writer and lifecycle only. The Sidecar's own
+// support client alone reads the ring, for the bundle of a message: the person reads it whole before it goes, and an
+// agent's asks first, as on every device.
 
 package sidecar
 

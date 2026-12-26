@@ -65,13 +65,25 @@ type sidecarPendingRemove struct {
 	stale *sidecarStaleRevocation
 }
 
-// The removals' retry loop, one at a time (Sidecar.apiRemovalRetry).
-type sidecarApiRemovalRetry struct {
+// A loop that posts again what stayed unanswered, one at a time (Sidecar.retryUntilNoneStays): the removals'
+// (Sidecar.apiRemovalRetry) and the statements' (Sidecar.pendingStatementRetry).
+type sidecarRetryLoop struct {
 	stateLock sync.Mutex
 	// closed as the running loop ends; nil while none runs
 	running chan struct{}
 	// whether a post left a record unanswered while the loop ran, so it goes round once more
 	again bool
+	// whether that was since the loop's last round, so its wait starts short again
+	asked bool
+}
+
+// Whether the loop was asked for since the last call.
+func (self *sidecarRetryLoop) takeAsked() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	asked := self.asked
+	self.asked = false
+	return asked
 }
 
 // Whether a statement of signedType with body removes a client at api on Community: a SidecarRevoke but `unpaired`, a
@@ -306,23 +318,33 @@ func (self *SidecarSettings) pendingRemoveRetryInterval() time.Duration {
 	return self.PendingRemoveRetryInterval
 }
 
-// Posts the pending removes again every retry interval until none stays, or the Sidecar's context ends: one loop at a
-// time, a call while one runs sending it round once more. On the Sidecar's clock, so a test moves it.
+// Posts the pending removes again every retry interval until none stays, or the Sidecar's context ends.
 func (self *Sidecar) retryPendingRemoves() {
+	self.retryUntilNoneStays(&self.apiRemovalRetry, func(int) time.Duration {
+		return self.settings.pendingRemoveRetryInterval()
+	}, func(ctx context.Context) (bool, error) {
+		left, err := self.postPendingRemoves(ctx)
+		return 0 < left, err
+	})
+}
+
+// Runs post after each wait until it leaves nothing and fails at nothing, the device has no identity, or the Sidecar's
+// context ends: one loop of state at a time, a call while one runs sending it round once more. wait is given how many
+// rounds went since the loop was last asked for. On the Sidecar's clock, so a test moves it.
+func (self *Sidecar) retryUntilNoneStays(state *sidecarRetryLoop, wait func(round int) time.Duration, post func(ctx context.Context) (bool, error)) {
 	ctx := self.ctx
 	if ctx == nil {
 		return
 	}
-	state := &self.apiRemovalRetry
 	state.stateLock.Lock()
 	if state.running != nil {
-		state.again = true
+		state.again, state.asked = true, true
 		state.stateLock.Unlock()
 		return
 	}
 	running := make(chan struct{})
 	state.running = running
-	state.again = false
+	state.again, state.asked = false, false
 	state.stateLock.Unlock()
 	// Ends the loop, unless it is to go round once more: with nothing left, a call since the last round asked for
 	// another. The check and the end are one hold of the lock, so a call never finds the loop running once the loop
@@ -340,20 +362,23 @@ func (self *Sidecar) retryPendingRemoves() {
 		return true
 	}
 	go func() {
-		for {
+		for round := 0; ; round += 1 {
 			select {
 			case <-ctx.Done():
 				end(true)
 				return
-			case <-self.clock.After(self.settings.pendingRemoveRetryInterval()):
+			case <-self.clock.After(wait(round)):
 			}
-			left, err := self.postPendingRemoves(ctx)
+			left, err := post(ctx)
 			if errors.Is(err, ErrSidecarNoIdentity) {
 				end(true)
 				return
 			}
-			if left == 0 && err == nil && end(false) {
+			if !left && err == nil && end(false) {
 				return
+			}
+			if state.takeAsked() {
+				round = -1
 			}
 		}
 	}()

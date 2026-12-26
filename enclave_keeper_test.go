@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // Device keeper decisions read signed settings and a fresh placement. A provider
 // loss and a planned handoff have distinct conditions and effects.

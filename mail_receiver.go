@@ -35,7 +35,8 @@
 // On Community (owner decision 816) the receiver holds itself to §15.4's one receiver (MailReceiverArgs.Community;
 // mail_receiver_community.go): it listens only while it holds the store holding the mail repos and the listeners list
 // shows no other device of the network on smtp/25/mx, withdraws from a racing registration before its key is live,
-// and, once serving, never yields. It moves only with the mail repos' migration (mail_receiver_move.go).
+// and, once serving, never yields. It moves only with the mail repos' migration (mail_receiver_move.go). Elsewhere a
+// page's receiver gives way to the network's others (owner decision 1440; mail_receiver_yield.go).
 //
 // A restore_required answer re-registers the host key (§19.10): Reregister posts each held key's TLSA again, which
 // the route takes as a repeat, keeping the times this device recorded, then the served key's again naming every
@@ -211,6 +212,9 @@ type MailReceiverArgs struct {
 	// On Community, §15.4's one receiver (mail_receiver_community.go): what the rule reads and where its alarms go. Nil
 	// holds the receiver to nothing of the kind, as on Pro and Team, where api's gates and designations govern.
 	Community *MailReceiverCommunity
+	// On a hosted network the receiver gives way to its others, as a page's does (mail_receiver_yield.go). It reads
+	// Community's list of them, so it needs one.
+	YieldsToReceivers bool
 	// The self-signed leaf's lifetime and backdate (§13.8); nil takes the defaults.
 	TlsSettings *SidecarTlsSettings
 	// Nil is real time.
@@ -311,6 +315,8 @@ func NewMailReceiver(args *MailReceiverArgs) (*MailReceiver, error) {
 		return nil, fmt.Errorf("%w: no args", ErrMailReceiverInvalid)
 	case args.Listen == nil || args.Keys == nil || args.Publisher == nil || args.Names == nil:
 		return nil, fmt.Errorf("%w: a receiver needs its listen, keys, publisher and names", ErrMailReceiverInvalid)
+	case args.YieldsToReceivers && args.Community == nil:
+		return nil, fmt.Errorf("%w: a receiver that gives way needs the list of the others", ErrMailReceiverInvalid)
 	case !isDnsWatchMailHost(args.Host):
 		return nil, fmt.Errorf("%w: a receiver's host is mx or mx.<scope>", ErrMailReceiverInvalid)
 	}
@@ -529,6 +535,12 @@ func (self *MailReceiver) listen(ctx context.Context) (MailReceiverListener, err
 	if self.args.Community != nil {
 		store, err = self.communityAdmit(ctx)
 	}
+	if err == nil && store == nil && self.args.YieldsToReceivers {
+		if granted := self.args.Community.Granted; granted == nil || granted() {
+			// without a grant the listen asks a person first, while they look at the page
+			err = self.yieldAdmit(ctx)
+		}
+	}
 	var listener MailReceiverListener
 	refused := false
 	if err == nil {
@@ -551,6 +563,8 @@ func (self *MailReceiver) listen(ctx context.Context) (MailReceiverListener, err
 		case errors.As(err, &refusal):
 			self.problem = refusal.Error()
 			prePost = self.prePost
+		case errors.Is(err, ErrMailReceiverGivesWay):
+			self.problem = err.Error()
 		case err != nil:
 			self.problem = "listen: " + err.Error()
 		default:
@@ -634,6 +648,8 @@ func (self *MailReceiver) run(ctx context.Context, listener MailReceiverListener
 		case errors.As(listenErr, &refusal) && refusal.listed:
 			// another device listens: it is listed again hourly, never every retry (mail_receiver_community.go)
 			wait = self.communitySettings().RelistInterval
+		case errors.Is(listenErr, ErrMailReceiverGivesWay):
+			wait = self.communitySettings().SettleInterval
 		}
 		select {
 		case <-ctx.Done():
@@ -667,6 +683,10 @@ func (self *MailReceiver) serveListener(ctx context.Context, listener MailReceiv
 		// §15.4's settle and re-list beside the key pass (mail_receiver_community.go)
 		group.Go(func() {
 			self.runCommunity(listenCtx, listener, community)
+		})
+	} else if self.args.YieldsToReceivers {
+		group.Go(func() {
+			self.runYield(listenCtx, listener)
 		})
 	}
 	if self.runDirect != nil {

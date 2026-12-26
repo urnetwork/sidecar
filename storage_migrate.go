@@ -179,6 +179,9 @@ type SidecarMigrationRepo struct {
 	BoundaryFiled bool `json:"boundary_filed,omitempty"`
 	// The source's verified ref inventory and carried GroupForm, recorded before publication.
 	ActivationDigest []byte `json:"activation_digest,omitempty"`
+	// The two that ActivationDigest binds, for the merge entry (ConfigHostedMergeRepo). They count with it alone.
+	RefsSha256      []byte `json:"refs_sha256,omitempty"`
+	GroupFormSha256 []byte `json:"group_form_sha256,omitempty"`
 	// The exact protected source cut that authorized verification and the later free.
 	SourceCutId *Id `json:"source_cut_id,omitempty"`
 	// The destination accepted the source repo's admissible grants before the group was formed.
@@ -365,6 +368,7 @@ func (self *SidecarMigrationRepo) clone() *SidecarMigrationRepo {
 	copied.SourceCutId = storageMigrateCloneId(self.SourceCutId)
 	copied.ArrivalId = storageMigrateCloneId(self.ArrivalId)
 	copied.ActivationDigest = bytes.Clone(self.ActivationDigest)
+	copied.RefsSha256, copied.GroupFormSha256 = bytes.Clone(self.RefsSha256), bytes.Clone(self.GroupFormSha256)
 	if self.Closed != nil {
 		closed := *self.Closed
 		copied.Closed = &closed

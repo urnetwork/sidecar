@@ -26,7 +26,7 @@ const computeForwardedForHeader = "X-UR-Forwarded-For"
 
 // Every admission's region check, registered after the abuse hold's.
 func init() {
-	registerComputeAdmissionCheck("abuse_region", computeRegionRefused)
+	registerComputeAddressAdmissionCheck("abuse_region", computeRegionRefused)
 }
 
 // Where an address is, as the host's geo database places it.

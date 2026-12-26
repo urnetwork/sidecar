@@ -161,16 +161,11 @@ func (self *jjFiles) snapshot(ctx context.Context, tree jjTree, recorded bool) (
 			return nil, err
 		}
 		if entry.Mode != EvsGitModeGitlink {
-			state, err := self.record.EntryState(ctx, entry, indexTime)
+			state, err := self.record.changeState(ctx, entry, indexTime)
 			if err != nil && !errors.Is(err, ErrGitFileTooLarge) {
 				return nil, err
 			}
-			gone := state == GitEntryDeleted
-			if state == GitEntryTypeChanged {
-				info, err := self.repository.fileSystem.Lstat(entry.Path)
-				gone = err == nil && info.IsDir()
-			}
-			if gone {
+			if state == GitEntryDeleted {
 				if err := set(entry.Path, jjValue{}); err != nil {
 					return nil, err
 				}

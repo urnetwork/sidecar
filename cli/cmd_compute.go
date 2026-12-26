@@ -338,8 +338,20 @@ func runUrComputeStatus(ctx context.Context, cli *urCli, options docopt.Opts) er
 	if on, _ := options["--json"].(bool); on {
 		return printUrComputeJson(cli, balance)
 	}
+	if storage := balance.Storage; storage != nil {
+		// the plan's own, used before any of the balance is
+		cli.printf("storage    %s of %s included, used before the balance\n", urStorageGbText(storage.HeldByteCount), urStorageGbText(storage.IncludedByteCount))
+	}
 	cli.printf("balance    %s, holds left out (%s held, %s available)\n", sidecar.ComputeMoneyText(balance.BalanceNanoUsd),
 		sidecar.ComputeMoneyText(balance.HeldNanoUsd), sidecar.ComputeMoneyText(balance.AvailableNanoUsd))
+	if period := balance.Period; period != nil {
+		since := "in the last 30 days, since"
+		if period.Plan {
+			since = "since the plan renewed on"
+		}
+		cli.printf("used       %s %s %s, with %s set aside now\n", sidecar.ComputeMoneyText(period.UsedNanoUsd), since,
+			period.StartTime.UTC().Format("Jan 2"), sidecar.ComputeMoneyText(period.SetAsideNanoUsd))
+	}
 	if 0 < balance.PromoNanoUsd {
 		cli.printf("promotion  %s of it, which pays no web search\n", sidecar.ComputeMoneyText(balance.PromoNanoUsd))
 	}
@@ -552,6 +564,12 @@ func runUrComputeStatement(ctx context.Context, cli *urCli, options docopt.Opts)
 		if lot.LapsedNanoUsd != nil && 0 < *lot.LapsedNanoUsd {
 			line += fmt.Sprintf(", %s lapsed", sidecar.ComputeMoneyText(*lot.LapsedNanoUsd))
 		}
+		if 0 < lot.RefundedNanoUsd {
+			line += fmt.Sprintf(", %s refunded", sidecar.ComputeMoneyText(lot.RefundedNanoUsd))
+		}
+		if 0 < lot.RefundableNanoUsd && lot.RefundUntil != nil {
+			line += fmt.Sprintf(", %s refundable until %s", sidecar.ComputeMoneyText(lot.RefundableNanoUsd), lot.RefundUntil.UTC().Format("2006-01-02 15:04 UTC"))
+		}
 		cli.printf("%s\n", line)
 	}
 	return nil
@@ -673,11 +691,16 @@ func runUrComputeBudgetRaise(ctx context.Context, cli *urCli, options docopt.Opt
 			cli.printf("raised     the %s's %s budget from %s to %s\n", subject, args.Period, sidecar.ComputeMoneyText(args.CurrentNanoUsd), sidecar.ComputeMoneyText(args.AmountNanoUsd))
 			return nil
 		}
+		if result.Outcome == sidecar.ComputeBudgetRaiseUncertain {
+			return &urExitError{code: urExitFailed, err: errors.New("it isn't known yet whether the limit was raised: run the same command again, which never raises it twice")}
+		}
 		if result.Outcome != sidecar.ComputeBudgetRaisePending || result.ApprovalId == nil {
 			return fmt.Errorf("the raise answered %q", result.Outcome)
 		}
 		if !prompted {
-			cli.printf("approval pending: run ur approve %s on an approval-capable device; waiting\n", result.ApprovalId)
+			if err := askUrApproval(ctx, cli, *result.ApprovalId); err != nil {
+				return err
+			}
 			prompted = true
 		}
 		if settings.ApprovalWaitTimeout <= waited {

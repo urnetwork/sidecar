@@ -7,6 +7,7 @@
 package sidecar
 
 import (
+	"errors"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -183,5 +184,27 @@ func TestDaemonMethodLiteralsHaveRows(t *testing.T) {
 		if _, ok := DaemonMethodRuleOf(name); !ok {
 			t.Errorf("%s (%s) has no row in daemon_method_rules.go: say what it gives and what holds an agent's shell off", name, names[name])
 		}
+	}
+}
+
+// Whom a project's admins gave access is the person's to read and to end: the daemon asks no agent and no program.
+func TestRepoAccessIsAnsweredToAPersonAlone(t *testing.T) {
+	for _, method := range []*DaemonMethod{{Name: "directory.access"}, {Name: "directory.access.end", Confirm: true}} {
+		rule, ruled := DaemonMethodRuleOf(method.Name)
+		if !ruled || !DaemonMethodRefusesAgents(method.Name) {
+			t.Errorf("%s is answered to an agent", method.Name)
+		}
+		if method.Confirm {
+			rule |= methodPersonOnly
+		}
+		if _, err := ruledCallContext(t.Context(), rule, ruled, daemonNoGuard{}); !errors.Is(err, ErrDaemonMethodPersonOnly) {
+			t.Errorf("%s from an agent's shell: %v", method.Name, err)
+		}
+		if _, err := (&Daemon{}).ruledContext(withSidecarProgramCaller(t.Context()), method, &DaemonCall{Confirmed: true}); !errors.Is(err, ErrDaemonMethodPersonOnly) {
+			t.Errorf("%s from a program: %v", method.Name, err)
+		}
+	}
+	if _, err := (&Daemon{}).ruledContext(withSidecarProgramCaller(t.Context()), &DaemonMethod{Name: "directory.projects"}, &DaemonCall{}); !errors.Is(err, ErrDaemonMethodPersonOnly) {
+		t.Errorf("the projects, from a program: %v", err)
 	}
 }

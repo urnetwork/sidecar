@@ -322,3 +322,48 @@ func TestEvsCancelDropSendsTheCancelOfTheDropItsStatementBearsOut(t *testing.T) 
 		}
 	}
 }
+
+// A DROP that a merge brought in is read by its version, though its pin lies in the log that its store left: a preview and a
+// mirror's cache find its statement, and the mirror's own check answers that it proves no deletion here.
+func TestEvsMovedDropIsReadByItsVersionAndProvesNoDeletion(t *testing.T) {
+	ctx := t.Context()
+	target := newEvsTestDropTarget(t)
+	target.readPast(t)
+	world, client, version := target.writer.world, target.writer.test.client, target.pushed.Version
+	head, err := target.writer.repo.readHeadAlone(ctx, world.refId, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mirror, err := openEvsMirror(client, world.repoId, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := &evsMirrorRun{mirror: mirror}
+	committed := world.commits[version-1]
+	drop := &EvsMirrorDrop{RefId: world.refId, Version: version, DropId: target.pushed.DropId}
+	walked := &EvsVerifiedStatement{Version: version, Statement: committed.parsed, Chain: committed.chain}
+	later := &EvsVerifiedHead{RepoId: world.repoId, RefId: world.refId, FromVersion: version - 1, Version: version + 1, Statements: []*EvsVerifiedStatement{walked}}
+	cancel := &protocol.EvsDropHistory{CancelsVersion: version, CancelsDropId: target.pushed.DropId.Bytes()}
+	read := func() (preview error, cache error, deletes error) {
+		_, preview = target.writer.repo.dropStatement(ctx, head, target.status)
+		_, cache = run.cacheCancelTarget(ctx, later, &EvsVerifiedStatement{Version: version + 1}, cancel)
+		return preview, cache, run.checkDrop(ctx, drop, walked, nil)
+	}
+	admin := evsMovedTestAdmin(world)
+	world.config.stateLock.Lock()
+	world.config.atErr = ErrGkmAuthOffChain
+	world.config.stateLock.Unlock()
+	if preview, cache, deletes := read(); !errors.Is(preview, ErrEvsStatementRefused) || !errors.Is(cache, ErrEvsStatementRefused) || !errors.Is(deletes, ErrEvsStatementRefused) {
+		t.Fatalf("a DROP off this log that no merge brought: %v, %v, %v", preview, cache, deletes)
+	}
+	signed, err := SignEvsMoved(admin.sign, evsMovedTestArgs(world, version, committed.chain))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.verifier.AcceptMoved(signed, world.repoId, world.refId); err != nil {
+		t.Fatal(err)
+	}
+	if preview, cache, deletes := read(); preview != nil || cache != nil || !errors.Is(deletes, ErrEvsDropUnproved) || errors.Is(deletes, ErrEvsStatementRefused) {
+		t.Fatalf("a merged DROP: %v, %v, %v", preview, cache, deletes)
+	}
+}

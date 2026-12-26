@@ -14,7 +14,17 @@ import (
 // for a serial test's lifetime. The API mount, caller checks and ledger writes
 // use the normal handlers. Restore after the test's API has stopped.
 func InstallComputeTermsPublicationForTest(settings *model.ComputeLedgerSettings, clause model.ComputeTermsClauseText) func() {
-	get, post := NewComputeTermsHandlers(settings, func() *model.ComputeTermsClauseText { return &clause })
+	return installComputeTermsPublicationForTest(settings, func() *model.ComputeTermsClauseText { return &clause })
+}
+
+// InstallNoComputeTermsPublicationForTest publishes no clause, whatever text
+// this build carries, as InstallComputeTermsPublicationForTest does one.
+func InstallNoComputeTermsPublicationForTest(settings *model.ComputeLedgerSettings) func() {
+	return installComputeTermsPublicationForTest(settings, func() *model.ComputeTermsClauseText { return nil })
+}
+
+func installComputeTermsPublicationForTest(settings *model.ComputeLedgerSettings, published func() *model.ComputeTermsClauseText) func() {
+	get, post := NewComputeTermsHandlers(settings, published)
 	getKey := computeApiRouteKey(http.MethodGet, "/compute/terms")
 	postKey := computeApiRouteKey(http.MethodPost, "/compute/terms")
 	computeApiStateLock.Lock()

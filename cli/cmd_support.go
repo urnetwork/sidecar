@@ -57,6 +57,7 @@ func init() {
 			"  ur support report <code> [--network=<net>]\n" +
 			"  ur support watch [<id>] [--notes] [--network=<net>]\n" +
 			"  ur support delete <id> [--network=<net>]\n" +
+			"  ur support erase <id> [--network=<net>]\n" +
 			"  ur support settings [--network=<net>]\n" +
 			"  ur support set [--agents=<switch>] [--agent-logs=<switch>] [--network=<net>]",
 		summary: "URnetwork's support conversation, and the support log's bundle",

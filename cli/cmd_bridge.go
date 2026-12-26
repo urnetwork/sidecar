@@ -117,7 +117,17 @@ func runUrBridge(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return runUrBridgeAcceptInvite(ctx, cli, network, code)
 	case options["activate"] == true:
 		shareId, _ := options.String("<share_id>")
-		return runUrBridgeActivate(ctx, cli, network, shareId)
+		lifetime, _ := options.String("--for")
+		return runUrBridgeActivate(ctx, cli, network, shareId, lifetime)
+	case options["shares"] == true:
+		asJson, _ := options.Bool("--json")
+		return runUrBridgeShares(ctx, cli, network, asJson)
+	case options["use"] == true:
+		shareId, _ := options.String("<share_id>")
+		return runUrBridgeUse(ctx, cli, network, shareId)
+	case options["end"] == true:
+		shareId, _ := options.String("<share_id>")
+		return runUrBridgeEndShare(ctx, cli, network, shareId)
 	case options["expose"] == true:
 		ranges, _ := options["<ranges>"].([]string)
 		remap, _ := options.Bool("--remap")
@@ -276,7 +286,7 @@ func parseUrBridgeEgress(spec string) (*sidecar.DaemonBridgeEgressParams, error)
 	return params, nil
 }
 
-// Calls a filing method, and while it answers an approval to wait on, prints the prompt once and asks again each
+// Calls a filing method, and while it answers an approval to wait on, asks the person once and the daemon again each
 // ApprovalPollInterval until the decision lands or ApprovalWaitTimeout has passed (§16.6). The gate answers a
 // decided use from its record, so asking again files nothing twice.
 func callUrBridgeFiling(ctx context.Context, cli *urCli, method string, params any, confirmed bool) (*sidecar.DaemonBridgeFilingReply, error) {
@@ -292,7 +302,9 @@ func callUrBridgeFiling(ctx context.Context, cli *urCli, method string, params a
 			return reply, nil
 		}
 		if !prompted {
-			cli.printf("approval pending: run ur approve %s on an approval-capable device; waiting\n", reply.ApprovalPendingId)
+			if err := askUrApproval(ctx, cli, *reply.ApprovalPendingId); err != nil {
+				return nil, err
+			}
 			prompted = true
 		}
 		if settings.ApprovalWaitTimeout <= waited {

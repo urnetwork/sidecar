@@ -50,7 +50,12 @@ func (self *GateForTest) Requests() []*protocol.ApprovalRequest {
 	}
 	requests := []*protocol.ApprovalRequest{}
 	for _, id := range ids {
-		request, err := ParseStoredApprovalRequest(self.world.state(id).Request)
+		state := self.world.state(id)
+		if state.Request == nil {
+			// its file is made before the request is written in it
+			continue
+		}
+		request, err := ParseStoredApprovalRequest(state.Request)
 		if err != nil {
 			self.world.t.Fatal(err)
 		}

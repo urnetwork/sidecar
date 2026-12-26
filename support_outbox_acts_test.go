@@ -239,6 +239,48 @@ func TestSupportResendAsksAgainForAnUndecidedMessage(t *testing.T) {
 	}
 }
 
+// The gate answers nil for whatever became of an approved use: the message is on its way only where that is done. Where
+// it isn't, or isn't known, sending and sending again say so, the message waits in the outbox, and nothing is posted.
+func TestSupportApprovedMessageIsQueuedOnlyOnceItIsDone(t *testing.T) {
+	refused := errors.New("the outbox could not be written")
+	for name, c := range map[string]struct {
+		outcome *SidecarOutcome
+		want    error
+	}{
+		"not done":          {outcome: &SidecarOutcome{State: ApprovalOutcomeNotDone}, want: ErrSidecarEffectNotDone},
+		"not done, and why": {outcome: &SidecarOutcome{State: ApprovalOutcomeNotDone, Err: refused}, want: refused},
+		"uncertain":         {outcome: &SidecarOutcome{State: ApprovalOutcomeUncertain, Err: refused}, want: ErrSupportSendUncertain},
+		"no outcome":        {want: ErrSupportSendUncertain},
+	} {
+		world := newTestSupportWorld(t)
+		world.host.approved, world.host.came = true, &testSupportOutcome{outcome: c.outcome}
+		if sent, err := world.send(world.taintedArgs("the fetch tool fails", "t")); sent != nil || !errors.Is(err, c.want) {
+			t.Errorf("%s: sending answered %+v, %v", name, sent, err)
+		}
+		messages := world.outbox()
+		if len(messages) != 1 || messages[0].State != "awaiting_approval" {
+			t.Fatalf("%s: the outbox holds %+v", name, messages)
+		}
+		clientRef := messages[0].ClientRef
+		if resent, err := world.client.Resend(context.Background(), clientRef); resent != nil || !errors.Is(err, c.want) {
+			t.Errorf("%s: sending again answered %+v, %v", name, resent, err)
+		}
+		world.pass()
+		world.pass()
+		if posts := world.service.snapshot(); len(posts) != 0 {
+			t.Fatalf("%s: %d posts", name, len(posts))
+		}
+		world.host.came = nil
+		if resent, err := world.client.Resend(context.Background(), clientRef); err != nil || resent.Outcome != SupportOutcomeQueued {
+			t.Errorf("%s: once it is done, sending again answered %+v, %v", name, resent, err)
+		}
+		world.pass()
+		if posts := world.service.snapshot(); len(posts) != 1 || posts[0].idempotencyKey != clientRef {
+			t.Errorf("%s: once it is done, posts %+v", name, posts)
+		}
+	}
+}
+
 // The message of a run that was stopped before anyone decided goes nowhere, also where a person then approves its
 // request: it stands as not sent and asks for nothing by itself. Sent again by the person, it asks anew.
 func TestSupportMessageOfAStoppedRunGoesNowhere(t *testing.T) {

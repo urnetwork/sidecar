@@ -22,19 +22,22 @@ type MemberReplica struct {
 	identity         SidecarIdentity
 	trustFirstUse    bool
 	pageConfigWrites bool
-	presenceLock     sync.Mutex
-	presence         SidecarPresenceCheck
-	headsLock        sync.Mutex
-	heads            *EvsConfigHeadReader
-	configRepoId     Id
-	evs              *EvsClient
-	removeEvs        func()
-	group            *GkmGroupClient
-	hints            *GkmHints
-	upkeep           *GkmUpkeep
-	removeRecovery   func()
-	follower         *SidecarConfigFollower
-	closeOnce        sync.Once
+	// a page that only reads files no request and spends none
+	hostApprovals  bool
+	presenceLock   sync.Mutex
+	presence       SidecarPresenceCheck
+	headsLock      sync.Mutex
+	heads          *EvsConfigHeadReader
+	configRepoId   Id
+	evs            *EvsClient
+	removeEvs      func()
+	group          *GkmGroupClient
+	hints          *GkmHints
+	upkeep         *GkmUpkeep
+	removeRecovery func()
+	removeRevoke   func()
+	follower       *SidecarConfigFollower
+	closeOnce      sync.Once
 
 	removeSearchRequester func()
 
@@ -106,7 +109,8 @@ func (self *Sidecar) openMemberReplicaWith(ctx context.Context, browserSignIn bo
 	}
 	runCtx, cancel := context.WithCancel(ctx)
 	replica := &MemberReplica{ctx: runCtx, hostCtx: ctx, cancel: cancel, running: self, identity: *identity,
-		trustFirstUse: browserSignIn || self.Paired() || self.networkStartAsk() != 0, pageConfigWrites: pageConfigWrites}
+		trustFirstUse: browserSignIn || self.Paired() || self.networkStartAsk() != 0, pageConfigWrites: pageConfigWrites,
+		hostApprovals: memberReplicaHostsApprovals(browserSignIn, pageConfigWrites)}
 	if join != nil {
 		replica.presence = join.presence
 	}
@@ -131,6 +135,11 @@ func (self *Sidecar) openMemberReplicaWith(ctx context.Context, browserSignIn bo
 		replica.Close()
 	}()
 	return replica, nil
+}
+
+// Whether a replica's core hosts its network's approval gate: a native app's and a full page's, which act for their person.
+func memberReplicaHostsApprovals(browserSignIn bool, pageConfigWrites bool) bool {
+	return !browserSignIn || pageConfigWrites
 }
 
 // Closes when the replica retires so callers can stop work tied to its store.
@@ -245,6 +254,9 @@ func (self *MemberReplica) Close() {
 		if self.evs != nil {
 			self.evs.Close()
 		}
+		if self.removeRevoke != nil {
+			self.removeRevoke()
+		}
 		if self.removeRecovery != nil {
 			self.removeRecovery()
 		}
@@ -353,6 +365,8 @@ func (self *MemberReplica) open() error {
 	keys.GkmGroupClient = group
 	self.group = group
 	self.installRecovery(group)
+	// a device or person removed here loses the keys at once (identity_revoke_group.go)
+	self.removeRevoke = running.InstallGroupRevokeEffects(group)
 	group.AttachHints(self.ctx, self.hints)
 	args, err := running.EvsClientArgs(keys, self.verifiedConfig, nil)
 	if err != nil {
@@ -395,6 +409,7 @@ func (self *MemberReplica) open() error {
 		HeadCheckClients: func() (*GkmGroupClient, *EvsClient) {
 			return self.group, self.evs
 		},
+		HostApprovals: self.hostApprovals,
 	})
 	if err != nil {
 		return err

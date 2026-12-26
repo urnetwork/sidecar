@@ -4,7 +4,8 @@
 //	KeyRegister  the member's consented, approval-capable device: a key_id no key held before; a presence key
 //	               webauthn-es256 or ecdsa-p256-sha256, a 65-byte SEC 1 point (protos-bridge-presence-gaps #1), or
 //	               webauthn-rs256, an RSA modulus of 2,048 to 4,096 bits (bridge.CheckPresencePublicKey),
-//	               carrying its own signature over the body before field 9 (#3, VerifyPresenceRegistration); an sshsig
+//	               carrying its own signature over the body before field 9 (#3, VerifyPresenceRegistration), which for a
+//	               browser's key only ur.io's key origin asks for (VerifyBrowserPresenceRegistration); an sshsig
 //	               key with no such proof, of a form below; a not_after after the entry's time
 //	KeyRevoke    a consented, approval-capable device of the key's member; a revoked key takes it again as nothing
 //
@@ -128,7 +129,11 @@ func configCheckKeyRegister(state *ConfigState, statement *configStatement) erro
 		if statement.signed == nil {
 			return fmt.Errorf("%w: a presence key's registration rides no proposal", ErrConfigRule)
 		}
-		if err := VerifyPresenceRegistration(register, statement.signed); err != nil {
+		verify := VerifyPresenceRegistration
+		if slices.ContainsFunc(statement.signers, state.browserSigner) {
+			verify = VerifyBrowserPresenceRegistration
+		}
+		if err := verify(register, statement.signed); err != nil {
 			return fmt.Errorf("%w: %w", ErrConfigRule, err)
 		}
 	case bridge.KeyPurpose_KEY_PURPOSE_SSHSIG:
@@ -199,6 +204,16 @@ func configApplyKeyRevoke(next *configStateBuilder, statement *configStatement) 
 		key.RevokedAt = statement.n
 	}
 	return nil
+}
+
+// Whether a statement's signer is a device whose admission says that it runs in a browser (Browsers, §7.9).
+func (self *ConfigState) browserSigner(signer ConfigSigner) bool {
+	return signer.Kind == ConfigSignerSidecar && self.browser(signer.SidecarId)
+}
+
+// Whether the sidecar's admission says that it runs in a browser.
+func (self *ConfigState) browser(sidecarId Id) bool {
+	return self.sidecars[sidecarId].GetCapabilities()&configCapabilityBrowser != 0
 }
 
 // The presence keys the sidecar registered that are live at timeMs, by key_id: not revoked, not void and before their

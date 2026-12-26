@@ -1004,6 +1004,23 @@ func (self *GitWorktree) EntryState(ctx context.Context, entry *GitIndexEntry, i
 	return state, err
 }
 
+// EntryState for what takes the worktree's changes in (add, commit -a, diff, status and jj's snapshot): a directory put in
+// a tracked file's place is the file's removal, and what it holds is untracked, as stock git has it. A checkout and a merge
+// ask EntryState itself, since something stands there that they must not write over.
+func (self *GitWorktree) changeState(ctx context.Context, entry *GitIndexEntry, indexTime *GitStatData) (GitEntryState, error) {
+	state, err := self.EntryState(ctx, entry, indexTime)
+	if err == nil && state == GitEntryTypeChanged && self.directoryStands(entry.Path) {
+		return GitEntryDeleted, nil
+	}
+	return state, err
+}
+
+// Whether a directory stands at name.
+func (self *GitWorktree) directoryStands(name string) bool {
+	info, err := self.fileSystem.Lstat(name)
+	return err == nil && info.IsDir()
+}
+
 // EntryState with the stat values the file had before its content was hashed, nil where it was not hashed.
 func (self *GitWorktree) entryState(entry *GitIndexEntry, indexTime *GitStatData) (GitEntryState, *GitStatData, error) {
 	info, err := self.fileSystem.Lstat(entry.Path)

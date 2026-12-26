@@ -286,6 +286,8 @@ type HarnessArgs struct {
 	// What answers the person's other devices for this device's tuning, read at use; nil, or answering nil, for a Harness
 	// whose host runs none (harness_tune.go).
 	Tune func() HarnessTuneHandler
+	// What answers them for the public names of this device's ports, as Tune (harness_names.go).
+	Names func() HarnessNamesHandler
 	// The network the in-process DESIGN tools act on (harness_tool_design.go): on a Sidecar its own, read at each
 	// call. Nil leaves evs_*, search, record_query and record_append out.
 	Network harnessDesignNetwork
@@ -341,9 +343,9 @@ func newHarnessSubscriber(settings *HarnessSettings, listener func(event *Harnes
 	return subscriber
 }
 
-// Delivers queued events in order. Graceful close retains queued final work
-// and the word that the session is on another device; unsubscribe or overflow
-// stops without draining.
+// Delivers queued events in order. Graceful close retains queued final work,
+// how the last run ended and the word that the session is on another device;
+// unsubscribe or overflow stops without draining.
 func (self *harnessSubscriber) run() {
 	for {
 		select {
@@ -370,8 +372,8 @@ func (self *harnessSubscriber) run() {
 	}
 }
 
-// Keeps the remaining work updates at a graceful close, and the agent's last
-// event where another device has its session: nothing else tells a listener.
+// Keeps the remaining work updates at a graceful close, how the last run ended, and the agent's last event where
+// another device has its session: nothing else tells a listener, and one that asked for the run waits for its end.
 // The producer and other subscribers never wait for a blocked callback.
 func (self *harnessSubscriber) drainWork() {
 	for {
@@ -384,7 +386,8 @@ func (self *harnessSubscriber) drainWork() {
 		if event == nil {
 			return
 		}
-		if event.Type == HarnessEventWorkUpdate || event.Type == HarnessEventSessionLeft {
+		switch event.Type {
+		case HarnessEventWorkUpdate, HarnessEventAgentEnd, HarnessEventAgentSettled, HarnessEventSessionLeft:
 			self.listener(event)
 		}
 	}
@@ -534,6 +537,7 @@ type Harness struct {
 	subscribers     *harnessSubscribers
 	support         func() (*SupportClient, error)
 	tune            func() HarnessTuneHandler
+	names           func() HarnessNamesHandler
 	network         harnessDesignNetwork
 	// Member preference for unattended runs, read again at every start and resume.
 	reviewSettings func(context.Context) (*harnessReviewSettings, error)
@@ -639,6 +643,7 @@ func NewHarness(args *HarnessArgs) (*Harness, error) {
 		observer:        args.Observer,
 		support:         args.Support,
 		tune:            args.Tune,
+		names:           args.Names,
 		network:         args.Network,
 		openRuns:        args.OpenRuns,
 		left:            args.Left,

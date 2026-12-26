@@ -12,8 +12,8 @@ import (
 )
 
 // The filer's args over a network's standing follower and its client. ur daemon's follower runs no general config
-// writer, only the one a person's confirmed save takes (ConfigClient.ConfirmedWriter), which `ur bridge block` saves its
-// head through (QD-1205); a share's accept and activation keep to a general one.
+// writer, only the one a person's confirmed save takes (ConfigClient.ConfirmedWriter), which `ur bridge block` and a
+// share's accept, activation and end save their heads through (QD-1205; decision 1438).
 func urBridgeFilerArgs(running *sidecar.Sidecar, follower *sidecar.SidecarConfigFollower, client *sidecar.ConfigClient, grants *sidecar.AclGrantFiler) *sidecar.BridgeFilerArgs {
 	return &sidecar.BridgeFilerArgs{
 		Sidecar: running, Config: client, Heads: follower.Heads(), Grants: grants, AclLocal: follower.AclLocal,
@@ -32,17 +32,6 @@ func urBridgeFilerArgs(running *sidecar.Sidecar, follower *sidecar.SidecarConfig
 	}
 }
 
-// The network's automatic decisions for its gate (DESIGN-COMPUTE §27.9; SAFE-M13-09): the running sidecar's
-// SafetyAutoApprover over its safety component, record and identity key, or nil where the sidecar runs no safety
-// component, so its gate files every taint-driven request for the person.
-func urBridgeAutoApprover(running *sidecar.Sidecar) sidecar.ApprovalAutoEvidence {
-	approver, err := running.SafetyAutoApprover()
-	if err != nil {
-		return nil
-	}
-	return approver
-}
-
 // Both control and MCP reach this network's own signer and verified log. The effect lookups retire with the wire.
 func newUrBridgeFilingNetwork(wire *urBridgeWire, running *sidecar.Sidecar, follower *sidecar.SidecarConfigFollower, client *sidecar.ConfigClient) (*urBridgeNetwork, error) {
 	identity := running.Identity()
@@ -56,6 +45,12 @@ func newUrBridgeFilingNetwork(wire *urBridgeWire, running *sidecar.Sidecar, foll
 	filerArgs := urBridgeFilerArgs(running, follower, client, grants)
 	filerArgs.Settings = sidecar.DefaultBridgeFilerSettings()
 	filerArgs.Settings.Compile = wire.componentSettings.Compile
+	shareArgs, err := running.BridgeShareFilerArgs()
+	if err != nil {
+		wire.close()
+		return nil, err
+	}
+	filerArgs.Share = shareArgs
 	filer, err := sidecar.NewBridgeFiler(filerArgs)
 	if err != nil {
 		wire.close()
@@ -93,30 +88,12 @@ func newUrBridgeFilingNetwork(wire *urBridgeWire, running *sidecar.Sidecar, foll
 			return names
 		},
 	}
-	removeForward := running.RegisterEffectLookup(sidecar.SidecarActionForward, grants.Lookup)
 	removeRules := filer.Register()
-	gate, removeGate, err := running.InstallApprovalGateIfAbsent(&sidecar.ApprovalGateSources{
-		Grants: engine,
-		States: func() (sidecar.ApprovalStates, error) {
-			return follower.ApprovalStates(client)
-		},
-		// DESIGN-COMPUTE §27.9: the device's classifier decides a taint-driven request first; with none, the person
-		Auto: urBridgeAutoApprover(running),
-	})
-	if err == nil && gate != nil {
-		_, err = gate.Reconcile(wire.host.ctx)
-	}
+	removeApprovals, err := follower.HostApprovals(wire.host.ctx, engine, client)
 	if err != nil {
-		if removeGate != nil {
-			removeGate()
-		}
 		removeRules()
-		removeForward()
 		wire.close()
 		return nil, err
-	}
-	if gate != nil {
-		go gate.Inbox().Run(wire.host.ctx)
 	}
 	// §17.7.1's discovery beside the bridge, its shares filing through this network's filer (owner decision 778); a
 	// network whose discovery does not build keeps its bridge, and discovery's methods answer that none runs
@@ -129,11 +106,8 @@ func newUrBridgeFilingNetwork(wire *urBridgeWire, running *sidecar.Sidecar, foll
 		if discovery != nil {
 			discovery.close()
 		}
-		if removeGate != nil {
-			removeGate()
-		}
+		removeApprovals()
 		removeRules()
-		removeForward()
 		wire.close()
 	}
 	return network, nil

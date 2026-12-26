@@ -489,6 +489,7 @@ fields:
   EvsMoved.migration_id: evs-29
   EvsMoved.source_genesis_sha256: evs-29
   EvsMoved.auth: evs-29
+  EvsMoved.refs_proof: evs-29
   EvsDropHistory.drop_id: evs-12
   EvsDropHistory.action: evs-12
   EvsDropHistory.cancels_drop_id: evs-12
@@ -573,6 +574,8 @@ fields:
   WebAuthnEvidence.act_size: api-7
   WebAuthnEvidence.act_index: api-7
   WebAuthnEvidence.act_path: api-7
+  # whether a browser founds the network (owner decision 1436); the Genesis's other fields still wait below
+  Genesis.owner_capabilities: api-7
   # protocol/bridge/auth.proto and protocol/config.proto: testdata/config/metadata_rows.yml
   # protocol/acl.proto
   AclRows.has_document: api-7

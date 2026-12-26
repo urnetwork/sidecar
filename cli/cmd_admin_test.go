@@ -109,6 +109,10 @@ func TestEachAdminTeamCommandIsOneTokensCommand(t *testing.T) {
 	if err != nil || urcliCommandScope(login) != "auth_keys" {
 		t.Errorf("v0's key asks %s", urcliCommandScope(login))
 	}
+	// leaving a Team asks a scope that reaches nothing else
+	if scope := urcliCommandScope(&sidecar.AdminCommand{Method: "POST", Path: "/network/member-leave"}); scope != "member_leave" {
+		t.Errorf("leaving a Team asks %s", scope)
+	}
 
 	// a replay's answer carries no secret, which the server never keeps
 	installTestUrAdminRun(t, func(command *sidecar.AdminCommand) string {
@@ -130,7 +134,11 @@ func TestEachAdminTeamCommandIsOneTokensCommand(t *testing.T) {
 // Someone who waits for a paid seat is told from someone whose device waits to be let in, which an admin can do.
 func TestAdminMembersTellsWhoWaitsForASeat(t *testing.T) {
 	members := []map[string]any{}
-	for _, member := range []map[string]any{{"email": "in@example.com"}, {"email": "device@example.com", "pending": true}, {"email": "seat@example.com", "pending": true, "waiting_for_seat": true}} {
+	for _, member := range []map[string]any{
+		{"email": "in@example.com"}, {"email": "device@example.com", "pending": true}, {"email": "seat@example.com", "pending": true, "waiting_for_seat": true},
+		{"email": "out@example.com", "pending": true, "suspended": true},
+		{"email": "idp@example.com", "pending": true, "suspended": true, "removal_waits": true},
+	} {
 		member["member_id"], member["role"] = sidecar.NewId(), "member"
 		members = append(members, member)
 	}
@@ -140,8 +148,9 @@ func TestAdminMembersTellsWhoWaitsForASeat(t *testing.T) {
 		t.Fatalf("exit %d: %s", code, stderr)
 	}
 	lines := strings.Split(strings.TrimSpace(stdout.String()), "\n")
-	if len(lines) != 3 || !strings.HasSuffix(lines[0], " in@example.com") || !strings.HasSuffix(lines[1], " device@example.com (pending)") ||
-		!strings.HasSuffix(lines[2], " seat@example.com (waits for a seat)") {
+	if len(lines) != 5 || !strings.HasSuffix(lines[0], " in@example.com") || !strings.HasSuffix(lines[1], " device@example.com (pending)") ||
+		!strings.HasSuffix(lines[2], " seat@example.com (waits for a seat)") || !strings.HasSuffix(lines[3], " out@example.com (suspended)") ||
+		!strings.HasSuffix(lines[4], " idp@example.com (suspended, and the removal waits for the admins)") {
 		t.Errorf("ur admin members prints %q", lines)
 	}
 }

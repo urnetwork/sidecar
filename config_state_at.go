@@ -58,6 +58,24 @@ var (
 	ErrConfigSignerNotAdmitted = errors.New("config signer not admitted at the pin")
 )
 
+// The Signed that the statement at position n carried, byte for byte as it was posted; nil for an entry that is no
+// statement. ErrConfigPinAhead past this state and ErrConfigPinNotRetained before the window. Safe for concurrent use.
+func (self *ConfigState) StatementAt(n uint64) ([]byte, error) {
+	if self.n < n {
+		return nil, fmt.Errorf("%w: %d above %d", ErrConfigPinAhead, n, self.n)
+	}
+	if self.history != nil {
+		if view := self.history.view.Load(); view != nil && view.from <= n && n-view.from < uint64(len(view.entries)) {
+			kept := view.entries[n-view.from]
+			if kept == nil || kept.entry.GetKind() != bridge.AuthEntryKindStatement {
+				return nil, nil
+			}
+			return bytes.Clone(kept.entry.GetBody()), nil
+		}
+	}
+	return nil, fmt.Errorf("%w: %d", ErrConfigPinNotRetained, n)
+}
+
 // The states a log keeps for StateAt, shared by every state of that log, so ConfigState.At reaches back along the
 // log as it is now.
 type configStateHistory struct {

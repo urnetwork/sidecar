@@ -79,7 +79,11 @@ func (self *verifiedStorageMigrateGkmKeys) Form(ctx context.Context, repoId Id) 
 // Forms the group from one frozen, independently verified source. The source keychain supplies the signed bytes
 // and keys only after each cached generation matches what the authenticated source serves.
 func (self *verifiedStorageMigrateGkmKeys) formMoved(ctx context.Context, migrationId Id, repoId Id, cause GkmCause) error {
-	pins, move, release, err := self.openMovedSource(ctx, migrationId, repoId, cause)
+	formed, err := self.destination.adoptedForm(repoId)
+	if err != nil {
+		return err
+	}
+	pins, move, release, err := self.openMovedSource(ctx, migrationId, repoId, cause, formed == nil)
 	if err != nil {
 		return err
 	}
@@ -144,7 +148,7 @@ func (self *verifiedStorageMigrateGkmKeys) formMoved(ctx context.Context, migrat
 // Checks the exact source ladder again before releasing the source repo. Advancing the source while copy rounds
 // run leaves the signed form pending rather than freeing generations it did not carry.
 func (self *verifiedStorageMigrateGkmKeys) checkMovedCutover(ctx context.Context, migrationId Id, repoId Id, cause GkmCause) error {
-	pins, move, release, err := self.openMovedSource(ctx, migrationId, repoId, cause)
+	pins, move, release, err := self.openMovedSource(ctx, migrationId, repoId, cause, false)
 	if err != nil {
 		return err
 	}
@@ -196,8 +200,9 @@ func (self *verifiedStorageMigrateGkmKeys) MigrationGroupFormDigest(migrationId 
 }
 
 // Opens both store policies and proves the source's newest group and exact ladder. The caller releases the source
-// write fence after its use of these pins and cached statements.
-func (self *verifiedStorageMigrateGkmKeys) openMovedSource(ctx context.Context, migrationId Id, repoId Id, cause GkmCause) (*gkmRepoPins, *GkmMovedLadder, func(), error) {
+// write fence after its use of these pins and cached statements. take first takes what the source serves past this client's
+// records, for a repo whose form isn't signed yet.
+func (self *verifiedStorageMigrateGkmKeys) openMovedSource(ctx context.Context, migrationId Id, repoId Id, cause GkmCause, take bool) (*gkmRepoPins, *GkmMovedLadder, func(), error) {
 	if self.source == nil || migrationId == (Id{}) || self.args.FreezeSource == nil {
 		return nil, nil, nil, ErrStorageMigrationIncomplete
 	}
@@ -211,6 +216,12 @@ func (self *verifiedStorageMigrateGkmKeys) openMovedSource(ctx context.Context, 
 	if release == nil {
 		return nil, nil, nil, ErrStorageMigrationIncomplete
 	}
+	if take {
+		if err := self.takeMovedSource(ctx, repoId); err != nil {
+			release()
+			return nil, nil, nil, err
+		}
+	}
 	pins, digest, err := self.readMovedSourceLadder(ctx, repoId)
 	if err != nil {
 		release()
@@ -218,6 +229,29 @@ func (self *verifiedStorageMigrateGkmKeys) openMovedSource(ctx context.Context, 
 	}
 	move := &GkmMovedLadder{MigrationId: migrationId, SourceGenesis: self.args.SourceGenesis, Digest: digest, Cause: cause}
 	return pins, move, release, nil
+}
+
+// Takes the source's generations of repoId into the source client's own records, each verified as at any device. A move's
+// clients keep their records apart from the device's own, so they start with none, and a merge copies sealed content, which
+// asks for no key. It writes nothing to the source, which takes no write meanwhile, and follows no group formed again.
+func (self *verifiedStorageMigrateGkmKeys) takeMovedSource(ctx context.Context, repoId Id) error {
+	state, err := storageMigrateGkmState(self.source, self.args.SourceGenesis)
+	if err != nil {
+		return err
+	}
+	manager := self.source.manager(repoId)
+	if err := recordLockContext(ctx, &manager.flowLock); err != nil {
+		return err
+	}
+	defer manager.flowLock.Unlock()
+	if err := manager.takeGenerationsInFlow(ctx, state); err != nil {
+		return err
+	}
+	pins, err := self.source.repoPins(repoId)
+	if err != nil {
+		return err
+	}
+	return manager.walkLadderInFlow(ctx, state, pins.groupId, 1)
 }
 
 // Checks the source's served ladder against the source device's trusted generation records and exact tip.

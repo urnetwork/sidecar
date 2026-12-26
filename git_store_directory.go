@@ -60,6 +60,19 @@ func (self *SidecarInstance) stateDirectory() string {
 	return backend.directory
 }
 
+// <state>/tmp: this instance's own temporary files, whoever makes them, readable by its account alone. The instance empties
+// it as it opens (SidecarStoreBackend.RemoveTemp). "" as for stateDirectory, for the system's temporary directory. A phone
+// has to use this one: Android's own, /data/local/tmp, is no app's to write.
+func (self *SidecarInstance) temporaryDirectory() string {
+	if self == nil {
+		return ""
+	}
+	if backend, ok := self.backend.(*osStoreBackend); ok && filepath.IsAbs(backend.tempDirectory) {
+		return backend.tempDirectory
+	}
+	return ""
+}
+
 // The store of repoId on this device, by its path: "" where the client has no directory for one.
 func (self *EvsClient) gitStoreDirectory(repoId Id) string {
 	if self.args.GitDirectory == "" {
