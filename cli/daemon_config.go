@@ -191,12 +191,20 @@ func (self *urFollowedParts) follow(follower *sidecar.SidecarConfigFollower) {
 
 func startUrConfigMounts(running *sidecar.Sidecar, follower *sidecar.SidecarConfigFollower, log sidecar.Logger) {
 	if evsClient := urDaemonEvsClient; evsClient != nil && urDaemonClients != nil && urDaemonClients.StateDirectory != "" && urDaemonClients.GitPath != "" {
-		// Recover persisted pushes without waiting for a git session. Closing the follower also ends the wait.
+		// Recover persisted pushes without waiting for a git session, and then try refs that wait for a rule again as
+		// the config moves. Closing the follower ends both.
 		go func() {
-			if _, err := follower.WaitStanding(context.Background()); err == nil {
-				if _, err := evsClient(running); err != nil {
-					log.Warningf("[ur]the network's git mounts could not start: %s", err)
-				}
+			config, err := follower.WaitStanding(context.Background())
+			if err != nil {
+				return
+			}
+			client, err := evsClient(running)
+			if err != nil {
+				log.Warningf("[ur]the network's git mounts could not start: %s", err)
+				return
+			}
+			if mounts, err := client.Mounts(); err == nil {
+				mounts.FollowRuleWaits(config)
 			}
 		}()
 	}

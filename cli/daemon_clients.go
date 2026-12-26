@@ -764,6 +764,14 @@ func (self *urNetworkClients) startLocalTier(client *sidecar.EvsClient, args *si
 			return err
 		}
 	}
+	// ur mount add has a clone's git-lfs move its files through this daemon, as git-remote-ur does
+	agentPath, err := urLfsAgentPath()
+	if err == nil {
+		err = mounts.SetLfsAgentPath(agentPath)
+	}
+	if err != nil {
+		self.log.Warningf("[ur]this daemon cannot name its own ur, so ur mount add sets up no git-lfs: %s", err)
+	}
 	return mounts.Load(self.ctx)
 }
 

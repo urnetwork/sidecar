@@ -128,3 +128,27 @@ func TestUrMountAddNamesWhatWorks(t *testing.T) {
 		t.Errorf("git-credential for another host: %d %q %q", code, stdout, stderr)
 	}
 }
+
+// ur mount add in a folder that already holds a git repository sets its git-lfs up to move files through the daemon,
+// naming this program and the repository, with nothing set on the mounts by the test.
+func TestUrMountAddSetsUpGitLfs(t *testing.T) {
+	device := newTestUrRepoDevice(t, urMountMethods)
+	directory := t.TempDir()
+	device.git.must(directory, "init", "-q", "--object-format=sha1")
+	if stdout, stderr, code := device.ur("", "mount", "add", directory, "--repo="+device.repoId.String()); code != urExitOk {
+		t.Fatalf("ur mount add: %d %s%s", code, stdout, stderr)
+	}
+	program, err := urLfsAgentPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key, want := range map[string]string{
+		"lfs.standalonetransferagent": sidecar.EvsLfsAgentName,
+		"lfs.customtransfer.ur.path":  program,
+		"lfs.customtransfer.ur.args":  "lfs-agent --repo=id:" + device.repoId.String(),
+	} {
+		if got := strings.TrimSpace(device.git.must(directory, "config", "--local", "--get", key)); got != want {
+			t.Errorf("%s: %q, not %q", key, got, want)
+		}
+	}
+}
