@@ -5,6 +5,8 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"net/http"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -67,6 +69,67 @@ func TestSessionClaimOutlastsTheVaultsOtherWriters(t *testing.T) {
 	var held *SessionClaimHeldError
 	if _, err := claims.acquire(ctx, runId); !errors.As(err, &held) {
 		t.Fatalf("a session that is held was claimed again: %v", err)
+	}
+}
+
+// PROG-3. The vault's other writers overtake one read that a session's start makes, whichever it is: that of the claim or
+// one that plans its write. The start asks again within its time. It ended.
+func TestSessionClaimStartsThroughAnOvertakenRead(t *testing.T) {
+	for skipped := 0; ; skipped += 1 {
+		runId := NewId()
+		writer, claims, others := testSessionClaimPair(t, runId)
+		hold := &evsTestHold{handler: writer.server}
+		client, world := writer.test.client, writer.world
+		client.http.transport = wrapSidecarApiTransport(&evsTestTransport{handler: hold})
+		client.settings.ReadStaleRetryCount = 0
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		other, err := others.open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		writer.server.know("notes.txt")
+
+		reads := 0
+		read := hold.arm(func(request *http.Request) bool {
+			if !evsTestIsRead(request) {
+				return false
+			}
+			reads += 1
+			return skipped < reads
+		}, false)
+		defer read.let()
+		started := make(chan error, 1)
+		go func() {
+			lease, err := claims.acquire(ctx, runId)
+			started <- err
+			if err == nil {
+				lease.release()
+			}
+		}()
+		select {
+		case <-read.held:
+		case err := <-started:
+			if err != nil {
+				t.Fatal("a start nobody overtook failed", err)
+			}
+			if skipped < 2 {
+				t.Fatalf("a start makes %d reads, not one of the claim and one that plans its write", skipped)
+			}
+			return
+		}
+		// another device writes, and this one learns of that head before the read's answer reaches it
+		if _, err := other.repo.Write(ctx, &EvsWriteArgs{Path: "notes.txt", Content: strings.NewReader("hours"), Size: 5}); err != nil {
+			t.Fatal(err)
+		}
+		version, chain := world.head()
+		if err := client.pins.Raise(&EvsPin{RepoId: world.repoId, RefId: world.refId, Version: version, Chain: chain}); err != nil {
+			t.Fatal(err)
+		}
+		read.let()
+		if err := <-started; err != nil {
+			t.Fatalf("others overtook read %d of a start: %v", skipped+1, err)
+		}
 	}
 }
 

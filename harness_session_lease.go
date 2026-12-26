@@ -116,6 +116,10 @@ func (self *harnessSessionClaims) acquireVersion(ctx context.Context, runId Id, 
 	stopWait := self.clock.AfterFunc(settings.SessionClaimTimeout, stop)
 	defer stopWait()
 	holder, version, err := self.observe(attempt, vault, runId)
+	for errors.Is(err, errSessionClaimOvertaken) && attempt.Err() == nil {
+		// where many agents work in one vault at once, their writes can overtake every read one makes
+		holder, version, err = self.observe(attempt, vault, runId)
+	}
 	if err != nil {
 		return nil, err
 	}
