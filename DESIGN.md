@@ -3259,10 +3259,10 @@ compute-5:
   owner: DESIGN-COMPUTE §14.6 (§5.7, §11.7)
 compute-6:
   service: compute (the broker) and api (the pay as you go, budget raise and provider decision routes); taskworker (compute_auto_renew)
-  store: compute_auto_renew, compute_budget_raise, compute_tier, compute_other_plan, compute_paygo, compute_paygo_setup, compute_paygo_usage and compute_overrun_question (MG-C1); Redis {cmp_<network_id>} (the projection's budget amounts by subject id and per-provider pauses) and {cmp_<network_id>}:b:<subject_id> (the budget counters, per day and month)
-  sees: "auto-renew settings; the network's compute tier, its market and period, the plans it holds in other stores beside it, each one's store reference, tier, paid period, whether it was refunded, and renewal, and how far the network's plan is moved past its paid days (§48.6), and pay as you go's settings, state and this period's blocks (§48.9); setup and meter references, paying member, keyed payer hash and the invoice and outcome for each block (QD-1948); budget amounts by subject id (from the projection), and each raise kind 21 approved, with its approval id and use (DESIGN-COMPUTE §16.3); what each subject's budgets have spent this UTC day and month (§16.4); per network and direct provider, overrun times, window, counts and total excess, pause, decision, revision, when and which sidecar answered (§44.7)"
-  why: the budgets the broker holds every call to, whatever a device says, and the raises a person approved (DESIGN-COMPUTE §16.4); top-ups (§9.8); the compute tiers and pay as you go (§48.5, §48.9); pause a direct provider until answered (§44.7)
-  ttl: "while set; a raise until its expiry; a day's counters a day, a month's a month; provider questions and the plans in other stores for the network's life, deleted with the network"
+  store: compute_auto_renew, compute_budget_raise, compute_tier, compute_other_plan, compute_paygo, compute_paygo_setup, compute_paygo_usage and compute_overrun_question (MG-C1); Redis {cmp_<network_id>} (the projection's budget amounts by subject id and per-provider pauses) and {cmp_<network_id>}:b:<subject_id> (the budget counters, per day and month) and {cmp_<network_id>}:sales, :sales:q and :sales:w (whether what the network buys can be spent, asked by api and taskworker before they sell credit and answered by the broker)
+  sees: "auto-renew settings; the network's compute tier, its market and period, the plans it holds in other stores beside it, each one's store reference, tier, paid period, whether it was refunded, and renewal, and how far the network's plan is moved past its paid days (§48.6), and pay as you go's settings, state and this period's blocks (§48.9); setup and meter references, paying member, keyed payer hash and the invoice and outcome for each block (QD-1948); budget amounts by subject id (from the projection), and each raise kind 21 approved, with its approval id and use (DESIGN-COMPUTE §16.3); what each subject's budgets have spent this UTC day and month (§16.4); which of remote models, web search and enclaves the network could spend credit on when it was last asked, with no reason (§9.5); per network and direct provider, overrun times, window, counts and total excess, pause, decision, revision, when and which sidecar answered (§44.7)"
+  why: credit is sold only while something can spend it (§9.5); the budgets the broker holds every call to, whatever a device says, and the raises a person approved (DESIGN-COMPUTE §16.4); top-ups (§9.8); the compute tiers and pay as you go (§48.5, §48.9); pause a direct provider until answered (§44.7)
+  ttl: "while set; a raise until its expiry; a day's counters a day, a month's a month; what credit could be spent on 5 minutes; provider questions and the plans in other stores for the network's life, deleted with the network"
   owner: DESIGN-COMPUTE §14.6 (§16.4)
 compute-7:
   service: compute (K_P's signer and the catalog route) and taskworker (compute_provider_balance, compute_provider_prices, compute_reconcile)
@@ -3280,8 +3280,8 @@ compute-8:
   owner: DESIGN-COMPUTE §14.6 (§6.7)
 compute-9:
   service: compute (the collateral cache)
-  store: Redis {cmpc_<sha256>} (collateral items by hash), {cmpv} (the signed compute policy a process holds) and {cmpv}:v (the highest version seen)
-  sees: "collateral items by hash (public vendor data), and the public signed compute policy; no requester"
+  store: Redis {cmpc_<sha256>} (collateral items by hash), {cmpv} (the signed compute policy a process holds), {cmpv}:v (the highest version seen) and {cmpv}:sales (that a broker answers whether credit can be spent)
+  sees: "collateral items by hash (public vendor data), and the public signed compute policy; that a broker runs; no requester"
   why: devices verify evidence against vendors' collateral without each asking the vendor (DESIGN-COMPUTE §5.7)
   ttl: each item's expiry
   owner: DESIGN-COMPUTE §14.6 (§5.7)
