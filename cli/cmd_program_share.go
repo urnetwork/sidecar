@@ -176,8 +176,14 @@ func runUrProgramShare(ctx context.Context, cli *urCli, options docopt.Opts) err
 			return nil
 		case sidecar.ProgramShareStatePending:
 			if !asked && result.ApprovalId != nil {
-				fmt.Fprintf(cli.stderr, "Waiting for approval %s on one of your approval-capable devices.\n", *result.ApprovalId)
 				asked = true
+				where, err := urApproveInPlace(ctx, cli, *result.ApprovalId)
+				if err != nil {
+					return err
+				}
+				if where != "" {
+					fmt.Fprintf(cli.stderr, "Waiting for approval %s: run %s.\n", *result.ApprovalId, where)
+				}
 			}
 		default:
 			return fmt.Errorf("the daemon answered program.share with state %q", sidecar.HarnessSanitizeLine(result.State))
