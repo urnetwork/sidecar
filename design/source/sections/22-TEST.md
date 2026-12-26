@@ -3422,11 +3422,11 @@ FS-130 §11    working away from the holder (owner decision 816): store indexer 
               counting them as "N changes waiting for I" with no bar (FS-141); I back: queued
               pushes deliver in order; D and P having changed one file-mode path from one
               base, the first lands and the second, a write whose IfVersion the first passed,
-              gets PATH_CONFLICT, which its caller resolves as online; disjoint paths land at
+              gets PATH_CONFLICT and is kept until the person decides; disjoint paths land at
               v+1 and v+2; on a git-mode ref the second, answered ok when it queued, gets 412
               TIP and settle moves its commits to a conflict branch that EvsConflict names
               (§11.11's queue and settle rows); a queued push whose repo I's config dropped
-              meanwhile is refused with its code; with ApplyThenDrop on each delivery, D
+              meanwhile is refused with its code and kept; with ApplyThenDrop on each delivery, D
               killed between queuing and each delivery, and I killed after a commit and before
               its answer, each push commits once and no statement is sent twice; P's cache at
               2 GiB: new reads evict least-recently-used clean content first, never a pinned

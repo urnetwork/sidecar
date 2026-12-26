@@ -279,7 +279,8 @@ func (self *Sidecar) AddEventListener(listener SidecarEventListener) Sub // §5.
 	// search_alarm {mismatch or omission, indexer, repo}, index_mismatch and index_malformed (§11.14), erasure
 	// {repo_id, SidecarErasure: fenced|rewriting|waiting|done|stalled, objects and bytes left, unreached_ms, next
 	// try, finish}
-	// (§5.4, §11.12, §11.13's wait), evs_conflict {repo_id, ref_id, path}, evs_alarm {repo_id, ref_id, path,
+	// (§5.4, §11.12, §11.13's wait), evs_conflict {repo_id, ref_id, path, request_id: the kept
+	// change, outcome: why it wasn't saved}, evs_alarm {repo_id, ref_id, path,
 	// signer, reason}, evs_gap {repo_id, ref_id, verified_since_ms}, record_alarm {repo_id, sidecar_id, reason},
 	// credential_store (no path or value), ct_alarm, mail_receiver_alarm {sidecar_id, repo_id}, bridge_alarm
 	// {reason} and storage {§5.4's SidecarStorageState as it now stands, raised at each change: the bar coming or
@@ -337,7 +338,8 @@ func (self *SidecarEvs) Write(repoId *Id, path string, data []byte, versioning s
 // answering EVS_HOLDER_OFFLINE with the holder's name, which the app shows as on <holder>, offline, reading again
 // once a storage event says the holder is back; Write's push waits in the write queue (§11.11's journal), its
 // result's Value queued, and lands once the holder is back, a newer version there answering PATH_CONFLICT at
-// delivery, raised as evs_conflict, which the app resolves as it does a 409 online (§11.11's queue row), never
+// delivery, raised as evs_conflict, the change kept with its content on the Storage page's list until the person
+// saves a copy, tries it again beside the newer version or discards it (§11.11's kept row; owner decision 1458), never
 // rebased unseen; on a holder, and on a hosted store, these calls run as above
 func (self *SidecarEvs) AddRepoChangeListener(repoId *Id, listener SidecarRepoChangeListener) Sub
 func (self *SidecarEvs) VerifiedSince(repoId *Id, refId *Id) int64 // ms: §5.4's evs_gap time for the ref, the newest

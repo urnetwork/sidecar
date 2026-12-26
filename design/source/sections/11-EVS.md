@@ -2162,15 +2162,45 @@ erased    what an ERASE names leaves the cache when its device next connects, an
           which no holder has yet (11.12's after row); the rest of the repo's cache reads offline again once that is
           done, and not while the device knows of an ERASE it has not applied
 queue     a push made while the holder is unreachable is accepted locally and kept in the journal, a shared ref's
-          update as an owned ref's is (the journal, the local ref, `ok`; the owned row), and all are delivered in the
-          order made once the holder answers, a revocation its device signed going ahead of every other write
+          update as an owned ref's is (the journal, the local ref, `ok`; the owned row), and all are delivered once
+          the holder answers, a repo's in the order made, a revocation its device signed going ahead of every other write
           (§7.10), and one that passes its 7-day not_after while it waits re-signed at expiry, the same body
           under the original confirmation, keeping its place first (QD-1564), a deposit and the outbox's
           writes (§14) among them, each sealed to the generation then current;
           conflicts resolve with evs's version checks as today: a git-mode update whose base the tip passed gets 412
           TIP and settle moves its commits to a conflict branch, a file write whose IfVersion a newer version passed
-          gets PATH_CONFLICT (11.20's Write), which its caller resolves as it does online, and merges stay the
-          device's own
+          gets PATH_CONFLICT (11.20's Write) and is kept as the kept row says, and merges stay the device's own
+waits     what can pass ends no change (owner decision 1458): the holder or evs answering 503, 429 or 507, a cap or a
+          disk that is full, a payment that is due, a token or a key missing for the moment, a rotation that waits, a
+          stop of sealing, a locked device. The change waits, its rounds a growing pause apart, 30 s to 5 min, and a
+          round starts at once when the holder comes back, the device is unlocked or the holder says it has room again.
+          The status says why where one cause holds all of them up: the storage is full, or this device is locked.
+          Only a failure nothing explains is counted, and ends the change EVS_QUEUE_FAILED at the eighth
+behind    a change that waits holds up only what must come after it (owner decision 1464). What the whole store or the
+          device meets stops the round: the holder away, no room, 429 or 503 of the store itself, a locked device, no
+          token, another store in use, a revocation that goes first, a stop of the network's own log. Anything else,
+          as a key that is missing, a rotation, a closed write gate, a fork, a move, an attempt not yet resolved or an
+          answer that didn't come, holds up the later changes of its own repo, and the round goes on with the others. A
+          stop of one group's sealing holds that group's repos. Each held repo is tried again after a pause of its own,
+          and a new write to another repo goes to the store at once, neither waiting for it nor queued behind it. So
+          what a device writes to one repo can land before what it wrote earlier to another. One thing is written in
+          an order across repos: a built Go app's program goes to the project's repo, and the record that names it to
+          the person's vault after it. Where the record lands first, another device doesn't run the program until the
+          file is there: it takes no file but the one whose hash the record names
+kept      a file, a message to send or a deposit that the store refuses for good (403 SCOPE, a repo that is gone, a
+          request it never takes) or that met a newer version stays on this device with its content until the person
+          decides, over restarts and however long (owner decision 1458): evs_conflict names it with the reason, the
+          storage status counts it, and the app's Storage page and `ur storage unsaved` list it, each with its file,
+          when and on which device it was written and why it wasn't saved, and offer three acts, the person's alone: a
+          copy saved as a file; another try, which never writes over a newer version but puts the file beside it, its
+          name saying when and where it was written; and discarding it for good, asked once. One that was sent and whose
+          outcome can't be told any more may arrive twice when it is tried again, which the list says beside it. Where
+          opening a file is recorded at the store (§9.8), no copy is offered, and the list says why. A record's change
+          waits until it lands, a git-mode update moves to its conflict branch, and what a device writes by itself, as a
+          setting or a listener's file, is written anew and not kept
+room      what waits and what is kept count together against one limit, 8 GiB, on phones 4 GiB and in a browser 1 GiB.
+          A write past it is refused where it is made, EVS_QUEUE_FULL, and nothing of it is kept; a queue that holds
+          nothing takes one write of any size
 offline   while the holder is unreachable reads come from the cache, as verified when fetched and as of the device's
           pins; a read of uncached content waits for the holder, the apps showing it as "on <indexer>, offline",
           <indexer> the holder's name, and a caller that asks not to wait, an MCP tool among them (§16), gets at once
@@ -2185,8 +2215,9 @@ send      for internet delivery alone, a desktop queues its sent copy, o/ entry 
           as one change. Deliver them in one push. A conflict refuses the entire change (§14.5, QD-1885,
           QD-1897). For any same-network deposit require the copy at the holder first (§15.10, QD-2010).
 status    a quiet sync status counts the queue, "N changes waiting for <holder name>", in the apps, `ur storage
-          status` and §18's Storage().Status (its queued count and whether the holder is reachable); it is never the
-          migration bar, which shows only for 11.13.1's migrations
+          status` and §18's Storage().Status (its queued count, why they wait, how many weren't saved, and whether the
+          holder is reachable); it is never the migration bar, which shows only for 11.13.1's migrations. The question
+          before a sign-out counts both, since they go with this device's data
 ```
 
 ### 11.12 Repos: kinds, naming, grants, deposits, lifecycle, export

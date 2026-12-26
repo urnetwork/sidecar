@@ -14527,7 +14527,11 @@ behind    a change that waits holds up only what must come after it (owner decis
           as a key that is missing, a rotation, a closed write gate, a fork, a move, an attempt not yet resolved or an
           answer that didn't come, holds up the later changes of its own repo, and the round goes on with the others. A
           stop of one group's sealing holds that group's repos. Each held repo is tried again after a pause of its own,
-          and a new write to another repo goes to the store at once, neither waiting for it nor queued behind it
+          and a new write to another repo goes to the store at once, neither waiting for it nor queued behind it. So
+          what a device writes to one repo can land before what it wrote earlier to another. One thing is written in
+          an order across repos: a built Go app's program goes to the project's repo, and the record that names it to
+          the person's vault after it. Where the record lands first, another device doesn't run the program until the
+          file is there: it takes no file but the one whose hash the record names
 kept      a file, a message to send or a deposit that the store refuses for good (403 SCOPE, a repo that is gone, a
           request it never takes) or that met a newer version stays on this device with its content until the person
           decides, over restarts and however long (owner decision 1458): evs_conflict names it with the reason, the
