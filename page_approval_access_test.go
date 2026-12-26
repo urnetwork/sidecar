@@ -5,6 +5,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -16,6 +17,7 @@ type testPageAccessHost struct {
 	requests []*PendingAccessRequest
 	decided  []*DirectoryDecideArgs
 	err      error
+	browser  *testPageBrowser
 }
 
 func (self *testPageAccessHost) pending(ctx context.Context) []*PendingAccessRequest {
@@ -23,25 +25,50 @@ func (self *testPageAccessHost) pending(ctx context.Context) []*PendingAccessReq
 }
 
 func (self *testPageAccessHost) decide(ctx context.Context, args *DirectoryDecideArgs) error {
-	if self.err == nil {
-		self.decided = append(self.decided, args)
+	if self.err != nil {
+		return self.err
 	}
-	return self.err
+	if args.Approve {
+		// as the directory does before it signs
+		if _, err := args.Check([]byte("the grant")); err != nil {
+			return err
+		}
+	}
+	self.decided = append(self.decided, args)
+	return nil
 }
 
+// Approves as the page does, with the browser's key.
+func (self *testPageAccessHost) approve(t *testing.T, channel *PageApprovalChannel, decision PageApprovalDecision) error {
+	t.Helper()
+	step, err := channel.DecideWithPresence(t.Context(), decision)
+	if err != nil {
+		return err
+	}
+	if step == nil || step.Ceremony == nil || step.Ceremony.Operation != PagePresenceDecide {
+		t.Fatalf("the key was not asked for: %+v", step)
+	}
+	_, err = self.browser.complete(channel, step)
+	return err
+}
+
+// A page whose browser holds a key.
 func newTestPageAccess(t *testing.T, access PageApprovalAccess) (*PageApprovalChannel, *testPageAccessHost, *PendingAccessRequest) {
 	t.Helper()
 	world := newTestApproverWorld(t)
 	t.Cleanup(world.sidecar.InstallApproverLog(world.log))
-	channel, err := newPageApprovalChannel(t.Context(), world.sidecar, func() error { return nil }, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(channel.Close)
-	request := &PendingAccessRequest{RequestId: NewId(), RequesterSidecarId: NewId(), Access: &access}
-	host := &testPageAccessHost{requests: []*PendingAccessRequest{request}}
-	channel.access = host
+	channel := newTestPresencePageChannel(t, world)
+	host, request := bindTestPageAccess(t, channel, access)
+	enrollTestPageKey(t, world, channel, host.browser)
 	return channel, host, request
+}
+
+func bindTestPageAccess(t *testing.T, channel *PageApprovalChannel, access PageApprovalAccess) (*testPageAccessHost, *PendingAccessRequest) {
+	t.Helper()
+	request := &PendingAccessRequest{RequestId: NewId(), RequesterSidecarId: NewId(), Access: &access}
+	host := &testPageAccessHost{requests: []*PendingAccessRequest{request}, browser: newTestPageBrowser(t)}
+	channel.access = host
+	return host, request
 }
 
 // The one card of request, with a decision that confirms it.
@@ -80,16 +107,58 @@ func TestPageApprovesARequestForAccess(t *testing.T) {
 			t.Errorf("%s: %v, %d decided", name, err, len(host.decided))
 		}
 	}
+	if err := channel.Decide(t.Context(), decision); !errors.Is(err, ErrSidecarActPresence) || len(host.decided) != 0 {
+		t.Fatalf("without the key: %v, %d decided", err, len(host.decided))
+	}
 	decision.AccessHours = 1
 	from := time.Now().Add(time.Hour).UnixMilli()
-	if err := channel.Decide(t.Context(), decision); err != nil {
-		t.Fatal(err)
+	if err := host.approve(t, channel, decision); err != nil || len(host.decided) != 1 {
+		t.Fatalf("with the key: %v, %d decided", err, len(host.decided))
 	}
 	if args := host.decided[0]; !args.Approve || args.RequestId != request.RequestId || args.GrantExpiresMillis < from || asked <= args.GrantExpiresMillis {
 		t.Fatalf("decided %+v", args)
 	}
-	if err := channel.Decide(t.Context(), decision); !errors.Is(err, ErrSidecarApprovalUnknown) || len(host.decided) != 1 {
+	if err := host.approve(t, channel, decision); !errors.Is(err, ErrSidecarApprovalUnknown) || len(host.decided) != 1 {
 		t.Fatalf("a second time: %v, %d decided", err, len(host.decided))
+	}
+}
+
+// A page whose browser holds no key offers to add one, or says that it can't, and gives no access; a denial needs none.
+func TestPageWithoutAKeyGivesNoAccess(t *testing.T) {
+	for _, state := range []string{PagePresenceEnroll, PagePresenceUnavailable} {
+		world := newTestApproverWorld(t)
+		t.Cleanup(world.sidecar.InstallApproverLog(world.log))
+		channel, err := newPageApprovalChannel(t.Context(), world.sidecar, func() error { return nil }, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(channel.Close)
+		if state == PagePresenceEnroll {
+			if err := channel.EnablePresence(newTestPagePresenceStore(t)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		host, request := bindTestPageAccess(t, channel, PageApprovalAccess{RepoId: "r", Access: "reader"})
+		card := testPageCard(t, channel, request.RequestId)
+		if card.Presence != state || !slices.Equal(card.Decisions, []string{SidecarDecisionDeny}) {
+			t.Fatalf("%s: the card is %+v", state, card)
+		}
+		decision := PageApprovalDecision{ApprovalId: request.RequestId, Decision: SidecarDecisionApprove, Confirmation: card.Confirmation}
+		if _, err := channel.DecideWithPresence(t.Context(), decision); !errors.Is(err, ErrSidecarApprovalDecision) {
+			t.Errorf("%s: %v", state, err)
+		}
+		if err := channel.Decide(t.Context(), decision); !errors.Is(err, ErrSidecarApprovalDecision) {
+			t.Errorf("%s, at once: %v", state, err)
+		}
+		// whatever the card offered
+		run, _ := channel.accessRun(card, decision)
+		if err := run(t.Context(), nil); !errors.Is(err, ErrSidecarActPresence) || len(host.decided) != 0 {
+			t.Errorf("%s, with no check: %v, %d decided", state, err, len(host.decided))
+		}
+		decision.Decision = SidecarDecisionDeny
+		if step, err := channel.DecideWithPresence(t.Context(), decision); err != nil || step != nil || len(host.decided) != 1 || host.decided[0].Approve {
+			t.Errorf("%s, denied: %+v %v, %d decided", state, step, err, len(host.decided))
+		}
 	}
 }
 
@@ -127,6 +196,16 @@ func TestPageRechecksARequestForAccess(t *testing.T) {
 	if err := recheck(t.Context()); !errors.Is(err, ErrSidecarApprovalUnknown) {
 		t.Fatalf("it is gone: %v", err)
 	}
+	// it changes while the browser asks for the key
+	host.requests = []*PendingAccessRequest{request}
+	step, err := channel.DecideWithPresence(t.Context(), testPageAccessDecision(t, channel, request, SidecarDecisionApprove))
+	if err != nil {
+		t.Fatal(err)
+	}
+	host.requests = []*PendingAccessRequest{{RequestId: request.RequestId, Access: &changed}}
+	if _, err := host.browser.complete(channel, step); !errors.Is(err, ErrSidecarApprovalUnknown) || len(host.decided) != 0 {
+		t.Fatalf("it asks for more after the key: %v, %d decided", err, len(host.decided))
+	}
 }
 
 // A failed decision leaves the card, and a denial names no time.
@@ -138,8 +217,8 @@ func TestPageDeniesARequestForAccess(t *testing.T) {
 		t.Fatalf("offline: %v", err)
 	}
 	host.err = nil
-	if err := channel.Decide(t.Context(), testPageAccessDecision(t, channel, request, SidecarDecisionDeny)); err != nil {
-		t.Fatal(err)
+	if step, err := channel.DecideWithPresence(t.Context(), testPageAccessDecision(t, channel, request, SidecarDecisionDeny)); err != nil || step != nil {
+		t.Fatalf("a denial asked for the key: %+v %v", step, err)
 	}
 	if args := host.decided[0]; args.Approve || args.GrantExpiresMillis != 0 {
 		t.Fatalf("denied with %+v", args)

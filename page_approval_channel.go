@@ -57,8 +57,9 @@ type PageApprovalItem struct {
 	// A teammate's request for a repo (SidecarApprovalAccessRequest); nil for any other kind.
 	Access *PageApprovalAccess `json:"access,omitempty"`
 	entry  *pageApprovalEntryRef
-	// A request on the presence channel, this sidecar's own: whether this browser can decide it (PagePresenceReady),
-	// may enroll a key first (PagePresenceEnroll) or has no presence (PagePresenceUnavailable).
+	// A request on the presence channel, this sidecar's own, or a teammate's request for a repo, whose approval takes the
+	// key too: whether this browser can decide it (PagePresenceReady), may enroll a key first (PagePresenceEnroll) or has
+	// no presence (PagePresenceUnavailable).
 	Presence string `json:"presence,omitempty"`
 }
 
@@ -409,9 +410,9 @@ func (self *PageApprovalChannel) Decide(ctx context.Context, decision PageApprov
 }
 
 // Decides a card as Decide does, and a card that takes this device's presence through a session
-// (page_member_presence.go): this sidecar's own request, on the presence channel, and while a live key of this
-// device is held here an admission or alarm, whose act the key may cover. The step names the session's first
-// ceremony; nil where the card was decided at once.
+// (page_member_presence.go): this sidecar's own request, on the presence channel, an approval of a teammate's request
+// for a repo, and while a live key of this device is held here an admission or alarm, whose act the key may cover. The
+// step names the session's first ceremony; nil where the card was decided at once.
 func (self *PageApprovalChannel) DecideWithPresence(ctx context.Context, decision PageApprovalDecision) (*PagePresenceStep, error) {
 	return self.decide(ctx, decision, true)
 }
@@ -486,8 +487,7 @@ func (self *PageApprovalChannel) decide(ctx context.Context, decision PageApprov
 		presence := false
 		if item.Kind == SidecarApprovalAccessRequest {
 			run, recheck = self.accessRun(item, decision)
-			_, state := self.presenceState()
-			presence = state == PagePresenceReady
+			presence = decision.Decision == SidecarDecisionApprove
 		} else if item.Kind == SidecarApprovalRequest {
 			request := &SidecarRequestDecision{Decision: decision.Decision, RequestSha256: item.entry.RequestSha256, Selected: decision.Selected, pageEntry: item.entry}
 			run = func(ctx context.Context, check SidecarPresenceCheck) error {
