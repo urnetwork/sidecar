@@ -81,7 +81,8 @@ type GitHostRepositoryView struct {
 type GitHostSetupView struct {
 	// Why no agent can use an outside host here now, nil where it can: a team's switch, for one. The rest still shows.
 	Off *GitHostRefusal `json:"off,omitempty"`
-	// Whether this device can use a key and change what stands here. ur.io's page can't, nor a device that only reads.
+	// Whether this device can use a key and change what stands here. A device that only reads can't, nor a page of ur.io's
+	// that isn't one of the person's devices.
 	CanChange bool `json:"can_change"`
 	// The name on the person's commits, nil until they set it, and then what a page fills in for them to change or save.
 	Person    *GitPerson `json:"person,omitempty"`
@@ -148,6 +149,7 @@ const (
 	GitHostCodeNotFound        = "not_found"
 	GitHostCodeOff             = "off"
 	GitHostCodeOwnConnection   = "own_connection"
+	GitHostCodeOwnNever        = "own_connection_never"
 	GitHostCodeOwnOff          = "own_connection_off"
 	GitHostCodeOwnUnneeded     = "own_connection_unneeded"
 	GitHostCodePolicyUnread    = "policy_unread"
@@ -182,6 +184,7 @@ var gitHostRefusals = []gitRefusal{
 	{err: errGitHostKnown, code: GitHostCodeHostKnown, message: "This host's keys come with URnetwork, so there is nothing to confirm or remove."},
 	{err: ErrGitHostKeyUnknown, code: GitHostCodeHostUnknown, message: "Confirm this host's key first."},
 	{err: ErrGitHostOwnOff, code: GitHostCodeOwnOff, message: "Your team sends git through its own exit, which can't reach this host's port."},
+	{err: ErrGitHostOwnNever, code: GitHostCodeOwnNever, message: "A browser can't reach this host's port. An app on a phone or a computer can."},
 	{err: ErrGitHostOwnUnneeded, code: GitHostCodeOwnUnneeded, message: "This host's port is reached without the device's own connection."},
 	{err: ErrGitHostPort, code: GitHostCodeOwnConnection, message: "This host's port can be reached only by this device's own connection, which you have to allow for it."},
 	{err: ErrGitHostUnreachable, code: GitHostCodeUnreachable, message: "The host can't be reached."},

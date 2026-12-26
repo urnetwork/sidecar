@@ -24,7 +24,8 @@
 //
 // An access rule that a person adds from Bridge is asked for in the same way (owner decision 1165; listeners_rule_plan.go),
 // though no agent follows it. So are an address that a Go app may open and more money for its day (owner decision 1294;
-// go_apps_save.go), and each change of who may do what in a Team: a role, another admin's change, the rights of an own
+// go_apps_save.go), the person's own key of a provider and what agents may do with it (owner decision 1449;
+// provider_key_presence.go), and each change of who may do what in a Team: a role, another admin's change, the rights of an own
 // role, turning own roles on, a person's removal, an invite, and the Team's deletion (owner decision 1316;
 // identity_role_change.go, team_roles_on.go, config_member_remove_browser.go, identity_member_invite_browser.go,
 // identity_team_deletion.go). The network's log asks a countersignature for most of those, but only of a device that has
@@ -98,6 +99,11 @@ const (
 	HarnessSaveGoAppBudget HarnessSave = "go_app_budget"
 	// A machine in the person's own cloud: made, started, stopped, resized or deleted.
 	HarnessSaveOwnCloud HarnessSave = "own_cloud"
+	// The person's own key of a provider, connected or replaced, or let do more: a higher limit or none, another model.
+	HarnessSaveProviderKey HarnessSave = "provider_key"
+	// What opens git hosts outside URnetwork to the person's agents: an SSH key, a repository, a host's key
+	// (git_host_presence.go).
+	HarnessSaveGitHost HarnessSave = "git_host"
 	// Automatic approvals turned on, whose confirmation every other device checks (safety_modes_proof.go). Turning them to
 	// ask takes no presence.
 	HarnessSaveApprovals HarnessSave = "approvals"
