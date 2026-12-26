@@ -16,8 +16,10 @@
 //	              decision 1151; record_approval_unlock.go). Two kinds take presence where a key is held here, which the
 //	              core asks for after the unlock (record_approval_key.go): one whose yes lasts, is listed on every
 //	              device and can be taken back (owner decisions 1272, 1277), and one act where the network's policy
-//	              takes no unlock (owner decision 1288). Any other it lists for the person to withdraw, or to approve
+//	              takes no unlock (owner decision 1288). Any other it lists for the person to refuse, or to approve
 //	              on another device (D-SDK-9)
+//	  every host  the person's no to the sidecar's own request takes no unlock and no key, and lasts in its ledger as
+//	              an approver's denial does (ApprovalApprover.refuseOwn)
 //	  nothing     a page Worker, quick burner, tagged, ephemeral or cloud sidecar: no host of it signs, as the
 //	              approver's standing refuses every device that is not approval-capable (D-MCP-14)
 //	templates   an app's Decide carries no uses (§18.5), and a template's approval takes 2 or more (D-MCP-11): the
@@ -132,7 +134,7 @@ func approvalHostApp(host ApprovalHost) bool {
 // The channel this device signs waiting on, and what it may answer: the host table's (approverChannel), and for this
 // computer's own request the computer's unlock, in a desktop app and in ur's terminal where its person has no presence
 // key on this device. In a desktop app a key held here approves some of what the unlock can't (keyTakes), and what neither
-// approves the person may still withdraw.
+// approves the person may still refuse.
 func (self *ApprovalApprover) channel(waiting *RecordPendingApproval, identity *SidecarIdentity, own *AclSidecar) (protocol.ApprovalChannel, []string) {
 	channel, decisions := approverChannel(self.host, waiting.Request, identity, own)
 	if recordIdOf(waiting.Request.Request.GetRequesterSidecarId()) != identity.SidecarId || !approvalRequestNames(waiting.Request, own.MemberId) {

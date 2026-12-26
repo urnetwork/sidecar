@@ -225,7 +225,7 @@ const (
 	ApprovalStatusPending ApprovalStatusState = "pending"
 	// An approving decision is kept, with uses left and before its not_after.
 	ApprovalStatusApproved ApprovalStatusState = "approved"
-	// An approver denied it.
+	// An approver denied it, or its person here (ApprovalCancelRow.Refused).
 	ApprovalStatusDenied ApprovalStatusState = "denied"
 	// An approver cancelled it: no new use is taken.
 	ApprovalStatusCancelled ApprovalStatusState = "cancelled"
@@ -288,6 +288,8 @@ func approvalStatusOf(state *ApprovalLedgerState, request *StoredApprovalRequest
 		status.State = ApprovalStatusUncertain
 	case 0 < len(approves) && status.Uses <= uint32(len(state.Reserves)):
 		status.State = ApprovalStatusSpent
+	case state.Cancel != nil && state.Cancel.Refused:
+		status.State = ApprovalStatusDenied
 	case state.Cancel != nil || logCancelled:
 		status.State = ApprovalStatusCancelled
 	case denied:
@@ -380,11 +382,11 @@ type approvalIndexed struct {
 	agentId Id
 	// whether the approval family's log took it
 	filed bool
-	// whether a decision is kept for it, approving or denying
+	// whether a decision is kept for it, approving or denying, the person's no on this sidecar among them
 	decided bool
 	// whether a Cancel row is kept for it
 	cancelled bool
-	// whether that Cancel is the requester's own, and whether its approvers have yet to hear of it
+	// whether that Cancel takes the request back, and whether its approvers have yet to hear of it
 	withdrawn bool
 	untold    bool
 }
@@ -399,10 +401,10 @@ func newApprovalIndexed(request *StoredApprovalRequest, state *ApprovalLedgerSta
 		indexed.agentId = recordIdOf(agentId)
 	}
 	if state != nil {
-		indexed.decided = 0 < len(state.Decisions)
 		indexed.cancelled = state.Cancel != nil
 		indexed.withdrawn = indexed.cancelled && state.Cancel.Withdrawn
-		indexed.untold = indexed.withdrawn && state.Cancel.Person
+		indexed.untold = indexed.cancelled && state.Cancel.Person
+		indexed.decided = 0 < len(state.Decisions) || indexed.cancelled && state.Cancel.Refused
 		for _, row := range state.Rows {
 			switch row.Kind {
 			case ApprovalLedgerFiled:
