@@ -26,6 +26,7 @@ type startingTestWorld struct {
 func newStartingTestWorld(t *testing.T) *startingTestWorld {
 	t.Helper()
 	local, _, _, clock := openForegroundTestSidecar(t, SidecarForegroundSettings{})
+	awaitSidecarStatus(t, local, atStatus(SidecarStateOnline, 1))
 	mail, err := local.StartMail()
 	if err != nil {
 		t.Fatal(err)
@@ -233,11 +234,11 @@ func TestDaemonTellsOfItsStart(t *testing.T) {
 		reason string
 		start  string
 	}{
-		{ErrMailUnbound, "", ""},
-		{&SidecarStartingError{cause: ErrMailUnbound}, "", DaemonStartRuns},
-		{&SidecarStartingError{cause: ErrMailUnbound, Waits: true}, "", DaemonStartWaits},
-		{&SidecarStartingError{cause: ErrRecordVaultNotReady}, RecordVaultWaitingNotReady, DaemonStartRuns},
-		{ErrRecordVaultNotReady, RecordVaultWaitingNotReady, ""},
+		{err: ErrMailUnbound},
+		{err: &SidecarStartingError{cause: ErrMailUnbound}, start: DaemonStartRuns},
+		{err: &SidecarStartingError{cause: ErrMailUnbound, Waits: true}, start: DaemonStartWaits},
+		{err: &SidecarStartingError{cause: ErrRecordVaultNotReady}, reason: RecordVaultWaitingNotReady, start: DaemonStartRuns},
+		{err: ErrRecordVaultNotReady, reason: RecordVaultWaitingNotReady},
 	} {
 		data := newDaemonRpcErrorData(test.err)
 		if test.reason == "" && test.start == "" {
