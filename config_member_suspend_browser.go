@@ -82,7 +82,13 @@ func (self *Sidecar) SuspendMember(ctx context.Context, shown *MemberSuspension,
 	if err := still(); err != nil {
 		return err
 	}
-	if err := self.confirmTeamAct(ctx, []byte("ur member suspension 1 "+digest)); err != nil {
+	if err := self.confirmTeamAct(ctx, []byte("ur member suspension 1 "+digest), func() []*ApprovalLine {
+		word, text := HarnessSaveWordDeviceSuspended, "a person is kept from connecting"
+		if !shown.Suspends {
+			word, text = HarnessSaveWordDeviceUnsuspended, "a person connects again"
+		}
+		return harnessSaveFact(func(facts *harnessSaveFacts) { facts.part(word, text).person(self.factsView(), shown.MemberId) })
+	}); err != nil {
 		return err
 	}
 	// their role or this person's can move while the key is asked
