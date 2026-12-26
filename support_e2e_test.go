@@ -12,7 +12,7 @@ import (
 
 // The release must explicitly opt in, in a valid, unambiguous manifest.
 func TestSupportSwitchFromTheManifest(t *testing.T) {
-	// this release's own manifest opts in, since it holds all of Sidecar (owner decision 1196)
+	// this release's own manifest opts in, since it holds all of Sidecar (decision 1465)
 	if !DefaultSupportSettings().ServiceEnabled {
 		t.Fatal("the release's own switch is off")
 	}

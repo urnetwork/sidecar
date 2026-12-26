@@ -273,7 +273,7 @@ func TestInferReleaseManifestOffersItsModels(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// on, since this release holds all of Sidecar (owner decision 1196): the signed list's support line opens support
+	// on, since this release holds all of Sidecar (decision 1465): the signed list's support line opens support
 	if !manifest.Support {
 		t.Error("the release's support switch is off")
 	}
