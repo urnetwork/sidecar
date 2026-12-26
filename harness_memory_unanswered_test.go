@@ -100,3 +100,55 @@ func TestHarnessMemoryHoldsNoUnansweredValue(t *testing.T) {
 		t.Fatalf("a value the person kept is not remembered as written: %+v", memory.Entries)
 	}
 }
+
+// A note too long for the memory ends before a value the person kept that the cut would leave in part, wherever the cut
+// falls and whichever text it is, one that begins with the value too: they may redact it later, and only a whole one is
+// found then (§37.8's cut row).
+func TestHarnessMemoryCutEndsBeforeAKeptValue(t *testing.T) {
+	redactor, list := newTestUnansweredRedactor(t, 312)
+	store, file := newTestUnansweredMemory(t, redactor)
+	settings, vaultId := DefaultHarnessSettings(), store.place.vaultId
+	limit := settings.MemoryEvidenceByteCount
+	token := testScrubToken("ghp_", testScrubAlnum, 36, 312)
+	redactor.Redact([]byte("push with " + token))
+	testAnswerAll(t, list, RedactionAnswerKeep)
+
+	const opening = "push with "
+	for _, held := range []int{1, 4, 20, len(token) - 1} {
+		// held bytes of the token stand before the limit
+		text := strings.Repeat("a", limit-held-len(opening)) + opening + token + " and go on"
+		run := NewId()
+		entry := func(kind string) HarnessMemoryEntry {
+			return HarnessMemoryEntry{Id: NewId(), Run: run, Source: "cafefeed", Kind: kind, Text: text, Why: text, How: text, PassedCheck: text,
+				RepairSources: []HarnessRepairSource{{Run: run, Source: "cafefeed"}}}
+		}
+		work, err := store.checkedEntry(entry(harnessMemorySuccess), limit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		repair := entry(harnessMemoryRepair)
+		repair.boundRepair(limit, store.cut)
+		for _, cut := range []string{work.Text, work.Why, work.How, repair.Text, repair.Why, repair.How, repair.PassedCheck} {
+			if want := text[:limit-held]; cut != want {
+				t.Fatalf("a cut %d bytes into a kept token leaves %q, want it to end before the token", held, cut[max(len(cut)-60, 0):])
+			}
+		}
+	}
+
+	// a text that is the value alone keeps the memory readable, though nothing of it fits
+	alone := HarnessMemoryEntry{Id: NewId(), Run: NewId(), Source: "cafefeed", Kind: harnessMemoryRepair, Text: token, Why: token, How: "asked", PassedCheck: "passed"}
+	settings.MemoryEvidenceByteCount = 20
+	if err := store.append(t.Context(), vaultId, []HarnessMemoryEntry{alone}, settings); err != nil {
+		t.Fatal(err)
+	}
+	if held := file(); strings.Contains(held, token[:8]) {
+		t.Fatalf("the memory's file holds a part of the token: %s", held)
+	}
+	read, err := store.store.readFileAt(t.Context(), store.place, harnessMemoryPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if memory, err := store.read(read); err != nil || len(memory.Entries) != 1 || memory.Entries[0].Text != "…" {
+		t.Fatalf("the memory reads %+v, %v", memory, err)
+	}
+}
