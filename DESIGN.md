@@ -9258,6 +9258,8 @@ signs     api takes no config statement that rests on a suspended member's signa
           one signed while they are suspended. The log's own rules are unchanged, so nobody else has to know of it
 who       suspend: whom the caller may remove, never themselves, and never the last Owner. Restore: the same; while
           no live Owner is left, an Admin brings back an Owner, and nobody else of the AdminSet
+ur.io     both in the key origin's own sheet, as a removal: it says whom and with which role, from the log this
+          browser verified, and asks for the passkey each time. It offers neither for an Owner to an Admin
 ```
 
 Whoever signed a proposal before they went counts in it for its 7 days ([§7.9](#79-the-config-repo-customer-held-key-authority-x3)), and a target's own signature counts for no `MemberRevoke`. Where the last end was not signed in time, the Team, its data and its members go on. Its admins, their number of signatures and the two ends can't be changed any more, and nobody can repair that, support included: the way out is a new Team.
