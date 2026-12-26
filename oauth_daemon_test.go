@@ -437,9 +437,12 @@ func newTestConnectionReplica(t *testing.T, args testConnectionStatusReplicaArgs
 	core.configFollower.Store(follower)
 	core.authorities.authority = client.Authority()
 	replicaCtx, cancelReplica := context.WithCancel(t.Context())
+	// the replica's Close closes it, which asks its settings what to end
+	evs := &EvsClient{settings: DefaultEvsSettings()}
+	evs.subscriber = newEvsSubscriber(evs)
 	replica := &MemberReplica{
 		running: core, identity: *core.Identity(), ctx: replicaCtx, cancel: cancelReplica,
-		evs: &EvsClient{subscriber: &evsSubscriber{}}, follower: follower,
+		evs: evs, follower: follower,
 	}
 	t.Cleanup(replica.Close)
 	core.memberReplica = replica

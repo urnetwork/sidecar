@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http
 
 // A native ledger's private run reservation format and transaction. It opens an already initialized
 // accounting generation under one exclusive owner. It provides no production initialization or dispatch.

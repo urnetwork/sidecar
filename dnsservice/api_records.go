@@ -175,7 +175,7 @@ type DnsRecordStore interface {
 func (self *DnsApi) recordRoutes() []*dnsApiRoute {
 	return []*dnsApiRoute{
 		{method: http.MethodPost, path: sidecar.DnsRecordsPath, serviceToken: true, write: true, serve: self.serveRecords},
-		{method: http.MethodGet, path: sidecar.DnsZonePath, serviceToken: true, serve: self.serveZone},
+		{method: http.MethodGet, path: sidecar.DnsZonePath, serviceToken: true, browser: true, serve: self.serveZone},
 	}
 }
 

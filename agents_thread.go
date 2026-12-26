@@ -407,15 +407,19 @@ func (self *AgentsClient) landPrepared(ctx context.Context, prepared *agentPrepa
 	if prepared.crossMember() {
 		testHookBarrier("agents_thread.deposit.before", "")
 		if err := self.depositMessage(ctx, prepared.depositRepoId, data); err != nil {
+			self.outboxLeft()
 			return nil, err
 		}
 		testHookBarrier("agents_thread.deposit.after", "")
 		if err := self.outboxDeposited(prepared.repoId, message, data, prepared.agentId, prepared.tainted); err != nil {
+			self.outboxLeft()
 			return nil, err
 		}
 	}
+	testHookBarrier("agents_thread.write.before", "")
 	duplicate, err := self.landMessage(ctx, prepared.repoId, repo, message, data, prepared.agentId, prepared.tainted)
 	if err != nil {
+		self.outboxLeft()
 		return nil, err
 	}
 	// across members the thread lives, on this side, in the sender's own repo, which holds the copy

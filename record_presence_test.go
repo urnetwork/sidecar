@@ -56,6 +56,9 @@ var updatePresenceVectors = flag.Bool("update-presence-vectors", false, "rewrite
 // QD-073's origin for every host but Android, the one the release table holds.
 const testPresenceOrigin = "https://ur.io"
 
+// ur.io's key origin (owner decision 1437).
+const testPresenceKeyOrigin = "https://sidecar.ur.io"
+
 // What sidecartest.FixturePresenceKey derives a key's scalar and key_id from, so the two derivations agree on a seed and
 // its test can hold them to these vectors.
 const (
@@ -180,6 +183,8 @@ type testPresenceAssertion struct {
 	signCount  uint32
 	clientType string
 	origin     string
+	// the page above the document that asked, "" for none
+	topOrigin string
 	// The message whose SHA-256 is the challenge, when it is not the one signed.
 	challengeMessage []byte
 }
@@ -195,6 +200,13 @@ func testGoodPresenceAssertion() *testPresenceAssertion {
 	}
 }
 
+// The same in ur.io's key origin, in its frame on ur.io's page, as a browser's own passkey is asked for.
+func testKeyOriginAssertion() *testPresenceAssertion {
+	assertion := testGoodPresenceAssertion()
+	assertion.origin, assertion.topOrigin = testPresenceKeyOrigin, testPresenceOrigin
+	return assertion
+}
+
 // The evidence and signature the key's assertion makes over message.
 func (self *testPresenceKey) assert(t testing.TB, assertion *testPresenceAssertion, message []byte) (*bridge.WebAuthnEvidence, []byte) {
 	rpIdHash := sha256.Sum256([]byte(assertion.rpId))
@@ -207,11 +219,16 @@ func (self *testPresenceKey) assert(t testing.TB, assertion *testPresenceAsserti
 	challenge := sha256.Sum256(challengeMessage)
 	clientDataJson := fmt.Appendf(
 		nil,
-		`{"type":%q,"challenge":%q,"origin":%q,"crossOrigin":false}`,
+		`{"type":%q,"challenge":%q,"origin":%q,"crossOrigin":%t`,
 		assertion.clientType,
 		base64.RawURLEncoding.EncodeToString(challenge[:]),
 		assertion.origin,
+		assertion.topOrigin != "",
 	)
+	if assertion.topOrigin != "" {
+		clientDataJson = fmt.Appendf(clientDataJson, `,"topOrigin":%q`, assertion.topOrigin)
+	}
+	clientDataJson = append(clientDataJson, '}')
 	clientDataHash := sha256.Sum256(clientDataJson)
 	digest := sha256.Sum256(append(bytes.Clone(authenticatorData), clientDataHash[:]...))
 	evidence := &bridge.WebAuthnEvidence{AuthenticatorData: authenticatorData, ClientDataJson: clientDataJson}

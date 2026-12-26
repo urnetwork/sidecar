@@ -28,7 +28,7 @@ import (
 )
 
 // What compute.terms.accept answers a caller under a harness.
-var errUrComputeTermsUnderHarness = errors.New("the web search clause is accepted by a person, never under a harness process (§21.9)")
+var errUrComputeTermsUnderHarness = errors.New("only a person accepts the terms of web search, not a program that an agent started")
 
 func init() {
 	registerUrComputeSubcommand(&urComputeSubcommand{words: []string{"terms"}, usage: "  ur compute terms [--json] [--network=<net>]", run: runUrComputeTerms})
@@ -70,7 +70,7 @@ func urComputeTermsGuardMethods(methods []*sidecar.DaemonMethod) []*sidecar.Daem
 func urComputeTermsRefusalFix(code string) string {
 	switch code {
 	case sidecar.ComputeRefusalRoleRequired:
-		return "an Owner or an Admin accepts the web search clause for the network (§21.9)"
+		return "an Owner or an Admin accepts the terms of web search for the network"
 	case sidecar.ComputeRefusalTermsChanged:
 		return "the clause changed since it was shown: run ur compute terms accept again to read the new text"
 	case sidecar.ComputeRefusalTermsUnpublished:

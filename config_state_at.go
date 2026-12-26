@@ -58,6 +58,24 @@ var (
 	ErrConfigSignerNotAdmitted = errors.New("config signer not admitted at the pin")
 )
 
+// The Signed that the statement at position n carried, byte for byte as it was posted; nil for an entry that is no
+// statement. ErrConfigPinAhead past this state and ErrConfigPinNotRetained before the window. Safe for concurrent use.
+func (self *ConfigState) StatementAt(n uint64) ([]byte, error) {
+	if self.n < n {
+		return nil, fmt.Errorf("%w: %d above %d", ErrConfigPinAhead, n, self.n)
+	}
+	if self.history != nil {
+		if view := self.history.view.Load(); view != nil && view.from <= n && n-view.from < uint64(len(view.entries)) {
+			kept := view.entries[n-view.from]
+			if kept == nil || kept.entry.GetKind() != bridge.AuthEntryKindStatement {
+				return nil, nil
+			}
+			return bytes.Clone(kept.entry.GetBody()), nil
+		}
+	}
+	return nil, fmt.Errorf("%w: %d", ErrConfigPinNotRetained, n)
+}
+
 // The states a log keeps for StateAt, shared by every state of that log, so ConfigState.At reaches back along the
 // log as it is now.
 type configStateHistory struct {
@@ -374,6 +392,26 @@ func configSignerKeyAt(row *bridge.SidecarRow, key []byte, pin *bridge.AuthPin) 
 		return nil, fmt.Errorf("%w: a signer revoked at %d, at or before the pin %d", ErrConfigSignerNotAdmitted, row.GetRevokedAt(), k)
 	}
 	return key, nil
+}
+
+// The entry the state's log keeps at position n, nil when its window holds none there or holds an entry of another
+// chain. The window is the log's immutable view, so this reads with no lock.
+func (self *ConfigState) keptEntryAt(n uint64) *configKeptEntry {
+	if self == nil || self.history == nil || n == 0 || self.n < n {
+		return nil
+	}
+	view := self.history.view.Load()
+	if view == nil || n < view.from || view.from+uint64(len(view.entries)) <= n {
+		return nil
+	}
+	kept := view.entries[n-view.from]
+	if kept == nil {
+		return nil
+	}
+	if chain, ok := self.chainAt(n); !ok || chain != kept.chain {
+		return nil
+	}
+	return kept
 }
 
 // Replaces the tip with a state at its own position: the window's last state, kept or not.

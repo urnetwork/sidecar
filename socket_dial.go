@@ -591,6 +591,9 @@ func (self *socketDialer) busyBackoff(busyCount int, retryAfter time.Duration) t
 
 // One Dial: Finds and tickets, as the file header orders them.
 func (self *socketDialer) dial(ctx context.Context, address *SocketAddress, settings *SocketDialSettings, allowShare bool) (*SocketConn, error) {
+	if err := self.settings.Names.checkDial(address); err != nil {
+		return nil, err
+	}
 	if settings == nil {
 		settings = &SocketDialSettings{}
 	}

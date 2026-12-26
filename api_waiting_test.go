@@ -53,3 +53,27 @@ func TestSidecarApiWaitingReadsItsBody(t *testing.T) {
 		t.Errorf("no such route: %v", err)
 	}
 }
+
+// The refusal names the device alone, and a code in the 200's error object comes back as it is.
+func TestSidecarApiRefusesAWaitingDevice(t *testing.T) {
+	phoneId := NewId()
+	transport := answerWith(http.StatusOK, `{}`)
+	if err := newTestSidecarApi(t, transport).RefuseWaiting(t.Context(), phoneId); err != nil {
+		t.Fatal(err)
+	}
+	request, body := transport.onlyRequest(t)
+	if request.Method != "POST" || request.URL.String() != validSidecarSettings().ApiUrl+"/sidecar/waiting-refuse" ||
+		string(body) != `{"sidecar_id":"`+phoneId.String()+`"}` || request.Header.Get("Authorization") != "Bearer "+testByJwt {
+		t.Errorf("request %s %s: %s", request.Method, request.URL, body)
+	}
+	for _, code := range []string{SidecarRefuseSettled, SidecarRefuseGone, SidecarRefuseForbidden} {
+		var refusal *SidecarApiError
+		err := newTestSidecarApi(t, answerWith(http.StatusOK, `{"error":{"message":"No.","code":"`+code+`"}}`)).RefuseWaiting(t.Context(), phoneId)
+		if !errors.As(err, &refusal) || refusal.Code != code {
+			t.Errorf("%s: %v", code, err)
+		}
+	}
+	if err := newTestSidecarApi(t, answerWith(http.StatusOK, `{}`)).RefuseWaiting(t.Context(), Id{}); !errors.Is(err, ErrSidecarApiArgs) {
+		t.Errorf("no device: %v", err)
+	}
+}

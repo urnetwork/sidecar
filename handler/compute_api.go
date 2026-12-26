@@ -250,7 +250,7 @@ func computeApiRouteTable(settings *ComputeApiSettings) []*ComputeApiRoute {
 		return &ComputeApiRoute{Method: method, Path: path, queryKeys: queryKeys, authorize: authorize, settings: settings}
 	}
 	return []*ComputeApiRoute{
-		route(http.MethodGet, "/compute/balance", computeApiSidecarOrNetwork),
+		route(http.MethodGet, "/compute/balance", computeApiSidecarOrNetwork, "with"),
 		route(http.MethodPost, "/compute/checkout", computeApiMayBuy),
 		route(http.MethodPost, "/compute/credits/crypto", computeApiInvoiceDevice),
 		route(http.MethodGet, "/compute/tiers", computeApiTiersMember),
@@ -260,7 +260,7 @@ func computeApiRouteTable(settings *ComputeApiSettings) []*ComputeApiRoute {
 		route(http.MethodGet, "/compute/charges", computeApiMaySee, "cursor", "limit"),
 		route(http.MethodGet, "/compute/overruns", computeApiOverrunRead, "cursor"),
 		route(http.MethodPost, "/compute/overruns", computeApiOverrunWrite),
-		route(http.MethodGet, "/compute/statement", computeApiMaySee, "month"),
+		route(http.MethodGet, "/compute/statement", computeApiMaySee, "month", "part"),
 		route(http.MethodGet, "/compute/spend", computeApiMaySeeFromConsentedDevice, "by", "days"),
 		route(http.MethodPost, "/compute/refund", computeApiMayRefund),
 		route(http.MethodPost, "/compute/promo/redeem", computeApiMayBuy),

@@ -263,6 +263,9 @@ func (self *urHarnessLiveScreen) threadOpen(ctx context.Context) error {
 		return err
 	}
 	self.threadBegin(urHarnessThreadsPill + " · " + urHarnessThreadBadge(left, false))
+	if line := urThreadsWeeklyLine(review); line != "" {
+		self.threadDetail(line)
+	}
 	self.threadDetail(left.here.lines()...)
 	for _, group := range review.Groups {
 		self.threadLine(fmt.Sprintf("%s (%d)", group.Name, len(group.Rows)), urHarnessThreadChoice{})

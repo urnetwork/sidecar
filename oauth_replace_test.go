@@ -1,0 +1,125 @@
+//go:build !js && !ios && !android && !sdk_mobile_bind && !windows && !sidecar_http && !ios_extension
+
+// What a removed device could still sign in to, over the daemon's own socket as an app asks it (DESIGN-COMPUTE §25.7's and
+// §23.6's A lost device): the list, a sign-in that ends the old one first, and the person's word that a calendar's old
+// password is gone.
+
+package sidecar_test
+
+import (
+	"encoding/json"
+	"errors"
+	"testing"
+
+	"github.com/urnetwork/sidecar"
+)
+
+// What the device's daemon lists, in its order.
+func testDaemonReplaces(t *testing.T, client *sidecar.DaemonClient) []*sidecar.ConnectionReplaceView {
+	t.Helper()
+	views := []*sidecar.ConnectionReplaceView{}
+	if err := client.Call(testConnectContext(t), sidecar.DaemonMethodConnectionsReplaceLs, &sidecar.DaemonConnectionsParams{}, false, &views); err != nil {
+		t.Fatal(err)
+	}
+	return views
+}
+
+// After a lost device is removed, the apps list the Google sign-in and the calendar whose app password it held. Replacing
+// the first ends the old sign-in at Google before the page of the new one opens, and the offer goes once the person signed
+// in. The calendar's stays through a removal of the link, since its password still works, until the person says otherwise.
+func TestDaemonReplacesWhatALostDeviceHeld(t *testing.T) {
+	connect := newTestConnect(t, nil)
+	desktop := connect.world.Device(nil)
+	ctx := testConnectContext(t)
+	google := connect.connectGoogle(desktop, "personal").Entry.RepoId
+	lifecycle := desktop.Lifecycle()
+	calendar, err := lifecycle.Links.Save(ctx, &sidecar.CalendarLinkSaveArgs{
+		Confirmed: true, Label: "own", Form: sidecar.CalendarLinkFormCaldav, Url: "https://caldav.calendar.example/dav/person/", Username: "person@mail.example",
+		Secret: []byte("app-password-of-the-person"), Calendar: &sidecar.CalendarLinkCalendar{Name: "Own"}, Account: "https://caldav.calendar.example/dav/principals/person/", Writable: true, TimeZone: "Europe/Amsterdam",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lost := connect.world.Device(nil)
+	connect.share(google, desktop, lost)
+	daemon := desktop.Daemon(t)
+	client := daemon.Dial(sidecar.DaemonModeControl, "")
+	lifecycle.Step(ctx)
+	if views := testDaemonReplaces(t, client); len(views) != 0 {
+		t.Fatalf("listed before any device was removed: %+v", views[0])
+	}
+
+	connect.world.Revoke(lost, &sidecar.ConnectRevokeArgsForTest{Compromise: true, KeepEntries: true})
+	lifecycle.Step(ctx)
+	views := testDaemonReplaces(t, client)
+	if len(views) != 2 {
+		t.Fatalf("listed %d", len(views))
+	}
+	first, second := views[0], views[1]
+	if first.Kind != sidecar.ReplaceKindConnection || first.RepoId != google || first.Service != "google" || first.Account != testConnectUser+"@oauth.example" ||
+		first.SidecarId != lost.Id || !first.Compromise || !first.Here || first.Page != "" || first.Reason != "held" {
+		t.Fatalf("the sign-in: %+v", first)
+	}
+	if second.Kind != sidecar.ReplaceKindCalendar || second.RepoId != calendar.RepoId || second.Label != "own" || second.Form != sidecar.CalendarLinkFormCaldav ||
+		second.Host != "caldav.calendar.example" || second.SidecarId != lost.Id || !second.Compromise || second.Here || second.Gone || second.Revoke == "" {
+		t.Fatalf("the calendar: %+v", second)
+	}
+
+	// neither an unconfirmed call nor a session of an agent takes one from the person's sight
+	var rpcErr *sidecar.DaemonRpcError
+	params := &sidecar.DaemonConnectionReplaceDismissParams{RepoId: google}
+	if err := client.Call(ctx, sidecar.DaemonMethodConnectionsReplaceDismiss, params, false, nil); !errors.As(err, &rpcErr) || rpcErr.Code != sidecar.DaemonRpcConfirmationRequired {
+		t.Fatalf("an unconfirmed word: %v", err)
+	}
+	refused := &sidecar.DaemonConnectionRefusalReply{}
+	if err := daemon.Dial(sidecar.DaemonModeControl, "coder").Call(ctx, sidecar.DaemonMethodConnectionsReplaceDismiss, params, true, refused); err != nil ||
+		refused.Refusal == nil || refused.Refusal.Code != sidecar.DaemonConnectionCodeRefused {
+		t.Fatalf("an agent's word: %+v %v", refused.Refusal, err)
+	}
+	if views := testDaemonReplaces(t, client); len(views) != 2 {
+		t.Fatalf("%d are left after two refusals", len(views))
+	}
+
+	// another member's app ends nothing here
+	member, other := connect.world.Member, sidecar.NewId()
+	old := testConnectCurrentToken(t, connect.google, 0)
+	startTestDaemonConnect(t, daemon.Dial(sidecar.DaemonModeControl, ""), &sidecar.DaemonConnectionConnectParams{
+		Purpose: sidecar.ConnectPurposeReplace, ExpectedMemberId: &other, RepoId: &google,
+	}, true).refused(sidecar.DaemonConnectionCodeOtherMember)
+	if testGrant(t, connect.google, old).Ended {
+		t.Fatal("a refused replacement ended the sign-in")
+	}
+	replacing := startTestDaemonConnect(t, daemon.Dial(sidecar.DaemonModeControl, ""), &sidecar.DaemonConnectionConnectParams{
+		Purpose: sidecar.ConnectPurposeReplace, ExpectedMemberId: &member, RepoId: &google,
+	}, true)
+	page := replacing.page()
+	if !testGrant(t, connect.google, old).Ended {
+		t.Fatal("the page opened while the old sign-in stood")
+	}
+	if views := testDaemonReplaces(t, client); len(views) != 2 {
+		t.Fatalf("the offer went before the person signed in: %d", len(views))
+	}
+	connect.browse(page)
+	if view := replacing.connected().Connection; view.RepoId != google || view.State != sidecar.ConnectionStateActive {
+		t.Fatalf("replaced as %+v", view)
+	}
+	if views := testDaemonReplaces(t, client); len(views) != 1 || views[0].Kind != sidecar.ReplaceKindCalendar {
+		t.Fatalf("after the sign-in: %d", len(views))
+	}
+
+	if err := lifecycle.Links.Remove(ctx, calendar.RepoId, true); err != nil {
+		t.Fatal(err)
+	}
+	if views := testDaemonReplaces(t, client); len(views) != 1 || !views[0].Gone || views[0].Label != "own" {
+		data, _ := json.Marshal(views)
+		t.Fatalf("after the link's removal: %s", data)
+	}
+	if err := client.Call(ctx, sidecar.DaemonMethodConnectionsReplaceDismiss, &sidecar.DaemonConnectionReplaceDismissParams{RepoId: calendar.RepoId}, true, nil); err != nil {
+		t.Fatal(err)
+	}
+	lifecycle.Restart()
+	lifecycle.Step(ctx)
+	if offers, err := lifecycle.Replace().LinkOffers(ctx); err != nil || len(offers) != 0 {
+		t.Fatalf("offered again after the person's word: %+v %v", offers, err)
+	}
+}

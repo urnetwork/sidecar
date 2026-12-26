@@ -220,7 +220,7 @@ func TestTermsRefusedUnderAHarness(t *testing.T) {
 	if calls, _, _ := stand.recorded(); slices.Contains(calls, sidecar.DaemonMethodComputeTermsAccept) {
 		t.Errorf("the acceptance ran: %v", calls)
 	}
-	if !strings.Contains(output.stderr.String(), "never under a harness process") {
+	if !strings.Contains(output.stderr.String(), "only a person accepts") {
 		t.Errorf("stderr: %s", output.stderr.String())
 	}
 	// reading the terms under a harness is any member device's to do

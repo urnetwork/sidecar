@@ -72,7 +72,8 @@ type SidecarStorageState struct {
 	DiskBytes int64
 	// Its free space then.
 	FreeBytes int64
-	// The holder is at its cap, refusing pushes that add payload (§20.7's list).
+	// The holder is at its cap, refusing pushes that add payload (§20.7's list): on the holder by its own count, on
+	// another device while the holder refuses its waiting changes so (evs_queue_deliver.go).
 	Full bool
 	// This device's cache of a Community store another device holds (§11.11).
 	CacheBytes int64
@@ -331,6 +332,18 @@ func (self *Sidecar) StorageChanged() {
 	if raise {
 		self.emitEvent(SidecarEvent{Kind: SidecarEventStorage, Storage: state.clone()})
 	}
+}
+
+// Raises a storage event though the state may be the one raised last: a restored store's lock-down is none of its fields,
+// and a page that shows the restore, the app's host and `ur daemon`'s listeners read it again at the event.
+func (self *Sidecar) tellStorageAloneEnded() {
+	state := self.StorageStatus()
+	func() {
+		self.storage.stateLock.Lock()
+		defer self.storage.stateLock.Unlock()
+		self.storageRaisedWithLock(state, self.clock.Now())
+	}()
+	self.emitEvent(SidecarEvent{Kind: SidecarEventStorage, Storage: state.clone()})
 }
 
 // Notes state as raised at now and drops the queue-only event waiting, which state's count overtakes.

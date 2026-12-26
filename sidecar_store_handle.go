@@ -174,7 +174,7 @@ func (self *StorageStoreHandle) LogClient() (ConfigLogClient, error) {
 	if self.logClient == nil {
 		return nil, ErrStorageStoreUnreachable
 	}
-	if self.hosted != nil && self.hosted.hasLog() {
+	if self.hosted != nil && self.hosted.follows() && self.hosted.hasLog() {
 		return &storageHostedLogClient{log: self.hostedLog, hosted: self.hosted}, nil
 	}
 	return self.logClient, nil
@@ -288,13 +288,13 @@ func (self *Sidecar) activeStoreHandle(ref StorageStoreRef) *StorageStoreHandle 
 		handle.selection = selection
 	}
 	if active && handle.Err() == nil {
-		// a device that follows no log knows no repo of the network, so it follows an answer only as a whole
-		if hosted := self.hostedStoreHandle(); !storageRefHosted(ref) && hosted.Err() == nil && self.ConfigFollower() != nil {
+		// also before the follower runs: its own first read, at a start in the middle of a move, asks for the settings
+		if hosted := self.hostedStoreHandle(); !storageRefHosted(ref) && hosted.Err() == nil {
 			handle.hosted, handle.hostedLog = self.hostedRepos(), hosted.logClient
 			handle.evs.repoRoute, handle.gkm.repoRoute = handle.hosted, handle.hosted
 		}
 		observe := func(err error) {
-			if handle.hosted != nil && handle.hosted.heard(err) {
+			if handle.hosted != nil && handle.hosted.follows() && handle.hosted.heard(err) {
 				return
 			}
 			claim, ok := StorageMoveClaimOf(err)
@@ -326,13 +326,13 @@ func (self *Sidecar) StorageStoreRefs() (current StorageStoreRef, inUse StorageS
 // current, that is the one the network used before, until a move took what is in it.
 func (self *Sidecar) ownStoreInUse() (mode StorageMode, own bool, err error) {
 	mode, holderId, _ := self.storageModeAndHolder()
-	identity := self.currentIdentity()
+	deviceId := self.committedDeviceId()
 	if mode == StorageModeHosted {
 		inUse, err := self.refreshCurrentStore()
 		if err != nil {
 			return mode, false, err
 		}
-		if identity == nil || inUse.HolderId == nil || *inUse.HolderId != identity.SidecarId {
+		if deviceId == nil || inUse.HolderId == nil || *inUse.HolderId != *deviceId {
 			return mode, false, nil
 		}
 		mode, holderId = inUse.Mode, inUse.HolderId
@@ -341,9 +341,28 @@ func (self *Sidecar) ownStoreInUse() (mode StorageMode, own bool, err error) {
 	case StorageModeIsland:
 		return mode, true, nil
 	case StorageModeNetwork:
-		return mode, identity != nil && holderId != nil && *holderId == identity.SidecarId, nil
+		return mode, deviceId != nil && holderId != nil && *holderId == *deviceId, nil
 	}
 	return mode, false, nil
+}
+
+// This device's id in its network. The store opens at a start before the run loop reads the keychain's identity, so until
+// then it is the id that sidecar.json committed with that identity: without it a device whose plan had changed didn't open
+// the store that still holds its files before api answered, and offline not at all. nil where that id is about to be
+// replaced: a start over that waits, or a machine that was restored.
+func (self *Sidecar) committedDeviceId() *Id {
+	if identity := self.currentIdentity(); identity != nil {
+		return &identity.SidecarId
+	}
+	networkId := self.enrolledNetworkId()
+	if self.instance == nil || networkId == nil || self.instance.startOverPending(*networkId) || self.instance.networkRestored(networkId) {
+		return nil
+	}
+	record, recorded := self.networkRecordOf(*networkId)
+	if !recorded || record.SidecarId == (Id{}) {
+		return nil
+	}
+	return &record.SidecarId
 }
 
 // Whether the mode is known: api answered the limits, or storage.state kept the last answer's mode. Until then
@@ -630,6 +649,8 @@ type storageStoreTracker struct {
 	genesisSha256 []byte
 	nextId        uint64
 	listeners     []storeListenerEntry
+	// hears that what InUse is became known, and each change of it after; the session component's (session_component.go)
+	knownListener func()
 	// the remote stores dialed, at most one per store
 	remotes []storageRemote
 	// the remote stores' status source is registered on the Sidecar, once for its life
@@ -753,6 +774,8 @@ func (self *storageStoreTracker) moveWithNotifyLock(current *StorageStoreRef, ge
 			return previous.clone(), false, err
 		}
 	}
+	becameKnown := !provisional && (changed || !self.initialized || self.provisional)
+	knownListener := self.knownListener
 	if !self.initialized || changed {
 		self.selection += 1
 	}
@@ -791,6 +814,9 @@ func (self *storageStoreTracker) moveWithNotifyLock(current *StorageStoreRef, ge
 			remote.close()
 		}
 	}
+	if becameKnown && knownListener != nil {
+		knownListener()
+	}
 	return inUse, atCurrent, nil
 }
 
@@ -798,6 +824,21 @@ var (
 	storeTrackersLock sync.Mutex
 	storeTrackers     = map[weak.Pointer[Sidecar]]*storageStoreTracker{}
 )
+
+// Whether InUse was read while no tier was known, so the next read may be the first that knows it.
+func (self *storageStoreTracker) isProvisional() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.initialized && self.provisional
+}
+
+// Sets what hears that InUse became known, or changed, nil for nothing. It is called under notifyLock, so it may read no
+// store.
+func (self *storageStoreTracker) setKnownListener(listener func()) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.knownListener = listener
+}
 
 // This Sidecar's tracker, made at first use and dropped with the Sidecar.
 func (self *Sidecar) storeTracker() *storageStoreTracker {

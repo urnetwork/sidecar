@@ -285,7 +285,7 @@ func (self *EvsMirror) firstMissingTime(ctx context.Context, refId Id, version u
 		if read.GetVersion() != version {
 			continue
 		}
-		statement, err := self.client.verifier.VerifyStatement(ctx, read.GetStatement(), self.repoId, refId)
+		statement, err := self.client.verifier.verifyAlone(ctx, read.GetStatement(), self.repoId, refId, version)
 		if err != nil {
 			return time.Time{}, false, nil
 		}
@@ -394,16 +394,30 @@ type EvsMirrorStatusArgs struct {
 	NewestSign func(sidecarId Id) (time.Time, bool)
 	// The mirror this device keeps of a repo, nil for one it keeps none of.
 	Mirror func(repoId Id) *EvsMirror
+	// No program of this network keeps a mirror, whatever is designated (§11.13's "Not built yet"): the lines then say so
+	// once, with how many repos wait for it, and call no repo covered.
+	NoMirrors bool
 }
 
 // `ur status`'s coverage lines for one network, in a fixed order: each repo this device mirrors with its coverage,
-// each kept-kind repo no designated mirror indexer covers, a network no indexer mirrors, then each indexer. A
-// coverage read that fails is named as such, never shown full.
+// each kept-kind repo no designated mirror indexer covers, a network no indexer mirrors, then each indexer, with the
+// newest sign of it where NewestSign reads one. A coverage read that fails is named as such, never shown full.
 func EvsMirrorStatusLines(ctx context.Context, args *EvsMirrorStatusArgs) ([]string, error) {
 	if args == nil || args.State == nil {
 		return nil, errors.New("evs: no verified config state for coverage")
 	}
 	state := args.State
+	if args.NoMirrors {
+		keptCount := 0
+		for _, repo := range evsMirrorProjectedRepos(state) {
+			if EvsMirrorKeptKind(repo.GetKind()) {
+				keptCount += 1
+			}
+		}
+		lines := []string{fmt.Sprintf("unmirrored: network %s: ur keeps no full copy of a repo on another device yet, so the loss of its storage loses what no device holds (%d repos of records and settings)",
+			state.NetworkId(), keptCount)}
+		return append(lines, evsMirrorIndexerLines(args)...), nil
+	}
 	lines := []string{}
 	for _, repoId := range EvsMirrorPlan(state, args.SidecarId, args.Services) {
 		var mirror *EvsMirror
@@ -443,7 +457,13 @@ func EvsMirrorStatusLines(ctx context.Context, args *EvsMirrorStatusArgs) ([]str
 	if len(mirrorIndexers) == 0 {
 		lines = append(lines, fmt.Sprintf("unmirrored: network %s: no indexer is designated for mirror, so a site loss loses what no device holds", state.NetworkId()))
 	}
-	for _, indexer := range state.Indexers() {
+	return append(lines, evsMirrorIndexerLines(args)...), nil
+}
+
+// A line for each indexer: its scope, its services and the newest sign of it, the last only where args reads signs.
+func evsMirrorIndexerLines(args *EvsMirrorStatusArgs) []string {
+	lines := []string{}
+	for _, indexer := range args.State.Indexers() {
 		services := "services unreadable"
 		if args.Services != nil {
 			if named, ok := args.Services(indexer); ok {
@@ -457,15 +477,17 @@ func EvsMirrorStatusLines(ctx context.Context, args *EvsMirrorStatusArgs) ([]str
 				}
 			}
 		}
-		sign := "no sign of it held"
+		line := fmt.Sprintf("indexer:    %s (%s scope): %s", indexer.SidecarId, evsMirrorScopeName(indexer.Scope), services)
 		if args.NewestSign != nil {
+			sign := "no sign of it held"
 			if at, ok := args.NewestSign(indexer.SidecarId); ok {
 				sign = "newest sign " + at.UTC().Format(time.RFC3339)
 			}
+			line += "; " + sign
 		}
-		lines = append(lines, fmt.Sprintf("indexer:    %s (%s scope): %s; %s", indexer.SidecarId, evsMirrorScopeName(indexer.Scope), services, sign))
+		lines = append(lines, line)
 	}
-	return lines, nil
+	return lines
 }
 
 // A repo kind as status lines name it: "team_record".

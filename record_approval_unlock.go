@@ -201,6 +201,9 @@ func (self *ApprovalApprover) UnlockAsk(ctx context.Context, approvalId Id) (*Ap
 	if err != nil {
 		return nil, err
 	}
+	if waiting.Retired {
+		return nil, ErrApprovalRetired
+	}
 	return self.unlockAsk(ctx, waiting, identity, own)
 }
 
@@ -302,8 +305,7 @@ func (self *ApprovalApprover) ApproveUnlocked(ctx context.Context, asked *Approv
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	_, err = self.log.FileDecision(ctx, now.waiting.LogId, storedSigned, nil)
-	return err
+	return self.fileDecision(ctx, now.waiting, storedSigned)
 }
 
 // The review of a request as this device shows it: over the log and the entry it lies in, its stored bytes, and the
@@ -397,7 +399,14 @@ func approvalUnlockAct(action *protocol.CanonicalAction) string {
 	enclave := action.GetEnclave()
 	switch SidecarActionKind(action.GetKind()) {
 	case SidecarActionAliasCreate:
-		return "make the mail address " + name(action.GetAlias())
+		act := "make the mail address " + name(action.GetAlias())
+		switch {
+		case action.GetCategorySite() != "":
+			act += " for " + name(action.GetCategorySite())
+		case action.GetFollowsLabel() != "":
+			act += " in place of the one at " + name(action.GetFollowsLabel())
+		}
+		return act
 	case SidecarActionAliasDelete:
 		return "delete the mail address " + name(action.GetAlias())
 	case SidecarActionDnsSet:

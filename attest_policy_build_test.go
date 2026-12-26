@@ -90,7 +90,7 @@ func testAttestBuildDisclosure(id string, version uint32, revision uint32, grace
 }
 
 // The support line the tests sign: a synthetic host and one subprocessor.
-const testAttestSupportLine = `{"host": "feedback.test.example", "subprocessors": [{"name": "Test triage", "purpose": "reads support's entries for triage", "retention": "30 days"}]}`
+const testAttestSupportLine = `{"host": "feedback.test.example", "subprocessors": [{"name": "Test triage", "purpose": "reads support's entries for triage", "retention": "30 days", "hosts": ["model.test.example"]}]}`
 
 // The first policy's change set: a TEE provider with a model and a reproduced profile, a direct provider, two
 // disclosures, the support line and the TCB rules.
@@ -122,7 +122,7 @@ func testAttestFirstChanges() *ComputePolicyChangeSet {
 		Support: json.RawMessage(testAttestSupportLine),
 		Disclosures: []*ComputePolicyDisclosureChange{
 			{Change: ComputePolicyDisclosureFact, Disclosure: testAttestBuildDisclosure("inference:teetest", 1, 0, 14, "teetest one")},
-			{Change: ComputePolicyDisclosureFact, Disclosure: testAttestBuildDisclosure("support:urnetwork", 1, 0, 0, "support one")},
+			{Change: ComputePolicyDisclosureFact, Disclosure: testAttestBuildDisclosure("support:urnetwork", 1, 0, 0, "support one, which Test triage keeps 30 days")},
 		},
 	}
 }
@@ -522,7 +522,7 @@ func TestPolicyBuilderBytesAreCanonical(t *testing.T) {
 		t.Error("the same build gave other bytes")
 	}
 	spaced := testAttestFirstChanges()
-	spaced.Support = json.RawMessage("{\n\"host\":\"feedback.test.example\" ,  \"subprocessors\":[{\"name\":\"Test triage\",\"purpose\":\"reads support's entries for triage\",\"retention\":\"30 days\"}]}")
+	spaced.Support = json.RawMessage("{\n\"host\":\"feedback.test.example\" ,  \"subprocessors\":[{\"name\":\"Test triage\",\"purpose\":\"reads support's entries for triage\",\"retention\":\"30 days\",\"hosts\":[\"model.test.example\"]}]}")
 	respaced, err := builder.Build(&ComputePolicyBuildArgs{Changes: spaced})
 	if err != nil {
 		t.Fatal(err)
@@ -1176,7 +1176,7 @@ func TestComputePolicyServingNames(t *testing.T) {
 
 // The support line is kept as the raw JSON the document holds, byte for byte, as search's and services' are.
 func TestComputePolicySupportLineSurvivesVerbatim(t *testing.T) {
-	support := `{"host":  "feedback.test.example", "subprocessors": [ {"name": "Test triage", "purpose": "triage", "retention": "30 days"} ]}`
+	support := `{"host":  "feedback.test.example", "subprocessors": [ {"name": "Test triage", "purpose": "triage", "retention": "30 days", "hosts": ["model.test.example"]} ]}`
 	document := testAttestPolicyEdit(t, "  \"custody\": [", "  \"support\": "+support+",\n  \"custody\": [")
 	policy, err := testAttestVerifyDocument(t, document)
 	if err != nil {
@@ -1217,7 +1217,13 @@ func TestComputePolicySupportLineFromTheStore(t *testing.T) {
 	if _, err := store.SupportLine(); !errors.Is(err, errComputePolicySupportAbsent) {
 		t.Fatalf("a policy with no line: %v", err)
 	}
-	with, err := builder.Build(&ComputePolicyBuildArgs{Previous: without.Policy, Changes: &ComputePolicyChangeSet{Support: json.RawMessage(testAttestSupportLine)}, NotAfter: testAttestNow.Add(24 * time.Hour)})
+	// the first company on a line asks people again, even under words that named it before (owner decision 1420)
+	added := &ComputePolicyChangeSet{Support: json.RawMessage(testAttestSupportLine)}
+	_, err = builder.Build(&ComputePolicyBuildArgs{Previous: without.Policy, Changes: added, NotAfter: testAttestNow.Add(24 * time.Hour)})
+	testAttestWantBuildRefused(t, "a first company without a new version", err, errComputePolicyBuildDisclosure)
+	added.Disclosures = []*ComputePolicyDisclosureChange{{Change: ComputePolicyDisclosureFact,
+		Disclosure: testAttestBuildDisclosure(SupportDisclosureId, 2, 0, 0, "support two, which Test triage keeps 30 days")}}
+	with, err := builder.Build(&ComputePolicyBuildArgs{Previous: without.Policy, Changes: added, NotAfter: testAttestNow.Add(24 * time.Hour)})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -47,13 +47,18 @@ const urcliClientId = "ur-cli"
 const (
 	urcliScopeAuthKeys = "auth_keys"
 	urcliScopeAll      = "all"
+	// leaving a Team, which every role may: the token reaches that route alone
+	urcliScopeMemberLeave = "member_leave"
 )
 
-// The one scope ur-cli asks for a command, as the issuer checks it: auth_keys for POST /network/auth-keys, all for
-// every other admin command.
+// The one scope ur-cli asks for a command, as the issuer checks it: auth_keys for POST /network/auth-keys,
+// member_leave for POST /network/member-leave, all for every other admin command.
 func urcliCommandScope(command *sidecar.AdminCommand) string {
-	if command.Method == "POST" && command.Path == "/network/auth-keys" {
+	switch command.Method + " " + command.Path {
+	case "POST /network/auth-keys":
 		return urcliScopeAuthKeys
+	case "POST /network/member-leave":
+		return urcliScopeMemberLeave
 	}
 	return urcliScopeAll
 }

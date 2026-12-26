@@ -104,7 +104,7 @@ type DnsKeyRecordStore interface {
 // The key route.
 func (self *DnsApi) keyRecordRoutes() []*dnsApiRoute {
 	return []*dnsApiRoute{
-		{method: http.MethodPost, path: sidecar.DnsKeyRecordPath, serviceToken: true, write: true, serve: self.serveKeyRecord},
+		{method: http.MethodPost, path: sidecar.DnsKeyRecordPath, serviceToken: true, write: true, browser: true, serve: self.serveKeyRecord},
 	}
 }
 

@@ -200,11 +200,17 @@ func exploreFirst(ctx context.Context, builder Builder, fixed *Result, settings 
 	first := report.runSeed(ctx, builder, settings, settings.Seeds[0], func(built *Schedule) {
 		schedule = built
 	})
-	if first.Err == nil && exploreOrderChoice(schedule, fixed) == "" && slices.Equal(first.Trace, fixed.Trace) {
+	if exploreOneOrder(schedule, fixed, first) {
 		report.OneOrder = true
 		return report, nil
 	}
 	return report, settings.Seeds[1:]
+}
+
+// Whether the short form holds (the file header): first, the first seed's run of schedule, passed in the order of fixed,
+// the fixed run, which left a seed nothing to order.
+func exploreOneOrder(schedule *Schedule, fixed *Result, first *Result) bool {
+	return first.Err == nil && exploreOrderChoice(schedule, fixed) == "" && slices.Equal(first.Trace, fixed.Trace)
 }
 
 // What leaves a seed something to order in schedule, built as the one fixed ran was, or empty when nothing

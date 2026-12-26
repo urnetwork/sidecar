@@ -374,10 +374,12 @@ type MailClient struct {
 	networkId Id
 	sidecarId Id
 	store     SidecarStore
-	secrets   SidecarSecrets
-	settings  *MailSettings
-	clock     Clock
-	log       Logger
+	// the files of messages that are being written (mail_draft_file.go)
+	draftFiles SidecarStore
+	secrets    SidecarSecrets
+	settings   *MailSettings
+	clock      Clock
+	log        Logger
 	// the Sidecar the component binds from, nil for a client a host binds itself
 	sidecar *Sidecar
 	// rises at each message this device's ingest writes: IDLE's hint (mail_imap.go)
@@ -468,6 +470,9 @@ type MailClient struct {
 	// (mail_send_queue.go)
 	outboxLookupGate   MailConfigGate
 	outboxLookupRemove func()
+	// the domains the person lets mail go to without an authenticated server, on the legs that send internet mail
+	// (mail_tls_allow.go), made at first use
+	tlsAllowed any
 	// the send watch, which raises mail_send from the member's or/, on the legs that run a component
 	// (mail_send_result.go)
 	sendWatch any
@@ -564,6 +569,10 @@ func NewMailClient(args *MailClientArgs) (*MailClient, error) {
 		receiverAsks:   newMailReceiverAsks(args.Store),
 		receivingHints: NewMonitorValue(uint64(0)),
 	}
+	client.draftFiles = args.Store
+	if client.draftSettings().FilesInMemory {
+		client.draftFiles = newSearchMemoryStore()
+	}
 	client.receiverAsks.once = func() bool { return client.Profile() == MailHostProfilePage }
 	return client, nil
 }
@@ -627,6 +636,7 @@ func (self *MailClient) bindWhen(binding *MailBinding, accept func(*MailBinding)
 	}
 	copied := *binding
 	var closeConfig *MailConfig
+	bound := false
 	testHookBarrier("mail.client.bind.before", self.sidecarId.String())
 	applied := func() bool {
 		self.stateLock.Lock()
@@ -641,6 +651,7 @@ func (self *MailClient) bindWhen(binding *MailBinding, accept func(*MailBinding)
 			return true
 		}
 		self.binding = &copied
+		bound = copied.Evs != nil && copied.Engine != nil
 		self.repos = nil
 		closeConfig = self.config
 		self.config = nil
@@ -658,6 +669,10 @@ func (self *MailClient) bindWhen(binding *MailBinding, accept func(*MailBinding)
 	testHookBarrier("mail.client.bind.after", self.sidecarId.String())
 	if closeConfig != nil {
 		closeConfig.Close()
+	}
+	if bound && self.sidecar != nil {
+		// a screen that waits for the mail reads again at once (sidecar_starting.go)
+		self.sidecar.memberReplicaChanged()
 	}
 	if applied && copied.Gate != nil {
 		// so a restart reconciles a reserved send with no caller alive
@@ -1372,14 +1387,19 @@ func (self *MailClient) addGroupMember(ctx context.Context, group string, expect
 	return repos.addGroupMember(ctx, config, group, expectedGroupRepoId, memberId)
 }
 
-// The zone's row as the component last read it, each retiring alias whose tombstone time has come on the client's
-// clock left out, since from then on it names no network (§12.5): mail under it is refused then, with no pass between.
+// The zone's row as the component last read it. Before any was read it is the row the network's label table holds, which
+// api's label read feeds too (dns_label_refresh.go), so a device that can't reach the dns block still knows its own mail
+// domain. Each retiring alias whose tombstone time has come on the client's clock is left out, since from then on it names
+// no network (§12.5): mail under it is refused then, with no pass between.
 func (self *MailClient) networkRow() NetworkLabelRow {
 	row := func() NetworkLabelRow {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		return self.zoneRow
 	}()
+	if row.Label == "" {
+		row = self.sidecar.networkLabelTableRow()
+	}
 	return networkLabelRowAt(row, self.clock.Now())
 }
 

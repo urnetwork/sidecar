@@ -43,7 +43,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net"
 	"net/netip"
@@ -75,17 +74,6 @@ const (
 const (
 	DaemonSocketKindListen = "listen"
 	DaemonSocketKindDial   = "dial"
-)
-
-// A socket session's status line beyond §9.9's error codes (SocketErrorCode, and reset).
-const (
-	DaemonSocketSessionOk = "ok"
-	// The address names a network this daemon does not host.
-	DaemonSocketSessionNoNetwork = "no_network"
-	// The dial failed for a reason §9.9 has no code for, a malformed address among them.
-	DaemonSocketSessionFailed = "failed"
-	// §9.9's ErrSocketReset, which a dial answers when its stream reset before it was handed back.
-	DaemonSocketSessionReset = "reset"
 )
 
 var (
@@ -198,83 +186,16 @@ type DaemonSocketDrainReply struct {
 	DrainedCount int `json:"drained_count"`
 }
 
-// The line a socket session's daemon writes once its dial ends, before any byte of the stream.
-type DaemonSocketSessionAnswer struct {
-	// DaemonSocketSessionOk, or a SocketErrorCode, reset, no_network or failed.
-	Status string `json:"status"`
-	// How long to wait, for the codes §9.9 gives one.
-	RetryAfterMs uint32 `json:"retry_after_ms,omitempty"`
-}
-
 // What one hosted network's daemon sockets run on: its Sidecar's sockets component (sidecarSocketBackend), or a
 // test's. Safe for concurrent use.
 type daemonSocketBackend interface {
-	// Sidecar.Listen's registration on address; share lets share/ through, for ur share add's exclusive listen.
-	listen(ctx context.Context, address *SocketAddress, settings *SocketListenSettings, share bool) (daemonSocketListener, error)
-	// Sidecar.Dial's stream to address. A non-nil listenerSidecarId is ur share get's: share/ is let through, and a
-	// listener whose verified Hello names another sidecar is refused before OPEN (§9.9).
-	dial(ctx context.Context, address *SocketAddress, listenerSidecarId *Id) (*SocketConn, error)
+	socketShareBackend
 	// One page of GET /socket/list from cursor.
 	listPage(ctx context.Context, cursor string) (*SocketListResult, error)
 	// Sidecar.ListSocketListeners on address, its <net> already resolved to this network.
 	listeners(ctx context.Context, address *SocketAddress) (*SocketListeners, error)
 	// The K_sock ring of the network's verified config head, nil while none is installed.
 	keyRing() *SocketKeyRing
-	// The network's 10-character label, "" while none is set.
-	label() string
-	// This sidecar's id, nil before enrollment.
-	sidecarId() *Id
-	// The network's sealed local state (§5.9), where shares keep their records.
-	localStore() SidecarStore
-	// The network's socket settings (SidecarSettings.Sockets).
-	settings() *SidecarSocketSettings
-}
-
-// A listener as the daemon's sockets hold it: *SocketListener.
-type daemonSocketListener interface {
-	AcceptSocket(ctx context.Context) (*SocketConn, error)
-	SetServing(serving bool)
-	Drain(ctx context.Context) error
-	Close() error
-	inflightCount() int
-	// When the grant it registered under ends, zero for none it asked (SocketListener's).
-	GrantExpires() time.Time
-}
-
-// The production backend: a hosted Sidecar and its sockets component, which answer unavailable until the daemon's
-// composition adds the component and its host installs labels, a K_sock ring and a policy (socket_component.go).
-type sidecarSocketBackend struct {
-	sidecar *Sidecar
-}
-
-// The Sidecar's sockets component, or unavailable.
-func (self *sidecarSocketBackend) component() (*SocketComponent, error) {
-	component := self.sidecar.socketComponent()
-	if component == nil {
-		return nil, &SocketCodeError{Err: ErrSocketUnavailable}
-	}
-	return component, nil
-}
-
-// See daemonSocketBackend: the component's listen, share/ let through for a share.
-func (self *sidecarSocketBackend) listen(ctx context.Context, address *SocketAddress, settings *SocketListenSettings, share bool) (daemonSocketListener, error) {
-	component, err := self.component()
-	if err != nil {
-		return nil, err
-	}
-	return component.listen(ctx, address, settings, share)
-}
-
-// See daemonSocketBackend: the component's dial, or its share dial holding the listener's sidecar.
-func (self *sidecarSocketBackend) dial(ctx context.Context, address *SocketAddress, listenerSidecarId *Id) (*SocketConn, error) {
-	component, err := self.component()
-	if err != nil {
-		return nil, err
-	}
-	if listenerSidecarId != nil {
-		return component.dialShare(ctx, address, *listenerSidecarId)
-	}
-	return component.dial(ctx, address, nil, false)
 }
 
 // See daemonSocketBackend: GET /socket/list on the attached generation's token, unavailable between generations.
@@ -302,38 +223,6 @@ func (self *sidecarSocketBackend) keyRing() *SocketKeyRing {
 		return nil
 	}
 	return component.currentKeyRing()
-}
-
-// See daemonSocketBackend.
-func (self *sidecarSocketBackend) label() string {
-	component, err := self.component()
-	if err != nil {
-		return ""
-	}
-	_, _, labels := component.current()
-	if labels == nil {
-		return ""
-	}
-	return labels.Label
-}
-
-// See daemonSocketBackend.
-func (self *sidecarSocketBackend) sidecarId() *Id {
-	identity := self.sidecar.Identity()
-	if identity == nil {
-		return nil
-	}
-	return &identity.SidecarId
-}
-
-// See daemonSocketBackend.
-func (self *sidecarSocketBackend) localStore() SidecarStore {
-	return self.sidecar.LocalStore()
-}
-
-// See daemonSocketBackend.
-func (self *sidecarSocketBackend) settings() *SidecarSocketSettings {
-	return self.sidecar.settings.Sockets
 }
 
 // The daemon's sockets: every forward it holds, by network, and each network's shares (socket_share.go).
@@ -515,36 +404,6 @@ func daemonSocketErrorStatus(err error) (string, uint32) {
 		return DaemonSocketSessionNoNetwork, 0
 	}
 	return DaemonSocketSessionFailed, 0
-}
-
-// The error a socket session's status line stands for, as a client reads it: §9.9's value, or a failure that names the
-// code. Nil for ok.
-func DaemonSocketSessionError(answer *DaemonSocketSessionAnswer) error {
-	if answer == nil {
-		return errors.New("no socket status")
-	}
-	codeErr := &SocketCodeError{RetryAfter: time.Duration(answer.RetryAfterMs) * time.Millisecond}
-	switch answer.Status {
-	case DaemonSocketSessionOk:
-		return nil
-	case string(SocketErrorCodeNoListener):
-		codeErr.Err = ErrSocketNoListener
-	case string(SocketErrorCodeBusy):
-		codeErr.Err = ErrSocketBusy
-	case string(SocketErrorCodeDenied):
-		codeErr.Err = ErrSocketDenied
-	case string(SocketErrorCodeQuota):
-		codeErr.Err = ErrSocketQuota
-	case string(SocketErrorCodeUnavailable):
-		codeErr.Err = ErrSocketUnavailable
-	case DaemonSocketSessionReset:
-		codeErr.Err = ErrSocketReset
-	case DaemonSocketSessionNoNetwork:
-		return errors.New("the daemon hosts no network by that name")
-	default:
-		return errors.New("the dial failed")
-	}
-	return codeErr
 }
 
 // The backend of networkId, refusing once closed.
@@ -1553,28 +1412,4 @@ func daemonSocketSplice(a daemonSpliceEnd, b daemonSpliceEnd, bufferByteCount in
 	<-done
 	a.Close()
 	b.Close()
-}
-
-// The status line a socket session's daemon writes before its bytes, read by its client: the dial's answer as §9.9's
-// error, nil for ok. Bounded by maxByteCount, past which the session is no socket session.
-func ReadDaemonSocketSessionAnswer(stream io.Reader, maxByteCount int) error {
-	line := make([]byte, 0, maxByteCount)
-	one := make([]byte, 1)
-	for {
-		if _, err := io.ReadFull(stream, one); err != nil {
-			return fmt.Errorf("no socket status: %w", net.ErrClosed)
-		}
-		if one[0] == '\n' {
-			break
-		}
-		if maxByteCount <= len(line) {
-			return errors.New("no socket status: the line runs past its bound")
-		}
-		line = append(line, one[0])
-	}
-	answer := &DaemonSocketSessionAnswer{}
-	if err := json.Unmarshal(line, answer); err != nil {
-		return errors.New("no socket status: the line does not read")
-	}
-	return DaemonSocketSessionError(answer)
 }

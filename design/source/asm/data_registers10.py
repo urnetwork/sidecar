@@ -286,8 +286,9 @@ D['D-ACL-28'] = ("Two islands of one network hold a restricted session: the list
                  "nothing else.")
 D['D-SOCK-17'] = ("Holders serve `evs/store`, a plaintext name marked network or island; dials name the holder, which admits "
                   "by its own log.")
-D['D-SOCK-18'] = ("From M13a ur.io's page Worker dials `evs/store` over C4 to reach its Community network store; other browser "
-                  "dials stay Later. It is also to receive mail while its page is open (owner decision 1150).")
+D['D-SOCK-18'] = ("From M13a ur.io's page Worker dials `evs/store` over C4 to reach its Community network store, and "
+                  "`ur/smtpedge` for the mail it sends; other browser dials stay Later. It receives mail while its page is "
+                  "open and no other device of a hosted network does (owner decisions 1150 and 1440).")
 D['D-SOCK-19'] = ("On Community `ValidateListen` counts live `tls/` registrations per (host, port) against `tls_endpoints`; "
                   "edge Finds pass any live registration.")
 D['D-KEYS-28'] = ("Community gkm objects live in local stores, holders serving gkm's routes by socket identity; islands key "

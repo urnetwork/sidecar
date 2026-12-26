@@ -120,9 +120,9 @@ var (
 	// *EnclaveNoProviderError names the gates; its word is no_enclave_provider.
 	ErrEnclaveNoProvider = errors.New("no_enclave_provider")
 	// The network keeps its log on its own devices, as a free one does, so no server of ours can check the approval that
-	// a cloud computer of ours needs, and none is rented to it (owner decision 1213). One in the person's own cloud needs
-	// no such check.
-	ErrEnclaveOwnStorage = errors.New("own_storage: URnetwork rents no cloud computer to a free network, since the approvals stay on your own devices. In the app you can set one up in your own Google Cloud or AWS account")
+	// a cloud computer of ours needs, and none is rented to it (owner decision 1213). The refusal names no other way to
+	// one: one in the person's own cloud needs no such check, and the app's page lists it where this build can make it.
+	ErrEnclaveOwnStorage = errors.New("own_storage: URnetwork rents no cloud computer to a free network, since the approvals stay on your own devices")
 	// The catalog offers enclave shapes, but none of the shape and providers asked.
 	ErrEnclaveShapeUnoffered = errors.New("enclave: the catalog offers no such shape")
 	// A broker that did not answer: the transport's own error, which may name a url or upstream text, kept private.
@@ -437,6 +437,7 @@ func (self *EnclaveClient) send(ctx context.Context, route string, method string
 			return nil, ErrComputeServiceAnswer
 		}
 		if renewed || refusal.Code != "unauthenticated" {
+			compute.noteBalanceRefused(refusal)
 			return nil, refusal
 		}
 		compute.credentials.forget()

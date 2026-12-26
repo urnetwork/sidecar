@@ -11,7 +11,7 @@
 //	ur burner rotate, logins, password --new, done, trash, put-back   burner_login_cmd.go
 //
 // Creating a burner is an outward action (I-8): it goes through §5.4's gate, and while a person's decision is awaited
-// the command prints ur approve <id> for another approval-capable device and exits 1, as ur id does. Before this
+// the command asks for it on its terminal, or prints ur approve <id> and exits 1, as ur id does. Before this
 // member's first burner it prints §15.9's foreground-only copy while coverage is foreground-only or none, and never
 // refuses for coverage (owner decision 12). Burn and pause are local and need no approval (owner decision 32); burn is
 // for good, so it asks first. These spellings are proposals until cli/UI.md exists (plan-CORE-cli-ui-missing). An
@@ -275,12 +275,17 @@ func runUrBurner(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	switch {
 	case options["create"] == true:
 		params.Site = urOptionString(options, "<site>")
-		reply := &urBurnerReply{}
-		if err := cli.callDaemon(ctx, urMethodBurnerCreate, params, false, reply); err != nil {
+		var reply *urBurnerReply
+		where, err := callUrApproved(ctx, cli, func() (*sidecar.Id, error) {
+			reply = &urBurnerReply{}
+			err := cli.callDaemon(ctx, urMethodBurnerCreate, params, false, reply)
+			return reply.ApprovalId, err
+		})
+		if err != nil {
 			return err
 		}
-		if reply.ApprovalId != nil {
-			cli.printf("approval pending: run %s, then run this command again\n", urApproveWhere(ctx, cli, *reply.ApprovalId))
+		if where != "" {
+			cli.printf("approval pending: run %s, then run this command again\n", where)
 			return &urExitError{code: urExitFailed, err: errors.New("the burner waits on that approval")}
 		}
 		cli.printf("%s\n", reply.Address)

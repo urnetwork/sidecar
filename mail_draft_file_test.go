@@ -299,3 +299,42 @@ func TestMailDraftFileBounds(t *testing.T) {
 		t.Errorf("a file taken off stays: %d", held)
 	}
 }
+
+// A page's message goes out with its files, and its store never had a byte of them.
+func TestMailDraftFilesInMemoryReachNoStore(t *testing.T) {
+	world, _, mailboxId := newMailSendTestWorld(t)
+	client, ctx := world.client, t.Context()
+	settings := DefaultMailSettings()
+	settings.Draft = DefaultMailDraftSettings()
+	if settings.Draft.FilesInMemory {
+		t.Error("a device with a disk keeps its files in memory")
+	}
+	settings.Draft.FilesInMemory = true
+	page, err := NewMailClient(&MailClientArgs{NetworkId: testNetworkId, SidecarId: NewId(), Store: newTestMemoryStore(), Settings: settings})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.settings.Draft, client.draftFiles = settings.Draft, page.draftFiles
+	draftId := NewId()
+	file, err := client.AttachDraftFile(ctx, draftId, "a.txt", strings.NewReader("a file of a page"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if held, err := client.store.List(mailDraftFilePrefix); err != nil || len(held) != 0 {
+		t.Errorf("the store has %d files: %v", len(held), err)
+	}
+	args := &MailSendArgs{From: testMailSendFrom, To: []string{testMailIngestRecipient}, Subject: "Page", Text: "One file.", DraftId: draftId, Files: []*MailDraftFile{file}}
+	if _, err := client.Send(ctx, args); err != nil {
+		t.Fatal(err)
+	}
+	world.ingestAll(mailboxId)
+	if received := testMailSendRead(t, world, MailFolderInbox, "Page"); received == nil || len(received.Entry.GetAttachments()) != 1 {
+		t.Errorf("the received copy is %+v", received)
+	}
+	if err := client.DropDraft(ctx, draftId); err != nil {
+		t.Fatal(err)
+	}
+	if held, err := client.draftFiles.List(""); err != nil || len(held) != 0 {
+		t.Errorf("%d files stay after the draft: %v", len(held), err)
+	}
+}

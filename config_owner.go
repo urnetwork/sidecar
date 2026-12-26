@@ -424,3 +424,25 @@ func (self *ConfigState) checkOwnerSignedBy(signedType bridge.SignedType, bodyBy
 	}
 	return fmt.Errorf("%w: %s", ErrConfigNeedsOwner, effective.signedType)
 }
+
+// Whether the member stands as an Owner at timeMs: the newest AdminSet names them as one, no Suspend names them, and no
+// open proposal would remove them, change who manages the network with them in it, or suspend them. For what a server
+// gives an Owner on their word alone, which it gives nobody whose place in the network is being decided.
+func (self *ConfigState) OwnerStands(memberId Id, timeMs int64) bool {
+	// a state whose access rows do not read tells nothing of a Suspend
+	if acl, err := self.Acl(); err != nil || acl.Suspended(memberId) || !self.isOwner(memberId) {
+		return false
+	}
+	for _, proposal := range self.proposals {
+		if !proposal.open(timeMs) {
+			continue
+		}
+		if suspend, ok := proposal.statement.body.(*bridge.Suspend); ok && configIdOrZero(suspend.GetSubject()) == memberId {
+			return false
+		}
+		if targets, _ := configStatementTargets(self, proposal.statement); slices.Contains(targets.MemberIds, memberId) {
+			return false
+		}
+	}
+	return true
+}

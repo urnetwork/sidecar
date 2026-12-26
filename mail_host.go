@@ -69,6 +69,11 @@ func (self MailHostProfile) YieldsToIdleLock() bool {
 	return self == MailHostProfileAndroid || self == MailHostProfileIos
 }
 
+// Whether the host's receiver gives way to the network's others, as a page's does (mail_receiver_yield.go).
+func (self MailHostProfile) YieldsToReceivers() bool {
+	return self == MailHostProfilePage
+}
+
 var (
 	// An app host receives only while it is open and is never a mail indexer (owner decision 197): designate an
 	// always-on device, a desktop ur daemon, a NAS or VPS.

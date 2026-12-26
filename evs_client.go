@@ -108,6 +108,9 @@ type EvsClientArgs struct {
 	GitDirectory string
 	// How those repositories are packed and pruned, nil for DefaultGitSettings.
 	Git *GitSettings
+	// The absolute directory a write at a tip makes its scratch repository in, "" for the system's temporary one
+	// (SidecarInstance.temporaryDirectory).
+	TemporaryDirectory string
 	// Nil: no state verifies, so every read refuses.
 	Config EvsConfigFunction
 	// Waits for Config's log to reach a statement's pin above the state Config gives, within

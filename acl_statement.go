@@ -439,7 +439,7 @@ func (self *AclState) statementSigner(statement *AclStatement) (*aclSidecarState
 	if sidecar.readOnly {
 		return nil, fmt.Errorf("%w: %s from a read_only device", ErrConfigReadOnly, statement.Type)
 	}
-	if reason := sidecar.hardDeny(statement.TimeMs); reason != 0 {
+	if reason := self.logDeny(sidecar, statement.TimeMs); reason != 0 {
 		return nil, fmt.Errorf("%w: the signer is %s", ErrConfigAuthority, reason)
 	}
 	return sidecar, nil
@@ -474,7 +474,7 @@ func (self *AclState) adminSetDevice(sidecar *aclSidecarState) bool {
 // Whether the signer counts as a consented device of the member at position: consented for it before the position,
 // not read_only, standing now, and what it signs there outside every cascade (§8.5).
 func (self *AclState) consentedSignerAt(signer *aclSidecarState, memberId Id, position uint64) bool {
-	return self.sidecarConsented(signer) && !signer.suspended &&
+	return self.sidecarConsented(signer) && !self.logSuspended(signer) &&
 		self.consentSignerCounts(signer.id.Bytes(), memberId, position)
 }
 

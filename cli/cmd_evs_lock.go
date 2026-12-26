@@ -78,7 +78,7 @@ func runUrEvsLock(ctx context.Context, cli *urCli, options docopt.Opts, lock boo
 	}
 	question := fmt.Sprintf("unlock versioning on %s, so its writers may write versionless versions and drops go through again?", repoId)
 	if lock {
-		cli.printf("a drop of %s still pending when its job would start is voided by the lock (§11.13); a cancel is never refused\n", repoId)
+		cli.printf("a drop of %s still pending when its job would start is voided by the lock; it can always be canceled\n", repoId)
 		question = fmt.Sprintf("lock versioning on %s: no versionless version and no drop while it stands?", repoId)
 	}
 	confirmed, err := confirmOnTty(cli, question)

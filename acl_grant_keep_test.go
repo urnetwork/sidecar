@@ -123,11 +123,23 @@ func (self *testGrantGate) approve(t *testing.T, request *StoredApprovalRequest,
 	return stored
 }
 
-// Moves the world's clock on by d, and the log's time with it, so a statement the sidecar signs then is within the
-// log's window at its entry.
-func (self *testBridgeFileWorld) advance(d time.Duration) {
-	self.clock.advance(d)
-	self.net.timeMs = max(self.net.timeMs, self.clock.Now().UnixMilli())
+// Has signer deny request, as approver.
+func (self *testGrantGate) deny(t *testing.T, request *StoredApprovalRequest, signer testConfigDevice, approver Id) {
+	t.Helper()
+	requestSha256, payloadSha256 := request.Sha256(), request.Action.PayloadSha256()
+	stored, err := proto.Marshal(testSpendSignedBy(t, signer.sidecarId, signer.key, &protocol.ApprovalDecision{
+		ApprovalId: request.Request.GetApprovalId(), RequestSha256: requestSha256[:], PayloadSha256: payloadSha256[:],
+		Decision: uint32(protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY), NotAfterMillis: request.Request.GetNotAfterMillis(),
+		ApproverMemberId: approver.Bytes(), Channel: uint32(protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE),
+		RequesterSidecarId: request.Request.GetRequesterSidecarId(), AuthPin: self.world.net.log.State().Pin(), Version: 1,
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	self.approvals.putDecision(request.ApprovalId(), stored)
+	if err := self.inbox.Poll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // A listen grant's action as a filer fills it: under ruleLabel's rule, expiring at expiresMs.

@@ -34,6 +34,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"iter"
 	"math"
 	"sync"
 	"time"
@@ -41,7 +42,10 @@ import (
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
+	"github.com/urnetwork/connect"
+
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/controller"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -94,6 +98,7 @@ type AclComputeAuthState struct {
 }
 
 var _ ComputeAuthState = (*AclComputeAuthState)(nil)
+var _ computeNetworkCallers = (*AclComputeAuthState)(nil)
 
 // The state over gate, reading rev/ through revocations and judging not_after on clock (nil: real time). A nil gate
 // or revocations answers every check that needs it 503, and so is every Community network's caller, since this state
@@ -165,6 +170,11 @@ func (self *AclComputeAuthState) caller(ctx context.Context, principal *sidecar.
 	if snapshot == nil {
 		return nil, ComputeAuthUnknown
 	}
+	return self.snapshotCaller(snapshot, principal)
+}
+
+// The caller a token's sidecar is in snapshot.
+func (self *AclComputeAuthState) snapshotCaller(snapshot *sidecar.AclGateSnapshot, principal *sidecar.Principal) (*ComputeCaller, ComputeAuthAnswer) {
 	if principal.SidecarId == nil {
 		return nil, ComputeAuthDenied
 	}
@@ -216,19 +226,23 @@ func (self *AclComputeAuthState) communityCaller(ctx context.Context, principal 
 	if principal.SidecarId == nil {
 		return nil, ComputeAuthDenied
 	}
-	networkId := sidecar.Id(principal.NetworkId)
-	ownerId, answer := self.communityOwner(ctx, networkId)
+	ownerId, answer := self.communityOwner(ctx, sidecar.Id(principal.NetworkId))
 	if answer != ComputeAuthAllowed {
 		return nil, answer
 	}
+	return newCommunityCaller(principal, ownerId), ComputeAuthAllowed
+}
+
+// The caller principal's sidecar is on a Community network that ownerId owns.
+func newCommunityCaller(principal *sidecar.Principal, ownerId sidecar.Id) *ComputeCaller {
 	return &ComputeCaller{
 		Principal: principal,
-		NetworkId: networkId,
+		NetworkId: sidecar.Id(principal.NetworkId),
 		ClientId:  sidecar.Id(principal.ClientId),
 		SidecarId: sidecar.Id(*principal.SidecarId),
 		MemberId:  ownerId,
 		Community: true,
-	}, ComputeAuthAllowed
+	}
 }
 
 func (self *AclComputeAuthState) communityOwner(ctx context.Context, networkId sidecar.Id) (sidecar.Id, ComputeAuthAnswer) {
@@ -249,6 +263,42 @@ func (self *AclComputeAuthState) communityOwner(ctx context.Context, networkId s
 		return sidecar.Id{}, answer
 	}
 	return ownerId, ComputeAuthAllowed
+}
+
+// See computeNetworkCallers: each caller is the one its own token would be, but for rev/, which is a token's.
+func (self *AclComputeAuthState) Callers(ctx context.Context, networkId sidecar.Id) (iter.Seq[*ComputeCaller], ComputeAuthFeatures, ComputeAuthAnswer) {
+	principal := func(sidecarId sidecar.Id) *sidecar.Principal {
+		deviceId := connect.Id(sidecarId)
+		return &sidecar.Principal{NetworkId: connect.Id(networkId), SidecarId: &deviceId, Audience: ComputeAudience}
+	}
+	snapshot, local := self.state(ctx, networkId)
+	if local && networkId == sidecar.Id(controller.ComputeSalesNewNetworkId) {
+		// a network that isn't made yet: as a Community network's caller, with no owner to read
+		caller := newCommunityCaller(principal(sidecar.NewId()), sidecar.NewId())
+		return func(yield func(*ComputeCaller) bool) { yield(caller) }, 0, ComputeAuthAllowed
+	}
+	if local {
+		caller, answer := self.communityCaller(ctx, principal(sidecar.NewId()))
+		if caller == nil || answer != ComputeAuthAllowed {
+			return nil, 0, answer
+		}
+		return func(yield func(*ComputeCaller) bool) { yield(caller) }, 0, ComputeAuthAllowed
+	}
+	features, answer := computeVerifiedFeatures(snapshot)
+	if answer != ComputeAuthAllowed {
+		return nil, 0, answer
+	}
+	return func(yield func(*ComputeCaller) bool) {
+		for _, sidecarId := range snapshot.Acl.View().SidecarIds() {
+			caller, answer := self.snapshotCaller(snapshot, principal(sidecarId))
+			if caller == nil || answer != ComputeAuthAllowed || caller.EnclaveIncarnation {
+				continue
+			}
+			if !yield(caller) {
+				return
+			}
+		}
+	}, features, ComputeAuthAllowed
 }
 
 // See ComputeAuthState and the file header.

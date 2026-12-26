@@ -72,7 +72,9 @@ type ConfigBootstrapArgs struct {
 	// row by its hash (identity_key_sha256; D-TEAM-44), as an invite fragment, a pin and its safety number do.
 	SidecarId         Id
 	IdentityPublicKey []byte
-	Sign              ConfigSignFunction
+	// This device runs in a browser, which the Genesis says for good (owner decision 1436).
+	Browser bool
+	Sign    ConfigSignFunction
 	// The config repo the Genesis names, a fresh id.
 	ConfigRepoId Id
 	// The time the first device began its durable draft, kept across retries. Zero uses Clock.
@@ -92,7 +94,7 @@ type ConfigBootstrapArgs struct {
 	// placement, KF1 at S(1) over the drafted RK_1 (GkmClient.CreateGroup), activation. Nil runs none.
 	CreateRepo func(ctx context.Context) error
 	// The first head's files beside its genesis, a policy or a ServiceSettings; nil for none. A bridge/block here stands,
-	// and no block is drawn.
+	// and no block is drawn, and so does a socket/key.
 	Files map[string][]byte
 	// The first head turns on no authorization feature beside those of the ServiceSettings in Files: a retry whose push
 	// is sealed already, perhaps by a build that implemented fewer. False turns on each this build implements.
@@ -168,6 +170,9 @@ func BootstrapNetwork(ctx context.Context, args *ConfigBootstrapArgs) (*ConfigBo
 		OwnerIdentityPublicKey: bytes.Clone(args.IdentityPublicKey),
 		TimeMs:                 genesisTime.UnixMilli(),
 	}
+	if args.Browser {
+		genesis.OwnerCapabilities = configCapabilityBrowser
+	}
 	signedGenesis, err := configSignRecord(args.Sign, bridge.SignedType_SIGNED_GENESIS, genesis)
 	if err != nil {
 		return nil, err
@@ -193,6 +198,12 @@ func BootstrapNetwork(ctx context.Context, args *ConfigBootstrapArgs) (*ConfigBo
 		}
 		if files[ConfigHeadBridgeBlockPath], err = bridgePolicyFirstBlockRecord(policy, args.Sign, args.BridgeBlockRandom); err != nil {
 			return nil, fmt.Errorf("config bootstrap: the first bridge block: %w", err)
+		}
+	}
+	if files[ConfigHeadSocketKeyPath] == nil {
+		// §9.4's K_sock, which a config writer creates with the repo (§8.8)
+		if files[ConfigHeadSocketKeyPath], err = MarshalSocketKeyFile(NewSocketKeyFile()); err != nil {
+			return nil, fmt.Errorf("config bootstrap: the first socket key: %w", err)
 		}
 	}
 	head, err := NewConfigHead(files)

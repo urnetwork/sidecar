@@ -240,16 +240,10 @@ func (self *threadGitFileSystem) resolve(name string) (*os.Root, string, error) 
 	if !found {
 		return self.worktree, name, nil
 	}
-	first, _, _ := strings.Cut(rest, "/")
-	if slices.Contains(threadGitCommonNames, first) {
-		for _, exception := range threadGitWorktreeExceptions {
-			if rest == exception || strings.HasPrefix(rest, exception+"/") {
-				return self.gitDir, rest, nil
-			}
-		}
-		return self.common, rest, nil
+	if gitLinkedOwn(rest) {
+		return self.gitDir, rest, nil
 	}
-	return self.gitDir, rest, nil
+	return self.common, rest, nil
 }
 
 // Stats name without following a final link, inside its wall.

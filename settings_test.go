@@ -84,7 +84,13 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 				// MCP.md's reading 3, §16.6's expiry row, and MCP-M3-05's poll, a reading
 				ApprovalRequestTimeout:  24 * time.Hour,
 				ApprovalCompleteTimeout: 10 * time.Minute,
-				ApprovalPollInterval:    30 * time.Second,
+				// owner decision 1461: a use that did nothing answers late waiters, then its action asks afresh
+				ApprovalNotDoneAnswerTimeout: 1 * time.Minute,
+				ApprovalPollInterval:         30 * time.Second,
+				// at 1, 2, 4, 8 and 16 s after the inbox starts
+				ApprovalStartPollInterval: 1 * time.Second,
+				ApprovalStartPollCount:    5,
+				ApprovalSendTimeout:       10 * time.Second,
 				// §11.10's renew row, for a phone's approval leases (MCP-M8-01)
 				ApprovalPhoneLeaseRenewAge: 24 * time.Hour,
 				ApprovalPhoneLeaseExpiry:   7 * 24 * time.Hour,

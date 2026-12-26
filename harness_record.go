@@ -901,6 +901,25 @@ func (self *harnessRecorder) writeContext(ctx context.Context, runId Id, run *ha
 	self.append(ctx, runId, run, &RecordDraft{Kind: RecordKindContext, Body: body})
 }
 
+// Has a run that a prompt goes on with counted in the day's inventory, which each day starts empty (record_inventory.go).
+func (self *harnessRecorder) noteRun(runId Id, run *harnessRecordRun, label string) {
+	if self.args.Writer == nil {
+		return
+	}
+	writer, err := self.args.Writer()
+	if err != nil {
+		return
+	}
+	noter, ok := writer.(interface{ noteRun(draft *RecordDraft) })
+	if !ok {
+		return
+	}
+	draft := &RecordDraft{Kind: RecordKindContext, Body: &protocol.ContextBody{Stage: 2, Harness: harnessRecordHarness,
+		HarnessVersion: self.args.Version, AgentLabel: label, Model: run.model}}
+	harnessStampDraft(draft, runId, run.agentId)
+	noter.noteRun(draft)
+}
+
 // text cut to at most byteCount bytes, on a rune boundary.
 func harnessRecordCut(text string, byteCount int) string {
 	if len(text) <= byteCount {
@@ -956,7 +975,9 @@ func (self *harnessRecorder) journaled(node *HarnessJournalNode, journaled *Sess
 			if !run.started {
 				run.started = true
 				self.writeContext(ctx, runId, run, 1, label, agentModel)
+				return
 			}
+			self.noteRun(runId, run, label)
 		})
 	case HarnessPiRoleAssistant:
 		// the response's node, journaled before its message_end

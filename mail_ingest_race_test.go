@@ -277,6 +277,46 @@ func TestMailIngestLeavesAnUnjudgedDepositStandingWithNoAlarmOrRetry(t *testing.
 	}
 }
 
+// Mail that waited in a mailbox when a merge brought it in whole is taken in, though its pin lies in the log that its store
+// left. Without the merge's mark it waits, and where this log gives its sender no right it stands and isn't refused.
+func TestMailIngestTakesMailThatWaitedInABroughtInMailbox(t *testing.T) {
+	for _, c := range []struct {
+		label string
+		moved bool
+		class MailDepositorClass
+		want  MailIngestPass
+	}{
+		{label: "brought in", moved: true, class: MailDepositorMail, want: MailIngestPass{Ingested: 1, Consumed: 1}},
+		{label: "off this log", class: MailDepositorMail, want: MailIngestPass{Pending: 1, Left: 1}},
+		{label: "by a sender with no right here", moved: true, class: MailDepositorNone, want: MailIngestPass{Unjudged: 1, Left: 1}},
+	} {
+		world := newMailIngestTestWorld(t)
+		deposit := world.depositMessage(testMailIngestMessage("Waited", "body"))
+		deposit.pin, deposit.moved = aclTestEnginePin(7, "the log it left"), c.moved
+		world.authority.classes[world.receiverId] = c.class
+		ingestor := world.ingestor(func(args *MailIngestArgs) {
+			args.Authority = &mailIngestTestLeftLogAuthority{mailIngestTestAuthority: world.authority}
+		})
+		pass := world.ingest(ingestor)
+		if pass.Ingested != c.want.Ingested || pass.Consumed != c.want.Consumed || pass.Pending != c.want.Pending ||
+			pass.Unjudged != c.want.Unjudged || pass.Left != c.want.Left || pass.Refused != 0 || len(world.alarms) != 0 {
+			t.Errorf("%s: pass %+v, alarms %v", c.label, pass, world.alarmKinds())
+		}
+	}
+}
+
+// The world's authority, to which every pin is off its log.
+type mailIngestTestLeftLogAuthority struct {
+	*mailIngestTestAuthority
+}
+
+func (self *mailIngestTestLeftLogAuthority) DepositorClass(repoId Id, depositorId Id, pin *bridge.AuthPin) MailDepositorClass {
+	if pin != nil {
+		return MailDepositorUnknown
+	}
+	return self.mailIngestTestAuthority.DepositorClass(repoId, depositorId, nil)
+}
+
 // The world's authority where a depositor it classes MailDepositorUnjudged is one the installed state gives no right:
 // its deposits pinned below unjudgedBelow are unjudged, as a device whose log no longer retains their pins classes
 // them, and those pinned at or above it, which the log judges, and the installed state's own answer are mail. Every

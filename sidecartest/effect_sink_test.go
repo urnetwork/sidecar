@@ -31,6 +31,10 @@ func (self *sinkTestLog) FileRequest(request *sidecar.StoredApprovalRequest) (*s
 	return &sidecar.RecordEntryRef{LogId: sidecar.NewId(), EntryId: sidecar.NewId()}, nil
 }
 
+func (self *sinkTestLog) FileRetired(request *sidecar.StoredApprovalRequest) (*sidecar.RecordEntryRef, error) {
+	return &sidecar.RecordEntryRef{}, nil
+}
+
 func (self *sinkTestLog) FileWithdrawal(request *sidecar.StoredApprovalRequest, storedSigned []byte) (*sidecar.RecordEntryRef, error) {
 	return &sidecar.RecordEntryRef{LogId: sidecar.NewId(), EntryId: sidecar.NewId()}, nil
 }
@@ -80,6 +84,8 @@ func (self *sinkTestStates) IdentityKey(sidecarId sidecar.Id) []byte {
 func (self *sinkTestStates) ApprovalCapable(sidecarId sidecar.Id, memberId sidecar.Id) bool {
 	return sidecarId == self.phone && memberId == self.member
 }
+func (self *sinkTestStates) Browser(sidecarId sidecar.Id) bool { return false }
+
 func (self *sinkTestStates) PresenceKey(keyId []byte, memberId sidecar.Id) *bridge.KeyRow { return nil }
 func (self *sinkTestStates) Govern(action *sidecar.StoredCanonicalAction, spender sidecar.Id, now time.Time) (sidecar.SpendRule, error) {
 	return &sinkTestRule{member: self.member}, nil

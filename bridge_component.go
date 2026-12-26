@@ -196,7 +196,8 @@ type BridgeComponentArgs struct {
 	ServedRoutes func(servedRoutes *AclServedRoutes)
 	// Rule 0's input, DaemonLocalListen's binds, host:port. Nil for none.
 	DaemonListeners func() []string
-	// The zones the names answer under (§12.9), and the labels the zone publishes, which no client name shadows.
+	// The zones the names answer under (§12.9), and the labels the zone publishes, which no client name shadows, until
+	// SetNameZones gives others.
 	NameZones      []string
 	PublishedNames func() []string
 	// The network's acknowledgment of listeners:publish, read at each compile (Sidecar.ListenersNetworkAck), which the
@@ -273,6 +274,9 @@ type BridgeComponent struct {
 	modelExitsRuns   bool
 	modelExitsWanted bool
 	modelExitsDone   sync.WaitGroup
+	// the zones and published names SetNameZones gave, nil for args' own; read under stateLock, wanted by nameZonesChanged
+	nameZones        *BridgeNameZones
+	nameZonesChanged chan time.Time
 	// moves when the entry callback adds to pending
 	tip          *MonitorValue[uint64]
 	removeEntry  func()
@@ -358,6 +362,7 @@ func NewBridgeComponent(ctx context.Context, args *BridgeComponentArgs) (*Bridge
 		requests:          make(chan func()),
 		modelExitsChanged: make(chan time.Time, 1),
 		modelExitsReads:   make(chan bridgeModelExitsRead, 1),
+		nameZonesChanged:  make(chan time.Time, 1),
 		tip:               NewMonitorValue[uint64](0),
 		bindings:          NewBridgeBindingCache(settings.BindingRetainTimeout, settings.BindingMaxCount),
 		bindingsWake:      make(chan struct{}, 1),
@@ -783,12 +788,56 @@ func (self *BridgeComponent) run() {
 			self.wantCompileAt(at)
 		case read := <-self.modelExitsReads:
 			self.takeModelExits(read)
+		case at := <-self.nameZonesChanged:
+			self.wantCompileAt(at)
 		case at := <-pairedChanged:
 			self.holdPairedReach(self.currentSink())
 			self.wantCompileAt(at)
 		case <-compileAt:
 		}
 	}
+}
+
+// Takes the zones the private names answer under and the labels the network's zone publishes in place of args', and
+// wants a compile where they differ from the ones held (Sidecar.FollowBridgeNameZones). Nil is ignored.
+func (self *BridgeComponent) SetNameZones(names *BridgeNameZones) {
+	if self == nil || names == nil {
+		return
+	}
+	at := self.clock.Now()
+	changed := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if names.equal(self.nameZones) {
+			return false
+		}
+		self.nameZones = &BridgeNameZones{Zones: slices.Clone(names.Zones), PublishedNames: slices.Clone(names.PublishedNames)}
+		return true
+	}()
+	if !changed {
+		return
+	}
+	select {
+	case self.nameZonesChanged <- at:
+	default:
+	}
+}
+
+// The zones and published names a compile takes: the ones SetNameZones gave, else args'.
+func (self *BridgeComponent) heldNameZones() *BridgeNameZones {
+	held := func() *BridgeNameZones {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.nameZones
+	}()
+	if held != nil {
+		return held
+	}
+	held = &BridgeNameZones{Zones: self.args.NameZones}
+	if self.args.PublishedNames != nil {
+		held.PublishedNames = self.args.PublishedNames()
+	}
+	return held
 }
 
 // Request a fresh read of the person's selections. A write or an unavailable
@@ -1104,12 +1153,14 @@ func (self *BridgeComponent) compileNow() {
 		if err != nil {
 			return err
 		}
+		names := self.heldNameZones()
 		local := &BridgeCompileLocal{
 			SidecarId:           identity.SidecarId,
 			Bindings:            self.bindings.Snapshot(),
 			PreviousBlock:       self.block,
 			PreviousBlockRecord: self.blockRecord,
-			NameZones:           self.args.NameZones,
+			NameZones:           names.Zones,
+			PublishedNames:      names.PublishedNames,
 			ShareTables:         self.shareTables.Rows(),
 			Settings:            self.settings.Compile,
 
@@ -1121,9 +1172,6 @@ func (self *BridgeComponent) compileNow() {
 		}
 		if self.args.DaemonListeners != nil {
 			local.DaemonListeners = self.args.DaemonListeners()
-		}
-		if self.args.PublishedNames != nil {
-			local.PublishedNames = self.args.PublishedNames()
 		}
 		if self.args.ListenersNetworkAck != nil {
 			local.ListenersNetworkAck = self.args.ListenersNetworkAck(ctx)

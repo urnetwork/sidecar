@@ -6,10 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -28,13 +25,16 @@ var (
 	// No price, no limit, or one of the wrong kind.
 	ErrLimitNeeded = errors.New("a limit is needed: money where calls are charged, a number of runs where they aren't")
 
+	// It would have gone on by itself, and the program is another version now.
+	errUpdated = errors.New("the program was updated since")
+
 	errPriceUnknown = fmt.Errorf("%w. This model's price isn't known", ErrLimitNeeded)
 )
 
 // What a tuner needs of the core. A test plays both parts by script.
 type Models interface {
-	// The catalog's entry for a model named without its effort.
-	HarnessTunedEntry(ctx context.Context, model string) (*sidecar.InferCatalogEntry, error)
+	// The model named without its effort, as a tuning would measure it now.
+	Subject(ctx context.Context, model string) (*Subject, error)
 	// The name our own signed list has for a model, or nothing.
 	HarnessListedModel(ctx context.Context, name string) (string, error)
 	// One run.
@@ -46,7 +46,10 @@ type TunerArgs struct {
 	Models Models
 	// The Sidecar's own store, which seals what it keeps.
 	Store sidecar.SidecarStore
-	// A folder of ur's own on this computer, for the runs' throwaway folders. Nobody else puts anything there.
+	// How long the answer to a status waits for a change that its caller doesn't have yet.
+	WatchWait time.Duration
+	// A folder of ur's own on this computer, for the runs' throwaway folders. Nobody else puts anything there. In a browser
+	// it is a name alone, since the runs' folders are in memory.
 	Folder string
 	Tasks  *bench.Set
 	// ur's version, which a result names.
@@ -178,19 +181,8 @@ func NewTuner(args *TunerArgs) (*Tuner, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll(args.Folder, 0o700); err != nil {
+	if err := readyFolder(args.Folder); err != nil {
 		return nil, err
-	}
-	left, err := os.ReadDir(args.Folder)
-	if err != nil {
-		return nil, err
-	}
-	for _, entry := range left {
-		if strings.HasPrefix(entry.Name(), "ur-harness-") {
-			if err := os.RemoveAll(filepath.Join(args.Folder, entry.Name())); err != nil {
-				return nil, err
-			}
-		}
 	}
 	return &Tuner{args: args, settings: settings, clock: clock, store: store, folder: args.Folder, ledgers: map[sidecar.Id]*ledger{},
 		waits: map[sidecar.Id]func() bool{}, changed: make(chan struct{})}, nil
@@ -227,21 +219,9 @@ func (self *Tuner) ledger(id sidecar.Id) (*ledger, error) {
 	return read, nil
 }
 
-// The model as a tuning would measure it now.
-func (self *Tuner) Subject(ctx context.Context, model string) (*Subject, error) {
-	entry, err := self.args.Models.HarnessTunedEntry(ctx, model)
-	if err != nil {
-		return nil, err
-	}
-	if !entry.Tools {
-		return nil, fmt.Errorf("%w: %s calls no tools", ErrState, model)
-	}
-	return NewSubject(entry), nil
-}
-
 // What a tuning of model would take, before anything is spent.
 func (self *Tuner) Estimate(ctx context.Context, model string) (*Subject, *Estimate, error) {
-	subject, err := self.Subject(ctx, model)
+	subject, err := self.args.Models.Subject(ctx, model)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -259,7 +239,7 @@ func (self *Tuner) start(ctx context.Context, id sidecar.Id, model string, limit
 	if _, err := self.ledger(id); err != ErrUnknown {
 		return nil, errors.Join(ErrState, err)
 	}
-	subject, err := self.Subject(ctx, model)
+	subject, err := self.args.Models.Subject(ctx, model)
 	if err != nil {
 		return nil, err
 	}
@@ -318,12 +298,20 @@ func (self *Tuner) goWithin(ctx context.Context, id sidecar.Id, limit *Limit, wa
 		}
 		return nil, err
 	}
+	if waited != "" && self.updated(&record) {
+		return nil, errUpdated
+	}
 	return self.play(func() (*ledger, error) {
 		if now := kept.read(); now.State != StatePaused || waited != "" && now.Pause != waited {
 			return nil, fmt.Errorf("%w: it is %s", ErrState, now.State)
 		}
 		return kept, kept.update(func(record *Record) {
 			record.State, record.Pause, record.UntilMs = StateRunning, "", 0
+			// what was sent of it so far isn't its result
+			record.SentDay = ""
+			if self.updated(record) {
+				record.Earlier, record.Version = append(slices.Clone(record.Earlier), record.Version), self.args.Version
+			}
 			if limit != nil {
 				record.Limit = *limit
 			}
@@ -338,15 +326,23 @@ func (self *Tuner) goWithin(ctx context.Context, id sidecar.Id, limit *Limit, wa
 }
 
 // The tuning's model as it is now, or ErrChanged where the tuning's runs and new ones would measure two different things.
+// Another version of the program alone is no such thing: the model, the release's settings for it, what each setting does
+// and the tasks are what a run measures, and all of them are compared.
 func (self *Tuner) unchanged(ctx context.Context, record *Record) (*Subject, error) {
-	subject, err := self.Subject(ctx, record.Subject.Model)
+	subject, err := self.args.Models.Subject(ctx, record.Subject.Model)
 	if err != nil {
 		return nil, err
 	}
-	if !record.Subject.same(subject) || record.TasksSha256 != self.args.Tasks.Sha256 || record.Version != self.args.Version {
+	if !record.Subject.same(subject) || record.TasksSha256 != self.args.Tasks.Sha256 {
 		return nil, ErrChanged
 	}
 	return subject, nil
+}
+
+// Whether the program is another version than the one that played the tuning last. Its runs still count, and nobody but
+// the person goes on with it, after they saw both that and what is left to pay.
+func (self *Tuner) updated(record *Record) bool {
+	return record.Version != self.args.Version
 }
 
 // Runs the tuning ready prepares, unless another one runs.
@@ -531,6 +527,8 @@ func (self *Tuner) goOn(id sidecar.Id) {
 	switch {
 	case err == nil, errors.Is(err, ErrChanged), errors.Is(err, ErrState):
 		// it runs, or it has ended, or the person or the program's end came first
+	case errors.Is(err, errUpdated):
+		self.wait(kept, waited, PauseRestarted, nil)
 	case errors.Is(err, ErrBusy):
 		self.wait(kept, waited, PauseTurn, func() func() bool { return self.args.Slot.whenFree(again) })
 	case errors.Is(err, sidecar.ErrInferModelUnknown), errors.Is(err, ErrLimitNeeded), sidecar.InferErrorCodeOf(err) != "":
@@ -812,6 +810,13 @@ func (self *Tuner) Stop(ctx context.Context, id sidecar.Id) (*View, error) {
 	return self.view(kept)
 }
 
+// Whether nothing runs and nothing goes on by itself.
+func (self *Tuner) idle() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.running == nil && len(self.waits) == 0
+}
+
 // Stops the tuning that runs and starts none after it, without waiting for its last write. Its program ends, or the
 // Sidecar under it, so it reads as paused by that and not by the person.
 func (self *Tuner) Cancel() {
@@ -900,6 +905,8 @@ type View struct {
 	Runs         int    `json:"runs"`
 	Tries        int    `json:"tries"`
 	SpentNanoUsd uint64 `json:"spent_nano_usd"`
+	// It is paused, and the program was updated since. Go on from its runs, or start a new tuning.
+	Updated bool `json:"updated,omitempty"`
 	// Where it is, and what is still to come. Both are empty once it is done.
 	Stage Stage     `json:"stage,omitempty"`
 	Left  *Estimate `json:"left,omitempty"`
@@ -941,6 +948,7 @@ func (self *Tuner) view(kept *ledger) (*View, error) {
 	runs := kept.runs()
 	view.Runs = len(runs)
 	view.SpentNanoUsd, view.Tries = kept.spent()
+	view.Updated = view.State == StatePaused && self.updated(&view.Record)
 	if view.State != StateRunning && view.State != StatePaused || view.TasksSha256 != self.args.Tasks.Sha256 {
 		return view, nil
 	}

@@ -16,7 +16,7 @@ import (
 )
 
 // What a guarded git host method answers a caller under a harness.
-var errUrGitHostUnderHarness = errors.New("git hosts, SSH keys and repositories are set up by a person, never under a harness process (§57.2)")
+var errUrGitHostUnderHarness = errors.New("only a person sets up git hosts, SSH keys and repositories, not a program that an agent started")
 
 // Whether the call's process has a harness process of its network's runs among its ancestors; true where the daemon
 // can't name the caller or its network. A test replaces it.

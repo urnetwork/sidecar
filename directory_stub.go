@@ -283,6 +283,19 @@ func directoryStubAccess(targetKind DirectoryTargetKind, role uint32) string {
 	return "unknown"
 }
 
+// Who filed a request, by name; "" for none known.
+func directoryStubFiledBy(filedBy uint32) string {
+	switch DirectoryFiledBy(filedBy) {
+	case DirectoryFiledByPerson:
+		return "person"
+	case DirectoryFiledByAgent:
+		return "agent"
+	case DirectoryFiledByTaggedSidecar:
+		return "tagged_sidecar"
+	}
+	return ""
+}
+
 // An outcome by name.
 func directoryStubOutcome(outcome uint32) string {
 	switch DirectoryOutcome(outcome) {
@@ -310,6 +323,7 @@ func DirectoryRequestStubOf(view *DirectoryRequestView, include bool) (*Director
 		Subject:            directoryStubId(request.GetSubject()),
 		SubjectIsMember:    request.GetSubjectIsMember(),
 		Access:             directoryStubAccess(view.TargetKind, request.GetRole()),
+		FiledBy:            directoryStubFiledBy(request.GetFiledBy()),
 		GrantExpiresMillis: request.GetGrantExpiresMillis(),
 		NotAfterMillis:     request.GetNotAfterMillis(),
 		Tainted:            request.GetTainted(),
@@ -324,14 +338,6 @@ func DirectoryRequestStubOf(view *DirectoryRequestView, include bool) (*Director
 	default:
 		stub.TargetKind = "socket"
 		stub.Target, _ = DirectoryNoticeTarget(request.GetTarget())
-	}
-	switch DirectoryFiledBy(request.GetFiledBy()) {
-	case DirectoryFiledByPerson:
-		stub.FiledBy = "person"
-	case DirectoryFiledByAgent:
-		stub.FiledBy = "agent"
-	case DirectoryFiledByTaggedSidecar:
-		stub.FiledBy = "tagged_sidecar"
 	}
 	switch protocol.ApprovalChannel(request.GetEndorsementChannel()) {
 	case protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE:

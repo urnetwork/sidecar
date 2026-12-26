@@ -63,7 +63,7 @@ const (
 func init() {
 	registerUrCommand(&urCommand{
 		name:    "approve",
-		usage:   "  ur approve [<approval_id>] [--deny | --revoke] [--uses=<n>] [--events=<n,...>]\n  ur approve cancel <approval_id>\n  ur approve device <sidecar_id>\n  ur approve browser <sidecar_id> [--member-device] [--network=<network>]\n  ur approve burner <sidecar_id> <mailbox_repo_id> --for=<duration> [--network=<network>]",
+		usage:   "  ur approve [<approval_id>] [--deny | --revoke] [--uses=<n>] [--events=<n,...>]\n  ur approve cancel <approval_id>\n  ur approve device <sidecar_id>\n  ur approve login <code> [--network=<name>]\n  ur approve browser <sidecar_id> [--member-device] [--network=<network>]\n  ur approve burner <sidecar_id> <mailbox_repo_id> --for=<duration> [--network=<network>]",
 		summary: "list what waits for this device's decision, or decide one on the terminal",
 		run:     runUrApprove,
 	})
@@ -457,6 +457,9 @@ func runUrApprove(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	if urOptionBool(options, "device") {
 		return runUrApproveDevice(ctx, cli, options)
 	}
+	if urOptionBool(options, "login") {
+		return runUrApproveLogin(ctx, cli, options)
+	}
 	approvalIdText, _ := options.String("<approval_id>")
 	if proposalId, err := hex.DecodeString(approvalIdText); err == nil && len(proposalId) == sha256.Size {
 		// §7.9's proposal_id, never an approval id's form
@@ -637,6 +640,7 @@ func decideUrApproval(ctx context.Context, cli *urCli, item *urApprovalItem, dec
 			fmt.Fprintln(tty, urDeviceRevokeItemLine(planItem))
 		}
 		urPrintVoidedBindingNote(tty, revokePlan.Items)
+		urPrintRevokeLoses(tty, revokePlan.Loses, urRevokeLosesAlarm)
 		if 1 < revokePlan.Signatures {
 			fmt.Fprintf(tty, "  it takes %d admins: this signs the proposal and suspends the device at once\n", revokePlan.Signatures)
 		}
@@ -659,7 +663,11 @@ func decideUrApproval(ctx context.Context, cli *urCli, item *urApprovalItem, dec
 		fmt.Fprintf(tty, "  it takes %d admins, %d signed so far\n", item.SignaturesNeeded, item.SignatureCount)
 	}
 	tty.Close()
-	confirmed, err := confirmOnTty(cli, decision+" it?")
+	question := decision + " it?"
+	if revokePlan != nil && revokePlan.Loses != nil {
+		question = "revoke it, and never open these files again?"
+	}
+	confirmed, err := confirmOnTty(cli, question)
 	if err != nil {
 		return err
 	}
@@ -677,9 +685,18 @@ func decideUrApproval(ctx context.Context, cli *urCli, item *urApprovalItem, dec
 			cli.printf("authority_pending: revoked once another admin's device runs\n  ur approve %s\n", proposalId)
 		}
 		if reply.Pending {
-			cli.printf("signed: the network's answer was lost, so the same statements are sent again until they land\n")
+			cli.printf("signed, but the network hasn't confirmed it yet: this computer sends it again by itself until it has\n")
 		}
 		return nil
+	}
+	if revokePlan != nil && revokePlan.Loses != nil {
+		// the alarm's own answer signs no plan that loses files: this is the one that was shown, and it decides the alarm
+		reply := &sidecar.DaemonDevicesRevokeReply{}
+		params := &sidecar.DaemonDevicesRevokeParams{Network: item.network, PlanId: revokePlan.PlanId, Loses: revokePlan.Loses.Digest}
+		if err := cli.callDaemonPresence(ctx, sidecar.DaemonMethodDevicesRevoke, params, reply); err != nil {
+			return err
+		}
+		return urPrintDeviceRevoked(cli, revokePlan, reply)
 	}
 	if err := cli.callDaemonPresence(ctx, urMethodApprovalsDecide, &urDecideParams{Network: item.network, ApprovalId: item.ApprovalId, Decision: decision}, nil); err != nil {
 		return err
@@ -734,6 +751,7 @@ func runUrApproveProposal(ctx context.Context, cli *urCli, proposalIdText string
 		fmt.Fprintln(tty, urDeviceRevokeItemLine(item))
 	}
 	urPrintVoidedBindingNote(tty, proposal.Items)
+	urPrintRevokeLoses(tty, proposal.Loses, urRevokeLosesProposed)
 	fmt.Fprintf(tty, "  proposed at entry %d, signed so far by %s\n", proposal.ProposedAt, strings.Join(proposal.Signers, ", "))
 	if proposal.Suspended {
 		fmt.Fprintln(tty, "  the device is suspended while the proposal waits")
@@ -743,7 +761,11 @@ func runUrApproveProposal(ctx context.Context, cli *urCli, proposalIdText string
 		fmt.Fprintln(tty, "  the authenticator then asks for biometry, a passcode or a touch")
 	}
 	tty.Close()
-	confirmed, err := confirmOnTty(cli, "Approve the revocation?")
+	question := "Approve the revocation?"
+	if proposal.Loses != nil {
+		question, params.Loses = "Approve the revocation, and never open these files again?", proposal.Loses.Digest
+	}
+	confirmed, err := confirmOnTty(cli, question)
 	if err != nil {
 		return err
 	}
@@ -761,7 +783,7 @@ func runUrApproveProposal(ctx context.Context, cli *urCli, proposalIdText string
 	case reply.Unknown:
 		return errors.New("the proposal closed or expired before this device signed")
 	case reply.Pending:
-		cli.printf("signed: the network's answer was lost, so the same statement is sent again until it lands\n")
+		cli.printf("signed, but the network hasn't confirmed it yet: this computer sends it again by itself until it has\n")
 	default:
 		cli.printf("proposal %s: approved at entry %d\n", proposalIdText, reply.Position)
 	}

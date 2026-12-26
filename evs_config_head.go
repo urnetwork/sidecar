@@ -143,6 +143,8 @@ type evsConfigHeadPath struct {
 	push          *protocol.EvsPush
 	commitVersion uint64
 	tokenPath     EvsTokenPath
+	// the authorization positions of the last two pushes that wrote the file, the newest last (configHeadFile.pushedAt)
+	pushedAt []uint64
 	// the standing version as kept on disk once read, nil before (owner decision 815)
 	file *configHeadFile
 }
@@ -690,17 +692,13 @@ func (self *EvsConfigHeadReader) readPayloads(ctx context.Context, head *EvsVeri
 		if record == nil {
 			return nil, fmt.Errorf("%w: the push record at version %d, which evs did not serve", ErrEvsObjectMissing, statement.Version)
 		}
-		// the batch record as its place holds it: its header, then the push's statement and payload
-		batchRecord, err := ParseEvsBatchRecord(record)
-		if err != nil || batchRecord.Type != protocol.EvsBatchRecordType_EVS_BATCH_PUSH {
-			return nil, fmt.Errorf("%w: a push record that is not one push's", ErrEvsEntryRefused)
+		// the batch record as its place holds it: its header, then the push's statement and payload, as the push left it
+		// or as a move or a restore carried it in, with no slot body (QD-806)
+		batchRecord, tail, err := repo.parseReadBatchRecord(record)
+		if err != nil {
+			return nil, fmt.Errorf("%w: a push record that does not parse", ErrEvsEntryRefused)
 		}
-		statementBytes, payloadBytes, err := ParseEvsPushRecordBody(batchRecord.Body)
-		if err != nil || !bytes.Equal(statementBytes, statement.Statement.Bytes) {
-			return nil, fmt.Errorf("%w: a push record of another statement", ErrEvsEntryRefused)
-		}
-		// as evs keeps it, with no slot body (QD-806)
-		payload, err := EvsCheckRecordPayload(statement.Statement, payloadBytes)
+		payload, err := repo.checkReadPushPayload(statement.Statement, batchRecord, tail, false)
 		if err != nil {
 			return nil, err
 		}
@@ -843,6 +841,7 @@ func (self *evsConfigHeadReplay) apply(ctx context.Context, keys *evsReadKeys, s
 			}
 			path.entry, path.entryBytes = entry, change.EntryVersion
 			path.push, path.commitVersion = push, statement.Version
+			path.pushedAt = append(slices.Clone(path.pushedAt[max(len(path.pushedAt)-1, 0):]), push.GetAuth().GetVersion())
 			path.tokenPath = slices.Clone(change.TokenPath)
 			path.file = nil
 		default:
@@ -905,6 +904,8 @@ func (self *EvsConfigHeadReader) readFiles(ctx context.Context, head *EvsVerifie
 			if err != nil {
 				return nil, err
 			}
+			// the file is this version's alone, and nothing holds it yet
+			file.pushedAt = path.pushedAt
 			// the version is its blob's now: its entry, which carries a file of up to EvsInlineMaxByteCount sealed
 			// inline, and its push's payload it slices are let go (owner decision 815)
 			path.file = file

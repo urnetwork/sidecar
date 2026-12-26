@@ -71,7 +71,7 @@ func newTestMailBurnerReplyWorld(t *testing.T) (*mailClientTestWorld, *testMailB
 	if err != nil {
 		t.Fatal(err)
 	}
-	info, err := config.CreateBurnerRecord(ctx, &MailCreateBurnerArgs{Alias: "shop", MailboxRepoId: mailboxId})
+	info, err := config.CreateBurnerRecord(ctx, &MailCreateBurnerArgs{Alias: "shop", Site: "shop.example", MailboxRepoId: mailboxId})
 	if err != nil {
 		t.Fatal(err)
 	}

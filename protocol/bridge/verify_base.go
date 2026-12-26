@@ -79,5 +79,33 @@ func VerifyBaseKeylessDigest(entry *AuthEntry, signerPublicKey []byte, rowsSha25
 			return nil, fmt.Errorf("%w: folded_through %d below the previous base's %d", ErrBaseRefused, header.GetFoldedThrough(), previous.GetFoldedThrough())
 		}
 	}
+	if err := checkShareRenewal(header, previous); err != nil {
+		return nil, err
+	}
 	return header, nil
+}
+
+// A base that says it renews a share's signer (ProjectionHeader.share_renewal) keeps the fold and the rows of the base
+// before it to the byte and shrinks no repo's holders, so whoever opens no head, api, the gates and a keyless device,
+// sees that no rule, member or device moved with it. A reader that starts at such a base knows none before it.
+func checkShareRenewal(header *ProjectionHeader, previous *ProjectionHeader) error {
+	renewal := header.GetShareRenewal()
+	if renewal == nil {
+		return nil
+	}
+	switch {
+	case len(renewal.GetShareId()) != 16 || len(renewal.GetReplacedFileSha256()) != sha256.Size || 0 < len(renewal.ProtoReflect().GetUnknown()):
+		return fmt.Errorf("%w: a share renewal out of form", ErrBaseRefused)
+	case len(header.GetShrunkRepoIds()) != 0:
+		return fmt.Errorf("%w: a share renewal that shrinks a repo's holders", ErrBaseRefused)
+	case previous == nil:
+		return nil
+	case header.GetConfigVersion() == previous.GetConfigVersion():
+		return fmt.Errorf("%w: a share renewal with no new head", ErrBaseRefused)
+	case header.GetFoldedThrough() != previous.GetFoldedThrough():
+		return fmt.Errorf("%w: a share renewal that folds through %d, the previous base through %d", ErrBaseRefused, header.GetFoldedThrough(), previous.GetFoldedThrough())
+	case !bytes.Equal(header.GetRowsSha256(), previous.GetRowsSha256()) || header.GetRowsByteCount() != previous.GetRowsByteCount():
+		return fmt.Errorf("%w: a share renewal that changes the rows", ErrBaseRefused)
+	}
+	return nil
 }

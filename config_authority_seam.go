@@ -23,6 +23,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -123,6 +124,7 @@ var (
 
 	_ SidecarAuthorityRecoveryRule = (*ConfigAuthority)(nil)
 	_ SidecarAuthorityCascadeBy    = (*ConfigAuthority)(nil)
+	_ SidecarAuthorityMerges       = (*ConfigAuthority)(nil)
 )
 
 // The authority over this client's verified state, which a host installs with Sidecar.InstallAuthority.
@@ -311,6 +313,31 @@ func (self *ConfigAuthority) CascadeBy(signerIds []Id, targetId Id, sinceN uint6
 		return nil, err
 	}
 	return plan.Items(), nil
+}
+
+// See SidecarAuthorityMerges.
+func (self *ConfigAuthority) HostedStoreMerges() []ConfigHostedMerge {
+	state := self.client.State()
+	if state == nil {
+		return nil
+	}
+	return state.HostedStoreMerges()
+}
+
+// See SidecarAuthorityMerges.
+func (self *ConfigAuthority) RepoStands(repoId Id) (protocol.RepoKind, bool) {
+	state := self.client.State()
+	if state == nil {
+		return protocol.RepoKind_REPO_KIND_UNSPECIFIED, false
+	}
+	acl, err := state.Acl()
+	if err != nil {
+		// counted, by no kind of its own, rather than left out
+		return protocol.RepoKind_REPO_KIND_UNSPECIFIED, true
+	}
+	row := acl.Repo(repoId)
+	deletion := row.GetDeletion()
+	return row.GetKind(), row != nil && (deletion == nil || deletion.GetRestoredAt() != 0)
 }
 
 // The first retained entry timed at or after lostAt, and its time; false when none is.
