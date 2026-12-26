@@ -6,3 +6,16 @@ package sidecar
 func (self *Sidecar) signedActFacts(statements []*sidecarActStatement) []*ApprovalLine {
 	return nil
 }
+
+func (self *ApprovalRender) keyedFacts() []*ApprovalLine {
+	return nil
+}
+
+// No page runs on them either.
+func (self *Sidecar) asksInBrowser() bool {
+	return false
+}
+
+func (self *Sidecar) saysFilesLost(statements []*sidecarActStatement) bool {
+	return false
+}

@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -118,9 +119,28 @@ func TestAnAdminLetsAMembersEnclaveInWhereMembersMayNot(t *testing.T) {
 		t.Errorf("an agent's: %v", err)
 	}
 	// a browser asks for the person's own key, whatever the log asks
-	world.running.SetHarnessSavePresence(func(ctx context.Context, step *sidecar.HarnessSaveStep) sidecar.SidecarPresenceCheck { return nil })
+	said, until := "", int64(0)
+	world.running.SetHarnessSavePresence(func(ctx context.Context, step *sidecar.HarnessSaveStep) sidecar.SidecarPresenceCheck {
+		said = testSaveFactsText(step.Facts)
+		for _, line := range step.Facts {
+			if line.Id == sidecar.ApprovalLineUntil {
+				until = line.Values[0].Number
+			}
+		}
+		return nil
+	})
 	if err := sign(&sidecar.DaemonTeamChangeSignParams{ProposalId: proposalId, Addresses: addresses, Digest: shown.Digest}); !errors.Is(err, sidecar.ErrSidecarActPresence) {
 		t.Errorf("without the person's key: %v", err)
+	}
+	// and says whose machine it is, which one, until when and what it can do
+	for _, text := range []string{"act=enclave_admitted", "device=" + machine.SidecarId.String(), "address=sam@team.example", "member=" + world.sam.String(),
+		"tag=" + enclaveTagId.String(), "identity_key=" + hex.EncodeToString(identityKeySha256[:]), "details=enclave_reach"} {
+		if !strings.Contains(said, text) {
+			t.Errorf("the sheet doesn't say %q: %q", text, said)
+		}
+	}
+	if until != notAfter {
+		t.Errorf("the sheet says until %d, not %d", until, notAfter)
 	}
 	world.running.SetHarnessSavePresence(nil)
 	network.Sync()
