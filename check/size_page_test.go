@@ -20,6 +20,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -127,8 +128,14 @@ type sidecarPageSize struct {
 	unpacked []byte
 }
 
-// Whether the program has a function whose name begins so. Go's table of names ends each with a zero.
+// Whether the program has a function whose name begins so, start being development's spelling: a release's names have its
+// /vN element behind the module's path. Go's table of names ends each with a zero.
 func (self *sidecarPageSize) hasFunction(start string) bool {
+	for _, modulePath := range []string{sidecarBasePath + "/smtpproof", sidecarBasePath} {
+		if rest, ok := strings.CutPrefix(start, modulePath); ok {
+			return regexp.MustCompile(`\x00` + regexp.QuoteMeta(modulePath) + `(?:/v[0-9]+)?` + regexp.QuoteMeta(rest)).Match(self.unpacked)
+		}
+	}
 	return bytes.Contains(self.unpacked, []byte("\x00"+start))
 }
 
@@ -392,6 +399,10 @@ func TestSizeFailsOnCodeOfAnotherProgramInTheMain(t *testing.T) {
 		}
 		wantFindings(t, sidecarPageOwnFunctionFindings(program, main), wants...)
 	}
+	released := &sidecarPageSize{unpacked: []byte("\x00" + sidecarBasePath + releaseSuffix + "/storageengines.New\x00" +
+		sidecarBasePath + "/smtpproof" + releaseSuffix + ".ProveEncodedPart\x00")}
+	wantFindings(t, settings.sidecarPageSlipFindings(released), "/storageengines., which sidecar-store.wasm is there for",
+		"/smtpproof.ProveEncodedPart, which sidecar-proof.wasm is there for")
 }
 
 // One segment past what a browser takes fails too, and the segments are counted in the module's own data section.
