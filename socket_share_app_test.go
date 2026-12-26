@@ -1,8 +1,9 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind && !windows && !sidecar_http && !ios_extension
 
 // File links in an app that is its own core (socket_share_app.go), on the share tests' network, store and clock: the
-// file belongs to its share from Add to its end, a restart serves the same link from a folder that moved, a failed Add
-// gives the file back, a link of another network is never dialed, and with no share nothing arms the clock.
+// share has a copy from Add to its end, while the file the person picked is never touched, whatever becomes of the
+// share; a restart serves the same link from a folder that moved, a link of another network is never dialed, and with no
+// share nothing arms the clock.
 
 package sidecar
 
@@ -41,6 +42,14 @@ func (self *testFileShares) open() {
 	self.shares = self.files.shares
 }
 
+// The file that was picked is as it was: nothing of a share moves, changes or deletes it.
+func (self *testFileShares) checkPicked(picked string, when string) {
+	self.t.Helper()
+	if content, err := os.ReadFile(picked); err != nil || !bytes.Equal(content, testShareContent) {
+		self.t.Errorf("the picked file is not as it was %s: %v", when, err)
+	}
+}
+
 func (self *testFileShares) add(name string, uses uint32) (*SidecarFileShare, string) {
 	self.t.Helper()
 	picked := self.file("picked-"+name, testShareContent)
@@ -66,13 +75,14 @@ func testAwaitPathGone(t *testing.T, path string) {
 	}
 }
 
-func TestFileShareOwnsItsFileUntilItEnds(t *testing.T) {
+func TestFileShareHasItsCopyUntilItEnds(t *testing.T) {
 	fixture := newTestFileShares(t)
 	share, picked := fixture.add("Report 2026.pdf", 1)
 	kept := filepath.Join(fixture.own, share.Token, "Report 2026.pdf")
-	if !testPathGone(picked) || testPathGone(kept) {
-		t.Fatal("the picked file is not the share's own")
+	if testPathGone(kept) {
+		t.Fatal("the share has no copy")
 	}
+	fixture.checkPicked(picked, "once it is shared")
 	statuses, _, err := fixture.files.List()
 	if err != nil || len(statuses) != 1 || filepath.Base(statuses[0].Path) != "Report 2026.pdf" || statuses[0].RemainingCount != 1 || !statuses[0].Serving {
 		t.Fatalf("the list: %+v, %v", statuses, err)
@@ -102,11 +112,12 @@ func TestFileShareOwnsItsFileUntilItEnds(t *testing.T) {
 	}
 	// its only use is done, which ends it and deletes the file
 	testAwaitPathGone(t, filepath.Join(fixture.own, share.Token))
+	fixture.checkPicked(picked, "after the last use")
 }
 
-func TestFileShareRemoveDeletesItsFile(t *testing.T) {
+func TestFileShareRemoveDeletesItsCopy(t *testing.T) {
 	fixture := newTestFileShares(t)
-	share, _ := fixture.add("notes.txt", 0)
+	share, picked := fixture.add("notes.txt", 0)
 	if err := fixture.files.Remove(share.Token); err != nil {
 		t.Fatal(err)
 	}
@@ -116,17 +127,19 @@ func TestFileShareRemoveDeletesItsFile(t *testing.T) {
 	if err := fixture.files.Remove(share.Token); !errors.Is(err, ErrShareNone) {
 		t.Errorf("a second remove: %v", err)
 	}
+	fixture.checkPicked(picked, "after the link was ended")
 }
 
-func TestFileShareExpiryDeletesItsFile(t *testing.T) {
+func TestFileShareExpiryDeletesItsCopy(t *testing.T) {
 	fixture := newTestFileShares(t)
-	share, _ := fixture.add("notes.txt", 0)
+	share, picked := fixture.add("notes.txt", 0)
 	fixture.clock.advance(time.Hour)
 	testAwaitPathGone(t, filepath.Join(fixture.own, share.Token))
+	fixture.checkPicked(picked, "after the expiry")
 }
 
-// The app is closed and opened again, its folder at another path, as an iPhone's is after an update. A file that no
-// record names goes: what was being shared as the app was killed is one.
+// The app is closed and opened again, its folder at another path, as an iPhone's is after an update. A copy that no
+// record names goes: what was being copied as the app was killed is one.
 func TestFileShareServesAgainFromAFolderThatMoved(t *testing.T) {
 	fixture := newTestFileShares(t)
 	share, _ := fixture.add("photo.jpg", 2)
@@ -148,7 +161,7 @@ func TestFileShareServesAgainFromAFolderThatMoved(t *testing.T) {
 		t.Fatal("the records don't read")
 	}
 	if !testPathGone(filepath.Join(moved, leftToken)) {
-		t.Error("a file with no record stays")
+		t.Error("a copy with no record stays")
 	}
 	link, err := ParseShareLink(share.Link)
 	if err != nil {
@@ -159,7 +172,8 @@ func TestFileShareServesAgainFromAFolderThatMoved(t *testing.T) {
 	}
 }
 
-func TestFileShareFailedAddGivesTheFileBack(t *testing.T) {
+// Whatever ends an add before its link is there, the picked file stays as it was and no copy stays.
+func TestFileShareFailedAddLeavesThePickedFile(t *testing.T) {
 	fixture := newTestFileShares(t)
 	picked := fixture.file("picked", testShareContent)
 	func() {
@@ -170,18 +184,97 @@ func TestFileShareFailedAddGivesTheFileBack(t *testing.T) {
 	if _, err := fixture.files.Add(context.Background(), &SidecarFileShareArgs{Path: picked, Name: "a.txt", Uses: 1}); !errors.Is(err, ErrSocketUnavailable) {
 		t.Fatalf("an add with no sockets: %v", err)
 	}
+	fixture.checkPicked(picked, "after an add with no sockets")
 	if _, err := fixture.files.Add(context.Background(), &SidecarFileShareArgs{Path: picked, Uses: 1, Expires: 31 * 24 * time.Hour}); !errors.Is(err, ErrShareExpiresTooLong) {
 		t.Errorf("31 days: %v", err)
 	}
-	if content, err := os.ReadFile(picked); err != nil || !bytes.Equal(content, testShareContent) {
-		t.Errorf("the file did not come back: %v", err)
+	fixture.checkPicked(picked, "after an add for 31 days")
+	ended, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := fixture.files.Add(ended, &SidecarFileShareArgs{Path: picked, Uses: 1}); !errors.Is(err, context.Canceled) {
+		t.Errorf("an add that was given up: %v", err)
 	}
+	fixture.checkPicked(picked, "after an add that was given up")
 	if entries, _ := os.ReadDir(fixture.own); len(entries) != 0 {
-		t.Errorf("%d files stay in the shares' folder", len(entries))
+		t.Errorf("%d copies stay in the shares' folder", len(entries))
 	}
 	if _, err := fixture.files.Add(context.Background(), &SidecarFileShareArgs{Path: fixture.directory, Uses: 1}); !errors.Is(err, ErrShareNotFile) {
 		t.Errorf("a folder: %v", err)
 	}
+}
+
+// The app is killed as it copies: its share has half a copy and no record. The next run deletes that half, and the
+// person's own file stays.
+func TestFileShareKilledInTheCopyLeavesThePickedFile(t *testing.T) {
+	fixture := newTestFileShares(t)
+	picked := fixture.file("picked", testShareContent)
+	token, secret := NewShareCredentials()
+	clear(secret)
+	half, _, _, err := fixture.shares.copyOwnFile(context.Background(), token, picked, "a.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(half, int64(len(testShareContent)/2)); err != nil {
+		t.Fatal(err)
+	}
+	fixture.shares.stop()
+	fixture.open()
+	if !fixture.shares.load() {
+		t.Fatal("the records don't read")
+	}
+	if !testPathGone(filepath.Dir(half)) {
+		t.Error("half a copy stays")
+	}
+	fixture.checkPicked(picked, "after the kill")
+}
+
+// A sign-out in the middle of a copy: Close ends it and waits, so that what is erased next stays erased.
+func TestFileShareCloseEndsACopyThatIsMade(t *testing.T) {
+	fixture := newTestFileShares(t)
+	picked := fixture.file("picked", testShareContent)
+	fixture.files.Close()
+	if err := os.RemoveAll(fixture.own); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.files.Add(context.Background(), &SidecarFileShareArgs{Path: picked, Uses: 1}); !errors.Is(err, ErrSocketUnavailable) {
+		t.Errorf("an add after the close: %v", err)
+	}
+	if !testPathGone(fixture.own) {
+		t.Error("an add after the close made the folder again")
+	}
+	fixture.checkPicked(picked, "after the close")
+
+	fixture.open()
+	entered, leave := make(chan struct{}), make(chan struct{})
+	fixture.files.shares.copying = func() {
+		close(entered)
+		<-leave
+	}
+	added := make(chan error, 1)
+	go func() {
+		_, err := fixture.files.Add(context.Background(), &SidecarFileShareArgs{Path: picked, Uses: 1})
+		added <- err
+	}()
+	testSocketAwait(t, entered, "the copy to begin")
+	closed := make(chan struct{})
+	go func() {
+		defer close(closed)
+		fixture.files.Close()
+	}()
+	select {
+	case <-closed:
+		t.Error("the close did not wait for the copy")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(leave)
+	testSocketAwait(t, closed, "the close")
+	if err := <-added; !errors.Is(err, context.Canceled) {
+		t.Errorf("the add that was cut off: %v", err)
+	}
+	if entries, _ := os.ReadDir(fixture.own); len(entries) != 0 {
+		t.Errorf("%d copies stay after the close", len(entries))
+	}
+	fixture.checkPicked(picked, "after a copy that was cut off")
 }
 
 // §6.4: a link reaches the sharer's own network alone, so another's is refused here and dials nobody.

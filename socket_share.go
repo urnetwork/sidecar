@@ -464,8 +464,10 @@ type socketShares struct {
 	// An app's alone (socket_share_app.go): the folder of the files its shares own, each at <token>/<name>, gone with
 	// its share; "" for a daemon, whose shares serve a file where it lies. Never changed.
 	ownDirectory string
-	// tokens whose file is on its way into ownDirectory, before any record names it, by stateLock
+	// tokens whose file is being copied into ownDirectory, before any record names it, by stateLock
 	takingTokens map[string]bool
+	// a test's stop at the begin of a copy; nil otherwise
+	copying func()
 	// told once a share is added, so that shares with nothing to serve wait for one and ask no clock meanwhile; nil
 	// for a daemon, which looks every ResumeInterval
 	added chan struct{}
