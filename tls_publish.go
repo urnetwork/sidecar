@@ -248,6 +248,8 @@ type tlsPublish struct {
 	alpn []string
 	// 16 random bytes naming this one live publication, which a re-file's action carries (publish_generation; QD-1867)
 	generation []byte
+	// the program that the first request of each re-file named (refileSaid)
+	refileServices map[tlsRefileActionKey]string
 }
 
 // What a publish's action is kept by (GrantActionKeeper): the name, audience, app mode and sign-in fields its action

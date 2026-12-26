@@ -3,7 +3,7 @@
 // A person gives a port of another computer of theirs a public name, lists those names, ends one, and changes who may
 // open one (DESIGN.md, 13.10): over the management link they open to it, that computer answers what its own daemon
 // answers there. It asks for the approval itself, and the approval is the one it always was. An agent, a program and
-// another member have no part in it.
+// another member have no part in it, nor has a link to an enclave, which publishes nothing, or one with a login.
 package sidecar
 
 import (
@@ -21,7 +21,7 @@ var ErrHarnessNamesOutdated = errors.New("the other device needs an update befor
 
 // Asks the other device once. A call isn't sent again, whatever becomes of its answer.
 func (self *HarnessRemoteSession) Names(ctx context.Context, call *HarnessNamesCall) (*HarnessNamesReply, error) {
-	if self == nil || self.codec.Mode() != HarnessRpcModeManage || !harnessSponsorPerson(self.codec.link) || call == nil || call.Method == "" {
+	if self == nil || self.codec.Mode() != HarnessRpcModeManage || !harnessDeviceManagement(self.codec.link) || call == nil || call.Method == "" {
 		return nil, ErrHarnessRpcRefused
 	}
 	if _, run := HarnessCallFromContext(ctx); run || SidecarProgramCalls(ctx) {

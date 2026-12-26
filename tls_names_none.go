@@ -13,6 +13,10 @@ func newTlsNames(ctx context.Context, publisher *tlsPublisher, args *TlsComponen
 
 func (self *tlsNames) close() {}
 
+func (self *tlsNames) asking(ctx context.Context, settings *TlsRefileSettings) (*TlsRefileSettings, error) {
+	return settings, nil
+}
+
 // What answers the person's other devices for the public names of this one's ports: nothing.
 func (self *Sidecar) harnessNamesHandler() HarnessNamesHandler {
 	return nil

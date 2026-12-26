@@ -423,6 +423,7 @@ func daemonTlsMethods(signIn func(call *DaemonCall) tlsSignInBackend) []*DaemonM
 				}
 				result, err := call.Sidecar.RefileTls(ctx, &TlsRefileSettings{
 					Host: host, Port: port, Audience: params.Audience, VisitorPays: params.VisitorPays, OpenRoutes: params.OpenRoutes,
+					linked: call.linked,
 				})
 				pending := &ApprovalPendingError{}
 				if errors.As(err, &pending) {

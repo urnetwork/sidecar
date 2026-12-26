@@ -13,7 +13,7 @@ func (self *HarnessRpcServer) serveNames(ctx context.Context, codec *HarnessRpcC
 	refuse := func() error {
 		return codec.WriteResponse(NewHarnessRpcFailure(cmd.Id, cmd.Type, harnessRpcManageRefusal))
 	}
-	allowed := func() bool { return harnessSponsorPerson(codec.link) && self.mayListAgents(ctx, codec.link, peer) }
+	allowed := func() bool { return harnessDeviceManagement(codec.link) && self.mayListAgents(ctx, codec.link, peer) }
 	if harnessOriginCheck(cmd.Origin) != nil || cmd.Origin.Kind != HarnessOriginPerson || !allowed() {
 		return refuse()
 	}
