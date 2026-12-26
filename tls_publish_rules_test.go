@@ -334,6 +334,37 @@ func TestTlsPublishRulesSaveWaitsForItsCompile(t *testing.T) {
 	}
 }
 
+// That wait goes over the policies as this device installs them, one after another, and ends with its time where none
+// holds what was saved.
+func TestTlsPublishRulesWaitOverTheInstalledPolicies(t *testing.T) {
+	clock := newTestEnvelopeClock()
+	clock.firesWaits = true
+	policies := NewMonitorValue[*AclLocalPolicy](nil)
+	settings := DefaultSidecarSettings()
+	sidecar := &Sidecar{clock: clock, settings: settings}
+	sidecar.configFollower.Store(&SidecarConfigFollower{
+		state: NewMonitorValue(SidecarConfigFollowerStanding), aclFollower: &AclFollower{localInstalled: policies},
+	})
+	saved, seen := &AclLocalPolicy{}, []*AclLocalPolicy{}
+	(&sidecarTlsSignInBackend{sidecar: sidecar}).awaitLocal(t.Context(), func(local *AclLocalPolicy) bool {
+		seen = append(seen, local)
+		// the next is installed while this one is read
+		if len(seen) == 1 {
+			policies.Set(&AclLocalPolicy{})
+		} else if len(seen) == 2 {
+			policies.Set(saved)
+		}
+		return local == saved
+	})
+	if len(seen) != 3 || seen[2] != saved {
+		t.Fatalf("the save answered after %d policies", len(seen))
+	}
+	(&sidecarTlsSignInBackend{sidecar: sidecar}).awaitLocal(t.Context(), func(local *AclLocalPolicy) bool {
+		clock.Advance(settings.Tls.RulesCompileTimeout)
+		return false
+	})
+}
+
 // A device that is no config writer saves nothing and answers not_config_writer with no error; any other failure of
 // the save is the caller's error.
 func TestTlsPublishRulesOnANonWriter(t *testing.T) {

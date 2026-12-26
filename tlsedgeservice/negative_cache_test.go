@@ -117,6 +117,19 @@ func TestTlsNegativeCacheAsksAgainForANameThatAnsweredLately(t *testing.T) {
 	}
 }
 
+// The no_listener of a name that answered lately is not kept at all, so in a full cache it takes no refusal's place.
+func TestTlsNegativeCacheKeepsNoEntryOfANameThatAnsweredLately(t *testing.T) {
+	cache := newTlsNegativeCache(30*time.Second, 1, time.Minute, newTestManualClock())
+	cache.Add("tls/443/closed", 443, nil, TlsNegativeDenied)
+	cache.Answered("tls/443/room", 443)
+	if evicted := cache.Add("tls/443/room", 443, nil, TlsNegativeNoListener); evicted != 0 || cache.Count() != 1 {
+		t.Errorf("a room that answered lately evicted %d of %d", evicted, cache.Count())
+	}
+	if reason, ok := cache.Lookup("tls/443/closed", 443, nil); !ok || reason != TlsNegativeDenied {
+		t.Errorf("the refusal it met there: %q, %v", reason, ok)
+	}
+}
+
 // What answered is remembered within the cache's own bound, the newest names first.
 func TestTlsNegativeCacheRemembersABoundedCountOfAnswers(t *testing.T) {
 	cache := newTlsNegativeCache(30*time.Second, 64, time.Minute, newTestManualClock())

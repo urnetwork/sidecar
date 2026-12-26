@@ -827,6 +827,45 @@ func TestSidecarTlsPublishBackendRefusesWithoutItsParts(t *testing.T) {
 	}
 }
 
+// A publish's front writes its visitors' receipts into the record of the component it runs under, as an app listener's
+// does, and one whose record does not open is refused before it registers: who visited is what a person's record owes.
+func TestSidecarTlsPublishFrontHasTheComponentsRecord(t *testing.T) {
+	fixture := newTlsCertFixture(t)
+	component, _ := newTlsListenTestComponent(t, fixture, &testTlsListenRegistrations{edgeNetworkId: NewId()})
+	sidecar := newTlsListenTestSidecar(t, newTlsTestClock())
+	sockets := newTestListenFixtureIn(t, testNetworkId)
+	// a tls/ listen asks for its grant, which a fixture with no engine cannot file
+	sockets.component.listenAction = func(ctx context.Context, generation *socketGeneration, name string, settings *SocketListenSettings) (*SidecarAction, error) {
+		return &SidecarAction{Kind: SidecarActionListen, Canonical: []byte(name), Risk: SidecarRiskNormal}, nil
+	}
+	leg := sidecar.leg.(*sidecarConnectLeg)
+	leg.components = append(leg.components, sockets.component, component)
+	backend := &sidecarTlsPublishBackend{sidecar: sidecar}
+	target := &TlsFrontTarget{
+		Name:         tlsFrontTestName,
+		ServerNames:  []string{tlsFrontTestServerName},
+		AppMode:      "http",
+		LocalAddress: "127.0.0.1:8080",
+	}
+	settings := TlsFrontListenSettings(target, true)
+
+	component.record = func() (RecordWriter, error) { return nil, ErrSidecarStoreLocked }
+	if _, err := backend.serve(t.Context(), target, settings); !errors.Is(err, ErrSidecarStoreLocked) || len(sockets.service.pages) != 0 {
+		t.Fatalf("a publish with no record to write to: %v, %d registrations", err, len(sockets.service.pages))
+	}
+
+	writer := newTlsReachTestWriter(t)
+	component.record = func() (RecordWriter, error) { return writer, nil }
+	endpoint, err := backend.serve(t.Context(), target, settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { endpoint.Close() })
+	if reach := endpoint.(*sidecarTlsPublishEndpoint).front.reach; reach == nil || reach.writer != RecordWriter(writer) {
+		t.Errorf("the publish's front writes its receipts through %+v", reach)
+	}
+}
+
 // A config whose follow never reaches the position asked, until its waiter's context ends.
 type tlsPublishStuckConfig struct {
 	waited int
