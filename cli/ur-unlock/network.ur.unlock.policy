@@ -88,6 +88,16 @@
     </defaults>
   </action>
 
+  <action id="network.ur.unlock.removed-delete">
+    <description>Delete what a removed device had deleted</description>
+    <message>URnetwork was asked to delete for good all the saved logins and the mail that the removed device $(device) had deleted. Unlock only if you asked for this just now.</message>
+    <defaults>
+      <allow_any>auth_self</allow_any>
+      <allow_inactive>auth_self</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
+
   <action id="network.ur.unlock.device-link">
     <description>Open agent sessions on another device</description>
     <message>ur was asked to open and control agent sessions on $(device). This lasts until the app closes, 12 hours at most. Unlock only if you asked for this just now.</message>

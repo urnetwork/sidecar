@@ -45,6 +45,9 @@ const (
 	// the same for a login whose address stays or is gone already.
 	PersonUnlockLoginEnd   PersonUnlockPurpose = "login_end"
 	PersonUnlockLoginTrash PersonUnlockPurpose = "login_trash"
+	// The logins and the mail that the removed device that the prompt names had deleted, deleted for good
+	// (mail_unchecked.go).
+	PersonUnlockRemovedDelete PersonUnlockPurpose = "removed_delete"
 	// A link to another device of the person, whose agent sessions the app then opens and controls. Whoever asks keeps
 	// the end that the prompt says.
 	PersonUnlockDeviceLink PersonUnlockPurpose = "device_link"
@@ -85,7 +88,8 @@ type PersonUnlockPrompt struct {
 	Purpose PersonUnlockPurpose
 	Site    string
 	Account string
-	// PersonUnlockDeviceLink's, PersonUnlockStorageMoveWithout's and PersonUnlockStorageMoveLeave's: the device's name, which
+	// PersonUnlockDeviceLink's, PersonUnlockRemovedDelete's, PersonUnlockStorageMoveWithout's and
+	// PersonUnlockStorageMoveLeave's: the device's name, which
 	// is another computer's text, and for the first the eight hexadecimal digits of its short id where another device of the
 	// person has that name, else empty.
 	Device        string
@@ -126,7 +130,7 @@ func (self *PersonUnlockPrompt) whole() bool {
 		return promptLine(self.Act) != "" && self.Code != ""
 	case self.Purpose == PersonUnlockRecoveryCode, self.Purpose == PersonUnlockNetworkStart, self.Purpose == PersonUnlockStorageMove:
 		return mailSecretLine(self.Network) != ""
-	case self.Purpose == PersonUnlockStorageMoveWithout:
+	case self.Purpose == PersonUnlockStorageMoveWithout, self.Purpose == PersonUnlockRemovedDelete:
 		return mailSecretLine(self.Device) != "" && self.DeviceShortId == ""
 	case self.Purpose == PersonUnlockStorageMoveLeave:
 		return mailSecretLine(self.Device) != "" && self.DeviceShortId == "" && 0 <= self.FolderCount && 0 <= self.ClosedCount && 0 < self.FolderCount+self.ClosedCount
@@ -238,6 +242,8 @@ func (self *PersonUnlockPrompt) Words() string {
 		return "set up Burner, Bot and Storage for the network " + self.network() + " on this computer, as its first device"
 	case PersonUnlockStorageMove:
 		return "move this computer's storage for the network " + self.network() + " to URnetwork, where the network's own devices can read it"
+	case PersonUnlockRemovedDelete:
+		return "delete for good all the saved logins and the mail that the removed device " + self.device() + " had deleted"
 	case PersonUnlockStorageMoveWithout:
 		return "go on without the device " + self.device() + " and remove it from your network. What only that device has is lost"
 	case PersonUnlockStorageMoveLeave:

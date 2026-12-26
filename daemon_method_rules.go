@@ -703,6 +703,8 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"mail.store.designate.begin":              methodAsksAncestry | methodConfirm,
 	"mail.store.designate.finish":             methodAsksAncestry | methodConfirm,
 	"mail.store.receiver":                     methodAsksAncestry,
+	"mail.unchecked":                          methodContent | methodAsksAncestry | methodConfirm,
+	"mail.unchecked.answer":                   methodContent | methodAsksAncestry | methodUnlock | methodConfirm,
 	"mail.unread":                             methodPlain,
 	"mail.unsubscribe":                        methodAsksAncestry | methodConfirm,
 	"mail.vault.get":                          methodContent | methodPersonOnly | methodConfirm,

@@ -124,6 +124,13 @@ func TestARecoveryCodesPromptNamesTheNetwork(t *testing.T) {
 	if want := `go on without the device "nas? now" and remove it from your network. What only that device has is lost`; without.Words() != want || !without.whole() {
 		t.Errorf("%q, whole %t", without.Words(), without.whole())
 	}
+	removed := &PersonUnlockPrompt{Purpose: PersonUnlockRemovedDelete, Device: "phone\" now"}
+	if want := `delete for good all the saved logins and the mail that the removed device "phone? now" had deleted`; removed.Words() != want || !removed.whole() {
+		t.Errorf("%q, whole %t", removed.Words(), removed.whole())
+	}
+	if (&PersonUnlockPrompt{Purpose: PersonUnlockRemovedDelete}).whole() {
+		t.Error("a deletion that names no device is one to answer")
+	}
 	leave := &PersonUnlockPrompt{Purpose: PersonUnlockStorageMoveLeave, Device: "nas\" now"}
 	if leave.whole() {
 		t.Error("a prompt that counts no folder is one to answer")
