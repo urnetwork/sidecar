@@ -13,6 +13,7 @@ import (
 	"math/rand/v2"
 	"mime/quotedprintable"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"testing/iotest"
@@ -324,6 +325,40 @@ func TestDeclaredValuesPassOnlyWithTheirRow(t *testing.T) {
 	// the failed declarations declared nothing
 	if findings := capture.Scan(); len(findings) != 1 {
 		t.Errorf("%v", findings)
+	}
+}
+
+// A declaration that names an item passes that item's hits alone: another item of its class, another form and another
+// class stay findings, and one that names nothing is refused.
+func TestDeclaredItemsPassAlone(t *testing.T) {
+	capture := NewPrivacyCapture()
+	key := bytes.Repeat([]byte("k1"), 16)
+	capture.AddSecret("K_mxc_day", key)
+	capture.Add(PrivacyClassRedis, "redis {vhk}mx:20260102", key)
+	if err := capture.DeclareWhere("mx-1", "K_mxc_day", PrivacyClassRedis, nil); err == nil {
+		t.Fatal("a declaration that names nothing was taken")
+	}
+	if findings := capture.Scan(); len(findings) != 1 {
+		t.Fatalf("undeclared, the scan found %v", findings)
+	}
+	if err := capture.DeclareWhere("mx-1", "K_mxc_day", PrivacyClassRedis, func(finding *PrivacyFinding) bool {
+		return finding.Source == "redis {vhk}mx:20260102" && finding.Form == "raw"
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if findings := capture.Scan(); len(findings) != 0 {
+		t.Fatalf("declared, the scan found %v", findings)
+	}
+	capture.Add(PrivacyClassRedis, "redis {vhk}mx:20260103", key)
+	capture.Add(PrivacyClassRedis, "redis {vhk}mx:20260102", []byte(hex.EncodeToString(key)))
+	capture.Add(PrivacyClassLog, "redis {vhk}mx:20260102", key)
+	found := []string{}
+	for _, finding := range capture.Scan() {
+		found = append(found, fmt.Sprintf("%s %s %s", finding.Class, finding.Source, finding.Form))
+	}
+	want := []string{"CC3/redis redis {vhk}mx:20260103 raw", "CC3/redis redis {vhk}mx:20260102 hex", "CC4/log redis {vhk}mx:20260102 raw"}
+	if !slices.Equal(found, want) {
+		t.Errorf("the scan found %v, want %v", found, want)
 	}
 }
 
