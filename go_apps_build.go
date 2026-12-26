@@ -657,7 +657,7 @@ func (self *GoApps) Run(ctx context.Context, key string, digest string, permissi
 		kept = append(kept, held)
 	}
 	if !review.Seen || 0 < len(kept) {
-		confirm := self.confirmPublish(key, record.File.Sha256, kept)
+		confirm := self.confirmPublish(key, record.Name, record.File.Sha256, kept)
 		if _, err := self.changeGrants(ctx, key, record.File.Sha256, func(grants *GoAppGrants) error {
 			if err := confirm(ctx); err != nil {
 				return err

@@ -86,8 +86,8 @@ type MailSettings struct {
 	TrashRetryInterval time.Duration
 	// Local report and approval bounds. Nil disables guided suggestions.
 	Guided *MailGuidedSettings
-	// How often it looks while the Sidecar holds nothing to bind yet: no evs component, or no verified state, which
-	// land without telling mail.
+	// How often it looks while the Sidecar holds nothing to bind yet, no evs component or no verified state, beside each
+	// time that the Sidecar tells of its config follower or replica (Sidecar.WatchMemberReplica).
 	UnboundCheckInterval time.Duration
 	// The most group repos whose hints the component watches at once (mail_component_group.go). Each watch is a
 	// subscription to its repo's refs, and evs lets a device subscribe to 500 repos (§20.4's evs_repos_per_client), so

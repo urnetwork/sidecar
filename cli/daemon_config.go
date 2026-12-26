@@ -280,10 +280,19 @@ func newUrBridgeBuild(args *urBridgeBuildArgs) urBridgeBuildFunction {
 			}
 			removeSsh = func() {}
 		}
+		removeOverlay, err := args.installServiceOverlay(running, network, wire.bridge.LocalZone)
+		if err != nil {
+			// connected services and calendar links then reach public hosts alone
+			if args.Log != nil {
+				args.Log.Warningf("[bridge]%s private names serve no connected service: %v", networkId, err)
+			}
+			removeOverlay = func() {}
+		}
 		// the network's listeners beside its bridge, unbound with it (cmd_listeners_wire.go)
 		unbindListeners := startUrListeners(args.listenersArgs(wire, network, running))
 		closeNetwork := network.close
 		network.close = func() {
+			removeOverlay()
 			removeSsh()
 			unbindListeners()
 			if closeNetwork != nil {

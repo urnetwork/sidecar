@@ -24,7 +24,8 @@
 // An access rule that a person adds from Bridge is asked for in the same way (owner decision 1165; listeners_rule_plan.go),
 // though no agent follows it. So are an address that a Go app may open and more money for its day (owner decision 1294;
 // go_apps_save.go), and each change of who may do what in a Team: a role, another admin's change, the rights of an own
-// role, turning own roles on, and the Team's deletion (owner decision 1316; identity_role_change.go, team_roles_on.go,
+// role, turning own roles on, a person's removal, an invite, and the Team's deletion (owner decision 1316;
+// identity_role_change.go, team_roles_on.go, config_member_remove_browser.go, identity_member_invite_browser.go,
 // identity_team_deletion.go). The network's log asks a countersignature for most of those, but only of a device that has
 // a presence key, and a browser without one would sign with nobody asked.
 //
@@ -71,8 +72,12 @@ const (
 	HarnessSaveAccessRule HarnessSave = "access_rule"
 	// Any other change of the network's policy: its rules, groups and own roles.
 	HarnessSaveAccessRules HarnessSave = "access_rules"
+	// A share with another network: what is given, taken, turned on or used.
+	HarnessSaveNetworkShare HarnessSave = "network_share"
 	// A change of who may do what in the Team, by its exact statements.
 	HarnessSaveTeamChange HarnessSave = "team_change"
+	// An invite into the Team, by its address, role and days (MakeMemberInvite).
+	HarnessSaveTeamInvite HarnessSave = "team_invite"
 	// The deletion of the whole Team (ConfirmTeamDeletion).
 	HarnessSaveTeamDelete HarnessSave = "team_delete"
 	// A Team's own roles, turned on for good.
@@ -119,6 +124,9 @@ type harnessSaving struct {
 	accepts string
 	content []byte
 	needed  func(read *MemberHarnessConfigRead) bool
+	// what the person confirms, line by line, made from the values that are written (harness_save_facts.go). A browser asks
+	// for no save without; set before confirm
+	facts []*ApprovalLine
 	// whether the person was shown what turns automatic approvals on, so that a browser may ask them for its proof
 	provesApprovals bool
 }
@@ -178,7 +186,7 @@ func (self *harnessSaveGate) confirm(ctx context.Context, vaultId Id) error {
 
 // Has a live presence key of this device's member confirm the save's bytes. ErrSidecarActPresence for everything else.
 func (self *Sidecar) checkHarnessSavePresence(ctx context.Context, vaultId Id, saving *harnessSaving) error {
-	_, err := self.askHarnessSavePresence(ctx, &HarnessSaveStep{Save: saving.save, Accepts: saving.accepts}, harnessSavePurpose,
+	_, err := self.askHarnessSavePresence(ctx, &HarnessSaveStep{Save: saving.save, Accepts: saving.accepts, Facts: saving.facts}, harnessSavePurpose,
 		func(nonce harnessSaveNonce, networkId, memberId, sidecarId Id) []byte {
 			return harnessSaveBody(nonce, networkId, memberId, vaultId, saving)
 		})
@@ -186,9 +194,13 @@ func (self *Sidecar) checkHarnessSavePresence(ctx context.Context, vaultId Id, s
 }
 
 // Asks the person for step: a live presence key of this device's member countersigns body under purpose, body over the
-// question's own bytes and the network, the member and this device. ErrSidecarActPresence for everything else.
+// question's own bytes and the network, the member and this device. ErrSidecarActPresence for everything else, and
+// ErrHarnessConfigRefused, with nobody asked, where nothing says what the save does.
 func (self *Sidecar) askHarnessSavePresence(ctx context.Context, step *HarnessSaveStep, purpose string,
 	body func(nonce harnessSaveNonce, networkId, memberId, sidecarId Id) []byte) (*bridge.WebAuthnEvidence, error) {
+	if err := checkHarnessSaveFacts(step.Save, step.Facts); err != nil {
+		return nil, err
+	}
 	saveCtx := ctx
 	ctx, cancel := context.WithCancel(saveCtx)
 	defer cancel()
@@ -206,7 +218,7 @@ func (self *Sidecar) askHarnessSavePresence(ctx context.Context, step *HarnessSa
 	stop := self.clock.AfterFunc(harnessSaveWait, cancel)
 	defer stop()
 	evidence, err := self.presenceCountersignature(purpose, bridge.SignedType_SIGNED_HUMAN_INPUT,
-		body(nonce, identity.NetworkId, own.MemberId, identity.SidecarId), check, approverPresenceKey(authority, identity, own))
+		body(nonce, identity.NetworkId, own.MemberId, identity.SidecarId), check, approverPresenceKey(authority, identity, own), step.Facts)
 	if err != nil {
 		return nil, err
 	}

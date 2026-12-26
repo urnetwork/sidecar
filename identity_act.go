@@ -96,7 +96,7 @@ var (
 	// An act with no statement, or one run twice.
 	ErrSidecarActState = errors.New("the act has no statement, or has run")
 	// The act signed and kept its statements, and a post's answer was lost or api was unavailable: they stay pending
-	// and go again with the same bytes (PostPendingStatements). The decision is made; nothing is to be signed again.
+	// and go again on their own with the same bytes (retryPendingStatements). The decision is made; nothing is to be signed again.
 	ErrSidecarActPending = errors.New("the statements are signed and pending: their post goes again")
 )
 
@@ -469,7 +469,7 @@ func (self *Sidecar) signPresenceCountersigned(
 	check SidecarPresenceCheck,
 	key func(keyId []byte) *bridge.KeyRow,
 ) (*bridge.Signed, error) {
-	countersignature, err := self.presenceCountersignature(purpose, signedType, body, check, key)
+	countersignature, err := self.presenceCountersignature(purpose, signedType, body, check, key, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -489,6 +489,7 @@ func (self *Sidecar) presenceCountersignature(
 	body []byte,
 	check SidecarPresenceCheck,
 	key func(keyId []byte) *bridge.KeyRow,
+	facts []*ApprovalLine,
 ) (*bridge.WebAuthnEvidence, error) {
 	identity := self.Identity()
 	if identity == nil {
@@ -502,7 +503,7 @@ func (self *Sidecar) presenceCountersignature(
 		return nil, err
 	}
 	asked := bridge.PresenceActBytes(identity.SidecarId.Bytes(), 1, root)
-	defer self.presenceSigns.note(asked, presenceActSignOf(purpose, signedType, body))()
+	defer self.presenceSigns.note(asked, func() []*ApprovalLine { return facts }, presenceActSignOf(purpose, signedType, body))()
 	evidence, err := check(asked)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrSidecarActPresence, err)
@@ -629,7 +630,7 @@ func (self *sidecarAct) sign(ctx context.Context, check SidecarPresenceCheck) ([
 			for _, statement := range self.statements {
 				signs = append(signs, presenceActSignOf(statement.purpose, statement.signedType, statement.body))
 			}
-			defer self.sidecar.presenceSigns.note(self.countersigned, signs...)()
+			defer self.sidecar.presenceSigns.note(self.countersigned, func() []*ApprovalLine { return self.sidecar.signedActFacts(self.statements) }, signs...)()
 			return check(bytes.Clone(self.countersigned))
 		}()
 		if err != nil {
@@ -718,6 +719,8 @@ func (self *sidecarAct) file(ctx context.Context, signedStatements []*sidecarPen
 			if errors.Is(err, ErrSidecarActRefused) {
 				return pins, err
 			}
+			// the person is told that it goes again, so it does, whether or not anybody asks
+			self.sidecar.retryPendingStatements()
 			return pins, fmt.Errorf("%w: %w", ErrSidecarActPending, err)
 		}
 		// nil for a stale revocation dropped unposted, its Worker holding a leaf again

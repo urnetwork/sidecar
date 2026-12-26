@@ -554,10 +554,11 @@ func (self *evsMirrorRun) servedAtEvs(ctx context.Context, drop *SidecarExecuted
 // the mirror replayed. ErrEvsDropInvalid for one that may not, ever, and ErrEvsDropUnproved for one not shown to.
 func (self *evsMirrorRun) checkDrop(ctx context.Context, drop *EvsMirrorDrop, walked *EvsVerifiedStatement, checkedDrop *EvsCheckedDrop) error {
 	verifier := self.mirror.client.verifier
-	if _, err := verifier.VerifyStatement(ctx, walked.Statement.Bytes, self.mirror.repoId, drop.RefId); err != nil {
+	statement, err := verifier.verifyAlone(ctx, walked.Statement.Bytes, self.mirror.repoId, drop.RefId, walked.Version)
+	if err != nil {
 		return err
 	}
-	err := evsDropSignerProved(verifier, walked.Statement, self.mirror.repoId)
+	err = evsDropSignerProved(verifier, statement, self.mirror.repoId)
 	switch {
 	case errors.Is(err, ErrEvsStatementRefused):
 		return fmt.Errorf("%w: its signer: %w", ErrEvsDropInvalid, err)

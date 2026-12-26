@@ -19,6 +19,8 @@ import (
 	"time"
 )
 
+var _ ProgramTemplateProvider = (*enclaveRoomHost)(nil)
+
 // What a template's room is made of.
 type templateRoomArgs struct {
 	device    *Sidecar

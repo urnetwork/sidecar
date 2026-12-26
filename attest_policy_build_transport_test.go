@@ -16,12 +16,13 @@ import (
 	"time"
 )
 
-// The pipeline's default signs transport and none of the lines that still wait for their readers, and a builder keeps
-// whichever value its settings give, the copy that fills in the devices' and the plan reader's settings included.
+// The pipeline's default signs every line and field that the first release reads, and no cloud endorsement, since none
+// of Google's own was ever read (lead's decision 1448). A builder keeps whichever value its settings give, the copy that
+// fills in the devices' and the plan reader's settings included.
 func TestPolicyBuildSettingsSignTeeTransport(t *testing.T) {
 	defaults := DefaultComputePolicyBuildSettings()
-	if !defaults.TeeTransportSignable || defaults.SellerPolicySignable || defaults.CacheSignable ||
-		defaults.CloudEndorsementSignable || defaults.FeaturedDelistingsSignable {
+	if !defaults.TeeTransportSignable || !defaults.SellerPolicySignable || !defaults.CacheSignable ||
+		!defaults.FeaturedDelistingsSignable || !defaults.ProviderKeysSignable || defaults.CloudEndorsementSignable {
 		t.Fatalf("the defaults sign the wrong lines: %+v", defaults)
 	}
 	if !NewComputePolicyBuilder(nil).Settings().TeeTransportSignable {

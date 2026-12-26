@@ -48,6 +48,8 @@ type mailIngestTestDeposit struct {
 	// it fails to open with this, as a transport would
 	openErr error
 	pin     *bridge.AuthPin
+	// brought in by a merge, its pin in the log that its store left
+	moved bool
 }
 
 // One CONSUME the test repo took.
@@ -142,7 +144,7 @@ func (self *mailIngestTestRepo) ReadDeposits(ctx context.Context, depositorId Id
 		}
 		evsDeposit := &EvsDeposit{
 			EntryId: EvsToken(deposit.id), Version: deposit.version, SignerSidecarId: deposit.signerId,
-			Time: time.UnixMilli(testMailIngestPushMillis).UTC(), AuthPin: deposit.pin,
+			Time: time.UnixMilli(testMailIngestPushMillis).UTC(), AuthPin: deposit.pin, movedUnjudged: deposit.moved,
 		}
 		if deposit.slotGone || (self.slotHeld != nil && !self.slotHeld(deposit.slotId)) {
 			return &EvsDepositOpenError{Deposit: evsDeposit, Err: ErrEvsSealInvalid}

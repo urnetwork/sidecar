@@ -311,7 +311,7 @@ func TestProviderKeyCallRefused(t *testing.T) {
 		if spent, held := world.month(world.entry); spent != before || held != 0 {
 			t.Errorf("a refused call left %d spent and %d held", spent-before, held)
 		}
-		if failed.ProviderText != "" || strings.Contains(failed.Error(), "acme") {
+		if failed.ProviderText.Shown() != "" || strings.Contains(failed.Error(), "acme") {
 			t.Errorf("the refusal says %s", failed)
 		}
 	}

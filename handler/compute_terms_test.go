@@ -11,6 +11,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"testing"
 	"time"
@@ -124,10 +125,15 @@ func TestAcceptTermsRefusesAStaleVersion(t *testing.T) {
 	if refused := refusal(err); refused.Status != http.StatusForbidden || refused.Code != ComputeApiRefusalRoleRequired {
 		t.Errorf("a caller naming no member: %+v", refused)
 	}
-	// through the frame, the build's own handler: an Owner's acceptance while no clause is published
+	// through the frame, the build's own handler: an Owner's acceptance while this build publishes no clause, or, once
+	// the release's text is in, of a version nobody was shown
+	version, want := int64(1), ComputeApiRefusalTermsUnpublished
+	if clause := model.ComputeTermsWebSearchClause(); clause != nil {
+		version, want = clause.Version+1, ComputeApiRefusalTermsChanged
+	}
 	route := testComputeApiRoute(t, http.MethodPost, "/compute/terms")
-	served := route.Serve(context.Background(), owner, nil, []byte(`{"clause":"web_search","version":1}`))
-	if code, _ := testComputeApiCode(t, served); served.Status != http.StatusConflict || code != ComputeApiRefusalTermsUnpublished {
-		t.Errorf("the registered route answers %d %s", served.Status, code)
+	served := route.Serve(context.Background(), owner, nil, fmt.Appendf(nil, `{"clause":"web_search","version":%d}`, version))
+	if code, _ := testComputeApiCode(t, served); served.Status != http.StatusConflict || code != want {
+		t.Errorf("the registered route answers %d %s, want %s", served.Status, code, want)
 	}
 }

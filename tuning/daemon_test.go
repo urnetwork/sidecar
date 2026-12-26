@@ -41,13 +41,14 @@ type testService struct {
 	service *Service
 	support *testSupport
 	target  *sidecar.Sidecar
+	world   *testWorld
 	// a harness process is above the caller
 	underHarness bool
 }
 
 func newTestService(t *testing.T) *testService {
 	world := newTestWorld(t, testMediumIsBetter)
-	self := &testService{t: t, support: &testSupport{}, target: &sidecar.Sidecar{}, service: NewService(&ServiceArgs{})}
+	self := &testService{t: t, support: &testSupport{}, target: &sidecar.Sidecar{}, service: NewService(&ServiceArgs{}), world: world}
 	self.service.support = func(*sidecar.Sidecar) (support, error) { return self.support, nil }
 	self.service.tuners[self.target] = world.tuner
 	return self
@@ -99,7 +100,7 @@ func TestServiceSendsWhatWasShown(t *testing.T) {
 	if err := service.call(MethodStart, &Params{Model: testModel, Limit: &estimate.Estimate.Limit}, started, nil); err != nil {
 		t.Fatal(err)
 	}
-	service.service.args.WatchWait = 1 << 40
+	service.world.tuner.args.WatchWait = 1 << 40
 	params := &Params{Id: started.Id.String()}
 	status := &StatusView{}
 	for {

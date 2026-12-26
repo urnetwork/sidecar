@@ -1270,7 +1270,7 @@ message SupportFields {
   BundleManifest bundle = 5;                // the support log's bundle's, where the message carries one
   repeated FileFields files = 6;            // at most 3, each shown whole on the card
   bytes client_ref = 7;                     // 16 bytes, the one the message was built with (16.6's support lookup)
-  uint32 readers = 8;                       // floor only: 1 a person, 2 a person and authorized AI triage
+  uint32 readers = 8;                       // floor only: 1 a person, 2 a person and authorized AI triage, 3 a person and URnetwork's own AI
   bytes reader_scope = 9;                   // floor only: 32 bytes binding readers, route and disclosure (QD-2129)
 }
 // A support log bundle's manifest: what an agent and a card learn of it, never an event's fields
@@ -2671,9 +2671,11 @@ ur directory request <repo|worker|sock:name> [--role reader|writer|deposit] [--p
 ur directory requests [--mine | --incoming] [--state pending|decided|expired]
 ur directory approve <request> [--for d] [--role r] [--subject member|sidecar]
 ur directory deny <request> [--note t]                   ur directory cancel <request>
+ur directory access <repo> [--end member]                (whom its admins gave access by name, on an admin's device; elsewhere
+                     the person's own; --end takes one's back. A person's alone: no agent and no program is answered)
 ur admin directory [--runs auto|prompt|off] [--workers on|off] [--window d] [--keep d] [--searchable d]
 --private     on every repo-creating command (ur mount add, ur id group-create, the SDK's CreateRepo, the apps)
-signing       announce, revoke, approve, deny, erase, a runs value wider than .ur's and ur admin directory sign
+signing       announce, revoke, approve, deny, erase, access --end, a runs value wider than .ur's and ur admin directory sign
               only for a /dev/tty-confirmed command or in an app's UI (§5.8; D-CORE-13)
 output        16.10's cli rule: prose on a terminal after tainting ancestor harness runs, stubs otherwise
 revoke        ur directory revoke prints the marker's commit, then erasure pending with its age until an ERASE

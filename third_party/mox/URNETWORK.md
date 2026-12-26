@@ -12,9 +12,9 @@ tests read, a `go.mod` naming only what these packages need, and this file.
 Nothing else of mox is here. The module path stays `github.com/mjl-/mox`, so a
 module replaces it here (QD-193, RESOLUTIONS.md's plan-MAIL-mox-subset).
 
-mox is MIT, in `LICENSE.MIT`. `publicsuffix/public_suffix_list.txt`, which
-`publicsuffix` embeds, is Mozilla's Public Suffix List under MPL-2.0, in
-`LICENSE.MPLv2.0`, so `dependencies.yml` lists the module as `MIT AND
+mox is MIT, in `LICENSE.MIT`. `publicsuffix/public_suffix_list.txt`, and
+`icann_rules.txt`, the part of it that `publicsuffix` embeds, are Mozilla's
+Public Suffix List under MPL-2.0, in `LICENSE.MPLv2.0`, so `dependencies.yml` lists the module as `MIT AND
 MPL-2.0`. No file here carries the Go Authors' BSD code mox's README mentions.
 
 ## The changes
@@ -39,6 +39,14 @@ which holds the provide path to a 32 MiB budget, measured the tree at 2.0 MiB
 of an 8.4 MiB idle heap (2026-11-21). `publicsuffix/list.go` parses the list
 at the first `Lookup` instead, once, under a `sync.Once`. The list, the parse
 and every answer are unchanged.
+
+As published, `publicsuffix` embeds the whole list, 331,108 bytes, of which
+`ParseList` reads the ICANN domains' rules, 73,976 bytes: the rest is comments
+and the private domains. Every program that links a verifier carried it, ur.io's
+page program, which has a size limit, among them. `publicsuffix/list.go` embeds
+`icann_rules.txt` instead, the same list's license, version and ICANN rules,
+which `icann_test.go` makes from `public_suffix_list.txt` beside it and compares
+with it. The rules `ParseList` reads, and so every answer, are unchanged.
 
 As published, `dns` takes its record types from `github.com/mjl-/adns` and has
 a `StrictResolver` over adns's resolver, which does not compile on js: a

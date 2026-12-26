@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http
 
 // BudgetLedger (DESIGN-COMPUTE §16.4; D-CACL-6, IC-6, IC-11; CACL-M12-05): the daemon's own tallies of the budgets it can
 // see, its agents', its grants' and its runs' and its own calls', by budget and UTC day, UTC month or run, from each
@@ -25,8 +25,11 @@
 // sync took back is read out of memory again. The private formats past the first (budget_ledger_run_reservation.go)
 // write their one file whole.
 //
-// Safe for concurrent use. Device legs only, and not plain js, where compute_balance's view (compute_tools.go) is not
-// built.
+// In a browser the file is in the person's own database, which only the tab that holds their Web Lock opens (DESIGN
+// §18.8), and a write there answers once it is on the disk: so every tab spends from this one ledger, and a hold taken
+// before a payment is still counted after the tab was killed.
+//
+// Safe for concurrent use.
 
 package sidecar
 
@@ -748,32 +751,6 @@ func (self *Sidecar) computeBudgetCall(agentId *Id, now time.Time) (*ComputeBudg
 	}
 	call.Policy = ComputePolicyBudgetsBinding(aclState, AclSidecarSubject(identity.SidecarId), now)
 	return call, nil
-}
-
-// What a remote call holds at its worst (§9.7): its model's context window at the input price and its most output at
-// the output price, each per million tokens, rounded up to the nano-USD; false where the catalog gives no price or the
-// product passes 64 bits, which no budget then admits.
-func computeBudgetWorstCase(entry *InferCatalogEntry) (uint64, bool) {
-	if entry == nil || entry.Remote == nil || entry.ContextWindow < 0 || entry.MaxOutput < 0 ||
-		entry.Remote.InputNanoUsdPerMillion < 0 || entry.Remote.OutputNanoUsdPerMillion < 0 {
-		return 0, false
-	}
-	const tokensPerPriceUnit = 1_000_000
-	input, inputOk := computeBudgetProduct(uint64(entry.ContextWindow), uint64(entry.Remote.InputNanoUsdPerMillion))
-	output, outputOk := computeBudgetProduct(uint64(entry.MaxOutput), uint64(entry.Remote.OutputNanoUsdPerMillion))
-	if !inputOk || !outputOk || input+output < input {
-		return 0, false
-	}
-	sum := input + output
-	return sum/tokensPerPriceUnit + min(sum%tokensPerPriceUnit, 1), true
-}
-
-// a times b, and false where it passes 64 bits.
-func computeBudgetProduct(a uint64, b uint64) (uint64, bool) {
-	if a != 0 && b > ^uint64(0)/a {
-		return 0, false
-	}
-	return a * b, true
 }
 
 // The device's budget check for INFER's router (InferBudgetGate): the budgets a call from this sidecar spends, defaults

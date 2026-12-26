@@ -121,6 +121,9 @@ type PagePresenceCeremony struct {
 	CredentialId []byte `json:"credential_id,omitempty"`
 	// What a decide signs, for the sheet that asks to say it: empty where nothing is signed (page_member_unlock.go).
 	Signs []PresenceActSign `json:"signs,omitempty"`
+	// What it does, in the lines that the sheet draws: who, what and how much (harness_save_facts.go). A step of a save
+	// without them is refused.
+	Facts []*ApprovalLine `json:"facts,omitempty"`
 }
 
 // The browser's answer to a ceremony, the bounded fields browser-presence.js copies: a create's credential id, public

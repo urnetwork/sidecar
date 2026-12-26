@@ -259,6 +259,7 @@ func (self *pagePresenceProvider) Assert(ctx context.Context, keyId []byte, mess
 		Challenge:    challenge[:],
 		CredentialId: bytes.Clone(credentialId),
 		Signs:        self.browser.signs(message),
+		Facts:        self.browser.sidecar.presenceSigns.factsOf(message),
 	})
 	if err != nil {
 		return nil, err

@@ -648,28 +648,35 @@ func (self *StandingApprovals) grants(selfId Id, engine func() (*AclEngine, erro
 			approvals := []*StandingApproval{}
 			for i := range state.rules {
 				rule := &state.rules[i]
-				if len(rule.row.GetSourceRuleId()) == 0 || !rule.activeAt(nowMs) {
+				if len(rule.row.GetSourceRuleId()) == 0 || !rule.standsAt(nowMs) {
 					continue
 				}
 				subjectId, single := state.grantSubject(rule)
 				subject := state.sidecarState(subjectId)
 				grantId := hex.EncodeToString(rule.row.GetRuleId())
 				named := keyFacts[grantId]
-				mine := single && subject != nil && subject.hasOwner && own.hasOwner && subject.owner == own.owner
+				// another network's way in is its asker's, who may be no admin now, and every admin's to see (§17.9)
+				lets := rule.makerId != (Id{})
+				if lets {
+					subjectId = rule.makerId
+					subject, single = state.sidecarState(subjectId), true
+				}
+				mine := single && subject != nil && subject.hasOwner && own.hasOwner && subject.owner == own.owner || lets && aclSignerAdmin(own)
 				if len(named) == 0 && !mine {
 					continue
 				}
 				// a request says what it asked for, a rule only what it allows
-				approval := standingFactsApproval(standingApprovalGrantKind(0 < len(rule.networkTargets), standingApprovalRuleActions(rule)), named)
+				approval := standingFactsApproval(standingApprovalGrantKind(lets || 0 < len(rule.networkTargets), standingApprovalRuleActions(rule)), named)
 				if len(named) == 0 {
 					approval.SidecarId = subjectId
 					standingApprovalDescribeRule(approval, rule)
+					approval.NetworkId = state.shareRuleNetwork(rule)
 				}
 				approval.Id = standingApprovalId(approval.Kind, grantId)
 				approval.ExpiresMs = rule.expiresMs
 				// §8.8: the grant's subject, one who may approve it, or an admin
 				if !aclSignerAdmin(own) && !state.grantSubjectIs(rule, selfId) && !state.grantApprover(rule, own, now.UnixMilli()) {
-					if approval.AdminEnds = !single; single {
+					if approval.AdminEnds = lets || !single; !approval.AdminEnds {
 						approval.EndsOn = &subjectId
 					}
 				}
@@ -686,6 +693,26 @@ func (self *StandingApprovals) grants(selfId Id, engine func() (*AclEngine, erro
 			return standingApprovalEnded, revoke(ctx, grantIdBytes, check)
 		},
 	}
+}
+
+// The other network of a share's grant: the one an inbound half lets in, or an outbound half reaches. Nil for any other
+// rule.
+func (self *AclState) shareRuleNetwork(rule *aclRule) *Id {
+	if len(rule.networkTargets) == 1 {
+		networkId := rule.networkTargets[0]
+		return &networkId
+	}
+	if rule.makerId == (Id{}) {
+		return nil
+	}
+	for _, atomIndex := range rule.srcAtoms {
+		if atomRow := self.atomRow(atomIndex); atomRow != nil && len(atomRow.GetNetworkIds()) == 1 {
+			if networkId, err := IdFromBytes(atomRow.GetNetworkIds()[0]); err == nil {
+				return &networkId
+			}
+		}
+	}
+	return nil
 }
 
 // What a rule allows, in the actions' order.

@@ -114,6 +114,14 @@ func TestOsBackendKeepsTempFilesOutOfSight(t *testing.T) {
 	if _, err := left.Write([]byte("left by a kill")); err != nil {
 		t.Fatal(err)
 	}
+	// a git write's scratch repository is a directory (SidecarInstance.temporaryDirectory)
+	scratch := filepath.Join(directory, osBackendTempDirectoryName, "ur-write-at-tip-1", ".git")
+	if err := os.MkdirAll(scratch, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(scratch, "HEAD"), []byte("left by a kill"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	entries, err := backend.List("")
 	if err != nil {
 		t.Fatal(err)

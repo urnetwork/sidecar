@@ -25,6 +25,8 @@ type testHarnessSaver struct {
 	asked   []HarnessSave
 	accepts []string
 	seen    [][]byte
+	// the lines beside each, as the key origin's sheet gets them: by the bytes that are signed
+	facts [][]*ApprovalLine
 }
 
 func (self *testHarnessSaver) on(core *Sidecar) {
@@ -36,6 +38,7 @@ func (self *testHarnessSaver) on(core *Sidecar) {
 			self.asked = append(self.asked, step.Save)
 			self.accepts = append(self.accepts, step.Accepts)
 			self.seen = append(self.seen, message)
+			self.facts = append(self.facts, core.presenceSigns.factsOf(message))
 			if self.open != nil {
 				self.open(ctx)
 			}

@@ -55,6 +55,9 @@ func testASecondDevicesStorageIsBroughtIn(t *testing.T, loses bool) {
 		laptop.net.Fakes().Quota.SetLimits(connect.Id(networkId), &sidecar.QuotaLimits{Tier: tier, Limits: map[string]int64{}, StorageHosted: &hosted, StorageMoveOpen: hosted})
 	}
 	limits("free", false)
+	// the api takes no log of a network whose storage is on its own devices (409 local_store). Without its refusal a laptop
+	// that has yet to hear of its plan begins the log there, and then once more in its own store
+	laptop.api.SetLocalStore(networkId, true)
 
 	// the laptop on its own, with a file, a mailbox and an address in its list
 	running, err := laptop.instance.AddSidecarIn(networkId, nil)
@@ -121,6 +124,7 @@ func testASecondDevicesStorageIsBroughtIn(t *testing.T, loses bool) {
 
 	// the network, which another device of the Owner's founded with the hosted service
 	limits("pro", true)
+	laptop.api.SetLocalStore(networkId, false)
 	laptop.api.SetStorageMoves(networkId, &sidecar.StorageServedMoves{Log: sidecar.StorageServedLogDevices, Files: sidecar.StorageServedFilesGo})
 	founderHost, err := laptop.net.StartInstance("founder", &sidecartest.TestInstanceArgs{})
 	if err != nil {
@@ -163,11 +167,19 @@ func testASecondDevicesStorageIsBroughtIn(t *testing.T, loses bool) {
 	}); err != nil {
 		t.Fatalf("the laptop's designation: %v", err)
 	}
-	// the founder hands the laptop what the network holds already, once the laptop's ReaderKey is with the hosted service
+	// the founder hands the laptop what the network holds already, once the laptop's ReaderKey is with the hosted service:
+	// before that a delivery passes the laptop by and answers no error
 	undelivered := []sidecar.Id{founded.ConfigRepoId, listId}
 	deliver := func() {
-		group := testUrClientsOf(founder).builtGroup()
-		if group == nil {
+		clients := testUrClientsOf(founder)
+		group := clients.builtGroup()
+		if group == nil || len(undelivered) == 0 {
+			return
+		}
+		clients.stateLock.Lock()
+		api := clients.api
+		clients.stateLock.Unlock()
+		if readerKey, err := api.ReaderKey(ctx, identity.SidecarId); err != nil || readerKey == nil {
 			return
 		}
 		undelivered = slices.DeleteFunc(undelivered, func(repoId sidecar.Id) bool {
@@ -347,11 +359,37 @@ func testASecondDevicesStorageIsBroughtIn(t *testing.T, loses bool) {
 		}
 	}
 	// what the network has once was brought together, and what no list can take stayed on the laptop
-	if pairs := migration.Second.Pairs; len(pairs) != 1 || pairs[0].RepoId != ownListId || pairs[0].WithRepoId != listId || !pairs[0].Compared || pairs[0].BehindCount != 1 {
-		t.Fatalf("the pairs are %+v", pairs)
+	acl, err := state.Acl()
+	if err != nil {
+		t.Fatal(err)
+	}
+	kinds := map[protocol.RepoKind]int{}
+	for _, pair := range migration.Second.Pairs {
+		kinds[pair.Kind] += 1
+		if !pair.Compared || acl.Repo(pair.WithRepoId).GetKind() != pair.Kind {
+			t.Errorf("the pair %+v was not brought together", *pair)
+		}
+		switch pair.Kind {
+		case protocol.RepoKind_REPO_KIND_MAILCFG:
+			if pair.RepoId != ownListId || pair.WithRepoId != listId || pair.BehindCount != 1 {
+				t.Errorf("the address lists are %+v", *pair)
+			}
+		case protocol.RepoKind_REPO_KIND_VAULT:
+			// each device began one for the person's sessions by itself
+			if pair.BehindCount != 0 || !bytes.Equal(acl.Repo(pair.WithRepoId).GetOwnerMemberId(), ownerId.Bytes()) {
+				t.Errorf("the vaults are %+v", *pair)
+			}
+		}
+	}
+	if len(kinds) != 2 || kinds[protocol.RepoKind_REPO_KIND_MAILCFG] != 1 || kinds[protocol.RepoKind_REPO_KIND_VAULT] != 1 {
+		t.Fatalf("the pairs are of the kinds %v", kinds)
 	}
 	for running.StorageStatus().Mode != string(sidecar.StorageModeHosted) {
 		pause("the change to the hosted store")
+	}
+	// what followed the laptop's own log ended with it, and its clients too
+	if evs = running.EvsClient(); evs == nil {
+		t.Fatal("the laptop has no file client after the merge")
 	}
 	if err := <-between; err != nil {
 		// home was closed by then, or killed, and told the writer so
@@ -371,4 +409,36 @@ func testASecondDevicesStorageIsBroughtIn(t *testing.T, loses bool) {
 		requireRead(repoId, path, textOf(path), "after the merge")
 	}
 	requireRead(listId, burnerPath, burner, "after the merge")
+
+	// the laptop is sold and its person removes it. The other device, which never read these files before, reads what the
+	// laptop brought in and goes on writing (decision 1439)
+	t.Run("after the laptop is gone", func(t *testing.T) {
+		if _, err := engines.PostStatement(ctx, founder, bridge.SignedType_SIGNED_SIDECAR_REVOKE, func(header *bridge.StatementHeader) proto.Message {
+			return &bridge.SidecarRevoke{Header: header, SidecarId: identity.SidecarId.Bytes(), Reason: bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED}
+		}); err != nil {
+			t.Fatalf("the laptop's removal: %v", err)
+		}
+		if err := founder.ConfigFollower().Client().CatchUp(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if row := founder.ConfigFollower().VerifiedState().SidecarRow(identity.SidecarId); row.GetRevokedAt() == 0 {
+			t.Fatal("the laptop is still in the network")
+		}
+		if err := engines.Sync(ctx, networkId); err != nil {
+			t.Fatal(err)
+		}
+		others, err := urDaemonEvsClient(founder)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, path := range []string{"before.txt", "between.txt", "after.txt"} {
+			var held bytes.Buffer
+			if _, err := others.Repo(repoId).ReadHead(ctx, &sidecar.EvsReadArgs{Path: path, Fresh: true}, &held); err != nil || !bytes.Equal(held.Bytes(), textOf(path)) {
+				t.Fatalf("the other device reads %s as %q: %v", path, held.String(), err)
+			}
+		}
+		if err := write(others, repoId, "later.txt", textOf("later.txt")); err != nil {
+			t.Fatalf("the other device's write: %v", err)
+		}
+	})
 }

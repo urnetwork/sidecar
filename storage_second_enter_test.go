@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -85,6 +86,24 @@ func TestStorageMergeRepoDeletedWithUsIsNamedBeforeTheEntry(t *testing.T) {
 	copied.Second.Pairs[0].Compared, copied.Second.StayIds[0] = false, goneId
 	if !migration.Second.Pairs[0].Compared || migration.Second.StayIds[0] != othersId {
 		t.Fatal("a copy of the record changed the record")
+	}
+}
+
+// A device with more repos than the merge entry names is told so before anything is entered or copied, with the number and
+// what to do about it. The store here stays in use.
+func TestStorageMergeOfTooManyReposIsRefusedBeforeItStarts(t *testing.T) {
+	repos := make([]*SidecarMigrationRepo, ConfigHostedMergeRepoMaxCount+3)
+	if err := (&storageSecondSplit{moving: repos[:ConfigHostedMergeRepoMaxCount]}).check(); err != nil {
+		t.Fatalf("as many as one move takes: %v", err)
+	}
+	err := (&storageSecondSplit{moving: repos}).check()
+	if !errors.Is(err, ErrStorageMergeTooMany) {
+		t.Fatalf("more than one move takes: %v", err)
+	}
+	for _, words := range []string{"it holds 2051", "takes 2048", "Nothing was moved", "Delete 3 that you don't need"} {
+		if !strings.Contains(err.Error(), words) {
+			t.Errorf("the refusal doesn't say %q: %v", words, err)
+		}
 	}
 }
 

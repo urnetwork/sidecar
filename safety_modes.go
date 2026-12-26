@@ -251,7 +251,7 @@ func (self *Sidecar) updateSafetyApprovalSettingsAt(ctx context.Context, scope s
 	place *memberHarnessConfigPlace, observeSource, checkScope func(safetyApprovalScope) error,
 	withReview func(func() error) error, mode string, change MemberHarnessConfigChange) (bool, error) {
 	saving := &harnessSaving{
-		save: HarnessSaveApprovals, needed: func(*MemberHarnessConfigRead) bool { return mode != safetyApprovalModeAsk },
+		save: HarnessSaveApprovals, facts: approvalsOnFacts(), needed: func(*MemberHarnessConfigRead) bool { return mode != safetyApprovalModeAsk },
 		// a person reviewed the explanation of exactly this change
 		provesApprovals: withReview != nil && mode == safetyApprovalModeAuto,
 	}
