@@ -243,6 +243,9 @@ type ApprovalApprover struct {
 	// a mail receiver's socket
 	unlockStates approvalUnlockStates
 	unlockDomain approvalUnlockDomain
+	// whether this computer's person started what a request of its own asks (record_approval_start.go), nil where nobody
+	// can tell
+	startedHere func(request *StoredApprovalRequest) bool
 	// whether a presence key that this device registered for its member is held on it now, nil for a host that asks no key
 	// for its app (WithPresence, record_approval_key.go)
 	keyHeld func() bool
@@ -275,6 +278,7 @@ func NewApprovalApprover(sidecar *Sidecar, log ApproverLog) *ApprovalApprover {
 		}
 		approver.unlockStates = sidecar.approvalUnlockStates
 		approver.unlockDomain = sidecar.approvalUnlockDomain
+		approver.startedHere = sidecar.approvalStartedHere
 	}
 	return approver
 }

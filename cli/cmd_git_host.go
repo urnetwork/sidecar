@@ -46,7 +46,7 @@ func init() {
 			"  ur git-host key rm <key> [--network=<net>]\n" +
 			"  ur git-host add <host> [--own-connection] [--network=<net>]\n" +
 			"  ur git-host rm <host> [--network=<net>]\n" +
-			"  ur git-host allow <address> [--key=<key>] [--network=<net>]\n" +
+			"  ur git-host allow <address> [--key=<key>] [--cloud | --no-cloud] [--network=<net>]\n" +
 			"  ur git-host disallow <repository> [--network=<net>]",
 		summary: "git hosts outside URnetwork: SSH keys, hosts, and the repositories your agents may read",
 		run:     runUrGitHost,
@@ -113,7 +113,8 @@ func runUrGitHost(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	case remove:
 		return runUrGitHostRemove(ctx, cli, network, urOptionString(options, "<host>"))
 	case urOptionBool(options, "allow"):
-		return runUrGitHostAllow(ctx, cli, network, urOptionString(options, "<address>"), urOptionString(options, "--key"))
+		return runUrGitHostAllow(ctx, cli, network, urOptionString(options, "<address>"), urOptionString(options, "--key"),
+			urOptionBool(options, "--cloud"), urOptionBool(options, "--no-cloud"))
 	case urOptionBool(options, "disallow"):
 		return runUrGitHostDisallow(ctx, cli, network, urOptionString(options, "<repository>"))
 	}
@@ -172,6 +173,9 @@ func printUrGitHosts(out io.Writer, view *sidecar.GitHostSetupView) {
 	fmt.Fprintln(out, "\nRepositories. Your agents can read these without asking. Each push still asks you.")
 	for _, repository := range view.Repositories {
 		fmt.Fprintf(out, "  %s  %s  key %s\n", line(repository.Repository), line(repository.Address), urGitHostKeyLabel(view, repository.KeyId))
+		if repository.CloudComputers {
+			fmt.Fprintln(out, "    agents on your cloud computers can use it too")
+		}
 	}
 	if len(view.Repositories) == 0 {
 		fmt.Fprintln(out, "  none. An agent asks you before it uses one")
@@ -430,8 +434,17 @@ func runUrGitHostRemove(ctx context.Context, cli *urCli, network string, host st
 	return nil
 }
 
-func runUrGitHostAllow(ctx context.Context, cli *urCli, network string, address string, keyText string) error {
+// cloud lets the person's agents on their cloud computers use it too, and noCloud takes that back. With neither it stays as
+// it is.
+func runUrGitHostAllow(ctx context.Context, cli *urCli, network string, address string, keyText string, cloud bool, noCloud bool) error {
 	params := &sidecar.DaemonGitHostsRepositoryParams{Network: network, Address: address}
+	agents := "your agents"
+	switch {
+	case cloud:
+		params.CloudComputers, agents = &cloud, "your agents, also those on your cloud computers,"
+	case noCloud:
+		params.CloudComputers, agents = &cloud, "your agents on this and your other devices, but none on your cloud computers,"
+	}
 	if keyText != "" {
 		view, err := showUrGitHosts(ctx, cli, network)
 		if err != nil {
@@ -444,7 +457,7 @@ func runUrGitHostAllow(ctx context.Context, cli *urCli, network string, address 
 		params.KeyId = &keyId
 	}
 	name := sidecar.HarnessSanitizeLine(address)
-	if err := confirmUrGitHost(cli, fmt.Sprintf("Let your agents read %s without asking? Each push still asks you.", name)); err != nil {
+	if err := confirmUrGitHost(cli, fmt.Sprintf("Let %s read %s without asking? Each push still asks you.", agents, name)); err != nil {
 		return err
 	}
 	if _, err := callUrGitHosts(ctx, cli, sidecar.DaemonMethodGitHostsRepositoryAllow, params, true); err != nil {

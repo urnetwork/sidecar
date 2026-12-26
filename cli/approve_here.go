@@ -67,6 +67,7 @@ func urApproveWhere(ctx context.Context, cli *urCli, approvalId sidecar.Id) stri
 // instead: nobody was asked, since this computer can't or the command has no terminal, or this computer tried and could
 // not ask, which it says first. An error is the person's own no, or the end of ctx.
 func urApproveInPlace(ctx context.Context, cli *urCli, approvalId sidecar.Id) (where string, err error) {
+	cli.waitedOn = append(cli.waitedOn, approvalId)
 	if place := urApprovePlace(ctx, cli, approvalId); place != urApproveOnThisComputer {
 		return urApproveCommand(approvalId, place), ctx.Err()
 	}

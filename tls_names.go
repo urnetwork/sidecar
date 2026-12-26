@@ -569,7 +569,7 @@ func (self *tlsNames) publish(ctx context.Context, params *TlsNamePublishParams)
 	row := &tlsNameRow{TlsName: TlsName{Key: NewId().String(), Name: params.Name, Host: serverNames[0], Url: "https://" + serverNames[0], Port: params.Port,
 		Service: service.name, Audience: params.Audience, UntilMs: until.UnixMilli(), ExpiresMs: params.ExpiresMs, State: TlsNameAsking},
 		AskedMs: now.UnixMilli(), NameHost: plan.host}
-	runCtx, cancel := context.WithCancel(self.ctx)
+	runCtx, cancel := context.WithCancel(carryPersonStart(ctx, self.ctx))
 	held := &tlsNameHeld{key: row.Key, service: service, ruleId: ruleId, expires: expires, cancel: cancel, filed: make(chan struct{}), over: make(chan struct{}),
 		settings: &TlsPublishSettings{Host: plan.host, Target: target, Audience: params.Audience, ExpiresAt: until, asksPerson: true,
 			Summary: (&approvalName{host: serverNames[0], port: params.Port, service: service.name}).summary()}}

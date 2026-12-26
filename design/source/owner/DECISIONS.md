@@ -7497,6 +7497,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Reading (the lead's, not the owner's words): the proof is a kind of its own, called `unlock` and not `presence`, so that a policy and the record can tell the two apart.
     - Exception (the lead's reading, not the owner's words): the unlock may also allow receiving mail on that computer, for the person's own address. This lasts until mail is turned off (owner decision 1152). The prompt says so and says how to turn it off. It never allows sending. Reason: the owner also wants somebody with `ur` alone to receive mail (owner decision 1148).
     - Without an unlock (the lead's reading): a computer that has none makes no recovery code. The login still goes through, with a sentence that says what to do.
+    - Changed by 1472: the unlock also approves what lasts, where the person started it themselves.
     - It amends D-SDK-9, by which a computer approved only what another device asked.
     - Reason: somebody who has only a computer couldn't approve what their own agent asks for, such as sending a mail or pushing code.
     - Not built (2026-12-23).
@@ -7979,6 +7980,7 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Answer: On a computer without our Linux service these acts stay unavailable in the two apps: showing a saved password, using a passkey, approving what an agent on that computer asks for, and making a recovery code. The app says why and names the ways out, to install the service or to use another device.
     - The helper comes with the deb, rpm and Arch packages, and is being added to the install archive.
     - Changed by 1233 the same day: the app offers the install itself.
+    - Changed by 1475: a network's first recovery code needs no prompt on a computer that has none.
     - Not built yet (2026-12-24).
 
 1231. **Do the Mac apps keep their sandbox?**
@@ -9118,3 +9120,21 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
 1456. **What happens to running cloud computers when support pauses a network’s compute?**
     - Statement: the owner was not asked this one. The lead took it on 2026-12-26 and the owner can change it.
     - Answer: They stop as if the person had stopped them, and what is synced stays. The network’s own computer for mail and search goes on, and the apps say so.
+
+1472. **May the computer's own password also approve what lasts?**
+    - Statement: told that somebody with one Windows or Linux computer alone, without a phone, Windows Hello or a security key, can't publish a web address, share a program by link, schedule one or raise a spending limit, since the app sends them to a second device, the owner chose “Yes, what I start (Recommended)” (2026-12-26).
+    - It changes 1151, by which the unlock never gave a lasting permission but for receiving mail.
+    - Answer: Yes, where the person started it themselves: a public name, a program's link, a schedule, a way to another device or a private network, an open port, a share taken from another network, how a device reaches the internet, a higher spending limit, a group's mail address, and “Always finish work in this repository”. The prompt names what, for whom and how long.
+    - What an agent asks for that lasts stays refused, and so does whatever nobody can tell the start of. The core checks this for each call.
+    - It stands under Settings, Approvals with Take back, which works from that one computer. For how a device reaches the internet and for a group's address, taking back is a change of its own, which the person approves once more.
+    - A Team's switch that turns the unlock off (1209) turns this off too. A security key is enough by itself, as before.
+    - Still refused, whoever started it (the lead's reading): several uses by one yes, an invite, a share given to another network, a shell on another device, and an enclave's direct way to the internet. A repository is put on the list, also for the cloud computers' agents, in Settings and with no request.
+    - Built, in no released app (2026-12-26).
+
+1475. **May somebody's very first computer show their 12 recovery words without asking for the computer's password?**
+    - Statement: told that some computers can't ask for one, a Windows account without a password or the Linux AppImage without our service, and that they refuse the words and point to another device, which that person doesn't have yet, the owner chose “Yes, only the first time (Recommended)” (2026-12-26).
+    - It changes 1230, and 1151's reading for a computer without an unlock, for the first code.
+    - Answer: Yes. The device that started the network gives its first 12 words without the prompt, in the same start, within 5 minutes and while no code exists. Every later code asks as before.
+    - What holds it to that (the lead's reading): the core judges all of it, and no caller's word counts. The signed log says which device was first and that no code exists or waits. The running process says that it made the start, so a restart ends it. A computer that can ask goes on asking, also where its prompt fails. It is for the person's own app or `ur`, never for an agent's program.
+    - Settings shows when the code was made. A refusal names the way out: a password for the account, or our package on Linux.
+    - Built, in no released app (2026-12-26).
