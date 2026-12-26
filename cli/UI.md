@@ -303,6 +303,13 @@ ur keychain recovery-rotate     makes them later, or replaces them
 - While no code of the person's counts, `ur status` says so under the network, with the command. `ur connect --token` says
   the same on a terminal and asks nothing.
 
+## ur storage offline (D-UI-7)
+
+- `ur storage offline <repo> on` keeps the files of a repository that were opened on this device, and those opened from then
+  on, whatever the cache's cap, so they open while the store's holder is away. It fetches nothing, and the answer says so.
+  `off` lets the cache take them again. `ur storage status` names each repository kept so.
+- Refused on the store's holder, which has everything already, and on a hosted network.
+
 ## ur storage restore (§11.13; owner decision 1271)
 
 ```text

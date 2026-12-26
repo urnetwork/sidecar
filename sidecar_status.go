@@ -65,7 +65,8 @@ func (self *Sidecar) InstallHeadCheckStatus(status SidecarHeadCheckStatus) func(
 	}
 }
 
-// Fills status's witnessed_at and UNVERIFIED pins from the installed §6.4 state, copies sharing nothing.
+// Fills status's witnessed_at, UNVERIFIED pins and unwitnessed removals from the installed §6.4 state, copies sharing
+// nothing.
 func (self *Sidecar) fillHeadCheckStatus(status *SidecarStatus) {
 	self.headCheckStatuses.stateLock.Lock()
 	headCheck := self.headCheckStatuses.status
@@ -80,6 +81,9 @@ func (self *Sidecar) fillHeadCheckStatus(status *SidecarStatus) {
 	status.WitnessedAt = headCheck.WitnessedAt()
 	for _, pin := range headCheck.Unverified() {
 		status.Unverified = append(status.Unverified, bytes.Clone(pin))
+	}
+	if revoker, ok := headCheck.(interface{ UnwitnessedRevocations() []uint64 }); ok {
+		status.UnwitnessedRevocations = revoker.UnwitnessedRevocations()
 	}
 }
 

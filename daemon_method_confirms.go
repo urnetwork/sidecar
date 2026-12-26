@@ -141,7 +141,7 @@ var daemonMethodsWithoutConfirm = map[string][]string{
 	daemonNeedsNoYesHere: {
 		"compute.needed", "compute.not_now", "directory.runs.keep", "directory.worker", "evs.repair", "evs.retry",
 		"listeners.prompt", "listeners.refresh", "models.pull", "models.remove", "record.export",
-		"record.log.checkpoint", "search.policy", "search.sync", "storage.cache", "storage.export", "support.export",
+		"record.log.checkpoint", "search.policy", "search.sync", "storage.cache", "storage.export", "storage.keep_offline", "support.export",
 		"support.wake", "telemetry.reload",
 	},
 }

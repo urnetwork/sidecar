@@ -40,6 +40,7 @@ func init() {
 			"  ur storage status [--network=<name>]",
 			"  ur storage cap <size> [--network=<name>]",
 			"  ur storage cache <size> [--network=<name>]",
+			"  ur storage offline <repo> (on | off) [--network=<name>]",
 			"  ur storage export <dir> [--network=<name>]",
 			"  ur storage import <dir> [--network=<name>]",
 			"  ur storage restore [<dir>] [--device] [--network=<name>]",
@@ -76,7 +77,7 @@ func runUrStorage(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		if reply.Refusal != nil {
 			return urStorageRefusalError(reply.Refusal)
 		}
-		for _, line := range slices.Concat(urStorageStatusLines(reply.Storage), urStorageNotOpenLines(reply.NotOpen), urStorageStatusMoveLines(ctx, cli, network)) {
+		for _, line := range slices.Concat(urStorageStatusLines(reply.Storage), urStorageNotOpenLines(reply.NotOpen), urStorageKeptOfflineLines(reply.KeptOffline), urStorageStatusMoveLines(ctx, cli, network)) {
 			cli.printf("%s\n", line)
 		}
 		return nil
@@ -84,6 +85,8 @@ func runUrStorage(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return runUrStorageCap(ctx, cli, network, urOptionString(options, "<size>"))
 	case urOptionBool(options, "cache"):
 		return runUrStorageCache(ctx, cli, network, urOptionString(options, "<size>"))
+	case urOptionBool(options, "offline"):
+		return runUrStorageOffline(ctx, cli, network, urOptionString(options, "<repo>"), urOptionBool(options, "on"))
 	case urOptionBool(options, "export"):
 		return runUrStorageExport(ctx, cli, network, urOptionString(options, "<dir>"))
 	case urOptionBool(options, "restore"):
@@ -163,6 +166,36 @@ func runUrStorageCache(ctx context.Context, cli *urCli, network string, size str
 		cli.printf("cache capped at %s\n", urStorageSizeText(params.ByteCount))
 	}
 	return nil
+}
+
+// ur storage offline: at once, since it fetches nothing and only holds back what the cache's cap would take.
+func runUrStorageOffline(ctx context.Context, cli *urCli, network string, repo string, keep bool) error {
+	repoId, err := sidecar.EvsGitRepoOf("id:" + strings.TrimPrefix(repo, "id:"))
+	if err != nil {
+		return err
+	}
+	reply := &sidecar.DaemonStorageReply{}
+	if err := cli.callDaemon(ctx, sidecar.DaemonMethodStorageKeepOffline, &sidecar.DaemonStorageKeepOfflineParams{Network: network, RepoId: repoId, Keep: keep}, false, reply); err != nil {
+		return err
+	}
+	if reply.Refusal != nil {
+		return urStorageRefusalError(reply.Refusal)
+	}
+	if keep {
+		cli.printf("%s stays on this device: the files of it that you have opened here, and those you open from now on, open offline too\n", repoId)
+	} else {
+		cli.printf("%s is no longer kept offline: the cache lets its files go as it needs the room\n", repoId)
+	}
+	return nil
+}
+
+// The repositories kept offline, a line each.
+func urStorageKeptOfflineLines(repoIds []sidecar.Id) []string {
+	lines := []string{}
+	for _, repoId := range repoIds {
+		lines = append(lines, "offline:    keeps what was opened of "+repoId.String())
+	}
+	return lines
 }
 
 // A refusal as ur's error.
