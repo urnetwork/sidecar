@@ -18,6 +18,9 @@ const (
 	testUrPaygoIs   = `"threshold_nano_usd":2000000000,"bill_at_nano_usd":25000000000,"cap_nano_usd":100000000000,"period_blocks_nano_usd":10000000000,`
 	testUrPaygoOff  = `{"state":"off",` + testUrPaygoIs + testUrPaygoRest
 	testUrPaygoOn   = `{"state":"on",` + testUrPaygoIs + testUrPaygoRest
+	// what the server answers a sign-in that isn't ur.io's page
+	testUrPaygoElsewhere = `403 {"code":"credential_refused","retry_after_ms":0}`
+
 	testUrPaygoPage = `{"state":"off",` + testUrPaygoIs + `"block_nano_usd":5000000000,"checkout_url":"https://checkout.example/c/setup"}`
 )
 
@@ -40,6 +43,9 @@ func TestUrComputePaygoOn(t *testing.T) {
 		{name: "on with other limits than these", args: append(slices.Clone(on), "--cap=40"), yes: "y", route: testUrPaygoSet, exit: urExitFailed, answers: map[string]string{testUrPaygoRead: testUrPaygoOn}, says: []string{"it isn't set up yet"}, never: []string{"Automatic credit is on"}},
 		{name: "no page", args: on, yes: "y", route: testUrPaygoSet, exit: urExitFailed, answers: map[string]string{testUrPaygoSet: testUrPaygoOn}, says: []string{"no page to set it up on, and nothing changed"}},
 		{name: "a page that isn't one", args: on, yes: "y", route: testUrPaygoSet, exit: urExitFailed, answers: map[string]string{testUrPaygoSet: `{"state":"off","checkout_url":"http://checkout.example/c"}`}, says: []string{"nothing changed"}},
+		{name: "a server that takes it from ur.io's page alone", args: on, yes: "y", route: testUrPaygoSet, exit: urExitFailed, answers: map[string]string{testUrPaygoSet: testUrPaygoElsewhere},
+			says: []string{"nothing changed", "on ur.io's page", "https://ur.io/app/account/compute"}, never: []string{"403", "credential_refused"}},
+		{name: "another refusal", args: on, yes: "y", route: testUrPaygoSet, exit: urExitFailed, answers: map[string]string{testUrPaygoSet: `403 {"code":"role_required"}`}, says: []string{"nothing changed"}, never: []string{"on ur.io's page"}},
 	})
 	if want := slices.Repeat([]string{"https://checkout.example/c/setup"}, 4); !slices.Equal(stand.opened, want) {
 		t.Errorf("opened %q", stand.opened)
@@ -71,6 +77,8 @@ func TestUrComputePaygoOff(t *testing.T) {
 		{name: "no", args: off, says: []string{"nothing changed"}, never: []string{"Automatic credit is off"}},
 		{name: "off already", args: off, yes: "y", answers: map[string]string{testUrPaygoRead: testUrPaygoOff}, says: []string{"off already"}},
 		{name: "an unpaid invoice", args: off, yes: "y", route: testUrPaygoSet, answers: map[string]string{testUrPaygoRead: strings.Replace(testUrPaygoOn, `"on"`, `"suspended"`, 1)}, says: []string{"Automatic credit is off."}},
+		{name: "a server that takes it from ur.io's page alone", args: off, yes: "y", route: testUrPaygoSet, exit: urExitFailed, answers: map[string]string{testUrPaygoSet: testUrPaygoElsewhere},
+			says: []string{"on ur.io's page", "https://ur.io/app/account/compute"}, never: []string{"403", "credential_refused", "Automatic credit is off"}},
 		{name: "still on", args: off, yes: "y", route: testUrPaygoSet, exit: urExitFailed, answers: map[string]string{testUrPaygoSet: testUrPaygoOn}, says: []string{"didn't say that automatic credit is off"}, never: []string{"Nothing more is added"}},
 		{name: "a member", args: off, yes: "y", exit: urExitFailed, answers: map[string]string{testUrPaygoRead: strings.Replace(testUrPaygoOn, `"may_manage":true`, `"may_manage":false`, 1)}, says: []string{"only the Owner or a Billing admin"}},
 	})
