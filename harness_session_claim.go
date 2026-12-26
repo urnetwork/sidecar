@@ -230,27 +230,17 @@ func (self *sessionClaimVault) write(ctx context.Context, claim sessionClaim, ve
 		claim.Holder != self.device || !claim.Released && self.attached != nil && !self.attached(ctx) || ctx.Err() != nil {
 		return 0, ErrSessionClaimUnavailable
 	}
-	versioning := EvsVersioningKeepSetting
-	if self.repo.Client().Format2Admitted() {
-		versioning = EvsVersioningOff
-	}
-	var result *EvsWritePathsResult
-	for {
-		result, err = self.repo.WritePaths(ctx, &EvsWritePathsArgs{Writes: []*EvsPathWrite{{
-			Path: self.path(claim.RunId), Content: bytes.NewReader(data), IfVersion: &version,
-			Options: &EvsWriteOptions{Versioning: versioning},
-		}}})
-		// where many agents work in one vault at once, their writes can overtake every plan one write makes: the claim
-		// asks again for as long as it has
-		if !evsWriteOvertaken(err) || ctx.Err() != nil || !self.current(true) {
-			break
-		}
-	}
+	result, overtaken, err := self.writePath(ctx, self.path(claim.RunId), data, version)
 	if !self.current(true) {
 		return 0, ErrSessionClaimUnavailable
 	}
 	if ctx.Err() == nil && IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_PAYMENT) {
 		return 0, errSessionClaimStoreReadOnly
+	}
+	if ctx.Err() != nil && overtaken {
+		// the time ended in a later try, but the store had answered: another device that holds it is not away, and an
+		// absent holder's lease would go on past the term in which no other device can take the session
+		return 0, errSessionClaimUnanswered
 	}
 	if ctx.Err() != nil || err != nil {
 		return 0, self.failure(ctx, endpoint, err)
@@ -259,6 +249,28 @@ func (self *sessionClaimVault) write(ctx context.Context, claim sessionClaim, ve
 		return 0, ErrSessionClaimUnavailable
 	}
 	return result.PathVersions[0], nil
+}
+
+// One push that writes content at path, held to version. Where many agents work in one vault at once, their writes can
+// overtake every plan one write makes: it is made again for as long as ctx lasts, and overtaken says that it was.
+func (self *sessionClaimVault) writePath(ctx context.Context, path string, content []byte, version uint64) (result *EvsWritePathsResult, overtaken bool, err error) {
+	versioning := EvsVersioningKeepSetting
+	if self.repo.Client().Format2Admitted() {
+		versioning = EvsVersioningOff
+	}
+	for {
+		result, err = self.repo.WritePaths(ctx, &EvsWritePathsArgs{Writes: []*EvsPathWrite{{
+			Path: path, Content: bytes.NewReader(content), IfVersion: &version,
+			Options: &EvsWriteOptions{Versioning: versioning},
+		}}})
+		if !evsWriteOvertaken(err) {
+			return result, overtaken, err
+		}
+		overtaken = true
+		if ctx.Err() != nil || !self.current(true) {
+			return result, overtaken, err
+		}
+	}
 }
 
 // The taker never compares its wall clock to a different device's clock.
