@@ -109,6 +109,15 @@ type DaemonHello struct {
 	// The process at the session's other end, as the system reports it: the daemon fills it, never the line, so the
 	// ancestry rules (§16.7) read a pid the caller cannot choose. 0 where the system names none.
 	PeerPid int64 `json:"-"`
+	// The call the client sends with the hello, before the daemon answered it, for DaemonClient.Answer to read the answer
+	// of: nil sends the hello alone. It is the client's and no part of the hello's line.
+	First *DaemonFirstCall `json:"-"`
+}
+
+// A call that goes with its session's hello.
+type DaemonFirstCall struct {
+	Method string
+	Params any
 }
 
 // The daemon's answer to a hello.
