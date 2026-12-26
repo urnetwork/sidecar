@@ -7,9 +7,11 @@ package computetest
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -101,4 +103,31 @@ func (self *FakeOauthIssuer) ExistingDesktopGrant(user, clientId string, scopes 
 	}
 	grant := self.newGrantWithLock(user, client, scopes, true)
 	return []byte(grant.current.token)
+}
+
+// What the issuer answered a sign-in that another device of the person made.
+type FakeOauthExistingSignIn struct {
+	RefreshToken string
+	IdToken      string
+	Scopes       []string
+}
+
+// ExistingSignIn grants user's sign-in with clientId for scopes as the code's exchange does, with the ID token for
+// nonce. No authorization and no request is recorded: the page sent none.
+func (self *FakeOauthIssuer) ExistingSignIn(user, clientId string, scopes []string, nonce string) (*FakeOauthExistingSignIn, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	client := self.clients[clientId]
+	if client == nil || self.users[user] == nil || len(scopes) == 0 {
+		return nil, fmt.Errorf("%w: a sign-in of user %q with client %q", ErrFakeOauthUnknown, user, clientId)
+	}
+	grant := self.newGrantWithLock(user, client, scopes, self.issuesRefreshTokenWithLock(client, scopes))
+	answer, refusal := self.tokenAnswerWithLock(grant, grant.current, grant.scopes, nonce, nil)
+	if refusal != nil {
+		return nil, fmt.Errorf("%w: %s", ErrFakeOauthUnknown, refusal.description)
+	}
+	signIn := &FakeOauthExistingSignIn{Scopes: slices.Clone(scopes)}
+	signIn.RefreshToken, _ = answer["refresh_token"].(string)
+	signIn.IdToken, _ = answer["id_token"].(string)
+	return signIn, nil
 }

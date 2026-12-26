@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http
+//go:build !ios_extension && !sidecar_http && !(js && sidecar_page)
 
 // The ID token's checks (DESIGN-COMPUTE §25.5's ID token row; OIDC Core 1.0 section 3.1.3.7; CONN-M13-05) on
 // computetest.FakeOauthIssuer, whose consents put claims of the test's own in the ID token its code's exchange answers.
