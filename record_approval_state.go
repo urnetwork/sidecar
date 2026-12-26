@@ -165,6 +165,14 @@ type ApprovalLog interface {
 
 var _ ApprovalLog = (*RecordApprovals)(nil)
 
+// An approval log that keeps what it files on this device until it is sent.
+type approvalFiledSender interface {
+	// Sends it now; what fails goes again with the log's own sends.
+	sendFiled(ctx context.Context) error
+}
+
+var _ approvalFiledSender = (*RecordApprovals)(nil)
+
 // What the requester's approval state runs on, which Sidecar.ApprovalArgs fills from the sidecar's own state and a test
 // from fakes.
 type ApprovalArgs struct {
@@ -441,6 +449,9 @@ type ApprovalInbox struct {
 	logCancelledApprovalIds map[Id]bool
 	// a request was withdrawn whose approvers have yet to hear of it, which Run tells at once
 	withdrawals chan struct{}
+	// the requests this device's own approver decided since Run last looked, and that there are any
+	decidedHere  map[Id]bool
+	decisionHere chan struct{}
 }
 
 // An inbox over args.
@@ -455,6 +466,8 @@ func NewApprovalInbox(args *ApprovalArgs) (*ApprovalInbox, error) {
 		approvalIdRequests:      map[Id]*approvalIndexed{},
 		logCancelledApprovalIds: map[Id]bool{},
 		withdrawals:             make(chan struct{}, 1),
+		decidedHere:             map[Id]bool{},
+		decisionHere:            make(chan struct{}, 1),
 	}, nil
 }
 
@@ -990,18 +1003,87 @@ func (self *ApprovalInbox) cancelsDecision(ctx context.Context, approvalId Id, d
 	return false, nil
 }
 
+// Hears from this device's own approver that a decision on approvalId was filed, which Run then reads at once rather
+// than at its next poll. The id is all it takes: what the log holds is checked as in any poll, and a request that
+// doesn't wait here is nobody's to read.
+func (self *ApprovalInbox) decidedOnThisDevice(approvalId Id) {
+	waits := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if !self.waitsWithLock(approvalId) {
+			return false
+		}
+		self.decidedHere[approvalId] = true
+		return true
+	}()
+	if waits {
+		select {
+		case self.decisionHere <- struct{}{}:
+		default:
+		}
+	}
+}
+
+// Whether approvalId is a request a decision may still come for, as Poll chooses those it asks about.
+func (self *ApprovalInbox) waitsWithLock(approvalId Id) bool {
+	indexed, ok := self.approvalIdRequests[approvalId]
+	return ok && !indexed.cancelled && !indexed.decided && !self.logCancelledApprovalIds[approvalId] &&
+		self.args.Clock.Now().UnixMilli() < indexed.request.Request.GetNotAfterMillis()
+}
+
+// Reads the decisions this device's own approver filed: what its record still holds goes out first, since the log is
+// read where every device reads it. One that can't be read yet is left to the polls.
+func (self *ApprovalInbox) readDecidedHere(ctx context.Context) {
+	approvalIds := func() []Id {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		approvalIds := []Id{}
+		for approvalId := range self.decidedHere {
+			if self.waitsWithLock(approvalId) {
+				approvalIds = append(approvalIds, approvalId)
+			}
+		}
+		clear(self.decidedHere)
+		return approvalIds
+	}()
+	if len(approvalIds) == 0 {
+		return
+	}
+	if record, ok := self.args.Approvals.(approvalFiledSender); ok {
+		sendCtx, cancel := context.WithTimeout(ctx, self.args.Settings.ApprovalPollInterval)
+		err := record.sendFiled(sendCtx)
+		cancel()
+		if err != nil && ctx.Err() == nil && self.log.V(1).Enabled() {
+			self.log.Infof("[approval]a decision made here waits to be sent: %s", err)
+		}
+	}
+	slices.SortFunc(approvalIds, Id.Cmp)
+	for _, approvalId := range approvalIds {
+		if err := self.pollOne(ctx, approvalId); err != nil && ctx.Err() == nil && self.log.V(1).Enabled() {
+			self.log.Infof("[approval]a decision made here waits for the next poll: %s", err)
+		}
+	}
+}
+
 // Polls every ApprovalPollInterval until ctx ends: the poll behind ur://approval/{id} until the record's hints reach
-// the inbox (RECORD-M3-07's review item).
+// the inbox (RECORD-M3-07's review item). A decision made on this device is read between two polls, which stay.
 func (self *ApprovalInbox) Run(ctx context.Context) {
 	for {
 		if err := self.Poll(ctx); err != nil && ctx.Err() == nil && self.log.V(1).Enabled() {
 			self.log.Infof("[approval]a poll of the approval log failed: %s", err)
 		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-self.withdrawals:
-		case <-self.args.Clock.After(self.args.Settings.ApprovalPollInterval):
+		next := self.args.Clock.After(self.args.Settings.ApprovalPollInterval)
+		for waits := true; waits; {
+			select {
+			case <-ctx.Done():
+				return
+			case <-self.decisionHere:
+				self.readDecidedHere(ctx)
+			case <-self.withdrawals:
+				waits = false
+			case <-next:
+				waits = false
+			}
 		}
 	}
 }

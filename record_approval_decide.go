@@ -717,8 +717,19 @@ func (self *ApprovalApprover) Decide(ctx context.Context, approvalId Id, decisio
 			return ErrSidecarApprovalUnknown
 		}
 	}
-	_, err = self.log.FileDecision(ctx, waiting.LogId, storedSigned, nil)
-	return err
+	return self.fileDecision(ctx, waiting, storedSigned)
+}
+
+// Files the person's decision on waiting where its request is, and tells this device's own gate which request it was,
+// nothing else: the gate reads the log for itself.
+func (self *ApprovalApprover) fileDecision(ctx context.Context, waiting *RecordPendingApproval, storedSigned []byte) error {
+	if _, err := self.log.FileDecision(ctx, waiting.LogId, storedSigned, nil); err != nil {
+		return err
+	}
+	if gate, err := self.sidecar.ApprovalGate(); err == nil {
+		gate.inbox.decidedOnThisDevice(waiting.Request.ApprovalId())
+	}
+	return nil
 }
 
 // The bytes of memberId's decision on request as stored, which it names by their hashes: at version 5 for an unlock's, at
