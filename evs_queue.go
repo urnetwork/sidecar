@@ -359,6 +359,9 @@ type evsQueue struct {
 	client *EvsClient
 	// what the status source reads without the lock
 	waitingCount atomic.Int64
+	// the holder whose last answer to a waiting change was that it has no room, else nil (evs_queue_deliver.go's full
+	// row), read as waitingCount is
+	fullHolderId atomic.Pointer[Id]
 
 	lock   sync.Mutex
 	loaded bool
@@ -1713,7 +1716,8 @@ func (self *EvsClient) queuedGitUpdates() int {
 }
 
 // The storage status's queue fields (§5.4's SidecarStorageState.Queued): the waiting count this client keeps in
-// memory, read with no lock and no I/O once the queue was loaded, as a StorageStatusSource must.
+// memory, read with no lock and no I/O once the queue was loaded, as a StorageStatusSource must. Full too, while the
+// holder refuses what waits here for want of room: a holder's own status is its store's (storage_component.go).
 func (self *EvsClient) fillQueueStatus(state *SidecarStorageState) {
 	queue := self.writeQueue()
 	if !queue.loadedOnce.Load() {
@@ -1723,7 +1727,12 @@ func (self *EvsClient) fillQueueStatus(state *SidecarStorageState) {
 			return
 		}
 	}
-	state.Queued += int(queue.waitingCount.Load())
+	waiting := int(queue.waitingCount.Load())
+	state.Queued += waiting
+	if full := queue.fullHolderId.Load(); full != nil && 0 < waiting &&
+		!state.HolderThis && state.HolderId != nil && *state.HolderId == *full {
+		state.Full = true
+	}
 }
 
 // The changes waiting, for a test and `ur storage status`.

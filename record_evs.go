@@ -301,7 +301,9 @@ func recordEvsRefusal(err error) error {
 		return err
 	}
 	if evsError, ok := EvsErrorOf(err); ok && evsError.Code != protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED {
-		return &RecordStreamRefusal{Code: evsError.Code, Recorded: evsError.Recorded || EvsRefusalRecordable(evsError.Code)}
+		return &RecordStreamRefusal{
+			Code: evsError.Code, Recorded: evsError.Recorded || EvsRefusalRecordable(evsError.Code), holderFull: evsError.holderFull(),
+		}
 	}
 	return err
 }

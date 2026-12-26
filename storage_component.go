@@ -519,7 +519,8 @@ func (self *storageComponent) openStore(networkId Id, network bool) error {
 		state.CapBytes = status.CapBytes
 		state.DiskBytes = status.DiskBytes
 		state.FreeBytes = status.FreeBytes
-		state.Full = status.Full
+		// While this device changes stores, the write queue can have said it of the store it moves to.
+		state.Full = state.Full || status.Full
 		// A migration can appear in both sources. Keep the larger count whichever source registered first.
 		state.Migrations = max(state.Migrations, len(status.Migrations))
 		waitsFor, err := service.AloneWaitsFor(context.Background())

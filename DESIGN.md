@@ -5181,7 +5181,8 @@ type SidecarStorageState struct { // where a network's content lives, as this de
 	CapBytes        int64  // the holder's cap; 0: none, the store unbounded
 	DiskBytes       int64  // the holder's disk, or an enclave's volume, as the holder last reported it
 	FreeBytes       int64  // its free space then
-	Full            bool   // the holder is at its cap, refusing pushes that add payload (§20.7's list)
+	Full            bool   // the holder is at its cap, refusing pushes that add payload (§20.7's list); on another
+	                       // device, while the holder refuses its waiting changes so (DESIGN-UI.md's ST2)
 	CacheBytes      int64  // this device's cache of a Community store another device holds (§11.11)
 	CacheCapBytes   int64  // 0: unbounded
 	Queued          int    // pushes in the write queue, not yet delivered to the holder (§11.11): the quiet sync
