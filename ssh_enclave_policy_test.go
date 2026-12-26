@@ -6,11 +6,13 @@
 package sidecar
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -293,6 +295,35 @@ func TestAclSaveNamesAnEnclavesTags(t *testing.T) {
 	}
 	if len(got) != 4 || got["build"] != kept || got["enclave"] != EnclaveTagAtom() || got[own] != EnclaveIdTagAtom(enclaveId) || got["enclave-7"] == (Id{}) {
 		t.Fatalf("the saved tags: %v", got)
+	}
+}
+
+// A document saved whole names an enclave by the ids its admission carries, so the rules of the state that its head
+// makes are about that enclave, and a name of its own keeps the id the writer drew.
+func TestAclSavedDocumentReachesTheEnclaveItNames(t *testing.T) {
+	net := newTestEnclaveNet(t)
+	_, runner := net.sponsorVaultRunner(true)
+	state := net.log.State()
+	admission, ok := ConfigRowEnclaveAdmission(state.SidecarRow(runner.sidecarId))
+	if !ok {
+		t.Fatal("the incarnation has no enclave's admission")
+	}
+	source := `{
+		"tagOwners": {"tag:enclave": ["autogroup:admin"], "tag:build": ["autogroup:admin"]},
+		"grants": [{"src": ["autogroup:member"], "dst": ["tag:enclave"], "allow": ["dial"]}, {"src": ["autogroup:member"], "dst": ["tag:build"], "allow": ["dial"]}]
+	}`
+	plan, err := PlanAclSave(t.Context(), &AclSaveInput{
+		Policy: []byte(source), Head: aclTestsHead(t, net.testConfigNet, nil), State: state, Now: time.UnixMilli(state.TimeMs()),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	all, build := aclTestsAtomId(t, plan.Head, ConfigHeadTagsPath, "enclave"), aclTestsAtomId(t, plan.Head, ConfigHeadTagsPath, "build")
+	if all != EnclaveTagAtom() || !slices.ContainsFunc(state.SidecarRow(runner.sidecarId).GetTagIds(), func(id []byte) bool { return bytes.Equal(id, all.Bytes()) }) {
+		t.Errorf("the saved document's tag:enclave is %v, and the incarnation %s carries %x", all, admission.EnclaveTagId, state.SidecarRow(runner.sidecarId).GetTagIds())
+	}
+	if build == (Id{}) || build == EnclaveTagAtom() {
+		t.Errorf("the saved document's tag:build is %v", build)
 	}
 }
 

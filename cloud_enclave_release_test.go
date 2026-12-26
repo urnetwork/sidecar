@@ -407,6 +407,40 @@ func TestCloudEnclaveShieldedImageNeedsRelease(t *testing.T) {
 	}
 }
 
+// A create on a device whose policy ended is refused for that, before any VM: the policy may well pin an image, so the
+// person is not told that it pins none.
+func TestCloudEnclaveCreateNamesAPolicyThatEnded(t *testing.T) {
+	world := newTestCloudReleaseWorld(t, ComputePolicyCpuSnp)
+	refusalUnder := func(policy func() (*ComputePolicy, error)) error {
+		t.Helper()
+		args := *world.provider.args
+		args.Policy = policy
+		provider, err := NewCloudEnclaveProvider(&args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		record := &CloudStackRecord{Cloud: CloudGcp, Kind: CloudKindAgentsEnclave, MachineType: world.machineType}
+		run := &cloudCreateRun{wizard: &CloudWizard{args: &CloudWizardArgs{Enclaves: provider}}}
+		err = run.makeEnclaveBootstrap(record)
+		if CloudErrorCode(err) != CloudCodeEvidence || record.Bootstrap != nil || record.EnclaveId != nil {
+			t.Fatalf("made %+v, %v", record, err)
+		}
+		return err
+	}
+	ended := refusalUnder(func() (*ComputePolicy, error) { return nil, ErrComputePolicyNotCurrent })
+	unpinned := refusalUnder(func() (*ComputePolicy, error) {
+		policy := *world.verify.policy
+		policy.Providers = nil
+		return &policy, nil
+	})
+	if !strings.Contains(ended.Error(), "holds no current policy") || strings.Contains(ended.Error(), "pins no") {
+		t.Errorf("a policy that ended: %v", ended)
+	}
+	if !strings.Contains(unpinned.Error(), "pins no enclave image") {
+		t.Errorf("a policy that pins no image: %v", unpinned)
+	}
+}
+
 // B names the newest image pinned for the CPU type of its own machine, whatever the policy lists first for the other, and
 // none is made for a machine the policy pins nothing for.
 func TestCloudEnclaveImageIsItsMachines(t *testing.T) {
