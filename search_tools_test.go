@@ -286,6 +286,31 @@ func TestSearchToolsBeginAnewWhereANewSearchEnded(t *testing.T) {
 	}
 }
 
+// A query the search does not take answers by the error that says why, which the tools' texts tell an agent in process as
+// they do one over MCP: a sentence of more than 16 words, a regex that does not parse and one the index cannot narrow.
+func TestSearchToolsSayWhyAQueryIsRefused(t *testing.T) {
+	world := newTestEngineWorld(t, nil, testEngineDocument(t, "doc", 1, 1, "notes/a.md", "harbor a"))
+	tools, err := NewSearchTools(world.engine, evsTestId("network"), testTrustReader, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		args *SearchToolArgs
+		want error
+		told error
+	}{
+		{args: &SearchToolArgs{Query: strings.Repeat("harbor ", 17)}, want: ErrSearchQueryTooLong, told: errHarnessSearchTooLong},
+		{args: &SearchToolArgs{Query: strings.Repeat("harbor", 100)}, want: ErrSearchQueryTooLong, told: errHarnessSearchTooLong},
+		{args: &SearchToolArgs{Query: "harbor(", Regex: true}, want: ErrSearchRegexPattern, told: errHarnessSearchPattern},
+		{args: &SearchToolArgs{Query: "h.r", Regex: true}, want: ErrSearchRegexLiteral, told: errHarnessSearchLiteral},
+	} {
+		_, err := tools.Search(t.Context(), &SearchToolEnv{Session: evsTestId("session")}, test.args)
+		if told := harnessSearchError(err); !errors.Is(err, test.want) || told != test.told {
+			t.Errorf("%d bytes, regex %t: %v, told as %q", len(test.args.Query), test.args.Regex, err, told)
+		}
+	}
+}
+
 // While the store's holder does not answer, the search shows the copies this device holds and says so; its next answer
 // after the holder's return no longer does.
 func TestSearchToolsSayThatTheStoreIsAway(t *testing.T) {
