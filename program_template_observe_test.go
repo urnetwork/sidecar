@@ -78,7 +78,7 @@ func testProgramTemplateObservation(t *testing.T, others int, sent int) {
 }
 
 // A person's mark of a finding goes through although other entries of this device land in the vault as it is read and
-// written: every other read of it meets one, so both of its reads do. The mark is written once.
+// written: each of the first nine tries, which read the vault once, meets one. The mark is written once.
 func TestProgramTemplateMarkPastEntriesSentBetween(t *testing.T) {
 	ctx := t.Context()
 	world, standing, installed := newTestInstalledTemplate(t)
@@ -109,7 +109,7 @@ func TestProgramTemplateMarkPastEntriesSentBetween(t *testing.T) {
 	const met = 9
 	listings := &testScheduleListings{RecordStreams: world.device.tap.RecordStreams}
 	listings.between = func(listing int) {
-		if met < listing || listing%2 == 0 {
+		if met < listing {
 			return
 		}
 		ref := testRecordAppend(t, world.record, testRecordNote(nil, "sent between"))
@@ -150,6 +150,12 @@ func newTestInstalledTemplate(t *testing.T) (*testStandingWorld, *sidecar.Progra
 		t.Fatal(err)
 	}
 	request.PreviewSha256 = preview.PreviewSha256
+	// the signed request and its approval are in the vault before the schedule they make active
+	world.gate.using = func() {
+		for _, draft := range signed.ScheduleApproval(t, world.gate.approvalId, world.gate.decided[world.gate.approvalId]) {
+			testRecordAppend(t, world.record, draft)
+		}
+	}
 	installed, err := standing.InstallTemplate(ctx, request, true)
 	if err != nil {
 		t.Fatal(err)

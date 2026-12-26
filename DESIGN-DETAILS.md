@@ -10661,7 +10661,8 @@ current      for each sidecar a compile named in out, in or Waits: GET /sidecar/
              and when a link to it is refused or gets no sealed session (§17.5's health row)
 by client    a client id VerifyPrincipal refused, which the hook counts and never waits on: GET
              /sidecar/identity?client_id=, kept if its binding verifies to a subject of the state, alarmed as
-             principal_mismatch if it names another sidecar or none
+             principal_mismatch if it names another sidecar or none; where no source answers for the sidecar's
+             identity key it counts as no answer, is asked again and raises nothing
 kept         each (sidecar, client id) for BindingRetainTimeout, 7 days, the longest a window client lives, after
              it stopped being current; at most BindingMaxCount a sidecar, the newest kept
 client_ids   a subject's current and kept ids

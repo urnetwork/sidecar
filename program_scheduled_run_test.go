@@ -380,7 +380,13 @@ func TestSchedulerReadsPastAReadCutOff(t *testing.T) {
 			others.Add(1)
 			go func() {
 				defer others.Done()
-				if err := world.record.Reader().Sync(context.WithValue(t.Context(), testScheduleCutOffKey{}, true), world.records.vaultId); !errors.Is(err, context.Canceled) {
+				// A read that waited while another read the whole vault takes that one's answer, and is not cut off. It is made
+				// again until it lists the vault itself.
+				var err error
+				for err == nil && t.Context().Err() == nil {
+					err = world.record.Reader().Sync(context.WithValue(t.Context(), testScheduleCutOffKey{}, true), world.records.vaultId)
+				}
+				if !errors.Is(err, context.Canceled) {
 					t.Errorf("the read cut off: %v", err)
 				}
 			}()
