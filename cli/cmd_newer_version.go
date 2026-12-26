@@ -77,7 +77,7 @@ func (self *urCli) readNewerVersion(ctx context.Context) string {
 	return self.newerVersionLine(status)
 }
 
-// Says it after the command name, to a person at a terminal.
+// Says it after the command name, to a person at a terminal, and which programs finished since (program_finish_lines.go).
 func (self *urCli) sayNewerVersion(ctx context.Context, name string) {
 	if ctx.Err() != nil || self.harnessConsoleRan || slices.Contains(urNewerVersionOwnWays, name) || self.stdoutIsTerminal == nil || !self.stdoutIsTerminal() {
 		return
@@ -85,4 +85,5 @@ func (self *urCli) sayNewerVersion(ctx context.Context, name string) {
 	if line := self.readNewerVersion(ctx); line != "" {
 		fmt.Fprintf(self.stderr, "ur: %s\n", line)
 	}
+	self.sayProgramFinishes(ctx, func(line string) { fmt.Fprintf(self.stderr, "ur: %s\n", line) })
 }
