@@ -13,6 +13,9 @@
 //	yes      before anything is spent, the program, the rule and the longest time are read again and held to what the
 //	         person was shown, and once more after the listener stands. Anything else opens nothing, takes the request
 //	         back and ends the name as changed: the person asks again
+//	open     the person approved one program. As the listeners' own poll reads another one on the port, the name ends as
+//	         changed. A port with nobody on it ends nothing, and neither does the same program started again. A change of
+//	         who may open the name is asked of a person too, in a request that says the same (asking)
 //	end      the person's stop, which needs no approval, the time, or a no. The listener goes first, then the grant
 //	restart  nothing opens again by itself. A name that asked or was open is ended as restarted, its request is taken back
 //	         and its grant ended as soon as the network can be reached
@@ -66,19 +69,25 @@ type tlsNameService struct {
 	name string
 	// another user's, a system one, or not known
 	owner ListenersOwner
+	// the OS user it runs as, where the OS says it, else -1
+	user int64
 	// ur itself
 	own     bool
 	address netip.Addr
 }
 
 func (self *tlsNameService) is(other *tlsNameService) bool {
-	return self != nil && other != nil && self.name == other.name && self.owner == other.owner && self.own == other.own
+	return self != nil && other != nil && self.name == other.name && self.owner == other.owner && self.user == other.user && self.own == other.own
 }
 
 // What the names stand on beside the publisher: the Sidecar's parts, or a test's. Safe for concurrent use.
 type tlsNamesBackend interface {
 	// What listens on a TCP port of this computer now, nil for nothing.
 	service(ctx context.Context, port int) (*tlsNameService, error)
+	// The same as the listeners' own poll last read it, and whether it has.
+	serviceRead(port int) (*tlsNameService, bool)
+	// Calls callback after each read of that poll, which it must not hold up; the answer removes it.
+	servicesRead(callback func()) func()
 	// The requests rule that takes the plan at now, and the longest it lets a grant run. ErrAclRequestNoMatch for none.
 	rule(plan *tlsPublishPlan, now time.Time) (ruleId []byte, longest time.Duration, err error)
 	// The longest a name holds on the network's plan, 0 for no bound beyond the rules'.
@@ -740,6 +749,13 @@ func (self *tlsNames) differs(ctx context.Context, held *tlsNameHeld, rules bool
 
 // Holds an open name until its time or its stop.
 func (self *tlsNames) hold(ctx context.Context, held *tlsNameHeld, result *TlsPublishResult) string {
+	reads := make(chan struct{}, 1)
+	defer self.backend.servicesRead(func() {
+		select {
+		case reads <- struct{}{}:
+		default:
+		}
+	})()
 	// the certificate took its time: nothing else may have come onto the port meanwhile
 	if end := self.differs(ctx, held, false); end != "" {
 		return end
@@ -750,6 +766,7 @@ func (self *tlsNames) hold(ctx context.Context, held *tlsNameHeld, result *TlsPu
 			row.UntilMs = result.Expires.UnixMilli()
 		}
 	})
+	unnamed := false
 	for {
 		until := held.settings.ExpiresAt
 		if live := self.publisher.lives()[tlsNameOf(held.settings.Host)]; live == nil {
@@ -765,9 +782,73 @@ func (self *tlsNames) hold(ctx context.Context, held *tlsNameHeld, result *TlsPu
 		select {
 		case <-ctx.Done():
 			return TlsNameEndStopped
+		case <-reads:
+			service, read := self.backend.serviceRead(int(netip.MustParseAddrPort(held.settings.Target).Port()))
+			switch {
+			case !read, service == nil, service.is(held.service):
+				unnamed = false
+			case service.owner == ListenersOwnerUnknown && !unnamed:
+				// one that just came is not always named at once: the next read looks again
+				unnamed = true
+			default:
+				return TlsNameEndChanged
+			}
 		case <-self.clock.After(left):
 		}
 	}
+}
+
+// What a change of who may open a name goes to the gate with. Its request says the whole name, the program on the port
+// and that strangers can reach it, as the name's own did. A person answers it where an app gave the name, and where it
+// comes from another device of theirs, so that no rule that stands makes their yes to one audience a yes to another.
+func (self *tlsNames) asking(ctx context.Context, settings *TlsRefileSettings) (*TlsRefileSettings, error) {
+	if settings == nil {
+		return nil, nil
+	}
+	asked := *settings
+	asked.asksPerson = settings.asksPerson || settings.linked
+	if self == nil {
+		return &asked, nil
+	}
+	port := settings.Port
+	if port == 0 {
+		port = 443
+	}
+	publish := self.publisher.lives()["tls/"+strconv.Itoa(port)+"/"+settings.Host]
+	if publish == nil {
+		return &asked, nil
+	}
+	service := (*tlsNameService)(nil)
+	if held := self.heldOf(settings.Host); held != nil && port == 443 {
+		asked.asksPerson = true
+		if self.differs(ctx, held, false) == TlsNameEndChanged {
+			held.stop(TlsNameEndChanged)
+			return nil, fmt.Errorf("%w: another program is on the port than the one that was approved", ErrTlsRefileRefused)
+		}
+		service = held.service
+	} else if publish.localAddress.Port() != 0 {
+		// one that can't be read now is said to be not known
+		service, _ = self.backend.service(ctx, int(publish.localAddress.Port()))
+	}
+	if publish.localAddress.Port() != 0 {
+		asked.said = &approvalName{host: publish.result.ServerNames[0], port: int(publish.localAddress.Port())}
+		if service != nil {
+			asked.said.service = service.name
+		}
+	}
+	return &asked, nil
+}
+
+// The name of host's that waits or is open, nil for none that an app gave.
+func (self *tlsNames) heldOf(host string) *tlsNameHeld {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for _, held := range self.held {
+		if held.settings.Host == host {
+			return held
+		}
+	}
+	return nil
 }
 
 // Closes, ends and takes back whatever the name still has, and keeps what couldn't be told for later.
@@ -974,17 +1055,47 @@ type sidecarTlsNamesBackend struct {
 	args    *TlsPublishArgs
 }
 
-// See tlsNamesBackend: the OS's own table, read now, and of a port's listeners the one a connection from this computer
-// reaches.
+// See tlsNamesBackend: the OS's own table, read now. A program that just came is not always named at once, so it is
+// looked up once more.
 func (self *sidecarTlsNamesBackend) service(ctx context.Context, port int) (*tlsNameService, error) {
 	component, err := self.sidecar.Listeners()
 	if err != nil {
 		return nil, err
 	}
-	sockets, err := component.socketsNow(ctx)
-	if err != nil {
-		return nil, err
+	service := (*tlsNameService)(nil)
+	for range 2 {
+		sockets, err := component.socketsNow(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if service = tlsNameServiceOf(sockets, port); service == nil || service.owner != ListenersOwnerUnknown {
+			break
+		}
 	}
+	return service, nil
+}
+
+// See tlsNamesBackend.
+func (self *sidecarTlsNamesBackend) serviceRead(port int) (*tlsNameService, bool) {
+	component, err := self.sidecar.Listeners()
+	if err != nil {
+		return nil, false
+	}
+	sockets, read := component.socketsRead()
+	return tlsNameServiceOf(sockets, port), read
+}
+
+// See tlsNamesBackend.
+func (self *sidecarTlsNamesBackend) servicesRead(callback func()) func() {
+	component, err := self.sidecar.Listeners()
+	if err != nil {
+		return func() {}
+	}
+	return component.onSocketsRead(callback)
+}
+
+// Of a port's listeners the one that a connection from this computer reaches, nil for none.
+func tlsNameServiceOf(sockets []*ListenersSocket, port int) *tlsNameService {
 	found, best := (*ListenersSocket)(nil), 0
 	for _, socket := range sockets {
 		if socket.Protocol != protocol.ListenersProtocol_LISTENERS_PROTOCOL_TCP || int(socket.Port) != port || socket.ContainerAddress.IsValid() {
@@ -1008,9 +1119,12 @@ func (self *sidecarTlsNamesBackend) service(ctx context.Context, port int) (*tls
 		}
 	}
 	if found == nil {
-		return nil, nil
+		return nil
 	}
-	service := &tlsNameService{owner: found.Owner, own: found.Pid != 0 && int(found.Pid) == os.Getpid()}
+	service := &tlsNameService{owner: found.Owner, user: -1, own: found.Pid != 0 && int(found.Pid) == os.Getpid()}
+	if found.UidKnown {
+		service.user = int64(found.Uid)
+	}
 	if found.Owner == ListenersOwnerProgram {
 		service.name = strings.TrimSpace(ListenersCleanDescription(found.Program, DefaultListenersSettings().DescriptionMaxCharCount))
 	}
@@ -1022,7 +1136,7 @@ func (self *sidecarTlsNamesBackend) service(ctx context.Context, port int) (*tls
 	default:
 		service.address = netip.IPv6Loopback()
 	}
-	return service, nil
+	return service
 }
 
 // See tlsNamesBackend, at the state the approval itself is held to.

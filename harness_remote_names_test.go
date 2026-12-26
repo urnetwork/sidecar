@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -98,6 +99,64 @@ func TestHarnessNamesAreThePersonsAlone(t *testing.T) {
 	}
 	if response, err := session.call(ctx, cmd, HarnessRpcNames); err == nil && response.Success || asked {
 		t.Fatalf("%+v, %v, asked %v", response, err, asked)
+	}
+}
+
+// Only a link between two ordinary devices of the person's carries the names. One to an enclave, one with a login and one
+// that another member asked for do not, at either end.
+func TestHarnessNamesOverAnOrdinaryLinkAlone(t *testing.T) {
+	for name, over := range map[string]struct {
+		edit   func(link *sshDeviceLink)
+		served bool
+	}{
+		"an ordinary device": {edit: func(link *sshDeviceLink) {}, served: true},
+		"an enclave":         {edit: func(link *sshDeviceLink) { link.grant.enclave = &sshEnclaveInstance{} }},
+		"a login":            {edit: func(link *sshDeviceLink) { link.grant.login = "someone" }},
+		"another member's":   {edit: func(link *sshDeviceLink) { link.grant.requested = []byte("activation") }},
+	} {
+		world := newTestSshDevices(t)
+		testHarnessManagementHost(t, world, false)
+		asked := 0
+		world.server.target.names = func() HarnessNamesHandler {
+			return func(ctx context.Context, call *HarnessNamesCall) (*HarnessNamesReply, error) {
+				asked += 1
+				return &HarnessNamesReply{Answer: json.RawMessage(`{}`)}, nil
+			}
+		}
+		lines := make(chan []byte, 8)
+		caller, host := net.Pipe()
+		t.Cleanup(func() { caller.Close() })
+		link := &sshDeviceLink{
+			channel: &testLineChannel{ctx: t.Context(), lines: lines}, conn: host, stop: func() bool { return true },
+			grant:  &sshDeviceGrant{source: AclSidecarSubject(world.local.device), target: world.server.local.device, local: world.server.local},
+			header: HarnessAttachHeader{SidecarId: world.local.device, Mode: HarnessAttachModeCarried, Origin: HarnessPersonOrigin()},
+		}
+		over.edit(link)
+		server, err := NewHarnessRpcServer(world.server.target, func(context.Context, HarnessAttachLink, Id, *Harness) error { return nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		codec := NewHarnessRpcCodec(link, HarnessRpcReceiver, world.server.target.settings)
+		cmd := NewHarnessRpcCommand("one", HarnessRpcNames)
+		cmd.Origin = HarnessPersonOrigin()
+		if err := cmd.SetField("method", TlsMethodNames); err != nil {
+			t.Fatal(err)
+		}
+		if err := server.serveNames(t.Context(), codec, world.local.device, cmd); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		response := &HarnessRpcResponse{}
+		if err := json.Unmarshal(<-lines, response); err != nil || response.Success != over.served || (asked == 1) != over.served {
+			t.Errorf("%s: %+v, %v, asked %d", name, response, err, asked)
+		}
+		if over.served {
+			continue
+		}
+		// and nothing is sent over one
+		session := &HarnessRemoteSession{codec: &HarnessRpcCodec{link: link, mode: HarnessRpcModeManage}}
+		if _, err := session.Names(t.Context(), &HarnessNamesCall{Method: TlsMethodNames}); !errors.Is(err, ErrHarnessRpcRefused) || len(lines) != 0 {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 }
 

@@ -76,7 +76,9 @@ func (self *Sidecar) harnessNamesHandler() HarnessNamesHandler {
 	return self.answerNames
 }
 
-// The person's act at the other device, which signed it, is what a confirmation is here.
+// A person confirmed the link as they opened it, and none of the acts on it. So a call here changes nothing that would
+// need them: a publish files its request, a stop closes, a change of who may open a name is asked of a person whatever
+// rule there is (tlsNames.asking), and the end of the charges records what api has done already.
 func (self *Sidecar) answerNames(ctx context.Context, call *HarnessNamesCall) (*HarnessNamesReply, error) {
 	method := (*DaemonMethod)(nil)
 	for _, named := range daemonTlsNamesMethods() {
@@ -107,7 +109,7 @@ func (self *Sidecar) answerNames(ctx context.Context, call *HarnessNamesCall) (*
 	if len(call.Params) != 0 && json.Unmarshal(call.Params, &named) != nil || named.Network != "" && named.Network != networkId.String() {
 		return &HarnessNamesReply{Refusal: HarnessNamesRefusalInvalid}, nil
 	}
-	result, err := method.Handler(ctx, &DaemonCall{Params: call.Params, NetworkId: *networkId, Sidecar: self, Confirmed: true})
+	result, err := method.Handler(ctx, &DaemonCall{Params: call.Params, NetworkId: *networkId, Sidecar: self, Confirmed: true, linked: true})
 	if err != nil {
 		return &HarnessNamesReply{Refusal: harnessNamesRefusal(err)}, nil
 	}
