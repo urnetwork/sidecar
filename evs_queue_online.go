@@ -163,15 +163,15 @@ func evsQueueConflictOf(err error) bool {
 }
 
 // Whether the ref's other writers overtook every plan of a queued write (evsWriteOvertaken): an index file or a parent
-// directory moved under each, and none of the paths it writes. evs took nothing of it and refused nothing of it, so the
-// change waits and is planned again. A path check's 409 names the paths that moved; one that names none refuses the push
-// itself, and stands.
+// directory moved under each, and none of the paths it writes, or a read that a plan is made of was overtaken each time
+// (evsReadOvertaken). evs took nothing of it and refused nothing of it, so the change waits and is planned again. A path
+// check's 409 names the paths that moved; one that names none refuses the push itself, and stands.
 func evsQueueOvertaken(err error) bool {
 	var conflict *EvsPathConflictError
 	if errors.As(err, &conflict) && len(conflict.Refusal.Paths) == 0 {
 		return false
 	}
-	return evsWriteOvertaken(err)
+	return evsWriteOvertaken(err) || evsReadOvertaken(err)
 }
 
 // Ends a definitive refusal or gives a recoverable change and its existing sequence to delivery.

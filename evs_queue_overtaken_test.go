@@ -191,6 +191,78 @@ func TestEvsQueueNeverCountsAnOvertakenRound(t *testing.T) {
 	writer.requireRead(t, "mine.txt", []byte("mine"))
 }
 
+// The holder's other writers overtake a read under every plan of more rounds than a failing change is given, after a push
+// that evs refused over the directory they made. No round ends the change, and none takes that push for one that may still
+// land: the first round that nothing overtakes writes it, or finds the path theirs. The eighth ended it as
+// EVS_QUEUE_FAILED, its text gone.
+func TestEvsQueueNeverCountsAnOvertakenRead(t *testing.T) {
+	for _, theirs := range []bool{false, true} {
+		writer := newEvsQueueTestWriter(t)
+		phone := writer.otherWriter(t, "phone")
+		writer.commit(t, "seed.txt", []byte("seed"))
+		writer.holder.goAway()
+		queueId := writer.queue(t, "mine.txt", []byte("mine"), 1, nil)
+		writer.holder.comeBack()
+		client := writer.test.client
+		overtaken, planned := true, 0
+		client.SetWritePlanHook(func(context.Context, *EvsWritePlan) error {
+			if planned += 1; overtaken && planned != 1 {
+				return []error{ErrEvsReadStale, errEvsReadRounds}[planned%2]
+			}
+			return nil
+		})
+		writer.refuseNext(evsQueueTestOvertakenRefusal())
+		for round := range client.settings.QueueFailureCount + 2 {
+			if err := client.DeliverQueue(t.Context()); !evsReadOvertaken(err) {
+				t.Fatalf("theirs %t: round %d: %v", theirs, round, err)
+			}
+			writer.requireStillWaits(t, queueId)
+		}
+		if theirs {
+			if _, err := phone.write(t, "mine.txt", []byte("theirs")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		overtaken = false
+		if err := client.DeliverQueue(t.Context()); err != nil {
+			t.Fatalf("theirs %t: the round that nothing overtakes: %v", theirs, err)
+		}
+		if theirs {
+			if entry := writer.entry(t, queueId); entry.State != EvsQueueConflict {
+				t.Fatalf("a change whose path another device made ended %s %s", entry.State, entry.Code)
+			}
+			writer.requireRead(t, "mine.txt", []byte("theirs"))
+			continue
+		}
+		writer.requireCommittedOnceInOrder(t, queueId)
+		writer.requireRead(t, "mine.txt", []byte("mine"))
+	}
+}
+
+// The index moves under more plans than one write makes, of a write that a person makes with the holder there. None of
+// them came to a push, so the queue holds nothing of it yet: the write starts over by itself and lands, and its caller
+// hears neither an error nor that it waits.
+func TestEvsQueueOnlineWriteOutlastsTheIndexBeforeAnyPush(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	writer.commit(t, "seed.txt", []byte("seed"))
+	client := writer.test.client
+	left := 2*client.settings.PushRebuildCount + 3
+	client.SetWritePlanHook(func(context.Context, *EvsWritePlan) error {
+		if left -= 1; 0 <= left {
+			return errEvsIndexMoved
+		}
+		return nil
+	})
+	result, err := writer.write(t, "mine.txt", []byte("mine"))
+	if err != nil || result.Queued != nil || 0 <= left {
+		t.Fatalf("a write overtaken before any push, %d plans still to come: %+v, %v", left, result, err)
+	}
+	if status, err := client.QueueStatus(); err != nil || status.Count != 0 || status.Refused != 0 || status.Conflicts != 0 {
+		t.Fatalf("the queue after it: %+v, %v", status, err)
+	}
+	writer.requireRead(t, "mine.txt", []byte("mine"))
+}
+
 // A conflict on the change's own path still ends it, whatever else moved with it: evs names the path beside its
 // directory, or another device creates the path between the 409 that named the directory alone and the next plan. That
 // device's content stands, and the person is told.
