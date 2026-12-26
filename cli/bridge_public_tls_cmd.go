@@ -314,7 +314,7 @@ func runUrBridgePublicTls(ctx context.Context, cli *urCli, options docopt.Opts) 
 }
 
 // Calls tls.publish, confirmed where the person confirmed its routes and invites, and while it answers an approval to
-// wait on, prints the prompt once and asks again each ApprovalPollInterval until the decision lands or
+// wait on, asks the person once and the daemon again each ApprovalPollInterval until the decision lands or
 // ApprovalWaitTimeout has passed (§16.6). The gate answers a decided use from its record, so asking again files
 // nothing twice, and the rules saved once are unchanged after. What became of the rules is printed once.
 func callUrBridgePublicTls(ctx context.Context, cli *urCli, params *sidecar.DaemonTlsPublishParams, confirmed bool) (*sidecar.DaemonTlsPublishStatus, error) {
@@ -338,7 +338,9 @@ func callUrBridgePublicTls(ctx context.Context, cli *urCli, params *sidecar.Daem
 			return reply.Publish, nil
 		}
 		if !prompted {
-			cli.printf("approval pending: run ur approve %s on an approval-capable device; waiting\n", reply.ApprovalId)
+			if err := askUrApproval(ctx, cli, *reply.ApprovalId); err != nil {
+				return nil, err
+			}
 			prompted = true
 		}
 		if settings.ApprovalWaitTimeout <= waited {

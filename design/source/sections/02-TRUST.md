@@ -131,7 +131,7 @@ An enclave is inside its member's TB1 like a cloud agent's VM (owner decision 49
 | api's tokens and `rev/` objects (§7.8) | RSA-3072 and ML-DSA-65, both of which must verify (D-TEAM-43) | never; DPoP's proof, by the ClientKey, guards only a stolen token; an ID token for an outside relying party is RS256 |
 | Visitor tokens (§13.7) | HS256 only, a compact JWT with HMAC-SHA256 under a fresh 32-byte secret for each endpoint generation (QD-1781, QD-2170). It expires within five minutes and by the end of both the session and the grant. | never |
 | Socket tickets (§9.6) | HMAC-SHA256 under the listener's lease key (D-SOCK-23) | the Ed25519 signature beside it, kept as evidence, which admits nothing |
-| Presence keys (§16.6) | P-256, always beside the deciding device's double signature (D-MCP-43) | that a person was there, never the decision |
+| Presence keys (§16.6) | P-256, or RSA of 2,048 to 4,096 bits where Windows Hello makes no other kind, always beside the deciding device's double signature (D-MCP-43) | that a person was there, never the decision |
 | Published names' certificates, the mail host's, DNSSEC (§12.6, §13.8, §15.5) | ECDSA P-384 | a visitor's or a sender's own session where its software has no ML-KEM, and whatever CA that software trusts |
 | DKIM (§14.6) | RSA-2048 | never |
 | Mail's zero-knowledge proofs (§14.5) | BN254 in the code; SHA-256 with AES-128 or ChaCha12 and no curve once owner decision 1214's proof is built | that a proof is true, so abuse control alone; what it hides stays hidden (owner decision 821's answer 8). Never, with the new proof |
@@ -1465,10 +1465,10 @@ compute-3:
   owner: DESIGN-COMPUTE §14.6 (§9.4, §9.13)
 compute-4:
   service: compute (the orchestrator) and taskworker (compute_enclave_meter, compute_suspend)
-  store: compute_enclave and compute_enclave_event (MG-C3); compute_reserve (MG-C1); Redis {cmpe_<enclave_id>} (the orchestrator's lease and the nonces in flight)
-  sees: "per enclave: id, network, sponsor sidecar, shape, provider, the provider's VM id, states and times including the private funded deadline (balance_stop_time) and balance stop flag (balance_restart), incarnations, the bootstrap hash, egress mode (already api-7's), its create's approval id and use, and the label and price per hour its create's action shows, the catalog's own values for its shape and provider (DESIGN-COMPUTE §16.3); what its charges are made by, kept from the start so that a later change moves none: the member they count to, the catalog version, the provider's price read and its cost per hour; the provider's chip it was started on, which the public policy names; start authority and role-specific readiness checks in memory during validation only; whether it is the network's indexer, for its grace (§9.9); each month reserved for it, its period, amount, what it drew and what returned (§48.13); per network, its storage retention reserve: when its hosted store first held bytes, the logical bytes held, live and retained, and the target at the last hourly recompute, what it holds, what storage charges drew and what returned to the balance (§48.11)"
+  store: compute_enclave, compute_enclave_event, compute_mcp_enclave and compute_mcp_enclave_count (MG-C3); compute_reserve (MG-C1); Redis {cmpe_<enclave_id>} (the orchestrator's lease and the nonces in flight)
+  sees: "per enclave: id, network, sponsor sidecar, shape, provider, the provider's VM id, states and times including the private funded deadline (balance_stop_time) and balance stop flag (balance_restart), incarnations, the bootstrap hash, egress mode (already api-7's), its create's approval id and use, and the label and price per hour its create's action shows, the catalog's own values for its shape and provider (DESIGN-COMPUTE §16.3); what its charges are made by, kept from the start so that a later change moves none: the member they count to, the catalog version, the provider's price read and its cost per hour; the provider's chip it was started on, which the public policy names; start authority and role-specific readiness checks in memory during validation only; whether it is the network's indexer, for its grace (§9.9); each month reserved for it, its period, amount, what it drew and what returned (§48.13); per network, its one MCP enclave: its enclave, current incarnation and that incarnation's sidecar, whether the network has agents alone, whether it is stopped for want of a session, a successor's enclave and sidecar while one is made, the SHA-256 of the agent's call that made it, its last session's and its own creation's times (DESIGN-MCP §51.6, §51.7); the number of MCP enclaves ever created, with no network behind it (§51.27); per network, its storage retention reserve: when its hosted store first held bytes, the logical bytes held, live and retained, and the target at the last hourly recompute, what it holds, what storage charges drew and what returned to the balance (§48.11)"
   why: enclave lifecycles, one owner per enclave, the meter and its holds (DESIGN-COMPUTE §11.6, §9.6, §14.2); credit set aside for an enclave's month and for a hosted store's retention, which only their own charges draw (§48.11, §48.13)
-  ttl: "life + 90 days; a reserve 400 days; the lease while its orchestrator renews it"
+  ttl: "life + 90 days; an MCP enclave's row until the enclave or its network is deleted, and the number of them for good; a reserve 400 days; the lease while its orchestrator renews it"
   owner: DESIGN-COMPUTE §14.6 (§11.6)
 compute-5:
   service: compute (the broker's evidence tunnel and provisioning relay)
@@ -1500,7 +1500,7 @@ compute-8:
   owner: DESIGN-COMPUTE §14.6 (§6.7)
 compute-9:
   service: compute (the collateral cache)
-  store: Redis {cmpc_<sha256>} (collateral items by hash) and {cmpv} (the signed compute policy a process holds, and the highest version seen)
+  store: Redis {cmpc_<sha256>} (collateral items by hash), {cmpv} (the signed compute policy a process holds) and {cmpv}:v (the highest version seen)
   sees: "collateral items by hash (public vendor data), and the public signed compute policy; no requester"
   why: devices verify evidence against vendors' collateral without each asking the vendor (DESIGN-COMPUTE §5.7)
   ttl: each item's expiry

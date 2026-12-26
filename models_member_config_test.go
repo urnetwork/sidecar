@@ -228,10 +228,33 @@ type testMemberConfigWorld struct {
 	settings  *ModelsKeySettings
 	infer     *InferSettings
 	alarms    []*RecordAlarm
+	// who confirms what the stores save, nil where the build asks nobody
+	person *Sidecar
+}
+
+// A Sidecar whose person confirms every save with their key, for the builds that save in a browser. The key and its
+// member are another test network's: a store asks its device for the answer alone. Nil elsewhere: an app and ur have the
+// person confirm a save before it reaches the store.
+func newTestMemberConfigPerson(t *testing.T) *Sidecar {
+	t.Helper()
+	if !harnessSavesInBrowser {
+		return nil
+	}
+	world := newTestMemberConfigCore(t, `{"version":1}`, RealClock{})
+	world.saver(t)
+	return world.core
 }
 
 func newTestMemberConfigWorld(t *testing.T) *testMemberConfigWorld {
+	t.Helper()
+	return newTestMemberConfigWorldOf(t, newTestMemberConfigPerson(t))
+}
+
+// A world whose saves person confirms, for a test that makes many of them.
+func newTestMemberConfigWorldOf(t *testing.T, person *Sidecar) *testMemberConfigWorld {
+	t.Helper()
 	world := &testMemberConfigWorld{
+		person:   person,
 		member:   testConfigId("harness member"),
 		vaultId:  testConfigId("harness vault"),
 		phone:    testConfigId("harness phone"),
@@ -267,6 +290,7 @@ func (self *testMemberConfigWorld) storeOf(t *testing.T, sidecarId Id) *MemberHa
 		},
 		Alarm:    func(alarm *RecordAlarm) { self.alarms = append(self.alarms, alarm) },
 		Settings: self.settings,
+		Saver:    self.person,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -276,6 +300,9 @@ func (self *testMemberConfigWorld) storeOf(t *testing.T, sidecarId Id) *MemberHa
 
 // The person's act on the phone.
 var testMemberConfigConfirmed = &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}
+
+// The same act with what it saves declared, which a browser refuses to write without.
+var testMemberConfigDeclared = testMemberConfigConfirmed.of(&harnessSaving{save: HarnessSaveModels})
 
 func TestHarnessConfigUnknownKeysKept(t *testing.T) {
 	world := newTestMemberConfigWorld(t)
@@ -288,7 +315,7 @@ func TestHarnessConfigUnknownKeysKept(t *testing.T) {
 		"}\n"
 	world.vault.put(world.laptop, []byte(original))
 
-	written, err := SetHarnessModelsKey(t.Context(), world.store, world.settings, world.infer, testMemberConfigConfirmed, func(key *HarnessModelsKey) error {
+	written, err := SetHarnessModelsKey(t.Context(), world.store, world.settings, world.infer, testMemberConfigDeclared, func(key *HarnessModelsKey) error {
 		key.TeeOnly = true
 		key.Default = "local-gemma-4-e4b-off"
 		return nil
@@ -413,8 +440,9 @@ func TestHarnessConfigUnreadableGap(t *testing.T) {
 		`{"version": 1, "models": {"allow": ["Chutes-*"]}}`,
 		`{"version": 1, "models": []}`,
 	}
+	person := newTestMemberConfigPerson(t)
 	for i, file := range files {
-		world := newTestMemberConfigWorld(t)
+		world := newTestMemberConfigWorldOf(t, person)
 		world.vault.put(world.laptop, []byte(file))
 		read, err := ReadHarnessModelsKey(t.Context(), world.store, world.settings, world.infer)
 		if err != nil {
@@ -431,7 +459,7 @@ func TestHarnessConfigUnreadableGap(t *testing.T) {
 			t.Errorf("file %d: the gate answers %v", i, err)
 		}
 		// whose bytes a write never goes over, unless only the models key is what does not read
-		_, err = SetHarnessModelsKey(t.Context(), world.store, world.settings, world.infer, testMemberConfigConfirmed, func(key *HarnessModelsKey) error {
+		_, err = SetHarnessModelsKey(t.Context(), world.store, world.settings, world.infer, testMemberConfigDeclared, func(key *HarnessModelsKey) error {
 			key.TeeOnly = true
 			return nil
 		})
@@ -460,7 +488,7 @@ func TestHarnessConfigOversizeRefused(t *testing.T) {
 	}
 	// a change that would pass the cap is refused, nothing written
 	world.vault.put(world.laptop, []byte(`{"version":1}`))
-	_, err = SetHarnessModelsKey(t.Context(), world.store, world.settings, world.infer, testMemberConfigConfirmed, func(key *HarnessModelsKey) error {
+	_, err = SetHarnessModelsKey(t.Context(), world.store, world.settings, world.infer, testMemberConfigDeclared, func(key *HarnessModelsKey) error {
 		key.Allow = []string{"local-*", "chutes-*", "saygm-*", "engy-*", "targon-*", "lium-*", "hippius-*", "cathedral-*"}
 		return nil
 	})
@@ -487,9 +515,9 @@ func TestHarnessConfigWriteRefusedToOtherOrigins(t *testing.T) {
 		{label: "unconfirmed", store: world.store, args: &MemberHarnessConfigUpdateArgs{Origin: SidecarActUnconfirmed}},
 		{label: "no args", store: world.store, args: nil},
 		{label: "harness ancestor", store: world.store, args: &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed, HarnessAncestor: true}},
-		{label: "read-only device", store: world.storeOf(t, world.readOnly), args: testMemberConfigConfirmed},
-		{label: "tagged sidecar", store: world.storeOf(t, world.tagged), args: testMemberConfigConfirmed},
-		{label: "enclave", store: world.storeOf(t, world.enclave), args: testMemberConfigConfirmed},
+		{label: "read-only device", store: world.storeOf(t, world.readOnly), args: testMemberConfigDeclared},
+		{label: "tagged sidecar", store: world.storeOf(t, world.tagged), args: testMemberConfigDeclared},
+		{label: "enclave", store: world.storeOf(t, world.enclave), args: testMemberConfigDeclared},
 	}
 	for _, c := range refused {
 		if _, err := SetHarnessModelsKey(t.Context(), c.store, world.settings, world.infer, c.args, change); !errors.Is(err, ErrHarnessConfigRefused) {
@@ -500,7 +528,7 @@ func TestHarnessConfigWriteRefusedToOtherOrigins(t *testing.T) {
 		t.Fatalf("%d writes", world.vault.writeCount)
 	}
 	// and the person's act writes
-	if _, err := SetHarnessModelsKey(t.Context(), world.store, world.settings, world.infer, testMemberConfigConfirmed, change); err != nil || world.vault.writeCount != 1 {
+	if _, err := SetHarnessModelsKey(t.Context(), world.store, world.settings, world.infer, testMemberConfigDeclared, change); err != nil || world.vault.writeCount != 1 {
 		t.Fatalf("the person's act: %v, %d writes", err, world.vault.writeCount)
 	}
 }
@@ -535,7 +563,7 @@ func TestHarnessConfigTaggedWriterIgnored(t *testing.T) {
 		t.Fatalf("alarms named %v", writers)
 	}
 	// a write goes on the newest version, the enclave's, with the content taken from the laptop's
-	if _, err := SetHarnessModelsKey(t.Context(), world.store, world.settings, world.infer, testMemberConfigConfirmed, func(key *HarnessModelsKey) error {
+	if _, err := SetHarnessModelsKey(t.Context(), world.store, world.settings, world.infer, testMemberConfigDeclared, func(key *HarnessModelsKey) error {
 		key.SignInMail = HarnessSignInMailAllow
 		return nil
 	}); err != nil {
@@ -588,7 +616,7 @@ func TestHarnessConfigConflictReapplies(t *testing.T) {
 		world.vault.put(world.laptop, []byte(`{"version":1,"approvals":{"mode":"ask"}}`))
 	}
 	changeCount := 0
-	written, err := SetHarnessModelsKey(t.Context(), world.store, world.settings, world.infer, testMemberConfigConfirmed, func(key *HarnessModelsKey) error {
+	written, err := SetHarnessModelsKey(t.Context(), world.store, world.settings, world.infer, testMemberConfigDeclared, func(key *HarnessModelsKey) error {
 		changeCount += 1
 		key.TeeOnly = true
 		return nil
@@ -613,7 +641,7 @@ func TestHarnessConfigConflictReapplies(t *testing.T) {
 	}
 	world.vault.beforeWrite = keepMoving
 	writeCount := world.vault.writeCount
-	_, err = SetHarnessModelsKey(t.Context(), world.store, world.settings, world.infer, testMemberConfigConfirmed, func(key *HarnessModelsKey) error {
+	_, err = SetHarnessModelsKey(t.Context(), world.store, world.settings, world.infer, testMemberConfigDeclared, func(key *HarnessModelsKey) error {
 		key.TeeOnly = false
 		return nil
 	})

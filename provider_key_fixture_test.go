@@ -334,6 +334,29 @@ func testProviderKeyKind(t testing.TB) *DeviceSealRecordKind {
 	return nil
 }
 
+// The provider keys' host of a test device in the page's build, as every other program's build makes it. The page's own
+// takes a key on its enrolled Sidecar alone, which is no device of a test world
+// (TestProviderKeyOnlyOnThePagesOwnSidecar).
+type testProviderKeyDeviceHost struct{ *providerKeySealHost }
+
+func (self *testProviderKeyDeviceHost) self() (*deviceSealSelf, error) {
+	return self.deviceSealHost.self()
+}
+
+// The sealer a test device keeps provider keys by: sealer with what each kind of device has in its own build, whichever
+// build the test runs in.
+func testProviderKeyDeviceSealer(sealer *DeviceSealer, page bool) *DeviceSealer {
+	device := *sealer
+	device.pagePurpose = nil
+	if page {
+		device.pagePurpose = providerKeyPagePurpose
+	}
+	if host, ok := sealer.host.(*providerKeySealHost); ok && sidecarEnrolledPageLeg {
+		device.host = &testProviderKeyDeviceHost{providerKeySealHost: host}
+	}
+	return &device
+}
+
 func newTestProviderKeyDevice(t testing.TB, world *testDeviceSealWorld, args *testProviderKeyDeviceArgs) *testProviderKeyDevice {
 	t.Helper()
 	device := &testProviderKeyDevice{testDeviceSealDevice: world.device(args.device)}
@@ -346,15 +369,13 @@ func newTestProviderKeyDevice(t testing.TB, world *testDeviceSealWorld, args *te
 	}
 	device.repos = &testProviderKeyRepos{testConnectionRepos: &testConnectionRepos{testDeviceSealDevice: device.testDeviceSealDevice, versionless: true}}
 	kind := *testProviderKeyKind(t)
+	scope := kind.Scope
+	kind.Scope = func(base *DeviceSealer) *DeviceSealer {
+		return testProviderKeyDeviceSealer(scope(base), args.page)
+	}
 	if args.page {
-		// what the page's build does in servicePageSealer and providerKeySealer
+		// what the page's build does in servicePageSealer
 		device.sealer.pagePurpose = servicePagePurpose
-		scope := kind.Scope
-		kind.Scope = func(base *DeviceSealer) *DeviceSealer {
-			sealer := scope(base)
-			sealer.pagePurpose = providerKeyPagePurpose
-			return sealer
-		}
 	}
 	keeper, err := newDeviceSealKeeper(&deviceSealKeeperArgs{
 		Sealer: device.sealer, Store: device.testDeviceSealDevice, Kinds: []*DeviceSealRecordKind{&kind}, Clock: world.clock,
@@ -382,9 +403,7 @@ func newTestProviderKeyDevice(t testing.TB, world *testDeviceSealWorld, args *te
 	if device.keys, err = newProviderKeyStore(storeArgs); err != nil {
 		t.Fatal(err)
 	}
-	if args.page {
-		device.keys.sealer.pagePurpose = providerKeyPagePurpose
-	}
+	device.keys.sealer = testProviderKeyDeviceSealer(device.keys.sealer, args.page)
 	return device
 }
 

@@ -12,6 +12,7 @@ package gkmschedule
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -142,6 +143,12 @@ func createRaceRoute(device *FsKeysDevice, engine *gkmservice.GkmEngine, route f
 	return served
 }
 
+// Whether a sync read gkm's 404 on the newest form of a repo that evs has not placed: a repo with no group yet, and none
+// with a group whose key only did not reach the device.
+func createRaceNoGroup(err error) bool {
+	return errors.Is(err, sidecar.ErrGkmKeyMissing) && strings.Contains(err.Error(), "gkm holds no group")
+}
+
 // Whether a request is a wraps batch, POST /gkm/groups/<id>/wraps/<g>/<c8>.
 func createRaceWrapBatch(request *http.Request) bool {
 	return request.Method == http.MethodPost && strings.Contains(request.URL.Path, "/wraps/")
@@ -188,7 +195,7 @@ func TestReadersRacingACreateNeverFailIt(t *testing.T) {
 		t.Fatal("reader-c's read of place/ never reached the store")
 	}
 	for _, device := range []*FsKeysDevice{readerA, readerB, creator} {
-		if err := device.Client.SyncRepo(ctx, world.RepoId); !sidecar.IsGkmStatus(err, http.StatusNotFound) {
+		if err := device.Client.SyncRepo(ctx, world.RepoId); !createRaceNoGroup(err) {
 			t.Fatalf("%s's sync before the placement: %v", device.Label, err)
 		}
 	}
@@ -204,7 +211,7 @@ func TestReadersRacingACreateNeverFailIt(t *testing.T) {
 		t.Fatal("no delivery was staged on the second process")
 	}
 	hold.let()
-	if err := <-heldErrs; !sidecar.IsGkmStatus(err, http.StatusNotFound) {
+	if err := <-heldErrs; !createRaceNoGroup(err) {
 		t.Errorf("reader-c's held read: %v", err)
 	}
 	world.Activate()

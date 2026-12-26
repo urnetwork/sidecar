@@ -677,7 +677,9 @@ func runUrComputeBudgetRaise(ctx context.Context, cli *urCli, options docopt.Opt
 			return fmt.Errorf("the raise answered %q", result.Outcome)
 		}
 		if !prompted {
-			cli.printf("approval pending: run ur approve %s on an approval-capable device; waiting\n", result.ApprovalId)
+			if err := askUrApproval(ctx, cli, *result.ApprovalId); err != nil {
+				return err
+			}
 			prompted = true
 		}
 		if settings.ApprovalWaitTimeout <= waited {
