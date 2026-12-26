@@ -173,7 +173,7 @@ func (self *EvsLfsStore) Put(ctx context.Context, oid EvsLfsOid, size int64, con
 	lossCount := self.dropLost()
 	zero := uint64(0)
 	write := &EvsPathWrite{Path: EvsLfsPath(oid), Content: blob, IfVersion: &zero, Options: evsLfsWriteOptions()}
-	written, err := self.repo.WritePaths(ctx, &EvsWritePathsArgs{RefName: EvsLfsRefName, Writes: []*EvsPathWrite{write}})
+	written, err := self.repo.WritePaths(ctx, &EvsWritePathsArgs{RefName: EvsLfsRefName, Writes: []*EvsPathWrite{write}, insists: true})
 	var conflict *EvsPathConflictError
 	switch {
 	case errors.As(err, &conflict):
@@ -248,7 +248,7 @@ func (self *EvsLfsStore) Touch(ctx context.Context, objects []*EvsLfsObject) (*E
 		version := object.Version
 		writes = append(writes, &EvsPathWrite{Path: EvsLfsPath(object.Oid), Touch: true, IfVersion: &version, Options: evsLfsWriteOptions()})
 	}
-	written, err := self.repo.WritePaths(ctx, &EvsWritePathsArgs{RefName: EvsLfsRefName, Writes: writes})
+	written, err := self.repo.WritePaths(ctx, &EvsWritePathsArgs{RefName: EvsLfsRefName, Writes: writes, insists: true})
 	if err != nil {
 		self.forget(objects)
 		return nil, err

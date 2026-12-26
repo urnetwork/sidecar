@@ -32,11 +32,11 @@
 //	          evs's or the planner's on a base a newer version passed, and a removal of a path gone: conflict, kept
 //	          against the queue_id and raising evs_conflict {RepoId, RefId, Path: the written path, RequestId: the
 //	          queue_id}, never rebased; other writers moving an index file or a parent directory under each plan and
-//	          none of the change's own paths (evsQueueOvertaken): the change stays, uncounted, the round stops and the
-//	          next plans it again, a path it was to create held absent; the store full, at its cap or its disk's
-//	          reserve: the change stays with its content until the holder has room, uncounted, and the round goes on
-//	          with the removals behind it that touch no path a change before them names, since a full store takes
-//	          those; an answer evs gave for good: refused with its code; the
+//	          none of the change's own paths, or overtaking a plan's read (evsQueueOvertaken): the change stays,
+//	          uncounted, the round stops and the next plans it again, a path it was to create held absent; the store
+//	          full, at its cap or its disk's reserve: the change stays with its content until the holder has room,
+//	          uncounted, and the round goes on with the removals behind it that touch no path a change before them
+//	          names, since a full store takes those; an answer evs gave for good: refused with its code; the
 //	          holder away, the log not read since this device started or held (evsQueueLogHeld), or the generation's
 //	          end: the change stays and the round stops; any other failure the same, counted, and once past QueueFailureCount with no attempt
 //	          open, refused (EVS_QUEUE_FAILED)

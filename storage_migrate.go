@@ -1698,7 +1698,9 @@ func (self *storageMigrationRun) steps(ctx context.Context) error {
 			waitingToMerge = errors.Join(waitingToMerge, err)
 		case errors.Is(err, errStorageMigrateSourcePending), errors.Is(err, errStorageMigrateActivationChanged):
 			waitingForStore = errors.Join(waitingForStore, err)
-		case self.mergeAccess != nil && StoreUnanswered(err), self.whole != nil && storageMigrateWholeRetryable(err):
+		case self.mergeAccess != nil && StoreUnanswered(err), self.whole != nil && storageMigrateWholeRetryable(err),
+			evsWriteOvertaken(err), evsReadOvertaken(err):
+			// the last two: a store's other writers overtook every try of a merge's write or read, which refused nothing
 			waitingForStore = errors.Join(waitingForStore, errStorageMigrateRetryPending, err)
 		default:
 			var clash *storageMigrateClashError

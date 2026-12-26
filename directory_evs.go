@@ -1739,7 +1739,7 @@ func (self *DirectoryEvsCards) writeCards(ctx context.Context, repoId Id, writes
 		}
 		pathWrites = append(pathWrites, pathWrite)
 	}
-	result, err := self.client.Repo(repoId).WritePaths(ctx, &EvsWritePathsArgs{RefName: DirectoryCardsRefName(), Writes: pathWrites})
+	result, err := self.client.Repo(repoId).WritePaths(ctx, &EvsWritePathsArgs{RefName: DirectoryCardsRefName(), Writes: pathWrites, insists: true})
 	if err != nil {
 		return nil, recordEvsRefusal(err)
 	}
