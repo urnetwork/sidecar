@@ -5,13 +5,16 @@
 // action of its own, which waits for the person's approval, and an allowance kept until it ends.
 //
 //	who     the person alone: SidecarActConfirmed, and every other origin is refused before the gate is asked
+//	end     the person ends one before its time without an approval, since that takes a right away
 //	where   one store a client, in the client's own directory, so a phone that runs no sender keeps its person's
 //	        allowances too. This device's senders ask the same one (mail_component_smtp.go, mail_remote_prover_sidecar.go)
 //	lookup  registered with kind mail's on the client's gate (registerOutboxLookup), without which the gate refuses
 //	        the kind
 //	queue   an entry this device writes to the outbox names those of its recipients' domains that an allowance holds
 //	        for (tl4_domains), since another of the member's devices may send it: a phone's always, a desktop's where
-//	        that device takes the entry. That device honors them for the one message and keeps nothing
+//	        that device takes the entry. That device honors them for the one message and keeps nothing. An entry
+//	        keeps what it was written with when the allowance ends, and is given up with its retries, 5 days after
+//	        it was made (SmtpSenderSettings.RetryGiveUpTimeout)
 //
 // No log or error names a domain (I-13). Safe for concurrent use.
 
@@ -47,7 +50,8 @@ func (self *MailClient) tlsAllowPolicy(gate SmtpTlsAuthorizer) *SmtpTlsPolicy {
 // Lets this device's mail go to recipientDomain though its mail server can't be authenticated, until expireTime, the
 // zero time for a choice that does not end. A later choice for the domain replaces it. nil once it holds;
 // *ApprovalPendingError while it waits for the person, after whose approval the same call with the same expireTime
-// makes it. ErrMailTlsAllowPerson for an origin other than SidecarActConfirmed; else as SmtpTlsPolicy.AllowUnauthenticated.
+// makes it. After EndUnauthenticated the used approval makes it no more: ErrSmtpTlsAllowanceNotKept for the same time,
+// and another time asks the person again. ErrMailTlsAllowPerson for an origin other than SidecarActConfirmed; else as SmtpTlsPolicy.AllowUnauthenticated.
 func (self *MailClient) AllowUnauthenticated(ctx context.Context, recipientDomain string, expireTime time.Time, origin SidecarActOrigin) error {
 	if origin != SidecarActConfirmed {
 		return ErrMailTlsAllowPerson
@@ -61,6 +65,23 @@ func (self *MailClient) AllowUnauthenticated(ctx context.Context, recipientDomai
 	}
 	self.registerOutboxLookup(binding.Gate)
 	return self.tlsAllowPolicy(binding.Gate).AllowUnauthenticated(ctx, recipientDomain, expireTime, nil)
+}
+
+// Ends this device's allowance of recipientDomain before its time, for a file and memory that then hold none. nil where
+// none stands. ErrMailTlsAllowPerson for an origin other than SidecarActConfirmed, ErrSmtpTlsRequest for no domain name;
+// any other error is the store's, and the allowance may still hold.
+func (self *MailClient) EndUnauthenticated(ctx context.Context, recipientDomain string, origin SidecarActOrigin) error {
+	if origin != SidecarActConfirmed {
+		return ErrMailTlsAllowPerson
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	domain, ok := smtpTlsName(recipientDomain)
+	if !ok {
+		return ErrSmtpTlsRequest
+	}
+	return self.tlsAllowances().end(domain)
 }
 
 // The domains the person allowed on this device whose allowances hold now, by domain.

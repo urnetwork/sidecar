@@ -454,6 +454,9 @@ ur mail tls [--network=<net>]       the domains that mail goes to from this devi
                                     authenticated (§14.4), each with its end
 ur mail tls allow <domain> --until=<date> [--network=<net>]
                                     allows one until then: asked on /dev/tty, then approved. The person's alone
+ur mail tls end <domain> [--network=<net>]
+                                    ends one before its time, asked on /dev/tty. A message that already waits keeps the
+                                    domains it was written with
 ur mail place [--network=<net>]     where this device's mail is on a Community network (§15.4)
 ur mail records [--check] [--network=<net>]
                                     the DNS records that the mail needs, a line for each value: name, type, state, value
