@@ -492,6 +492,10 @@ func (self *MailClient) runGeneration(run *mailComponentRun) {
 		}()
 		// taken before the pass, so a policy that changes while it runs brings the next
 		policyChanged := self.policyChanged()
+		var sidecarChanged <-chan struct{}
+		if self.sidecar != nil {
+			_, sidecarChanged = self.sidecar.WatchMemberReplica()
+		}
 		wait := self.settings.CheckInterval
 		if verifyServer && run.env != nil && run.env.SidecarApi != nil {
 			verifyServer = false
@@ -500,6 +504,8 @@ func (self *MailClient) runGeneration(run *mailComponentRun) {
 		if !self.pass(run) {
 			wait = self.settings.UnboundCheckInterval
 		} else {
+			// bound: what it works on tells of itself from here
+			sidecarChanged = nil
 			run.wakeTrash()
 			run.wakeListRules()
 			if retry := self.passMailBlocks(run); retry > 0 && retry < wait {
@@ -522,6 +528,7 @@ func (self *MailClient) runGeneration(run *mailComponentRun) {
 		case <-run.ctx.Done():
 		case <-changed:
 		case <-policyChanged:
+		case <-sidecarChanged:
 		case <-run.receiverWake:
 		case <-run.verifyRecords:
 			verifyServer = true
