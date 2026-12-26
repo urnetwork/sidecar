@@ -112,6 +112,13 @@ func (self *AgentsClient) outboxPutDeposit(repoId Id, depositRepoId Id, message 
 	return writer.Commit()
 }
 
+// A send failed after its message was kept. The upkeep looks at what is left.
+func (self *AgentsClient) outboxLeft() {
+	if self.args.outboxKept != nil {
+		self.args.outboxKept()
+	}
+}
+
 // Drops a message that landed.
 func (self *AgentsClient) outboxRemove(id AgentMessageId) error {
 	store, err := self.outbox()
@@ -191,8 +198,9 @@ func (self *AgentsClient) outboxList() ([]*agentsOutboxMessage, error) {
 	return waiting, nil
 }
 
-// Writes every message the outbox still holds, as a restart's first act: each lands once, a lost answer's included,
-// and leaves the outbox. Answers the messages that landed; one that fails stays for the next flush.
+// Writes every message the outbox still holds: each lands once, a lost answer's included, and leaves the outbox.
+// Answers the messages that landed; one that fails stays for the next flush. The upkeep calls it at a start, when the
+// device is connected again and after a failed send (agents_upkeep.go).
 func (self *AgentsClient) FlushOutbox(ctx context.Context) ([]*AgentMessage, error) {
 	waiting, err := self.outboxList()
 	if err != nil {

@@ -86,6 +86,8 @@ type AgentsClientArgs struct {
 	// The device's sealed store, read at each use, which holds the outbox of messages composed and not yet landed
 	// (agents_outbox.go). Nil, or an error, sends no message.
 	Store func() (SidecarStore, error)
+	// Told when a message stays in the outbox after its write failed: the upkeep sends it (agents_upkeep.go). Nil for none.
+	outboxKept func()
 	// The store this device's clients use now (Sidecar.RefreshCurrentStore): on a Community island the skill's answers
 	// name it (agents_list.go's AgentsIsland, D-SKILL-13). Nil answers as a hosted store does.
 	CurrentStore func() StorageStoreRef
@@ -198,6 +200,7 @@ func newSidecarAgents(sidecar *Sidecar) (*AgentsClient, error) {
 		Store: func() (SidecarStore, error) {
 			return sidecar.LocalStore().Directory(agentsStoreName, agentsStoreName)
 		},
+		outboxKept:   sidecar.agentsOutboxKept,
 		CurrentStore: sidecar.RefreshCurrentStore,
 		teamTier:     sidecar.teamTier,
 		teamCatchUp: func(ctx context.Context) error {
