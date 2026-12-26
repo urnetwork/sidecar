@@ -269,6 +269,9 @@ message GkmEpochsReply { repeated GkmEpochEntry epochs = 1; }
 // .../ladder, which a re-form's ladder needs; and POST /gkm/reader-keys, for a rotator's batches.
 message GkmGenerationsReply { repeated Signed generations = 1; }
 message GkmFormsReply { repeated Signed forms = 1; }
+// §10.14's GET /gkm/repos/<id>/holder: who else has a repo's keys, before a lost device's copy of it is given up.
+enum GkmHolder { GKM_HOLDER_UNSPECIFIED = 0; GKM_HOLDER_NONE = 1; GKM_HOLDER_FOUND = 2; }
+message GkmHolderReply { GkmHolder holder = 1; bytes sidecar_id = 2; }
 message GkmLadderRequest { repeated Signed generations = 1; }
 message GkmReaderKeysRequest { repeated bytes sidecar_ids = 1; }
 message GkmReaderKeysReply { repeated Signed reader_keys = 1; }
