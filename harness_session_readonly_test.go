@@ -122,6 +122,8 @@ func TestSessionClaimWaitOutlastsAHolderRefusedLater(t *testing.T) {
 		t.Fatal(err)
 	}
 	testSessionClaimHolderAway(t, ctx, lease, 3)
+	// each use there asked for a read of the claim beside the renewals, which must not be the one that meets the silence
+	awaitTestState(t, "the lease took the last ask", func() bool { return len(lease.asked) == 0 })
 	other.Advance(settings.SessionClaimDuration)
 	if _, err := second.acquire(ctx, runId); !errors.Is(err, errSessionClaimStoreReadOnly) {
 		t.Fatal(err)
@@ -130,7 +132,11 @@ func TestSessionClaimWaitOutlastsAHolderRefusedLater(t *testing.T) {
 		t.Fatal(err)
 	}
 	// the holder is refused twice more, and never answered again
-	testSessionClaimHolderAway(t, ctx, lease, 2)
+	for range 2 {
+		awaitSessionExpiryTimer(t, ctx, clock, clock.Now().Add(settings.SessionClaimRenewAfter))
+		clock.Advance(settings.SessionClaimRenewAfter)
+	}
+	awaitSessionExpiryTimer(t, ctx, clock, clock.Now().Add(settings.SessionClaimRenewAfter))
 	other.Advance(2 * settings.SessionClaimRenewAfter)
 	ends := clock.Now().Add(settings.SessionClaimDuration)
 	lift()
