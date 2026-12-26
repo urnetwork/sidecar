@@ -1,4 +1,4 @@
-//go:build !ios_extension
+//go:build !ios_extension && !sidecar_http
 
 // The old versions of a ref by path (evs_old_versions.go), against the stand-in evs at format 2.
 
@@ -131,6 +131,99 @@ func TestEvsDropPreviewUnderAFolder(t *testing.T) {
 	} {
 		if _, err := writer.repo.DropHistoryPreview(t.Context(), args); !errors.Is(err, ErrEvsDropPath) {
 			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// lines as text, one each: the line's id and its value by kind.
+func testOldVersionsLines(lines []*ApprovalLine) []string {
+	shown := []string{}
+	for _, line := range lines {
+		for _, value := range line.Values {
+			switch value.Kind {
+			case ApprovalValueWord:
+				shown = append(shown, fmt.Sprintf("%s: %s", line.Id, value.Id))
+			case ApprovalValueCount, ApprovalValueTime:
+				shown = append(shown, fmt.Sprintf("%s: %s %d", line.Id, value.Kind, value.Number))
+			default:
+				shown = append(shown, fmt.Sprintf("%s: %s %q", line.Id, value.Kind, value.Text))
+			}
+		}
+	}
+	return shown
+}
+
+// The window that asks for the person's key is told what the check itself found: the file or folder that it was made for,
+// how many versions, and when they go. A check of several names has no such window.
+func TestOldVersionsDeleteFacts(t *testing.T) {
+	writer, server, _ := newEvsTestDropPusher(t)
+	for i := range 3 {
+		writer.mustWrite(t, "notes/a.md", fmt.Sprintf("a %d", i))
+		writer.mustWrite(t, "notes/b.md", fmt.Sprintf("b %d", i))
+	}
+	server.expectPath(t, "notes/a.md")
+	server.expectPath(t, "notes/b.md")
+	place := &oldVersionsNamedPlace{repoId: NewId(), name: "Notes"}
+	for name, test := range map[string]struct {
+		args *EvsDropPreviewArgs
+		want []string
+	}{
+		"a file":         {args: &EvsDropPreviewArgs{Paths: []string{"notes/a.md"}}, want: []string{`file: content "notes/a.md"`, `place: content "Notes"`, "old_versions: count 3"}},
+		"a shown folder": {args: &EvsDropPreviewArgs{Paths: []string{"notes/a.md", "notes/b.md"}, Under: "notes"}, want: []string{`folder: content "notes"`, `place: content "Notes"`, "old_versions: count 6"}},
+		"a whole folder": {args: &EvsDropPreviewArgs{Paths: []string{"notes"}, Recursive: true}, want: []string{`folder: content "notes"`, `place: content "Notes"`, "old_versions: count 6"}},
+		"two names":      {args: &EvsDropPreviewArgs{Paths: []string{"notes/a.md", "notes/b.md"}}},
+	} {
+		preview, err := writer.repo.DropHistoryPreview(t.Context(), test.args)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		week, err := oldVersionsDeleteFacts(preview, place, 1_800_000_060_000, 1_800_000_000_000)
+		now, nowErr := oldVersionsDeleteFacts(preview, place, 0, 0)
+		if test.want == nil {
+			if !errors.Is(err, ErrEvsDropConfirm) || !errors.Is(nowErr, ErrEvsDropConfirm) {
+				t.Errorf("%s: %v, %v", name, err, nowErr)
+			}
+			continue
+		}
+		want := append([]string{"act: versions_deleted"}, test.want...)
+		if got := testOldVersionsLines(week); err != nil || !slices.Equal(got, append(slices.Clone(want), "runs_at: time 1800000060000", "stop_until: time 1800000000000")) {
+			t.Errorf("%s in 7 days: %q, %v", name, got, err)
+		}
+		if got := testOldVersionsLines(now); nowErr != nil || !slices.Equal(got, append(slices.Clone(want), "runs_at: at_once")) {
+			t.Errorf("%s now: %q, %v", name, got, nowErr)
+		}
+	}
+}
+
+// A stop's window names the deletion by its first file, how many more there are and its time, and says so where this
+// device can't name them.
+func TestOldVersionsStopFacts(t *testing.T) {
+	place := &oldVersionsNamedPlace{repoId: NewId(), name: "Notes"}
+	for _, test := range []struct {
+		paths []string
+		want  []string
+	}{
+		{want: []string{"file: not_read"}},
+		{paths: []string{"a.md"}, want: []string{`file: content "a.md"`}},
+		{paths: []string{"a.md", "b.md", "c.md"}, want: []string{`file: content "a.md"`, "more_files: count 2"}},
+	} {
+		want := slices.Concat([]string{"act: deletion_stopped"}, test.want, []string{`place: content "Notes"`, "runs_at: time 1800000000000"})
+		if got := testOldVersionsLines(oldVersionsStopFacts(&OldVersionsDrop{RunsAtMs: 1_800_000_000_000, Paths: test.paths}, place)); !slices.Equal(got, want) {
+			t.Errorf("%q: %q, want %q", test.paths, got, want)
+		}
+	}
+}
+
+// A place is named as the page names it, one without a name by the beginning of its number.
+func TestOldVersionsFactsNameThePlace(t *testing.T) {
+	place := &oldVersionsNamedPlace{repoId: NewId()}
+	for name, want := range map[string]string{
+		"Notes": `place: content "Notes"`,
+		"":      fmt.Sprintf("place: code %q", place.repoId.String()[:8]),
+	} {
+		place.name = name
+		if got := testOldVersionsLines(oldVersionsStopFacts(&OldVersionsDrop{Paths: []string{"a.md"}}, place)); !slices.Contains(got, want) {
+			t.Errorf("%q: %q, want %q", name, got, want)
 		}
 	}
 }

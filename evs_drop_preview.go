@@ -101,6 +101,8 @@ type EvsDropPreview struct {
 	// The ref, and the paths the dry run was asked for as the person named them (EvsDropConfirmText).
 	RefName    []byte
 	NamedPaths []string
+	// Each name is a directory, whose files below it are the lineages.
+	NamedFolder bool
 	// Every batch's lineages in order, and the batches, one DROP push each.
 	Lineages []*EvsDropLineage
 	Batches  []*EvsDropPreviewBatch
@@ -271,7 +273,7 @@ func (self *EvsRepo) DropHistoryPreview(ctx context.Context, args *EvsDropPrevie
 	if err != nil {
 		return nil, err
 	}
-	preview := &EvsDropPreview{RefName: refName, NamedPaths: named, repoId: self.repoId}
+	preview := &EvsDropPreview{RefName: refName, NamedPaths: named, NamedFolder: args.Recursive || args.Under != "", repoId: self.repoId}
 	kept := false
 	defer func() {
 		// a dry run no drop can name takes its lists on disk with it

@@ -73,6 +73,12 @@ const (
 	HarnessSaveFactMinutesAsked = "minutes_asked"
 	// A Go app.
 	HarnessSaveFactGoApp = "go_app"
+	// Old versions of files that a person deletes, or such a deletion that they stop: the place the file or folder is in,
+	// how many versions, the files beside the one named, and until when it can be stopped.
+	HarnessSaveFactPlace       = "place"
+	HarnessSaveFactOldVersions = "old_versions"
+	HarnessSaveFactMoreFiles   = "more_files"
+	HarnessSaveFactStopUntil   = "stop_until"
 	// How many characters of the value before it aren't there.
 	HarnessSaveFactCut = "characters_cut"
 )
@@ -108,6 +114,10 @@ const (
 	HarnessSaveWordShareEnded        = "share_ended"
 	HarnessSaveWordMemoryOn          = "memory_on"
 	HarnessSaveWordApprovalsOn       = "automatic_approvals"
+	HarnessSaveWordVersionsDeleted   = "versions_deleted"
+	HarnessSaveWordDeletionStopped   = "deletion_stopped"
+	// A deletion that begins at once and can't be stopped.
+	HarnessSaveWordAtOnce = "at_once"
 	// Another network that nobody can name yet: whoever has the invite's code.
 	HarnessSaveWordCodeHolder = "code_holder"
 	// Every agent of the person.
