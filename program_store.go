@@ -230,15 +230,16 @@ func (self *ProgramStore) putAtHead(ctx context.Context, args *ProgramPutArgs, r
 		return nil, err
 	}
 	// Take the journal snapshot first. A push that acknowledges one of those entries can now only move it into
-	// the reader's view. A disconnected writer can still use its journal and the entries it already verified.
-	reader := self.record.Reader()
-	syncErr := reader.Sync(ctx, vaultId)
+	// the reader's view. The history is of what this very sync read: another's, cut off in between, would leave a
+	// push unread. A disconnected writer can still use its journal and the entries it already verified.
+	history, complete, syncErr := self.syncProgramHistory(ctx, vaultId, pending, nil)
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	history, complete, err := self.readProgramHistory(ctx, vaultId, pending, nil)
-	if err != nil {
-		return nil, err
+	if syncErr != nil {
+		if history, complete, err = self.readProgramHistory(ctx, vaultId, pending, nil); err != nil {
+			return nil, err
+		}
 	}
 	if history.unavailable[program.Id] {
 		return nil, ErrProgramStandingHistoryUnproved
