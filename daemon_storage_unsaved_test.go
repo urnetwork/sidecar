@@ -23,6 +23,8 @@ func TestDaemonStorageUnsavedMethods(t *testing.T) {
 	settings.Log = NewNoopLogger()
 	running := newSidecarBase(&testSidecarHost{}, settings)
 	running.leg = &sidecarConnectLeg{sidecar: running, components: []SidecarComponent{NewEvsComponent(writer.test.client)}}
+	// as the evs component's start registers it
+	running.RegisterStorageStatusSource("queue", writer.test.client.fillQueueStatus)
 	methods := map[string]*DaemonMethod{}
 	for _, method := range DaemonStorageUnsavedMethods() {
 		methods[method.Name] = method
