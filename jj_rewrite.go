@@ -163,6 +163,18 @@ func (self *jjCommand) label(commits ...*jjCommit) string {
 	return strings.Join(names, ", ")
 }
 
+// The same for the commits at oids.
+func (self *jjCommand) labelOf(ctx context.Context, oids []EvsGitOid) (string, error) {
+	commits := make([]*jjCommit, len(oids))
+	for i, oid := range oids {
+		var err error
+		if commits[i], err = self.commit(ctx, oid); err != nil {
+			return "", err
+		}
+	}
+	return self.label(commits...), nil
+}
+
 // The tree a commit on parents starts from: theirs merged, each over what it has in common with those before it.
 func (self *jjCommand) baseTree(ctx context.Context, parents []EvsGitOid) (jjTree, error) {
 	oids, err := self.mergeTerms(ctx, parents)
@@ -381,7 +393,8 @@ func (self *jjCommand) rebase(ctx context.Context, parents map[EvsGitOid][]EvsGi
 		if !given {
 			wanted = commit.parents
 		}
-		for _, parent := range wanted {
+		// a parent that was replaced goes first too, as what stands in its place may itself move
+		for _, parent := range slices.Concat(wanted, self.nowAll(wanted)) {
 			if err := visit(parent); err != nil {
 				return err
 			}
@@ -416,21 +429,11 @@ func (self *jjCommand) move(ctx context.Context, commit *jjCommit, parents []Evs
 	}
 	tree := commit.tree
 	if !before.same(after) {
-		called := func(oids []EvsGitOid) (string, error) {
-			commits := make([]*jjCommit, len(oids))
-			for i, oid := range oids {
-				var err error
-				if commits[i], err = self.commit(ctx, oid); err != nil {
-					return "", err
-				}
-			}
-			return self.label(commits...), nil
-		}
-		from, err := called(commit.parents)
+		from, err := self.labelOf(ctx, commit.parents)
 		if err != nil {
 			return err
 		}
-		to, err := called(parents)
+		to, err := self.labelOf(ctx, parents)
 		if err != nil {
 			return err
 		}
@@ -482,6 +485,18 @@ func (self *jjCommand) update(ctx context.Context) error {
 	for _, oid := range self.made {
 		for _, next := range self.now(oid) {
 			heads[next] = true
+		}
+	}
+	// what a replaced commit stood on stays, though all that came after it went elsewhere
+	for oid := range self.replaced {
+		commit, err := self.commit(ctx, oid)
+		if err != nil {
+			return err
+		}
+		for _, parent := range commit.parents {
+			for _, next := range self.now(parent) {
+				heads[next] = true
+			}
 		}
 	}
 	self.made = nil

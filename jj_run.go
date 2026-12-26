@@ -866,20 +866,37 @@ func (self *jjCommand) start(ctx context.Context) (string, error) {
 	return "new empty commit", nil
 }
 
-// base with what from holds at paths, all of from for none.
-func (self *jjCommand) selected(ctx context.Context, base jjTree, from jjTree, paths []string) (jjTree, error) {
+// base with what from holds at paths, all of from for none, both called as their labels say. What base holds there is taken
+// away and what from holds is put in its place, so the versions of a conflict in either keep their names.
+func (self *jjCommand) selected(ctx context.Context, base jjTree, baseLabel string, from jjTree, fromLabel string, paths []string) (jjTree, error) {
 	if len(paths) == 0 {
 		return from, nil
 	}
 	changes, err := self.trees.compare(ctx, base, from, func(name string) bool { return gitPathspecMatch(name, paths) })
+	if err != nil || len(changes) == 0 {
+		return base, err
+	}
+	before, after := map[string][]jjValue{}, map[string][]jjValue{}
+	for _, change := range changes {
+		before[change.path], after[change.path] = change.before, change.after
+	}
+	taken, err := self.trees.only(ctx, base, before)
 	if err != nil {
 		return jjTree{}, err
 	}
-	pathValues := map[string][]jjValue{}
-	for _, change := range changes {
-		pathValues[change.path] = change.after
+	replaced := func(label string) string { return "base files for restore (from " + label + ")" }
+	taken.labels = slices.Clone(taken.labels)
+	for i, label := range taken.labels {
+		if label != "" {
+			taken.labels[i] = replaced(label)
+		}
 	}
-	return self.trees.with(ctx, base, pathValues)
+	put, err := self.trees.only(ctx, from, after)
+	if err != nil {
+		return jjTree{}, err
+	}
+	return self.trees.merge(ctx, []jjTree{base, taken, put}, []string{
+		baseLabel + " (restore destination)", replaced(baseLabel), "restored files (from " + fromLabel + ")"})
 }
 
 // commit: describes the change and starts another on it, which keeps what the paths leave out.
@@ -903,7 +920,11 @@ func (self *jjCommand) close(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	tree, err := self.selected(ctx, base, commit.tree, paths)
+	baseLabel, err := self.labelOf(ctx, commit.parents)
+	if err != nil {
+		return "", err
+	}
+	tree, err := self.selected(ctx, base, baseLabel, commit.tree, self.label(commit), paths)
 	if err != nil {
 		return "", err
 	}
@@ -998,7 +1019,11 @@ func (self *jjCommand) squash(ctx context.Context) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		taken, err := self.selected(ctx, base, source.tree, paths)
+		baseLabel, err := self.labelOf(ctx, source.parents)
+		if err != nil {
+			return "", err
+		}
+		taken, err := self.selected(ctx, base, baseLabel, source.tree, self.label(source), paths)
 		if err != nil {
 			return "", err
 		}
@@ -1007,13 +1032,8 @@ func (self *jjCommand) squash(ctx context.Context) (string, error) {
 			continue
 		}
 		changed = true
-		parents := make([]*jjCommit, len(source.parents))
-		for i, parent := range source.parents {
-			if parents[i], err = self.commit(ctx, parent); err != nil {
-				return "", err
-			}
-		}
-		baseLabel, takenLabel := self.label(parents...)+" (parents of squashed revision)", "selected changes for squash (from "+self.label(source)+")"
+		baseLabel += " (parents of squashed revision)"
+		takenLabel := "selected changes for squash (from " + self.label(source) + ")"
 		if taken.same(source.tree) {
 			takenLabel = self.label(source) + " (squashed revision)"
 		}
@@ -1154,8 +1174,11 @@ func (self *jjCommand) restore(ctx context.Context) (string, error) {
 		return "", err
 	}
 	var from jjTree
+	fromLabel := ""
 	if whole || !self.parsed.has("-f") && !self.parsed.has("-t") {
-		from, err = self.baseTree(ctx, commit.parents)
+		if from, err = self.baseTree(ctx, commit.parents); err == nil {
+			fromLabel, err = self.labelOf(ctx, commit.parents)
+		}
 	} else {
 		var oid EvsGitOid
 		if oid, err = self.revision(ctx, self.valueOr("-f", "@")); err != nil {
@@ -1163,13 +1186,13 @@ func (self *jjCommand) restore(ctx context.Context) (string, error) {
 		}
 		var held *jjCommit
 		if held, err = self.commit(ctx, oid); err == nil {
-			from = held.tree
+			from, fromLabel = held.tree, self.label(held)
 		}
 	}
 	if err != nil {
 		return "", err
 	}
-	tree, err := self.selected(ctx, commit.tree, from, paths)
+	tree, err := self.selected(ctx, commit.tree, self.label(commit), from, fromLabel, paths)
 	if err != nil {
 		return "", err
 	}
@@ -1269,7 +1292,7 @@ func (self *jjCommand) rebaseTo(ctx context.Context) (string, error) {
 }
 
 // Where rebase -r puts each commit it moves: oids, in their own order, onto what they are given, and what comes after one
-// onto what that stood on.
+// onto what that stood on. A merge among them keeps the parents that stand on none of the others.
 func (self *jjCommand) extracted(ctx context.Context, oids []EvsGitOid, onto []EvsGitOid) (map[EvsGitOid][]EvsGitOid, error) {
 	if err := self.checkMutable(ctx, oids); err != nil {
 		return nil, err
@@ -1314,7 +1337,8 @@ func (self *jjCommand) extracted(ctx context.Context, oids []EvsGitOid, onto []E
 		if err != nil {
 			return nil, err
 		}
-		before, on, freed := []EvsGitOid{}, []EvsGitOid{}, false
+		// kept has the parents too that stand on none of those named
+		before, kept, on, freed := []EvsGitOid{}, []EvsGitOid{}, []EvsGitOid{}, false
 		for _, parent := range commit.parents {
 			nearest := near[parent]
 			if named[parent] {
@@ -1323,6 +1347,14 @@ func (self *jjCommand) extracted(ctx context.Context, oids []EvsGitOid, onto []E
 			for _, next := range nearest {
 				if !slices.Contains(before, next) {
 					before = append(before, next)
+				}
+			}
+			if len(nearest) == 0 {
+				nearest = []EvsGitOid{parent}
+			}
+			for _, next := range nearest {
+				if !slices.Contains(kept, next) {
+					kept = append(kept, next)
 				}
 			}
 			held, err := past(parent)
@@ -1338,7 +1370,7 @@ func (self *jjCommand) extracted(ctx context.Context, oids []EvsGitOid, onto []E
 		near[oid] = before
 		switch {
 		case named[oid] && 0 < len(before):
-			moved[oid] = before
+			moved[oid] = kept
 		case named[oid]:
 			moved[oid] = onto
 		case freed:

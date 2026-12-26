@@ -315,7 +315,15 @@ func (self *jjCommand) fetch(ctx context.Context) error {
 	if 0 < len(self.parsed.operands) {
 		return fmt.Errorf("git fetch takes bookmarks with -b, not %s", self.parsed.operands[0])
 	}
-	fetched, err := self.repository.Fetch(ctx, self.parsed.flags["-b"])
+	branches := self.parsed.flags["-b"]
+	if len(branches) == 0 {
+		// each branch origin has, one made elsewhere among them, as jj has it
+		var err error
+		if branches, err = self.repository.listedBranches(ctx); err != nil {
+			return err
+		}
+	}
+	fetched, err := self.repository.Fetch(ctx, branches)
 	if err != nil {
 		return err
 	}

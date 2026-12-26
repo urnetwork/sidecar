@@ -71,12 +71,23 @@ func TestJjShare(t *testing.T) {
 	test.must("bookmark", "create", "topic", "-r", "@-")
 	test.says(test.must("log", "-r", "main..@"), "topic", "add c")
 
+	// what evs has of a branch once it was asked, "" for none: a replay of a branch that evs hasn't is no fault
+	held := func(branch string) string {
+		t.Helper()
+		if err := writer.Replay(branch); err != nil {
+			t.Fatalf("the writer's replay of %s: %v", branch, err)
+		}
+		return writer.LocalRef("refs/heads/" + branch)
+	}
 	// a dry run sends nothing; the push is read by stock git, with the change's id
-	test.must("git", "push", "-b", "topic", "--dry-run")
-	if writer.Replay("topic") == nil {
-		t.Fatal("a dry run was pushed")
+	test.says(test.must("git", "push", "-b", "topic", "--dry-run"), "not pushing")
+	if tip := held("topic"); tip != "" {
+		t.Fatalf("a dry run was pushed: topic is at %s", tip)
 	}
 	test.says(test.must("git", "push", "-b", "topic"), "Pushed to origin: topic")
+	if held("topic") == "" {
+		t.Fatal("the push of topic isn't in evs")
+	}
 	change := strings.Fields(test.must("log", "-r", "topic", "-G"))[0]
 	fetch := func(branch string) string {
 		t.Helper()

@@ -393,7 +393,11 @@ func (self *jjStore) setWorkspace(name string, state *jjWorkspaceState) error {
 	if err != nil {
 		return err
 	}
-	return gitWriteFileAtomic(self.fileSystem, jjDirectory, jjWorkspacesDirectory+"/"+name+"/state", content, 0o644, false)
+	directory := jjWorkspacesDirectory + "/" + name
+	if err := self.fileSystem.MkdirAll(directory, 0o755); err != nil {
+		return err
+	}
+	return gitWriteFileAtomic(self.fileSystem, jjDirectory, directory+"/state", content, 0o644, false)
 }
 
 // Drops what is kept of workspace name's files.
