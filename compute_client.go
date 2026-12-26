@@ -264,6 +264,11 @@ func (self *ComputeClient) Balance(ctx context.Context) (*ComputeBalance, error)
 	return self.readBalanceWith(ctx, nil)
 }
 
+// A person's balance with the period under way, for the apps' compute bar: one read, and no reserves.
+func (self *ComputeClient) BalanceOfPeriod(ctx context.Context) (*ComputeBalance, error) {
+	return self.readBalanceWith(ctx, func(context.Context, *ComputeBalance) error { return nil })
+}
+
 // A person's balance and open reserves take two reads. Check the same
 // enrollment at each send and before presenting either result.
 func (self *ComputeClient) readBalanceWith(ctx context.Context, complete func(context.Context, *ComputeBalance) error) (*ComputeBalance, error) {
@@ -308,7 +313,12 @@ func (self *ComputeClient) readBalanceWith(ctx context.Context, complete func(co
 		self.balanceRead++
 		return self.balanceRead
 	}()
-	balance, err := api.ComputeBalance(ctx)
+	// Only a person's own read asks for the period; a device's own polls stay as small as they were.
+	readBalance := api.ComputeBalance
+	if complete != nil {
+		readBalance = api.ComputeBalanceWithPeriod
+	}
+	balance, err := readBalance(ctx)
 	if err != nil {
 		return nil, err
 	}
