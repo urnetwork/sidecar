@@ -208,6 +208,10 @@ func (self *PlanSigninDeviceCode) Wait(ctx context.Context) (*PlanSigninResult, 
 	signin := self.core.signin
 	definition := start.definition
 	interval := self.interval
+	// until the person decides, the polls and their paces are the person's time, which ends at the code's own deadline and
+	// is none of the work a daemon and its caller bound (§5.8)
+	resume := pauseRequest(ctx)
+	defer resume()
 	for {
 		remaining := self.deadline.Sub(signin.clock.Now())
 		if remaining <= 0 {
@@ -255,6 +259,7 @@ func (self *PlanSigninDeviceCode) Wait(ctx context.Context) (*PlanSigninResult, 
 			answer.clear()
 			return nil, ErrPlanSigninLapsed
 		}
+		resume()
 		identity, err := self.core.identity(answer, definition.SignIn.ClientId, "")
 		if err != nil {
 			answer.clear()

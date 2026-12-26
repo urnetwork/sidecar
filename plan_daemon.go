@@ -148,6 +148,8 @@ func (self *sidecarPlans) askPlanAccount(ctx context.Context, page *PlanPresenta
 	}
 	ctx, cancel := context.WithTimeout(ctx, settings.DeviceCodeWaitMax)
 	defer cancel()
+	// the person's time over the two accounts, which ends there, is none of the request's own work (§5.8)
+	defer pauseRequest(ctx)()
 	page.Confirmation = rand.Text()
 	key := page.Id + "/" + page.Confirmation
 	decision := make(chan bool, 1)
