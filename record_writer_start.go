@@ -366,6 +366,13 @@ func (self *Sidecar) enrolledRecord(newReader recordReaderFactory) (*SidecarReco
 	review := &scrubRuleReview{owner: self, record: record}
 	record.tendHooks = append(record.tendHooks, review.step, self.stepRevokeAnswers)
 	record.reader.addSyncHook(record.wakeHistory())
+	record.keepInventory(func() []byte {
+		state, err := self.configState()
+		if err != nil {
+			return nil
+		}
+		return bytes.Clone(state.SidecarRow(identity.SidecarId).GetDelegationId())
+	})
 	self.records.recordPublished = true
 	self.records.record = record
 	return record, nil

@@ -98,6 +98,12 @@ type WebSearchSettings struct {
 	// The device's check of kind-6 charges (§21.8's Check, SRCH-M13-12): hourly, over the last 72 hours.
 	ChargeCheckInterval time.Duration
 	ChargeCheckReach    time.Duration
+	// A charge is judged once the device that searched has written to the record this long after it, 10 minutes, when the
+	// search's own entry is there too: a search waits a minute twice at most, and a session's entries ride a while. A
+	// device silent for longer, 48 hours, is judged without, so no charge to a device that is off goes unseen; within
+	// ChargeCheckReach, with a day left to check in.
+	ChargeCheckRecordWait time.Duration
+	ChargeCheckSilentWait time.Duration
 	// What one check reads at most (SRCH-M13-12): 64 pages of charges, past 72 hours of an agent's 30 a minute at api's
 	// page; 256 pages of the record's tool entries; and 128 Harness runs' sessions opened for their stubs. Past any of
 	// them the rest goes unread, and a charge whose minute the record could not be read for is left undisputed.
@@ -168,6 +174,8 @@ func DefaultWebSearchSettings() *WebSearchSettings {
 
 		ChargeCheckInterval:           time.Hour,
 		ChargeCheckReach:              72 * time.Hour,
+		ChargeCheckRecordWait:         10 * time.Minute,
+		ChargeCheckSilentWait:         48 * time.Hour,
 		ChargeCheckChargePageMaxCount: 64,
 		ChargeCheckRecordPageMaxCount: 256,
 		ChargeCheckRunMaxCount:        128,
