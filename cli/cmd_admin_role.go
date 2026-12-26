@@ -296,7 +296,7 @@ func runUrAdminChanges(ctx context.Context, cli *urCli, options docopt.Opts) err
 
 // The changes that ur admin changes sign takes, as the core's CosignTeamProposal does. A device's goes by ur approve.
 var urTeamSignedHere = []string{sidecar.TeamAccessChangeRoles, sidecar.TeamAccessChangeMemberAdmit, sidecar.TeamAccessChangeMemberRemove, sidecar.TeamAccessChangeRoleRights,
-	sidecar.TeamAccessChangeRecoveryCode}
+	sidecar.TeamAccessChangeRecoveryCode, sidecar.TeamAccessChangeEnclaveAdmit}
 
 // Signs the waiting change that <change> names.
 func runUrAdminChangeSign(ctx context.Context, cli *urCli, options docopt.Opts, network string) error {
@@ -384,7 +384,8 @@ func urTeamProposalGains(proposal *sidecar.TeamAccessProposal) []sidecar.Id {
 			ids = append(ids, change.MemberId)
 		}
 	}
-	if proposal.MemberId != nil && (proposal.Change == sidecar.TeamAccessChangeMemberAdmit || proposal.Change == sidecar.TeamAccessChangeDeviceAdmit) {
+	if proposal.MemberId != nil && (proposal.Change == sidecar.TeamAccessChangeMemberAdmit || proposal.Change == sidecar.TeamAccessChangeDeviceAdmit ||
+		proposal.Change == sidecar.TeamAccessChangeEnclaveAdmit) {
 		ids = append(ids, *proposal.MemberId)
 	}
 	slices.SortFunc(ids, sidecar.Id.Cmp)
@@ -463,6 +464,16 @@ func (self *urTeamNames) proposalLines(proposal *sidecar.TeamAccessProposal, add
 			who += ", as " + strings.Join(proposal.Tags, ", ")
 		}
 		lines = append(lines, fmt.Sprintf("lets in %s of %s", device, who))
+	case sidecar.TeamAccessChangeEnclaveAdmit:
+		if proposal.Enclave == nil {
+			// a daemon that doesn't say which
+			return append(lines, "a change that this ur can't show: update ur to read it"), false
+		}
+		lines = append(lines, fmt.Sprintf("lets in %s, a cloud computer that agents of %s work on, until %s", device, who, urAclTimeText(proposal.Enclave.NotAfterMs)),
+			"it reads and writes everything that their own devices do. It can't approve or let in anything")
+		if asked {
+			lines = append(lines, "its key: "+proposal.Enclave.IdentityKeySha256)
+		}
 	case sidecar.TeamAccessChangeDeviceRevoke:
 		if lines = append(lines, "removes "+device); proposal.Compromised {
 			lines = append(lines, "because it may be in somebody else's hands: what it signed is set aside too")
