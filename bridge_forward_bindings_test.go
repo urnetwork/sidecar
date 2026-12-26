@@ -2,13 +2,15 @@
 // again keeps its sidecar_id and takes a new client, which no entry of the log tells a phone's VPN component. Each held
 // binding is read again BindingRefreshInterval after api last answered for it, over a restart too, and a peer's at once
 // when the device role refused what its new client would explain. A first binding whose fetch api did not answer is asked
-// for again too. All in the test clock's time, which moves only here.
+// for again too, and one past the most a fetch asks for is asked for in its turn. All in the test clock's time, which
+// moves only here.
 
 package sidecar
 
 import (
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"testing"
@@ -389,5 +391,128 @@ func TestTheForwarderDoesNotAskAgainForABindingApiHasNone(t *testing.T) {
 			world.advance(forwarder, world.settings.CompileRetryMaxInterval)
 		}
 		world.check("the waits after an answer of none", forwarder, reads, 0, Id{})
+	}
+}
+
+// A compile between two refreshes, whose fetch asks for what the state lacks, does not put a held binding's refresh off:
+// it comes BindingRefreshInterval after api last answered for that binding, one read in the interval.
+func TestACompileDoesNotPutOffAHeldBindingsRefresh(t *testing.T) {
+	world := newTestForwarderPairingWorld(t)
+	refresh := world.settings.BindingRefreshInterval
+	first := world.pair("first", 1)
+	forwarder := world.forwarder()
+	world.mark(forwarder)
+	second := world.pair("second", 2)
+	world.advance(forwarder, refresh/2)
+	if err := forwarder.SetNameZones([]string{"net.zone.example"}); err != nil {
+		t.Fatal(err)
+	}
+	world.settle(forwarder)
+	world.check("a compile between two refreshes", forwarder, 0, 1, first, first)
+	world.advance(forwarder, refresh-refresh/2-time.Millisecond)
+	world.check("short of the refresh", forwarder, 0, 1, first, first)
+	world.advance(forwarder, time.Millisecond)
+	world.check("at the refresh", forwarder, 1, 2, second, first, second)
+}
+
+// A phone whose compile waits for more peers than one fetch asks for, api holding a binding of none of them, comes to
+// them all: the first compile's fetch asks for BindingFetchMaxCount, the loop's next turns for the rest, and each later
+// compile goes on from where the last one's fetch stopped, so a peer that enrolls its client later is linked within as
+// many compiles as it takes to come round. A refusal of any of them has it read. In the worst case, with api holding
+// none, that is one request for each peer after the phone's start and BindingFetchMaxCount for each later compile, each
+// sent once the one before it is answered.
+func TestTheForwarderComesToEveryBindingItsCompileWaitsFor(t *testing.T) {
+	world := newTestForwarderPairingWorld(t)
+	const limit = 2
+	world.settings.BindingFetchMaxCount = limit
+	for i := range 2 * limit {
+		world.net.admitDevice(world.host, world.net.device(fmt.Sprintf("m tablet %d", i), world.peer.memberId), 0)
+	}
+	world.publish()
+	// under the world's stateLock
+	reads := map[Id]int{}
+	onBinding := world.onBinding
+	world.onBinding = func(sidecarId Id) error {
+		reads[sidecarId] += 1
+		return onBinding(sidecarId)
+	}
+	// the reads of each binding since the last call, and of all
+	taken := func() (map[Id]int, int) {
+		world.stateLock.Lock()
+		defer world.stateLock.Unlock()
+		counts, total := reads, 0
+		for _, count := range counts {
+			total += count
+		}
+		reads = map[Id]int{}
+		return counts, total
+	}
+	// one more compile, for no entry of the log
+	compileCount := 0
+	compile := func(forwarder *Forwarder) {
+		t.Helper()
+		compileCount += 1
+		if err := forwarder.SetNameZones([]string{fmt.Sprintf("net%d.zone.example", compileCount)}); err != nil {
+			t.Fatal(err)
+		}
+		world.settle(forwarder)
+	}
+
+	forwarder := world.forwarder()
+	waiting := []Id{}
+	for _, wait := range forwarder.Status().Waits {
+		if wait.Kind == BridgeCompileWaitBinding {
+			waiting = append(waiting, wait.SidecarId)
+		}
+	}
+	if len(waiting) <= 2*limit || !slices.Contains(waiting, world.peer.sidecarId) {
+		t.Fatalf("CONTROL FAILED: the state waits for %v, want the peer and more than two fetches ask for", waiting)
+	}
+	counts, total := taken()
+	for _, sidecarId := range waiting {
+		if counts[sidecarId] == 0 {
+			t.Errorf("the start never asked for the binding of %s: %v", sidecarId, counts)
+		}
+	}
+	if most := len(waiting) + (int(forwarder.Status().CompileCount)-1)*limit; most < total {
+		t.Errorf("the start sent %d requests for %d bindings, want at most %d", total, len(waiting), most)
+	}
+
+	for _, sidecarId := range waiting {
+		forwarder.ReadBindingAgain(sidecarId)
+		world.settle(forwarder)
+		if counts, total := taken(); counts[sidecarId] != 1 || total != 1 {
+			t.Errorf("a refusal of %s had %v read, want its binding once", sidecarId, counts)
+		}
+	}
+
+	// as many compiles as come round to every binding once
+	rounds := (len(waiting) + limit - 1) / limit
+	counts = map[Id]int{}
+	for range rounds {
+		compile(forwarder)
+		asked, total := taken()
+		if total != limit {
+			t.Errorf("one compile sent %d requests, want %d: %v", total, limit, asked)
+		}
+		for sidecarId, count := range asked {
+			counts[sidecarId] += count
+		}
+	}
+	for _, sidecarId := range waiting {
+		if counts[sidecarId] == 0 {
+			t.Errorf("%d compiles never came to the binding of %s: %v", rounds, sidecarId, counts)
+		}
+	}
+
+	first := world.pair("first", 1)
+	for range rounds {
+		compile(forwarder)
+	}
+	world.stateLock.Lock()
+	peerLink := world.peerLink
+	world.stateLock.Unlock()
+	if status := forwarder.Status(); peerLink != first || status.CompileErrorCount != 0 {
+		t.Errorf("%d compiles after the peer enrolled the state links it by %s, want %s: %+v", rounds, peerLink, first, status)
 	}
 }
