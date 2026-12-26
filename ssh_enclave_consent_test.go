@@ -6,8 +6,8 @@
 package sidecar
 
 import (
-	"context"
 	"crypto/ed25519"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -161,9 +161,12 @@ func TestUnconsentedDeviceSaysWhatItWaitsFor(t *testing.T) {
 	if list, err := core.RemoteHarnessList(t.Context()); !errors.Is(err, ErrDeviceUnconsented) {
 		t.Errorf("the list: %+v, %v", list, err)
 	}
-	if _, err := core.sshCommandRouteNow(context.Background(), "harbor-bench", "agent"); !errors.Is(err, ErrDeviceUnconsented) ||
-		!strings.Contains(sshEnclaveRefusalOf(err, ErrSshCommandRefused).Error(), "enclave harbor-bench: "+ErrDeviceUnconsented.Error()) {
-		t.Errorf("a command: %v", err)
+	core.settings = DefaultSidecarSettings()
+	control := core.NewHarnessRemoteControl(t.Context())
+	defer control.Close()
+	reply, err := control.Call(t.Context(), &HarnessRemoteParams{Operation: "ssh_preview", Body: json.RawMessage(`{"host":"harbor-bench","user":"agent","command":"ls"}`)})
+	if reply != nil || !errors.Is(err, ErrDeviceUnconsented) || !strings.Contains(err.Error(), "enclave harbor-bench: "+ErrDeviceUnconsented.Error()) {
+		t.Errorf("a command: %+v, %v", reply, err)
 	}
 	if said := sshEnclaveRefusalOf(ErrDeviceUnconsented, ErrHarnessRpcRefused); !errors.Is(said, ErrHarnessRpcRefused) || !strings.HasSuffix(said.Error(), ErrDeviceUnconsented.Error()) {
 		t.Errorf("an attach: %v", said)
