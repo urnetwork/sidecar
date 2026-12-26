@@ -289,6 +289,8 @@ type harnessAgent struct {
 	environmentRead bool
 	repositoryTest  string
 	enclaveDir      string
+	// What the run touched and ran, for a mechanical summary (agents_summary.go). The turn loop's alone.
+	summaryFacts AgentSummaryFactSet
 	// Authenticated person messages, protected by stateLock.
 	memory            harnessMemoryPrompt
 	memoryWaiting     harnessMemoryWaiting
@@ -1200,6 +1202,9 @@ func (self *harnessAgent) admit(ctx context.Context, origin *HarnessOrigin) erro
 	}
 	if self.harness != nil && origin != nil && origin.Kind == HarnessOriginPerson && ctx.Err() == nil {
 		self.harness.hosts.personActive()
+		if self.harness.inbox != nil {
+			self.harness.inbox.personInput(self)
+		}
 	}
 	if origin.Trusted() {
 		return nil

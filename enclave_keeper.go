@@ -21,6 +21,8 @@ const (
 	EnclaveStopRun     EnclaveStopCause = "run"
 	EnclaveStopBalance EnclaveStopCause = "balance"
 	EnclaveStopLoss    EnclaveStopCause = "loss"
+	// The operator's hold, which only the broker says and no record entry holds.
+	EnclaveStopHold EnclaveStopCause = "hold"
 )
 
 // A stop requested by a run stays attributable to that run even when
@@ -161,7 +163,8 @@ func (self *EnclaveKeeper) Card(ctx context.Context, enclaveId Id) (*EnclaveKeep
 		card.CanRemove = authority
 	}
 	card.Indexer = indexer
-	card.CanStart = authority && finished && placed && !facts.CatalogOut && facts.Revoked &&
+	// while the network's compute is paused the broker refuses every start, a person's too
+	card.CanStart = authority && finished && placed && !facts.CatalogOut && facts.Revoked && facts.Stop.Cause != EnclaveStopHold &&
 		(view.State == protocol.EnclaveState_ENCLAVE_STATE_STOPPED ||
 			(view.State == protocol.EnclaveState_ENCLAVE_STATE_FAILED && facts.ProviderLost))
 	now := self.Clock.Now()

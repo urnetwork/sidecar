@@ -18,6 +18,8 @@ import (
 type daemonSearchReaderDevices struct {
 	networkId      sidecar.Id
 	writer, reader *sidecar.Sidecar
+	// the instance the reader runs on, for a test that starts it again
+	readerInstance *sidecartest.TestInstance
 }
 
 // Each pair shares its network's admission log and uses native EVS and GKM.
@@ -113,7 +115,7 @@ func newDaemonReaderWorldComposed(t *testing.T, networkCount int, separateMember
 				t.Fatal("the verified log does not place the reader and writer under their distinct admitted members")
 			}
 		}
-		devices = append(devices, daemonSearchReaderDevices{networkId: networkId, writer: writer, reader: reader})
+		devices = append(devices, daemonSearchReaderDevices{networkId: networkId, writer: writer, reader: reader, readerInstance: readerInstance})
 	}
 	return world, engines, devices
 }

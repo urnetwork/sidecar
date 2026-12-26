@@ -104,6 +104,9 @@ func aclPublishedNamesAgree(t *testing.T, state *AclState, sidecarIds []Id, sock
 					t.Errorf("%s: %s holds a grant, and the name is not listed", socketName, sidecarId)
 					continue
 				}
+				if socketName != aclSystemPublishName && !slices.Contains(name.Publishers, sidecarId) {
+					t.Errorf("%s: %s holds a grant, and is not among its publishers", socketName, sidecarId)
+				}
 				for _, grantId := range grant.GrantIds {
 					if !slices.ContainsFunc(name.GrantIds, func(listedId []byte) bool { return bytes.Equal(listedId, grantId) }) {
 						t.Errorf("%s: a rule of %s's grant is not listed", socketName, sidecarId)
@@ -136,6 +139,9 @@ func aclPublishedNamesAgree(t *testing.T, state *AclState, sidecarIds []Id, sock
 		if grantCount == 0 {
 			t.Errorf("%s: listed as agreed, and no sidecar holds a grant", socketName)
 			continue
+		}
+		if socketName != aclSystemPublishName && len(name.Publishers) != grantCount {
+			t.Errorf("%s: %d publishers listed, and %d sidecars hold a grant", socketName, len(name.Publishers), grantCount)
 		}
 		if len(grantIds) != len(name.GrantIds) {
 			t.Errorf("%s: listed %d rules, and the grants hold %d", socketName, len(name.GrantIds), len(grantIds))

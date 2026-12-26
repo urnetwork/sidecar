@@ -116,7 +116,7 @@ func (self *AclState) grantSubject(rule *aclRule) (Id, bool) {
 // the rule's approvers name for the grant's subject and destinations at this state (§8.6). A grant whose requests
 // rule this head deleted has no approver.
 func (self *AclState) grantApprover(rule *aclRule, signer *aclSidecarState, timeMs int64) bool {
-	if !self.ApprovalCapable(signer.id) || len(rule.row.GetSourceRuleId()) == 0 {
+	if !self.sidecarLogSigner(signer) || len(rule.row.GetSourceRuleId()) == 0 {
 		return false
 	}
 	subjectId, ok := self.grantSubject(rule)

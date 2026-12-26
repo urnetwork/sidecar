@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // One Cloud Billing Catalog v1 services.skus.list page. The caller owns fetching pages,
 // selecting applicable rates and presenting the estimate. This reader does none of those.

@@ -31,6 +31,8 @@ const (
 	storeTreeName       = "store"
 	keychainWrapName    = "keychain.wrap"
 	keychainRecordsName = "keychain.ur"
+	// the files a phone shares by link, each as it is, so outside net/, whose files are all sealed
+	sharedFilesTreeName = "shared"
 )
 
 // A place under store/ for one store of networkId's own: <network_id> for the first, <network_id>-<sidecar_id> for one that

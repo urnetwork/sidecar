@@ -216,7 +216,23 @@ func urSearchPartialReasons(result *sidecar.SearchToolResult) []string {
 	return reasons
 }
 
-// The coverage line.
+// The changes not yet searchable over the refs a result searched, and whether each of them was counted. A push made
+// without an index is in no count until then, so the result may miss its files.
+func urSearchUncovered(result *sidecar.SearchToolResult) (count int, counted bool) {
+	for _, coverage := range result.Coverage {
+		if coverage.State != "searched" {
+			continue
+		}
+		if coverage.Uncovered == nil {
+			return 0, false
+		}
+		count += *coverage.Uncovered
+		counted = true
+	}
+	return count, counted
+}
+
+// The coverage line. It says complete only where the changes not yet searchable were counted and are none.
 func urSearchCoverageLine(result *sidecar.SearchToolResult) string {
 	searched := map[string]bool{}
 	reasons := map[string]int{}
@@ -240,6 +256,10 @@ func urSearchCoverageLine(result *sidecar.SearchToolResult) string {
 	line += fmt.Sprintf("; %d confirmed, %d possible, %d near, %d untrusted withheld, %d masked", counts.Confirmed, counts.Possible, counts.Near, counts.UntrustedWithheld, counts.Masked)
 	if partial := urSearchPartialReasons(result); 0 < len(partial) {
 		line += "; partial: " + strings.Join(partial, ", ")
+	} else if uncovered, counted := urSearchUncovered(result); !counted {
+		line += "; not known whether every file is in the index"
+	} else if 0 < uncovered {
+		line += fmt.Sprintf("; %d changes not yet searchable", uncovered)
 	} else {
 		line += "; complete"
 	}

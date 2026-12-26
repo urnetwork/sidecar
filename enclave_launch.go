@@ -11,6 +11,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -103,6 +104,8 @@ type EnclaveLauncher struct {
 	// Whether the network's log is on its own devices, by api's own answer; nil and an unread answer say no, and the
 	// broker refuses such a network itself.
 	ownStorage func() bool
+	// Whether an enclave may be given the network's mail (Sidecar.enclaveMailOpen); nil says no.
+	mailOpen func() bool
 	// Held while one more enclave is reviewed and its request filed, so that two taps read one another's name and cost.
 	againLock sync.Mutex
 }
@@ -140,7 +143,7 @@ func (self *Sidecar) InstallEnclaveLaunchHost(host EnclaveLaunchHost) (func(), e
 			return self.enclaveCheck(ctx, check, id, ComputeLabel(label))
 		},
 		seal: self.SealActionDetail5, host: host, balance: self.enclaveBalance, withdraw: self.withdrawEnclaveRequest,
-		ownStorage: self.enclaveOwnStorage,
+		ownStorage: self.enclaveOwnStorage, mailOpen: self.enclaveMailOpen,
 	}
 	if controls, ok := host.(EnclaveLifecycleHost); ok {
 		lifecycle := controls.DeviceLifecycle()
@@ -360,6 +363,15 @@ func (self *EnclaveLauncher) actor(review *EnclaveLaunchReview) error {
 	return nil
 }
 
+// nil where an enclave may take role: the network's mail needs its own switch, asked before a price and before each
+// start. Turning one off, or changing how it is kept, never asks.
+func (self *EnclaveLauncher) mailRole(role string) error {
+	if role == "indexer" && (self.mailOpen == nil || !self.mailOpen()) {
+		return fmt.Errorf("%w: %w", ErrEnclaveIndexerUnavailable, ErrIndexerEnclaveMail)
+	}
+	return nil
+}
+
 // Whether this network's log is on its own devices (storageLimitsStoreLocal), false before api has said it.
 func (self *Sidecar) enclaveOwnStorage() bool {
 	mode, _, _ := self.storageModeForNetwork(self.enrolledNetworkId())
@@ -472,6 +484,9 @@ func (self *EnclaveLauncher) plan(ctx context.Context, spec EnclaveLaunchSpec, i
 		return nil, err
 	}
 	if err := self.actor(review); err != nil {
+		return nil, err
+	}
+	if err := self.mailRole(review.Role); err != nil {
 		return nil, err
 	}
 	quote, err := self.host.Quote(ctx, *review)

@@ -147,14 +147,40 @@ var (
 // armed. The rule is the same at any interval.
 func newFs137World(t testing.TB) *mailworld.MailCommunityWorld {
 	t.Helper()
-	return mailworld.NewMailCommunityWorld(t, &mailworld.MailCommunityWorldSettings{
+	return newFs137WorldOn(t, nil)
+}
+
+// Where a mail case of a network that keeps its own storage runs. nil is T2: everything is the fixtures' own. T3 gives
+// its Net, whose clock the world takes, and server's Redis, which the router reads the mailbox's route in, with a label
+// of the run's own there; the mail repos stay on the receiver's disk, where such a network has them.
+type MailIslandTier struct {
+	Net   *Net
+	Redis sidecar.Redis
+	Label string
+}
+
+// newFs137World on tier.
+func newFs137WorldOn(t testing.TB, tier *MailIslandTier) *mailworld.MailCommunityWorld {
+	t.Helper()
+	settings := fs137WorldSettings()
+	if tier != nil {
+		settings.Clock, settings.Redis = tier.Net.Clock(), tier.Redis
+		settings.Mail = mailworld.DefaultMailWorldSettings()
+		settings.Mail.Label = tier.Label
+		settings.Mail.Addresses = []string{"ann@" + tier.Label + "." + settings.Mail.Root}
+	}
+	return mailworld.NewMailCommunityWorld(t, settings)
+}
+
+func fs137WorldSettings() *mailworld.MailCommunityWorldSettings {
+	return &mailworld.MailCommunityWorldSettings{
 		ReceiverId: fs137IdD,
 		Community: &sidecar.MailCommunitySettings{
 			RelistInterval: 61 * time.Minute,
 			SettleInterval: 61 * time.Second,
 			ListTimeout:    30 * time.Second,
 		},
-	})
+	}
 }
 
 // One message to the mailbox's address, its subject naming what it is.
@@ -704,9 +730,9 @@ func fs137DepositsOf(t testing.TB, world *mailworld.MailCommunityWorld, deposito
 }
 
 // FS-137's main case, a same-network deposit while D is away (see the file header).
-func Fs137QueuedDeposit(t testing.TB) {
+func Fs137QueuedDeposit(t testing.TB, tier *MailIslandTier) {
 	t.Helper()
-	world := newFs137World(t)
+	world := newFs137WorldOn(t, tier)
 	mail := world.Mail
 	// P, a device of the mailbox's member, so its pushes verify against the network's config as every device's do
 	signer := mail.AdmitReader()

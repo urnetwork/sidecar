@@ -45,6 +45,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"time"
@@ -261,6 +262,8 @@ func (self *ApprovalGate) Authorize(ctx context.Context, action *SidecarAction, 
 	// 3: the decisions
 	var approvalId Id
 	found := false
+	// the approvals whose use of this action answers no more, which the search for its template passes over too
+	over := map[Id]bool{}
 	if decision != nil {
 		storedSigned, err := proto.Marshal(decision)
 		if err != nil {
@@ -275,7 +278,7 @@ func (self *ApprovalGate) Authorize(ctx context.Context, action *SidecarAction, 
 		}
 		found = true
 	} else {
-		approvalId, found, err = self.candidate(stored, action, tainted, now)
+		approvalId, found, err = self.candidate(ctx, stored, action, tainted, now, over)
 		if err != nil {
 			return err
 		}
@@ -283,7 +286,7 @@ func (self *ApprovalGate) Authorize(ctx context.Context, action *SidecarAction, 
 
 	// 4: no decision yet: the request, the template's where the action asks one, and the harness's evidence on it
 	if !found {
-		approvalId, err = self.request(ctx, action, stored, template, tainted, now)
+		approvalId, err = self.request(ctx, action, stored, template, tainted, now, over)
 		if err != nil {
 			return err
 		}
@@ -349,10 +352,11 @@ func approvalFiledAction(action *SidecarAction, stored *StoredCanonicalAction, t
 // *ApprovalPendingError with the request's id. The template's own requests speak as an action's do at step 3: the newest
 // decided one a person denied or cancelled refuses rather than filing again, and one approved since step 3 looked is
 // spent by the action, which falls inside it.
-func (self *ApprovalGate) request(ctx context.Context, action *SidecarAction, stored *StoredCanonicalAction, template *StoredCanonicalAction, tainted bool, now time.Time) (Id, error) {
+func (self *ApprovalGate) request(ctx context.Context, action *SidecarAction, stored *StoredCanonicalAction, template *StoredCanonicalAction, tainted bool, now time.Time,
+	over map[Id]bool) (Id, error) {
 	filed, filedStored := approvalFiledAction(action, stored, template)
 	if template != nil {
-		approvalId, found, err := self.candidate(template, filed, tainted, now)
+		approvalId, found, err := self.candidate(ctx, template, filed, tainted, now, over)
 		if err != nil {
 			return Id{}, err
 		}
@@ -414,10 +418,12 @@ func (self *ApprovalGate) harnessDecision(ctx context.Context, action *SidecarAc
 
 // Step 3 without a decision passed: the approval the inbox holds for this action, run and agent that the spend takes,
 // and false for none, where step 4 files. An approval whose use of this action is reserved comes first, the retry
-// path; then the newest whose decisions approve it, filed tainted first where this run is tainted, so the spend's
+// path, while that use still answers (answersAgain); one whose use does not is added to over, and none of over counts as
+// usable, since the spend would answer that very use. Then the newest whose decisions approve it, filed tainted first where this run is tainted, so the spend's
 // stale refusal meets only an untainted request the run has no tainted one beside. A newest decided approval that
 // denies or was cancelled refuses.
-func (self *ApprovalGate) candidate(action *StoredCanonicalAction, sidecarAction *SidecarAction, tainted bool, now time.Time) (Id, bool, error) {
+func (self *ApprovalGate) candidate(ctx context.Context, action *StoredCanonicalAction, sidecarAction *SidecarAction, tainted bool, now time.Time,
+	over map[Id]bool) (Id, bool, error) {
 	candidates := self.inbox.candidates(action, sidecarAction.Detail, sidecarAction.RunId, sidecarAction.AgentId)
 	approved := []Id{}
 	approvedTaintMatch := []Id{}
@@ -438,7 +444,10 @@ func (self *ApprovalGate) candidate(action *StoredCanonicalAction, sidecarAction
 		// an approval given without a word of what may already have been done spends nothing here, while a refusal still counts
 		answersEarlier := approvalAnswersEarlier(sidecarAction, candidate.request, self.args.SidecarId)
 		if answersEarlier && state.FindReserve(actionId[:]) != nil {
-			return approvalId, true, nil
+			if self.answersAgain(ctx, sidecarAction, approvalId, actionId, state, now) {
+				return approvalId, true, nil
+			}
+			over[approvalId] = true
 		}
 		if !candidate.decided || candidate.withdrawn {
 			// one its requester took back says nothing of what is asked now
@@ -446,7 +455,7 @@ func (self *ApprovalGate) candidate(action *StoredCanonicalAction, sidecarAction
 		}
 		logCancelled := self.inbox.logCancelled(approvalId)
 		taintMatch := candidate.request.Request.GetTainted() == tainted
-		if answersEarlier && approvalUsable(state, logCancelled, now) {
+		if answersEarlier && !over[approvalId] && approvalUsable(state, logCancelled, now) {
 			approved = append(approved, approvalId)
 			if taintMatch {
 				approvedTaintMatch = append(approvedTaintMatch, approvalId)
@@ -482,6 +491,31 @@ func (self *ApprovalGate) candidate(action *StoredCanonicalAction, sidecarAction
 		return Id{}, false, refusal
 	}
 	return Id{}, false, nil
+}
+
+// Whether the use of action reserved under approvalId still answers it (owner decision 1461): one with no final outcome
+// always, since only a retry completes it; one that did nothing for ApprovalNotDoneAnswerTimeout; one that is done while
+// what it did stands (SidecarEffectStanding), and always where its effect has no such question. What is not known asks.
+func (self *ApprovalGate) answersAgain(ctx context.Context, action *SidecarAction, approvalId Id, actionId [sha256.Size]byte,
+	state *ApprovalLedgerState, now time.Time) bool {
+	outcome := state.Outcome(actionId[:])
+	if outcome == nil || !outcome.State.final() {
+		return true
+	}
+	if outcome.State == ApprovalOutcomeNotDone {
+		return now.Sub(time.UnixMilli(outcome.Millis)).Abs() < self.args.Settings.ApprovalNotDoneAnswerTimeout
+	}
+	effect, ok := action.Effect.(SidecarEffectStanding)
+	if !ok {
+		return true
+	}
+	effectKey := ApprovalEffectKey(approvalId, actionId)
+	stands, err := effect.Stands(ctx, effectKey[:], bytes.Clone(outcome.EffectRef))
+	if err != nil {
+		self.log.Infof("[approval]whether the use of approval %s still stands is not known, so its action asks: %s", approvalId, err)
+		return false
+	}
+	return stands
 }
 
 // Whether a request's action is exactly this one, not a template it falls inside.

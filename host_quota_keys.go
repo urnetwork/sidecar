@@ -128,6 +128,9 @@ const (
 	// The network's drop-history actions, evs_drops_per_day a UTC day (§11.7). A cancel never counts,
 	// and a drop spends no closure allowance (owner decision 146).
 	QuotaRateKeyDrop = "evs_drops"
+	// The network's ?drop=1 upload bytes at the storage limit or while spent, what its drops themselves need to
+	// make room, against its evs_drop_upload_bytes_per_day a UTC day (§20.7's drop row). Count an upload's bytes.
+	QuotaRateKeyDropUploadBytes = "evs_drop_upload_bytes"
 )
 
 // One eraser's ?closure=1 uploads, the sidecar its token's ur_sidecar_id names: its own
@@ -202,6 +205,10 @@ func DefaultQuotaRateKeySettings() *QuotaRateKeySettings {
 // i/ segment and §11.14's largest index file (§11.12's rekey row). It is also the least an eraser's
 // allowance reads, so an eraser always has one full re-key a day (owner decision 146).
 const QuotaClosureUploadMaxByteCount = 1088 * 1024
+
+// The least a network's evs_drop_upload_bytes_per_day reads: one whole segment, the largest upload one kept file's
+// newest version needs, so a full network can always make some room, whatever pro.yml sets or lacks.
+const QuotaDropUploadMinByteCount = int64(EvsSegmentMaxByteCount)
 
 // The least evs_closure_uploads_per_s reads. Owner decision 146 fixes the pacing, §20.7's wait bounds
 // are stated at it, and a lower value would slow every erasure.
@@ -346,6 +353,13 @@ var quotaRateFamilies = map[string]*quotaRateFamily{
 			Window:   QuotaRateWindowUtcDay,
 			LimitKey: quotaLimitKeyDropsPerDay,
 			Tiered:   true,
+		},
+	},
+	QuotaRateKeyDropUploadBytes: {
+		rule: QuotaRateRule{
+			Window:   QuotaRateWindowUtcDay,
+			LimitKey: quotaLimitKeyDropUploadBytesPerDay,
+			MinLimit: QuotaDropUploadMinByteCount,
 		},
 	},
 	quotaRateFamilyDropPreviews: {

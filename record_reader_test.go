@@ -15,6 +15,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/chacha20poly1305"
 	"google.golang.org/protobuf/encoding/protowire"
@@ -277,6 +278,47 @@ func TestRecordReaderKeepsAGapAndAFork(t *testing.T) {
 	}
 	if reasons := reader.reasons(); !slices.Contains(reasons, sidecar.SidecarRecordAlarmChainFork) {
 		t.Errorf("a fork raised %v", reasons)
+	}
+}
+
+// What a writer had written by some time is known from its newest entry, not from its newest push: a device that was off
+// sends what waited in several pushes, and the first says nothing of what the next one holds. A clock set ahead counts
+// no further than the time the entry came.
+func TestRecordReaderNewestEntryTimeIsTheEntrysOwn(t *testing.T) {
+	world := newTestRecordWorld(t)
+	device := world.device(true)
+	hand := device.handChain()
+	first := hand.seal("first")
+	firstAt := world.clock.Now()
+	world.clock.Advance(time.Hour)
+	second := hand.seal("second")
+	secondAt := world.clock.Now()
+	world.clock.Advance(time.Hour)
+	reader := world.newReader(nil, nil)
+	newest := func(want time.Time, what string) {
+		t.Helper()
+		reader.sync(t, world)
+		if times := reader.reader.NewestEntryTimes(world.vaultId); len(times) != 1 || times[device.sidecarId].UnixMilli() != want.UnixMilli() {
+			t.Fatalf("%s: %v, not %s", what, times, want)
+		}
+	}
+	device.pushHand([]uint64{1}, []*sidecar.RecordSealedEntry{first}, nil)
+	newest(firstAt, "the first of two waiting pushes")
+	device.pushHand([]uint64{2}, []*sidecar.RecordSealedEntry{second}, nil)
+	newest(secondAt, "the second")
+
+	ahead, err := sidecar.RecordSeal(hand.env, &sidecar.RecordSealArgs{
+		LogId: world.vaultId, Kind: sidecar.RecordKindNote, Source: sidecar.RecordSourceAgent, Tainted: true,
+		TimeMillis: world.clock.Now().Add(100 * time.Hour).UnixMilli(), PolicyVersion: world.auth.Tip().Pin().GetVersion(),
+		Body: &protocol.CoordinationBody{Text: "ahead"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	device.pushHand([]uint64{3}, []*sidecar.RecordSealedEntry{ahead}, nil)
+	newest(world.clock.Now(), "an entry of a clock set ahead")
+	if times := reader.reader.NewestEntryTimes(sidecar.NewId()); len(times) != 0 {
+		t.Fatalf("a log that was not read: %v", times)
 	}
 }
 

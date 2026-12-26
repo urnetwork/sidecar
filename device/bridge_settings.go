@@ -104,6 +104,13 @@ type BridgeSettings struct {
 	// contract (§17.9's target check). Nil builds no link.
 	LinkTargetKey BridgeTargetKeyFunction
 
+	// The zones the private names answer under (§12.9), where this device knows them before a state brings them: past
+	// legacy and with no state in force, a name below one waits, so it is asked again and never leaves the device. The
+	// labels the network's zone publishes, which no client name shadows, pass through all the same; nil while they are
+	// not known, which has every name below a zone wait. Read at each query, inline, so it takes no lock. Nil, or an
+	// answer of no zone, has every name pass through until a state.
+	WaitingNameZones func() (zones []string, publishedNames []string)
+
 	// The per-source token bucket a reject enters the tun through (§17.5's rejects row): 20 a second, a burst of 40,
 	// since connect writes policy resets unthrottled. Both positive, and the burst at most 16,383.
 	RejectPerSecond int

@@ -11,7 +11,8 @@
 //	         and not yet applied to the cache (evs_mirror_cache_erased.go), none read at a head a reseed lowered the
 //	         ref's pin below, and none of a repo under prefix rules, whose version is the rules' walk. Its chain's
 //	         objects come from the cache and the mirror's own families, and it is reconstructed and checked as an
-//	         online read is, the receipt gate first, so nothing but the holder's answer is taken on trust.
+//	         online read is, the receipt gate first, so nothing but the holder's answer is taken on trust. A device that
+//	         reads the repo no more, its share ended or its grant taken back since, is refused (evs_read_access.go).
 //	         EvsFileInfo.Offline names the holder and when the version was fetched. A Fresh read asks for the
 //	         holder's head, which no cache answers
 //	no wait  a caller that asks not to wait (EvsReadArgs.NoWait), an MCP tool among them, gets EVS_HOLDER_OFFLINE
@@ -201,7 +202,7 @@ func (self *EvsClient) holderChanged() <-chan struct{} {
 
 // The version a pass asks for from the cache: see the file header. false, and nothing written to out, where the cache
 // cannot answer it; an error only for the read's own refusal, which an online read would give too (a file past
-// MaxByteCount, the receipt gate's refusal, content that fails its checks).
+// MaxByteCount, a repo this device reads no more, the receipt gate's refusal, content that fails its checks).
 func (self *EvsRepo) readCached(ctx context.Context, refId Id, args *EvsReadArgs, out io.Writer, mailSegment bool, offline *EvsHolderOfflineError) (*EvsFileInfo, bool, error) {
 	// Listener reads require the online version's path and signer checks.
 	// Existing cached data cannot supply the same current authorization.
@@ -251,6 +252,9 @@ func (self *EvsRepo) readCached(ctx context.Context, refId Id, args *EvsReadArgs
 	// Older records with no store identity can be replaced by the next verified online read.
 	if cached == nil || cached.store != store {
 		return nil, false, nil
+	}
+	if err := self.checkCachedRead(); err != nil {
+		return nil, false, err
 	}
 	switch {
 	case record != nil && record.CommitVersion != 0 && cached.commitVersion != 0 && record.CommitVersion != cached.commitVersion:

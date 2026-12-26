@@ -456,20 +456,40 @@ func TestFileInAFoldersPlaceIsAFile(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "word", "in.txt"), []byte("in\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := repository.Add(t.Context(), &GitAddArgs{All: true}); err != nil {
-		t.Fatal(err)
-	}
-	index, err := repository.Worktree().ReadIndex()
+	status, err := repository.Status(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	names := []string{}
-	for _, entry := range index.Entries {
-		names = append(names, entry.Path)
+	changed := []string{}
+	for _, file := range status.Files {
+		changed = append(changed, file.Worktree+" "+file.Path)
 	}
-	if want := []string{"folder", "word/in.txt"}; !slices.Equal(names, want) {
-		t.Fatalf("the index holds %q, want %q", names, want)
+	if want := []string{"D folder/a.txt", "D folder/below/b.txt", "D word"}; !slices.Equal(changed, want) || !slices.Equal(status.Untracked, []string{"folder", "word/"}) {
+		t.Fatalf("status names %q and the untracked %q", changed, status.Untracked)
 	}
+	requireIndex := func(want ...string) {
+		t.Helper()
+		index, err := repository.Worktree().ReadIndex()
+		if err != nil {
+			t.Fatal(err)
+		}
+		names := []string{}
+		for _, entry := range index.Entries {
+			names = append(names, entry.Path)
+		}
+		if !slices.Equal(names, want) {
+			t.Fatalf("the index holds %q, want %q", names, want)
+		}
+	}
+	// what the folder holds, named by itself, takes the file's place too
+	if err := repository.Add(t.Context(), &GitAddArgs{Paths: []string{"word/in.txt"}}); err != nil {
+		t.Fatal(err)
+	}
+	requireIndex("folder/a.txt", "folder/below/b.txt", "word/in.txt")
+	if err := repository.Add(t.Context(), &GitAddArgs{All: true}); err != nil {
+		t.Fatal(err)
+	}
+	requireIndex("folder", "word/in.txt")
 }
 
 // A tree holding a path git refuses is refused before anything is written.

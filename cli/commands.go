@@ -168,6 +168,14 @@ type urSettings struct {
 	// storage on a slow connection, and how long between two looks: 250 ms (approve_here.go).
 	ApprovalSeenWait     time.Duration
 	ApprovalSeenInterval time.Duration
+	// How long ur support erase shows an erasure that it began, 1 min, and how long between two looks: 1 s. The daemon
+	// goes on with it afterwards.
+	SupportEraseWait     time.Duration
+	SupportEraseInterval time.Duration
+	// How long ur admin team create waits for the payment that the person makes on its page, 30 min, past a bank's own
+	// confirmation, and how long between two looks: 3 s.
+	TeamPaidWait     time.Duration
+	TeamPaidInterval time.Duration
 	// How long ur waits before it asks a second time how much unsaved work this computer keeps: 3 s, past a daemon's
 	// first look into the folders after its start (cmd_threads_unsaved.go).
 	KeptCountRetryWait time.Duration
@@ -217,6 +225,10 @@ func defaultUrSettings() *urSettings {
 		StorageRestoreGoOnTimeout: 10 * time.Minute,
 		ApprovalSeenWait:          10 * time.Second,
 		ApprovalSeenInterval:      250 * time.Millisecond,
+		SupportEraseWait:          1 * time.Minute,
+		SupportEraseInterval:      1 * time.Second,
+		TeamPaidWait:              30 * time.Minute,
+		TeamPaidInterval:          3 * time.Second,
 		KeptCountRetryWait:        3 * time.Second,
 		// the daemon's own cap on an events wait, so the two have one default
 		StorageEventsWait: sidecar.DefaultSidecarSettings().LocalSettings.EventWaitTimeout,
@@ -496,7 +508,7 @@ func (self *urCli) commandExit(name string, err error) int {
 	}
 	if err != nil {
 		// a credential never reaches an error's text: errors carry codes, and RedactAuthKey covers a key
-		reason := sidecar.RedactAuthKey(err.Error())
+		reason := urPlainReason(sidecar.RedactAuthKey(err.Error()))
 		if (name == "install" || name == "setup" || name == "uninstall") && !strings.Contains(reason, "ur doctor") {
 			reason += ", or run ur doctor"
 		}

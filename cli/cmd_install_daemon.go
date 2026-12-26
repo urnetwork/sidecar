@@ -434,7 +434,7 @@ func retireDaemonIndexer(ctx context.Context, cli *urCli) error {
 			return err
 		}
 		if 0 < len(designations.StoreNetworks) {
-			return fmt.Errorf("uninstall stopped: this device still holds the store of network %s, and uninstall-daemon waits until its move completes (D-CORE-23)",
+			return fmt.Errorf("uninstall stopped: this device still holds the store of network %s, and uninstall-daemon waits until its move is done",
 				designations.StoreNetworks[0])
 		}
 	}
@@ -496,7 +496,7 @@ func moveHeldStores(ctx context.Context, cli *urCli, networks []string) error {
 			return fmt.Errorf("uninstall stopped: network %s's migrations could not be read: %w", network, err)
 		}
 		if !slices.ContainsFunc(migrations, urStorageMigrationOpen) {
-			return fmt.Errorf("uninstall stopped: this device is network %s's store indexer and holds its store, which goes only with the store's move (D-CORE-23): designate its next holder, move it with ur storage migrate, then uninstall", network)
+			return fmt.Errorf("uninstall stopped: this device is network %s's store indexer and holds its store, which goes only with the store's move: designate its next holder, move it with ur storage migrate, then uninstall", network)
 		}
 		confirmed, err := confirmOnTty(cli, fmt.Sprintf("this device holds network %s's store, which goes only with its move: move it now with ur storage migrate's wizard?", network))
 		if err != nil {

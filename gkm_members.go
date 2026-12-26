@@ -459,6 +459,52 @@ func (self *gkmGroupManager) runPendingInFlow(ctx context.Context) error {
 	return fmt.Errorf("%w: the commit lost its epoch or its generation %d times", ErrGkmWait, max(1, client.settings.PendingPassCount))
 }
 
+// The pending work of every repo this device holds a group of whose newest generation, as held here, a reader dropped at
+// the newest state still opens: what the device that signed a revocation does at once (KF4's "the revoking device
+// first"). A repo it may not rotate is left to its writers, and one it holds no key of to its next sync. The error names
+// what failed, after every repo had its turn.
+func (self *GkmGroupClient) RunRemovals(ctx context.Context) error {
+	repoIds, err := self.heldRepoIds()
+	if err != nil {
+		return err
+	}
+	errs := []error{}
+	for _, repoId := range repoIds {
+		if ctx.Err() != nil {
+			return errors.Join(append(errs, ctx.Err())...)
+		}
+		due, err := self.removeDue(ctx, repoId)
+		if err == nil && due {
+			err = self.RunPending(ctx, repoId)
+		}
+		switch {
+		case err == nil, errors.Is(err, ErrGkmNotWriter), errors.Is(err, ErrGkmNoRepo), errors.Is(err, ErrGkmKeyMissing):
+		default:
+			errs = append(errs, fmt.Errorf("repo %s: %w", repoId, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// Whether the newest generation held here is one a dropped reader holds, by this device's own records alone.
+func (self *GkmGroupClient) removeDue(ctx context.Context, repoId Id) (bool, error) {
+	if self.args.Mls != nil {
+		// a leaf's Remove is the pending engine's to find
+		return true, nil
+	}
+	manager := self.manager(repoId)
+	if err := recordLockContext(ctx, &manager.flowLock); err != nil {
+		return false, err
+	}
+	defer manager.flowLock.Unlock()
+	state, err := self.currentState()
+	if err != nil {
+		return false, err
+	}
+	cause, due, err := manager.rotationDueInFlow(state)
+	return due && cause == GkmCauseRemove, err
+}
+
 // How a commit of this device ended.
 type gkmCommitOutcome int
 

@@ -17,11 +17,14 @@
 //	                    visitors-pay mode (QD-1867): Confirm; the approval its request waits on, or the publication
 //	                    under its successor, and whether the endpoint's charges are to end at api (QD-1868)
 //	tls.charges_ended   TlsChargesEnded: Confirm; the caller ended the endpoint's charges at api under that grant
+//	tls.names, tls.name_choices, tls.name_publish, tls.name_stop, tls.name_link, tls.name_forget
+//	                    the public names a person gives from an app (daemon_tls_names.go)
 //
 // tls.publish answers the publish, or the approval its request waits on: `ur approve <id>` on an approval-capable
 // device, then the same call again. A device that is no config writer answers not_config_writer for the rules and
 // still publishes. A reply holds names, routes, invites, an expiry and a file's path, and never a key, a token, a
-// grant's bytes or a certificate's bytes (I-7).
+// grant's bytes or a certificate's bytes (I-7), but for the link of a publish for whoever has it, which is made to be
+// given away: tls.publish and the names' methods answer it to the person alone, and tls.status never does.
 
 package sidecar
 
@@ -162,6 +165,9 @@ type DaemonTlsPublishReply struct {
 	Rules string `json:"rules,omitempty"`
 	// As TlsSignInRulesResult's.
 	RoleRefused bool `json:"role_refused,omitempty"`
+	// Under audience link on http, the link that opens the name: a secret, answered to the person who publishes it, here
+	// and in tls.names, and never in Publish, which tls.status answers to any program of the person's.
+	Link string `json:"link,omitempty"`
 }
 
 // tls.sign_in_state's params.
@@ -274,7 +280,7 @@ func daemonTlsOrigin(call *DaemonCall) SidecarActOrigin {
 
 // The daemon's tls methods, which the daemon's composition registers with RegisterMethod.
 func DaemonTlsMethods() []*DaemonMethod {
-	return daemonTlsMethods(daemonTlsSignInBackend)
+	return append(daemonTlsMethods(daemonTlsSignInBackend), daemonTlsNamesMethods()...)
 }
 
 // The tls methods, the sign-in rules read and written through signIn's backend for the call: the call's Sidecar's,
@@ -320,6 +326,9 @@ func daemonTlsMethods(signIn func(call *DaemonCall) tlsSignInBackend) []*DaemonM
 				reply := &DaemonTlsPublishReply{ApprovalId: result.ApprovalId, Rules: result.Rules, RoleRefused: result.RoleRefused}
 				if result.Publish != nil {
 					reply.Publish = newDaemonTlsPublishStatus(result.Publish)
+					if publisher, err := call.Sidecar.tlsPublisher(); err == nil {
+						reply.Link = publisher.linkOf(result.Publish.Name)
+					}
 				}
 				return reply, nil
 			},
@@ -421,6 +430,7 @@ func daemonTlsMethods(signIn func(call *DaemonCall) tlsSignInBackend) []*DaemonM
 				}
 				result, err := call.Sidecar.RefileTls(ctx, &TlsRefileSettings{
 					Host: host, Port: port, Audience: params.Audience, VisitorPays: params.VisitorPays, OpenRoutes: params.OpenRoutes,
+					linked: call.linked,
 				})
 				pending := &ApprovalPendingError{}
 				if errors.As(err, &pending) {

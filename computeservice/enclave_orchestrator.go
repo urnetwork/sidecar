@@ -152,6 +152,7 @@ type EnclaveOrchestrator struct {
 	retention     *EnclaveStore
 	sweepCursor   *atomic.Pointer[enclaveSweepCandidate]
 	balanceCursor *atomic.Pointer[EnclaveIncarnation]
+	holdCursor    *atomic.Pointer[EnclaveIncarnation]
 	upkeepCursor  *atomic.Pointer[EnclaveIncarnation]
 	closedCursor  *atomic.Pointer[EnclaveIncarnation]
 	redis         sidecar.Redis
@@ -204,7 +205,7 @@ func NewEnclaveOrchestrator(args *EnclaveOrchestratorArgs) (*EnclaveOrchestrator
 	}
 	return &EnclaveOrchestrator{
 		store: store, retention: store, sweepCursor: new(atomic.Pointer[enclaveSweepCandidate]),
-		balanceCursor: new(atomic.Pointer[EnclaveIncarnation]), upkeepCursor: new(atomic.Pointer[EnclaveIncarnation]),
+		balanceCursor: new(atomic.Pointer[EnclaveIncarnation]), holdCursor: new(atomic.Pointer[EnclaveIncarnation]), upkeepCursor: new(atomic.Pointer[EnclaveIncarnation]),
 		closedCursor: new(atomic.Pointer[EnclaveIncarnation]),
 		redis:        args.Redis, provider: args.Provider,
 		firstHold: args.FirstHold, chainStop: chainStop, monthly: monthly, clock: clock, settings: settings,

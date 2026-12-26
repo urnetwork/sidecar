@@ -340,13 +340,12 @@ func TestEnsureWritableCommitsThenRotatesThenRefuses(t *testing.T) {
 // gives none to a read_only or a removed device, nor in any other repo.
 func TestAMembersDeviceSealsItsStatementsInTheConfigAndWritesNoHead(t *testing.T) {
 	world := newGkmEngineWorld(t, protocol.RepoKind_REPO_KIND_CONFIG)
-	d := world.flows[world.admitReader("d", 1)]
-	world.stateFor()
-	world.runAll()
-	if _, err := d.client.EnsureWritable(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmNotWriter) {
+	// it reads the config and writes none of it
+	c := world.flows[world.c]
+	if _, err := c.client.EnsureWritable(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmNotWriter) {
 		t.Fatalf("a config head by a device that writes none: %v", err)
 	}
-	if key, err := d.client.EnsureSealable(world.ctx, world.repoId); err != nil || key.Generation() != 1 {
+	if key, err := c.client.EnsureSealable(world.ctx, world.repoId); err != nil || key.Generation() != 1 {
 		t.Fatalf("a statement of the same device: %v", err)
 	}
 	if key, err := world.flows[world.a].client.EnsureSealable(world.ctx, world.repoId); err != nil || key.Generation() != 1 {
@@ -359,7 +358,7 @@ func TestAMembersDeviceSealsItsStatementsInTheConfigAndWritesNoHead(t *testing.T
 	// what the removed device holds is never what the next statement goes under
 	world.revoke(world.x)
 	world.stateFor()
-	if key, err := d.client.EnsureSealable(world.ctx, world.repoId); err != nil || key.Generation() != 2 || key.Cause() != sidecar.GkmCauseRemove {
+	if key, err := c.client.EnsureSealable(world.ctx, world.repoId); err != nil || key.Generation() != 2 || key.Cause() != sidecar.GkmCauseRemove {
 		t.Fatalf("a statement after a removal: %v", err)
 	}
 	if _, err := world.flows[world.x].client.EnsureSealable(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmNotWriter) {
@@ -367,9 +366,7 @@ func TestAMembersDeviceSealsItsStatementsInTheConfigAndWritesNoHead(t *testing.T
 	}
 
 	general := newGkmEngineWorld(t, protocol.RepoKind_REPO_KIND_GENERAL)
-	reader := general.flows[general.admitReader("d", 1)]
-	general.stateFor()
-	if _, err := reader.client.EnsureSealable(general.ctx, general.repoId); !errors.Is(err, sidecar.ErrGkmNotWriter) {
+	if _, err := general.flows[general.c].client.EnsureSealable(general.ctx, general.repoId); !errors.Is(err, sidecar.ErrGkmNotWriter) {
 		t.Errorf("a reader of another repo: %v", err)
 	}
 }

@@ -131,6 +131,7 @@ func configGenesisCompileRows(genesis *bridge.Genesis, genesisChain [sha256.Size
 			IdentityAlg:       configIdentityAlgDouble,
 			MemberId:          bytes.Clone(genesis.GetOwnerMemberId()),
 			AdmissionSha256:   bytes.Clone(genesisChain[:]),
+			Capabilities:      genesis.GetOwnerCapabilities(),
 		}},
 		AclStatements: &protocol.AclRows{},
 	}

@@ -176,6 +176,8 @@ type urBridgeWireArgs struct {
 	// Takes the subnet routes in force each compile answers, for the follower's acl engine (owner decision 575). Nil
 	// for none.
 	ServedRoutes func(servedRoutes *sidecar.AclServedRoutes)
+	// How often the private names' zones are read again; nil its defaults.
+	NameZones *sidecar.BridgeNameZonesSettings
 	// Narrows the same advertiser projections while paired reach is being reverified.
 	AclReachRefusals func(version uint64, sidecars []sidecar.Id, pending bool)
 	// The instance's state directory: the posture's store is bridge/<network_id> under it.
@@ -207,7 +209,9 @@ type urBridgeWire struct {
 	remove      func()
 	// removes the dialer the Sidecar's egress opens its exit links by (cmd_fetch_egress.go), nil for none
 	removeExitDialer func()
-	cancel           context.CancelFunc
+	// ends the reads of the private names' zones
+	removeNameZones func()
+	cancel          context.CancelFunc
 }
 
 // Builds a network's bridge and adds its component to the Sidecar: the posture restored first, so the device role is
@@ -282,6 +286,8 @@ func newUrBridgeWire(ctx context.Context, args *urBridgeWireArgs) (*urBridgeWire
 		self.close()
 		return nil, err
 	}
+	// the private names' zones, from the network's own label (§12.9)
+	self.removeNameZones = args.Sidecar.FollowBridgeNameZones(cancelCtx, args.NameZones, self.component.SetNameZones)
 	// the egress's links to the compute block's exits open over this bridge (cmd_fetch_egress.go; QD-1478), an enclave's
 	// to its own exit under exits alone (fetch_enclave.go)
 	self.removeExitDialer = installUrFetchExitLinks(args.Sidecar, newUrFetchExitLinks(self), args.Log)
@@ -410,6 +416,9 @@ func (self *urBridgeWire) routed(address netip.Addr) bool {
 // run beside another): nothing of the component's writes to the posture's store after this returns. The store stays for
 // the next start.
 func (self *urBridgeWire) close() {
+	if self.removeNameZones != nil {
+		self.removeNameZones()
+	}
 	if self.removeExitDialer != nil {
 		self.removeExitDialer()
 	}

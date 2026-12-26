@@ -138,6 +138,28 @@ func TestUrCloudListsServersNobodyChecked(t *testing.T) {
 	}
 }
 
+// ur cloud tells of a refused enclave what is left of it and where, the project too, and how to delete it.
+func TestUrCloudTellsWhatARefusedEnclaveLeft(t *testing.T) {
+	stand, _, own := newTestUrCloudStand(t)
+	stand.statuses[0].Code, stand.statuses[0].Message = sidecar.CloudCodeEvidence, "its evidence was refused"
+	stand.statuses[0].Left = &sidecar.CloudStackLeft{Cloud: sidecar.CloudGcp, Account: "my-project", Region: "us-central1", Disk: "ur-one-data\x1b[2J"}
+	cli, output, _ := stand.cli(t)
+	if code := cli.main(t.Context(), []string{"ur", "cloud"}); code != urExitOk {
+		t.Fatalf("%d %s", code, output.stderr)
+	}
+	for _, want := range []string{
+		own.String() + "  Google Cloud  us-central1  indexer  its evidence was refused\n    Left in Google Cloud, my-project, us-central1: ur-one-data",
+		"\n    Delete it: ur cloud delete " + own.String() + "\n",
+	} {
+		if !strings.Contains(output.stdout.String(), want) {
+			t.Errorf("%q is not in %q", want, output.stdout)
+		}
+	}
+	if strings.Contains(output.stdout.String(), "\x1b") {
+		t.Errorf("a name's control bytes reach the terminal: %q", output.stdout)
+	}
+}
+
 // The delete signs in, has the person pick the project, shows the cloud's word on the terminal and sends the digest of
 // what was shown. The store needs its own yes.
 func TestUrCloudDeletesWhatTheCloudShowed(t *testing.T) {

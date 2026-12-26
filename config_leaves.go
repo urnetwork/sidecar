@@ -44,7 +44,7 @@ func (self *ConfigState) leafLive(sidecarId Id, acl *AclState) bool {
 	if memberId, _ := configRowMember(row); self.members[memberId] == nil {
 		return false
 	}
-	return acl == nil || !acl.Suspended(sidecarId)
+	return acl == nil || !acl.suspendNames(sidecarId)
 }
 
 // The rank, built once.

@@ -4,6 +4,7 @@
 // seams, each read at use, and the daily report of outcomes on the Sidecar's lifetime.
 //
 //	policy    ATTEST's gate and newest policy, INFER's catalog (webSearchSidecarPolicy, websearch_policy.go)
+//	terms     the compute client's GET /compute/terms (webSearchSidecarTerms, websearch_terms.go)
 //	broker    INFER's compute service client (webSearchComputeBroker, websearch_broker.go)
 //	budget    the device's budget ledger, a search holding its price as a remote call holds its worst case
 //	          (websearch_budget.go); on the js leg, which runs no ledger, a stand-in that refuses every hold
@@ -60,6 +61,7 @@ func newWebSearchComponent(sidecar *Sidecar) (*webSearchComponent, error) {
 	client, err := NewWebSearchClient(&WebSearchClientArgs{
 		Settings:      settings,
 		Policy:        &webSearchSidecarPolicy{sidecar: sidecar, settings: settings},
+		Terms:         &webSearchSidecarTerms{sidecar: sidecar},
 		Broker:        &webSearchComputeBroker{sidecar: sidecar},
 		Dialer:        &webSearchEgressDialer{sidecar: sidecar},
 		Budget:        &webSearchSidecarBudget{sidecar: sidecar},

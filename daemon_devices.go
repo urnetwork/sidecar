@@ -6,6 +6,8 @@
 //
 //	devices.list      Devices(): this member's admitted sidecars, this one first
 //	devices.waiting   WaitingDevices(): the devices this member set up that wait to be let in, which api lists
+//	devices.refuse    RefuseWaitingDevice: a Confirm method that takes one of those, or a colleague's or a stranger's, off
+//	                  the network's list. It signs nothing
 //	devices.preview   PreviewDeviceRevoke: the plan a person reads, of a device named by its sidecar_id or its config
 //	                  device name; signs nothing
 //	devices.revoke    RevokeDevice of a previewed plan: a Confirm method, so it runs only from a control call whose
@@ -51,6 +53,8 @@ const (
 	DaemonMethodDevicesList = "devices.list"
 	// ur devices, for the ones that wait to be let in.
 	DaemonMethodDevicesWaiting = "devices.waiting"
+	// Takes a device that waits off the network's list, as the person confirmed (identity_waiting_refuse.go).
+	DaemonMethodDevicesRefuse = "devices.refuse"
 	// ur devices revoke, before the person confirms.
 	DaemonMethodDevicesPreview = "devices.preview"
 	// Beside the plan: whether the removal would leave notes or settings behind that the person may keep.
@@ -73,9 +77,9 @@ const (
 
 // One of §5.6's refusals as a reply carries it.
 type DaemonDeviceRefusal struct {
-	// A REVOKE_ code.
+	// A REVOKE_ code, and for devices.refuse a SidecarRefuse* value.
 	Code string `json:"code"`
-	// REVOKE_PARKS_SELF: the entry that puts this sidecar in P.
+	// REVOKE_PARKS_SELF: the entry that puts this sidecar in P. REVOKE_LOSES_FILES: the first position that loses nothing.
 	Position uint64 `json:"position,omitempty"`
 }
 
@@ -94,6 +98,8 @@ type DaemonDevice struct {
 	// In milliseconds since the epoch; 0 for none seen.
 	AdmittedAtMs int64 `json:"admitted_at_ms,omitempty"`
 	LastChangeMs int64 `json:"last_change_ms,omitempty"`
+	// MemberDevice.KeepsFilesFrom.
+	KeepsFilesFromMs int64 `json:"keeps_files_from_ms,omitempty"`
 }
 
 // devices.list's params.
@@ -113,6 +119,17 @@ type DaemonDevicesListReply struct {
 // devices.waiting's reply. Its params are devices.list's.
 type DaemonDevicesWaitingReply struct {
 	Devices []*SidecarWaitingDevice `json:"devices"`
+}
+
+// devices.refuse's params: a device that waits, by its sidecar_id alone.
+type DaemonDevicesRefuseParams struct {
+	Network   string `json:"network,omitempty"`
+	SidecarId Id     `json:"sidecar_id"`
+}
+
+// devices.refuse's reply, empty where the device waits no more by this call.
+type DaemonDevicesRefuseReply struct {
+	Refusal *DaemonDeviceRefusal `json:"refusal,omitempty"`
 }
 
 // One row of a plan.
@@ -136,6 +153,8 @@ type DaemonDevicesPreviewParams struct {
 	LostAtMs int64 `json:"lost_at_ms,omitempty"`
 	// compromise: a position the person moved since_n to; 0 for the proposed one.
 	SinceN uint64 `json:"since_n,omitempty"`
+	// In place of all of these but the network: the alarm whose revoke answer the plan is (PreviewApprovalRevoke).
+	ApprovalId *Id `json:"approval_id,omitempty"`
 }
 
 // A plan as devices.preview answers it.
@@ -150,6 +169,20 @@ type DaemonDeviceRevokePlan struct {
 	Items       []*DaemonDeviceRevokeItem `json:"items"`
 	Signatures  int                       `json:"signatures"`
 	Presence    bool                      `json:"presence,omitempty"`
+	Loses       *DaemonDeviceRevokeLoses  `json:"loses,omitempty"`
+}
+
+// What no device could open any more after a removal: see DeviceRevokeLoses.
+type DaemonDeviceRevokeLoses struct {
+	Projects int `json:"projects,omitempty"`
+	Vaults   int `json:"vaults,omitempty"`
+	Others   int `json:"others,omitempty"`
+	// A removal from this position on, or for a loss at this time or later, in milliseconds since the epoch, loses nothing.
+	// The time is 0 where none is known.
+	KeepsFromN  uint64 `json:"keeps_from_n"`
+	KeepsFromMs int64  `json:"keeps_from_ms,omitempty"`
+	// In hex: what the removal or the cosign is asked for with, once the person was shown this.
+	Digest string `json:"digest"`
 }
 
 // devices.preview's reply: the plan, or §5.6's refusal.
@@ -179,6 +212,8 @@ type DaemonDevicesRevokeParams struct {
 	RevokeKeyIds []string `json:"revoke_key_ids,omitempty"`
 	// The person's answer to devices.keep: keep the device's notes and settings.
 	Keep bool `json:"keep,omitempty"`
+	// The plan's Loses.Digest, which the person was shown and wants so.
+	Loses string `json:"loses,omitempty"`
 }
 
 // What a removal that keeps the device's notes and settings kept: see DeviceRevokeKept.
@@ -213,6 +248,8 @@ type DaemonDevicesProposalParams struct {
 	Network string `json:"network,omitempty"`
 	// §7.9's proposal_id in hex.
 	ProposalId string `json:"proposal_id"`
+	// devices.cosign: the proposal's Loses.Digest, which the person was shown and wants so.
+	Loses string `json:"loses,omitempty"`
 }
 
 // An open revocation proposal as devices.proposal answers it.
@@ -232,6 +269,8 @@ type DaemonDeviceRevokeProposal struct {
 	Signers   []string `json:"signers"`
 	Suspended bool     `json:"suspended,omitempty"`
 	Presence  bool     `json:"presence,omitempty"`
+
+	Loses *DaemonDeviceRevokeLoses `json:"loses,omitempty"`
 }
 
 // devices.proposal's reply. Unknown is an id no open revocation proposal has.
@@ -288,6 +327,8 @@ func daemonDevicesOf(devices []MemberDevice) []*DaemonDevice {
 			RevokeReason: device.RevokeReason,
 			AdmittedAtMs: daemonDevicesMs(device.AdmittedAt),
 			LastChangeMs: daemonDevicesMs(device.LastChange),
+
+			KeepsFilesFromMs: daemonDevicesMs(device.KeepsFilesFrom),
 		})
 	}
 	return replyDevices
@@ -321,6 +362,18 @@ func NewDaemonDeviceRevokePlan(plan *DeviceRevokePlan) *DaemonDeviceRevokePlan {
 		Items:       daemonDeviceRevokeItems(plan.Items),
 		Signatures:  plan.Signatures,
 		Presence:    plan.Presence,
+		Loses:       daemonDeviceRevokeLoses(plan.Loses),
+	}
+}
+
+// What a removal loses as a reply carries it, nil for nothing.
+func daemonDeviceRevokeLoses(loses *DeviceRevokeLoses) *DaemonDeviceRevokeLoses {
+	if loses == nil {
+		return nil
+	}
+	return &DaemonDeviceRevokeLoses{
+		Projects: loses.Projects, Vaults: loses.Vaults, Others: loses.Others,
+		KeepsFromN: loses.KeepsFromN, KeepsFromMs: daemonDevicesMs(loses.KeepsFrom), Digest: hex.EncodeToString(loses.Digest[:]),
 	}
 }
 
@@ -359,8 +412,24 @@ func daemonDevicesTarget(running *Sidecar, device string) (Id, error) {
 	return named[0], nil
 }
 
-// The plan and the selected keys devices.revoke's params name, as devices.revoke and devices.revoke.begin take them.
-func daemonDevicesRevokeArgs(call *DaemonCall) (*DaemonDevicesRevokeParams, [][]byte, error) {
+// The plan that devices.preview's params ask for.
+func daemonDevicesPreview(ctx context.Context, running *Sidecar, params *DaemonDevicesPreviewParams) (*DeviceRevokePlan, error) {
+	if params.ApprovalId != nil {
+		return running.PreviewApprovalRevoke(*params.ApprovalId)
+	}
+	sidecarId, err := daemonDevicesTarget(running, params.Device)
+	if err != nil {
+		return nil, err
+	}
+	lostAt := time.Time{}
+	if params.LostAtMs != 0 {
+		lostAt = time.UnixMilli(params.LostAtMs)
+	}
+	return running.PreviewDeviceRevoke(ctx, sidecarId, params.Reason, lostAt, params.SinceN)
+}
+
+// The plan that devices.revoke's params name and the person's choice, as devices.revoke and devices.revoke.begin take them.
+func daemonDevicesRevokeArgs(call *DaemonCall) (*DaemonDevicesRevokeParams, *DeviceRevokeChoice, error) {
 	params := &DaemonDevicesRevokeParams{}
 	if err := decodeDaemonDevicesParams(call, params); err != nil {
 		return nil, nil, err
@@ -368,23 +437,19 @@ func daemonDevicesRevokeArgs(call *DaemonCall) (*DaemonDevicesRevokeParams, [][]
 	if params.PlanId == (Id{}) {
 		return nil, nil, errDaemonDevicesParams
 	}
-	revokeKeyIds := make([][]byte, 0, len(params.RevokeKeyIds))
+	loses, err := hex.DecodeString(params.Loses)
+	if err != nil {
+		return nil, nil, errDaemonDevicesParams
+	}
+	choice := &DeviceRevokeChoice{Keep: params.Keep, Loses: loses}
 	for _, keyIdText := range params.RevokeKeyIds {
 		keyId, err := hex.DecodeString(keyIdText)
 		if err != nil || len(keyId) == 0 {
 			return nil, nil, errDaemonDevicesParams
 		}
-		revokeKeyIds = append(revokeKeyIds, keyId)
+		choice.RevokeKeyIds = append(choice.RevokeKeyIds, keyId)
 	}
-	return params, revokeKeyIds, nil
-}
-
-// The removal params ask for, on the person's confirmation.
-func daemonDevicesRevoke(ctx context.Context, running *Sidecar, params *DaemonDevicesRevokeParams, revokeKeyIds [][]byte, check SidecarPresenceCheck) (*DeviceRevocation, error) {
-	if params.Keep {
-		return running.RevokeDeviceKeeping(ctx, params.PlanId, revokeKeyIds, SidecarActConfirmed, check)
-	}
-	return running.RevokeDevicePlan(ctx, params.PlanId, revokeKeyIds, SidecarActConfirmed, check)
+	return params, choice, nil
 }
 
 // What RevokeDevicePlan did as devices.revoke's reply carries it, and devices.revoke.finish's: §5.6's refusal and a
@@ -431,17 +496,18 @@ func newDaemonDevicesCosignReply(entry *bridge.AuthPin, err error) (*DaemonDevic
 	return reply, nil
 }
 
-// §7.9's proposal_id a call names in hex.
-func daemonDevicesProposalId(call *DaemonCall) ([]byte, error) {
+// §7.9's proposal_id that a call names, and what the person was shown that it loses.
+func daemonDevicesProposalId(call *DaemonCall) (proposalId []byte, loses []byte, err error) {
 	params := &DaemonDevicesProposalParams{}
 	if err := decodeDaemonDevicesParams(call, params); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	proposalId, err := hex.DecodeString(params.ProposalId)
-	if err != nil || len(proposalId) == 0 {
-		return nil, errDaemonDevicesParams
+	proposalId, idErr := hex.DecodeString(params.ProposalId)
+	loses, losesErr := hex.DecodeString(params.Loses)
+	if idErr != nil || losesErr != nil || len(proposalId) == 0 {
+		return nil, nil, errDaemonDevicesParams
 	}
-	return proposalId, nil
+	return proposalId, loses, nil
 }
 
 // The daemon's devices methods over daemon, whose presence prompt the signing ones run; the daemon's composition
@@ -483,6 +549,26 @@ func DaemonDevicesMethods(daemon *Daemon) []*DaemonMethod {
 			},
 		},
 		{
+			Name:    DaemonMethodDevicesRefuse,
+			Network: true,
+			Confirm: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				params := &DaemonDevicesRefuseParams{}
+				if err := decodeDaemonDevicesParams(call, params); err != nil {
+					return nil, err
+				}
+				err := call.Sidecar.RefuseWaitingDevice(ctx, params.SidecarId, SidecarActConfirmed)
+				var refusal *SidecarRefuseError
+				if errors.As(err, &refusal) {
+					return &DaemonDevicesRefuseReply{Refusal: &DaemonDeviceRefusal{Code: refusal.Code}}, nil
+				}
+				if err != nil {
+					return nil, err
+				}
+				return &DaemonDevicesRefuseReply{}, nil
+			},
+		},
+		{
 			Name:    DaemonMethodDevicesPreview,
 			Network: true,
 			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
@@ -490,18 +576,7 @@ func DaemonDevicesMethods(daemon *Daemon) []*DaemonMethod {
 				if err := decodeDaemonDevicesParams(call, params); err != nil {
 					return nil, err
 				}
-				sidecarId, err := daemonDevicesTarget(call.Sidecar, params.Device)
-				if refusal := daemonDeviceRefusal(err); refusal != nil {
-					return &DaemonDevicesPreviewReply{Refusal: refusal}, nil
-				}
-				if err != nil {
-					return nil, err
-				}
-				lostAt := time.Time{}
-				if params.LostAtMs != 0 {
-					lostAt = time.UnixMilli(params.LostAtMs)
-				}
-				plan, err := call.Sidecar.PreviewDeviceRevoke(ctx, sidecarId, params.Reason, lostAt, params.SinceN)
+				plan, err := daemonDevicesPreview(ctx, call.Sidecar, params)
 				if refusal := daemonDeviceRefusal(err); refusal != nil {
 					return &DaemonDevicesPreviewReply{Refusal: refusal}, nil
 				}
@@ -535,12 +610,12 @@ func DaemonDevicesMethods(daemon *Daemon) []*DaemonMethod {
 			Network: true,
 			Confirm: true,
 			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
-				params, revokeKeyIds, err := daemonDevicesRevokeArgs(call)
+				params, choice, err := daemonDevicesRevokeArgs(call)
 				if err != nil {
 					return nil, err
 				}
 				// Confirm let only a confirmed control call here; the origin says so to the act, which checks it again
-				return NewDaemonDevicesRevokeReply(daemonDevicesRevoke(ctx, call.Sidecar, params, revokeKeyIds, daemon.PresencePromptWithin(ctx, call.Sidecar)))
+				return NewDaemonDevicesRevokeReply(call.Sidecar.RevokeDeviceChosen(ctx, params.PlanId, choice, SidecarActConfirmed, daemon.PresencePromptWithin(ctx, call.Sidecar)))
 			},
 		},
 		{
@@ -548,7 +623,7 @@ func DaemonDevicesMethods(daemon *Daemon) []*DaemonMethod {
 			Network: true,
 			Confirm: true,
 			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
-				params, revokeKeyIds, err := daemonDevicesRevokeArgs(call)
+				params, choice, err := daemonDevicesRevokeArgs(call)
 				if err != nil {
 					return nil, err
 				}
@@ -556,7 +631,7 @@ func DaemonDevicesMethods(daemon *Daemon) []*DaemonMethod {
 				act, step, err := daemon.heldActs().begin(ctx, call, daemonPresenceKindDevicesRevoke, "plan/"+params.PlanId.String(),
 					func(ctx context.Context, act *daemonPresenceAct) (any, error) {
 						// held before it signs: the app's evidence over the act's bytes is the second call's
-						return daemonDevicesRevoke(ctx, running, params, revokeKeyIds, act.check())
+						return running.RevokeDeviceChosen(ctx, params.PlanId, choice, SidecarActConfirmed, act.check())
 					})
 				if err != nil {
 					return nil, err
@@ -588,7 +663,7 @@ func DaemonDevicesMethods(daemon *Daemon) []*DaemonMethod {
 			Name:    DaemonMethodDevicesProposal,
 			Network: true,
 			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
-				proposalId, err := daemonDevicesProposalId(call)
+				proposalId, _, err := daemonDevicesProposalId(call)
 				if err != nil {
 					return nil, err
 				}
@@ -617,6 +692,7 @@ func DaemonDevicesMethods(daemon *Daemon) []*DaemonMethod {
 					Signers:     signers,
 					Suspended:   proposal.Suspended,
 					Presence:    proposal.Presence,
+					Loses:       daemonDeviceRevokeLoses(proposal.Loses),
 				}}, nil
 			},
 		},
@@ -625,11 +701,11 @@ func DaemonDevicesMethods(daemon *Daemon) []*DaemonMethod {
 			Network: true,
 			Confirm: true,
 			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
-				proposalId, err := daemonDevicesProposalId(call)
+				proposalId, loses, err := daemonDevicesProposalId(call)
 				if err != nil {
 					return nil, err
 				}
-				return newDaemonDevicesCosignReply(call.Sidecar.CosignRevokeProposal(ctx, proposalId, SidecarActConfirmed, daemon.PresencePromptWithin(ctx, call.Sidecar)))
+				return newDaemonDevicesCosignReply(call.Sidecar.CosignRevokeProposalLosing(ctx, proposalId, loses, SidecarActConfirmed, daemon.PresencePromptWithin(ctx, call.Sidecar)))
 			},
 		},
 		{
@@ -637,14 +713,14 @@ func DaemonDevicesMethods(daemon *Daemon) []*DaemonMethod {
 			Network: true,
 			Confirm: true,
 			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
-				proposalId, err := daemonDevicesProposalId(call)
+				proposalId, loses, err := daemonDevicesProposalId(call)
 				if err != nil {
 					return nil, err
 				}
 				running := call.Sidecar
 				act, step, err := daemon.heldActs().begin(ctx, call, daemonPresenceKindDevicesCosign, "proposal/"+hex.EncodeToString(proposalId),
 					func(ctx context.Context, act *daemonPresenceAct) (any, error) {
-						return running.CosignRevokeProposal(ctx, proposalId, SidecarActConfirmed, act.check())
+						return running.CosignRevokeProposalLosing(ctx, proposalId, loses, SidecarActConfirmed, act.check())
 					})
 				if err != nil {
 					return nil, err

@@ -676,6 +676,7 @@ func (self *Sidecar) recoveryStatement(identity *SidecarIdentity, memberId Id, k
 		IdentityPublicKey: bytes.Clone(identity.IdentityPublicKey),
 		IdentityAlg:       configIdentityAlgDouble,
 		MemberId:          memberId.Bytes(),
+		Capabilities:      identity.browserCapability(),
 	})
 	if err != nil {
 		return nil, nil, false, err

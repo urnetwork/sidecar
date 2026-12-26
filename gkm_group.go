@@ -145,6 +145,11 @@ type GkmGroupClientArgs struct {
 	// (gkm_deliver.go), so no delivery gives it. Taken only for the very statement it was kept with: C_g, group and
 	// authorization pin. Nil looks nowhere, as for a merge's destination.
 	HeldKey func(repoId Id, generation uint64) *EvsRepoKey
+	// RK_g of a generation that this sidecar made at this client's own log with another client: a merged repo's first
+	// write rotates it (gkm_access.go) while the merge still delivers its keys. Taken only for a statement that this
+	// sidecar signed at a pin on the state's chain, which no store can state of another log's, and none that a moved
+	// form carries. Otherwise as HeldKey. Nil looks nowhere.
+	OwnKey func(repoId Id, generation uint64) *EvsRepoKey
 	// A_0 of the log this sidecar enrolled in, nil where none is recorded: the log of records that name none and whose
 	// pin the state retains no longer (gkm_log.go). An error ends the flow that asks. Nil takes them as the state's.
 	EnrolledLog func() ([]byte, error)
@@ -1477,6 +1482,11 @@ func (self *GkmGroupClient) AttachHints(ctx context.Context, hints *GkmHints) {
 		return
 	}
 	hints.setWorkWait(self.args.beforeWork)
+	// before any write asks: a group whose repo isn't known counts as shared with somebody else (HeadStopState.SealAllowed)
+	if err := self.LoadHeads(); err != nil {
+		self.logFlowError("heads", err)
+		go self.loadHeadsAgain(ctx)
+	}
 	state := func() GkmAuthView {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -1561,7 +1571,10 @@ func (self *GkmGroupClient) AttachHints(ctx context.Context, hints *GkmHints) {
 				}
 			}
 		}
-		hints.AddResync(syncReadable)
+		hints.AddResync(func(ctx context.Context) {
+			self.logFlowError("heads", self.LoadHeads())
+			syncReadable(ctx)
+		})
 		hints.SetHandler(protocol.GkmHintKind_GKM_HINT_PENDING, func(ctx context.Context, wake *GkmHintWake) {
 			if wake.GroupId == nil {
 				syncReadable(ctx)

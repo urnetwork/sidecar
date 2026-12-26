@@ -104,14 +104,14 @@ func (self *aclCompiler) socketTargets(name string) ([]*protocol.AclTarget, erro
 		if glob < 0 {
 			tokenPath, err := keys.TokenPath(name)
 			if err != nil {
-				return nil, aclCompileRefusal("a socket name §9.4 refuses")
+				return nil, aclCompileRefusal("a socket name of the wrong form")
 			}
 			targets = append(targets, &protocol.AclTarget{SocketTokens: [][]byte{tokenPath}})
 			continue
 		}
 		tokenPrefix, err := keys.TokenPrefix(strings.Join(segments[:glob], "/"))
 		if err != nil {
-			return nil, aclCompileRefusal("a socket prefix §9.4 refuses")
+			return nil, aclCompileRefusal("a socket prefix of the wrong form")
 		}
 		targets = append(targets, &protocol.AclTarget{SocketTokens: [][]byte{tokenPrefix}, SocketPrefix: true})
 	}

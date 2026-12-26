@@ -270,8 +270,21 @@ func defaultCheckSettings() *checkSettings {
 		sidecarPageMaxSegmentCount:   100000,
 		sidecarPageGateMarginPercent: 10,
 		sidecarPagePrograms: []*sidecarPageProgram{
-			{name: "sidecar-store.wasm", target: "build_sidecar_store_wasm", measuredByteCount: 39088098},
-			{name: "sidecar-proof.wasm", target: "build_sidecar_proof_wasm", measuredByteCount: 3837930},
+			{name: "sidecar-store.wasm", target: "build_sidecar_store_wasm", measuredByteCount: 39088098, ownFunctions: []string{
+				"github.com/urnetwork/sidecar/storageengines.",
+				"github.com/urnetwork/sidecar/evsservice.",
+				"github.com/urnetwork/sidecar/gkmservice.",
+			}},
+			{name: "sidecar-proof.wasm", target: "build_sidecar_proof_wasm", measuredByteCount: 3837930, ownFunctions: []string{
+				"github.com/urnetwork/sidecar/smtpproof.ProveEncodedPart",
+				"github.com/urnetwork/sidecar/zk/vole.Prove",
+			}},
+			{name: "sidecar-tuning.wasm", target: "build_sidecar_tuning_wasm", measuredByteCount: 19992994, ownFunctions: []string{
+				"github.com/urnetwork/sidecar/tuning.NewTuner",
+				"github.com/urnetwork/sidecar/tuning.CheckClaim",
+				"github.com/urnetwork/sidecar/tuning.ServeProgram",
+				"github.com/urnetwork/sidecar/bench.Check",
+			}},
 		},
 		sidecarPageLinkerFlags:        "-s -w",
 		sidecarPageSpikePath:          "check/testdata/page_leg_spike.json",

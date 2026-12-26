@@ -2,9 +2,10 @@
 
 // What a person saves and their agents follow later, without the person seeing it then: the standing instructions, a
 // remembered text, memory switched on again, defaults that let an agent take more time or more runs, a mentor, a
-// reviewer, a version of a program, the models agents use, a provider that work may go to, and a provider that the whole
-// network stops using or uses again. In a browser each such save takes the person's presence key once (owner decisions
-// 1179, 1183, 1185 and 1186), since whoever runs the page could save it otherwise:
+// reviewer, a version of a program, the models agents use, the settings that a removed device left open, a provider that
+// work may go to, and a provider that the whole network stops using or uses again. In a browser each such save takes the
+// person's presence key once (owner decisions 1179, 1183, 1185 and 1186), since whoever runs the page could save it
+// otherwise:
 //
 //	where     in the two writers nearly all of it goes through, a member's config (MemberHarnessConfigStore) and the
 //	          versions of programs (ProgramStore), and not on the screens. A browser refuses a save there that nobody
@@ -24,7 +25,8 @@
 // An access rule that a person adds from Bridge is asked for in the same way (owner decision 1165; listeners_rule_plan.go),
 // though no agent follows it. So are an address that a Go app may open and more money for its day (owner decision 1294;
 // go_apps_save.go), and each change of who may do what in a Team: a role, another admin's change, the rights of an own
-// role, turning own roles on, and the Team's deletion (owner decision 1316; identity_role_change.go, team_roles_on.go,
+// role, turning own roles on, a person's removal, an invite, and the Team's deletion (owner decision 1316;
+// identity_role_change.go, team_roles_on.go, config_member_remove_browser.go, identity_member_invite_browser.go,
 // identity_team_deletion.go). The network's log asks a countersignature for most of those, but only of a device that has
 // a presence key, and a browser without one would sign with nobody asked.
 //
@@ -63,6 +65,8 @@ const (
 	HarnessSaveProgram HarnessSave = "program"
 	// Which models agents use, and how.
 	HarnessSaveModels HarnessSave = "models"
+	// The settings that a device left open which was removed, each as the person was shown it (ConfirmMemberSettings).
+	HarnessSaveSettings HarnessSave = "settings"
 	// What a provider sees, accepted for every later run.
 	HarnessSaveDisclosure HarnessSave = "disclosure"
 	// A provider that the whole network stops using, or uses again.
@@ -71,8 +75,14 @@ const (
 	HarnessSaveAccessRule HarnessSave = "access_rule"
 	// Any other change of the network's policy: its rules, groups and own roles.
 	HarnessSaveAccessRules HarnessSave = "access_rules"
+	// A share with another network: what is given, taken, turned on or used.
+	HarnessSaveNetworkShare HarnessSave = "network_share"
+	// Old versions of files: what is deleted, and when, or a deletion that is stopped (old_version_acts.go).
+	HarnessSaveOldVersions HarnessSave = "old_versions"
 	// A change of who may do what in the Team, by its exact statements.
 	HarnessSaveTeamChange HarnessSave = "team_change"
+	// An invite into the Team, by its address, role and days (MakeMemberInvite).
+	HarnessSaveTeamInvite HarnessSave = "team_invite"
 	// The deletion of the whole Team (ConfirmTeamDeletion).
 	HarnessSaveTeamDelete HarnessSave = "team_delete"
 	// A Team's own roles, turned on for good.
@@ -81,9 +91,10 @@ const (
 	HarnessSaveGoAppPublish HarnessSave = "go_app_publish"
 	// More money that a Go app may spend in a day.
 	HarnessSaveGoAppBudget HarnessSave = "go_app_budget"
+	// Automatic approvals turned on, whose confirmation every other device checks (safety_modes_proof.go). Turning them to
+	// ask takes no presence.
+	HarnessSaveApprovals HarnessSave = "approvals"
 
-	// The one approvals setting. A browser only turns it to ask, which takes no presence.
-	harnessSaveApprovals HarnessSave = "approvals"
 	// The prompt a person gave a run, which its record keeps as a program's first version: takes no presence.
 	harnessSaveRunPrompt HarnessSave = "run_prompt"
 )
@@ -99,7 +110,8 @@ func harnessSaveProvider(id string) string {
 	return ""
 }
 
-// The local domain of a save's presence check, and its body's version. Nothing signed under it leaves the device.
+// The local domain of a save's presence check, and its body's version. Nothing signed under it leaves the device: the one
+// proof that does has a purpose of its own (safety_modes_proof.go).
 const (
 	harnessSavePurpose = "harness-save"
 	harnessSaveVersion = 1
@@ -117,6 +129,8 @@ type harnessSaving struct {
 	accepts string
 	content []byte
 	needed  func(read *MemberHarnessConfigRead) bool
+	// whether the person was shown what turns automatic approvals on, so that a browser may ask them for its proof
+	provesApprovals bool
 }
 
 // Asks for the person's presence before a save, ending with ctx: ur.io's page Worker sets it as it opens. From then on
@@ -152,6 +166,11 @@ func (self *harnessSaveGate) waits(read *MemberHarnessConfigRead) bool {
 	return !self.confirmed && (self.saving.needed == nil || self.saving.needed(read))
 }
 
+// Whether the save may ask for the proof that turns automatic approvals on in a browser.
+func (self *harnessSaveGate) provesApprovals() bool {
+	return self.saving != nil && self.saving.provesApprovals
+}
+
 // Has the person confirm the save's content for vaultId, once.
 func (self *harnessSaveGate) confirm(ctx context.Context, vaultId Id) error {
 	if self.confirmed {
@@ -169,35 +188,46 @@ func (self *harnessSaveGate) confirm(ctx context.Context, vaultId Id) error {
 
 // Has a live presence key of this device's member confirm the save's bytes. ErrSidecarActPresence for everything else.
 func (self *Sidecar) checkHarnessSavePresence(ctx context.Context, vaultId Id, saving *harnessSaving) error {
+	_, err := self.askHarnessSavePresence(ctx, &HarnessSaveStep{Save: saving.save, Accepts: saving.accepts}, harnessSavePurpose,
+		func(nonce harnessSaveNonce, networkId, memberId, sidecarId Id) []byte {
+			return harnessSaveBody(nonce, networkId, memberId, vaultId, saving)
+		})
+	return err
+}
+
+// Asks the person for step: a live presence key of this device's member countersigns body under purpose, body over the
+// question's own bytes and the network, the member and this device. ErrSidecarActPresence for everything else.
+func (self *Sidecar) askHarnessSavePresence(ctx context.Context, step *HarnessSaveStep, purpose string,
+	body func(nonce harnessSaveNonce, networkId, memberId, sidecarId Id) []byte) (*bridge.WebAuthnEvidence, error) {
 	saveCtx := ctx
 	ctx, cancel := context.WithCancel(saveCtx)
 	defer cancel()
-	// forgotten as this returns, whatever the answer
+	// forgotten as this returns, whatever the answer, but by the one save whose proof is kept
 	var nonce harnessSaveNonce
 	rand.Read(nonce[:])
 	var check SidecarPresenceCheck
 	if presence := self.savePresence.Load(); presence != nil {
-		check = (*presence)(ctx, &HarnessSaveStep{Save: saving.save, Accepts: saving.accepts})
+		check = (*presence)(ctx, step)
 	}
 	authority, identity, own, err := (&ApprovalApprover{sidecar: self}).standing()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	stop := self.clock.AfterFunc(harnessSaveWait, cancel)
 	defer stop()
-	if _, err := self.presenceCountersignature(harnessSavePurpose, bridge.SignedType_SIGNED_HUMAN_INPUT,
-		harnessSaveBody(nonce, identity.NetworkId, own.MemberId, vaultId, saving), check,
-		approverPresenceKey(authority, identity, own)); err != nil {
-		return err
+	evidence, err := self.presenceCountersignature(purpose, bridge.SignedType_SIGNED_HUMAN_INPUT,
+		body(nonce, identity.NetworkId, own.MemberId, identity.SidecarId), check, approverPresenceKey(authority, identity, own))
+	if err != nil {
+		return nil, err
 	}
 	// an answer can overtake the end of what it was asked for, and of its time
 	if err := saveCtx.Err(); err != nil {
-		return err
+		return nil, err
 	}
 	if ctx.Err() != nil {
-		return fmt.Errorf("%w: the answer came too late", ErrSidecarActPresence)
+		return nil, fmt.Errorf("%w: the answer came too late", ErrSidecarActPresence)
 	}
-	return nil
+	return evidence, nil
 }
 
 // The version, the question's own bytes, the network, the member and the vault, each fixed in size, then the save's name

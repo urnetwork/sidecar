@@ -1,8 +1,9 @@
 // pendingStatements (CORE-M2-02, C-02): §5.9's "statements signed and not yet landed" in keychain.ur, and their posts
 // to POST /network/config/delta (§7.9's statement row). A signed statement is kept before it is posted and dropped
 // once api answers its entry or refuses it, so a kill, a lost answer or a 503 leaves it here, and
-// PostPendingStatements posts the same bytes again until its not_after: api answers a retry of a statement it holds
-// with that entry (§7.9's retry identity), and a statement past its not_after can no longer land, so it is dropped.
+// PostPendingStatements posts the same bytes again until its not_after, as an act's retry loop does on its own once a
+// post did not land (retryPendingStatements): api answers a retry of a statement it holds with that entry (§7.9's
+// retry identity), and a statement past its not_after can no longer land, so it is dropped.
 //
 // Each record is the core namespace's pending/<statement id>, the id SHA-256 of the statement's signed bytes as §7.9
 // names it, holding not_after_ms (8 bytes, big endian) then the marshalled Signed. A statement an act signed also has
@@ -46,6 +47,8 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -80,6 +83,84 @@ type sidecarPendingStatement struct {
 	// read back from the pending records, so an earlier post of it may have landed; false for an act's own statement
 	// on its first post
 	stored bool
+}
+
+// How many of its own landed statements the sidecar keeps in memory: far more than land between two reads of the log.
+const sidecarLandedStatementMaxCount = 256
+
+// One of this sidecar's own statements, by the entry api answered for it.
+type sidecarLandedStatement struct {
+	n      uint64
+	signed []byte
+}
+
+// The newest statements this sidecar posted since it started, by entry: what it did itself, though the log it reads may
+// not show it yet (unshownStatements). In memory alone, so after a start the log is read to its end once before its
+// state is taken for the whole (ConfigClient.Followed).
+type sidecarLandedStatements struct {
+	stateLock sync.Mutex
+	networkId Id
+	// in entry order
+	statements []sidecarLandedStatement
+	// the newest entry given up for room
+	droppedThrough uint64
+}
+
+// Notes that signed landed at entry n of networkId's log; a statement answered again keeps its one row.
+func (self *sidecarLandedStatements) note(networkId *Id, n uint64, signed []byte) {
+	if networkId == nil || n == 0 {
+		return
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.networkId != *networkId {
+		self.networkId, self.statements, self.droppedThrough = *networkId, nil, 0
+	}
+	index, found := slices.BinarySearchFunc(self.statements, n, func(statement sidecarLandedStatement, n uint64) int {
+		return cmp.Compare(statement.n, n)
+	})
+	if found || n <= self.droppedThrough {
+		return
+	}
+	self.statements = slices.Insert(self.statements, index, sidecarLandedStatement{n: n, signed: bytes.Clone(signed)})
+	if sidecarLandedStatementMaxCount < len(self.statements) {
+		self.droppedThrough = self.statements[0].n
+		self.statements = slices.Delete(self.statements, 0, 1)
+	}
+}
+
+// Those of networkId's log past entry n, in entry order, and false where some of them were given up for room.
+func (self *sidecarLandedStatements) after(networkId Id, n uint64) ([][]byte, bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.networkId != networkId {
+		return nil, true
+	}
+	after := [][]byte{}
+	for _, statement := range self.statements {
+		if n < statement.n {
+			after = append(after, statement.signed)
+		}
+	}
+	return after, self.droppedThrough <= n
+}
+
+// This sidecar's own statements that networkId's log at entry n does not show: those that landed past it, in entry
+// order, and those still pending, which may have landed or may yet. An error where they are not all known.
+func (self *Sidecar) unshownStatements(networkId Id, n uint64) (landed [][]byte, pending [][]byte, err error) {
+	// the pending ones first: one that lands meanwhile is noted as landed before it is dropped
+	pendings, err := self.pendingStatements()
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, statement := range pendings {
+		pending = append(pending, statement.signed)
+	}
+	landed, all := self.landed.after(networkId, n)
+	if !all {
+		return nil, nil, fmt.Errorf("%w: more of this device's own statements landed than it keeps", ErrSidecarStoreFailed)
+	}
+	return landed, pending, nil
 }
 
 // The signed browser admission that must land before its dependent statement can be posted.
@@ -355,6 +436,8 @@ func (self *Sidecar) postPendingStatement(ctx context.Context, pending *sidecarP
 		return nil, err
 	}
 	self.noteRecoveryPosted(id, pin.GetVersion())
+	// before it leaves the pending records, so whoever reads those first and the landed ones after misses it in neither
+	self.landed.note(self.knownNetworkId(), pin.GetVersion(), pending.signed)
 	if err := self.dropPendingStatement(pending); err != nil {
 		return nil, err
 	}
@@ -406,6 +489,46 @@ func (self *Sidecar) keepsWhileAway(pending *sidecarPendingStatement) (bool, err
 		}
 	}
 	return false, nil
+}
+
+// The first wait of the statements' retry loop.
+func (self *SidecarSettings) statementRetryInterval() time.Duration {
+	if self.StatementRetryInterval <= 0 {
+		return 30 * time.Second
+	}
+	return self.StatementRetryInterval
+}
+
+// How many times its first wait the retry loop's longest is.
+const sidecarPendingRetryMaxFactor = 10
+
+// Posts what acts signed and did not land again until it lands, is refused or passes its not_after, the wait doubled
+// after each round that leaves one: a person who removed a lost phone, or let a device in, was told that it goes again,
+// and nothing else may run here for days (PostPendingStatements has the other callers). A statement kept alone is its
+// caller's.
+func (self *Sidecar) retryPendingStatements() {
+	self.retryUntilNoneStays(&self.pendingStatementRetry, func(round int) time.Duration {
+		interval := self.settings.statementRetryInterval()
+		return min(interval<<min(round, 4), sidecarPendingRetryMaxFactor*interval)
+	}, func(ctx context.Context) (bool, error) {
+		pendings, err := self.pendingStatements()
+		if err != nil {
+			return true, err
+		}
+		pendings = slices.DeleteFunc(pendings, func(pending *sidecarPendingStatement) bool {
+			return pending.act == nil
+		})
+		if len(pendings) == 0 {
+			return false, nil
+		}
+		if err := self.postPendingStatements(ctx, pendings); err != nil {
+			if self.log.V(1).Enabled() {
+				self.log.Infof("[identity]pending statements stay pending: %s", err)
+			}
+			return true, err
+		}
+		return false, nil
+	})
 }
 
 // Drops pending and every statement of its act, unposted: an act whose first post met the holder away.
@@ -514,9 +637,9 @@ func (self *Sidecar) postQueuedRevocations(ctx context.Context) error {
 }
 
 // Posts every pending remove-client (identity_remove_api.go), then every pending statement again, the same bytes: each act's in act order, a stale revocation re-checked first,
-// and each statement kept alone in id order. What the daemon runs at each start and after a post's lost answer, until
-// each lands, is refused or passes its not_after. An error leaves the rest of its act pending, so an act's order holds,
-// and the other acts go on. Answers the first error that left a statement pending; a refusal drops its statement and is
+// and each statement kept alone in id order. What the daemon runs at each start, and for what an act signed after a
+// post's lost answer too (retryPendingStatements), until each lands, is refused or passes its not_after. An error
+// leaves the rest of its act pending, so an act's order holds, and the other acts go on. Answers the first error that left a statement pending; a refusal drops its statement and is
 // not returned.
 func (self *Sidecar) PostPendingStatements(ctx context.Context) error {
 	pendings, err := self.pendingStatements()

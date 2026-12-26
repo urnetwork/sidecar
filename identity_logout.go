@@ -98,10 +98,21 @@ func (self *Sidecar) BeginLogout(ctx context.Context, args *SidecarLogoutArgs) (
 	}
 	defer release()
 	if record != nil && self.clientLive() {
+		// what wakes a phone goes first: nothing here can end a lease once the sign-out has landed
+		signedOut := false
+		if evs := self.EvsClient(); evs != nil {
+			restore := evs.releaseLeases(ctx)
+			defer func() {
+				if !signedOut {
+					restore()
+				}
+			}()
+		}
 		// the sign-out lands before the client goes, and it needs that client's token to post
 		if err := self.signOut(ctx, record.identity); err != nil {
 			return Id{}, err
 		}
+		signedOut = true
 		byJwt, err := loadSidecarByJwt(secrets)
 		if err != nil && !errors.Is(err, ErrSidecarStoreAbsent) {
 			return Id{}, err

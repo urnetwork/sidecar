@@ -511,6 +511,15 @@ func TestMailBurnerLocalPartAndSite(t *testing.T) {
 			t.Errorf("%q: %q, not %q", site, got, want)
 		}
 	}
+	// an approval names the whole site, so two sites of one name are two, and every page of a site is one
+	for site, want := range map[string]string{
+		"https://gist.github.com/login": "github.com", "GitHub.com": "github.com", "github.io": "github.io",
+		"https://news.shop.test:8443": "shop.test", "a shop": "a shop", ".": ".",
+	} {
+		if got := mailBurnerSite(site); got != want {
+			t.Errorf("%q is for %q, not %q", site, got, want)
+		}
+	}
 	world := newMailBurnerTestWorld(t)
 	for _, site := range []string{"", "a\r\nb", strings.Repeat("x", 4096)} {
 		if _, err := world.client.CreateBurner(context.Background(), &MailBurnerCreateArgs{Site: site}); !errors.Is(err, ErrMailBurnerInvalid) {

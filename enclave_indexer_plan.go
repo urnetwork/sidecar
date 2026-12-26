@@ -167,6 +167,21 @@ func (self *Sidecar) InstallEnclaveIndexerVerification(verification EnclaveIndex
 	}, nil
 }
 
+// Whether an enclave may be given the network's mail from this device: the setting is on, and this device can check
+// such a reader itself.
+func (self *Sidecar) enclaveMailOpen() bool {
+	if self.settings == nil || self.settings.Enclave == nil || !self.settings.Enclave.IndexerMail {
+		return false
+	}
+	component, err := sidecarComputeComponent[enclaveMailboxComponent](self, enclaveMailboxComponentName)
+	if err != nil {
+		return false
+	}
+	component.stateLock.Lock()
+	defer component.stateLock.Unlock()
+	return component.verification != nil
+}
+
 // An offline withdrawal still reads the member's own local decision. The
 // absence of a verifier or disclosure service never permits a new reader.
 func (self *Sidecar) EnclaveIndexerGrant() (*EnclaveIndexerGrant, error) {

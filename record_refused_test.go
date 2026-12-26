@@ -90,6 +90,10 @@ func TestRecordIngestKeepsWhatItRefused(t *testing.T) {
 	if entries := world.newReader(nil, nil).sync(t, world); len(entries) != 0 {
 		t.Errorf("a reader shows %d refused entries", len(entries))
 	}
+	header, fields, err := record.Ingester().RefusedFields(world.vaultId, depositor.sidecarId, secondId)
+	if err != nil || header == nil || fields["text"] != "second" {
+		t.Errorf("the second's fields for a person: %v %v", fields, err)
+	}
 
 	laptop.pushHand([]uint64{1}, []*sidecar.RecordSealedEntry{laptop.handChain().sealErasure(secondId)}, nil)
 	testRecordIngest(t, record, world)

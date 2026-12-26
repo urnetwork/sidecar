@@ -839,6 +839,44 @@ func (self *programStandingEffect) Run(ctx context.Context, effectKey []byte) ([
 	return self.standing.writeSchedule(ctx, spend.ApprovalId, spend.Action, effectKey, self.selection, self.timing)
 }
 
+var _ SidecarEffectStanding = (*programStandingEffect)(nil)
+
+// See SidecarEffectStanding: the schedule still runs under this use's approval, as wide as the person approved it. One
+// that was approved otherwise since, narrowed, paused or turned off does not.
+func (self *programStandingEffect) Stands(ctx context.Context, effectKey []byte, effectRef []byte) (bool, error) {
+	approval, err := ParseProgramScheduleAction(self.canonical, &self.standing.actions)
+	if err != nil {
+		return false, err
+	}
+	record, err := self.standing.record()
+	if err != nil {
+		return false, err
+	}
+	auth, device := record.writer.auth(), record.writer.sidecarId
+	vaultId, ok := recordProgramVault(auth, device)
+	if !ok {
+		return false, recordVaultWaiting(auth, device, ErrProgramVaultUnavailable)
+	}
+	catalog, err := programScheduleVersions(ctx, record, vaultId)
+	if err != nil {
+		return false, err
+	}
+	if !catalog.complete {
+		return false, ErrProgramStandingHistoryUnproved
+	}
+	heads, err := catalog.heads()
+	if err != nil {
+		return false, err
+	}
+	head := heads[approval.Schedule.ScheduleId]
+	if head == nil || head.body.GetState() != programScheduleStateActive || len(head.body.GetNarrowedScopeJson()) != 0 {
+		return false, nil
+	}
+	approvalId := recordIdOf(head.body.GetApprovalId())
+	key := ApprovalEffectKey(approvalId, ApprovalActionId(approvalId, self.canonical))
+	return bytes.Equal(key[:], effectKey), nil
+}
+
 // Writes the schedule's kind-59 version for the approval approvalId names, once per effect key: the version already
 // written where its header's action_id is the use's, else, where the history still lets the approval stand, a new one.
 func (self *ProgramStanding) writeSchedule(ctx context.Context, approvalId Id, canonical []byte, effectKey []byte, selection *programScheduleSelection, timing programTimingProof) ([]byte, error) {

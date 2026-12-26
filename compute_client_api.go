@@ -317,6 +317,30 @@ type ComputeBalance struct {
 	CreditExpireTime *time.Time `json:"credit_expire_time,omitempty"`
 	// The hosted content deadline, only on a suspended billing contact's device (§48.11).
 	StorageDeleteTime *time.Time `json:"storage_delete_time,omitempty"`
+	// The period under way, only on a person's own read whose role sees the network's spend (§9.10).
+	Period *ComputeSpendPeriod `json:"period,omitempty"`
+	// The storage the plan includes, which is used before the balance, only on a person's own read; nil where the network
+	// has none to use, and from a server of before it.
+	Storage *ComputeIncludedStorage `json:"storage,omitempty"`
+}
+
+// The storage with URnetwork that a network's plan includes. What is held above it is charged each hour (§48.11).
+type ComputeIncludedStorage struct {
+	// A Team's is the pool of all its seats. Above 0.
+	IncludedByteCount int64 `json:"included_byte_count"`
+	HeldByteCount     int64 `json:"held_byte_count"`
+	// What the included bytes would cost a month from the balance.
+	MonthNanoUsd int64 `json:"month_nano_usd"`
+}
+
+// What a network used and set aside in its period under way: with what is available, all there was to use in it.
+type ComputeSpendPeriod struct {
+	// Midnight UTC of its first day.
+	StartTime time.Time `json:"start_time"`
+	// Whether it counts from the compute plan's last renewal; else it is the last 30 days.
+	Plan            bool  `json:"plan"`
+	UsedNanoUsd     int64 `json:"used_nano_usd"`
+	SetAsideNanoUsd int64 `json:"set_aside_nano_usd"`
 }
 
 // §9.8's two modes, as the balance and auto-renew routes answer them.
@@ -476,6 +500,12 @@ type ComputeLotRow struct {
 	ReversedTime *time.Time `json:"reversed_time"`
 	// What of a promotion was left at its expiry.
 	LapsedNanoUsd *int64 `json:"lapsed_nano_usd"`
+	// What of it went back to its card, zero for nothing.
+	RefundedNanoUsd int64 `json:"refunded_nano_usd,omitempty"`
+	// What of it a refund would return now, and until when one can be asked for (§9.12): zero and nil where none can,
+	// and for a caller who may not refund.
+	RefundableNanoUsd int64      `json:"refundable_nano_usd,omitempty"`
+	RefundUntil       *time.Time `json:"refund_until,omitempty"`
 }
 
 // What GET /compute/statement answers.
@@ -655,6 +685,56 @@ type computeBalanceAnswer struct {
 	// Only the server may select a billing contact. Older answers omit the notice.
 	StorageDeleteTimeMs *int64 `json:"storage_delete_time_ms"`
 	StorageDeleteNotice bool   `json:"storage_delete_notice"`
+	// Absent where it was not asked for, and for a role that does not see the network's spend.
+	Period *computeSpendPeriodAnswer `json:"period"`
+	// Absent where the network has none to use, and from a server of before it.
+	Storage *computeIncludedStorageAnswer `json:"storage"`
+}
+
+// storage's body.
+type computeIncludedStorageAnswer struct {
+	IncludedByteCount *int64 `json:"included_byte_count"`
+	HeldByteCount     *int64 `json:"held_byte_count"`
+	MonthNanoUsd      *int64 `json:"month_nano_usd"`
+}
+
+// The included storage an answer names, held to its shape; nil where it names none.
+func (self *computeIncludedStorageAnswer) read(route string) (*ComputeIncludedStorage, error) {
+	if self == nil {
+		return nil, nil
+	}
+	if self.IncludedByteCount == nil || self.HeldByteCount == nil || self.MonthNanoUsd == nil {
+		return nil, computeReplyError(route, "included storage without its size, use or price")
+	}
+	if *self.IncludedByteCount <= 0 || *self.HeldByteCount < 0 || *self.MonthNanoUsd < 0 {
+		return nil, computeReplyError(route, "included storage of no size or with a negative figure")
+	}
+	return &ComputeIncludedStorage{IncludedByteCount: *self.IncludedByteCount, HeldByteCount: *self.HeldByteCount, MonthNanoUsd: *self.MonthNanoUsd}, nil
+}
+
+// period's body.
+type computeSpendPeriodAnswer struct {
+	StartTimeMs     *int64 `json:"start_time_ms"`
+	Plan            bool   `json:"plan"`
+	UsedNanoUsd     *int64 `json:"used_nano_usd"`
+	SetAsideNanoUsd *int64 `json:"set_aside_nano_usd"`
+}
+
+// The period an answer names, held to its shape; nil where it names none.
+func (self *computeSpendPeriodAnswer) read(route string) (*ComputeSpendPeriod, error) {
+	if self == nil {
+		return nil, nil
+	}
+	if self.StartTimeMs == nil || self.UsedNanoUsd == nil || self.SetAsideNanoUsd == nil {
+		return nil, computeReplyError(route, "a period without its start, use or what is set aside")
+	}
+	if *self.StartTimeMs <= 0 || *self.UsedNanoUsd < 0 || *self.SetAsideNanoUsd < 0 {
+		return nil, computeReplyError(route, "a period with a negative figure")
+	}
+	return &ComputeSpendPeriod{
+		StartTime: computeTimeOf(*self.StartTimeMs), Plan: self.Plan,
+		UsedNanoUsd: *self.UsedNanoUsd, SetAsideNanoUsd: *self.SetAsideNanoUsd,
+	}, nil
 }
 
 // The legacy renewal state nested in the balance reply.
@@ -749,12 +829,28 @@ func computeIdCopy(id *Id) *Id {
 
 // GET /compute/balance (§14.3): the token's network's balance as the caller may see it. Never the packet path.
 func (self *SidecarApi) ComputeBalance(ctx context.Context) (*ComputeBalance, error) {
+	return self.computeBalance(ctx, nil)
+}
+
+// The same with the period under way. A server from before the period refuses the question as a bad request, and then
+// answers the balance alone.
+func (self *SidecarApi) ComputeBalanceWithPeriod(ctx context.Context) (*ComputeBalance, error) {
+	balance, err := self.computeBalance(ctx, url.Values{"with": []string{"period"}})
+	var refusal *SidecarApiError
+	if errors.As(err, &refusal) && refusal.Status == http.StatusBadRequest {
+		return self.computeBalance(ctx, nil)
+	}
+	return balance, err
+}
+
+// ComputeBalance with a query of its own.
+func (self *SidecarApi) computeBalance(ctx context.Context, query url.Values) (*ComputeBalance, error) {
 	answer := &computeBalanceAnswer{}
 	err := self.sendJson(ctx, &sidecarApiRequest{
 		route:     computeBalanceRoute,
 		operation: "compute_balance",
 		method:    "GET",
-		url:       self.computeUrl("/compute/balance", nil),
+		url:       self.computeUrl("/compute/balance", query),
 		bearer:    true,
 	}, nil, answer)
 	if err != nil {
@@ -765,7 +861,7 @@ func (self *SidecarApi) ComputeBalance(ctx context.Context) (*ComputeBalance, er
 		return nil, computeReplyError(computeBalanceRoute, "a required field is absent")
 	}
 	if !answer.State.Valid() {
-		return nil, computeReplyError(computeBalanceRoute, "a state §9.9 does not name")
+		return nil, computeReplyError(computeBalanceRoute, "an unknown state")
 	}
 	if *answer.HeldNanoUsd < 0 || answer.PromoNanoUsd < 0 || *answer.UpdateTimeMs < 0 {
 		return nil, computeReplyError(computeBalanceRoute, "a negative hold, promotion or time")
@@ -789,7 +885,17 @@ func (self *SidecarApi) ComputeBalance(ctx context.Context) (*ComputeBalance, er
 	if err != nil {
 		return nil, err
 	}
+	period, err := answer.Period.read(computeBalanceRoute)
+	if err != nil {
+		return nil, err
+	}
+	storage, err := answer.Storage.read(computeBalanceRoute)
+	if err != nil {
+		return nil, err
+	}
 	balance := &ComputeBalance{
+		Period:           period,
+		Storage:          storage,
 		AvailableNanoUsd: *answer.AvailableNanoUsd,
 		StorageReserve:   answer.StorageReserve,
 		HeldNanoUsd:      *answer.HeldNanoUsd,
@@ -1050,6 +1156,10 @@ type computeLotAnswer struct {
 	ExpireTimeMs     *int64          `json:"expire_time_ms"`
 	ReversedTimeMs   *int64          `json:"reversed_time_ms"`
 	LapsedNanoUsd    *int64          `json:"lapsed_nano_usd"`
+	// absent from a service of before refunds were told ahead
+	RefundedNanoUsd   int64  `json:"refunded_nano_usd"`
+	RefundableNanoUsd int64  `json:"refundable_nano_usd"`
+	RefundUntilMs     *int64 `json:"refund_until_ms"`
 }
 
 // An optional time from optional Unix milliseconds.
@@ -1122,7 +1232,8 @@ func (self *SidecarApi) ComputeStatement(ctx context.Context, month string) (*Co
 			*lot.Market < ComputeMarketStripe || ComputeMarketX402 < *lot.Market {
 			return nil, computeReplyError(computeStatementRoute, "lot %d's kind or market", index)
 		}
-		if *lot.AmountNanoUsd < 0 || lot.RemainingNanoUsd < 0 || (lot.LapsedNanoUsd != nil && *lot.LapsedNanoUsd < 0) {
+		if *lot.AmountNanoUsd < 0 || lot.RemainingNanoUsd < 0 || (lot.LapsedNanoUsd != nil && *lot.LapsedNanoUsd < 0) ||
+			lot.RefundedNanoUsd < 0 || lot.RefundableNanoUsd < 0 || (0 < lot.RefundableNanoUsd && lot.RefundUntilMs == nil) {
 			return nil, computeReplyError(computeStatementRoute, "lot %d's amounts", index)
 		}
 		var lapsed *int64
@@ -1140,6 +1251,7 @@ func (self *SidecarApi) ComputeStatement(ctx context.Context, month string) (*Co
 			ExpireTime:       computeOptionalTimeOf(lot.ExpireTimeMs),
 			ReversedTime:     computeOptionalTimeOf(lot.ReversedTimeMs),
 			LapsedNanoUsd:    lapsed,
+			RefundedNanoUsd:  lot.RefundedNanoUsd, RefundableNanoUsd: lot.RefundableNanoUsd, RefundUntil: computeOptionalTimeOf(lot.RefundUntilMs),
 		})
 	}
 	return statement, nil

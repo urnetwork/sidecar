@@ -97,6 +97,7 @@ func newSidecarIdentityBinding(binding *SidecarIdentityBinding, identitySeed []b
 		ClientPublicKey:   clientPublicKey,
 		IdentityPublicKey: identityPublicKey,
 		IssuedAtMs:        binding.IssuedAt.UnixMilli(),
+		Browser:           binding.Browser,
 	}
 	if err := checkSidecarBindingBody(body); err != nil {
 		return nil, err
@@ -186,7 +187,15 @@ func (self *SidecarIdentityBindingSettings) Verify(signedBinding []byte) (*Sidec
 		ClientPublicKey:   bytes.Clone(body.GetClientPublicKey()),
 		IdentityPublicKey: bytes.Clone(body.GetIdentityPublicKey()),
 		IssuedAt:          time.UnixMilli(body.GetIssuedAtMs()).UTC(),
+		Browser:           body.GetBrowser(),
 	}, nil
+}
+
+// Whether a binding that this device made and kept says that it runs in a browser. Its signatures were checked before it
+// was kept (persistSidecarIdentity).
+func sidecarKeptBindingBrowser(signedBinding []byte) bool {
+	signed, body := &bridge.SignedSidecarIdentityBinding{}, &bridge.SidecarIdentityBinding{}
+	return proto.Unmarshal(signedBinding, signed) == nil && proto.Unmarshal(signed.GetBody(), body) == nil && body.GetBrowser()
 }
 
 // The hash of the binding's identity key, bridge.SigningKeyHash: the 32 bytes a first-use pin and an admission row hold

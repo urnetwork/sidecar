@@ -25,8 +25,8 @@ func testComputeFamilyKeys() map[string][]string {
 		"compute-2":  {ComputePromoFailureRedisKey(networkId)},
 		"compute-3":  {model.ComputeAbuseHoldRedisKey(networkId)},
 		"compute-4":  {ComputeEnclaveRedisKey(testComputeId("enclave-1"))},
-		"compute-6":  {ComputeBudgetRedisKey(networkId, testComputeId("agent-1"))},
-		"compute-9":  {ComputeCollateralRedisKey(sha256.Sum256([]byte("a vendor's item"))), ComputePolicyRedisKey(), ComputePolicyVersionRedisKey()},
+		"compute-6":  {ComputeBudgetRedisKey(networkId, testComputeId("agent-1")), ComputeSalesRedisKey(networkId), ComputeSalesQuestionRedisKey(networkId), ComputeSalesWorkRedisKey(networkId)},
+		"compute-9":  {ComputeCollateralRedisKey(sha256.Sum256([]byte("a vendor's item"))), ComputePolicyRedisKey(), ComputePolicyVersionRedisKey(), ComputeSalesAnsweringRedisKey()},
 		"compute-10": {ComputeSearchRateRedisKey(networkId), ComputeSearchLimiterRedisKey(), ComputeSearchAdmissionsRedisKey()},
 		"compute-11": {ComputeSearchOutcomesRedisKey()},
 	}

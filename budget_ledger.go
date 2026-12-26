@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http
 
 // BudgetLedger (DESIGN-COMPUTE §16.4; D-CACL-6, IC-6, IC-11; CACL-M12-05): the daemon's own tallies of the budgets it can
 // see, its agents', its grants' and its runs' and its own calls', by budget and UTC day, UTC month or run, from each
@@ -25,8 +25,11 @@
 // sync took back is read out of memory again. The private formats past the first (budget_ledger_run_reservation.go)
 // write their one file whole.
 //
-// Safe for concurrent use. Device legs only, and not plain js, where compute_balance's view (compute_tools.go) is not
-// built.
+// In a browser the file is in the person's own database, which only the tab that holds their Web Lock opens (DESIGN
+// §18.8), and a write there answers once it is on the disk: so every tab spends from this one ledger, and a hold taken
+// before a payment is still counted after the tab was killed.
+//
+// Safe for concurrent use.
 
 package sidecar
 
@@ -719,7 +722,7 @@ func (self *Sidecar) BudgetLedger() (*BudgetLedger, error) {
 }
 
 // What a call from this sidecar is, for its budgets at now: its identity, its admission's tags and member, the
-// compute block's budgets that bind it, and the agent the call names. ErrComputePolicyUnread where the device has
+// compute block's budgets that bind it, and the agent the call names with the raises its person approved. ErrComputePolicyUnread where the device has
 // read no head, so no call passes a budget it has not read.
 func (self *Sidecar) computeBudgetCall(agentId *Id, now time.Time) (*ComputeBudgetCall, error) {
 	identity := self.currentIdentity()
@@ -747,6 +750,9 @@ func (self *Sidecar) computeBudgetCall(agentId *Id, now time.Time) (*ComputeBudg
 		}
 	}
 	call.Policy = ComputePolicyBudgetsBinding(aclState, AclSidecarSubject(identity.SidecarId), now)
+	if agentId != nil {
+		call.Raises = self.computeBudgetRaises(*agentId, now)
+	}
 	return call, nil
 }
 

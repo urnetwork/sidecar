@@ -35,8 +35,19 @@ func testRegionWizard(t *testing.T) *CloudWizard {
 		t.Fatal(err)
 	}
 	world.rebuild(t, world.adapter)
-	world.wizard.args.Adapters[CloudAws] = adapter
+	world.releaseEnclaves()
+	world.wizard.args.Adapters[CloudAws] = &testCloudCompleteBuild{CloudAdapter: adapter}
 	return world.wizard
+}
+
+// An adapter in a build that lacks nothing to make any kind in its cloud.
+type testCloudCompleteBuild struct {
+	CloudAdapter
+}
+
+// See CloudAdapter.
+func (self *testCloudCompleteBuild) MissingToMake(kind string) string {
+	return ""
 }
 
 // The transport is in memory. Advance only the injected clock and check

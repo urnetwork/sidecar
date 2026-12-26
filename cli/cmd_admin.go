@@ -16,7 +16,13 @@
 //	                                            counts, with the server's note when a pre-approved key's bundle
 //	                                            still admits (QD-1211, QD-1214); then the MemberRevoke the daemon
 //	                                            signs, which is the removal (§7.10): an AdminSet member's as a
-//	                                            proposal its cosigns complete
+//	                                            proposal its cosigns complete. An Owner's or Admin's waits while the
+//	                                            Team needs their signature, and names suspend
+//	ur admin members suspend <member_id>        POST /network/member-suspend, confirmed on /dev/tty: their access
+//	                                            ends at once, and they stay a member
+//	ur admin members restore <member_id>        POST /network/member-restore: their access back
+//	ur admin auth-keys [list]|create|revoke     the person's own sign-in in the terminal, no admin token
+//	                                            (cmd_admin_auth_keys.go)
 //	ur admin oauth-clients [list]               GET /network/oauth-clients
 //	ur admin oauth-clients create --scopes=...  POST /network/oauth-clients, its secret printed once
 //	ur admin oauth-clients revoke <id>          POST /network/oauth-client-revoke
@@ -25,6 +31,8 @@
 //	                                            refused here, before any consent, since the authorization URL and
 //	                                            the consent page carry the command's body: the console adds it
 //	ur admin domains add|verify|remove <domain> POST /network/domain-add, domain-verify, domain-remove
+//	ur admin domain-mail <domain>               the person's own sign-in in the terminal, no admin token: the domain's mail
+//	                                            host allowed, then its DNS records (cmd_admin_domain_mail.go)
 //	ur admin audit-webhook [list]               POST /network/audit-webhook {}, the team's SIEM webhooks
 //	ur admin audit-webhook add <url>            POST /network/audit-webhook {url}, its signing key printed once
 //	ur admin audit-webhook remove <id>          POST /network/audit-webhook {remove_webhook_id}
@@ -112,7 +120,11 @@ var (
 		usage: []string{
 			"  ur admin members [list] [--after=<after>] [--device]",
 			"  ur admin members invite <email> [--role=<role>] [--expire-days=<days>] [--network=<name>] [--device]",
+			"  ur admin members invites [--after=<after>] [--device]",
+			"  ur admin members uninvite <invite_id> [--network=<name>] [--device]",
 			"  ur admin members remove <member_id> [--device]",
+			"  ur admin members suspend <member_id> [--device]",
+			"  ur admin members restore <member_id> [--device]",
 			"  ur admin members role <member> <role> [--network=<name>] [--device]",
 		},
 		run: runUrAdminMembers,
@@ -228,6 +240,9 @@ type urAdminRefusal struct {
 	code string
 	// the fewest seats a Team needs, with the codes that name it
 	minSeats int64
+	// a removal that waits: ur admin members suspend may end the access now, and whose removals come first
+	canSuspend        bool
+	unsignedMemberIds []string
 }
 
 // The refusal's text, as ur prints it.
@@ -258,10 +273,16 @@ func urAdminRun(ctx context.Context, cli *urCli, options docopt.Opts, command *s
 			Message  string `json:"message"`
 			Code     string `json:"code"`
 			MinSeats int64  `json:"min_seats"`
+
+			CanSuspend        bool     `json:"can_suspend"`
+			UnsignedMemberIds []string `json:"unsigned_member_ids"`
 		} `json:"error"`
 	}{}
 	if json.Unmarshal(body, refusal) == nil && refusal.Error != nil {
-		return &urAdminRefusal{message: refusal.Error.Message, code: refusal.Error.Code, minSeats: refusal.Error.MinSeats}
+		return &urAdminRefusal{
+			message: refusal.Error.Message, code: refusal.Error.Code, minSeats: refusal.Error.MinSeats,
+			canSuspend: refusal.Error.CanSuspend, unsignedMemberIds: refusal.Error.UnsignedMemberIds,
+		}
 	}
 	return nil
 }
@@ -271,8 +292,16 @@ func runUrAdminMembers(ctx context.Context, cli *urCli, options docopt.Opts) err
 	switch {
 	case urOptionBool(options, "invite"):
 		return runUrAdminMemberInvite(ctx, cli, options)
+	case urOptionBool(options, "invites"):
+		return runUrAdminMemberInvites(ctx, cli, options)
+	case urOptionBool(options, "uninvite"):
+		return runUrAdminMemberUninvite(ctx, cli, options)
 	case urOptionBool(options, "remove"):
 		return runUrAdminMemberRemove(ctx, cli, options)
+	case urOptionBool(options, "suspend"):
+		return runUrAdminMemberSuspend(ctx, cli, options)
+	case urOptionBool(options, "restore"):
+		return runUrAdminMemberRestore(ctx, cli, options)
 	case urOptionBool(options, "role"):
 		return runUrAdminMemberRole(ctx, cli, options)
 	}
@@ -298,8 +327,13 @@ func runUrAdminMembers(ctx context.Context, cli *urCli, options docopt.Opts) err
 			Pending bool     `json:"pending"`
 			// pending for want of a paid seat, so that no admin can let them in
 			WaitingForSeat bool `json:"waiting_for_seat"`
+			// pending since their access was ended, by the identity provider with removal_waits
+			Suspended    bool `json:"suspended"`
+			RemovalWaits bool `json:"removal_waits"`
 		} `json:"members"`
 		More bool `json:"more"`
+		// how the Team's admins stand, on the first page
+		AdminsStanding string `json:"admins_standing"`
 	}{}
 	if err := urAdminRun(ctx, cli, options, command, result); err != nil {
 		return err
@@ -314,6 +348,10 @@ func runUrAdminMembers(ctx context.Context, cli *urCli, options docopt.Opts) err
 			line = strings.TrimSpace(line) + " (rights: " + strings.Join(member.Rights, ", ") + ")"
 		}
 		switch {
+		case member.RemovalWaits:
+			line += " (suspended, and the removal waits for the admins)"
+		case member.Suspended:
+			line += " (suspended)"
 		case member.WaitingForSeat:
 			line += " (waits for a seat)"
 		case member.Pending:
@@ -324,6 +362,9 @@ func runUrAdminMembers(ctx context.Context, cli *urCli, options docopt.Opts) err
 	if result.More && 0 < len(result.Members) {
 		cli.printf("more members follow: ur admin members list --after=%s reads the next page, by its own authorization\n",
 			result.Members[len(result.Members)-1].MemberId)
+	}
+	for _, line := range urAdminsStandingLines[result.AdminsStanding] {
+		cli.printf("%s\n", line)
 	}
 	return nil
 }
@@ -515,6 +556,8 @@ func runUrAdminMemberRemove(ctx context.Context, cli *urCli, options docopt.Opts
 	err = urAdminRun(ctx, cli, options, command, denied)
 	refusal := &urAdminRefusal{}
 	switch {
+	case errors.As(err, &refusal) && refusal.canSuspend:
+		return urAdminMemberWaitsError(memberId, refusal)
 	case errors.As(err, &refusal) && refusal.message == urAdminNoSuchMember:
 		// denied already, by an earlier removal or SCIM's active=false: the signature is what is owed
 		cli.printf("the server had denied member %s already\n", memberId)

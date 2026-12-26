@@ -403,6 +403,9 @@ message EvsMoved {                      // §6 Signed, purpose evs-moved, by a r
   bytes migration_id = 5;               // the migration's identity, 16 random bytes
   bytes source_genesis_sha256 = 6;      // SHA-256 of the source store's Signed Genesis
   AuthPin auth = 7;                     // the destination log pin at which the driver signs as a repo admin
+  EvsMerkleProof refs_proof = 8;        // from this ref's leaf to the root over the repo's moved refs, which the log's
+                                        // merge entry names (HostedMergeRepo.refs_sha256); its leaf stays empty, since a
+                                        // reader hashes the fields above. Absent where no entry names the repo
 }
 message EvsDropHistory {                // a DROP push's payload body (format 2; 11.7)
   bytes drop_id = 1;                    // 16 random bytes drawn per statement; a retry of the statement keeps it
@@ -829,7 +832,8 @@ refused   409 DROP_KIND in config and mailcfg repos; REF_MODE on git-mode refs, 
           of no pending drop on this ref, or one within 60 s of its not_before_ms; 403 below admin scope;
           429 past evs_drops_per_day (§20.4), which counts drops (EvsDropHistory action 1) only: a cancel never
           counts and is never refused by it, so one admin's drops cannot block another's cancel (owner decision 183;
-          D-QUOTA-12); QuotaRefusal at the limit when the kept checkpoint needs an upload
+          D-QUOTA-12); at the storage limit or while spent a kept checkpoint that needs an upload spends the
+          network's evs_drop_upload_bytes_per_day (§20.7's drops row), and past it 429 with when that goes on
 cli       ur history drop <repo>:<path>... [--ref r] [--follow] [--recursive] [--now] [--dry-run] [--confirm
           <path>] [--detach | --resume <preview_id>] [--json] files the mandatory server dry run (11.13), stops on a
           list mismatch, prints what frees and what stays, then asks for the typed path (and the word now with
@@ -1997,7 +2001,7 @@ import      ur evs import <dir> [<ref>]: a repo admin's daemon fetches <dir>'s h
             that <dir>'s own git-lfs store holds, so the tip check refuses only what neither store holds
 ```
 
-**Binding (owner decisions 84, 130; D-TRUST-8).** Listeners bind all interfaces unless `--listen` narrows them (cli/UI.md:11). Plain http with Basic auth, which git needs before 2.46 (https://github.com/git/git/blob/v2.46.0/Documentation/RelNotes/2.46.0.txt), answers only on 127.0.0.1 and ::1; beyond loopback the mount serves only ssh, whose host key `ur mount` prints, or https with the device's §13 certificate, else a self-signed one whose fingerprint it prints (§15.10). HTTP checks Host; an ssh key maps to the sidecar or an isolated agent (§5.5). The http front, on loopback and off, takes Basic with username `ur` and a per-mount secret, 32 random bytes `ur mount add` draws and keeps in the sealed store (§5.9), compared in constant time, else 401; `git-credential-ur` (§4.10, §7.17), which `ur mount add` and, once it is built, `ur mount share` set as the clone's `credential.<url>.helper`, dials the daemon's control socket, whose peer-uid check (§5.8) is the real authentication, and prints the username and secret for a host and port the daemon serves, nothing for any other. The secret never enters a remote URL, an environment variable, MCP output or a log, and grants only what the daemon grants its OS user, as §15.10's credential does (owner decision 47); no service token is involved, so I-7 takes no exception.
+**Binding (owner decisions 84, 130; D-TRUST-8).** Listeners bind all interfaces unless `--listen` narrows them (cli/UI.md:11). Plain http with Basic auth, which git needs before 2.46 (https://github.com/git/git/blob/v2.46.0/Documentation/RelNotes/2.46.0.txt), answers only on 127.0.0.1 and ::1; beyond loopback the mount serves only ssh, whose host key `ur mount` prints, or https with the device's §13 certificate, else a self-signed one whose fingerprint it prints (§15.10). HTTP checks Host; an ssh key maps to the sidecar or an isolated agent (§5.5). The http front, on loopback and off, takes Basic with username `ur` and a per-mount secret, 32 random bytes `ur mount add` draws and keeps in the sealed store (§5.9), compared in constant time, else 401; `git-credential-ur` (§4.10, §7.17), which `ur mount add` and, once it is built, `ur mount share` set as the clone's `credential.<url>.helper`, dials the daemon's control socket, whose peer-uid check (§5.8) is the real authentication, and prints the username and secret for a host and port the daemon serves, nothing for any other. The secret never enters a remote URL, an environment variable, MCP output or a log, and grants only what the daemon grants its OS user, as §15.10's credential does (owner decision 47); no service token is involved, so I-7 takes no exception. **Not started yet (2026-12-26):** no daemon runs the http or the ssh front, so `ur mount add` prints no host key and `git-credential-ur` gives no secret. It names what works: the repo's `ur://` address, for cloning and pushing, and the bare repository's path, for reading.
 
 **Refs (D-EVS-28):**
 
@@ -3086,9 +3090,9 @@ limit     at the storage limit, and while the network is spent, evs refuses from
           PATH_EPOCH and its maps, DELETE, deletion and restore, EvsReseed), a CUT, whose one staged record only
           replaces its ref's erasure set (11.12), and re-seed uploads, an erasure's
           CLOSURE push with its payload and ?closure=1 uploads within 11.12's rekey bounds, its eraser's own
-          allowance and its turn of §20.7's pacing, a DROP push that uploads no segment (an inline kept checkpoint
-          within 11.12's rekey bound, a re-cited chunk set or a removed boundary; one needing an upload gets
-          QuotaRefusal) and a cancel, its index rewrites waiting as merges do, and config and mailcfg pushes within
+          allowance and its turn of §20.7's pacing, a DROP push (an inline kept checkpoint within 11.12's rekey bound, a
+          re-cited chunk set or a removed boundary; one needing an upload sends it ?drop=1, within §20.7's drops row)
+          and a cancel, its index rewrites waiting as merges do, and config and mailcfg pushes within
           §7.9's limits, so a full network can still change policy and erase, at the floor within the wait below, a
           record entry's `erasure` note waiting until the network is under the limit and not spent (11.12), and an
           index re-entry the erasure needs, which folds its listed run cards again and holds back no file of the
@@ -3395,7 +3399,11 @@ join      a device learns that its network has a network store, and its holder, 
           while the device changes over it reaches neither store, so a read or a save that fails meanwhile answers
           storage_switching beside its error, in the daemon's answer and to an app (StorageFailure), and
           storage_switching_waits with the holder's sidecar_id once that has gone on for 60 s and the holder doesn't
-          answer: it goes on when the holder is online
+          answer: it goes on when the holder is online;
+          a read that fails while a device still starts, after an unlock, a set-up or a page's load, its log being read
+          and checked and its mail bound, says that too (StartOf, start beside the daemon's error): the screen goes on
+          loading and reads again as the device stands, and shows the failure where no connection holds the start up or
+          it gets no further for 30 s
 move      moving store to another indexer, or removing the store indexer, moves the whole store to the new indexer or
           to one chosen device, whose island it becomes, the wizard on an Owner's device signing the new designation
           or the retire. After removal to one device every other device has an unpaired island. Reach
@@ -3437,8 +3445,8 @@ refusal   at the cap, and while the disk's free space is under Storage.ReserveBy
           pushes naming a new segment or inline record, with §20.7's QuotaRefusal {limit_key store_cap, or store_disk
           at the reserve, limit, used, upgrade false} as 403 QUOTA_LIMIT, as at the storage limit and never a 429,
           which refuses nothing (11.8), with no Retry-After, since no purchase or window lifts it (QD-1534); it
-          accepts what that row accepts: maintenance pushes, a CUT, a DROP push that
-          uploads no segment and a cancel, config and mailcfg pushes within §7.9's limits, the log's entries,
+          accepts what that row accepts: maintenance pushes, a CUT, a DROP push, its kept checkpoints' uploads
+          within 256 MiB a UTC day of the holder's own, whatever api set, and a cancel, config and mailcfg pushes within §7.9's limits, the log's entries,
           deletions, a migration's reads and frees, and an erasure's CLOSURE and its ?closure=1 uploads within
           11.12's rekey bounds alone, with no per-eraser rate, allowance or pacing, which divide a hosted network's
           room among its erasers and pace drives networks share, so 11.13's wait row reaches no local store and an
@@ -3547,7 +3555,14 @@ boundary  a merged repo's history keeps its statements, chains and signatures, t
           destination pin is pruned before activation, the driver verifies the source's stopped head again and files
           a witness of that same head at a retained destination pin. Only the hidden arrival can replace it. The
           replacement's signed bytes are staged by SHA-256 and its prior ETag is reserved in repo/ until settled,
-          so activation and retry cannot change an active repo's witness. `ur evs log` marks the
+          so activation and retry cannot change an active repo's witness. Once the driver's device was removed, or a
+          reader's log no longer keeps the EvsMoved's pin, the log's merge entry judges instead (7.9's
+          HostedMergeRepo): it names per repo the root over the refs' moved heads, which the EvsMoved's refs_proof
+          leads to, and the hash of the form that carries the keys, both filed before the entry was signed. So what a
+          device brought in stays readable for the network's life, that device adds nothing to it, and one removed as
+          compromised from the entry or earlier vouches for nothing; evs opens a copy only as the entry names it
+          (decision 1439). An EvsMoved that is lost with the hosted store (§19.10) isn't filed again by anybody: the
+          history below it is then unreadable for a reader that needs the EvsMoved to judge it. `ur evs log` marks the
           boundary as moved from that store; a merged record-class singleton, a member's vault, takes its source's
           entries in a stream of its own that the ingester fills from the merge's ref and that EvsMoved closes, each
           entry keeping the source's log_id, bytes, signature and writer's chain, judged with no pin (11.12's vault
@@ -3631,7 +3646,7 @@ delete    at the end of an uncharged grace, after the warnings and rechecks in �
 
 **No export can be brought back yet (2026-12-23).** `ur storage import` checks an export whole and then refuses, and no app offers it. In the release being built it will bring an export back into a store that holds nothing, not even a first record (the lead's reading of owner decision 1148). That is what somebody has on a new device after losing all the others. The other ways above, such as a merge into a store in use, stay design. Until then an export is a copy that nothing reads, so no screen, page or sentence may call it a backup, and where this document has a store recovered from an export, it describes the design. `ur storage restore` and the apps' page for it, for somebody who lost their only device, are written (2026-12-25; below), and no released app or `ur` has them.
 
-**When a person's only device is lost (owner decisions 1158, 1162; decided, not built, 2026-12-24).** On the free plan they go on with an export and their 12 recovery words, and the words are part of bringing the export back.
+**When a person's only device is lost (owner decisions 1158, 1162; built, in no released app, 2026-12-26).** On the free plan they go on with an export and their 12 recovery words, and the words are part of bringing the export back.
 - *The words are checked* against the recovery binding in the export's own log. The restore then adds the statement they sign to that log.
 - *This device alone at first.* An old export makes devices members again that were removed after it was written. So the restored store serves no other device and no peer until its log holds the entry that removes all other devices.
 - *72 hours.* The device that came in by the words reads and writes only after §7.9's 72 hours: until it is admitted its keys stay closed (owner decision 367). So the words are asked for twice, before the wait and after it.
@@ -3649,8 +3664,8 @@ delete    at the end of an uncharged grace, after the warnings and rechecks in �
 - *In which order.* Each repo goes by 11.12's shred phases, so its keys go first. The authorization log and the devices' gkm objects follow. A log that doesn't read whole names no repo to trust: the job then deletes nothing by it and tries again.
 - *Under a preservation hold* the keys go on the same day, and the person sees nothing different. The hold keeps only the ciphertext, and the log and the devices' objects, until it ends (owner decisions 133, 184).
 - *Accounts deleted before this existed.* The operator first counts them, which changes nothing, and then deletes their storage by naming the exact number. Their devices' gkm objects stay, since the rows that named those devices are gone: public keys and sealed pointers, no content.
-- *On the person's devices (owner decisions 1170, 1172; §5.6; in the core and in `ur`, 2026-12-24; no app has the page yet).* The device where the account was deleted erases that network's data and keys too, only once the server has confirmed the deletion. Its other networks stay. The person's other devices erase nothing by themselves: they say that the account is gone, and offer “Erase from this device”. No export is offered at this point, since an exported copy is sealed and its keys go with the account. The page says so before: “Save what you want to keep first. An exported copy stays encrypted, and nothing can open it once the account is gone.”
-- *When an Owner deletes a Team (owner decision 1181; in the core, 2026-12-24; no app has the page yet)*, the device where they confirmed it erases that Team's data and keys, also only once the server has confirmed the deletion. Every other member's device erases nothing by itself. It shows “Your team was deleted” and offers “Erase from this device”.
+- *On the person's devices (owner decisions 1170, 1172; §5.6; built, in no released app, 2026-12-26).* The device where the account was deleted erases that network's data and keys too, only once the server has confirmed the deletion. Its other networks stay. The person's other devices erase nothing by themselves: they say that the account is gone, and offer “Erase from this device”. No export is offered at this point, since an exported copy is sealed and its keys go with the account. The page says so before: “Save what you want to keep first. An exported copy stays encrypted, and nothing can open it once the account is gone.”
+- *When an Owner deletes a Team (owner decision 1181; built, in no released app, 2026-12-26)*, the device where they confirmed it erases that Team's data and keys, also only once the server has confirmed the deletion. Every other member's device erases nothing by itself. It shows “Your team was deleted” and offers “Erase from this device”.
 - *Every erasure on a device* goes through the core's `Logout`, `forgetNetwork` or `EraseDeletedNetwork` (§5.6). Before they remove anything they write to `workspaces.json` that the person erased this network here. So a start after a kill finishes the work, and the agents' folders there go with what isn't saved in them (owner decision 1177; DESIGN-COMPUTE.md §7.5).
 
 **A lost holder** (D-EVS-81). A holder lost with its disk is a site loss for its store, recovered from the newest whole copy of it: an export, once one can be brought back (above), or, for a phone's island, the phone's OS backup, which restoring the phone brings back with it, readable once its keys return (the backup row). For a network store an Owner's device names a new holder in the wizard, another always-on indexer or one device, itself included, whose island the copy becomes as at a store indexer's removal (the move row), which takes that copy whole; an island's phone takes its own back. The holder then takes the log's later entries from devices' retained runs (§7.9's site-loss and restore rows) and each device's mirror and cache past the copy through 11.13's re-seed row, in §19.10's order, answering both as api and evs do there, and where the new holder is an indexer an Owner's device then files its IndexerSet with store. What no export, OS backup, mirror or cache holds is lost, as the storage screen says (R-EVS-33).
@@ -4711,7 +4726,8 @@ drop      a DROP push also rewrites in place, without the listed versions, each 
           for an evs older than that rule; a DROP that carried rewrites and is refused for their upload, a bucket
           or all shard, with a QuotaRefusal at the storage limit or while spent, or 507 CLUSTER_FULL on a metadata
           cluster at §19.9's cohort limit, is sent again once without them, so a DROP, which frees storage, is
-          never blocked by its index, while a refusal of the DROP without rewrites, its kept head's own upload,
+          never blocked by its index; that send marks its uploads ?drop=1, its kept heads' own, which §20.7's
+          drops row takes at the limit within the network's day, while a refusal of them, past it or on a full cluster,
           goes to the person (limit, above; owner decision 620)
 off       an admin's settings version turns the index off (never the team directory's); that device, or an
           indexer, removes <root> but settings in one push listing each file, whose content the purge deletes,
@@ -5111,8 +5127,8 @@ never     a query, which documents match it, or which trigrams documents share: 
        (admin) EvsReseedRequest, one push, part, seal, slot or EvsReseed a call (11.13's re-seed row; owner
        decision 402);
        DELETE and restore answer 409 STATEMENT_MISSING without their projected RepoDelete or RepoRestore
-  PUT  /evs/v1/repos/<id>/segments/<sid>?push=<push_id>[&closure=1] (rw, deposit; closure: admin, the team
-       directory's included): 200 {EvsUploadReceipt}, or 409 SEGMENT_STALE, or 409 VERSIONING for a kind-5 header naming
+  PUT  /evs/v1/repos/<id>/segments/<sid>?push=<push_id>[&closure=1|&drop=1] (rw, deposit; closure and drop:
+       admin, the team directory's included; both at once INVALID): 200 {EvsUploadReceipt}, or 409 SEGMENT_STALE, or 409 VERSIONING for a kind-5 header naming
        another push, or 503 with Retry-After past the segment cluster's HDD share for the heaviest network
        (11.13's hdd row), or 507 CLUSTER_FULL while the repo's metadata cluster stands at §19.9's cohort limit;
        at the storage limit or while spent, §20.7's QuotaRefusal (402 with upgrade: true and no terms when a

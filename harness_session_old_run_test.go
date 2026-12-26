@@ -45,7 +45,10 @@ func (self *testOldRunWorld) takeOver(open ...*harnessOpenAct) {
 	if err := agent.carryActs(self.t.Context(), append(open, away)); err != nil {
 		self.t.Fatal(err)
 	}
+	count, next := self.reader.followCount.Load(), self.clock.Now().Add(self.harness.settings.SessionClaimRenewAfter)
 	agent.followAway()
+	// what a test lets arrive after this arrives after the first look, or that one would read the old run's end and no other came
+	evsTestAwait(self.t, "the first look at the old run", func() bool { return count < self.reader.followCount.Load() && self.clock.isAwaitedAt(next) })
 }
 
 func (self *testOldRunWorld) arrive(entry func(parentKey string, at time.Time) *HarnessPiEntry) {

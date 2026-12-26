@@ -18,6 +18,7 @@ package sidecar
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -34,6 +35,37 @@ const bridgeBindingCacheName = "bindings.json"
 
 // The binding cache file's format: a reader refuses a higher one rather than misread it.
 const bridgeBindingCacheFormat = 1
+
+// The zones a network's private names answer under (§12.9), the label's own first, and the labels its zone publishes: what
+// a running member follows (bridge_name_zones.go) and an app hands to its VPN component's Forwarder.
+type BridgeNameZones struct {
+	Zones []string
+	// Nil while the zone was not read yet, so nobody takes it for a zone that publishes nothing.
+	PublishedNames []string
+}
+
+// Whether the two hold the same zones and names in the same order. Nil holds none.
+func (self *BridgeNameZones) equal(other *BridgeNameZones) bool {
+	if self == nil || other == nil {
+		return self == other
+	}
+	return slices.Equal(self.Zones, other.Zones) && slices.Equal(self.PublishedNames, other.PublishedNames)
+}
+
+// A digest of what the two lists hold, which a stored compile is compared by; empty where both are empty, and for nil.
+func (self *BridgeNameZones) digest() []byte {
+	if self == nil || len(self.Zones) == 0 && len(self.PublishedNames) == 0 {
+		return nil
+	}
+	hash := sha256.New()
+	for _, names := range [][]string{self.Zones, self.PublishedNames} {
+		fmt.Fprintf(hash, "%d\n", len(names))
+		for _, name := range names {
+			fmt.Fprintf(hash, "%d %s\n", len(name), name)
+		}
+	}
+	return hash.Sum(nil)
+}
 
 // What the host knows of itself, the compile's inputs beside the config: equal inputs give equal bytes
 // (DESIGN-DETAILS 12.2.4's local row).
