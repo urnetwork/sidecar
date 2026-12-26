@@ -202,8 +202,13 @@ func TestUrBuildsTheSameFile(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
+		// ur writes a go.mod where the source has none, so it gets a folder of its own
+		folder := filepath.Join(t.TempDir(), name)
+		if err := os.CopyFS(folder, os.DirFS(filepath.Join("testdata", name))); err != nil {
+			t.Fatal(err)
+		}
 		outputPath := filepath.Join(t.TempDir(), name+".wasm")
-		command := exec.CommandContext(t.Context(), ur, "go", "build", filepath.Join("testdata", name), "--output="+outputPath, "--offline")
+		command := exec.CommandContext(t.Context(), ur, "go", "build", folder, "--output="+outputPath, "--offline")
 		// the person's caches and state stay out of it
 		command.Env = append(os.Environ(), "HOME="+home, "XDG_CACHE_HOME="+home, "XDG_STATE_HOME="+home, "XDG_CONFIG_HOME="+home, "LOCALAPPDATA="+home, "UR_INSTANCE=go-apps-test")
 		if output, err := command.CombinedOutput(); err != nil {
