@@ -13,6 +13,12 @@
 // its grant has. The cookie is checked the same way on every request, so a GrantRevoke or the grant's expiry ends
 // every link of the grant at the next request, and any listener of the grant honors it with no shared state.
 //
+// A publication for a port of this device makes its own link (tls_publish_link.go) and has one at a time. There a token
+// that this device signed counts only while it is the newest that the publication made: a new link ends the one before,
+// its cookies and the connections that came by it, and the end of the publication ends the last. Another device's
+// listener of the same grant knows nothing of that, so a grant that several devices hold ends all links only by its own
+// end. No name given from an app has such a grant.
+//
 // Nothing here logs a token or a host (I-7, I-13).
 
 package sidecar
@@ -83,7 +89,12 @@ func SignTlsLinkToken(token *protocol.TlsLinkToken, sign TlsKeyAttestationSignFu
 
 // The link a guest opens: https://<host>/.well-known/ur/link?t=<base64url of signedToken>.
 func TlsLinkUrl(host string, signedToken []byte) string {
-	return "https://" + host + tlsLinkPath + "?" + tlsLinkQueryParameter + "=" + base64.RawURLEncoding.EncodeToString(signedToken)
+	return tlsLinkUrlAt("https://"+host, signedToken)
+}
+
+// TlsLinkUrl at an endpoint's own address, its port with it where that is not 443.
+func tlsLinkUrlAt(address string, signedToken []byte) string {
+	return address + tlsLinkPath + "?" + tlsLinkQueryParameter + "=" + base64.RawURLEncoding.EncodeToString(signedToken)
 }
 
 // The token value holds, a link URL's t or a __Host-ur-link cookie, if it verifies for conn under grant, the
@@ -119,7 +130,7 @@ func (self *tlsAudienceCheck) verifyLink(value string, conn *TlsFrontConn, grant
 	}
 	expireTime := time.UnixMilli(int64(token.GetExpireTimeMillis()))
 	if token.GetHost() != conn.ServerName() || !now.Before(expireTime) || len(token.GetNonce()) != tlsLinkNonceByteCount ||
-		!grant.holds(token.GetGrantId()) {
+		!grant.holds(token.GetGrantId()) || signerId == self.front.sidecarId && !self.front.linkCounts(token.GetNonce()) {
 		return nil, ErrTlsLinkToken
 	}
 	target := self.front.target
