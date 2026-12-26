@@ -286,7 +286,7 @@ func defaultCheckSettings() *checkSettings {
 				"github.com/urnetwork/sidecar/bench.Check",
 			}},
 			{name: "sidecar-cloud.wasm", target: "build_sidecar_cloud_wasm", measuredByteCount: 32116314, ownFunctions: []string{
-				"github.com/urnetwork/sidecar.NewCloudProgram",
+				"github.com/urnetwork/sidecar.(*cloudProgramServed).",
 				"github.com/urnetwork/sidecar.(*CloudGcpAdapter).",
 				"github.com/urnetwork/sidecar.(*cloudAwsAdapter).",
 			}},
