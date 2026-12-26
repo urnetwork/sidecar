@@ -1061,7 +1061,7 @@ func (self *StorageMigrationEngine) propose(ctx context.Context, proposal *Stora
 		copied.Step = SidecarMigrationStepNone
 		copied.SourceCutId, copied.ActivationDigest = nil, nil
 		copied.BoundaryFiled, copied.GrantsRefiled = false, false
-		copied.ListenerMergeApplied = false
+		copied.ListenerMergeApplied, copied.MergeBeganMillis = false, 0
 		copied.ClashId, copied.SameId, copied.Forks = nil, "", nil
 		copied.GroupAddress, copied.Error = "", ""
 		migration.Repos = append(migration.Repos, copied)
