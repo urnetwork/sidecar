@@ -37,14 +37,18 @@ func TestAMemberWhomARuleLetsBuyBuys(t *testing.T) {
 	admin, adminDevice, _ := person(bridge.MemberRole_MEMBER_ROLE_ADMIN)
 
 	group := sidecar.NewId()
-	rows := func(resource protocol.AclComputeResource, action protocol.AclAction, expires time.Time) *sidecar.AclState {
+	rows := func(resource protocol.AclComputeResource, action protocol.AclAction, expires time.Time, suspended ...sidecar.Id) *sidecar.AclState {
 		t.Helper()
 		rule := &protocol.AclRule{RuleId: sidecar.NewId().Bytes(), SrcAtoms: [][]byte{group.Bytes()},
 			Targets: []*protocol.AclTarget{{ComputeResource: resource}}, Actions: []uint32{uint32(action)}}
 		if !expires.IsZero() {
 			rule.Expires = expires.UnixMilli()
 		}
-		acl, err := sidecar.NewAclState(&protocol.AclRows{HasDocument: true, Rules: []*protocol.AclRule{rule},
+		suspensions := []*protocol.AclSuspension{}
+		for _, subject := range suspended {
+			suspensions = append(suspensions, &protocol.AclSuspension{Subject: subject.Bytes(), SuspendId: sidecar.NewId().Bytes()})
+		}
+		acl, err := sidecar.NewAclState(&protocol.AclRows{HasDocument: true, Rules: []*protocol.AclRule{rule}, Suspensions: suspensions,
 			Atoms: []*protocol.AclAtom{{Atom: group.Bytes(), MemberIds: [][]byte{named.Bytes(), auditor.Bytes(), admin.Bytes()}}}}, view)
 		if err != nil {
 			t.Fatal(err)
@@ -90,6 +94,16 @@ func TestAMemberWhomARuleLetsBuyBuys(t *testing.T) {
 		if ComputeApiBuyGranted(state, buy, caller, now) {
 			t.Errorf("%s buys by the rule", label)
 		}
+	}
+	// a suspension of the person stops their login and their devices, one of a device that device alone
+	withSuspended := func(suspended sidecar.Id) *sidecar.AclState {
+		return rows(protocol.AclComputeResource_ACL_COMPUTE_RESOURCE_BUY, protocol.AclAction_ACL_ACTION_BUY, time.Time{}, suspended)
+	}
+	if acl := withSuspended(named); ComputeApiBuyGranted(state, acl, login, now) || ComputeApiBuyGranted(state, acl, device, now) {
+		t.Error("a suspended member buys by the rule")
+	}
+	if acl := withSuspended(*device.SidecarId); !ComputeApiBuyGranted(state, acl, login, now) || ComputeApiBuyGranted(state, acl, device, now) {
+		t.Error("a suspended device buys, or stops its member's login")
 	}
 	// what the state says at the time of the call decides, not what it said when the caller was read
 	row := state.sidecars[*device.SidecarId]

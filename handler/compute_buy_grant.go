@@ -6,6 +6,8 @@
 //   - a device must still be that member's own, neither tagged nor an enclave nor admitted by a Delegation, in the same
 //     state the rule is read from
 //   - the person's own login on the web is judged as the member; an API key, which a program holds, never is
+//   - a person whom the network suspended buys nothing, on a device or by their login. A Suspend may name the person or a
+//     device of theirs, and ComputeAllows knows the device's alone
 //   - on Community no policy is read here, so none is granted
 package handler
 
@@ -25,7 +27,7 @@ func ComputeApiBuyGranted(state ComputeApiVerifiedState, acl *sidecar.AclState, 
 	}
 	memberId := *caller.MemberId
 	member := state.Member(memberId)
-	if member == nil || member.GetRole() != bridge.MemberRole_MEMBER_ROLE_MEMBER {
+	if member == nil || member.GetRole() != bridge.MemberRole_MEMBER_ROLE_MEMBER || acl.Suspended(memberId) {
 		return false
 	}
 	// the login is no sidecar: its subject is the member, as an app device's of theirs is
