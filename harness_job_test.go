@@ -322,6 +322,9 @@ func TestHarnessJobStaysAtItsCrossing(t *testing.T) {
 	defer agent.jobs.workers.Wait()
 	finishOnce := sync.OnceFunc(func() { close(finish) })
 	defer finishOnce()
+	// a call that did become a job outlives ctx, and a test that fails there does not hold the program
+	answerOnce := sync.OnceFunc(func() { close(answer) })
+	defer answerOnce()
 	results := make(chan *harnessCallResult, 1)
 	go func() {
 		results <- agent.runCall(ctx, agent.run, &HarnessPiToolCall{Id: "crossing", Name: tool.name, Arguments: json.RawMessage(`{}`)})
@@ -360,7 +363,7 @@ func TestHarnessJobStaysAtItsCrossing(t *testing.T) {
 	if limited() {
 		t.Fatal("a call became a job while its person was asked")
 	}
-	close(answer)
+	answerOnce()
 	reach("the crossing never ended", crossed)
 	if err := world.clock.AwaitTimers(ctx, 1); err != nil {
 		t.Fatal(err)
