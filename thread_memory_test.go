@@ -7,6 +7,9 @@ package sidecar
 import (
 	"context"
 	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -24,6 +27,30 @@ type threadTestLog struct {
 	unsent map[Id]bool
 	// each body as encoded, for the check that nothing reads in the clear
 	bodies [][]byte
+	// runs at each read, nil for nothing
+	onRead func(ctx context.Context)
+}
+
+// Runs act, and fails where it read no threads or a read of its own had no time past which it leaves the vault and goes
+// by what this device holds (threadRunContext).
+func (self *threadTestLog) readsBounded(t *testing.T, act func()) {
+	t.Helper()
+	var readCount, unboundCount atomic.Int64
+	self.stateLock.Lock()
+	self.onRead = func(ctx context.Context) {
+		readCount.Add(1)
+		if _, bound := ctx.Value(threadSyncDeadline{}).(time.Time); !bound {
+			unboundCount.Add(1)
+		}
+	}
+	self.stateLock.Unlock()
+	act()
+	self.stateLock.Lock()
+	self.onRead = nil
+	self.stateLock.Unlock()
+	if reads, unbound := readCount.Load(), unboundCount.Load(); reads == 0 || unbound != 0 {
+		t.Fatalf("%d of %d reads of the threads wait for the vault as long as it takes", unbound, reads)
+	}
 }
 
 // Share a writer and clock across the store and its encoded backing log.
@@ -36,6 +63,9 @@ func newThreadTestStore(clock Clock) (*ThreadStore, *threadTestLog) {
 func (self *threadTestLog) read(ctx context.Context, settings *ThreadSettings) (map[Id]*ThreadVersion, error, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if self.onRead != nil {
+		self.onRead(ctx)
+	}
 	versions := map[Id]*ThreadVersion{}
 	for entryId, version := range self.versions {
 		if self.unsent[entryId] {

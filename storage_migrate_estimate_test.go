@@ -5,6 +5,8 @@ package sidecar
 import (
 	"testing"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // A move's time left starts at the set rate and goes on at the one its copies measured, over the repos still to copy
@@ -108,4 +110,41 @@ func TestStorageMigrateMeasuresAWholeCopyAlone(t *testing.T) {
 			}
 		}
 	}
+}
+
+// A repo that the person leaves where it is takes its bytes out of the time left at once: the record says so before the
+// next repo's copy begins.
+func TestStorageMigrateRecordTellsTheTimeLeftWithoutASkippedRepo(t *testing.T) {
+	const mib = uint64(1024 * 1024)
+	test := newStorageClashTest(t)
+	photos := test.sourceRepo("photos", protocol.RepoKind_REPO_KIND_GENERAL, "photos", 80*mib)
+	test.sourceRepo("notes", protocol.RepoKind_REPO_KIND_GENERAL, "notes", 40*mib)
+	engine := test.engine()
+	settings := *engine.settings
+	settings.EstimateByteRate = int64(4 * mib)
+	engine.settings = &settings
+	test.propose(engine)
+	run := &storageMigrationRun{engine: engine, source: test.sourceClient, destination: test.destinationClient, migration: &SidecarMigration{
+		MigrationId: test.migrationId, State: SidecarMigrationRunning, Destination: &StorageStoreRef{Mode: StorageModeHosted}, Repos: test.repos,
+	}}
+	left := func(want time.Duration) {
+		t.Helper()
+		if held, err := test.engine().Get(test.migrationId); err != nil || held.Estimate != want {
+			t.Fatalf("the record says %+v, %v, want %s left", held, err, want)
+		}
+	}
+	if err := run.inventory(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := run.save(); err != nil {
+		t.Fatal(err)
+	}
+	left(31 * time.Second)
+	// the person's answer to the clash that the inventory's end asks about
+	clashId := NewId()
+	run.migration.Clashes = []*SidecarMigrationClash{{ClashId: &clashId, RepoId: photos.RepoId, Reason: SidecarMigrationClashName, Choice: SidecarMigrationSkip}}
+	if err := run.moveRepo(t.Context(), photos); err != nil || photos.Step != SidecarMigrationStepSkipped {
+		t.Fatalf("a repo that stays: %+v, %v", photos, err)
+	}
+	left(11 * time.Second)
 }

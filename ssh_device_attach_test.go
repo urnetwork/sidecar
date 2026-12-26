@@ -369,6 +369,14 @@ func TestSshDeviceSessionCommand(t *testing.T) {
 // it, so a change nobody meant for this link doesn't end it. A change that
 // never comes refuses, and so does one that takes the caller's key.
 func TestSshDeviceGrantFollowsConfig(t *testing.T) {
+	for _, linked := range []bool{false, true} {
+		testSshDeviceGrantFollowsConfig(t, linked)
+	}
+}
+
+// The check itself, or the one a link makes for each call where linked.
+func testSshDeviceGrantFollowsConfig(t *testing.T, linked bool) {
+	t.Helper()
 	synctest.Test(t, func(t *testing.T) {
 		world := newTestSshDevices(t)
 		net, host := world.net, world.server.local
@@ -379,7 +387,13 @@ func TestSshDeviceGrantFollowsConfig(t *testing.T) {
 			local: host, source: AclSidecarSubject(world.local.device), sourceKey: world.local.signer.PublicKey(),
 			target: host.device, targetKey: host.signer.PublicKey(),
 		}
-		if err := grant.verifyFollowed(t.Context()); err != nil {
+		check := grant.verifyFollowed
+		if linked {
+			link := &sshDeviceLink{}
+			authorize := link.sessionArgs(grant).Authorize
+			check = func(ctx context.Context) error { return authorize(ctx, link, grant.source.Id) }
+		}
+		if err := check(t.Context()); err != nil {
 			t.Fatal(err)
 		}
 		for _, change := range []struct {
@@ -399,7 +413,7 @@ func TestSshDeviceGrantFollowsConfig(t *testing.T) {
 			}
 			begun := time.Now()
 			done := make(chan error, 1)
-			go func() { done <- grant.verifyFollowed(t.Context()) }()
+			go func() { done <- check(t.Context()) }()
 			synctest.Wait()
 			select {
 			case err := <-done:

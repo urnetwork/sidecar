@@ -7,6 +7,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
+	"sync"
 	"testing"
 	"time"
 
@@ -102,6 +104,24 @@ func newTestSshLaunch(t *testing.T) *testSshLaunch {
 	t.Helper()
 	world := newTestSshDevices(t)
 	caller, target := world.local.device, world.desktop.sidecarId
+	return newTestSshLaunchOver(t, world, func(ctx context.Context, conn net.Conn, parent *harnessAgent) (*HarnessRemoteSession, error) {
+		origin := sshLaunchOrigin(ctx, target)
+		args, err := world.local.openDeviceChannel(ctx, conn, target, Id{}, world.sign, origin, false)
+		if err != nil {
+			return nil, err
+		}
+		if sshDeviceRunList(args.Link, origin) || !sshDeviceRunLaunch(args.Link, origin) {
+			t.Fatal("mixed admission")
+		}
+		args.Authorize = sshLaunchAuthorize(ctx, target, caller, args.Authorize)
+		return newHarnessRemoteEndpoint(ctx, args, HarnessRpcCaller, HarnessRpcModeManage)
+	})
+}
+
+// The same over world's devices, the parent's link to the target opened by open.
+func newTestSshLaunchOver(t *testing.T, world *testSshDevices, open func(ctx context.Context, conn net.Conn, parent *harnessAgent) (*HarnessRemoteSession, error)) *testSshLaunch {
+	t.Helper()
+	caller, target := world.local.device, world.desktop.sidecarId
 	cards := newTestAgentCardsWorld(t)
 	for _, id := range []Id{caller, target} {
 		cards.members[id] = cards.member
@@ -135,15 +155,7 @@ func newTestSshLaunch(t *testing.T) *testSshLaunch {
 	if origin == nil || sshLaunchOrigin(ctx, NewId()) != nil {
 		t.Fatal("unbound parent")
 	}
-	args, err := world.local.openDeviceChannel(ctx, conn, target, Id{}, world.sign, origin, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if sshDeviceRunList(args.Link, origin) || !sshDeviceRunLaunch(args.Link, origin) {
-		t.Fatal("mixed admission")
-	}
-	args.Authorize = sshLaunchAuthorize(ctx, target, caller, args.Authorize)
-	remote, err := newHarnessRemoteEndpoint(ctx, args, HarnessRpcCaller, HarnessRpcModeManage)
+	remote, err := open(ctx, conn, parent)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -250,8 +262,29 @@ func TestSshDeviceLaunchOneChild(t *testing.T) {
 // DUE-20, DESIGN 7.10. A parent takes its children's ends one by one, and the first taints its run. The link to
 // another device was signed for the run before that. It still brings the child's end, and starts nothing more.
 func TestSshDeviceLaunchFollowsATaintedParent(t *testing.T) {
-	launch := newTestSshLaunch(t)
-	response, err := launch.remote.call(launch.ctx, launch.command(t), HarnessRpcLaunchAgent)
+	newTestSshLaunch(t).followTaintedParent(t)
+}
+
+// The channel that a parent's launch opens on its own device holds its link to the same rule.
+func TestSshDeviceLaunchChannelFollowsATaintedParent(t *testing.T) {
+	world := newTestSshDevices(t)
+	core, _, _ := testPageHarnessClient(t, world)
+	// the channel asks of the scope only whether it stands
+	_, _, _, scope := newTestMemberTeamScope(t)
+	target := world.desktop.sidecarId
+	launch := newTestSshLaunchOver(t, world, func(ctx context.Context, conn net.Conn, parent *harnessAgent) (*HarnessRemoteSession, error) {
+		return core.launchChannel(ctx, parent, RemoteHarnessTarget{
+			Name: "device:" + target.String(), CallerId: world.local.device, NetworkId: world.net.networkId, DeviceId: target,
+			writer: target, scope: scope, scopeLock: new(sync.Mutex),
+		}, func(ctx context.Context, networkId Id, deviceId Id) (net.Conn, error) { return conn, nil }, nil)
+	})
+	launch.followTaintedParent(t)
+}
+
+// Launches a child, taints its parent and takes the child's answer; the link launches no other.
+func (self *testSshLaunch) followTaintedParent(t *testing.T) {
+	t.Helper()
+	response, err := self.remote.call(self.ctx, self.command(t), HarnessRpcLaunchAgent)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -259,19 +292,19 @@ func TestSshDeviceLaunchFollowsATaintedParent(t *testing.T) {
 	if !response.Success || json.Unmarshal(response.Data, &got) != nil || !got.valid() {
 		t.Fatal("registration did not arrive")
 	}
-	again := launch.command(t)
-	if err := launch.parent.run.Taint(launch.ctx, RunTaintUntrustedData); err != nil {
+	again := self.command(t)
+	if err := self.parent.run.Taint(self.ctx, RunTaintUntrustedData); err != nil {
 		t.Fatal(err)
 	}
-	if end := launch.end(t, &got); end.Text != "verified answer" {
+	if end := self.end(t, &got); end.Text != "verified answer" {
 		t.Fatalf("the child's end is %+v", end)
 	}
-	if _, err := launch.remote.call(launch.ctx, again, HarnessRpcLaunchAgent); !errors.Is(err, ErrHarnessRpcRefused) {
+	if _, err := self.remote.call(self.ctx, again, HarnessRpcLaunchAgent); !errors.Is(err, ErrHarnessRpcRefused) {
 		t.Fatalf("a second launch on the link: %v", err)
 	}
-	launch.remote.Close()
-	<-launch.done
-	if made := len(launch.right.router.made()); made != 1 {
+	self.remote.Close()
+	<-self.done
+	if made := len(self.right.router.made()); made != 1 {
 		t.Fatalf("the host made %d model calls", made)
 	}
 }

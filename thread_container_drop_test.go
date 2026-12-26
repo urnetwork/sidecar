@@ -905,6 +905,49 @@ func TestThreadContainerOriginIsTheListedRepository(t *testing.T) {
 	}
 }
 
+// The person's device opens the origin that an enclave's container named, by the network's id, though it lists that
+// repository by the network's label: where the enclave that holds the work writes it, and for no other device.
+func TestThreadContainerAccessOpensTheOriginItsHolderWrites(t *testing.T) {
+	net := newTestEnclaveAgentsNet(t)
+	repoId := net.grantedRepo("written", net.member, protocol.RepoGrantRole_REPO_GRANT_ROLE_WRITER)
+	_, runner := net.sponsorVaultRunner(true)
+	core := newTestRemoteHarnessCore(t, net, net.sponsorDevice)
+	core.settings = DefaultSidecarSettings()
+	clock := fixedClock{at: time.UnixMilli(net.log.State().SidecarRow(runner.sidecarId).GetAdmittedTimeMs())}
+	address := func(network string) string { return (&GitRemoteUrl{Network: network, RepoId: repoId}).String() }
+	listed := address("dana")
+	network := newHarnessTestNetwork()
+	network.identity = core.Identity()
+	network.repoKinds[repoId] = protocol.RepoKind_REPO_KIND_GENERAL
+	network.remotes = func(map[Id]protocol.RepoKind) map[Id]EvsRepoRemote {
+		return map[Id]EvsRepoRemote{repoId: {Url: listed}}
+	}
+	harness := &Harness{log: NewNoopLogger(), clock: clock, settings: DefaultHarnessSettings(), network: network}
+	client := &EvsClient{}
+	git := NewGitTool(harness, nil)
+	git.evsOf = func(context.Context, *HarnessCall, *GitRemoteUrl) (*EvsClient, error) { return client, nil }
+	harness.tools = newHarnessToolRegistry(harness, map[string]*HarnessToolSpec{
+		HarnessToolGit: {Name: HarnessToolGit, Profiles: []HarnessProfile{HarnessProfileLocal},
+			New: func(*Harness) (HarnessTool, error) { return git, nil }},
+	})
+	threads := &harnessThreads{harness: harness, store: newHarnessSidecarThreads(core, nil, clock)}
+	origin := address(net.networkId.String())
+	args, clientId, err := threads.containerAccess(t.Context(), runner.sidecarId, origin)
+	if err != nil || args == nil || args.Evs != client || clientId != core.Identity().ClientId {
+		t.Fatalf("the origin of the enclave's container opened as %+v for %s: %v", args, clientId, err)
+	}
+	// what its agents pushed is untrusted, which the merge carries on
+	if err := args.Taint(t.Context()); err != nil {
+		t.Error(err)
+	}
+	if args, _, err := threads.containerAccess(t.Context(), NewId(), origin); args != nil || !errors.Is(err, ErrSidecarApprovalAuthority) {
+		t.Errorf("a holder that is no enclave of the network's opened %+v: %v", args, err)
+	}
+	if args, _, err := threads.containerAccess(t.Context(), runner.sidecarId, address("mallory")); args != nil || !errors.Is(err, ErrSidecarApprovalAuthority) {
+		t.Errorf("another network's address opened %+v: %v", args, err)
+	}
+}
+
 // A Finish takes an origin only where the enclave itself may read and write it in EVS: what its sponsor is granted there and
 // no more, inside its own admission, and nothing once that is taken back.
 func TestThreadContainerHolderReachesWhatItsSponsorWrites(t *testing.T) {

@@ -345,7 +345,7 @@ func TestMailRemoteUnpairEndsAtOnce(t *testing.T) {
 // device that runs no mail marks none.
 func TestIslandPairingReceiverIsTheMailsPlace(t *testing.T) {
 	pair := newMailRemoteTestPair(t)
-	phone := &Sidecar{}
+	phone := &Sidecar{settings: DefaultSidecarSettings(), log: NewNoopLogger(), clock: RealClock{}}
 	if phone.islandPairingReceiver(t.Context(), pair.receiver.device) {
 		t.Fatal("a device that runs no mail names a receiver")
 	}
@@ -357,5 +357,10 @@ func TestIslandPairingReceiverIsTheMailsPlace(t *testing.T) {
 		if !phone.islandPairingReceiver(t.Context(), pair.receiver.device) || phone.islandPairingReceiver(t.Context(), pair.paired.device) {
 			t.Fatalf("the paired receiver is not marked as it alone (online: %t)", online)
 		}
+	}
+	// the list of paired devices reads it there
+	listed := &IslandPairing{PeerId: pair.receiver.device, State: IslandPairingPaired}
+	if phone.islandPairings().describe(t.Context(), listed); !listed.Receiver {
+		t.Fatal("the list of paired devices does not mark the mail's receiver")
 	}
 }

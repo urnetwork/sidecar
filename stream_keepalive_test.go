@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/urnetwork/connect"
+	connectprotocol "github.com/urnetwork/connect/protocol"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -222,6 +223,35 @@ func TestStreamSilenceWithoutAContractEndsWithANewOne(t *testing.T) {
 	}
 	opened.Close()
 	accepted.Close()
+}
+
+// What the dispatcher asks for the new contract is its own client, which has none to ask for with a peer that it never
+// sent to.
+func TestStreamSilenceAsksTheClientForItsNewContract(t *testing.T) {
+	fixture := newTestSubprotocol(t, nil)
+	peerId := connect.NewId()
+	if fixture.subprotocol.renewContract(peerId) {
+		t.Error("a new contract was asked for with a peer that nothing was sent to")
+	}
+	frame, err := connect.ToFrame(&connectprotocol.SimpleMessage{Content: "to a peer that is silent"}, connect.DefaultProtocolVersion)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// the message waits for a contract that nobody gives, and the client sends to the peer from then on
+	ctx, cancel := context.WithCancel(t.Context())
+	sent := make(chan struct{})
+	go func() {
+		defer close(sent)
+		fixture.client.SendWithTimeoutDetailed(frame, peerId, nil, -1, connect.Ctx(ctx))
+	}()
+	defer func() {
+		cancel()
+		fixture.client.Cancel()
+		<-sent
+	}()
+	awaitTestState(t, "an ask for a new contract with the peer that the client sends to", func() bool {
+		return fixture.subprotocol.renewContract(peerId)
+	})
 }
 
 // Its twin: a peer that answers each Ping keeps its streams past PeerSilenceTimeout and beyond, a Ping

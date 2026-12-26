@@ -111,6 +111,37 @@ func TestStreamWindowIsGivenAgainWhateverASiblingHolds(t *testing.T) {
 	}
 }
 
+// The same where the stream's window had grown first: its reader takes all of it at once beside a sibling that holds
+// every other byte, so neither twice that window nor that window again has its credit. The peer still gets the window
+// the stream started on.
+func TestStreamGrownWindowFallsBackToTheOneItStartedOn(t *testing.T) {
+	settings := testStreamSettings()
+	pair := newTestOpenStreamPair(t, settings)
+	credit := pair.acceptor.credit
+	for range 40 {
+		testStreamSend(t, pair.opener, pair.acceptor, testStreamBytes(8000))
+		testStreamDrain(t, pair.acceptor, pair.opener)
+	}
+	if pair.acceptor.window != settings.StreamMaxWindowByteCount {
+		t.Fatalf("the window grew to %d", pair.acceptor.window)
+	}
+	// the peer spends that window, and the reader takes it down to its half, which asks for no new one
+	spent, half := int(pair.acceptor.maxOffset-pair.acceptor.consumedOffset), int(settings.StreamMaxWindowByteCount/2)
+	testStreamSend(t, pair.opener, pair.acceptor, testStreamBytes(spent))
+	if frames, n, err := pair.acceptor.read(make([]byte, spent-half)); err != nil || n != spent-half || frames.window != nil {
+		t.Fatalf("read %d, window %v: %v", n, frames.window, err)
+	}
+	for credit.commit(1) {
+	}
+	frames, n, err := pair.acceptor.read(make([]byte, half))
+	if err != nil || n != half {
+		t.Fatalf("read %d of the rest: %v", n, err)
+	}
+	if frames.window == nil || frames.window.GetMaxOffset() != frames.window.GetConsumedOffset()+uint64(settings.StreamMinWindowByteCount) {
+		t.Fatalf("a peer that spent its window beside a sibling that holds the credit is given %+v", frames.window)
+	}
+}
+
 func TestStreamOpenerFailsLocallyWithoutCredit(t *testing.T) {
 	settings := testStreamSettings()
 	settings.StreamPeerCreditByteCount = settings.StreamMinWindowByteCount

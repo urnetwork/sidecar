@@ -125,7 +125,8 @@ func TestStorageMigrateSettingsSignThroughTheConfigWriter(t *testing.T) {
 	if err := running.signMergedSettings(t.Context(), policy, policy, nil); err != nil || len(ref.prepared) != 0 {
 		t.Fatalf("nothing to sign prepared %d heads: %v", len(ref.prepared), err)
 	}
-	if err := running.signMergedSettings(t.Context(), []byte("{ \"grants\": [] }"), []byte("{}"), nil); !errors.Is(err, errStorageMigrateSourcePending) ||
+	seam := &storageMigrationConfigSeam{sidecar: running}
+	if err := seam.SignConfig(t.Context(), nil, []byte("{ \"grants\": [] }"), []byte("{}"), nil); !errors.Is(err, errStorageMigrateSourcePending) ||
 		!errors.Is(err, ErrAclSaveStale) || errors.Is(err, ErrStorageMergeRefused) {
 		t.Fatalf("another writer's policy in between: %v", err)
 	}

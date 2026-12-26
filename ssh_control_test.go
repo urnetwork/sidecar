@@ -54,6 +54,24 @@ func newTestSshControl(t *testing.T) (*HarnessRemoteControl, *testSshControlRout
 	return control, route, &HarnessRemoteParams{Operation: "ssh_open", Body: raw}
 }
 
+// What the daemon's own method answers the terminal whose review control holds.
+func testSshControlDaemon(t *testing.T, control *HarnessRemoteControl, params *HarnessRemoteParams) (any, error) {
+	t.Helper()
+	networkId, done := NewId(), make(chan struct{})
+	control.core.networkId = &networkId
+	remote := newHarnessDaemonRemote(func(context.Context, *DaemonCall) bool { return true }, nil, nil)
+	asked := *params
+	asked.Network = "example"
+	data, err := json.Marshal(&asked)
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := &DaemonCall{Sidecar: control.core, Network: asked.Network, NetworkId: networkId, SessionDone: done, Confirmed: true,
+		Hello: &DaemonHello{PeerPid: 12}, Params: data}
+	remote.controls[harnessDaemonRemoteOwner{done: call.SessionDone, network: networkId, core: call.Sidecar, peer: 12}] = control
+	return remote.method().Handler(t.Context(), call)
+}
+
 // A second control, changed selection, impersonated user, expired
 // review and a replay all fail before the lone recipient is invoked.
 func TestSshControlRequiresCurrentConfirmation(t *testing.T) {
@@ -113,9 +131,11 @@ func TestSshControlNamesTheFailedProof(t *testing.T) {
 		if err == nil || reply != nil || !errors.Is(err, ErrSshCommandRefused) || route.test.backend.calls != 0 {
 			t.Fatalf("%s: opened %+v, %v", c.name, reply, err)
 		}
-		// what the daemon answers ur
-		if said := sshEnclaveRefusalOf(err, ErrHarnessRpcRefused).Error(); said != c.want {
-			t.Errorf("%s reads as %q, want %q", c.name, said, c.want)
+		// what the daemon answers ur, which another daemon's control of the same review asks
+		control, route, open = newTestSshControl(t)
+		c.spoil(route.test.caller)
+		if said, err := testSshControlDaemon(t, control, open); err == nil || said != nil || err.Error() != c.want {
+			t.Errorf("%s reads as %v, want %q", c.name, err, c.want)
 		}
 	}
 }

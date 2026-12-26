@@ -119,6 +119,62 @@ func TestTlsCertManagerRotationWaitsForACustomHostsOwnChain(t *testing.T) {
 	}
 }
 
+// One pass finds the custom host's chain on the new key, which promotes that key, and a second host's first chain, on the
+// key it replaces: an order a desktop had taken before the rotation. The dropped key takes no chain, or the state would
+// name a certificate the device cannot serve, and the second host's order goes on the key that is held.
+func TestTlsCertManagerPromotionDropsAChainForItsOldKeyInTheSamePass(t *testing.T) {
+	const second = "shop.customer.example"
+	fixture := newAttachedTlsCertFixture(t)
+	fixture.ensureIssued()
+	fixture.setCustomHosts(tlsCertTestCustom, second)
+	fixture.mustSync()
+	old, _, err := fixture.keys.TlsKeys()
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondOn := func(key *TlsDeviceKey) (rows []*TlsCertRecord) {
+		setSha256, err := TlsIdentifierSetHash([]string{second})
+		if err != nil {
+			t.Fatal(err)
+		}
+		fixture.api.stateLock.Lock()
+		defer fixture.api.stateLock.Unlock()
+		for _, row := range fixture.api.rows {
+			if [sha256.Size]byte(row.SpkiSha256) == key.SpkiSha256() && [sha256.Size]byte(row.IdentifierSetSha256) == setSha256 {
+				rows = append(rows, row)
+			}
+		}
+		return rows
+	}
+	fixture.api.issue(fixture.rowOn(old, true), tlsCertTestLifetime)
+	taken := secondOn(old)
+	if len(taken) != 1 {
+		t.Fatalf("%d orders for the second host on the old key", len(taken))
+	}
+	fixture.api.setState(taken[0].CertId, TlsCertStateCustomOrdering)
+	fixture.mustSync()
+
+	next := fixture.rotate(TlsKeyRotationRequest)
+	fixture.api.issue(fixture.rowOn(next, true), tlsCertTestLifetime)
+	fixture.api.issue(taken[0].CertId, tlsCertTestLifetime)
+	fixture.mustSync()
+	current, pending, err := fixture.keys.TlsKeys()
+	if err != nil || pending != nil || current.SpkiSha256() != next.SpkiSha256() {
+		t.Fatalf("the new key was not promoted by the custom host's chain: %v", err)
+	}
+	if network, custom := fixture.servedOn(next); !network || !custom {
+		t.Errorf("after the swap: network %t, custom host %t", network, custom)
+	}
+	for _, entry := range fixture.manager.state.Certs {
+		if entry.spkiSha256 != next.SpkiSha256() {
+			t.Errorf("a chain for %q stands on a key the device no longer has", entry.CustomHost)
+		}
+	}
+	if len(secondOn(next)) != 1 {
+		t.Errorf("%d orders for the second host on the new key, want 1", len(secondOn(next)))
+	}
+}
+
 // The wait has an end: KeyRotationCustomWait, or the network's own certificate on the old key coming to its end, whose
 // names must not go down for a custom host's. A host the device no longer serves holds nothing.
 func TestTlsCertManagerRotationWaitForACustomHostEnds(t *testing.T) {

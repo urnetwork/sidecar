@@ -14,7 +14,11 @@ import (
 	"crypto/ed25519"
 	"encoding/json"
 	"net/http"
+	"regexp"
+	"runtime"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -200,10 +204,13 @@ type testPlatformListenFixture struct {
 	dialerId  Id
 	listener  *SocketPlatformListener
 	ticketSeq int
+	// the service's answers so far
+	answered atomic.Int32
 }
 
-// The listener with its lease taken.
-func newTestPlatformListenFixture(t *testing.T) *testPlatformListenFixture {
+// The fixture with no listener yet, and what makes one: the service answers each registration with the next of
+// answers, and with the last from then on.
+func newTestPlatformListenArgs(t *testing.T, answers ...SocketRegistrationStatus) (*testPlatformListenFixture, *SocketPlatformListenerArgs) {
 	t.Helper()
 	fixture := &testPlatformListenFixture{
 		clock:    newTestArmedClock(),
@@ -218,9 +225,10 @@ func newTestPlatformListenFixture(t *testing.T) *testPlatformListenFixture {
 		}
 		statuses := make([]SocketRegistrationStatus, len(args.Registrations))
 		for i := range statuses {
-			statuses[i] = SocketRegistrationStatusOk
+			statuses[i] = answers[min(int(fixture.answered.Load()), len(answers)-1)]
 		}
 		urnetworkEdge := connect.Id(fixture.edge)
+		defer fixture.answered.Add(1)
 		answer, err := json.Marshal(&SocketRegistrationsResult{
 			Statuses:         statuses,
 			SetVersion:       args.SetVersion,
@@ -242,7 +250,7 @@ func newTestPlatformListenFixture(t *testing.T) *testPlatformListenFixture {
 		env.Role = SubprotocolRoleEdge
 		env.Store = nil
 	}).subprotocol
-	listener, err := NewSocketPlatformListener(t.Context(), &SocketPlatformListenerArgs{
+	return fixture, &SocketPlatformListenerArgs{
 		Name:          "ur/smtpedge",
 		UrnetworkEdge: fixture.edge,
 		Clients:       []*SocketEdgeClient{{ClientId: fixture.clientId, Subprotocol: subprotocol}},
@@ -254,7 +262,14 @@ func newTestPlatformListenFixture(t *testing.T) *testPlatformListenFixture {
 		MaxStreams: 4,
 		Clock:      fixture.clock,
 		Log:        NewNoopLogger(),
-	})
+	}
+}
+
+// The listener with its lease taken.
+func newTestPlatformListenFixture(t *testing.T) *testPlatformListenFixture {
+	t.Helper()
+	fixture, args := newTestPlatformListenArgs(t, SocketRegistrationStatusOk)
+	listener, err := NewSocketPlatformListener(t.Context(), args)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -308,12 +323,18 @@ type testPlatformListenClock struct {
 	Clock
 	once        sync.Once
 	onAfterFunc func()
+	// how many of the armed functions were stopped
+	stopped atomic.Int32
 }
 
 // Runs onAfterFunc before the first function, then arms it on the clock below.
 func (self *testPlatformListenClock) AfterFunc(timeout time.Duration, function func()) (stop func() bool) {
 	self.once.Do(self.onAfterFunc)
-	return self.Clock.AfterFunc(timeout, function)
+	stopBelow := self.Clock.AfterFunc(timeout, function)
+	return func() bool {
+		self.stopped.Add(1)
+		return stopBelow()
+	}
 }
 
 // An open in admission as its client's lease ends is answered retry, where the end's own reset came too early to see its
@@ -340,19 +361,99 @@ func TestSocketPlatformListenerRefusesAnOpenItsLeasesEndOvertakes(t *testing.T) 
 	}
 }
 
+// A lease the service ended before the listener's target was on its client's dispatcher leaves no target there: the end
+// found none to take off, and each open would be handed to a listener that listens no more.
+func TestSocketPlatformListenerLeavesNoTargetWhereItsLeaseEndedFirst(t *testing.T) {
+	fixture, args := newTestPlatformListenArgs(t, SocketRegistrationStatusOk, SocketRegistrationStatusRevoked)
+	subprotocol := args.Clients[0].Subprotocol
+	type answer struct {
+		listener *SocketPlatformListener
+		err      error
+	}
+	answered := make(chan answer, 1)
+	func() {
+		// the dispatcher takes no target until the end of the lease is through
+		subprotocol.streams.stateLock.Lock()
+		defer subprotocol.streams.stateLock.Unlock()
+		go func() {
+			listener, err := NewSocketPlatformListener(t.Context(), args)
+			answered <- answer{listener: listener, err: err}
+		}()
+		awaitTestParked(t, "the target with the dispatcher held", "sync.Mutex.Lock", "sidecar.(*Subprotocol).Listen", answered)
+		// the registrar at rest after its count-th answer, and no end of a lease under way
+		settled := func(count int32) func() bool {
+			return func() bool {
+				dump := make([]byte, 4*1024*1024)
+				stacks := string(dump[:runtime.Stack(dump, true)])
+				registrars := strings.Count(stacks, "sidecar.(*socketRegistrar).run(")
+				return count <= fixture.answered.Load() && len(testRegistrarIdle.FindAllString(stacks, -1)) == registrars && !testPlatformEnding.MatchString(stacks)
+			}
+		}
+		awaitTestState(t, "the lease", settled(1))
+		// past the next heartbeat, whatever its jitter
+		fixture.clock.advance(2 * DefaultSidecarSocketSettings().HeartbeatInterval)
+		awaitTestState(t, "the lease's end", settled(2))
+	}()
+	got := <-answered
+	if got.err != nil {
+		t.Fatal(got.err)
+	}
+	defer got.listener.Close()
+	client := got.listener.clients[0]
+	if ended := func() bool {
+		got.listener.stateLock.Lock()
+		defer got.listener.stateLock.Unlock()
+		return client.ended
+	}(); !ended {
+		t.Fatal("CONTROL FAILED: the lease did not end")
+	}
+	// a name's target is taken once, so another takes it where the listener left none
+	remove, err := subprotocol.Listen(args.Name, func(context.Context, *StreamIncoming) error { return nil })
+	if err != nil {
+		t.Fatalf("the target of a listener whose lease ended first is on the dispatcher still: %v", err)
+	}
+	remove()
+}
+
+// A registrar that handed on all its answers and waits for its next call, in a stack dump.
+var testRegistrarIdle = regexp.MustCompile(`\[select[^\]]*\]:\n[^\n]*sidecar\.\(\*socketRegistrar\)\.run\(`)
+
+// The end of a platform client's lease, under way or on a goroutine that has not run yet.
+var testPlatformEnding = regexp.MustCompile(`sidecar\.(\(\*socketPlatformClient\)\.end\(|NewSocketPlatformListener\.\S*gowrap)`)
+
 // A platform listener's close that empties the accept queue just before an admitted conn joins it leaves none behind:
 // the open is answered retry.
 func TestSocketPlatformListenerAnswersRetryToAnOpenACloseOvertakes(t *testing.T) {
 	fixture := newTestPlatformListenFixture(t)
 	request := fixture.request(t, fixture.clock.Now().Add(time.Hour))
 	// the grant's end is armed once the stream is in the count and before it joins the queue
-	fixture.listener.clock = &testPlatformListenClock{Clock: fixture.clock, onAfterFunc: func() { fixture.listener.Close() }}
+	clock := &testPlatformListenClock{Clock: fixture.clock, onAfterFunc: func() { fixture.listener.Close() }}
+	fixture.listener.clock = clock
 	_, listenerEnd := newSocketStreamPipe(1024)
 	if err := fixture.accept(request, func() socketStream { return listenerEnd }); testRejectCode(err) != protocol.StreamRejectCode_SR_RETRY {
 		t.Errorf("an open its listener's close overtook: %v", err)
 	}
 	if count, queued := fixture.listener.InflightCount(), len(fixture.listener.accepted); count != 0 || queued != 0 {
 		t.Errorf("%d in flight and %d to take on a closed listener", count, queued)
+	}
+}
+
+// A lease that ends once a stream is in the count and before the stream's grant's end is armed resets the stream, so
+// nothing is left to stop that end: the open that armed it does.
+func TestSocketPlatformListenerStopsTheGrantEndOfAStreamItsLeaseReset(t *testing.T) {
+	fixture := newTestPlatformListenFixture(t)
+	request := fixture.request(t, fixture.clock.Now().Add(time.Hour))
+	clock := &testPlatformListenClock{Clock: fixture.clock, onAfterFunc: func() { fixture.listener.clients[0].end() }}
+	fixture.listener.clock = clock
+	_, listenerEnd := newSocketStreamPipe(1024)
+	if err := fixture.accept(request, func() socketStream { return listenerEnd }); err != nil {
+		t.Fatal(err)
+	}
+	if count := fixture.listener.InflightCount(); count != 0 {
+		t.Fatalf("CONTROL FAILED: %d in flight once the lease ended", count)
+	}
+	if stopped := clock.stopped.Load(); stopped != 1 {
+		t.Errorf("the grant's end was stopped %d times for a stream that was reset before it was armed", stopped)
 	}
 }
 

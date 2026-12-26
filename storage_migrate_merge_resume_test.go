@@ -244,6 +244,25 @@ func TestStorageMigrateMergeFileBesideADirectory(t *testing.T) {
 	})
 }
 
+// The same in one repo that both sides went on with since their fork: the source's new file goes beside the directory
+// that the destination's people made of its name.
+func TestStorageMigrateReplayFileBesideADirectory(t *testing.T) {
+	test := newStorageSameIdTest(t, map[string]string{"a.txt": "at the fork"})
+	test.write(test.source, "trip", []byte("the phone's"))
+	test.write(test.destination, "trip/day.txt", []byte("the store's"))
+	test.destination.server.know("trip (Pixel)")
+	engine := test.engine()
+	test.propose(engine)
+	clash := storageClashTestClashOf(t, test.startClashed(engine), test.repos[0])
+	done, err := engine.ResolveClash(t.Context(), *clash.ClashId, string(SidecarMigrationMerge), SidecarActConfirmed)
+	if err != nil || done.State != SidecarMigrationDone {
+		t.Fatalf("the merge: %+v, %v", done, err)
+	}
+	storageResumeTestRequire(t, test.destination, map[string]string{
+		"a.txt": "at the fork", "trip/day.txt": "the store's", "trip (Pixel)": "the phone's",
+	})
+}
+
 // The other way round no file of the source's directory can go where the destination has a file. That refuses the merge
 // and asks again without it, the source in use as before. It ended as failed, and at each resume again, for good: a
 // source that takes no writes and a move that offers no other answer.

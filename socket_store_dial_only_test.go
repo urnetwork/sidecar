@@ -41,4 +41,14 @@ func TestSocketStoreDialOnlyRefusesEveryOtherSocket(t *testing.T) {
 			t.Errorf("store dial only %t: a store dial with no holder: %v", storeDialOnly, err)
 		}
 	}
+	// a share's dial is told from an unavailable one only on a component that is connected
+	fixture := newTestListenFixture(t)
+	fixture.generation.subprotocol, fixture.generation.sidecarApi = newTestSubprotocol(t, nil).subprotocol, &SidecarApi{}
+	connected := fixture.component
+	for _, storeDialOnly := range []bool{false, true} {
+		connected.storeDialOnly = storeDialOnly
+		if _, err := connected.dialShare(t.Context(), &SocketAddress{Name: "//"}, NewId()); err == nil || errors.Is(err, ErrSocketUnavailable) != storeDialOnly {
+			t.Errorf("store dial only %t: a share's dial: %v", storeDialOnly, err)
+		}
+	}
 }

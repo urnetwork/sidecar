@@ -6,6 +6,9 @@ import (
 	"context"
 	"errors"
 	"testing"
+
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // Repos of which one answers err to each read.
@@ -62,5 +65,31 @@ func TestTlsCustomKeyRepoHoldsAccountKeysAlone(t *testing.T) {
 		if row.fails != (err != nil) || row.fails && !errors.Is(err, row.err) || row.takes != (taken == repoId) || !row.takes && taken != (Id{}) {
 			t.Errorf("of a repo with %v that answers %v, %s was taken: %v", row.files, row.err, taken, err)
 		}
+	}
+}
+
+// The repo that `ur tls account` puts a new account's key into is read before it is taken: one that this device cannot
+// read is refused, as it may hold a connection, whose end would take the key along.
+func TestTlsCustomSecretRepoIsReadBeforeItIsTaken(t *testing.T) {
+	net := newTestConfigNet(t)
+	repoId := testConfigId("a secret repo of the member's")
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{Header: net.header(), RepoId: repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_SECRET})
+	config := &ConfigClient{args: &ConfigClientArgs{NetworkId: net.networkId}, cancel: func() {}}
+	config.configLog.Store(net.log)
+	core := newTestDeviceSealRepoStore(RealClock{}, config, net.owner.sidecarId).sidecar
+	core.networkId = &net.networkId
+	core.authorities.authority = &ConfigAuthority{client: config}
+	acl, err := net.log.State().Acl()
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine := NewAclEngine(net.owner.sidecarId, nil, nil, nil)
+	if err := engine.Install(acl, nil); err != nil {
+		t.Fatal(err)
+	}
+	core.ConfigFollower().aclEngine = engine
+	// no evs client runs, so no repo reads
+	if secret, err := core.TlsCustomSecretRepo(t.Context()); err == nil || secret != nil {
+		t.Fatalf("a repo that does not read was taken: %+v", secret)
 	}
 }

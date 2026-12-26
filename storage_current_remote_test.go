@@ -17,8 +17,11 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -1547,6 +1550,27 @@ func TestStorageCurrentRemoteHolderOfflineInEveryClient(t *testing.T) {
 		}
 	}
 
+	// a read with somebody at it that no copy here answers waits for the holder, and is itself what has it redialed in 1 s
+	holder.goAway()
+	storageCurrentRemoteTestCloseIdle(handle)
+	clock.advance(time.Hour)
+	clock.flushArmed()
+	requireOffline("away before a waiting read", clock.Now(), ErrStorageHolderOffline)
+	storageCurrentRemoteTestAwaitReachable(t, states, false)
+	clock.awaitArmed(t, 30*time.Second)
+	readErr := make(chan error, 1)
+	go func() {
+		_, err := repo.ReadHead(ctx, &EvsReadArgs{Path: "a.txt", Fresh: true}, &bytes.Buffer{})
+		readErr <- err
+	}()
+	clock.awaitArmed(t, time.Second)
+	holder.comeBack()
+	clock.advance(time.Second)
+	storageCurrentRemoteTestAwaitReachable(t, states, true)
+	if err := testAwait(t, readErr, "the waiting read"); err != nil {
+		t.Fatalf("the waiting read once the holder is back: %v", err)
+	}
+
 	// the person's retry redials at once
 	holder.goAway()
 	storageCurrentRemoteTestCloseIdle(handle)
@@ -2231,6 +2255,108 @@ func TestStorageCurrentRemoteOwnStoreCarriesItsHintsInProcess(t *testing.T) {
 	}
 }
 
+// own as the device of net that follows its log and uses the store holder keeps.
+func newStorageExportTestDevice(t *testing.T, net *testConfigNet, own testConfigDevice, holder *storageCurrentRemoteTestHolder) *Sidecar {
+	t.Helper()
+	instance := newInstanceOn(t, NewSidecarMemoryBackend(), newFakeKeyStore())
+	if err := instance.Unlock(nil); err != nil {
+		t.Fatal(err)
+	}
+	enrollTestNetwork(t, instance, net.networkId)
+	device := newTestStorageSidecar(t, instance, own.sidecarId)
+	device.networkId = &net.networkId
+	device.setIdentity(nil, &SidecarIdentity{NetworkId: net.networkId, SidecarId: own.sidecarId, IdentityPublicKey: own.publicKey()})
+	client := &ConfigClient{args: &ConfigClientArgs{NetworkId: net.networkId}}
+	client.configLog.Store(net.log)
+	device.configFollower.Store(&SidecarConfigFollower{client: client, state: NewMonitorValue(SidecarConfigFollowerStanding)})
+	device.setStorageRemoteDial(holder.remoteDial)
+	storageCurrentTestCloseRemotes(t, device)
+	device.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+	storageCurrentTestDesignate(device, holder.holderId, "nas")
+	if ref, err := device.CompleteStoreJoin(holder.genesis); err != nil || !storageCurrentTestIs(ref, StorageModeNetwork, &holder.holderId) {
+		t.Fatalf("the join: %+v, %v", ref, err)
+	}
+	return device
+}
+
+// A holder's evs that hands out its store's log alone: every page and object is of the one snapshot it took.
+type storageExportTestHolder struct {
+	objects *protocol.EvsStoreObjectsReply
+	bodies  map[string][]byte
+}
+
+// The store of net's network whose log has the first entryCount of its entries.
+func newStorageExportTestHolder(t *testing.T, net *testConfigNet, entryCount int) *storageExportTestHolder {
+	t.Helper()
+	cluster := newMemoryBlobCluster()
+	sequencer := NewConfigSequencer(cluster, &ConfigSequencerSettings{Clock: &identityTestClock{current: time.UnixMilli(net.timeMs)}}, nil)
+	run, err := verifyConfigAdoptRun(sequencer.settings.Verifier, net.signedGenesis, net.entries[:entryCount], maps.Clone(net.source.rows))
+	if err != nil {
+		t.Fatal(err)
+	}
+	run.descended = true
+	if err := sequencer.WriteRun(t.Context(), net.networkId, run); err != nil {
+		t.Fatal(err)
+	}
+	infos, more, err := cluster.List(t.Context(), "", "", 1000)
+	if err != nil || more {
+		t.Fatalf("the store's objects: more %t, %v", more, err)
+	}
+	holder := &storageExportTestHolder{objects: &protocol.EvsStoreObjectsReply{}, bodies: map[string][]byte{}}
+	for _, info := range infos {
+		object, err := cluster.Get(t.Context(), info.Key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(object.Body)
+		object.Body.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		digest := sha256.Sum256(body)
+		holder.bodies[info.Key] = body
+		holder.objects.Objects = append(holder.objects.Objects, &protocol.EvsListedObject{Key: info.Key, ByteCount: uint64(len(body)), Sha256: digest[:]})
+	}
+	return holder
+}
+
+func (self *storageExportTestHolder) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
+	if key, ok := strings.CutPrefix(request.URL.Path, "/evs/v1/store/object/"); ok {
+		writer.Write(self.bodies[key])
+		return
+	}
+	body, err := proto.Marshal(self.objects)
+	if err != nil {
+		http.Error(writer, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	id := evsTestId("the snapshot")
+	writer.Header().Set("Content-Type", "application/x-protobuf")
+	writer.Header().Set(EvsStoreSnapshotHeader, hex.EncodeToString(id[:]))
+	writer.Header().Set(EvsStoreSnapshotTimeHeader, "1")
+	writer.Write(body)
+}
+
+// The store another device holds is exported only where its log holds all this device has verified of it: a holder set
+// back behind this device hands out a store that is no export of the network's.
+func TestStorageExportRefusesAHolderBehindThisDevice(t *testing.T) {
+	net := newStorageJoinTestNet(t, "network of an exported store", "owner")
+	net.consentedMember("member")
+	for entryCount, want := range map[int]error{len(net.entries): nil, len(net.entries) - 1: ErrStorageExportInvalid} {
+		holder := newStorageCurrentRemoteTestHolder(t, newStorageExportTestHolder(t, net, entryCount))
+		snapshot, err := newStorageExportTestDevice(t, net, net.owner, holder).remoteExportSnapshot(t.Context())
+		if !errors.Is(err, want) || (snapshot == nil) != (want != nil) {
+			t.Fatalf("a holder with %d entries of %d: %+v, %v", entryCount, len(net.entries), snapshot, err)
+		}
+		if snapshot != nil {
+			if !proto.Equal(snapshot.Tip(), net.log.State().Pin()) {
+				t.Errorf("the export ends at %v, not at %v", snapshot.Tip(), net.log.State().Pin())
+			}
+			snapshot.Release()
+		}
+	}
+}
+
 // §11.12's store row: the store another device holds is asked for whole by an Owner's consented device alone, for one
 // snapshot of it, and a member's device refuses itself before it asks; neither writes to the folder.
 func TestStorageExportAsksTheHolderForAnOwnerAlone(t *testing.T) {
@@ -2251,24 +2377,7 @@ func TestStorageExportAsksTheHolderForAnOwnerAlone(t *testing.T) {
 		{name: "a member's", device: member, want: ErrStorageExportOwner},
 	} {
 		holder := newStorageCurrentRemoteTestHolder(t, &storageCurrentTestAnswer{status: http.StatusNotFound, body: body})
-		instance := newInstanceOn(t, NewSidecarMemoryBackend(), newFakeKeyStore())
-		if err := instance.Unlock(nil); err != nil {
-			t.Fatal(err)
-		}
-		enrollTestNetwork(t, instance, net.networkId)
-		device := newTestStorageSidecar(t, instance, c.device.sidecarId)
-		device.networkId = &net.networkId
-		device.setIdentity(nil, &SidecarIdentity{NetworkId: net.networkId, SidecarId: c.device.sidecarId, IdentityPublicKey: c.device.publicKey()})
-		client := &ConfigClient{args: &ConfigClientArgs{NetworkId: net.networkId}}
-		client.configLog.Store(net.log)
-		device.configFollower.Store(&SidecarConfigFollower{client: client, state: NewMonitorValue(SidecarConfigFollowerStanding)})
-		device.setStorageRemoteDial(holder.remoteDial)
-		storageCurrentTestCloseRemotes(t, device)
-		device.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
-		storageCurrentTestDesignate(device, holder.holderId, "nas")
-		if ref, err := device.CompleteStoreJoin(holder.genesis); err != nil || !storageCurrentTestIs(ref, StorageModeNetwork, &holder.holderId) {
-			t.Fatalf("%s: the join: %+v, %v", c.name, ref, err)
-		}
+		device := newStorageExportTestDevice(t, net, c.device, holder)
 		root := t.TempDir()
 		folder, err := NewStorageDirFolder(root)
 		if err != nil {

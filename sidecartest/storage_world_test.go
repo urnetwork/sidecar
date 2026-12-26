@@ -158,6 +158,8 @@ type migrateWorld struct {
 	// FI-33's oracle: the source's segments when the first engine was made, and the repos verified since
 	held     map[string][sha256.Size]byte
 	verified map[sidecar.Id]bool
+	// what a test sets on an engine's args, nil for nothing
+	configure func(args *sidecar.StorageMigrationEngineArgs)
 }
 
 // The merge world's authenticated GKM seam, with a destination holder waiting for its reader key.
@@ -447,7 +449,7 @@ func (self *migrateWorld) engine(barrier func(sidecar.StorageMigrateBarrier, sid
 	}
 	sourceClient := self.migrateClient("w", self.source, NewFakeStore().Root())
 	destinationClient := self.migrateClient("w", self.destination, NewFakeStore().Root())
-	engine, err := sidecar.NewStorageMigrationEngine(&sidecar.StorageMigrationEngineArgs{
+	args := &sidecar.StorageMigrationEngineArgs{
 		Store: self.records,
 		Client: func(ctx context.Context, ref sidecar.StorageStoreRef) (*sidecar.EvsClient, error) {
 			if ref.Mode == sidecar.StorageModeHosted {
@@ -486,7 +488,11 @@ func (self *migrateWorld) engine(barrier func(sidecar.StorageMigrateBarrier, sid
 			}, nil
 		},
 		Barrier: checked,
-	})
+	}
+	if self.configure != nil {
+		self.configure(args)
+	}
+	engine, err := sidecar.NewStorageMigrationEngine(args)
 	if err != nil {
 		self.t.Fatal(err)
 	}
@@ -611,6 +617,79 @@ func TestStorageMigrateMovesAHostedRepoToAnIsland(t *testing.T) {
 	// after the cut-over, the source takes no push: 409 MOVED
 	if _, err := world.writer.write("ledger/late", []byte("too late")); err == nil {
 		t.Fatal("the moved source took a push")
+	}
+}
+
+// The time left that a person reads is the record's: the set rate's from the inventory on, and once a repo's copy is
+// whole the one that this copy measured, over the repo that is still to copy.
+func TestStorageMigrateRecordTellsTheTimeLeftItsCopyMeasured(t *testing.T) {
+	const mib = int64(1024 * 1024)
+	world := newMigrateWorld(t)
+	at := time.Unix(1_800_000_000, 0)
+	world.configure = func(args *sidecar.StorageMigrationEngineArgs) {
+		settings := *sidecar.DefaultSidecarStorageSettings().Migrate
+		settings.EstimateByteRate, settings.EstimateSetTime = mib, 10*time.Second
+		args.Settings, args.Clock = &settings, func() time.Time { return at }
+	}
+	var engine *sidecar.StorageMigrationEngine
+	stop := sidecar.StorageMigrateBarrierInventory
+	left := time.Duration(0)
+	barrier := func(barrier sidecar.StorageMigrateBarrier, migrationId sidecar.Id, repoId sidecar.Id) error {
+		if barrier == sidecar.StorageMigrateBarrierCopy {
+			at = at.Add(30 * time.Second)
+		}
+		if barrier != stop {
+			return nil
+		}
+		migration, err := engine.Get(migrationId)
+		if err != nil {
+			return err
+		}
+		left = migration.Estimate
+		return sidecar.StorageMigrateKill(barrier)
+	}
+	engine = world.engine(barrier)
+	world.propose(engine)
+	if _, err := engine.Start(world.ctx, world.migrationId, world.holderId, sidecar.SidecarActConfirmed); err == nil || !strings.Contains(err.Error(), string(stop)) {
+		t.Fatalf("the kill after the inventory: %v", err)
+	}
+	// a few KiB at 1 MiB/s
+	if left != time.Second {
+		t.Errorf("%s left after the inventory", left)
+	}
+
+	// a second repo in the record, counted before and its copy yet to come
+	migration, err := engine.Get(world.migrationId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	migration.Detected = true
+	migration.Repos = append(migration.Repos, &sidecar.SidecarMigrationRepo{
+		RepoId: sidecar.NewId(), Admin: true, Step: sidecar.SidecarMigrationStepPlaced, ByteCount: 40 * mib,
+	})
+	record, err := json.Marshal(migration)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer, err := world.records.Create("migrate/" + world.migrationId.String() + ".json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writer.Write(record); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Commit(); err != nil {
+		t.Fatal(err)
+	}
+
+	stop, left = sidecar.StorageMigrateBarrierFinal, 0
+	engine = world.engine(barrier)
+	if _, err := engine.Resume(world.ctx, world.migrationId, sidecar.SidecarActConfirmed); err == nil || !strings.Contains(err.Error(), string(stop)) {
+		t.Fatalf("the kill after the first repo's copy: %v", err)
+	}
+	// 40 MiB at a few KiB in 30 s with the set rate's 10 s beside them: a quarter of it
+	if left < 150*time.Second || 161*time.Second < left {
+		t.Errorf("%s left once a copy measured a quarter of the set rate", left)
 	}
 }
 

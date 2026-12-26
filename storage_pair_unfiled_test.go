@@ -263,6 +263,11 @@ func TestStoragePairTakesTheUnpairingOfAPairingItNeverRecorded(t *testing.T) {
 		if answer := a.engine.serve(ctx, peer, unpair); answer.Refusal != IslandPairingRefusalRefused {
 			t.Fatalf("%s: an unpairing of a pairing that waits answered %+v", refusal, answer)
 		}
+		// nor does the peer take this island's word meanwhile: its own unpairing, on its way here, ends both sides
+		unfiled := &IslandPairingRequest{Form: IslandPairingFormUnfiled}
+		if answer := b.engine.serve(ctx, &islandPairingPeer{sidecarId: a.sidecarId, clientId: a.clientId, identityPublicKey: a.key.PublicKey()}, unfiled); answer.Refusal != IslandPairingRefusalFailed {
+			t.Fatalf("%s: a peer that unpairs this device answered its word %+v", refusal, answer)
+		}
 		islandPairTestDrop(t, a, b)
 		world.clock.awaitTimers(t, 2, 30*time.Second)
 		// both windows close
@@ -298,21 +303,34 @@ func TestStoragePairWaitsForItsConfigToTellAndToHear(t *testing.T) {
 	islandPairTestWaiting(t, a, b)
 	read := map[Id]*atomic.Bool{a.sidecarId: {}, b.sidecarId: {}}
 	for _, island := range []*islandPairTestIsland{a, b} {
-		admission, configRead := island.engine.deps.admission, read[island.sidecarId].Load
-		island.engine.deps.configRead = configRead
-		island.engine.deps.admission = func(peerId Id) islandPairingAdmission {
-			if !configRead() {
-				return islandPairingAdmission{}
+		island.onDeps = func(deps *islandPairingDeps) {
+			admission, configRead := deps.admission, read[island.sidecarId].Load
+			deps.configRead = configRead
+			deps.admission = func(peerId Id) islandPairingAdmission {
+				if !configRead() {
+					return islandPairingAdmission{}
+				}
+				return admission(peerId)
 			}
-			return admission(peerId)
 		}
+		island.onDeps(&island.engine.deps)
 	}
 	peer := &islandPairingPeer{sidecarId: a.sidecarId, clientId: a.clientId, identityPublicKey: a.key.PublicKey()}
-	if answer := b.engine.serve(context.Background(), peer, &IslandPairingRequest{Form: IslandPairingFormUnfiled}); answer.Refusal != IslandPairingRefusalFailed {
-		t.Fatalf("a peer whose config is not read answered %+v", answer)
+	for _, restarted := range []bool{false, true} {
+		if restarted {
+			// it holds nothing of the pairing then
+			b.start()
+		}
+		if answer := b.engine.serve(context.Background(), peer, &IslandPairingRequest{Form: IslandPairingFormUnfiled}); answer.Refusal != IslandPairingRefusalFailed {
+			t.Fatalf("restarted %t: a peer whose config is not read answered %+v", restarted, answer)
+		}
 	}
 	read[b.sidecarId].Store(true)
 	islandPairTestDrop(t, a, b)
+	unpairing := &islandPairingPeer{sidecarId: b.sidecarId, clientId: b.clientId, identityPublicKey: b.key.PublicKey()}
+	if answer := a.engine.serve(context.Background(), unpairing, &IslandPairingRequest{Form: IslandPairingFormUnpair, Revoke: b.signUnpaired(a.sidecarId)}); answer.State == IslandPairingAnswerUnpaired {
+		t.Fatalf("a device whose config is not read took an unpairing for that of a pairing it never recorded: %+v", answer)
+	}
 	world.clock.awaitTimers(t, 1, 30*time.Second)
 	if b.engine.peerRefused(a.sidecarId) {
 		t.Fatal("a device whose config is not read told the peer that it admits nobody")

@@ -282,3 +282,64 @@ func TestSshExecRunMoves(t *testing.T) {
 		}
 	}
 }
+
+// The same over the whole check a command that runs is held to: its person's submitted value is half used by then, so what
+// the run reads beside it doesn't end it.
+func TestSshExecSubmittedCommandOutlivesWhatItsRunReads(t *testing.T) {
+	core, _, _ := newTestSshCommandCore(t)
+	route, err := core.sshCommandRouteNow(t.Context(), "studio", "agent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err := route.reach(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// the person acknowledged what the enclave's provider is told
+	disclosures, id := newTestDisclosureAckWorld(t), "enclave:"+view.enclave.Provider
+	policy := disclosures.source.policy
+	told := *policy.Disclosure("enclave:hippius")
+	told.Id = id
+	policy.Providers = append(policy.Providers, &ComputePolicyProvider{Id: view.enclave.Provider, Label: ComputeLabelAp})
+	policy.Disclosures = append(policy.Disclosures, &told)
+	disclosure, err := disclosures.registry.Disclosure(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := disclosures.acks.Ack(t.Context(), testDisclosureConfirmed(id, disclosure.Version())); err != nil {
+		t.Fatal(err)
+	}
+	components := core.compute.Load().(*sidecarComputeComponents)
+	components.entries = append(components.entries, testAreasEntry(computeDisclosureComponentName, &computeDisclosureComponent{
+		registry: disclosures.registry, acks: disclosures.acks, check: disclosures.check,
+	}))
+
+	runs, err := core.Runs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	runId := NewId()
+	if err := runs.Create(t.Context(), &RunFile{RunId: runId}); err != nil {
+		t.Fatal(err)
+	}
+	tools, err := core.EnclaveTools(t.Context(), runId, NewId(), func(context.Context) bool { return true },
+		func(context.Context, RunTaintReason) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := &SshExecTool{
+		tools: tools, route: route, reach: view, run: tools.current(t.Context()), disclosure: disclosure.Version(), submitted: true,
+		op: sshOperation{operation: "exec", user: "agent", exec: sshExecFields{Command: "synthetic command"}, egress: view.mode, dials: view.dials},
+	}
+	cmd.begun.Store(true)
+	if !cmd.current(t.Context()) {
+		t.Fatal("CONTROL FAILED: a command whose run read nothing doesn't stand")
+	}
+	if err := runs.Taint(t.Context(), runId, RunTaintUntrustedData); err != nil {
+		t.Fatal(err)
+	}
+	if !cmd.current(t.Context()) {
+		t.Fatal("a submitted command that started ended for what its run read since")
+	}
+}

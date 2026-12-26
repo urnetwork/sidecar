@@ -24,3 +24,9 @@ func (self *StorageMigrateKeys) TestPlan(migrationId Id, repoId Id) (deliverCoun
 	}
 	return len(record.Deliver), GkmCause(record.Cause) == GkmCauseRemove, nil
 }
+
+// The recovery wrap of memberId's that a carry of migrationId makes, or owes.
+func (self *verifiedStorageMigrateGkmKeys) TestRecoveryWrap(ctx context.Context, migrationId Id, repoId Id, memberId Id) error {
+	_, err := self.recoveryWrap(ctx, migrationId, repoId, memberId.Bytes(), "")
+	return err
+}

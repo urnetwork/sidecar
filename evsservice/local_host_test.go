@@ -16,6 +16,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/urnetwork/connect"
+
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/gkmservice"
 	"github.com/urnetwork/sidecar/protocol"
@@ -346,6 +348,16 @@ func TestLocalEvsRunsTheTurnOnPassAsItsPurgeTurnsOn(t *testing.T) {
 // request view is not (storage_clock.go).
 func TestHeldStoreTakesAPushWhileItsDeletionClockIsUnsure(t *testing.T) {
 	fixture := newPushFixture(t, nil)
+	installFixtureUnsureDeletionClock(t, fixture)
+	plan := fixture.plan()
+	fixture.create(plan, "a")
+	fixture.requireCommitted(fixture.push(plan), 1)
+}
+
+// Switches a push fixture to a holder's engine on such a device: its deletions' clock check is unsure from here on, and
+// its requests' is not.
+func installFixtureUnsureDeletionClock(t *testing.T, fixture *pushFixture) {
+	t.Helper()
 	host := fixture.host.ServiceHost()
 	host.RequestClockCheck = sidecartest.NewFakeClockCheck(sidecartest.DefaultFakeClockCheckSettings())
 	before := fixture.engine
@@ -357,9 +369,69 @@ func TestHeldStoreTakesAPushWhileItsDeletionClockIsUnsure(t *testing.T) {
 	}
 	t.Cleanup(fixture.engine.Close)
 	fixture.host.ClockCheck.SetUnknown()
+}
+
+// The heads of that device drop the refusals that lapsed as any store's do: beside a full record of them its next refusal
+// finds room and is recorded. Kept for good, they would leave every later refusal unrecorded and answered as a fault.
+func TestHeldStoreDropsLapsedRefusalsWhileItsDeletionClockIsUnsure(t *testing.T) {
+	fixture := newPushFixture(t, nil)
+	installFixtureUnsureDeletionClock(t, fixture)
+	untilMs := fixture.clock.Now().Add(5 * time.Minute).UnixMilli()
+	records := []*sidecar.EvsRefusal{}
+	for len(records) < sidecar.EvsHeadMaxRefusalCount {
+		record, err := sidecar.NewEvsRefusal(sidecar.NewId(), [32]byte{}, protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_PAYMENT, untilMs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		records = append(records, record)
+	}
+	refused, err := sidecar.EncodeEvsRefusals(records)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.engine.heads.Commit(fixture.paidContext(), fixture.cluster, fixture.check.repoId, fixture.check.refId,
+		&EvsStoredHead{}, &protocol.EvsHead{Fence: 1, Refused: refused}); err != nil {
+		t.Fatal(err)
+	}
+	fixture.clock.Advance(11 * time.Minute)
+	fixture.check.quota.atLimit(connect.Id(fixture.check.networkId))
+	plan := fixture.plan()
+	fixture.create(plan, "a")
+	requireRefusal(t, fixture.push(plan), http.StatusPaymentRequired, protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_PAYMENT)
+	if records, err = sidecar.DecodeEvsRefusals(fixture.head().Head.GetRefused()); err != nil || len(records) != 1 || !records[0].RecordsPush(plan.PushId) {
+		t.Errorf("%d refusal records stand, want the newest alone: %v", len(records), err)
+	}
+}
+
+// Its folds write over a removed path's marker once the collection window that covered it has passed. Put off for as long
+// as the deletions' clock is unsure, no later version of the ref would ever reach its index.
+func TestHeldStoreFoldsOverAMarkerWhileItsDeletionClockIsUnsure(t *testing.T) {
+	fixture := newPushFixture(t, nil)
+	installFixtureUnsureDeletionClock(t, fixture)
 	plan := fixture.plan()
 	fixture.create(plan, "a")
 	fixture.requireCommitted(fixture.push(plan), 1)
+	plan = fixture.plan()
+	plan.Changes = append(plan.Changes, fixture.check.change(plan, checkTestPath("a"), 1, 0))
+	fixture.requireCommitted(fixture.push(plan), 2)
+	fixture.awaitStepEights()
+	fixture.foldRef()
+	if marker := fixture.entryAt(1, "a").Entry.GetMarker(); marker == nil {
+		t.Fatal("the removed path has no marker")
+	}
+	until := fixture.clock.Now().Add(30 * time.Second)
+	fixture.rewriteHeadOf(fixture.check.refId, func(head *protocol.EvsHead) {
+		head.Collect = &protocol.EvsCollect{Through: 2, UntilMs: until.UnixMilli()}
+	})
+	fixture.clock.AdvanceTo(until.Add(fixture.settings.FoldCollectMargin))
+	plan = fixture.plan()
+	plan.Changes = append(plan.Changes, fixture.check.change(plan, checkTestPath("a"), 0, ExpectedEntryVersion(0, 2, 2)))
+	fixture.requireCommitted(fixture.push(plan), 3)
+	fixture.awaitStepEights()
+	fixture.foldRef()
+	if entry := fixture.entryAt(1, "a").Entry; entry.GetMarker() != nil || len(entry.GetVersions()) != 1 {
+		t.Errorf("after the window the path created again reads %v", entry)
+	}
 }
 
 func TestLocalEvsReceiptKeysRotateWithOverlap(t *testing.T) {

@@ -6,8 +6,13 @@
 package sidecar
 
 import (
+	"context"
+	"errors"
+	"net"
 	"testing"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // A device probe stops after verifying the signed origin. Neither a
@@ -147,6 +152,43 @@ func TestSshDeviceProbeHearsAnOpenedLink(t *testing.T) {
 	probes.opened(target, nil, now, interval)
 	if len(probes.entries) != 1 {
 		t.Fatalf("%d devices are held", len(probes.entries))
+	}
+}
+
+// DUE-17. The installed roster hears of each link its host opens: the desktop refused the list's probe, the person opens
+// its harness all the same, and the next list, which asks nobody, says that the desktop answers.
+func TestSshDeviceRosterHearsTheLinkItsHostOpened(t *testing.T) {
+	core, world := testRemoteHarnessController(t)
+	core.settings = DefaultSidecarSettings()
+	desktop := world.admitRemoteHarnessDevice("desktop")
+	world.registerRemoteHarnessKey(desktop, "desktop", bridge.KeyPurpose_KEY_PURPOSE_SSH)
+	detach, err := core.InstallDeviceSshRoster(func(context.Context, Id, Id) (net.Conn, error) {
+		return nil, errors.New("the desktop does not listen yet")
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer detach()
+	_, targets, host, err := core.remoteHarnessList(t.Context(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := targets["device:"+desktop.sidecarId.String()]
+	passive := context.WithValue(t.Context(), harnessPagePassiveRoster{}, true)
+	if seen, err := host.Observe(passive, target); err != nil || seen == nil || seen.Answered {
+		t.Fatalf("after a refused probe the desktop reads as %+v, %v", seen, err)
+	}
+	link, far := NewHarnessAttachPipe(&HarnessAttachHeader{}, nil)
+	defer far.Close()
+	host.Manage = func(context.Context, RemoteHarnessTarget) (*HarnessRemoteSessionArgs, error) {
+		return &HarnessRemoteSessionArgs{Link: link}, nil
+	}
+	if session, err := core.openRemoteHarnessTarget(t.Context(), host, target, Id{}); err == nil {
+		session.Close()
+		t.Fatal("a link that authorizes nobody became a session")
+	}
+	if seen, err := host.Observe(passive, target); err != nil || seen == nil || !seen.Answered {
+		t.Fatalf("after its link opened the desktop reads as %+v, %v", seen, err)
 	}
 }
 

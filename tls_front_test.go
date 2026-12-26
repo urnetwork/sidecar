@@ -1321,9 +1321,16 @@ func TestTlsFrontEndsWithItsListener(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	publish := &tlsPublish{endpoint: &sidecarTlsPublishEndpoint{front: fixture.front}}
+	if publish.isOver() {
+		t.Fatal("a publish is over while its front serves")
+	}
 	fixture.listener.Close()
 	if _, err := conn.Read(make([]byte, 1)); err == nil {
 		t.Fatal("a connection outlived its listener")
+	}
+	if !publish.isOver() {
+		t.Fatal("a publish outlived the front that closed with its listener")
 	}
 }
 
