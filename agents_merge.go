@@ -37,6 +37,8 @@
 //	          at a time, the threads in the order of each one's newest message in the source, so a reader that
 //	          orders threads by their newest push, as the person's inbox does, reads them as the source's did; a
 //	          thread's messages are ordered by their seq, never their push, and every other file goes in path order
+//	resume    a file that an earlier run of the move wrote is not written again, whatever the destination's people did
+//	          with it since; an agent whose card they removed stays removed, with its status and summary
 //	behind    a file no reader takes stays with the source, whose keep both or export carries it: a card, status or
 //	          summary none of whose versions its readers take, a status or summary of a card that is not carried, a
 //	          message withheld, unreadable or refused, anything else under inbox/, and the search index (.ur-index/),
@@ -411,6 +413,16 @@ func (self *agentsMergeRun) run(ctx context.Context) (*StorageMergeResult, error
 				return nil, err
 			}
 			if !landed {
+				removed, err := self.brought(ctx, agent.card, nil)
+				if err != nil {
+					return nil, err
+				}
+				if removed {
+					// an agent that an earlier run brought and the destination's people removed since: it stays removed,
+					// with its status and its summary
+					count(false)
+					continue
+				}
 				if err := self.checkDestinationCard(ctx, agent); err != nil {
 					return nil, err
 				}
@@ -968,24 +980,44 @@ func (self *agentsMergeRun) other(ctx context.Context, filePath string) (*bool, 
 		path: filePath, versioning: EvsVersioningKeepSetting,
 		tainted:    !self.ownClean(version.SignerSidecarId, provenance),
 		limitedUse: provenance != nil && provenance.LimitedUse,
-	}, &agentsMergeContent{blob: blob, mode: info.Mode})
+	}, &agentsMergeContent{blob: blob, mode: info.Mode, oid: info.GitOid})
 	if err != nil {
 		return nil, err
 	}
 	return &landed, nil
 }
 
-// A copy's content where its bytes are no slice: a Blob, and its git mode.
+// A copy's content where its bytes are no slice: a Blob, its git mode and its blob's oid.
 type agentsMergeContent struct {
 	blob BlobSource
 	mode uint32
+	oid  EvsGitOid
+}
+
+// Whether an earlier run of this merge wrote file, as write is given it, into the destination (storageMergeLanded).
+func (self *agentsMergeRun) brought(ctx context.Context, file *agentsMergeCopy, content *agentsMergeContent) (bool, error) {
+	if self.merge == nil || self.merge.BeganMillis == 0 {
+		return false, nil
+	}
+	if content != nil {
+		return storageMergeLanded(ctx, self.merge, EvsMainRefName, file.path, &EvsFileInfo{GitOid: content.oid, Mode: content.mode})
+	}
+	data, err := self.copyBytes(ctx, file)
+	if err != nil {
+		return false, err
+	}
+	return storageMergeLandedBytes(ctx, self.merge, EvsMainRefName, file.path, data)
 }
 
 // Writes file create-only as this device's push, content in place of its bytes where given: true where it landed,
-// false where the destination holds the path, whose content stays. A push refused only because the vault's other writers
+// false where the destination holds the path, whose content stays, and where an earlier run of the merge wrote it, which
+// the destination's people may have deleted since. A push refused only because the vault's other writers
 // moved the index or a directory above the path says nothing of the path: the copy starts over, and one that stays
 // overtaken is the merge's error, which a later try takes up, never a file taken for held.
 func (self *agentsMergeRun) write(ctx context.Context, file *agentsMergeCopy, content *agentsMergeContent) (bool, error) {
+	if brought, err := self.brought(ctx, file, content); err != nil || brought {
+		return false, err
+	}
 	absent := uint64(0)
 	write := &EvsPathWrite{Path: file.path, IfVersion: &absent, Options: &EvsWriteOptions{Versioning: file.versioning}}
 	if content != nil {
