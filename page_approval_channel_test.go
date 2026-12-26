@@ -291,7 +291,7 @@ func TestDenyOnThePageRefusesAWaitingDevice(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer channel.Close()
-	request := &SidecarAdmissionRequest{SidecarId: NewId(), MemberId: world.memberId, IdentityPublicKey: bytes.Repeat([]byte{7}, bridge.SigningPublicKeySize)}
+	request := &SidecarAdmissionRequest{SidecarId: NewId(), MemberId: world.device.memberId, IdentityPublicKey: bytes.Repeat([]byte{7}, bridge.SigningPublicKeySize)}
 	served := world.sidecar.sidecarApi.Transport()
 	deny := func(answer string) (*scriptedApiTransport, error) {
 		t.Helper()
