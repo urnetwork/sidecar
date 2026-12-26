@@ -21021,7 +21021,16 @@ webauthn-es256 (COSE -7)  FIDO2 keys and Windows Hello through the platform WebA
                           its current signer's certificate, which for a rotated key depends on the Android
                           version, so those of before and after a rotation are both listed. The app reads
                           this table through the sdk and keeps none of its own. Exact match, no subdomain or
-                          wildcard; tests use fixture origins in testdata/
+                          wildcard, and refused where the client data says that a page of another origin was above
+                          the one that asked (crossOrigin or a topOrigin); tests use fixture origins in testdata/
+  the key origin          https://sidecar.ur.io, a name of its own beside that table (webAuthnKeyOrigin; owner
+                          decision 1437): for countersignatures alone, so that a passkey is asked for beside the key
+                          origin's own words, where ur.io's page neither has the challenge nor can change them. Taken
+                          in ur.io's page (crossOrigin with topOrigin https://ur.io, or with none, as Safari writes
+                          it, the key origin's frame-ancestors then being what names ur.io) and in a window of its
+                          own; under any other page refused. No passkey is made there and no KeyRegister's own proof
+                          is taken from there. Chrome from 84 and Firefox from 118 ask in such a frame; in other
+                          browsers the key origin shows its words first, and ur.io's page asks after them
 webauthn-rs256 (COSE -257)  Windows Hello on the many computers whose security chip makes no P-256 key for it:
                           webauthn-es256's rows hold, but for the key and its signature
   key                     KeyRegister.public_key is the RSA modulus alone, big-endian with no zero in front, 2,048

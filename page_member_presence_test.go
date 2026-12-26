@@ -288,6 +288,52 @@ func TestPageWorkerApprovesItsOwnRequestWithTheBrowsersKey(t *testing.T) {
 	}
 }
 
+// Owner decision 1437: the key origin's frame answers a decision's ceremony with the key ur.io's page enrolled, and
+// Safari's names no page above it. Under another page, or from ur.io's own document in a frame, nothing is signed.
+func TestPageWorkerDecidesFromTheKeyOriginsFrame(t *testing.T) {
+	keyOrigin := testPresenceSubdomainOrigin("sidecar")
+	for _, c := range []struct {
+		origin    string
+		topOrigin string
+		decides   bool
+	}{
+		{origin: keyOrigin, topOrigin: testPresenceOrigin, decides: true},
+		{origin: keyOrigin, decides: true},
+		{origin: keyOrigin, topOrigin: "https://phish.example"},
+		{origin: testPresenceOrigin, topOrigin: "https://phish.example"},
+		{origin: testPresenceOrigin},
+	} {
+		world := newTestApproverWorld(t)
+		t.Cleanup(world.sidecar.InstallApproverLog(world.log))
+		request := world.put(world.sidecar.currentIdentity().SidecarId, testApproverDnsSet(t, "198.51.100.9"), "the page's own request")
+		channel := newTestPresencePageChannel(t, world)
+		browser := newTestPageBrowser(t)
+		row := enrollTestPageKey(t, world, channel, browser)
+		card := testPageCard(t, channel, request.ApprovalId())
+		browser.getOrigin, browser.crossOrigin, browser.topOrigin = c.origin, true, c.topOrigin
+		step, err := channel.DecideWithPresence(t.Context(),
+			PageApprovalDecision{ApprovalId: request.ApprovalId(), Decision: SidecarDecisionApprove, Confirmation: card.Confirmation})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = browser.complete(channel, step)
+		if !c.decides {
+			if err == nil || world.decisionCount() != 0 {
+				t.Errorf("%s under %q: %v, %d decisions filed", c.origin, c.topOrigin, err, world.decisionCount())
+			}
+			continue
+		}
+		if err != nil || world.decisionCount() != 1 {
+			t.Errorf("%s under %q: %v, %d decisions filed", c.origin, c.topOrigin, err, world.decisionCount())
+			continue
+		}
+		if err := VerifyPresenceSigned(world.lastDecision().Signed, ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION,
+			world.sidecar.currentIdentity().IdentityPublicKey, row); err != nil {
+			t.Errorf("another device's check: %v", err)
+		}
+	}
+}
+
 // Another sidecar's request stays on device and is decided at once, with no ceremony, while the browser's own waits on
 // presence; a second enrollment is countersigned by the live key after the new key's proof.
 func TestPageWorkerKeepsDeviceForAnotherSidecarsRequest(t *testing.T) {
@@ -414,6 +460,7 @@ func TestPageEnrollmentRefusesAnotherOriginOrChallenge(t *testing.T) {
 		{name: "challenge", browse: func(browser *testPageBrowser) { browser.challenge = make([]byte, 32) }},
 		{name: "P-384 key", browse: func(browser *testPageBrowser) { browser.curve = elliptic.P384() }},
 		{name: "proof's origin", browse: func(browser *testPageBrowser) { browser.getOrigin = testPresenceSubdomainOrigin("preview") }},
+		{name: "proof from the key origin", browse: func(browser *testPageBrowser) { browser.getOrigin = testPresenceSubdomainOrigin("sidecar") }},
 	} {
 		world := newTestApproverWorld(t)
 		t.Cleanup(world.sidecar.InstallApproverLog(world.log))
