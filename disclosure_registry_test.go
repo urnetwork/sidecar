@@ -32,8 +32,8 @@ import (
 // The fixture line's file.
 var testDisclosureFixturePath = filepath.Join("testdata", "disclosure", "disclosures.json")
 
-// What the fixture fills support:urnetwork's <retention> with: a test value, not any agreement's words (§28.13).
-const testDisclosureRetention = "30 days"
+// A support line whose list of companies is empty, which the fixture's support:urnetwork is the form of (§28.13).
+const testDisclosureSupportOwnLine = `{"host":"feedback.test.example","subprocessors":[]}`
 
 // Enable the last Private line when both attached runs and MCP results obey the floor (D-FL-7).
 const testDisclosureHarnessTeeOnlyReady = false
@@ -70,6 +70,7 @@ func testDisclosurePolicy(t testing.TB) *ComputePolicy {
 			{Slug: "engy", Models: []*ComputePolicyDirectModel{{Model: "glm-5.2"}}},
 			{Slug: "saygm", Models: []*ComputePolicyDirectModel{{Model: "kimi-k2-tee"}}},
 		}},
+		Support:     json.RawMessage(testDisclosureSupportOwnLine),
 		Disclosures: testDisclosureFixture(t),
 	}
 }
@@ -240,8 +241,8 @@ var testDisclosureCloudIds = map[string]string{"Google Cloud": "gcp", "AWS": "aw
 // The current version of each id the fixture carries, from DESIGN-COMPUTE.md: §2.8's four inference texts, the enclave form
 // filled for each provider, the cloud form for each customer cloud and the harness form for each binary; §21.6's search,
 // §25.12's connect form for Google and Microsoft, and for connect:custom with <service> worded generically (QD-1440, question
-// ctrust-m11-01-connect-custom-text), §26.6's listeners, §27.11's automatic approvals, §28.13's support with the
-// fixture's retention, and §30.13's two plans.
+// ctrust-m11-01-connect-custom-text), §26.6's listeners, §27.11's automatic approvals, §28.13's support in its
+// own form, and §30.13's two plans.
 func testDisclosureDesignVersion1(t *testing.T) map[string]*testDisclosureDesignText {
 	t.Helper()
 	data, err := os.ReadFile("DESIGN-COMPUTE.md")
@@ -348,8 +349,9 @@ func testDisclosureDesignVersion1(t *testing.T) map[string]*testDisclosureDesign
 				continue
 			}
 			texts, _ = testDisclosureDesignParse(t, fence)
-			if text := texts[id]; text != nil {
-				version1[id] = testDisclosureFilled(text, map[string]string{"<retention>": testDisclosureRetention})
+			// §28.13's companies' form stands beside its own form, under the same id
+			if text := texts[id]; text != nil && !strings.Contains(fence, supportFormCompany) {
+				version1[id] = text
 				found = true
 			}
 		}
