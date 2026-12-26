@@ -361,6 +361,7 @@ record_action_build.go
 record_action_kinds.go
 record_action_rules.go
 record_approval_log.go
+record_approval_retired.go
 record_batch.go
 record_body.go
 record_chain.go
