@@ -2523,7 +2523,7 @@ api-9:
   store: network_acl_share, network_bridge_share
   sees: "invites (hashed 256-bit code, uses, 7-day window, inviting and accepting networks); bridge shares (share_id, both network ids, target and alias tables sealed under a key the code derives and the server cannot, versions, accept status: active, refused as too large or refused for no space, §17.9); the paying (dialing) network"
   why: two-sided consent; FriendsAndFamily contracts with source-pays escrow (§8.11, §17.9; owner decisions 11, 86)
-  ttl: an invite until its uses run out or its window closes; a bridge share until revoked (§17.16)
+  ttl: an invite until its window closes or the sharing network withdraws it; a bridge share until either network ends it (§17.16)
   owner: §8.11
 api-10:
   service: api and the server gates (sockets, dns, certs, tlsedge, smtpedge)
@@ -3176,10 +3176,10 @@ compute-3:
   owner: DESIGN-COMPUTE §14.6 (§9.4, §9.13)
 compute-4:
   service: compute (the orchestrator) and taskworker (compute_enclave_meter, compute_suspend)
-  store: compute_enclave and compute_enclave_event (MG-C3); compute_reserve (MG-C1); Redis {cmpe_<enclave_id>} (the orchestrator's lease and the nonces in flight)
-  sees: "per enclave: id, network, sponsor sidecar, shape, provider, the provider's VM id, states and times including the private funded deadline (balance_stop_time) and balance stop flag (balance_restart), incarnations, the bootstrap hash, egress mode (already api-7's), its create's approval id and use, and the label and price per hour its create's action shows, the catalog's own values for its shape and provider (DESIGN-COMPUTE §16.3); what its charges are made by, kept from the start so that a later change moves none: the member they count to, the catalog version, the provider's price read and its cost per hour; the provider's chip it was started on, which the public policy names; start authority and role-specific readiness checks in memory during validation only; whether it is the network's indexer, for its grace (§9.9); each month reserved for it, its period, amount, what it drew and what returned (§48.13); per network, its storage retention reserve: when its hosted store first held bytes, the logical bytes held, live and retained, and the target at the last hourly recompute, what it holds, what storage charges drew and what returned to the balance (§48.11)"
+  store: compute_enclave, compute_enclave_event, compute_mcp_enclave and compute_mcp_enclave_count (MG-C3); compute_reserve (MG-C1); Redis {cmpe_<enclave_id>} (the orchestrator's lease and the nonces in flight)
+  sees: "per enclave: id, network, sponsor sidecar, shape, provider, the provider's VM id, states and times including the private funded deadline (balance_stop_time) and balance stop flag (balance_restart), incarnations, the bootstrap hash, egress mode (already api-7's), its create's approval id and use, and the label and price per hour its create's action shows, the catalog's own values for its shape and provider (DESIGN-COMPUTE §16.3); what its charges are made by, kept from the start so that a later change moves none: the member they count to, the catalog version, the provider's price read and its cost per hour; the provider's chip it was started on, which the public policy names; start authority and role-specific readiness checks in memory during validation only; whether it is the network's indexer, for its grace (§9.9); each month reserved for it, its period, amount, what it drew and what returned (§48.13); per network, its one MCP enclave: its enclave, current incarnation and that incarnation's sidecar, whether the network has agents alone, whether it is stopped for want of a session, a successor's enclave and sidecar while one is made, the SHA-256 of the agent's call that made it, its last session's and its own creation's times (DESIGN-MCP §51.6, §51.7); the number of MCP enclaves ever created, with no network behind it (§51.27); per network, its storage retention reserve: when its hosted store first held bytes, the logical bytes held, live and retained, and the target at the last hourly recompute, what it holds, what storage charges drew and what returned to the balance (§48.11)"
   why: enclave lifecycles, one owner per enclave, the meter and its holds (DESIGN-COMPUTE §11.6, §9.6, §14.2); credit set aside for an enclave's month and for a hosted store's retention, which only their own charges draw (§48.11, §48.13)
-  ttl: "life + 90 days; a reserve 400 days; the lease while its orchestrator renews it"
+  ttl: "life + 90 days; an MCP enclave's row until the enclave or its network is deleted, and the number of them for good; a reserve 400 days; the lease while its orchestrator renews it"
   owner: DESIGN-COMPUTE §14.6 (§11.6)
 compute-5:
   service: compute (the broker's evidence tunnel and provisioning relay)
@@ -3211,7 +3211,7 @@ compute-8:
   owner: DESIGN-COMPUTE §14.6 (§6.7)
 compute-9:
   service: compute (the collateral cache)
-  store: Redis {cmpc_<sha256>} (collateral items by hash) and {cmpv} (the signed compute policy a process holds, and the highest version seen)
+  store: Redis {cmpc_<sha256>} (collateral items by hash), {cmpv} (the signed compute policy a process holds) and {cmpv}:v (the highest version seen)
   sees: "collateral items by hash (public vendor data), and the public signed compute policy; no requester"
   why: devices verify evidence against vendors' collateral without each asking the vendor (DESIGN-COMPUTE §5.7)
   ttl: each item's expiry
@@ -7628,7 +7628,8 @@ VersioningRules{rules: [{kinds, repo_ids, path_glob,                   an Owner,
   took unjudged, so each stands under its first signer until a
   signer its row allows files another (Writes; owner decision 699)
 AuthorityProposal{statement_type, statement}                           the first counted signer, or the
-                                                                         recovery key
+                                                                         recovery key, or who asks for their
+                                                                         own recovery code (asking, below)
 AuthorityCosign{proposal_id}                                           each further counted signer; a recovery
                                                                          key's restarts the window (Recovery)
 RecoveryVeto{proposal_id}                                              an AdminSet member's admitted device,
@@ -8309,6 +8310,10 @@ message ProjectionHeader {           // §6 Signed, purpose authority, by a conf
                                      // config head change shrinks (shrink, below), which the writer computes
                                      // from S(version-1) and S(version): 16-byte repo_ids of the rows, in
                                      // ascending byte order, none twice; empty for none
+  uint32 auth_features = 12;         // the features on, from the base that turns team_roles on (§8), else 0
+  ConfigShareRenewal share_renewal = 13;  // set by a base that renews one share's signer with nobody at the
+                                     // device and changes nothing else (§17.9): {share_id = 1,
+                                     // replaced_file_sha256 = 2}
 }
 message ProjectionRows {             // projrows/<network_id>/<rows_sha256>/_: a rows-only verifier's whole
                                      // state at folded_through; for the cascade a *_signer names a
@@ -8608,6 +8613,9 @@ apply(e)   every admitted sidecar: e.n = my.n + 1 and e.prev_chain = my.A, else 
              checks that the head's bridge ledger (§17.8) equals the fold of the previous head's ledger and
              those statements by the verdicts it judged them, and forks on a difference; a device that starts
              at this base takes the ledger as it takes the rows
+    renewal  a base with share_renewal keeps folded_through and rows_sha256 of the base before and shrinks
+             nothing, or every verifier refuses it, api and the gates included; a reader that opens the head
+             holds it to the renewal's rules (§17.9) and forks on any other difference
     shrunk   (owner decision 315) a verifier present at n-1 recomputes shrunk_repo_ids and forks on a
              difference, and one that starts at this base takes it, so every verifier sets
              AclRepo.holders_shrunk_at = n for exactly those repos (shrink)
@@ -8995,6 +9003,8 @@ removal    a signed revocation binds the holder and every device, never api, whi
 6. From then on a position that a device names from the old holder's own entries no longer stops the log. Only an upload that holds the new log's own first entry may.
 
 What no other device holds is lost with the old one, an entry of the log too: a person or device whose removal nobody else has seen is in again until it is removed again. If the old device was only switched off, it goes on with the old log for devices that haven't heard of the new one, and they alarm once they see both. The page says all this before the person decides; DESIGN-UI.md has its words.
+
+**Going on without a lost device whose storage was moving to URnetwork (2026-12-25).** A folder is given up as one that only the lost device can read where that is known. gkm says whether another device of the network was given the folder's keys or made them. Where gkm doesn't say it, the page names the network's other devices that may read the folder, and says to turn them on first. The second yes stays away until our servers heard each of them for three minutes after the keys were first missed, or it is removed from the network. A device can also be lost before its person said yes on it. Our servers then offer to go on without it as well, once it wasn't heard for a day or was removed. Removing it ends its turn by itself where nothing it stored is known to the network, so the devices after it don't wait. The unlock that the second yes asks for says which device leaves and how many folders go to the trash.
 
 **Recovery** (owner decisions [3](#od-3), [62](#od-62), [112](#od-112), [126](#od-126)-[128](#od-128), [592](#od-592); D-TEAM-21). A member M's recovery key (`RecoveryBind`) admits M's new untagged device:
 
@@ -10309,7 +10319,7 @@ Server gates are coarse (who talks to whom, holds a name, fetches ciphertext) an
 ### 8.11 Cross-network sharing and invites
 
 - **Consent.** X grants `network:Y` a resource with an admin's approval ([owner decision 74](#od-74)), the grant's CanonicalAction naming Y in `share_network_id` so that X's rows hold a rule whose source is `network:Y`'s atom (8.8; [owner decision 346](#od-346)), and Y grants its subjects `dial` on `network:X`; access is the intersection, enforced as two halves: X's provider checks X's grant against the verified source network and share (§17.9), and Y's routers and the contract gate (8.10) check Y's grant; neither sees the other's groups. X's half verifies only that a current reader of Y's config signed for the share, never Y's per-subject grant, so the unit X can check is Y's whole current reader population: a Y reader that Y's policy denies, running modified software, reaches X's granted targets only on a contract the operator mints, still within X's grant (§17.9, §2.10).
-- **Invite.** `ur bridge invite` (cli/UI.md:50) files X's request with a hashed 256-bit code, `uses = --count` and a 7-day window; `accept-invite` (`:51`) files Y's, the server binds `invited_network_id`, and each activation is a delta in its network. `POST /acl/accept-invite` takes two body forms ([owner decision 350](#od-350)). A claim, with the code's hash alone, takes a use, binds the invited network to a share, the invite's own row first and then a new row of the same target table for each later claim of a multi-use code, and answers the share's id with the sharing network's sealed targets; a repeat claim answers the share the network already holds and takes no use. A completion, with the share id, the sealed accept and the status, stores them once. A claim binds before the invitee's preflight, so a refused preflight still holds its use and completes with a refusal status, and the ShareKey's sealed body rides in the sealed accept, so `network_bridge_share` holds no column for it (§17.9). Y's approving admin creates the share's ShareKey in a `secret` repo of its own (8.5); X's approving admin's device pins it as §17.9's share pins say, in the act that files the share's GrantActivate, and the ShareKey certifies a ShareSigner per generation of Y's config, so a sidecar Y removes signs only within §17.9's bound. Both networks' tables travel under §17.9's share seal, bound to its label, both networks and the table's version; a multi-use code's accepters all hold its key, so a seal proves only a code holder, and X's approving admin is what pins one ShareKey to one share. The row is deleted once its uses run out or its window closes.
+- **Invite.** `ur bridge invite` (cli/UI.md:50) files X's request with a hashed 256-bit code, `uses = --count` and a 7-day window; `accept-invite` (`:51`) files Y's, the server binds `invited_network_id`, and each activation is a delta in its network. `POST /acl/accept-invite` takes three body forms ([owner decision 350](#od-350), and number 1438 of the release's record for the look). A look, with the code's hash and `look`, answers the sharing network's id and name, its sealed targets and when the invite ends, takes no use, binds nobody and tells the sharing network nothing; a code that is unknown, spent, expired or withdrawn answers the same 404 as one whose network may not share now. A claim, with the code's hash alone, takes a use, binds the invited network to a share, the invite's own row first and then a new row of the same target table for each later claim of a multi-use code, and answers the share's id with the sharing network's sealed targets; a repeat claim answers the share the network already holds and takes no use. The claim names the SHA-256 of the target table that the person was shown, and another table is refused with no use taken. A completion, with the share id, the sealed accept and the status, stores them once. A claim binds before the invitee's preflight, so a refused preflight still holds its use and completes with a refusal status, and the ShareKey's sealed body rides in the sealed accept, so `network_bridge_share` holds no column for it (§17.9). Y's approving admin creates the share's ShareKey in a `secret` repo of its own (8.5); X's approving admin's device pins it as §17.9's share pins say, in the act that files the share's GrantActivate, and the ShareKey certifies a ShareSigner per generation of Y's config, so a sidecar Y removes signs only within §17.9's bound. Both networks' tables travel under §17.9's share seal, bound to its label, both networks and the table's version; a multi-use code's accepters all hold its key, so a seal proves only a code holder, and X's approving admin is what pins one ShareKey to one share. The invite's row stands at no uses until its window closes, so that a network that claimed can finish an accept that was cut off, and answers nobody else; ending any share of the code from the sharing side deletes it at once (`DELETE /network/bridge/share/<share_id>`).
 - **Contracts and data plane.** Shares ride the IP path ([owner decision 86](#od-86)) as FriendsAndFamily toward marked sidecars, escrowed from the dialer's network (§6.10.1, Q-PROTO-3 (b), [owner decision 11](#od-11)); §4's C18 stops providers treating those sources as Public toward private destinations, and §17's hook admits them only under a `route` or `dial` grant.
 
 ### 8.12 ACL and evs readers
@@ -12281,6 +12291,9 @@ use       the recipient opens only a delivery to itself and to a key it holds wh
                                                written (D-KEYS-27)
   GET  /gkm/groups/<id>                        the GroupForm that names the group, and nothing else
   GET  /gkm/repos/<id>/forms                   r, rw, admin: the repo's Signed GroupForms, oldest first
+  GET  /gkm/repos/<id>/holder?without=         r, rw, admin, from an Owner's own device alone: whether another device
+                                               than the caller and without was given a generation or made one, and
+                                               which; 503 where gkm can't tell
   POST /gkm/repos/<id>/forms                   admin: a re-form only (10.8), writing the new group's owner
                                                marker first; 409 on other bytes, and at the marker for a group
                                                id another repo's marker holds (D-KEYS-27)
@@ -24303,6 +24316,12 @@ cost     ~5.6 KB (~11 KB with a ShareCert), the signer's key in Signed.public_ke
 - **Compute's exits** (DESIGN-COMPUTE.md §16.4, §22.4; owner decisions [749](#od-749), [756](#od-756), [768](#od-768)). The compile also links the exits a compute policy names: each `exit` selector of its compute block's `fetch`, `connect` and `calendar` resolves to the sidecars advertising an exit route in force, as `egress` resolves a spec's `exit_tag_id`, and each joins the compiled link targets, in a list of `BridgeRules` of its own beside `egress.exits`, so a `WindowDelegation` keeps its one target rule, a host the compile links to, and the exit's own hook still decides from its compile who may exit through it; the daemon builds each followed network's bridge component once its follower stands, not only for `ur tun`. Built by the fix track egress-exit-link (sidecar 42951dd1, 8ecc06c5, ecc65bff, 678d688e, c9183c35): a selector's exits leave out a sidecar draining or suspended, as the compile's reach pass does; a daemon's component asks for them and a VPN component does not; and the egress opens its window to the first exit by target over a dedicated link of its own, which closes once the selector no longer resolves to it, `OpenExit` refusing `egress_unavailable` while nothing resolves (DESIGN-COMPUTE-AMENDMENTS.md's QD-1478).
 - **Egress spec.** A subject's default route goes to an approved exit, or nowhere (app devices: `NetworkPeer` with `PostQuantumEncryption`, v1, §18); §8.10's gate refuses Public contracts under `exits` or `none`. Under `exits` that holds for IPv6, which no exit carries: `ur tun` takes the host's IPv6 default route too and the bridge answers IPv6 there through 17.5's rejects row, so a dual-stack host falls back to IPv4 and IPv6-only destinations are unreachable ([owner decision 482](#od-482)), while each carved address the host reaches only by its default route keeps the host's own route in either family (17.11; [owner decision 480](#od-480)).
 - **Shares** ([owner decision 86](#od-86)). X's `ur bridge invite` files §8.11's admin-approved share (a `route` or `dial` grant to `network:Y`) with a 256-bit code and seals its targets T_i (index, host `sidecar_id`, ports or prefix, and the host's identity public key) under K, which the code derives and the server, holding the code's hash, cannot (share seal, below). Y's `accept-invite`, approved by a Y admin, first claims the share by the code's hash, which binds Y to it and answers the share's id with X's sealed targets, then runs the preflight below, aliases each target with an equal-length A_i in Y's block (`BridgeAlias` deltas, each copying its T_i's host identity key, so Y's routers pin the host from Y's own signed log), reports `active` only once its own ledger shows each alias in force, planning again at the new tip if a concurrent accept took a block, and returns the aliases sealed under K with the accept's status, in a completion stored once (§8.11; [owner decision 350](#od-350)): the accepting side's one sealed column holds a `BridgeShareAccept{aliases, share_key, shortfall}`, each field one seal under its own label, an active share carrying the aliases and the ShareKey and either refusal the shortfall alone, so the server still sees one opaque value ([owner decision 475](#od-475)). Y routes A_i over a share link to T_i's host (resolved through §5's binding log), whose hook maps A_i to T_i, keeping host bits. Y's approving admin device also generates the share's ShareKey, a double signing key, which certifies a ShareSigner per generation of Y's config (share signers, below); its public key, sealed under K, reaches X, whose approving admin's device pins it, with K, in a `BridgeShareGrant` config file in the act that files the share's GrantActivate, `ur bridge activate` (share pins, below), and X's host verifies the `WindowDelegation`s those signers sign, while Y's routers and the contract gate (§8.10) enforce Y's grants: §8.11's intersection is these points, the gate's among them only where Y is not a Community network, whose grants no gate reads (17.8; [owner decision 816](#od-816)). X's host checks the share and that the signer is one every current Y config reader holds, never Y's per-subject grant, so the intersection holds against a modified Y reader or a compromised operator, not both together: on an operator-minted contract, any current Y reader, one Y's policy denies included, reaches X's granted targets, within X's grant (17.12, 17.17). A target table never changes: other targets are another share. An alias ends by a `BridgeAlias` release from its signer or an admin, which drains it (DESIGN-DETAILS.md section 12).
+- **A share's life** (decided 2026-12-26, numbers 1434 and 1438 of the release's record; in the core and `ur`, their tests not run yet). Every act is a person's own, in an app, in `ur` or on ur.io: agents, MCP and hooks never make, accept, turn on, use or end a share.
+  - *The look before the yes.* `accept-invite` first shows what the code offers, which claims nothing and tells the inviting network nothing: X's id, the name the server gives it, each target with its host, protocol and ports, and the aliases it would get. The server answers the same for a code that is unknown, spent or withdrawn. The yes carries a hash over X's id, the target table's hash and its version, and the claim names the table's hash, so a table swapped between the look and the yes claims nothing, and a claim that answers another table is given back. X's name is the server's word alone: every screen and `ur` show X's id beside it.
+  - *For how long.* The admin who turns a share on chooses 1 hour, 1, 7 or 30 days, 7 being preset. There is no share for good. A device of Y uses the share once an admin of Y approves its own grant to X.
+  - *Who answers for it.* X's grant names the device that asked for it, and Y's aliases the device that filed them. While that device's member is no admin of its network, the share is paused on that side, and the list says why. **Made an admin again, their share goes on by itself**, with nobody's new yes: a change of role isn't an end. Any admin can end it in between, and then it never comes back. A member who leaves the network, or is removed, ends it.
+  - *Its end.* Either side ends it from any admin's device, at once and with the other side or the server out of reach: X revokes its grant and takes its pin out of the config, so its hosts let nobody in; Y releases its aliases, takes the signer out and drops the ShareKey. The server's row goes with either, and an act that didn't reach the server says so and is finished by the same act again. An invite that nobody accepted is withdrawn the same way. A share ends by itself when its time is over, when all its targets are gone, and when X's address block changes. It is paused, not deleted, while a plan or a hold keeps either network from sharing: no new connection starts, and one that is open may run on until it closes. Ending a share is what stops an open one, at X's hosts. An approval that was denied turns nothing on; whoever presses again asks anew.
+  - *Where it is seen.* In the list of shares on both sides, and in X's list of what was allowed for good (16.6), where an admin's Take back ends the whole share.
 
 ```text
 share seal (§8.11; api-9's tables)
@@ -24401,13 +24420,12 @@ X's host hook: FriendsAndFamily from Y, To in A_i -> T_i      Y's routers: A_i -
 share signers (D-BRIDGE-17)
 ShareKey     an owner-bound `secret` of Y's approving admin (§11.12), as §13.8 keeps an account key, never in
              the config, so it reaches only §8.5's readers of that secret; it signs only ShareCerts
-ShareSigner  at accept, and whenever a ShareKey holder that writes the config sees a newer generation g of
-             Y's config (§10.5), the holder replaces the share's BridgeShareSigner {share_id, g, a fresh seed,
-             its ShareCert} in a config head at g, unless it already names g, and replaces it again, with a
-             fresh seed and cert at g, when the cert has under 3 days left, unprompted as §7.9's folds are:
-             every cert certifies a seed of its own, so one seed rides one file, in a head sealed at the
-             generation its cert names, and a renewal that §10.6's gate refuses is dropped and made again at
-             the new generation (DESIGN-DETAILS.md section 12); §10.6's write gate takes a write at g only
+ShareSigner  the accept writes the first, on a person's yes. While the share stands, the holder replaces the
+             share's BridgeShareSigner {share_id, g, a fresh seed, its ShareCert} at each newer generation g
+             of Y's config (§10.5), and at g when the cert has under 6 days left, with nobody at the device
+             (share renewal, below): every cert certifies a seed of its own, so one seed rides one file, in a
+             head sealed at the generation its cert names, and a renewal that §10.6's gate refuses is dropped
+             and made again at the new generation (DESIGN-DETAILS.md section 12); §10.6's write gate takes a write at g only
              while g covers the config's holders_shrunk_at, so a sidecar that has stopped reading Y's config
              gets no later signer or cert; a ShareSigner signs only share-link WindowDelegations
 file         a BridgeShareSigner is a config file, not a statement, with no Signed or SignedType of its own:
@@ -24436,6 +24454,35 @@ bound        a sidecar Y removed is admitted on new contracts until a later gene
              renewal for 7 days the share lapses for everyone; a reaped Delegation-admitted agent signs while
              it reads Y's config (§10.5); a removed holder device, or a holder member leaving the AdminSet, can
              certify until X revokes the share, so Y's devices raise a SidecarEvent naming it, and X re-invites
+```
+
+```text
+share renewal (decided 2026-12-26, 1434 and 1438; written, its tests not run yet)
+what         the one change of a network's config that no person confirms: one share's BridgeShareSigner
+             replaced by another of the same share under the same ShareKey, 7 days at most
+who          the device that took the share, which alone holds its ShareKey and filed its aliases, while it
+             stands and its member is an admin in the log right under the base
+when         at start, each hour and at each entry of the log, if the signer is of an older generation or has
+             under 6 days left. The newest log is read first, so a device that slept signs nothing on what it
+             knew then; a pass with nothing due asks nobody
+only while   Y's aliases stand; the server's row is the one accepted: both networks, both tables by hash and
+             version; it isn't paused; and X lets one of the share's hosts at least in, for a time that isn't
+             over. The new cert ends with that time, so the 1 hour, 1, 7 or 30 days run from X's yes. How
+             long the share lasts is X's grant in X's own log all the same: a cert past it opens nothing
+writer       RenewShareSigner, in no general writer's hands and handed no edit: the file must stand in the
+             newest base's head, so a renewal never makes a share or brings one back; it signs nothing while
+             anybody's pushed change, or a fold of the log, waits for its base
+every        api, the gates and keyless devices refuse a base marked share_renewal whose fold or rows moved,
+verifier     or that shrinks a repo's holders (§7.9)
+full readers compare the head with the one before it, and fork unless the share's file alone differs, its cert
+             verifies under the ShareKey of the file it replaces, at that generation or a newer one, and the
+             base's signer is the device that filed the share's aliases, still an admin's
+X's hosts    as before: only a cert under the ShareKey X pinned, and only the tables X pinned
+limits       the mark holds what runs unattended, not a thief: an admin's stolen device can still sign an
+             ordinary base. A change that somebody pushed and whose base got lost holds renewals back until
+             the next save
+the person   from 3 days before the signer's end the list says "Ends <date> unless <device> comes online";
+             after it "Paused. Open Sidecar on <device>"
 ```
 
 - **Isolation.** Only sidecar-owned Required hosts holding a share grant turn `FriendsAndFamilyEgress()` on; sdk providers never do. The principal's verified share and network, never an address, select the aliases, which resolve only to that share's targets through maps, dialable hosted addresses and served prefixes: never rule 4, rule 0's listeners, unmapped loopback, another host's address or an exit ([owner decision 11](#od-11)). NAT state is per source path and 5-tuple (connect/ip.go:2072-2098), so foreign flows share no entry with local ones; replies carry the alias back unrewritten. Foreign flows are shed first under NAT pressure. Reach events name the source network (§16).
@@ -35191,6 +35238,7 @@ Compiled from the sections' Interfaces subsections and the tables they point to 
 | `POST /gkm/groups/<id>/gen/<g>` | Client (gkm token) | Claim generation g with its GenRotate: 201, or 412 with the winner | §10.14 |
 | `POST /gkm/groups/<id>/wraps/<g>/<c8>`; `/welcome/<n>`, `/group-info`, `/ack` | Client (gkm token) | Staged or late ReaderWraps and DelegationWraps (201, 412 with the winner, 403, 409 for a stale kind, generation or key, 429); Welcomes, sealed GroupInfo, acks (Redis soft state) | §10.14 |
 | `GET /gkm/groups/<id>/gen?since=`, `/wraps/<g>?recipient=&want=<k8>&since=`, `/drop-key?since=<g>`, `/group-info?want=<epoch>`; `GET /gkm/welcomes` | Client (gkm token; drop-key also `deposit`) | Generations; the caller's deliveries of g, the object at want first and its prefix on a miss, which hints wrap-pending (§10.6's late wraps); the newest GenRotate for depositors (up to 64 after since), sealed GroupInfo on demand (an older one also hints wrap-pending, KF5), pending Welcomes | §10.14 |
+| `GET /gkm/repos/<id>/holder?without=` | Client (gkm token), an Owner's own device | Whether another device has the repo's keys, before a lost device's copy of it is given up; nothing of a key | §10.14 |
 | `GET\|POST\|DELETE /gkm/recovery/<member_id>/wraps` | Client (gkm token); GET also under an unadmitted client's `recovery:<member_id>` scope, for that member's own wraps | Recovery wraps; the bindings are config-repo records (§7.9) | §10.14 |
 | `PUT\|GET\|DELETE /evs/v1/repos/<id>[?now=1]`; `POST /evs/v1/repos/<id>/restore`, `/reseed` | Client (evs token; DELETE, restore and reseed `admin`) | Create, read, soft-delete (or shred at once) a repo, DELETE and restore only after their projected RepoDelete or RepoRestore (else 409 STATEMENT_MISSING); restore within 7 days (409 SHREDDING past it); re-seed after a site loss, a repo soft-deleted under 7 days coming back deleted (§19.10) | §11.12, §11.20 |
 | `PUT /evs/v1/repos/<id>/segments/<sid>?push=<push_id>`; `POST /evs/v1/repos/<id>/push`, `/push/<push_id>/<k>`, `/push/<push_id>/lease`, `/path-epoch` | Client (evs token, `rw`; deposits to the caller's deposit ref) | Upload a segment for an `EvsUploadReceipt`; commit a push with its statement, payload and receipts, in parts when over 1 MiB (D-EVS-20); a git-mode seal lease; rotate the path key; every refusal carries the push id: 409 and 412 refuse, 429 waits refuse nothing, 503 leaves the outcome unknown | §11.20 |

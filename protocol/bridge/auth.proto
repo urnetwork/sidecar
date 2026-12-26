@@ -63,7 +63,17 @@ message ProjectionHeader {           // §6 Signed, purpose authority, by a conf
   uint32 auth_features = 12;         // the rows' ProjectionSettings.auth_features from the base that turns
                                      //   team_roles on, else 0; a base whose rows differ is refused. A replay of the
                                      //   records, which has no base's rows, reads here which features were on
+  ConfigShareRenewal share_renewal = 13; // set by a base that changes nothing but one share's signer file, which its
+                                     //   holder's device renewed with nobody at it; every reader refuses one whose
+                                     //   fold or rows moved, and a reader that opens the head one whose head differs
+                                     //   in any other file
 }
+
+message ConfigShareRenewal {
+  bytes share_id = 1;                // 16 bytes: bridge/share/<share_id hex> alone differs from the previous base's head
+  bytes replaced_file_sha256 = 2;    // SHA-256 of the file that head held there, 32 bytes: it held one
+}
+
 
 message ProjectionRows {             // projrows/<network_id>/<rows_sha256>/_: a rows-only verifier's whole state
                                      // at folded_through (DESIGN-DETAILS 5.2.2); for the cascade a *_signer names

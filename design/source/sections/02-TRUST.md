@@ -812,7 +812,7 @@ api-9:
   store: network_acl_share, network_bridge_share
   sees: "invites (hashed 256-bit code, uses, 7-day window, inviting and accepting networks); bridge shares (share_id, both network ids, target and alias tables sealed under a key the code derives and the server cannot, versions, accept status: active, refused as too large or refused for no space, §17.9); the paying (dialing) network"
   why: two-sided consent; FriendsAndFamily contracts with source-pays escrow (§8.11, §17.9; owner decisions 11, 86)
-  ttl: an invite until its uses run out or its window closes; a bridge share until revoked (§17.16)
+  ttl: an invite until its window closes or the sharing network withdraws it; a bridge share until either network ends it (§17.16)
   owner: §8.11
 api-10:
   service: api and the server gates (sockets, dns, certs, tlsedge, smtpedge)

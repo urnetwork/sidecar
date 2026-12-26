@@ -137,6 +137,8 @@ type Sidecar struct {
 	// The network's config follower, which a host starts (sidecar_config_follower.go). Held as any, as search is: the
 	// forwarding-only leg builds none.
 	configFollower atomic.Value
+	// The network's shares with other networks (network_shares.go).
+	networkShares sidecarNetworkShares
 	// The network whose store answered that it has no log: nobody started it (identity_network_start.go).
 	networkLogAbsent atomic.Pointer[Id]
 	// The SidecarNetworkStart the host heard last.
@@ -438,6 +440,9 @@ const (
 	SidecarEventMemberRemoved SidecarEventKind = "member_removed"
 	// A peer's key changed.
 	SidecarEventKeyChanged SidecarEventKind = "key_changed"
+	// This device's log holds a new or a revoked approval key (§16.6): what is shown of the keys, and what a card can be
+	// decided with, is read again.
+	SidecarEventPresenceKeys SidecarEventKind = "presence_keys"
 	// Something this sidecar relies on refused or failed its checks, and no finer kind says so.
 	SidecarEventRefused SidecarEventKind = "refused"
 	// An admission under this member that none of its devices signed (§5.6).

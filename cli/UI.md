@@ -164,8 +164,11 @@ ur bridge close <id> [--reset]                     end a forward, withdraw a rul
 ur bridge egress auto|<exit>[,<exit>]|tag:<t>|none set this device's default route
 ur bridge block [cycle|<cidr>]                     show the network's block, or re-roll or choose it (admins)
 ur bridge invite <target>...                       share targets of this network with one other network (admins)
-ur bridge accept-invite <code>                     accept another network's invite, aliasing its targets (admins)
-ur bridge activate <share_id>                      show an accepted share, then activate it on a yes (admins)
+ur bridge accept-invite <code>                     show another network's invite, then accept it on a yes (admins)
+ur bridge activate <share_id> [--for 1h|1d|7d|30d] show an accepted share, then activate it on a yes (admins)
+ur bridge shares                                   the shares and open invites of both sides, and why one is paused
+ur bridge use <share_id>                           let this device use a share its network accepted
+ur bridge end <share_id>                           end a share from either side, or withdraw an invite (admins)
 ```
 
 - The listing shows pinned and unpinned counts, what the bridge waits on, a block another network on this host
@@ -176,19 +179,29 @@ ur bridge activate <share_id>                      show an accepted share, then 
   reaches the listener: it is listed LAN-exposed, here and in `ur status`, and the command warns. It carries its
   user's own protocol, so no TLS rule applies. It stops at its grant's expiry and when the grant is revoked.
 - `egress` and `block` ask for a yes on the terminal first, and never run from MCP or a hook.
-- A share takes three admins' acts (§17.9, v1), each asking on the terminal first and never run from MCP or a hook.
+- A share's acts (§17.9, v1) are a person's: each asks on the terminal first, and none is run from MCP or a hook.
   `invite`'s target is `<host>=<cidr>[,tcp:<port>[-<port>]|,udp:<port>[-<port>]]`, the host by its id, private name
-  or overlay address; it prints the share's id and the invite's code, shown once. `accept-invite <code>` prints each
-  target's alias in this network's block and the ShareKey's fingerprint, or why there was no room.
+  or overlay address; it prints the share's id and the invite's code, shown once.
+- `accept-invite <code>` needs a terminal before it looks at the code. It shows what the invite offers, which claims
+  nothing: the other network's name as the server gives it, always with its id beside it, and each target with its
+  protocol and ports. An invite there is no room for is shown and not asked about. On a yes it accepts what was shown,
+  or nothing if the invite changed, and prints each target's alias in this network's block and the ShareKey's
+  fingerprint.
 - `activate <share_id>` is the inviting network's approving admin's, on a device that made the invite, and stays
   apart from the invite, since another admin may approve. It needs a terminal before it reads the share, and shows
   the share there, not on stdout: the network that accepted, each target with its host and its alias in that
   network's block, the ShareKey's fingerprint (its public key's SHA-256 in groups of four hex digits, which
   `accept-invite` printed on the other side, to compare) and both tables' SHA-256 and versions. Only on a yes does it
   activate, and only what was shown: a share that changed in between is refused, and the command shows it again when
-  run again. A share not yet accepted, or refused, is shown and not asked about. The activation files the share's
+  run again. A share not yet accepted, or refused, is shown and not asked about. `--for` is how long
+  the share lasts, 7 days unless given: there is none for good. The activation files the share's
   grant through the approval gate, so it may print `ur approve <id>` and wait as `expose` does. The owner named the
   command (QD-831); §17.11's table names only `invite` and `accept-invite` until the design carries it.
+- `shares` lists what is given and taken, each with the other network's id beside its name: until when it lasts, on
+  which day it pauses unless a device comes online, and why one is paused or has ended. A share whose maker is no
+  admin now is paused and goes on by itself once they are one again. `use` asks for this device's own grant, which an
+  admin of this network approves. `end` shows the share, and on a yes ends it here at once, whether the other network
+  or the server can be reached or not; what didn't reach the server is said, and the same command finishes it.
 - `close` is this file's spelling; §17.11 names none. Closing a forward leaves its grant; `close <grant id>` revokes
   it. `<client>` is a sidecar's id until the daemon follows the network's config, then a private name or an overlay
   address too.

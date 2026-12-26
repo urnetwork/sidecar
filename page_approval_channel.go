@@ -129,7 +129,7 @@ func newPageApprovalChannel(ctx context.Context, running *Sidecar, standing func
 		changed:  make(chan struct{}), deciding: map[Id]bool{}}
 	channel.removeEvents = running.AddEventCallback(func(event SidecarEvent) {
 		switch event.Kind {
-		case SidecarEventState, SidecarEventApprovalPending, SidecarEventAdmissionAlarm, SidecarEventUpgradeRequired:
+		case SidecarEventState, SidecarEventApprovalPending, SidecarEventAdmissionAlarm, SidecarEventUpgradeRequired, SidecarEventPresenceKeys:
 			channel.notify()
 		}
 	})
