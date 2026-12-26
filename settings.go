@@ -192,6 +192,10 @@ type SidecarSettings struct {
 	// kill or a lost answer leaves it pending, retried with the same bytes (§5.6's sign row, §5.9). 7 days, §7.9's
 	// most, a reading: §5.6 sets none shorter, and a cosign at k > 1 needs the whole of it.
 	StatementTimeout time.Duration
+	// How long what an act signed waits before it is posted again, after a post whose answer was lost or a log this
+	// device did not reach (identity_pending.go): 30 s, doubled after each round that leaves one, to at most ten times
+	// it. Non-positive is the default.
+	StatementRetryInterval time.Duration
 	// How long a change of the admins' roles waits for their signatures (identity_role_change.go), at most
 	// StatementTimeout: 3 days.
 	RoleChangeTimeout time.Duration
@@ -1512,6 +1516,7 @@ func DefaultSidecarSettings() *SidecarSettings {
 		ApiClockMaxRoundTrip:       30 * time.Second,
 		ApiClockRetryShift:         5 * time.Second,
 		StatementTimeout:           7 * 24 * time.Hour,
+		StatementRetryInterval:     30 * time.Second,
 		RoleChangeTimeout:          3 * 24 * time.Hour,
 		PendingRemoveRetryInterval: 30 * time.Second,
 		MemberJoinInterval:         6 * time.Hour,
