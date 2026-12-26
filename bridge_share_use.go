@@ -52,10 +52,12 @@ type bridgeShareTakenRecord struct {
 	AliasTableVersion  uint64 `json:"alias_table_version"`
 }
 
+// Where the record of one share this device uses is kept.
 func bridgeShareUseRecordName(shareId Id) string {
 	return bridgeFileShareUsePrefix + hex.EncodeToString(shareId.Bytes())
 }
 
+// Where the record of one share this device took is kept.
 func bridgeShareTakenRecordName(shareId Id) string {
 	return bridgeFileShareTakenPrefix + hex.EncodeToString(shareId.Bytes())
 }

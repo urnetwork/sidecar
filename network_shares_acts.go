@@ -54,6 +54,7 @@ type NetworkSharePreview struct {
 	preview *BridgeSharePreview
 }
 
+// How an act's files are signed: the person confirmed it, and check proves so where their key is asked for.
 func (self *NetworkShareActs) origin(check SidecarPresenceCheck) *BridgeFileOrigin {
 	return &BridgeFileOrigin{Act: SidecarActConfirmed, Check: check}
 }
