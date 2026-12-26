@@ -8,6 +8,8 @@
 //	ComputeChargesPageInTx     a page of compute_charge's per-request rows, newest first, after a cursor
 //	ComputeStatementDaysInTx   a UTC month's day rows as compute_settle wrote them
 //	ComputeStatementLotsInTx   the lots a UTC month bought, granted or redeemed, and the promotions that lapsed in it
+//	ComputeLotsToMonthInTx     the lots made up to a UTC month's end, newest first, whole months at a time
+//	ComputeUsedSinceInTx       compute_charge_day's sum from a UTC day on, a support adjustment left out
 //
 // No spend figure reads a per-request row: the spend view reads the rollups alone, and only the charges route reads
 // compute_charge. A Member's reads are filtered to the rows whose stored member is theirs (§9.10), which the broker
@@ -244,6 +246,27 @@ func ComputeSpendDaysInTx(env operator.Env, ctx context.Context, tx operator.DbT
 		ORDER BY day, kind`+ordered, args...)
 }
 
+// What networkId used from the UTC day first on, in tx, net of refunds: compute_charge_day's sum, as the spend view counts
+// its days, an operator's adjustments left out, which are no use. The operations settled and not yet booked are not in it
+// (ComputeAccountBalance.UnsettledNanoUsd).
+func ComputeUsedSinceInTx(env operator.Env, ctx context.Context, tx operator.DbTx, networkId operator.Id, first time.Time) (int64, error) {
+	rows, err := tx.Query(ctx, `
+		SELECT coalesce(sum(amount_nano_usd), 0)::bigint FROM compute_charge_day
+		WHERE network_id = $1 AND day >= $2::date AND kind <> $3
+	`, networkId, ComputeUtcDay(first).Format(computeDayLayout), int16(ComputeChargeKindAdjustment))
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	used := int64(0)
+	if rows.Next() {
+		if err := rows.Scan(&used); err != nil {
+			return 0, err
+		}
+	}
+	return used, rows.Err()
+}
+
 // What networkId's open operations hold in tx (§9.13's "held"): every open row's balance hold, a running enclave's
 // current interval among them, or only the rows that count to memberId where it is set, which each row records from
 // the projection at its hold. Settled rows are charges, not holds, and booked within seconds.
@@ -421,7 +444,7 @@ func ComputeStatementLotsInTx(env operator.Env, ctx context.Context, tx operator
 	end := start.AddDate(0, 1, 0)
 	rows, err := tx.Query(ctx, `
 		SELECT lot_id, kind, market, amount_nano_usd, remaining_nano_usd, create_time, expire_time, reversed_time,
-			lapsed_nano_usd
+			lapsed_nano_usd, refunded_nano_usd
 		FROM compute_lot
 		WHERE network_id = $1 AND (
 			(create_time >= $2 AND create_time < $3) OR
@@ -432,13 +455,18 @@ func ComputeStatementLotsInTx(env operator.Env, ctx context.Context, tx operator
 	if err != nil {
 		return nil, err
 	}
+	return computeLotsRead(rows, networkId, limit)
+}
+
+// The lots of a query that selects a statement's columns with a limit of limit+1. It closes rows.
+func computeLotsRead(rows operator.DbRows, networkId operator.Id, limit int) ([]*ComputeLot, error) {
 	defer rows.Close()
 	lots := []*ComputeLot{}
 	for rows.Next() {
 		lot := &ComputeLot{NetworkId: networkId}
 		var kind, market int16
 		err := rows.Scan(&lot.LotId, &kind, &market, &lot.AmountNanoUsd, &lot.RemainingNanoUsd, &lot.CreateTime,
-			&lot.ExpireTime, &lot.ReversedTime, &lot.LapsedNanoUsd)
+			&lot.ExpireTime, &lot.ReversedTime, &lot.LapsedNanoUsd, &lot.RefundedNanoUsd)
 		if err != nil {
 			return nil, err
 		}
@@ -459,4 +487,59 @@ func ComputeStatementLotsInTx(env operator.Env, ctx context.Context, tx operator
 		return nil, fmt.Errorf("%w: past %d lots", ErrComputeAnswerTooLarge, limit)
 	}
 	return lots, nil
+}
+
+// networkId's lots made up to the end of month, newest first, in tx: whole UTC months back until they hold pageCount lots,
+// and the last month before those that has any, nil for none. So a network with one lot a month is read at once, and
+// months without any cost nothing. More than limit answers an error wrapping ErrComputeAnswerTooLarge.
+func ComputeLotsToMonthInTx(env operator.Env, ctx context.Context, tx operator.DbTx, networkId operator.Id, month time.Time, pageCount int, limit int) ([]*ComputeLot, *time.Time, error) {
+	end := ComputeUtcMonth(month).AddDate(0, 1, 0)
+	first, err := computeLotTimeInTx(ctx, tx, `
+		SELECT min(create_time) FROM (
+			SELECT create_time FROM compute_lot WHERE network_id = $1 AND create_time < $2 ORDER BY create_time DESC LIMIT $3
+		) page
+	`, networkId, end, pageCount)
+	if err != nil || first == nil {
+		return []*ComputeLot{}, nil, err
+	}
+	start := ComputeUtcMonth(*first)
+	rows, err := tx.Query(ctx, `
+		SELECT lot_id, kind, market, amount_nano_usd, remaining_nano_usd, create_time, expire_time, reversed_time,
+			lapsed_nano_usd, refunded_nano_usd
+		FROM compute_lot
+		WHERE network_id = $1 AND create_time >= $2 AND create_time < $3
+		ORDER BY create_time DESC, lot_id DESC
+		LIMIT $4
+	`, networkId, start, end, limit+1)
+	if err != nil {
+		return nil, nil, err
+	}
+	lots, err := computeLotsRead(rows, networkId, limit)
+	if err != nil {
+		return nil, nil, err
+	}
+	before, err := computeLotTimeInTx(ctx, tx, `
+		SELECT max(create_time) FROM compute_lot WHERE network_id = $1 AND create_time < $2
+	`, networkId, start)
+	if err != nil || before == nil {
+		return lots, nil, err
+	}
+	beforeMonth := ComputeUtcMonth(*before)
+	return lots, &beforeMonth, nil
+}
+
+// The one time a query answers, nil for none.
+func computeLotTimeInTx(ctx context.Context, tx operator.DbTx, query string, args ...any) (*time.Time, error) {
+	rows, err := tx.Query(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var at *time.Time
+	if rows.Next() {
+		if err := rows.Scan(&at); err != nil {
+			return nil, err
+		}
+	}
+	return at, rows.Err()
 }
