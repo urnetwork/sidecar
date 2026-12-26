@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The one seam that names a cloud (D-REPO-11; STORAGE-814 T65): the wizard (cloud_wizard.go) plans, creates, reads,
 // starts, stops, resizes and deletes a stack only through a CloudAdapter, so the engine holds no cloud's API, and

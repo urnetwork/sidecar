@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The Google Cloud half of the cloud wizard (owner decision 817; STORAGE-814 T66; DESIGN-COMPUTE.md §11.3, §11.7,
 // D-ENC-20 to D-ENC-22, D-SOCK-20; FS-143, FS-144). It reaches Google Cloud through its documented REST APIs over
@@ -45,6 +45,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -138,6 +139,10 @@ type CloudGcpSettings struct {
 	// The desktop client's secret, which Google's installed-app clients carry and which keeps nothing secret (RFC 8252
 	// section 8.5); empty sends none.
 	OauthClientSecret string
+	// The client that ur.io's page signs in with, of Google's type for web applications, its one redirect
+	// CloudSettings.BrowserReturnUrl. A page can keep no client's secret, so it has none and exchanges no code
+	// (cloudGcpSignIn's browser). No default, as OauthClientId.
+	OauthBrowserClientId string
 	// The issuer RFC 9207's iss must name on the sign-in's redirect: Google's, which sends it.
 	OauthIssuer string
 	// The image each kind boots, projects/<project>/global/images/family/<family>, the release manifest's public image
@@ -705,6 +710,8 @@ type CloudGcpAdapterArgs struct {
 	Oauth *OauthSettings
 	// The app's sign-in callback; "" listens on the desktop's loopback on 127.0.0.1.
 	RedirectUri string
+	// The sign-in is a page's: it comes back to Settings.BrowserReturnUrl, whatever RedirectUri is.
+	Browser bool
 	// Nil is DefaultCloudSettings: its Gcp, and its Clouds[CloudGcp] offer.
 	Settings *CloudSettings
 }
@@ -777,6 +784,9 @@ func NewCloudGcpAdapter(args *CloudGcpAdapterArgs) (*CloudGcpAdapter, error) {
 	if copied.Oauth == nil {
 		copied.Oauth = DefaultOauthSettings()
 	}
+	if copied.Browser {
+		copied.RedirectUri = copied.Settings.BrowserReturnUrl
+	}
 	offer := copied.Settings.Clouds[CloudGcp]
 	settings := copied.Settings.Gcp
 	if offer == nil || settings == nil {
@@ -799,36 +809,6 @@ func NewCloudGcpAdapter(args *CloudGcpAdapterArgs) (*CloudGcpAdapter, error) {
 		kept:        map[Id]*cloudGcpKept{},
 		openSignIns: map[Id]*cloudGcpOpenSignIn{},
 	}, nil
-}
-
-// The GCP adapter on this Sidecar: its keys and credentials in the core keychain namespace, as the wizard's
-// (NewCloudWizardOn), hardware the host's signer where it has one, the Sidecar's cloud and OAuth settings, and the
-// desktop's loopback for the sign-in.
-func (self *Sidecar) NewCloudGcpAdapterOn(hardware CloudSigningKeyStore) (CloudAdapter, error) {
-	secrets := self.currentCoreSecrets()
-	if secrets == nil {
-		return nil, ErrSidecarNoIdentity
-	}
-	settings := self.settings.Cloud
-	keyring, err := NewCloudKeyring(&CloudKeyringArgs{Secrets: secrets, Hardware: hardware, Now: self.clock.Now, Settings: settings})
-	if err != nil {
-		return nil, err
-	}
-	sidecarId := func() (Id, error) {
-		identity := self.currentIdentity()
-		if identity == nil {
-			return Id{}, ErrSidecarNoIdentity
-		}
-		return identity.SidecarId, nil
-	}
-	adapter, err := NewCloudGcpAdapter(&CloudGcpAdapterArgs{
-		Keyring: keyring, Credentials: NewCloudCredentialStore(secrets), SidecarId: sidecarId, Clock: self.clock,
-		Oauth: self.settings.Oauth, Settings: settings,
-	})
-	if err != nil {
-		return nil, err
-	}
-	return adapter, nil
 }
 
 // The wizard's refusal for a GCP failure (cloud_codes.go): the device's access removed, a sign-in missing, lapsed or
@@ -953,8 +933,14 @@ func (self *CloudGcpAdapter) setupToken(setup *cloudGcpSetup) ([]byte, error) {
 	return token, nil
 }
 
+// See cloudStackNames.
+func (self *CloudGcpAdapter) checkStack(resources *CloudStackResources) error {
+	_, err := cloudGcpStackOf(resources)
+	return err
+}
+
 // The stack resources name, refused unless each name is the one its id derives and its zone lies in its region.
-func (self *CloudGcpAdapter) stackOf(resources *CloudStackResources) (*cloudGcpStack, error) {
+func cloudGcpStackOf(resources *CloudStackResources) (*cloudGcpStack, error) {
 	if resources == nil || resources.Cloud != CloudGcp || resources.StackId == (Id{}) {
 		return nil, cloudRefusal(CloudCodeInvalid, "not a Google Cloud stack")
 	}
@@ -1064,7 +1050,7 @@ func (self *CloudGcpAdapter) withKeptStack(ctx context.Context, stack *cloudGcpS
 
 // Runs act on the stack resources name under its kept credential.
 func (self *CloudGcpAdapter) withKept(ctx context.Context, resources *CloudStackResources, act func(stack *cloudGcpStack, token []byte) error) error {
-	stack, err := self.stackOf(resources)
+	stack, err := cloudGcpStackOf(resources)
 	if err != nil {
 		return err
 	}
@@ -1300,7 +1286,7 @@ func (self *CloudGcpAdapter) DeleteVm(ctx context.Context, resources *CloudStack
 // for, and the rest needs the person's Google sign-in: CLOUD_SIGN_IN, so the wizard keeps the stack's record and key,
 // and the delete run again after a sign-in for the stack removes what is left.
 func (self *CloudGcpAdapter) Delete(ctx context.Context, resources *CloudStackResources) error {
-	stack, err := self.stackOf(resources)
+	stack, err := cloudGcpStackOf(resources)
 	if err != nil {
 		return err
 	}
@@ -1334,7 +1320,7 @@ func (self *CloudGcpAdapter) BeginSignIn(ctx context.Context, args *CloudSignInB
 	if args == nil || args.Cloud != CloudGcp {
 		return nil, cloudRefusal(CloudCodeInvalid, "not a Google sign-in")
 	}
-	signIn, err := newCloudGcpSignIn(self.api, self.args.Oauth, self.args.RedirectUri)
+	signIn, err := newCloudGcpSignIn(self.api, self.args.Oauth, self.args.RedirectUri, self.args.Browser)
 	if err != nil {
 		return nil, cloudGcpEngineError(err)
 	}
@@ -1388,7 +1374,20 @@ func (self *CloudGcpAdapter) openSignInOf(start *CloudSignInStart) (*cloudGcpOpe
 
 // See CloudSignInNamed.
 func (self *CloudGcpAdapter) SignsIn() bool {
-	return self.api.settings.OauthClientId != ""
+	return self.settings.signsIn(self.args.Browser)
+}
+
+// Whether this build names the client that a sign-in needs, a page's or an app's.
+func (self *CloudGcpSettings) signsIn(browser bool) bool {
+	return self.oauthClientId(browser) != ""
+}
+
+// The client of a page's sign-in or an app's, "" where the release names none.
+func (self *CloudGcpSettings) oauthClientId(browser bool) string {
+	if browser {
+		return self.OauthBrowserClientId
+	}
+	return self.OauthClientId
 }
 
 // See CloudSignInLeaver.
@@ -1398,6 +1397,26 @@ func (self *CloudGcpAdapter) LeaveSignIn(start *CloudSignInStart) {
 	}
 	if key, ok := start.AdapterState().(cloudGcpSignInKey); ok {
 		self.endOpenSignIn(Id(key), nil)
+	}
+}
+
+// Forgets what the adapter holds in memory, every sign-in's token erased: its Sidecar is gone.
+func (self *CloudGcpAdapter) forget() {
+	signIns, setups, kept := func() ([]Id, map[Id]*cloudGcpSetup, map[Id]*cloudGcpKept) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		signIns, setups, kept := slices.Collect(maps.Keys(self.openSignIns)), self.setups, self.kept
+		self.setups, self.kept = map[Id]*cloudGcpSetup{}, map[Id]*cloudGcpKept{}
+		return signIns, setups, kept
+	}()
+	for _, setup := range setups {
+		setup.token.erase()
+	}
+	for _, held := range kept {
+		held.credential.drop()
+	}
+	for _, key := range signIns {
+		self.endOpenSignIn(key, nil)
 	}
 }
 

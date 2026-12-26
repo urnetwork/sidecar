@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The two links of AWS's setup (DESIGN-COMPUTE.md §11.3's setup sign-in, §11.7's step 3; DESIGN-UI CL3).
 //
@@ -10,7 +10,7 @@
 // certificate is public, B and the nonce bind nothing secret, and the invite is single-use and expires in minutes
 // (§11.7's step 2).
 //
-// The Return to the app link is the stack's ReturnToApp output, ur://cloud/aws#account=...&region=...&stack=...
+// The Return to the app link is the stack's ReturnToApp output (ReturnToBrowser on ur.io), ur://cloud/aws#account=...&region=...&stack=...
 // &anchor=...&profile=...&role=..., its values in the fragment alone, so an https rewrite of it would send none to a
 // server either. The device takes it only whole: the stack its own, the ARNs all in that account and region, the
 // trust anchor and profile Roles Anywhere's, and the role the stack's; it confirms them by its first CreateSession.

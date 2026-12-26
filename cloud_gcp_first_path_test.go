@@ -57,17 +57,36 @@ func testCloudGcpRpcCode(err error) string {
 // opens the admission card; once the network admits the VM, create designates it. Then the kept credential stops,
 // resizes, starts and reads the VM, and delete is refused before Google is asked while the VM's sidecar is admitted.
 // No call after the setup carries the setup's token, and no reply holds a token or the invite.
+//
+// ur.io's page goes the same way with the adapters in another program (cloud_program.go): that program has the setup's
+// token and ends the TLS, the page the key and the connections.
 func TestCloudGcpDaemonCreateToAdmission(t *testing.T) {
+	t.Run("app", func(t *testing.T) { testCloudGcpCreateToAdmission(t, false) })
+	t.Run("page", func(t *testing.T) { testCloudGcpCreateToAdmission(t, true) })
+}
+
+func testCloudGcpCreateToAdmission(t *testing.T, page bool) {
 	clock := &testCloudGcpLateClock{}
 	fake := sidecartest.NewFakeGcp(&sidecartest.FakeGcpArgs{
 		Project: testCloudGcpProject, ProjectNumber: testCloudGcpProjectNumber, OauthClientId: testCloudGcpClientId, Clock: clock,
+		OauthBrowserClientId: testCloudGcpBrowserClientId, BrowserRedirectUri: sidecar.DefaultCloudSettings().BrowserReturnUrl,
 	})
 	gcp := sidecar.DefaultCloudGcpSettings()
-	gcp.OauthClientId = testCloudGcpClientId
+	if page {
+		gcp.OauthBrowserClientId = testCloudGcpBrowserClientId
+	} else {
+		gcp.OauthClientId = testCloudGcpClientId
+	}
 	gcp.OauthIssuer = sidecartest.FakeGcpOauthIssuer
 	gcp.KindImages = map[string]string{sidecar.CloudKindIndexer: "projects/ur-images-test/global/images/family/ur-indexer"}
 	gcp.OperationPollInterval = 0
-	world := sidecar.NewCloudGcpDaemonWorldForTest(t, gcp, fake.EndpointUrls(), fake.Transport(), fake.MtlsTransport, testCloudGcpRedirectUri)
+	var world *sidecar.CloudGcpDaemonWorldForTest
+	var programs *sidecar.CloudProgramForTest
+	if page {
+		world, programs = sidecar.NewCloudGcpPageWorldForTest(t, gcp, fake.EndpointUrls(), fake)
+	} else {
+		world = sidecar.NewCloudGcpDaemonWorldForTest(t, gcp, fake.EndpointUrls(), fake.Transport(), fake.MtlsTransport, testCloudGcpRedirectUri)
+	}
 	clock.clock = world.Clock()
 
 	offers := []*sidecar.CloudOffer{}
@@ -239,6 +258,54 @@ func TestCloudGcpDaemonCreateToAdmission(t *testing.T) {
 	}
 	if err := world.Call(t, sidecar.DaemonMethodCloudStatus, stackParams, false, status); err != nil || status.Vm.State != "running" {
 		t.Fatalf("the new Google credential did not read the VM: %v", err)
+	}
+	if !page {
+		return
+	}
+
+	// nothing but the cloud's endpoints was reached, and nothing else is
+	for _, address := range programs.Dialed() {
+		if !strings.HasSuffix(address, ".gcp.example:443") {
+			t.Errorf("the page connected to %s", address)
+		}
+	}
+	for _, address := range []string{"ur.example:443", "compute.gcp.example:80", "compute.gcp.example.ur.example:443", "127.0.0.1:443", "compute.gcp.example"} {
+		if programs.Reaches(t, address) {
+			t.Errorf("the page connects to %s", address)
+		}
+	}
+	if !programs.Reaches(t, "compute.gcp.example:443") {
+		t.Error("the page doesn't connect to the cloud")
+	}
+	// a program that the browser ended starts again, and the kept credential goes on without a sign-in
+	programs.End()
+	if err := world.Call(t, sidecar.DaemonMethodCloudStatus, stackParams, false, status); err != nil || status.Vm.State != "running" || programs.StartCount() != 2 {
+		t.Fatalf("the VM after the program's end: %v, %d starts", err, programs.StartCount())
+	}
+	// a sign-in's token goes with the Sidecar, not with its lapse
+	opened := &sidecar.CloudSignInStart{}
+	if err := world.Call(t, sidecar.DaemonMethodCloudSignInBegin, begin, false, opened); err != nil {
+		t.Fatal(err)
+	}
+	callback, err := fake.Approve(opened.Url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer := &sidecar.DaemonCloudSignInEndParams{SignInId: opened.SignInId, Answer: `{"project":"` + testCloudGcpProject + `","redirect_url":"` + callback + `"}`}
+	if err := world.Call(t, sidecar.DaemonMethodCloudSignInEnd, answer, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	if hosts, setups, signIns := programs.Held(); hosts != 1 || setups != 1 || signIns != 0 {
+		t.Fatalf("held after a sign-in: %d, %d, %d", hosts, setups, signIns)
+	}
+	programs.EndSidecar(world)
+	for deadline := time.Now().Add(sidecar.ScaledForTest(10 * time.Second)); ; time.Sleep(10 * time.Millisecond) {
+		if hosts, _, _ := programs.Held(); hosts == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the program still has the Sidecar's sign-in")
+		}
 	}
 }
 

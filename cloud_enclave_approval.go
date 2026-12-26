@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The wizard's kind 19 request (QD-1535, QD-1964 and QD-2027).
 // The member-vault record carries the exact bytes to resume. Only the

@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The AWS adapter of the cloud setup wizard (owner decision 817; T67; DESIGN-COMPUTE.md §11.3, §11.7, D-ENC-20 to
 // D-ENC-22). It reaches AWS through its documented HTTPS APIs alone, signing each call itself
@@ -119,7 +119,8 @@ type CloudAwsSettings struct {
 	// it, and no link names a template the release did not publish.
 	TemplateUrl string
 	// The app link the template's ReturnToApp output starts with, its outputs in the fragment alone; it must equal
-	// the template's (TestCloudAwsReturnUrlMatchesTemplate).
+	// the template's (TestCloudAwsReturnUrlMatchesTemplate). ur.io's page has ReturnToBrowser's instead, which starts with
+	// CloudSettings.BrowserReturnUrl.
 	ReturnUrl string
 	// Whether the stack's role conditions ec2:ModifyInstanceAttribute on ec2:Attribute/InstanceType for a resize and
 	// on ec2:Attribute/UserData for a restart's fresh invite (vendor detail 2; QD-1542). Off, the role omits the
@@ -205,6 +206,8 @@ type CloudAwsAdapterArgs struct {
 	Client *http.Client
 	// The time the signatures and sessions read; nil is the system's.
 	Now func() time.Time
+	// The stack is made from ur.io's page, so its way back is Settings.BrowserReturnUrl.
+	Browser bool
 	// Nil is DefaultCloudSettings.
 	Settings *CloudSettings
 }
@@ -245,6 +248,11 @@ func NewCloudAwsAdapter(args *CloudAwsAdapterArgs) (CloudAdapter, error) {
 	if err != nil {
 		return nil, err
 	}
+	if args.Browser {
+		own := *config.CloudAwsSettings
+		own.ReturnUrl = settings.BrowserReturnUrl
+		config.CloudAwsSettings = &own
+	}
 	client := args.Client
 	if client == nil {
 		client = &http.Client{Transport: &http.Transport{Proxy: nil, ForceAttemptHTTP2: true}}
@@ -257,21 +265,6 @@ func NewCloudAwsAdapter(args *CloudAwsAdapterArgs) (CloudAdapter, error) {
 		args: args, config: config, client: client, now: now, signInLifetime: settings.SignInLifetime,
 		sessions: map[Id]*cloudAwsCredentials{}, consoleCreates: map[Id]time.Time{},
 	}, nil
-}
-
-// The AWS adapter over this Sidecar's keychain, with hardware as its key store where the host has one: what ur's daemon
-// and the apps register for the wizard (cli/cloud_aws.go).
-func (self *Sidecar) NewCloudAwsAdapterOn(hardware CloudSigningKeyStore) (CloudAdapter, error) {
-	secrets := self.currentCoreSecrets()
-	if secrets == nil {
-		return nil, ErrSidecarNoIdentity
-	}
-	settings := self.settings.Cloud
-	keyring, err := NewCloudKeyring(&CloudKeyringArgs{Secrets: secrets, Hardware: hardware, Now: self.clock.Now, Settings: settings})
-	if err != nil {
-		return nil, err
-	}
-	return NewCloudAwsAdapter(&CloudAwsAdapterArgs{Keyring: keyring, Credentials: NewCloudCredentialStore(secrets), Now: self.clock.Now, Settings: settings})
 }
 
 // A wizard's refusal for an AWS failure: its access removed, an offer AWS lacks, a Return to the app link refused, or

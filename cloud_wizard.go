@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The cloud wizard's engine (owner decision 817; D-REPO-11; D-SDK-38's engine half; DESIGN-COMPUTE §11.3, §11.7;
 // STORAGE-814 T65; FS-143, FS-144): the apps' and ur's plan, create, status, start, stop, resize and delete of a stack
@@ -1256,6 +1256,15 @@ type CloudWizardHostArgs struct {
 	Adapters map[string]CloudAdapter
 	Minter   CloudInviteMinter
 	Hardware CloudSigningKeyStore
+}
+
+// The clouds' adapters and the device's key store as this Sidecar's host has them: what its settings name (CloudSettings.
+// Host), else this program's own adapters over the keychain, with no hardware signer. Building them opens no sign-in.
+func (self *Sidecar) CloudHost() (*CloudWizardHostArgs, error) {
+	if settings := self.settings.Cloud; settings != nil && settings.Host != nil {
+		return settings.Host(self)
+	}
+	return &CloudWizardHostArgs{Adapters: self.ownCloudAdapters()}, nil
 }
 
 // The network's wizard on this Sidecar: stack records in the member's vault, keys and credentials in the core keychain

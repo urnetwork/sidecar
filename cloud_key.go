@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The device's key for a stack (D-ENC-21; question storage-plan-cloud-kept-key): one P-256 key per stack, made on this
 // device and never leaving it, behind an optional hardware signer (the Secure Enclave on Apple, StrongBox or the

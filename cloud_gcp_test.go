@@ -37,8 +37,10 @@ const (
 	testCloudGcpProject       = "ur-test-project"
 	testCloudGcpProjectNumber = "123456789012"
 	testCloudGcpClientId      = "test-client.apps.gcp.example"
-	testCloudGcpRegion        = "us-central1"
-	testCloudGcpZone          = "us-central1-a"
+	// the client of the type for web applications
+	testCloudGcpBrowserClientId = "test-browser.apps.gcp.example"
+	testCloudGcpRegion          = "us-central1"
+	testCloudGcpZone            = "us-central1-a"
 )
 
 // One device's stack CA and the leaf it presents.
@@ -116,10 +118,12 @@ func newTestCloudGcpWorldOf(t *testing.T, serialPageByteCount int, serialKeepByt
 	clock := sidecartest.NewFakeClock(time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC))
 	fake := sidecartest.NewFakeGcp(&sidecartest.FakeGcpArgs{
 		Project: testCloudGcpProject, ProjectNumber: testCloudGcpProjectNumber, OauthClientId: testCloudGcpClientId,
+		OauthBrowserClientId: testCloudGcpBrowserClientId, BrowserRedirectUri: sidecar.DefaultCloudSettings().BrowserReturnUrl,
 		Clock: clock, SerialPageByteCount: serialPageByteCount, SerialKeepByteCount: serialKeepByteCount,
 	})
 	settings := sidecar.DefaultCloudGcpSettings()
 	settings.OauthClientId = testCloudGcpClientId
+	settings.OauthBrowserClientId = testCloudGcpBrowserClientId
 	settings.OauthIssuer = sidecartest.FakeGcpOauthIssuer
 	settings.KindImages = map[string]string{
 		"indexer":         "projects/ur-images-test/global/images/family/ur-indexer",

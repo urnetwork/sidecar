@@ -60,7 +60,11 @@ type FakeGcpArgs struct {
 	Project       string
 	ProjectNumber string
 	OauthClientId string
-	Clock         sidecar.Clock
+	// The client of the type for web applications and its one redirect, "" for none. Its code is asked for with its secret,
+	// which no page has, so only response_type token works for one.
+	OauthBrowserClientId string
+	BrowserRedirectUri   string
+	Clock                sidecar.Clock
 	// The most serial port bytes one read answers, and the most the port keeps, the older dropped. Zero is 1 MiB, as
 	// Compute Engine's.
 	SerialPageByteCount int
@@ -221,6 +225,27 @@ func (self *FakeGcp) MtlsTransport(certificate *tls.Certificate) http.RoundTripp
 		}
 		return self.roundTrip(request, chain)
 	})
+}
+
+// The fake behind a TLS server, which has a client's certificate as its handshake proved it.
+func (self *FakeGcp) ServeHTTP(w http.ResponseWriter, request *http.Request) {
+	asked := request.Clone(request.Context())
+	asked.URL.Scheme, asked.URL.Host = "https", request.Host
+	var chain [][]byte
+	if request.TLS != nil {
+		for _, certificate := range request.TLS.PeerCertificates {
+			chain = append(chain, certificate.Raw)
+		}
+	}
+	response, err := self.roundTrip(asked, chain)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	defer response.Body.Close()
+	maps.Copy(w.Header(), response.Header)
+	w.WriteHeader(response.StatusCode)
+	_, _ = io.Copy(w, response.Body)
 }
 
 // A RoundTripper of a function.
@@ -414,6 +439,8 @@ func (self *FakeGcp) Approve(authorizationUrl string) (string, error) {
 	switch {
 	case parsed.Host != "accounts.gcp.example" || parsed.Path != "/o/oauth2/v2/auth":
 		return "", errors.New("not the fake's authorize endpoint")
+	case query.Get("response_type") == "token":
+		return self.approveToken(query)
 	case query.Get("client_id") != self.args.OauthClientId:
 		return "", errors.New("not the fake's client")
 	case query.Get("response_type") != "code" || query.Get("code_challenge_method") != "S256" ||
@@ -445,6 +472,29 @@ func (self *FakeGcp) Approve(authorizationUrl string) (string, error) {
 	return redirect.String(), nil
 }
 
+// A web application's sign-in without a server: the token itself comes in the redirect's fragment.
+func (self *FakeGcp) approveToken(query url.Values) (string, error) {
+	switch {
+	case self.args.OauthBrowserClientId == "" || query.Get("client_id") != self.args.OauthBrowserClientId:
+		return "", errors.New("not the fake's client for a web application")
+	case query.Get("redirect_uri") != self.args.BrowserRedirectUri:
+		return "", errors.New("redirect_uri_mismatch")
+	case query.Get("state") == "" || query.Has("access_type") || query.Has("code_challenge"):
+		return "", errors.New("not a token request")
+	case query.Get("scope") != fakeGcpCloudPlatformScope:
+		return "", errors.New("not the cloud-platform scope")
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	answer := url.Values{}
+	answer.Set("state", query.Get("state"))
+	answer.Set("access_token", self.issueWithLock(&fakeGcpPrincipal{kind: "owner", expiresAt: self.args.Clock.Now().Add(time.Hour)}))
+	answer.Set("token_type", "Bearer")
+	answer.Set("expires_in", "3599")
+	answer.Set("scope", self.grantedScope)
+	return self.args.BrowserRedirectUri + "#" + answer.Encode(), nil
+}
+
 // The person declines: the redirect carries access_denied.
 func (self *FakeGcp) Deny(authorizationUrl string) (string, error) {
 	parsed, err := url.Parse(authorizationUrl)
@@ -459,6 +509,9 @@ func (self *FakeGcp) Deny(authorizationUrl string) (string, error) {
 	answer := url.Values{}
 	answer.Set("state", query.Get("state"))
 	answer.Set("error", "access_denied")
+	if query.Get("response_type") == "token" {
+		return query.Get("redirect_uri") + "#" + answer.Encode(), nil
+	}
 	answer.Set("iss", FakeGcpOauthIssuer)
 	redirect.RawQuery = answer.Encode()
 	return redirect.String(), nil

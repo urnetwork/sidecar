@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The stack record (D-ENC-21; STORAGE-814 T65): cloud/<stack id>.json on the main file-mode ref of the member's vault,
 // <stack id> in 32 lowercase hex digits, one file per stack, so every device of the member sees the stacks the person

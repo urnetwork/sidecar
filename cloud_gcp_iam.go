@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The stack's IAM (DESIGN-COMPUTE.md §11.3's kept credential and its scope, D-ENC-21; STORAGE-814 T66), made under the
 // setup token:

@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // A server in the person's cloud whose only record a device wrote that counts no longer, a phone that was removed, say
 // (owner decision 1125). Nobody has judged that record since, and a thief who held the phone may have written it. The

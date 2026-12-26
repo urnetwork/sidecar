@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The wizard's create of an enclave kind in the person's own cloud (DESIGN-COMPUTE §11.7's steps there; D-ENC-19,
 // D-ENC-20; STORAGE-814's T71): the engine's steps (cloud_wizard.go) with the enclave's own at four of them, each

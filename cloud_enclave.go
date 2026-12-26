@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The person's own cloud as an enclave provider kind (DESIGN-COMPUTE §11.3, §11.7's steps in the person's own cloud,
 // §11.10; D-ENC-19, D-ENC-20, D-TEAM-40, FS-142's cloud case; owner decisions 816 and 817; STORAGE-814's T71): the

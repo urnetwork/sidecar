@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The kept credential (D-ENC-21; DESIGN-COMPUTE §11.3; FS-144): one per device and stack, in that device's keychain,
 // scoped to the stack the wizard made. What is kept here is the stack's identifiers in the cloud (the project, pool,

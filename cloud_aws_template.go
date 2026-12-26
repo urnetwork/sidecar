@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The stack template (cloud_aws_stack.json; DESIGN-COMPUTE.md §11.3, §11.7, D-ENC-22), embedded so the link the
 // device builds and the tests read the same bytes the release pipeline publishes. The stack is egress-only: a VPC,

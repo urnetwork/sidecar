@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // An app's create and progress reads (QD-1858, QD-2013). The vault keeps the last completed step. The wizard
 // keeps only whether a run is still working or why it stopped. On a restart a confirmed resume reads the vault

@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The stack's Compute Engine resources (DESIGN-COMPUTE.md §11.3, D-ENC-22; STORAGE-814 T66):
 //

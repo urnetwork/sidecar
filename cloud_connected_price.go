@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // QD-2195. T3 may show an already verifiable price on the connected
 // account. It cannot obtain a new plan or ask a cloud for a price.

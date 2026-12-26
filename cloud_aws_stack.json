@@ -336,6 +336,10 @@
     }
   },
   "Outputs": {
+    "ReturnToBrowser": {
+      "Description": "Return to ur.io: open this link in the browser that made the stack.",
+      "Value": {"Fn::Sub": "https://ur.io/cloud/return#account=${AWS::AccountId}&region=${AWS::Region}&stack=${AWS::StackName}&anchor=${Anchor.TrustAnchorArn}&profile=${Profile.ProfileArn}&role=${Role.Arn}"}
+    },
     "ReturnToApp": {
       "Description": "Return to the app: open this link on the device that made the stack.",
       "Value": {"Fn::Sub": "ur://cloud/aws#account=${AWS::AccountId}&region=${AWS::Region}&stack=${AWS::StackName}&anchor=${Anchor.TrustAnchorArn}&profile=${Profile.ProfileArn}&role=${Role.Arn}"}
