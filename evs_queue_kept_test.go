@@ -479,11 +479,13 @@ func TestEvsQueueRetriesAtTheStoreItReachesNow(t *testing.T) {
 	if err := client.DeliverQueue(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if err := client.SetStoreEndpoint(StorageEndpoint{}); err != nil {
+	// the same store, held by this device
+	here := &evsQueueTestHolder{next: writer.holder.next, holderId: writer.world.signer.sidecarId, genesis: writer.holder.genesis}
+	if err := client.SetStoreEndpoint(StorageEndpoint{Url: client.args.EvsUrl, Transport: here, PeerAuthenticated: true}); err != nil {
 		t.Fatal(err)
 	}
 	if _, remote := client.cacheHolder(); remote {
-		t.Skip("the test client keeps its holder without an endpoint")
+		t.Fatal("the store counts as another device's")
 	}
 	retried, err := client.QueueKeptRetry(t.Context(), refusedId, "Laptop")
 	if err != nil || retried.Queued || retried.Beside {
@@ -567,13 +569,13 @@ func TestEvsQueueRefusesAWriteItHasNoRoomFor(t *testing.T) {
 	// online, a full list stops no write
 	writer.commit(t, "out/online.txt", []byte("online"))
 	writer.holder.goAway()
-	waitingId := writer.queue(t, "out/first.txt", []byte("its place was given before the holder went"), 1, nil)
-	if _, err := writer.writeWith(t, "out/more.txt", evsTestContent("more", 2000), nil); !errors.As(err, &full) || full.KeptCount != 1 {
+	if _, err := writer.writeWith(t, "out/first.txt", []byte("first"), nil); !errors.As(err, &full) || full.KeptCount != 1 || full.WaitingCount != 0 {
 		t.Fatalf("a write past the room the kept change takes: %v", err)
 	}
 	if err := client.QueueKeptDiscard(bigId); err != nil {
 		t.Fatal(err)
 	}
+	waitingId := writer.queue(t, "out/first.txt", []byte("first"), 1, nil)
 	moreId := writer.queue(t, "out/more.txt", evsTestContent("more", 2000), 2, nil)
 	writer.holder.comeBack()
 	if err := client.DeliverQueue(t.Context()); err != nil {

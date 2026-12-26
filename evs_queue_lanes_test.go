@@ -250,9 +250,9 @@ func TestEvsQueueRevocationGoesBeforeEveryLane(t *testing.T) {
 	}
 
 	// one repo is held already, and the revocation comes then: a round for every lane asks nothing of the store
-	gkm.refuse(held.world.repoId, ErrGkmKeyMissing)
 	writer.holder.goAway()
 	heldId := held.queue(t, "a.txt", []byte("held"), 1, nil)
+	gkm.refuse(held.world.repoId, ErrGkmKeyMissing)
 	writer.holder.comeBack()
 	if stopped, heldBy := queue.deliverRound(t.Context(), true); stopped != nil || !errors.Is(heldBy, ErrGkmKeyMissing) {
 		t.Fatalf("the round that holds it: stopped by %v, held by %v", stopped, heldBy)
@@ -379,6 +379,8 @@ func TestRecordQueueAcknowledgesPastAHeldRepo(t *testing.T) {
 	record := queuedRecordDepositor(t, writer, store)
 	seen := captureQueuedRecordPosts(t, writer)
 	held, _ := writer.other(t, "held repo")
+	writer.holder.goAway()
+	heldId := held.queue(t, "a.txt", []byte("held"), 1, nil)
 	gkm := &evsQueueTestRepoGkm{}
 	gkm.refuse(held.world.repoId, ErrGkmKeyMissing)
 	refuse := func() {
@@ -386,8 +388,6 @@ func TestRecordQueueAcknowledgesPastAHeldRepo(t *testing.T) {
 		writer.test.client.args.Gkm = gkm
 	}
 	refuse()
-	writer.holder.goAway()
-	heldId := held.queue(t, "a.txt", []byte("held"), 1, nil)
 	first := queueRecordNote(t, record, "first in batch")
 	second := queueRecordNote(t, record, "second in batch")
 	if err := record.Land(t.Context(), []*RecordEntryRef{first, second}); !errors.Is(err, ErrRecordNotLanded) {
