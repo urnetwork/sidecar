@@ -1086,7 +1086,9 @@ message CanonicalAction {                   // built by the daemon; hashed as st
                                             // decisions 737, 749); tls_publish uses 6 for 120 and 121 and 7 for
                                             // re-filing with 122 and 123. Version 8 is kind 15's requested
                                             // Harness grant alone, fields 8, 10, 11, 28 and 29, with scope
-                                            // false (QD-2084). Refuse unknown versions.
+                                            // false (QD-2084). Version 9 is kind 8's for a category's address,
+                                            // fields 22 and one of 124 and 125, with scope false (§15.9).
+                                            // Refuse unknown versions.
   bool scope = 13;                          // a multi-use template (16.6), which an agent asks for only through
                                             // mail_send's uses (owner decision 613)
   bytes repo_id = 14; string path = 15; bytes content_sha256 = 16; uint64 base_version = 17;  // O-tier evs_write,
@@ -1164,6 +1166,8 @@ message CanonicalAction {                   // built by the daemon; hashed as st
   uint32 visitor_pays = 121;                // AclVisitorPays number
   bytes predecessor_grant_id = 122;         // re-file only, 32 B
   bytes publish_generation = 123;           // re-file only, 16 B
+  string category_site = 124;               // mail_alias_create, a new category: its site's registrable domain
+  string follows_label = 125;               // mail_alias_create, a rotation: the label it replaces
 }
 
 // sidecar/protocol/program.proto

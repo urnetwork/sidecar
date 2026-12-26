@@ -5,12 +5,12 @@
 // one that replaced it.
 //
 //	rotate   RotateBurnerRecord is an outward action as a new burner is (I-8): alias_create with the local part the
-//	         address keeps, so an approver sees what CreateBurnerRecord shows. Its effect draws the new label from
-//	         the use's effect_key as a new burner's is drawn, and writes two paths in one push, all or none: the new
-//	         label's record, created only if its path never stood, naming the old label its predecessor, and the old
-//	         label's next version, on the version read, naming the new one its successor with rotated and ends. So no
-//	         label is ever made that its category does not name, two devices rotating one label at once leave one
-//	         successor, and the loser's label never stood, so it is free to draw again
+//	         address keeps and the label it replaces, so an approval of one rotation is no other's. Its effect draws
+//	         the new label from the use's effect_key as a new burner's is drawn, and writes two paths in one push,
+//	         all or none: the new label's record, created only if its path never stood, naming the old label its
+//	         predecessor, and the old label's next version, on the version read, naming the new one its successor with
+//	         rotated and ends. So no label is ever made that its category does not name, two devices rotating one
+//	         label at once leave one successor, and the loser's label never stood, so it is free to draw again
 //	retry    before it tries any label, the effect looks for one an earlier run under the same key created with this
 //	         predecessor, which a lost answer or a restart leaves standing: the rotation is then done, and no second
 //	         label is drawn. A key's label with another predecessor is not this rotation's, and is passed over
@@ -170,7 +170,7 @@ func (self *MailConfig) RotateBurnerRecord(ctx context.Context, args *MailRotate
 		return nil, err
 	}
 	effect := &mailConfigRotateBurnerEffect{config: self, old: old, name: args.Name, keep: args.Keep}
-	canonical := &protocol.CanonicalAction{Kind: uint32(SidecarActionAliasCreate), Alias: args.Name}
+	canonical := &protocol.CanonicalAction{Kind: uint32(SidecarActionAliasCreate), Alias: args.Name, FollowsLabel: old.key}
 	outcome, err := self.authorize(ctx, canonical, effect, &args.Action)
 	if err != nil {
 		return nil, err
@@ -178,7 +178,8 @@ func (self *MailConfig) RotateBurnerRecord(ctx context.Context, args *MailRotate
 	_, label, ok := parseMailConfigEffectRef(outcome.EffectRef)
 	current, currentOk := mailConfigBurnerName(label)
 	if !ok || !currentOk {
-		return nil, fmt.Errorf("%w: an effect reference that names no label", ErrMailConfigInvalid)
+		// the gate answered a use that made no burner
+		return nil, ErrMailConfigNotMade
 	}
 	currentReplay, err := self.refresh(ctx, current)
 	if err != nil {
@@ -193,7 +194,7 @@ func (self *MailConfig) RotateBurnerRecord(ctx context.Context, args *MailRotate
 	}
 	if currentReplay.record.burner.GetPredecessor() != old.key || previousReplay.record.burner.GetSuccessor() != current.key {
 		// the gate answered a use this rotation did not make: never a label its category does not name
-		return nil, fmt.Errorf("%w: the outcome names another rotation", ErrMailConfigUncertain)
+		return nil, ErrMailConfigNotMade
 	}
 	now := self.clock.Now()
 	return &MailBurnerRotation{

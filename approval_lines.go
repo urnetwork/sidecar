@@ -231,7 +231,7 @@ const (
 	ApprovalLineProgramChanged = "program_changed"
 	ApprovalLineApprovedBefore = "approved_before"
 	ApprovalLineWidens         = "widens"
-	// What the setting of the line above was until now.
+	// What the setting of the line above was until now, or the label a category's address had.
 	ApprovalLineWas = "was"
 	// What a provider's disclosure says, which the approval acknowledges.
 	ApprovalLineDisclosure = "disclosure"
@@ -300,7 +300,7 @@ const (
 	ApprovalLineLogSize     = "log_size"
 	ApprovalLineFileType    = "file_type"
 	ApprovalLineFileSize    = "file_size"
-	// What a new enclave is for, and after how many minutes without work it stops.
+	// What a new enclave is for, or the site of a mail category, and after how many minutes without work an enclave stops.
 	ApprovalLineEnclaveFor = "enclave_for"
 	ApprovalLineIdleStop   = "idle_stop"
 	// Skills taken from the internet into an enclave: where they are from, which version, what they hold and under which
@@ -537,6 +537,8 @@ var approvalLineForms = map[string]approvalLineForm{
 	"CanonicalAction.alias":           {id: ApprovalFieldAddress},
 	"mail_send:CanonicalAction.alias": {id: ApprovalLineFrom},
 	"CanonicalAction.alias_group":     {id: ApprovalLineGroup},
+	"CanonicalAction.category_site":   {id: ApprovalLineEnclaveFor},
+	"CanonicalAction.follows_label":   {id: ApprovalLineWas},
 	"CanonicalAction.host":            {id: ApprovalFieldHost},
 	"CanonicalAction.url":             {id: ApprovalFieldUrl},
 

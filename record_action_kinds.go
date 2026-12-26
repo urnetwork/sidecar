@@ -129,6 +129,9 @@ type CanonicalActionKindFields struct {
 	// predecessor_grant_id and publish_generation, 122 and 123 (BR5; QD-1867). An action setting 122 or 123 is version
 	// 7's, which the builder picks where its caller names none.
 	Version7 []protoreflect.FieldNumber
+	// Fields the kind may fill only at version 9: a category's site and the label a rotation replaces, 124 and 125
+	// (§15.9). An action setting one is version 9's, which the builder picks where its caller names none.
+	Version9 []protoreflect.FieldNumber
 	// The fields an action bound for a GrantActivate or a gate may carry beside kind, version and scope, which api,
 	// every reader's GrantActivate check and each gate admit and nothing more (QD-064). Empty for a kind no server
 	// path takes, which every server refuses.
@@ -236,11 +239,13 @@ var canonicalActionKindRows = append([]*CanonicalActionKindFields{
 		TemplateBound:    []protoreflect.FieldNumber{canonicalActionFieldRequireDefaultEgress},
 	},
 	{
-		// mail_alias_create(alias, group?) (§15.8)
+		// mail_alias_create(alias, group?) (§15.8), and at version 9 a category's address, the alias its local part, for
+		// a site or after the label a rotation replaces (§15.9), so no approval of one is an approval of the other
 		Kind:     SidecarActionAliasCreate,
 		Required: []protoreflect.FieldNumber{22},
 		Optional: []protoreflect.FieldNumber{36},
-		Versions: []uint32{1},
+		Versions: []uint32{1, canonicalActionVersionCategory},
+		Version9: []protoreflect.FieldNumber{canonicalActionFieldCategorySite, canonicalActionFieldFollowsLabel},
 	},
 	{
 		// mail_alias_delete(alias): the alias and its mailcfg record's repo, path and base version (§16.6's evs row)
@@ -340,7 +345,8 @@ func (self *CanonicalActionKindFields) allows(field protoreflect.FieldNumber, ve
 		slices.Contains(self.Optional, field) || (version == 2 && slices.Contains(self.Version2, field)) ||
 		(version == canonicalActionVersionCompute && slices.Contains(self.Version5, field)) ||
 		(version == canonicalActionVersionTlsSignIn && slices.Contains(self.Version6, field)) ||
-		(version == canonicalActionVersionTlsRefile && slices.Contains(self.Version7, field))
+		(version == canonicalActionVersionTlsRefile && slices.Contains(self.Version7, field)) ||
+		(version == canonicalActionVersionCategory && slices.Contains(self.Version9, field))
 }
 
 // Whether name is a domain in the one form a row's Domains fields take: dot-separated labels of 1 to 63 lowercase
