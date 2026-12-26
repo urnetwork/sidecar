@@ -2246,10 +2246,11 @@ queue     a push made while the holder is unreachable is accepted locally and ke
           a store that moved whole keeps its Genesis, its repos' ids and their histories (11.13.1's move row), so what
           waits for it is delivered to the device that holds it now, and a push that the old holder refused as moved
           goes again there as it is; a device that took the store over itself delivers what it had waiting to its own
-          store, and what it writes goes behind that until the last of it is in; a record push that a device made
-          while it held the store itself goes to the next holder too, once that store's Genesis and the push's pin
-          are both on the verified log, and a journal entry that no store took is dropped at once, its push built
-          anew under the same push id;
+          store, and the files, git pushes and record pushes it writes meanwhile go behind that until the last of
+          it is in, while a new deposit, an entry of its own that needs no change before it, goes in at once; a
+          record push that a device made while it held the store itself goes to the next holder too, once that
+          store's Genesis and the push's pin are both on the verified log, and a journal entry that no store took is
+          dropped at once, its push built anew under the same push id;
           a push that was sent and lost its answer waits until the verified history shows whether it landed, and one
           that found the holder gone before it was sent goes again as it is once the holder answers;
           conflicts resolve with evs's version checks as today: a git-mode update whose base the tip passed gets 412
