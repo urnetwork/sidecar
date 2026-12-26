@@ -75,6 +75,8 @@ type GitHostRepositoryView struct {
 	Host       string `json:"host"`
 	KeyId      Id     `json:"key_id"`
 	AllowedMs  int64  `json:"allowed_ms"`
+	// The person's agents on their cloud computers may use it too.
+	CloudComputers bool `json:"cloud_computers,omitempty"`
 }
 
 // Everything the person set up.
@@ -284,6 +286,7 @@ func (self *GitHostSetup) View(ctx context.Context) (*GitHostSetupView, error) {
 		name, hostName := repository.Address.Name(), repository.Address.HostName()
 		view.Repositories = append(view.Repositories, &GitHostRepositoryView{
 			Repository: name, Address: repository.Address.Url(), Host: hostName, KeyId: repository.KeyId, AllowedMs: repository.AllowedMs,
+			CloudComputers: repository.CloudComputers,
 		})
 		if key := keys[repository.KeyId]; key != nil {
 			key.Repositories = append(key.Repositories, name)
@@ -372,8 +375,9 @@ func (self *GitHostSetup) RemoveNamedHost(ctx context.Context, confirmed bool, t
 // Puts a repository on the person's list by the address they typed, or gives one that is there another key. A zero
 // keyId keeps its key, else takes the one its host's other repositories use, else the only one. A host nobody confirmed
 // is refused, so nothing stands on the list that couldn't be opened. It is the person's own act, no answer to a request:
-// what waits on this device for the same repository is withdrawn, and goes on by the list.
-func (self *GitHostSetup) AllowAddress(ctx context.Context, confirmed bool, text string, keyId Id) error {
+// what waits on this device for the same repository is withdrawn, and goes on by the list. cloudComputers says whether their
+// agents on their cloud computers may use it too, nil for as it stands: a new one's may not.
+func (self *GitHostSetup) AllowAddress(ctx context.Context, confirmed bool, text string, keyId Id, cloudComputers *bool) error {
 	if !confirmed {
 		return ErrGitHostUnconfirmed
 	}
@@ -397,7 +401,11 @@ func (self *GitHostSetup) AllowAddress(ctx context.Context, confirmed bool, text
 			return err
 		}
 	}
-	if err := self.SetRepository(ctx, confirmed, address, keyId, held != nil && held.CloudComputers); err != nil {
+	cloud := held != nil && held.CloudComputers
+	if cloudComputers != nil {
+		cloud = *cloudComputers
+	}
+	if err := self.SetRepository(ctx, confirmed, address, keyId, cloud); err != nil {
 		return err
 	}
 	if self.added != nil {
