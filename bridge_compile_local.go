@@ -39,7 +39,8 @@ const bridgeBindingCacheFormat = 1
 // The zones a network's private names answer under (§12.9), the label's own first, and the labels its zone publishes: what
 // a running member follows (bridge_name_zones.go) and an app hands to its VPN component's Forwarder.
 type BridgeNameZones struct {
-	Zones          []string
+	Zones []string
+	// Nil while the zone was not read yet, so nobody takes it for a zone that publishes nothing.
 	PublishedNames []string
 }
 

@@ -31,9 +31,10 @@ func DefaultBridgeNameZonesSettings() *BridgeNameZonesSettings {
 	return &BridgeNameZonesSettings{RetryInterval: time.Minute, ResyncInterval: time.Hour}
 }
 
-// Calls set with the network's zones and published names, first as the label table holds them, then on each change,
-// until ctx ends or the answer is called, which waits for a call in flight. Nil settings are the defaults. Returns at
-// once: set is called on one goroutine of its own, in order.
+// Calls set with the network's zones and published names, first as the label table holds them, with nil published names,
+// then as the zone's first read has them, changed or not, and then on each change, until ctx ends or the answer is
+// called, which waits for a call in flight. Nil settings are the defaults. Returns at once: set is called on one
+// goroutine of its own, in order.
 func (self *Sidecar) FollowBridgeNameZones(ctx context.Context, settings *BridgeNameZonesSettings, set func(names *BridgeNameZones)) func() {
 	if settings == nil {
 		settings = DefaultBridgeNameZonesSettings()
@@ -45,7 +46,7 @@ func (self *Sidecar) FollowBridgeNameZones(ctx context.Context, settings *Bridge
 		clock := clockOrReal(self.clock)
 		var held *BridgeNameZones
 		take := func(names *BridgeNameZones) {
-			if ctx.Err() == nil && names != nil && !names.equal(held) {
+			if ctx.Err() == nil && names != nil && (!names.equal(held) || held.PublishedNames == nil && names.PublishedNames != nil) {
 				held = names
 				set(names)
 			}
