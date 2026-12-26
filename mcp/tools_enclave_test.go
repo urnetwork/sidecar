@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -42,6 +43,29 @@ func TestMcpEnclaveDisclosureRequired(t *testing.T) {
 		if !errors.As(refusal, &reply) || reply.Code != McpCodeRefused || reply.Retryable || !strings.HasPrefix(reply.Message, "disclosure_required") ||
 			strings.Contains(reply.Message, "bad;option") || strings.Contains(reply.Message, "ur disclosures ack enclave:cathedral") != (id == "enclave:cathedral") {
 			t.Fatal(refusal)
+		}
+	}
+}
+
+// A name no enclave has, one that two have and an approval that did not come reach the agent in their own words, which
+// hold no name.
+func TestMcpEnclaveRefusalsReachTheAgent(t *testing.T) {
+	for _, c := range []struct {
+		err  error
+		code int64
+		part string
+	}{
+		{err: sidecar.ErrEnclaveNameMissing, code: McpCodeInvalidArguments, part: "enclave_list names them"},
+		{err: sidecar.ErrEnclaveNameAmbiguous, code: McpCodeFailedPrecondition, part: "more than one enclave has that name"},
+		{err: sidecar.ErrApprovalDenied, code: McpCodeRefused, part: "not_approved"},
+		{err: sidecar.ErrApprovalCancelled, code: McpCodeRefused, part: "not_approved"},
+		{err: sidecar.ErrApprovalExpired, code: McpCodeRefused, part: "not_approved"},
+		{err: sidecar.ErrApprovalSpent, code: McpCodeRefused, part: "not_approved"},
+	} {
+		answer := mcpWireError(mcpEnclaveError(fmt.Errorf("enclave studio: %w", c.err)))
+		code, retryable := mcpErrorCode(t, answer)
+		if code != c.code || retryable || !strings.Contains(answer.Error(), c.part) || strings.Contains(answer.Error(), "studio") {
+			t.Errorf("%v answers %d, retryable %t: %q", c.err, code, retryable, answer)
 		}
 	}
 }
