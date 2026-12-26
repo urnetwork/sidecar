@@ -11,7 +11,8 @@
 // One allowance a domain: a later one replaces it, whichever way its end moves, since the later
 // consent is the user's newer word. An allowance that has ended is no allowance and leaves at the next
 // write. Past SmtpSenderSettings.TlsAllowanceMaxCount domains a new domain's allowance is refused
-// rather than another's dropped, so consent a person gave never leaves but by its own end.
+// rather than another's dropped, so consent a person gave never leaves but by its own end or by theirs
+// (end).
 //
 // Layout: one sealed file, tls-allowances, in the mail client's directory of the store (§5.9's
 // <component>/), as JSON rewritten whole by Commit, so a kill leaves the old allowances or the new
@@ -22,7 +23,9 @@
 // a domain (I-13).
 //
 // Trap: an effect key whose allowance a later one replaced is no longer found, so its Lookup answers
-// uncertain, and running it again puts its allowance back over the later one. Both were approved.
+// uncertain, and running it again puts its allowance back over the later one. Both were approved. The
+// key of an allowance the person ended is found no more either, and the gate runs a use again only for
+// the person's own call for the same domain and time.
 //
 // Off the sidecar_http leg, whose Worker sends no mail (§18.10). Safe for concurrent use.
 
@@ -377,4 +380,38 @@ func (self *SmtpTlsAllowanceStore) allow(domain string, expireTime time.Time, ef
 	defer self.stateLock.Unlock()
 	self.domainAllowances = next
 	return allowance.clone(), nil
+}
+
+// Ends domain's allowance, domain already in its form: the file is written whole without it before
+// memory changes, so a restart finds none either. After an error it still holds here, and ending it
+// again writes again. Without one it writes nothing.
+func (self *SmtpTlsAllowanceStore) end(domain string) error {
+	if err := self.load(); err != nil {
+		return err
+	}
+	self.writeLock.Lock()
+	defer self.writeLock.Unlock()
+	now := self.clock.Now()
+	next := func() map[string]*SmtpTlsAllowance {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return maps.Clone(self.domainAllowances)
+	}()
+	if _, ok := next[domain]; !ok {
+		return nil
+	}
+	maps.DeleteFunc(next, func(otherDomain string, other *SmtpTlsAllowance) bool {
+		return otherDomain == domain || !other.heldAt(now)
+	})
+	data, err := encodeSmtpTlsAllowanceFile(next)
+	if err != nil {
+		return fmt.Errorf("%w: smtp tls allowances do not encode", ErrSidecarStoreFailed)
+	}
+	if err := smtpWriteStoreFile(self.store, smtpTlsAllowanceFileName, data); err != nil {
+		return err
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.domainAllowances = next
+	return nil
 }

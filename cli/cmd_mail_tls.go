@@ -4,8 +4,11 @@
 //	ur mail tls [--network=<net>]      the domains allowed on this device, each with the time it ends
 //	ur mail tls allow <domain> --until=<date> [--network=<net>]
 //	                                   allows one domain until then: asked on /dev/tty, and then an approval of its own
+//	ur mail tls end <domain> [--network=<net>]
+//	                                   ends one before its time, asked on /dev/tty. It needs no approval, since it takes
+//	                                   a right away
 //
-// The choice is the person's alone. Both methods are Confirm methods for a known caller outside the hosted networks'
+// The choice is the person's alone. All three methods are Confirm methods for a known caller outside the hosted networks'
 // Harness runs, as mail.unsubscribe is, so no MCP session or hook reaches them, and the core refuses every origin but a
 // person's (MailClient.AllowUnauthenticated). --until has to be named, so no choice made here lasts for good; a second
 // one for the domain replaces the first. The approval is bound to the domain and the time, so the same command finds it
@@ -29,9 +32,10 @@ import (
 const (
 	urMethodMailTlsAllow   = "mail.tls.allow"
 	urMethodMailTlsAllowed = "mail.tls.allowed"
+	urMethodMailTlsEnd     = "mail.tls.end"
 )
 
-const urMailTlsUsage = "  ur mail tls [--network=<net>]\n  ur mail tls allow <domain> --until=<date> [--network=<net>]"
+const urMailTlsUsage = "  ur mail tls [--network=<net>]\n  ur mail tls allow <domain> --until=<date> [--network=<net>]\n  ur mail tls end <domain> [--network=<net>]"
 
 func init() {
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urMailTlsMethods)
@@ -40,6 +44,7 @@ func init() {
 // The daemon's MailClient as the methods use it: *sidecar.MailClient is one, and a test stands a fake in.
 type urMailTlsClient interface {
 	AllowUnauthenticated(ctx context.Context, recipientDomain string, expireTime time.Time, origin sidecar.SidecarActOrigin) error
+	EndUnauthenticated(ctx context.Context, recipientDomain string, origin sidecar.SidecarActOrigin) error
 	UnauthenticatedAllowances() ([]*sidecar.SmtpTlsAllowance, error)
 }
 
@@ -50,9 +55,10 @@ var (
 	errUrMailTlsPersonOnly = errors.New("only a person allows a domain whose mail server can't be authenticated, never a program under a harness")
 	errUrMailTlsUntil      = errors.New("--until takes a date to come, as 2027-02-01, or an RFC 3339 time")
 	errUrMailTlsDomain     = errors.New("not a domain that mail goes to")
+	errUrMailTlsUsed       = errors.New("the approval for this domain and this time was used already, and the choice was ended since: name another --until")
 )
 
-// mail.tls.allow's params, and mail.tls.allowed's, which names the network alone.
+// mail.tls.allow's params, mail.tls.end's, which names no time, and mail.tls.allowed's, which names the network alone.
 type urMailTlsParams struct {
 	Network string `json:"network,omitempty"`
 	Domain  string `json:"domain,omitempty"`
@@ -127,10 +133,30 @@ func urMailTlsMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 					return nil, errUrMailTlsUntil
 				case errors.Is(err, sidecar.ErrSmtpTlsRequest):
 					return nil, errUrMailTlsDomain
+				case errors.Is(err, sidecar.ErrSmtpTlsAllowanceNotKept):
+					return nil, errUrMailTlsUsed
 				case err != nil:
 					return nil, err
 				}
 				return &urMailTlsAllowReply{}, nil
+			},
+		},
+		{
+			Name:    urMethodMailTlsEnd,
+			Confirm: true,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				allows, params, err := client(ctx, call)
+				if err != nil {
+					return nil, err
+				}
+				err = allows.EndUnauthenticated(ctx, params.Domain, sidecar.SidecarActConfirmed)
+				if errors.Is(err, sidecar.ErrSmtpTlsRequest) {
+					return nil, errUrMailTlsDomain
+				}
+				if err != nil {
+					return nil, err
+				}
+				return struct{}{}, nil
 			},
 		},
 		{
@@ -180,6 +206,10 @@ func urMailTlsEnd(untilMillis int64) string {
 
 func runUrMailTls(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	params := &urMailTlsParams{Network: urOptionString(options, "--network")}
+	if options["end"] == true {
+		params.Domain = urOptionString(options, "<domain>")
+		return endUrMailTls(ctx, cli, params)
+	}
 	if options["allow"] != true {
 		reply := &urMailTlsAllowedReply{}
 		if err := cli.callDaemon(ctx, urMethodMailTlsAllowed, params, true, reply); err != nil {
@@ -225,5 +255,23 @@ func runUrMailTls(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return &urExitError{code: urExitFailed, err: errors.New("the domain waits on that approval")}
 	}
 	cli.printf("allowed until %s: mail to %s goes out from this computer even where its mail server can't be authenticated\n", end, params.Domain)
+	return nil
+}
+
+// Asks on the terminal, then has the daemon end the domain's allowance.
+func endUrMailTls(ctx context.Context, cli *urCli, params *urMailTlsParams) error {
+	confirmed, err := confirmOnTty(cli, fmt.Sprintf("Send mail to %s only through a mail server that this computer can authenticate?", params.Domain))
+	if err != nil {
+		return err
+	}
+	if !confirmed {
+		cli.printf("nothing changed\n")
+		return nil
+	}
+	if err := cli.callDaemon(ctx, urMethodMailTlsEnd, params, true, &struct{}{}); err != nil {
+		return err
+	}
+	cli.printf("mail to %s now goes out only through a mail server that this computer can authenticate\n", params.Domain)
+	cli.printf("a message that already waits to go out keeps the domains it was written with, for 5 days at most: ur mail waiting lists it, and ur mail cancel takes it back\n")
 	return nil
 }

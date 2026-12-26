@@ -160,6 +160,31 @@ func TestSmtpTlsAllowancePassesTheRealGate(t *testing.T) {
 	}
 }
 
+// Who asks for the approval reads whose mail it is about and who could read it: the terminal's text names an active
+// URnetwork edge, and the page that every app shows has the sentence on it under its id and in English, with the domain
+// and the end on lines of their own, and says all that the text does.
+func TestSmtpTlsAllowanceRequestSaysWhoCouldReadIt(t *testing.T) {
+	world := newTestApprovalWorld(t)
+	until := world.clock.Now().Add(48 * time.Hour)
+	request := world.pendingRequest(world.tlsPolicy().AllowUnauthenticated(t.Context(), "mail.example", until, nil))
+	render := RenderApprovalRequest(request)
+	if text := render.Text(); !strings.Contains(text, "mail.example") || !strings.Contains(text, "an active URnetwork edge could read it") {
+		t.Errorf("the terminal's text: %s", text)
+	}
+	page := render.Page()
+	if len(page.Meanings) != 1 || page.Meanings[0].Id != ApprovalNoteDoesMailUnverified ||
+		page.Meanings[0].Text != "Mail to this domain is sent even though its server can't prove who it is. Someone in between could read it." {
+		t.Fatalf("the page's sentences: %+v", page.Meanings)
+	}
+	lines := map[string]bool{}
+	for _, line := range page.Lines {
+		lines[line.Id] = true
+	}
+	if !lines[ApprovalLineMailDomain] || !lines[ApprovalLineUntil] || !page.Finished || len(page.Reasons) != 0 {
+		t.Errorf("the page: %+v, lines %v", page, lines)
+	}
+}
+
 // A denial stops the allowance rather than asking again, and nothing is kept.
 func TestSmtpTlsAllowanceDeniedKeepsNothing(t *testing.T) {
 	world := newTestApprovalWorld(t)

@@ -16,6 +16,8 @@
 //	ur mail tls [--network=<net>]      the domains the person lets mail go to without an authenticated mail server
 //	ur mail tls allow <domain> --until=<date> [--network=<net>]
 //	                                   allows one, asked on /dev/tty and approved (cmd_mail_tls.go)
+//	ur mail tls end <domain> [--network=<net>]
+//	                                   ends one before its time, asked on /dev/tty
 //	ur mail place [--network=<net>]    where this device's mail is on a Community network: its own store, the
 //	                                   receiver it is paired with, or a receiver it is not (cmd_mail_place.go)
 //	ur mail address add, ls, rm        the network's addresses; add turns mail on first (cmd_mail_address.go)
@@ -602,7 +604,7 @@ func runUrMailCommand(ctx context.Context, cli *urCli, options docopt.Opts) erro
 	case options["place"] == true:
 		return runUrMailPlace(ctx, cli, network)
 	}
-	return errors.New("ur mail takes address add, address ls, address rm, ls, unread, read, search, send, reply, delete, block, blocked, unblock, rule, keep, waiting, cancel, enable, disable, status, credential, recipients rm, tls, tls allow, records, place, indexer grant or indexer revoke")
+	return errors.New("ur mail takes address add, address ls, address rm, ls, unread, read, search, send, reply, delete, block, blocked, unblock, rule, keep, waiting, cancel, enable, disable, status, credential, recipients rm, tls, tls allow, tls end, records, place, indexer grant or indexer revoke")
 }
 
 // urApproveWhere's words for the approval that the receiver waits for, "" for none.
