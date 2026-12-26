@@ -148,9 +148,17 @@ func harnessMemoryRootOf(roots []string, held string) string {
 
 // What the repository at root holds that its remote doesn't: its changed files, and how many commits.
 func (self *harnessMemoryWorkspace) unsavedRepository(ctx context.Context, root string) ([]string, int, error) {
-	repository, err := OpenGitRepository(ctx, &GitOpenArgs{FileSystem: &gitMemoryWorkspace{workspace: self, root: root}, Settings: DefaultGitSettings()})
+	worktree := &gitMemoryWorkspace{workspace: self, root: root}
+	repository, err := OpenGitRepository(ctx, &GitOpenArgs{FileSystem: worktree, Settings: DefaultGitSettings()})
 	if err != nil {
 		return nil, 0, err
+	}
+	defer repository.Close()
+	if gitHostRemote(repository.Remote()) {
+		// what the host sent is in the store beside it
+		if err := repository.borrowAt(worktree.hostStorePlace(), worktree.directory(), true, nil); err != nil {
+			return nil, 0, err
+		}
 	}
 	status, err := repository.Status(ctx)
 	if err != nil {

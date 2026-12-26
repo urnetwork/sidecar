@@ -7,8 +7,8 @@
 //	         members, and egress names the way out, auto unless it says. A policy this device hasn't read refuses
 //	way out  a window of that egress for each session (git_host_dial.go), or the device's own connection for a host the
 //	         person gave it (git_host_own.go). It never falls back to another
-//	where    the person's own devices. A cloud computer and a page have no source, so the git tool there takes ur://
-//	         remotes alone, as before
+//	where    the person's own devices, a browser that keeps their key among them. A cloud computer has no source, so the
+//	         git tool there takes ur:// remotes alone, as before
 //	settled  a use of either approval kind whose end nobody saw is looked up on the list, or at the host
 
 package sidecar
@@ -221,14 +221,20 @@ type gitHostDevice struct {
 	sidecar *Sidecar
 }
 
-// The outside hosts the Sidecar's git tool may use, nil on a cloud computer and on a page, which have none.
+// The outside hosts the Sidecar's git tool may use, nil on a cloud computer and on a page that isn't the person's device.
 func (self *Sidecar) gitHostDevice() *gitHostDevice {
-	if runtime.GOOS == "js" || self.webFetchEnclave() {
+	if self.webFetchEnclave() {
 		return nil
 	}
 	setup, err := self.GitHostSetup()
 	if err != nil {
 		return nil
+	}
+	if runtime.GOOS == "js" {
+		// a page that may hold none of its person's keys, a burner's and a share's among them
+		if _, err := setup.member(gitHostActUse); err != nil {
+			return nil
+		}
 	}
 	return &gitHostDevice{GitHostSetup: setup, sidecar: self}
 }
