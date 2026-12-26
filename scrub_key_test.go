@@ -360,7 +360,7 @@ func TestRedactionKeyJoinSettlesOneValue(t *testing.T) {
 		}
 	}
 	desktop.list.stateLock.Unlock()
-	masked, _, err := desktop.list.redactText([]byte("then plain-words-of-a-key again"), false, &RedactWhere{RunId: &runId, Place: "prompt"}, false, nil, nil)
+	masked, _, err := desktop.list.redactText([]byte("then plain-words-of-a-key again"), false, &RedactWhere{RunId: &runId, Place: "prompt", Masked: true}, false, nil, nil)
 	if err != nil || bytes.Contains(masked, []byte("plain-words-of-a-key")) {
 		t.Fatal("a session's variable was no longer matched under the shared key")
 	}

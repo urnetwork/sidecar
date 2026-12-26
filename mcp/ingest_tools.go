@@ -73,18 +73,18 @@ func (self *Ingest) toolActionIdWithLock(ctx context.Context, run *ingestRun, to
 	return actionId
 }
 
-// input and output cut to PayloadByteCount together, output first: a truncation gap where cut.
-func (self *Ingest) cutToolBodyWithLock(ctx context.Context, run *ingestRun, input []byte, output []byte) ([]byte, []byte, bool) {
+// input and output, redacted, cut to PayloadByteCount together, output first: a truncation gap where cut.
+func (self *Ingest) cutToolBodyWithLock(ctx context.Context, run *ingestRun, redactor *sidecar.Redactor, input []byte, output []byte) ([]byte, []byte, bool) {
 	cap := self.settings.PayloadByteCount
 	if int64(len(input)+len(output)) <= cap {
 		return input, output, false
 	}
 	truncated := false
 	if int64(len(input)) < cap {
-		output, _ = ingestCut(output, cap-int64(len(input)))
+		output, _ = ingestCutRedacted(redactor, output, cap-int64(len(input)))
 		truncated = true
 	} else {
-		input, _ = ingestCut(input, cap)
+		input, _ = ingestCutRedacted(redactor, input, cap)
 		output = nil
 		truncated = true
 	}
@@ -155,7 +155,7 @@ func (self *Ingest) captureToolCallWithLock(ctx context.Context, run *ingestRun,
 	}
 	input = self.redact(ctx, run, redactor, input)
 	output = self.redact(ctx, run, redactor, output)
-	input, output, truncated := self.cutToolBodyWithLock(ctx, run, input, output)
+	input, output, truncated := self.cutToolBodyWithLock(ctx, run, redactor, input, output)
 	if pathCount := max(self.settings.ToolPathCount, 0); pathCount < len(paths) {
 		paths = paths[:pathCount]
 		if !truncated {
@@ -216,7 +216,7 @@ func (self *Ingest) captureHookEventWithLock(ctx context.Context, run *ingestRun
 		}
 	}
 	redacted := self.redact(ctx, run, redactor, payload)
-	redacted, cut := ingestCut(redacted, self.settings.PayloadByteCount)
+	redacted, cut := ingestCutRedacted(redactor, redacted, self.settings.PayloadByteCount)
 	if cut {
 		self.gap(ctx, run.network, run.networkId, run.runId, sidecar.RecordCoverageGapTruncation)
 	}
@@ -310,7 +310,7 @@ func (self *Ingest) RecordMcpCall(ctx context.Context, call *McpCall, toolName s
 	}
 	input := self.redact(ctx, run, redactor, arguments)
 	output := self.redact(ctx, run, redactor, result)
-	input, output, truncated := self.cutToolBodyWithLock(ctx, run, input, output)
+	input, output, truncated := self.cutToolBodyWithLock(ctx, run, redactor, input, output)
 	exitCode := int32(0)
 	if callErr != nil {
 		exitCode = 1

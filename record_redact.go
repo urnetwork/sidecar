@@ -14,8 +14,10 @@
 //   - With the list, the key is the person's K_r, and each match goes by the list: ur's own formats and PEM private
 //     keys always become markers, with no ask; a value the person chose to redact, or a string they gave `redact`,
 //     becomes its marker wherever a window finds it; a value kept by them stays as written; and a new value is asked
-//     about on its run's card, sealed as written while it waits only under ScrubSettings.KeepNewValuesUntilAnswered
-//     (CO-75's "kept until you answer"), else as its marker meanwhile.
+//     about on its run's card and sealed as written until they answer (CO-75's "kept until you answer";
+//     ScrubSettings.KeepNewValuesUntilAnswered), when the history rewrite takes it out if they redact it. It is its
+//     marker meanwhile in a body no replacement may stand for (recordRedactedKind), and wherever RedactWhere.Masked
+//     says so.
 //
 // Text a network's members share takes RedactShared's [REDACTED:<rule>] instead, since no HMAC of a shared secret may
 // travel (RECORD-M6-11); shared writes that refuse on a secret call Scan, which rewrites nothing and reports PII as
@@ -363,6 +365,15 @@ func (self *Redactor) RedactKind(kind RecordKind, text []byte) ([]byte, []Redact
 func (self *Redactor) RedactKindAt(kind RecordKind, where *RedactWhere, text []byte) ([]byte, []RedactMatch) {
 	key, pii := self.state()
 	defer clear(key)
+	if replaced, _ := recordRedactedKind(kind); !replaced {
+		// nothing takes a value out of such an entry once the person redacts it
+		masked := RedactWhere{}
+		if where != nil {
+			masked = *where
+		}
+		masked.Masked = true
+		where = &masked
+	}
 	return self.redactWith(key, text, pii && !RecordKindPiiExempt(kind), where)
 }
 
