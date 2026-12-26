@@ -51,8 +51,10 @@ func (self *testRoleWorld) stands(name string) bool {
 	return self.admission.State().Member(self.memberIds[name]) != nil
 }
 
+// Whose removal signer's device still owes, once it read what others signed.
 func (self *testRoleWorld) owed(signer string) []string {
 	self.t.Helper()
+	self.world.Settle()
 	owed, err := self.running(signer).MemberRemovalsOwed()
 	if err != nil {
 		self.t.Fatal(err)
@@ -115,7 +117,7 @@ func TestWhoRemovesAPersonFromABrowser(t *testing.T) {
 	world.addPerson("bill", bridge.MemberRole_MEMBER_ROLE_BILLING_ADMIN)
 	world.addPerson("aud", bridge.MemberRole_MEMBER_ROLE_AUDITOR)
 	world.giveRights("noel", sidecar.MemberRightRead|sidecar.MemberRightDevices)
-	world.giveRights("pat", sidecar.MemberRightPeople)
+	world.giveRights("pat", sidecar.MemberRightRead|sidecar.MemberRightPeople)
 	for _, test := range []struct {
 		signer string
 		name   string
@@ -288,7 +290,7 @@ func TestWhoInvitesFromABrowser(t *testing.T) {
 	world := newTestRoleWorld(t, 0, []string{"lin"}, []string{"mia", "noel", "pat"})
 	world.addPerson("bill", bridge.MemberRole_MEMBER_ROLE_BILLING_ADMIN)
 	world.giveRights("noel", sidecar.MemberRightRead|sidecar.MemberRightDevices)
-	world.giveRights("pat", sidecar.MemberRightPeople)
+	world.giveRights("pat", sidecar.MemberRightRead|sidecar.MemberRightPeople)
 	member, admin, billing, owner := bridge.MemberRole_MEMBER_ROLE_MEMBER, bridge.MemberRole_MEMBER_ROLE_ADMIN,
 		bridge.MemberRole_MEMBER_ROLE_BILLING_ADMIN, bridge.MemberRole_MEMBER_ROLE_OWNER
 	for _, test := range []struct {

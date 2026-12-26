@@ -13,6 +13,7 @@ import (
 // refused before anybody is asked, and the question says which of the two it shows (config_member_remove_browser.go).
 func TestARemovalShowsTheAddressThatThePolicyHolds(t *testing.T) {
 	world := newTestTeamAccessWorld(t)
+	world.standing(world.running, world.network)
 	if _, err := world.running.PlanMemberRemoval(world.sam, "dana@team.example"); !errors.Is(err, sidecar.ErrSidecarAddressDiffers) {
 		t.Fatalf("somebody else's address: %v", err)
 	}
