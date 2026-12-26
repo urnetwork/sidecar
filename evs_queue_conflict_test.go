@@ -10,8 +10,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -95,6 +97,12 @@ func TestEvsConflictKeepsBothVersionsAndTakesMine(t *testing.T) {
 	writer.restart(t)
 	writer.requireConflicts(t, 1)
 	change := writer.requireUnsettled(t, "notes.txt")
+	if change.Reason != EvsUnsettledReasonChanged || !slices.Equal(change.Choices, []string{EvsConflictMine, EvsConflictTheirs, EvsConflictBoth}) {
+		t.Fatalf("why it is here, and the choices: %s, %v", change.Reason, change.Choices)
+	}
+	if _, err := writer.test.client.SettleChange(t.Context(), change.QueueId, EvsConflictDelete, nil); !errors.Is(err, ErrEvsUnsettledChoice) {
+		t.Fatalf("a file with two versions deleted: %v", err)
+	}
 	if change.QueueId != laterId || change.Size != int64(len("mine, later")) || change.Removed || change.Theirs.Removed ||
 		change.Theirs.SignerSidecarId == (Id{}) || change.Theirs.Version == 0 {
 		t.Fatalf("the row: %+v, %+v", change, change.Theirs)
@@ -211,6 +219,9 @@ func TestEvsConflictWhileTheHolderIsAway(t *testing.T) {
 	if err != nil || len(changes) != 1 || changes[0].Theirs != nil {
 		t.Fatalf("with the holder away: %+v, %v", changes, err)
 	}
+	if choices := changes[0].Choices; !slices.Equal(choices, []string{EvsConflictTheirs, EvsConflictBoth}) {
+		t.Fatalf("the choices over a version nobody saw: %v", choices)
+	}
 	if _, away := EvsHolderOfflineOf(changes[0].TheirsErr); !away {
 		t.Fatalf("why the other version isn't there: %v", changes[0].TheirsErr)
 	}
@@ -232,7 +243,7 @@ func TestEvsConflictOfADeletedFile(t *testing.T) {
 	writer := newEvsQueueTestWriter(t)
 	phone := writer.otherWriter(t, "phone")
 	change := writer.unsettled(t, phone, "deleted.txt", nil, []byte("theirs"))
-	if !change.Removed {
+	if !change.Removed || !slices.Equal(change.Choices, []string{EvsConflictMine, EvsConflictTheirs}) {
 		t.Fatalf("the row: %+v", change)
 	}
 	if _, err := writer.test.client.SettleChange(t.Context(), change.QueueId, EvsConflictBoth, &change.Theirs.Version); !errors.Is(err, ErrEvsUnsettledRemoved) {
@@ -261,25 +272,166 @@ func TestEvsConflictOfADeletedFile(t *testing.T) {
 	writer.requireConflicts(t, 0)
 }
 
+// D writes path twice with the holder away, the later on the earlier, and the store refuses the earlier for good with code:
+// one row stands for both.
+func (self *evsQueueTestWriter) refused(t *testing.T, path string, status int, code protocol.EvsRefusalCode) *EvsUnsettledChange {
+	t.Helper()
+	self.commit(t, "seed "+path, []byte("seed"))
+	self.holder.goAway()
+	self.queue(t, path, []byte("first"), 1, nil)
+	laterId := self.queue(t, path, []byte("mine"), 2, nil)
+	self.holder.comeBack()
+	func() {
+		self.server.stateLock.Lock()
+		defer self.server.stateLock.Unlock()
+		self.server.pushRefusals = append(self.server.pushRefusals, &evsTestRefusal{status: status, reply: &protocol.EvsRefusalReply{Code: code}})
+	}()
+	if err := self.test.client.DeliverQueue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	changes, err := self.test.client.UnsettledChanges(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, change := range changes {
+		if change.Path == path {
+			if change.QueueId != laterId {
+				t.Fatalf("%s's row is of the earlier change", path)
+			}
+			return change
+		}
+	}
+	t.Fatalf("%s isn't among the %d to decide on", path, len(changes))
+	return nil
+}
+
+// A change the store refuses for good stays, with why, past a restart and the time an outcome is kept, also once the
+// repository is gone from this device's settings. It can be read and deleted and nothing else.
+func TestEvsRefusedChangeStaysUntilDeleted(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	change := writer.refused(t, "share/plan.md", http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_DELETED)
+	if change.Reason != EvsUnsettledReasonRepositoryGone || change.Code != "REPO_DELETED" || change.Theirs != nil || change.TheirsErr != nil ||
+		change.Size != int64(len("mine")) || !slices.Equal(change.Choices, []string{EvsConflictDelete}) {
+		t.Fatalf("the row: %+v", change)
+	}
+	writer.requireConflicts(t, 1)
+	writer.test.clock.advance(writer.test.client.settings.QueueOutcomeKeep + time.Hour)
+	writer.restart(t)
+	writer.requireConflicts(t, 1)
+	client := writer.test.client
+
+	func() {
+		repo := writer.world.config.repo
+		writer.world.config.repo = nil
+		defer func() { writer.world.config.repo = repo }()
+		changes, err := client.UnsettledChanges(t.Context())
+		if err != nil || len(changes) != 1 || changes[0].Reason != EvsUnsettledReasonRepositoryGone {
+			t.Fatalf("with the share ended: %+v, %v", changes, err)
+		}
+		out := &bytes.Buffer{}
+		if err := client.ReadUnsettledChange(t.Context(), change.QueueId, EvsConflictMine, 0, 0, out); err != nil || out.String() != "mine" {
+			t.Fatalf("with the share ended it reads %q, %v", out.String(), err)
+		}
+	}()
+	version := uint64(0)
+	for _, take := range []string{EvsConflictMine, EvsConflictTheirs, EvsConflictBoth} {
+		if _, err := client.SettleChange(t.Context(), change.QueueId, take, &version); !errors.Is(err, ErrEvsUnsettledChoice) {
+			t.Fatalf("%s for a refused change: %v", take, err)
+		}
+	}
+	if err := client.ReadUnsettledChange(t.Context(), change.QueueId, EvsConflictTheirs, 1, 0, &bytes.Buffer{}); !errors.Is(err, ErrEvsUnsettledChoice) {
+		t.Fatalf("the other version of a refused change: %v", err)
+	}
+	posted := writer.holder.pushCount()
+	if _, err := client.SettleChange(t.Context(), change.QueueId, EvsConflictDelete, nil); err != nil {
+		t.Fatal(err)
+	}
+	writer.requireConflicts(t, 0)
+	if usage, err := client.CacheUsage(); err != nil || usage.QueuedByteCount != 0 {
+		t.Fatalf("content kept after the deletion: %+v, %v", usage, err)
+	}
+	if writer.holder.pushCount() != posted {
+		t.Fatal("a deletion here was sent to the store")
+	}
+	if status, err := client.QueueStatus(); err != nil || status.Refused != 0 || status.Conflicts != 0 {
+		t.Fatalf("the queue's status: %+v, %v", status, err)
+	}
+}
+
+// A kill between a refusal's outcome and the removal of the waiting change: the next start finishes it, and what was written
+// is still there to decide on.
+func TestEvsRefusedChangeStaysPastAKillAsItEnds(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	writer.holder.goAway()
+	queueId := writer.queue(t, "share/plan.md", []byte("mine"), 1, nil)
+	queue := writer.test.client.writeQueue()
+	record, err := queue.oldest(nil)
+	if err != nil || record == nil || record.QueueId != queueId {
+		t.Fatalf("the change: %+v, %v", record, err)
+	}
+	store, err := queue.store()
+	if err != nil {
+		t.Fatal(err)
+	}
+	record.State, record.Code, record.EndedMs = EvsQueueRefused, "SCOPE", writer.test.clock.Now().UnixMilli()
+	record.Kept = evsQueueKeepsFile(writer.repo, record)
+	if err := queue.writeRecord(store, record); err != nil {
+		t.Fatal(err)
+	}
+	writer.restart(t)
+	client := writer.test.client
+	changes, err := client.UnsettledChanges(t.Context())
+	if err != nil || len(changes) != 1 || changes[0].QueueId != queueId || client.QueueCount() != 0 {
+		t.Fatalf("after the kill: %+v, %d waiting, %v", changes, client.QueueCount(), err)
+	}
+	writer.requireConflicts(t, 1)
+	out := &bytes.Buffer{}
+	if err := client.ReadUnsettledChange(t.Context(), queueId, EvsConflictMine, 0, 0, out); err != nil || out.String() != "mine" {
+		t.Fatalf("after the kill it reads %q, %v", out.String(), err)
+	}
+}
+
+// Why a change was refused, by the store's code, and by this device's settings where they say that it may not write there.
+func TestEvsRefusedChangeSaysWhy(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	reasonOf := func(code string) string {
+		return writer.test.client.unsettledReason(&evsQueueRecord{State: EvsQueueRefused, Code: code, RepoId: writer.world.repoId})
+	}
+	for code, reason := range map[string]string{
+		"SCOPE": EvsUnsettledReasonNotAllowed, "REPO_DELETED": EvsUnsettledReasonRepositoryGone, "QUOTA_LIMIT": EvsUnsettledReasonNoRoom,
+		EvsQueueCodeInvalid: EvsUnsettledReasonNotStorable, EvsQueueCodeFailed: EvsUnsettledReasonFailed, "VERSIONING": EvsUnsettledReasonRefused,
+	} {
+		if got := reasonOf(code); got != reason {
+			t.Errorf("%s: %s, not %s", code, got, reason)
+		}
+	}
+	writers := writer.world.config.writers
+	writer.world.config.writers = nil
+	defer func() { writer.world.config.writers = writers }()
+	if got := reasonOf(EvsQueueCodeFailed); got != EvsUnsettledReasonNotAllowed {
+		t.Errorf("a device that may not write there any more: %s", got)
+	}
+}
+
 // Sidecar's own writers read their conflicts themselves: nothing of theirs waits for a person.
 func TestEvsConflictIsKeptForPeoplesFilesAlone(t *testing.T) {
 	writer := newEvsQueueTestWriter(t)
 	record := func(path string) *evsQueueRecord {
 		return &evsQueueRecord{Kind: EvsQueueKindFile, Writes: []*evsQueueWrite{{Path: path}}}
 	}
-	if !evsQueueKeepsConflict(writer.repo, record("a.txt")) {
+	if !evsQueueKeepsFile(writer.repo, record("a.txt")) {
 		t.Fatal("a person's file isn't kept")
 	}
-	if evsQueueKeepsConflict(writer.repo, record(string(evsReservedIndexDirectory)+"/a")) {
+	if evsQueueKeepsFile(writer.repo, record(string(evsReservedIndexDirectory)+"/a")) {
 		t.Fatal("an index file is kept")
 	}
-	if evsQueueKeepsConflict(writer.repo, &evsQueueRecord{Kind: EvsQueueKindDeposit}) {
+	if evsQueueKeepsFile(writer.repo, &evsQueueRecord{Kind: EvsQueueKindDeposit}) {
 		t.Fatal("a deposit is kept")
 	}
 	kind := writer.world.config.repo.Kind
 	defer func() { writer.world.config.repo.Kind = kind }()
 	writer.world.config.repo.Kind = protocol.RepoKind_REPO_KIND_MAILBOX
-	if evsQueueKeepsConflict(writer.repo, record("a.txt")) {
+	if evsQueueKeepsFile(writer.repo, record("a.txt")) {
 		t.Fatal("a mailbox's file is kept")
 	}
 }
@@ -354,6 +506,9 @@ func TestDaemonStorageConflicts(t *testing.T) {
 	if files, err := os.ReadDir(directory); err != nil || len(files) != 4 {
 		t.Fatalf("a second save replaced a file: %d, %v", len(files), err)
 	}
+	if row.Reason != EvsUnsettledReasonChanged || len(row.Choices) != 3 {
+		t.Fatalf("why it is here, and the choices: %s, %v", row.Reason, row.Choices)
+	}
 	reply, err = call(DaemonMethodStorageConflictsSave, &DaemonStorageConflictParams{QueueId: row.QueueId, Dir: filepath.Join(directory, "none")}, false)
 	if err != nil || reply.Refusal == nil || reply.Refusal.Code != StorageRefusalFolder {
 		t.Fatalf("no folder: %+v, %v", reply, err)
@@ -381,4 +536,28 @@ func TestDaemonStorageConflicts(t *testing.T) {
 		t.Fatalf("after the choice the status counts %d", state.Conflicts)
 	}
 	writer.requireRead(t, "docs/plan.md", []byte("theirs"))
+
+	// a refused change has one version to save, and goes by a confirmed deletion alone
+	refused := writer.refused(t, "docs/late.md", http.StatusForbidden, protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE)
+	reply, err = call(DaemonMethodStorageConflicts, &DaemonStorageConflictParams{}, false)
+	if err != nil || len(reply.Conflicts) != 1 || reply.Conflicts[0].Reason != EvsUnsettledReasonNotAllowed || reply.Conflicts[0].Code != "SCOPE" ||
+		reply.Conflicts[0].Theirs != nil || reply.Conflicts[0].HolderOffline || !slices.Equal(reply.Conflicts[0].Choices, []string{EvsConflictDelete}) {
+		t.Fatalf("the refused row: %+v, %v", reply, err)
+	}
+	if reply, err = call(DaemonMethodStorageConflictsSave, &DaemonStorageConflictParams{QueueId: refused.QueueId, Dir: directory}, false); err != nil || len(reply.Files) != 1 {
+		t.Fatalf("the refused change saved: %+v, %v", reply, err)
+	}
+	if content, err := os.ReadFile(reply.Files[0]); err != nil || string(content) != "mine" {
+		t.Fatalf("the refused change's file holds %q, %v", content, err)
+	}
+	remove := &DaemonStorageConflictParams{QueueId: refused.QueueId, Take: EvsConflictDelete}
+	if _, err := call(DaemonMethodStorageConflictsTake, remove, false); !errors.Is(err, ErrSidecarActRefused) {
+		t.Fatalf("an unconfirmed deletion: %v", err)
+	}
+	if reply, err = call(DaemonMethodStorageConflictsTake, remove, true); err != nil || reply.Refusal != nil {
+		t.Fatalf("the deletion: %+v, %v", reply, err)
+	}
+	if state := running.StorageStatus(); state.Conflicts != 0 {
+		t.Fatalf("after the deletion the status counts %d", state.Conflicts)
+	}
 }

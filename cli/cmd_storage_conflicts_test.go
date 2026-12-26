@@ -62,7 +62,7 @@ func (self *testUrStorageConflicts) paramsOf(t *testing.T, method string) []*sid
 func TestUrStorageConflicts(t *testing.T) {
 	queueId, repoId := sidecar.NewId(), sidecar.NewId()
 	conflict := &sidecar.DaemonStorageConflict{
-		QueueId: queueId, RepoId: repoId, Path: "docs/plan\x1b[2J.md", MadeMs: 1767312000000, ByteCount: 2048,
+		QueueId: queueId, RepoId: repoId, Path: "docs/plan\x1b[2J.md", Reason: sidecar.EvsUnsettledReasonChanged, MadeMs: 1767312000000, ByteCount: 2048,
 		Theirs: &sidecar.DaemonStorageConflictTheirs{Version: 7, TimeMs: 1767315600000, Device: "nas"},
 	}
 	storage := &testUrStorageConflicts{conflicts: []*sidecar.DaemonStorageConflict{conflict}}
@@ -141,6 +141,66 @@ func TestUrStorageConflicts(t *testing.T) {
 	}
 	if sent := storage.paramsOf(t, sidecar.DaemonMethodStorageConflictsTake); len(sent) != 2 || sent[1].Version != nil {
 		t.Fatalf("theirs unseen sent %+v", sent)
+	}
+}
+
+// A refused change says why, is saved or deleted, and is never taken: delete asks with what is lost, and a file with two
+// versions isn't deleted by it.
+func TestUrStorageConflictsOfARefusedChange(t *testing.T) {
+	refusedId, changedId := sidecar.NewId(), sidecar.NewId()
+	refused := &sidecar.DaemonStorageConflict{
+		QueueId: refusedId, RepoId: sidecar.NewId(), Path: "shared/plan.md", Reason: sidecar.EvsUnsettledReasonNotAllowed, Code: "SCOPE",
+		Choices: []string{sidecar.EvsConflictDelete}, MadeMs: 1767312000000, ByteCount: 2048,
+	}
+	storage := &testUrStorageConflicts{conflicts: []*sidecar.DaemonStorageConflict{refused, {
+		QueueId: changedId, RepoId: sidecar.NewId(), Path: "own.md", Reason: sidecar.EvsUnsettledReasonChanged, MadeMs: 1767312000000,
+		Theirs: &sidecar.DaemonStorageConflictTheirs{Version: 3},
+	}}}
+	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		for _, method := range storage.methods() {
+			if err := daemon.RegisterMethod(method); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	ur := func(answer string, args ...string) (int, string, string, string) {
+		cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+		tty := &testTty{lines: []string{answer}}
+		cli.openTty = func() (urTty, error) { return tty, nil }
+		code := cli.main(context.Background(), append([]string{"ur", "storage", "conflicts"}, args...))
+		return code, stdout.String(), stderr.String(), tty.written.String()
+	}
+	if code, out, _, _ := ur(""); code != urExitOk || !strings.Contains(out, "refused: you may not write there any more") ||
+		!strings.Contains(out, "ur storage conflicts delete <id>") || !strings.Contains(out, "ur storage conflicts take <id>") {
+		t.Fatalf("the list: exit %d, %q", code, out)
+	}
+	for reason, words := range map[string]string{
+		sidecar.EvsUnsettledReasonRepositoryGone: "isn't shared with this device any more", sidecar.EvsUnsettledReasonNoRoom: "no room",
+		sidecar.EvsUnsettledReasonNotStorable: "this name in this place", sidecar.EvsUnsettledReasonFailed: "after several tries",
+		sidecar.EvsUnsettledReasonRefused: "(VERSIONING)", "one this ur doesn't know": "(VERSIONING)",
+	} {
+		if line := urStorageConflictRefused(&sidecar.DaemonStorageConflict{Reason: reason, Code: "VERSIONING"}); !strings.Contains(line, words) {
+			t.Errorf("%s: %q", reason, line)
+		}
+	}
+	for _, args := range [][]string{{"take", refusedId.String(), "mine"}, {"take", refusedId.String(), "theirs"}, {"take", refusedId.String(), "both"}, {"delete", changedId.String()}} {
+		if code, _, _, asked := ur("y", args...); code == urExitOk || asked != "" {
+			t.Fatalf("%v: exit %d, asked %q", args, code, asked)
+		}
+	}
+	if code, out, _, asked := ur("n", "delete", refusedId.String()); code != urExitOk || !strings.Contains(out, "nothing changed") ||
+		!strings.Contains(asked, "It is only on this device and can't be brought back.") || !strings.Contains(asked, "you may not write there any more") {
+		t.Fatalf("a no: exit %d, %q, asked %q", code, out, asked)
+	}
+	if sent := storage.paramsOf(t, sidecar.DaemonMethodStorageConflictsTake); len(sent) != 0 {
+		t.Fatalf("sent without a yes: %+v", sent)
+	}
+	if code, out, stderr, _ := ur("y", "delete", refusedId.String()); code != urExitOk || !strings.Contains(out, "is deleted") {
+		t.Fatalf("a yes: exit %d, %q, %q", code, out, stderr)
+	}
+	if sent := storage.paramsOf(t, sidecar.DaemonMethodStorageConflictsTake); len(sent) != 1 || sent[0].Take != sidecar.EvsConflictDelete ||
+		sent[0].QueueId != refusedId || sent[0].Version != nil {
+		t.Fatalf("delete sent %+v", sent)
 	}
 }
 
