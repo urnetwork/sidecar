@@ -91,13 +91,14 @@ func (self *PageApprovalChannel) pageRecoveries(ctx context.Context, pending []*
 }
 
 // The member this device is of, as the authority in force admits it, which the approvals ask as well: no id for a tagged
-// device, one that is revoked or not admitted yet.
+// device, one that is revoked or not admitted yet, and where no authority is in force.
 func (self *PageApprovalChannel) ownMemberId() Id {
-	identity := self.sidecar.currentIdentity()
-	if identity == nil {
+	// none once the follower closed or refused the log, which may be while a list waits for names
+	identity, authority := self.sidecar.currentIdentity(), self.sidecar.authority()
+	if identity == nil || authority == nil {
 		return Id{}
 	}
-	own := self.sidecar.authority().Admission(identity.SidecarId)
+	own := authority.Admission(identity.SidecarId)
 	if own == nil || own.Row == nil || own.Row.GetRevokedAt() != 0 || len(own.TagIds) != 0 {
 		return Id{}
 	}
