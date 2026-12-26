@@ -103,15 +103,14 @@ func (self *EnclaveSshBinding) Start(ctx context.Context, key crypto.Signer) (*E
 		return nil, ErrEnclaveDaemonUnavailable
 	}
 	signer, err := ssh.NewSignerFromSigner(key)
-	registry := NewSshKeyRegistry(authority.client)
-	if err != nil || !self.host.matchesKey(registry, identity.SidecarId, signer.PublicKey()) {
+	if err != nil {
 		return nil, ErrSshDeviceKeyRefused
 	}
 	generation := identity.Generation
-	self.local = &sshDeviceIdentity{
+	local := &sshDeviceIdentity{
 		core:    owner,
 		network: self.host.network, device: self.host.device, signer: signer,
-		registry: registry, settings: owner.settings.Ssh,
+		registry: NewSshKeyRegistry(authority.client), settings: owner.settings.Ssh,
 		active: func() bool {
 			current := owner.currentIdentity()
 			return ctx.Err() == nil && self.bridge.ctx.Err() == nil && current != nil &&
@@ -119,11 +118,36 @@ func (self *EnclaveSshBinding) Start(ctx context.Context, key crypto.Signer) (*E
 				current.Generation == generation && owner.authority() == authority
 		},
 	}
+	if err := self.host.verifyOwnKey(ctx, local); err != nil {
+		return nil, err
+	}
+	self.local = local
 	stop := context.AfterFunc(ctx, self.cancel)
 	return &EnclaveDaemonService{Done: self.bridge.ctx.Done(), Close: func() {
 		stop()
 		self.Close()
 	}}, nil
+}
+
+// Whether the enclave that local runs in still holds its enrollment and the
+// host key registered for it. Until a device has followed a change of the
+// configuration it knows of, no key of its log is known to stand, and another
+// device can make one at any moment, as by registering its own key. So a check
+// that meets one waits for it, for a bounded time, and is made again
+// (checkFollowed). Only a configuration that stands refuses, with its reason.
+func (self *sshEnclaveInstance) verifyOwnKey(ctx context.Context, local *sshDeviceIdentity) error {
+	return local.checkFollowed(ctx, func() error {
+		if !local.active() {
+			return sshKeyRefused("this enclave's enrollment ended")
+		}
+		if _, behind := sshKeyConfigStanding(local.registry.client); behind != "" {
+			return sshKeyRefused(behind)
+		}
+		if !self.matchesKey(local.registry, local.device, local.signer.PublicKey()) {
+			return sshKeyRefused("this enclave's host key does not stand in the configuration")
+		}
+		return nil
+	})
 }
 
 // The registered host remains inaccessible until its Harness is
