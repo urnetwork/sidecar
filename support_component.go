@@ -7,7 +7,7 @@
 // a message waits for support:urnetwork's current version. The network's settings come from its verified compute block
 // (support_sources_compute.go), and the token the Sidecar's exchange mints for the feedback audience, its resource the
 // support line's host (support_token.go). Sidecar.SecretMatcher already reads compute custody at each send. The release switch
-// SupportSettings.ServiceEnabled keeps message submission and the push topic disabled until G-SUP-service passes (§28.21).
+// SupportSettings.ServiceEnabled, off, keeps message submission and the push topic disabled (§28.21).
 
 package sidecar
 

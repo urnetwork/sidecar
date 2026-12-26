@@ -7,10 +7,11 @@
 //
 // Send runs §28.6's checks in order, each failing only its call (§28.14):
 //
-//	release     the release's support switch (SupportSettings.ServiceEnabled), off until G-SUP-service passes
+//	release     the release's support switch (SupportSettings.ServiceEnabled)
 //	network     the compute block's support: egress on, persons, auto_only or off; agents and logs
 //	person      the person's support key, {"agents": true, "agent_logs": true}, written only by their own act
-//	disclosure  support:urnetwork acknowledged at its current version, else disclosure_required
+//	disclosure  support:urnetwork acknowledged at its current version, else disclosure_required, or no_host while the
+//	            signed list holds neither the text nor the address
 //	form        16 KiB of UTF-8, control characters dropped, hidden text refused; files at most 3 of 10 MiB, UTF-8
 //	            text, PNG or JPEG
 //	secrets     a match refuses an agent's message, secret_in_message, and warns on a person's

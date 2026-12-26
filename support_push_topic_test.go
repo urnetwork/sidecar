@@ -491,8 +491,8 @@ func TestSupportUnreadRepliesCountsThePersons(t *testing.T) {
 	}
 }
 
-// A Sidecar holds the support topic on its generations only with the skill on: with the release's switch off, as it is
-// until G-SUP-service passes, its client subscribes to nothing.
+// A Sidecar holds the support topic on its generations only with the skill on: with the release's switch off its client
+// subscribes to nothing.
 func TestSupportTopicIsHeldOnlyWithTheSkillOn(t *testing.T) {
 	for _, enabled := range []bool{false, true} {
 		instance, enrollment := newTestEnrolledInstance(t)

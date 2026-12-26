@@ -42,9 +42,9 @@
 // with State's view and the settings, or unmoved once SupportSettings.WatchWait passes or the session ends.
 // send and report answer the core's SupportSendAnswer (the root's support_send_answer.go): the result, or the refusal's
 // code and English line, which ur prints, with its fields beside them for the apps.
-// ur support logs and ur support export are cmd_support.go's. Until G-SUP-service passes, the release's switch is off:
-// send and report are refused release_off, whose line says support is reached through the app's form, nothing is
-// posted, and the conversation the other forms read stays empty (§28.21).
+// ur support logs and ur support export are cmd_support.go's. While the signed list has no line for support, send and
+// report are refused no_host, and with the release's switch off release_off. Both lines say that support is reached
+// through the app's form, nothing is posted, and the conversation the other forms read stays empty (§28.21).
 
 package cli
 

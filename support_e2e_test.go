@@ -12,8 +12,9 @@ import (
 
 // The release must explicitly opt in, in a valid, unambiguous manifest.
 func TestSupportSwitchFromTheManifest(t *testing.T) {
-	if DefaultSupportSettings().ServiceEnabled {
-		t.Fatal("a source build enabled support before the owner gates opened")
+	// this release's own manifest opts in, since it holds all of Sidecar (owner decision 1196)
+	if !DefaultSupportSettings().ServiceEnabled {
+		t.Fatal("the release's own switch is off")
 	}
 	for _, c := range []struct {
 		raw     string
