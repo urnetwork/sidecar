@@ -461,7 +461,7 @@ func (self *indexEvsStore) Commit(ctx context.Context, push *indexPush) (*indexC
 		extras.flags, extras.exactVersion = uint32(protocol.EvsPushFlag_EVS_PUSH_EXACT_HEAD), push.baseVersion
 	}
 	result, err := self.repo.writePaths(ctx, &EvsWritePathsArgs{RefName: self.refName, Writes: writes}, extras)
-	if errors.Is(err, errEvsExactHeadMoved) || push.exact && IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE) {
+	if errors.Is(err, errEvsExactHeadMoved) || push.exact && evsExactHeadRefused(err) {
 		return nil, errors.Join(&indexRefusal{kind: indexRefusalConflict}, err)
 	}
 	if err != nil {

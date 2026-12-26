@@ -330,6 +330,13 @@ var errEvsExactHeadMoved = errors.New("evs: the head an index push must follow m
 var errEvsIndexExactUnsupported = errors.New("evs: exact-head index pushes are not supported")
 var errEvsSecretExactHeadUnsupported = errors.New("evs: signed exact-head secret writes are not supported")
 
+// Whether err is evs's refusal of a push held to an exact head for a head that has moved. evs judges a push's path epoch
+// before its base (§11.8's 5e and 5f), so where the version that came between is a mapper's cut-over it answers 412
+// PATH_EPOCH, and 409 BASE_STALE for any other.
+func evsExactHeadRefused(err error) bool {
+	return IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE) || IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_PATH_EPOCH)
+}
+
 // Commits the keeper's updates at the verified head of an owner-bound secret repo, which is never indexed.
 // There is no exact-head variant for a general repo or a different ref.
 func (self *EvsRepo) writeSealPathsAtHead(ctx context.Context, writes []*EvsPathWrite, head evsSecretWriteHead) (*EvsWritePathsResult, error) {
@@ -497,7 +504,7 @@ func (self *EvsRepo) writePathsPlanned(ctx context.Context, args *EvsWritePathsA
 		case err == nil:
 			return result, plan, nil
 		case exact:
-			if IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE) {
+			if evsExactHeadRefused(err) {
 				err = fmt.Errorf("%w: %w", errEvsSecretHeadMoved, err)
 			}
 			return nil, plan, err
