@@ -509,10 +509,8 @@ func (self *SupportClient) Send(ctx context.Context, args *SupportSendArgs) (*Su
 	}
 
 	// disclosure, grace 0: only the current version lets a message go
-	disclosureVersion := supportDisclosure(sources.Disclosures).approvedVersion()
-	if disclosureVersion == 0 {
-		refusal := supportRefused(SupportRefusalDisclosureRequired)
-		refusal.DisclosureId = SupportDisclosureId
+	disclosureVersion, refusal := sources.approvedDisclosure()
+	if refusal != nil {
 		return nil, self.refuse(args, refusal)
 	}
 

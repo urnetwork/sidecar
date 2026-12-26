@@ -106,6 +106,8 @@ func (self *SupportRefusalError) Error() string {
 		return fmt.Sprintf("%s: retry after %s", self.Refusal, self.RetryAfter.Round(time.Second))
 	case SupportRefusalDisclosureRequired:
 		return fmt.Sprintf("%s: %s; the person reads it in the app's settings or with ur disclosures ack %s", self.Refusal, self.DisclosureId, self.DisclosureId)
+	case SupportRefusalNoHost:
+		return fmt.Sprintf("%s: support's conversation isn't open yet: reach support through the app's form", self.Refusal)
 	case SupportRefusalRating:
 		return fmt.Sprintf("%s: kind review takes a rating from %d to %d; kind fix_check takes worked, yes or no; no other kind takes either",
 			self.Refusal, SupportRatingMin, SupportRatingMax)

@@ -123,10 +123,8 @@ func (self *SupportClient) Report(ctx context.Context, args *SupportReportArgs) 
 	}
 
 	// disclosure, grace 0
-	disclosureVersion := supportDisclosure(sources.Disclosures).approvedVersion()
-	if disclosureVersion == 0 {
-		refusal := supportRefused(SupportRefusalDisclosureRequired)
-		refusal.DisclosureId = SupportDisclosureId
+	disclosureVersion, refusal := sources.approvedDisclosure()
+	if refusal != nil {
 		return nil, self.refuse(sendArgs, refusal)
 	}
 	scope, err := initialSupportScope(sources.Policy, true)

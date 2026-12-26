@@ -189,6 +189,21 @@ type SupportSources struct {
 	WantPolicy func()
 }
 
+// The version a message goes under, or why none does: the person has not acknowledged the current one, or the signed list
+// holds neither the text nor the address yet, so there is nothing to read and support is not open.
+func (self *SupportSources) approvedDisclosure() (uint32, *SupportRefusalError) {
+	disclosure := supportDisclosure(self.Disclosures)
+	if version := disclosure.approvedVersion(); version != 0 {
+		return version, nil
+	}
+	if disclosure.Current == 0 && self.policyHost() == "" {
+		return 0, supportRefused(SupportRefusalNoHost)
+	}
+	refusal := supportRefused(SupportRefusalDisclosureRequired)
+	refusal.DisclosureId = SupportDisclosureId
+	return 0, refusal
+}
+
 // The host named by the verified policy, empty while the policy names none.
 func (self *SupportSources) policyHost() string {
 	if self.Policy == nil {
