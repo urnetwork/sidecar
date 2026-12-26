@@ -581,6 +581,8 @@ func TestEnclaveClientCreateTypedErrors(t *testing.T) {
 		{status: http.StatusForbidden, body: `{"code":"disclosure_required"}`, code: "disclosure_required"},
 		{status: http.StatusUnavailableForLegalReasons, body: `{"code":"region_refused"}`, code: "region_refused"},
 		{status: http.StatusServiceUnavailable, body: `{"code":"not_built"}`, code: "not_built"},
+		{status: http.StatusForbidden, body: `{"code":"suspended","reason":"hold"}`, code: "suspended", reason: "hold"},
+		{status: http.StatusForbidden, body: `{"code":"suspended","reason":"standing"}`, code: "suspended", reason: "standing"},
 	} {
 		client := newTestEnclaveClientOffering(t, offered, func(*http.Request) (*http.Response, error) {
 			return testEnclaveClientReply(c.status, "application/json", []byte(c.body)), nil
@@ -590,6 +592,12 @@ func TestEnclaveClientCreateTypedErrors(t *testing.T) {
 		if view != nil || !errors.As(err, &refusal) || refusal.Route != "POST /v1/enclaves" || refusal.Status != c.status ||
 			refusal.Code != c.code || refusal.Reason != c.reason {
 			t.Errorf("%s: %v, %v", c.body, view, err)
+		}
+		// only an operator's hold is told as one, here and by the daemon to an app
+		data := newDaemonRpcErrorData(err)
+		if held := c.reason == "hold"; errors.Is(err, ErrComputeHold) != held || (data != nil) != held ||
+			held && (data.Reason != DaemonReasonComputeHold || !errors.Is(&DaemonRpcError{Message: err.Error(), Data: data}, ErrComputeHold)) {
+			t.Errorf("%s: a client of the daemon reads %+v", c.body, data)
 		}
 	}
 	for _, c := range []struct {
