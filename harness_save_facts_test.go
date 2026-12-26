@@ -300,7 +300,7 @@ func TestEveryStatementOfTheKeysIsSaid(t *testing.T) {
 		{bridge.SignedType_SIGNED_ADMISSION_CONFIRM, &protocol.AdmissionConfirm{SidecarId: deviceId.Bytes()}, []string{"act: device_confirmed", device, none, person}},
 		{bridge.SignedType_SIGNED_OWNER_CONFIRM, &protocol.OwnerConfirm{SidecarId: deviceId.Bytes()}, []string{"act: owner_confirmed", device, none, person}},
 		{bridge.SignedType_SIGNED_DELEGATION_REVOKE, &protocol.DelegationRevoke{DelegationId: []byte{5}, SinceN: 7},
-			[]string{"act: delegation_revoked", "registered_key: 05", "details: undone", "undone_from: not_read"}},
+			[]string{"act: delegation_revoked", "delegation: 05", "details: undone", "undone_from: not_read"}},
 	} {
 		said[statement.signedType] = true
 		facts := &harnessSaveFacts{state: state}
@@ -339,7 +339,7 @@ func TestAnOwnRequestIsSaidBeforeTheKeyApprovesIt(t *testing.T) {
 	if err := world.approver.ForHost(ApprovalHostAppLocal).Decide(t.Context(), own.ApprovalId(), testShownApproval(own), SidecarActConfirmed, refused); !errors.Is(err, ErrSidecarActPresence) {
 		t.Errorf("on a refused check: %v", err)
 	}
-	if len(said) < 2 || said[0] != "act: "+string(SidecarActionDnsSet) || !strings.Contains(strings.Join(said, "\n"), "198.51.100.7") {
+	if len(said) < 2 || said[0] != "act: "+approvalKindName(SidecarActionDnsSet) || !strings.Contains(strings.Join(said, "\n"), "198.51.100.7") {
 		t.Errorf("the sheet says %q", said)
 	}
 }

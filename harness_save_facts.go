@@ -51,8 +51,9 @@ const (
 	HarnessSaveFactSignatures = "signatures_needed"
 	// How many admins must sign a change of the Team from now on.
 	HarnessSaveFactAdminsNeeded = "admins_needed"
-	// A registered key or an agent's delegation, by its id in the log.
-	HarnessSaveFactKey = "registered_key"
+	// A registered key and a delegation, each by its id in the log.
+	HarnessSaveFactKey        = "registered_key"
+	HarnessSaveFactDelegation = "delegation"
 	// From when what a device or an agent did doesn't count.
 	HarnessSaveFactUndoneFrom = "undone_from"
 	// The SHA-256 of a machine's own key, which its people can compare.
@@ -537,7 +538,7 @@ func (self *harnessSaveFacts) named(view *TeamAccessView, names map[Id]string, m
 		self.part(HarnessSaveWordRecoveryStopped, "a recovery is stopped").person(view, *memberId)
 		return true
 	case *protocol.DelegationRevoke:
-		self.part(HarnessSaveWordDelegationRevoked, "an agent's access is taken back").code(HarnessSaveFactKey, message.GetDelegationId())
+		self.part(HarnessSaveWordDelegationRevoked, "an agent's access is taken back").code(HarnessSaveFactDelegation, message.GetDelegationId())
 		if sinceN := message.GetSinceN(); sinceN != 0 {
 			self.undoneFrom(nil, sinceN)
 		}
@@ -707,7 +708,7 @@ func (self *harnessSaveFacts) ownRole(view *TeamAccessView, roleId Id) *harnessS
 // What the person's own key says yes to where it approves a request that this device filed: what the request is, and the lines
 // of its approval page (approval_page.go).
 func (self *ApprovalRender) keyedFacts() []*ApprovalLine {
-	facts := []*ApprovalLine{{Id: HarnessSaveFactAct, Name: HarnessSaveFactAct, Values: []*ApprovalNoteValue{approvalLineWord(string(self.Kind), self.KindName)}}}
+	facts := []*ApprovalLine{{Id: HarnessSaveFactAct, Name: HarnessSaveFactAct, Values: []*ApprovalNoteValue{approvalLineWord(self.KindName, self.KindName)}}}
 	for _, line := range self.pageLines() {
 		if len(line.Values) == 0 {
 			empty := *line
@@ -715,6 +716,10 @@ func (self *ApprovalRender) keyedFacts() []*ApprovalLine {
 			line = &empty
 		}
 		facts = append(facts, line)
+	}
+	if self.Kind == SidecarActionCalendarWrite {
+		// its events stand on cards beside the page
+		facts = append(facts, &ApprovalLine{Id: ApprovalLineDetails, Name: ApprovalLineDetails, Values: []*ApprovalNoteValue{approvalLineWord(HarnessSaveWordNotRead, "couldn't be read on this device")}})
 	}
 	return facts
 }
