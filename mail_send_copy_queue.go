@@ -4,7 +4,7 @@
 // outcomes share one push. A holder rejecting a stale segment therefore sees no envelope. The mail send watch
 // replans just those segments on a conflict, reusing the original bytes and authorization.
 //
-// EVS drops a terminal change's chunks. Before making a change deliverable, keep the original message and the
+// EVS drops a conflicted entry's chunks. Before making a change deliverable, keep the original message and the
 // signed header in one sealed file beside the send checkpoint. The watch takes nothing from a partial read.
 // A crash before EVS published the change leaves an orphan, never authority to create a new send. A lost
 // acknowledgement after a retry is covered by the create-only histories of m/, o/ and or/.
@@ -295,6 +295,8 @@ func (self *MailClient) followSentChanges(ctx context.Context) error {
 		entry, err := store.sentChangeEntry(file.Name)
 		switch {
 		case err != nil:
+		case entry != nil && entry.State == EvsQueueRefused && entry.Kept:
+			// the person decides about it (evs_queue_kept.go), and a try of it may meet a conflict that this plans again
 		case entry == nil || entry.State == EvsQueueCommitted || entry.State == EvsQueueRefused:
 			err = self.store.Remove(file.Name)
 		case entry.State == EvsQueueConflict:

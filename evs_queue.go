@@ -40,11 +40,17 @@
 //	index    queue/p/<key>: a path's newest waiting change and the version this device last wrote it at; queue/k/<key>:
 //	         an effect key's change; each key an HMAC under the queue's own key (queue/key), so no path or effect key
 //	         shows in a name (I-13). A load rebuilds both from the records
-//	ended    queue/d/<queue_id>: a change's outcome, committed (push id, version, path versions), conflict (PATH_CONFLICT,
-//	         raising evs_conflict) or refused (its code), kept QueueOutcomeKeep for QueueLookup and longer while a
-//	         waiting change still depends on it; its content leaves the cache as it ends
+//	ended    queue/d/<queue_id>: a change's outcome, committed (push id, version, path versions), conflict (PATH_CONFLICT)
+//	         or refused (its code), the last two raising evs_conflict, kept QueueOutcomeKeep for QueueLookup and longer
+//	         while a waiting change still depends on it. A committed change's content leaves the cache as it ends. What
+//	         a person wrote and the holder didn't take stays, content and all, however long, until the person saves a
+//	         copy of it, tries it again or discards it (evs_queue_kept.go; owner decision 1458)
+//	room     what waits and what is kept for the person hold at most QueueByteCount: past it a new write is refused
+//	         where it is made (ErrEvsQueueFull), never taken and dropped later; a queue that holds nothing takes any
+//	         one write, and an online write that turns out to wait keeps the place it was given before
 //	status   QueueStatus: the changes waiting and the holder, "N changes waiting for <holder>", the quiet sync status
-//	         the storage status's Queued carries and never the migration bar; QueueLookup: a change by its effect key
+//	         the storage status's Queued carries and never the migration bar, with why they wait where the holder is
+//	         there (QueueWaits), and the changes kept for the person (QueueKept); QueueLookup: a change by its effect key
 //
 // On every leg but the ios_extension legs; delivery links where a store another device holds is reached
 // (evs_queue_deliver.go). Safe for concurrent use: one change is queued or ended at a time.
@@ -72,6 +78,8 @@ import (
 	"sync/atomic"
 	"time"
 	"weak"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The kinds of change the queue keeps (see the file header).
@@ -115,6 +123,44 @@ const (
 	EvsQueueCodeUncertain = "EVS_QUEUE_UNCERTAIN"
 )
 
+// A write made on a queued change that wasn't saved since and is kept for the person (evs_queue_kept.go); beside the
+// conflict that any write on a change that no longer waits is.
+var ErrEvsQueueBaseKept = errors.New("evs: the queued change this write is made on wasn't saved, and is kept for the person")
+
+// EVS_QUEUE_FULL, the code of an *EvsQueueFullError as a tool, the sdk and the cli name it.
+const EvsQueueFullCode = "EVS_QUEUE_FULL"
+
+// A new write that the queue has no room for. It wasn't taken, so the caller still has it. Its text names no file and
+// no holder (I-13).
+type EvsQueueFullError struct {
+	// What the queue holds, what it may hold, and the refused write's own bytes.
+	HeldByteCount  int64
+	LimitByteCount int64
+	WriteByteCount int64
+	// The changes that wait, and those kept for the person: with none kept, only the holder makes room.
+	WaitingCount int
+	KeptCount    int
+}
+
+// The code, and what a person can do about it.
+func (self *EvsQueueFullError) Error() string {
+	text := fmt.Sprintf("%s: this device has no room for another change until the store takes some (%d changes wait)", EvsQueueFullCode, self.WaitingCount)
+	if 0 < self.KeptCount {
+		text += fmt.Sprintf(", or until the %d that couldn't be saved are saved elsewhere or discarded", self.KeptCount)
+	}
+	return text + "; nothing was saved"
+}
+
+// Whether target is ErrEvsQueueFull.
+func (self *EvsQueueFullError) Is(target error) bool {
+	return target == ErrEvsQueueFull
+}
+
+// EvsQueueFullCode.
+func (self *EvsQueueFullError) Code() string {
+	return EvsQueueFullCode
+}
+
 // The prefix §16.5 names a queued change by as a base_version.
 const evsQueuedBasePrefix = "queued:"
 
@@ -141,6 +187,9 @@ var (
 	ErrEvsQueueInvalid = errors.New("evs: a write queue record that does not read")
 	// A queued change's content that is gone from the cache, or reads as other bytes than were kept.
 	ErrEvsQueueContent = errors.New("evs: a queued change's content is not as it was kept")
+	// The changes that wait and those kept for the person take all the room there is for them here: the write wasn't
+	// taken. What errors.Is matches an *EvsQueueFullError by.
+	ErrEvsQueueFull = errors.New("evs: no room for another change on this device")
 	// A pending revocation stopped delivery, leaving the queued change waiting.
 	errEvsQueueFirst = errors.New("evs: the write queue waits for a revocation to land first")
 )
@@ -211,8 +260,10 @@ type evsQueueRecord struct {
 	Released []*evsQueueContent `json:"released,omitempty"`
 	// each attempt sent and not yet resolved, kept before its statement's first POST
 	Attempts []*evsQueueAttempt `json:"attempts,omitempty"`
-	// deliveries that failed with no final answer
+	// deliveries that failed with neither a final answer nor one that says that it passes
 	Failures int `json:"failures,omitempty"`
+	// an entry of the mail outbox: its content is a message, and MAIL plans a conflict of it again itself
+	Outbox bool `json:"outbox,omitempty"`
 
 	State EvsQueueState `json:"state"`
 	// committed: the push, the ref version it committed at, and each write's path version, a removal's the one it
@@ -224,6 +275,12 @@ type evsQueueRecord struct {
 	// conflict and refused: the code
 	Code    string `json:"code,omitempty"`
 	EndedMs int64  `json:"ended_ms,omitempty"`
+	// conflict and refused: kept with its content until the person decides (evs_queue_kept.go); dropping while the
+	// content of one that the person discarded leaves the cache, which a load finishes; and how often a try of it was
+	// put beside the newer version, which its name counts
+	Kept     bool `json:"kept,omitempty"`
+	Dropping bool `json:"dropping,omitempty"`
+	Besides  int  `json:"besides,omitempty"`
 }
 
 // An ordered RECORD batch. The queue id is also on the writer's plan. A definite refusal spends a statement,
@@ -250,6 +307,16 @@ type evsQueueWrite struct {
 	IfVersion     *uint64 `json:"if_version,omitempty"`
 	IfBaseVersion *uint64 `json:"if_base_version,omitempty"`
 	After         *Id     `json:"after,omitempty"`
+	// a try beside a newer version (evs_queue_kept.go): the path the person wrote, which Path was made from
+	BesideOf string `json:"beside_of,omitempty"`
+}
+
+// The path the person wrote.
+func (self *evsQueueWrite) writtenPath() string {
+	if self.BesideOf != "" {
+		return self.BesideOf
+	}
+	return self.Path
 }
 
 // A queued content: its size, SHA-256 and each chunk's segment id in the cache.
@@ -336,6 +403,8 @@ type EvsQueueEntry struct {
 	EntryId       EvsToken
 	// conflict and refused: the code, PATH_CONFLICT or TIP for a conflict
 	Code string
+	// conflict and refused: its content is kept on this device until the person decides (QueueKept)
+	Kept bool
 	// the queue's count while it waits, 0 once it ended
 	Count int
 }
@@ -347,9 +416,13 @@ type EvsQueueStatus struct {
 	// The holder they wait for, and its name, "" where none was heard.
 	HolderId *Id
 	Holder   string
-	// Changes that ended in a conflict or refused, kept QueueOutcomeKeep.
+	// Changes that ended in a conflict or refused and are still on the queue's list.
 	Conflicts int
 	Refused   int
+	// Of those, the ones kept with their content until the person decides (QueueKept).
+	Kept int
+	// Why the changes wait although the holder is there.
+	Waits EvsQueueWaits
 	// "N changes waiting for <holder>", "" with none waiting.
 	Text string
 }
@@ -357,8 +430,12 @@ type EvsQueueStatus struct {
 // One client's queue.
 type evsQueue struct {
 	client *EvsClient
-	// what the status source reads without the lock
+	// what the status source reads without the lock: the changes waiting, those kept for the person, and why they wait
 	waitingCount atomic.Int64
+	keptCount    atomic.Int64
+	waits        atomic.Pointer[EvsQueueWaits]
+	// changes ended since the start: how the delivery loop sees that a round got on
+	endedCount atomic.Int64
 
 	lock   sync.Mutex
 	loaded bool
@@ -593,22 +670,30 @@ func (self *evsQueue) loadWithLock() error {
 			return fmt.Errorf("%w: a change kept with no key", ErrEvsQueueInvalid)
 		}
 		outcomeName := evsQueueEndedName(record.QueueId)
-		if _, found := slices.BinarySearchFunc(ended, outcomeName, func(entry SidecarStoreEntry, name string) int {
+		_, found := slices.BinarySearchFunc(ended, outcomeName, func(entry SidecarStoreEntry, name string) int {
 			return cmp.Compare(entry.Name, name)
-		}); found {
+		})
+		if found {
 			// The outcome committed before a kill or error could finish removing the waiting record.
 			outcome, err := self.readRecord(store, outcomeName)
 			if err != nil {
 				return err
 			}
-			if outcome.Seq != record.Seq || outcome.QueueId != record.QueueId || outcome.State == EvsQueueWaiting {
-				return fmt.Errorf("%w: the outcome of change %s", ErrEvsQueueInvalid, record.QueueId)
+			if outcome.Kept && outcome.QueueId == record.QueueId && outcome.Seq < record.Seq {
+				// the other way round: the person had it tried again, and the kill fell before its old outcome went
+				if err := store.Remove(outcomeName); err != nil {
+					return err
+				}
+				ended = slices.DeleteFunc(ended, func(entry SidecarStoreEntry) bool { return entry.Name == outcomeName })
+				found = false
 			}
-			if err := self.finishWithLock(store, outcome); err != nil {
-				return err
+			if found {
+				if err := self.finishFoundWithLock(store, record, outcome); err != nil {
+					return err
+				}
+				reindex = true
+				continue
 			}
-			reindex = true
-			continue
 		}
 		if record.Source != nil {
 			pendingBySource[*record.Source] += 1
@@ -635,13 +720,19 @@ func (self *evsQueue) loadWithLock() error {
 		}
 	}
 	now := self.client.clock.Now()
-	conflicts, refused := 0, 0
+	conflicts, refused, kept := 0, 0, 0
 	for _, entry := range ended {
 		record, err := self.readRecord(store, entry.Name)
 		if err != nil {
 			return err
 		}
-		if _, required := requiredOutcomes[record.QueueId]; !required &&
+		if record.Dropping {
+			// the person discarded it, and a kill or a failure cut the removal of its content short
+			if err := self.dropKeptWithLock(store, record); err != nil {
+				return err
+			}
+		}
+		if _, required := requiredOutcomes[record.QueueId]; !required && !record.Kept &&
 			self.client.settings.QueueOutcomeKeep < now.Sub(time.UnixMilli(record.EndedMs)) {
 			if err := self.forgetWithLock(store, record, entry.Name); err != nil {
 				return err
@@ -649,6 +740,9 @@ func (self *evsQueue) loadWithLock() error {
 			continue
 		}
 		lastSeq = max(lastSeq, record.Seq)
+		if record.Kept {
+			kept += 1
+		}
 		switch record.State {
 		case EvsQueueConflict:
 			conflicts += 1
@@ -656,6 +750,7 @@ func (self *evsQueue) loadWithLock() error {
 			refused += 1
 		}
 	}
+	self.keptCount.Store(int64(kept))
 	// a path index naming a change that no longer waits: the kill fell between its end and the index's write
 	if self.key == nil {
 		// no change was ever queued nor noted
@@ -715,6 +810,14 @@ func (self *evsQueue) loadWithLock() error {
 	self.loaded = true
 	self.loadedOnce.Store(true)
 	return nil
+}
+
+// Finishes what an outcome found beside its waiting record says.
+func (self *evsQueue) finishFoundWithLock(store SidecarStore, record *evsQueueRecord, outcome *evsQueueRecord) error {
+	if outcome.Seq != record.Seq || outcome.QueueId != record.QueueId || outcome.State == EvsQueueWaiting {
+		return fmt.Errorf("%w: the outcome of change %s", ErrEvsQueueInvalid, record.QueueId)
+	}
+	return self.finishWithLock(store, outcome)
 }
 
 // The queue's key, made and kept where the queue has none yet.
@@ -961,7 +1064,11 @@ func (self *evsQueue) enqueueWrite(ctx context.Context, repo *EvsRepo, input *ev
 		case args.IfQueued != nil:
 			if note.QueueId == nil || *note.QueueId != *args.IfQueued {
 				// not the path's newest queued change: it moved past the change the write was made on
-				return nil, newEvsPlannedConflict([]string{args.Path}, nil)
+				conflict := newEvsPlannedConflict([]string{args.Path}, nil)
+				if ended, err := self.readRecord(store, evsQueueEndedName(*args.IfQueued)); err == nil && ended.Kept {
+					return nil, errors.Join(ErrEvsQueueBaseKept, conflict)
+				}
+				return nil, conflict
 			}
 			after := *args.IfQueued
 			write.After = &after
@@ -1073,6 +1180,11 @@ func (self *evsQueue) enqueueDeposit(repo *EvsRepo, input *evsQueueDepositInput)
 func (self *evsQueue) stageWithLock(
 	store SidecarStore, record *evsQueueRecord, online *evsQueueOnline, keep func() error,
 ) (*EvsQueued, error) {
+	if online == nil {
+		if err := self.checkRoomWithLock(evsQueueRecordByteCount(record)); err != nil {
+			return nil, err
+		}
+	}
 	err := self.writeRecord(store, record)
 	if err == nil && keep != nil {
 		err = keep()
@@ -1083,6 +1195,38 @@ func (self *evsQueue) stageWithLock(
 		return nil, errors.Join(err, self.removeWaitingWithLock(store, record))
 	}
 	return self.publishWithLock(store, record, online)
+}
+
+// What record's own content takes in the cache, the chunks' leading bytes aside.
+func evsQueueRecordByteCount(record *evsQueueRecord) int64 {
+	byteCount := int64(0)
+	if record.Body != nil {
+		byteCount += record.Body.Size
+	}
+	for _, write := range record.Writes {
+		if write.Content != nil {
+			byteCount += write.Content.Size
+		}
+	}
+	return byteCount
+}
+
+// Refuses a write the queue has no room for (the file header's room row): an *EvsQueueFullError, nothing of it kept.
+func (self *evsQueue) checkRoomWithLock(byteCount int64) error {
+	if byteCount == 0 {
+		return nil
+	}
+	usage, err := self.client.CacheUsage()
+	if err != nil {
+		return err
+	}
+	if limit := self.client.settings.QueueByteCount; 0 < usage.QueuedByteCount && limit < usage.QueuedByteCount+byteCount {
+		return &EvsQueueFullError{
+			HeldByteCount: usage.QueuedByteCount, LimitByteCount: limit, WriteByteCount: byteCount,
+			WaitingCount: int(self.waitingCount.Load()), KeptCount: int(self.keptCount.Load()),
+		}
+	}
+	return nil
 }
 
 // Commits a staged change and returns the answer for its caller once its content is durable.
@@ -1264,9 +1408,14 @@ func (self *evsQueue) dropContents(repoId Id, contents []*evsQueueContent, kept 
 	return nil
 }
 
-// Removes a waiting record after its cache chunks have been removed, so cleanup can be retried after a failure.
+// Removes a waiting record after its cache chunks have been removed, so cleanup can be retried after a failure. One
+// kept for the person leaves its chunks where they are, a join's rest aside.
 func (self *evsQueue) removeWaitingWithLock(store SidecarStore, record *evsQueueRecord) error {
-	if err := self.dropContent(record); err != nil {
+	if record.Kept && record.Code != EvsQueueCodeContent {
+		if err := self.settleJoinWithLock(store, record); err != nil {
+			return err
+		}
+	} else if err := self.dropContent(record); err != nil {
 		return err
 	}
 	if err := self.dropFileRequests(store, record.QueueId); err != nil {
@@ -1464,7 +1613,7 @@ func (self *evsQueue) keep(record *evsQueueRecord) error {
 }
 
 // Ends a waiting change as outcome says: its outcome kept, its record no longer waiting, its paths' index moved, the
-// version each committed write landed at noted, and its content out of the cache.
+// version each committed write landed at noted, and its content out of the cache, but for one kept for the person.
 func (self *evsQueue) end(record *evsQueueRecord) error {
 	err := func() error {
 		self.lock.Lock()
@@ -1480,6 +1629,8 @@ func (self *evsQueue) end(record *evsQueueRecord) error {
 		record.Deposit = nil
 		record.Record = nil
 		record.EndedMs = self.client.clock.Now().UnixMilli()
+		// a foreground caller hears the refusal itself and still has what it wrote
+		record.Kept = !foreground && self.keeps(record)
 		if err := self.writeRecord(store, record); err != nil {
 			self.loaded = false
 			return err
@@ -1504,6 +1655,10 @@ func (self *evsQueue) end(record *evsQueueRecord) error {
 		case EvsQueueRefused:
 			self.refused += 1
 		}
+		if record.Kept {
+			self.keptCount.Add(1)
+		}
+		self.endedCount.Add(1)
 		return nil
 	}()
 	self.wakeDelivery()
@@ -1512,6 +1667,46 @@ func (self *evsQueue) end(record *evsQueueRecord) error {
 	}
 	self.changed()
 	return nil
+}
+
+// Whether a change that ends in a conflict or refused stays, with its content, until the person decides
+// (evs_queue_kept.go): a file's write or removal, a message to send and a deposit. Not a conflict of an outbox entry,
+// which MAIL plans again from its own copy (mail_send_copy_queue.go) and which otherwise stands at the holder already;
+// nor what a device publishes of itself and publishes again, which nobody wrote.
+func (self *evsQueue) keeps(record *evsQueueRecord) bool {
+	if record.State != EvsQueueConflict && record.State != EvsQueueRefused ||
+		record.Kind != EvsQueueKindFile && record.Kind != EvsQueueKindDeposit ||
+		record.Outbox && record.State == EvsQueueConflict {
+		return false
+	}
+	switch self.repoKind(record.RepoId) {
+	case protocol.RepoKind_REPO_KIND_LISTENERS, protocol.RepoKind_REPO_KIND_RECORD, protocol.RepoKind_REPO_KIND_TEAM_RECORD,
+		protocol.RepoKind_REPO_KIND_CONFIG, protocol.RepoKind_REPO_KIND_DIRECTORY:
+		return false
+	}
+	return true
+}
+
+// A repo's kind as this device's verified state holds it, unspecified where it holds no such repo or there is none yet.
+func (self *evsQueue) repoKind(repoId Id) protocol.RepoKind {
+	state, err := self.client.verifier.config()
+	if err != nil {
+		return protocol.RepoKind_REPO_KIND_UNSPECIFIED
+	}
+	return state.Repo(repoId).GetKind()
+}
+
+// Takes the content of a change the person discarded out of the cache, then says so in its outcome, which stays for a
+// lookup as any other does. The outcome says dropping meanwhile, so a load finishes what a kill cut short.
+func (self *evsQueue) dropKeptWithLock(store SidecarStore, record *evsQueueRecord) error {
+	if err := self.dropContent(record); err != nil {
+		return err
+	}
+	for _, write := range record.Writes {
+		write.Content = nil
+	}
+	record.Body, record.Dropping = nil, false
+	return self.writeRecord(store, record)
 }
 
 // Finishes a durable outcome. The waiting record is removed last so restart can repeat unfinished cleanup.
@@ -1538,21 +1733,6 @@ func (self *evsQueue) finishWithLock(store SidecarStore, record *evsQueueRecord)
 	return self.removeWaitingWithLock(store, record)
 }
 
-// An ended change by its queue_id, nil where none is kept.
-func (self *evsQueue) endedRecord(queueId Id) (*evsQueueRecord, error) {
-	self.lock.Lock()
-	defer self.lock.Unlock()
-	store, err := self.store()
-	if err != nil {
-		return nil, err
-	}
-	record, err := self.readRecord(store, evsQueueEndedName(queueId))
-	if errors.Is(err, ErrSidecarStoreAbsent) {
-		return nil, nil
-	}
-	return record, err
-}
-
 // A change by its queue_id, waiting or ended, nil where none is kept.
 func (self *evsQueue) recordWithLock(store SidecarStore, queueId Id, seq uint64) (*evsQueueRecord, error) {
 	record, err := self.readRecord(store, evsQueueWaitingName(seq))
@@ -1574,7 +1754,7 @@ func (self *evsQueue) entryOf(record *evsQueueRecord) *EvsQueueEntry {
 	entry := &EvsQueueEntry{
 		QueueId: record.QueueId, Kind: record.Kind, State: record.State, RepoId: record.RepoId, RefName: bytes.Clone(record.RefName),
 		PushId: record.PushId, CommitVersion: record.CommitVersion, PathVersions: append([]uint64(nil), record.PathVersions...),
-		EntryId: record.EntryId, Code: record.Code,
+		EntryId: record.EntryId, Code: record.Code, Kept: record.Kept,
 	}
 	for _, write := range record.Writes {
 		entry.Paths = append(entry.Paths, write.Path)
@@ -1661,6 +1841,7 @@ func (self *EvsClient) QueueStatus() (*EvsQueueStatus, error) {
 		}
 		status.Count = int(queue.waitingCount.Load())
 		status.Conflicts, status.Refused = queue.conflicts, queue.refused
+		status.Kept, status.Waits = int(queue.keptCount.Load()), queue.waitsNow()
 		if queue.holderId != nil {
 			holderId := *queue.holderId
 			status.HolderId, status.Holder = &holderId, queue.holder
@@ -1712,7 +1893,7 @@ func (self *EvsClient) queuedGitUpdates() int {
 	return localTier.queuedUpdates()
 }
 
-// The storage status's queue fields (§5.4's SidecarStorageState.Queued): the waiting count this client keeps in
+// The storage status's queue fields (§5.4's SidecarStorageState: Queued, QueueWaits, Unsaved), which this client keeps in
 // memory, read with no lock and no I/O once the queue was loaded, as a StorageStatusSource must.
 func (self *EvsClient) fillQueueStatus(state *SidecarStorageState) {
 	queue := self.writeQueue()
@@ -1723,7 +1904,20 @@ func (self *EvsClient) fillQueueStatus(state *SidecarStorageState) {
 			return
 		}
 	}
-	state.Queued += int(queue.waitingCount.Load())
+	waiting := int(queue.waitingCount.Load())
+	state.Queued += waiting
+	state.Unsaved += int(queue.keptCount.Load())
+	if 0 < waiting {
+		state.QueueWaits = queue.waitsNow()
+	}
+}
+
+// Why the changes wait although the holder is there, as the last round found it.
+func (self *evsQueue) waitsNow() EvsQueueWaits {
+	if waits := self.waits.Load(); waits != nil {
+		return *waits
+	}
+	return EvsQueueWaitsNone
 }
 
 // The changes waiting, for a test and `ur storage status`.

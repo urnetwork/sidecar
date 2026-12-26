@@ -432,10 +432,16 @@ type EvsSettings struct {
 	// beside the holder link's change of state and an endpoint swap, which wake it at once. An ended change's outcome
 	// stays QueueOutcomeKeep, 7 days, for QueueLookup and a change based on it. A SENT attempt's resolve reads
 	// QueueResolveWalkCount versions of the history a page, 64. A queued content goes to the cache in chunks of
-	// QueueChunkByteCount, 4 MiB, each within a segment's 8 MiB. A change that fails with no final answer, neither the
-	// holder away nor an answer evs gave for good, is sent again at most QueueFailureCount times, 8, then ends refused
-	// with that failure.
+	// QueueChunkByteCount, 4 MiB, each within a segment's 8 MiB. A change the holder doesn't take is sent again after
+	// QueueRetryInterval, then after twice as long each time up to QueueRetryMaxInterval, 5 min. What can pass (no room,
+	// too busy, a key or a token that is missing for the moment) never ends it. A failure of which nothing says that it
+	// passes ends it after QueueFailureCount tries, 8, with its content kept for the person (evs_queue_kept.go).
+	// QueueByteCount bounds what the changes that wait and those kept for the person hold here, 8 GiB, a phone's 4 GiB
+	// and a browser's 1 GiB: past it a new write is refused where it is made (ErrEvsQueueFull). A queue that holds
+	// nothing takes any one write.
 	QueueRetryInterval    time.Duration
+	QueueRetryMaxInterval time.Duration
+	QueueByteCount        int64
 	QueueOutcomeKeep      time.Duration
 	QueueResolveWalkCount int
 	QueueChunkByteCount   int64
@@ -588,6 +594,8 @@ func DefaultEvsSettings() *EvsSettings {
 		CacheAccessGranularity:         time.Hour,
 		OfflineReadRetryInterval:       30 * time.Second,
 		QueueRetryInterval:             30 * time.Second,
+		QueueRetryMaxInterval:          5 * time.Minute,
+		QueueByteCount:                 8 * 1024 * 1024 * 1024,
 		QueueOutcomeKeep:               7 * 24 * time.Hour,
 		QueueResolveWalkCount:          64,
 		QueueChunkByteCount:            4 * 1024 * 1024,
@@ -607,20 +615,21 @@ func DefaultEvsSettings() *EvsSettings {
 // What a browser Worker takes over the desktop daemon's (owner decision 815): segments, parts and the mapper's parts
 // uploaded one at a time, since Go's fetch transport on js/wasm reads a request's whole body into memory before it
 // sends it (net/http's roundtrip_js.go), so each upload holds its body, at most a segment's 8 MiB, within §18.4's 64
-// MiB heap. The js legs' DefaultEvsSettings applies it.
+// MiB heap; and the smaller queue a browser's storage holds. The js legs' DefaultEvsSettings applies it.
 func ApplyWorkerEvsSettings(settings *EvsSettings) {
 	settings.UploadConcurrency = 1
 	settings.PartConcurrency = 1
 	settings.MapUploadCount = 1
 	settings.ReadShareByteCount = 4 * 1024 * 1024
+	settings.QueueByteCount = 1024 * 1024 * 1024
 }
 
 // What the design gives a phone over the desktop daemon's (owner decision 815): no diff past 1 MiB (§11.7's traps);
 // segments and parts 2 at a time, as a phone runs at most 2 transfers (§11.11's mobile row); the mapper's parts closed
 // at 1 MiB, as signing one holds it about twice, within R-EVS-14's 4 MiB, and uploaded 2 at a time (DESIGN-DETAILS
 // 9.2.2), and held to §11.6's 100,000 names; and no wait after an incomplete reset, which only a background daemon
-// takes (§11.10's gap row). The phone legs' DefaultEvsSettings applies it; exported so a host keeps no second copy of a
-// number.
+// takes (§11.10's gap row); and a smaller queue. The phone legs' DefaultEvsSettings applies it; exported so a host keeps
+// no second copy of a number.
 func ApplyMobileEvsSettings(settings *EvsSettings) {
 	settings.DiffMaxByteCount = 1024 * 1024
 	settings.UploadConcurrency = 2
@@ -631,4 +640,5 @@ func ApplyMobileEvsSettings(settings *EvsSettings) {
 	settings.SubscribeBackground = false
 	settings.ReadShareByteCount = 2 * 1024 * 1024
 	settings.ReadShareValueByteCount = 256 * 1024
+	settings.QueueByteCount = 4 * 1024 * 1024 * 1024
 }

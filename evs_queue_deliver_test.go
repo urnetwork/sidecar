@@ -16,9 +16,10 @@
 //	              still pending); on Community with the holder away a revocation stays pending, signed again past
 //	              its not_after in its act's place, and any other act is refused EVS_HOLDER_OFFLINE, nothing of it
 //	              pending (identity_pending.go's holder rows)
-//	outcomes      evs's answer for good ends a change refused with its code, the queue going on; a failure with no
-//	              answer stops the round, and past QueueFailureCount ends the change refused (EVS_QUEUE_FAILED);
-//	              outcomes are kept QueueOutcomeKeep, then pruned
+//	outcomes      evs's answer for good ends a change refused with its code, the queue going on; a failure of which
+//	              nothing says that it passes stops the round, and past QueueFailureCount ends the change refused
+//	              (EVS_QUEUE_FAILED); outcomes are kept QueueOutcomeKeep, then pruned, but for those whose content is
+//	              kept for the person (evs_queue_kept_test.go; owner decision 1458)
 //	a week        a week offline with a change every few minutes delivers every one in order, each once; its 10,000
 //	              changes are TestEvsQueueWeekOfflineTenThousandChanges, a load test
 //
@@ -678,9 +679,11 @@ func TestEvsQueueKeepsChangesDuringRepositoryCutover(t *testing.T) {
 }
 
 // Outcomes: a queued push whose repo the holder's config dropped meanwhile is refused with its code (REPO_DELETED),
-// and the queue goes on to the next; a failure evs answered nothing to stops the round, counted, and past
+// and the queue goes on to the next; a failure of which nothing says that it passes stops the round, counted, and past
 // QueueFailureCount ends the change refused with EVS_QUEUE_FAILED; a change's outcome is kept QueueOutcomeKeep and
-// then pruned, its effect key with it.
+// then pruned, its effect key with it. Owner decision 1458 changed two things here: a full cluster's answer no longer
+// ends a change (TestEvsQueueWaitsForWhatCanPass), and what the store refuses stays until the person decides, so its
+// outcome is pruned once the person discarded it.
 func TestEvsQueueRefusedChangeKeepsItsCode(t *testing.T) {
 	writer := newEvsQueueTestWriter(t)
 	client := writer.test.client
@@ -703,27 +706,19 @@ func TestEvsQueueRefusedChangeKeepsItsCode(t *testing.T) {
 	}
 	writer.requireCommittedOnceInOrder(t, nextId)
 
-	// a failure with no answer: 503s past the push's retries, each round
+	// a failure that says nothing, each round
 	writer.holder.goAway()
 	failingId := writer.queue(t, "out/c.txt", []byte("c"), 1, nil)
 	writer.holder.comeBack()
-	unavailable := func() {
-		writer.server.stateLock.Lock()
-		defer writer.server.stateLock.Unlock()
-		for range client.settings.PushRetryCount + 1 {
-			writer.server.pushRefusals = append(writer.server.pushRefusals, &evsTestRefusal{
-				status: http.StatusServiceUnavailable, reply: &protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_CLUSTER_FULL},
-			})
-		}
-	}
-	unavailable()
+	gkm := &evsTestEnsureRefusedGkm{GkmClient: client.args.Gkm}
+	client.args.Gkm = gkm
+	gkm.set(errors.New("the test's failure without a reason"))
 	if err := client.DeliverQueue(context.Background()); err == nil || client.QueueCount() != 1 {
 		t.Fatalf("the first failing round: %v, %d waiting", err, client.QueueCount())
 	}
 	if entry := writer.entry(t, failingId); entry.State != EvsQueueWaiting {
 		t.Fatalf("after one failure: %+v", entry)
 	}
-	unavailable()
 	if err := client.DeliverQueue(context.Background()); err != nil {
 		t.Fatalf("the round past the failure count: %v", err)
 	}
@@ -736,6 +731,12 @@ func TestEvsQueueRefusedChangeKeepsItsCode(t *testing.T) {
 	}
 
 	// kept a week, then pruned at the next load
+	gkm.set(nil)
+	for _, queueId := range []Id{refusedId, failingId} {
+		if err := client.QueueKeptDiscard(queueId); err != nil {
+			t.Fatal(err)
+		}
+	}
 	writer.test.clock.advance(client.settings.QueueOutcomeKeep + time.Hour)
 	writer.restart(t)
 	if _, ok, err := writer.test.client.QueueLookup("refused a"); err != nil || ok {

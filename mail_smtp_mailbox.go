@@ -90,6 +90,19 @@ func mailOutboxFilePrefix(signed []byte) []byte {
 	return append(prefix, signed...)
 }
 
+// Where an o/ file's message begins, after its Signed.
+func mailOutboxMessageOffset(content *Blob) (int64, error) {
+	length := [mailOutboxLengthByteCount]byte{}
+	if read, _ := content.ReadAt(length[:], 0); read != len(length) {
+		return 0, ErrMailOutboxFileInvalid
+	}
+	offset := mailOutboxLengthByteCount + int64(binary.BigEndian.Uint32(length[:]))
+	if content.Size() < offset {
+		return 0, ErrMailOutboxFileInvalid
+	}
+	return offset, nil
+}
+
 // An o/ file taken apart from the blob it was read into at version, not verified: its Signed whole, at most
 // OutboxSignedMaxByteCount, and its message a view of content, which the file's Close closes. ErrMailOutboxFileInvalid,
 // content closed, where it is not of its format within settings.

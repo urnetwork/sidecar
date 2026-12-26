@@ -711,7 +711,7 @@ func (self *mailEvsStore) enqueue(writes []*mailStoreWrite, source evsCacheStore
 		record := &evsQueueRecord{
 			Version: evsQueueRecordVersion, QueueId: queueId, Seq: seq, Kind: EvsQueueKindFile, RepoId: repoId,
 			RefName: self.refName, Writes: queuedWrites, MadeMs: client.clock.Now().UnixMilli(), Filling: true,
-			State: EvsQueueWaiting, Source: &source,
+			State: EvsQueueWaiting, Source: &source, Outbox: true,
 		}
 		queue.noteHolderWithLock(record, offline)
 		if self.beforeQueue != nil {
