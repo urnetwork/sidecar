@@ -14371,7 +14371,8 @@ queue     a push made while the holder is unreachable is accepted locally and ke
           gets PATH_CONFLICT (11.20's Write), which its caller resolves as it does online, and merges stay the
           device's own; a file write that other writers overtook at every plan (11.7's overtaken row), or at a read
           its plans are made of, is no conflict and no failure: its round ends and counts nothing against it, it keeps its place, and the next round plans
-          it again, a path it was to create held to its absence
+          it again, a path it names no version of held to what the first plan of the round found there, a version or its
+          absence
 offline   while the holder is unreachable reads come from the cache, as verified when fetched and as of the device's
           pins; a read of uncached content waits for the holder, the apps showing it as "on <indexer>, offline",
           <indexer> the holder's name, and a caller that asks not to wait, an MCP tool among them (§16), gets at once

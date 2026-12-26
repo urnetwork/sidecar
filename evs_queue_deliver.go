@@ -33,7 +33,8 @@
 //	          against the queue_id and raising evs_conflict {RepoId, RefId, Path: the written path, RequestId: the
 //	          queue_id}, never rebased; other writers moving an index file or a parent directory under each plan and
 //	          none of the change's own paths, or overtaking a plan's read (evsQueueOvertaken): the change stays,
-//	          uncounted, the round stops and the next plans it again, a path it was to create held absent; the store
+//	          uncounted, the round stops and the next plans it again, a path it has no base of held to what the round's
+//	          first plan found there, a version or its absence; the store
 //	          full, at its cap or its disk's reserve: the change stays with its content until the holder has room,
 //	          uncounted, and the round goes on with the removals behind it that touch no path a change before them
 //	          names, since a full store takes those; an answer evs gave for good: refused with its code; the
@@ -436,10 +437,12 @@ func (self *evsQueue) deliverWrites(ctx context.Context, repo *EvsRepo, record *
 		}
 		writes = append(writes, pathWrite)
 	}
+	// what the round's first plan finds at the paths the change has no base of, as an online Write is held to it
+	found := map[string]evsFoundVersion{}
 	var firstPlan *EvsWritePlan
 	result, err := repo.writePaths(ctx, &EvsWritePathsArgs{
 		RefName: record.RefName, Writes: writes, AgentId: record.AgentId, Tainted: record.Tainted,
-		LimitedUse: record.LimitedUse, budget: budget,
+		LimitedUse: record.LimitedUse, budget: budget, heldVersions: found,
 		sent: func(plan *EvsWritePlan, attempt *evsPushAttempt) error {
 			if firstPlan == nil {
 				firstPlan = plan
@@ -465,24 +468,33 @@ func (self *evsQueue) deliverWrites(ctx context.Context, repo *EvsRepo, record *
 	if 0 < len(record.Clears) && errors.Is(err, ErrEvsPathKind) {
 		return errEvsQueueClears
 	}
-	if evsQueueOvertaken(err) && firstPlan != nil {
-		record.holdCreations(firstPlan)
+	if evsQueueOvertaken(err) {
+		record.holdFound(found, firstPlan)
 	}
 	return self.failed(ctx, record, err)
 }
 
-// Holds each write with no base that plan, the first pushed, creates to its path's absence: planned again at a later
-// round, the change is a conflict where another writer created the path meanwhile, as it is within one write, and never
-// goes over theirs.
-func (self *evsQueueRecord) holdCreations(plan *EvsWritePlan) {
-	creates := map[string]bool{}
-	for _, planned := range plan.Paths {
-		creates[planned.Path] = planned.creates()
+// Holds each write with no base to what the round's first plan found at its path, the version or the path's absence, and one
+// that firstPlan, the first pushed, creates to the absence: planned again at a later round, the change is a conflict where
+// another writer wrote or removed the path meanwhile, as it is within one write, and never goes over theirs.
+func (self *evsQueueRecord) holdFound(found map[string]evsFoundVersion, firstPlan *EvsWritePlan) {
+	held := map[string]uint64{}
+	for path, version := range found {
+		held[path] = 0
+		if version.stands {
+			held[path] = version.version
+		}
+	}
+	if firstPlan != nil {
+		for _, planned := range firstPlan.Paths {
+			if planned.creates() {
+				held[planned.Path] = 0
+			}
+		}
 	}
 	for _, write := range self.Writes {
-		if creates[write.Path] && write.IfVersion == nil && write.IfBaseVersion == nil && write.After == nil {
-			absent := uint64(0)
-			write.IfVersion = &absent
+		if version, ok := held[write.Path]; ok && write.IfVersion == nil && write.IfBaseVersion == nil && write.After == nil {
+			write.IfVersion = &version
 		}
 	}
 }
