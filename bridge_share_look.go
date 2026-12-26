@@ -57,10 +57,13 @@ func (self *BridgeFiler) lookInvite(ctx context.Context, acts *bridgeShareActs, 
 	if len(code) != bridgeShareCodeByteCount {
 		return nil, nil, fmt.Errorf("%w: a code of %d bytes", ErrBridgeFileRefused, len(code))
 	}
+	if err := self.shareStorage(); err != nil {
+		return nil, nil, err
+	}
 	codeHash := sha256.Sum256(code)
 	invite, err := acts.api.LookBridgeShare(ctx, codeHash[:])
 	if err != nil {
-		return nil, nil, fmt.Errorf("%w: the invite was not read: %w", ErrBridgeFileRefused, err)
+		return nil, nil, fmt.Errorf("%w: the invite was not read: %w", ErrBridgeFileRefused, bridgeShareApiError(err))
 	}
 	if invite == nil || invite.SharingNetworkId == (Id{}) {
 		return nil, nil, fmt.Errorf("%w: the invite is no other network's", ErrBridgeFileRefused)
