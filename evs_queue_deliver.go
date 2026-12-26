@@ -279,14 +279,6 @@ func (self *evsQueue) deliverRound(ctx context.Context, all bool) (stopped error
 	}
 }
 
-// Marks a round's ctx: what it sends goes again only as retryRefusingNothing says of a round.
-type evsQueueRoundKey struct{}
-
-func inEvsQueueRound(ctx context.Context) bool {
-	round, _ := ctx.Value(evsQueueRoundKey{}).(bool)
-	return round
-}
-
 // Delivers the change pick answered, unless it is still filling or a revocation goes first, and lets it go however
 // it ends.
 func (self *evsQueue) deliverPicked(ctx context.Context, record *evsQueueRecord) error {

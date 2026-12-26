@@ -502,6 +502,15 @@ func (self *EvsClient) retryRefusingNothing(ctx context.Context, call func() err
 	return self.retryRefusingNothingExcept(ctx, call, nil)
 }
 
+// Marks the ctx of a round of the write queue: what it sends goes again only as retryRefusingNothing says of a round.
+// It stands here since the page's build has no queue.
+type evsQueueRoundKey struct{}
+
+func inEvsQueueRound(ctx context.Context) bool {
+	round, _ := ctx.Value(evsQueueRoundKey{}).(bool)
+	return round
+}
+
 // Runs call again after answers that refuse nothing, up to the push retry count, ending at a failure stop says is
 // final or one no retry can change.
 func (self *EvsClient) retryRefusingNothingExcept(ctx context.Context, call func() error, stop func(*EvsError) bool) error {
