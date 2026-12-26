@@ -349,6 +349,31 @@ func TestJjRunConflictWithAMissingVersion(t *testing.T) {
 	}
 }
 
+// A merge that moves together with one of its parents keeps the other, and what that holds.
+func TestJjRunRebaseKeepsAMergesOtherParent(t *testing.T) {
+	repository := newJjRunTest(t)
+	add := func(name string, parents ...string) *jjCommit {
+		repository.must(append([]string{"new", "-m", name}, parents...)...)
+		repository.write(name+".txt", name+"\n")
+		repository.must("status")
+		return repository.current()
+	}
+	base := add("base")
+	side := add("side", base.change[:12])
+	moved := add("moved", base.change[:12])
+	merge := add("merge", moved.change[:12], side.change[:12])
+	target := add("target", base.change[:12])
+	repository.must("rebase", "-r", moved.change[:12]+" | "+merge.change[:12], "-d", target.change[:12])
+	repository.must("edit", merge.change[:12])
+	parents := repository.current().parents
+	if len(parents) != 2 || repository.commit(parents[0]).change != moved.change || parents[1] != side.oid || repository.commit(parents[0]).parents[0] != target.oid {
+		t.Fatalf("the merge stands on %v", parents)
+	}
+	if _, held := repository.read("side.txt"); !held {
+		t.Fatal("what the other parent holds is gone from the merge")
+	}
+}
+
 // A conflict that is not of files is a text that says what stands against what. An edit that leaves that standing is no
 // answer: it is named, stays out of the change and isn't written over. New content in the text's place settles it.
 func TestJjRunConflictOfAFolder(t *testing.T) {

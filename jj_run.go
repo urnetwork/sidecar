@@ -1292,7 +1292,7 @@ func (self *jjCommand) rebaseTo(ctx context.Context) (string, error) {
 }
 
 // Where rebase -r puts each commit it moves: oids, in their own order, onto what they are given, and what comes after one
-// onto what that stood on.
+// onto what that stood on. A merge among them keeps the parents that stand on none of the others.
 func (self *jjCommand) extracted(ctx context.Context, oids []EvsGitOid, onto []EvsGitOid) (map[EvsGitOid][]EvsGitOid, error) {
 	if err := self.checkMutable(ctx, oids); err != nil {
 		return nil, err
@@ -1337,7 +1337,8 @@ func (self *jjCommand) extracted(ctx context.Context, oids []EvsGitOid, onto []E
 		if err != nil {
 			return nil, err
 		}
-		before, on, freed := []EvsGitOid{}, []EvsGitOid{}, false
+		// kept has the parents too that stand on none of those named
+		before, kept, on, freed := []EvsGitOid{}, []EvsGitOid{}, []EvsGitOid{}, false
 		for _, parent := range commit.parents {
 			nearest := near[parent]
 			if named[parent] {
@@ -1346,6 +1347,14 @@ func (self *jjCommand) extracted(ctx context.Context, oids []EvsGitOid, onto []E
 			for _, next := range nearest {
 				if !slices.Contains(before, next) {
 					before = append(before, next)
+				}
+			}
+			if len(nearest) == 0 {
+				nearest = []EvsGitOid{parent}
+			}
+			for _, next := range nearest {
+				if !slices.Contains(kept, next) {
+					kept = append(kept, next)
 				}
 			}
 			held, err := past(parent)
@@ -1361,7 +1370,7 @@ func (self *jjCommand) extracted(ctx context.Context, oids []EvsGitOid, onto []E
 		near[oid] = before
 		switch {
 		case named[oid] && 0 < len(before):
-			moved[oid] = before
+			moved[oid] = kept
 		case named[oid]:
 			moved[oid] = onto
 		case freed:
