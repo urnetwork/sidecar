@@ -295,6 +295,10 @@ func TestCloudEnclaveGoogleReleaseRefusals(t *testing.T) {
 		if !strings.Contains(err.Error(), refused.reason) {
 			t.Errorf("%s: %v does not say %q", refused.name, err, refused.reason)
 		}
+		// what the person reads of it
+		if line := cloudEvidenceChecks(err); !strings.Contains(line, refused.check) || !strings.Contains(line, refused.reason) {
+			t.Errorf("%s: the person reads %q, without %q or %q", refused.name, line, refused.check, refused.reason)
+		}
 	}
 
 	// a TD quote with a vTPM's quote beside it is no form of answer
