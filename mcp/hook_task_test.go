@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -242,6 +243,52 @@ func TestAttachedHookWithNoTaskIsNotHeld(t *testing.T) {
 	close(release)
 }
 
+// Whether a hook's goroutine stands at its session's registration.
+func testHookWaitsForItsSession() bool {
+	dump := make([]byte, 1024*1024)
+	for _, stack := range strings.Split(string(dump[:runtime.Stack(dump, true)]), "\n\n") {
+		head, frames, _ := strings.Cut(stack, "\n")
+		if strings.Contains(head, "[select") && strings.HasPrefix(frames, "github.com/urnetwork/sidecar/mcp.(*attachedObservation).start(") {
+			return true
+		}
+	}
+	return false
+}
+
+// A turn's end that asks for its session's task waits for the session's registration past the bound every other hook
+// has, since the task goes to the session as this event left it. Without the wait `ur hook` is answered with no task.
+func TestAttachedHookWithATaskWaitsForItsSession(t *testing.T) {
+	env := newHookTestEnv(t)
+	ingest := env.server.settings.Ingest
+	ingest.HookExitTimeout, ingest.HookTaskTimeout, ingest.AttachedObserveTimeout = 0, time.Hour, time.Hour
+	harness := env.harness(claudeHookHarness)
+	release := make(chan struct{})
+	testAttachedHookRelay(env, harness, func() bool { <-release; return false })
+	pid := int64(harness.ShellChild("ur").Identity.Pid)
+	hello := &sidecar.DaemonHello{Mode: sidecar.DaemonModeHook, Version: sidecar.Version, Harness: claudeHookHarness, Cwd: hookTestCwd, Pid: pid, PeerPid: pid}
+	payload := harness.Payload("ours", "Stop", nil)
+	params := &HookEventParams{Payload: payload, ByteCount: int64(len(payload)), Attached: &HookTaskRequest{Version: 1}}
+	finished := make(chan error, 1)
+	go func() { finished <- env.server.HandleHook(t.Context(), hello, env.networkId, env.network, params) }()
+	released := sync.OnceFunc(func() { close(release) })
+	defer released()
+	guard := time.After(mcpTestTimeout)
+	for !testHookWaitsForItsSession() {
+		select {
+		case err := <-finished:
+			t.Fatalf("a turn's end that asks for its task went on without its session: %v", err)
+		case <-guard:
+			t.Fatal("the turn's end never came to its session's registration")
+		default:
+			runtime.Gosched()
+		}
+	}
+	released()
+	if err := <-finished; err != nil {
+		t.Fatal(err)
+	}
+}
+
 // What the server warns of.
 type testHookWarnings struct {
 	sidecar.Logger
@@ -419,20 +466,28 @@ func TestAttachedHookOfAnotherVersion(t *testing.T) {
 		if _, _, err := env.server.taskPeer(hello, env.networkId); (err == nil) != check.handed {
 			t.Errorf("version %q finds the session it may be handed a task of: %v, want found %t", check.version, err, check.handed)
 		}
-		before := captured
-		payload := harness.Payload("ours", "Stop", nil)
-		if err := env.server.HandleHook(t.Context(), hello, env.networkId, env.network, &HookEventParams{Payload: payload, ByteCount: int64(len(payload))}); err != nil {
-			t.Fatal(err)
-		}
-		warned := func() []string {
-			log.stateLock.Lock()
-			defer log.stateLock.Unlock()
-			lines := log.lines
-			log.lines = nil
-			return lines
-		}()
-		if captured != before+1 || len(warned) != 1 || strings.Contains(warned[0], errHookTaskUnavailable.Error()) {
-			t.Errorf("the turn's end of version %q was captured %d times, and warned %q of its task", check.version, captured-before, warned)
+		// a turn's end tells of the task whatever the version, and so does an event that ur answers nothing where its hook
+		// asked for a task all the same
+		for _, end := range []struct {
+			event string
+			asked *HookTaskRequest
+		}{{event: "Stop"}, {event: "StopFailure", asked: &HookTaskRequest{Version: 1}}} {
+			before := captured
+			payload := harness.Payload("ours", end.event, nil)
+			params := &HookEventParams{Payload: payload, ByteCount: int64(len(payload)), Attached: end.asked}
+			if err := env.server.HandleHook(t.Context(), hello, env.networkId, env.network, params); err != nil {
+				t.Fatal(err)
+			}
+			warned := func() []string {
+				log.stateLock.Lock()
+				defer log.stateLock.Unlock()
+				lines := log.lines
+				log.lines = nil
+				return lines
+			}()
+			if captured != before+1 || len(warned) != 1 || strings.Contains(warned[0], errHookTaskUnavailable.Error()) {
+				t.Errorf("the %s of version %q was captured %d times, and warned %q of its task", end.event, check.version, captured-before, warned)
+			}
 		}
 	}
 }
@@ -565,6 +620,38 @@ func TestAttachedHookTurnFailure(t *testing.T) {
 	event, err := adapter.Parse([]byte(`{"session_id":"ours","cwd":"/work/project","hook_event_name":"Stop","stop_hook_active":false}`), ingest)
 	if err != nil || event.StopError != "" {
 		t.Fatalf("a turn that ended by itself read as %+v, %v", event, err)
+	}
+	// Claude Code raises it only for a hook that asks for it
+	args := testHarnessArgs(claudeHookHarness, t.TempDir(), t.TempDir())
+	testInstallHarness(t, args)
+	settings := struct {
+		Hooks map[string]json.RawMessage `json:"hooks"`
+	}{}
+	if err := json.Unmarshal([]byte(testGatewayRead(t, filepath.Join(args.Home, ".claude", "settings.json"))), &settings); err != nil {
+		t.Fatal(err)
+	}
+	if settings.Hooks["StopFailure"] == nil || settings.Hooks["Stop"] == nil {
+		t.Fatalf("ur's install hooks only %d events", len(settings.Hooks))
+	}
+}
+
+// A subagent that ends leaves its session at work: only the session's own turn end reports it idle, when its next task
+// may start (BOT-6).
+func TestAttachedSubagentLeavesItsSessionAtWork(t *testing.T) {
+	env := newHookTestEnv(t)
+	harness := env.harness(codexHookHarness)
+	caller := mcpCallerProcess{harness: harness.Process().Identity}
+	hello := harness.RelayHello("")
+	key := mcpAttachedKey{network: env.networkId, process: caller.harness, binary: codexHookHarness}
+	for event, idle := range map[string]bool{"Stop": true, "SubagentStop": false} {
+		// with no relay yet, the server keeps what it would report
+		env.server.noteAttached(t.Context(), env.networkId, hello, caller, &HookEvent{
+			Harness: codexHookHarness, HarnessEvent: event, Kind: HookEventStop, SessionId: "ours", Model: "synthetic", Cwd: hookTestCwd,
+			attached: &attachedRecordTarget{run: &ingestRun{networkId: env.networkId, runId: sidecar.NewId()}},
+		}, nil, 0)
+		if hook := env.server.attached.starts[key]; hook == nil || hook.Idle != idle {
+			t.Errorf("%s reports %+v, want idle %t", event, hook, idle)
+		}
 	}
 }
 

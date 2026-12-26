@@ -205,6 +205,7 @@ func TestInferTeeAdmissionBacksOffRefusedEvidence(t *testing.T) {
 		{name: "the broker's rate", dialer: broker(http.StatusTooManyRequests, ComputeRefusalRateLimited, 41*time.Second), code: InferErrorCapacity, retryAfter: 41 * time.Second},
 		{name: "the provider's rate", dialer: host(http.StatusTooManyRequests, "17"), code: InferErrorCapacity, retryAfter: 17 * time.Second},
 		{name: "the provider's rate for longer than a duration holds", dialer: host(http.StatusTooManyRequests, "9223372037"), code: InferErrorCapacity},
+		{name: "the provider's rate for a time that would wrap to a moment", dialer: host(http.StatusTooManyRequests, "18446744074"), code: InferErrorCapacity},
 		{name: "the provider's rate with no time", dialer: host(http.StatusTooManyRequests, ""), code: InferErrorCapacity},
 		{name: "a host off the allowlist", dialer: broker(http.StatusForbidden, "tunnel_refused", 0), code: InferErrorTeeUnverified},
 		{name: "a provider's failure", dialer: host(http.StatusBadGateway, "17"), code: InferErrorTeeUnverified},

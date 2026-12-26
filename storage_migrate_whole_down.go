@@ -258,11 +258,13 @@ func (self *storageWholeDown) takeLog(ctx context.Context, migrationId Id, confi
 }
 
 // Writes the run its source has stopped at the end of. No failure gives the store back, since the source sequences the
-// log no longer.
+// log no longer. The join listens for the network's devices from here on, as the log names this device its store: its
+// passes since the store opened found no such log, and the next would be up to HolderRetryInterval away.
 func (self *storageWholeDown) writeReleased(ctx context.Context, run *ConfigAdoptedRun) error {
 	if err := self.service.ConfigSequencer().TakeRunBack(ctx, self.service.networkId, run, storageMigrateHolder(self.source)); err != nil {
 		return errors.Join(errStorageMigrateRetryPending, err)
 	}
+	self.sidecar.storageJoin().signal(false)
 	return nil
 }
 

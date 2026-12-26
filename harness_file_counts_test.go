@@ -60,6 +60,34 @@ func TestRunCountsItsFiles(t *testing.T) {
 	}
 }
 
+// The run store a Sidecar's Harness is given counts too: a find and a card go to the network's store by way of what the
+// recorder and the run see of it, which takes a store that does not count for one of an older kind and says nothing.
+func TestSidecarRunsCountAHarnesssFiles(t *testing.T) {
+	device, instance, _ := newIdentityTestSidecar(t)
+	networkId := device.Identity().NetworkId
+	device.instance, device.networkId = instance, &networkId
+	runs, err := device.Runs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	runId := NewId()
+	if err := runs.Create(t.Context(), &RunFile{RunId: runId, NativeHarness: true}); err != nil {
+		t.Fatal(err)
+	}
+	var source HarnessRunStore = &harnessSidecarRuns{sidecar: device}
+	run := &HarnessRun{runs: source, runId: runId}
+	run.countFind(t.Context(), &FileFindResult{tier: 2})
+	recorder := &harnessRecorder{args: &harnessRecorderArgs{Runs: source, Log: device.log}}
+	recorder.countFileWithLock(t.Context(), runId, &harnessRecordRun{running: true}, HarnessFileOpened)
+	held, err := runs.Get(runId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if held.Files == nil || held.Files.Opens != 1 || len(held.Files.Finds) != 1 || held.Files.Finds[0].Tier != 2 {
+		t.Fatalf("the network's store counts %+v", held.Files)
+	}
+}
+
 // An entry whose finds no writer counts so is refused.
 func TestRunFindCountsValid(t *testing.T) {
 	for name, finds := range map[string][]*protocol.FileFindCount{

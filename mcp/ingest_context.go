@@ -161,6 +161,7 @@ func (self *Ingest) appendContextWithLock(ctx context.Context, run *ingestRun, r
 		cut, _ := ingestCut([]byte(sessionId), settings.ContextSessionIdByteCount)
 		sessionIds[i] = string(cut)
 	}
+	self.redactCaptureWithLock(run, redactor)
 	model, _ := ingestCut([]byte(state.Model), settings.ContextModelByteCount)
 	mode, _ := ingestCut([]byte(state.PermissionMode), settings.ContextPermissionModeByteCount)
 	project, _ := ingestCut([]byte(state.Project), settings.ProjectByteCount)
@@ -210,7 +211,7 @@ func (self *Ingest) setTitleWithLock(ctx context.Context, run *ingestRun, redact
 	}
 	line, _, _ := strings.Cut(strings.TrimSpace(title), "\n")
 	redacted := self.redact(ctx, run, redactor, []byte(line))
-	cut, _ := ingestCut(redacted, self.settings.ContextTitleByteCount)
+	cut, _ := ingestCutRedacted(redactor, redacted, self.settings.ContextTitleByteCount)
 	if len(cut) == 0 {
 		return
 	}
@@ -219,6 +220,21 @@ func (self *Ingest) setTitleWithLock(ctx context.Context, run *ingestRun, redact
 	if run.state.Started {
 		// the title arrived after the run's start: restated to the lifecycle
 		self.lifecycleStartWithLock(ctx, run)
+	}
+}
+
+// The run's title and prompts as the list stands now: each context entry of the run holds the title again, and the person
+// may have redacted a value of either since they were kept.
+func (self *Ingest) redactCaptureWithLock(run *ingestRun, redactor *sidecar.Redactor) {
+	where := &sidecar.RedactWhere{RunId: &run.runId, Place: ingestRedactPlace}
+	if redacted, _ := redactor.RedactAt(where, []byte(run.state.Title)); string(redacted) != run.state.Title {
+		cut, _ := ingestCutRedacted(redactor, redacted, self.settings.ContextTitleByteCount)
+		run.state.Title = string(cut)
+		run.dirty = true
+	}
+	if redacted, _ := redactor.RedactAt(where, []byte(run.state.Prompts)); string(redacted) != run.state.Prompts {
+		run.state.Prompts = string(redacted)
+		run.dirty = true
 	}
 }
 
@@ -243,7 +259,7 @@ func (self *Ingest) capturePromptWithLock(ctx context.Context, run *ingestRun, r
 		return
 	}
 	redacted := self.redact(ctx, run, redactor, []byte(prompt))
-	cut, _ := ingestCut(redacted, int64(room))
+	cut, _ := ingestCutRedacted(redactor, redacted, int64(room))
 	if len(cut) == 0 {
 		return
 	}

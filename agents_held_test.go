@@ -109,6 +109,14 @@ func TestAgentsToolsKeepHeldTextFromAnEnclavesModel(t *testing.T) {
 	if err != nil || len(found.Data.(*AgentFindResult).Matches) != 0 {
 		t.Errorf("agent_find by a held word: %+v, %v", found, err)
 	}
+	// an index knows every version, so its hit on a held status or summary would tell of it as well
+	indexed, err := env.phone.Find(ctx, &AgentFindArgs{Task: "saffron", ForModel: true, Include: true, TaintFirst: func(context.Context) error { return nil },
+		Index: func(context.Context, Id, string) ([]string, error) {
+			return []string{agentStatusPath("helper"), AgentSummaryPath("fix")}, nil
+		}})
+	if err != nil || !indexed.Indexed || len(indexed.Matches) != 0 {
+		t.Errorf("an index's hits on held text: %+v, %v", indexed, err)
+	}
 	graph := func() *AgentsGraphAgent {
 		t.Helper()
 		graph, err := env.phone.Graph(ctx, &AgentsGraphArgs{Agent: "fix", ForModel: true, Include: true, TaintFirst: func(context.Context) error { return nil }})

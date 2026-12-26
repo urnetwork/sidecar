@@ -421,3 +421,33 @@ func TestSidecarRunTainted(t *testing.T) {
 		t.Errorf("a second run store: %v", err)
 	}
 }
+
+// Each note of a missed hook event is one gap however often it is given, over a restart too, and a counted one is
+// forgotten once its file is gone, so the run's file holds no more of them than stand.
+func TestMissedNotesAreCountedOnce(t *testing.T) {
+	instance, runs, clock := newTestRunStoreOn(t, NewSidecarMemoryBackend())
+	runId := createTestRun(t, runs)
+	for _, test := range []struct {
+		noteIds  []string
+		standing []string
+		gaps     []string
+		counted  []string
+	}{
+		{noteIds: []string{"a"}, standing: []string{"a"}, gaps: []string{"missed_event"}, counted: []string{"a"}},
+		{noteIds: []string{"a", "b"}, standing: []string{"a", "b", "c"}, gaps: []string{"missed_event:2"}, counted: []string{"a", "b"}},
+		{noteIds: []string{"c"}, standing: []string{"b", "c"}, gaps: []string{"missed_event:3"}, counted: []string{"b", "c"}},
+		{noteIds: []string{"b", "c"}, standing: []string{"b", "c"}, gaps: []string{"missed_event:3"}, counted: []string{"b", "c"}},
+	} {
+		runs = reopenTestRunStore(t, instance, clock)
+		if err := runs.AddMissedNotes(context.Background(), runId, test.noteIds, test.standing); err != nil {
+			t.Fatal(err)
+		}
+		run, err := reopenTestRunStore(t, instance, clock).Get(runId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(run.Gaps, test.gaps) || !slices.Equal(run.MissedNotes, test.counted) {
+			t.Errorf("after %v of %v the run names %v and holds %v", test.noteIds, test.standing, run.Gaps, run.MissedNotes)
+		}
+	}
+}

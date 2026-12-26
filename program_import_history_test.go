@@ -107,3 +107,31 @@ func TestProgramImportNamesItsEnclaves(t *testing.T) {
 		t.Fatalf("another enclave is named %+v", shown)
 	}
 }
+
+// The member's list of other Harnesses names an import's enclave by the import, which it reads from the member's own
+// signed vault, and any other enclave by its own name.
+func TestRemoteHarnessListNamesAnImport(t *testing.T) {
+	world := newTestRecordWorld(t)
+	record := world.device(true).open()
+	store := testOpenProgramStore(t, record)
+	id, _ := sidecar.InstallImportFixture(t, store)
+	if err := record.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	world.clock.Advance(time.Second)
+	version, err := store.Get(t.Context(), id)
+	if err != nil || version == nil || version.Program == nil || version.Program.Import == nil {
+		t.Fatalf("missing import %v", err)
+	}
+	reference := version.Program.Import
+	enclaveId, err := sidecar.ParseId(reference.Enclave)
+	if err != nil || reference.Name == "" {
+		t.Fatalf("the import %q runs in %q: %v", reference.Name, reference.Enclave, err)
+	}
+	if name := sidecar.ImportEnclaveRowFixture(t, record, enclaveId); name != reference.Name {
+		t.Fatalf("the import %q is listed as %q", reference.Name, name)
+	}
+	if name := sidecar.ImportEnclaveRowFixture(t, record, sidecar.NewId()); name != "pack-1" {
+		t.Fatalf("another enclave is listed as %q", name)
+	}
+}

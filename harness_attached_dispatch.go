@@ -199,8 +199,10 @@ func (self *attachedVault) prepareReply(ctx context.Context, card *attachedCard)
 // All dispatches, including a queued turn, recheck the device, model,
 // effort, release path, recipient, assurance and disclosure.
 func (self *AttachedHarnessHost) checkTask(ctx context.Context, vault *attachedVault, session *attachedHostSession, card *attachedCard) error {
-	if !self.holdsRegistration(ctx, vault, session) {
+	if held, over := self.checkRegistration(ctx, vault, session); over {
 		return errAttachedStale
+	} else if !held {
+		return errAttachedUnanswered
 	}
 	row := session.session
 	msg := card.opening.Message
@@ -382,7 +384,9 @@ func (self *AttachedHarnessHost) enqueue(ctx context.Context, vault *attachedVau
 				}
 				continue
 			}
-			if err := self.checkTask(ctx, vault, session, card); err != nil {
+			if err := self.checkTask(ctx, vault, session, card); errors.Is(err, errAttachedUnanswered) {
+				return err
+			} else if err != nil {
 				if err := self.refuse(ctx, vault, session, card, err); err != nil {
 					return err
 				}
@@ -482,7 +486,10 @@ func (self *AttachedHarnessHost) begin(ctx context.Context, vault *attachedVault
 	if card.withdrawing {
 		return nil, self.withdraw(ctx, vault, session, card)
 	}
-	if err := self.checkTask(ctx, vault, session, card); err != nil {
+	if err := self.checkTask(ctx, vault, session, card); errors.Is(err, errAttachedUnanswered) {
+		// the run keeps its place here too
+		return nil, err
+	} else if err != nil {
 		return nil, self.refuse(ctx, vault, session, card, err)
 	}
 	origin, err := vault.taskOrigin(card.opening)
@@ -574,9 +581,9 @@ func (self *AttachedHarnessHost) nextWithLock(ctx context.Context, relay *Attach
 	if err != nil {
 		return nil, err
 	}
-	if !self.holdsRegistration(ctx, vault, session) {
-		if err := ctx.Err(); err != nil {
-			return nil, errors.Join(errAttachedStale, err)
+	if held, over := self.checkRegistration(ctx, vault, session); !held {
+		if !over {
+			return nil, errors.Join(errAttachedStale, ctx.Err())
 		}
 		self.forget(name)
 		return nil, errors.Join(errAttachedStale, self.publish(ctx))

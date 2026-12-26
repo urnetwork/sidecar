@@ -1433,7 +1433,7 @@ func TestSocketRegistrarLoopCallsOnceAtATime(t *testing.T) {
 	// while the first call is out
 	world.registrar.hint(PushNotice{Topic: PushTopicSock, Version: 7})
 	world.registrar.hint(PushNotice{Topic: PushTopicSock, Version: 8})
-	registration.setServing(false)
+	registration.setServing(false, 1)
 	if _, err := world.registrar.add(testSocketArgs("tls/443/api")); err != nil {
 		t.Fatal(err)
 	}

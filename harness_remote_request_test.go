@@ -144,6 +144,16 @@ func TestHarnessManagementRequestRefused(t *testing.T) {
 func TestHarnessManagementAsksInTurn(t *testing.T) {
 	owner := newTestHarnessManagementOwner()
 	owner.answer = &ApprovalPendingError{ApprovalId: testConfigId("approval")}
+	request := owner.source.request
+	owner.source.request = func(ctx context.Context, expires time.Time) error {
+		select {
+		case owner.source.turn <- struct{}{}:
+			t.Error("another ask took its turn before this one was filed")
+			<-owner.source.turn
+		default:
+		}
+		return request(ctx, expires)
+	}
 	expires := time.UnixMilli(1_800_000_000_000)
 	owner.source.turn <- struct{}{}
 	gone, cancel := context.WithCancel(t.Context())

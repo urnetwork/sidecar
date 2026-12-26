@@ -9,6 +9,7 @@ import (
 	"context"
 	"net"
 	"testing"
+	"time"
 )
 
 // The agent's end of one ACP stream, which writes the lines a test gives it.
@@ -110,8 +111,31 @@ func TestGoogleAcpAnswersEveryRequest(t *testing.T) {
 	request := func(id, session string) string {
 		return `{"jsonrpc":"2.0","id":` + id + `,"method":"session/request_permission","params":{"sessionId":"` + session + `",` + testGoogleAcpChoices + `}}`
 	}
+	// a client that takes the request for none of its own ends the process, and the person is never asked
+	asked := func() {
+		t.Helper()
+		select {
+		case <-world.ask:
+		case <-client.ended:
+			t.Fatal("the client ended the process at a request")
+		case <-time.After(testScaled(30 * time.Second)):
+			t.Fatal("the person was never asked")
+		}
+	}
+	world.ask, world.resume = make(chan struct{}), make(chan struct{})
 	agent.send(request("0", "open"))
+	asked()
+	// the client's writer stands in this line until the agent reads it, so the answer behind it can't leave yet
+	if err := client.cancel(t.Context(), "stopped"); err != nil {
+		t.Fatal(err)
+	}
+	close(world.resume)
+	// the agent may ask for its next step as it reads the answer, so the slot is free before that leaves
+	awaitTestState(t, "the slot of an answered request whose answer has not left", func() bool { return turn.beginPermission(100) })
+	turn.endPermission()
+	agent.want(`{"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"stopped"}}`)
 	agent.want(`{"jsonrpc":"2.0","id":0,"result":{"outcome":{"optionId":"ok","outcome":"selected"}}}`)
+	world.ask, world.resume = nil, nil
 	agent.send(request("1", "open"))
 	agent.want(`{"jsonrpc":"2.0","id":1,"result":{"outcome":{"optionId":"ok","outcome":"selected"}}}`)
 	agent.send(request("2", "stopped"))
@@ -119,7 +143,7 @@ func TestGoogleAcpAnswersEveryRequest(t *testing.T) {
 
 	world.ask, world.resume = make(chan struct{}), make(chan struct{})
 	agent.send(request("3", "open"))
-	<-world.ask
+	asked()
 	turn.cancel()
 	agent.want(`{"jsonrpc":"2.0","id":3,"result":{"outcome":{"outcome":"cancelled"}}}`)
 	select {
