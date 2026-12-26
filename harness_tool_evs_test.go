@@ -837,3 +837,28 @@ func TestHarnessEvsReposNamesReadableReposOnly(t *testing.T) {
 		t.Fatalf("an argument no tool names: %v", err)
 	}
 }
+
+// The daemon's own network screens a tool's result over what its JSON says decoded, and over the bytes that it encodes.
+func TestHarnessSidecarNetworkScreensAResultDecoded(t *testing.T) {
+	_, enrollment := newTestEnrolledInstance(t)
+	host := newTestSecretMatchSidecar(t, enrollment.secrets)
+	matches, err := (&harnessSidecarNetwork{sidecar: host}).ResultMatcher()
+	if err != nil {
+		t.Fatal(err)
+	}
+	token := "ur_sk_" + "synthetic0value"
+	for _, c := range []struct {
+		name    string
+		data    string
+		encoded []byte
+		holds   bool
+	}{
+		{name: "a token that begins a line", data: `{"content":"the first line\n` + token + `"}`, holds: true},
+		{name: "a token in a file's bytes", data: `{"content":"//4="}`, encoded: append([]byte{0xff, 0xfe, '\n'}, token...), holds: true},
+		{name: "plain text", data: `{"content":"the first line\nand the second"}`},
+	} {
+		if held := matches([]byte(c.data), c.encoded); held != c.holds {
+			t.Errorf("%s holds a secret: %t", c.name, held)
+		}
+	}
+}

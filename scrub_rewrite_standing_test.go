@@ -237,3 +237,89 @@ func TestRedactionSaysWhoHasTheRestToDo(t *testing.T) {
 	world.requireGone("violet key", laptop, desktop, phone)
 	testShareAlarms(t, laptop.testRecordDevice, desktop.testRecordDevice, phone.testRecordDevice)
 }
+
+// The device that rewrites the history rewrites the person's memory in the same pass, and what it cannot take out there
+// keeps the redaction open (SCRUB-4).
+func TestRedactionPassRewritesTheMemoryBesideTheVault(t *testing.T) {
+	world, _, devices, _ := testShareIndexed(t)
+	laptop := devices[0]
+	laptop.write(testRecordNote(nil, "the violet key"))
+	memory := laptop.share.HoldMemoryForTest(t, "the violet key opens the shed", "answer in one line")
+	if !memory("violet key") {
+		t.Fatal("the memory does not hold what was noted")
+	}
+	laptop.redact("violet key")
+	for range 6 {
+		laptop.attempt(1)
+		devices[1].attempt(1)
+	}
+	if memory("violet key") {
+		t.Fatal("the memory still holds what the person redacted")
+	}
+	if !memory("answer in one line") {
+		t.Fatal("the memory lost a note that held nothing redacted")
+	}
+	if !laptop.done() {
+		t.Fatalf("the redaction ends as %+v", laptop.progress())
+	}
+	world.requireGone("violet key", laptop, devices[1])
+}
+
+// The same of an erasure that the person made, which is no redaction's: a scan that ends while a late copy of what it took
+// still opens has not passed it, and the copy's own erasure is awaited until the search index is written again.
+func TestRedactionWaitsForALateCopyOfWhatThePersonErased(t *testing.T) {
+	world, index, devices, _ := testShareIndexed(t)
+	laptop, desktop := devices[0], devices[1]
+	phone, depositor := world.shareDevice(7, nil), world.device(false).open()
+	if err := phone.list.JoinKeysForTest(laptop.list); err != nil {
+		t.Fatal(err)
+	}
+	ref := testRecordAppend(t, depositor, testRecordNote(nil, "the violet key"))
+	if err := depositor.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	// the phone took the entry in, and sleeps before it sent its copy
+	testEraseIngest(t, phone.record, world.vaultId, false)
+	testEraseIngest(t, laptop.record, world.vaultId, true)
+	result, err := laptop.record.Eraser().Erase(t.Context(), &sidecar.RecordEraseArgs{
+		LogId: world.vaultId, EntryIds: []sidecar.Id{ref.EntryId}, Reason: sidecar.RecordErasureReasonPerson, Confirmed: true,
+	})
+	if err != nil || result.Index == nil || !result.Index.Completed {
+		t.Fatalf("the person's erasure: %+v, %v", result, err)
+	}
+	laptop.redact("violet key")
+	attempt := func(count int) {
+		for range count {
+			laptop.attempt(1)
+			desktop.attempt(1)
+		}
+	}
+	attempt(3)
+	if err := phone.record.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	phone.attempt(3)
+	attempt(3)
+	if laptop.done() || desktop.done() || phone.done() {
+		t.Fatal("the redaction is done while the phone's copy opens")
+	}
+	index.FailNext("cut", sidecar.ErrIndexErasureSetFull)
+	if lates, err := laptop.record.Eraser().EraseLateCopies(t.Context(), world.vaultId); err != nil || len(lates) != 1 || !lates[0].Index.Waiting {
+		t.Fatalf("the late copy's erasure: %+v, %v", lates, err)
+	}
+	attempt(3)
+	if laptop.done() || desktop.done() {
+		t.Fatal("the redaction is done while the search index lists the phone's copy")
+	}
+	if err := laptop.record.Eraser().Resume(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for range 4 {
+		phone.attempt(1)
+		attempt(1)
+	}
+	if !laptop.done() || !desktop.done() || !phone.done() {
+		t.Fatalf("the redaction ends as %+v", laptop.progress())
+	}
+	world.requireGone("violet key", laptop, desktop, phone)
+}

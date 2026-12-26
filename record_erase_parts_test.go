@@ -392,6 +392,13 @@ func TestRecordEraseRefusedLeavesTheEntryRead(t *testing.T) {
 		t.Fatalf("the entry of a refused erasure reads %+v", entry)
 	}
 	world.laptop.SetEraserSettingsForTest(sidecar.DefaultRecordEraserSettings())
+	// refused is refused: with room for it now, nothing takes it up behind the person's back
+	if err := world.laptop.Eraser().Resume(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if entry, ok := world.laptop.Reader().Entry(world.vaultId, world.entry.EntryId); !ok || entry.State != sidecar.RecordEntryLive || entry.Body == nil {
+		t.Fatalf("a refused erasure was taken up again: %+v", entry)
+	}
 	result, err := world.laptop.Eraser().Erase(ctx, world.args())
 	if err != nil || len(result.Erased) != 1 || world.held() != 0 {
 		t.Fatalf("the erasure with room for it took %+v, with %d turns left: %v", result, world.held(), err)

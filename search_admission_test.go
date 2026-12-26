@@ -8,9 +8,13 @@ package sidecar
 
 import (
 	"context"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The hits a result counts and withholds.
@@ -181,5 +185,43 @@ func TestSearchCountsNoMaskedVersionAHeldViewLeavesOut(t *testing.T) {
 		if len(result.Hits) != 1 || result.Counts.Masked != test.masked {
 			t.Fatalf("%d hits, counts %+v, want %d masked", len(result.Hits), result.Counts, test.masked)
 		}
+	}
+}
+
+// "search more" matches each shard as it lands, past what the search opened with, and counts no document there either
+// that the caller may not learn of.
+func TestSearchMoreCountsNothingTheGuardRefuses(t *testing.T) {
+	world := newTestSyncWorld(t, false)
+	world.head.push(t, evsTestId("writer"), testEngineDocument(t, "doc", 1, 1, "notes/new.md", "harbor today"))
+	testWriteTextAll(t, world, 3, func(n int, index int) string { return fmt.Sprintf("harbor %d of shard %d", index, n) })
+	world.round(t)
+	scope := &testSearchScope{repos: []*SearchScopeRepo{{RepoId: world.repoId, Kind: protocol.RepoKind_REPO_KIND_GENERAL, Readable: true,
+		Refs: []*SearchScopeRef{{RefId: world.refId, Default: true}}}}}
+	policy := testNewSearchPolicy(t, world.cache.settings, nil, world.cache.clock, &SearchConditions{DaemonHost: true})
+	engine, err := NewSearchEngine(&SearchEngineArgs{Settings: world.cache.settings, Cache: world.cache.cache, Sync: world.sync, Policy: policy,
+		Scope: scope, Gkm: &evsTestReadGkm{newest: 1}, Clock: world.cache.clock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer engine.Close()
+	stream, _, err := engine.open(t.Context(), NewId(), &SearchRequest{Text: "harbor", Scope: SearchAll})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stream.setAdmission(newSearchAdmission(false, func(repoId Id, path string) bool { return !strings.HasPrefix(path, "old/") }, nil))
+	paths := []string{}
+	var progress SearchProgress
+	for done, pages := false, 0; !done; pages += 1 {
+		var page []SearchHit
+		if page, progress, done, err = stream.nextReporting(t.Context(), nil); err != nil || pages == 1000 {
+			t.Fatalf("page %d: %v", pages, err)
+		}
+		for _, hit := range page {
+			paths = append(paths, hit.Path)
+		}
+	}
+	counts := progress.Counts
+	if !slices.Equal(paths, []string{"notes/new.md"}) || progress.FetchedBytes == 0 || counts.Confirmed+counts.Possible+counts.Near+counts.Masked != 1 {
+		t.Fatalf("the search finds %q, counts %+v, %d bytes fetched", paths, counts, progress.FetchedBytes)
 	}
 }

@@ -17,11 +17,12 @@ import (
 // A daemon target whose evs client is not there, with the reason a test sets.
 type testUrEvsTarget struct {
 	testUrDaemonTarget
-	err error
+	client *sidecar.EvsClient
+	err    error
 }
 
 func (self *testUrEvsTarget) evsClientOf(network string) (*sidecar.EvsClient, error) {
-	return nil, self.err
+	return self.client, self.err
 }
 
 func TestEvsVersioningReachesTheDaemonsMethod(t *testing.T) {

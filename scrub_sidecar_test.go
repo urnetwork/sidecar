@@ -341,3 +341,62 @@ func TestRedactValueSaysWhereItWent(t *testing.T) {
 		t.Fatalf("without the history the result says %+v, never left: %t", decided.Caveats, decided.NeverLeft)
 	}
 }
+
+// The person's memory is counted too, wherever this device has a vault client: one that does not read leaves the count
+// incomplete (SCRUB-9).
+func TestPreviewRedactionCountsTheMemoryOnAConnectedSidecar(t *testing.T) {
+	host, record, streams := testPinFetch(t, StorageModeHosted)
+	record.writer.identityPublicKey = streams.world.auth.publicKey
+	for _, connected := range []bool{false, true} {
+		if connected {
+			host.leg = &sidecarConnectLeg{sidecar: host, components: []SidecarComponent{&EvsComponent{client: &EvsClient{args: &EvsClientArgs{}}}}}
+		}
+		preview, err := host.PreviewRedaction(t.Context(), []byte("second session"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if preview.PlaceCount != 1 || preview.PlacesCounted == connected || preview.MemoryCount != 0 {
+			t.Fatalf("connected %t, with a memory that does not read, the person is shown %+v", connected, preview)
+		}
+	}
+}
+
+// A Sidecar's pass over its history rewrites the memory of its own person: it has one to open, and opening it asks this
+// Sidecar's own configuration (SCRUB-4).
+func TestASidecarsSharePassHasItsMemoryToRewrite(t *testing.T) {
+	host, _, _ := testPinSession(t, evsTestId("vault"))
+	record, err := host.Record()
+	if err != nil {
+		t.Fatal(err)
+	}
+	share, ok := record.sharing.(*scrubShare)
+	if !ok || share.memory == nil {
+		t.Fatalf("the pass of a Sidecar's record is %T with no memory to rewrite", record.sharing)
+	}
+	_, want := host.memoryStore()
+	if _, err := share.memory.open(); want == nil || err == nil || err.Error() != want.Error() {
+		t.Fatalf("the pass opens a memory of its own: %v, not %v", err, want)
+	}
+}
+
+// What support does before it sends what waited asks the pass that takes the vault's decisions: it is told so only of a
+// read that this Sidecar's own list took.
+func TestSupportTakesDecisionsFromTheSidecarsOwnPass(t *testing.T) {
+	host, _, _ := testPinSession(t, evsTestId("vault"))
+	record, err := host.Record()
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := host.Redactions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if host.supportTakeDecisions(t.Context()) {
+		t.Fatal("decisions that no pass read are taken")
+	}
+	share := record.sharing.(*scrubShare)
+	share.taken.Set(scrubShareTaken{of: list, at: record.writer.clock.Now()})
+	if !host.supportTakeDecisions(t.Context()) {
+		t.Fatal("the decisions the pass has just taken are not")
+	}
+}

@@ -7,9 +7,14 @@
 package sidecar
 
 import (
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"net/http"
 	"net/netip"
 	"testing"
 
+	"github.com/urnetwork/sidecar/protocol/bridge"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -79,5 +84,76 @@ func TestAppSshRouteToAPairedDeviceNeedsItsAnswer(t *testing.T) {
 	window.target = other.sidecarId
 	if window.matches(both) {
 		t.Error("one paired device's address answers for another")
+	}
+}
+
+// The window's network compiles a paired device's link over the answer that the Sidecar holds of it: a compile toward
+// one that gave none asks it, and refuses when nothing answers, and a newer answer ends the compile that was held.
+func TestAppWindowNetworkCompilesAPairedDevicesAnswer(t *testing.T) {
+	net := newTestBridgePairedNet(t)
+	peer := net.admitPaired("paired laptop")
+	net.testConfigNet.fold(net.owner, net.n, 2)
+	client := &ConfigClient{args: &ConfigClientArgs{NetworkId: net.networkId}, callbacks: NewCallbackList[SidecarAuthorityEntryFunction]()}
+	client.configLog.Store(net.log)
+	heads := &testBridgeFileHeads{net: net.testConfigNet, reader: newTestConfigHeadReader(net.testConfigNet), block: net.blockFile}
+	running := newTestBridgeFileSidecar(t, net.networkId, net.host.sidecarId)
+	running.configFollower.Store(&SidecarConfigFollower{
+		sidecar: running, client: client, state: NewMonitorValue(SidecarConfigFollowerStanding), args: &SidecarConfigFollowerArgs{Heads: heads},
+	})
+	t.Cleanup(running.InstallAuthority(client.Authority()))
+	running.storage.limits.limits = &QuotaLimits{Tier: storageTierCommunity}
+
+	fields := testBindingFields()
+	fields.NetworkId, fields.SidecarId = net.networkId, peer.sidecarId
+	identitySeed, clientKeySeed := sha256.Sum256([]byte("config test key paired laptop")), sha256.Sum256([]byte("paired laptop client"))
+	signedBinding, err := NewSidecarIdentityBinding(fields, identitySeed[:], clientKeySeed[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	record, err := json.Marshal(&sidecarIdentityReply{
+		SidecarId: &peer.sidecarId, IdentityPublicKey: peer.publicKey(), IdentityAlg: configIdentityAlgDouble, Status: "active", Binding: signedBinding,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if running.sidecarApi, err = newSidecarApi(running.settings, answerWith(http.StatusOK, string(record)), running.clock.Now); err != nil {
+		t.Fatal(err)
+	}
+	running.sidecarApi.SetByJwt("a-synthetic-client-token-for-the-window-tests")
+	running.sidecarApi.setDpopSigner(func(method string, url string, ath string) (string, error) { return "a-synthetic-proof", nil })
+
+	network := newPageOverlaySidecarNetwork(running, DefaultPageOverlaySettings())
+	if _, err := network.Compile(t.Context(), peer.sidecarId); !errors.Is(err, ErrPageOverlayRefused) {
+		t.Fatalf("a paired device that nothing reaches compiles: %v", err)
+	}
+	// the second as another device's compile meets it, no binding fetched
+	for i, device := range []Id{peer.sidecarId, {}} {
+		answer := testBridgePairedAnswer(t, net.networkId, peer.sidecarId, i)
+		if !running.islandPairings().keepReach(peer.sidecarId, &PairReach{Address: answer.Address, Derivation: answer.Derivation}) {
+			t.Fatal("the paired device's answer is not kept")
+		}
+		compiled, err := network.Compile(t.Context(), device)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pageOverlayLink(compiled, peer.sidecarId, netip.MustParseAddr(answer.Address)); err != nil {
+			t.Errorf("answer %d has no route: %v", i, err)
+		}
+	}
+}
+
+// The app's private window opens toward a paired device under the member its admission names, as its attach is.
+func TestAppWindowIsAuthorizedTowardAPairedDevice(t *testing.T) {
+	paired := newTestSshPaired(t)
+	local := paired.identity(t, paired.net.owner, "owner ssh")
+	keySha256 := bridge.SigningKeyHash(paired.laptop.publicKey())
+	link := &bridge.BridgeRuleLink{TargetMemberId: paired.net.ownerMemberId.Bytes(), TargetIdentityKeySha256: keySha256[:]}
+	route := &AppSshRoute{Sender: local.device, Link: link, Current: func() bool { return true }}
+	if !local.appSshAuthorized(paired.laptop.sidecarId, route) {
+		t.Error("no window opens toward a paired device")
+	}
+	link.TargetMemberId = paired.net.member.Bytes()
+	if local.appSshAuthorized(paired.laptop.sidecarId, route) {
+		t.Error("a paired device's window opens under another member")
 	}
 }
