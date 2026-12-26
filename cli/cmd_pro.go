@@ -278,6 +278,8 @@ func urProRefusal(code string, message string) error {
 	switch code {
 	case "already_subscribed":
 		return errors.New("You already have Pro, so nothing was charged. ur pro shows your plan")
+	case "team_plan":
+		return errors.New("This network is a Team, and its plan takes the place of Pro. ur admin team shows it. Nothing was charged")
 	case "plan_unavailable":
 		return errors.New("This plan is not available right now. Try again later")
 	case "checkout_unavailable":

@@ -104,6 +104,7 @@ func TestUrProSaysWhatBecameOfThePayment(t *testing.T) {
 	stand := newTestUrProStand(t)
 	for _, test := range []*testUrAccessCase{
 		{name: "the server sells no second plan", answers: map[string]string{testUrProOpen: `{"error":{"code":"already_subscribed","message":"Synthetic."}}`}, says: []string{"You already have Pro, so nothing was charged"}},
+		{name: "a network that became a Team meanwhile", answers: map[string]string{testUrProOpen: `{"error":{"code":"team_plan","message":"Synthetic."}}`}, says: []string{"This network is a Team", "Nothing was charged"}},
 		{name: "a refusal without words of ours", answers: map[string]string{testUrProOpen: `{"error":{"code":"synthetic_code","message":"Synthetic refusal."}}`}, says: []string{"Synthetic refusal."}},
 		{name: "a page that isn't one", answers: map[string]string{testUrProOpen: `{"checkout_url":"http://checkout.example/c","session_id":"cs_synthetic"}`}, says: []string{"no payment page, and nothing was charged"}},
 		{name: "a page without its number", answers: map[string]string{testUrProOpen: `{"checkout_url":"https://checkout.example/c"}`}, says: []string{"no payment page, and nothing was charged"}},
