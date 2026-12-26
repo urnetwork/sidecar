@@ -434,3 +434,9 @@ func HarnessCrossingPlanForTest(ctx context.Context, agent HarnessAgent, record 
 	}
 	return len(work.path), nil
 }
+
+// Keeps a reader's targets of text in agent's record, for the same tests: state of the run beside its agent's path, which
+// no model reads.
+func HarnessRememberReaderTargetsForTest(ctx context.Context, agent HarnessAgent, text string) error {
+	return agent.(*harnessAgent).rememberReaderTargets(ctx, []string{text})
+}

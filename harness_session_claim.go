@@ -36,6 +36,8 @@ var (
 	// The network's store is read-only until it is paid for, whichever device writes, so no device can take a session
 	// either. A lease outlives it as it does an absent holder, since local models run in every state of the balance.
 	errSessionClaimStoreReadOnly = fmt.Errorf("%w: your storage is read-only until it is paid for", ErrSessionClaimUnavailable)
+	// The session's claim is of another version than the write was made for. Whose that is only a read tells.
+	errSessionClaimMoved = fmt.Errorf("%w: it was written since it was read", ErrSessionClaimUnavailable)
 )
 
 // The holder's verified device identity. A claimant may show this error to
@@ -276,6 +278,10 @@ func (self *sessionClaimVault) put(ctx context.Context, path string, content []b
 		// the time ended in a later try, but the store had answered: another device that holds it is not away, and an
 		// absent holder's lease would go on past the term in which no other device can take the session
 		return 0, errSessionClaimUnanswered
+	}
+	var conflict *EvsPathConflictError
+	if ctx.Err() == nil && errors.As(err, &conflict) && 0 < len(conflict.Paths) {
+		return 0, errSessionClaimMoved
 	}
 	if ctx.Err() != nil || err != nil {
 		return 0, self.failure(ctx, endpoint, err)

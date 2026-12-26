@@ -45,6 +45,14 @@ func TestHarnessPrivateCrossingPlansTheTurnThatAsks(t *testing.T) {
 		if err != nil {
 			t.Errorf("turn %d plans no crossing: %v", len(counts)+1, err)
 		}
+		// what the run keeps beside its agent's path is newer than the entry the agent stands at, and no part of the plan
+		if err := sidecar.HarnessRememberReaderTargetsForTest(ctx, agent, "the loft's booking page"); err != nil {
+			t.Errorf("turn %d keeps no reader's targets: %v", len(counts)+1, err)
+		}
+		beside, err := sidecar.HarnessCrossingPlanForTest(ctx, agent, enclave.record, enclave.continues)
+		if err != nil || beside != count {
+			t.Errorf("turn %d plans %d entries beside a newer one of the run's own state, and %d before: %v", len(counts)+1, beside, count, err)
+		}
 		counts = append(counts, count)
 	}
 	for _, text := range []string{"Book it for Friday.", "And the caterer."} {

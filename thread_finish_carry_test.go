@@ -215,6 +215,30 @@ func TestThreadFinishSpendsItsApprovalAtTheGate(t *testing.T) {
 	}
 }
 
+// A Sidecar's threads tell time by the Harness's clock, as its monitor and Drop do, not by the device's, and have the
+// reader of a repository's host.
+func TestSidecarThreadsReadTheHarnesssClock(t *testing.T) {
+	device, _, _ := newIdentityTestSidecar(t)
+	clock := newTestEnvelopeClock()
+	device.settings.Harness = DefaultHarnessSettings()
+	device.settings.Harness.clock = clock
+	component, err := newSidecarHarness(device)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer component.close()
+	threads, ok := component.harness.threads.store.(*harnessSidecarThreads)
+	if !ok {
+		t.Fatalf("the Harness's threads are %T", component.harness.threads.store)
+	}
+	if now := threads.Now(); !now.Equal(clock.Now()) || threads.clock != Clock(clock) {
+		t.Errorf("the threads read %v, the Harness %v", now, clock.Now())
+	}
+	if threads.hosts == nil {
+		t.Error("no reader of a repository's host was made")
+	}
+}
+
 // A Finish that stopped between its claim and its end proves nothing either way.
 func TestThreadFinishLookupLeavesAStoppedFinishUncertain(t *testing.T) {
 	store, _ := newThreadTestStore(newHarnessTestClock())
