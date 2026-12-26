@@ -200,9 +200,10 @@ func (self *harnessSessionLease) startUnclaimed(start time.Time) {
 	self.start, self.away, self.stopExpiry = start, true, func() bool { return false }
 }
 
-// What the first claim of a session, written at start and failed with err, leaves of the term. One that got no answer may
-// stand in the store, where another device can see it lapse, so the term runs from that write. One that a read-only
-// store refused leaves the session without a claim, and so without a term.
+// What the first claim of a session, of a renewal that began at start and failed with err, leaves of the term. One that
+// got no answer may stand in the store, where another device can see it lapse. So may an earlier one, which came there
+// while the renewal read that there was none: the term runs from before that read. One that a read-only store refused
+// leaves the session without a claim, and so without a term.
 func (self *harnessSessionLease) firstClaimFailed(start time.Time, err error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -363,6 +364,7 @@ func (self *harnessSessionLease) nextRenewal() time.Time {
 // One renewal. It writes over the version just read: an earlier one whose answer
 // was lost with the link may have raised it, and the lease id proves it ours.
 func (self *harnessSessionLease) renew() error {
+	begun := self.claims.clock.Now()
 	version, err := self.check(self.ctx)
 	if err != nil {
 		return err
@@ -373,7 +375,7 @@ func (self *harnessSessionLease) renew() error {
 	next, err := self.vault.write(operation, self.claim, version, self.claims.settings)
 	if err != nil {
 		if version == 0 {
-			self.firstClaimFailed(start, err)
+			self.firstClaimFailed(begun, err)
 		}
 		return err
 	}
