@@ -107,7 +107,8 @@ var (
 	errMcpSearchExpired     = NewMcpError(McpCodeFailedPrecondition, "cursor_expired: the search ended (an erasure, a drop or a lost read in its scope, or idle past its time); search again", false)
 )
 
-// A sidecar error as the tools answer it, by constant text.
+// A sidecar error as the tools answer it, by constant text; one that is not search's own is told as any tool's is
+// (mcpWireError).
 func mcpSearchError(err error) error {
 	var mcpError *McpError
 	switch {
@@ -134,7 +135,7 @@ func mcpSearchError(err error) error {
 	case errors.Is(err, sidecar.ErrSearchCursorExpired):
 		return errMcpSearchExpired
 	}
-	return errMcpFailed
+	return err
 }
 
 // Takes one of the call's session's searches (McpSession.AdmitSearch) within the call's wait_ms, its default where

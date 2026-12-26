@@ -529,5 +529,6 @@ func mcpBridgeError(err error) error {
 		errors.Is(err, sidecar.ErrApprovalUnknown), errors.Is(err, sidecar.ErrSidecarGateDenied):
 		return errMcpBridgeHeld
 	}
-	return errMcpFailed
+	// one of no class here is told as any tool's is (mcpWireError)
+	return err
 }

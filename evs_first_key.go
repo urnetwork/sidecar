@@ -18,6 +18,12 @@ import (
 // yet (awaitFirstKey).
 var ErrEvsFirstKeyWaits = errors.New("evs: this device has no key of the repo yet, and waits for another of the network's devices to give it one; the repo syncs by itself once one does")
 
+// Whether err says that this device has no key yet for what was asked of a repo: another of the network's devices gives
+// it one, or the log entry or the repo's row it waits for is still on its way. The same call works once it has synced.
+func EvsKeyWaits(err error) bool {
+	return errors.Is(err, ErrEvsFirstKeyWaits) || gkmKeyOnItsWay(err)
+}
+
 // Waits for the first key of the repo on a device that was given it a moment ago, until timeout by clock, so that what
 // needs it finishes by itself. The device that admitted this one, or that gave it the repo, delivers the key seconds
 // after the log says so, and its taking ends the wait; nothing polls. It answers true where the bound passed and no key
