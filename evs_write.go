@@ -34,7 +34,9 @@
 //
 // The ref's other writers can overtake every plan of a write: the index writer's files or a parent directory moved
 // under each, and none of the write's own paths. A write whose caller would end there (EvsWritePathsArgs.insists, which
-// Write's are) starts over PushOvertakenCount times, held to what its first plan found.
+// Write's are) starts over PushOvertakenCount times, held to what its first plan found. That holds where it names no
+// version too, for each path and for each versionless file its removal of a directory lists: one with a newer version
+// than the first plan found is a conflict naming it, as evs answers where the version lands between a plan and its push.
 //
 // A write held to the version its caller read (EvsPathWrite.IfVersion; QD-721) is checked by every plan, the first
 // and each made again, so a rebuild or a creation's second plan never puts a caller's older bytes over a version
@@ -123,6 +125,9 @@ type EvsWritePathsArgs struct {
 	// the pushes the write's first plan found its held writes' versions by, which each later attempt's plan is held to
 	// (EvsPlanArgs.heldPushes); nil for ones writePathsPlanned makes
 	heldPushes map[string][]byte
+	// what the first plan of a write that insists found at the paths it names no version of (EvsPlanArgs.heldVersions);
+	// nil for ones writePathsPlanned makes
+	heldVersions map[string]evsFoundVersion
 	// Keeps the planned change and its base durable before the first segment upload.
 	beforeUpload func(plan *EvsWritePlan) error
 	// the write queue's (evs_queue.go): called with each attempt built, before its statement's first POST, so the
@@ -410,6 +415,11 @@ func (self *EvsRepo) writePathsPlanned(ctx context.Context, args *EvsWritePathsA
 		held.heldPushes = map[string][]byte{}
 		args = &held
 	}
+	if args.insists && args.heldVersions == nil {
+		held := *args
+		held.heldVersions = map[string]evsFoundVersion{}
+		args = &held
+	}
 	refName := args.RefName
 	if refName == nil {
 		refName = EvsMainRefName
@@ -468,8 +478,8 @@ func (self *EvsRepo) writePathsPlanned(ctx context.Context, args *EvsWritePathsA
 	rebuilds := 0
 	dueWaits := 0
 	// whether the write, overtaken at each plan so far or at a read that one is made of (no plan, so nothing sent), starts
-	// over. It stays held to what its first plan found (heldPushes, creations), so it is never written over another's
-	// version that came meanwhile
+	// over. It stays held to what its first plan found (heldPushes, heldVersions, creations), so it is never written over
+	// another's version that came meanwhile
 	overtaken := 0
 	startsOver := func(err error, plan *EvsWritePlan) bool {
 		if !args.insists || ctx.Err() != nil || self.client.settings.PushOvertakenCount <= overtaken ||
@@ -535,6 +545,8 @@ func (self *EvsRepo) writePathsPlanned(ctx context.Context, args *EvsWritePathsA
 			for _, planned := range plan.Paths {
 				if written[planned.Path] && planned.creates() {
 					creations[planned.Path] = true
+					// held as a creation from here on, whose own 409 goes back
+					delete(args.heldVersions, planned.Path)
 				}
 			}
 			if len(creations) == 0 {
@@ -589,7 +601,7 @@ func (self *EvsRepo) writeOnce(ctx context.Context, args *EvsWritePathsArgs, ref
 	planArgs := &EvsPlanArgs{
 		RefName: refName, RefId: refId, Writes: planWrites, Generation: repoKey.Generation(), Fresh: fresh,
 		Tainted: args.Tainted, LimitedUse: args.LimitedUse, AgentId: args.AgentId, budget: args.budget,
-		heldPushes: args.heldPushes,
+		heldPushes: args.heldPushes, heldVersions: args.heldVersions,
 	}
 	if extras != nil {
 		// the prefix rules leave a CLOSURE's, an ERASE's and a CUT's push outside them (DESIGN-DETAILS 16.2.4's line 1)
