@@ -295,3 +295,43 @@ func TestEvsQueueOfChangesSetAsideAsksForNoRetry(t *testing.T) {
 		t.Fatalf("the queue sets aside %q", contents)
 	}
 }
+
+// A file's version that an import set aside committed once, in the store it was made for. It is no change that waits
+// there, also where that store is in use again: no delivery sends it once more, no write goes behind it, and a removal
+// of its path needs nothing before it.
+func TestEvsImportAsideVersionHoldsNothingBack(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	client := writer.test.client
+	source := evsImportedTestKeepAside(t, writer, "notes.txt", []byte("one"))
+	queue := client.writeQueue()
+	stands := func(when string) {
+		t.Helper()
+		if contents, records := evsImportedTestAside(t, client); len(records) != 1 || contents["notes.txt"] != "one" {
+			t.Fatalf("%s the queue sets aside %q", when, contents)
+		}
+	}
+	stands("as the import is taken")
+	pushes := writer.holder.pushCount()
+	if err := client.DeliverQueue(t.Context()); err != nil || writer.holder.pushCount() != pushes {
+		t.Fatalf("the queue delivered %d changes: %v", writer.holder.pushCount()-pushes, err)
+	}
+	stands("after a delivery")
+	writer.commit(t, "other.txt", []byte("goes behind nothing"))
+
+	writer.holder.goAway()
+	removal, err := writer.writeWith(t, "notes.txt", nil, nil)
+	if err != nil || removal.Queued == nil {
+		t.Fatalf("a removal away from the holder: %+v, %v", removal, err)
+	}
+	picked, err := queue.pickRemoval(&source)
+	if err != nil || picked == nil || picked.QueueId != removal.Queued.QueueId || picked.Writes[0].After != nil {
+		t.Fatalf("the removal that makes room: %+v, %v", picked, err)
+	}
+	queue.release()
+	writer.holder.comeBack()
+	if err := client.DeliverQueue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	writer.requireCommitted(t, removal.Queued.QueueId)
+	stands("after the removal")
+}
