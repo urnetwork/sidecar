@@ -205,6 +205,8 @@ type harnessTestNetwork struct {
 	secret string
 	// a credential of the daemon's own, "" for none
 	credential string
+	// why the shared write's scan cannot run, nil where it can
+	scanErr error
 	// EvsRepoRemotes' answer, nil for a network that can tell none
 	remotes func(kinds map[Id]protocol.RepoKind) map[Id]EvsRepoRemote
 }
@@ -352,6 +354,9 @@ func (self *harnessTestNetwork) CredentialMatcher() (func(text []byte) bool, err
 
 // Scans as the product does, with a redactor made for the call.
 func (self *harnessTestNetwork) ScanSharedWrite(text []byte) ([]RedactMatch, error) {
+	if self.scanErr != nil {
+		return nil, self.scanErr
+	}
 	redactor, err := NewRedactor(rand.Reader)
 	if err != nil {
 		return nil, err
@@ -776,6 +781,22 @@ func TestHarnessEvsWriteMessageSecretRefused(t *testing.T) {
 	}
 	if result, err := world.call(t, HarnessToolEvsWrite, string(args)); !errors.Is(err, errHarnessEvsSecret) || result != nil || len(repo.written()) != 0 {
 		t.Fatal("the shared write must refuse the credential in its message before writing")
+	}
+}
+
+// A person's list that does not read says nothing of the text: the write is refused for the list, not for a secret that
+// the agent would look for in vain, and nothing is written.
+func TestHarnessEvsWriteSaysTheListCannotBeRead(t *testing.T) {
+	network := newHarnessTestNetwork()
+	network.scanErr = ErrRedactionListUnavailable
+	world := newHarnessDesignTestWorld(t, network, nil, nil)
+	repoId, repo := network.addRepo(protocol.RepoKind_REPO_KIND_GENERAL)
+	args, err := json.Marshal(harnessEvsWriteIn{Repo: repoId.String(), Path: "x.md", Content: "plain words"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result, err := world.call(t, HarnessToolEvsWrite, string(args)); !errors.Is(err, errHarnessEvsUnchecked) || result != nil || len(repo.written()) != 0 {
+		t.Fatalf("a write that no list checked answered %+v, %v, and wrote %d times", result, err, len(repo.written()))
 	}
 }
 
