@@ -268,6 +268,9 @@ func runUrComputePaygo(ctx context.Context, cli *urCli, options docopt.Opts) err
 	if row.BlockNanoUsd > 0 {
 		cli.printf("This month  %d blocks of %s, %s of %s\n", row.PeriodBlocksNanoUsd/row.BlockNanoUsd, sidecar.ComputeMoneyText(row.BlockNanoUsd), sidecar.ComputeMoneyText(row.PeriodBlocksNanoUsd), sidecar.ComputeMoneyText(row.CapNanoUsd))
 	}
+	if row.SetupRefused != "" {
+		cli.printf("%s.\n", urComputePaygoRefusedText(row.SetupRefused))
+	}
 	cli.printf("Manage on the web  %s\n", urComputeCommandSettings.PaygoUrl)
 	cli.printf("Or here: ur compute paygo on, ur compute paygo off\n")
 	return nil

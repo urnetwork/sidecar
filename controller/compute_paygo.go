@@ -37,8 +37,13 @@ var (
 	ErrComputePaygoUnavailable = errors.New("compute paygo: setup unavailable")
 	ErrComputePaygoSuspended   = errors.New("compute paygo: unpaid invoice")
 	ErrComputePaygoReview      = errors.New("compute paygo: meter receipt needs review")
-	computePaygoStateLock      sync.Mutex
-	computePaygoStripe         ComputePaygoStripe
+	// A finished setup that can never be used, by its ComputePaygoRefusal: a
+	// delivery that comes again answers it the same.
+	ErrComputePaygoChanged = errors.New("compute paygo: the settings or the plan changed after the setup was opened")
+	ErrComputePaygoCard    = errors.New("compute paygo: the setup left no card to bill")
+
+	computePaygoStateLock sync.Mutex
+	computePaygoStripe    ComputePaygoStripe
 )
 
 // Installed by both the API and the task worker.
@@ -113,7 +118,28 @@ func ComputePaygoOf(env operator.Env, ctx context.Context, settings *model.Compu
 	if err != nil {
 		return nil, err
 	}
-	return computePaygoCurrent(settings, networkId, row, clock.Now()), nil
+	state := computePaygoCurrent(settings, networkId, row, clock.Now())
+	if redis, err := env.Redis(); err == nil {
+		// a note beside the state: with none to read, the state stands by itself
+		state.SetupRefused, _ = model.ComputePaygoSetupRefused(ctx, redis, networkId)
+	}
+	return state, nil
+}
+
+// What came of a setup that a person finished at finishTime: refusal, or none where it is used. The
+// one finished last is told (model.ComputePaygoSetupEnded). An error has the event delivered again.
+func ComputePaygoSetupEnded(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, networkId operator.Id, refusal model.ComputePaygoRefusal, finishTime time.Time) error {
+	redis, err := env.Redis()
+	if err != nil {
+		return err
+	}
+	return model.ComputePaygoSetupEnded(ctx, redis, settings, networkId, refusal, finishTime)
+}
+
+// The person begins anew, or turned it off, so what came of an earlier setup is told no longer. The
+// change itself doesn't wait for it: the note ends by its age.
+func computePaygoSetupForget(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, networkId operator.Id, now time.Time) {
+	_ = ComputePaygoSetupEnded(env, ctx, settings, networkId, model.ComputePaygoRefusalNone, now)
 }
 
 // Validate whole billing blocks before opening a session and again when
@@ -151,13 +177,17 @@ func ComputePaygoSet(env operator.Env, ctx context.Context, settings *model.Comp
 		if change.ThresholdNanoUsd != 0 || change.BillAtNanoUsd != 0 || change.CapNanoUsd != 0 {
 			return "", ErrComputePaygoArgs
 		}
-		return "", computePaygoUpdate(env, ctx, change.NetworkId, func(tx operator.DbTx, row *model.ComputePaygoBilling) error {
+		err := computePaygoUpdate(env, ctx, change.NetworkId, func(tx operator.DbTx, row *model.ComputePaygoBilling) error {
 			if row == nil || row.State == model.ComputePaygoStateOff {
 				return nil
 			}
 			row.State = model.ComputePaygoStateOff
 			return model.ComputePaygoPutInTx(ctx, tx, settings, row, clock.Now())
 		})
+		if err == nil {
+			computePaygoSetupForget(env, ctx, settings, change.NetworkId, clock.Now())
+		}
+		return "", err
 	}
 	if stripe == nil || !ComputeSalesOpen(env, ctx, change.NetworkId) {
 		return "", ErrComputePaygoUnavailable
@@ -175,6 +205,7 @@ func ComputePaygoSet(env operator.Env, ctx context.Context, settings *model.Comp
 	}
 	setup := *change
 	setup.ThresholdNanoUsd, setup.BillAtNanoUsd, setup.CapNanoUsd = state.ThresholdNanoUsd, state.BillAtNanoUsd, state.CapNanoUsd
+	computePaygoSetupForget(env, ctx, settings, change.NetworkId, clock.Now())
 	return stripe.PaygoCheckout(ctx, &setup, current)
 }
 
@@ -213,7 +244,7 @@ func ComputePaygoActivate(env operator.Env, ctx context.Context, settings *model
 			return nil
 		}
 		if current.SetupBinding() != previous {
-			return ErrComputePaygoArgs
+			return ErrComputePaygoChanged
 		}
 		failed, err := model.ComputePaygoFailedInTx(ctx, tx, setup.NetworkId)
 		if err != nil {

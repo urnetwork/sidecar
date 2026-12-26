@@ -287,6 +287,9 @@ type ComputeLedgerSettings struct {
 	// The longest a meter event may be retried under the same id. Leave
 	// an hour inside Stripe's 24 hour deduplication window.
 	PaygoMeterRetryWindow time.Duration
+	// How long a network is told that the last setup it finished isn't used
+	// (ComputePaygoSetupEnded), and that longer than Stripe repeats an event, 72 hours.
+	PaygoSetupEndedMaxAge time.Duration
 	// §48.11's storage: 0.05 credits a GB-month (CO-126) of the network's logical stored bytes, a GB being
 	// StorageGbByteCount (10^9) bytes, as 48.11's "100 GB reserves 4.93 credits" counts it; a month of storage is
 	// StorageMonthTime, 730 hours, so an hour's charge is the GB-month price ÷ 730; charged every StorageChargeInterval,
@@ -622,6 +625,7 @@ func DefaultComputeLedgerSettings() *ComputeLedgerSettings {
 		PaygoFirstBillAtMaxNanoUsd:  usd(50),
 		PaygoCapNanoUsd:             usd(200),
 		PaygoMeterRetryWindow:       23 * time.Hour,
+		PaygoSetupEndedMaxAge:       7 * 24 * time.Hour,
 		StorageGbMonthNanoUsd:       cents(5),
 		StorageGbByteCount:          1_000_000_000,
 		StorageMonthTime:            730 * time.Hour,

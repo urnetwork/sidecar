@@ -53,8 +53,12 @@ func TestComputePaygoStateIsPrivate(t *testing.T) {
 	settings := model.DefaultComputeLedgerSettings()
 	body := ComputePaygoBodyOf(settings, &model.ComputePaygo{State: model.ComputePaygoStateOn, StripeSub: "sub_hidden", CapNanoUsd: settings.PaygoCapNanoUsd})
 	data, err := json.Marshal(body)
-	if err != nil || strings.Contains(string(data), "sub_hidden") || strings.Contains(string(data), "checkout_url") || body.State != "on" || body.BlockNanoUsd != settings.PaygoBlockNanoUsd {
+	if err != nil || strings.Contains(string(data), "sub_hidden") || strings.Contains(string(data), "setup_refused") || strings.Contains(string(data), "checkout_url") || body.State != "on" || body.BlockNanoUsd != settings.PaygoBlockNanoUsd {
 		t.Fatalf("public status %s %v", data, err)
+	}
+	refused := ComputePaygoBodyOf(settings, &model.ComputePaygo{State: model.ComputePaygoStateOff, SetupRefused: model.ComputePaygoRefusalCard})
+	if data, err := json.Marshal(refused); err != nil || !strings.Contains(string(data), `"setup_refused":"card"`) {
+		t.Fatalf("a refused setup %s %v", data, err)
 	}
 }
 
