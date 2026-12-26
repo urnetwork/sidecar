@@ -1,17 +1,16 @@
 //go:build !js && !ios_extension && !sidecar_http
 
-// A person's memory and a value of theirs that nobody has answered for (DESIGN-COMPUTE §31.12, §37.7's marker row): the
-// record of the run holds it as written until they answer, and the memory never does.
+// What a run leaves in the person's memory where a token of theirs is in its words (DESIGN-COMPUTE §31.12, §37.7's marker
+// row), and what a cut leaves of a note.
 package sidecar
 
 import (
 	"context"
-	"slices"
 	"strings"
 	"testing"
 )
 
-// The memory file of a device whose redactor has the person's list, as the device itself opens it, and the file's bytes.
+// The memory file of a device with redactor, as the device itself opens it, and the file's bytes as they are sealed.
 func newTestUnansweredMemory(t *testing.T, redactor *Redactor) (*harnessMemoryStore, func() string) {
 	t.Helper()
 	world := newTestMemberConfigWorld(t)
@@ -35,13 +34,13 @@ func newTestUnansweredMemory(t *testing.T, redactor *Redactor) (*harnessMemorySt
 	}
 }
 
-// A run's checked work, a repair and a preference each name a token that the person was asked about. The record keeps it
-// as written; the memory's file holds its marker in every text of each, and so it does where the person's own edit names
-// it. Once they keep it, a new note holds it as written.
-func TestHarnessMemoryHoldsNoUnansweredValue(t *testing.T) {
+// HIMP-9, SCRUB-16. A run's checked work and its repair quote a token the person was asked about: in the task, the failed
+// check, the lesson, the check that passed and what names their source. The record keeps it as written, and the sealed
+// file, not only the view of it, has its marker in each. TestMemoryHoldsTheMarkerUntilThePersonAnswers has a preference's.
+func TestHarnessMemoryMarksAnUnansweredValueInEveryText(t *testing.T) {
 	redactor, list := newTestUnansweredRedactor(t, 311)
 	store, file := newTestUnansweredMemory(t, redactor)
-	settings, vaultId := DefaultHarnessSettings(), store.place.vaultId
+	settings := DefaultHarnessSettings()
 	token := testScrubToken("ghp_", testScrubAlnum, 36, 311)
 	text := "read the mirror with " + token + " first"
 	if sealed, _ := redactor.RedactKind(RecordKindSessionEntry, []byte(text)); string(sealed) != text {
@@ -57,46 +56,43 @@ func TestHarnessMemoryHoldsNoUnansweredValue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	preference := entry(harnessMemoryPreference)
-	if err := store.append(t.Context(), vaultId, []HarnessMemoryEntry{preference, work, entry(harnessMemoryRepair)}, settings); err != nil {
+	if err := store.append(t.Context(), store.place.vaultId, []HarnessMemoryEntry{work, entry(harnessMemoryRepair)}, settings); err != nil {
 		t.Fatal(err)
 	}
-	const marker = "[REDACTED:github-pat:"
-	// four texts of a note and its two sources, in each of the three
-	if held := file(); strings.Contains(held, token) || strings.Count(held, marker) != 18 {
+	// the four texts and the two sources of each
+	if held := file(); strings.Contains(held, token) || strings.Count(held, "[REDACTED:github-pat:") != 12 {
 		t.Fatalf("the memory's file holds a token nobody answered for, or not each text: %s", held)
-	}
-
-	read, err := store.store.readFileAt(t.Context(), store.place, harnessMemoryPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	edited := "write it with " + token
-	if _, err := store.edit(t.Context(), &HarnessMemoryEdit{Vault: vaultId, Version: read.Version, Entry: preference.Id, Text: &edited}, settings); err != nil {
-		t.Fatal(err)
-	}
-	if held := file(); strings.Contains(held, token) || !strings.Contains(held, "write it with "+marker) {
-		t.Fatalf("after the person's edit the memory's file holds %s", held)
 	}
 	view, err := list.List()
 	if err != nil || len(view.Entries) != 1 || view.Entries[0].State != RedactionStateAsked {
 		t.Fatalf("the one question: %+v, %v", view, err)
 	}
+}
 
-	testAnswerAll(t, list, RedactionAnswerKeep)
-	kept := entry(harnessMemorySuccess)
-	if err := store.append(t.Context(), vaultId, []HarnessMemoryEntry{kept}, settings); err != nil {
-		t.Fatal(err)
+// A repair whose task is blank as far as the memory keeps it still leaves a memory that opens. A note without a text would
+// close all of it, the notes before it too, to every later read and edit.
+func TestHarnessMemoryOpensAfterACutThatLeavesNoText(t *testing.T) {
+	store, _ := newTestUnansweredMemory(t, newTestRedactor(t))
+	store.project = func(text []byte) ([]byte, int, error) { return text, 0, nil }
+	settings := DefaultHarnessSettings()
+	run, earlier := NewId(), HarnessMemoryEntry{Id: NewId(), Run: NewId(), Source: "cafefeed", Kind: harnessMemoryPreference, Text: "short answers", Why: "asked", How: "always"}
+	repair := HarnessMemoryEntry{Id: NewId(), Run: run, Source: "cafefeed", Kind: harnessMemoryRepair, Why: "tests failed", How: "changed one file", PassedCheck: "tests pass",
+		Text: strings.Repeat("\n", settings.MemoryEvidenceByteCount) + "Total the crates.", RepairSources: []HarnessRepairSource{{Run: run, Source: "cafefeed"}}}
+	for _, note := range []HarnessMemoryEntry{earlier, repair} {
+		if err := store.append(t.Context(), store.place.vaultId, []HarnessMemoryEntry{note}, settings); err != nil {
+			t.Fatalf("keep the note of a %s: %v", note.Kind, err)
+		}
 	}
-	if read, err = store.store.readFileAt(t.Context(), store.place, harnessMemoryPath); err != nil {
-		t.Fatal(err)
-	}
-	memory, err := store.read(read)
+	raw, err := store.store.readFileAt(t.Context(), store.place, harnessMemoryPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	at := slices.IndexFunc(memory.Entries, func(entry HarnessMemoryEntry) bool { return entry.Id == kept.Id })
-	if at < 0 || memory.Entries[at].Text != text || !strings.Contains(file(), token) {
-		t.Fatalf("a value the person kept is not remembered as written: %+v", memory.Entries)
+	memory, err := store.read(raw)
+	if err != nil || len(memory.Entries) != 2 || memory.Entries[0].Why != repair.Why || memory.Entries[1].Text != earlier.Text {
+		t.Fatalf("the memory opens with %+v: %v", memory, err)
+	}
+	disabled := true
+	if _, err := store.edit(t.Context(), &HarnessMemoryEdit{Vault: store.place.vaultId, Version: raw.Version, Disable: &disabled}, settings); err != nil {
+		t.Fatalf("the person's next edit: %v", err)
 	}
 }
