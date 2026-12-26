@@ -142,3 +142,51 @@ func TestSessionClaimOvertakenAtAHolderKeepsItsTerm(t *testing.T) {
 	}
 	successor.release()
 }
+
+// PROG-3, QD-2227. An enclave run's companion is written beside its claim, among the same writers. The first writes that
+// they overtook refused the run's start. The companion's own path is still held to the version its writer read.
+func TestSessionClaimCompanionOutlastsTheVaultsOtherWriters(t *testing.T) {
+	runId := NewId()
+	writer, claims, _ := testSessionClaimPair(t, runId)
+	writer.server.know(sessionEnclaveDirectory + "/" + runId.String())
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	var left atomic.Int64
+	writer.test.client.SetWritePlanHook(func(context.Context, *EvsWritePlan) error {
+		if left.Add(-1) < 0 {
+			return nil
+		}
+		return errEvsIndexMoved
+	})
+	defer writer.test.client.SetWritePlanHook(nil)
+	lease, err := claims.acquire(ctx, runId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.release()
+	vault := lease.vault
+	held := &sessionEnclaveRun{
+		Format: 1, Network: testNetworkId, Vault: vault.repo.RepoId(), Member: NewId(), Enclave: NewId(), Incarnation: 1,
+		Holder: vault.device, Run: runId, Claim: sessionEnclaveClaim(lease.claim), Agent: NewId(), Card: NewId(), Name: "builder",
+		Started: claims.clock.Now(), Model: "test-model", Depth: 1,
+	}
+	limit := claims.settings.SessionEnclaveRunByteCount
+	// more than one write plans
+	many := int64(2*writer.test.client.settings.PushRebuildCount + 3)
+
+	left.Store(many)
+	version, err := vault.putEnclaveRun(ctx, held, 0, limit)
+	if err != nil || 0 < left.Load() {
+		t.Fatalf("a companion whose first plans were overtaken, %d of them still to come: %v", left.Load(), err)
+	}
+	if read, current, err := vault.enclaveRun(ctx, runId, limit); err != nil || read == nil || read.Agent != held.Agent || current != version {
+		t.Fatalf("the companion stands as %+v at version %d, not %d: %v", read, current, version, err)
+	}
+	left.Store(many)
+	if _, err := vault.putEnclaveRun(ctx, held, 0, limit); !errors.Is(err, ErrSessionClaimUnavailable) {
+		t.Fatalf("a companion was written over one its writer had not read: %v", err)
+	}
+	if _, current, err := vault.enclaveRun(ctx, runId, limit); err != nil || current != version {
+		t.Fatalf("the companion moved from version %d to %d: %v", version, current, err)
+	}
+}
