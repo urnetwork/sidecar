@@ -1,14 +1,18 @@
 //go:build !ios_extension && !sidecar_http && !js
 
 // A page that an import moved under, on a device where one read of it takes longer than the time such a page is read
-// again in (§43.13).
+// again in, and the page an act answers with once it is done (§43.13).
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // A clock that moves only as its test's looks take time. Its waits end at once and are written down.
@@ -89,4 +93,174 @@ func TestProgramPackReadAgainAfterASlowRead(t *testing.T) {
 			t.Errorf("%s: %+v, %v", name, rows, err)
 		}
 	}
+}
+
+// An import that moves under the first reads after an act on it, and under none before.
+type importActedFixture struct {
+	*importMovingFixture
+	left int
+}
+
+// The state, which starts to move once the act is done.
+func (self *importActedFixture) importState(ctx context.Context, entry Id) (*programImportState, error) {
+	if 0 < self.applied {
+		self.moves, self.left = self.moves+self.left, 0
+	}
+	return self.importMovingFixture.importState(ctx, entry)
+}
+
+// The page an act answers with is read again where the import moved under it: the act is done, once, and a refusal would
+// say that it failed. One that never stands still is refused, after as many reads as a page's.
+func TestProgramPackActAnswersAMovedImport(t *testing.T) {
+	for action, phase := range map[string]string{"stop": "stopped", "retry": "waking"} {
+		for _, moves := range []int{0, 1, 2, 99} {
+			settings, live := testImportLive(t, nil)
+			if action == "retry" {
+				live.active.binding.Phase, live.active.failure, live.active.canRetry = "failed", "start", true
+			}
+			request := testImportAction(t, settings, action)
+			host := &importActedFixture{importMovingFixture: &importMovingFixture{importLiveFixture: live}, left: moves}
+			settings.ImportHost, settings.ImportReadRetryWait = host, 0
+			result, err := settings.ControlPack(t.Context(), request, true)
+			if live.applied != 1 {
+				t.Fatalf("%s: done %d times", action, live.applied)
+			}
+			if moves < settings.ImportReadTryMaxCount && (err != nil || result.Phase != phase) {
+				t.Errorf("%s, which moved the import %d times under its answer: %+v, %v", action, moves, result, err)
+			}
+			if settings.ImportReadTryMaxCount <= moves && (!errors.Is(err, ErrProgramImportChanged) || result != nil) {
+				t.Errorf("%s of an import that never stands still: %+v, %v", action, result, err)
+			}
+		}
+	}
+}
+
+// The personal service of a device whose Get leaves an import with a live page, which moves under its first read.
+type importAnswerFixture struct {
+	*importSetupFixture
+	settings *ProgramSettings
+	version  *ProgramVersion
+	live     *importMovingFixture
+	installs int
+}
+
+// The one import there is, none before its Get.
+func (self *importAnswerFixture) DefinitionSnapshot(ctx context.Context) (*ProgramDefinitionSnapshot, error) {
+	view := &ProgramDefinitionSnapshot{}
+	if self.version != nil {
+		version := *self.version
+		view.Versions = []*ProgramVersion{&version}
+	}
+	return view, nil
+}
+
+// Names an enclave of its own for each Get that follows an installed import, as the broker does.
+func (self *importAnswerFixture) EnclaveOffer(ctx context.Context, size string) (*protocol.CanonicalAction, error) {
+	action, err := self.importSetupFixture.EnclaveOffer(ctx, size)
+	if err != nil {
+		return nil, err
+	}
+	action.Enclave.EnclaveId = bytes.Clone(action.Enclave.EnclaveId)
+	action.Enclave.EnclaveId[0] ^= byte(self.installs)
+	return action, nil
+}
+
+// Signs the import that state installed, whose page moves under its next read.
+func (self *importAnswerFixture) saveNewImport(ctx context.Context, state *ProgramImportProgress) error {
+	program, err := state.definition(state.programId, self.settings)
+	if err != nil {
+		return err
+	}
+	self.version = &ProgramVersion{Program: program, EntryId: NewId(), Source: RecordSourceApprover}
+	_, live := testImportLive(self.t, self.version)
+	live.active.binding.Seal = state.Seal
+	self.live = &importMovingFixture{importLiveFixture: live, moves: 1}
+	self.installs++
+	return nil
+}
+
+// Signs its replacement the same way.
+func (self *importAnswerFixture) replaceImport(ctx context.Context, previous *ProgramVersion, state *ProgramImportProgress) error {
+	return self.saveNewImport(ctx, state)
+}
+
+// Nothing of the installed source is compared by a setup at the same commit.
+func (self *importAnswerFixture) InstalledSource(ctx context.Context, enclave string, snapshot string, limit int64) ([]byte, error) {
+	return testImportArchive(self.t, self.files, "checkout/"), nil
+}
+
+// The same commit has none of its own.
+func (self *importAnswerFixture) ImportCommits(ctx context.Context, source, previous, next string) ([]ProgramImportCommit, error) {
+	return nil, nil
+}
+
+// Puts what install made in the place of the one import.
+func (self *importAnswerFixture) ReplaceImport(ctx context.Context, previous *ProgramImportReference, install func() (*ProgramImportProgress, error)) error {
+	state, err := install()
+	if err != nil {
+		return err
+	}
+	self.saved = []*ProgramImportProgress{state}
+	return nil
+}
+
+// See programImportLiveHost: the installed import's, whose acts this fixture is not asked for.
+func (self *importAnswerFixture) importClock() Clock { return importLiveClock{} }
+func (self *importAnswerFixture) importState(ctx context.Context, entry Id) (*programImportState, error) {
+	return self.live.importState(ctx, entry)
+}
+func (self *importAnswerFixture) ImportCharges(ctx context.Context, id Id, snapshot ProgramSha256) (*ProgramImportCharges, error) {
+	return self.live.ImportCharges(ctx, id, snapshot)
+}
+func (self *importAnswerFixture) stopImport(ctx context.Context, b programImportBinding) error {
+	return ErrProgramImportChanged
+}
+func (self *importAnswerFixture) retryImport(ctx context.Context, b programImportBinding) error {
+	return ErrProgramImportChanged
+}
+func (self *importAnswerFixture) confirmImportPull(ctx context.Context, b programImportBinding, proposal programPullProposal) error {
+	return ErrProgramImportChanged
+}
+
+// A Retry of a failed setup, and Set up again, each spend an approval and install the import. Their answer is the page of
+// what they installed, also where it moves under the first read of it.
+func TestProgramPackSetupAnswersAMovedImport(t *testing.T) {
+	ctx := t.Context()
+	settings := DefaultProgramSettings()
+	settings.ImportReadRetryWait = 0
+	host := &importAnswerFixture{importSetupFixture: newImportSetupFixture(t), settings: settings}
+	settings.ImportHost, settings.importStore = host, host
+	review, err := settings.DetectPack(ctx, &ProgramPackRequest{Input: "fixtures/folding", Options: ProgramImportOptions{Harness: "claude",
+		SetupHosts: []string{"registry.example"}, Items: map[string]bool{"setup": true}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	host.fails = ErrHarnessWaitDeadline
+	if _, err := settings.GetPack(ctx, review.Reference, review.Offer, true); !errors.Is(err, ErrHarnessWaitDeadline) || host.installs != 0 {
+		t.Fatal(err)
+	}
+	host.fails = nil
+	act := func(action string) {
+		t.Helper()
+		rows, err := settings.ShownPacks(ctx, review.Reference.Name)
+		if err != nil || len(rows) != 1 || rows[0].Live == nil {
+			t.Fatalf("the page before %s: %+v, %v", action, rows, err)
+		}
+		at := slices.IndexFunc(rows[0].Live.Actions, func(offered ProgramImportAction) bool { return offered.Action == action })
+		if at < 0 {
+			t.Fatalf("the page offers no %s: %+v", action, rows[0].Live)
+		}
+		installs := host.installs
+		result, err := settings.ControlPack(ctx, &ProgramPackControl{Input: review.Reference.Name, Action: action, Review: rows[0].Live.Actions[at].Review}, true)
+		if host.installs != installs+1 {
+			t.Fatalf("%s installed the import %d times: %v", action, host.installs-installs, err)
+		}
+		if err != nil || result.Phase != "ready" || result.Reference.Enclave != host.version.Program.Import.Enclave || host.live.moves != 0 {
+			t.Errorf("%s answers %+v, %v", action, result, err)
+		}
+	}
+	act("retry")
+	active := &host.live.active
+	active.binding.Phase, active.failure, active.canStop, active.canRetry, active.canWake = "failed", "snapshot", false, true, true
+	act("setup")
 }
