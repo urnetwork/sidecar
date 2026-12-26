@@ -67,7 +67,7 @@ func (self *testUrMembers) register(t *testing.T, daemon *sidecar.Daemon) {
 	t.Helper()
 	for name, confirm := range map[string]bool{
 		sidecar.DaemonMethodMembersInviter: false, sidecar.DaemonMethodMembersInviteKeep: true, sidecar.DaemonMethodMembersJoinsRead: false,
-		sidecar.DaemonMethodMembersJoinAsk: true, sidecar.DaemonMethodMembersJoinState: false,
+		sidecar.DaemonMethodMembersJoinAsk: true, sidecar.DaemonMethodMembersJoinState: false, sidecar.DaemonMethodMembersInviteForget: true,
 	} {
 		if err := daemon.RegisterMethod(&sidecar.DaemonMethod{Name: name, Confirm: confirm, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 			self.stateLock.Lock()

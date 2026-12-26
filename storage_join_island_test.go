@@ -57,6 +57,10 @@ func TestStorageJoinMovesWhatIsSavedWhileItJoins(t *testing.T) {
 			Client: func(ctx context.Context, ref StorageStoreRef) (*EvsClient, error) {
 				return nil, ErrStorageStoreUnreachable
 			},
+			// an engine that brings an island's content over: without one the device stays (storage_join_keep_test.go)
+			MergeAccess: func(ctx context.Context, source StorageStoreRef, destination StorageStoreRef, sourceNeeded bool) (*StorageMigrationMergeAccess, error) {
+				return nil, ErrStorageStoreUnreachable
+			},
 		})
 		if err != nil {
 			t.Fatal(err)

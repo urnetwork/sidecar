@@ -154,7 +154,8 @@ func sameMergeActivation(repo *protocol.EvsRepoObject, migration []byte, expecte
 // capable of issuing a head CAS registered a head before that close, so sweeping and fencing those heads settles
 // every replay that read the old repo/ state. The mover must expect the exact set of boundaries and carried group. None of
 // it begins before the network's log says that the other log's store was given over (mergeArrivalGivenOver), and the copy
-// opens only as what its own device filed before that, whoever asks.
+// opens only as what its own device filed before that, whoever asks. A copy that the standing entry names otherwise, or not
+// at all, is BASE_STALE as one that isn't whole: STATEMENT_MISSING would have its asker wait for an entry that stands.
 func (self *EvsEngine) serveActivateMerge(request *EvsRequest) {
 	arrival, migration, expected := self.mergeActivationRequest(request)
 	if arrival == nil {
@@ -168,12 +169,14 @@ func (self *EvsEngine) serveActivateMerge(request *EvsRequest) {
 		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED)
 		return
 	}
-	if !self.mergeArrivalStated(request, func(view sidecar.GkmAuthView) bool {
-		return mergeArrivalGivenOver(view, request.RepoId, arrival.GetMigrationSourceGenesis(), migration, expected)
+	named := false
+	if !self.mergeArrivalStated(request, func(view sidecar.GkmAuthView) (given bool) {
+		given, named = mergeArrivalGivenOver(view, request.RepoId, arrival.GetMigrationSourceGenesis(), migration, expected)
+		return given
 	}) {
 		return
 	}
-	if !heldMergeExpectation(arrival, expected) {
+	if !named || !heldMergeExpectation(arrival, expected) {
 		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE)
 		return
 	}

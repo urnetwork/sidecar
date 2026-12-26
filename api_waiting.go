@@ -72,17 +72,30 @@ type sidecarWaitingRefuseWire struct {
 	SidecarId Id `json:"sidecar_id"`
 }
 
+// Its answer, whose error object, in a 200, is a refusal.
+type sidecarWaitingRefuseReply struct {
+	Error *sidecarApiResultError `json:"error"`
+}
+
 // POST /sidecar/waiting-refuse: ends the client of a device that waits to be let in. Its refusal is a *SidecarApiError
 // whose Code says why.
 func (self *SidecarApi) RefuseWaiting(ctx context.Context, sidecarId Id) error {
 	if sidecarId == (Id{}) {
 		return fmt.Errorf("sidecar api %s: %w", sidecarWaitingRefuseRoute, ErrSidecarApiArgs)
 	}
-	return self.sendJson(ctx, &sidecarApiRequest{
+	reply := &sidecarWaitingRefuseReply{}
+	err := self.sendJson(ctx, &sidecarApiRequest{
 		route:     sidecarWaitingRefuseRoute,
 		operation: "waiting_refuse",
 		method:    "POST",
 		url:       self.settings.ApiUrl + "/sidecar/waiting-refuse",
 		bearer:    true,
-	}, &sidecarWaitingRefuseWire{SidecarId: sidecarId}, &struct{}{})
+	}, &sidecarWaitingRefuseWire{SidecarId: sidecarId}, reply)
+	if err != nil {
+		return err
+	}
+	if reply.Error != nil {
+		return reply.Error.apiError(sidecarWaitingRefuseRoute)
+	}
+	return nil
 }

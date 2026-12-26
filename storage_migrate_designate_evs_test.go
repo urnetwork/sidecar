@@ -36,3 +36,21 @@ func TestStorageMoveCarriesNoVaultNothingWasWrittenTo(t *testing.T) {
 		t.Error("a vault with an entry is left behind")
 	}
 }
+
+// A repo that isn't a vault holds nothing either until something is saved in it; a store that doesn't answer for one may
+// hold something.
+func TestStorageHoldsNothingUntilSomethingIsSaved(t *testing.T) {
+	world := newEvsStreamsWorld(t, 1)
+	repos := []*sidecar.SidecarMigrationRepo{{RepoId: world.repoId}}
+	if !sidecar.StorageMoveNothingWritten(t.Context(), nil, world.reader) || !sidecar.StorageMoveNothingWritten(t.Context(), repos, world.reader) {
+		t.Error("a store that nobody saved anything in holds something")
+	}
+	if sidecar.StorageMoveNothingWritten(t.Context(), append(repos, &sidecar.SidecarMigrationRepo{RepoId: sidecar.NewId()}), world.reader) ||
+		sidecar.StorageMoveNothingWritten(t.Context(), repos, nil) {
+		t.Error("a store that doesn't answer holds nothing")
+	}
+	world.append(t, world.writers[0], 1, 1)
+	if sidecar.StorageMoveNothingWritten(t.Context(), repos, world.reader) {
+		t.Error("a store with an entry holds nothing")
+	}
+}

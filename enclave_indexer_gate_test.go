@@ -63,6 +63,8 @@ func TestADesignationGivesNoEnclaveTheNetworksMail(t *testing.T) {
 	enclaveId := testConfigId("the network's enclave")
 	incarnation := net.incarnation("the network's incarnation")
 	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.indexerEnclaveAdmission(incarnation, enclaveId))
+	agents := net.incarnation("an agents' incarnation")
+	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.enclaveAdmission(agents, net.member, testConfigId("an agents' enclave")))
 	instance, _, _ := enrolledInstance(t)
 	device := newTestStorageSidecar(t, instance, net.owner.sidecarId)
 	device.InstallAuthority(&storageJoinTestAuthority{testActAuthority: newTestActAuthority(), state: net.log.State()})
@@ -78,8 +80,15 @@ func TestADesignationGivesNoEnclaveTheNetworksMail(t *testing.T) {
 	}
 	refused("by its enclave", true, &IndexerDesignation{EnclaveId: &enclaveId, Services: []protocol.IndexerService{search, mail}})
 	refused("by its sidecar", true, &IndexerDesignation{SidecarId: incarnation.sidecarId, Services: []protocol.IndexerService{mail}})
+	refused("by an agents' enclave's sidecar", true, &IndexerDesignation{SidecarId: agents.sidecarId, Services: []protocol.IndexerService{mail}})
 	refused("search alone", false, &IndexerDesignation{EnclaveId: &enclaveId, Services: []protocol.IndexerService{search}})
-	refused("a device's mail", false, &IndexerDesignation{SidecarId: net.sponsorDevice.sidecarId, Services: []protocol.IndexerService{mail}})
+	devices := &IndexerDesignation{SidecarId: net.sponsorDevice.sidecarId, Services: []protocol.IndexerService{mail}}
+	refused("a device's mail", false, devices)
+	// with no verified state nothing says whether the sidecar is an enclave's
+	device.InstallAuthority(newTestActAuthority())
+	if err := device.DesignateIndexerSidecar(t.Context(), devices, SidecarActConfirmed, nil); !errors.Is(err, ErrSidecarActNoAuthority) {
+		t.Errorf("before the log says what the sidecar is: %v", err)
+	}
 }
 
 // By a rented enclave: neither the machine's size, a price nor a request is made, and an agents' enclave is as it was.

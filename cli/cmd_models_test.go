@@ -422,7 +422,7 @@ func TestUrModelsSetRefusedUnderHarness(t *testing.T) {
 	if code := cli.main(context.Background(), []string{"ur", "models", "set", "--tee-only=on"}); code == urExitOk {
 		t.Fatal("a set under a harness succeeded")
 	}
-	if !strings.Contains(output.stderr.String(), "harness") {
+	if !strings.Contains(output.stderr.String(), errUrModelsSetUnderHarness.Error()) {
 		t.Errorf("under a harness says %q", output.stderr)
 	}
 	if calls, _, _ := stand.recorded(); slices.Contains(calls, sidecar.DaemonMethodModelsSet) {

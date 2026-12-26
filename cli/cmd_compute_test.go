@@ -8,6 +8,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -682,15 +683,37 @@ func TestUrComputePrintsRefusalCodes(t *testing.T) {
 	}
 }
 
-// The budget view is CACL's, not built yet: ur compute budget refuses, naming why, and sends nothing.
-func TestUrComputeBudgetListWaitsForItsView(t *testing.T) {
+// ur compute budget says of each budget whose it is, its limit and what is left of it, and only asks for them.
+func TestUrComputeBudgetListSaysWhatIsLeft(t *testing.T) {
 	stand := newTestUrComputeStand()
-	cli, output := testUrComputeCli(t, stand)
-	if code := cli.main(context.Background(), []string{"ur", "compute", "budget", "ls"}); code == urExitOk {
-		t.Fatal("listed budgets with no view")
+	agentId, left, none := sidecar.NewId(), int64(2_250_000_000), int64(0)
+	raisedUntil := time.Date(2026, 12, 27, 6, 0, 0, 0, time.UTC)
+	budgets := []*sidecar.ComputeBudgetView{
+		{Subject: sidecar.ComputeBudgetNameAgent, SubjectId: agentId, Period: "day", CapNanoUsd: 10 * urComputeNanoUsdPerUsd, LeftNanoUsd: &left, RaisedUntilMillis: raisedUntil.UnixMilli()},
+		{Subject: sidecar.ComputeBudgetNameCeiling, Period: "month", CapNanoUsd: 50 * urComputeNanoUsdPerUsd, LeftNanoUsd: &none},
+		// only the server counts it, so what is left isn't known here and isn't said as nothing
+		{Subject: sidecar.ComputeBudgetNameNetwork, Period: "month", CapNanoUsd: 200 * urComputeNanoUsdPerUsd},
 	}
-	if !strings.Contains(output.stderr.String(), "not built yet") {
-		t.Errorf("stderr: %s", output.stderr.String())
+	stand.replies[sidecar.DaemonMethodComputeBudgets] = []any{&sidecar.DaemonComputeBudgetsReply{Budgets: budgets}, &sidecar.DaemonComputeBudgetsReply{Budgets: budgets}}
+	cli, output := testUrComputeCli(t, stand)
+	if code := cli.main(context.Background(), []string{"ur", "compute", "budget", "ls"}); code != urExitOk {
+		t.Fatalf("exit %d: %s", code, output.stderr.String())
+	}
+	want := "agent " + agentId.String() + ": $10.00 a day, $2.25 left, raised until 2026-12-27T06:00:00Z\n" +
+		"this device and all its agents: $50.00 a month, $0.00 left\n" +
+		"the whole network: $200.00 a month\n"
+	if text := output.stdout.String(); text != want {
+		t.Errorf("printed %q, want %q", text, want)
+	}
+	if code := cli.main(context.Background(), []string{"ur", "compute", "budget", "ls", "--json"}); code != urExitOk {
+		t.Fatalf("--json: exit %d: %s", code, output.stderr.String())
+	}
+	printed := []*sidecar.ComputeBudgetView{}
+	if err := json.Unmarshal([]byte(strings.TrimPrefix(output.stdout.String(), want)), &printed); err != nil || !reflect.DeepEqual(printed, budgets) {
+		t.Errorf("--json printed %q: %v", output.stdout.String(), err)
+	}
+	if calls, _, _ := stand.recorded(); !slices.Equal(calls, []string{sidecar.DaemonMethodComputeBudgets, sidecar.DaemonMethodComputeBudgets}) {
+		t.Errorf("called %q", calls)
 	}
 }
 

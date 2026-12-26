@@ -75,10 +75,11 @@ func newPageRecoveryWorld(t *testing.T, mine bool, admin bool) *pageRecoveryWorl
 	return world
 }
 
-// The admission that the recovery began, in place of its alarm: it waits for one signature more.
+// The admission that this person's own recovery began, in place of its alarm: it waits for one signature more. It is of a
+// person who has another device, as every recovery is: the first device of somebody new takes an invite.
 func (self *pageRecoveryWorld) asksSignature() {
 	key := bytes.Repeat([]byte{7}, bridge.SigningPublicKeySize)
-	self.recovery.admission = &SidecarAdmissionProposal{ProposalId: self.proposal[:], SidecarId: self.recovered, MemberId: NewId(), IdentityPublicKey: key,
+	self.recovery.admission = &SidecarAdmissionProposal{ProposalId: self.proposal[:], SidecarId: self.recovered, MemberId: self.memberId, IdentityPublicKey: key,
 		RecoverySigned: true, WindowTimeMs: self.startedMs, CountedMemberIds: []Id{}, SignaturesNeeded: 1}
 }
 
@@ -142,6 +143,15 @@ func TestPageRecoveryIsStoppedWithoutAKeyAndNeverLetOn(t *testing.T) {
 	}
 
 	world.asksSignature()
+	// with no log to tell the new device's number over, nothing is signed, and the card asks for no key that wouldn't help
+	if unnumbered := world.card(SidecarApprovalAdmission); unnumbered == nil || unnumbered.SafetyNumber != "" ||
+		!slices.Equal(unnumbered.Decisions, []string{SidecarDecisionDeny}) || unnumbered.Presence != "" {
+		t.Errorf("the admission's card with no number: %+v", unnumbered)
+	}
+	genesis := sha256.Sum256([]byte("the log of this network"))
+	if err := world.sidecar.TrustFirstUse(genesis[:]); err != nil {
+		t.Fatal(err)
+	}
 	admission := world.card(SidecarApprovalAdmission)
 	if admission == nil || !slices.Equal(admission.Decisions, []string{SidecarDecisionDeny}) || admission.Presence != PagePresenceEnroll || admission.Recovery == nil {
 		t.Fatalf("the admission's card: %+v", admission)
@@ -272,5 +282,18 @@ func TestPageRecoveryAdmissionIsKeyed(t *testing.T) {
 	}
 	if _, err := act.Run(t.Context(), nil); !errors.Is(err, ErrSidecarActPresence) || len(postedStatements(t, world.sidecar)) != 0 {
 		t.Errorf("signed without the key: %v", err)
+	}
+}
+
+// The follower may close, or refuse the log, while a list waits for the devices' names: from then on no authority is in
+// force, and the list takes nothing for this person's own and goes on.
+func TestPageRecoveryWhereNoAuthorityIsInForce(t *testing.T) {
+	world := newPageRecoveryWorld(t, true, true)
+	if world.channel.ownMemberId() != world.memberId {
+		t.Error("this device isn't its person's")
+	}
+	world.sidecar.InstallAuthority(world.recovery)()
+	if world.sidecar.authority() != nil || world.channel.ownMemberId() != (Id{}) {
+		t.Error("with no authority in force the device is somebody's")
 	}
 }

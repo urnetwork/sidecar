@@ -6,6 +6,7 @@ package sidecar
 // the browser's channels. Synthetic values only.
 
 import (
+	"bytes"
 	"context"
 	"encoding"
 	"encoding/json"
@@ -568,4 +569,36 @@ func TestStorageProgramFolder(t *testing.T) {
 	if _, _, err := folder.OpenFile("part/018"); !errors.Is(err, ErrStorageServiceClosed) {
 		t.Fatalf("a folder that is let go of: %v", err)
 	}
+}
+
+// The page's program checks a log that starts at a base as the store's did: what each device signed after that base stands,
+// not only what the first device did.
+func TestStorageProgramLogStandsForEveryDevice(t *testing.T) {
+	net := newTestConfigNet(t)
+	member, laptop := net.consentedMember("ann")
+	if verdict := net.fold(net.owner, net.n, net.log.State().Base().GetConfigVersion()+1); !verdict.Accepted() {
+		t.Fatal(verdict.Refusal)
+	}
+	phone := net.device("ann phone", member)
+	net.admitDevice(laptop, phone, 0)
+	sent := &storageProgramLog{}
+	if err := sent.take(net.log); err != nil {
+		t.Fatal(err)
+	}
+	line, err := json.Marshal(sent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := &storageProgramLog{}
+	if err := json.Unmarshal(line, read); err != nil {
+		t.Fatal(err)
+	}
+	state, err := read.state(net.networkId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.SidecarRow(phone.sidecarId) == nil || !bytes.Equal(state.IdentityKey(laptop.sidecarId), laptop.publicKey()) {
+		t.Error("the page's program lacks the phone, or the key of the device that let it in")
+	}
+	testConfigStatesEqual(t, state, net.log.State())
 }

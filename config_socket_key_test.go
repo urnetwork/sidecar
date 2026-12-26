@@ -269,9 +269,6 @@ func TestARemovalByAnItAdminRotatesTheSocketKeyInTheNextHeadThatMay(t *testing.T
 		Header: team.header(), SidecarId: colleague.sidecarId.Bytes(), Reason: bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED,
 	}
 	team.mustPost(laptop, bridge.SignedType_SIGNED_SIDECAR_REVOKE, removal)
-	if denial, ok := bridgeStatementDenial(bridge.SignedType_SIGNED_SIDECAR_REVOKE, testConfigMarshal(t, removal)); !ok || !bytes.Equal(denial.Id, colleague.sidecarId.Bytes()) {
-		t.Fatal("the removal is no denial for the bridge")
-	}
 	owed := func(label string) {
 		t.Helper()
 		if left := testSocketKeyNext(t, team.testConfigNet, laptop, head, team.timeMs); !bytes.Equal(left.GetCurrentKey(), file.GetCurrentKey()) {

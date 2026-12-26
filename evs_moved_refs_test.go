@@ -340,7 +340,7 @@ func TestHostedMergeEntryKeepsWhatItsDeviceBrought(t *testing.T) {
 	}
 }
 
-// The largest entry stays under what any reader takes at once, and its row under a base's.
+// The largest entry is a small part of what one base's rows hold and of what a device reads at once.
 func TestHostedMergeEntryOfTheMostReposIsSmall(t *testing.T) {
 	net := newTestConfigNet(t)
 	laptop := net.designated("laptop")
@@ -355,7 +355,7 @@ func TestHostedMergeEntryOfTheMostReposIsSmall(t *testing.T) {
 		entry.Merge.Repos = append(entry.Merge.Repos, &protocol.HostedMergeRepo{RepoId: id.Bytes(), RefsSha256: digest[:], GroupFormSha256: digest[:]})
 	}
 	signed := net.sign(laptop, bridge.SignedType_SIGNED_INDEXER_SET, entry)
-	if size := base64.StdEncoding.EncodedLen(len(signed)); 256<<10 <= size {
+	if size := base64.StdEncoding.EncodedLen(len(signed)); configRowsMaxByteCount/16 <= len(signed) || configProjectionReplyMaxByteCount/16 <= size {
 		t.Fatalf("an entry of %d repos has %d bytes, %d in base64", ConfigHostedMergeRepoMaxCount, len(signed), size)
 	}
 	net.mustPost(laptop, bridge.SignedType_SIGNED_INDEXER_SET, entry)
