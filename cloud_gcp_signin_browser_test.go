@@ -97,7 +97,8 @@ func TestCloudGcpBrowserSignIn(t *testing.T) {
 		},
 		"another page": func(redirect string) string { return strings.Replace(redirect, "/return#", "/other#", 1) },
 		"another origin": func(redirect string) string {
-			return strings.Replace(redirect, "https://ur.io/", "https://ur.example/", 1)
+			_, path, _ := strings.Cut(strings.TrimPrefix(redirect, "https://"), "/")
+			return "https://ur.example/" + path
 		},
 	}
 	for name, change := range refused {

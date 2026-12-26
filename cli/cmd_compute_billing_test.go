@@ -44,7 +44,7 @@ func TestUrComputePaygoOn(t *testing.T) {
 		{name: "no page", args: on, yes: "y", route: testUrPaygoSet, exit: urExitFailed, answers: map[string]string{testUrPaygoSet: testUrPaygoOn}, says: []string{"no page to set it up on, and nothing changed"}},
 		{name: "a page that isn't one", args: on, yes: "y", route: testUrPaygoSet, exit: urExitFailed, answers: map[string]string{testUrPaygoSet: `{"state":"off","checkout_url":"http://checkout.example/c"}`}, says: []string{"nothing changed"}},
 		{name: "a server that takes it from ur.io's page alone", args: on, yes: "y", route: testUrPaygoSet, exit: urExitFailed, answers: map[string]string{testUrPaygoSet: testUrPaygoElsewhere},
-			says: []string{"nothing changed", "on ur.io's page", "https://ur.io/app/account/compute"}, never: []string{"403", "credential_refused"}},
+			says: []string{"nothing changed", "on ur.io's page", urComputeCommandSettings.PaygoUrl}, never: []string{"403", "credential_refused"}},
 		{name: "another refusal", args: on, yes: "y", route: testUrPaygoSet, exit: urExitFailed, answers: map[string]string{testUrPaygoSet: `403 {"code":"role_required"}`}, says: []string{"nothing changed"}, never: []string{"on ur.io's page"}},
 	})
 	if want := slices.Repeat([]string{"https://checkout.example/c/setup"}, 4); !slices.Equal(stand.opened, want) {
@@ -78,7 +78,7 @@ func TestUrComputePaygoOff(t *testing.T) {
 		{name: "off already", args: off, yes: "y", answers: map[string]string{testUrPaygoRead: testUrPaygoOff}, says: []string{"off already"}},
 		{name: "an unpaid invoice", args: off, yes: "y", route: testUrPaygoSet, answers: map[string]string{testUrPaygoRead: strings.Replace(testUrPaygoOn, `"on"`, `"suspended"`, 1)}, says: []string{"Automatic credit is off."}},
 		{name: "a server that takes it from ur.io's page alone", args: off, yes: "y", route: testUrPaygoSet, exit: urExitFailed, answers: map[string]string{testUrPaygoSet: testUrPaygoElsewhere},
-			says: []string{"on ur.io's page", "https://ur.io/app/account/compute"}, never: []string{"403", "credential_refused", "Automatic credit is off"}},
+			says: []string{"on ur.io's page", urComputeCommandSettings.PaygoUrl}, never: []string{"403", "credential_refused", "Automatic credit is off"}},
 		{name: "still on", args: off, yes: "y", route: testUrPaygoSet, exit: urExitFailed, answers: map[string]string{testUrPaygoSet: testUrPaygoOn}, says: []string{"didn't say that automatic credit is off"}, never: []string{"Nothing more is added"}},
 		{name: "a member", args: off, yes: "y", exit: urExitFailed, answers: map[string]string{testUrPaygoRead: strings.Replace(testUrPaygoOn, `"may_manage":true`, `"may_manage":false`, 1)}, says: []string{"only the Owner or a Billing admin"}},
 	})
