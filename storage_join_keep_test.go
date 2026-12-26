@@ -118,10 +118,14 @@ func TestStorageJoinGoesBackToAFileSavedMeanwhile(t *testing.T) {
 	device, island := world.device, world.island
 	sidecar := device.sidecar
 	device.islandHolds(island, nil, true, nil)
+	saved := false
+	sidecar.storageJoin().islandRepos = func(context.Context, StorageStoreRef, Id) ([]*SidecarMigrationRepo, bool, error) {
+		return []*SidecarMigrationRepo{{RepoId: testConfigId("a folder")}}, !saved, nil
+	}
 	previous := sidecar.ConfigFollower()
 	previous.args.PrepareStoreJoin = func() (func() error, error) {
 		// the last write the retired clients got through
-		device.islandHolds(island, []*SidecarMigrationRepo{{RepoId: testConfigId("a folder")}}, false, nil)
+		saved = true
 		return func() error {
 			device.installFollower(sidecar)
 			follower, handle := sidecar.ConfigFollower(), sidecar.CurrentStore()
