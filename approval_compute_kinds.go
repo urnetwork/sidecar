@@ -741,4 +741,6 @@ const (
 	EnclaveFailureLost = "lost"
 	// The network's balance ran out, and the room may start again once it holds credit.
 	EnclaveFailureBalance = "balance"
+	// URnetwork paused the network's compute, which stopped its computers. A person starts them once that ends.
+	EnclaveFailureHold = "hold"
 )
