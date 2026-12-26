@@ -1200,6 +1200,9 @@ func (self *harnessAgent) admit(ctx context.Context, origin *HarnessOrigin) erro
 	}
 	if self.harness != nil && origin != nil && origin.Kind == HarnessOriginPerson && ctx.Err() == nil {
 		self.harness.hosts.personActive()
+		if self.harness.inbox != nil {
+			self.harness.inbox.personInput(self)
+		}
 	}
 	if origin.Trusted() {
 		return nil

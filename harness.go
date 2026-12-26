@@ -299,7 +299,8 @@ type HarnessArgs struct {
 	// Whose folders this Harness's workspaces are and whose it looks after (harness_workspace_folder.go); nil for
 	// nobody's, which no start removes.
 	WorkspaceOwners func() *harnessWorkspaceOwners
-	// SKILL's delivery of a reopened agent's untaken messages; nil leaves them waiting in its inbox.
+	// SKILL's delivery of a reopened agent's untaken messages, and of an open one's (harness_inbox.go); nil leaves them
+	// waiting in its inbox.
 	Untaken HarnessUntaken
 	// What records a new session's prompt program (PROG's ProgramSession, program_session.go). Nil draws no program for
 	// a new session, so no run names a program that could never be recorded.
@@ -542,7 +543,9 @@ type Harness struct {
 	owners         func() *harnessWorkspaceOwners
 	runReader      HarnessRunReader
 	untaken        HarnessUntaken
-	programs       HarnessPrograms
+	// untaken's messages for the open runs, nil where it has none (harness_inbox.go)
+	inbox    harnessInbox
+	programs HarnessPrograms
 	// Installed only by the agents' daemon outside the container. Protected by stateLock.
 	programEntry func(context.Context, Id, *HarnessRpcCommand, func(context.Context) error) (*HarnessRpcResponse, error)
 	// the person's open threads, nil for none (harness_thread.go)
@@ -645,6 +648,7 @@ func NewHarness(args *HarnessArgs) (*Harness, error) {
 		owners:          args.WorkspaceOwners,
 		runReader:       args.RunReader,
 		untaken:         args.Untaken,
+		inbox:           harnessInboxOf(args.Untaken),
 		programs:        args.Programs,
 		container:       args.Container,
 		workSlots:       make(chan struct{}, max(settings.AgentConcurrentCount, 0)),

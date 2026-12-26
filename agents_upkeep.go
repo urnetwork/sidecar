@@ -7,6 +7,8 @@
 //	          component's start, whenever the device is connected again, and otherwise after a wait that doubles from
 //	          SkillSettings.WatchRetryWait up to OutboxRetryMaxWait while one is left. Each lands once: its id names
 //	          its file, so a write whose answer was lost finds its own message there
+//	inbox     while a run is open here and the device is connected, a watch hands the run its messages for its next turn
+//	          (agents_deliver.go, agents_harness_inbox.go). It starts again with each connection
 //
 // Nothing runs while the app is in the background, before the device has an identity and a client, or while nothing
 // waits: an idle device asks its clock for nothing here.
@@ -47,11 +49,16 @@ func newSidecarAgentsUpkeep(sidecar *Sidecar) (*agentsUpkeep, error) {
 	}
 	upkeep := &agentsUpkeep{sidecar: sidecar, settings: settings, kept: make(chan struct{}, 1)}
 	upkeep.ctx, upkeep.cancel = context.WithCancel(sidecar.ctx)
-	upkeep.workers.Add(1)
-	go func() {
-		defer upkeep.workers.Done()
-		upkeep.runOutbox()
-	}()
+	for _, run := range []func(){upkeep.runOutbox, upkeep.runInbox} {
+		upkeep.workers.Add(1)
+		go func() {
+			defer upkeep.workers.Done()
+			// the components stand once the device has its identity
+			if _, err := sidecar.AwaitIdentity(upkeep.ctx); err == nil {
+				run()
+			}
+		}()
+	}
 	return upkeep, nil
 }
 
@@ -160,4 +167,78 @@ func (self *agentsUpkeep) flushOutbox(ctx context.Context) bool {
 	}
 	waiting, err = client.outboxList()
 	return err == nil && 0 < len(waiting)
+}
+
+// The inbox's rounds: see the file header.
+func (self *agentsUpkeep) runInbox() {
+	harness := self.sidecar.builtHarness()
+	if harness == nil {
+		return
+	}
+	inbox, ok := harness.untaken.(*agentsHarnessInbox)
+	if !ok {
+		return
+	}
+	for {
+		if len(inbox.names()) == 0 {
+			// the first turn of a run, or its reopening, says so
+			select {
+			case <-self.ctx.Done():
+				return
+			case <-inbox.wake:
+			}
+			continue
+		}
+		changes := self.changes()
+		var watch *AgentInboxWatch
+		var watchErr error
+		if !self.work(func(ctx context.Context) {
+			client, err := self.sidecar.AgentsClient()
+			if err != nil {
+				watchErr = err
+				return
+			}
+			watch, watchErr = client.Watch(ctx, &AgentWatchArgs{AgentNames: inbox.names, MemberRepos: true, Delivery: inbox, Limiter: inbox.limiter})
+		}) {
+			if watch != nil {
+				watch.Close()
+			}
+			return
+		}
+		if watchErr != nil {
+			if !self.pause(changes, self.settings.WatchRetryWait) {
+				return
+			}
+			continue
+		}
+		watching, stop := self.sidecar.untilWorkPauses(self.ctx)
+		for isWatching := true; isWatching; {
+			select {
+			case <-watching.Done():
+				isWatching = false
+			case <-changes.generation:
+				isWatching = false
+			case <-changes.replica:
+				isWatching = false
+			case <-inbox.wake:
+				watch.Poke()
+			}
+		}
+		watch.Close()
+		stop()
+	}
+}
+
+// Waits until the device's clients change, at most wait. False once the upkeep has ended.
+func (self *agentsUpkeep) pause(changes *agentsUpkeepChanges, wait time.Duration) bool {
+	due := make(chan struct{})
+	defer self.sidecar.clock.AfterFunc(wait, func() { close(due) })()
+	select {
+	case <-self.ctx.Done():
+		return false
+	case <-changes.generation:
+	case <-changes.replica:
+	case <-due:
+	}
+	return true
 }
