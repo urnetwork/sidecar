@@ -1326,7 +1326,8 @@ func TestEvacuationWithNoRoomFreesNothingUnmoved(t *testing.T) {
 		place, recordBytes := fixture.commit("a")
 		batches := fixture.keys("meta-1", batchKeyPrefix)
 		fixture.age()
-		fixture.host.Blobs.Faults().Add(&sidecartest.FaultPlan{Op: sidecartest.FaultOpPut, KeyPrefix: prefix, Result: sidecartest.FailBeforeApply})
+		// a write that failed is sent once more (sidecar.PutImmutable): a full disk refuses both
+		fixture.host.Blobs.Faults().Add(&sidecartest.FaultPlan{Op: sidecartest.FaultOpPut, KeyPrefix: prefix, Repeat: 1, Result: sidecartest.FailBeforeApply})
 		result, err := fixture.run()
 		if err == nil || result.BatchDeletedCount != 0 || result.MinuteWaitingCount != 1 {
 			t.Fatalf("%s: the run with no room: %v %+v", prefix, err, result)
