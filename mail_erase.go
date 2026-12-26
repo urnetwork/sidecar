@@ -747,9 +747,10 @@ func mailErasureComplete(erasures []*EvsErasure, erasureId Id) bool {
 
 // Finishes every erasure of the repo no ERASE completed: see the file header's resume row. Each erasure it took up is
 // returned with where it stands; the first that waits or fails ends the call, since the next would meet the same
-// allowance. In a format-2 mailbox an erasure this device journaled and did not begin runs first, and an erasure
-// another device began is taken up by the index's role rule (mail_erase_index.go), one not yet this device's left
-// rewriting with the time it becomes so.
+// allowance. One held by an i/ segment that does not open or parse is passed over, still open, and its error is answered
+// once the others were taken up: the segment reads the same at each pass. In a format-2 mailbox an erasure this device
+// journaled and did not begin runs first, and an erasure another device began is taken up by the index's role rule
+// (mail_erase_index.go), one not yet this device's left rewriting with the time it becomes so.
 func (self *MailEraser) Resume(ctx context.Context) ([]*MailErasure, error) {
 	self.eraseLock.Lock()
 	defer self.eraseLock.Unlock()
@@ -810,6 +811,7 @@ func (self *MailEraser) Resume(ctx context.Context) ([]*MailErasure, error) {
 	}
 	erasedKeys := mailErasedKeys(erasures)
 	began := slices.Clone(resumed)
+	var unreadable error
 	// A waiting index or segment rewrite does not hold back the destruction of
 	// another erasure's late body. Check the bodies before spending closure quota.
 	for _, erasureId := range order {
@@ -818,6 +820,10 @@ func (self *MailEraser) Resume(ctx context.Context) ([]*MailErasure, error) {
 			continue
 		}
 		state.messages, state.complete, state.late, err = self.eraseLateBodies(ctx, erasureId, state.messages, erasedKeys, index, state.complete)
+		if mailEraseUnreadable(err) {
+			unreadable = errors.Join(unreadable, err)
+			continue
+		}
 		if err != nil {
 			return resumed, err
 		}
@@ -840,11 +846,21 @@ func (self *MailEraser) Resume(ctx context.Context) ([]*MailErasure, error) {
 		}
 		err = self.parts(ctx, erasure, state.messages, index, self.resumeRole(state.eraserId), state.erasedKeys)
 		self.report(erasure)
+		if mailEraseUnreadable(err) {
+			unreadable = errors.Join(unreadable, err)
+			continue
+		}
 		if err != nil || erasure.State != MailErasureDone {
-			return resumed, err
+			return resumed, errors.Join(unreadable, err)
 		}
 	}
-	return resumed, nil
+	return resumed, unreadable
+}
+
+// Whether err is of a file that reads the same at each pass, as an i/ segment that does not open or parse: the erasures
+// it holds wait for its repair, and no other does.
+func mailEraseUnreadable(err error) bool {
+	return mailStoreUnopened(err) || errors.Is(err, ErrMailSegmentInvalid)
 }
 
 // The erasure's standing to the caller's sink.
