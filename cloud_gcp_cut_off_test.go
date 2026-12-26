@@ -124,8 +124,14 @@ func TestCloudGcpCutOffMakingIsLookedForInItsOwnProjectOnly(t *testing.T) {
 	other := world.adapterDevice(t, nil)
 	_, err = other.signInPlanned(t, planned, "another-project")
 	testCloudGcpRefusedWith(t, "another project picked", err, sidecar.CloudCodeOtherAccount)
+	// the same stack as it would be there: names of its own, by the project
 	unreached := *planned
-	unreached.Account = "another-project"
+	unreached.Account, unreached.Names = "another-project", map[string]string{}
+	for role, name := range planned.Names {
+		unreached.Names[role] = strings.ReplaceAll(name, testCloudGcpProject, "another-project")
+	}
+	mixed := *planned
+	mixed.Account = "another-project"
 	_, err = other.signInPlanned(t, &unreached, "")
 	testCloudGcpRefusedWith(t, "an account that reaches no such project", err, sidecar.CloudCodeOtherAccount)
 	testCloudGcpRefusedWith(t, "a delete after both", other.adapter.Delete(t.Context(), planned), sidecar.CloudCodeSignIn)
@@ -139,6 +145,11 @@ func TestCloudGcpCutOffMakingIsLookedForInItsOwnProjectOnly(t *testing.T) {
 		t.Fatalf("the refusal names a project: %v", err)
 	}
 	testCloudGcpRefusedWith(t, "a delete in another project", device.adapter.Delete(t.Context(), &unreached), sidecar.CloudCodeSignIn)
+	// a record whose names are of two projects is nobody's
+	args.Planned = &mixed
+	_, err = device.adapter.CreateStack(t.Context(), args)
+	testCloudGcpRefusedWith(t, "a create under names of two projects", err, sidecar.CloudCodeInvalid)
+	testCloudGcpRefusedWith(t, "a delete under names of two projects", device.adapter.Delete(t.Context(), &mixed), sidecar.CloudCodeInvalid)
 	if len(world.fake.Calls()) != calls || !slices.Equal(world.fake.Resources(), left) {
 		t.Fatalf("%d calls more, resources %q, before %q", len(world.fake.Calls())-calls, world.fake.Resources(), left)
 	}
