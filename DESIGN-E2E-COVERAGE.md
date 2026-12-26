@@ -2,7 +2,7 @@
 
 ## Where coverage stands (2026-12-25)
 
-[INTEGRATION.md's section 10](INTEGRATION.md#10-the-end-to-end-integration-tests) now plans 623 cases, and each has its test. [Its section 11](INTEGRATION.md#11-the-schedule-area-by-area) lists, for each case, the variants the runner schedules, the further tests and what is not scheduled with its reason. Those tables are generated from the schedule and are the current state. On the evening of 2026-12-25 the schedule has 686 of the 713 planned variants and 622 further tests, 1,220 tests and 1,337 counted once for each variant, and leaves out 57 tests or single variants, each with its reason. They say what runs, not what passed: the pass counts come from the qualifying campaign that `tests/RUN-ALL.md` runs (INTEGRATION.md 10.7), and the pass on the day's last build had not run when this was written. The newest are [NET-1](INTEGRATION.md#net-1)'s laptop that is removed and pairs again, [TEAM-1](INTEGRATION.md#team-1)'s person of two Teams whose browser is in the wrong one, and [SCRUB-14](INTEGRATION.md#scrub-14), which was not scheduled before. NET-1's had not passed by then.
+[INTEGRATION.md's section 10](INTEGRATION.md#10-the-end-to-end-integration-tests) now plans 623 cases, and each has its test. [Its section 11](INTEGRATION.md#11-the-schedule-area-by-area) lists, for each case, the variants the runner schedules, the further tests and what is not scheduled with its reason. Those tables are generated from the schedule and are the current state. On the evening of 2026-12-25 the schedule has 686 of the 713 planned variants and 622 further tests, 1,220 tests and 1,337 counted once for each variant, and leaves out 57 tests or single variants, each with its reason. They say what runs, not what passed: [the last pass](#the-last-pass-case-by-case) below has that, and the qualifying counts come from the campaign that `tests/RUN-ALL.md` runs (INTEGRATION.md 10.7). The newest are [NET-1](INTEGRATION.md#net-1)'s laptop that is removed and pairs again, [TEAM-1](INTEGRATION.md#team-1)'s person of two Teams whose browser is in the wrong one, and [SCRUB-14](INTEGRATION.md#scrub-14), which was not scheduled before.
 
 Every test that INTEGRATION.md 10.5 maps to a named flow (F1 to F14), a Community storage row (L1 to L16) or a cloud wizard row (CW1 to CW6) is scheduled on every variant it plans, but one. [ENC-4](INTEGRATION.md#enc-4), for F12 and L12, waits for a second enclave provider, a persistent volume and a balance countdown, which no release has; its further tests hold what is built. [STORE-4](INTEGRATION.md#store-4)'s `store` variant, for F2, runs as `TestE2eUserStore4Erasure`.
 
@@ -10,7 +10,19 @@ What no scheduled test gives, for any row, is the evidence of physical phones, M
 
 The suite runs in Linux containers on the Mac that builds it, and some tests cannot run there: all 52 live legs, UPD-6 on a Mac and a Windows computer with a signed test release, INST-19 (no PowerShell in the image), OVR-7's step 3 (no promtool) and ENC-6's store on an encrypted disk of its own (no block device). The other tests left out wait for a feature that is not built, a release or an owner's decision, as section 11 says of each.
 
-The next section and the ledger from [Defect-finding test plan](#defect-finding-test-plan) on record runs from 2026-12-03 to 2026-12-05 on the revisions they name. They are kept as evidence. Their counts of cases, variants and passes, and what they call open, not scheduled or missing, are of those days. So are the tests they name: the later planned cases took in several of them, such as `TestE2eUserStart1HostedEnrollment`, which no longer stand under those names. The tables of flows and use cases between them are current where they carry a later date.
+[The December 5 handoff](#december-5-development-handoff) and the ledger from [Defect-finding test plan](#defect-finding-test-plan) on record runs from 2026-12-03 to 2026-12-05 on the revisions they name. They are kept as evidence. Their counts of cases, variants and passes, and what they call open, not scheduled or missing, are of those days. So are the tests they name: the later planned cases took in several of them, such as `TestE2eUserStart1HostedEnrollment`, which no longer stand under those names. The tables of flows and use cases between them are current where they carry a later date.
+
+### The last pass, case by case
+
+<!-- pass: summary -->
+The pass on build 869, the last of 2026-12-25, was still to come when this was written (that day, about 18:50). NET-1's newest test had not passed on an earlier build.
+<!-- /pass -->
+
+A planned test has passed when all its rows have, those of its further tests among them. The numbers are the cases' own: START's 5 is [START-5](INTEGRATION.md#start-5).
+
+<!-- pass: cases -->
+No row of build 869 had run when this was written.
+<!-- /pass -->
 
 ## December 5 development handoff
 

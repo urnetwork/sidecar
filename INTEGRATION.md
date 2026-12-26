@@ -522,7 +522,7 @@ row is a test of the suite's own, or of a server package. A test without a row h
 | `feedback` | 1 | 1 |
 | `mxedgehost` | 2 | 2 |
 | `quotahost` | 2 | 2 |
-| `sidecare2e` | 23 | 252 |
+| `sidecare2e` | 23 | 253 |
 | `sidecarhost` | 2 | 2 |
 | `smtpedgehost` | 2 | 2 |
 | `socketshost` | 2 | 2 |
@@ -3427,10 +3427,10 @@ number without a row of its own was replaced by the one its row names.
 | 105 | Can a removed member come back by a second invitation they had not used? (replaces 88) | Taken: no. A removal ends every invitation there that the person could still accept; one made after it stands | DESIGN §7.5, §7.6; [TEAM-1](#team-1) |
 | 106 | What does the watch of the public certificate logs do with a certificate it can't parse? | Taken: it raises the alarm for an unattested certificate and reads on | DESIGN §13.8 |
 | 107 | May the fetch interval of the compute policy be 0? (replaces 103) | Taken: yes, and no schedule runs then. A negative one is refused | DESIGN-COMPUTE §5.4; `AttestSettings.FetchInterval` |
-| 108 | How soon does a host look up a client that it refused as unknown? | Taken: at once, at most 64 at a time (`RefusedClientMaxCount`) | DESIGN-DETAILS §12.2.4; [NET-1](#net-1) |
+| 108 | How soon does a host look up a client that it refused as unknown? | Taken: at once at its first refusal, at most 64 at a time (`RefusedClientMaxCount`). While its lookup waits for api, a further refusal asks no sooner | DESIGN-DETAILS §12.2.4; [NET-1](#net-1) |
 | 109 | Does a scheduled run go on where the store is read-only until the network pays? | Taken: a local run does, and its standing approval may be proved from this device's journal. A session claimed before does not resume without its claim | DESIGN-COMPUTE §29.10, §34.10; [PAY-3](#pay-3) |
 | 110 | How long is an answer kept that was delivered to a device? | Taken: 7 days, as long as the longest request it can answer | DESIGN §16.8 |
-| 111 | Which commands take `--network`? | Taken: `ur admin`, `ur keys`, `ur acl`, `ur keychain` and `ur record`, as `ur approve` does | DESIGN §5.8 |
+| 111 | Which commands take `--network`? | Taken: `ur admin`, `ur keys`, `ur acl`, `ur keychain`, `ur record`, `ur evs`, `ur mount`, `ur lfs-agent` and `ur login --recover`, as `ur approve` does. **Not covered**: `ur history`, which a daemon of several networks refuses | DESIGN §5.8 |
 | 112 | When does a daemon read a peer's binding again? | Taken: also when a link's contract is refused or no sealed session comes, and not only when the check of the destination fails | DESIGN-DETAILS §12.2.4 |
 | 113 | Does an app's VPN component follow the daemon's rule for bindings? | Taken: yes, the refresh every 6 h and the read after a failure | DESIGN-DETAILS §12.2.4; [NET-1](#net-1) |
 | 114 | What does a command do that acts in the daemon and at api, when the sign-in is for another network? | Taken: it refuses before anything is done. `ur admin members remove --lose-inboxes` is refused as well while no daemon says which network it acts on | DESIGN §7.8; [TEAM-1](#team-1) |
@@ -3446,14 +3446,14 @@ number without a row of its own was replaced by the one its row names.
 | 124 | How is crt.sh's listing read? | Taken: an entry at a time, each at most 1 MiB | DESIGN §13.8 |
 | 125 | What does a turn do about helping work that it waits for? | Taken: it lifts the work to its own priority or cancels it. On Windows it can only cancel | DESIGN-COMPUTE §35.18; [DUE-22](#due-22) |
 | 126 | Does a held store queue the nightly closing job? | Taken: no, so a device that slept for days raises no false alarm | DESIGN §11.13.1's cap row; [HOME-11](#home-11) |
-| 127 | What does a git fetch say behind an import? | Taken: to clone again into another folder. Files and commits stay, also those never pushed | DESIGN §11.13.1's older row |
+| 127 | What does a git fetch say behind an import? | Taken: to clone again into another folder, where the import took a version that an earlier fetch had kept. Files and commits stay, also those never pushed. Where only this fetch had read what the import took, to run it again | DESIGN §11.13.1's older row |
 | 128 | When does the VPN component ask again for a first binding that api did not answer? | Taken: after 30 s, doubling to 10 min | DESIGN-DETAILS §12.2.4 |
 | 129 | What of a step whose file a strong harness refused? | Taken: the step stays open and the clock keeps its minutes, and no first version is delivered while the file is missing. A refused edit of a file that exists fails no step | DESIGN-COMPUTE §35.7, §35.8; [DUE-6](#due-6), [DUE-10](#due-10) |
 | 130 | Does every entry of the network's config end a member's open search? | Taken: no, only one that changes a right, a receipt duty or a path rule it rests on | DESIGN §16.10; [FIND-2](#find-2) |
 | 131 | When does STORE-3 start its NAS again? | Taken: once the machine's clock was seen to step | [STORE-3](#store-3) |
-| 132 | Does a save keep to its version where the import had settled before the save began? | Taken: yes, where the caller names the push it read beside the version, as the file editor, an enclave's settings, a cloud stack's record and the Harness's `evs_write` and `evs_delete` do. **Not covered**: a caller that names none, as the MCP server's tools, is held by the number | DESIGN §11.13.1's older row |
+| 132 | Does a save keep to its version where the import had settled before the save began? | Taken: yes, where the caller names the push it read beside the version, as the file editor, an enclave's settings, a cloud stack's record and an agent's `evs_write` or `evs_delete` with `base_push_id` do, the Harness's or the MCP server's. A caller that names none is held by the number. **Not covered**: the stored action of an approved agent-config write, which names no push | DESIGN §11.13.1's older row, §16.5 |
 | 133 | How soon is a link asked about that was refused after it had a session? | Taken: while packets go to it, at most once each `LinkDownTimeout` (30 s), until a contract is granted or a session opens | DESIGN-DETAILS §12.2.4; [NET-1](#net-1) |
-| 134 | How is a refused file known after the daemon's restart? | Taken: by the parser's own words, which start with the file's name. A template's attempt that lacks its refused file counts as one of its three. **Not covered**: a child without a plan step that ended before the restart, a step moved to another host, and a write refused only after the person approved it | DESIGN-COMPUTE §35.7, §35.8 |
+| 134 | How is a refused file known after the daemon's restart? | Taken: by the parser's own words, which start with the file's name. A template's attempt that lacks its refused file counts as one of its three. A child's refused file stands in its parent's journal too, also once the child has ended, and so does a write refused only after it waited for the person. **Not covered**: a step moved to another host | DESIGN-COMPUTE §35.7, §35.8 |
 | 135 | How soon does the daemon ask again for a binding that api did not answer? | Taken: after 5 s, doubling to 5 min. An answer that there is none is not asked again so | DESIGN-DETAILS §12.2.4 |
 | 136 | Does a responder send its answer to a ClientHello again? | Taken: once more, on another sequence, where the one that carried it ended without a receipt. One logged slow run is the reason, and no rate shows the gain. **Owner**: read it with 75, before connect is pushed | connect's `6b682866` |
 
@@ -22753,9 +22753,15 @@ model that caches by itself.
 server revision that holds the script. These tables replace the build targets of 2026-12-16, whose assessment of each
 test (what it drives, its harness, what it waited on) is in this file at sidecar `ff4c68448`.*
 
-**They say what is scheduled, not what has passed.** The pass counts come from the qualifying campaign of
-`tests/RUN-ALL.md` (10.7) and are added at its end. The pass over the whole schedule on the day's last build had not run
-when this was written (2026-12-25, about 18:00), so no count of passes stands here.
+**They say what is scheduled, not what has passed.** What the last pass over the whole schedule gave stands in the next
+lines and, by area, in [11.2](#112-the-counts), and [DESIGN-E2E-COVERAGE.md](DESIGN-E2E-COVERAGE.md#the-last-pass-case-by-case)
+has it case by case. That pass qualifies nothing: the qualifying counts come from the campaign of `tests/RUN-ALL.md`
+(10.7) and are added at its end.
+
+<!-- pass: summary -->
+The pass on build 869, the last of 2026-12-25, was still to come when this was written (that day, about 18:50), so no
+count of passes stands here.
+<!-- /pass -->
 
 - [11.1](#111-how-to-read-the-tables) says how to read the tables.
 - [11.2](#112-the-counts) counts the cases, variants and tests by area.
@@ -22834,6 +22840,13 @@ when this was written (2026-12-25, about 18:00), so no count of passes stands he
 | NOTICE | 14 | 11 | 3 | 0 | 14 | 14 | 0 | 1 | 0 |
 | **All** | **623** | **293** | **309** | **21** | **713** | **686** | **622** | **57** | **52** |
 <!-- /schedule -->
+
+The last pass by area, on the build and in the time that the head of this section names. A planned test has passed when
+all its rows have, those of its further tests among them. One that cannot pass here has no row for its own test.
+
+<!-- pass: areas -->
+No row of build 869 had run when this was written.
+<!-- /pass -->
 
 ### 11.3 The tables by area
 
