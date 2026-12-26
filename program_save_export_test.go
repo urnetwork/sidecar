@@ -22,12 +22,31 @@ func NewProgramSaverForTest(t *testing.T, store *ProgramStore) *ProgramSaverForT
 	return &ProgramSaverForTest{saver: world.saver(t)}
 }
 
+// NewProgramSaverForTest for the versions that standing saves, a template's.
+func NewStandingSaverForTest(t *testing.T, standing *ProgramStanding) *ProgramSaverForTest {
+	t.Helper()
+	world := newTestMemberConfigCore(t, `{"version":1}`, RealClock{})
+	standing.saver = world.core
+	return &ProgramSaverForTest{saver: world.saver(t)}
+}
+
+// Leaves standing nobody to ask.
+func StandingWithoutSaverForTest(standing *ProgramStanding) { standing.saver = nil }
+
 // Has a person confirm with their key what store saves where the build saves in a browser, which writes nothing else.
 // An app and ur have the person confirm a version before it reaches the store.
 func ConfirmProgramSavesForTest(t *testing.T, store *ProgramStore) {
 	t.Helper()
 	if harnessSavesInBrowser {
 		NewProgramSaverForTest(t, store)
+	}
+}
+
+// ConfirmProgramSavesForTest for the versions that standing saves.
+func ConfirmStandingSavesForTest(t *testing.T, standing *ProgramStanding) {
+	t.Helper()
+	if harnessSavesInBrowser {
+		NewStandingSaverForTest(t, standing)
 	}
 }
 
