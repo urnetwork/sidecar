@@ -9,6 +9,7 @@ import (
 	"io"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -306,6 +307,63 @@ func TestALockEndsAKeychainReadInFlight(t *testing.T) {
 		t.Fatal(err)
 	}
 	requireKeychainRead(t, "a read after the unlock", <-world.read(keychainReadFirst), "synthetic a1")
+}
+
+// Counts the bytes read from keychain.ur on a medium in memory, whose readers it hands on as they are.
+type keychainReadCounter struct {
+	SidecarStoreBackend
+	readByteCount atomic.Int64
+}
+
+func (self *keychainReadCounter) Open(path string) (io.ReadCloser, error) {
+	in, err := self.SidecarStoreBackend.Open(path)
+	if err != nil || !strings.HasSuffix(path, keychainRecordsName) {
+		return in, err
+	}
+	counted := keychainReadCountedReader{ReadCloser: in, readByteCount: &self.readByteCount}
+	if seeker, ok := in.(io.Seeker); ok {
+		return struct {
+			keychainReadCountedReader
+			io.Seeker
+		}{counted, seeker}, nil
+	}
+	return counted, nil
+}
+
+type keychainReadCountedReader struct {
+	io.ReadCloser
+	readByteCount *atomic.Int64
+}
+
+func (self keychainReadCountedReader) Read(p []byte) (int, error) {
+	n, err := self.ReadCloser.Read(p)
+	self.readByteCount.Add(int64(n))
+	return n, err
+}
+
+// A record behind many others costs a keychain in memory, as an ephemeral daemon's is, the chunk it is in. It once
+// cost every chunk before it as well, so each agent's read grew with the number of agents.
+func TestAKeychainReadInMemoryOpensItsChunkAlone(t *testing.T) {
+	backend := &keychainReadCounter{SidecarStoreBackend: NewSidecarMemoryBackend()}
+	instance := newInstanceOn(t, backend, newFakeKeyStore())
+	if err := instance.Unlock(nil); err != nil {
+		t.Fatal(err)
+	}
+	enrollTestNetwork(t, instance, testNetworkId)
+	secrets := instance.secrets(testNetworkId, gkmUpkeepSecretsNamespace)
+	if err := secrets.Put(keychainReadFirst, make([]byte, 16*sealChunkByteCount)); err != nil {
+		t.Fatal(err)
+	}
+	if err := secrets.Put(keychainReadSecond, []byte("synthetic b1")); err != nil {
+		t.Fatal(err)
+	}
+	backend.readByteCount.Store(0)
+	value, err := secrets.Get(keychainReadSecond)
+	requireKeychainRead(t, "the last record's read", keychainReadAnswer{value: value, err: err}, "synthetic b1")
+	// the seal's header, and the chunks of the record's name and value, the last with what its reader looks ahead
+	if read := backend.readByteCount.Load(); 3*sealChunkByteCount < read {
+		t.Fatalf("a read of 12 bytes took %d from the medium", read)
+	}
 }
 
 // Each step of an agent's turn asks for its repo's key, which gkm's client reads from the keychain. One agent's read
