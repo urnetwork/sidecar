@@ -258,6 +258,35 @@ func TestUrHarnessConsoleHumanTakenName(t *testing.T) {
 	input.checkIntents(t)
 }
 
+// A run that read outside content is offered what the person types for one use or saved for its destination, never for the
+// rest of the run.
+func TestUrHarnessConsoleHumanTaintedOffersNoUseForTheRun(t *testing.T) {
+	for _, tainted := range []bool{false, true} {
+		input := newTestUrHarnessConsoleInput("", 0, 256)
+		size := urHarnessConsoleSize{columns: 96, rows: 20}
+		owner := &urHarnessConsolePrivacy{ctx: t.Context(),
+			human: &sidecar.HumanInputRequest{
+				RequestId: sidecar.NewId(), AgentId: sidecar.NewId(), Task: "example", Call: "⟦ask:token:Demo⟧", Tainted: tainted,
+				Destination: sidecar.HumanDestination{Origin: "https://demo.example:443", ConnectionId: sidecar.NewId()},
+				Fields:      []sidecar.HumanInputField{{Kind: "token", Label: "Demo"}},
+			},
+			submit: func(context.Context, *sidecar.HumanInputRequest, [][]byte, []string) error { return nil },
+		}
+		if !input.view.beginHuman(owner) {
+			t.Fatal("missing prompt")
+		}
+		input.feed("synthetic-one\x1b[C")
+		screen := input.view.frame.layoutViewport(size, "", new(urHarnessConsoleScrollback), 0).screen()
+		want := sidecar.HumanInputUseRun
+		if tainted {
+			want = sidecar.HumanInputSave
+		}
+		if use := input.view.lifetime.private.uses[0]; use != want || strings.Contains(screen, "for this run") == tainted {
+			t.Errorf("a run that read outside content %v: the next choice is %q, shown as %q", tainted, use, screen)
+		}
+	}
+}
+
 // A reuse change requires rendering the updated approval. A saved
 // reference takes no value, even from a paste, and cannot be saved again.
 func TestUrHarnessConsoleHumanReuse(t *testing.T) {
