@@ -877,6 +877,66 @@ func TestMailIngestUnopenedDepositStandsAndHoldsNothingBack(t *testing.T) {
 	}
 }
 
+// A deposit that is left standing is alarmed once, though a pass meets it again at each change of the mailbox, whether it
+// does not open or this reader cannot read it. A pass that a failure cuts short forgets neither.
+func TestMailIngestAlarmsAStandingDepositOnce(t *testing.T) {
+	world := newMailIngestTestWorld(t)
+	unopened := world.depositMessage(testMailIngestMessage("Unopened", "body"))
+	unopened.slotGone = true
+	large := testMailIngestMessage("Large", strings.Repeat("x", 4096))
+	unread := world.repo.deposit(world.receiverId, world.receiverId, testMailIngestPlaintext(t, large, testMailIngestTrailer(world.receiverId, large)))
+	settings := DefaultMailIngestSettings()
+	settings.DepositMaxByteCount = 2048
+	ingestor := world.ingestor(func(args *MailIngestArgs) { args.Settings = settings })
+	want := []MailIngestAlarm{
+		{Kind: MailIngestAlarmUnopened, RepoId: world.repoId, DepositorId: world.receiverId, MessageId: unopened.id},
+		{Kind: MailIngestAlarmUnread, RepoId: world.repoId, DepositorId: world.receiverId, MessageId: unread.id},
+	}
+	requireAlarms := func(when string) {
+		t.Helper()
+		alarms := []MailIngestAlarm{}
+		for _, alarm := range world.alarms {
+			alarms = append(alarms, *alarm)
+		}
+		if !slices.Equal(alarms, want) {
+			t.Fatalf("%s: alarms %+v, not %+v", when, alarms, want)
+		}
+	}
+	for index := range 3 {
+		world.depositMessage(testMailIngestMessage(fmt.Sprintf("Letter %d", index), "body"))
+		if pass := world.ingest(ingestor); pass.Ingested != 1 || pass.Left != 2 {
+			t.Fatalf("pass %d: %+v", index, pass)
+		}
+		requireAlarms(fmt.Sprintf("after pass %d", index))
+	}
+
+	// a pass that a failure cuts short, before it meets the second
+	unopened.slotGone, unopened.openErr = false, errors.New("transport failed")
+	if _, err := ingestor.Ingest(context.Background()); !errors.Is(err, unopened.openErr) {
+		t.Fatalf("a transport failure: %v", err)
+	}
+	unopened.slotGone, unopened.openErr = true, nil
+	world.ingest(ingestor)
+	requireAlarms("after a pass cut short")
+
+	// one this reader can read by now is no alarm any more, and the other still stands
+	settings.DepositMaxByteCount = DefaultMailIngestSettings().DepositMaxByteCount
+	if pass := world.ingest(ingestor); pass.Ingested != 1 || pass.Left != 1 {
+		t.Fatalf("the pass that reads the large one: %+v", pass)
+	}
+	requireAlarms("once the large one is read")
+	if len(ingestor.raisedAlarms) != 1 {
+		t.Errorf("%d alarms are held of one deposit that stands", len(ingestor.raisedAlarms))
+	}
+
+	// a deposit of its own is an alarm of its own
+	later := world.depositMessage(testMailIngestMessage("Later", "body"))
+	later.slotGone = true
+	world.ingest(ingestor)
+	want = append(want, MailIngestAlarm{Kind: MailIngestAlarmUnopened, RepoId: world.repoId, DepositorId: world.receiverId, MessageId: later.id})
+	requireAlarms("with another that does not open")
+}
+
 // The depositor is judged per deposit: a reader's receipt ref is never opened or consumed, a depositor with no right
 // is consumed unrecorded with an alarm, and one this device cannot judge yet stands for a later pass.
 func TestMailIngestJudgesTheDepositor(t *testing.T) {
