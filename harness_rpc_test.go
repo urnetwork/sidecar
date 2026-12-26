@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -400,5 +401,44 @@ func TestHarnessRpcRecordsReadResponsesAndEvents(t *testing.T) {
 	if err != nil || readEvent == nil || readResponse != nil || readEvent.Type != HarnessEventAgentStart ||
 		readEvent.Field("futureMember") == nil {
 		t.Fatalf("the event: %+v, %+v, %v", readResponse, readEvent, err)
+	}
+}
+
+// A link whose other end hung up: a write meets that first, as an SSH channel's does with io.EOF.
+type testHarnessHungUpLink struct {
+	HarnessAttachLink
+	met error
+}
+
+// Meets the hang-up.
+func (self *testHarnessHungUpLink) Write([]byte) (int, error) { return 0, self.met }
+
+// A caller that hangs up while an event is on its way to it ends the session in order, whether the write of that event
+// meets the closed link first or a read does: a server reads ErrHarnessRpcClosed itself as the end of a session and any
+// other error as its failure (PAR-2). A link that broke is still told as that.
+func TestHarnessRpcWriteOnAHungUpLinkEndsInOrder(t *testing.T) {
+	broke := errors.New("the network broke")
+	for _, c := range []struct {
+		name string
+		met  error
+		want error
+	}{
+		{name: "a closed pipe"},
+		{name: "a channel at its end", met: io.EOF},
+		{name: "a broken link", met: broke, want: broke},
+	} {
+		_, receiver, callerLink := newTestHarnessRpcSession(t, testHarnessPersonHeader(), HarnessRpcModeManage, nil)
+		if c.met == nil {
+			callerLink.Close()
+		} else {
+			receiver.link = &testHarnessHungUpLink{HarnessAttachLink: receiver.link, met: c.met}
+		}
+		wrote := receiver.WriteEvent(NewHarnessQueueUpdateEvent(nil, nil))
+		_, read := receiver.ReadCommand()
+		for _, err := range []error{wrote, read} {
+			if c.want == nil && err != ErrHarnessRpcClosed || c.want != nil && (!errors.Is(err, ErrHarnessRpcClosed) || !errors.Is(err, c.want)) {
+				t.Errorf("%s ended the session as %v", c.name, err)
+			}
+		}
 	}
 }
