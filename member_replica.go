@@ -118,8 +118,15 @@ func (self *Sidecar) openMemberReplicaWith(ctx context.Context, browserSignIn bo
 		replica.Close()
 		return nil, err
 	}
+	// an app's composition adds the replica's evs component itself; a page that is a full device has none to do it
+	var attach func(*MemberReplica) error
 	if join != nil && join.attach != nil {
-		if err := join.attach(replica); err != nil {
+		attach = join.attach
+	} else if pageConfigWrites {
+		attach = (*MemberReplica).attachEvs
+	}
+	if attach != nil {
+		if err := attach(replica); err != nil {
 			replica.Close()
 			return nil, err
 		}
