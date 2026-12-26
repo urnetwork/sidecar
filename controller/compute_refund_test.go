@@ -30,6 +30,14 @@ func TestComputeRefundsRefuseBeforeAnyStore(t *testing.T) {
 			t.Errorf("a refund with no Stripe refunds: %v", err)
 		}
 	}
+	if err := ComputeRefundSend(env, ctx, sidecar.Id{}); !errors.Is(err, ErrComputeRefundArgs) {
+		t.Errorf("an owed refund of no lot: %v", err)
+	}
+	if ComputeRegisteredStripeRefunds() == nil {
+		if err := ComputeRefundSend(env, ctx, sidecar.NewId()); !errors.Is(err, ErrComputeStripeRefundUnavailable) {
+			t.Errorf("an owed refund with no Stripe refunds: %v", err)
+		}
+	}
 	for name, request := range map[string]*ComputeRefundChargeRequest{
 		"no charge":         {},
 		"a negative amount": {ChargeId: sidecar.NewId(), AmountNanoUsd: -1},
