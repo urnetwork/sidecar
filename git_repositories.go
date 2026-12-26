@@ -138,7 +138,7 @@ var gitRepositoryRefusals = []gitRefusal{
 	{err: ErrGitRepositoryTaken, code: GitRepositoryCodeTaken, message: "You already have a repository with this name."},
 	{err: ErrGitRepositoryElsewhere, code: GitRepositoryCodeElsewhere, message: "Another of your devices is making a repository with this name. Finish it there, or try again in a few minutes."},
 	{err: ErrGitRepositoryNoTeam, code: GitRepositoryCodeNoTeam, message: "This network has no team to show it to."},
-	{err: ErrDirectoryPrivateNeedsDirectory, code: GitRepositoryCodeDirectory, message: "Your team isn't ready for private repositories yet. An admin of your team has to make the first one."},
+	{err: ErrDirectoryPrivateNeedsDirectory, code: GitRepositoryCodeDirectory, message: "Your team isn't ready for repositories yet. An admin of your team has to make the first one."},
 	{err: ErrGitHostMaxCount, code: GitHostCodeMaxCount, message: "There is no room for another name. Delete a repository first."},
 	{err: ErrEvsHolderOffline, code: GitRepositoryCodeHolderOffline, message: "The device that holds this network's storage is offline."},
 	{err: ErrGitHostAccessInvalid, code: GitHostCodeCantRead, message: "This version can't read what is stored here. Update URnetwork."},
@@ -551,11 +551,9 @@ func (self *gitRepositorySidecarNetwork) private(ctx context.Context, team bool)
 		}
 		return false, nil
 	}
-	if team {
-		return false, nil
-	}
-	// a repository that is resumed isn't asked for it on its own
-	return true, self.sidecar.readyPrivateRepo(ctx, self.sidecar.EvsClient(), &EvsCreateRepoArgs{Kind: protocol.RepoKind_REPO_KIND_GENERAL, Private: true})
+	// either choice is kept by the directory's entry alone, so it stands before the repository does; a repository that is
+	// resumed isn't asked for it on its own
+	return !team, self.sidecar.readyPrivateRepo(ctx, self.sidecar.EvsClient(), &EvsCreateRepoArgs{Kind: protocol.RepoKind_REPO_KIND_GENERAL, Private: true})
 }
 
 // Whether the team's directory stands.
