@@ -123,6 +123,10 @@ type DirectoryClient struct {
 	networkId Id
 	sign      func(purpose string, signedType bridge.SignedType, body []byte, agentId *Id) (*bridge.Signed, error)
 
+	// for a view's own copy, which binds no evs of its own, the evs its phone's client is bound to, asked of a loss alone
+	// (directory_loss.go); nil asks this client's
+	lossCards func() DirectoryCards
+
 	syncLock sync.Mutex
 	// the record reader over the copy, replaced at a lost read
 	reader *RecordReader
