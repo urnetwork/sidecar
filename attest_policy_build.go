@@ -28,7 +28,8 @@
 // before its reader refuses a whole policy carrying it (QD-1794). It is on: the first release that reads a policy at all
 // reads the descriptor (lead's decision 1248). A
 // profile taking its firmware measurement from a launch endorsement (QD-1538) is held the same way, until
-// CloudEndorsementSignable.
+// CloudEndorsementSignable. Both refuse a value that is missing or made up, whatever the settings
+// (attest_policy_build_values.go).
 //
 // The canonical form, the bytes a sitting signs: the policy as encoding/json writes ComputePolicy, its members in the
 // format's order, every list written [] where it is empty since the format refuses null, no HTML escaping, indented
@@ -131,20 +132,23 @@ type ComputePolicyBuildSettings struct {
 	// release reads a policy without reading the descriptor (lead's decision 1248). It holds staging and production
 	// alike.
 	TeeTransportSignable bool
-	// Whether all releases in use can read the new provider and model fields (QD-2130).
+	// Whether Build and CheckSignable take the fields that a seller's evidence, price and comparison need (QD-2130): the
+	// lowest microcode and the mitigations of SEV-SNP, a profile's GPU floors and service TD, a provider's holder and
+	// price source, and a model's weights and benchmark. On since the first release reads them and no release reads a
+	// policy without them (lead's decision 1448), as TeeTransportSignable is.
 	SellerPolicySignable bool
-	// Whether every release still in use reads the cache policy. Held by default.
+	// Whether they take the cache line (QD-2131). On, for the same reason.
 	CacheSignable bool
 	// Whether Build and CheckSignable take a profile whose firmware measurement comes from a launch endorsement (its
 	// endorsement member, QD-1538; STORAGE-814 T70): false, so both refuse one, naming the profile, for the same reason
-	// as TeeTransportSignable, a release from before the reader refusing the whole policy. A sitting turns it on once
-	// the release that reads it is the oldest one in use, as QD-1794 rules for the transport. It holds staging and
-	// production alike.
+	// as TeeTransportSignable, a release from before the reader refusing the whole policy. Off although the first release
+	// has the reader: no endorsement of Google's own was ever read with it (testdata/attest/gce/README.md), so nobody
+	// knows that it takes a real one (lead's decision 1448). It holds staging and production alike.
 	CloudEndorsementSignable bool
-	// Off for staging and production until every supported release reads
-	// featured_delistings. An empty line still requires the new reader.
+	// Whether they take the featured_delistings line, an empty one included. On since no release reads a policy without
+	// the line's reader (lead's decision 1448).
 	FeaturedDelistingsSignable bool
-	// Off until every supported release reads provider_keys, as for featured_delistings.
+	// Whether they take the provider_keys line. On, for the same reason.
 	ProviderKeysSignable bool
 }
 
@@ -158,11 +162,11 @@ func DefaultComputePolicyBuildSettings() *ComputePolicyBuildSettings {
 		TicketHorizonWarning:       10 * 24 * time.Hour,
 		NightlyTicketWarning:       36 * time.Hour,
 		TeeTransportSignable:       true,
-		SellerPolicySignable:       false,
-		CacheSignable:              false,
+		SellerPolicySignable:       true,
+		CacheSignable:              true,
 		CloudEndorsementSignable:   false,
-		FeaturedDelistingsSignable: false,
-		ProviderKeysSignable:       false,
+		FeaturedDelistingsSignable: true,
+		ProviderKeysSignable:       true,
 	}
 }
 
@@ -537,6 +541,9 @@ func (self *ComputePolicyBuilder) Build(args *ComputePolicyBuildArgs) (*ComputeP
 		return nil, err
 	}
 	if err := self.checkOptional(parsed); err != nil {
+		return nil, err
+	}
+	if err := self.checkValues(parsed, signedAt); err != nil {
 		return nil, err
 	}
 	return &ComputePolicyBuild{Policy: parsed, Document: document, SignedAt: signedAt, Changes: notes}, nil
@@ -1405,6 +1412,9 @@ func (self *ComputePolicyBuilder) CheckSignable(document []byte) (*ComputePolicy
 	if lifetime <= 0 || !now.Before(policy.NotAfter()) || now.Add(lifetime).Before(policy.NotAfter()) {
 		return nil, computePolicyBuildError(errComputePolicyBuildNotAfter, "not_after %s is not after now, %s, and within %s of it",
 			policy.NotAfter().Format(time.RFC3339), now.UTC().Format(time.RFC3339), lifetime)
+	}
+	if err := self.checkValues(policy, now); err != nil {
+		return nil, err
 	}
 	return policy, nil
 }

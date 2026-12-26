@@ -3,6 +3,7 @@
 package sidecar
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"slices"
@@ -14,8 +15,8 @@ import (
 
 // A synthetic enclaves line, its one image expiring at expiresMs.
 func testEnclavePolicyLine(expiresMs int64) string {
-	return `{"cathedral": {"host": "host-test-1", "amd_chip_id": "` + strings.Repeat("ab", 32) + `", "images": [{"version": "1.4.0", "sha256": "` +
-		strings.Repeat("cd", 32) + `", "expires_ms": ` + strconv.FormatInt(expiresMs, 10) + `}]}}`
+	return `{"cathedral": {"host": "host-test-1", "amd_chip_id": "` + testAttestMeasured("chip", 32) + `", "images": [{"version": "1.4.0", "sha256": "` +
+		testAttestMeasured("image", 32) + `", "expires_ms": ` + strconv.FormatInt(expiresMs, 10) + `}]}}`
 }
 
 // The vector policy with an optional member.
@@ -99,10 +100,10 @@ func TestComputePolicyEnclavePins(t *testing.T) {
 		t.Fatal(err)
 	}
 	pins, err := policy.EnclavePins(EnclaveProviderCathedral, testAttestNow)
-	if err != nil || pins.Host != "host-test-1" || pins.AmdChipId != strings.Repeat("ab", 32) || pins.Image.Version != "1.4.0" {
+	if err != nil || pins.Host != "host-test-1" || pins.AmdChipId != testAttestMeasured("chip", 32) || pins.Image.Version != "1.4.0" {
 		t.Fatalf("%+v, %v", pins, err)
 	}
-	if root, err := pins.Image.PayloadRoot(); err != nil || root[0] != 0xcd {
+	if root, err := pins.Image.PayloadRoot(); err != nil || hex.EncodeToString(root[:]) != testAttestMeasured("image", 32) {
 		t.Errorf("the payload root %x, %v", root, err)
 	}
 	if len(policy.IgnoredOptionalLines()) != 0 {
@@ -116,7 +117,7 @@ func TestComputePolicyEnclavePins(t *testing.T) {
 	if _, err := policy.EnclavePins(EnclaveProviderCathedral, testAttestNow.Add(time.Hour)); !errors.Is(err, ErrEnclavePinsAbsent) {
 		t.Errorf("an expired image: %v", err)
 	}
-	policy.Revoked.Chips = append(policy.Revoked.Chips, &ComputePolicyChip{Kind: ComputePolicyChipAmdChipId, Id: strings.Repeat("ab", 32)})
+	policy.Revoked.Chips = append(policy.Revoked.Chips, &ComputePolicyChip{Kind: ComputePolicyChipAmdChipId, Id: testAttestMeasured("chip", 32)})
 	if _, err := policy.EnclavePins(EnclaveProviderCathedral, testAttestNow); !errors.Is(err, ErrEnclavePinsAbsent) {
 		t.Errorf("a revoked chip: %v", err)
 	}
@@ -135,8 +136,8 @@ func TestComputePolicyEnclavePins(t *testing.T) {
 		"an unknown member": strings.Replace(line, `"host"`, `"region": "x", "host"`, 1),
 		"another case":      strings.Replace(line, `"host"`, `"Host"`, 1),
 		"no host":           strings.Replace(line, `"host-test-1"`, `""`, 1),
-		"no chip":           strings.Replace(line, strings.Repeat("ab", 32), "", 1),
-		"a short digest":    strings.Replace(line, strings.Repeat("cd", 32), "cd", 1),
+		"no chip":           strings.Replace(line, testAttestMeasured("chip", 32), "", 1),
+		"a short digest":    strings.Replace(line, testAttestMeasured("image", 32), "cd", 1),
 		"no version":        strings.Replace(line, `"1.4.0"`, `""`, 1),
 		"no expiry":         testEnclavePolicyLine(0),
 	} {

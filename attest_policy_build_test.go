@@ -13,6 +13,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -54,7 +56,7 @@ func testAttestSignBatch(t *testing.T, keys *ComputePolicySigningKeys, namespace
 
 // A TDX profile of id, every register synthetic, expiring a year after testAttestNow, with review.
 func testAttestBuildProfile(id string, review string, listSha256 string) *ComputePolicyProfile {
-	register := strings.Repeat("ab", 48)
+	register := testAttestMeasured("register", 48)
 	return &ComputePolicyProfile{
 		Id:               id,
 		GuestVersion:     "test-1",
@@ -94,7 +96,7 @@ const testAttestSupportLine = `{"host": "feedback.test.example", "subprocessors"
 // disclosures, the support line and the TCB rules.
 func testAttestFirstChanges() *ComputePolicyChangeSet {
 	return &ComputePolicyChangeSet{
-		Roots: &ComputePolicyRoots{IntelSgx: []string{strings.Repeat("01", 32)}},
+		Roots: &ComputePolicyRoots{IntelSgx: []string{testAttestMeasured("intel root", 32)}},
 		Tcb: &ComputePolicyTcb{
 			Tdx: ComputePolicyTdxTcb{Statuses: []string{ComputePolicyTdxUpToDate}, MinTcbEvaluationDataNumber: 17},
 		},
@@ -123,6 +125,25 @@ func testAttestFirstChanges() *ComputePolicyChangeSet {
 			{Change: ComputePolicyDisclosureFact, Disclosure: testAttestBuildDisclosure("support:urnetwork", 1, 0, 0, "support one, which Test triage keeps 30 days")},
 		},
 	}
+}
+
+// A search line and a services line as their readers take them, synthetic.
+func testAttestSearchLine(t *testing.T) json.RawMessage {
+	t.Helper()
+	line, err := WebSearchPolicyLineJson(testWebSearchLine(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return line
+}
+
+func testAttestServicesLine(t *testing.T) json.RawMessage {
+	t.Helper()
+	definition, err := os.ReadFile(filepath.Join("testdata", "oauth", "definitions", "google.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return json.RawMessage("[" + string(definition) + "]")
 }
 
 // The first policy, built at the builder's clock.
@@ -202,7 +223,7 @@ func TestPolicyBuilderRefusesLowerVersion(t *testing.T) {
 func TestPolicyBuilderRefusesUnreviewedProfile(t *testing.T) {
 	builder, _, _ := newTestAttestBuilder(t, false, testAttestNow)
 	first := testAttestBuildFirst(t, builder)
-	listSha256 := strings.Repeat("cd", 32)
+	listSha256 := testAttestMeasured("review list", 32)
 	cases := []struct {
 		name    string
 		profile *ComputePolicyProfile
@@ -385,8 +406,8 @@ func TestPolicyBuilderRefusesNotAfterPastNinetyDays(t *testing.T) {
 func TestPolicyBuilderAppliesChanges(t *testing.T) {
 	builder, keys, _ := newTestAttestBuilder(t, false, testAttestNow)
 	first := testAttestBuildFirst(t, builder)
-	chip := &ComputePolicyChip{Kind: ComputePolicyChipIntelPpid, Id: strings.Repeat("ef", 16)}
-	listSha256 := strings.Repeat("cd", 32)
+	chip := &ComputePolicyChip{Kind: ComputePolicyChipIntelPpid, Id: testAttestMeasured("chip", 16)}
+	listSha256 := testAttestMeasured("review list", 32)
 	second, err := builder.Build(&ComputePolicyBuildArgs{
 		Previous: first.Policy,
 		Changes: &ComputePolicyChangeSet{
@@ -398,8 +419,8 @@ func TestPolicyBuilderAppliesChanges(t *testing.T) {
 				{Provider: "teetest", Model: "test-model-27b", ProviderModelId: "chute-test-0002"},
 				{Provider: "teetest", Model: "test-model-70b", ProviderModelId: "chute-test-0003"},
 			},
-			Search:   json.RawMessage(`{"host": "search.test.example", "ceiling_nano_usd": 15000000}`),
-			Services: json.RawMessage(`[{"service": "test", "hosts": ["issuer.test.example"]}]`),
+			Search:   testAttestSearchLine(t),
+			Services: testAttestServicesLine(t),
 			Custody:  []*ComputePolicyCustody{{Provider: "teetest", Registry: "test-registry", Chips: []*ComputePolicyChip{chip}}},
 			Revoke: &ComputePolicyRevoked{
 				Profiles:   []string{"teetest-2026.12.1"},
@@ -684,8 +705,8 @@ func TestPolicyBuilderRefusesASupportLineItsClientCannotRead(t *testing.T) {
 func TestPolicyBuilderPutsAndRemovesPlans(t *testing.T) {
 	builder, keys, _ := newTestAttestBuilder(t, false, testAttestNow)
 	changes := testAttestFirstChanges()
-	changes.Search = json.RawMessage(`{"synthetic_search": 1}`)
-	changes.Services = json.RawMessage(`[{"synthetic_service": 2}]`)
+	changes.Search = testAttestSearchLine(t)
+	changes.Services = testAttestServicesLine(t)
 	first, err := builder.Build(&ComputePolicyBuildArgs{Changes: changes})
 	if err != nil {
 		t.Fatal(err)
