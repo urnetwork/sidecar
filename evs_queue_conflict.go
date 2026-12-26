@@ -228,8 +228,9 @@ func (self *evsQueue) dropSettledWithLock(store SidecarStore, record *evsQueueRe
 	return self.writeRecord(store, record)
 }
 
-// Ends the choice on queueId and on the kept changes it was based on, what they kept here dropped.
-func (self *evsQueue) settle(queueId Id) error {
+// Ends the choice on queueId and on the kept changes it was based on, what they kept here dropped. With alone
+// those it was based on stay, for the person to decide on.
+func (self *evsQueue) settle(queueId Id, alone bool) error {
 	err := func() error {
 		self.lock.Lock()
 		defer self.lock.Unlock()
@@ -251,6 +252,9 @@ func (self *evsQueue) settle(queueId Id) error {
 				return err
 			}
 			chain = append(chain, record)
+			if alone {
+				break
+			}
 			at = after
 		}
 		if len(chain) == 0 {
@@ -394,7 +398,7 @@ func (self *EvsClient) unsettledChanges(ctx context.Context, queueId *Id) ([]*Ev
 			}
 		}
 		if change.Removed && change.Theirs != nil && change.Theirs.Removed {
-			if err := queue.settle(record.QueueId); err != nil && !errors.Is(err, ErrEvsUnsettledGone) {
+			if err := queue.settle(record.QueueId, false); err != nil && !errors.Is(err, ErrEvsUnsettledGone) {
 				return nil, err
 			}
 			continue
@@ -506,7 +510,7 @@ func (self *EvsClient) SettleChange(ctx context.Context, queueId Id, take string
 	default:
 		return nil, ErrEvsUnsettledChoice
 	}
-	if err := queue.settle(queueId); err != nil {
+	if err := queue.settle(queueId, false); err != nil {
 		return nil, err
 	}
 	return settled, nil
