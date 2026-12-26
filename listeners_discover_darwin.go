@@ -10,6 +10,8 @@
 //	         socket's soi_so, which names the socket as the pcblist's xso_so does, and proc_name; the process the
 //	         socket record names as its last user is looked in first. Another user's socket is "another user's
 //	         program" (listeners_owners.go). A library that does not load reads as no owners, never a crash
+//	sandbox  an app's sandbox may refuse libproc's list, which no entitlement gives. Then the socket record's own pids
+//	         and `sysctl kern.proc.pid` name what they can (listeners_owners.go's refused row)
 //	notices  none: the poll alone
 //
 // Never a probe: it opens no socket and sends nothing. Safe for concurrent use as ListenersDiscoverer says.
@@ -208,6 +210,20 @@ func (self *listenersDarwinDiscoverer) Dump(ctx context.Context) ([]*ListenersSo
 	}
 	self.hints = hints
 	return sockets, nil
+}
+
+// See listenersKernelSource.
+func (self *listenersLibprocSource) self() int {
+	return os.Getpid()
+}
+
+// See listenersKernelSource. The kernel keeps the first 16 bytes of a name.
+func (self *listenersLibprocSource) kernelName(pid int, uid uint32) string {
+	process, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
+	if err != nil || int(process.Proc.P_pid) != pid || process.Eproc.Ucred.Uid != uid {
+		return ""
+	}
+	return unix.ByteSliceToString(process.Proc.P_comm[:])
 }
 
 // See ListenersDiscoverer. libproc loads at the first call; where it does not, every socket stays unknown.

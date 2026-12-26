@@ -304,6 +304,35 @@ func TestProgramCommunityServingDevices(t *testing.T) {
 	}
 }
 
+// On a phone the sheet names another device of the member's that answers on their share host now. What isn't known,
+// a listener that takes no visitor, and a device that is not the member's own standing one never become "it answers".
+func TestProgramCommunityServingByAnotherDevice(t *testing.T) {
+	network := newTestCommunityNetwork()
+	serving := func(listeners ...*sidecar.SocketListenerInfo) *sidecar.ProgramCommunityServing {
+		listening := sidecar.ProgramShareListeningForTest(&sidecar.SocketListeners{Listeners: listeners})
+		devices := network.devices(sidecar.StorageModeNetwork, network.holder, network.desktop, network.phone, network.page, network.revoked, network.parked, network.stranger)
+		devices.Daemon = func(sidecarId sidecar.Id) bool { return listening[sidecarId] }
+		return sidecar.ProgramCommunityServingDevices(devices)
+	}
+	for name, listeners := range map[string][]*sidecar.SocketListenerInfo{
+		"none":           nil,
+		"not serving":    {{SidecarId: network.desktop.id}},
+		"draining":       {{SidecarId: network.desktop.id, Serving: true, Draining: true}},
+		"revoked":        {{SidecarId: network.revoked.id, Serving: true}},
+		"parked":         {{SidecarId: network.parked.id, Serving: true}},
+		"another member": {{SidecarId: network.stranger.id, Serving: true}},
+		"not listed":     {{SidecarId: sidecar.NewId(), Serving: true}},
+	} {
+		if got := serving(listeners...); got.Warning != sidecar.ProgramCommunityServingNone || len(got.Readers) != 0 {
+			t.Errorf("%s: %+v", name, got)
+		}
+	}
+	got := serving(&sidecar.SocketListenerInfo{SidecarId: network.stranger.id, Serving: true}, &sidecar.SocketListenerInfo{SidecarId: network.desktop.id, Serving: true})
+	if got.Warning != sidecar.ProgramCommunityServingNoneAlwaysOn || len(got.Readers) != 1 || got.Readers[0].SidecarId != network.desktop.id {
+		t.Errorf("a desktop that answers: %+v", got)
+	}
+}
+
 // The streams of a store whose holder may be away: every read answers EVS_HOLDER_OFFLINE while it is.
 type testCommunityAwayStreams struct {
 	sidecar.RecordStreams

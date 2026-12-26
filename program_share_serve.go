@@ -1,8 +1,9 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !sidecar_page && !ios_extension
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios)) && !ios_extension && !sidecar_http
 
 // Serving program shares (DESIGN-COMPUTE §29.11, §29.12; R-PROG-6, R-PROG-7, R-PROG-10, D-PROG-8; PROG-M13-16):
-// ProgramShareServer, a component of each of the member's devices running `ur daemon`, serves the member's active
-// shares from the vault on each share host they name, as §13.9's second system publish.
+// ProgramShareServer, a component of each of the member's devices that runs `ur daemon`, or a Mac's app with its Sidecar
+// in it, serves the member's active shares from the vault on each share host they name, as §13.9's second system
+// publish.
 //
 //	hosts     each pass, every ProgramSettings.ShareServeRefreshInterval and at Refresh, reads the vault's active
 //	          shares (ProgramStore.CommunityShares) and programs.share at this device's pin; each host an active share
@@ -235,7 +236,7 @@ func (self *ProgramShareServer) Refresh() {
 
 // See SidecarComponent: the component's keychain namespace and directory.
 func (self *ProgramShareServer) Name() string {
-	return "program-shares"
+	return programShareServerComponentName
 }
 
 // See SidecarComponent: the server runs on its own context, across generations.
@@ -887,11 +888,16 @@ func (self *programShareHandler) serveAgentx(w http.ResponseWriter, r *http.Requ
 	}))
 }
 
+// The vault of the admitted agents' daemon's one incarnation (programEnclaveBinding), checked at each lookup.
+type programShareIncarnation interface {
+	store() (*ProgramStore, error)
+}
+
 // What a ProgramShareServer over this Sidecar reads.
 type programShareSidecarSource struct {
 	// Set only by the admitted agents' daemon. Its ordinary ProgramStore
 	// remains unable to pose as a member or modify a share.
-	incarnation *programEnclaveBinding
+	incarnation programShareIncarnation
 	sidecar     *Sidecar
 	settings    *ProgramSettings
 }
@@ -974,15 +980,15 @@ func (self *programShareSidecarPublisher) NetworkName(ctx context.Context) strin
 }
 
 // Starts this device's share server (the file header) as a component of the Sidecar, which ends it at its close:
-// what `ur daemon` composes on its desktop and server legs (cli's daemon_program_shares.go), never a phone or ur.io's
-// page, which serve no share (§29.10, §29.11).
+// what `ur daemon` composes on its desktop and server legs (cli's daemon_program_shares.go) and a Mac's app while it runs,
+// never a phone or ur.io's page, which serve no share (§29.10, §29.11).
 func (self *Sidecar) ServeProgramShares(ctx context.Context) (*ProgramShareServer, error) {
 	return self.serveProgramShares(ctx, nil)
 }
 
 // The daemon determines the role. There is no member or runner selector
 // in a share request.
-func (self *Sidecar) serveProgramShares(ctx context.Context, incarnation *programEnclaveBinding) (*ProgramShareServer, error) {
+func (self *Sidecar) serveProgramShares(ctx context.Context, incarnation programShareIncarnation) (*ProgramShareServer, error) {
 	server, err := newProgramShareServer(ctx, &programShareServerArgs{
 		Source:    &programShareSidecarSource{sidecar: self, settings: self.settings.Program, incarnation: incarnation},
 		Publisher: &programShareSidecarPublisher{sidecar: self},
