@@ -14,8 +14,9 @@
 //	        alarms where the next sync's fails too, so no stream wound back stays unsaid for as long as evs answers so.
 //	        A sync that alarmed over a failed look goes on with the other streams, and the next looks again
 //	reader  the directory's reader has the losses the copy went on from, and the binding's word on any other, for the
-//	        gaps they left in its writers' chains (record_reader_loss.go). A phone's view reads a copy of its own from the
-//	        start each time it opens, so its reader has that word alone, of the binding its phone reads by
+//	        gaps they left in its writers' chains (record_reader_loss.go)
+//	view    a phone's view reads a copy of its own from the start each time it opens, by its phone's binding. While it is
+//	        open it goes on past a loss, looks at a stream listed below what it holds, and alarms, as a sync does
 
 package sidecar
 
@@ -95,19 +96,18 @@ func (self *DirectoryClient) lookAtWound(ctx context.Context, cards DirectoryCar
 	return looked, nil
 }
 
-// Takes what cards says the directory lost since this copy last asked. True where the copy held anything, which is then
-// deleted. The caller holds syncLock.
-func (self *DirectoryClient) takeLosses(ctx context.Context, cards DirectoryCards, directoryId Id) (bool, error) {
+// The losses this copy went on from and those cards names now, and whether one of these is new to it.
+func (self *DirectoryClient) lossesNow(ctx context.Context, cards DirectoryCards, directoryId Id) ([]*DirectoryStoreLoss, bool, error) {
 	binding, ok := cards.(DirectoryLossCards)
 	if !ok {
-		return false, nil
+		return nil, false, nil
 	}
 	losses, err := binding.StreamLosses(ctx, directoryId)
 	if err != nil {
-		return false, err
+		return nil, false, err
 	}
-	state := self.store.State()
-	held := state.Losses
+	held := self.store.State().Losses
+	heldCount := len(held)
 	for _, loss := range losses {
 		if !slices.ContainsFunc(held, func(one *DirectoryStoreLoss) bool {
 			return one.RefId == loss.RefId && bytes.Equal(one.IncidentId, loss.IncidentId)
@@ -115,9 +115,17 @@ func (self *DirectoryClient) takeLosses(ctx context.Context, cards DirectoryCard
 			held = append(held, &DirectoryStoreLoss{RefId: loss.RefId, IncidentId: bytes.Clone(loss.IncidentId), Version: loss.Version})
 		}
 	}
-	if len(held) == len(state.Losses) {
-		return false, nil
+	return held, heldCount < len(held), nil
+}
+
+// Takes what cards says the directory lost since this copy last asked. True where the copy held anything, which is then
+// deleted. The caller holds syncLock.
+func (self *DirectoryClient) takeLosses(ctx context.Context, cards DirectoryCards, directoryId Id) (bool, error) {
+	held, lost, err := self.lossesNow(ctx, cards, directoryId)
+	if err != nil || !lost {
+		return false, err
 	}
+	state := self.store.State()
 	empty := state.CardsVersion == 0 && state.ErasureVersion == 0 && len(state.StreamVersions) == 0
 	if !empty {
 		if err := self.dropCopy(); err != nil {
