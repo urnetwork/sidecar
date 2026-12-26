@@ -10,10 +10,12 @@ func TestEvsQueueOfALeftDeviceWaitsForAnImportThatRuns(t *testing.T) {
 	own, _ := newEvsTestImporter(t)
 	left := newEvsTestLeftPush(t, map[string]string{"edit.txt": "waiting"}, own)
 	left.leave(t)
-	running := &own.mount.repo.locks.importLock
-	running.Lock()
+	ended, err := own.mount.repo.locks.LockImport(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
 	taken, stays, err := left.take(t)
-	running.Unlock()
+	ended()
 	if err == nil || taken || stays != 0 {
 		t.Fatalf("beside an import that runs the queue is taken %t, %v, and %d pushes stay for good", taken, err, stays)
 	}
