@@ -88,6 +88,8 @@ const (
 	HarnessSaveFactLostOthers   = "lost_others"
 	// What access to a repository by name lets somebody do, a harnessSaveWordAccess* id (repo_access_facts.go).
 	HarnessSaveFactAccess = "access"
+	// Why somebody asks for it, in their words.
+	HarnessSaveFactReason = "reason"
 	// How many characters of the value before it aren't there.
 	HarnessSaveFactCut = "characters_cut"
 )

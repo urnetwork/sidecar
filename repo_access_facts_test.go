@@ -63,7 +63,7 @@ func TestEndRepoAccessInABrowserTakesThePersonsKey(t *testing.T) {
 	}
 }
 
-// Access that is given says what it allows from now on, until when, and what it takes the place of. What names nobody is no
+// Access that is given says what it allows from now on and until when. What names nobody is no
 // question.
 func TestRepoAccessFactsSayWhatIsGiven(t *testing.T) {
 	test := newTestRepoAccess(t)
@@ -77,7 +77,7 @@ func TestRepoAccessFactsSayWhatIsGiven(t *testing.T) {
 		return testFactTexts(test.sidecar.signedActFacts([]*sidecarActStatement{{signedType: bridge.SignedType_SIGNED_REPO_GRANT, purpose: bridge.SignedPurposeAcl, body: body}}))
 	}
 	facts := said(&protocol.RepoGrant{RepoId: test.repoId.Bytes(), Subject: test.writer.Bytes(), Role: protocol.RepoGrantRole_REPO_GRANT_ROLE_READER, Expires: until})
-	for _, text := range []string{"act: access_given", "repository: " + test.repoId.String(), "member: " + test.writer.String(), "access: access_reader", "was: access_writer"} {
+	for _, text := range []string{"act: access_given", "repository: " + test.repoId.String(), "member: " + test.writer.String(), "access: access_reader"} {
 		if !slices.Contains(facts, text) {
 			t.Errorf("the sheet doesn't say %q: %q", text, facts)
 		}

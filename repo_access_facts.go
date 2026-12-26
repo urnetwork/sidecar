@@ -53,28 +53,31 @@ func (self *Sidecar) addRepoAccessFacts(facts *harnessSaveFacts, view *TeamAcces
 	if memberId != (Id{}) {
 		facts.person(view, memberId)
 	}
-	stands := self.standingRepoAccess(state, repoId, subject)
-	if access.grant == nil {
-		if stands != nil {
-			facts.access(HarnessSaveFactAccess, stands.Role).until(stands.ExpiresMillis)
+	if access.grant != nil {
+		facts.access(access.grant.GetRole()).until(access.grant.GetExpires())
+	} else if identity := self.Identity(); identity != nil {
+		// what they have now
+		if stands := state.repoAccessOf(repoId, subject, identity.SidecarId, clockOrReal(self.clock).Now()); stands != nil {
+			facts.access(stands.Role).until(stands.ExpiresMillis)
 		}
-		return true
-	}
-	facts.access(HarnessSaveFactAccess, access.grant.GetRole()).until(access.grant.GetExpires())
-	if stands != nil {
-		// one stands for each, so this takes its place
-		facts.access(ApprovalLineWas, stands.Role)
 	}
 	return true
 }
 
-// The access by name that subject has now, as this device may read it; nil for none.
-func (self *Sidecar) standingRepoAccess(state *ConfigState, repoId Id, subject Id) *RepoAccessRow {
-	identity := self.Identity()
-	if identity == nil {
+// What the sheet says before a teammate's request for a repository is answered: the access as it was asked for, and what the
+// person who asks wrote. Nil where this device can't say whose access to what it is.
+func (self *Sidecar) accessRequestFacts(asked *protocol.DirectoryRequest) []*ApprovalLine {
+	facts := &harnessSaveFacts{}
+	if !self.addRepoAccessFacts(facts, self.factsView(), self.deviceNames(), &repoAccessStatement{
+		repoId: asked.GetTarget().GetRepoId(), subject: asked.GetSubject(),
+		grant: &protocol.RepoGrant{Role: protocol.RepoGrantRole(asked.GetRole()), Expires: asked.GetGrantExpiresMillis()},
+	}) {
 		return nil
 	}
-	return state.repoAccessOf(repoId, subject, identity.SidecarId, clockOrReal(self.clock).Now())
+	if asked.GetReason() != "" {
+		facts.whole(HarnessSaveFactReason, asked.GetReason())
+	}
+	return facts.made()
 }
 
 // The name that the Team's directory shows for a repository, "" for none.
@@ -93,8 +96,8 @@ func (self *harnessSaveFacts) repository(name string, repoId Id) *harnessSaveFac
 }
 
 // Adds what access of role lets somebody do.
-func (self *harnessSaveFacts) access(id string, role protocol.RepoGrantRole) *harnessSaveFacts {
+func (self *harnessSaveFacts) access(role protocol.RepoGrantRole) *harnessSaveFacts {
 	name := directoryStubAccess(DirectoryTargetKindRepo, uint32(role))
-	self.word(id, id, harnessSaveWordAccess+name, name)
+	self.word(HarnessSaveFactAccess, HarnessSaveFactAccess, harnessSaveWordAccess+name, name)
 	return self
 }
