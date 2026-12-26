@@ -270,6 +270,7 @@ func TestHarnessCallSaysWhenItsActionWasDoneBefore(t *testing.T) {
 	const note = "Not done again: this same action was already done at 2026-12-26T15:04:05Z, and nothing was done now. Its answer from then:\n"
 	for _, inExecute := range []bool{false, true} {
 		world := newHarnessApprovalWorld(t, nil)
+		world.approvals.file(world.gate.approvalId)
 		world.approvals.decide(world.gate.approvalId, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, ApprovalStatusApproved)
 		base := &harnessTestTool{name: "act", tier: HarnessToolTierOutward,
 			outward: func(call *HarnessCall, args []byte) (*HarnessAuthorizeRequest, error) { return world.request(t), nil }}

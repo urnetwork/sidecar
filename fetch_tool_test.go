@@ -295,6 +295,7 @@ func TestWebFetchDoneBeforeSaysWhen(t *testing.T) {
 	if err := world.run.Taint(context.Background(), RunTaintUntrustedData); err != nil {
 		t.Fatal(err)
 	}
+	world.approvals.file(world.gate.approvalId)
 	world.approvals.decide(world.gate.approvalId, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, ApprovalStatusApproved)
 	func() {
 		world.gate.stateLock.Lock()

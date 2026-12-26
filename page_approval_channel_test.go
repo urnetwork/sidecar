@@ -286,6 +286,7 @@ func TestPageWorkerConfirmsAnAdmissionOnThePage(t *testing.T) {
 // the same device when it asks again. Where the server says that it is another admin's to refuse, the card stays.
 func TestDenyOnThePageRefusesAWaitingDevice(t *testing.T) {
 	world := newTestCleanupWorld(t, 100, nil)
+	t.Cleanup(world.sidecar.InstallApproverLog(&testApproverLog{}))
 	channel, err := newPageApprovalChannel(t.Context(), world.sidecar, func() error { return nil }, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -338,6 +339,7 @@ func TestDenyOnThePageRefusesAWaitingDevice(t *testing.T) {
 // person read the card changes nothing of what they decide.
 func TestACardNamesTheDeviceThatWaits(t *testing.T) {
 	world := newTestCleanupWorld(t, 100, nil)
+	t.Cleanup(world.sidecar.InstallApproverLog(&testApproverLog{}))
 	channel, err := newPageApprovalChannel(t.Context(), world.sidecar, func() error { return nil }, nil)
 	if err != nil {
 		t.Fatal(err)
