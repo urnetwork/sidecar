@@ -58,6 +58,8 @@ func (self *harnessAgent) recordOutcome(result *harnessCallResult) {
 		}
 		if result.unparsedPath != "" {
 			self.noteRefused(result.unparsedPath)
+			self.keepUntouched(result.unparsedPath, result.unparsedOver)
+			self.recordRefusals()
 		}
 		return
 	}
@@ -70,6 +72,7 @@ func (self *harnessAgent) recordOutcome(result *harnessCallResult) {
 		self.amplifier.files[result.writtenPath] = true
 		if held, err := harnessWorkspacePath(result.writtenPath); err == nil {
 			self.noteWritten(held)
+			self.recordRefusals()
 		}
 		self.memory.repair.changed(result.writtenPath)
 	}

@@ -10,6 +10,20 @@ import (
 	"strings"
 )
 
+// The refusals under an agent that stand, in its own run's journal, for the run opened again after a restart. The model's
+// context never holds it.
+const harnessRefusalEntry = "ur_refused_files"
+
+// By file, the agents under this one whose write of it was refused and has not landed since.
+type harnessRefusalRecord struct {
+	Files map[string][]Id `json:"files"`
+}
+
+// Whether entry is such a record, which stands beside the messages, so no run goes on from it.
+func harnessRefusalRecorded(entry *HarnessPiEntry) bool {
+	return entry.Type() == HarnessPiEntryCustom && entry.object.str("customType") == harnessRefusalEntry
+}
+
 // The steps of a first pass still to deliver that are called done though a file of theirs was refused and isn't there, by
 // id, and each such file. The gate is a switch of its own, so this doesn't wait for the checks of single steps.
 func (self *harnessAgent) refusedSteps() (ids []string, files []string) {

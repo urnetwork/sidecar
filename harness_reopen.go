@@ -584,7 +584,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 			// link holds nothing of the context
 			continue
 		}
-		if harnessQuestionStoppedEntry(entry) || harnessHumanInputEntry(entry) || harnessParkedEntry(entry) || entry.Type() == HarnessPiEntryCustom && entry.object.str("customType") == harnessReaderMarker {
+		if harnessQuestionStoppedEntry(entry) || harnessHumanInputEntry(entry) || harnessParkedEntry(entry) || harnessRefusalRecorded(entry) || entry.Type() == HarnessPiEntryCustom && entry.object.str("customType") == harnessReaderMarker {
 			continue
 		}
 		if harnessIsCompactionBranch(entry, func() *HarnessPiEntry {
