@@ -681,7 +681,14 @@ func (self *EnclaveLauncher) startCards(cards []*EnclaveSummary, name string) []
 	starts := []*EnclaveSummary{}
 	for _, start := range self.starts.shown() {
 		review := start.review
-		if name != "" && review.Name != name || slices.ContainsFunc(cards, func(card *EnclaveSummary) bool { return card.EnclaveId == review.EnclaveId }) {
+		if name != "" && review.Name != name {
+			continue
+		}
+		if i := slices.IndexFunc(cards, func(card *EnclaveSummary) bool { return card.EnclaveId == review.EnclaveId }); 0 <= i {
+			// saved just before the broker is asked, which has no answer for a moment
+			if card := cards[i]; card.unsaved && card.State == "unavailable" && start.state == EnclaveStartCreating {
+				card.State = start.state
+			}
 			continue
 		}
 		card := &EnclaveSummary{

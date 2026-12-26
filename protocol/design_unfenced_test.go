@@ -738,7 +738,7 @@ message EnclaveSetupStatement {
 message EnclaveEvidenceRequest { bytes nonce = 1; }
 message EnclaveEvidenceResult {
   EnclaveEvidenceAnswer answer = 1; bytes bootstrap = 2; bool mail_receiver_up = 3; bool search_up = 4;
-  bool harness_serving = 5; bool cards_taken_over = 6;
+  bool harness_serving = 5; bool cards_taken_over = 6; bool input_known = 7; bool took_tainted = 8;
 }
 // The settings sealed to P that the device that made B sends an admitted incarnation in the person's own cloud over the
 // overlay, ENCLAVE_SETTINGS (0x1408) and ENCLAVE_SETTINGS_RESULT (0x1409), storage-plan-cloud-settings-rpc's answer

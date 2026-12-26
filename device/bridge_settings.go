@@ -133,7 +133,8 @@ type BridgeSettings struct {
 	// routes such packets by the spec: an approved exit's link under exits, a reject under none.
 	EgressSpecOff bool
 	// EnclaveEgressNone holds the sender's default traffic closed for a measured enclave daemon. Each
-	// adopted state keeps its overlay routes and projects its default egress as none.
+	// adopted state keeps its overlay routes and projects its default egress as none, until the daemon
+	// puts the enclave's own mode in force (Bridge.SetEnclaveEgress).
 	EnclaveEgressNone bool
 
 	// How long a private name's answer may be cached (§12.9): 60 s, so a name a new state moves resolves anew within

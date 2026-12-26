@@ -80,7 +80,7 @@ func TestEgressAddressCheckCorpus(t *testing.T) {
 	}
 	// the classes §22.4's test row names
 	for _, class := range []string{
-		"public", "private", "unique-local", "loopback", "link-local", "metadata", "overlay", "routed", "nat64", "6to4",
+		"public", "private", "unique-local", "loopback", "link-local", "metadata", "platform", "overlay", "routed", "nat64", "6to4",
 		"teredo", "site-local", "v4-mapped", "cgnat", "exit",
 	} {
 		if !classes[class] {
