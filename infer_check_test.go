@@ -584,9 +584,10 @@ func TestCheckCatalogListsRefusedModelsUnavailable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	unavailable := map[string]string{}
+	unavailable, rules := map[string]string{}, map[string]ComputeModelRule{}
 	for _, entry := range catalog.Entries() {
 		unavailable[entry.Provider+"-"+entry.Model] = entry.Unavailable
+		rules[entry.Provider+"-"+entry.Model] = entry.refusedBy
 	}
 	for model, wantUsable := range map[string]bool{
 		"tinfoil-gpt-oss-120b":     true,
@@ -598,6 +599,17 @@ func TestCheckCatalogListsRefusedModelsUnavailable(t *testing.T) {
 	} {
 		if (unavailable[model] == "") != wantUsable {
 			t.Errorf("%s listed %q", model, unavailable[model])
+		}
+	}
+	// the rule goes with the sentence, which the pages tell apart by it: the network's floor, and no rule where one takes the
+	// model or the money is out
+	for model, want := range map[string]ComputeModelRule{
+		"tinfoil-gpt-oss-120b":   "",
+		"chutes-qwen3.8-27b-tee": ComputeModelRuleFloor,
+		"local-gemma-4-e4b":      "",
+	} {
+		if rules[model] != want {
+			t.Errorf("%s is refused by the rule %q, want %q", model, rules[model], want)
 		}
 	}
 	// a seller that places its machines where sidecar never pays for work is listed with the rule, not first at a call

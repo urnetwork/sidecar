@@ -11,6 +11,7 @@ package sidecar_test
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -215,5 +216,48 @@ func TestHarnessEventBatcherFlushesForAMoveBetweenItsReadAndItsArm(t *testing.T)
 	}
 	if !clock.Now().Equal(intervalEnd) {
 		t.Fatalf("the clock moved to %v, past the interval's end %v", clock.Now(), intervalEnd)
+	}
+}
+
+// A template's first run whose host did not answer tries again once the schedule's retry interval is over, though the
+// clock moves to that time as the wait is set. Set by the interval alone, as it once was, the wait stood a whole
+// interval past the time, and the install stayed open for nothing.
+func TestProgramTemplateNextTryIsDueForAMoveAsItsWaitIsSet(t *testing.T) {
+	run := newTemplateFirstRun(t)
+	run.host.refuse = []error{sidecar.TemplatePassingForTest()}
+	clock := &clockWaitAtRacingClock{FakeClock: run.world.records.clock}
+	interval := sidecar.DefaultProgramSettings().ScheduleReadRetryInterval
+	due := clock.Now().Add(interval)
+	clock.raceNextWaitFor(due)
+	scheduler := run.scheduler()
+	scheduler.Clock = clock
+	ctx, cancel := context.WithTimeout(t.Context(), sidecar.ScaledForTest(time.Minute))
+	defer cancel()
+	var result *sidecar.ProgramScheduleResult
+	var installErr error
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		result, installErr = sidecar.InstallTemplateForTest(ctx, scheduler, run.schedule)
+	}()
+	for {
+		pending, added := clock.WatchTimers()
+		if slices.ContainsFunc(pending, due.Add(interval).Equal) {
+			cancel()
+			<-ended
+			t.Fatal("the next try waits an interval past its time")
+		}
+		select {
+		case <-added:
+			continue
+		case <-ended:
+		}
+		break
+	}
+	if installErr != nil || result == nil || result.Outcome != sidecar.ProgramScheduleCompleted || run.host.opens != 1 {
+		t.Fatalf("the second try ended %+v %v after %d workspaces", result, installErr, run.host.opens)
+	}
+	if !clock.Now().Equal(due) {
+		t.Fatalf("the install ended at %v, not at its next try's time %v", clock.Now(), due)
 	}
 }

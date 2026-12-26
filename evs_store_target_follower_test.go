@@ -98,6 +98,26 @@ func TestCommunityStorePublicFollowerSelectsAndStopsUsingCompromisedHolder(t *te
 	requireNoCommunityStoreFollowerTarget(t, running, sidecar.ErrEvsStoreTargetUnverified, "")
 }
 
+// A device that founded its network, or took it at its first use, has no enrollment head: it still shows from the log it
+// keeps itself that it is the store's holder, though the proof that a reader asks of another holder's log refuses it.
+func TestCommunityStoreHolderWithNoEnrollmentHeadHoldsItsStore(t *testing.T) {
+	world := newConfigFollowWorld(t, 1, nil)
+	network := world.networks[0]
+	running := world.host(network, nil)
+	client := world.standing(running, network)
+	if err := running.CheckHeldStoreDesignationForTest(client.Pin()); !errors.Is(err, sidecar.ErrEvsStoreNotDesignated) {
+		t.Errorf("no store yet: %v", err)
+	}
+	publishCommunityStoreForFollower(t, network, &sidecartest.AdmissionDevice{SidecarId: running.Identity().SidecarId})
+	world.standing(running, network)
+	if err := running.CheckHeldStoreDesignationForTest(client.Pin()); err != nil {
+		t.Errorf("its own store: %v", err)
+	}
+	if _, err := running.EvsStoreDesignation(); !errors.Is(err, sidecar.ErrEvsStoreTargetProofUnavailable) {
+		t.Errorf("a reader's proof with no enrollment head: %v", err)
+	}
+}
+
 func TestCommunityStorePublicFollowerRefusesPrunedAnchorAndColdProjection(t *testing.T) {
 	world := newConfigFollowWorld(t, 1, nil)
 	network := world.networks[0]

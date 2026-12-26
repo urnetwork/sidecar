@@ -8,6 +8,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -243,6 +244,49 @@ func TestHarnessRemoteSharedManagement(t *testing.T) {
 	}
 	if host.grant != nil || len(host.owners) != 0 || host.link != nil {
 		t.Fatal("retained session authority")
+	}
+}
+
+// ENC-1. An enclave's name is its person's own word for it, so the line this
+// device logs of a lost link holds why it ended and not the name.
+func TestHarnessRemoteManagementLogsNoNameOfALostLink(t *testing.T) {
+	world := newTestSshDevices(t)
+	testHarnessManagementHost(t, world, false)
+	told := make(chan string, 1)
+	core := &Sidecar{settings: &SidecarSettings{Ssh: world.local.settings}, log: &testToldLog{Logger: NewNoopLogger(), told: func(line string) {
+		if strings.Contains(line, "dialed again") {
+			told <- line
+		}
+	}}}
+	host := &harnessManagementHost{name: "enclave:bluebird-studio", core: core, owners: map[*HarnessManagement]bool{}}
+	host.open = func(ctx context.Context, target string) (*HarnessRemoteSession, error) {
+		_, conn, _ := world.connect(t)
+		args, err := world.local.openSession(ctx, conn, world.desktop.sidecarId, Id{}, world.sign)
+		if err != nil {
+			return nil, err
+		}
+		args.targetName = target
+		return newHarnessRemoteEndpoint(ctx, args, HarnessRpcCaller, HarnessRpcModeManage)
+	}
+	view, err := host.acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer view.Close()
+	host.lock.Lock()
+	link := host.link
+	host.open = func(context.Context, string) (*HarnessRemoteSession, error) { return nil, ErrHarnessRpcRefused }
+	host.lock.Unlock()
+	link.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), ScaledForTest(10*time.Second))
+	defer cancel()
+	select {
+	case line := <-told:
+		if strings.Contains(line, "bluebird") || !strings.Contains(line, ErrHarnessRpcClosed.Error()) {
+			t.Fatalf("the log says %q", line)
+		}
+	case <-ctx.Done():
+		t.Fatal("the lost link was not logged")
 	}
 }
 

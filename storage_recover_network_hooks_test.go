@@ -76,6 +76,7 @@ func NewReseedNetworkTestDevice(t *testing.T, client *ConfigClient, sidecarId Id
 		clock: client.clock, log: NewNoopLogger(), settings: validSidecarSettings(), sidecarApi: api,
 		identity: &SidecarIdentity{NetworkId: client.State().NetworkId(), SidecarId: sidecarId, ClientId: evsTestId("client")},
 	}
+	device.Sidecar.authorities.authority = &ConfigAuthority{client: client}
 	device.Sidecar.configFollower.Store(&SidecarConfigFollower{client: client, state: NewMonitorValue(SidecarConfigFollowerStanding)})
 	return device
 }
@@ -174,4 +175,10 @@ func (self *ReseedNetworkTestDevice) serveEvs(writer http.ResponseWriter, reques
 		self.steps = append(self.steps, request.Method+" "+route)
 		writer.WriteHeader(http.StatusNotFound)
 	}
+}
+
+// The repo whose calls under ctx ask for the scope a restore grants, none where they ask for their own.
+func EvsRestoreScopeForTest(ctx context.Context) Id {
+	repoId, _ := ctx.Value(evsRestoreScopeKey{}).(Id)
+	return repoId
 }

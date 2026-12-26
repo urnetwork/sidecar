@@ -354,6 +354,47 @@ func TestStoreRemovalStandsUnderItsOwnNamingAlone(t *testing.T) {
 	}
 }
 
+// A removal that had named this device and went back to waiting, for its start did not take, goes on as an ordinary move
+// once a person names the device again. Withdrawn, as one that named nobody is, the person would see their move vanish.
+func TestStoreRemovalThatWaitsAgainGoesOnAsAMoveOnceNamedAgain(t *testing.T) {
+	across := newStorageAcrossTestNet(t)
+	net, held := across.net, across.store(across.holder)
+	asked, _ := net.log.State().StoreIndexer()
+	device := newStorageJoinTestDevice(t, net.networkId, across.next)
+	engine := newStorageMigrateDriverTestEngine(t)
+	across.designate(across.next, across.holder)
+	own, _ := net.log.State().StoreIndexer()
+	migration := newStorageRemovalTest(across.holder.sidecarId, across.next.sidecarId)
+	migration.Source, migration.Destination = held, nil
+	migration.Destinations[0].GenesisSha256 = held.GenesisSha256
+	migration.StoreProposedAt, migration.StoreProposedThrough, migration.StoreNamedAt = asked.At, asked.At, own.At
+	if err := engine.save(migration); err != nil {
+		t.Fatal(err)
+	}
+	look := func() (*SidecarMigration, *SidecarMigration) {
+		t.Helper()
+		standing, err := device.sidecar.standingStoreRemoval(engine, device.sidecar.currentIdentity(), held, net.log.State())
+		if err != nil {
+			t.Fatal(err)
+		}
+		recorded, err := engine.List()
+		if err != nil || len(recorded) != 1 || recorded[0].MigrationId != migration.MigrationId {
+			t.Fatalf("recorded are %+v, %v", recorded, err)
+		}
+		return standing, recorded[0]
+	}
+	if standing, recorded := look(); standing == nil || !recorded.removesStore() {
+		t.Fatalf("under its own naming %+v stands, recorded as %+v", standing, recorded)
+	}
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(across.next))
+	if again, _ := net.log.State().StoreIndexer(); again.At == own.At || again.SidecarId != across.next.sidecarId {
+		t.Fatalf("named again the store indexer is %+v", again)
+	}
+	if standing, recorded := look(); standing != nil || recorded.removesStore() || recorded.Reason != SidecarMigrationStoreMoved || recorded.State != SidecarMigrationPending {
+		t.Fatalf("once a person named the device again %+v stands, recorded as %+v", standing, recorded)
+	}
+}
+
 // A removal that nobody has started goes at the first half of a person's naming of a device, whichever it is: its start
 // would be refused for as long as that half stands, and asking for it again would answer the same record. A second
 // designation that stood as it was asked for takes nothing back.

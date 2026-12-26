@@ -5,6 +5,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"io"
 	"net/http"
@@ -264,11 +265,16 @@ type testEnclaveConfigKeys struct {
 	GkmClient
 	err     error
 	repoIds []Id
+	// runs as a repo is asked for, where the test sets it
+	asked func()
 }
 
 // Records the repo and refuses as the test set.
 func (self *testEnclaveConfigKeys) EnsureWritable(ctx context.Context, repoId Id) (*EvsRepoKey, error) {
 	self.repoIds = append(self.repoIds, repoId)
+	if self.asked != nil {
+		self.asked()
+	}
 	return nil, self.err
 }
 
@@ -298,5 +304,62 @@ func TestEnclaveLaunchTurnsTheConfigKeyBeforeItAdmits(t *testing.T) {
 	end()
 	if err := host.turnConfigKey(ended); !errors.Is(err, context.Canceled) {
 		t.Fatalf("an ended launch: %v", err)
+	}
+}
+
+// A provision source that has one image and answers nothing else.
+type testEnclaveImageSource struct {
+	EnclaveProvisionSource
+	image EnclaveRoomImage
+}
+
+func (self *testEnclaveImageSource) RoomImage(context.Context, EnclaveLaunchReview) (EnclaveRoomImage, error) {
+	return self.image, nil
+}
+
+// The launch's own step looks at the config key before the next incarnation has so much as an id: one that ends as it
+// looks has named and admitted nobody.
+func TestEnclaveAdmissionLooksAtTheConfigKeyFirst(t *testing.T) {
+	gate := newTestAttestGateWorld(t, false)
+	ticket := testAttestTicketAt(t, gate.batch(t, testAttestSitting, 3, false), time.Date(2026, time.December, 3, 0, 0, 0, 0, time.UTC))
+	gate.clock.Set(ticket.ticket.NotBefore.Add(time.Hour))
+	gate.keep(t, ticket)
+
+	test := newTestEnclaveLaunch(t, true)
+	net, deviceId := test.net, test.net.owner.sidecarId
+	device := newTestEnclaveDaemonSidecar(net.testConfigNet, net.owner)
+	t.Cleanup(device.InstallAuthority(&testEnclaveLogAuthority{testActAuthority: newTestActAuthority(), log: net.log}))
+	ctx, end := context.WithCancel(t.Context())
+	defer end()
+	keys := &testEnclaveConfigKeys{GkmClient: newGkmRefusingClient(), asked: end}
+	follower := device.ConfigFollower()
+	follower.args = &SidecarConfigFollowerArgs{Gkm: keys}
+	configRepoId, err := IdFromBytes(follower.Client().State().Genesis().GetConfigRepoId())
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := &EnclaveProvisioner{
+		EnclaveProvisionSource: &testEnclaveImageSource{image: EnclaveRoomImage{Version: "current", PayloadRootSha256: sha256.Sum256([]byte("a room's image")),
+			ProfileExpiresMs: net.timeMs + time.Hour.Milliseconds()}},
+		device: device, store: test.launch.store, gate: gate.gate,
+	}
+	test.launch.device, test.launch.host = device, host
+	device.compute.Store(&sidecarComputeComponents{entries: []*sidecarComputeEntry{
+		{registration: &sidecarComputeRegistration{name: enclaveClientComponentName}, component: &EnclaveClient{launch: test.launch}},
+	}})
+	memberId, _ := configRowMember(net.log.State().SidecarRow(deviceId))
+	attempt := &enclaveAttempt{
+		host: host, file: &EnclaveSettingsFile{}, state: &EnclaveProvisionState{EffectKey: enclaveWireKey(bytes.Repeat([]byte{7}, 32))},
+		review: EnclaveLaunchReview{EnclaveId: testConfigId("an enclave started again"), NetworkId: net.networkId, MemberId: memberId, DeviceId: deviceId,
+			Role: "agents", Provider: EnclaveProviderCathedral, Shape: "cpu-1", Incarnation: 2, DisclosureVersion: 2},
+	}
+	if err := attempt.current(ctx); err != nil {
+		t.Fatalf("the launch does not stand: %v", err)
+	}
+	if err := attempt.admit(ctx); !errors.Is(err, context.Canceled) || !slices.Equal(keys.repoIds, []Id{configRepoId}) {
+		t.Fatalf("the launch made %v writable, not the config repo %s, and ended with %v", keys.repoIds, configRepoId, err)
+	}
+	if attempt.target != (EnclaveLifecycleTarget{}) || attempt.state.SidecarId != nil {
+		t.Fatalf("a launch that ended at the key named an incarnation: %+v", attempt.target)
 	}
 }

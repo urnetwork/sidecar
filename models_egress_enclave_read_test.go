@@ -160,6 +160,9 @@ func TestEnclaveSponsorReaderReadsAgainWhatWasOvertaken(t *testing.T) {
 	vault := &testOvertakingVault{t: t, world: world.vault, client: world.evs}
 	world.evs.args.Transport.(*evsTestTransport).handler = vault
 	world.evs.settings.ReadStaleRetryCount = 0
+	// the store of the enclave's settings makes its own reads again; the reader's tries, which cover the Harness file too,
+	// are what stands here
+	world.core.settings.Enclave.SettingsReadAttemptCount = 1
 	data, err := MarshalEnclaveSettingsFile(world.file, world.core.settings.Enclave)
 	if err != nil {
 		t.Fatal(err)

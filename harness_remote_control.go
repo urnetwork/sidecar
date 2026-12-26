@@ -688,6 +688,10 @@ func (self *harnessRemoteControlView) call(ctx context.Context, p *HarnessRemote
 		}
 		reply.View = self.id.String()
 		reply.Agents, err = self.link.Agents(ctx)
+		if err != nil && self.reconnecting(ctx) && self.acts(ctx, p.Operation) {
+			// the link ended after the view found it up, and this only asks which agents stand
+			reply.Agents, err = self.link.Agents(ctx)
+		}
 	case "attach":
 		var args struct {
 			Session string `json:"session"`
@@ -802,8 +806,8 @@ func (self *harnessRemoteControlView) call(ctx context.Context, p *HarnessRemote
 		return nil, ErrHarnessRpcRefused
 	}
 	if err != nil {
-		if p.Operation == "watch" && self.reconnecting(ctx) {
-			// the link ended after the view found it up, and a watch does nothing on its host
+		if (p.Operation == "manage" || p.Operation == "models" || p.Operation == "watch") && self.reconnecting(ctx) {
+			// the link ended after the view found it up, and none of these does anything on its host
 			return nil, ErrHarnessRemoteReconnecting
 		}
 		return nil, self.unsent(ctx, err)
