@@ -99,6 +99,33 @@ func TestHarnessLongRunFollowsTheProgram(t *testing.T) {
 	}
 }
 
+// A follow-up counts what the run finished before it. A plan that finishes nothing more then starts no fresh session,
+// which would leave the conversation behind.
+func TestHarnessLongRunFollowUpKeepsTheCount(t *testing.T) {
+	const followUp, answer = "Work on the labels.", "The files are sorted."
+	router := newHarnessScriptedRouter(t)
+	world := newHarnessTestWorld(t, router, map[string]*HarnessToolSpec{AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan]}, nil)
+	t.Cleanup(func() { world.clock.Advance(time.Second) })
+	world.harness.programs = &testHarnessPrograms{}
+	program := NewId()
+	// no other model is here to review a program's result, which is on unless turned off
+	agent := world.agent(t, &HarnessAgentSpec{Name: "planner", Program: &program, Reviewer: &HarnessReviewer{Model: "auto"}})
+	plan := func(id, labeled string) *harnessScriptedCall {
+		return harnessToolsCall([3]string{id, AgentToolWorkPlan, `{"goal":"Sort files","done":"Each file sorted","deadline":"in an hour","first_pass":["sort","label"],"steps":[{"id":"sort","title":"Sort","state":"done"},{"id":"label","title":"Label","state":"` + labeled + `"}]}`})
+	}
+	router.script(plan("sorted", "todo"), harnessTextCall(answer), plan("labeling", "doing"), plan("labeled", "done"), harnessTextCall("The files have labels."))
+	agent.FollowUp(followUp)
+	harnessAmplifierPrompt(t, agent)
+	requests := router.made()
+	if len(requests) != 5 {
+		t.Fatalf("%d requests", len(requests))
+	}
+	data, err := json.Marshal(requests[3].Messages)
+	if err != nil || !strings.Contains(string(data), answer) || !strings.Contains(string(data), followUp) {
+		t.Fatalf("after a plan that finished nothing more, the run was asked %s, %v", data, err)
+	}
+}
+
 // A large list does not force an immediate compaction of the new context.
 // The native work graph keeps the completed rows dropped from this preview.
 func TestHarnessLongRunBoundedPreview(t *testing.T) {

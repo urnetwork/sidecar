@@ -234,3 +234,55 @@ func TestHarnessDeadlineStoppedCommandEnds(t *testing.T) {
 		t.Fatal("the stopped command's wait did not end")
 	}
 }
+
+// The times at which something the agent started, or waits for, ends by its run's clock. What ends a wait is set before
+// the wait's start is told.
+func (self *harnessAgent) testLimits() []time.Time {
+	self.deadline.lock.Lock()
+	defer self.deadline.lock.Unlock()
+	dues := []time.Time{}
+	for action := range self.deadline.actions {
+		if !action.due.IsZero() {
+			dues = append(dues, action.due)
+		}
+	}
+	return dues
+}
+
+// DUE-1. The run's deadline that passes while a stopped command ends leaves it the time it has for that, so the call
+// still gives what the command printed.
+func TestHarnessDeadlinePassesAsAStoppedCommandEnds(t *testing.T) {
+	world, value := newHarnessWorkEventWorld(t, nil)
+	agent := value.(*harnessAgent)
+	agent.startDeadline(&harnessInput{requested: world.clock.Now(), text: "in 20 minutes", origin: HarnessPersonOrigin()})
+	log := harnessCollect(t, agent)
+	process, stop, completed := newTestHarnessEnclaveProcess(100)
+	process.stdout.Write([]byte("half the build"))
+	ctx := harnessCallContext(t.Context(), agent.newLoopCall(agent.Run(), &HarnessPiToolCall{Name: harnessToolBash, Id: "build"}))
+	type answer struct {
+		outcome *harnessEnclaveProcessOutcome
+		err     error
+	}
+	result := make(chan answer, 1)
+	go func() {
+		// the command's own time ends half a minute before the run's, and its end may take a minute
+		outcome, err := process.wait(ctx, world.clock, 19*time.Minute+30*time.Second, time.Minute)
+		result <- answer{outcome: outcome, err: err}
+	}()
+	log.until(t, HarnessEventWait)
+	world.clock.Advance(19*time.Minute + 30*time.Second)
+	<-stop
+	for opened := false; !opened; {
+		events := log.until(t, HarnessEventWait)
+		wait := events[len(events)-1].Wait()
+		opened = wait.Phase == HarnessWaitPhaseStart && wait.On == "the stopped command and its streams to close"
+	}
+	if limits := agent.testLimits(); len(limits) != 0 {
+		t.Fatalf("the wait for the stopped command would end at %v", limits)
+	}
+	world.clock.Advance(45 * time.Second)
+	completed(harnessEnclaveProcessCompletion{finishedAt: world.clock.Now(), exitCode: -1, stopped: true})
+	if got := <-result; got.err != nil || got.outcome == nil || !got.outcome.timedOut || got.outcome.stdout != "half the build" {
+		t.Fatalf("the stopped command returned %+v, %v", got.outcome, got.err)
+	}
+}

@@ -172,3 +172,29 @@ func TestAttachedSessionEndKeepsOtherSessions(t *testing.T) {
 	clock.Advance(writer.agents.settings.WatchRetryWait)
 	check("after the retry", "kept")
 }
+
+// A hook that gives up during the check of its own session's policy says
+// nothing about the session, which stays open with the task that waits in it.
+func TestAttachedCheckThatEndsWithItsHookKeepsTheSession(t *testing.T) {
+	d := newTestAttachedDispatch(t)
+	if d.next(t, false) != nil {
+		t.Fatal("a busy session started its task")
+	}
+	ctx, leave := context.WithCancel(t.Context())
+	defer leave()
+	eligible := d.host.eligible
+	d.host.eligible = func(ctx context.Context, vault *attachedVault, relay *AttachedHarnessRelay) error {
+		leave()
+		return ctx.Err()
+	}
+	if route, err := d.host.Route(ctx, d.relay, "session"); route != nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("a hook that gave up was told the route %+v, %v", route, err)
+	}
+	d.host.eligible = eligible
+	if d.host.sessions["session"] != d.session {
+		t.Fatal("the session closed with its hook's check")
+	}
+	if d.next(t, true) == nil {
+		t.Fatalf("the task that waited reads %+v", d.card(t))
+	}
+}
