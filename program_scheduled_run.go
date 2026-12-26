@@ -36,6 +36,15 @@ func programScheduleSettle(ctx context.Context, step func() error) error {
 	}
 }
 
+// programScheduleSettle for what a person does with a schedule, which would end on a read of the vault that its other
+// writers overtook as well: such a read refused nothing, so it is made again (evsReadAgain).
+func (self *ProgramStanding) settle(ctx context.Context, step func() error) error {
+	_, err := evsReadAgain(ctx, self.program.ScheduleReadAttemptCount, func() (struct{}, error) {
+		return struct{}{}, programScheduleSettle(ctx, step)
+	})
+	return err
+}
+
 // Only a runner host with verified local enrollment, access to the signed
 // decision and an installed scheduled-run gate can supply these callbacks.
 // The terminal callback runs outside the writer lock. A refusal or error
