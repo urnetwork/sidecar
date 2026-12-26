@@ -73,6 +73,10 @@ func newStorageRecoverAloneTest(t *testing.T, before ...func(alone *storageRecov
 		world.SetTip(store.tip)
 		alone.tip = store.tip
 	}
+	// the world's clock gave the entries their times and moved on with each, and an export is made after the last of them
+	if behind := world.Clock().Now().Sub(store.clock.Now()); 0 < behind {
+		store.clock.Advance(behind)
+	}
 	root := t.TempDir()
 	alone.root = root
 	if _, err := store.export(t, root, 0); err != nil {
