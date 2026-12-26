@@ -300,6 +300,7 @@ barrier daemon.presence.hold.after daemon_approvals.go
 barrier daemon.presence.hold.before daemon_approvals.go
 barrier daemon.presence.prompt.after daemon_approvals.go
 barrier daemon.presence.prompt.before daemon_approvals.go
+barrier daemon_lock.opened daemon_lock_unix.go
 barrier directory.announce.after directory_repo.go
 barrier directory.announce.before directory_repo.go
 barrier directory.cancel.entry.after directory_decide.go
@@ -332,6 +333,7 @@ barrier directory.revoke.filed directory_revoke.go
 barrier directory.revoke.journaled directory_revoke.go
 barrier directory.run.after directory_run.go
 barrier directory.run.before directory_run.go
+barrier directory.run.forget.before directory_run.go
 barrier directory.sync.after directory_sync.go
 barrier directory.sync.before directory_sync.go
 barrier directory.worker.after directory_worker.go
@@ -676,6 +678,9 @@ barrier harness_work.write.after harness_work.go
 barrier harness_work.write.before harness_work.go
 barrier hold.list.after host_hold.go
 barrier hold.list.before host_hold.go
+barrier hook.note.written cli/cmd_hook.go
+barrier hook.notes.counted mcp/hook_note.go
+barrier hook.notes.read mcp/hook_note.go
 barrier human_input.look.before harness_private_counts.go
 barrier identity.agent_label.register.after identity_agent.go
 barrier identity.agent_label.register.before identity_agent.go
@@ -1144,6 +1149,7 @@ barrier session.search.member.delivery.before session_search_member.go
 barrier session_journal.work_check.after_pending session_journal.go
 barrier setup_cache.rename.after smtpproof/setup_cache.go
 barrier setup_cache.rename.before smtpproof/setup_cache.go
+barrier setup_fetch.rename.before smtpproof/setup_fetch.go
 barrier setup_keys.shape_state.after smtpproof/setup_keys.go
 barrier setup_keys.shape_state.before smtpproof/setup_keys.go
 barrier sidecar.attach.after sidecar_component.go
@@ -1194,6 +1200,12 @@ barrier smtpedge.send_log.after smtpedgeservice/send_log.go
 barrier smtpedge.send_log.before smtpedgeservice/send_log.go
 barrier socket.admission.replay.after socket_admission.go
 barrier socket.admission.replay.before socket_admission.go
+barrier socket.listen.inflight.before socket_listen.go
+barrier socket.listen.registered.before socket_listen.go
+barrier socket.listen.restate.before socket_listen.go
+barrier socket.listen.serving.before socket_listen.go
+barrier socket.platform_listen.inflight.before socket_platform_listen.go
+barrier socket.platform_listen.serving.before socket_platform_listen.go
 barrier socket.registrations.after socket_registrar.go
 barrier socket.registrations.before socket_registrar.go
 barrier socket.share.reserve.after socket_share.go

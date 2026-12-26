@@ -194,24 +194,29 @@ func TestUrStatusGitLine(t *testing.T) {
 	}
 }
 
+// Hands a call each connection only once the time ur has for reaching the daemon has run out, so a call that counts its
+// answer to that time is cut on every order. The daemon itself is reached under the test's own context.
+func lapseTestUrCallTimeout(t *testing.T, cli *urCli) {
+	dial := cli.dialDaemon
+	cli.settings.CallTimeout = time.Millisecond
+	cli.dialDaemon = func(ctx context.Context, socketPath string, hello *sidecar.DaemonHello) (*sidecar.DaemonClient, error) {
+		client, err := dial(t.Context(), socketPath, hello)
+		<-ctx.Done()
+		return client, err
+	}
+}
+
 // A clone or a push that takes longer than a call may take still ends well: only ur's connection is under CallTimeout.
 func TestUrGitOutlastsTheCallTimeout(t *testing.T) {
-	const callTimeout = 2 * time.Second
 	started := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
 		if err := daemon.RegisterMethod(&sidecar.DaemonMethod{Name: sidecar.DaemonMethodGitRun, Long: true, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
-			// it starts after the caller's own timeout did, so the answer comes when that has passed
-			select {
-			case <-time.After(callTimeout + callTimeout/2):
-				return &sidecar.DaemonGitRunResult{Stdout: "pushed\n"}, nil
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			}
+			return &sidecar.DaemonGitRunResult{Stdout: "pushed\n"}, nil
 		}}); err != nil {
 			t.Fatal(err)
 		}
 	})
 	cli, stdout, stderr := newTestUrCli(started.socketPath)
-	cli.settings.CallTimeout = callTimeout
+	lapseTestUrCallTimeout(t, cli)
 	cli.cwd = func() (string, error) { return "/work/repo", nil }
 	if code := cli.main(t.Context(), []string{"ur", "git", "push"}); code != urExitOk || stdout.String() != "pushed\n" {
 		t.Errorf("ur git push: %d, %q, %q", code, stdout.String(), stderr.String())

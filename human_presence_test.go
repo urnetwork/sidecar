@@ -190,6 +190,17 @@ func TestHumanInputDeviceUnsupported(t *testing.T) {
 	if _, err := device.Prompt(t.Context(), request); !errors.Is(err, ErrHumanInputField) || !bytes.Equal(held, make([]byte, len(held))) {
 		t.Fatal("accepted or retained reusable code")
 	}
+	// a run that read outside content takes a value once, whatever a dialog answers, and gives the same one back to a run
+	// that did not
+	request.Fields[0].Kind = "text"
+	for _, tainted := range []bool{true, false} {
+		request.Tainted, held = tainted, []byte("synthetic answer")
+		answer, err := device.Prompt(t.Context(), request)
+		if tainted && (!errors.Is(err, ErrHumanInputField) || !bytes.Equal(held, make([]byte, len(held)))) || !tainted && err != nil {
+			t.Errorf("a run that read outside content %v keeps a value for the run: %v", tainted, err)
+		}
+		answer.clear()
+	}
 	world.authority.stateLock.Lock()
 	world.authority.liveKeys = nil
 	world.authority.stateLock.Unlock()

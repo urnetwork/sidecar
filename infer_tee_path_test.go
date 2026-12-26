@@ -2545,3 +2545,30 @@ func TestTeePathRechecksAnonymousAtSend(t *testing.T) {
 		world.requireNothingSent(t, events)
 	}
 }
+
+// The broker relayed an answer and gave no charge: the usage says so, since a cost of nothing would read as a free call.
+func TestInferTeeUsageSaysItsChargeHasNotCome(t *testing.T) {
+	path := &inferTeePath{log: NewNoopLogger(), supportLog: SupportLogOrNone(nil)}
+	sealed := &InferUsage{InputTokens: 12, OutputTokens: 3, ChargeNanoUsd: 7}
+	for _, sample := range []struct {
+		charge  func() *inferTeeCharge
+		cost    uint64
+		unknown bool
+	}{
+		{charge: nil, unknown: true},
+		{charge: func() *inferTeeCharge { return nil }, unknown: true},
+		{charge: func() *inferTeeCharge { return &inferTeeCharge{} }, unknown: true},
+		{charge: func() *inferTeeCharge { return &inferTeeCharge{Usage: &InferUsage{ChargeNanoUsd: 250}} }, cost: 250},
+	} {
+		events := []*InferEvent{}
+		path.finish(&InferCall{Name: "engy-glm-5.2-high"}, &inferTeePlan{}, &inferTeeRelayedAnswer{Charge: sample.charge}, sealed, func(event *InferEvent) {
+			events = append(events, event)
+		})
+		if len(events) != 1 || events[0].Kind != InferEventUsage {
+			t.Fatalf("the call ended with %+v", events)
+		}
+		if usage := events[0].Usage; usage.InputTokens != 12 || usage.ChargeNanoUsd != sample.cost || usage.ChargeUnknown() != sample.unknown {
+			t.Errorf("the usage reads %+v, want a charge of %d, unknown %t", usage, sample.cost, sample.unknown)
+		}
+	}
+}

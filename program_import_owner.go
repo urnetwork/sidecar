@@ -120,13 +120,18 @@ func (self *programImportOwner) reviewing(ctx context.Context) error {
 	return self.readable(ctx)
 }
 
+// The person's programs as their record stands, a crossed read made again as often as an import's page is.
+func (self *programImportOwner) definitions(ctx context.Context) (*ProgramDefinitionSnapshot, error) {
+	return self.store.definitions(ctx, self.settings.ImportReadTryMaxCount)
+}
+
 // All definition reads keep the member, vault and exact enrollment fixed.
 // The journal's own lock and predecessor checks remain mandatory for edits.
 func (self *programImportOwner) DefinitionSnapshot(ctx context.Context) (*ProgramDefinitionSnapshot, error) {
 	if err := self.readable(ctx); err != nil {
 		return nil, err
 	}
-	view, err := self.store.DefinitionSnapshot(ctx)
+	view, err := self.definitions(ctx)
 	if err != nil {
 		return nil, err
 	}

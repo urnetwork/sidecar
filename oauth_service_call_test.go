@@ -1641,10 +1641,14 @@ func TestHumanInputServiceNoPresence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	calls := newTestServiceCalls(t, &testServiceCallsArgs{world: &sidecar.ServiceWorldArgsForTest{HumanInput: input}})
+	calls := newTestServiceCalls(t, &testServiceCallsArgs{world: &sidecar.ServiceWorldArgsForTest{HumanInput: input,
+		HumanRefusal: func(context.Context) error {
+			return fmt.Errorf("%w, such as Dana's laptop", sidecar.ErrHumanInputUnavailable)
+		}}})
 	defer input.EndRun(calls.world.RunId())
 	_, err = calls.call(`{"connection":"work","method":"POST","path":"/v1.0/me/notes","body":{"title":"⟦ask:password:Registry⟧"}}`)
-	if !errors.Is(err, sidecar.ErrHumanInputUnavailable) || strings.Contains(err.Error(), "declined") {
+	// and names the device that can ask, as this one's component says
+	if !errors.Is(err, sidecar.ErrHumanInputUnavailable) || strings.Contains(err.Error(), "declined") || !strings.Contains(err.Error(), "such as Dana's laptop") {
 		t.Fatalf("a device with no presence key told the agent %v", err)
 	}
 	if host.prompts != 0 || len(calls.api.taken()) != 0 {

@@ -286,6 +286,34 @@ func TestHarnessRemoteControlLinkFollowsConfig(t *testing.T) {
 	}
 }
 
+// A configuration that arrives while a host's list is read refuses that list, though it takes no host away. The host
+// that was asked for is then found under the new one.
+func TestHarnessRemoteTargetsFollowAConfigMidRead(t *testing.T) {
+	core, net := testRemoteHarnessController(t)
+	core.settings, core.networkId = DefaultSidecarSettings(), &net.networkId
+	desktop := net.admitRemoteHarnessDevice("desktop")
+	net.registerRemoteHarnessKey(desktop, "desktop ssh", bridge.KeyPurpose_KEY_PURPOSE_SSH)
+	probes := 0
+	detach, err := core.InstallRemoteHarnessHost(RemoteHarnessHost{
+		Observe: func(context.Context, RemoteHarnessTarget) (*RemoteHarnessObservation, error) {
+			probes += 1
+			if probes == 1 {
+				net.admitRemoteHarnessDevice("tablet")
+			}
+			return &RemoteHarnessObservation{Allowed: true, Answered: true}, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer detach()
+	name := "device:" + desktop.sidecarId.String()
+	_, targets, _, err := core.remoteHarnessTargets(t.Context(), name)
+	if err != nil || probes != 2 || targets[name].DeviceId != desktop.sidecarId || !targets[name].currentScope() {
+		t.Fatalf("a tablet that joined during the read left %d targets after %d probes: %v", len(targets), probes, err)
+	}
+}
+
 // Ends a link as something is written to it.
 type testRemoteControlCut struct {
 	cut func() error

@@ -5,6 +5,7 @@ package sidecar_test
 
 import (
 	"context"
+	"net/http"
 	"slices"
 	"testing"
 	"time"
@@ -27,6 +28,56 @@ func TestProgramTemplateObservationPastOtherEntries(t *testing.T) {
 // Nor does one it signs and sends while a read of the vault is under way, whichever of the run's reads that is.
 func TestProgramTemplateObservationPastEntriesSentBetween(t *testing.T) {
 	testProgramTemplateObservation(t, 0, 24)
+}
+
+// Nor does one that comes within the step that writes them, once that has read the program's newest entry: before it proves
+// the run's claim, or before it signs, whether the entry is in the vault by then or in this device's journal alone.
+func TestProgramTemplateObservationPastAnEntryWithinItsWrite(t *testing.T) {
+	for _, c := range []struct {
+		what string
+		at   int
+		sent bool
+	}{
+		{what: "an entry sent before the proof", at: 1, sent: true},
+		{what: "an entry sent before the signature", at: 2, sent: true},
+		{what: "an entry signed before the signature", at: 2},
+	} {
+		ctx := t.Context()
+		world, standing, installed := newTestInstalledTemplate(t)
+		records := world.records
+		records.clock.Advance(time.Hour)
+		moved := sidecar.MoveWithinTemplateWriteForTest(world.record, c.at, func() {
+			ref := testRecordAppend(t, world.record, testRecordNote(nil, "within the write"))
+			if !c.sent {
+				return
+			}
+			if err := world.record.Land(ctx, []*sidecar.RecordEntryRef{ref}); err != nil {
+				t.Error(err)
+			}
+			if err := world.record.Reader().Sync(ctx, records.vaultId); err != nil {
+				t.Error(err)
+			}
+		})
+		// a new binding has the writer find its streams' heads again
+		if err := world.record.PrepareDirectWrites(ctx); err != nil {
+			t.Fatal(err)
+		}
+		scheduler := &sidecar.ProgramScheduler{Standing: standing, Clock: records.clock, RunnerId: world.device.sidecarId,
+			Eligible: func(ctx context.Context, id sidecar.Id) error { return ctx.Err() },
+			Decision: func(ctx context.Context, id sidecar.Id) ([]byte, error) { return world.gate.decided[id], ctx.Err() }}
+		result, observed, err := sidecar.ObserveProgramTemplateForTest(ctx, scheduler, installed.Schedule)
+		if err != nil || result.Outcome != sidecar.ProgramScheduleCompleted || !moved() {
+			t.Errorf("%s, which came %t: the run ended %+v: %v", c.what, moved(), result, err)
+			continue
+		}
+		if err := world.record.Reader().Sync(ctx, records.vaultId); err != nil {
+			t.Fatal(err)
+		}
+		entries, _ := world.record.Reader().EntriesOfKinds(records.vaultId, 0, sidecar.RecordKindProgram)
+		if !slices.ContainsFunc(entries, func(entry *sidecar.RecordReadEntry) bool { return entry.EntryId == observed }) {
+			t.Errorf("%s: the vault's %d program entries lack what the run found", c.what, len(entries))
+		}
+	}
 }
 
 // Runs a template's one due occurrence, whose checks find something, while the device signs another entry at each of
@@ -126,6 +177,31 @@ func TestProgramTemplateMarkPastEntriesSentBetween(t *testing.T) {
 	}
 	if after := programs(); after != before+1 {
 		t.Fatalf("the mark left %d program entries after %d", after, before)
+	}
+}
+
+// A vault out of reach as a run asks whether it still stands says nothing against the run: its delivery asks again after the
+// settings' wait and goes on.
+func TestTemplateDeliveryAsksAgainWhetherItsRunStands(t *testing.T) {
+	ctx := t.Context()
+	world, standing, installed := newTestInstalledTemplate(t)
+	clock, streams := world.records.clock, world.device.tap.RecordStreams
+	clock.Advance(time.Hour)
+	scheduler := &sidecar.ProgramScheduler{Standing: standing, Clock: clock, RunnerId: world.device.sidecarId,
+		Eligible: func(ctx context.Context, id sidecar.Id) error { return ctx.Err() },
+		Decision: func(ctx context.Context, id sidecar.Id) ([]byte, error) { return world.gate.decided[id], ctx.Err() }}
+	away := &testScheduleOvertaken{RecordStreams: streams, err: &sidecar.EvsError{Status: http.StatusServiceUnavailable}, at: 1}
+	result, err := sidecar.AskProgramTemplateStandsForTest(ctx, scheduler, installed.Schedule, func() {
+		world.device.tap.RecordStreams = away
+		back := clock.Now().Add(sidecar.DefaultProgramSettings().ScheduleReadRetryInterval)
+		go func() {
+			if clock.AwaitDeadline(ctx, back) == nil {
+				clock.AdvanceTo(back)
+			}
+		}()
+	})
+	if err != nil || result.Outcome != sidecar.ProgramScheduleCompleted || away.count < 2 {
+		t.Fatalf("a vault away for one read of %d ended the run: %+v, %v", away.count, result, err)
 	}
 }
 

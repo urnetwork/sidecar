@@ -413,7 +413,10 @@ func (self *AttachedHarnessHost) takeNewSession(ctx context.Context, candidate *
 	if err == nil {
 		origin, err = vault.taskOrigin(card.opening)
 	}
-	if err != nil {
+	if errors.Is(err, errAttachedUnanswered) {
+		// its place is kept here too
+		return none()
+	} else if err != nil {
 		self.refuse(ctx, vault, row, card, err)
 		return none()
 	}
@@ -494,6 +497,10 @@ func (self *AttachedHarnessHost) startNewSession(ctx context.Context, candidate 
 	cause := errAttachedApart
 	if open.err == nil {
 		cause = self.checkTask(ctx, vault, row, card)
+	}
+	if errors.Is(cause, errAttachedUnanswered) {
+		// the run and its session wait for the next pass, as after a read that decided nothing
+		return "", false
 	}
 	if cause == nil && (row.hook.Permission != open.opening.Permission || row.hook.ReadOnly && !open.opening.ReadOnly) {
 		// the busy session was narrowed meanwhile

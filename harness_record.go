@@ -837,12 +837,12 @@ func (self *harnessRecordRun) contextModel() string {
 }
 
 // Keeps the run's first byteCount of prompts, none empty: a context entry holds no more of them (RECORD.md section 6.4),
-// and the record would refuse one with more whole, its model change with it.
-func (self *harnessRecordRun) addPrompt(prompt string, byteCount int) {
+// and the record would refuse one with more whole, its model change with it. cut is the recorder's.
+func (self *harnessRecordRun) addPrompt(prompt string, byteCount int, cut func(text string, byteCount int) string) {
 	for _, held := range self.prompts {
 		byteCount -= len(held)
 	}
-	if cut := harnessRecordCut(prompt, max(0, byteCount)); cut != "" {
+	if cut := cut(prompt, max(0, byteCount)); cut != "" {
 		self.prompts = append(self.prompts, cut)
 	}
 }
@@ -976,15 +976,35 @@ func (self *harnessRecorder) writeContextWithLock(ctx context.Context, runId Id,
 	body := &protocol.ContextBody{Stage: stage, Harness: harnessRecordHarness, HarnessVersion: self.args.Version,
 		AgentLabel: label, Model: run.contextModel()}
 	if stage == 1 && 0 < len(run.prompts) {
-		body.Title = harnessRecordCut(run.prompts[0], 120)
+		body.Title = self.cut(run.prompts[0], 120)
 	}
 	if stage == 2 {
-		// each prompt once: the run's card joins what its context entries hold, and has room for 2 KiB of it
-		body.Prompts = slices.Clone(run.prompts[run.promptsWritten:])
+		// each prompt once: the run's card joins what its context entries hold, and has room for 2 KiB of it. A prompt
+		// waits here for the run's next context entry, and the person may have redacted a value of it since
+		byteCount := DefaultRecordBodySettings().ContextPromptByteCount
+		for _, prompt := range run.prompts[run.promptsWritten:] {
+			if prompt = self.cut(self.redact(runId, harnessRecordRedactPlacePrompt, prompt), byteCount); prompt != "" {
+				body.Prompts = append(body.Prompts, prompt)
+				byteCount -= len(prompt)
+			}
+		}
 	}
 	if self.append(ctx, runId, run, &RecordDraft{Kind: RecordKindContext, Body: body}) && stage == 2 {
 		run.promptsWritten = len(run.prompts)
 	}
+}
+
+// text, redacted already, cut to at most byteCount bytes, before a value that would stand there in part.
+func (self *harnessRecorder) cut(text string, byteCount int) string {
+	cut := harnessRecordCut(text, byteCount)
+	if len(cut) == len(text) || self.args.Redactor == nil {
+		return cut
+	}
+	redactor, err := self.args.Redactor()
+	if err != nil || redactor == nil {
+		return ""
+	}
+	return cut[:redactor.WholeEnd([]byte(text), len(cut))]
 }
 
 // text cut to at most byteCount bytes, on a rune boundary.
@@ -1024,7 +1044,7 @@ func (self *harnessRecorder) journaled(ctx context.Context, node *HarnessJournal
 	message := node.Entry.Message()
 	switch message.Role() {
 	case HarnessPiRoleUser:
-		run.addPrompt(self.redact(node.RunId, harnessRecordRedactPlacePrompt, message.Text()), DefaultRecordBodySettings().ContextPromptByteCount)
+		run.addPrompt(self.redact(node.RunId, harnessRecordRedactPlacePrompt, message.Text()), DefaultRecordBodySettings().ContextPromptByteCount, self.cut)
 		if !run.started {
 			run.started = true
 			self.writeContextWithLock(ctx, node.RunId, run, 1)

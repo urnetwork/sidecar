@@ -291,7 +291,7 @@ func TestOpenSocketDirectoryRefused(t *testing.T) {
 	if err := os.Chmod(directory, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := listenDaemon(filepath.Join(directory, "d.sock")); err == nil {
+	if _, err := listenDaemon(filepath.Join(directory, "d.sock"), DefaultSidecarSettings().LocalSettings); err == nil {
 		t.Fatal("a daemon listened in a directory open to others")
 	}
 }

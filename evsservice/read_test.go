@@ -38,6 +38,8 @@ type readTestReply struct {
 	paths      []*protocol.EvsReadPathReply
 	objects    []*protocol.EvsReadObject
 	ended      bool
+	// beside the head
+	takesWritesMs uint64
 }
 
 // POST .../read, its frames decoded; a status other than 200 fails the test.
@@ -65,7 +67,7 @@ func decodeReadFrames(t *testing.T, body []byte) *readTestReply {
 			t.Fatalf("frames: %v", err)
 		}
 		if frame.GetHead() != nil {
-			reply.head = frame.GetHead()
+			reply.head, reply.takesWritesMs = frame.GetHead(), frame.GetTakesWritesMs()
 		}
 		if frame.GetStatement() != nil {
 			reply.statements = append(reply.statements, frame.GetStatement())

@@ -14,6 +14,8 @@ import (
 	"testing"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/sidecartest"
 	"github.com/urnetwork/sidecar/sidecartest/evsgit"
 )
 
@@ -24,6 +26,13 @@ func newRepoIndexWorld(t *testing.T, desktop bool) (*evsgit.World, *evsgit.Devic
 	settings := gitTestWorldSettings(t)
 	settings.Format2 = true
 	world := evsgit.NewWorld(t, settings)
+	writer, index, push := newRepoIndexOf(t, world, desktop)
+	return world, writer, index, push
+}
+
+// newRepoIndexWorld's device, index host and pushes, in a world of the test's own.
+func newRepoIndexOf(t *testing.T, world *evsgit.World, desktop bool) (*evsgit.Device, *sidecar.RepoIndexForTest, func(files map[string]*string)) {
+	t.Helper()
 	writer, bundled := world.Device("writer", nil), world.Device("bundled", nil)
 	dir := writer.Clone()
 	readme := "# Handbook\n"
@@ -33,7 +42,7 @@ func newRepoIndexWorld(t *testing.T, desktop bool) (*evsgit.World, *evsgit.Devic
 	}
 	index := sidecar.NewRepoIndexForTest(t, bundled.Client, bundled.SidecarId, world.RepoId(), desktop)
 	repository, _, _, _ := gitWorldClone(t, world, bundled, "main", "")
-	return world, writer, index, func(files map[string]*string) {
+	return writer, index, func(files map[string]*string) {
 		t.Helper()
 		gitTestCommit(t, repository, "main", "Edit", "bundled", bundled.Email(), files)
 		if _, err := repository.Push(t.Context(), &sidecar.GitPushArgs{}); err != nil {
@@ -97,6 +106,51 @@ func TestRepoIndexCarriesAGitMove(t *testing.T) {
 	names, _ = repoIndexNames(t, writer, world.RepoId(), true)
 	if moved := names["docs/tasting.md"]; moved == nil || moved.FileId != made.FileId || names["docs/guide.md"] != nil {
 		t.Errorf("after a move of an indexed name: %+v", moved)
+	}
+}
+
+// FILE-5. A tap on a mention of a file that a git push moved, before the index took the push in, says that the newest
+// changes are being indexed: the push took the file's name away and made another, which may be its own. A name that went
+// in a push that made none is a file that was deleted, and once the index holds the move the card shows the file there.
+func TestFileMentionWaitsForAMoveToBeIndexed(t *testing.T) {
+	device := sidecar.NewFileMentionDeviceForTest(t)
+	settings := gitTestWorldSettings(t)
+	settings.Format2 = true
+	world := evsgit.NewMemberRepoWorld(t, settings, device.NetworkId, device.MemberId, device.RepoId)
+	writer, index, push := newRepoIndexOf(t, world, false)
+	reader := world.MemberDevice("reader", &evsgit.DeviceSettings{NoLocalTier: true}, device.ClientId,
+		&sidecartest.FakeGkmSigner{SidecarId: device.SidecarId, PrivateKey: device.PrivateKey})
+	device.Attach(reader.Client)
+	moved, gone := "# Tasting guide\n\nPour the darker roast second.\n", "Rinse between cups.\n"
+	push(map[string]*string{"docs/a.md": &moved, "docs/gone.md": &gone})
+	if err := index.Companion(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	names, found := repoIndexNames(t, writer, world.RepoId(), true)
+	link := func(path string) *protocol.FileLink {
+		t.Helper()
+		if names[path] == nil {
+			t.Fatalf("no file %s", path)
+		}
+		return &protocol.FileLink{Kind: 1, Who: 1, Where: 1, RepoId: device.RepoId.Bytes(), RefId: found.RefId.Bytes(),
+			FileId: names[path].FileId.Bytes(), Written: path, Path: path}
+	}
+	movedLink, goneLink := link("docs/a.md"), link("docs/gone.md")
+
+	push(map[string]*string{"docs/gone.md": nil})
+	if card, err := device.Card(t, goneLink); err != nil || card.DeletedSeconds == 0 {
+		t.Fatalf("a file a push removed: %+v, %v", card, err)
+	}
+	push(map[string]*string{"docs/a.md": nil, "docs/guide.md": &moved})
+	if card, err := device.Card(t, movedLink); card != nil || !errors.Is(err, sidecar.ErrFileNamesIndexing) {
+		t.Fatalf("a file whose move is not indexed yet: %+v, %v", card, err)
+	}
+	if err := index.Companion(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	card, err := device.Card(t, movedLink)
+	if err != nil || card.DeletedSeconds != 0 || !strings.HasSuffix(card.Path, "/docs/guide.md") {
+		t.Fatalf("a file whose move is indexed: %+v, %v", card, err)
 	}
 }
 
@@ -425,5 +479,16 @@ func TestRepoIndexKeepsAGitPushsDocumentsForLocalSearches(t *testing.T) {
 	// the first push came before both of these
 	if held := local(t, sidecar.EvsMainRefName, 3, "pour.md", "old.md"); held != nil {
 		t.Fatalf("past version 3: %v", held)
+	}
+}
+
+// The host that a Sidecar binds to its own client hands each push it commits to that Sidecar's searches.
+func TestASidecarsSearchesHoldTheGitPushesItMakes(t *testing.T) {
+	_, _, index, push := newRepoIndexWorld(t, false)
+	local := index.KeepLocalOfASidecar(t)
+	text := "Pour the darker roast second.\n"
+	push(map[string]*string{"pour.md": &text})
+	if held := local(t, sidecar.EvsMainRefName, 0, "README.md", "pour.md"); !slices.Equal(held, []string{"pour.md"}) {
+		t.Fatalf("the Sidecar's searches hold %v of its own push", held)
 	}
 }

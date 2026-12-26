@@ -576,6 +576,44 @@ func TestHarnessDrivenQueueOutlivesATurn(t *testing.T) {
 	}
 }
 
+// A message that the record could not take was not sent to the harness, so it waits at the queue's head again and goes
+// with the person's next prompt.
+func TestHarnessDrivenUnrecordedMessageWaits(t *testing.T) {
+	world := newHarnessDrivenTestWorld(t, HarnessDrivenClaude, func(message string) []*HarnessDrivenStepForTest {
+		if message == "first" {
+			return []*HarnessDrivenStepForTest{{Calls: []*HarnessDrivenCallForTest{harnessDrivenTestCommand(t, HarnessDrivenClaude, "ls")}}}
+		}
+		return []*HarnessDrivenStepForTest{{Say: "Heard: " + message}}
+	})
+	agent := world.driven.agent
+	world.say(t, "first")
+	_, card := world.card(t)
+	agent.Steer("second")
+	agent.Steer("third")
+	gate := func(gate func(node *HarnessJournalNode) error) {
+		world.journal.stateLock.Lock()
+		defer world.journal.stateLock.Unlock()
+		world.journal.gate = gate
+	}
+	gate(func(node *HarnessJournalNode) error {
+		if message := node.Entry.Message(); message != nil && strings.Contains(message.Text(), "second") {
+			return errors.New("the record took no message")
+		}
+		return nil
+	})
+	world.answer(t, card, "Allow once")
+	world.settled(t, HarnessStopError)
+	if steering, _ := agent.queues(); !slices.Equal(steering, []string{"second", "third"}) {
+		t.Fatalf("after the record refused a message %q wait", steering)
+	}
+	gate(nil)
+	world.say(t, "fourth")
+	world.settled(t, HarnessStopEnded)
+	if got := world.program.Messages(); !slices.Equal(got, []string{"first", "fourth", "second", "third"}) {
+		t.Errorf("the harness was sent %q", got)
+	}
+}
+
 // A turn Codex starts by itself is stopped, shows nothing, and is not taken for the turn of the person's next message.
 func TestHarnessDrivenStopsATurnNobodyStarted(t *testing.T) {
 	world := &harnessDrivenTestWorld{harnessTestWorld: newHarnessTestWorld(t, nil, nil, nil), program: NewHarnessDrivenProgramForTest(&HarnessDrivenProgramArgsForTest{Name: HarnessDrivenCodex, Own: true,
@@ -585,6 +623,8 @@ func TestHarnessDrivenStopsATurnNobodyStarted(t *testing.T) {
 	world.start(t)
 	world.say(t, "one")
 	world.settled(t, HarnessStopEnded)
+	// the stand-in answers no turn/start while its own turn is under way, so one sent before the stop would wait for good
+	awaitTestState(t, "the stop of its own turn", func() bool { return 0 < world.program.Stops() })
 	world.say(t, "two")
 	world.settled(t, HarnessStopEnded)
 	if stops := world.program.Stops(); stops != 1 {
@@ -857,6 +897,68 @@ func TestHarnessDrivenRefusedBeforeItsProcessStands(t *testing.T) {
 			Check: func(ctx context.Context) error { return nil }})
 		if !errors.Is(err, ErrHarnessDrivenRefused) {
 			t.Errorf("%s: the start answers %v", name, err)
+		}
+	}
+}
+
+// A container whose program asks something before Exec has answered the process, then reads its input for the answer.
+type harnessDrivenAskingContainer struct {
+	line string
+	id   string
+	// Whether the input was free for an answer while no process stood.
+	early    bool
+	answered chan bool
+}
+
+// Runs a process that ends once it read its answer, or as its input ends.
+func (self *harnessDrivenAskingContainer) Exec(ctx context.Context, spec *EnclaveContainerExec) (EnclaveContainerProcess, error) {
+	life, cancel := context.WithCancel(ctx)
+	process := &harnessDrivenTestProcess{cancel: cancel, done: make(chan struct{})}
+	if _, err := spec.Stdout.Write([]byte(self.line + "\n")); err != nil {
+		cancel()
+		return nil, err
+	}
+	if lock := &spec.Stdout.(*harnessDrivenLines).driven.inputLock; lock.TryLock() {
+		self.early = true
+		lock.Unlock()
+	}
+	input := spec.Stdin.(*os.File)
+	context.AfterFunc(life, func() { input.Close() })
+	go func() {
+		defer close(process.done)
+		defer cancel()
+		lines := bufio.NewReader(input)
+		for {
+			line, err := lines.ReadString('\n')
+			if answered := strings.Contains(line, self.id); answered || err != nil {
+				self.answered <- answered
+				return
+			}
+		}
+	}()
+	return process, nil
+}
+
+// What a harness asks as it starts is answered once its process stands and its input can take the answer.
+func TestHarnessDrivenAnswersWhatItAskedBeforeItsProcessStood(t *testing.T) {
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	for _, c := range []struct {
+		name string
+		line string
+		id   string
+	}{
+		{name: HarnessDrivenClaude, line: `{"type":"control_request","request_id":"asked-early","request":{"subtype":"hook_callback"}}`, id: `"asked-early"`},
+		{name: HarnessDrivenCodex, line: `{"id":986543,"method":"example/unknown","params":{}}`, id: "986543"},
+	} {
+		container := &harnessDrivenAskingContainer{line: c.line, id: c.id, answered: make(chan bool, 1)}
+		// it ends with its answer, before it opens
+		if _, err := world.harness.StartDriven(t.Context(), &HarnessDrivenStart{Name: "stackpack", Harness: c.name, Model: harnessTestModel,
+			Container: container, User: "agent", Home: "/home/agent", Workspace: "/work",
+			Check: func(ctx context.Context) error { return nil }}); err == nil {
+			t.Errorf("%s: a harness that ended was started", c.name)
+		}
+		if answered := <-container.answered; !answered || container.early {
+			t.Errorf("%s: what it asked was answered %t, its input free before it stood %t", c.name, answered, container.early)
 		}
 	}
 }

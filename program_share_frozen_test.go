@@ -7,8 +7,10 @@ package sidecar
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
 )
 
 // A share renders its frozen file twice, at review for the card's SHA-256 and at the effect for the vault, so a review
@@ -107,18 +109,55 @@ func TestShareFrozenFileStandsUnderALaterHead(t *testing.T) {
 	}
 }
 
-// The read behind a review captures the person's scope across the device's own keychain write.
+// The read behind a review waits for the device's own keychain write and captures the person's scope past it: while the
+// write is held the read neither ends nor refuses.
 func TestProgramExportCapturesPastAKeychainWrite(t *testing.T) {
-	fixture := newTestProgramExport(t, true, nil)
-	gate := fixture.scope.keychain.persistLock
-	gate.Lock()
-	captured := make(chan error, 1)
-	go func() {
-		_, err := fixture.host.captureSettledMemberTeamScope(t.Context(), fixture.scope.state.Sidecar(fixture.scope.owner.identity.SidecarId).MemberId)
-		captured <- err
-	}()
-	gate.Unlock()
-	if err := <-captured; err != nil {
-		t.Fatalf("a keychain write that ended refused the capture: %v", err)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		fixture := newTestProgramExport(t, true, nil)
+		networkId, identity := fixture.net.networkId, fixture.host.currentIdentity()
+		vaultId := testConfigId("export review vault")
+		auth := &testRecordVaultAuth{
+			fuzzRecordAuth: &fuzzRecordAuth{writerId: identity.SidecarId, logId: vaultId, publicKey: identity.IdentityPublicKey}, memberId: fixture.net.ownerMemberId,
+		}
+		fixture.host.records = sidecarRecords{networkId: &networkId, record: &SidecarRecord{
+			writer: &recordWriter{
+				sidecarId: identity.SidecarId, identityPublicKey: identity.IdentityPublicKey, authFunc: func() RecordAuthView { return auth },
+			},
+			reader: &RecordReader{
+				logs: map[Id]*recordReadLog{vaultId: {logId: vaultId, searchRevision: 1, complete: true}}, auth: func() RecordAuthView { return RecordAuthUnavailable{} },
+			},
+		}}
+		for _, row := range []struct {
+			name string
+			read func(ctx context.Context) error
+			want error
+		}{
+			{name: "the capture", read: func(ctx context.Context) error {
+				_, err := fixture.host.captureSettledMemberTeamScope(ctx, fixture.net.ownerMemberId)
+				return err
+			}},
+			// past the capture the read asks for the vault, which the reader here may not read
+			{name: "the export's read", want: ErrRecordNotReader, read: func(ctx context.Context) error {
+				_, err := fixture.host.programExportRead(ctx, testConfigId("no definition"))
+				return err
+			}},
+		} {
+			gate := fixture.scope.keychain.persistLock
+			gate.Lock()
+			ended := make(chan error, 1)
+			go func() { ended <- row.read(t.Context()) }()
+			synctest.Wait()
+			select {
+			case err := <-ended:
+				gate.Unlock()
+				t.Errorf("%s did not wait for a keychain write: %v", row.name, err)
+				continue
+			default:
+			}
+			gate.Unlock()
+			if err := <-ended; !errors.Is(err, row.want) {
+				t.Errorf("a keychain write that ended had %s answer %v", row.name, err)
+			}
+		}
+	})
 }

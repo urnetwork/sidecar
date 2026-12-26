@@ -78,6 +78,8 @@ func (self *testTemplateCheckGuest) Fix(ctx context.Context, request ProgramTemp
 		tree["API"] = "bad"
 	case "git":
 		tree["repo/.GiT/config"] = "bad"
+	case "long":
+		tree["api/names.go"] = strings.Repeat("name\n", DefaultProgramTemplateDeliverySettings().LineMaxCount+1)
 	}
 	return tree, err
 }
@@ -93,7 +95,7 @@ func (self *testTemplateCheckGuest) Retain(ctx context.Context, target ProgramTe
 // Verify every artifact before a check, use the original controls for
 // retries, and require the private result's direct successor after writes.
 func TestProgramTemplateEnrolledChecks(t *testing.T) {
-	for _, mode := range []string{"clean", "empty", "retry", "stale", "cell", "other version", "rollback", "observation", "after observation", "tampered", "broken", "suppression", "policy", "deleted", "revoke", "escape", "alias", "prefix", "git"} {
+	for _, mode := range []string{"clean", "empty", "retry", "long", "stale", "cell", "other version", "rollback", "observation", "after observation", "tampered", "broken", "suppression", "policy", "deleted", "revoke", "escape", "alias", "prefix", "git"} {
 		testProgramTemplateEnrolledChecks(t, mode)
 	}
 }
@@ -104,6 +106,11 @@ func testProgramTemplateEnrolledChecks(t *testing.T, mode string) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	run, tools := testTemplateRepair(mode)
+	if mode == "long" {
+		// more lines than the default lets a pull request have
+		run.settings.TemplateDelivery = DefaultProgramTemplateDeliverySettings()
+		run.settings.TemplateDelivery.LineMaxCount *= 2
+	}
 	for i := range run.checks {
 		run.checks[i].Language = "Go"
 	}
@@ -168,7 +175,7 @@ func testProgramTemplateEnrolledChecks(t *testing.T, mode string) {
 		t.Fatal(mode, "did not close exactly once")
 	}
 	switch mode {
-	case "clean", "retry", "empty":
+	case "clean", "retry", "empty", "long":
 		if err != nil || guest.receipt == nil || guest.receipt.ObservedEntryId != committed {
 			t.Fatal(mode, "missing verified review", err)
 		}

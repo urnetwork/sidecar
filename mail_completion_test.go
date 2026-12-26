@@ -709,12 +709,24 @@ func TestMailCompletionNativeState(t *testing.T) {
 	if again, err := client.localCompletionGate(t.Context(), owner, engine); err != nil || again != active {
 		t.Fatal("did not reuse the same inbox", err)
 	}
-	// an approved recipient is checked under the same state, unless a host's own gate stands
-	if state, err := owner.mailSpendState(); err != nil || state == nil {
+	// an approved recipient is checked under the same state, as the device binds it, unless a host's own gate stands
+	bound, err := NewMailClient(&MailClientArgs{NetworkId: net.networkId, SidecarId: device, Store: newTestMemoryStore()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(bound.Close)
+	bound.sidecar = owner
+	bound.bindFromSidecar(t.Context(), nil)
+	spendState := func() (SpendState, error) {
+		bound.stateLock.Lock()
+		defer bound.stateLock.Unlock()
+		return bound.binding.SpendState()
+	}
+	if state, err := spendState(); err != nil || state == nil {
 		t.Fatal("an app with no installed gate reads no state for its approved recipients", err)
 	}
 	remove := owner.InstallGate(&testRecordingGate{})
-	if _, err := owner.mailSpendState(); !errors.Is(err, ErrApprovalNoState) {
+	if _, err := spendState(); !errors.Is(err, ErrApprovalNoState) {
 		t.Fatal("an installed gate that is no approval gate did not keep the check", err)
 	}
 	remove()
@@ -726,7 +738,7 @@ func TestMailCompletionNativeState(t *testing.T) {
 	}
 	config.startFork.Store(&ConfigForkError{N: net.n})
 	reject("forked client")
-	if _, err := owner.mailSpendState(); !errors.Is(err, ErrApprovalNoState) {
+	if _, err := spendState(); !errors.Is(err, ErrApprovalNoState) {
 		t.Fatal("a forked client gave a state for approved recipients", err)
 	}
 	config.startFork.Store(nil)
@@ -751,7 +763,7 @@ func TestMailCompletionNativeState(t *testing.T) {
 	if next.current(engine) || !owner.mailGateAbsent() {
 		t.Fatal("closed follower supplied approval state")
 	}
-	if _, err := owner.mailSpendState(); !errors.Is(err, ErrApprovalNoState) {
+	if _, err := spendState(); !errors.Is(err, ErrApprovalNoState) {
 		t.Fatal("a closed follower gave a state for approved recipients", err)
 	}
 }

@@ -279,6 +279,55 @@ func TestDoctorNarrowsModesOnly(t *testing.T) {
 	}
 }
 
+// A path may hold a credential's text. Doctor covers it where it names the problem, and again where it says how each fix
+// went, one that worked and one that did not.
+func TestDoctorCoversACredentialInEachFixItTells(t *testing.T) {
+	doctor, output, _ := testUrDoctor(t)
+	key := newTestUrcliAuthKey(t)
+	_, invite, _ := newTestUrTeamInvite(t)
+	narrowed, gone := filepath.Join(doctor.state, "net", key), filepath.Join(doctor.state, "net", invite)
+	for _, path := range []string{narrowed, gone} {
+		testInstallFile(t, path, "private", 0644)
+	}
+	checks := []urDoctorCheck{
+		{name: "state", read: doctor.permissions},
+		// the second file goes once its fix is planned, so that one fails
+		{name: "gone", read: func(context.Context) []urDoctorFinding {
+			if err := os.Remove(gone); err != nil {
+				t.Error(err)
+			}
+			return nil
+		}},
+	}
+	if err := doctor.report(t.Context(), checks, false, true); err == nil {
+		t.Fatal("a fix that failed is no pass")
+	}
+	for _, test := range []struct {
+		mark       string
+		credential string
+		path       string
+	}{
+		{mark: "  ✗ ", credential: key, path: strings.Replace(narrowed, key, "ur-authkey-[redacted]", 1)},
+		{mark: "  ✗ ", credential: invite, path: strings.Replace(gone, invite, "ur-invite-[redacted]", 1)},
+		{mark: "  ✓ Fixed ", credential: key, path: strings.Replace(narrowed, key, "ur-authkey-[redacted]", 1)},
+		{mark: ". Fix failed. open ", credential: invite, path: strings.Replace(gone, invite, "ur-invite-[redacted]", 1)},
+	} {
+		told := false
+		for line := range strings.Lines(output.String()) {
+			if !strings.Contains(line, test.mark) {
+				continue
+			}
+			told = told || strings.Contains(line, test.mark+test.path)
+			if strings.Contains(line, test.credential) {
+				t.Errorf("a line with %q holds the credential: %s", test.mark, line)
+			}
+		}
+		if !told {
+			t.Errorf("no line tells %q of %s\n%s", test.mark, test.path, output)
+		}
+	}
+}
+
 // A stale launcher, missing manifest and stopped unit are all presented before an action. A changed file blocks the repair.
 func TestDoctorServiceTemplates(t *testing.T) {
 	doctor, output, calls := testUrDoctor(t)

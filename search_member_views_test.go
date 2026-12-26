@@ -18,6 +18,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // A state that names one log, the team directory, and answers nothing else.
@@ -612,6 +613,58 @@ func TestMemberRequesterJudgesARemoteHitOnceASyncEnds(t *testing.T) {
 		hit := SearchHit{Repo: repo, Ref: ref, Signer: writer, Version: 1, Time: now, Path: path, DocKind: int(IndexDocRecord)}
 		if accept := testSyncWaitAnswer(t, judged); accept == nil || !accept(hit) {
 			t.Fatal("the hit was refused once the sync ended")
+		}
+	}
+}
+
+// The scan of a repo that keeps no index is given that text with the names: a word only a file's text holds finds it.
+func TestMemberSearchScansTheTextOfTheFilesItRead(t *testing.T) {
+	net := newTestConfigNet(t)
+	keys, generations := gkmTestLadder(t, newGkmTestSigner("a repo without an index"))
+	repo, ref := keys[0].RepoId(), evsTestId("main")
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{Header: net.header(), RepoId: repo.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL})
+	source, _ := newTestMemberReposOf(t, net, net.owner, testConfigId("directory repo"))
+	running := source.host.running
+	held, err := (&gkmHeldGeneration{generation: generations[0], key: keys[0]}).encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := running.instance.secrets(net.networkId, gkmUpkeepSecretsNamespace).Put(gkmGenerationRecordName(repo, 1), held); err != nil {
+		t.Fatal(err)
+	}
+	source.evs.pins = NewEvsPinStore(newEvsTestStore(t), DefaultEvsSettings())
+	source.evs.searchTexts = newEvsSearchTexts(running.clock)
+	if _, _, err := source.evs.pins.Pin(repo, ref); err != nil {
+		t.Fatal(err)
+	}
+	pin := &EvsPin{RepoId: repo, RefId: ref, Version: 4, Chain: [32]byte{4}}
+	read := &EvsReadRecord{RepoId: repo, RefId: ref, Path: "src/dock.go", search: &evsSearchObservation{
+		Version: 2, Head: pin.Version, Chain: pin.Chain, Signer: net.owner.sidecarId, TimeMs: 1000,
+	}}
+	source.evs.pins.repoIdRepos[repo] = &evsRepoState{
+		refIdPins: map[Id]*EvsPin{ref: pin}, reads: map[evsReadKey]*EvsReadRecord{{refId: ref, path: read.Path}: read},
+	}
+	source.evs.searchTexts.put(evsSearchTextKey{repoId: repo, refId: ref, path: read.Path, version: 2},
+		[]byte("package dock\n\nfunc Harbormaster() {}\n"), source.evs.searchTexts.begin(), 1<<20, time.Hour)
+
+	view, err := source.scan(t.Context(), repo, ref)
+	if err != nil || view == nil {
+		t.Fatalf("the repo's scan: %+v, %v", view, err)
+	}
+	for _, words := range []string{"harbormaster", "dock"} {
+		query, err := ParseSearchQuery(words)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := searchNoIndexScan(t.Context(), &searchScanArgs{
+			query: query, normalizer: testSearchNormalizer(t), settings: DefaultSearchResultSettings(), source: view.Source, repoId: repo,
+			registry: searchRegistryOf(protocol.RepoKind_REPO_KIND_GENERAL),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if found := testHitLocators(result.hits); !slices.Equal(found, []string{read.Path}) {
+			t.Errorf("the scan for %s finds %q", words, found)
 		}
 	}
 }

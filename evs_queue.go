@@ -1649,6 +1649,10 @@ func (self *evsQueue) oldestWithLock(source *evsCacheStoreRef) (*evsQueueRecord,
 		return nil, nil
 	}
 	if source != nil && self.pendingBySource[source.GenesisSha256] == 0 {
+		if self.waitingCount.Load() == self.keptCount.Load() && len(self.foreground) == 0 {
+			// what is left was set aside by imports and goes to no store in use, so the loop has nothing to try again
+			return nil, nil
+		}
 		return nil, errEvsQueueStoreChanged
 	}
 	store, err := self.store()

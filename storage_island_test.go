@@ -12,6 +12,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -437,4 +438,70 @@ func TestConfigFollowerWaitsForRoomToNoteItsOwnStoresGenesis(t *testing.T) {
 			t.Fatalf("the store's Genesis is not noted: %+v", inUse)
 		}
 	})
+}
+
+// A full member page's first use asks the tier first too, and then waits for its own browser's island: its network's
+// Genesis at api is not its to make, nor to look for before it knows where the network keeps its store.
+func TestIslandFirstUseOfAPageAsksTheTierFirst(t *testing.T) {
+	instance, _, _ := enrolledInstance(t)
+	thisId := NewId()
+	device := newTestStorageSidecar(t, instance, thisId)
+	device.setIdentity(nil, &SidecarIdentity{NetworkId: testNetworkId, SidecarId: thisId})
+	api := &scriptedApiTransport{answer: func(request *http.Request, _ []byte) (*http.Response, error) {
+		if request.URL.Path != "/sidecar/limits" {
+			return syntheticResponse(request, http.StatusServiceUnavailable, "{}", nil), nil
+		}
+		return syntheticResponse(request, http.StatusOK, `{"tier": "free", "limits": {}}`, nil), nil
+	}}
+	device.sidecarApi = newTestSidecarApi(t, api)
+	follower := &SidecarConfigFollower{ctx: t.Context(), sidecar: device, settings: DefaultSidecarConfigFollowerSettings(),
+		log: NewNoopLogger(), args: &SidecarConfigFollowerArgs{BootstrapOwnIsland: true}}
+	if err := follower.trustFirstUse(testNetworkId); !errors.Is(err, ErrStorageStoreUnreachable) {
+		t.Fatalf("a page's first use before its island opened: %v", err)
+	}
+	if request, _ := api.onlyRequest(t); request.URL.Path != "/sidecar/limits" {
+		t.Fatalf("api was asked %s %s", request.Method, request.URL.Path)
+	}
+}
+
+// An empty log of its own.
+type testIslandEmptyLog struct {
+	ConfigLogClient
+}
+
+func (self testIslandEmptyLog) ReadConfigProjection(ctx context.Context, after uint64) (*ConfigProjection, error) {
+	return &ConfigProjection{}, nil
+}
+
+// On its own browser's empty island the page's first use begins that island's Genesis, whose draft it keeps before
+// anything is signed, and a host that makes none asks again.
+func TestIslandFirstUseOfAPageBeginsItsGenesis(t *testing.T) {
+	for _, page := range []bool{false, true} {
+		instance, _, _ := enrolledInstance(t)
+		thisId := NewId()
+		device := newTestStorageSidecar(t, instance, thisId)
+		device.setIdentity(nil, &SidecarIdentity{NetworkId: testNetworkId, SidecarId: thisId})
+		previous := storageIslandStoreHandle
+		storageIslandStoreHandle = func(sidecar *Sidecar, ref StorageStoreRef) *StorageStoreHandle {
+			if sidecar != device {
+				return unreachableStoreHandle(ref, nil)
+			}
+			return &StorageStoreHandle{ref: ref.clone(), log: StorageEndpoint{PeerAuthenticated: true}, logClient: testIslandEmptyLog{}}
+		}
+		t.Cleanup(func() { storageIslandStoreHandle = previous })
+		device.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+		device.sidecarApi = newTestSidecarApi(t, answerWith(http.StatusServiceUnavailable, "{}"))
+		device.sidecarApi.SetByJwt(testClientJwt(fmt.Sprintf(`{"user_id":%q}`, NewId())))
+		follower := &SidecarConfigFollower{ctx: t.Context(), sidecar: device, settings: DefaultSidecarConfigFollowerSettings(), clock: device.clock,
+			log: NewNoopLogger(), args: &SidecarConfigFollowerArgs{BootstrapOwnIsland: page}}
+		// no key client is open here, which is as far as a Genesis gets
+		err := follower.trustFirstUse(testNetworkId)
+		if errors.Is(err, ErrGkmUnavailable) != page || err == nil {
+			t.Fatalf("page %t: %v", page, err)
+		}
+		secrets := instance.secrets(testNetworkId, sidecarCoreSecretsNamespace)
+		if _, err := secrets.Get(sidecarFirstConfigDraftName); page && err != nil || !page && !errors.Is(err, ErrSidecarStoreAbsent) {
+			t.Fatalf("page %t: the Genesis's draft: %v", page, err)
+		}
+	}
 }

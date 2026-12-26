@@ -116,3 +116,52 @@ func TestSessionSearchFilesRequirePolicy(t *testing.T) {
 		t.Fatal("another agent inherited the path")
 	}
 }
+
+// The search itself hands a run's calls to that match: a run whose text never says a file's name is found by the file its
+// call wrote, and its row names the file. With no file policy of the person's the calls are left alone.
+func TestSessionSearchFindsARunByTheFileItsCallWrote(t *testing.T) {
+	storage, log := testSessionHoldStorage()
+	storage.settings = DefaultSessionSettings()
+	storage.record.writer.clock = clockOrReal(nil)
+	agent, run, file, repo := NewId(), NewId(), NewId(), fileScope{where: 1, repoId: NewId(), refId: NewId()}
+	const path = "ur://n/id:1/finance/2026-q3.md"
+	row := func(kind RecordKind, message proto.Message) *RecordReadEntry {
+		body, err := proto.Marshal(message)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &RecordReadEntry{EntryId: NewId(), State: RecordEntryLive, Body: body, Header: &StoredRecordHeader{Header: &protocol.RecordHeader{
+			Kind: uint32(kind), RunId: run.Bytes(), AgentId: agent.Bytes(), WriterSidecarId: storage.record.writer.sidecarId.Bytes(),
+		}}}
+	}
+	link := &protocol.FileLink{Where: 1, Kind: 3, Who: 2, AgentId: agent.Bytes(), RepoId: repo.repoId.Bytes(), RefId: repo.refId.Bytes(), FileId: file.Bytes(),
+		Path: "finance/2026-q3.md", Written: "finance/2026-q3.md"}
+	log.ordered = []*RecordReadEntry{
+		row(RecordKindSessionEntry, &protocol.SessionEntryBody{NodeId: NewId().Bytes(), Type: uint32(SessionNodeMessage), Item: []byte(`{"role":"user","content":"write it up"}`)}),
+		row(RecordKindToolCall, &protocol.ToolCallBody{ToolName: HarnessToolEvsWrite, Links: []*protocol.FileLink{link}}),
+	}
+	log.complete = true
+	access := &sessionSearchAccess{secret: func([]byte) bool { return false }, repos: map[fileScope]map[Id]string{repo: {file: path}}}
+	for _, c := range []struct {
+		query string
+		files bool
+		found bool
+	}{{query: "2026-q3", files: true, found: true}, {query: "2026-q4", files: true}, {query: "2026-q3"}} {
+		scope, err := storage.record.SessionReader().searchScope()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.files {
+			scope.files = func(agent *Id) sessionSearchFileMatcher {
+				return &sessionSearchFiles{limit: 1, agent: agent, access: access}
+			}
+		}
+		result, _, err := storage.search(t.Context(), &SessionSearchFilter{Query: c.query}, &scope)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if (len(result.Runs) == 1) != c.found || c.found && (result.Runs[0].RunId != run || !slices.Equal(result.Runs[0].FilePaths, []string{path})) {
+			t.Errorf("a search of %q with a file policy %t finds %+v, incomplete %+v", c.query, c.files, result.Runs, result.Incomplete)
+		}
+	}
+}

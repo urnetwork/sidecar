@@ -36,10 +36,10 @@ type gatewayRunBinder struct {
 	binder *RunBinder
 }
 
-// The index of network's runs, a taint spooled while it was Locked applied first.
+// The index of network's runs, a taint spooled while it was Locked and the notes of missed events applied first.
 func (self *gatewayRunBinder) index(ctx context.Context, network sidecar.GatewayRunNetwork) (*sidecar.RunStore, *runIndex, error) {
 	if spooling, ok := network.(McpNetwork); ok {
-		if err := self.binder.replaySpooledTaint(ctx, spooling); err != nil {
+		if err := self.binder.applyWaiting(ctx, spooling); err != nil {
 			return nil, nil, err
 		}
 	}

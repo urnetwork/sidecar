@@ -4,6 +4,8 @@ import (
 	"crypto/sha256"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/urnetwork/sidecar"
@@ -92,9 +94,16 @@ func TestMigrateWholeWaitsForTheLogOfWhatItCarries(t *testing.T) {
 		}},
 		{"the activation", world.activateWhole},
 	} {
+		lines := []string{}
+		logged := world.engine.log
+		world.engine.log = &capturingLogger{lines: &lines}
 		check.auth = behind
 		requireAskedAgain(t, step.what, step.call())
 		check.auth = newest
+		world.engine.log = logged
+		if alarms := slices.DeleteFunc(lines, func(line string) bool { return !strings.Contains(line, "[evs] alarm ") }); len(alarms) != 0 {
+			t.Errorf("%s raised an alarm where evs only waits for its log: %q", step.what, alarms)
+		}
 		if response := step.call(); response.Code != http.StatusOK {
 			t.Fatalf("%s once evs has read on: %d %s", step.what, response.Code, refusalOf(t, response).GetCode())
 		}

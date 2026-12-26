@@ -32,6 +32,13 @@ func TestHumanInputLateEnrollment(t *testing.T) {
 	if provider.lookups != 0 {
 		t.Fatal("component startup queried an unpublished vault")
 	}
+	// a call that this device cannot ask about is told which of the member's devices can, by the device itself
+	if component.humanRefusal == nil {
+		t.Fatal("a service call's refusal names no other device")
+	}
+	if err := component.humanRefusal(t.Context()); err != ErrHumanInputUnavailable {
+		t.Fatalf("a device that is not enrolled told a service call %v", err)
+	}
 	provider.input = newTestHuman(t, &testHumanHost{})
 	if component.humanBroker() != provider.input || provider.lookups != 1 {
 		t.Fatal("late enrollment did not reach service calls")

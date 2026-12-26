@@ -262,6 +262,11 @@ func (self *keyFetch) fetchFile(ctx context.Context, keySetId []byte, file *keyS
 	if err := partial.Sync(); err != nil {
 		return err
 	}
+	// Windows moves no file that is open
+	if err := partial.Close(); err != nil {
+		return err
+	}
+	testHookBarrier("setup_fetch.rename.before", file.Name)
 	if err := os.Rename(partialPath, path); err != nil {
 		return err
 	}

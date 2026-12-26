@@ -11,11 +11,13 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -759,5 +761,49 @@ func TestSearchMailDisplayMasksEveryRetainedCode(t *testing.T) {
 		strings.Contains(display.matchSnippet, "548293") || !strings.Contains(display.matchSnippet, "31415") ||
 		display.Snippet != snippet || display.Address != address {
 		t.Fatal("the display match restored a secret or changed an authorized original")
+	}
+}
+
+// So does search_agents: a group's hits leave out each document id that the check takes for a secret's value.
+func TestSearchAgentsScreenedWholeLeavesOutSuchAnId(t *testing.T) {
+	world := newTestAgentsWorld(t)
+	tools := testSearchTools(t, world)
+	args := &SearchAgentsToolArgs{Task: "limiter", Since: time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC).Format(time.RFC3339)}
+	open, err := tools.Agents(t.Context(), &SearchToolEnv{Session: NewId()}, args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := map[string]bool{}
+	for _, group := range open.Groups {
+		for _, hit := range group.Top {
+			ids[hit.Doc.Key] = true
+		}
+	}
+	if len(ids) < 2 || ids[""] {
+		t.Fatalf("the groups name %d documents", len(ids))
+	}
+	// the check takes the first of them for a secret and no other
+	taken := slices.Min(slices.Collect(maps.Keys(ids)))
+	screened, err := tools.Agents(t.Context(), &SearchToolEnv{
+		Session: NewId(), ScreenedWhole: true, Secret: func(data []byte) bool { return bytes.Contains(data, []byte(`"key":"`+taken+`"`)) },
+	}, args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unnamed := 0
+	for _, group := range screened.Groups {
+		for _, hit := range group.Top {
+			if hit.Doc.Key == taken || hit.HitId == "" {
+				t.Errorf("a hit names its document %q, its id %q", hit.Doc.Key, hit.HitId)
+			}
+			if hit.Doc.Key == "" {
+				unnamed += 1
+			} else {
+				delete(ids, hit.Doc.Key)
+			}
+		}
+	}
+	if unnamed != 1 || len(ids) != 1 {
+		t.Errorf("%d hits name no document, and %d documents are named by none", unnamed, len(ids))
 	}
 }

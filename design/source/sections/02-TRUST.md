@@ -204,7 +204,7 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 **The list** (the only TTL table; I-18):
 
 ```yaml
-# metadata_list.yml v106; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
+# metadata_list.yml v107; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
 # §7.9, §10, §11). v6 adds to v5 (2026-11-04) connect-1's ShareCert, api-6's push-token slot sentinels, api-7's
 # {acl_}q, cascade signers, recovery bindings, restored bindings' recovery windows and orphaned networks, api-13's
 # per-eraser closure counters, evs-1's secret kind and orphans, evs-3's creation block, fence time, deleted flag
@@ -644,6 +644,8 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 # invitation, the opaque id the IdP was answered for the person, so that what the IdP says of it later reaches the member.
 # v106, updated 2026-12-25 for a direct call asked for again just after it settled (DESIGN-COMPUTE §6.6), adds no row: compute-1
 # keeps, for at most an hour, that a request was served, with no nonce.
+# v107, updated 2026-12-26 for a session's claim over a store's read-only period (§11.9; DESIGN-COMPUTE §7.10), adds no row:
+# evs-9 tells a network's own devices for how long the store has taken its writes, and remembers for 1 h when it began to.
 # Each row gives service, store (tables, Redis families, object families, logs or memory),
 # sees, why, ttl, and owner: the section that designs the value and states its ttl. Withdrawn rows keep
 # their ids so citations resolve. Public: this list ships in DESIGN.md on the public sidecar repo (owner
@@ -917,9 +919,9 @@ evs-8:
 evs-9:
   service: evs and taskworker's drop jobs report; api stores; taskworker's nightly pass counts
   store: api-13's rows, through ServiceHost.Quota.ReportUsage; Redis {evsn_<night>} (the nightly pass's per-shard sums)
-  sees: in 60 s usage batches, transfer bytes per caller network and stored-byte deltas per repo network, a drop job's as it deletes included; the over-limit list evs reads every 5 s; a quota refusal's retry delay and whether a purchase lifts its limit; per night, each shard job's stored-byte sum per network and which shards of which metadata clusters reported, which a closing job writes as each network's count once all have (owner decision 198)
+  sees: in 60 s usage batches, transfer bytes per caller network and stored-byte deltas per repo network, a drop job's as it deletes included; the over-limit list evs reads every 5 s, and when a network left it; beside a fresh single-ref read's head, computed for that reply only and told only to a device of the repo's own network, for how long at least the store has refused no write of the network's for its plan; a quota refusal's retry delay and whether a purchase lifts its limit; per night, each shard job's stored-byte sum per network and which shards of which metadata clusters reported, which a closing job writes as each network's count once all have (owner decision 198)
   why: soft storage quotas and transfer debits (owner decisions 2, 10; §20.6)
-  ttl: as api-13; stored bytes counted nightly by §20.7's stored rule (§11.13); {evsn_} 48 h, outside the rdb bundles (D-OPS-16), a night that some shard never finished, or whose sums Redis lost, leaving the old count
+  ttl: as api-13; when a network left the over-limit list 1 h, in each evs process's memory alone; stored bytes counted nightly by §20.7's stored rule (§11.13); {evsn_} 48 h, outside the rdb bundles (D-OPS-16), a night that some shard never finished, or whose sums Redis lost, leaving the old count
   owner: §11.13
 evs-10:
   service: "the file cluster (MinIO: the metadata clusters and the segment cluster); taskworker's write-budget governor"

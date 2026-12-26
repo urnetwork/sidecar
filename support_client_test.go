@@ -286,6 +286,8 @@ type testSupportHost struct {
 	noRecords bool
 	// what the person's list and patterns find, nil for nothing
 	scanShared func(text []byte) ([]RedactMatch, error)
+	// why the values the device keeps cannot be read; nil reads them
+	matcherErr error
 	// brings what the person decided on their other devices, nil for nothing, how often it was asked for, and whether it does
 	// not come
 	takeDecisions      func()
@@ -317,6 +319,9 @@ func (self *testSupportHost) ScanSharedWrite(text []byte) ([]RedactMatch, error)
 var testSupportCredential = []byte("sk-test-support-credential-0123456789abcdef")
 
 func (self *testSupportHost) SecretMatcher() (*SecretMatcher, error) {
+	if self.matcherErr != nil {
+		return nil, self.matcherErr
+	}
 	return NewSecretMatcher([][]byte{testSupportCredential}, nil), nil
 }
 

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // A log whose store answers no read until it is opened.
@@ -31,10 +32,11 @@ func (self *testClosedProjection) ReadConfigProjection(ctx context.Context, afte
 }
 
 // A device held at a base it cannot read is held again right after a restart, before anything read the log, also where
-// the base is the first entry api still serves. The release that reads the base goes on.
+// the base is the first entry api still serves, and where the store refused the first write of the hold. The release that
+// reads the base goes on.
 func TestAuthFeatureHoldOutlivesARestart(t *testing.T) {
 	WithAuthFeaturesImplementedForTest(t, 0, nil)
-	for _, start := range []bool{false, true} {
+	for _, c := range []struct{ start, refused bool }{{}, {start: true}, {refused: true}, {start: true, refused: true}} {
 		// the client's release implements none; the network's own reader implements agent_repos
 		WithAuthFeaturesImplementedForTest(t, 0, nil)
 		world := newTestConfigClientWorld(t)
@@ -51,19 +53,36 @@ func TestAuthFeatureHoldOutlivesARestart(t *testing.T) {
 		state := net.log.State()
 		configVersion := state.Base().GetConfigVersion() + 1
 		net.source.settings[[sha256.Size]byte(testConfigHeadSha256(configVersion))] = &protocol.ServiceSettings{AuthFeatures: uint32(AuthFeatureAgentRepos)}
+		if c.start {
+			// a start at the base passes over an entry this device never read
+			net.admitMember(net.owner, testConfigId("between"), bridge.MemberRole_MEMBER_ROLE_MEMBER)
+		}
 		net.fold(net.owner, net.n, configVersion)
 		baseAt := net.n
 		net.admitDevice(first, net.device("m second", member), 0)
-		if start {
+		if c.start {
 			// the base is the first entry api still serves, so the log this device stands on never meets it
 			world.projection.stateLock.Lock()
 			world.projection.retainedFrom = baseAt
 			world.projection.stateLock.Unlock()
 		}
+		if c.refused {
+			// the store refuses the write that keeps the hold, and takes the one of the next follow
+			func() {
+				world.store.stateLock.Lock()
+				defer world.store.stateLock.Unlock()
+				world.store.failCommitCount = 1
+			}()
+		}
 		world.publish()
 		client.ReceiveNotice(PushNotice{Topic: PushTopicTeam, Version: net.n})
 		if hold := testFeatureStopped(t, client); hold.N != baseAt || hold.UpgradeRequired != AuthFeatureAgentRepos {
-			t.Fatalf("start %t: the client stopped at %v", start, hold)
+			t.Fatalf("%+v: the client stopped at %v", c, hold)
+		}
+		if c.refused {
+			if err := client.CatchUp(t.Context()); !errors.Is(err, ErrConfigUpgradeRequired) {
+				t.Fatalf("%+v: the next follow: %v", c, err)
+			}
 		}
 		client.Close()
 
@@ -73,24 +92,24 @@ func TestAuthFeatureHoldOutlivesARestart(t *testing.T) {
 			args.Projection = closed
 		})
 		if pin := restarted.Pin(); pin.GetVersion() != below {
-			t.Fatalf("start %t: the restart stands at %v, not %d", start, pin, below)
+			t.Fatalf("%+v: the restart stands at %v, not %d", c, pin, below)
 		}
 		device := &Sidecar{settings: DefaultSidecarSettings(), clock: RealClock{}}
 		device.authorities.authority = &ConfigAuthority{client: restarted}
 		if err := device.groupSealAllowed()(NewId()); !errors.Is(err, ErrHeadStop) || !errors.Is(err, ErrConfigUpgradeRequired) {
-			t.Errorf("start %t: a seal before the restart's first follow: %v", start, err)
+			t.Errorf("%+v: a seal before the restart's first follow: %v", c, err)
 		}
 		if hold := restarted.Fork(); !hold.Held() || hold.N != baseAt || hold.UpgradeRequired != AuthFeatureAgentRepos {
-			t.Errorf("start %t: the restart's stop %v", start, hold)
+			t.Errorf("%+v: the restart's stop %v", c, hold)
 		}
 		// it follows on to the base, holds there itself and says so again
 		close(closed.opened)
 		ctx, cancel := context.WithTimeout(context.Background(), testScaled(30*time.Second))
 		if _, err := restarted.WaitFor(ctx, net.n); !errors.Is(err, ErrConfigUpgradeRequired) {
-			t.Errorf("start %t: the restart's follow: %v", start, err)
+			t.Errorf("%+v: the restart's follow: %v", c, err)
 		}
 		if upgrades, headAlarms := world.upgradeEvents(); len(upgrades) != 2 || headAlarms != 0 {
-			t.Errorf("start %t: %d upgrade_required and %d head alarms of two runs", start, len(upgrades), headAlarms)
+			t.Errorf("%+v: %d upgrade_required and %d head alarms of two runs", c, len(upgrades), headAlarms)
 		}
 		restarted.Close()
 
@@ -98,10 +117,10 @@ func TestAuthFeatureHoldOutlivesARestart(t *testing.T) {
 		WithAuthFeaturesImplementedForTest(t, AuthFeatureAgentRepos, nil)
 		updated := world.client(settings)
 		if hold := updated.Fork(); hold != nil {
-			t.Errorf("start %t: the update stops at %v", start, hold)
+			t.Errorf("%+v: the update stops at %v", c, hold)
 		}
 		if _, err := updated.WaitFor(ctx, net.n); err != nil {
-			t.Errorf("start %t: the update's follow: %v", start, err)
+			t.Errorf("%+v: the update's follow: %v", c, err)
 		}
 		cancel()
 		updated.Close()

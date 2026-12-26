@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // A shared write goes by the person's list: a match they kept goes as written, one not decided or redacted refuses the
@@ -217,6 +219,51 @@ func TestPreviewRedactionReadsTheNewestEntries(t *testing.T) {
 	}
 }
 
+// That a string never left is claimed only where the vault was read to its newest entry, which may name where it went
+// (§37.10). What the device holds already is read whole both times.
+func TestPreviewRedactionClaimsNeverLeftOfAVaultReadToItsEnd(t *testing.T) {
+	world := newTestRecordBodyWorld()
+	logId := world.auth.logId
+	host, reader, _ := testPinSession(t, logId)
+	t.Cleanup(host.Close)
+	world.writerId, world.auth.writerId = reader.sidecarId, reader.sidecarId
+	streams := &testInlineStreams{world: world, store: &testInlineStore{SidecarStore: scratchStoreOf(reader.store)},
+		slot: RecordSlot{SlotId: NewEvsSlotId()}}
+	env := testRecordSealEnv(t, world.writerId, world.key, slices.Concat(testRecordSealedFixture().randoms...))
+	for _, prompt := range []string{"a violet echo", "nothing"} {
+		// what the person asked ur's own Harness, whose model calls the record names one by one
+		args := testRecordNoteArgs(logId, "")
+		args.Kind, args.Body = RecordKindContext, &protocol.ContextBody{Stage: 2, Harness: HarnessRunHarnessName, Prompts: []string{prompt}}
+		entry, err := RecordSeal(env, args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		streams.notes = append(streams.notes, entry)
+	}
+	streams.slot.Rows = []*RecordSlotRow{streams.notes[0].SlotRow(0), streams.notes[1].SlotRow(1), streams.notes[0].SlotRow(2)}
+	record, err := host.Record()
+	if err != nil {
+		t.Fatal(err)
+	}
+	record.writer.identityPublicKey = world.auth.publicKey
+	for _, step := range []struct {
+		streams   RecordStreams
+		neverLeft bool
+	}{
+		{streams: streams, neverLeft: true},
+		{streams: RecordStreamsUnavailable{}},
+	} {
+		record.Bind(step.streams, func() RecordAuthView { return world.auth })
+		preview, err := host.PreviewRedaction(t.Context(), []byte("violet"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if preview.PlaceCount != 1 || preview.PlacesCounted != step.neverLeft || preview.NeverLeft != step.neverLeft {
+			t.Fatalf("with %T the person is shown %+v", step.streams, preview)
+		}
+	}
+}
+
 // What an agent read and said is filed apart from its entry's header, and a device holds those bodies only for the runs
 // it opened. The count reads them all the same, keeps none, and is not complete where the vault withholds one
 // (HUMAN-2, SCRUB-10).
@@ -292,5 +339,64 @@ func TestRedactValueSaysWhereItWent(t *testing.T) {
 	}
 	if len(decided.Caveats) != 1 || decided.Caveats[0].Sent.Provider != "synthetic" || decided.NeverLeft {
 		t.Fatalf("without the history the result says %+v, never left: %t", decided.Caveats, decided.NeverLeft)
+	}
+}
+
+// The person's memory is counted too, wherever this device has a vault client: one that does not read leaves the count
+// incomplete (SCRUB-9).
+func TestPreviewRedactionCountsTheMemoryOnAConnectedSidecar(t *testing.T) {
+	host, record, streams := testPinFetch(t, StorageModeHosted)
+	record.writer.identityPublicKey = streams.world.auth.publicKey
+	for _, connected := range []bool{false, true} {
+		if connected {
+			host.leg = &sidecarConnectLeg{sidecar: host, components: []SidecarComponent{&EvsComponent{client: &EvsClient{args: &EvsClientArgs{}}}}}
+		}
+		preview, err := host.PreviewRedaction(t.Context(), []byte("second session"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if preview.PlaceCount != 1 || preview.PlacesCounted == connected || preview.MemoryCount != 0 {
+			t.Fatalf("connected %t, with a memory that does not read, the person is shown %+v", connected, preview)
+		}
+	}
+}
+
+// A Sidecar's pass over its history rewrites the memory of its own person: it has one to open, and opening it asks this
+// Sidecar's own configuration (SCRUB-4).
+func TestASidecarsSharePassHasItsMemoryToRewrite(t *testing.T) {
+	host, _, _ := testPinSession(t, evsTestId("vault"))
+	record, err := host.Record()
+	if err != nil {
+		t.Fatal(err)
+	}
+	share, ok := record.sharing.(*scrubShare)
+	if !ok || share.memory == nil {
+		t.Fatalf("the pass of a Sidecar's record is %T with no memory to rewrite", record.sharing)
+	}
+	_, want := host.memoryStore()
+	if _, err := share.memory.open(); want == nil || err == nil || err.Error() != want.Error() {
+		t.Fatalf("the pass opens a memory of its own: %v, not %v", err, want)
+	}
+}
+
+// What support does before it sends what waited asks the pass that takes the vault's decisions: it is told so only of a
+// read that this Sidecar's own list took.
+func TestSupportTakesDecisionsFromTheSidecarsOwnPass(t *testing.T) {
+	host, _, _ := testPinSession(t, evsTestId("vault"))
+	record, err := host.Record()
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := host.Redactions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if host.supportTakeDecisions(t.Context()) {
+		t.Fatal("decisions that no pass read are taken")
+	}
+	share := record.sharing.(*scrubShare)
+	share.taken.Set(scrubShareTaken{of: list, at: record.writer.clock.Now()})
+	if !host.supportTakeDecisions(t.Context()) {
+		t.Fatal("the decisions the pass has just taken are not")
 	}
 }

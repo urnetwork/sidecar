@@ -8,6 +8,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"runtime"
 	"slices"
 	"strings"
@@ -146,6 +148,19 @@ func TestHarnessWriterWithoutCopy(t *testing.T) {
 	harnessTestWriterRepository(t, parent)
 	if child := launch("local"); len(child.branches) != 0 || writers() != 0 {
 		t.Fatalf("a repository with no remote gave the child %v and %d copies", child.branches, writers())
+	}
+}
+
+// With nothing to copy the launch asks the host for no room either, so a lead without a repository starts a child on a
+// host that can take no work now. It was refused there, or waited for room that it would not have used.
+func TestHarnessWriterWithoutCopyAsksForNoRoom(t *testing.T) {
+	parent, launch, writers := harnessTestWriterHost(t)
+	pool := parent.harness.hosts
+	source := pool.sources[Id{1}]
+	source.Allowed = func(context.Context) bool { return false }
+	pool.sources[Id{1}], pool.hosts[Id{1}].source = source, source
+	if child := launch("writer"); child.workspace == parent.workspace || writers() != 0 {
+		t.Fatalf("the child shares its lead's workspace or holds one of %d copies", writers())
 	}
 }
 
@@ -349,6 +364,54 @@ func TestHarnessWriterMergeChecksUseCommit(t *testing.T) {
 	defer agent.jobs.stateLock.Unlock()
 	if len(agent.jobs.idJobs) != 1 {
 		t.Fatalf("merge jobs %d", len(agent.jobs.idJobs))
+	}
+}
+
+// DUE-23. The merge that brings a finished writer's work into its parent's branch frees the writer's copy once the merged
+// files are checked, with nothing else asked of the parent.
+func TestHarnessWriterMergeFreesTheCopy(t *testing.T) {
+	router := newHarnessScriptedRouter(t)
+	world := newHarnessLaunchTestWorld(t, router, nil)
+	parent := world.agent(t, &HarnessAgentSpec{Name: "lead"}).(*harnessAgent)
+	launched, err := world.harness.Launch(t.Context(), parent.Id(), &HarnessLaunchSpec{Name: "writer", Model: harnessTestModel})
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := launched.(*harnessAgent)
+	harnessTestWriterRepository(t, parent)
+	files, closeFiles, err := newGitWorkspaceFileSystem(parent.workspace, "repo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeFiles()
+	settings := DefaultGitSettings()
+	repo, err := OpenGitRepository(t.Context(), &GitOpenArgs{FileSystem: files, Settings: settings})
+	if err != nil {
+		t.Fatal(err)
+	}
+	remote := "ur://network/id:" + NewId().String()
+	if err := repo.SetRemote(remote); err != nil {
+		t.Fatal(err)
+	}
+	tip, err := repo.refs.ResolveHead()
+	if err != nil || tip == nil {
+		t.Fatalf("tip %v: %v", tip, err)
+	}
+	branch := harnessChildBranch{directory: "repo", name: harnessChildBranchName(parent.run.Id(), child.run.Id()), remote: remote}
+	child.branches = []harnessChildBranch{branch}
+	child.stateLock.Lock()
+	child.lastBranches = []harnessChildReport{{Directory: "repo", Status: "pushed"}}
+	child.stateLock.Unlock()
+	parent.childTips = map[harnessChildBranch]string{branch: tip.String()}
+	// the parent reads the check's result in a turn of its own
+	router.script(harnessTextCall("The page is merged."))
+	parent.checkChildMerge(t.Context(), "merge", "repo", files, settings, nil)
+	parent.jobs.workers.Wait()
+	if _, err := os.Stat(child.workspace.hostPath); !child.isClosed() || !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the merged writer is closed %t, and its copy: %v", child.isClosed(), err)
+	}
+	if err := parent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
 	}
 }
 

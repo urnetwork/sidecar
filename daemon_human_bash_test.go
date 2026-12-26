@@ -19,6 +19,8 @@ type testHumanBashHost struct {
 	requests []HumanInputRequest
 	// how many commands reached the enclave
 	ran int
+	// what happens elsewhere while a command runs; nil for nothing
+	running func()
 }
 
 // The core's one human input.
@@ -38,6 +40,9 @@ func (self *testHumanBashHost) Destination() HumanDestination {
 // Counts the command and answers fixed output.
 func (self *testHumanBashHost) Run(ctx context.Context, command string, descriptors []io.Reader) ([]byte, []byte, int, error) {
 	self.ran += 1
+	if self.running != nil {
+		self.running()
+	}
 	return []byte("ran"), nil, 0, nil
 }
 
@@ -120,6 +125,14 @@ func TestHumanBashCaller(t *testing.T) {
 	if sent := host.requests[2]; sent.RunId != run || sent.AgentId != agent || sent.Tool != "enclave_exec" || !sent.Tainted {
 		t.Fatalf("whose the agent's command was: %+v", sent)
 	}
+	// one that ran, though its run could no longer be told once it had, is never told as one that did not run
+	ranBefore := host.ran
+	host.running = func() { bound = nil }
+	if reply, err := server.humanBash(ctx, attached); err != error(errHumanBashKept) || reply != nil || host.ran != ranBefore+1 {
+		t.Fatalf("a command whose run was lost as it ran: %+v, %v, %d ran", reply, err, host.ran-ranBefore)
+	}
+	host.running, bound = nil, &run
+	host.requests = host.requests[:3]
 	// a session that names no agent takes its harness's relay's, by a label this network can register, or runs nothing
 	for _, refused := range []string{"not a label!", "claude-laptop"} {
 		label = refused
