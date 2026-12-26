@@ -58,13 +58,13 @@ type recordPushPlan struct {
 	PushId  Id   `json:"push_id"`
 	// A remote Community plan keeps this identity across new statements and interrupted delivery.
 	Order *recordPlanOrder `json:"order,omitempty"`
-	// a stream push's slot object
+	// a stream push's slot object, zero for a push of bodies alone
 	SlotId Id `json:"slot_id"`
 	// a deposit's id in its ref
 	DepositId  Id     `json:"deposit_id"`
 	PinVersion uint64 `json:"pin_version"`
 	PinChain   []byte `json:"pin_chain"`
-	// in the push's order: (writer, seq)
+	// in the push's order: (writer, seq); none in a push of bodies alone
 	Entries []*recordPlanEntry `json:"entries"`
 	// held bodies the push carries, whose headers went before (DESIGN-COMPUTE §24.5)
 	Bodies []*recordPlanBody `json:"bodies,omitempty"`
@@ -299,7 +299,8 @@ func (self *recordWriter) readPlans() ([]*recordPushPlan, error) {
 			return nil, err
 		}
 		plan := &recordPushPlan{}
-		if err := recordChainDecode(content, plan); err != nil || plan.Version != recordPlanVersion || recordPlanName(plan.LogId) != entry.Name || len(plan.Entries) == 0 {
+		if err := recordChainDecode(content, plan); err != nil || plan.Version != recordPlanVersion || recordPlanName(plan.LogId) != entry.Name ||
+			len(plan.Entries) == 0 && (plan.Deposit || len(plan.Bodies) == 0) {
 			return nil, fmt.Errorf("%w: plan %s", ErrRecordChainCorrupt, entry.Name)
 		}
 		// an ingested entry journaled apart is at its counter's name, of the size and hash it names
@@ -436,21 +437,71 @@ func (self *recordWriter) drawId() (Id, error) {
 	return id, nil
 }
 
-// Takes the next batch of logId's waiting entries into a plan and journals it, or answers nil when none can go now.
-// Own entries go in seq order from the lowest, so the chain reaches evs in order.
-func (self *recordWriter) buildPlan(ctx context.Context, auth RecordAuthView, logId Id, deposit bool) (*recordPushPlan, error) {
+// A plan of logId that carries nothing yet, with its push id, its pin and its place in the binding's queue, where that
+// has one; and the context that goes with that place.
+func (self *recordWriter) newPlan(ctx context.Context, auth RecordAuthView, logId Id) (context.Context, *recordPushPlan, error) {
 	pin := auth.Pin()
 	if pin == nil {
-		return nil, fmt.Errorf("record: no auth pin to declare")
+		return ctx, nil, fmt.Errorf("record: no auth pin to declare")
 	}
 	var order *recordPlanOrder
 	if binding, ok := self.boundStreams().(recordQueueBinding); ok {
 		var err error
 		ctx, order, err = binding.newRecordOrder(ctx)
 		if err != nil {
-			return nil, err
+			return ctx, nil, err
 		}
 	}
+	pushId, err := self.drawId()
+	if err != nil {
+		return ctx, nil, err
+	}
+	return ctx, &recordPushPlan{
+		Version:    recordPlanVersion,
+		Order:      order,
+		LogId:      logId,
+		PushId:     pushId,
+		PinVersion: pin.GetVersion(),
+		PinChain:   bytes.Clone(pin.GetChain()),
+	}, nil
+}
+
+// Takes the bodies held of logId into a plan of their own and journals it, as buildPlan does a batch of entries: for a
+// log with no entry due, whose bodies would else wait for the next one. Nil while they are held, or none fits the
+// store's room.
+func (self *recordWriter) buildBodiesPlan(ctx context.Context, auth RecordAuthView, logId Id) (*recordPushPlan, error) {
+	if self.holdsBodies(logId, true) {
+		return nil, nil
+	}
+	_, plan, err := self.newPlan(ctx, auth, logId)
+	if err != nil {
+		return nil, err
+	}
+	held, err := self.planHeldBodies(plan)
+	if err != nil {
+		return nil, err
+	}
+	if !held {
+		// under pumpLock, as each body held anew is
+		self.setBodiesHeld(logId, false)
+	}
+	if len(plan.Bodies) == 0 {
+		return nil, nil
+	}
+	if err := self.installPlan(plan); err != nil {
+		return nil, err
+	}
+	return plan, nil
+}
+
+// Takes the next batch of logId's waiting entries into a plan and journals it, or answers nil when none can go now.
+// Own entries go in seq order from the lowest, so the chain reaches evs in order.
+func (self *recordWriter) buildPlan(ctx context.Context, auth RecordAuthView, logId Id, deposit bool) (*recordPushPlan, error) {
+	ctx, plan, err := self.newPlan(ctx, auth, logId)
+	if err != nil {
+		return nil, err
+	}
+	plan.Deposit = deposit
 	var counter uint64
 	if !deposit {
 		loaded, err := self.loadCounter(ctx, logId)
@@ -459,22 +510,9 @@ func (self *recordWriter) buildPlan(ctx context.Context, auth RecordAuthView, lo
 		}
 		counter = loaded
 	}
-	pushId, err := self.drawId()
-	if err != nil {
-		return nil, err
-	}
 	placeId, err := self.drawId()
 	if err != nil {
 		return nil, err
-	}
-	plan := &recordPushPlan{
-		Version:    recordPlanVersion,
-		Order:      order,
-		LogId:      logId,
-		Deposit:    deposit,
-		PushId:     pushId,
-		PinVersion: pin.GetVersion(),
-		PinChain:   bytes.Clone(pin.GetChain()),
 	}
 	if deposit {
 		plan.DepositId = placeId
@@ -543,21 +581,10 @@ func (self *recordWriter) buildPlan(ctx context.Context, auth RecordAuthView, lo
 	slices.SortStableFunc(candidates, func(a *candidate, b *candidate) int {
 		return RecordCompareInPush(a.header, b.header)
 	})
-	holdBodies := func() bool {
-		self.stateLock.Lock()
-		hold := self.holdBodies
-		self.stateLock.Unlock()
-		if hold != nil {
-			return hold(logId)
-		}
-		// A restored writer can build a plan before the session component opens.
-		for _, row := range candidates {
-			if row.own != nil && row.header.Kind().BodyApart() {
-				return self.historyBytesLeft(logId) == 0
-			}
-		}
-		return false
-	}()
+	// A restored writer can build a plan before the session component opens.
+	holdBodies := self.holdsBodies(logId, slices.ContainsFunc(candidates, func(row *candidate) bool {
+		return row.own != nil && row.header.Kind().BodyApart()
+	}))
 	for index, candidate := range candidates {
 		planEntry := &recordPlanEntry{}
 		if candidate.own != nil {
@@ -599,30 +626,9 @@ func (self *recordWriter) buildPlan(ctx context.Context, auth RecordAuthView, lo
 	}
 	if !deposit && !holdBodies {
 		// held bodies whose headers went before ride beside these entries
-		held, err := self.heldBodies(logId)
-		if err != nil {
+		if _, err := self.planHeldBodies(plan); err != nil {
 			self.restoreTaken(logId, taken, takenIngested)
 			return nil, err
-		}
-		// Only the oldest fitting prefix can join a new plan. The writer's own
-		// entries already count in the journal. These bodies no longer do.
-		var room int64
-		if len(held) != 0 {
-			room = plan.afterIngested(self.historyBytesLeft(logId))
-		}
-		for _, body := range held[:min(len(held), recordPushEntryCount(self.settings))] {
-			if room >= 0 {
-				if body.byteCount() >= room {
-					break
-				}
-				room -= body.byteCount()
-			}
-			path, err := RecordBodyPath(body.Counter)
-			if err != nil {
-				self.restoreTaken(logId, taken, takenIngested)
-				return nil, err
-			}
-			plan.Bodies = append(plan.Bodies, &recordPlanBody{Seq: body.Seq, Counter: body.Counter, Path: path})
 		}
 	}
 	// an ingested entry past DepositByteCount in its own file, written before the plan that names it

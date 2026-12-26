@@ -743,7 +743,12 @@ func (self *RecordChainStore) readPending(logId Id) ([]*RecordSealedEntry, error
 
 // The logs with a journal record not yet acknowledged, whose entries a restarted writer replays.
 func (self *RecordChainStore) PendingLogIds() ([]Id, error) {
-	entries, err := self.store.List(recordJournalDirectory + "/")
+	return self.logIdsUnder(recordJournalDirectory)
+}
+
+// The logs with a file in directory, whose files are named directory/<log_id>/<number>.
+func (self *RecordChainStore) logIdsUnder(directory string) ([]Id, error) {
+	entries, err := self.store.List(directory + "/")
 	if err != nil {
 		return nil, err
 	}
@@ -751,11 +756,11 @@ func (self *RecordChainStore) PendingLogIds() ([]Id, error) {
 	for _, entry := range entries {
 		parts := strings.Split(entry.Name, "/")
 		if len(parts) != 3 {
-			return nil, fmt.Errorf("%w: a journal file named %q", ErrRecordChainCorrupt, entry.Name)
+			return nil, fmt.Errorf("%w: a file of %s named %q", ErrRecordChainCorrupt, directory, entry.Name)
 		}
 		logIdBytes, err := hex.DecodeString(parts[1])
 		if err != nil || len(logIdBytes) != len(Id{}) || parts[1] != strings.ToLower(parts[1]) {
-			return nil, fmt.Errorf("%w: a journal directory named %q", ErrRecordChainCorrupt, parts[1])
+			return nil, fmt.Errorf("%w: a directory of %s named %q", ErrRecordChainCorrupt, directory, parts[1])
 		}
 		logId := Id(logIdBytes)
 		if !slices.Contains(logIds, logId) {

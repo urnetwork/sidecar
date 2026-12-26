@@ -108,12 +108,18 @@ func (self *testRecordVaultAuth) Vault(memberId Id) (Id, bool) {
 
 // A writer's own stream, read through as a binding reads each push to seal it: each entry's header, key and salt kept
 // by its counter, each body checked as it streams by under its entry's, and none kept; an Append fails with each of
-// fails in turn before any commits.
+// fails in turn before any commits, and with each of lost once it committed. A push id that committed answers its commit
+// again and changes nothing, as evs does.
 type testRecordBodySink struct {
 	RecordStreamsUnavailable
 	fails    []error
+	lost     []error
 	openings map[uint64]*testRecordBodyOpening
 	pushes   []*testRecordBodyPush
+	// the push id of every Append, whatever it answered
+	attempts []Id
+	// takes each push once it committed, where it is set
+	committed chan *testRecordBodyPush
 }
 
 // What opens an entry's body: its header and its slot row's key and salt, and the entry's RecordEntry.version.
@@ -124,10 +130,14 @@ type testRecordBodyOpening struct {
 	version uint32
 }
 
-// What a push that committed carried: its entries' paths, and each body's size and its check's outcome by path.
+// What a push that committed carried: its id, whether it had a slot, its entries' paths, its bodies' in the push's order,
+// and each body's size and its check's outcome by path.
 type testRecordBodyPush struct {
-	entries []string
-	bodies  map[string]*testRecordBodyChecked
+	pushId    Id
+	slotted   bool
+	entries   []string
+	bodyPaths []string
+	bodies    map[string]*testRecordBodyChecked
 }
 
 type testRecordBodyChecked struct {
@@ -148,6 +158,12 @@ func (self *testRecordBodySink) ReadErasures(ctx context.Context, repoId Id, aft
 }
 
 func (self *testRecordBodySink) Append(ctx context.Context, repoId Id, push *RecordStreamPush) (*RecordStreamCommit, error) {
+	self.attempts = append(self.attempts, push.PushId)
+	for index, sunk := range self.pushes {
+		if sunk.pushId == push.PushId {
+			return &RecordStreamCommit{Version: uint64(index + 1), TimeMillis: 1762387200000}, nil
+		}
+	}
 	if 0 < len(self.fails) {
 		err := self.fails[0]
 		self.fails = self.fails[1:]
@@ -157,7 +173,9 @@ func (self *testRecordBodySink) Append(ctx context.Context, repoId Id, push *Rec
 	for _, row := range push.SlotRows {
 		rows[row.KeyIndex] = row.Row
 	}
-	sunk := &testRecordBodyPush{bodies: map[string]*testRecordBodyChecked{}}
+	sunk := &testRecordBodyPush{
+		pushId: push.PushId, slotted: push.SlotId != (Id{}) || 0 < len(push.SlotRows), bodies: map[string]*testRecordBodyChecked{},
+	}
 	for _, entry := range push.Entries {
 		// an entry whose body is apart, or a small one's whole
 		entryBytes, err := RecordStreamBytes(entry.Entry)
@@ -193,8 +211,17 @@ func (self *testRecordBodySink) Append(ctx context.Context, repoId Id, push *Rec
 			byteCount: body.Body.Size(),
 			err:       recordOpenCheck(opening.header, body.Body, opening.key, opening.salt),
 		}
+		sunk.bodyPaths = append(sunk.bodyPaths, body.Path)
 	}
 	self.pushes = append(self.pushes, sunk)
+	if self.committed != nil {
+		self.committed <- sunk
+	}
+	if 0 < len(self.lost) {
+		err := self.lost[0]
+		self.lost = self.lost[1:]
+		return nil, err
+	}
 	return &RecordStreamCommit{Version: uint64(len(self.pushes)), TimeMillis: 1762387200000}, nil
 }
 
