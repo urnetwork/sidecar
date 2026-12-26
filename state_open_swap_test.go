@@ -57,7 +57,7 @@ func (self *openSwapBackend) Open(path string) (io.ReadCloser, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &openSwapReader{ReadSeeker: in.(io.ReadSeeker), closed: self.opened(path)}, nil
+	return &openSwapReader{ReadSeekCloser: in.(io.ReadSeekCloser), closed: self.opened(path)}, nil
 }
 
 func (self *openSwapBackend) OpenAppend(path string) (SidecarStoreBackendAppendFile, bool, error) {
@@ -85,13 +85,13 @@ func (self *openSwapBackend) Remove(path string) error {
 
 // A file open for reading.
 type openSwapReader struct {
-	io.ReadSeeker
+	io.ReadSeekCloser
 	closed func()
 }
 
 func (self *openSwapReader) Close() error {
 	self.closed()
-	return nil
+	return self.ReadSeekCloser.Close()
 }
 
 // A file open for appending.
