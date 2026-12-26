@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -240,6 +241,52 @@ func TestAttachedHookWithNoTaskIsNotHeld(t *testing.T) {
 		t.Error("the turn's end waited for the registration")
 	}
 	close(release)
+}
+
+// Whether a hook's goroutine stands at its session's registration.
+func testHookWaitsForItsSession() bool {
+	dump := make([]byte, 1024*1024)
+	for _, stack := range strings.Split(string(dump[:runtime.Stack(dump, true)]), "\n\n") {
+		head, frames, _ := strings.Cut(stack, "\n")
+		if strings.Contains(head, "[select") && strings.HasPrefix(frames, "github.com/urnetwork/sidecar/mcp.(*attachedObservation).start(") {
+			return true
+		}
+	}
+	return false
+}
+
+// A turn's end that asks for its session's task waits for the session's registration past the bound every other hook
+// has, since the task goes to the session as this event left it. Without the wait `ur hook` is answered with no task.
+func TestAttachedHookWithATaskWaitsForItsSession(t *testing.T) {
+	env := newHookTestEnv(t)
+	ingest := env.server.settings.Ingest
+	ingest.HookExitTimeout, ingest.HookTaskTimeout, ingest.AttachedObserveTimeout = 0, time.Hour, time.Hour
+	harness := env.harness(claudeHookHarness)
+	release := make(chan struct{})
+	testAttachedHookRelay(env, harness, func() bool { <-release; return false })
+	pid := int64(harness.ShellChild("ur").Identity.Pid)
+	hello := &sidecar.DaemonHello{Mode: sidecar.DaemonModeHook, Version: sidecar.Version, Harness: claudeHookHarness, Cwd: hookTestCwd, Pid: pid, PeerPid: pid}
+	payload := harness.Payload("ours", "Stop", nil)
+	params := &HookEventParams{Payload: payload, ByteCount: int64(len(payload)), Attached: &HookTaskRequest{Version: 1}}
+	finished := make(chan error, 1)
+	go func() { finished <- env.server.HandleHook(t.Context(), hello, env.networkId, env.network, params) }()
+	released := sync.OnceFunc(func() { close(release) })
+	defer released()
+	guard := time.After(mcpTestTimeout)
+	for !testHookWaitsForItsSession() {
+		select {
+		case err := <-finished:
+			t.Fatalf("a turn's end that asks for its task went on without its session: %v", err)
+		case <-guard:
+			t.Fatal("the turn's end never came to its session's registration")
+		default:
+			runtime.Gosched()
+		}
+	}
+	released()
+	if err := <-finished; err != nil {
+		t.Fatal(err)
+	}
 }
 
 // What the server warns of.
