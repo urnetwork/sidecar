@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -423,5 +424,20 @@ func TestStorageNewReposEndWithoutASlowRequest(t *testing.T) {
 	sending.CloseWithError(errors.New("gone"))
 	if <-answered {
 		t.Fatal("a request that broke off went on")
+	}
+}
+
+// A slow disk has a request to the device's own store wait for another one until its time is up. It changed nothing, so the
+// move goes on later: it doesn't end, and no repo is given up for it.
+func TestStorageUpgradeWaitsForItsOwnBusyStore(t *testing.T) {
+	for _, busy := range []error{ErrBlobHeld, errStorageDeadline} {
+		if err := storageUpgradeMissing(fmt.Errorf("the look at what is left: %w", busy)); !errors.Is(err, ErrStorageMoveAway) || storageUpgradeRepoFailed(err) {
+			t.Errorf("%v ends the move: %v", busy, err)
+		}
+	}
+	for _, wrong := range []error{ErrStorageDamaged, ErrStorageFailed, ErrBlobPrecondition} {
+		if err := storageUpgradeMissing(wrong); errors.Is(err, ErrStorageMoveAway) {
+			t.Errorf("%v is waited for", wrong)
+		}
 	}
 }

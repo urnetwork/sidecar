@@ -875,6 +875,20 @@ type mailPreparedDeposit struct {
 	merged bool
 }
 
+// What the deposit's signer is to the repo at the deposit's pin. One that a merge brought in is classed at the installed
+// state, since no state of this log judges its pin. Where that state gives its signer no right it stands, as one pinned
+// before what this device retains does, rather than being refused for a right that its signer had in the log it left.
+func (self *MailIngestor) depositorClass(depositorId Id, deposit *EvsDeposit) MailDepositorClass {
+	if !deposit.movedUnjudged {
+		return self.authority.DepositorClass(self.repoId, depositorId, deposit.AuthPin)
+	}
+	class := self.authority.DepositorClass(self.repoId, depositorId, nil)
+	if class == MailDepositorNone {
+		return MailDepositorUnjudged
+	}
+	return class
+}
+
 // Whether the deposit's signer reads and writes the repo at its pin, from whom alone a merged row is taken
 // (MailMergeAuthority): an authority that does not answer takes none, the closed direction.
 func (self *MailIngestor) mergeWriter(depositorId Id, pin *bridge.AuthPin) bool {
@@ -898,7 +912,7 @@ func (self *MailIngestor) prepareDeposit(ctx context.Context, depositorId Id, de
 		pass.Refused += 1
 		return nil, mailDepositSettled, nil
 	}
-	switch self.authority.DepositorClass(self.repoId, depositorId, deposit.AuthPin) {
+	switch self.depositorClass(depositorId, deposit) {
 	case MailDepositorMail:
 	case MailDepositorNone:
 		alarm.raise(MailIngestAlarmDepositor, depositorId, messageId)
@@ -931,7 +945,11 @@ func (self *MailIngestor) prepareDeposit(ctx context.Context, depositorId Id, de
 	// the message where the deposit holds it, each pass over it a reader of its own
 	message := BlobSection(body, 0, messageByteCount)
 	if sealed.GetMerged() != nil {
-		if self.mergeWriter(depositorId, deposit.AuthPin) {
+		pin := deposit.AuthPin
+		if deposit.movedUnjudged {
+			pin = nil
+		}
+		if self.mergeWriter(depositorId, pin) {
 			// a merged row names its own message, whatever recipients the trailer lists
 			return self.prepareMerged(depositorId, deposit, sealed.GetMerged(), message, pass, alarm)
 		}

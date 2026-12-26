@@ -67,18 +67,6 @@ func sidecarRowCompromisedSince(row *bridge.SidecarRow) (uint64, bool) {
 	return since, since != 0
 }
 
-// Whether sidecarId administers repoId in state, standing there now.
-func evsAdminStands(state GkmAuthView, repoId Id, sidecarId Id) (bool, error) {
-	row := state.SidecarRow(sidecarId)
-	if row == nil || row.GetRevokedAt() != 0 || row.GetParkedAt() != 0 {
-		return false, nil
-	}
-	if view, ok := state.(evsMovedAdminView); ok {
-		return view.EvsAdminAtPin(repoId, sidecarId)
-	}
-	return EvsRepoAdminIn(state, repoId, sidecarId), nil
-}
-
 // Whether what signerId signed at pin in repoId counts by what newest holds, the statement verified: a pin newest
 // retains was held to the state there then, and past it the signer's right as an admin today answers. earlier is whether
 // this device judged it before.

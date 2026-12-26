@@ -303,7 +303,14 @@ func (self *evsFormat2Rules) dropOf(ctx context.Context, verifier *EvsVerifier, 
 	if len(statementBytes) == 0 {
 		return nil, tamper("a drop state with no DROP statement")
 	}
-	statement, err := verifier.VerifyStatement(ctx, statementBytes, head.RepoId, head.RefId)
+	verify := verifier.VerifyStatement
+	if version != 0 {
+		// a merged ref's history is known by its versions
+		verify = func(ctx context.Context, statementBytes []byte, repoId Id, refId Id) (*EvsStatement, error) {
+			return verifier.verifyAlone(ctx, statementBytes, repoId, refId, version)
+		}
+	}
+	statement, err := verify(ctx, statementBytes, head.RepoId, head.RefId)
 	if err != nil {
 		return nil, err
 	}
@@ -354,8 +361,11 @@ func evsDropSignerProved(verifier *EvsVerifier, statement *EvsStatement, repoId 
 	if newest.Repo(repoId) == nil {
 		return fmt.Errorf("%w: its repo is not in this device's state", ErrEvsDropUnproved)
 	}
-	_, err = newest.At(statement.Push.GetAuth())
-	unjudged := errors.Is(err, ErrGkmAuthNotRetained)
+	unjudged := statement.movedUnjudged
+	if !unjudged {
+		_, err = newest.At(statement.Push.GetAuth())
+		unjudged = errors.Is(err, ErrGkmAuthNotRetained)
+	}
 	if err := evsDropSignedBy(verifier, statement, repoId, false); err != nil {
 		return err
 	}
@@ -376,8 +386,12 @@ func evsDropSignedBy(verifier *EvsVerifier, statement *EvsStatement, repoId Id, 
 		return err
 	}
 	push := statement.Push
-	state, err := newest.At(push.GetAuth())
-	unjudged := errors.Is(err, ErrGkmAuthNotRetained)
+	// a merged statement's pin lies in the log that its store left (storage_migrate_boundary.go)
+	state, unjudged := newest, statement.movedUnjudged
+	if !unjudged {
+		state, err = newest.At(push.GetAuth())
+		unjudged = errors.Is(err, ErrGkmAuthNotRetained)
+	}
 	switch {
 	case unjudged:
 		state = newest
