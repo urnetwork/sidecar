@@ -34,7 +34,8 @@
 //
 // The remote is ur:// alone (Q-GIT-2): any other answers "not supported by ur git" before anything is read or written.
 // Which branches a bare `fetch` follows: the worktree's upstreams and remote-tracking refs; discovering a branch the
-// worktree has never named waits on reading refs' sealed names from a listing, which is GIT-M13-05's.
+// worktree has never named waits on reading refs' sealed names from a listing, which is GIT-M13-05's. ur jj's reads them
+// (listedBranches), since jj fetches every branch.
 //
 // A GitRepository is one command's: not safe for concurrent use.
 
@@ -241,6 +242,77 @@ func (self *GitRepository) followedBranches() ([]string, error) {
 		}
 	}
 	return branches, nil
+}
+
+// Every branch evs has, for a fetch that brings them all, as ur jj's does: those a bare fetch follows, then each other
+// one listed, by the name its head seals for the repo's readers. A name that does not open, or that git takes for no
+// branch, is passed over, so that one odd ref keeps nobody from the rest.
+func (self *GitRepository) listedBranches(ctx context.Context) ([]string, error) {
+	branches, err := self.followedBranches()
+	if err != nil {
+		return nil, err
+	}
+	evsArgs, repo, err := self.connected()
+	if err != nil {
+		return nil, err
+	}
+	followed := map[Id]bool{}
+	for _, branch := range branches {
+		refId, err := repo.RefIdOf(ctx, []byte(branch))
+		if err != nil {
+			return nil, err
+		}
+		followed[refId] = true
+	}
+	listing, err := repo.ListRefs(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	for _, summary := range listing.Refs {
+		refId, err := IdFromBytes(summary.GetRefId())
+		if err != nil {
+			return nil, err
+		}
+		if followed[refId] {
+			continue
+		}
+		name, err := self.listedBranch(ctx, evsArgs, repo, refId)
+		if err != nil {
+			return nil, err
+		}
+		if name != "" {
+			branches = append(branches, name)
+		}
+	}
+	return branches, nil
+}
+
+// The branch a listed ref is, "" for one that is none.
+func (self *GitRepository) listedBranch(ctx context.Context, evsArgs *GitEvsArgs, repo *EvsRepo, refId Id) (string, error) {
+	done := evsArgs.Evs.pins.beginRead(repo.repoId, refId)
+	defer done()
+	head, err := repo.pinnedHead(ctx, refId)
+	if err != nil {
+		return "", err
+	}
+	if head.Version == 0 || head.Head.GetDeleted() || head.Head.GetRefMode() != protocol.EvsRefMode_EVS_REF_GIT {
+		return "", nil
+	}
+	name, err := repo.prefixRefName(ctx, refId)
+	if errors.Is(err, ErrEvsSealInvalid) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	named, err := repo.RefIdOf(ctx, name)
+	if err != nil {
+		return "", err
+	}
+	if named != refId || strings.HasPrefix(string(name), "refs/") || GitCheckRefName(GitBranchPrefix+string(name)) != nil {
+		return "", nil
+	}
+	return string(name), nil
 }
 
 // Reads every branch named (nil: those the worktree follows) from evs into the store, from where the last fetch of
