@@ -33,6 +33,8 @@ type evsAccessTestRepo struct {
 	config  *evsTestConfig
 	fixture *aclTestFixture
 	row     *protocol.AclRepo
+	// the member whose repo it is, and the device of theirs that made it
+	member  Id
 	owner   Id
 	friend  Id
 	lasting Id
@@ -43,7 +45,7 @@ func newEvsAccessTestRepo(world *evsTestWorld, kind protocol.RepoKind) *evsAcces
 	fixture := newAclTestFixture()
 	ownerMember := fixture.member(bridge.MemberRole_MEMBER_ROLE_MEMBER)
 	self := &evsAccessTestRepo{
-		config: world.config, fixture: fixture, owner: world.signer.sidecarId,
+		config: world.config, fixture: fixture, member: ownerMember, owner: world.signer.sidecarId,
 		friend:  fixture.invitedDevice(fixture.member(bridge.MemberRole_MEMBER_ROLE_MEMBER)),
 		lasting: fixture.invitedDevice(fixture.member(bridge.MemberRole_MEMBER_ROLE_MEMBER)),
 	}
@@ -99,9 +101,10 @@ func (self *evsAccessTestRepo) judge(test *evsTestClient) {
 	test.client.args.Config = func() GkmAuthView { return self.view.Load() }
 }
 
-// The day's receipts of one device as RecordReceipts keeps them: an object is deposited for once, which only the store's
-// holder can take, and its receipt covers each later read of it that day.
+// The receipts of one device as RecordReceipts keeps them: an object is deposited for once a UTC day, which only the
+// store's holder can take, and that receipt covers each later read of it that day.
 type evsAccessTestReceipts struct {
+	clock     Clock
 	stateLock sync.Mutex
 	away      bool
 	covered   map[string]bool
@@ -110,68 +113,94 @@ type evsAccessTestReceipts struct {
 func (self *evsAccessTestReceipts) deposit(ctx context.Context, repoId Id, refId Id, objectIds [][]byte) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	day := self.clock.Now().UTC().Format(time.DateOnly)
 	for _, objectId := range objectIds {
-		if self.covered[string(objectId)] {
+		name := day + string(objectId)
+		if self.covered[name] {
 			continue
 		}
 		if self.away {
-			return errors.New("the store's holder is away")
+			return ErrEvsHolderOffline
 		}
-		self.covered[string(objectId)] = true
+		self.covered[name] = true
 	}
 	return nil
 }
 
+// One device of the repo's, with its own cache and receipts, whose store is the holder's.
+type evsAccessTestDevice struct {
+	name     string
+	repoId   Id
+	test     *evsTestClient
+	handle   *StorageStoreHandle
+	receipts *evsAccessTestReceipts
+}
+
+func (self *evsAccessTestRepo) device(t *testing.T, world *evsTestWorld, holder *storageCurrentRemoteTestHolder, name string, sidecarId Id) *evsAccessTestDevice {
+	t.Helper()
+	test := world.reader(t, sidecarId)
+	self.judge(test)
+	receipts := &evsAccessTestReceipts{clock: test.clock, covered: map[string]bool{}}
+	test.client.SetReceiptDepositor(receipts.deposit)
+	return &evsAccessTestDevice{
+		name: name, repoId: world.repoId, test: test, receipts: receipts,
+		handle: storageCurrentRemoteTestUse(t, test, newStorageCurrentRemoteTestDevice(t, holder, nil)),
+	}
+}
+
+func (self *evsAccessTestDevice) read(t *testing.T, path string) ([]byte, *EvsFileInfo, error) {
+	t.Helper()
+	return evsReadOfflineTestRead(t.Context(), self.test, self.repoId, &EvsReadArgs{Path: path, NoWait: true})
+}
+
+// The file opens on the device, from its cache or from the holder.
+func (self *evsAccessTestDevice) opens(t *testing.T, when string, path string, content []byte, cached bool) {
+	t.Helper()
+	got, info, err := self.read(t, path)
+	if err != nil || !bytes.Equal(got, content) || (info.Offline != nil) != cached {
+		t.Fatalf("%s, %s: %d bytes, %+v, %v", self.name, when, len(got), info, err)
+	}
+}
+
+// The holder is gone for these devices, and takes no receipt either.
+func evsAccessTestGoAway(holder *storageCurrentRemoteTestHolder, devices ...*evsAccessTestDevice) {
+	holder.goAway()
+	for _, device := range devices {
+		storageCurrentRemoteTestCloseIdle(device.handle)
+		device.receipts.stateLock.Lock()
+		device.receipts.away = true
+		device.receipts.stateLock.Unlock()
+	}
+}
+
+var evsAccessTestKinds = []protocol.RepoKind{protocol.RepoKind_REPO_KIND_VAULT, protocol.RepoKind_REPO_KIND_GENERAL}
+
 func TestEvsCachedReadEndsWithItsShare(t *testing.T) {
 	content := evsTestContent("a shared file", 4096)
-	for _, kind := range []protocol.RepoKind{protocol.RepoKind_REPO_KIND_VAULT, protocol.RepoKind_REPO_KIND_GENERAL} {
+	for _, kind := range evsAccessTestKinds {
 		for _, end := range []string{"by its time", "by being taken back"} {
 			t.Run(kind.String()+" "+end, func(t *testing.T) {
 				world := newEvsTestWorld(t)
 				repo := newEvsAccessTestRepo(world, kind)
 				world.push(&evsTestChange{path: "a.txt", content: content, segment: true})
 				holder := newStorageCurrentRemoteTestHolder(t, world)
-				type device struct {
-					name     string
-					test     *evsTestClient
-					handle   *StorageStoreHandle
-					receipts *evsAccessTestReceipts
-				}
-				devices := []*device{}
-				for _, reader := range []struct {
-					name string
-					id   Id
-				}{{"the member it is shared with", repo.friend}, {"the repo's own device", repo.owner}, {"a member with a right of their own", repo.lasting}} {
-					test := world.reader(t, reader.id)
-					repo.judge(test)
-					receipts := &evsAccessTestReceipts{covered: map[string]bool{}}
-					test.client.SetReceiptDepositor(receipts.deposit)
-					devices = append(devices, &device{name: reader.name, test: test, receipts: receipts,
-						handle: storageCurrentRemoteTestUse(t, test, newStorageCurrentRemoteTestDevice(t, holder, nil))})
+				friend := repo.device(t, world, holder, "the member it is shared with", repo.friend)
+				others := []*evsAccessTestDevice{
+					repo.device(t, world, holder, "the repo's own device", repo.owner),
+					repo.device(t, world, holder, "a member with a right of their own", repo.lasting),
 				}
 				var expires time.Time
 				if end == "by its time" {
-					expires = devices[0].test.clock.Now().Add(10 * time.Minute)
+					expires = friend.test.clock.Now().Add(10 * time.Minute)
 				}
 				repo.share(t, &expires)
-				ctx := t.Context()
-				read := func(device *device) ([]byte, *EvsFileInfo, error) {
-					return evsReadOfflineTestRead(ctx, device.test, world.repoId, &EvsReadArgs{Path: "a.txt", NoWait: true})
-				}
+				devices := append([]*evsAccessTestDevice{friend}, others...)
 				for _, device := range devices {
-					if got, info, err := read(device); err != nil || !bytes.Equal(got, content) || info.Offline != nil {
-						t.Fatalf("%s, the holder there: %d bytes, %+v, %v", device.name, len(got), info, err)
-					}
+					device.opens(t, "the holder there", "a.txt", content, false)
 				}
-				holder.goAway()
+				evsAccessTestGoAway(holder, devices...)
 				for _, device := range devices {
-					storageCurrentRemoteTestCloseIdle(device.handle)
-					device.receipts.stateLock.Lock()
-					device.receipts.away = true
-					device.receipts.stateLock.Unlock()
-					if got, info, err := read(device); err != nil || !bytes.Equal(got, content) || info.Offline == nil {
-						t.Fatalf("%s, from the cache: %d bytes, %+v, %v", device.name, len(got), info, err)
-					}
+					device.opens(t, "the holder away", "a.txt", content, true)
 				}
 
 				if end == "by its time" {
@@ -182,13 +211,11 @@ func TestEvsCachedReadEndsWithItsShare(t *testing.T) {
 				} else {
 					repo.share(t, nil)
 				}
-				if got, info, err := read(devices[0]); !errors.Is(err, ErrAclShareReadRefused) || len(got) != 0 || info != nil {
+				if got, info, err := friend.read(t, "a.txt"); !errors.Is(err, ErrAclShareReadRefused) || len(got) != 0 || info != nil {
 					t.Fatalf("the share over: %d bytes, %+v, %v", len(got), info, err)
 				}
-				for _, device := range devices[1:] {
-					if got, _, err := read(device); err != nil || !bytes.Equal(got, content) {
-						t.Fatalf("%s, once another's share is over: %d bytes, %v", device.name, len(got), err)
-					}
+				for _, device := range others {
+					device.opens(t, "another's share over", "a.txt", content, true)
 				}
 			})
 		}
@@ -238,5 +265,84 @@ func TestEvsReadIsNeverJudgedBeforeItsState(t *testing.T) {
 		if _, err := client.needsReceipt(world.VaultId); !errors.Is(err, ErrAclShareReadRefused) || !errors.Is(err, ErrEvsReceiptGate) {
 			t.Errorf("a device %s: %v", name, err)
 		}
+	}
+}
+
+// The devices of the repo's own that don't write it answer as they did before a cached read was judged. One that only
+// reads and leaves receipts opens its cached file under the receipt of the day. One that only deposits never holds a
+// file to open: evs gives it none to cache, so while the holder is away its own file is the holder's to give, and no
+// refusal.
+func TestEvsCachedReadOfTheReposOtherOwnDevices(t *testing.T) {
+	content := evsTestContent("a file of the repo's own", 4096)
+	for _, kind := range evsAccessTestKinds {
+		t.Run(kind.String(), func(t *testing.T) {
+			world := newEvsTestWorld(t)
+			repo := newEvsAccessTestRepo(world, kind)
+			world.push(&evsTestChange{path: "a.txt", content: content, segment: true})
+			holder := newStorageCurrentRemoteTestHolder(t, world)
+			readOnlyId := repo.fixture.invitedDevice(repo.member)
+			repo.fixture.admission(readOnlyId).Row.Capabilities |= uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY)
+			depositorId := repo.fixture.device(repo.member, NewId().Bytes())
+			if aclRepoKindOwnerBound(kind) {
+				repo.row.ConsentedSidecarIds = append(repo.row.ConsentedSidecarIds, readOnlyId.Bytes())
+			}
+			repo.share(t, nil)
+			if !aclRepoKindOwnerBound(kind) {
+				for sidecarId, role := range map[Id]protocol.RepoGrantRole{
+					readOnlyId: protocol.RepoGrantRole_REPO_GRANT_ROLE_READER, depositorId: protocol.RepoGrantRole_REPO_GRANT_ROLE_DEPOSIT,
+				} {
+					repo.row.Grants = append(repo.row.Grants, &protocol.AclRepoGrantRow{
+						Subject: sidecarId.Bytes(), Role: role, Signer: repo.owner.Bytes(), At: repo.fixture.next(),
+					})
+				}
+				repo.view.Store(&evsAccessTestView{evsTestConfig: repo.config, acl: repo.fixture.state(t)})
+			}
+			acl := repo.view.Load().acl
+			rights := func(sidecarId Id) AclEvsRights {
+				return acl.EvsAccess(AclSidecarSubject(sidecarId), world.repoId, AclTokenAudienceEvs, newEvsTestClock().Now()).Rights
+			}
+			if reads, deposits := rights(readOnlyId), rights(depositorId); !reads.Has(AclEvsRead) || reads.Has(AclEvsWrite) || deposits != AclEvsDeposit {
+				t.Fatalf("the read-only device's rights %b, the depositor's %b", reads, deposits)
+			}
+			readOnly := repo.device(t, world, holder, "the owner's read-only device", readOnlyId)
+			depositor := repo.device(t, world, holder, "the owner's depositing device", depositorId)
+			readOnly.opens(t, "the holder there", "a.txt", content, false)
+			evsAccessTestGoAway(holder, readOnly, depositor)
+			readOnly.opens(t, "the holder away", "a.txt", content, true)
+			_, _, err := depositor.read(t, "a.txt")
+			evsReadOfflineTestRequireOffline(t, depositor.name, err, holder)
+		})
+	}
+}
+
+// A phone that was offline for two days, its clock right, holds an old state and rights that stand. Its own repo and a
+// share with no end open from its cache as on the first day. A vault that is shared with it asks for a receipt each
+// day (§16.8), which only the holder can take, so on a later day that file is the holder's to give, and no refusal.
+func TestEvsCachedReadAfterTwoDaysOffline(t *testing.T) {
+	content := evsTestContent("a file read before the journey", 4096)
+	for _, kind := range evsAccessTestKinds {
+		t.Run(kind.String(), func(t *testing.T) {
+			world := newEvsTestWorld(t)
+			repo := newEvsAccessTestRepo(world, kind)
+			world.push(&evsTestChange{path: "a.txt", content: content, segment: true})
+			holder := newStorageCurrentRemoteTestHolder(t, world)
+			repo.share(t, nil)
+			own := repo.device(t, world, holder, "the phone in its own repo", repo.owner)
+			shared := repo.device(t, world, holder, "the phone in a repo shared with it for good", repo.lasting)
+			for _, phone := range []*evsAccessTestDevice{own, shared} {
+				phone.opens(t, "the holder there", "a.txt", content, false)
+			}
+			evsAccessTestGoAway(holder, own, shared)
+			for _, phone := range []*evsAccessTestDevice{own, shared} {
+				phone.test.clock.advance(48 * time.Hour)
+			}
+			own.opens(t, "two days later", "a.txt", content, true)
+			if aclRepoKindOwnerBound(kind) {
+				_, _, err := shared.read(t, "a.txt")
+				evsReadOfflineTestRequireOffline(t, shared.name, err, holder)
+				return
+			}
+			shared.opens(t, "two days later", "a.txt", content, true)
+		})
 	}
 }
