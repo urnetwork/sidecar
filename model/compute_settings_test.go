@@ -120,6 +120,7 @@ func TestComputeLedgerSettingsDefaults(t *testing.T) {
 		{name: "SpendDayCount", got: settings.SpendDayCount, want: 7},
 		{name: "SpendRequestMaxDayCount", got: settings.SpendRequestMaxDayCount(), want: 30},
 		{name: "ChargesPageRowCount", got: settings.ChargesPageRowCount, want: 100},
+		{name: "LotsPageRowCount", got: settings.LotsPageRowCount, want: 20},
 	} {
 		if f.got != f.want {
 			t.Errorf("%s defaults to %v, want %v", f.name, f.got, f.want)

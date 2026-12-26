@@ -392,6 +392,8 @@ type ComputeLedgerSettings struct {
 	SpendMemberAnswerMaxByteCount int64
 	// §14.3's charges route: 100 rows a page, the device's ChargesPageRowCount.
 	ChargesPageRowCount int
+	// The lots a page of the credits holds at least, whole months together, while the network has as many.
+	LotsPageRowCount int
 	// The most rows a charges, statement or spend answer holds: 10,000, the device's AnswerMaxRowCount, past which
 	// the device refuses an answer whole.
 	AnswerMaxRowCount int
@@ -660,6 +662,7 @@ func DefaultComputeLedgerSettings() *ComputeLedgerSettings {
 		SpendDayCount:                 spend.LegacyDayCount,
 		SpendMemberAnswerMaxByteCount: spend.MemberAnswerMaxByteCount,
 		ChargesPageRowCount:           100,
+		LotsPageRowCount:              20,
 		AnswerMaxRowCount:             10_000,
 	}
 }

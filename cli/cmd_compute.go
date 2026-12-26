@@ -338,8 +338,20 @@ func runUrComputeStatus(ctx context.Context, cli *urCli, options docopt.Opts) er
 	if on, _ := options["--json"].(bool); on {
 		return printUrComputeJson(cli, balance)
 	}
+	if storage := balance.Storage; storage != nil {
+		// the plan's own, used before any of the balance is
+		cli.printf("storage    %s of %s included, used before the balance\n", urStorageGbText(storage.HeldByteCount), urStorageGbText(storage.IncludedByteCount))
+	}
 	cli.printf("balance    %s, holds left out (%s held, %s available)\n", sidecar.ComputeMoneyText(balance.BalanceNanoUsd),
 		sidecar.ComputeMoneyText(balance.HeldNanoUsd), sidecar.ComputeMoneyText(balance.AvailableNanoUsd))
+	if period := balance.Period; period != nil {
+		since := "in the last 30 days, since"
+		if period.Plan {
+			since = "since the plan renewed on"
+		}
+		cli.printf("used       %s %s %s, with %s set aside now\n", sidecar.ComputeMoneyText(period.UsedNanoUsd), since,
+			period.StartTime.UTC().Format("Jan 2"), sidecar.ComputeMoneyText(period.SetAsideNanoUsd))
+	}
 	if 0 < balance.PromoNanoUsd {
 		cli.printf("promotion  %s of it, which pays no web search\n", sidecar.ComputeMoneyText(balance.PromoNanoUsd))
 	}

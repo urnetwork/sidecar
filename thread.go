@@ -419,6 +419,9 @@ type ThreadSettings struct {
 	AmberAfter time.Duration
 	// How long a new thread waits before its first weekly digest entry, one day (§36.15).
 	DigestAfter time.Duration
+	// How soon a weekly check that failed is tried again: an app's storage may only just be opening, and a browser's page
+	// is not open for long. Each further failure doubles it, up to FolderInterval.
+	DigestRetryDelay time.Duration
 	// How deep an added folder's repositories are found: 4 levels (§36.8's adding).
 	FolderDepth int
 	// How often an added folder is scanned while the device is in use: 15 minutes (§36.8's when).
@@ -463,6 +466,7 @@ func DefaultThreadSettings() *ThreadSettings {
 		DroppedKept:         30 * 24 * time.Hour,
 		AmberAfter:          7 * 24 * time.Hour,
 		DigestAfter:         24 * time.Hour,
+		DigestRetryDelay:    5 * time.Second,
 		FolderDepth:         4,
 		FolderInterval:      15 * time.Minute,
 		FolderStable:        time.Hour,
