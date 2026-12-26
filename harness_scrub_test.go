@@ -341,6 +341,7 @@ func TestScrubStreamEncodedAndMandatory(t *testing.T) {
 		"mandatory":        key,
 		"mandatory-oauth":  testScrubToken("ur_sk_", testScrubAlnum, 32, 63),
 		"mandatory-key":    testScrubToken("ur-authkey-", testScrubAlnum, 78, 64),
+		"mandatory-invite": testScrubToken("ur-invite-", testScrubInvite, 26, 65) + testScrubToken("-", testScrubInvite, 52, 66),
 		"mandatory-base64": base64.StdEncoding.EncodeToString([]byte("x=" + key)),
 		"pem":              pem,
 	} {

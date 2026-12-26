@@ -6,6 +6,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 )
 
@@ -68,6 +69,37 @@ func VerifyDeviceBudgetsCountChargesForTest(t *testing.T, device *Sidecar) {
 		if got, err := host.BudgetCap(t.Context(), c.raise); err != nil || got != c.want {
 			t.Fatalf("the cap to raise for the %s is %d, want %d: %v", c.raise.Period, got, c.want, err)
 		}
+	}
+}
+
+// The device's budgets list each agent that works in its Harness under the id its charges count on and the name it was
+// given, before any call of it: by the run's own id alone the listing named an agent no charge ever counted on.
+func VerifyComputeBudgetsNameHarnessAgentsForTest(t *testing.T, device *Sidecar) {
+	t.Helper()
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	registered := NewId()
+	inbox := world.agent(t, &HarnessAgentSpec{Name: "inbox", BillingAgentId: &registered})
+	standing := device.compute.Load().(*sidecarComputeComponents)
+	entries := slices.DeleteFunc(slices.Clone(standing.entries), func(entry *sidecarComputeEntry) bool {
+		return entry.registration.name == harnessComponentName
+	})
+	device.compute.Store(&sidecarComputeComponents{entries: append(entries, testAreasEntry(harnessComponentName, &sidecarHarness{harness: world.harness}))})
+	defer device.compute.Store(standing)
+	rows, err := device.ComputeBudgets(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	named := 0
+	for _, row := range rows {
+		if row.SubjectId == inbox.Id() {
+			t.Fatalf("a budget no charge counts on is listed: %+v", row)
+		}
+		if row.Subject == ComputeBudgetNameAgent && row.SubjectId == registered && row.Name == "inbox" {
+			named += 1
+		}
+	}
+	if named != 2 {
+		t.Fatalf("the agent's day and month are not listed by its name: %d of them", named)
 	}
 }
 

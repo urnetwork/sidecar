@@ -5,6 +5,7 @@ package sidecar
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -263,6 +264,51 @@ func TestFileFindFolderReplacement(t *testing.T) {
 	}
 	if _, err := registry.register(name, &fileFolder{root: name, anchor: replacement, deviceId: held.deviceId}); err == nil {
 		t.Fatal("new directory redirected active watch")
+	}
+}
+
+// The daemon ranks a person's find by the folder they ask from: of two files alike in every other way the one held in
+// that folder is first, which the order of the folders alone never decides for both.
+func TestFileFindFromTheCallersFolder(t *testing.T) {
+	core, _ := newTestRemoteHarnessRoster(t)
+	// the daemon's method answers for an unlocked enrollment alone
+	if !core.applyTransition(sidecarTransition{to: SidecarStateUnenrolled}) ||
+		!core.applyTransition(sidecarTransition{to: SidecarStateOffline, generation: core.Identity().Generation}) {
+		t.Fatal("could not unlock the fixture enrollment")
+	}
+	roots := []string{}
+	for _, name := range []string{"alpha", "beta"} {
+		folder := filepath.Join(t.TempDir(), name)
+		if err := os.MkdirAll(folder, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(folder, "budget.md"), []byte("notes"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		tree, err := os.OpenRoot(folder)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tree.Close()
+		workspace, root := &harnessWorkspace{root: tree}, filepath.ToSlash(folder)
+		if err := workspace.rescanNames("."); err != nil {
+			t.Fatal(err)
+		}
+		core.folderSet().folders[root] = &fileFolder{root: root, deviceId: core.Identity().SidecarId, names: &workspace.names, ready: true}
+		roots = append(roots, root)
+	}
+	for _, from := range roots {
+		params, err := json.Marshal(map[string]string{"query": "budget", "from": from})
+		if err != nil {
+			t.Fatal(err)
+		}
+		found, err := DaemonFileFindMethod().Handler(t.Context(), &DaemonCall{Params: params, Sidecar: core})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if files := found.(*FileFindResult).Files; len(files) != 2 || files[0].Path != from+"/budget.md" {
+			t.Fatalf("from %s the find gives %+v", from, files)
+		}
 	}
 }
 

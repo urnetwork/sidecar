@@ -99,6 +99,15 @@ func TestRegisterWaitsForAnAgentsRepoInTheMaking(t *testing.T) {
 				}
 				close(formed)
 				synctest.Wait()
+				if c.sameDevice {
+					// it waits for the first registration itself, and goes on as the repo forms, with no wait of its own
+					select {
+					case ended := <-mailer:
+						mailer <- ended
+					default:
+						t.Fatal("the second registration waits on after the first one's repo formed")
+					}
+				}
 				world.timers.Advance(second.settings.AgentsRepoWait)
 				synctest.Wait()
 				if ended := <-digest; ended.err != nil {

@@ -6,7 +6,6 @@ package sidecar
 
 import (
 	"context"
-	"errors"
 )
 
 // Retains one enrollment. A service reference must not follow a device
@@ -121,15 +120,9 @@ func (self *programImportOwner) reviewing(ctx context.Context) error {
 	return self.readable(ctx)
 }
 
-// The person's programs as their record stands. A read that another sync crossed found nothing wrong with them, so it is
-// made again, as often as an import's page is: its own sync waits that one out.
+// The person's programs as their record stands, a crossed read made again as often as an import's page is.
 func (self *programImportOwner) definitions(ctx context.Context) (*ProgramDefinitionSnapshot, error) {
-	for try := 1; ; try++ {
-		view, err := self.store.DefinitionSnapshot(ctx)
-		if err == nil || !errors.As(err, new(*programReadCrossed)) || self.settings.ImportReadTryMaxCount <= try {
-			return view, err
-		}
-	}
+	return self.store.definitions(ctx, self.settings.ImportReadTryMaxCount)
 }
 
 // All definition reads keep the member, vault and exact enrollment fixed.

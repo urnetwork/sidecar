@@ -236,6 +236,27 @@ func (self *testSpendNet) deviceDecision(device testConfigDevice, action *Stored
 	return testSpendParse(self.t, testSpendSignedBy(self.t, device.sidecarId, device.key, body))
 }
 
+// A dial from the laptop to the phone that a requests rule asks approval for and the member approves on the phone, as
+// the laptop's signed activation, not posted yet; the network's log judges decisions from here on.
+func (self *testSpendNet) approvedDial(label string) []byte {
+	self.t.Helper()
+	self.log.settings.AclSpendCheck = NewSpendCheck(nil)
+	ruleId := testConfigId(label).Bytes()
+	self.withDialRule(ruleId, []Id{AclAutogroupAtom(protocol.AclAutogroup_ACL_AUTOGROUP_SELF)}, 1)
+	grant := testSpendGrantAction(self.t, ruleId, self.laptop.sidecarId, aclTestDst(self.phone.sidecarId))
+	approvalId := NewId()
+	decision := self.deviceDecision(self.phone, grant, approvalId, self.member, self.laptop.sidecarId)
+	grantId := AclGrantId(approvalId, grant.PayloadSha256())
+	return self.sign(self.laptop, bridge.SignedType_SIGNED_GRANT_ACTIVATE, &protocol.GrantActivate{
+		Header: self.header(), GrantId: grantId[:], CanonicalAction: grant.Bytes, Decisions: []*bridge.Signed{decision.Signed},
+	})
+}
+
+// Whether the approved dial is in force in acl.
+func (self *testSpendNet) dials(acl *AclState) bool {
+	return acl.Reach(AclSidecarSubject(self.laptop.sidecarId), AclSidecarSubject(self.phone.sidecarId), time.UnixMilli(self.timeMs)).Allowed
+}
+
 // Fails the test unless err is a refusal with want, or nil for an empty want.
 func testSpendExpect(t testing.TB, name string, err error, want SpendRefusalCode) {
 	t.Helper()
