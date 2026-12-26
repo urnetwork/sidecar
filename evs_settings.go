@@ -311,6 +311,13 @@ type EvsSettings struct {
 	// Whether this host is a background daemon, which waits out SubscribeResetMaxWait after an incomplete reset: the
 	// desktop daemon is; an app in the foreground, a phone's (ApplyMobileEvsSettings), is not.
 	SubscribeBackground bool
+	// Whether only the subscriptions that wake the app (EvsSubscribeArgs.Wakes) keep their leases once this client
+	// closes, or was killed: a phone's (ApplyMobileEvsSettings), since every lease left standing wakes the closed app
+	// (§18.7), and a vault leased whole would at each model call (owner decision 573).
+	SubscribeWakesOnly bool
+	// With SubscribeWakesOnly, how long Close takes at most to delete the other leases: 3 s, of the few that an OS
+	// leaves an app that is ending. One that isn't deleted lapses in 7 days. Non-positive deletes none.
+	SubscribeCloseTimeout time.Duration
 	// The paths one Subscribe takes, each a lease's token prefix: the format's bound on a lease request
 	// (EvsFormatSettings.SubscriptionMaxPrefixCount), 16.
 	SubscribeMaxPrefixCount int
@@ -550,6 +557,7 @@ func DefaultEvsSettings() *EvsSettings {
 		SubscribeRetryMinWait:          time.Second,
 		SubscribeRetryMaxWait:          5 * time.Minute,
 		SubscribeRetryCount:            8,
+		SubscribeCloseTimeout:          3 * time.Second,
 		SubscribeBackground:            true,
 		SubscribeMaxPrefixCount:        DefaultEvsFormatSettings().SubscriptionMaxPrefixCount,
 		WriteAtTipTryCount:             3,
@@ -629,6 +637,7 @@ func ApplyMobileEvsSettings(settings *EvsSettings) {
 	settings.MapUploadCount = 2
 	settings.MapperMobile = true
 	settings.SubscribeBackground = false
+	settings.SubscribeWakesOnly = true
 	settings.ReadShareByteCount = 2 * 1024 * 1024
 	settings.ReadShareValueByteCount = 256 * 1024
 }

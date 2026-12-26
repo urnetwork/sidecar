@@ -62,6 +62,7 @@ func TestMobileEvsSettingsMatchDesign(t *testing.T) {
 	want.ReadShareValueByteCount = 256 * 1024
 	want.MapperMobile = true
 	want.SubscribeBackground = false
+	want.SubscribeWakesOnly = true
 	if *settings != *want {
 		t.Errorf("%+v, want %+v", *settings, *want)
 	}
