@@ -46,15 +46,7 @@ func newTestLeaving(t *testing.T, ctx context.Context, log sidecar.Logger) *test
 	}
 	leaving.google = connect.connectGoogle(leaving.desktop, "personal").Entry.RepoId
 	leaving.desktopToken = testConnectCurrentToken(t, connect.google, 0)
-	used, err := leaving.phone.Client.UseHere(ctx, &sidecar.ConnectionUseHereArgs{Origin: sidecar.SidecarActConfirmed, RepoId: leaving.google})
-	if err != nil {
-		t.Fatal(err)
-	}
-	redirect, err := connect.google.SignIn(ctx, used.Flow.AuthorizationUrl(), &computetest.FakeOauthConsent{User: testConnectUser})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := used.Flow.Complete(ctx, redirect.Url); err != nil {
+	if err := connect.useHereOnIphone(ctx, leaving.phone, leaving.google); err != nil {
 		t.Fatal(err)
 	}
 	leaving.iosToken = testConnectCurrentToken(t, connect.google, 1)
