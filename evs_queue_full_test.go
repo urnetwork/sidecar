@@ -1,7 +1,8 @@
 //go:build !sidecar_http && !sidecar_page && !ios_extension && !js
 
 // The write queue at a holder with no room, its store at its cap or its disk full: what waits stays, uncounted and
-// with its content, however many rounds the holder refuses, and lands once when there is room.
+// with its content, however many rounds the holder refuses, shown as waiting on the device that made it, and lands once
+// when there is room.
 
 package sidecar
 
@@ -64,9 +65,14 @@ func TestEvsQueueKeepsAChangeWhileTheHolderIsFull(t *testing.T) {
 					writer.test.client.settings.QueueFailureCount = 2
 				}
 			}
+			// what the person sees on this device, which holds no store itself
 			status, err := writer.test.client.QueueStatus()
-			if err != nil || status.Count != 2 || status.Refused != 0 {
+			if err != nil || status.Count != 2 || status.Refused != 0 || status.Text != "2 changes waiting for desk" {
 				t.Fatalf("the status: %+v, %v", status, err)
+			}
+			state := &SidecarStorageState{}
+			if writer.test.client.fillQueueStatus(state); state.Queued != 2 {
+				t.Fatalf("the storage status: %+v", state)
 			}
 			refuse(0)
 			if err := writer.test.client.DeliverQueue(t.Context()); err != nil {
