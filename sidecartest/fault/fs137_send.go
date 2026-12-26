@@ -18,7 +18,8 @@
 //     is". The network's own members' sends to it are deposits, the deposit case's (TestFs137Deposit).
 //   - The edge is SMTP's stub on T2 and the receiver's mail checks run on the world's resolver, which knows nothing of
 //     the sender's domain: the message is deposited as unauthenticated mail, which is what FS-137 asks of it. T3's
-//     TestFs137SendOnT3 is the review phase's, with a registered builder for the case.
+//     TestFs137SendOnT3 and TestFs137DepositOnT3 (server's sidecart3) are the same runs with the router on server's
+//     Redis (MailIslandTier).
 
 package fault
 
@@ -30,10 +31,10 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest/mailworld"
 )
 
-// FS-137's send case (see the file header).
-func Fs137OutboxWaitsForTheReceiver(t testing.TB) {
+// FS-137's send case (see the file header), on tier, nil for T2.
+func Fs137OutboxWaitsForTheReceiver(t testing.TB, tier *MailIslandTier) {
 	t.Helper()
-	world := newFs137World(t)
+	world := newFs137WorldOn(t, tier)
 	d := world.Receiver
 	send := mailworld.NewMailCommunitySendWorld(world)
 	message := send.Message("waits in the outbox")

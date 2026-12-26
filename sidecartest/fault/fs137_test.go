@@ -18,7 +18,7 @@ func TestFs137(t *testing.T) {
 	Fs137OfflineReceiver(t)
 	Fs137DurableDeposit(t)
 	Fs137OtherNetwork(t)
-	Fs137QueuedDeposit(t)
+	Fs137QueuedDeposit(t, nil)
 }
 
 // The one receiver: a second device refused while one is listed, the race leaving the lower sidecar_id in both orders,
