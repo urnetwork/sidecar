@@ -38,7 +38,7 @@ func TestPageWorkerApprovesItsOwnRequestWithTheBrowsersKey(t *testing.T) {
 	browser := newTestPageBrowser(t)
 
 	card := testPageCard(t, channel, request.ApprovalId())
-	if card.Channel != "presence" || card.Presence != PagePresenceEnroll || len(card.Decisions) != 0 {
+	if card.Channel != "presence" || card.Presence != PagePresenceEnroll || !slices.Equal(card.Decisions, []string{SidecarDecisionDeny}) {
 		t.Fatalf("own card before enrollment: %+v", card)
 	}
 	status, err := channel.PresenceStatus(t.Context())
@@ -399,7 +399,7 @@ func TestPagePresenceBusyLeavesTheOtherCardFree(t *testing.T) {
 	enrollTestPageKey(t, world, channel, browser)
 	decisionOf := func(request *StoredApprovalRequest) PageApprovalDecision {
 		card := testPageCard(t, channel, request.ApprovalId())
-		return PageApprovalDecision{ApprovalId: request.ApprovalId(), Decision: SidecarDecisionDeny, Confirmation: card.Confirmation}
+		return PageApprovalDecision{ApprovalId: request.ApprovalId(), Decision: SidecarDecisionApprove, Confirmation: card.Confirmation}
 	}
 	step, err := channel.DecideWithPresence(t.Context(), decisionOf(first))
 	if err != nil || step.Ceremony == nil {
@@ -418,9 +418,43 @@ func TestPagePresenceBusyLeavesTheOtherCardFree(t *testing.T) {
 	if step, err = browser.complete(channel, step); err != nil || !step.Done || world.decisionCount() != 1 {
 		t.Fatalf("second: %+v %v, %d filed", step, err, world.decisionCount())
 	}
-	if denial := world.lastDecision(); denial.Decision.GetDecision() != uint32(protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY) ||
-		!denial.Binds(second) {
-		t.Fatalf("the denial: %+v", denial.Decision)
+	if approval := world.lastDecision(); approval.Decision.GetDecision() != uint32(protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE) ||
+		!approval.Binds(second) {
+		t.Fatalf("the approval: %+v", approval.Decision)
+	}
+}
+
+// The person's no to the page's own request starts no ceremony, whether this browser holds a key or not, and is filed as
+// a cancel; the approval beside it still asks the key.
+func TestPageDeniesItsOwnRequestWithNoKey(t *testing.T) {
+	world := newTestApproverWorld(t)
+	t.Cleanup(world.sidecar.InstallApproverLog(world.log))
+	identity := world.sidecar.currentIdentity()
+	channel := newTestPresencePageChannel(t, world)
+	deny := func(value string) {
+		t.Helper()
+		request := world.put(identity.SidecarId, testApproverDnsSet(t, value), "")
+		card := testPageCard(t, channel, request.ApprovalId())
+		filed := len(world.log.cancels)
+		step, err := channel.DecideWithPresence(t.Context(), PageApprovalDecision{ApprovalId: request.ApprovalId(), Decision: SidecarDecisionDeny, Confirmation: card.Confirmation})
+		if err != nil || !step.Done || step.Ceremony != nil {
+			t.Fatalf("presence %s: %+v %v", card.Presence, step, err)
+		}
+		if len(world.log.cancels) != filed+1 || world.decisionCount() != 0 {
+			t.Errorf("presence %s: %d cancels, %d decisions", card.Presence, len(world.log.cancels)-filed, world.decisionCount())
+		}
+	}
+	deny("198.51.100.9")
+	request := world.put(identity.SidecarId, testApproverDnsSet(t, "198.51.100.10"), "")
+	card := testPageCard(t, channel, request.ApprovalId())
+	if step, err := channel.DecideWithPresence(t.Context(), PageApprovalDecision{ApprovalId: request.ApprovalId(), Decision: SidecarDecisionApprove, Confirmation: card.Confirmation}); err == nil {
+		t.Errorf("an approval with no key: %+v", step)
+	}
+	enrollTestPageKey(t, world, channel, newTestPageBrowser(t))
+	deny("198.51.100.11")
+	card = testPageCard(t, channel, request.ApprovalId())
+	if step, err := channel.DecideWithPresence(t.Context(), PageApprovalDecision{ApprovalId: request.ApprovalId(), Decision: SidecarDecisionApprove, Confirmation: card.Confirmation}); err != nil || step.Ceremony == nil {
+		t.Errorf("an approval with a key: %+v %v", step, err)
 	}
 }
 

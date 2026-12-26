@@ -15,6 +15,11 @@
 //	elsewhere another of the person's devices takes back what this one asked for, by the same ApprovalCancel under its own
 //	          key (CancelAsked). Read beside a decision, a cancel comes first: that decision is not taken up any more
 //	again     the same action asked later is a new request: a withdrawn one refuses nothing
+//	refused   the person's no to what this sidecar itself asks (ApprovalApprover.Decide) is no withdrawal: the same Cancel
+//	          row, marked refused, and the same cancel in the log, but the request stands as denied, so the same act of
+//	          that run and agent is refused and not filed again, after a restart too. It opens nothing, so it needs no
+//	          unlock, no presence key and no signature of a decision, and it is this ledger's word alone: a cancel in the
+//	          log refuses nothing, whoever filed it. Only the approver's side writes it, on the person's confirmation
 //
 // Safe for concurrent use.
 
@@ -57,6 +62,62 @@ func (self *ApprovalHold) withdraw(signerSidecarId Id, person bool) error {
 		Withdrawn:       true,
 		Person:          person,
 	})
+}
+
+// Appends the person's no on this sidecar. See ApprovalHold.Cancel.
+func (self *ApprovalHold) refuse(signerSidecarId Id) error {
+	if self.released {
+		return errors.New("the approval's hold was released")
+	}
+	return self.ledger.appendRow(self.approvalId, &ApprovalCancelRow{
+		Millis:          self.ledger.clock.Now().UnixMilli(),
+		SignerSidecarId: signerSidecarId,
+		Person:          true,
+		Refused:         true,
+	})
+}
+
+// Keeps the person's no to shown, a request of this sidecar's own, and answers whether it stands. It doesn't where the
+// ledger holds no such request or other bytes under its id, and where the request is over already: taken back, used or
+// run out.
+func (self *ApprovalInbox) refuse(shown *StoredApprovalRequest) (bool, error) {
+	if err := self.ensureLoaded(); err != nil {
+		return false, err
+	}
+	approvalId := shown.ApprovalId()
+	kept, fresh, err := func() (bool, bool, error) {
+		// the approval's hold, so that a use is either reserved before it, or never
+		hold := self.args.Ledger.Hold(approvalId)
+		defer hold.Release()
+		state, err := hold.State()
+		if err != nil {
+			return false, false, err
+		}
+		if state.Cancel != nil {
+			return state.Cancel.Refused, false, nil
+		}
+		if !bytes.Equal(state.Request, shown.Bytes) || 0 < len(state.Reserves) {
+			return false, false, nil
+		}
+		switch approvalStatusOf(state, shown, self.logCancelled(approvalId), self.args.Clock.Now()).State {
+		case ApprovalStatusPending, ApprovalStatusApproved:
+		default:
+			return false, false, nil
+		}
+		if err := hold.refuse(self.args.SidecarId); err != nil {
+			return false, false, err
+		}
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if indexed, ok := self.approvalIdRequests[approvalId]; ok {
+			indexed.decided, indexed.cancelled, indexed.untold = true, true, true
+		}
+		return true, true, nil
+	}()
+	if fresh {
+		self.notify(approvalId)
+	}
+	return kept, err
 }
 
 // Takes back what agentId of runId still asks for. person where a person's own act did it, which its approvers then
@@ -154,8 +215,8 @@ func (self *ApprovalInbox) withdrawn(approvalId Id) bool {
 	return ok && indexed.withdrawn
 }
 
-// Files the cancel of each request a person withdrew that its log took and has no cancel of yet. What the log doesn't
-// take now waits for the next poll. A request past its not_after has left every list by itself.
+// Files the cancel of each request a person withdrew or refused here that its log took and has no cancel of yet. What the
+// log doesn't take now waits for the next poll. A request past its not_after has left every list by itself.
 func (self *ApprovalInbox) tellWithdrawn(ctx context.Context) error {
 	if self.args.SignCancel == nil {
 		return nil
@@ -188,21 +249,26 @@ func (self *ApprovalInbox) tellWithdrawn(ctx context.Context) error {
 			errs = append(errs, err)
 			continue
 		}
-		row := &approvalWithdrawalFiledRow{ApprovalFiledRow: ApprovalFiledRow{Spooled: ref.Spooled, Millis: nowMillis}}
-		if !ref.Spooled {
-			row.LogId, row.EntryId = ref.LogId, ref.EntryId
-		}
-		// a row not kept files the cancel once more after a restart, which its approvers read as one
-		if err := self.args.Ledger.Append(approvalId, row); err != nil {
+		if err := self.told(approvalId, ref); err != nil {
 			errs = append(errs, err)
 		}
-		self.stateLock.Lock()
-		if indexed, ok := self.approvalIdRequests[approvalId]; ok {
-			indexed.untold = false
-		}
-		self.stateLock.Unlock()
 	}
 	return errors.Join(errs...)
+}
+
+// Notes that the log took the cancel of approvalId, at ref.
+func (self *ApprovalInbox) told(approvalId Id, ref *RecordEntryRef) error {
+	self.stateLock.Lock()
+	if indexed, ok := self.approvalIdRequests[approvalId]; ok {
+		indexed.untold = false
+	}
+	self.stateLock.Unlock()
+	row := &approvalWithdrawalFiledRow{ApprovalFiledRow: ApprovalFiledRow{Spooled: ref.Spooled, Millis: self.args.Clock.Now().UnixMilli()}}
+	if !ref.Spooled {
+		row.LogId, row.EntryId = ref.LogId, ref.EntryId
+	}
+	// a row not kept files the cancel once more after a restart, which its approvers read as one
+	return self.args.Ledger.Append(approvalId, row)
 }
 
 // What one agent of one run asked for on SidecarId, a device of the person's.
