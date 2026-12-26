@@ -809,7 +809,11 @@ func (self *ApprovalApprover) refuseOwn(ctx context.Context, waiting *RecordPend
 	kept := false
 	if gateErr == nil {
 		var err error
-		if kept, err = gate.inbox.refuse(waiting.Request); err != nil {
+		if kept, err = gate.inbox.refuse(waiting.Request); errors.Is(err, ErrApprovalUsed) && waiting.Request.Action.Action.GetScope() {
+			// the uses that a template has left end here, as with any cancel
+			_, cancelErr := self.cancelIn(ctx, approvalId, []Id{waiting.LogId})
+			return errors.Join(err, cancelErr)
+		} else if err != nil {
 			return err
 		}
 	}
