@@ -23137,10 +23137,6 @@ message DirectoryErasureRequest {           // body of a RecordEntry kind erasur
             resumes from each unfinished ledger's highest step with the same signed bytes and push ids, filing,
             appending or rewriting only what is missing, until the notice names its decision or is gone, keeping
             the row until not_after + 1 d (path rules' repair row)
-            An approval cut short before step 2 and made again by its person is journaled anew, as they choose then.
-            A full page on ur.io shows such requests among its approval cards and decides them as those: by the
-            card's confirmation, which covers the access that the approval replaces, and with the page's passkey
-            where it holds one
 5 receipt   the requester's devices lease each pending notice's own path, q/<h>/<tgt>/<rid> (§11.10), so each
             rewrite hints them and, from M8, wakes a phone; at decided they read that version and, by its
             DecisionRefs, the one or two decision entries it names, each a head read of its decider's stream at
