@@ -133,6 +133,7 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 					RewriteBodyCount:           8,
 					RewriteTakeoverTimeout:     10 * time.Minute,
 					RewriteScanOverlapTimeout:  1 * time.Hour,
+					RescanCutByteCount:         64 * 1024,
 					// what a Team's record says of redacted values
 					TeamFlagEntryCount:   256,
 					TeamFlagByteCount:    48 * 1024,

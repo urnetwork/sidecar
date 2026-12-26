@@ -517,8 +517,6 @@ type scrubShare struct {
 	// the vault is read again before the next pass's fold, and when it is with nothing to say that it moved
 	syncDue bool
 	syncAt  time.Time
-	// when the Team's record is read again for the flags on it, zero before it was
-	teamSyncAt time.Time
 	// when the last whole read of the vault began, since what was pushed after may not be here, and how many there were
 	syncedAt  time.Time
 	syncCount uint64
@@ -531,6 +529,11 @@ type scrubShare struct {
 	// when the key is looked at next with nothing to say so, and whether the last look left what this device needs
 	keysAt    time.Time
 	keysAsked bool
+
+	// one read of the Team's record at a time, beside the passes, and when it is read again for the flags on it, zero
+	// before it was
+	teamLock   sync.Mutex
+	teamSyncAt time.Time
 }
 
 // One whole read of the vault that a list took: how many there were before and when it began.
@@ -625,11 +628,7 @@ func (self *scrubShare) step(ctx context.Context) (time.Duration, error) {
 		// admitted a moment ago, or the vault is still to be made: nothing says when it is there
 		return settings.ShareRetryTimeout, nil
 	}
-	err := self.stepVault(ctx, list, vault)
-	if teamErr := self.syncTeam(ctx, list, auth); teamErr != nil && err == nil {
-		err = fmt.Errorf("the Team's record: %w", teamErr)
-	}
-	if err != nil {
+	if err := self.stepVault(ctx, list, vault); err != nil {
 		return settings.ShareRetryTimeout, err
 	}
 	return settings.ShareInterval, nil
@@ -731,24 +730,49 @@ func (self *scrubShare) sync(ctx context.Context, vault Id, interval time.Durati
 // Reads the Team's record for the review, which flags only what this device's reader holds there and takes a flag back
 // only once the reader saw the entry erased (scrub_flag.go): at once where the list redacts something, then every
 // ShareInterval. On a computer nothing else reads that record in the background, but on a device that takes in its
-// deposits. The reader's sync wakes the review where it read something new (wakeHistory).
-func (self *scrubShare) syncTeam(ctx context.Context, list *RedactionList, auth RecordAuthView) error {
-	writer := self.record.writer
+// deposits. The reader's sync wakes the review where it read something new (wakeHistory). A first read can take long, so it
+// runs beside the passes and holds up no decision. Answers how long the next may wait, and why this one failed, if so.
+func (self *scrubShare) syncTeam(ctx context.Context) (time.Duration, error) {
+	self.teamLock.Lock()
+	defer self.teamLock.Unlock()
+	list, writer := self.list(), self.record.writer
+	if list == nil {
+		self.teamSyncAt = time.Time{}
+		return DefaultScrubSettings().ShareRetryTimeout, nil
+	}
+	settings, auth := list.Settings(), writer.auth()
 	team, _ := recordTeamLogs(auth)
 	_, own := recordProgramVault(auth, writer.sidecarId)
 	if team == nil || !own || !auth.Reads(*team, writer.sidecarId) || recordIngests(auth, writer.sidecarId, *team) || !list.redactsHistory() {
 		self.teamSyncAt = time.Time{}
-		return nil
+		return settings.ShareInterval, nil
 	}
-	interval, now := list.Settings().ShareInterval, writer.clock.Now()
+	interval, now := settings.ShareInterval, writer.clock.Now()
 	if now.Before(self.teamSyncAt) && !now.Before(self.teamSyncAt.Add(-interval)) {
-		return nil
+		return self.teamSyncAt.Sub(now), nil
 	}
 	if err := self.record.reader.Sync(ctx, *team); err != nil {
-		return err
+		return settings.ShareRetryTimeout, fmt.Errorf("the Team's record: %w", err)
 	}
 	self.teamSyncAt = now.Add(interval)
-	return nil
+	return interval, nil
+}
+
+// syncTeam after each pass, which passed tells of, and once its time comes, until ctx ends.
+func (self *scrubShare) runTeam(ctx context.Context, passed <-chan struct{}) {
+	writer := self.record.writer
+	for {
+		wait, err := self.syncTeam(ctx)
+		if err != nil && ctx.Err() == nil && writer.log.V(1).Enabled() {
+			writer.log.Infof("[redaction]the flags wait: %s", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-passed:
+		case <-writer.clock.After(wait):
+		}
+	}
 }
 
 // Whether this process has read the vault whole since it started.
@@ -1223,6 +1247,10 @@ func (self *scrubShare) run(ctx context.Context) {
 	writer := self.record.writer
 	unsubscribe := func() {}
 	defer func() { unsubscribe() }()
+	passed := make(chan struct{}, 1)
+	team := sync.WaitGroup{}
+	defer team.Wait()
+	team.Go(func() { self.runTeam(ctx, passed) })
 	var version uint64
 	var subscribed *Id
 	for {
@@ -1240,6 +1268,10 @@ func (self *scrubShare) run(ctx context.Context) {
 		wait, err := self.step(ctx)
 		if err != nil && ctx.Err() == nil && writer.log.V(1).Enabled() {
 			writer.log.Infof("[redaction]the list waits to be shared: %s", err)
+		}
+		select {
+		case passed <- struct{}{}:
+		default:
 		}
 		select {
 		case <-ctx.Done():

@@ -118,7 +118,7 @@ func (self *scrubShare) rescanRest(ctx context.Context, list *RedactionList, vau
 			if row.runId != (Id{}) {
 				where.RunId = &row.runId
 			}
-			if !list.reviewMatches(where, matches) {
+			if !list.reviewBody(row.kind, where, body, matches) {
 				return ErrRedactionListUnavailable
 			}
 		}
