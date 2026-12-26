@@ -130,10 +130,13 @@ func (self *gkmExternalBase) Process(message []byte) (MlsStagedCommit, error) {
 // epochs past its own by catch-up or resync, and the ladder below whatever it newly opened, after a re-formed group
 // is followed and this device's own re-form finished where it may be (QD-1143). A device that holds nothing of the
 // repo yet takes its first wrap if one stands. In KeyDelivery mode it then answers late asks. See the file header
-// for what waits.
+// for what waits. A flow of the repo under way is waited for until ctx ends, as a sign-out's look at an inbox's key does
+// (HandOnRepoKey): gkm may keep that flow for as long as it likes.
 func (self *GkmGroupClient) SyncRepo(ctx context.Context, repoId Id) error {
 	manager := self.manager(repoId)
-	manager.flowLock.Lock()
+	if err := manager.flowLock.LockWithin(ctx); err != nil {
+		return err
+	}
 	defer manager.flowLock.Unlock()
 	state, err := self.keyState(repoId)
 	if err != nil {
