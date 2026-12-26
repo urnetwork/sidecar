@@ -5,17 +5,25 @@ package sidecar
 // The device's check of kind-6 charges (websearch_charges.go; SRCH-M13-12): a planted charge with no recorded
 // authorization disputed once; a search that ran and failed after paying is no surplus; two devices raising one charge
 // make one dispute; nothing older than the reach is read; a minute the record cannot be read for is left undisputed;
-// and the record's rows and session items read into authorizations. Charges, records and the dispute route are fakes.
+// and the record's rows and session items read into authorizations. Charges, records and the dispute route are fakes,
+// the last a Sidecar's own to a broker behind its transport in one test.
 
 import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // Charges in pages of pageSize.
@@ -186,7 +194,7 @@ func TestWebSearchChargeCheckSurplus(t *testing.T) {
 }
 
 // A search that ran and failed after its payment left is recorded with that payment (the MCP tool's payment stub), so
-// its charge is no surplus; one whose dispute route is not built is counted and raised again next check.
+// its charge is no surplus; one whose dispute the broker did not take is counted and raised again next check.
 func TestWebSearchChargeCheckFailedSearchNoSurplus(t *testing.T) {
 	world := newTestWebSearchChargeWorld(t)
 	requestId := NewId()
@@ -204,20 +212,135 @@ func TestWebSearchChargeCheckFailedSearchNoSurplus(t *testing.T) {
 		t.Fatalf("the failed search read as %+v %+v", searches, harness)
 	}
 	world.records.searches = searches
-	check := world.check(&webSearchSidecarDisputes{})
+	world.route.err = &ComputeServiceError{Route: "POST /v1/infer/dispute", Status: 429, Code: "rate_limited", Reason: "dispute_limit"}
+	check := world.check(world.route)
 	result, err := check.Check(context.Background())
 	if err != nil || len(result.Disputed) != 0 || result.Failed != 0 {
 		t.Fatalf("a failed search: %+v %v", result, err)
 	}
 
-	// a surplus whose route is not built: counted, nothing held, and asked again next check
+	// a surplus whose dispute is refused: counted, nothing held, and asked again next check
 	world.records.searches = &WebSearchRecordedSearches{}
 	result, err = check.Check(context.Background())
 	if err != nil || result.Failed != 1 || len(result.Disputed) != 0 {
-		t.Fatalf("an unbuilt route: %+v %v", result, err)
+		t.Fatalf("a refused dispute: %+v %v", result, err)
 	}
 	if result, err = check.Check(context.Background()); err != nil || result.Failed != 1 {
 		t.Fatalf("asked again: %+v %v", result, err)
+	}
+}
+
+// A page's transport to api and a broker: api gives a service token, the broker answers disputes with status, and
+// everything else is not found.
+type testWebSearchDisputeFetch struct {
+	stateLock sync.Mutex
+	status    int
+	disputes  []*protocol.InferDispute
+	errs      []error
+}
+
+func (self *testWebSearchDisputeFetch) RoundTrip(request *http.Request) (*http.Response, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	body := []byte{}
+	if request.Body != nil {
+		read, err := io.ReadAll(request.Body)
+		request.Body.Close()
+		if err != nil {
+			return nil, err
+		}
+		body = read
+	}
+	answer := func(status int, contentType string, content string) (*http.Response, error) {
+		header := http.Header{}
+		header.Set("Content-Type", contentType)
+		return &http.Response{StatusCode: status, Header: header, Body: io.NopCloser(strings.NewReader(content)), Request: request}, nil
+	}
+	switch request.URL.Path {
+	case "/oauth/token":
+		return answer(http.StatusOK, computeServiceJsonContentType, `{"access_token":"synthetic-service-token","expires_in":900,"scope":""}`)
+	case "/v1/infer/dispute":
+		dispute := &protocol.InferDispute{}
+		if err := proto.Unmarshal(body, dispute); err != nil || request.Method != http.MethodPost {
+			self.errs = append(self.errs, errors.Join(err, errors.New("a dispute came as "+request.Method)))
+		}
+		self.disputes = append(self.disputes, dispute)
+		if self.status != http.StatusOK {
+			return answer(self.status, computeServiceJsonContentType, `{"code":"rate_limited","reason":"dispute_limit"}`)
+		}
+		recorded, err := proto.Marshal(&protocol.InferDisputeAnswer{Recorded: true})
+		if err != nil {
+			return nil, err
+		}
+		return answer(http.StatusOK, computeServiceProtobufContentType, string(recorded))
+	}
+	return answer(http.StatusNotFound, computeServiceJsonContentType, "{}")
+}
+
+// The disputes the broker was sent.
+func (self *testWebSearchDisputeFetch) sent(t *testing.T) []*protocol.InferDispute {
+	t.Helper()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if err := errors.Join(self.errs...); err != nil {
+		t.Fatal(err)
+	}
+	return slices.Clone(self.disputes)
+}
+
+// The check a Sidecar makes for itself raises a surplus at the broker, by the charge's request id and key, with the
+// search charged and none on the device's side; one the broker refuses is sent again at the next check, and one it took
+// is not.
+func TestWebSearchSurplusReachesTheBroker(t *testing.T) {
+	instance, enrollment := newTestEnrolledInstance(t)
+	carrier := &testPageCarrier{platform: newTestPagePlatform(t), asked: make(chan string, 16)}
+	fetch := &testWebSearchDisputeFetch{status: http.StatusTooManyRequests}
+	settings := cheapKeychainSettings()
+	testPageSocketless(settings)
+	settings.Infer.ComputeServiceUrl = "https://compute.page.example"
+	if err := ApplyPageConnect(settings, carrier, fetch); err != nil {
+		t.Fatal(err)
+	}
+	running := newTestRunningSidecar(t, instance, &enrollment.networkId, settings)
+	awaitSidecarStatus(t, running, atStatus(SidecarStateOnline, 1))
+	component, err := sidecarComputeComponent[webSearchChargesComponent](running, webSearchChargesComponentName)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	world := newTestWebSearchChargeWorld(t)
+	charge := world.charge(NewId(), 5*time.Minute)
+	charge.Provider, charge.Units = 8, ComputeUnits{Searches: 1}
+	world.charges.charges = []*ComputeChargeRow{charge}
+	check := world.check(component.check.disputes)
+	if result, err := check.Check(t.Context()); err != nil || result.Failed != 1 || len(result.Disputed) != 0 {
+		t.Fatalf("a dispute the broker refused: %+v %v", result, err)
+	}
+	refused := len(fetch.sent(t))
+	if refused == 0 {
+		t.Fatal("the broker was sent no dispute")
+	}
+	func() {
+		fetch.stateLock.Lock()
+		defer fetch.stateLock.Unlock()
+		fetch.status = http.StatusOK
+	}()
+	if result, err := check.Check(t.Context()); err != nil || result.Failed != 0 || len(result.Disputed) != 1 {
+		t.Fatalf("a dispute the broker took: %+v %v", result, err)
+	}
+	if result, err := check.Check(t.Context()); err != nil || result.Failed != 0 || len(result.Disputed) != 0 {
+		t.Fatalf("a charge already disputed: %+v %v", result, err)
+	}
+	sent := fetch.sent(t)
+	if len(sent) != refused+1 {
+		t.Fatalf("%d disputes sent, %d of them refused", len(sent), refused)
+	}
+	want := &protocol.InferDispute{RequestId: charge.SubjectRef.Bytes(), Provider: WebSearchEngineParallel, ChargeId: charge.ChargeId.Bytes(),
+		DeviceUsage: &protocol.InferDisputeUsage{}, ProviderUsage: &protocol.InferDisputeUsage{Searches: 1}}
+	for _, dispute := range sent {
+		if !proto.Equal(dispute, want) {
+			t.Fatalf("the dispute %v, not %v", dispute, want)
+		}
 	}
 }
 
