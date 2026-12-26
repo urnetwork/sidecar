@@ -1239,6 +1239,11 @@ func (self *testEnclaveReadOnlyVault) RepoWriters(repoId Id) []Id {
 	return slices.DeleteFunc(slices.Clone(writers), func(id Id) bool { return id == self.incarnationId })
 }
 
+// The time of the state it stands for, before which no read is judged.
+func (self *testEnclaveReadOnlyVault) TimeMs() int64 {
+	return self.GkmAuthView.(interface{ TimeMs() int64 }).TimeMs()
+}
+
 // EnclaveDaemonSponsorReader, what ur enclave boot hands the agents' role, on a real Sidecar whose identity is the
 // incarnation: its tagged row maps to its sponsor for this read alone, so it reads enclaves/<id>.json and
 // harness/config.json from the sponsor's vault as the sponsor's device wrote them, through the replica's verifying EVS
