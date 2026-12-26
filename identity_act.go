@@ -498,7 +498,9 @@ func (self *Sidecar) presenceCountersignature(
 	if err != nil {
 		return nil, err
 	}
-	evidence, err := check(bridge.PresenceActBytes(identity.SidecarId.Bytes(), 1, root))
+	asked := bridge.PresenceActBytes(identity.SidecarId.Bytes(), 1, root)
+	defer self.presenceSigns.note(asked, presenceActSignOf(purpose, signedType, body))()
+	evidence, err := check(asked)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrSidecarActPresence, err)
 	}
@@ -619,7 +621,14 @@ func (self *sidecarAct) sign(ctx context.Context, check SidecarPresenceCheck) ([
 		if check == nil {
 			return nil, fmt.Errorf("%w: the log requires a presence check and none was given", ErrSidecarActPresence)
 		}
-		evidence, err := check(bytes.Clone(self.countersigned))
+		evidence, err := func() (*bridge.WebAuthnEvidence, error) {
+			signs := make([]PresenceActSign, 0, len(self.statements))
+			for _, statement := range self.statements {
+				signs = append(signs, presenceActSignOf(statement.purpose, statement.signedType, statement.body))
+			}
+			defer self.sidecar.presenceSigns.note(self.countersigned, signs...)()
+			return check(bytes.Clone(self.countersigned))
+		}()
 		if err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrSidecarActPresence, err)
 		}

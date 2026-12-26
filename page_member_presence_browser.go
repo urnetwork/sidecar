@@ -35,6 +35,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 
 	"google.golang.org/protobuf/proto"
 
@@ -151,6 +152,21 @@ func (self *pagePresenceBrowser) check(session *pagePresenceSession) SidecarPres
 	}
 }
 
+// What the act with these countersigned bytes signs, with the names of the devices it is about.
+func (self *pagePresenceBrowser) signs(message []byte) []PresenceActSign {
+	signs := slices.Clone(self.sidecar.presenceSigns.of(message))
+	if !slices.ContainsFunc(signs, func(sign PresenceActSign) bool { return sign.SidecarId != "" }) {
+		return signs
+	}
+	names := self.sidecar.deviceNames()
+	for i := range signs {
+		if sidecarId, err := ParseId(signs[i].SidecarId); err == nil {
+			signs[i].SidecarName = names[sidecarId]
+		}
+	}
+	return signs
+}
+
 // The browser's authenticator for one session's ceremonies; with no session it only reads what is held.
 type pagePresenceProvider struct {
 	browser *pagePresenceBrowser
@@ -242,6 +258,7 @@ func (self *pagePresenceProvider) Assert(ctx context.Context, keyId []byte, mess
 		Operation:    operation,
 		Challenge:    challenge[:],
 		CredentialId: bytes.Clone(credentialId),
+		Signs:        self.browser.signs(message),
 	})
 	if err != nil {
 		return nil, err
