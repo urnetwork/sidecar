@@ -15,11 +15,13 @@ package sidecar_test
 import (
 	"bytes"
 	"context"
+	"crypto/hpke"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -240,6 +242,102 @@ func TestStorageMigrateKeysCarryFromASourceClientWithNoRecords(t *testing.T) {
 		if key, _, found, err := destClient.TestHeldGeneration(source.repoId, generation); err != nil || !found || key == nil {
 			t.Fatalf("the destination's client can't open generation %d: %v", generation, err)
 		}
+	}
+}
+
+// The person writes to a repo that has just arrived while the move still hands out its keys: the device's own client rotates
+// the repo first, and wraps the new key for the others, not for itself. The move's client takes that key from the device's
+// keychain and hands it on. It takes none of a generation that somebody else made.
+func TestStorageMigrateKeysDeliverPastThisDevicesOwnRotation(t *testing.T) {
+	world := newGkmReformWorld(t)
+	a, b := world.flows[world.a], world.flows[world.b]
+	world.loseSite()
+	if _, err := a.client.ReformGroup(world.ctx, &sidecar.GkmReformArgs{RepoId: world.repoId, Reseed: true}); err != nil {
+		t.Fatal(err)
+	}
+	asked, hidden := []uint64{}, false
+	open := func(own bool) *sidecar.GkmGroupClient {
+		t.Helper()
+		args := &sidecar.GkmGroupClientArgs{
+			SidecarId: a.id, Api: world.store.api(a.label, a.id), Sign: a.signer.Sign, Secrets: newGkmFakeSecrets(), Clock: world.clock,
+			ReaderPrivateKey: func(keySha256 []byte) (hpke.PrivateKey, error) {
+				if privateKey, ok := a.readerPrivateKeys[string(keySha256)]; ok {
+					return privateKey, nil
+				}
+				return nil, sidecar.ErrGkmKeyMissing
+			},
+		}
+		if own {
+			args.OwnKey = func(repoId sidecar.Id, generation uint64) *sidecar.EvsRepoKey {
+				asked = append(asked, generation)
+				key, _, _, err := a.client.TestHeldGeneration(repoId, generation)
+				if err != nil || hidden {
+					return nil
+				}
+				return key
+			}
+		}
+		client, err := sidecar.NewGkmGroupClient(args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		client.AuthAdvanced(world.log.Tip())
+		return client
+	}
+	// what b makes comes to this device's other client by its wrap
+	if err := b.client.SyncRepo(world.ctx, world.repoId); err != nil {
+		t.Fatal(err)
+	}
+	if key, err := b.client.RotateRepo(world.ctx, world.repoId); err != nil || key.Generation() != 3 {
+		t.Fatalf("b's rotation: %v", err)
+	}
+	mover, blind := open(true), open(false)
+	for _, client := range []*sidecar.GkmGroupClient{mover, blind} {
+		if err := client.SyncRepo(world.ctx, world.repoId); err != nil {
+			t.Fatal(err)
+		}
+		if key, _, found, err := client.TestHeldGeneration(world.repoId, 3); err != nil || !found || key == nil {
+			t.Fatalf("b's generation is not open: %v", err)
+		}
+	}
+	if len(asked) != 0 {
+		t.Fatalf("another device's generation was looked for in the keychain: %v", asked)
+	}
+
+	if err := a.client.SyncRepo(world.ctx, world.repoId); err != nil {
+		t.Fatal(err)
+	}
+	if key, err := a.client.RotateRepo(world.ctx, world.repoId); err != nil || key.Generation() != 4 {
+		t.Fatalf("this device's own rotation: %v", err)
+	}
+	d := world.flow(world.admit("d", sidecar.NewId()))
+	world.grant(false, d.gkmWorldDevice)
+	tip := world.stateFor()
+	recipient := "s:" + hex.EncodeToString(d.id.Bytes())
+	for _, c := range []struct {
+		client *sidecar.GkmGroupClient
+		hidden bool
+		want   sidecar.GkmMigrationDelivery
+	}{
+		{blind, false, sidecar.GkmMigrationWaits},
+		// the move's client sees the generation a moment before the device has kept its key
+		{mover, true, sidecar.GkmMigrationWaits},
+		{mover, false, sidecar.GkmMigrationDelivered}, {mover, false, sidecar.GkmMigrationDelivered},
+	} {
+		hidden = c.hidden
+		c.client.AuthAdvanced(tip)
+		if outcome, err := c.client.DeliverMigration(world.ctx, world.repoId, recipient); err != nil || outcome != c.want {
+			t.Fatalf("the delivery after this device's rotation: %d, want %d, %v", outcome, c.want, err)
+		}
+	}
+	if len(asked) == 0 || slices.ContainsFunc(asked, func(generation uint64) bool { return generation != 4 }) {
+		t.Fatalf("looked for in the keychain: %v", asked)
+	}
+	if err := d.client.SyncRepo(world.ctx, world.repoId); err != nil {
+		t.Fatal(err)
+	}
+	if key, _, found, err := d.client.TestHeldGeneration(world.repoId, 4); err != nil || !found || key == nil {
+		t.Fatalf("the other device has no key: %v", err)
 	}
 }
 
