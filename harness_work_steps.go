@@ -206,7 +206,7 @@ func (self *harnessAgent) startReadySteps(ctx context.Context) error {
 		}
 		// Do not let one refused launch stop its independent siblings.
 		notice := fmt.Sprintf("Step %q could not start (%v). Its dependents are blocked.", step.Id, err)
-		origin := HarnessRunOrigin(self.run.Id(), self.id, self.run.Tainted())
+		origin := HarnessRunOrigin(self.run.Id(), self.id, self.run.Tainted()).workOf(self)
 		if err := self.deliverRunMessage(ctx, origin, notice); err != nil {
 			return err
 		}

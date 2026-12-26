@@ -233,6 +233,12 @@ func TestSshRequestedOneAgentText(t *testing.T) {
 		} else if each.taken && (world.agent.steering[0].origin.Trusted() || !world.agent.Run().Tainted()) {
 			t.Errorf("%s: another person's text is trusted", name)
 		}
+		if each.taken && len(world.agent.steering) == 1 {
+			// what it costs counts against the limit that the grant names
+			if work := world.agent.steering[0].origin.work; work == nil || len(work.guests) != 1 || work.guests[0].LimitNanoUsd != 2_500_000_000 {
+				t.Errorf("%s: the text spends %+v", name, work)
+			}
+		}
 		session.Close()
 		<-done
 	}

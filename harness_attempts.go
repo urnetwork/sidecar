@@ -270,7 +270,7 @@ git rev-parse --verify HEAD`
 		item.agent = agent
 		item.receipt.Run = agent.run.Id()
 	}
-	origin := HarnessRunOrigin(self.run.Id(), self.id, self.run.Tainted())
+	origin := HarnessRunOrigin(self.run.Id(), self.id, self.run.Tainted()).workOf(self)
 	for _, item := range tries {
 		if idle, err := item.agent.promptWithIdle(ctx, origin, "Work only in the current isolated checkout. Do not publish or commit. The harness will test the result.\n"+task, nil); err == nil {
 			item.idle = idle

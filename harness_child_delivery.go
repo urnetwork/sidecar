@@ -136,13 +136,13 @@ func (self *harnessAgent) tellParent() error {
 			return err
 		}
 		// No authored data can escape on refusal or an unsuccessful stop.
-		origin := HarnessRunOrigin(self.run.Id(), self.id, false)
+		origin := HarnessRunOrigin(self.run.Id(), self.id, false).workOf(self)
 		return parent.deliverStepMessage(ctx, origin, "A plan child did not return a usable answer.", self.step.finish(AgentWorkFailed))
 	}
 	text, err := harnessJsonOf(out)
 	if err != nil {
 		return err
 	}
-	origin := HarnessRunOrigin(self.run.Id(), self.id, trust == HarnessToolUntrusted)
+	origin := HarnessRunOrigin(self.run.Id(), self.id, trust == HarnessToolUntrusted).workOf(self)
 	return parent.deliverStepMessage(ctx, origin, fmt.Sprintf("Child answer\n%s", text), self.step.finish(AgentWorkDone))
 }

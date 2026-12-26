@@ -123,7 +123,7 @@ func (self *harnessAgent) admitRunBudget(selection *InferCatalogResolution) (*ha
 	if selection == nil || !harnessRunBudgetBinds(selection.Entry) {
 		return nil, nil
 	}
-	chain := self.runBudgetChain()
+	chain := self.callBudgetChain()
 	if len(chain) == 0 {
 		return nil, nil
 	}
@@ -185,6 +185,11 @@ func (self *harnessAgent) admitRunBudget(selection *InferCatalogResolution) (*ha
 			if room := ledger.Room(own); room < worstCase {
 				return nil, short(room, worstCase)
 			}
+		}
+		if harnessGuestShort(ledger, chain, worstCase) {
+			failure := refuse(fmt.Sprintf("the spending limit of the person who asked for this has no room for the call's worst case of %d nano-USD", worstCase))
+			failure.Budget = ComputeBudgetNameGuest
+			return nil, failure
 		}
 		return nil, refuse("the budget of a run this one was launched from has no room for the call's worst case")
 	}

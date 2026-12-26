@@ -244,7 +244,9 @@ type harnessAgent struct {
 	// the edit context_edit accepted and the evidence of the run's results (harness_context_edit.go)
 	contextEdit harnessContextEditState
 	// a SetModel waiting for the next call, and who asked
-	providerChoice   *harnessProviderChoice
+	providerChoice *harnessProviderChoice
+	// whom it works for beside its person, whose limits its priced calls spend (harness_guest_budget.go)
+	guests           []harnessGuest
 	pendingModel     string
 	pendingChangedBy string
 	running          bool
@@ -655,6 +657,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		deadlineDefaults: deadlineDefaults,
 		idle:             make(chan struct{}),
 		parent:           start.parent, step: start.step, paths: slices.Clone(start.paths),
+		guests:            start.parent.currentWork().guests,
 		restrictedProgram: start.restrictedProgram,
 		depth:             max(start.depth, 1),
 	}
@@ -986,6 +989,9 @@ func (self *harnessAgent) journalMessageOf(ctx context.Context, message *Harness
 		defer self.stateLock.Unlock()
 		return self.leafNodeId
 	}()
+	if err := self.stampGuests(message); err != nil {
+		return nil, err
+	}
 	entry := NewHarnessPiMessageEntry(NewHarnessPiEntryId(), leaf, self.harness.clock.Now(), message)
 	if err := self.journalNode(ctx, entry, nil, untrusted, sender, tool); err != nil {
 		return nil, err

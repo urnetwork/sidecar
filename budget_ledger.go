@@ -476,7 +476,11 @@ func budgetLedgerWindow(budget *ComputeBudget, now time.Time) (string, int64) {
 		start := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
 		return "m:" + now.Format("200601"), start.AddDate(0, 1, 0).UnixMilli()
 	}
-	return "r:" + hex.EncodeToString(budget.SubjectId.Bytes()), 0
+	endsMs := int64(0)
+	if !budget.Ends.IsZero() {
+		endsMs = budget.Ends.UnixMilli()
+	}
+	return "r:" + hex.EncodeToString(budget.SubjectId.Bytes()), endsMs
 }
 
 // The tally keyed key in state, nil for none.

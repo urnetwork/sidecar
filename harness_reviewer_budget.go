@@ -69,7 +69,7 @@ func (self *harnessAgent) reserveReviewAfter(selection *InferCatalogResolution, 
 		return nil, ErrHarnessReviewUnavailable
 	}
 	reserve.worst = worst
-	reserve.budgets = self.runBudgetChain()
+	reserve.budgets = self.callBudgetChain()
 	subject := self.id
 	if self.run != nil && self.run.billingAgentId != nil {
 		subject = *self.run.billingAgentId
