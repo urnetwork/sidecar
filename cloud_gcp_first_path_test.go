@@ -253,8 +253,8 @@ func testCloudGcpCreateToAdmission(t *testing.T, page bool) {
 		kept := &sidecar.CloudCredential{}
 		err = world.Call(t, sidecar.DaemonMethodCloudSignInEnd, endHere, false, kept)
 		if project != "" {
-			if testCloudGcpRpcCode(err) != sidecar.CloudCodeSignIn || len(fake.Calls()) != before {
-				t.Fatal("another project reached Google")
+			if testCloudGcpRpcCode(err) != sidecar.CloudCodeOtherAccount || len(fake.Calls()) != before {
+				t.Fatalf("another project: %v, %d calls to Google", err, len(fake.Calls())-before)
 			}
 			continue
 		}
