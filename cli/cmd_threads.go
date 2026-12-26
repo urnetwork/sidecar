@@ -66,6 +66,39 @@ func urThreadsLines(review *sidecar.ThreadReview, left urLeftHere) []string {
 	return lines
 }
 
+// The weekly summary's one line (§36.15): what changed since the last one and is still open, "" for none.
+func urThreadsWeeklyLine(review *sidecar.ThreadReview) string {
+	if review.Digest == nil {
+		return ""
+	}
+	open := map[string]bool{}
+	for _, group := range review.Groups {
+		for _, row := range group.Rows {
+			open[row.Id] = row.ClosedMillis == 0
+		}
+	}
+	count := func(ids []string) int {
+		counted := 0
+		for _, id := range ids {
+			if open[id] {
+				counted += 1
+			}
+		}
+		return counted
+	}
+	parts := []string{}
+	if fresh := count(review.Digest.New); 0 < fresh {
+		parts = append(parts, fmt.Sprintf("%d new", fresh))
+	}
+	if amber := count(review.Digest.Amber); 0 < amber {
+		parts = append(parts, fmt.Sprintf("%d open for more than 7 days now", amber))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "Since the last weekly summary: " + strings.Join(parts, ", ")
+}
+
 func runUrThreads(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	network, _ := options.String("--network")
 	args := &sidecar.ThreadDaemonParams{Network: network}
@@ -125,8 +158,17 @@ func runUrThreads(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	if err := cli.callDaemon(ctx, sidecar.ThreadDaemonList, args, false, review); err != nil {
 		return err
 	}
+	if line := urThreadsWeeklyLine(review); line != "" {
+		cli.printf("%s\n", line)
+	}
 	for _, line := range urThreadsLines(review, urLeftHereOf(ctx, cli, network)) {
 		cli.printf("%s\n", line)
+	}
+	// a person saw it: a script leaves the notice to them
+	if review.Digest != nil && cli.stdoutIsTerminal != nil && cli.stdoutIsTerminal() {
+		// one that an app settled meanwhile is no failure, and one that stays is said again
+		args.Notice = review.Digest.Id
+		cli.callDaemon(ctx, sidecar.ThreadDaemonAck, args, false, nil)
 	}
 	return nil
 }

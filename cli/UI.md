@@ -864,6 +864,10 @@ run would send and that wait for the person's yes. Otherwise a line names what t
 command that shows it: `ur threads unsaved` or `ur approve`. An agent's shell is told of neither, and never that nothing is
 left. `ur status` names unsaved work under each network and never says that there is none.
 
+- The weekly summary that `ur harness settings --digest` turns on is one line above the list, here and in the full screen:
+  "Since the last weekly summary: 2 new, 1 open for more than 7 days now". It counts what is still open, names nothing,
+  and is settled once a person saw it.
+
 ## Programs that finished (DESIGN-UI.md Q-UI-99; owner decision 1430)
 
 "program Digest finished: its goal is done", "… stopped", "… failed", and of a schedule that a run of it failed or that
