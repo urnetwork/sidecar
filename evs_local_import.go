@@ -46,7 +46,8 @@
 // bounding every cut and step meanwhile; and the hard bound on a step needing more than 16 sources, which the
 // publish's carried set meets by carrying past the sixteenth rather than refusing.
 //
-// Desktop legs only. One import of a mount runs at a time, a second refused while it does.
+// Desktop legs only. One import of a mount runs at a time, a second refused while it does. One that its caller stopped is
+// waited for instead (EvsRefLocks.LockImport).
 
 package sidecar
 
@@ -267,11 +268,11 @@ func (self *evsImporter) importRepo(ctx context.Context, args *EvsImportArgs) (*
 	if !filepath.IsAbs(args.Dir) {
 		return nil, fmt.Errorf("%w: a repository by a relative path", ErrEvsImportRefused)
 	}
-	if !self.mount.locks.importLock.TryLock() {
-		return nil, ErrEvsImportRunning
+	release, err := self.mount.locks.LockImport(ctx)
+	if err != nil {
+		return nil, err
 	}
-	defer self.mount.locks.importLock.Unlock()
-	var err error
+	defer release()
 	if self.record, err = self.unfinished(ctx, args.Dir, sourceRef, target); err != nil {
 		return nil, err
 	}
