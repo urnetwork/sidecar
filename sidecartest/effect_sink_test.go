@@ -80,6 +80,8 @@ func (self *sinkTestStates) IdentityKey(sidecarId sidecar.Id) []byte {
 func (self *sinkTestStates) ApprovalCapable(sidecarId sidecar.Id, memberId sidecar.Id) bool {
 	return sidecarId == self.phone && memberId == self.member
 }
+func (self *sinkTestStates) Browser(sidecarId sidecar.Id) bool { return false }
+
 func (self *sinkTestStates) PresenceKey(keyId []byte, memberId sidecar.Id) *bridge.KeyRow { return nil }
 func (self *sinkTestStates) Govern(action *sidecar.StoredCanonicalAction, spender sidecar.Id, now time.Time) (sidecar.SpendRule, error) {
 	return &sinkTestRule{member: self.member}, nil

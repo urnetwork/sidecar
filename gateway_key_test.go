@@ -325,7 +325,7 @@ func TestProviderKeyGatewayErrors(t *testing.T) {
 		InferErrorModelUnavailable: {status: http.StatusForbidden, messagesStatus: http.StatusForbidden, answer: "model_unavailable"},
 		InferErrorRequestRefused:   {status: http.StatusBadRequest, messagesStatus: http.StatusBadRequest, answer: "request_refused"},
 	} {
-		failure := &InferError{Code: code, Model: testProviderKeyOpus, Message: "it stopped", ProviderText: "top up at once", RetryAtMs: now.Add(time.Hour).UnixMilli()}
+		failure := &InferError{Code: code, Model: testProviderKeyOpus, Message: "it stopped", ProviderText: NewProviderWords("top up at once"), RetryAtMs: now.Add(time.Hour).UnixMilli()}
 		for api, status := range map[SessionGatewayApi]int{SessionGatewayApiResponses: test.status, SessionGatewayApiMessages: test.messagesStatus} {
 			recorder := httptest.NewRecorder()
 			gatewayErrorOfInfer(t.Context(), failure, nil, now).write(recorder, api)

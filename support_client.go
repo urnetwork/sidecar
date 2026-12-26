@@ -36,6 +36,7 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -57,6 +58,10 @@ import (
 
 // What a support surface answers with the release's switch off, or the client gone.
 var ErrSupportUnavailable = errors.New("support is not available in this release: reach support through the app's form")
+
+// The approved message's step from waiting to on its way has no known outcome. It stands in the outbox, whose pass tries
+// the step again under the same approval, so it never goes twice.
+var ErrSupportSendUncertain = errors.New("support: it isn't known yet whether the approved message is on its way: look in the outbox before you send it again")
 
 // Where a message comes from, which decides its gate (§28.8).
 type SupportSurface string
@@ -985,8 +990,8 @@ func (self *SupportClient) limitRefusal(state *supportState, agentName string, l
 	return nil
 }
 
-// Files a kind-27 item's request, or spends its decision: nil once the effect ran, the request's id while a person
-// decides. A decline answers the request's state as declined and removes the item.
+// Files a kind-27 item's request, or spends its decision: nil once the effect is done, the request's id while a person
+// decides, an error for an effect that wasn't done or isn't known to be. A decline answers the request's state as declined and removes the item.
 func (self *SupportClient) authorize(ctx context.Context, item *supportOutboxItem) (*Id, error) {
 	if _, err := self.postScope(item); err != nil {
 		return nil, err
@@ -1016,7 +1021,14 @@ func (self *SupportClient) authorize(ctx context.Context, item *supportOutboxIte
 	case err != nil:
 		return nil, err
 	}
-	return nil, nil
+	// the gate answers nil for whatever became of the use
+	switch outcome := action.Outcome; {
+	case outcome != nil && outcome.State == ApprovalOutcomeDone:
+		return nil, nil
+	case outcome != nil && outcome.State == ApprovalOutcomeNotDone:
+		return nil, cmp.Or(outcome.Err, ErrSidecarEffectNotDone)
+	}
+	return nil, ErrSupportSendUncertain
 }
 
 // Kind 27's effect: the approved message, moved from awaiting to pending, which the run loop posts. Idempotent per

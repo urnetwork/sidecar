@@ -403,7 +403,7 @@ func runUrDevicesRevoke(ctx context.Context, cli *urCli, options docopt.Opts) er
 	case reply.ProposalId != "":
 		cli.printf("authority_pending: device %s is suspended, and revoked once another admin's device runs\n  ur approve %s\n", plan.SidecarId, reply.ProposalId)
 	case reply.Pending:
-		cli.printf("signed: the network's answer was lost, so the same statements are sent again until they land\n")
+		cli.printf("signed, but the network hasn't confirmed it yet: this computer sends it again by itself until it has\n")
 	default:
 		cli.printf("device %s revoked at entry %d\n", plan.SidecarId, reply.Position)
 	}

@@ -27,6 +27,7 @@ import (
 	"github.com/urnetwork/connect"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/pageorigin"
 )
 
 var _ sidecar.HttpEngine = (*SocketsService)(nil)
@@ -294,23 +295,34 @@ func (self *SocketsService) Close() {
 func (self *SocketsService) Handler() http.Handler {
 	self.handlerOnce.Do(func() {
 		mux := http.NewServeMux()
+		origins := self.settings.BrowserOrigins
 		for _, route := range socketsRoutes {
-			mux.HandleFunc(route.pattern, func(w http.ResponseWriter, r *http.Request) {
+			mux.HandleFunc(route.method+" "+route.path, func(w http.ResponseWriter, r *http.Request) {
+				if route.browser {
+					pageorigin.Allow(origins, w, r)
+				}
 				route.serve(self, w, r)
 			})
+			if route.browser && 0 < len(origins) {
+				mux.HandleFunc(http.MethodOptions+" "+route.path, pageorigin.Preflight(origins, route.method))
+			}
 		}
 		self.handler = mux
 	})
 	return self.handler
 }
 
+// browser marks what a page of SocketsSettings.BrowserOrigins may call: a browser that receives its network's mail while it
+// is open, sends mail and reaches its network's store needs three of the five (owner decision 1440).
 var socketsRoutes = []struct {
-	pattern string
+	method  string
+	path    string
+	browser bool
 	serve   func(*SocketsService, http.ResponseWriter, *http.Request)
 }{
-	{"POST /socket/registrations", (*SocketsService).serveRegistrations},
-	{"GET /socket/list", (*SocketsService).serveList},
-	{"POST /socket/listeners", (*SocketsService).serveListeners},
-	{"GET /socket/keys", (*SocketsService).serveKeys},
-	{"POST /socket/find", (*SocketsService).serveFind},
+	{method: http.MethodPost, path: "/socket/registrations", browser: true, serve: (*SocketsService).serveRegistrations},
+	{method: http.MethodGet, path: "/socket/list", serve: (*SocketsService).serveList},
+	{method: http.MethodPost, path: "/socket/listeners", browser: true, serve: (*SocketsService).serveListeners},
+	{method: http.MethodGet, path: "/socket/keys", serve: (*SocketsService).serveKeys},
+	{method: http.MethodPost, path: "/socket/find", browser: true, serve: (*SocketsService).serveFind},
 }

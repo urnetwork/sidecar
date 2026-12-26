@@ -113,6 +113,10 @@ type ConfigHeadCheck struct {
 	// CheckConfigBase calls, an error being ErrConfigHeadMismatch's fork, or ErrConfigHeadUnavailable's wait. Nil
 	// checks no ledger: a reader with no BridgeBodyJudge.
 	BridgeFoldCheck func(head *ConfigHead) error
+	// With Previous: the head of the base before, which a base that renews a share's signer is compared with
+	// (config_share_renewal.go). Nil, or an error, withholds such a base as ErrConfigHeadUnavailable does; no other base
+	// asks.
+	PreviousHead func() (*ConfigHead, error)
 
 	// A_b, the digest of the base itself, for what a client remembers of a head it checked: a second base may name the
 	// same head beside other rows.

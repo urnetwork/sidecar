@@ -261,7 +261,8 @@ func TestApprovalPageExposures(t *testing.T) {
 			t.Errorf("%s exposes %q, not %q:\n%s", name, got, each.want, render.Meaning)
 		}
 	}
-	for readers, want := range map[uint32]string{supportReaderPerson: ApprovalNoteSupportReadersPerson, supportReaderTriage: ApprovalNoteSupportReadersTriage} {
+	for readers, want := range map[uint32]string{supportReaderPerson: ApprovalNoteSupportReadersPerson, supportReaderTriage: ApprovalNoteSupportReadersTriage,
+		supportReaderOwn: ApprovalNoteSupportReadersOwn} {
 		if note := supportReaderNote(readers); note.Id != want || note.Text != supportReaderNotice(readers) {
 			t.Errorf("the readers %d: %+v", readers, note)
 		}

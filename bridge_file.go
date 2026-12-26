@@ -246,12 +246,12 @@ type BridgeFilerArgs struct {
 	Grants *AclGrantFiler
 	// The head's compiled policy, whose route rules a route names (AclFollower's); nil, or a nil answer, names none.
 	AclLocal func() *AclLocalPolicy
-	// This device's config writer, nil, or a nil answer, where none runs: a share's accept and activation refuse, and
-	// SetBlock takes ConfirmedHeadWriter.
+	// This device's config writer, nil, or a nil answer, where none runs: SetBlock and a share's acts take
+	// ConfirmedHeadWriter.
 	HeadWriter func() BridgeHeadWriter
 	// The writer a person's confirmed command saves a head through where no general one runs, a host's for confirmed
-	// saves alone, ur daemon's (ConfigClient.ConfirmedWriter), which SetBlock alone takes after HeadWriter: nil, or a
-	// nil answer, and with no HeadWriter either, SetBlock refuses.
+	// saves alone, ur daemon's (ConfigClient.ConfirmedWriter), which SetBlock and a share's accept, activation and end
+	// take after HeadWriter: nil, or a nil answer, and with no HeadWriter either, those refuse.
 	ConfirmedHeadWriter func() BridgeHeadWriter
 	// Where route entries go; nil is the sidecar's record.
 	Records func() (RecordWriter, error)
@@ -307,6 +307,10 @@ type BridgeFiler struct {
 	clock    Clock
 	log      Logger
 	random   io.Reader
+
+	// the shares ListShares opened (bridge_share_list.go)
+	shareLock    sync.Mutex
+	openedShares map[Id]*bridgeOpenedShare
 
 	// held across appending an owed route entry and dropping it, so two passes append it once
 	owedLock    sync.Mutex
@@ -510,7 +514,12 @@ func bridgePrefixWire(prefix netip.Prefix) (*bridge.BridgeIpv4Prefix, error) {
 // Runs action through §5.4's gate with its effect, and reads what the gate answered: done with the effect's reference,
 // or why not.
 func (self *BridgeFiler) authorize(ctx context.Context, origin *BridgeFileOrigin, action *SidecarAction) ([]byte, error) {
-	if err := self.args.Sidecar.Authorize(ctx, action, origin.Decision); err != nil {
+	return bridgeFileOutcome(action, self.args.Sidecar.Authorize(ctx, action, origin.Decision))
+}
+
+// The reference of an action's effect once a gate ran it, or why there is none; err is the gate's own answer.
+func bridgeFileOutcome(action *SidecarAction, err error) ([]byte, error) {
+	if err != nil {
 		return nil, err
 	}
 	outcome := action.Outcome
@@ -2785,6 +2794,20 @@ func (self *BridgeFiler) recordNames(prefix string) ([]string, error) {
 	return names, nil
 }
 
+// The writer that saves a head for a person's confirmed act, the block's and a share's: this device's general one, else
+// the one for confirmed saves alone. Nil where neither runs. Its callers have checked the origin.
+func (self *BridgeFiler) confirmedHeadWriter() BridgeHeadWriter {
+	if self.args.HeadWriter != nil {
+		if writer := self.args.HeadWriter(); writer != nil {
+			return writer
+		}
+	}
+	if self.args.ConfirmedHeadWriter != nil {
+		return self.args.ConfirmedHeadWriter()
+	}
+	return nil
+}
+
 // What SetBlock writes: a block drawn at random (cycle), or an admin's /16 of 100.64.0.0/10 or RFC 1918.
 type BridgeBlockRequest struct {
 	Cycle  bool
@@ -2804,13 +2827,7 @@ func (self *BridgeFiler) SetBlock(ctx context.Context, origin *BridgeFileOrigin,
 	if request == nil || request.Cycle == request.Prefix.IsValid() {
 		return nil, fmt.Errorf("%w: cycle, or a block, not both", ErrBridgeFileRefused)
 	}
-	var writer BridgeHeadWriter
-	if self.args.HeadWriter != nil {
-		writer = self.args.HeadWriter()
-	}
-	if writer == nil && self.args.ConfirmedHeadWriter != nil {
-		writer = self.args.ConfirmedHeadWriter()
-	}
+	writer := self.confirmedHeadWriter()
 	if writer == nil {
 		return nil, fmt.Errorf("%w: no config writer runs for this network on this device", ErrBridgeFileRefused)
 	}

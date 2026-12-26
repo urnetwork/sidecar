@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // What allowed a check, or why it refused.
@@ -555,9 +556,17 @@ func (self *AclState) MayDialSocket(subject AclSubject, nameToken []byte, now ti
 
 // Whether the subject may listen on a socket: an application one by token path, or a tls/ or smtp/ name
 // in clear against public_name, where a last segment of * takes every name below its prefix
-// (acl-policy-small-readings #1). A publish also needs MayPublish on the host (§8.6).
+// (acl-policy-small-readings #1). A publish also needs MayPublish on the host (§8.6). A browser's device listens on
+// smtp/25/mx and on nothing else, whatever a rule or a grant says (owner decisions 1150 and 1440).
 func (self *AclState) MayListen(subject AclSubject, socket AclSocketName, now time.Time) AclDecision {
-	return self.resourceDecision(subject, now.UnixMilli(), protocol.AclAction_ACL_ACTION_LISTEN, func(rule *aclRule) bool {
+	nowMs := now.UnixMilli()
+	resolved := self.resolve(&subject, nowMs)
+	if resolved.deny == 0 && resolved.sidecar != nil &&
+		resolved.sidecar.facts.hasCapability(bridge.SidecarCapability_SIDECAR_CAPABILITY_BROWSER) &&
+		(len(socket.NameToken) != 0 || socket.PublicName != aclMailReceiverName) {
+		return aclDeny(AclReasonNoGrant)
+	}
+	return self.resolvedResourceDecision(&resolved, nowMs, protocol.AclAction_ACL_ACTION_LISTEN, func(rule *aclRule) bool {
 		if 0 < len(socket.NameToken) {
 			for i := range rule.sockets {
 				if rule.sockets[i].covers(socket.NameToken) {

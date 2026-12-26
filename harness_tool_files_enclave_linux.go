@@ -207,7 +207,8 @@ func (self *harnessEnclaveFiles) openFile(name string) (*os.File, error) {
 }
 
 // Make missing components through admitted directories only. The daemon
-// sets the mapped root's ownership on a directory it created itself.
+// makes a directory as the mapped root, since a mapped layer takes a new
+// file from no other owner (enclave_container_root_linux.go).
 func (self *harnessEnclaveFiles) parent(name string) (*os.File, error) {
 	parent, err := self.open(".", unix.O_DIRECTORY|unix.O_RDONLY)
 	if err != nil {
@@ -225,12 +226,12 @@ func (self *harnessEnclaveFiles) parent(name string) (*os.File, error) {
 			// established. Only an exclusive rename can install it.
 			tmp := ".ur-save-" + NewId().String()
 			fd := int(parent.Fd())
-			if err = unix.Mkdirat(fd, tmp, 0o700); err == nil {
+			if err = enclaveContainerAsRoot(self.uid, self.gid, func() error { return unix.Mkdirat(fd, tmp, 0o700) }); err == nil {
 				child, err = enclaveContainerOpenAt(parent, tmp, unix.O_DIRECTORY|unix.O_RDONLY, 0, unix.RESOLVE_NO_XDEV|unix.RESOLVE_NO_SYMLINKS)
 				if err == nil {
 					var st unix.Stat_t
 					if err = unix.Fstat(int(child.Fd()), &st); err == nil &&
-						(st.Uid != uint32(os.Geteuid()) || st.Mode&0o777 != 0o700 || st.Nlink > 2) {
+						(st.Uid != self.uid || st.Mode&0o777 != 0o700 || st.Nlink > 2) {
 						err = fs.ErrPermission
 					}
 				}
@@ -299,8 +300,11 @@ func (self *harnessEnclaveFiles) write(name string, data, expected []byte, creat
 	}
 	defer parent.Close()
 	tmp := ".ur-save-" + NewId().String()
-	file, err := enclaveContainerOpenAt(parent, tmp, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW, 0o600, unix.RESOLVE_NO_XDEV|unix.RESOLVE_NO_SYMLINKS)
-	if err != nil {
+	var file *os.File
+	if err := enclaveContainerAsRoot(self.uid, self.gid, func() (err error) {
+		file, err = enclaveContainerOpenAt(parent, tmp, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW, 0o600, unix.RESOLVE_NO_XDEV|unix.RESOLVE_NO_SYMLINKS)
+		return err
+	}); err != nil {
 		return nil, err
 	}
 	defer file.Close()

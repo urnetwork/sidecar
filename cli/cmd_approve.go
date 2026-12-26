@@ -63,7 +63,7 @@ const (
 func init() {
 	registerUrCommand(&urCommand{
 		name:    "approve",
-		usage:   "  ur approve [<approval_id>] [--deny | --revoke] [--uses=<n>] [--events=<n,...>]\n  ur approve cancel <approval_id>\n  ur approve device <sidecar_id>\n  ur approve browser <sidecar_id> [--member-device] [--network=<network>]\n  ur approve burner <sidecar_id> <mailbox_repo_id> --for=<duration> [--network=<network>]",
+		usage:   "  ur approve [<approval_id>] [--deny | --revoke] [--uses=<n>] [--events=<n,...>]\n  ur approve cancel <approval_id>\n  ur approve device <sidecar_id>\n  ur approve login <code> [--network=<name>]\n  ur approve browser <sidecar_id> [--member-device] [--network=<network>]\n  ur approve burner <sidecar_id> <mailbox_repo_id> --for=<duration> [--network=<network>]",
 		summary: "list what waits for this device's decision, or decide one on the terminal",
 		run:     runUrApprove,
 	})
@@ -457,6 +457,9 @@ func runUrApprove(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	if urOptionBool(options, "device") {
 		return runUrApproveDevice(ctx, cli, options)
 	}
+	if urOptionBool(options, "login") {
+		return runUrApproveLogin(ctx, cli, options)
+	}
 	approvalIdText, _ := options.String("<approval_id>")
 	if proposalId, err := hex.DecodeString(approvalIdText); err == nil && len(proposalId) == sha256.Size {
 		// §7.9's proposal_id, never an approval id's form
@@ -677,7 +680,7 @@ func decideUrApproval(ctx context.Context, cli *urCli, item *urApprovalItem, dec
 			cli.printf("authority_pending: revoked once another admin's device runs\n  ur approve %s\n", proposalId)
 		}
 		if reply.Pending {
-			cli.printf("signed: the network's answer was lost, so the same statements are sent again until they land\n")
+			cli.printf("signed, but the network hasn't confirmed it yet: this computer sends it again by itself until it has\n")
 		}
 		return nil
 	}
@@ -761,7 +764,7 @@ func runUrApproveProposal(ctx context.Context, cli *urCli, proposalIdText string
 	case reply.Unknown:
 		return errors.New("the proposal closed or expired before this device signed")
 	case reply.Pending:
-		cli.printf("signed: the network's answer was lost, so the same statement is sent again until it lands\n")
+		cli.printf("signed, but the network hasn't confirmed it yet: this computer sends it again by itself until it has\n")
 	default:
 		cli.printf("proposal %s: approved at entry %d\n", proposalIdText, reply.Position)
 	}

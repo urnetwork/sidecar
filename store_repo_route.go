@@ -11,6 +11,9 @@ import (
 // Which repos of a store at home are with the hosted store by now, while the network's storage moves there
 // (storage_upgrade_route.go). An endpoint without one keeps every call.
 type storageRepoRoute interface {
+	// Whether this device can tell its repos apart, by the network's log or by what it kept of a move. One that can't
+	// follows a store's answer as a whole.
+	follows() bool
 	// Asks the hosted store in the background where that is due.
 	wake()
 	// Whether the repo is with the hosted store, as far as this device knows.

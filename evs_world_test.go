@@ -201,6 +201,8 @@ type evsTestWorld struct {
 	reads          int
 	// by an entry version's bytes: one a drop took, which every record serves as zeros of the same length (elides)
 	elidedEntries map[string]bool
+	// every push's record is one that a move or a restore carried in
+	carried bool
 	// a git-mode world's ref mode, its tree as git would hash it, and the next push's sealed metadata
 	mode         protocol.EvsRefMode
 	gitState     map[string]EvsGitOid
@@ -1238,6 +1240,9 @@ func (self *evsTestWorld) pushRecordWithLock(pushId []byte, version uint64, part
 		Type: protocol.EvsBatchRecordType_EVS_BATCH_PUSH, RepoId: self.repoId, RefId: self.refId, PushId: Id(pushId),
 		SignerSidecarId: Id(commit.parsed.Push.GetSignerSidecarId()), TimeMs: commit.parsed.Push.GetTimeMs(),
 		Body: evsJoinItems([][]byte{commit.statement, commit.built.Payload}),
+	}
+	if self.carried {
+		record.Type = protocol.EvsBatchRecordType_EVS_BATCH_RESEED
 	}
 	if part == 0 && 0 < len(commit.built.Parts) {
 		places := []*EvsSealPart{}

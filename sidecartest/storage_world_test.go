@@ -160,7 +160,35 @@ func (self *migrateWorldView) HostedStoreMergeOf(sourceGenesisSha256 [sha256.Siz
 	}
 	return sidecar.ConfigHostedMerge{
 		SourceGenesisSha256: sourceGenesisSha256, SidecarId: world.signers["w"].SidecarId, MigrationId: world.migrationId, At: 2,
+		Repos: []sidecar.ConfigHostedMergeRepo{{RepoId: world.repoId, RefsSha256: self.filedRefs(), GroupFormSha256: world.keys.groupFormDigest}},
 	}, true
+}
+
+// The root that the boundaries on the destination prove themselves under, as the mover filed them.
+func (self *migrateWorldView) filedRefs() [sha256.Size]byte {
+	world := self.world
+	prefix := evsservice.ReseedKey(world.repoId, sidecar.Id{})
+	prefix = prefix[:strings.LastIndexByte(prefix, '/')+1]
+	infos, _, err := world.destination.cluster.List(world.ctx, prefix, "", 1000)
+	if err != nil {
+		return [sha256.Size]byte{}
+	}
+	for _, info := range infos {
+		object, err := world.destination.cluster.Get(world.ctx, info.Key)
+		if err != nil {
+			continue
+		}
+		raw, err := readAllAndClose(object)
+		if err != nil {
+			continue
+		}
+		if boundary, err := sidecar.VerifyEvsMovedInRepo(self.FakeGkmAuthView, raw, world.repoId); err == nil {
+			if root, err := boundary.RefsRoot(); err == nil {
+				return root
+			}
+		}
+	}
+	return sidecar.NewEvsMovedRefs(world.repoId).Digest()
 }
 
 // The merge world's authenticated GKM seam, with a destination holder waiting for its reader key.

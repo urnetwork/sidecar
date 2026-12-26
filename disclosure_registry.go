@@ -21,8 +21,9 @@
 //	         text
 //	taken    an entry whose id is §2.8's, whose English text comes first with a one-line summary and no empty item, and
 //	         which holds none of the design's form placeholders (<provider>, <inside>, <cloud>, <account>, <label>,
-//	         <service>, <revocation>, <retention>, <binary>, <harness>, <vendor>, <readers>, <training>), so an unfilled form never
-//	         shows; a translation that fails the same rules is dropped and its locale falls back to English. ATTEST's
+//	         <service>, <revocation>, <retention>, <binary>, <harness>, <vendor>, <readers>, <training>, <company>, <days>), so an
+//	         unfilled form never shows; support:urnetwork only where it names each company on the support line's list
+//	         with its days (support_disclosure.go); a translation that fails the same rules is dropped and its locale falls back to English. ATTEST's
 //	         parse refuses most of this already; the registry holds it again
 //	asks     search, enclave, connect, listeners:publish, approvals:auto, support:urnetwork, harness and plan ask before
 //	         use. Harness asks for the person's acknowledgment for that binary on that network and has label none. A plan
@@ -107,11 +108,12 @@ var computeDisclosureOpenFamilies = []ComputeDisclosureFamily{
 // The local engine's id, which never asks (§2.8's table, CO-9).
 const ComputeDisclosureIdLocal = "inference:local"
 
-// The design's form placeholders (§2.8's enclave, cloud and harness forms, §25.12's connect form, §28.13's retention): a text
+// The design's form placeholders (§2.8's enclave, cloud and harness forms, §25.12's connect form, §28.13's companies): a text
 // still holding one is an unfilled form, which no surface shows.
 var computeDisclosureFormPlaceholders = []string{
 	"<provider>", "<inside>", "<cloud>", "<account>", "<label>", "<service>", "<revocation>", "<retention>",
 	"<binary>", "<harness>", "<vendor>", "<readers>", "<training>",
+	supportFormCompany, supportFormDays,
 }
 
 // The refusals' codes, as surfaces and the sdk name them.
@@ -351,8 +353,9 @@ func computeDisclosureTextFault(text *ComputePolicyDisclosureText) string {
 	return ""
 }
 
-// entry's id and the texts a surface may show, English first, or why the registry does not take it.
-func computeDisclosureEntryTake(entry *ComputePolicyDisclosure, settings *ComputeDisclosureSettings) (ComputeDisclosureId, []*ComputePolicyDisclosureText, string) {
+// entry's id and the texts a surface may show, English first, or why the registry does not take it. policy is the one that
+// carries it, nil for this build's own.
+func computeDisclosureEntryTake(entry *ComputePolicyDisclosure, policy *ComputePolicy, settings *ComputeDisclosureSettings) (ComputeDisclosureId, []*ComputePolicyDisclosureText, string) {
 	refused := func(fault string) (ComputeDisclosureId, []*ComputePolicyDisclosureText, string) {
 		return ComputeDisclosureId{}, nil, fault
 	}
@@ -366,12 +369,27 @@ func computeDisclosureEntryTake(entry *ComputePolicyDisclosure, settings *Comput
 	if len(entry.Locales) == 0 || entry.Locales[0] == nil || entry.Locales[0].Locale != computePolicyEnglish {
 		return refused("no English text first")
 	}
-	if fault := computeDisclosureTextFault(entry.Locales[0]); fault != "" {
+	textFault := computeDisclosureTextFault
+	if id.Family == ComputeDisclosureFamilySupport && policy != nil && len(policy.Support) != 0 {
+		// who reads follows from the signed list beside the text, never from the text alone; without a line there is no
+		// host, and nothing goes
+		line, err := ParseSupportPolicyLine(policy.Support)
+		if err != nil {
+			return refused("a support line that does not read")
+		}
+		textFault = func(text *ComputePolicyDisclosureText) string {
+			if fault := computeDisclosureTextFault(text); fault != "" {
+				return fault
+			}
+			return supportDisclosureTextFault(line, text)
+		}
+	}
+	if fault := textFault(entry.Locales[0]); fault != "" {
 		return refused("its English text has " + fault)
 	}
 	texts := []*ComputePolicyDisclosureText{entry.Locales[0]}
 	for _, text := range entry.Locales[1:] {
-		if text == nil || computeDisclosureLocaleTag(text.Locale, settings) == "" || computeDisclosureTextFault(text) != "" {
+		if text == nil || computeDisclosureLocaleTag(text.Locale, settings) == "" || textFault(text) != "" {
 			// a translation the registry does not take: its locale shows English, whole
 			continue
 		}
@@ -490,7 +508,7 @@ func (self *ComputeDisclosureRegistry) currentFor(id string) (*computeDisclosure
 func (self *ComputeDisclosureRegistry) take(policy *ComputePolicy) *computeDisclosureSnapshot {
 	snapshot := &computeDisclosureSnapshot{policy: policy, idFaults: map[string]string{}}
 	take := func(entry *ComputePolicyDisclosure, policyVersion uint64) (*ComputeDisclosure, string) {
-		id, texts, fault := computeDisclosureEntryTake(entry, self.settings)
+		id, texts, fault := computeDisclosureEntryTake(entry, policy, self.settings)
 		if fault != "" {
 			return nil, fault
 		}

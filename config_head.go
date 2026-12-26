@@ -1101,6 +1101,13 @@ func checkConfigBase(head *ConfigHead, check configHeadVerification, rows *Confi
 		}
 		return nil, fmt.Errorf("%w: %w", ErrConfigHeadMismatch, err)
 	}
+	// and one that says it renews a share's signer changes that file alone (config_share_renewal.go)
+	if err := configCheckShareRenewal(check.Previous, check.SignerId, check.Header.GetShareRenewal(), head, check.PreviousHead); err != nil {
+		if errors.Is(err, ErrConfigHeadUnavailable) {
+			return nil, err
+		}
+		return nil, fmt.Errorf("%w: %w", ErrConfigHeadMismatch, err)
+	}
 
 	if rows == nil {
 		return nil, fmt.Errorf("%w: no rows to compile the head with", ErrConfigHeadMismatch)

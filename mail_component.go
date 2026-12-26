@@ -110,14 +110,16 @@ type mailReceiverFactoryArgs struct {
 	receiverWake chan<- struct{}
 	// A phone's: its listener doesn't hold off the idle lock (MailClient.Active).
 	YieldsToIdleLock bool
-	Evs              *EvsClient
-	Config           *MailConfig
-	Api              MailApi
-	Store            SidecarStore
-	Asks             *mailReceiverAsks
-	Settings         *MailReceiveSettings
-	Clock            Clock
-	Log              Logger
+	// A page's: it gives way to the network's other receivers (MailReceiverArgs.YieldsToReceivers).
+	YieldsToReceivers bool
+	Evs               *EvsClient
+	Config            *MailConfig
+	Api               MailApi
+	Store             SidecarStore
+	Asks              *mailReceiverAsks
+	Settings          *MailReceiveSettings
+	Clock             Clock
+	Log               Logger
 }
 
 // The receiver's Changed: asks the component's next pass, once however often it is called before that.
@@ -494,6 +496,10 @@ func (self *MailClient) runGeneration(run *mailComponentRun) {
 		}()
 		// taken before the pass, so a policy that changes while it runs brings the next
 		policyChanged := self.policyChanged()
+		var sidecarChanged <-chan struct{}
+		if self.sidecar != nil {
+			_, sidecarChanged = self.sidecar.WatchMemberReplica()
+		}
 		wait := self.settings.CheckInterval
 		// a wake's pass receives and leaves the rest: the next one comes as the person does
 		woken := self.onlyWoken()
@@ -507,16 +513,20 @@ func (self *MailClient) runGeneration(run *mailComponentRun) {
 		}
 		if !self.pass(run) {
 			wait = self.settings.UnboundCheckInterval
-		} else if !woken {
-			run.wakeTrash()
-			run.wakeListRules()
-			if retry := self.passMailBlocks(run); retry > 0 && retry < wait {
-				wait = retry
-			}
-			if self.settings.Profile.MayIndex() && run.ctx.Err() == nil && (nextRecords.IsZero() || self.settings.RecordsCheckInterval > 0 && !self.clock.Now().Before(nextRecords)) {
-				if dkim, receiver := self.mailRecordWorkers(); dkim != nil || receiver != nil {
-					if _, err := self.mailRecordKeys(run.ctx, &mailRecordRepair{}); err == nil {
-						nextRecords = self.clock.Now().Add(self.settings.RecordsCheckInterval)
+		} else {
+			// bound: what it works on tells of itself from here
+			sidecarChanged = nil
+			if !woken {
+				run.wakeTrash()
+				run.wakeListRules()
+				if retry := self.passMailBlocks(run); retry > 0 && retry < wait {
+					wait = retry
+				}
+				if self.settings.Profile.MayIndex() && run.ctx.Err() == nil && (nextRecords.IsZero() || self.settings.RecordsCheckInterval > 0 && !self.clock.Now().Before(nextRecords)) {
+					if dkim, receiver := self.mailRecordWorkers(); dkim != nil || receiver != nil {
+						if _, err := self.mailRecordKeys(run.ctx, &mailRecordRepair{}); err == nil {
+							nextRecords = self.clock.Now().Add(self.settings.RecordsCheckInterval)
+						}
 					}
 				}
 			}
@@ -531,6 +541,7 @@ func (self *MailClient) runGeneration(run *mailComponentRun) {
 		case <-changed:
 		case <-policyChanged:
 		case <-wokenChanged:
+		case <-sidecarChanged:
 		case <-run.receiverWake:
 		case <-run.verifyRecords:
 			verifyServer = true
@@ -1147,17 +1158,18 @@ func (self *MailClient) startReceiver(run *mailComponentRun, binding *MailBindin
 		return nil, err
 	}
 	args := &mailReceiverFactoryArgs{
-		recordsWake:      run.recordsWake,
-		receiverWake:     run.receiverWake,
-		YieldsToIdleLock: self.Profile().YieldsToIdleLock(),
-		Evs:              binding.Evs,
-		Config:           config,
-		Api:              binding.Api,
-		Store:            self.store,
-		Asks:             self.receiverAsks,
-		Settings:         self.settings.Receive,
-		Clock:            self.clock,
-		Log:              self.log,
+		recordsWake:       run.recordsWake,
+		receiverWake:      run.receiverWake,
+		YieldsToIdleLock:  self.Profile().YieldsToIdleLock(),
+		YieldsToReceivers: self.Profile().YieldsToReceivers(),
+		Evs:               binding.Evs,
+		Config:            config,
+		Api:               binding.Api,
+		Store:             self.store,
+		Asks:              self.receiverAsks,
+		Settings:          self.settings.Receive,
+		Clock:             self.clock,
+		Log:               self.log,
 	}
 	if binding.Config != nil {
 		state, err := binding.Config()

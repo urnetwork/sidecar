@@ -227,6 +227,9 @@ func (self *Sidecar) fileExportEnd(id, ticket string, destination *FileDestinati
 	if !ok || kind == 1 && action != "share" {
 		return nil, ErrFileExportCanceled
 	}
+	if workspace, ok := editor.store.fileOpenTarget.(*fileWorkspaceTarget); ok {
+		workspace.handedOut(handoff.path, handoff.data)
+	}
 	label, _ := redactor.Redact([]byte(strings.Join(strings.Fields(destination.Target), " ")))
 	target := indexCutUtf8(string(label), DefaultRecordBodySettings().FileTargetByteCount)
 	body := &protocol.DisclosureBody{Act: RecordDisclosureActFile, Destination: kind, Target: target, File: link}

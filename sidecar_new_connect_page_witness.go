@@ -917,6 +917,15 @@ func (self *pageWitness) SealAllowed(groupId Id) error {
 	return nil
 }
 
+var _ sidecarHeadCheckRevoker = (*pageWitness)(nil)
+
+// Routes a revocation this device signed to the live store's stop state (§6.4's revoker row).
+func (self *pageWitness) TrackRevocation(position uint64) {
+	if stop, _ := self.currentStop(); stop != nil {
+		stop.TrackRevocation(position)
+	}
+}
+
 // Routes an externally observed fork to the live store's stop state.
 func (self *pageWitness) ReportFork(fork HeadFork) {
 	if stop, _ := self.currentStop(); stop != nil {

@@ -330,18 +330,27 @@ func (self *ComputeSearchAdmission) parse(body *protocol.ComputeSearchAuthorizeR
 	return parsed, nil
 }
 
-// The policy's search line and the catalog's price, held against parsed (steps 3 and 4).
-func (self *ComputeSearchAdmission) checkOffer(request *ComputeRequest, body *protocol.ComputeSearchAuthorizeRequest, parsed *computeSearchParsed) *ComputeRefusal {
+// The signed policy's search line, and until when its document is in force.
+func (self *ComputeSearchAdmission) policyLine() (*sidecar.WebSearchPolicyLine, time.Time, *ComputeRefusal) {
 	var policy *sidecar.ComputePolicy
 	if self.engine.deps.Policy != nil {
 		policy = self.engine.deps.Policy()
 	}
 	if policy == nil || len(policy.Search) == 0 {
-		return &ComputeRefusal{Code: ComputeRefusalSearchOff, Reason: ComputeSearchOffReasonPolicyLine}
+		return nil, time.Time{}, &ComputeRefusal{Code: ComputeRefusalSearchOff, Reason: ComputeSearchOffReasonPolicyLine}
 	}
 	line, err := sidecar.ParseWebSearchPolicyLine(policy.Search, self.settings.webSearch())
 	if err != nil {
-		return &ComputeRefusal{Code: ComputeRefusalSearchOff, Reason: ComputeSearchOffReasonPolicyLine}
+		return nil, time.Time{}, &ComputeRefusal{Code: ComputeRefusalSearchOff, Reason: ComputeSearchOffReasonPolicyLine}
+	}
+	return line, policy.NotAfter(), nil
+}
+
+// The policy's search line and the catalog's price, held against parsed (steps 3 and 4).
+func (self *ComputeSearchAdmission) checkOffer(ctx context.Context, body *protocol.ComputeSearchAuthorizeRequest, parsed *computeSearchParsed) *ComputeRefusal {
+	line, _, refusal := self.policyLine()
+	if refusal != nil {
+		return refusal
 	}
 	if !bytes.Equal(body.GetAsset(), line.Asset[:]) {
 		return &ComputeRefusal{Code: ComputeRefusalInvalid, Reason: ComputeSearchInvalidReasonAsset}
@@ -352,7 +361,7 @@ func (self *ComputeSearchAdmission) checkOffer(request *ComputeRequest, body *pr
 	if line.CeilingAmount < parsed.amount {
 		return &ComputeRefusal{Code: ComputeRefusalInvalid, Reason: ComputeSearchInvalidReasonCeiling}
 	}
-	version, refusal := self.engine.computeCatalogAt(request.Ctx, parsed.catalogVersion)
+	version, refusal := self.engine.computeCatalogAt(ctx, parsed.catalogVersion)
 	if refusal != nil {
 		return refusal
 	}
@@ -506,7 +515,7 @@ func (self *ComputeSearchAdmission) authorize(request *ComputeRequest, body *pro
 	if !self.admissionsSafe(ctx) {
 		return nil, self.capacity(ComputeSearchCapacityReasonAdmissions)
 	}
-	if refusal := self.checkOffer(request, body, parsed); refusal != nil {
+	if refusal := self.checkOffer(ctx, body, parsed); refusal != nil {
 		return nil, refusal
 	}
 	now := self.engine.clock.Now()

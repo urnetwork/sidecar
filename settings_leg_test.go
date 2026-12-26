@@ -202,6 +202,7 @@ func TestDefaultsAreTheLegs(t *testing.T) {
 	}
 	evs, search, protocol, keychain := settings.Evs, settings.Search, settings.ProtocolSettings, settings.KeychainSettings
 
+	var noSocketNames *SidecarSocketNamesSettings
 	desktopEvs := []any{int64(8 * 1024 * 1024), 4, 4, 7 * 1024 * 1024, 4, false, true}
 	phoneEvs := []any{int64(1024 * 1024), 2, 2, 1024 * 1024, 2, true, false}
 	workerEvs := []any{int64(8 * 1024 * 1024), 1, 1, 7 * 1024 * 1024, 1, false, true}
@@ -263,6 +264,14 @@ func TestDefaultsAreTheLegs(t *testing.T) {
 			name: "mail profile",
 			got:  DefaultMailSettings().Profile,
 			want: [4]any{MailHostProfileDaemon, MailHostProfileIos, MailHostProfileAndroid, MailHostProfilePage},
+		},
+		// a page has the sockets for its mail and its network's store alone (owner decisions 1150, 1440)
+		{
+			name: "socket names",
+			got:  settings.Sockets.Names,
+			want: [4]any{noSocketNames, noSocketNames, noSocketNames, &SidecarSocketNamesSettings{
+				Listen: []string{"smtp/25/mx"}, Dial: []string{"ur/smtpedge", "evs/store"},
+			}},
 		},
 	}
 	for _, check := range checks {

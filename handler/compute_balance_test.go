@@ -4,6 +4,7 @@ package handler
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -43,6 +44,27 @@ func TestComputeBalanceAnswersTheStorageDeleteTime(t *testing.T) {
 	}
 	if _, ok := fields["storage_delete_time_ms"]; ok {
 		t.Error("an active account answers a deletion day")
+	}
+}
+
+// The period is in the answer only where the read gave one, its day in Unix milliseconds.
+func TestComputeBalanceAnswersThePeriodAskedFor(t *testing.T) {
+	start := time.Date(2026, time.December, 14, 0, 0, 0, 0, time.UTC)
+	autoRenew := &controller.ComputeAutoRenewState{Threshold: &controller.ComputeThresholdState{}, Monthly: &controller.ComputeMonthlyState{}}
+	balance := &controller.ComputeBalanceState{State: model.ComputeAccountStateActive, Period: &controller.ComputePeriodState{
+		StartTime: start, Plan: true, UsedNanoUsd: 3_100_000_000, SetAsideNanoUsd: 4_320_000_000,
+	}}
+	answer := ComputeBalanceAnswerOf(balance, autoRenew, true, true)
+	if want := (ComputePeriodBody{StartTimeMs: start.UnixMilli(), Plan: true, UsedNanoUsd: 3_100_000_000, SetAsideNanoUsd: 4_320_000_000}); answer.Period == nil || *answer.Period != want {
+		t.Errorf("the period %+v, want %+v", answer.Period, want)
+	}
+	balance.Period = nil
+	encoded, err := json.Marshal(ComputeBalanceAnswerOf(balance, autoRenew, true, true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(encoded), `"period"`) {
+		t.Errorf("a period nobody asked for: %s", encoded)
 	}
 }
 

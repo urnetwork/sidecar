@@ -387,11 +387,10 @@ func DaemonDirectoryMethods(daemon *Daemon, backends *DaemonDirectoryBackends) [
 	announce := backends.Announce
 	if announce == nil {
 		announce = func(ctx context.Context, sidecar *Sidecar, args *DirectoryRepoAnnounceArgs) (any, error) {
-			client := sidecar.Directory()
-			if client == nil {
-				return nil, fmt.Errorf("%w: this network is personal, or its team directory does not exist yet", ErrDirectoryNone)
+			write, err := sidecar.AnnounceRepoToTeam(ctx, args)
+			if errors.Is(err, ErrDirectoryNone) {
+				return nil, fmt.Errorf("%w: this network is personal, or its team directory does not exist yet", err)
 			}
-			write, err := client.AnnounceRepo(ctx, args)
 			if err != nil {
 				return nil, err
 			}
