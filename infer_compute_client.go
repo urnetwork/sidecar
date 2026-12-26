@@ -129,6 +129,9 @@ type computeServiceClientArgs struct {
 	Log Logger
 	// Typed failure codes, with no request or incident fields.
 	SupportLog SupportLogWriter
+	// Told of each refusal for the network's balance (insufficient_quota's balance), whichever route it answered: the
+	// device then reads the balance at once (§9.9). It must not block; nil tells nobody.
+	BalanceRefused func()
 }
 
 // The device's compute service client. See the file header.
@@ -140,6 +143,8 @@ type ComputeServiceClient struct {
 	clock       Clock
 	log         Logger
 	supportLog  SupportLogWriter
+	// told of each refusal for the balance; nil for none
+	balanceRefused func()
 
 	stateLock sync.Mutex
 	// the broker's clock less this device's, and whether it was read from ComputeServiceTimeHeader or a Date
@@ -184,6 +189,8 @@ func newComputeServiceClient(args *computeServiceClientArgs) (*ComputeServiceCli
 		clock:       clock,
 		log:         log,
 		supportLog:  SupportLogOrNone(args.SupportLog),
+
+		balanceRefused: args.BalanceRefused,
 	}, nil
 }
 
@@ -406,7 +413,16 @@ func (self *ComputeServiceClient) refusal(route string, status int, header http.
 			refusal.RetryAfter = time.Duration(seconds) * time.Second
 		}
 	}
+	self.noteBalanceRefused(refusal)
 	return refusal
+}
+
+// Tells the host of a refusal for the network's balance, and of no other: a budget's or an open hold's says nothing of
+// the balance. EnclaveClient, which reads its routes' refusals itself, tells its own through here.
+func (self *ComputeServiceClient) noteBalanceRefused(refusal *ComputeServiceError) {
+	if self.balanceRefused != nil && refusal.Code == string(InferErrorInsufficientQuota) && refusal.Reason == InferQuotaReasonBalance {
+		self.balanceRefused()
+	}
 }
 
 // Whether word may name a code or reason: lowercase letters, digits and underscores, at most maxByteCount, so nothing
@@ -489,6 +505,12 @@ func newSidecarComputeServiceClient(sidecar *Sidecar) (*ComputeServiceClient, er
 		HttpClient: sidecarComputeServiceHttpClient(sidecar),
 		// a compute host is URnetwork's (§6.9)
 		ServiceKeyExchange: sidecar.settings.ServiceKeyExchange,
+		// a call refused for the balance reads it now, not at the next poll or hint (§9.9)
+		BalanceRefused: func() {
+			if client, err := sidecar.ComputeClient(); err == nil {
+				client.HoldRefused()
+			}
+		},
 	})
 }
 
