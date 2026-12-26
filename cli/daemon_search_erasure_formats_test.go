@@ -47,7 +47,9 @@ func TestDaemonHostedVaultQueriesStayLocalAcrossSignedErasure(t *testing.T) {
 func runDaemonSignedVaultSearch(t *testing.T, formats []uint32, checkPrivacy bool) {
 	t.Helper()
 	for _, format := range formats {
-		func(t *testing.T) {
+		// a test of its own, so its cleanups end this format's world: the process holds one Net's test hooks at a
+		// time, and the next format builds a Net
+		if !t.Run(fmt.Sprintf("format_%d", format), func(t *testing.T) {
 			world, engines, devices := newDaemonSearchReaderWorldInFormat(t, 1, false, format)
 			var traffic *daemonVaultSearchTraffic
 			if checkPrivacy {
@@ -350,7 +352,9 @@ func runDaemonSignedVaultSearch(t *testing.T, formats []uint32, checkPrivacy boo
 				t.Log("both distinct vault searches completed with zero foreground EVS and GKM requests before and after signed erasure")
 			}
 			t.Logf("format %d verified the target ERASE, expired the old cursor and kept the control document", format)
-		}(t)
+		}) {
+			t.Fatalf("format %d failed", format)
+		}
 	}
 }
 

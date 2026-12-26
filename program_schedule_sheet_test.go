@@ -247,7 +247,9 @@ func TestProgramScheduleLateWindow(t *testing.T) {
 }
 
 // An entry of another kind that lands as one of the sheet's reads of the vault is under way, whichever read that is, says
-// nothing of the schedule: the person's review, approval, smaller terms and switching off go through, each once.
+// nothing of the schedule: the person's review, approval, smaller terms and switching off go through, each once. Nor does
+// one this device writes once the vault is read and before the schedule is written: each time the act asks for the
+// authorization, but as an entry is sealed, which keeps every other out.
 func TestProgramScheduleSheetReadsPastAnEntrySentBetween(t *testing.T) {
 	type sheetAct func(t *testing.T, w *testStandingWorld, sheet *sidecar.ProgramSchedules, draft *sidecar.ProgramPageScheduleRequest) (act func() (*sidecar.Id, error), versions int)
 	file := func(t *testing.T, w *testStandingWorld, sheet *sidecar.ProgramSchedules, draft *sidecar.ProgramPageScheduleRequest) (sidecar.Id, func() (*sidecar.Id, error)) {
@@ -307,34 +309,51 @@ func TestProgramScheduleSheetReadsPastAnEntrySentBetween(t *testing.T) {
 			}, 2
 		}},
 	} {
-		// a world for each read an entry lands in, until the act ends before the read it would land in
-		reached := 0
-		for at := 1; reached == at-1; at++ {
-			w, sheet, draft, _ := newTestScheduleSheet(t)
-			act, versions := step.act(t, w, sheet, draft)
-			listings := &testScheduleListings{RecordStreams: w.device.tap.RecordStreams}
-			listings.between = func(listing int) {
-				if listing != at {
-					return
+		for _, in := range []string{"read", "ask"} {
+			// a world for each read or ask an entry comes in, until the act ends before the one it would come in
+			reached := 0
+			for at := 1; reached == at-1; at++ {
+				w, sheet, draft, _ := newTestScheduleSheet(t)
+				act, versions := step.act(t, w, sheet, draft)
+				if in == "read" {
+					listings := &testScheduleListings{RecordStreams: w.device.tap.RecordStreams}
+					listings.between = func(listing int) {
+						if listing != at {
+							return
+						}
+						reached = at
+						ref := testRecordAppend(t, w.record, testRecordNote(nil, "sent between"))
+						if err := w.record.Land(t.Context(), []*sidecar.RecordEntryRef{ref}); err != nil {
+							t.Error(err)
+						}
+					}
+					w.device.tap.RecordStreams = listings
+				} else {
+					asks := 0
+					w.device.setAsked(func() {
+						asks++
+						if asks != at {
+							return
+						}
+						reached = at
+						if !sidecar.RecordSealingForTest(w.record) {
+							testRecordAppend(t, w.record, testRecordNote(nil, "written between"))
+						}
+					})
 				}
-				reached = at
-				ref := testRecordAppend(t, w.record, testRecordNote(nil, "sent between"))
-				if err := w.record.Land(t.Context(), []*sidecar.RecordEntryRef{ref}); err != nil {
-					t.Error(err)
+				scheduleId, err := act()
+				w.device.setAsked(nil)
+				if err != nil || scheduleId == nil {
+					t.Errorf("%s with an entry in its %s %d: %v, %v", step.label, in, at, scheduleId, err)
+					continue
+				}
+				if held := len(w.schedules(*scheduleId)); held != versions {
+					t.Errorf("%s with an entry in its %s %d left %d versions of the schedule, not %d", step.label, in, at, held, versions)
 				}
 			}
-			w.device.tap.RecordStreams = listings
-			scheduleId, err := act()
-			if err != nil || scheduleId == nil {
-				t.Errorf("%s with an entry in its read %d: %v, %v", step.label, at, scheduleId, err)
-				continue
+			if reached < 2 {
+				t.Errorf("%s had %d of its %ss", step.label, reached, in)
 			}
-			if held := len(w.schedules(*scheduleId)); held != versions {
-				t.Errorf("%s with an entry in its read %d left %d versions of the schedule, not %d", step.label, at, held, versions)
-			}
-		}
-		if reached < 2 {
-			t.Errorf("%s read the vault %d times", step.label, reached)
 		}
 	}
 }
