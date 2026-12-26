@@ -320,6 +320,44 @@ func TestAHoldBeginsAnewForALaterEnd(t *testing.T) {
 	}
 }
 
+// A keeper's turn is counted anew the same way: from the later end, not from the one that a base passed.
+func TestAKeepersTurnBeginsAnewForALaterEnd(t *testing.T) {
+	net := newTestConfigNet(t)
+	first, second, third := net.admitAdmin("lost phone"), net.admitAdmin("second admin"), net.admitAdmin("third admin")
+	repoId := net.movedRepo(net.owner, "a repo moved in")
+	for _, device := range []testConfigDevice{first, second, third} {
+		net.repoAdmin(net.owner, repoId, device.sidecarId, protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD)
+	}
+	store := &testMovedAgainStore{repoId: repoId, signerId: first.sidecarId, state: net.log.State}
+	start := time.UnixMilli(net.log.State().TimeMs())
+	net.revokeLost(net.owner, first.sidecarId)
+	// the last of those left once the second admin is gone too, so its turn is the second
+	signers := slices.DeleteFunc(net.log.State().movedSigners(repoId, nil), func(signerId Id) bool { return signerId == second.sidecarId })
+	if len(signers) != 2 {
+		t.Fatalf("%d devices may sign once both ended", len(signers))
+	}
+	keeperId := signers[1]
+	client := store.client(keeperId)
+	turnWait := client.settings.MovedAgainTurnWait
+	pass := func(name string, at time.Time, wantSigned int, wantWait time.Duration) {
+		t.Helper()
+		wait, err := client.signMovedAgainPass(t.Context(), net.log.State(), keeperId, at, false)
+		if err != nil || store.signCount != wantSigned || wantWait != 0 && wait != wantWait {
+			t.Fatalf("%s: signed %d times, waits %s, %v", name, store.signCount, wait, err)
+		}
+	}
+	pass("the first end", start, 0, 0)
+	state := net.log.State()
+	if verdict := net.fold(net.owner, state.Pin().GetVersion(), state.Base().GetConfigVersion()); !verdict.Accepted() {
+		t.Fatalf("the base past the first end: %v", verdict.Refusal)
+	}
+	store.signerId = second.sidecarId
+	net.revokeLost(net.owner, second.sidecarId)
+	later := start.Add(10 * turnWait)
+	pass("a later end", later, 0, turnWait)
+	pass("the turn since the later end", later.Add(turnWait), 1, 0)
+}
+
 // The log gives the end of a role no position. What a device that goes with its role moved in holds a base as any other's
 // does, at each try, and anew where a base passed such an end before; for the one that base passed, which it may be nobody
 // can sign for, there is no other hold.

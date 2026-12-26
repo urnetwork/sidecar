@@ -8,6 +8,7 @@ package sidecartest
 import (
 	"bytes"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/urnetwork/sidecar"
@@ -79,6 +80,25 @@ func TestEvsStagedContentGoesOnThroughEachReseedEndToEnd(t *testing.T) {
 				t.Fatalf("%s from store %d: %q, %v", path, store, got, err)
 			}
 		}
+	}
+	// the mirror holds each such file apart from its push's record, and its check misses one that is gone
+	mirror := newWorldMirror(t, world, w)
+	if synced, err := mirror.Sync(world.ctx); err != nil || synced.MissingCount != 0 {
+		t.Fatalf("the last mirror's sync: %+v, %v", synced, err)
+	}
+	segments := mirrorKeys(t, mirror, sidecar.EvsMirrorSegments)
+	if len(segments) == 0 {
+		t.Fatal("the last mirror holds no staged file apart from its record")
+	}
+	if err := mirror.Store().Remove(segments[0]); err != nil {
+		t.Fatal(err)
+	}
+	name, err := segments[0].Name()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if check, err := mirror.Check(world.ctx); err != nil || len(check.Failures) != 1 || !strings.Contains(check.Failures[0], name) {
+		t.Fatalf("the check of a mirror without %s: %+v, %v", name, check, err)
 	}
 }
 

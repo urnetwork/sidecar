@@ -1127,36 +1127,53 @@ func TestEnrollRefusesALockedInstance(t *testing.T) {
 	}
 }
 
-// Unlock returns before the run loop has taken the Sidecar out of Locked. An enrollment made meanwhile waits for the
-// loop instead of refusing a store that is open.
+// Unlock returns before the run loop has taken the Sidecar out of Locked. An enrollment made meanwhile, of a device, of
+// a host's child or by a pairing, waits for the loop instead of refusing a store that is open.
 func TestEnrollRightAfterUnlockWaitsForTheRunLoop(t *testing.T) {
-	world := newTestEnrollWorld(t)
-	locked, release := make(chan struct{}), make(chan struct{})
-	remove := world.sidecar.AddEventCallback(func(event SidecarEvent) {
-		if event.Kind == SidecarEventState && event.State == SidecarStateLocked {
-			close(locked)
-			<-release
+	for _, way := range []struct {
+		name   string
+		enroll func(ctx context.Context, world *testEnrollWorld) error
+	}{
+		{name: "a device", enroll: func(ctx context.Context, world *testEnrollWorld) error { return world.enroll(ctx) }},
+		{name: "a child", enroll: func(ctx context.Context, world *testEnrollWorld) error {
+			childId := NewId()
+			return world.sidecar.Enroll(ctx, &SidecarEnrollCredential{ParentClientId: NewId(),
+				MintChild: func(ctx context.Context, clientPublicKey []byte) (*SidecarAuthClientResult, error) {
+					return &SidecarAuthClientResult{ByClientJwt: testPairChildToken(world.api.networkId, childId, true), ClientId: childId, AdminRefused: true, StrictExp: true}, nil
+				}})
+		}},
+		{name: "a pairing", enroll: func(ctx context.Context, world *testEnrollWorld) error {
+			return world.sidecar.Pair(ctx, testPairChildToken(world.api.networkId, NewId(), true))
+		}},
+	} {
+		world := newTestEnrollWorld(t)
+		locked, release := make(chan struct{}), make(chan struct{})
+		remove := world.sidecar.AddEventCallback(func(event SidecarEvent) {
+			if event.Kind == SidecarEventState && event.State == SidecarStateLocked {
+				close(locked)
+				<-release
+			}
+		})
+		defer remove()
+		world.instance.Lock()
+		<-locked
+		if err := world.sidecar.Unlock(testPass); err != nil {
+			close(release)
+			t.Fatal(err)
 		}
-	})
-	defer remove()
-	world.instance.Lock()
-	<-locked
-	if err := world.sidecar.Unlock(testPass); err != nil {
+		ended, cancel := context.WithCancel(context.Background())
+		cancel()
+		err := way.enroll(ended, world)
+		paths := world.api.requestedPaths()
 		close(release)
-		t.Fatal(err)
+		if !errors.Is(err, context.Canceled) || len(paths) != 0 {
+			t.Fatalf("%s while the run loop is behind: %v, sent %v", way.name, err, paths)
+		}
+		if err := way.enroll(context.Background(), world); err != nil {
+			t.Fatalf("%s right after the unlock: %v", way.name, err)
+		}
+		awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
 	}
-	ended, cancel := context.WithCancel(context.Background())
-	cancel()
-	err := world.enroll(ended)
-	paths := world.api.requestedPaths()
-	close(release)
-	if !errors.Is(err, context.Canceled) || len(paths) != 0 {
-		t.Fatalf("an enrollment while the run loop is behind: %v, sent %v", err, paths)
-	}
-	if err := world.enroll(context.Background()); err != nil {
-		t.Fatalf("an enrollment right after the unlock: %v", err)
-	}
-	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
 }
 
 // The files under one network's directory.
