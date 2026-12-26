@@ -208,6 +208,9 @@ type SearchCacheRef struct {
 	// More masks were asked of the ref than Search.EraseMaskCount, or a mask did not decode: every probe of the ref
 	// fails, so every candidate is masked, until the ref is dropped (state_search_delete.go).
 	ErasedOverflow bool
+
+	// how far the repo's ERASEs were applied to the ref's files, zero for none (setErasuresApplied)
+	erasures evsCacheErased
 }
 
 // One erasure mask of a doc key in a ref (state_search_delete.go).
@@ -230,6 +233,7 @@ type searchCacheHoldingsWire struct {
 	Retained       []searchCacheRetainedWire `json:"retained,omitempty"`
 	Erased         []searchCacheErasedWire   `json:"erased,omitempty"`
 	ErasedOverflow bool                      `json:"erased_overflow,omitempty"`
+	Erasures       *evsCacheErased           `json:"erasures,omitempty"`
 }
 
 // One erasure mask of the holdings record.
@@ -560,6 +564,9 @@ func (self *SearchCache) loadRefWithLock(repoId Id, refId Id) (*SearchCacheRef, 
 			ref.Retained = append(ref.Retained, retained.retained())
 		}
 		ref.ErasedOverflow = wire.ErasedOverflow
+		if wire.Erasures != nil {
+			ref.erasures = *wire.Erasures
+		}
 		for _, erased := range wire.Erased {
 			key, err := hex.DecodeString(erased.Key)
 			if err != nil || len(key) != indexIdByteCount {
@@ -594,6 +601,10 @@ func (self *SearchCache) storeRefWithLock(ref *SearchCacheRef) error {
 		return self.removeCounted(name)
 	}
 	wire := &searchCacheHoldingsWire{Version: searchCacheHoldingsVer, RefVersion: ref.RefVersion, ErasedOverflow: ref.ErasedOverflow}
+	if ref.erasures.Version != 0 {
+		erasures := ref.erasures
+		wire.Erasures = &erasures
+	}
 	for _, file := range ref.Files {
 		fileWire := searchCacheFileWire{
 			Path:     file.Key.Path,
@@ -1050,6 +1061,95 @@ func (self *SearchCache) RepoIds() ([]Id, error) {
 	}
 	slices.SortFunc(repoIds, Id.Cmp)
 	return repoIds, nil
+}
+
+// The refs of repoId the cache holds something of, sorted.
+func (self *SearchCache) RefIds(repoId Id) ([]Id, error) {
+	self.operationLock.Lock()
+	defer self.operationLock.Unlock()
+	refs, err := self.repoRefsWithLock(repoId)
+	if err != nil {
+		return nil, err
+	}
+	refIds := make([]Id, 0, len(refs))
+	for _, ref := range refs {
+		refIds = append(refIds, ref.RefId)
+	}
+	slices.SortFunc(refIds, Id.Cmp)
+	return refIds, nil
+}
+
+// The records of the repo's refs that hold something.
+func (self *SearchCache) repoRefsWithLock(repoId Id) ([]*SearchCacheRef, error) {
+	refKeys, err := self.refKeysWithLock()
+	if err != nil {
+		return nil, err
+	}
+	refs := []*SearchCacheRef{}
+	for _, refKey := range refKeys {
+		if refKey[0] != repoId {
+			continue
+		}
+		ref, err := self.loadRefWithLock(refKey[0], refKey[1])
+		if err != nil {
+			return nil, err
+		}
+		if !ref.holdsNothing() {
+			refs = append(refs, ref)
+		}
+	}
+	return refs, nil
+}
+
+// How far the repo's ERASEs were applied to everything the cache holds of it: the least far of its refs. False where
+// it holds nothing an ERASE could name, no record under a slot key and no retained bucket.
+func (self *SearchCache) erasuresApplied(repoId Id) (evsCacheErased, bool, error) {
+	self.operationLock.Lock()
+	defer self.operationLock.Unlock()
+	refs, err := self.repoRefsWithLock(repoId)
+	if err != nil {
+		return evsCacheErased{}, false, err
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	var applied evsCacheErased
+	found := false
+	for _, ref := range refs {
+		if len(ref.Retained) == 0 && !slices.ContainsFunc(ref.Files, func(file SearchCacheFile) bool { return file.SlotKeyed }) {
+			continue
+		}
+		if !found || ref.erasures.Version < applied.Version {
+			applied = ref.erasures
+		}
+		found = true
+	}
+	return applied, found, nil
+}
+
+// Records that the repo's ERASEs were applied through erasures to everything the cache holds of it. It goes with each
+// ref's files, so what is cached anew later is looked at from the first ERASE again.
+func (self *SearchCache) setErasuresApplied(repoId Id, erasures evsCacheErased) error {
+	self.operationLock.Lock()
+	defer self.operationLock.Unlock()
+	refs, err := self.repoRefsWithLock(repoId)
+	if err != nil {
+		return err
+	}
+	for _, ref := range refs {
+		changed := func() bool {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			changed := ref.erasures != erasures
+			ref.erasures = erasures
+			return changed
+		}()
+		if changed {
+			if err := self.storeRefWithLock(ref); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // Drops everything the cache holds of a repo, every ref of it.

@@ -27,6 +27,12 @@ type memberSearchHost struct {
 	source    *memberSearchSource
 	// the network's log moved, or its follower stands: the cache is looked through for repos this device no longer reads
 	readsMoved chan struct{}
+	// ERASEs may name what the cache holds (search_member_erase.go): the wake of the loop that takes it out, and under
+	// the lock the repos asked for since, or every repo
+	erasuresMoved  chan struct{}
+	erasureLock    sync.Mutex
+	erasureRepoIds map[Id]bool
+	erasureAll     bool
 }
 
 // Binds the hosted network's existing clients. The cache and queries open on first use, after enrollment.
@@ -34,12 +40,13 @@ func (self *Sidecar) BindMemberSearch(ctx context.Context, clients func() (*EvsC
 	if clients == nil {
 		return
 	}
-	host := &memberSearchHost{running: self, ctx: ctx, clients: clients, readsMoved: make(chan struct{}, 1)}
+	host := &memberSearchHost{running: self, ctx: ctx, clients: clients, readsMoved: make(chan struct{}, 1), erasuresMoved: make(chan struct{}, 1)}
 	search := self.searchOf()
 	search.stateLock.Lock()
 	search.member = host
 	search.stateLock.Unlock()
 	go host.run()
+	go host.runErasures()
 	context.AfterFunc(ctx, func() {
 		host.buildLock.Lock()
 		defer host.buildLock.Unlock()
@@ -145,13 +152,16 @@ func (self *memberSearchHost) open() (*SearchEngine, error) {
 	}
 	// Each entry of the network's log may take a read away. The cache of what is gone goes on run's goroutine.
 	removeEntries := config.AddEntryCallback(func(*SidecarAuthorityEntry) { self.askReads() })
+	removeErased := evs.addErasedListener(func(repoId Id) { self.askErasures(&repoId) })
 	context.AfterFunc(self.ctx, func() {
 		removeEntries()
+		removeErased()
 		removeHooks()
 	})
 	syncer.Start(self.ctx)
 	self.engine, self.syncer, self.source = engine, syncer, source
 	self.askReads()
+	self.askErasures(nil)
 	return engine, nil
 }
 
@@ -186,6 +196,8 @@ type memberSearchSource struct {
 	// before this one left
 	cached map[Id]bool
 	record *SidecarRecord
+	// the erasure loop's alone: the ERASEs applied past the place the cache's record stands at (search_member_erase.go)
+	erasedPast map[Id]*memberSearchErasedPast
 }
 
 // Refuses pending, closed, locked, replaced or freshly revoked identities.
@@ -791,6 +803,7 @@ func (self *memberSearchHost) run() {
 		}
 		// a grant that ran out since the last look moved no log
 		self.dropLostReads()
+		self.askErasures(nil)
 		if err := engine.refreshScope(self.ctx, nil); err == nil {
 			engine.args.Sync.triggerAll(reason)
 		}
