@@ -90,6 +90,8 @@ type tlsPublishGateBackend struct {
 	grants    *AclGrantFiler
 	sidecar   *sidecarTlsPublishBackend
 	directory string
+	// what a test makes of the endpoint, nil for itself
+	wrap func(endpoint tlsPublishEndpoint) tlsPublishEndpoint
 
 	stateLock sync.Mutex
 	served    []*tlsPublishGateServe
@@ -161,6 +163,9 @@ func (self *tlsPublishGateBackend) serve(ctx context.Context, target *TlsFrontTa
 	}()
 	if err != nil {
 		return nil, err
+	}
+	if self.wrap != nil {
+		return self.wrap(listener), nil
 	}
 	return listener, nil
 }

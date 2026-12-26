@@ -40,7 +40,7 @@ func TestDaemonTlsMethodsAreNetworkMethods(t *testing.T) {
 		}
 	}
 	if !slices.Equal(names, []string{"tls.publish", "tls.unpublish", "tls.status", "tls.sign_in_state", "tls.set_routes", "tls.set_invites",
-		"tls.set_sign_in", "tls.charges_ended", TlsMethodNames, TlsMethodNameChoices, TlsMethodNamePublish, TlsMethodNameStop, TlsMethodNameForget}) {
+		"tls.set_sign_in", "tls.charges_ended", TlsMethodNames, TlsMethodNameChoices, TlsMethodNamePublish, TlsMethodNameStop, TlsMethodNameLink, TlsMethodNameForget}) {
 		t.Errorf("methods %v", names)
 	}
 }
