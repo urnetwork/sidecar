@@ -216,6 +216,8 @@ func (self *ServiceGateForTest) Authorize(ctx context.Context, action *SidecarAc
 // What a test's service world is built with.
 type ServiceWorldArgsForTest struct {
 	HumanInput *HumanInput
+	// What a call answers where this device cannot ask the person; nil for the plain refusal.
+	HumanRefusal func(ctx context.Context) error
 	// The service component's clock, or nil for the device's.
 	Clock Clock
 	// Nil takes the defaults.
@@ -278,6 +280,7 @@ func NewServiceWorldForTest(t *testing.T, device *ConnectDeviceForTest, args *Se
 	}
 	world.Entries = newServiceEffectStore(func() (SidecarStore, error) { return device.Notes, nil }, settings, device.world.Clock())
 	world.Component = world.NewComponent(world.Entries)
+	world.Component.humanRefusal = args.HumanRefusal
 	world.NewRun()
 	return world
 }
