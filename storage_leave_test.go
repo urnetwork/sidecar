@@ -6,9 +6,11 @@ package sidecar
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -321,98 +323,205 @@ func (self *storageLeaveTestApi) answer(request *http.Request, _ []byte) (*http.
 	return syntheticResponse(request, http.StatusOK, string(raw), nil), nil
 }
 
+// A phone that follows the network's store at the laptop, which the nas founded, and what api lists to it. Its join runs on a
+// clock that stands still, so a pass comes of a wake alone.
+type storageLeaveTestPhone struct {
+	*storageJoinTestDevice
+	net                *testConfigNet
+	nas, laptop, phone testConfigDevice
+	// the store as the laptop serves it
+	store  *storageJoinTestStore
+	listed *storageLeaveTestApi
+	// the phone's own clock, which its link redials by
+	clock  *testSocketClock
+	handle *StorageStoreHandle
+	// the dials of the laptop so far
+	dials *atomic.Int64
+}
+
+// That phone, joined, the laptop reached and the join's loop running. Called within a synctest bubble.
+func newStorageLeaveTestPhone(t *testing.T) *storageLeaveTestPhone {
+	t.Helper()
+	world := newStorageJoinTestWorld(t)
+	network, nas, laptop := world.net, world.net.owner, world.holder
+	phone := network.device("phone", network.ownerMemberId)
+	network.admitDevice(nas, phone, 0)
+	world.store.publish(network)
+	// the log as this device follows it, which ends where it went off the network
+	world.store.log = network.newReader()
+	device := newStorageJoinTestDevice(t, network.networkId, phone)
+	clock, dials := newTestSocketClock(), &atomic.Int64{}
+	device.sidecar.clock = clock
+	device.sidecar.setStorageRemoteDial(func(holder *StorageHolder) StorageHolderDial {
+		dial := device.holders.remoteDial(holder)
+		return func(ctx context.Context, kind protocol.StoreOpenKind) (net.Conn, error) {
+			if holder.SidecarId == laptop.sidecarId {
+				dials.Add(1)
+			}
+			return dial(ctx, kind)
+		}
+	})
+	device.holders.serve(laptop.sidecarId, world.store)
+	device.listing.set(storageJoinTestEntry(laptop, SocketStoreAppModeNetwork, storageJoinTestGenesis(network)))
+	device.ownIsland(network)
+	if status := device.pass(); status.Joined == nil {
+		t.Fatalf("the network's store did not join: %+v", status)
+	}
+	if err := device.followJoinedStore(device.sidecar); err != nil {
+		t.Fatal(err)
+	}
+	// the join took the clients of the store before down, and the follower of the store joined installs its own state
+	device.ownIsland(network)
+	listed := &storageLeaveTestApi{t: t}
+	api, _ := newTestSocketsApi(t, &scriptedApiTransport{answer: listed.answer})
+	device.sidecar.leg = &sidecarConnectLeg{sidecar: device.sidecar, components: []SidecarComponent{&SocketComponent{
+		networkId: network.networkId, clock: clock, registrar: &socketRegistrar{state: &socketRegistrarState{}}, generation: &socketGeneration{sidecarApi: api},
+	}}}
+	handle := device.sidecar.CurrentStore()
+	if err := device.sidecar.RetryStoreHolder(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	// neither clock moves: a pass comes of a wake alone
+	go device.sidecar.storageJoin().run(t.Context(), newTestSocketClock())
+	return &storageLeaveTestPhone{
+		storageJoinTestDevice: device, net: network, nas: nas, laptop: laptop, phone: phone, store: world.store, listed: listed,
+		clock: clock, handle: handle, dials: dials,
+	}
+}
+
+// How often the phone asked api for the store, once nothing here goes on by itself.
+func (self *storageLeaveTestPhone) looks() int64 {
+	synctest.Wait()
+	return self.listed.looks.Load()
+}
+
+// The laptop serves no store any more, which a request of the phone's finds.
+func (self *storageLeaveTestPhone) laptopStops() {
+	self.t.Helper()
+	func() {
+		self.holders.stateLock.Lock()
+		defer self.holders.stateLock.Unlock()
+		self.holders.listeners[self.laptop.sidecarId].Close()
+		delete(self.holders.listeners, self.laptop.sidecarId)
+	}()
+	storageCurrentRemoteTestCloseIdle(self.handle)
+	request, err := http.NewRequestWithContext(self.t.Context(), http.MethodGet, StorageServiceUrl+"/network/config/projection?after=0", nil)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	if response, err := self.handle.Evs().Transport.RoundTrip(request); !errors.Is(err, ErrEvsHolderOffline) {
+		if err == nil {
+			response.Body.Close()
+		}
+		self.t.Fatalf("a request once the laptop serves no store: %v", err)
+	}
+}
+
+// The nas took the store back into its own island, which left the laptop and the phone, and api lists it.
+func (self *storageLeaveTestPhone) nasTakesTheStoreBack() {
+	self.t.Helper()
+	net, nas := self.net, self.nas
+	net.mustPost(nas, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(nas))
+	left := net.storeIndexerSet(self.laptop)
+	left.Store, left.Retire = false, true
+	net.mustPost(nas, bridge.SignedType_SIGNED_INDEXER_SET, left)
+	for _, other := range []testConfigDevice{self.laptop, self.phone} {
+		net.mustPost(nas, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(other, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED))
+	}
+	self.holders.serve(nas.sidecarId, newStorageJoinTestStore(net))
+	self.listed.list(net.networkId, nas, storageJoinTestGenesis(net), self.clock.Now())
+}
+
 // The device that founded the network's store took it back into its own island while this device was off the network, and
 // the one that held it last serves nothing any more. This device looks for the island as it is on the network again, with
 // no time gone by since the look that failed for want of one, and goes on with an island of its own. A holder that
 // answers brings no look.
 func TestADeviceBackOnTheNetworkLooksForTheStoreThatLeftItAtOnce(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		world := newStorageJoinTestWorld(t)
-		net, nas, laptop := world.net, world.net.owner, world.holder
-		phone := net.device("phone", net.ownerMemberId)
-		net.admitDevice(nas, phone, 0)
-		world.store.publish(net)
-		// the log as this device follows it, which ends where it went off the network
-		world.store.log = net.newReader()
-		device := newStorageJoinTestDevice(t, net.networkId, phone)
-		clock := newTestSocketClock()
-		device.sidecar.clock = clock
-		device.holders.serve(laptop.sidecarId, world.store)
-		device.listing.set(storageJoinTestEntry(laptop, SocketStoreAppModeNetwork, storageJoinTestGenesis(net)))
-		device.ownIsland(net)
-		if status := device.pass(); status.Joined == nil {
-			t.Fatalf("the network's store did not join: %+v", status)
-		}
-		if err := device.followJoinedStore(device.sidecar); err != nil {
-			t.Fatal(err)
-		}
-		// the join took the clients of the store before down, and the follower of the store joined installs its own state
-		device.ownIsland(net)
-		listed := &storageLeaveTestApi{t: t}
-		api, _ := newTestSocketsApi(t, &scriptedApiTransport{answer: listed.answer})
-		device.sidecar.leg = &sidecarConnectLeg{sidecar: device.sidecar, components: []SidecarComponent{&SocketComponent{
-			networkId: net.networkId, clock: clock, registrar: &socketRegistrar{state: &socketRegistrarState{}}, generation: &socketGeneration{sidecarApi: api},
-		}}}
-		handle := device.sidecar.CurrentStore()
-		if err := device.sidecar.RetryStoreHolder(t.Context()); err != nil {
-			t.Fatal(err)
-		}
-		generation := &sidecarGeneration{sidecar: device.sidecar, ctx: t.Context(), core: sidecarCoreSync{requests: NewMonitorValue(sidecarCoreRequest{})}}
-		looks := func() int64 {
-			synctest.Wait()
-			return listed.looks.Load()
-		}
-		// neither clock moves: a pass comes of a wake alone
-		go device.sidecar.storageJoin().run(t.Context(), newTestSocketClock())
-		before := looks()
+		phone := newStorageLeaveTestPhone(t)
+		generation := &sidecarGeneration{sidecar: phone.sidecar, ctx: t.Context(), core: sidecarCoreSync{requests: NewMonitorValue(sidecarCoreRequest{})}}
+		before := phone.looks()
 		generation.connectionChanged(true)
-		if after := looks(); after != before {
+		if after := phone.looks(); after != before {
 			t.Fatalf("%d looks for the store of a holder that answers", after-before)
 		}
 
 		generation.connectionChanged(false)
-		listed.offline.Store(true)
-		func() {
-			device.holders.stateLock.Lock()
-			defer device.holders.stateLock.Unlock()
-			device.holders.listeners[laptop.sidecarId].Close()
-			delete(device.holders.listeners, laptop.sidecarId)
-		}()
-		storageCurrentRemoteTestCloseIdle(handle)
-		request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, StorageServiceUrl+"/network/config/projection?after=0", nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if response, err := handle.Evs().Transport.RoundTrip(request); !errors.Is(err, ErrEvsHolderOffline) {
-			if err == nil {
-				response.Body.Close()
-			}
-			t.Fatalf("a request while the device is off the network: %v", err)
-		}
-		if after := looks(); after == before {
+		phone.listed.offline.Store(true)
+		phone.laptopStops()
+		if after := phone.looks(); after == before {
 			t.Fatal("no look as the holder fell silent")
 		}
 
-		net.mustPost(nas, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(nas))
-		left := net.storeIndexerSet(laptop)
-		left.Store, left.Retire = false, true
-		net.mustPost(nas, bridge.SignedType_SIGNED_INDEXER_SET, left)
-		for _, other := range []testConfigDevice{laptop, phone} {
-			net.mustPost(nas, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(other, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED))
-		}
-		device.holders.serve(nas.sidecarId, newStorageJoinTestStore(net))
-		listed.list(net.networkId, nas, storageJoinTestGenesis(net), clock.Now())
-		listed.offline.Store(false)
-		before = looks()
-		if inUse := device.inUse(); inUse.Mode != StorageModeNetwork {
+		phone.nasTakesTheStoreBack()
+		phone.listed.offline.Store(false)
+		before = phone.looks()
+		if inUse := phone.inUse(); inUse.Mode != StorageModeNetwork {
 			t.Fatalf("the store in use before the device is back: %+v", inUse)
 		}
 		generation.connectionChanged(true)
-		if after := looks(); after == before {
+		if after := phone.looks(); after == before {
 			t.Fatal("a device back on the network does not look for the store its holder no longer serves")
 		}
-		if inUse := device.inUse(); !storageCurrentTestIs(inUse, StorageModeIsland, &phone.sidecarId) {
+		if inUse := phone.inUse(); !storageCurrentTestIs(inUse, StorageModeIsland, &phone.phone.sidecarId) {
 			t.Fatalf("the store in use once the device is back: %+v", inUse)
+		}
+	})
+}
+
+// The laptop was off as the nas took the store back, and the phone, on the network all along, found nobody it could ask. Once
+// the laptop speaks again, which serves no store any more, the phone looks for the store at once, with no time gone by
+// since the look that found nothing, and goes on with an island of its own.
+func TestADeviceWhoseHolderSpeaksAgainLooksForTheStoreThatLeftItAtOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		phone := newStorageLeaveTestPhone(t)
+		phone.laptopStops()
+		phone.looks()
+		phone.nasTakesTheStoreBack()
+		before := phone.looks()
+		if inUse := phone.inUse(); inUse.Mode != StorageModeNetwork {
+			t.Fatalf("the store in use before the laptop speaks: %+v", inUse)
+		}
+		storagePeerHeard(phone.sidecar, phone.laptop.sidecarId, false)
+		if after := phone.looks(); after == before {
+			t.Fatal("a device does not look for the store its holder speaks again without")
+		}
+		if inUse := phone.inUse(); !storageCurrentTestIs(inUse, StorageModeIsland, &phone.phone.sidecarId) {
+			t.Fatalf("the store in use once the laptop spoke: %+v", inUse)
+		}
+	})
+}
+
+// A holder that goes on speaking and serves no store is dialed at its words, and its store is looked for at the first of
+// them alone: the others tell nothing new. Once it was reached and serves no store again, its next word is news.
+func TestAHolderThatSpeaksAndServesNoStoreBringsOneLook(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		phone := newStorageLeaveTestPhone(t)
+		// the laptop speaks, which must bring a dial, and wantLooks looks
+		speaks := func(what string, wantLooks int64) {
+			t.Helper()
+			looks, dials := phone.looks(), phone.dials.Load()
+			storagePeerHeard(phone.sidecar, phone.laptop.sidecarId, false)
+			if looks = phone.looks() - looks; looks != wantLooks {
+				t.Fatalf("%s: %d looks for the store, not %d", what, looks, wantLooks)
+			}
+			if phone.dials.Load() == dials {
+				t.Fatalf("%s: no dial of the holder", what)
+			}
+		}
+		for _, round := range []string{"the first silence", "the silence after the holder was reached"} {
+			phone.laptopStops()
+			// past the time in which a word counts as one of those before the silence
+			phone.clock.advance(2 * phone.sidecar.storageRemoteInUse().link.settings.HolderRetryInterval)
+			speaks(round+", the first word", 1)
+			for range 8 {
+				phone.clock.advance(phone.sidecar.storageRemoteInUse().link.settings.HolderRetryInterval)
+				speaks(round+", a word that follows", 0)
+			}
+			phone.holders.serve(phone.laptop.sidecarId, phone.store)
+			if err := phone.sidecar.RetryStoreHolder(t.Context()); err != nil {
+				t.Fatalf("%s: the holder serves its store again: %v", round, err)
+			}
 		}
 	})
 }

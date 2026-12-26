@@ -227,26 +227,26 @@ func (self *Sidecar) redialStoreHolder() {
 		return
 	}
 	store.link.Await()
-	// the dial's end is the link's state, and the link's close ends the dial
-	go func() {
-		if err := store.retry(store.link.ctx); err == nil || store.link.ctx.Err() != nil {
-			return
-		}
-		if sidecar := store.sidecar.Value(); sidecar != nil {
-			sidecar.storageJoin().signal(false)
-		}
-	}()
+	go store.retryOrLook()
 }
 
 // A peer of this network spoke on its verified session (SubprotocolEnv.PeerHeard). Where it is the holder of the store in
 // use, and the link takes it for away, the link redials as its schedule for a holder that speaks allows
-// (StorageHolderLink.heard). A device that held the store before, and every other peer, moves nothing.
+// (StorageHolderLink.heard). A holder that speaks and serves no store may have given it away: where the word began the
+// schedules anew and the redial still fails, the store is looked for at once, since the next look is as far off as the
+// holder was silent. The words that follow tell nothing new, and bring redials alone. A device that held the store
+// before, and every other peer, moves nothing.
 func (self *Sidecar) storeHolderHeard(sidecarId Id, answer bool) {
 	store := self.storageRemoteInUse()
-	if store == nil || store.holder.SidecarId != sidecarId || !store.link.heard(answer) {
+	if store == nil || store.holder.SidecarId != sidecarId {
 		return
 	}
-	go store.retry(store.link.ctx)
+	switch redials, anew := store.link.heard(answer); {
+	case anew:
+		go store.retryOrLook()
+	case redials:
+		go store.retry(store.link.ctx)
+	}
 }
 
 // One network store another device holds: see the file header.
@@ -633,6 +633,17 @@ func (self *storageRemoteStore) retry(ctx context.Context) error {
 	}
 	conn.Close()
 	return nil
+}
+
+// Redials the holder at once, and where it does not answer has the join look where its store may have gone. The dial's end
+// is the link's state, and the link's close ends the dial.
+func (self *storageRemoteStore) retryOrLook() {
+	if err := self.retry(self.link.ctx); err == nil || self.link.ctx.Err() != nil {
+		return
+	}
+	if sidecar := self.sidecar.Value(); sidecar != nil {
+		sidecar.storageJoin().signal(false)
+	}
 }
 
 // The link's one hints stream to the holder, read into lane until ctx ends, stop, or the store closes
