@@ -440,6 +440,43 @@ func TestHarnessHostsCommandStopsWaitingOnceTainted(t *testing.T) {
 	}
 }
 
+// A run that reads something untrusted just after its waiting command was asked whether it may still leave its host ends
+// the wait too. The watch of the hosts says so once and ends, so a look at the hosts that is under way then may not go
+// on to wait for the next change, which nobody makes.
+func TestHarnessHostsCommandHearsWhatChangesDuringItsLook(t *testing.T) {
+	clock := newHarnessTestClock()
+	full := testHarnessHostSample(clock, Id{1})
+	full.Load = 1
+	h := testHarnessHostPool(t, clock, &full)
+	pool := h.hosts
+	work := testHarnessHostWork(full.SidecarId, "build")
+	work.shell = true
+	tainted := false
+	work.allowed = func() bool {
+		if tainted {
+			return false
+		}
+		tainted = true
+		pool.stateLock.Lock()
+		defer pool.stateLock.Unlock()
+		pool.changedWithLock()
+		return true
+	}
+	request := &harnessHostRequest{work: work, asked: clock.Now(), until: clock.Now().Add(pool.settings.LocalityWait)}
+	answer, err := h.tryHost(t.Context(), pool, request)
+	if err != nil || answer.lease != nil {
+		t.Fatalf("the full host was given: %+v, %v", answer, err)
+	}
+	select {
+	case <-answer.changed:
+	default:
+		t.Fatalf("the command waits on %q and does not hear that it may no longer go there", answer.on)
+	}
+	if _, err := h.tryHost(t.Context(), pool, request); !errors.Is(err, errHarnessNoHost) {
+		t.Fatalf("the command of a tainted run still waits for a host: %v", err)
+	}
+}
+
 // A command that says nothing of a setup has its data on the host it names
 // first. It goes there while there is room, and waits for it before it leaves.
 func TestHarnessHostsCommandWithNoSetupKeepsItsHost(t *testing.T) {
