@@ -739,10 +739,11 @@ func (self *evsQueue) pushLeft(ctx context.Context, store SidecarStore, genesis 
 	return err
 }
 
-// Whether err is the island's store refusing a change for good. One that is full, moving or busy says nothing of the change.
+// Whether err is the island's store refusing a change for good. One that is full, moving or busy says nothing of the
+// change, nor does a conflict of paths that are none of its own.
 func evsQueueLeftRefused(err error) bool {
 	refusal, ok := EvsErrorOf(err)
-	return ok && !refusal.OutcomeUnknown && !refusal.RefusesNothing() && !refusal.storeFull() && !evsQueueStoreCutover(err) &&
+	return ok && !evsQueueOvertaken(err) && !refusal.OutcomeUnknown && !refusal.RefusesNothing() && !refusal.storeFull() && !evsQueueStoreCutover(err) &&
 		refusal.Code != protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED
 }
 
