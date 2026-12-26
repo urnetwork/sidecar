@@ -52,6 +52,20 @@ func (self *FakeStripe) PaygoUsage() (string, int64, int64, int) {
 	return m.sub, m.seats, m.threshold, len(m.usage)
 }
 
+// Whether Stripe names no fingerprint of the current payer's card.
+func (self *FakeStripe) LosePaygoFingerprint(lost bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for _, method := range self.paymentMethods {
+		if method.id == self.paygo.method {
+			method.fingerprint = ""
+			if !lost {
+				method.fingerprint = self.fingerprint(method.card)
+			}
+		}
+	}
+}
+
 // Complete the current setup through the same signed notification queue.
 func (self *FakeStripe) CompletePaygo() error {
 	self.stateLock.Lock()
