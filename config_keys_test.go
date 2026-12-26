@@ -46,6 +46,18 @@ func (self *testConfigNet) presenceRegisterBodyCarrying(
 	notAfter int64,
 	attestation []byte,
 ) []byte {
+	return self.presenceRegisterBodyAsked(testGoodPresenceAssertion(), member, key, prover, notAfter, attestation)
+}
+
+// presenceRegisterBodyCarrying with the proof asked for as assertion says.
+func (self *testConfigNet) presenceRegisterBodyAsked(
+	assertion *testPresenceAssertion,
+	member Id,
+	key *testPresenceKey,
+	prover *testPresenceKey,
+	notAfter int64,
+	attestation []byte,
+) []byte {
 	register := &protocol.KeyRegister{
 		Header:      self.header(),
 		MemberId:    member.Bytes(),
@@ -57,7 +69,7 @@ func (self *testConfigNet) presenceRegisterBodyCarrying(
 		NotAfter:    notAfter,
 	}
 	prefix := testConfigMarshal(self.t, register)
-	proof := prover.sign(self.t, testGoodPresenceAssertion(), PresenceKeyProofPurpose, bridge.SignedType_SIGNED_KEY_REGISTER, prefix)
+	proof := prover.sign(self.t, assertion, PresenceKeyProofPurpose, bridge.SignedType_SIGNED_KEY_REGISTER, prefix)
 	body := protowire.AppendTag(bytes.Clone(prefix), 9, protowire.BytesType)
 	body = protowire.AppendBytes(body, proof.GetSignature())
 	if proof.GetWebauthn() != nil {
@@ -77,11 +89,15 @@ func (self *testConfigNet) registerPresenceKey(device testConfigDevice, key *tes
 // registerPresenceKey with attestation as its KeyRegister.attestation.
 func (self *testConfigNet) registerPresenceKeyCarrying(device testConfigDevice, key *testPresenceKey, attestation []byte) ConfigVerdict {
 	self.t.Helper()
-	body := self.presenceRegisterBodyCarrying(device.memberId, key, key, self.timeMs+30*24*testConfigHourMs, attestation)
+	assertion := testGoodPresenceAssertion()
+	if self.log.State().browser(device.sidecarId) {
+		assertion = testKeyOriginAssertion()
+	}
+	body := self.presenceRegisterBodyAsked(assertion, device.memberId, key, key, self.timeMs+30*24*testConfigHourMs, attestation)
 	signedBytes := self.signRaw(device, bridge.SignedType_SIGNED_KEY_REGISTER, body)
 	if previous := self.presenceKeys[device.sidecarId]; previous != nil {
 		statements := []*testPresenceActStatement{testConfigActStatement(self.t, signedBytes)}
-		previous.countersign(self.t, testGoodPresenceAssertion(), device.sidecarId.Bytes(), statements)
+		previous.countersign(self.t, assertion, device.sidecarId.Bytes(), statements)
 		signedBytes = testConfigMarshal(self.t, statements[0].signed)
 	}
 	verdict := self.push(self.makeEntry(bridge.AuthEntryKindStatement, signedBytes))

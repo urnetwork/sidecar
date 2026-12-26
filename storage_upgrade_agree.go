@@ -236,6 +236,8 @@ func (self *storageTeamMover) letIn(ctx context.Context, source *storageUpgradeS
 			IdentityPublicKey: bytes.Clone(source.state.IdentityKey(sidecarId)),
 			IdentityAlg:       configIdentityAlgDouble,
 			MemberId:          memberId.Bytes(),
+			// a paired row carries bit 5 alone, since no browser pairs with an island
+			Capabilities: row.GetCapabilities() & configCapabilityBrowser,
 		}
 		proposed := 1 < signing.SignaturesNeeded
 		if proposed {

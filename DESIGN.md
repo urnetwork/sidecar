@@ -1436,6 +1436,9 @@ Every entry of the owner's record (owner/DECISIONS.md), by number: 1-111 from th
 | <a id="od-1405"></a>1405 | 2026-12-25 | May a device that an Owner’s recovery code let in stop another recovery by that code? | No; a restored store closes one that the export held open by a new recovery code. | §5 |
 | <a id="od-1406"></a>1406 | 2026-12-25 | Who gives a recovery code to somebody who holds rights by one of a Team’s own roles and is no Owner or Admin? | They ask for it on their own device, and an Owner or Admin approves it. | §7 |
 | <a id="od-1411"></a>1411 | 2026-12-26 | Who gives a recovery code to an IT admin or a Network admin? | The same rule: they ask for it on their own device, and an Owner or Admin approves it. | §7 |
+| <a id="od-1432"></a>1432 | 2026-12-26 | Can a person turn Automatic approvals on from ur.io in the browser? | Yes, with their passkey, asked each time it is turned on, after the same explanation as in the apps. It counts for their cloud computers and other devices. Agents that run in the browser itself still ask every time, because the check that decides doesn't run there. | [DESIGN-COMPUTE.md §27.10](DESIGN-COMPUTE.md) |
+| <a id="od-1436"></a>1436 | 2026-12-26 | Does a Team's record say which of a person's devices run in a browser? | Yes, with one bit in the device's admission. It only takes rights away, and it stays for as long as the device does. | §7 |
+| <a id="od-1441"></a>1441 | 2026-12-26 | Where does a browser's passkey count? | Only where ur.io's key origin, https://sidecar.ur.io, asked for it in its own document, beside its own words: to make a key, to replace or remove one, and for whatever a browser signs with it. ur.io's own page asks for none. Apps and `ur` stay as they were. For a browser's new key this replaces owner decision 1437's rule that a new key proves itself at the origins of before alone. | §7, §16 |
 
 **Programs (CA-108, 30 November).** These answers retain their identifiers in DESIGN-COMPUTE.md, whose section numbers the table uses.
 
@@ -5239,9 +5242,11 @@ type SidecarIdentityBinding struct { // 5.5; signed by the ClientKey and the ide
 	ClientPublicKey                []byte
 	IdentityPublicKey              []byte
 	IssuedAt                       time.Time
+	Browser                        bool // the device says that it runs in a browser (7.9's Browsers)
 }
 // On the wire, in protocol/bridge/auth.proto: SidecarIdentityBinding{network_id = 1, sidecar_id = 2,
-// client_id = 3, generation = 4 (int64), client_public_key = 5, identity_public_key = 6, issued_at_ms = 7 (int64)},
+// client_id = 3, generation = 4 (int64), client_public_key = 5, identity_public_key = 6, issued_at_ms = 7 (int64),
+// browser = 8 (bool, owner decision 1436)},
 // carried as SignedSidecarIdentityBinding{body = 1, client_signature = 2, identity_signature = 3}, body being the
 // first message's bytes. Each signature is over §6.9's signed bytes with SIGNED_SIDECAR_BINDING = 0x1A01: purpose
 // binding-client by the ClientKey, connect's Ed25519, and binding-identity by the identity key, a double signature. Verifiers check the received body
@@ -7588,7 +7593,9 @@ KeyRegister{member_id, key_id, alg (webauthn-es256 | webauthn-rs256    the membe
   | KeyRevoke{key_id}                                                    presence key: after a /dev/tty-
                                                                          confirmed command or in ur login),
                                                                          carrying the new key's own presence
-                                                                         signature (§16.6); a presence key's
+                                                                         signature (§16.6), a browser's made in
+                                                                         the key origin alone (Browsers, below);
+                                                                         a presence key's
                                                                          KeyRegister or KeyRevoke from a device
                                                                          that registered a live one carries its
                                                                          countersignature (presence, below)
@@ -7899,6 +7906,7 @@ message Genesis {                      // no header: no position exists yet
   bytes owner_sidecar_id = 4;
   bytes owner_identity_public_key = 5;
   int64 time_ms = 6;
+  uint32 owner_capabilities = 7;       // the first device's SidecarCapability bits: 0, or browser alone
 }
 message MemberRevoke { StatementHeader header = 1; bytes member_id = 2; }
 message SidecarRevoke {
@@ -7929,6 +7937,8 @@ enum SidecarCapability {               // bits of SidecarAdmit's and SidecarRow'
                                        //   with, for reach alone, never storage, keys or the config (Local
                                        //   stores' pair row; owner decision 816's answer 19); reserved at M2
                                        //   with these records, filed from M5
+  SIDECAR_CAPABILITY_BROWSER = 64;     // bit 6: a member's device that runs in a browser; it only takes away
+                                       //   (Browsers, below; owner decision 1436)
 }
 enum KeyAlg {
   KEY_ALG_UNSPECIFIED = 0; KEY_ALG_WEBAUTHN_ES256 = 1; KEY_ALG_ECDSA_P256_SHA256 = 2; KEY_ALG_SSH_ED25519 = 3;
@@ -7980,6 +7990,13 @@ sealed  u64be(g) || nonce (24 random B) || XChaCha20-Poly1305(K, nonce, pt, aad)
 **The store indexer** ([owner decision 816](#od-816); D-TEAM-35). On Community an `IndexerSet` whose `store` is set names the network's store indexer, which holds its one local store, the network store, running evs's storage service on its own disk for every device the store admits (§11.13.1; Local stores, below); on compute plans and Team, whose store is the hosted one, readers ignore `store` and the designation's services stand. Only an Owner's device signs one, at network scope, under the same confirmations as any designation. Its subject is an always-on `ur daemon` the person runs, a desktop, NAS or VPS, a cloud indexer the apps' cloud wizard made in the person's own GCP project or AWS account among them ([owner decision 817](#od-817)), or the network's indexer enclave on a provider whose data disk outlives its incarnations ([owner decision 816](#od-816)'s answers 11 and 12): readers refuse it for a subject that is ephemeral, read_only or an agents' enclave (bit 3), and for the indexer enclave unless the incarnation it follows carries capability bit 4, `persistent_disk`, which the admitting device sets only where the enclave's provider gives it a volume that outlives its incarnations: always on a cloud enclave (Cloud enclaves and cloud indexers, below), and on a Bittensor provider's once one qualifies, which none does today (DESIGN-COMPUTE.md §4.4, §11.9, §11.15); app and browser builds refuse to serve it, so a designation of an app or browser never comes up until the person moves it. On an indexer enclave only the store directory lives on its persistent data disk, outside the incarnation's in-memory dm-crypt key, its objects being sealed and authenticated already; a restart reattaches the disk to the next incarnation, which continues the store and its log once its admission lands there, filed by its admitting device as a pre-admission statement (Local stores' routes row), devices taking as holder only the one unrevoked incarnation carrying `tag:enclave-<id>`; a planned move, an image update's included, copies or reattaches the disk to the new incarnation make before break, as a handoff; while the enclave is stopped, by the person or by its cloud account, devices work from their caches and queues and the storage screen says why; and a host that rolls the disk back is caught by devices' pins (Local stores' restore row). The store indexer is also the network's mail receiver, as its mail repos' holder (§15.4). Of several standing, the earliest holds: one network store at a time, its indexer also running whatever services its designation names. `ur indexer add --store` designates its own host from that host's island, and an app on an Owner's device designates another daemon that its own island admits, one it sponsors or a member device it is paired with (Local stores' pair row), its island then seeding the network store; either way the designating device's island migrates whole to the store indexer as the network store's first migration (§11.12), and every other device's island then shows the migration bar, finding the store by §9.6's listeners list, where its holder's `evs/store` entry is marked `network` with the store Genesis's hash (Local stores' discover row; [owner decision 816](#od-816)'s answer 23), and joining it by the migration's admission step, which retires its pairings (Local stores' retire row). Moving the store to another indexer, or removing it to one chosen device, whose island it becomes, is a migration too, run by `ur storage migrate` or the wizard (§11.12), which signs at its start the new subject's designation with `store` and the old one's without, the old holder serving and sequencing until the handoff (Local stores); a `retire` or a revocation of the subject ends the designation but not the holding, its store staying where it is, served and sequenced by that holder as the move's source alone, every object it returns verified as any read is, until the wizard moves it, or an export restores it if the holder never answers (§11.13.1). Like every designation, `store` grants no key, grant or read: the store indexer holds the store's ciphertext, and its device reads only what its own admission and grants open (§8.6).
 
 **Enclave admissions** (owner decisions [737](#od-737), [775](#od-775); DESIGN-COMPUTE.md §11.4, §16.6). Under the `enclaves` feature an agents' enclave incarnation's `SidecarAdmit` carries capability bit 3, `enclave`, for the initial version: it names its sponsor's `member_id` beside its tags `tag:enclave` and `tag:enclave-<id>`, signed by an untagged consented device of the sponsor that verified its evidence, with an Owner's or Admin's cosign where `self_admit` is off, never the AdminSet's k of n, whatever the sponsor's role, since it carries none of their authority, so `consented(d, M)` holds by its `scoped` clause (§8.5). Readers take it as M's device for every kind default, `evs:` rule, `RepoGrant` and `EvsShare`, to read, write and deposit, administering only a general repo it created itself, its keys by per-generation ReaderWraps and never as an MLS leaf, the `leaves` rule counting no bit-3 row, and by its tags for `dial`, `route`, `ssh` and `listener:` rules. Its admission carries a not_after as a tagged one does and never `read_only`, so [owner decision 704](#od-704) does not bind it; by bit 3 it signs no `SidecarAdmit`, `AdmissionConfirm`, `OwnerConfirm`, `Suspend`, `Delegation`, `EvsShare`, `RecoveryBind`, `IndexerSet`, owner-bound `RepoAdmin` add or DROP, no `SidecarRevoke` but its own and no `KeyRegister` or `KeyRevoke` but for its own SSH keys, writes no config head and counts toward no k of n, its signature giving consent to no other device; it is not approval-capable, signing only its own runs' channel-4 decisions (§16.6). Each right is a predicate of its own, read from the row: `ApprovalCapable`, the consent signers, `CanApplyTag`, the admission signers, config heads and every k of n test check `config_signer`, never `consented` or the member-device test alone, each as it reads consent today: `ApprovalCapable` and the consent clauses' signers read the whole of it, `consented(d, M)` among it, while the admission signers, the k of n, config heads and `CanApplyTag` read its row half, the check's own standing test with no bit 3, beside `read_only`, so no existing network's signers change at a release (DESIGN-COMPUTE.md §16.6, as CACL-M13-01 built it); and gkm's form-signer and evs's drop-signer checks read the signer's bit 3 beside the consented list, which lists it ([owner decision 702](#od-702)). None of it holds before the network turns `enclaves` on, readers refusing bit 3 until then; readers ignore and alarm on its version of the member's harness config or `enclaves/` settings; and its stop, loss or compromise revocation is a removal, rotating every group it held (§10.5). `SidecarCapability`'s fence above writes bit 3 as `SIDECAR_CAPABILITY_ENCLAVE` = 8, as auth.proto declares it.
+
+**Browsers** ([owner decision 1436](#od-1436)). A member's device that runs in a browser, ur.io's page Worker as a full member device ([owner decision 794](#od-794)), carries capability bit 6, `browser`, in its row.
+- **It only takes away.** No rule allows anything because of the bit, and a device without it stands as one did before the bit. What reads it asks for more from a browser: Automatic approvals that a browser turned on count only with the person's passkey over exactly that change (DESIGN-COMPUTE.md §27.10). A page that acts as its member's device is one with no bit or with this one alone; every other bit still ends it.
+- **Who says it.** The device itself: ur.io enrolls it through its own path, and its identity binding (§5.5) carries `browser = 8`, signed by both of its keys. Whoever admits it reads the binding and sets the bit: the person's other device, an admin, the device that takes an invite's join. The person's confirmation of a browser as a full device (`member_page`) sets it whatever the binding says. A browser that admits itself says it of itself: with a recovery code in its `SidecarAdmit`, and as a network's first device in the Genesis (`owner_capabilities`).
+- **It stays.** A row's bits change only where a paired row becomes a full one, and that admission is refused if it drops the bit; a later generation of the binding keeps it, a base and an export carry the row as it is, and another `sidecar_id` is another admission by the rules above. Only a member device's admission carries it: one with tags, an ephemeral one, bit 3's and bit 5's are refused with it. A read-only page (bit 1) and a burner (ephemeral) are browsers by what they are, and go without.
+- **Its passkey counts from the key origin alone** ([owner decision 1441](#od-1441)). A script on ur.io's page can answer the Worker with a key that it made up, or have a person touch their passkey under words of its own. So a `KeyRegister` that a device with the bit signs is taken only if the new key's own proof was asked for by https://sidecar.ur.io's document, in ur.io's page or in a window of its own (§16.6's key origin), and a countersignature by such a device, on a covered statement or on an approval's decision, only if it was asked for there. Any other is refused as an unproven key or a missing countersignature is, by one rule in the core, so api, evs, gkm, an export's reader and every member device say the same. A platform key, which doesn't say where it was asked for, is no browser's. A device without the bit stands as before: its key proves itself at §16.6's origins, never at the key origin.
+- **Networks made before the bit.** No released program made one. In a test network a browser let in before the bit has none, so the log treats it as an app: the passkey it registered stays, and what it signed stays valid. In a browser of this version that passkey still signs, since the page Worker takes an answer from the key origin alone and the log takes that from any device; a new one it can't register, as an unmarked device's proof from the key origin is refused. Removed and let in again, it has the bit.
 
 **Cloud enclaves and cloud indexers** ([owner decision 817](#od-817); D-TEAM-40). The apps' cloud wizard makes, in the person's own GCP project or AWS account and billed there, a cloud indexer, a plain VM with a persistent disk running `ur daemon`, or a cloud enclave, a confidential VM (AMD SEV-SNP, or Intel TDX where GCP offers it) booting URnetwork's published enclave image with a persistent data disk, either the network's indexer enclave or a member's agents' enclave (DESIGN-COMPUTE.md §11). Each enrolls at its first boot with the wizard's enrollment key (7.8) and is admitted only by a member device as any new device is: a cloud enclave only after that device has verified its evidence, the SEV-SNP or TDX report and its binding to the image measurement URnetwork publishes in each release's signed `SHA256SUMS` and the signed policy (§19.11), as every enclave's admission requires, the device then setting capability bit 4, `persistent_disk`, on the admission, an indexer enclave's or an agents' enclave's beside bit 3, and readers refusing bit 4 on any admission that is neither bit 3's nor under `tag:enclave-<id>`; a cloud indexer, whose identity key no evidence binds, only after the wizard's device has matched the enrolled sidecar's identity key against the one the VM itself reports in its serial output, read through the person's own cloud credential, the safety number's check (§5.6) made by the device with no person comparing digits, since the VM has no screen. The wizard then designates a cloud indexer or the indexer enclave (Indexers), with `store` on Community where the person makes it the store indexer; an agents' enclave takes no designation. No cloud credential reaches URnetwork's servers (§2.6).
 
@@ -8188,7 +8205,8 @@ presence    (owner decisions 185, 187; D-TEAM-32) a statement listed in covers, 
             alone, whichever of the act's statements land and in whatever order
   verify    from its own leaf through its path to the root (RFC 9162 §2.1.3.2), then §16.6's countersign
             check over those bytes, UV set and signCount not compared, the statement's nonce and the replay
-            row refusing a reuse; key_id names a key its signer registered, live at the verifying state; a
+            row refusing a reuse; key_id names a key its signer registered, live at the verifying state; where
+            the signer's row has bit 6, browser, the key origin alone asked for it (Browsers, below); a
             countersignature this row does not require is ignored; sidecar/device's posture, which parses no
             KeyRegister, applies a covered SidecarRevoke, MemberRevoke or Suspend on its identity signature
             between compiles, as a denial that its next compiled state, which checks the countersignature,
@@ -20959,7 +20977,8 @@ A person also acknowledges a compute disclosure on an approval-capable device or
 register                  a consented, approval-capable device signs KeyRegister after a device or presence
                           decision, never harness; a presence key's KeyRegister also carries the new key's own
                           signature over its body (WebAuthn: UP and UV set; fields 9 and 10 under purpose
-                          key-proof, §7.9's record bytes) and, from a device that registered a live presence key,
+                          key-proof, §7.9's record bytes; for a browser, asked for in the key origin alone, §7.9's
+                          Browsers) and, from a device that registered a live presence key,
                           that key's countersignature (countersign, below); clients request attestation none, so
                           KeyRegister.attestation stays in the format empty and no device or reader verifies an
                           attestation (owner decision 608); a P-256 key's public_key, in KeyRegister and KeyRow
@@ -21009,7 +21028,19 @@ webauthn-es256 (COSE -7)  FIDO2 keys and Windows Hello through the platform WebA
                           its current signer's certificate, which for a rotated key depends on the Android
                           version, so those of before and after a rotation are both listed. The app reads
                           this table through the sdk and keeps none of its own. Exact match, no subdomain or
-                          wildcard; tests use fixture origins in testdata/
+                          wildcard, and refused where the client data says that a page of another origin was above
+                          the one that asked (crossOrigin or a topOrigin); tests use fixture origins in testdata/
+  the key origin          https://sidecar.ur.io, a name of its own beside that table (webAuthnKeyOrigin; owner
+                          decisions 1437 and 1441): where a browser's passkey is made, replaced, removed and answered,
+                          beside the key origin's own words, where ur.io's page neither has the challenge nor can change
+                          them. For a device with the bit browser it is the only one that counts, for a KeyRegister's own
+                          proof as for a countersignature (7.9's Browsers); no other device's KeyRegister is proven
+                          there. Taken
+                          in ur.io's page (crossOrigin with topOrigin https://ur.io, or with none, as Safari writes
+                          it, the key origin's frame-ancestors then being what names ur.io) and in a window of its
+                          own; under any other page refused. Chrome asks in such a frame from version 84. Safari and
+                          Firefox get a window of the key origin's own instead (18.8), and every browser gets one to
+                          make a passkey. ur.io's page never asks for one
 webauthn-rs256 (COSE -257)  Windows Hello on the many computers whose security chip makes no P-256 key for it:
                           webauthn-es256's rows hold, but for the key and its signature
   key                     KeyRegister.public_key is the RSA modulus alone, big-endian with no zero in front, 2,048
@@ -21030,7 +21061,8 @@ ecdsa-p256-sha256         Secure Enclave keys created with kSecAccessControlUser
   registration            no remote attestation of a Secure Enclave key's access control exists on an unmanaged
                           device, and none is asked; its label is presence, as every key's is (owner decision 608)
   per use                 DER ECDSA P-256 over §6.9's signed bytes; presence is the registering device's assertion
-countersign               (§7.9's presence row; owner decisions 185, 187) a key's per-use check over an act's
+countersign               (§7.9's presence row; owner decisions 185, 187; a browser's from the key origin alone,
+                          owner decision 1441) a key's per-use check over an act's
                           countersigned bytes in place of §6.9's signed bytes, a WebAuthn key's challenge being
                           base64url(SHA-256(those bytes)), with UV: a WebAuthn key with UV set, and
                           ecdsa-p256-sha256 only from a key created with kSecAccessControlUserPresence, used
@@ -26327,6 +26359,45 @@ disclosed   script running in https://ur.io (served code, Cloudflare's altered p
             since its Worker runs no HeadCheck; from M13a whoever controls what the key origin serves can act
             as the member while a page is open (§2.8's EX7; owner decision 794)
 ```
+
+**The key origin's own sheets (owner decisions 794, 1437 and 1441; DESIGN-UI.md D-UI-59 and D-UI-60).** What ur.io's page must not have, or must not put its own words on, the key origin's document shows and takes itself: a sheet that the page asks for by its name and with ids alone (`sheet_show`; loader.js's `guardedSheets`), and of whose end it hears one word. The sheet's view controller is `frame_only` in sdk's js/page_views.json: the page can neither open it nor read it, and its passkey, its snapshots and its id stay in the key origin.
+
+```
+who frames it       https://ur.io alone (frame-ancestors, above), and the frame answers that origin alone
+under a cover       Chromium tells a frame whether the person sees all of it (IntersectionObserver's isVisible): while
+                    something of the page lies over the sheet, cuts it, fades it or shrinks it, no button answers and a
+                    secret is taken out of the document. Nor does a button answer in the first second after what stands
+                    there changed or was uncovered, to a script's click, or, for one that decides for the person, before
+                    the end of the sheet was on the screen
+other browsers      Safari and Firefox don't tell a frame that, so there the sheet stands in a window of the key origin's
+                    own, on which no page can draw. The press that opens it is all that a page could steal
+the passkey         asked for in the sheet, beside its words (16.6's key origin row), and where a browser doesn't let the
+                    frame ask, in the window of the key origin's own. ur.io's page has no part in it: its Worker takes the
+                    making, the answer and the end of a passkey, and an approval's decision, from the key origin's document
+                    alone (worker.js's documentOperations), and a page that asks for one is refused with a line in the
+                    browser's log
+an act of the page  something pressed on ur.io's own screens that needs the passkey has a sheet too, which the key origin
+                    lays by itself: what every agent of the person or the network follows from then on, or, for an act that
+                    is no save, what it signs, by kind and by the name in the signed statement. One sheet at a time; the
+                    next waits. An approval shows the card as the Worker has it, not as the page drew it. The page
+                    may refuse a request and a new device by itself, but dismissing a warning (a new device's alarm, a
+                    recovery) takes the person's press in the sheet too, so that no page hides one. A page that
+                    doesn't show the sheet within ten seconds has the act end unsigned
+making a passkey    always in a window of the key origin's own. The new key is used once there before it counts, and a key
+                    that this browser had confirms the new one
+its own window      ends with the frame: once ur.io's page takes the frame away, leaves or reloads, what stands in the window
+                    is taken out and the window closes
+the unlock          before each look at a secret, as the apps ask for the device's: the passkey this browser holds for
+                    its device, over "urnetwork-sidecar-v1/key-origin-unlock" || 0x00 || 32 random bytes of the Worker's,
+                    used once (KeyOriginUnlockBytes). The Worker takes it from the key origin's document alone, ur.io's
+                    page never being asked for it, and it is no signature of anything: no purpose begins that way. It
+                    needs the browser's approval key; without one the sheet says how to get it, and shows nothing
+a copied secret     off the clipboard after a minute while the sheet stands and has the focus, as in the apps; it says
+                    that somebody who closes it sooner clears the clipboard themselves
+left alone          it goes after two minutes, and what it shows as soon as its tab is hidden
+```
+
+Known limits. No frame can stop a page of ur.io's that somebody else has changed from drawing a sheet of its own that looks like this one: it can ask the person to type or paste a secret there, a password they just copied included, open a real sheet for another login than the one pressed (the sheet names the site and the name itself), or open none. So a sheet makes a key before it asks for one, and the page never asks for a secret itself. What such a page still can't get: what a sheet shows or takes, the unlock or an approval without the person's passkey beside the key origin's own words, or a press on a sheet it covers. A fault of the browser that lets a page read its whole process is §2.10's row on the renderer, not this one's.
 
 **The script policy of /app ([owner decision 1239](#od-1239); not joined yet, 2026-12-24).** It is the policy that [owner decision 794](#od-794) asks for, for the pages that hold the frame. Apple's sign-in works there without Apple's own script. Until it stands, the pages for members stay off.
 

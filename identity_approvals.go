@@ -148,7 +148,8 @@ type SidecarAdmissionRequest struct {
 	SidecarId         Id
 	MemberId          Id
 	IdentityPublicKey []byte
-	// SidecarCapability bits the admission carries: read_only for a page Worker, invited for an invite's first device.
+	// SidecarCapability bits the admission carries: read_only for a page Worker, invited for an invite's first device,
+	// browser for a full device that runs in a browser.
 	Capabilities uint32
 }
 
