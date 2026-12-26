@@ -126,7 +126,8 @@ type DaemonMailUncheckedParams struct {
 // answered.
 type DaemonMailUncheckedAnswerParams struct {
 	MemberReviewScope
-	SidecarId Id                  `json:"sidecar_id"`
+	// the scope's own sidecar_id is this device
+	SidecarId Id                  `json:"removed_sidecar_id"`
 	Review    string              `json:"review"`
 	Answer    MailUncheckedAnswer `json:"answer"`
 }
