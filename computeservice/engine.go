@@ -313,7 +313,7 @@ func NewComputeEngine(ctx context.Context, host *sidecar.ServiceHost, settings *
 	mux.HandleFunc("/", self.serveUnrouted)
 	self.handler = mux
 	self.startChutesBalance()
-	self.startEnclaveBalanceStops()
+	self.startEnclaveStops()
 	self.startEnclaveUpkeep()
 	if !deps.testNoSales {
 		self.startSales()
