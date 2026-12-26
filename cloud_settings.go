@@ -97,8 +97,9 @@ type CloudSettings struct {
 	SignInLifetime time.Duration
 	// The most setup sign-ins open at once on this device.
 	SignInMaxCount int
-	// The page of ur.io that a cloud brings the person back to, for the setup in the browser: Google's sign-in and the
-	// AWS template's second way back. What it brings is in the fragment alone, which no server is sent.
+	// The page that a cloud brings the person back to, for ur.io's setup: Google's sign-in and the AWS template's second
+	// way back. It is the key origin's own (§18.8), so what it brings, in the fragment alone, reaches no server and none
+	// of ur.io's own pages.
 	BrowserReturnUrl string
 	// The GCP adapter's own settings (cloud_gcp.go): its OAuth client, the release's images, the zones of each region,
 	// the confidential type and disk types per family, the kept token's and leaf's lifetimes and its call bounds; it
@@ -189,7 +190,7 @@ func DefaultCloudSettings() *CloudSettings {
 		TokenLifetime:            900 * time.Second,
 		SignInLifetime:           10 * time.Minute,
 		SignInMaxCount:           4,
-		BrowserReturnUrl:         "https://ur.io/cloud/return",
+		BrowserReturnUrl:         "https://sidecar.ur.io/v1/cloud-return",
 		Gcp:                      DefaultCloudGcpSettings(),
 		Ca:                       DefaultCloudCaSettings(),
 		Enclave:                  DefaultCloudEnclaveSettings(),

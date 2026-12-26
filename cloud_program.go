@@ -13,8 +13,9 @@
 //	page   the wizard, its records and approvals, the network's keys, the device's key for a stack (its signatures, never
 //	       the key), and the connections. The clouds' program dials nothing itself: it asks for a stream to an address, and
 //	       the page opens one through the person's own egress, to the clouds' endpoints alone
-//	cloud  TLS to the cloud, ended there. The setup's sign-in token, in its memory alone as in an app's: it is in no call's
-//	       answer, so the page's program never has it. It ends with the setup, its lapse, or the Sidecar's end
+//	cloud  TLS to the cloud, ended there. The setup's sign-in token, in its memory alone as in an app's. The page hands on
+//	       the address that brought it and keeps nothing of it, and no call answers it. It ends with the setup, its lapse,
+//	       or the Sidecar's end
 //
 // Both come from one build, so nothing here is a format that another release reads.
 
