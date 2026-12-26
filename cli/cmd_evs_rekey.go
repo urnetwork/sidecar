@@ -42,12 +42,12 @@ const (
 	urMethodEvsRekeyStatus = "evs.rekey.status"
 )
 
-// A hosted Sidecar's rekey jobs, which the daemon's composition assigns once it builds an evs client for each
-// network and a sidecar.GkmRekey on it. No host does yet (CORE's), so it is nil and ur evs rekey refuses, saying so.
+// A hosted Sidecar's rekey jobs: one sidecar.GkmRekey on the network's evs client, which the daemon's composition
+// answers (daemon_clients.go). Nil, as in a build with no evs client, refuses ur evs rekey, saying so.
 var urDaemonRekey func(running *sidecar.Sidecar) (*sidecar.GkmRekey, error)
 
-// What ur evs rekey answers while the daemon builds no evs client.
-var errUrNoRekey = errors.New("this daemon builds no evs client for its network yet, so it has no rekey job to run")
+// What ur evs rekey answers where the daemon builds no evs client.
+var errUrNoRekey = errors.New("this daemon builds no evs client for its network, so it has no rekey job to run")
 
 func init() {
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urEvsRekeyMethods)

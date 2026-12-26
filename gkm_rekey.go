@@ -249,6 +249,16 @@ type GkmRekeyArgs struct {
 	Log   Logger
 }
 
+// The args a network's rekey jobs take from this Sidecar over evs, the network's one client: its sealed directory for
+// the progress records, the clock and the log, with the default settings. The caller keeps one GkmRekey per client, so
+// one job runs for a repo at a time, and closes it before the key client its writes seal through.
+func (self *Sidecar) GkmRekeyArgs(evs *EvsClient) (*GkmRekeyArgs, error) {
+	if evs == nil {
+		return nil, fmt.Errorf("%w: a rekey job needs an evs client", errInvalidSettings)
+	}
+	return &GkmRekeyArgs{Evs: evs, Store: evs.args.Store, Clock: self.clock, Log: self.log}, nil
+}
+
 // One network's rekey jobs. See the file header.
 type GkmRekey struct {
 	args     *GkmRekeyArgs
