@@ -318,6 +318,8 @@ type ApprovalPhoneArgs struct {
 
 // What one Resync did.
 type ApprovalPhoneResynced struct {
+	// How many leases this device is to hold. Leased names fewer where one couldn't be taken.
+	LeasesWanted int
 	// Leases taken where this process held none, renewed once ApprovalPhoneLeaseRenewAge old, and released.
 	LeasesTaken    int
 	LeasesRenewed  int
@@ -520,6 +522,7 @@ func (self *ApprovalPhone) Resync(ctx context.Context) (*ApprovalPhoneResynced, 
 	} else if !errors.Is(err, ErrSidecarApprovalNotEligible) {
 		return nil, err
 	}
+	resynced.LeasesWanted = len(wanted)
 	self.holdLeases(args.Leaser, wanted, resynced)
 
 	// what is due now is read now; a hint during the reads stays due for the next Resync

@@ -316,7 +316,8 @@ type EvsSettings struct {
 	// (§18.7), and a vault leased whole would at each model call (owner decision 573).
 	SubscribeWakesOnly bool
 	// With SubscribeWakesOnly, how long Close takes at most to delete the other leases: 3 s, of the few that an OS
-	// leaves an app that is ending. One that isn't deleted lapses in 7 days. Non-positive deletes none.
+	// leaves an app that is ending. One that evs hasn't let go by then stays stored as ended, and the next start deletes
+	// it. Non-positive leaves them all to that.
 	SubscribeCloseTimeout time.Duration
 	// The paths one Subscribe takes, each a lease's token prefix: the format's bound on a lease request
 	// (EvsFormatSettings.SubscriptionMaxPrefixCount), 16.

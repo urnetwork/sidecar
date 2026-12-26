@@ -11,7 +11,9 @@
 //	           whole: a message that is read or moved elsewhere wakes nobody. A Community receiver wakes its paired
 //	           devices itself (mail_remote_wake.go), and needs none
 //
-// Every other lease of a phone ends with its client (evs_subscribe.go's wakes row). It reads and leases alone: it
+// Every other lease of a phone ends with its client (evs_subscribe.go's wakes row), and these two as the device signs out
+// of its network, before its client is removed (BeginLogout). What evs couldn't be asked to end by then wakes nobody: the
+// server drops the phone's push token with the client. It reads and leases alone: it
 // decides, sends and starts nothing. Safe for concurrent use.
 
 package sidecar
@@ -67,8 +69,11 @@ func (self *Sidecar) HoldWakeLeases(ctx context.Context) (*WakeLeasesHeld, error
 	}
 	if leases.client != client {
 		// a store that was joined has a client of its own
+		if leases.client == nil {
+			context.AfterFunc(self.ctx, func() { leases.end(self) })
+		}
+		leases.letGo(self)
 		leases.client, leases.leaser = client, newApprovalPhoneEvsLeaser(self.ctx, client)
-		leases.mailboxId, leases.mailboxLease = Id{}, nil
 	}
 	held := &WakeLeasesHeld{}
 	phone, err := self.BindApprovalPhone(&ApprovalPhoneArgs{Leaser: leases.leaser})
@@ -80,7 +85,26 @@ func (self *Sidecar) HoldWakeLeases(ctx context.Context) (*WakeLeasesHeld, error
 		mailErr = leases.holdMailbox(ctx, mailboxId)
 	}
 	held.Mailbox = leases.mailboxLease != nil
+	if err == nil && mailErr == nil && len(held.Approvals.Leased) == held.Approvals.LeasesWanted {
+		// all that this device is to be woken by is held: what else an earlier process left goes, as after its member may
+		// approve nothing here any more
+		client.subscriber.endKept()
+	}
 	return held, errors.Join(err, mailErr)
+}
+
+// Forgets what this process holds, once no call takes any more. evs keeps the leases: they wake the closed app.
+func (self *sidecarWakeLeases) end(sidecar *Sidecar) {
+	self.holdLock.Lock()
+	defer self.holdLock.Unlock()
+	self.letGo(sidecar)
+}
+
+func (self *sidecarWakeLeases) letGo(sidecar *Sidecar) {
+	if phone := sidecar.ApprovalPhone(); phone != nil {
+		phone.Close()
+	}
+	self.mailboxId, self.mailboxLease = Id{}, nil
 }
 
 // The mailbox of this device's member, zero for none. An error is no word for none: the state isn't read yet.
