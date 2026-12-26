@@ -40,5 +40,8 @@ func urStatusStorageLine(state *sidecar.DaemonStorageState) string {
 	if moving := urStorageMovingText(state); moving != "" {
 		line += "\n            " + moving
 	}
+	if apart := urStorageApartText(state); apart != "" {
+		line += "\n            " + apart
+	}
 	return line
 }
