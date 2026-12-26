@@ -511,6 +511,7 @@ func TestPagePresenceCheckAsksThePageOnce(t *testing.T) {
 func TestPagePresenceCheckRefusesAPageThatLostItsStanding(t *testing.T) {
 	world := newTestApproverWorld(t)
 	t.Cleanup(world.sidecar.InstallApproverLog(world.log))
+	world.authority.markBrowser(world.sidecar.currentIdentity().SidecarId)
 	var lost atomic.Bool
 	channel, err := newPageApprovalChannel(t.Context(), world.sidecar, func() error {
 		if lost.Load() {
@@ -546,6 +547,7 @@ func TestPagePresenceCheckRefusesAPageThatLostItsStanding(t *testing.T) {
 func newTestPageRevoke(t *testing.T, authorize func() error) (*revokeTestWorld, *PageApprovalChannel, *DeviceRevokePlan) {
 	t.Helper()
 	world, _ := newRevokePresenceWorld(t)
+	world.authority.markBrowser(world.sidecar.currentIdentity().SidecarId)
 	channel, err := newPageApprovalChannel(t.Context(), world.sidecar, authorize, nil)
 	if err != nil {
 		t.Fatal(err)
