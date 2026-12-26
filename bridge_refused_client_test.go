@@ -10,11 +10,14 @@
 package sidecar
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -564,6 +567,73 @@ func TestABindingApiDoesNotAnswerIsAskedForAgain(t *testing.T) {
 	if alarm := world.events.index(func(event string) bool { return strings.HasPrefix(event, "alarm ") }); alarm != -1 {
 		t.Errorf("an alarm for a binding api did not answer: %v", world.events.list())
 	}
+}
+
+// The signing keys a daemon that restarted finds at api alone, which doesn't answer while it is away.
+type testBridgeAwayKeys struct {
+	away atomic.Bool
+}
+
+func (self *testBridgeAwayKeys) GetSigningKey(ctx context.Context, keyHash [bridge.SigningKeyHashSize]byte) ([]byte, error) {
+	if self.away.Load() {
+		return nil, errors.New("api is away")
+	}
+	return testConfigSigningKeys.Lookup(ctx, keyHash)
+}
+
+// Api answers with a peer's binding, and no source answers with the identity key it is verified under, as right after a
+// daemon's restart. That says nothing of the binding: it is asked for again as one api didn't answer, whether a compile
+// waits for it or a refused client's lookup brought it, and the refused client is no principal_mismatch.
+func TestABindingWhoseIdentityKeyDoesNotReadIsAskedForAgain(t *testing.T) {
+	keys := &testBridgeAwayKeys{}
+	var store *SigningKeyStore
+	loseKey := func(device testConfigDevice) {
+		keys.away.Store(true)
+		store.forget(bridge.SigningKeyHash(device.publicKey()))
+	}
+	firstClientId := Id{}
+	world, sink, identities := newTestBridgeFirstBindings(t, func(world *testBridgeComponentWorld, identities *testBridgeIdentities) {
+		store = newConfigSigningKeyStoreOn(nil, nil, keys)
+		world.client = world.clientWith(nil, func(args *ConfigClientArgs) {
+			args.Store = newTestConfigClientStore()
+			args.Settings.LogSettings.SigningKeys = store
+		})
+		world.caughtUp(world.client)
+		firstClientId = identities.pair(t, world.net.networkId, world.peer, "the peer's first client", 1)
+		loseKey(world.peer)
+	})
+	peerId, retry, refresh := world.peer.sidecarId, world.settings.CompileRetryInterval, world.settings.BindingRefreshInterval
+	checkNoAlarm := func(what string) {
+		t.Helper()
+		if alarm := world.events.index(func(event string) bool { return strings.HasPrefix(event, "alarm ") }); alarm != -1 {
+			t.Fatalf("%s: an alarm for a key no source answered: %v", what, world.events.list())
+		}
+	}
+	// the wait after the pass that had no key, and the state once the key reads
+	awaitState := func(what string, clientIds ...Id) {
+		t.Helper()
+		testBridgeAwaitArmed(t, world, retry)
+		checkNoAlarm(what)
+		keys.away.Store(false)
+		world.clock.Advance(retry)
+		testBridgeAwaitArmed(t, world, refresh)
+		world.clock.Advance(world.settings.CompileDelay)
+		slices.SortFunc(clientIds, Id.Cmp)
+		world.events.waitFor(t, "a state after "+what, func(event string) bool {
+			return strings.HasPrefix(event, "state ") && slices.Equal(sink.clientIds(t, peerId), clientIds)
+		})
+		checkNoAlarm(what)
+	}
+	awaitState("a compile's first read", firstClientId)
+
+	// the pass that state's compile woke has ended
+	testBridgeAwaitArmed(t, world, refresh)
+	pairedClientId := identities.pair(t, world.net.networkId, world.peer, "the peer's second client", 2)
+	loseKey(world.peer)
+	if !sink.refuse(pairedClientId, peerId) {
+		t.Fatal("the component takes no refused client")
+	}
+	awaitState("a refused client's lookup", firstClientId, pairedClientId)
 }
 
 // Api's answer that it has no binding of a peer is an answer: no retry asks for it again, neither where a compile's
