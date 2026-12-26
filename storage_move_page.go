@@ -29,6 +29,23 @@ func (self *StorageMoves) Unfinished() *SidecarMigration {
 	return self.open()
 }
 
+// The bytes of the store that this device holds, 0 for none and while they can't be read.
+func (self *StorageMoves) HeldByteCount() int64 {
+	component := self.sidecar.storageComponent()
+	if component == nil {
+		return 0
+	}
+	service := component.held()
+	if service == nil {
+		return 0
+	}
+	status, err := service.Status()
+	if err != nil {
+		return 0
+	}
+	return status.StoreBytes
+}
+
 // Whether nothing is left for a mover: the network's storage is with the hosted store, no move of this device's is under
 // way, and no store is open here. False as long as any of that isn't known, as before the records can be read.
 func (self *StorageMoves) MoverDone() bool {
