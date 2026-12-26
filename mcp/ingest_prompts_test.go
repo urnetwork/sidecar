@@ -240,3 +240,83 @@ func TestPromptCutInsideARuneStillSeals(t *testing.T) {
 		t.Errorf("the capture is no UTF-8: %q", capture.Title)
 	}
 }
+
+// A value the person has not answered for is sealed as written (CO-75), so a cut ends before one it would leave in part:
+// no later answer finds half a value. The title and the prompts a run keeps go by the list as it stands at each entry, so
+// one the person redacts leaves them too.
+func TestUnansweredValueIsWholeOrMissingWhereATextIsCut(t *testing.T) {
+	env := newIngestTestEnv(t)
+	list, err := sidecar.NewRedactionList(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env.redactor.SetList(list, func() bool { return true })
+	token := "ghp_" + strings.Join([]string{"Vb7Nk2Xs9Qd4", "Lm3Tz8Rw6Fh1", "Gc5Jp0Ya2Ue7"}, "")
+	settings := env.server.settings.Ingest
+	settings.ContextTitleByteCount = 30
+	settings.PayloadByteCount = 1024
+	settings.RunCardPromptByteCount = 100
+	harness := env.harnessIn(sidecartest.FakeHarnessClaudeCode)
+	env.writeTranscript("s1", `{"text":"`+strings.Repeat("y", 990)+" "+token+`"}`+"\n")
+	if err := harness.SessionStart("s1", "startup"); err != nil {
+		t.Fatal(err)
+	}
+	prompt := "push it with " + token
+	for _, payload := range [][]byte{
+		harness.Payload("s1", "UserPromptSubmit", map[string]any{"prompt": prompt}),
+		harness.Payload("s1", "UserPromptSubmit", map[string]any{"prompt": "and then once more with " + token}),
+		harness.Payload("s1", "PostToolUse", map[string]any{"tool_name": "Bash", "tool_input": map[string]any{"command": "make"},
+			"tool_response": strings.Repeat("z", 930) + " " + token + " " + token, "tool_use_id": "toolu_1"}),
+	} {
+		if err := harness.Hook(payload); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runId := env.runOf("claude", "s1")
+	whole := 0
+	for _, draft := range env.writer.drafts {
+		body, err := proto.Marshal(draft.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		whole += bytes.Count(body, []byte(token))
+		if bytes.Contains(bytes.ReplaceAll(body, []byte(token), nil), []byte(token[:5])) {
+			t.Errorf("a %s holds a part of the value", draft.Kind)
+		}
+	}
+	prompted := testPromptedContexts(env)
+	if whole == 0 || len(prompted) != 2 || prompted[0].Title != "push it with " || !slices.Equal(prompted[0].Prompts, []string{prompt}) ||
+		!slices.Equal(prompted[1].Prompts, []string{"and then once more with "}) {
+		t.Fatalf("the value stands whole %d times, the prompts are %+v", whole, prompted)
+	}
+	if capture := env.ingest.Capture(env.networkId, runId); !strings.Contains(capture.Prompts, token) {
+		t.Fatalf("before an answer the run keeps %q", capture.Prompts)
+	}
+
+	// a title that fits holds the value as written until the person redacts it
+	settings.ContextTitleByteCount = 120
+	if err := harness.Hook(harness.Payload("s2", "UserPromptSubmit", map[string]any{"prompt": prompt})); err != nil {
+		t.Fatal(err)
+	}
+	if prompted = testPromptedContexts(env); len(prompted) != 3 || prompted[2].Title != prompt {
+		t.Fatalf("before an answer the title is %+v", prompted[len(prompted)-1])
+	}
+	view, err := list.List()
+	if err != nil || len(view.Entries) != 1 {
+		t.Fatalf("the list holds %+v, %v", view, err)
+	}
+	if _, err := list.Decide([]*sidecar.RedactionDecision{{EntryId: view.Entries[0].Id, Answer: sidecar.RedactionAnswerRedact}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := harness.Hook(harness.Payload("s2", "UserPromptSubmit", map[string]any{"prompt": "go on"})); err != nil {
+		t.Fatal(err)
+	}
+	prompted = testPromptedContexts(env)
+	if len(prompted) != 4 || !slices.Equal(prompted[3].Prompts, []string{"go on"}) || !strings.HasPrefix(prompted[3].Title, "push it with [REDACTED:github-pat:") {
+		t.Fatalf("after the answer the entry reads %+v", prompted[len(prompted)-1])
+	}
+	if capture := env.ingest.Capture(env.networkId, env.runOf("claude", "s2")); strings.Contains(capture.Title+capture.Prompts, token) ||
+		!strings.HasSuffix(capture.Prompts, "\ngo on") {
+		t.Errorf("after the answer the run keeps %q, %q", capture.Title, capture.Prompts)
+	}
+}
