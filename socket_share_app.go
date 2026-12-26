@@ -5,12 +5,13 @@
 //
 //	served       while the app is open, since a phone's sidecar runs only then (§18.4). The records stand, so the links
 //	             serve again when it opens, until they end
-//	the file     belongs to the share: a file picked on a phone, or saved out of a repository, has no lasting place of
-//	             its own. Add takes it into the shares' folder, <state>/shared/<network_id>, at <token>/<name>, and it
-//	             is deleted as its share ends, and with the network's state (state_backend_os_erase.go). It lies there as
-//	             it is, in the app's private storage, not sealed. A file there that no record names, left by a kill,
-//	             goes at the next look. The record's path is read against the folder as it is now, which moves when an
-//	             iPhone updates the app
+//	the file     is a copy, the share's own: a file picked on a phone, or saved out of a repository, has no lasting
+//	             place. Add copies it into the shares' folder, <state>/shared/<network_id>, at <token>/<name>, and the
+//	             copy is deleted as its share ends, and with the network's state (state_backend_os_erase.go). The file
+//	             that Add is given is only read: nothing here moves it, changes it or deletes it. The copy lies there as
+//	             it is, in the app's private storage, not sealed. One that no record names, left by a kill, goes at the
+//	             next look. The record's path is read against the folder as it is now, which moves when an iPhone
+//	             updates the app
 //	waiting      with no share there is nothing to look after, so nothing wakes the phone
 //
 // As from `ur share`, a link reaches the devices and people of the sharer's own network, and nobody else (§6.4): Get
@@ -27,12 +28,13 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
 )
 
-// The longest name a taken file keeps, in bytes: under every file system's 255, with room for ".part.id".
+// The longest name a copy keeps, in bytes: under every file system's 255, with room for ".part.id".
 const shareFileNameMaxByteCount = 200
 
 var (
@@ -124,6 +126,9 @@ func DropSharePart(outPath string) {
 type SidecarFileShares struct {
 	backend socketShareBackend
 	shares  *socketShares
+
+	// held by each Add, and by Close, which waits for them so that none writes after it
+	addLock sync.RWMutex
 }
 
 // Serves running's file links until ctx ends, those of an earlier run among them. stateDirectory is the instance's
@@ -138,6 +143,8 @@ func NewSidecarFileShares(ctx context.Context, running *Sidecar, stateDirectory 
 	}
 	directory := filepath.Join(stateDirectory, sharedFilesTreeName, networkId.String())
 	shares := newSidecarFileShares(ctx, *networkId, &sidecarSocketBackend{sidecar: running}, directory, running.clock, running.log)
+	// a sign-out or a deleted account erases the folder, after the last copy that is being made has gone
+	running.onNetworkEnd(shares.Close)
 	go shares.shares.run()
 	return shares, nil
 }
@@ -169,7 +176,7 @@ func newSidecarFileShares(ctx context.Context, networkId Id, backend socketShare
 
 // A file to share.
 type SidecarFileShareArgs struct {
-	// Where it is now, on the volume of the shares' folder. Add takes it from there, and puts it back when it fails.
+	// The file to copy, which may be the person's own: it is read, and never moved, changed or deleted.
 	Path string
 	// The name the person knows it by; "" for the path's.
 	Name string
@@ -202,28 +209,32 @@ func (self *SidecarFileShares) Add(ctx context.Context, args *SidecarFileShareAr
 	if args == nil || !filepath.IsAbs(args.Path) {
 		return nil, ErrShareInvalid
 	}
-	if info, err := os.Lstat(args.Path); err != nil {
-		return nil, err
-	} else if !info.Mode().IsRegular() {
-		return nil, ErrShareNotFile
+	self.addLock.RLock()
+	defer self.addLock.RUnlock()
+	if self.shares.ctx.Err() != nil {
+		return nil, &SocketCodeError{Err: ErrSocketUnavailable}
 	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := context.AfterFunc(self.shares.ctx, cancel)
+	defer stop()
 	token, secret := NewShareCredentials()
 	defer clear(secret)
-	path, putBack, err := self.shares.takeOwnFile(token, args.Path, args.Name)
+	path, sum, done, err := self.shares.copyOwnFile(ctx, token, args.Path, args.Name)
 	if err != nil {
 		return nil, err
 	}
 	reply, err := func() (*DaemonShareAddReply, error) {
-		size, mtimeNanos, sum, err := HashShareFile(ctx, path, self.shares.settings.ChunkByteCount)
+		info, err := os.Stat(path)
 		if err != nil {
 			return nil, err
 		}
 		return self.shares.add(ctx, &DaemonShareAddParams{
-			Path: path, Size: size, MtimeNanos: mtimeNanos, Sha256: sum, Uses: args.Uses, ExpiresMillis: args.Expires.Milliseconds(),
+			Path: path, Size: info.Size(), MtimeNanos: info.ModTime().UnixNano(), Sha256: sum, Uses: args.Uses, ExpiresMillis: args.Expires.Milliseconds(),
 			Token: token, Secret: secret,
 		})
 	}()
-	putBack(err != nil)
+	done(err != nil)
 	if err != nil {
 		return nil, err
 	}
@@ -256,9 +267,12 @@ func (self *SidecarFileShares) Remove(token string) error {
 	return err
 }
 
-// Stops serving, keeping every record for the next run, as a daemon's stop does.
+// Stops serving, keeping every record for the next run, as a daemon's stop does. Once it returns nothing is written to
+// the shares' folder: an add that is under way has ended, and its copy is gone.
 func (self *SidecarFileShares) Close() {
 	self.shares.stop()
+	self.addLock.Lock()
+	defer self.addLock.Unlock()
 }
 
 // Reads the wall clock again, as DaemonSockets.CheckClock does: what the phone slept past ends at once.
@@ -287,7 +301,7 @@ func (self *SidecarFileShares) Get(ctx context.Context, link *ShareLink, outPath
 	})
 }
 
-// A name for a taken file out of what the person knows it by: its last part, with nothing a file system or a line of
+// A name for a copy out of what the person knows it by: its last part, with nothing a file system or a line of
 // text can't have, cut in front of its extension where it is too long.
 func shareFileName(name string) string {
 	name = name[strings.LastIndexAny(name, `/\`)+1:]
@@ -314,55 +328,86 @@ func shareFileName(name string) string {
 	return name
 }
 
-// Moves the file at path to <token>/<name> in the shares' folder. done ends the taking: with failed the file goes back
-// to path.
-func (self *socketShares) takeOwnFile(token string, path string, name string) (string, func(failed bool), error) {
+// Copies the file at path to <token>/<name> in the shares' folder, and answers where the copy is and its SHA-256. done
+// ends the taking: with failed the copy goes. The file at path is only read, by a handle that can do nothing else.
+func (self *socketShares) copyOwnFile(ctx context.Context, token string, path string, name string) (string, []byte, func(failed bool), error) {
 	if name == "" {
 		name = filepath.Base(path)
 	}
+	source, err := os.Open(path)
+	if err != nil {
+		return "", nil, nil, err
+	}
+	defer source.Close()
+	before, err := source.Stat()
+	if err != nil {
+		return "", nil, nil, err
+	}
+	if !before.Mode().IsRegular() {
+		return "", nil, nil, ErrShareNotFile
+	}
+	// a look leaves it alone from here on
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.takingTokens[token] = true
 	}()
-	taken := filepath.Join(self.ownDirectory, token, shareFileName(name))
 	done := func(failed bool) {
 		if failed {
-			if err := os.Rename(taken, path); err == nil || errors.Is(err, os.ErrNotExist) {
-				self.dropOwnFile(token)
-			}
-			// one that can't go back stays until the next look, which deletes it
+			self.dropOwnFile(token)
 		}
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		delete(self.takingTokens, token)
 	}
-	if err := os.MkdirAll(filepath.Dir(taken), 0o700); err != nil {
+	copied := filepath.Join(self.ownDirectory, token, shareFileName(name))
+	hash := sha256.New()
+	err = func() error {
+		if err := os.MkdirAll(filepath.Dir(copied), 0o700); err != nil {
+			return err
+		}
+		file, err := os.OpenFile(copied, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if err != nil {
+			return err
+		}
+		if self.copying != nil {
+			self.copying()
+		}
+		_, err = io.CopyBuffer(io.MultiWriter(file, hash), &shareCtxReader{ctx: ctx, reader: source}, make([]byte, self.settings.ChunkByteCount))
+		if err := errors.Join(err, file.Sync(), file.Close()); err != nil {
+			return err
+		}
+		after, err := source.Stat()
+		if err != nil {
+			return err
+		}
+		if after.Size() != before.Size() || !after.ModTime().Equal(before.ModTime()) {
+			return ErrShareFileChanged
+		}
+		return nil
+	}()
+	if err != nil {
 		done(true)
-		return "", nil, err
+		return "", nil, nil, err
 	}
-	if err := os.Rename(path, taken); err != nil {
-		done(true)
-		return "", nil, err
-	}
-	return taken, done, nil
+	return copied, hash.Sum(nil), done, nil
 }
 
-// Deletes the file that was taken for token. A daemon's shares have none.
+// Deletes the copy that token's share has. A daemon's shares have none.
 func (self *socketShares) dropOwnFile(token string) {
 	if self.ownDirectory != "" && validShareToken(token) {
 		os.RemoveAll(filepath.Join(self.ownDirectory, token))
 	}
 }
 
-// Points a taken file's record at the shares' folder as it is now.
+// Points a copy's record at the shares' folder as it is now.
 func (self *socketShares) findOwnFile(share *socketShareRecord) {
 	if self.ownDirectory != "" {
 		share.Path = filepath.Join(self.ownDirectory, share.Token, filepath.Base(share.Path))
 	}
 }
 
-// Deletes each taken file that no record of tokens names and no add is taking.
+// Deletes each copy that no record of tokens names and no add is making.
 func (self *socketShares) dropOwnFiles(tokens []string) {
 	if self.ownDirectory == "" {
 		return
