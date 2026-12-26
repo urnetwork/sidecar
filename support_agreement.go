@@ -40,6 +40,7 @@ type supportAgreementBasis struct {
 	ownActs     chan struct{}
 }
 
+// One support client's answer to whether its person agreed, with what tells when the config must be read again.
 type supportAgreement struct {
 	// an error while this device can't say whose config it reads
 	sources func() (*supportAgreementSources, error)
