@@ -6,10 +6,10 @@ package cli
 
 import (
 	"bytes"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -99,11 +99,10 @@ func TestDaemonSearchDropsTheCacheOfARepoItNoLongerReads(t *testing.T) {
 			if !slices.Contains(held, repoIds[index]) {
 				break
 			}
-			select {
-			case <-world.ctx.Done():
+			if world.ctx.Err() != nil {
 				t.Fatalf("the index files of repo %d stay after the read was lost", index)
-			case <-time.After(10 * time.Millisecond):
 			}
+			runtime.Gosched()
 		}
 		if held := heldIn(running, index); held != nil {
 			t.Fatalf("the lost repo's ref is still held: %+v", held)
