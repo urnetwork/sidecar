@@ -416,6 +416,8 @@ func (self *recordWriter) queueLogIds() []Id {
 // Carries journals to evs under the record's run lock, calling tend at each pass before pumping. A wake taken as ctx
 // ends starts no pass, so nothing is tended, drained from the spool or planned past the end.
 func (self *recordWriter) run(ctx context.Context, tend func(ctx context.Context)) {
+	// this one goroutine serves every log, so no pass stands still for a key made past what this device has read
+	ctx = withoutGkmPinWait(ctx)
 	var captureDelay time.Duration
 	// select takes either of its ready cases at random: a wake taken as ctx ended reads as the end
 	for ctx.Err() == nil {
@@ -568,8 +570,10 @@ func (self *recordWriter) Flush(ctx context.Context) error {
 	return self.pump(ctx, true)
 }
 
-// One pass over every queue: each due log sends plans until one fails or nothing is due.
+// One pass over every queue: each due log sends plans until one fails or nothing is due. A log whose key was made past
+// what this device has read holds up no other: it goes again at its next attempt.
 func (self *recordWriter) pump(ctx context.Context, force bool) error {
+	ctx = withoutGkmPinWait(ctx)
 	self.pumpLock.Lock()
 	defer self.pumpLock.Unlock()
 	if owner := self.privateQueue; owner != nil {

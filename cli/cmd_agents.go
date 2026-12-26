@@ -122,7 +122,7 @@ func runUrAgentsSearch(ctx context.Context, cli *urCli, options docopt.Opts) err
 	}
 	// written as a search result of groups, so every format reads one way
 	result := &sidecar.SearchToolResult{
-		Hits: []*sidecar.SearchToolHit{}, Groups: reply.Groups, Coverage: []*sidecar.SearchToolCoverage{}, Counts: reply.Counts,
+		Hits: []*sidecar.SearchToolHit{}, Groups: reply.Groups, Coverage: reply.Coverage, Counts: reply.Counts,
 		Status: sidecar.SearchToolStatus{Complete: reply.Complete, Tainted: reply.Tainted, Trust: reply.Trust},
 	}
 	switch format {
@@ -180,10 +180,14 @@ func runUrAgentsSearch(ctx context.Context, cli *urCli, options docopt.Opts) err
 			}
 		}
 		state := "complete"
-		if !reply.Complete {
-			state = "partial: the wait elapsed"
+		if partial := urSearchPartialReasons(result); 0 < len(partial) {
+			state = "partial: " + strings.Join(partial, ", ")
 		}
 		cli.printf("%s\n", urSearchSafe(fmt.Sprintf("-- %d groups; %d untrusted withheld; %s", len(reply.Groups), reply.Counts.UntrustedWithheld, state)))
+	}
+	// the summary names a gap beside the groups found; it is no "no match" where nothing was found
+	if reply.Complete && 0 < len(reply.Groups) {
+		return nil
 	}
 	return urSearchExit(result, len(reply.Groups))
 }
