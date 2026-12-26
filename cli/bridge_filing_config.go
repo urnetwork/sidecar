@@ -32,17 +32,6 @@ func urBridgeFilerArgs(running *sidecar.Sidecar, follower *sidecar.SidecarConfig
 	}
 }
 
-// The network's automatic decisions for its gate (DESIGN-COMPUTE §27.9; SAFE-M13-09): the running sidecar's
-// SafetyAutoApprover over its safety component, record and identity key, or nil where the sidecar runs no safety
-// component, so its gate files every taint-driven request for the person.
-func urBridgeAutoApprover(running *sidecar.Sidecar) sidecar.ApprovalAutoEvidence {
-	approver, err := running.SafetyAutoApprover()
-	if err != nil {
-		return nil
-	}
-	return approver
-}
-
 // Both control and MCP reach this network's own signer and verified log. The effect lookups retire with the wire.
 func newUrBridgeFilingNetwork(wire *urBridgeWire, running *sidecar.Sidecar, follower *sidecar.SidecarConfigFollower, client *sidecar.ConfigClient) (*urBridgeNetwork, error) {
 	identity := running.Identity()
@@ -93,30 +82,12 @@ func newUrBridgeFilingNetwork(wire *urBridgeWire, running *sidecar.Sidecar, foll
 			return names
 		},
 	}
-	removeForward := running.RegisterEffectLookup(sidecar.SidecarActionForward, grants.Lookup)
 	removeRules := filer.Register()
-	gate, removeGate, err := running.InstallApprovalGateIfAbsent(&sidecar.ApprovalGateSources{
-		Grants: engine,
-		States: func() (sidecar.ApprovalStates, error) {
-			return follower.ApprovalStates(client)
-		},
-		// DESIGN-COMPUTE §27.9: the device's classifier decides a taint-driven request first; with none, the person
-		Auto: urBridgeAutoApprover(running),
-	})
-	if err == nil && gate != nil {
-		_, err = gate.Reconcile(wire.host.ctx)
-	}
+	removeApprovals, err := follower.HostApprovals(wire.host.ctx, engine, client)
 	if err != nil {
-		if removeGate != nil {
-			removeGate()
-		}
 		removeRules()
-		removeForward()
 		wire.close()
 		return nil, err
-	}
-	if gate != nil {
-		go gate.Inbox().Run(wire.host.ctx)
 	}
 	// §17.7.1's discovery beside the bridge, its shares filing through this network's filer (owner decision 778); a
 	// network whose discovery does not build keeps its bridge, and discovery's methods answer that none runs
@@ -129,11 +100,8 @@ func newUrBridgeFilingNetwork(wire *urBridgeWire, running *sidecar.Sidecar, foll
 		if discovery != nil {
 			discovery.close()
 		}
-		if removeGate != nil {
-			removeGate()
-		}
+		removeApprovals()
 		removeRules()
-		removeForward()
 		wire.close()
 	}
 	return network, nil

@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // Only native callers with a current run can enter this device's
 // tools. The network, member and vault all come from local authority.

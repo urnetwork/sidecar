@@ -13,6 +13,7 @@ import (
 	"io"
 	"strings"
 	"sync"
+	"unicode/utf8"
 )
 
 // The network's existing daemon control method, never a public endpoint.
@@ -755,4 +756,22 @@ func (self *harnessRemoteControlView) call(ctx context.Context, p *HarnessRemote
 		return nil, ErrHarnessRpcRefused
 	}
 	return reply, nil
+}
+
+// Decode once, requiring the exact spelling, no aliases, nulls or
+// duplicates, even on requests carrying optional fields.
+func sshControlFields(raw json.RawMessage, dst any, names ...string) bool {
+	var fields map[string]json.RawMessage
+	if !utf8.Valid(raw) || !harnessRemoteBody(raw, &fields) || !harnessRemoteBody(raw, dst) {
+		return false
+	}
+	for _, name := range names {
+		if value, present := fields[name]; present {
+			if bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
+				return false
+			}
+			delete(fields, name)
+		}
+	}
+	return len(fields) == 0
 }
