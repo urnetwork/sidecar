@@ -147,13 +147,13 @@ func TestUrProShows(t *testing.T) {
 	newTestUrProStand(t)
 	runTestUrAccess(t, []string{testUrProOpen, testUrProCancel, testUrProResume}, testUrProAnswers(), nil, []*testUrAccessCase{
 		{name: "none", args: []string{"pro"}, says: []string{"No Pro plan is billed to dana-net.", "$4.99 a month", "$39.99 a year", "ur pro buy monthly"}},
-		{name: "renewing", args: []string{"pro"}, answers: map[string]string{testUrProDetails: testUrProRunning}, says: []string{"Pro, paid by card. It renews on 2027-01-26.\n"}, never: []string{"$"}},
+		{name: "renewing", args: []string{"pro"}, answers: map[string]string{testUrProDetails: testUrProRunning}, says: []string{"Pro, paid by card. It renews on 2027-01-26.\nIts invoices and its card: ur compute billing\n"}, never: []string{"$"}},
 		{name: "ending", args: []string{"pro"}, answers: map[string]string{testUrProDetails: testUrProEnding}, says: []string{"It ends on 2027-01-26 and doesn't renew."}},
 		{name: "paid ahead", args: []string{"pro"}, answers: map[string]string{testUrProDetails: testUrProAhead}, says: []string{"Pro, paid ahead. It ends on 2027-05-01 and doesn't renew."}},
 		{name: "not paid", args: []string{"pro"}, answers: map[string]string{testUrProDetails: testUrProPastDue}, says: []string{"Your payment didn't go through.\nPay it here to keep Pro: https://pay.example/invoice\n"}},
 		{name: "a trial", args: []string{"pro"}, answers: map[string]string{testUrProDetails: `{"subscriptions":[{"store":"stripe","end_time":"2027-01-09T00:00:00Z","auto_renew":true,"trial":{"end_time":"2027-01-09T00:00:00Z"}}]}`},
 			says: []string{"It's free until 2027-01-09 and is charged from then on."}},
-		{name: "a store that didn't say", args: []string{"pro"}, answers: map[string]string{testUrProDetails: `{"subscriptions":[{"store":"google","end_time":"2027-01-26T00:00:00Z"}]}`}, says: []string{"Pro, paid in Google Play, until 2027-01-26.\n"}},
+		{name: "a store that didn't say", args: []string{"pro"}, answers: map[string]string{testUrProDetails: `{"subscriptions":[{"store":"google","end_time":"2027-01-26T00:00:00Z"}]}`}, says: []string{"Pro, paid in Google Play, until 2027-01-26.\n"}, never: []string{"ur compute billing"}},
 	})
 }
 

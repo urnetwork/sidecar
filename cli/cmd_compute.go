@@ -5,6 +5,7 @@
 //  ur compute buy <usd> [--crypto <coin>] Stripe checkout or payment instructions
 //  ur compute plan [mini|pro|ultra] [--prices] the six plans and one price list
 //  ur compute paygo   this month's meter, with its setup page
+//  ur compute paygo (on | off), ur compute billing   what a card pays by itself (cmd_compute_billing.go)
 //	ur compute redeem <code>                  a promotion code: confirmed on /dev/tty, a Confirm method, refused to a
 //	                                          caller with a harness process among its ancestors (§9.11); <code> -
 //	                                          takes the code from /dev/tty unechoed, out of argv
@@ -105,7 +106,7 @@ var urComputeSubcommands = []*urComputeSubcommand{}
 // ur compute itself: its usage is its subcommands', rebuilt as each registers.
 var urComputeCommand = &urCommand{
 	name:    "compute",
-	summary: "the compute balance: status, plan, buy, paygo, redeem, providers, charges, statement, refund, budgets and spend",
+	summary: "the compute balance: status, plan, buy, paygo, billing, redeem, providers, charges, statement, refund, budgets and spend",
 	run:     runUrCompute,
 }
 

@@ -21498,7 +21498,9 @@ A charge’s kinds gain 7, `storage` (48.11), and 8, `x402_topup` (§9.6, QD-190
 |---|---|
 | `ur compute plan [mini\|pro\|ultra] [--prices]` | the six plans in order and what each includes, the network's own and its allowance; `--prices`, 48.12's list from the catalog; with a tier, Stripe Checkout in the browser on a desktop, or where a store bought the current tier, where to change it |
 | `ur compute buy <usd> [--crypto <coin>]` | credits in $5 steps, by Stripe Checkout or a crypto invoice shown in the terminal. `ur` keeps a note of the invoice until it expires, as it does of a card's page: the same purchase again shows the same address, and any other names that address and asks first |
-| `ur compute paygo` | pay as you go's state and this month's blocks, and ur.io's page to set it |
+| `ur compute paygo` | pay as you go's state and this month's blocks, and where to set it |
+| `ur compute paygo on [--below <usd>] [--bill-at <usd>] [--cap <usd>]`, `ur compute paygo off` | sets it up as ur.io's page does, with the person's own sign-in for that command: the limits and a yes, then the card company's page; off holds at once |
+| `ur compute billing` | the card company's page of the network's invoices, card and plans, where a compute plan ends |
 | `ur enclave create … --reserve-month`, `ur enclave start <name> [--reserve-month]`, `ur enclave reserve <name> on\|off` | the month reserve (48.13) |
 
 - **The sdk.** `Compute()` gains `Tiers() json`, `Subscribe(tier) url`, `BuyCredits(usd, method) json`, `Paygo() json`, `Reserve(enclave, on) json`, `Request(action) error` and `Upsell(action) json`, and `Packs` and `AutoRenew` go.

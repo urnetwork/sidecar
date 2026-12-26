@@ -26,7 +26,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
 	"strings"
 	"time"
 
@@ -245,6 +244,9 @@ func runUrProShow(ctx context.Context, cli *urCli, person *urPersonSignIn) error
 	}
 	for _, plan := range plans {
 		plan.print(cli)
+		if plan.Store == urProStoreCard {
+			cli.printf("Its invoices and its card: ur compute billing\n")
+		}
 	}
 	team, err := readUrProTeam(ctx, person)
 	if err != nil {
@@ -345,7 +347,7 @@ func runUrProBuy(ctx context.Context, cli *urCli, person *urPersonSignIn, yearly
 	if opened.Error != nil {
 		return urProRefusal(opened.Error.Code, opened.Error.Message)
 	}
-	if page, err := url.Parse(opened.CheckoutUrl); err != nil || page.Scheme != "https" || page.Hostname() == "" || page.User != nil || opened.SessionId == "" {
+	if !isUrBillingPage(opened.CheckoutUrl) || opened.SessionId == "" {
 		return errors.New("the server gave no payment page, and nothing was charged. Try again later")
 	}
 	showUrComputePage(cli, &urComputePage{Url: opened.CheckoutUrl})
