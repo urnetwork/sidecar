@@ -956,3 +956,20 @@ ur git-host disallow <repository>
 - `add` on a host whose key changed is refused: the person removes the host first, after asking who runs it.
 - A host whose git port only the device's own connection reaches takes `--own-connection`, which says first that the host
   may then see this device's own internet address.
+
+## ur status: a network's storage (DESIGN.md 11.6, 11.7, 11.13)
+
+```text
+unmirrored: network <id>: ur keeps no full copy of a repo on another device yet, so the loss of its storage loses what
+            no device holds (<n> repos of records and settings)
+indexer:    <sidecar_id> (<scope> scope): services <names>
+path epoch: repo <id> ref <id>: path epoch <cur> -> <due>, due <time> (<class>): <state>
+versionless <network>: counted <time>, in each repo's main ref
+not open:   the storage on this computer: <why>
+```
+
+- The storage is counted when `ur status` asks, in the background, and the count stands for six hours. Until the first one
+  is made the line says so. The index's share, under the network's own line, comes from the same count.
+- The counted lines name a person's files, so an agent's shell gets none of them.
+- `path epoch:` appears only while a ref's names wait for new keys, and names the refs this computer has read.
+- `not open:` appears here and in `ur storage status`, only while this computer is to hold the storage and can't open it.

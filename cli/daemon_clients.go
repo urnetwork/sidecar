@@ -207,6 +207,8 @@ type urNetworkClients struct {
 	upkeep         *sidecar.GkmUpkeep
 	group          *sidecar.GkmGroupClient
 	removeRecovery func()
+	// the network's storage as ur status last had it counted (daemon_status.go)
+	storageCount urStorageCount
 	// closed once group is built, so a follower asking whether the config key is held asks the group client next
 	groupBuiltSignal chan struct{}
 	evs              *sidecar.EvsClient

@@ -87,7 +87,7 @@ var daemonMethodsWithoutConfirm = map[string][]string{
 		"search.agents", "search.status", "secrets.choices", "secrets.list", "share.list", "sidecar.enrollment",
 		"sidecar.paused", "socket.list", "socket.listeners", "socket.local", "status", "status.context",
 		"status.coverage", "status.directory", "status.disclosures", "status.discovery", "status.hooks",
-		"status.infer", "status.listeners", "status.prefix", "status.settings", "status.shared_blocks",
+		"status.infer", "status.listeners", "status.path_epoch", "status.prefix", "status.settings", "status.shared_blocks",
 		"status.telemetry", "storage.kept", "storage.kept.contents", "storage.look_for_team",
 		"storage.migrations", "storage.pairings", "storage.restore.status", "storage.status",
 		"support.caller", "support.erase_progress", "support.logs", "support.ls", "support.page",

@@ -860,6 +860,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"status.hooks":                            methodPlain,
 	"status.infer":                            methodPlain,
 	"status.listeners":                        methodPlain,
+	"status.path_epoch":                       methodPlain,
 	"status.prefix":                           methodPlain,
 	"status.settings":                         methodPlain,
 	"status.shared_blocks":                    methodPlain,
