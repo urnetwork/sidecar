@@ -54,9 +54,13 @@ type PageApprovalItem struct {
 	Decisions    []string             `json:"decisions"`
 	Confirmation string               `json:"confirmation"`
 	Calendar     *CalendarActionCards `json:"calendar,omitempty"`
-	entry        *pageApprovalEntryRef
-	// A request on the presence channel, this sidecar's own: whether this browser can decide it (PagePresenceReady),
-	// may enroll a key first (PagePresenceEnroll) or has no presence (PagePresenceUnavailable).
+	// What is said of a recovery, on its alarms and on the admission that it began (page_approval_recovery.go); nil for
+	// any other card.
+	Recovery *PageApprovalRecovery `json:"recovery,omitempty"`
+	entry    *pageApprovalEntryRef
+	// A request on the presence channel, this sidecar's own, or a recovery that the browser's key alone lets on: whether
+	// this browser can decide it (PagePresenceReady), may enroll a key first (PagePresenceEnroll) or has no presence
+	// (PagePresenceUnavailable).
 	Presence string `json:"presence,omitempty"`
 }
 
@@ -179,8 +183,10 @@ func (self *PageApprovalChannel) pending(ctx context.Context) (*PageApprovalView
 		return nil, nil, err
 	}
 	items := []PageApprovalItem{}
+	recoveries := self.pageRecoveries(ctx, pending)
 	for _, item := range pending {
-		if (item.Kind != SidecarApprovalAdmission && item.Kind != SidecarApprovalAdmissionAlarm) || len(item.Decisions) == 0 {
+		recovery := recoveries[item.ApprovalId]
+		if (item.Kind != SidecarApprovalAdmission && item.Kind != SidecarApprovalAdmissionAlarm && recovery == nil) || len(item.Decisions) == 0 {
 			continue
 		}
 		view := PageApprovalItem{Id: item.ApprovalId.String(), Kind: item.Kind, RaisedMillis: item.RaisedAt.UnixMilli(),
@@ -192,8 +198,11 @@ func (self *PageApprovalChannel) pending(ctx context.Context) (*PageApprovalView
 		if item.MemberId != nil {
 			view.MemberId = item.MemberId.String()
 		}
-		if item.SafetyNumber == "" {
+		if item.SafetyNumber == "" && !pageApprovalLetsRun(item.Kind) {
 			view.Decisions = slices.DeleteFunc(view.Decisions, func(decision string) bool { return decision == SidecarDecisionApprove })
+		}
+		if recovery != nil && !self.recoveryCard(&view, recovery) {
+			continue
 		}
 		items = append(items, view)
 	}
@@ -495,15 +504,21 @@ func (self *PageApprovalChannel) decide(ctx context.Context, decision PageApprov
 			}
 			presence = item.Presence != ""
 		} else {
-			if decision.Decision == SidecarDecisionApprove && (item.SafetyNumber == "" || decision.SafetyNumber != item.SafetyNumber) {
+			if decision.Decision == SidecarDecisionApprove && !pageApprovalLetsRun(item.Kind) && (item.SafetyNumber == "" || decision.SafetyNumber != item.SafetyNumber) {
 				return nil, ErrBrowserAdmissionConfirmation
 			}
+			keyed := item.recoveryKeyed(decision.Decision)
 			run = func(ctx context.Context, check SidecarPresenceCheck) error {
+				if keyed {
+					if err := self.recoveryMayGoOn(item.Kind, check); err != nil {
+						return err
+					}
+				}
 				return self.sidecar.DecideApproval(ctx, decision.ApprovalId, decision.Decision, SidecarActConfirmed, check)
 			}
 			recheck = func(ctx context.Context) error { return nil }
 			_, state := self.presenceState()
-			presence = state == PagePresenceReady
+			presence = keyed || state == PagePresenceReady
 		}
 		decided := func(err error) {
 			if err == nil || errors.Is(err, ErrSidecarActPending) {

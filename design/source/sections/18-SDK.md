@@ -1635,6 +1635,53 @@ disclosed   script running in https://ur.io (served code, Cloudflare's altered p
             as the member while a page is open (§2.8's EX7; owner decision 794)
 ```
 
+**The key origin's own sheets (owner decisions 794, 1437 and 1441; DESIGN-UI.md D-UI-59 and D-UI-60).** What ur.io's page must not have, or must not put its own words on, the key origin's document shows and takes itself: a sheet that the page asks for by its name and with ids alone (`sheet_show`; loader.js's `guardedSheets`), and of whose end it hears one word. The sheet's view controller is `frame_only` in sdk's js/page_views.json: the page can neither open it nor read it, and its passkey, its snapshots and its id stay in the key origin.
+
+```
+who frames it       https://ur.io alone (frame-ancestors, above), and the frame answers that origin alone
+under a cover       Chromium tells a frame whether the person sees all of it (IntersectionObserver's isVisible): while
+                    something of the page lies over the sheet, cuts it, fades it or shrinks it, no button answers and a
+                    secret is taken out of the document. Nor does a button answer in the first second after what stands
+                    there changed or was uncovered, to a script's click, or, for one that decides for the person, before
+                    the end of the sheet was on the screen
+other browsers      Safari and Firefox don't tell a frame that, so there the sheet stands in a window of the key origin's
+                    own, on which no page can draw. The press that opens it is all that a page could steal
+the passkey         asked for in the sheet, beside its words (16.6's key origin row), and where a browser doesn't let the
+                    frame ask, in the window of the key origin's own. ur.io's page has no part in it: its Worker takes the
+                    making, the answer and the end of a passkey, and an approval's decision, from the key origin's document
+                    alone (worker.js's documentOperations), and a page that asks for one is refused with a line in the
+                    browser's log
+an act of the page  something pressed on ur.io's own screens that needs the passkey has a sheet too, which the key origin
+                    lays by itself: what every agent of the person or the network follows from then on, or, for an act that
+                    is no save, what it signs, by kind and by the name in the signed statement. One sheet at a time; the
+                    next waits. An approval shows the card as the Worker has it, not as the page drew it. The page
+                    may refuse a request and a new device by itself, but dismissing a warning (a new device's alarm, a
+                    recovery) takes the person's press in the sheet too, so that no page hides one. A page that
+                    doesn't show the sheet within ten seconds has the act end unsigned
+a recovery          its alarms are decided on ur.io as on any app, by whom §7.9 lets, and a person who may not stop one is
+                    offered nothing. Stopping one takes the passkey where the log asks for it and none in a browser that
+                    holds none, since stopping protects. Letting one on, by the signature under the new device's admission
+                    or by putting the alarm away, takes the passkey always: a browser without one can only stop it. The
+                    sheet says whose recovery it is, since when, from when its device gets in, and what becomes of it if
+                    nobody does anything (sidecar's page_approval_recovery.go)
+a copied secret     taken off the clipboard a minute later. Firefox and Safari let no page write there without a press, so
+                    there the sheet says that the copy is still there, and the next press in it takes it off
+making a passkey    always in a window of the key origin's own. The new key is used once there before it counts, and a key
+                    that this browser had confirms the new one
+its own window      ends with the frame: once ur.io's page takes the frame away, leaves or reloads, what stands in the window
+                    is taken out and the window closes
+the unlock          before each look at a secret, as the apps ask for the device's: the passkey this browser holds for
+                    its device, over "urnetwork-sidecar-v1/key-origin-unlock" || 0x00 || 32 random bytes of the Worker's,
+                    used once (KeyOriginUnlockBytes). The Worker takes it from the key origin's document alone, ur.io's
+                    page never being asked for it, and it is no signature of anything: no purpose begins that way. It
+                    needs the browser's approval key; without one the sheet says how to get it, and shows nothing
+a copied secret     off the clipboard after a minute while the sheet stands and has the focus, as in the apps; it says
+                    that somebody who closes it sooner clears the clipboard themselves
+left alone          it goes after two minutes, and what it shows as soon as its tab is hidden
+```
+
+Known limits. No frame can stop a page of ur.io's that somebody else has changed from drawing a sheet of its own that looks like this one: it can ask the person to type or paste a secret there, a password they just copied included, open a real sheet for another login than the one pressed (the sheet names the site and the name itself), or open none. So a sheet makes a key before it asks for one, and the page never asks for a secret itself. What such a page still can't get: what a sheet shows or takes, the unlock or an approval without the person's passkey beside the key origin's own words, or a press on a sheet it covers. A fault of the browser that lets a page read its whole process is §2.10's row on the renderer, not this one's.
+
 **The script policy of /app (owner decision 1239; not joined yet, 2026-12-24).** It is the policy that owner decision 794 asks for, for the pages that hold the frame. Apple's sign-in works there without Apple's own script. Until it stands, the pages for members stay off.
 
 **Other pages' windows (owner decision 1262; not joined yet, 2026-12-24).** ur.io/app sends `Cross-Origin-Opener-Policy: same-origin-allow-popups`, so no other page can reach into an /app window. It joins only once every sign-in, paying, the extension and links into /app were tried in a browser with it.

@@ -15,6 +15,12 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
+// Whether the signature under a device's admission takes the person's key though the log may ask none: in ur.io's page Worker,
+// inPage, for a device that a recovery code brings. A page that holds no key signs none, so no script of ur.io's lets one in.
+func (self *sidecarApprovalRecord) recoveryKeyed(inPage bool) bool {
+	return inPage && self.windowTimeMs != 0
+}
+
 // approve signs the new device's SidecarAdmit where one signature admits it, and for an AdminSet member's device files
 // the AuthorityProposal of it, or cosigns the one that is open already (identity_admission_signing.go).
 func sidecarDecideAdmission(ctx context.Context, self *Sidecar, authority SidecarAuthority, item *sidecarApprovalRecord, decision string, origin SidecarActOrigin, check SidecarPresenceCheck) error {
@@ -41,7 +47,16 @@ func sidecarDecideAdmission(ctx context.Context, self *Sidecar, authority Sideca
 		if err != nil || len(proposalId) != sha256.Size {
 			return ErrSidecarApprovalUnknown
 		}
-		return self.runOneStatement(ctx, origin, check, bridge.SignedType_SIGNED_AUTHORITY_COSIGN, &protocol.AuthorityCosign{ProposalId: proposalId})
+		act, err := self.newAct(origin)
+		if err != nil {
+			return err
+		}
+		act.keyed = item.recoveryKeyed(sidecarEnrolledPageLeg)
+		if err := act.Add(bridge.SignedType_SIGNED_AUTHORITY_COSIGN, &protocol.AuthorityCosign{ProposalId: proposalId}); err != nil {
+			return err
+		}
+		_, err = act.Run(ctx, check)
+		return err
 	}
 	if request.browser != nil {
 		confirmed, _ := ctx.Value(browserAdmissionConfirmation{}).(*BrowserAdmissionTerms)

@@ -6,3 +6,8 @@ package sidecar
 func (self *PageApprovalChannel) EnablePresence(store SidecarStore) error {
 	return ErrSidecarApprovalNotEligible
 }
+
+// Nor does it hold a key that could unlock anything.
+func (self *PageApprovalChannel) unlockBy(check SidecarPresenceCheck) error {
+	return ErrPresenceNoKey
+}
