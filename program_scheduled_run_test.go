@@ -6,6 +6,7 @@ package sidecar_test
 import (
 	"context"
 	"errors"
+	"net/http"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -292,15 +293,20 @@ func TestSchedulerReadsPastAnEntrySentBetween(t *testing.T) {
 	}
 }
 
-// Streams whose listing at is overtaken by the vault's other writers, as evs's reads again were.
+// Streams whose listing at fails with err, nil for one that is overtaken by the vault's other writers, as evs's reads
+// again were.
 type testScheduleOvertaken struct {
 	sidecar.RecordStreams
+	err   error
 	at    int
 	count int
 }
 
 func (self *testScheduleOvertaken) Streams(ctx context.Context, logId sidecar.Id) ([]*sidecar.RecordStreamHead, error) {
 	if self.count++; self.count == self.at {
+		if self.err != nil {
+			return nil, self.err
+		}
 		return nil, sidecar.ErrEvsReadStale
 	}
 	return self.RecordStreams.Streams(ctx, logId)
@@ -331,6 +337,39 @@ func TestSchedulerRunsPastAnOvertakenRead(t *testing.T) {
 		}
 		if r.calls.Load() != 1 || err == nil && result.Outcome != sidecar.ProgramScheduleCompleted {
 			t.Errorf("with its read %d overtaken an occurrence ran %d times: %+v, %v", at, r.calls.Load(), result, err)
+		}
+	}
+}
+
+// PROG-3. The store goes out of reach at one read of an occurrence that is not claimed yet, whichever it is. Nothing was
+// refused, so the occurrence stays due and the next try runs it. At the read of its reviewers it counted as a refusal,
+// which ends the schedule's timer until the person approves it again.
+func TestSchedulerStaysDueWhereItsStoreGoesAway(t *testing.T) {
+	due := 0
+	for at := 1; ; at++ {
+		r := newTestProgramRunner(t, 30*time.Minute)
+		sidecar.StandingReviewersReadForTest(r.world.standing)
+		away := &testScheduleOvertaken{RecordStreams: r.world.device.tap.RecordStreams, err: &sidecar.EvsError{Status: http.StatusServiceUnavailable}, at: at}
+		r.world.device.tap.RecordStreams = away
+		r.world.records.clock.AdvanceTo(r.activated.Add(time.Hour))
+		result, err := r.scheduler.RunDue(t.Context(), r.schedule)
+		switch {
+		case away.count < at:
+			if err != nil || due == 0 {
+				t.Fatalf("an occurrence made %d reads, %d of them before its claim: %v", away.count, due, err)
+			}
+			return
+		case err != nil && result == nil:
+			due++
+			if errors.Is(err, sidecar.ErrProgramScheduleRefused) {
+				t.Errorf("with its store away at read %d an occurrence was refused: %v", at, err)
+			}
+			if result, err := r.scheduler.RunDue(t.Context(), r.schedule); err != nil || result.Outcome != sidecar.ProgramScheduleCompleted {
+				t.Errorf("with its store away at read %d an occurrence did not run once it was back: %+v, %v", at, result, err)
+			}
+			if r.calls.Load() != 1 {
+				t.Errorf("with its store away at read %d an occurrence ran %d times", at, r.calls.Load())
+			}
 		}
 	}
 }
