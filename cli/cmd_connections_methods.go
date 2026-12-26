@@ -1,10 +1,10 @@
 // ur daemon's connections methods (DESIGN-COMPUTE §15.1, §15.3, §25.5; CONN-M13-10): the root's
 // DaemonConnectionMethods (oauth_daemon_methods.go), which ur connect, ur connections, ur disconnect and a remote-mode
 // app's Connections() call, registered with every other control method, with connections.connect.check,
-// connections.connect, connections.disconnect and connections.egress refused to a caller that has a harness process
-// among its ancestors: a connection is the person's to make, end or reroute, at their own terminal or in an app, never
-// an agent's (§25.5's Who), and the daemon reads the caller's ancestry from the peer's pid, which the caller cannot
-// set. A harness of any network this daemon hosts counts, whichever the call is for. A caller the daemon cannot name is
+// connections.connect, connections.disconnect, connections.egress and connections.replace.dismiss refused to a caller
+// that has a harness process among its ancestors: a connection is the person's to make, end or reroute, at their own
+// terminal or in an app, never an agent's (§25.5's Who), and what a removed device could still sign in to is not an
+// agent's to hide. The daemon reads the caller's ancestry from the peer's pid, which the caller cannot set. A harness of any network this daemon hosts counts, whichever the call is for. A caller the daemon cannot name is
 // refused too, the closed reading. ur native-host relays none of these.
 
 package cli
@@ -18,7 +18,7 @@ import (
 )
 
 // What a guarded connections method answers a caller under a harness.
-var errUrConnectionsUnderHarness = errors.New("a service is connected, disconnected and rerouted by a person, never under a harness process (§25.5)")
+var errUrConnectionsUnderHarness = errors.New("only a person connects, disconnects or reroutes a service, not a program that an agent started")
 
 // The methods a harness's process may not call.
 var urConnectionsGuardedMethods = []string{
@@ -26,6 +26,7 @@ var urConnectionsGuardedMethods = []string{
 	sidecar.DaemonMethodConnectionsConnect,
 	sidecar.DaemonMethodConnectionsDisconnect,
 	sidecar.DaemonMethodConnectionsEgress,
+	sidecar.DaemonMethodConnectionsReplaceDismiss,
 }
 
 // Whether the call's process has a harness process of its network's runs among its ancestors; true where the daemon

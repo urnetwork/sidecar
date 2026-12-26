@@ -73,6 +73,9 @@ var (
 	ErrMailConfigNoGate = errors.New("mail config: no gate")
 	// An outward action whose effect may or may not have happened: the same call again completes it.
 	ErrMailConfigUncertain = errors.New("mail config: the effect's outcome is uncertain")
+	// The gate answered the recorded outcome of an earlier use, and what that use made no longer stands or is another
+	// thing than what was asked for: this call made nothing.
+	ErrMailConfigNotMade = fmt.Errorf("mail config: the address was not made: %w", ErrSidecarEffectNotDone)
 	// A path on which a writer that may change its record wrote more versions than a reader replays, or one whose
 	// versions below a creation or a removal evs could not read (History's BelowUnknown; QD-1006): its record is
 	// unknown.

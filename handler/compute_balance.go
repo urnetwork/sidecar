@@ -159,6 +159,6 @@ func NewComputeBalanceHandler(settings *model.ComputeLedgerSettings) ComputeApiH
 		if err != nil {
 			return nil, err
 		}
-		return ComputeBalanceAnswerOf(balance, autoRenew, caller.MayBuy(), controller.ComputeSalesOpen(env, ctx, caller.NetworkId)).forCaller(caller), nil
+		return ComputeBalanceAnswerOf(balance, autoRenew, caller.MayBuy(), controller.ComputeSalesShown(env, ctx, caller.NetworkId)).forCaller(caller), nil
 	}
 }

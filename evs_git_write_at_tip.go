@@ -70,7 +70,7 @@ func evsCheckWriteAtTip(settings *EvsSettings, args *EvsWriteAtTipArgs) ([]byte,
 		return nil, fmt.Errorf("%w: content of a negative size", ErrEvsWriteInvalid)
 	case args.Content != nil && settings.ReceiveBlobMaxByteCount < args.Content.Size():
 		// by the content's size alone, before a byte of it is read
-		return nil, fmt.Errorf("%w: content past §11.19's file bound", ErrEvsWriteInvalid)
+		return nil, fmt.Errorf("%w: content past the largest file", ErrEvsWriteInvalid)
 	case args.Mode != 0 && !evsFileModeValid(args.Mode):
 		return nil, fmt.Errorf("%w: mode %o is no file's", ErrEvsWriteInvalid, args.Mode)
 	}

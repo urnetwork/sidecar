@@ -1010,6 +1010,33 @@ func (self *RecordReader) Streams(logId Id) ([]*RecordReadStream, bool) {
 	return streams, log.complete
 }
 
+// The time of the newest entry each writer has in the log, by its sidecar id: the writer's word, and no later than evs
+// says it came. A writer's entries reach the log in the order it wrote them, up to a batch a push, so what it wrote
+// before that time is here where Streams says the log was read to its heads; a push's own time says no such thing.
+func (self *RecordReader) NewestEntryTimes(logId Id) map[Id]time.Time {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	times := map[Id]time.Time{}
+	log, ok := self.logs[logId]
+	if !ok {
+		return times
+	}
+	for _, entry := range log.ordered {
+		if entry == nil || entry.Header == nil || entry.Header.Header == nil {
+			continue
+		}
+		writerId, err := IdFromBytes(entry.Header.Header.GetWriterSidecarId())
+		if err != nil {
+			continue
+		}
+		at := time.UnixMilli(min(entry.Header.Header.GetTimeMillis(), entry.PushTimeMillis)).UTC()
+		if times[writerId].Before(at) {
+			times[writerId] = at
+		}
+	}
+	return times
+}
+
 // A missing header has no kind, even when the caller requests kind zero.
 func (self *RecordReadEntry) matchesKind(kinds []RecordKind) bool {
 	return self != nil && self.Header != nil && self.Header.Header != nil && slices.Contains(kinds, self.Kind())

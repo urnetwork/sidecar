@@ -437,6 +437,7 @@ func (self *EnclaveClient) send(ctx context.Context, route string, method string
 			return nil, ErrComputeServiceAnswer
 		}
 		if renewed || refusal.Code != "unauthenticated" {
+			compute.noteBalanceRefused(refusal)
 			return nil, refusal
 		}
 		compute.credentials.forget()

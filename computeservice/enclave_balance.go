@@ -337,28 +337,32 @@ func (self *enclaveBrokerInstallation) balanceStopAllowed(ctx context.Context) b
 
 // The installed broker can destroy a room while paid admission is closed.
 // No process without a live quarantine decision acquires that authority.
-func (self *ComputeEngine) startEnclaveBalanceStops() {
+// The balance's stops and an operator's hold's (enclave_hold.go) take turns
+// of their own, so neither waits for the other's provider calls.
+func (self *ComputeEngine) startEnclaveStops() {
 	broker := self.deps.enclaves
 	if broker == nil || broker.rooms == nil || broker.rooms.installation == nil || self.deps.EnclaveRecoveryHeld == nil {
 		return
 	}
 	rooms := broker.rooms
-	go func() {
-		for self.ctx.Err() == nil && !self.isDraining() {
-			if rooms.installation.balanceStopAllowed(self.ctx) {
-				if err := rooms.ReconcileBalanceStops(self.ctx); err != nil && self.ctx.Err() == nil {
-					self.log.V(1).Info("[compute] an enclave stop needs another review")
+	for _, reconcile := range []func(context.Context) error{rooms.ReconcileBalanceStops, rooms.ReconcileHoldStops} {
+		go func() {
+			for self.ctx.Err() == nil && !self.isDraining() {
+				if rooms.installation.balanceStopAllowed(self.ctx) {
+					if err := reconcile(self.ctx); err != nil && self.ctx.Err() == nil {
+						self.log.V(1).Info("[compute] an enclave stop needs another review")
+					}
+				}
+				select {
+				case <-self.ctx.Done():
+					return
+				case <-self.draining:
+					return
+				case <-self.clock.After(rooms.settings.BalanceStopInterval):
 				}
 			}
-			select {
-			case <-self.ctx.Done():
-				return
-			case <-self.draining:
-				return
-			case <-self.clock.After(rooms.settings.BalanceStopInterval):
-			}
-		}
-	}()
+		}()
+	}
 }
 
 // FirstHold has its own ledger transaction. Do not hold a lifecycle row

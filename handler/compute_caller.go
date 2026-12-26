@@ -23,8 +23,9 @@
 // a device: the person's consented device, untagged and neither ephemeral nor Delegation-admitted (DESIGN §8.5, owner
 // decision 126; Q-BAL-11).
 //
-// compute:buy is CACL's grant check (C§16.2), which RegisterComputeBuyGrant takes; until CACL registers it, Owners and
-// Billing admins alone buy, and a Member's grant is never read (fails closed).
+// compute:buy is CACL's grant check (C§16.2), which RegisterComputeBuyGrant takes: api registers ComputeApiBuyGranted
+// (compute_buy_grant.go) over its gate cache. In a process that registers none, Owners and Billing admins alone buy, and
+// a Member's grant is never read (fails closed).
 //
 // On Community (D-CACL-9; owner decision 816) api holds no projection to name an Owner's untagged sidecar, so the mount
 // resolves no sidecar's member, role or consent: the routes that ask for one, and the charges and spend views, take
@@ -61,7 +62,9 @@ type ComputeApiCaller struct {
 	Credential ComputeApiCredential
 	// A signed-in network login on the web, never a client or API key.
 	WebSignedIn bool
-	NetworkId   operator.Id
+	// The network's credential came by an API key, not by the person's own login. No compute:buy grant reaches it.
+	ApiKey    bool
+	NetworkId operator.Id
 	// The calling sidecar; nil for the network's credential.
 	SidecarId *operator.Id
 	// The member the sidecar's admission names, or the network credential's member; nil for a tagged sidecar.

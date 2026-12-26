@@ -354,7 +354,7 @@ func (self *Sidecar) confirmTeamAct(ctx context.Context, countersigned []byte) e
 }
 
 // The changes of people that wait for signatures, as TeamAccess lists them: roles, admissions, removals, the rights of
-// the network's own roles, and a person's recovery code.
+// the network's own roles, a person's recovery code, and the admission of a member's enclave.
 func (self *Sidecar) teamProposal(proposalId string) (*TeamAccessProposal, error) {
 	access, err := self.TeamAccess()
 	if err != nil {
@@ -365,7 +365,8 @@ func (self *Sidecar) teamProposal(proposalId string) (*TeamAccessProposal, error
 			continue
 		}
 		switch proposal.Change {
-		case TeamAccessChangeRoles, TeamAccessChangeMemberAdmit, TeamAccessChangeMemberRemove, TeamAccessChangeRoleRights, TeamAccessChangeRecoveryCode:
+		case TeamAccessChangeRoles, TeamAccessChangeMemberAdmit, TeamAccessChangeMemberRemove, TeamAccessChangeRoleRights, TeamAccessChangeRecoveryCode,
+			TeamAccessChangeEnclaveAdmit:
 			return proposal, nil
 		}
 	}
@@ -378,7 +379,7 @@ func (self *Sidecar) teamProposal(proposalId string) (*TeamAccessProposal, error
 // ErrSidecarApprovalChanged where the change would do something else now; the reasons of identity_admin_set_sign.go;
 // ErrSidecarRoleNoDevice where somebody it makes an Owner or gives a right has no device of their own;
 // ErrSidecarRoleOwner where it would pass without an Owner's signature; and ErrSidecarTeamProposalUnknown where the
-// signature would not count.
+// signature would not count. An enclave's admission goes by CosignEnclaveAdmitProposal's own act and refusals.
 func (self *Sidecar) CosignTeamProposal(ctx context.Context, proposalId string, addresses map[Id]string, digest string, origin SidecarActOrigin,
 	check SidecarPresenceCheck) (*SidecarRoleResult, error) {
 	if origin != SidecarActConfirmed {
@@ -415,14 +416,18 @@ func (self *Sidecar) CosignTeamProposal(ctx context.Context, proposalId string, 
 	if err != nil {
 		return nil, ErrSidecarTeamProposalUnknown
 	}
+	ready := func() error {
+		_, err := shown()
+		return err
+	}
+	if proposal.Change == TeamAccessChangeEnclaveAdmit {
+		return self.cosignEnclaveAdmit(ctx, idBytes, origin, check, ready)
+	}
 	act, err := self.newAct(origin)
 	if err != nil {
 		return nil, err
 	}
-	act.ready = func() error {
-		_, err := shown()
-		return err
-	}
+	act.ready = ready
 	if err := act.Add(bridge.SignedType_SIGNED_AUTHORITY_COSIGN, &protocol.AuthorityCosign{ProposalId: idBytes}); err != nil {
 		return nil, err
 	}

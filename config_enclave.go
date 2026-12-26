@@ -249,7 +249,7 @@ func (self *ConfigState) checkEnclaveAdmission(statement *configStatement, admit
 		return ConfigSigner{}, fmt.Errorf("%w: the tag is claimed by another", ErrConfigAuthority)
 	}
 	sponsorSigner, ok := self.anyMemberDevice(statement.signers, statement.timeMs, func(signerId Id, memberId Id, role bridge.MemberRole) bool {
-		return notTarget(signerId) && memberId == enclave.MemberId && acl.ConfigSigner(signerId, enclave.MemberId)
+		return notTarget(signerId) && memberId == enclave.MemberId && acl.logSigner(signerId, enclave.MemberId)
 	})
 	if !ok {
 		return ConfigSigner{}, fmt.Errorf("%w: an agents' enclave is admitted by a config_signer device of its sponsor", ErrConfigAuthority)
@@ -314,7 +314,7 @@ func (self *ConfigState) configEnclaveSponsorRevokes(signers []ConfigSigner, row
 		return false
 	}
 	_, ok := self.anyMemberDevice(signers, timeMs, func(signerId Id, signerMemberId Id, role bridge.MemberRole) bool {
-		return signerMemberId == memberId && !bytes.Equal(signerId.Bytes(), row.GetSidecarId()) && acl.ConfigSigner(signerId, memberId)
+		return signerMemberId == memberId && !bytes.Equal(signerId.Bytes(), row.GetSidecarId()) && acl.logSigner(signerId, memberId)
 	})
 	return ok
 }
@@ -339,7 +339,7 @@ func configEnclaveEgressSponsor(state *ConfigState, statement *configStatement, 
 		return false
 	}
 	_, ok := state.anyMemberDevice(statement.signers, statement.timeMs, func(signerId Id, signerMemberId Id, role bridge.MemberRole) bool {
-		return signerMemberId == memberId && acl.ConfigSigner(signerId, memberId)
+		return signerMemberId == memberId && acl.logSigner(signerId, memberId)
 	})
 	return ok
 }
@@ -582,7 +582,7 @@ func configCheckKeyRegisterSsh(state *ConfigState, statement *configStatement) e
 	}
 	signerId := statement.signers[0].SidecarId
 	row, standing := state.standingSidecar(signerId, statement.timeMs)
-	if !standing || configRowReadOnly(row) || state.Suspended(signerId) {
+	if !standing || configRowReadOnly(row) || state.suspendNames(signerId) {
 		return fmt.Errorf("%w: a sidecar that is not standing, or read_only or suspended, registers no ssh key", ErrConfigAuthority)
 	}
 	return configCheckSshKeyMember(row, register.GetMemberId())
@@ -643,7 +643,7 @@ func (self *ConfigState) enclaveSearchDesignation(nowMs int64, services func(Con
 		return Id{}, false
 	}
 	acl, err := self.Acl()
-	if err != nil || acl.Suspended(id) {
+	if err != nil || acl.suspendNames(id) {
 		return Id{}, false
 	}
 	offered, opened := services(designation.Indexer())
@@ -693,7 +693,7 @@ func (self *ConfigState) currentEnclaveSearchShare(acl *AclState, seat aclRepoSh
 		return false
 	}
 	signer, err := IdFromBytes(seat.row.GetSigner())
-	if err != nil || !acl.ConfigSigner(signer, owner) || acl.Suspended(signer) {
+	if err != nil || !acl.ConfigSigner(signer, owner) {
 		return false
 	}
 	_, standing := self.standingSidecar(signer, nowMs)

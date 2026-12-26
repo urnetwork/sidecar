@@ -12,6 +12,11 @@
 //	stops    the state's stops and alarms: head_alarm goes to the Sidecar's events, the status to Status, and the
 //	         page's key client asks SealAllowed before it seals (member_replica.go), as §6.4's stops row says
 //
+//	wakes    a native device summons a silent phone of its member once no witness came for 12 h (HeadStopState.wakeDue),
+//	         each at most once an hour. No state says which device is a phone, so each of the member's own that isn't an
+//	         indexer, which never sleeps, is asked for, and api wakes only one whose app gave it a wake token: never a
+//	         desktop. A phone that a wake alone lets run summons no other
+//
 // The page Worker summons no one: POST /sidecar/wake is an app's (§6.4's Bound), and a page names no app host.
 //
 // Safe for concurrent use. Nothing is called out while stateLock is held; startLock, which only the stop state's start
@@ -434,6 +439,22 @@ func pageWitnessCandidates(state *ConfigState, selfId Id) []HeadCheckCandidate {
 	return candidates
 }
 
+// Whether sidecarId may be a phone of this device's member, whose app sleeps while it is closed: an admitted device of the
+// member's own, neither an agent, a browser session that ends nor another island's, and no indexer, which is an always-on
+// daemon.
+func pageWitnessMaySleep(state *ConfigState, selfId Id, sidecarId Id) bool {
+	if state == nil || sidecarId == selfId || !headCheckStanding(pageWitnessPeer(state, sidecarId)) {
+		return false
+	}
+	row := state.SidecarRow(sidecarId)
+	selfMemberId, selfKnown := pageWitnessMember(state, selfId)
+	memberId, known := configRowMember(row)
+	if !selfKnown || !known || memberId != selfMemberId || !configRowMemberDevice(row) {
+		return false
+	}
+	return !slices.ContainsFunc(state.Indexers(), func(indexer ConfigIndexer) bool { return indexer.SidecarId == sidecarId })
+}
+
 // Whether a repo's readers hold another member's device, which makes its group shared (§6.4's stops row). A group
 // whose repo this device cannot name, or a reader whose member the state does not name, reads as shared: the wider stop.
 func pageWitnessShared(state *ConfigState, selfId Id, repoId Id, repoKnown bool) bool {
@@ -640,7 +661,7 @@ func (self *pageWitness) attachCurrentStore(env *SidecarEnv, storeRef StorageSto
 	}
 	api := env.SidecarApi
 	selfId := env.Identity.SidecarId
-	detach, err := env.Subprotocol.AttachHeadCheck(&HeadCheckEnv{
+	headCheck := &HeadCheckEnv{
 		Stop: stop,
 		Candidates: func() []HeadCheckCandidate {
 			return pageWitnessCandidates(self.sources.state(), selfId)
@@ -648,7 +669,14 @@ func (self *pageWitness) attachCurrentStore(env *SidecarEnv, storeRef StorageSto
 		Identity: func(ctx context.Context, sidecarId Id) (*SidecarIdentityRecord, error) {
 			return api.GetIdentity(ctx, sidecarId, 0)
 		},
-	})
+	}
+	if self.localOnly {
+		headCheck.Wake = api.WakeSidecar
+		headCheck.AppHost = func(sidecarId Id) bool {
+			return stop.wakeDue() && !self.sidecar.onlyWoken() && pageWitnessMaySleep(self.sources.state(), selfId, sidecarId)
+		}
+	}
+	detach, err := env.Subprotocol.AttachHeadCheck(headCheck)
 	if err != nil {
 		self.workers.Done()
 		return nil, err
@@ -861,12 +889,27 @@ func (self *pageWitness) currentStop() (stop *HeadStopState, pending bool) {
 	return stop, self.sources.storeRef != nil && !ready
 }
 
+// Whether this witness checks the selected store's log: a daemon's checks none on hosted storage (localOnly). One whose
+// connection is away still does, once it is back.
+func (self *pageWitness) runsHeadCheck() bool {
+	stop, pending := self.currentStop()
+	return stop != nil || pending
+}
+
 // The newest consistent witness for the selected store.
 func (self *pageWitness) WitnessedAt() time.Time {
 	if stop, _ := self.currentStop(); stop != nil {
 		return stop.WitnessedAt()
 	}
 	return time.Time{}
+}
+
+// The removals this device signed that no other device of the selected store has been seen to hold.
+func (self *pageWitness) UnwitnessedRevocations() []uint64 {
+	if stop, _ := self.currentStop(); stop != nil {
+		return stop.UnwitnessedRevocations()
+	}
+	return nil
 }
 
 // The selected store's unverified auth pins.

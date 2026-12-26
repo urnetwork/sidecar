@@ -708,7 +708,12 @@ func (self *Sidecar) ConfirmMemberSettings(ctx context.Context, args *MemberHarn
 	if err != nil {
 		return nil, err
 	}
-	read, err := store.Update(ctx, args, change)
+	content, err := json.Marshal(answers)
+	if err != nil {
+		return nil, err
+	}
+	// models run again on the answer, so a browser always asks for the person's key
+	read, err := store.Update(ctx, args.of(&harnessSaving{save: HarnessSaveSettings, content: content}), change)
 	if err != nil {
 		return nil, err
 	}

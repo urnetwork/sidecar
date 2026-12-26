@@ -196,7 +196,7 @@ func (self *ConfigState) checkHostedIndexerSet(statement *configStatement, subje
 		if err := self.checkHostedMergeEnd(designation, subjectId); err != nil {
 			return err
 		}
-		if _, standing := self.standingSidecar(subjectId, statement.timeMs); standing && !self.Suspended(subjectId) &&
+		if _, standing := self.standingSidecar(subjectId, statement.timeMs); standing && !self.suspendNames(subjectId) &&
 			statement.signers[0].SidecarId == subjectId {
 			return nil
 		}
@@ -355,7 +355,7 @@ func (self *ConfigState) Indexers() []ConfigIndexer {
 		row := self.indexers[key]
 		subject := self.sidecars[key.sidecarId]
 		if key.scope == protocol.IndexerScope_INDEXER_SCOPE_HOSTED ||
-			subject == nil || subject.GetRevokedAt() != 0 || subject.GetParkedAt() != 0 || acl.Suspended(key.sidecarId) {
+			subject == nil || subject.GetRevokedAt() != 0 || subject.GetParkedAt() != 0 || acl.suspendNames(key.sidecarId) {
 			continue
 		}
 		indexers = append(indexers, self.configIndexer(key, row))
@@ -587,7 +587,7 @@ func (self *ConfigState) searchIndexersAt(searcherId Id, repoId Id, services fun
 	subjects := []searchScopes{}
 	for _, indexer := range self.Indexers() {
 		offered, opened := services(indexer)
-		if !opened || !slices.Contains(offered, protocol.IndexerService_INDEXER_SERVICE_SEARCH) {
+		if !opened || !slices.Contains(offered, protocol.IndexerService_INDEXER_SERVICE_SEARCH) || acl.Suspended(indexer.SidecarId) {
 			continue
 		}
 		if len(subjects) == 0 || subjects[len(subjects)-1].sidecarId != indexer.SidecarId {
@@ -814,7 +814,7 @@ func CheckStoreDesignation(state *ConfigState, signerId Id, designation *Indexer
 		subjectId = signerId
 	}
 	subject, standing := state.standingSidecar(subjectId, max(state.timeMs, nowMs))
-	if !standing || subject.GetParkedAt() != 0 || state.Suspended(subjectId) {
+	if !standing || subject.GetParkedAt() != 0 || state.suspendNames(subjectId) {
 		return Id{}, indexerStoreRefused(indexerStoreRefusedSubject)
 	}
 	enclave, isEnclave := ConfigRowEnclaveAdmission(subject)
@@ -846,7 +846,7 @@ func (self *ConfigState) standingEnclaveIncarnation(enclaveId Id, nowMs int64) (
 		if !ok || enclave.Agents || enclave.EnclaveTagId != tagId {
 			continue
 		}
-		if _, standing := self.standingSidecar(sidecarId, nowMs); standing && row.GetParkedAt() == 0 && !self.Suspended(sidecarId) {
+		if _, standing := self.standingSidecar(sidecarId, nowMs); standing && row.GetParkedAt() == 0 && !self.suspendNames(sidecarId) {
 			found = append(found, sidecarId)
 		}
 	}
@@ -878,12 +878,29 @@ func (self *Sidecar) indexerStandingServices(state *ConfigState, sidecarId Id, s
 	return nil, nil
 }
 
+// The network's mail isn't given to an enclave yet (EnclaveSettings.IndexerMail).
+var ErrIndexerEnclaveMail = errors.New("this version doesn't give a network's mail to an enclave yet: its members couldn't see that it reads their new mail, or check it themselves")
+
+// Whether statement, which designation makes, names an enclave: by its enclave's id or by the sidecar of one.
+func (self *Sidecar) indexerNamesEnclave(designation *IndexerDesignation, statement *protocol.IndexerSet) bool {
+	if designation.EnclaveId != nil {
+		return true
+	}
+	subjectId, err := IdFromBytes(statement.SidecarId)
+	if err != nil {
+		return false
+	}
+	state, err := self.verifiedConfigState()
+	return err == nil && configRowEnclave(state.SidecarRow(subjectId))
+}
+
 // Designates an indexer (§7.9's IndexerSet; TEAM-M2-18; D-TEAM-27, D-TEAM-35) as the person confirmed it (origin,
 // never MCP or a hook), signed by this device: `ur indexer add`'s subject is this device, and a store designation,
 // `ur indexer add --store` on its host or an app's SetStoreIndexer (storage.designate), may name another daemon this
 // device's store admits, or the network's indexer enclave. Services ride sealed to the config's current generation
 // (designation.ConfigKey, else the installed config keys); search is refused on an app host, an indexer being an
-// always-on `ur daemon` (owner decisions 150, 197).
+// always-on `ur daemon` (owner decisions 150, 197). An enclave gets the network's mail only once that is open
+// (ErrIndexerEnclaveMail).
 //
 // A store designation is for a network that keeps its own storage, Community's or Pro's without a compute plan (owner
 // decision 816; CO-125), and an Owner's act: on a compute plan or a Team, with the tier not known yet, on an app's or a
@@ -949,6 +966,10 @@ func (self *Sidecar) DesignateIndexerSidecar(ctx context.Context, designation *I
 				statement.Store = true
 			}
 		}
+	}
+	if statement.Scope == protocol.IndexerScope_INDEXER_SCOPE_NETWORK && slices.Contains(services, protocol.IndexerService_INDEXER_SERVICE_MAIL) &&
+		self.indexerNamesEnclave(designation, statement) && !self.enclaveMailOpen() {
+		return ErrIndexerEnclaveMail
 	}
 	var seal func(header *bridge.StatementHeader, statement proto.Message) error
 	if 0 < len(services) {

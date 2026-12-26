@@ -55,7 +55,7 @@ func init() {
 		summary: "drop a path's history, keeping its head: a repo admin's act, previewed and confirmed on the terminal; list a repo's drops; cancel a pending one",
 		run:     runUrHistory,
 	})
-	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urHistoryMethods)
+	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urHistoryMethods, urOldVersionMethods)
 }
 
 // What history.preview asks: a repo, its ref, the paths, and the dry run's options.
@@ -459,4 +459,13 @@ func readLineOnTty(cli *urCli, prompt string) (string, error) {
 		return "", err
 	}
 	return strings.TrimSpace(answer), nil
+}
+
+// The old_versions methods of the desktop apps' page (sidecar's old_version_daemon_methods.go), for a target that hosts
+// Sidecars.
+func urOldVersionMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
+	if _, ok := target.(*urDaemonNetwork); !ok {
+		return nil
+	}
+	return sidecar.DaemonOldVersionMethods()
 }

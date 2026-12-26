@@ -15,7 +15,10 @@
 //
 // preview_id is SHA-256 over the run and each entry in preview order: (path, current kind and hash, target kind,
 // mode and hash, and whether it is a shell path), a kind being absent, file or symlink, cut to an id's 16 bytes, the
-// width RestoreBody.preview_id has (record_body.go) as §11.13's drop preview_id does. The preview is kept sealed
+// width RestoreBody.preview_id has (record_body.go) as §11.13's drop preview_id does. Past the first it is also over
+// how many restores of that same plan have ended (decision 1467): a file changed back and planned again after its
+// restore gets another preview_id, so its apply asks and restores again, while a retry of an apply, begun or ended,
+// keeps its own and finds its journal. The preview is kept sealed
 // in the point under preview/, at most Ingest.RestorePreviewCount of them, so an apply (restore_apply.go) acts on
 // exactly what the dry run showed and checks the bytes it displaces against it, never against an earlier read (RV3).
 // A dry run only reads the worktree and git; it holds the worktree's apply lock while it plans, so no apply's hidden
@@ -84,8 +87,10 @@ type RestoreRefusal struct {
 type RestorePlan struct {
 	Version int        `json:"version"`
 	RunId   sidecar.Id `json:"run_id"`
-	// SHA-256 over the run and the entries, an id's 16 bytes of it.
+	// SHA-256 over the run, the entries and Ended, an id's 16 bytes of it.
 	PreviewId []byte `json:"preview_id"`
+	// How many restores of these same entries had ended at the dry run (decision 1467).
+	Ended uint64 `json:"ended,omitempty"`
 	// The daemon's clock at the dry run, Unix milliseconds.
 	CreatedMillis int64 `json:"created_millis"`
 	// The restorable paths, in preview order, which is by path.
@@ -266,7 +271,9 @@ func (self *RestorePoint) Plan(ctx context.Context, named []string) (*RestorePla
 			plan.Refusals = append(plan.Refusals, &RestoreRefusal{Path: path, Reason: reason})
 		}
 	}
-	plan.PreviewId = restorePreviewId(self.runId, plan.Entries)
+	if err := self.identifyPlan(ctx, plan); err != nil {
+		return nil, err
+	}
 	if err := self.savePreview(plan); err != nil {
 		return nil, err
 	}
@@ -400,9 +407,29 @@ func (self *RestorePoint) copyPresent(name string) (bool, error) {
 	return false, nil
 }
 
-// SHA-256 over the run and the entries in order, each part length-prefixed, an id's width of it (see the file's
-// header).
-func restorePreviewId(runId sidecar.Id, entries []*RestorePreviewEntry) []byte {
+// Gives plan the first preview_id of its entries whose restore has not ended: an apply begun and cut off keeps its id,
+// so the next call finishes it, and one that ended is over. The caller holds the apply lock.
+func (self *RestorePoint) identifyPlan(ctx context.Context, plan *RestorePlan) error {
+	for ended := uint64(0); ; ended += 1 {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		previewId := restorePreviewId(self.runId, plan.Entries, ended)
+		journal, err := self.openJournal(previewId)
+		if err != nil {
+			return err
+		}
+		if !journal.ended() {
+			plan.PreviewId = previewId
+			plan.Ended = ended
+			return nil
+		}
+	}
+}
+
+// SHA-256 over the run, the entries in order and, past the first, how many restores of them ended, each part
+// length-prefixed, an id's width of it (see the file's header).
+func restorePreviewId(runId sidecar.Id, entries []*RestorePreviewEntry, ended uint64) []byte {
 	hash := sha256.New()
 	write := func(part []byte) {
 		hash.Write(binary.BigEndian.AppendUint32(nil, uint32(len(part))))
@@ -422,6 +449,10 @@ func restorePreviewId(runId sidecar.Id, entries []*RestorePreviewEntry) []byte {
 			shell = 1
 		}
 		write([]byte{shell})
+	}
+	if 0 < ended {
+		// one part more than whole entries make, so no other list of entries hashes the same
+		write(binary.BigEndian.AppendUint64(nil, ended))
 	}
 	return hash.Sum(nil)[:restorePreviewIdByteCount]
 }
@@ -490,7 +521,7 @@ func checkRestorePlan(plan *RestorePlan, runId sidecar.Id, previewId []byte) err
 			return fmt.Errorf("%w: a preview entry with no state", sidecar.ErrSidecarStoreFailed)
 		}
 	}
-	if !bytes.Equal(restorePreviewId(runId, plan.Entries), previewId) {
+	if !bytes.Equal(restorePreviewId(runId, plan.Entries, plan.Ended), previewId) {
 		return fmt.Errorf("%w: a preview whose entries do not hash to its id", sidecar.ErrSidecarStoreFailed)
 	}
 	return nil

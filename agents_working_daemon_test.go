@@ -13,10 +13,10 @@ import (
 func TestDaemonAgentsWorkingKeepsOneWatch(t *testing.T) {
 	clock := newHarnessTestClock()
 	starts, stops := 0, 0
-	var say func(working bool)
+	var say func(now AgentsWorking)
 	hub := newDaemonAgentsWorkingHub()
 	hub.clock = func(*Sidecar) Clock { return clock }
-	hub.watch = func(_ *Sidecar, changed func(working bool)) func() {
+	hub.watch = func(_ *Sidecar, changed func(now AgentsWorking)) func() {
 		starts, say = starts+1, changed
 		return func() { stops += 1 }
 	}
@@ -32,14 +32,22 @@ func TestDaemonAgentsWorkingKeepsOneWatch(t *testing.T) {
 	if ask() || starts != 1 {
 		t.Fatalf("the first ask: %d watches", starts)
 	}
-	say(true)
+	say(AgentsWorking{Working: true})
 	for range 30 {
 		clock.Advance(time.Second)
 		if !ask() {
 			t.Fatal("the answer is lost")
 		}
 	}
-	say(false)
+	say(AgentsWorking{NeedsYou: true})
+	reply, err := hub.method().Handler(t.Context(), &DaemonCall{Sidecar: network, Params: json.RawMessage(`{"network":"n"}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if answer := *reply.(*DaemonAgentsWorkingReply); answer != (DaemonAgentsWorkingReply{NeedsYou: true}) {
+		t.Fatalf("one that waits for the person: %+v", answer)
+	}
+	say(AgentsWorking{})
 	clock.Advance(agentsWorkingKeepInterval - time.Nanosecond)
 	if ask() || starts != 1 || stops != 0 {
 		t.Fatalf("%d watches started and %d ended", starts, stops)

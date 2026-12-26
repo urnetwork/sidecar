@@ -79,7 +79,7 @@
   "D-PHASE-12": "Drop deletes reach production only after D-TEST-18's soak, through §19.11's `format2.drop` gate in 23.9's order.",
   "D-QUOTA-10": "The search index counts as storage; at the limit deletes proceed, but turning it off, merges, roll-ups and builds wait.",
   "D-QUOTA-11": "`sidecar_abuse:` limits directory requests per sidecar (20 pending, 50 a day, 5 a run) and per target (100 pending), client-enforced.",
-  "D-QUOTA-12": "Drops free bytes as deleted or held; at the limit, upload-free drops and cancels are maintenance pushes; cancels skip `evs_drops_per_day`.",
+  "D-QUOTA-12": "Drops free bytes as deleted or held; at the limit, drops and cancels are maintenance pushes, a drop's own uploads within `evs_drop_upload_bytes_per_day`; cancels skip `evs_drops_per_day`.",
   "D-OPS-21": "P2 taskworker drop jobs, one per segment cluster, read ≤32 MB/s and delete ≤10 objects/s, pausing above 50% HDD load.",
   "D-ACL-23": "Approver `autogroup:dst-owner` is the destination's owner or sponsor, else an admin; default policy uses it for dial requests, ≤30 days.",
   "D-ACL-24": "No document widens or narrows `directory` defaults: every admitted sidecar reads; every non-read_only one writes its own paths and stream.",

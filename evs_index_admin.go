@@ -33,6 +33,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -534,6 +535,8 @@ type EvsIndexRootStatus struct {
 	ByteCount     int64
 	BucketCount   int
 	AllShardCount int
+	// The ref's version that the last whole build of its own index covered; 0 where none stood, and for ur/index.
+	BuiltThrough uint64
 	// index_malformed alarms the read raised.
 	AlarmCount int
 	Coverage   []*EvsIndexCoverage
@@ -549,8 +552,9 @@ type EvsIndexRebuildArgs struct {
 	// A file-mode ref whose own index is rebuilt, nil for main; Companion rebuilds ur/index's instead.
 	RefName   []byte
 	Companion bool
-	// The content refs the index covers, whose text this device holds. Given in this package only, until an EvsRepo
-	// reader of a content ref's text lands: without them the rebuild answers ErrEvsIndexNoText.
+	// The content refs the index covers, whose text this device holds. Without them the rebuild reads a mailbox's or
+	// group inbox's mail itself (mail_index_build.go), and of any other repo, whose text no reader gives yet, answers
+	// ErrEvsIndexNoText (IndexRebuilds).
 	contents   []indexContentRef
 	groupInbox bool
 }
@@ -813,6 +817,9 @@ func indexReadStatus(ctx context.Context, args *indexStatusArgs, contents func(r
 			AlarmCount: root.alarmCount,
 		}
 		viewRoot := view.root(root.rootNumber)
+		if viewRoot != nil && !args.companion {
+			status.BuiltThrough, _ = indexCoverageRows(viewRoot, args.refId)
+		}
 		if contents != nil && viewRoot != nil && root.state == EvsIndexStateOn {
 			for _, content := range indexSortContents(contents(args.refId, args.companion)) {
 				coverage, err := indexCoverageOf(ctx, &indexCoverageArgs{view: view, root: viewRoot, content: content})
@@ -830,6 +837,21 @@ func indexReadStatus(ctx context.Context, args *indexStatusArgs, contents func(r
 	return statuses, nil
 }
 
+// Whether IndexRebuild has a reader of the text it would build from, asked before a person is: nil for the mail of a
+// mailbox or group inbox, ErrEvsIndexExcluded for a repo that holds no index, ErrEvsIndexNoText for any other, whose
+// files search reads themselves (search_member_scan.go).
+func (self *EvsRepo) IndexRebuilds(args *EvsIndexRebuildArgs) error {
+	kind, groupInbox, err := self.indexRepoKind()
+	switch {
+	case err != nil:
+		return err
+	case kind != protocol.RepoKind_REPO_KIND_MAILBOX && !groupInbox,
+		args != nil && (args.Companion || args.RefName != nil && !bytes.Equal(args.RefName, EvsMainRefName)):
+		return ErrEvsIndexNoText
+	}
+	return nil
+}
+
 // Rebuilds one index ref's root whole from the text under the lock (`ur evs index rebuild`; §11.14's rebuild and site
 // loss rows): IndexBuilder.Build with this device as the builder, its newest generation's pad key and K_ref.
 func (self *EvsRepo) IndexRebuild(ctx context.Context, args *EvsIndexRebuildArgs) (*EvsIndexRebuildResult, error) {
@@ -845,8 +867,17 @@ func (self *EvsRepo) IndexRebuild(ctx context.Context, args *EvsIndexRebuildArgs
 	if indexRepoExcluded(kind) || (args.groupInbox && !groupInbox) {
 		return nil, ErrEvsIndexExcluded
 	}
-	if len(args.contents) == 0 {
-		return nil, ErrEvsIndexNoText
+	contents := args.contents
+	if len(contents) == 0 {
+		if err := self.IndexRebuilds(args); err != nil {
+			return nil, err
+		}
+		mail, err := newMailIndexContent(ctx, self, nil, self.client.log)
+		if err != nil {
+			return nil, err
+		}
+		defer mail.close()
+		contents = []indexContentRef{mail}
 	}
 	isAdmin, err := self.indexAdmins()
 	if err != nil {
@@ -882,7 +913,7 @@ func (self *EvsRepo) IndexRebuild(ctx context.Context, args *EvsIndexRebuildArgs
 		clock:      self.client.clock,
 		builder:    sidecarId,
 		refKey:     refKey,
-		contents:   args.contents,
+		contents:   contents,
 		padKey: func(ctx context.Context) (*indexPadKey, error) {
 			return indexNewPadKey(repoKey)
 		},

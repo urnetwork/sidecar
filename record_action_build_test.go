@@ -737,7 +737,7 @@ func TestKindTableCoversTheDescriptor(t *testing.T) {
 		}
 	}
 	for _, row := range canonicalActionKindRows {
-		for _, number := range slices.Concat(row.Required, row.Optional, row.Version2, row.Version5, row.Version6, row.Version7, row.Server, row.TemplateRequired) {
+		for _, number := range slices.Concat(row.Required, row.Optional, row.Version2, row.Version5, row.Version6, row.Version7, row.Version9, row.Server, row.TemplateRequired) {
 			if fields.ByNumber(number) == nil {
 				t.Errorf("kind %d names field %d, which CanonicalAction lacks", row.Kind, number)
 			}
@@ -777,6 +777,11 @@ func TestKindTableCoversTheDescriptor(t *testing.T) {
 		if (0 < len(row.Version7)) != slices.Contains(row.Versions, canonicalActionVersionTlsRefile) ||
 			(0 < len(row.Version7) && row.Kind != SidecarActionPublish) {
 			t.Errorf("kind %d has version-7 fields %v and versions %v", row.Kind, row.Version7, row.Versions)
+		}
+		// version 9 is a mail category's alone, which takes it only with its fields
+		if (0 < len(row.Version9)) != slices.Contains(row.Versions, canonicalActionVersionCategory) ||
+			(0 < len(row.Version9) && row.Kind != SidecarActionAliasCreate) {
+			t.Errorf("kind %d has version-9 fields %v and versions %v", row.Kind, row.Version9, row.Versions)
 		}
 		if slices.Contains(row.Versions, canonicalActionVersionHarnessGrant) != (row.Kind == SidecarActionAccessRequest) {
 			t.Errorf("kind %d has incorrect Harness grant versions %v", row.Kind, row.Versions)

@@ -98,6 +98,7 @@ func (self *Sidecar) clearLostIdentity() {
 	self.identity = nil
 	self.coreSecrets = nil
 	self.endedGeneration = 0
+	self.endedReason = sidecarEndedReason{}
 	self.lifecycle.generation = 0
 }
 

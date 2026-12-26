@@ -68,7 +68,9 @@ type tlsPublishTestBackend struct {
 	noRule          bool
 	standingCover   bool
 	refileExpiresMs int64
-	withdrawn       []Id
+	// what a test makes of each endpoint, nil for itself
+	wrap      func(endpoint tlsPublishEndpoint) tlsPublishEndpoint
+	withdrawn []Id
 	// what priorGrant answers
 	priorGrantId []byte
 	priorStands  bool
@@ -214,6 +216,9 @@ func (self *tlsPublishTestBackend) serve(ctx context.Context, target *TlsFrontTa
 	defer self.stateLock.Unlock()
 	endpoint := &tlsPublishTestEndpoint{target: target, settings: settings}
 	self.endpoints = append(self.endpoints, endpoint)
+	if self.wrap != nil {
+		return self.wrap(endpoint), nil
+	}
 	return endpoint, nil
 }
 

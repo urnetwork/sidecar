@@ -909,6 +909,10 @@ func (self *HarnessTerminalRenderer) uiRequestWithLock(ctx context.Context, pref
 	switch request.Method {
 	case HarnessUiSelect:
 		self.writeLine(prefix + question + HarnessSanitizeLine(request.Title))
+		if message := HarnessSanitizeLine(request.Message); message != "" {
+			// why it is asked, and that a call may have been paid already: read before an option is taken
+			self.writeLine(prefix + "  " + message)
+		}
 		for i, option := range request.Options {
 			self.writeLine(prefix + fmt.Sprintf("  %d. %s", i+1, HarnessSanitizeLine(option)))
 		}

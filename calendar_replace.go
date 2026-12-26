@@ -14,9 +14,10 @@
 //	not      an enclave incarnation's stop or loss (§25.7): its copies ended with its VM's memory
 //	leaving  a member who leaves: every app password and ics address their links hold, which CONN-M13-09's leaving
 //	         member's list takes (LeavingMember)
-//	event    NoteCalendarRevocation raises calendar_link_replace for each link listed, its RepoId the link's, so the
-//	         apps and ur status ask the person to replace it; the revocation's own path (the config follower's
-//	         application of a SidecarRevoke, CORE's) is what calls it
+//	kept     each link listed is an offer in the device's own state until the person answers it (oauth_replace.go), which
+//	         the apps and ur connections show
+//	event    NoteCalendarRevocation raises calendar_link_replace for each link listed, its RepoId the link's, so an open
+//	         page reads the offers; connectionLifecycle calls it once it has seen the revocation and kept them
 //
 // Nothing here opens a secret: the entries' sidecar ids are in the clear part of the seal. Safe for concurrent use.
 

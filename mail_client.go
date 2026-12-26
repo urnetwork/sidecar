@@ -470,6 +470,9 @@ type MailClient struct {
 	// (mail_send_queue.go)
 	outboxLookupGate   MailConfigGate
 	outboxLookupRemove func()
+	// the domains the person lets mail go to without an authenticated server, on the legs that send internet mail
+	// (mail_tls_allow.go), made at first use
+	tlsAllowed any
 	// the send watch, which raises mail_send from the member's or/, on the legs that run a component
 	// (mail_send_result.go)
 	sendWatch any

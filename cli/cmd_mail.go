@@ -13,6 +13,11 @@
 //	                                   (cmd_mail_credential.go)
 //	ur mail recipients rm <alias> <recipient> [--network=<net>]
 //	                                   removes an approved recipient, asked on /dev/tty (cmd_mail_recipients.go)
+//	ur mail tls [--network=<net>]      the domains the person lets mail go to without an authenticated mail server
+//	ur mail tls allow <domain> --until=<date> [--network=<net>]
+//	                                   allows one, asked on /dev/tty and approved (cmd_mail_tls.go)
+//	ur mail tls end <domain> [--network=<net>]
+//	                                   ends one before its time, asked on /dev/tty
 //	ur mail place [--network=<net>]    where this device's mail is on a Community network: its own store, the
 //	                                   receiver it is paired with, or a receiver it is not (cmd_mail_place.go)
 //	ur mail address add, ls, rm        the network's addresses; add turns mail on first (cmd_mail_address.go)
@@ -53,7 +58,7 @@ func init() {
 		usage: "  ur mail enable [--network=<net>]\n  ur mail status [--network=<net>]\n  ur mail credential [--network=<net>]\n" +
 			"  ur mail recipients rm <alias> <recipient> [--network=<net>]\n  ur mail place [--network=<net>]\n  ur mail records [--network=<net>] [--check]\n  ur mail records fix [--network=<net>] [--dry-run] [--yes]\n" +
 			"  ur mail indexer grant [--network=<net>]\n  ur mail indexer revoke [--network=<net>]\n" +
-			urMailWaitingUsage + "\n" + urMailAddressUsage + "\n" + urMailMessagesUsage,
+			urMailTlsUsage + "\n" + urMailWaitingUsage + "\n" + urMailAddressUsage + "\n" + urMailMessagesUsage,
 		examples: urMailExamples,
 		summary:  "make a mail address, read, search, write and delete mail, block a sender, and check the network's records, status and credential",
 		run:      runUrMail,
@@ -76,6 +81,11 @@ var (
 	errUrMailTurnedOff = errors.New("mail is off for the whole network: an Owner or Admin turned it off, and one of them turns it on again with ur admin mail enable")
 	// The person said no.
 	errUrMailStaysOff = errors.New("mail stays off")
+	// Another device of a Community network has its mail (askUrMailReceiveHere).
+	errUrMailReceivedElsewhere = errors.New("another of the network's devices has its mail: read it there, or if that device is gone for good, run ur mail enable in a terminal here")
+	errUrMailNotReceivedHere   = errors.New("nothing was changed: another of the network's devices has its mail")
+	// The core refused the choice of this device.
+	errUrMailReceiveNotHere = errors.New("this device can't receive the network's mail now, and nothing was changed: another of its devices still receives, or this one doesn't hold the network's storage. Turn mail off on that device, or try again once this one is online")
 )
 
 // ur mail --help's examples. <id> is what ls, search and waiting show first on each line.
@@ -102,6 +112,7 @@ const urMailNoProver = "ur with --ephemeral can't send mail to addresses outside
 type urMailClient interface {
 	Enable(ctx context.Context) (*sidecar.MailEnabled, error)
 	EnableOver(ctx context.Context, repoId sidecar.Id, origin sidecar.SidecarActOrigin) (*sidecar.MailEnabled, error)
+	ChooseReceiverHere(ctx context.Context, origin sidecar.SidecarActOrigin) (*sidecar.MailEnabled, error)
 	Status(ctx context.Context) (*sidecar.MailClientStatus, error)
 	Aliases(ctx context.Context) ([]*sidecar.MailAddressLookup, error)
 	CreateAlias(ctx context.Context, args *sidecar.MailAliasCreateArgs) (*sidecar.MailAddressLookup, error)
@@ -134,9 +145,12 @@ func (self *urDaemonNetwork) mailClient(network string) (urMailClient, error) {
 
 // mail.enable's params. Over is the repo another device left unfinished that the person said to replace, as mail.status
 // names it.
+// ReceiveHere is the person's choice of this device on Community, once the one that received mail is gone
+// (MailClient.ChooseReceiverHere).
 type urMailEnableParams struct {
-	Network string      `json:"network,omitempty"`
-	Over    *sidecar.Id `json:"over,omitempty"`
+	Network     string      `json:"network,omitempty"`
+	Over        *sidecar.Id `json:"over,omitempty"`
+	ReceiveHere bool        `json:"receive_here,omitempty"`
 }
 
 // mail.enable's reply.
@@ -414,7 +428,9 @@ func urMailMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 					return nil, err
 				}
 				var enabled *sidecar.MailEnabled
-				if params.Over != nil {
+				if params.ReceiveHere {
+					enabled, err = client.ChooseReceiverHere(ctx, sidecar.SidecarActConfirmed)
+				} else if params.Over != nil {
 					enabled, err = client.EnableOver(ctx, *params.Over, sidecar.SidecarActConfirmed)
 				} else {
 					enabled, err = client.Enable(ctx)
@@ -458,6 +474,14 @@ func turnOnUrMail(ctx context.Context, cli *urCli, network string, ask bool) err
 		case err == nil:
 			return nil
 		case strings.Contains(err.Error(), sidecar.ErrMailBegunElsewhere.Error()):
+		case strings.Contains(err.Error(), sidecar.ErrMailOnReceiver.Error()):
+			if err := askUrMailReceiveHere(cli, ask); err != nil {
+				return err
+			}
+			params.Over, params.ReceiveHere = nil, true
+			continue
+		case strings.Contains(err.Error(), sidecar.ErrMailReceiverChoice.Error()):
+			return errUrMailReceiveNotHere
 		case strings.Contains(err.Error(), sidecar.ErrMailConfigUnseated.Error()):
 			return errUrMailNoKey
 		case strings.Contains(err.Error(), sidecar.ErrMailNotUnfinished.Error()):
@@ -490,6 +514,26 @@ func turnOnUrMail(ctx context.Context, cli *urCli, network string, ask bool) err
 		}
 		params.Over = &unfinished.RepoId
 	}
+}
+
+// Mail is on and another device has it, which on Community one device receives and holds alone. Asks whether that device is
+// gone, so that this one receives from now on: nil on a yes, and the core still refuses while another device receives.
+func askUrMailReceiveHere(cli *urCli, ask bool) error {
+	if !ask {
+		return errUrMailReceivedElsewhere
+	}
+	confirmed, err := confirmOnTty(cli, "Mail is on already, and another of the network's devices has it. If that device is gone for good, this one can receive from now on. "+
+		"The mail and the addresses that it held don't come along. Receive mail here?")
+	if errors.Is(err, errUrNoTty) {
+		return errUrMailReceivedElsewhere
+	}
+	if err != nil {
+		return err
+	}
+	if !confirmed {
+		return errUrMailNotReceivedHere
+	}
+	return nil
 }
 
 // What a mail command says once it waited in vain.
@@ -554,12 +598,14 @@ func runUrMailCommand(ctx context.Context, cli *urCli, options docopt.Opts) erro
 		return runUrMailCredential(ctx, cli, network)
 	case options["recipients"] == true && options["rm"] == true:
 		return runUrMailRecipientsRemove(ctx, cli, network, urOptionString(options, "<alias>"), urOptionString(options, "<recipient>"))
+	case options["tls"] == true:
+		return runUrMailTls(ctx, cli, options)
 	case options["indexer"] == true:
 		return runUrMailIndexer(ctx, cli, network, options["revoke"] == true)
 	case options["place"] == true:
 		return runUrMailPlace(ctx, cli, network)
 	}
-	return errors.New("ur mail takes address add, address ls, address rm, ls, unread, read, search, send, reply, delete, block, blocked, cleanup, unblock, rule, keep, waiting, cancel, enable, disable, status, credential, recipients rm, records, place, indexer grant or indexer revoke")
+	return errors.New("ur mail takes address add, address ls, address rm, ls, unread, read, search, send, reply, delete, block, blocked, cleanup, unblock, rule, keep, waiting, cancel, enable, disable, status, credential, recipients rm, tls, tls allow, tls end, records, place, indexer grant or indexer revoke")
 }
 
 // urApproveWhere's words for the approval that the receiver waits for, "" for none.

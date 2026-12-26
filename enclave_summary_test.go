@@ -84,6 +84,14 @@ func TestEnclaveSummaryVerifiedStatusAndPublicFields(t *testing.T) {
 		cards[0].Unreachable || cards[0].Address != "" || cards[0].PrivateName != "" {
 		t.Fatal("stopped card", cards, err)
 	}
+	// the app tells the person of a hold by this cause; a cause that no list names is left out
+	for observed, shown := range map[string]string{string(EnclaveStopHold): "hold", "mining": ""} {
+		source.observed.StopCause = observed
+		cards, err = store.summaries(t.Context(), file.Name, "en", source, line)
+		if err != nil || len(cards) != 1 || cards[0].StopCause != shown {
+			t.Fatal("stopped by", observed, cards, err)
+		}
+	}
 	view.Incarnation++
 	if cards, err := store.summaries(t.Context(), file.Name, "en", source, line); !errors.Is(err, ErrEnclaveSettingsConflict) || cards != nil {
 		t.Fatal("mixed incarnations", err)

@@ -259,6 +259,15 @@ func (self *EvsError) noWindowLocalCapacity() bool {
 	}
 }
 
+// The day's limit of what a network's drops upload themselves, which host_quota_keys.go's rules name too: a const here, as
+// that file is on neither the page Worker's leg nor the iPhone extension's.
+const quotaLimitKeyDropUploadBytesPerDay = "evs_drop_upload_bytes_per_day"
+
+// Whether the network's day of a drop's own uploads is used up, which goes on at the next 00:00 UTC and no retry before.
+func (self *EvsError) dropUploadsSpent() bool {
+	return self.Status == http.StatusTooManyRequests && self.Quota.GetLimitKey() == quotaLimitKeyDropUploadBytesPerDay
+}
+
 // A later refusal can leave an earlier send of the exact statement still unresolved.
 type evsUnsettledPushError struct{ cause error }
 

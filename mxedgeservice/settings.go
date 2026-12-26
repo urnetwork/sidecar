@@ -220,9 +220,9 @@ type MxEdgeSettings struct {
 	ListingPrefixCount int `yaml:"listing_prefixes"`
 
 	// §15.6's wake hold (M8; owner decision 88; wake_hold.go). Whether a session whose Find misses is held
-	// while its network's receivers are woken, rather than closed in the handshake at once. Default false:
-	// until plan-KEYS-hint-addressing's internal route lets a host turn a sidecar into its client with no
-	// Postgres, every wake hint is lost, and plan-MAIL-hints' interim keeps M7's close.
+	// while its network's receivers are woken, rather than closed in the handshake at once. Default true. A
+	// host that can't turn a sidecar into its client with no Postgres (plan-KEYS-hint-addressing) loses every
+	// wake hint, and sets it false.
 	WakeHold bool `yaml:"wake_hold"`
 	// How long a held session waits for a receiver, from its miss, before it closes in the handshake.
 	// Default 30 s, §15.6's, well inside the 300 s Postfix gives a TLS handshake.
@@ -232,6 +232,13 @@ type MxEdgeSettings struct {
 	// Sessions held at once for one network in this process, past which a miss closes at once. Default 4
 	// (§15.6).
 	WakeHoldNetworkCount int `yaml:"wake_holds_per_network"`
+	// Sessions held at once from one sender /64 or /32 in this process, past which a miss closes at once.
+	// Default 4, half of SenderSessionCount: a hold keeps its place there, and one sender's mail to sleeping
+	// devices is not to keep its mail from others.
+	WakeHoldSenderCount int `yaml:"wake_holds_per_sender"`
+	// Sessions held at once from one sender /48 or /24 in this process, past which a miss closes at once.
+	// Default 16, half of SenderAggregateSessionCount.
+	WakeHoldSenderAggregateCount int `yaml:"wake_holds_per_sender_aggregate"`
 	// How often a held session asks for its receiver again, each Find and open bounded by what is left of
 	// the hold. Default 2 s: a full process asks 500 times a second, a quarter of W2's edge Find limit.
 	WakeHoldFindInterval time.Duration `yaml:"wake_hold_find_interval"`
@@ -272,71 +279,73 @@ type MxEdgeSettings struct {
 // alone do not pass Validate.
 func DefaultMxEdgeSettings() *MxEdgeSettings {
 	return &MxEdgeSettings{
-		SenderSessionCount:          8,
-		SenderAggregateSessionCount: 32,
-		NetworkSenderSessionCount:   2,
-		NetworkSessionCount:         256,
-		ProcessSessionCount:         50000,
-		DialogTimeout:               5 * time.Minute,
-		StartTlsQuietTimeout:        50 * time.Millisecond,
-		ClientHelloTimeout:          10 * time.Second,
-		ClientHelloByteCount:        16 * 1024,
-		ClosedHandshakeTtl:          1 * time.Hour,
-		StoreTimeout:                1 * time.Second,
-		ReadyProbeInterval:          10 * time.Second,
-		AcceptRetryDelay:            100 * time.Millisecond,
-		DrainTimeout:                10 * time.Minute,
-		RecordFlushInterval:         10 * time.Second,
-		RecordWriteTimeout:          5 * time.Second,
-		RecordQueueCount:            100000,
-		RecordBatchCount:            10000,
-		PlatformMessageByteCount:    16 * 1024 * 1024,
-		PlatformBufferByteCount:     256 * 1024 * 1024,
-		PlatformReadByteCount:       64 * 1024,
-		PlatformRecipientCount:      100,
-		PlatformHandshakeTimeout:    10 * time.Second,
-		PlatformIdleTimeout:         5 * time.Minute,
-		PlatformSessionTimeout:      30 * time.Minute,
-		RouteCacheTtl:               5 * time.Second,
-		RouteCacheEntryCount:        64 * 1024,
-		Clients:                     4,
-		FindTimeout:                 2 * time.Second,
-		FindCount:                   3,
-		AcceptTicketTimeout:         5 * time.Second,
-		AcceptSetupTimeout:          15 * time.Second,
-		AlertTimeout:                2 * time.Second,
-		LeaseTimeout:                2 * time.Second,
-		SpliceIdleTimeout:           10 * time.Minute,
-		SpliceSlowTimeout:           10 * time.Minute,
-		SpliceSlowByteCount:         1024 * 1024,
-		SpliceSessionTimeout:        30 * time.Minute,
-		SpliceMessageMultiple:       2,
-		SpliceExtraByteCount:        1024 * 1024,
-		SpliceBufferByteCount:       16 * 1024,
-		ColdMessageByteCount:        50 * 1024 * 1024,
-		LimitsRefreshInterval:       1 * time.Minute,
-		LimitsActiveWindow:          10 * time.Minute,
-		LimitsNetworkCount:          64 * 1024,
-		PtrTimeout:                  5 * time.Second,
-		PtrNameCount:                4,
-		PtrLookupCount:              1024,
-		ListingRefreshInterval:      5 * time.Minute,
-		ListingStaleTimeout:         15 * time.Minute,
-		ListingLoadTimeout:          2 * time.Minute,
-		ListingPrefixCount:          16 * 1024 * 1024,
-		WakeHold:                    false,
-		WakeHoldTimeout:             30 * time.Second,
-		WakeHoldCount:               1000,
-		WakeHoldNetworkCount:        4,
-		WakeHoldFindInterval:        2 * time.Second,
-		WakeHintCount:               64,
-		WakeHintTimeout:             5 * time.Second,
-		Ingress:                     sidecar.DefaultMailIngressFormatSettings(),
-		Usage:                       sidecar.DefaultQuotaUsageBatcherSettings(),
-		HostNameMaxByteCount:        253,
-		HostLabelMaxByteCount:       63,
-		ReplyUrlMaxByteCount:        400,
-		RouteReceiverCount:          64,
+		SenderSessionCount:           8,
+		SenderAggregateSessionCount:  32,
+		NetworkSenderSessionCount:    2,
+		NetworkSessionCount:          256,
+		ProcessSessionCount:          50000,
+		DialogTimeout:                5 * time.Minute,
+		StartTlsQuietTimeout:         50 * time.Millisecond,
+		ClientHelloTimeout:           10 * time.Second,
+		ClientHelloByteCount:         16 * 1024,
+		ClosedHandshakeTtl:           1 * time.Hour,
+		StoreTimeout:                 1 * time.Second,
+		ReadyProbeInterval:           10 * time.Second,
+		AcceptRetryDelay:             100 * time.Millisecond,
+		DrainTimeout:                 10 * time.Minute,
+		RecordFlushInterval:          10 * time.Second,
+		RecordWriteTimeout:           5 * time.Second,
+		RecordQueueCount:             100000,
+		RecordBatchCount:             10000,
+		PlatformMessageByteCount:     16 * 1024 * 1024,
+		PlatformBufferByteCount:      256 * 1024 * 1024,
+		PlatformReadByteCount:        64 * 1024,
+		PlatformRecipientCount:       100,
+		PlatformHandshakeTimeout:     10 * time.Second,
+		PlatformIdleTimeout:          5 * time.Minute,
+		PlatformSessionTimeout:       30 * time.Minute,
+		RouteCacheTtl:                5 * time.Second,
+		RouteCacheEntryCount:         64 * 1024,
+		Clients:                      4,
+		FindTimeout:                  2 * time.Second,
+		FindCount:                    3,
+		AcceptTicketTimeout:          5 * time.Second,
+		AcceptSetupTimeout:           15 * time.Second,
+		AlertTimeout:                 2 * time.Second,
+		LeaseTimeout:                 2 * time.Second,
+		SpliceIdleTimeout:            10 * time.Minute,
+		SpliceSlowTimeout:            10 * time.Minute,
+		SpliceSlowByteCount:          1024 * 1024,
+		SpliceSessionTimeout:         30 * time.Minute,
+		SpliceMessageMultiple:        2,
+		SpliceExtraByteCount:         1024 * 1024,
+		SpliceBufferByteCount:        16 * 1024,
+		ColdMessageByteCount:         50 * 1024 * 1024,
+		LimitsRefreshInterval:        1 * time.Minute,
+		LimitsActiveWindow:           10 * time.Minute,
+		LimitsNetworkCount:           64 * 1024,
+		PtrTimeout:                   5 * time.Second,
+		PtrNameCount:                 4,
+		PtrLookupCount:               1024,
+		ListingRefreshInterval:       5 * time.Minute,
+		ListingStaleTimeout:          15 * time.Minute,
+		ListingLoadTimeout:           2 * time.Minute,
+		ListingPrefixCount:           16 * 1024 * 1024,
+		WakeHold:                     true,
+		WakeHoldTimeout:              30 * time.Second,
+		WakeHoldCount:                1000,
+		WakeHoldNetworkCount:         4,
+		WakeHoldSenderCount:          4,
+		WakeHoldSenderAggregateCount: 16,
+		WakeHoldFindInterval:         2 * time.Second,
+		WakeHintCount:                64,
+		WakeHintTimeout:              5 * time.Second,
+		Ingress:                      sidecar.DefaultMailIngressFormatSettings(),
+		Usage:                        sidecar.DefaultQuotaUsageBatcherSettings(),
+		HostNameMaxByteCount:         253,
+		HostLabelMaxByteCount:        63,
+		ReplyUrlMaxByteCount:         400,
+		RouteReceiverCount:           64,
 	}
 }
 

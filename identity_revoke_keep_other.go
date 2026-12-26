@@ -50,7 +50,12 @@ func (self *Sidecar) DeviceRevokeKeep(ctx context.Context, planId Id) (*DeviceRe
 
 // RevokeDevicePlan, with nothing kept.
 func (self *Sidecar) RevokeDeviceKeeping(ctx context.Context, planId Id, revokeKeyIds [][]byte, origin SidecarActOrigin, check SidecarPresenceCheck) (*DeviceRevocation, error) {
-	revocation, err := self.RevokeDevicePlan(ctx, planId, revokeKeyIds, origin, check)
+	return self.revokeDeviceKeeping(ctx, planId, &DeviceRevokeChoice{RevokeKeyIds: revokeKeyIds, Keep: true}, origin, check)
+}
+
+// See RevokeDeviceKeeping.
+func (self *Sidecar) revokeDeviceKeeping(ctx context.Context, planId Id, choice *DeviceRevokeChoice, origin SidecarActOrigin, check SidecarPresenceCheck) (*DeviceRevocation, error) {
+	revocation, err := self.revokeDevicePlan(ctx, planId, choice, origin, check)
 	if revocation != nil {
 		revocation.Kept = &DeviceRevokeKept{}
 	}

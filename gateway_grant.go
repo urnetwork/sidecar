@@ -911,10 +911,7 @@ func (self *GatewayServer) MakeGrant(ctx context.Context, hello *DaemonHello, pa
 	day, month := params.DayNanoUsd, params.MonthNanoUsd
 	asks := []*raiseAsk{}
 	if day != nil || month != nil {
-		if self.budgetDefaults == nil {
-			return nil, fmt.Errorf("%w: a grant's budget never passes its agent's default, which is not readable yet (CACL's view, §16.4): make the grant with the agent's default", ErrGatewayGrantInvalid)
-		}
-		caps, err := self.budgetDefaults(ctx, network, agentId)
+		caps, err := self.agentBudgetCaps(ctx, network, agentId)
 		if err != nil {
 			return nil, err
 		}

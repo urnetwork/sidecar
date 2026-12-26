@@ -190,6 +190,7 @@ func newSidecarBase(host SidecarHost, settings *SidecarSettings) *Sidecar {
 		state:                   NewMonitorValue(SidecarStateLocked),
 		eventCallbacks:          NewCallbackList[func(sidecarQueuedEvent)](),
 		wakes:                   NewMonitorValue[uint64](0),
+		connectionReturns:       NewMonitorValue[uint64](0),
 		memberAsks:              NewMonitorValue[uint64](0),
 		memberAskTurn:           make(chan struct{}, 1),
 		passes:                  NewMonitorValue(sidecarPass{}),

@@ -272,6 +272,63 @@ func TestMemberSettingAnswerEndsItsQuestion(t *testing.T) {
 	}
 }
 
+// A removed device had automatic approvals on, alone or as the person had. What counts is ask until they answer, so a
+// browser, which turns none on, writes every setting as it was shown, the approvals too. An answer that would turn them
+// on is refused there, and nothing is written.
+func TestMemberSettingsAreKeptInABrowserOverAutomaticApprovals(t *testing.T) {
+	const auto = `{"version":1,"approvals":{"mode":"auto"},"compute":{"disclosures":{"approvals:auto":1}},"models":{"tee_only":true}}`
+	for label, own := range map[string]string{"the device alone": testMemberOwnSettings, "the person too": auto} {
+		world := newTestRemovedPhoneWorld(t, own, auto, 1)
+		world.store.turnsApprovalsOn = false
+		read := world.models(t)
+		waiting := read.Config.unconfirmed(harnessApprovalsKey)
+		if waiting == nil || !harnessJsonSame(waiting.Value, json.RawMessage(`{"mode":"ask"}`)) || waiting.Theirs != nil {
+			t.Fatalf("%s: approvals wait as %+v", label, waiting)
+		}
+		acknowledged := readComputeDisclosureAcks(read.Config).Versions[safetyApprovalDisclosureId]
+		if (acknowledged != 0) != (own == auto) {
+			t.Fatalf("%s: acknowledged %d", label, acknowledged)
+		}
+		answersWith := func(approvals json.RawMessage) []MemberSettingAnswer {
+			answers := []MemberSettingAnswer{}
+			for _, entry := range read.Config.Unconfirmed {
+				answer := MemberSettingAnswer{Name: entry.Name, Value: entry.Value}
+				if entry.Name == harnessApprovalsKey {
+					answer.Value = approvals
+				}
+				answers = append(answers, answer)
+			}
+			return answers
+		}
+		update := func(answers []MemberSettingAnswer) error {
+			change, err := memberSettingsAnswerChange(answers)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = world.store.Update(t.Context(), testMemberConfigConfirmed, change)
+			return err
+		}
+		before := world.vault.writeCount
+		// the default is automatic too
+		for _, approvals := range []json.RawMessage{json.RawMessage(`{"mode":"auto"}`), nil} {
+			if err := update(answersWith(approvals)); !errors.Is(err, errSafetyApprovalTurnsOnElsewhere) || world.vault.writeCount != before {
+				t.Fatalf("%s, turned on with %s: %v, %d writes", label, approvals, err, world.vault.writeCount-before)
+			}
+		}
+		if err := update(answersWith(waiting.Value)); err != nil || world.vault.writeCount != before+1 {
+			t.Fatalf("%s, kept: %v, %d writes", label, err, world.vault.writeCount-before)
+		}
+		kept := world.models(t).Config
+		mode, err := safetyApprovalMode(kept)
+		if err != nil || mode != safetyApprovalModeAsk || len(kept.Unconfirmed) != 0 {
+			t.Errorf("%s, after the answer: %q, %v, still to confirm %v", label, mode, err, testMemberUnconfirmedNames(kept))
+		}
+		if now := readComputeDisclosureAcks(kept).Versions[safetyApprovalDisclosureId]; now != acknowledged {
+			t.Errorf("%s: acknowledged %d after %d", label, now, acknowledged)
+		}
+	}
+}
+
 // Another device's write, or one that says nothing of a setting, leaves its question open.
 func TestMemberSettingStaysOpenOverOtherWrites(t *testing.T) {
 	world := newTestMemberThiefWorld(t, 1)

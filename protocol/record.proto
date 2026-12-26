@@ -152,6 +152,8 @@ message CanonicalAction {                   // built by the daemon; hashed as st
                                             // (QD-1510); 7 for a one-publisher TLS re-file, in fields 122 and 123
                                             // (QD-1867). Version 8 is kind 15's requested Harness grant
                                             // alone, fields 8, 10, 11, 28 and 29 (QD-2084), with scope false.
+                                            // Version 9 is kind 8's for a category's address, in fields 22, 124
+                                            // and 125; a plain address keeps version 1.
                                             // Approvers that do not know a version refuse it.
   bool scope = 13;                          // a multi-use template (16.6)
   bytes repo_id = 14; string path = 15; bytes content_sha256 = 16; uint64 base_version = 17;  // O-tier evs_write,
@@ -231,6 +233,10 @@ message CanonicalAction {                   // built by the daemon; hashed as st
   // predecessor in the same fold, and the approval binds both.
   bytes predecessor_grant_id = 122;         // tls_publish at version 7: the exact 32 B requested grant it replaces
   bytes publish_generation = 123;           // tls_publish at version 7: 16 random B naming the one live publication
+  // A version-9 mail_alias_create's, one of the two set (§15.9): the address is a category's, whose label the use
+  // draws, where version 1 makes the plain address alias names.
+  string category_site = 124;               // a new category's site: its registrable domain, else the name given
+  string follows_label = 125;               // a rotation's: the category's current label, whose place the address takes
 }
 // What field 42 holds: the enclave an action creates, removes, sends into or turns default egress off for.
 message EnclaveFields {
@@ -647,7 +653,7 @@ message PermissionBody {                    // permission: a harness's own step,
 }
 message ApprovalUseBody {                   // approval_use: §16.6's "an approval entry per use"
   bytes approval_id = 1; uint32 use_index = 2; bytes payload_sha256 = 3; bytes effect_key = 4;
-  uint32 state = 5;                         // §16.6's Outcome: 1 done, 2 not_done, 3 uncertain
+  uint32 state = 5;                         // §16.6's Outcome: 1 done, 2 not_done, 3 uncertain; 4 retired: no use
   bytes effect_ref = 6; int64 reserved_millis = 7; int64 outcome_millis = 8;
 }
 message RouteBody {                         // route (M4)

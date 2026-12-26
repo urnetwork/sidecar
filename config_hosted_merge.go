@@ -209,7 +209,7 @@ func (self *ConfigState) ownersOwnDevice(sidecarId Id, timeMs int64) bool {
 		return false
 	}
 	memberId, _ := configRowMember(row)
-	if self.members[memberId].GetRole() != bridge.MemberRole_MEMBER_ROLE_OWNER || self.Suspended(sidecarId) || self.Suspended(memberId) {
+	if self.members[memberId].GetRole() != bridge.MemberRole_MEMBER_ROLE_OWNER || self.suspendNames(sidecarId) || self.suspendNames(memberId) {
 		return false
 	}
 	acl, err := self.aclOf([]ConfigSigner{{Kind: ConfigSignerSidecar, SidecarId: sidecarId}})

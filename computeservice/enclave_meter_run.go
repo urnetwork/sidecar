@@ -1,7 +1,7 @@
 // compute_enclave_meter as a process without a provider's credentials runs it (DESIGN-COMPUTE §9.7, §14.5): the meter
 // over the stored terms (enclave_terms.go), on the network's own ledger. It holds, bills and writes the time a balance
 // runs out. It can't reach a provider, so it ends no room: the compute block does, from the time written here
-// (startEnclaveBalanceStops).
+// (startEnclaveStops).
 package computeservice
 
 import (

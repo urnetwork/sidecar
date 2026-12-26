@@ -13,6 +13,8 @@ const (
 	TlsMethodNamePublish = "tls.name_publish"
 	// TlsNameKeyParams, TlsNamePublished.
 	TlsMethodNameStop = "tls.name_stop"
+	// TlsNameKeyParams, TlsNamePublished.
+	TlsMethodNameLink = "tls.name_link"
 	// TlsNameKeyParams, TlsNames.
 	TlsMethodNameForget = "tls.name_forget"
 )
@@ -113,7 +115,7 @@ type TlsNamePublishParams struct {
 	ExpiresMs int64  `json:"expires_ms"`
 }
 
-// tls.name_stop's and tls.name_forget's params.
+// tls.name_stop's, tls.name_link's and tls.name_forget's params.
 type TlsNameKeyParams struct {
 	Network string `json:"network,omitempty"`
 	Key     string `json:"key"`
@@ -137,6 +139,9 @@ type TlsName struct {
 	Name string `json:"name"`
 	Host string `json:"host"`
 	Url  string `json:"url"`
+	// The link that opens it, while it is open for whoever has the link. It is a secret, for the person's own copy: it goes
+	// on no log and into nothing that is kept. Empty where it couldn't be made, and tls.name_link makes one.
+	Link string `json:"link,omitempty"`
 	Port int    `json:"port"`
 	// As TlsNameChoices.Service.
 	Service  string `json:"service,omitempty"`

@@ -60,7 +60,7 @@ func urInstallConfirm(cli *urCli, yes bool, question string) (bool, error) {
 func urInstallSkip(options docopt.Opts, harness string) string {
 	if urOptionBool(options, "--gateway") {
 		if harness == "grok" {
-			return "grok: no --gateway (Q-GW-2)\n"
+			return "grok: no --gateway, since Grok can't use the local gateway\n"
 		}
 		if err := mcp.CheckHarnessGatewayInstall(harness, urOptionBool(options, "--default")); err != nil {
 			return fmt.Sprintf("%s: %s\n", harness, err)
