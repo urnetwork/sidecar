@@ -444,6 +444,48 @@ func TestDoctorAsksAnOlderDaemon(t *testing.T) {
 	}
 }
 
+// A daemon of ur's own release is no older one: its build carries the version yyyy.m.d+code, which its release, and so
+// ur here, spells yyyy.m.d-code.
+func TestDoctorTakesADaemonOfItsOwnRelease(t *testing.T) {
+	version := sidecar.Version
+	t.Cleanup(func() { sidecar.Version = version })
+	doctor, _, _ := testUrDoctor(t)
+	sidecar.Version = "2026.1.8+100000002"
+	doctor.updater.host.version = "2026.1.8-100000002"
+	daemon := startTestControlDaemon(t, &testUrDaemonTarget{}, nil)
+	doctor.cli.socketPath = func(string) (string, error) { return daemon.socketPath, nil }
+	doctor.cli.dialDaemon = sidecar.DialDaemon
+	status := &urStatusReply{}
+	if err := doctor.query(t.Context(), urMethodStatus, status); err != nil || status.Version != sidecar.Version {
+		t.Fatalf("the daemon's status names %q: %v", status.Version, err)
+	}
+	for _, finding := range doctor.daemon(t.Context()) {
+		if strings.HasPrefix(finding.message, "The daemon runs ") {
+			t.Errorf("a daemon of ur's own release: %s", finding.message)
+		}
+	}
+}
+
+// What a check found and why a fix failed reach the terminal without the Team invite they name.
+func TestDoctorPrintsNoInvite(t *testing.T) {
+	doctor, output, _ := testUrDoctor(t)
+	_, bearer, _ := newTestUrTeamInvite(t)
+	err := doctor.report(t.Context(), []urDoctorCheck{{name: "synthetic", read: func(context.Context) []urDoctorFinding {
+		return []urDoctorFinding{
+			urDoctorFailure("A host refused " + bearer + " here."),
+			{message: "A synthetic fix", failure: true, preview: "Fix it", apply: func(context.Context) error {
+				return errors.New("a host refused " + bearer + " again")
+			}},
+		}
+	}}}, false, true)
+	if err == nil || !strings.Contains(output.String(), "A host refused ") || !strings.Contains(output.String(), "a host refused ") {
+		t.Fatalf("%v:\n%s", err, output.String())
+	}
+	if strings.Contains(output.String(), bearer) {
+		t.Errorf("ur doctor printed an invite:\n%s", output.String())
+	}
+}
+
 // Timeouts, quarantined credentials and intercepted services are independent failures. A note alone succeeds.
 func TestDoctorIndependentChecks(t *testing.T) {
 	doctor, output, _ := testUrDoctor(t)

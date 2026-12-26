@@ -552,6 +552,21 @@ func TestLoginInviteReachesTheDaemon(t *testing.T) {
 	}
 }
 
+// A command's failure is printed without the Team invite its error names.
+func TestCommandErrorPrintsNoInvite(t *testing.T) {
+	cli, _, stderr := newTestUrCli("")
+	link, bearer, _ := newTestUrTeamInvite(t)
+	cli.login = func(ctx context.Context, cli *urCli, invite string) (string, func(), error) {
+		return "", nil, errors.New("api refused " + bearer)
+	}
+	if code := cli.main(context.Background(), []string{"ur", "login", "--invite=" + link}); code != urExitFailed || !strings.Contains(stderr.String(), "api refused ") {
+		t.Fatalf("exit %d: %q", code, stderr.String())
+	}
+	if strings.Contains(stderr.String(), bearer) {
+		t.Errorf("ur printed an invite: %q", stderr.String())
+	}
+}
+
 // ur status prints the state and counters and nothing secret; the reply holds only its known fields.
 func TestStatusHoldsNoSecret(t *testing.T) {
 	target := &testUrDaemonTarget{statusValue: sidecar.SidecarStatus{State: sidecar.SidecarStateOnline, Generation: 2}}

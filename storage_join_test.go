@@ -2791,6 +2791,35 @@ func TestStorageJoinVerifiesRetainedPrefixAndFinalPin(t *testing.T) {
 	}
 }
 
+// A device that follows no log yet judges the store it would join as every follower does (§16.6): the dial a member
+// approved is in force in the state it verified.
+func TestStorageJoinHoldsAnApprovedGrant(t *testing.T) {
+	net := newTestSpendNet(t)
+	activate := net.approvedDial("join spend rule")
+	if verdict := net.push(net.makeEntry(bridge.AuthEntryKindStatement, activate)); !verdict.Accepted() {
+		t.Fatalf("the log refuses the approved grant: %v", verdict.Refusal)
+	}
+	holder := net.device("join spend holder", net.ownerMemberId)
+	net.admitDevice(net.owner, holder, 0)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(holder))
+	device := newStorageJoinTestDevice(t, net.networkId, net.phone)
+	device.sidecar.configFollower.Store((*SidecarConfigFollower)(nil))
+	device.holders.serve(holder.sidecarId, newStorageJoinTestStore(net.testConfigNet))
+	settings := DefaultSidecarStorageSettings()
+	entry := storageJoinTestEntry(holder, SocketStoreAppModeNetwork, storageJoinTestGenesis(net.testConfigNet))
+	verified, err := device.sidecar.storageJoinRead(t.Context(), net.networkId, entry, settings, settings.Device)
+	if err != nil {
+		t.Fatal(err)
+	}
+	acl, err := verified.state.Acl()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !net.dials(acl) {
+		t.Fatal("the store's log as the join read it does not hold the approved grant")
+	}
+}
+
 func storageJoinVerifyTestProjection(t *testing.T, ctx context.Context, networkId Id, entry *SocketListenerInfo,
 	reader ConfigProjectionReader, limits *SidecarStorageDeviceSettings) (*storageJoinVerified, error) {
 	t.Helper()

@@ -13,6 +13,7 @@ package sidecar_test
 import (
 	"context"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -303,6 +304,11 @@ func testCalendarGoogleOccurrence(t *testing.T, id string, allDay bool) {
 	}
 	if applied, _ := testCalendarOauthApplied(fake); applied != 2 {
 		t.Fatalf("%d writes applied for one change and one removal", applied)
+	}
+	for _, write := range fake.Writes() {
+		if strings.Contains(string(write.Body), `"recurrence"`) {
+			t.Fatalf("a write of one occurrence names a rule: %s", write.Body)
+		}
 	}
 }
 

@@ -114,6 +114,56 @@ func TestIslandRecoveryAuthorityFullOriginalHistory(t *testing.T) {
 	}
 }
 
+// A history whose last base attests an approved grant in its tail replays: judged without §16.6's spend check the
+// grant's verdict is another one, and the base that attests it reads as a fork.
+func TestIslandRecoveryAuthorityReplaysAnApprovedGrant(t *testing.T) {
+	net := newTestSpendNet(t)
+	key, keys := testConfigSealKey(1), newIslandAuthorityTestKeys(t, 0x73)
+	genesis := bridge.GenesisChain(net.signedGenesis)
+	sig, err := keys.signGenesis(net.networkId, genesis[:], true)
+	if err != nil {
+		t.Fatal("the fixture could not sign its genesis proof")
+	}
+	const bindType = bridge.SignedType_SIGNED_RECOVERY_BIND
+	header := net.header()
+	sealed, err := SealConfigBody(key, NewConfigSealContext(bindType, header), &protocol.RecoveryBindBody{
+		SigningPublicKey: keys.SigningPublicKey(), XwingPublicKey: keys.XwingPublicKey(), GenesisSig: sig,
+	}, bytes.NewReader(genesis[:]))
+	if err != nil {
+		t.Fatal("the fixture could not seal its binding")
+	}
+	net.mustPost(net.owner, bindType, &protocol.RecoveryBind{
+		Header: header, MemberId: net.ownerMemberId.Bytes(), SigningKeySha256: keys.KeySha256(), SealedBody: sealed,
+	})
+	activate := net.approvedDial("recovery spend rule")
+	head, err := NewConfigHead(map[string][]byte{ConfigHeadGenesisPath: net.signedGenesis})
+	if err != nil {
+		t.Fatal(err)
+	}
+	through := net.n
+	records, ok := net.log.foldedRecords(1, through)
+	if !ok {
+		t.Fatal("the fixture does not keep its full authorization history")
+	}
+	if head, err = head.WithFold(records, through); err != nil {
+		t.Fatal(err)
+	}
+	if verdict := net.push(net.makeEntry(bridge.AuthEntryKindStatement, activate)); !verdict.Accepted() {
+		t.Fatalf("the log refuses the approved grant: %v", verdict.Refusal)
+	}
+	if verdict := net.fold(net.owner, through, net.log.State().Base().GetConfigVersion()); !verdict.Accepted() {
+		t.Fatalf("the base over the grant: %v", verdict.Refusal)
+	}
+	replay, err := replayIslandRecovery(t.Context(), &islandRecoveryReplayArgs{
+		networkId: net.networkId, memberId: net.ownerMemberId, genesisSha256: genesis, claimedTip: net.log.Pin(),
+		history: &ConfigRetained{SignedGenesis: net.signedGenesis, Entries: net.entries, Rows: net.source.rows},
+		head:    head, keyAt: testConfigSealKeyAt(key),
+	}, keys)
+	if err != nil || replay == nil || replay.n != net.n {
+		t.Fatalf("the history with an approved grant: %+v, %v", replay, err)
+	}
+}
+
 func TestIslandRecoveryAuthorityUnattestedTickSuffix(t *testing.T) {
 	f := newIslandAuthorityTestFixture(t, false)
 	destination := newActiveIslandReplayFollower(t, f.net, 1).client

@@ -177,6 +177,9 @@ func TestProgramTemplateAgentRun(t *testing.T) {
 	if len(requests) != 4 || len(world.skill.registrations) != 1 || world.skill.registrations[0].Profile != HarnessProfileEnclave || world.skill.registrations[0].RunId != work.agent.origin.root {
 		t.Fatalf("%d calls by the agents %+v", len(requests), world.skill.registrations)
 	}
+	if !world.skill.registrations[0].scheduled {
+		t.Error("the agent of a program's run does not register as a schedule's")
+	}
 	first := templateAgentTexts(requests[0])
 	note := slices.IndexFunc(first, func(text string) bool { return strings.HasPrefix(text, "Situation\n") })
 	if note < 0 {
