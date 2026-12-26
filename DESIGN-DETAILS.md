@@ -4652,6 +4652,8 @@ EnsureWritable(repo)  1 require writer at S (ErrGkmNotWriter); 2 Run(c) the pend
                       generation still does not cover at S, even with evs's gate off (the writers' own rule,
                       §8.12), and while a non-holder leaf stands in a tree that wrapped it (R3's poisoned
                       case); 5 return CurrentRepoKey; the witness stop never holds 2 or 3 (owner decision 129)
+EnsureSealable(config) EnsureWritable for a statement's sealed body: 1 require a device that isn't read_only, though it
+                      writes no config head, since every member's device files statements and may rotate this group
 DropKey(repo)         §10.5's depositor rule: the newest GenRotate gkm serves (GET repos/<id>/drop-key?since=),
                       verified; covers(g, n, now) at my state; now < drop_not_after_ms ≤ time_ms +
                       DropKeyLifetime + 10 min; g not below my pin, which then rises; else ErrGkmWait, and a
