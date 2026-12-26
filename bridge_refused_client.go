@@ -145,8 +145,9 @@ func (self *BridgeComponent) noteRefusedClient(refused bridgeRefusedClient) {
 }
 
 // Fires as the binding fetcher's next pass comes with nothing to wake it: at the retry of a lookup or a binding's read
-// that got no answer, else at refreshAt, when the first binding is to be read again, and never later than a whole
-// interval from now, as where the clock was set back or refreshAt is zero, no pass having read any.
+// that got no answer, whose pass reads what fell due meanwhile too, else at refreshAt, when the first binding or the
+// shares' rows are to be read again, and never later than a whole interval from now, as where the clock was set back or
+// refreshAt is zero, no pass having read any.
 func (self *BridgeComponent) bindingsTimer(refreshAt time.Time) <-chan time.Time {
 	refresh := self.settings.BindingRefreshInterval
 	if retry := self.refusedClients.retry; 0 < retry {
