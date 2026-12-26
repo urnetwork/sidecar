@@ -50,7 +50,9 @@
 //
 // Their waits are the loop's own, which stop while the device sleeps, so none wakes a phone: one that came due then is
 // read at the device's next wake (CheckClock). After a restart the bindings are in the store alone, for want of a judged
-// state to verify them under: the first that is to be read again wants one compile, which loads them.
+// state to verify them under: the first that is to be read again wants one compile, which loads them. So does the start
+// itself where the compile's record tells that a binding the state in force lacks had no answer yet; that compile asks
+// for it, and a read without an answer waits from there as any does.
 //
 // The judge holds the rows decoded and the head's files whole for the compile's life, which is what the admission
 // estimate counts. Reading both from the sealed store a row at a time is the review phase's storage-backed compile
@@ -99,6 +101,8 @@ type forwarderCompiled struct {
 	CommunityPairedDigest []byte `json:"community_paired_digest,omitempty"`
 	// The zones its names answer under, none in a record written before a hand-off carried them.
 	NameZones []string `json:"name_zones,omitempty"`
+	// Whether the state lacks a binding api has not answered for, which a restart asks for with a compile of its own.
+	BindingsUnanswered bool `json:"bindings_unanswered,omitempty"`
 }
 
 // The stored compile record, nil for none.
@@ -443,6 +447,7 @@ func (self *Forwarder) compile() (forwarderCompileOutcome, bool) {
 		StateByteCount:        int64(len(stateBytes)),
 		CommunityPairedDigest: pairedDigest,
 		NameZones:             slices.Clone(self.nameZones),
+		BindingsUnanswered:    self.bindingWaitUnanswered(),
 	}
 	if compiled.Block != nil {
 		record.Block, _ = forwarderMarshal(compiled.Block)
@@ -497,6 +502,7 @@ func (self *Forwarder) compile() (forwarderCompileOutcome, bool) {
 		// a wait that already runs is kept, so compiles that follow each other do not put the read off
 		self.retryBindingsAfter(bindingsAt)
 	}
+	self.recordBindingWaits()
 	if keysWait {
 		// a generation still waits for its wrap: the retry asks late and compiles what it then opens
 		return forwarderCompileRetry, again
@@ -977,6 +983,36 @@ func (self *Forwarder) nextBindingWants(state *ConfigState) []forwarderBindingWa
 	return wants
 }
 
+// Has the compile's record tell a restart whether api has still not answered for a binding the state lacks (start). It is
+// written only where that changed, and a write that failed is tried again after the next reads. On run's goroutine.
+func (self *Forwarder) recordBindingWaits() {
+	unanswered := self.bindingWaitUnanswered()
+	record := func() *forwarderCompiled {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.compiled == nil || self.compiled.BindingsUnanswered == unanswered {
+			return nil
+		}
+		record := *self.compiled
+		record.BindingsUnanswered = unanswered
+		return &record
+	}()
+	if record == nil {
+		return
+	}
+	recordBytes, err := json.Marshal(record)
+	if err == nil {
+		err = self.records.write(forwarderCompiledName, recordBytes)
+	}
+	if err != nil {
+		self.log.Warningf("[forward]%s the compile's record was not kept: %v", self.args.NetworkId, err)
+		return
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.compiled = record
+}
+
 // The store a compile's log keeps the keys its entries carry in, and finds them in by hash: the one the ConfigLog
 // settings name, else the forwarder's own. Between compiles a key is found there too (bindingWant).
 func (self *Forwarder) logSigningKeys() *SigningKeyStore {
@@ -1105,6 +1141,7 @@ func (self *Forwarder) readBindingsAgain(now time.Time) {
 	} else {
 		self.bindingsRetryAt, self.bindingsRetryCount = time.Time{}, 0
 	}
+	self.recordBindingWaits()
 	if changed {
 		self.wantCompileAt(now)
 	}

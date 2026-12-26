@@ -1123,6 +1123,10 @@ func (self *Forwarder) start() {
 	case decision.State == BridgeSinkEnforcing && !slices.Equal(compiled.NameZones, self.nameZones):
 		// zones handed while no Forwarder ran, or taken just before a kill: the state in force answers the old ones
 		self.wantCompileAt(startedAt)
+	case decision.State == BridgeSinkEnforcing && self.args.Binding != nil && compiled.BindingsUnanswered:
+		// a binding the state in force lacks, which api had not answered for before the restart: which peers' went with
+		// the process, so one compile asks for it, and waits for the next read as any compile does
+		self.wantCompileAt(startedAt)
 	}
 }
 

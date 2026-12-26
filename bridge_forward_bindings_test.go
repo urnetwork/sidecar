@@ -2,8 +2,8 @@
 // again keeps its sidecar_id and takes a new client, which no entry of the log tells a phone's VPN component. Each held
 // binding is read again BindingRefreshInterval after api last answered for it, over a restart too, and a peer's at once
 // when the device role refused what its new client would explain. A first binding whose fetch api did not answer is asked
-// for again too, and one past the most a fetch asks for is asked for in its turn. All in the test clock's time, which
-// moves only here.
+// for again too, over a restart as well, and one past the most a fetch asks for is asked for in its turn. All in the test
+// clock's time, which moves only here.
 
 package sidecar
 
@@ -515,4 +515,46 @@ func TestTheForwarderComesToEveryBindingItsCompileWaitsFor(t *testing.T) {
 	if status := forwarder.Status(); peerLink != first || status.CompileErrorCount != 0 {
 		t.Errorf("%d compiles after the peer enrolled the state links it by %s, want %s: %+v", rounds, peerLink, first, status)
 	}
+}
+
+// A VPN component the system restarts while api does not answer, with no new entry to compile, still asks for the
+// binding the state in force lacks: its record tells that api never answered, the start wants one compile, which asks
+// once, and a read without an answer is tried again after a failed compile's wait, 30 s doubling to 10 min. So the worst
+// case is one request at the start and one a wait. The first answer links the peer, and the next restart compiles and
+// asks nothing.
+func TestTheForwarderAsksAfterARestartForAFirstBindingApiDidNotAnswer(t *testing.T) {
+	world := newTestForwarderPairingWorld(t)
+	retry, longest := world.settings.CompileRetryInterval, world.settings.CompileRetryMaxInterval
+	first := world.pair("first", 1)
+	world.setOutage(errors.New("the test's api is unreachable"))
+	forwarder := world.forwarder()
+	world.mark(forwarder)
+	if world.readsBefore == 0 {
+		t.Fatal("CONTROL FAILED: no compile asked for the peer's binding")
+	}
+	forwarder.Close()
+
+	restarted := world.forwarder()
+	// its own count of compiles starts at none
+	world.compilesBefore = 0
+	world.check("the restart", restarted, 1, 1, Id{})
+	reads := 1
+	for wait := retry; ; wait = min(2*wait, longest) {
+		world.advance(restarted, wait-time.Millisecond)
+		world.check("short of a retry after "+wait.String(), restarted, reads, 1, Id{})
+		world.advance(restarted, time.Millisecond)
+		reads += 1
+		world.check("a retry after "+wait.String(), restarted, reads, 1, Id{})
+		if wait == longest {
+			break
+		}
+	}
+	world.setOutage(nil)
+	world.advance(restarted, longest)
+	reads += 1
+	world.check("the first answer", restarted, reads, 2, first, first)
+	restarted.Close()
+
+	again := world.forwarder()
+	world.check("a restart with the binding held", again, reads, 0, first, first)
 }
