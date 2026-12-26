@@ -46,7 +46,7 @@ type SidecarRevokeAuthority interface {
 	// §16.6's approval-capable device at the newest state: consented, untagged, not ephemeral, not read_only and not
 	// suspended (AclState.ApprovalCapable).
 	ApprovalCapable(sidecarId Id) bool
-	// Whether an active Suspend names the sidecar (ConfigState.Suspended).
+	// Whether an active Suspend stops the sidecar: its own, or its person's for an untagged one (ConfigState.Suspended).
 	Suspended(sidecarId Id) bool
 	// The counted signatures a SidecarRevoke of targetId needs: 1, or k for an AdminSet member's device (§7.9's
 	// authority and counted rows).

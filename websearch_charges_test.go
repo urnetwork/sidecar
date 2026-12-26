@@ -5,17 +5,25 @@ package sidecar
 // The device's check of kind-6 charges (websearch_charges.go; SRCH-M13-12): a planted charge with no recorded
 // authorization disputed once; a search that ran and failed after paying is no surplus; two devices raising one charge
 // make one dispute; nothing older than the reach is read; a minute the record cannot be read for is left undisputed;
-// and the record's rows and session items read into authorizations. Charges, records and the dispute route are fakes.
+// and the record's rows and session items read into authorizations. Charges, records and the dispute route are fakes,
+// the last a Sidecar's own to a broker behind its transport in one test.
 
 import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // Charges in pages of pageSize.
@@ -48,15 +56,18 @@ func (self *testWebSearchCharges) Charges(ctx context.Context, cursor string) (*
 	return page, nil
 }
 
-// A record holding searches; it notes the span each read asked.
+// A record holding searches, its devices' newest entries at written; it notes the span each read asked.
 type testWebSearchChargeRecords struct {
 	searches *WebSearchRecordedSearches
+	written  func() map[Id]time.Time
 	asked    [][2]time.Time
 }
 
 func (self *testWebSearchChargeRecords) Searches(ctx context.Context, since time.Time, until time.Time) (*WebSearchRecordedSearches, error) {
 	self.asked = append(self.asked, [2]time.Time{since, until})
-	return self.searches, nil
+	searches := *self.searches
+	searches.Written = self.written()
+	return &searches, nil
 }
 
 // api's dispute route: one dispute per request id, whoever raises it, or an error for each.
@@ -84,33 +95,42 @@ func (self *testWebSearchDisputeRoute) Dispute(ctx context.Context, dispute *Web
 	return nil
 }
 
-// The check's world: a member, an agent, a clock, and the fakes.
+// The check's world: a member, an agent on a device that writes to the record all the time, a clock, and the fakes.
 type testWebSearchChargeWorld struct {
-	t        *testing.T
-	clock    *recordTestClock
-	memberId Id
-	agentId  Id
-	charges  *testWebSearchCharges
-	records  *testWebSearchChargeRecords
-	route    *testWebSearchDisputeRoute
+	t         *testing.T
+	settings  *WebSearchSettings
+	clock     *recordTestClock
+	memberId  Id
+	agentId   Id
+	sidecarId Id
+	charges   *testWebSearchCharges
+	records   *testWebSearchChargeRecords
+	route     *testWebSearchDisputeRoute
 }
 
 func newTestWebSearchChargeWorld(t *testing.T) *testWebSearchChargeWorld {
-	return &testWebSearchChargeWorld{
-		t:        t,
-		clock:    newRecordTestClock(),
-		memberId: NewId(),
-		agentId:  NewId(),
-		charges:  &testWebSearchCharges{},
-		records:  &testWebSearchChargeRecords{searches: &WebSearchRecordedSearches{}},
-		route:    &testWebSearchDisputeRoute{},
+	world := &testWebSearchChargeWorld{
+		t:         t,
+		settings:  DefaultWebSearchSettings(),
+		clock:     newRecordTestClock(),
+		memberId:  NewId(),
+		agentId:   NewId(),
+		sidecarId: NewId(),
+		charges:   &testWebSearchCharges{},
+		route:     &testWebSearchDisputeRoute{},
 	}
+	// the worlds' charges are minutes old; TestWebSearchChargeAwaitsItsDevice holds the default
+	world.settings.ChargeCheckRecordWait = time.Minute
+	world.records = &testWebSearchChargeRecords{searches: &WebSearchRecordedSearches{},
+		written: func() map[Id]time.Time { return map[Id]time.Time{world.sidecarId: world.clock.Now()} }}
+	return world
 }
 
 // A check over the world's fakes, its route route.
 func (self *testWebSearchChargeWorld) check(route WebSearchChargeDisputes) *WebSearchChargeCheck {
 	self.t.Helper()
 	check, err := NewWebSearchChargeCheck(&WebSearchChargeCheckArgs{
+		Settings: self.settings,
 		MemberId: func() (Id, error) { return self.memberId, nil },
 		Charges:  self.charges,
 		Records:  self.records,
@@ -127,7 +147,7 @@ func (self *testWebSearchChargeWorld) check(route WebSearchChargeDisputes) *WebS
 func (self *testWebSearchChargeWorld) charge(requestId Id, ago time.Duration) *ComputeChargeRow {
 	minute := self.clock.Now().Add(-ago).UTC().Truncate(time.Minute)
 	memberId, agentId := self.memberId, self.agentId
-	return &ComputeChargeRow{ChargeId: NewId(), Kind: ComputeChargeKindWebSearch, SubjectRef: requestId, SidecarId: NewId(),
+	return &ComputeChargeRow{ChargeId: NewId(), Kind: ComputeChargeKindWebSearch, SubjectRef: requestId, SidecarId: self.sidecarId,
 		AgentId: &agentId, MemberId: &memberId, AmountNanoUsd: 12_000_000, StartTime: minute, EndTime: minute,
 		SettleTime: minute.Add(30 * time.Minute)}
 }
@@ -186,7 +206,7 @@ func TestWebSearchChargeCheckSurplus(t *testing.T) {
 }
 
 // A search that ran and failed after its payment left is recorded with that payment (the MCP tool's payment stub), so
-// its charge is no surplus; one whose dispute route is not built is counted and raised again next check.
+// its charge is no surplus; one whose dispute the broker did not take is counted and raised again next check.
 func TestWebSearchChargeCheckFailedSearchNoSurplus(t *testing.T) {
 	world := newTestWebSearchChargeWorld(t)
 	requestId := NewId()
@@ -204,20 +224,135 @@ func TestWebSearchChargeCheckFailedSearchNoSurplus(t *testing.T) {
 		t.Fatalf("the failed search read as %+v %+v", searches, harness)
 	}
 	world.records.searches = searches
-	check := world.check(&webSearchSidecarDisputes{})
+	world.route.err = &ComputeServiceError{Route: "POST /v1/infer/dispute", Status: 429, Code: "rate_limited", Reason: "dispute_limit"}
+	check := world.check(world.route)
 	result, err := check.Check(context.Background())
 	if err != nil || len(result.Disputed) != 0 || result.Failed != 0 {
 		t.Fatalf("a failed search: %+v %v", result, err)
 	}
 
-	// a surplus whose route is not built: counted, nothing held, and asked again next check
+	// a surplus whose dispute is refused: counted, nothing held, and asked again next check
 	world.records.searches = &WebSearchRecordedSearches{}
 	result, err = check.Check(context.Background())
 	if err != nil || result.Failed != 1 || len(result.Disputed) != 0 {
-		t.Fatalf("an unbuilt route: %+v %v", result, err)
+		t.Fatalf("a refused dispute: %+v %v", result, err)
 	}
 	if result, err = check.Check(context.Background()); err != nil || result.Failed != 1 {
 		t.Fatalf("asked again: %+v %v", result, err)
+	}
+}
+
+// A page's transport to api and a broker: api gives a service token, the broker answers disputes with status, and
+// everything else is not found.
+type testWebSearchDisputeFetch struct {
+	stateLock sync.Mutex
+	status    int
+	disputes  []*protocol.InferDispute
+	errs      []error
+}
+
+func (self *testWebSearchDisputeFetch) RoundTrip(request *http.Request) (*http.Response, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	body := []byte{}
+	if request.Body != nil {
+		read, err := io.ReadAll(request.Body)
+		request.Body.Close()
+		if err != nil {
+			return nil, err
+		}
+		body = read
+	}
+	answer := func(status int, contentType string, content string) (*http.Response, error) {
+		header := http.Header{}
+		header.Set("Content-Type", contentType)
+		return &http.Response{StatusCode: status, Header: header, Body: io.NopCloser(strings.NewReader(content)), Request: request}, nil
+	}
+	switch request.URL.Path {
+	case "/oauth/token":
+		return answer(http.StatusOK, computeServiceJsonContentType, `{"access_token":"synthetic-service-token","expires_in":900,"scope":""}`)
+	case "/v1/infer/dispute":
+		dispute := &protocol.InferDispute{}
+		if err := proto.Unmarshal(body, dispute); err != nil || request.Method != http.MethodPost {
+			self.errs = append(self.errs, errors.Join(err, errors.New("a dispute came as "+request.Method)))
+		}
+		self.disputes = append(self.disputes, dispute)
+		if self.status != http.StatusOK {
+			return answer(self.status, computeServiceJsonContentType, `{"code":"rate_limited","reason":"dispute_limit"}`)
+		}
+		recorded, err := proto.Marshal(&protocol.InferDisputeAnswer{Recorded: true})
+		if err != nil {
+			return nil, err
+		}
+		return answer(http.StatusOK, computeServiceProtobufContentType, string(recorded))
+	}
+	return answer(http.StatusNotFound, computeServiceJsonContentType, "{}")
+}
+
+// The disputes the broker was sent.
+func (self *testWebSearchDisputeFetch) sent(t *testing.T) []*protocol.InferDispute {
+	t.Helper()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if err := errors.Join(self.errs...); err != nil {
+		t.Fatal(err)
+	}
+	return slices.Clone(self.disputes)
+}
+
+// The check a Sidecar makes for itself raises a surplus at the broker, by the charge's request id and key, with the
+// search charged and none on the device's side; one the broker refuses is sent again at the next check, and one it took
+// is not.
+func TestWebSearchSurplusReachesTheBroker(t *testing.T) {
+	instance, enrollment := newTestEnrolledInstance(t)
+	carrier := &testPageCarrier{platform: newTestPagePlatform(t), asked: make(chan string, 16)}
+	fetch := &testWebSearchDisputeFetch{status: http.StatusTooManyRequests}
+	settings := cheapKeychainSettings()
+	testPageSocketless(settings)
+	settings.Infer.ComputeServiceUrl = "https://compute.page.example"
+	if err := ApplyPageConnect(settings, carrier, fetch); err != nil {
+		t.Fatal(err)
+	}
+	running := newTestRunningSidecar(t, instance, &enrollment.networkId, settings)
+	awaitSidecarStatus(t, running, atStatus(SidecarStateOnline, 1))
+	component, err := sidecarComputeComponent[webSearchChargesComponent](running, webSearchChargesComponentName)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	world := newTestWebSearchChargeWorld(t)
+	charge := world.charge(NewId(), 5*time.Minute)
+	charge.Provider, charge.Units = 8, ComputeUnits{Searches: 1}
+	world.charges.charges = []*ComputeChargeRow{charge}
+	check := world.check(component.check.disputes)
+	if result, err := check.Check(t.Context()); err != nil || result.Failed != 1 || len(result.Disputed) != 0 {
+		t.Fatalf("a dispute the broker refused: %+v %v", result, err)
+	}
+	refused := len(fetch.sent(t))
+	if refused == 0 {
+		t.Fatal("the broker was sent no dispute")
+	}
+	func() {
+		fetch.stateLock.Lock()
+		defer fetch.stateLock.Unlock()
+		fetch.status = http.StatusOK
+	}()
+	if result, err := check.Check(t.Context()); err != nil || result.Failed != 0 || len(result.Disputed) != 1 {
+		t.Fatalf("a dispute the broker took: %+v %v", result, err)
+	}
+	if result, err := check.Check(t.Context()); err != nil || result.Failed != 0 || len(result.Disputed) != 0 {
+		t.Fatalf("a charge already disputed: %+v %v", result, err)
+	}
+	sent := fetch.sent(t)
+	if len(sent) != refused+1 {
+		t.Fatalf("%d disputes sent, %d of them refused", len(sent), refused)
+	}
+	want := &protocol.InferDispute{RequestId: charge.SubjectRef.Bytes(), Provider: WebSearchEngineParallel, ChargeId: charge.ChargeId.Bytes(),
+		DeviceUsage: &protocol.InferDisputeUsage{}, ProviderUsage: &protocol.InferDisputeUsage{Searches: 1}}
+	for _, dispute := range sent {
+		if !proto.Equal(dispute, want) {
+			t.Fatalf("the dispute %v, not %v", dispute, want)
+		}
 	}
 }
 
@@ -234,6 +369,56 @@ func TestWebSearchChargeCheckTwoDevicesOneDispute(t *testing.T) {
 	if len(world.route.raised) != 2 || len(world.route.disputes) != 1 {
 		t.Fatalf("raised %d, disputes %d", len(world.route.raised), len(world.route.disputes))
 	}
+}
+
+// A device that searched and went offline before its record left is not disputed: its charge waits, unverified, until the
+// device writes again, whatever other devices write, and is disputed after two days of silence.
+func TestWebSearchChargeAwaitsItsDevice(t *testing.T) {
+	newWorld := func() (*testWebSearchChargeWorld, *ComputeChargeRow, map[Id]time.Time, *WebSearchChargeCheck) {
+		world := newTestWebSearchChargeWorld(t)
+		world.settings = DefaultWebSearchSettings()
+		charge := world.charge(NewId(), time.Minute)
+		world.charges.charges = []*ComputeChargeRow{charge}
+		written := map[Id]time.Time{world.sidecarId: charge.StartTime.Add(20 * time.Second)}
+		world.records.written = func() map[Id]time.Time {
+			// another device of the member's is never off
+			written[world.memberId] = world.clock.Now()
+			return written
+		}
+		return world, charge, written, world.check(world.route)
+	}
+	checks := func(world *testWebSearchChargeWorld, check *WebSearchChargeCheck, at time.Time, disputed int, unverified int, what string) {
+		t.Helper()
+		world.clock.advance(at.Sub(world.clock.Now()))
+		result, err := check.Check(t.Context())
+		if err != nil || len(result.Disputed) != disputed || result.Unverified != unverified || result.Failed != 0 {
+			t.Fatalf("%s: %+v %v", what, result, err)
+		}
+	}
+
+	t.Run("silent", func(t *testing.T) {
+		world, charge, _, check := newWorld()
+		checks(world, check, charge.StartTime.Add(time.Hour), 0, 1, "an hour after")
+		checks(world, check, charge.StartTime.Add(48*time.Hour-time.Minute), 0, 1, "just before two days")
+		checks(world, check, charge.StartTime.Add(48*time.Hour), 1, 0, "after two days")
+		checks(world, check, charge.StartTime.Add(49*time.Hour), 0, 0, "disputed already")
+	})
+	t.Run("its record comes", func(t *testing.T) {
+		world, charge, written, check := newWorld()
+		checks(world, check, charge.StartTime.Add(time.Hour), 0, 1, "an hour after")
+		world.records.searches = &WebSearchRecordedSearches{Authorizations: []*WebSearchRecordedAuthorization{{
+			AgentId: world.agentId, MinuteS: charge.StartTime.Unix(), RequestId: hex.EncodeToString(charge.SubjectRef[:]), Attempt: 1}}}
+		written[world.sidecarId] = charge.StartTime.Add(30 * time.Hour)
+		checks(world, check, charge.StartTime.Add(30*time.Hour), 0, 0, "the search is in the record")
+		checks(world, check, charge.StartTime.Add(60*time.Hour), 0, 0, "and stays there")
+	})
+	t.Run("it did not search", func(t *testing.T) {
+		world, charge, written, check := newWorld()
+		written[world.sidecarId] = charge.StartTime.Add(10*time.Minute - time.Second)
+		checks(world, check, charge.StartTime.Add(time.Hour), 0, 1, "its entry may still follow")
+		written[world.sidecarId] = charge.StartTime.Add(10 * time.Minute)
+		checks(world, check, charge.StartTime.Add(2*time.Hour), 1, 0, "the device wrote on without a search")
+	})
 }
 
 // Nothing older than the reach is read: a charge past 72 hours is no part of the check, and the record is asked for the

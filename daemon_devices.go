@@ -6,6 +6,8 @@
 //
 //	devices.list      Devices(): this member's admitted sidecars, this one first
 //	devices.waiting   WaitingDevices(): the devices this member set up that wait to be let in, which api lists
+//	devices.refuse    RefuseWaitingDevice: a Confirm method that takes one of those, or a colleague's or a stranger's, off
+//	                  the network's list. It signs nothing
 //	devices.preview   PreviewDeviceRevoke: the plan a person reads, of a device named by its sidecar_id or its config
 //	                  device name; signs nothing
 //	devices.revoke    RevokeDevice of a previewed plan: a Confirm method, so it runs only from a control call whose
@@ -51,6 +53,8 @@ const (
 	DaemonMethodDevicesList = "devices.list"
 	// ur devices, for the ones that wait to be let in.
 	DaemonMethodDevicesWaiting = "devices.waiting"
+	// Takes a device that waits off the network's list, as the person confirmed (identity_waiting_refuse.go).
+	DaemonMethodDevicesRefuse = "devices.refuse"
 	// ur devices revoke, before the person confirms.
 	DaemonMethodDevicesPreview = "devices.preview"
 	// Beside the plan: whether the removal would leave notes or settings behind that the person may keep.
@@ -73,7 +77,7 @@ const (
 
 // One of §5.6's refusals as a reply carries it.
 type DaemonDeviceRefusal struct {
-	// A REVOKE_ code.
+	// A REVOKE_ code, and for devices.refuse a SidecarRefuse* value.
 	Code string `json:"code"`
 	// REVOKE_PARKS_SELF: the entry that puts this sidecar in P. REVOKE_LOSES_FILES: the first position that loses nothing.
 	Position uint64 `json:"position,omitempty"`
@@ -115,6 +119,17 @@ type DaemonDevicesListReply struct {
 // devices.waiting's reply. Its params are devices.list's.
 type DaemonDevicesWaitingReply struct {
 	Devices []*SidecarWaitingDevice `json:"devices"`
+}
+
+// devices.refuse's params: a device that waits, by its sidecar_id alone.
+type DaemonDevicesRefuseParams struct {
+	Network   string `json:"network,omitempty"`
+	SidecarId Id     `json:"sidecar_id"`
+}
+
+// devices.refuse's reply, empty where the device waits no more by this call.
+type DaemonDevicesRefuseReply struct {
+	Refusal *DaemonDeviceRefusal `json:"refusal,omitempty"`
 }
 
 // One row of a plan.
@@ -531,6 +546,26 @@ func DaemonDevicesMethods(daemon *Daemon) []*DaemonMethod {
 					return nil, err
 				}
 				return &DaemonDevicesWaitingReply{Devices: devices}, nil
+			},
+		},
+		{
+			Name:    DaemonMethodDevicesRefuse,
+			Network: true,
+			Confirm: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				params := &DaemonDevicesRefuseParams{}
+				if err := decodeDaemonDevicesParams(call, params); err != nil {
+					return nil, err
+				}
+				err := call.Sidecar.RefuseWaitingDevice(ctx, params.SidecarId, SidecarActConfirmed)
+				var refusal *SidecarRefuseError
+				if errors.As(err, &refusal) {
+					return &DaemonDevicesRefuseReply{Refusal: &DaemonDeviceRefusal{Code: refusal.Code}}, nil
+				}
+				if err != nil {
+					return nil, err
+				}
+				return &DaemonDevicesRefuseReply{}, nil
 			},
 		},
 		{

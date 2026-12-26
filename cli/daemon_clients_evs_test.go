@@ -134,8 +134,9 @@ func newTestUrGit(t *testing.T, ctx context.Context) *testUrGit {
 	return self
 }
 
-// A control daemon in the reserved directory hosting running under the label, serving git's modes as ur daemon does.
-func (self *testUrGit) daemon(networkId sidecar.Id, running *sidecar.Sidecar) {
+// A control daemon in the reserved directory hosting running under the label, serving git's modes as ur daemon does, and
+// more's methods.
+func (self *testUrGit) daemon(networkId sidecar.Id, running *sidecar.Sidecar, more ...func(target urDaemonTarget) []*sidecar.DaemonMethod) {
 	self.t.Helper()
 	daemon, err := sidecar.NewDaemon(context.Background(), &sidecar.DaemonSettings{
 		Instance:       "test",
@@ -160,7 +161,12 @@ func (self *testUrGit) daemon(networkId sidecar.Id, running *sidecar.Sidecar) {
 		self.t.Fatal(err)
 	}
 	// whom a clone commits as
-	for _, method := range urJjMethods(&urDaemonNetwork{daemon: daemon}) {
+	target := &urDaemonNetwork{daemon: daemon}
+	methods := urJjMethods(target)
+	for _, further := range more {
+		methods = append(methods, further(target)...)
+	}
+	for _, method := range methods {
 		if err := daemon.RegisterMethod(method); err != nil {
 			self.t.Fatal(err)
 		}

@@ -70,6 +70,7 @@ func (self *AgentsClient) WriteSupportNotice(ctx context.Context, name AgentName
 	}
 	duplicate, err := self.landMessage(ctx, repoId, repo, message, data, nil, false)
 	if err != nil {
+		self.outboxLeft()
 		return nil, err
 	}
 	return &AgentSendResult{Message: message, RepoId: repoId, Path: message.Path(), Duplicate: duplicate}, nil

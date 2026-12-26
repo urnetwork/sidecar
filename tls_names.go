@@ -16,6 +16,8 @@
 //	open     the person approved one program. As the listeners' own poll reads another one on the port, the name ends as
 //	         changed. A port with nobody on it ends nothing, and neither does the same program started again. A change of
 //	         who may open the name is asked of a person too, in a request that says the same (asking)
+//	link     where whoever has the link may open it, the publisher makes the link, and the person may ask for a new one,
+//	         which ends the one before (tls_publish_link.go). It is a secret, so it is in the answers and not in the file
 //	end      the person's stop, which needs no approval, the time, or a no. The listener goes first, then the grant
 //	restart  nothing opens again by itself. A name that asked or was open is ended as restarted, its request is taken back
 //	         and its grant ended as soon as the network can be reached
@@ -986,7 +988,8 @@ func (self *tlsNames) list() *TlsNames {
 					}
 					name.State, name.Ended = TlsNameEnded, TlsNameEndStopped
 				} else if row.State == TlsNameOpen {
-					name.Audience = publish.result.Audience
+					// on the answer's copy, never in the row, which is kept
+					name.Audience, name.Link = publish.result.Audience, publish.link
 					if !publish.result.Expires.IsZero() {
 						name.UntilMs = publish.result.Expires.UnixMilli()
 					}
@@ -1001,7 +1004,7 @@ func (self *tlsNames) list() *TlsNames {
 	for _, key := range slices.Sorted(maps.Keys(live)) {
 		publish := live[key]
 		label, _, _ := strings.Cut(publish.host, ".")
-		name := &TlsName{Key: key, Name: label, Host: publish.result.ServerNames[0], Url: publish.result.Url,
+		name := &TlsName{Key: key, Name: label, Host: publish.result.ServerNames[0], Url: publish.result.Url, Link: publish.link,
 			Port: int(publish.localAddress.Port()), Audience: publish.result.Audience, State: TlsNameOpen}
 		if !publish.result.Expires.IsZero() {
 			name.UntilMs = publish.result.Expires.UnixMilli()
@@ -1041,6 +1044,30 @@ func (self *tlsNames) stop(ctx context.Context, key string) (*TlsNamePublished, 
 		return nil, ErrTlsPublishAbsent
 	}
 	return &TlsNamePublished{Name: name}, nil
+}
+
+// Makes the link of an open name anew, which ends the one before. It needs no approval: the person said yes to whoever
+// has the link, and nobody but the person is given it.
+func (self *tlsNames) newLink(key string) (*TlsNamePublished, error) {
+	name := key
+	if !strings.HasPrefix(key, "tls/") {
+		row := self.row(key)
+		if row == nil || row.State != TlsNameOpen {
+			return nil, ErrTlsPublishAbsent
+		}
+		name = tlsNameOf(row.NameHost)
+	}
+	link, err := self.publisher.newLink(name)
+	if err != nil {
+		return nil, err
+	}
+	for _, shown := range self.list().Names {
+		if shown.Link == link {
+			return &TlsNamePublished{Name: shown}, nil
+		}
+	}
+	// it ended or another link was made meanwhile
+	return nil, ErrTlsPublishAbsent
 }
 
 // Takes an ended name off the list.

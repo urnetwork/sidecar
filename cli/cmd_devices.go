@@ -2,6 +2,8 @@
 //
 //	ur devices                         this member's devices, this one first (5.4's Devices), then the ones that were
 //	                                   set up and wait to be let in, each for ur approve device
+//	ur devices refuse <sidecar_id>     takes a device that waits, and that the person doesn't know, off the network's
+//	                                   list, once they said so on the terminal. It signs nothing and bans nobody
 //	ur devices revoke <name|sidecar_id> [--still-have | --compromise [--since=<time|position>]]
 //	                  [--keep-key=<key_id>]...
 //	                                   revokes another of the member's devices: with --still-have the ordinary way
@@ -46,9 +48,10 @@ func init() {
 		name: "devices",
 		usage: strings.Join([]string{
 			"  ur devices [--network=<name>]",
+			"  ur devices refuse <sidecar_id> [--network=<name>]",
 			"  ur devices revoke <device> [--still-have] [--compromise] [--since=<since>] [--keep-key=<key_id>]... [--network=<name>]",
 		}, "\n"),
-		summary: "list this member's devices and those that wait to be let in, or revoke another of them, one you still have or one lost or stolen, confirmed on the terminal",
+		summary: "list this member's devices and those that wait to be let in, refuse one that waits, or revoke another of them, one you still have or one lost or stolen, confirmed on the terminal",
 		run:     runUrDevices,
 	})
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urDevicesMethods)
@@ -104,6 +107,9 @@ func urDeviceRefusalError(refusal *sidecar.DaemonDeviceRefusal) error {
 func runUrDevices(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	if urOptionBool(options, "revoke") {
 		return runUrDevicesRevoke(ctx, cli, options)
+	}
+	if urOptionBool(options, "refuse") {
+		return runUrDevicesRefuse(ctx, cli, options)
 	}
 	network, _ := options.String("--network")
 	reply := &sidecar.DaemonDevicesListReply{}
@@ -162,7 +168,43 @@ func printUrWaitingDevices(cli *urCli, devices []*sidecar.SidecarWaitingDevice) 
 	}
 	if 0 < len(devices) {
 		cli.printf("To let one in: ur approve device <sidecar_id>\n")
+		cli.printf("If you don't know one: ur devices refuse <sidecar_id>\n")
 	}
+}
+
+// Why a waiting device was not refused.
+var urDevicesRefuseTexts = map[string]string{
+	sidecar.SidecarRefuseSettled:   "the device was let in or taken out already. ur devices lists it if it is yours, and ur devices revoke takes it out",
+	sidecar.SidecarRefuseGone:      "the device waits no more",
+	sidecar.SidecarRefuseForbidden: "an Owner, Admin or IT admin has to refuse this device",
+}
+
+// ur devices refuse <sidecar_id>: a device that waits and that the person doesn't know.
+func runUrDevicesRefuse(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	sidecarId, err := sidecar.ParseId(urOptionString(options, "<sidecar_id>"))
+	if err != nil || sidecarId == (sidecar.Id{}) {
+		return errors.New("supply the sidecar ID of the device that waits")
+	}
+	if confirmed, err := confirmOnTty(cli, fmt.Sprintf("refuse device %s? It leaves the list, and nothing is let in. The same person can ask again.", sidecarId)); err != nil {
+		return err
+	} else if !confirmed {
+		return errors.New("nothing changed: the device still waits")
+	}
+	reply := &sidecar.DaemonDevicesRefuseReply{}
+	if err := cli.callDaemon(ctx, sidecar.DaemonMethodDevicesRefuse, &sidecar.DaemonDevicesRefuseParams{
+		Network: urOptionString(options, "--network"), SidecarId: sidecarId,
+	}, true, reply); err != nil {
+		return err
+	}
+	if reply.Refusal != nil {
+		text := urDevicesRefuseTexts[reply.Refusal.Code]
+		if text == "" {
+			text = "the device was not refused: " + sidecar.ApprovalPrintable(reply.Refusal.Code)
+		}
+		return errors.New(text)
+	}
+	cli.printf("device %s is refused and waits no more\n", sidecarId)
+	return nil
 }
 
 // A config device name as a line shows it, a dash for a device that carries none.

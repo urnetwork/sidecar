@@ -471,7 +471,7 @@ func TestEvsSegmentUploadEndsOnALocalReadFailure(t *testing.T) {
 			// the 17th of its 32 sealed chunks, past a megabyte already on its way
 			store.damage(t, blobChunkName(blob.name, 16))
 			segment := &EvsSealedSegment{Id: content.sha256(t), PaddedSize: byteCount, content: blob}
-			return hex.EncodeToString(segment.Id[:]), writer.repo.uploadSegment(context.Background(), segment, NewEvsPushId(), "")
+			return hex.EncodeToString(segment.Id[:]), writer.repo.uploadSegment(context.Background(), segment, NewEvsPushId(), "", false)
 		}},
 		{name: "a source short of its count", words: "short of its", upload: func(t *testing.T, writer *evsTestWriter, store *evsWriteWorkingSetStore) (string, error) {
 			content := newEvsWriteWorkingSetContent("short", byteCount-1000)

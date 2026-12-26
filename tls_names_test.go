@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/netip"
 	"slices"
 	"strconv"
@@ -25,6 +26,7 @@ type tlsNamesTestBackend struct {
 	ruleId    []byte
 	longest   time.Duration
 	noRule    bool
+	links     bool
 	plan      time.Duration
 	elsewhere bool
 	held      bool
@@ -91,7 +93,7 @@ func (self *tlsNamesTestBackend) looked() bool {
 func (self *tlsNamesTestBackend) rule(plan *tlsPublishPlan, now time.Time) ([]byte, time.Duration, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if self.noRule || plan.audienceText == TlsPublishAudienceLink {
+	if self.noRule || plan.audienceText == TlsPublishAudienceLink && !self.links {
 		return nil, 0, ErrAclRequestNoMatch
 	}
 	return self.ruleId, self.longest, nil
@@ -613,6 +615,93 @@ func TestTlsNamesBesideTheTerminals(t *testing.T) {
 	}
 	if _, err := world.names.stop(t.Context(), NewId().String()); !errors.Is(err, ErrTlsPublishAbsent) {
 		t.Fatal(err)
+	}
+}
+
+// A name for whoever has the link answers the link to the person, on this computer and over a link, once it is open. It
+// is not in the file. The person makes a new one without an approval; a name of another choice, and one that ended, has
+// none.
+func TestTlsNamesAnswerTheLinkToThePerson(t *testing.T) {
+	world := newTlsNamesTestWorld(t)
+	world.backend.links = true
+	world.gate.wrap = func(endpoint tlsPublishEndpoint) tlsPublishEndpoint {
+		return &tlsPublishLinkTestEndpoint{tlsPublishEndpoint: endpoint}
+	}
+	networkId := testNetworkId
+	core := &Sidecar{networkId: &networkId, leg: &sidecarConnectLeg{components: []SidecarComponent{&TlsComponent{publisher: world.publisher, given: world.names}}}}
+	again := func(key string) *HarnessNamesReply {
+		t.Helper()
+		params, err := json.Marshal(&TlsNameKeyParams{Key: key})
+		if err != nil {
+			t.Fatal(err)
+		}
+		reply, err := core.answerNames(t.Context(), &HarnessNamesCall{Method: TlsMethodNameLink, Params: params})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return reply
+	}
+	ask := world.ask()
+	ask.Audience = TlsPublishAudienceLink
+	published, err := world.names.publish(t.Context(), ask)
+	if err != nil || published.Name == nil || published.Name.Link != "" {
+		t.Fatalf("%+v, %v", published, err)
+	}
+	key := published.Name.Key
+	if reply := again(key); reply.Refusal != HarnessNamesRefusalAbsent {
+		t.Fatalf("a link before the yes: %+v", reply)
+	}
+	world.backend.approve()
+	open := world.until(t, TlsNameOpen)
+	if open.Link != open.Url+"/secret-1" || open.Audience != TlsPublishAudienceLink {
+		t.Fatalf("%+v", open)
+	}
+	asked := len(world.gate.authorized)
+	made := &TlsNamePublished{}
+	if reply := again(key); json.Unmarshal(reply.Answer, made) != nil || made.Name == nil || made.Name.Key != key || made.Name.Link != open.Url+"/secret-2" {
+		t.Fatalf("%+v", reply)
+	}
+	if world.names.shown(key).Link != made.Name.Link || len(world.gate.authorized) != asked {
+		t.Fatalf("%+v, %d asked", world.names.shown(key), len(world.gate.authorized))
+	}
+	// one that the terminal opened is known by its registration
+	if _, err := world.publisher.publish(t.Context(), &TlsPublishSettings{Host: "blog", Target: strconv.Itoa(world.port), Audience: TlsPublishAudienceLink}); err != nil {
+		t.Fatal(err)
+	}
+	if name, err := world.names.newLink("tls/443/blog"); err != nil || name.Name.Key != "tls/443/blog" || !strings.HasSuffix(name.Name.Link, "/secret-2") {
+		t.Fatalf("%+v, %v", name, err)
+	}
+	if _, err := world.publisher.publish(t.Context(), &TlsPublishSettings{Host: "team", Target: strconv.Itoa(world.port)}); err != nil {
+		t.Fatal(err)
+	}
+	if reply := again("tls/443/team"); reply.Refusal != HarnessNamesRefusalInvalid {
+		t.Fatalf("one for members: %+v", reply)
+	}
+	stopped, err := world.names.stop(t.Context(), key)
+	if err != nil || stopped.Name.Link != "" || again(key).Refusal != HarnessNamesRefusalAbsent {
+		t.Fatalf("%+v, %v", stopped, err)
+	}
+	world.names.stateLock.Lock()
+	defer world.names.stateLock.Unlock()
+	if kept, err := json.Marshal(world.names.rows); err != nil || strings.Contains(string(kept), "secret") {
+		t.Fatalf("the link is kept: %v", err)
+	}
+	reader, err := world.store.Open(tlsNamesFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	if kept, err := io.ReadAll(reader); err != nil || len(kept) == 0 || bytes.Contains(kept, []byte("secret")) {
+		t.Fatalf("the link is in the file: %v", err)
+	}
+}
+
+// The link is the person's to be given: no agent and no program is answered it.
+func TestTlsNameLinkIsThePersonsAlone(t *testing.T) {
+	for _, method := range []string{TlsMethodNameLink, TlsMethodNames, DaemonMethodTlsPublish} {
+		if rule, ruled := DaemonMethodRuleOf(method); !ruled || rule&methodPersonOnly == 0 {
+			t.Errorf("%s: %v", method, rule)
+		}
 	}
 }
 

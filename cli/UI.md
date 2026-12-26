@@ -124,7 +124,8 @@ while the bridge is on (§5.8).
 ```text
 ur tun [--network=<name>]               bring the tun up over the network's bridge, and show what it carries
 ur tun down                             end it, removing its routes
-ur tun ip [<ip>] [--network=<name>]     show this host's overlay address and the block, or claim <ip>, or auto
+ur tun ip [<ip>] [--network=<name>]     show this host's overlay address and the block, or claim <ip>, once, by the
+                                        person's own command. auto is refused until browsers are checked (§22.9)
 ```
 
 - The daemon needs CAP_NET_ADMIN or root: `sudo setcap cap_net_admin=ep "$(command -v ur)"` grants it to the ur the
@@ -237,6 +238,7 @@ ur approve login <code> [--network=<name>]      on another terminal of the perso
 ```text
 ur devices                          the member's devices that are in, this one first, then the ones that wait
 ur approve device <sidecar_id>      lets in a phone or a computer of the same member that waits
+ur devices refuse <sidecar_id>      takes one that waits, and that the person doesn't know, off the list
 ```
 
 - A device that was set up and that no device let in yet is listed as `waits to be let in, set up <time>`, under the
@@ -244,6 +246,10 @@ ur approve device <sidecar_id>      lets in a phone or a computer of the same me
   still, and a line on stderr says that these can't be. `ur approve` lists them too, below what already asks here.
 - `ur approve device` asks on /dev/tty, never through MCP. It prints the safety number, to be compared with the one the
   waiting device shows, the name it says it has, and what a yes gives: a device of the person's own like this one.
+- `ur devices refuse` asks on /dev/tty, never through MCP, and signs nothing: the device's sign-in ends, and the same
+  person can ask again. This device checks first that the network's log doesn't name the other, and the server checks the
+  same. A person refuses their own and the ones they invited, an Owner, Admin or IT admin any. A device that is in goes
+  by `ur devices revoke`.
 - The computer that waits shows its own number: `ur login` prints it once the daemon has read the network's log, and `ur
   status` under the network until a device lets it in, each with who can do that. `ur login` waits at most 15 s for it.
   `ur connect --token` prints it on a terminal; with its output elsewhere it goes on at once.
@@ -255,6 +261,10 @@ ur approve device <sidecar_id>      lets in a phone or a computer of the same me
 ```text
 ur admin members invite <email> [--role=<role>] [--expire-days=<days>] [--network=<name>] [--device]
                                     an Owner's or Admin's: makes the invite and prints its link, once
+ur admin members invites [--after=<after>] [--device]
+                                    the invites nobody accepted yet: to whom, as what, until when, by whom
+ur admin members uninvite <invite_id> [--network=<name>] [--device]
+                                    takes one back: its link lets nobody in from then on
 ur login --invite='<link>'          joins that team, and asks for this device to be let in
 ```
 
@@ -263,6 +273,9 @@ ur login --invite='<link>'          joins that team, and asks for this device to
   is refused.
 - The link's part after `#` is added on this device and goes to no server. The daemon seals what it needs to check the
   link before the link is shown. Where it couldn't, no link is shown and the person has to be invited again.
+- An invite is seen and taken back by whoever may invite somebody as its role. Its link is never shown again. Where the
+  person joined first, `uninvite` says that `ur admin members remove` takes them out. The computer that made the invite
+  also erases what it kept to check the link, and says on stderr where it couldn't.
 - The invited person signs in as the address the invite was sent to. The one command they allow names the invite and a
   hash of its bearer. The bearer itself goes in a header that the server logs nowhere, and nothing ur prints holds the
   link.
@@ -437,6 +450,10 @@ ur mail cancel <send_id> [--network=<net>]
                                     takes one of them back, asked on /dev/tty
 ur mail recipients rm <alias> <recipient> [--network=<net>]
                                     removes an approved recipient of a sending alias (§15.10)
+ur mail tls [--network=<net>]       the domains that mail goes to from this device although their mail server can't be
+                                    authenticated (§14.4), each with its end
+ur mail tls allow <domain> --until=<date> [--network=<net>]
+                                    allows one until then: asked on /dev/tty, then approved. The person's alone
 ur mail place [--network=<net>]     where this device's mail is on a Community network (§15.4)
 ur mail records [--check] [--network=<net>]
                                     the DNS records that the mail needs, a line for each value: name, type, state, value
@@ -1076,6 +1093,9 @@ ur mount add <dir> --repo=<repo_id> [--agent=<label>] --jj
   from the daemon's store (§52.2) and keeps only what isn't pushed. `ur logout` puts it back into the clone first. A linked
   worktree and a shallow or partial clone keep their own, and `ur mount add` says so. The store knows a clone by its folder:
   after moving one, `git fetch` in it once, or `ur mount add` it again.
+- `ur mount add` prints the repository's `ur://` address, which git clones from and pushes to, and the folder the daemon
+  keeps it in, which git on this computer can read but not push to. ur runs no http or ssh server for it yet, so it
+  prints no host key, and `git-credential-ur` gives git nothing.
 
 ## ur git-host (DESIGN-THIRD-PASS entry 6; CO-191)
 
@@ -1099,3 +1119,20 @@ ur git-host disallow <repository>
 - `add` on a host whose key changed is refused: the person removes the host first, after asking who runs it.
 - A host whose git port only the device's own connection reaches takes `--own-connection`, which says first that the host
   may then see this device's own internet address.
+
+## ur status: a network's storage (DESIGN.md 11.6, 11.7, 11.13)
+
+```text
+unmirrored: network <id>: ur keeps no full copy of a repo on another device yet, so the loss of its storage loses what
+            no device holds (<n> repos of records and settings)
+indexer:    <sidecar_id> (<scope> scope): services <names>
+path epoch: repo <id> ref <id>: path epoch <cur> -> <due>, due <time> (<class>): <state>
+versionless <network>: counted <time>, in each repo's main ref
+not open:   the storage on this computer: <why>
+```
+
+- The storage is counted when `ur status` asks, in the background, and the count stands for six hours. Until the first one
+  is made the line says so. The index's share, under the network's own line, comes from the same count.
+- The counted lines name a person's files, so an agent's shell gets none of them.
+- `path epoch:` appears only while a ref's names wait for new keys, and names the refs this computer has read.
+- `not open:` appears here and in `ur storage status`, only while this computer is to hold the storage and can't open it.

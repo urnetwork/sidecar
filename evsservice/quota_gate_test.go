@@ -80,7 +80,7 @@ func quotaGateKinds(networkId connect.Id) []struct {
 		{name: "a CUT and its staged record", push: &QuotaPush{NetworkId: networkId, Flags: flag(protocol.EvsPushFlag_EVS_PUSH_CUT), InlineRecordCount: 1}, passes: true},
 		{name: "a CLOSURE with its payload", push: &QuotaPush{NetworkId: networkId, Flags: flag(protocol.EvsPushFlag_EVS_PUSH_CLOSURE), NewSegmentCount: 2, InlineRecordCount: 1}, passes: true},
 		{name: "a DROP uploading nothing", push: &QuotaPush{NetworkId: networkId, Flags: flag(protocol.EvsPushFlag_EVS_PUSH_DROP), InlineRecordCount: 1}, passes: true},
-		{name: "a DROP needing an upload", push: &QuotaPush{NetworkId: networkId, Flags: flag(protocol.EvsPushFlag_EVS_PUSH_DROP), NewSegmentCount: 1}, passes: false},
+		{name: "a DROP needing an upload", push: &QuotaPush{NetworkId: networkId, Flags: flag(protocol.EvsPushFlag_EVS_PUSH_DROP), NewSegmentCount: 1}, passes: true},
 		{name: "a repo's deletion or restore", push: &QuotaPush{NetworkId: networkId, Lifecycle: true}, passes: true},
 		{name: "a config push", push: &QuotaPush{NetworkId: networkId, Authorization: true, InlineRecordCount: 3}, passes: true},
 	}
@@ -290,6 +290,88 @@ func TestQuotaGateChargesClosureUploadsAtTheLimit(t *testing.T) {
 	inline, err := fixture.gate.ChargeClosureRecords(fixture.ctx, networkId, eraser, 1024*1024, connect.NewId())
 	if err != nil || inline == nil {
 		t.Fatalf("records past the allowance: %+v %v", inline, err)
+	}
+}
+
+// A drop's own uploads at the limit, in a grace and while spent: they count on the network's day, 1 GiB as the plans set
+// it, whoever of its devices sends them; the next one past it is refused with when it goes on, the next 00:00 UTC, and
+// passes then. A retry of one upload counts once, and below the limit nothing is counted. What the upload was let in
+// for is a DROP push alone: an ordinary push that names it is refused as any is.
+func TestQuotaGateChargesADropsUploadsAtTheLimit(t *testing.T) {
+	const gib = int64(1024 * 1024 * 1024)
+	for _, state := range []string{"at the limit", "in a grace", "spent"} {
+		fixture := newQuotaGateFixture(t)
+		networkId := connect.NewId()
+		fixture.host.Quota.SetLimits(networkId, &sidecar.QuotaLimits{Tier: "pro", Limits: map[string]int64{"evs_drop_upload_bytes_per_day": gib}})
+		charge := func(byteCount int64, debitId connect.Id) *sidecar.QuotaRefusal {
+			t.Helper()
+			refusal, err := fixture.gate.ChargeDropUpload(fixture.ctx, networkId, byteCount, debitId)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return refusal
+		}
+		if refusal := charge(2*gib, connect.NewId()); refusal != nil {
+			t.Fatalf("below the limit: %+v", refusal)
+		}
+		var limit *sidecar.QuotaRefusal
+		switch state {
+		case "spent":
+			limit = fixture.spent(networkId)
+		case "in a grace":
+			limit = fixture.inGrace(networkId, sidecar.QuotaGraceKindChosen, nil)
+		default:
+			limit = fixture.atLimit(networkId)
+		}
+		retried := connect.NewId()
+		for range 3 {
+			if refusal := charge(gib-1, retried); refusal != nil {
+				t.Fatalf("%s: within the allowance: %+v", state, refusal)
+			}
+		}
+		if refusal := charge(1, connect.NewId()); refusal != nil {
+			t.Fatalf("%s: the allowance's last byte: %+v", state, refusal)
+		}
+		now := fixture.clock.Now()
+		dayEnd := sidecar.QuotaRateWindowUtcDay.End(sidecar.QuotaRateWindowUtcDay.Index(now))
+		want := sidecar.QuotaRefusal{LimitKey: "evs_drop_upload_bytes_per_day", Limit: gib, Used: gib, RetryAfterMs: sidecar.QuotaRetryAfterMs(now, dayEnd)}
+		if refusal := charge(1, connect.NewId()); refusal == nil || *refusal != want {
+			t.Fatalf("%s: past the allowance: %+v, want %+v", state, refusal, want)
+		}
+		if refusal := charge(-1, connect.NewId()); refusal == nil || *refusal != *limit {
+			t.Fatalf("%s: no size: %+v", state, refusal)
+		}
+
+		uploaded := &QuotaPush{NetworkId: networkId, NewSegmentCount: 1}
+		if refusal := fixture.gate.CheckPush(uploaded); refusal == nil || *refusal != *limit {
+			t.Fatalf("%s: an ordinary push naming a drop's upload: %+v", state, refusal)
+		}
+		uploaded.Flags = uint32(protocol.EvsPushFlag_EVS_PUSH_DROP)
+		if refusal := fixture.gate.CheckPush(uploaded); refusal != nil {
+			t.Fatalf("%s: the drop itself: %+v", state, refusal)
+		}
+		if refusal := fixture.gate.CheckUpload(networkId, false, false); refusal == nil {
+			t.Fatalf("%s: an upload with no mark passed", state)
+		}
+
+		fixture.clock.AdvanceTo(dayEnd)
+		if refusal := charge(gib, connect.NewId()); refusal != nil {
+			t.Fatalf("%s: the next day: %+v", state, refusal)
+		}
+	}
+}
+
+// Without a row in the plans' limits a full network's drops still upload one whole segment a day, never none.
+func TestQuotaGateADropsUploadsHaveALeastAllowance(t *testing.T) {
+	fixture := newQuotaGateFixture(t)
+	networkId := connect.NewId()
+	fixture.host.Quota.SetLimits(networkId, &sidecar.QuotaLimits{Tier: "free", Limits: map[string]int64{}})
+	fixture.atLimit(networkId)
+	if refusal, err := fixture.gate.ChargeDropUpload(fixture.ctx, networkId, evsSegmentMaxByteCount, connect.NewId()); err != nil || refusal != nil {
+		t.Fatalf("one whole segment: %+v, %v", refusal, err)
+	}
+	if refusal, err := fixture.gate.ChargeDropUpload(fixture.ctx, networkId, 1, connect.NewId()); err != nil || refusal == nil {
+		t.Fatalf("a byte more: %+v, %v", refusal, err)
 	}
 }
 

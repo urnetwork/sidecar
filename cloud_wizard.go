@@ -399,6 +399,9 @@ func (self *CloudWizard) prepareCreate(ctx context.Context, params *CloudCreateP
 		if err := self.checkEnclaveTier(ctx, plan.Kind, plan.Cloud, plan.MachineType); err != nil {
 			return nil, err
 		}
+		if err := self.checkEnclaveMail(plan.Kind, services); err != nil {
+			return nil, err
+		}
 		var stackId Id
 		if params.NewStackId != nil {
 			stackId = *params.NewStackId
@@ -429,6 +432,9 @@ func (self *CloudWizard) prepareCreate(ctx context.Context, params *CloudCreateP
 		// an enclave's provisioning is retried from the start, never resumed on another device (QD-1669)
 		if read.Record.CreatorSidecarId != selfId {
 			return nil, cloudRefusal(CloudCodeInvalid, "create resumes on the device that began it")
+		}
+		if err := self.checkEnclaveMail(read.Record.Kind, read.Record.Services); err != nil {
+			return nil, err
 		}
 		if read.Record.Resources == nil {
 			// the cloud's machine is still to be made; the record that a refused create left can be deleted

@@ -75,7 +75,7 @@ func newMailRemoteSidecarSender(client *MailClient, filing MailRemoteFiling) (Ma
 	}
 	pins := NewSmtpPinStore(store, settings, clock, client.log)
 	policy := NewSmtpTlsPolicy(NewSmtpDane(resolver.Anchors, clock, nil), NewSmtpMtaSts(resolver.Doh, env.SidecarApi.Transport(), store, settings, clock),
-		pins, NewSmtpTlsAllowanceStore(store, settings, clock), sidecar, resolver.Doh, nil, settings, clock)
+		pins, client.tlsAllowances(), sidecar, resolver.Doh, nil, settings, clock)
 	dkim := NewSmtpDkimKeys(sidecar.instance.secrets(client.networkId, SmtpDkimSecretsNamespace), env.SidecarApi, settings, clock, client.log)
 	dkim.SetDomainAnswers(&SmtpDkimDomainAnswers{Doh: resolver.Doh, Root: client.networkRow().Root})
 	sender, err := NewSmtpSender(&SmtpSenderArgs{

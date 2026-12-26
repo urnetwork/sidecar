@@ -319,6 +319,8 @@ type testForwarderWorld struct {
 	settings  *ForwarderSettings
 	heapInUse atomic.Int64
 	lapsed    atomic.Bool
+	// the private names' zones the Forwarder starts with, nil for none
+	nameZones *BridgeNameZones
 	stateLock sync.Mutex
 	// api's signed binding of each sidecar
 	bindings map[Id][]byte
@@ -352,6 +354,7 @@ func newTestForwarderWorld(t *testing.T) *testForwarderWorld {
 		keys:                  &testForwarderKeys{},
 		settings:              DefaultForwarderSettings(ForwarderHostDesktop),
 		bindings:              map[Id][]byte{},
+		nameZones:             &BridgeNameZones{Zones: []string{"net.ur.example"}},
 	}
 	self.sink = &testForwarderSink{events: self.events, decision: BridgeSinkDecision{State: BridgeSinkLegacy}}
 	self.forwardHeads = &testForwarderHeads{world: self}
@@ -526,7 +529,7 @@ func (self *testForwarderWorld) forwarderIn(ctx context.Context) *Forwarder {
 		Store:        store,
 		Keys:         self.keys,
 		Sink:         sink,
-		NameZones:    []string{"net.ur.example"},
+		NameZones:    self.nameZones,
 		HeapInUse:    self.heapInUse.Load,
 		Emit: func(event SidecarEvent) {
 			switch event.Kind {
@@ -564,7 +567,7 @@ func (self *testForwarderWorld) settle(forwarder *Forwarder) {
 		err := forwarder.onRun(func() {
 			hint, _ := forwarder.hint.Get()
 			now := forwarder.clock.Now()
-			idle = hint.seq == forwarder.hintSeen && !forwarder.followWanted && forwarder.followAt.After(now) &&
+			idle = hint.seq == forwarder.hintSeen && len(forwarder.nameZonesChanged) == 0 && !forwarder.followWanted && forwarder.followAt.After(now) &&
 				(!forwarder.compileWanted || forwarder.compileDueAt().After(now))
 		})
 		if err != nil {
@@ -913,6 +916,50 @@ func TestARestartCompilesWhatTheSinkTookPastItsState(t *testing.T) {
 	}
 	if events := world.events.list(); events[len(events)-1] != fmt.Sprintf("state %d of %d entries", opened, opened) {
 		t.Errorf("the sink's calls: %v", events)
+	}
+}
+
+// The private names' zones an app hands over reach the state in force by one compile at the same tip, and so does each
+// change of them; the same zones again, and none, change nothing. A restart with the zones it had compiles nothing, and
+// one whose zones came after its last compile compiles once (§12.9).
+func TestTheForwarderCompilesAgainForTheZonesItIsHanded(t *testing.T) {
+	world := newTestForwarderWorld(t)
+	world.nameZones = nil
+	var zones []string
+	world.sink.onState = func(state *bridge.BridgeState) error {
+		zones = slices.Clone(state.GetNameZones())
+		return nil
+	}
+	forwarder := world.forwarder()
+	if world.stateCount() != 1 || len(zones) != 0 || forwarder.NameZones() != nil {
+		t.Fatalf("before the hand-over: zones %v, %v", zones, world.events.list())
+	}
+	hand := func(names *BridgeNameZones, wantStateCount int, wantZones ...string) {
+		t.Helper()
+		forwarder.SetNameZones(names)
+		world.settle(forwarder)
+		if world.stateCount() != wantStateCount || !slices.Equal(zones, wantZones) {
+			t.Fatalf("after %+v: %d states, zones %v; want %d, %v", names, world.stateCount(), zones, wantStateCount, wantZones)
+		}
+	}
+	const label, alias = "a7q2m9x4k1.users.example", "team.users.example"
+	hand(&BridgeNameZones{Zones: []string{label}}, 2, label)
+	hand(&BridgeNameZones{Zones: []string{label}}, 2, label)
+	hand(nil, 2, label)
+	hand(&BridgeNameZones{Zones: []string{label, alias}}, 3, label, alias)
+	hand(&BridgeNameZones{Zones: []string{label, alias}, PublishedNames: []string{"laptop"}}, 4, label, alias)
+
+	world.nameZones = forwarder.NameZones()
+	forwarder.Close()
+	forwarder = world.forwarder()
+	if world.stateCount() != 4 {
+		t.Fatalf("a restart with the zones it had compiled again: %v", world.events.list())
+	}
+	forwarder.Close()
+	world.nameZones = &BridgeNameZones{Zones: []string{label}}
+	world.forwarder()
+	if world.stateCount() != 5 || !slices.Equal(zones, []string{label}) {
+		t.Fatalf("a restart whose zones came after its compile: %d states, zones %v", world.stateCount(), zones)
 	}
 }
 

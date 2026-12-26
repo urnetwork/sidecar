@@ -255,6 +255,7 @@ type SearchToolCounts struct {
 
 // A search call's status (§16.10's status).
 type SearchToolStatus struct {
+	// The search ended. It says nothing of a push made without an index, which a coverage row's Uncovered counts.
 	Complete   bool   `json:"complete"`
 	TooBroad   bool   `json:"too_broad,omitempty"`
 	NextCursor string `json:"next_cursor,omitempty"`
@@ -273,6 +274,8 @@ type SearchToolCoverage struct {
 	IndexedThrough uint64 `json:"indexed_through,omitempty"`
 	LatestFrom     string `json:"latest_from,omitempty"`
 	All            string `json:"all,omitempty"`
+	// Changes not yet searchable; nil where nobody counted them, which is every ref until the count is built.
+	Uncovered *int `json:"uncovered,omitempty"`
 	// searched, or an exclusion's reason.
 	State string `json:"state"`
 }
@@ -300,13 +303,13 @@ type SearchAgentsToolResult struct {
 }
 
 // A search's progress (§16.10's async row): partitions searched of the total, "search more"'s bytes, changes not yet
-// searchable, what it waits on, and its counts so far. Numbers and fixed words only.
+// searchable (nil: not counted), what it waits on, and its counts so far. Numbers and fixed words only.
 type SearchToolProgress struct {
 	Searched     int              `json:"searched"`
 	Total        int              `json:"total"`
 	FetchBytes   int64            `json:"fetch_bytes"`
 	FetchedBytes int64            `json:"fetched_bytes"`
-	Uncovered    int              `json:"uncovered"`
+	Uncovered    *int             `json:"uncovered,omitempty"`
 	Waiting      string           `json:"waiting,omitempty"`
 	Counts       SearchToolCounts `json:"counts"`
 }
@@ -322,7 +325,8 @@ type SearchToolRepoStatus struct {
 	AllCachedThrough    string `json:"all_cached_through,omitempty"`
 	AllCachedByteCount  int64  `json:"all_cached_bytes"`
 	AllMissingByteCount int64  `json:"all_missing_bytes"`
-	Uncovered           int    `json:"uncovered"`
+	// Changes not yet searchable; nil where nobody counted them.
+	Uncovered *int `json:"uncovered,omitempty"`
 }
 
 // One repo or ref left out of indexed search, with the reason.
@@ -795,11 +799,20 @@ func (self *SearchTools) withholdSignIn(hits []SearchHit, allowed func() bool) {
 	}
 }
 
+// The changes not yet searchable as the tools give them. A local search doesn't count them yet, so a 0 here says only
+// that nobody counted: it is left out, and no one reads it as "all is searchable".
+func searchToolUncoveredOf(count int) *int {
+	if count <= 0 {
+		return nil
+	}
+	return &count
+}
+
 // A progress as the tools give it.
 func searchToolProgressOf(progress *SearchProgress) *SearchToolProgress {
 	return &SearchToolProgress{
 		Searched: progress.Searched, Total: progress.Total, FetchBytes: progress.FetchBytes, FetchedBytes: progress.FetchedBytes,
-		Uncovered: progress.Uncovered, Waiting: progress.Waiting, Counts: searchToolCountsOf(progress),
+		Uncovered: searchToolUncoveredOf(progress.Uncovered), Waiting: progress.Waiting, Counts: searchToolCountsOf(progress),
 	}
 }
 
@@ -1042,7 +1055,8 @@ func (self *SearchTools) Status(args *SearchStatusToolArgs) (*SearchStatusToolRe
 		repo := &SearchToolRepoStatus{
 			IndexOn: status.IndexOn, FormatSupported: status.FormatSupported, Policy: status.Policy,
 			LatestFrom: searchToolTime(status.LatestFrom), AllCachedThrough: searchToolTime(status.AllCachedThrough),
-			AllCachedByteCount: status.AllCachedByteCount, AllMissingByteCount: status.AllMissingByteCount, Uncovered: status.Uncovered,
+			AllCachedByteCount: status.AllCachedByteCount, AllMissingByteCount: status.AllMissingByteCount,
+			Uncovered: searchToolUncoveredOf(status.Uncovered),
 		}
 		if repoId != nil {
 			repo.RepoId = repoId.String()

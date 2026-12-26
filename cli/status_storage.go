@@ -23,6 +23,9 @@ func printUrStatusStorage(ctx context.Context, cli *urCli) {
 		return
 	}
 	cli.printf("%s\n", urStatusStorageLine(reply.Storage))
+	for _, line := range urStorageNotOpenLines(reply.NotOpen) {
+		cli.printf("%s\n", line)
+	}
 }
 
 // The line for state.

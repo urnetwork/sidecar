@@ -315,6 +315,7 @@ func (self *tlsPublisher) refile(ctx context.Context, settings *TlsRefileSetting
 	if endpoint, ok := publish.endpoint.(*sidecarTlsPublishEndpoint); ok {
 		endpoint.refreshVisitorGrant()
 	}
+	self.relink(name)
 
 	// step 4
 	if off {

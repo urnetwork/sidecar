@@ -213,6 +213,14 @@ func TestEvsPathEpochStatus(t *testing.T) {
 		if err != nil || status.State != c.state || status.Class != c.class {
 			t.Errorf("%s: %+v %v", c.name, status, err)
 		}
+		// ur status names the ref for as long as something waits, by the ids alone
+		want := []string{}
+		if c.state != EvsPathEpochStateNone {
+			want = append(want, status.StatusLine("repo "+writer.world.repoId.String(), "ref "+writer.world.refId.String()))
+		}
+		if lines := writer.test.client.PathEpochStatusLines(ctx); !slices.Equal(lines, want) {
+			t.Errorf("%s: ur status's lines %q, want %q", c.name, lines, want)
+		}
 	}
 	status := &EvsPathEpochStatus{Current: 1, DueGeneration: 2, DueBy: time.Date(2026, time.November, 8, 9, 0, 0, 0, time.UTC), Class: EvsPathEpochClassBatched, State: EvsPathEpochStateOverdue}
 	if line := status.StatusLine("work", "main"); line != "work main: path epoch 1 -> 2, due 2026-11-08T09:00:00Z (batched): overdue" {

@@ -25,6 +25,12 @@ type SidecarHeadCheckStatus interface {
 	Unverified() [][]byte
 }
 
+// An installed state says here whether it checks the storage the network is on now, as a daemon's checks none that is
+// hosted. One without this checks whatever it is installed for.
+type sidecarHeadCheckRuns interface {
+	runsHeadCheck() bool
+}
+
 // The installed §6.4 state, under its own lock.
 type sidecarHeadCheckStatuses struct {
 	stateLock sync.Mutex
@@ -67,6 +73,10 @@ func (self *Sidecar) fillHeadCheckStatus(status *SidecarStatus) {
 	if headCheck == nil {
 		return
 	}
+	if runs, ok := headCheck.(sidecarHeadCheckRuns); ok && !runs.runsHeadCheck() {
+		return
+	}
+	status.Witnesses = true
 	status.WitnessedAt = headCheck.WitnessedAt()
 	for _, pin := range headCheck.Unverified() {
 		status.Unverified = append(status.Unverified, bytes.Clone(pin))

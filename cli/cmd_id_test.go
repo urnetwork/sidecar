@@ -32,6 +32,9 @@ type testUrMailClient struct {
 	// what the person had replaced, each with a repo's id. It ends enableErr, or answers overErrs, one each
 	overs    []sidecar.Id
 	overErrs []error
+	// how often this device was chosen to receive, and what that answers, which ends enableErr where it is nil
+	chosen    int
+	chosenErr error
 	// an approval every create and remove waits on, while set
 	pending *sidecar.Id
 	// that approval is given, and this many calls more don't see it yet
@@ -51,6 +54,23 @@ func (self *testUrMailClient) Enable(ctx context.Context) (*sidecar.MailEnabled,
 	self.enables += 1
 	self.nextStatuses = self.enabledStatuses
 	return &sidecar.MailEnabled{EnabledTime: time.Date(2026, time.November, 14, 9, 0, 0, 0, time.UTC)}, nil
+}
+
+func (self *testUrMailClient) ChooseReceiverHere(ctx context.Context, origin sidecar.SidecarActOrigin) (*sidecar.MailEnabled, error) {
+	if origin != sidecar.SidecarActConfirmed {
+		return nil, sidecar.ErrMailReceiverChoice
+	}
+	err := func() error {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.chosen += 1
+		self.enableErr = self.chosenErr
+		return self.chosenErr
+	}()
+	if err != nil {
+		return nil, err
+	}
+	return self.Enable(ctx)
 }
 
 func (self *testUrMailClient) EnableOver(ctx context.Context, repoId sidecar.Id, origin sidecar.SidecarActOrigin) (*sidecar.MailEnabled, error) {

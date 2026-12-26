@@ -7,6 +7,7 @@
 //	tls.name_choices  what a port can be given
 //	tls.name_publish  files the request; the approval is the gate's, whoever asks
 //	tls.name_stop     ends a name, or takes its request back
+//	tls.name_link     makes the link of a name anew, for whoever has it; the one before ends
 //	tls.name_forget   takes an ended name off the list
 //
 // None of them is an agent's or a program's to call. Over a link a person's device may also call the three methods for
@@ -62,6 +63,9 @@ func daemonTlsNamesMethods() []*DaemonMethod {
 		}),
 		daemonTlsNamesMethod(TlsMethodNameStop, func(ctx context.Context, names *tlsNames, params *TlsNameKeyParams) (any, error) {
 			return names.stop(ctx, params.Key)
+		}),
+		daemonTlsNamesMethod(TlsMethodNameLink, func(ctx context.Context, names *tlsNames, params *TlsNameKeyParams) (any, error) {
+			return names.newLink(params.Key)
 		}),
 		daemonTlsNamesMethod(TlsMethodNameForget, func(ctx context.Context, names *tlsNames, params *TlsNameKeyParams) (any, error) {
 			return names.forget(params.Key)
@@ -132,7 +136,7 @@ func harnessNamesRefusal(err error) string {
 		return HarnessNamesRefusalAbsent
 	case errors.Is(err, ErrTlsRefileRefused):
 		return HarnessNamesRefusalRefused
-	case errors.Is(err, ErrTlsPublishInvalid), errors.Is(err, ErrTlsSignInRulesInvalid), errors.Is(err, errDaemonSocketParams):
+	case errors.Is(err, ErrTlsPublishInvalid), errors.Is(err, ErrTlsPublishNoLink), errors.Is(err, ErrTlsSignInRulesInvalid), errors.Is(err, errDaemonSocketParams):
 		return HarnessNamesRefusalInvalid
 	}
 	return HarnessNamesRefusalUnavailable

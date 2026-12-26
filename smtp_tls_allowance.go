@@ -4,16 +4,16 @@
 // domains this device's user allowed mail to go to through an MX that cannot be authenticated, each
 // until it ends. An allowance is the effect of one mail_tls_unauthenticated action that passed
 // Sidecar.Authorize (I-8), kept with the effect key it was made under and its approval's id, so the
-// gate's Lookup finds it after a restart. Nothing else writes one: a phone's message brings its own
-// approval on its signed outbox entry, which a prover host honors for that message and never copies
-// here.
+// gate's Lookup finds it after a restart. Nothing else writes one: a message another device wrote, a
+// phone's say, brings that device's allowances on its signed outbox entry, which a prover host honors
+// for that message and never copies here. MailClient makes and asks them (mail_tls_allow.go).
 //
 // One allowance a domain: a later one replaces it, whichever way its end moves, since the later
 // consent is the user's newer word. An allowance that has ended is no allowance and leaves at the next
 // write. Past SmtpSenderSettings.TlsAllowanceMaxCount domains a new domain's allowance is refused
 // rather than another's dropped, so consent a person gave never leaves but by its own end.
 //
-// Layout: one sealed file, tls-allowances, in the sender's directory of the store (§5.9's
+// Layout: one sealed file, tls-allowances, in the mail client's directory of the store (§5.9's
 // <component>/), as JSON rewritten whole by Commit, so a kill leaves the old allowances or the new
 // ones. Domains are names this device mails, so they live inside the sealed file and never in a file's
 // name. A file that fails to open or parse is ErrSidecarStoreFailed, which holds a TL4 send rather
@@ -43,7 +43,7 @@ import (
 
 // Format values of the sealed file.
 const (
-	// The file's name in the sender's directory.
+	// The file's name in the mail client's directory.
 	smtpTlsAllowanceFileName = "tls-allowances"
 	// Its format version.
 	smtpTlsAllowanceFileVersion = 1
@@ -193,7 +193,7 @@ type SmtpTlsAllowanceStore struct {
 	domainAllowances map[string]*SmtpTlsAllowance
 }
 
-// The allowances in store, the sender's directory, under settings, which must have passed validate,
+// The allowances in store, the mail client's directory, under settings, which must have passed validate,
 // on clock (nil is real time).
 func NewSmtpTlsAllowanceStore(store SidecarStore, settings *SmtpSenderSettings, clock Clock) *SmtpTlsAllowanceStore {
 	return &SmtpTlsAllowanceStore{

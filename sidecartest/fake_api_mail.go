@@ -32,6 +32,16 @@ func (self *FakeApi) handleMailEnable(writer http.ResponseWriter, request *http.
 	fakeApiWriteJson(writer, http.StatusOK, map[string]any{"enabled_time": enabledTime})
 }
 
+// The network has mail on, as another device of it turned it on.
+func (self *FakeApi) SetMailEnabled(networkId sidecar.Id) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.mailEnabledTimes == nil {
+		self.mailEnabledTimes = map[sidecar.Id]int64{}
+	}
+	self.mailEnabledTimes[networkId] = self.clock.Now().UnixMilli()
+}
+
 // GET /mail/status: whether the token's network has mail on, with nothing full, spent or strict.
 func (self *FakeApi) handleMailStatus(writer http.ResponseWriter, request *http.Request) {
 	client, _ := self.requireClient(writer, request)

@@ -166,6 +166,35 @@ type DaemonStorageReply struct {
 	Refusal *DaemonStorageRefusal `json:"refusal,omitempty"`
 	// storage.status alone: this device is an Owner's (Sidecar.StorageOwnerDevice; QD-1877). It grants nothing.
 	OwnerDevice bool `json:"owner_device,omitempty"`
+	// storage.status alone: why the store this device is to hold isn't open (Sidecar.StorageOpenError), one of the
+	// DaemonStorageNotOpen codes; "" while it is open and on a device that is to hold none.
+	NotOpen string `json:"not_open,omitempty"`
+}
+
+// Why a device's own store isn't open.
+const (
+	DaemonStorageNotOpenUnsupported = "unsupported"
+	DaemonStorageNotOpenHeld        = "held"
+	DaemonStorageNotOpenDiskFull    = "disk_full"
+	DaemonStorageNotOpenUnreachable = "unreachable"
+	DaemonStorageNotOpenFailed      = "failed"
+)
+
+// StorageOpenError's answer as storage.status carries it: a code, since the error can name a path of this computer.
+func daemonStorageNotOpen(err error) string {
+	switch {
+	case err == nil:
+		return ""
+	case errors.Is(err, ErrStorageUnsupported):
+		return DaemonStorageNotOpenUnsupported
+	case errors.Is(err, ErrStorageHeld):
+		return DaemonStorageNotOpenHeld
+	case errors.Is(err, ErrStorageDiskFull):
+		return DaemonStorageNotOpenDiskFull
+	case errors.Is(err, ErrStorageStoreUnreachable):
+		return DaemonStorageNotOpenUnreachable
+	}
+	return DaemonStorageNotOpenFailed
 }
 
 // Params that are not a storage method's, as a choice the acts do not take is (storage_acts.go). The text names nothing
@@ -209,6 +238,7 @@ func DaemonStorageMethods(daemon *Daemon) []*DaemonMethod {
 				}
 				return &DaemonStorageReply{
 					Storage: NewDaemonStorageState(call.Sidecar.StorageStatus()), OwnerDevice: call.Sidecar.StorageOwnerDevice(),
+					NotOpen: daemonStorageNotOpen(call.Sidecar.StorageOpenError()),
 				}, nil
 			},
 		},

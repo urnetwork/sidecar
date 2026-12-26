@@ -76,7 +76,7 @@ func runUrStorage(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		if reply.Refusal != nil {
 			return urStorageRefusalError(reply.Refusal)
 		}
-		for _, line := range slices.Concat(urStorageStatusLines(reply.Storage), urStorageStatusMoveLines(ctx, cli, network)) {
+		for _, line := range slices.Concat(urStorageStatusLines(reply.Storage), urStorageNotOpenLines(reply.NotOpen), urStorageStatusMoveLines(ctx, cli, network)) {
 			cli.printf("%s\n", line)
 		}
 		return nil
@@ -286,6 +286,26 @@ func urStorageMovingText(state *sidecar.DaemonStorageState) string {
 		return "Your storage is moving. The last upload is being finished."
 	}
 	return "Your storage is moving. Try again in a moment."
+}
+
+// Why this computer's own store isn't open (DaemonStorageReply.NotOpen), one line, none while it is.
+func urStorageNotOpenLines(code string) []string {
+	why := ""
+	switch code {
+	case "":
+		return nil
+	case sidecar.DaemonStorageNotOpenUnsupported:
+		why = "this system can't keep one"
+	case sidecar.DaemonStorageNotOpenHeld:
+		why = "another program on this computer has it open. Close that program, then restart ur"
+	case sidecar.DaemonStorageNotOpenDiskFull:
+		why = "the disk is full. Free some space, then restart ur"
+	case sidecar.DaemonStorageNotOpenUnreachable:
+		why = "the program that holds it stopped. Start that program again, or restart ur"
+	default:
+		why = "opening it failed. ur doctor checks this computer, and the daemon's log has the reason"
+	}
+	return []string{"not open:   the storage on this computer: " + why}
 }
 
 // The mode, or that it isn't known: api hasn't told the plan yet.

@@ -156,6 +156,9 @@ type ComputeEngineDeps struct {
 	testAbuseHoldStore computeAbuseHoldStore
 	// A test's web search seams (search_admit.go).
 	testSearch *computeSearchTestDeps
+	// Whether a test's engine starts without answering the sellers' questions (sales_answer.go), which writes to the
+	// test's Redis and reads its worlds.
+	testNoSales bool
 	// A test's direct authorization seams (broker_authorize.go).
 	testDirect *computeDirectTestDeps
 	// A test's direct settlement seams (broker_direct_settle.go).
@@ -201,6 +204,8 @@ type ComputeEngine struct {
 	// the evidence tunnel (tunnel.go) and the collateral cache (collateral.go)
 	tunnel     *computeTunnel
 	collateral *computeCollateralCache
+	// whether a network's credit can be spent, for the programs that sell it (sales_answer.go)
+	sales *computeSalesAnswering
 
 	// requests in flight, hijacked tunnels and streams among them
 	inFlightCount *sidecar.MonitorValue[int]
@@ -310,6 +315,9 @@ func NewComputeEngine(ctx context.Context, host *sidecar.ServiceHost, settings *
 	self.startChutesBalance()
 	self.startEnclaveBalanceStops()
 	self.startEnclaveUpkeep()
+	if !deps.testNoSales {
+		self.startSales()
+	}
 	return self, nil
 }
 
