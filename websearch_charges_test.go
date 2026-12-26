@@ -56,15 +56,18 @@ func (self *testWebSearchCharges) Charges(ctx context.Context, cursor string) (*
 	return page, nil
 }
 
-// A record holding searches; it notes the span each read asked.
+// A record holding searches, its devices' newest entries at written; it notes the span each read asked.
 type testWebSearchChargeRecords struct {
 	searches *WebSearchRecordedSearches
+	written  func() map[Id]time.Time
 	asked    [][2]time.Time
 }
 
 func (self *testWebSearchChargeRecords) Searches(ctx context.Context, since time.Time, until time.Time) (*WebSearchRecordedSearches, error) {
 	self.asked = append(self.asked, [2]time.Time{since, until})
-	return self.searches, nil
+	searches := *self.searches
+	searches.Written = self.written()
+	return &searches, nil
 }
 
 // api's dispute route: one dispute per request id, whoever raises it, or an error for each.
@@ -92,33 +95,42 @@ func (self *testWebSearchDisputeRoute) Dispute(ctx context.Context, dispute *Web
 	return nil
 }
 
-// The check's world: a member, an agent, a clock, and the fakes.
+// The check's world: a member, an agent on a device that writes to the record all the time, a clock, and the fakes.
 type testWebSearchChargeWorld struct {
-	t        *testing.T
-	clock    *recordTestClock
-	memberId Id
-	agentId  Id
-	charges  *testWebSearchCharges
-	records  *testWebSearchChargeRecords
-	route    *testWebSearchDisputeRoute
+	t         *testing.T
+	settings  *WebSearchSettings
+	clock     *recordTestClock
+	memberId  Id
+	agentId   Id
+	sidecarId Id
+	charges   *testWebSearchCharges
+	records   *testWebSearchChargeRecords
+	route     *testWebSearchDisputeRoute
 }
 
 func newTestWebSearchChargeWorld(t *testing.T) *testWebSearchChargeWorld {
-	return &testWebSearchChargeWorld{
-		t:        t,
-		clock:    newRecordTestClock(),
-		memberId: NewId(),
-		agentId:  NewId(),
-		charges:  &testWebSearchCharges{},
-		records:  &testWebSearchChargeRecords{searches: &WebSearchRecordedSearches{}},
-		route:    &testWebSearchDisputeRoute{},
+	world := &testWebSearchChargeWorld{
+		t:         t,
+		settings:  DefaultWebSearchSettings(),
+		clock:     newRecordTestClock(),
+		memberId:  NewId(),
+		agentId:   NewId(),
+		sidecarId: NewId(),
+		charges:   &testWebSearchCharges{},
+		route:     &testWebSearchDisputeRoute{},
 	}
+	// the worlds' charges are minutes old; TestWebSearchChargeAwaitsItsDevice holds the default
+	world.settings.ChargeCheckRecordWait = time.Minute
+	world.records = &testWebSearchChargeRecords{searches: &WebSearchRecordedSearches{},
+		written: func() map[Id]time.Time { return map[Id]time.Time{world.sidecarId: world.clock.Now()} }}
+	return world
 }
 
 // A check over the world's fakes, its route route.
 func (self *testWebSearchChargeWorld) check(route WebSearchChargeDisputes) *WebSearchChargeCheck {
 	self.t.Helper()
 	check, err := NewWebSearchChargeCheck(&WebSearchChargeCheckArgs{
+		Settings: self.settings,
 		MemberId: func() (Id, error) { return self.memberId, nil },
 		Charges:  self.charges,
 		Records:  self.records,
@@ -135,7 +147,7 @@ func (self *testWebSearchChargeWorld) check(route WebSearchChargeDisputes) *WebS
 func (self *testWebSearchChargeWorld) charge(requestId Id, ago time.Duration) *ComputeChargeRow {
 	minute := self.clock.Now().Add(-ago).UTC().Truncate(time.Minute)
 	memberId, agentId := self.memberId, self.agentId
-	return &ComputeChargeRow{ChargeId: NewId(), Kind: ComputeChargeKindWebSearch, SubjectRef: requestId, SidecarId: NewId(),
+	return &ComputeChargeRow{ChargeId: NewId(), Kind: ComputeChargeKindWebSearch, SubjectRef: requestId, SidecarId: self.sidecarId,
 		AgentId: &agentId, MemberId: &memberId, AmountNanoUsd: 12_000_000, StartTime: minute, EndTime: minute,
 		SettleTime: minute.Add(30 * time.Minute)}
 }
@@ -357,6 +369,56 @@ func TestWebSearchChargeCheckTwoDevicesOneDispute(t *testing.T) {
 	if len(world.route.raised) != 2 || len(world.route.disputes) != 1 {
 		t.Fatalf("raised %d, disputes %d", len(world.route.raised), len(world.route.disputes))
 	}
+}
+
+// A device that searched and went offline before its record left is not disputed: its charge waits, unverified, until the
+// device writes again, whatever other devices write, and is disputed after two days of silence.
+func TestWebSearchChargeAwaitsItsDevice(t *testing.T) {
+	newWorld := func() (*testWebSearchChargeWorld, *ComputeChargeRow, map[Id]time.Time, *WebSearchChargeCheck) {
+		world := newTestWebSearchChargeWorld(t)
+		world.settings = DefaultWebSearchSettings()
+		charge := world.charge(NewId(), time.Minute)
+		world.charges.charges = []*ComputeChargeRow{charge}
+		written := map[Id]time.Time{world.sidecarId: charge.StartTime.Add(20 * time.Second)}
+		world.records.written = func() map[Id]time.Time {
+			// another device of the member's is never off
+			written[world.memberId] = world.clock.Now()
+			return written
+		}
+		return world, charge, written, world.check(world.route)
+	}
+	checks := func(world *testWebSearchChargeWorld, check *WebSearchChargeCheck, at time.Time, disputed int, unverified int, what string) {
+		t.Helper()
+		world.clock.advance(at.Sub(world.clock.Now()))
+		result, err := check.Check(t.Context())
+		if err != nil || len(result.Disputed) != disputed || result.Unverified != unverified || result.Failed != 0 {
+			t.Fatalf("%s: %+v %v", what, result, err)
+		}
+	}
+
+	t.Run("silent", func(t *testing.T) {
+		world, charge, _, check := newWorld()
+		checks(world, check, charge.StartTime.Add(time.Hour), 0, 1, "an hour after")
+		checks(world, check, charge.StartTime.Add(48*time.Hour-time.Minute), 0, 1, "just before two days")
+		checks(world, check, charge.StartTime.Add(48*time.Hour), 1, 0, "after two days")
+		checks(world, check, charge.StartTime.Add(49*time.Hour), 0, 0, "disputed already")
+	})
+	t.Run("its record comes", func(t *testing.T) {
+		world, charge, written, check := newWorld()
+		checks(world, check, charge.StartTime.Add(time.Hour), 0, 1, "an hour after")
+		world.records.searches = &WebSearchRecordedSearches{Authorizations: []*WebSearchRecordedAuthorization{{
+			AgentId: world.agentId, MinuteS: charge.StartTime.Unix(), RequestId: hex.EncodeToString(charge.SubjectRef[:]), Attempt: 1}}}
+		written[world.sidecarId] = charge.StartTime.Add(30 * time.Hour)
+		checks(world, check, charge.StartTime.Add(30*time.Hour), 0, 0, "the search is in the record")
+		checks(world, check, charge.StartTime.Add(60*time.Hour), 0, 0, "and stays there")
+	})
+	t.Run("it did not search", func(t *testing.T) {
+		world, charge, written, check := newWorld()
+		written[world.sidecarId] = charge.StartTime.Add(10*time.Minute - time.Second)
+		checks(world, check, charge.StartTime.Add(time.Hour), 0, 1, "its entry may still follow")
+		written[world.sidecarId] = charge.StartTime.Add(10 * time.Minute)
+		checks(world, check, charge.StartTime.Add(2*time.Hour), 1, 0, "the device wrote on without a search")
+	})
 }
 
 // Nothing older than the reach is read: a charge past 72 hours is no part of the check, and the record is asked for the

@@ -25,8 +25,10 @@
 //	          make one dispute; the dispute holds the charge, refunded at URnetwork's cost if the record bears it out
 //	          (BAL's). One the broker did not take, past the network's day of disputes among them, is counted as failed
 //	          and raised again at the next check
-//	too soon  on a Sidecar, no minute is judged while the record was not read to every device's end, nor within
-//	          ChargeCheckInterval of now, as a search's entry may still be on its way; a later check judges it
+//	too soon  a surplus is left for a later check, counted as unverified, until the record holds something the device
+//	          the charge names wrote ChargeCheckRecordWait after it, since that device may have searched and gone
+//	          offline before its record left; a device silent for ChargeCheckSilentWait is judged without. On a Sidecar
+//	          no minute is judged while the record was not read to every device's end
 //
 // The check reads ids, minutes and counts, never a query or a result. On a Sidecar it runs every ChargeCheckInterval
 // while the newest verified policy offers search (G-SRCH-parallel), on a member's own device (an untagged one, or an
@@ -92,6 +94,8 @@ type WebSearchUnreadSpan struct {
 type WebSearchRecordedSearches struct {
 	Authorizations []*WebSearchRecordedAuthorization
 	Unread         []*WebSearchUnreadSpan
+	// The time of the newest entry each device has in the records, by its sidecar id: what it wrote before is there.
+	Written map[Id]time.Time
 }
 
 // The searches the member's records hold whose entries fall from since to until (see the file header's records row).
@@ -137,7 +141,8 @@ type WebSearchChargeCheckResult struct {
 	ChargesRead int
 	// The surplus charges raised this check.
 	Disputed []*ComputeChargeRow
-	// Surplus charges in minutes the record could not be read for, left undisputed.
+	// Surplus charges in minutes the record could not be read for, or whose device it may not hold whole yet, left
+	// undisputed.
 	Unverified int
 	// Surplus charges whose dispute was not raised, asked again next check.
 	Failed int
@@ -269,6 +274,13 @@ func (self *WebSearchChargeCheck) unread(searches *WebSearchRecordedSearches, ke
 	return false
 }
 
+// Whether the records may still lack the search behind charge: the device it names has written nothing to them since the
+// search would have ended, and has not been silent for so long that the charge is judged without.
+func (self *WebSearchChargeCheck) awaitsDevice(searches *WebSearchRecordedSearches, charge *ComputeChargeRow, now time.Time) bool {
+	return searches.Written[charge.SidecarId].Before(charge.StartTime.Add(self.settings.ChargeCheckRecordWait)) &&
+		now.Before(charge.StartTime.Add(self.settings.ChargeCheckSilentWait))
+}
+
 // One check now (see the file header).
 func (self *WebSearchChargeCheck) Check(ctx context.Context) (*WebSearchChargeCheckResult, error) {
 	memberId, err := self.memberId()
@@ -341,6 +353,10 @@ func (self *WebSearchChargeCheck) Check(ctx context.Context) (*WebSearchChargeCh
 		})
 		for _, charge := range ordered[:surplus] {
 			if self.raised(charge.ChargeId, now) {
+				continue
+			}
+			if self.awaitsDevice(searches, charge, now) {
+				result.Unverified += 1
 				continue
 			}
 			err := self.disputes.Dispute(ctx, &WebSearchChargeDispute{Charge: charge, Recorded: len(recorded), Charged: len(charges)})
@@ -654,8 +670,7 @@ func (self *webSearchSidecarChargeRecords) Searches(ctx context.Context, since t
 		// the record not read to its end: no minute of the span can be told
 		searches.Unread = append(searches.Unread, &WebSearchUnreadSpan{FromS: since.Unix(), ToS: until.Unix()})
 	}
-	// a search still running has its charge before its entry, and an entry takes a while from another device
-	searches.Unread = append(searches.Unread, &WebSearchUnreadSpan{FromS: until.Add(-self.settings.ChargeCheckInterval).Unix(), ToS: until.Unix()})
+	searches.Written = record.Reader().NewestEntryTimes(readLogId)
 	webSearchHarnessAuthorizations(searches, harnessCalls, self.settings.ChargeCheckRunMaxCount, func(runId Id) (map[string]*WebSearchStub, error) {
 		view, err := reader.Open(ctx, logId, runId)
 		if err != nil {
