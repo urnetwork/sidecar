@@ -182,6 +182,33 @@ func TestEvsMirrorStatusLinesNameWhatIsAndIsNotMirrored(t *testing.T) {
 	}
 }
 
+// Where no program keeps a mirror the lines say so once and call no repo covered, though a designation names the service.
+// With nothing reading the signs, no line says that none is held.
+func TestEvsMirrorStatusLinesClaimNoCopyWhereNoneIsKept(t *testing.T) {
+	test := newEvsMirrorTestNet(t)
+	lines, err := EvsMirrorStatusLines(t.Context(), &EvsMirrorStatusArgs{
+		State: test.net.log.State(), SidecarId: test.net.owner.sidecarId, Services: test.services, NoMirrors: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := strings.Join(lines, "\n")
+	for _, want := range []string{
+		"unmirrored: network " + test.net.log.State().NetworkId().String() + ": ur keeps no full copy of a repo on another device yet",
+		"indexer:    " + test.net.owner.sidecarId.String() + " (network scope): services mirror, search",
+		"indexer:    " + test.laptopA.sidecarId.String() + " (member scope): services mirror, search",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("no line %q in:\n%s", want, text)
+		}
+	}
+	for _, untrue := range []string{"coverage:", "designated to mirror it", "sign"} {
+		if strings.Contains(text, untrue) {
+			t.Errorf("the lines say %q:\n%s", untrue, text)
+		}
+	}
+}
+
 func TestEvsMirrorKeepsTheConfigAndRecordClassKinds(t *testing.T) {
 	for kind, kept := range map[protocol.RepoKind]bool{
 		protocol.RepoKind_REPO_KIND_GENERAL:     false,

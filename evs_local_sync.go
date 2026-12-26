@@ -1047,6 +1047,24 @@ func (self *EvsMounts) WakeRuleWaits() error {
 	return errors.Join(errs...)
 }
 
+// Wakes the mounts' refs that wait on a rule set or a source, now and each time config's log moves on, so a ref that
+// waited for a rule set applies without a restart. Returns once the log's client or the mounts have closed.
+func (self *EvsMounts) FollowRuleWaits(config *ConfigClient) {
+	for {
+		_, moved := config.position.Get()
+		if err := self.WakeRuleWaits(); err != nil && self.workerCtx.Err() == nil {
+			self.client.log.Infof("[evs]a mount's waiting refs could not be read, and are tried again as the config moves: %s", err)
+		}
+		select {
+		case <-moved:
+		case <-config.ctx.Done():
+			return
+		case <-self.workerCtx.Done():
+			return
+		}
+	}
+}
+
 // A held commit's parents, read back from the bare repository.
 func (self *evsGitReplayRun) parents(ctx context.Context, oid EvsGitOid) ([]EvsGitOid, error) {
 	kind, object, err := self.store.ReadGitObject(ctx, oid)

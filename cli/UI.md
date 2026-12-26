@@ -122,7 +122,8 @@ while the bridge is on (§5.8).
 ```text
 ur tun [--network=<name>]               bring the tun up over the network's bridge, and show what it carries
 ur tun down                             end it, removing its routes
-ur tun ip [<ip>] [--network=<name>]     show this host's overlay address and the block, or claim <ip>, or auto
+ur tun ip [<ip>] [--network=<name>]     show this host's overlay address and the block, or claim <ip>, once, by the
+                                        person's own command. auto is refused until browsers are checked (§22.9)
 ```
 
 - The daemon needs CAP_NET_ADMIN or root: `sudo setcap cap_net_admin=ep "$(command -v ur)"` grants it to the ur the
@@ -265,6 +266,26 @@ ur keychain recovery-rotate     makes them later, or replaces them
   leaves the login standing, and the command that makes them is named.
 - While no code of the person's counts, `ur status` says so under the network, with the command. `ur connect --token` says
   the same on a terminal and asks nothing.
+
+## ur storage offline (D-UI-7)
+
+- `ur storage offline <repo> on` keeps the files of a repository that were opened on this device, and those opened from then
+  on, whatever the cache's cap, so they open while the store's holder is away. It fetches nothing, and the answer says so.
+  `off` lets the cache take them again. `ur storage status` names each repository kept so.
+- Refused on the store's holder, which has everything already, and on a hosted network.
+
+## ur storage conflicts (§11.11's queue row; T45)
+
+- A file changed on this device while the storage's device was away, and changed there too, keeps both versions until the
+  person chooses. `ur storage status` counts them; `ur storage conflicts` lists each with when it changed here, and when and by
+  which device there. Where the other version can't be read now, its line says so.
+- `ur storage conflicts save <id> <dir>` saves both as files in a folder, never over a file that is there. Nothing changes in
+  the network.
+- `ur storage conflicts take <id> mine | theirs | both` shows both versions and asks y/N on the terminal, saying what is given
+  up: mine keeps theirs among the old versions, unless the file keeps none; theirs deletes the only copy of this device's; both
+  writes this device's beside the other as "name (copy)". If the file changed again meanwhile nothing is done, and it says to
+  look again.
+- Only the person gets these: an agent's shell is refused all three.
 
 ## ur storage restore (§11.13; owner decision 1271)
 
@@ -930,6 +951,9 @@ ur mount add <dir> --repo=<repo_id> [--agent=<label>] --jj
   from the daemon's store (§52.2) and keeps only what isn't pushed. `ur logout` puts it back into the clone first. A linked
   worktree and a shallow or partial clone keep their own, and `ur mount add` says so. The store knows a clone by its folder:
   after moving one, `git fetch` in it once, or `ur mount add` it again.
+- `ur mount add` prints the repository's `ur://` address, which git clones from and pushes to, and the folder the daemon
+  keeps it in, which git on this computer can read but not push to. ur runs no http or ssh server for it yet, so it
+  prints no host key, and `git-credential-ur` gives git nothing.
 
 ## ur git-host (DESIGN-THIRD-PASS entry 6; CO-191)
 
@@ -953,3 +977,20 @@ ur git-host disallow <repository>
 - `add` on a host whose key changed is refused: the person removes the host first, after asking who runs it.
 - A host whose git port only the device's own connection reaches takes `--own-connection`, which says first that the host
   may then see this device's own internet address.
+
+## ur status: a network's storage (DESIGN.md 11.6, 11.7, 11.13)
+
+```text
+unmirrored: network <id>: ur keeps no full copy of a repo on another device yet, so the loss of its storage loses what
+            no device holds (<n> repos of records and settings)
+indexer:    <sidecar_id> (<scope> scope): services <names>
+path epoch: repo <id> ref <id>: path epoch <cur> -> <due>, due <time> (<class>): <state>
+versionless <network>: counted <time>, in each repo's main ref
+not open:   the storage on this computer: <why>
+```
+
+- The storage is counted when `ur status` asks, in the background, and the count stands for six hours. Until the first one
+  is made the line says so. The index's share, under the network's own line, comes from the same count.
+- The counted lines name a person's files, so an agent's shell gets none of them.
+- `path epoch:` appears only while a ref's names wait for new keys, and names the refs this computer has read.
+- `not open:` appears here and in `ur storage status`, only while this computer is to hold the storage and can't open it.

@@ -26,6 +26,9 @@ import (
 	"strings"
 
 	"google.golang.org/protobuf/encoding/protowire"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 const recordRefusedDirectory = "refused"
@@ -250,42 +253,77 @@ func (self *RecordIngester) RefusedCounts(logId Id) ([]*RecordRefusedCount, erro
 // A refused entry's header and its body's bytes, for a person to read. A body its header doesn't commit to is
 // ErrRecordBodyInvalid, with the header.
 func (self *RecordIngester) OpenRefused(logId Id, depositorId Id, entryId Id) (*StoredRecordHeader, []byte, error) {
+	header, _, body, err := self.openRefused(logId, depositorId, entryId)
+	return header, body, err
+}
+
+// A refused entry's fields as an export names them, for a person to read: nil for a body of a kind this build does not
+// know, one that does not parse, and one its header doesn't commit to. An agent's signature inside it is not judged,
+// since the entry was refused whoever signed it.
+func (self *RecordIngester) RefusedFields(logId Id, depositorId Id, entryId Id) (*StoredRecordHeader, map[string]any, error) {
+	header, version, body, err := self.openRefused(logId, depositorId, entryId)
+	if errors.Is(err, ErrRecordBodyInvalid) && header != nil {
+		return header, nil, nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	if recordEntryVersionAgentSigned(version) {
+		signed := &protocol.AgentSignedBody{}
+		if err := proto.Unmarshal(body, signed); err != nil {
+			return header, nil, nil
+		}
+		body = signed.GetBody()
+	}
+	return header, recordExportBodyFields(header.Kind(), body), nil
+}
+
+// The header, the entry's version and the bytes its header commits to, as OpenRefused answers them.
+func (self *RecordIngester) openRefused(logId Id, depositorId Id, entryId Id) (*StoredRecordHeader, uint32, []byte, error) {
 	self.refusedLock.Lock()
 	defer self.refusedLock.Unlock()
 	kept, err := self.refusedWithLock(logId)
 	if err != nil {
-		return nil, nil, err
+		return nil, 0, nil, err
 	}
 	index := slices.IndexFunc(kept, func(entry *RecordRefusedEntry) bool {
 		return entry.DepositorSidecarId == depositorId && entry.EntryId == entryId
 	})
 	if index < 0 {
-		return nil, nil, fmt.Errorf("%w: %s", ErrRecordRefusedAbsent, entryId)
+		return nil, 0, nil, fmt.Errorf("%w: %s", ErrRecordRefusedAbsent, entryId)
 	}
 	reader, err := self.writer.store.Open(kept[index].name)
 	if err != nil {
-		return nil, nil, err
+		return nil, 0, nil, err
 	}
 	defer reader.Close()
 	batch, err := CopyToBlob(self.writer.store, nil, reader, kept[index].ByteCount)
 	if err != nil {
-		return nil, nil, err
+		return nil, 0, nil, err
 	}
 	defer batch.Close()
 	entries, err := RecordDepositBatchParse(batch, self.settings.DepositByteCount)
 	if err != nil {
-		return nil, nil, err
+		return nil, 0, nil, err
 	}
 	header, _, err := recordSignedHeader(entries[0].Signed)
 	if err != nil {
-		return nil, nil, err
+		return nil, 0, nil, err
 	}
 	sealedBody, err := RecordStreamBytes(entries[0].SealedBody)
 	if err != nil {
-		return nil, nil, err
+		return nil, 0, nil, err
+	}
+	entryBytes, err := RecordStreamBytes(entries[0].Entry)
+	if err != nil {
+		return nil, 0, nil, err
+	}
+	stored := &protocol.RecordEntry{}
+	if err := proto.Unmarshal(entryBytes, stored); err != nil {
+		return nil, 0, nil, fmt.Errorf("%w: a refused entry: %v", ErrRecordStoredInvalid, err)
 	}
 	body, err := RecordOpen(header, sealedBody, entries[0].Key, entries[0].Salt)
-	return header, body, err
+	return header, max(stored.GetVersion(), recordEntryVersion), body, err
 }
 
 // Drops every refused entry of depositorId's in logId, a person's word.

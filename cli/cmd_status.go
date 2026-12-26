@@ -116,6 +116,7 @@ func printUrStatus(cli *urCli, reply *urStatusReply) {
 		printUrNetworkConfig(cli, &network)
 		printUrNetworkStanding(out, &network)
 		printUrNoRecoveryCode(out, &network)
+		printUrNetworkRemovals(out, &network)
 		if network.kept != nil {
 			if line := network.kept.line(); line != "" {
 				fmt.Fprintf(out, "  unsaved:  %s\n", line)

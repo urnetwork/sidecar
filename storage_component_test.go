@@ -366,6 +366,10 @@ func TestStorageComponentSaysWhyItsStoreIsNotOpen(t *testing.T) {
 	if err := sidecar.StorageOpenError(); component.Service() != nil || !errors.Is(err, ErrStorageUnsupported) {
 		t.Fatalf("a disk that keeps no store: %v", err)
 	}
+	status := daemonStorageMethodsByName(newDispatchTestDaemon(t))[DaemonMethodStorageStatus]
+	if reply, err := callDaemonStorage(t, status, sidecar, &DaemonStorageStatusParams{}, false); err != nil || reply.NotOpen != DaemonStorageNotOpenUnsupported {
+		t.Fatalf("storage.status of a disk that keeps no store: %+v %v", reply, err)
+	}
 	component.fs = disk
 	component.reconcile()
 	if err := sidecar.StorageOpenError(); component.Service() == nil || err != nil {

@@ -43,6 +43,9 @@
 //	ended    queue/d/<queue_id>: a change's outcome, committed (push id, version, path versions), conflict (PATH_CONFLICT,
 //	         raising evs_conflict) or refused (its code), kept QueueOutcomeKeep for QueueLookup and longer while a
 //	         waiting change still depends on it; its content leaves the cache as it ends
+//	kept     a file change that ended in a conflict in a repo where people keep files holds the only copy of what was
+//	         written here, so its record and its content stay, whatever QueueOutcomeKeep, until the person has chosen
+//	         between the two versions (evs_queue_conflict.go)
 //	status   QueueStatus: the changes waiting and the holder, "N changes waiting for <holder>", the quiet sync status
 //	         the storage status's Queued carries and never the migration bar; QueueLookup: a change by its effect key
 //
@@ -224,6 +227,10 @@ type evsQueueRecord struct {
 	// conflict and refused: the code
 	Code    string `json:"code,omitempty"`
 	EndedMs int64  `json:"ended_ms,omitempty"`
+	// conflict: the content is still in the cache, for the person to choose (the file header's kept row), and the person
+	// has chosen, which is written before the content goes, so a kill between them is finished at the next load
+	Kept    bool `json:"kept,omitempty"`
+	Settled bool `json:"settled,omitempty"`
 }
 
 // An ordered RECORD batch. The queue id is also on the writer's plan. A definite refusal spends a statement,
@@ -385,6 +392,12 @@ type evsQueue struct {
 	// ended changes kept, by state
 	conflicts int
 	refused   int
+	// the kept conflicts, each with the change it was based on, and how many the person has to choose on: those no later
+	// kept one was based on (evs_queue_conflict.go). The count is read without the lock
+	unsettled      map[Id]*Id
+	unsettledCount atomic.Int64
+	// one choice at a time, across its write
+	settleLock sync.Mutex
 
 	// the change a delivery round picked (pick), which no join rewrites until the round lets it go, and closed as it
 	// does (release)
@@ -636,12 +649,21 @@ func (self *evsQueue) loadWithLock() error {
 	}
 	now := self.client.clock.Now()
 	conflicts, refused := 0, 0
+	unsettled := map[Id]*Id{}
 	for _, entry := range ended {
 		record, err := self.readRecord(store, entry.Name)
 		if err != nil {
 			return err
 		}
-		if _, required := requiredOutcomes[record.QueueId]; !required &&
+		if record.Kept && record.Settled {
+			if err := self.dropSettledWithLock(store, record); err != nil {
+				return err
+			}
+		}
+		if record.Kept {
+			unsettled[record.QueueId] = record.Writes[0].After
+		}
+		if _, required := requiredOutcomes[record.QueueId]; !required && !record.Kept &&
 			self.client.settings.QueueOutcomeKeep < now.Sub(time.UnixMilli(record.EndedMs)) {
 			if err := self.forgetWithLock(store, record, entry.Name); err != nil {
 				return err
@@ -651,11 +673,15 @@ func (self *evsQueue) loadWithLock() error {
 		lastSeq = max(lastSeq, record.Seq)
 		switch record.State {
 		case EvsQueueConflict:
-			conflicts += 1
+			if !record.Settled {
+				conflicts += 1
+			}
 		case EvsQueueRefused:
 			refused += 1
 		}
 	}
+	self.unsettled = unsettled
+	self.countUnsettledWithLock()
 	// a path index naming a change that no longer waits: the kill fell between its end and the index's write
 	if self.key == nil {
 		// no change was ever queued nor noted
@@ -1230,8 +1256,11 @@ func evsQueueChunkPrefix(queueId Id, index uint32) []byte {
 	return binary.BigEndian.AppendUint32(bytes.Clone(queueId[:]), index)
 }
 
-// Removes a record's staged chunks from the cache, a join's included (the file header's join row).
+// Removes a record's staged chunks from the cache, a join's included (the file header's join row). A kept conflict's stay.
 func (self *evsQueue) dropContent(record *evsQueueRecord) error {
+	if record.Kept {
+		return nil
+	}
 	contents := []*evsQueueContent{record.Body}
 	for _, write := range slices.Concat(record.Writes, record.Joining) {
 		contents = append(contents, write.Content)
@@ -1504,6 +1533,10 @@ func (self *evsQueue) end(record *evsQueueRecord) error {
 		case EvsQueueRefused:
 			self.refused += 1
 		}
+		if record.Kept {
+			self.unsettled[record.QueueId] = record.Writes[0].After
+			self.countUnsettledWithLock()
+		}
 		return nil
 	}()
 	self.wakeDelivery()
@@ -1724,6 +1757,7 @@ func (self *EvsClient) fillQueueStatus(state *SidecarStorageState) {
 		}
 	}
 	state.Queued += int(queue.waitingCount.Load())
+	state.Conflicts += int(queue.unsettledCount.Load())
 }
 
 // The changes waiting, for a test and `ur storage status`.
@@ -1737,7 +1771,8 @@ func (self *EvsClient) QueueCount() int {
 	return int(queue.waitingCount.Load())
 }
 
-// The changes ended in a conflict and kept, oldest first: what the apps list to resolve (§11.11's queue row).
+// The changes ended in a conflict and kept, oldest first, without those the person has chosen on. What the apps list to
+// resolve, with both versions, is UnsettledChanges (evs_queue_conflict.go).
 func (self *EvsClient) QueueConflicts() ([]*EvsQueueEntry, error) {
 	queue := self.writeQueue()
 	queue.lock.Lock()
@@ -1759,7 +1794,7 @@ func (self *EvsClient) QueueConflicts() ([]*EvsQueueEntry, error) {
 		if err != nil {
 			return nil, err
 		}
-		if record.State == EvsQueueConflict {
+		if record.State == EvsQueueConflict && !record.Settled {
 			records = append(records, record)
 		}
 	}

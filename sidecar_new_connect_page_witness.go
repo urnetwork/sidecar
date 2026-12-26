@@ -869,6 +869,14 @@ func (self *pageWitness) WitnessedAt() time.Time {
 	return time.Time{}
 }
 
+// The removals this device signed that no other device of the selected store has been seen to hold.
+func (self *pageWitness) UnwitnessedRevocations() []uint64 {
+	if stop, _ := self.currentStop(); stop != nil {
+		return stop.UnwitnessedRevocations()
+	}
+	return nil
+}
+
 // The selected store's unverified auth pins.
 func (self *pageWitness) Unverified() [][]byte {
 	if stop, _ := self.currentStop(); stop != nil {

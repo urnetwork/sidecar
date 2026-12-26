@@ -1243,6 +1243,48 @@ func TestEvsLocalSyncPrefixWaitsOnAPendingSet(t *testing.T) {
 	rules.applied(device, "main", 2, c2)
 }
 
+// A ref that waits on a pending set is asked for again as soon as the mounts follow a config log, and each time that log
+// moves on, until the log's client closes: the set that opened then applies without a restart.
+func TestEvsMountsFollowRuleWaits(t *testing.T) {
+	rules := newEvsTestGitRules(t)
+	c1 := rules.commitAs(rules.admin, map[string]string{"README": "readme\n"})
+	rules.mustPublish(rules.admin, false, "main", &c1)
+	rules.file(7, AclPrefixSetPending, "agents/build")
+	rules.world.config.setPin(7)
+	c2 := rules.commitAs(rules.held, map[string]string{"README": "readme\n", "agents/build/out": "built\n"}, c1)
+	rules.mustPublish(rules.held, true, "main", &c2)
+	device := rules.device("device b")
+	device.replay("main")
+	if ref := device.ref("main"); ref.WaitingRules != EvsGitRuleWaitHeld {
+		t.Fatalf("the waiting record %+v", ref)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	config := &ConfigClient{ctx: ctx, position: NewMonitorValue(uint64(7))}
+	followed := make(chan struct{})
+	go func() {
+		defer close(followed)
+		device.mounts.FollowRuleWaits(config)
+	}()
+	awaitWake := func(why string) {
+		t.Helper()
+		<-device.engine.wakeup
+		if refIds := device.engine.takeWakes(); !slices.Equal(refIds, []Id{device.publisher.ref("main").refId}) {
+			t.Fatalf("%s asked for %v", why, refIds)
+		}
+	}
+	awaitWake("the follow's start")
+	opened := *rules.sets[0]
+	opened.At, opened.State = 7, AclPrefixSetOpened
+	rules.sets[1] = &opened
+	config.position.Set(8)
+	awaitWake("the log's next entry")
+	device.replay("main")
+	rules.applied(device, "main", 2, c2)
+	cancel()
+	<-followed
+}
+
 // New shared branches (QD-801): measured from main's tree where main is their base, from nothing over the signer's
 // own branch or no base. The held signer's branch over its own branch with no change is refused naming the first
 // file of its tree outside the prefix; its branch over main with a change under the prefix applies, as does one at

@@ -1,0 +1,384 @@
+//go:build !sidecar_http && !sidecar_page && !ios_extension && !js
+
+// The choice between two versions of a file changed on both sides (evs_queue_conflict.go, storage_conflicts.go and the
+// daemon's methods), on evs_queue_test.go's writer D, its holder and another device P.
+
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// D's change of path, made while the holder was away, meets P's: the row the person chooses on.
+func (self *evsQueueTestWriter) unsettled(t *testing.T, phone *evsTestWriter, path string, mine []byte, theirs []byte) *EvsUnsettledChange {
+	t.Helper()
+	self.commit(t, path, []byte("before"))
+	self.holder.goAway()
+	waiting := self.test.client.QueueCount()
+	self.queue(t, path, mine, waiting+1, nil)
+	if _, err := phone.write(t, path, theirs); err != nil {
+		t.Fatal(err)
+	}
+	self.holder.comeBack()
+	if err := self.test.client.DeliverQueue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	return self.requireUnsettled(t, path)
+}
+
+// The row of path, which must be there with the store's version read.
+func (self *evsQueueTestWriter) requireUnsettled(t *testing.T, path string) *EvsUnsettledChange {
+	t.Helper()
+	changes, err := self.test.client.UnsettledChanges(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, change := range changes {
+		if change.Path == path {
+			if change.Theirs == nil || change.TheirsErr != nil {
+				t.Fatalf("the store's version of %s: %v", path, change.TheirsErr)
+			}
+			return change
+		}
+	}
+	t.Fatalf("%s isn't among the %d to choose on", path, len(changes))
+	return nil
+}
+
+// Requires that count files wait for a choice, as the storage status counts them.
+func (self *evsQueueTestWriter) requireConflicts(t *testing.T, count int) {
+	t.Helper()
+	state := &SidecarStorageState{}
+	self.test.client.fillQueueStatus(state)
+	if state.Conflicts != count {
+		t.Fatalf("the storage status counts %d conflicts, not %d", state.Conflicts, count)
+	}
+}
+
+// The content of one version of change.
+func (self *evsQueueTestWriter) version(t *testing.T, change *EvsUnsettledChange, side string) string {
+	t.Helper()
+	out := &bytes.Buffer{}
+	if err := self.test.client.ReadUnsettledChange(t.Context(), change.QueueId, side, change.Theirs.Version, 0, out); err != nil {
+		t.Fatalf("%s of %s: %v", side, change.Path, err)
+	}
+	return out.String()
+}
+
+// Two changes made one on the other are one file to choose on, with the later content. Both versions read, past a restart
+// and past QueueOutcomeKeep, and mine lands over theirs, which stays in the history; then nothing is left here.
+func TestEvsConflictKeepsBothVersionsAndTakesMine(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	phone := writer.otherWriter(t, "phone")
+	writer.commit(t, "notes.txt", []byte("before"))
+	writer.holder.goAway()
+	writer.queue(t, "notes.txt", []byte("mine, first"), 1, nil)
+	laterId := writer.queue(t, "notes.txt", []byte("mine, later"), 2, nil)
+	if _, err := phone.write(t, "notes.txt", []byte("theirs")); err != nil {
+		t.Fatal(err)
+	}
+	writer.holder.comeBack()
+	if err := writer.test.client.DeliverQueue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	writer.requireConflicts(t, 1)
+	writer.restart(t)
+	writer.requireConflicts(t, 1)
+	change := writer.requireUnsettled(t, "notes.txt")
+	if change.QueueId != laterId || change.Size != int64(len("mine, later")) || change.Removed || change.Theirs.Removed ||
+		change.Theirs.SignerSidecarId == (Id{}) || change.Theirs.Version == 0 {
+		t.Fatalf("the row: %+v, %+v", change, change.Theirs)
+	}
+	if mine, theirs := writer.version(t, change, EvsConflictMine), writer.version(t, change, EvsConflictTheirs); mine != "mine, later" || theirs != "theirs" {
+		t.Fatalf("mine reads %q, theirs %q", mine, theirs)
+	}
+
+	settled, err := writer.test.client.SettleChange(t.Context(), change.QueueId, EvsConflictMine, &change.Theirs.Version)
+	if err != nil || settled.Path != "notes.txt" || settled.Queued != nil {
+		t.Fatalf("mine: %+v, %v", settled, err)
+	}
+	info := writer.requireRead(t, "notes.txt", []byte("mine, later"))
+	if info.Version <= change.Theirs.Version {
+		t.Fatalf("mine landed at version %d, theirs was %d", info.Version, change.Theirs.Version)
+	}
+	writer.requireConflicts(t, 0)
+	if usage, err := writer.test.client.CacheUsage(); err != nil || usage.QueuedByteCount != 0 {
+		t.Fatalf("content kept after the choice: %+v, %v", usage, err)
+	}
+	if _, err := writer.test.client.SettleChange(t.Context(), change.QueueId, EvsConflictTheirs, nil); !errors.Is(err, ErrEvsUnsettledGone) {
+		t.Fatalf("a second choice: %v", err)
+	}
+}
+
+// What was written here outlives the time an outcome is kept, and a choice that a kill cut short is finished at the next
+// start.
+func TestEvsConflictOutlivesTheOutcomesTime(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	phone := writer.otherWriter(t, "phone")
+	change := writer.unsettled(t, phone, "week.txt", []byte("mine"), []byte("theirs"))
+	writer.test.clock.advance(writer.test.client.settings.QueueOutcomeKeep + time.Hour)
+	writer.restart(t)
+	writer.requireConflicts(t, 1)
+	if mine := writer.version(t, change, EvsConflictMine); mine != "mine" {
+		t.Fatalf("after its week mine reads %q", mine)
+	}
+
+	// killed once the choice was written and before the content went
+	queue := writer.test.client.writeQueue()
+	record, err := queue.unsettledRecord(change.QueueId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := queue.store()
+	if err != nil {
+		t.Fatal(err)
+	}
+	record.Settled = true
+	if err := queue.writeRecord(store, record); err != nil {
+		t.Fatal(err)
+	}
+	writer.restart(t)
+	writer.requireConflicts(t, 0)
+	writer.requireContentGone(t, "a settled change", change.QueueId, record.Writes[0].Content)
+}
+
+// A choice is made on the version the person was shown: once the file moved past it, neither mine nor theirs is done, and
+// nothing here is lost.
+func TestEvsConflictRefusesAChoiceOnAnOlderVersion(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	phone := writer.otherWriter(t, "phone")
+	shown := writer.unsettled(t, phone, "moved.txt", []byte("mine"), []byte("theirs"))
+	if _, err := phone.write(t, "moved.txt", []byte("theirs, later")); err != nil {
+		t.Fatal(err)
+	}
+	for _, take := range []string{EvsConflictMine, EvsConflictTheirs} {
+		if _, err := writer.test.client.SettleChange(t.Context(), shown.QueueId, take, &shown.Theirs.Version); !errors.Is(err, ErrEvsUnsettledMoved) {
+			t.Fatalf("%s on an older version: %v", take, err)
+		}
+	}
+	if _, err := writer.test.client.SettleChange(t.Context(), shown.QueueId, EvsConflictMine, nil); !errors.Is(err, ErrEvsUnsettledChoice) {
+		t.Fatalf("mine over a version nobody saw: %v", err)
+	}
+	writer.requireRead(t, "moved.txt", []byte("theirs, later"))
+	change := writer.requireUnsettled(t, "moved.txt")
+	if mine, theirs := writer.version(t, change, EvsConflictMine), writer.version(t, change, EvsConflictTheirs); mine != "mine" || theirs != "theirs, later" {
+		t.Fatalf("mine reads %q, theirs %q", mine, theirs)
+	}
+	if _, err := writer.test.client.SettleChange(t.Context(), change.QueueId, EvsConflictTheirs, &change.Theirs.Version); err != nil {
+		t.Fatal(err)
+	}
+	writer.requireConflicts(t, 0)
+	writer.requireRead(t, "moved.txt", []byte("theirs, later"))
+}
+
+// Both keeps theirs where it is and writes mine beside it, under a name no file has.
+func TestEvsConflictKeepsBothAsACopy(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	phone := writer.otherWriter(t, "phone")
+	for _, path := range []string{"docs/plan (copy).md", "docs/plan (copy 2).md"} {
+		writer.server.know(path)
+	}
+	writer.commit(t, "docs/plan (copy).md", []byte("another file"))
+	change := writer.unsettled(t, phone, "docs/plan.md", []byte("mine"), []byte("theirs"))
+	settled, err := writer.test.client.SettleChange(t.Context(), change.QueueId, EvsConflictBoth, &change.Theirs.Version)
+	if err != nil || settled.Path != "docs/plan (copy 2).md" {
+		t.Fatalf("both: %+v, %v", settled, err)
+	}
+	writer.requireRead(t, "docs/plan.md", []byte("theirs"))
+	writer.requireRead(t, "docs/plan (copy).md", []byte("another file"))
+	writer.requireRead(t, "docs/plan (copy 2).md", []byte("mine"))
+	writer.requireConflicts(t, 0)
+}
+
+// With the holder away the row says so, mine and a look at the other version wait, and dropping mine unseen is the one
+// choice left.
+func TestEvsConflictWhileTheHolderIsAway(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	phone := writer.otherWriter(t, "phone")
+	shown := writer.unsettled(t, phone, "away.txt", []byte("mine"), []byte("theirs"))
+	writer.holder.goAway()
+	changes, err := writer.test.client.UnsettledChanges(t.Context())
+	if err != nil || len(changes) != 1 || changes[0].Theirs != nil {
+		t.Fatalf("with the holder away: %+v, %v", changes, err)
+	}
+	if _, away := EvsHolderOfflineOf(changes[0].TheirsErr); !away {
+		t.Fatalf("why the other version isn't there: %v", changes[0].TheirsErr)
+	}
+	if mine := writer.version(t, shown, EvsConflictMine); mine != "mine" {
+		t.Fatalf("mine reads %q", mine)
+	}
+	if _, err := writer.test.client.SettleChange(t.Context(), shown.QueueId, EvsConflictTheirs, &shown.Theirs.Version); err == nil {
+		t.Fatal("theirs taken by a version nobody could check")
+	}
+	writer.requireConflicts(t, 1)
+	if _, err := writer.test.client.SettleChange(t.Context(), shown.QueueId, EvsConflictTheirs, nil); err != nil {
+		t.Fatal(err)
+	}
+	writer.requireConflicts(t, 0)
+}
+
+// A file deleted here and changed there is a choice; deleted on both sides it is none.
+func TestEvsConflictOfADeletedFile(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	phone := writer.otherWriter(t, "phone")
+	change := writer.unsettled(t, phone, "deleted.txt", nil, []byte("theirs"))
+	if !change.Removed {
+		t.Fatalf("the row: %+v", change)
+	}
+	if _, err := writer.test.client.SettleChange(t.Context(), change.QueueId, EvsConflictBoth, &change.Theirs.Version); !errors.Is(err, ErrEvsUnsettledRemoved) {
+		t.Fatalf("a copy of a deletion: %v", err)
+	}
+	if _, err := writer.test.client.SettleChange(t.Context(), change.QueueId, EvsConflictMine, &change.Theirs.Version); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := writer.read(t, "deleted.txt"); !errors.Is(err, ErrEvsPathAbsent) {
+		t.Fatalf("after the deletion was taken: %v", err)
+	}
+
+	writer.commit(t, "both.txt", []byte("before"))
+	writer.holder.goAway()
+	writer.queue(t, "both.txt", nil, 1, nil)
+	if _, err := phone.repo.Write(t.Context(), &EvsWriteArgs{Path: "both.txt", Remove: true}); err != nil {
+		t.Fatal(err)
+	}
+	writer.holder.comeBack()
+	if err := writer.test.client.DeliverQueue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if changes, err := writer.test.client.UnsettledChanges(t.Context()); err != nil || len(changes) != 0 {
+		t.Fatalf("deleted on both sides: %+v, %v", changes, err)
+	}
+	writer.requireConflicts(t, 0)
+}
+
+// Sidecar's own writers read their conflicts themselves: nothing of theirs waits for a person.
+func TestEvsConflictIsKeptForPeoplesFilesAlone(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	record := func(path string) *evsQueueRecord {
+		return &evsQueueRecord{Kind: EvsQueueKindFile, Writes: []*evsQueueWrite{{Path: path}}}
+	}
+	if !evsQueueKeepsConflict(writer.repo, record("a.txt")) {
+		t.Fatal("a person's file isn't kept")
+	}
+	if evsQueueKeepsConflict(writer.repo, record(string(evsReservedIndexDirectory)+"/a")) {
+		t.Fatal("an index file is kept")
+	}
+	if evsQueueKeepsConflict(writer.repo, &evsQueueRecord{Kind: EvsQueueKindDeposit}) {
+		t.Fatal("a deposit is kept")
+	}
+	kind := writer.world.config.repo.Kind
+	defer func() { writer.world.config.repo.Kind = kind }()
+	writer.world.config.repo.Kind = protocol.RepoKind_REPO_KIND_MAILBOX
+	if evsQueueKeepsConflict(writer.repo, record("a.txt")) {
+		t.Fatal("a mailbox's file is kept")
+	}
+}
+
+// The daemon's three methods on a running Sidecar whose evs client met the conflict: the row, both versions as files that
+// replace none, and the choice, which only a confirmed call makes.
+func TestDaemonStorageConflicts(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	phone := writer.otherWriter(t, "phone")
+	change := writer.unsettled(t, phone, "docs/plan.md", []byte("mine"), []byte("theirs"))
+
+	instance, enrollment := newTestEnrolledInstance(t)
+	settings := testSidecarSettings(newTestSidecarPlatform())
+	settings.Storage = DefaultSidecarStorageSettings()
+	running := newTestRunningSidecar(t, instance, &enrollment.networkId, settings)
+	awaitSidecarStatus(t, running, atStatus(SidecarStateOffline, 1))
+	writer.test.client.args.RegisterStatus = running.RegisterStorageStatusSource
+	if _, err := running.AddComponent(NewEvsComponent(writer.test.client)); err != nil {
+		t.Fatal(err)
+	}
+	if state := NewDaemonStorageState(running.StorageStatus()); state.Conflicts != 1 {
+		t.Fatalf("storage.status counts %d conflicts", state.Conflicts)
+	}
+
+	methods := daemonStorageMethodsByName(newDispatchTestDaemon(t))
+	call := func(name string, params *DaemonStorageConflictParams, confirmed bool) (*DaemonStorageConflictsReply, error) {
+		t.Helper()
+		raw, err := json.Marshal(params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := methods[name].Handler(context.Background(), &DaemonCall{
+			Hello: &DaemonHello{Mode: DaemonModeControl}, Params: raw, Sidecar: running, Confirmed: confirmed,
+		})
+		if err != nil {
+			return nil, err
+		}
+		return result.(*DaemonStorageConflictsReply), nil
+	}
+	for name, confirm := range map[string]bool{
+		DaemonMethodStorageConflicts: false, DaemonMethodStorageConflictsSave: false, DaemonMethodStorageConflictsTake: true,
+	} {
+		if method := methods[name]; method == nil || method.Confirm != confirm || !method.Network {
+			t.Errorf("%s: %+v", name, method)
+		}
+	}
+
+	reply, err := call(DaemonMethodStorageConflicts, &DaemonStorageConflictParams{}, false)
+	if err != nil || len(reply.Conflicts) != 1 {
+		t.Fatalf("the list: %+v, %v", reply, err)
+	}
+	row := reply.Conflicts[0]
+	if row.QueueId != change.QueueId || row.Path != "docs/plan.md" || row.ByteCount != 4 || row.Theirs == nil || row.Theirs.Version != change.Theirs.Version ||
+		row.Theirs.SignerSidecarId == nil || row.Theirs.TimeMs == 0 {
+		t.Fatalf("the row: %+v, %+v", row, row.Theirs)
+	}
+
+	directory := t.TempDir()
+	for round := range 2 {
+		reply, err = call(DaemonMethodStorageConflictsSave, &DaemonStorageConflictParams{QueueId: row.QueueId, Dir: directory}, false)
+		if err != nil || reply.Refusal != nil || len(reply.Files) != 2 {
+			t.Fatalf("save %d: %+v, %v", round, reply, err)
+		}
+		for index, want := range []string{"mine", "theirs"} {
+			name := filepath.Base(reply.Files[index])
+			if content, err := os.ReadFile(reply.Files[index]); err != nil || string(content) != want ||
+				!strings.HasPrefix(name, "plan (") || !strings.HasSuffix(name, ").md") || filepath.Dir(reply.Files[index]) != directory {
+				t.Fatalf("%s holds %q, %v", name, content, err)
+			}
+		}
+	}
+	if files, err := os.ReadDir(directory); err != nil || len(files) != 4 {
+		t.Fatalf("a second save replaced a file: %d, %v", len(files), err)
+	}
+	reply, err = call(DaemonMethodStorageConflictsSave, &DaemonStorageConflictParams{QueueId: row.QueueId, Dir: filepath.Join(directory, "none")}, false)
+	if err != nil || reply.Refusal == nil || reply.Refusal.Code != StorageRefusalFolder {
+		t.Fatalf("no folder: %+v, %v", reply, err)
+	}
+	if _, err := call(DaemonMethodStorageConflictsSave, &DaemonStorageConflictParams{QueueId: row.QueueId, Dir: "here"}, false); !errors.Is(err, errDaemonStorageParams) {
+		t.Fatalf("a relative folder: %v", err)
+	}
+
+	take := &DaemonStorageConflictParams{QueueId: row.QueueId, Take: EvsConflictTheirs, Version: &row.Theirs.Version}
+	if _, err := call(DaemonMethodStorageConflictsTake, take, false); !errors.Is(err, ErrSidecarActRefused) {
+		t.Fatalf("an unconfirmed choice: %v", err)
+	}
+	older := row.Theirs.Version - 1
+	reply, err = call(DaemonMethodStorageConflictsTake, &DaemonStorageConflictParams{QueueId: row.QueueId, Take: EvsConflictTheirs, Version: &older}, true)
+	if err != nil || reply.Refusal == nil || reply.Refusal.Code != StorageRefusalConflictMoved {
+		t.Fatalf("a choice on another version: %+v, %v", reply, err)
+	}
+	if reply, err = call(DaemonMethodStorageConflictsTake, take, true); err != nil || reply.Refusal != nil || reply.Path != "" {
+		t.Fatalf("theirs: %+v, %v", reply, err)
+	}
+	if reply, err = call(DaemonMethodStorageConflictsTake, take, true); err != nil || reply.Refusal == nil || reply.Refusal.Code != StorageRefusalConflictSettled {
+		t.Fatalf("theirs again: %+v, %v", reply, err)
+	}
+	if state := running.StorageStatus(); state.Conflicts != 0 {
+		t.Fatalf("after the choice the status counts %d", state.Conflicts)
+	}
+	writer.requireRead(t, "docs/plan.md", []byte("theirs"))
+}

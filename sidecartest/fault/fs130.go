@@ -775,6 +775,34 @@ func (self *Fs130World) ExpectConflicts(device string, count int) func(ctx conte
 	}
 }
 
+// A step action: device's only unsettled change is path's, and both its versions read: mine, which device wrote while away,
+// and theirs, which stands at the holder.
+func (self *Fs130World) ExpectBothVersions(device string, path string, mine []byte, theirs []byte) func(ctx context.Context, net *Net) error {
+	return func(ctx context.Context, net *Net) error {
+		client, err := self.client(net, device)
+		if err != nil {
+			return err
+		}
+		changes, err := client.UnsettledChanges(ctx)
+		if err != nil {
+			return err
+		}
+		if len(changes) != 1 || changes[0].Path != path || changes[0].Theirs == nil || changes[0].Theirs.Removed {
+			return fmt.Errorf("%s has %d files to choose on: %+v", device, len(changes), changes)
+		}
+		for side, content := range map[string][]byte{sidecar.EvsConflictMine: mine, sidecar.EvsConflictTheirs: theirs} {
+			read := &bytes.Buffer{}
+			if err := client.ReadUnsettledChange(ctx, changes[0].QueueId, side, changes[0].Theirs.Version, 0, read); err != nil {
+				return err
+			}
+			if !bytes.Equal(read.Bytes(), content) {
+				return fmt.Errorf("%s reads %d bytes as %s of %s, not what was written", device, read.Len(), side, path)
+			}
+		}
+		return nil
+	}
+}
+
 // FS-130's contents, by label.
 func fs130Content(label string) []byte {
 	return EvsWorldContent("fs130 "+label, 200)
@@ -828,6 +856,7 @@ func Fs130QueueDelivered(net *Net) *Schedule {
 		{Actor: "check", Action: world.Back("P")},
 		{Actor: "P", Action: world.Deliver("P")},
 		{Actor: "P", Action: world.ExpectConflicts("P", 1)},
+		{Actor: "P", Action: world.ExpectBothVersions("P", "shared.txt", fs130Content("shared by P"), fs130Content("shared by D"))},
 		{Actor: "check", Action: world.ExpectAttempts("P", "p.txt", 1)},
 		{Actor: "check", Action: world.ExpectPosted("P", 2)},
 		{Actor: "reader", Action: world.World.Verify("reader", "shared.txt", "other.txt", "d.txt", "p.txt")},
