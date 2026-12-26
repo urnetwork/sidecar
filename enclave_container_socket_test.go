@@ -1113,7 +1113,8 @@ func TestEnclaveContainerSocketRefusesOtherModes(t *testing.T) {
 	// the container's ur is the enclave image's, so its hooks are never of another version, as after ur update elsewhere
 	session, refusal = test.open(enclaveSocketTestPeer(enclaveSocketTestHook), map[string]any{"mode": DaemonModeHook, "version": "v-other"})
 	if refusal != DaemonHelloErrorVersionSkew {
-		t.Errorf("a hook of another version was answered %q", refusal)
+		// its session stands, so nothing below ends
+		t.Fatalf("a hook of another version was answered %q", refusal)
 	}
 	<-session.done
 	hook, refusal := test.open(enclaveSocketTestPeer(enclaveSocketTestHook), map[string]any{"mode": DaemonModeHook})

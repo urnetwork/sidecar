@@ -133,6 +133,12 @@ func TestHarnessSubagentModelCheckUnderTheAskersRun(t *testing.T) {
 	if err := world.harness.SubagentModelCheck(ctx, asker, harnessTestModel); err != nil {
 		t.Fatal(err)
 	}
+	// a session's own model is where a task goes, not one this device calls: the router isn't asked, and the refusal
+	// says so
+	if err := world.harness.SubagentModelCheck(ctx, asker, "harness/claude/claude-opus-5-5"); !errors.As(err, &refused) ||
+		refused.Code != HarnessLaunchHarnessModel {
+		t.Fatalf("a subagent on a session's own model: %v", err)
+	}
 	for _, start := range []*HarnessSubagentStart{
 		{Asker: asker, Model: harnessTestModel},
 		{Asker: asker, Task: "t"},
