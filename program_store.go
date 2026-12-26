@@ -66,6 +66,8 @@ type ProgramVersion struct {
 type ProgramDefinitionSnapshot struct {
 	Versions []*ProgramVersion
 	Cursor   ProgramDefinitionCursor
+	// What Versions were selected from, for a proof that needs the versions before them.
+	history programHistory
 }
 
 // The program's version in the snapshot, nil for none.
@@ -403,7 +405,7 @@ func (self *ProgramStore) pendingJournal(vaultId Id) (*programJournal, error) {
 
 // Reads the newest definition of id with a proved and unambiguous lineage.
 func (self *ProgramStore) Get(ctx context.Context, id Id) (*ProgramVersion, error) {
-	scope, newest, err := self.versions(ctx, &id, nil)
+	scope, newest, err := self.versions(ctx, &id)
 	if err != nil {
 		return nil, err
 	}
@@ -469,7 +471,7 @@ func (self *ProgramStore) neverRecorded(ctx context.Context, id Id) bool {
 
 // Reads each program's newest verified version, in program-id order.
 func (self *ProgramStore) List(ctx context.Context) ([]*ProgramVersion, error) {
-	scope, newest, err := self.versions(ctx, nil, nil)
+	scope, newest, err := self.versions(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -485,13 +487,17 @@ func (self *ProgramStore) List(ctx context.Context) ([]*ProgramVersion, error) {
 // a *programReadCrossed, which reads as ErrProgramVaultUnavailable: read it again, and its sync waits that one out.
 func (self *ProgramStore) DefinitionSnapshot(ctx context.Context) (*ProgramDefinitionSnapshot, error) {
 	var view programDefinitionView
-	scope, newest, err := self.versions(ctx, nil, &view)
+	scope, history, err := self.syncedProgramHistory(ctx, &view)
 	if err != nil {
 		return nil, err
 	}
+	if view.log == nil || len(history.unavailable) != 0 {
+		return nil, ErrProgramVaultUnavailable
+	}
 	snapshot := &ProgramDefinitionSnapshot{
-		Versions: programVersionsInOrder(newest),
+		Versions: programVersionsInOrder(history.latestProgramVersions(programVersionLineage(history), nil)),
 		Cursor:   ProgramDefinitionCursor{storeId: self.definitionStoreId, scope: scope, revision: view.revision},
+		history:  history,
 	}
 	reader := self.record.Reader()
 	reader.stateLock.Lock()
@@ -615,16 +621,13 @@ func (self *ProgramStore) checkReadVault(ctx context.Context, vaultId Id) error 
 }
 
 // Captures and syncs the current vault, then selects the newest version of each linked program in it.
-func (self *ProgramStore) versions(ctx context.Context, id *Id, view *programDefinitionView) (programVaultScope, map[Id]*ProgramVersion, error) {
-	scope, history, err := self.syncedProgramHistory(ctx, view)
+func (self *ProgramStore) versions(ctx context.Context, id *Id) (programVaultScope, map[Id]*ProgramVersion, error) {
+	scope, history, err := self.syncedProgramHistory(ctx, nil)
 	if err != nil {
 		return programVaultScope{}, nil, err
 	}
 	if id != nil && history.unavailable[*id] {
 		return programVaultScope{}, nil, ErrProgramStandingHistoryUnproved
-	}
-	if view != nil && (view.log == nil || len(history.unavailable) != 0) {
-		return programVaultScope{}, nil, ErrProgramVaultUnavailable
 	}
 	return scope, history.latestProgramVersions(programVersionLineage(history), id), nil
 }

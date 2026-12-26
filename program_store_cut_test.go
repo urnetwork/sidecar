@@ -99,3 +99,18 @@ func TestProgramTemplateChecksReadPastAReadCutOff(t *testing.T) {
 		t.Errorf("the check details once the new version is read: %+v, %v", view, err)
 	}
 }
+
+// Nor does one refuse what a person does with their import, whose installation is proved from its programs' own read (§43.13).
+func TestProgramImportInstallationReadsPastAReadCutOff(t *testing.T) {
+	world := newTestRecordWorld(t)
+	device := world.device(true)
+	record := device.open()
+	store := testOpenProgramStore(t, record)
+	id, _ := sidecar.InstallImportFixture(t, store)
+	if err := record.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if cut, err := sidecar.CutImportInstallationFixture(t, store, id, testReadCutOff(t, device, record, world.vaultId)); !cut || err != nil {
+		t.Errorf("the installation beside a read cut off (%t): %v", cut, err)
+	}
+}
