@@ -45,6 +45,12 @@ func carryPersonStart(from context.Context, to context.Context) context.Context 
 	return context.WithValue(to, personStartKey{}, from.Value(personStartKey{}))
 }
 
+// Whether ctx's call is one by which the person starts acts of kind, outside every run.
+func personStartsKind(ctx context.Context, kind SidecarActionKind) bool {
+	start, _ := ctx.Value(personStartKey{}).(*personStart)
+	return start != nil && start.runId == (Id{}) && slices.Contains(start.kinds, kind) && !SidecarProgramCalls(ctx)
+}
+
 // Whether the person started action, by the mark that ctx carries. An action of a run counts only under a mark for that
 // run, and a program that acts as itself starts nothing.
 func personStarts(ctx context.Context, action *SidecarAction) bool {

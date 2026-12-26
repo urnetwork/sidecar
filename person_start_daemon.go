@@ -11,6 +11,7 @@ import "context"
 // The kinds of act that a method's call starts, by method. A method that files one of these for a person and has no row here
 // files it without the mark.
 var daemonMethodStarts = map[string][]SidecarActionKind{
+	"approvals.take_back":      {SidecarActionEgressChange},
 	"bridge.activate":          {SidecarActionForward},
 	"bridge.egress":            {SidecarActionEgressChange},
 	"bridge.expose":            {SidecarActionExpose},
@@ -20,6 +21,7 @@ var daemonMethodStarts = map[string][]SidecarActionKind{
 	"compute.budget.raise":     {SidecarActionComputeBudgetRaise},
 	"enclave.egress":           {SidecarActionEgressChange},
 	"goapps.answer":            {SidecarActionPublish},
+	"harness.respond_ui":       {SidecarActionComputeBudgetRaise},
 	"id.create":                {SidecarActionAliasCreate},
 	"program.schedule":         {SidecarActionProgramSchedule},
 	"program.share":            {SidecarActionProgramShare},
