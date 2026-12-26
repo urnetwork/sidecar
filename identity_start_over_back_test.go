@@ -394,6 +394,23 @@ func (self *takeBackTestWorld) installOldLog(t *testing.T) {
 	authority.admit(self.oldSidecarId, 0)
 }
 
+// Takes the sealed bytes of the device in place as they are after a new U: the rotation seals every file of a network whose
+// keys it has in place again, under a new root, with what is in it unchanged. The other network lost its keys with the old
+// U, so its file stays as it is.
+func (self *takeBackTestWorld) takeResealed(t *testing.T) {
+	t.Helper()
+	networkId := self.api.networkId
+	requireStoreFile(t, storeOf(t, self.instance, networkId, "evs"), startOverTestFileName, []byte("first synthetic network"))
+	resealed := readBackend(t, self.backend, networkFilePath(networkId, startOverTestFilePath))
+	if bytes.Equal(resealed, self.sealedFile) {
+		t.Fatal("a new U left the device's file under its old root")
+	}
+	self.sealedFile = resealed
+	if got := readBackend(t, self.backend, networkFilePath(otherTestNetworkId, startOverTestFilePath)); !bytes.Equal(got, self.otherFile) {
+		t.Fatal("a new U changed the file of a network whose keys are lost")
+	}
+}
+
 // On Community a device that logs in starts a log of its own, which names it from the first entry. Nobody let it in, so the
 // old device's files stay and it comes back, while nobody else uses that log. On a hosted store the log is the network's
 // one, and a device that started it is not taken out of it. A storage beside the old one's leaves that one where it is,
@@ -477,6 +494,7 @@ func TestGoingBackAndForthLosesNothing(t *testing.T) {
 				if err := world.instance.RotateKeychain(t.Context(), nil); err != nil {
 					t.Fatal(err)
 				}
+				world.takeResealed(t)
 			}
 			world.awaitDevice(t, world.oldSidecarId)
 			world.installOldLog(t)

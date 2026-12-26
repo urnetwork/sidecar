@@ -37,8 +37,10 @@ type storageLocalKeeper struct {
 	// the host's disk, nil for the one under stateDirectory
 	fs             StorageFs
 	stateDirectory string
-	clock          Clock
-	log            Logger
+	// for the engines' temporary files, "" for the system's
+	temporaryDirectory string
+	clock              Clock
+	log                Logger
 }
 
 // sidecar's stores, kept with the host's engines on storageFs, or on this system's disk for nil.
@@ -49,6 +51,7 @@ func newStorageLocalKeeper(sidecar *Sidecar, engines SidecarStorageEngines, stor
 	}
 	if storageFs == nil {
 		keeper.stateDirectory = sidecar.storageStateDirectory()
+		keeper.temporaryDirectory = sidecar.instance.temporaryDirectory()
 	}
 	return keeper
 }
@@ -78,6 +81,7 @@ func (self *storageLocalKeeper) OpenHeld(ctx context.Context, args *StorageHeldA
 		Limits:  args.Host,
 		Log:     self.log,
 	}
+	serviceArgs.TemporaryDirectory = self.temporaryDirectory
 	var wake *StorageWake
 	if !args.ReadOnly {
 		wake = newStorageHeldWake(self.ctx, args.Host, args.Settings, self.clock)
@@ -88,6 +92,7 @@ func (self *storageLocalKeeper) OpenHeld(ctx context.Context, args *StorageHeldA
 		serviceArgs.ClientsGone = args.Host.ClientsGone
 		serviceArgs.HostedLog = args.Host.HostedLog
 		serviceArgs.HostedRepos = args.Host.HostedRepos
+		serviceArgs.AloneEnded = args.Host.AloneEnded
 	}
 	service, err := OpenStorageService(serviceArgs)
 	if err != nil {

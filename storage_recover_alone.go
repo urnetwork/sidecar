@@ -100,7 +100,7 @@ type StorageImportAloneSummary struct {
 // One device an export's log admits. Its name is sealed in the config, which only a device that is let in opens.
 type StorageImportAloneDevice struct {
 	SidecarId Id
-	// When its admission landed.
+	// When its admission landed, or for the device that started the network, whose row names no time, when it did.
 	AdmittedTime time.Time
 	// Admitted for a while only, or by a tag: an agent's or a server's.
 	Ephemeral bool
@@ -120,8 +120,12 @@ func (self *StorageImportOffer) AloneSummary() *StorageImportAloneSummary {
 	}
 	for _, sidecarId := range state.SidecarIds() {
 		if row, standing := state.standingSidecar(sidecarId, exportTime.UnixMilli()); standing {
+			admittedMs := row.GetAdmittedTimeMs()
+			if admittedMs == 0 && bytes.Equal(state.genesis.GetOwnerSidecarId(), sidecarId[:]) {
+				admittedMs = state.genesis.GetTimeMs()
+			}
 			summary.Devices = append(summary.Devices, &StorageImportAloneDevice{
-				SidecarId: sidecarId, AdmittedTime: time.UnixMilli(row.GetAdmittedTimeMs()),
+				SidecarId: sidecarId, AdmittedTime: time.UnixMilli(admittedMs),
 				Ephemeral: row.GetEphemeral(), Tagged: 0 < len(row.GetTagIds()),
 			})
 		}
@@ -185,8 +189,12 @@ type storageAloneLock struct {
 	control   storageRecoveryControl
 	networkId Id
 	alone     StorageRecoverAlone
-	clock     Clock
-	log       Logger
+	// the record's CodeShared: the words of alone are to be replaced
+	codeShared bool
+	clock      Clock
+	log        Logger
+	// told once the lock-down ended, nil for nobody. It answers at once: the log still holds the entry that ended it
+	ended func()
 
 	stateLock sync.Mutex
 	on        bool
@@ -256,9 +264,14 @@ func (self *storageAloneLock) settle(ctx context.Context, state *ConfigState) {
 		self.log.Warningf("[storage]the restored store stays locked, its record not removed: %s", err)
 		return
 	}
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	self.on = false
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.on = false
+	}()
+	if self.ended != nil {
+		self.ended()
+	}
 }
 
 // Whether this device stands in state and nothing else an export brought does: no other admission that is neither revoked

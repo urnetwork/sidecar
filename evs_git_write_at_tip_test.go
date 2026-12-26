@@ -13,6 +13,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -83,5 +85,33 @@ func TestWriteAtTipConfirmsItsCommitUnread(t *testing.T) {
 	}
 	if took := asked.asked.Load(); took < int64(len(content)) {
 		t.Fatalf("a read of the file asked for %d bytes of its %d", took, len(content))
+	}
+}
+
+// An app whose system has no temporary directory that it may write, as Android's is, writes at a tip all the same: the
+// scratch repository is made in the client's own directory and is gone after the write.
+func TestWriteAtTipMakesItsScratchInTheClientsDirectory(t *testing.T) {
+	own := t.TempDir()
+	missing := filepath.Join(t.TempDir(), "none")
+	writer := newEvsTestWriter(t)
+	writer.world.mode = protocol.EvsRefMode_EVS_REF_GIT
+	writer.server.know("notes/a.md")
+	t.Setenv("TMPDIR", missing)
+	if os.TempDir() != missing {
+		t.Skip("this system's temporary directory isn't TMPDIR's")
+	}
+	write := func() error {
+		_, err := writer.repo.WriteAtTip(context.Background(), &EvsWriteAtTipArgs{Path: "notes/a.md", Content: strings.NewReader("first\n"), AgentLabel: "agent one"})
+		return err
+	}
+	if err := write(); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("CONTROL FAILED: a write with no temporary directory: %v", err)
+	}
+	writer.repo.client.args.TemporaryDirectory = own
+	if err := write(); err != nil {
+		t.Fatalf("a write with one of its own: %v", err)
+	}
+	if left, err := os.ReadDir(own); err != nil || len(left) != 0 {
+		t.Fatalf("the write left %d entries, %v", len(left), err)
 	}
 }

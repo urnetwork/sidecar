@@ -146,6 +146,8 @@ type StorageHeldHost interface {
 	HostedRepos(ctx context.Context, configRepoId Id, repoIds []Id) (map[Id]bool, error)
 	// Asks api to wake items' devices, on this Sidecar's token. See StorageWakeSend.
 	SendWakes(ctx context.Context, items []*SidecarHintItem) ([]*SidecarHintItemResult, error)
+	// See StorageServiceArgs.AloneEnded.
+	AloneEnded()
 }
 
 // A closed store's disk, for a restore alone and for what a stopped one left (storage_recover_alone_stopped.go).
@@ -236,6 +238,11 @@ func (self storageHeldHost) HostedLog(ctx context.Context, genesisSha256 []byte)
 // See StorageHeldHost.
 func (self storageHeldHost) HostedRepos(ctx context.Context, configRepoId Id, repoIds []Id) (map[Id]bool, error) {
 	return self.sidecar.hostedRepos().args.Ask(ctx, configRepoId, repoIds)
+}
+
+// See StorageHeldHost. Whoever hears the event reads the store, so it is raised beside the caller.
+func (self storageHeldHost) AloneEnded() {
+	go self.sidecar.tellStorageAloneEnded()
 }
 
 // See StorageHeldHost.

@@ -38,6 +38,7 @@
 package evsservice
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -119,7 +120,7 @@ type EvacuatorSettings struct {
 	// The most pidx/ entries of one ref scanned for records a container already holds: 64. The log-page reader
 	// checks packed replacements independently of this record scan.
 	ResumeEntryCount int
-	// Where the spool file is made. Empty: the system's temporary directory.
+	// Where the spool file is made. Empty: the host's TemporaryDirectory.
 	SpoolDirectory string
 	// Whether a dead record's own slots are deleted, each by its origin (DESIGN-DETAILS 14.2.5). Off by default in the
 	// release that brings slot origins and on in the next (14.2.8, 14.7): an evs process of the release before
@@ -456,7 +457,7 @@ func (self *Evacuator) Run(ctx context.Context, clusterId string) (*EvacuationRe
 	if err != nil {
 		return nil, err
 	}
-	spool, err := newEvacuateSpool(self.settings.SpoolDirectory)
+	spool, err := newEvacuateSpool(cmp.Or(self.settings.SpoolDirectory, self.host.TemporaryDirectory))
 	if err != nil {
 		return nil, err
 	}
