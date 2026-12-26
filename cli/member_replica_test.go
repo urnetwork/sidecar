@@ -318,7 +318,7 @@ func TestVersioningRulesReachTheDaemonsAndTheAppsWrites(t *testing.T) {
 	}
 	setting := func(client *sidecar.EvsClient, repoId sidecar.Id, directory string, name string) string {
 		t.Helper()
-		listing, err := client.Repo(repoId).List(ctx, &sidecar.EvsReadArgs{Path: directory})
+		listing, err := client.Repo(repoId).List(ctx, &sidecar.EvsReadArgs{Path: directory, Settings: true})
 		if err != nil {
 			t.Fatal(err)
 		}
