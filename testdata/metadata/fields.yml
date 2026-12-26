@@ -573,6 +573,8 @@ fields:
   WebAuthnEvidence.act_size: api-7
   WebAuthnEvidence.act_index: api-7
   WebAuthnEvidence.act_path: api-7
+  # whether a browser founds the network (owner decision 1436); the Genesis's other fields still wait below
+  Genesis.owner_capabilities: api-7
   # protocol/bridge/auth.proto and protocol/config.proto: testdata/config/metadata_rows.yml
   # protocol/acl.proto
   AclRows.has_document: api-7
