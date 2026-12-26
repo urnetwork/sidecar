@@ -60,6 +60,9 @@ import (
 	"sync/atomic"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -123,9 +126,11 @@ type aclGateNetwork struct {
 	dirty bool
 	// the rows-only log, nil before a cold start and after an eviction
 	log *ConfigLog
+	// the signing keys the log's rows name by hash, where the settings give no store; nil where log is
+	signingKeys *SigningKeyStore
 	// the pin the network last held, which a cold start may not land below
 	floor *bridge.AuthPin
-	// what the log keeps, ConfigLog.RetainedByteCount
+	// what the log keeps, ConfigLog.RetainedByteCount, and signingKeys
 	byteCount int64
 }
 
@@ -431,6 +436,17 @@ func (self *AclGateCache) load(network *aclGateNetwork) error {
 		logSettings = DefaultConfigLogSettings()
 		logSettings.Log = self.settings.Log
 	}
+	// Rows name a key by its hash alone, and a log that starts at a base applies none of the entries before it, so the keys
+	// those entries carry are kept here: every device's signature is checked under its own key, as api checks it.
+	signingKeys := (*SigningKeyStore)(nil)
+	if logSettings.SigningKeys == nil {
+		if signingKeys = network.signingKeys; signingKeys == nil {
+			signingKeys = newConfigSigningKeyStore(nil)
+		}
+		copied := *logSettings
+		copied.SigningKeys = signingKeys
+		logSettings = &copied
+	}
 
 	log := network.log
 	if log == nil {
@@ -455,6 +471,7 @@ func (self *AclGateCache) load(network *aclGateNetwork) error {
 			defer network.stateLock.Unlock()
 			return network.floor
 		}()
+		aclGateKeepSigningKeys(signingKeys, entries)
 		log, err = restoreConfigLogRowsOnly(logSettings, &ConfigRetained{SignedGenesis: genesis, Entries: entries}, rowsSource, floor, &networkId)
 		if err != nil {
 			if errors.Is(err, ErrConfigRunRefused) || errors.Is(err, ErrConfigBelowPin) || errors.Is(err, ErrConfigFork) {
@@ -462,10 +479,11 @@ func (self *AclGateCache) load(network *aclGateNetwork) error {
 			}
 			return self.loadFailed(networkId, "cold start", err)
 		}
+		aclGateForgetSigningKeys(signingKeys, log.State())
 		func() {
 			network.stateLock.Lock()
 			defer network.stateLock.Unlock()
-			network.log = log
+			network.log, network.signingKeys = log, signingKeys
 		}()
 		self.unloadedCount.Add(-1)
 	} else {
@@ -482,6 +500,7 @@ func (self *AclGateCache) load(network *aclGateNetwork) error {
 			// Retention advanced past our pin. Keep the original genesis and the
 			// verified pin until a signed base and its entire tail verify.
 			retained := &ConfigRetained{SignedGenesis: log.signedGenesis, Entries: entries}
+			aclGateKeepSigningKeys(signingKeys, entries)
 			var restored *ConfigLog
 			restored, err = restoreConfigLogRowsOnly(logSettings, retained, rowsSource, log.Pin(), &networkId)
 			if err == nil {
@@ -501,6 +520,9 @@ func (self *AclGateCache) load(network *aclGateNetwork) error {
 		}
 	}
 	byteCount := log.RetainedByteCount()
+	if signingKeys != nil {
+		byteCount += int64(len(signingKeys.held())) * bridge.SigningPublicKeySize
+	}
 	func() {
 		network.stateLock.Lock()
 		defer network.stateLock.Unlock()
@@ -511,6 +533,65 @@ func (self *AclGateCache) load(network *aclGateNetwork) error {
 		return err
 	}
 	return loadErr
+}
+
+// Keeps in store each signing key that entries, a source's run, carry: an admission's, a Delegation's, and those of one that
+// is proposed. Nothing is checked, and nothing need be: a key is found by its own hash alone, which the rows name. Nil for
+// store, where the settings gave one, keeps none.
+func aclGateKeepSigningKeys(store *SigningKeyStore, entries [][]byte) {
+	if store == nil {
+		return
+	}
+	keep := func(body proto.Message) {
+		// a key of another size is none, and its hash is in no row
+		switch body := body.(type) {
+		case *protocol.SidecarAdmit:
+			_, _ = store.Keep(body.GetIdentityPublicKey())
+		case *protocol.Delegation:
+			_, _ = store.Keep(body.GetPubkey())
+		}
+	}
+	for _, entryBytes := range entries {
+		entry := &bridge.AuthEntry{}
+		if proto.Unmarshal(entryBytes, entry) != nil || entry.GetKind() != bridge.AuthEntryKindStatement {
+			continue
+		}
+		statement, err := configParseStatementUnverified(entry)
+		if err != nil {
+			continue
+		}
+		keep(statement.body)
+		proposal, ok := statement.body.(*protocol.AuthorityProposal)
+		if !ok {
+			continue
+		}
+		switch bridge.SignedType(proposal.GetStatementType()) {
+		case bridge.SignedType_SIGNED_SIDECAR_ADMIT, bridge.SignedType_SIGNED_DELEGATION:
+			if proposed, err := configProposedStatement(proposal, nil, 0, 0); err == nil {
+				keep(proposed.body)
+			}
+		}
+	}
+}
+
+// Lets go of each key that no row of state names, once a cold start is past the entries that carried them all.
+func aclGateForgetSigningKeys(store *SigningKeyStore, state *ConfigState) {
+	if store == nil {
+		return
+	}
+	named := map[[bridge.SigningKeyHashSize]byte]bool{}
+	name := func(keyHash []byte) {
+		if len(keyHash) == bridge.SigningKeyHashSize {
+			named[[bridge.SigningKeyHashSize]byte(keyHash)] = true
+		}
+	}
+	for _, row := range state.sidecars {
+		name(row.GetIdentityKeySha256())
+	}
+	for _, row := range state.delegations {
+		name(row.GetPubkeySha256())
+	}
+	store.retain(named)
 }
 
 // Installs a state's snapshot, never one at or below what the network holds, then the network's sidecars in the
@@ -555,7 +636,7 @@ func (self *AclGateCache) markLocal(network *aclGateNetwork) {
 		}
 		if network.log != nil {
 			self.byteTotal.Add(-network.byteCount)
-			network.log = nil
+			network.log, network.signingKeys = nil, nil
 			network.byteCount = 0
 			self.unloadedCount.Add(1)
 		}
@@ -620,7 +701,7 @@ func (self *AclGateCache) evict(loaded *aclGateNetwork) {
 				network.floor = snapshot.Pin
 			}
 			self.byteTotal.Add(-network.byteCount)
-			network.log = nil
+			network.log, network.signingKeys = nil, nil
 			network.byteCount = 0
 			network.snapshot.Store(nil)
 			self.sidecars.remove(network.networkId)
