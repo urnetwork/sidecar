@@ -12,6 +12,10 @@ import (
 	"time"
 )
 
+// A wait for a time is set for that time itself (clock_at.go). Without this it is set by a timeout from a reading of the
+// clock, and a step of the test between the two sets it late by the step, for a test that then waits for it forever.
+var _ ClockAt = (*harnessTestClock)(nil)
+
 // One timer, armed until its time.
 type harnessTestTimer struct {
 	at   time.Time
@@ -46,12 +50,39 @@ func (self *harnessTestClock) Now() time.Time {
 func (self *harnessTestClock) arm(at time.Time, fire func(at time.Time)) *harnessTestTimer {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	return self.armWithLock(at, fire)
+}
+
+func (self *harnessTestClock) armWithLock(at time.Time, fire func(at time.Time)) *harnessTestTimer {
 	self.timerSeq += 1
 	timer := &harnessTestTimer{at: at, seq: self.timerSeq, fire: fire}
 	self.timers = append(self.timers, timer)
 	close(self.armed)
 	self.armed = make(chan struct{})
 	return timer
+}
+
+// Arms a timer for at, or answers nil where the clock is there already.
+func (self *harnessTestClock) armAt(at time.Time, fire func(at time.Time)) *harnessTestTimer {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	timeout := at.Sub(self.now)
+	if timeout <= 0 {
+		return nil
+	}
+	return self.armWithLock(self.now.Add(timeout), fire)
+}
+
+// Takes timer back, false once it fired or was taken back.
+func (self *harnessTestClock) disarm(timer *harnessTestTimer) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	index := slices.Index(self.timers, timer)
+	if index < 0 {
+		return false
+	}
+	self.timers = slices.Delete(self.timers, index, index+1)
+	return true
 }
 
 func (self *harnessTestClock) After(timeout time.Duration) <-chan time.Time {
@@ -74,16 +105,24 @@ func (self *harnessTestClock) AfterFunc(timeout time.Duration, function func()) 
 	timer := self.arm(self.Now().Add(timeout), func(at time.Time) {
 		function()
 	})
-	return func() bool {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		index := slices.Index(self.timers, timer)
-		if index < 0 {
-			return false
-		}
-		self.timers = slices.Delete(self.timers, index, index+1)
-		return true
+	return func() bool { return self.disarm(timer) }
+}
+
+func (self *harnessTestClock) AfterAt(at time.Time) <-chan time.Time {
+	fired := make(chan time.Time, 1)
+	if self.armAt(at, func(at time.Time) { fired <- at }) == nil {
+		fired <- self.Now()
 	}
+	return fired
+}
+
+func (self *harnessTestClock) AfterFuncAt(at time.Time, function func()) (stop func() bool) {
+	timer := self.armAt(at, func(time.Time) { function() })
+	if timer == nil {
+		go function()
+		return func() bool { return false }
+	}
+	return func() bool { return self.disarm(timer) }
 }
 
 // Moves the clock forward by, firing each timer it passes in time order on this goroutine.

@@ -322,12 +322,7 @@ func readSponsorVaultAgain[T any](ctx context.Context, settings *ModelsKeySettin
 	if settings == nil {
 		settings = DefaultModelsKeySettings()
 	}
-	for attempt := 1; ; attempt += 1 {
-		result, err := read()
-		if !evsReadOvertaken(err) || ctx.Err() != nil || settings.ConfigReadAttemptCount <= attempt {
-			return result, err
-		}
-	}
+	return evsReadAgain(ctx, settings.ConfigReadAttemptCount, read)
 }
 
 // One read, under the admission and the incarnation that stand as it is made. A vault that did not answer it is no

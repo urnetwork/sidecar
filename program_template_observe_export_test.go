@@ -21,3 +21,30 @@ func ObserveProgramTemplateForTest(ctx context.Context, scheduler *ProgramSchedu
 	result, err := scheduler.RunDue(ctx, schedule)
 	return result, observed, err
 }
+
+// What a person's tap writes who marks the first finding of the program's entry as not useful, as reviewed now.
+func MarkProgramTemplateFindingForTest(ctx context.Context, standing *ProgramStanding, program, entry Id) (func() error, error) {
+	record, store, err := standing.open()
+	if err != nil {
+		return nil, err
+	}
+	record.programWriteLock.Lock()
+	defer record.programWriteLock.Unlock()
+	write, err := store.healthWrite(ctx, program, entry)
+	if err != nil {
+		return nil, err
+	}
+	version := write.previous.version
+	rule := version.health.Rules[0]
+	request := &ProgramTemplateCheckRequest{ProgramId: program, EntryId: entry, Rule: rule.Rule, FindingId: &rule.Findings[0].Id}
+	limit := store.settings.TemplateMaxByteCount
+	next, err := request.change(version, version.health, false, true, limit)
+	if err != nil {
+		return nil, err
+	}
+	reviewed, err := next.encode(version.Program.Template, limit)
+	if err != nil {
+		return nil, err
+	}
+	return func() error { return store.replaceTemplateHealth(ctx, request, false, reviewed) }, nil
+}

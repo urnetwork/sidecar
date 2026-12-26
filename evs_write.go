@@ -32,6 +32,10 @@
 // conflict row). That plan, and every one after it, is an attempt like the first, rebuilt, retokened or waited out
 // alike and held to the same check; a second creation's 409 goes back.
 //
+// The ref's other writers can overtake every plan of a write: the index writer's files or a parent directory moved
+// under each, and none of the write's own paths. A write whose caller would end there (EvsWritePathsArgs.insists, which
+// Write's are) starts over PushOvertakenCount times, held to what its first plan found.
+//
 // A write held to the version its caller read (EvsPathWrite.IfVersion; QD-721) is checked by every plan, the first
 // and each made again, so a rebuild or a creation's second plan never puts a caller's older bytes over a version
 // that landed meanwhile: the planner answers 409 PATH_CONFLICT itself, nothing sent. A 409 PATH_CONFLICT evs gives
@@ -132,6 +136,10 @@ type EvsWritePathsArgs struct {
 	// a person's or an agent's own change of the paths, which no change in the write queue tells of: the storage status
 	// says of them no more that they were not saved (evs_queue.go's noteSaved). Unset for what copies or re-keys content
 	saves bool
+	// a write whose caller ends where it does not land, as a person's act, an approved action and an agent's tool do:
+	// where the ref's other writers overtook every plan of it (evsWriteOvertaken) it starts over, PushOvertakenCount
+	// times. Unset for a write a later pass makes again
+	insists bool
 }
 
 // What a committed WritePaths did.
@@ -228,7 +236,7 @@ func (self *EvsRepo) Write(ctx context.Context, args *EvsWriteArgs) (*EvsWriteRe
 	}
 	writePathsArgs := &EvsWritePathsArgs{
 		RefName: args.RefName, Writes: []*EvsPathWrite{write}, AgentId: args.AgentId, Tainted: args.Tainted,
-		LimitedUse: args.LimitedUse, budget: budget, saves: queue == nil,
+		LimitedUse: args.LimitedUse, budget: budget, saves: queue == nil, insists: true,
 	}
 	var online evsQueueOnline
 	var joined *EvsWriteResult
@@ -459,6 +467,20 @@ func (self *EvsRepo) writePathsPlanned(ctx context.Context, args *EvsWritePathsA
 	var creationPlan *EvsWritePlan
 	rebuilds := 0
 	dueWaits := 0
+	// whether the write, overtaken at each plan so far or at a read that one is made of (no plan, so nothing sent), starts
+	// over. It stays held to what its first plan found (heldPushes, creations), so it is never written over another's
+	// version that came meanwhile
+	overtaken := 0
+	startsOver := func(err error, plan *EvsWritePlan) bool {
+		if !args.insists || ctx.Err() != nil || self.client.settings.PushOvertakenCount <= overtaken ||
+			!(plan == nil && evsReadOvertaken(err)) && !evsWriteOvertaken(evsWrittenConflict(err, args.Writes, plan)) {
+			return false
+		}
+		overtaken += 1
+		rebuilds = 0
+		vaultSupport{log: self.client.args.SupportLog}.evsRetried()
+		return true
+	}
 	for attempt := 0; ; attempt += 1 {
 		result, plan, err := self.writeOnce(ctx, args, refName, refId, exact || 0 < attempt, &rebuilds, extras, creations)
 		switch {
@@ -516,12 +538,17 @@ func (self *EvsRepo) writePathsPlanned(ctx context.Context, args *EvsWritePathsA
 				}
 			}
 			if len(creations) == 0 {
+				if startsOver(err, plan) {
+					continue
+				}
 				return nil, plan, err
 			}
 			// planned once more from a fresh read: the removal the first read did not show sets a creation's version,
 			// and a parent another writer created takes this push's delta
 			creationErr, creationPlan = err, plan
 			vaultSupport{log: self.client.args.SupportLog}.evsRetried()
+		case startsOver(err, plan):
+			continue
 		default:
 			return nil, plan, err
 		}

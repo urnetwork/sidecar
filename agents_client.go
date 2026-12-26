@@ -439,9 +439,12 @@ func (self *AgentsClient) alarm(repoId Id, version *EvsHistoryVersion) {
 	self.args.Alarm(&RecordAlarm{Reason: SidecarRecordAlarmPathRule, LogId: repoId, SidecarId: &signerId})
 }
 
-// A card as a reader takes it, at place.
+// A card as a reader takes it, at place. Agents that start at once write their cards beside each other, and a read they
+// overtook would end the start of the one that made it, so it is made again (evsReadAgain).
 func (self *AgentsClient) readCard(ctx context.Context, place *agentsPlace, name AgentName) (*AgentCardRead, error) {
-	return self.readCardFrom(ctx, place, evsLooked(ctx, place.agentsRepo), name)
+	return evsReadAgain(ctx, self.settings.CardReadAttemptCount, func() (*AgentCardRead, error) {
+		return self.readCardFrom(ctx, place, evsLooked(ctx, place.agentsRepo), name)
+	})
 }
 
 // readCard, of place's agents repo as repo reads it.

@@ -12,6 +12,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"sync/atomic"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
@@ -369,6 +370,52 @@ func TestRegisterOutlastsTheReposOtherWriters(t *testing.T) {
 	for _, name := range []AgentName{"late", "late-2"} {
 		if view, err := laptop.Card(world.ctx, name); !errors.Is(err, ErrAgentCardAbsent) {
 			t.Fatalf("%s's card after a refused start: %+v, %v", name, view, err)
+		}
+	}
+}
+
+// A repo whose reads of name's card the member's other agents overtake, the next left of them, with err.
+type testAgentsOvertakenReads struct {
+	AgentsRepoAccess
+	path string
+	err  error
+	left *atomic.Int64
+}
+
+func (self *testAgentsOvertakenReads) History(ctx context.Context, args *EvsReadArgs) (*EvsHistory, error) {
+	if args.Path == self.path && 0 <= self.left.Add(-1) {
+		return nil, self.err
+	}
+	return self.AgentsRepoAccess.History(ctx, args)
+}
+
+// PROG-3. The other agents' writes overtake an agent's read of its name as well as its write of the card. evs refused
+// nothing, so the name is read again and the start goes on. It ended there. A repo that stays so answers what was met, and
+// leaves no card.
+func TestRegisterOutlastsAnOvertakenRead(t *testing.T) {
+	for _, overtakenErr := range []error{ErrEvsReadStale, errEvsReadRounds} {
+		world := newTestAgentCardsWorld(t)
+		laptop, phone := world.client(world.laptop), world.client(world.phone)
+		if _, err := phone.Register(world.ctx, &AgentRegisterArgs{Name: "setup", Harness: "ur 1.0"}); err != nil {
+			t.Fatal(err)
+		}
+		var left atomic.Int64
+		repoOf := laptop.args.Repo
+		laptop.args.Repo = func(repoId Id) AgentsRepoAccess {
+			return &testAgentsOvertakenReads{AgentsRepoAccess: repoOf(repoId), path: AgentCardPath("fix"), err: overtakenErr, left: &left}
+		}
+
+		left.Store(1 << 40)
+		if registration, err := laptop.Register(world.ctx, &AgentRegisterArgs{Name: "fix", Harness: "ur 1.0"}); !errors.Is(err, overtakenErr) {
+			t.Fatalf("a name overtaken at each read: %+v, %v", registration, err)
+		}
+		if view, err := phone.Card(world.ctx, "fix"); !errors.Is(err, ErrAgentCardAbsent) {
+			t.Fatalf("the card of a refused start: %+v, %v", view, err)
+		}
+		left.Store(int64(world.settings.CardReadAttemptCount - 1))
+		registration, err := laptop.Register(world.ctx, &AgentRegisterArgs{Name: "fix", Harness: "ur 1.0"})
+		if err != nil || registration.Name != "fix" || !registration.Created {
+			t.Fatalf("a name whose first reads were overtaken by %v: %+v, %v", overtakenErr, registration, err)
 		}
 	}
 }

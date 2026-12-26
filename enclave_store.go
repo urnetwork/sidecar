@@ -555,7 +555,7 @@ func (self *EnclaveSettingsStore) write(ctx context.Context, read *EnclaveSettin
 	}
 	key := hex.EncodeToString(read.EnclaveId[:])
 	testHookBarrier("enclave.settings.write.before", key)
-	result, err := place.vault.WritePaths(ctx, &EvsWritePathsArgs{Writes: []*EvsPathWrite{write}})
+	result, err := place.vault.WritePaths(ctx, &EvsWritePathsArgs{Writes: []*EvsPathWrite{write}, insists: true})
 	testHookBarrier("enclave.settings.write.after", key)
 	var conflict *EvsPathConflictError
 	if errors.Is(err, ErrEvsPathMoved) || errors.As(err, &conflict) {

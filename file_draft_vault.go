@@ -133,7 +133,7 @@ func (self *filePersonDrafts) replace(ctx context.Context, id Id, version uint64
 	if data != nil {
 		write.Content = data
 	}
-	result, err := repo.WritePaths(withEvsWriteKept(ctx), &EvsWritePathsArgs{Writes: []*EvsPathWrite{write}})
+	result, err := repo.WritePaths(withEvsWriteKept(ctx), &EvsWritePathsArgs{Writes: []*EvsPathWrite{write}, insists: true})
 	if err != nil {
 		var conflict *EvsPathConflictError
 		if errors.Is(err, ErrEvsPathMoved) || errors.As(err, &conflict) {
