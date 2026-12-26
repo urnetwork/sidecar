@@ -539,7 +539,7 @@ type jjConflictFile struct {
 func (self *jjTrees) conflictFile(ctx context.Context, values []jjValue, labels []string) (*jjConflictFile, error) {
 	file := &jjConflictFile{values: values, places: jjSimplified(values), written: jjValue{mode: EvsGitModeFile}}
 	text := ""
-	if slices.ContainsFunc(values, func(value jjValue) bool { return value.mode != 0 && !value.file() }) {
+	if slices.ContainsFunc(jjPicked(values, file.places), func(value jjValue) bool { return value.mode != 0 && !value.file() }) {
 		// every version, those too that cancel, as stock jj tells them: the bases first, then the sides
 		removed, added := []string{}, []string{}
 		for i, value := range values {

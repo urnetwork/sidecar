@@ -414,6 +414,38 @@ func TestJjRunConflictOfAFolder(t *testing.T) {
 	}
 }
 
+// A link that cancels among a conflict's versions leaves the files' lines to settle, not a text about them.
+func TestJjConflictWhereALinkCancels(t *testing.T) {
+	repository := newJjRunTest(t).repository()
+	trees := &jjTrees{objects: repository.objects, settings: repository.settings}
+	value := func(mode uint32, text string) jjValue {
+		oid, err := trees.writeText(text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return jjValue{mode: mode, oid: oid}
+	}
+	link := value(EvsGitModeSymlink, "none.txt")
+	left, base, right := value(EvsGitModeFile, "left\n"), value(EvsGitModeFile, "base\n"), value(EvsGitModeFile, "right\n")
+	shown := func(values ...jjValue) string {
+		file, err := trees.conflictFile(t.Context(), values, []string{"one", "two", "three", "four", "five"}[:len(values)])
+		if err != nil {
+			t.Fatal(err)
+		}
+		text, err := trees.readText(t.Context(), file.written.oid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return text
+	}
+	if text := shown(left, link, link, base, right); !strings.HasPrefix(text, "<<<<<<< ") || !strings.Contains(text, "left\n") || !strings.Contains(text, "right\n") {
+		t.Fatalf("a link that cancels leaves %q", text)
+	}
+	if text := shown(left, link, right); !strings.HasPrefix(text, "Conflict:\n") || !strings.Contains(text, "Removing symlink with id ") {
+		t.Fatalf("a link that both sides wrote a file for is shown as %q", text)
+	}
+}
+
 // A commit whose every child is put elsewhere stays, where it stands or where it goes.
 func TestJjRunRebaseKeepsACommitWithoutChildren(t *testing.T) {
 	repository := newJjRunTest(t)
