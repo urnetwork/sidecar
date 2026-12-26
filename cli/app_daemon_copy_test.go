@@ -63,7 +63,7 @@ func TestAppDaemonRunsFromACopyOnWindows(t *testing.T) {
 			t.Fatalf("%+v, %v, and %d daemons of the installed ur itself", answer, err, world.spawns)
 		}
 		command := spawned[len(spawned)-1]
-		if want := []string{command.Path, "daemon", "--instance", "default", "--auto-spawned", "--app-ur=" + program}; !slices.Equal(command.Args, want) {
+		if want := []string{command.Path, "daemon", "--instance", "default", "--auto-spawned", "--app-started", "--app-ur=" + program}; !slices.Equal(command.Args, want) {
 			t.Fatalf("started %q, want %q", command.Args, want)
 		}
 		return command.Path

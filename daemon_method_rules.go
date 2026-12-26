@@ -399,6 +399,8 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"daemon.background":                 methodPlain,
 	"daemon.background.set":             methodConfirm,
 	"daemon.end":                        methodPersonOnly | methodConfirm,
+	"daemon.left":                       methodPlain,
+	"daemon.left.erase":                 methodPersonOnly | methodConfirm,
 	"devices.cosign":                    methodConfirm,
 	"devices.cosign.begin":              methodConfirm,
 	"devices.cosign.finish":             methodConfirm,
