@@ -816,6 +816,60 @@ func TestMergeStreamsThatAreOwedLeaveNoBaseWaiting(t *testing.T) {
 	}
 }
 
+// A signing has the look before it forgotten, whether it came to stand or not. Where the next look then gets no answer, no
+// base waits for a vault that owed merge streams alone, and the vault is looked at and signed for once its store answers.
+func TestASigningLeavesNoBaseWaitingForMergeStreams(t *testing.T) {
+	for _, signs := range []bool{false, true} {
+		net := newTestConfigNet(t)
+		phone := net.admitAdmin("lost phone")
+		repoId := net.movedRepo(net.owner, "a vault")
+		net.repoAdmin(net.owner, repoId, phone.sidecarId, protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD)
+		net.revokeLost(net.owner, phone.sidecarId)
+		state := net.log.State()
+		now := time.UnixMilli(state.TimeMs())
+		away, signs, lookCount, signCount := false, signs, 0, 0
+		client := &EvsClient{settings: DefaultEvsSettings(), log: NewNoopLogger()}
+		client.movedAgain.look = func(ctx context.Context, lookedId Id, leavingIds []Id) (*evsMovedLook, error) {
+			if lookedId != repoId {
+				return &evsMovedLook{}, nil
+			}
+			lookCount += 1
+			if away {
+				return nil, errTestMovedAgainAway
+			}
+			// a signer whose key changed stands for no stream, though it administers the vault
+			return &evsMovedLook{vault: true, signerIds: []Id{net.owner.sidecarId}, owed: []*EvsMovedOwed{{
+				RefId: testConfigId("a merge stream"), Version: 1, SignerId: net.owner.sidecarId,
+				vouch: func(ctx context.Context, auth *bridge.AuthPin) error { return nil },
+			}}}, nil
+		}
+		client.movedAgain.sign = func(ctx context.Context, signedId Id, owed []*EvsMovedOwed) error {
+			signCount += 1
+			if signs {
+				return nil
+			}
+			return errTestMovedAgainAway
+		}
+		pass := func(when string, fails bool, looks int, signings int) {
+			t.Helper()
+			_, err := client.signMovedAgainPass(t.Context(), state, net.owner.sidecarId, now, false)
+			if errors.Is(err, errTestMovedAgainAway) != fails || client.movedAgain.isOwing() || lookCount != looks || signCount != signings {
+				t.Errorf("signs %v, %s: a base waits %v, %d looks, %d signings: %v", signs, when, client.movedAgain.isOwing(), lookCount, signCount, err)
+			}
+		}
+		pass("the first pass", !signs, 1, 1)
+		away = true
+		pass("a pass with the store away", true, 2, 1)
+		for _, own := range []bool{false, true} {
+			if err := client.holdBaseMovedOwed(t.Context(), state, net.owner.sidecarId, own, now); err != nil {
+				t.Errorf("signs %v: a base, the loop's own %v, waits: %v", signs, own, err)
+			}
+		}
+		away, signs = false, true
+		pass("a pass with the store back", false, 3, 2)
+	}
+}
+
 // A pass that failed goes again later each time, but no later than this device's turn in another repo, and at once for a
 // device that ended since.
 func TestAFailedPassKeepsNoOtherRepoWaiting(t *testing.T) {

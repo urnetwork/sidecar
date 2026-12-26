@@ -20,7 +20,9 @@ type evsMovedKnown struct {
 	vault bool
 	// a look before the record was bound here, which tells whether a merge made the vault and not who stands for its merge
 	// streams
-	unbound   bool
+	unbound bool
+	// forgotten since (forget), all but that merge streams are all the vault may owe
+	forgotten bool
 	signerIds []Id
 	lookedAt  uint64
 }
@@ -70,11 +72,11 @@ type evsMovedAgainState struct {
 	save func(ctx context.Context)
 }
 
-// What this device's last look at the repo found, nil for none and for one that has to come again (unbound).
+// What this device's last look at the repo found, nil for none and for one that has to come again (unbound, forgotten).
 func (self *evsMovedAgainState) knownOf(repoId Id) *evsMovedKnown {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if known := self.known[repoId]; known != nil && !known.unbound {
+	if known := self.known[repoId]; known != nil && !known.unbound && !known.forgotten {
 		return known
 	}
 	return nil
@@ -95,10 +97,13 @@ func (self *evsMovedAgainState) bindRecords(records evsMovedRecords) {
 }
 
 // Whether this device's last look found that the repo has no ref a merge moved, so that all it may owe is a vault's merge
-// streams, which no base has to wait for: readers judge who stands for them in the state now, never at a pin.
+// streams, which no base has to wait for: readers judge who stands for them in the state now, never at a pin. A signing
+// has that look forgotten and changes nothing of it, whether the signature stands or not.
 func (self *evsMovedAgainState) streamsAlone(repoId Id) bool {
-	known := self.knownOf(repoId)
-	return known != nil && known.vault && !known.merged
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	known := self.known[repoId]
+	return known != nil && !known.unbound && known.vault && !known.merged
 }
 
 // Whether this device looked at the repo, and whether another look could find something owed there: whoever signed stands
@@ -169,11 +174,16 @@ func (self *evsMovedAgainState) keepKeys(repoId Id, voucherId Id, lookedAt uint6
 	self.knownKeys[repoId] = &evsMovedKeysKnown{voucherId: voucherId, lookedAt: lookedAt}
 }
 
-// Forgets a look, so that the next asks the store again.
+// Forgets a look, so that the next asks the store again. That a vault owes merge streams at most stays known
+// (streamsAlone): a store that does not answer then keeps no base waiting for them.
 func (self *evsMovedAgainState) forget(repoId Id) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	delete(self.known, repoId)
+	if known := self.known[repoId]; known != nil && !known.unbound && known.vault && !known.merged {
+		self.known[repoId] = &evsMovedKnown{vault: true, forgotten: true}
+	} else {
+		delete(self.known, repoId)
+	}
 }
 
 // When this device first saw the history owed in the repo at state, now the first time. goneIds signed it, or may have,
