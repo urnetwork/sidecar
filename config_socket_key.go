@@ -1,3 +1,5 @@
+//go:build !ios_extension
+
 // §9.4's K_sock as a config writer keeps it in the config repo's socket/key (§8.8; socket_key_ring.go has the file's
 // rules, the rotation's classes and its times). WithSocketKey is the step a writer's plan runs on the head it is about to
 // save (ConfigWriterArgs.SocketKey), whatever saves it:
@@ -22,7 +24,8 @@
 // by the newest base once that is cleared, before which every head was due the same step.
 //
 // A file no rule allows is left as it is: every reader refuses the names under it already, and what put it there is not
-// known here. On every leg, no connect type. The key's draw calls testHookSecret (newSocketKey).
+// known here. On every leg but the iPhone extension's, whose forwarder has no writer; no connect type. The key's draw
+// calls testHookSecret (newSocketKey).
 
 package sidecar
 
