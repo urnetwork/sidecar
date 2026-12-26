@@ -4031,8 +4031,9 @@ A person moves their data between devices or into the plan's storage, resolves w
 
 **Who:** sam, a phone's island and a NAS's store that share repo names, settings, addresses and a mailbox.
 
-1. The bar opens the wizard. Sam picks what moves, resolves each clash (keep both, merge, skip), reviews the settings
-   to sign and starts.
+1. The bar opens the wizard. Sam picks what moves and starts. The move finds the clashes and asks about each (keep
+   both, merge, skip), and nothing moves before the last answer. The settings to sign are reviewed during the run, and a
+   clash that comes up later is asked then, while the other repos go on.
 2. The app is killed, the network drops, the NAS restarts, and Sam resumes each time from another device.
 3. Sam later moves the store to another computer, then stops holding storage there.
 

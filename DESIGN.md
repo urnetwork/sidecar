@@ -14811,7 +14811,9 @@ A repo whose id the destination already holds is no clash where its history exte
 
 ```text
 files      every file from both: each source path's newest version written into the destination's ref, and a path
-           both changed keeping both versions, the source's beside it under its name suffixed with the source's;
+           both changed keeping both versions, the source's beside it under its name suffixed with the source's, as
+           a source's file goes beside a directory the destination has at its path; a file that would go below one of
+           the destination's files refuses the merge, whose clash is asked again without it, the source in use again;
            older versions stay with the source, which keep both or an export carries; a file a section gives its
            own merge follows it (§16.7's harness config)
 git        the source's git-lfs objects, refused outside the format2 gate, one the destination holds already touched
@@ -15920,7 +15922,12 @@ resume    each migration's state, its id and each repo's phase and cursor, lives
           phase finished, and the driver's sealed state, which keeps the destination and reason (QD-1714); every
           destination write is create-once with equal bytes counted as done, and a rerun lists what the destination
           holds, so a kill anywhere resumes, §22.8's barriers sitting at the inventory, each object's copy,
-          verification and free, and each clash's resolution; the wizard shows progress, pauses and resumes
+          verification and free, and each clash's resolution; a merge that goes on leaves alone what an earlier run
+          of it had brought, by the destination's own history since the merge began and, for a git ref, by the
+          migration's record: a file, a copy beside one, a mailbox's saved record, a branch or an agent that the
+          destination's people changed or deleted since stays as they have it, and a file whose content evs keeps no
+          more, so that nothing tells it, comes over again, as a needless copy is better than a missing file; the
+          wizard shows progress, pauses and resumes
           (`ur storage migrate`; §18's Migrations()). A run an error ends is failed, says why and keeps its record: the
           wizard asks to try again, and the person's Move or Resume goes on from the record as after a kill, a clash
           that run left open answered first. So failed ends no migration, and a store whose log has left it is never
