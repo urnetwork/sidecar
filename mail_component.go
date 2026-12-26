@@ -145,6 +145,9 @@ type mailComponentRun struct {
 	ingestRepoId Id
 	ingestCancel context.CancelFunc
 	ingestor     *MailIngestor
+	// the waiting mail a list last read through it, and when (MailClient.waitingEntries)
+	waitingMail     *MailWaitingList
+	waitingMailTime time.Time
 	// each group repo's goroutine, by repo (mail_component_group.go)
 	groupInboxes map[Id]*mailGroupInbox
 	// the receiver running, what ends it, and what closes its parts after

@@ -28,6 +28,19 @@ func awaitTestMailNote(t *testing.T, what string, done func() bool) {
 	}
 }
 
+// Gives the world's client the member's vault, which the component's ingest reads the blocked senders from.
+func openTestMailVault(world *mailClientTestWorld) {
+	parts := &mailBurnerTestParts{
+		mailClientTestParts: &mailClientTestParts{world: world},
+		vaultStore:          &mailBurnerTestVaultStore{mailVaultTestStore: newMailVaultTestStore()},
+		authority:           newMailVaultTestAuthority(world.device, world.member),
+		clock:               &mailTestClock{now: time.UnixMilli(testMailIngestPushMillis).UTC()},
+	}
+	world.client.stateLock.Lock()
+	defer world.client.stateLock.Unlock()
+	world.client.partsOverride = parts
+}
+
 // A message from the internet leaves one receive in the record: the grant its receiver listens under, that receiver, the
 // network's own mail host, the count and the size. It says nothing of the sender, the address or the content. A
 // receiver that a rule of the policy lets listen, with no grant filed, leaves none.
@@ -43,6 +56,7 @@ func TestReceivedInternetMailLeavesItsLineInTheRecord(t *testing.T) {
 		world.repos.rebuild()
 		world.client = world.newClient()
 		world.enable()
+		openTestMailVault(world)
 		host, _, _ := testPinSession(t, NewId())
 		record, err := host.Record()
 		if err != nil {

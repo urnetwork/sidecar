@@ -152,8 +152,18 @@ func runUrMailList(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	if urOptionBool(options, "--json") {
 		return printUrMailJson(cli, page)
 	}
-	if len(page.Messages) == 0 {
+	if len(page.Messages)+len(page.Waiting) == 0 {
 		cli.printf("no messages\n")
+	}
+	for _, message := range page.Waiting {
+		cli.printf("%s\n", urMailLine(message.Id, urMailTime(message.TimeMillis), "waits", message.From, message.Subject, message.Address))
+	}
+	if 0 < len(page.Waiting) || page.WaitingMore {
+		more := ""
+		if page.WaitingMore {
+			more = "; more wait than are shown"
+		}
+		fmt.Fprintf(cli.stderr, "mail that waits has arrived, and opens once the network's plan is paid or its mail has moved to your own storage%s\n", more)
 	}
 	for _, message := range page.Messages {
 		state := ""
