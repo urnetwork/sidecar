@@ -188,6 +188,10 @@ func (hosted *daemonHostedSearch) page(ctx context.Context, call *DaemonCall, re
 		if report && call.Notify != nil {
 			leg.env.Report = func(progress *SearchToolProgress) {
 				total := *progress
+				uncovered := 0
+				if progress.Uncovered != nil {
+					uncovered = *progress.Uncovered
+				}
 				for j, other := range legs {
 					if i != j {
 						p := other.stream.currentProgress()
@@ -195,10 +199,11 @@ func (hosted *daemonHostedSearch) page(ctx context.Context, call *DaemonCall, re
 						total.Total += p.Total
 						total.FetchBytes += p.FetchBytes
 						total.FetchedBytes += p.FetchedBytes
-						total.Uncovered += p.Uncovered
+						uncovered += p.Uncovered
 						total.Counts.add(searchToolCountsOf(&p))
 					}
 				}
+				total.Uncovered = searchToolUncoveredOf(uncovered)
 				call.Notify(DaemonMethodSearchProgress, &total)
 			}
 		}

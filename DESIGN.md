@@ -22404,6 +22404,9 @@ async         a call returns by wait_ms, inside 16.4's 30 s, with what has lande
               returns what landed meanwhile
 search_status per repo in scope: index state, coverage, cache bytes, last sync and each exclusion's reason; on
               an indexer, also remote serving counters (pages, refusals by code, CPU), never a requester or query
+uncovered     changes not yet searchable, a ref in coverage and a repo in search_status: left out where nobody
+              counted them, which is everywhere as of 2026-12-26, and 0 only where a count found none; the CLI
+              then says "not known whether every file is in the index", and "complete" only for a counted 0
 ```
 
 **Pages (QD-1718, QD-1721).** A sync that changes nothing a scan reads cannot end that scan or its cursor. Wait out a read already in progress before treating a stream as absent. Respect a changed entry or state, erasure, expiry, invalidated body or loss of read authority. Keep the existing pinned versions and refusal rules.
