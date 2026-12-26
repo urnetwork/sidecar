@@ -101,8 +101,8 @@ func prepareDaemonSocketDirectory(directory string) error {
 }
 
 // Listens on socketPath, removing a socket a killed daemon left. The caller holds the instance's lock, so no live
-// daemon owns the path.
-func listenDaemon(socketPath string) (net.Listener, error) {
+// daemon owns the path. The room for what a client leaves unread is the client's to ask for here (startDaemonClient).
+func listenDaemon(socketPath string, settings *SidecarLocalSettings) (net.Listener, error) {
 	if daemonSunPathMaxByteCount(runtime.GOOS) < len(socketPath) {
 		return nil, fmt.Errorf("the socket path is past sun_path's %d bytes", daemonSunPathMaxByteCount(runtime.GOOS))
 	}

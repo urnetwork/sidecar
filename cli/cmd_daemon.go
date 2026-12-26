@@ -1486,6 +1486,14 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	mcpServer.SetGrokTuiInstalled(func(grokHome string) bool {
 		return mcp.GrokTuiInstalled(stateDirectory, urGrokDirectory(grokHome, home), settings.Ingest)
 	})
+	// the events no daemon took since the last one ran are gaps of their runs (§16.7's How; mcp's hook_note.go)
+	mcpServer.Binder().SetHookNotes(mcp.NewHookNotes(stateDirectory, settings.Ingest, sidecar.SystemProcessTable()))
+	for _, hosted := range network.hosted() {
+		if err := mcpServer.Binder().TakeHookNotes(ctx, hosted.Sidecar); err != nil {
+			// they stand, and the network's next event or call takes them first
+			log.Warningf("[ur]the notes of missed hook events: %s", err)
+		}
+	}
 	// the gateway's run handles bind through the same run bindings (DESIGN-COMPUTE §8.9; mcp's hook_bind_gateway.go)
 	if gateway != nil {
 		gateway.SetRunBinder(mcpServer.Binder().GatewayRunBinder())

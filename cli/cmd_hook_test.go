@@ -68,6 +68,9 @@ func newTestHookCli(t *testing.T, socketPath string) (*urCli, *bytes.Buffer, *by
 	cli.ingest.HookTaskTimeout = 2 * exitTimeout
 	cli.ingest.HookTaskAskTimeout = exitTimeout
 	cli.ingest.HookContextTimeout = exitTimeout
+	// never the state folder of whoever runs the test, where a hook would leave its note
+	stateDirectory := t.TempDir()
+	cli.stateDirectory = func(instance string) (string, error) { return stateDirectory, nil }
 	return cli, stdout, stderr
 }
 

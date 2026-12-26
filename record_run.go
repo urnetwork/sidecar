@@ -177,6 +177,9 @@ type RunFile struct {
 	Marks []string `json:"marks,omitempty"`
 	// RECORD.md section 6.4's codes, each "code" or "code:count".
 	Gaps []string `json:"gaps"`
+	// The notes of missed hook events the gaps count while their files may still stand, so a daemon that stops between
+	// the two counts none again (§16.7; mcp's hook_note.go).
+	MissedNotes []string `json:"missed_notes,omitempty"`
 	// Its finds and what became of the files opened from it, for its Coverage. Nil for none.
 	Files *RunFileCounts `json:"files,omitempty"`
 	// The values its calls carried and the private inputs it asked for, for its Coverage. Nil for none.
@@ -272,6 +275,7 @@ func (self *RunFile) clone() *RunFile {
 	cloned.TaintReasons = slices.Clone(self.TaintReasons)
 	cloned.Marks = slices.Clone(self.Marks)
 	cloned.Gaps = slices.Clone(self.Gaps)
+	cloned.MissedNotes = slices.Clone(self.MissedNotes)
 	cloned.Files = self.Files.clone()
 	cloned.Private = self.Private.clone()
 	if self.Program != nil {
@@ -699,6 +703,22 @@ func (self *RunStore) AddSession(ctx context.Context, runId Id, sessionId string
 func (self *RunStore) AddGap(ctx context.Context, runId Id, code string) error {
 	return self.update(ctx, runId, func(run *RunFile) {
 		run.Gaps = addRunGap(run.Gaps, code)
+	})
+}
+
+// Counts one more missed_event for each of noteIds that the run has not counted yet, and keeps which it counted, in one
+// write, so a daemon that stops at any point counts each note once. standing are the ids of every note whose file
+// stands: a counted one of no file is forgotten.
+func (self *RunStore) AddMissedNotes(ctx context.Context, runId Id, noteIds []string, standing []string) error {
+	return self.update(ctx, runId, func(run *RunFile) {
+		counted := slices.DeleteFunc(run.MissedNotes, func(noteId string) bool { return !slices.Contains(standing, noteId) })
+		for _, noteId := range noteIds {
+			if !slices.Contains(counted, noteId) {
+				counted = append(counted, noteId)
+				run.Gaps = addRunGap(run.Gaps, RecordCoverageGapMissedEvent)
+			}
+		}
+		run.MissedNotes = counted
 	})
 }
 

@@ -161,7 +161,7 @@ func NewDaemon(ctx context.Context, settings *DaemonSettings) (*Daemon, error) {
 			return nil, err
 		}
 	}
-	listener, err := listenDaemon(socketPath)
+	listener, err := listenDaemon(socketPath, settings.Local)
 	if err != nil {
 		lock.Close()
 		return nil, err
