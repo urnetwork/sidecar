@@ -835,7 +835,7 @@ func (self *gkmGroupManager) lateDeliveryInFlow() (*gkmLateDelivery, error) {
 		floor = formFloor
 	}
 	if state.Pin().GetVersion() < floor.GetVersion() {
-		return nil, fmt.Errorf("%w: this state is below gen/%d's pin", ErrGkmAuthAhead, rotate.GetGeneration())
+		return nil, gkmPinAhead(floor.GetVersion(), "this state is below gen/%d's pin", rotate.GetGeneration())
 	}
 	at := client.clock.Now()
 	if generationTime := time.UnixMilli(rotate.GetTimeMs()); at.Before(generationTime) {

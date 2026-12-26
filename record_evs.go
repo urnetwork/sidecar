@@ -1989,9 +1989,9 @@ func (self *RecordEvsStreams) Deposit(ctx context.Context, repoId Id, deposit *R
 			if err != nil {
 				return nil, err
 			}
-			// one pump carries every log, so a deposit that waited here for a rotation would hold up the vault's
-			// push too: the writer asks again at the log's own next attempt
-			dropKey, err := repo.newestDropKey(ctx)
+			// one pump carries every log, so a deposit that waited here for a rotation, or for this device's own log,
+			// would hold up the vault's push too: the writer asks again at the log's own next attempt
+			dropKey, err := repo.newestDropKey(withoutGkmPinWait(ctx))
 			if err != nil {
 				return nil, err
 			}

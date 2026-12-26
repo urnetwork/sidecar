@@ -60,6 +60,11 @@ const gkmDropKeyFirstQuery = "&first=1"
 
 // The newest generation's drop key, under §10.5's depositor rule. See the file header.
 func (self *GkmGroupClient) DropKey(ctx context.Context, repoId Id) (*GkmDropKey, error) {
+	return gkmThroughPins(ctx, self, func() (*GkmDropKey, error) { return self.dropKey(ctx, repoId) })
+}
+
+// DropKey at the state this client holds now.
+func (self *GkmGroupClient) dropKey(ctx context.Context, repoId Id) (*GkmDropKey, error) {
 	manager := self.manager(repoId)
 	manager.flowLock.Lock()
 	defer manager.flowLock.Unlock()

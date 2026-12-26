@@ -120,8 +120,8 @@ func decodeGkmRotateDraft(encoded []byte) (*gkmRotateDraft, error) {
 }
 
 // `ur keys rotate`: a new generation now, REMOVE if one is due, else REQUEST. ErrGkmNotWriter for a device that may
-// not rotate, ErrGkmAuthAhead while its state is below the newest generation's pin, ErrGkmKeyMissing while it holds
-// no key of it, ErrGkmWait while gkm's state is ahead of this one.
+// not rotate, ErrGkmAuthAhead while its state is below the newest generation's pin and the log does not reach it
+// (gkm_pin_wait.go), ErrGkmKeyMissing while it holds no key of it, ErrGkmWait while gkm's state is ahead of this one.
 func (self *GkmGroupClient) RotateRepo(ctx context.Context, repoId Id) (*EvsRepoKey, error) {
 	return self.Rotate(ctx, repoId, GkmCauseRequest)
 }
@@ -129,9 +129,11 @@ func (self *GkmGroupClient) RotateRepo(ctx context.Context, repoId Id) (*EvsRepo
 // A rotation for cause, REQUEST or SCHEDULE; REMOVE is taken whenever the state requires it, whatever is asked.
 func (self *GkmGroupClient) Rotate(ctx context.Context, repoId Id, cause GkmCause) (*EvsRepoKey, error) {
 	manager := self.manager(repoId)
-	manager.flowLock.Lock()
-	defer manager.flowLock.Unlock()
-	return manager.rotateInFlow(ctx, cause)
+	return gkmThroughPins(ctx, self, func() (*EvsRepoKey, error) {
+		manager.flowLock.Lock()
+		defer manager.flowLock.Unlock()
+		return manager.rotateInFlow(ctx, cause)
+	})
 }
 
 // Whether this sidecar may rotate at a state and time (§10.9's Rotation alone row).
@@ -188,7 +190,7 @@ func (self *gkmGroupManager) rotateInFlow(ctx context.Context, cause GkmCause) (
 			floor = formFloor
 		}
 		if state.Pin().GetVersion() < floor.GetVersion() {
-			return nil, fmt.Errorf("%w: this state is below gen/%d's pin", ErrGkmAuthAhead, parent.GetGeneration())
+			return nil, gkmPinAhead(floor.GetVersion(), "this state is below gen/%d's pin", parent.GetGeneration())
 		}
 		if standing := gkmPinStanding(state, floor); errors.Is(standing, ErrGkmAuthOffChain) {
 			return nil, standing
