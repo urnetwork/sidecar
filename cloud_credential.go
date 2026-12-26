@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"slices"
 	"strings"
 )
@@ -103,6 +104,20 @@ func (self *CloudSignInStart) AdapterState() any {
 // The stack the sign-in was begun for, the zero Id for a new stack.
 func (self *CloudSignInStart) StackId() Id {
 	return self.stackId
+}
+
+// What the way back to a page (CloudSettings.BrowserReturnUrl) carries for this sign-in alone, by which the page there
+// finds the one that waits: the state that Google hands back, or the name of the stack that AWS made. "" for none.
+func (self *CloudSignInStart) ReturnKey() string {
+	switch {
+	case self.Cloud == CloudGcp:
+		if opened, err := url.Parse(self.Url); err == nil {
+			return opened.Query().Get("state")
+		}
+	case self.Cloud == CloudAws && self.stackId != (Id{}):
+		return cloudAwsStackName(self.stackId)
+	}
+	return ""
 }
 
 // Unreadable means a kept credential's record does not decode, so nothing reads it as this stack's.

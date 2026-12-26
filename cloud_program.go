@@ -107,6 +107,7 @@ const (
 	cloudProgramSignInProjects  = "sign_in_projects"
 	cloudProgramEndSignIn       = "end_sign_in"
 	cloudProgramLeaveSignIn     = "leave_sign_in"
+	cloudProgramLeaveSetup      = "leave_setup"
 )
 
 // The calls between the programs.

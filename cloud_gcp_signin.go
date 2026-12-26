@@ -15,7 +15,8 @@
 //	browser    ur.io's page can keep no client's secret, which Google asks of a web application for a code. So it asks
 //	           for what Google documents for one without a server: response_type token, and the token comes in the
 //	           fragment of the redirect, which no server is sent. No code and no refresh token are made. State, issuer,
-//	           scope and the token's place are as below
+//	           scope and the token's place are as below. The browser keeps that address in its history, so the token
+//	           is ended at Google once the setup needs it no more (cloud_gcp_revoke.go)
 //	token      held in memory alone (cloudGcpSetupToken) until setup ends or it lapses, never saved, never in the
 //	           kept credential, a record, a log line, an event or an error; a refresh token Google sends anyway is
 //	           cleared unread; an answer that does not grant cloud-platform is refused
@@ -215,7 +216,8 @@ func (self *cloudGcpSignIn) complete(ctx context.Context, redirectUrl string) (*
 	if read.ExpiresIn <= int64(lifetime/time.Second) {
 		lifetime = time.Duration(read.ExpiresIn) * time.Second
 	}
-	setup := &cloudGcpSetupToken{token: token, expiresAt: self.api.clock.Now().Add(lifetime)}
+	now := self.api.clock.Now()
+	setup := &cloudGcpSetupToken{token: token, expiresAt: now.Add(lifetime), usedAt: now}
 	// The person can put the app away after choosing a project. Expiry needs no further adapter call.
 	stop := self.api.clock.AfterFunc(lifetime, setup.erase)
 	setup.stateLock.Lock()
@@ -267,6 +269,10 @@ type cloudGcpSetupToken struct {
 	token     []byte
 	expiresAt time.Time
 	stop      func() bool
+	// no act gets it any more, and Google is to end it (cloud_gcp_revoke.go)
+	ended bool
+	// when its last act ended, or it came
+	usedAt time.Time
 }
 
 // A copy of the token, refused once it lapsed or was erased.
@@ -276,7 +282,7 @@ func (self *cloudGcpSetupToken) use(now time.Time) ([]byte, error) {
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if self.token == nil || !now.Before(self.expiresAt) {
+	if self.token == nil || self.ended || !now.Before(self.expiresAt) {
 		return nil, fmt.Errorf("%w: the sign-in lapsed", errCloudGcpSignIn)
 	}
 	return append([]byte{}, self.token...), nil
@@ -370,5 +376,5 @@ func (self *cloudGcpSetupToken) live(now time.Time) bool {
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return self.token != nil && now.Before(self.expiresAt)
+	return self.token != nil && !self.ended && now.Before(self.expiresAt)
 }
