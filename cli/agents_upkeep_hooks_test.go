@@ -250,27 +250,23 @@ func TestASilentAgentLeavesTheListAfterAMonth(t *testing.T) {
 		})
 		return isRetired
 	}
-	// a day passes once the last look at the cards is over: it rests a day, which began within the hour
-	day := func() {
-		t.Helper()
-		phone.await("the daily look at the cards is over", func() (bool, string) {
-			rested := phone.net.Clock().Now().Add(settings.RetirePassInterval)
-			pending := phone.net.Clock().PendingTimers()
-			return slices.ContainsFunc(pending, func(at time.Time) bool {
-				return rested.Add(-time.Hour).Before(at) && !rested.Before(at)
-			}), "it goes on"
-		})
-		phone.net.Clock().Advance(settings.RetirePassInterval)
+	days := func(until time.Time) {
+		for phone.net.Clock().Now().Before(until) {
+			testPassStep(phone.ctx, phone.net.Clock(), settings.RetirePassInterval)
+		}
 	}
-	for phone.net.Clock().Now().Before(registered.Add(settings.RetireAfterIdle - 2*settings.RetirePassInterval)) {
-		day()
-	}
+	days(registered.Add(settings.RetireAfterIdle - 2*settings.RetirePassInterval))
+	// a look at the cards that is over rests a day, which began within the hour
+	phone.await("the daily look at the cards is over", func() (bool, string) {
+		rested := phone.net.Clock().Now().Add(settings.RetirePassInterval)
+		return slices.ContainsFunc(phone.net.Clock().PendingTimers(), func(at time.Time) bool {
+			return rested.Add(-time.Hour).Before(at) && !rested.Before(at)
+		}), "it goes on"
+	})
 	if retired() {
 		t.Fatal("the agent left the list before a month of silence")
 	}
-	for range 4 {
-		day()
-	}
+	days(phone.net.Clock().Now().Add(4 * settings.RetirePassInterval))
 	phone.await("the silent agent stays in the list", func() (bool, string) {
 		view, err := client.Card(phone.ctx, "fix")
 		if err != nil {
