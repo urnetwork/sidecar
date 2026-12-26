@@ -874,6 +874,10 @@ var (
 	_ sidecar.GkmClient       = (*urNetworkGkm)(nil)
 	_ sidecar.GkmGroupDrafter = (*urNetworkGkm)(nil)
 	_ sidecar.GkmConfigJoiner = (*urNetworkGkm)(nil)
+	// the core asks for it by its shape: without it "Continue without" never learns what gkm knows (storage_upgrade_without.go)
+	_ interface {
+		HeldElsewhere(ctx context.Context, repoId sidecar.Id, without sidecar.Id) (bool, error)
+	} = (*urNetworkGkm)(nil)
 )
 
 // This host forms and follows groups through their signed generation and KeyDelivery wraps.
@@ -989,6 +993,15 @@ func (self *urNetworkGkm) RepoKey(ctx context.Context, repoId sidecar.Id, genera
 		return nil, err
 	}
 	return group.RepoKey(ctx, repoId, generation)
+}
+
+// The group client's, ErrGkmUnavailable before it is built.
+func (self *urNetworkGkm) HeldElsewhere(ctx context.Context, repoId sidecar.Id, without sidecar.Id) (bool, error) {
+	group, err := self.group()
+	if err != nil {
+		return false, err
+	}
+	return group.HeldElsewhere(ctx, repoId, without)
 }
 
 // The group client's, ErrGkmUnavailable before it is built.

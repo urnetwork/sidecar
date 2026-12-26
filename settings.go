@@ -889,6 +889,10 @@ type GkmSettings struct {
 	AckInterval time.Duration
 	// §10.6's late wraps: a recipient asks for a late delivery of one generation at most this often: 1 min.
 	LateAskInterval time.Duration
+	// How long after a failed try the wraps of a recovery code in effect are tried again: 5 s, about what gkm takes to
+	// read of a new code. Each failed try in a row waits twice as long, up to ResyncInterval, from when the resyncs
+	// alone try. Non-positive leaves every try to a wake.
+	RecoveryRetryInterval time.Duration
 	// QD-031 (decided): a GenRotate's drop key lives this long, drop_not_after_ms = time_ms + this: 90 days.
 	DropKeyLifetime time.Duration
 	// How long before a drop key lapses a writer renews it with a SCHEDULE rotation, at its hourly resync and at
@@ -1026,6 +1030,7 @@ func DefaultGkmSettings() *GkmSettings {
 		KeyPackageRetryInterval:      1 * time.Hour,
 		AckInterval:                  24 * time.Hour,
 		LateAskInterval:              1 * time.Minute,
+		RecoveryRetryInterval:        5 * time.Second,
 		DropKeyLifetime:              90 * 24 * time.Hour,
 		DropKeyRenewBefore:           7 * 24 * time.Hour,
 		GenerationPageMaxCount:       1024,

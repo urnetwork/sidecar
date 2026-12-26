@@ -176,7 +176,10 @@ func TestDaemonNamesWhatGoingOnWithoutADeviceGivesUp(t *testing.T) {
 // Where another computer may have the keys, the refusal names the computers that have to be on, and no folder to give up.
 func TestDaemonNamesTheComputersToTurnOnFirst(t *testing.T) {
 	moves, mover, _ := newTestStorageMoves(t, nil)
-	mover.holders = &StorageMoveHoldersError{RepoIds: []Id{NewId()}, Devices: []*StorageServedDevice{{DeviceName: "nas", HeardAtMs: 7}, {DeviceName: "phone", Phone: true}}}
+	nasId, phoneId := NewId(), NewId()
+	mover.holders = &StorageMoveHoldersError{RepoIds: []Id{NewId()}, Devices: []*StorageServedDevice{
+		{SidecarId: nasId, DeviceName: "nas", HeardAtMs: 7}, {SidecarId: phoneId, DeviceName: "phone", Phone: true},
+	}}
 	daemon := newDispatchTestDaemon(t)
 	unlock := &testRecoveryUnlock{}
 	unlock.setAnswer(nil)
@@ -193,7 +196,7 @@ func TestDaemonNamesTheComputersToTurnOnFirst(t *testing.T) {
 	}
 	reply := result.(*DaemonStorageMigrateReply)
 	if reply.Refusal == nil || reply.Refusal.Code != StorageRefusalRefused || len(reply.Left) != 0 || len(reply.TurnOn) != 2 ||
-		*reply.TurnOn[0] != (DaemonStorageTurnOn{Name: "nas", HeardAtMs: 7}) || *reply.TurnOn[1] != (DaemonStorageTurnOn{Name: "phone", Phone: true}) {
+		*reply.TurnOn[0] != (DaemonStorageTurnOn{SidecarId: nasId, Name: "nas", HeardAtMs: 7}) || *reply.TurnOn[1] != (DaemonStorageTurnOn{SidecarId: phoneId, Name: "phone", Phone: true}) {
 		t.Fatalf("%+v, %+v", reply.Refusal, reply.TurnOn)
 	}
 }

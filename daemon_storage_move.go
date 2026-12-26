@@ -56,6 +56,7 @@ type DaemonStorageLeft struct {
 // A computer that may have the keys of what the device that is gone brought. It has to be on for a few minutes, or be
 // removed from the network, before going on without that device gives anything up.
 type DaemonStorageTurnOn struct {
+	SidecarId Id `json:"sidecar_id"`
 	// "" where nobody here knows its name.
 	Name  string `json:"name"`
 	Phone bool   `json:"phone,omitempty"`
@@ -242,7 +243,7 @@ func (self *daemonStorageJobs) goOnWithout(ctx context.Context, call *DaemonCall
 		var holders *StorageMoveHoldersError
 		if replyErr == nil && errors.As(err, &holders) {
 			for _, device := range holders.Devices {
-				reply.TurnOn = append(reply.TurnOn, &DaemonStorageTurnOn{Name: device.DeviceName, Phone: device.Phone, HeardAtMs: device.HeardAtMs})
+				reply.TurnOn = append(reply.TurnOn, &DaemonStorageTurnOn{SidecarId: device.SidecarId, Name: device.DeviceName, Phone: device.Phone, HeardAtMs: device.HeardAtMs})
 			}
 		}
 		var left *StorageMoveLeftError
