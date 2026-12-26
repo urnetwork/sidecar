@@ -375,6 +375,42 @@ func TestTeamFindAddsAnnouncedRuns(t *testing.T) {
 	}
 }
 
+// A search of the Team directory that ended, but could not look in all of it, is no complete one: a run announced in the
+// part it left out may be the one asked for, so the find names no clear match and says so. Exclusions by the scope's own
+// rules are no gap.
+func TestATeamFindSaysThatItsSearchHadAGap(t *testing.T) {
+	env := newTestAgentToolsEnv(t)
+	repo := testConfigId("Team directory").String()
+	var coverage []*SearchToolCoverage
+	env.tools.args.SearchTeam = func(context.Context, Id, *SearchAgentsToolArgs, *AgentsTeamSearchAccess) (*SearchAgentsToolResult, error) {
+		return &SearchAgentsToolResult{Complete: true, Groups: []*SearchToolGroup{}, Coverage: coverage}, nil
+	}
+	caller := (&testAgentsCaller{}).caller("helper")
+	caller.TeamSearch = func(context.Context) (*AgentsTeamSearchAccess, error) {
+		return &AgentsTeamSearchAccess{Env: &SearchToolEnv{}}, nil
+	}
+	for _, test := range []struct {
+		row  *SearchToolCoverage
+		want bool
+	}{
+		{row: &SearchToolCoverage{RepoId: repo, State: "searched"}, want: true},
+		{row: &SearchToolCoverage{RepoId: repo, State: "searched", Uncovered: 1}},
+		{row: &SearchToolCoverage{RepoId: repo, State: SearchExcludedUnbuilt}},
+		{row: &SearchToolCoverage{RepoId: repo, State: SearchExcludedNoIndex}, want: true},
+	} {
+		coverage = []*SearchToolCoverage{test.row}
+		answer, err := env.tools.Find(env.world.ctx, caller, &AgentFindToolArgs{Scope: AgentFindScopeTeam, Task: "rate limiter"}, HarnessUntrustedText)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := answer.Data.(*AgentFindResult)
+		if found.Team == nil || found.Team.Complete != test.want || strings.Contains(answer.Text, "Team search is incomplete.") == test.want ||
+			!test.want && (found.Clear != "" || !found.Confirm) {
+			t.Errorf("a search over %+v: %+v beside %+v, %s", test.row, found.Team, found, answer.Text)
+		}
+	}
+}
+
 func TestTeamSearchKeepsOnlyLiveAnnouncementsInItsDirectory(t *testing.T) {
 	world := newTestAgentCardsWorld(t)
 	repoId := testConfigId("own Team directory")
