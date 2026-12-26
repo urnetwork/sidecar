@@ -16,7 +16,6 @@ package sidecar
 import (
 	"context"
 	"fmt"
-	"slices"
 )
 
 // A run's mark that limits which models it reaches (§25.10), as the run store keeps it.
@@ -63,7 +62,8 @@ func (self *inferSourceChecker) callMarks(ctx context.Context, request *InferReq
 	return nil, nil
 }
 
-// service_model where call carries limited_use and policy's limited_use line does not list its model; a local model,
+// service_model where call carries limited_use, or a mark this build does not know (RunMarksLimitedUse), and policy's
+// limited_use line does not list its model; a local model,
 // which nothing leaves, is never refused here, and the checks never ask the marks of one.
 func (self *inferSourceChecker) checkMarks(ctx context.Context, call *InferCall, policy *ComputePolicy) error {
 	marks, err := self.callMarks(ctx, call.Request)
@@ -71,9 +71,9 @@ func (self *inferSourceChecker) checkMarks(ctx context.Context, call *InferCall,
 		return inferRefused(call, InferRefusedRuleMarks, "the run's marks do not read: %s", err)
 	}
 	if call.Entry.Kind == InferCatalogKindTee {
-		call.placement.private = slices.Contains(marks, "private")
+		call.placement.private = HarnessMarkOf(marks)&HarnessMarkPrivate != 0
 	}
-	if !slices.Contains(marks, inferMarkLimitedUse) || (!call.Entry.Kind.personal() && policy.LimitedUse(call.Entry.Provider, call.Entry.Model)) {
+	if !RunMarksLimitedUse(marks, nil) || (!call.Entry.Kind.personal() && policy.LimitedUse(call.Entry.Provider, call.Entry.Model)) {
 		return nil
 	}
 	return &InferError{

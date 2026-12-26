@@ -61,6 +61,31 @@ func TestCheckLimitedUseRefusesUnlistedModel(t *testing.T) {
 	}
 }
 
+// A mark this build does not know, as a newer one may have written it, reads as every mark, on a run and on a gateway's
+// call; the private mark, which this build knows, refuses no remote model.
+func TestCheckUnknownMarkRefusesUnlistedModel(t *testing.T) {
+	newerRun, privateRun := NewId(), NewId()
+	world := newTestInferCheckWorld(t, func(world *testInferCheckWorld) {
+		world.marks.runs[newerRun] = []string{"mark_of_a_newer_build"}
+		world.marks.runs[privateRun] = HarnessMarkPrivate.Names()
+		world.bindingMark("codex-1", "mark_of_a_newer_build")
+	})
+	model := "chutes-qwen3.8-27b-tee-high"
+	testInferErrorOf(t, world.infer(t, testInferRunRequest(model, newerRun)), InferErrorServiceModel)
+	bound := testInferRunRequest(model, NewId())
+	bound.Binding = &InferBinding{GrantId: NewId(), Handle: "codex-1"}
+	testInferErrorOf(t, world.infer(t, bound), InferErrorServiceModel)
+	if world.dispatched() != 0 {
+		t.Fatal("a call with an unknown mark ran")
+	}
+	if err := world.infer(t, testInferRunRequest("local-gemma-4-e4b-off", newerRun)); err != nil {
+		t.Errorf("a local model on a run with an unknown mark: %v", err)
+	}
+	if err := world.infer(t, testInferRunRequest(model, privateRun)); err != nil {
+		t.Errorf("a remote model on a private run: %v", err)
+	}
+}
+
 // A gateway call is checked against the union of the marks of every run its binding may name, which the binder answers,
 // never the marks of the run its headers name alone; a binding whose marks do not read fails closed.
 func TestCheckGatewayBindingUnionOfMarks(t *testing.T) {
