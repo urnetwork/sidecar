@@ -9,6 +9,9 @@
 //	          its file, so a write whose answer was lost finds its own message there
 //	inbox     while a run is open here and the device is connected, a watch hands the run its messages for its next turn
 //	          (agents_deliver.go, agents_harness_inbox.go). It starts again with each connection
+//	deposits  while the device is connected, what others in the network wrote to the agents it hosts, and to the
+//	          person's me, is read into their inboxes, as the network's rules allow each sender (agents_deposit.go). A
+//	          network whose only devices are the person's own has nobody to read from
 //
 // Nothing runs while the app is in the background, before the device has an identity and a client, or while nothing
 // waits: an idle device asks its clock for nothing here.
@@ -34,11 +37,18 @@ type agentsUpkeep struct {
 	workers sync.WaitGroup
 	// a message stays in the outbox after its first write failed
 	kept chan struct{}
+	// the network's log moved on
+	entries chan struct{}
 }
 
 // Registers the upkeep, which every Sidecar on a compute leg then runs until it ends.
 func init() {
 	registerComputeComponent(agentsUpkeepComponentName, newSidecarAgentsUpkeep, (*agentsUpkeep).close)
+	registerSidecarEntryListener(func(sidecar *Sidecar, entry *SidecarAuthorityEntry) {
+		if entry == nil || entry.Applied {
+			sidecar.tellAgentsUpkeep(func(upkeep *agentsUpkeep) chan struct{} { return upkeep.entries })
+		}
+	})
 }
 
 // The upkeep of sidecar's agents, its workers started. They read the agents client and the network at use.
@@ -47,9 +57,9 @@ func newSidecarAgentsUpkeep(sidecar *Sidecar) (*agentsUpkeep, error) {
 	if settings == nil {
 		settings = DefaultSkillSettings()
 	}
-	upkeep := &agentsUpkeep{sidecar: sidecar, settings: settings, kept: make(chan struct{}, 1)}
+	upkeep := &agentsUpkeep{sidecar: sidecar, settings: settings, kept: make(chan struct{}, 1), entries: make(chan struct{}, 1)}
 	upkeep.ctx, upkeep.cancel = context.WithCancel(sidecar.ctx)
-	for _, run := range []func(){upkeep.runOutbox, upkeep.runInbox} {
+	for _, run := range []func(){upkeep.runOutbox, upkeep.runInbox, upkeep.runDeposits} {
 		upkeep.workers.Add(1)
 		go func() {
 			defer upkeep.workers.Done()
@@ -70,12 +80,17 @@ func (self *agentsUpkeep) close() {
 
 // Tells this Sidecar's upkeep that a message waits in the outbox. Never blocks.
 func (self *Sidecar) agentsOutboxKept() {
+	self.tellAgentsUpkeep(func(upkeep *agentsUpkeep) chan struct{} { return upkeep.kept })
+}
+
+// Signals the channel that signal picks of this Sidecar's upkeep, where it runs. Never blocks.
+func (self *Sidecar) tellAgentsUpkeep(signal func(upkeep *agentsUpkeep) chan struct{}) {
 	upkeep, err := sidecarComputeComponent[agentsUpkeep](self, agentsUpkeepComponentName)
 	if err != nil {
 		return
 	}
 	select {
-	case upkeep.kept <- struct{}{}:
+	case signal(upkeep) <- struct{}{}:
 	default:
 	}
 }
@@ -226,6 +241,50 @@ func (self *agentsUpkeep) runInbox() {
 		}
 		watch.Close()
 		stop()
+	}
+}
+
+// The deposits' rounds: see the file header.
+func (self *agentsUpkeep) runDeposits() {
+	for {
+		changes := self.changes()
+		var client *AgentsClient
+		var watch *AgentDepositWatch
+		if !self.work(func(ctx context.Context) {
+			var err error
+			if client, err = self.sidecar.AgentsClient(); err != nil || !client.takesDeposits() {
+				return
+			}
+			if watch, err = client.WatchDeposits(ctx, &AgentDepositWatchArgs{Ingest: &AgentIngestArgs{Own: true, Me: true}}); err != nil {
+				watch = nil
+			}
+		}) {
+			if watch != nil {
+				watch.Close()
+			}
+			return
+		}
+		watching, stop := self.sidecar.untilWorkPauses(self.ctx)
+		for isWaiting := true; isWaiting; {
+			select {
+			case <-watching.Done():
+				isWaiting = false
+			case <-changes.generation:
+				isWaiting = false
+			case <-changes.replica:
+				isWaiting = false
+			case <-self.entries:
+				// somebody came or left, or the member's first agent did
+				isWaiting = client != nil && client.takesDeposits() == (watch != nil)
+			}
+		}
+		if watch != nil {
+			watch.Close()
+		}
+		stop()
+		if self.ctx.Err() != nil {
+			return
+		}
 	}
 }
 

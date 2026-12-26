@@ -48,22 +48,28 @@ func newTestAgentsDaemon(t *testing.T) *testAgentsDaemon {
 	t.Cleanup(func() { world.net.Clock().Advance(sidecar.DefaultHarnessSettings().WorkUpdateMinInterval) })
 	world.awaitVault(engines, daemon.running, pairs[0].reader)
 	daemon.prepare()
-	configId, err := sidecar.IdFromBytes(daemon.running.ConfigFollower().VerifiedState().Genesis().GetConfigRepoId())
+	testAgentsConfigRepo(t, world, daemon.running)
+	return daemon
+}
+
+// Makes the first key of the network's config repo, which the names of agents' repos are filed under.
+func testAgentsConfigRepo(t *testing.T, world *testUrFollowWorld, device *sidecar.Sidecar) sidecar.Id {
+	t.Helper()
+	configId, err := sidecar.IdFromBytes(device.ConfigFollower().VerifiedState().Genesis().GetConfigRepoId())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := daemon.running.EvsClient().CreateRepo(world.ctx, &sidecar.EvsCreateRepoArgs{
+	if _, err := device.EvsClient().CreateRepo(world.ctx, &sidecar.EvsCreateRepoArgs{
 		Kind: protocol.RepoKind_REPO_KIND_CONFIG, ResumeRepoId: &configId,
 	}); err != nil {
 		t.Fatal(err)
 	}
-	return daemon
+	return configId
 }
 
-// The network files the statements that make an agent's repos.
-func (self *testAgentsDaemon) prepare() {
-	self.t.Helper()
-	device := self.running
+// The network files the statements that make the repos of device's agents.
+func testAgentsFileRepos(t *testing.T, engines *enginenet.Engines, device *sidecar.Sidecar) {
+	t.Helper()
 	restore, err := sidecar.SetHarnessVaultTestStatementPoster(device, func(ctx context.Context, kind bridge.SignedType, body proto.Message) error {
 		create, ok := body.(*protocol.RepoCreate)
 		if kind != bridge.SignedType_SIGNED_REPO_CREATE || !ok ||
@@ -71,17 +77,23 @@ func (self *testAgentsDaemon) prepare() {
 			return errors.New("only an agent's repos are made here")
 		}
 		create = proto.CloneOf(create)
-		_, err := self.engines.PostStatement(ctx, device, kind, func(header *bridge.StatementHeader) proto.Message {
+		_, err := engines.PostStatement(ctx, device, kind, func(header *bridge.StatementHeader) proto.Message {
 			create.Header = header
 			return create
 		})
 		return err
 	})
 	if err != nil {
-		self.t.Fatal(err)
+		t.Fatal(err)
 	}
-	self.t.Cleanup(restore)
-	record, err := device.Record()
+	t.Cleanup(restore)
+}
+
+// Lets the daemon's agents register, and their runs be recorded.
+func (self *testAgentsDaemon) prepare() {
+	self.t.Helper()
+	testAgentsFileRepos(self.t, self.engines, self.running)
+	record, err := self.running.Record()
 	if err != nil {
 		self.t.Fatal(err)
 	}
@@ -239,5 +251,59 @@ func TestAMessageBetweenAgentsReachesTheNextTurnAndStartsNone(t *testing.T) {
 	read = daemon.prompt(agent, "Anything else?")
 	if count := bytes.Count(read, []byte(late)); count != 1 {
 		t.Fatalf("the run read %q %d times", late, count)
+	}
+}
+
+// Another member's agent writes to this member's, which no run reads now: the daemon reads it into the inbox by itself,
+// as another's word.
+func TestAMessageFromAnotherMembersAgentIsReadIntoTheInbox(t *testing.T) {
+	world, engines, pairs := newDaemonHostedReaderWorld(t, 1, true)
+	owner, other := pairs[0].writer, pairs[0].reader
+	testAgentsFileRepos(t, engines, owner)
+	testAgentsFileRepos(t, engines, other)
+	testDaemonGkmRepoReader(t, world, owner, other, testAgentsConfigRepo(t, world, owner))
+	register := func(device *sidecar.Sidecar, name string) (*sidecar.AgentsClient, *sidecar.AgentRegistration) {
+		t.Helper()
+		client, err := device.AgentsClient()
+		if err != nil {
+			t.Fatal(err)
+		}
+		registration, err := client.Register(world.ctx, &sidecar.AgentRegisterArgs{Name: name})
+		if err != nil {
+			t.Fatalf("the agent %s: %v", name, err)
+		}
+		return client, registration
+	}
+	ownerClient, fix := register(owner, "fix")
+	otherClient, _ := register(other, "asker")
+	if _, err := other.ConfigFollower().Client().WaitFor(world.ctx, owner.ConfigFollower().Client().Pin().GetVersion()); err != nil {
+		t.Fatal(err)
+	}
+
+	const body = "may I use your limiter?"
+	sent, err := otherClient.Send(world.ctx, &sidecar.AgentSendArgs{From: "asker", Body: body, ToAddress: &sidecar.AgentAddress{
+		MemberId: world.networks[0].Owner().MemberId, Name: fix.Name, RepoId: fix.InboxRepoId,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for {
+		thread, err := ownerClient.Thread(world.ctx, fix.InboxRepoId, sent.Message.Thread)
+		if err == nil && len(thread.Messages) != 0 {
+			if len(thread.Messages) != 1 || thread.Messages[0].Message.Body != body {
+				t.Fatalf("the inbox holds %d messages", len(thread.Messages))
+			}
+			trust := thread.Messages[0].Trust
+			if !trust.Deposited || trust.Trusted() || !trust.Taints() || trust.Sender.SidecarId != other.Identity().SidecarId {
+				t.Fatalf("another member's message reads as %+v", trust)
+			}
+			return
+		}
+		world.net.Clock().Advance(time.Second)
+		select {
+		case <-world.ctx.Done():
+			t.Fatalf("the message is not in the inbox: %v", err)
+		case <-time.After(20 * time.Millisecond):
+		}
 	}
 }
