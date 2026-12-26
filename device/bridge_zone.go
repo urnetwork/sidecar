@@ -7,7 +7,8 @@
 // compiler drops a client name equal to a live published host or record owner (BRIDGE-M4-16), so the zone checks
 // nothing more. A zone is immutable, built when the bridge adopts a state, versioned with its rules; Bridge.LocalZone
 // hands out a view that reads the newest, so a new state's names take effect at once. Before a state, and while the
-// posture holds none, the names of BridgeSettings.WaitingNameZones wait. Names never reach a log (I-13).
+// posture holds none, the names below BridgeSettings.WaitingNameZones wait, but for those the network's zone publishes.
+// Names never reach a log (I-13).
 //
 // A BridgeZone and the view are safe for concurrent use, and Answer is inline-safe: no lock, and no allocation for a
 // host given in lower case without a trailing dot, as connect's mux gives one.
@@ -219,18 +220,26 @@ func (self *bridgeZoneView) AnswerOrWait(host string, qtype uint16) (addrs []net
 }
 
 // Whether host is below a zone of BridgeSettings.WaitingNameZones while the posture is past legacy: asked with no state
-// in force. A zone's own name is no client's and passes through, as it does with a state.
+// in force. A zone's own name is no client's and passes through, as it does with a state, and so does a name whose label
+// right under the zone is published: the compiler drops a client name equal to it, so no state would own either.
 func (self *Bridge) waitsForName(host string) bool {
 	if self.settings.WaitingNameZones == nil {
 		return false
 	}
 	host = bridgeZoneNormal(host)
-	below := slices.ContainsFunc(self.settings.WaitingNameZones(), func(zone string) bool {
+	zones, publishedNames := self.settings.WaitingNameZones()
+	private := slices.ContainsFunc(zones, func(zone string) bool {
 		zone = bridgeZoneNormal(zone)
-		relative, under := strings.CutSuffix(host, zone)
-		return zone != "" && under && 1 < len(relative) && strings.HasSuffix(relative, ".")
+		relative, under := strings.CutSuffix(host, "."+zone)
+		if zone == "" || !under || relative == "" {
+			return false
+		}
+		label := relative[strings.LastIndexByte(relative, '.')+1:]
+		return !slices.ContainsFunc(publishedNames, func(published string) bool {
+			return strings.EqualFold(strings.TrimSuffix(published, "."), label)
+		})
 	})
-	return below && self.Decision().State != PostureLegacy
+	return private && self.Decision().State != PostureLegacy
 }
 
 // Answers an installed private name without publishing an address whose local reach is held. The zone still owns
