@@ -128,12 +128,13 @@ type privacyCleanChunks struct {
 	stateLock sync.RWMutex
 	// whose places these are, nil before the first body
 	chunks *privacyChunks
-	// a chunk and those after it that hold the rest of what may start in it, by their places
-	windows map[string]struct{}
+	// a chunk and those after it that hold the rest of what may start in it, by their places, and whether the chunk is bare
+	// (privacyMatcher.scanRange)
+	windows map[string]bool
 }
 
 func newPrivacyCleanChunks() *privacyCleanChunks {
-	return &privacyCleanChunks{windows: map[string]struct{}{}}
+	return &privacyCleanChunks{windows: map[string]bool{}}
 }
 
 func privacyPlacesKey(key []byte, places []uint32) []byte {
@@ -157,12 +158,14 @@ func (self *privacyCleanChunks) of(chunked *privacyChunkedBody) bool {
 type privacyChunkWindow struct {
 	at, byteCount int
 	places        []uint32
+	// once read, whether it is bare (privacyMatcher.scanRange)
+	bare bool
 }
 
 // The chunks of a body that were not yet read before those that follow them here. afterByteCount is how much after a
-// chunk may belong to what starts in it.
-func (self *privacyCleanChunks) unread(chunked *privacyChunkedBody, afterByteCount int) []privacyChunkWindow {
-	var unread []privacyChunkWindow
+// chunk may belong to what starts in it. bare says that all the others are bare.
+func (self *privacyCleanChunks) unread(chunked *privacyChunkedBody, afterByteCount int) (unread []privacyChunkWindow, bare bool) {
+	bare = true
 	var key []byte
 	held := chunked.chunks.all()
 	self.stateLock.RLock()
@@ -179,19 +182,21 @@ func (self *privacyCleanChunks) unread(chunked *privacyChunkedBody, afterByteCou
 			last++
 		}
 		key = privacyPlacesKey(key[:0], chunked.places[first:last])
-		if _, ok := self.windows[string(key)]; !ok {
+		if windowBare, ok := self.windows[string(key)]; !ok {
 			unread = append(unread, privacyChunkWindow{at: at, byteCount: len(held[place]), places: chunked.places[first:last]})
+		} else if !windowBare {
+			bare = false
 		}
 		at += len(held[place])
 	}
-	return unread
+	return unread, bare
 }
 
 func (self *privacyCleanChunks) addWindows(windows []privacyChunkWindow) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	for _, window := range windows {
-		self.windows[string(privacyPlacesKey(nil, window.places))] = struct{}{}
+		self.windows[string(privacyPlacesKey(nil, window.places))] = window.bare
 	}
 }
 
