@@ -143,6 +143,15 @@ func TestPageRecoveryIsStoppedWithoutAKeyAndNeverLetOn(t *testing.T) {
 	}
 
 	world.asksSignature()
+	// with no log to tell the new device's number over, nothing is signed, and the card asks for no key that wouldn't help
+	if unnumbered := world.card(SidecarApprovalAdmission); unnumbered == nil || unnumbered.SafetyNumber != "" ||
+		!slices.Equal(unnumbered.Decisions, []string{SidecarDecisionDeny}) || unnumbered.Presence != "" {
+		t.Errorf("the admission's card with no number: %+v", unnumbered)
+	}
+	genesis := sha256.Sum256([]byte("the log of this network"))
+	if err := world.sidecar.TrustFirstUse(genesis[:]); err != nil {
+		t.Fatal(err)
+	}
 	admission := world.card(SidecarApprovalAdmission)
 	if admission == nil || !slices.Equal(admission.Decisions, []string{SidecarDecisionDeny}) || admission.Presence != PagePresenceEnroll || admission.Recovery == nil {
 		t.Fatalf("the admission's card: %+v", admission)
