@@ -312,6 +312,121 @@ func TestEvsQueueEndsAChangeWhoseOwnPathMovedToo(t *testing.T) {
 	}
 }
 
+// A change of a path that this device knew nothing of has no base, and its delivery is overtaken. What the first plan of
+// the round finds at the path is what the change goes over, as a write made with the holder there does, whether evs had
+// refused a push of it by then or nothing was sent: a version that another device lands after that plan, in the same round or
+// before the next, stands, and the change ends in a conflict. It went over that version.
+func TestEvsQueueHoldsAChangeWithNoBaseToWhatItsFirstPlanFound(t *testing.T) {
+	for _, stands := range []bool{false, true} {
+		for _, sent := range []bool{false, true} {
+			for _, when := range []string{"in the round", "after the round", "after a round whose later plans read nothing"} {
+				sameRound := when == "in the round"
+				if !sent && !sameRound && when != "after the round" {
+					continue
+				}
+				writer := newEvsQueueTestWriter(t)
+				phone := writer.otherWriter(t, "phone")
+				writer.commit(t, "seed.txt", []byte("seed"))
+				theirs := func(content string) {
+					if _, err := phone.write(t, "theirs.txt", []byte(content)); err != nil {
+						t.Error(err)
+					}
+				}
+				if stands {
+					theirs("first")
+				}
+				writer.holder.goAway()
+				queueId := writer.queue(t, "theirs.txt", []byte("mine"), 1, nil)
+				if record := writer.waitingRecord(t, queueId); record.Writes[0].IfVersion != nil {
+					t.Fatalf("a change of a path this device never read is held to version %d", *record.Writes[0].IfVersion)
+				}
+				writer.holder.comeBack()
+				client := writer.test.client
+				overtaken, planned := true, 0
+				// asked before a plan reads anything
+				client.SetWriteGuard(func(context.Context, *EvsWriteGuardCheck) error {
+					if overtaken && planned == 1 && when == "after a round whose later plans read nothing" {
+						return ErrEvsReadStale
+					}
+					return nil
+				})
+				client.SetWritePlanHook(func(context.Context, *EvsWritePlan) error {
+					planned += 1
+					switch {
+					case planned == 1 && sent:
+						if sameRound {
+							theirs("theirs")
+						}
+						writer.refuseNext(evsQueueTestOvertakenRefusal())
+						return nil
+					case planned == 1 && sameRound:
+						theirs("theirs")
+						return errEvsIndexMoved
+					case overtaken && !sameRound:
+						return errEvsIndexMoved
+					}
+					return nil
+				})
+				if !sameRound {
+					if err := client.DeliverQueue(t.Context()); !evsQueueOvertaken(err) {
+						t.Fatalf("stands %t, sent %t, %s: the overtaken round: %v", stands, sent, when, err)
+					}
+					writer.requireStillWaits(t, queueId)
+					theirs("theirs")
+					overtaken = false
+				}
+				client.DeliverQueue(t.Context())
+				if sent && sameRound {
+					// evs refused the push of that round over the directory alone, and the next plans the change again
+					writer.requireStillWaits(t, queueId)
+					client.DeliverQueue(t.Context())
+				}
+				if entry := writer.entry(t, queueId); entry.State != EvsQueueConflict {
+					t.Errorf("stands %t, sent %t, %s: the change ended %s %s", stands, sent, when, entry.State, entry.Code)
+				}
+				if read, _, err := writer.read(t, "theirs.txt"); err != nil || string(read) != "theirs" {
+					t.Errorf("stands %t, sent %t, %s: the path reads %q: %v", stands, sent, when, read, err)
+				}
+			}
+		}
+	}
+}
+
+// One change creates a path and replaces another that this device knew nothing of, which another device writes as the push
+// goes out. The push is planned again for the path it creates, and that plan took the other device's version of the second
+// for the one to go over. The change ends in a conflict, with nothing written.
+func TestEvsQueueGoesOverNoPathThatMovedBesideItsCreation(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	phone := writer.otherWriter(t, "phone")
+	writer.commit(t, "seed.txt", []byte("seed"))
+	if _, err := phone.write(t, "theirs.txt", []byte("first")); err != nil {
+		t.Fatal(err)
+	}
+	writer.holder.goAway()
+	queueId := writer.queue(t, "mine.txt", []byte("mine"), 1, nil)
+	if _, err := writer.join(t, queueId, "theirs.txt", []byte("mine"), nil); err != nil {
+		t.Fatal(err)
+	}
+	writer.holder.comeBack()
+	writer.server.raceNextPush(func() {
+		if _, err := phone.write(t, "theirs.txt", []byte("theirs")); err != nil {
+			t.Error(err)
+		}
+	})
+	if err := writer.test.client.DeliverQueue(t.Context()); err != nil {
+		t.Errorf("the round: %v", err)
+	}
+	if entry := writer.entry(t, queueId); entry.State != EvsQueueConflict {
+		t.Errorf("the change ended %s %s", entry.State, entry.Code)
+	}
+	if read, _, err := writer.read(t, "theirs.txt"); err != nil || string(read) != "theirs" {
+		t.Errorf("the other device's file reads %q: %v", read, err)
+	}
+	if _, _, err := writer.read(t, "mine.txt"); !errors.Is(err, ErrEvsPathAbsent) {
+		t.Errorf("the path the change was to create: %v", err)
+	}
+}
+
 // A write that a person makes with the holder there is overtaken at every plan it is given. Its queue record goes on to
 // delivery, which writes it once, and the answer says that it waits. It ended there, the queue keeping a conflict.
 func TestEvsQueueTakesOverAnOvertakenOnlineWrite(t *testing.T) {
