@@ -9,10 +9,12 @@
 //	                     idempotent by the lot, so a retry answers its first result and refunds nothing twice. Whole
 //	                     cents go back; a part of a cent stays in the lot to spend. Never more goes back than is
 //	                     available: what open calls hold, charges not booked yet and the months and storage set aside
-//	                     stay, since a month's money returns to the balance and never to a card (§9.12). A store's lot,
-//	                     a promotion, an operator's credit, a pay-as-you-go block, whose invoice may not be paid yet, a
-//	                     reversed lot and one past 30 days are refused not_refundable: a store's refunds are the
-//	                     store's, which reverse the lot (§9.12). ComputeLotsRefundableInTx says it ahead, for the
+//	                     stay, since a month's money returns to the balance and never to a card (§9.12). A plan's
+//	                     monthly grant is kept while the plan stands or runs out, and goes back at closing alone (§9.12,
+//	                     DESIGN.md owner decision 1459). A store's lot, a promotion, an operator's
+//	                     credit, a pay-as-you-go block, whose invoice may not be paid yet, a reversed lot and one past
+//	                     30 days are refused not_refundable as well: a store's refunds are the store's, which reverse
+//	                     the lot (§9.12). ComputeLotsRefundableInTx says it ahead, for the
 //	                     statement, and a caller who names the amount its person confirmed is refused refund_changed
 //	                     where another would go back, since a lot is returned once
 //	ComputeRefundSend    asks the host once more for a self-serve refund that the ledger holds: owed in the refund's own
@@ -136,10 +138,11 @@ type ComputeLotRefundable struct {
 	UntilTime time.Time
 }
 
-// What of lot can go back to its card at now, of a network with availableNanoUsd to spend; nil for nothing.
+// What of lot can go back to its card at now, of a network with availableNanoUsd to spend; nil for nothing. Only a
+// purchase: a plan's grant is kept with the plan.
 func computeLotRefundableOf(settings *model.ComputeLedgerSettings, lot *model.ComputeLot, availableNanoUsd int64, now time.Time) *ComputeLotRefundable {
 	until := lot.CreateTime.Add(settings.RefundWindow)
-	if !computeLotStripePaid(lot) || lot.RefundedNanoUsd != nil || !now.Before(until) {
+	if lot.Kind != model.ComputeLotKindPurchase || !computeLotStripePaid(lot) || lot.RefundedNanoUsd != nil || !now.Before(until) {
 		return nil
 	}
 	amount := computeWholeCents(min(lot.RemainingNanoUsd, availableNanoUsd)) * (model.ComputeCreditNanoUsd / 100)

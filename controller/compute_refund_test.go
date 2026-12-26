@@ -192,9 +192,9 @@ func TestComputeStoreSubscriptionsNameTheOtherPlans(t *testing.T) {
 	}
 }
 
-// What of a lot can go back to its card: a Stripe purchase's or plan grant's whole cents within 30 days, never past
-// what the network can spend, once a lot; nothing of a store's, a promotion, a support credit, a pay-as-you-go block
-// or a reversed one.
+// What of a lot can go back to its card: a Stripe purchase's whole cents within 30 days, never past what the network
+// can spend, once a lot; nothing of a plan's grant, a store's, a promotion, a support credit, a pay-as-you-go block or a
+// reversed one.
 func TestComputeLotRefundable(t *testing.T) {
 	settings := model.DefaultComputeLedgerSettings()
 	bought := time.Date(2026, time.December, 1, 12, 0, 0, 0, time.UTC)
@@ -215,7 +215,7 @@ func TestComputeLotRefundable(t *testing.T) {
 		want      int64
 	}{
 		"its whole cents":           {lotOf(nil), 100 * model.ComputeCreditNanoUsd, bought, 20_000_000_000},
-		"a plan's grant":            {lotOf(func(lot *model.ComputeLot) { lot.Kind = model.ComputeLotKindSubscription }), 100 * model.ComputeCreditNanoUsd, bought, 20_000_000_000},
+		"a plan's grant":            {lotOf(func(lot *model.ComputeLot) { lot.Kind = model.ComputeLotKindSubscription }), 100 * model.ComputeCreditNanoUsd, bought, 0},
 		"no more than is available": {lotOf(nil), 7_349_999_999, bought, 7_340_000_000},
 		"nothing available":         {lotOf(nil), 0, bought, 0},
 		"below zero":                {lotOf(nil), -model.ComputeCreditNanoUsd, bought, 0},
