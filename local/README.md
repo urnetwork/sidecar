@@ -18,6 +18,7 @@ the private test Redis runs on.
 
 ```sh
 local/stack.sh up       # starts the stores and forms the cluster
+local/stack.sh minio    # starts MinIO alone and pulls nothing: what server/sidecar-t3.sh needs of the stack
 local/stack.sh test     # runs the suites on them; make stack-test is the same
 local/stack.sh status
 local/stack.sh down     # stops them and drops what they held
