@@ -1364,6 +1364,8 @@ func (self *EvsWritePlan) holdsPush(write *EvsPathWrite, version uint64, verifie
 type evsFoundVersion struct {
 	version uint64
 	stands  bool
+	// the version that a write held to what was found names (EvsPathWrite.IfVersion), 0 for a path absent or removed
+	read uint64
 }
 
 // Whether no version came to a path since the write's first plan, of a write that names no version of it: this notes at
@@ -1378,9 +1380,10 @@ func (self *EvsWritePlan) holdsFound(write *EvsPathWrite, verified *EvsVerifiedP
 	found := evsFoundVersion{stands: verified.Entry != nil}
 	switch base := self.prefixBases[write.Path]; {
 	case base != nil:
-		found.version = base.version
+		found.version, found.read = base.version, base.version
 	case found.stands:
 		found.version = evsVerifiedNewestVersion(verified)
+		found.read = found.version
 	case verified.Removal != nil:
 		found.version = verified.Removal.GetPathVersion()
 	}
@@ -1398,6 +1401,15 @@ func (self *EvsWritePlan) holdsFound(write *EvsPathWrite, verified *EvsVerifiedP
 		return !held.stands && !found.stands
 	}
 	return self.holdsPush(write, found.version, verified)
+}
+
+// The version that a write held to what this plan goes over at planned's path names (EvsPathWrite.IfVersion): evs's newest,
+// or under the repo's prefix rules, where this device ignores that one, the effective version (planPath).
+func (self *EvsWritePlan) readVersionOf(planned *EvsPlannedPath) uint64 {
+	if base := self.prefixBases[planned.Path]; base != nil {
+		return base.version
+	}
+	return planned.BaseEntryVersion
 }
 
 // The push a read's version names (EvsPathWrite.IfPushId), nil where the read showed none.

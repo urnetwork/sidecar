@@ -46,7 +46,7 @@ func TestAnUnfinishedMergeGoesIntoTheIslandOfALeftDevice(t *testing.T) {
 		migration.State, migration.Destination, migration.Detected = state, &destination, true
 		migration.Clashes = []*SidecarMigrationClash{{ClashId: &clashId, RepoId: migration.Repos[0].RepoId, Reason: SidecarMigrationClashName, Choice: SidecarMigrationSkip}}
 		for i, step := range steps {
-			migration.Repos[i].Step = step
+			migration.Repos[i].Step, migration.Repos[i].MergeBeganMillis = step, 7
 		}
 		if err := engine.save(migration); err != nil {
 			t.Fatal(err)
@@ -72,7 +72,7 @@ func TestAnUnfinishedMergeGoesIntoTheIslandOfALeftDevice(t *testing.T) {
 		t.Fatalf("the merge is %+v", carried)
 	}
 	for i, repo := range carried.Repos {
-		if repo.RepoId != open.Repos[i].RepoId || repo.Step != SidecarMigrationStepNone {
+		if repo.RepoId != open.Repos[i].RepoId || repo.Step != SidecarMigrationStepNone || repo.MergeBeganMillis != 0 {
 			t.Errorf("repo %d is %+v", i, repo)
 		}
 	}
