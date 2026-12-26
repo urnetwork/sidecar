@@ -245,7 +245,7 @@ func (self *programImportOwner) checkLiveEntry(ctx context.Context, receipt *Pro
 	if err := self.liveCurrent(ctx); err != nil {
 		return err
 	}
-	view, err := self.store.DefinitionSnapshot(ctx)
+	view, err := self.definitions(ctx)
 	if err != nil {
 		return ErrProgramImportChanged
 	}
