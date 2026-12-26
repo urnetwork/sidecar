@@ -259,3 +259,69 @@ func TestSessionClaimOutlivesAnApiThatGivesNoToken(t *testing.T) {
 		}
 	}
 }
+
+// TMPL-15. An agent that closes delivers its own listeners only the work that is left, and may drop its last event. The
+// views of a person take none from the agent: a listener of the Harness, as the app and the page have, and the log that
+// `ur harness` and an attached terminal read. One that is still at an earlier event as the agent closes reads the run's
+// end and its reason all the same.
+func TestSessionClaimThatEndsReachesEachView(t *testing.T) {
+	owner, agent, _ := testSessionClaimSidecar(t)
+	ctx, cancel := context.WithTimeout(t.Context(), testScaled(10*time.Second))
+	defer cancel()
+	harness, router := agent.harness, agent.harness.router.(*harnessScriptedRouter)
+	view := harness.viewLog()
+	clock, settings := agent.lease.claims.clock.(*harnessTestClock), agent.lease.claims.settings
+	closed, reasons := make(chan struct{}), make(chan string, 1)
+	defer harness.Subscribe(func(event *HarnessEvent) {
+		select {
+		case <-closed:
+		case <-ctx.Done():
+			return
+		}
+		if event.Type == HarnessEventAgentSettled {
+			var reason string
+			event.Decode("errorMessage", &reason)
+			reasons <- reason
+		}
+	})()
+	call := harnessTextCall("reply")
+	call.release = make(chan struct{})
+	router.script(call)
+	if err := agent.Prompt(ctx, "work", nil); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-router.called:
+	case <-ctx.Done():
+		t.Fatal("the model was not called")
+	}
+	clock.Sleep(settings.SessionClaimDuration)
+	owner.CheckClock()
+	var read *harnessViewRead
+	awaitTestState(t, "the agent closes", func() bool {
+		read = view.read(agent.id, 0, settings.DaemonViewEventCount, 1<<20)
+		return read.closed
+	})
+	close(closed)
+	select {
+	case reason := <-reasons:
+		if reason != harnessStopUnclaimed {
+			t.Fatalf("a listener of the Harness reads that the run ended for %q", reason)
+		}
+	case <-ctx.Done():
+		t.Fatal("a listener of the Harness never read that the run ended")
+	}
+	shown := ""
+	for _, raw := range read.events {
+		event := &HarnessEvent{}
+		if err := event.UnmarshalJSON(raw); err != nil {
+			t.Fatal(err)
+		}
+		if event.Type == HarnessEventAgentSettled {
+			event.Decode("errorMessage", &shown)
+		}
+	}
+	if shown != harnessStopUnclaimed {
+		t.Fatalf("the view log says that the run ended for %q", shown)
+	}
+}
