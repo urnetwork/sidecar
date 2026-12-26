@@ -1256,6 +1256,10 @@ func (self *ProgramStanding) checkStart(ctx context.Context, approvalId Id, cano
 	}
 	if start.Verdict == ProgramStandingProceed {
 		resolved, err := self.resolvedReviewers(ctx, start.Version, scope, programReviewRun, store)
+		if evsReadOvertaken(err) {
+			// the vault's other writers were in the way, which says nothing of the approval: the caller reads again
+			return nil, err
+		}
 		if err != nil {
 			return &ProgramStandingStart{Verdict: ProgramStandingNotCovered, Reason: "the approved reviewers or their two checks are unavailable"}, nil
 		}

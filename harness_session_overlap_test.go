@@ -59,7 +59,7 @@ func (self *sessionSlowTestStore) awaitAsked(t *testing.T, ctx context.Context) 
 // not away, and another one that reaches it can see the claim lapse. So the lease keeps its term and ends with it. It went
 // on without a term, as under an absent holder, and two devices held one session.
 func TestSessionClaimHolderThatAnswersInPartKeepsItsTerm(t *testing.T) {
-	for _, answered := range []string{"the claim's read", "a plan that others overtook", "a read that others overtook"} {
+	for _, answered := range []string{"the claim's read", "nothing after the claim's read", "a plan that others overtook", "a read that others overtook"} {
 		writer := newEvsQueueTestWriter(t)
 		hold := &evsTestHold{handler: writer.server}
 		store := &sessionSlowTestStore{handler: hold, asked: make(chan struct{})}
@@ -110,6 +110,23 @@ func TestSessionClaimHolderThatAnswersInPartKeepsItsTerm(t *testing.T) {
 			switch answered {
 			case "the claim's read":
 				store.silence(evsTestIsPush)
+				clock.Advance(renewal.Sub(clock.Now()))
+				store.awaitAsked(t, ctx)
+			case "nothing after the claim's read":
+				// the claim's own read is answered, and the write's first request is not
+				store.silence(nil)
+				if !lease.verify(ctx) {
+					t.Fatal("the store did not answer for the claim")
+				}
+				var reads atomic.Int64
+				store.silence(func(*http.Request) bool {
+					reads.Add(1)
+					return false
+				})
+				if !lease.verify(ctx) || reads.Load() == 0 {
+					t.Fatal("the claim was not read at the store")
+				}
+				store.silence(func(*http.Request) bool { return reads.Add(-1) < 0 })
 				clock.Advance(renewal.Sub(clock.Now()))
 				store.awaitAsked(t, ctx)
 			case "a plan that others overtook":
