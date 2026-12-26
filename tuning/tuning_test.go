@@ -312,7 +312,7 @@ func (self *testWorld) open() {
 	}
 	settings := DefaultSettings()
 	settings.Draws, settings.LeaveTimeout, settings.RetryWait = 400, 50*time.Millisecond, 20*time.Millisecond
-	self.tuner, err = NewTuner(&TunerArgs{Models: self.models, Store: self.store, Folder: self.folder, Tasks: tasks, Version: "1.2.3", Settings: settings, Slot: self.slot})
+	self.tuner, err = NewTuner(&TunerArgs{Models: modelsOf(self.models), Store: self.store, Folder: self.folder, Tasks: tasks, Version: "1.2.3", Settings: settings, Slot: self.slot})
 	if err != nil {
 		self.t.Fatal(err)
 	}
@@ -820,7 +820,8 @@ func TestTuningWaitsForItsPlan(t *testing.T) {
 	}
 }
 
-// A tuning whose model, release settings, tasks or ur changed ends, and its runs are never joined with new ones.
+// A tuning whose model, release settings or tasks changed ends, and its runs are never joined with new ones. What they
+// measured can still be sent, as what it is.
 func TestTuningEndsWhenItsSubjectChanges(t *testing.T) {
 	for why, change := range map[string]func(world *testWorld){
 		"another model": func(world *testWorld) { world.models.entry.Remote.ProviderModelId = "glm-5.2-b" },
@@ -832,7 +833,6 @@ func TestTuningEndsWhenItsSubjectChanges(t *testing.T) {
 			tasks.Sha256 = strings.Repeat("0", 64)
 			world.tuner.args.Tasks = &tasks
 		},
-		"another ur": func(world *testWorld) { world.tuner.args.Version = "1.2.4" },
 	} {
 		world := newTestWorld(t, testMediumIsBetter)
 		view := world.tune(1)
@@ -843,6 +843,78 @@ func TestTuningEndsWhenItsSubjectChanges(t *testing.T) {
 		if view, err := world.tuner.Show(view.Id); err != nil || view.State != StateEnded || view.Pause != PauseChanged {
 			t.Fatalf("%s: %+v, %v", why, view, err)
 		}
+		file, err := world.tuner.File(t.Context(), view.Id, false)
+		if err != nil || !file.Claim.Unfinished || file.Claim.Result != nil || len(file.Claim.Runs) != view.Runs || !strings.HasPrefix(file.Claim.Summary(), "Not finished.") {
+			t.Fatalf("%s: %+v, %v", why, file, err)
+		}
+		// it never counts as a verdict, nor says other than its runs
+		for from, to := range map[string]string{`"unfinished": true,`: ``, fmt.Sprintf(`"cost": %d,`, file.Claim.Cost): `"cost": 1,`} {
+			changed := bytes.Replace(file.Data, []byte(from), []byte(to), 1)
+			if bytes.Equal(changed, file.Data) {
+				t.Fatalf("%s: no %s", why, from)
+			}
+			if _, err := CheckClaim(t.Context(), changed, world.tuner.args.Tasks, world.tuner.settings); !errors.Is(err, ErrClaim) {
+				t.Fatalf("%s: %s: %v", why, to, err)
+			}
+		}
+	}
+}
+
+// Another version of the program alone changes nothing that a run measures, so what was paid for still counts (decided
+// 2026-12-26: a tuning outlives an update of ur.io). But only the person goes on with it. Until then it can be sent.
+func TestTuningOutlivesAnUpdate(t *testing.T) {
+	limited := true
+	var world *testWorld
+	world = newTestWorld(t, func(arm Arm, task string, number int) testOutcome {
+		outcome := testMediumIsBetter(arm, task, number)
+		world.models.stateLock.Lock()
+		defer world.models.stateLock.Unlock()
+		if limited && task == "sort-1" && arm.Effort == sidecar.InferEffortMedium {
+			outcome.failure = &sidecar.InferError{Code: sidecar.InferErrorPlanLimit, RetryAtMs: time.Now().Add(time.Hour).UnixMilli()}
+		}
+		return outcome
+	})
+	world.models.entry = testEntry(sidecar.InferCatalogKindPlan)
+	view, err := world.tuner.Start(t.Context(), testModel, Limit{Runs: 400})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view = world.stands(view.Id); view.Pause != PausePlanLimit || view.Updated || view.Runs == 0 {
+		t.Fatalf("%+v", view)
+	}
+	if _, err := world.tuner.File(t.Context(), view.Id, false); !errors.Is(err, ErrState) {
+		t.Fatalf("a file of a tuning that goes on: %v", err)
+	}
+	world.models.stateLock.Lock()
+	limited = false
+	world.models.stateLock.Unlock()
+	world.tuner.args.Version = "1.2.4"
+	played := len(world.models.played)
+	world.tuner.goOn(view.Id)
+	waiting := world.stands(view.Id)
+	if waiting.State != StatePaused || waiting.Pause != PauseRestarted || !waiting.Updated || waiting.Runs != view.Runs || waiting.Left == nil || world.goesOn(view.Id) || len(world.models.played) != played {
+		t.Fatalf("%+v", waiting)
+	}
+	file, err := world.tuner.File(t.Context(), view.Id, false)
+	if err != nil || !file.Claim.Unfinished || len(file.Claim.Runs) != view.Runs {
+		t.Fatalf("%+v, %v", file, err)
+	}
+	if err := world.tuner.Sent(view.Id); err != nil {
+		t.Fatal(err)
+	}
+	if view, err = world.tuner.Go(t.Context(), view.Id, nil); err != nil || view.SentDay != "" || view.Updated {
+		t.Fatalf("%+v, %v", view, err)
+	}
+	if view = world.stands(view.Id); view.State != StateDone || view.Result.Verdict != paired.Better {
+		t.Fatalf("%+v", view)
+	}
+	// what stood before the update wasn't paid for again
+	if more := len(world.models.played) - played; more != view.Runs-waiting.Runs {
+		t.Fatalf("%d runs were played for %d", more, view.Runs-waiting.Runs)
+	}
+	file, err = world.tuner.File(t.Context(), view.Id, false)
+	if err != nil || file.Claim.Unfinished || file.Claim.Harness.Version != "1.2.4" || !slices.Equal(file.Claim.Harness.Earlier, []string{"1.2.3"}) {
+		t.Fatalf("%+v, %v", file, err)
 	}
 }
 

@@ -48,9 +48,13 @@ type Claim struct {
 	// The first and the last day of its runs.
 	Days [2]string `json:"days"`
 	// What the runs counted as together, in the model's counting.
-	Cost   uint64  `json:"cost"`
-	Result *Result `json:"result"`
-	Runs   []*Run  `json:"runs"`
+	Cost uint64 `json:"cost"`
+	// Nil in a file that says it is unfinished.
+	Result *Result `json:"result,omitempty"`
+	// The runs of a tuning whose model, Harness or tasks changed before it had its result: what was paid for, and no
+	// verdict.
+	Unfinished bool   `json:"unfinished,omitempty"`
+	Runs       []*Run `json:"runs"`
 }
 
 // The task set a claim was measured on.
@@ -63,6 +67,8 @@ type ClaimTasks struct {
 // The Harness it was measured with.
 type ClaimHarness struct {
 	Version string `json:"version"`
+	// The versions that played the first runs, where the person went on after an update.
+	Earlier []string `json:"earlier,omitempty"`
 }
 
 // The computer, as roughly as a speed needs.
@@ -136,14 +142,21 @@ type File struct {
 	OwnName string
 }
 
-// The file of a finished tuning. withName sends a model's name along that isn't in our list.
+// The file of a finished tuning, or of one that a change ended, or a paused one of another version, with what it
+// measured until then. withName sends a model's name along that isn't in our list.
 func (self *Tuner) File(ctx context.Context, id sidecar.Id, withName bool) (*File, error) {
 	record, runs, _, err := self.runList(id)
 	if err != nil {
 		return nil, err
 	}
-	if record.State != StateDone || record.Result == nil {
+	unfinished := record.State == StateEnded || record.State == StatePaused && self.updated(record)
+	if !unfinished && (record.State != StateDone || record.Result == nil) || unfinished && len(runs) == 0 {
 		return nil, fmt.Errorf("%w: it has no result yet", ErrState)
+	}
+	result := record.Result
+	if unfinished {
+		// a look between two rounds is no verdict
+		result = nil
 	}
 	subject, ownName, err := self.sentSubject(ctx, record.Subject, withName)
 	if err != nil {
@@ -160,10 +173,10 @@ func (self *Tuner) File(ctx context.Context, id sidecar.Id, withName bool) (*Fil
 	}
 	claim := &Claim{Schema: ClaimSchema, Canary: bench.Canary, Covers: ClaimCovers,
 		Tasks:    ClaimTasks{Date: record.TasksDate, Sha256: record.TasksSha256, Count: record.TaskCount},
-		Harness:  ClaimHarness{Version: record.Version},
+		Harness:  ClaimHarness{Version: record.Version, Earlier: record.Earlier},
 		Model:    subject,
 		Computer: ClaimComputer{Os: runtime.GOOS, Arch: runtime.GOARCH, Size: computerSize(runtime.NumCPU())},
-		Days:     [2]string{record.FirstDay, record.LastDay}, Result: record.Result, Runs: runs}
+		Days:     [2]string{record.FirstDay, record.LastDay}, Result: result, Unfinished: unfinished, Runs: runs}
 	for _, run := range runs {
 		claim.Cost = addCapped(claim.Cost, run.Cost)
 	}
@@ -246,10 +259,12 @@ func CheckClaim(ctx context.Context, data []byte, set *bench.Set, settings *Sett
 	if err := jsonv2.Unmarshal(data, claim, jsonv2.RejectUnknownMembers(true)); err != nil {
 		return refuse("it doesn't read")
 	}
-	if claim.Schema != ClaimSchema || claim.Canary != bench.Canary || claim.Covers != ClaimCovers || claim.Model == nil || claim.Result == nil {
+	if claim.Schema != ClaimSchema || claim.Canary != bench.Canary || claim.Covers != ClaimCovers || claim.Model == nil || (claim.Result == nil) != claim.Unfinished {
 		return refuse("another schema")
 	}
-	if claim.Tasks != (ClaimTasks{Date: set.Date, Sha256: set.Sha256, Count: len(set.Tasks)}) {
+	// an unfinished one may be of tasks from before an update
+	known := claim.Tasks == ClaimTasks{Date: set.Date, Sha256: set.Sha256, Count: len(set.Tasks)}
+	if !known && !claim.Unfinished {
 		return refuse("the tasks of %q", claim.Tasks.Date)
 	}
 	if text := strangeText(data); text != "" {
@@ -270,7 +285,7 @@ func CheckClaim(ctx context.Context, data []byte, set *bench.Set, settings *Sett
 	runs := map[Key]*Run{}
 	cost := uint64(0)
 	for _, run := range claim.Runs {
-		if run == nil || set.Task(run.Task) == nil || run.Round <= 0 || !run.Arm.Effort.Valid() || run.Arm.Settings.Effort != "" || run.ElapsedMs <= 0 || run.Cost == 0 {
+		if run == nil || known && set.Task(run.Task) == nil || run.Round <= 0 || !run.Arm.Effort.Valid() || run.Arm.Settings.Effort != "" || run.ElapsedMs <= 0 || run.Cost == 0 {
 			return refuse("a run")
 		}
 		done := run.End == sidecar.HarnessTrialDone
@@ -290,6 +305,12 @@ func CheckClaim(ctx context.Context, data []byte, set *bench.Set, settings *Sett
 		}
 		runs[run.Key] = run
 		cost = addCapped(cost, run.Cost)
+	}
+	if claim.Unfinished {
+		if len(runs) == 0 || cost != claim.Cost {
+			return refuse("its sum isn't its runs'")
+		}
+		return claim, nil
 	}
 	step, err := newSearch(subject, settings, set).next(ctx, runs)
 	if err != nil {
@@ -363,6 +384,9 @@ func (self *Claim) Unlisted() bool {
 
 // The result in words for a terminal, without anything the file doesn't say.
 func (self *Claim) Summary() string {
+	if self.Unfinished {
+		return fmt.Sprintf("Not finished. %d runs were measured before the model, the Harness or the tasks changed.\nMeasured on %s.", len(self.Runs), ClaimCovers)
+	}
 	return Summary(self.Model, self.Result)
 }
 

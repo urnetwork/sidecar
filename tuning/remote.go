@@ -45,9 +45,13 @@ func (self *Service) Remote(ctx context.Context, target *sidecar.Sidecar, call *
 }
 
 func (self *Service) remote(ctx context.Context, target *sidecar.Sidecar, method string, params *Params) (any, error) {
-	tuner, err := self.tuner(target)
+	open, err := self.tuner(target)
 	if err != nil {
 		return nil, err
+	}
+	tuner, ok := open.(*Tuner)
+	if !ok {
+		return nil, errParams
 	}
 	switch method {
 	case MethodModels:
@@ -62,7 +66,7 @@ func (self *Service) remote(ctx context.Context, target *sidecar.Sidecar, method
 		// the link carries one call at a time, so nothing waits on it
 		now := *params
 		now.After = nil
-		status, err := self.status(ctx, tuner, &now, nil)
+		status, err := tuner.status(ctx, &now, nil)
 		if err != nil {
 			return nil, err
 		}
