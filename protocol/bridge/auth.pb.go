@@ -165,10 +165,6 @@ const (
 	// enclave's or a qualifying provider's (Enclave admissions, Indexers; owner
 	// decisions 816, 817)
 	SidecarCapability_SIDECAR_CAPABILITY_PAIRED SidecarCapability = 32 // bit 5: a Community island's admission of a member device it is paired with,
-	// for reach alone, never storage, keys or the config (Local stores' pair row;
-	// owner decision 816's answer 19); reserved at M2 with these records, filed
-	// from M5
-	SidecarCapability_SIDECAR_CAPABILITY_BROWSER SidecarCapability = 64 // bit 6: a member's device that runs in a browser (owner decision 1436). It only
 )
 
 // Enum value maps for SidecarCapability.
@@ -180,7 +176,6 @@ var (
 		8:  "SIDECAR_CAPABILITY_ENCLAVE",
 		16: "SIDECAR_CAPABILITY_PERSISTENT_DISK",
 		32: "SIDECAR_CAPABILITY_PAIRED",
-		64: "SIDECAR_CAPABILITY_BROWSER",
 	}
 	SidecarCapability_value = map[string]int32{
 		"SIDECAR_CAPABILITY_NONE":            0,
@@ -189,7 +184,6 @@ var (
 		"SIDECAR_CAPABILITY_ENCLAVE":         8,
 		"SIDECAR_CAPABILITY_PERSISTENT_DISK": 16,
 		"SIDECAR_CAPABILITY_PAIRED":          32,
-		"SIDECAR_CAPABILITY_BROWSER":         64,
 	}
 )
 
@@ -675,7 +669,10 @@ type ProjectionHeader struct {
 	//   t this entry's time_ms, which the writer computes from S(version-1) and
 	//   S(version); each a 16-byte repo_id of the rows, in ascending byte order,
 	//   none twice; empty for none
-	AuthFeatures  uint32 `protobuf:"varint,12,opt,name=auth_features,json=authFeatures,proto3" json:"auth_features,omitempty"` // the rows' ProjectionSettings.auth_features from the base that turns
+	AuthFeatures uint32 `protobuf:"varint,12,opt,name=auth_features,json=authFeatures,proto3" json:"auth_features,omitempty"` // the rows' ProjectionSettings.auth_features from the base that turns
+	//   team_roles on, else 0; a base whose rows differ is refused. A replay of the
+	//   records, which has no base's rows, reads here which features were on
+	ShareRenewal  *ConfigShareRenewal `protobuf:"bytes,13,opt,name=share_renewal,json=shareRenewal,proto3" json:"share_renewal,omitempty"` // set by a base that changes nothing but one share's signer file, which its
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -794,6 +791,65 @@ func (x *ProjectionHeader) GetAuthFeatures() uint32 {
 	return 0
 }
 
+func (x *ProjectionHeader) GetShareRenewal() *ConfigShareRenewal {
+	if x != nil {
+		return x.ShareRenewal
+	}
+	return nil
+}
+
+type ConfigShareRenewal struct {
+	state              protoimpl.MessageState `protogen:"open.v1"`
+	ShareId            []byte                 `protobuf:"bytes,1,opt,name=share_id,json=shareId,proto3" json:"share_id,omitempty"`                                    // 16 bytes: bridge/share/<share_id hex> alone differs from the previous base's head
+	ReplacedFileSha256 []byte                 `protobuf:"bytes,2,opt,name=replaced_file_sha256,json=replacedFileSha256,proto3" json:"replaced_file_sha256,omitempty"` // SHA-256 of the file that head held there, 32 bytes: it held one
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
+}
+
+func (x *ConfigShareRenewal) Reset() {
+	*x = ConfigShareRenewal{}
+	mi := &file_protocol_bridge_auth_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ConfigShareRenewal) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ConfigShareRenewal) ProtoMessage() {}
+
+func (x *ConfigShareRenewal) ProtoReflect() protoreflect.Message {
+	mi := &file_protocol_bridge_auth_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ConfigShareRenewal.ProtoReflect.Descriptor instead.
+func (*ConfigShareRenewal) Descriptor() ([]byte, []int) {
+	return file_protocol_bridge_auth_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *ConfigShareRenewal) GetShareId() []byte {
+	if x != nil {
+		return x.ShareId
+	}
+	return nil
+}
+
+func (x *ConfigShareRenewal) GetReplacedFileSha256() []byte {
+	if x != nil {
+		return x.ReplacedFileSha256
+	}
+	return nil
+}
+
 type ProjectionRows struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// at folded_through (DESIGN-DETAILS 5.2.2); for the cascade a *_signer names
@@ -826,7 +882,7 @@ type ProjectionRows struct {
 
 func (x *ProjectionRows) Reset() {
 	*x = ProjectionRows{}
-	mi := &file_protocol_bridge_auth_proto_msgTypes[4]
+	mi := &file_protocol_bridge_auth_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -838,7 +894,7 @@ func (x *ProjectionRows) String() string {
 func (*ProjectionRows) ProtoMessage() {}
 
 func (x *ProjectionRows) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_bridge_auth_proto_msgTypes[4]
+	mi := &file_protocol_bridge_auth_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -851,7 +907,7 @@ func (x *ProjectionRows) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProjectionRows.ProtoReflect.Descriptor instead.
 func (*ProjectionRows) Descriptor() ([]byte, []int) {
-	return file_protocol_bridge_auth_proto_rawDescGZIP(), []int{4}
+	return file_protocol_bridge_auth_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *ProjectionRows) GetMembers() []*MemberRow {
@@ -956,15 +1012,13 @@ type HostedMergeRow struct {
 	Writers             []*HostedMergeWriterRow `protobuf:"bytes,5,rep,name=writers,proto3" json:"writers,omitempty"`                                                      // verbatim
 	EndedAt             uint64                  `protobuf:"varint,6,opt,name=ended_at,json=endedAt,proto3" json:"ended_at,omitempty"`                                      // the entry that retired the device's designation; 0 while it stands
 	EndedBy             []byte                  `protobuf:"bytes,7,opt,name=ended_by,json=endedBy,proto3" json:"ended_by,omitempty"`                                       // who signed that: the device itself once everything arrived, or an Owner's
-	//   device that went on without it; empty while it stands
-	Repos         []*HostedMergeRepoRow `protobuf:"bytes,8,rep,name=repos,proto3" json:"repos,omitempty"` // verbatim: what a device believes of that store once it was removed, or once
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *HostedMergeRow) Reset() {
 	*x = HostedMergeRow{}
-	mi := &file_protocol_bridge_auth_proto_msgTypes[5]
+	mi := &file_protocol_bridge_auth_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -976,7 +1030,7 @@ func (x *HostedMergeRow) String() string {
 func (*HostedMergeRow) ProtoMessage() {}
 
 func (x *HostedMergeRow) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_bridge_auth_proto_msgTypes[5]
+	mi := &file_protocol_bridge_auth_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -989,7 +1043,7 @@ func (x *HostedMergeRow) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HostedMergeRow.ProtoReflect.Descriptor instead.
 func (*HostedMergeRow) Descriptor() ([]byte, []int) {
-	return file_protocol_bridge_auth_proto_rawDescGZIP(), []int{5}
+	return file_protocol_bridge_auth_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *HostedMergeRow) GetSourceGenesisSha256() []byte {
@@ -1037,73 +1091,6 @@ func (x *HostedMergeRow) GetEndedAt() uint64 {
 func (x *HostedMergeRow) GetEndedBy() []byte {
 	if x != nil {
 		return x.EndedBy
-	}
-	return nil
-}
-
-func (x *HostedMergeRow) GetRepos() []*HostedMergeRepoRow {
-	if x != nil {
-		return x.Repos
-	}
-	return nil
-}
-
-type HostedMergeRepoRow struct {
-	state           protoimpl.MessageState `protogen:"open.v1"`
-	RepoId          []byte                 `protobuf:"bytes,1,opt,name=repo_id,json=repoId,proto3" json:"repo_id,omitempty"`
-	RefsSha256      []byte                 `protobuf:"bytes,2,opt,name=refs_sha256,json=refsSha256,proto3" json:"refs_sha256,omitempty"`
-	GroupFormSha256 []byte                 `protobuf:"bytes,3,opt,name=group_form_sha256,json=groupFormSha256,proto3" json:"group_form_sha256,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
-}
-
-func (x *HostedMergeRepoRow) Reset() {
-	*x = HostedMergeRepoRow{}
-	mi := &file_protocol_bridge_auth_proto_msgTypes[6]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *HostedMergeRepoRow) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*HostedMergeRepoRow) ProtoMessage() {}
-
-func (x *HostedMergeRepoRow) ProtoReflect() protoreflect.Message {
-	mi := &file_protocol_bridge_auth_proto_msgTypes[6]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use HostedMergeRepoRow.ProtoReflect.Descriptor instead.
-func (*HostedMergeRepoRow) Descriptor() ([]byte, []int) {
-	return file_protocol_bridge_auth_proto_rawDescGZIP(), []int{6}
-}
-
-func (x *HostedMergeRepoRow) GetRepoId() []byte {
-	if x != nil {
-		return x.RepoId
-	}
-	return nil
-}
-
-func (x *HostedMergeRepoRow) GetRefsSha256() []byte {
-	if x != nil {
-		return x.RefsSha256
-	}
-	return nil
-}
-
-func (x *HostedMergeRepoRow) GetGroupFormSha256() []byte {
-	if x != nil {
-		return x.GroupFormSha256
 	}
 	return nil
 }
@@ -2724,7 +2711,6 @@ type Genesis struct {
 	OwnerSidecarId         []byte                 `protobuf:"bytes,4,opt,name=owner_sidecar_id,json=ownerSidecarId,proto3" json:"owner_sidecar_id,omitempty"`
 	OwnerIdentityPublicKey []byte                 `protobuf:"bytes,5,opt,name=owner_identity_public_key,json=ownerIdentityPublicKey,proto3" json:"owner_identity_public_key,omitempty"`
 	TimeMs                 int64                  `protobuf:"varint,6,opt,name=time_ms,json=timeMs,proto3" json:"time_ms,omitempty"`
-	OwnerCapabilities      uint32                 `protobuf:"varint,7,opt,name=owner_capabilities,json=ownerCapabilities,proto3" json:"owner_capabilities,omitempty"` // the first device's SidecarCapability bits: 0, or browser alone
 	unknownFields          protoimpl.UnknownFields
 	sizeCache              protoimpl.SizeCache
 }
@@ -2797,13 +2783,6 @@ func (x *Genesis) GetOwnerIdentityPublicKey() []byte {
 func (x *Genesis) GetTimeMs() int64 {
 	if x != nil {
 		return x.TimeMs
-	}
-	return 0
-}
-
-func (x *Genesis) GetOwnerCapabilities() uint32 {
-	if x != nil {
-		return x.OwnerCapabilities
 	}
 	return 0
 }
@@ -3192,7 +3171,6 @@ type SidecarIdentityBinding struct {
 	ClientPublicKey   []byte                 `protobuf:"bytes,5,opt,name=client_public_key,json=clientPublicKey,proto3" json:"client_public_key,omitempty"`       // the ClientKey, Ed25519, 32 B
 	IdentityPublicKey []byte                 `protobuf:"bytes,6,opt,name=identity_public_key,json=identityPublicKey,proto3" json:"identity_public_key,omitempty"` // the identity key, the double key, 1,984 B (§6.9)
 	IssuedAtMs        int64                  `protobuf:"varint,7,opt,name=issued_at_ms,json=issuedAtMs,proto3" json:"issued_at_ms,omitempty"`
-	Browser           bool                   `protobuf:"varint,8,opt,name=browser,proto3" json:"browser,omitempty"` // the device says that it runs in a browser: whoever admits it sets capability
 	unknownFields     protoimpl.UnknownFields
 	sizeCache         protoimpl.SizeCache
 }
@@ -3274,13 +3252,6 @@ func (x *SidecarIdentityBinding) GetIssuedAtMs() int64 {
 		return x.IssuedAtMs
 	}
 	return 0
-}
-
-func (x *SidecarIdentityBinding) GetBrowser() bool {
-	if x != nil {
-		return x.Browser
-	}
-	return false
 }
 
 // What Hello.binding and POST /sidecar/bind carry, and what §5.15's signatures column stores verbatim, since the
@@ -3370,7 +3341,7 @@ const file_protocol_bridge_auth_proto_rawDesc = "" +
 	"\x04body\x18\x06 \x01(\fR\x04body\"9\n" +
 	"\aAuthPin\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\x04R\aversion\x12\x14\n" +
-	"\x05chain\x18\x02 \x01(\fR\x05chain\"\xbf\x03\n" +
+	"\x05chain\x18\x02 \x01(\fR\x05chain\"\x8b\x04\n" +
 	"\x10ProjectionHeader\x12\x1d\n" +
 	"\n" +
 	"network_id\x18\x01 \x01(\fR\tnetworkId\x12\x18\n" +
@@ -3387,7 +3358,11 @@ const file_protocol_bridge_auth_proto_rawDesc = "" +
 	"\rtail_verdicts\x18\n" +
 	" \x01(\fR\ftailVerdicts\x12&\n" +
 	"\x0fshrunk_repo_ids\x18\v \x03(\fR\rshrunkRepoIds\x12#\n" +
-	"\rauth_features\x18\f \x01(\rR\fauthFeatures\"\x95\x06\n" +
+	"\rauth_features\x18\f \x01(\rR\fauthFeatures\x12J\n" +
+	"\rshare_renewal\x18\r \x01(\v2%.urnetwork.sidecar.ConfigShareRenewalR\fshareRenewal\"a\n" +
+	"\x12ConfigShareRenewal\x12\x19\n" +
+	"\bshare_id\x18\x01 \x01(\fR\ashareId\x120\n" +
+	"\x14replaced_file_sha256\x18\x02 \x01(\fR\x12replacedFileSha256\"\x95\x06\n" +
 	"\x0eProjectionRows\x126\n" +
 	"\amembers\x18\x01 \x03(\v2\x1c.urnetwork.sidecar.MemberRowR\amembers\x129\n" +
 	"\bsidecars\x18\x02 \x03(\v2\x1d.urnetwork.sidecar.SidecarRowR\bsidecars\x12B\n" +
@@ -3405,7 +3380,7 @@ const file_protocol_bridge_auth_proto_rawDesc = "" +
 	"tag_claims\x18\v \x03(\v2\x1e.urnetwork.sidecar.TagClaimRowR\ttagClaims\x12A\n" +
 	"\vrole_rights\x18\f \x03(\v2 .urnetwork.sidecar.RoleRightsRowR\n" +
 	"roleRights\x12F\n" +
-	"\rhosted_merges\x18\r \x03(\v2!.urnetwork.sidecar.HostedMergeRowR\fhostedMerges\"\xcc\x02\n" +
+	"\rhosted_merges\x18\r \x03(\v2!.urnetwork.sidecar.HostedMergeRowR\fhostedMerges\"\x8f\x02\n" +
 	"\x0eHostedMergeRow\x122\n" +
 	"\x15source_genesis_sha256\x18\x01 \x01(\fR\x13sourceGenesisSha256\x12\x1d\n" +
 	"\n" +
@@ -3414,13 +3389,7 @@ const file_protocol_bridge_auth_proto_rawDesc = "" +
 	"\x02at\x18\x04 \x01(\x04R\x02at\x12A\n" +
 	"\awriters\x18\x05 \x03(\v2'.urnetwork.sidecar.HostedMergeWriterRowR\awriters\x12\x19\n" +
 	"\bended_at\x18\x06 \x01(\x04R\aendedAt\x12\x19\n" +
-	"\bended_by\x18\a \x01(\fR\aendedBy\x12;\n" +
-	"\x05repos\x18\b \x03(\v2%.urnetwork.sidecar.HostedMergeRepoRowR\x05repos\"z\n" +
-	"\x12HostedMergeRepoRow\x12\x17\n" +
-	"\arepo_id\x18\x01 \x01(\fR\x06repoId\x12\x1f\n" +
-	"\vrefs_sha256\x18\x02 \x01(\fR\n" +
-	"refsSha256\x12*\n" +
-	"\x11group_form_sha256\x18\x03 \x01(\fR\x0fgroupFormSha256\"e\n" +
+	"\bended_by\x18\a \x01(\fR\aendedBy\"e\n" +
 	"\x14HostedMergeWriterRow\x12\x1d\n" +
 	"\n" +
 	"sidecar_id\x18\x01 \x01(\fR\tsidecarId\x12.\n" +
@@ -3578,7 +3547,7 @@ const file_protocol_bridge_auth_proto_rawDesc = "" +
 	"revoked_at\x18\t \x01(\x04R\trevokedAt\"m\n" +
 	"\aApiTick\x12,\n" +
 	"\x12reaped_sidecar_ids\x18\x01 \x03(\fR\x10reapedSidecarIds\x124\n" +
-	"\x16activated_proposal_ids\x18\x02 \x03(\fR\x14activatedProposalIds\"\xa3\x02\n" +
+	"\x16activated_proposal_ids\x18\x02 \x03(\fR\x14activatedProposalIds\"\xf4\x01\n" +
 	"\aGenesis\x12\x1d\n" +
 	"\n" +
 	"network_id\x18\x01 \x01(\fR\tnetworkId\x12$\n" +
@@ -3586,8 +3555,7 @@ const file_protocol_bridge_auth_proto_rawDesc = "" +
 	"\x0fowner_member_id\x18\x03 \x01(\fR\rownerMemberId\x12(\n" +
 	"\x10owner_sidecar_id\x18\x04 \x01(\fR\x0eownerSidecarId\x129\n" +
 	"\x19owner_identity_public_key\x18\x05 \x01(\fR\x16ownerIdentityPublicKey\x12\x17\n" +
-	"\atime_ms\x18\x06 \x01(\x03R\x06timeMs\x12-\n" +
-	"\x12owner_capabilities\x18\a \x01(\rR\x11ownerCapabilities\"g\n" +
+	"\atime_ms\x18\x06 \x01(\x03R\x06timeMs\"g\n" +
 	"\fMemberRevoke\x12:\n" +
 	"\x06header\x18\x01 \x01(\v2\".urnetwork.sidecar.StatementHeaderR\x06header\x12\x1b\n" +
 	"\tmember_id\x18\x02 \x01(\fR\bmemberId\"\xb9\x01\n" +
@@ -3618,7 +3586,7 @@ const file_protocol_bridge_auth_proto_rawDesc = "" +
 	"\x06header\x18\x01 \x01(\v2\".urnetwork.sidecar.StatementHeaderR\x06header\x12\x18\n" +
 	"\asubject\x18\x02 \x01(\fR\asubject\x12\x1d\n" +
 	"\n" +
-	"suspend_id\x18\x03 \x01(\fR\tsuspendId\"\xab\x02\n" +
+	"suspend_id\x18\x03 \x01(\fR\tsuspendId\"\x91\x02\n" +
 	"\x16SidecarIdentityBinding\x12\x1d\n" +
 	"\n" +
 	"network_id\x18\x01 \x01(\fR\tnetworkId\x12\x1d\n" +
@@ -3631,8 +3599,7 @@ const file_protocol_bridge_auth_proto_rawDesc = "" +
 	"\x11client_public_key\x18\x05 \x01(\fR\x0fclientPublicKey\x12.\n" +
 	"\x13identity_public_key\x18\x06 \x01(\fR\x11identityPublicKey\x12 \n" +
 	"\fissued_at_ms\x18\a \x01(\x03R\n" +
-	"issuedAtMs\x12\x18\n" +
-	"\abrowser\x18\b \x01(\bR\abrowser\"\x8c\x01\n" +
+	"issuedAtMs\"\x8c\x01\n" +
 	"\x1cSignedSidecarIdentityBinding\x12\x12\n" +
 	"\x04body\x18\x01 \x01(\fR\x04body\x12)\n" +
 	"\x10client_signature\x18\x02 \x01(\fR\x0fclientSignature\x12-\n" +
@@ -3651,15 +3618,14 @@ const file_protocol_bridge_auth_proto_rawDesc = "" +
 	"\x14MEMBER_ROLE_IT_ADMIN\x10\x04\x12\x1d\n" +
 	"\x19MEMBER_ROLE_BILLING_ADMIN\x10\x05\x12\x17\n" +
 	"\x13MEMBER_ROLE_AUDITOR\x10\x06\x12\x16\n" +
-	"\x12MEMBER_ROLE_MEMBER\x10\a*\xf9\x01\n" +
+	"\x12MEMBER_ROLE_MEMBER\x10\a*\xd9\x01\n" +
 	"\x11SidecarCapability\x12\x1b\n" +
 	"\x17SIDECAR_CAPABILITY_NONE\x10\x00\x12 \n" +
 	"\x1cSIDECAR_CAPABILITY_READ_ONLY\x10\x02\x12\x1e\n" +
 	"\x1aSIDECAR_CAPABILITY_INVITED\x10\x04\x12\x1e\n" +
 	"\x1aSIDECAR_CAPABILITY_ENCLAVE\x10\b\x12&\n" +
 	"\"SIDECAR_CAPABILITY_PERSISTENT_DISK\x10\x10\x12\x1d\n" +
-	"\x19SIDECAR_CAPABILITY_PAIRED\x10 \x12\x1e\n" +
-	"\x1aSIDECAR_CAPABILITY_BROWSER\x10@*\xc7\x01\n" +
+	"\x19SIDECAR_CAPABILITY_PAIRED\x10 *\xc7\x01\n" +
 	"\x06KeyAlg\x12\x17\n" +
 	"\x13KEY_ALG_UNSPECIFIED\x10\x00\x12\x1a\n" +
 	"\x16KEY_ALG_WEBAUTHN_ES256\x10\x01\x12\x1d\n" +
@@ -3713,9 +3679,9 @@ var file_protocol_bridge_auth_proto_goTypes = []any{
 	(*AuthEntry)(nil),                    // 8: urnetwork.sidecar.AuthEntry
 	(*AuthPin)(nil),                      // 9: urnetwork.sidecar.AuthPin
 	(*ProjectionHeader)(nil),             // 10: urnetwork.sidecar.ProjectionHeader
-	(*ProjectionRows)(nil),               // 11: urnetwork.sidecar.ProjectionRows
-	(*HostedMergeRow)(nil),               // 12: urnetwork.sidecar.HostedMergeRow
-	(*HostedMergeRepoRow)(nil),           // 13: urnetwork.sidecar.HostedMergeRepoRow
+	(*ConfigShareRenewal)(nil),           // 11: urnetwork.sidecar.ConfigShareRenewal
+	(*ProjectionRows)(nil),               // 12: urnetwork.sidecar.ProjectionRows
+	(*HostedMergeRow)(nil),               // 13: urnetwork.sidecar.HostedMergeRow
 	(*HostedMergeWriterRow)(nil),         // 14: urnetwork.sidecar.HostedMergeWriterRow
 	(*RoleRightsRow)(nil),                // 15: urnetwork.sidecar.RoleRightsRow
 	(*TagClaimRow)(nil),                  // 16: urnetwork.sidecar.TagClaimRow
@@ -3746,20 +3712,20 @@ var file_protocol_bridge_auth_proto_goTypes = []any{
 }
 var file_protocol_bridge_auth_proto_depIdxs = []int32{
 	9,  // 0: urnetwork.sidecar.StatementHeader.at:type_name -> urnetwork.sidecar.AuthPin
-	25, // 1: urnetwork.sidecar.ProjectionRows.members:type_name -> urnetwork.sidecar.MemberRow
-	27, // 2: urnetwork.sidecar.ProjectionRows.sidecars:type_name -> urnetwork.sidecar.SidecarRow
-	28, // 3: urnetwork.sidecar.ProjectionRows.delegations:type_name -> urnetwork.sidecar.DelegationRow
-	30, // 4: urnetwork.sidecar.ProjectionRows.registered_keys:type_name -> urnetwork.sidecar.KeyRow
-	17, // 5: urnetwork.sidecar.ProjectionRows.team_scopes:type_name -> urnetwork.sidecar.TeamScopeRow
-	18, // 6: urnetwork.sidecar.ProjectionRows.proposals:type_name -> urnetwork.sidecar.ProposalRow
-	20, // 7: urnetwork.sidecar.ProjectionRows.settings:type_name -> urnetwork.sidecar.ProjectionSettings
-	21, // 8: urnetwork.sidecar.ProjectionRows.ring:type_name -> urnetwork.sidecar.RingRow
-	24, // 9: urnetwork.sidecar.ProjectionRows.indexers:type_name -> urnetwork.sidecar.IndexerRow
-	16, // 10: urnetwork.sidecar.ProjectionRows.tag_claims:type_name -> urnetwork.sidecar.TagClaimRow
-	15, // 11: urnetwork.sidecar.ProjectionRows.role_rights:type_name -> urnetwork.sidecar.RoleRightsRow
-	12, // 12: urnetwork.sidecar.ProjectionRows.hosted_merges:type_name -> urnetwork.sidecar.HostedMergeRow
-	14, // 13: urnetwork.sidecar.HostedMergeRow.writers:type_name -> urnetwork.sidecar.HostedMergeWriterRow
-	13, // 14: urnetwork.sidecar.HostedMergeRow.repos:type_name -> urnetwork.sidecar.HostedMergeRepoRow
+	11, // 1: urnetwork.sidecar.ProjectionHeader.share_renewal:type_name -> urnetwork.sidecar.ConfigShareRenewal
+	25, // 2: urnetwork.sidecar.ProjectionRows.members:type_name -> urnetwork.sidecar.MemberRow
+	27, // 3: urnetwork.sidecar.ProjectionRows.sidecars:type_name -> urnetwork.sidecar.SidecarRow
+	28, // 4: urnetwork.sidecar.ProjectionRows.delegations:type_name -> urnetwork.sidecar.DelegationRow
+	30, // 5: urnetwork.sidecar.ProjectionRows.registered_keys:type_name -> urnetwork.sidecar.KeyRow
+	17, // 6: urnetwork.sidecar.ProjectionRows.team_scopes:type_name -> urnetwork.sidecar.TeamScopeRow
+	18, // 7: urnetwork.sidecar.ProjectionRows.proposals:type_name -> urnetwork.sidecar.ProposalRow
+	20, // 8: urnetwork.sidecar.ProjectionRows.settings:type_name -> urnetwork.sidecar.ProjectionSettings
+	21, // 9: urnetwork.sidecar.ProjectionRows.ring:type_name -> urnetwork.sidecar.RingRow
+	24, // 10: urnetwork.sidecar.ProjectionRows.indexers:type_name -> urnetwork.sidecar.IndexerRow
+	16, // 11: urnetwork.sidecar.ProjectionRows.tag_claims:type_name -> urnetwork.sidecar.TagClaimRow
+	15, // 12: urnetwork.sidecar.ProjectionRows.role_rights:type_name -> urnetwork.sidecar.RoleRightsRow
+	13, // 13: urnetwork.sidecar.ProjectionRows.hosted_merges:type_name -> urnetwork.sidecar.HostedMergeRow
+	14, // 14: urnetwork.sidecar.HostedMergeRow.writers:type_name -> urnetwork.sidecar.HostedMergeWriterRow
 	19, // 15: urnetwork.sidecar.ProposalRow.signers:type_name -> urnetwork.sidecar.ProposalSigner
 	1,  // 16: urnetwork.sidecar.MemberRow.role:type_name -> urnetwork.sidecar.MemberRole
 	26, // 17: urnetwork.sidecar.MemberRow.bindings:type_name -> urnetwork.sidecar.RecoveryBindingRow

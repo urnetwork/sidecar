@@ -72,6 +72,8 @@ const (
 	HarnessSaveAccessRule HarnessSave = "access_rule"
 	// Any other change of the network's policy: its rules, groups and own roles.
 	HarnessSaveAccessRules HarnessSave = "access_rules"
+	// A share with another network: what is given, taken, turned on or used.
+	HarnessSaveNetworkShare HarnessSave = "network_share"
 	// A change of who may do what in the Team, by its exact statements.
 	HarnessSaveTeamChange HarnessSave = "team_change"
 	// An invite into the Team, by its address, role and days (MakeMemberInvite).

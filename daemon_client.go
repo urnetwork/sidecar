@@ -142,6 +142,20 @@ const (
 	DaemonReasonTierOff            = "tier_off"
 )
 
+// The failure of an act on a share with another network. Its answer says why it was refused (BridgeShareRefusalReason),
+// which the other refusals of Bridge's filings don't: they are no share's.
+type daemonShareActError struct {
+	err error
+}
+
+func (self *daemonShareActError) Error() string {
+	return self.err.Error()
+}
+
+func (self *daemonShareActError) Unwrap() error {
+	return self.err
+}
+
 // What the daemon's answer to a call that failed with err tells beside its message, nil for nothing.
 func newDaemonRpcErrorData(err error) *DaemonRpcErrorData {
 	data := daemonRpcReasonOf(err)
@@ -170,6 +184,9 @@ func daemonRpcReasonOf(err error) *DaemonRpcErrorData {
 	}
 	if reason == "" && errors.Is(err, ErrSidecarHostCredentialStore) {
 		reason = SidecarHostCredentialStoreRefused
+	}
+	if refused := (*daemonShareActError)(nil); reason == "" && errors.As(err, &refused) {
+		reason = BridgeShareRefusalReason(err)
 	}
 	if reason == "" {
 		return nil

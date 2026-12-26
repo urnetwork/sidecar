@@ -1126,6 +1126,7 @@ func (self *SidecarConfigFollower) startClient(networkId Id, anchor *SidecarAnch
 	// its first read can have ended before it was the follower's
 	self.sidecar.tellWaiting()
 	go self.tellUpgradeHold(client)
+	go self.sidecar.runShareRenewals(client)
 	return client, nil
 }
 
@@ -1603,6 +1604,12 @@ func (self *sidecarConfigFollowerRows) CheckHead(check *ConfigHeadCheck) (*Confi
 	head, err := readConfigHeadForCheck(ctx, heads, check)
 	if err != nil {
 		return nil, err
+	}
+	if check.Previous != nil && check.PreviousHead == nil {
+		check.PreviousHead = func() (*ConfigHead, error) {
+			base := check.Previous.Base()
+			return heads.ReadConfigHead(ctx, base.GetConfigVersion(), base.GetConfigHeadSha256())
+		}
 	}
 	facts, err := CheckConfigBase(head, check, check.CompileRows)
 	if errors.Is(err, ErrConfigCompileUnavailable) {
