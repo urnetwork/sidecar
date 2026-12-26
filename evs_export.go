@@ -464,7 +464,7 @@ func (self *evsGitExport) next(ctx context.Context, ref *evsGitExportRef) (*EvsV
 				return nil, err
 			}
 			if lost {
-				return nil, errEvsGitResumeLost
+				return nil, self.passedLost(ctx, ref)
 			}
 		}
 		walked, err := client.verifier.walk(ctx, self.repo.repoId, ref.refId, ref.passed, ref.chain, statements, through)
@@ -606,9 +606,30 @@ func (self *evsGitExport) checkResumed(ctx context.Context, ref *evsGitExportRef
 	}
 	lost, err := self.repo.baseLost(ctx, ref.head, ref.passed, ref.chain, nil)
 	if err == nil && lost {
-		err = errEvsGitResumeLost
+		err = self.passedLost(ctx, ref)
 	}
 	return err
+}
+
+// The answer where the version ref passed went with a history its pin fell from: errEvsGitResumeLost where what an earlier
+// replay kept of it went too, else ErrEvsReadStale, as only what this replay passed itself is gone, and another one goes on
+// from what was kept, or from the start.
+func (self *evsGitExport) passedLost(ctx context.Context, ref *evsGitExportRef) error {
+	if self.options != nil {
+		if kept := self.options.resume[ref.refId]; kept != nil {
+			lost := kept.Passed == ref.passed && kept.Chain == ref.chain
+			if !lost {
+				var err error
+				if lost, err = self.repo.baseLost(ctx, ref.head, kept.Passed, kept.Chain, nil); err != nil {
+					return err
+				}
+			}
+			if lost {
+				return errEvsGitResumeLost
+			}
+		}
+	}
+	return fmt.Errorf("%w: an import took versions this read had passed; run it again", ErrEvsReadStale)
 }
 
 // A ref's state as a store keeps it for the next replay to resume from: at the last version applied, which every
