@@ -41,10 +41,12 @@ type SidecarStartingError struct {
 	cause error
 }
 
+// Says what the read's own error says.
 func (self *SidecarStartingError) Error() string {
 	return self.cause.Error()
 }
 
+// Gives the read's own error, by which it is told apart.
 func (self *SidecarStartingError) Unwrap() error {
 	return self.cause
 }
