@@ -410,9 +410,11 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"devices.revoke.begin":              methodConfirm,
 	"devices.revoke.finish":             methodConfirm,
 	"devices.waiting":                   methodPlain,
+	"directory.access":                  methodPlain,
+	"directory.access.end":              methodConfirm,
 	"directory.announce":                methodConfirm,
 	"directory.approve":                 methodConfirm,
-	"directory.cancel":                  methodPlain,
+	"directory.cancel":                  methodPersonOnly, // a person's own request is theirs to take back
 	"directory.claims":                  methodPlain,
 	"directory.claims.confirm":          methodConfirm,
 	"directory.deny":                    methodConfirm,

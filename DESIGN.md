@@ -23239,9 +23239,10 @@ ur directory request <repo|worker|sock:name> [--role reader|writer|deposit] [--p
 ur directory requests [--mine | --incoming] [--state pending|decided|expired]
 ur directory approve <request> [--for d] [--role r] [--subject member|sidecar]
 ur directory deny <request> [--note t]                   ur directory cancel <request>
+ur directory access <repo> [--end member]                (whom its admins gave access by name; --end takes one's back)
 ur admin directory [--runs auto|prompt|off] [--workers on|off] [--window d] [--keep d] [--searchable d]
 --private     on every repo-creating command (ur mount add, ur id group-create, the SDK's CreateRepo, the apps)
-signing       announce, revoke, approve, deny, erase, a runs value wider than .ur's and ur admin directory sign
+signing       announce, revoke, approve, deny, erase, access --end, a runs value wider than .ur's and ur admin directory sign
               only for a /dev/tty-confirmed command or in an app's UI (§5.8; D-CORE-13)
 output        16.10's cli rule: prose on a terminal after tainting ancestor harness runs, stubs otherwise
 revoke        ur directory revoke prints the marker's commit, then erasure pending with its age until an ERASE

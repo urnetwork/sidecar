@@ -29,26 +29,26 @@ var (
 
 // One subject's access by name. A subject has one: a later RepoGrant takes the place of the one before.
 type RepoAccessRow struct {
-	Subject Id
+	Subject Id `json:"subject"`
 	// The subject is a member, all of whose devices have it; else one sidecar.
-	SubjectIsMember bool
+	SubjectIsMember bool `json:"subject_is_member,omitempty"`
 	// The member the access is for: the subject, or the sidecar's own. Zero for a tagged sidecar.
-	MemberId Id
-	Role     protocol.RepoGrantRole
+	MemberId Id                     `json:"member_id"`
+	Role     protocol.RepoGrantRole `json:"role"`
 	// Unix milliseconds; 0 for access that lasts until it is taken back.
-	ExpiresMillis int64
+	ExpiresMillis int64 `json:"expires_millis,omitempty"`
 }
 
 // A repo's access by name at one state.
 type RepoAccess struct {
-	RepoId Id
+	RepoId Id `json:"repo_id"`
 	// This device is one of the repo's admins: it decides on requests, and takes access back.
-	Admin bool
+	Admin bool `json:"admin,omitempty"`
 	// What this device may do there now, by any rule or grant.
-	Read  bool
-	Write bool
-	// Standing access alone, by subject.
-	Rows []*RepoAccessRow
+	Read  bool `json:"read,omitempty"`
+	Write bool `json:"write,omitempty"`
+	// Standing access alone, by member and subject.
+	Rows []*RepoAccessRow `json:"rows,omitempty"`
 }
 
 // A repo's access by name at this state: ErrRepoAccessUnknown for a repo that takes none.

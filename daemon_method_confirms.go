@@ -59,7 +59,8 @@ var daemonMethodsWithoutConfirm = map[string][]string{
 		"compute.overruns", "compute.paygo", "compute.spend", "compute.statement", "compute.terms", "compute.tiers",
 		"connections.connect.check", "connections.disconnect.plan", "connections.ls", "connections.services",
 		"connections.services.shown", "connections.show", "connections.statuses", "daemon.background",
-		"devices.list", "devices.preview", "devices.proposal", "devices.waiting", "directory.claims", "directory.list",
+		"devices.list", "devices.preview", "devices.proposal", "devices.waiting", "directory.access", "directory.claims",
+		"directory.list",
 		"directory.requests", "directory.runs.show",
 		"enclave.indexer_shape", "enclave.list", "enclave.machines",
 		"enclave.provider",
@@ -113,7 +114,7 @@ var daemonMethodsWithoutConfirm = map[string][]string{
 	},
 	daemonNeedsNoYesPersonAlone: {
 		"acl.push.plan", "acl.source", "approvals.standing", "bridge.expose", "bridge.forward", "bridge.forwarding.setup", "burner.create", "cloud.facts",
-		"compute.budget.raise", "devices.keep", "git.front", "git_hosts.host.check", "goapps.keep", "goapps.kept",
+		"compute.budget.raise", "devices.keep", "directory.cancel", "git.front", "git_hosts.host.check", "goapps.keep", "goapps.kept",
 		"goapps.kept.remove", "goapps.places", "goapps.prepare", "goapps.review", "goapps.withdraw",
 		"human.waiting", "id.create", "kept.count", "kept.list", "kept.push", "mail.attach_file",
 		"mail.detach_file", "mail.drafts",
@@ -131,7 +132,7 @@ var daemonMethodsWithoutConfirm = map[string][]string{
 		"cloud.sign_in_begin", "cloud.sign_in_end", "compute.checkout", "unlock",
 	},
 	daemonNeedsNoYesEnds: {
-		"bridge.close", "directory.cancel", "directory.withdraw", "listeners.hide", "listeners.hide_device", "lock",
+		"bridge.close", "directory.withdraw", "listeners.hide", "listeners.hide_device", "lock",
 		"mail.on_approval.withdraw", "share.rm", "socket.drain", "tls.unpublish",
 	},
 	daemonNeedsNoYesHere: {
