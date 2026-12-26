@@ -459,6 +459,32 @@ func newTestMailHeldApprovals(t *testing.T, recipients ...string) (*evsQueueTest
 	}
 }
 
+// A send asks for its recipients' standing approvals through the outbox's store. Away from the mailbox's holder the
+// recipient this device's person approved before needs no second question, and one that nobody approved here is asked
+// about at once: such a send waited for the holder to come back.
+func TestMailApprovedRecipientIsReadAwayFromTheHolderWithoutAWait(t *testing.T) {
+	const before, stranger = "before@outside.example", "stranger@outside.example"
+	writer, approved, approve := newTestMailHeldApprovals(t, before, stranger)
+	ctx := t.Context()
+	approve(ctx, before)
+	if !approved.ApprovedAll(ctx, testMailSendFrom, []string{before}) {
+		t.Fatal("beside its holder the record does not approve its pair")
+	}
+	writer.holder.goAway()
+	for _, row := range []struct {
+		recipient string
+		approved  bool
+	}{{recipient: before, approved: true}, {recipient: stranger}} {
+		if testMailWaitsForTheHolder(ctx, writer, func(ctx context.Context) {
+			if answer := approved.ApprovedAll(ctx, testMailSendFrom, []string{row.recipient}); answer != row.approved {
+				t.Errorf("away from the holder %s is approved %t", row.recipient, answer)
+			}
+		}) {
+			t.Errorf("a send to %s waits for the holder", row.recipient)
+		}
+	}
+}
+
 // A gate that passes a send on a person's decision, whose store's holder leaves as the effect starts: the spend found
 // the holder there (record_gate_spend.go), and nothing after it asks again.
 type testMailHolderLeavingGate struct {
