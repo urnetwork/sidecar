@@ -15,7 +15,7 @@
 //	compute_reconcile         GAMMA  MG-C2  daily at 04:00 UTC, web search's part with §10.7's
 //	compute_search_tickets    SRCH   MG-C1  every minute
 //	compute_search_purge      SRCH   MG-C1  every 5 minutes
-//	compute_direct_settle     INFER  MG-C1  every minute
+//	compute_direct_settle     INFER  MG-C1  every minute once installed, where a provider is called directly
 //	compute_search_outcomes   SRCH   MG-C2  hourly
 //	compute_suspend           BAL    MG-C1  every minute
 //	compute_promo_lapse       BAL    MG-C1  hourly
@@ -226,6 +226,11 @@ func ComputeJobDesign(settings *ComputeJobSettings) []*ComputeJob {
 	if deps := computeJobDeps.Load(); deps == nil || deps.ProviderBalanceRun == nil {
 		balance.Cadence = ComputeJobCadenceQueued
 	}
+	// direct calls are settled where the host installed the run, which it does where a provider is called directly
+	directSettle := every(ComputeJobDirectSettle, computeJobOwnerInfer, ComputeJobGroupLedger, settings.DirectSettleInterval)
+	if installed := computeDirectSettleRun.Load(); installed == nil || *installed == nil {
+		directSettle.Cadence = ComputeJobCadenceQueued
+	}
 	// the hosted store's hourly charge runs where the host gave its sample, and is bound everywhere else
 	storage := every(ComputeJobStorage, computeJobOwnerBal, ComputeJobGroupLedger, ledger.StorageChargeInterval)
 	if deps := computeJobDeps.Load(); deps == nil || deps.StorageSampler == nil {
@@ -244,7 +249,7 @@ func ComputeJobDesign(settings *ComputeJobSettings) []*ComputeJob {
 		daily(ComputeJobReconcile, computeJobOwnerGamma, ComputeJobGroupProviders, settings.ReconcileTimeOfDay),
 		every(ComputeJobSearchTickets, computeJobOwnerSrch, ComputeJobGroupLedger, settings.SearchTicketsInterval),
 		every(ComputeJobSearchPurge, computeJobOwnerSrch, ComputeJobGroupLedger, settings.SearchPurgeInterval),
-		every(ComputeJobDirectSettle, computeJobOwnerInfer, ComputeJobGroupLedger, settings.DirectSettleInterval),
+		directSettle,
 		every(ComputeJobSearchOutcomes, computeJobOwnerSrch, ComputeJobGroupProviders, settings.SearchOutcomesInterval),
 		every(ComputeJobSuspend, computeJobOwnerBal, ComputeJobGroupLedger, ledger.SuspendInterval),
 		every(ComputeJobPromoLapse, computeJobOwnerBal, ComputeJobGroupLedger, ledger.PromoLapseInterval),
@@ -260,9 +265,7 @@ func ComputeJobDesign(settings *ComputeJobSettings) []*ComputeJob {
 
 // The design jobs whose areas have not registered their logic. An area removes its job in the change that registers
 // it.
-var computeJobUnbuilt = []string{
-	ComputeJobReconcile,
-}
+var computeJobUnbuilt = []string{}
 
 // The design jobs listed unbuilt, a copy.
 func ComputeJobUnbuilt() []string {
@@ -315,6 +318,9 @@ type ComputeJobDeps struct {
 	// network_quota_state. nil where the process holds none: compute_storage is then bound and queued-only, and a run
 	// fails and waits.
 	StorageSampler controller.ComputeStorageSampler
+	// Whether this binary links MG-C2's tables, whose settled provider requests compute_rollup_day then deletes past
+	// their retention (§14.6).
+	ProviderTables bool
 	// Where a job logs what it found, never content; nil logs nothing.
 	Log sidecar.Logger
 }
@@ -368,6 +374,9 @@ func init() {
 		}
 		reached, err := ComputeRollupDayTask(ctx, computeJobSettings().Ledger, computeJobLog(), cursor)
 		if reached == nil || reached.Phase == controller.ComputeRollupPhaseDone {
+			if deps := computeJobDeps.Load(); err == nil && deps != nil && deps.ProviderTables {
+				err = ComputeUsdcRequestPruneTask(ctx, computeJobSettings().Ledger)
+			}
 			return nil, err
 		}
 		// stopped short of the day's end: its continuation resumes at the cursor it reached

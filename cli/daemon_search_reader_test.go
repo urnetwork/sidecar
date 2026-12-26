@@ -18,6 +18,8 @@ import (
 type daemonSearchReaderDevices struct {
 	networkId      sidecar.Id
 	writer, reader *sidecar.Sidecar
+	// the instance the reader runs on, for a test that starts it again
+	readerInstance *sidecartest.TestInstance
 }
 
 // Each pair shares its network's admission log and uses native EVS and GKM.
@@ -113,7 +115,7 @@ func newDaemonReaderWorldComposed(t *testing.T, networkCount int, separateMember
 				t.Fatal("the verified log does not place the reader and writer under their distinct admitted members")
 			}
 		}
-		devices = append(devices, daemonSearchReaderDevices{networkId: networkId, writer: writer, reader: reader})
+		devices = append(devices, daemonSearchReaderDevices{networkId: networkId, writer: writer, reader: reader, readerInstance: readerInstance})
 	}
 	return world, engines, devices
 }
@@ -288,6 +290,20 @@ func waitDaemonSearchReaderFormat2(t *testing.T, world *testUrFollowWorld, write
 		case <-world.ctx.Done():
 			t.Fatalf("waiting for writer format-2 admission: %v", world.ctx.Err())
 		}
+	}
+}
+
+// Has the first network's repos read by grants alone: until a network writes a policy, each of its members reads and
+// writes every general repo, with no grant to take back.
+func readTestReposByGrantsAlone(t *testing.T, world *testUrFollowWorld, engines *enginenet.Engines, devices ...*sidecar.Sidecar) {
+	t.Helper()
+	network := world.networks[0]
+	network.SaveAclPolicy([]byte(`{"grants": []}`), nil)
+	if err := engines.Sync(world.ctx, network.NetworkId()); err != nil {
+		t.Fatal(err)
+	}
+	for _, device := range devices {
+		world.standing(device, network)
 	}
 }
 

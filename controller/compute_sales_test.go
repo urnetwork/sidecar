@@ -7,6 +7,7 @@ package controller
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	operator "github.com/urnetwork/operator-core"
@@ -33,6 +34,63 @@ func testComputeSalesRegistry(t *testing.T) {
 		defer computeSpendableServicesLock.Unlock()
 		computeSpendableServices = saved
 	})
+}
+
+// One source of several services' answers, and the reads it had.
+type testSpendableSource struct {
+	spendables map[operator.Id]map[string]bool
+	uses       []ComputeSalesUse
+	err        error
+}
+
+func (self *testSpendableSource) Spendable(env operator.Env, ctx context.Context, networkId operator.Id, use ComputeSalesUse) (map[string]bool, error) {
+	self.uses = append(self.uses, use)
+	return self.spendables[networkId], self.err
+}
+
+// One service whose answer is the source's.
+type testSourcedService struct {
+	source *testSpendableSource
+	name   string
+}
+
+func (self *testSourcedService) Spendable(env operator.Env, ctx context.Context, networkId operator.Id) (bool, error) {
+	spendable, err := self.source.Spendable(env, ctx, networkId, ComputeSalesPay)
+	return spendable[self.name], err
+}
+
+func (self *testSourcedService) Source() (ComputeSpendableSource, string) {
+	return self.source, self.name
+}
+
+// Three services of one source are one read for a page or a payment, any of them opens sales, a failed read opens
+// nothing, no network asks nothing, and a network that isn't made yet is asked about as one id, whoever asks.
+func TestComputeSalesReadOneSourceOnce(t *testing.T) {
+	testComputeSalesRegistry(t)
+	env, ctx := newTestLedgerEnv(), context.Background()
+	open, closed := operator.Id{1}, operator.Id{2}
+	source := &testSpendableSource{spendables: map[operator.Id]map[string]bool{
+		open: {"web_search": true}, closed: {}, ComputeSalesNewNetworkId: {"inference": true}}}
+	for _, name := range []string{"enclaves", "inference", "web_search"} {
+		RegisterComputeSpendableService(name, &testSourcedService{source: source, name: name})
+	}
+	if !ComputeSalesOpen(env, ctx, open) || !ComputeSalesShown(env, ctx, open) || ComputeSalesOpen(env, ctx, closed) {
+		t.Fatal("sales do not follow the source")
+	}
+	if !ComputeSalesOpenForNew(env, ctx) || !ComputeSalesShownForNew(env, ctx) {
+		t.Fatal("sales to a network that isn't made yet do not follow the source")
+	}
+	if want := []ComputeSalesUse{ComputeSalesPay, ComputeSalesShow, ComputeSalesPay, ComputeSalesPay, ComputeSalesShow}; !slices.Equal(source.uses, want) {
+		t.Fatalf("the source was read as %v, want %v", source.uses, want)
+	}
+	source.uses = nil
+	if ComputeSalesOpen(env, ctx, operator.Id{}) || len(source.uses) != 0 {
+		t.Fatal("no network asked a question")
+	}
+	source.err = errors.New("unread")
+	if ComputeSalesOpen(env, ctx, open) || ComputeSalesShown(env, ctx, open) || ComputeSalesOpenForNew(env, ctx) {
+		t.Fatal("a failed read opened sales")
+	}
 }
 
 func TestComputeSalesClosedUntilAServiceRegisters(t *testing.T) {

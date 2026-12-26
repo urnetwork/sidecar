@@ -113,6 +113,11 @@ func testDaemonSearchReportsTimeBoundsAndPartialScope(t *testing.T, timeBoundsAl
 		if !result.Status.Complete || result.Status.TooBroad || result.Status.NextCursor != "" || result.Status.Tainted {
 			t.Fatalf("ordinary search did not finish cleanly: %+v", result.Status)
 		}
+		for _, row := range result.Coverage {
+			if row != nil && row.Uncovered != nil {
+				t.Fatalf("nobody counted the changes not yet searchable, and the search gives %d", *row.Uncovered)
+			}
+		}
 		return result
 	}
 	coverage := func(t *testing.T, result *sidecar.SearchToolResult, f *searchContractFile, state string) {
@@ -163,6 +168,9 @@ func testDaemonSearchReportsTimeBoundsAndPartialScope(t *testing.T, timeBoundsAl
 		if len(status.Repos) != 1 || status.Repos[0] == nil || status.Repos[0].RepoId != f.repoId.String() ||
 			status.Repos[0].IndexOn != on || !status.Repos[0].FormatSupported {
 			t.Fatalf("named status for %s, expected index on=%t: %+v", f.path, on, status)
+		}
+		if uncovered := status.Repos[0].Uncovered; uncovered != nil {
+			t.Fatalf("nobody counted the changes not yet searchable in %s, and the status gives %d", f.path, *uncovered)
 		}
 		if on {
 			if len(status.Excluded) != 0 {

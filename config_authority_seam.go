@@ -23,6 +23,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -41,6 +42,8 @@ type SidecarAuthorityProposals interface {
 type SidecarAuthorityCodes interface {
 	// The hash of its signing key, nil for none: the newest that a device of the member's own proposed.
 	WaitingRecoveryKey(memberId Id) []byte
+	// Whether the member can't ask for one before the team's own roles are turned on.
+	CodeNeedsTeamRoles(memberId Id) bool
 }
 
 // Whether an authority's log carried one statement at an entry, for who has to know that what the state shows is that
@@ -121,6 +124,7 @@ var (
 
 	_ SidecarAuthorityRecoveryRule = (*ConfigAuthority)(nil)
 	_ SidecarAuthorityCascadeBy    = (*ConfigAuthority)(nil)
+	_ SidecarAuthorityMerges       = (*ConfigAuthority)(nil)
 )
 
 // The authority over this client's verified state, which a host installs with Sidecar.InstallAuthority.
@@ -311,6 +315,31 @@ func (self *ConfigAuthority) CascadeBy(signerIds []Id, targetId Id, sinceN uint6
 	return plan.Items(), nil
 }
 
+// See SidecarAuthorityMerges.
+func (self *ConfigAuthority) HostedStoreMerges() []ConfigHostedMerge {
+	state := self.client.State()
+	if state == nil {
+		return nil
+	}
+	return state.HostedStoreMerges()
+}
+
+// See SidecarAuthorityMerges.
+func (self *ConfigAuthority) RepoStands(repoId Id) (protocol.RepoKind, bool) {
+	state := self.client.State()
+	if state == nil {
+		return protocol.RepoKind_REPO_KIND_UNSPECIFIED, false
+	}
+	acl, err := state.Acl()
+	if err != nil {
+		// counted, by no kind of its own, rather than left out
+		return protocol.RepoKind_REPO_KIND_UNSPECIFIED, true
+	}
+	row := acl.Repo(repoId)
+	deletion := row.GetDeletion()
+	return row.GetKind(), row != nil && (deletion == nil || deletion.GetRestoredAt() != 0)
+}
+
 // The first retained entry timed at or after lostAt, and its time; false when none is.
 func (self *ConfigAuthority) ProposedSince(lostAt time.Time) (uint64, time.Time, bool) {
 	self.client.followLock.Lock()
@@ -366,6 +395,12 @@ func (self *ConfigAuthority) WaitingRecoveryKey(memberId Id) []byte {
 		return nil
 	}
 	return state.WaitingRecoveryKey(memberId)
+}
+
+// See SidecarAuthorityCodes; false before the first read.
+func (self *ConfigAuthority) CodeNeedsTeamRoles(memberId Id) bool {
+	state := self.client.State()
+	return state != nil && state.codeNeedsTeamRoles(memberId)
 }
 
 // What signerId's signature is worth on an admission of sidecarId under memberId; nothing before the first read.

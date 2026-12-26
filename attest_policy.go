@@ -1014,7 +1014,7 @@ func (self *ComputePolicy) checkTcb(settings *AttestSettings) error {
 	tdx := self.Tcb.Tdx
 	for i, status := range tdx.Statuses {
 		if !slices.Contains(computePolicyTdxStatuses, status) || slices.Contains(tdx.Statuses[:i], status) {
-			return computePolicyFormatError("tcb.tdx.statuses holds a status §5.3 never allows, or one twice")
+			return computePolicyFormatError("tcb.tdx.statuses holds a status that is never allowed, or one twice")
 		}
 	}
 	if 0 < len(tdx.Advisories) && !slices.Contains(tdx.Statuses, ComputePolicyTdxSwHardeningNeeded) {
@@ -1103,7 +1103,7 @@ func (self *ComputePolicy) checkProviders(settings *AttestSettings) error {
 			}
 			if inferModelPartFault(model.Model) != "" || settings.PolicyMaxIdByteCount < len(model.Model) ||
 				model.ProviderModelId == "" || settings.PolicyMaxIdByteCount < len(model.ProviderModelId) {
-				return computePolicyFormatError("providers.%s.models holds a model part outside §6.3's grammar or no provider id", provider.Id)
+				return computePolicyFormatError("providers.%s.models holds a model part of the wrong form or no provider id", provider.Id)
 			}
 			if model.ServedModel != "" && (settings.PolicyMaxIdByteCount < len(model.ServedModel) || !computePolicyServedModelPattern.MatchString(model.ServedModel)) {
 				return computePolicyFormatError("providers.%s.models holds a served_model that is no model's name", provider.Id)
@@ -1288,7 +1288,7 @@ func (self *ComputePolicy) checkDirect(settings *AttestSettings) error {
 			}
 			if inferModelPartFault(model.Model) != "" || settings.PolicyMaxIdByteCount < len(model.Model) ||
 				model.ProviderModelId == "" || settings.PolicyMaxIdByteCount < len(model.ProviderModelId) {
-				return computePolicyFormatError("direct.providers.%s.models holds a model part outside §6.3's grammar or no provider id", provider.Slug)
+				return computePolicyFormatError("direct.providers.%s.models holds a model part of the wrong form or no provider id", provider.Slug)
 			}
 			for i, alias := range model.Aliases {
 				if alias == "" || settings.PolicyMaxIdByteCount < len(alias) || slices.Contains(model.Aliases[:i], alias) {

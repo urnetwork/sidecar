@@ -200,14 +200,14 @@ func aclStandingGrantAction(base *protocol.CanonicalAction, request *AclGrantReq
 // the grant its own decision activated, which the gate takes as standing (§16.6's step 2) and so answers with an empty
 // reference, names that grant again by it.
 func (self *AclGrantFiler) priorGrant(action *StoredCanonicalAction, detail *SidecarActionDetail, runId *Id, agentId *Id, now time.Time) ([]byte, bool) {
-	if self == nil || self.sidecar == nil || self.engine == nil || action == nil {
+	if self == nil || self.sidecar == nil || self.aclEngine() == nil || action == nil {
 		return nil, false
 	}
 	gate, err := self.sidecar.ApprovalGate()
 	if err != nil || gate.inbox.ensureLoaded() != nil {
 		return nil, false
 	}
-	state := self.engine.State()
+	state := self.aclState()
 	if state == nil {
 		return nil, false
 	}
@@ -297,7 +297,7 @@ func (self *aclKeptGrantEffect) Run(ctx context.Context, effectKey []byte) ([]by
 
 // Whether this device's engine holds grantId in force at now.
 func (self *AclGrantFiler) grantStands(grantId []byte, now time.Time) bool {
-	state := self.engine.State()
+	state := self.aclState()
 	if state == nil {
 		return false
 	}
@@ -314,7 +314,7 @@ func (self *AclGrantFiler) awaitGrant(ctx context.Context, config AclGrantConfig
 	unconfirmed := func(err error) error {
 		return &AclGrantUnconfirmedError{GrantId: bytes.Clone(grantId), Err: err}
 	}
-	if self.sidecar == nil || self.engine == nil {
+	if self.sidecar == nil || self.aclEngine() == nil {
 		return unconfirmed(errors.New("no engine to hold the grant"))
 	}
 	clock := self.sidecar.clock

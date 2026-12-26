@@ -5,6 +5,7 @@
 //  ur compute buy <usd> [--crypto <coin>] Stripe checkout or payment instructions
 //  ur compute plan [mini|pro|ultra] [--prices] the six plans and one price list
 //  ur compute paygo   this month's meter, with its setup page
+//  ur compute paygo (on | off), ur compute billing   what a card pays by itself (cmd_compute_billing.go)
 //	ur compute redeem <code>                  a promotion code: confirmed on /dev/tty, a Confirm method, refused to a
 //	                                          caller with a harness process among its ancestors (§9.11); <code> -
 //	                                          takes the code from /dev/tty unechoed, out of argv
@@ -13,7 +14,7 @@
 //	ur compute statement --month=<YYYY-MM>    a UTC month's statement and its lots
 //	ur compute refund <lot>                   a Stripe lot's unspent part (§9.12), confirmed on /dev/tty; an Owner's or a
 //	                                          Billing admin's, which the server holds the caller to
-//	ur compute budget [ls]                    the device's budgets and what is left of them: CACL's view (C§16.4)
+//	ur compute budget [ls]                    the device's budgets and its agents', and what is left of each here
 //	ur compute budget raise …                 kind 21 for an agent's or a gateway grant's budget (§16.3), filed and
 //	                                          waited on until a person decides on an approval-capable device
 //	ur compute spend [--by=<dim>]             §9.13's spend view: each service's total since the first charge and its
@@ -73,7 +74,7 @@ func defaultUrComputeSettings() *urComputeSettings {
 	}
 }
 
-// ur compute's settings, how it lets an interval pass and opens a url, and the device's budgets, each of which a test
+// ur compute's settings, and how it lets an interval pass and opens a url, each of which a test
 // replaces.
 var (
 	urComputeCommandSettings = defaultUrComputeSettings()
@@ -88,25 +89,7 @@ var (
 		}
 	}
 	urComputeOpenBrowser = openUrcliBrowser
-	// The device's budgets and what is left of them, CACL's view (C§16.4); until it lands, refused.
-	urComputeBudgets = func(ctx context.Context, cli *urCli, network string) ([]*urComputeBudget, error) {
-		return nil, errUrComputeBudgetsUnbuilt
-	}
 )
-
-// Where the device's budget view is not built yet: CACL's (C§16.4).
-var errUrComputeBudgetsUnbuilt = errors.New("the device's budgets are not built yet (CACL's view of §16.4): nothing to show or raise from")
-
-// One of the device's budgets as CACL's view gives it.
-type urComputeBudget struct {
-	// agent, a gateway grant or the device; its id.
-	Subject   string     `json:"subject"`
-	SubjectId sidecar.Id `json:"subject_id"`
-	// day, month or run.
-	Period      string `json:"period"`
-	CapNanoUsd  int64  `json:"cap_nano_usd"`
-	LeftNanoUsd int64  `json:"left_nano_usd"`
-}
 
 // One `ur compute` subcommand.
 type urComputeSubcommand struct {
@@ -123,7 +106,7 @@ var urComputeSubcommands = []*urComputeSubcommand{}
 // ur compute itself: its usage is its subcommands', rebuilt as each registers.
 var urComputeCommand = &urCommand{
 	name:    "compute",
-	summary: "the compute balance: status, plan, buy, paygo, redeem, providers, charges, statement, refund, budgets and spend",
+	summary: "the compute balance: status, plan, buy, paygo, billing, redeem, providers, charges, statement, refund, budgets and spend",
 	run:     runUrCompute,
 }
 
@@ -215,41 +198,41 @@ func (self *urComputeRefusalError) Error() string {
 func urComputeRefusalFix(code string) string {
 	switch code {
 	case "may_not_buy":
-		return "only an Owner, a Billing admin or a member the policy grants compute:buy buys or redeems (§9.10)"
+		return "Only an Owner or a Billing admin can add credit."
 	case "may_not_see":
-		return "your role sees no charges or spend: an Owner, Billing admin, Admin, Network admin, IT admin or Auditor sees the network's, a Member their own (§9.10)"
+		return "your role can't see the network's charges and spending. An Owner, an admin or an Auditor can, and a Member sees their own"
 	case "consented_device_required":
-		return "the spend view answers only on your own consented device: untagged, neither ephemeral nor admitted by a Delegation (§14.3)"
+		return "the spending shows only on a device of your own, not on a server or a device that a service added"
 	case "role_required":
-		return "an Owner or a Billing admin refunds (§9.12)"
+		return "only an Owner or a Billing admin can refund credit"
 	case "credential_refused":
-		return "these routes take no agent's or MCP credential: run ur at your own terminal"
+		return "only a person can ask this: run ur at your own terminal"
 	case "not_built":
-		return "the server does not serve this route yet"
+		return "This isn't available yet."
 	case "bad_request":
-		return "the request did not take the route's form: check the command's arguments"
+		return "the server didn't understand the request: look at what you typed"
 	case "internal":
 		return "the server failed: try again later"
 	case "sales_closed":
-		return "credits go on sale once something your network may use can spend them (Q-BAL-13)"
+		return "Credit isn't on sale right now."
 	case "own_storage":
 		return "this network's settings and files are kept on your own devices, and a plan needs them with URnetwork. Whether they can move there: ur storage migrate"
 	case "code_unknown":
-		return "no promotion code reads so: check it, case aside"
+		return "That code isn't known."
 	case "code_ended":
-		return "the code's campaign has ended or its redemptions are spent"
+		return "That code's offer has ended."
 	case "code_redeemed":
-		return "this network has redeemed this code already"
+		return "That code was already redeemed."
 	case "redeemed_recently":
-		return "a network redeems one code in 30 days (§9.11)"
+		return "This network redeemed a code in the last 30 days. Try again later."
 	case "paid_lot_required":
-		return "this code is for a network that has bought credit: buy a pack first"
+		return "This code needs a purchase on this network first."
 	case "daily_limit":
-		return "today's purchases and codes reach the daily limit: try again tomorrow, UTC"
+		return "This network can't add more credit today. Try again tomorrow."
 	case "balance_cap":
-		return "the balance would pass its $10,000 cap"
+		return "The balance is at its limit, so no more credit can be added."
 	case "rate_limited":
-		return "five codes failed today: try again tomorrow, UTC"
+		return "Too many tries. Try again tomorrow."
 	}
 	return ""
 }
@@ -613,9 +596,37 @@ func runUrComputeRefund(ctx context.Context, cli *urCli, options docopt.Opts) er
 	return nil
 }
 
-// The device's budgets and what is left of them.
+// The device's budgets now, or one agent's, named by its id or its label here.
+func urComputeBudgets(ctx context.Context, cli *urCli, network string, agent string) ([]*sidecar.ComputeBudgetView, error) {
+	reply := &sidecar.DaemonComputeBudgetsReply{}
+	if err := callUrCompute(ctx, cli, sidecar.DaemonMethodComputeBudgets, &sidecar.DaemonComputeBudgetsParams{Network: network, Agent: agent}, false, reply); err != nil {
+		return nil, err
+	}
+	return reply.Budgets, nil
+}
+
+// What a budget counts, in a person's words.
+func urComputeBudgetSubject(budget *sidecar.ComputeBudgetView) string {
+	switch budget.Subject {
+	case sidecar.ComputeBudgetNameAgent:
+		return "agent " + budget.SubjectId.String()
+	case sidecar.ComputeBudgetNameDevice:
+		return "this device, outside its agents"
+	case sidecar.ComputeBudgetNameCeiling:
+		return "this device and all its agents"
+	case sidecar.ComputeBudgetNameTagged, sidecar.ComputeBudgetNameSubject:
+		return "this device"
+	case sidecar.ComputeBudgetNameMember:
+		return "you, on all your devices"
+	case sidecar.ComputeBudgetNameNetwork:
+		return "the whole network"
+	}
+	return sidecar.HarnessSanitizeLine(budget.Subject)
+}
+
+// The device's budgets and its agents', and what is left of each: one agent's alone where one is named.
 func runUrComputeBudget(ctx context.Context, cli *urCli, options docopt.Opts) error {
-	budgets, err := urComputeBudgets(ctx, cli, urOptionString(options, "--network"))
+	budgets, err := urComputeBudgets(ctx, cli, urOptionString(options, "--network"), "")
 	if err != nil {
 		return err
 	}
@@ -623,8 +634,14 @@ func runUrComputeBudget(ctx context.Context, cli *urCli, options docopt.Opts) er
 		return printUrComputeJson(cli, budgets)
 	}
 	for _, budget := range budgets {
-		cli.printf("%-8s %s  %s a %s, %s left\n", budget.Subject, budget.SubjectId, sidecar.ComputeMoneyText(budget.CapNanoUsd), budget.Period,
-			sidecar.ComputeMoneyText(budget.LeftNanoUsd))
+		line := fmt.Sprintf("%s: %s a %s", urComputeBudgetSubject(budget), sidecar.ComputeMoneyText(budget.CapNanoUsd), budget.Period)
+		if budget.LeftNanoUsd != nil {
+			line += ", " + sidecar.ComputeMoneyText(*budget.LeftNanoUsd) + " left"
+		}
+		if budget.RaisedUntilMillis != 0 {
+			line += ", raised until " + time.UnixMilli(budget.RaisedUntilMillis).UTC().Format(time.RFC3339)
+		}
+		cli.printf("%s\n", line)
 	}
 	return nil
 }
@@ -633,22 +650,9 @@ func runUrComputeBudget(ctx context.Context, cli *urCli, options docopt.Opts) er
 func runUrComputeBudgetRaise(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	network := urOptionString(options, "--network")
 	args := &sidecar.ComputeBudgetRaiseArgs{}
-	subject := "agent"
-	var subjectId sidecar.Id
-	if grant := urOptionString(options, "--grant"); grant != "" {
-		id, err := sidecar.ParseId(grant)
-		if err != nil {
-			return errors.New("--grant names a gateway grant's id")
-		}
-		args.GrantId = &id
-		subject, subjectId = "grant", id
-	} else {
-		id, err := sidecar.ParseId(urOptionString(options, "<agent>"))
-		if err != nil {
-			return errors.New("<agent> is an agent's id")
-		}
-		args.AgentId = &id
-		subjectId = id
+	if urOptionString(options, "--grant") != "" {
+		// no grant holds a budget of its own on this device, so there is none to raise from
+		return errors.New("a program's grant spends its agent's budget: raise that with ur compute budget raise <agent>. Nothing was asked")
 	}
 	for _, period := range []string{"day", "month", "run"} {
 		if amount := urOptionString(options, "--"+period); amount != "" {
@@ -661,22 +665,22 @@ func runUrComputeBudgetRaise(ctx context.Context, cli *urCli, options docopt.Opt
 		}
 	}
 	// the current amount, which the approver sees beside the new one, from the device's budgets
-	budgets, err := urComputeBudgets(ctx, cli, network)
+	budgets, err := urComputeBudgets(ctx, cli, network, urOptionString(options, "<agent>"))
 	if err != nil {
-		return fmt.Errorf("%w; nothing was filed", err)
+		return fmt.Errorf("%w. Nothing was asked", err)
 	}
-	current := (*urComputeBudget)(nil)
 	for _, budget := range budgets {
-		if budget.Subject == subject && budget.SubjectId == subjectId && budget.Period == args.Period {
-			current = budget
+		if budget.Subject == sidecar.ComputeBudgetNameAgent && budget.Period == args.Period && (args.AgentId == nil || budget.CapNanoUsd < args.CurrentNanoUsd) {
+			// the tightest, where the network's own rules set several: the one that holds the agent now
+			agentId := budget.SubjectId
+			args.AgentId, args.CurrentNanoUsd = &agentId, budget.CapNanoUsd
 		}
 	}
-	if current == nil {
-		return fmt.Errorf("the device holds no %s budget of that %s: nothing was filed", args.Period, subject)
+	if args.AgentId == nil {
+		return fmt.Errorf("this device holds no budget of that agent for a %s. Nothing was asked", args.Period)
 	}
-	args.CurrentNanoUsd = current.CapNanoUsd
 	if args.AmountNanoUsd <= args.CurrentNanoUsd {
-		return fmt.Errorf("a raise is above the budget's %s: nothing was filed", sidecar.ComputeMoneyText(args.CurrentNanoUsd))
+		return fmt.Errorf("the agent's budget for a %s is %s already: ask for more than that. Nothing was asked", args.Period, sidecar.ComputeMoneyText(args.CurrentNanoUsd))
 	}
 	params := &sidecar.DaemonComputeBudgetRaiseParams{Network: network, ComputeBudgetRaiseArgs: *args}
 	settings := urComputeCommandSettings
@@ -688,14 +692,19 @@ func runUrComputeBudgetRaise(ctx context.Context, cli *urCli, options docopt.Opt
 			return err
 		}
 		if result.Outcome == sidecar.ComputeBudgetRaiseDone {
-			cli.printf("raised     the %s's %s budget from %s to %s\n", subject, args.Period, sidecar.ComputeMoneyText(args.CurrentNanoUsd), sidecar.ComputeMoneyText(args.AmountNanoUsd))
+			cli.printf("raised     the agent's %s budget from %s to %s\n", args.Period, sidecar.ComputeMoneyText(args.CurrentNanoUsd), sidecar.ComputeMoneyText(args.AmountNanoUsd))
 			return nil
+		}
+		if result.Outcome == sidecar.ComputeBudgetRaiseUncertain {
+			return &urExitError{code: urExitFailed, err: errors.New("it isn't known yet whether the limit was raised: run the same command again, which never raises it twice")}
 		}
 		if result.Outcome != sidecar.ComputeBudgetRaisePending || result.ApprovalId == nil {
 			return fmt.Errorf("the raise answered %q", result.Outcome)
 		}
 		if !prompted {
-			cli.printf("approval pending: run ur approve %s on an approval-capable device; waiting\n", result.ApprovalId)
+			if err := askUrApproval(ctx, cli, *result.ApprovalId); err != nil {
+				return err
+			}
 			prompted = true
 		}
 		if settings.ApprovalWaitTimeout <= waited {

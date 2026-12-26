@@ -5,8 +5,9 @@ package evsservice
 // its storage limit, or spent. A hook whose rewrite of a standing index shard is an upload has that upload refused 403
 // QUOTA_LIMIT (402 QUOTA_PAYMENT while spent), and the client sends the DROP again once without it, which commits,
 // the shard left as it stood for the backfill. A hook whose rewrite is staged rides the DROP at the limit, which
-// uploads nothing. A DROP whose kept head needs an upload is refused with its rewrites and again without them, the
-// QuotaRefusal going back to the person and nothing dropped, and lands with its rewrites once the limit lifts.
+// uploads nothing. A DROP whose kept head needs an upload goes again without its rewrites, the head's upload marked as
+// the drop's own, and lands within the day's allowance; past it the QuotaRefusal goes back to the person and nothing is
+// dropped, and the DROP lands with its rewrites once the limit lifts.
 
 import (
 	"bytes"
@@ -162,9 +163,54 @@ func TestDropIndexAtTheLimitTakesAStagedRewrite(t *testing.T) {
 	}
 }
 
-// At the storage limit a DROP whose kept head needs an upload is refused: sent with its staged rewrite, then once
-// without it, and the second QuotaRefusal goes back to the person, no DROP ever posted, a.txt and the shard as they
-// stood. Under the limit again the same dry run's command lands, its rewrite with it.
+// At the storage limit a DROP whose kept head needs an upload makes room all the same: sent with its staged rewrite and
+// refused, then once without it, the head's upload within the day's allowance. The shard stands as it did, left to the
+// backfill, and a content write of the same size is refused before and after.
+func TestDropIndexAtTheLimitUploadsItsKeptHead(t *testing.T) {
+	world := newDropIndexClientWorld(t)
+	standing := dropIndexClientShard(t, dropIndexClientShardByteCount, "a.txt 1 alpha", "a.txt 2 beta", "a.txt 3 gamma")
+	preview := world.limitHistoryAndPreview(dropIndexLimitUploadByteCount, standing)
+	kept := dropIndexClientShard(t, dropIndexClientShardByteCount, "a.txt 3 gamma")
+	calls := 0
+	world.client.SetDropIndexHook(func(ctx context.Context, repo *sidecar.EvsRepo, args *sidecar.EvsDropIndexArgs) (*sidecar.EvsDropIndexRewrites, error) {
+		calls += 1
+		return &sidecar.EvsDropIndexRewrites{Writes: []*sidecar.EvsPathWrite{{
+			Path: dropIndexClientShardPath, Content: bytes.NewReader(kept), Options: &sidecar.EvsWriteOptions{Reserved: sidecar.EvsReservedIndex},
+		}}}, nil
+	})
+	contentRefused := func(when string) {
+		t.Helper()
+		_, err := world.repo.WritePaths(world.ctx, &sidecar.EvsWritePathsArgs{Writes: []*sidecar.EvsPathWrite{{
+			Path: "b.txt", Content: bytes.NewReader(dropIndexLimitBytes("delta", dropIndexLimitUploadByteCount)),
+		}}})
+		if !sidecar.IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_LIMIT) {
+			t.Fatalf("a content write %s the DROP: %v", when, err)
+		}
+	}
+	world.setLimit(dropIndexLimitStorageRefusal(), nil)
+	contentRefused("before")
+	result, err := world.repo.DropHistory(world.ctx, &sidecar.EvsDropHistoryArgs{PreviewId: preview.PreviewId, ConfirmPath: "a.txt"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls != 1 || len(result.Pushes) != 1 || result.Pushes[0].IndexRewritten {
+		t.Fatalf("hook calls %d, pushes %+v", calls, result.Pushes)
+	}
+	if statuses := world.dropStatusesPosted(); len(statuses) != 1 || statuses[0] != http.StatusOK {
+		t.Fatalf("evs answered the DROPs %v", statuses)
+	}
+	if head, headInfo := world.read("a.txt"); !bytes.Equal(head, dropIndexLimitBytes("gamma", dropIndexLimitUploadByteCount)) || headInfo.Version != 4 {
+		t.Fatalf("a.txt after the DROP: version %d", headInfo.Version)
+	}
+	if shard, _ := world.read(dropIndexClientShardPath); !bytes.Equal(shard, standing) {
+		t.Fatal("the shard moved with a DROP sent without its rewrite")
+	}
+	contentRefused("after")
+}
+
+// At the storage limit with the day's allowance used up, a DROP whose kept head needs an upload is refused: sent with
+// its staged rewrite, then once without it, and the second QuotaRefusal goes back to the person, no DROP ever posted,
+// a.txt and the shard as they stood. Under the limit again the same dry run's command lands, its rewrite with it.
 func TestDropIndexAtTheLimitRefusedForItsKeptHead(t *testing.T) {
 	world := newDropIndexClientWorld(t)
 	standing := dropIndexClientShard(t, dropIndexClientShardByteCount, "a.txt 1 alpha", "a.txt 2 beta", "a.txt 3 gamma")
@@ -179,10 +225,14 @@ func TestDropIndexAtTheLimitRefusedForItsKeptHead(t *testing.T) {
 		}}}, nil
 	})
 	world.setLimit(dropIndexLimitStorageRefusal(), nil)
-	_, err := world.repo.DropHistory(world.ctx, &sidecar.EvsDropHistoryArgs{PreviewId: preview.PreviewId, ConfirmPath: "a.txt"})
+	spent, err := world.host.Quota.CountRate(world.ctx, connect.Id(world.networkId), map[string]int64{sidecar.QuotaRateKeyDropUploadBytes: sidecar.QuotaDropUploadMinByteCount}, connect.NewId())
+	if err != nil || spent != nil {
+		t.Fatalf("the day's allowance: %+v, %v", spent, err)
+	}
+	_, err = world.repo.DropHistory(world.ctx, &sidecar.EvsDropHistoryArgs{PreviewId: preview.PreviewId, ConfirmPath: "a.txt"})
 	refusal, ok := sidecar.EvsErrorOf(err)
-	if !ok || refusal.Code != protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_LIMIT || refusal.Quota.GetLimitKey() != "evs_storage_bytes" {
-		t.Fatalf("a DROP whose kept head needs an upload, at the limit: %v", err)
+	if !ok || refusal.Status != http.StatusTooManyRequests || refusal.Quota.GetLimitKey() != "evs_drop_upload_bytes_per_day" || refusal.RetryAfter <= 0 {
+		t.Fatalf("a DROP whose kept head needs an upload, past the day's allowance: %v", err)
 	}
 	if statuses := world.dropStatusesPosted(); calls != 1 || len(statuses) != 0 {
 		t.Fatalf("hook calls %d, evs answered the DROPs %v", calls, statuses)

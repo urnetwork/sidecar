@@ -207,6 +207,9 @@ func runUrComputePlan(ctx context.Context, cli *urCli, options docopt.Opts) erro
 	}
 	if plans.Period != nil {
 		cli.printf("Current period ends %s (%s)\n", time.UnixMilli(plans.Period.EndMs).UTC().Format("Jan 2, 2006"), plans.Period.Market)
+		if plans.Period.Market == "stripe" {
+			cli.printf("Its invoices, its card and its end: ur compute billing\n")
+		}
 	}
 	if prices, _ := options["--prices"].(bool); prices {
 		return printUrComputePrices(cli, plans.PriceList)
@@ -266,6 +269,7 @@ func runUrComputePaygo(ctx context.Context, cli *urCli, options docopt.Opts) err
 		cli.printf("This month  %d blocks of %s, %s of %s\n", row.PeriodBlocksNanoUsd/row.BlockNanoUsd, sidecar.ComputeMoneyText(row.BlockNanoUsd), sidecar.ComputeMoneyText(row.PeriodBlocksNanoUsd), sidecar.ComputeMoneyText(row.CapNanoUsd))
 	}
 	cli.printf("Manage on the web  %s\n", urComputeCommandSettings.PaygoUrl)
+	cli.printf("Or here: ur compute paygo on, ur compute paygo off\n")
 	return nil
 }
 

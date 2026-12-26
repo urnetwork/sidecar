@@ -274,6 +274,25 @@ func TestDisputeNeverChangesCatalog(t *testing.T) {
 	}
 }
 
+// A web search's charge is disputed as a call's is: the search charged against none the device's record holds.
+func TestDisputeTakesAWebSearch(t *testing.T) {
+	world := newTestDisputeWorld(t)
+	requestId, chargeId := testComputeId("search-1"), testComputeId("charge-search-1")
+	if !world.recorded(world.dispute(world.networkToken(""), &protocol.InferDispute{
+		RequestId: requestId.Bytes(), Provider: sidecar.WebSearchEngineParallel, ChargeId: chargeId.Bytes(),
+		DeviceUsage: &protocol.InferDisputeUsage{}, ProviderUsage: &protocol.InferDisputeUsage{Searches: 1},
+	})) {
+		t.Fatal("a search's dispute was not recorded")
+	}
+	world.ledger.stateLock.Lock()
+	defer world.ledger.stateLock.Unlock()
+	held := world.ledger.requestDisputes[requestId]
+	if held == nil || held.Provider != int16(ComputeProviderCodeParallel) || held.ChargeId == nil || *held.ChargeId != chargeId ||
+		held.DeviceUnits.Searches != 0 || held.ProviderUnits.Searches != 1 {
+		t.Fatalf("the ledger holds %+v", held)
+	}
+}
+
 // A dispute not whole is refused before the ledger is asked.
 func TestDisputeRefusesARequestNotWhole(t *testing.T) {
 	world := newTestDisputeWorld(t)

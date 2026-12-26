@@ -48,12 +48,11 @@ const (
 // What ur tun ip takes for an address the daemon picks.
 const urTunIpAuto = "auto"
 
-// BridgeFiler.ClaimAddress's call (BRIDGE-M4-19), which files this host's BridgeAddress for an address in the
-// network's block: nil until the filer lands, and ur tun ip <ip> refuses.
-var urBridgeClaimAddress func(ctx context.Context, running *sidecar.Sidecar, networkId sidecar.Id, address netip.Addr) error
+// ur tun ip <ip> where the network's bridge has no filer to claim through (BridgeFiler.ClaimAddress).
+var errUrTunIpUnfiled = errors.New("this daemon files nothing for the network's bridge, so it can't claim an address")
 
-// ur tun ip <ip> before the filer lands.
-var errUrTunIpUnfiled = errors.New("claiming an address waits for the bridge's filings (BRIDGE-M4-19)")
+// A claim nobody confirmed: an address is a person's to choose, never an agent's (§17.4).
+var errUrTunIpPerson = errors.New("claiming an address takes your own ur tun ip command")
 
 // ur tun ip auto while §22.9's check has not passed.
 var errUrTunIpAuto = errors.New("ur tun ip auto waits for the check that no browser leaks an overlay address " +
@@ -154,6 +153,10 @@ func urTunDaemonMethods(bridges *urBridgeDaemon) []*sidecar.DaemonMethod {
 				if err := decodeUrParams(call, params); err != nil {
 					return nil, errors.New("tun.ip takes an address, auto, or none")
 				}
+				// showing asks nothing; an agent's confirmation counts for nothing here (daemon_method_rules.go)
+				if params.Address != "" && !call.Confirmed {
+					return nil, errUrTunIpPerson
+				}
 				return urTunIp(ctx, bridges, call.NetworkId, call.Sidecar, params.Address)
 			},
 		},
@@ -161,8 +164,8 @@ func urTunDaemonMethods(bridges *urBridgeDaemon) []*sidecar.DaemonMethod {
 }
 
 // Shows the network's block and this host's overlay addresses, or claims address, "auto" refused while its check has
-// not passed. A claim is checked against the block first: in its lower /17, outside <block>.0.0/24, never x.y.z.0 or
-// x.y.z.255 (§17.4); the filer checks it against the log.
+// not passed. A claim is the person's, confirmed. It is checked against the block first: in its lower /17, outside
+// <block>.0.0/24, never x.y.z.0 or x.y.z.255 (§17.4); the network's filer checks it against the log and files it.
 func urTunIp(ctx context.Context, bridges *urBridgeDaemon, networkId sidecar.Id, running *sidecar.Sidecar, address string) (*urTunIpReply, error) {
 	network, err := bridges.bridgeNetwork(networkId, running)
 	if err != nil {
@@ -193,19 +196,25 @@ func urTunIp(ctx context.Context, bridges *urBridgeDaemon, networkId sidecar.Id,
 	if err != nil || !claimed.Is4() {
 		return nil, errors.New("ur tun ip takes an IPv4 address, or auto")
 	}
-	if !status.Block.IsValid() {
-		return nil, errors.New("the network has no block yet: its next config head gets one")
+	// a bridge that was built a moment ago may not have read the network's block yet: the filer reads it from the log,
+	// makes each of these checks itself, and refuses where the network has no block
+	if status.Block.IsValid() {
+		if err := urTunCheckClaim(status.Block, claimed); err != nil {
+			return nil, err
+		}
 	}
-	if err := urTunCheckClaim(status.Block, claimed); err != nil {
-		return nil, err
-	}
-	if urBridgeClaimAddress == nil {
+	if network.config == nil {
 		return nil, errUrTunIpUnfiled
 	}
-	if err := urBridgeClaimAddress(ctx, running, networkId, claimed); err != nil {
+	claimer, ok := network.config.Filer.(urListenersClaimer)
+	if !ok {
+		return nil, errUrTunIpUnfiled
+	}
+	filing, err := claimer.ClaimAddress(ctx, &sidecar.BridgeFileOrigin{Act: sidecar.SidecarActConfirmed}, claimed)
+	if err != nil {
 		return nil, err
 	}
-	reply.Claimed = claimed.String()
+	reply.Claimed = filing.Address.String()
 	return reply, nil
 }
 
@@ -279,7 +288,8 @@ func runUrTunDown(ctx context.Context, cli *urCli) error {
 // Shows or claims this host's overlay address.
 func runUrTunIp(ctx context.Context, cli *urCli, network string, address string) error {
 	reply := &urTunIpReply{}
-	if err := cli.callDaemon(ctx, urMethodTunIp, &urTunParams{Network: network, Address: address}, false, reply); err != nil {
+	// a claim is the person's own act, which typing the address confirms; showing needs none
+	if err := cli.callDaemon(ctx, urMethodTunIp, &urTunParams{Network: network, Address: address}, address != "", reply); err != nil {
 		return err
 	}
 	if reply.Block == "" {
@@ -292,7 +302,7 @@ func runUrTunIp(ctx context.Context, cli *urCli, network string, address string)
 	}
 	switch {
 	case reply.Claimed != "":
-		cli.printf("claimed    %s, the first claim in the log wins\n", reply.Claimed)
+		cli.printf("claimed    %s\n", reply.Claimed)
 	case len(reply.Addresses) == 0:
 		cli.printf("address    none: ur tun ip <ip> claims one\n")
 	default:

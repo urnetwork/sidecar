@@ -220,7 +220,8 @@ func urcliDeviceToken(ctx context.Context, env *urcliDeviceEnv, command *sidecar
 	}
 
 	fmt.Fprintf(env.out, "On a device with a browser, open:\n\n  %s\n\nand enter the code:\n\n  %s\n\n", authorization.VerificationUri, authorization.UserCode)
-	fmt.Fprintf(env.out, "Approve only if the page shows this code:\n\n  %s\n\n", consentCode)
+	fmt.Fprintf(env.out, "Or on another terminal of yours, where ur runs: ur approve login %s\n\n", authorization.UserCode)
+	fmt.Fprintf(env.out, "Approve only if it shows this code:\n\n  %s\n\n", consentCode)
 
 	interval := env.device.PollInterval
 	if answered := time.Duration(authorization.Interval) * time.Second; interval < answered {

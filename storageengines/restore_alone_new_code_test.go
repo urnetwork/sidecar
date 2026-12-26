@@ -127,10 +127,11 @@ func (self *testIsland) bindByDaemon(code *sidecar.RecoveryCode, unlock func(ctx
 	return reply
 }
 
-// Somebody else has the 12 words too, and their recovery was open when the export was made. The words let the restored
-// device in as well, so it can't stop that one, and its storage serves nobody else until the person makes new words on it.
+// Somebody else has the 12 words too, and their recovery was open when the export was made. In a network of this release
+// the restored device's admission closes that one (decision 1368), but whoever began it still knows the words, so the
+// storage serves nobody else until the person makes new words on it (decisions 1405 and 1421), after a restart too.
 // Those are made while the storage is locked, by the calls that ur makes, and only once the person unlocked this computer.
-// They end the other recovery and the lock-down, gkm has their copies of the keys, and the old words restore nothing more.
+// They end the lock-down, gkm has their copies of the keys, and the old words restore nothing more.
 func TestNewWordsMadeOnTheLockedDeviceEndTheLockDown(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Minute)
 	defer cancel()
@@ -206,7 +207,7 @@ func TestNewWordsMadeOnTheLockedDeviceEndTheLockDown(t *testing.T) {
 			phase, status, err := alone.running.StorageRestoreAloneStatus(ctx)
 			alone.lastErr = err
 			if err == nil && phase == sidecar.StorageRestoreAloneNone {
-				t.Fatalf("%s the storage serves everybody with the other recovery open", when)
+				t.Fatalf("%s the storage serves everybody", when)
 			}
 			return err == nil && phase == sidecar.StorageRestoreAloneLocked && status.Admitted && status.NeedsNewCode
 		})
@@ -221,6 +222,13 @@ func TestNewWordsMadeOnTheLockedDeviceEndTheLockDown(t *testing.T) {
 		t.Fatalf("the restored network: %v (%+v)", err, alone.running.ConfigFollower().Status())
 	}
 	asksForNewWords("after a restart")
+	// the other recovery ended as this device was let in, so nothing in the log is left to say that somebody has the words
+	if err := client.CatchUp(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if open := client.State().PendingProposals(); len(open) != 0 {
+		t.Fatalf("still open in a network of this release: %v", open)
+	}
 
 	declined := func(context.Context, *sidecar.DaemonCall) error {
 		return &sidecar.PersonUnlockRefusal{Reason: sidecar.PersonUnlockDeclined}
@@ -229,15 +237,18 @@ func TestNewWordsMadeOnTheLockedDeviceEndTheLockDown(t *testing.T) {
 		t.Fatalf("new words without the unlock: %+v", reply)
 	}
 	asksForNewWords("after new words without the unlock")
+	over := alone.restoreOver()
 	reply := alone.bindByDaemon(after(), func(context.Context, *sidecar.DaemonCall) error { return nil })
 	if reply.RefusalCode != "" || reply.Pending || len(reply.ProposalId) != 0 || len(reply.PreviousKeySha256) == 0 || reply.Position == 0 {
 		t.Fatalf("the new words: %+v", reply)
 	}
 	alone.untilPhase(sidecar.StorageRestoreAloneNone)
+	select {
+	case <-over:
+	case <-ctx.Done():
+		t.Fatal("no event says that the restore is over, so the app goes on asking for new words")
+	}
 
-	alone.until("the other recovery ended", func() bool {
-		return len(client.State().PendingProposals()) == 0
-	})
 	if client.Authority().Admission(otherId) != nil {
 		t.Fatal("the other recovery let its device in")
 	}

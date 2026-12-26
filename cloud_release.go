@@ -17,18 +17,23 @@
 //	           SEV-SNP verifier, the report signed by AWS's VLEK, its MEASUREMENT a profile's the policy pins
 //	both       AWS: the report's MEASUREMENT the one the manifest lists for the VM's machine type and vCPU count, and
 //	           the matched profile's. Google: the firmware's measurement is Google's endorsement's (QD-1538), and the
-//	           image's own registers (RTMR1-2, or the vTPM's PCRs) would be the release's enclave measurement manifest,
-//	           which no release carries yet (enc-m14-08's enclave-measurements.json), so every Google incarnation is
-//	           refused here, closed, until it does
+//	           image's own registers are the manifest's: RTMR1 and RTMR2 on TDX (tdx_registers of the gcp enclave
+//	           image). No tool of ours writes them yet (enc-m14-08), so a release without them refuses every Google
+//	           TDX incarnation, closed; the vTPM's PCRs on SEV-SNP have no place in the manifest yet, so Google's
+//	           SEV-SNP is refused whatever a release says
 //	collateral AMD's and Intel's through a collateral client with no cache, so the broker never learns the enclave
 //	           exists (QD-1536): NewCloudAttestCollateralClient
 //
 // The label is the weaker of the provider line's and the CPU's: A1 on Google's TDX, whose RTMRs measure the boot chain;
 // AP on SEV-SNP, Google's vTPM or AWS and the account's holder vouching for the boot chain (D-ENC-20).
 //
-// Not here: fetching the files, the endorsement and the vTPM's evidence from the VM's console (cloud-enclave-provider,
-// T71), the release's signed expiry (DESIGN-SECOND-PASS entry 17), and the release keys: the caller passes them,
-// releasesig.ReleaseKeys, which every updater of ours is built with.
+// The caller is ATTEST's front door (attest_verifier.go) for every ur-enclave-v1 answer of gcp or aws, with what the
+// person's own cloud provider gives it beside the answer (AttestCloudEnclave, cloud_enclave.go).
+//
+// Not here: fetching the files and the endorsement (cloud_enclave_release.go), the release's signed expiry
+// (DESIGN-SECOND-PASS entry 17), and the release keys: the caller passes them, releasesig.ReleaseKeys, which every
+// updater of ours is built with. The vTPM's evidence reaches no device yet: the guest makes none, and its answer has no
+// field for one (enclave_guest_cloud.go).
 //
 // VerifyComputeOperatorSignature, an operator's own key pair (computeservice/chain_stop.go), is here for its ML-DSA-87
 // line and has nothing to do with a release's keys.
@@ -209,6 +214,16 @@ type CloudReleaseImage struct {
 	AwsAmis []*CloudReleaseAwsAmi `json:"aws_amis,omitempty"`
 	// AWS's enclave image alone: its SEV-SNP launch measurement per offered machine type.
 	SnpMeasurements []*CloudReleaseSnpMeasurement `json:"snp_measurements,omitempty"`
+	// Google's enclave image alone, and only once the release's tool writes them: the registers a TDX guest measures
+	// this image's boot into. Nil refuses every Google TDX incarnation.
+	TdxRegisters *CloudReleaseTdxRegisters `json:"tdx_registers,omitempty"`
+}
+
+// The registers of a TDX guest that hold the image alone, whatever the machine: each 48 bytes in lowercase hex.
+type CloudReleaseTdxRegisters struct {
+	// The boot loader and kernel, and the kernel's command line with its initramfs.
+	Rtmr1 string `json:"rtmr1"`
+	Rtmr2 string `json:"rtmr2"`
 }
 
 // A Google Cloud image in URnetwork's publishing project.
@@ -313,6 +328,10 @@ func parseCloudReleaseManifest(manifest []byte, version string) (*CloudReleaseMa
 		}
 		if 0 < len(image.SnpMeasurements) && key != cloudReleaseRoleEnclave+"/"+CloudReleaseCloudAws {
 			return refuse("image %s lists SEV-SNP measurements, which only AWS's enclave image has", key)
+		}
+		if registers := image.TdxRegisters; registers != nil && (key != cloudReleaseRoleEnclave+"/"+CloudReleaseCloudGcp ||
+			!cloudReleaseMeasurementPattern.MatchString(registers.Rtmr1) || !cloudReleaseMeasurementPattern.MatchString(registers.Rtmr2)) {
+			return refuse("image %s lists TDX registers that are not Google's enclave image's, each 48 bytes", key)
 		}
 		machines := []string{}
 		for _, measurement := range image.SnpMeasurements {
@@ -564,15 +583,40 @@ func VerifyCloudEnclaveEvidence(ctx context.Context, args *CloudEnclaveEvidenceA
 	return verified, nil
 }
 
+// Nil only where manifest lists what an incarnation of cloud on cpu is held to, whatever the incarnation measured: the
+// AWS enclave image's measurement for machineType at vcpus, or the registers of Google's on TDX.
+func (self *CloudReleaseManifest) lists(cloud string, cpu string, machineType string, vcpus uint32) error {
+	switch {
+	case cloud == CloudReleaseCloudAws && cpu == ComputePolicyCpuSnp:
+		if listed := self.AwsSnpMeasurement(machineType); listed == nil || listed.Vcpus != vcpus {
+			return cloudReleaseRefusal(errCloudReleaseUnlisted, "release %s lists no measurement for %s at %d vCPUs", self.Version, machineType, vcpus)
+		}
+		return nil
+	case cloud == CloudReleaseCloudGcp && cpu == ComputePolicyCpuTdx:
+		if image := self.Image(cloudReleaseRoleEnclave, cloud); image != nil && image.TdxRegisters != nil {
+			return nil
+		}
+	}
+	return cloudReleaseRefusal(errCloudReleaseUnlisted, "release %s lists no measurement of %s's enclave image registers on %s (enc-m14-08's enclave measurement manifest)", self.Version, cloud, cpu)
+}
+
 // Nil only where manifest holds the measurement verified matched, beside the policy's profile, per the file header.
 func cloudReleaseHolds(manifest *CloudReleaseManifest, verified *CloudEnclaveEvidenceVerified, machineType string, vcpus uint32) error {
-	if verified.Cloud != CloudReleaseCloudAws || verified.Snp == nil {
-		return cloudReleaseRefusal(errCloudReleaseUnlisted, "release %s lists no measurement of %s's enclave image registers (enc-m14-08's enclave measurement manifest)", manifest.Version, verified.Cloud)
+	if err := manifest.lists(verified.Cloud, verified.Cpu, machineType, vcpus); err != nil {
+		return err
+	}
+	if verified.Cloud == CloudReleaseCloudGcp {
+		registers := manifest.Image(cloudReleaseRoleEnclave, CloudReleaseCloudGcp).TdxRegisters
+		if verified.Tdx == nil || registers.Rtmr1 != hex.EncodeToString(verified.Tdx.Rtmrs[1][:]) ||
+			registers.Rtmr2 != hex.EncodeToString(verified.Tdx.Rtmrs[2][:]) {
+			return cloudReleaseRefusal(errCloudReleaseUnlisted, "release %s does not hold the image registers profile %s matched", manifest.Version, verified.Profile.Id)
+		}
+		return nil
+	}
+	if verified.Snp == nil {
+		return cloudReleaseRefusal(errCloudReleaseUnlisted, "no report to hold to release %s", manifest.Version)
 	}
 	listed := manifest.AwsSnpMeasurement(machineType)
-	if listed == nil || listed.Vcpus != vcpus {
-		return cloudReleaseRefusal(errCloudReleaseUnlisted, "release %s lists no measurement for %s at %d vCPUs", manifest.Version, machineType, vcpus)
-	}
 	measurement := hex.EncodeToString(verified.Snp.Measurement[:])
 	if listed.Measurement != measurement || verified.Profile.Measurement != measurement {
 		return cloudReleaseRefusal(errCloudReleaseUnlisted, "release %s and profile %s do not both hold the report's MEASUREMENT", manifest.Version, verified.Profile.Id)

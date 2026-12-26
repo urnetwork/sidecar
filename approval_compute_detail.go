@@ -28,6 +28,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"slices"
 
 	"google.golang.org/protobuf/proto"
 
@@ -216,4 +217,85 @@ func (self *Sidecar) SealActionDetail5(ctx context.Context, clear *protocol.Cano
 		return nil, fmt.Errorf("%w: no current config key", ErrConfigSealGenerationMissing)
 	}
 	return NewSealedCanonicalAction5(clear, detail, repoKey, networkId, nil)
+}
+
+// The stored version-5 action of the newest request this device filed for exactly clear and detail, in runId's run by
+// agentId, while that request is not over: it waits, can still be used, was refused within its time, or has a use whose
+// outcome nobody knows. Nil for none. A seal differs each time, so whoever asks again, a person who taps once more or a
+// command that waits, presents the bytes the request was filed with; a fresh seal would file another request, and no
+// approval of the first would ever be used. Once a use is done the same ask is a new one.
+func (self *Sidecar) FiledActionDetail5(clear *protocol.CanonicalAction, detail *protocol.CanonicalActionDetail5, runId *Id, agentId *Id) (*StoredCanonicalAction, error) {
+	gate, err := self.ApprovalGate()
+	if err != nil {
+		// another gate, or none, filed nothing here: the one that stands answers
+		return nil, nil
+	}
+	networkId, configKeys, err := self.actionDetailKeys()
+	if err != nil {
+		return nil, err
+	}
+	return gate.inbox.filedActionDetail5(clear, detail, runId, agentId, networkId, configKeys.ConfigKeyAt)
+}
+
+// FiledActionDetail5 over the inbox, the details opened with repoKeyAt's keys in networkId's network.
+func (self *ApprovalInbox) filedActionDetail5(clear *protocol.CanonicalAction, detail *protocol.CanonicalActionDetail5, runId *Id, agentId *Id,
+	networkId Id, repoKeyAt func(generation uint64) *EvsRepoKey) (*StoredCanonicalAction, error) {
+	clearBytes, err := canonicalActionClearBytes(clear)
+	if err != nil {
+		return nil, err
+	}
+	clearContext, err := CanonicalActionDetail5SealContext(networkId, clearBytes)
+	if err != nil {
+		return nil, err
+	}
+	if err := self.ensureLoaded(); err != nil {
+		return nil, err
+	}
+	run := approvalIdOrZero(runId)
+	agent := approvalIdOrZero(agentId)
+	requests := func() []*StoredApprovalRequest {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		requests := []*StoredApprovalRequest{}
+		for _, indexed := range self.approvalIdRequests {
+			action := indexed.request.Action.Action
+			if indexed.request.Request.GetVersion() != approvalRequestVersion3 && indexed.runId == run && indexed.agentId == agent &&
+				action.GetKind() == clear.GetKind() && action.GetVersion() == canonicalActionVersionCompute && 0 < len(action.GetSealedDetail()) {
+				requests = append(requests, indexed.request)
+			}
+		}
+		return requests
+	}()
+	// ids are ULIDs, so this is newest first
+	slices.SortFunc(requests, func(a *StoredApprovalRequest, b *StoredApprovalRequest) int {
+		return b.ApprovalId().Cmp(a.ApprovalId())
+	})
+	for _, request := range requests {
+		sealContext, err := CanonicalActionDetail5SealContext(networkId, request.Action.Bytes)
+		if err != nil || !bytes.Equal(sealContext.Nonce, clearContext.Nonce) {
+			continue
+		}
+		opened, err := OpenCanonicalActionDetail5(request.Action, networkId, repoKeyAt)
+		if err != nil || !proto.Equal(opened, detail) {
+			// one this device can't open is not known to be the same
+			continue
+		}
+		approvalId := request.ApprovalId()
+		state, err := self.args.Ledger.State(approvalId)
+		if err != nil {
+			return nil, err
+		}
+		// the newest speaks for them all
+		now := self.args.Clock.Now()
+		switch status := approvalStatusOf(state, request, self.logCancelled(approvalId), now); status.State {
+		case ApprovalStatusPending, ApprovalStatusApproved, ApprovalStatusUncertain:
+			return request.Action, nil
+		case ApprovalStatusDenied:
+			if !now.After(status.NotAfter) {
+				return request.Action, nil
+			}
+		}
+		return nil, nil
+	}
+	return nil, nil
 }

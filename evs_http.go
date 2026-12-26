@@ -205,6 +205,19 @@ func (self *EvsError) computeBalance() bool {
 	return self.Status == http.StatusPaymentRequired && self.Code == protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_PAYMENT && self.Quota.GetLimitKey() == "compute_balance"
 }
 
+// Whether this is a holder's answer that it has no room: its store at its cap, or its disk full. It holds nothing of
+// what it refused, and takes it once there is room.
+func (self *EvsError) holderFull() bool {
+	if self.OutcomeUnknown {
+		return false
+	}
+	switch self.Quota.GetLimitKey() {
+	case QuotaLimitKeyStoreCap, QuotaLimitKeyStoreDisk:
+		return true
+	}
+	return false
+}
+
 // The status and code, and whether the refusal was recorded or its outcome is unknown.
 func (self *EvsError) Error() string {
 	text := fmt.Sprintf("evs refused: %d %s", self.Status, self.Code)
@@ -244,6 +257,15 @@ func (self *EvsError) noWindowLocalCapacity() bool {
 	default:
 		return false
 	}
+}
+
+// The day's limit of what a network's drops upload themselves, which host_quota_keys.go's rules name too: a const here, as
+// that file is on neither the page Worker's leg nor the iPhone extension's.
+const quotaLimitKeyDropUploadBytesPerDay = "evs_drop_upload_bytes_per_day"
+
+// Whether the network's day of a drop's own uploads is used up, which goes on at the next 00:00 UTC and no retry before.
+func (self *EvsError) dropUploadsSpent() bool {
+	return self.Status == http.StatusTooManyRequests && self.Quota.GetLimitKey() == quotaLimitKeyDropUploadBytesPerDay
 }
 
 // A later refusal can leave an earlier send of the exact statement still unresolved.
@@ -767,7 +789,7 @@ func (self *evsHttp) sendOnce(ctx context.Context, call *evsCall) (*evsHttpRespo
 	if err != nil {
 		return nil, err
 	}
-	if endpoint.repoRoute == nil {
+	if endpoint.repoRoute == nil || !endpoint.repoRoute.follows() {
 		return self.sendTo(ctx, call, endpoint)
 	}
 	response, err := sendByRepo(ctx, endpoint.repoRoute, call.repoId, func(hosted bool) (*evsHttpResponse, error) {

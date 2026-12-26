@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !ios_extension
+//go:build !sidecar_http && !sidecar_page && !ios_extension
 
 // RECORD-M8-01's phones over the fake world, each phone reaching evs through sidecartest's FakeDirectoryPhone, T4's
 // surrogate: a phone leasing only its member's targets' prefixes and its own requests' notice paths, its member's

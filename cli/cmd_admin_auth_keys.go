@@ -1,0 +1,227 @@
+// ur admin auth-keys: the keys that bring devices in (DESIGN.md §7.8, §12.5; DESIGN-UI.md TM2, TM4; owner decision 1430).
+// Whoever holds one signs a device in with it: ur connect --token, a QR code or a device manager's profile.
+//
+//	ur admin auth-keys [list]                GET /network/auth-keys: an Owner's or Admin's view of every key, and another
+//	                                         member's of their own
+//	ur admin auth-keys create                POST /network/auth-keys, after a yes on /dev/tty. The key itself is shown
+//	                                         once, on the terminal alone, and ur keeps it nowhere
+//	ur admin auth-keys revoke <auth_key_id>  POST /network/auth-key-revoke, after a yes on /dev/tty
+//
+// All three are the person's own sign-in on the terminal (person_sign_in.go): the server lets ur's one-command token make
+// a key, and neither list nor end one.
+
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/docopt/docopt-go"
+
+	"github.com/urnetwork/sidecar"
+)
+
+const (
+	// what the server takes: 5 minutes to 90 days, and a million uses
+	urAuthKeyMinLifetime = 5 * time.Minute
+	urAuthKeyMaxLifetime = 90 * 24 * time.Hour
+	urAuthKeyMaxUses     = 1000000
+	// what one that says nothing gets: a day, for one device
+	urAuthKeyDefaultLifetime = 24 * time.Hour
+)
+
+var _ = registerUrAdminPart(&urAdminPart{
+	word: "auth-keys",
+	usage: []string{
+		"  ur admin auth-keys [list] [--network=<net>]",
+		"  ur admin auth-keys create [--expires=<duration>] [--uses=<uses>] [--ephemeral] [--network=<net>]",
+		"  ur admin auth-keys revoke <auth_key_id> [--network=<net>]",
+	},
+	run: runUrAdminAuthKeys,
+})
+
+// A key as the server lists it, which is never the key itself.
+type urAuthKey struct {
+	AuthKeyId   sidecar.Id `json:"auth_key_id"`
+	Tags        []string   `json:"tags"`
+	CreateTime  time.Time  `json:"create_time"`
+	ExpireTime  time.Time  `json:"expire_time"`
+	Uses        int        `json:"uses"`
+	MaxUses     int        `json:"max_uses"`
+	Ephemeral   bool       `json:"ephemeral"`
+	PreApproved bool       `json:"pre_approved"`
+}
+
+func (self *urAuthKey) line() string {
+	line := fmt.Sprintf("%s  made %s  ends %s  used %d of %d", self.AuthKeyId, urAdminTeamDay(self.CreateTime), urAdminTeamDay(self.ExpireTime), self.Uses, self.MaxUses)
+	if self.Ephemeral {
+		line += "  temporary devices"
+	}
+	if self.PreApproved {
+		line += "  approved beforehand"
+	}
+	if 0 < len(self.Tags) {
+		line += fmt.Sprintf("  %d tags", len(self.Tags))
+	}
+	return line
+}
+
+func readUrAuthKeys(ctx context.Context, person *urPersonSignIn) ([]*urAuthKey, error) {
+	list := &struct {
+		AuthKeys []*urAuthKey `json:"auth_keys"`
+	}{}
+	if err := person.send(ctx, http.MethodGet, "/network/auth-keys", nil, list); err != nil {
+		return nil, err
+	}
+	keys := []*urAuthKey{}
+	for _, key := range list.AuthKeys {
+		if key != nil {
+			keys = append(keys, key)
+		}
+	}
+	return keys, nil
+}
+
+func runUrAdminAuthKeys(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	why := "Sign in to see the keys that bring devices in."
+	var run func(person *urPersonSignIn) error
+	switch {
+	case urOptionBool(options, "create"):
+		lifetime, uses := urAuthKeyDefaultLifetime, 1
+		if text := urOptionString(options, "--expires"); text != "" {
+			given, ok := parseUrAclDuration(text)
+			if !ok || given < urAuthKeyMinLifetime || urAuthKeyMaxLifetime < given {
+				return errors.New("--expires takes 5m to 90d, such as 30m, 12h or 7d")
+			}
+			lifetime = given
+		}
+		if text := urOptionString(options, "--uses"); text != "" {
+			given, err := strconv.Atoi(text)
+			if err != nil || given < 1 || urAuthKeyMaxUses < given {
+				return fmt.Errorf("--uses takes 1 to %d", urAuthKeyMaxUses)
+			}
+			uses = given
+		}
+		why = "Sign in to make a key that brings devices in."
+		run = func(person *urPersonSignIn) error {
+			return createUrAuthKey(ctx, cli, person, lifetime, uses, urOptionBool(options, "--ephemeral"))
+		}
+	case urOptionBool(options, "revoke"):
+		authKeyId, err := sidecar.ParseId(urOptionString(options, "<auth_key_id>"))
+		if err != nil {
+			return errors.New("a key is named by its auth_key_id, which ur admin auth-keys lists")
+		}
+		why = "Sign in to end a key that brings devices in."
+		run = func(person *urPersonSignIn) error { return revokeUrAuthKey(ctx, cli, person, authKeyId) }
+	default:
+		run = func(person *urPersonSignIn) error {
+			keys, err := readUrAuthKeys(ctx, person)
+			if err != nil {
+				return err
+			}
+			if len(keys) == 0 {
+				cli.printf("no keys\n")
+			}
+			for _, key := range keys {
+				cli.printf("%s\n", key.line())
+			}
+			return nil
+		}
+	}
+	return runUrAsPerson(ctx, cli, why, urOptionString(options, "--network"), run)
+}
+
+func createUrAuthKey(ctx context.Context, cli *urCli, person *urPersonSignIn, lifetime time.Duration, uses int, ephemeral bool) error {
+	devices := "1 device"
+	if uses != 1 {
+		devices = fmt.Sprintf("up to %d devices", uses)
+	}
+	lines := []string{
+		fmt.Sprintf("Whoever has the key can bring %s into %s until %s.", devices, person.name(), time.Now().Add(lifetime).UTC().Format("2006-01-02 15:04 UTC")),
+		"A device added with this key still waits for approval.",
+	}
+	if ephemeral {
+		lines = append(lines, "Temporary devices: they leave when they go offline.")
+	}
+	if confirmed, err := person.confirm(cli, "Make this key?", lines...); err != nil || !confirmed {
+		return err
+	}
+	body := map[string]any{"duration_seconds": int64(lifetime / time.Second), "max_uses": uses}
+	if ephemeral {
+		body["ephemeral"] = true
+	}
+	made := &struct {
+		AuthKeyId *sidecar.Id      `json:"auth_key_id"`
+		AuthKey   string           `json:"auth_key"`
+		Error     *urPersonRefusal `json:"error"`
+	}{}
+	err := person.send(ctx, http.MethodPost, "/network/auth-keys", body, made)
+	var refused *urPersonApiError
+	switch {
+	case errors.As(err, &refused) && refused.status/100 == 4:
+		return fmt.Errorf("no key was made: %w", err)
+	case err != nil:
+		return fmt.Errorf("the answer didn't come, so a key may have been made that nobody can see again: %w. ur admin auth-keys lists it: end it there and make another", err)
+	case made.Error != nil:
+		return errors.New("no key was made: " + made.Error.line())
+	case made.AuthKeyId == nil || made.AuthKey == "":
+		return errors.New("the server didn't answer with the key. ur admin auth-keys lists what was made: end it there and make another")
+	}
+	if err := person.showOnce(cli, "The key, shown this once. Use it with ur connect --token on the device:", made.AuthKey); err != nil {
+		return fmt.Errorf("the key was made and couldn't be shown: end %s with ur admin auth-keys revoke and make another. %w", *made.AuthKeyId, err)
+	}
+	cli.printf("made %s\n", *made.AuthKeyId)
+	return nil
+}
+
+func revokeUrAuthKey(ctx context.Context, cli *urCli, person *urPersonSignIn, authKeyId sidecar.Id) error {
+	keys, err := readUrAuthKeys(ctx, person)
+	if err != nil {
+		return err
+	}
+	line := ""
+	for _, key := range keys {
+		if key.AuthKeyId == authKeyId {
+			line = key.line()
+		}
+	}
+	if line == "" {
+		return errors.New("no such key among those that you may see. ur admin auth-keys lists them")
+	}
+	if confirmed, err := person.confirm(cli, "End this key?", line, "It adds no more devices. Devices already added stay."); err != nil || !confirmed {
+		return err
+	}
+	ended := &struct {
+		BundleStillAdmits bool             `json:"bundle_still_admits"`
+		Note              string           `json:"note"`
+		Error             *urPersonRefusal `json:"error"`
+	}{}
+	if err := person.send(ctx, http.MethodPost, "/network/auth-key-revoke", map[string]any{"auth_key_id": authKeyId}, ended); err != nil {
+		return err
+	}
+	if ended.Error != nil {
+		return errors.New(ended.Error.line())
+	}
+	cli.printf("ended %s\n", authKeyId)
+	if ended.BundleStillAdmits {
+		cli.printf("%s\n", sidecar.HarnessSanitizeLine(ended.Note))
+	}
+	return nil
+}
+
+// Signs the person in for run, in the network called name where one is given, and out again.
+func runUrAsPerson(ctx context.Context, cli *urCli, why string, name string, run func(person *urPersonSignIn) error) error {
+	person, err := signInUrPerson(ctx, cli, why)
+	if err != nil {
+		return err
+	}
+	defer person.close(ctx, cli)
+	if err := person.goTo(ctx, cli, name); err != nil {
+		return err
+	}
+	return run(person)
+}

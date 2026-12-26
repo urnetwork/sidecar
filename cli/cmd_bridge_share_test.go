@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -42,7 +44,14 @@ func TestUrBridgeInviteAndAcceptAskForConfirmation(t *testing.T) {
 	expireTime := time.Date(2027, time.January, 2, 3, 4, 0, 0, time.UTC)
 	accept := &sidecar.DaemonBridgeAcceptInviteReply{ShareId: &shareId, SharingNetworkId: &sharing, Status: "active",
 		Aliases: []*sidecar.DaemonBridgeShareAlias{{Index: 0, HostBits: 0x8001, Length: 32}}, ShareKeyFingerprint: "5c5c 0a0b"}
+	digest := strings.Repeat("3d", 32)
+	offer := &sidecar.BridgeShareOffer{SharingNetworkId: sharing, SharingNetworkName: "acme\x1b[2J", ExpiresMs: expireTime.UnixMilli(), Digest: digest,
+		Targets: []*sidecar.BridgeShareListTarget{{Index: 0, Host: sidecar.NewId(), Prefix: netip.MustParsePrefix("192.168.7.9/32"), Protocol: "tcp", Ports: []string{"443"}}}}
+	looks := &testUrBridgeDaemon{}
 	cli, out, _ := startTestUrSocketCli(t,
+		looks.method(sidecar.DaemonMethodBridgeLookInvite, true, func(callCount int) (any, error) {
+			return offer, nil
+		}),
 		daemon.method(sidecar.DaemonMethodBridgeInvite, true, func(callCount int) (any, error) {
 			return &sidecar.DaemonBridgeInviteReply{ShareId: shareId, Code: code, UseCount: 1, ExpireTime: &expireTime}, nil
 		}),
@@ -59,12 +68,23 @@ func TestUrBridgeInviteAndAcceptAskForConfirmation(t *testing.T) {
 	if calls, _ := daemon.calls(); len(calls) != 0 {
 		t.Fatalf("an unconfirmed command called the daemon %d times", len(calls))
 	}
+	if calls, _ := looks.calls(); len(calls) != 1 {
+		t.Fatalf("the invite was looked at %d times before the question", len(calls))
+	}
 	// a target or a code out of form is refused before any question
 	cli.openTty = func() (urTty, error) { t.Fatal("asked"); return nil, nil }
 	for _, args := range [][]string{{"ur", "bridge", "invite", "laptop"}, {"ur", "bridge", "accept-invite", "not-a-code"}} {
 		if exit := cli.main(context.Background(), args); exit == urExitOk {
 			t.Fatalf("%v ran", args[:3])
 		}
+	}
+	// with no terminal nobody could read what is offered: the code is not even looked at
+	cli.openTty = func() (urTty, error) { return nil, errors.New("no terminal in this test") }
+	if exit := cli.main(context.Background(), []string{"ur", "bridge", "accept-invite", code}); exit != urExitFailed {
+		t.Fatalf("no terminal: exit %d", exit)
+	}
+	if calls, _ := looks.calls(); len(calls) != 1 {
+		t.Fatal("an accept with no terminal looked at the invite")
 	}
 
 	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"yes"}}, nil }
@@ -76,9 +96,16 @@ func TestUrBridgeInviteAndAcceptAskForConfirmation(t *testing.T) {
 		t.Fatalf("the invite's answer: %s", printed)
 	}
 	out.Reset()
-	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"y"}}, nil }
+	tty := &testTty{lines: []string{"y"}}
+	cli.openTty = func() (urTty, error) { return tty, nil }
 	if exit := cli.main(context.Background(), []string{"ur", "bridge", "accept-invite", code}); exit != urExitOk {
 		t.Fatalf("accept-invite: exit %d", exit)
+	}
+	// what is offered stands on the terminal before the question, the other network's name with nothing in it that acts
+	shown := tty.written.String()
+	if offered, asked := strings.Index(shown, "192.168.7.9/32 tcp 443 on host "), strings.Index(shown, "Accept this invite?"); offered < 0 || asked < offered ||
+		!strings.Contains(shown, sharing.String()) || !strings.Contains(shown, "2027-01-02 03:04 UTC") || strings.Contains(shown, "\x1b") {
+		t.Fatalf("the terminal: %s", shown)
 	}
 	if printed := out.String(); strings.Contains(printed, code) || !strings.Contains(printed, "target 0 at .128.1/32") || !strings.Contains(printed, "activates it") ||
 		!strings.Contains(printed, "share key  5c5c 0a0b") {
@@ -93,8 +120,8 @@ func TestUrBridgeInviteAndAcceptAskForConfirmation(t *testing.T) {
 		t.Fatalf("invite params: %+v, %v", invite, err)
 	}
 	accepted := &sidecar.DaemonBridgeAcceptInviteParams{}
-	if err := json.Unmarshal(calls[1], accepted); err != nil || accepted.Code != code {
-		t.Fatalf("accept params: %v", err)
+	if err := json.Unmarshal(calls[1], accepted); err != nil || accepted.Code != code || accepted.Digest != digest {
+		t.Fatalf("accept params: %+v, %v", accepted, err)
 	}
 
 	// a refusal says what did not fit and what to do
@@ -107,6 +134,83 @@ func TestUrBridgeInviteAndAcceptAskForConfirmation(t *testing.T) {
 	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"y"}}, nil }
 	if exit := cli.main(context.Background(), []string{"ur", "bridge", "accept-invite", code}); exit != urExitFailed {
 		t.Fatalf("a too-large accept: exit %d", exit)
+	}
+	// an invite this network has no room for is shown, not asked about, and never claimed
+	before, _ := daemon.calls()
+	for _, reason := range []string{sidecar.BridgeShareReasonNoRoom, sidecar.BridgeShareReasonTooLarge} {
+		offer.Refused = reason
+		tty = &testTty{lines: []string{"y"}}
+		if exit := cli.main(context.Background(), []string{"ur", "bridge", "accept-invite", code}); exit != urExitFailed || strings.Contains(tty.written.String(), "Accept this invite?") {
+			t.Fatalf("an invite refused for %s: exit %d", reason, exit)
+		}
+	}
+	if after, _ := daemon.calls(); len(after) != len(before) {
+		t.Fatal("an invite with no room for it was claimed")
+	}
+}
+
+// ur bridge shares, use and end: the list names the way, the other network and where each share stands; use and end ask
+// on the terminal first and send a confirmed call.
+func TestUrBridgeSharesUseAndEnd(t *testing.T) {
+	setTestUrBridgeWait(t, defaultUrBridgeSettings())
+	daemon := &testUrBridgeDaemon{}
+	given, taken, device, host := sidecar.NewId(), sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
+	list := &sidecar.BridgeShareList{Unread: true, Blocked: sidecar.BridgeSharesBlockedOwnStorage, Shares: []*sidecar.BridgeShareStanding{
+		{ShareId: given, Given: true, State: sidecar.BridgeShareStateInvited, InviteEndsMs: 1798858800000,
+			Targets: []*sidecar.BridgeShareListTarget{{Index: 0, Host: host, HostName: "printer room", Prefix: netip.MustParsePrefix("192.168.7.0/24")}}},
+		{ShareId: sidecar.NewId(), Given: true, State: sidecar.BridgeShareStatePaused, Reason: string(sidecar.BridgeSharePauseOwnStorage)},
+		{ShareId: taken, State: sidecar.BridgeShareStatePaused, Reason: sidecar.BridgeShareReasonRenewal, NetworkId: sidecar.NewId(), NetworkName: "acme",
+			Device: device, DeviceName: "studio", KeyFingerprint: "5c5c 0a0b",
+			Targets: []*sidecar.BridgeShareListTarget{{Index: 0, Host: host, Here: netip.MustParsePrefix("100.80.128.1/32")}}},
+	}}
+	cli, out, errOut := startTestUrSocketCli(t,
+		daemon.method(sidecar.DaemonMethodBridgeShares, false, func(callCount int) (any, error) {
+			return &sidecar.DaemonBridgeSharesReply{List: list}, nil
+		}),
+		daemon.method(sidecar.DaemonMethodBridgeUseShare, true, func(callCount int) (any, error) {
+			return &sidecar.DaemonBridgeFilingReply{GrantId: "0a0b"}, nil
+		}),
+		daemon.method(sidecar.DaemonMethodBridgeEndShare, true, func(callCount int) (any, error) {
+			return &sidecar.BridgeShareEnded{ShareId: given, Given: true}, nil
+		}),
+	)
+	cli.openTty = func() (urTty, error) { t.Fatal("asked"); return nil, nil }
+	if exit := cli.main(context.Background(), []string{"ur", "bridge", "shares"}); exit != urExitOk {
+		t.Fatalf("shares: exit %d, stderr %s", exit, errOut.String())
+	}
+	for _, want := range []string{
+		given.String() + "  given to nobody yet", "invited: nobody took it yet", `192.168.7.0/24, every protocol on host "printer room"`,
+		taken.String() + "  taken from network ", `"acme"`, `paused: open Sidecar on "studio"`, "here at 100.80.128.1/32", "share key 5c5c 0a0b", "was not read",
+		"paused: it needs this network's storage with URnetwork", "Sharing with another network needs your storage with URnetwork for now.",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("the list lacks %q:\n%s", want, out.String())
+		}
+	}
+	for _, act := range []string{"use", "end"} {
+		if exit := cli.main(context.Background(), []string{"ur", "bridge", act, "not-a-share"}); exit == urExitOk {
+			t.Fatalf("%s of no share ran", act)
+		}
+	}
+	before, _ := daemon.calls()
+	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"n"}}, nil }
+	for _, act := range []string{"use", "end"} {
+		if exit := cli.main(context.Background(), []string{"ur", "bridge", act, given.String()}); exit != urExitFailed {
+			t.Fatalf("%s declined: exit %d", act, exit)
+		}
+	}
+	if after, _ := daemon.calls(); len(after) != len(before) {
+		t.Fatal("a declined command called the daemon")
+	}
+	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"y"}}, nil }
+	for _, act := range []string{"use", "end"} {
+		if exit := cli.main(context.Background(), []string{"ur", "bridge", act, given.String()}); exit != urExitOk {
+			t.Fatalf("%s: exit %d, stderr %s", act, exit, errOut.String())
+		}
+	}
+	calls, confirmed := daemon.calls()
+	if len(calls) != len(before)+2 || !confirmed[len(calls)-1] || !confirmed[len(calls)-2] {
+		t.Fatalf("%d calls, confirmed %v", len(calls), confirmed)
 	}
 }
 
@@ -202,7 +306,7 @@ func TestUrBridgeActivateShowsTheShareThenAsks(t *testing.T) {
 		"target 0   192.168.7.0/24, every protocol on host " + host.String() + ", alias .129.0/24 of that network's block",
 		"target 1   192.168.9.9/32 tcp 443,8000-8080 on host " + host.String() + ", alias .128.1/32 of that network's block",
 		"share key  " + fingerprint, "targets    sha256 " + targetSha256 + ", version 1", "aliases    sha256 " + aliasSha256 + ", version 1",
-		"Activate this share? Network " + accepting.String(),
+		"Activate this share for 7d? Network " + accepting.String(),
 	} {
 		if !strings.Contains(shown, want) {
 			t.Fatalf("the terminal lacks %q:\n%s", want, shown)
@@ -242,7 +346,7 @@ func TestUrBridgeActivateShowsTheShareThenAsks(t *testing.T) {
 	}
 	for _, call := range calls[2:] {
 		sent := &sidecar.DaemonBridgeActivateParams{}
-		if err := json.Unmarshal(call, sent); err != nil || sent.ShareId != shareId || sent.PreviewDigest != digest {
+		if err := json.Unmarshal(call, sent); err != nil || sent.ShareId != shareId || sent.PreviewDigest != digest || sent.LifetimeSeconds != 7*86400 {
 			t.Fatalf("the activation's params: %+v, %v", sent, err)
 		}
 	}
@@ -250,6 +354,15 @@ func TestUrBridgeActivateShowsTheShareThenAsks(t *testing.T) {
 	if !strings.Contains(printed, "ur approve "+activate.approvalId.String()) || !strings.Contains(printed, "activated  share "+shareId.String()) ||
 		!strings.Contains(printed, "grant 0a0b0c0d") || *waits != 1 {
 		t.Fatalf("the activation's answer (%d waits): %s", *waits, printed)
+	}
+
+	// a time nobody is offered is refused before the daemon is called
+	beforeTime, _ := daemon.calls()
+	if exit := cli.main(context.Background(), append(slices.Clone(args), "--for=90d")); exit == urExitOk {
+		t.Fatal("an activation for 90 days ran")
+	}
+	if after, _ := daemon.calls(); len(after) != len(beforeTime) {
+		t.Fatal("an activation for 90 days called the daemon")
 	}
 
 	// a refused activation prints the filer's reason
@@ -278,7 +391,7 @@ func TestUrBridgeActivateShowsTheShareThenAsks(t *testing.T) {
 			t.Fatalf("status %q: exit %d", preview.Status, exit)
 		}
 		after, _ := daemon.calls()
-		if len(after) != len(before)+1 || strings.Contains(tty.written.String(), "Activate this share?") || len(tty.lines) != 1 {
+		if len(after) != len(before)+1 || strings.Contains(tty.written.String(), "Activate this share for") || len(tty.lines) != 1 {
 			t.Fatalf("status %q was asked about or activated", preview.Status)
 		}
 	}

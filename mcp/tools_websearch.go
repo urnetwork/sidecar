@@ -86,8 +86,12 @@ var (
 		"disclosure_required: search:parallel is not acknowledged for this network; an Owner or Admin acknowledges it with "+
 			"ur disclosures ack search:parallel --network, or in the app's network settings. Nothing was sent", false)
 	errMcpWebSearchOff = NewMcpError(McpCodeRefused,
-		"search_off: web search is off here: the signed compute policy offers none yet, the network's compute policy turns "+
-			"it off, or this device holds no compute:search; an Owner or Admin can turn it on. Nothing was sent", false)
+		"search_off: web search is off here: our service hasn't opened it for this network, the network's compute policy turns "+
+			"it off, or this device holds no compute:search; an Owner or Admin can change the last two. Nothing was sent", false)
+	errMcpWebSearchTerms = NewMcpError(McpCodeRefused,
+		"terms_required: this network hasn't accepted the current terms for web search; an Owner or an Admin reads and accepts "+
+			"them in the app's compute settings or with ur compute terms accept in their own terminal. Nothing was sent. "+
+			"Go on without web search", false)
 	errMcpWebSearchMode = NewMcpError(McpCodeRefused,
 		"mode_refused: the network's compute policy does not allow that mode; use another, fast among them if allowed", false)
 	errMcpWebSearchSecret = NewMcpError(McpCodeRefused,
@@ -142,6 +146,8 @@ func mcpWebSearchError(err error) error {
 	switch sidecar.WebSearchErrorCode(err) {
 	case sidecar.WebSearchCodeSearchOff:
 		return errMcpWebSearchOff
+	case sidecar.WebSearchCodeTermsRequired:
+		return errMcpWebSearchTerms
 	case sidecar.WebSearchCodeModeRefused:
 		return errMcpWebSearchMode
 	case sidecar.WebSearchCodeQueryRefused:

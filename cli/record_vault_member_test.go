@@ -16,6 +16,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/urnetwork/connect"
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -67,6 +68,10 @@ func newTestMemberVaultNetwork(t *testing.T) (*testMemberVaultWorld, *sidecar.Si
 	world := &testMemberVaultWorld{t: t, ctx: ctx, net: net, engines: enginenet.NewEngines(t, net, nil), networkId: sidecar.NewId(), memberId: sidecar.NewId(),
 		instances: map[string]*sidecartest.TestInstance{}}
 	world.engines.Api().SetPersonalOwner(world.networkId, world.memberId)
+	// what api says of a Pro network with its storage with us: the store is the engines' and no device's own, and it has room.
+	// With no storage named, a device that has looked at the limits holds every chat's text back
+	hosted := true
+	net.Fakes().Quota.SetLimits(connect.Id(world.networkId), &sidecar.QuotaLimits{Tier: "pro", Limits: map[string]int64{"storage": 10_000_000_000}, StorageHosted: &hosted})
 	instance, first := world.device("first", nil)
 	keys, err := urDaemonGkmClient(first)
 	if err != nil {
@@ -207,6 +212,12 @@ func (self *testMemberVaultWorld) setCode(running *sidecar.Sidecar) string {
 	if err != nil {
 		self.t.Fatal(err)
 	}
+	// what the device's own client presents: a read of the network's config, which each of its devices has
+	configRepoId, err := sidecar.IdFromBytes(running.ConfigFollower().VerifiedState().Genesis().GetConfigRepoId())
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	api.SetRepoScopes([]sidecar.GkmRepoScope{{RepoId: configRepoId, Role: sidecar.GkmScopeRoleRead}})
 	var rotation *sidecar.RecoveryRotation
 	self.during("the recovery code", func() error {
 		return self.again(func() (bool, error) {
@@ -454,7 +465,7 @@ func (self *testUrFollowWorld) handKey(holder *sidecar.Sidecar, other *sidecar.S
 	return err
 }
 
-// How many refs the vault has, through clients of the store opened for this alone.
+// How many refs the vault has, through clients of the store opened for this alone; none while its maker is still placing it.
 func (self *testMemberVaultWorld) vaultRefCount(running *sidecar.Sidecar, vaultId sidecar.Id) int {
 	self.t.Helper()
 	store, err := running.OpenStorageMigrationStore(self.ctx, sidecar.StorageStoreRef{Mode: sidecar.StorageModeHosted, GenesisSha256: self.anchor.GenesisSha256})
@@ -470,6 +481,10 @@ func (self *testMemberVaultWorld) vaultRefCount(running *sidecar.Sidecar, vaultI
 		self.t.Fatal(err)
 	}
 	listing, err := store.Evs.Repo(vaultId).ListRefs(self.ctx, nil)
+	if sidecar.IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND) {
+		// its maker files it in the network's log before it places it, so for a moment the log names a vault its store doesn't have
+		return 0
+	}
 	if err != nil || !listing.All {
 		self.t.Fatalf("the vault's refs: %+v %v", listing, err)
 	}
@@ -528,7 +543,13 @@ func (self *testMemberVaultWorld) lookForChat(running *sidecar.Sidecar, runId si
 	}
 	for i, node := range page.Nodes {
 		if node.Invalid != "" || !strings.Contains(string(node.Item), texts[i]) {
-			return fmt.Errorf("node %d: %s %q", i, node.Item, node.Invalid)
+			holds := []string{}
+			for name, instance := range self.instances {
+				if other := instance.Sidecar(self.networkId); other != nil {
+					holds = append(holds, name+" "+testVaultTextHold(other, vaultId))
+				}
+			}
+			return fmt.Errorf("node %d, %s: %s %q; %s", i, node.State, node.Item, node.Invalid, strings.Join(holds, "; "))
 		}
 	}
 	return nil

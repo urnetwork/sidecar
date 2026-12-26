@@ -427,7 +427,8 @@ refused     what steps 2 to 5 refuse the ingester keeps on its own device before
             written leaves its deposit standing. Most are honest, such as those of an agent that worked offline and was
             removed meanwhile, and the CONSUME deletes them everywhere, the depositor's copy too. A person may read them
             there. They are in no log, no search and no agent's reading, and nothing starts, stops or is allowed by them;
-            an erasure that names one removes it at the next pass. ur record log status counts them by device
+            an erasure that names one removes it at the next pass. ur record log status counts them by device, and
+            ur record log refused and ur record log forget read and drop them, for the person's own command alone
 twice       two ingesters may each hold a copy of one entry, in its own stream under its own slot row, the same key and
             salt in both; readers show one by leaf and keep every copy's (ref, path, key_slot_id, key_index), which is
             what an erasure names (section 8); a crash between step 8's commit and CONSUME leaves the deposit, and a
@@ -930,9 +931,13 @@ message PermissionBody {                    // permission: a harness's own step,
 }
 message ApprovalUseBody {                   // approval_use: §16.6's "an approval entry per use"
   bytes approval_id = 1; uint32 use_index = 2; bytes payload_sha256 = 3; bytes effect_key = 4;
-  uint32 state = 5;                         // §16.6's Outcome: 1 done, 2 not_done, 3 uncertain
+  uint32 state = 5;                         // §16.6's Outcome: 1 done, 2 not_done, 3 uncertain; 4 retired: no use
   bytes effect_ref = 6; int64 reserved_millis = 7; int64 outcome_millis = 8;
-}
+}                                           // state 4: the device that asked no longer waits (§16.6's withdrawn), with
+                                            // no effect_key, effect_ref, use_index or reserved_millis. It counts only
+                                            // by the request's own requester and for its payload_sha256, takes nothing
+                                            // off a list, cancels nothing and is never counted as a use; a reader
+                                            // that doesn't know a state counts no use from it
 message RouteBody {                         // route (M4)
   uint32 event = 1;                         // 1 opened, 2 closed
   uint32 kind = 2;                          // 1 forward, 2 expose, 3 route, 4 map (§17.8)

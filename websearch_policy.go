@@ -74,6 +74,7 @@ var (
 // The refusal codes a search answers (§21.5, §21.9, §21.6): the broker's, the device's own and the tool's.
 const (
 	WebSearchCodeSearchOff          = "search_off"
+	WebSearchCodeTermsRequired      = "terms_required"
 	WebSearchCodeInsufficientQuota  = "insufficient_quota"
 	WebSearchCodeRateLimited        = "rate_limited"
 	WebSearchCodePayeeRefused       = "payee_refused"

@@ -180,7 +180,7 @@ func TestStorageRestoreBringsAnExportBackOnANewComputer(t *testing.T) {
 	}
 	from, until := urStorageRestoreTime(export.AdmitsAtMs), urStorageRestoreTime(export.LapsesAtMs)
 	for _, want := range []string{
-		"checking the export\n", "This export was made on " + urStorageRestoreTime(export.TimeMs) + ". Everything newer will be gone.",
+		"checking the export\n", "This export was made on " + urStorageRestoreTime(export.TimeMs) + ". Everything newer will be gone. What was erased since then comes back.\n",
 		export.Devices[0].SidecarId.String(), "You can read and write again from " + from, "between then and " + until,
 		"It holds " + urStorageSizeText(export.ByteCount), "restoring.", "  40% of ", "Your storage is restored and waiting.",
 	} {

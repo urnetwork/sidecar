@@ -270,8 +270,27 @@ func defaultCheckSettings() *checkSettings {
 		sidecarPageMaxSegmentCount:   100000,
 		sidecarPageGateMarginPercent: 10,
 		sidecarPagePrograms: []*sidecarPageProgram{
-			{name: "sidecar-store.wasm", target: "build_sidecar_store_wasm", measuredByteCount: 39088098},
-			{name: "sidecar-proof.wasm", target: "build_sidecar_proof_wasm", measuredByteCount: 3837930},
+			{name: "sidecar-store.wasm", target: "build_sidecar_store_wasm", measuredByteCount: 39088098, ownFunctions: []string{
+				"github.com/urnetwork/sidecar/storageengines.",
+				"github.com/urnetwork/sidecar/evsservice.",
+				"github.com/urnetwork/sidecar/gkmservice.",
+			}},
+			{name: "sidecar-proof.wasm", target: "build_sidecar_proof_wasm", measuredByteCount: 3837930, ownFunctions: []string{
+				"github.com/urnetwork/sidecar/smtpproof.ProveEncodedPart",
+				"github.com/urnetwork/sidecar/zk/vole.Prove",
+			}},
+			{name: "sidecar-tuning.wasm", target: "build_sidecar_tuning_wasm", measuredByteCount: 19992994, ownFunctions: []string{
+				"github.com/urnetwork/sidecar/tuning.NewTuner",
+				"github.com/urnetwork/sidecar/tuning.CheckClaim",
+				"github.com/urnetwork/sidecar/tuning.ServeProgram",
+				"github.com/urnetwork/sidecar/bench.Check",
+			}},
+			{name: "sidecar-cloud.wasm", target: "build_sidecar_cloud_wasm", measuredByteCount: 32116314, ownFunctions: []string{
+				// not its constructor, whose name begins the one of the page's own side of it, NewCloudProgramPage
+				"github.com/urnetwork/sidecar.(*CloudProgram).",
+				"github.com/urnetwork/sidecar.(*CloudGcpAdapter).",
+				"github.com/urnetwork/sidecar.(*cloudAwsAdapter).",
+			}},
 		},
 		sidecarPageLinkerFlags:        "-s -w",
 		sidecarPageSpikePath:          "check/testdata/page_leg_spike.json",
@@ -375,6 +394,10 @@ func defaultCheckSettings() *checkSettings {
 			"cli/cmd_storage_move_test.go time.Sleep": {
 				since: "2026-12-25",
 				why:   "a person who takes longer at the computer's prompt than a call may take, whose limit is the real connection's own; a call that doesn't wait for them ends first and fails the test",
+			},
+			"cli/daemon_go_apps_join_test.go time.After": {
+				since: "2026-12-26",
+				why:   "asks a daemon and a second device over their real sockets again, neither of which says when it is done, and a spin would take the processor from them; its end only takes the next look, and the test's own deadline fails it",
 			},
 			"cli/daemon_harness_websearch_test.go time.After": {
 				since: "2026-12-25",
@@ -539,6 +562,10 @@ func defaultCheckSettings() *checkSettings {
 			"evs_heap_probe_test.go time.After": {
 				since: "2026-12-02",
 				why:   "the heap probe waits a millisecond of real time between two stopped-world collections, so the call it measures runs between its samples; the firing only takes the next sample and proves nothing",
+			},
+			"sidecartest/gkmschedule/recovery_retry_test.go time.After": {
+				since: "2026-12-26",
+				why:   "asks again for keys that two devices' key services wrap on their own, neither of which says when it is done, and a spin would take the processor from them; its end only takes the next look, and the test's own deadline fails it",
 			},
 			"sidecartest/localstack/stack_test.go time.Sleep": {
 				since: "2026-11-09",

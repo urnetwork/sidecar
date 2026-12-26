@@ -77,6 +77,16 @@ func (self *HeadStopState) lastWitnessWithLock() time.Time {
 	return self.unwitnessedSince
 }
 
+// Whether no witness came for half of the unwitnessed alarm's time, so a phone that sleeps is worth waking for one
+// (rpc_headcheck_wake.go): 12 h, which leaves as long again for the wakes to help before a person is told, and before the
+// least witness_bound_hours stops shared writes. A device with others in reach never comes to it.
+func (self *HeadStopState) wakeDue() bool {
+	now := self.env.Clock.Now()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return !now.Before(self.lastWitnessWithLock().Add(HeadCheckUnwitnessedAlarmTimeout / 2))
+}
+
 // Ends one exchange with peerId, once its acts have run: refreshes witnessed_at when witnessDecision
 // counts it, but only for this device's pin as it stands now, since a witness never refreshes a pin it
 // did not reconcile; and lets the revoker see the pin the peer holds. message is what the peer sent and

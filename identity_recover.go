@@ -676,6 +676,7 @@ func (self *Sidecar) recoveryStatement(identity *SidecarIdentity, memberId Id, k
 		IdentityPublicKey: bytes.Clone(identity.IdentityPublicKey),
 		IdentityAlg:       configIdentityAlgDouble,
 		MemberId:          memberId.Bytes(),
+		Capabilities:      identity.browserCapability(),
 	})
 	if err != nil {
 		return nil, nil, false, err
@@ -727,6 +728,43 @@ func recoveryCatchUp(ctx context.Context, authority SidecarAuthority) {
 	}); ok {
 		catchUp.CatchUp(ctx)
 	}
+}
+
+// The anchor row's proof on key, the config key that the code's own copy opened: the config head that log's newest base
+// names, read under it, passes checkRecoveryCodeAnchor. errRecoveryAnchorMoved once authority has gone past log, for
+// another try, and an error wrapping ErrGkmRecoveryAnchor for a network this code never signed.
+func proveRecoveryAnchor(ctx context.Context, key *EvsRepoKey, authority SidecarAuthority, heads SidecarRecoveryHeads, log *SidecarRecoveryLog, networkId Id, memberId Id, keys *RecoveryKeys) error {
+	tip, err := log.anchorTip()
+	if err != nil {
+		return err
+	}
+	// The follower can be reading this group's key under its follow lock. Only consult its
+	// published pin here, before the proof and before accepting either success or a refusal.
+	if !proto.Equal(tip, authority.Pin()) {
+		return errRecoveryAnchorMoved
+	}
+	proofErr := func() error {
+		head, keyAt, err := heads.ReadRecoveryHead(ctx, key, log.Base.GetConfigVersion(), log.Base.GetConfigHeadSha256())
+		if err != nil {
+			if errors.Is(err, ErrConfigHeadUnavailable) || ctx.Err() != nil {
+				return err
+			}
+			return fmt.Errorf("%w: the config head the newest base names is not one this key opens: %w", ErrGkmRecoveryAnchor, err)
+		}
+		return checkRecoveryCodeAnchor(&recoveryCodeAnchorArgs{
+			log:              log,
+			head:             head,
+			keyAt:            keyAt,
+			networkId:        networkId,
+			memberId:         memberId,
+			signingPublicKey: keys.SigningPublicKey(),
+			xwingPublicKey:   keys.XwingPublicKey(),
+		})
+	}()
+	if !proto.Equal(tip, authority.Pin()) {
+		return errRecoveryAnchorMoved
+	}
+	return proofErr
 }
 
 // Recovers this device by its member's recovery code, in §5.6's and §7.9's order (see the file header): it files the
@@ -839,42 +877,11 @@ func (self *Sidecar) RecoverWithCode(ctx context.Context, code *RecoveryCode, or
 	if err != nil {
 		return resultOf(), err
 	}
-	checkHead := func(ctx context.Context, key *EvsRepoKey) error {
-		head, keyAt, err := recoveryArgs.Heads.ReadRecoveryHead(ctx, key, log.Base.GetConfigVersion(), log.Base.GetConfigHeadSha256())
-		if err != nil {
-			if errors.Is(err, ErrConfigHeadUnavailable) || ctx.Err() != nil {
-				return err
-			}
-			return fmt.Errorf("%w: the config head the newest base names is not one this key opens: %w", ErrGkmRecoveryAnchor, err)
-		}
-		return checkRecoveryCodeAnchor(&recoveryCodeAnchorArgs{
-			log:              log,
-			head:             head,
-			keyAt:            keyAt,
-			networkId:        identity.NetworkId,
-			memberId:         record.MemberId,
-			signingPublicKey: keys.SigningPublicKey(),
-			xwingPublicKey:   keys.XwingPublicKey(),
-		})
-	}
 	gkmArgs := &GkmRecoverArgs{
 		Binding:      gkmBinding,
 		ConfigRepoId: log.ConfigRepoId,
 		Anchor: func(ctx context.Context, key *EvsRepoKey) error {
-			tip, err := log.anchorTip()
-			if err != nil {
-				return err
-			}
-			// The follower can be reading this group's key under its follow lock. Only consult its
-			// published pin here, before the proof and before accepting either success or a refusal.
-			if !proto.Equal(tip, authority.Pin()) {
-				return errRecoveryAnchorMoved
-			}
-			proofErr := checkHead(ctx, key)
-			if !proto.Equal(tip, authority.Pin()) {
-				return errRecoveryAnchorMoved
-			}
-			return proofErr
+			return proveRecoveryAnchor(ctx, key, authority, recoveryArgs.Heads, log, identity.NetworkId, record.MemberId, keys)
 		},
 	}
 	if record.Phase != SidecarRecoveryAnchored {

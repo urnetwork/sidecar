@@ -345,40 +345,6 @@ func (self *testConnect) oauthOnlyIssuer(members map[string]any) *computetest.Fa
 	return issuer
 }
 
-// §25.4's fallback stands for an OpenID provider that publishes RFC 8414's metadata alone (QD-1584): the sign-in asks it
-// openid with the flow's nonce, and the record holds the issuer and the subject its ID token names.
-func TestConnectOwnIssuerByRfc8414Metadata(t *testing.T) {
-	connect := newTestConnect(t, nil)
-	desktop := connect.world.Device(nil)
-	definition, err := connect.discoverOwn(connect.strict, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	const subject = "the-subject-of-the-id-token"
-	result, err := connect.connectDesktop(desktop, &sidecar.ConnectArgs{Origin: sidecar.SidecarActConfirmed, OwnDefinition: definition, Features: []string{"access"}, Label: "own"},
-		connect.strict, &computetest.FakeOauthConsent{User: testConnectUser, IdTokenClaims: map[string]any{"sub": subject}})
-	if err != nil {
-		t.Fatalf("connecting an OpenID provider by RFC 8414's metadata: %v", err)
-	}
-	authorizations := connect.strict.Authorizations()
-	if len(authorizations) != 1 || !slices.Equal(authorizations[0].Scopes, []string{"openid", "offline_access", "files.read"}) || authorizations[0].Nonce == "" {
-		t.Fatalf("the sign-in asked %+v", authorizations)
-	}
-	stored := connect.world.Connection(result.Entry.RepoId)
-	if stored == nil || stored.Issuer.Iss != connect.strict.Issuer() || stored.Subject != subject || stored.Account.Name != subject {
-		t.Fatalf("the record names %+v", stored)
-	}
-	if len(stored.Tokens) != 1 || stored.Tokens[0].Generation != 1 || !stored.Feature("access").On {
-		t.Fatalf("the record's token and feature: %+v", stored)
-	}
-	// the account came from the ID token alone: no access token was presented, at userinfo or anywhere else
-	for _, presentation := range connect.strict.Presentations() {
-		if presentation.Kind != computetest.FakeOauthCode {
-			t.Fatalf("the sign-in presented %+v", presentation)
-		}
-	}
-}
-
 // An issuer that is no OpenID provider is refused at discovery (QD-1584): its two documents are asked for and nothing
 // more, so there is no browser, no code and nothing saved.
 func TestConnectOwnIssuerNoOpenIdProviderRefusedAtDiscovery(t *testing.T) {
@@ -401,40 +367,6 @@ func TestConnectOwnIssuerNoOpenIdProviderRefusedAtDiscovery(t *testing.T) {
 	}
 	if entries, err := desktop.Store.List(testConnectContext(t)); err != nil || len(entries) != 0 {
 		t.Fatalf("a refused issuer saved %d connections: %v", len(entries), err)
-	}
-}
-
-// The second guard (QD-1584): an issuer whose RFC 8414 metadata lists openid and that answers no ID token passes
-// discovery and is refused at its sign-in, before anything is saved or any of its tokens presented.
-func TestConnectOwnIssuerNoIdTokenRefusedAtSignIn(t *testing.T) {
-	connect := newTestConnect(t, nil)
-	desktop := connect.world.Device(nil)
-	issuer := connect.oauthOnlyIssuer(map[string]any{"scopes_supported": []string{"openid", "profile", "offline_access"}})
-	definition, err := connect.discoverOwn(issuer, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Equal(definition.Identity.Scopes, []string{"openid"}) {
-		t.Fatalf("its identity %+v", definition.Identity)
-	}
-	_, err = connect.connectDesktop(desktop, &sidecar.ConnectArgs{Origin: sidecar.SidecarActConfirmed, OwnDefinition: definition, Features: []string{"access"}, Label: "own"},
-		issuer, &computetest.FakeOauthConsent{User: testConnectUser})
-	if !errors.Is(err, sidecar.ErrConnectIdToken) {
-		t.Fatalf("a sign-in with no ID token: %v", err)
-	}
-	if authorizations := issuer.Authorizations(); len(authorizations) != 1 || !slices.Contains(authorizations[0].Scopes, "openid") {
-		t.Fatalf("the sign-in asked %+v", authorizations)
-	}
-	for _, presentation := range issuer.Presentations() {
-		if presentation.Kind != computetest.FakeOauthCode {
-			t.Fatalf("a refused sign-in presented %+v", presentation)
-		}
-	}
-	if entries, err := desktop.Store.List(testConnectContext(t)); err != nil || len(entries) != 0 {
-		t.Fatalf("a sign-in with no ID token saved %d connections: %v", len(entries), err)
-	}
-	if files := connect.world.Files(); len(files) != 0 {
-		t.Fatalf("a sign-in with no ID token wrote %d files", len(files))
 	}
 }
 

@@ -50,12 +50,20 @@ type PageApprovalItem struct {
 	Meaning string        `json:"meaning,omitempty"`
 	Page    *ApprovalPage `json:"page,omitempty"`
 	// Page and Calendar say all that Text does, with words in this build: the card draws no Text.
-	Worded       bool                 `json:"worded,omitempty"`
+	Worded bool `json:"worded,omitempty"`
+	// A request that the device which asked no longer waits for: approving it does nothing, and is refused.
+	Retired      bool                 `json:"retired,omitempty"`
 	Decisions    []string             `json:"decisions"`
 	Confirmation string               `json:"confirmation"`
 	Calendar     *CalendarActionCards `json:"calendar,omitempty"`
-	entry        *pageApprovalEntryRef
-	// A request on the presence channel, this sidecar's own: whether this browser can decide it (PagePresenceReady),
+	// A teammate's request for a repo (SidecarApprovalAccessRequest); nil for any other kind.
+	Access *PageApprovalAccess `json:"access,omitempty"`
+	// What is said of a recovery, on its alarms and on the admission that it began (page_approval_recovery.go); nil for
+	// any other card.
+	Recovery *PageApprovalRecovery `json:"recovery,omitempty"`
+	entry    *pageApprovalEntryRef
+	// A request on the presence channel, this sidecar's own, a teammate's request for a repo, whose approval takes the
+	// key too, or a recovery that the browser's key alone lets on: whether this browser can decide it (PagePresenceReady),
 	// may enroll a key first (PagePresenceEnroll) or has no presence (PagePresenceUnavailable).
 	Presence string `json:"presence,omitempty"`
 }
@@ -73,6 +81,8 @@ type PageApprovalDecision struct {
 	Confirmation string
 	SafetyNumber string
 	Selected     []uint32
+	// An approved request for access: for how many hours it is given, 0 for as long as was asked.
+	AccessHours int64
 }
 
 // The approvals and admissions an open page shows and decides (DESIGN §16.6's channels while a page is open), owned
@@ -87,6 +97,7 @@ type PageApprovalChannel struct {
 	settings     PageApprovalSettings
 	standing     func() error
 	approver     func() (*ApprovalApprover, error)
+	access       pageAccessHost
 	stateLock    sync.Mutex
 	changed      chan struct{}
 	deciding     map[Id]bool
@@ -125,11 +136,12 @@ func newPageApprovalChannel(ctx context.Context, running *Sidecar, standing func
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	channel := &PageApprovalChannel{ctx: ctx, cancel: cancel, sidecar: running, sessionId: NewId(), settings: *settings, standing: standing,
-		approver: running.ApprovalApprover,
-		changed:  make(chan struct{}), deciding: map[Id]bool{}}
+		approver: running.ApprovalApprover, access: newPageAccessHost(running),
+		changed: make(chan struct{}), deciding: map[Id]bool{}}
 	channel.removeEvents = running.AddEventCallback(func(event SidecarEvent) {
 		switch event.Kind {
-		case SidecarEventState, SidecarEventApprovalPending, SidecarEventAdmissionAlarm, SidecarEventUpgradeRequired:
+		case SidecarEventState, SidecarEventApprovalPending, SidecarEventAdmissionAlarm, SidecarEventUpgradeRequired, SidecarEventPresenceKeys,
+			SidecarEventAccessRequest, SidecarEventAccessDecided:
 			channel.notify()
 		}
 	})
@@ -179,8 +191,10 @@ func (self *PageApprovalChannel) pending(ctx context.Context) (*PageApprovalView
 		return nil, nil, err
 	}
 	items := []PageApprovalItem{}
+	recoveries := self.pageRecoveries(ctx, pending)
 	for _, item := range pending {
-		if (item.Kind != SidecarApprovalAdmission && item.Kind != SidecarApprovalAdmissionAlarm) || len(item.Decisions) == 0 {
+		recovery := recoveries[item.ApprovalId]
+		if (item.Kind != SidecarApprovalAdmission && item.Kind != SidecarApprovalAdmissionAlarm && recovery == nil) || len(item.Decisions) == 0 {
 			continue
 		}
 		view := PageApprovalItem{Id: item.ApprovalId.String(), Kind: item.Kind, RaisedMillis: item.RaisedAt.UnixMilli(),
@@ -192,8 +206,11 @@ func (self *PageApprovalChannel) pending(ctx context.Context) (*PageApprovalView
 		if item.MemberId != nil {
 			view.MemberId = item.MemberId.String()
 		}
-		if item.SafetyNumber == "" {
+		if item.SafetyNumber == "" && !pageApprovalLetsRun(item.Kind) {
 			view.Decisions = slices.DeleteFunc(view.Decisions, func(decision string) bool { return decision == SidecarDecisionApprove })
+		}
+		if recovery != nil && !self.recoveryCard(&view, recovery) {
+			continue
 		}
 		items = append(items, view)
 	}
@@ -214,8 +231,8 @@ func (self *PageApprovalChannel) pending(ctx context.Context) (*PageApprovalView
 		view := PageApprovalItem{Id: item.ApprovalId.String(), Kind: SidecarApprovalRequest,
 			SidecarId: item.Render.RequesterSidecarId.String(), Action: item.Render.KindName, Channel: approvalChannelName(item.Channel),
 			Text: item.Render.Text(), Meaning: item.Render.Meaning, Page: item.Render.Page(), Decisions: slices.Clone(item.Decisions),
-			Calendar: item.Calendar,
-			entry:    &pageApprovalEntryRef{LogId: item.LogId, EntryId: item.EntryId, RequestSha256: item.RequestSha256}}
+			Calendar: item.Calendar, Retired: item.Retired,
+			entry: &pageApprovalEntryRef{LogId: item.LogId, EntryId: item.EntryId, RequestSha256: item.RequestSha256}}
 		view.Worded = view.Page.Worded(view.Calendar)
 		if !item.RaisedAt.IsZero() {
 			view.RaisedMillis = item.RaisedAt.UnixMilli()
@@ -225,16 +242,17 @@ func (self *PageApprovalChannel) pending(ctx context.Context) (*PageApprovalView
 			// another sidecar's request for this member, signed by this device's identity
 		case protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE:
 			// this sidecar's own request takes a live presence key of this device held in this browser (§16.6's host
-			// table, CO-48), never device: until one is held the card shows why and decides nothing
+			// table, CO-48), never device: until one is held the card shows why and takes the person's no alone
 			view.Presence = presenceState
 			if presenceState != PagePresenceReady {
-				view.Decisions = []string{}
+				view.Decisions = slices.DeleteFunc(view.Decisions, func(decision string) bool { return decision != SidecarDecisionDeny })
 			}
 		default:
 			continue
 		}
 		items = append(items, view)
 	}
+	items = append(items, self.accessItems(ctx)...)
 	if err := self.ready(ctx); err != nil {
 		return nil, nil, err
 	}
@@ -402,9 +420,9 @@ func (self *PageApprovalChannel) Decide(ctx context.Context, decision PageApprov
 }
 
 // Decides a card as Decide does, and a card that takes this device's presence through a session
-// (page_member_presence.go): this sidecar's own request, on the presence channel, and while a live key of this
-// device is held here an admission or alarm, whose act the key may cover. The step names the session's first
-// ceremony; nil where the card was decided at once.
+// (page_member_presence.go): this sidecar's own request, on the presence channel, an approval of a teammate's request
+// for a repo, and while a live key of this device is held here an admission or alarm, whose act the key may cover. The
+// step names the session's first ceremony; nil where the card was decided at once.
 func (self *PageApprovalChannel) DecideWithPresence(ctx context.Context, decision PageApprovalDecision) (*PagePresenceStep, error) {
 	return self.decide(ctx, decision, true)
 }
@@ -459,7 +477,7 @@ func (self *PageApprovalChannel) decide(ctx context.Context, decision PageApprov
 		if item.Id != decision.ApprovalId.String() {
 			continue
 		}
-		if item.Confirmation != decision.Confirmation || !slices.Contains(item.Decisions, decision.Decision) {
+		if item.Confirmation != decision.Confirmation || !slices.Contains(item.Decisions, decision.Decision) || !pageAccessHoursValid(item, decision) {
 			return nil, ErrSidecarApprovalDecision
 		}
 		if item.Calendar != nil && decision.Decision == SidecarDecisionApprove {
@@ -477,7 +495,10 @@ func (self *PageApprovalChannel) decide(ctx context.Context, decision PageApprov
 		var run func(ctx context.Context, check SidecarPresenceCheck) error
 		var recheck func(ctx context.Context) error
 		presence := false
-		if item.Kind == SidecarApprovalRequest {
+		if item.Kind == SidecarApprovalAccessRequest {
+			run, recheck = self.accessRun(item, decision)
+			presence = decision.Decision == SidecarDecisionApprove
+		} else if item.Kind == SidecarApprovalRequest {
 			request := &SidecarRequestDecision{Decision: decision.Decision, RequestSha256: item.entry.RequestSha256, Selected: decision.Selected, pageEntry: item.entry}
 			run = func(ctx context.Context, check SidecarPresenceCheck) error {
 				return approver.Decide(ctx, decision.ApprovalId, request, SidecarActConfirmed, check)
@@ -493,17 +514,24 @@ func (self *PageApprovalChannel) decide(ctx context.Context, decision PageApprov
 				}
 				return nil
 			}
-			presence = item.Presence != ""
+			// a no to its own request opens nothing (ApprovalApprover.refuseOwn)
+			presence = item.Presence != "" && decision.Decision != SidecarDecisionDeny
 		} else {
-			if decision.Decision == SidecarDecisionApprove && (item.SafetyNumber == "" || decision.SafetyNumber != item.SafetyNumber) {
+			if decision.Decision == SidecarDecisionApprove && !pageApprovalLetsRun(item.Kind) && (item.SafetyNumber == "" || decision.SafetyNumber != item.SafetyNumber) {
 				return nil, ErrBrowserAdmissionConfirmation
 			}
+			keyed := item.recoveryKeyed(decision.Decision)
 			run = func(ctx context.Context, check SidecarPresenceCheck) error {
+				if keyed {
+					if err := self.recoveryMayGoOn(item.Kind, check); err != nil {
+						return err
+					}
+				}
 				return self.sidecar.DecideApproval(ctx, decision.ApprovalId, decision.Decision, SidecarActConfirmed, check)
 			}
 			recheck = func(ctx context.Context) error { return nil }
 			_, state := self.presenceState()
-			presence = state == PagePresenceReady
+			presence = keyed || state == PagePresenceReady
 		}
 		decided := func(err error) {
 			if err == nil || errors.Is(err, ErrSidecarActPending) {

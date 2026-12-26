@@ -173,6 +173,9 @@ type SidecarConfigFollowerArgs struct {
 	PrepareStoreJoin func() (start func() error, err error)
 	// The host's already-built key and file clients for HeadCheck. It reads from memory and does no I/O.
 	HeadCheckClients func() (*GkmGroupClient, *EvsClient)
+	// Hosts the network's approval gate for as long as the follower stands (approval_host.go), on a host with nothing else
+	// that does: a phone's, a Mac's or a full page's own core.
+	HostApprovals bool
 }
 
 // One network's config follower on its Sidecar (the file's comment).
@@ -428,6 +431,16 @@ func (self *SidecarConfigFollower) Client() *ConfigClient {
 	return self.client
 }
 
+// The Genesis of the log that the follower reads, nil until it knows it, and whether it refused its start.
+func (self *SidecarConfigFollower) followedGenesis() (genesisSha256 []byte, refused bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.projection != nil {
+		genesisSha256 = self.projection.genesisChain[:]
+	}
+	return genesisSha256, self.state.Value() == SidecarConfigFollowerRefused
+}
+
 // The exact store selection the follower opened.
 func (self *SidecarConfigFollower) storeJoinSelection() uint64 {
 	self.stateLock.Lock()
@@ -538,7 +551,14 @@ func (self *SidecarConfigFollower) Rows() ConfigRowsSource {
 	return &sidecarConfigFollowerRows{follower: self}
 }
 
-// The writable config generation for a new sealed statement on this network's standing log.
+// A key client that gives a statement's sealed body its generation on a device that writes no config head: GkmGroupClient.
+type gkmStatementSealer interface {
+	EnsureSealable(ctx context.Context, configRepoId Id) (*EvsRepoKey, error)
+}
+
+var _ gkmStatementSealer = (*GkmGroupClient)(nil)
+
+// The config generation for a new sealed statement on this network's standing log, on any device that may file one.
 func (self *SidecarConfigFollower) CurrentConfigKey(ctx context.Context) (*EvsRepoKey, error) {
 	client := self.Client()
 	if client == nil || client.Fork() != nil || self.args == nil || self.args.Gkm == nil {
@@ -551,6 +571,9 @@ func (self *SidecarConfigFollower) CurrentConfigKey(ctx context.Context) (*EvsRe
 	repoId, err := IdFromBytes(state.Genesis().GetConfigRepoId())
 	if err != nil {
 		return nil, err
+	}
+	if sealer, ok := self.args.Gkm.(gkmStatementSealer); ok {
+		return sealer.EnsureSealable(ctx, repoId)
 	}
 	return self.args.Gkm.EnsureWritable(ctx, repoId)
 }
@@ -676,6 +699,14 @@ func (self *SidecarConfigFollower) followingClient() *ConfigClient {
 		return nil
 	}
 	return self.client
+}
+
+// Has the client follow now where the log has an entry n that it hasn't applied. A client that hasn't started reads the
+// whole log as it does.
+func (self *SidecarConfigFollower) followTo(n uint64) {
+	if client := self.followingClient(); client != nil && client.appliedPosition() < n {
+		client.requestFollow()
+	}
 }
 
 // A team hint from the running generation, to the client.
@@ -808,7 +839,7 @@ func (self *SidecarConfigFollower) askAnchor() {
 	}
 }
 
-// The selected store's verified join anchor or the enrollment anchor. First use can record an enrollment anchor
+// The anchor of the selected store that this device joined or gave its own over to, or the enrollment anchor. First use can record an enrollment anchor
 // where the host allows it. ErrSidecarConfigRefused ends the follower's start, while other errors are retried.
 func (self *SidecarConfigFollower) anchor(networkId Id) (*SidecarAnchor, error) {
 	joinedRemote := false
@@ -820,6 +851,9 @@ func (self *SidecarConfigFollower) anchor(networkId Id) (*SidecarAnchor, error) 
 		identity := self.sidecar.currentIdentity()
 		joinedRemote = identity != nil && ref.Mode == StorageModeNetwork && ref.HolderId != nil && *ref.HolderId != identity.SidecarId
 		if anchor, err := readJoinedStoreAnchor(self, ref); anchor != nil || err != nil {
+			return anchor, err
+		}
+		if anchor, err := self.sidecar.mergedStorageAnchor(ref); anchor != nil || err != nil {
 			return anchor, err
 		}
 	}
@@ -1061,6 +1095,8 @@ func (self *SidecarConfigFollower) startClient(networkId Id, anchor *SidecarAnch
 			// §17.4 and QD-1205: a head that holds no bridge block gets one from this writer's next head, and a
 			// block whose signer no longer stands is signed again there
 			BridgeBlock: self.sidecar.withBridgeBlock,
+			// §9.4: K_sock is made, rotated and settled in this writer's next head
+			SocketKey: WithSocketKey,
 		}
 		if judge := client.logSettings.BridgeBodyJudge; judge != nil {
 			args.BridgeFold = judge.Fold
@@ -1100,6 +1136,7 @@ func (self *SidecarConfigFollower) startClient(networkId Id, anchor *SidecarAnch
 	// its first read can have ended before it was the follower's
 	self.sidecar.tellWaiting()
 	go self.tellUpgradeHold(client)
+	go self.sidecar.runShareRenewals(client)
 	return client, nil
 }
 
@@ -1235,6 +1272,12 @@ func (self *SidecarConfigFollower) stand(networkId Id, sidecarId Id, client *Con
 	}); ok {
 		removeAuthority = host.installForwardingSources(client, removeAuthority)
 	}
+	serveApprovals := func() {}
+	if host, ok := any(self).(interface {
+		hostApprovals(*AclEngine, *ConfigClient, func()) (func(), func())
+	}); ok && self.args.HostApprovals {
+		removeAuthority, serveApprovals = host.hostApprovals(engine, client, removeAuthority)
+	}
 	kept := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -1257,6 +1300,7 @@ func (self *SidecarConfigFollower) stand(networkId Id, sidecarId Id, client *Con
 		}
 	}
 	if self.moveTo(SidecarConfigFollowerStanding, "") {
+		go serveApprovals()
 		self.sidecar.memberReplicaChanged()
 		if storageJoinFollowerStanding != nil {
 			storageJoinFollowerStanding(self.sidecar)
@@ -1570,6 +1614,12 @@ func (self *sidecarConfigFollowerRows) CheckHead(check *ConfigHeadCheck) (*Confi
 	head, err := readConfigHeadForCheck(ctx, heads, check)
 	if err != nil {
 		return nil, err
+	}
+	if check.Previous != nil && check.PreviousHead == nil {
+		check.PreviousHead = func() (*ConfigHead, error) {
+			base := check.Previous.Base()
+			return heads.ReadConfigHead(ctx, base.GetConfigVersion(), base.GetConfigHeadSha256())
+		}
 	}
 	facts, err := CheckConfigBase(head, check, check.CompileRows)
 	if errors.Is(err, ErrConfigCompileUnavailable) {

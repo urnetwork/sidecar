@@ -30,12 +30,12 @@ type pathMapReadScratch struct {
 
 var _ sidecar.BlobSource = (*pathMapReadScratch)(nil)
 
-func spoolPathMapPart(object *sidecar.BlobObject, hasher *sidecar.EvsPathMapHasher) (*pathMapReadScratch, [sha256.Size]byte, error) {
+func spoolPathMapPart(directory string, object *sidecar.BlobObject, hasher *sidecar.EvsPathMapHasher) (*pathMapReadScratch, [sha256.Size]byte, error) {
 	var digest [sha256.Size]byte
 	if object.ByteCount <= 0 || int64(sidecar.DefaultEvsFormatSettings().PathMapMaxByteCount) < object.ByteCount {
 		return nil, digest, fmt.Errorf("%w: a path map of %d bytes", sidecar.ErrEvsPushInvalid, object.ByteCount)
 	}
-	part, err := newPathMapReadScratch("")
+	part, err := newPathMapReadScratch(directory)
 	if err != nil {
 		return nil, digest, err
 	}

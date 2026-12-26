@@ -191,7 +191,8 @@ type SmtpDomainOutcome struct {
 	RetryAfter time.Duration
 	// The sending device's last write of this domain's result.
 	UpdateTime time.Time
-	// The send's I-11 label.
+	// The send's I-11 label. tls_refused: TL4 where the mail server only couldn't be authenticated, which the person
+	// may allow for the domain (MailClient.AllowUnauthenticated), and unreached for every other refusal.
 	TlsLevel SmtpTlsLevel
 	// queued, on the device that sends it itself: about what the send uploads, in whole MB, as SmtpDomainCheck's. 0
 	// for not known, and on every other device: it stays in this process, so neither or/ nor a paired device has it.

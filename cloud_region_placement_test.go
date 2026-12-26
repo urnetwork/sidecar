@@ -33,6 +33,7 @@ func TestEnclaveHolderCloudRegions(t *testing.T) {
 	world := newTestCloudWizardWorld(t)
 	adapter := &testCloudRegionPrices{testCloudAdapter: world.adapter, prices: map[string]int64{"us-central1": 16_000_000, "europe-west3": 18_000_000, "europe-west4": 17_000_000}}
 	world.rebuild(t, adapter)
+	world.releaseEnclaves()
 	ask := CloudPlanArgs{Cloud: CloudGcp, Kind: CloudKindAgentsEnclave, Shape: "cpu-2"}
 	active := true
 	latency := map[string]time.Duration{"us-central1": 51 * time.Millisecond, "europe-west3": 38 * time.Millisecond, "europe-west4": 50 * time.Millisecond}

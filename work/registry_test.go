@@ -95,7 +95,7 @@ func TestComputeJobDesignTakesItsSettings(t *testing.T) {
 	}
 	for name, interval := range map[string]time.Duration{
 		ComputeJobOpRecover: time.Minute, ComputeJobAutoRenew: time.Minute, ComputeJobSuspend: time.Minute,
-		ComputeJobSearchTickets: time.Minute, ComputeJobDirectSettle: time.Minute, ComputeJobEnclaveMeter: 10 * time.Minute,
+		ComputeJobSearchTickets: time.Minute, ComputeJobEnclaveMeter: 10 * time.Minute,
 		ComputeJobSearchPurge:    5 * time.Minute,
 		ComputeJobProviderPrices: time.Hour, ComputeJobSearchOutcomes: time.Hour,
 		ComputeJobPromoLapse: time.Hour, ComputeJobCreditExpiry: 24 * time.Hour,

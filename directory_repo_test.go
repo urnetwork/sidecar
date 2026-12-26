@@ -43,6 +43,8 @@ type testDirectoryClientOptions struct {
 	repoDisplayName func(repoId sidecar.Id) string
 	// DirectoryClientArgs.Sign; a device's its writer's key, a reader's none
 	sign func(purpose string, signedType bridge.SignedType, body []byte, agentId *sidecar.Id) (*bridge.Signed, error)
+	// DirectoryClientArgs.HoldUnasked; off by default
+	holdUnasked bool
 	// no network and no signer, so the client judges and writes no card or repo file
 	unbound bool
 }
@@ -90,6 +92,7 @@ func (self *testDirectoryWorld) clientWith(sidecarId sidecar.Id, writer sidecar.
 		Writer:          writer,
 		ReadOnly:        readOnly,
 		RepoDisplayName: options.repoDisplayName,
+		HoldUnasked:     options.holdUnasked,
 		NetworkId:       networkId,
 		Sign:            sign,
 	})

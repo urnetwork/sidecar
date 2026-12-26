@@ -37,6 +37,8 @@ const (
 	TeamAccessChangeMemberAdmit  = "member_admit"
 	TeamAccessChangeMemberRemove = "member_remove"
 	TeamAccessChangeDeviceAdmit  = "device_admit"
+	// an agents' enclave, which becomes one of its sponsor's devices (enclave_admit_cosign.go)
+	TeamAccessChangeEnclaveAdmit = "enclave_admit"
 	TeamAccessChangeDeviceRevoke = "device_revoke"
 	TeamAccessChangeSuspend      = "suspend"
 	TeamAccessChangeUnsuspend    = "unsuspend"
@@ -84,6 +86,8 @@ type TeamAccessProposal struct {
 	RoleBefore string `json:"role_before,omitempty"`
 	// The keys of the tags a device would carry.
 	Tags []string `json:"tags,omitempty"`
+	// An agents' enclave's, whose sponsor is MemberId and whose machine is SidecarId.
+	Enclave *TeamAccessEnclave `json:"enclave,omitempty"`
 	// A device's revocation as compromised, which also parks what it signed; or a recovery code in the place of one that
 	// somebody else may have.
 	Compromised bool `json:"compromised,omitempty"`
@@ -115,6 +119,17 @@ type TeamAccessProposal struct {
 	// SHA-256 of what this says the statement does and whether this device's signature puts it into effect, in hex:
 	// what a signature names, so nobody signs another change than the one they read.
 	Digest string `json:"digest"`
+}
+
+// The agents' enclave that a waiting admission lets in: it reads and writes what its sponsor's devices reach and holds
+// none of their authority.
+type TeamAccessEnclave struct {
+	// The enclave's own tag, which every grant to it names.
+	TagId Id `json:"tag_id"`
+	// Until when it is let in, ms since the epoch.
+	NotAfterMs int64 `json:"not_after_ms"`
+	// SHA-256 of the machine's identity key, in hex.
+	IdentityKeySha256 string `json:"identity_key_sha256"`
 }
 
 // One signature on a waiting statement.
@@ -176,6 +191,10 @@ func (self *TeamAccessProposal) gaining() []Id {
 		if len(change.Gains) != 0 {
 			memberIds = append(memberIds, change.MemberId)
 		}
+	}
+	if self.Change == TeamAccessChangeEnclaveAdmit && self.MemberId != nil {
+		// the sponsor, whom the new device acts for
+		memberIds = append(memberIds, *self.MemberId)
 	}
 	if self.Change == TeamAccessChangeMemberAdmit && self.MemberId != nil &&
 		(self.RoleBefore == "" || configRoleGivesMore(TeamAccessRoleOf(self.RoleBefore), TeamAccessRoleOf(self.Role))) {
@@ -339,6 +358,10 @@ func (self *TeamAccessView) describe(proposal *TeamAccessProposal, statement *co
 		proposal.RightsAfter = MemberRights(body.GetRights()).Names()
 		proposal.People = teamAccessRightsChanges(state, body)
 	case *protocol.SidecarAdmit:
+		if configAdmitEnclave(body) {
+			self.describeEnclave(proposal, body)
+			return
+		}
 		shown(TeamAccessChangeDeviceAdmit, &proposal.SidecarId, body.GetSidecarId())
 		if memberId, err := IdFromBytes(body.GetMemberId()); err == nil {
 			proposal.MemberId = &memberId
@@ -367,5 +390,27 @@ func (self *TeamAccessView) describe(proposal *TeamAccessProposal, statement *co
 		shown(TeamAccessChangeSuspend, &proposal.SidecarId, body.GetSubject())
 	case *bridge.Unsuspend:
 		shown(TeamAccessChangeUnsuspend, &proposal.SidecarId, body.GetSubject())
+	}
+}
+
+// An agents' enclave's admission. The log gives its two tags their meaning, so one that the policy doesn't name leaves
+// nothing unsaid: no rule is written to it.
+func (self *TeamAccessView) describeEnclave(proposal *TeamAccessProposal, admit *protocol.SidecarAdmit) {
+	admission, err := configSidecarAdmission(admit)
+	if err != nil {
+		return
+	}
+	enclave, ok, err := configEnclaveAdmission(admission, admit.GetCapabilities())
+	if err != nil || !ok || !enclave.Agents {
+		return
+	}
+	identityKeySha256 := bridge.SigningKeyHash(admit.GetIdentityPublicKey())
+	proposal.Change, proposal.Shown = TeamAccessChangeEnclaveAdmit, true
+	proposal.SidecarId, proposal.MemberId = &admission.sidecarId, &enclave.MemberId
+	proposal.Enclave = &TeamAccessEnclave{TagId: enclave.EnclaveTagId, NotAfterMs: admit.GetNotAfter(), IdentityKeySha256: hex.EncodeToString(identityKeySha256[:])}
+	for _, tagId := range admission.tagIds {
+		if key := self.tagKey(tagId.Bytes()); key != "" {
+			proposal.Tags = append(proposal.Tags, key)
+		}
 	}
 }

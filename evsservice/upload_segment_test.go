@@ -116,6 +116,13 @@ func (self *uploadFixture) upload(sidecarId sidecar.Id, role string, segment []b
 	return self.serve(http.MethodPut, path, self.token(sidecarId, repoScope(self.repoId, role)), segment)
 }
 
+// One upload whose query ends with mark.
+func (self *uploadFixture) uploadMarked(sidecarId sidecar.Id, role string, segment []byte, mark string) *httptest.ResponseRecorder {
+	segmentId := sha256.Sum256(segment)
+	path := "/evs/v1/repos/" + sidecar.EvsKeyId(self.repoId) + "/segments/" + hex.EncodeToString(segmentId[:]) + "?push=" + sidecar.EvsKeyId(testId("push")) + mark
+	return self.serve(http.MethodPut, path, self.token(sidecarId, repoScope(self.repoId, role)), segment)
+}
+
 func (self *uploadFixture) receipt(recorder *httptest.ResponseRecorder) *protocol.EvsUploadReceipt {
 	self.t.Helper()
 	if recorder.Code != http.StatusOK {
@@ -245,6 +252,36 @@ func TestUploadSegmentRefusesAtTheLimitAndPastTheHddLine(t *testing.T) {
 		t.Fatal("an HDD refusal with no Retry-After")
 	}
 	if fixture.object("seg-1", SegmentKey(fixture.repoId, segmentId)) != nil {
+		t.Fatal("a refused upload wrote")
+	}
+}
+
+// A drop's own upload, ?drop=1: admin alone sends one, and none is a closure's too. A full storage takes it within the
+// network's day, refuses the next one 429 with when it goes on and nothing stored, and takes no upload without the mark;
+// one sent again counts once.
+func TestUploadSegmentOfADropPassesTheLimitWithinItsDay(t *testing.T) {
+	fixture := newUploadFixture(t)
+	fixture.host.Quota.SetLimits(fixture.networkId, &sidecar.QuotaLimits{Tier: "free", Limits: map[string]int64{"evs_drop_upload_bytes_per_day": evsSegmentMaxByteCount}})
+	kept := testSegment(fixture.repoId, evsSegmentMaxByteCount-4096, 21)
+	small := testSegment(fixture.repoId, 4096, 22)
+	last := testSegment(fixture.repoId, 4096, 23)
+	requireRefusal(t, fixture.uploadMarked(fixture.writer, "rw", small, "&drop=1"), http.StatusForbidden, protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE)
+	requireRefusal(t, fixture.uploadMarked(fixture.admin, "admin", small, "&closure=1&drop=1"), http.StatusBadRequest, protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
+
+	fixture.host.Quota.SetStorageRefusal(fixture.networkId, &sidecar.QuotaRefusal{LimitKey: "storage", Limit: 10, Used: 10, Upgrade: true})
+	fixture.gate.refresh(fixture.ctx)
+	requireRefusal(t, fixture.uploadMarked(fixture.admin, "admin", kept, ""), http.StatusPaymentRequired, protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_PAYMENT)
+	fixture.receipt(fixture.uploadMarked(fixture.admin, "admin", kept, "&drop=1"))
+	fixture.receipt(fixture.uploadMarked(fixture.admin, "admin", kept, "&drop=1"))
+	fixture.receipt(fixture.uploadMarked(fixture.admin, "admin", small, "&drop=1"))
+	refused := fixture.uploadMarked(fixture.admin, "admin", last, "&drop=1")
+	requireRefusal(t, refused, http.StatusTooManyRequests, protocol.EvsRefusalCode_EVS_REFUSAL_RESOURCE_EXHAUSTED)
+	now := fixture.clock.Now()
+	dayEnd := sidecar.QuotaRateWindowUtcDay.End(sidecar.QuotaRateWindowUtcDay.Index(now))
+	if quota := refusalOf(t, refused).GetQuota(); quota.GetLimitKey() != "evs_drop_upload_bytes_per_day" || quota.GetRetryAfterMs() != sidecar.QuotaRetryAfterMs(now, dayEnd) {
+		t.Fatalf("past the day's allowance: %v", quota)
+	}
+	if fixture.object("seg-1", SegmentKey(fixture.repoId, sha256.Sum256(last))) != nil {
 		t.Fatal("a refused upload wrote")
 	}
 }

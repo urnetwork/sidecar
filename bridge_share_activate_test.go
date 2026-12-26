@@ -14,6 +14,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net/netip"
 	"slices"
 	"testing"
@@ -106,6 +107,43 @@ func TestActivateShareAskedAgainAfterApprovalSpendsIt(t *testing.T) {
 	_, err = world.filer.ActivateShare(ctx, world.confirmed(), preview, 0)
 	if afresh := gate.pendingRequest(t, err); afresh.ApprovalId() == request.ApprovalId() {
 		t.Fatalf("the activation after its grant's revocation presented its spent action")
+	}
+}
+
+// A denied activation says so once, turns nothing on and lets its request go: the person who asks again asks anew, and
+// that request waits for a decision of its own.
+func TestActivateShareAskedAgainAfterADenialAsksAnew(t *testing.T) {
+	world := newTestBridgeShareWorld(t, true)
+	world.withSharesRule()
+	world.net.log.settings.AclSpendCheck = NewSpendCheck(nil)
+	gate := installTestGrantGate(t, world.testBridgeFileWorld)
+	t.Cleanup(world.sidecar.RegisterEffectLookup(SidecarActionForward, world.filer.args.Grants.Lookup))
+	ctx := context.Background()
+	invite, err := world.filer.Invite(ctx, world.confirmed(), &BridgeShareInviteRequest{Targets: []*BridgeShareTargetRequest{
+		{Host: world.hostId, Prefix: netip.MustParsePrefix("192.168.7.0/24")},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.completed(invite, 0x8100)
+	preview, err := world.filer.PreviewShare(ctx, world.confirmed(), invite.ShareId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = world.filer.ActivateShare(ctx, world.confirmed(), preview, 0)
+	request := gate.pendingRequest(t, err)
+	gate.deny(t, request, world.net.owner, world.net.ownerMemberId)
+	_, saves := world.heads.savedHead()
+	if _, err := world.filer.ActivateShare(ctx, world.confirmed(), preview, 0); !errors.Is(err, ErrApprovalDenied) {
+		t.Fatalf("the denied activation: %v", err)
+	}
+	world.advance(time.Minute)
+	_, err = world.filer.ActivateShare(ctx, world.confirmed(), preview, 0)
+	if again := gate.pendingRequest(t, err); again.ApprovalId() == request.ApprovalId() {
+		t.Fatal("asked again after a denial, the activation presented the denied request")
+	}
+	if _, after := world.heads.savedHead(); after != saves || world.api.postCount() != 0 {
+		t.Fatalf("a denied activation changed the config: %d statements posted", world.api.postCount())
 	}
 }
 

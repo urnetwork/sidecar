@@ -13,10 +13,11 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
-// Until G-SUP-service passes the release's switch is off, and no session lists a support tool or the resource (§28.21).
+// With the release's switch off no session lists a support tool or the resource (§28.21).
 func TestSupportToolsStayUnlistedWhileTheReleaseSwitchIsOff(t *testing.T) {
 	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
 	server := newTestMcpServer(newFakeMcpDaemon(), clock)
+	server.settings.Support.ServiceEnabled = false
 	catalog := NewDaemonMcpCatalog(server, nil)
 	for _, name := range []string{"support_send", "support_list", "support_read"} {
 		if slices.Contains(catalog.Names(), name) {

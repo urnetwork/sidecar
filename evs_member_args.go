@@ -57,6 +57,7 @@ func (self *Sidecar) evsClientArgs(gkm GkmClient, config EvsConfigFunction, file
 		Store:              store,
 		GitDirectory:       self.gitDirectory(*networkId),
 		Git:                self.settings.Git,
+		TemporaryDirectory: self.instance.temporaryDirectory(),
 		Config:             config,
 		FileStatement:      fileStatement,
 		Emit:               self.emitEvent,

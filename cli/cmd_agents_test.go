@@ -9,6 +9,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
@@ -57,6 +58,10 @@ func (self *testUrAgentsDaemon) register(daemon *sidecar.Daemon) {
 			record(sidecar.DaemonMethodAgentsSend, call)
 			return &sidecar.DaemonAgentsSendReply{AgentSendToolResult: &sidecar.AgentSendToolResult{
 				Id: "00", Thread: "11", Seq: 1, Kind: "message", To: "fix", RecipientState: "idle"}, Person: call.Confirmed}, nil
+		}},
+		{Name: sidecar.DaemonMethodAgentsRevoke, Confirm: true, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+			record(sidecar.DaemonMethodAgentsRevoke, call)
+			return &sidecar.AgentEnd{Name: "fix", Stopped: 1}, nil
 		}},
 		{Name: sidecar.DaemonMethodAgentsInbox, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 			record(sidecar.DaemonMethodAgentsInbox, call)
@@ -222,5 +227,36 @@ func TestAgentsInboxPrintsSafeText(t *testing.T) {
 	}
 	if !slices.ContainsFunc(fake.calls, func(call testUrAgentsCall) bool { return call.method == sidecar.DaemonMethodAgentsInbox }) {
 		t.Fatal("no inbox call")
+	}
+}
+
+// Ending an agent asks the person on the terminal: without one, or on a no, nothing reaches the daemon.
+func TestAgentsRevokeAsksThePerson(t *testing.T) {
+	fake, cli, stdout, stderr := testUrAgentsWorld(t, true)
+	cli.openTty = func() (urTty, error) { return nil, errors.New("no terminal") }
+	if code := testUrRun(cli, "agents", "revoke", "fix"); code == urExitOk {
+		t.Fatal("an agent ended with nobody asked")
+	}
+	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"no"}}, nil }
+	if code := testUrRun(cli, "agents", "revoke", "fix"); code == urExitOk {
+		t.Fatal("an agent ended on a no")
+	}
+	if calls := fake.callsOf(sidecar.DaemonMethodAgentsRevoke); len(calls) != 0 {
+		t.Fatalf("the daemon was called: %+v", calls)
+	}
+	tty := &testTty{lines: []string{"yes"}}
+	cli.openTty = func() (urTty, error) { return tty, nil }
+	if code := testUrRun(cli, "agents", "revoke", "fix"); code != urExitOk {
+		t.Fatalf("exit %d: %s", code, stderr.String())
+	}
+	calls := fake.callsOf(sidecar.DaemonMethodAgentsRevoke)
+	if len(calls) != 1 || !calls[0].confirmed || !strings.Contains(string(calls[0].params), `"name":"fix"`) {
+		t.Fatalf("the daemon's calls: %+v", calls)
+	}
+	if !strings.Contains(tty.written.String(), "End the agent fix on this device for good?") {
+		t.Fatalf("the question: %q", tty.written.String())
+	}
+	if !strings.Contains(stdout.String(), "fix has ended, and what it was doing is stopped; it leaves your list when") {
+		t.Fatalf("the answer: %q", stdout.String())
 	}
 }

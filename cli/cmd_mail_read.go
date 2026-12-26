@@ -44,6 +44,7 @@ const urMailMessagesUsage = "  ur mail ls [<place>] [--folder=<folder>] [--limit
 	"  ur mail delete <message>... [--undo] [--network=<net>]\n" +
 	"  ur mail block <message> [--unsubscribe] [--network=<net>]\n" +
 	"  ur mail blocked [--json] [--network=<net>]\n" +
+	"  ur mail cleanup [--spam] [--network=<net>]\n" +
 	"  ur mail unblock <sender> [--network=<net>]\n" +
 	"  ur mail rule [--json] [--network=<net>]\n" +
 	"  ur mail rule on [--keep=<sender>]... [--network=<net>]\n" +
@@ -75,6 +76,7 @@ func runUrMailMessages(ctx context.Context, cli *urCli, options docopt.Opts) (bo
 		{name: "delete", run: runUrMailDelete},
 		{name: "block", run: runUrMailBlock},
 		{name: "blocked", run: runUrMailBlocked},
+		{name: "cleanup", run: runUrMailCleanup},
 		{name: "unblock", run: runUrMailUnblock},
 		{name: "rule", run: runUrMailRule},
 		{name: "keep", run: runUrMailKeep},
@@ -152,8 +154,18 @@ func runUrMailList(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	if urOptionBool(options, "--json") {
 		return printUrMailJson(cli, page)
 	}
-	if len(page.Messages) == 0 {
+	if len(page.Messages)+len(page.Waiting) == 0 {
 		cli.printf("no messages\n")
+	}
+	for _, message := range page.Waiting {
+		cli.printf("%s\n", urMailLine(message.Id, urMailTime(message.TimeMillis), "waits", message.From, message.Subject, message.Address))
+	}
+	if 0 < len(page.Waiting) || page.WaitingMore {
+		more := ""
+		if page.WaitingMore {
+			more = "; more wait than are shown"
+		}
+		fmt.Fprintf(cli.stderr, "mail that waits has arrived, and opens once the network's plan is paid or its mail has moved to your own storage%s\n", more)
 	}
 	for _, message := range page.Messages {
 		state := ""

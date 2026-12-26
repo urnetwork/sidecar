@@ -31,6 +31,10 @@
 //	trash     on a goroutine of its own, what has stood 30 days in the trash of the mailbox and of each inbox this
 //	          device administers is erased, once a day; each pass makes a consented device the mailbox's admin first
 //	          (mail_component_trash.go)
+//	index     on a goroutine of its own, the one whole build of each mail repo's search index that mail from before it
+//	          needs (mail_component_index.go)
+//	woken     on a phone that a wake alone lets run (Sidecar.onlyWoken; §18.7, owner decision 88), ingest, groups and
+//	          receive alone: nothing is sent, published, burned or erased until the person has the app in front
 //	idle      Active while mail is on, so a daemon with mail on never idles out (§5.8); `ur status` says so and
 //	          prompts for a mail indexer until one stands (§15.6)
 //
@@ -40,7 +44,9 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -108,14 +114,16 @@ type mailReceiverFactoryArgs struct {
 	receiverWake chan<- struct{}
 	// A phone's: its listener doesn't hold off the idle lock (MailClient.Active).
 	YieldsToIdleLock bool
-	Evs              *EvsClient
-	Config           *MailConfig
-	Api              MailApi
-	Store            SidecarStore
-	Asks             *mailReceiverAsks
-	Settings         *MailReceiveSettings
-	Clock            Clock
-	Log              Logger
+	// A page's: it gives way to the network's other receivers (MailReceiverArgs.YieldsToReceivers).
+	YieldsToReceivers bool
+	Evs               *EvsClient
+	Config            *MailConfig
+	Api               MailApi
+	Store             SidecarStore
+	Asks              *mailReceiverAsks
+	Settings          *MailReceiveSettings
+	Clock             Clock
+	Log               Logger
 }
 
 // The receiver's Changed: asks the component's next pass, once however often it is called before that.
@@ -143,6 +151,9 @@ type mailComponentRun struct {
 	ingestRepoId Id
 	ingestCancel context.CancelFunc
 	ingestor     *MailIngestor
+	// the waiting mail a list last read through it, and when (MailClient.waitingEntries)
+	waitingMail     *MailWaitingList
+	waitingMailTime time.Time
 	// each group repo's goroutine, by repo (mail_component_group.go)
 	groupInboxes map[Id]*mailGroupInbox
 	// the receiver running, what ends it, and what closes its parts after
@@ -157,6 +168,8 @@ type mailComponentRun struct {
 	smtp             *mailComponentSmtp
 	// one pending look of the trash's goroutine (mail_component_trash.go)
 	trashWake chan struct{}
+	// one pending look of the index build's goroutine (mail_component_index.go)
+	indexWake chan struct{}
 	// one pending look of the rules' goroutine (mail_list_rule_run.go)
 	listRulesWake chan struct{}
 }
@@ -455,6 +468,7 @@ func (self *MailClient) seams() *mailComponentSeams {
 func (self *MailClient) runGeneration(run *mailComponentRun) {
 	defer self.stopRun(run)
 	defer self.startTrash(run)()
+	defer self.startIndexBuild(run)()
 	defer self.watchMailBlocks(run)()
 	defer self.startListRules(run)()
 	// The push callback never touches storage and coalesces overlapping requests.
@@ -492,15 +506,31 @@ func (self *MailClient) runGeneration(run *mailComponentRun) {
 		}()
 		// taken before the pass, so a policy that changes while it runs brings the next
 		policyChanged := self.policyChanged()
+		var sidecarChanged <-chan struct{}
+		if self.sidecar != nil {
+			_, sidecarChanged = self.sidecar.WatchMemberReplica()
+		}
 		wait := self.settings.CheckInterval
+		// a wake's pass receives and leaves the rest: the next one comes as the person does
+		woken := self.onlyWoken()
+		var wokenChanged <-chan struct{}
+		if woken {
+			_, wokenChanged = self.sidecar.wakes.Get()
+		}
 		if verifyServer && run.env != nil && run.env.SidecarApi != nil {
 			verifyServer = false
 			_, _ = run.env.SidecarApi.CheckMailRecords(run.ctx)
 		}
-		if !self.pass(run) {
+		bound := self.pass(run)
+		if !bound {
 			wait = self.settings.UnboundCheckInterval
 		} else {
+			// bound: what it works on tells of itself from here
+			sidecarChanged = nil
+		}
+		if bound && !woken {
 			run.wakeTrash()
+			run.wakeIndexBuild()
 			run.wakeListRules()
 			if retry := self.passMailBlocks(run); retry > 0 && retry < wait {
 				wait = retry
@@ -522,6 +552,8 @@ func (self *MailClient) runGeneration(run *mailComponentRun) {
 		case <-run.ctx.Done():
 		case <-changed:
 		case <-policyChanged:
+		case <-sidecarChanged:
+		case <-wokenChanged:
 		case <-run.receiverWake:
 		case <-run.verifyRecords:
 			verifyServer = true
@@ -580,10 +612,13 @@ func (self *MailClient) pass(run *mailComponentRun) bool {
 	self.passSmtp(run, binding)
 	self.passIngest(run, binding)
 	self.passReceive(run, binding)
+	self.passGroupInboxes(run, binding)
+	if self.onlyWoken() {
+		return true
+	}
 	self.passMtaSts(run, binding)
 	self.passOutcomes(run)
 	self.passRepoAdmin(run)
-	self.passGroupInboxes(run, binding)
 	if err := self.giveBackReceiving(ctx); err != nil && ctx.Err() == nil {
 		self.log.Warningf("[mail]mail is off, but the permission to receive still stands in the log: %v", err)
 	}
@@ -611,6 +646,11 @@ func (self *MailClient) pass(run *mailComponentRun) bool {
 	return true
 }
 
+// Whether the phone's app runs for a wake alone, which receives mail, and sends, deletes and publishes nothing.
+func (self *MailClient) onlyWoken() bool {
+	return self.sidecar != nil && self.sidecar.onlyWoken()
+}
+
 // Whether this device explicitly enabled mail, and it is on for the network. Only such a device may fetch proof
 // transcripts.
 func (self *MailClient) smtpEnabledLocally() bool {
@@ -626,6 +666,11 @@ func (self *MailClient) smtpEnabledLocally() bool {
 func (self *MailClient) passSmtp(run *mailComponentRun, binding *MailBinding) {
 	if self.sidecar == nil || self.sidecar.settings == nil || self.sidecar.settings.Connect == nil || mailSidecarSenderFactory == nil {
 		self.setSenderStatus(run, MailClientSenderStatus{Problem: "this host composes no sender"})
+		return
+	}
+	if self.onlyWoken() {
+		self.replaceSmtp(run, nil)
+		self.setSenderStatus(run, MailClientSenderStatus{Problem: "the app was woken: mail is sent once the person opens it"})
 		return
 	}
 	if self.sidecar.settings.Connect.SmtpProver == nil {
@@ -854,6 +899,8 @@ func (self *MailClient) passIngest(run *mailComponentRun, binding *MailBinding) 
 	}
 	args := self.ingestArgs(run, binding, mailboxId)
 	args.ResumeDeletions = self.resumeVaultDeletions
+	// Used at (§15.8) is the member's own entries', so a group's inbox notes none
+	args.UsedAt = self.noteVaultUsedAt
 	ingestor, err := parts.ingestor(mailboxId, args)
 	if err != nil {
 		self.log.Warningf("[mail]no ingestor for the mailbox: %v", err)
@@ -878,10 +925,28 @@ func (self *MailClient) passIngest(run *mailComponentRun, binding *MailBinding) 
 // The passes over repoId, the personal inbox or a group repository: both judge deposits at their signed pins.
 func (self *MailClient) ingestArgs(run *mailComponentRun, binding *MailBinding, repoId Id) *MailIngestArgs {
 	root := self.networkRow().Root
+	// a message from the internet leaves its line in the record, as sent mail does (mail_component_smtp.go): a receive
+	// under the grant of the device that took it in, with that device, the count and the size, and nothing of who sent
+	// it, to which address or what it says (§16.8), but for a Team member's own mailbox, which leaves none
+	// (ingestReachGrant). A client of no Sidecar has no record.
+	var reach func(note *RecordReachNote) error
+	if sidecar := self.sidecar; sidecar != nil {
+		reach = func(note *RecordReachNote) error {
+			record, err := sidecar.Record()
+			if err != nil {
+				return err
+			}
+			return record.Reach().Note(note)
+		}
+	}
 	return &MailIngestArgs{
 		blockDelivery: self.mailBlockIngest,
-		SidecarId:     self.sidecarId,
-		Root:          root,
+		Reach:         reach,
+		ReachGrant: func(address string, depositorId Id) *MailIngestGrant {
+			return self.ingestReachGrant(repoId, address, depositorId)
+		},
+		SidecarId: self.sidecarId,
+		Root:      root,
 		Authority: &MailIngestAclAuthority{
 			Engine: binding.Engine,
 			Root:   root,
@@ -920,6 +985,44 @@ func (self *MailClient) ingestArgs(run *mailComponentRun, binding *MailBinding, 
 		Log:       self.log,
 		Settings:  self.settings.Ingest,
 	}
+}
+
+// The grant a message received into repoId came in under, at the verified policy position: what lets the depositing
+// device listen for the mail of the address's zone, the network's or a Team scope's (AclState.mayReceive), which a person
+// gave it once (§15.5). Nil where that is no filed grant, as it is under a rule of the policy document, whose id no
+// receipt takes (RecordReach.Note), or no longer stands. Nil too for a Team member's own mailbox: a Team's receives go
+// to the team record, which its admins read, and when one person gets mail is about that person, so only its group and
+// admin inboxes leave the line (owner decision 1470).
+func (self *MailClient) ingestReachGrant(repoId Id, address string, depositorId Id) *MailIngestGrant {
+	binding, _, state, err := self.state()
+	if err != nil {
+		return nil
+	}
+	if state.teamNetwork() {
+		repo := state.repos[repoId]
+		if repo == nil || !AclRepoIsInbox(repo.row) {
+			return nil
+		}
+	}
+	recipient, ok := MailReceiverRecipient(self.networkRow().Root, address)
+	if !ok {
+		return nil
+	}
+	scope := AclScope{}
+	if label := recipient.Zone.Scope; label != "" {
+		config, ok := state.View().(*ConfigState)
+		if !ok || config == nil {
+			return nil
+		}
+		if scope, ok = config.TeamScope(label); !ok {
+			return nil
+		}
+	}
+	decision := state.mayReceive(AclSidecarSubject(depositorId), scope, self.clock.Now())
+	if !decision.Allowed || state != binding.Engine.State() || len(decision.Rule.GetRuleId()) != sha256.Size {
+		return nil
+	}
+	return &MailIngestGrant{GrantId: bytes.Clone(decision.Rule.GetRuleId()), PolicyVersion: state.Pin().GetVersion()}
 }
 
 // Drops the view's kept month where the mailbox's ingest wrote, so the next list reads it afresh, and raises IDLE's
@@ -1125,17 +1228,18 @@ func (self *MailClient) startReceiver(run *mailComponentRun, binding *MailBindin
 		return nil, err
 	}
 	args := &mailReceiverFactoryArgs{
-		recordsWake:      run.recordsWake,
-		receiverWake:     run.receiverWake,
-		YieldsToIdleLock: self.Profile().YieldsToIdleLock(),
-		Evs:              binding.Evs,
-		Config:           config,
-		Api:              binding.Api,
-		Store:            self.store,
-		Asks:             self.receiverAsks,
-		Settings:         self.settings.Receive,
-		Clock:            self.clock,
-		Log:              self.log,
+		recordsWake:       run.recordsWake,
+		receiverWake:      run.receiverWake,
+		YieldsToIdleLock:  self.Profile().YieldsToIdleLock(),
+		YieldsToReceivers: self.Profile().YieldsToReceivers(),
+		Evs:               binding.Evs,
+		Config:            config,
+		Api:               binding.Api,
+		Store:             self.store,
+		Asks:              self.receiverAsks,
+		Settings:          self.settings.Receive,
+		Clock:             self.clock,
+		Log:               self.log,
 	}
 	if binding.Config != nil {
 		state, err := binding.Config()

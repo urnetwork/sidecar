@@ -150,6 +150,8 @@ type DnsClient struct {
 	fetchTime time.Time
 	// a hint above the cached version arrived, or a resync notice: the next Zone fetches
 	stale bool
+	// the newest version a write of this client's answered, which a zone read may not have reached yet
+	writtenVersion uint64
 	// The system publish stops advertising stale names immediately, even before a resync changes the version.
 	mailPolicyChanged chan struct{}
 	// A response crossing a resync or behind a removal notice cannot reactivate a custom policy.
@@ -416,6 +418,13 @@ func (self *DnsClient) write(ctx context.Context, request *DnsRecordsRequest, ef
 	}
 	answer, status, err = self.doWithStatus(ctx, "POST "+DnsRecordsPath, http.MethodPost, DnsRecordsPath, body, header)
 	if err != nil {
+		var apiError *DnsApiError
+		if !errors.As(err, &apiError) || apiError.Status/100 != 4 {
+			// it may have been written all the same, so the zone is read again before anything is said of it
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			self.stale = true
+		}
 		return nil, err
 	}
 	parsed := &DnsRecordsAnswer{}
@@ -426,6 +435,7 @@ func (self *DnsClient) write(ctx context.Context, request *DnsRecordsRequest, ef
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.stale = true
+		self.writtenVersion = max(self.writtenVersion, parsed.Version)
 		self.mailPolicyGeneration++
 		self.notifyMailPolicyWithLock()
 	}()
@@ -539,6 +549,69 @@ func (self *DnsRecordEffect) Run(ctx context.Context, effectKey []byte) ([]byte,
 	return answer, nil
 }
 
+var _ SidecarEffectStanding = (*DnsRecordEffect)(nil)
+
+// See SidecarEffectStanding: the zone still holds what the use wrote, or holds nothing where it removed. A zone at the
+// very version the use's write answered does, and so does one the server shows behind it while no later write is this
+// device's own. Past that version the record set is compared as the zone's watch compares one, and a removal's owner
+// must be one the zone shows this device, since a name that is hidden reads as one that is gone.
+func (self *DnsRecordEffect) Stands(ctx context.Context, effectKey []byte, effectRef []byte) (bool, error) {
+	request, err := dnsRecordsRequestOfAction(self.canonical)
+	if err != nil {
+		return false, err
+	}
+	written, err := parseDnsRecordsAnswer(effectRef)
+	if err != nil {
+		return false, err
+	}
+	zone, err := self.client.Zone(ctx)
+	if err != nil {
+		return false, err
+	}
+	newest := func() uint64 {
+		self.client.stateLock.Lock()
+		defer self.client.stateLock.Unlock()
+		return max(self.client.writtenVersion, written.Version)
+	}()
+	switch {
+	case zone.Version == written.Version:
+		return true, nil
+	case zone.Version < newest:
+		if written.Version == newest {
+			return true, nil
+		}
+		return false, fmt.Errorf("%w: GET %s is behind this device's own write", ErrDnsClientReply, DnsZonePath)
+	}
+	find := func(name string, mnemonic string) *DnsZoneRecordSet {
+		for index := range zone.RecordSets {
+			recordSet := &zone.RecordSets[index]
+			if CanonicalDnsRecordName(recordSet.Name) == CanonicalDnsRecordName(name) && (mnemonic == "" || recordSet.Type == mnemonic) {
+				return recordSet
+			}
+		}
+		return nil
+	}
+	for _, removal := range request.Deletes {
+		if find(removal.Name, removal.Type) != nil {
+			return false, nil
+		}
+		if find(removal.Name, "") == nil {
+			return false, fmt.Errorf("%w: GET %s shows nothing of the name", ErrDnsClientReply, DnsZonePath)
+		}
+	}
+	for _, upsert := range request.Upserts {
+		held := find(upsert.Name, upsert.Type)
+		if held == nil || len(held.Values) != 1 || upsert.Ttl != 0 && held.Ttl != upsert.Ttl {
+			return false, nil
+		}
+		recordType := dnsWatchTypeOf(upsert.Type)
+		if canonicalDnsWatchValue(recordType, held.Values[0]) != canonicalDnsWatchValue(recordType, upsert.Values[0]) {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
 // A kind's Lookup for dns_set and dns_delete: re-presents the stored action under its effect key with the spend on
 // the context, which the server answers from the use's row once it committed. done with the answer as the effect's
 // reference; anything else leaves the use uncertain, since only the gate knows a first presentation.
@@ -576,7 +649,9 @@ func RegisterDnsEffectLookups(sidecar *Sidecar, client *DnsClient) func() {
 // which drops a token dns answered 401 so the call's one retry presents a new one: nil with an error before the network
 // is known or with no dns url. Its label table is NetworkLabels', and the dns component a host adds at its composition,
 // as ur daemon and the sdk's local Sidecar do, attaches the table and the hint subscription on each client generation
-// (NewDnsComponent).
+// (NewDnsComponent). Building it registers its Lookup for dns_set and dns_delete on the sidecar's gate (§16.6's gate
+// row), so whoever writes through it finds the Lookup there; the dns component builds it at its first generation, before
+// a host reconciles what a restart cut off.
 func (self *Sidecar) Dns() (*DnsClient, error) {
 	self.dns.stateLock.Lock()
 	defer self.dns.stateLock.Unlock()
@@ -602,6 +677,9 @@ func (self *Sidecar) Dns() (*DnsClient, error) {
 	if err != nil {
 		return nil, err
 	}
+	// for the client's life, which is the Sidecar's: from here on an approved dns_set or dns_delete is spent, which the
+	// gate refuses while its kind has no Lookup, and one a restart cut off is read again by its key
+	RegisterDnsEffectLookups(self, client)
 	self.dns.client = client
 	return client, nil
 }
@@ -635,6 +713,29 @@ func (self *Sidecar) NetworkLabels() (*NetworkLabelTable, error) {
 	}
 	client.FeedLabels(labels)
 	return labels, nil
+}
+
+// The network's row in its label table under the Sidecar's user root, the zero row while the table holds none or does not
+// open, and for no Sidecar. It carries what api's label answer or an earlier zone gave: the names, and no record of the zone.
+func (self *Sidecar) networkLabelTableRow() NetworkLabelRow {
+	if self == nil || self.settings == nil {
+		return NetworkLabelRow{}
+	}
+	root := canonicalNetworkLabelRoot(self.settings.UserRoot)
+	networkId := self.knownNetworkId()
+	if root == "" || networkId == nil {
+		return NetworkLabelRow{}
+	}
+	labels, err := self.NetworkLabels()
+	if err != nil {
+		return NetworkLabelRow{}
+	}
+	for _, row := range labels.Networks() {
+		if row.Root == root && row.NetworkId == *networkId {
+			return row
+		}
+	}
+	return NetworkLabelRow{}
 }
 
 // Attaches watch, whose last pass SidecarStatus reports as "zone watch degraded"; nil detaches it.

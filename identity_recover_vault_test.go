@@ -188,3 +188,90 @@ func TestAVaultOpensOnlyByItsPersonsCodeInEffect(t *testing.T) {
 		}
 	}
 }
+
+// recoverTestVaultGroups that also opens the config's key, by the anchor's proof, after which the world's log stands.
+type recoverTestConfigGroups struct {
+	*recoverTestVaultGroups
+	// makes the running device's log stand once the key is kept
+	stands func()
+	proofs []error
+	moves  int
+}
+
+func (self *recoverTestConfigGroups) OpenConfigByRecovery(ctx context.Context, args *GkmRecoverArgs) error {
+	if err := checkGkmRecoveryBinding(args.Binding); err != nil {
+		return err
+	}
+	if 0 < self.moves {
+		self.moves -= 1
+		self.world.net.mustPost(self.world.laptop, bridge.SignedType_SIGNED_REPO_CREATE,
+			&protocol.RepoCreate{Header: self.world.net.header(), RepoId: NewId().Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL})
+	}
+	err := args.Anchor(ctx, self.key)
+	self.proofs = append(self.proofs, err)
+	if err == nil {
+		self.stands()
+	}
+	return err
+}
+
+// Owner decision 1180 where nobody was left to give the device the key of the network's config either: its log is
+// unconfirmed, and the code opens that key first, by the proof a recovery by a code asks, and then the vault. A code or a
+// device that isn't the member's, and a network the code never signed, open nothing and leave the log unconfirmed.
+func TestAnAdmittedDeviceWithoutTheConfigsKeyOpensItsVaultByTheCode(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		// nil where the vault opens
+		err    error
+		proofs int
+		moves  int
+		// changes the world and answers the words typed, empty for the member's own
+		change func(world *recoverTestWorld) string
+	}{
+		{name: "the member's code", proofs: 1},
+		{name: "the log moves meanwhile", proofs: 2, moves: 1},
+		{name: "other words", err: ErrSidecarRecoveryUnbound, change: func(world *recoverTestWorld) string { return recoverTestWords(world.t, 0x55) }},
+		{name: "a removed device", err: ErrSidecarVaultCodeDevice, change: func(world *recoverTestWorld) string {
+			world.net.mustPost(world.laptop, bridge.SignedType_SIGNED_SIDECAR_REVOKE, &bridge.SidecarRevoke{
+				Header: world.net.header(), SidecarId: world.selfId.Bytes(), Reason: bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST,
+			})
+			return ""
+		}},
+		{name: "a network the code never signed", err: ErrSidecarRecoveryStopped, proofs: 1, change: func(world *recoverTestWorld) string {
+			words := recoverTestWords(world.t, 0x22)
+			world.bind(words, make([]byte, 32))
+			return words
+		}},
+	} {
+		world, vaults, vaultId := newRecoverTestVaultWorld(t)
+		words := ""
+		if c.change != nil {
+			words = c.change(world)
+		}
+		if words == "" {
+			words = world.words
+		}
+		remove := world.sidecar.InstallAuthority(nil)
+		groups := &recoverTestConfigGroups{recoverTestVaultGroups: vaults, moves: c.moves, stands: func() { world.sidecar.InstallAuthority(world.authority) }}
+		uninstall := world.sidecar.InstallRecovery(&SidecarRecoveryArgs{Groups: groups, Heads: world.heads, JoiningAuthority: func() SidecarAuthority { return world.authority }})
+		err := world.openVault(words)
+		if !errors.Is(err, c.err) || c.err == nil && err != nil || len(groups.proofs) != c.proofs {
+			t.Errorf("%s: %v after the proofs %v", c.name, err, groups.proofs)
+		}
+		if opened := len(groups.vaultIds) == 1 && groups.vaultIds[0] == vaultId; opened != (c.err == nil) || c.err != nil && world.sidecar.authority() != nil {
+			t.Errorf("%s: the vaults asked for are %v", c.name, groups.vaultIds)
+		}
+		if record, err := loadSidecarRecoveryRecord(world.sidecar.currentCoreSecrets()); err != nil || record != nil {
+			t.Errorf("%s: the act began a recovery: %+v, %v", c.name, record, err)
+		}
+		uninstall()
+		remove()
+	}
+
+	// no unconfirmed log either: the device isn't that far
+	world, _, _ := newRecoverTestVaultWorld(t)
+	defer world.sidecar.InstallAuthority(nil)()
+	if err := world.openVault(world.words); VaultCodeRefusal(err) != VaultCodeNotReady {
+		t.Errorf("a device with no log: %v", err)
+	}
+}

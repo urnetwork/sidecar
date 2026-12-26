@@ -3,11 +3,12 @@
 // The enclaves' area skill (DESIGN-COMPUTE §20.9's sidecar-enclaves row, §11, owner decision 817): selected by default
 // and where the settings carry it, while a tier allows it, listed in the core's inventory only then, its rendering its
 // SKILL.md and golden for every profile, and its words §11's rules, naming no enclave control the release does not
-// register.
+// register, but for a browser's.
 
 package sidecar
 
 import (
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -141,6 +142,7 @@ func TestEnclaveSkillSource(t *testing.T) {
 			t.Errorf("the enclave skill is missing %q", rule)
 		}
 	}
+	absent := []string{}
 	for _, tool := range []string{
 		HarnessToolAgentLaunch, HarnessToolAgentPrompt, HarnessToolAgentWait, HarnessToolAgentStop,
 		"enclave_list", "enclave_create", "enclave_start", "ssh_exec",
@@ -149,8 +151,17 @@ func TestEnclaveSkillSource(t *testing.T) {
 			t.Errorf("the enclave skill is missing the local Harness tool %q", tool)
 		}
 		if !HarnessToolRegistered(tool) {
-			t.Errorf("the Harness does not register %s, which the enclave skill names", tool)
+			absent = append(absent, tool)
 		}
+	}
+	// a Harness in a browser has no enclave of its own to ask for and no SSH: there the skill's reader goes by its rule on
+	// a missing control
+	want := []string{}
+	if runtime.GOOS == "js" {
+		want = []string{"enclave_list", "enclave_create", "enclave_start", "ssh_exec"}
+	}
+	if !slices.Equal(absent, want) {
+		t.Errorf("the Harness does not register %v, which the enclave skill names, want %v", absent, want)
 	}
 	// what the skill's 24 hours are
 	if limit := DefaultHarnessSettings().BashMaxTimeout; limit != 24*time.Hour {

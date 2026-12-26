@@ -25,7 +25,8 @@
 // A sidecar that is not itself admitted, or holds no verified state, gets no peer (§5.6): it sends no
 // Hello and answers every Hello UNAVAILABLE, the side at fault being its own. Agents and read_only
 // devices are peers like any other. A suspended peer passes: suspension gates grants and witnessing,
-// not identity (§6.4's witness row), and an admission row carries none.
+// not identity (§6.4's witness row), and an admission row carries none. It gets no stream, and one it has
+// ends (peerSuspended; stream_keepalive.go).
 //
 // M1's first-use pins: the first time this source runs with a state installed, it reads each one, and
 // one that names another key than its sidecar_id's admission raises key_changed, the admission
@@ -88,6 +89,23 @@ type SidecarAuthorityCatchUp interface {
 	// Applies what api serves now, answering once that is applied or ctx ends. The state that moved is
 	// read again through SidecarAuthority, never through this.
 	CatchUp(ctx context.Context) error
+}
+
+// An authority that shows §8.8's suspensions, as ConfigAuthority does. One without it shows none.
+type subprotocolSuspensions interface {
+	// Whether an active Suspend names the sidecar.
+	Suspended(sidecarId Id) bool
+}
+
+// Whether an active Suspend names an admitted peer in this side's state as it stands now: such a peer is
+// opened no stream, opens none here, and loses those it has at the keepalive's next wake, as a removed one
+// does. A peer with no admission, a restricted one's, is its target's to judge.
+func (self *Subprotocol) peerSuspended(peer *SubprotocolPeerIdentity) bool {
+	if self.admissions == nil || peer == nil || peer.Admission == nil {
+		return false
+	}
+	suspensions, ok := self.admissions.Authority().(subprotocolSuspensions)
+	return ok && suspensions.Suspended(peer.SidecarId)
 }
 
 // A deep copy, nil for nil.

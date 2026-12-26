@@ -558,16 +558,7 @@ func TestConnectOnDeviceWhenUnattended(t *testing.T) {
 
 	// the person answers by making the connection usable here
 	answered := func(askCtx context.Context, request *sidecar.HarnessUiRequest) (*sidecar.HarnessUiResponse, error) {
-		used, err := phone.Client.UseHere(askCtx, &sidecar.ConnectionUseHereArgs{Origin: sidecar.SidecarActConfirmed, RepoId: repoId})
-		if err != nil {
-			return nil, err
-		}
-		defer used.Flow.Close()
-		redirect, err := connect.google.SignIn(askCtx, used.Flow.AuthorizationUrl(), &computetest.FakeOauthConsent{User: testConnectUser})
-		if err != nil {
-			return nil, err
-		}
-		if _, err := used.Flow.Complete(askCtx, redirect.Url); err != nil {
+		if err := connect.useHereOnIphone(askCtx, phone, repoId); err != nil {
 			return nil, err
 		}
 		confirmed := true

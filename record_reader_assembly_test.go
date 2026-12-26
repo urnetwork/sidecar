@@ -9,8 +9,9 @@ import (
 )
 
 // All records monitor the shared reader. Only enrollment installs the
-// pinned history wake, the writer's bounded review pass (QD-2051) and the
-// writing of answers that a revoked approval waits for.
+// pinned history wake, the writer's bounded review pass (QD-2051), the
+// writing of answers that a revoked approval waits for and the pass that
+// closes the days of the inventory of agents.
 func testRecordAssembly(t *testing.T, record *SidecarRecord, reader *RecordReader, enrolled bool) {
 	t.Helper()
 	if reader == nil || record.Reader() != reader || record.Ingester().reader != reader ||
@@ -19,8 +20,9 @@ func testRecordAssembly(t *testing.T, record *SidecarRecord, reader *RecordReade
 		t.Fatal("record did not share one unused reader")
 	}
 	if enrolled {
-		if reader.pinSession == nil || len(reader.syncHooks) != 2 || len(record.tendHooks) != 2 {
-			t.Fatal("enrolled reader lost its pins, monitor, history wake, review pass or revoked answers")
+		if reader.pinSession == nil || len(reader.syncHooks) != 2 || len(record.tendHooks) != 3 || record.inventory == nil {
+			t.Fatalf("enrolled reader lost its pins, monitor, history wake, review pass, revoked answers or the inventory's pass: %d sync hooks, %d tend hooks",
+				len(reader.syncHooks), len(record.tendHooks))
 		}
 	} else if reader.pinSession != nil || len(reader.syncHooks) != 1 || len(record.tendHooks) != 0 {
 		t.Fatal("standalone reader must have only the log monitor")

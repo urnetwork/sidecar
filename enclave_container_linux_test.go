@@ -14,9 +14,9 @@
 //	                delegated scope of its own: systemd-run --user --scope -p Delegate=yes <this binary> -test.run=...
 //
 // The leader and the container end are a re-exec of this test binary in new namespaces (enclaveTestProbe), standing
-// for a container's first process. What needs systemd-nspawn, an image root and ENC-M14-11's firewall (reachability
-// of the enclave's listeners from the veth, the edit container apart, no secret in a running container) skips with
-// its reason until a runner has them.
+// for a container's first process. What needs systemd-nspawn and the image's root is in
+// enclave_container_room_linux_test.go, which a room runs (enclave/image/room-test.sh). The edit container apart and no
+// secret in a running container skip with their reasons.
 
 package sidecar
 
@@ -37,6 +37,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -514,8 +515,16 @@ func TestEnclaveContainerLeaderAndExecLeaf(t *testing.T) {
 	leaves, _ := os.ReadDir(plan.ExecCgroupPath)
 	for _, leaf := range leaves {
 		if leaf.IsDir() {
-			if procs, err := os.ReadFile(filepath.Join(plan.ExecCgroupPath, leaf.Name(), "cgroup.procs")); err == nil && len(strings.TrimSpace(string(procs))) != 0 {
-				t.Errorf("the leaf %s still holds %s", leaf.Name(), procs)
+			// the kill is sent to every process at once, and one on another processor may still be ending
+			holds := func() string {
+				procs, _ := os.ReadFile(filepath.Join(plan.ExecCgroupPath, leaf.Name(), "cgroup.procs"))
+				return strings.TrimSpace(string(procs))
+			}
+			for end := time.Now().Add(5 * time.Second); holds() != "" && time.Now().Before(end); {
+				time.Sleep(time.Millisecond)
+			}
+			if held := holds(); held != "" {
+				t.Errorf("the leaf %s still holds %s", leaf.Name(), held)
 			}
 		}
 	}
@@ -616,35 +625,15 @@ func TestEnclaveContainerExecLimitsHold(t *testing.T) {
 	}
 }
 
-// What the remaining rows need, none of which this runner may have: systemd-nspawn, the image's root and ENC-M14-11's
-// firewall, which admits a veth (enclave_container.go refuses to start a container without it).
-func enclaveTestNeedsContainerRuntime(t *testing.T) {
-	t.Helper()
-	enclaveTestNeedsRoot(t)
-	settings := DefaultEnclaveContainerSettings()
-	for _, tool := range []string{settings.NspawnPath, settings.SystemdRunPath, settings.NsenterPath} {
-		if _, err := os.Stat(tool); err != nil {
-			t.Skipf("needs %s in the image (ENC-M14-16)", tool)
-		}
-	}
-	if _, err := os.Stat(settings.RootFsPath); err != nil {
-		t.Skipf("needs the image's container root at %s (ENC-M14-16)", settings.RootFsPath)
-	}
-	t.Skip("needs ENC-M14-11's EnclaveHostFirewall to admit the veth, which has not landed: no container starts without it")
-}
-
-// Nothing in the enclave's namespaces but the daemon's DNS port answers from the veth: the SSH server, the local
-// tier's git front and the mail receiver unreachable (ENC-M14-11's rules, which this container admits through).
-func TestEnclaveContainerReachesOnlyDns(t *testing.T) {
-	enclaveTestNeedsContainerRuntime(t)
-}
-
 // The edit container's processes are invisible to the agents' and its root unwritable from there, with /agents mounted.
+// Nothing starts that container yet, and its /agents asks for the ID-mapped mount that an overlay doesn't take.
 func TestEnclaveEditContainerApart(t *testing.T) {
-	enclaveTestNeedsContainerRuntime(t)
+	enclaveTestNeedsRoot(t)
+	t.Skip("needs the edit container, which no daemon starts yet")
 }
 
 // A search of a running container's memory and files finds none of the daemon's secrets (testHookSecret's list).
 func TestEnclaveContainerHoldsNoSecret(t *testing.T) {
-	enclaveTestNeedsContainerRuntime(t)
+	enclaveTestNeedsRoot(t)
+	t.Skip("needs a joined daemon beside the container (enclave_container_room_linux_test.go starts the container alone)")
 }

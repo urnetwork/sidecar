@@ -949,6 +949,10 @@ func (self *SmtpSender) sendDomain(ctx context.Context, plan *smtpSendPlan, doma
 					return hold(next, held, "")
 				}
 			}
+			if refusal.Kind == SmtpTlsRefusalUnauthenticated && !refusal.PolicyUnfetched {
+				// the one refusal that the person may lift for the domain (MailClient.AllowUnauthenticated)
+				outcome.TlsLevel = refusal.Level
+			}
 			return end(SmtpOutcomeTlsRefused, &SmtpDsn{
 				Outcome:    SmtpOutcomeTlsRefused,
 				Recipients: self.dsnRecipients(remaining(), SmtpTlsRefusalStatus, 0),

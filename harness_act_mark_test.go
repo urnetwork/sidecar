@@ -317,7 +317,12 @@ func (self *testActWorld) requests() []*StoredApprovalRequest {
 	slices.SortFunc(ids, func(a Id, b Id) int { return a.Cmp(b) })
 	requests := []*StoredApprovalRequest{}
 	for _, id := range ids {
-		request, err := ParseStoredApprovalRequest(self.approval.state(id).Request)
+		state := self.approval.state(id)
+		if state.Request == nil {
+			// its file is made before the request is written in it, and a wait looks in between
+			continue
+		}
+		request, err := ParseStoredApprovalRequest(state.Request)
 		if err != nil {
 			self.t.Fatal(err)
 		}

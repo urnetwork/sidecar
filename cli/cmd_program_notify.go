@@ -1,7 +1,8 @@
 // ur program notify (DESIGN-UI Q-UI-99, T14's "Tell me when it finishes"): the person's act that turns a program's
 // finish notices on for this device, or with --off off, through the daemon's program.notify; --status reads the
 // switch alone. A notice says only which program finished and why (a goal done, or a run stopped or failed); the
-// device that shows it writes the words. The registration also adds the daemon's program.notify and program.finishes.
+// device that shows it writes the words: the app, or ur itself (program_finish_lines.go). The registration also adds the
+// daemon's program.notify and program.finishes.
 
 package cli
 
@@ -62,7 +63,7 @@ func runUrProgramNotify(ctx context.Context, cli *urCli, options docopt.Opts) er
 		}
 	}
 	if reply.Notify {
-		cli.printf("You'll be told when program %s finishes on this device.\n", id)
+		cli.printf("You'll be told when program %s finishes on this device: by the URnetwork app where it runs, else under your next ur command and in ur status.\n", id)
 	} else {
 		cli.printf("You won't be told when program %s finishes on this device.\n", id)
 	}

@@ -16,7 +16,7 @@
 //	         so it is never stale by this device's own writes while the client runs. A directory with no listing of its
 //	         own, whose parent's listing so held shows no such name, is absent, ErrEvsPathAbsent, as of that listing.
 //	         Anything else answers EVS_HOLDER_OFFLINE at once, never waiting: a listing the cache cannot give is the
-//	         holder's to give
+//	         holder's to give. A device that reads the repo no more is refused (evs_read_access.go)
 //	queued   over it lie this device's own waiting changes of the repo and ref for the store it reaches now, by
 //	         evs_queue_read.go's rule (a foreground change's excepted): a name whose path's newest queued change writes
 //	         it is a file row, one it removes is gone, and a waiting write below a name makes that name a directory row.
@@ -124,6 +124,9 @@ func evsListOfflineCached(ctx context.Context, repo *EvsRepo, refId Id, args *Ev
 	}
 	if base == nil {
 		return nil, offline
+	}
+	if err := repo.checkCachedRead(); err != nil {
+		return nil, err
 	}
 	if err := repo.layQueuedRows(args, base.rows); err != nil {
 		return nil, err

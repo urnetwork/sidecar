@@ -295,7 +295,7 @@ func (self *Sidecar) PresenceKeys(provider PresenceProvider) ([]*SidecarPresence
 // member carrying the key's own proof, signed as an act, countersigned by check where the log covers it (a live key
 // this device registered). A first presence key needs no check. The new key is taken off the authenticator again when
 // nothing was signed. Answers the key as ur keys ls lists it, its position 0 until it lands, with the label this
-// release reads of its attestation.
+// release reads of its attestation, once this device's own log holds it live: whoever asked reads the keys next.
 func (self *Sidecar) RegisterPresenceKey(ctx context.Context, provider PresenceProvider, origin SidecarActOrigin, check SidecarPresenceCheck) (*SidecarPresenceKey, error) {
 	return self.registerPresenceKey(ctx, provider, origin, check, presenceReleaseAttestationRoots())
 }
@@ -392,7 +392,11 @@ func (self *Sidecar) registerPresenceKey(
 	if err := proto.Unmarshal(body, parsed); err != nil {
 		return nil, err
 	}
-	if err := VerifyPresenceRegistration(parsed, &bridge.Signed{Body: body, Type: uint32(bridge.SignedType_SIGNED_KEY_REGISTER)}); err != nil {
+	verify := VerifyPresenceRegistration
+	if own.Row.GetCapabilities()&configCapabilityBrowser != 0 {
+		verify = VerifyBrowserPresenceRegistration
+	}
+	if err := verify(parsed, &bridge.Signed{Body: body, Type: uint32(bridge.SignedType_SIGNED_KEY_REGISTER)}); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrSidecarActPresence, err)
 	}
 	pins, err := act.Run(ctx, check)
@@ -411,7 +415,53 @@ func (self *Sidecar) registerPresenceKey(
 	if 0 < len(pins) && pins[0] != nil {
 		key.Position = pins[0].GetVersion()
 	}
+	if err == nil {
+		err = self.awaitPresenceKeys(ctx, pins)
+	}
 	return key, err
+}
+
+// Waits, one follow long at most, until this device's own log holds the change of its keys that api took at pins.
+// ErrSidecarActPending where it doesn't by then: the change stands, and SidecarEventPresenceKeys tells when it is here.
+func (self *Sidecar) awaitPresenceKeys(ctx context.Context, pins []*bridge.AuthPin) error {
+	version := uint64(0)
+	for _, pin := range pins {
+		version = max(version, pin.GetVersion())
+	}
+	client := (*ConfigClient)(nil)
+	if follower := self.ConfigFollower(); follower != nil {
+		client = follower.Client()
+	}
+	if version == 0 || client == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, client.settings.FollowTimeout)
+	defer cancel()
+	if _, err := client.WaitFor(ctx, version); err != nil {
+		return fmt.Errorf("%w: this device's log doesn't hold the key's entry yet: %w", ErrSidecarActPending, err)
+	}
+	return nil
+}
+
+// Tells the screens that show or ask an approval key of each entry that changes one, whichever device signed it.
+func init() {
+	registerSidecarEntryListener(func(sidecar *Sidecar, entry *SidecarAuthorityEntry) {
+		if entry != nil && !entry.PastHold && slices.ContainsFunc(entry.Effects, changesPresenceKeys) {
+			sidecar.emitEvent(SidecarEvent{Kind: SidecarEventPresenceKeys})
+		}
+	})
+}
+
+// Whether effect registers a presence key, or revokes a key: a KeyRevoke names no purpose.
+func changesPresenceKeys(effect *SidecarAuthorityEffect) bool {
+	switch effect.Type {
+	case bridge.SignedType_SIGNED_KEY_REVOKE:
+		return true
+	case bridge.SignedType_SIGNED_KEY_REGISTER:
+		register := &protocol.KeyRegister{}
+		return proto.Unmarshal(effect.Body, register) == nil && register.GetPurpose() == bridge.KeyPurpose_KEY_PURPOSE_PRESENCE
+	}
+	return false
 }
 
 // §16.6's remove row for a presence key of the member's: on the person's confirmation alone, its KeyRevoke, from a
@@ -449,7 +499,7 @@ func (self *Sidecar) revokeMemberKey(ctx context.Context, keyId []byte, provider
 	if err := act.Add(bridge.SignedType_SIGNED_KEY_REVOKE, &protocol.KeyRevoke{KeyId: bytes.Clone(keyId)}); err != nil {
 		return err
 	}
-	_, err = act.Run(ctx, check)
+	pins, err := act.Run(ctx, check)
 	if err != nil && !errors.Is(err, ErrSidecarActPending) {
 		return err
 	}
@@ -457,6 +507,9 @@ func (self *Sidecar) revokeMemberKey(ctx context.Context, keyId []byte, provider
 		if removeErr := provider.Remove(keyId); removeErr != nil {
 			self.log.Warningf("[presence]a revoked key stays on the authenticator: %s", removeErr)
 		}
+	}
+	if err == nil {
+		err = self.awaitPresenceKeys(ctx, pins)
 	}
 	return err
 }

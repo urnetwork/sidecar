@@ -134,8 +134,9 @@ func newTestUrGit(t *testing.T, ctx context.Context) *testUrGit {
 	return self
 }
 
-// A control daemon in the reserved directory hosting running under the label, serving git's modes as ur daemon does.
-func (self *testUrGit) daemon(networkId sidecar.Id, running *sidecar.Sidecar) {
+// A control daemon in the reserved directory hosting running under the label, serving git's modes as ur daemon does, and
+// more's methods.
+func (self *testUrGit) daemon(networkId sidecar.Id, running *sidecar.Sidecar, more ...func(target urDaemonTarget) []*sidecar.DaemonMethod) {
 	self.t.Helper()
 	daemon, err := sidecar.NewDaemon(context.Background(), &sidecar.DaemonSettings{
 		Instance:       "test",
@@ -160,7 +161,12 @@ func (self *testUrGit) daemon(networkId sidecar.Id, running *sidecar.Sidecar) {
 		self.t.Fatal(err)
 	}
 	// whom a clone commits as
-	for _, method := range urJjMethods(&urDaemonNetwork{daemon: daemon}) {
+	target := &urDaemonNetwork{daemon: daemon}
+	methods := urJjMethods(target)
+	for _, further := range more {
+		methods = append(methods, further(target)...)
+	}
+	for _, method := range methods {
 		if err := daemon.RegisterMethod(method); err != nil {
 			self.t.Fatal(err)
 		}
@@ -181,7 +187,8 @@ func (self *testUrGit) run(dir string, args ...string) (string, bool) {
 	self.t.Helper()
 	command := exec.CommandContext(self.ctx, "git", args...)
 	command.Dir = dir
-	command.Env = append(os.Environ(), self.environment...)
+	// a person's own git, whoever started the tests
+	command.Env = append(sidecar.EnvironmentWithoutAgentMarks(os.Environ()), self.environment...)
 	output, err := command.CombinedOutput()
 	return string(output), err == nil
 }
@@ -214,6 +221,7 @@ func TestDaemonServesAGitSessionOverEvs(t *testing.T) {
 	if err := engines.Sync(world.ctx, networkId); err != nil {
 		t.Fatal(err)
 	}
+	awaitTestUrOwnVault(t, world.ctx, world.net, engines, running)
 	gkm, err := urDaemonGkmClient(running)
 	if err != nil {
 		t.Fatal(err)

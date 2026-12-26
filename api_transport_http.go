@@ -13,3 +13,8 @@ import (
 func defaultSidecarApiTransport() http.RoundTripper {
 	return &absoluteUrlTransport{transport: http.DefaultTransport}
 }
+
+// This leg has no connect to hear of a change of the network: its host calls ConnectionReturned.
+func addNetworkChangeListener(listener func()) func() {
+	return func() {}
+}

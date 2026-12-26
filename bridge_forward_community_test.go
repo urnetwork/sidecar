@@ -91,7 +91,7 @@ func newTestForwarderCommunity(t *testing.T, world *testForwarderWorld, api Conf
 		Store:        world.forwardStore,
 		Keys:         world.keys,
 		Sink:         world.sink,
-		NameZones:    []string{"net.ur.example"},
+		NameZones:    world.nameZones,
 		HeapInUse:    world.heapInUse.Load,
 		Emit: func(event SidecarEvent) {
 			switch event.Kind {

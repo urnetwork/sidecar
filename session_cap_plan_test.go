@@ -52,6 +52,8 @@ func TestCommunitySessionCapHeldPrefixAndRetry(t *testing.T) {
 		t.Fatal("a capacity hold changed the outstanding plan")
 	}
 	room++
+	// what a push carries takes its room, as SessionCaps' own count does
+	record.writer.historyCommit = func(byteCount int64) { room = max(0, room-byteCount) }
 	if err := record.Flush(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -60,6 +62,14 @@ func TestCommunitySessionCapHeldPrefixAndRetry(t *testing.T) {
 	}
 	if left, err := record.HeldBodies(logId); err != nil || len(left) != 1 || left[0] != held[1].Seq {
 		t.Fatalf("the rest must wait: %v, %v", left, err)
+	}
+	// and it goes by itself once there is room for it, with no entry after it
+	room = held[1].byteCount() + 1
+	if err := record.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if last := world.streams.pushes[len(world.streams.pushes)-1]; len(world.streams.pushes) != before+2 || len(last.entries) != 0 || len(last.bodies) != 1 {
+		t.Fatal("the rest did not leave with the room it needs")
 	}
 }
 

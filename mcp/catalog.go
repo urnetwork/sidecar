@@ -297,7 +297,7 @@ var mcpCatalogUnbuilt = []string{
 	"connections_list", "service_call",
 	// registered by harness-skill-read-defaults (QD-1869), unreviewed until the review phase prunes the list
 	"skill_read",
-	// registered only once the release's support switch is on, at G-SUP-service (DESIGN-COMPUTE §28.21)
+	// registered only while the release's support switch is on (DESIGN-COMPUTE §28.21)
 	"support_send", "support_list", "support_read",
 }
 

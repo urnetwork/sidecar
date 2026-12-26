@@ -96,7 +96,7 @@ type AttestSettings struct {
 	// The least time between two fetches a lapse asks for: a minute, a reading, so a burst of refused calls costs one
 	// fetch (connect/CODESTYLE.md's retry budget). Non-positive lets each lapse ask one.
 	FetchMinInterval time.Duration
-	// How often the fetcher's own schedule runs once remote work has been asked for: 6 hours, a reading, four a
+	// How often the fetcher's own schedule runs once remote work or support has been asked for: 6 hours, a reading, four a
 	// ticket's day, so a released ticket or a revocation's reaches a running device within hours, well inside the 72
 	// hours §5.4 bounds. Non-positive runs no schedule, leaving fetches to the gate's refreshes.
 	FetchInterval time.Duration
@@ -248,6 +248,12 @@ type AttestSettings struct {
 	CloudReleaseSumsMaxByteCount      int
 	CloudReleaseSignatureMaxByteCount int
 	CloudReleaseManifestMaxByteCount  int
+	// Where a cloud enclave's release is read (cloud_enclave_release.go): ur's releases, each under v<version>, the page
+	// ur update reads them at; the longest one read of its files or of an endorsement may take, a minute, a reading; and
+	// the redirects followed for one file, 3, a reading: the page answers with one, to its object store.
+	CloudReleaseUrl              string
+	CloudReleaseFetchTimeout     time.Duration
+	CloudReleaseRedirectMaxCount int
 
 	// §5.6's beacon nonces (ATTEST-M15-03, attest_beacon.go): drand's quicknet, pinned from its published chain info.
 	// Its BLS12-381 public key on G2, compressed, in hex; its genesis, in unix seconds, round 1's time; its period; and
@@ -357,6 +363,9 @@ func DefaultAttestSettings() *AttestSettings {
 		CloudReleaseSumsMaxByteCount:      1024 * 1024,
 		CloudReleaseSignatureMaxByteCount: 64 * 1024,
 		CloudReleaseManifestMaxByteCount:  1024 * 1024,
+		CloudReleaseUrl:                   "https://github.com/urnetwork/sidecar/releases/download",
+		CloudReleaseFetchTimeout:          time.Minute,
+		CloudReleaseRedirectMaxCount:      3,
 
 		BeaconPublicKey:          "83cf0f2896adee7eb8b5f01fcad3912212c437e0073e911fb90022d3e760183c8c4b450b6a0a6c3ac6a5776a2d1064510d1fec758c921cc22b0e17e63aaf4bcb5ed66304de9cf809bd274ca73bab4af5a6e9c76a4bc09e76eae8991ef5ece45a",
 		BeaconGenesisUnixSeconds: 1692803367,

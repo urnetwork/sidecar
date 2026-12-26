@@ -66,6 +66,9 @@ type ComputeEngineSettings struct {
 	// The TEE broker's (broker_tee_prepare.go, teep-m12b-broker-relay): prepare's instance limits, the TEE call's
 	// header, envelope, frame and answer bounds, and its timeouts. nil: DefaultComputeTeeBrokerSettings.
 	TeeBroker *ComputeTeeBrokerSettings
+	// What asking and answering whether a network's credit can be spent take (sales_settings.go). nil:
+	// DefaultComputeSalesSettings.
+	Sales *ComputeSalesSettings
 }
 
 // The defaults.
@@ -95,6 +98,7 @@ func DefaultComputeEngineSettings() *ComputeEngineSettings {
 		Tunnel:                  DefaultComputeTunnelSettings(),
 		Collateral:              DefaultComputeCollateralSettings(),
 		TeeBroker:               DefaultComputeTeeBrokerSettings(),
+		Sales:                   DefaultComputeSalesSettings(),
 	}
 }
 
@@ -167,6 +171,11 @@ func (self *ComputeEngineSettings) Validate() error {
 	}
 	if self.TeeBroker != nil {
 		if err := self.TeeBroker.Validate(); err != nil {
+			return fmt.Errorf("compute engine: %w", err)
+		}
+	}
+	if self.Sales != nil {
+		if err := self.Sales.Validate(); err != nil {
 			return fmt.Errorf("compute engine: %w", err)
 		}
 	}
