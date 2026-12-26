@@ -1808,7 +1808,10 @@ search out    structuredContent under a declared outputSchema (D-MCP-13):
               snippet (<= 200 B), line, open {tool, arguments}
   groups      key, agent_label, agent_id, device, member, trust, stub, active, last_activity, runs, claims,
               hit_count, top
-  coverage    per repo, as above; counts {confirmed, possible, near, untrusted_withheld, masked, repos, excluded}
+  coverage    per repo, as above; mail for a mailbox or group inbox that was left out; left_out {text, before_ms,
+              unread} for mail searched without an index: the text past a message's start, mail from before that
+              time, mail that couldn't be read; counts {confirmed, possible, near, untrusted_withheld, masked,
+              repos, excluded}
   status      complete, too_broad, next_cursor, tainted, trust, metered_bytes
 open          evs_read(repo, path or hit), mail_read(id or hit), record_query by entry_id, run_id or hit, and a
               directory hit by directory_list or record_query, its prose only under include (16.11); a stub

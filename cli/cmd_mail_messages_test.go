@@ -435,7 +435,7 @@ func TestUrMailSearchNamesMessages(t *testing.T) {
 		asked = append(asked, params)
 	}
 	if len(asked) != 2 || asked[0].Query != "ferry times" || asked[0].Filters == nil || asked[0].Filters.PathPrefix != "m/" || !asked[0].Latest || asked[0].More ||
-		asked[0].Untrusted != "include" || asked[0].Cursor != "" || asked[1].Cursor != "next" {
+		asked[0].Untrusted != "include" || !asked[0].Mail || asked[0].Scope != "" || asked[0].Cursor != "" || asked[1].Cursor != "next" {
 		t.Fatalf("asked %+v", asked)
 	}
 
@@ -444,8 +444,40 @@ func TestUrMailSearchNamesMessages(t *testing.T) {
 		t.Fatalf("exit %d", code)
 	}
 	stdout, stderr := terminal.output()
-	if len(search.calls) != 3 || !strings.Contains(string(search.calls[2].params), `"more":true`) || stdout != "no messages\n" || !strings.Contains(stderr, "not all mail was searched") {
+	if len(search.calls) != 3 || !strings.Contains(string(search.calls[2].params), `"more":true`) || stdout != "no messages in what was searched\n" || !strings.Contains(stderr, "not all mail was searched") {
 		t.Errorf("a search cut short made %d calls and printed %q and %q", len(search.calls), stdout, stderr)
+	}
+
+	// mail without an index, a group that couldn't be read, and all of it searched
+	search.results = []*sidecar.SearchToolResult{{
+		Coverage: []*sidecar.SearchToolCoverage{
+			{RepoId: "mailbox", State: sidecar.SearchExcludedUnbuilt, LeftOut: &sidecar.SearchLeftOut{Text: true, BeforeMillis: 1793923200000}},
+			{RepoId: "group", State: sidecar.SearchExcludedUnbuilt, Mail: true},
+		},
+		Status: sidecar.SearchToolStatus{Complete: true},
+	}}
+	if code := testUrRun(cli, "mail", "search", "ferry times"); code != urExitOk {
+		t.Fatalf("exit %d", code)
+	}
+	stdout, stderr = terminal.output()
+	if stdout != "no messages in what was searched\n" || !strings.Contains(stderr, "the start of each message were searched") ||
+		!strings.Contains(stderr, "mail from before 2026-1") || !strings.Contains(stderr, "some mail could not be read") || strings.Contains(stderr, "ur mail search searches it") {
+		t.Errorf("mail without an index: %q and %q", stdout, stderr)
+	}
+	if code := testUrRun(cli, "mail", "search", "ferry times", "--json"); code != urExitOk {
+		t.Fatalf("exit %d", code)
+	}
+	stdout, _ = terminal.output()
+	reply = &urMailSearchReply{}
+	if err := json.Unmarshal([]byte(stdout), reply); err != nil || reply.LeftOut == nil || !reply.LeftOut.Text || !reply.LeftOut.Unread || reply.LeftOut.BeforeMillis != 1793923200000 {
+		t.Errorf("the reply: %+v, %v", reply, err)
+	}
+	search.results = []*sidecar.SearchToolResult{{Coverage: []*sidecar.SearchToolCoverage{{RepoId: "mailbox", State: "searched"}}, Status: sidecar.SearchToolStatus{Complete: true}}}
+	if code := testUrRun(cli, "mail", "search", "ferry times", "--older"); code != urExitOk {
+		t.Fatalf("exit %d", code)
+	}
+	if stdout, stderr = terminal.output(); stdout != "no messages\n" || stderr != "" {
+		t.Errorf("all of the mail searched: %q and %q", stdout, stderr)
 	}
 }
 

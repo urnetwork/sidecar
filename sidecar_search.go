@@ -172,6 +172,9 @@ type SearchHit struct {
 	// A display field or the locator lost bytes to its cap (the row's cut flags, §11.14's row): a confirmation from
 	// the row may rest on a cut field, so remote search's omission is never raised over it (DESIGN-DETAILS 7.2.6).
 	Cut bool
+	// The message list's entry, where a scan read a message's hit from it, which the tools judge sign-in mail by; nil
+	// elsewhere. It leaves this device in no form.
+	mailEntry *SearchScanDisplay
 }
 
 // §5.4's progress, which each page carries.
@@ -197,8 +200,34 @@ type SearchProgress struct {
 	// Each ref's coverage, and every repo or ref left out with its reason (§16.10's coverage and excluded rows).
 	Coverage []SearchRepoCoverage
 	Excluded []SearchExclusion
+	// What a search of repos without an index left out of them, every repo's together; nil for nothing.
+	LeftOut *SearchLeftOut
 	// The running counts (§16.10's counts).
 	Counts SearchHitCounts
+}
+
+// What a search left out of the mail it was asked to search, so that no app says "no matches" where it didn't look
+// (§16.10's coverage row). nil where it left out nothing.
+type SearchLeftOut struct {
+	// Mail without an index: each message's sender, recipient, subject and the start of its text were searched, and not
+	// the rest.
+	Text bool `json:"text,omitempty"`
+	// Mail received before this time wasn't searched, or not all of it, ms since the epoch: the search stopped at its
+	// bound. 0 where none was left out for its age.
+	BeforeMillis int64 `json:"before_ms,omitempty"`
+	// Some mail couldn't be read.
+	Unread bool `json:"unread,omitempty"`
+}
+
+// What the two left out together. Neither is changed.
+func (self *SearchLeftOut) With(other *SearchLeftOut) *SearchLeftOut {
+	switch {
+	case other == nil:
+		return self
+	case self == nil:
+		return other
+	}
+	return &SearchLeftOut{Text: self.Text || other.Text, BeforeMillis: max(self.BeforeMillis, other.BeforeMillis), Unread: self.Unread || other.Unread}
 }
 
 // A repo's search status: §18.5's SidecarSearchStatus.

@@ -15,7 +15,8 @@
 // character, writing those as \u escapes, which no terminal acts on.
 //
 // Exit codes, as grep's: 0 a hit, 1 none, 2 an error, 3 partial (the wait elapsed, the query too broad, or a coverage
-// gap: a ref whose index is not built, a receipt that did not land, or an index this build cannot read).
+// gap: a ref whose index is not built, a receipt that did not land, an index this build cannot read, or mail that was
+// searched without its index).
 
 package cli
 
@@ -27,6 +28,7 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/urnetwork/sidecar"
@@ -207,11 +209,38 @@ func urSearchPartialReasons(result *sidecar.SearchToolResult) []string {
 	if result.Status.TooBroad {
 		reasons = append(reasons, "the query is too broad")
 	}
+	gap, mail := false, false
+	var leftOut *sidecar.SearchLeftOut
 	for _, coverage := range result.Coverage {
-		if slices.Contains(urSearchGapReasons, coverage.State) {
-			reasons = append(reasons, "a coverage gap")
-			break
+		leftOut = leftOut.With(coverage.LeftOut)
+		if coverage.LeftOut != nil || !slices.Contains(urSearchGapReasons, coverage.State) {
+			continue
 		}
+		gap, mail = gap || !coverage.Mail, mail || coverage.Mail
+	}
+	if gap {
+		reasons = append(reasons, "a coverage gap")
+	}
+	if mail {
+		reasons = append(reasons, "your mail is not in it (ur mail search searches it)")
+	}
+	return append(reasons, urSearchLeftOutReasons(leftOut)...)
+}
+
+// What a search left out of the mail it searched, in words; none for nil.
+func urSearchLeftOutReasons(leftOut *sidecar.SearchLeftOut) []string {
+	reasons := []string{}
+	if leftOut == nil {
+		return reasons
+	}
+	if leftOut.Text {
+		reasons = append(reasons, "without a search index only senders, recipients, subjects and the start of each message were searched")
+	}
+	if leftOut.BeforeMillis != 0 {
+		reasons = append(reasons, "mail from before "+time.UnixMilli(leftOut.BeforeMillis).Local().Format("2006-01-02 15:04")+" was not searched")
+	}
+	if leftOut.Unread {
+		reasons = append(reasons, "some mail could not be read")
 	}
 	return reasons
 }

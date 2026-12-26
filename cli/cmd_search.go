@@ -67,6 +67,8 @@ type urSearchParams struct {
 	sidecar.SearchToolArgs
 	Network  string `json:"network,omitempty"`
 	Progress bool   `json:"progress,omitempty"`
+	// The person's own mail alone, for ur mail search.
+	Mail bool `json:"mail,omitempty"`
 }
 
 // search.status's control params.
