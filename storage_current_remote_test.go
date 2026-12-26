@@ -138,19 +138,22 @@ func (self *storageCurrentRemoteTestHolder) dial(ctx context.Context, kind proto
 		default:
 		}
 	}()
-	self.stateLock.Lock()
-	away, failure := self.away, self.failure
-	self.stateLock.Unlock()
-	switch {
-	case away:
-		return nil, &net.OpError{Op: "dial", Net: "ur", Err: &SocketCodeError{Err: ErrSocketNoListener}}
-	case failure != nil:
-		return nil, failure
-	}
 	dialerEnd, holderEnd := net.Pipe()
-	self.stateLock.Lock()
-	self.conns = append(self.conns, holderEnd)
-	self.stateLock.Unlock()
+	// under one lock, so a holder that goes away ends each stream it took
+	if err := func() error {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		switch {
+		case self.away:
+			return &net.OpError{Op: "dial", Net: "ur", Err: &SocketCodeError{Err: ErrSocketNoListener}}
+		case self.failure != nil:
+			return self.failure
+		}
+		self.conns = append(self.conns, holderEnd)
+		return nil
+	}(); err != nil {
+		return nil, err
+	}
 	go func() {
 		read, err := ReadStoreOpen(holderEnd)
 		if err != nil || read != kind {
@@ -1430,6 +1433,7 @@ func TestStorageCurrentRemoteHolderOfflineInEveryClient(t *testing.T) {
 	}
 
 	// the holder goes away: every client answers EVS_HOLDER_OFFLINE, since the first failure
+	storageCurrentRemoteTestAwaitQuiet(t, device)
 	holder.goAway()
 	storageCurrentRemoteTestCloseIdle(handle)
 	holder.dialCount()
@@ -1468,6 +1472,7 @@ func TestStorageCurrentRemoteHolderOfflineInEveryClient(t *testing.T) {
 
 	// a dial that fails for another reason answers the same error, from that failure on, and each call dials again
 	dispatcher := errors.New("a dispatcher error")
+	storageCurrentRemoteTestAwaitQuiet(t, device)
 	holder.fail(dispatcher)
 	storageCurrentRemoteTestCloseIdle(handle)
 	holder.dialCount()
@@ -1505,6 +1510,7 @@ func TestStorageCurrentRemoteHolderOfflineInEveryClient(t *testing.T) {
 			return err
 		},
 	} {
+		storageCurrentRemoteTestAwaitQuiet(t, device)
 		holder.goAway()
 		storageCurrentRemoteTestCloseIdle(handle)
 		clock.advance(time.Hour)
@@ -1525,6 +1531,7 @@ func TestStorageCurrentRemoteHolderOfflineInEveryClient(t *testing.T) {
 	}
 
 	// the person's retry redials at once
+	storageCurrentRemoteTestAwaitQuiet(t, device)
 	holder.goAway()
 	storageCurrentRemoteTestCloseIdle(handle)
 	clock.advance(time.Hour)
@@ -1561,6 +1568,7 @@ func TestStorageCurrentRemoteDeviceReconnected(t *testing.T) {
 		t.Fatal(err)
 	}
 	storageCurrentRemoteTestAwaitReachable(t, states, true)
+	storageCurrentRemoteTestAwaitQuiet(t, device)
 	holder.dialCount()
 	generation.connectionChanged(true)
 	if dials := holder.dialCount(); dials != 0 {
@@ -1568,6 +1576,7 @@ func TestStorageCurrentRemoteDeviceReconnected(t *testing.T) {
 	}
 
 	for _, holderFirst := range []bool{true, false} {
+		storageCurrentRemoteTestAwaitQuiet(t, device)
 		holder.goAway()
 		storageCurrentRemoteTestCloseIdle(handle)
 		// past the wait of the round before
@@ -1685,6 +1694,7 @@ func TestStorageCurrentRemoteHolderSpeaks(t *testing.T) {
 		}
 	}
 	for _, storeFirst := range []bool{true, false} {
+		storageCurrentRemoteTestAwaitQuiet(t, device)
 		holder.goAway()
 		storageCurrentRemoteTestCloseIdle(handle)
 		// past the window in which the word of the round before keeps the short schedule
@@ -1714,6 +1724,7 @@ func TestStorageCurrentRemoteHolderSpeaks(t *testing.T) {
 			t.Fatalf("a read once the holder is back: %v", err)
 		}
 		// the holder's word had the redials go on the short schedule for this long, also those of the next time it is away
+		storageCurrentRemoteTestAwaitQuiet(t, device)
 		clock.advance(device.storageRemoteInUse().link.settings.HolderWaitWindow)
 	}
 
