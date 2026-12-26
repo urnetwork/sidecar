@@ -23107,7 +23107,7 @@ INTEGRATION.md's [SKO-1](INTEGRATION.md#sko-1), [SKO-4](INTEGRATION.md#sko-4) an
 
 **What the owner decided** (CO-189, 2026-12-23): a person tunes with the credentials they connected, may send the result through the feedback channel, and the owner tunes on their own network in the same way. Own provider keys may pay for it ([owner decision 1136](DESIGN.md#od-1136)), and the tasks live in the open under `bench/` ([owner decision 1137](DESIGN.md#od-1137)). **What the owner wasn't asked by themselves:** Q-TUNE-1 to Q-TUNE-5, taken as recommended under CO-188, and Q-TUNE-6, the lead's. “The lead” is the agent that coordinates the build.
 
-**State (2026-12-24).** The core has the tuning, its 48 tasks, the personal layer, the file and the commands of 55.10, and an app that hosts its own sidecar can run it. No released app has a screen for it. `bench/check` and `sidecarctl tuning check` aren't written, so no claim can be judged yet. No real tuning has been run: every cost, time and rate below is an estimate or a simulation on made-up runs, as each table says.
+**State (2026-12-24).** The core has the tuning, its 48 tasks, the personal layer, the file and the commands of 55.10, and an app that hosts its own sidecar can run it, as ur.io's page can (55.17). No released app has a screen for it. `bench/check` and `sidecarctl tuning check` aren't written, so no claim can be judged yet. No real tuning has been run: every cost, time and rate below is an estimate or a simulation on made-up runs, as each table says.
 
 **Which credentials can pay:**
 
@@ -23339,11 +23339,12 @@ tuned.<model>   model      the exact model measured: its name without the effort
 | `schema`, `canary` | the version, and the line that keeps it out of training data |
 | `covers` | "file work without commands", what the tasks can show |
 | `tasks` | the set's date, its SHA-256, and the number of tasks |
-| `harness` | the `ur` version |
+| `harness` | the version that played the last run, and the earlier ones where the person went on after an update |
 | `model` | the model's name, pin and kind (`plan`, `tee`, `direct`, `key` or `local`), for a person's own key as said below; strong or weak; the hash of the release's settings; the efforts and groups that were tried; how cost was counted (`charged`, `entered`, `weights` or `time`); the revision of each field |
 | `computer` | the system, the processor type, and a size class: `small`, `medium` or `large` |
 | `days` | the dates of the first and the last run, without a time |
 | `cost` | the runs' cost together, in that counting |
+| `unfinished` | only in a file of a tuning that has no result: what it measured before a change ended it, or before an update paused it. Such a file has no `result` and never counts as a verdict |
 | `result` | the verdict and its reason; each effort and group with its runs, solved, cost, time and whether it was kept; both sides on the 36 tasks; the careful tasks solved on both sides; the intervals and the rounds |
 | `runs` | a line for each run: settings, task, round, solved, what the checker said, how it ended, turns, milliseconds, tokens by class, cost. For a person's own key it holds no charged amount |
 
@@ -23355,6 +23356,7 @@ tuned.<model>   model      the exact model measured: its name without the effort
 - **Size:** 82 KB for 288 runs in a scripted tuning, so about 150 KB for 528. More than 1 MB is refused.
 - **The preview** is the file: the result in words, then "Everything that is sent", which opens all of it. What is sent is byte for byte what was shown.
 - **The way out** is the Support conversation, as the person's own message with this file. Every check that message has applies: the secret scan, the network's support setting, the notice, the confirmation. Nothing in tuning sends by itself, and an agent can't send one.
+- **Paid runs aren't thrown away** (decision 1445, the lead's). A tuning whose model, settings or tasks changed can't go on, since its runs and new ones would measure two things. The person sends what it measured as an unfinished file, or starts a new one with its whole cost said. Another version of the program alone changes nothing that a run measures: the model, the release's settings for it, the revision of each field and the tasks are compared, and while all of them are the same the runs count. The person goes on with it themselves, with the cost of what is left, and it never goes on by itself.
 - **Transcripts** aren't kept, so there is none to add. A person who wants to tell us something writes it in the message.
 
 ### 55.8 What URnetwork does with it
@@ -23429,7 +23431,7 @@ On the model's page, under Settings › Models, in every app:
 
 - **The careful tasks stand in every result,** in those words, whatever the verdict.
 - **Each result says what it covers:** "Measured on file work without commands." It stands under *better*, *no better* and *can't tell yet*, and in what is sent. Otherwise *better* would promise more than was measured.
-- **It runs in the app itself,** on a computer or a phone, or in `ur` in a terminal ([owner decision 1207](DESIGN.md#od-1207), the lead's, and [owner decision 1226](DESIGN.md#od-1226)). On a phone it runs only while the person is in the app: it pauses as they leave. As they return it goes on by itself, but it waits for Go on where a run that was cut off may already have been paid ([owner decision 1282](DESIGN.md#od-1282)). ur.io shows the settings in use, takes them back, and runs none itself: "Tuning runs in the URnetwork app on a computer or phone, and in ur." It and every app can show and run a tuning on another computer of the person (55.16; not built to the end yet).
+- **It runs in the app itself,** on a computer or a phone, or in `ur` in a terminal ([owner decision 1207](DESIGN.md#od-1207), the lead's, and [owner decision 1226](DESIGN.md#od-1226)). On a phone it runs only while the person is in the app: it pauses as they leave. As they return it goes on by itself, but it waits for Go on where a run that was cut off may already have been paid ([owner decision 1282](DESIGN.md#od-1282)). ur.io's page runs one too, while it is open (decision 1430; 55.17). It and every app can show and run a tuning on another computer of the person (55.16; not built to the end yet).
 - **On a computer it keeps going** with the window closed, for as long as the app or `ur` runs. Quit pauses it: "Paused when the app closed", and **Go on** takes it up without paying again for what is finished. A computer that sleeps pauses it.
 - **One tuning at a time** on a device.
 
@@ -23532,6 +23534,18 @@ ur tune forget <id>                     removes a tuning and its ledger from thi
 - **Never twice.** A start names its tuning, so one whose answer was lost starts no second one.
 - **Use these settings** writes the row on the device where the person pressed it, and so does **Go back**. The row then holds on all their devices, as in 55.6.
 - **An older computer** can't do this. The page says that it needs an update.
+
+### 55.17 In ur.io's page
+
+*Decision 1430: what one app can do, every app can, unless its platform says no. Written on 2026-12-26, not built into a release yet.* A person who has only ur.io tunes there with the credentials they connected, sends the result if they want to, and removes a tuning.
+
+- **All 48 tasks run in a browser.** A run needs only the Harness's six file tools (55.3). Its folder is in the page Worker's memory, and no shell and no file of the person is near it.
+- **Two programs.** The page's Worker has the person's sidecar: it says what a model is, plays each run in its Harness with the person's credentials, and keeps the tunings' files, sealed, in its store. The tasks, the search, the verdicts, the limit and the file that is sent are in a program of their own, `sidecar-tuning.wasm`, since few people tune. It runs in a Worker of its own, loaded for the first question that needs it, checked by its SHA-256 as the page's other programs are, and it ends a minute after its last work.
+- **What the second program can't do.** It gets no key, has no network, and reaches no file in the person's store but the tunings' own, by name. What a provider said in an error stays in the page's Worker. Only an id crosses.
+- **The limit holds between the two** (55.5). A call is made only once the second program has admitted it, which it does after the call's most is reserved in the page's store. If either ends in between, the reservation counts as spent.
+- **While the page is open.** A tab behind others goes on. Closing or reloading the page pauses the tuning, and the person goes on with it: "It runs while this page is open. If you close it, the tuning pauses and nothing paid is lost." That stands under the cost before Start.
+- **A new ur.io release** keeps what was measured (55.7; decision 1445). A page that is older than the site can't load the second program and asks to be reloaded.
+- **It serves no other device.** A page takes no link, so a tuning in it is seen and stopped only there.
 
 ## 56. A person's own provider keys
 
