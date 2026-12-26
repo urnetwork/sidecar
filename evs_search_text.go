@@ -7,6 +7,8 @@
 //	kept     a version's whole content, checked as its read released it, by the ref, the path and the version the read
 //	         verified, so it speaks for that version alone; of a general repo that is no inbox and under no prefix
 //	         rules, and on a client that a search host runs on (searchNames), never in the iOS extension
+//	rg       a search of a ref's files takes a text that one read before at the same head from here, and does not ask
+//	         the store for it again (rg_evs.go's heldText)
 //	erasure  a deletion of what this device's search holds of a repo takes its texts too (memberSearchHost), and one a
 //	         read brings in while that runs is not kept
 //	idle     EvsSettings.SearchTextKeepTimeout after its last use a text goes
@@ -150,17 +152,31 @@ func (self *evsSearchTexts) sweepAfterWithLock(after time.Duration, keep time.Du
 	})
 }
 
+// Whether this device's searches hold the texts its reads show of the repo's files (the file header's kept row).
+func (self *EvsRepo) keepsSearchText() bool {
+	if !self.client.searchNames.Load() {
+		return false
+	}
+	row, err := self.repoRow()
+	return err == nil && row.GetKind() == protocol.RepoKind_REPO_KIND_GENERAL && !AclRepoIsInbox(row) && len(row.GetPrefixRules()) == 0
+}
+
+// The text of path's version as a read of this device showed it, which the caller does not change; false where none is
+// held.
+func (self *EvsRepo) searchTextHeld(refId Id, path string, version uint64) ([]byte, bool) {
+	if !self.keepsSearchText() {
+		return nil, false
+	}
+	return self.client.searchTexts.get(evsSearchTextKey{repoId: self.repoId, refId: refId, path: path, version: version})
+}
+
 // What keeps the version a read of the repo's path shows, for evsReadResult.searchText; nil where no search of this
 // device confirms against it.
 func (self *EvsRepo) searchTextKeeper(refId Id, path string) func(version uint64, content *Blob) {
+	if !self.keepsSearchText() {
+		return nil
+	}
 	client := self.client
-	if !client.searchNames.Load() {
-		return nil
-	}
-	row, err := self.repoRow()
-	if err != nil || row.GetKind() != protocol.RepoKind_REPO_KIND_GENERAL || AclRepoIsInbox(row) || len(row.GetPrefixRules()) != 0 {
-		return nil
-	}
 	begun := client.searchTexts.begin()
 	return func(version uint64, content *Blob) {
 		if version == 0 || client.settings.SearchTextMaxByteCount < int64(content.Size()) {

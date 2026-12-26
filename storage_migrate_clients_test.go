@@ -216,3 +216,27 @@ func TestStorageMigrationClientReadsFormat2ByItself(t *testing.T) {
 		}
 	}
 }
+
+// A store move reads the selected store's log, which this device's own follower does not follow. A key made at an entry the
+// move has yet to read there waits for that log and not for the running network's, where the entry may never come.
+func TestAStoreMovesKeyClientAsksTheLogOfItsStore(t *testing.T) {
+	device, _, _ := newActTestSidecar(t)
+	identity := device.currentIdentity()
+	device.networkId = &identity.NetworkId
+	device.instance, _ = newIdentityTestSecrets(t, identity.NetworkId)
+	asked := []uint64{}
+	group, err := device.storageMigrationGroupClient(
+		StorageEndpoint{Url: "https://gkm.example", Transport: &evsTestTransport{handler: http.NotFoundHandler()}, PeerAuthenticated: true},
+		storageMigrationDriver{ctx: t.Context(), sidecar: device, expected: identity},
+		bridge.GenesisChain(newTestConfigNetOf(t, "a move's own log").signedGenesis), testConfigId("config repo"), [32]byte{1},
+		func(_ context.Context, n uint64) error {
+			asked = append(asked, n)
+			return nil
+		}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := group.args.AwaitPin(t.Context(), 22); err != nil || len(asked) != 1 || asked[0] != 22 {
+		t.Fatalf("a key made at entry 22 asked the selected store's log for %v: %v", asked, err)
+	}
+}
