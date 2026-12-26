@@ -167,8 +167,10 @@ type SupportWakeView struct {
 // When the gates are open, a control wake has no read-only operation to run.
 const SupportWakeReadUnsupported SupportStateReason = "wake_read_unsupported"
 
-// The reply to an unconfirmed daemon wake. Reads readiness without fetching a token or scheduling the outbound pass.
+// The reply to an unconfirmed daemon wake, which an app's page asks as it opens. Reads readiness without fetching a
+// token or scheduling the outbound pass.
 func (self *SupportClient) PassiveWakeView() *SupportWakeView {
+	self.wantPolicy()
 	state, err := self.State()
 	if err != nil {
 		return &SupportWakeView{Message: err.Error()}

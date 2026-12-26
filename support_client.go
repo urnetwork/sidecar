@@ -364,6 +364,14 @@ func (self *SupportClient) currentSources() supportClientSources {
 	return self.sources
 }
 
+// Somebody turned to support, so newer policies are fetched from now on: the line in them opens support and names who
+// reads it. The loop and the state watch never ask, so a device nobody turns to support on fetches nothing for it.
+func (self *SupportClient) wantPolicy() {
+	if want := self.currentSources().WantPolicy; want != nil && self.settings.ServiceEnabled {
+		want()
+	}
+}
+
 // Wakes the run loop.
 func (self *SupportClient) poke() {
 	select {
@@ -473,6 +481,7 @@ func (self *SupportClient) Send(ctx context.Context, args *SupportSendArgs) (*Su
 	if !self.settings.ServiceEnabled {
 		return nil, ErrSupportUnavailable
 	}
+	self.wantPolicy()
 	owner, err := self.captureSupportWriteOwner(ctx)
 	if err != nil {
 		return nil, err
@@ -1277,6 +1286,7 @@ func (self *SupportClient) Wake(ctx context.Context) error {
 	if !self.settings.ServiceEnabled {
 		return ErrSupportUnavailable
 	}
+	self.wantPolicy()
 	// a pass begun before this read may have read before the event the wake announces, so the pass after it counts
 	testHookBarrier("support_client.wake.before", "")
 	target := self.passes.Value().begun + 1

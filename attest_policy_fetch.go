@@ -272,9 +272,9 @@ func (self *ComputePolicyFetcher) fetchPolicies(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// The fetcher's own schedule, once remote work has been asked for: a pass at once, then one each FetchInterval, until
-// ctx ends. A device that never asks for remote work fetches nothing. Non-positive FetchInterval runs no schedule,
-// leaving fetches to the gate's refreshes.
+// The fetcher's own schedule, once remote work or support has been asked for: a pass at once, then one each
+// FetchInterval, until ctx ends. A device that never asks for either fetches nothing. Non-positive FetchInterval runs
+// no schedule, leaving fetches to the gate's refreshes.
 func (self *ComputePolicyFetcher) run(ctx context.Context, clock Clock) {
 	if self.settings.FetchInterval <= 0 {
 		return

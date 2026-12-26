@@ -185,6 +185,8 @@ type SupportSources struct {
 	Tokens      SupportTokenSource
 	Network     SupportNetworkSource
 	Secrets     SupportSecretSource
+	// Has newer policies fetched from now on. Nil asks nothing.
+	WantPolicy func()
 }
 
 // The host named by the verified policy, empty while the policy names none.

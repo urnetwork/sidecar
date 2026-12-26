@@ -44,6 +44,12 @@ func newSidecarSupportClient(sidecar *Sidecar) (*SupportClient, error) {
 			Network:     &computeNetworkSupportSource{sidecar: sidecar},
 			// the feedback audience's token from this Sidecar's exchange, for the line's host (SUP-M13-08)
 			Tokens: newSidecarSupportTokenSource(sidecar, policy),
+			// a device that uses no remote compute learns the line from the first turn to support on
+			WantPolicy: func() {
+				if gate, err := sidecar.ComputePolicyGate(); err == nil {
+					gate.want()
+				}
+			},
 		},
 	})
 	if err != nil {
