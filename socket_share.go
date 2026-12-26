@@ -458,6 +458,7 @@ type sharePartProgress struct {
 	size      int64
 }
 
+// Counts p, and tells of what the part has now. See io.Writer.
 func (self *sharePartProgress) Write(p []byte) (int, error) {
 	self.byteCount += int64(len(p))
 	self.part.progress(self.part.offset+self.byteCount, self.size)
