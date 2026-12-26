@@ -82,8 +82,14 @@ func TestSidecarSupportStartsThePolicysSchedule(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := client.State(); err != nil {
-		t.Fatal(err)
+	// this device has read no head of its network, before which State answers an error alone
+	// (TestSupportStateRequiresAReadableInstalledNetworkPolicy): the network's settings are given here, so that State
+	// reads on to the policy's line. Every other source is the Sidecar's own
+	sources := *client.currentSources().SupportSources
+	sources.Network = testSupportStateNetwork(func() (*SupportNetworkSettings, error) { return defaultSupportNetworkSettings(), nil })
+	client.SetSources(&sources)
+	if state, err := client.State(); err != nil || state.Reason != SupportStateNoHost {
+		t.Fatalf("with no policy: %+v, %v", state, err)
 	}
 	select {
 	case <-gate.Wanted():
