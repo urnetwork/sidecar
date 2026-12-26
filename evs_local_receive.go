@@ -33,6 +33,10 @@
 //	               EvsSettings.QueueRetryInterval meanwhile, an owned ref's queue alike, and a tip another device moved
 //	               meanwhile answers 412 TIP, settle moving the commits to a conflict branch. Their count is the write
 //	               queue's status's git updates (evs_queue.go)
+//	removed        a device that knows it is out of the network can deliver nothing it queues, so no row above takes a push
+//	               there, and one that its own removal cut off as it was sent is refused, in the words of the device's next
+//	               push: `this computer is no longer one of the network's devices` (§11.11's queue row). The store that the
+//	               device holds itself takes pushes as ever
 //	restart        stale git lock files removed; journals read; RECEIVED settled (shared deleted; owned moved when its
 //	               local ref is still old, then LOCAL); settle where applied_tip is not the tip; resolve for each SENT
 //	               (evs_local_journal.go); a conflict branch with no journal queued; then listeners open
@@ -678,7 +682,8 @@ const evsGitStorageFullRefusal = "storage full: the device that holds the store 
 
 // A publish's error as git hears it (DESIGN-DETAILS 8.2.8's answers): non-fast-forward only when the tip moved and no
 // attempt is in the history; an unknown outcome pending, the update kept SENT; storage full where the store's device has
-// no room; busy for evs's waits; too slow at the publish bound; the code otherwise, the update deleted.
+// no room; busy for evs's waits; too slow at the publish bound; that the device is out of the network, where it learned so
+// before anything was sent; the code otherwise, the update deleted.
 func (self *EvsGitReceiver) answerRefusal(ctx context.Context, refId Id, update *EvsJournalUpdate, command *evsGitReceiveCommand, err error, sent bool, publishCtx context.Context) string {
 	ng := func(reason string) string {
 		return "ng " + command.gitRef + " " + reason
@@ -696,6 +701,10 @@ func (self *EvsGitReceiver) answerRefusal(ctx context.Context, refId Id, update 
 	evsError, isEvs := EvsErrorOf(err)
 	var ruleErr *EvsPrefixRuleError
 	switch {
+	case !sent && self.client.checkPushNotOut() != nil:
+		// whatever ended it, no later try of this device's lands either
+		drop()
+		return ng(evsGitOutRefusal)
 	case errors.As(err, &ruleErr):
 		// the prefix check refused before any request for this attempt: nothing planned, sealed or sent
 		drop()
@@ -856,10 +865,22 @@ func (self *EvsGitReceiver) journalPrefix(ctx context.Context, refId Id, attempt
 	})
 }
 
+// Refuses a push that this device could only keep for a store it knows it is out of (the file header's removed row). The
+// store it holds itself is at hand whatever became of the device in the network.
+func (self *EvsClient) checkPushNotOut() error {
+	if _, own := self.ownHolderOf(self.http.currentEndpoint()); own {
+		return nil
+	}
+	return self.checkNotOut()
+}
+
 // An owned ref's receive (see the file header): accepted at once, its push queued.
 func (self *EvsGitReceiver) receiveOwned(ctx context.Context, refId Id, refName []byte, command *evsGitReceiveCommand) string {
 	ng := func(reason string) string {
 		return "ng " + command.gitRef + " " + reason
+	}
+	if self.client.checkPushNotOut() != nil {
+		return ng(evsGitOutRefusal)
 	}
 	ctx, _ = self.client.http.withQueueEndpoint(ctx)
 	source, err := self.client.gitJournalSource(ctx)
@@ -935,6 +956,8 @@ func (self *EvsGitReceiver) receiveOwned(ctx context.Context, refId Id, refName 
 // row): accepted as an owned ref's is, its RECEIVED update LOCAL once git update-ref new old moved the local ref, `ok`,
 // and the queue publishes it once the holder answers, trying again every QueueRetryInterval meanwhile; a tip another
 // device moved meanwhile answers 412 TIP and settle moves the commits to a conflict branch (the write queue's settle).
+// A holder that went silent while the push went up can be this device's own removal, learned by the time the push fails:
+// it is refused then.
 func (self *EvsGitReceiver) receiveAway(ctx context.Context, refId Id, update *EvsJournalUpdate, command *evsGitReceiveCommand) string {
 	ng := func(reason string) string {
 		return "ng " + command.gitRef + " " + reason
@@ -952,6 +975,11 @@ func (self *EvsGitReceiver) receiveAway(ctx context.Context, refId Id, update *E
 		}
 		if held.Queue == nil || update.Queue == nil || *held.Queue != *update.Queue {
 			return ErrEvsJournalInvalid
+		}
+		if self.client.checkPushNotOut() != nil {
+			journal.deleteUpdate(update.Seq)
+			answer = ng(evsGitOutRefusal)
+			return self.engine.state.writeJournal(refId, journal)
 		}
 		if err := self.moveGit(ctx, command.gitRef, command.new, command.old, held); err != nil {
 			journal.deleteUpdate(update.Seq)

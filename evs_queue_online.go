@@ -181,7 +181,8 @@ func evsQueueOvertaken(err error) bool {
 	return evsWriteOvertaken(err) || evsReadOvertaken(err)
 }
 
-// Ends a definitive refusal or gives a recoverable change and its existing sequence to delivery.
+// Ends a definitive refusal or gives a recoverable change and its existing sequence to delivery. On a device that knows
+// it is out of the network a change of which nothing was sent ends too: only an answer that was lost is kept.
 func (self *evsQueue) finishOnlineFailure(record *evsQueueRecord, failure error) (*EvsQueued, error) {
 	if errors.Is(failure, errEvsQueueKilled) {
 		return nil, failure
@@ -205,6 +206,13 @@ func (self *evsQueue) finishOnlineFailure(record *evsQueueRecord, failure error)
 	}
 	wait := away || silent || unapplied || overtaken || evsQueueStoreCutover(failure) || errors.Is(failure, errEvsQueueFirst) ||
 		errors.Is(failure, errEvsQueueStoreChanged)
+	var unsent *evsUnsentPushError
+	if err := self.client.checkNotOut(); err != nil && wait && (pushId == nil || errors.As(failure, &unsent)) {
+		// a holder that is away can be this device's own removal, learned as it sent: it delivers nothing it keeps, so the
+		// caller hears what its next write does, and not that the change waits
+		record.State, record.Code = EvsQueueRefused, EvsQueueCodeInvalid
+		return nil, errors.Join(err, self.end(record))
+	}
 	definitive := refused && pushId != nil && !refusal.OutcomeUnknown && !refusal.RefusesNothing() &&
 		refusal.Code != protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED &&
 		(refusal.PushId == nil || *refusal.PushId == *pushId)
