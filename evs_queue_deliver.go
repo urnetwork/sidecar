@@ -296,7 +296,7 @@ func (self *evsQueue) deliverClears(ctx context.Context, repo *EvsRepo, record *
 			if write.Path == removal.Path && stands == protocol.EvsEntryKind_EVS_ENTRY_KIND_UNSPECIFIED {
 				// as after a queued removal that landed
 				absent := uint64(0)
-				write.IfVersion, write.IfBaseVersion, write.After = &absent, nil, nil
+				write.IfVersion, write.IfBaseVersion, write.After, write.IfPushId = &absent, nil, nil, nil
 			}
 		}
 		record.Clears = record.Clears[1:]
@@ -356,7 +356,7 @@ func (self *evsQueue) holdToBase(record *evsQueueRecord, write *evsQueueWrite, p
 		pathWrite.IfVersion = &version
 	case write.IfBaseVersion != nil:
 		version := *write.IfBaseVersion
-		pathWrite.IfBaseVersion = &version
+		pathWrite.IfBaseVersion, pathWrite.IfPushId = &version, write.IfPushId
 	}
 	return true, nil
 }

@@ -192,6 +192,7 @@ func (self *fileEvsTarget) read(ctx context.Context, name string) (*fileEditorVe
 		sum := sha256.Sum256(out.buffer.Bytes())
 		link.Sha256 = sum[:]
 		held.token, held.data, held.size = fileVersionToken(link), out.buffer.Bytes(), info.Size
+		held.pushId = info.PushId
 		held.changedSeconds, held.writer = info.Time.Unix(), self.sidecar.fileWriter(ctx, info.SignerSidecarId, info.Provenance)
 		if self.git {
 			held.viewOnly = "Read only"
@@ -204,8 +205,25 @@ func (self *fileEvsTarget) read(ctx context.Context, name string) (*fileEditorVe
 	return nil, errHarnessDesignNotAllowed
 }
 
-// A copy is create-only. A save uses the caller's exact version without
-// the Community queue substituting a later, unrelated write.
+// A copy is create-only. A save is held to the caller's exact version, by
+// the push that made it: after an import the store may hold another
+// device's version of the same number.
+func (self *fileEvsTarget) write(base *fileEditorVersion, relative string, content []byte) (*EvsPathWrite, error) {
+	write := &EvsPathWrite{Path: relative, Content: bytes.NewReader(content)}
+	if base.token == "" {
+		write.IfVersion = new(uint64)
+		return write, nil
+	}
+	if base.link == nil || base.link.Version == 0 || base.link.Path != relative || !bytes.Equal(base.link.RepoId, self.repoId[:]) || fileVersionToken(base.link) != base.token {
+		return nil, ErrFileVersionChanged
+	}
+	version := base.link.Version
+	write.IfBaseVersion, write.IfPushId = &version, evsNamedPush(base.pushId)
+	return write, nil
+}
+
+// The write goes without the Community queue substituting a later,
+// unrelated one.
 func (self *fileEvsTarget) save(ctx context.Context, base *fileEditorVersion, content []byte) (*fileEditorVersion, error) {
 	repo, relative, err := self.authorize(ctx, base.path, true)
 	if err != nil {
@@ -214,15 +232,9 @@ func (self *fileEvsTarget) save(ctx context.Context, base *fileEditorVersion, co
 	if len(content) > self.settings.EditByteCount || fileEditorDecode(content, self.settings).reason != "" {
 		return nil, ErrFileEditorReadOnly
 	}
-	write := &EvsPathWrite{Path: relative, Content: bytes.NewReader(content)}
-	if base.token == "" {
-		write.IfVersion = new(uint64)
-	} else {
-		if base.link == nil || base.link.Version == 0 || base.link.Path != relative || !bytes.Equal(base.link.RepoId, self.repoId[:]) || fileVersionToken(base.link) != base.token {
-			return nil, ErrFileVersionChanged
-		}
-		version := base.link.Version
-		write.IfBaseVersion = &version
+	write, err := self.write(base, relative, content)
+	if err != nil {
+		return nil, err
 	}
 	result, err := repo.WritePaths(withEvsWriteKept(ctx), &EvsWritePathsArgs{RefName: self.refName(), Writes: []*EvsPathWrite{write}, saves: true})
 	if err != nil {

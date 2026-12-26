@@ -29,7 +29,9 @@
 //	           sidecar's version, member for another's
 //	writes     a push sealing the run's tainted bit as the call reads it and the agent's id, its registered name the
 //	           commit's label; a file-mode ref by path CAS on base_version, a git-mode ref through the local tier's
-//	           WriteAtTip, which the phone and browser legs answer EVS_GIT_REF
+//	           WriteAtTip, which the phone and browser legs answer EVS_GIT_REF. A call that names base_push_id beside it
+//	           is held to that push's version alone: after an import the store may hold another device's version of the
+//	           same number
 //	outward    a write or delete of an agent-config file (SidecarIngestSettings.AgentConfigPaths) in a shared repo is
 //	           O: the tool's before-hook builds the action through NewCanonicalAction and HarnessRun.Authorize waits
 //	           on approval_pending until a person decides, the evs effect pushing once the gate reserves its use
@@ -75,7 +77,8 @@ const (
 	harnessEvsDeleteDescription  = "Removes a file of a repo on the version it was read at, as one signed push; a shared repo's agent-config file is an outward action that waits for approval."
 )
 
-// The tools' argument schemas, MCP's arguments but network, which the Harness's own network fixes.
+// The tools' argument schemas, MCP's arguments but network, which the Harness's own network fixes, and with base_push_id,
+// which MCP's do not take yet.
 var (
 	harnessEvsReposSchema = []byte(`{"type":"object","properties":{},"additionalProperties":false}`)
 	harnessEvsListSchema  = []byte(`{"type":"object","properties":{` +
@@ -98,6 +101,7 @@ var (
 		`"path":{"type":"string","description":"The path: names joined by /."},` +
 		`"content":{"type":"string","description":"The file's new content."},` +
 		`"base_version":{"type":"integer","minimum":0,"description":"The path's version the content was made on, 0 for a path that does not stand."},` +
+		`"base_push_id":{"type":"string","description":"The push_id read with base_version, which tells that version from another device's of the same number."},` +
 		`"base_queue_id":{"type":"string","description":"In place of a version, with base_version 0: the queue_id of the queued change the content was made on."},` +
 		`"message":{"type":"string","description":"A git-mode ref's commit message."},` +
 		`"versioning":{"type":"string","enum":["on","off"],"description":"Omitted, the path's own."}},` +
@@ -106,6 +110,7 @@ var (
 		`"repo":{"type":"string","description":"The repo's id."},` +
 		`"path":{"type":"string","description":"The path: names joined by /."},` +
 		`"base_version":{"type":"integer","minimum":0,"description":"The path's version the removal was made on."},` +
+		`"base_push_id":{"type":"string","description":"The push_id read with base_version, which tells that version from another device's of the same number."},` +
 		`"base_queue_id":{"type":"string","description":"In place of a version, with base_version 0: the queue_id of the queued change the removal was made on."}},` +
 		`"required":["repo","path","base_version"],"additionalProperties":false}`)
 )
@@ -152,6 +157,7 @@ var (
 	errHarnessEvsPrefixRule  = errors.New("EVS_PREFIX_RULE: the repo's prefix rules hold this path")
 	errHarnessEvsVersionArg  = errors.New("versioning is on or off, or omitted for the path's own")
 	errHarnessEvsQueueBase   = errors.New("base_queue_id is a queued change's queue_id, with base_version 0")
+	errHarnessEvsPushBase    = errors.New("base_push_id is the push_id that evs_read or evs_history gave with base_version")
 	errHarnessEvsQueuedBase  = errors.New("an agent-config file's write is outward and is made on a version its store holds, never on a queued change: write it again once the queued change has landed")
 )
 
@@ -473,6 +479,7 @@ type harnessEvsReadOut struct {
 	Path            string `json:"path"`
 	Version         uint64 `json:"version"`
 	CommitVersion   uint64 `json:"commit_version"`
+	PushId          string `json:"push_id,omitempty"`
 	SignerId        string `json:"signer_id"`
 	TimeMillis      int64  `json:"time_millis"`
 	Size            uint64 `json:"size"`
@@ -493,6 +500,8 @@ type harnessEvsWriteIn struct {
 	Path        string `json:"path"`
 	Content     string `json:"content"`
 	BaseVersion uint64 `json:"base_version"`
+	// the push that made base_version, as evs_read or evs_history gave it: omitted, the number alone holds the write
+	BasePushId  string `json:"base_push_id,omitempty"`
 	BaseQueueId string `json:"base_queue_id,omitempty"`
 	Message     string `json:"message,omitempty"`
 	Versioning  string `json:"versioning,omitempty"`
@@ -503,6 +512,8 @@ type harnessEvsDeleteIn struct {
 	Repo        string `json:"repo"`
 	Path        string `json:"path"`
 	BaseVersion uint64 `json:"base_version"`
+	// As evs_write's.
+	BasePushId  string `json:"base_push_id,omitempty"`
 	BaseQueueId string `json:"base_queue_id,omitempty"`
 }
 
@@ -533,6 +544,18 @@ func harnessEvsQueueBase(text string, base uint64) (*Id, error) {
 		return nil, errHarnessEvsQueueBase
 	}
 	return &queueId, nil
+}
+
+// The push a write names as the maker of its base version, nil for none: a push_id beside a base_version that stands.
+func harnessEvsPushBase(text string, base uint64) (*Id, error) {
+	if text == "" {
+		return nil, nil
+	}
+	pushId, err := ParseId(text)
+	if err != nil || pushId == (Id{}) || base == 0 {
+		return nil, errHarnessEvsPushBase
+	}
+	return &pushId, nil
 }
 
 // A repo whose newest versions read with this device's queued changes over them.
@@ -940,6 +963,9 @@ func harnessEvsReadCall(ctx context.Context, tool *harnessDesignTool, call *Harn
 		Versioning:    harnessEvsVersioningName(info.Versioning),
 		State:         "kept",
 	}
+	if info.PushId != (Id{}) {
+		out.PushId = info.PushId.String()
+	}
 	if drop := info.Drop; drop != nil {
 		out.State = EvsVersionStateDropPending
 		out.DropId, out.DropSignerId = drop.DropId.String(), drop.SignerSidecarId.String()
@@ -993,9 +1019,11 @@ func harnessEvsReadCall(ctx context.Context, tool *harnessDesignTool, call *Harn
 // One evs_write or evs_delete as planned before anything is written: what it reaches, judged by the guard and §8, and
 // whether it is the outward case.
 type harnessEvsWritePlan struct {
-	repoId     Id
-	path       string
-	base       uint64
+	repoId Id
+	path   string
+	base   uint64
+	// the push that made base, nil where the call named none (EvsPathWrite.IfPushId)
+	basePushId *Id
 	baseQueued *Id
 	content    []byte
 	remove     bool
@@ -1016,6 +1044,7 @@ func harnessEvsWritePlanOf(ctx context.Context, tool *harnessDesignTool, network
 			return nil, err
 		}
 		in.Repo, in.Path, in.BaseVersion, in.BaseQueueId = deleteIn.Repo, deleteIn.Path, deleteIn.BaseVersion, deleteIn.BaseQueueId
+		in.BasePushId = deleteIn.BasePushId
 	} else if err := harnessDesignArgs(args, in); err != nil {
 		return nil, err
 	}
@@ -1025,6 +1054,10 @@ func harnessEvsWritePlanOf(ctx context.Context, tool *harnessDesignTool, network
 		return nil, errHarnessEvsVersionArg
 	}
 	baseQueued, err := harnessEvsQueueBase(in.BaseQueueId, in.BaseVersion)
+	if err != nil {
+		return nil, err
+	}
+	basePushId, err := harnessEvsPushBase(in.BasePushId, in.BaseVersion)
 	if err != nil {
 		return nil, err
 	}
@@ -1049,7 +1082,7 @@ func harnessEvsWritePlanOf(ctx context.Context, tool *harnessDesignTool, network
 	if in.Versioning == EvsVersioningOff && (!network.EvsFormat2Admitted() || network.EvsRepoLocked(repoId)) {
 		return nil, errHarnessEvsVersioning
 	}
-	plan := &harnessEvsWritePlan{repoId: repoId, path: path, base: in.BaseVersion, baseQueued: baseQueued, remove: remove, message: in.Message,
+	plan := &harnessEvsWritePlan{repoId: repoId, path: path, base: in.BaseVersion, basePushId: basePushId, baseQueued: baseQueued, remove: remove, message: in.Message,
 		versioning: in.Versioning}
 	if !remove {
 		plan.content = []byte(in.Content)
@@ -1088,33 +1121,34 @@ func harnessEvsWriteTier(tool *harnessDesignTool, call *HarnessCall, args []byte
 }
 
 // A parked approval names a specific version. Recheck read access and the live
-// version before presenting the effect again. The write still compares that
-// version at commit, so a second intervening change cannot slip through.
-func harnessEvsParkedBase(ctx context.Context, tool *harnessDesignTool, network harnessDesignNetwork, plan *harnessEvsWritePlan) (uint64, error) {
+// version, and the push that made it, before presenting the effect again. The
+// write still compares that version at commit, so a second intervening change
+// cannot slip through.
+func harnessEvsParkedBase(ctx context.Context, tool *harnessDesignTool, network harnessDesignNetwork, plan *harnessEvsWritePlan) (uint64, *Id, error) {
 	if err := harnessGuard([]harnessGuardTarget{harnessEvsTarget(ctx, network, plan.repoId, harnessRepoRead, plan.path)}); err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	if err := harnessDesignAllow(network, tool.now(), harnessDesignRepoAccess(plan.repoId, protocol.AclAction_ACL_ACTION_READ)); err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	repo, err := harnessEvsRepoOf(network, plan.repoId)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	history, err := repo.History(ctx, &EvsReadArgs{Path: plan.path, Fresh: true, NewestLife: true})
 	if errors.Is(err, ErrEvsPathAbsent) {
-		return 0, nil
+		return 0, nil, nil
 	}
 	if err != nil {
-		return 0, harnessEvsError(err)
+		return 0, nil, harnessEvsError(err)
 	}
 	if history == nil || len(history.Versions) == 0 || history.Versions[0] == nil || history.Versions[0].Ignored {
-		return 0, errHarnessEvsConflict
+		return 0, nil, errHarnessEvsConflict
 	}
 	if history.Versions[0].Removed {
-		return 0, nil
+		return 0, nil, nil
 	}
-	return history.Versions[0].Version, nil
+	return history.Versions[0].Version, evsNamedPush(history.Versions[0].PushId), nil
 }
 
 // The agent-config write's action, bound to the run and agent by HarnessRun.Authorize, and the evs effect, sealing the
@@ -1130,13 +1164,17 @@ func harnessEvsWriteOutward(ctx context.Context, tool *harnessDesignTool, call *
 	}
 	summary := ""
 	if len(call.announcedApprovals) != 0 {
-		base, err := harnessEvsParkedBase(ctx, tool, network, plan)
+		base, pushId, err := harnessEvsParkedBase(ctx, tool, network, plan)
 		if err != nil {
 			return nil, err
 		}
-		if base != plan.base {
+		switch {
+		case base != plan.base:
 			summary = "The target changed from version " + strconv.FormatUint(plan.base, 10) + " to " + strconv.FormatUint(base, 10)
-			plan.base = base
+			plan.base, plan.basePushId = base, pushId
+		case plan.basePushId != nil && pushId != nil && *plan.basePushId != *pushId:
+			// another version under the number that was approved: the action would read the same, so it is not asked again
+			return nil, errHarnessEvsConflict
 		}
 	}
 	kind := SidecarActionAgentConfigWrite
@@ -1160,7 +1198,7 @@ func harnessEvsWriteOutward(ctx context.Context, tool *harnessDesignTool, call *
 	}
 	_, agentId := call.Run().commandOrigin()
 	effect := &EvsWriteEffect{
-		Path: plan.path, BaseVersion: plan.base, Remove: plan.remove, Message: plan.message, AgentLabel: call.AgentName(),
+		Path: plan.path, BaseVersion: plan.base, BasePushId: plan.basePushId, Remove: plan.remove, Message: plan.message, AgentLabel: call.AgentName(),
 		AgentId: agentId, Tainted: call.Run().Tainted(), LimitedUse: call.Run().LimitedUse(), Versioning: plan.versioning,
 	}
 	if !plan.remove {
@@ -1186,14 +1224,14 @@ func harnessEvsWriteFile(ctx context.Context, repo harnessEvsRepo, plan *harness
 	if ctx.Value(evsExecutionCheckKey{}) == nil || plan.baseQueued != nil {
 		args := &EvsWriteArgs{Path: plan.path, Remove: plan.remove, AgentId: agentId, Tainted: tainted, LimitedUse: limitedUse, IfQueued: plan.baseQueued}
 		if plan.baseQueued == nil {
-			args.IfBaseVersion = &plan.base
+			args.IfBaseVersion, args.IfPushId = &plan.base, plan.basePushId
 		}
 		if !plan.remove {
 			args.Content, args.Size, args.Versioning = bytes.NewReader(plan.content), int64(len(plan.content)), plan.versioning
 		}
 		return repo.Write(ctx, args)
 	}
-	write := &EvsPathWrite{Path: plan.path, Remove: plan.remove, IfBaseVersion: &plan.base}
+	write := &EvsPathWrite{Path: plan.path, Remove: plan.remove, IfBaseVersion: &plan.base, IfPushId: plan.basePushId}
 	if !plan.remove {
 		write.Content = bytes.NewReader(plan.content)
 		write.Options = &EvsWriteOptions{Versioning: plan.versioning}
@@ -1273,7 +1311,7 @@ func harnessEvsWriteCall(ctx context.Context, tool *harnessDesignTool, call *Har
 		return nil, errHarnessEvsLimitedUse
 	}
 	commit := &EvsWriteAtTipArgs{
-		Path: plan.path, BaseVersion: plan.base, Remove: plan.remove, Message: plan.message,
+		Path: plan.path, BaseVersion: plan.base, BasePushId: plan.basePushId, Remove: plan.remove, Message: plan.message,
 		AgentLabel: call.AgentName(), AgentId: agentId, Tainted: tainted,
 	}
 	if !plan.remove {

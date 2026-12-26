@@ -42,6 +42,8 @@ type fileEditorVersion struct {
 	path           string
 	token          string
 	data           []byte
+	// The push that made an EVS file's version, zero for any other file's, and for one a draft or a lease was kept on.
+	pushId Id
 	// The agents told of the save that made this version, by name.
 	told []string
 }

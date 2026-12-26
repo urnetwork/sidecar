@@ -116,6 +116,9 @@ func (self *testEnclaveVault) WritePaths(ctx context.Context, args *EvsWritePath
 	if write.IfBaseVersion == nil || *write.IfBaseVersion != self.newest(write.Path) {
 		return nil, ErrEvsPathMoved
 	}
+	if versions := self.paths[write.Path]; write.IfPushId != nil && 0 < len(versions) && *write.IfPushId != versions[len(versions)-1].pushId {
+		return nil, ErrEvsPathMoved
+	}
 	var data []byte
 	if !write.Remove {
 		data = make([]byte, write.Content.Size())
@@ -125,7 +128,14 @@ func (self *testEnclaveVault) WritePaths(ctx context.Context, args *EvsWritePath
 		self.written = append(self.written, bytes.Clone(data))
 	}
 	version := self.put(write.Path, self.writer, data)
-	return &EvsWritePathsResult{Version: version, PathVersions: []uint64{version}}, nil
+	versions := self.paths[write.Path]
+	return &EvsWritePathsResult{PushId: versions[len(versions)-1].pushId, Version: version, PathVersions: []uint64{version}}, nil
+}
+
+// Gives path's newest version to another push, as a store brought back may hold another device's version of a number.
+func (self *testEnclaveVault) anotherPush(path string) {
+	versions := self.paths[path]
+	versions[len(versions)-1].pushId = testConfigId(path + " by another device's push")
 }
 
 // A sponsor with a vault, their phone and laptop, an enclave of theirs, another member's device and a tagged sidecar,
@@ -577,6 +587,15 @@ func TestEnclaveSettingsCompareAndSet(t *testing.T) {
 	}
 	if got := world.vault.newest(EnclaveSettingsPath(file.EnclaveId)); got != 3 {
 		t.Errorf("%d versions, want 3: each step advanced once", got)
+	}
+	// another push's version of the same number is not the one the step was read at
+	held, err := laptop.Read(ctx, file.EnclaveId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.vault.anotherPush(EnclaveSettingsPath(file.EnclaveId))
+	if _, err := laptop.Write(ctx, held, held.File); !errors.Is(err, ErrEnclaveSettingsConflict) || world.vault.newest(EnclaveSettingsPath(file.EnclaveId)) != 3 {
+		t.Fatalf("a write over another push's version: %v", err)
 	}
 
 	removed, err := laptop.Remove(ctx, func() *EnclaveSettingsRead {

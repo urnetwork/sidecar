@@ -694,3 +694,42 @@ func TestEvsLookupTellsAnotherVersionMadeAtItsBaseAfterAnImport(t *testing.T) {
 		t.Errorf("alarms %v", alarms)
 	}
 }
+
+// A lookup begun once an import that took the action's base is settled, where the store in use holds another device's
+// version at the base's number: the path never stood at the push the action names, so the lookup answers other, and the
+// effect writes nothing. By the number alone, or by the push that is there, the path stands at the base.
+func TestEvsLookupTellsAnotherPushThanItsBaseNames(t *testing.T) {
+	path := "notes/own.txt"
+	writer, taken, other := newEvsTestNumberTaken(t, path)
+	content := []byte("the action's")
+	oid, err := evsGitBlobOidOf(bytes.NewReader(content))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		pushId *Id
+		want   EvsLookupState
+	}{{pushId: &taken.PushId, want: EvsLookupOther}, {pushId: &other.PushId, want: EvsLookupNone}, {want: EvsLookupNone}} {
+		result, err := writer.repo.Lookup(t.Context(), &EvsLookupArgs{Path: path, BaseVersion: taken.PathVersion, BasePushId: c.pushId, GitOid: &oid})
+		if err != nil || result.State != c.want || result.Version != nil || result.HeadVersion != other.Version {
+			t.Fatalf("on the push %v: %+v %v, not %d", c.pushId, result, err, c.want)
+		}
+	}
+	effect := &EvsWriteEffect{Repo: writer.repo, Path: path, BaseVersion: taken.PathVersion, BasePushId: &taken.PushId, Content: bytes.NewReader(content)}
+	if _, err := effect.Run(t.Context(), nil); !errors.Is(err, ErrSidecarEffectNotDone) || !errors.Is(err, ErrEvsPathMoved) {
+		t.Fatalf("the effect on the version read: %v", err)
+	}
+	// the write between the effect's two lookups is held to the push as well
+	if _, err := effect.writePaths(t.Context()); !errors.Is(err, ErrEvsPathMoved) {
+		t.Fatalf("the effect's write on the version read: %v", err)
+	}
+	writer.requireOthers(t, path, other)
+	effect.BasePushId = &other.PushId
+	effectRef, err := effect.Run(t.Context(), nil)
+	if err != nil {
+		t.Fatalf("the effect on the version there: %v", err)
+	}
+	if _, pathVersion, err := ParseEvsEffectRef(effectRef); err != nil || pathVersion != other.PathVersion+1 {
+		t.Fatalf("the effect wrote version %d, %v", pathVersion, err)
+	}
+}

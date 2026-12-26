@@ -95,6 +95,7 @@ func (self *evsQueue) joinWithLock(store SidecarStore, target *evsQueueRecord, w
 		}
 		replaced := *write
 		replaced.IfVersion, replaced.IfBaseVersion, replaced.After = standing.IfVersion, standing.IfBaseVersion, standing.After
+		replaced.IfPushId = standing.IfPushId
 		joined.Writes[index] = &replaced
 	}
 	if err := self.writeRecord(store, &joined); err != nil {
