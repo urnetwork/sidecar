@@ -86,6 +86,8 @@ const (
 	HarnessSaveFactLostProjects = "lost_projects"
 	HarnessSaveFactLostVaults   = "lost_vaults"
 	HarnessSaveFactLostOthers   = "lost_others"
+	// What access to a repository by name lets somebody do, a harnessSaveWordAccess* id (repo_access_facts.go).
+	HarnessSaveFactAccess = "access"
 	// How many characters of the value before it aren't there.
 	HarnessSaveFactCut = "characters_cut"
 )
@@ -129,6 +131,9 @@ const (
 	HarnessSaveWordAtOnce = "at_once"
 	// What somebody loses whose access ends for now.
 	HarnessSaveWordAccessEnds = "access_ends"
+	// Access to a repository by name.
+	HarnessSaveWordAccessGiven     = "access_given"
+	HarnessSaveWordAccessTakenBack = "access_taken_back"
 	// Nobody can open these files any more, on any device.
 	HarnessSaveWordFilesLost = "files_lost"
 	// Another network that nobody can name yet: whoever has the invite's code.
@@ -139,6 +144,8 @@ const (
 	harnessSaveWordRole = "role_"
 	// One right, before its name: right_policy.
 	harnessSaveWordRight = "right_"
+	// Access to a repository, before its name in a request: access_reader, access_writer, access_deposit.
+	harnessSaveWordAccess = "access_"
 )
 
 const (
@@ -187,6 +194,9 @@ type harnessSaveFacts struct {
 	parts int
 	// what a removal's loss is read from, set for the statements of an act
 	authority SidecarAuthority
+	// adds what a statement about access to a repository does, and answers whether this device can say it; set for the
+	// statements of an act too (repo_access_facts.go)
+	repoAccess func(facts *harnessSaveFacts, view *TeamAccessView, names map[Id]string, access *repoAccessStatement) bool
 }
 
 // Starts the next thing that the save does.
@@ -362,7 +372,7 @@ func (self *Sidecar) factsView() *TeamAccessView {
 // proposal's by what it proposes, a cosignature's by what waits for it. Nil where none of them is about the network's people
 // and devices, or can be read here: the sheet then has the statements' names alone, and refuses a save.
 func (self *Sidecar) signedActFacts(statements []*sidecarActStatement) []*ApprovalLine {
-	facts, view, names, read := &harnessSaveFacts{authority: self.authority()}, self.factsView(), self.deviceNames(), false
+	facts, view, names, read := &harnessSaveFacts{authority: self.authority(), repoAccess: self.addRepoAccessFacts}, self.factsView(), self.deviceNames(), false
 	for _, statement := range statements {
 		read = facts.statement(view, names, statement.purpose, statement.signedType, statement.body) || read
 	}
@@ -396,6 +406,9 @@ func (self *harnessSaveFacts) statement(view *TeamAccessView, names map[Id]strin
 		self.change(view, names, &TeamAccessProposal{Change: TeamAccessChangeDeviceRevoke, SidecarId: &sidecarId})
 		self.filesLost(revoke)
 		return true
+	}
+	if access := repoAccessStatementOf(message); access != nil && self.repoAccess != nil {
+		return self.repoAccess(self, view, names, access) || unknown()
 	}
 	if view == nil {
 		return unknown()
