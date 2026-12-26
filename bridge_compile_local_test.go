@@ -33,6 +33,14 @@ func testBridgeSignedBinding(t testing.TB, networkId Id, sidecarId Id, identityL
 	return signed, clientId, identityKey
 }
 
+// What a cache's load asks a judged state (ConfigState.IdentityKeyMatches), over identityKeys: a sidecar's key is the one
+// held for it, and none is a sidecar's that has none.
+func testBridgeAdmitted(identityKeys map[Id][]byte) func(sidecarId Id, identityPublicKey []byte) bool {
+	return func(sidecarId Id, identityPublicKey []byte) bool {
+		return len(identityPublicKey) != 0 && bytes.Equal(identityPublicKey, identityKeys[sidecarId])
+	}
+}
+
 // A binding verifies only for the network and sidecar asked about, under the identity key the config admits, both
 // signatures over the bytes api answered; each mismatch alone is refused beside the binding that passes.
 func TestVerifyBridgeBindingHoldsAnAnswerToWhatWasAsked(t *testing.T) {
@@ -165,7 +173,7 @@ func TestABindingCacheSurvivesItsStore(t *testing.T) {
 
 	loaded := NewBridgeBindingCache(7*24*time.Hour, 16)
 	identityKeys := map[Id][]byte{kept: keptKey, dropped: keptKey}
-	if err := loaded.Load(store, networkId, func(sidecarId Id) []byte { return identityKeys[sidecarId] }); err != nil {
+	if err := loaded.Load(store, networkId, testBridgeAdmitted(identityKeys)); err != nil {
 		t.Fatal(err)
 	}
 	if current := loaded.Current(kept); current == nil || current.ClientId != keptClient || !bytes.Equal(current.Signed, keptSigned) {
@@ -180,7 +188,7 @@ func TestABindingCacheSurvivesItsStore(t *testing.T) {
 	}
 
 	empty := NewBridgeBindingCache(7*24*time.Hour, 16)
-	if err := empty.Load(newTestConfigClientStore(), networkId, func(Id) []byte { return nil }); err != nil || len(empty.Snapshot().ClientIds(kept)) != 0 {
+	if err := empty.Load(newTestConfigClientStore(), networkId, testBridgeAdmitted(nil)); err != nil || len(empty.Snapshot().ClientIds(kept)) != 0 {
 		t.Errorf("an empty store: %v", err)
 	}
 }
@@ -195,7 +203,6 @@ func TestABindingCacheKnowsWhichBindingsAreDue(t *testing.T) {
 	earlySigned, _, earlyKey := testBridgeSignedBinding(t, networkId, early, "early", "early client", 1)
 	lateSigned, _, lateKey := testBridgeSignedBinding(t, networkId, late, "late", "late client", 1)
 	identityKeys := map[Id][]byte{early: earlyKey, late: lateKey}
-	identityKey := func(sidecarId Id) []byte { return identityKeys[sidecarId] }
 	start := time.UnixMilli(testConfigStartMs)
 	record := func(cache *BridgeBindingCache, signed []byte, sidecarId Id, now time.Time) bool {
 		t.Helper()
@@ -223,7 +230,7 @@ func TestABindingCacheKnowsWhichBindingsAreDue(t *testing.T) {
 		t.Fatal(err)
 	}
 	loaded := NewBridgeBindingCache(7*24*time.Hour, 16)
-	if err := loaded.Load(store, networkId, identityKey); err != nil {
+	if err := loaded.Load(store, networkId, testBridgeAdmitted(identityKeys)); err != nil {
 		t.Fatal(err)
 	}
 	for _, held := range []struct {
@@ -245,7 +252,7 @@ func TestABindingCacheKnowsWhichBindingsAreDue(t *testing.T) {
 	}
 	untimed := NewBridgeBindingCache(7*24*time.Hour, 16)
 	delete(identityKeys, early)
-	if err := untimed.Load(store, networkId, identityKey); err != nil {
+	if err := untimed.Load(store, networkId, testBridgeAdmitted(identityKeys)); err != nil {
 		t.Fatal(err)
 	}
 	check("a file with no time", untimed, start, late)
@@ -316,7 +323,7 @@ func TestForwarderBindingCacheKeepsANameTheAppsStoreTakes(t *testing.T) {
 		t.Fatalf("the cache was not kept under %q: %v", names, err)
 	}
 	restarted := NewBridgeBindingCache(7*24*time.Hour, 16)
-	if err := restarted.Load(store, networkId, func(Id) []byte { return identityKey }); err != nil {
+	if err := restarted.Load(store, networkId, testBridgeAdmitted(map[Id][]byte{peer: identityKey})); err != nil {
 		t.Fatal(err)
 	}
 	if current := restarted.Current(peer); current == nil || current.ClientId != client {

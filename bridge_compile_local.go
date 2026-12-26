@@ -147,6 +147,13 @@ type BridgeBindingView interface {
 // (VerifySidecarIdentityBinding), the network and the sidecar it names, and its identity key the one the config admits.
 // The answer is api's and so untrusted until this passes.
 func VerifyBridgeBinding(signedBinding []byte, networkId Id, sidecarId Id, identityPublicKey []byte) (*BridgeBinding, error) {
+	return verifyBridgeBinding(signedBinding, networkId, sidecarId, func(_ Id, namedKey []byte) bool {
+		return len(identityPublicKey) != 0 && bytes.Equal(namedKey, identityPublicKey)
+	})
+}
+
+// VerifyBridgeBinding, with admitted judging the identity key the binding names for its sidecar.
+func verifyBridgeBinding(signedBinding []byte, networkId Id, sidecarId Id, admitted func(sidecarId Id, identityPublicKey []byte) bool) (*BridgeBinding, error) {
 	binding, err := VerifySidecarIdentityBinding(signedBinding)
 	if err != nil {
 		return nil, err
@@ -156,7 +163,7 @@ func VerifyBridgeBinding(signedBinding []byte, networkId Id, sidecarId Id, ident
 		return nil, fmt.Errorf("%w: a binding of another network", ErrSidecarBindingInvalid)
 	case binding.SidecarId != sidecarId:
 		return nil, fmt.Errorf("%w: a binding of another sidecar", ErrSidecarBindingInvalid)
-	case len(identityPublicKey) == 0 || !bytes.Equal(binding.IdentityPublicKey, identityPublicKey):
+	case !admitted(sidecarId, binding.IdentityPublicKey):
 		return nil, fmt.Errorf("%w: a binding under another identity key than the config admits", ErrSidecarBindingInvalid)
 	}
 	return &BridgeBinding{
@@ -492,10 +499,11 @@ func bridgeBindingStoredRefreshAt(store SidecarStore, interval time.Duration) (t
 	return refreshAt, nil
 }
 
-// Reads what store holds into the cache, which must be empty, verifying each current binding again for networkId under
-// the identity key identityKey names, and dropping one that no longer verifies or whose sidecar has none. Nothing
-// stored is no error.
-func (self *BridgeBindingCache) Load(store SidecarStore, networkId Id, identityKey func(sidecarId Id) []byte) error {
+// Reads what store holds into the cache, which must be empty, verifying each current binding again for networkId and
+// dropping one that no longer verifies or whose identity key admitted refuses for its sidecar. A judged state's
+// IdentityKeyMatches answers it by the hash its row holds, so a key that no source answers for, as at a restart while api
+// is away, drops nothing. Nothing stored is no error.
+func (self *BridgeBindingCache) Load(store SidecarStore, networkId Id, admitted func(sidecarId Id, identityPublicKey []byte) bool) error {
 	reader, err := store.Open(bridgeBindingCacheName)
 	if errors.Is(err, ErrSidecarStoreAbsent) {
 		return nil
@@ -520,7 +528,7 @@ func (self *BridgeBindingCache) Load(store SidecarStore, networkId Id, identityK
 	for _, record := range file.Sidecars {
 		entry := &bridgeBindingEntry{}
 		if 0 < len(record.Current) {
-			if binding, err := VerifyBridgeBinding(record.Current, networkId, record.SidecarId, identityKey(record.SidecarId)); err == nil {
+			if binding, err := verifyBridgeBinding(record.Current, networkId, record.SidecarId, admitted); err == nil {
 				entry.current = binding
 				entry.readMs = record.ReadMs
 			}
