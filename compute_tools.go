@@ -23,8 +23,9 @@
 // The tools reach their Sidecar through BAL's own Harness sources (RegisterHarnessSources "compute"), which also fill
 // the failure choice's purchase rights and kind 21's builder (§7.4's "add credit" and "raise the budget", harness.go):
 // a Harness on a host without them, as a test's, leaves the tools out. What is left of an agent's budget is CACL's
-// device view (C§16.4, CACL-M12-05), which registers through RegisterComputeBudgetLeftSource; until it lands the answer
-// says so, unknown, rather than guess.
+// device view (C§16.4, CACL-M12-05), which registers through RegisterComputeBudgetLeftSource; without one the answer
+// says so, unknown, rather than guess. ur.io's agents have the three tools too: a browser keeps no budget ledger, so
+// what is left is always unknown there, and a raise is this browser's own request, which takes the person's passkey.
 
 package sidecar
 
