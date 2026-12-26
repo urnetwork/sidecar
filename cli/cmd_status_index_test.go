@@ -4,12 +4,16 @@ package main
 // the Sidecar last read it, apart from content, with what the read could not cover; nothing before a read.
 
 import (
+	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 func TestUrStatusShowsTheIndexShareUnderItsNetwork(t *testing.T) {
@@ -74,5 +78,41 @@ func TestUrStatusShowsWhatHoldsTheRecord(t *testing.T) {
 		"  record:   entries wait to be sealed since 2026-11-19T06:30:00Z: no key\n"
 	if !strings.Contains(shown, want) || strings.Count(shown, "  record:") != 2 {
 		t.Fatalf("ur status printed:\n%s\nwithout %q alone", shown, want)
+	}
+}
+
+// The daemon hands on what the Sidecar it hosts says is held, in that network's own row, once it has been for long enough.
+// The device's follower refuses the log, so that no push loop of its own binds the record or holds anything beside.
+func TestDaemonStatusNamesWhatHoldsANetworksRecord(t *testing.T) {
+	world := newTestUrFollowWorld(t, 1)
+	network := world.networks[0]
+	other := sha256.Sum256([]byte("a genesis no network here signed"))
+	running := world.host(network, &sidecar.SidecarEnrollAnchor{GenesisSha256: other[:]})
+	if _, err := running.ConfigFollower().WaitStanding(world.ctx); !errors.Is(err, sidecar.ErrSidecarConfigRefused) {
+		t.Fatalf("a follower shown another genesis: %v", err)
+	}
+	vaultId := network.Id("the owner's vault")
+	network.MustLand(network.Sign(network.Owner(), bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
+		Header: network.Header(), RepoId: vaultId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_VAULT,
+	}))
+	record, err := running.Record()
+	if err != nil {
+		t.Fatal(err)
+	}
+	record.Bind(sidecar.RecordStreamsUnavailable{}, func() sidecar.RecordAuthView { return sidecar.NewRecordAuthView(network.State()) })
+	if err := record.PrepareDirectWrites(world.ctx); !errors.Is(err, sidecar.ErrRecordStreamsUnavailable) {
+		t.Fatalf("a vault whose stream does not read: %v", err)
+	}
+	target := &urDaemonNetwork{daemon: world.daemon(running).daemon}
+	if statuses := target.networkStatuses(); len(statuses) != 1 || len(statuses[0].RecordHolds) != 0 {
+		t.Fatalf("a hold that has just begun is shown: %+v", statuses)
+	}
+	world.net.Clock().Advance(sidecar.DefaultSidecarSettings().Record.HoldNoticeAfter)
+	statuses := target.networkStatuses()
+	if len(statuses) != 1 || len(statuses[0].RecordHolds) != 1 {
+		t.Fatalf("the daemon's status: %+v", statuses)
+	}
+	if hold := statuses[0].RecordHolds[0]; hold.Step != sidecar.RecordHoldPush || hold.LogId == nil || *hold.LogId != vaultId || hold.Reason == "" {
+		t.Fatalf("the daemon's status shows %+v as held", hold)
 	}
 }

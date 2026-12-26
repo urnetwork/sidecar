@@ -305,3 +305,146 @@ func TestRecordAHoldsReasonHoldsNoSecret(t *testing.T) {
 		t.Errorf("the holds read %v, not the oldest first", steps)
 	}
 }
+
+// A member that has no vault yet.
+type testHoldNoVaultAuth struct {
+	*testRecordVaultAuth
+}
+
+func (self *testHoldNoVaultAuth) Vault(memberId Id) (Id, bool) {
+	return Id{}, false
+}
+
+// A spool whose drain a fault stops.
+type testHoldSpool struct {
+	fault error
+}
+
+func (self *testHoldSpool) Append(record *SpoolRecord) error {
+	return self.fault
+}
+
+func (self *testHoldSpool) Drain(ctx context.Context, consume func(id SpoolRecordId, record *SpoolRecord) error) error {
+	return self.fault
+}
+
+// Every step at which entries stand is held as it fails and let go as it goes, not a push alone: the first look at a
+// log's stream, by the loop and by a direct writer, the seal of the spool, and the vault that a run waits for.
+func TestRecordEveryStepThatFailsIsHeld(t *testing.T) {
+	down := errors.New("evs unreachable")
+	for _, test := range []struct {
+		step RecordHoldStep
+		run  func(session *testSessionWriter, streams *testAnswerStreams, fault error)
+	}{
+		{step: RecordHoldPush, run: func(session *testSessionWriter, streams *testAnswerStreams, fault error) {
+			streams.down = fault != nil
+			session.writer.adoptedLogs[session.logId] = false
+			session.answer()
+			session.clock.now = session.clock.now.Add(session.args.Settings.DepositInterval)
+			_ = session.writer.pump(t.Context(), false)
+		}},
+		{step: RecordHoldPush, run: func(session *testSessionWriter, streams *testAnswerStreams, fault error) {
+			streams.down = fault != nil
+			session.writer.adoptedLogs[session.logId] = false
+			record := &SidecarRecord{writer: session.writer}
+			if err := record.PrepareDirectWrites(t.Context()); (err != nil) != (fault != nil) {
+				t.Errorf("a direct writer's first look with the streams at %v: %v", fault, err)
+			}
+		}},
+		{step: RecordHoldSeal, run: func(session *testSessionWriter, streams *testAnswerStreams, fault error) {
+			session.writer.spool = &testHoldSpool{fault: fault}
+			if err := session.writer.drainSpool(t.Context()); !errors.Is(err, fault) {
+				t.Errorf("a drain whose spool answers %v: %v", fault, err)
+			}
+		}},
+		{step: RecordHoldVault, run: func(session *testSessionWriter, streams *testAnswerStreams, fault error) {
+			runId := NewId()
+			session.writer.vaultFiler = func(context.Context) error { return fault }
+			session.writer.wantVault(&recordSpoolDraft{RunId: &runId}, errRecordNoVault)
+			session.writer.fileWantedVault(t.Context())
+			session.clock.now = session.clock.now.Add(session.args.Settings.DepositInterval)
+		}},
+	} {
+		session, streams := newTestAnswerWriter(t)
+		settings := session.args.Settings
+		test.run(session, streams, down)
+		session.clock.now = session.clock.now.Add(settings.HoldNoticeAfter)
+		holds := session.writer.holds.list(session.clock.now, settings)
+		if len(holds) != 1 || holds[0].Step != test.step || !strings.Contains(holds[0].Reason, "evs unreachable") {
+			t.Fatalf("as step %v fails status shows %v", test.step, holds)
+		}
+		test.run(session, streams, nil)
+		if holds := session.writer.holds.list(session.clock.now, settings); len(holds) != 0 {
+			t.Fatalf("once step %v went status shows %v", test.step, holds)
+		}
+	}
+}
+
+// One push that goes ends the hold, also where the next does not: that one is held from its own first failure.
+func TestRecordAPushThatWentEndsTheHold(t *testing.T) {
+	session, streams := newTestAnswerWriter(t)
+	settings := session.args.Settings
+	streams.down = true
+	session.answer()
+	if err := session.writer.pump(t.Context(), false); err == nil {
+		t.Fatal("a push committed while evs is away")
+	}
+	session.clock.now = session.clock.now.Add(settings.HoldNoticeAfter)
+	streams.down, streams.downAfter = false, streams.attemptCount+1
+	for range settings.PushEntryCount {
+		session.answer()
+	}
+	if err := session.writer.pump(t.Context(), false); err == nil {
+		t.Fatal("the second push committed while evs is away")
+	}
+	if holds := session.writer.holds.list(session.clock.now, settings); len(holds) != 0 {
+		t.Fatalf("a push that failed this moment is shown as held: %v", holds)
+	}
+}
+
+// An approver's app asks for its member's vault while the loop waits for nothing: the ask itself wakes it.
+func TestRecordAnAskForTheVaultWakesTheLoop(t *testing.T) {
+	session, _ := newTestAnswerWriter(t)
+	writer := session.writer
+	auth := &testHoldNoVaultAuth{testRecordVaultAuth: &testRecordVaultAuth{fuzzRecordAuth: writer.auth().(*fuzzRecordAuth), memberId: Id{9}}}
+	writer.bind(writer.boundStreams(), func() RecordAuthView { return auth })
+	select {
+	case <-writer.wake:
+	default:
+	}
+	if !writer.askVault() {
+		t.Fatal("a member with no vault has none to make")
+	}
+	select {
+	case <-writer.wake:
+	default:
+		t.Fatal("the loop sleeps on while an app waits for its member's vault")
+	}
+}
+
+// The words that a tab closed with are found as the next one opens its record: it has the session component check soon
+// whether they may leave.
+func TestRecordThatOpensOnWordsHeldBackAsksForACheck(t *testing.T) {
+	logId := evsTestId("vault")
+	closed, reader, _ := testPinSession(t, logId)
+	if err := reader.chain.writeFile(recordHeldBodyName(logId, 1), []byte("words")); err != nil {
+		t.Fatal(err)
+	}
+	closed.closeRecordPinSession()
+	asked := make(chan struct{})
+	next := &Sidecar{
+		instance: closed.instance, networkId: closed.networkId, ctx: t.Context(), done: make(chan struct{}),
+		settings: DefaultSidecarSettings(), log: NewNoopLogger(), identity: closed.identity,
+	}
+	defer func(held func(*Sidecar)) { recordSidecarBodiesHeld = held }(recordSidecarBodiesHeld)
+	recordSidecarBodiesHeld = func(sidecar *Sidecar) {
+		if sidecar == next {
+			close(asked)
+		}
+	}
+	t.Cleanup(next.closeRecordPinSession)
+	if _, err := next.Record(); err != nil {
+		t.Fatal(err)
+	}
+	testAwait(t, asked, "the check of the words held back")
+}

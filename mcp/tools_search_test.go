@@ -431,3 +431,19 @@ func FuzzSearchToolArguments(f *testing.F) {
 		}
 	})
 }
+
+// The server screens every answer of a search tool whole, and each tool says so to the search: it then hands over a hit of
+// outside mail whose opaque id only looks like a secret, with that id left out (SearchToolEnv.ScreenedWhole).
+func TestSearchToolsSayThatTheirAnswerIsScreenedWhole(t *testing.T) {
+	search := &testMcpSearch{}
+	env := newTestSearchToolEnv(t, search)
+	conn := env.conn("2025-06-18")
+	for tool, arguments := range map[string]map[string]any{"search": {"query": "survey"}, "search_agents": {"task": "survey"}} {
+		before := len(search.recorded())
+		env.callTool(conn, "2025-06-18", tool, arguments)
+		asked := search.recorded()
+		if len(asked) != before+1 || !asked[before].ScreenedWhole {
+			t.Errorf("%s asked %d times, not saying that its answer is screened whole", tool, len(asked)-before)
+		}
+	}
+}

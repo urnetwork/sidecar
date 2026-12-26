@@ -740,3 +740,30 @@ func TestMovedRepoNoticesNameTheRepoToThePersonAlone(t *testing.T) {
 		t.Errorf("held for %v", err)
 	}
 }
+
+// The change itself signs first: where its signing does not come to stand, nothing of the change is posted, unless the
+// person said to lose it, and once it stands the change goes.
+func TestAChangeOfRolesSignsBeforeItPosts(t *testing.T) {
+	net := newTestConfigNet(t)
+	member, laptop := net.consentedMember("an admin by role")
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_ADMIN_SET, &protocol.AdminSet{
+		Header: net.header(), Owners: [][]byte{net.ownerMemberId.Bytes()}, Admins: [][]byte{member.Bytes()},
+	})
+	repoId := testConsentRowsRepo(net, net.owner, "a Team record moved in", protocol.RepoKind_REPO_KIND_TEAM_RECORD)
+	owner, _, deltaApi := newTestMemberRoleSidecar(t, net, net.owner)
+	store := &testMovedAgainStore{repoId: repoId, signerId: laptop.sidecarId, state: net.log.State, signErr: errTestMovedAgainAway}
+	client := store.client(net.owner.sidecarId)
+	owner.leg = &sidecarConnectLeg{sidecar: owner, components: []SidecarComponent{&EvsComponent{client: client}}}
+	// no key of an inbox is on its way here
+	owner.revokePlans.inboxKeyHeld = func(ctx context.Context, repoId Id) error { return nil }
+	args := &MemberRoleArgs{MemberId: member, Role: testRoleMember, Origin: SidecarActConfirmed}
+
+	var held *InboxKeysError
+	if _, err := owner.ChangeMemberRole(t.Context(), args); !errors.As(err, &held) || store.signCount != 1 || len(deltaApi.postsSoFar()) != 0 {
+		t.Fatalf("a change whose signing did not stand: %v, signed %d times, posted %d", err, store.signCount, len(deltaApi.postsSoFar()))
+	}
+	store.signErr = nil
+	if _, err := owner.ChangeMemberRole(t.Context(), args); err != nil || store.signerId != net.owner.sidecarId || store.signCount != 2 || len(deltaApi.postsSoFar()) != 1 {
+		t.Fatalf("the change: %v, signed %d times, posted %d", err, store.signCount, len(deltaApi.postsSoFar()))
+	}
+}

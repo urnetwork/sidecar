@@ -390,6 +390,8 @@ func TestSupportLogBundleLeavesOutTheOldestPastItsBound(t *testing.T) {
 	for i := range 2000 {
 		log.Event(SupportLogCodeSupportMessageRefused, SupportLogFieldRefusal(SupportLogRefusal(1+i%12)), SupportLogFieldRun([]byte{byte(i), byte(i >> 8)}))
 		if i%100 == 0 {
+			// written here, and not when the writer has its turn: past its held bound the log drops events and counts them
+			log.flush()
 			clock.advance(time.Second)
 		}
 	}
