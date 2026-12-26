@@ -314,6 +314,30 @@ func TestHarnessSubagentSaysWhatCutItShort(t *testing.T) {
 	testSubagentClosed(t, world, subagent)
 }
 
+// An ended run keeps its last answer. Its agent's close ends it, and an older message of the agent's that was still
+// queued for it as it closed can come after that.
+func TestHarnessSubagentKeepsItsResult(t *testing.T) {
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	world.router.script(harnessTextCall("The page is done."))
+	subagent, err := world.harness.StartSubagent(t.Context(), &HarnessSubagentStart{Asker: &RunAsker{Agent: "builder", Depth: 1},
+		Model: harnessTestModel, Task: "write the page"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	testSubagentUntil(t, subagent, HarnessSubagentDone)
+	testSubagentClosed(t, world, subagent)
+	late := NewHarnessEvent(HarnessEventMessageEnd)
+	late.Agent = subagent.agent.id.String()
+	if err := late.SetField("message", NewHarnessPiAssistantMessage(&HarnessPiAssistant{
+		Content: []*HarnessPiBlock{NewHarnessPiTextBlock("I will start with the page.")}})); err != nil {
+		t.Fatal(err)
+	}
+	subagent.observe(late)
+	if done, err := subagent.Wait(t.Context(), 0); err != nil || done.State != HarnessSubagentDone || done.Result != "The page is done." {
+		t.Fatalf("the ended run's result: %+v, %v", done, err)
+	}
+}
+
 // A run is at work while a job of its runs with no turn: it ends with what it makes of the job's result.
 func TestHarnessSubagentWaitsForItsJob(t *testing.T) {
 	finish := make(chan struct{})
