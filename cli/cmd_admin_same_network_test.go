@@ -280,7 +280,7 @@ func TestALoginIntoANetworkTakesNoOthersSignIn(t *testing.T) {
 	}{
 		{[]string{"login"}, lost, []string{"y"}, startsOver},
 		{[]string{"login", "--device"}, lost, []string{"y"}, startsOver},
-		{[]string{"login", "--recover"}, lost, []string{"y", testUrRecoveryWords(t)}, append(slices.Clone(startsOver), "recover")},
+		{[]string{"login", "--recover"}, lost, []string{"y", testUrRecoveryWords(t)}, append(slices.Clone(startsOver), "recover "+lost.NetworkId.String())},
 		{[]string{"login", "--network=" + online.Name}, online, nil, []string{"enroll " + online.Name}},
 		{[]string{"login", "--network=" + online.Name, "--device"}, online, nil, []string{"enroll " + online.Name}},
 	} {
