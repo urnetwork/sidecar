@@ -266,7 +266,7 @@ func TestTlsRefileMakesAndEndsTheLink(t *testing.T) {
 	for _, change := range []struct {
 		audience    string
 		made, ended int
-	}{{TlsPublishAudienceLink, 1, 1}, {TlsPublishAudienceMembers, 1, 2}} {
+	}{{audience: TlsPublishAudienceLink, made: 1, ended: 1}, {audience: TlsPublishAudienceMembers, made: 1, ended: 2}} {
 		refile := &TlsRefileSettings{Host: "blog", Audience: change.audience}
 		_, err := publisher.refile(t.Context(), refile)
 		refile.Decision = world.decision(world.pendingRequest(err))

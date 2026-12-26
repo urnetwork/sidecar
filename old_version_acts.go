@@ -237,6 +237,7 @@ func OldVersionsRefusalOf(err error) string {
 	return ""
 }
 
+// What the acts ask evs with and as whom, refused on a device that has no identity or no evs yet.
 func (self *OldVersionActs) client() (*EvsClient, *SidecarIdentity, error) {
 	identity, client := self.owner.Identity(), self.owner.EvsClient()
 	if identity == nil {
@@ -463,6 +464,7 @@ func (self *OldVersionActs) Check(ctx context.Context, args *OldVersionsCheckArg
 	return oldVersionsCheckOf(preview), nil
 }
 
+// A drop's dry run in the app's form: the counts, the files by their paths and the dates of the versions that go.
 func oldVersionsCheckOf(preview *EvsDropPreview) *OldVersionsCheck {
 	check := &OldVersionsCheck{
 		CheckId: hex.EncodeToString(preview.PreviewId), Confirm: EvsDropConfirmText(preview), VersionCount: preview.VersionCount,
