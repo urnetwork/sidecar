@@ -427,14 +427,24 @@ func (self *GitHostSetup) readNames(ctx context.Context, repoId Id, memberId Id,
 	return file.Content, file.Version, nil
 }
 
-// The person's repositories by name, and the others this device opens.
-func (self *GitHostSetup) Repositories(ctx context.Context) (*GitRepositoriesView, error) {
-	memberId, err := self.member(gitHostActShow)
+// The person's own names of their repositories, by repo id: git ones, and those that turned out to hold files.
+func (self *GitHostSetup) RepositoryNames(ctx context.Context) (map[Id]string, error) {
+	names, err := self.repositoryNames(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if self.network == nil {
-		return nil, ErrComputeComponentUnavailable
+	byId := map[Id]string{}
+	for _, row := range names.Repositories {
+		byId[row.RepoId] = row.Name
+	}
+	return byId, nil
+}
+
+// The person's names, none where they gave none.
+func (self *GitHostSetup) repositoryNames(ctx context.Context) (*gitRepositoryNames, error) {
+	memberId, err := self.member(gitHostActShow)
+	if err != nil {
+		return nil, err
 	}
 	mainRepoId, err := self.main(ctx, memberId)
 	if err != nil {
@@ -446,7 +456,18 @@ func (self *GitHostSetup) Repositories(ctx context.Context) (*GitRepositoriesVie
 			return nil, err
 		}
 	}
-	names, err := parseGitRepositoryNames(content, self.settings)
+	return parseGitRepositoryNames(content, self.settings)
+}
+
+// The person's repositories by name, and the others this device opens.
+func (self *GitHostSetup) Repositories(ctx context.Context) (*GitRepositoriesView, error) {
+	if _, err := self.member(gitHostActShow); err != nil {
+		return nil, err
+	}
+	if self.network == nil {
+		return nil, ErrComputeComponentUnavailable
+	}
+	names, err := self.repositoryNames(ctx)
 	if err != nil {
 		return nil, err
 	}

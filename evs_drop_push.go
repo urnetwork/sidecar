@@ -234,21 +234,12 @@ func (self *EvsClient) forgetDropPreview(preview *EvsDropPreview) {
 
 // Drops the history of the dry run's paths: see the file header.
 func (self *EvsRepo) DropHistory(ctx context.Context, args *EvsDropHistoryArgs) (*EvsDropHistoryResult, error) {
-	if args == nil {
-		return nil, fmt.Errorf("%w: no drop", ErrEvsDropConfirm)
+	if err := self.dropConfirmed(args); err != nil {
+		return nil, err
 	}
 	preview := self.client.dropPreview(self.repoId, args.PreviewId)
 	if preview == nil {
 		return nil, ErrEvsDropPreviewMissing
-	}
-	if args.ConfirmPath != EvsDropConfirmText(preview) {
-		return nil, fmt.Errorf("%w: the typed path is not the previewed one", ErrEvsDropConfirm)
-	}
-	if args.Now != (args.ConfirmNow == EvsDropConfirmNow) || (!args.Now && args.ConfirmNow != "") {
-		return nil, fmt.Errorf("%w: now needs the word %s typed", ErrEvsDropConfirm, EvsDropConfirmNow)
-	}
-	if err := self.dropSigner(false); err != nil {
-		return nil, err
 	}
 	result := &EvsDropHistoryResult{InlineBytes: preview.InlineBytes}
 	for _, batch := range preview.Batches {
@@ -266,6 +257,24 @@ func (self *EvsRepo) DropHistory(ctx context.Context, args *EvsDropHistoryArgs) 
 	}
 	self.client.forgetDropPreview(preview)
 	return result, nil
+}
+
+// Whether args confirm a dry run this device completed, with what the person typed, and this device may sign its drop.
+func (self *EvsRepo) dropConfirmed(args *EvsDropHistoryArgs) error {
+	if args == nil {
+		return fmt.Errorf("%w: no drop", ErrEvsDropConfirm)
+	}
+	preview := self.client.dropPreview(self.repoId, args.PreviewId)
+	if preview == nil {
+		return ErrEvsDropPreviewMissing
+	}
+	if args.ConfirmPath != EvsDropConfirmText(preview) {
+		return fmt.Errorf("%w: the typed path is not the previewed one", ErrEvsDropConfirm)
+	}
+	if args.Now != (args.ConfirmNow == EvsDropConfirmNow) || (!args.Now && args.ConfirmNow != "") {
+		return fmt.Errorf("%w: now needs the word %s typed", ErrEvsDropConfirm, EvsDropConfirmNow)
+	}
+	return self.dropSigner(false)
 }
 
 // Whether this device may sign a DROP or cancel on the repo in its newest verified state. It must be a repo admin

@@ -120,6 +120,7 @@ var daemonMethodsWithoutConfirm = map[string][]string{
 		"mail.drop_draft", "mail.find", "mail.keep_draft", "mail.list", "mail.load_pictures", "mail.read",
 		"mail.read_file", "mail.read_picture", "mail.read_sent", "mail.send", "mail.waiting_sends",
 		"members.invite.inviter", "members.invite.list", "members.joins.read", "members.joins.take",
+		"old_versions.check", "old_versions.drops", "old_versions.files", "old_versions.folder", "old_versions.places",
 		"provider_key.list", "provider_key.members", "provider_key.recheck", "provider_key.text",
 		"provider_key.usage", "settings.review", "team.access", "team.access.check", "team.access.edit.plan", "team.access.sessions.plan",
 		"team.rights.plan", "team.roles.on.plan", "team.roles.plan", "tls.publish",

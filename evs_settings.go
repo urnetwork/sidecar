@@ -410,6 +410,10 @@ type EvsSettings struct {
 	// `ur status` names at most StatusPathCount versioned paths whose history holds most of a ref's storage, 5
 	// (evs_storage_status.go).
 	StatusPathCount int
+	// The page of old versions walks a ref of at most OldVersionsPushCount versions, 4,000, reading the records of
+	// OldVersionsReadCount pushes at once, 8 (evs_old_versions.go).
+	OldVersionsPushCount int
+	OldVersionsReadCount int
 
 	// The cache of a store another device holds (evs_mirror_cache.go; §11.11's cache, evict and offline rows,
 	// D-EVS-76). CacheByteCount is the cap of a client whose composition names none, D-CORE-24's:
@@ -583,6 +587,8 @@ func DefaultEvsSettings() *EvsSettings {
 		DropBodyKeepByteCount:          4 * 1024 * 1024,
 		DropBodyReadCount:              4,
 		StatusPathCount:                5,
+		OldVersionsPushCount:           4000,
+		OldVersionsReadCount:           8,
 		CacheByteCount:                 DefaultSidecarStorageSettings().CacheByteCount,
 		CachePageCount:                 256,
 		CacheAccessGranularity:         time.Hour,

@@ -71,6 +71,8 @@ const (
 	HarnessSaveAccessRule HarnessSave = "access_rule"
 	// Any other change of the network's policy: its rules, groups and own roles.
 	HarnessSaveAccessRules HarnessSave = "access_rules"
+	// Old versions of files: what is deleted, and when, or a deletion that is stopped (old_version_acts.go).
+	HarnessSaveOldVersions HarnessSave = "old_versions"
 	// A change of who may do what in the Team, by its exact statements.
 	HarnessSaveTeamChange HarnessSave = "team_change"
 	// The deletion of the whole Team (ConfirmTeamDeletion).
