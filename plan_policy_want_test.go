@@ -7,6 +7,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -91,5 +92,38 @@ func TestPlanLoginHasTheDeviceFetchPolicies(t *testing.T) {
 	}
 	if newest := attest.policyStore.Newest(); newest == nil || newest.Version != 4 {
 		t.Fatalf("the device holds %+v, not the policy published", newest)
+	}
+}
+
+// A first plan is kept only once its sign-in is through, so the start of one asks for the policies itself: the device whose
+// policy ran out would otherwise refuse every sign-in, and so never hold the login that has it fetch the next one.
+func TestPlanSigninHasTheDeviceFetchPolicies(t *testing.T) {
+	attest := newTestAttestGateWorld(t, false)
+	attest.clock.Set(testAttestSitting.Add(90 * 24 * time.Hour))
+	member := NewId()
+	desktop := newTestPlanDevice(t, newTestDeviceSealWorld(t), &testDeviceSealDeviceArgs{member: &member, consented: true}, newTestPlanDefinitions(t), nil, false)
+	plans, err := newPlanStore(&planStoreArgs{Connections: desktop.store, Definitions: NewPlanPolicyDefinitionSource(attest.gate, nil)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings := DefaultPlanSettings()
+	settings.SignInOn = true
+	signin := &PlanSignin{store: plans, settings: settings, clock: attest.clock, approvalCapable: func() (bool, error) { return true, nil }}
+	wanted := func() bool {
+		select {
+		case <-attest.gate.Wanted():
+			return true
+		default:
+			return false
+		}
+	}
+	if wanted() {
+		t.Fatal("a device nobody signs in on fetches policies")
+	}
+	if _, err := signin.BeginBrowser(t.Context(), &PlanSigninArgs{PlanId: PlanIdChatGpt, Origin: SidecarActConfirmed}); !errors.Is(err, ErrPlanOff) {
+		t.Fatalf("a sign-in under a policy that ran out: %v", err)
+	}
+	if !wanted() {
+		t.Fatal("the start of a sign-in asks for no newer policy")
 	}
 }

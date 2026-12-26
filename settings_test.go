@@ -123,7 +123,7 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 					PairLineCount:              5,
 					ExactMinByteCount:          8,
 					ExactVariableSuffixes:      []string{"_TOKEN", "_KEY", "_SECRET", "_PASSWORD"},
-					KeepNewValuesUntilAnswered: false,
+					KeepNewValuesUntilAnswered: true,
 					HistoryPageCount:           64,
 					HistorySyncTimeout:         10 * time.Second,
 					ShareVersionCount:          256,

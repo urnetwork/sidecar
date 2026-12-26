@@ -496,16 +496,32 @@ func (self *AgentsClient) ownCard(ctx context.Context, place *agentsPlace, name 
 }
 
 // ownCard for a status write, whose card is kept from one write to the next: this device writes the statuses of all its
-// agents to the one repo, hundreds for a run with hundreds of helpers. A write beside another reads the card for itself.
+// agents to the one repo, hundreds for a run with hundreds of helpers. The pass that looks for cards that moved also
+// spares the write the pushes it has checked itself (agents_cards_kept.go). A write beside another reads the card for
+// itself.
 func (self *AgentsClient) statusCard(ctx context.Context, place *agentsPlace, name AgentName) (*AgentCardRead, error) {
-	readCard := self.cardReader(ctx, place)
 	select {
 	case self.statusCardsToken <- struct{}{}:
 		defer func() { <-self.statusCardsToken }()
-		readCard = self.statusCards.cardReader(ctx, place)
+		read, err := self.ownCardRead(place, name, self.statusCards.cardReader(ctx, place))
+		if err == nil {
+			self.statusCards.raiseStatus(place, agentStatusPath(name))
+		}
+		return read, err
+	default:
+		return self.ownCardRead(place, name, self.cardReader(ctx, place))
+	}
+}
+
+// Notes for statusCard's next pass that this device wrote name's status. A write beside another notes nothing, and the
+// file's next write reads it from its own last read.
+func (self *AgentsClient) statusWritten(name AgentName) {
+	select {
+	case self.statusCardsToken <- struct{}{}:
+		defer func() { <-self.statusCardsToken }()
+		self.statusCards.statusWritten(agentStatusPath(name))
 	default:
 	}
-	return self.ownCardRead(place, name, readCard)
 }
 
 // ownCard as readCard reads it.
@@ -565,6 +581,9 @@ func (self *AgentsClient) writeStatus(ctx context.Context, write *AgentStatusWri
 		Tainted: write.Tainted,
 	})
 	testHookBarrier(agentsStatusWriteAfter, key)
+	if err == nil {
+		self.statusWritten(write.Name)
+	}
 	if agentsWriteConflict(err) && !errors.Is(err, ErrEvsVersionlessConflict) {
 		// another write of the path landed between the plan's read and the push: lost, as a versionless race is
 		return true, fmt.Errorf("%w: %w", ErrEvsVersionlessConflict, err)

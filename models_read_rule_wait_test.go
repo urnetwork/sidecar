@@ -4,6 +4,7 @@
 package sidecar
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"testing"
@@ -234,29 +235,64 @@ func TestEnclaveModelRelayWaitsForTheHeadsPolicy(t *testing.T) {
 }
 
 // A launch reviewed between any member's statement and the policy compiled from it is judged by that policy, once it is
-// there, and not refused for the moment between (ENC-4). What the policy says of it stands.
+// there, and not refused for the moment between (ENC-4). What the policy says of it stands. The review is judged so, and
+// each step that starts the machine.
 func TestEnclaveLaunchIsJudgedByTheHeadsPolicy(t *testing.T) {
-	fixture := newTestConnectionServiceWorld(t)
-	clock := &testReadRuleClock{now: testAttestNow}
+	fixture := newTestConnectionServiceWorldOf(t, AuthFeatureComputePolicy|AuthFeatureEnclaves)
+	clock := &testReadRuleClock{now: time.UnixMilli(fixture.member.State().TimeMs())}
 	fixture.core.clock = clock
+	sponsor := fixture.consented
+	settings := newTestEnclaveStoreWorld()
+	settings.authority.members[sponsor.sidecarId] = sponsor.memberId
+	settings.authority.consented[sponsor.sidecarId] = true
+	settings.authority.vaults[sponsor.memberId] = settings.vaultId
+	store, _ := testEnclaveDirectoryStore(t, settings, sponsor.sidecarId)
 	installedAtRead := []bool{}
-	launch := &EnclaveLauncher{device: fixture.core, state: func() (*ConfigState, error) {
+	state := func() (*ConfigState, error) {
 		installedAtRead = append(installedAtRead, !fixture.core.computePolicyInstalling())
 		return fixture.core.ConfigFollower().Client().State(), nil
-	}}
-	entry := fixture.extend(`{"services":["alpha"]}`)
-	fixture.apply(fixture.member, entry)
-	fixture.apply(fixture.admission, entry)
-	waits := 0
-	clock.waited = func() {
-		waits += 1
-		if waits == 2 {
-			fixture.compileACL()
-		}
 	}
-	// the synthetic network has no enclaves, so its policy refuses this one, and says so again once nothing is on its way
-	err := launch.settledCathedralPolicy(t.Context(), &EnclaveLaunchReview{Provider: EnclaveProviderCathedral, Incarnation: 1, Shape: "cpu-1"})
-	if !errors.Is(err, ErrSidecarGateDenied) || waits != 2 || !slices.Equal(installedAtRead, []bool{false, false, true, true}) {
-		t.Fatalf("the launch was judged %v with the policy installed at %v, after %d waits", err, installedAtRead, waits)
+	disclosed := func(context.Context, string) (*ComputeDisclosureVerdict, error) {
+		return nil, errors.New("the policy let the launch through")
+	}
+	broker := &testEnclaveLaunch{quote: EnclaveLaunchQuote{Provider: EnclaveProviderCathedral, HourNanoUsd: 6_000_000}}
+	review := &EnclaveLauncher{device: fixture.core, store: store, host: broker, state: state, check: disclosed}
+	host := &EnclaveProvisioner{device: fixture.core, store: store}
+	fixture.core.compute.Store(&sidecarComputeComponents{entries: append(slices.Clone(fixture.core.compute.Load().(*sidecarComputeComponents).entries), &sidecarComputeEntry{
+		registration: &sidecarComputeRegistration{name: enclaveClientComponentName},
+		component:    &EnclaveClient{launch: &EnclaveLauncher{device: fixture.core, store: store, host: host, state: state, check: disclosed}},
+	})})
+	attempt := &enclaveAttempt{host: host, review: EnclaveLaunchReview{
+		NetworkId: fixture.net.networkId, MemberId: sponsor.memberId, DeviceId: sponsor.sidecarId, Provider: EnclaveProviderCathedral,
+		Incarnation: 1, Shape: "cpu-1", DisclosureVersion: 2,
+	}}
+	for _, step := range []struct {
+		name    string
+		connect string
+		run     func() error
+	}{
+		{name: "the review", connect: `{"services":["alpha"]}`, run: func() error {
+			_, err := review.Plan(t.Context(), EnclaveLaunchSpec{Provider: EnclaveProviderCathedral, Name: "studio", Shape: "cpu-1"})
+			return err
+		}},
+		{name: "the start", connect: `{"services":["zeta"]}`, run: func() error { return attempt.current(t.Context()) }},
+	} {
+		entry := fixture.extend(step.connect)
+		fixture.apply(fixture.member, entry)
+		fixture.apply(fixture.admission, entry)
+		waits := 0
+		clock.waited = func() {
+			waits += 1
+			if waits == 2 {
+				fixture.compileACL()
+			}
+		}
+		// the first read is the one of who launches. The synthetic network's policy grants no launch, so it refuses this
+		// one, and says so again once nothing is on its way
+		installedAtRead = installedAtRead[:0]
+		err := step.run()
+		if !errors.Is(err, ErrSidecarGateDenied) || waits != 2 || !slices.Equal(installedAtRead, []bool{false, false, false, true, true}) {
+			t.Fatalf("%s was judged %v with the policy installed at %v, after %d waits", step.name, err, installedAtRead, waits)
+		}
 	}
 }

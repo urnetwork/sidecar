@@ -7,6 +7,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
@@ -40,8 +41,13 @@ func TestMailClientGroupWritesAreFiledByAConfirmedAct(t *testing.T) {
 		filed[signedType] += 1
 		return world.repos.file(world.device, signedType, body)
 	})
+	made := len(world.repos.creations)
 	if _, err := daemon.EnableFiledBy(ctx, act.fileStatement); err != nil {
 		t.Fatal(err)
+	}
+	if creations := world.repos.creations[made:]; len(creations) == 0 ||
+		slices.ContainsFunc(creations, func(creation *EvsCreateRepoArgs) bool { return creation.FileStatement == nil }) {
+		t.Fatalf("%d mail repos were made to turn mail on, not each filed by the act", len(creations))
 	}
 
 	args := &MailCreateGroupArgs{LocalPart: "team", Confirmed: true}

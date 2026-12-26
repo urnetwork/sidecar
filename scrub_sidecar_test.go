@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // A shared write goes by the person's list: a match they kept goes as written, one not decided or redacted refuses the
@@ -213,6 +215,51 @@ func TestPreviewRedactionReadsTheNewestEntries(t *testing.T) {
 		if preview.PlacesCounted != step.counted || preview.PlaceCount != step.places || preview.RunCount != step.places {
 			t.Fatalf("with %T the person is shown %+v; reading the vault: %v", step.streams, preview,
 				record.readNewest(t.Context(), logId))
+		}
+	}
+}
+
+// That a string never left is claimed only where the vault was read to its newest entry, which may name where it went
+// (§37.10). What the device holds already is read whole both times.
+func TestPreviewRedactionClaimsNeverLeftOfAVaultReadToItsEnd(t *testing.T) {
+	world := newTestRecordBodyWorld()
+	logId := world.auth.logId
+	host, reader, _ := testPinSession(t, logId)
+	t.Cleanup(host.Close)
+	world.writerId, world.auth.writerId = reader.sidecarId, reader.sidecarId
+	streams := &testInlineStreams{world: world, store: &testInlineStore{SidecarStore: scratchStoreOf(reader.store)},
+		slot: RecordSlot{SlotId: NewEvsSlotId()}}
+	env := testRecordSealEnv(t, world.writerId, world.key, slices.Concat(testRecordSealedFixture().randoms...))
+	for _, prompt := range []string{"a violet echo", "nothing"} {
+		// what the person asked ur's own Harness, whose model calls the record names one by one
+		args := testRecordNoteArgs(logId, "")
+		args.Kind, args.Body = RecordKindContext, &protocol.ContextBody{Stage: 2, Harness: HarnessRunHarnessName, Prompts: []string{prompt}}
+		entry, err := RecordSeal(env, args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		streams.notes = append(streams.notes, entry)
+	}
+	streams.slot.Rows = []*RecordSlotRow{streams.notes[0].SlotRow(0), streams.notes[1].SlotRow(1), streams.notes[0].SlotRow(2)}
+	record, err := host.Record()
+	if err != nil {
+		t.Fatal(err)
+	}
+	record.writer.identityPublicKey = world.auth.publicKey
+	for _, step := range []struct {
+		streams   RecordStreams
+		neverLeft bool
+	}{
+		{streams: streams, neverLeft: true},
+		{streams: RecordStreamsUnavailable{}},
+	} {
+		record.Bind(step.streams, func() RecordAuthView { return world.auth })
+		preview, err := host.PreviewRedaction(t.Context(), []byte("violet"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if preview.PlaceCount != 1 || preview.PlacesCounted != step.neverLeft || preview.NeverLeft != step.neverLeft {
+			t.Fatalf("with %T the person is shown %+v", step.streams, preview)
 		}
 	}
 }

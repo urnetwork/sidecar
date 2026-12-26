@@ -113,6 +113,13 @@ func TestAttachedOwner(t *testing.T) {
 			t.Fatalf("%s asked for a run: %v", id, err)
 		}
 	}
+	// every way to a run opens the vault, and hears it there
+	core := testComputeSidecar()
+	core.compute.Store(newSidecarComputeComponents(core, []*sidecarComputeRegistration{
+		newSidecarComputeRegistration(agentsComponentName, func(*Sidecar) (*AgentsClient, error) { return world.client(world.cloud), nil }, nil)}))
+	if vault, err := core.attachedVault(); vault != nil || !errors.Is(err, errAttachedOwner) {
+		t.Fatalf("a tagged runner opened the vault: %+v, %v", vault, err)
+	}
 	world.enclaves[world.cloud] = &AgentsEnclave{SponsorId: world.member}
 	if err := world.client(world.cloud).attachedOwner(); err != nil {
 		t.Fatalf("the person's own agents' enclave was refused: %v", err)

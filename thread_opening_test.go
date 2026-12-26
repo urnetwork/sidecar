@@ -127,6 +127,29 @@ func (self *threadPullStore) OpenThreadPulls(ctx context.Context, folder string,
 	return []ThreadPull{{Title: "Speed up the parser", Branch: "fast-parser", Paths: []string{"parser_test.go"}, OpenedMillis: 1}}, nil
 }
 
+// The daemon opens a person's session agent at the repository of the folder their command ran in. One that a harness opens has
+// no folder, since a folder's threads are its person's.
+func TestDaemonOpensAPersonsAgentAtItsFolder(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	threadTestGit(t, root, "init", "-q", "-b", "main", root)
+	below := filepath.Join(root, "internal")
+	if err := os.MkdirAll(below, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	const person, harness = 1, 2
+	methods := newTestHarnessDaemonMethods(world, map[int64]bool{harness: true})
+	for pid, want := range map[int64]string{person: root, harness: ""} {
+		agent, _ := testHarnessDaemonAgent(t, world, methods, &testHarnessCaller{pid: pid, confirmed: true}, &HarnessAgentParams{Model: harnessTestModel, Folder: below})
+		if spec := agent.(*harnessAgent).spec; spec.Folder != want {
+			t.Errorf("caller %d's agent opened at %q, not %q", pid, spec.Folder, want)
+		}
+	}
+}
+
 // A session a person starts in a folder of a repository gets that repository's threads and its open pull requests, as
 // context: the run is tainted, and private for what the connection answered, and threads_list reads the same threads.
 // A session started in the home folder, or with no folder, gets none.

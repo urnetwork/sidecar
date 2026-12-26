@@ -181,6 +181,7 @@ EvsReadFrame.path: {number: 5, type: EvsReadPathReply, row: evs-11, sees: "path 
 EvsReadFrame.object: {number: 6, type: EvsReadObject, row: evs-7, sees: "ranges and slots read"}
 EvsReadFrame.end: {number: 7, type: bool, row: evs-7, sees: "a framed reply's end"}
 EvsReadFrame.error: {number: 8, type: EvsRefusalReply, row: evs-7, pending: "QD-662: a framed reply evs could not finish ends with this refusal in its last frame's place; evs-7 names each answer's status and not the framing"}
+EvsReadFrame.takes_writes_ms: {number: 9, type: uint64, row: evs-9, sees: "for how long at least the store has refused no write of the network's for its plan"}
 EvsHeadSummary.ref_id: {number: 1, type: bytes, row: evs-2, sees: "ref ids"}
 EvsHeadSummary.version: {number: 2, type: uint64, row: evs-3, sees: "version v"}
 EvsHeadSummary.chain: {number: 3, type: bytes, row: evs-3, sees: "chain C_v"}

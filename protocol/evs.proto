@@ -885,6 +885,9 @@ message EvsReadFrame {                  // the read reply: frames, each u32be(le
   bool end = 7;
   EvsRefusalReply error = 8;            // the reply could not be finished: the last frame in end's place, UNAVAILABLE,
                                         // which a reader answers as that refusal (QD-662)
+  uint64 takes_writes_ms = 9;           // beside a fresh single-ref read's head, to the repo's own network: for how
+                                        // long at least the store has refused it no write for its plan or its payment,
+                                        // 1 while it does; 0 where the service can't say (QD-2094)
 }
 message EvsHeadSummary {                // all a reader sees of a head (11.8's fill row, 11.9), and GET .../refs's rows
   bytes ref_id = 1;

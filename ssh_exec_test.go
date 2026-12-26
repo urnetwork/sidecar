@@ -35,6 +35,18 @@ func testSshExecRequest(t *testing.T) (*testSshCommand, *sshCommandClient, *SshE
 	return test, client, cmd
 }
 
+// A command that brought no result back names its enclave to the agent, beside the refusal as it was (PAR-15).
+func TestSshExecFailureNamesItsEnclave(t *testing.T) {
+	_, _, cmd := testSshExecRequest(t)
+	run := &HarnessRun{runId: NewId(), agentId: NewId()}
+	cmd.host, cmd.tools = "build1", &EnclaveTools{run: run.runId, agent: run.agentId}
+	ctx := harnessCallContext(t.Context(), NewHarnessCall(&HarnessCallArgs{Run: run, ToolCallId: "call-1", ToolName: "ssh_exec"}))
+	result, err := cmd.harnessResult(ctx, &SidecarOutcome{State: ApprovalOutcomeNotDone, Err: ErrSshCommandRefused})
+	if result != nil || !errors.Is(err, ErrSshCommandRefused) || !strings.HasPrefix(err.Error(), `enclave "build1": `) {
+		t.Fatalf("a command whose session was lost ended with %+v, %v", result, err)
+	}
+}
+
 // A tainted command goes outward even with Internet egress off when
 // the target can still dial services. The review covers all fields.
 func TestSshExecTaintedAutoEnclaveIsKind24(t *testing.T) {

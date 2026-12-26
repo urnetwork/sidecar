@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"context"
+	"errors"
 )
 
 // Retains one enrollment. A service reference must not follow a device
@@ -120,13 +121,24 @@ func (self *programImportOwner) reviewing(ctx context.Context) error {
 	return self.readable(ctx)
 }
 
+// The person's programs as their record stands. A read that another sync crossed found nothing wrong with them, so it is
+// made again, as often as an import's page is: its own sync waits that one out.
+func (self *programImportOwner) definitions(ctx context.Context) (*ProgramDefinitionSnapshot, error) {
+	for try := 1; ; try++ {
+		view, err := self.store.DefinitionSnapshot(ctx)
+		if err == nil || !errors.As(err, new(*programReadCrossed)) || self.settings.ImportReadTryMaxCount <= try {
+			return view, err
+		}
+	}
+}
+
 // All definition reads keep the member, vault and exact enrollment fixed.
 // The journal's own lock and predecessor checks remain mandatory for edits.
 func (self *programImportOwner) DefinitionSnapshot(ctx context.Context) (*ProgramDefinitionSnapshot, error) {
 	if err := self.readable(ctx); err != nil {
 		return nil, err
 	}
-	view, err := self.store.DefinitionSnapshot(ctx)
+	view, err := self.definitions(ctx)
 	if err != nil {
 		return nil, err
 	}

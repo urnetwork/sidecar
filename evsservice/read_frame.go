@@ -1,4 +1,5 @@
-// A read reply's frames (§11.9's reply row; EVS1-M2-14): u32be(length) | EvsReadFrame, the head summary first, then
+// A read reply's frames (§11.9's reply row; EVS1-M2-14): u32be(length) | EvsReadFrame, the head summary first, with for
+// how long the store has taken the network's writes beside it where the read is fresh (§11.9's writes row), then
 // each statement after the pin, `behind`, each path, then the objects the request names, the last frame with end
 // set (sidecar.EncodeEvsReadFrame). Objects are streamed as they are read, in round 2:
 //
@@ -69,7 +70,7 @@ func (self *readAttempt) stream(reply *readReply) {
 	request.Writer.WriteHeader(http.StatusOK)
 	stream := &readStream{request: request}
 	stream.flusher, _ = request.Writer.(http.Flusher)
-	if !stream.frame(&protocol.EvsReadFrame{Head: reply.head}) {
+	if !stream.frame(&protocol.EvsReadFrame{Head: reply.head, TakesWritesMs: reply.takesWritesMs}) {
 		return
 	}
 	if reply.reseed != nil && !stream.frame(reseedStatementFrame(self.refId, reply.reseed)) {

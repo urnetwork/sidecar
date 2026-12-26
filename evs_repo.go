@@ -141,6 +141,9 @@ type EvsFileInfo struct {
 	// The ref's head the read verified and pinned.
 	HeadVersion uint64
 	headChain   [32]byte
+	// For how long at least the store had refused this network no write for its plan as it answered a fresh read, 1 while
+	// it did, in ms (EvsReadFrame.takes_writes_ms); 0 where it did not say.
+	takesWritesMs uint64
 	// Under the repo's prefix write rules (DESIGN-DETAILS 16.2.5): the versions over this one that this device
 	// ignores, 0 where it is evs's newest; and held or update where a rule set this device cannot read yet, pending
 	// or a later release's, holds back everything above the version shown, empty otherwise.

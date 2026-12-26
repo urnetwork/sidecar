@@ -96,6 +96,26 @@ func TestHarnessDeadlinePlanKeepsSkeletonFirst(t *testing.T) {
 	}
 }
 
+// A child that a feature's step names starts no earlier than its skeleton does, though nothing the step needs is open.
+func TestHarnessDeadlineSkeletonHoldsBackAChild(t *testing.T) {
+	world, value := newHarnessWorkEventWorld(t, nil)
+	agent := value.(*harnessAgent)
+	agent.startDeadline(&harnessInput{requested: world.clock.Now(), text: "in 10 hours", origin: HarnessPersonOrigin()})
+	agent.setTestPlan(
+		AgentWorkStep{Id: "search", Title: "Search", State: AgentWorkTodo, Estimate: 30, Agent: &AgentWorkLaunch{Model: harnessTestModel, Instructions: "Write the search."}},
+		AgentWorkStep{Id: "store", Title: "Store a note", State: AgentWorkTodo, Estimate: 30, Skeleton: true},
+	)
+	if err := agent.startReadySteps(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if plan, _ := agent.run.work.deadlinePlan(); plan.Steps[0].State != AgentWorkTodo {
+		t.Fatalf("the feature's child started ahead of the skeleton: %+v", plan.Steps[0])
+	}
+	if _, ready := agent.run.work.readyChildren(false); len(ready) != 1 || ready[0].Id != "search" {
+		t.Fatalf("the feature's step waits for more than the skeleton: %+v", ready)
+	}
+}
+
 // At 25% of the time a skeleton that does not work fails a fit whose forecast
 // still holds. One cut answers it, and so does a skeleton that works by then.
 func TestHarnessDeadlineSkeletonDueAtFirstCheck(t *testing.T) {

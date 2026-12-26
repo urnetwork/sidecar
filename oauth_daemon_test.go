@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"math"
 	"runtime"
 	"slices"
 	"strings"
@@ -1767,5 +1768,71 @@ func TestSidecarServiceComponentWaitsForAnInstallingPolicy(t *testing.T) {
 	fixture.apply(fixture.admission, entry)
 	if view, connect, err := component.connectPolicy(t.Context(), false); err != nil || view == nil || connect == nil || clock.waits != 1 {
 		t.Fatalf("a call beside a statement was judged by %v after %d waits: %v", connect, clock.waits, err)
+	}
+}
+
+// A clock that moves only as its test's reads take time and as its waits, which end at once, are over.
+type settledReadClock struct {
+	RealClock
+	passed time.Duration
+	waits  int
+}
+
+func (self *settledReadClock) Now() time.Time {
+	return time.Date(2026, time.March, 4, 5, 6, 7, 0, time.UTC).Add(self.passed)
+}
+
+func (self *settledReadClock) After(timeout time.Duration) <-chan time.Time {
+	self.passed += timeout
+	self.waits += 1
+	over := make(chan time.Time, 1)
+	over <- self.Now()
+	return over
+}
+
+// What a read takes itself is not held against it. On a device where one read is longer than ConnectionReadMovedTimeout,
+// a read that a single statement moved under was never made again, and the person got the refusal although the state stood
+// still from then on. One that never stands still ends all the same, after a bounded number of reads.
+func TestSettledConnectionReadReadsAgainAfterASlowRead(t *testing.T) {
+	fixture := newTestConnectionServiceWorld(t)
+	store, err := fixture.core.ConnectionStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	timeout, interval := store.settings.ConnectionReadMovedTimeout, store.settings.ConnectionReadMovedInterval
+	quick := time.Millisecond
+	clock := &settledReadClock{}
+	fixture.core.clock = clock
+	for name, test := range map[string]struct {
+		took  time.Duration
+		moved int
+		reads int
+	}{
+		"a slow read of a still state":   {took: timeout, moved: 0, reads: 1},
+		"moved under a quick read":       {took: quick, moved: 1, reads: 2},
+		"moved under a slow read":        {took: timeout, moved: 1, reads: 2},
+		"moved under a far slower read":  {took: 10 * timeout, moved: 1, reads: 2},
+		"never still under slow reads":   {took: timeout, moved: math.MaxInt, reads: 2},
+		"never still under quick reads":  {took: quick, moved: math.MaxInt, reads: 1 + int((timeout+quick+interval-1)/(quick+interval))},
+		"never still under halved reads": {took: timeout / 2, moved: math.MaxInt, reads: 3},
+	} {
+		for _, moved := range []error{errConnectionReadMoved, ErrComputePolicyUnread} {
+			reads := 0
+			clock.passed, clock.waits = 0, 0
+			answer, err := SettledConnectionRead(t.Context(), fixture.core, func(ctx context.Context) (string, error) {
+				reads += 1
+				clock.passed += test.took
+				if reads <= test.moved {
+					return "", moved
+				}
+				return "what stands", nil
+			})
+			if reads != test.reads || clock.waits != reads-1 {
+				t.Errorf("%s: %d reads and %d waits, not %d reads", name, reads, clock.waits, test.reads)
+			}
+			if settled := test.moved < test.reads; settled && (err != nil || answer != "what stands") || !settled && !errors.Is(err, moved) {
+				t.Errorf("%s: the person got %q, %v", name, answer, err)
+			}
+		}
 	}
 }

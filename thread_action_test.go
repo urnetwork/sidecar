@@ -521,3 +521,44 @@ func TestThreadFinishRequiresTheRecordedWorktreeHead(t *testing.T) {
 		t.Fatal("recorded head", step, err)
 	}
 }
+
+// Work that is gone from its branch can still be dropped, though nothing is left to archive or remove: the sheet says that
+// only the thread closes, and the Restore of a thread closed so says that its work does not come back. The review shows
+// that nobody knows who took the work away.
+func TestThreadDropOfWorkAlreadyGone(t *testing.T) {
+	fixture := newThreadPullsWorld(t)
+	tip := fixture.branch("lost", fixture.clock.Now())
+	fixture.scan()
+	fixture.git("branch", "-q", "-D", "lost")
+	fixture.scan()
+	gone := fixture.thread("lost")
+	if view := harnessThreadViewOf(&ThreadVersion{Thread: gone}); view.State != "gone unmerged" || !strings.HasSuffix(view.Closed, ", by unknown") {
+		t.Fatalf("shown as %+v", view)
+	}
+	h := &Harness{clock: fixture.clock, threads: &harnessThreads{store: fixture.store}}
+	decide := func(verb string, want ...string) {
+		t.Helper()
+		choice := &ThreadChoice{Verb: verb, Id: threadReviewId(gone.Id)}
+		sheet, err := h.PreviewThread(t.Context(), choice)
+		if err != nil || sheet.Blocked != "" {
+			t.Fatalf("the sheet of %s: %+v, %v", verb, sheet, err)
+		}
+		for _, line := range want {
+			if !slices.Contains(sheet.Lines, line) {
+				t.Fatalf("the sheet of %s says %q, not %q", verb, sheet.Lines, line)
+			}
+		}
+		if err := h.ApplyThread(t.Context(), choice, sheet.Digest, SidecarActConfirmed); err != nil {
+			t.Fatal(err)
+		}
+	}
+	decide(ThreadDrop, "Drop only this thread. Its work is already gone from the branch, so nothing is removed. Restore the thread within 30 days.",
+		"Last commit "+tip)
+	if dropped := fixture.thread("lost"); dropped.State != ThreadStateDropped || dropped.Close == nil || dropped.Close.Text != "Dropped, its work already gone" {
+		t.Fatalf("dropped as %+v", dropped)
+	}
+	decide(ThreadRestore, "Reopen this thread. Its work is not brought back.")
+	if again := fixture.thread("lost"); again.State != ThreadStateOpen {
+		t.Fatalf("restored as %+v", again)
+	}
+}
