@@ -837,6 +837,7 @@ func (self *SidecarApi) ComputeBalanceWithPeriod(ctx context.Context) (*ComputeB
 	return balance, err
 }
 
+// ComputeBalance with a query of its own.
 func (self *SidecarApi) computeBalance(ctx context.Context, query url.Values) (*ComputeBalance, error) {
 	answer := &computeBalanceAnswer{}
 	err := self.sendJson(ctx, &sidecarApiRequest{
