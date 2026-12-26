@@ -379,7 +379,8 @@ A person also acknowledges a compute disclosure on an approval-capable device or
 register                  a consented, approval-capable device signs KeyRegister after a device or presence
                           decision, never harness; a presence key's KeyRegister also carries the new key's own
                           signature over its body (WebAuthn: UP and UV set; fields 9 and 10 under purpose
-                          key-proof, §7.9's record bytes) and, from a device that registered a live presence key,
+                          key-proof, §7.9's record bytes; for a browser, asked for in the key origin alone, §7.9's
+                          Browsers) and, from a device that registered a live presence key,
                           that key's countersignature (countersign, below); clients request attestation none, so
                           KeyRegister.attestation stays in the format empty and no device or reader verifies an
                           attestation (owner decision 608); a P-256 key's public_key, in KeyRegister and KeyRow
@@ -429,7 +430,19 @@ webauthn-es256 (COSE -7)  FIDO2 keys and Windows Hello through the platform WebA
                           its current signer's certificate, which for a rotated key depends on the Android
                           version, so those of before and after a rotation are both listed. The app reads
                           this table through the sdk and keeps none of its own. Exact match, no subdomain or
-                          wildcard; tests use fixture origins in testdata/
+                          wildcard, and refused where the client data says that a page of another origin was above
+                          the one that asked (crossOrigin or a topOrigin); tests use fixture origins in testdata/
+  the key origin          https://sidecar.ur.io, a name of its own beside that table (webAuthnKeyOrigin; owner
+                          decisions 1437 and 1441): where a browser's passkey is made, replaced, removed and answered,
+                          beside the key origin's own words, where ur.io's page neither has the challenge nor can change
+                          them. For a device with the bit browser it is the only one that counts, for a KeyRegister's own
+                          proof as for a countersignature (7.9's Browsers); no other device's KeyRegister is proven
+                          there. Taken
+                          in ur.io's page (crossOrigin with topOrigin https://ur.io, or with none, as Safari writes
+                          it, the key origin's frame-ancestors then being what names ur.io) and in a window of its
+                          own; under any other page refused. Chrome asks in such a frame from version 84. Safari and
+                          Firefox get a window of the key origin's own instead (18.8), and every browser gets one to
+                          make a passkey. ur.io's page never asks for one
 webauthn-rs256 (COSE -257)  Windows Hello on the many computers whose security chip makes no P-256 key for it:
                           webauthn-es256's rows hold, but for the key and its signature
   key                     KeyRegister.public_key is the RSA modulus alone, big-endian with no zero in front, 2,048
@@ -450,7 +463,8 @@ ecdsa-p256-sha256         Secure Enclave keys created with kSecAccessControlUser
   registration            no remote attestation of a Secure Enclave key's access control exists on an unmanaged
                           device, and none is asked; its label is presence, as every key's is (owner decision 608)
   per use                 DER ECDSA P-256 over §6.9's signed bytes; presence is the registering device's assertion
-countersign               (§7.9's presence row; owner decisions 185, 187) a key's per-use check over an act's
+countersign               (§7.9's presence row; owner decisions 185, 187; a browser's from the key origin alone,
+                          owner decision 1441) a key's per-use check over an act's
                           countersigned bytes in place of §6.9's signed bytes, a WebAuthn key's challenge being
                           base64url(SHA-256(those bytes)), with UV: a WebAuthn key with UV set, and
                           ecdsa-p256-sha256 only from a key created with kSecAccessControlUserPresence, used
