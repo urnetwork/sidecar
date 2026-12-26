@@ -627,14 +627,13 @@ func TestUrComputeBudgetRaiseSaysWhatIsNotKnown(t *testing.T) {
 	stand.replies[sidecar.DaemonMethodComputeBudgetRaise] = []any{&sidecar.ComputeBudgetRaiseResult{Outcome: sidecar.ComputeBudgetRaiseUncertain}}
 	cli, output := testUrComputeCli(t, stand)
 	agentId := sidecar.NewId()
-	budgets := urComputeBudgets
-	urComputeBudgets = func(ctx context.Context, cli *urCli, network string) ([]*urComputeBudget, error) {
-		return []*urComputeBudget{{Subject: "agent", SubjectId: agentId, Period: "day", CapNanoUsd: 5 * urComputeNanoUsdPerUsd, LeftNanoUsd: urComputeNanoUsdPerUsd}}, nil
+	left := int64(urComputeNanoUsdPerUsd)
+	stand.replies[sidecar.DaemonMethodComputeBudgets] = []any{
+		&sidecar.DaemonComputeBudgetsReply{Budgets: []*sidecar.ComputeBudgetView{{Subject: "agent", SubjectId: agentId, Period: "day", CapNanoUsd: 5 * urComputeNanoUsdPerUsd, LeftNanoUsd: &left}}},
 	}
-	defer func() { urComputeBudgets = budgets }()
 	code := cli.main(context.Background(), []string{"ur", "compute", "budget", "raise", agentId.String(), "--day=12.50"})
 	calls, _, _ := stand.recorded()
-	if text := output.stderr.String(); code == urExitOk || len(calls) != 1 || !strings.Contains(text, "it isn't known yet whether the limit was raised") || output.stdout.String() != "" {
+	if text := output.stderr.String(); code == urExitOk || !slices.Equal(calls, []string{sidecar.DaemonMethodComputeBudgets, sidecar.DaemonMethodComputeBudgetRaise}) || !strings.Contains(text, "it isn't known yet whether the limit was raised") || output.stdout.String() != "" {
 		t.Fatalf("exit %d after %d calls: %q, %q", code, len(calls), text, output.stdout.String())
 	}
 }
