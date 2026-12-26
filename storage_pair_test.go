@@ -698,6 +698,35 @@ func TestStoragePairAdmitsOnlyOnceBothConfirmed(t *testing.T) {
 	}
 }
 
+// The list marks the paired device that receives this device's mail, and no other.
+func TestStoragePairListMarksTheMailsReceiver(t *testing.T) {
+	world := newIslandPairTestWorld(t)
+	a, b := world.island("a"), world.island("b")
+	a.onDeps = func(deps *islandPairingDeps) {
+		deps.receiver = func(ctx context.Context, peerId Id) bool { return peerId == b.sidecarId }
+	}
+	a.start()
+	a.open()
+	b.open()
+	for _, act := range []func() (*IslandPairing, error){
+		func() (*IslandPairing, error) { return a.engine.start(t.Context(), b.sidecarId, SidecarActConfirmed) },
+		func() (*IslandPairing, error) { return b.engine.start(t.Context(), a.sidecarId, SidecarActConfirmed) },
+		func() (*IslandPairing, error) {
+			return a.engine.confirm(t.Context(), b.sidecarId, true, SidecarActConfirmed, nil)
+		},
+		func() (*IslandPairing, error) {
+			return b.engine.confirm(t.Context(), a.sidecarId, true, SidecarActConfirmed, nil)
+		},
+	} {
+		if _, err := act(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if marked, other := a.pairingOf(b), b.pairingOf(a); marked.State != IslandPairingPaired || !marked.Receiver || other.State != IslandPairingPaired || other.Receiver {
+		t.Fatalf("the device whose peer receives its mail lists %+v, and that peer lists %+v", marked, other)
+	}
+}
+
 // The window's close ends every pairing not yet filed and drops what was signed for it: an offer nobody confirmed
 // twice admits nothing, and the island leaves evs/store.
 func TestStoragePairWindowCloseDropsWhatWasHeld(t *testing.T) {

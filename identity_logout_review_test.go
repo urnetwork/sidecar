@@ -6,7 +6,9 @@ package sidecar
 
 import (
 	"errors"
+	"net/http"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -139,5 +141,26 @@ func TestLogoutReviewedConfirmsTheLossShown(t *testing.T) {
 	}
 	if running.currentIdentity() == nil {
 		t.Error("a refused sign-out signed the device out")
+	}
+}
+
+// The review asks this device's own store what it holds of a vault. The vault that an app has just made has no key yet,
+// which the store answers in place of a list, and nothing of it is lost; any other refusal leaves the vault named.
+func TestLogoutReviewAsksItsStoreWhatAVaultHolds(t *testing.T) {
+	unkeyed, refused := testConfigId("logout review unkeyed vault"), testConfigId("logout review refused vault")
+	client := newEvsTestClient(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		refusal := &evsTestRefusal{status: http.StatusNotFound, reply: &protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND}}
+		if strings.Contains(request.URL.Path, evsUrlId(unkeyed)) {
+			refusal = &evsTestRefusal{status: http.StatusConflict, reply: &protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING}}
+		}
+		evsTestRefuse(writer, refusal)
+	}), newEvsTestStore(t)).client
+	core := &Sidecar{settings: DefaultSidecarSettings()}
+	core.leg = &sidecarConnectLeg{sidecar: core, components: []SidecarComponent{&EvsComponent{client: client}}}
+	if !core.logoutVaultEmpty(unkeyed) {
+		t.Error("a vault that has no key yet is named among the only copies")
+	}
+	if core.logoutVaultEmpty(refused) {
+		t.Error("a vault that the store refused to list is said to hold nothing")
 	}
 }
