@@ -2,9 +2,8 @@
 // here (evacuate_resolve.go), and an epoch's copy its moves and its path map (epoch_copy_index.go,
 // path_map_read_scratch.go). It holds nothing that isn't in the store too, so a run that is cut off loses nothing with it.
 //
-// Where a program has a temporary directory it is a file there, gone as it is closed (evacuate_spool_disk.go). A
-// browser's Worker has none, and an Android app is given one that it can't write: there it is memory
-// (evacuate_spool_memory.go), and also a store whose disk is full can still free some.
+// It is a file in the host's TemporaryDirectory, gone as it is closed (evacuate_spool_disk.go). A browser's Worker has no
+// files: there it is memory (evacuate_spool_memory.go), so also a store whose disk is full can still free some.
 
 package evsservice
 
@@ -26,7 +25,8 @@ type spoolFile interface {
 	Close() error
 }
 
-// A new spool: in directory where spools are files, the system's temporary directory when empty.
+// A new spool: in directory where spools are files. Empty: the system's temporary directory, but on Android, which has
+// none for an app (ErrSpoolDirectory).
 func newEvacuateSpool(directory string) (*evacuateSpool, error) {
 	file, err := openSpoolFile(directory)
 	if err != nil {

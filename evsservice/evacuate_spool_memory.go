@@ -1,4 +1,4 @@
-//go:build js || android
+//go:build js
 
 package evsservice
 
