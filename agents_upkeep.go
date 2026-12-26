@@ -14,13 +14,14 @@
 //	          network whose only devices are the person's own has nobody to read from. A watch that did not start is
 //	          tried again after the outbox's waits
 //
-// Nothing runs while the app is in the background, or before the device has an identity and a client. The outbox and the
-// inbox ask the clock for nothing while nothing waits.
+// Nothing runs while the app is in the background, or before the device has an identity and a client. Where nothing
+// waits, and for a member without agents, the clock is asked for nothing.
 
 package sidecar
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 )
@@ -296,7 +297,7 @@ func (self *agentsUpkeep) runDeposits() {
 			}
 			return
 		}
-		if watchErr != nil {
+		if watchErr != nil && !self.hasNoAgents(watchErr) {
 			retry.again()
 		} else {
 			retry.reset()
@@ -332,6 +333,14 @@ func (self *agentsUpkeep) runDeposits() {
 			return
 		}
 	}
+}
+
+// Whether err says, by the network's log as this device verified it, that the member has no agents: only the log or
+// the device's clients change that, so no clock is asked.
+func (self *agentsUpkeep) hasNoAgents(err error) bool {
+	var required *AuthFeatureRequiredError
+	return errors.Is(err, ErrAgentReposOff) && errors.As(err, &required) ||
+		errors.Is(err, ErrAgentsRepoAbsent) && self.sidecar.EvsClient() != nil
 }
 
 // Waits until the device's clients change, at most wait. False once the upkeep has ended.
