@@ -279,6 +279,46 @@ func TestSessionClaimLapsesThroughAnOvertakenRead(t *testing.T) {
 	successor.release()
 }
 
+// PROG-3, QD-2094. A start at another device's store can run out of time as it reads the claim again. That device had
+// answered the read before, which others overtook, so nobody is told that it is away.
+func TestSessionClaimStartOvertakenAtAHolderIsNotAway(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	hold := &evsTestHold{handler: writer.server}
+	writer.holder.next = &evsTestTransport{handler: hold}
+	writer.test.client.settings.ReadStaleRetryCount = 0
+	runId := NewId()
+	claims, others := testSessionClaimPairOn(t, writer.evsTestWriter, runId)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	lease, err := others.acquire(ctx, runId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.release()
+	if holder, err := claims.holder(ctx, runId); err != nil || holder != lease.claim.Holder {
+		t.Fatalf("the session is held by %s, not %s: %v", holder, lease.claim.Holder, err)
+	}
+
+	overtaken := hold.arm(evsTestIsRead, false)
+	defer overtaken.let()
+	started := make(chan error, 1)
+	go func() {
+		_, err := claims.acquire(ctx, runId)
+		started <- err
+	}()
+	awaitSessionClaimHeld(t, ctx, overtaken)
+	testSessionClaimOvertakeRead(t, ctx, writer.evsTestWriter, others)
+	late := hold.arm(evsTestIsRead, false)
+	defer late.let()
+	overtaken.let()
+	awaitSessionClaimHeld(t, ctx, late)
+	claims.clock.(*harnessTestClock).Advance(claims.settings.SessionClaimTimeout)
+	late.let()
+	if err := <-started; errors.Is(err, errSessionClaimStoreAway) || !errors.Is(err, errSessionClaimOvertaken) {
+		t.Fatalf("a start whose read others overtook at a holder that answers: %v", err)
+	}
+}
+
 // PROG-3, QD-2227. An enclave run's companion is written beside its claim, among the same writers. The first writes that
 // they overtook refused the run's start. The companion's own path is still held to the version its writer read.
 func TestSessionClaimCompanionOutlastsTheVaultsOtherWriters(t *testing.T) {

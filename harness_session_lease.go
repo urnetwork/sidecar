@@ -119,6 +119,10 @@ func (self *harnessSessionClaims) acquireVersion(ctx context.Context, runId Id, 
 	for errors.Is(err, errSessionClaimOvertaken) && attempt.Err() == nil {
 		// where many agents work in one vault at once, their writes can overtake every read one makes
 		holder, version, err = self.observe(attempt, vault, runId)
+		if attempt.Err() != nil && errors.Is(err, errSessionClaimStoreAway) {
+			// the time ended in a later try, but the store had answered: another device that holds it is not away
+			err = errSessionClaimOvertaken
+		}
 	}
 	if err != nil {
 		return nil, err
