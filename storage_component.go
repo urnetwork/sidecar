@@ -283,6 +283,10 @@ func (self *storageComponent) closeIslandPairings() {
 // records the designating island's whole move once its log designates another device (storage_migrate_designate.go),
 // which only a host that can hold the island does.
 func (self *storageComponent) limitsAnswered() {
+	// the first answer says which store is in use: what waits for that hears it now, not at the next read
+	if self.sidecar.storeTracker().isProvisional() {
+		self.sidecar.RefreshCurrentStore()
+	}
 	self.reconcile()
 	if service := self.held(); service != nil {
 		service.HostChanged()

@@ -630,6 +630,8 @@ type storageStoreTracker struct {
 	genesisSha256 []byte
 	nextId        uint64
 	listeners     []storeListenerEntry
+	// hears that what InUse is became known, and each change of it after; the session component's (session_component.go)
+	knownListener func()
 	// the remote stores dialed, at most one per store
 	remotes []storageRemote
 	// the remote stores' status source is registered on the Sidecar, once for its life
@@ -753,6 +755,8 @@ func (self *storageStoreTracker) moveWithNotifyLock(current *StorageStoreRef, ge
 			return previous.clone(), false, err
 		}
 	}
+	becameKnown := !provisional && (changed || !self.initialized || self.provisional)
+	knownListener := self.knownListener
 	if !self.initialized || changed {
 		self.selection += 1
 	}
@@ -791,6 +795,9 @@ func (self *storageStoreTracker) moveWithNotifyLock(current *StorageStoreRef, ge
 			remote.close()
 		}
 	}
+	if becameKnown && knownListener != nil {
+		knownListener()
+	}
 	return inUse, atCurrent, nil
 }
 
@@ -798,6 +805,21 @@ var (
 	storeTrackersLock sync.Mutex
 	storeTrackers     = map[weak.Pointer[Sidecar]]*storageStoreTracker{}
 )
+
+// Whether InUse was read while no tier was known, so the next read may be the first that knows it.
+func (self *storageStoreTracker) isProvisional() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.initialized && self.provisional
+}
+
+// Sets what hears that InUse became known, or changed, nil for nothing. It is called under notifyLock, so it may read no
+// store.
+func (self *storageStoreTracker) setKnownListener(listener func()) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.knownListener = listener
+}
 
 // This Sidecar's tracker, made at first use and dropped with the Sidecar.
 func (self *Sidecar) storeTracker() *storageStoreTracker {
