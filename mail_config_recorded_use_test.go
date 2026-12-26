@@ -54,7 +54,7 @@ func TestMailConfigARecordedUseMakesNoAddress(t *testing.T) {
 	}
 
 	// a category's use, which made a label and no address
-	category, err := phone.config.CreateBurnerRecord(ctx, &MailCreateBurnerArgs{Alias: "github", MailboxRepoId: testMailConfigMailboxId})
+	category, err := phone.config.CreateBurnerRecord(ctx, &MailCreateBurnerArgs{Alias: "github", Site: "github.com", MailboxRepoId: testMailConfigMailboxId})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +77,7 @@ func TestMailConfigARecordedUseMakesNoAddress(t *testing.T) {
 	notMade("a deleted address", lookup != nil, err)
 
 	// an address's use, which made no label
-	burner, err := recorded.config.CreateBurnerRecord(ctx, &MailCreateBurnerArgs{Alias: "ada", MailboxRepoId: testMailConfigMailboxId})
+	burner, err := recorded.config.CreateBurnerRecord(ctx, &MailCreateBurnerArgs{Alias: "ada", Site: "ada.example", MailboxRepoId: testMailConfigMailboxId})
 	notMade("a category after an address's use", burner != nil, err)
 	rotation, err := recorded.config.RotateBurnerRecord(ctx, &MailRotateBurnerArgs{Label: category.Label, Name: "github"})
 	notMade("a rotation after an address's use", rotation != nil, err)

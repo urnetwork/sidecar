@@ -396,7 +396,14 @@ func approvalUnlockAct(action *protocol.CanonicalAction) string {
 	enclave := action.GetEnclave()
 	switch SidecarActionKind(action.GetKind()) {
 	case SidecarActionAliasCreate:
-		return "make the mail address " + name(action.GetAlias())
+		act := "make the mail address " + name(action.GetAlias())
+		switch {
+		case action.GetCategorySite() != "":
+			act += " for " + name(action.GetCategorySite())
+		case action.GetFollowsLabel() != "":
+			act += " in place of the one at " + name(action.GetFollowsLabel())
+		}
+		return act
 	case SidecarActionAliasDelete:
 		return "delete the mail address " + name(action.GetAlias())
 	case SidecarActionDnsSet:

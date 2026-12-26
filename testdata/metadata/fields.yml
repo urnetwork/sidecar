@@ -773,6 +773,8 @@ unset:
   CanonicalAction.restore_paths: "AD4: a server-gated action's CanonicalAction holds only fields its gate already sees (§16.6)"
   CanonicalAction.restore_preview_id: "AD4: a server-gated action's CanonicalAction holds only fields its gate already sees (§16.6)"
   CanonicalAction.alias_group: "AD4: a server-gated action's CanonicalAction holds only fields its gate already sees (§16.6)"
+  CanonicalAction.category_site: "AD4: a server-gated action's CanonicalAction holds only fields its gate already sees (§16.6)"
+  CanonicalAction.follows_label: "AD4: a server-gated action's CanonicalAction holds only fields its gate already sees (§16.6)"
   CanonicalAction.versioning: "AD4: a server-gated action's CanonicalAction holds only fields its gate already sees (§16.6)"
   # Answered (QD-799): egress_change's mode, which no GrantActivate or gate carries, its kind taking no server path;
   # CanonicalAction.egress_mode now maps in testdata/approval_compute/metadata_rows.yml, kind 19's create at the broker

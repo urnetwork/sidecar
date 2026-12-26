@@ -93,6 +93,8 @@ var ErrMailConfigGroupChanged = errors.New("mail config: the selected group chan
 type MailCreateBurnerArgs struct {
 	// The action's alias, which an approver sees: the local part the burner is made for.
 	Alias string
+	// The site it is for, which an approver sees too, and which an approval of it holds to: required.
+	Site string
 	// The owner's mailbox.
 	MailboxRepoId Id
 	// Whether it has its own selector and records (§15.9).
@@ -579,6 +581,10 @@ func (self *MailConfig) CreateBurnerRecord(ctx context.Context, args *MailCreate
 	if !ValidMailLocalPart(args.Alias) {
 		return nil, ErrMailLocalPartInvalid
 	}
+	if args.Site == "" {
+		// never presented as the plain address alias names
+		return nil, fmt.Errorf("%w: a burner for no site", ErrMailConfigInvalid)
+	}
 	hasDrawer := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -596,7 +602,7 @@ func (self *MailConfig) CreateBurnerRecord(ctx context.Context, args *MailCreate
 		Replying: args.Replying,
 		Created:  uint64(self.clock.Now().UnixMilli()),
 	}
-	canonical := &protocol.CanonicalAction{Kind: uint32(SidecarActionAliasCreate), Alias: args.Alias}
+	canonical := &protocol.CanonicalAction{Kind: uint32(SidecarActionAliasCreate), Alias: args.Alias, CategorySite: args.Site}
 	outcome, err := self.authorize(ctx, canonical, &mailConfigCreateBurnerEffect{config: self, burner: burner}, &args.Action)
 	if err != nil {
 		return nil, err

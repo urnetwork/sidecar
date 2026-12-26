@@ -40,6 +40,7 @@
 package sidecar
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -177,7 +178,7 @@ func (self *MailClient) CreateBurner(ctx context.Context, args *MailBurnerCreate
 	}
 
 	localPart := mailBurnerLocalPart(site)
-	info, err := config.CreateBurnerRecord(ctx, &MailCreateBurnerArgs{Alias: localPart, MailboxRepoId: mailboxId, Action: args.Action})
+	info, err := config.CreateBurnerRecord(ctx, &MailCreateBurnerArgs{Alias: localPart, Site: mailBurnerSite(site), MailboxRepoId: mailboxId, Action: args.Action})
 	if err != nil {
 		return nil, err
 	}
@@ -249,9 +250,9 @@ func mailBurnerVaultEntryId(label string) Id {
 	return entryId
 }
 
-// The local part a burner for site takes: the first label of its host's registrable domain, letters and digits
-// only, else mail.
-func mailBurnerLocalPart(site string) string {
+// The site a burner is for, as its approval names it: site's registrable domain, else its host as given. Two pages of
+// one site are one site here, and two sites that share their first label are two.
+func mailBurnerSite(site string) string {
 	host := site
 	if parsed, err := url.Parse(site); err == nil && parsed.Host != "" {
 		host = parsed.Host
@@ -262,10 +263,16 @@ func mailBurnerLocalPart(site string) string {
 	if index := strings.LastIndex(host, ":"); 0 <= index && !strings.Contains(host[index:], "]") {
 		host = host[:index]
 	}
-	name := host
 	if registrable, ok := mailRegistrableDomain(host); ok {
-		name = registrable
+		return registrable
 	}
+	return cmp.Or(host, site)
+}
+
+// The local part a burner for site takes: the first label of its host's registrable domain, letters and digits
+// only, else mail.
+func mailBurnerLocalPart(site string) string {
+	name := mailBurnerSite(site)
 	if label, _, ok := strings.Cut(name, "."); ok {
 		name = label
 	}
@@ -460,11 +467,11 @@ func (self *mailRemoteBurnerEffect) Run(ctx context.Context, effectKey []byte) (
 }
 
 // A burner made through the receiver (CreateBurner on a paired device; the file header's remote row): its canonical
-// action names the local part the receiver's mailcfg names, so this device's gate holds and reserves the act as it
+// action names the site and the local part the receiver's mailcfg names, so this device's gate holds and reserves the act as it
 // would the local one.
 func (self *mailRemoteCall) createBurner(ctx context.Context, site string, action MailConfigActionArgs) (*MailBurnerCreated, error) {
 	effect := &mailRemoteBurnerEffect{call: self, site: site}
-	canonical := &protocol.CanonicalAction{Kind: uint32(SidecarActionAliasCreate), Alias: mailBurnerLocalPart(site)}
+	canonical := &protocol.CanonicalAction{Kind: uint32(SidecarActionAliasCreate), Alias: mailBurnerLocalPart(site), CategorySite: mailBurnerSite(site)}
 	outcome, err := self.gatedAct(ctx, canonical, &action, effect)
 	if err != nil {
 		return nil, err
