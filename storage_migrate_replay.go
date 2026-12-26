@@ -274,7 +274,7 @@ func storageMigrateReplayResume(ctx context.Context, args *StorageMergeArgs, ref
 	}
 	for i, sourceVersion := range later[:min(replayed, len(later))] {
 		destinationVersion := history.Versions[replayed-1-i]
-		if destinationVersion.Ignored || destinationVersion.State == "collected" || destinationVersion.State == "dropped" ||
+		if destinationVersion.kind == protocol.EvsEntryKind_EVS_ENTRY_DIRECTORY || destinationVersion.Ignored || destinationVersion.State == "collected" || destinationVersion.State == "dropped" ||
 			sourceVersion.Removed != destinationVersion.Removed {
 			return 0, 0, true, nil
 		}
@@ -486,7 +486,7 @@ const (
 	storageMergeCreated storageMergeOutcome = iota
 	// The path holds the same content already: a rerun's own write, or the same change on both sides.
 	storageMergeSame
-	// The path holds other content, which stays.
+	// The path holds other content or a directory, which stays.
 	storageMergeOther
 )
 
@@ -519,6 +519,10 @@ func storageMergeCreate(ctx context.Context, args *StorageMergeArgs, refName []b
 		return storageMergeOther, err
 	}
 	held, err := storageMergeFileInfo(ctx, args.Destination, refName, filePath, 0)
+	if errors.Is(err, ErrEvsTokenInvalid) {
+		// a directory stands there, and stays as another file would
+		return storageMergeOther, nil
+	}
 	if err != nil {
 		return storageMergeOther, err
 	}
