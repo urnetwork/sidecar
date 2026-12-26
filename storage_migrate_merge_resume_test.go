@@ -8,6 +8,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"net/http"
 	"slices"
 	"testing"
 	"time"
@@ -223,4 +224,75 @@ func TestStorageMigrateMergeMailcfgResumeLeavesARemovedAddress(t *testing.T) {
 	if read, _, err := test.destination.read(t, removed); !errors.Is(err, ErrEvsPathAbsent) {
 		t.Errorf("the removed address reads %q, %v", read, err)
 	}
+}
+
+// Two repos of one name, where the source has a file at the place of a directory of the destination's: it goes beside,
+// as it does where a file stands there. The merge ended as failed at each try, its source cut.
+func TestStorageMigrateMergeFileBesideADirectory(t *testing.T) {
+	merge := newStorageMergeTest(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	merge.write(merge.source, "trip", []byte("the phone's"))
+	merge.write(merge.source, "z-last.txt", []byte("the phone's"))
+	merge.write(merge.destination, "trip/day.txt", []byte("the store's"))
+	merge.destination.server.know("trip (Pixel)")
+	result, err := storageMergeGeneral(t.Context(), merge.args)
+	if err != nil || *result != (StorageMergeResult{Written: 1, Beside: 1}) {
+		t.Fatalf("the merge: %+v, %v", result, err)
+	}
+	storageResumeTestRequire(t, merge.destination, map[string]string{
+		"trip/day.txt": "the store's", "trip (Pixel)": "the phone's", "z-last.txt": "the phone's",
+	})
+}
+
+// The other way round no file of the source's directory can go where the destination has a file. That refuses the merge
+// and asks again without it, the source in use as before. It ended as failed, and at each resume again, for good: a
+// source that takes no writes and a move that offers no other answer.
+func TestStorageMigrateMergeBelowAFileAsksAgain(t *testing.T) {
+	merge := newStorageMergeTest(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	merge.write(merge.source, "docs/day.txt", []byte("the phone's"))
+	merge.write(merge.destination, "docs", []byte("the store's"))
+	test := storageResumeTestClash(t, merge)
+	engine := test.engine()
+	test.propose(engine)
+	clash := storageClashTestClashOf(t, test.startClashed(engine), test.repos[0])
+	asked, err := engine.ResolveClash(t.Context(), *clash.ClashId, string(SidecarMigrationMerge), SidecarActConfirmed)
+	if err != nil || asked.State != SidecarMigrationClashed {
+		t.Fatalf("the merge below a file: %+v, %v", asked, err)
+	}
+	again := storageClashTestClashOf(t, asked, test.repos[0])
+	if again.Choice != "" || again.Error == "" || slices.Contains(again.Choices, SidecarMigrationMerge) || !slices.Contains(again.Choices, SidecarMigrationSkip) ||
+		asked.Repos[0].Step != SidecarMigrationStepInventoried {
+		t.Fatalf("the clash asked again: %+v at %s", again, asked.Repos[0].Step)
+	}
+	done, err := engine.ResolveClash(t.Context(), *again.ClashId, string(SidecarMigrationSkip), SidecarActConfirmed)
+	if err != nil || done.State != SidecarMigrationDone {
+		t.Fatalf("the skip: %+v, %v", done, err)
+	}
+	storageResumeTestRequire(t, merge.destination, map[string]string{"docs": "the store's"})
+}
+
+// A repo that extends the destination's runs out of room half-way. The retry goes on from what arrived. It took what the
+// move itself had written for a change of the destination's, and asked about a clash nobody has.
+func TestStorageMigrateReplayRetriedForRoomAsksNothing(t *testing.T) {
+	test := newStorageSameIdTest(t, map[string]string{"a.txt": "at the fork"})
+	test.write(test.source, "a.txt", []byte("the phone's"))
+	test.write(test.source, "z-last.txt", []byte("the phone's"))
+	engine := test.engine()
+	test.propose(engine)
+	test.destinationClient.SetWritePlanHook(func(ctx context.Context, plan *EvsWritePlan) error {
+		if slices.ContainsFunc(plan.Paths, func(planned *EvsPlannedPath) bool { return planned.Path == "z-last.txt" }) {
+			return &EvsError{Status: http.StatusForbidden, Code: protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_LIMIT}
+		}
+		return nil
+	})
+	full, err := engine.Start(t.Context(), test.migrationId, Id{}, SidecarActConfirmed)
+	if err != nil || full.State != SidecarMigrationClashed || len(full.Clashes) != 1 || full.Clashes[0].Reason != SidecarMigrationClashNoRoom {
+		t.Fatalf("the move with no room left: %+v, %v", full, err)
+	}
+	storageSameIdRequire(t, test.destination, "a.txt", "the phone's")
+	test.destinationClient.SetWritePlanHook(nil)
+	done, err := engine.Resolve(t.Context(), test.migrationId, test.repos[0].RepoId, SidecarMigrationRetry, SidecarActConfirmed)
+	if err != nil || done.State != SidecarMigrationDone || len(done.Clashes) != 0 {
+		t.Fatalf("the retry: %+v, %v", done, err)
+	}
+	storageResumeTestRequire(t, test.destination, map[string]string{"a.txt": "the phone's", "z-last.txt": "the phone's"})
 }

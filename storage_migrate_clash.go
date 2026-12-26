@@ -1012,6 +1012,11 @@ func (self *storageMigrationRun) refork(ctx context.Context, repo *SidecarMigrat
 	if err != nil {
 		return err
 	}
+	if relation == StorageMigrateSameIdDiverged && repo.SameId == StorageMigrateSameIdExtends && repo.MergeBeganMillis != 0 {
+		// a run of this move that stopped for room wrote there itself: the replay goes on past what it wrote, and its
+		// version checks still stop at a path that another changed
+		relation = StorageMigrateSameIdExtends
+	}
 	repo.SameId, repo.Forks = relation, forks
 	if relation == StorageMigrateSameIdDiverged {
 		return self.reopen(ctx, repo, "", fmt.Errorf("%w: both stores moved past their last common version", ErrStorageMergeConflict))

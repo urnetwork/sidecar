@@ -461,6 +461,10 @@ func (self *storageMigrationRun) merge(ctx context.Context, repo *SidecarMigrati
 		if errors.Is(err, errStorageConfigReviewChanged) {
 			return self.reopen(ctx, repo, "", err)
 		}
+		if errors.Is(err, ErrEvsPathKind) {
+			// a file below what the destination holds as a file, which no later try could write either
+			err = fmt.Errorf("%w: %w", ErrStorageMergeRefused, err)
+		}
 		if errors.Is(err, ErrStorageMergeRefused) || errors.Is(err, ErrStorageMergeConflict) {
 			return self.reopen(ctx, repo, SidecarMigrationMerge, err)
 		}
