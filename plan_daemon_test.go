@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"testing"
 )
@@ -60,6 +61,19 @@ func TestPlanControlErrorSaysWhatTheCompanyAnswered(t *testing.T) {
 		{err: fmt.Errorf("%w: %w", ErrPlanSigninUnheard, ErrEvsFormat2GateUnknown), want: ErrPlanSigninUnheard},
 		{err: fmt.Errorf("%w: another", ErrPlanAccountMismatch), want: ErrPlanAccountMismatch},
 		{err: planRefusal(PlanCodeOff, PlanIdGrok, secret, "off"), want: ErrPlanSigninRefused},
+		// what ends an act of the person's own on their own device, and has nothing to do with who asked
+		{err: ErrConnectionDisconnectChanged, want: ErrPlanLoginChanged},
+		{err: fmt.Errorf("%w: %w", errDeviceSealConflict, &EvsError{Status: http.StatusConflict}), want: ErrPlanLoginChanged},
+		{err: ErrPlanLoginStands, want: ErrPlanLoginStands},
+		{err: fmt.Errorf("%w: %w", ErrPlanDiscovery, secret), want: ErrPlanDiscovery},
+		{err: fmt.Errorf("%w: another state", ErrPlanSigninRedirect), want: ErrPlanSigninRedirect},
+		{err: ErrPlanSigninSpent, want: ErrPlanSigninSpent},
+		{err: fmt.Errorf("a write: %w", &EvsError{Status: http.StatusPreconditionFailed}), want: ErrPlanVaultUnanswered},
+		{err: &evsUnsettledPushError{cause: &EvsError{Status: http.StatusServiceUnavailable}}, want: ErrPlanVaultUnanswered},
+		{err: &EvsHolderOfflineError{Err: secret}, want: ErrPlanVaultUnanswered},
+		{err: &GkmError{Status: http.StatusServiceUnavailable}, want: ErrPlanVaultUnanswered},
+		// and what does
+		{err: fmt.Errorf("%w: %w", ErrPlanSigninRefused, ErrConnectionRefused), want: ErrPlanSigninRefused},
 	} {
 		answered := PlanControlError(c.err)
 		if answered != c.want || strings.Contains(answered.Error(), "credential") {

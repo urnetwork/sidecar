@@ -95,6 +95,10 @@ var (
 	// This device has not heard whether the network is in it, as one that is offline or just started: ErrPlanSigninUnkept
 	// would say no for a network that may well keep the login.
 	ErrPlanSigninUnheard = errors.New("plans: this device has not heard yet whether your network can keep a plan's login: check its connection and try again")
+	// The login's record kept moving under the act, or another device holds its renewal: nothing about who asked.
+	ErrPlanLoginChanged = errors.New("plans: the login is being renewed or was just changed by another of your devices: try again")
+	// The vault, or the key service it is read with, refused the act or gave no answer: nothing about who asked.
+	ErrPlanVaultUnanswered = errors.New("plans: your vault did not take or give the login just now: check this device's connection and try again")
 )
 
 // A sign-in as another account than the person's standing login of the plan (§30.5): the person confirms replacing it,
