@@ -8,6 +8,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"net/http"
 	"slices"
 	"testing"
 	"time"
@@ -267,4 +268,31 @@ func TestStorageMigrateMergeBelowAFileAsksAgain(t *testing.T) {
 		t.Fatalf("the skip: %+v, %v", done, err)
 	}
 	storageResumeTestRequire(t, merge.destination, map[string]string{"docs": "the store's"})
+}
+
+// A repo that extends the destination's runs out of room half-way. The retry goes on from what arrived. It took what the
+// move itself had written for a change of the destination's, and asked about a clash nobody has.
+func TestStorageMigrateReplayRetriedForRoomAsksNothing(t *testing.T) {
+	test := newStorageSameIdTest(t, map[string]string{"a.txt": "at the fork"})
+	test.write(test.source, "a.txt", []byte("the phone's"))
+	test.write(test.source, "z-last.txt", []byte("the phone's"))
+	engine := test.engine()
+	test.propose(engine)
+	test.destinationClient.SetWritePlanHook(func(ctx context.Context, plan *EvsWritePlan) error {
+		if slices.ContainsFunc(plan.Paths, func(planned *EvsPlannedPath) bool { return planned.Path == "z-last.txt" }) {
+			return &EvsError{Status: http.StatusForbidden, Code: protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_LIMIT}
+		}
+		return nil
+	})
+	full, err := engine.Start(t.Context(), test.migrationId, Id{}, SidecarActConfirmed)
+	if err != nil || full.State != SidecarMigrationClashed || len(full.Clashes) != 1 || full.Clashes[0].Reason != SidecarMigrationClashNoRoom {
+		t.Fatalf("the move with no room left: %+v, %v", full, err)
+	}
+	storageSameIdRequire(t, test.destination, "a.txt", "the phone's")
+	test.destinationClient.SetWritePlanHook(nil)
+	done, err := engine.Resolve(t.Context(), test.migrationId, test.repos[0].RepoId, SidecarMigrationRetry, SidecarActConfirmed)
+	if err != nil || done.State != SidecarMigrationDone || len(done.Clashes) != 0 {
+		t.Fatalf("the retry: %+v, %v", done, err)
+	}
+	storageResumeTestRequire(t, test.destination, map[string]string{"a.txt": "the phone's", "z-last.txt": "the phone's"})
 }
