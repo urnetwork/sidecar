@@ -375,7 +375,15 @@ func TestHarnessHostsCommandLeavesOutSilentHosts(t *testing.T) {
 	}
 	command := world.place(t, false)
 	<-asked
-	world.world.clock.Advance(world.world.harness.hosts.settings.SampleInterval)
+	pool := world.world.harness.hosts
+	// only the silent enclave is left to wait for
+	awaitTestState(t, "build2 has reported", func() bool {
+		pool.stateLock.Lock()
+		defer pool.stateLock.Unlock()
+		host := pool.hosts[Id{2}]
+		return host != nil && host.reachable && !host.sample.At.IsZero()
+	})
+	world.world.clock.Advance(pool.settings.SampleInterval)
 	placed := <-command
 	if placed.err != nil || placed.host != "build2" {
 		t.Fatalf("the command went to %q, %v", placed.host, placed.err)
