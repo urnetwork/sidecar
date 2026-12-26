@@ -277,6 +277,8 @@ const (
 	ApprovalLineAllows        = "allows"
 	ApprovalLineAddressRanges = "address_ranges"
 	ApprovalLineOtherNetwork  = "other_network"
+	// The most that a teammate's work with an agent may cost.
+	ApprovalLineSpendLimit = "spend_limit"
 	// The devices whose internet access another one uses.
 	ApprovalLineExits = "exits"
 	// A named socket: its name, the port on the device behind it, what it speaks, and its share of the connections.
@@ -445,6 +447,9 @@ const (
 	ApprovalWordMayPublish = "may_publish"
 	ApprovalWordMayRoute   = "may_route"
 	ApprovalWordMayRunHere = "may_run_agents"
+	// What a teammate may do with one agent.
+	ApprovalWordMaySeeAgent    = "may_see_agent"
+	ApprovalWordMayPromptAgent = "may_prompt_agent"
 	// What a message to support is about, who reads it, and what a file in it is.
 	ApprovalWordBug          = "bug"
 	ApprovalWordFeature      = "feature"
@@ -715,6 +720,10 @@ var approvalLineForms = map[string]approvalLineForm{
 	"CanonicalAction.grant_dst":                     {id: ApprovalLineReaches, parts: approvalReachParts},
 	"CanonicalAction.grant_allow": {id: ApprovalLineAllows, texts: map[string]string{"dial": ApprovalWordMayConnect, "listen": ApprovalWordMayAnswer,
 		"publish": ApprovalWordMayPublish, "route": ApprovalWordMayRoute, "ssh": ApprovalWordMayRunHere}},
+	"access_request:CanonicalAction.agent_id": {id: ApprovalLineAgent, kind: ApprovalValueCode},
+	"CanonicalAction.agent_level": {id: ApprovalLineAllows, words: map[uint64]string{
+		uint64(protocol.AclAgentLevel_ACL_AGENT_LEVEL_LOOK): ApprovalWordMaySeeAgent, uint64(protocol.AclAgentLevel_ACL_AGENT_LEVEL_PROMPT): ApprovalWordMayPromptAgent}},
+	"CanonicalAction.spend_limit_nano_usd":    {id: ApprovalLineSpendLimit, kind: ApprovalValueAmount},
 	"CanonicalAction.rule_id":                 {support: true},
 	"CanonicalAction.link_spki_sha256":        {support: true},
 	"CanonicalAction.predecessor_grant_id":    {support: true},
@@ -806,6 +815,10 @@ func approvalLineFormOf(kind SidecarActionKind, field protoreflect.FieldDescript
 // shows them, beside the values they came from. None where another part of the page says it.
 func (self *ApprovalRender) addLine(name string, field protoreflect.FieldDescriptor, values []protoreflect.Value, texts []string) *ApprovalLine {
 	form, _ := approvalLineFormOf(self.Kind, field)
+	if self.Version == canonicalActionVersionAgentRequest && field.Name() == "grant_allow" {
+		// a request for one agent says what it allows by its level
+		form.said = true
+	}
 	line := &ApprovalLine{Id: form.id, Name: name, Support: form.support}
 	for i, value := range values {
 		if form.parts != nil && field.Kind() == protoreflect.StringKind {

@@ -1072,7 +1072,8 @@ message CanonicalAction {                   // built by the daemon; hashed as st
                                             // decisions 737, 749); tls_publish uses 6 for 120 and 121 and 7 for
                                             // re-filing with 122 and 123. Version 8 is kind 15's requested
                                             // Harness grant alone, fields 8, 10, 11, 28 and 29, with scope
-                                            // false (QD-2084). Refuse unknown versions.
+                                            // false (QD-2084); version 10 the same for one agent, with 126 to
+                                            // 128 beside. Refuse unknown versions.
   bool scope = 13;                          // a multi-use template (16.6), which an agent asks for only through
                                             // mail_send's uses (owner decision 613)
   bytes repo_id = 14; string path = 15; bytes content_sha256 = 16; uint64 base_version = 17;  // O-tier evs_write,
@@ -1150,6 +1151,9 @@ message CanonicalAction {                   // built by the daemon; hashed as st
   uint32 visitor_pays = 121;                // AclVisitorPays number
   bytes predecessor_grant_id = 122;         // re-file only, 32 B
   bytes publish_generation = 123;           // re-file only, 16 B
+  bytes agent_id = 126;                     // version 10 only, 16 B: the one agent asked for
+  uint32 agent_level = 127;                 // version 10 only: AclAgentLevel number
+  uint64 spend_limit_nano_usd = 128;        // version 10 only: above 0 at the prompt level, 0 at the look level
 }
 
 // sidecar/protocol/program.proto
@@ -1484,7 +1488,11 @@ server     a CanonicalAction bound for a GrantActivate or a gate sets only kind,
            that path's gate sees: a grant 8, 10, 11, 28 and 29, version 4's also 38, sealed, and a share's
            40, a publish's also 5, 6, 7, 33 and 35; a version-3 access_request 8, 10, 11, 14, 26, 29 and 38;
            a version-8 access_request only fields 8, 10, 11, 28 and 29 for one requested Harness attachment
-           (QD-2083, QD-2084), scope false, one use, one source and one destination under a live requests rule.
+           (QD-2083, QD-2084), scope false, one use, one source and one destination under a live requests rule;
+           a version-10 access_request the same and 126 to 128, for one agent there: at level 1 the requester sees
+           its id and whether it works, at level 2 they also prompt, steer and stop it, under a spending limit on
+           paid calls for the whole time of the grant. Only a person's device files it, never a run or an agent.
+           No reader takes its grant before §16.6's agent_requests feature is on.
            A dns_* action takes 8 and 18 to 21; at version 5 only the broker's two, kind 19's create 38, sealed,
            39 and 42, and kind 21's raise 38, sealed, and 43, every other version-5 action taking no server
            path (DESIGN-COMPUTE.md §16.3); api, every reader's GrantActivate check and each gate parse the

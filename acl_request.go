@@ -282,6 +282,10 @@ func ParseAclGrantAction(action *protocol.CanonicalAction) (*AclGrantAsk, error)
 	if err != nil {
 		return nil, fmt.Errorf("%w: a subject of %d bytes", ErrAclGrantFieldInvalid, len(action.GetSubject()))
 	}
+	if action.GetVersion() == canonicalActionVersionAgentRequest {
+		// a rule cannot say which agent yet, and one without it would reach every agent there
+		return nil, fmt.Errorf("%w: a grant of one agent", ErrAclGrantFieldInvalid)
+	}
 	if len(action.GetRuleId()) != aclAtomByteCount {
 		return nil, fmt.Errorf("%w: a rule_id of %d bytes", ErrAclGrantFieldInvalid, len(action.GetRuleId()))
 	}

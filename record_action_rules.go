@@ -25,7 +25,9 @@
 // tls-signin-br5-atomic-refile-action, QD-1867): kind publish alone, one use, http with a finite expiry, naming the
 // exact requested grant it replaces in predecessor_grant_id, 122, and the publication in publish_generation, 123, 16
 // random bytes, which no other version sets, beside the sign-in fields as version 6 holds them; the GrantActivate that
-// activates it retires that predecessor in the same fold (acl_grant.go). At every version a clear grant_dst names its
+// activates it retires that predecessor in the same fold (acl_grant.go). Version 10 is version 8's request, kind
+// access_request in fields 8, 10, 11, 28 and 29, for one agent: agent_id, agent_level and spend_limit_nano_usd, 126 to
+// 128, which no other version sets (acl_agent_request.go). At every version a clear grant_dst names its
 // destination alone,
 // since a GrantActivate carries a prefix or a port only sealed (owner decision 220), so no parser admits what the
 // builder refuses.
@@ -88,6 +90,10 @@ const (
 	// A re-file's predecessor grant and publication, version 7's alone (QD-1867).
 	canonicalActionFieldPredecessorGrantId = 122
 	canonicalActionFieldPublishGeneration  = 123
+	// The one agent of a request for it, its level and its spending limit, version 10's alone.
+	canonicalActionFieldAgentId           = 126
+	canonicalActionFieldAgentLevel        = 127
+	canonicalActionFieldSpendLimitNanoUsd = 128
 
 	// field 37's version, versioning at format 2 (§11.7; RECORD-M10-03): the one version that may carry it.
 	canonicalActionVersionVersioning = 2
@@ -104,6 +110,8 @@ const (
 	canonicalActionVersionTlsRefile = 7
 	// A single owner-approved Harness grant under kind 15 (QD-2084).
 	canonicalActionVersionHarnessGrant = 8
+	// The same for one agent alone, at a level and under a spending limit (acl_agent_request.go).
+	canonicalActionVersionAgentRequest = 10
 )
 
 // The byte count of a version-7 re-file's publish_generation, the random nonce naming one live publication on its
@@ -171,11 +179,12 @@ var canonicalActionSealedGrantAllows = []string{"dial", "route"}
 // and 5, DESIGN-COMPUTE.md's kinds 19 to 26 and kind 5's field 49, at M12a (CACL-M12-01), whose rules are
 // approval_compute_kinds.go's; 6, a publish's sign-in fields, with §13.17's v1 (owner decisions 811 to 813); and 7, a
 // one-publisher re-file of a live publication (BR5, QD-1867). Version 8
-// identifies a single requested Harness grant under kind 15 (QD-2084).
+// identifies a single requested Harness grant under kind 15 (QD-2084), and version 10 one for a single agent.
 func CanonicalActionVersionKnown(version uint32) bool {
 	switch version {
 	case 1, canonicalActionVersionVersioning, canonicalActionVersionAccessRequest, canonicalActionVersionSealedGrant,
-		canonicalActionVersionCompute, canonicalActionVersionTlsSignIn, canonicalActionVersionTlsRefile, canonicalActionVersionHarnessGrant:
+		canonicalActionVersionCompute, canonicalActionVersionTlsSignIn, canonicalActionVersionTlsRefile, canonicalActionVersionHarnessGrant,
+		canonicalActionVersionAgentRequest:
 		return true
 	}
 	return false
@@ -312,6 +321,12 @@ func canonicalActionCheck(action *protocol.CanonicalAction, known func(version u
 	if version == canonicalActionVersionHarnessGrant {
 		if !aclHarnessGrantAction(action) {
 			return fmt.Errorf("%w: malformed Harness grant", ErrCanonicalActionInvalid)
+		}
+		return nil
+	}
+	if version == canonicalActionVersionAgentRequest {
+		if aclAgentRequestTerms(action) == nil {
+			return fmt.Errorf("%w: malformed request for one agent", ErrCanonicalActionInvalid)
 		}
 		return nil
 	}

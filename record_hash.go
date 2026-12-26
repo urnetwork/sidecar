@@ -309,7 +309,7 @@ func parseStoredCanonicalAction(stored []byte, known func(version uint32) bool) 
 	if err := canonicalActionCheck(action, known); err != nil {
 		return nil, err
 	}
-	if action.GetVersion() == canonicalActionVersionHarnessGrant {
+	if canonicalActionAsksForAgents(action.GetVersion()) {
 		canonical, err := proto.MarshalOptions{Deterministic: true}.Marshal(action)
 		if err != nil || !bytes.Equal(canonical, stored) {
 			return nil, fmt.Errorf("%w: noncanonical Harness grant", ErrRecordStoredInvalid)
@@ -433,8 +433,11 @@ func parseApprovalVersions(stored []byte, actionKnown func(uint32) bool, request
 			return nil, fmt.Errorf("%w: completion requires a person's one-use mail or address", ErrRecordStoredInvalid)
 		}
 	}
-	if action.Action.GetVersion() == canonicalActionVersionHarnessGrant && !bytes.Equal(action.Action.GetSubject(), request.GetRequesterSidecarId()) {
+	if canonicalActionAsksForAgents(action.Action.GetVersion()) && !bytes.Equal(action.Action.GetSubject(), request.GetRequesterSidecarId()) {
 		return nil, fmt.Errorf("%w: another Harness requester", ErrRecordStoredInvalid)
+	}
+	if action.Action.GetVersion() == canonicalActionVersionAgentRequest && (len(request.GetRunId()) != 0 || len(request.GetAgentId()) != 0) {
+		return nil, fmt.Errorf("%w: an agent asks for another person's agent", ErrRecordStoredInvalid)
 	}
 	if err := approvalRequestUsesCheck(request, action); err != nil {
 		return nil, err

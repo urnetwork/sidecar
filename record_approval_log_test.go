@@ -208,12 +208,17 @@ func TestRecordApprovalsRefusesATamperedAction(t *testing.T) {
 
 // An action of a version this build's approvers do not know is refused, never rendered (§22.5's §16 row).
 func TestRecordApprovalsRefusesAnUnknownActionVersion(t *testing.T) {
-	testRecordApprovalsRefusesDnsVersion(t, 9, sidecar.ErrCanonicalActionVersionUnknown, sidecar.ErrCanonicalActionInvalid)
+	testRecordApprovalsRefusesDnsVersion(t, 11, sidecar.ErrCanonicalActionVersionUnknown, sidecar.ErrCanonicalActionInvalid)
 }
 
 // Version 8 belongs to the requested Harness grant (QD-2084). The approver recognizes it and refuses a DNS action.
 func TestRecordApprovalsRefusesDnsAtVersionEight(t *testing.T) {
 	testRecordApprovalsRefusesDnsVersion(t, 8, sidecar.ErrCanonicalActionInvalid, sidecar.ErrCanonicalActionVersionUnknown)
+}
+
+// Version 10 is the same for one agent, and no DNS action's either.
+func TestRecordApprovalsRefusesDnsAtVersionTen(t *testing.T) {
+	testRecordApprovalsRefusesDnsVersion(t, 10, sidecar.ErrCanonicalActionInvalid, sidecar.ErrCanonicalActionVersionUnknown)
 }
 
 func testRecordApprovalsRefusesDnsVersion(t *testing.T, version uint32, want, other error) {

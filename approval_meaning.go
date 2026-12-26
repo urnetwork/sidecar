@@ -69,6 +69,8 @@ const (
 	ApprovalNoteDoesShareOut     = "does_share_out"
 	ApprovalNoteDoesShareIn      = "does_share_in"
 	ApprovalNoteDoesManageAgents = "does_manage_agents"
+	ApprovalNoteDoesSeeAgent     = "does_see_agent"
+	ApprovalNoteDoesPromptAgent  = "does_prompt_agent"
 	// An enclave: it is made, in the person's own cloud account where it names a region, and for an import; it reaches
 	// the internet straight; it is deleted.
 	ApprovalNoteDoesCreateEnclave = "does_create_enclave"
@@ -135,6 +137,8 @@ var approvalMeaningSentences = map[string]string{
 	ApprovalNoteDoesShareOut:        "Your device can reach another network after this.",
 	ApprovalNoteDoesShareIn:         "Another network can reach what is named here after this.",
 	ApprovalNoteDoesManageAgents:    "This device can give tasks to the agents there, steer them and stop them. They spend their sponsor's budget. It can't start new agents or open a shell.",
+	ApprovalNoteDoesSeeAgent:        "This device can see whether that one agent works or waits, and nothing of what it works on.",
+	ApprovalNoteDoesPromptAgent:     "This device can give that one agent tasks, steer it and stop it. Models you pay for by use stop at the limit here. Use of a plan isn't counted. It can't reach your other agents, start new ones or open a shell.",
 	ApprovalNoteDoesCreateEnclave:   "This creates a private machine in the cloud.",
 	ApprovalNoteDoesOwnCloud:        "Your own cloud account is billed for it.",
 	ApprovalNoteDoesPriceUnknown:    "Its price isn't known here.",
@@ -285,6 +289,11 @@ func approvalMeaningNotes(request *StoredApprovalRequest, detail *protocol.Canon
 		}
 	case SidecarActionAccessRequest:
 		add(ApprovalNoteDoesManageAgents, aclHarnessGrantAction(action))
+		if terms := aclAgentRequestTerms(action); terms != nil {
+			look := terms.level == protocol.AclAgentLevel_ACL_AGENT_LEVEL_LOOK
+			add(ApprovalNoteDoesSeeAgent, look)
+			add(ApprovalNoteDoesPromptAgent, !look)
+		}
 	case SidecarActionEnclaveCreate:
 		enclave := action.GetEnclave()
 		add(ApprovalNoteDoesCreateEnclave, true)

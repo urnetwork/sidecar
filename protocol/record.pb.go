@@ -1008,7 +1008,8 @@ type CanonicalAction struct {
 	// 5 with field 49 (§16.3); 6 for a publish setting field 120 or 121
 	// (QD-1510); 7 for a one-publisher TLS re-file, in fields 122 and 123
 	// (QD-1867). Version 8 is kind 15's requested Harness grant
-	// alone, fields 8, 10, 11, 28 and 29 (QD-2084), with scope false.
+	// alone, fields 8, 10, 11, 28 and 29 (QD-2084), with scope false;
+	// version 10 the same for one agent alone, with 126 to 128 beside.
 	// Approvers that do not know a version refuse it.
 	Scope         bool   `protobuf:"varint,13,opt,name=scope,proto3" json:"scope,omitempty"` // a multi-use template (16.6)
 	RepoId        []byte `protobuf:"bytes,14,opt,name=repo_id,json=repoId,proto3" json:"repo_id,omitempty"`
@@ -1093,8 +1094,13 @@ type CanonicalAction struct {
 	// predecessor in the same fold, and the approval binds both.
 	PredecessorGrantId []byte `protobuf:"bytes,122,opt,name=predecessor_grant_id,json=predecessorGrantId,proto3" json:"predecessor_grant_id,omitempty"` // tls_publish at version 7: the exact 32 B requested grant it replaces
 	PublishGeneration  []byte `protobuf:"bytes,123,opt,name=publish_generation,json=publishGeneration,proto3" json:"publish_generation,omitempty"`      // tls_publish at version 7: 16 random B naming the one live publication
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	// A request for one agent of another member, each set only at version 10 of access_request: what version 8 gives, held
+	// to these. api and every reader see them wherever a GrantActivate carries the action.
+	AgentId           []byte `protobuf:"bytes,126,opt,name=agent_id,json=agentId,proto3" json:"agent_id,omitempty"`                                    // the one agent, 16 B
+	AgentLevel        uint32 `protobuf:"varint,127,opt,name=agent_level,json=agentLevel,proto3" json:"agent_level,omitempty"`                          // AclAgentLevel
+	SpendLimitNanoUsd uint64 `protobuf:"varint,128,opt,name=spend_limit_nano_usd,json=spendLimitNanoUsd,proto3" json:"spend_limit_nano_usd,omitempty"` // the most that its paid calls for the requester may cost until the grant
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *CanonicalAction) Reset() {
@@ -1545,6 +1551,27 @@ func (x *CanonicalAction) GetPublishGeneration() []byte {
 		return x.PublishGeneration
 	}
 	return nil
+}
+
+func (x *CanonicalAction) GetAgentId() []byte {
+	if x != nil {
+		return x.AgentId
+	}
+	return nil
+}
+
+func (x *CanonicalAction) GetAgentLevel() uint32 {
+	if x != nil {
+		return x.AgentLevel
+	}
+	return 0
+}
+
+func (x *CanonicalAction) GetSpendLimitNanoUsd() uint64 {
+	if x != nil {
+		return x.SpendLimitNanoUsd
+	}
+	return 0
 }
 
 // What field 42 holds: the enclave an action creates, removes, sends into or turns default egress off for.
@@ -10267,7 +10294,7 @@ const file_protocol_record_proto_rawDesc = "" +
 	"\aversion\x18\x04 \x01(\rR\aversion\x12\x1b\n" +
 	"\tkey_index\x18\x05 \x01(\rR\bkeyIndex\x12\x1d\n" +
 	"\n" +
-	"body_apart\x18\x06 \x01(\bR\tbodyApart\"\xfb\x11\n" +
+	"body_apart\x18\x06 \x01(\bR\tbodyApart\"\xe9\x12\n" +
 	"\x0fCanonicalAction\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\rR\x04kind\x12\x1e\n" +
 	"\n" +
@@ -10339,7 +10366,11 @@ const file_protocol_record_proto_rawDesc = "" +
 	"openRoutes\x12!\n" +
 	"\fvisitor_pays\x18y \x01(\rR\vvisitorPays\x120\n" +
 	"\x14predecessor_grant_id\x18z \x01(\fR\x12predecessorGrantId\x12-\n" +
-	"\x12publish_generation\x18{ \x01(\fR\x11publishGenerationJ\x04\b\x17\x10\x18J\x04\b\x18\x10\x19J\x04\b\x19\x10\x1aJ\x04\b\"\x10#J\x04\b9\x10<J\x04\b=\x10FJ\x04\bG\x10PJ\x04\bQ\x10ZJ\x04\b[\x10x\"\xb9\x02\n" +
+	"\x12publish_generation\x18{ \x01(\fR\x11publishGeneration\x12\x19\n" +
+	"\bagent_id\x18~ \x01(\fR\aagentId\x12\x1f\n" +
+	"\vagent_level\x18\x7f \x01(\rR\n" +
+	"agentLevel\x120\n" +
+	"\x14spend_limit_nano_usd\x18\x80\x01 \x01(\x04R\x11spendLimitNanoUsdJ\x04\b\x17\x10\x18J\x04\b\x18\x10\x19J\x04\b\x19\x10\x1aJ\x04\b\"\x10#J\x04\b9\x10<J\x04\b=\x10FJ\x04\bG\x10PJ\x04\bQ\x10ZJ\x04\b[\x10x\"\xb9\x02\n" +
 	"\rEnclaveFields\x12\x1d\n" +
 	"\n" +
 	"enclave_id\x18\x01 \x01(\fR\tenclaveId\x12\x12\n" +

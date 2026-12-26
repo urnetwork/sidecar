@@ -17,7 +17,12 @@ import (
 // The exact clear fields of an SSH request. Reject duplicate actions,
 // ports and alternative spellings before the generic parser folds a set.
 func aclHarnessGrantAction(action *protocol.CanonicalAction) bool {
-	if action.GetVersion() != canonicalActionVersionHarnessGrant || action.GetKind() != uint32(SidecarActionAccessRequest) ||
+	return action.GetVersion() == canonicalActionVersionHarnessGrant && aclHarnessGrantFields(action, nil)
+}
+
+// The same for either version: terms are those of a request for one agent, nil for version 8.
+func aclHarnessGrantFields(action *protocol.CanonicalAction, terms *aclAgentTerms) bool {
+	if action.GetKind() != uint32(SidecarActionAccessRequest) ||
 		len(action.GetGrantDst()) != 1 || len(action.GetRuleId()) != aclAtomByteCount || action.GetExpiresMillis() <= 0 {
 		return false
 	}
@@ -30,11 +35,16 @@ func aclHarnessGrantAction(action *protocol.CanonicalAction) bool {
 	if err != nil || port != nil || !ok || target == (Id{}) || target == subject {
 		return false
 	}
-	return proto.Equal(action, &protocol.CanonicalAction{
+	expected := &protocol.CanonicalAction{
 		Kind: uint32(SidecarActionAccessRequest), Version: canonicalActionVersionHarnessGrant,
 		Subject: subject.Bytes(), RuleId: action.GetRuleId(), ExpiresMillis: action.GetExpiresMillis(),
 		GrantDst: action.GetGrantDst(), GrantAllow: []string{"ssh"},
-	})
+	}
+	if terms != nil {
+		expected.Version = canonicalActionVersionAgentRequest
+		expected.AgentId, expected.AgentLevel, expected.SpendLimitNanoUsd = terms.agentId.Bytes(), uint32(terms.level), terms.spendLimitNanoUsd
+	}
+	return proto.Equal(action, expected)
 }
 
 // Whether the request belongs to the dedicated action, including mixed

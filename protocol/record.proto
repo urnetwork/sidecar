@@ -151,7 +151,8 @@ message CanonicalAction {                   // built by the daemon; hashed as st
                                             // 5 with field 49 (§16.3); 6 for a publish setting field 120 or 121
                                             // (QD-1510); 7 for a one-publisher TLS re-file, in fields 122 and 123
                                             // (QD-1867). Version 8 is kind 15's requested Harness grant
-                                            // alone, fields 8, 10, 11, 28 and 29 (QD-2084), with scope false.
+                                            // alone, fields 8, 10, 11, 28 and 29 (QD-2084), with scope false;
+                                            // version 10 the same for one agent alone, with 126 to 128 beside.
                                             // Approvers that do not know a version refuse it.
   bool scope = 13;                          // a multi-use template (16.6)
   bytes repo_id = 14; string path = 15; bytes content_sha256 = 16; uint64 base_version = 17;  // O-tier evs_write,
@@ -231,6 +232,12 @@ message CanonicalAction {                   // built by the daemon; hashed as st
   // predecessor in the same fold, and the approval binds both.
   bytes predecessor_grant_id = 122;         // tls_publish at version 7: the exact 32 B requested grant it replaces
   bytes publish_generation = 123;           // tls_publish at version 7: 16 random B naming the one live publication
+  // A request for one agent of another member, each set only at version 10 of access_request: what version 8 gives, held
+  // to these. api and every reader see them wherever a GrantActivate carries the action.
+  bytes agent_id = 126;                     // the one agent, 16 B
+  uint32 agent_level = 127;                 // AclAgentLevel
+  uint64 spend_limit_nano_usd = 128;        // the most that its paid calls for the requester may cost until the grant
+                                            // ends; above 0 at the prompt level, 0 at the look level
 }
 // What field 42 holds: the enclave an action creates, removes, sends into or turns default egress off for.
 message EnclaveFields {

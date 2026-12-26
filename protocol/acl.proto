@@ -232,6 +232,17 @@ message AclRule {
   bool open_routes = 13;                  // a publish's: some route of its endpoint's table is optional or public,
                                           // so §21's checks read the name as reachable by anyone (§13.7)
   AclVisitorPays visitor_pays = 14;       // a publish's (§13.7)
+  // An activated version-10 access_request's, and no other rule's: the action's fields 126 to 128, for the device that
+  // holds the agent to enforce once the statement is compacted. Only under the agent_requests feature
+  bytes agent_id = 15;                    // the one agent, 16 B
+  AclAgentLevel agent_level = 16;
+  uint64 spend_limit_nano_usd = 17;
+}
+
+enum AclAgentLevel {
+  ACL_AGENT_LEVEL_UNSPECIFIED = 0;
+  ACL_AGENT_LEVEL_LOOK = 1;               // its id and whether it works
+  ACL_AGENT_LEVEL_PROMPT = 2;             // also prompt, steer and stop it
 }
 
 message AclRequestRule {
