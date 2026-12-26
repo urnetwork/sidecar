@@ -356,6 +356,11 @@ func aclGrantFoldOf(body *aclGrantBody, endMs int64) (*aclGrantFold, error) {
 		fold.rule.OpenRoutes = action.Action.GetOpenRoutes()
 		fold.rule.VisitorPays = protocol.AclVisitorPays(action.Action.GetVisitorPays())
 	}
+	if ask.agent != nil {
+		// without these the rule would be version 8's, for every agent there
+		fold.rule.AgentId, fold.rule.AgentLevel = ask.agent.agentId.Bytes(), ask.agent.level
+		fold.rule.SpendLimitNanoUsd = ask.agent.spendLimitNanoUsd
+	}
 	fold.retire = aclGrantRetireOf(body)
 	return fold, nil
 }

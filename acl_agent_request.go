@@ -1,13 +1,19 @@
 // A request for one agent on another person's device: version 10 of access_request. It asks for what version 8 does,
 // narrowed to that agent, to a level and, where the requester may prompt it, to what their work may cost. Version 8
-// keeps its bytes and its meaning and never carries these fields.
+// keeps its bytes and its meaning and never carries these fields. Its grant's rule holds them too, for the device that
+// has the agent. No reader takes such a grant before the network's agent_requests feature is on, as one that doesn't
+// know the version takes none.
 //
 // Package-level functions are safe for concurrent use.
 
 package sidecar
 
 import (
+	"bytes"
+	"cmp"
 	"math"
+	"slices"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -57,4 +63,39 @@ func aclAgentRequestTerms(action *protocol.CanonicalAction) *aclAgentTerms {
 // Whether version asks to manage agents on another person's device: all of them, or one.
 func canonicalActionAsksForAgents(version uint32) bool {
 	return version == canonicalActionVersionHarnessGrant || version == canonicalActionVersionAgentRequest
+}
+
+// A live grant of one agent on a device to another member's device.
+type aclAgentGrant struct {
+	grantId   []byte
+	expiresMs int64
+	aclAgentTerms
+}
+
+// Every live grant of one agent on destination to source, in the order of agents and, for each, the one that gives the
+// most first: the higher level, then the later end. A grant of every agent there is requestedHarnessGrant's alone.
+func (self *AclState) requestedAgentGrants(source, destination AclSubject, now time.Time) []*aclAgentGrant {
+	grants := []*aclAgentGrant{}
+	self.eachRequestedGrant(source, destination, now, func(row *protocol.AclRule, terms *aclAgentTerms) bool {
+		if terms != nil {
+			grants = append(grants, &aclAgentGrant{grantId: bytes.Clone(row.GetRuleId()), expiresMs: row.GetExpires(), aclAgentTerms: *terms})
+		}
+		return true
+	})
+	slices.SortFunc(grants, func(a, b *aclAgentGrant) int {
+		return cmp.Or(a.agentId.Cmp(b.agentId), cmp.Compare(b.level, a.level), cmp.Compare(b.expiresMs, a.expiresMs), bytes.Compare(a.grantId, b.grantId))
+	})
+	return grants
+}
+
+// The grant that lets source at agentId on destination, nil for none. With prior, that grant alone while it stands, so
+// that work under way keeps its grant and its limit; without one, the one that gives the most.
+func (self *AclState) requestedAgentGrant(source, destination AclSubject, agentId Id, now time.Time, prior []byte) *aclAgentGrant {
+	grants := slices.DeleteFunc(self.requestedAgentGrants(source, destination, now), func(grant *aclAgentGrant) bool {
+		return grant.agentId != agentId || len(prior) != 0 && !bytes.Equal(prior, grant.grantId)
+	})
+	if len(grants) == 0 {
+		return nil
+	}
+	return grants[0]
 }
