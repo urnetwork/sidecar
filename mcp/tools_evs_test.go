@@ -614,6 +614,18 @@ func TestEvsToolsRefuseGuardedRepos(t *testing.T) {
 	}
 }
 
+// A person's list that does not read refuses a shared write in words the agent can pass on, not as a tool that failed, and
+// nothing is written.
+func TestMcpEvsWriteSaysTheListCannotBeRead(t *testing.T) {
+	env := newTestEvsToolEnv(t)
+	env.tools.scanErr = sidecar.ErrRedactionListUnavailable
+	arguments := map[string]any{"repo": env.general.String(), "path": "notes.md", "content": "plain words", "base_version": 0}
+	wantMcpError(t, env.callTool(env.conn("2025-11-25"), "2025-11-25", "evs_write", arguments), McpCodeFailedPrecondition, "redaction list cannot be read")
+	if repo := env.evs.repos[env.general]; len(repo.writeArgs) != 0 {
+		t.Errorf("a write that no list checked reached its repo: %+v", repo.writeArgs)
+	}
+}
+
 // evs_repos names readable repos, never a secret one; evs_list leaves out the index's files unless asked.
 func TestEvsListingsOmitWhatTheGuardRefuses(t *testing.T) {
 	env := newTestEvsToolEnv(t)

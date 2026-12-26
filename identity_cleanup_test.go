@@ -824,9 +824,10 @@ func (self *testCleanupLimitsApi) RoundTrip(request *http.Request) (*http.Respon
 	return self.deltaApi.RoundTrip(request)
 }
 
-// An AdminSet member's Worker at k = 2 goes as an AuthorityProposal of its own, which the revoke answers by its
-// proposal_id; another admin's cosign completes it, and the Worker is revoked.
-func TestCleanupAdminSetMembersWorkerGoesAsProposal(t *testing.T) {
+// A team whose AdminSet's k is 2 and whose admin's Workers fill the cap, so a cleanup lists them and its revocation of each
+// goes as a proposal that waits for another admin: the first Worker listed, and the open item.
+func newTestCleanupProposalWorld(t *testing.T) (*testCleanupWorld, *testConfigTeam, testConfigDevice, *SidecarApprovalItem) {
+	t.Helper()
 	var team *testConfigTeam
 	var workerB testConfigDevice
 	// 6 admissions before b's third Worker, 7 after: from 90% of 7
@@ -851,7 +852,13 @@ func TestCleanupAdminSetMembersWorkerGoesAsProposal(t *testing.T) {
 	// an AdminSet member's Worker at k = 2 is admitted by a proposal of its own: b's third takes the count to 7 of 7
 	team.admitWorkerByProposal(team.adminB, team.adminC, "admin b worker c")
 	world.catchUp()
-	item := world.cleanupItem()
+	return world, team, workerB, world.cleanupItem()
+}
+
+// An AdminSet member's Worker at k = 2 goes as an AuthorityProposal of its own, which the revoke answers by its
+// proposal_id; another admin's cosign completes it, and the Worker is revoked.
+func TestCleanupAdminSetMembersWorkerGoesAsProposal(t *testing.T) {
+	world, team, workerB, item := newTestCleanupProposalWorld(t)
 	ctx := context.Background()
 	list, err := world.sidecar.PreviewCleanup(ctx, item.ApprovalId)
 	if err != nil {

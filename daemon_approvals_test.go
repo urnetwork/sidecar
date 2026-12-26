@@ -1281,6 +1281,43 @@ func TestHostKeyCosignsByTwoCalls(t *testing.T) {
 	presenceActTestCountersignedBy(t, posts, hostRow)
 }
 
+// An app that decides a cleanup by the daemon's two calls reads which revocations wait for another admin, and in words what
+// was done: a plain "done" let the person believe that the Workers were revoked.
+func TestCleanupDecidedByTwoCallsTellsWhatWaits(t *testing.T) {
+	cleanup, _, workerB, item := newTestCleanupProposalWorld(t)
+	daemon := newDispatchTestDaemon(t)
+	if err := daemon.AddSidecar(NewId(), cleanup.sidecar); err != nil {
+		t.Fatal(err)
+	}
+	for _, method := range DaemonApprovalsMethods(daemon) {
+		if err := daemon.RegisterMethod(method); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(daemon.cancel)
+	world := &presenceActTestWorld{devicesTestWorld: &devicesTestWorld{daemon: daemon}, session: make(chan struct{})}
+	// the revoke signs the list its device showed last
+	if _, err := cleanup.sidecar.PreviewCleanup(t.Context(), item.ApprovalId); err != nil {
+		t.Fatal(err)
+	}
+	begin := &DaemonPresenceBeginReply{}
+	if rpcErr := world.appCall(t, DaemonMethodApprovalsDecideBegin, &DaemonApprovalsDecideParams{ApprovalId: item.ApprovalId, Decision: SidecarDecisionRevoke}, begin); rpcErr != nil ||
+		begin.Refusal != nil || begin.ActId == nil {
+		t.Fatalf("the first call: %+v, %v", begin, rpcErr)
+	}
+	reply := &DaemonApprovalsDecideReply{}
+	if rpcErr := world.appCall(t, DaemonMethodApprovalsDecideFinish, &DaemonPresenceFinishParams{ActId: *begin.ActId}, reply); rpcErr != nil || reply.Refusal != nil {
+		t.Fatalf("the second call: %+v, %v", reply, rpcErr)
+	}
+	if len(reply.ProposalIds) != 2 || !strings.HasPrefix(reply.Text, "No page Worker is revoked yet. 2 page Workers wait for another Owner's or Admin's signature") {
+		t.Fatalf("the app reads %q with the proposals %v", reply.Text, reply.ProposalIds)
+	}
+	cleanup.catchUp()
+	if !cleanup.admitted(workerB) {
+		t.Fatal("a proposal short of k revoked the Worker")
+	}
+}
+
 // The second call of a cleanup's revoke answers what others must still sign, with a post's answer lost too, and any
 // other decision answers as before.
 func TestDaemonDecideAnswersWhatACleanupLeavesWaiting(t *testing.T) {

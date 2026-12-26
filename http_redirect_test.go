@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // A server on this host whose every answer points to another of its ports, and how often each was asked.
@@ -83,7 +84,13 @@ func TestCredentialedClientsFollowNoRedirect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	now := time.Unix(1_700_000_000, 0)
+	aws, err := newCloudAwsTestAdapter(t, &now, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for name, client := range map[string]*http.Client{
+		"the AWS wizard":       aws.client,
 		"the guest's broker":   broker.client,
 		"the TLS edge's login": newTlsEdgeLogin(nil, servers.origin.URL, given).client,
 		"a login of its own":   newTlsEdgeLogin(nil, servers.origin.URL, nil).client,
