@@ -405,11 +405,13 @@ func newEvsPhoneWorld(t *testing.T) *evsPhoneWorld {
 	return world
 }
 
+var testWakeLeasesAll = &WakeLeasesArgs{Approvals: true, Mail: true}
+
 // What a phone's app holds while it is open: what wakes it, and its record's vault and its mailbox whole.
 func (self *evsPhoneWorld) holdAll(t *testing.T) {
 	t.Helper()
 	// this world opens no mail, so its mailbox is held beside
-	if held, err := self.sidecar.HoldWakeLeases(t.Context()); !errors.Is(err, ErrMailUnbound) || len(held.Approvals.Leased) != 1 {
+	if held, err := self.sidecar.HoldWakeLeases(t.Context(), testWakeLeasesAll); !errors.Is(err, ErrMailUnbound) || len(held.Approvals.Leased) != 1 {
 		t.Fatalf("held %+v, %v", held, err)
 	}
 	if err := self.sidecar.wakeLeasesState().holdMailbox(t.Context(), self.repo.repoId); err != nil {
@@ -452,7 +454,7 @@ func TestAClosedSidecarLeavesTheLeasesThatWakeIt(t *testing.T) {
 		}
 	}
 	posts, deletes := world.leases.postCount(), world.leases.deleteCount()
-	if _, err := world.sidecar.HoldWakeLeases(t.Context()); !errors.Is(err, ErrWakeLeasesNoEvs) {
+	if _, err := world.sidecar.HoldWakeLeases(t.Context(), testWakeLeasesAll); !errors.Is(err, ErrWakeLeasesNoEvs) {
 		t.Errorf("a closed Sidecar holds leases: %v", err)
 	}
 	if world.leases.postCount() != posts || world.leases.deleteCount() != deletes {
@@ -491,15 +493,30 @@ func TestAPhoneWithoutNotificationsIsWokenByNothing(t *testing.T) {
 	world := newEvsPhoneWorld(t)
 	world.holdAll(t)
 	open := world.repo.leaseField("")
-	if err := world.sidecar.EndWakeLeases(); err != nil {
-		t.Fatal(err)
+	if held, err := world.sidecar.HoldWakeLeases(t.Context(), &WakeLeasesArgs{}); err != nil || held.Approvals != nil || held.Mailbox {
+		t.Fatalf("held %+v, %v", held, err)
 	}
 	world.leases.await(t, []string{open})
 	if world.sidecar.ApprovalPhone() != nil {
 		t.Error("the approvals' part still holds what wakes the phone")
 	}
-	// the next one takes them anew
-	if held, err := world.sidecar.HoldWakeLeases(t.Context()); !errors.Is(err, ErrMailUnbound) || len(held.Approvals.Leased) != 1 {
+	if held, err := world.sidecar.HoldWakeLeases(t.Context(), testWakeLeasesAll); !errors.Is(err, ErrMailUnbound) || len(held.Approvals.Leased) != 1 {
+		t.Fatalf("held %+v, %v", held, err)
+	}
+	world.leases.await(t, []string{open, world.repo.leaseField(approvalNoticeDirectory)})
+}
+
+// Approvals without mail, and mail without approvals: each lease goes by its own word.
+func TestAPhoneIsWokenOnlyForWhatItsPersonWants(t *testing.T) {
+	world := newEvsPhoneWorld(t)
+	world.holdAll(t)
+	open := world.repo.leaseField("")
+	// this world opens no mail, so nobody can say that the mailbox isn't to wake it
+	if held, err := world.sidecar.HoldWakeLeases(t.Context(), &WakeLeasesArgs{Mail: true}); !errors.Is(err, ErrMailUnbound) || held.Approvals != nil || !held.Mailbox {
+		t.Fatalf("held %+v, %v", held, err)
+	}
+	world.leases.await(t, []string{open, world.repo.leaseField(mailMessageFamily)})
+	if held, err := world.sidecar.HoldWakeLeases(t.Context(), &WakeLeasesArgs{Approvals: true}); err != nil || len(held.Approvals.Leased) != 1 || held.Mailbox {
 		t.Fatalf("held %+v, %v", held, err)
 	}
 	world.leases.await(t, []string{open, world.repo.leaseField(approvalNoticeDirectory)})
@@ -519,7 +536,7 @@ func TestAPhoneWithoutNotificationsEndsWhatAnEarlierProcessLeft(t *testing.T) {
 	if err := subscriber.load(); err != nil {
 		t.Fatal(err)
 	}
-	subscriber.endWaking()
+	subscriber.endEach(func(state *evsSubscriptionState) bool { return state.wakes })
 	subscriber.runDue(t.Context())
 	if got := leases.fields(); len(got) != 0 {
 		t.Fatalf("leases %q still wake the phone", got)
@@ -544,11 +561,9 @@ func TestAPhoneThatMayNotApproveKeepsNoLease(t *testing.T) {
 	world.holdAll(t)
 	identity := world.sidecar.currentIdentity()
 	world.installAuthority(t, testAdmissionRow(identity.SidecarId, 9))
-	if held, err := world.sidecar.HoldWakeLeases(t.Context()); !errors.Is(err, ErrMailUnbound) || len(held.Approvals.Leased) != 0 {
+	if held, err := world.sidecar.HoldWakeLeases(t.Context(), testWakeLeasesAll); !errors.Is(err, ErrMailUnbound) || len(held.Approvals.Leased) != 0 {
 		t.Fatalf("held %+v, %v", held, err)
 	}
-	if err := world.sidecar.wakeLeasesState().holdMailbox(t.Context(), Id{}); err != nil {
-		t.Fatal(err)
-	}
+	world.sidecar.wakeLeasesState().endMailbox()
 	world.leases.await(t, []string{world.repo.leaseField("")})
 }

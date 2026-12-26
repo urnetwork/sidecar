@@ -941,12 +941,7 @@ func (self *evsSubscriber) endKept() {
 	self.endEach(func(state *evsSubscriptionState) bool { return state.kept })
 }
 
-// Ends every subscription that wakes the app, whichever process made it.
-func (self *evsSubscriber) endWaking() {
-	self.endEach(func(state *evsSubscriptionState) bool { return state.wakes })
-}
-
-// Ends the subscriptions for which ends says so, under stateLock.
+// Ends the subscriptions for which ends says so, whichever process made each. It is asked under stateLock.
 func (self *evsSubscriber) endEach(ends func(state *evsSubscriptionState) bool) {
 	ended := func() []Id {
 		self.stateLock.Lock()
