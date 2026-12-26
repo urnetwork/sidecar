@@ -204,6 +204,17 @@ var (
 		}
 		return computeApiRefusal(http.StatusForbidden, ComputeApiRefusalCredentialRefused)
 	}
+	// Read the terms: a member's device or the network's credential, and a device of a network that keeps its own storage,
+	// for which api knows no member; never one that api knows as tagged, an enclave or admitted by a Delegation.
+	computeApiTermsRead = func(caller *ComputeApiCaller) *ComputeApiRefusal {
+		if caller.Tagged || caller.Enclave || caller.DelegationAdmitted {
+			return computeApiRefusal(http.StatusForbidden, ComputeApiRefusalCredentialRefused)
+		}
+		if caller.Community && caller.Credential == ComputeApiCredentialSidecar && caller.SidecarId != nil {
+			return nil
+		}
+		return computeApiMemberDeviceOrNetwork(caller)
+	}
 	computeApiUntaggedMemberDevice = func(caller *ComputeApiCaller) *ComputeApiRefusal {
 		if caller.Credential == ComputeApiCredentialSidecar && caller.SidecarId != nil && caller.MemberId != nil &&
 			!caller.Tagged && !caller.Enclave && !caller.DelegationAdmitted {
@@ -264,7 +275,7 @@ func computeApiRouteTable(settings *ComputeApiSettings) []*ComputeApiRoute {
 		route(http.MethodGet, "/compute/spend", computeApiMaySeeFromConsentedDevice, "by", "days"),
 		route(http.MethodPost, "/compute/refund", computeApiMayRefund),
 		route(http.MethodPost, "/compute/promo/redeem", computeApiMayBuy),
-		route(http.MethodGet, "/compute/terms", computeApiMemberDeviceOrNetwork),
+		route(http.MethodGet, "/compute/terms", computeApiTermsRead),
 		route(http.MethodPost, "/compute/terms", computeApiMayAcceptTerms),
 		route(http.MethodGet, "/compute/reserve", computeApiMemberDeviceOrNetwork, "enclave_id"),
 		route(http.MethodPost, "/compute/reserve", computeApiUntaggedMemberDevice),

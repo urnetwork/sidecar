@@ -80,8 +80,9 @@ func TestComputeCommunityNetworkCredentialReadsTheSpendView(t *testing.T) {
 }
 
 // Community has no membership projection. An untagged device can read its balance,
-// plans and pay-as-you-go state, see its own overruns and pass on a local choice.
-// Payment setup and the person's spend view stay closed.
+// plans, pay-as-you-go state and the compute terms, see its own overruns and pass on
+// a local choice. Payment setup, accepting the terms and the person's spend view stay
+// closed.
 func TestComputeCommunityRightsByCredential(t *testing.T) {
 	owner := testComputeCommunityOwner()
 	if !owner.MayBuy() || !owner.SeesNetwork() || owner.ConsentedDevice() {
@@ -96,6 +97,7 @@ func TestComputeCommunityRightsByCredential(t *testing.T) {
 		"GET /compute/balance":   true,
 		"GET /compute/tiers":     true,
 		"GET /compute/paygo":     true,
+		"GET /compute/terms":     true,
 		"GET /compute/overruns":  true,
 		"POST /compute/overruns": true,
 	}
@@ -125,7 +127,7 @@ func TestComputeCommunityPlanCredentials(t *testing.T) {
 	if refusal := setup.authorize(&device); refusal == nil || refusal.Status != http.StatusForbidden || refusal.Code != ComputeApiRefusalCredentialRefused {
 		t.Fatalf("Community device payment setup returned %v", refusal)
 	}
-	for _, path := range []string{"/compute/tiers", "/compute/paygo"} {
+	for _, path := range []string{"/compute/tiers", "/compute/paygo", "/compute/terms"} {
 		route := testComputeApiRoute(t, http.MethodGet, path)
 		for label, change := range map[string]func(*ComputeApiCaller){
 			"missing sidecar":  func(caller *ComputeApiCaller) { caller.SidecarId = nil },
