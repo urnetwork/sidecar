@@ -881,3 +881,113 @@ func TestHarnessStandingInstructionsDate(t *testing.T) {
 		}
 	}
 }
+
+// A run opens while the member's store is away: it takes the instructions, the cache mode and the models key the store
+// gave last, and goes on without a memory this device has never read (D-PAR-10). Each is the Sidecar's own read.
+func TestHarnessRunOpensWhileTheMembersStoreIsAway(t *testing.T) {
+	ctx := t.Context()
+	world := newTestSafetyApprovalWorld(t, `{"version":1,"instructions":"Dana's standing text","harness":{"cache_longer":"auto"},"models":{"default":"kept-model"}}`)
+	core := world.core
+	check := func(when string) {
+		t.Helper()
+		if read, err := core.HarnessInstructions(ctx); err != nil || read.Text != "Dana's standing text" {
+			t.Errorf("%s, the instructions read %+v: %v", when, read, err)
+		}
+		if mode := core.HarnessCacheLonger(ctx); mode != HarnessCacheLongerAuto {
+			t.Errorf("%s, the cache mode reads %q", when, mode)
+		}
+		if read, err := core.ModelsKey(ctx); err != nil || read.Key.Default != "kept-model" {
+			t.Errorf("%s, the models key reads %+v: %v", when, read, err)
+		}
+	}
+	check("with the store there")
+
+	var asks atomic.Int64
+	core.MemberReplica().evs.http.transport = wrapSidecarApiTransport(&evsTestTransport{
+		handler: http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+			asks.Add(1)
+			http.Error(response, "the store is away", http.StatusServiceUnavailable)
+		}),
+	})
+	check("with the store away")
+	if asks.Load() == 0 {
+		t.Error("no read asked the store that is away")
+	}
+
+	store, err := core.MemberHarnessConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	func() {
+		store.stateLock.Lock()
+		defer store.stateLock.Unlock()
+		store.slow = true
+	}()
+	// a person's own look at the memory waits for the store's word, and a prompt does not
+	if memory, err := core.HarnessMemory(ctx); memory != nil || !harnessStoreAway(err) {
+		t.Errorf("the memory of a store that is away reads %+v: %v", memory, err)
+	}
+	func() {
+		store.stateLock.Lock()
+		defer store.stateLock.Unlock()
+		store.slow = true
+	}()
+	if memory, err := core.promptHarnessMemory(ctx); memory != nil || !errors.Is(err, errHarnessConfigLate) {
+		t.Errorf("a prompt's memory of a store that is slow reads %+v: %v", memory, err)
+	}
+}
+
+// The prompt that opens a run goes on without the memory a slow store has not given: the store's answer comes only once
+// the prompt has gone on, so a prompt that waited for it would hold both.
+func TestHarnessPromptOpensBeforeASlowStoreGivesItsMemory(t *testing.T) {
+	world := newTestSafetyApprovalWorld(t, `{"version":1}`)
+	store, err := world.core.MemberHarnessConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	func() {
+		store.stateLock.Lock()
+		defer store.stateLock.Unlock()
+		store.slow = true
+	}()
+	opened := make(chan struct{})
+	var held atomic.Bool
+	world.vault.beforeRead = func(*protocol.EvsReadRequest) {
+		select {
+		case <-opened:
+		case <-time.After(testScaled(30 * time.Second)):
+			held.Store(true)
+		}
+	}
+	agent := &harnessAgent{harness: &Harness{network: &harnessSidecarNetwork{sidecar: world.core}}, profile: HarnessProfileLocal}
+	messages := []*HarnessPiMessage{}
+	err = agent.recallMemory(t.Context(), &HarnessOrigin{Kind: HarnessOriginPerson}, "look at the build", &messages)
+	close(opened)
+	if err != nil || len(messages) != 0 || held.Load() {
+		t.Errorf("the prompt opened with %d messages of memory, %v, and waited for the store: %t", len(messages), err, held.Load())
+	}
+}
+
+// The first change a member confirms files their vault through the Sidecar's own models store, so a new member's
+// `ur models set` works before anything of theirs was recorded (MODEL-7): the store alone files nothing.
+func TestSidecarFilesTheVaultOfAMembersFirstChange(t *testing.T) {
+	world := newTestSafetyApprovalWorld(t, `{"version":1}`)
+	net, away := world.config, errors.New("the log is away")
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_DELETE, &protocol.RepoDelete{
+		Header: net.header(), RepoId: world.vault.repoId.Bytes(), DeletionId: NewId().Bytes(),
+	})
+	filed := []*protocol.RepoCreate{}
+	world.core.MemberReplica().evs.args.FileStatement = func(ctx context.Context, signedType bridge.SignedType, body proto.Message) error {
+		if create, ok := body.(*protocol.RepoCreate); ok && signedType == bridge.SignedType_SIGNED_REPO_CREATE {
+			filed = append(filed, create)
+		}
+		return away
+	}
+	allow := func(key *HarnessModelsKey) error { key.TeeOnly = true; return nil }
+	if _, err := world.core.SetModelsKey(t.Context(), testMemberConfigConfirmed, allow); !errors.Is(err, ErrHarnessConfigNoVault) || !errors.Is(err, away) {
+		t.Errorf("a new member's first change: %v", err)
+	}
+	if len(filed) != 1 || filed[0].GetKind() != protocol.RepoKind_REPO_KIND_VAULT {
+		t.Errorf("a new member's first change filed %v, want one vault", filed)
+	}
+}
