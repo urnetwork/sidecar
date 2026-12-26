@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http
+//go:build !js && !ios && !android && !sdk_mobile_bind && !ios_extension && !sidecar_http
 
 // How often a browser asks the presence key for an act on a share (network_shares_acts.go; decision 1438).
 

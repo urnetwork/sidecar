@@ -1,4 +1,4 @@
-//go:build !ios_extension
+//go:build !ios_extension && !sidecar_http && !js
 
 // A share's look, its end from both sides, and who answers for it (§17.9; decision 1434), on bridge_share_invite_test.go's
 // world: a network's log, its config head and the share routes' fake.
