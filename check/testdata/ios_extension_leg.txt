@@ -213,6 +213,7 @@ evs_proof.go
 evs_push_record.go
 evs_push_time.go
 evs_read.go
+evs_read_along.go
 evs_read_extension.go
 evs_reconstruct.go
 evs_record.go
