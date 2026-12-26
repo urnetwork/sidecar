@@ -238,6 +238,10 @@ func (self *harnessMemoryStore) update(ctx context.Context, change func(*Harness
 			if err := self.redact(&memory.Entries[i]); err != nil {
 				return nil, err
 			}
+			// what the memory's limit cut away may have been all the words, and no memory opens with a note that has none
+			if strings.TrimSpace(memory.Entries[i].Text) == "" {
+				memory.Entries[i].Text = "…"
+			}
 		}
 		memory.Vault, memory.Version = Id{}, 0
 		encoded, err := json.Marshal(memory)
