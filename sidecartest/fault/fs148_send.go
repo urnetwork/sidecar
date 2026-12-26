@@ -1,11 +1,13 @@
 //go:build sidecar_testhooks && !sidecar_http && !js && !ios_extension
 
-// FS-148's send case on T2 (§22.8's FS-148 row, its M9-out send case; §15.4's paired mail, §14.5; D-MAIL-22's phone
-// clause, adopted by QD-1683; owner decision 816's answer 25; STORAGE-814 T77), over mailworld.MailPairedSendWorld: a
-// Community network with no store indexer, D its mail receiver, whose island holds the mail repos and whose mail sends
-// as a desktop ur daemon's does, and devices whose islands hold none, each paired with D by `ur pair add`'s acts.
+// FS-148's send case on T2, and on T3 with the network's log on server's sequencer and the router on server's Redis
+// (MailIslandTier; server's sidecart3) (§22.8's FS-148 row, its M9-out send case; §15.4's paired mail, §14.5;
+// D-MAIL-22's phone clause, adopted by QD-1683; owner decision 816's answer 25; STORAGE-814 T77), over
+// mailworld.MailPairedSendWorld: a Community network with no store indexer, D its mail receiver, whose island holds
+// the mail repos and whose mail sends as a desktop ur daemon's does, and devices whose islands hold none, each paired
+// with D by `ur pair add`'s acts.
 //
-//	TestFs148SendDesktopReceiverQueuesTheSend   D proves (a desktop receiver): E's internet send passes E's gate
+//	Fs148SendDesktopReceiverQueuesTheSend       D proves (a desktop receiver): E's internet send passes E's gate
 //	                                            alone, D's asked nothing, and D queues it in its own outbox under the
 //	                                            key E's gate reserved, signed by D, keeping the sent copy and
 //	                                            delivering the member part; a retry runs nothing again; D's runner
@@ -13,7 +15,7 @@
 //	                                            reads its outcome at D by send_result and checks a draft at D by
 //	                                            check_send; and with D away E's send answers EVS_HOLDER_OFFLINE,
 //	                                            reserving nothing
-//	TestFs148SendPhoneReceiverHasTheDesktopProve   D is a phone: E, a paired desktop, proves its own send while D
+//	Fs148SendPhoneReceiverHasTheDesktopProve    D is a phone: E, a paired desktop, proves its own send while D
 //	                                            files the sent copy, or/ queued and the member part; E's SmtpSender
 //	                                            over D's filing sends it to the MX under E's own DKIM keys, Bcc gone,
 //	                                            and files sent at one domain and refused at another by file_outcomes
@@ -23,7 +25,7 @@
 //	                                            proves (the queued wait for a prover host is not built, QD-1683)
 //
 // They call the world directly, as FS-148's mail case does (QD-995's way): no fault.Builder is registered for the send
-// case, so a gate's registry reads it missing until the review phase writes one; T3's run is the review phase's too.
+// case, so a gate's registry reads it missing until the review phase writes one.
 // The world's readings and gaps are its file header's (sidecartest/mailworld/paired_send.go). Not here: a proved send's
 // retry after a deferral (the prover's retry wait, mail_remote_prover_test.go's unit), a restart of the proving
 // device mid-send (not taken up again: the track's report), a paired phone's queued wait for a prover host (QD-1683:
@@ -60,11 +62,18 @@ const (
 
 // The world each run stands on: D with the aliases bo, which sends, and cy, a member recipient; D proving where
 // receiverProves.
-func newFs148SendWorld(t *testing.T, receiverProves bool) (*mailworld.MailPairedSendWorld, string, string) {
+func newFs148SendWorld(t testing.TB, receiverProves bool, tier *MailIslandTier) (*mailworld.MailPairedSendWorld, string, string) {
 	t.Helper()
-	net := sidecartest.NewNet(t.Context(), nil)
-	t.Cleanup(net.Close)
-	world := mailworld.NewMailPairedSendWorld(t, net, &mailworld.MailPairedSendWorldSettings{ReceiverProves: receiverProves})
+	settings := &mailworld.MailPairedSendWorldSettings{ReceiverProves: receiverProves}
+	var net *Net
+	if tier != nil {
+		net = tier.Net
+		settings.Label, settings.Redis = tier.Label, tier.Redis
+	} else {
+		net = sidecartest.NewNet(t.Context(), nil)
+		t.Cleanup(net.Close)
+	}
+	world := mailworld.NewMailPairedSendWorld(t, net, settings)
 	addresses := []string{}
 	for _, localPart := range []string{"bo", "cy"} {
 		alias, err := world.Receiver.Mail.CreateAlias(world.Context(), &sidecar.MailAliasCreateArgs{LocalPart: localPart})
@@ -95,7 +104,7 @@ func fs148SendDomains(result *sidecar.SmtpSendResult) map[string]*sidecar.SmtpDo
 }
 
 // The calls D's route served device, in order, and fails the test if any answered other than 200.
-func fs148SendCalls(t *testing.T, world *mailworld.MailPairedSendWorld, device *mailworld.MailPairedDevice) []string {
+func fs148SendCalls(t testing.TB, world *mailworld.MailPairedSendWorld, device *mailworld.MailPairedDevice) []string {
 	t.Helper()
 	calls := []string{}
 	for _, served := range world.RouteCalls(device) {
@@ -115,7 +124,7 @@ func fs148SendHeader(message []byte) string {
 
 // The one transaction mx took: its recipients are carol's and dave's, its message names subject and carries a
 // DKIM-Signature but no Bcc. The signature's s= selector.
-func fs148SendTransaction(t *testing.T, mx *sidecartest.ScriptedMx, subject string) string {
+func fs148SendTransaction(t testing.TB, mx *sidecartest.ScriptedMx, subject string) string {
 	t.Helper()
 	transactions := mx.Transactions()
 	if len(transactions) != 1 {
@@ -148,8 +157,9 @@ func fs148SendTransaction(t *testing.T, mx *sidecartest.ScriptedMx, subject stri
 }
 
 // The desktop receiver's route: see the file header.
-func TestFs148SendDesktopReceiverQueuesTheSend(t *testing.T) {
-	world, from, member := newFs148SendWorld(t, true)
+func Fs148SendDesktopReceiverQueuesTheSend(t testing.TB, tier *MailIslandTier) {
+	t.Helper()
+	world, from, member := newFs148SendWorld(t, true, tier)
 	ctx := world.Context()
 	d := world.Receiver
 	outside := world.AddDomain("outside.example", fs148SendOutsideMxAddress, nil)
@@ -240,8 +250,9 @@ func TestFs148SendDesktopReceiverQueuesTheSend(t *testing.T) {
 }
 
 // The phone receiver's route: see the file header.
-func TestFs148SendPhoneReceiverHasTheDesktopProve(t *testing.T) {
-	world, from, member := newFs148SendWorld(t, false)
+func Fs148SendPhoneReceiverHasTheDesktopProve(t testing.TB, tier *MailIslandTier) {
+	t.Helper()
+	world, from, member := newFs148SendWorld(t, false, tier)
 	ctx := world.Context()
 	d := world.Receiver
 	outside := world.AddDomain("outside.example", fs148SendOutsideMxAddress, nil)
