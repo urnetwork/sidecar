@@ -500,6 +500,12 @@ type ComputeLotRow struct {
 	ReversedTime *time.Time `json:"reversed_time"`
 	// What of a promotion was left at its expiry.
 	LapsedNanoUsd *int64 `json:"lapsed_nano_usd"`
+	// What of it went back to its card, zero for nothing.
+	RefundedNanoUsd int64 `json:"refunded_nano_usd,omitempty"`
+	// What of it a refund would return now, and until when one can be asked for (§9.12): zero and nil where none can,
+	// and for a caller who may not refund.
+	RefundableNanoUsd int64      `json:"refundable_nano_usd,omitempty"`
+	RefundUntil       *time.Time `json:"refund_until,omitempty"`
 }
 
 // What GET /compute/statement answers.
@@ -1150,6 +1156,10 @@ type computeLotAnswer struct {
 	ExpireTimeMs     *int64          `json:"expire_time_ms"`
 	ReversedTimeMs   *int64          `json:"reversed_time_ms"`
 	LapsedNanoUsd    *int64          `json:"lapsed_nano_usd"`
+	// absent from a service of before refunds were told ahead
+	RefundedNanoUsd   int64  `json:"refunded_nano_usd"`
+	RefundableNanoUsd int64  `json:"refundable_nano_usd"`
+	RefundUntilMs     *int64 `json:"refund_until_ms"`
 }
 
 // An optional time from optional Unix milliseconds.
@@ -1222,7 +1232,8 @@ func (self *SidecarApi) ComputeStatement(ctx context.Context, month string) (*Co
 			*lot.Market < ComputeMarketStripe || ComputeMarketX402 < *lot.Market {
 			return nil, computeReplyError(computeStatementRoute, "lot %d's kind or market", index)
 		}
-		if *lot.AmountNanoUsd < 0 || lot.RemainingNanoUsd < 0 || (lot.LapsedNanoUsd != nil && *lot.LapsedNanoUsd < 0) {
+		if *lot.AmountNanoUsd < 0 || lot.RemainingNanoUsd < 0 || (lot.LapsedNanoUsd != nil && *lot.LapsedNanoUsd < 0) ||
+			lot.RefundedNanoUsd < 0 || lot.RefundableNanoUsd < 0 || (0 < lot.RefundableNanoUsd && lot.RefundUntilMs == nil) {
 			return nil, computeReplyError(computeStatementRoute, "lot %d's amounts", index)
 		}
 		var lapsed *int64
@@ -1240,6 +1251,7 @@ func (self *SidecarApi) ComputeStatement(ctx context.Context, month string) (*Co
 			ExpireTime:       computeOptionalTimeOf(lot.ExpireTimeMs),
 			ReversedTime:     computeOptionalTimeOf(lot.ReversedTimeMs),
 			LapsedNanoUsd:    lapsed,
+			RefundedNanoUsd:  lot.RefundedNanoUsd, RefundableNanoUsd: lot.RefundableNanoUsd, RefundUntil: computeOptionalTimeOf(lot.RefundUntilMs),
 		})
 	}
 	return statement, nil

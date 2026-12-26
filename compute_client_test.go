@@ -889,7 +889,8 @@ func TestComputeClientCallsEachRoute(t *testing.T) {
 			keep("statement", request, body)
 			return http.StatusOK, fmt.Sprintf(`{"month":"2026-11","rows":[{"day":"2026-11-03","kind":2,"sidecar_id":%q,"member_id":%q,`+
 				`"catalog_id":"cpu-2","provider":4,"enclave_id":%q,"units":{"seconds":3600},"amount_nano_usd":120000000,"count":6}],`+
-				`"lots":[{"lot_id":%q,"kind":1,"market":1,"amount_nano_usd":25000000000,"remaining_nano_usd":20000000000,"create_time_ms":1794000000000}]}`,
+				`"lots":[{"lot_id":%q,"kind":1,"market":1,"amount_nano_usd":25000000000,"remaining_nano_usd":20000000000,"create_time_ms":1794000000000,`+
+				`"refunded_nano_usd":3000000000,"refundable_nano_usd":19990000000,"refund_until_ms":1796592000000}]}`,
 				sidecarId, memberId, enclaveId, lotId)
 		},
 		"GET /compute/spend": func(request *http.Request, body []byte) (int, string) {
@@ -966,7 +967,9 @@ func TestComputeClientCallsEachRoute(t *testing.T) {
 	}
 	statement, err := client.Statement(ctx, "2026-11")
 	if err != nil || statement.Month != "2026-11" || len(statement.Rows) != 1 || len(statement.Lots) != 1 ||
-		statement.Rows[0].Row.Units.Seconds != 3600 || statement.Lots[0].LotId != lotId || statement.Lots[0].Market != ComputeMarketStripe {
+		statement.Rows[0].Row.Units.Seconds != 3600 || statement.Lots[0].LotId != lotId || statement.Lots[0].Market != ComputeMarketStripe ||
+		statement.Lots[0].RefundedNanoUsd != 3000000000 || statement.Lots[0].RefundableNanoUsd != 19990000000 ||
+		statement.Lots[0].RefundUntil == nil || !statement.Lots[0].RefundUntil.Equal(time.UnixMilli(1796592000000)) {
 		t.Errorf("statement %+v, %v", statement, err)
 	}
 	spend, err := client.Spend(ctx, ComputeSpendByProvider)

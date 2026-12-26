@@ -564,6 +564,12 @@ func runUrComputeStatement(ctx context.Context, cli *urCli, options docopt.Opts)
 		if lot.LapsedNanoUsd != nil && 0 < *lot.LapsedNanoUsd {
 			line += fmt.Sprintf(", %s lapsed", sidecar.ComputeMoneyText(*lot.LapsedNanoUsd))
 		}
+		if 0 < lot.RefundedNanoUsd {
+			line += fmt.Sprintf(", %s refunded", sidecar.ComputeMoneyText(lot.RefundedNanoUsd))
+		}
+		if 0 < lot.RefundableNanoUsd && lot.RefundUntil != nil {
+			line += fmt.Sprintf(", %s refundable until %s", sidecar.ComputeMoneyText(lot.RefundableNanoUsd), lot.RefundUntil.UTC().Format("2006-01-02 15:04 UTC"))
+		}
 		cli.printf("%s\n", line)
 	}
 	return nil

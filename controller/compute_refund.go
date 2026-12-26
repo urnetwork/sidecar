@@ -12,7 +12,8 @@
 //	                     stay, since a month's money returns to the balance and never to a card (§9.12). A store's lot,
 //	                     a promotion, an operator's credit, a pay-as-you-go block, whose invoice may not be paid yet, a
 //	                     reversed lot and one past 30 days are refused not_refundable: a store's refunds are the
-//	                     store's, which reverse the lot (§9.12)
+//	                     store's, which reverse the lot (§9.12). ComputeLotsRefundableInTx says it ahead, for the
+//	                     statement
 //	ComputeRefundSend    asks the host once more for a self-serve refund that the ledger holds: owed in the refund's own
 //	                     transaction (ComputeStripeRefunds.OweInTx), so a refund whose Stripe call failed, or whose
 //	                     process ended before it, still reaches the card
@@ -143,6 +144,31 @@ func computeLotRefundableOf(settings *model.ComputeLedgerSettings, lot *model.Co
 		return nil
 	}
 	return &ComputeLotRefundable{AmountNanoUsd: amount, UntilTime: until}
+}
+
+// What of each of networkId's lots can go back to its card at now, by its id: what a refund of it alone would return.
+// The balance is read only where one of lots may be refunded at all.
+func ComputeLotsRefundableInTx(env operator.Env, ctx context.Context, tx operator.DbTx, settings *model.ComputeLedgerSettings, networkId operator.Id, lots []*model.ComputeLot, now time.Time) (map[operator.Id]*ComputeLotRefundable, error) {
+	refundable := map[operator.Id]*ComputeLotRefundable{}
+	candidates := []*model.ComputeLot{}
+	for _, lot := range lots {
+		if computeLotRefundableOf(settings, lot, lot.RemainingNanoUsd, now) != nil {
+			candidates = append(candidates, lot)
+		}
+	}
+	if len(candidates) == 0 {
+		return refundable, nil
+	}
+	available, err := computeAvailableInTx(env, ctx, tx, settings, networkId)
+	if err != nil {
+		return nil, err
+	}
+	for _, lot := range candidates {
+		if back := computeLotRefundableOf(settings, lot, available, now); back != nil {
+			refundable[lot.LotId] = back
+		}
+	}
+	return refundable, nil
 }
 
 // One self-serve refund (POST api/compute/refund), as the route reads it.
