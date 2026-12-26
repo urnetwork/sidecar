@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -280,6 +281,37 @@ func TestSupportFloorRefusesUnapprovedPairsAndExpiredConsent(t *testing.T) {
 	}
 }
 
+// Our own AI reads alone where the signed list is empty, and a company's only where the list names it: a release's pair
+// that says otherwise opens nothing.
+func TestSupportFloorReadersFitTheSignedList(t *testing.T) {
+	for _, listed := range []bool{false, true} {
+		world := newTestSupportWorld(t)
+		kind := uint32(supportReaderOwn)
+		if listed {
+			kind = supportReaderTriage
+		}
+		policy, own := testSupportReaderPolicy(t, world, kind)
+		line, err := world.sources.SupportLine()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for readers, taken := range map[uint32]bool{supportReaderPerson: !listed, supportReaderOwn: !listed, supportReaderTriage: listed} {
+			digest, err := supportReaderDigest(readers, line.scope(), policy.Disclosure(SupportDisclosureId))
+			if err != nil {
+				t.Fatal(err)
+			}
+			match, err := supportApprovedReaders(policy, line.scope(), world.sources.current, []supportReaderPair{{readers: readers, digest: digest}})
+			if (err == nil) != taken || taken && match.readers != readers {
+				t.Errorf("a company listed %v, readers %d: %+v, %v", listed, readers, match, err)
+			}
+		}
+		// the pair of one kind never stands for another
+		if _, err := supportApprovedReaders(policy, line.scope(), world.sources.current, []supportReaderPair{{readers: supportReaderPerson, digest: own.digest}}); err == nil {
+			t.Error("a scope signed for one kind was taken for another")
+		}
+	}
+}
+
 func TestSupportFloorRefusesIncompleteFieldsAndDuplicateProof(t *testing.T) {
 	args := testSupportSendActionArgs()
 	legacy, err := NewSupportSendAction(args)
@@ -287,16 +319,28 @@ func TestSupportFloorRefusesIncompleteFieldsAndDuplicateProof(t *testing.T) {
 		t.Fatalf("legacy: %v", err)
 	}
 	digest := bytes.Repeat([]byte{1}, 32)
-	for _, proof := range []struct {
-		readers uint32
-		scope   []byte
-	}{
-		{readers: 1}, {scope: digest}, {readers: 3, scope: digest}, {readers: 1, scope: digest[1:]},
-		{readers: 2, scope: make([]byte, 32)},
-	} {
-		args.Support.Readers, args.Support.ReaderScope = proof.readers, proof.scope
+	refused := func(readers uint32, scope []byte) {
+		t.Helper()
+		args.Support.Readers, args.Support.ReaderScope = readers, scope
 		if _, err := NewSupportSendAction(args); !errors.Is(err, ErrCanonicalActionInvalid) {
-			t.Fatalf("floor with readers %d and %d bytes: %v", proof.readers, len(proof.scope), err)
+			t.Errorf("floor with readers %d and %d bytes: %v", readers, len(scope), err)
+		}
+	}
+	// each kind of readers this build knows is taken with its whole scope alone, our own AI as the others
+	for _, readers := range []uint32{supportReaderPerson, supportReaderTriage, supportReaderOwn} {
+		for _, scope := range [][]byte{nil, digest[1:], append(bytes.Clone(digest), 1), make([]byte, 32)} {
+			refused(readers, scope)
+		}
+		args.Support.Readers, args.Support.ReaderScope = readers, digest
+		if known, err := NewSupportSendAction(args); err != nil || known.Action.GetSupport().GetReaders() != readers {
+			t.Errorf("floor with readers %d and its scope: %v", readers, err)
+		}
+	}
+	// none, and every kind it doesn't know, is refused whatever scope it brings: an older device meets a newer kind so
+	for _, readers := range []uint32{0, supportReaderOwn + 1, 99, math.MaxUint32} {
+		refused(readers, digest)
+		if note := supportReaderNote(readers); note != nil {
+			t.Errorf("readers %d are shown as %q", readers, note.Text)
 		}
 	}
 	args.Support.Readers, args.Support.ReaderScope = supportReaderPerson, digest
