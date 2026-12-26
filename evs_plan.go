@@ -474,6 +474,8 @@ type EvsWritePlan struct {
 type evsPushDrop interface {
 	fill(push *EvsPushPlan) error
 	check(statement *EvsStatement, push *EvsPushPlan) error
+	// whether the push's uploads are the drop's own kept heads alone, which go marked as such (evs_upload.go)
+	uploadsKeptHeadsAlone() bool
 }
 
 // Adds an index writer's writes to the plan the hook was given, which PlanWrite plans in the same push once the hook

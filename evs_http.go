@@ -246,6 +246,11 @@ func (self *EvsError) noWindowLocalCapacity() bool {
 	}
 }
 
+// Whether the network's day of a drop's own uploads is used up, which goes on at the next 00:00 UTC and no retry before.
+func (self *EvsError) dropUploadsSpent() bool {
+	return self.Status == http.StatusTooManyRequests && self.Quota.GetLimitKey() == quotaLimitKeyDropUploadBytesPerDay
+}
+
 // A later refusal can leave an earlier send of the exact statement still unresolved.
 type evsUnsettledPushError struct{ cause error }
 

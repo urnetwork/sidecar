@@ -386,6 +386,8 @@ func (self *EvsRepo) uploadSegments(ctx context.Context, sealed *EvsSealedWrite,
 	if len(pending) == 0 {
 		return nil
 	}
+	// a DROP's kept heads, which a full storage takes within a day's allowance (evs_drop_push.go's quota row)
+	dropsOwn := sealed.Plan != nil && sealed.Plan.drop != nil && sealed.Plan.drop.uploadsKeptHeadsAlone()
 	uploadCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	work := make(chan *EvsSealedSegment)
@@ -396,7 +398,7 @@ func (self *EvsRepo) uploadSegments(ctx context.Context, sealed *EvsSealedWrite,
 		go func() {
 			defer wait.Done()
 			for segment := range work {
-				if err := self.uploadSegment(uploadCtx, segment, pushId, sealed.scope); err != nil {
+				if err := self.uploadSegment(uploadCtx, segment, pushId, sealed.scope, dropsOwn); err != nil {
 					errs <- err
 					cancel()
 				}
@@ -423,17 +425,22 @@ func (self *EvsRepo) uploadSegments(ctx context.Context, sealed *EvsSealedWrite,
 
 // One segment's PUT under scope (rw when empty), retried with its same bytes after a 429 or 503 that refuses nothing
 // or no answer at all, the lb's 502 or 504 among them, and its receipt held to the segment. A typed holder cap or
-// disk refusal with no window is returned without a timed retry. Each attempt streams the segment from its blob, never holding it (owner decision 814); a chunk that fails its seal
+// disk refusal with no window is returned without a timed retry, and so is the end of the day's allowance for a drop's
+// own uploads, which dropsOwn marks them as. Each attempt streams the segment from its blob, never holding it (owner decision 814); a chunk that fails its seal
 // ends the call.
-func (self *EvsRepo) uploadSegment(ctx context.Context, segment *EvsSealedSegment, pushId Id, scope string) error {
+func (self *EvsRepo) uploadSegment(ctx context.Context, segment *EvsSealedSegment, pushId Id, scope string, dropsOwn bool) error {
 	if scope == "" {
 		scope = evsScopeWrite
 	}
 	content := segment.content
+	path := "/evs/v1/repos/" + evsUrlId(self.repoId) + "/segments/" + hex.EncodeToString(segment.Id[:]) + "?push=" + evsUrlId(pushId)
+	if dropsOwn {
+		path += "&drop=1"
+	}
 	call := &evsCall{
 		route:  "PUT /evs/v1/repos/{repo_id}/segments/{segment_id}",
 		method: http.MethodPut,
-		path:   "/evs/v1/repos/" + evsUrlId(self.repoId) + "/segments/" + hex.EncodeToString(segment.Id[:]) + "?push=" + evsUrlId(pushId),
+		path:   path,
 		repoId: self.repoId,
 		role:   scope,
 		rawBody: &evsRawBody{byteCount: content.Size(), open: func() (io.ReadCloser, error) {
@@ -444,7 +451,7 @@ func (self *EvsRepo) uploadSegment(ctx context.Context, segment *EvsSealedSegmen
 	receipt := &protocol.EvsUploadReceipt{}
 	if err := self.client.retryRefusingNothingExcept(ctx, func() error {
 		return self.client.http.callMessage(ctx, call, receipt)
-	}, (*EvsError).noWindowLocalCapacity); err != nil {
+	}, func(refusal *EvsError) bool { return refusal.noWindowLocalCapacity() || refusal.dropUploadsSpent() }); err != nil {
 		return err
 	}
 	receiptBytes, err := proto.Marshal(receipt)

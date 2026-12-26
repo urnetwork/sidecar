@@ -226,7 +226,7 @@ func OldVersionsRefusalOf(err error) string {
 	}
 	if refused := (*EvsError)(nil); errors.As(err, &refused) {
 		switch limitKey := refused.Quota.GetLimitKey(); {
-		case limitKey == quotaLimitKeyDropsPerDay || limitKey == quotaLimitKeyDropPreviewsPerDay:
+		case limitKey == quotaLimitKeyDropsPerDay || limitKey == quotaLimitKeyDropPreviewsPerDay || limitKey == quotaLimitKeyDropUploadBytesPerDay:
 			return OldVersionsCodeLimit
 		case refused.Quota != nil:
 			return OldVersionsCodeStorageFull

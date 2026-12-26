@@ -1,7 +1,8 @@
-// PUT /evs/v1/repos/<id>/segments/<sid>?push=<push_id>[&closure=1] (§11.13's uploads table, §11.20; EVSB-M2-09):
-// a client's segment, streamed straight to seg/<repo>/<sid> on the segment cluster, If-None-Match with its id as
-// its checksum, never held in memory. The route takes rw or deposit; ?closure=1 takes admin, the team directory's
-// included, refused before any write (I-EVS-16). It is the one route that carries §11.12's re-seed exception
+// PUT /evs/v1/repos/<id>/segments/<sid>?push=<push_id>[&closure=1|&drop=1] (§11.13's uploads table, §11.20;
+// EVSB-M2-09): a client's segment, streamed straight to seg/<repo>/<sid> on the segment cluster, If-None-Match with
+// its id as its checksum, never held in memory. The route takes rw or deposit; ?closure=1 takes admin, the team
+// directory's included, refused before any write (I-EVS-16), and so does ?drop=1, an upload a DROP push will name; one
+// marked both is no upload. It is the one route that carries §11.12's re-seed exception
 // (EvsRoute.ReseedException; QD-977): a deleted repo's standing admin, whom the state gives admin alone (QD-880),
 // passes the guard holding admin alone and marked while the host's reseed gate is on, and only there. In order,
 // before the body moves:
@@ -10,7 +11,8 @@
 //     to it, when its admin's uploads are taken; a request the guard passed marked is taken only so, and refused
 //     403 SCOPE otherwise, as the guard would have refused it), the repo's facts from the projection, and the body's
 //     length, known and within a segment's 8 MiB;
-//  2. the storage gate (quota_gate.go): a closure upload through ChargeClosure, any other through CheckUpload, one
+//  2. the storage gate (quota_gate.go): a closure upload through ChargeClosure, a drop's through ChargeDropUpload (on
+//     a full cluster through CheckUpload, as any other), any other through CheckUpload, one
 //     into a mail repo judged as a deposit in a downgrade's grace, §20.7's QuotaRefusal on a refusal;
 //  3. §19.9's cohort limit (cluster_limit.go): while the repo's metadata cluster stands at it, 507 CLUSTER_FULL with
 //     Retry-After for what the storage limit refuses, a re-seed upload passing and a closure upload held to the
@@ -55,6 +57,8 @@ const (
 	evsSegmentPathValue           = "segment_id"
 	evsUploadClosureQueryValue    = "1"
 	evsUploadClosureDebitDomain   = "UR evs 1.0 closure debit"
+	evsUploadDropQueryValue       = "1"
+	evsUploadDropDebitDomain      = "UR evs 1.0 drop upload debit"
 	evsSegmentHeaderMagic         = "URvs"
 	evsUploadSegmentRouteTemplate = "PUT /evs/v1/repos/{repo_id}/segments/{segment_id}"
 )
@@ -132,13 +136,14 @@ func evsQuotaRefusalReply(refusal *sidecar.QuotaRefusal) *protocol.EvsRefusalRep
 // §11.12's refused row for an upload, before anything else of the route, from repo/ cached at most 5 s: a deleted
 // repo answers 409 REPO_DELETED and one past it 409 SHREDDING, keying and active pass, and a deleted repo that is
 // taking its history back in a recovery takes its admin's segments (reseed.go's reseedAdmitsDeleted; §11.13), never
-// a closure upload, which no re-seed sends. A request the guard passed by the exception alone (reseedAdmitted) is
+// a closure upload or a drop's, which no re-seed sends. A request the guard passed by the exception alone (reseedAdmitted) is
 // taken only through it, and every other answer to it is 403 SCOPE, the guard's refusal had the exception not
 // applied (QD-977): a keying or active repo/ above all, as between the RepoDelete reaching the gate's state and
 // repo/ showing deleted, and one past deleted or never written; a repo/ or projection evs cannot read takes nothing
 // and answers as any request's read does. false once it has answered the refusal.
 func (self *EvsEngine) uploadRepoState(request *EvsRequest) bool {
-	closure := request.Http.URL.Query().Get("closure") == evsUploadClosureQueryValue
+	query := request.Http.URL.Query()
+	marked := query.Get("closure") == evsUploadClosureQueryValue || query.Get("drop") == evsUploadDropQueryValue
 	read, err := self.repos.Read(request.Ctx, request.Cluster, request.RepoId)
 	if err == nil && sidecar.EvsRepoWholeArrival(read.Object.GetState()) {
 		read, err = self.repos.ReadFresh(request.Ctx, request.Cluster, request.RepoId)
@@ -149,7 +154,7 @@ func (self *EvsEngine) uploadRepoState(request *EvsRequest) bool {
 		case err != nil:
 			self.answerTransition(request, err)
 			return false
-		case !closure && read.Object.GetState() == protocol.EvsRepoState_EVS_REPO_DELETED:
+		case !marked && read.Object.GetState() == protocol.EvsRepoState_EVS_REPO_DELETED:
 			facts, answer := self.deps.AuthState.Repo(request.Principal, request.RepoId)
 			switch {
 			case answer == EvsAuthAllowed && self.reseedAdmitsDeleted(request, facts, read.Object):
@@ -170,13 +175,13 @@ func (self *EvsEngine) uploadRepoState(request *EvsRequest) bool {
 		return true
 	case protocol.EvsRepoState_EVS_REPO_ARRIVING, protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING, protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING:
 		// the migration's take row lands a repo's history with its segments (§11.12's Migration; migrate.go): its
-		// admin's uploads, never a closure's, under the storage limit as any upload (the quota gate kept)
-		if !closure && request.Rights.Has(sidecar.AclEvsAdmin) && sidecar.EvsRepoOpenArrival(read.Object) {
+		// admin's uploads, never a closure's or a drop's, under the storage limit as any upload (the quota gate kept)
+		if !marked && request.Rights.Has(sidecar.AclEvsAdmin) && sidecar.EvsRepoOpenArrival(read.Object) {
 			return true
 		}
 	case protocol.EvsRepoState_EVS_REPO_DELETED:
 		// the projection's facts only for the exception: without them the refused row stands
-		if closure {
+		if marked {
 			break
 		}
 		if facts, answer := self.deps.AuthState.Repo(request.Principal, request.RepoId); answer == EvsAuthAllowed && self.reseedAdmitsDeleted(request, facts, read.Object) {
@@ -213,7 +218,12 @@ func (self *EvsEngine) serveUploadSegment(request *EvsRequest) {
 		return
 	}
 	closure := query.Get("closure") == evsUploadClosureQueryValue
-	if closure && !request.RequireRights(sidecar.AclEvsAdmin) {
+	drop := query.Get("drop") == evsUploadDropQueryValue
+	if closure && drop {
+		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
+		return
+	}
+	if (closure || drop) && !request.RequireRights(sidecar.AclEvsAdmin) {
 		return
 	}
 	facts, answer := self.deps.AuthState.Repo(request.Principal, request.RepoId)
@@ -234,7 +244,7 @@ func (self *EvsEngine) serveUploadSegment(request *EvsRequest) {
 	networkId := connect.Id(facts.NetworkId)
 
 	clusterFull := request.Cluster != nil && deps.ClusterLimit.Full(request.Cluster.ClusterId())
-	reseed := self.host.GatesOrClosed().Reseed()
+	reseed := self.host.GatesOrClosed().Reseed() && !drop
 	// The recovery client uploads the owner's segments under its admin token before posting the kept history.
 	// Even a retry answered by admission must leave its transfer out of the caller's usage window.
 	if reseed && !closure && request.Rights.Has(sidecar.AclEvsAdmin) && facts.NetworkId == networkIdOf(request.Principal) {
@@ -258,6 +268,17 @@ func (self *EvsEngine) serveUploadSegment(request *EvsRequest) {
 	case closure:
 		debitSum := sha256.Sum256(append(append([]byte(evsUploadClosureDebitDomain), segmentId[:]...), request.SidecarId[:]...))
 		refusal, err := deps.Quota.ChargeClosure(request.Ctx, networkId, connect.Id(request.SidecarId), byteCount, connect.Id(debitSum[:16]))
+		if err != nil {
+			request.Unavailable(nil)
+			return
+		}
+		if refusal != nil {
+			request.Refuse(evsQuotaRefusalReply(refusal))
+			return
+		}
+	case drop && !clusterFull:
+		debitSum := sha256.Sum256(append(append([]byte(evsUploadDropDebitDomain), segmentId[:]...), request.SidecarId[:]...))
+		refusal, err := deps.Quota.ChargeDropUpload(request.Ctx, networkId, byteCount, connect.Id(debitSum[:16]))
 		if err != nil {
 			request.Unavailable(nil)
 			return

@@ -13188,7 +13188,8 @@ refused   409 DROP_KIND in config and mailcfg repos; REF_MODE on git-mode refs, 
           of no pending drop on this ref, or one within 60 s of its not_before_ms; 403 below admin scope;
           429 past evs_drops_per_day (§20.4), which counts drops (EvsDropHistory action 1) only: a cancel never
           counts and is never refused by it, so one admin's drops cannot block another's cancel (owner decision 183;
-          D-QUOTA-12); QuotaRefusal at the limit when the kept checkpoint needs an upload
+          D-QUOTA-12); at the storage limit or while spent a kept checkpoint that needs an upload spends the
+          network's evs_drop_upload_bytes_per_day (§20.7's drops row), and past it 429 with when that goes on
 cli       ur history drop <repo>:<path>... [--ref r] [--follow] [--recursive] [--now] [--dry-run] [--confirm
           <path>] [--detach | --resume <preview_id>] [--json] files the mandatory server dry run (11.13), stops on a
           list mismatch, prints what frees and what stays, then asks for the typed path (and the word now with
@@ -15445,9 +15446,9 @@ limit     at the storage limit, and while the network is spent, evs refuses from
           PATH_EPOCH and its maps, DELETE, deletion and restore, EvsReseed), a CUT, whose one staged record only
           replaces its ref's erasure set (11.12), and re-seed uploads, an erasure's
           CLOSURE push with its payload and ?closure=1 uploads within 11.12's rekey bounds, its eraser's own
-          allowance and its turn of §20.7's pacing, a DROP push that uploads no segment (an inline kept checkpoint
-          within 11.12's rekey bound, a re-cited chunk set or a removed boundary; one needing an upload gets
-          QuotaRefusal) and a cancel, its index rewrites waiting as merges do, and config and mailcfg pushes within
+          allowance and its turn of §20.7's pacing, a DROP push (an inline kept checkpoint within 11.12's rekey bound, a
+          re-cited chunk set or a removed boundary; one needing an upload sends it ?drop=1, within §20.7's drops row)
+          and a cancel, its index rewrites waiting as merges do, and config and mailcfg pushes within
           §7.9's limits, so a full network can still change policy and erase, at the floor within the wait below, a
           record entry's `erasure` note waiting until the network is under the limit and not spent (11.12), and an
           index re-entry the erasure needs, which folds its listed run cards again and holds back no file of the
@@ -15796,8 +15797,8 @@ refusal   at the cap, and while the disk's free space is under Storage.ReserveBy
           pushes naming a new segment or inline record, with §20.7's QuotaRefusal {limit_key store_cap, or store_disk
           at the reserve, limit, used, upgrade false} as 403 QUOTA_LIMIT, as at the storage limit and never a 429,
           which refuses nothing (11.8), with no Retry-After, since no purchase or window lifts it (QD-1534); it
-          accepts what that row accepts: maintenance pushes, a CUT, a DROP push that
-          uploads no segment and a cancel, config and mailcfg pushes within §7.9's limits, the log's entries,
+          accepts what that row accepts: maintenance pushes, a CUT, a DROP push, its kept checkpoints' uploads
+          within 256 MiB a UTC day of the holder's own, whatever api set, and a cancel, config and mailcfg pushes within §7.9's limits, the log's entries,
           deletions, a migration's reads and frees, and an erasure's CLOSURE and its ?closure=1 uploads within
           11.12's rekey bounds alone, with no per-eraser rate, allowance or pacing, which divide a hosted network's
           room among its erasers and pace drives networks share, so 11.13's wait row reaches no local store and an
@@ -17070,7 +17071,8 @@ drop      a DROP push also rewrites in place, without the listed versions, each 
           for an evs older than that rule; a DROP that carried rewrites and is refused for their upload, a bucket
           or all shard, with a QuotaRefusal at the storage limit or while spent, or 507 CLUSTER_FULL on a metadata
           cluster at §19.9's cohort limit, is sent again once without them, so a DROP, which frees storage, is
-          never blocked by its index, while a refusal of the DROP without rewrites, its kept head's own upload,
+          never blocked by its index; that send marks its uploads ?drop=1, its kept heads' own, which §20.7's
+          drops row takes at the limit within the network's day, while a refusal of them, past it or on a full cluster,
           goes to the person (limit, above; owner decision 620)
 off       an admin's settings version turns the index off (never the team directory's); that device, or an
           indexer, removes <root> but settings in one push listing each file, whose content the purge deletes,
@@ -17470,8 +17472,8 @@ never     a query, which documents match it, or which trigrams documents share: 
        (admin) EvsReseedRequest, one push, part, seal, slot or EvsReseed a call (11.13's re-seed row; owner
        decision 402);
        DELETE and restore answer 409 STATEMENT_MISSING without their projected RepoDelete or RepoRestore
-  PUT  /evs/v1/repos/<id>/segments/<sid>?push=<push_id>[&closure=1] (rw, deposit; closure: admin, the team
-       directory's included): 200 {EvsUploadReceipt}, or 409 SEGMENT_STALE, or 409 VERSIONING for a kind-5 header naming
+  PUT  /evs/v1/repos/<id>/segments/<sid>?push=<push_id>[&closure=1|&drop=1] (rw, deposit; closure and drop:
+       admin, the team directory's included; both at once INVALID): 200 {EvsUploadReceipt}, or 409 SEGMENT_STALE, or 409 VERSIONING for a kind-5 header naming
        another push, or 503 with Retry-After past the segment cluster's HDD share for the heaviest network
        (11.13's hdd row), or 507 CLUSTER_FULL while the repo's metadata cluster stands at §19.9's cohort limit;
        at the storage limit or while spent, §20.7's QuotaRefusal (402 with upgrade: true and no terms when a
@@ -28190,6 +28192,9 @@ sidecar_abuse:                          # every tier; owners set defaults, §21 
   evs_erasure_pushes_per_min: 60        # fixed, floor 60: a network's ERASE, CUT and CLOSURE pushes, P0 within
                                         # it and P1 past it (§11.12; owner decision 524)
   evs_drop_previews_per_day: 20         # a repo's drop dry runs a UTC day, each a P2 queue entry (§11.13)
+  evs_drop_upload_bytes_per_day: 1gib   # what a network's drops upload a UTC day at the storage limit or while
+                                        # spent, the newest versions they keep; read with a floor of 8 MiB, one
+                                        # segment, so a full network can always make some room (20.7)
   evs_subscribers_per_repo: 1000        # subscribed clients per repo, distinct holders of {evsl_<repo_id>} counted
                                         # in the lease script; the team directory's cap is the network's
                                         # config_admissions instead (§11.10)
@@ -28454,7 +28459,7 @@ delete     QD-1898. Use the network and compute_account state_time as the deleti
            The downgrade grace switch never controls this job. An unverified deadline deletes nothing.
 ```
 
-**Local stores ([owner decision 816](#od-816); D-QUOTA-16).** A local store's cap is its holder's (§11.13.1): the holder's storage service counts its own store's bytes and, at the cap, refuses what the limit row refuses at the storage limit, payload-adding uploads and pushes, while maintenance, deletes, erasures with their CLOSURE pushes and uploads, and config and mailcfg pushes pass; api's over-limit list, count and usage batches never name a local store. Of 20.4's keys that evs and api's verifier check, the service applies through `QuotaLimits`, read and followed as every local pre-check is (refusing only while `enforced`; [owner decision 520](#od-520)), all but those that ration the clusters' shared drives among networks, which bind the hosted store alone: `storage`, `store_weight`, `evs_drops_per_day`, `evs_drop_previews_per_day`, and the closure allowance, floor and pacing and the erasure-push classes (`evs_closure_*`, `evs_erasure_pushes_per_min`); so at its cap a local store takes an erasure's closures with no allowance or turn, its own disk their bound. A store indexer that is an enclave or a cloud VM holds a local store all the same, counted against no tier: an enclave on a provider's persistent volume costs only its enclave's charges from the compute balance (DESIGN-COMPUTE.md §9; [owner decision 816](#od-816)'s answers 11 and 12), and a cloud indexer or enclave in the person's own cloud account costs that account alone (20.6; [owner decision 817](#od-817)).
+**Local stores ([owner decision 816](#od-816); D-QUOTA-16).** A local store's cap is its holder's (§11.13.1): the holder's storage service counts its own store's bytes and, at the cap, refuses what the limit row refuses at the storage limit, payload-adding uploads and pushes, while maintenance, deletes, erasures with their CLOSURE pushes and uploads, and config and mailcfg pushes pass; api's over-limit list, count and usage batches never name a local store. Of 20.4's keys that evs and api's verifier check, the service applies through `QuotaLimits`, read and followed as every local pre-check is (refusing only while `enforced`; [owner decision 520](#od-520)), all but those that ration the clusters' shared drives among networks, which bind the hosted store alone: `storage`, `store_weight`, `evs_drops_per_day`, `evs_drop_previews_per_day`, and the closure allowance, floor and pacing and the erasure-push classes (`evs_closure_*`, `evs_erasure_pushes_per_min`); so at its cap a local store takes an erasure's closures with no allowance or turn, its own disk their bound. A drop's own uploads there count on a day of the holder's own, 256 MiB, a quarter of its disk's reserve, whatever api set or answered. A store indexer that is an enclave or a cloud VM holds a local store all the same, counted against no tier: an enclave on a provider's persistent volume costs only its enclave's charges from the compute balance (DESIGN-COMPUTE.md §9; [owner decision 816](#od-816)'s answers 11 and 12), and a cloud indexer or enclave in the person's own cloud account costs that account alone (20.6; [owner decision 817](#od-817)).
 
 **Stored bytes and maintenance at the limit (D-QUOTA-3).**
 
@@ -28495,10 +28500,10 @@ limit    a local holder applies its own cap. For hosted storage use the reserve 
          version that turns it off, a new record, lands once under the limit and not spent (§11.14); accepted bytes
          count and debit as usual; in v0 an erasure frees no stored bytes; from format 2 (v1), deleting versionless
          files adds no payload, so it is accepted at the limit and frees their bytes a minute later, staged ones with
-         their batch, and a DROP push that uploads no segment (its written checkpoints inline within §11.12's rekey
-         bound, chunk sets re-cited, or boundaries removed) is accepted as maintenance, its index rewrites waiting as
-         merges do, while one whose written checkpoint needs an upload gets QuotaRefusal and a cancel, adding no
-         payload, is accepted (§11.13); other ciphertext stays until a later compaction, unscheduled (§11.12; owner
+         their batch, and a DROP push (its written checkpoints inline within §11.12's rekey bound, chunk sets
+         re-cited, or boundaries removed) is accepted as maintenance, its index rewrites waiting as merges do, one
+         whose written checkpoint needs an upload within the drops row below, and a cancel, adding no payload, is
+         accepted (§11.13); other ciphertext stays until a later compaction, unscheduled (§11.12; owner
          decision 247)
 closure  at the limit and while spent, §11.12's rekey row takes an eraser's ?closure=1 uploads, each at most
          1,088 KiB, one padded §15.7 i/ segment or §11.14 index file (else QuotaRefusal), only within its own
@@ -28520,6 +28525,13 @@ allow    each erasing sidecar has its own evs_closure_bytes_per_day a UTC day (2
          past it answers that upload or push 429 with retry_after_ms to the next 00:00 UTC, since a CLOSURE whose
          ERASE never follows keeps the replaced version readable; no other sidecar spends it, and no drop does:
          a DROP push writes no CLOSURE and takes no ?closure=1 upload (owner decision 146)
+drops    a person whose storage is full makes room by deleting old versions, which must not need room first: at the
+         limit, in a downgrade's grace and while spent a repo admin's ?drop=1 upload, a newest version that a drop
+         writes again, counts on the network's evs_drop_upload_bytes_per_day a UTC day (20.4) and passes, and past it
+         answers 429 with retry_after_ms to the next 00:00 UTC; no eraser's allowance is spent by it, and below the
+         limit nothing is counted; at step 5c only a DROP push may name a new segment there, so an ordinary push that
+         names a ?drop=1 upload is refused as any is, and §11.13's sweep takes an upload no push names; a metadata
+         cluster at §19.9's cohort limit has no such allowance and refuses a DROP that uploads 507 CLUSTER_FULL
 wait     an allowance covers ⌊allowance / 1,088 KiB⌋ full i/ segment or index file re-keys a UTC day, 60 by
          default and 3 at the floor; an eraser sizes each CLOSURE, with its ERASE, to what remains of its
          allowance (QuotaLimits gives the allowance, and only its own closures spend it), splitting a larger
@@ -28751,7 +28763,7 @@ cost       one daily event per Team and daily meter. Hourly windows would send 2
 
 **D-QUOTA-11 (proposed).** `sidecar_abuse:` limits directory requests per sidecar (20 pending, 50 a day, 5 a run) and per target (100 pending), applied by the requesting daemon and the directory's readers, since no server sees a request's content (§16.11). Every directory byte counts toward storage, and every download debits transfer ([owner decision 10](#od-10)). *Why:* requests reach persons, and spam costs attention, not bytes.
 
-**D-QUOTA-12 (proposed).** A drop frees bytes as its job deletes them or moves them to held, counted once by usage batch; at the limit it is a maintenance push only when it uploads nothing; its cancel always is one, and never counts against `evs_drops_per_day`. *Why:* owner decisions [10](#od-10), [173](#od-173) and [184](#od-184); freeing space must not need space, and any repo admin may cancel through the window ([owner decision 183](#od-183)).
+**D-QUOTA-12 (proposed).** A drop frees bytes as its job deletes them or moves them to held, counted once by usage batch; at the limit it is a maintenance push, and what it uploads, the newest versions it keeps, passes within a daily allowance of the network's own; its cancel always is one, and never counts against `evs_drops_per_day`. *Why:* owner decisions [10](#od-10), [173](#od-173) and [184](#od-184); freeing space must not need space, and any repo admin may cancel through the window ([owner decision 183](#od-183)).
 
 **D-QUOTA-13 (amended by CO-125, CO-139).** Community and Pro use islands or their own network store, with a local cap set by the holder. Api measures no local bytes. Hosted copies retained on credits remain in the hosted count and reserve.
 
@@ -31992,7 +32004,8 @@ FS-95  §11,8  refusals: config and mailcfg (409 DROP_KIND); git-mode and create
               deleted); a cancel after not_before less 60 s (409 DROP_STATE); a cancel
               accepted at the storage limit and after the network has spent its
               evs_drops_per_day, while its next drop gets 429; no MCP tool can drop; at the
-              storage limit an inline-head drop accepted and one needing an upload refused;
+              storage limit an inline-head drop accepted, one needing an upload accepted within the day's
+              allowance and refused past it, and an ordinary push refused all the same;
               format-1 code given flag 256 or field 33 refusing them as FORMAT_UNSUPPORTED,
               and ignoring window bit 5; from M2, format-1 evs refusing a version naming a
               slot that neither its push introduced nor a version step 4 read names (§11.8's
@@ -34343,7 +34356,7 @@ Every D- item, in section order: 613 items, 17 of them withdrawn and 26 decided 
 | D-QUOTA-9 | One comparator, `escrowDrawLess`, orders every draw and return of transfer balances, with `team_credit` last. | [§20](#2011-decisions-proposed) |
 | D-QUOTA-10 | The search index counts as storage; at the limit deletes proceed, but turning it off, merges, roll-ups and builds wait. | [§20](#2011-decisions-proposed) |
 | D-QUOTA-11 | `sidecar_abuse:` limits directory requests per sidecar (20 pending, 50 a day, 5 a run) and per target (100 pending), client-enforced. | [§20](#2011-decisions-proposed) |
-| D-QUOTA-12 | Drops free bytes as deleted or held; at the limit, upload-free drops and cancels are maintenance pushes; cancels skip `evs_drops_per_day`. | [§20](#2011-decisions-proposed) |
+| D-QUOTA-12 | Drops free bytes as deleted or held; at the limit, drops and cancels are maintenance pushes, a drop's own uploads within `evs_drop_upload_bytes_per_day`; cancels skip `evs_drops_per_day`. | [§20](#2011-decisions-proposed) |
 | D-QUOTA-13 | Community and Pro store locally. Holders count local bytes. Keep counting and reserving hosted copies on credits. *(amended by CO-125, CO-139)* | [§20](#2011-decisions-proposed) |
 | D-QUOTA-14 | After 30 days of suspension and required warnings, delete content only. Retain config, hosted log and tier. Top-up cancels deletion. *(amended by CO-139, QD-1898)* | [§20](#2011-decisions-proposed) |
 | D-QUOTA-15 | Holder and paired-device traffic is sidecar↔sidecar: relayed bytes debit transfer, direct ones nothing; local stores send no batches. | [§20](#2011-decisions-proposed) |
