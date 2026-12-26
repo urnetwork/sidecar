@@ -468,6 +468,8 @@ type socketShares struct {
 	takingTokens map[string]bool
 	// a test's stop at the begin of a copy; nil otherwise
 	copying func()
+	// tells a test that a share's end has left nothing of it; nil otherwise
+	ended func(token string)
 	// told once a share is added, so that shares with nothing to serve wait for one and ask no clock meanwhile; nil
 	// for a daemon, which looks every ResumeInterval
 	added chan struct{}
@@ -1225,4 +1227,7 @@ func (self *socketShare) end() {
 	}
 	self.shares.dropOwnFile(self.token)
 	self.shares.forget(self)
+	if self.shares.ended != nil {
+		self.shares.ended(self.token)
+	}
 }
