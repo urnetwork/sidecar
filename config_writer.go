@@ -403,7 +403,8 @@ func (self *ConfigWriter) PublishBase(ctx context.Context, fold bool) (*bridge.A
 // BridgeBlockAttemptCount tries, each bounded by PublishTimeout: another writer's head landing at the ref first is read
 // and planned on again at once, and an answer that refuses nothing, gkm's or evs's 429 or 503, or gkm's wait for a
 // covering generation or for the log, is tried again after BridgeBlockRetryWait, since right after a revocation their
-// gates may not have loaded it yet, which its hint brings. Answers the base's pin.
+// gates may not have loaded it yet, which its hint brings. One try at most waits for a log that does not come
+// (gkm_pin_wait.go). Answers the base's pin.
 func (self *ConfigWriter) SaveBridgeBlock(ctx context.Context) (*bridge.AuthPin, error) {
 	return self.publishWhereNeeded(ctx, &configWriterRequest{blockOnly: true})
 }
@@ -440,6 +441,10 @@ func (self *ConfigWriter) publishWhereNeeded(ctx context.Context, request *confi
 		case errors.As(err, &transient) && transient.RefusesNothing(), errors.Is(err, ErrGkmWait), errors.Is(err, ErrGkmAuthAhead),
 			errors.Is(err, ErrConfigBaseMovedOwed):
 			last = err
+			if behind := (*GkmLogBehindError)(nil); errors.As(err, &behind) {
+				// this try waited for the log as long as a key call does, so the further ones ask at once
+				ctx = withoutGkmPinWait(ctx)
+			}
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
