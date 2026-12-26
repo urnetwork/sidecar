@@ -364,6 +364,56 @@ func TestRedactionRewriteOfTheMemoryNamesWhatItLeaves(t *testing.T) {
 	}
 }
 
+// SCRUB-4, SCRUB-16: no token is ever remembered. The record holds a value nobody has answered for as written, and the
+// memory its marker from the first version on, in a new note and an edited one, with no question of its own. So Redact
+// finds nothing in the memory to rewrite and counts no place there. What the person keeps, a later note holds as written.
+func TestMemoryHoldsTheMarkerUntilThePersonAnswers(t *testing.T) {
+	token := testScrubToken("ghp_", testScrubAlnum, 36, 401)
+	text := "push with " + token
+	for _, answer := range []string{RedactionAnswerRedact, RedactionAnswerKeep} {
+		world := newTestScrubMemoryWorld(t)
+		world.storage.redactor.SetList(world.list, func() bool { return true })
+		runId := NewId()
+		if sealed, _ := world.storage.redactor.RedactAt(&RedactWhere{RunId: &runId, Place: "prompt"}, []byte(text)); string(sealed) != text {
+			t.Fatalf("before an answer the record holds %q", sealed)
+		}
+		noteId, edited := world.note(text), "always "+text
+		if _, err := world.storage.edit(t.Context(), &HarnessMemoryEdit{Vault: world.storage.place.vaultId, Version: world.vault.data.newest(),
+			Entry: noteId, Text: &edited}, DefaultHarnessSettings()); err != nil {
+			t.Fatal(err)
+		}
+		texts := world.opens()
+		if len(texts) != 2 {
+			t.Fatalf("a note and its edit left %d versions", len(texts))
+		}
+		for version, held := range texts {
+			if strings.Contains(held, token) || !strings.Contains(held, "push with [REDACTED:github-pat:") {
+				t.Errorf("before an answer version %d of the memory holds %s", version, held)
+			}
+		}
+		view, err := world.list.List()
+		if err != nil || len(view.Entries) != 1 || len(view.Asks) != 1 || view.Asks[0].RunId == nil || *view.Asks[0].RunId != runId {
+			t.Fatalf("the memory changed the run's one question: %+v, %v", view, err)
+		}
+		testAnswerAll(t, world.list, answer)
+		if answer == RedactionAnswerKeep {
+			world.note(text)
+			if held := world.opens()[world.vault.data.newest()]; !strings.Contains(held, `"`+text+`"`) {
+				t.Errorf("once kept, the memory holds %s", held)
+			}
+			continue
+		}
+		id, newest := view.Entries[0].Id, world.vault.data.newest()
+		result, err := world.pass()
+		if err != nil || len(result.places[id]) != 0 || len(result.left[id]) != 0 {
+			t.Errorf("the redaction counts %d places in the memory and leaves %d: %v", len(result.places[id]), len(result.left[id]), err)
+		}
+		if world.vault.data.newest() != newest || world.vault.closureCount != 0 || world.vault.eraseCount != 0 {
+			t.Error("the redaction wrote to a memory that never held the value")
+		}
+	}
+}
+
 // Gives the pass a person's memory that holds notes. The answer says whether any version of it that opens holds text.
 func (self *ScrubShareForTest) HoldMemoryForTest(t *testing.T, notes ...string) func(text string) bool {
 	t.Helper()
