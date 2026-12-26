@@ -22,19 +22,21 @@ type MemberReplica struct {
 	identity         SidecarIdentity
 	trustFirstUse    bool
 	pageConfigWrites bool
-	presenceLock     sync.Mutex
-	presence         SidecarPresenceCheck
-	headsLock        sync.Mutex
-	heads            *EvsConfigHeadReader
-	configRepoId     Id
-	evs              *EvsClient
-	removeEvs        func()
-	group            *GkmGroupClient
-	hints            *GkmHints
-	upkeep           *GkmUpkeep
-	removeRecovery   func()
-	follower         *SidecarConfigFollower
-	closeOnce        sync.Once
+	// a page that only reads files no request and spends none
+	hostApprovals  bool
+	presenceLock   sync.Mutex
+	presence       SidecarPresenceCheck
+	headsLock      sync.Mutex
+	heads          *EvsConfigHeadReader
+	configRepoId   Id
+	evs            *EvsClient
+	removeEvs      func()
+	group          *GkmGroupClient
+	hints          *GkmHints
+	upkeep         *GkmUpkeep
+	removeRecovery func()
+	follower       *SidecarConfigFollower
+	closeOnce      sync.Once
 
 	removeSearchRequester func()
 
@@ -106,7 +108,8 @@ func (self *Sidecar) openMemberReplicaWith(ctx context.Context, browserSignIn bo
 	}
 	runCtx, cancel := context.WithCancel(ctx)
 	replica := &MemberReplica{ctx: runCtx, hostCtx: ctx, cancel: cancel, running: self, identity: *identity,
-		trustFirstUse: browserSignIn || self.Paired() || self.networkStartAsk() != 0, pageConfigWrites: pageConfigWrites}
+		trustFirstUse: browserSignIn || self.Paired() || self.networkStartAsk() != 0, pageConfigWrites: pageConfigWrites,
+		hostApprovals: !browserSignIn || pageConfigWrites}
 	if join != nil {
 		replica.presence = join.presence
 	}
@@ -395,6 +398,7 @@ func (self *MemberReplica) open() error {
 		HeadCheckClients: func() (*GkmGroupClient, *EvsClient) {
 			return self.group, self.evs
 		},
+		HostApprovals: self.hostApprovals,
 	})
 	if err != nil {
 		return err

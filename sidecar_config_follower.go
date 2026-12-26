@@ -173,6 +173,9 @@ type SidecarConfigFollowerArgs struct {
 	PrepareStoreJoin func() (start func() error, err error)
 	// The host's already-built key and file clients for HeadCheck. It reads from memory and does no I/O.
 	HeadCheckClients func() (*GkmGroupClient, *EvsClient)
+	// Hosts the network's approval gate for as long as the follower stands (approval_host.go), on a host with nothing else
+	// that does: a phone's, a Mac's or a full page's own core.
+	HostApprovals bool
 }
 
 // One network's config follower on its Sidecar (the file's comment).
@@ -538,7 +541,14 @@ func (self *SidecarConfigFollower) Rows() ConfigRowsSource {
 	return &sidecarConfigFollowerRows{follower: self}
 }
 
-// The writable config generation for a new sealed statement on this network's standing log.
+// A key client that gives a statement's sealed body its generation on a device that writes no config head: GkmGroupClient.
+type gkmStatementSealer interface {
+	EnsureSealable(ctx context.Context, configRepoId Id) (*EvsRepoKey, error)
+}
+
+var _ gkmStatementSealer = (*GkmGroupClient)(nil)
+
+// The config generation for a new sealed statement on this network's standing log, on any device that may file one.
 func (self *SidecarConfigFollower) CurrentConfigKey(ctx context.Context) (*EvsRepoKey, error) {
 	client := self.Client()
 	if client == nil || client.Fork() != nil || self.args == nil || self.args.Gkm == nil {
@@ -551,6 +561,9 @@ func (self *SidecarConfigFollower) CurrentConfigKey(ctx context.Context) (*EvsRe
 	repoId, err := IdFromBytes(state.Genesis().GetConfigRepoId())
 	if err != nil {
 		return nil, err
+	}
+	if sealer, ok := self.args.Gkm.(gkmStatementSealer); ok {
+		return sealer.EnsureSealable(ctx, repoId)
 	}
 	return self.args.Gkm.EnsureWritable(ctx, repoId)
 }
@@ -1235,6 +1248,12 @@ func (self *SidecarConfigFollower) stand(networkId Id, sidecarId Id, client *Con
 	}); ok {
 		removeAuthority = host.installForwardingSources(client, removeAuthority)
 	}
+	serveApprovals := func() {}
+	if host, ok := any(self).(interface {
+		hostApprovals(*AclEngine, *ConfigClient, func()) (func(), func())
+	}); ok && self.args.HostApprovals {
+		removeAuthority, serveApprovals = host.hostApprovals(engine, client, removeAuthority)
+	}
 	kept := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -1257,6 +1276,7 @@ func (self *SidecarConfigFollower) stand(networkId Id, sidecarId Id, client *Con
 		}
 	}
 	if self.moveTo(SidecarConfigFollowerStanding, "") {
+		go serveApprovals()
 		self.sidecar.memberReplicaChanged()
 		if storageJoinFollowerStanding != nil {
 			storageJoinFollowerStanding(self.sidecar)

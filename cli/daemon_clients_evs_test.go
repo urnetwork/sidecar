@@ -181,7 +181,8 @@ func (self *testUrGit) run(dir string, args ...string) (string, bool) {
 	self.t.Helper()
 	command := exec.CommandContext(self.ctx, "git", args...)
 	command.Dir = dir
-	command.Env = append(os.Environ(), self.environment...)
+	// a person's own git, whoever started the tests
+	command.Env = append(sidecar.EnvironmentWithoutAgentMarks(os.Environ()), self.environment...)
 	output, err := command.CombinedOutput()
 	return string(output), err == nil
 }
@@ -214,6 +215,7 @@ func TestDaemonServesAGitSessionOverEvs(t *testing.T) {
 	if err := engines.Sync(world.ctx, networkId); err != nil {
 		t.Fatal(err)
 	}
+	awaitTestUrOwnVault(t, world.ctx, world.net, engines, running)
 	gkm, err := urDaemonGkmClient(running)
 	if err != nil {
 		t.Fatal(err)
