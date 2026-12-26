@@ -918,17 +918,24 @@ func (self *Sidecar) indexerStandingServices(state *ConfigState, sidecarId Id, s
 // The network's mail isn't given to an enclave yet (EnclaveSettings.IndexerMail).
 var ErrIndexerEnclaveMail = errors.New("this version doesn't give a network's mail to an enclave yet: its members couldn't see that it reads their new mail, or check it themselves")
 
-// Whether statement, which designation makes, names an enclave: by its enclave's id or by the sidecar of one.
-func (self *Sidecar) indexerNamesEnclave(designation *IndexerDesignation, statement *protocol.IndexerSet) bool {
+// Whether statement, which designation makes, names an enclave: by its enclave's id or by the sidecar of one, the
+// network's indexer enclave, which its tags alone say, as an agents' enclave (bit 3). An error where the network's
+// verified state isn't there to say.
+func (self *Sidecar) indexerNamesEnclave(designation *IndexerDesignation, statement *protocol.IndexerSet) (bool, error) {
 	if designation.EnclaveId != nil {
-		return true
+		return true, nil
 	}
 	subjectId, err := IdFromBytes(statement.SidecarId)
 	if err != nil {
-		return false
+		return false, err
 	}
 	state, err := self.verifiedConfigState()
-	return err == nil && configRowEnclave(state.SidecarRow(subjectId))
+	if err != nil {
+		return false, err
+	}
+	row := state.SidecarRow(subjectId)
+	_, isEnclave := ConfigRowEnclaveAdmission(row)
+	return isEnclave || configRowEnclave(row), nil
 }
 
 // Designates an indexer (§7.9's IndexerSet; TEAM-M2-18; D-TEAM-27, D-TEAM-35) as the person confirmed it (origin,
@@ -1016,8 +1023,14 @@ func (self *Sidecar) DesignateIndexerSidecar(ctx context.Context, designation *I
 		}
 	}
 	if statement.Scope == protocol.IndexerScope_INDEXER_SCOPE_NETWORK && slices.Contains(services, protocol.IndexerService_INDEXER_SERVICE_MAIL) &&
-		self.indexerNamesEnclave(designation, statement) && !self.enclaveMailOpen() {
-		return ErrIndexerEnclaveMail
+		!self.enclaveMailOpen() {
+		isEnclave, err := self.indexerNamesEnclave(designation, statement)
+		if err != nil {
+			return err
+		}
+		if isEnclave {
+			return ErrIndexerEnclaveMail
+		}
 	}
 	var seal func(header *bridge.StatementHeader, statement proto.Message) error
 	if 0 < len(services) {
