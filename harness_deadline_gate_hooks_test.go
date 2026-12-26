@@ -320,6 +320,51 @@ func TestHarnessDeadlinePruneByRevert(t *testing.T) {
 	}
 }
 
+// DUE-28. What a try's checks built goes before the next try. This repository's check builds the login once and then runs
+// what it built, as Python does with a file of one size and one second: a build left from the first pass would pass each
+// revert, the one the tests need among them.
+func TestHarnessDeadlinePruneTriesNoEarlierBuild(t *testing.T) {
+	before := "a = 0\n\n\nb = 0\n"
+	after := strings.NewReplacer("a = 0", "a = 1", "b = 0", "b = 1").Replace(before)
+	tests := `import os
+import shutil
+import unittest
+
+BUILT = os.path.join("__pycache__", "login.built")
+if not os.path.exists(BUILT):
+    os.makedirs("__pycache__", exist_ok=True)
+    shutil.copy("login.py", BUILT)
+login = {}
+with open(BUILT) as built:
+    exec(built.read(), login)
+
+
+class TestLogin(unittest.TestCase):
+    def test_answer(self):
+        self.assertEqual(login["b"], 1)
+
+
+class TestLogout(unittest.TestCase):
+    def test_answer(self):
+        self.assertIn("a", login)
+`
+	run := newTestGateRun(t, map[string]string{"login.py": before, "test_login.py": tests})
+	run.world.router.script(
+		harnessToolsCall([3]string{"plan", AgentToolWorkPlan, testGatePlan(t, false, "Prune the change")}),
+		harnessToolsCall(testGateWrite(t, "fix", [2]string{"login.py", after})),
+		harnessToolsCall([3]string{"done", AgentToolWorkPlan, testGatePlan(t, true, "Prune the change")}),
+		harnessTextCall("The login is fixed."),
+	)
+	harnessPromptIdle(t, run.agent, "Make the login tests pass")
+	results := run.results(t)
+	if len(results) != 2 || results[1].Stage != "kept" || results[1].Detail != "1 of 2 changes reverted, 1 restored, the checks passing after each" {
+		t.Fatalf("pruned %+v", results)
+	}
+	if held, want := run.git(t, "show", results[1].Branch+":login.py"), "a = 0\n\n\nb = 1\n"; held != want {
+		t.Fatalf("pruning kept %q, want %q", held, want)
+	}
+}
+
 // DUE-28. Only an item about the run's own change is the Harness's to prune.
 // Any item that began with the word was, so its work was never done and the
 // first pass lost what no test needs.

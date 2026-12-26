@@ -714,6 +714,9 @@ func TestRecordQueueDeliversWhatWasPlannedAtTheOwnStore(t *testing.T) {
 		if at == "its answer lost" && !bytes.Equal(seen.requests[0], seen.requests[1]) {
 			t.Fatal("a deposit that may stand was made a second one")
 		}
+		if at == "refused as moving" && bytes.Equal(seen.requests[0], seen.requests[1]) {
+			t.Fatal("a deposit that no store took went as it was built for the store that moved")
+		}
 	}
 }
 

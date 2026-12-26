@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"runtime"
 	"testing"
@@ -242,4 +243,95 @@ func TestEvsImportCountsAWaitingChangeForItsStoreInUseAgain(t *testing.T) {
 	writer.requireCommitted(t, queueId)
 	check("delivered", left, 0, 0)
 	check("delivered, at the store the export came into", joined, 0, 0)
+}
+
+// Commits a file through writer, and sets its version aside in the writer's queue as an import does that takes it: the
+// store it was made for, which is still in use.
+func evsImportedTestKeepAside(t *testing.T, writer *evsQueueTestWriter, path string, content []byte) evsCacheStoreRef {
+	t.Helper()
+	committed := writer.commit(t, path, content)
+	source := evsCacheStoreRef{HolderId: writer.holder.holderId, GenesisSha256: writer.holder.genesis}
+	kept := NewBlobWriter(newEvsTestStore(t), nil)
+	if _, err := kept.Write(content); err != nil {
+		t.Fatal(err)
+	}
+	blob, err := kept.Blob()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer blob.Close()
+	taken := &EvsImportTaken{MigrationId: evsTestId("migration"), SourceGenesisSha256: source.GenesisSha256[:]}
+	cached := &evsCachedVersion{store: source, commitVersion: committed.Version, cachedAt: writer.test.clock.Now()}
+	if err := writer.test.client.writeQueue().keepAside(writer.world.repoId, cached, path, EvsGitModeFile, blob, taken); err != nil {
+		t.Fatal(err)
+	}
+	return source
+}
+
+// A queue that holds only what an import set aside has nothing to deliver, so its loop sleeps until something is queued:
+// it asks for no retry, which woke the device every QueueRetryInterval for as long as the changes were kept.
+func TestEvsQueueOfChangesSetAsideAsksForNoRetry(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	client := writer.test.client
+	evsImportedTestKeepAside(t, writer, "notes.txt", []byte("one"))
+	before := len(writer.test.clock.waited())
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		runEvsQueueDelivery(ctx, client)
+	}()
+	// the loop takes a wake at the end of a round, and one more waits meanwhile: past the third, two rounds have ended
+	for range 3 {
+		client.writeQueue().wake <- struct{}{}
+	}
+	cancel()
+	<-ended
+	if waited := writer.test.clock.waited()[before:]; len(waited) != 0 {
+		t.Fatalf("the loop waits %v to try again", waited[0])
+	}
+	if contents, records := evsImportedTestAside(t, client); len(records) != 1 || contents["notes.txt"] != "one" {
+		t.Fatalf("the queue sets aside %q", contents)
+	}
+}
+
+// A file's version that an import set aside committed once, in the store it was made for. It is no change that waits
+// there, also where that store is in use again: no delivery sends it once more, no write goes behind it, and a removal
+// of its path needs nothing before it.
+func TestEvsImportAsideVersionHoldsNothingBack(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	client := writer.test.client
+	source := evsImportedTestKeepAside(t, writer, "notes.txt", []byte("one"))
+	queue := client.writeQueue()
+	stands := func(when string) {
+		t.Helper()
+		if contents, records := evsImportedTestAside(t, client); len(records) != 1 || contents["notes.txt"] != "one" {
+			t.Fatalf("%s the queue sets aside %q", when, contents)
+		}
+	}
+	stands("as the import is taken")
+	pushes := writer.holder.pushCount()
+	if err := client.DeliverQueue(t.Context()); err != nil || writer.holder.pushCount() != pushes {
+		t.Fatalf("the queue delivered %d changes: %v", writer.holder.pushCount()-pushes, err)
+	}
+	stands("after a delivery")
+	writer.commit(t, "other.txt", []byte("goes behind nothing"))
+
+	writer.holder.goAway()
+	removal, err := writer.writeWith(t, "notes.txt", nil, nil)
+	if err != nil || removal.Queued == nil {
+		t.Fatalf("a removal away from the holder: %+v, %v", removal, err)
+	}
+	picked, err := queue.pickRemoval(&source)
+	if err != nil || picked == nil || picked.QueueId != removal.Queued.QueueId || picked.Writes[0].After != nil {
+		t.Fatalf("the removal that makes room: %+v, %v", picked, err)
+	}
+	queue.release()
+	writer.holder.comeBack()
+	if err := client.DeliverQueue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	writer.requireCommitted(t, removal.Queued.QueueId)
+	stands("after the removal")
 }

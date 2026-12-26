@@ -160,7 +160,8 @@ func (self *evsTestLossyTransport) RoundTrip(request *http.Request) (*http.Respo
 }
 
 // A read whose answer was lost with its connection asks again and answers, a few times at most. A push never does, and
-// neither does a read of a store its dial did not reach.
+// neither does a read of a store its dial did not reach, nor one of a store another device holds: what that device's
+// link lost is the link's to tell.
 func TestEvsTransportReadsAgainWhereTheConnectionDropped(t *testing.T) {
 	served := http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		body, _ := proto.Marshal(&protocol.EvsRefsReply{Format: 1, PushSequence: 42})
@@ -172,6 +173,7 @@ func TestEvsTransportReadsAgainWhereTheConnectionDropped(t *testing.T) {
 	tests := []struct {
 		losses []error
 		push   bool
+		held   bool
 		count  int
 		lost   bool
 	}{
@@ -179,12 +181,18 @@ func TestEvsTransportReadsAgainWhereTheConnectionDropped(t *testing.T) {
 		{losses: []error{io.EOF, io.EOF, io.EOF, io.EOF}, count: 4, lost: true},
 		{losses: []error{io.EOF}, push: true, count: 1, lost: true},
 		{losses: []error{unreached}, count: 1, lost: true},
+		{losses: []error{io.EOF}, held: true, count: 1, lost: true},
 	}
 	for index, test := range tests {
 		client := newEvsTestClient(t, served, newEvsTestStore(t))
 		transport := &evsTestLossyTransport{served: client.client.http.transport, losses: test.losses}
 		// net/http's own errors, which no browser's fetch gives, also where the tests run in a Worker's shape
 		client.client.http.transport, client.client.http.fetches = transport, false
+		if test.held {
+			if err := client.client.SetStoreEndpoint(StorageEndpoint{Url: "https://evs.example", Transport: transport, PeerAuthenticated: true}); err != nil {
+				t.Fatal(err)
+			}
+		}
 		reply := &protocol.EvsRefsReply{}
 		err := client.client.http.callMessage(context.Background(), &evsCall{route: "GET /evs/v1/repos/{repo_id}/refs", method: http.MethodGet,
 			path: "/evs/v1/repos/" + evsUrlId(evsTestId("repo")) + "/refs", repoId: evsTestId("repo"), role: evsScopeRead, retry: !test.push}, reply)
@@ -194,6 +202,22 @@ func TestEvsTransportReadsAgainWhereTheConnectionDropped(t *testing.T) {
 		if waits := client.clock.waited(); len(waits) != test.count-1 {
 			t.Errorf("case %d waited %v", index, waits)
 		}
+	}
+}
+
+// A client reaches another store before it has read any repo: its pins are not open yet, so no answer of an import is
+// there to forget, and the swap stands.
+func TestEvsStoreSwapsBeforeTheFirstRead(t *testing.T) {
+	client := newEvsTestClient(t, http.NotFoundHandler(), newEvsTestStore(t))
+	if client.client.pins.bound.Load() {
+		t.Fatal("the pins of a client that read nothing are open")
+	}
+	transport := &evsTestTransport{handler: http.NotFoundHandler()}
+	if err := client.client.SetStoreEndpoint(StorageEndpoint{Url: "https://evs.example", Transport: transport, PeerAuthenticated: true}); err != nil {
+		t.Fatal(err)
+	}
+	if client.client.ReachesHostedStore() {
+		t.Error("the client did not go over to the other device's store")
 	}
 }
 

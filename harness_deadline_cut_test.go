@@ -90,3 +90,26 @@ func TestHarnessDeadlineCutShown(t *testing.T) {
 		t.Fatalf("moved back %+v", cuts)
 	}
 }
+
+// DUE-15. The plan's own card, which a person approves the plan by, shows a
+// cut in the one line every other surface has: the step by its title, how far
+// behind it was and why.
+func TestHarnessPlanFirstCardShowsTheCut(t *testing.T) {
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	agent := world.agent(t, nil).(*harnessAgent)
+	plan := &AgentWorkPlan{Goal: "Ship login", Steps: []AgentWorkStep{
+		{Id: "form", Title: "Login form", State: AgentWorkTodo, Estimate: 60},
+		{Id: "oauth", Title: "OAuth login", State: AgentWorkTodo, Pass: AgentWorkLater, Estimate: 60},
+	}}
+	if _, err := agent.run.work.apply(t.Context(), "plan", &agentWorkUpdate{Plan: plan}, world.clock.Now(), world.harness.workSettings()); err != nil {
+		t.Fatal(err)
+	}
+	work := &agent.run.work
+	work.stateLock.Lock()
+	work.current.steps[1].cut = &HarnessPlanCut{Step: "oauth", Title: "OAuth login", Why: "Passwords are enough to sign in", BehindMinutes: 40, At: world.clock.Now()}
+	work.stateLock.Unlock()
+	const line = "\nCut: OAuth login → later; 40 min behind · Passwords are enough to sign in\n"
+	if _, card := agent.currentPlan(); !strings.Contains(card, line) || strings.Count(card, "Cut") != 1 {
+		t.Fatalf("the plan's card says %q", card)
+	}
+}

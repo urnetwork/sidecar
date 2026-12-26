@@ -4,9 +4,11 @@ package sidecar
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"maps"
 	"slices"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -245,6 +247,49 @@ func TestHarnessRemoteSharedManagement(t *testing.T) {
 	}
 }
 
+// ENC-1. An enclave's name is its person's own word for it, so the line this
+// device logs of a lost link holds why it ended and not the name.
+func TestHarnessRemoteManagementLogsNoNameOfALostLink(t *testing.T) {
+	world := newTestSshDevices(t)
+	testHarnessManagementHost(t, world, false)
+	told := make(chan string, 1)
+	core := &Sidecar{settings: &SidecarSettings{Ssh: world.local.settings}, log: &testToldLog{Logger: NewNoopLogger(), told: func(line string) {
+		if strings.Contains(line, "dialed again") {
+			told <- line
+		}
+	}}}
+	host := &harnessManagementHost{name: "enclave:bluebird-studio", core: core, owners: map[*HarnessManagement]bool{}}
+	host.open = func(ctx context.Context, target string) (*HarnessRemoteSession, error) {
+		_, conn, _ := world.connect(t)
+		args, err := world.local.openSession(ctx, conn, world.desktop.sidecarId, Id{}, world.sign)
+		if err != nil {
+			return nil, err
+		}
+		args.targetName = target
+		return newHarnessRemoteEndpoint(ctx, args, HarnessRpcCaller, HarnessRpcModeManage)
+	}
+	view, err := host.acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer view.Close()
+	host.lock.Lock()
+	link := host.link
+	host.open = func(context.Context, string) (*HarnessRemoteSession, error) { return nil, ErrHarnessRpcRefused }
+	host.lock.Unlock()
+	link.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), ScaledForTest(10*time.Second))
+	defer cancel()
+	select {
+	case line := <-told:
+		if strings.Contains(line, "bluebird") || !strings.Contains(line, ErrHarnessRpcClosed.Error()) {
+			t.Fatalf("the log says %q", line)
+		}
+	case <-ctx.Done():
+		t.Fatal("the lost link was not logged")
+	}
+}
+
 // A link that ends is dialed again: at once for a person who acts on the
 // host or attaches to it again, and else at the next interval, also where
 // the configuration was on its way when the link ended.
@@ -309,6 +354,9 @@ func TestHarnessRemoteManagementDialsAgain(t *testing.T) {
 		}
 		<-RealClock{}.After(world.local.settings.RemoteHarnessProbeInterval)
 		synctest.Wait()
+		if opens != 3 {
+			t.Fatalf("dialed %d times once the interval had passed", opens)
+		}
 		if err := act(); err != nil || opens != 3 {
 			t.Fatalf("an act after the scheduled dial: %v after %d dials", err, opens)
 		}
@@ -414,6 +462,26 @@ func TestHarnessWatchStart(t *testing.T) {
 		if got := (&harnessWatchStart{From: c.from, Lost: c.lost}).valid(&c.options); got != c.valid {
 			t.Errorf("a start at %v without all of %v for %+v is valid: %t", c.from, c.lost, c.options, got)
 		}
+	}
+}
+
+// A watch whose host answers with a cursor nobody asked for begins nowhere: it keeps the cursors it had, and says the
+// host is wrong.
+func TestHarnessWatchRefusesAStartNobodyAskedFor(t *testing.T) {
+	agent := NewId().String()
+	begin := func(seq uint64) (*harnessRemoteEventStream, error) {
+		watch := &harnessRemoteEventStream{options: &HarnessWatchOptions{From: map[string]uint64{agent: 3}}, cursor: map[string]uint64{agent: 3}}
+		data, err := json.Marshal(&harnessWatchStart{From: map[string]uint64{agent: seq}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return watch, watch.begin(&HarnessRpcResponse{Data: data})
+	}
+	if watch, err := begin(3); err != nil || watch.start == nil || watch.cursor[agent] != 3 {
+		t.Fatalf("a watch that begins where it was asked to: %+v, %v", watch, err)
+	}
+	if watch, err := begin(4); !errors.Is(err, ErrHarnessRpcMalformed) || watch.start != nil || watch.cursor[agent] != 3 {
+		t.Fatalf("a watch that begins past what was asked for: %+v, %v", watch, err)
 	}
 }
 

@@ -45,7 +45,7 @@ All sidecar work happens on a branch named `sidecar` in every repo it touches (o
 
 ## How to review
 
-- **Where the decisions and questions are.** Every section follows one template: purpose and scope, requirements, what exists today, design, alternatives considered, decisions proposed, open questions, departures from PLAN.md, interfaces, risks and phasing. The [owner decisions](#owner-decisions) section below gives X1-X20, the [open owner questions](#open-owner-questions) (none), the items [closed by peer review](#closed-by-peer-review) and the [owner decisions by number](#owner-decisions-by-number). [Appendix A](#appendix-a-decision-register) lists all 614 D- items (17 withdrawn). [Appendix B](#appendix-b-open-questions-register) lists all 257 Q- items: 195 decided by the owner, 11 closed by peer review on 2026-11-04, 35 answered by entries 11 and 19, 12 closed by the 2026-11-03 design-review round, which reviewers may reopen (§3.11), 4 withdrawn, and 0 open for the owner.
+- **Where the decisions and questions are.** Every section follows one template: purpose and scope, requirements, what exists today, design, alternatives considered, decisions proposed, open questions, departures from PLAN.md, interfaces, risks and phasing. The [owner decisions](#owner-decisions) section below gives X1-X20, the [open owner questions](#open-owner-questions) (none), the items [closed by peer review](#closed-by-peer-review) and the [owner decisions by number](#owner-decisions-by-number). [Appendix A](#appendix-a-decision-register) lists all 615 D- items (17 withdrawn). [Appendix B](#appendix-b-open-questions-register) lists all 257 Q- items: 195 decided by the owner, 11 closed by peer review on 2026-11-04, 35 answered by entries 11 and 19, 12 closed by the 2026-11-03 design-review round, which reviewers may reopen (§3.11), 4 withdrawn, and 0 open for the owner.
 - **Id families.**
   - `X1`-`X20`: cross-cutting decisions. Each has one owning section, which resolves it in a Q- item whose text starts with the X id.
   - `R-CODE-n`: a requirement in section CODE's requirements table, with its source (a PLAN.md line, a product source, an owner decision, or "derived").
@@ -2959,6 +2959,7 @@ support-3:
 | Foreign network via a share | Reaches private destinations behind the provider's NAT ([owner decision 86](#od-86)) | C18's per-flow check on C13's sealed source network (§17.9) | Shared NAT state; share delegations, on contracts the operator can mint, from a sidecar the accepting network removed until a later ShareCert reaches the host (at most 7 days), from a reaped Delegation-admitted agent while it reads that config, and from a removed ShareKey holder until the share is revoked (§17.9); and, on such a contract, from any current reader of the accepting network's config, one its policy denies included, within the inviting network's grant (§8.11) |
 | Curious, compromised or compelled operator; a CA or registrar | Ghost member, peer or grant; key substitution; rollback, fork, withholding; EX1-EX4; logging from now on | I-3 to I-5, I-15, I-16; D-TRUST-6, D-TRUST-9, CAA, registrar lock (§19); labels; canary (sidecar/design/pitch5.html:933) | EX3, EX5; §2.8's exposure bound |
 | A Community store's holder, faulty, offline or compromised: the store indexer's daemon, a cloud VM's or indexer enclave's host, or an island's own device (owner decisions [816](#od-816), [817](#od-817)) | Withholds, delays or forks the store's log and heads; rolls an enclave's disk back; refuses a device; serves stale content; loses the store | Every client check unchanged (verified heads, signed statements, C_g, I-16); HeadCheck among the store's devices (FORK, PROOF OF WITHHOLDING; §6.4); a holder behind a device's pin adopts its retained entries before appending (§7.9); the storage service keyless (I-1), its device reading only what its own admission opens; caches and queued writes (§11.13.1); `ur storage export` | A fork until two of the store's devices compare, never where the holder is a device's only peer; what no export, cache or restorable phone backup holds, recovery wraps included, once the store is lost; a compromised holder's device reads what its admission opens, as any device's compromise |
+| A stolen or compromised device of an Owner that takes over a store's move, or an old store that lies about the mover's silence (§11.13.1's lost mover; not built) | Ends a live mover's part; becomes the store's holder, and holds back its own revocation | An Owner's standing device alone signs a take, on its person's confirmation, after 72 h with no sign of the mover, which it looks for itself; one take a statement, and an entry of the log that names whom it replaced; the ended mover keeps what it alone holds; a stolen device's removal at api ends its calls to the old store (§7.10) | What a compromised holder can do (above), which such a device reaches with no wait by naming a store indexer while the log runs; that the mover was silent is the old store's word |
 | A client a Community store's policy denies, or one it revoked while api still lists it: a stolen device, a removed agent ([owner decision 816](#od-816)) | Passes every server gate: contracts, legacy providers' LANs, sockets, publishes, listens, and mail sent and received for the network's names, registering as its receiver included | Every honest sidecar's `AclEngine` and the holder refuse it (§8.6, §8.10); a revocation's own device removes the revoked client at api in the same act, retried until api answers (§7.10); verification, quotas, rates and §21 still bind it | The server-side defense in depth the owner gave up for Community and Pro and Team keep (D-TRUST-11): a denied client's edge use, and a revoked one's until its removal lands |
 | A client of a Community network that api alone vouches for, a server-minted one included, taking §6.4's two cross-store sessions ([owner decision 816](#od-816)) | Reads a store's id-level log and its member's sealed recovery wraps; asks an island's listeners and dials its listed entries; registers `evs/store` marked `network` with a forged Genesis hash, so the listeners list shows a forged store | The wraps open only under the member's code; a join needs the person's safety number over the Genesis the joiner reads, held to the listed entry's hash; listeners answers carry what the listeners rule already opens to every client of the network, never own-view entries (§8's D-ACL-28); a remote Harness's attach, storage, keys, policy and deposits stay refused; a revoked device is removed at api with its revocation (§7.10) | What the listeners rule opens to every client, on api's client list, as the owner chose (answer 24) |
 | A server that substitutes a key, or a client of the network posing as the person's other device, at a Community pairing ([owner decision 816](#od-816)'s answer 19) | Reaches the island's device as the member's device: its services, maps, routes and Harness, and a receiver's mail service | The pairing number over both identity keys, as each device's Hello verified them, compared by the person on both devices, each filing its admission only once both confirmed; the pairing route answers only while pairing is open on the island's device and names the asking device; api's tagged flag can only refuse (§7.9's pair row; D-TRUST-13) | A person who confirms without comparing the digits |
@@ -8548,7 +8549,8 @@ handoff    a migration that moves a whole store (§11.12: a designation's seedin
            from the retention point, then stops at its tip, answering each later append 409 local_store_moved
            with the destination's sidecar_id, and the destination, api by adoption for the hosted store
            (upgrade, below), verifies the log and sequences from tip+1; the source, still serving the objects
-           until each repo's move completes, judges the pushes it takes against the log's new holder, and the
+           until each repo's move completes, judges the pushes it takes against the log's new holder (a
+           destination lost before the end is replaced by §11.13.1's rule of a lost mover, D-EVS-83), and the
            destination judges each copied statement's pin against that log; then the config and each repo move
            (§11.13.1); a device follows that answer only to the holder that the store's designation, or for
            the hosted store its tier, names; after a removal to one device, the other devices bootstrap
@@ -15875,10 +15877,11 @@ driver    the wizard runs on an Owner's consented, not read_only device (§8.5) 
           engine exposing the driver's signed steps, which the driver performs against the destination itself
           (QD-1557): a local source's holder pushes, and for the hosted source the destination's holder pulls; the
           mover moves only repos it holds admin on, in both stores, as re-seeding asks (11.8's Authorization), and
-          names the rest with a device that can (QD-1557), the driver being the mover at M2. A migration has one
-          driver for its life: where that device is lost for good in the middle, no other finishes the move or opens
-          the old store for writing again, everything stays readable at the source and the destination, and nothing
-          is deleted. When another Owner's device may take a move over is the owner's to say
+          names the rest with a device that can (QD-1557), the driver being the mover at M2. As built a migration
+          has one driver for its life: where that device is lost for good in the middle, no other finishes the move
+          or opens the old store for writing again. What the source still holds stays readable there and is not
+          deleted, while a repo it has freed is on the lost device alone and in other devices' mirrors and caches.
+          Another Owner's device goes on by the rule of a lost mover (D-EVS-83, below), which is not built
 inventory each repo, its size, its destination and the time it should take at the path's measured rate, a vault's
           history shown apart with DESIGN-COMPUTE.md §24.10's offer to expire old blobs before a move into a smaller
           store, against the destination's room: the hosted limit less the network's stored bytes, both read
@@ -16453,6 +16456,9 @@ left      each other device begins a new island, with a directory, a Genesis and
           before. What it had signed in the store left stands there. That store's holder answers it one read, the log
           up to its own leave (GET /network/config/projection), so a device that was away learns why it is refused:
           it finds the island that lists the store's Genesis and believes only a log that continues its own pin.
+          It looks as the holder falls silent, again after as long as the silence lasted, 30 s to 10 min, and at
+          once as the device itself is back on the network, or first hears the holder speak again, and the holder does
+          not answer it.
           While it goes over, a second or two, a call of the person's waits for the new island's first state
           (Storage.Device.StoreClientsTimeout, 20 s) and is then refused in a person's words; a join does the same
 frees     the device that held the store before opens it again beside its new island, for its own jobs alone, at every
@@ -16462,6 +16468,96 @@ back      by the ordinary pairing alone. An admission by an Admin gives a left d
 ```
 
 Not built, and refused as an incomplete migration: the first move of an island whole into the network's indexer enclave (§11.12), which pulls nothing and opens its volume only for a store that is the network's already.
+
+**A move whose mover is lost** (D-EVS-83; the owner, 2026-12-25; not built). The device that moves a store can be lost in the middle. Another Owner's device then finishes the move, or takes the old store into use again, after a wait and on that Owner's own confirmation there:
+
+```text
+moves     the two rules above, whose mover is the device the store goes to: a move down, and a store's move to another
+          device or back into one device's island. The old store outlives the mover there. In a move up or a merge the
+          mover holds the old store, so its loss is a lost holder's (D-EVS-81). Once the destination has the log, an
+          Owner's device ends the move there after the same wait and by the same confirmation (step end): the
+          destination goes on with what has arrived, a repo still arriving comes from devices' mirrors and caches,
+          and a merge's hidden copy is freed
+claim     the mover signs a StoreMove with the cut of the config repo: step claim, the network, the store's Genesis
+          hash, the move's id, the source, the destination. The store that is not the mover's, the old one in the two
+          rules above, keeps it beside the config repo's repo/ with the time it came, and gives it with each moving or
+          moved answer. Today a store keeps the move's id and the time of the cut, and no device's name
+alive     while its daemon or app runs, in a paused or waiting move too, the mover signs the claim again each
+          Migrate.MoverSignInterval, 1 h, under a count that only rises. The store keeps the newest, with its time
+log       the store that goes on writes the statement it goes on under as an entry of the log before any of its own. So
+          every later device reads there which device took the store on, that an Owner's standing device signed it,
+          from which tip, when, and by its hash the statement it ended. The silence before it nobody signs: that is
+          the old store's word
+who       another device of an Owner, consented, not read_only and not suspended by the log at its stop (the driver
+          row). On a person's own network, which has one Owner, that is any other device of theirs. Where several
+          Owners stand, as in a network that was a Team, it is any Owner's, the mover's own person's included. Never
+          an Admin's. It has to be able to hold what it takes: a network's store an Owner's own daemon, while a phone
+          or an app's host can bring a move down home as its island, the lost device's designation ending with it and
+          the others leaving as at a removal (its left row)
+alone     a person whose only device was the mover signs in on a new one, with the 12 words. The old store judges the
+          recovery's statement by the log at its stop and runs its 72 h and its veto (§7.9) beside the wait. The
+          statement and the take are then the first entries of the log that goes on
+wait      Migrate.TakeoverWait, 72 h, a setting of the store that keeps the claim, which tells devices the time it
+          ends. It counts from the mover's last sign of life there, a claim signed again or any call under the move's
+          id, and each sign starts it anew. Only time in which that store answered counts, kept over its restarts, so
+          neither a NAS that was off nor a clock set forward shortens it. The device that asks also looks for the
+          mover in the listeners list and dials it, and asks nobody to confirm while it finds it: that mover is
+          resumed instead (ST12). Nothing shortens the wait, since no store can tell a person who knows from a thief
+72 h      a computer shut on Friday evening is back by Monday, and a recovery takes as long (§7.9). Meanwhile what the
+          old store holds is read as before and changes wait in their queues. Both graces, 30 and 90 days, hold it
+confirm   on the device that will hold the store, by the person at it: `ur storage migrate --take-over` or `--return`
+          on /dev/tty, or the app's screen, never over MCP, for an agent or by a driver elsewhere. The review names
+          the lost device and when it was last heard, the store's new place, the repos another device has to move, and
+          that changes which only the lost device holds stay with it. One presence check covers it, and a device with
+          a presence key countersigns (§7.9's presence row then covers a take and a return)
+take      the device signs a StoreMove, step take: a new move's id, itself as the destination, and the SHA-256 of the
+          newest statement. The store checks the signer, the wait and that hash, and puts it in that one's place by
+          one If-Match, which signs of life take too. So of two devices that confirm at once one goes on, the other
+          answered with the statement that stands, and a sign that came first refuses both. From then on the old
+          store refuses each call under the ended id, 409 MOVE_TAKEN with the take, and api answers a release or a
+          hand-back of the log for that statement's signer alone. In the log a take also designates its signer the
+          store indexer, where the store is a network's, in the lost device's place. A take is a claim in its turn,
+          signed hourly, and its own mover's loss goes the same way
+over      the new mover uses no record of the lost one's, for only that device vouches for it. It lists the repos from
+          the log and holds them against its own room, asks the clashes again, copies every repo again from the old
+          store, its key objects included, and checks each object as any move does. Keys nobody hands it: it reads
+          what its own admission opens. For a repo the lost mover had cut the take stands for admin on the old
+          store's migration routes, which give sealed bytes alone, as an export gives any Owner's device; one not cut
+          asks admin as ever. Before it appends it takes the entries past the stop that devices retain, by site
+          loss's local row (§7.9), asking those online for Migrate.TakeoverEntriesWait, 10 min, in which each has
+          looked at the listeners list once. Then come the take and the statements that waited with their signers
+kept      for this a move of the two rules above frees nothing at the old store before it is over: a repo stays moved,
+          answers as it does now and keeps its objects until the mover's clients have switched, and a take turns it
+          back to moving. One in which the new store takes an ERASE is freed at once, since no erasure waits for a
+          move. What was freed comes by D-EVS-81, and what no device holds is lost
+queue     a change that waited since the cut goes to the store that goes on (11.11). A device that had gone over to
+          the lost mover's store puts back what it wrote there and the new store lacks, from its cache, by the same
+          queue and its version checks. Its pins on entries the log does not have end at the take, once and with no
+          alarm, where the old store gives it a take that ends the very statement it had followed; any other lower
+          head stays a rollback (§6.4)
+return    the destination is lost with its mover here, so the same confirmation may choose the old store instead: a
+          StoreMove, step return, after the same wait and with the same check, for it ends the same device's part and
+          leaves the same things behind. Any Owner's device signs it, a phone too, since the old holder has the
+          store. The old holder's log goes on past its stop with the entries devices retain and the return, which
+          designates that holder again, and its repos are active again. The hosted store opens so only while the plan
+          names it, by a hand-back (the move down's again row) that carries the return; else the choice says that a
+          plan brings it back. Where the old store is gone too there is nothing to wait for: D-EVS-81 alone
+grace     hosted copies whose claim stands are deleted no sooner than TakeoverGraceTime, 7 days, after its wait's end,
+          once a grace, so a mover lost on the last day costs no data
+back      a mover that comes back before a take signs again, and the wait starts anew. After one it learns of it from
+          the old store, or from the store the listeners list shows, and ends its part: its store takes no entry or
+          write, stops listening and is never taken up again, and it uses the store that stands as any device does.
+          What waited in its queue goes there. What only its store holds, pushes, entries and messages, is kept,
+          listed and exported as a left device's (`ur storage left`), and goes only at its person's word
+gain      an Admin gains nothing, as the old store and every reader refuse a StoreMove no Owner's device signed. A
+          stolen device of an Owner can become the holder, which §2.10 bounds, and while the log runs it could name a
+          store indexer with no wait at all: the wait is for a mover that sleeps. Its removal at api ends its calls
+          to the old store at once (§7.10), and the signed one is among the first entries of an honest taker's log.
+          An old store that lies about the silence can end a live mover's part, never take the store: that needs an
+          Owner's signature
+```
+
+A StoreMove is a `Signed` like any statement, Ed25519 and ML-DSA-65 both verified ([owner decision 821](#od-821)), so nothing here rests on a classical signature alone. Its number, its fields, the code's number and the kept object's row in §2.8 land with the code.
 
 **Upgrade, downgrade and the hosted deletion** (D-EVS-80):
 
@@ -17980,6 +18076,8 @@ never     a query, which documents match it, or which trigrams documents share: 
 
 **D-EVS-82 (proposed).** A merged repo's history keeps its statements, chains and signatures; the driver's EvsMoved per ref marks the boundary, at or below which readers check the chain and the rules no right excuses but judge no pin, a signer this store does not admit vouched for by the EvsMoved's repo admin, and above which every push is judged in the destination's log (11.6, 11.9, 11.13.1). Before its signer stops being a repo admin another one's device signs the same boundary again at a pin of its own (11.13.1's vouch row). *Why:* islands keep logs of their own (answer 1), so a merged history's pins name another log; re-signing would lose its signers, and carrying the source's log would keep a second log for the repo's life; and a history must outlive the device that moved it, without a reader taking the word of one that is gone.
 
+**D-EVS-83 (proposed; that another Owner's device may finish after a wait and that Owner's own confirmation decided by the owner, 2026-12-25; not built).** The mover of a store signs who it is at the store that outlives it, and again each hour. After 72 h without a sign another Owner's standing device may take the move over or take the old store into use again, by its person's confirmation on it, in one statement that names the one it ends; the old store puts one in the other's place, the log that goes on holds it as an entry, the new mover copies and checks everything again, the old store frees nothing before the move is over, and a mover that comes back ends its part and keeps what it alone holds (11.13.1). *Why:* a move that one device alone can end leaves a store that takes no change for good. One statement in the other's place lets no two devices continue one log. 72 h passes a weekend's sleep and stays far inside the graces. *Rejected:* no wait for a person who says the device is lost, whom no store can tell from a thief; a veto of the other devices, since an Owner's device names a store indexer with none; going on from the lost device's record, which nothing else vouches for; an Admin's confirmation.
+
 ### 11.18 Open questions
 
 **Q-EVS-1.** [X2] Which header values may evs see, and how do head reads and subpath subscriptions work without plaintext paths? **Decided by owner 2026-11-03 ([owner decision 2](#od-2)):** keyed path tokens in an object index, token-prefix subscriptions, path-key rotation on member removal and all storage state as objects (11.5-11.8). *Residual:* Q-EVS-6, closed by peer review 2026-11-04.
@@ -18176,6 +18274,7 @@ never     a query, which documents match it, or which trigrams documents share: 
 | A provider or the person's cloud rolls back a store's volume or disk, or loses it after a stop | Low | High | Devices' verified heads and pins refuse a lower head with an alarm, HeadCheck comparing them; write queues deliver again; a provider enclave's grace, countdown and the wizard's move; a cloud VM's stop an outage the storage screen explains; no provider enclave holds a store until its volume qualifies (11.13.1's enclave and cloud rows; [owner decision 817](#od-817)) |
 | A holder serves different logs or heads to different devices | Low | High | Devices compare pins as witnesses (§6.4's HeadCheck), a fork shown once two compare; readers' pins refuse any rollback |
 | A merged repo's EvsMoved lets a repo admin vouch for history no destination rule judged | Low | Medium | Only a repo admin in the destination signs it; every later push is judged; `ur evs log` marks the boundary; that admin could write the same content anew anyway |
+| The device that moves a store is lost in the middle, and the old store takes no more changes | Low | High | Another Owner's device goes on, or uses the old store again, after 72 h and its person's confirmation, the old store freeing nothing until then (11.13.1's lost mover, not built); as built nobody can, and what was freed is in mirrors and caches alone |
 | The device that moved a repo in is lost, and nobody else can vouch for what it moved | Medium | High for that repo | Another repo admin's device signs each EvsMoved again before the removal, or at once after it, and bases wait for it (11.13.1's vouch row); a removal nobody can sign after says what is lost first |
 | An export kept on a disk outlives an erasure made after it | Medium | Medium | An import re-applies every ERASE a device holds; the storage screen says an export is a copy outside erasure's reach |
 | A holder's clock jumps, so GC or the purge deletes early | Low | High | Both delete nothing while the OS reports the clock unsynchronized (§19.6's clock row); evacuation's horizons and receipts read one clock |
@@ -21770,7 +21869,7 @@ Sources (2026-11-03; edit payloads and `session_title` re-read 2026-11-05): http
 
 - **How.** `ur hook` passes its stdin to the daemon (hello mode `hook`) and exits 0 within 300 ms (`Ingest.HookExitTimeout`), with five exceptions, each where the harness's next step needs the daemon's answer: a PreToolUse waits until the daemon holds the paths it names, at most `Ingest.HookPathTimeout` (10 s; else their before is unknown, below); a `--required` hook, whose failure stops the harness (§7.9; [owner decision 305](#od-305)), gives a busy daemon the same 10 s; the hook at the end of a turn, once the daemon has said within 150 ms that it holds a task for the session, waits until the task is handed over, at most `Ingest.HookTaskTimeout` (20 s; DESIGN-COMPUTE §7.12); a SessionStart whose harness takes context from it waits for the open threads of the session's folder, at most `Ingest.HookContextTimeout` (8 s; DESIGN-COMPUTE §36.14); and, on a host holding M's presence key, a PermissionRequest (Grok Build: `beforeMCPExecution`) for an O tool waits until the presence prompt ends, at most `Ingest.PresencePromptTimeout` (60 s): the key signed, allow (`decision.behavior: allow`; Grok Build `permission: allow`); the person refused, deny; the bound reached or no prompt available, no decision (Claude Code and Codex exit 0 with no output, the normal flow; Grok Build `permission: ask`), the O call then returning pending for `ur approve`; nothing is signed on a refusal or a timeout. `ur install` writes `timeout: 75` on those hook entries, since Claude Code and Codex default to 600 s and Cursor's hooks, the format Grok Build reads, state only a platform default, and EXT-1 checks that an allow suppresses the harness's own prompt under `permissions.ask`, which Claude Code still evaluates: should a prompt still show, the person sees two and the key alone counts. Events bind to a run by (harness, `session_id`), and an MCP session joins it through the peer pids' ancestry.
 - **Spool.** Capture spools locally, encrypted (1 GiB cap); a locked daemon seals to a spool public key (`crypto/hpke`, rotated at each unlock), so capture continues while locked. On Community the pushes built from it wait in the write queue while the store's holder is unreachable, never evicted (§11.11; [owner decision 816](#od-816)).
-- **Redact before seal.** The `urn_`, `ur-authkey-` (with any `#` bundle), `ur-invite-` (with any `#` fragment; §7.5) and `ur_sk_` formats and PEM private keys become `[REDACTED:<rule>:<8 hex of HMAC(K_r, value)>]`, K_r the member's redaction key, always and with no ask; any other match of the secret rules, a vendored gitleaks rule subset (MIT), JWTs, high-entropy assignments and DESIGN-COMPUTE.md §37.5's additions, each matched in its decoded forms too, becomes that marker once the member chooses to redact it, and until they answer is sealed as written and asked about once, the member's decision kept on their redaction list by the value's keyed hash, never the value, and a value redacted later rewritten in every entry that holds it (16.8; DESIGN-COMPUTE.md §37.5 to §37.9, CO-74, CO-75); a tagged sidecar, which holds no redaction key, redacts every match, as before; under the harness config's `record.redact.pii`, `hash` by default from M3, email addresses and E.164 phone numbers become that marker with rule `pii-email` or `pii-phone`, each a redaction in the run's Coverage, but not in RECORD.md's kinds 54 and 55, the session entries, which keep them as written, the secret rules applying still; `ur harness export` and `ur record export --bodies` hash them in what they write, and disclosure packets carry them as sealed, their confirmations counting them ([owner decision 757](#od-757), which amends [owner decision 452](#od-452)'s PII hashing; DESIGN-COMPUTE.md §24.9); shared writes refuse on a match the member hasn't kept (DESIGN-COMPUTE.md §37.7).
+- **Redact before seal.** The `urn_`, `ur-authkey-` (with any `#` bundle), `ur-invite-` (with any `#` fragment; §7.5) and `ur_sk_` formats and PEM private keys become `[REDACTED:<rule>:<8 hex of HMAC(K_r, value)>]`, K_r the member's redaction key, always and with no ask; any other match of the secret rules, a vendored gitleaks rule subset (MIT), JWTs, high-entropy assignments and DESIGN-COMPUTE.md §37.5's additions, each matched in its decoded forms too, becomes that marker once the member chooses to redact it, and until they answer is sealed as written and asked about once (its marker meanwhile in a kind that takes no replacement, and no text cut inside it), the member's decision kept on their redaction list by the value's keyed hash, never the value, and a value redacted later rewritten in every entry that holds it (16.8; DESIGN-COMPUTE.md §37.5 to §37.9, CO-74, CO-75); a tagged sidecar, which holds no redaction key, redacts every match, as before; under the harness config's `record.redact.pii`, `hash` by default from M3, email addresses and E.164 phone numbers become that marker with rule `pii-email` or `pii-phone`, each a redaction in the run's Coverage, but not in RECORD.md's kinds 54 and 55, the session entries, which keep them as written, the secret rules applying still; `ur harness export` and `ur record export --bodies` hash them in what they write, and disclosure packets carry them as sealed, their confirmations counting them ([owner decision 757](#od-757), which amends [owner decision 452](#od-452)'s PII hashing; DESIGN-COMPUTE.md §24.9); shared writes refuse on a match the member hasn't kept (DESIGN-COMPUTE.md §37.7).
 - **Private redaction list.** RECORD.md sections 6.3 and 6.4 give kind 62 to decisions by full HMAC and epoch, kind 63 to the rewritten view, and kind 44 to each holder's confirmation. Keep all three in the owner's sealed vault, outside audit and team readers. Every consented device takes the others' verified decisions, by strength (DESIGN-COMPUTE 37.6). Show device-only scope until the shared key record holds the list's epochs (QD-1937, QD-2021).
 - **Limits** (settings): 1 MiB per hook payload or tool body; a control line at most `LocalSettings.RequestByteCount` (4 MiB, a 1 MiB body at up to 4x escaping), a longer one closing its session; files over 8 MiB by hash and size; 256 MiB per run-hour; vault bytes count toward storage (§20), on Community toward its holder's cap where one is set ([owner decision 816](#od-816)). For Harness and gateway runs every item a model read or wrote is kept, parts whole up to 64 MiB in 8 MiB blobs, under the same 256 MiB a run-hour, the gateway's session entries beside hooks, telemetry and transcripts, and web search results the MCP tool served stubbed in the gateway's entries and in ingested transcripts ([owner decision 757](#od-757); DESIGN-COMPUTE.md §24.5, §24.8, §24.9). Every cut, missed event, changed config or event lost with a closed session is a coverage gap.
 
@@ -34005,7 +34104,7 @@ Each item gives (due; start).
 
 ## Appendix A. Decision register
 
-Every D- item, in section order: 614 items, 17 of them withdrawn and 26 decided by the owner. The decision column is a summary of 20 words or fewer; the item in its section's "Decisions proposed" subsection is authoritative. A withdrawn item names the owner decision that superseded it.
+Every D- item, in section order: 615 items, 17 of them withdrawn and 27 decided by the owner. The decision column is a summary of 20 words or fewer; the item in its section's "Decisions proposed" subsection is authoritative. A withdrawn item names the owner decision that superseded it.
 
 | Id | Decision | § |
 |---|---|---|
@@ -34310,6 +34409,7 @@ Every D- item, in section order: 614 items, 17 of them withdrawn and 26 decided 
 | D-EVS-80 | Api adopts the log on migration. Uncharged copies follow grace rules. On credits only suspension starts deletion. *(proposed; its restore, a site loss in its grace and its lapse mail's cap decided by [owner decision 816](#od-816), answers 20, 21 and 22)* | [§11](#1117-decisions-proposed) |
 | D-EVS-81 | A lost holder is a site loss: restored from an export or phone backup, then devices' entries, mirrors and caches. | [§11](#1117-decisions-proposed) |
 | D-EVS-82 | Merged repos keep their signed history; each ref's EvsMoved marks a boundary at or below which readers judge no pin. | [§11](#1117-decisions-proposed) |
+| D-EVS-83 | Another Owner's device takes over a lost device's store move after 72 h and confirmation, or reopens the old store. *(proposed; that another Owner's device may finish after a wait and that Owner's own confirmation decided by the owner, 2026-12-25; not built)* | [§11](#1117-decisions-proposed) |
 | D-DNS-1 | Roots are configuration; v0's only root is ur.network, for user content (owner decisions [13](#od-13), [32](#od-32)). | [§12](#1211-decisions-proposed) |
 | D-DNS-2 | Labels are random, lazy, immutable and never reused; aliases are copies; `<net>` resolves label, then alias. | [§12](#1211-decisions-proposed) |
 | D-DNS-3 | dnsedge in connect-alt on every edge serves `<root>`; two edge addresses are its NS (owner decisions [69](#od-69), [71](#od-71), [123](#od-123), [808](#od-808)). | [§12](#1211-decisions-proposed) |

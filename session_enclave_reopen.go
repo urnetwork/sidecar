@@ -140,6 +140,7 @@ func (self *Harness) reopenEnclaveRuns(ctx context.Context, role harnessCrossing
 		return
 	}
 	var pending []*sessionEnclaveTransfer
+	var claimed []Id
 	var term time.Duration
 	for _, child := range list.Entries {
 		if child == nil || child.Held || ctx.Err() != nil {
@@ -154,11 +155,15 @@ func (self *Harness) reopenEnclaveRuns(ctx context.Context, role harnessCrossing
 				return
 			}
 			pending = append(pending, transfer)
+			claimed = append(claimed, id)
 			term = max(term, transfer.term)
 		}
 	}
 	if len(pending) == 0 {
 		return
+	}
+	if err := self.sessionClaims.startWaits(ctx, vault, claimed...); err != nil && ctx.Err() == nil {
+		self.log.Warningf("[harness]the store did not take a write before the wait for a lost enclave's runs: %v", err)
 	}
 	wake := make(chan struct{})
 	stop := self.clock.AfterFunc(term, func() { close(wake) })

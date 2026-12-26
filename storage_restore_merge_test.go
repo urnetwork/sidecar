@@ -118,6 +118,28 @@ func TestAnExportComesInBesideTheNetworksStore(t *testing.T) {
 	unchanged("given up")
 }
 
+// A phone that has just started has not read the store it uses yet: an export comes in beside the network's store all the
+// same, which storage.state keeps from before the start.
+func TestAnExportComesInRightAfterARestart(t *testing.T) {
+	loss := newStorageRestoreTestLoss(t)
+	nasId := NewId()
+	phone := newStorageRestoreTestPhoneAt(t, loss, &nasId)
+	phone.reopen()
+	if inUse, initialized := phone.sidecar.storageJoinInUse(); initialized {
+		t.Fatalf("the start read the store in use: %+v", inUse)
+	}
+	if !phone.sidecar.storageImportsIntoUse() {
+		t.Fatal("before the first read of the store in use an export does not come in beside it")
+	}
+	if err := phone.importExport(t.Context(), loss.folder); err != nil {
+		t.Fatal(err)
+	}
+	phone.expectRestored("imported", StorageRestoredWords)
+	if inUse := phone.inUse(); inUse.Mode != StorageModeNetwork || inUse.HolderId == nil || *inUse.HolderId != nasId {
+		t.Fatalf("the phone uses %+v", inUse)
+	}
+}
+
 // Once the import is recorded as a move, its store is that move's source and no longer one that waits for words: at
 // the next reconcile, as after a kill right behind the record, and after a restart. The same export brings nothing in
 // a second time. The device that holds the network's store keeps it open beside.

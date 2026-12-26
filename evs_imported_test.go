@@ -397,6 +397,33 @@ func TestEvsImportLetsADevicePastTheExportReadOn(t *testing.T) {
 	}
 }
 
+// A read that met a head below its pin, with no word of a merge, and lost the repo's pins while it waited for the repo's
+// turn, as where the repo is shredded, has nothing to settle: no import is asked for or kept.
+func TestEvsImportSettlesNothingOnceThePinsWent(t *testing.T) {
+	check := newEvsImportedTestCase(t)
+	world := check.world
+	device := check.device(t, newEvsTestStore(t))
+	looks := 0
+	due := func() (bool, error) {
+		looks += 1
+		if looks == 2 {
+			// the look a read takes again once it has the turn
+			return true, device.client.pins.Forget(world.repoId)
+		}
+		return true, nil
+	}
+	took, err := device.client.takeImport(t.Context(), world.repoId, world.refId, nil, due)
+	if took || err != nil || looks != 2 {
+		t.Fatalf("a settlement of a repo with no pins: %t, %v after %d looks", took, err, looks)
+	}
+	if kept, err := device.client.pins.Imports(world.repoId); err != nil || len(kept) != 0 {
+		t.Errorf("the imports kept: %+v, %v", kept, err)
+	}
+	if asks := check.site.asks(); asks != 0 {
+		t.Errorf("the store was asked for an import %d times", asks)
+	}
+}
+
 // The statement lowers a device's pins once: what the store serves later below them is a rollback, refused and alarmed,
 // on this device started again, and on one that held no pin of the repo when it first met the import.
 func TestEvsImportIsTakenOnce(t *testing.T) {

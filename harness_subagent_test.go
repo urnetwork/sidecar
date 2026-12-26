@@ -11,6 +11,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -177,6 +178,27 @@ func testSubagentUntil(t *testing.T, subagent *HarnessSubagent, state string) *H
 	}
 }
 
+// Waits until the subagent has taken in every event its agent emitted so far. It hears them on a goroutine of its own, so
+// a log may hold the run's last words before a wait tells them.
+func testSubagentHeard(t *testing.T, subagent *HarnessSubagent) {
+	t.Helper()
+	emitted := subagent.agent.harness.stamper.seqOf(subagent.agent.id)
+	heard := func() bool {
+		subagent.stateLock.Lock()
+		defer subagent.stateLock.Unlock()
+		return emitted <= subagent.seenSeq
+	}
+	guard := time.After(testScaled(30 * time.Second))
+	for !heard() {
+		select {
+		case <-guard:
+			t.Fatalf("the subagent never heard its agent's event %d", emitted)
+		default:
+			runtime.Gosched()
+		}
+	}
+}
+
 // Waits until the ended run's agents are closed, so nothing of it keeps the daemon open.
 func testSubagentClosed(t *testing.T, world *harnessTestWorld, subagent *HarnessSubagent) {
 	t.Helper()
@@ -214,6 +236,7 @@ func TestHarnessSubagentWaitsForItsParkedApproval(t *testing.T) {
 	if err := subagent.agent.WaitForIdle(t.Context()); err != nil {
 		t.Fatal(err)
 	}
+	testSubagentHeard(t, subagent)
 	waiting := testSubagentUntil(t, subagent, HarnessSubagentWaiting)
 	if waiting.Prompt == nil || waiting.Prompt.ApprovalId != approval.gate.approvalId.String() || waiting.Prompt.Kind != "alias_create" ||
 		waiting.Prompt.At != HarnessSubagentPromptAtDevices || waiting.Message != "I asked to send it." || waiting.Result != "" ||
@@ -233,6 +256,7 @@ func TestHarnessSubagentWaitsForItsParkedApproval(t *testing.T) {
 	if len(made) != 3 || !strings.Contains(made[2].Messages[len(made[2].Messages)-1].Text(), "keep it short") {
 		t.Fatalf("the steer of a waiting run reached the model in none of %d calls", len(made))
 	}
+	testSubagentHeard(t, subagent)
 	if still, err := subagent.Wait(t.Context(), 0); err != nil || still.State != HarnessSubagentWaiting || still.Message != "I will keep it short." {
 		t.Fatalf("the steered run, its step still waiting: %+v, %v", still, err)
 	}

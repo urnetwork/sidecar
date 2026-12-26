@@ -104,6 +104,24 @@ func TestHarnessDeadlineDraftLaunchesOnceItFits(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// The second plan's report waits out the interval after the first, on a clock that only the test moves.
-	world.clock.Advance(world.harness.settings.WorkUpdateMinInterval)
+	// A report waits out the interval after the one before it, on a clock that only the test moves. An agent reads idle
+	// before its last one is offered, so the close goes on past each that is armed meanwhile.
+	closed := make(chan struct{})
+	go func() {
+		defer close(closed)
+		world.harness.Close()
+	}()
+	for {
+		armed := func() <-chan struct{} {
+			world.clock.stateLock.Lock()
+			defer world.clock.stateLock.Unlock()
+			return world.clock.armed
+		}()
+		world.clock.Advance(world.harness.settings.WorkUpdateMinInterval)
+		select {
+		case <-closed:
+			return
+		case <-armed:
+		}
+	}
 }
