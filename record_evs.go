@@ -288,9 +288,14 @@ func RecordStreamRefName(sidecarId Id) []byte {
 	return EvsOwnedRefName(sidecarId, recordStreamRefNameRest)
 }
 
-// This sidecar.
-func (self *RecordEvsStreams) sidecarId() Id {
-	return self.client.args.Identity().SidecarId
+// This sidecar. ErrSidecarNoIdentity once its keychain holds none, as after a lock, a sign-out or the app's end, which a
+// push still under way can meet: what it carries stays journaled.
+func (self *RecordEvsStreams) sidecarId() (Id, error) {
+	identity := self.client.args.Identity()
+	if identity == nil {
+		return Id{}, ErrSidecarNoIdentity
+	}
+	return identity.SidecarId, nil
 }
 
 // evs's refusal as the seam's, any other error as it is. Recorded is evs's own word on a retry, and a code a record
@@ -613,7 +618,11 @@ func (self *RecordEvsStreams) Append(ctx context.Context, repoId Id, push *Recor
 	if push == nil || len(push.Entries) == 0 || push.AuthPin == nil {
 		return nil, fmt.Errorf("%w: a stream push of no entry or pin", ErrRecordDraftInvalid)
 	}
-	if push.WriterSidecarId != self.sidecarId() {
+	sidecarId, err := self.sidecarId()
+	if err != nil {
+		return nil, err
+	}
+	if push.WriterSidecarId != sidecarId {
 		// another's owned ref, as evs answers it (§11.8's refs table)
 		return nil, &RecordStreamRefusal{Code: protocol.EvsRefusalCode_EVS_REFUSAL_REF_MODE}
 	}
@@ -1687,7 +1696,11 @@ func (self *RecordEvsStreams) Deposit(ctx context.Context, repoId Id, deposit *R
 	if deposit == nil || deposit.AuthPin == nil || deposit.DepositId == (Id{}) || deposit.Batch == nil {
 		return nil, fmt.Errorf("%w: a deposit of no id, pin or batch", ErrRecordDraftInvalid)
 	}
-	if deposit.DepositorSidecarId != self.sidecarId() {
+	sidecarId, err := self.sidecarId()
+	if err != nil {
+		return nil, err
+	}
+	if deposit.DepositorSidecarId != sidecarId {
 		// another's deposit ref, as evs answers it (§11.8's refs table)
 		return nil, &RecordStreamRefusal{Code: protocol.EvsRefusalCode_EVS_REFUSAL_REF_MODE}
 	}
