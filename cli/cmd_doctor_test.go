@@ -328,6 +328,54 @@ func TestDoctorCoversACredentialInEachFixItTells(t *testing.T) {
 	}
 }
 
+// A proposed fix names its path too, and may show a file's new lines: a credential in either is covered, with its
+// client-only part, and every other line stays whole, those that hold a # among them.
+func TestDoctorCoversACredentialInAProposedFix(t *testing.T) {
+	doctor, output, _ := testUrDoctor(t)
+	key := newTestUrcliAuthKey(t)
+	link, invite, fragment := newTestUrTeamInvite(t)
+	keyPath, invitePath := filepath.Join(doctor.state, "net", key), filepath.Join(doctor.state, "net", invite)
+	for _, path := range []string{keyPath, invitePath} {
+		testInstallFile(t, path, "private", 0644)
+	}
+	whole := "Replace SKILL.md with\n+ # Mail\n+\n+ ## Before you send #1\n+ color = \"#336699\" # as in your-invite-list.toml"
+	checks := []urDoctorCheck{
+		{name: "state", read: doctor.permissions},
+		{name: "files", read: func(context.Context) []urDoctorFinding {
+			apply := func(context.Context) error { return nil }
+			return []urDoctorFinding{
+				{message: "a skill is old", failure: true, preview: whole, apply: apply},
+				{message: "a config is old", failure: true, preview: "Replace config.toml with\n+ # joined by " + link + " # in May\n+ key = \"" + key + "#c3ludGhldGlj\"", apply: apply},
+			}
+		}},
+	}
+	if err := doctor.report(t.Context(), checks, true, false); err == nil {
+		t.Fatal("fixes that wait are no pass")
+	}
+	_, proposed, found := strings.Cut(output.String(), "\nProposed fixes\n")
+	if !found {
+		t.Fatalf("no fix is proposed:\n%s", output)
+	}
+	for _, want := range []string{
+		"Narrow " + strings.Replace(keyPath, key, "ur-authkey-[redacted]", 1) + " to 0600\n",
+		"Narrow " + strings.Replace(invitePath, invite, "ur-invite-[redacted]", 1) + " to 0600\n",
+		whole + "\n",
+		"Replace config.toml with\n+ # joined by ur-invite-[redacted] # in May\n+ key = \"ur-authkey-[redacted]\"\n",
+	} {
+		if !strings.Contains(proposed, want) {
+			t.Errorf("no fix is proposed as %q", want)
+		}
+	}
+	for _, credential := range []string{key, invite, fragment, "c3ludGhldGlj"} {
+		if strings.Contains(proposed, credential) {
+			t.Errorf("a proposed fix shows %q", credential)
+		}
+	}
+	if t.Failed() {
+		t.Log(proposed)
+	}
+}
+
 // A stale launcher, missing manifest and stopped unit are all presented before an action. A changed file blocks the repair.
 func TestDoctorServiceTemplates(t *testing.T) {
 	doctor, output, calls := testUrDoctor(t)

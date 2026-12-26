@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -150,6 +151,16 @@ func (self *urDoctor) read(ctx context.Context, check urDoctorCheck) []urDoctorF
 	}
 }
 
+// An auth key or a Team invite as the session record's rules find them (record_redact_rules.go), each with its client-only
+// part where it has one.
+var urDoctorCredential = regexp.MustCompile("(ur-authkey-)[A-Za-z0-9_#-]+|(ur-invite-)[a-z2-7]{26}-[A-Za-z0-9_#-]+")
+
+// A fix's preview with each auth key and invite in it covered, and all else as it is. RedactCredentials would cover the
+// whole of a text that holds any other #, as a skill's headings and a config file's comments do.
+func urDoctorPreview(preview string) string {
+	return urDoctorCredential.ReplaceAllString(preview, "${1}${2}[redacted]")
+}
+
 // Show the entire read-only report before asking once. The next run rechecks each manual step.
 func (self *urDoctor) report(ctx context.Context, checks []urDoctorCheck, dry, yes bool) error {
 	cli := self.cli
@@ -185,7 +196,7 @@ func (self *urDoctor) report(ctx context.Context, checks []urDoctorCheck, dry, y
 	if len(pending) > 0 {
 		cli.printf("\nProposed fixes\n")
 		for _, item := range pending {
-			cli.printf("%s\n", strings.TrimSpace(item.preview))
+			cli.printf("%s\n", urDoctorPreview(strings.TrimSpace(item.preview)))
 		}
 	}
 	if len(commands) > 0 {
