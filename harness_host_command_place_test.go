@@ -488,6 +488,40 @@ func TestHarnessHostsCommandLeavesAHostWhoseAccessEnded(t *testing.T) {
 	}
 }
 
+// A command whose caller gives it up while the host's access is asked for leaves with no answer about the host, which
+// stays open to the next command. It was left out until its next report came.
+func TestHarnessHostsCommandGivenUpKeepsTheHost(t *testing.T) {
+	clock := newHarnessTestClock()
+	sample := testHarnessHostSample(clock, Id{1})
+	h := testHarnessHostPool(t, clock, &sample)
+	pool := h.hosts
+	givenUp, giveUp := context.WithCancel(t.Context())
+	defer giveUp()
+	source := pool.sources[sample.SidecarId]
+	// what a sign-in read answers for a caller that is gone says nothing of the host
+	source.Allowed = func(ctx context.Context) bool {
+		giveUp()
+		return ctx.Err() == nil
+	}
+	pool.sources[sample.SidecarId], pool.hosts[sample.SidecarId].source = source, source
+	work := testHarnessHostWork(sample.SidecarId, "build")
+	work.shell = true
+	request := func() *harnessHostRequest {
+		return &harnessHostRequest{work: work, asked: clock.Now(), until: clock.Now().Add(pool.settings.LocalityWait)}
+	}
+	if answer, err := h.tryHost(givenUp, pool, request()); err == nil || answer.lease != nil {
+		t.Fatalf("a command that was given up is placed: %+v, %v", answer, err)
+	}
+	answer, err := h.tryHost(t.Context(), pool, request())
+	if err != nil {
+		t.Fatalf("the next command finds no host: %v", err)
+	}
+	if answer.lease == nil {
+		t.Fatalf("the next command waits on %q", answer.on)
+	}
+	answer.lease.close()
+}
+
 // An enclave whose report never comes holds a command up no longer than the
 // time between two reports.
 func TestHarnessHostsCommandLeavesOutSilentHosts(t *testing.T) {

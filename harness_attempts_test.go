@@ -88,10 +88,11 @@ func TestHarnessAttemptsPickPassingCopy(t *testing.T) {
 		router.script(harnessTextCall("Tests passed."))
 		events := harnessAmplifierPrompt(t, agent)
 		var attempts, metered []HarnessAttempt
+		promptTurn := 0
 		children := map[string]bool{}
 		for _, e := range events {
 			if meter := e.TurnMeter(); meter != nil && e.Agent == agent.Id().String() {
-				metered = meter.Attempts
+				metered, promptTurn = meter.Attempts, meter.PromptTurn
 			}
 			if e.Type == HarnessEventAgentSettled && e.Agent != agent.Id().String() {
 				children[e.Agent] = true
@@ -115,6 +116,10 @@ func TestHarnessAttemptsPickPassingCopy(t *testing.T) {
 		// the run answered with no tool, so the answer's own usage carries the meter
 		if !slices.Equal(metered, attempts) {
 			t.Fatalf("the meter shows the attempts %+v, want %+v", metered, attempts)
+		}
+		// the attempts were the prompt's first turn, whose number the cap bounds
+		if promptTurn != 1 {
+			t.Fatalf("the meter shows turn %d of the prompt, want 1", promptTurn)
 		}
 		if len(container.roots) != 2 || len(container.clones) != 2 || !strings.Contains(container.applied, container.clones[1]) || len(router.made()) != 4 {
 			t.Fatalf("roots %v, copies %v, publish %q", container.roots, container.clones, container.applied)
