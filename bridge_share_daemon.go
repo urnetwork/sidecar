@@ -207,7 +207,7 @@ type DaemonBridgeSharePreview struct {
 
 // The share methods, registered beside Methods' on a network's daemon target.
 func (self *DaemonBridges) ShareMethods() []*DaemonMethod {
-	return []*DaemonMethod{
+	methods := []*DaemonMethod{
 		{
 			Name:    DaemonMethodBridgeInvite,
 			Network: true,
@@ -295,6 +295,17 @@ func (self *DaemonBridges) ShareMethods() []*DaemonMethod {
 			},
 		},
 	}
+	for _, method := range methods {
+		handler := method.Handler
+		method.Handler = func(ctx context.Context, call *DaemonCall) (any, error) {
+			answer, err := handler(ctx, call)
+			if err != nil {
+				return answer, &daemonShareActError{err: err}
+			}
+			return answer, nil
+		}
+	}
+	return methods
 }
 
 // What the code offers, with nothing claimed. The daemon runs it only for a person's confirmed control call.
