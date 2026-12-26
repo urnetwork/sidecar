@@ -179,6 +179,7 @@ func (self *AgentsClient) writeSummary(ctx context.Context, write *AgentSummaryW
 		Writes:  []*EvsPathWrite{{Path: AgentSummaryPath(write.Name), Content: bytes.NewReader(data)}},
 		AgentId: &agentId,
 		Tainted: write.Tainted,
+		insists: true,
 	})
 	if err != nil {
 		return nil, err

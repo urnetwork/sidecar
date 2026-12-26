@@ -245,6 +245,99 @@ func TestProgramScheduleLateWindow(t *testing.T) {
 	}
 }
 
+// An entry of another kind that lands as one of the sheet's reads of the vault is under way, whichever read that is, says
+// nothing of the schedule: the person's review, approval, smaller terms and switching off go through, each once.
+func TestProgramScheduleSheetReadsPastAnEntrySentBetween(t *testing.T) {
+	type sheetAct func(t *testing.T, w *testStandingWorld, sheet *sidecar.ProgramSchedules, draft *sidecar.ProgramPageScheduleRequest) (act func() (*sidecar.Id, error), versions int)
+	file := func(t *testing.T, w *testStandingWorld, sheet *sidecar.ProgramSchedules, draft *sidecar.ProgramPageScheduleRequest) (sidecar.Id, func() (*sidecar.Id, error)) {
+		t.Helper()
+		preview, err := sheet.Review(t.Context(), w.program.Id, draft)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.gate.approved = true
+		return preview.Approval.Schedule.ScheduleId, func() (*sidecar.Id, error) {
+			filed, err := sheet.Schedule(t.Context(), preview.ReviewId)
+			if err != nil {
+				return nil, err
+			}
+			return filed.ScheduleId, nil
+		}
+	}
+	stands := func(t *testing.T, w *testStandingWorld, sheet *sidecar.ProgramSchedules, draft *sidecar.ProgramPageScheduleRequest) {
+		t.Helper()
+		scheduleId, schedule := file(t, w, sheet, draft)
+		if _, err := schedule(); err != nil {
+			t.Fatal(err)
+		}
+		draft.ScheduleId = scheduleId.String()
+	}
+	for _, step := range []struct {
+		label string
+		act   sheetAct
+	}{
+		{label: "review", act: func(t *testing.T, w *testStandingWorld, sheet *sidecar.ProgramSchedules, draft *sidecar.ProgramPageScheduleRequest) (func() (*sidecar.Id, error), int) {
+			return func() (*sidecar.Id, error) {
+				preview, err := sheet.Review(t.Context(), w.program.Id, draft)
+				if err != nil {
+					return nil, err
+				}
+				return &preview.Approval.Schedule.ScheduleId, nil
+			}, 0
+		}},
+		{label: "schedule", act: func(t *testing.T, w *testStandingWorld, sheet *sidecar.ProgramSchedules, draft *sidecar.ProgramPageScheduleRequest) (func() (*sidecar.Id, error), int) {
+			_, schedule := file(t, w, sheet, draft)
+			return schedule, 1
+		}},
+		{label: "smaller terms", act: func(t *testing.T, w *testStandingWorld, sheet *sidecar.ProgramSchedules, draft *sidecar.ProgramPageScheduleRequest) (func() (*sidecar.Id, error), int) {
+			stands(t, w, sheet, draft)
+			draft.Tools = []string{"fetch"}
+			_, schedule := file(t, w, sheet, draft)
+			return schedule, 2
+		}},
+		{label: "off", act: func(t *testing.T, w *testStandingWorld, sheet *sidecar.ProgramSchedules, draft *sidecar.ProgramPageScheduleRequest) (func() (*sidecar.Id, error), int) {
+			stands(t, w, sheet, draft)
+			return func() (*sidecar.Id, error) {
+				off, err := sheet.Unschedule(t.Context(), w.program.Id)
+				if err != nil {
+					return nil, err
+				}
+				return &off.ScheduleId, nil
+			}, 2
+		}},
+	} {
+		// a world for each read an entry lands in, until the act ends before the read it would land in
+		reached := 0
+		for at := 1; reached == at-1; at++ {
+			w, sheet, draft, _ := newTestScheduleSheet(t)
+			act, versions := step.act(t, w, sheet, draft)
+			listings := &testScheduleListings{RecordStreams: w.device.tap.RecordStreams}
+			listings.between = func(listing int) {
+				if listing != at {
+					return
+				}
+				reached = at
+				ref := testRecordAppend(t, w.record, testRecordNote(nil, "sent between"))
+				if err := w.record.Land(t.Context(), []*sidecar.RecordEntryRef{ref}); err != nil {
+					t.Error(err)
+				}
+			}
+			w.device.tap.RecordStreams = listings
+			scheduleId, err := act()
+			if err != nil || scheduleId == nil {
+				t.Errorf("%s with an entry in its read %d: %v, %v", step.label, at, scheduleId, err)
+				continue
+			}
+			if held := len(w.schedules(*scheduleId)); held != versions {
+				t.Errorf("%s with an entry in its read %d left %d versions of the schedule, not %d", step.label, at, held, versions)
+			}
+		}
+		if reached < 2 {
+			t.Errorf("%s read the vault %d times", step.label, reached)
+		}
+	}
+}
+
 // Renewing the same draft after a narrower version must compare to that
 // version. A restoration of even one removed tool is a widening.
 func TestProgramScheduleSheetNarrowThenWiden(t *testing.T) {

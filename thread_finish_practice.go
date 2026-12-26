@@ -80,7 +80,7 @@ func (self *threadFinishPolicies) writePractice(ctx context.Context, row ThreadF
 	if err != nil {
 		return err
 	}
-	result, err := vault.WritePaths(ctx, &EvsWritePathsArgs{Writes: []*EvsPathWrite{{Path: name, IfBaseVersion: &version, Content: bytes.NewReader(raw)}}})
+	result, err := vault.WritePaths(ctx, &EvsWritePathsArgs{Writes: []*EvsPathWrite{{Path: name, IfBaseVersion: &version, Content: bytes.NewReader(raw)}}, insists: true})
 	if err != nil {
 		return err
 	}

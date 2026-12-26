@@ -616,6 +616,11 @@ func (self *Harness) tryHost(ctx context.Context, pool *HarnessHostPool, request
 	if err := ctx.Err(); err != nil {
 		return harnessHostAnswer{}, err
 	}
+	// Taken before what is asked outside the scheduler's lock. A change that comes after one of those answers may be
+	// the only one that tells of it, so it ends the wait this look leads to.
+	pool.stateLock.Lock()
+	changed := pool.changed
+	pool.stateLock.Unlock()
 	if work.allowed != nil && !work.allowed() {
 		return harnessHostAnswer{}, errHarnessNoHost
 	}
@@ -686,7 +691,7 @@ func (self *Harness) tryHost(ctx context.Context, pool *HarnessHostPool, request
 		}
 		return harnessHostAnswer{lease: lease}, nil
 	}
-	answer := harnessHostAnswer{on: fmt.Sprintf("host %s: %s", host.source.SidecarId, fit.resource), locality: locality, behind: behind, changed: pool.changed}
+	answer := harnessHostAnswer{on: fmt.Sprintf("host %s: %s", host.source.SidecarId, fit.resource), locality: locality, behind: behind, changed: changed}
 	if locality {
 		request.holder, request.lacked = host.source.SidecarId, fit.resource
 	}

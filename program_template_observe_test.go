@@ -35,31 +35,8 @@ func TestProgramTemplateObservationPastEntriesSentBetween(t *testing.T) {
 func testProgramTemplateObservation(t *testing.T, others int, sent int) {
 	t.Helper()
 	ctx := t.Context()
-	records := newTestRecordWorld(t)
-	device, phone := records.device(true), records.device(true)
-	signed := sidecar.NewProgramFinishWorldForTest(t, records.memberId, records.vaultId, device.sidecarId, phone.sidecarId, device.key, phone.key, records.clock)
-	world := &testStandingWorld{t: t, records: records, device: device, gate: &testStandingGate{approvalId: sidecar.NewId(), approved: true},
-		settings: sidecar.DefaultProgramStandingSettings(), log: &testStandingSupportLog{}}
-	world.open()
-	world.record.Bind(device.tap, signed.Auth)
-	if err := world.record.PrepareDirectWrites(ctx); err != nil {
-		t.Fatal(err)
-	}
-	standing, host, request := templateServiceOn(t, world)
-	host.snapshot.RunnerId, request.Trigger = device.sidecarId, "every 1h"
-	preview, err := standing.PreviewTemplate(ctx, request)
-	if err != nil {
-		t.Fatal(err)
-	}
-	request.PreviewSha256 = preview.PreviewSha256
-	installed, err := standing.InstallTemplate(ctx, request, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := world.record.Flush(ctx); err != nil {
-		t.Fatal(err)
-	}
-
+	world, standing, installed := newTestInstalledTemplate(t)
+	records, device := world.records, world.device
 	records.clock.Advance(time.Hour)
 	listings := &testScheduleListings{RecordStreams: device.tap.RecordStreams}
 	listings.between = func(listing int) {
@@ -98,4 +75,87 @@ func testProgramTemplateObservation(t *testing.T, others int, sent int) {
 	if !slices.ContainsFunc(entries, func(entry *sidecar.RecordReadEntry) bool { return entry.EntryId == observed }) {
 		t.Fatalf("the vault's %d program entries lack what the run found", len(entries))
 	}
+}
+
+// A person's mark of a finding goes through although other entries of this device land in the vault as it is read and
+// written: every other read of it meets one, so both of its reads do. The mark is written once.
+func TestProgramTemplateMarkPastEntriesSentBetween(t *testing.T) {
+	ctx := t.Context()
+	world, standing, installed := newTestInstalledTemplate(t)
+	world.records.clock.Advance(time.Hour)
+	scheduler := &sidecar.ProgramScheduler{Standing: standing, Clock: world.records.clock, RunnerId: world.device.sidecarId,
+		Eligible: func(ctx context.Context, id sidecar.Id) error { return ctx.Err() },
+		Decision: func(ctx context.Context, id sidecar.Id) ([]byte, error) { return world.gate.decided[id], ctx.Err() }}
+	result, observed, err := sidecar.ObserveProgramTemplateForTest(ctx, scheduler, installed.Schedule)
+	if err != nil || result.Outcome != sidecar.ProgramScheduleCompleted {
+		t.Fatalf("the run ended %+v: %v", result, err)
+	}
+	programs := func() int {
+		t.Helper()
+		if err := world.record.Flush(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if err := world.record.Reader().Sync(ctx, world.records.vaultId); err != nil {
+			t.Fatal(err)
+		}
+		entries, _ := world.record.Reader().EntriesOfKinds(world.records.vaultId, 0, sidecar.RecordKindProgram)
+		return len(entries)
+	}
+	before := programs()
+	mark, err := sidecar.MarkProgramTemplateFindingForTest(ctx, standing, installed.Program, observed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const met = 9
+	listings := &testScheduleListings{RecordStreams: world.device.tap.RecordStreams}
+	listings.between = func(listing int) {
+		if met < listing || listing%2 == 0 {
+			return
+		}
+		ref := testRecordAppend(t, world.record, testRecordNote(nil, "sent between"))
+		if err := world.record.Land(ctx, []*sidecar.RecordEntryRef{ref}); err != nil {
+			t.Error(err)
+		}
+	}
+	world.device.tap.RecordStreams = listings
+	if err := mark(); err != nil {
+		t.Fatalf("the mark ended after %d reads: %v", listings.count, err)
+	}
+	if listings.count <= met {
+		t.Fatalf("the mark ended after %d reads", listings.count)
+	}
+	if after := programs(); after != before+1 {
+		t.Fatalf("the mark left %d program entries after %d", after, before)
+	}
+}
+
+// A template installed on the hour's schedule by a member with a second device, its entries in the vault.
+func newTestInstalledTemplate(t *testing.T) (*testStandingWorld, *sidecar.ProgramStanding, *sidecar.ProgramTemplateResult) {
+	t.Helper()
+	ctx := t.Context()
+	records := newTestRecordWorld(t)
+	device, phone := records.device(true), records.device(true)
+	signed := sidecar.NewProgramFinishWorldForTest(t, records.memberId, records.vaultId, device.sidecarId, phone.sidecarId, device.key, phone.key, records.clock)
+	world := &testStandingWorld{t: t, records: records, device: device, gate: &testStandingGate{approvalId: sidecar.NewId(), approved: true},
+		settings: sidecar.DefaultProgramStandingSettings(), log: &testStandingSupportLog{}}
+	world.open()
+	world.record.Bind(device.tap, signed.Auth)
+	if err := world.record.PrepareDirectWrites(ctx); err != nil {
+		t.Fatal(err)
+	}
+	standing, host, request := templateServiceOn(t, world)
+	host.snapshot.RunnerId, request.Trigger = device.sidecarId, "every 1h"
+	preview, err := standing.PreviewTemplate(ctx, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.PreviewSha256 = preview.PreviewSha256
+	installed, err := standing.InstallTemplate(ctx, request, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := world.record.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	return world, standing, installed
 }

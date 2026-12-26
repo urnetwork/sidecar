@@ -859,7 +859,8 @@ func (self *MemberHarnessConfig) updateFileAt(ctx context.Context, place *member
 				Content:       bytes.NewReader(data),
 				IfBaseVersion: &base,
 			}},
-			guard: guard,
+			guard:   guard,
+			insists: true,
 		})
 		var conflict *EvsPathConflictError
 		if errors.Is(err, ErrEvsPathMoved) || errors.As(err, &conflict) {

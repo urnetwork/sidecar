@@ -440,7 +440,7 @@ func (self *cloudVaultStackStore) Write(ctx context.Context, read *CloudStackRea
 	}
 	key := hex.EncodeToString(read.StackId[:])
 	testHookBarrier("cloud.stack.write.before", key)
-	result, err := place.vault.WritePaths(ctx, &EvsWritePathsArgs{Writes: []*EvsPathWrite{write}})
+	result, err := place.vault.WritePaths(ctx, &EvsWritePathsArgs{Writes: []*EvsPathWrite{write}, insists: true})
 	testHookBarrier("cloud.stack.write.after", key)
 	var conflict *EvsPathConflictError
 	if errors.Is(err, ErrEvsPathMoved) || errors.As(err, &conflict) {

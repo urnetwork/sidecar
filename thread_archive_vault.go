@@ -169,7 +169,7 @@ func (self *threadArchiveReceipt) create(ctx context.Context, resolve threadArch
 	}
 	var zero uint64
 	write := &EvsPathWrite{Path: self.path(), IfBaseVersion: &zero, Content: bytes.NewReader(body), ForceCheckpoint: true, Options: &EvsWriteOptions{Versioning: EvsVersioningOn}}
-	committed, err := repo.WritePaths(ctx, &EvsWritePathsArgs{Writes: []*EvsPathWrite{write}})
+	committed, err := repo.WritePaths(ctx, &EvsWritePathsArgs{Writes: []*EvsPathWrite{write}, insists: true})
 	if err != nil {
 		return err
 	}

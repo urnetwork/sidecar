@@ -387,10 +387,11 @@ func (self *GkmGroupClient) syncNewReaderRepos(ctx context.Context, before GkmAu
 // The hint work kind of FormAgentRepos, one at a time for the whole client.
 const gkmHintWorkForm = "form"
 
-// FormAgentRepos for a repo whose RepoCreate just landed, tried again AgentRepoFormWait apart, at most
-// AgentRepoFormTryCount times, while it fails: evs places the repo, and gkm's gate reads its entry, just after this
-// device does.
+// FormAgentRepos for a repo whose RepoCreate just landed, tried again after AgentRepoFormWait and then twice as long
+// each time, up to AgentRepoFormMaxWait, at most AgentRepoFormTryCount times, while it fails: evs places the repo, and
+// gkm's gate reads its entry, just after this device does, and the enclave's agent waits for the group.
 func (self *GkmGroupClient) formNewAgentRepos(ctx context.Context) {
+	wait := self.settings.AgentRepoFormWait
 	for tryCount := 1; ; tryCount += 1 {
 		var err error
 		if !self.runHintItem(ctx, func() { err = self.FormAgentRepos(ctx) }) {
@@ -400,9 +401,10 @@ func (self *GkmGroupClient) formNewAgentRepos(ctx context.Context) {
 			self.logFlowError("form", err)
 			return
 		}
-		if self.waitUntil(ctx, self.clock.Now().Add(self.settings.AgentRepoFormWait)) != nil {
+		if self.waitUntil(ctx, self.clock.Now().Add(wait)) != nil {
 			return
 		}
+		wait = min(2*wait, self.settings.AgentRepoFormMaxWait)
 	}
 }
 
@@ -1755,10 +1757,12 @@ func (self *GkmGroupClient) FormAgentRepos(ctx context.Context) error {
 		}
 		if !unfinished {
 			signed, err := self.serviceForm(ctx, repoId, Id{})
-			if err != nil {
+			if err != nil && !IsGkmStatus(err, http.StatusNotFound) {
 				errs = append(errs, err)
 				continue
 			}
+			// a 404 may be the one gkm cached for 5 s as this device asked ahead of the placement (§11.8's resolve row):
+			// the group's POST reads the placement anew, and is told of another's group by a 409
 			if signed != nil {
 				// formed already: this device joins by its Welcome
 				continue

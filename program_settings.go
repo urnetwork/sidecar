@@ -140,6 +140,9 @@ type ProgramSettings struct {
 	ArchiveMemoryMaxByteCount int64 `settings:"zero"`
 	// Schedules per member. Zero allows none.
 	ScheduleMaxCount int
+	// How many times a run that is claimed has its approval and its claim read where the vault's other writers overtook
+	// the read, which refused nothing: 4, past evs's own reads again (EvsSettings.ReadStaleRetryCount). Positive.
+	ScheduleReadAttemptCount int
 	// How long a runner waits before it reads its schedules again after a read that failed. Zero never reads again.
 	ScheduleReadRetryInterval time.Duration
 	// How long after its due time a run still starts on time, whatever its catch-up window: a runner that is awake at the
@@ -289,6 +292,7 @@ func DefaultProgramSettings() *ProgramSettings {
 		NameMaxByteCount:           255,
 		ArchiveMemoryMaxByteCount:  1024 * 1024,
 		ScheduleMaxCount:           20,
+		ScheduleReadAttemptCount:   4,
 		ScheduleReadRetryInterval:  time.Minute,
 		ScheduleStartGrace:         time.Minute,
 		ScheduleRunDayMaxCount:     24,
