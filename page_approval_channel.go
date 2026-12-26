@@ -54,7 +54,9 @@ type PageApprovalItem struct {
 	Decisions    []string             `json:"decisions"`
 	Confirmation string               `json:"confirmation"`
 	Calendar     *CalendarActionCards `json:"calendar,omitempty"`
-	entry        *pageApprovalEntryRef
+	// A teammate's request for a repo (SidecarApprovalAccessRequest); nil for any other kind.
+	Access *PageApprovalAccess `json:"access,omitempty"`
+	entry  *pageApprovalEntryRef
 	// A request on the presence channel, this sidecar's own: whether this browser can decide it (PagePresenceReady),
 	// may enroll a key first (PagePresenceEnroll) or has no presence (PagePresenceUnavailable).
 	Presence string `json:"presence,omitempty"`
@@ -73,6 +75,8 @@ type PageApprovalDecision struct {
 	Confirmation string
 	SafetyNumber string
 	Selected     []uint32
+	// An approved request for access: for how many hours it is given, 0 for as long as was asked.
+	AccessHours int64
 }
 
 // The approvals and admissions an open page shows and decides (DESIGN §16.6's channels while a page is open), owned
@@ -87,6 +91,7 @@ type PageApprovalChannel struct {
 	settings     PageApprovalSettings
 	standing     func() error
 	approver     func() (*ApprovalApprover, error)
+	access       pageAccessHost
 	stateLock    sync.Mutex
 	changed      chan struct{}
 	deciding     map[Id]bool
@@ -125,11 +130,12 @@ func newPageApprovalChannel(ctx context.Context, running *Sidecar, standing func
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	channel := &PageApprovalChannel{ctx: ctx, cancel: cancel, sidecar: running, sessionId: NewId(), settings: *settings, standing: standing,
-		approver: running.ApprovalApprover,
-		changed:  make(chan struct{}), deciding: map[Id]bool{}}
+		approver: running.ApprovalApprover, access: newPageAccessHost(running),
+		changed: make(chan struct{}), deciding: map[Id]bool{}}
 	channel.removeEvents = running.AddEventCallback(func(event SidecarEvent) {
 		switch event.Kind {
-		case SidecarEventState, SidecarEventApprovalPending, SidecarEventAdmissionAlarm, SidecarEventUpgradeRequired, SidecarEventPresenceKeys:
+		case SidecarEventState, SidecarEventApprovalPending, SidecarEventAdmissionAlarm, SidecarEventUpgradeRequired, SidecarEventPresenceKeys,
+			SidecarEventAccessRequest, SidecarEventAccessDecided:
 			channel.notify()
 		}
 	})
@@ -235,6 +241,7 @@ func (self *PageApprovalChannel) pending(ctx context.Context) (*PageApprovalView
 		}
 		items = append(items, view)
 	}
+	items = append(items, self.accessItems(ctx)...)
 	if err := self.ready(ctx); err != nil {
 		return nil, nil, err
 	}
@@ -459,7 +466,7 @@ func (self *PageApprovalChannel) decide(ctx context.Context, decision PageApprov
 		if item.Id != decision.ApprovalId.String() {
 			continue
 		}
-		if item.Confirmation != decision.Confirmation || !slices.Contains(item.Decisions, decision.Decision) {
+		if item.Confirmation != decision.Confirmation || !slices.Contains(item.Decisions, decision.Decision) || !pageAccessHoursValid(item, decision) {
 			return nil, ErrSidecarApprovalDecision
 		}
 		if item.Calendar != nil && decision.Decision == SidecarDecisionApprove {
@@ -477,7 +484,11 @@ func (self *PageApprovalChannel) decide(ctx context.Context, decision PageApprov
 		var run func(ctx context.Context, check SidecarPresenceCheck) error
 		var recheck func(ctx context.Context) error
 		presence := false
-		if item.Kind == SidecarApprovalRequest {
+		if item.Kind == SidecarApprovalAccessRequest {
+			run, recheck = self.accessRun(item, decision)
+			_, state := self.presenceState()
+			presence = state == PagePresenceReady
+		} else if item.Kind == SidecarApprovalRequest {
 			request := &SidecarRequestDecision{Decision: decision.Decision, RequestSha256: item.entry.RequestSha256, Selected: decision.Selected, pageEntry: item.entry}
 			run = func(ctx context.Context, check SidecarPresenceCheck) error {
 				return approver.Decide(ctx, decision.ApprovalId, request, SidecarActConfirmed, check)
