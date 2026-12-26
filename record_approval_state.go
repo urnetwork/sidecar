@@ -459,6 +459,8 @@ type ApprovalInbox struct {
 	// the requests this device's own approver decided since Run last looked, and that there are any
 	decidedHere  map[Id]bool
 	decisionHere chan struct{}
+	// the requests whose no a person's press was answered with, since this inbox opened
+	pressesAnswered map[Id]bool
 }
 
 // An inbox over args.
@@ -475,7 +477,22 @@ func NewApprovalInbox(args *ApprovalArgs) (*ApprovalInbox, error) {
 		withdrawals:             make(chan struct{}, 1),
 		decidedHere:             map[Id]bool{},
 		decisionHere:            make(chan struct{}, 1),
+		pressesAnswered:         map[Id]bool{},
 	}, nil
+}
+
+// Whether the no to the request approvalId answers the person's press at hand, which the caller then tells it (owner
+// decision 1482): one that waited on that request, or, where its ctx doesn't say, the first press that comes to it. passed
+// says that a press after the no has filed a newer request.
+func (self *ApprovalInbox) answersPress(ctx context.Context, approvalId Id, passed bool) bool {
+	waits := personWaits(ctx)
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	answers := slices.Contains(waits, approvalId) || waits == nil && !passed && !self.pressesAnswered[approvalId]
+	if answers {
+		self.pressesAnswered[approvalId] = true
+	}
+	return answers
 }
 
 // Calls callback with each approval whose state changes from now on; the answer removes it.

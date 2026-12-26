@@ -66,6 +66,8 @@ type DaemonCall struct {
 	// The person's other device sent it over a management link (Sidecar.answerNames), so Confirmed says that they opened
 	// the link and not that they confirmed this call.
 	linked bool
+	// The requests that the person's press waited on, nil where its caller doesn't say (WithPersonWaits).
+	waits *[]Id
 	// Closed once the session's caller is gone: its connection ended or failed, or it sent a line past the request
 	// bound. The handler's context does not end with it, so a call a caller left still finishes as before; a long
 	// poll ends its wait on it (daemon_events.go). Nil, which never closes, for a call no session reader watches.
@@ -269,7 +271,7 @@ func (self *Daemon) dispatch(line []byte, session *daemonSession, run func(handl
 	if !request.UrQuiet {
 		self.useKeychains(hello)
 	}
-	call := &DaemonCall{daemon: self, Hello: hello, Params: request.Params, Confirmed: confirmed, SessionDone: session.done, Notify: session.notify}
+	call := &DaemonCall{daemon: self, Hello: hello, Params: request.Params, Confirmed: confirmed, waits: request.UrWaits, SessionDone: session.done, Notify: session.notify}
 	if method.allNetworks != nil && method.allNetworks(request.Params) {
 		if hello.Mode != DaemonModeControl {
 			return answer(DaemonRpcFailedPrecondition, "host-wide search requires a control session")

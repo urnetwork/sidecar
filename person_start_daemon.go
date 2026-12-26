@@ -6,7 +6,10 @@
 
 package sidecar
 
-import "context"
+import (
+	"context"
+	"slices"
+)
 
 // The kinds of act that a method's call starts, by method. A method that files one of these for a person and has no row here
 // files it without the mark.
@@ -33,11 +36,20 @@ var daemonMethodStarts = map[string][]SidecarActionKind{
 	"tls.set_sign_in":          {SidecarActionPublish},
 }
 
-// ctx for method's handler: with the mark of what the call starts where the person made it.
+// The kinds of single act that a method's call presses. The mark lets nothing more through for them: it says whose press it
+// is, which an earlier no doesn't hold back (person_start.go; owner decision 1482).
+var daemonMethodPresses = map[string][]SidecarActionKind{
+	"id.rm": {SidecarActionAliasDelete},
+}
+
+// ctx for method's handler: with the mark of what the call starts or presses where the person made it.
 func (self *Daemon) personStartContext(ctx context.Context, method string, call *DaemonCall) context.Context {
-	kinds := daemonMethodStarts[method]
+	kinds := slices.Concat(daemonMethodStarts[method], daemonMethodPresses[method])
 	if len(kinds) == 0 || !self.personCalls(ctx, call) {
 		return ctx
+	}
+	if call.waits != nil {
+		ctx = WithPersonWaits(ctx, *call.waits...)
 	}
 	return WithPersonStart(ctx, kinds...)
 }

@@ -736,6 +736,13 @@ retry       the same action, through a fresh MCP session too, returns the record
             answer from a done outcome says that it was not done now and when it was: the harness before the
             tool's result, MCP in the result's done_before, and ur mail in its text. A tool whose act leaves
             something standing (an address, a served name, a bridge, a socket's grant) answers what stands
+a no        a denied request refuses the same act of the same run and agent for as long as the request would have
+            lasted, and files nothing, so an agent's or a background worker's act isn't asked again. What the
+            person pressed themselves, in an app or in ur, is the exception: their no ends that request alone.
+            The press that waited on it hears the no, and their next press files a new request, which needs a yes
+            of its own. The mark of the person's start (below) says whose press it is, for acts of every kind.
+            An act in a run, with an agent, in a tainted run, or with what a page's text chose never counts as
+            a press. A caller that can't say which requests its press waited on hears an earlier no once
 cancel      an approver signs ApprovalCancel{approval_id}, delivered like a decision; the daemon appends
             Cancel; for a server-gated decision, POST /approval/cancel {the cancel, the decision} inserts each
             use_index in 0 .. uses-1 that no row holds, state cancelled, effect_key and result NULL and the

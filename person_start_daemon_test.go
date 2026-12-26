@@ -15,6 +15,11 @@ import (
 
 // Every method of the table is one of the daemon's, and starts only what an unlock may approve for the person.
 func TestEveryStartHasItsMethod(t *testing.T) {
+	for name, presses := range daemonMethodPresses {
+		if _, ok := daemonMethodRules[name]; !ok || len(presses) == 0 {
+			t.Errorf("%s has no row among the daemon's methods, or presses nothing", name)
+		}
+	}
 	kinds := map[SidecarActionKind]bool{}
 	for _, start := range testStarts(t, NewId()) {
 		kinds[SidecarActionKind(start.action.Action.GetKind())] = true
@@ -84,6 +89,31 @@ func TestADaemonCallStartsWhatItsPersonAsks(t *testing.T) {
 	}
 	if starts(withSidecarProgramCaller(t.Context()), call(&DaemonHello{Mode: DaemonModeControl, PeerPid: pid})) {
 		t.Error("a program that acts as itself starts an act as the person")
+	}
+	// what the person's press waited on goes with the call; a call that doesn't say leaves it open
+	if err := started.daemon.RegisterMethod(&DaemonMethod{Name: "bridge.forward", Network: true, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+		return map[string]any{"said": personWaits(ctx) != nil, "waits": personWaits(ctx)}, nil
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	waited := NewId()
+	for name, test := range map[string]struct {
+		ctx   context.Context
+		said  bool
+		waits []Id
+	}{
+		"says nothing":     {ctx: t.Context()},
+		"presses":          {ctx: WithPersonWaits(t.Context()), said: true},
+		"waited on a yes":  {ctx: WithPersonWaits(t.Context(), waited), said: true, waits: []Id{waited}},
+		"carried to a run": {ctx: carryPersonStart(WithPersonWaits(t.Context(), waited), context.Background()), said: true, waits: []Id{waited}},
+	} {
+		var got struct {
+			Said  bool `json:"said"`
+			Waits []Id `json:"waits"`
+		}
+		if err := client.Call(test.ctx, "bridge.forward", &DaemonRecoveryScope{}, true, &got); err != nil || got.Said != test.said || !slices.Equal(got.Waits, test.waits) {
+			t.Errorf("%s: %+v, %v", name, got, err)
+		}
 	}
 	runTestAgentHere(t, core.sidecar)
 	if starts(t.Context(), call(&DaemonHello{Mode: DaemonModeControl, PeerPid: pid})) {

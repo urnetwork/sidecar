@@ -274,6 +274,9 @@ type urCli struct {
 	dialDaemon func(ctx context.Context, socketPath string, hello *sidecar.DaemonHello) (*sidecar.DaemonClient, error)
 	// starts `ur daemon` detached with args after "daemon", its output going nowhere near stdout
 	spawnDaemon func(args []string) error
+	// The requests this command has waited on (urApproveInPlace), which each of its calls names: a no to one of them answers
+	// it, and one that was given before it began doesn't.
+	waitedOn []sidecar.Id
 	// Runs in ur daemon once its Sidecars have closed, before it gives the instance's lock back: nil, but in a test.
 	beforeDaemonUnlock func(stateDirectory string)
 	// Called once a daemon that this command had to start answers; nil calls nothing.
@@ -722,7 +725,7 @@ func (self *urCli) callDaemon(ctx context.Context, method string, params any, co
 
 // callDaemon for a method that waits on the person or on another service, for at most timeout.
 func (self *urCli) callDaemonWithin(ctx context.Context, timeout time.Duration, method string, params any, confirmed bool, result any, spawnArgs ...string) error {
-	callCtx, cancel := context.WithTimeout(ctx, timeout)
+	callCtx, cancel := context.WithTimeout(sidecar.WithPersonWaits(ctx, self.waitedOn...), timeout)
 	defer cancel()
 	client, err := self.connectDaemon(callCtx, self.hello(sidecar.DaemonModeControl), spawnArgs)
 	if err != nil {
@@ -741,7 +744,7 @@ func (self *urCli) callDaemonWithin(ctx context.Context, timeout time.Duration, 
 		}
 		// each with its whole time: a call that finds mail ready must not be cut short and told as nothing done
 		err = func() error {
-			againCtx, cancelAgain := context.WithTimeout(ctx, timeout)
+			againCtx, cancelAgain := context.WithTimeout(sidecar.WithPersonWaits(ctx, self.waitedOn...), timeout)
 			defer cancelAgain()
 			return client.Call(againCtx, method, params, confirmed, result)
 		}()
@@ -758,7 +761,7 @@ func (self *urCli) callDaemonPresence(ctx context.Context, method string, params
 // callDaemon for a confirmed method that asks the person at this computer to unlock: it waits as long as that prompt
 // may stand, and the presence key's after it, and a terminal without a desktop around it shows the prompt itself.
 func (self *urCli) callDaemonUnlocking(ctx context.Context, method string, params any, result any) error {
-	callCtx, cancel := context.WithTimeout(ctx, sidecar.DefaultPersonUnlockSettings().PromptTimeout+urPresenceCheckTimeout()+self.settings.CallTimeout)
+	callCtx, cancel := context.WithTimeout(sidecar.WithPersonWaits(ctx, self.waitedOn...), sidecar.DefaultPersonUnlockSettings().PromptTimeout+urPresenceCheckTimeout()+self.settings.CallTimeout)
 	defer cancel()
 	client, err := self.connectDaemon(callCtx, self.hello(sidecar.DaemonModeControl), nil)
 	if err != nil {
