@@ -503,7 +503,9 @@ func (self *EvsRepo) writePathsPlanned(ctx context.Context, args *EvsWritePathsA
 		switch {
 		case err == nil:
 			return result, plan, nil
-		case exact:
+		case exact && (evsExactHeadRefused(err) || !evsNeedsRebuild(err) || self.client.settings.PushRebuildCount <= rebuilds):
+			// a refusal that asks for a rebuild and says nothing of the head builds the push again below, held to the
+			// same head at every plan
 			if evsExactHeadRefused(err) {
 				err = fmt.Errorf("%w: %w", errEvsSecretHeadMoved, err)
 			}
