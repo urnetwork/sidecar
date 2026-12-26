@@ -236,7 +236,8 @@ func TestComputeSalesNetworkNotMadeYet(t *testing.T) {
 	requireNew := func(label string, answers bool, want bool) {
 		t.Helper()
 		sales.clock.Advance(computeSalesAnswers.settings.ShowMaxAge)
-		sales.await("a broker says that it answers", func() bool {
+		// it says so again after each interval, and the time that passed may have begun before the first one did
+		sales.pass(sales.engine.sales.settings.AnsweringInterval, "a broker says that it answers", func() bool {
 			_, answering, err := sales.redis.Get(t.Context(), ComputeSalesAnsweringRedisKey())
 			return err == nil && answering
 		})
