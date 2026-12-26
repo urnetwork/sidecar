@@ -31,9 +31,14 @@ const urTeamStillIn = "nothing changed, you are still in the Team"
 func init() {
 	registerUrCommand(&urCommand{
 		name:    "team",
-		usage:   "  ur team leave <team> [--network=<net>] [--device]",
-		summary: "leave a Team",
-		run:     runUrTeamLeave,
+		usage:   "  ur team leave <team> [--network=<net>] [--device]\n  ur team delete <team>",
+		summary: "leave a Team, or delete it",
+		run: func(ctx context.Context, cli *urCli, options docopt.Opts) error {
+			if urOptionBool(options, "delete") {
+				return runUrTeamDelete(ctx, cli, urOptionString(options, "<team>"))
+			}
+			return runUrTeamLeave(ctx, cli, options)
+		},
 	})
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urTeamOwnMethods)
 }
