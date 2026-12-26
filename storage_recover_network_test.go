@@ -7,14 +7,27 @@
 package sidecar_test
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"slices"
 	"testing"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 	"github.com/urnetwork/sidecar/sidecartest"
 )
+
+// Publishes bases, and keeps the repo each publish's calls may ask the restore's scope for.
+type testRestoreScopePublisher struct {
+	sidecar.ConfigBasePublisher
+	repoIds []sidecar.Id
+}
+
+func (self *testRestoreScopePublisher) PublishConfigBase(ctx context.Context, base *sidecar.ConfigBasePublish) (*bridge.AuthPin, error) {
+	self.repoIds = append(self.repoIds, sidecar.EvsRestoreScopeForTest(ctx))
+	return self.ConfigBasePublisher.PublishConfigBase(ctx, base)
+}
 
 // A device's part of a network's re-seed, in order: nothing starts from a hook, and no later step goes before the log
 // is back and evs has the config repo in its place.
@@ -23,7 +36,8 @@ func TestReseedNetworkSendsADevicesPart(t *testing.T) {
 	world.started()
 	client := world.client()
 	world.caughtUp(client)
-	world.writer(world.owner, client, nil, 0, sidecartest.NewFakeClock(world.clock.Now()))
+	publisher := &testRestoreScopePublisher{ConfigBasePublisher: world.publisher()}
+	world.writer(world.owner, client, publisher, 0, sidecartest.NewFakeClock(world.clock.Now()))
 	device := sidecar.NewReseedNetworkTestDevice(t, client, world.owner.sidecarId)
 	tip := client.Pin().GetVersion()
 
@@ -65,6 +79,10 @@ func TestReseedNetworkSendsADevicesPart(t *testing.T) {
 	result, err = device.Reseed(world.ctx, sidecar.SidecarActConfirmed)
 	if err != nil || result.ResumeErr != nil || !result.Whole() || result.Resumed.GetVersion() != tip+1 {
 		t.Fatalf("the re-seed: %+v, resumed %v %v, %v", result, result.Resumed, result.ResumeErr, err)
+	}
+	// until that base lands evs refuses this device every scope of the config repo but the one its restore grants
+	if !slices.Equal(publisher.repoIds, []sidecar.Id{world.repoId}) {
+		t.Fatalf("the base that resumes the log went out under the restore's scope of %v, want the config repo %s", publisher.repoIds, world.repoId)
 	}
 	want := []string{"upload with pushes", "place", "reform", "activate", "reform"}
 	for range device.MirrorVersion {

@@ -328,6 +328,48 @@ func (self *testTemplateInstallHost) CoveredReady(ctx context.Context, delivery 
 	return ctx.Err()
 }
 
+// The tap for what an install's approval doesn't cover is asked on the clock its schedule runs on, as the pause limit is
+// that schedule's (K-86; DESIGN-COMPUTE §41.29). A host with no clock of its own would end the wait by the computer's.
+func TestProgramTemplateHostedInstallAsksOnTheSchedulesClock(t *testing.T) {
+	ctx := t.Context()
+	device := newTestComputeCustodySidecar(t)
+	if err := device.adoptIdentity(device.coreSecrets); err != nil {
+		t.Fatal(err)
+	}
+	began := time.Date(2026, 12, 14, 6, 0, 0, 0, time.UTC)
+	clock := &templateTestClock{now: began}
+	device.settings.Program.SetScheduleClockForTest(clock)
+	files := map[string]string{"go.mod": "module example\n"}
+	remote, settings := newTestTemplateHosted(), testTemplateNativeSettings(t)
+	place, base := programTemplatePlace{host: remote}, remote.commit(t, files)
+	repositories := newProgramTemplateRepositories(func() *EvsClient { return nil }, settings)
+	defer repositories.Close()
+	if _, err := repositories.tree(ctx, place, base.String()); err != nil {
+		t.Fatal(err)
+	}
+	asked := []templatePullHostArgs{}
+	native := &programTemplateNative{device: device, settings: settings, repositories: repositories,
+		publisher: func(args templatePullHostArgs) templatePublishHost {
+			asked = append(asked, args)
+			return &testTemplateInstallHost{}
+		}}
+	claim := &programTemplateInstallClaim{entry: NewId(), approval: NewId(), program: NewId(), run: NewId(), due: began, pauseLimit: 48 * time.Hour,
+		current: func(ctx context.Context) error { return ctx.Err() }}
+	install := &programTemplateNativeInstall{claim: claim, programTemplateNativeGuest: programTemplateNativeGuest{native: native, place: place,
+		sandbox: &programTemplateSandbox{}, texts: files,
+		checkout: ProgramTemplateCheckout{Template: "guardrails", Scope: ProgramTemplateRunScope{Base: base.String()}}}}
+	if err := install.commitHosted(ctx, &ProgramTemplateDelivery{Title: "Install Guardrails", Branch: "ur/guardrails/install",
+		Files: map[string]string{".golangci.yml": "version: \"2\"\n"}, Parked: true}); err != nil {
+		t.Fatal(err)
+	}
+	if claim.delivered == nil || len(asked) != 1 || asked[0].pauseLimit != claim.pauseLimit {
+		t.Fatalf("the install asks %+v and leaves %+v", asked, claim.delivered)
+	}
+	if asked[0].clock != Clock(clock) {
+		t.Fatalf("the person is asked on another clock than the schedule's: %T", asked[0].clock)
+	}
+}
+
 // No file of an install's takes a secret to the host, however far into it the secret stands. One the approved commit
 // already has in that file is there already.
 func TestProgramTemplateInstallKeepsSecrets(t *testing.T) {
@@ -350,6 +392,38 @@ func TestProgramTemplateInstallKeepsSecrets(t *testing.T) {
 	}
 	if holds := templateSecretFile(before, map[string]string{"main.go": "package main\n"}, nil); holds != "main.go" {
 		t.Errorf("with nothing to compare with, %q was held back", holds)
+	}
+}
+
+// An install whose commit would take a secret to the host names the file and stops before it reaches the host at all.
+func TestProgramTemplateHostedInstallPushesNoSecret(t *testing.T) {
+	device := newTestComputeCustodySidecar(t)
+	if err := device.adoptIdentity(device.coreSecrets); err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{"go.mod": "module example\n"}
+	remote, settings := newTestTemplateHosted(), testTemplateNativeSettings(t)
+	place, base := programTemplatePlace{host: remote}, remote.commit(t, files)
+	repositories := newProgramTemplateRepositories(func() *EvsClient { return nil }, settings)
+	defer repositories.Close()
+	if _, err := repositories.tree(t.Context(), place, base.String()); err != nil {
+		t.Fatal(err)
+	}
+	host, reached := &testTemplateInstallHost{}, 0
+	native := &programTemplateNative{device: device, settings: settings, repositories: repositories,
+		publisher: func(args templatePullHostArgs) templatePublishHost {
+			reached++
+			return host
+		}}
+	claim := &programTemplateInstallClaim{entry: NewId(), approval: NewId(), program: NewId(), run: NewId(), due: time.Date(2026, 12, 14, 6, 0, 0, 0, time.UTC),
+		current: func(ctx context.Context) error { return ctx.Err() }}
+	install := &programTemplateNativeInstall{claim: claim, programTemplateNativeGuest: programTemplateNativeGuest{native: native, place: place,
+		sandbox: &programTemplateSandbox{}, texts: files,
+		checkout: ProgramTemplateCheckout{Template: "guardrails", Scope: ProgramTemplateRunScope{Base: base.String()}}}}
+	err := install.commitHosted(t.Context(), &ProgramTemplateDelivery{Title: "Install Guardrails", Branch: "ur/guardrails/install", Draft: true,
+		Files: map[string]string{".golangci.yml": "version: \"2\"\n", "deploy/key.pem": "-----BEGIN PRIVATE KEY-----\n" + strings.Repeat("A", 96) + "\n-----END PRIVATE KEY-----\n"}})
+	if err == nil || !strings.Contains(err.Error(), "deploy/key.pem holds a secret. Nothing was pushed.") || reached != 0 || host.covered != 0 || claim.delivered != nil {
+		t.Fatalf("the install ended with %v, reached the host %d times, sent %d and leaves %+v", err, reached, host.covered, claim.delivered)
 	}
 }
 

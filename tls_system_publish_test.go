@@ -71,6 +71,48 @@ func TestTlsSystemPublishRegistersOnlyItsOwnName(t *testing.T) {
 	}
 }
 
+// The policy's name goes under each of the network's aliases to the sockets service too, on the registration that has it:
+// tlsedge finds no listener for a name nobody listed, so a mail server that looks the policy up under an alias got none.
+func TestTlsSystemPublishListsItsNameUnderEachAlias(t *testing.T) {
+	fixture := newAttachedTlsCertFixture(t)
+	fixture.setAliases("ravenwood")
+	fixture.ensureIssued()
+	state := newTestSocketState(nil, 0.5)
+	entry := addTestSocketEntry(t, state, newTestSocketSigner("a"), nil, testSocketArgs(tlsSystemPublishName), testSocketNow)
+	registrar := &socketRegistrar{state: state, wakes: NewMonitorValue[uint64](0)}
+	listener := &SocketListener{
+		component: &SocketComponent{registrar: registrar, format: DefaultSocketFormatSettings()}, clock: fixture.clock, networkId: fixture.networkId, listenId: entry.listenId,
+		namespace: SocketNamespaceTls, name: tlsSystemPublishName, accepted: make(chan *SocketConn), closed: make(chan struct{}),
+		registration: &socketRegistration{registrar: registrar, listenId: entry.listenId, verdictDone: make(chan struct{})},
+	}
+	component, parts := newTlsListenTestComponent(t, fixture, &testTlsListenRegistrations{edgeNetworkId: NewId()})
+	parts.Register = func(ctx context.Context, address string, settings *SocketListenSettings) (tlsListenRegistration, error) {
+		return listener, nil
+	}
+	publish, err := component.serveSystemPublish(t.Context(), newTestTlsPolicyHandler(), nil, parts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer publish.Close()
+	guard := time.After(sidecarTestTimeout)
+	for {
+		_, changed := registrar.wakes.Get()
+		listed := func() []string {
+			registrar.stateLock.Lock()
+			defer registrar.stateLock.Unlock()
+			return slices.Clone(entry.certifiedNames)
+		}()
+		if slices.Equal(listed, []string{"mta-sts.ravenwood." + tlsCertTestRoot}) {
+			return
+		}
+		select {
+		case <-changed:
+		case <-guard:
+			t.Fatalf("the registration lists %q", listed)
+		}
+	}
+}
+
 // Serving: a sending MTA's request for the policy, on a Community network whose public endpoints show the notice,
 // reaches the mail component and no interstitial, on the issued certificate for mta-sts.<net>.<root>; the request
 // loses the front's cookies and forwarded headers, the answer its Alt-Svc h3 and the front's cookies; and the publish

@@ -5,8 +5,10 @@ package sidecar
 // Reads and searches that share what another has under way (evs_shared_read.go).
 
 import (
+	"context"
 	"net/http"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -84,56 +86,89 @@ func TestRgEvsSearchesShareWhatTheyReadAtOnce(t *testing.T) {
 			ahead: func(name string, count int) []string { return names[slices.Index(names, name)+1:] },
 		}
 	}
-	requestCount := atomic.Int64{}
+	// a request that a search makes, rather than this test, is told by the search's context
+	type searchKey struct{}
+	searchRequestCount := atomic.Int64{}
 	world.reader.client.http.transport = wrapSidecarApiTransport(&evsTestTransport{handler: http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		requestCount.Add(1)
+		if request.Context().Value(searchKey{}) != nil {
+			searchRequestCount.Add(1)
+		}
 		world.writer.server.ServeHTTP(writer, request)
 	})})
-	search := func() bool {
-		listing, err := world.repo.listAt(t.Context(), root.RefId, root.HeadVersion, &EvsReadArgs{Path: "dir"})
+	list := func(ctx context.Context) bool {
+		listing, err := world.repo.listAt(ctx, root.RefId, root.HeadVersion, &EvsReadArgs{Path: "dir"})
 		if err != nil || len(listing.Entries) != len(names) {
 			t.Errorf("the listing is %+v: %v", listing, err)
 			return false
 		}
+		return true
+	}
+	judge := func(ctx context.Context) bool {
 		own := candidates()
 		for _, name := range names {
-			own.excludes(t.Context(), name, false)
+			own.excludes(ctx, name, false)
 		}
 		return true
 	}
-	// this test makes the reads that both searches need, which end once it has kept what they show
-	keys := []any{evsSharedListing{repoId: world.repo.repoId, refId: root.RefId, version: root.HeadVersion, directory: "dir"}}
+	versions := []any{}
 	for _, name := range names {
-		keys = append(keys, evsSharedVersion{head: *head, path: name})
+		versions = append(versions, evsSharedVersion{head: *head, path: name})
 	}
-	_, end, _ := world.reader.client.sharedReads.begin(keys)
-	searched := make(chan bool, 2)
-	for range cap(searched) {
-		go func() { searched <- search() }()
-	}
-	if _, err := world.repo.List(t.Context(), &EvsReadArgs{Path: "dir"}); err != nil {
-		t.Fatal(err)
-	}
-	if !candidates().judge(t.Context(), names, false) {
-		t.Fatal("the versions were not read")
-	}
-	own := requestCount.Load()
-	end()
-	for range cap(searched) {
-		if !<-searched {
-			t.FailNow()
+	// this test makes the reads that both searches need: they wait for it before it makes any, and it ends the reads once
+	// it has kept what they show
+	share := func(keys []any, search func(ctx context.Context) bool, read func()) {
+		_, end, _ := world.reader.client.sharedReads.begin(keys)
+		waiting, searched := make(chan struct{}, 2), make(chan bool, 2)
+		for range cap(searched) {
+			ctx := &rgEvsSearchTestContext{Context: context.WithValue(t.Context(), searchKey{}, true), waits: sync.OnceFunc(func() { waiting <- struct{}{} })}
+			go func() { searched <- search(ctx) }()
+		}
+		for range cap(searched) {
+			<-waiting
+		}
+		read()
+		end()
+		for range cap(searched) {
+			if !<-searched {
+				t.FailNow()
+			}
 		}
 	}
-	if own == 0 || requestCount.Load() != own {
-		t.Errorf("beside %d requests of the first read the searches made %d", own, requestCount.Load()-own)
+	share([]any{evsSharedListing{repoId: world.repo.repoId, refId: root.RefId, version: root.HeadVersion, directory: "dir"}}, list, func() {
+		if _, err := world.repo.List(t.Context(), &EvsReadArgs{Path: "dir"}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if made := searchRequestCount.Load(); made != 0 {
+		t.Errorf("beside the first listing the searches made %d requests", made)
+	}
+	searchRequestCount.Store(0)
+	share(versions, judge, func() {
+		if !candidates().judge(t.Context(), names, false) {
+			t.Fatal("the versions were not read")
+		}
+	})
+	if made := searchRequestCount.Load(); made != 0 {
+		t.Errorf("beside the first read of the versions the searches made %d requests", made)
 	}
 
 	// a read that ended with nothing kept
+	searchRequestCount.Store(0)
 	world.reader.client.fileVersions = newEvsFileVersionCache()
-	_, end, _ = world.reader.client.sharedReads.begin(keys[1:])
-	go func() { searched <- search() }()
-	end()
-	if !<-searched || requestCount.Load() == own {
+	share(versions, judge, func() {})
+	if searchRequestCount.Load() == 0 {
 		t.Error("a search whose wait showed it nothing did not read for itself")
 	}
+}
+
+// A search's context, which tells the test that the search has come to wait for another's read: that is the first time
+// it asks for the context's end.
+type rgEvsSearchTestContext struct {
+	context.Context
+	waits func()
+}
+
+func (self *rgEvsSearchTestContext) Done() <-chan struct{} {
+	self.waits()
+	return self.Context.Done()
 }
