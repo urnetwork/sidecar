@@ -50,6 +50,20 @@ type gitRepositoryUseEffect struct {
 	run     *HarnessRun
 	address *GitHostAddress
 	use     *GitRepositoryUse
+	// Whether the run may read the repository now, as the call that asks finds it.
+	permitted func(ctx context.Context) error
+}
+
+var _ SidecarEffectStanding = (*gitRepositoryUseEffect)(nil)
+
+// See SidecarEffectStanding: the run is no longer asked for what the person said yes to.
+func (self *gitRepositoryUseEffect) Stands(ctx context.Context, effectKey []byte, effectRef []byte) (bool, error) {
+	err := self.permitted(ctx)
+	ask := (*GitHostAskError)(nil)
+	if errors.As(err, &ask) {
+		return ask.Reason != self.use.Reason, nil
+	}
+	return err == nil, err
 }
 
 // Adds the approved repository to the list unless it was asked for one session, and lets that session read it.
@@ -165,7 +179,10 @@ func (self *gitHostCall) permit(ctx context.Context, open *gitHostOpenArgs) erro
 		}
 		if _, err := self.Authorize(ctx, &HarnessAuthorizeRequest{
 			Kind: SidecarActionGitRepositoryUse, Action: action, PolicyRisk: SidecarRiskHigh, AgentAskedRisk: SidecarRiskHigh, Uses: 1,
-			Effect: &gitRepositoryUseEffect{source: self.source, run: self.HarnessRun, address: ask.Address, use: use},
+			Effect: &gitRepositoryUseEffect{source: self.source, run: self.HarnessRun, address: ask.Address, use: use, permitted: func(ctx context.Context) error {
+				_, _, err := gitHostPermitted(ctx, open)
+				return err
+			}},
 		}); errors.Is(err, ErrHarnessApprovalRefused) || errors.Is(err, ErrApprovalDenied) || errors.Is(err, ErrApprovalCancelled) {
 			// the gate says it by itself where the answer came before this call asked
 			refused = err

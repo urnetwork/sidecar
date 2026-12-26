@@ -357,6 +357,18 @@ func (self *smtpTlsAllowanceEffect) Run(ctx context.Context, effectKey []byte) (
 	return allowance.effectRef(), nil
 }
 
+var _ SidecarEffectStanding = (*smtpTlsAllowanceEffect)(nil)
+
+// See SidecarEffectStanding: the store holds the allowance made under this key, which a later one for the domain
+// replaces.
+func (self *smtpTlsAllowanceEffect) Stands(ctx context.Context, effectKey []byte, effectRef []byte) (bool, error) {
+	allowance, err := self.allowances.effect(effectKey)
+	if err != nil {
+		return false, err
+	}
+	return allowance != nil && allowance.heldAt(self.allowances.clock.Now()), nil
+}
+
 // The user's allowance to send to recipientDomain at TL4 until expireTime, the zero time for an
 // allowance that does not end (§14.4, owner decision 38, QD-729): the outward action
 // mail_tls_unauthenticated, built here from the domain in its one form, lowercase with no trailing

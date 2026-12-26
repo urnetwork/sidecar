@@ -1802,7 +1802,7 @@ func (self *BridgeFiler) Forward(ctx context.Context, origin *BridgeFileOrigin, 
 	}
 	// A person may answer after a restart. The gate and the log verify the originally sealed bytes and deadline.
 	if gate, err := self.args.Sidecar.ApprovalGate(); err == nil {
-		stored, err = self.forwardApprovalAction(gate, origin, request, stored, ask.Detail, now)
+		stored, err = self.forwardApprovalAction(ctx, gate, origin, request, stored, ask.Detail, now)
 		if err != nil {
 			return nil, err
 		}
@@ -1869,7 +1869,7 @@ func (self *BridgeFiler) confirmForwardGrant(ctx context.Context, pin *bridge.Au
 }
 
 // Reuses a matching forward request's sealed action until its deadline passes or a matching grant is withdrawn.
-func (self *BridgeFiler) forwardApprovalAction(gate *ApprovalGate, origin *BridgeFileOrigin, request *BridgeForwardRequest, fresh *StoredCanonicalAction, detail *protocol.CanonicalActionDetail, now time.Time) (*StoredCanonicalAction, error) {
+func (self *BridgeFiler) forwardApprovalAction(ctx context.Context, gate *ApprovalGate, origin *BridgeFileOrigin, request *BridgeForwardRequest, fresh *StoredCanonicalAction, detail *protocol.CanonicalActionDetail, now time.Time) (*StoredCanonicalAction, error) {
 	// Separate origins, users, run bindings, local listeners and requested lifetimes or ends, even when a remote port
 	// matches. An end is keyed as the instant it names, in ms, so the same end named again finds this record whatever
 	// zone it was written in, as a lifetime asked again does; a lifetime the caller worked out from an end would differ
@@ -1915,7 +1915,7 @@ func (self *BridgeFiler) forwardApprovalAction(gate *ApprovalGate, origin *Bridg
 		clear.ExpiresMillis, clear.SealedDetail = kept.ExpiresMs, original.Action.GetSealedDetail()
 		opened, err := self.args.Sidecar.OpenActionDetail(original)
 		if err == nil && proto.Equal(original.Action, clear) && proto.Equal(opened, detail) {
-			ended, err := self.forwardGrantWithdrawn(gate, origin, request.LocalPort, original)
+			ended, err := self.forwardGrantWithdrawn(ctx, gate, origin, request.LocalPort, original)
 			if err != nil {
 				return nil, err
 			}
@@ -1937,8 +1937,10 @@ func (self *BridgeFiler) forwardApprovalAction(gate *ApprovalGate, origin *Bridg
 	return fresh, err
 }
 
-// Reports whether a matching approval's grant was spent and its rule is absent from the current policy.
-func (self *BridgeFiler) forwardGrantWithdrawn(gate *ApprovalGate, origin *BridgeFileOrigin, localPort uint32, action *StoredCanonicalAction) (bool, error) {
+// Reports whether a matching approval's grant was spent and its rule is absent from the current policy, or this device
+// withdrew it and the policy does not show that yet (bridgeForwardEffect.Stands), so the action the gate asks with now is
+// the one it finds asked once the log shows it.
+func (self *BridgeFiler) forwardGrantWithdrawn(ctx context.Context, gate *ApprovalGate, origin *BridgeFileOrigin, localPort uint32, action *StoredCanonicalAction) (bool, error) {
 	if err := gate.inbox.ensureLoaded(); err != nil {
 		return false, err
 	}
@@ -1956,7 +1958,13 @@ func (self *BridgeFiler) forwardGrantWithdrawn(gate *ApprovalGate, origin *Bridg
 	}
 	for _, candidate := range gate.inbox.candidates(action, local, origin.RunId, origin.AgentId) {
 		id := AclGrantId(candidate.request.ApprovalId(), action.PayloadSha256())
-		if acl.spentGrant(id[:]) != nil && acl.grantRule(id[:]) == nil {
+		if acl.spentGrant(id[:]) == nil {
+			continue
+		}
+		if acl.grantRule(id[:]) == nil {
+			return true, nil
+		}
+		if stands, err := (&bridgeForwardEffect{filer: self}).Stands(ctx, nil, id[:]); err == nil && !stands {
 			return true, nil
 		}
 	}
@@ -2599,6 +2607,9 @@ func (self *Sidecar) postSignedAgain(ctx context.Context, signedBytes []byte) (*
 		return nil, fmt.Errorf("no log to post the statement again: %w", err)
 	}
 	pin, err := logClient.PostConfigDelta(ctx, signedBytes)
+	if err == nil {
+		self.landed.note(self.knownNetworkId(), pin.GetVersion(), signedBytes)
+	}
 	if err != nil {
 		apiErr := &SidecarApiError{}
 		if errors.As(err, &apiErr) && (apiErr.Status == http.StatusForbidden || apiErr.Status == http.StatusConflict || apiErr.Status == http.StatusBadRequest) {

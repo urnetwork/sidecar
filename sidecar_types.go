@@ -120,6 +120,8 @@ type Sidecar struct {
 	apiRemovalRetry sidecarApiRemovalRetry
 	// A code-only recovery's seams and its one-at-a-time lock (identity_recover.go).
 	recoveries sidecarRecoveries
+	// This device's own statements by the entry api answered, which its log may not show yet (identity_pending.go).
+	landed sidecarLandedStatements
 	// §5.9's search state, the index cache and §5.4's search seams (sidecar_search.go), made on first use. Held as any,
 	// so this file, which the forwarding leg links, names none of their types: that leg runs no search (§18.10).
 	search atomic.Value
@@ -376,6 +378,16 @@ type SidecarEffectHolder interface {
 	// nil while the effect's store's holder answers, or where the effect needs no other device (a hosted store, this
 	// device the holder); else an error an *EvsHolderOfflineError is in, which the refusal carries as it is.
 	HolderAway() error
+}
+
+// An effect that sets a state which something later can take back (owner decision 1461). The gate answers the same action
+// asked again with its finished use only while the effect stands, and asks afresh once it does not, or where that is not
+// known. An effect without this is a deed: its finished use answers for as long as the approval is kept.
+type SidecarEffectStanding interface {
+	SidecarEffect
+	// Whether what the finished use of effectKey did, effectRef its reference, still holds: by what this device last knew,
+	// and by what it did itself since, though nothing it reads shows that yet. An error says that it is not known.
+	Stands(ctx context.Context, effectKey []byte, effectRef []byte) (bool, error)
 }
 
 // The signed fields a run needs for the note on an immediate device

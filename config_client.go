@@ -79,6 +79,8 @@ var (
 	ErrConfigClientGenesis = errors.New("config client: another genesis")
 	// api serves less than this device holds proof of: a hint's position, or a pin it held, is past what api serves.
 	ErrConfigClientWithheld = errors.New("config client: withheld")
+	// A follow ended with more of the log to read (Followed).
+	ErrConfigClientBehind = errors.New("config client: more to read")
 	// a joining device's follow that ended before the log did, with no error of its own
 	errConfigClientUnread = errors.New("config client: the log was not read to its end")
 )
@@ -337,6 +339,8 @@ type ConfigClient struct {
 	saveDue bool
 
 	configLog atomic.Pointer[ConfigLog]
+	// a follow since this client opened read the log to its end (Followed)
+	followed atomic.Bool
 	// Only the newest decrypted head this client actually verified, for offline policy tests.
 	localHead atomic.Pointer[configClientLocalHead]
 	// the log a full start builds while its pages apply, nil outside one: what VerifiedState answers before configLog
@@ -717,6 +721,22 @@ func (self *ConfigClient) CatchUp(ctx context.Context) error {
 	return self.follow(followCtx)
 }
 
+// Answers once a follow since this client opened has read the log to its end, running one now where none has: from then
+// on State shows every entry that api answered this device before it started, which the state kept over a restart may
+// not.
+func (self *ConfigClient) Followed(ctx context.Context) error {
+	if self.followed.Load() {
+		return nil
+	}
+	if err := self.CatchUp(ctx); err != nil {
+		return err
+	}
+	if !self.followed.Load() {
+		return fmt.Errorf("%w: the log has more to read", ErrConfigClientBehind)
+	}
+	return nil
+}
+
 // A team hint (§6.8's push, topic team): its version is a log position, which a follow fetches through. A resync
 // follows too. Never blocks.
 func (self *ConfigClient) ReceiveNotice(notice PushNotice) {
@@ -953,6 +973,7 @@ func (self *ConfigClient) followConfirmed(ctx context.Context) error {
 		if !more {
 			self.checkWithheld(last)
 			self.cover(last)
+			self.followed.Store(true)
 			return nil
 		}
 	}

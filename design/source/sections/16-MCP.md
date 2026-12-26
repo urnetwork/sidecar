@@ -685,7 +685,15 @@ restart     each Reserve without an Outcome reconciles by step 5's Lookup(effect
             undone
 retry       the same action, through a fresh MCP session too, returns the recorded outcome or completes an
             uncertain one under its effect_key; a different action never takes a reserved use; an uncertain
-            use stays consumed
+            use stays consumed. A done outcome is returned only while what the use did stands (owner decision
+            1461): an effect that sets a state says so (SidecarEffectStanding.Stands), by what this device
+            last read and by what it filed itself since, which that read may not show yet. Egress changes,
+            bridge rules, forwards, direct internet, dns_set and dns_delete, mail addresses and categories,
+            unverified-TLS allowances, a program's schedule and a run's use of a git repository say so. Where
+            it doesn't stand, or that isn't known, the use is passed over, the approval it was under is not
+            taken for this action, and the action goes on as one never asked; an effect without the question
+            answers as recorded. A not_done outcome is returned for ApprovalNotDoneAnswerTimeout (1 min), to
+            the callers that waited with it. Neither gives a use back, and the newest denial still refuses
 cancel      an approver signs ApprovalCancel{approval_id}, delivered like a decision; the daemon appends
             Cancel; for a server-gated decision, POST /approval/cancel {the cancel, the decision} inserts each
             use_index in 0 .. uses-1 that no row holds, state cancelled, effect_key and result NULL and the
@@ -718,7 +726,7 @@ AU1  for every approval, effects <= uses, counted at each step 5 component (outb
 AU2  every effect has a durable Reserve or approval_use row, committed before it or in its transaction
 AU3  no crash or lost response frees a use; an uncertain use is completed or reported, never spent by
      another action
-AU4  a retry of the same action returns the original outcome
+AU4  a retry of the same action returns the original outcome while it stands
      for each calendar addition read its stored UID, derived from the action id and original index (§23.8 of DESIGN-COMPUTE)
 ```
 
