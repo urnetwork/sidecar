@@ -55,7 +55,9 @@ type Sidecar struct {
 	idleLocked bool
 	resumes    bool
 	// Under stateLock: what each ends as the network ends here for good (onNetworkEnd).
-	networkEnds    []func()
+	networkEnds []func()
+	// The requests that a take back of a lasting approval waits on in this process (finishStandingEnd).
+	standingEnds   sync.Map
 	eventCallbacks *CallbackList[func(sidecarQueuedEvent)]
 	// ServiceToken's cache, under its own lock (api_service_token.go).
 	serviceTokens sidecarServiceTokens

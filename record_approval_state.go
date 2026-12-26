@@ -906,13 +906,14 @@ func (self *ApprovalInbox) Poll(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// Asks the log for a cancel on a decided approval with a use left, keeping one that checks.
+// Asks the log for a cancel on a decided approval with a use left, or whose use still lifts a spending limit here, keeping
+// one that checks.
 func (self *ApprovalInbox) pollCancel(ctx context.Context, approvalId Id, now time.Time) error {
 	state, err := self.args.Ledger.State(approvalId)
 	if err != nil {
 		return err
 	}
-	if !approvalUsable(state, false, now) {
+	if !approvalUsable(state, false, now) && !approvalStandsAfterUse(state, now) {
 		return nil
 	}
 	storedCancels, err := self.args.Approvals.Cancels(ctx, approvalId)
@@ -932,6 +933,25 @@ func (self *ApprovalInbox) pollCancel(ctx context.Context, approvalId Id, now ti
 		return nil
 	}
 	return err
+}
+
+// Whether a use that was done still has its effect here, which a cancel then ends: a higher spending limit, until it is over
+// (computeBudgetRaisesOf).
+func approvalStandsAfterUse(state *ApprovalLedgerState, now time.Time) bool {
+	if state == nil || state.Cancel != nil {
+		return false
+	}
+	request, err := ParseStoredApprovalRequest(state.Request)
+	if err != nil || approvalStartAgent(request.Action.Action) == (Id{}) {
+		return false
+	}
+	actionId := request.Action.ActionId(state.ApprovalId)
+	outcome := state.Outcome(actionId[:])
+	if outcome == nil || outcome.State != ApprovalOutcomeDone {
+		return false
+	}
+	answer := &protocol.ComputeBudgetRaiseAnswer{}
+	return proto.Unmarshal(outcome.EffectRef, answer) == nil && !answer.GetDeviceOnly() && now.UnixMilli() < answer.GetExpireMs()
 }
 
 // Asks the log for one approval's decision, as Poll does.
