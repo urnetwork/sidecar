@@ -605,6 +605,8 @@ type AgentSendToolResult struct {
 	To string `json:"to"`
 	// The recipient's state from its status (§20.7), offline among them; empty for a message to every agent.
 	RecipientState string `json:"recipient_state,omitempty"`
+	// The recipient was stopped, and reads the message at its next prompt.
+	RecipientStopped bool `json:"recipient_stopped,omitempty"`
 	// A retry found the message already written.
 	Duplicate bool `json:"duplicate,omitempty"`
 }
@@ -615,6 +617,7 @@ func agentSendToolResultOf(sent *AgentSendResult) *AgentSendToolResult {
 	result := &AgentSendToolResult{
 		Id: message.Id.String(), Thread: message.Thread.String(), Repo: agentCardIdText(sent.RepoId), Seq: message.Seq,
 		Kind: string(message.Kind), To: agentMessageToAll, RecipientState: string(sent.RecipientState), Duplicate: sent.Duplicate,
+		RecipientStopped: sent.RecipientStopped,
 	}
 	if message.To != nil {
 		result.To = string(message.To.Name)
@@ -625,7 +628,10 @@ func agentSendToolResultOf(sent *AgentSendResult) *AgentSendToolResult {
 // The text a model reads of a send.
 func (self *AgentSendToolResult) text() string {
 	text := fmt.Sprintf("Sent, %s %d of thread %s, to %s.", self.Kind, self.Seq, self.Thread, self.To)
-	if self.RecipientState != "" {
+	switch {
+	case self.RecipientStopped:
+		text += fmt.Sprintf(" %s was stopped, and reads it at its next prompt.", self.To)
+	case self.RecipientState != "":
 		text += fmt.Sprintf(" %s is %s.", self.To, self.RecipientState)
 	}
 	return text

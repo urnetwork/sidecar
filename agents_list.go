@@ -78,6 +78,8 @@ type AgentListEntry struct {
 	// It works on the device that answers, so its person can end it there (agents_end.go): never the person's own agent, one
 	// that ended, or one of another device.
 	Here bool `json:"here,omitempty"`
+	// It was stopped, and starts no turn before its next prompt.
+	Stopped bool `json:"stopped,omitempty"`
 	// The status: its state (offline past SkillSettings.OfflineAfter, "" for none written), how old it is, what the
 	// agent does and its task, and its run.
 	State      string `json:"state,omitempty"`
@@ -168,6 +170,7 @@ func agentListEntryOf(read *AgentRead, now time.Time) *AgentListEntry {
 	if status := read.Status; status != nil && status.Status != nil {
 		entry.State, entry.StatusAge = string(status.State), agentListSeconds(status.Age)
 		entry.Activity, entry.Task = status.Status.Activity, status.Status.Task
+		entry.Stopped = status.stopped()
 		entry.Updated = agentCardTimeText(status.Time)
 		if status.Status.RunId != (Id{}) {
 			entry.Run = agentCardIdText(status.Status.RunId)
@@ -310,6 +313,9 @@ func agentListEntryText(agent *AgentListEntry) string {
 		details = append(details, "no status yet")
 	default:
 		details = append(details, fmt.Sprintf("%s, status %s old", agent.State, time.Duration(agent.StatusAge)*time.Second))
+	}
+	if agent.Stopped {
+		details = append(details, "stopped until its next prompt")
 	}
 	if agent.Parent != "" {
 		details = append(details, "launched by "+agent.Parent)

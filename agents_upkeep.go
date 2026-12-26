@@ -248,7 +248,8 @@ func (self *agentsUpkeep) runInbox() {
 				watchErr = err
 				return
 			}
-			watch, watchErr = client.Watch(ctx, &AgentWatchArgs{AgentNames: inbox.names, MemberRepos: true, Delivery: inbox, Limiter: inbox.limiter})
+			watch, watchErr = client.Watch(ctx, &AgentWatchArgs{AgentNames: inbox.names, MemberRepos: true, Delivery: inbox, Limiter: inbox.limiter,
+				Passed: func(error) { inbox.startTurns() }})
 		}) {
 			if watch != nil {
 				watch.Close()

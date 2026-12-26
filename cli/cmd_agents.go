@@ -288,6 +288,10 @@ func urAgentsLsLines(agent *sidecar.AgentListEntry) []string {
 	} else if !agent.Person {
 		head += "  no status yet"
 	}
+	if agent.Stopped {
+		// until its next prompt
+		head += "  stopped"
+	}
 	if agent.Host != "" {
 		head += "  on " + agent.Host
 	}
