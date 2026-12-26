@@ -745,11 +745,15 @@ func (self *mailRemoteCall) createAlias(ctx context.Context, args *MailAliasCrea
 		return &mailRemoteAliasCreateRequest{LocalPart: args.LocalPart, Group: args.Group, EffectKey: effectKey}
 	}}
 	canonical := &protocol.CanonicalAction{Kind: uint32(SidecarActionAliasCreate), Alias: args.LocalPart, AliasGroup: args.Group}
-	if err := self.aliasAct(ctx, canonical, &args.Action, effect); err != nil {
+	outcome, err := self.gatedAct(ctx, canonical, &args.Action, effect)
+	if err != nil {
 		return nil, err
 	}
 	if effect.created == nil {
-		// a recorded outcome, its effect not run again: the receiver's addresses say what stands
+		// a recorded outcome, its effect not run again: the receiver says whether what the use made still stands
+		if err := self.madeAlias(ctx, canonical, outcome); err != nil {
+			return nil, err
+		}
 		lookups, err := self.aliases(ctx)
 		if err != nil {
 			return nil, err
@@ -762,6 +766,29 @@ func (self *mailRemoteCall) createAlias(ctx context.Context, args *MailAliasCrea
 		return nil, ErrMailConfigUncertain
 	}
 	return effect.created, nil
+}
+
+// Whether the address a recorded use of canonical made still stands at the receiver: ErrMailConfigNotMade where it
+// doesn't, or where the use made a burner, and ErrMailConfigUncertain where the outcome names no use to ask by.
+func (self *mailRemoteCall) madeAlias(ctx context.Context, canonical *protocol.CanonicalAction, outcome *SidecarOutcome) error {
+	if len(outcome.effectKey) == 0 {
+		return ErrMailConfigUncertain
+	}
+	stored, err := NewCanonicalAction(canonical)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrMailConfigInvalid, err)
+	}
+	made, err := self.lookup(ctx, SidecarActionAliasCreate, stored.Bytes, outcome.effectKey)
+	if err != nil {
+		return err
+	}
+	if made == nil || made.State != ApprovalOutcomeDone {
+		return ErrMailConfigNotMade
+	}
+	if _, label, ok := parseMailConfigEffectRef(made.EffectRef); !ok || label != "" {
+		return ErrMailConfigNotMade
+	}
+	return nil
 }
 
 // An alias's deletion through the receiver (MailClient.DeleteAlias). The receiver's mailcfg holds the record, so it is

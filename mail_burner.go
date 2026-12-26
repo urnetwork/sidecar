@@ -9,8 +9,9 @@
 //	         (mail_burner_labels.go), so a retry or a restart's Lookup finds its own burner and burns no second label
 //	         (MailConfig.CreateBurnerRecord). <name> is the site's name, its registrable domain's first label, else
 //	         "mail"; any local part reaches the label (§15.9). Then a vault entry for the site, at an id the label
-//	         names, so a retry finds the entry it made (MailVault.PutVaultEntry); only the owner's consented devices
-//	         write one, and a burner another device creates has none
+//	         names, so a retry finds the entry it made (MailVault.PutVaultEntry) and leaves it as it stands, since it
+//	         may hold a login by then; only the owner's consented devices write one, and a burner another device
+//	         creates has none
 //	limits   with no server burner state, mail_burners_active and mail_burner_creates_per_day apply here, from GET
 //	         /sidecar/limits (§20.4), over the network's burner records: those not burned, and those created within
 //	         BurnerSettings.CreatesWindow. A limit not there to read refuses, never an unbounded creation; -1 is none,
@@ -192,9 +193,14 @@ func (self *MailClient) CreateBurner(ctx context.Context, args *MailBurnerCreate
 		Info:         info,
 	}
 	entryId := mailBurnerVaultEntryId(info.Label)
-	if _, err := self.PutVaultEntry(ctx, &protocol.VaultEntry{
-		EntryId: entryId.Bytes(), Address: created.Address, Title: site, Urls: []string{site}, State: protocol.VaultEntryState_VAULT_ENTRY_LIVE,
-	}); err != nil {
+	// the entry an earlier run made may hold a login by now, which a bare one written over it would lose
+	_, err = self.VaultEntry(ctx, entryId)
+	if errors.Is(err, ErrMailVaultEntryAbsent) {
+		_, err = self.PutVaultEntry(ctx, &protocol.VaultEntry{
+			EntryId: entryId.Bytes(), Address: created.Address, Title: site, Urls: []string{site}, State: protocol.VaultEntryState_VAULT_ENTRY_LIVE,
+		})
+	}
+	if err != nil {
 		return created, fmt.Errorf("%w: %w", ErrMailBurnerNoVaultEntry, err)
 	}
 	created.EntryId = entryId
@@ -491,11 +497,16 @@ func (self *mailRemoteCall) createBurner(ctx context.Context, site string, actio
 
 // The burner a recorded use made, by the label its effect reference names, read from the receiver's burners: its
 // address spelled under the network's label as CreateBurner spells it, and its site's vault entry where the receiver's
-// vault holds one at the id the label names. ErrMailConfigUncertain where the receiver lists no such burner.
+// vault holds one at the id the label names. ErrMailConfigUncertain where the receiver lists no such burner, and
+// ErrMailConfigNotMade where the use made an address instead.
 func (self *mailRemoteCall) recordedBurner(ctx context.Context, effectRef []byte, site string) (*MailBurnerCreated, error) {
 	_, label, ok := parseMailConfigEffectRef(effectRef)
 	if !ok {
 		return nil, fmt.Errorf("%w: an effect reference that names no label", ErrMailConfigUncertain)
+	}
+	if label == "" {
+		// the use made an address, no burner
+		return nil, ErrMailConfigNotMade
 	}
 	burners, err := self.burners(ctx)
 	if err != nil {

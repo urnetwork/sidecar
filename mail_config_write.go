@@ -114,6 +114,13 @@ func parseMailConfigEffectRef(effectRef []byte) (uint64, string, bool) {
 	return binary.BigEndian.Uint64(effectRef[:8]), string(effectRef[8:]), true
 }
 
+// Whether the record read is the one that the use of effectRef created: a recorded outcome says that the use made it
+// once, not that it still stands. label is a burner's, empty for an address.
+func (self *mailConfigReplay) madeBy(effectRef []byte, label string) bool {
+	version, made, ok := parseMailConfigEffectRef(effectRef)
+	return ok && made == label && self.record != nil && self.record.createdVersion == version
+}
+
 // Runs one outward action through the gate and answers what its effect came to: the outcome when done; the gate's
 // own error, a pending approval's among them; the effect's refusal when it proved nothing happened; and
 // ErrMailConfigUncertain when it may have.
@@ -268,7 +275,8 @@ func (self *mailConfigCreateAddressEffect) Run(ctx context.Context, effectKey []
 // Creates an address (§15.8): an outward action, so the record is written only once Authorize passes, created only
 // if absent. *ApprovalPendingError while a person's decision is awaited; ErrMailConfigAddressTaken where another
 // record holds the address, the winner then in the table; ErrMailConfigUncertain where the write's answer was lost,
-// which the same call again completes under the same use.
+// which the same call again completes under the same use; ErrMailConfigNotMade where the gate answered an earlier use
+// whose record doesn't stand at the address.
 func (self *MailConfig) CreateAddress(ctx context.Context, args *MailCreateAddressArgs) (*MailAddressLookup, error) {
 	if args == nil {
 		return nil, fmt.Errorf("%w: no address", ErrMailConfigInvalid)
@@ -341,7 +349,8 @@ func (self *MailConfig) CreateAddress(ctx context.Context, args *MailCreateAddre
 	}
 	canonical := &protocol.CanonicalAction{Kind: uint32(SidecarActionAliasCreate), Alias: localPart, AliasGroup: args.Group}
 	effect := &mailConfigCreateAddressEffect{config: self, name: name, address: address}
-	if _, err := self.authorize(ctx, canonical, effect, &args.Action); err != nil {
+	outcome, err := self.authorize(ctx, canonical, effect, &args.Action)
+	if err != nil {
 		if errors.Is(err, ErrMailConfigAddressTaken) {
 			// the loser sees the winner
 			self.refresh(ctx, name)
@@ -351,6 +360,9 @@ func (self *MailConfig) CreateAddress(ctx context.Context, args *MailCreateAddre
 	replay, err := self.refresh(ctx, name)
 	if err != nil {
 		return nil, err
+	}
+	if !replay.madeBy(outcome.EffectRef, "") {
+		return nil, ErrMailConfigNotMade
 	}
 	return self.lookupOf(name, replay.record), nil
 }
@@ -592,14 +604,15 @@ func (self *MailConfig) CreateBurnerRecord(ctx context.Context, args *MailCreate
 	_, label, ok := parseMailConfigEffectRef(outcome.EffectRef)
 	name, nameOk := mailConfigBurnerName(label)
 	if !ok || !nameOk {
-		return nil, fmt.Errorf("%w: an effect reference that names no label", ErrMailConfigInvalid)
+		// the gate answered a use that made no burner
+		return nil, ErrMailConfigNotMade
 	}
 	replay, err := self.refresh(ctx, name)
 	if err != nil {
 		return nil, err
 	}
-	if replay.record == nil || replay.record.burner == nil {
-		return nil, ErrMailConfigAddressAbsent
+	if !replay.madeBy(outcome.EffectRef, label) || replay.record.burner == nil {
+		return nil, ErrMailConfigNotMade
 	}
 	return self.burnerInfo(label, replay.record, self.clock.Now()), nil
 }

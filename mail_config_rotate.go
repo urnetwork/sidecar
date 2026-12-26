@@ -178,7 +178,8 @@ func (self *MailConfig) RotateBurnerRecord(ctx context.Context, args *MailRotate
 	_, label, ok := parseMailConfigEffectRef(outcome.EffectRef)
 	current, currentOk := mailConfigBurnerName(label)
 	if !ok || !currentOk {
-		return nil, fmt.Errorf("%w: an effect reference that names no label", ErrMailConfigInvalid)
+		// the gate answered a use that made no burner
+		return nil, ErrMailConfigNotMade
 	}
 	currentReplay, err := self.refresh(ctx, current)
 	if err != nil {
@@ -193,7 +194,7 @@ func (self *MailConfig) RotateBurnerRecord(ctx context.Context, args *MailRotate
 	}
 	if currentReplay.record.burner.GetPredecessor() != old.key || previousReplay.record.burner.GetSuccessor() != current.key {
 		// the gate answered a use this rotation did not make: never a label its category does not name
-		return nil, fmt.Errorf("%w: the outcome names another rotation", ErrMailConfigUncertain)
+		return nil, ErrMailConfigNotMade
 	}
 	now := self.clock.Now()
 	return &MailBurnerRotation{
