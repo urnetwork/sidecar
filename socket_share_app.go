@@ -1,4 +1,4 @@
-//go:build !js && !sidecar_http && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // File links in an app that is its own core (§9.9, D-SOCK-16; lead decision 1433): a phone has no daemon, so it hosts
 // socket_share.go's shares itself, by the same record, the same first match and the same ends. What differs:
@@ -99,6 +99,10 @@ func GetShare(ctx context.Context, link *ShareLink, outPath string, chunkByteCou
 		return err
 	}
 	part.progress = progress
+	return getSharePart(ctx, link, part, dial)
+}
+
+func getSharePart(ctx context.Context, link *ShareLink, part *SharePart, dial func(ctx context.Context) (stream io.ReadWriter, abort func(), err error)) error {
 	stream, abort, err := dial(ctx)
 	if err != nil {
 		part.Close()
@@ -154,6 +158,9 @@ func newSidecarFileShares(ctx context.Context, networkId Id, backend socketShare
 	if clock == nil {
 		clock = RealClock{}
 	}
+	if directory != "" {
+		directory = filepath.Clean(directory)
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	shares := &socketShares{
 		networkId:       networkId,
@@ -167,7 +174,7 @@ func newSidecarFileShares(ctx context.Context, networkId Id, backend socketShare
 		tokenShares:     map[string]*socketShare{},
 		failedTokens:    map[string]bool{},
 		pendingTokens:   map[string]bool{},
-		ownDirectory:    filepath.Clean(directory),
+		ownDirectory:    directory,
 		takingTokens:    map[string]bool{},
 		added:           make(chan struct{}, 1),
 	}
@@ -204,37 +211,55 @@ func (self SidecarFileShare) GoString() string {
 	return self.String()
 }
 
+// Begins an add, whose ctx ends with the shares, and which Close waits for until end. Refused once they closed.
+func (self *SidecarFileShares) beginAdd(ctx context.Context) (context.Context, func(), error) {
+	self.addLock.RLock()
+	if self.shares.ctx.Err() != nil {
+		self.addLock.RUnlock()
+		return nil, nil, &SocketCodeError{Err: ErrSocketUnavailable}
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(self.shares.ctx, cancel)
+	return ctx, func() {
+		stop()
+		cancel()
+		self.addLock.RUnlock()
+	}, nil
+}
+
 // Shares a file by a new link, on the person's own yes in the app (owner decision 1171).
 func (self *SidecarFileShares) Add(ctx context.Context, args *SidecarFileShareArgs) (*SidecarFileShare, error) {
 	if args == nil || !filepath.IsAbs(args.Path) {
 		return nil, ErrShareInvalid
 	}
-	self.addLock.RLock()
-	defer self.addLock.RUnlock()
-	if self.shares.ctx.Err() != nil {
-		return nil, &SocketCodeError{Err: ErrSocketUnavailable}
+	ctx, end, err := self.beginAdd(ctx)
+	if err != nil {
+		return nil, err
 	}
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	stop := context.AfterFunc(self.shares.ctx, cancel)
-	defer stop()
+	defer end()
 	token, secret := NewShareCredentials()
 	defer clear(secret)
 	path, sum, done, err := self.shares.copyOwnFile(ctx, token, args.Path, args.Name)
 	if err != nil {
 		return nil, err
 	}
-	reply, err := func() (*DaemonShareAddReply, error) {
+	share, err := func() (*SidecarFileShare, error) {
 		info, err := os.Stat(path)
 		if err != nil {
 			return nil, err
 		}
-		return self.shares.add(ctx, &DaemonShareAddParams{
+		return self.addAt(ctx, &DaemonShareAddParams{
 			Path: path, Size: info.Size(), MtimeNanos: info.ModTime().UnixNano(), Sha256: sum, Uses: args.Uses, ExpiresMillis: args.Expires.Milliseconds(),
 			Token: token, Secret: secret,
 		})
 	}()
 	done(err != nil)
+	return share, err
+}
+
+// Shares the file at params' path, and has the run look after it.
+func (self *SidecarFileShares) addAt(ctx context.Context, params *DaemonShareAddParams) (*SidecarFileShare, error) {
+	reply, err := self.shares.add(ctx, params)
 	if err != nil {
 		return nil, err
 	}
@@ -243,7 +268,7 @@ func (self *SidecarFileShares) Add(ctx context.Context, args *SidecarFileShareAr
 	default:
 	}
 	return &SidecarFileShare{
-		Token: reply.Token, Link: FormatShareLink(reply.NetworkLabel, reply.Token, reply.SidecarId, secret), Uses: reply.Uses, ExpireMillis: reply.ExpireMillis,
+		Token: reply.Token, Link: FormatShareLink(reply.NetworkLabel, reply.Token, reply.SidecarId, params.Secret), Uses: reply.Uses, ExpireMillis: reply.ExpireMillis,
 	}, nil
 }
 
@@ -282,6 +307,22 @@ func (self *SidecarFileShares) CheckClock() {
 
 // Redeems link into outPath (GetShare).
 func (self *SidecarFileShares) Get(ctx context.Context, link *ShareLink, outPath string, progress func(byteCount int64, size int64)) error {
+	if err := self.reaches(link); err != nil {
+		return err
+	}
+	return GetShare(ctx, link, outPath, self.shares.settings.ChunkByteCount, progress, self.dialOf(link))
+}
+
+// Get into a part that is elsewhere than on the disk.
+func (self *SidecarFileShares) getPart(ctx context.Context, link *ShareLink, part *SharePart) error {
+	if err := self.reaches(link); err != nil {
+		return err
+	}
+	return getSharePart(ctx, link, part, self.dialOf(link))
+}
+
+// Refuses a link of another network, which no application name reaches (§6.4), before anything is dialed or written.
+func (self *SidecarFileShares) reaches(link *ShareLink) error {
 	if link == nil {
 		return ErrShareLink
 	}
@@ -292,13 +333,18 @@ func (self *SidecarFileShares) Get(ctx context.Context, link *ShareLink, outPath
 	if label != link.NetworkLabel {
 		return ErrShareOtherNetwork
 	}
-	return GetShare(ctx, link, outPath, self.shares.settings.ChunkByteCount, progress, func(ctx context.Context) (io.ReadWriter, func(), error) {
+	return nil
+}
+
+// Dials the link's share, holding the listener to the link's sidecar.
+func (self *SidecarFileShares) dialOf(link *ShareLink) func(ctx context.Context) (io.ReadWriter, func(), error) {
+	return func(ctx context.Context) (io.ReadWriter, func(), error) {
 		conn, err := self.backend.dial(ctx, &SocketAddress{NetworkLabel: link.NetworkLabel, Name: socketShareNamePrefix + link.Token}, &link.SidecarId)
 		if err != nil {
 			return nil, nil, err
 		}
 		return conn, func() { conn.Abort() }, nil
-	})
+	}
 }
 
 // A name for a copy out of what the person knows it by: its last part, with nothing a file system or a line of
@@ -395,6 +441,7 @@ func (self *socketShares) copyOwnFile(ctx context.Context, token string, path st
 
 // Deletes the copy that token's share has. A daemon's shares have none.
 func (self *socketShares) dropOwnFile(token string) {
+	self.files().drop(token)
 	if self.ownDirectory != "" && validShareToken(token) {
 		os.RemoveAll(filepath.Join(self.ownDirectory, token))
 	}
