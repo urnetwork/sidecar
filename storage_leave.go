@@ -453,7 +453,7 @@ func storageReposLeftBehind(migration *SidecarMigration) []*SidecarMigrationRepo
 		kept.Step, kept.Take = SidecarMigrationStepNone, false
 		kept.SourceCutId, kept.ActivationDigest = nil, nil
 		// what the left store took by then is not in the island
-		kept.MergeBeganMillis = 0
+		kept.MergeBeganMillis, kept.BroughtGitRefs = 0, nil
 		kept.BoundaryFiled, kept.GrantsRefiled, kept.ListenerMergeApplied = false, false, false
 		kept.ClashId, kept.SameId, kept.Forks = nil, "", nil
 		kept.GroupAddress, kept.MismatchKey, kept.Error = "", "", ""

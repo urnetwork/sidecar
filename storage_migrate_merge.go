@@ -67,6 +67,9 @@ type StorageMergeSettings struct {
 	// 4 KiB: the most bytes of a review item's label, the wizard's line, which shows a tag's owners and a rule whole;
 	// settings with a longer one are not offered.
 	ConfigLabelMaxByteCount int
+	// 10,000: the most git refs a migration's record notes as brought, 35 bytes each beside its 1 MiB bound. One past
+	// them is compared with the destination's alone at a resume, which may bring again a ref deleted there since.
+	BroughtGitRefMaxCount int
 	// The mail merge's (mail_merge.go).
 	Mail *MailMergeSettings
 }
@@ -78,6 +81,7 @@ func DefaultStorageMergeSettings() *StorageMergeSettings {
 		ConfigItemMaxCount:       1000,
 		ConfigPolicyMaxByteCount: 512 * 1024,
 		ConfigLabelMaxByteCount:  4 * 1024,
+		BroughtGitRefMaxCount:    10_000,
 		Mail:                     DefaultMailMergeSettings(),
 	}
 }
@@ -112,7 +116,11 @@ type StorageMergeArgs struct {
 	// When an earlier run of this merge began to write, in unix ms, 0 for its first run: a file that run wrote is not
 	// written again, whatever the destination's people did with it since (storageMergeLanded).
 	BeganMillis int64
-	Settings    *StorageMergeSettings
+	// Whether an earlier run of this merge brought the git ref of a mark whole, and what notes that this one did
+	// (storageMergeGitMark); nil keeps none. A ref that was brought is not imported again, for the same reason.
+	GitRefBrought func(mark string) bool
+	NoteGitRef    func(mark string) error
+	Settings      *StorageMergeSettings
 }
 
 // What a merge did, for the wizard's summary.
@@ -454,6 +462,8 @@ func (self *storageMigrationRun) merge(ctx context.Context, repo *SidecarMigrati
 			return err
 		}
 	}
+	args.GitRefBrought = func(mark string) bool { return slices.Contains(repo.BroughtGitRefs, mark) }
+	args.NoteGitRef = func(mark string) error { return self.noteBroughtGitRef(repo, mark) }
 	if _, err := merge(ctx, args); err != nil {
 		if self.mergeAccess != nil && storageMigrateKeyWaits(err) {
 			return &storageMigrateMergeKeyError{err: err}
@@ -471,4 +481,17 @@ func (self *storageMigrationRun) merge(ctx context.Context, repo *SidecarMigrati
 		return err
 	}
 	return nil
+}
+
+// Notes in the migration's record that repo's merge brought the git ref of mark, before the merge goes on.
+func (self *storageMigrationRun) noteBroughtGitRef(repo *SidecarMigrationRepo, mark string) error {
+	noted := 0
+	for _, other := range self.migration.Repos {
+		noted += len(other.BroughtGitRefs)
+	}
+	if self.engine.mergeSettings.BroughtGitRefMaxCount <= noted || slices.Contains(repo.BroughtGitRefs, mark) {
+		return nil
+	}
+	repo.BroughtGitRefs = append(repo.BroughtGitRefs, mark)
+	return self.save()
 }

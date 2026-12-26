@@ -273,3 +273,29 @@ func TestStorageMigrateOvertakenThroughoutPausesAndResumes(t *testing.T) {
 		}
 	}
 }
+
+// The detection's own read is overtaken for as long as it tries, before anything moved. The move pauses, and the resume
+// detects again and ends it. It ended as failed.
+func TestStorageMigrateOvertakenDetectionPausesAndResumes(t *testing.T) {
+	test := newStorageSameIdTest(t, map[string]string{"notes/kept.txt": "at the fork"})
+	test.write(test.source, "notes/later.txt", []byte("the phone's"))
+	engine := test.engine()
+	test.propose(engine)
+	repos := engine.args.Repos
+	engine.args.Repos = func(ctx context.Context, ref StorageStoreRef) ([]*SidecarMigrationRepo, error) {
+		return nil, fmt.Errorf("the destination's repos: %w", ErrEvsReadStale)
+	}
+	paused, err := engine.Start(t.Context(), test.migrationId, Id{}, SidecarActConfirmed)
+	if err == nil || paused.State != SidecarMigrationPaused || paused.Error == "" || paused.Detected {
+		t.Fatalf("a move whose detection was overtaken: %+v, %v", paused, err)
+	}
+	if calls := test.storageClashTest.source.callsOf(test.repos[0].RepoId); len(calls) != 0 {
+		t.Errorf("the source before the detection: %v", calls)
+	}
+	engine.args.Repos = repos
+	done, err := engine.Resume(t.Context(), test.migrationId, SidecarActConfirmed)
+	if err != nil || done.State != SidecarMigrationDone {
+		t.Fatalf("the resume: %+v, %v", done, err)
+	}
+	storageSameIdRequire(t, test.destination, "notes/later.txt", "the phone's")
+}
