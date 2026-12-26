@@ -19,7 +19,7 @@
 //	ur mail ls, unread, read, search   a mailbox's or category's messages (cmd_mail_read.go)
 //	ur mail save                       the files of one message (cmd_mail_save.go)
 //	ur mail send, reply                writes one (cmd_mail_write.go)
-//	ur mail delete, block, blocked, unblock, rule, keep
+//	ur mail delete, block, blocked, cleanup, unblock, rule, keep
 //	                                   puts messages in Trash, and refuses a sender's mail (cmd_mail_change.go)
 //
 // `ur status` prints a mail line from the same method for each hosted network, and the prompt while it holds. The
@@ -87,6 +87,7 @@ const urMailExamples = "  ur mail address add bo                          make t
 	"  ur mail send --to=<address> --subject=Hi        write a message and send it after a yes\n" +
 	"  ur mail reply <id> --file=answer.txt            answer one with the text of a file\n" +
 	"  ur mail block <id>                              refuse mail from this message's sender\n" +
+	"  ur mail cleanup                                 go through the senders worth a look, one by one\n" +
 	"  ur mail delete <id>                             put a message in Trash; --undo takes it out\n" +
 	"  ur mail waiting                                 your mail that has not gone out yet, each with its id\n" +
 	"  ur mail cancel <id>                             take one of them back\n" +
@@ -558,7 +559,7 @@ func runUrMailCommand(ctx context.Context, cli *urCli, options docopt.Opts) erro
 	case options["place"] == true:
 		return runUrMailPlace(ctx, cli, network)
 	}
-	return errors.New("ur mail takes address add, address ls, address rm, ls, unread, read, search, send, reply, delete, block, blocked, unblock, rule, keep, waiting, cancel, enable, disable, status, credential, recipients rm, records, place, indexer grant or indexer revoke")
+	return errors.New("ur mail takes address add, address ls, address rm, ls, unread, read, search, send, reply, delete, block, blocked, cleanup, unblock, rule, keep, waiting, cancel, enable, disable, status, credential, recipients rm, records, place, indexer grant or indexer revoke")
 }
 
 // urApproveWhere's words for the approval that the receiver waits for, "" for none.

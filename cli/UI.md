@@ -450,6 +450,9 @@ ur mail delete <message>... [--undo] [--network=<net>]
 ur mail block <message> [--unsubscribe] [--network=<net>]
                                     refuses mail from the sender of one message
 ur mail blocked [--json] [--network=<net>]
+ur mail cleanup [--spam] [--network=<net>]
+                                    one sender after another, keep, block or later, then one yes for all; --spam takes
+                                    the senders of Spam alone
 ur mail unblock <sender> [--network=<net>]
 ur mail rule [--json] [--network=<net>]
                                     the rule that unsubscribes from lists you never open: on or off, and what it did
@@ -460,6 +463,9 @@ ur mail keep <sender> [--undo] [--network=<net>]
                                     keeps a list that the rule decided on, or lets the rule decide on it again
 ```
 
+- `ur mail cleanup` is on /dev/tty from end to end. A choice is saved at once and blocks nobody; `q`, or Enter under the
+  summary, keeps the choices for the next time, on any device. The yes names the choices that stood there, so what
+  another device changed since blocks nobody.
 - With mail on, the daemon never idles out (§5.8), and `ur status` adds the same lines.
 - `ur mail address add` says on stderr that mail arrives only while `ur` runs here, and names `ur install-daemon` where
   nothing starts `ur` with the computer. In a network older than mail's rules it says who turns them on, before it asks.

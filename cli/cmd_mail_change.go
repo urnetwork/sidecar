@@ -80,7 +80,7 @@ func runUrMailBlock(ctx context.Context, cli *urCli, options docopt.Opts) error 
 	}
 	preview, err := callUrMailBlock(ctx, cli, &sidecar.MailBlockRequest{Network: network, Action: "preview_sender", MessageId: &ref.Id})
 	if err != nil {
-		return fmt.Errorf("this message's sender can't be blocked: it is decided already (ur mail blocked), the message came to a category or a group, or a review of senders is open in an app: %w", err)
+		return fmt.Errorf("this message's sender can't be blocked: it is decided already (ur mail blocked), the message came to a category or a group, or a review of senders is open, which ur mail cleanup goes on with: %w", err)
 	}
 	card, err := urMailBlockCard(preview)
 	if err != nil {

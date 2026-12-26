@@ -44,6 +44,7 @@ const urMailMessagesUsage = "  ur mail ls [<place>] [--folder=<folder>] [--limit
 	"  ur mail delete <message>... [--undo] [--network=<net>]\n" +
 	"  ur mail block <message> [--unsubscribe] [--network=<net>]\n" +
 	"  ur mail blocked [--json] [--network=<net>]\n" +
+	"  ur mail cleanup [--spam] [--network=<net>]\n" +
 	"  ur mail unblock <sender> [--network=<net>]\n" +
 	"  ur mail rule [--json] [--network=<net>]\n" +
 	"  ur mail rule on [--keep=<sender>]... [--network=<net>]\n" +
@@ -75,6 +76,7 @@ func runUrMailMessages(ctx context.Context, cli *urCli, options docopt.Opts) (bo
 		{name: "delete", run: runUrMailDelete},
 		{name: "block", run: runUrMailBlock},
 		{name: "blocked", run: runUrMailBlocked},
+		{name: "cleanup", run: runUrMailCleanup},
 		{name: "unblock", run: runUrMailUnblock},
 		{name: "rule", run: runUrMailRule},
 		{name: "keep", run: runUrMailKeep},
