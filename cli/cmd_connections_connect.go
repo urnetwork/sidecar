@@ -54,6 +54,8 @@ var urConnectOpenBrowser = openUrcliBrowser
 type urConnectionRefusalError struct {
 	refusal      *sidecar.DaemonConnectionRefusal
 	disconnected *sidecar.ConnectionDisconnected
+	// the old sign-ins of a connection to replace have ended all the same
+	oldEnded bool
 }
 
 func (self *urConnectionRefusalError) Error() string {
@@ -63,6 +65,9 @@ func (self *urConnectionRefusalError) Error() string {
 	}
 	if fix := urConnectionRefusalFix(self.refusal); fix != "" {
 		text += ": " + fix
+	}
+	if self.oldEnded {
+		text += ": the old sign-ins have ended, and no device of yours can use the connection until you sign in again with ur connections replace"
 	}
 	return text
 }
@@ -126,7 +131,7 @@ func callUrConnections(ctx context.Context, cli *urCli, method string, params an
 func urConnectionsAnswer(method string, raw json.RawMessage, result any) error {
 	reply := &sidecar.DaemonConnectionRefusalReply{}
 	if json.Unmarshal(raw, reply) == nil && reply.Refusal != nil && reply.Refusal.Code != "" {
-		return &urConnectionRefusalError{refusal: reply.Refusal, disconnected: reply.Disconnected}
+		return &urConnectionRefusalError{refusal: reply.Refusal, disconnected: reply.Disconnected, oldEnded: reply.OldEnded}
 	}
 	if result == nil {
 		return nil
@@ -432,6 +437,10 @@ func urConnectCall(ctx context.Context, cli *urCli, params *sidecar.DaemonConnec
 		browser := &sidecar.DaemonConnectionBrowser{}
 		if json.Unmarshal(data, browser) != nil || browser.Url == "" {
 			return
+		}
+		if browser.OldEnded {
+			// told now, however the sign-in ends
+			cli.printf("The old sign-ins have ended, on all your devices.\n")
 		}
 		cli.printf("Sign in at:\n  %s\n", sidecar.HarnessSanitizeLine(browser.Url))
 		// only an https page opens: the system browser is handed nothing else
