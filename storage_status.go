@@ -72,7 +72,8 @@ type SidecarStorageState struct {
 	DiskBytes int64
 	// Its free space then.
 	FreeBytes int64
-	// The holder is at its cap, refusing pushes that add payload (§20.7's list).
+	// The holder is at its cap, refusing pushes that add payload (§20.7's list): on the holder by its own count, on
+	// another device while the holder refuses its waiting changes so (evs_queue_deliver.go).
 	Full bool
 	// This device's cache of a Community store another device holds (§11.11).
 	CacheBytes int64

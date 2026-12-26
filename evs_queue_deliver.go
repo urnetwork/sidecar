@@ -27,6 +27,9 @@
 //	          generation's end: the change stays and the round stops, and so while the holder has no room for it,
 //	          its store at its cap or its disk full; any other failure the same, counted, and once past
 //	          QueueFailureCount with no attempt open, refused (EVS_QUEUE_FAILED)
+//	full      that answer alone, never a holder away or an answer lost, shows the holder full on this device too
+//	          (SidecarStorageState.Full), until a change gets through or none waits; in memory, so a restart shows it
+//	          again only once the holder says it again
 //	pick      a round delivers each change from the copy evsQueue.pick read, the change picked until the round lets it
 //	          go, so no join (evs_queue_join.go) rewrites it meanwhile and none of a join's writes is lost to the copy
 //	loop      a round at each change queued, the holder link's change of state, an endpoint swap and every
@@ -122,6 +125,7 @@ func (self *evsQueue) deliverRound(ctx context.Context) error {
 	source, sourceErr := self.client.queueSource(endpoint)
 	if sourceErr != nil {
 		if record, err := self.oldest(nil); err != nil || record == nil {
+			self.clearFullUnlessWaiting()
 			return err
 		}
 		return sourceErr
@@ -136,12 +140,33 @@ func (self *evsQueue) deliverRound(ctx context.Context) error {
 			return nil
 		}
 		if err != nil || record == nil {
+			self.clearFullUnlessWaiting()
 			return err
 		}
 		if err := self.deliverPicked(dispatch, record); err != nil {
+			if evsQueueHolderFullOf(err) && !errors.Is(err, errEvsQueueFirst) {
+				self.noteFullHolder(&source.HolderId)
+			}
 			return err
 		}
+		self.noteFullHolder(nil)
 		delivered = true
+	}
+}
+
+// Notes the holder that refused a waiting change for want of room, nil for none (the file header's full row), and
+// raises what that changes in the storage status.
+func (self *evsQueue) noteFullHolder(holderId *Id) {
+	before := self.fullHolderId.Swap(holderId)
+	if (before == nil) != (holderId == nil) || before != nil && *before != *holderId {
+		self.changed()
+	}
+}
+
+// With nothing waiting, no change of this device is refused.
+func (self *evsQueue) clearFullUnlessWaiting() {
+	if self.waitingCount.Load() == 0 {
+		self.noteFullHolder(nil)
 	}
 }
 
@@ -344,18 +369,14 @@ var evsQueueInvalidErrors = []error{
 	ErrEvsWriteInvalid, ErrEvsPathKind, ErrEvsReservedPath, ErrEvsGitRef, ErrEvsFormatUnsupported, ErrEvsRekeyChanged,
 }
 
-// Whether err is the holder's answer that it has no room: its store at its cap, or its disk full. It holds nothing of
-// what it refused, and takes it once there is room.
+// Whether err is the holder's answer that it has no room (EvsError.holderFull), as a record's push hears it too.
 func evsQueueHolderFullOf(err error) bool {
+	var record *RecordStreamRefusal
+	if errors.As(err, &record) {
+		return record.holderFull
+	}
 	refusal, ok := EvsErrorOf(err)
-	if !ok || refusal.OutcomeUnknown {
-		return false
-	}
-	switch refusal.Quota.GetLimitKey() {
-	case QuotaLimitKeyStoreCap, QuotaLimitKeyStoreDisk:
-		return true
-	}
-	return false
+	return ok && refusal.holderFull()
 }
 
 // A change that met err with no conflict: it ends refused where evs answered for good or the write is refused on its

@@ -205,6 +205,19 @@ func (self *EvsError) computeBalance() bool {
 	return self.Status == http.StatusPaymentRequired && self.Code == protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_PAYMENT && self.Quota.GetLimitKey() == "compute_balance"
 }
 
+// Whether this is a holder's answer that it has no room: its store at its cap, or its disk full. It holds nothing of
+// what it refused, and takes it once there is room.
+func (self *EvsError) holderFull() bool {
+	if self.OutcomeUnknown {
+		return false
+	}
+	switch self.Quota.GetLimitKey() {
+	case QuotaLimitKeyStoreCap, QuotaLimitKeyStoreDisk:
+		return true
+	}
+	return false
+}
+
 // The status and code, and whether the refusal was recorded or its outcome is unknown.
 func (self *EvsError) Error() string {
 	text := fmt.Sprintf("evs refused: %d %s", self.Status, self.Code)

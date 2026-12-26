@@ -56,6 +56,8 @@ type RecordStreamRefusal struct {
 	Code protocol.EvsRefusalCode
 	// Whether evs recorded it against the push id.
 	Recorded bool
+	// Whether it says that the store's holder has no room (EvsError.holderFull).
+	holderFull bool
 }
 
 // Names the code and its status, nothing of the push.
