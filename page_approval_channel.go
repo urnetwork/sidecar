@@ -499,16 +499,23 @@ func (self *PageApprovalChannel) decide(ctx context.Context, decision PageApprov
 				return nil, ErrBrowserAdmissionConfirmation
 			}
 			run = func(ctx context.Context, check SidecarPresenceCheck) error {
+				if item.Kind == SidecarApprovalAdmission && decision.Decision == SidecarDecisionDeny {
+					return self.sidecar.refuseOnPage(ctx, decision.ApprovalId, item.SidecarId)
+				}
 				return self.sidecar.DecideApproval(ctx, decision.ApprovalId, decision.Decision, SidecarActConfirmed, check)
 			}
 			recheck = func(ctx context.Context) error { return nil }
 			_, state := self.presenceState()
 			presence = state == PagePresenceReady
 		}
+		// the same device may ask again after it was refused, under the same id
+		asksAgain := item.Kind == SidecarApprovalAdmission && decision.Decision == SidecarDecisionDeny
 		decided := func(err error) {
 			if err == nil || errors.Is(err, ErrSidecarActPending) {
 				self.stateLock.Lock()
-				self.decided = append(self.decided, decision.ApprovalId)
+				if !asksAgain {
+					self.decided = append(self.decided, decision.ApprovalId)
+				}
 				if len(self.decided) > self.settings.DecidedCount {
 					self.decided = slices.Delete(self.decided, 0, 1)
 				}
@@ -530,6 +537,30 @@ func (self *PageApprovalChannel) decide(ctx context.Context, decision PageApprov
 		})
 	}
 	return nil, ErrSidecarApprovalUnknown
+}
+
+// Deny of a waiting device on ur.io refuses it (DESIGN-UI.md's D-UI-69), and this browser's own question closes with it.
+// A browser that only reads refuses nothing for its person, so there it closes the question alone. One that belongs to
+// somebody whom another admin has to answer is not eligible, and the page says who can.
+func (self *Sidecar) refuseOnPage(ctx context.Context, approvalId Id, sidecarId string) error {
+	waitingId, err := ParseId(sidecarId)
+	if err != nil {
+		return ErrSidecarApprovalUnknown
+	}
+	var refusal *SidecarRefuseError
+	switch err := self.RefuseWaitingDevice(ctx, waitingId, SidecarActConfirmed); {
+	case errors.As(err, &refusal) && refusal.Code == SidecarRefuseForbidden:
+		return ErrSidecarApprovalNotEligible
+	case errors.As(err, &refusal) && refusal.Code == SidecarRefuseSettled:
+		return ErrSidecarApprovalUnknown
+	case err != nil && refusal == nil && !errors.Is(err, ErrSidecarApprovalAuthority):
+		return err
+	}
+	// the item is gone with the device, and one that other admins signed closes here
+	if err := self.DecideApproval(ctx, approvalId, SidecarDecisionDeny, SidecarActConfirmed, nil); err != nil && !errors.Is(err, ErrSidecarApprovalUnknown) {
+		return err
+	}
+	return nil
 }
 
 // Runs run as a presence session over the held key's check, rechecking the page's standing and recheck after each
