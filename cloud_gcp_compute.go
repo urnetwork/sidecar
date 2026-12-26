@@ -25,7 +25,6 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
-	"strings"
 	"time"
 )
 
@@ -116,9 +115,9 @@ func (self *cloudGcpApi) diskBody(stack *cloudGcpStack, diskType string, dataDis
 // The VM (the file's header): its body as instances.insert takes it.
 func (self *cloudGcpApi) instanceBody(args *cloudGcpCreateArgs) (map[string]any, error) {
 	stack := args.Stack
-	image := self.settings.KindImages[args.Kind]
-	if image == "" || !strings.HasPrefix(image, "projects/") {
-		return nil, fmt.Errorf("%w: the release names no image for %s", errCloudGcpSettings, args.Kind)
+	image, err := self.settings.kindImage(args.Kind)
+	if err != nil {
+		return nil, err
 	}
 	if args.Invite == "" {
 		return nil, fmt.Errorf("%w: no invite", errCloudGcpSettings)

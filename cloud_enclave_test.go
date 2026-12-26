@@ -172,6 +172,8 @@ func newTestCloudEnclaveWorld(t *testing.T, role protocol.EnclaveRole) *testClou
 		Verifier: world.verify.verifier,
 		Admitter: admit.admitter,
 		Policy:   func() (*ComputePolicy, error) { return world.verify.policy, nil },
+		// the world's verifier stands for one that judges against a release's signed image
+		ReleaseMissing: func(cloud string) string { return "" },
 		Identity: func(ctx context.Context, sidecarId Id) (*SidecarIdentityRecord, error) {
 			if sidecarId != world.record.SidecarId {
 				return nil, errors.New("no such sidecar")

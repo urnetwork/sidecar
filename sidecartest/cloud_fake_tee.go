@@ -201,6 +201,8 @@ func (self *CloudWorld) startEnclaves(enclaves *CloudWorldEnclaves) {
 	state.provider, err = sidecar.NewCloudEnclaveProvider(&sidecar.CloudEnclaveProviderArgs{
 		Sidecar: device, Verifier: verifier, Admitter: admitter, Policy: enclaves.Policy, Settings: self.cloudSettings.Enclave,
 		Clock: self.net.Clock(),
+		// the world's TEE and verifier stand for a release whose signed image the evidence is judged against
+		ReleaseMissing: func(cloud string) string { return "" },
 	})
 	if err != nil {
 		self.t.Fatal(err)

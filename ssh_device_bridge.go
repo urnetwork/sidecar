@@ -9,6 +9,7 @@ package sidecar
 import (
 	"context"
 	"net"
+	"net/netip"
 	"sync"
 
 	"github.com/urnetwork/connect"
@@ -127,6 +128,25 @@ func (self *DaemonBridges) DialSshDevice(ctx context.Context, running *Sidecar, 
 // that knows only untagged devices cannot reach this service.
 func (self *DaemonBridges) DialSshEnclave(ctx context.Context, running *Sidecar, networkId, deviceId Id) (net.Conn, error) {
 	return self.dialSshTarget(ctx, running, networkId, deviceId, true)
+}
+
+// Dials an address one of the running Sidecar's own network's private names answers, through that network's bridge
+// (Sidecar.InstallServiceEgressOverlay). A backend that dials none cannot reach it.
+func (self *DaemonBridges) DialPrivate(ctx context.Context, running *Sidecar, networkId Id, address netip.AddrPort) (net.Conn, error) {
+	if self == nil || running == nil || networkId == (Id{}) || !address.IsValid() {
+		return nil, ErrDaemonBridgeUnwired
+	}
+	backend, err := self.backend(ctx, networkId, running)
+	if err != nil {
+		return nil, err
+	}
+	dialer, ok := backend.(interface {
+		DialPrivate(context.Context, Id, netip.AddrPort) (net.Conn, error)
+	})
+	if !ok {
+		return nil, ErrDaemonBridgeUnwired
+	}
+	return dialer.DialPrivate(ctx, networkId, address)
 }
 
 // Bind a dial to the running Sidecar's own network.

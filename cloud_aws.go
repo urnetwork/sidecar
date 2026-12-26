@@ -322,6 +322,23 @@ func (self *cloudAwsAdapter) Plan(ctx context.Context, args *CloudPlanArgs) (*Cl
 	return plan, nil
 }
 
+// See cloudAwsMissingToMake.
+func (self *cloudAwsAdapter) MissingToMake(kind string) string {
+	return cloudAwsMissingToMake(self.config, kind)
+}
+
+// The release's template, which names its images, and for an enclave the bootstrap bundle that BeginConsoleCreate doesn't
+// put into the link yet.
+func cloudAwsMissingToMake(config *cloudAwsConfig, kind string) string {
+	if !cloudAwsNamesTemplate(config) {
+		return "no AWS template is named"
+	}
+	if cloudAwsKindIsEnclave(kind) {
+		return "an AWS enclave's bootstrap bundle isn't made yet"
+	}
+	return ""
+}
+
 // Refuses: an AWS stack is made by the person in their console (BeginConsoleCreate), never by the device.
 func (self *cloudAwsAdapter) CreateStack(ctx context.Context, args *CloudCreateArgs) (*CloudStackResources, error) {
 	return nil, cloudRefusal(CloudCodeSignIn, "an AWS stack is made in the person's own console from its quick-create link")

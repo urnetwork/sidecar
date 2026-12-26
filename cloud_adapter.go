@@ -92,6 +92,10 @@ type CloudAdapter interface {
 	// Creates the stack: the VM, its data disk, and what the kept credential needs (the device's identity in the
 	// cloud's trust store). Never reruns blind: the wizard calls FindStack first.
 	CreateStack(ctx context.Context, args *CloudCreateArgs) (*CloudStackResources, error)
+	// What this build lacks to make kind here, in words that name no secret: its sign-in client, its template, its image.
+	// Empty where it lacks nothing. It asks the cloud nothing, and the wizard offers and makes nothing with an answer
+	// (CloudWizard.canMake).
+	MissingToMake(kind string) string
 	// The stack labelled, tagged or named with stackId, nil without error where the cloud holds none.
 	FindStack(ctx context.Context, stackId Id) (*CloudStackResources, error)
 	// The VM's serial console output, at most maxByteCount bytes, refused whole past that.

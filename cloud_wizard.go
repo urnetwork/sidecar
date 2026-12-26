@@ -118,6 +118,8 @@ type CloudWizard struct {
 	enclaveRuns map[Id]*cloudEnclaveRun
 	// The current personal disclosure at approval and provisioning.
 	enclaveDisclosure func(context.Context, string) (*ComputeDisclosureVerdict, error)
+	// What is missing before an enclave in cloud can be made here and its evidence checked, "" for nothing (canMake).
+	enclaveMissing func(cloud string) string
 	// The tier of an enclave on machineType in cloud, and why the person may not make or start one now (§59.5).
 	enclaveTier func(ctx context.Context, cloud string, machineType string) (ModelTier, error)
 }
@@ -162,6 +164,12 @@ func newCloudWizard(args *CloudWizardArgs, network cloudWizardNetwork) (*CloudWi
 			}
 			return check.Check(ctx, id)
 		},
+		enclaveMissing: func(cloud string) string {
+			if copied.Enclaves == nil {
+				return "nothing here checks what an enclave runs"
+			}
+			return copied.Enclaves.missingToMake(cloud)
+		},
 		enclaveTier: func(ctx context.Context, cloud string, machineType string) (ModelTier, error) {
 			return copied.Sidecar.enclaveTierAllowed(ctx, cloud, cloudEnclaveLabel(cloud, machineType))
 		},
@@ -188,12 +196,42 @@ type CloudOffer struct {
 	SignIn       bool                `json:"sign_in"`
 }
 
-// The clouds offered: those with an adapter and a row of settings, sorted by name.
+// Nil where this build can make kind in adapter's cloud and check what it made, else CLOUD_NOT_RELEASED. This is the one
+// rule for it: the page's list (Clouds), every price (Plan, connectedPrice) and every create ask here, so no page shows a
+// computer that a create would refuse. A computer that exists is listed, signed in to, stopped and deleted whatever this
+// build can make.
+func (self *CloudWizard) canMake(adapter CloudAdapter, kind string) error {
+	missing := adapter.MissingToMake(kind)
+	if missing == "" && cloudEnclaveKind(kind) {
+		missing = self.enclaveMissing(adapter.Cloud())
+	}
+	if missing != "" {
+		return cloudRefusal(CloudCodeNotReleased, "this version can't make that computer yet: "+missing)
+	}
+	return nil
+}
+
+// The clouds offered: those with an adapter, a row of settings and a kind of computer that this build can make (canMake),
+// each with those kinds alone, sorted by name.
 func (self *CloudWizard) Clouds() []*CloudOffer {
 	offers := []*CloudOffer{}
 	for cloud, adapter := range self.args.Adapters {
 		offer, ok := self.settings.Clouds[cloud]
 		if adapter == nil || !ok || offer == nil {
+			continue
+		}
+		kinds := []string{}
+		kindRegions := map[string][]string{}
+		for _, kind := range offer.Kinds {
+			if self.canMake(adapter, kind) != nil {
+				continue
+			}
+			kinds = append(kinds, kind)
+			if regions, ok := offer.KindRegions[kind]; ok {
+				kindRegions[kind] = regions
+			}
+		}
+		if len(kinds) == 0 {
 			continue
 		}
 		shapes := []string{}
@@ -205,7 +243,7 @@ func (self *CloudWizard) Clouds() []*CloudOffer {
 		if named, ok := adapter.(CloudSignInNamed); ok {
 			signIn = signIn && named.SignsIn()
 		}
-		current := &CloudOffer{Cloud: cloud, Kinds: slices.Clone(offer.Kinds), KindRegions: offer.KindRegions, Shapes: shapes,
+		current := &CloudOffer{Cloud: cloud, Kinds: kinds, KindRegions: kindRegions, Shapes: shapes,
 			MachineTypes: maps.Clone(offer.ShapeMachineTypes), SignIn: signIn}
 		current.OrderEnclaveShapes()
 		offers = append(offers, current)
@@ -256,10 +294,13 @@ func (self *CloudWizard) checkOffer(args *CloudPlanArgs) (CloudAdapter, error) {
 	return adapter, nil
 }
 
-// The plan: the offer checked, then the adapter's machine type and price.
+// The plan: the offer checked, and that this build can make it (canMake), then the adapter's machine type and price.
 func (self *CloudWizard) Plan(ctx context.Context, args *CloudPlanArgs) (*CloudPlan, error) {
 	adapter, err := self.checkOffer(args)
 	if err != nil {
+		return nil, err
+	}
+	if err := self.canMake(adapter, args.Kind); err != nil {
 		return nil, err
 	}
 	question := *args
@@ -388,6 +429,16 @@ func (self *CloudWizard) prepareCreate(ctx context.Context, params *CloudCreateP
 		// an enclave's provisioning is retried from the start, never resumed on another device (QD-1669)
 		if read.Record.CreatorSidecarId != selfId {
 			return nil, cloudRefusal(CloudCodeInvalid, "create resumes on the device that began it")
+		}
+		if read.Record.Resources == nil {
+			// the cloud's machine is still to be made; the record that a refused create left can be deleted
+			adapter, _, err := self.adapter(read.Record.Cloud)
+			if err != nil {
+				return nil, err
+			}
+			if err := self.canMake(adapter, read.Record.Kind); err != nil {
+				return nil, err
+			}
 		}
 		if err := self.checkEnclaveTier(ctx, read.Record.Kind, read.Record.Cloud, read.Record.MachineType); err != nil {
 			return nil, err

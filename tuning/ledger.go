@@ -89,9 +89,11 @@ type Record struct {
 	TasksSha256 string `json:"tasks_sha256"`
 	TaskCount   int    `json:"task_count"`
 	Version     string `json:"version"`
-	Limit       Limit  `json:"limit"`
-	State       State  `json:"state"`
-	Pause       Pause  `json:"pause,omitempty"`
+	// The versions that played its first runs, where the person went on with it after an update.
+	Earlier []string `json:"earlier,omitempty"`
+	Limit   Limit    `json:"limit"`
+	State   State    `json:"state"`
+	Pause   Pause    `json:"pause,omitempty"`
 	// When a plan serves again, in unix milliseconds, 0 for unknown.
 	UntilMs int64 `json:"until_ms,omitempty"`
 	// The first and the newest day it played, without a time.

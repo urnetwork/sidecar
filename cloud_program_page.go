@@ -544,6 +544,11 @@ func (self *cloudProgramGcp) LeaveSignIn(start *CloudSignInStart) {
 	go self.do(self.host.sidecar.ctx, cloudProgramLeaveSignIn, &cloudProgramAsk{SignIn: signIn})
 }
 
+// Asked of the settings alone, which both programs have. See CloudAdapter.
+func (self *cloudProgramGcp) MissingToMake(kind string) string {
+	return self.host.settings.Gcp.missingToMake(kind, true)
+}
+
 // See CloudInviteReplacer.
 func (self *cloudProgramGcp) ReplaceInvite(ctx context.Context, stack *CloudStackResources, invite string) error {
 	return self.do(ctx, cloudProgramReplaceInvite, &cloudProgramAsk{Stack: stack, Text: invite})
@@ -568,6 +573,15 @@ type cloudProgramAws struct {
 // See CloudConsoleCreator.
 func (self *cloudProgramAws) BeginConsoleCreate(ctx context.Context, args *CloudCreateArgs) (*CloudSignInStart, error) {
 	return self.begun(self.act(ctx, cloudProgramBeginConsole, &cloudProgramAsk{Create: args}))
+}
+
+// Asked of the settings alone, which both programs have. See CloudAdapter.
+func (self *cloudProgramAws) MissingToMake(kind string) string {
+	config, err := newCloudAwsConfig(self.host.settings)
+	if err != nil {
+		return "the AWS settings can't be read"
+	}
+	return cloudAwsMissingToMake(config, kind)
 }
 
 // See cloudConsolePager.

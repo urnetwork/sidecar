@@ -891,6 +891,11 @@ func (self *CloudWorldAdapter) Cloud() string {
 	return self.cloud
 }
 
+// What the fake lacks.
+func (self *CloudWorldAdapter) MissingToMake(kind string) string {
+	return self.inner.MissingToMake(kind)
+}
+
 // The fake's plan.
 func (self *CloudWorldAdapter) Plan(ctx context.Context, args *sidecar.CloudPlanArgs) (*sidecar.CloudPlan, error) {
 	var plan *sidecar.CloudPlan

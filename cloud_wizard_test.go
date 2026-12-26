@@ -168,6 +168,8 @@ type testCloudAdapter struct {
 	enclaveConsole func(args *CloudCreateArgs) []byte
 	// what each created stack's metadata held beside its invite
 	created []*CloudCreateArgs
+	// what the test took from the build, by kind (MissingToMake)
+	missing map[string]string
 }
 
 // A cloud named cloud.
@@ -201,6 +203,11 @@ func (self *testCloudAdapter) count(name string) int {
 // The cloud's name.
 func (self *testCloudAdapter) Cloud() string {
 	return self.cloud
+}
+
+// What the test took from this build, by kind: nothing by default.
+func (self *testCloudAdapter) MissingToMake(kind string) string {
+	return self.missing[kind]
 }
 
 // The settings' machine type, and a price from the catalog.
@@ -497,6 +504,11 @@ func (self *testCloudWizardWorld) rebuild(t *testing.T, adapter CloudAdapter) {
 	self.wizard = wizard
 }
 
+// The world's wizard as in a build whose release has the enclaves' images and their check, until the next rebuild.
+func (self *testCloudWizardWorld) releaseEnclaves() {
+	self.wizard.enclaveMissing = func(cloud string) string { return "" }
+}
+
 // A plain indexer's create on gcp.
 func testCloudCreateParams() *CloudCreateParams {
 	return &CloudCreateParams{Plan: CloudPlanArgs{Cloud: CloudGcp, Kind: CloudKindIndexer, Shape: "cpu-2", Region: "us-central1"}}
@@ -713,11 +725,19 @@ func TestCloudCreateRefusesAMismatchedBootLine(t *testing.T) {
 	}
 }
 
-// No invite or VM without the provider that will check its evidence.
+// No invite or VM without the provider that will check its evidence: nothing is begun, and where the rule that says so
+// (canMake) let one through, create still stops before the invite.
 func TestCloudCreateRefusesUnverifiedEnclaveEvidence(t *testing.T) {
 	world := newTestCloudWizardWorld(t)
 	params := testCloudCreateParams()
 	params.Plan.Kind = CloudKindAgentsEnclave
+	if _, err := world.wizard.Create(t.Context(), params); CloudErrorCode(err) != CloudCodeNotReleased {
+		t.Fatalf("an enclave's create with nothing that checks it: %v", err)
+	}
+	if stacks, err := world.wizard.Stacks(t.Context()); err != nil || len(stacks) != 0 || world.adapter.count("plan") != 0 {
+		t.Fatalf("the refused create left %d records: %v", len(stacks), err)
+	}
+	world.releaseEnclaves()
 	if _, err := world.wizard.Create(t.Context(), params); CloudErrorCode(err) != CloudCodeEvidence {
 		t.Fatalf("an enclave's create: %v", err)
 	}
@@ -876,6 +896,7 @@ func TestCloudPlanRefusesWhatIsNotOffered(t *testing.T) {
 	world := newTestCloudWizardWorld(t)
 	aws := newTestCloudAdapter(CloudAws)
 	world.wizard.args.Adapters[CloudAws] = aws
+	world.releaseEnclaves()
 	for _, args := range []*CloudPlanArgs{
 		{Cloud: "azure", Kind: CloudKindIndexer, Shape: "cpu-2", Region: "us-central1"},
 		{Cloud: CloudAws, Kind: CloudKindIndexerEnclave, Shape: "cpu-2", Region: "us-east-1"},
