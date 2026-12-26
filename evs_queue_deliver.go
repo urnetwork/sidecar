@@ -480,15 +480,12 @@ func (self *evsQueue) deliverWrites(ctx context.Context, repo *EvsRepo, record *
 func (self *evsQueueRecord) holdFound(found map[string]evsFoundVersion, firstPlan *EvsWritePlan) {
 	held := map[string]uint64{}
 	for path, version := range found {
-		held[path] = 0
-		if version.stands {
-			held[path] = version.version
-		}
+		held[path] = version.read
 	}
 	if firstPlan != nil {
 		for _, planned := range firstPlan.Paths {
 			if planned.creates() {
-				held[planned.Path] = 0
+				held[planned.Path] = firstPlan.readVersionOf(planned)
 			}
 		}
 	}

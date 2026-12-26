@@ -427,6 +427,66 @@ func TestEvsQueueGoesOverNoPathThatMovedBesideItsCreation(t *testing.T) {
 	}
 }
 
+// Under a repo's prefix rules this device goes on from the version before a write or a removal that they do not allow, though
+// evs has the later one. A write over it is overtaken, made with the holder there or queued with no base. The change is held
+// to the version this device follows, so the next round lands it. It was held to evs's version, or to the path's absence,
+// and ended in a conflict with nothing that anyone had written since.
+func TestEvsQueueHoldsAChangeToTheVersionThePrefixRulesLeave(t *testing.T) {
+	for _, removed := range []bool{false, true} {
+		for _, way := range []string{"online", "queued and pushed", "queued and never pushed"} {
+			ruled := newEvsPrefixWriterTest(t)
+			writer := &evsQueueTestWriter{evsTestWriter: ruled.writer, holder: &evsQueueTestHolder{
+				next: &evsTestTransport{handler: ruled.writer.server}, holderId: evsTestId("holder"), genesis: [32]byte{1},
+			}}
+			writer.hold(t)
+			writer.server.know("src/main.go")
+			ruled.pushAs(ruled.admin, &evsTestChange{path: "src/main.go", content: []byte("good"), segment: true})
+			if removed {
+				ruled.pushAs(ruled.held, &evsTestChange{path: "src/main.go"})
+			} else {
+				ruled.breach("src/main.go", []byte("breach"))
+			}
+			client := writer.test.client
+			client.settings.PushOvertakenCount = 1
+			refusals := []*evsTestRefusal{evsQueueTestOvertakenRefusal(), evsQueueTestOvertakenRefusal(), evsQueueTestOvertakenRefusal()}
+			var queueId Id
+			if way == "online" {
+				writer.refuseNext(refusals...)
+				queueId = writer.queue(t, "src/main.go", []byte("mine"), 1, nil)
+			} else {
+				writer.holder.goAway()
+				queueId = writer.queue(t, "src/main.go", []byte("mine"), 1, nil)
+				if record := writer.waitingRecord(t, queueId); record.Writes[0].IfVersion != nil {
+					t.Fatalf("a change of a path this device never read is held to version %d", *record.Writes[0].IfVersion)
+				}
+				writer.holder.comeBack()
+				if way == "queued and pushed" {
+					writer.refuseNext(refusals...)
+				} else {
+					client.SetWritePlanHook(func(context.Context, *EvsWritePlan) error { return errEvsIndexMoved })
+				}
+				if err := client.DeliverQueue(t.Context()); !evsQueueOvertaken(err) {
+					t.Fatalf("removed %t, %s: the overtaken round: %v", removed, way, err)
+				}
+				client.SetWritePlanHook(nil)
+			}
+			writer.requireStillWaits(t, queueId)
+			writer.server.stateLock.Lock()
+			writer.server.pushRefusals = nil
+			writer.server.stateLock.Unlock()
+			if err := client.DeliverQueue(t.Context()); err != nil {
+				t.Errorf("removed %t, %s: the round after it: %v", removed, way, err)
+			}
+			if entry := writer.entry(t, queueId); entry.State != EvsQueueCommitted {
+				t.Errorf("removed %t, %s: the change ended %s %s", removed, way, entry.State, entry.Code)
+			}
+			if read, _, err := writer.read(t, "src/main.go"); err != nil || string(read) != "mine" {
+				t.Errorf("removed %t, %s: the path reads %q: %v", removed, way, read, err)
+			}
+		}
+	}
+}
+
 // A write that a person makes with the holder there is overtaken at every plan it is given. Its queue record goes on to
 // delivery, which writes it once, and the answer says that it waits. It ended there, the queue keeping a conflict.
 func TestEvsQueueTakesOverAnOvertakenOnlineWrite(t *testing.T) {
