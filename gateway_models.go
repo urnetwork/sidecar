@@ -311,6 +311,12 @@ func (self *GatewayFronts) serveBalance(writer http.ResponseWriter, request *htt
 		gatewayUnavailable(GatewayErrorCodeRouterUnavailable, "the network's compute state does not read now").write(writer, SessionGatewayApiResponses)
 		return
 	}
+	if budgets, ok := caller.Network.(GatewayBudgetNetwork); ok && balance.Budget != nil {
+		if err := gatewayGrantBudgetLeft(budgets, grant, balance.Budget); err != nil {
+			gatewayUnavailable(GatewayErrorCodeRouterUnavailable, "the network's compute state does not read now").write(writer, SessionGatewayApiResponses)
+			return
+		}
+	}
 	gatewayWriteJson(writer, &GatewayBalanceAnswer{
 		Object:        gatewayBalanceObject,
 		GrantId:       grant.GrantId,

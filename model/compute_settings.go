@@ -132,6 +132,8 @@ type ComputeLedgerSettings struct {
 
 	// §9.12: a Stripe lot's unspent part is refundable for 30 days from purchase.
 	RefundWindow time.Duration
+	// How long after a self-serve refund the ledger asks Stripe for it once more, past the request's own try: 5 minutes.
+	RefundSendDelay time.Duration
 	// §9.12: a deleted network's unspent purchased credit goes back to the card within 90 days of purchase.
 	ClosureRefundWindow time.Duration
 	// How far back a closure reads the App Store's monthly grants for subscriptions that may still bill, as Pro's are
@@ -392,6 +394,8 @@ type ComputeLedgerSettings struct {
 	SpendMemberAnswerMaxByteCount int64
 	// §14.3's charges route: 100 rows a page, the device's ChargesPageRowCount.
 	ChargesPageRowCount int
+	// The lots a page of the credits holds at least, whole months together, while the network has as many.
+	LotsPageRowCount int
 	// The most rows a charges, statement or spend answer holds: 10,000, the device's AnswerMaxRowCount, past which
 	// the device refuses an answer whole.
 	AnswerMaxRowCount int
@@ -537,6 +541,7 @@ func DefaultComputeLedgerSettings() *ComputeLedgerSettings {
 		PromoTextMaxByteCount:          256,
 
 		RefundWindow:              30 * day,
+		RefundSendDelay:           5 * time.Minute,
 		ClosureRefundWindow:       90 * day,
 		ClosureStoreWindow:        92 * day,
 		ClosureStoreGrantMaxCount: 24,
@@ -660,6 +665,7 @@ func DefaultComputeLedgerSettings() *ComputeLedgerSettings {
 		SpendDayCount:                 spend.LegacyDayCount,
 		SpendMemberAnswerMaxByteCount: spend.MemberAnswerMaxByteCount,
 		ChargesPageRowCount:           100,
+		LotsPageRowCount:              20,
 		AnswerMaxRowCount:             10_000,
 	}
 }

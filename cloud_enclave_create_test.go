@@ -361,7 +361,8 @@ func TestCloudDaemonCreateEnclaveToAdmissionAndSettings(t *testing.T) {
 }
 
 // Evidence that is not the VM's, here for another nonce than its metadata's, is refused CLOUD_EVIDENCE and deletes the
-// VM alone, never the stack and its data disk; nothing is admitted or sent, and the record stays before its evidence.
+// VM with the empty data disk this start made, never the stack; nothing is admitted or sent, and the record stays before
+// its evidence. What keeps the disk is cloud_enclave_refused_test.go's.
 func TestCloudEnclaveCreateRefusedEvidenceDeletesTheVmAlone(t *testing.T) {
 	world := newTestCloudEnclaveDaemonWorld(t, protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER)
 	world.otherNonce = bytes.Repeat([]byte{0x07}, 32)
@@ -369,8 +370,8 @@ func TestCloudEnclaveCreateRefusedEvidenceDeletesTheVmAlone(t *testing.T) {
 	if rpcErr == nil || !strings.Contains(rpcErr.Message, CloudCodeEvidence) {
 		t.Fatalf("evidence for another nonce: %+v", rpcErr)
 	}
-	if world.adapter.count("delete_vm") != 1 || world.adapter.count("delete") != 0 || len(world.adapter.stacks) != 1 {
-		t.Fatalf("the refusal deleted %d VMs and %d stacks", world.adapter.count("delete_vm"), world.adapter.count("delete"))
+	if world.adapter.count("delete_vm") != 1 || world.adapter.count("delete_disk") != 1 || world.adapter.count("delete") != 0 || len(world.adapter.stacks) != 1 {
+		t.Fatalf("the refusal deleted %d VMs, %d disks and %d stacks", world.adapter.count("delete_vm"), world.adapter.count("delete_disk"), world.adapter.count("delete"))
 	}
 	if len(world.posted(t)) != 0 || len(world.takes.seen()) != 0 {
 		t.Fatal("a refused VM was admitted or provisioned")

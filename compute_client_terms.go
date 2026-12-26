@@ -6,7 +6,8 @@
 // AcceptTerms(version) call:
 //
 //	GET  /compute/terms   the compute terms' version, the web search clause as the server publishes it now, whole,
-//	                      every clause the network accepted, by whom and when, and whether this caller may accept
+//	                      every clause the network accepted, by whom and when, whether this caller may accept, and
+//	                      whether the service takes the network's searches now
 //	POST /compute/terms   {"clause": "web_search", "version"}: the clause accepted for the network at the version
 //	                      the person was shown, answered as GET is after it
 //
@@ -79,11 +80,13 @@ type ComputeTerms struct {
 	Accepted []*ComputeTermsAcceptance `json:"accepted"`
 	// Whether this caller may accept: an Owner or an Admin on a person's surface.
 	MayAccept bool `json:"may_accept"`
-	// Whether the network accepted the web search clause, at any version: what the broker admits a search under.
+	// Whether the network accepted the web search clause, at any version.
 	SearchAccepted bool `json:"search_accepted"`
-	// Whether it accepted the version published now; a network that accepted an older one searches on under it, and
-	// may accept the new text.
+	// Whether it accepted the version published now: no device sends a search before that, one of a network that
+	// accepted an older version neither (websearch_terms.go).
 	SearchCurrent bool `json:"search_current"`
+	// Whether the service says that the network's searches are open now; false where it doesn't say.
+	SearchOpen bool `json:"search_open"`
 }
 
 // The network's acceptance of clause, nil for none.
@@ -109,7 +112,8 @@ type computeTermsAnswer struct {
 		MemberId     *Id     `json:"member_id"`
 		AcceptTimeMs *int64  `json:"accept_time_ms"`
 	} `json:"accepted"`
-	MayAccept *bool `json:"may_accept"`
+	MayAccept  *bool `json:"may_accept"`
+	SearchOpen bool  `json:"search_open"`
 }
 
 // The answer as the client's type, refused whole where it is out of shape.
@@ -147,6 +151,7 @@ func (self *computeTermsAnswer) read(route string, settings *ComputeClientSettin
 		terms.SearchAccepted = true
 		terms.SearchCurrent = terms.WebSearchClause != nil && search.Version == terms.WebSearchClause.Version
 	}
+	terms.SearchOpen = terms.SearchCurrent && self.SearchOpen
 	return terms, nil
 }
 

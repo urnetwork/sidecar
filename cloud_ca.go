@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // A device's CA for one stack (D-ENC-21; question storage-plan-cloud-kept-key): self-signed over the device's P-256
 // key for the stack (cloud_key.go), OU the stack id, issuing client leaves of at most 390 days that the cloud's

@@ -321,3 +321,17 @@ func sidecarNetworkLine(name string) string {
 func sidecarTokenNetworkName(byJwt string) string {
 	return sidecarNetworkLine(parseSidecarJwt(byJwt).stringClaim("network_name"))
 }
+
+// The name the server gave this sidecar's network with its token, on one line; empty before an enrollment and while
+// the keychain cannot be read. Its owner chose it, and it may be another network's too: show the id beside it.
+func (self *Sidecar) TokenNetworkName() string {
+	networkId := self.enrolledNetworkId()
+	if self.instance == nil || networkId == nil {
+		return ""
+	}
+	byJwt, err := loadSidecarByJwt(self.instance.secrets(*networkId, sidecarCoreSecretsNamespace))
+	if err != nil {
+		return ""
+	}
+	return sidecarTokenNetworkName(byJwt)
+}

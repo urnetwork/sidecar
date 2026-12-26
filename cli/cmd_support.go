@@ -43,7 +43,7 @@ const (
 )
 
 // What support.logs refuses to a caller under a harness: a bundle is the person's to read, never an agent's (§28.7).
-var errUrSupportUnderHarness = errors.New("the support log's bundle is shown to a person at a terminal, never under a harness (§28.7)")
+var errUrSupportUnderHarness = errors.New("only a person sees the logs for support, at their own terminal, not a program that an agent started")
 
 // Registers ur support.
 func init() {
@@ -57,6 +57,7 @@ func init() {
 			"  ur support report <code> [--network=<net>]\n" +
 			"  ur support watch [<id>] [--notes] [--network=<net>]\n" +
 			"  ur support delete <id> [--network=<net>]\n" +
+			"  ur support erase <id> [--network=<net>]\n" +
 			"  ur support settings [--network=<net>]\n" +
 			"  ur support set [--agents=<switch>] [--agent-logs=<switch>] [--network=<net>]",
 		summary: "URnetwork's support conversation, and the support log's bundle",

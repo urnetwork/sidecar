@@ -58,13 +58,25 @@ func aclConfigSignerAdmission(sidecar *aclSidecarState) bool {
 
 // config_signer(d, M) for the member d's admission names: its row's half, consented now and not suspended.
 func (self *AclState) sidecarConfigSigner(sidecar *aclSidecarState) bool {
-	return aclConfigSignerAdmission(sidecar) && self.sidecarConsented(sidecar) && !sidecar.suspended
+	return self.sidecarLogSigner(sidecar) && !sidecar.suspended
 }
 
-// §16.6's config_signer(d, M): d's signature counts for memberId wherever DESIGN §7.9 and §8.5 count a device's.
+// sidecarConfigSigner as a check of the log takes it: a Suspend of the person as logSuspended counts it.
+func (self *AclState) sidecarLogSigner(sidecar *aclSidecarState) bool {
+	return aclConfigSignerAdmission(sidecar) && self.sidecarConsented(sidecar) && !self.logSuspended(sidecar)
+}
+
+// §16.6's config_signer(d, M): d's signature counts for memberId wherever DESIGN §7.9 and §8.5 count a device's. What a
+// device or a service asks; a check of the log asks logSigner.
 func (self *AclState) ConfigSigner(sidecarId Id, memberId Id) bool {
 	sidecar := self.sidecarState(sidecarId)
 	return sidecar != nil && sidecar.memberId == memberId && self.sidecarConfigSigner(sidecar)
+}
+
+// ConfigSigner for a check of the log (sidecarLogSigner).
+func (self *AclState) logSigner(sidecarId Id, memberId Id) bool {
+	sidecar := self.sidecarState(sidecarId)
+	return sidecar != nil && sidecar.memberId == memberId && self.sidecarLogSigner(sidecar)
 }
 
 // §16.6's auto_capable(d, M) at nowMs: d may sign a channel-4 decision for memberId on its own runs' requests. An

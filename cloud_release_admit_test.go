@@ -179,6 +179,30 @@ func TestCloudReleaseRefusesGoogleUntilImageMeasurementsShip(t *testing.T) {
 		t.Fatalf("a Google incarnation: %+v, %v", verified, err)
 	}
 
+	// a release that lists the image's registers admits it, labeled A1 as the policy's line is, only by those very
+	// registers; no tool of ours writes them yet
+	for _, listed := range []struct {
+		label    string
+		rtmr2    string
+		admitted bool
+	}{
+		{label: "the registers", rtmr2: hex.EncodeToString(world.body.rtmrs[2][:]), admitted: true},
+		{label: "another image's RTMR2", rtmr2: strings.Repeat("66", 48)},
+	} {
+		listing := newTestCloudRelease(t, testCloudReleaseManifestWith(t, testCloudReleaseVersion, strings.Repeat("55", 48), &CloudReleaseTdxRegisters{
+			Rtmr1: hex.EncodeToString(world.body.rtmrs[1][:]), Rtmr2: listed.rtmr2,
+		}))
+		args.Release, args.ReleaseKeys = listing.files, listing.keys
+		verified, err := VerifyCloudEnclaveEvidence(context.Background(), args)
+		switch {
+		case listed.admitted && (err != nil || verified.Label != ComputeLabelA1 || verified.Tdx == nil || verified.Endorsed == nil):
+			t.Fatalf("%s: %+v, %v", listed.label, verified, err)
+		case !listed.admitted && (verified != nil || !errors.Is(err, errCloudReleaseUnlisted)):
+			t.Fatalf("%s: %+v, %v", listed.label, verified, err)
+		}
+	}
+	args.Release, args.ReleaseKeys = release.files, release.keys
+
 	// the quote's own refusals come first: another bootstrap in RTMR3
 	other := sha256.Sum256([]byte("another bootstrap"))
 	args.BootstrapSha256 = other[:]

@@ -39,6 +39,34 @@ func mustEmit(t testing.TB, harness *Harness, agentId Id, event *HarnessEvent) {
 	}
 }
 
+// An agent that closes right after its run, as one whose session is on another device by now, still tells a listener that is
+// behind how the run ended.
+func TestHarnessCloseStillTellsHowTheRunEnded(t *testing.T) {
+	harness := newHarnessEmitTestHarness(t, nil)
+	agentId := NewId()
+	entered, gate, got := make(chan struct{}), make(chan struct{}), make(chan HarnessEventType, 8)
+	harness.Subscribe(func(event *HarnessEvent) {
+		if event.Type == HarnessEventAgentStart {
+			close(entered)
+			<-gate
+		}
+		got <- event.Type
+	})
+	mustEmit(t, harness, agentId, NewHarnessAgentStartEvent())
+	<-entered
+	mustEmit(t, harness, agentId, harnessTestDelta(0, "Text that nobody waits for."))
+	mustEmit(t, harness, agentId, NewHarnessAgentEndEvent(nil, false))
+	mustEmit(t, harness, agentId, NewHarnessAgentSettledEvent(false, HarnessStopSessionHeld))
+	mustEmit(t, harness, agentId, NewHarnessSessionLeftEvent(NewId(), false))
+	harness.subscribers.close()
+	close(gate)
+	for _, want := range []HarnessEventType{HarnessEventAgentStart, HarnessEventAgentEnd, HarnessEventAgentSettled, HarnessEventSessionLeft} {
+		if eventType := <-got; eventType != want {
+			t.Fatalf("got %s where %s was to come", eventType, want)
+		}
+	}
+}
+
 // A subscriber that stands still while an answer of many times its queue streams gets every letter in order, then the
 // frames that follow it. Before, the text past the queue's count was dropped.
 func TestHarnessSlowSubscriberLosesNoText(t *testing.T) {

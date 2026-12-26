@@ -68,6 +68,8 @@ type HarnessRemoteReply struct {
 	Starts map[string]uint64 `json:"starts,omitempty"`
 	// of a tune
 	Tune *HarnessTuneReply `json:"tune,omitempty"`
+	// of a names
+	Names *HarnessNamesReply `json:"names,omitempty"`
 }
 
 // The ordinary root launch has no caller-selected profile, program or
@@ -723,6 +725,12 @@ func (self *harnessRemoteControlView) call(ctx context.Context, p *HarnessRemote
 			return nil, ErrHarnessRpcRefused
 		}
 		reply.Tune, err = self.link.Tune(ctx, &args)
+	case HarnessRemoteNames:
+		var args HarnessNamesCall
+		if self.session != nil || !harnessRemoteBody(p.Body, &args) {
+			return nil, ErrHarnessRpcRefused
+		}
+		reply.Names, err = self.link.Names(ctx, &args)
 	case HarnessRemoteStopAsking:
 		var args HarnessStopAskingCall
 		if self.session != nil || !harnessRemoteBody(p.Body, &args) {

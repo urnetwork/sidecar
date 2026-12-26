@@ -35,6 +35,7 @@ type MemberReplica struct {
 	hints          *GkmHints
 	upkeep         *GkmUpkeep
 	removeRecovery func()
+	removeRevoke   func()
 	follower       *SidecarConfigFollower
 	closeOnce      sync.Once
 
@@ -109,7 +110,7 @@ func (self *Sidecar) openMemberReplicaWith(ctx context.Context, browserSignIn bo
 	runCtx, cancel := context.WithCancel(ctx)
 	replica := &MemberReplica{ctx: runCtx, hostCtx: ctx, cancel: cancel, running: self, identity: *identity,
 		trustFirstUse: browserSignIn || self.Paired() || self.networkStartAsk() != 0, pageConfigWrites: pageConfigWrites,
-		hostApprovals: !browserSignIn || pageConfigWrites}
+		hostApprovals: memberReplicaHostsApprovals(browserSignIn, pageConfigWrites)}
 	if join != nil {
 		replica.presence = join.presence
 	}
@@ -134,6 +135,11 @@ func (self *Sidecar) openMemberReplicaWith(ctx context.Context, browserSignIn bo
 		replica.Close()
 	}()
 	return replica, nil
+}
+
+// Whether a replica's core hosts its network's approval gate: a native app's and a full page's, which act for their person.
+func memberReplicaHostsApprovals(browserSignIn bool, pageConfigWrites bool) bool {
+	return !browserSignIn || pageConfigWrites
 }
 
 // Closes when the replica retires so callers can stop work tied to its store.
@@ -248,6 +254,9 @@ func (self *MemberReplica) Close() {
 		if self.evs != nil {
 			self.evs.Close()
 		}
+		if self.removeRevoke != nil {
+			self.removeRevoke()
+		}
 		if self.removeRecovery != nil {
 			self.removeRecovery()
 		}
@@ -356,6 +365,8 @@ func (self *MemberReplica) open() error {
 	keys.GkmGroupClient = group
 	self.group = group
 	self.installRecovery(group)
+	// a device or person removed here loses the keys at once (identity_revoke_group.go)
+	self.removeRevoke = running.InstallGroupRevokeEffects(group)
 	group.AttachHints(self.ctx, self.hints)
 	args, err := running.EvsClientArgs(keys, self.verifiedConfig, nil)
 	if err != nil {
@@ -371,6 +382,8 @@ func (self *MemberReplica) open() error {
 	// a move while the clients took their endpoints: each takes the newest store the listener heard
 	self.keepStoreClients(moves, nil, self.evs)
 	running.BindEvsFormat2(self.evs)
+	// a new file is versioned as the repo's, the network's or the platform's rules say
+	running.BindEvsVersioningRules(self.evs)
 	self.evs.EnablePrefixRules(running.EvsPrefixRulesArgs())
 	running.BindMemberSearch(self.ctx, func() (*EvsClient, error) {
 		evs := self.Evs()

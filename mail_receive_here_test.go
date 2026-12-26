@@ -128,7 +128,7 @@ func TestMailReceivingNamesThePersonsOwnAddresses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	burner, err := config.CreateBurnerRecord(t.Context(), &MailCreateBurnerArgs{Alias: "shop", MailboxRepoId: mailboxId})
+	burner, err := config.CreateBurnerRecord(t.Context(), &MailCreateBurnerArgs{Alias: "shop", Site: "shop.example", MailboxRepoId: mailboxId})
 	if err != nil {
 		t.Fatal(err)
 	}

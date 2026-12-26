@@ -17,25 +17,24 @@
 //	                    visitors-pay mode (QD-1867): Confirm; the approval its request waits on, or the publication
 //	                    under its successor, and whether the endpoint's charges are to end at api (QD-1868)
 //	tls.charges_ended   TlsChargesEnded: Confirm; the caller ended the endpoint's charges at api under that grant
+//	tls.names, tls.name_choices, tls.name_publish, tls.name_stop, tls.name_link, tls.name_forget
+//	                    the public names a person gives from an app (tls_names_answer.go)
 //
 // tls.publish answers the publish, or the approval its request waits on: `ur approve <id>` on an approval-capable
 // device, then the same call again. A device that is no config writer answers not_config_writer for the rules and
 // still publishes. A reply holds names, routes, invites, an expiry and a file's path, and never a key, a token, a
-// grant's bytes or a certificate's bytes (I-7).
+// grant's bytes or a certificate's bytes (I-7), but for the link of a publish for whoever has it, which is made to be
+// given away: tls.publish and the names' methods answer it to the person alone, and tls.status never does.
 
 package sidecar
 
 import (
 	"context"
-	"encoding/hex"
 	"errors"
-	"fmt"
-	"strconv"
-	"strings"
 	"time"
 )
 
-// The methods.
+// The methods, beside those of tls_names_sign_in.go.
 const (
 	// ur bridge public-tls <host>:[<local ip>:]<local port>.
 	DaemonMethodTlsPublish = "tls.publish"
@@ -43,60 +42,11 @@ const (
 	DaemonMethodTlsUnpublish = "tls.unpublish"
 	// ur bridge public-tls --status.
 	DaemonMethodTlsStatus = "tls.status"
-	// The network's names with their grants and rules (BR5's state).
-	DaemonMethodTlsSignInState = "tls.sign_in_state"
 	// ur bridge public-tls --rules <host> --route ...: an endpoint's route table, the person's confirmed act.
 	DaemonMethodTlsSetRoutes = "tls.set_routes"
 	// ur bridge public-tls --rules <host> --invite ...: an endpoint's invite list, the person's confirmed act.
 	DaemonMethodTlsSetInvites = "tls.set_invites"
-	// BR5's SetSignIn: a re-file of this device's own publish, the person's confirmed act.
-	DaemonMethodTlsSetSignIn = "tls.set_sign_in"
-	// BR5's Off cutover's last step, once api ended the endpoint's charges.
-	DaemonMethodTlsChargesEnded = "tls.charges_ended"
 )
-
-// tls.set_sign_in's params: a name this device publishes and the sign-in fields its re-file asks.
-type DaemonTlsSetSignInParams struct {
-	Network string `json:"network,omitempty"`
-	// tls/<port>/<host>.
-	Name     string `json:"name"`
-	Audience string `json:"audience"`
-	// off, ask or required; empty takes off.
-	VisitorPays string `json:"visitor_pays,omitempty"`
-	OpenRoutes  bool   `json:"open_routes,omitempty"`
-}
-
-// tls.set_sign_in's reply: the approval the re-file waits on, or the publication under its successor.
-type DaemonTlsSetSignInReply struct {
-	ApprovalId *Id                     `json:"approval_id,omitempty"`
-	Publish    *DaemonTlsPublishStatus `json:"publish,omitempty"`
-	// The publication's port at the edge.
-	Port int `json:"port,omitempty"`
-	// The re-file turned visitors' paying off and the caller is to end the endpoint's charges at api for each of the
-	// publication's server names, then send tls.charges_ended.
-	ChargesToEnd bool `json:"charges_to_end,omitempty"`
-}
-
-// tls.charges_ended's params: the name, and the grant api ended its charges under, in hex.
-type DaemonTlsChargesEndedParams struct {
-	Network string `json:"network,omitempty"`
-	Name    string `json:"name"`
-	GrantId string `json:"grant_id"`
-}
-
-// The host and port of a tls/<port>/<host> name, or ErrTlsPublishInvalid.
-func daemonTlsNameParts(name string) (string, int, error) {
-	parsed, namespace, err := ParseSocketName(name)
-	if err != nil || namespace != SocketNamespaceTls || parsed != name {
-		return "", 0, fmt.Errorf("%w: a name is tls/<port>/<host>", ErrTlsPublishInvalid)
-	}
-	host := socketTlsHost(name)
-	port, err := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(name, "tls/"), "/"+host))
-	if err != nil {
-		return "", 0, fmt.Errorf("%w: a name is tls/<port>/<host>", ErrTlsPublishInvalid)
-	}
-	return host, port, nil
-}
 
 // tls.publish's params: §13.10's argument and flags.
 type DaemonTlsPublishParams struct {
@@ -125,32 +75,6 @@ type DaemonTlsPublishParams struct {
 	Invites []string `json:"invites,omitempty"`
 }
 
-// One publish as ur bridge public-tls prints it (§13.10 step 4).
-type DaemonTlsPublishStatus struct {
-	Name        string   `json:"name"`
-	Url         string   `json:"url"`
-	ServerNames []string `json:"server_names"`
-	// The grant's id in hex, empty under a standing grant.
-	GrantId string `json:"grant_id,omitempty"`
-	// When the grant ends, in milliseconds since the epoch. 0 for a standing name.
-	ExpiresMs int64  `json:"expires_ms,omitempty"`
-	Audience  string `json:"audience"`
-	AppMode   string `json:"app_mode"`
-	// The grant's open_routes and visitors-pay mode as the publish asked them (owner decisions 811, 812).
-	OpenRoutes  bool   `json:"open_routes,omitempty"`
-	VisitorPays string `json:"visitor_pays,omitempty"`
-	// The endpoint's route table as this device compiled it, "/" required where the table sets none, and how many
-	// invites its list holds: tls.status's, where the audience signs visitors in.
-	Routes      []TlsSignInRoute `json:"routes,omitempty"`
-	InviteCount int              `json:"invite_count,omitempty"`
-	// "passthrough: key on this device".
-	Passthrough string `json:"passthrough"`
-	// A raw link's client key and certificate: the file's path, never its bytes.
-	ClientCertificateFile string `json:"client_certificate_file,omitempty"`
-	// The target answered the probe.
-	Serving bool `json:"serving"`
-}
-
 // tls.publish's reply: the publish, or the approval it waits on, and what became of the routes and invites it named.
 type DaemonTlsPublishReply struct {
 	Publish *DaemonTlsPublishStatus `json:"publish,omitempty"`
@@ -162,11 +86,9 @@ type DaemonTlsPublishReply struct {
 	Rules string `json:"rules,omitempty"`
 	// As TlsSignInRulesResult's.
 	RoleRefused bool `json:"role_refused,omitempty"`
-}
-
-// tls.sign_in_state's params.
-type DaemonTlsSignInStateParams struct {
-	Network string `json:"network,omitempty"`
+	// Under audience link on http, the link that opens the name: a secret, answered to the person who publishes it, here
+	// and in tls.names, and never in Publish, which tls.status answers to any program of the person's.
+	Link string `json:"link,omitempty"`
 }
 
 // tls.set_routes's params: an endpoint and its whole route table.
@@ -224,27 +146,6 @@ type DaemonTlsCertificateStatus struct {
 	Presented bool `json:"presented"`
 }
 
-// A publish as the daemon answers it.
-func newDaemonTlsPublishStatus(result *TlsPublishResult) *DaemonTlsPublishStatus {
-	status := &DaemonTlsPublishStatus{
-		Name:                  result.Name,
-		Url:                   result.Url,
-		ServerNames:           result.ServerNames,
-		GrantId:               hex.EncodeToString(result.GrantId),
-		Audience:              result.Audience,
-		AppMode:               result.AppMode,
-		OpenRoutes:            result.OpenRoutes,
-		VisitorPays:           result.VisitorPays,
-		Passthrough:           result.Passthrough,
-		ClientCertificateFile: result.ClientCertificateFile,
-		Serving:               result.Serving,
-	}
-	if !result.Expires.IsZero() {
-		status.ExpiresMs = result.Expires.UnixMilli()
-	}
-	return status
-}
-
 // A publish as tls.status answers it: with the endpoint's routes and invite count from local, the tls block this device
 // compiled, where its audience signs visitors in on http, so routes mean something.
 func newDaemonTlsPublishStatusWithRules(result *TlsPublishResult, local *AclLocalPolicy) *DaemonTlsPublishStatus {
@@ -274,7 +175,7 @@ func daemonTlsOrigin(call *DaemonCall) SidecarActOrigin {
 
 // The daemon's tls methods, which the daemon's composition registers with RegisterMethod.
 func DaemonTlsMethods() []*DaemonMethod {
-	return daemonTlsMethods(daemonTlsSignInBackend)
+	return append(daemonTlsMethods(daemonTlsSignInBackend), daemonTlsNamesMethods()...)
 }
 
 // The tls methods, the sign-in rules read and written through signIn's backend for the call: the call's Sidecar's,
@@ -320,6 +221,9 @@ func daemonTlsMethods(signIn func(call *DaemonCall) tlsSignInBackend) []*DaemonM
 				reply := &DaemonTlsPublishReply{ApprovalId: result.ApprovalId, Rules: result.Rules, RoleRefused: result.RoleRefused}
 				if result.Publish != nil {
 					reply.Publish = newDaemonTlsPublishStatus(result.Publish)
+					if publisher, err := call.Sidecar.tlsPublisher(); err == nil {
+						reply.Link = publisher.linkOf(result.Publish.Name)
+					}
 				}
 				return reply, nil
 			},
@@ -415,24 +319,7 @@ func daemonTlsMethods(signIn func(call *DaemonCall) tlsSignInBackend) []*DaemonM
 				if err := decodeDaemonSocketParams(call, params); err != nil {
 					return nil, err
 				}
-				host, port, err := daemonTlsNameParts(params.Name)
-				if err != nil {
-					return nil, err
-				}
-				result, err := call.Sidecar.RefileTls(ctx, &TlsRefileSettings{
-					Host: host, Port: port, Audience: params.Audience, VisitorPays: params.VisitorPays, OpenRoutes: params.OpenRoutes,
-				})
-				pending := &ApprovalPendingError{}
-				if errors.As(err, &pending) {
-					approvalId := pending.ApprovalId
-					return &DaemonTlsSetSignInReply{ApprovalId: &approvalId}, nil
-				}
-				if err != nil {
-					return nil, err
-				}
-				return &DaemonTlsSetSignInReply{
-					Publish: newDaemonTlsPublishStatus(result.Publish), Port: result.Port, ChargesToEnd: result.ChargesToEnd,
-				}, nil
+				return call.Sidecar.setTlsSignIn(ctx, params, false)
 			},
 		},
 		{
@@ -444,15 +331,7 @@ func daemonTlsMethods(signIn func(call *DaemonCall) tlsSignInBackend) []*DaemonM
 				if err := decodeDaemonSocketParams(call, params); err != nil {
 					return nil, err
 				}
-				host, port, err := daemonTlsNameParts(params.Name)
-				if err != nil {
-					return nil, err
-				}
-				grantId, err := hex.DecodeString(params.GrantId)
-				if err != nil || len(grantId) == 0 {
-					return nil, fmt.Errorf("%w: a grant id in hex", ErrTlsPublishInvalid)
-				}
-				if err := call.Sidecar.TlsChargesEnded(host, port, grantId); err != nil {
+				if err := call.Sidecar.endTlsCharges(params); err != nil {
 					return nil, err
 				}
 				return struct{}{}, nil

@@ -768,6 +768,32 @@ func TestResponsesGoldenTranscripts(t *testing.T) {
 	}
 }
 
+// The router reads a gateway call's marks from the gateway that bound it, as they stand when it asks: a mark that a run took
+// after the call was bound counts, and marks that do not read are an error.
+func TestResponsesCallCarriesItsGatewaysMarks(t *testing.T) {
+	world := newTestGatewayFrontWorld(t, nil)
+	world.router.script(&testGatewayTurn{text: []string{"Done."}, usage: &InferUsage{InputTokens: 10, OutputTokens: 5}})
+	if answer := world.serve(gatewayResponsesFront{}, testGatewayCodexBody(false), nil); answer.Code != http.StatusOK {
+		t.Fatalf("%d %s", answer.Code, answer.Body.String())
+	}
+	calls := world.router.inferred()
+	if len(calls) != 1 || calls[0].Binding == nil {
+		t.Fatalf("the calls: %+v", calls)
+	}
+	source := &sidecarInferMarks{}
+	if marks, err := source.BindingMarks(context.Background(), calls[0].Binding); err != nil || len(marks) != 0 {
+		t.Errorf("before the mark: %v %v", marks, err)
+	}
+	world.server.SetRunBinder(&testGatewayBinder{runId: world.binder.runId, union: &GatewayRunUnion{Marks: []string{inferMarkLimitedUse}}})
+	if marks, err := source.BindingMarks(context.Background(), calls[0].Binding); err != nil || !slices.Equal(marks, []string{inferMarkLimitedUse}) {
+		t.Errorf("after the mark: %v %v", marks, err)
+	}
+	world.server.SetRunBinder(nil)
+	if _, err := source.BindingMarks(context.Background(), calls[0].Binding); !errors.Is(err, ErrGatewayNoBinder) {
+		t.Errorf("with nobody to read them: %v", err)
+	}
+}
+
 // A whole answer: one JSON body, the response with every item and its usage, each item recorded before it.
 func TestResponsesNotStreaming(t *testing.T) {
 	world := newTestGatewayFrontWorld(t, nil)

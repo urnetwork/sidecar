@@ -288,9 +288,14 @@ func RecordStreamRefName(sidecarId Id) []byte {
 	return EvsOwnedRefName(sidecarId, recordStreamRefNameRest)
 }
 
-// This sidecar.
-func (self *RecordEvsStreams) sidecarId() Id {
-	return self.client.args.Identity().SidecarId
+// This sidecar. ErrSidecarNoIdentity once its keychain holds none, as after a lock, a sign-out or the app's end, which a
+// push still under way can meet: what it carries stays journaled.
+func (self *RecordEvsStreams) sidecarId() (Id, error) {
+	identity := self.client.args.Identity()
+	if identity == nil {
+		return Id{}, ErrSidecarNoIdentity
+	}
+	return identity.SidecarId, nil
 }
 
 // evs's refusal as the seam's, any other error as it is. Recorded is evs's own word on a retry, and a code a record
@@ -301,7 +306,9 @@ func recordEvsRefusal(err error) error {
 		return err
 	}
 	if evsError, ok := EvsErrorOf(err); ok && evsError.Code != protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED {
-		return &RecordStreamRefusal{Code: evsError.Code, Recorded: evsError.Recorded || EvsRefusalRecordable(evsError.Code)}
+		return &RecordStreamRefusal{
+			Code: evsError.Code, Recorded: evsError.Recorded || EvsRefusalRecordable(evsError.Code), holderFull: evsError.holderFull(),
+		}
 	}
 	return err
 }
@@ -610,10 +617,14 @@ func (self *RecordEvsStreams) post(ctx context.Context, repoId Id, route string,
 
 // Commits push to this sidecar's own stream of repoId: see the file header's stream, rows, journal and pin rows.
 func (self *RecordEvsStreams) Append(ctx context.Context, repoId Id, push *RecordStreamPush) (*RecordStreamCommit, error) {
-	if push == nil || len(push.Entries) == 0 || push.AuthPin == nil {
+	if push == nil || push.AuthPin == nil || !push.Carries() {
 		return nil, fmt.Errorf("%w: a stream push of no entry or pin", ErrRecordDraftInvalid)
 	}
-	if push.WriterSidecarId != self.sidecarId() {
+	sidecarId, err := self.sidecarId()
+	if err != nil {
+		return nil, err
+	}
+	if push.WriterSidecarId != sidecarId {
 		// another's owned ref, as evs answers it (§11.8's refs table)
 		return nil, &RecordStreamRefusal{Code: protocol.EvsRefusalCode_EVS_REFUSAL_REF_MODE}
 	}
@@ -623,8 +634,10 @@ func (self *RecordEvsStreams) Append(ctx context.Context, repoId Id, push *Recor
 // Commits push to refName, an owned ref of this sidecar's, under its push id. mergeId, nil for a record stream, tells a
 // merge stream's push from another of the same content.
 func (self *RecordEvsStreams) appendTo(ctx context.Context, repoId Id, refName []byte, mergeId *Id, push *RecordStreamPush) (*RecordStreamCommit, error) {
-	if err := checkRecordSlotRows(push.SlotRows); err != nil {
-		return nil, err
+	if 0 < len(push.Entries) {
+		if err := checkRecordSlotRows(push.SlotRows); err != nil {
+			return nil, err
+		}
 	}
 	for _, entry := range push.Entries {
 		if entry == nil || entry.Entry == nil {
@@ -671,14 +684,12 @@ func (self *RecordEvsStreams) appendTo(ctx context.Context, repoId Id, refName [
 			}
 			files = append(files, &EvsStreamFile{Path: body.Path, Content: NewBlobReader(body.Body), Size: body.Body.Size()})
 		}
-		built, err := repo.BuildStreamPush(ctx, &EvsStreamPushArgs{
-			RefName:  refName,
-			PushId:   push.PushId,
-			SlotId:   push.SlotId,
-			SlotKeys: func(fek *EvsFekKey) ([]*protocol.EvsSlotKey, error) { return wrapRecordSlotRows(fek, push.SlotRows) },
-			Files:    files,
-			AuthPin:  push.AuthPin,
-		})
+		args := &EvsStreamPushArgs{RefName: refName, PushId: push.PushId, Files: files, AuthPin: push.AuthPin}
+		if 0 < len(push.Entries) {
+			args.SlotId = push.SlotId
+			args.SlotKeys = func(fek *EvsFekKey) ([]*protocol.EvsSlotKey, error) { return wrapRecordSlotRows(fek, push.SlotRows) }
+		}
+		built, err := repo.BuildStreamPush(ctx, args)
 		if err != nil {
 			return nil, recordEvsRefusal(err)
 		}
@@ -1687,7 +1698,11 @@ func (self *RecordEvsStreams) Deposit(ctx context.Context, repoId Id, deposit *R
 	if deposit == nil || deposit.AuthPin == nil || deposit.DepositId == (Id{}) || deposit.Batch == nil {
 		return nil, fmt.Errorf("%w: a deposit of no id, pin or batch", ErrRecordDraftInvalid)
 	}
-	if deposit.DepositorSidecarId != self.sidecarId() {
+	sidecarId, err := self.sidecarId()
+	if err != nil {
+		return nil, err
+	}
+	if deposit.DepositorSidecarId != sidecarId {
 		// another's deposit ref, as evs answers it (§11.8's refs table)
 		return nil, &RecordStreamRefusal{Code: protocol.EvsRefusalCode_EVS_REFUSAL_REF_MODE}
 	}

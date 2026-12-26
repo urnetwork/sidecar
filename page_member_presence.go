@@ -3,8 +3,9 @@
 // The protected page's browser presence (page-member-presence; CO-48, §16.6's host table and its browser profile,
 // §18.8's split): the page Worker approves its own requests on the PRESENCE channel, with a presence key of the
 // browser's authenticator registered to this device, and another Sidecar's on DEVICE. The Worker runs no WebAuthn
-// itself. Each ceremony an operation needs goes to the protected top-level https://ur.io page as a typed prompt, which
-// the page runs on the person's fresh click (mmm's browser-presence.js) and answers with the browser's bounded fields:
+// itself. Each ceremony an operation needs goes to the key origin's own document, https://sidecar.ur.io in ur.io's page or
+// in a window of its own, as a typed prompt, which that document runs on the person's fresh click beside what is approved,
+// and answers with the browser's bounded fields. ur.io's own page answers none (owner decision 1441):
 //
 //	session   one operation that takes presence runs as a session, at most one per channel: enrolling this browser's
 //	          key (RegisterPresenceKey), deciding this sidecar's own request, or an admission whose act a live key of
@@ -20,7 +21,7 @@
 //	          are read again (page_approval_channel.go)
 //
 // Where the leg has no browser presence (the sidecar_http leg, or a page that turned none on), the page's own
-// requests show unavailable and decide nothing. Safe for concurrent use.
+// requests show unavailable and take the person's no alone. Safe for concurrent use.
 
 package sidecar
 
@@ -118,6 +119,8 @@ type PagePresenceCeremony struct {
 	Challenge    []byte `json:"challenge"`
 	UserId       []byte `json:"user_id,omitempty"`
 	CredentialId []byte `json:"credential_id,omitempty"`
+	// What a decide signs, for the sheet that asks to say it: empty where nothing is signed (page_member_unlock.go).
+	Signs []PresenceActSign `json:"signs,omitempty"`
 }
 
 // The browser's answer to a ceremony, the bounded fields browser-presence.js copies: a create's credential id, public

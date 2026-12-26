@@ -92,14 +92,19 @@ func TestEnclaveProviderDaemonMethod(t *testing.T) {
 		}
 		return string(encoded), true
 	}
-	if answer, ok := ask(DaemonModeControl, `{"network":"net"}`); !ok || answer != `{"none":true}` {
+	// a template runs in the person's own agents' enclave (DESIGN-COMPUTE.md Q-TMPL-2), which needs no provider of imports
+	if answer, ok := ask(DaemonModeControl, `{"network":"net"}`); !ok || answer != `{"none":true,"templates":true}` {
 		t.Fatal("no provider", answer)
+	}
+	settings.Enclave.Client.Rooms = false
+	if answer, ok := ask(DaemonModeControl, `{"network":"net"}`); !ok || answer != `{"none":true}` {
+		t.Fatal("no provider, and no enclaves of its own", answer)
 	}
 	settings.Enclave.Client.Provision = func(*Sidecar) (EnclaveProvisionSource, *EnclaveLifecycle, error) {
 		t.Fatal("asking opened the provider")
 		return nil, nil, nil
 	}
-	if answer, ok := ask(DaemonModeControl, `{"network":"net"}`); !ok || answer != `{"none":false}` {
+	if answer, ok := ask(DaemonModeControl, `{"network":"net"}`); !ok || answer != `{"none":false,"templates":true}` {
 		t.Fatal("a provider", answer)
 	}
 	for _, refused := range [][2]string{{DaemonModeMcp, `{"network":"net"}`}, {DaemonModeHook, `{"network":"net"}`}, {DaemonModeControl, `{"network":"other"}`}, {DaemonModeControl, `{"network":"net","more":1}`}} {

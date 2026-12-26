@@ -105,7 +105,7 @@ func runUrStorageImport(ctx context.Context, cli *urCli, network string, dir str
 	if err != nil {
 		return err
 	}
-	confirmed, err := confirmOnTty(cli, fmt.Sprintf("Check the export in %s and restore it through the migration wizard? The export itself is never changed or deleted.", absolute))
+	confirmed, err := confirmOnTty(cli, fmt.Sprintf("Check the export in %s and restore it through the migration wizard? What was erased since it was made comes back with it. The export itself is never changed or deleted.", absolute))
 	if err != nil {
 		return err
 	}

@@ -584,15 +584,31 @@ func (self *MailIngestor) Wake() {
 }
 
 // Ingests until ctx ends: a pass at the start, at each change of the repo's refs and every ResyncInterval, a failed
-// pass tried again after RetryInterval. Its owner calls it once and tears the ingestor down when it returns.
+// pass tried again after RetryInterval. A repo that can't be watched yet, as a new mailbox before this device holds its
+// key, is asked again at each pass, which come at RetryInterval until the watch stands. Its owner calls it once and
+// tears the ingestor down when it returns.
 func (self *MailIngestor) Run(ctx context.Context) {
-	stop, err := self.repo.Watch(ctx, self.Wake)
-	if err != nil {
-		self.log.Warningf("[mail]ingest %s: no watch, ingesting on the timer alone: %v", self.repoId, err)
-	} else {
-		defer stop()
-	}
+	var stop func()
+	defer func() {
+		if stop != nil {
+			stop()
+		}
+	}()
+	told := false
 	mailRunPasses(ctx, self.clock, self.settings.MinPassInterval, self.wake, func() time.Duration {
+		if stop == nil {
+			// before the pass reads, so a change that it misses brings the next one
+			watch, err := self.repo.Watch(ctx, self.Wake)
+			switch {
+			case err == nil:
+				stop = watch
+			case ctx.Err() != nil:
+				return 0
+			case !told:
+				told = true
+				self.log.Warningf("[mail]ingest %s: no watch yet, ingesting on the timer until one stands: %v", self.repoId, err)
+			}
+		}
 		pass, err := self.Ingest(ctx)
 		if ctx.Err() != nil {
 			return 0
@@ -600,9 +616,9 @@ func (self *MailIngestor) Run(ctx context.Context) {
 		if err != nil && !errors.Is(err, ErrMailNotIngester) {
 			self.log.Warningf("[mail]ingest %s: %v", self.repoId, err)
 		}
-		if err != nil || 0 < pass.Pending || pass.Waiting {
-			// a failed pass, a deposit whose pin this device's state has yet to reach, or a read-only repo, none of
-			// which a hint announces the end of
+		if stop == nil || err != nil || 0 < pass.Pending || pass.Waiting {
+			// no watch, a failed pass, a deposit whose pin this device's state has yet to reach, or a read-only repo:
+			// no hint announces the end of any of them
 			return self.settings.retryWait()
 		}
 		return self.settings.ResyncInterval
@@ -875,6 +891,20 @@ type mailPreparedDeposit struct {
 	merged bool
 }
 
+// What the deposit's signer is to the repo at the deposit's pin. One that a merge brought in is classed at the installed
+// state, since no state of this log judges its pin. Where that state gives its signer no right it stands, as one pinned
+// before what this device retains does, rather than being refused for a right that its signer had in the log it left.
+func (self *MailIngestor) depositorClass(depositorId Id, deposit *EvsDeposit) MailDepositorClass {
+	if !deposit.movedUnjudged {
+		return self.authority.DepositorClass(self.repoId, depositorId, deposit.AuthPin)
+	}
+	class := self.authority.DepositorClass(self.repoId, depositorId, nil)
+	if class == MailDepositorNone {
+		return MailDepositorUnjudged
+	}
+	return class
+}
+
 // Whether the deposit's signer reads and writes the repo at its pin, from whom alone a merged row is taken
 // (MailMergeAuthority): an authority that does not answer takes none, the closed direction.
 func (self *MailIngestor) mergeWriter(depositorId Id, pin *bridge.AuthPin) bool {
@@ -898,7 +928,7 @@ func (self *MailIngestor) prepareDeposit(ctx context.Context, depositorId Id, de
 		pass.Refused += 1
 		return nil, mailDepositSettled, nil
 	}
-	switch self.authority.DepositorClass(self.repoId, depositorId, deposit.AuthPin) {
+	switch self.depositorClass(depositorId, deposit) {
 	case MailDepositorMail:
 	case MailDepositorNone:
 		alarm.raise(MailIngestAlarmDepositor, depositorId, messageId)
@@ -931,7 +961,11 @@ func (self *MailIngestor) prepareDeposit(ctx context.Context, depositorId Id, de
 	// the message where the deposit holds it, each pass over it a reader of its own
 	message := BlobSection(body, 0, messageByteCount)
 	if sealed.GetMerged() != nil {
-		if self.mergeWriter(depositorId, deposit.AuthPin) {
+		pin := deposit.AuthPin
+		if deposit.movedUnjudged {
+			pin = nil
+		}
+		if self.mergeWriter(depositorId, pin) {
 			// a merged row names its own message, whatever recipients the trailer lists
 			return self.prepareMerged(depositorId, deposit, sealed.GetMerged(), message, pass, alarm)
 		}

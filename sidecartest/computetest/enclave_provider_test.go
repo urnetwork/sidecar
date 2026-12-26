@@ -99,10 +99,7 @@ func newTestEnclaveWorld(t *testing.T, args *FakeEnclaveProviderArgs) *testEncla
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Only the synthetic reader has upgraded to the fake's SNP floors.
-	reader := sidecar.DefaultComputePolicyBuildSettings()
-	reader.SellerPolicySignable = true
-	if _, err := sidecar.NewComputePolicyBuilder(&sidecar.ComputePolicyBuilderArgs{Clock: clock, Settings: reader}).CheckSignable(document); err != nil {
+	if _, err := sidecar.NewComputePolicyBuilder(&sidecar.ComputePolicyBuilderArgs{Clock: clock}).CheckSignable(document); err != nil {
 		t.Fatalf("a policy listing the provider: %v", err)
 	}
 	return world

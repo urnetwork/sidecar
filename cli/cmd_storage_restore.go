@@ -308,7 +308,7 @@ func (self *urStorageRestore) restore(ctx context.Context, dir string) error {
 	if export == nil {
 		return urStorageRestoreError(sidecar.DaemonStorageRestoreUnchecked)
 	}
-	self.cli.printf("This export was made on %s. Everything newer will be gone.\n", urStorageRestoreTime(export.TimeMs))
+	self.cli.printf("This export was made on %s. Everything newer will be gone. What was erased since then comes back.\n", urStorageRestoreTime(export.TimeMs))
 	self.cli.printf("It holds %s.\n", urStorageSizeText(export.ByteCount))
 	self.cli.printf("Devices in this export:\n")
 	for _, device := range export.Devices {
@@ -398,8 +398,8 @@ func (self *urStorageRestore) tellWaiting(status *sidecar.DaemonStorageRestoreSt
 }
 
 func (self *urStorageRestore) tellNewCode() {
-	self.cli.printf("Your storage is back, and one step is left. This export holds an open request to let in a device by your 12 words.\n")
-	self.cli.printf("Get new words, which close it: ur keychain recovery-rotate. Until then no other device can use this storage.\n")
+	self.cli.printf("Your storage is back, and one step is left. This export held an open request to let in another device by your 12 words, so somebody else may know them.\n")
+	self.cli.printf("Get new words: ur keychain recovery-rotate. Until then no other device can use this storage.\n")
 }
 
 func (self *urStorageRestore) tellDates(admitsAtMs int64, lapsesAtMs int64) {

@@ -61,9 +61,10 @@ const (
 
 // What became of a raise above the default (§16.3).
 const (
-	GatewayRaiseDone     = ComputeBudgetRaiseDone
-	GatewayRaisePending  = ComputeBudgetRaisePending
-	GatewayRaiseNotFiled = "not_filed"
+	GatewayRaiseDone      = ComputeBudgetRaiseDone
+	GatewayRaisePending   = ComputeBudgetRaisePending
+	GatewayRaiseUncertain = ComputeBudgetRaiseUncertain
+	GatewayRaiseNotFiled  = "not_filed"
 )
 
 var (
@@ -910,10 +911,7 @@ func (self *GatewayServer) MakeGrant(ctx context.Context, hello *DaemonHello, pa
 	day, month := params.DayNanoUsd, params.MonthNanoUsd
 	asks := []*raiseAsk{}
 	if day != nil || month != nil {
-		if self.budgetDefaults == nil {
-			return nil, fmt.Errorf("%w: a grant's budget never passes its agent's default, which is not readable yet (CACL's view, §16.4): make the grant with the agent's default", ErrGatewayGrantInvalid)
-		}
-		caps, err := self.budgetDefaults(ctx, network, agentId)
+		caps, err := self.agentBudgetCaps(ctx, network, agentId)
 		if err != nil {
 			return nil, err
 		}
@@ -961,6 +959,9 @@ func (self *GatewayServer) MakeGrant(ctx context.Context, hello *DaemonHello, pa
 			outcome.Outcome, outcome.ApprovalId = GatewayRaisePending, result.ApprovalId
 		case result.Outcome == ComputeBudgetRaiseDone:
 			outcome.Outcome = GatewayRaiseDone
+		case result.Outcome == ComputeBudgetRaiseUncertain:
+			outcome.Outcome, outcome.Reason = GatewayRaiseUncertain, "it isn't known yet whether the limit was raised"
+			continue
 		default:
 			outcome.Outcome, outcome.Reason = GatewayRaiseNotFiled, fmt.Sprintf("the raise answered %q", result.Outcome)
 			continue

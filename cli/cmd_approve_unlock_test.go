@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // A daemon that has target's requests and answers approvals.unlock with reply, and what it was asked to approve.
@@ -66,6 +67,34 @@ func TestUrApproveByThisComputersUnlock(t *testing.T) {
 	if code := cli.main(t.Context(), []string{"ur", "approve", item.ApprovalId.String(), "--deny"}); code != urExitOk || len(*asked) != 1 ||
 		!slices.Equal(target.requestDecisions, []string{item.ApprovalId.String() + " deny "}) || strings.Contains(tty.written.String(), "7F3KQM") {
 		t.Errorf("a denial: exit %d, %d asked, decided %v, the terminal %q", code, len(*asked), target.requestDecisions, tty.written.String())
+	}
+}
+
+// A no to this sidecar's own request, where the person holds a presence key here: ur asks the plain yes and never speaks
+// of the key, which only an approval takes.
+func TestUrDeniesItsOwnRequestWithNoKey(t *testing.T) {
+	item := testUrDnsRequestItem(t, "")
+	item.Channel = protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE
+	target := &testUrRequestsTarget{requests: []*sidecar.SidecarRequestItem{item}}
+	daemon, asked := startTestUrApproveUnlockDaemon(t, target, &sidecar.DaemonApprovalsUnlockReply{Approved: true})
+	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+	for _, c := range []struct {
+		arguments []string
+		decision  string
+		key       bool
+	}{{[]string{"--deny"}, "deny", false}, {nil, "approve", true}} {
+		tty := &testTty{lines: []string{"y"}}
+		cli.openTty = func() (urTty, error) { return tty, nil }
+		target.requestDecisions = nil
+		if code := cli.main(t.Context(), append([]string{"ur", "approve", item.ApprovalId.String()}, c.arguments...)); code != urExitOk {
+			t.Fatalf("%s: exit %d: %q %q", c.decision, code, stdout.String(), stderr.String())
+		}
+		if len(target.requestDecisions) != 1 || !strings.HasPrefix(target.requestDecisions[0], item.ApprovalId.String()+" "+c.decision) || len(*asked) != 0 {
+			t.Errorf("%s: decided %v, %d unlocks asked", c.decision, target.requestDecisions, len(*asked))
+		}
+		if printed := tty.written.String(); !strings.Contains(printed, c.decision+" it?") || strings.Contains(printed, "presence key") != c.key {
+			t.Errorf("%s: the terminal showed:\n%s", c.decision, printed)
+		}
 	}
 }
 

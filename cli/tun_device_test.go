@@ -1133,7 +1133,7 @@ func TestTunCarriesOneNetworkAtATime(t *testing.T) {
 }
 
 // ur tun ip shows the block and the address, refuses auto before its check, refuses an address §17.4 does not allow,
-// and claims a good one only through the filer, refusing while it has not landed.
+// and claims a good one only through the network's filer, refusing where there is none.
 func TestTunIpShowsAndClaims(t *testing.T) {
 	system := newTestTunSystem()
 	networkId := sidecar.NewId()
@@ -1154,24 +1154,34 @@ func TestTunIpShowsAndClaims(t *testing.T) {
 	if _, err := urTunIp(ctx, bridges, networkId, nil, "100.70.1.9"); !errors.Is(err, errUrTunIpUnfiled) {
 		t.Fatalf("no filer: %v", err)
 	}
-	claims := []netip.Addr{}
-	previous := urBridgeClaimAddress
-	t.Cleanup(func() { urBridgeClaimAddress = previous })
-	urBridgeClaimAddress = func(ctx context.Context, running *sidecar.Sidecar, claimNetworkId sidecar.Id, address netip.Addr) error {
-		if claimNetworkId != networkId {
-			return errors.New("another network's claim")
-		}
-		claims = append(claims, address)
-		return nil
+	network, err := bridges.bridgeNetwork(networkId, nil)
+	if err != nil {
+		t.Fatal(err)
 	}
+	filer := &testTunClaimFiler{}
+	network.config = &urBridgeConfig{Filer: filer}
 	claimed, err := urTunIp(ctx, bridges, networkId, nil, "100.70.1.9")
-	if err != nil || claimed.Claimed != "100.70.1.9" || !slices.Equal(claims, []netip.Addr{netip.MustParseAddr("100.70.1.9")}) {
+	if err != nil || claimed.Claimed != "100.70.1.9" || !slices.Equal(filer.claims, []netip.Addr{netip.MustParseAddr("100.70.1.9")}) {
 		t.Fatalf("a claim: %+v %v", claimed, err)
 	}
 	// still checked against the block before the filer sees it
-	if _, err := urTunIp(ctx, bridges, networkId, nil, "100.70.0.9"); err == nil || len(claims) != 1 {
+	if _, err := urTunIp(ctx, bridges, networkId, nil, "100.70.0.9"); err == nil || len(filer.claims) != 1 {
 		t.Fatal("a services address reached the filer")
 	}
+}
+
+// A filer that takes a person's confirmed claims and nothing else.
+type testTunClaimFiler struct {
+	urBridgeFiler
+	claims []netip.Addr
+}
+
+func (self *testTunClaimFiler) ClaimAddress(ctx context.Context, origin *sidecar.BridgeFileOrigin, address netip.Addr) (*sidecar.BridgeFiling, error) {
+	if origin.Act != sidecar.SidecarActConfirmed {
+		return nil, errors.New("a claim that no person confirmed")
+	}
+	self.claims = append(self.claims, address)
+	return &sidecar.BridgeFiling{Address: address, AddressFiled: true}, nil
 }
 
 // The commands against a daemon whose tun methods a test stands in for: ur tun prints the device, the block, the

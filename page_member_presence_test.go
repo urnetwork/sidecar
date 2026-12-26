@@ -1,9 +1,9 @@
-//go:build !sidecar_http && !ios_extension && !js
+//go:build !sidecar_http && !ios_extension
 
 // page-member-presence's first path (CO-48, §16.6's host table and browser profile): the page Worker enrolls the
-// browser's key through ceremonies the protected top-level https://ur.io page answers, then shows its own request on
+// browser's key through ceremonies that the key origin's own document answers, then shows its own request on
 // the presence channel and files the decision signed by its identity and countersigned by that key, the event the
-// person selected alone; another sidecar's request stays on device with no ceremony. Refused: an answer from a frame
+// person selected alone; another sidecar's request stays on device with no ceremony. Refused: an answer from ur.io's page
 // or of another challenge, a proof from another origin (the staged credential is removed again), a second answer, an
 // unknown or cancelled session, a second session while one runs, and an entry that changed while the prompt waited.
 // testPageBrowser answers each ceremony as browser-presence.js copies a browser's, with fixture keys.
@@ -13,205 +13,19 @@ package sidecar
 import (
 	"bytes"
 	"context"
-	"crypto/ecdsa"
 	"crypto/elliptic"
-	"crypto/rand"
 	"crypto/sha256"
-	"crypto/x509"
-	"encoding/base64"
-	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"google.golang.org/protobuf/proto"
-
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
-
-// The protected page's origin is §16.6's (record_presence_test.go's testPresenceOrigin); its relying party id, and
-// the origins of other pages under it, which a browser would report for a frame or a same-site page.
-func testPresenceRpId() string {
-	return strings.TrimPrefix(testPresenceOrigin, "https://")
-}
-
-func testPresenceSubdomainOrigin(name string) string {
-	return "https://" + name + "." + testPresenceRpId()
-}
-
-// A browser's authenticator as the protected page reaches it: credentials by id, client data from the document of
-// origin (another origin for gets where getOrigin is set), and crossOrigin and topOrigin as a frame's would carry.
-type testPageBrowser struct {
-	t         *testing.T
-	origin    string
-	getOrigin string
-	// the curve a create's key is on, P-256 unless set
-	curve       elliptic.Curve
-	crossOrigin bool
-	topOrigin   string
-	// what each answer's challenge is replaced with, nil to keep it
-	challenge   []byte
-	credentials map[string]*ecdsa.PrivateKey
-	operations  []string
-}
-
-func newTestPageBrowser(t *testing.T) *testPageBrowser {
-	return &testPageBrowser{t: t, origin: testPresenceOrigin, credentials: map[string]*ecdsa.PrivateKey{}}
-}
-
-func (self *testPageBrowser) clientData(kind string, origin string, challenge []byte) []byte {
-	if self.challenge != nil {
-		challenge = self.challenge
-	}
-	data := fmt.Appendf(nil, `{"type":%q,"challenge":%q,"origin":%q,"crossOrigin":%t`,
-		kind, base64.RawURLEncoding.EncodeToString(challenge), origin, self.crossOrigin)
-	if self.topOrigin != "" {
-		data = fmt.Appendf(data, `,"topOrigin":%q`, self.topOrigin)
-	}
-	return append(data, '}')
-}
-
-// The browser's answer to ceremony, as the page passes it on.
-func (self *testPageBrowser) answer(ceremony *PagePresenceCeremony) PagePresenceAnswer {
-	self.t.Helper()
-	self.operations = append(self.operations, ceremony.Operation)
-	if ceremony.Operation == PagePresenceCreate {
-		curve := self.curve
-		if curve == nil {
-			curve = elliptic.P256()
-		}
-		key, err := ecdsa.GenerateKey(curve, rand.Reader)
-		if err != nil {
-			self.t.Fatal(err)
-		}
-		credentialId := make([]byte, 32)
-		if _, err := rand.Read(credentialId); err != nil {
-			self.t.Fatal(err)
-		}
-		spki, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
-		if err != nil {
-			self.t.Fatal(err)
-		}
-		self.credentials[hex.EncodeToString(credentialId)] = key
-		return PagePresenceAnswer{CredentialId: credentialId, PublicKeySpki: spki,
-			ClientDataJson: self.clientData("webauthn.create", self.origin, ceremony.Challenge)}
-	}
-	key := self.credentials[hex.EncodeToString(ceremony.CredentialId)]
-	if key == nil {
-		self.t.Fatalf("the ceremony asks a credential this browser does not hold")
-	}
-	origin := self.origin
-	if self.getOrigin != "" {
-		origin = self.getOrigin
-	}
-	rpIdHash := sha256.Sum256([]byte(testPresenceRpId()))
-	// UP and UV, and a synced credential's counter, 0
-	authenticatorData := binary.BigEndian.AppendUint32(append(rpIdHash[:], 0x01|0x04), 0)
-	clientData := self.clientData("webauthn.get", origin, ceremony.Challenge)
-	clientDataHash := sha256.Sum256(clientData)
-	digest := sha256.Sum256(append(bytes.Clone(authenticatorData), clientDataHash[:]...))
-	signature, err := ecdsa.SignASN1(rand.Reader, key, digest[:])
-	if err != nil {
-		self.t.Fatal(err)
-	}
-	return PagePresenceAnswer{CredentialId: bytes.Clone(ceremony.CredentialId), ClientDataJson: clientData,
-		AuthenticatorData: authenticatorData, Signature: signature}
-}
-
-// Answers each ceremony of step until the session ends, as the page does on the person's clicks.
-func (self *testPageBrowser) complete(channel *PageApprovalChannel, step *PagePresenceStep) (*PagePresenceStep, error) {
-	self.t.Helper()
-	var err error
-	for step != nil && step.Ceremony != nil {
-		step, err = channel.AnswerPresence(self.t.Context(), step.SessionId, self.answer(step.Ceremony))
-	}
-	return step, err
-}
-
-// The key origin's sealed store of a network.
-func newTestPagePresenceStore(t *testing.T) SidecarStore {
-	t.Helper()
-	instance := newInstanceOn(t, NewSidecarMemoryBackend(), newFakeKeyStore())
-	if err := instance.Unlock(testPass); err != nil {
-		t.Fatal(err)
-	}
-	networkId := NewId()
-	if _, err := instance.createKeychain(networkId); err != nil {
-		t.Fatal(err)
-	}
-	return instance.Store(&networkId)
-}
-
-// The approver world's page channel with the browser's presence on.
-func newTestPresencePageChannel(t *testing.T, world *testApproverWorld) *PageApprovalChannel {
-	t.Helper()
-	channel, err := newPageApprovalChannel(t.Context(), world.sidecar, func() error { return nil }, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(channel.Close)
-	if err := channel.EnablePresence(newTestPagePresenceStore(t)); err != nil {
-		t.Fatal(err)
-	}
-	return channel
-}
-
-// The card of approvalId on the page.
-func testPageCard(t *testing.T, channel *PageApprovalChannel, approvalId Id) PageApprovalItem {
-	t.Helper()
-	view, err := channel.Pending(t.Context(), "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, item := range view.Items {
-		if item.Id == approvalId.String() {
-			return item
-		}
-	}
-	t.Fatalf("no card of %s in %+v", approvalId, view.Items)
-	return PageApprovalItem{}
-}
-
-// Enrolls the browser's key through the page and lands its KeyRegister as the log would, answering its row.
-func enrollTestPageKey(t *testing.T, world *testApproverWorld, channel *PageApprovalChannel, browser *testPageBrowser) *bridge.KeyRow {
-	t.Helper()
-	before := len(postedStatements(t, world.sidecar))
-	status, err := channel.PresenceStatus(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	step, err := channel.EnrollPresence(t.Context(), status.Confirmation)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if step, err = browser.complete(channel, step); err != nil || !step.Done || step.Pending {
-		t.Fatalf("enrollment: %+v %v", step, err)
-	}
-	posted := postedStatements(t, world.sidecar)[before:]
-	if len(posted) != 1 || posted[0].GetType() != uint32(bridge.SignedType_SIGNED_KEY_REGISTER) {
-		t.Fatalf("%d statements posted", len(posted))
-	}
-	register := &protocol.KeyRegister{}
-	if err := proto.Unmarshal(posted[0].GetBody(), register); err != nil {
-		t.Fatal(err)
-	}
-	if err := VerifyPresenceRegistration(register, posted[0]); err != nil {
-		t.Fatalf("the key's own proof: %v", err)
-	}
-	row := &bridge.KeyRow{KeyId: register.GetKeyId(), MemberId: register.GetMemberId(), Alg: register.GetAlg(),
-		PublicKey: register.GetPublicKey(), Purpose: register.GetPurpose(), NotAfter: register.GetNotAfter(),
-		Signer: world.sidecar.currentIdentity().SidecarId.Bytes(), At: 3}
-	world.authority.stateLock.Lock()
-	world.authority.liveKeys = append(world.authority.liveKeys, row)
-	world.authority.stateLock.Unlock()
-	return row
-}
 
 // The usable path: the page enrolls the browser's key on the person's confirmation, its own request turns from enroll
 // to ready, and its decision is signed by the identity and countersigned by that key over the decision's act of one.
@@ -224,7 +38,7 @@ func TestPageWorkerApprovesItsOwnRequestWithTheBrowsersKey(t *testing.T) {
 	browser := newTestPageBrowser(t)
 
 	card := testPageCard(t, channel, request.ApprovalId())
-	if card.Channel != "presence" || card.Presence != PagePresenceEnroll || len(card.Decisions) != 0 {
+	if card.Channel != "presence" || card.Presence != PagePresenceEnroll || !slices.Equal(card.Decisions, []string{SidecarDecisionDeny}) {
 		t.Fatalf("own card before enrollment: %+v", card)
 	}
 	status, err := channel.PresenceStatus(t.Context())
@@ -277,7 +91,7 @@ func TestPageWorkerApprovesItsOwnRequestWithTheBrowsersKey(t *testing.T) {
 	if err := VerifyPresenceSigned(signed.Signed, ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, identity.IdentityPublicKey, row); err != nil {
 		t.Fatalf("the presence decision does not verify: %v", err)
 	}
-	if !bytes.Contains(signed.Signed.GetWebauthn().GetClientDataJson(), fmt.Appendf(nil, `"origin":%q`, testPresenceOrigin)) {
+	if !bytes.Contains(signed.Signed.GetWebauthn().GetClientDataJson(), fmt.Appendf(nil, `"origin":%q`, testPresenceKeyOrigin)) {
 		t.Fatalf("the countersignature's client data: %s", signed.Signed.GetWebauthn().GetClientDataJson())
 	}
 	if _, err := channel.AnswerPresence(t.Context(), sessionId, PagePresenceAnswer{}); !errors.Is(err, ErrPagePresenceSession) {
@@ -285,6 +99,56 @@ func TestPageWorkerApprovesItsOwnRequestWithTheBrowsersKey(t *testing.T) {
 	}
 	if _, err := channel.DecideWithPresence(t.Context(), decision); !errors.Is(err, ErrSidecarApprovalUnknown) || world.decisionCount() != 1 {
 		t.Fatalf("a repeat decision: %v", err)
+	}
+}
+
+// Owner decision 1441: the key origin's own document answers a decision's ceremony, in its frame on ur.io's page, where
+// Safari names no page above it, or in a window of its own. Under another page, and from ur.io's own document wherever that
+// stands, nothing is signed.
+func TestPageWorkerDecidesFromTheKeyOriginsFrame(t *testing.T) {
+	keyOrigin := testPresenceSubdomainOrigin("sidecar")
+	for _, c := range []struct {
+		origin    string
+		topOrigin string
+		isTop     bool
+		decides   bool
+	}{
+		{origin: keyOrigin, isTop: true, decides: true},
+		{origin: testPresenceOrigin, isTop: true},
+		{origin: keyOrigin, topOrigin: testPresenceOrigin, decides: true},
+		{origin: keyOrigin, decides: true},
+		{origin: keyOrigin, topOrigin: "https://phish.example"},
+		{origin: testPresenceOrigin, topOrigin: "https://phish.example"},
+		{origin: testPresenceOrigin},
+	} {
+		world := newTestApproverWorld(t)
+		t.Cleanup(world.sidecar.InstallApproverLog(world.log))
+		request := world.put(world.sidecar.currentIdentity().SidecarId, testApproverDnsSet(t, "198.51.100.9"), "the page's own request")
+		channel := newTestPresencePageChannel(t, world)
+		browser := newTestPageBrowser(t)
+		row := enrollTestPageKey(t, world, channel, browser)
+		card := testPageCard(t, channel, request.ApprovalId())
+		browser.getOrigin, browser.crossOrigin, browser.topOrigin = c.origin, !c.isTop, c.topOrigin
+		step, err := channel.DecideWithPresence(t.Context(),
+			PageApprovalDecision{ApprovalId: request.ApprovalId(), Decision: SidecarDecisionApprove, Confirmation: card.Confirmation})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = browser.complete(channel, step)
+		if !c.decides {
+			if err == nil || world.decisionCount() != 0 {
+				t.Errorf("%s under %q: %v, %d decisions filed", c.origin, c.topOrigin, err, world.decisionCount())
+			}
+			continue
+		}
+		if err != nil || world.decisionCount() != 1 {
+			t.Errorf("%s under %q: %v, %d decisions filed", c.origin, c.topOrigin, err, world.decisionCount())
+			continue
+		}
+		if err := VerifyPresenceSigned(world.lastDecision().Signed, ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION,
+			world.sidecar.currentIdentity().IdentityPublicKey, row); err != nil {
+			t.Errorf("another device's check: %v", err)
+		}
 	}
 }
 
@@ -330,50 +194,7 @@ func TestPageWorkerKeepsDeviceForAnotherSidecarsRequest(t *testing.T) {
 	}
 }
 
-// A calendar write of the browser's own: the person's selection is checked before any prompt, and only the event they
-// selected is signed.
-func TestPageWorkerApprovesOnlyTheSelectedEventOfItsOwnCalendarWrite(t *testing.T) {
-	world := newTestCalendarApproveWorld(t)
-	t.Cleanup(world.sidecar.InstallApproverLog(world.log))
-	entry := world.save("fixture", "calendar")
-	identity := world.sidecar.currentIdentity()
-	request := world.put(identity.SidecarId, testCalendarApproveAction(t, entry,
-		testCalendarApproveAddition("First", 10, ""), testCalendarApproveAddition("Second", 11, "")), "")
-	channel := newTestPresencePageChannel(t, world.testApproverWorld)
-	channel.approver = func() (*ApprovalApprover, error) { return world.approver, nil }
-	browser := newTestPageBrowser(t)
-	row := enrollTestPageKey(t, world.testApproverWorld, channel, browser)
-	browser.operations = nil
-
-	card := testPageCard(t, channel, request.ApprovalId())
-	if card.Presence != PagePresenceReady || card.Calendar == nil || len(card.Calendar.Events) != 2 {
-		t.Fatalf("own calendar card: %+v", card)
-	}
-	decision := PageApprovalDecision{ApprovalId: request.ApprovalId(), Decision: SidecarDecisionApprove, Confirmation: card.Confirmation}
-	for _, selection := range [][]uint32{nil, {}, {2}} {
-		decision.Selected = selection
-		if _, err := channel.DecideWithPresence(t.Context(), decision); !errors.Is(err, ErrApprovalSelected) || len(browser.operations) != 0 {
-			t.Fatalf("selection %v: %v, ceremonies %v", selection, err, browser.operations)
-		}
-	}
-	decision.Selected = []uint32{card.Calendar.Events[0].Index}
-	step, err := channel.DecideWithPresence(t.Context(), decision)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if step, err = browser.complete(channel, step); err != nil || !step.Done {
-		t.Fatalf("decision: %+v %v", step, err)
-	}
-	signed := world.lastDecision()
-	if got := signed.Decision.GetSelected(); !slices.Equal(got, []uint32{0}) {
-		t.Fatalf("signed events %v", got)
-	}
-	if err := VerifyPresenceSigned(signed.Signed, ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, identity.IdentityPublicKey, row); err != nil {
-		t.Fatalf("the presence decision does not verify: %v", err)
-	}
-}
-
-// A page with no browser presence shows its own request unavailable and enrolls nothing.
+// A page with no browser presence shows its own request unavailable, takes the person's no alone and enrolls nothing.
 func TestPageWithoutPresenceShowsItsOwnRequestUnavailable(t *testing.T) {
 	world := newTestApproverWorld(t)
 	t.Cleanup(world.sidecar.InstallApproverLog(world.log))
@@ -384,7 +205,7 @@ func TestPageWithoutPresenceShowsItsOwnRequestUnavailable(t *testing.T) {
 	}
 	defer channel.Close()
 	card := testPageCard(t, channel, request.ApprovalId())
-	if card.Presence != PagePresenceUnavailable || len(card.Decisions) != 0 {
+	if card.Presence != PagePresenceUnavailable || !slices.Equal(card.Decisions, []string{SidecarDecisionDeny}) {
 		t.Fatalf("own card: %+v", card)
 	}
 	status, err := channel.PresenceStatus(t.Context())
@@ -396,24 +217,31 @@ func TestPageWithoutPresenceShowsItsOwnRequestUnavailable(t *testing.T) {
 	}
 	decision := PageApprovalDecision{ApprovalId: request.ApprovalId(), Decision: SidecarDecisionApprove, Confirmation: card.Confirmation}
 	if _, err := channel.DecideWithPresence(t.Context(), decision); !errors.Is(err, ErrSidecarApprovalDecision) || world.decisionCount() != 0 {
-		t.Fatalf("an undecidable own card: %v", err)
+		t.Fatalf("an approval of the own card: %v", err)
+	}
+	decision.Decision = SidecarDecisionDeny
+	if step, err := channel.DecideWithPresence(t.Context(), decision); err != nil || step != nil || len(world.log.cancels) != 1 || world.decisionCount() != 0 {
+		t.Fatalf("a no to the own card: %+v %v, %d cancels, %d decisions", step, err, len(world.log.cancels), world.decisionCount())
 	}
 }
 
-// A create from a frame, of another challenge, or a proof another origin asserted, signs nothing; a staged credential
-// is removed again.
+// A create from ur.io's page or under another site, of another challenge, or a proof another origin asserted, signs
+// nothing; a staged credential is removed again.
 func TestPageEnrollmentRefusesAnotherOriginOrChallenge(t *testing.T) {
 	for _, change := range []struct {
 		name   string
 		browse func(browser *testPageBrowser)
 	}{
-		{name: "frame", browse: func(browser *testPageBrowser) {
-			browser.origin, browser.crossOrigin, browser.topOrigin = testPresenceSubdomainOrigin("sidecar"), true, testPresenceOrigin
+		// ur.io's page makes no key, since a script there can answer with one of its own
+		{name: "ur.io's page", browse: func(browser *testPageBrowser) { browser.origin = testPresenceOrigin }},
+		{name: "another site's frame", browse: func(browser *testPageBrowser) {
+			browser.crossOrigin, browser.topOrigin = true, "https://phish.example"
 		}},
 		{name: "same-site page", browse: func(browser *testPageBrowser) { browser.origin = testPresenceSubdomainOrigin("preview") }},
 		{name: "challenge", browse: func(browser *testPageBrowser) { browser.challenge = make([]byte, 32) }},
 		{name: "P-384 key", browse: func(browser *testPageBrowser) { browser.curve = elliptic.P384() }},
 		{name: "proof's origin", browse: func(browser *testPageBrowser) { browser.getOrigin = testPresenceSubdomainOrigin("preview") }},
+		{name: "proof from ur.io's page", browse: func(browser *testPageBrowser) { browser.getOrigin = testPresenceOrigin }},
 	} {
 		world := newTestApproverWorld(t)
 		t.Cleanup(world.sidecar.InstallApproverLog(world.log))
@@ -532,7 +360,7 @@ func TestPagePresenceBusyLeavesTheOtherCardFree(t *testing.T) {
 	enrollTestPageKey(t, world, channel, browser)
 	decisionOf := func(request *StoredApprovalRequest) PageApprovalDecision {
 		card := testPageCard(t, channel, request.ApprovalId())
-		return PageApprovalDecision{ApprovalId: request.ApprovalId(), Decision: SidecarDecisionDeny, Confirmation: card.Confirmation}
+		return PageApprovalDecision{ApprovalId: request.ApprovalId(), Decision: SidecarDecisionApprove, Confirmation: card.Confirmation}
 	}
 	step, err := channel.DecideWithPresence(t.Context(), decisionOf(first))
 	if err != nil || step.Ceremony == nil {
@@ -551,9 +379,43 @@ func TestPagePresenceBusyLeavesTheOtherCardFree(t *testing.T) {
 	if step, err = browser.complete(channel, step); err != nil || !step.Done || world.decisionCount() != 1 {
 		t.Fatalf("second: %+v %v, %d filed", step, err, world.decisionCount())
 	}
-	if denial := world.lastDecision(); denial.Decision.GetDecision() != uint32(protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY) ||
-		!denial.Binds(second) {
-		t.Fatalf("the denial: %+v", denial.Decision)
+	if approval := world.lastDecision(); approval.Decision.GetDecision() != uint32(protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE) ||
+		!approval.Binds(second) {
+		t.Fatalf("the approval: %+v", approval.Decision)
+	}
+}
+
+// The person's no to the page's own request starts no ceremony, whether this browser holds a key or not, and is filed as
+// a cancel; the approval beside it still asks the key.
+func TestPageDeniesItsOwnRequestWithNoKey(t *testing.T) {
+	world := newTestApproverWorld(t)
+	t.Cleanup(world.sidecar.InstallApproverLog(world.log))
+	identity := world.sidecar.currentIdentity()
+	channel := newTestPresencePageChannel(t, world)
+	deny := func(value string) {
+		t.Helper()
+		request := world.put(identity.SidecarId, testApproverDnsSet(t, value), "")
+		card := testPageCard(t, channel, request.ApprovalId())
+		filed := len(world.log.cancels)
+		step, err := channel.DecideWithPresence(t.Context(), PageApprovalDecision{ApprovalId: request.ApprovalId(), Decision: SidecarDecisionDeny, Confirmation: card.Confirmation})
+		if err != nil || step != nil {
+			t.Fatalf("a no that asks for no key is decided at once: presence %s, %+v %v", card.Presence, step, err)
+		}
+		if len(world.log.cancels) != filed+1 || world.decisionCount() != 0 {
+			t.Errorf("presence %s: %d cancels, %d decisions", card.Presence, len(world.log.cancels)-filed, world.decisionCount())
+		}
+	}
+	deny("198.51.100.9")
+	request := world.put(identity.SidecarId, testApproverDnsSet(t, "198.51.100.10"), "")
+	card := testPageCard(t, channel, request.ApprovalId())
+	if step, err := channel.DecideWithPresence(t.Context(), PageApprovalDecision{ApprovalId: request.ApprovalId(), Decision: SidecarDecisionApprove, Confirmation: card.Confirmation}); err == nil {
+		t.Errorf("an approval with no key: %+v", step)
+	}
+	enrollTestPageKey(t, world, channel, newTestPageBrowser(t))
+	deny("198.51.100.11")
+	card = testPageCard(t, channel, request.ApprovalId())
+	if step, err := channel.DecideWithPresence(t.Context(), PageApprovalDecision{ApprovalId: request.ApprovalId(), Decision: SidecarDecisionApprove, Confirmation: card.Confirmation}); err != nil || step == nil || step.Ceremony == nil {
+		t.Errorf("an approval with a key: %+v %v", step, err)
 	}
 }
 
@@ -653,6 +515,7 @@ func TestPagePresenceCheckAsksThePageOnce(t *testing.T) {
 func TestPagePresenceCheckRefusesAPageThatLostItsStanding(t *testing.T) {
 	world := newTestApproverWorld(t)
 	t.Cleanup(world.sidecar.InstallApproverLog(world.log))
+	world.authority.markBrowser(world.sidecar.currentIdentity().SidecarId)
 	var lost atomic.Bool
 	channel, err := newPageApprovalChannel(t.Context(), world.sidecar, func() error {
 		if lost.Load() {
@@ -688,6 +551,7 @@ func TestPagePresenceCheckRefusesAPageThatLostItsStanding(t *testing.T) {
 func newTestPageRevoke(t *testing.T, authorize func() error) (*revokeTestWorld, *PageApprovalChannel, *DeviceRevokePlan) {
 	t.Helper()
 	world, _ := newRevokePresenceWorld(t)
+	world.authority.markBrowser(world.sidecar.currentIdentity().SidecarId)
 	channel, err := newPageApprovalChannel(t.Context(), world.sidecar, authorize, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -771,5 +635,38 @@ func TestPageThatLeavesWithItsPromptOpenRevokesNothing(t *testing.T) {
 			}
 			assertNothingRevoked(t, world, posts, err)
 		}()
+	}
+}
+
+// The prompt of an act says what it signs, by the kinds of its statements and whom they name, and nothing once it ended.
+// What no act noted, as an unlock's bytes, says nothing.
+func TestPagePresenceStepSaysWhatTheActSigns(t *testing.T) {
+	world, channel, plan := newTestPageRevoke(t, func() error { return nil })
+	browser := newTestPageBrowser(t)
+	enrollTestPageKey(t, &testApproverWorld{t: t, sidecar: world.sidecar, authority: world.authority.testActAuthority, memberId: world.memberId}, channel, browser)
+	var asked *PagePresenceStep
+	if _, err := world.sidecar.RevokeDevicePlan(t.Context(), plan.PlanId, nil, SidecarActConfirmed, channel.PresenceCheck(t.Context(), func(step *PagePresenceStep) {
+		asked = step
+		browser.complete(channel, step)
+	})); err != nil {
+		t.Fatal(err)
+	}
+	if asked == nil || len(asked.Ceremony.Signs) == 0 {
+		t.Fatalf("the prompt says nothing: %+v", asked)
+	}
+	if sign := asked.Ceremony.Signs[0]; sign.Type != "sidecar_revoke" || sign.SidecarId != plan.SidecarId.String() || sign.SidecarName != plan.Name || sign.MemberId != "" {
+		t.Errorf("the prompt says %+v", asked.Ceremony.Signs)
+	}
+	if left := len(world.sidecar.presenceSigns.acts); left != 0 {
+		t.Errorf("%d ended acts are still noted", left)
+	}
+
+	if _, err := channel.PresenceCheck(t.Context(), func(step *PagePresenceStep) {
+		if len(step.Ceremony.Signs) != 0 {
+			t.Errorf("bytes of no act: %+v", step.Ceremony.Signs)
+		}
+		browser.complete(channel, step)
+	})([]byte("bytes of no act")); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -15,6 +15,10 @@
 //	          key's hash, which the device vouches for. At most 256. One that this log has a row for is refused, a removed
 //	          one too: there this log's own word counts. They verify the sessions of this one move and nothing else, and
 //	          no IdentityKey answers them (record_merge.go)
+//	repos     what the move brings: per repo the digest of its refs' heads and of the signed form that carries its keys, as
+//	          the hidden copy was compared and filed. At most 2,048. A device believes this and nothing else of that store
+//	          once the device that kept it is gone, or once the log no longer keeps the pins of the move
+//	          (evs_moved_refs.go)
 //	end       the designation's retirement names the move, so nobody ends one without knowing of it. EndedBy is who signed
 //	          it, never proof that everything arrived: some may stay on the device, and its record alone says what. The
 //	          entry stays for the network's life. A designation without one goes and leaves nothing
@@ -44,10 +48,23 @@ import (
 // How many writers a merge entry vouches for at most. What others wrote stays on the device, and the page says so.
 const ConfigHostedMergeWriterMaxCount = 256
 
+// How many repos a merge entry names at most: with as many writers as it may name, it has 193 KiB, as its row then has in
+// every later base, whose rows hold 4 MiB (configRowsMaxByteCount). In base64 it has 257 KiB on a page of
+// configProjectionReplyMaxByteCount.
+const ConfigHostedMergeRepoMaxCount = 2048
+
 // A sidecar that the device vouches for: this log never admitted it.
 type ConfigHostedMergeWriter struct {
 	SidecarId         Id
 	IdentityKeySha256 [bridge.SigningKeyHashSize]byte
+}
+
+// A repo that the move brings, as its hidden copy was filed.
+type ConfigHostedMergeRepo struct {
+	RepoId Id
+	// The root over its refs' moved heads (EvsMovedRefs) and the hash of the Signed GroupForm that carries its keys.
+	RefsSha256      [sha256.Size]byte
+	GroupFormSha256 [sha256.Size]byte
 }
 
 // A store given over to the hosted store.
@@ -60,6 +77,8 @@ type ConfigHostedMerge struct {
 	At uint64
 	// By sidecar_id.
 	Writers []ConfigHostedMergeWriter
+	// By repo_id.
+	Repos []ConfigHostedMergeRepo
 	// The entry that ended the device's designation and who signed it; both zero while it stands.
 	EndedAt uint64
 	EndedBy Id
@@ -103,6 +122,15 @@ func (self ConfigHostedMerge) Writer(sidecarId Id) ([bridge.SigningKeyHashSize]b
 		return [bridge.SigningKeyHashSize]byte{}, false
 	}
 	return self.Writers[i].IdentityKeySha256, true
+}
+
+// What the move brings into the repo, false for a repo that the entry doesn't name.
+func (self ConfigHostedMerge) Repo(repoId Id) (ConfigHostedMergeRepo, bool) {
+	i, found := slices.BinarySearchFunc(self.Repos, repoId, func(repo ConfigHostedMergeRepo, repoId Id) int { return repo.RepoId.Cmp(repoId) })
+	if !found {
+		return ConfigHostedMergeRepo{}, false
+	}
+	return self.Repos[i], true
 }
 
 // The merge entry of the store with this Genesis (SHA-256 of its Signed Genesis), false for none: whether a store found
@@ -150,6 +178,13 @@ func configHostedMerge(row *bridge.HostedMergeRow) ConfigHostedMerge {
 			IdentityKeySha256: [bridge.SigningKeyHashSize]byte(writer.GetIdentityKeySha256()),
 		})
 	}
+	for _, repo := range row.GetRepos() {
+		merge.Repos = append(merge.Repos, ConfigHostedMergeRepo{
+			RepoId:          configIdOrZero(repo.GetRepoId()),
+			RefsSha256:      [sha256.Size]byte(repo.GetRefsSha256()),
+			GroupFormSha256: [sha256.Size]byte(repo.GetGroupFormSha256()),
+		})
+	}
 	return merge
 }
 
@@ -176,7 +211,7 @@ func (self *ConfigState) ownersOwnDevice(sidecarId Id, timeMs int64) bool {
 		return false
 	}
 	memberId, _ := configRowMember(row)
-	if self.members[memberId].GetRole() != bridge.MemberRole_MEMBER_ROLE_OWNER || self.Suspended(sidecarId) || self.Suspended(memberId) {
+	if self.members[memberId].GetRole() != bridge.MemberRole_MEMBER_ROLE_OWNER || self.suspendNames(sidecarId) || self.suspendNames(memberId) {
 		return false
 	}
 	acl, err := self.aclOf([]ConfigSigner{{Kind: ConfigSignerSidecar, SidecarId: sidecarId}})
@@ -201,6 +236,9 @@ func (self *ConfigState) checkHostedMerge(statement *configStatement, subjectId 
 	if err := configCheckHostedMerge(merge.GetSourceGenesisSha256(), merge.GetMigrationId(), len(merge.GetWriters()), func(i int) ([]byte, []byte) {
 		return merge.GetWriters()[i].GetSidecarId(), merge.GetWriters()[i].GetIdentityKeySha256()
 	}); err != nil {
+		return fmt.Errorf("%w: %w", ErrConfigRule, err)
+	}
+	if err := configCheckHostedMergeRepos(len(merge.GetRepos()), func(i int) hostedMergeRepoFields { return merge.GetRepos()[i] }); err != nil {
 		return fmt.Errorf("%w: %w", ErrConfigRule, err)
 	}
 	sourceGenesisSha256 := [sha256.Size]byte(merge.GetSourceGenesisSha256())
@@ -240,6 +278,30 @@ func configCheckHostedMerge(sourceGenesisSha256 []byte, migrationId []byte, writ
 	return nil
 }
 
+// A repo as the entry or its row holds it.
+type hostedMergeRepoFields interface {
+	GetRepoId() []byte
+	GetRefsSha256() []byte
+	GetGroupFormSha256() []byte
+}
+
+// The form of the repos in a merge entry and in its row: at most 2,048 by their ids, none twice, each with both digests.
+func configCheckHostedMergeRepos(repoCount int, repo func(i int) hostedMergeRepoFields) error {
+	if ConfigHostedMergeRepoMaxCount < repoCount {
+		return fmt.Errorf("a merge of %d repos", repoCount)
+	}
+	previousId := Id{}
+	for i := range repoCount {
+		fields := repo(i)
+		repoId, err := IdFromBytes(fields.GetRepoId())
+		if err != nil || len(fields.GetRefsSha256()) != sha256.Size || len(fields.GetGroupFormSha256()) != sha256.Size || repoId.Cmp(previousId) <= 0 {
+			return fmt.Errorf("a merge's repos[%d]", i)
+		}
+		previousId = repoId
+	}
+	return nil
+}
+
 // A retirement names the merge entry on its designation by its move alone, and nothing where there is none: whoever ends
 // one knows what stays on the device.
 func (self *ConfigState) checkHostedMergeEnd(designation *protocol.IndexerSet, subjectId Id) error {
@@ -274,6 +336,11 @@ func configApplyHostedMerge(next *configStateBuilder, statement *configStatement
 	for _, writer := range merge.GetWriters() {
 		row.Writers = append(row.Writers, &bridge.HostedMergeWriterRow{
 			SidecarId: bytes.Clone(writer.GetSidecarId()), IdentityKeySha256: bytes.Clone(writer.GetIdentityKeySha256()),
+		})
+	}
+	for _, repo := range merge.GetRepos() {
+		row.Repos = append(row.Repos, &bridge.HostedMergeRepoRow{
+			RepoId: bytes.Clone(repo.GetRepoId()), RefsSha256: bytes.Clone(repo.GetRefsSha256()), GroupFormSha256: bytes.Clone(repo.GetGroupFormSha256()),
 		})
 	}
 	next.putHostedMerge(row)
@@ -319,6 +386,9 @@ func configLoadHostedMerges(state *ConfigState, rows []*bridge.HostedMergeRow) e
 		if err := configCheckHostedMerge(row.GetSourceGenesisSha256(), row.GetMigrationId(), len(row.GetWriters()), func(j int) ([]byte, []byte) {
 			return row.GetWriters()[j].GetSidecarId(), row.GetWriters()[j].GetIdentityKeySha256()
 		}); err != nil {
+			return fmt.Errorf("rows: hosted_merges[%d]: %w", i, err)
+		}
+		if err := configCheckHostedMergeRepos(len(row.GetRepos()), func(j int) hostedMergeRepoFields { return row.GetRepos()[j] }); err != nil {
 			return fmt.Errorf("rows: hosted_merges[%d]: %w", i, err)
 		}
 		sidecarId, err := IdFromBytes(row.GetSidecarId())

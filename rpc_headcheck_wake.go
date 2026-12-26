@@ -5,7 +5,9 @@
 // a WakeInterval (1 h) a host, so a phone whose app the OS suspended wakes, checks and witnesses again before
 // witness_bound_hours stops shared writes. Never a desktop: only a pick the env names an own app host
 // (HeadCheckEnv.AppHost) is summoned, and api's wake reaches only a client holding a wake token, which only app
-// hosts hold. A woken sidecar checks first, since its start runs a round (rpc_headcheck_rounds.go).
+// hosts hold. A native device names one only once 12 h went by with no witness at all, so a phone sleeps on while others
+// witness (sidecar_new_connect_page_witness.go). A woken sidecar checks first, since its start runs a round
+// (rpc_headcheck_rounds.go).
 //
 // A summons is best effort. It runs on one of the transport's workers, after the round's exchange that found the
 // host silent, and a refusal or a failure is counted and left for the next interval, api's own hourly limit

@@ -60,6 +60,9 @@ type sidecarFirstConfigDraft struct {
 	// The first head's bridge/block as BootstrapNetwork drew it, kept with the push that seals it; none beside a push
 	// kept before the bootstrap drew one, whose head holds no block.
 	BridgeBlock []byte `json:",omitempty"`
+	// The first head's socket/key as BootstrapNetwork made it, kept the same way: none beside a push kept before the
+	// bootstrap made one, whose head holds no K_sock.
+	SocketKey []byte `json:",omitempty"`
 	// The first head's ServiceSettings, kept with the push that seals it (sealedSettings).
 	ServiceSettings []byte `json:",omitempty"`
 	Chain           [sha256.Size]byte
@@ -167,10 +170,14 @@ func (self *sidecarFirstConfigDraft) sign(sign ConfigSignFunction, secrets Sidec
 	return signed, self.keep(secrets)
 }
 
-// The head the kept push sealed, from the head a retry drew: its bridge block, or none, and a Team's starter files.
+// The head the kept push sealed, from the head a retry drew: its bridge block and its K_sock, or none, and a Team's
+// starter files.
 func (self *sidecarFirstConfigDraft) restoreHead(head *ConfigHead) (*ConfigHead, error) {
 	head, err := head.WithFile(ConfigHeadBridgeBlockPath, self.BridgeBlock)
 	if err != nil {
+		return nil, err
+	}
+	if head, err = head.WithFile(ConfigHeadSocketKeyPath, self.SocketKey); err != nil {
 		return nil, err
 	}
 	if !self.Team {
@@ -236,6 +243,9 @@ func (self *sidecarFirstConfigDraft) attach(args *ConfigBootstrapArgs, secrets S
 			return nil, err
 		}
 		self.BridgeBlock = block
+		if self.SocketKey, err = head.ReadFile(ConfigHeadSocketKeyPath); err != nil {
+			return nil, err
+		}
 		if !self.Team {
 			return head, nil
 		}
@@ -376,7 +386,7 @@ func (self *SidecarConfigFollower) trustFirstOwnerGenesis(ctx context.Context, s
 	}
 	defer evs.Close()
 	args := &ConfigBootstrapArgs{
-		NetworkId: networkId, SidecarId: identity.SidecarId, IdentityPublicKey: identity.IdentityPublicKey,
+		NetworkId: networkId, SidecarId: identity.SidecarId, IdentityPublicKey: identity.IdentityPublicKey, Browser: identity.Browser,
 		OwnerMemberId: draft.OwnerMemberId, ConfigRepoId: draft.RepoId, GenesisTime: time.UnixMilli(draft.TimeMillis),
 		Sign: func(purpose string, signedType bridge.SignedType, body []byte) (*bridge.Signed, error) {
 			return running.Sign(purpose, signedType, body, nil)

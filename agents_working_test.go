@@ -20,7 +20,9 @@ type testAgentsWorking struct {
 	laptop *AgentsClient
 	phone  *AgentsClient
 	watch  *agentsWorkingWatch
+	// what it says anew of work, and of a wait for the person
 	told   chan bool
+	needed chan bool
 
 	stateLock sync.Mutex
 	// the watch's rounds that ended
@@ -38,11 +40,12 @@ func newTestAgentsWorking(t *testing.T) *testAgentsWorking {
 	t.Helper()
 	env := newTestAgentsPersonStateEnv(t)
 	return &testAgentsWorking{t: t, ctx: env.ctx, world: env.world, clock: env.world.timers, laptop: env.writer, phone: env.reader,
-		told: make(chan bool, 64)}
+		told: make(chan bool, 64), needed: make(chan bool, 64)}
 }
 
 func (self *testAgentsWorking) start() {
 	self.t.Helper()
+	last := AgentsWorking{}
 	self.watch = newAgentsWorkingWatch(&agentsWorkingArgs{
 		ctx: self.ctx,
 		client: func() (*AgentsClient, error) {
@@ -73,7 +76,18 @@ func (self *testAgentsWorking) start() {
 		sidecarId: func() Id { return self.world.phone },
 		clock:     self.clock,
 		settings:  defaultAgentsWorkingSettings(),
-		changed:   func(working bool) { self.told <- working },
+		changed: func(now AgentsWorking) {
+			if now == last {
+				self.t.Error("told the same again")
+			}
+			if now.Working != last.Working {
+				self.told <- now.Working
+			}
+			if now.NeedsYou != last.NeedsYou {
+				self.needed <- now.NeedsYou
+			}
+			last = now
+		},
 		passed: func() {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
@@ -83,14 +97,25 @@ func (self *testAgentsWorking) start() {
 	self.t.Cleanup(self.watch.Close)
 }
 
-// The next answer told, which must be want. The clock goes on to what the watch owes, and no further.
+// The next answer told of work, which must be want. The clock goes on to what the watch owes, and no further.
 func (self *testAgentsWorking) await(want bool) {
+	self.t.Helper()
+	self.awaitOn(self.told, want)
+}
+
+// The same of a wait for the person.
+func (self *testAgentsWorking) awaitNeeded(want bool) {
+	self.t.Helper()
+	self.awaitOn(self.needed, want)
+}
+
+func (self *testAgentsWorking) awaitOn(told chan bool, want bool) {
 	self.t.Helper()
 	for {
 		select {
-		case working := <-self.told:
-			if working != want {
-				self.t.Fatalf("told %t for %t", working, want)
+		case answer := <-told:
+			if answer != want {
+				self.t.Fatalf("told %t for %t", answer, want)
 			}
 			return
 		case <-self.ctx.Done():
@@ -173,6 +198,8 @@ func (self *testAgentsWorking) requireQuiet() {
 	select {
 	case working := <-self.told:
 		self.t.Fatalf("told %t", working)
+	case needed := <-self.needed:
+		self.t.Fatalf("told %t of a wait for the person", needed)
 	default:
 	}
 }
@@ -214,6 +241,71 @@ func TestAgentsWorkingFollowsTheStateAnAgentWrote(t *testing.T) {
 	env.requireQuiet()
 	env.write(env.laptop, "tester", AgentStateIdle)
 	env.await(false)
+}
+
+// An agent that waits for the person is told of beside its work, whatever its state, until the wait is over, the agent is
+// retired, or nobody wrote its status again for a quarter of an hour. Its device being this one, the Harness says it.
+func TestAgentsWorkingTellsThatOneWaitsForThePerson(t *testing.T) {
+	env := newTestAgentsWorking(t)
+	runId := NewId()
+	write := func(state AgentState, count uint16) {
+		t.Helper()
+		at := env.world.now().UTC()
+		status := &AgentStatus{State: state, Updated: at, RunId: runId}
+		if 0 < count {
+			status.WorkWaits = &AgentStatusWaits{NeedsYou: count, Oldest: &AgentStatusWait{Kind: AgentWorkAttentionApproval, At: at}}
+		}
+		if err := env.laptop.WriteStatus(env.ctx, &AgentStatusWrite{Name: "builder", Status: status}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	env.start()
+	env.await(true)
+	// it works on beside the wait
+	write(AgentStateWorking, 1)
+	env.awaitNeeded(true)
+	env.settle(1)
+	write(AgentStateWorking, 2)
+	env.settle(1)
+	env.requireQuiet()
+	write(AgentStateWorking, 0)
+	env.awaitNeeded(false)
+	env.settle(1)
+	env.requireQuiet()
+
+	// a state that ends no wait, until it grows old
+	write(AgentStateIdle, 1)
+	env.await(false)
+	env.awaitNeeded(true)
+	env.settle(1)
+	wroteAt := env.world.now()
+	write(AgentStateWaiting, 1)
+	env.settle(1)
+	env.advanceToJustBefore(wroteAt.Add(DefaultProgramSettings().StatusStaleAfter))
+	env.requireQuiet()
+	env.clock.Advance(time.Nanosecond)
+	env.awaitNeeded(false)
+	env.settle(0)
+	env.requireQuiet()
+
+	// this device's own agent, by its Harness and at once
+	agentId := NewId()
+	say := func(attention ...AgentWorkAttention) {
+		t.Helper()
+		env.stateLock.Lock()
+		env.local = []*ProgramLocalAgent{{AgentId: agentId, Name: "fix", RunId: runId,
+			Measured: &AgentWorkMember{AgentId: agentId, RunId: runId, Reachable: true, Busy: AgentStateWaiting, Attention: attention}}}
+		event := env.event
+		env.stateLock.Unlock()
+		if event == nil {
+			t.Fatal("the Harness isn't heard")
+		}
+		event()
+	}
+	say(AgentWorkAttention{Kind: AgentWorkAttentionQuestion, Id: "question", At: env.world.now()})
+	env.awaitNeeded(true)
+	say()
+	env.awaitNeeded(false)
 }
 
 // Nothing is read while nothing changes, and a state that nobody wrote again ends at a quarter of an hour, unread.

@@ -34,9 +34,11 @@
 //	           or while spent (QD-1088) or with 507 CLUSTER_FULL on a metadata cluster at §19.9's cohort limit, which
 //	           takes only what the storage limit accepts (D-OPS-22; QD-1099), at the upload or at the push, goes again
 //	           once without them, left to the backfill, whose rewrite waits there as builds do, since a DROP frees
-//	           storage and its index must not block it (§11.14's drop and limit rows; owner decision 620). A kept head
-//	           needing an upload is refused again then, and that refusal goes back to the person as it is, a 507's
-//	           wait with it
+//	           storage and its index must not block it (§11.14's drop and limit rows; owner decision 620). Without
+//	           them the push's uploads are its kept heads alone and go marked ?drop=1, which evs takes at the storage
+//	           limit within the network's evs_drop_upload_bytes_per_day (§20.7's drop row). A kept head needing an
+//	           upload past that, or on a full cluster, is refused again then, and that refusal goes back to the person
+//	           as it is, a 507's wait with it
 //
 // On every leg but ios_extension. Safe for concurrent use.
 
@@ -234,21 +236,12 @@ func (self *EvsClient) forgetDropPreview(preview *EvsDropPreview) {
 
 // Drops the history of the dry run's paths: see the file header.
 func (self *EvsRepo) DropHistory(ctx context.Context, args *EvsDropHistoryArgs) (*EvsDropHistoryResult, error) {
-	if args == nil {
-		return nil, fmt.Errorf("%w: no drop", ErrEvsDropConfirm)
+	if err := self.dropConfirmed(args); err != nil {
+		return nil, err
 	}
 	preview := self.client.dropPreview(self.repoId, args.PreviewId)
 	if preview == nil {
 		return nil, ErrEvsDropPreviewMissing
-	}
-	if args.ConfirmPath != EvsDropConfirmText(preview) {
-		return nil, fmt.Errorf("%w: the typed path is not the previewed one", ErrEvsDropConfirm)
-	}
-	if args.Now != (args.ConfirmNow == EvsDropConfirmNow) || (!args.Now && args.ConfirmNow != "") {
-		return nil, fmt.Errorf("%w: now needs the word %s typed", ErrEvsDropConfirm, EvsDropConfirmNow)
-	}
-	if err := self.dropSigner(false); err != nil {
-		return nil, err
 	}
 	result := &EvsDropHistoryResult{InlineBytes: preview.InlineBytes}
 	for _, batch := range preview.Batches {
@@ -266,6 +259,24 @@ func (self *EvsRepo) DropHistory(ctx context.Context, args *EvsDropHistoryArgs) 
 	}
 	self.client.forgetDropPreview(preview)
 	return result, nil
+}
+
+// Whether args confirm a dry run this device completed, with what the person typed, and this device may sign its drop.
+func (self *EvsRepo) dropConfirmed(args *EvsDropHistoryArgs) error {
+	if args == nil {
+		return fmt.Errorf("%w: no drop", ErrEvsDropConfirm)
+	}
+	preview := self.client.dropPreview(self.repoId, args.PreviewId)
+	if preview == nil {
+		return ErrEvsDropPreviewMissing
+	}
+	if args.ConfirmPath != EvsDropConfirmText(preview) {
+		return fmt.Errorf("%w: the typed path is not the previewed one", ErrEvsDropConfirm)
+	}
+	if args.Now != (args.ConfirmNow == EvsDropConfirmNow) || (!args.Now && args.ConfirmNow != "") {
+		return fmt.Errorf("%w: now needs the word %s typed", ErrEvsDropConfirm, EvsDropConfirmNow)
+	}
+	return self.dropSigner(false)
 }
 
 // Whether this device may sign a DROP or cancel on the repo in its newest verified state. It must be a repo admin
@@ -377,7 +388,8 @@ func (self *EvsRepo) dropPush(ctx context.Context, refName []byte, batch *EvsDro
 func (self *EvsRepo) dropSend(ctx context.Context, refName []byte, spec *evsDropSpec, writes []*EvsPathWrite, rewrites *EvsDropIndexRewrites) (Id, uint64, error) {
 	all := slices.Clone(writes)
 	extras := &evsPushExtras{flags: uint32(protocol.EvsPushFlag_EVS_PUSH_DROP), scope: evsScopeAdmin, drop: spec}
-	if rewrites != nil && 0 < len(rewrites.Writes) {
+	spec.keptHeadsAlone = rewrites == nil || len(rewrites.Writes) == 0
+	if !spec.keptHeadsAlone {
 		all = append(all, rewrites.Writes...)
 		extras.indexEpoch = rewrites.IndexEpoch
 	}
@@ -480,6 +492,9 @@ type evsDropSpec struct {
 	// a cancel's target: its drop id and ref version; nil for a drop
 	cancelsDropId  []byte
 	cancelsVersion uint64
+	// whether the push goes without index rewrites, so that its uploads are its kept heads alone and go marked as the
+	// drop's own (evs_upload.go), which a full storage takes within a day's allowance; set before each send
+	keptHeadsAlone bool
 
 	stateLock sync.Mutex
 	// each statement's body by its push id, which the committed one's result names
@@ -606,6 +621,11 @@ func (self *evsDropSpec) fill(push *EvsPushPlan) error {
 	defer self.stateLock.Unlock()
 	self.pushIdBodies[push.PushId] = history
 	return nil
+}
+
+// See evsPushDrop.
+func (self *evsDropSpec) uploadsKeptHeadsAlone() bool {
+	return self.keptHeadsAlone
 }
 
 // Holds a built DROP statement to §11.6's checks over its body and lists, as evs and readers will, the lists streamed

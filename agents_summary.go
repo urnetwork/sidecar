@@ -17,9 +17,9 @@
 //	          skill.summary_minutes of it (SkillSettings.SummaryMinutes, 15, within 5 to 60; Q-SKILL-3, QD-1353), at a
 //	          task's end, at session end and on request; at a turn's end a due summary puts a reminder in the agent's
 //	          next turn (the Harness's steer), and the next due turn's end past SummaryReminderCount reminders writes a
-//	          mechanical summary from AgentSummaryFacts (files touched, commands run, the last user request)
-//	facts     HARN's run state fills AgentSummaryFacts (RegisterAgentSummaryFacts); until it does a mechanical summary
-//	          says the Harness kept no facts, rather than inventing any
+//	          mechanical summary from AgentSummaryFactSet (files touched, commands run, the last user request)
+//	facts     sidecar's own agents keep them as their calls end, and the person's last request, each redacted before it
+//	          is written; where none can be read a mechanical summary says so, rather than inventing any
 //	read      held to the card's own sidecar as cards are: the newest version that sidecar pushed, however many others
 //	          wrote over it, the newest of each other writer alarmed once a push (agents_walk.go)
 //
@@ -33,6 +33,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -317,46 +318,70 @@ func (self *AgentsClient) Summary(ctx context.Context, name AgentName) (*AgentSu
 	return self.readSummary(ctx, place, card.Card)
 }
 
-// What a mechanical summary is made from (§20.6): HARN's run state of the agent's run.
-type AgentSummaryFacts interface {
-	SummaryFacts(agentId Id, runId Id) (*AgentSummaryFactSet, error)
-}
-
-// One run's facts, newest last.
+// What a mechanical summary is made from (§20.6), newest last.
 type AgentSummaryFactSet struct {
 	FilesTouched    []string
 	CommandsRun     []string
 	LastUserRequest string
 }
 
-// The facts source HARN registers, nil until it does.
-var agentsSummaryFacts = struct {
-	stateLock sync.Mutex
-	facts     AgentSummaryFacts
-}{}
-
-// Sets where mechanical summaries read their facts: HARN's run state. Nil removes it.
-func RegisterAgentSummaryFacts(facts AgentSummaryFacts) {
-	agentsSummaryFacts.stateLock.Lock()
-	defer agentsSummaryFacts.stateLock.Unlock()
-	agentsSummaryFacts.facts = facts
+// Adds value as the newest of values, once, keeping the newest maxCount.
+func agentSummaryFact(values []string, value string, maxCount int) []string {
+	values = slices.DeleteFunc(values, func(kept string) bool { return kept == value })
+	values = append(values, value)
+	return slices.Delete(values, 0, max(len(values)-max(maxCount, 0), 0))
 }
 
-// The registered facts of a run, nil where none is registered or it answers none.
-func agentsRunSummaryFacts(agentId Id, runId Id) *AgentSummaryFactSet {
-	facts := func() AgentSummaryFacts {
-		agentsSummaryFacts.stateLock.Lock()
-		defer agentsSummaryFacts.stateLock.Unlock()
-		return agentsSummaryFacts.facts
-	}()
-	if facts == nil {
+// Keeps what a tool call that worked touched or ran, for a mechanical summary. The turn loop's alone.
+func (self *harnessAgent) keepSummaryFacts(result *harnessCallResult) {
+	maxCount := DefaultSkillSettings().SummaryFactCount
+	if result.writtenPath != "" {
+		self.summaryFacts.FilesTouched = agentSummaryFact(self.summaryFacts.FilesTouched, result.writtenPath, maxCount)
+	}
+	if call := result.executed; call != nil && call.Name == harnessToolBash {
+		var in harnessBashArgs
+		if json.Unmarshal(call.Arguments, &in) == nil && in.Command != nil {
+			self.summaryFacts.CommandsRun = agentSummaryFact(self.summaryFacts.CommandsRun, *in.Command, maxCount)
+		}
+	}
+}
+
+// The run's facts as a summary may hold them, which the member's cloud agents read too: each redacted whole, before the
+// summary cuts it. Nil, so the summary says none were kept, where the redactor cannot be read. The turn loop's alone.
+func (self *harnessAgent) redactedSummaryFacts() *AgentSummaryFactSet {
+	owner, ok := self.harness.network.(*harnessSidecarNetwork)
+	if !ok {
 		return nil
 	}
-	set, err := facts.SummaryFacts(agentId, runId)
-	if err != nil {
+	spool, err := owner.sidecar.Spool()
+	if err != nil || spool.Redactor() == nil {
 		return nil
 	}
-	return set
+	return self.summaryFactsBy(spool.Redactor())
+}
+
+// The run's facts, each redacted by redactor.
+func (self *harnessAgent) summaryFactsBy(redactor *Redactor) *AgentSummaryFactSet {
+	redact := func(text string) string {
+		redacted, _ := redactor.Redact([]byte(text))
+		return string(redacted)
+	}
+	facts := &AgentSummaryFactSet{}
+	for _, file := range self.summaryFacts.FilesTouched {
+		facts.FilesTouched = append(facts.FilesTouched, redact(file))
+	}
+	for _, command := range self.summaryFacts.CommandsRun {
+		facts.CommandsRun = append(facts.CommandsRun, redact(command))
+	}
+	facts.LastUserRequest = redact(func() string {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if len(self.personMessages) == 0 {
+			return ""
+		}
+		return self.personMessages[len(self.personMessages)-1].text
+	}())
+	return facts
 }
 
 // What a turn's end asks of the agent's summary.

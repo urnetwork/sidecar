@@ -59,7 +59,7 @@ func TestUrProgramNotifyIsPersonsAct(t *testing.T) {
 	stdout.Reset()
 	tty.lines = []string{"y"}
 	if code := cli.main(t.Context(), []string{"ur", "program", "notify", program}); code != urExitOk ||
-		stdout.String() != "You'll be told when program "+program+" finishes on this device.\n" || !stored ||
+		stdout.String() != "You'll be told when program "+program+" finishes on this device: by the URnetwork app where it runs, else under your next ur command and in ur status.\n" || !stored ||
 		!slices.EqualFunc(calls[2:], []bool{false, true}, func(made call, confirmed bool) bool {
 			return made.confirmed == confirmed && made.notify != nil && *made.notify
 		}) {

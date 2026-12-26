@@ -15,6 +15,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 )
 
 // The sender part of client's status, as Status answers it.
@@ -259,5 +260,50 @@ func TestMailSenderStatusOfAnUnboundPass(t *testing.T) {
 	unbound := "mail has nothing to work on yet"
 	if status.Sender != (MailClientSenderStatus{Problem: unbound}) || status.Receiver.Running || !status.Receiver.Starting || status.Receiver.Problem != unbound {
 		t.Fatalf("after an unbound pass, the sender %+v and the receiver %+v", status.Sender, status.Receiver)
+	}
+}
+
+// A phone's app that a wake alone lets run sends no mail, a sender that ran before among it; once the person has the app
+// in front it does (§18.7, owner decision 88).
+func TestAWokenPhoneSendsNoMail(t *testing.T) {
+	prover := &mailComponentIdleProver{entered: make(chan struct{}, 1)}
+	resolvers := &testMailSenderResolvers{}
+	sender := newTestMailSenderRun(t, prover, resolvers.factory)
+	client, run := sender.client, sender.run
+	client.enabledLocally = true
+	client.passSmtp(run, sender.binding)
+	if run.smtp == nil {
+		t.Fatalf("no sender in front: %v", sender.world.log.snapshot())
+	}
+	core := client.sidecar
+	core.ctx, core.clock = t.Context(), newTestConfigClock()
+	core.host = &foregroundTestHost{testSidecarHost: &testSidecarHost{}, policy: SidecarForegroundSettings{ForegroundOnly: true}}
+	foreground := core.foregroundOf()
+	report := func(front bool, kinds ...string) {
+		foreground.stateLock.Lock()
+		defer foreground.stateLock.Unlock()
+		foreground.foreground, foreground.windows = front, map[*sidecarForegroundWindow]struct{}{}
+		for _, kind := range kinds {
+			foreground.windows[&sidecarForegroundWindow{kind: kind, until: core.clock.Now().Add(time.Minute)}] = struct{}{}
+		}
+	}
+	for _, test := range []struct {
+		front bool
+		kinds []string
+		sends bool
+	}{
+		{kinds: []string{SidecarWindowWake}},
+		// the wake's time is over as a pass it began still runs
+		{},
+		{front: true, kinds: []string{SidecarWindowWake}, sends: true},
+		// the person left with a mail on its way, and the OS gave it time
+		{kinds: []string{SidecarWindowWake, SidecarWindowSend}, sends: true},
+		{kinds: []string{SidecarWindowWake}},
+	} {
+		report(test.front, test.kinds...)
+		client.passSmtp(run, sender.binding)
+		if status := testMailSenderStatus(t, client); (run.smtp != nil) != test.sends || status.Running != test.sends {
+			t.Fatalf("in front %t with the windows %q, a sender %t and the status %+v", test.front, test.kinds, run.smtp != nil, status)
+		}
 	}
 }

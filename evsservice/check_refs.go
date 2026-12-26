@@ -400,6 +400,7 @@ func checkStorageLimit(view *PushView) *EvsCheckRefusal {
 			}
 		}
 	}
+	quotaPush.DropGrows = quotaDropPush(quotaPush) && view.Stage != PushStagePart && !dropUploadsFit(view)
 	quotaRefusal := view.Quota.CheckPush(quotaPush)
 	if quotaRefusal == nil {
 		if view.ClusterFull && QuotaRefusesAtLimit(quotaPush) {

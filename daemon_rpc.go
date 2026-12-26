@@ -292,6 +292,10 @@ func (self *Daemon) dispatch(line []byte, session *daemonSession, run func(handl
 	call.Agent = agent
 	handled = true
 	var sign *agentSign
+	var start *SidecarStart
+	if call.Sidecar != nil {
+		start = call.Sidecar.StartOf()
+	}
 	result, err, timedOut := run(func(ctx context.Context) (any, error) {
 		defer self.endParams(call.Params)
 		peerCtx := withDaemonPeer(ctx, hello)
@@ -314,6 +318,10 @@ func (self *Daemon) dispatch(line []byte, session *daemonSession, run func(handl
 			failure := err
 			if call.Sidecar != nil {
 				failure = call.Sidecar.StorageFailure(err)
+				// a handler that sets its device itself, as some tests' do, has no start from before its call
+				if start != nil {
+					failure = start.Failure(failure)
+				}
 			}
 			response.Error.Data = newDaemonRpcErrorData(failure)
 			if sign != nil {

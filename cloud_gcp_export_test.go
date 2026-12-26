@@ -233,7 +233,16 @@ type CloudGcpSignInForTest struct {
 
 // Begins a sign-in with redirectUri, or the loopback for "".
 func (self *CloudGcpForTest) SignIn(oauth *OauthSettings, redirectUri string) (*CloudGcpSignInForTest, error) {
-	signIn, err := newCloudGcpSignIn(self.api, oauth, redirectUri)
+	signIn, err := newCloudGcpSignIn(self.api, oauth, redirectUri, false)
+	if err != nil {
+		return nil, err
+	}
+	return &CloudGcpSignInForTest{signIn: signIn}, nil
+}
+
+// Begins a page's sign-in, which comes back to returnUrl.
+func (self *CloudGcpForTest) BrowserSignIn(oauth *OauthSettings, returnUrl string) (*CloudGcpSignInForTest, error) {
+	signIn, err := newCloudGcpSignIn(self.api, oauth, returnUrl, true)
 	if err != nil {
 		return nil, err
 	}
@@ -319,4 +328,10 @@ func CloudGcpErrorForTest(err error) string {
 func HoldCloudSignInForTest(start *CloudSignInStart, stackId Id, expiresAt time.Time) {
 	start.stackId = stackId
 	start.ExpiresMs = expiresAt.UnixMilli()
+}
+
+// The same for a stack whose making was cut off, with what the wizard read of it from its record.
+func HoldCloudPlannedSignInForTest(start *CloudSignInStart, planned *CloudStackResources, expiresAt time.Time) {
+	HoldCloudSignInForTest(start, planned.StackId, expiresAt)
+	start.scope = &cloudSignInScope{cloud: planned.Cloud, region: planned.Region, account: planned.Account, planned: true}
 }

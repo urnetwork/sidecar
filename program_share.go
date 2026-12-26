@@ -483,13 +483,20 @@ func (self *Sidecar) programReviewedShareSource(ctx context.Context, args *Progr
 			rows = append(rows, row)
 		}
 	}
-	serving := ProgramCommunityServingDevices(&ProgramCommunityDevices{
-		Ref: ref, MemberId: vault.memberId, Rows: rows,
-		// the config's rows do not say which devices run ur daemon: this one, where it does
-		Daemon: func(sidecarId Id) bool { return daemon && sidecarId == deviceId },
-	})
+	// the config's rows do not say which devices serve shares: this one, where its ur daemon or its app does
+	servesHere := daemon || self.ServesProgramShares()
+	servingOf := func(listening map[Id]bool) *ProgramCommunityServing {
+		return ProgramCommunityServingDevices(&ProgramCommunityDevices{
+			Ref: ref, MemberId: vault.memberId, Rows: rows,
+			Daemon: func(sidecarId Id) bool { return servesHere && sidecarId == deviceId || listening[sidecarId] },
+		})
+	}
+	serving := servingOf(nil)
 	if !programShareHostProved(ref, vault.memberId, host) {
 		serving = &ProgramCommunityServing{Warning: ProgramCommunityServingProofRequired}
+	} else if serving.Warning == ProgramCommunityServingNone {
+		// and any other of the member's that serves the host already, for a share made before
+		serving = servingOf(self.programShareListening(ctx, host))
 	}
 	return &ProgramShareSource{
 		Program: review.definition, archive: review.archive, Removed: sheet.removedByRule, Host: host, Zone: zone, Serving: serving,

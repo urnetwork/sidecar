@@ -101,11 +101,11 @@ func (self *Sidecar) RecoveryAnchor() (Id, []byte, error) {
 	if identity == nil {
 		return Id{}, nil, ErrSidecarNoIdentity
 	}
-	anchor, err := self.Anchor()
-	if err != nil || anchor == nil {
+	genesisSha256, err := self.followedGenesis()
+	if err != nil {
 		return Id{}, nil, fmt.Errorf("%w: no anchored genesis", ErrRecoveryBindingNotReady)
 	}
-	return identity.NetworkId, bytes.Clone(anchor.GenesisSha256), nil
+	return identity.NetworkId, genesisSha256, nil
 }
 
 // The hash of the signing key of the recovery code that counts for this device's member now, nil for none; false while
@@ -243,7 +243,7 @@ func (self *Sidecar) BindRecovery(ctx context.Context, binding *RecoveryBinding,
 	}
 	configKey, err := configKeys.CurrentConfigKey(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("%w: no config key: %v", ErrRecoveryBindingNotReady, err)
+		return nil, fmt.Errorf("%w: no config key: %w", ErrRecoveryBindingNotReady, err)
 	}
 	if configKey == nil {
 		return nil, fmt.Errorf("%w: no config key", ErrRecoveryBindingNotReady)

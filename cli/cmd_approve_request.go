@@ -135,6 +135,8 @@ type urRequestItem struct {
 	Review    string   `json:"review,omitempty"`
 	Code      string   `json:"code,omitempty"`
 	Decisions []string `json:"decisions"`
+	// The device that asked no longer waits for it: approving it does nothing, and is refused.
+	Retired bool `json:"retired,omitempty"`
 	// A calendar write's event count, the indexes its cards number from 0; 0 for every other kind.
 	EventCount int `json:"event_count,omitempty"`
 	// ur approve's own: the network it was read from, "" where the call named none (approve_networks.go)
@@ -201,6 +203,7 @@ func urApproveRequestMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 						Decisions: item.Decisions,
 						Review:    item.Review,
 						Code:      item.Code,
+						Retired:   item.Retired,
 					}
 					if item.Render != nil {
 						approvalId := item.ApprovalId
@@ -282,6 +285,9 @@ func urPrintRequests(cli *urCli, items []*urRequestItem) {
 		if answers == "" {
 			answers = "not this device's to decide"
 		}
+		if item.Retired {
+			answers += ", no longer waited for"
+		}
 		cli.printf("%s  request %s  %s\n", item.ApprovalId, kind, answers)
 	}
 }
@@ -339,6 +345,9 @@ func decideUrRequest(ctx context.Context, cli *urCli, approvalId sidecar.Id, opt
 		}
 		return fmt.Errorf("this device may answer the request only with %s", strings.Join(item.Decisions, " or "))
 	}
+	if item.Retired && decision == sidecar.SidecarDecisionApprove {
+		return sidecar.ErrApprovalRetired
+	}
 	// what an approval signs: the count the request names, or the person's narrower one (the file's uses paragraph)
 	covered := uses
 	if decision == sidecar.SidecarDecisionApprove {
@@ -363,7 +372,7 @@ func decideUrRequest(ctx context.Context, cli *urCli, approvalId sidecar.Id, opt
 		fmt.Fprintln(tty, sidecar.ApprovalPrintable(line))
 	}
 	switch {
-	case item.Channel == "presence":
+	case item.Channel == "presence" && decision == sidecar.SidecarDecisionApprove:
 		fmt.Fprintln(tty, "This is this sidecar's own request: your presence key signs it, never this device alone.")
 	case item.Channel == "unlock" && decision == sidecar.SidecarDecisionApprove:
 		fmt.Fprintf(tty, "This is this computer's own request, code %s. Unlock only if the prompt shows that code.\n", sidecar.ApprovalPrintable(item.Code))

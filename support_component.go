@@ -7,7 +7,7 @@
 // a message waits for support:urnetwork's current version. The network's settings come from its verified compute block
 // (support_sources_compute.go), and the token the Sidecar's exchange mints for the feedback audience, its resource the
 // support line's host (support_token.go). Sidecar.SecretMatcher already reads compute custody at each send. The release switch
-// SupportSettings.ServiceEnabled keeps message submission and the push topic disabled until G-SUP-service passes (§28.21).
+// SupportSettings.ServiceEnabled, off, keeps message submission and the push topic disabled (§28.21).
 
 package sidecar
 
@@ -27,7 +27,12 @@ func init() {
 // (support_push_topic.go).
 func newSidecarSupportClient(sidecar *Sidecar) (*SupportClient, error) {
 	supportLog, _ := sidecar.settings.SupportLog.(*SupportLog)
+	if page, ok := sidecar.settings.SupportLog.(memberPageSupportWriter); ok {
+		// a page's: what it hands to components still only writes (support_log_member_page.go)
+		supportLog = page.ring
+	}
 	policy := &computePolicySupportSource{sidecar: sidecar}
+	agreement := newSidecarSupportAgreement(sidecar)
 	client, err := NewSupportClient(&SupportClientArgs{
 		Host:     sidecar,
 		Settings: sidecar.settings.Support,
@@ -44,14 +49,21 @@ func newSidecarSupportClient(sidecar *Sidecar) (*SupportClient, error) {
 			Network:     &computeNetworkSupportSource{sidecar: sidecar},
 			// the feedback audience's token from this Sidecar's exchange, for the line's host (SUP-M13-08)
 			Tokens: newSidecarSupportTokenSource(sidecar, policy),
+			// a device that uses no remote compute learns the line from the first turn to support on
+			WantPolicy: func() {
+				if gate, err := sidecar.ComputePolicyGate(); err == nil {
+					gate.want()
+				}
+			},
+			Agreed: agreement.stands,
 		},
 	})
 	if err != nil {
 		return nil, err
 	}
 	// listed as AddComponent lists one, without its wake, as the compute client's is: the client constructs before the
-	// run loop's first pass, which attaches every listed component (compute_sidecar.go). With the release's switch off
-	// the topic stays dark with the rest of the skill, holding no subscription
+	// run loop's first pass, which attaches every listed component (compute_sidecar.go). It holds the topic once the
+	// client asks for events. With the release's switch off the topic stays dark with the rest of the skill
 	leg, ok := sidecar.leg.(*sidecarConnectLeg)
 	if !ok || !client.settings.ServiceEnabled {
 		// no client generations, so no push, or no skill: the loop's interval reads where anything does

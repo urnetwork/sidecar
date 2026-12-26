@@ -48,6 +48,7 @@ import (
 	"math"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"google.golang.org/protobuf/encoding/protowire"
@@ -64,6 +65,9 @@ type EvsDropPreviewArgs struct {
 	Paths []string
 	// Every file below each directory named, each a lineage.
 	Recursive bool
+	// The directory the person named, where Paths are the files below it that they were shown: what EvsDropConfirmText
+	// then asks them to type. Each path must be below it. Not with Recursive.
+	Under string
 	// Rename ancestors through file_id: not built, refused.
 	Follow bool
 	// Dry runs evs already holds, each batch's preview id in order: the lineages are walked again and evs read for
@@ -240,7 +244,17 @@ func (self *EvsRepo) DropHistoryPreview(ctx context.Context, args *EvsDropPrevie
 	if args.Follow {
 		return nil, fmt.Errorf("%w: --follow is not built", ErrEvsDropPath)
 	}
+	named := slices.Clone(args.Paths)
+	if args.Under != "" {
+		if len(args.Paths) == 0 || args.Recursive {
+			return nil, fmt.Errorf("%w: a directory with no files named below it", ErrEvsDropPath)
+		}
+		named = []string{args.Under}
+	}
 	for _, path := range args.Paths {
+		if args.Under != "" && !strings.HasPrefix(path, args.Under+"/") {
+			return nil, fmt.Errorf("%w: a file that is not below the directory named", ErrEvsDropPath)
+		}
 		if err := self.admitContent(ctx, evsContentName, path); err != nil {
 			return nil, err
 		}
@@ -257,7 +271,7 @@ func (self *EvsRepo) DropHistoryPreview(ctx context.Context, args *EvsDropPrevie
 	if err != nil {
 		return nil, err
 	}
-	preview := &EvsDropPreview{RefName: refName, NamedPaths: slices.Clone(args.Paths), repoId: self.repoId}
+	preview := &EvsDropPreview{RefName: refName, NamedPaths: named, repoId: self.repoId}
 	kept := false
 	defer func() {
 		// a dry run no drop can name takes its lists on disk with it
@@ -696,7 +710,7 @@ func (self *EvsRepo) dropStatement(ctx context.Context, head *EvsVerifiedHead, s
 		if len(sent) == 0 {
 			return nil, fmt.Errorf("%w: evs's log serves no statement at the drop's version %d", ErrEvsDropNotPending, version)
 		}
-		verified, err := self.client.verifier.VerifyStatement(ctx, sent, self.repoId, head.RefId)
+		verified, err := self.client.verifier.verifyAlone(ctx, sent, self.repoId, head.RefId, version)
 		if err != nil {
 			return nil, err
 		}

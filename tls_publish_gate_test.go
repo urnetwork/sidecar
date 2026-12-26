@@ -90,6 +90,8 @@ type tlsPublishGateBackend struct {
 	grants    *AclGrantFiler
 	sidecar   *sidecarTlsPublishBackend
 	directory string
+	// what a test makes of the endpoint, nil for itself
+	wrap func(endpoint tlsPublishEndpoint) tlsPublishEndpoint
 
 	stateLock sync.Mutex
 	served    []*tlsPublishGateServe
@@ -122,6 +124,10 @@ func (self *tlsPublishGateBackend) standingGrant(action *StoredCanonicalAction, 
 
 func (self *tlsPublishGateBackend) priorGrant(action *StoredCanonicalAction, detail *SidecarActionDetail, runId *Id, agentId *Id, now time.Time) ([]byte, bool) {
 	return self.sidecar.priorGrant(action, detail, runId, agentId, now)
+}
+
+func (self *tlsPublishGateBackend) withdraw(ctx context.Context, approvalId Id) error {
+	return self.sidecar.withdraw(ctx, approvalId)
 }
 
 func (self *tlsPublishGateBackend) authorize(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error {
@@ -157,6 +163,9 @@ func (self *tlsPublishGateBackend) serve(ctx context.Context, target *TlsFrontTa
 	}()
 	if err != nil {
 		return nil, err
+	}
+	if self.wrap != nil {
+		return self.wrap(listener), nil
 	}
 	return listener, nil
 }

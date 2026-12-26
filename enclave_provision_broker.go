@@ -441,12 +441,7 @@ func (self *enclaveRoomHost) observe(ctx context.Context, target EnclaveLifecycl
 	})
 	if ended || view.GetState() == protocol.EnclaveState_ENCLAVE_STATE_STOPPING {
 		stop, known := self.stopOf(ctx, target, place)
-		facts.Stop = stop
-		// the broker alone knows that the balance ended a room. A person's or a run's stop in the record stands
-		// before it, and a record that can't be read leaves the cause open, so nothing starts again unasked
-		if known && stop.Cause == "" && view.GetFailure() == EnclaveFailureBalance {
-			facts.Stop = EnclaveStopRecord{Cause: EnclaveStopBalance}
-		}
+		facts.Stop = enclaveStopWithBroker(view, stop, known)
 	}
 	if facts.Stop.Cause == EnclaveStopBalance {
 		facts.BalanceReady = self.balanceReady(ctx)
@@ -521,6 +516,19 @@ func enclaveRecordedStop(entries []*RecordReadEntry, target EnclaveLifecycleTarg
 				stop = EnclaveStopRecord{Cause: EnclaveStopRun, RunId: runId, Tainted: body.GetCauseRunTainted()}
 			}
 		}
+	}
+	return stop
+}
+
+// Why a room ended: the record's word, and what the broker alone knows. A standing hold is why nothing starts, whoever
+// stopped the room before it. That the balance ended one counts only behind a record that could be read and names no
+// other cause, so nothing starts again unasked.
+func enclaveStopWithBroker(view *protocol.EnclaveView, stop EnclaveStopRecord, known bool) EnclaveStopRecord {
+	switch {
+	case view.GetFailure() == EnclaveFailureHold:
+		return EnclaveStopRecord{Cause: EnclaveStopHold}
+	case view.GetFailure() == EnclaveFailureBalance && known && stop.Cause == "":
+		return EnclaveStopRecord{Cause: EnclaveStopBalance}
 	}
 	return stop
 }
@@ -639,19 +647,14 @@ func (self *enclaveRoomHost) inspect(ctx context.Context, enclaveId Id, incarnat
 	switch view.GetState() {
 	case protocol.EnclaveState_ENCLAVE_STATE_STOPPING, protocol.EnclaveState_ENCLAVE_STATE_STOPPED, protocol.EnclaveState_ENCLAVE_STATE_FAILED:
 		known := true
+		var stop EnclaveStopRecord
 		if state.SidecarId != nil {
-			var stop EnclaveStopRecord
 			target := EnclaveLifecycleTarget{EnclaveId: enclaveId, SidecarId: *state.SidecarId, Incarnation: incarnation}
 			stop, known = self.stopOf(ctx, target, place)
-			inspection.StopCause = string(stop.Cause)
 		}
-		if inspection.StopCause == "" && known {
-			switch view.GetFailure() {
-			case EnclaveFailureBalance:
-				inspection.StopCause = string(EnclaveStopBalance)
-			case EnclaveFailureLost:
-				inspection.StopCause = string(EnclaveStopLoss)
-			}
+		inspection.StopCause = string(enclaveStopWithBroker(view, stop, known).Cause)
+		if inspection.StopCause == "" && known && view.GetFailure() == EnclaveFailureLost {
+			inspection.StopCause = string(EnclaveStopLoss)
 		}
 	}
 	return inspection, nil

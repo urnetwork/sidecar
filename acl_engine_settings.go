@@ -19,6 +19,6 @@ type AclEngineSettings struct {
 // §8.6's 60 s.
 func DefaultAclEngineSettings() *AclEngineSettings {
 	return &AclEngineSettings{
-		ClockSkew: 60 * time.Second,
+		ClockSkew: aclClockSkew,
 	}
 }

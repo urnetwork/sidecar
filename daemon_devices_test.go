@@ -583,3 +583,72 @@ func TestDaemonNamesTheRefusalOfAMovingDevice(t *testing.T) {
 		t.Errorf("%+v", refusal)
 	}
 }
+
+// devices.refuse asks api only for a device that the log doesn't name, once a person confirmed it, and answers api's
+// refusal as a reply. A device that only reads, or waits itself, refuses nothing.
+func TestDevicesRefuseThroughTheDaemon(t *testing.T) {
+	world := newDevicesTestWorld(t)
+	phoneId, revokedId, pairedId := NewId(), NewId(), NewId()
+	world.admit(revokedId, world.memberId, 9)
+	world.editRow(revokedId, func(row *bridge.SidecarRow) { row.RevokedAt = 31 })
+	world.admit(pairedId, world.memberId, 9)
+	world.editRow(pairedId, func(row *bridge.SidecarRow) { row.Capabilities = configCapabilityPaired })
+	refuse := func(sidecarId Id, confirmed bool, transport *scriptedApiTransport) (*DaemonDevicesRefuseReply, *DaemonRpcError) {
+		t.Helper()
+		world.sidecar.sidecarApi = newTestSidecarApi(t, transport)
+		reply := &DaemonDevicesRefuseReply{}
+		rpcErr := world.call(t, DaemonModeControl, DaemonMethodDevicesRefuse, &DaemonDevicesRefuseParams{SidecarId: sidecarId}, confirmed, reply)
+		return reply, rpcErr
+	}
+	for _, c := range []struct {
+		name      string
+		sidecarId Id
+		confirmed bool
+		code      string
+	}{
+		{name: "unconfirmed", sidecarId: phoneId},
+		{name: "this device", sidecarId: world.selfId, confirmed: true},
+		{name: "no id", confirmed: true},
+		{name: "a device that is in", sidecarId: world.otherId, confirmed: true, code: SidecarRefuseSettled},
+		{name: "one that was taken out", sidecarId: revokedId, confirmed: true, code: SidecarRefuseSettled},
+		{name: "one paired in another way", sidecarId: pairedId, confirmed: true, code: SidecarRefuseSettled},
+	} {
+		transport := answerWith(http.StatusOK, `{}`)
+		reply, rpcErr := refuse(c.sidecarId, c.confirmed, transport)
+		if c.code == "" && rpcErr == nil || c.code != "" && (rpcErr != nil || reply.Refusal == nil || reply.Refusal.Code != c.code) {
+			t.Errorf("%s: %+v %v", c.name, reply, rpcErr)
+		}
+		if count := transport.requestCount(); count != 0 {
+			t.Errorf("%s: %d requests", c.name, count)
+		}
+	}
+	transport := answerWith(http.StatusOK, `{}`)
+	if reply, rpcErr := refuse(phoneId, true, transport); rpcErr != nil || reply.Refusal != nil {
+		t.Errorf("a device that waits: %+v %v", reply, rpcErr)
+	}
+	transport.onlyRequest(t)
+	if reply, rpcErr := refuse(phoneId, true, answerWith(http.StatusOK, `{"error":{"message":"No.","code":"forbidden"}}`)); rpcErr != nil ||
+		reply.Refusal == nil || reply.Refusal.Code != SidecarRefuseForbidden {
+		t.Errorf("another's: %+v %v", reply, rpcErr)
+	}
+	if _, rpcErr := refuse(phoneId, true, answerWith(http.StatusServiceUnavailable, `later`)); rpcErr == nil {
+		t.Error("an api that doesn't answer refused a device")
+	}
+
+	for name, edit := range map[string]func(){
+		"one that only reads": func() {
+			world.editRow(world.selfId, func(row *bridge.SidecarRow) {
+				row.Capabilities |= uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY)
+			})
+		},
+		"one that waits itself": func() {
+			world.authority.edit(func() { delete(world.authority.sidecars, world.selfId) })
+		},
+	} {
+		edit()
+		transport := answerWith(http.StatusOK, `{}`)
+		if reply, rpcErr := refuse(phoneId, true, transport); rpcErr == nil || transport.requestCount() != 0 {
+			t.Errorf("%s: %+v after %d requests", name, reply, transport.requestCount())
+		}
+	}
+}

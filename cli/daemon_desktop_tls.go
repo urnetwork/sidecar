@@ -3,7 +3,6 @@ package cli
 
 import (
 	"context"
-	"errors"
 	"net"
 	"path/filepath"
 	"slices"
@@ -103,7 +102,7 @@ func (self *urDesktopTls) install(ctx context.Context, log sidecar.Logger) (func
 	grants := sidecar.NewAclGrantFiler(self.running, engine)
 	args.Publish = &sidecar.TlsPublishArgs{
 		Grants:      grants,
-		ClientNames: func() ([]string, error) { return self.clientNames(ctx) },
+		ClientNames: func() ([]string, error) { return self.follower.ClientNames(ctx) },
 		DaemonPorts: func() []int { return urTlsDaemonPorts(self.network.localListeners()) },
 		RecordProbeRefusal: func(reason sidecar.TlsProbeRefusal) {
 			log.Warningf("[ur]TLS publish target refused: %s", reason)
@@ -129,38 +128,6 @@ func (self *urDesktopTls) install(ctx context.Context, log sidecar.Logger) (func
 		unregister()
 		remove()
 	}, nil
-}
-
-// Names reserved by §7.7 at the exact config head this follower verified.
-func (self *urDesktopTls) clientNames(ctx context.Context) ([]string, error) {
-	state := self.follower.VerifiedState()
-	heads := self.follower.Heads()
-	if state == nil || self.follower.AclEngine() == nil || heads == nil || state.Base() == nil {
-		return nil, errors.New("the verified client names are unavailable")
-	}
-	base := state.Base()
-	head, err := heads.ReadConfigHead(ctx, base.GetConfigVersion(), base.GetConfigHeadSha256())
-	if err != nil {
-		return nil, err
-	}
-	if head == nil {
-		return nil, errors.New("the verified config head is unavailable")
-	}
-	table, err := head.Names()
-	if err != nil {
-		return nil, err
-	}
-	scopes := state.TeamScopeLabels()
-	names, err := sidecar.ConfigNames(table, state.Rows().GetSidecars(), scopes)
-	if err != nil {
-		return nil, err
-	}
-	reserved := slices.Clone(scopes)
-	for _, name := range names {
-		reserved = append(reserved, name)
-	}
-	slices.Sort(reserved)
-	return slices.Compact(reserved), nil
 }
 
 // A publish target cannot be any of the daemon's bound ports, including its IPv6 listeners.

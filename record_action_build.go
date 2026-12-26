@@ -155,8 +155,8 @@ func newCanonicalAction(action *protocol.CanonicalAction, known func(version uin
 // The version an action of row's kind is built at: its own, or where it sets none (0), version 7 for one that sets a
 // field only version 7 carries, a re-file's predecessor_grant_id or publish_generation (QD-1867), version 6 for one
 // that sets a field only version 6 and 7 carry, a publish's open_routes or visitor_pays (owner decisions 811, 812;
-// QD-1510), so a publish setting either is version 6 whoever builds it, and otherwise the kind's default, the row's
-// first.
+// QD-1510), so a publish setting either is version 6 whoever builds it, version 9 for one that sets a category's site
+// or the label it follows (§15.9), and otherwise the kind's default, the row's first.
 func canonicalActionBuildVersion(action *protocol.CanonicalAction, row *CanonicalActionKindFields) uint32 {
 	if version := action.GetVersion(); version != 0 || len(row.Versions) == 0 {
 		return version
@@ -174,6 +174,11 @@ func canonicalActionBuildVersion(action *protocol.CanonicalAction, row *Canonica
 	for _, number := range row.Version6 {
 		if field := fields.ByNumber(number); field != nil && message.Has(field) {
 			return canonicalActionVersionTlsSignIn
+		}
+	}
+	for _, number := range row.Version9 {
+		if field := fields.ByNumber(number); field != nil && message.Has(field) {
+			return canonicalActionVersionCategory
 		}
 	}
 	return row.Versions[0]

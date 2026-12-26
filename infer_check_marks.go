@@ -15,11 +15,39 @@ package sidecar
 
 import (
 	"context"
+	"fmt"
 	"slices"
 )
 
 // A run's mark that limits which models it reaches (§25.10), as the run store keeps it.
 const inferMarkLimitedUse = "limited_use"
+
+// Wires the marks into the router's checks: a run's from the network's run store, a gateway call's from the gateway that
+// bound it.
+func init() {
+	registerInferCheckSources("marks", func(sidecar *Sidecar, sources *InferCheckSources) error {
+		sources.Marks = &sidecarInferMarks{sidecar: sidecar}
+		return nil
+	})
+}
+
+// INFER's InferMarkSource over a Sidecar, read at use.
+type sidecarInferMarks struct {
+	sidecar *Sidecar
+}
+
+// See InferMarkSource.
+func (self *sidecarInferMarks) RunMarks(ctx context.Context, runId Id) ([]string, error) {
+	return self.sidecar.RunMarks(ctx, runId)
+}
+
+// See InferMarkSource: ErrRunMarksUnread for a binding no gateway of this process made.
+func (self *sidecarInferMarks) BindingMarks(ctx context.Context, binding *InferBinding) ([]string, error) {
+	if binding == nil || binding.marks == nil {
+		return nil, fmt.Errorf("%w: no gateway here bound the call", ErrRunMarksUnread)
+	}
+	return binding.marks(ctx)
+}
 
 // The marks a call carries: its binding's union, else its run's, else none.
 func (self *inferSourceChecker) callMarks(ctx context.Context, request *InferRequest) ([]string, error) {
