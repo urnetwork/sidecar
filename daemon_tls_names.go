@@ -20,6 +20,7 @@ import (
 	"errors"
 )
 
+// The names this computer gives, ErrTlsComponentAbsent where it can give none.
 func (self *Sidecar) givenNames() (*tlsNames, error) {
 	component := self.tlsComponent()
 	if component == nil || component.given == nil {
@@ -28,6 +29,7 @@ func (self *Sidecar) givenNames() (*tlsNames, error) {
 	return component.given, nil
 }
 
+// A method of one network that reads its params as P and hands them to handle with the names.
 func daemonTlsNamesMethod[P any](name string, handle func(ctx context.Context, names *tlsNames, params *P) (any, error)) *DaemonMethod {
 	return &DaemonMethod{
 		Name:    name,
@@ -46,6 +48,7 @@ func daemonTlsNamesMethod[P any](name string, handle func(ctx context.Context, n
 	}
 }
 
+// The methods of the file's comment, for the daemon's table.
 func daemonTlsNamesMethods() []*DaemonMethod {
 	return []*DaemonMethod{
 		daemonTlsNamesMethod(TlsMethodNames, func(ctx context.Context, names *tlsNames, params *TlsNamesParams) (any, error) {
@@ -120,6 +123,7 @@ func (self *Sidecar) answerNames(ctx context.Context, call *HarnessNamesCall) (*
 	return &HarnessNamesReply{Answer: answer}, nil
 }
 
+// The word that another device's app is told for err, never its text.
 func harnessNamesRefusal(err error) string {
 	switch {
 	case errors.Is(err, ErrTlsComponentAbsent):

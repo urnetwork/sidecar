@@ -331,6 +331,7 @@ type tlsRefileAsked struct {
 	service    string
 }
 
+// What the newest request of a re-file named, empty for none.
 func (self *tlsPublisher) refileAsked(publish *tlsPublish, key tlsRefileActionKey) tlsRefileAsked {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
