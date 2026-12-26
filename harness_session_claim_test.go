@@ -736,6 +736,9 @@ func TestSessionClaimRefusalsThatStillStop(t *testing.T) {
 	}
 	lift()
 
+	// apart from the renewal of the lease given up, whose timer is still set
+	clock := claims.clock.(*harnessTestClock)
+	clock.Advance(time.Second)
 	held, err := claims.acquire(ctx, runId)
 	if err != nil {
 		t.Fatal(err)
@@ -745,7 +748,6 @@ func TestSessionClaimRefusalsThatStillStop(t *testing.T) {
 	if lease, err := claims.acquire(ctx, nextRunId); lease != nil || !errors.Is(err, ErrSessionClaimUnavailable) || errors.Is(err, errSessionClaimStoreReadOnly) {
 		t.Fatalf("a refused claim admitted a run: %v, %v", lease, err)
 	}
-	clock := claims.clock.(*harnessTestClock)
 	awaitSessionExpiryTimer(t, ctx, clock, clock.Now().Add(claims.settings.SessionClaimRenewAfter))
 	clock.Advance(claims.settings.SessionClaimRenewAfter)
 	select {
@@ -876,6 +878,7 @@ func TestSessionClaimAsksAgainForAnUnansweredRenewal(t *testing.T) {
 	// the store applies the renewal, and its answer comes too late
 	onPush(tooLate)
 	asksAgain := clock.Now().Add(settings.SessionClaimRenewAfter + 2*settings.SessionClaimTimeout)
+	awaitSessionExpiryTimer(t, ctx, clock, clock.Now().Add(settings.SessionClaimRenewAfter))
 	clock.Advance(settings.SessionClaimRenewAfter)
 	awaitSessionExpiryTimer(t, ctx, clock, asksAgain)
 	if !lease.live() || !lease.admitsWork() {
@@ -890,6 +893,7 @@ func TestSessionClaimAsksAgainForAnUnansweredRenewal(t *testing.T) {
 	// no answer comes in time any more
 	onPush(tooLate)
 	asksAgain = clock.Now().Add(settings.SessionClaimRenewAfter + 2*settings.SessionClaimTimeout)
+	awaitSessionExpiryTimer(t, ctx, clock, clock.Now().Add(settings.SessionClaimRenewAfter))
 	clock.Advance(settings.SessionClaimRenewAfter)
 	awaitSessionExpiryTimer(t, ctx, clock, asksAgain)
 	clock.Advance(settings.SessionClaimDuration)

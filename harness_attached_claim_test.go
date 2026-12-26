@@ -149,6 +149,8 @@ func TestAttachedSessionClaimTakeover(t *testing.T) {
 	renewed := clock.Now().Add(179 * time.Second)
 	clock.Advance(89 * time.Second)
 	awaitSessionExpiryTimer(t, wait, clock, renewed)
+	// the next renewal, a second before that term ends
+	awaitSessionExpiryTimer(t, wait, clock, renewed.Add(-time.Second))
 	later.Advance(91 * time.Second)
 	clock.Advance(2 * time.Second)
 	refused()
