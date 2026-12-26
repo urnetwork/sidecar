@@ -849,7 +849,10 @@ plan      PreviewDeviceRevoke derives at the tip: since_n as above, the first en
           cosign sign such a plan only with that digest, which a surface sends once the person was
           shown the counts, so an older one is refused by name. A loss time after a merge entry that
           is the newest of all proposes the position after it: the act then signs Suspend{target}
-          first, whose entry is that position. An alarm's own answer starts after such an entry too
+          first, whose entry is that position. An alarm's own answer keeps the alarm's position,
+          since a foreign device could else shield what it did before by signing a merge: where
+          that loses files, one press answers REVOKE_LOSES_FILES with nothing signed, and the
+          alarm's plan, shown with what it loses and no later time, signs and decides it
 sign      RevokeDevice re-derives the plan at the tip it signs at, answering REVOKE_STALE only if
           its PlanId changed and REVOKE_PARKS_SELF if P now holds this sidecar, while park and
           void items that records entered after the preview add, each resting on a signature in

@@ -150,6 +150,8 @@ type deviceRevokeDerivation struct {
 	revokedAt uint64
 	// since_n is the position after the tip, which a Suspend signed ahead of the revocation takes
 	holdsFirst bool
+	// the alarm whose revoke answer this is, nil for none: signing it decides that alarm
+	approvalId *Id
 	// the pin the plan was derived at
 	at             *bridge.AuthPin
 	targetMemberId Id
@@ -215,7 +217,13 @@ func (self *Sidecar) keepRevokePreview(derivation *deviceRevokeDerivation) {
 		self.revokePlans.settings = defaultSidecarRevokePlanSettings()
 	}
 	self.revokePlans.previews = slices.DeleteFunc(self.revokePlans.previews, func(preview *sidecarRevokePreview) bool {
-		return preview.derivation.plan.PlanId == derivation.plan.PlanId
+		if preview.derivation.plan.PlanId != derivation.plan.PlanId {
+			return false
+		}
+		if derivation.approvalId == nil {
+			derivation.approvalId = preview.derivation.approvalId
+		}
+		return true
 	})
 	self.revokePlans.previews = append(self.revokePlans.previews, &sidecarRevokePreview{derivation: derivation})
 	if previewMaxCount := self.revokePlans.settings.previewMaxCount; previewMaxCount < len(self.revokePlans.previews) {

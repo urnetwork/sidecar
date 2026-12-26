@@ -7,7 +7,6 @@ package sidecar
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"testing"
 	"time"
@@ -235,36 +234,88 @@ func TestDeviceRevokeAfterAMoveThatIsTheNewestEntryKeepsItsFiles(t *testing.T) {
 	}
 }
 
-// An alarm's revoke answer names no time of the person's, so it never takes what the device brought in.
-func TestAlarmRevokeAnswerKeepsWhatTheDeviceBroughtIn(t *testing.T) {
+// The answer to an alarm starts at the alarm, though the device brought its storage in later: what it did before the move
+// goes too, and signing a merge shields nothing of it. The plan names what that loses, one press alone signs nothing, and
+// the plan itself decides the alarm.
+func TestAlarmRevokeAnswerStartsAtTheAlarmThoughFilesAreLost(t *testing.T) {
 	world := newRevokeTestWorld(t)
-	byAdmin := NewId()
+	byAdmin, hiddenId := NewId(), NewId()
 	world.admit(byAdmin, world.memberId, world.n+1)
 	world.editRow(byAdmin, func(row *bridge.SidecarRow) { row.IdentityKeySha256 = testSigningKeyHash(bytes.Repeat([]byte{7}, 32)) })
 	world.authority.edit(func() { world.authority.sidecars[byAdmin].IdentityKey = bytes.Repeat([]byte{7}, 32) })
-	world.apply(func(entry *SidecarAuthorityEntry) {
+	alarmed := world.apply(func(entry *SidecarAuthorityEntry) {
 		entry.Effects = []*SidecarAuthorityEffect{alarmTestAdmit(t, byAdmin, world.memberId, alarmTestSigner(NewId()))}
+	}).Pin.GetVersion()
+	between := world.apply(nil).Pin.GetVersion()
+	world.authority.edit(func() {
+		world.authority.cascades[revokeTestCascadeKey{targetId: byAdmin, sinceN: alarmed}] = []DeviceRevokeItem{
+			{Effect: DeviceRevokeEffectPark, Kind: DeviceRevokeKindDevice, Id: hiddenId.Bytes(), Position: between},
+		}
 	})
-	at, _ := world.bringIn(byAdmin, protocol.RepoKind_REPO_KIND_GENERAL)
-	items, err := world.sidecar.PendingApprovals()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, item := range items {
-		if item.Kind != SidecarApprovalAdmissionAlarm || item.SidecarId == nil || *item.SidecarId != byAdmin {
-			continue
-		}
-		plan, err := world.sidecar.PreviewApprovalRevoke(item.ApprovalId)
-		if err != nil || plan.SinceN != at+1 || plan.Loses != nil {
-			t.Fatalf("the alarm's plan: %+v, %v", plan, err)
-		}
-		if err := world.sidecar.DecideApproval(context.Background(), item.ApprovalId, SidecarDecisionRevoke, SidecarActConfirmed, nil); err != nil {
+	world.bringIn(byAdmin, protocol.RepoKind_REPO_KIND_GENERAL, protocol.RepoKind_REPO_KIND_VAULT)
+	alarm := func() *SidecarApprovalItem {
+		t.Helper()
+		items, err := world.sidecar.PendingApprovals()
+		if err != nil {
 			t.Fatal(err)
 		}
-		requirePostedTypes(t, world.posted(t), bridge.SignedType_SIGNED_SUSPEND, bridge.SignedType_SIGNED_SIDECAR_REVOKE)
-		return
+		for _, item := range items {
+			if item.Kind == SidecarApprovalAdmissionAlarm && item.SidecarId != nil && *item.SidecarId == byAdmin {
+				return item
+			}
+		}
+		return nil
 	}
-	t.Fatalf("no admission alarm among %+v", items)
+	item := alarm()
+	if item == nil {
+		t.Fatal("no admission alarm")
+	}
+	err := world.sidecar.DecideApproval(t.Context(), item.ApprovalId, SidecarDecisionRevoke, SidecarActConfirmed, nil)
+	if revokeCode(err) != DeviceRevokeCodeLosesFiles || len(world.posted(t)) != 0 || alarm() == nil {
+		t.Fatalf("one press: %v, %d statements", err, len(world.posted(t)))
+	}
+	plan, err := world.sidecar.PreviewApprovalRevoke(item.ApprovalId)
+	if err != nil || plan.SinceN != alarmed || plan.Loses == nil || plan.Loses.Projects != 1 || plan.Loses.Vaults != 1 {
+		t.Fatalf("the alarm's plan: %+v, %v", plan, err)
+	}
+	if len(plan.Items) == 0 || !bytes.Equal(plan.Items[0].Id, hiddenId.Bytes()) {
+		t.Fatalf("the device let in between goes unsaid: %+v", plan.Items)
+	}
+	if _, err := world.sidecar.RevokeDeviceChosen(t.Context(), plan.PlanId, &DeviceRevokeChoice{}, SidecarActConfirmed, nil); revokeCode(err) != DeviceRevokeCodeLosesFiles || alarm() == nil {
+		t.Fatalf("the plan without its digest: %v", err)
+	}
+	if _, err := world.sidecar.RevokeDeviceChosen(t.Context(), plan.PlanId, &DeviceRevokeChoice{Loses: plan.Loses.Digest[:]}, SidecarActConfirmed, nil); err != nil {
+		t.Fatal(err)
+	}
+	posts := world.posted(t)
+	requirePostedTypes(t, posts, bridge.SignedType_SIGNED_SIDECAR_REVOKE)
+	revoke := &bridge.SidecarRevoke{}
+	postedBody(t, posts[0], revoke)
+	if revoke.GetSinceN() != alarmed || alarm() != nil {
+		t.Fatalf("revoked from %d, the alarm still open: %v", revoke.GetSinceN(), alarm() != nil)
+	}
+}
+
+// In the log a foreign device's merge changes nothing of its removal: whoever it let in before is held back as without one.
+func TestDeviceRevokeFromItsAdmissionHoldsBackWhomItLetInBeforeItsMove(t *testing.T) {
+	for _, merges := range []bool{true, false} {
+		net := newTestConfigNet(t)
+		foreign := net.device("foreign", net.ownerMemberId)
+		since := net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.admission(foreign, nil, false, 0, 0)).Pin.GetVersion()
+		hidden := net.device("hidden", net.ownerMemberId)
+		net.admitDevice(foreign, hidden, 0)
+		if merges {
+			net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.hostedIndexerSet(foreign, false))
+			net.mustPost(foreign, bridge.SignedType_SIGNED_INDEXER_SET, net.hostedMergeSet(foreign, "foreign"))
+		}
+		if net.log.State().Parked(hidden.sidecarId) {
+			t.Fatal("held back before the removal")
+		}
+		net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.compromise(foreign, since))
+		if state := net.log.State(); !state.Parked(hidden.sidecarId) {
+			t.Errorf("merged %v: the device it let in stands", merges)
+		}
+	}
 }
 
 // The log itself: a removal from the entry that held the device back leaves the merge entry's word standing, and one from the
@@ -284,9 +335,7 @@ func TestDeviceRevokeFromItsSuspensionLeavesTheMoveStanding(t *testing.T) {
 				Header: net.header(), Subject: laptop.sidecarId.Bytes(), SuspendId: testConfigId("held back").Bytes(),
 			}).Pin.GetVersion()
 		}
-		net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, &bridge.SidecarRevoke{
-			Header: net.header(), SidecarId: laptop.sidecarId.Bytes(), Reason: bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_COMPROMISE, SinceN: since,
-		})
+		net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.compromise(laptop, since))
 		state := net.log.State()
 		merges := state.HostedStoreMerges()
 		if len(merges) != 1 || merges[0].At != at || keeps && since != at+1 {

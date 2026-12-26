@@ -562,6 +562,43 @@ func TestRevokeSaysWhichFilesNoLongerOpen(t *testing.T) {
 	}
 }
 
+// ur approve <approval_id> --revoke of a device that brought files in: the alarm's plan with what it loses, no time that
+// would spare the device, and the plan shown is what is signed, in place of the alarm's own answer.
+func TestApproveRevokeThatLosesFilesSignsThePlanShown(t *testing.T) {
+	approvalId, subject, planId := sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
+	loses := &sidecar.DeviceRevokeLoses{Projects: 1, KeepsFromN: 30, KeepsFrom: time.UnixMilli(1_800_000_000_000), Digest: [32]byte{0x5e}}
+	target := &testUrApprovalsTarget{
+		items: []*sidecar.SidecarApprovalItem{{ApprovalId: approvalId, Kind: sidecar.SidecarApprovalAdmissionAlarm, SidecarId: &subject,
+			Decisions: []string{sidecar.SidecarDecisionApprove, sidecar.SidecarDecisionRevoke, sidecar.SidecarDecisionDeny}}},
+		revokePlan: &sidecar.DeviceRevokePlan{PlanId: planId, SidecarId: subject, Reason: sidecar.DeviceRevokeCompromise, SinceN: 14, Signatures: 1, Loses: loses},
+	}
+	devices := &testUrDevices{revoke: &sidecar.DaemonDevicesRevokeReply{Position: 31}}
+	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		if err := registerUrDaemonMethods(daemon, "test", target, osKeyStoreKeyFile, func() []sidecar.SidecarHostCredentialStore { return nil }); err != nil {
+			t.Fatal(err)
+		}
+		for _, method := range devices.methods() {
+			if err := daemon.RegisterMethod(method); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+	tty := &testTty{lines: []string{"yes"}}
+	cli.openTty = func() (urTty, error) { return tty, nil }
+	if code := cli.main(t.Context(), []string{"ur", "approve", approvalId.String(), "--revoke"}); code != urExitOk || !strings.Contains(stdout.String(), "revoked at entry 31") {
+		t.Fatalf("exit %d: %q %q", code, stdout.String(), stderr.String())
+	}
+	shown := tty.written.String()
+	if !strings.Contains(shown, "for good: 1 project that") || !strings.Contains(shown, "If you didn't add this device, these aren't your files.") || strings.Contains(shown, "2027-01-15") {
+		t.Errorf("the terminal showed %q", shown)
+	}
+	calls, params := devices.callsOf(sidecar.DaemonMethodDevicesRevoke), &sidecar.DaemonDevicesRevokeParams{}
+	if len(calls) != 1 || json.Unmarshal(calls[0].params, params) != nil || params.PlanId != planId || params.Loses != hex.EncodeToString(loses.Digest[:]) || len(target.decisions) != 0 {
+		t.Fatalf("signed %+v, decided %v", params, target.decisions)
+	}
+}
+
 // A refusal ends the command with its code and what it means, REVOKE_PARKS_SELF naming its entry, before any question;
 // a refused presence check after the yes is REVOKE_CANCELLED; and at k > 1 the command prints the proposal to approve.
 func TestRevokePrintsRefusalsAndTheProposal(t *testing.T) {

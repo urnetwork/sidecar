@@ -504,12 +504,23 @@ func (self *Sidecar) RevokeDevicePlan(ctx context.Context, planId Id, revokeKeyI
 	return self.revokeDevicePlan(ctx, planId, &DeviceRevokeChoice{RevokeKeyIds: revokeKeyIds}, origin, check)
 }
 
-// RevokeDevicePlan as the person chose it.
+// RevokeDevicePlan as the person chose it. An alarm's plan (PreviewApprovalRevoke) decides its alarm once it is signed.
 func (self *Sidecar) RevokeDeviceChosen(ctx context.Context, planId Id, choice *DeviceRevokeChoice, origin SidecarActOrigin, check SidecarPresenceCheck) (*DeviceRevocation, error) {
-	if choice.Keep {
-		return self.revokeDeviceKeeping(ctx, planId, choice, origin, check)
+	var approvalId *Id
+	if preview := self.revokePreview(planId); preview != nil {
+		approvalId = preview.approvalId
 	}
-	return self.revokeDevicePlan(ctx, planId, choice, origin, check)
+	revoke := self.revokeDevicePlan
+	if choice.Keep {
+		revoke = self.revokeDeviceKeeping
+	}
+	revocation, err := revoke(ctx, planId, choice, origin, check)
+	if approvalId != nil && (err == nil || errors.Is(err, ErrSidecarActPending)) {
+		if closeErr := self.closeApprovalItem(*approvalId, SidecarDecisionRevoke); closeErr != nil {
+			self.log.Warningf("[identity]the alarm %s stays open after its device's removal: %s", *approvalId, closeErr)
+		}
+	}
+	return revocation, err
 }
 
 // Signs the plan of planId as choice says.
@@ -716,7 +727,7 @@ func (self *Sidecar) revokeDevicePlan(ctx context.Context, planId Id, choice *De
 
 // The plan an alarm's revoke answer signs, for a UI to show before the person decides (§5.6's revocation: §18.5's
 // alarm answers that revoke a named device run as PreviewDeviceRevoke and RevokeDevice with the since_n the alarm
-// fixes): a compromise revocation of the item's device from the entry that opened the item.
+// fixes): a compromise revocation of the item's device from the entry that opened the item. Signing it decides the item.
 func (self *Sidecar) PreviewApprovalRevoke(approvalId Id) (*DeviceRevokePlan, error) {
 	identity, authority, cloudScope, err := self.deviceRevokeState()
 	if err != nil {
@@ -744,30 +755,24 @@ func (self *Sidecar) PreviewApprovalRevoke(approvalId Id) (*DeviceRevokePlan, er
 	if err != nil {
 		return nil, err
 	}
-	derivation.cloudScope = cloudScope
+	derivation.cloudScope, derivation.approvalId = cloudScope, &approvalId
 	self.keepRevokePreview(derivation)
 	return self.previewCloudRevoke(self.ctx, derivation), nil
 }
 
-// The plan of an alarm item's revoke answer: compromise, from the position the alarm fixed, or from the first one after it
-// that loses no files (identity_revoke_loses.go).
+// The plan of an alarm item's revoke answer: compromise, from the position the alarm fixed, whatever that loses
+// (identity_revoke_loses.go).
 func (self *Sidecar) deriveApprovalRevoke(authority SidecarAuthority, identity *SidecarIdentity, item *sidecarApprovalRecord) (*deviceRevokeDerivation, error) {
 	if item.SidecarId == nil || item.Position == 0 {
 		return nil, ErrSidecarApprovalUnknown
 	}
-	derive := func(sinceN uint64) (*deviceRevokeDerivation, error) {
-		return self.deriveDeviceRevoke(authority, identity, *item.SidecarId, DeviceRevokeCompromise, time.Time{}, sinceN, true)
-	}
-	derivation, err := derive(item.Position)
-	if err == nil && derivation.plan.Loses != nil {
-		// the person chose no time, so it takes none of what the device brought in. The device's own page can start earlier
-		return derive(derivation.plan.Loses.KeepsFromN)
-	}
-	return derivation, err
+	return self.deriveDeviceRevoke(authority, identity, *item.SidecarId, DeviceRevokeCompromise, time.Time{}, item.Position, true)
 }
 
 // An alarm item's revoke answer: the compromise revocation of its device from the alarm's position, through
-// RevokeDevicePlan. No key is revoked from here; `ur devices revoke` offers them.
+// RevokeDevicePlan. No key is revoked from here; `ur devices revoke` offers them. One that loses files is REVOKE_LOSES_FILES
+// and signs nothing: the person sees PreviewApprovalRevoke's plan first, which RevokeDeviceChosen signs and which decides
+// the alarm.
 func (self *Sidecar) decideApprovalRevoke(ctx context.Context, authority SidecarAuthority, item *sidecarApprovalRecord, origin SidecarActOrigin, check SidecarPresenceCheck) error {
 	identity, currentAuthority, cloudScope, err := self.deviceRevokeState()
 	if err != nil {

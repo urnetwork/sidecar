@@ -10,8 +10,10 @@
 //	digest   SHA-256("urnetwork-sidecar-v1/revoke-loses" || 0x00 || sidecar_id || u64be(since_n) || each repo_id, in order),
 //	         a part of PlanId. The removal is asked for with it (DeviceRevokeChoice.Loses), else it's REVOKE_LOSES_FILES, so
 //	         an app that doesn't show it can't remove the device this way
-//	preset   nothing the person didn't choose reaches back before a move: neither a loss time later than every entry, nor an
-//	         alarm's own position
+//	preset   a loss time later than every entry never reaches back to a move
+//	alarm    its revoke answer starts at the alarm's own position, always: a device that somebody else let in would else shield
+//	         what it did before by signing a merge. The plan names what that loses, and one press without the digest signs
+//	         nothing. A surface shows no later time there, which would talk the person into sparing that device
 //
 // Every leg.
 

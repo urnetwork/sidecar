@@ -138,6 +138,8 @@ type DaemonDevicesPreviewParams struct {
 	LostAtMs int64 `json:"lost_at_ms,omitempty"`
 	// compromise: a position the person moved since_n to; 0 for the proposed one.
 	SinceN uint64 `json:"since_n,omitempty"`
+	// In place of all of these but the network: the alarm whose revoke answer the plan is (PreviewApprovalRevoke).
+	ApprovalId *Id `json:"approval_id,omitempty"`
 }
 
 // A plan as devices.preview answers it.
@@ -395,6 +397,22 @@ func daemonDevicesTarget(running *Sidecar, device string) (Id, error) {
 	return named[0], nil
 }
 
+// The plan that devices.preview's params ask for.
+func daemonDevicesPreview(ctx context.Context, running *Sidecar, params *DaemonDevicesPreviewParams) (*DeviceRevokePlan, error) {
+	if params.ApprovalId != nil {
+		return running.PreviewApprovalRevoke(*params.ApprovalId)
+	}
+	sidecarId, err := daemonDevicesTarget(running, params.Device)
+	if err != nil {
+		return nil, err
+	}
+	lostAt := time.Time{}
+	if params.LostAtMs != 0 {
+		lostAt = time.UnixMilli(params.LostAtMs)
+	}
+	return running.PreviewDeviceRevoke(ctx, sidecarId, params.Reason, lostAt, params.SinceN)
+}
+
 // The plan that devices.revoke's params name and the person's choice, as devices.revoke and devices.revoke.begin take them.
 func daemonDevicesRevokeArgs(call *DaemonCall) (*DaemonDevicesRevokeParams, *DeviceRevokeChoice, error) {
 	params := &DaemonDevicesRevokeParams{}
@@ -523,18 +541,7 @@ func DaemonDevicesMethods(daemon *Daemon) []*DaemonMethod {
 				if err := decodeDaemonDevicesParams(call, params); err != nil {
 					return nil, err
 				}
-				sidecarId, err := daemonDevicesTarget(call.Sidecar, params.Device)
-				if refusal := daemonDeviceRefusal(err); refusal != nil {
-					return &DaemonDevicesPreviewReply{Refusal: refusal}, nil
-				}
-				if err != nil {
-					return nil, err
-				}
-				lostAt := time.Time{}
-				if params.LostAtMs != 0 {
-					lostAt = time.UnixMilli(params.LostAtMs)
-				}
-				plan, err := call.Sidecar.PreviewDeviceRevoke(ctx, sidecarId, params.Reason, lostAt, params.SinceN)
+				plan, err := daemonDevicesPreview(ctx, call.Sidecar, params)
 				if refusal := daemonDeviceRefusal(err); refusal != nil {
 					return &DaemonDevicesPreviewReply{Refusal: refusal}, nil
 				}
