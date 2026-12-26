@@ -950,6 +950,64 @@ func TestMailShredTrashGoesPastAMonthThatDoesNotOpen(t *testing.T) {
 	}
 }
 
+// A message of month with its i/ row, each in a slot of its own, written as an ingest of that month would.
+func (self *mailEraseTestWorld) writeMessage(month MailYearMonth, n uint64) Id {
+	self.t.Helper()
+	entry := testMailIndexEntry(n, testMailDayMillis(month, 1))
+	if _, err := self.eraseStore.Write(self.t.Context(), []*mailStoreWrite{
+		{Path: MailMessagePath(month, testMailId(n)), Content: testMailIngestMessage("Old", "body")},
+		{Path: MailIndexPath(month, 0), Content: mailSegmentAppend(nil, testMailRecord(self.t, entry))},
+	}); err != nil {
+		self.t.Fatal(err)
+	}
+	return testMailId(n)
+}
+
+// An erasure whose month holds an i/ segment that does not open stays open, saying so, and holds back no erasure after
+// it: that segment reads the same at each resume. A read that fails still ends the resume. Once the segment opens the
+// next resume finishes it.
+func TestMailEraseResumeGoesPastAMonthThatDoesNotOpen(t *testing.T) {
+	oldMonth := MailYearMonth(202001)
+	away := errors.New("the store is away")
+	for _, readErr := range []error{ErrEvsSealInvalid, ErrEvsErased, ErrEvsObjectMissing, ErrEvsEntryRefused, ErrMailSegmentInvalid, away} {
+		world := newMailEraseTestWorld(t)
+		ctx := t.Context()
+		ids := world.ingestMessages("Later")
+		oldId := world.writeMessage(oldMonth, 1)
+		killed := errors.New("killed before the part")
+		erase := func(month MailYearMonth, messageId Id) Id {
+			world.eraseStore.failClosure = killed
+			erasure, err := world.eraser().Erase(ctx, month, []Id{messageId})
+			if !errors.Is(err, killed) || erasure == nil || erasure.State != MailErasureRewriting {
+				t.Fatalf("the killed erasure: %+v, %v", erasure, err)
+			}
+			return erasure.ErasureId
+		}
+		oldErasureId, laterErasureId := erase(oldMonth, oldId), erase(world.month, ids[0])
+		store := &mailEraseUnopenedTestStore{mailEraseTestStore: world.eraseStore, unopened: []string{MailIndexPath(oldMonth, 0)}, err: readErr}
+		eraser := newMailEraser(world.repoId, store, world.repo, &MailEraserArgs{
+			SidecarId: NewId(), Authority: world.authority, Purge: world.purge, Clock: world.clock,
+		})
+		resumed, err := eraser.Resume(ctx)
+		if !errors.Is(err, readErr) || len(resumed) == 0 || resumed[0].ErasureId != oldErasureId || resumed[0].State != MailErasureRewriting {
+			t.Fatalf("%v: the resume: %v, %v", readErr, testMailErasureStates(resumed), err)
+		}
+		if readErr == away {
+			if len(resumed) != 1 {
+				t.Errorf("a read that fails: %v", testMailErasureStates(resumed))
+			}
+			continue
+		}
+		if len(resumed) != 2 || resumed[1].ErasureId != laterErasureId || resumed[1].State != MailErasureDone || len(world.rowIds()) != 0 {
+			t.Fatalf("%v: the later erasure is held back: %v, %d rows", readErr, testMailErasureStates(resumed), len(world.rowIds()))
+		}
+		resumed, err = world.eraser().Resume(ctx)
+		if err != nil || len(resumed) != 1 || resumed[0].ErasureId != oldErasureId || resumed[0].State != MailErasureDone {
+			t.Fatalf("%v: once the segment opens: %v, %v", readErr, testMailErasureStates(resumed), err)
+		}
+	}
+}
+
 // §11.13's bound at the floor: the ⌈bytes / floor⌉-th 00:00 UTC after the time to try again.
 func TestMailEraseFinishIsTheFloorsBound(t *testing.T) {
 	nextTry := time.Date(2026, time.November, 14, 9, 30, 0, 0, time.UTC)
