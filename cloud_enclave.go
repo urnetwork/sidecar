@@ -118,6 +118,7 @@ func DefaultCloudEnclaveSettings() *CloudEnclaveSettings {
 		EvidencePollInterval: 5 * time.Second,
 		EvidenceWaitTimeout:  15 * time.Minute,
 		Formats:              DefaultEnclaveFormatSettings(),
+		Attest:               DefaultAttestSettings(),
 	}
 }
 
