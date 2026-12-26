@@ -274,17 +274,22 @@ func scrubInspectEntry(repo Id, entry *RecordReadEntry, inspect func(string, []b
 		// a decision and a confirmation hold no captured text, and a replacement is read as the entry it stands for
 		return nil
 	}
-	body := entry.wordedBody()
-	if body == nil {
-		// one too large to hold is read whole here, as a rewrite reads it
-		body = entry.BodyBytes()
-	}
+	body := scrubReviewBody(entry)
 	// an archived entry keeps its words, which a person may still open
 	if !entry.State.worded() && entry.State != RecordEntryArchived || body == nil {
 		return errScrubHistoryUnreadable
 	}
 	_, _, err := (scrubHistory{inspect: inspect, preview: true}).projectHistoryFields(entry.Kind(), body)
 	return err
+}
+
+// entry's words as they stand now, nil for none held here.
+func scrubReviewBody(entry *RecordReadEntry) []byte {
+	if body := entry.wordedBody(); body != nil {
+		return body
+	}
+	// one too large to hold is read whole here, as a rewrite reads it
+	return entry.BodyBytes()
 }
 
 // The entry that holds entry's words now: itself, or the replacement a redaction wrote.
@@ -363,7 +368,11 @@ func (self *scrubRuleReview) rescan(ctx context.Context, vault Id, current func(
 		if run, err := IdFromBytes(entry.Header.Header.GetRunId()); err == nil && run != (Id{}) {
 			where.RunId = &run
 		}
-		if !list.reviewMatches(where, matches) {
+		var piece []byte
+		if entry.Kind() == RecordKindSessionBlob {
+			piece = scrubReviewBody(entry)
+		}
+		if !list.reviewBody(entry.Kind(), where, piece, matches) {
 			return false
 		}
 		if self.scanned == nil {
@@ -391,7 +400,7 @@ func (self *scrubRuleReview) rescan(ctx context.Context, vault Id, current func(
 		list.file.RulesVersion, list.file.RulesReadMillis, list.file.RulesVaultId = previous, previousMillis, previousVault
 		return false
 	}
-	list.rescanned, list.rescannedNews = nil, false
+	list.rescanned, list.rescannedNews, list.rescanCuts = nil, false, nil
 	list.historyRevision++
 	self.vault, self.scanned = scrubReviewPage{}, nil
 	return false
