@@ -244,6 +244,34 @@ func TestUrComputeStatusSaysWhatWasUsed(t *testing.T) {
 	}
 }
 
+// The storage the plan includes is the first line, before the balance, and there is none without it.
+func TestUrComputeStatusBeginsWithTheIncludedStorage(t *testing.T) {
+	stand := newTestUrComputeStand()
+	cli, output := testUrComputeCli(t, stand)
+	for _, r := range []struct {
+		storage *sidecar.ComputeIncludedStorage
+		want    string
+	}{
+		{storage: &sidecar.ComputeIncludedStorage{IncludedByteCount: 10_000_000_000, HeldByteCount: 3_200_000_000, MonthNanoUsd: 500_000_000},
+			want: "storage    3.2 GB of 10 GB included, used before the balance\nbalance    "},
+		{storage: &sidecar.ComputeIncludedStorage{IncludedByteCount: 30_000_000_000, MonthNanoUsd: 1_500_000_000},
+			want: "storage    0 GB of 30 GB included, used before the balance\nbalance    "},
+		{storage: &sidecar.ComputeIncludedStorage{IncludedByteCount: 10_000_000_000, HeldByteCount: 12_000_000_000, MonthNanoUsd: 500_000_000},
+			want: "storage    12 GB of 10 GB included, used before the balance\nbalance    "},
+		{want: "balance    "},
+	} {
+		stand.reset()
+		before := len(output.stdout.String())
+		stand.replies[sidecar.DaemonMethodComputeBalance] = []any{&sidecar.ComputeBalance{State: sidecar.ComputeAccountStateActive, Storage: r.storage}}
+		if code := cli.main(context.Background(), []string{"ur", "compute", "status"}); code != urExitOk {
+			t.Fatalf("status ended with %d: %s", code, output.stderr.String())
+		}
+		if printed := output.stdout.String()[before:]; !strings.HasPrefix(printed, r.want) {
+			t.Errorf("want %q first, printed:\n%s", r.want, printed)
+		}
+	}
+}
+
 // Older daemons still accept confirmed changes and renewal at checkout.
 // Every old change spelling must fail before the CLI sends any request.
 func TestUrComputeRefusesLegacyRenewalBeforeDispatch(t *testing.T) {

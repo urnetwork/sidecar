@@ -89,3 +89,42 @@ func TestComputeBalancePeriodShape(t *testing.T) {
 		}
 	}
 }
+
+// The storage a plan includes comes with a person's read, at nothing used as well, and a network without it has none.
+func TestComputeBalanceIncludedStorage(t *testing.T) {
+	storage := ""
+	api := newTestSidecarApi(t, testComputeApi(map[string]func(request *http.Request, body []byte) (int, string){
+		"GET /compute/balance": func(request *http.Request, body []byte) (int, string) {
+			return http.StatusOK, testComputeBalanceBody(ComputeAccountStateActive, 1, storage)
+		},
+	}))
+	for _, test := range []struct {
+		storage string
+		want    *ComputeIncludedStorage
+	}{
+		{storage: ``},
+		{storage: `,"storage":null`},
+		{storage: `,"storage":{"included_byte_count":10000000000,"held_byte_count":0,"month_nano_usd":500000000}`,
+			want: &ComputeIncludedStorage{IncludedByteCount: 10_000_000_000, MonthNanoUsd: 500_000_000}},
+		{storage: `,"storage":{"included_byte_count":30000000000,"held_byte_count":31000000001,"month_nano_usd":1500000000}`,
+			want: &ComputeIncludedStorage{IncludedByteCount: 30_000_000_000, HeldByteCount: 31_000_000_001, MonthNanoUsd: 1_500_000_000}},
+	} {
+		storage = test.storage
+		balance, err := api.ComputeBalanceWithPeriod(context.Background())
+		if err != nil {
+			t.Fatalf("%s: %v", test.storage, err)
+		}
+		if (balance.Storage == nil) != (test.want == nil) || test.want != nil && *balance.Storage != *test.want {
+			t.Errorf("%s: %+v, want %+v", test.storage, balance.Storage, test.want)
+		}
+	}
+	for _, broken := range []string{
+		`{}`, `{"included_byte_count":0,"held_byte_count":0,"month_nano_usd":0}`, `{"included_byte_count":1,"held_byte_count":1}`,
+		`{"included_byte_count":1,"held_byte_count":-1,"month_nano_usd":1}`, `{"included_byte_count":1,"held_byte_count":1,"month_nano_usd":-1}`,
+	} {
+		storage = `,"storage":` + broken
+		if _, err := api.ComputeBalanceWithPeriod(context.Background()); !errors.Is(err, ErrSidecarApiReply) {
+			t.Errorf("%s: %v", broken, err)
+		}
+	}
+}

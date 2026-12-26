@@ -319,6 +319,18 @@ type ComputeBalance struct {
 	StorageDeleteTime *time.Time `json:"storage_delete_time,omitempty"`
 	// The period under way, only on a person's own read whose role sees the network's spend (§9.10).
 	Period *ComputeSpendPeriod `json:"period,omitempty"`
+	// The storage the plan includes, which is used before the balance, only on a person's own read; nil where the network
+	// has none to use, and from a server of before it.
+	Storage *ComputeIncludedStorage `json:"storage,omitempty"`
+}
+
+// The storage with URnetwork that a network's plan includes. What is held above it is charged each hour (§48.11).
+type ComputeIncludedStorage struct {
+	// A Team's is the pool of all its seats. Above 0.
+	IncludedByteCount int64 `json:"included_byte_count"`
+	HeldByteCount     int64 `json:"held_byte_count"`
+	// What the included bytes would cost a month from the balance.
+	MonthNanoUsd int64 `json:"month_nano_usd"`
 }
 
 // What a network used and set aside in its period under way: with what is available, all there was to use in it.
@@ -669,6 +681,29 @@ type computeBalanceAnswer struct {
 	StorageDeleteNotice bool   `json:"storage_delete_notice"`
 	// Absent where it was not asked for, and for a role that does not see the network's spend.
 	Period *computeSpendPeriodAnswer `json:"period"`
+	// Absent where the network has none to use, and from a server of before it.
+	Storage *computeIncludedStorageAnswer `json:"storage"`
+}
+
+// storage's body.
+type computeIncludedStorageAnswer struct {
+	IncludedByteCount *int64 `json:"included_byte_count"`
+	HeldByteCount     *int64 `json:"held_byte_count"`
+	MonthNanoUsd      *int64 `json:"month_nano_usd"`
+}
+
+// The included storage an answer names, held to its shape; nil where it names none.
+func (self *computeIncludedStorageAnswer) read(route string) (*ComputeIncludedStorage, error) {
+	if self == nil {
+		return nil, nil
+	}
+	if self.IncludedByteCount == nil || self.HeldByteCount == nil || self.MonthNanoUsd == nil {
+		return nil, computeReplyError(route, "included storage without its size, use or price")
+	}
+	if *self.IncludedByteCount <= 0 || *self.HeldByteCount < 0 || *self.MonthNanoUsd < 0 {
+		return nil, computeReplyError(route, "included storage of no size or with a negative figure")
+	}
+	return &ComputeIncludedStorage{IncludedByteCount: *self.IncludedByteCount, HeldByteCount: *self.HeldByteCount, MonthNanoUsd: *self.MonthNanoUsd}, nil
 }
 
 // period's body.
@@ -847,8 +882,13 @@ func (self *SidecarApi) computeBalance(ctx context.Context, query url.Values) (*
 	if err != nil {
 		return nil, err
 	}
+	storage, err := answer.Storage.read(computeBalanceRoute)
+	if err != nil {
+		return nil, err
+	}
 	balance := &ComputeBalance{
 		Period:           period,
+		Storage:          storage,
 		AvailableNanoUsd: *answer.AvailableNanoUsd,
 		StorageReserve:   answer.StorageReserve,
 		HeldNanoUsd:      *answer.HeldNanoUsd,

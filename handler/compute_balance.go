@@ -15,7 +15,8 @@
 //	        balance expires once the rule is in force (DESIGN-SECOND-PASS.md §48.7, D-TIER-39), absent before
 //	        ?with=period adds the period under way for a role that sees the network's spend (§9.10), and nothing for
 //	        any other: its first day, whether it is the plan's, what was used in it and what is set aside, which are
-//	        all the apps' compute bar needs besides the balance
+//	        all the apps' compute bar needs besides the balance and the storage the plan includes, which the server's
+//	        mount adds to the same read as `storage`, since the plans and what is stored are its own
 //	        While suspended, the route also gives the earliest deletion date for hosted storage (§48.11).
 //
 // The figures are ids and typed numbers only (I-13): no card, customer or subscription id, the payer an opaque member
