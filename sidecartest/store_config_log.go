@@ -87,7 +87,7 @@ func configLogSuiteCases() []configLogSuiteCase {
 		{name: "a timeout that applied nothing repeats the PUT and lands once", run: caseConfigLogTimeoutUnapplied},
 		{name: "a timeout with another entry there is a loss, and the statement lands next", run: caseConfigLogTimeoutLoss},
 		{name: "a statement refused at the tip answers 403 with the tip and writes nothing", run: caseConfigLogRefused},
-		{name: "a browser's passkey lands from the key origin alone", run: caseConfigLogBrowserPasskey},
+		{name: "a browser's passkey, and what it countersigns, lands from the key origin alone", run: caseConfigLogBrowserPasskey},
 		{name: "a base lands, one signed at an old tip answers 409, and a stale compile 403", run: caseConfigLogBases},
 		{name: "a base signed past what an api instance has read lands there", run: caseConfigLogBaseAhead},
 		{name: "a base whose config pushes do not walk to its head answers 403 and writes nothing", run: caseConfigLogDescent},
@@ -803,8 +803,8 @@ func caseConfigLogRefused(env *configLogSuiteEnv) error {
 	return nil
 }
 
-// A passkey that a browser registers: refused where ur.io's page asked for its proof, with nothing written, and taken where
-// the key origin did. A device that is no browser registers one as before.
+// A passkey that a browser registers, and one it lets a device in with: refused where ur.io's page asked for the touch,
+// with nothing written, and taken where the key origin did. A device that is no browser registers one as before.
 func caseConfigLogBrowserPasskey(env *configLogSuiteEnv) error {
 	sequencer := env.sequencer()
 	if err := env.start(sequencer); err != nil {
@@ -822,17 +822,17 @@ func caseConfigLogBrowserPasskey(env *configLogSuiteEnv) error {
 			return fmt.Errorf("a device's admission: %w", err)
 		}
 	}
-	register := func(device configLogSuiteDevice, name string, origin string) error {
+	register := func(device configLogSuiteDevice, name string, origin string) (*FixturePresenceKey, error) {
 		key := NewFixturePresenceKey(env.networkId.String()+name, bridge.KeyAlg_KEY_ALG_WEBAUTHN_ES256)
 		key.Origin = origin
 		body, err := key.RegisterBody(&protocol.KeyRegister{
 			Header: env.header(), MemberId: device.memberId.Bytes(), NotAfter: env.clock.Now().Add(24 * time.Hour).UnixMilli(),
 		})
 		if err != nil {
-			return err
+			return nil, err
 		}
 		_, err = env.post(sequencer, env.signBody(device, bridge.SignedType_SIGNED_KEY_REGISTER, body))
-		return err
+		return key, err
 	}
 	refused := func(what string, err error) error {
 		if _, err := configLogSuiteRefusal(err, http.StatusForbidden); err != nil {
@@ -843,14 +843,39 @@ func caseConfigLogBrowserPasskey(env *configLogSuiteEnv) error {
 		}
 		return nil
 	}
-	if err := refused("a browser's key that ur.io's page made", register(browser, "made on the page", FixturePresenceOrigin)); err != nil {
+	_, err := register(browser, "made on the page", FixturePresenceOrigin)
+	if err := refused("a browser's key that ur.io's page made", err); err != nil {
 		return err
 	}
-	if err := register(browser, "made in the key origin", FixturePresenceKeyOrigin); err != nil {
+	key, err := register(browser, "made in the key origin", FixturePresenceKeyOrigin)
+	if err != nil {
 		return fmt.Errorf("a browser's key that the key origin made: %w", err)
 	}
-	if err := register(laptop, "an app's", FixturePresenceOrigin); err != nil {
+	if _, err := register(laptop, "an app's", FixturePresenceOrigin); err != nil {
 		return fmt.Errorf("an app's key: %w", err)
+	}
+	admit := func(origin string) error {
+		key.Origin = origin
+		signed := &bridge.Signed{}
+		if err := proto.Unmarshal(env.sidecarAdmitBy(browser, env.device(env.ownerMemberId), 0), signed); err != nil {
+			return err
+		}
+		purpose, _ := sidecar.ConfigStatementPurpose(bridge.SignedType_SIGNED_SIDECAR_ADMIT)
+		if err := key.Countersign(browser.sidecarId.Bytes(), []*FixturePresenceStatement{{Purpose: purpose, Signed: signed}}); err != nil {
+			return err
+		}
+		signedBytes, err := proto.MarshalOptions{Deterministic: true}.Marshal(signed)
+		if err != nil {
+			return err
+		}
+		_, err = env.post(sequencer, signedBytes)
+		return err
+	}
+	if err := refused("a device that a browser lets in with a touch on ur.io's page", admit(FixturePresenceOrigin)); err != nil {
+		return err
+	}
+	if err := admit(FixturePresenceKeyOrigin); err != nil {
+		return fmt.Errorf("a device that a browser lets in with a touch in the key origin: %w", err)
 	}
 	return nil
 }

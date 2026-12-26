@@ -8205,7 +8205,8 @@ presence    (owner decisions 185, 187; D-TEAM-32) a statement listed in covers, 
             alone, whichever of the act's statements land and in whatever order
   verify    from its own leaf through its path to the root (RFC 9162 §2.1.3.2), then §16.6's countersign
             check over those bytes, UV set and signCount not compared, the statement's nonce and the replay
-            row refusing a reuse; key_id names a key its signer registered, live at the verifying state; a
+            row refusing a reuse; key_id names a key its signer registered, live at the verifying state; where
+            the signer's row has bit 6, browser, the key origin alone asked for it (Browsers, below); a
             countersignature this row does not require is ignored; sidecar/device's posture, which parses no
             KeyRegister, applies a covered SidecarRevoke, MemberRevoke or Suspend on its identity signature
             between compiles, as a denial that its next compiled state, which checks the countersignature,
@@ -21058,7 +21059,8 @@ ecdsa-p256-sha256         Secure Enclave keys created with kSecAccessControlUser
   registration            no remote attestation of a Secure Enclave key's access control exists on an unmanaged
                           device, and none is asked; its label is presence, as every key's is (owner decision 608)
   per use                 DER ECDSA P-256 over §6.9's signed bytes; presence is the registering device's assertion
-countersign               (§7.9's presence row; owner decisions 185, 187) a key's per-use check over an act's
+countersign               (§7.9's presence row; owner decisions 185, 187; a browser's from the key origin alone,
+                          owner decision 1441) a key's per-use check over an act's
                           countersigned bytes in place of §6.9's signed bytes, a WebAuthn key's challenge being
                           base64url(SHA-256(those bytes)), with UV: a WebAuthn key with UV set, and
                           ecdsa-p256-sha256 only from a key created with kSecAccessControlUserPresence, used

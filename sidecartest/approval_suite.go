@@ -267,6 +267,9 @@ func (self *ApprovalWorldState) ApprovalCapable(sidecarId sidecar.Id, memberId s
 	return false
 }
 
+// The suite's devices are apps' and hosts': none runs in a browser.
+func (self *ApprovalWorldState) Browser(sidecarId sidecar.Id) bool { return false }
+
 func (self *ApprovalWorldState) PresenceKey(keyId []byte, memberId sidecar.Id) *bridge.KeyRow {
 	for _, key := range self.presenceKeys {
 		if bytes.Equal(key.GetKeyId(), keyId) && bytes.Equal(key.GetMemberId(), memberId.Bytes()) {
