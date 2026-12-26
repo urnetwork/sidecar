@@ -19,6 +19,9 @@
 //	           expiry fell in it and what of it lapsed (§9.11). A Member's statement holds the day rows that count to
 //	           them and no lot: the lots are the network's credit, which no charge of theirs is (a reading, reported).
 //	           Each lot is answered without its market's reference (the PaymentIntent, the store's transaction).
+//	           ?part=lots answers the lots alone, for the apps' Credits: those made up to the month's end, newest first,
+//	           whole months back until they are a page's worth, with the month a reader goes on with. It is refused as
+//	           may_not_see to a Member, whose empty answer would read as a network that never had credit.
 //
 // The answers are the device's computeChargeAnswer and statement bodies (sidecar/compute_client_api.go): ids and typed
 // numbers only (I-13), times as Unix milliseconds, days and months in UTC (Q-BAL-8). An answer past the ledger's
@@ -113,6 +116,8 @@ type ComputeStatementLotBody struct {
 	ExpireTimeMs     *int64      `json:"expire_time_ms,omitempty"`
 	ReversedTimeMs   *int64      `json:"reversed_time_ms,omitempty"`
 	LapsedNanoUsd    *int64      `json:"lapsed_nano_usd,omitempty"`
+	// What of it went back to the person who paid (§9.12).
+	RefundedNanoUsd *int64 `json:"refunded_nano_usd,omitempty"`
 }
 
 // GET /compute/statement's answer.
@@ -120,7 +125,12 @@ type ComputeStatementAnswer struct {
 	Month string                     `json:"month"`
 	Rows  []*ComputeStatementRowBody `json:"rows"`
 	Lots  []*ComputeStatementLotBody `json:"lots"`
+	// With part=lots, the last month before those answered in which a lot was made, YYYY-MM; empty for none.
+	PreviousLotMonth *string `json:"previous_lot_month,omitempty"`
 }
+
+// The part of a statement ?part= asks for alone.
+const ComputeStatementPartLots = "lots"
 
 // The cursor of a page's last row.
 func ComputeChargesCursorText(cursor *model.ComputeChargesCursor) string {
@@ -308,6 +318,7 @@ func ComputeStatementAnswerOf(month time.Time, days []*model.ComputeChargeDay, l
 			ExpireTimeMs:     millis(lot.ExpireTime),
 			ReversedTimeMs:   millis(lot.ReversedTime),
 			LapsedNanoUsd:    lot.LapsedNanoUsd,
+			RefundedNanoUsd:  lot.RefundedNanoUsd,
 		})
 	}
 	return answer
@@ -323,16 +334,30 @@ func NewComputeStatementHandler(settings *model.ComputeLedgerSettings) ComputeAp
 		if !ok {
 			return nil, computeApiBadRequest()
 		}
+		memberId := computeApiViewMember(caller)
+		part, lotsAlone := request.Query["part"]
+		if lotsAlone {
+			if part[0] != ComputeStatementPartLots {
+				return nil, computeApiBadRequest()
+			}
+			if memberId != nil {
+				return nil, computeApiRefusal(http.StatusForbidden, ComputeApiRefusalMayNotSee)
+			}
+		}
 		db, err := env.Db()
 		if err != nil {
 			return nil, err
 		}
-		memberId := computeApiViewMember(caller)
 		var days []*model.ComputeChargeDay
 		lots := []*model.ComputeLot{}
+		var monthBefore *time.Time
 		err = db.Tx(ctx, func(tx operator.DbTx) error {
 			var err error
 			lots = lots[:0]
+			if lotsAlone {
+				lots, monthBefore, err = model.ComputeLotsToMonthInTx(env, ctx, tx, caller.NetworkId, month, settings.LotsPageRowCount, settings.AnswerMaxRowCount)
+				return err
+			}
 			days, err = model.ComputeStatementDaysInTx(env, ctx, tx, caller.NetworkId, memberId, month, settings.AnswerMaxRowCount)
 			if err != nil {
 				return err
@@ -350,6 +375,14 @@ func NewComputeStatementHandler(settings *model.ComputeLedgerSettings) ComputeAp
 		if err != nil {
 			return nil, err
 		}
-		return ComputeStatementAnswerOf(month, days, lots), nil
+		answer := ComputeStatementAnswerOf(month, days, lots)
+		if lotsAlone {
+			before := ""
+			if monthBefore != nil {
+				before = monthBefore.Format(computeStatementMonthLayout)
+			}
+			answer.PreviousLotMonth = &before
+		}
+		return answer, nil
 	}
 }

@@ -13,6 +13,10 @@
 //	        bytes and target of its last hourly recompute, and whether the balance funded it, which `ur compute
 //	        status`, T7, ST3 and the estimate before a write that adds more than 1 credit read, and the date the free
 //	        balance expires once the rule is in force (DESIGN-SECOND-PASS.md §48.7, D-TIER-39), absent before
+//	        ?with=period adds the period under way for a role that sees the network's spend (§9.10), and nothing for
+//	        any other: its first day, whether it is the plan's, what was used in it and what is set aside, which are
+//	        all the apps' compute bar needs besides the balance and the storage the plan includes, which the server's
+//	        mount adds to the same read as `storage`, since the plans and what is stored are its own
 //	        While suspended, the route also gives the earliest deletion date for hosted storage (§48.11).
 //
 // The figures are ids and typed numbers only (I-13): no card, customer or subscription id, the payer an opaque member
@@ -53,10 +57,24 @@ type ComputeBalanceAnswer struct {
 	StorageDeleteTimeMs *int64 `json:"storage_delete_time_ms,omitempty"`
 	// A verified owner or billing administrator with hosted bytes. A purchase grant alone never selects a recipient.
 	StorageDeleteNotice bool `json:"storage_delete_notice,omitempty"`
+	// The period under way; absent where it was not asked for and for a caller who does not see the network's spend.
+	Period *ComputePeriodBody `json:"period,omitempty"`
 	// When the free balance expires, Unix milliseconds (§48.7): T7's and `ur compute status`'s "Credits expire Dec 16,
 	// 2027"; absent while the rule is off.
 	CreditExpireTimeMs *int64 `json:"credit_expire_time_ms,omitempty"`
 }
+
+// The balance's period: used, set_aside and the balance's available are all there was to use in it.
+type ComputePeriodBody struct {
+	// midnight UTC of its first day
+	StartTimeMs     int64 `json:"start_time_ms"`
+	Plan            bool  `json:"plan"`
+	UsedNanoUsd     int64 `json:"used_nano_usd"`
+	SetAsideNanoUsd int64 `json:"set_aside_nano_usd"`
+}
+
+// What ?with= asks for beside the balance.
+const ComputeBalanceWithPeriod = "period"
 
 // The balance's storage_reserve.
 type ComputeStorageReserveBody struct {
@@ -96,6 +114,12 @@ func ComputeBalanceAnswerOf(balance *controller.ComputeBalanceState, autoRenew *
 			Funded:        reserve.Funded,
 		}
 	}
+	if period := balance.Period; period != nil {
+		answer.Period = &ComputePeriodBody{
+			StartTimeMs: period.StartTime.UnixMilli(), Plan: period.Plan,
+			UsedNanoUsd: max(0, period.UsedNanoUsd), SetAsideNanoUsd: max(0, period.SetAsideNanoUsd),
+		}
+	}
 	if balance.CreditExpireTime != nil {
 		expire := balance.CreditExpireTime.UnixMilli()
 		answer.CreditExpireTimeMs = &expire
@@ -118,7 +142,16 @@ func NewComputeBalanceHandler(settings *model.ComputeLedgerSettings) ComputeApiH
 		settings = model.DefaultComputeLedgerSettings()
 	}
 	return func(env operator.Env, ctx context.Context, caller *ComputeApiCaller, request *ComputeApiRequest) (any, error) {
-		balance, err := controller.ComputeBalanceOf(env, ctx, settings, caller.NetworkId)
+		read := controller.ComputeBalanceOf
+		if with, asked := request.Query["with"]; asked {
+			if with[0] != ComputeBalanceWithPeriod {
+				return nil, computeApiBadRequest()
+			}
+			if caller.SeesNetwork() {
+				read = controller.ComputeBalanceWithPeriodOf
+			}
+		}
+		balance, err := read(env, ctx, settings, caller.NetworkId)
 		if err != nil {
 			return nil, err
 		}

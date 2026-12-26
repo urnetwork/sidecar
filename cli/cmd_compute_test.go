@@ -58,6 +58,9 @@ func (self *testUrComputeStand) methods() []*sidecar.DaemonMethod {
 				if 1 < len(replies) {
 					self.replies[name] = replies[1:]
 				}
+				if err, refused := reply.(error); refused {
+					return nil, err
+				}
 				return reply, nil
 			},
 		})
@@ -213,6 +216,75 @@ func TestUrComputeParsesEachRow(t *testing.T) {
 	// Status and the list carry their own live amounts and limits.
 	if !strings.Contains(output.stdout.String(), "Storage reserve  7") || !strings.Contains(output.stdout.String(), "256K") || !strings.Contains(output.stdout.String(), "128K") || !strings.Contains(output.stdout.String(), "balance    $12.35") {
 		t.Errorf("status printed:\n%s", output.stdout.String())
+	}
+}
+
+// Status says what was used since when: the plan's renewal or the last 30 days, and nothing where the server or the
+// person's role gives no period.
+func TestUrComputeStatusSaysWhatWasUsed(t *testing.T) {
+	stand := newTestUrComputeStand()
+	cli, output := testUrComputeCli(t, stand)
+	start := time.Date(2026, time.December, 14, 0, 0, 0, 0, time.UTC)
+	for _, r := range []struct {
+		period *sidecar.ComputeSpendPeriod
+		want   string
+	}{
+		{period: &sidecar.ComputeSpendPeriod{StartTime: start, Plan: true, UsedNanoUsd: 3_100_000_000, SetAsideNanoUsd: 4_320_000_000},
+			want: "used       $3.10 since the plan renewed on Dec 14, with $4.32 set aside now\n"},
+		{period: &sidecar.ComputeSpendPeriod{StartTime: start}, want: "used       $0.00 in the last 30 days, since Dec 14, with $0.00 set aside now\n"},
+		{},
+	} {
+		stand.reset()
+		before := len(output.stdout.String())
+		stand.replies[sidecar.DaemonMethodComputeBalance] = []any{&sidecar.ComputeBalance{State: sidecar.ComputeAccountStateActive, Period: r.period}}
+		if code := cli.main(context.Background(), []string{"ur", "compute", "status"}); code != urExitOk {
+			t.Fatalf("status ended with %d: %s", code, output.stderr.String())
+		}
+		printed := output.stdout.String()[before:]
+		if r.want == "" && strings.Contains(printed, "used  ") || !strings.Contains(printed, r.want) {
+			t.Errorf("want %q, printed:\n%s", r.want, printed)
+		}
+	}
+}
+
+// The storage the plan includes is the first line, before the balance, and there is none without it.
+func TestUrComputeStatusBeginsWithTheIncludedStorage(t *testing.T) {
+	stand := newTestUrComputeStand()
+	cli, output := testUrComputeCli(t, stand)
+	for _, r := range []struct {
+		storage *sidecar.ComputeIncludedStorage
+		want    string
+	}{
+		{storage: &sidecar.ComputeIncludedStorage{IncludedByteCount: 10_000_000_000, HeldByteCount: 3_200_000_000, MonthNanoUsd: 500_000_000},
+			want: "storage    3.2 GB of 10 GB included, used before the balance\nbalance    "},
+		{storage: &sidecar.ComputeIncludedStorage{IncludedByteCount: 30_000_000_000, MonthNanoUsd: 1_500_000_000},
+			want: "storage    0 GB of 30 GB included, used before the balance\nbalance    "},
+		{storage: &sidecar.ComputeIncludedStorage{IncludedByteCount: 10_000_000_000, HeldByteCount: 12_000_000_000, MonthNanoUsd: 500_000_000},
+			want: "storage    12 GB of 10 GB included, used before the balance\nbalance    "},
+		{want: "balance    "},
+	} {
+		stand.reset()
+		before := len(output.stdout.String())
+		stand.replies[sidecar.DaemonMethodComputeBalance] = []any{&sidecar.ComputeBalance{State: sidecar.ComputeAccountStateActive, Storage: r.storage}}
+		if code := cli.main(context.Background(), []string{"ur", "compute", "status"}); code != urExitOk {
+			t.Fatalf("status ended with %d: %s", code, output.stderr.String())
+		}
+		if printed := output.stdout.String()[before:]; !strings.HasPrefix(printed, r.want) {
+			t.Errorf("want %q first, printed:\n%s", r.want, printed)
+		}
+	}
+}
+
+// Where the network has no Sidecar, and api lets none in outside the preview (TestConnectSaysThatANetworkIsNotInThePreviewYet),
+// status prints nothing of a balance or a storage.
+func TestUrComputeStatusSaysNothingWithoutASidecar(t *testing.T) {
+	stand := newTestUrComputeStand()
+	stand.replies[sidecar.DaemonMethodComputeBalance] = []any{sidecar.ErrSidecarNoIdentity}
+	cli, output := testUrComputeCli(t, stand)
+	for _, args := range [][]string{{"ur", "compute", "status"}, {"ur", "compute", "status", "--json"}} {
+		if code := cli.main(context.Background(), args); code == urExitOk || output.stdout.String() != "" {
+			t.Errorf("%v ended with %d and printed %q", args, code, output.stdout.String())
+		}
 	}
 }
 
