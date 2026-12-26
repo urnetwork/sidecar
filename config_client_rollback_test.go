@@ -8,6 +8,8 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -466,5 +468,63 @@ func TestConfigClientNewestStateIsTheLogsEnd(t *testing.T) {
 	newest("a store below a hint", ErrConfigClientWithheld)
 	if !client.WithheldSince().IsZero() {
 		t.Error("the hint alarmed at once")
+	}
+}
+
+// The test's clock, which moves on by the minute right after check's second reading of it, where check is the method that
+// looks at the holder's log.
+type testConfigPassingClock struct {
+	*testConfigClock
+	check string
+	// the readings of check still to come before the clock moves, none before the test sets them
+	left atomic.Int64
+}
+
+// The time, before the move it may start.
+func (self *testConfigPassingClock) Now() time.Time {
+	now := self.testConfigClock.Now()
+	stack := make([]byte, 64*1024)
+	if strings.Contains(string(stack[:runtime.Stack(stack, false)]), "."+self.check+".") && self.left.Add(-1) == 0 {
+		self.Advance(DefaultConfigClientSettings().RollbackConfirmInterval)
+	}
+	return now
+}
+
+// The minute a holder's log has ends just after the follower looked at it, short of the minute, and before the follower
+// sets its next wait: it asks the holder again at once and alarms, where it waited out its hour.
+func TestConfigClientAsksAHolderAgainWhoseMinuteEndsAsItLooks(t *testing.T) {
+	for _, check := range []string{"checkWithheld", "checkRollback"} {
+		world := newTestConfigRollbackWorld(t)
+		tip := world.net.n
+		raised := make(chan struct{}, 8)
+		clock := &testConfigPassingClock{testConfigClock: world.clock, check: check}
+		client := world.clientWith(nil, func(args *ConfigClientArgs) {
+			args.Clock = clock
+			args.Projection = &testConfigHolderProjection{reader: args.Projection}
+			emit := args.Emit
+			args.Emit = func(event SidecarEvent) {
+				emit(event)
+				raised <- struct{}{}
+			}
+		})
+		world.caughtUp(client)
+		// the first look begins the minute, and the second, which the first asks for, is the one it ends after
+		clock.left.Store(2)
+		if check == "checkRollback" {
+			world.projection.endBefore(tip)
+			client.requestFollow()
+		} else {
+			client.ReceiveNotice(PushNotice{Topic: PushTopicTeam, Version: tip + 1})
+		}
+		select {
+		case <-raised:
+		case <-time.After(testScaled(30 * time.Second)):
+			t.Fatalf("%s: the follower did not ask the holder again at once", check)
+		}
+		if check == "checkRollback" {
+			testConfigRollbackAlarms(t, world, tip, tip-1)
+		} else if alarms := world.headAlarms(SidecarHeadAlarmWithheld); alarms != 1 {
+			t.Fatalf("%d withheld alarms, want 1", alarms)
+		}
 	}
 }
