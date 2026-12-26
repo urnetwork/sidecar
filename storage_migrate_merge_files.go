@@ -199,7 +199,7 @@ func storageMergeLfsObject(ctx context.Context, args *StorageMergeArgs, filePath
 			version := held.Entry.GetVersion()
 			_, err := args.Destination.WritePaths(ctx, &EvsWritePathsArgs{RefName: EvsLfsRefName, Writes: []*EvsPathWrite{{
 				Path: filePath, Touch: true, IfVersion: &version, Options: storageMergeWriteOptions(EvsLfsRefName, filePath, EvsVersioningKeepSetting),
-			}}})
+			}}, insists: true})
 			if err == nil {
 				result.Kept += 1
 				return nil
