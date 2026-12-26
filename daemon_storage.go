@@ -8,6 +8,9 @@
 //	                its Owner lines (QD-1877)
 //	storage.cache   plain, at once, since a cache only evicts clean content: {cache: bytes|none|default, byte_count},
 //	                kept in storage.state over Storage.CacheByteCount
+//	storage.keep_offline
+//	                plain, at once: {repo_id, keep}, a repository whose cached files the cache's cap leaves, which fetches
+//	                nothing and is refused on the holder and on a hosted network. storage.status lists them (kept_offline)
 //	storage.cap     Confirm: {cap: bytes|none, byte_count}, kept in storage.state over Storage.CapByteCount and set on
 //	                the store this device holds at once. A cap refuses the network's writes, so it runs only from a
 //	                control call the person confirmed on /dev/tty or in an app's UI, never from hook or mcp mode
@@ -33,9 +36,10 @@ import (
 
 // The methods.
 const (
-	DaemonMethodStorageStatus = "storage.status"
-	DaemonMethodStorageCache  = "storage.cache"
-	DaemonMethodStorageCap    = "storage.cap"
+	DaemonMethodStorageStatus      = "storage.status"
+	DaemonMethodStorageCache       = "storage.cache"
+	DaemonMethodStorageKeepOffline = "storage.keep_offline"
+	DaemonMethodStorageCap         = "storage.cap"
 )
 
 // §5.4's SidecarStorageState as the methods and events carry it, its times in unix milliseconds.
@@ -151,6 +155,13 @@ type DaemonStorageCacheParams struct {
 	ByteCount int64 `json:"byte_count,omitempty"`
 }
 
+// storage.keep_offline's params.
+type DaemonStorageKeepOfflineParams struct {
+	Network string `json:"network,omitempty"`
+	RepoId  Id     `json:"repo_id"`
+	Keep    bool   `json:"keep"`
+}
+
 // storage.cap's params.
 type DaemonStorageCapParams struct {
 	Network string `json:"network,omitempty"`
@@ -169,6 +180,8 @@ type DaemonStorageReply struct {
 	// storage.status alone: why the store this device is to hold isn't open (Sidecar.StorageOpenError), one of the
 	// DaemonStorageNotOpen codes; "" while it is open and on a device that is to hold none.
 	NotOpen string `json:"not_open,omitempty"`
+	// storage.status and storage.keep_offline: the repositories this device keeps offline, in id order.
+	KeptOffline []Id `json:"kept_offline,omitempty"`
 }
 
 // Why a device's own store isn't open.
@@ -236,10 +249,36 @@ func DaemonStorageMethods(daemon *Daemon) []*DaemonMethod {
 				if err := decodeDaemonStorageParams(call, &DaemonStorageStatusParams{}); err != nil {
 					return nil, err
 				}
+				// a cache that doesn't read is the cache's own to say: the status stands without its list
+				keptOffline, _ := call.Sidecar.StorageKeptOffline()
 				return &DaemonStorageReply{
 					Storage: NewDaemonStorageState(call.Sidecar.StorageStatus()), OwnerDevice: call.Sidecar.StorageOwnerDevice(),
-					NotOpen: daemonStorageNotOpen(call.Sidecar.StorageOpenError()),
+					NotOpen: daemonStorageNotOpen(call.Sidecar.StorageOpenError()), KeptOffline: keptOffline,
 				}, nil
+			},
+		},
+		{
+			Name:    DaemonMethodStorageKeepOffline,
+			Network: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				params := &DaemonStorageKeepOfflineParams{}
+				if err := decodeDaemonStorageParams(call, params); err != nil {
+					return nil, err
+				}
+				if params.RepoId == (Id{}) {
+					return nil, errDaemonStorageParams
+				}
+				if err := call.Sidecar.SetStorageKeepOffline(params.RepoId, params.Keep); err != nil {
+					if reply := daemonStorageRefusal(err); reply != nil {
+						return reply, nil
+					}
+					return nil, err
+				}
+				keptOffline, err := call.Sidecar.StorageKeptOffline()
+				if err != nil {
+					return nil, err
+				}
+				return &DaemonStorageReply{Storage: NewDaemonStorageState(call.Sidecar.StorageStatus()), KeptOffline: keptOffline}, nil
 			},
 		},
 		{
