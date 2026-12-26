@@ -122,10 +122,10 @@ func TestDnsZoneRouteWithNoListOpensToNoPage(t *testing.T) {
 
 // Only an exact https origin of a public name can be listed (package pageorigin); a dns.yml with another never serves.
 func TestDnsBrowserOriginsAreExact(t *testing.T) {
-	for origin, valid := range map[string]bool{testDnsBrowserOrigin: true, "https://*.ur.io": false, "*": false} {
-		settings := dnsservice.DefaultDnsSettings()
+	for origin, valid := range map[string]bool{testDnsBrowserOrigin: true, "https://*.ur.io": false, "*": false, "https://sidecar.ur.io.": false} {
+		settings := edgeTestSettings(t)
 		settings.Api.BrowserOrigins = []string{origin}
-		if err := settings.Validate(); (err == nil) != valid {
+		if err := settings.Validate(); (err == nil) != valid || err != nil && !strings.Contains(err.Error(), "api.browser_origins") {
 			t.Errorf("%q: %v", origin, err)
 		}
 	}
