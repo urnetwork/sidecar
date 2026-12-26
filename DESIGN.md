@@ -21116,14 +21116,16 @@ webauthn-es256 (COSE -7)  FIDO2 keys and Windows Hello through the platform WebA
                           wildcard, and refused where the client data says that a page of another origin was above
                           the one that asked (crossOrigin or a topOrigin); tests use fixture origins in testdata/
   the key origin          https://sidecar.ur.io, a name of its own beside that table (webAuthnKeyOrigin; owner
-                          decision 1437): for countersignatures alone, so that a passkey is asked for beside the key
-                          origin's own words, where ur.io's page neither has the challenge nor can change them. Taken
+                          decisions 1437 and 1441): where a browser's passkey is made, replaced, removed and answered,
+                          beside the key origin's own words, where ur.io's page neither has the challenge nor can change
+                          them. For a device with the bit browser it is the only one that counts, for a KeyRegister's own
+                          proof as for a countersignature (7.9's Browsers); no other device's KeyRegister is proven
+                          there. Taken
                           in ur.io's page (crossOrigin with topOrigin https://ur.io, or with none, as Safari writes
                           it, the key origin's frame-ancestors then being what names ur.io) and in a window of its
-                          own; under any other page refused. No passkey is made there and no KeyRegister's own proof
-                          is taken from there. Chrome asks in such a frame from version 84. Safari and Firefox get a
-                          window of the key origin's own instead (18.8). Where neither can ask, the key origin shows
-                          its words first, and ur.io's page asks after them
+                          own; under any other page refused. Chrome asks in such a frame from version 84. Safari and
+                          Firefox get a window of the key origin's own instead (18.8), and every browser gets one to
+                          make a passkey. ur.io's page never asks for one
 webauthn-rs256 (COSE -257)  Windows Hello on the many computers whose security chip makes no P-256 key for it:
                           webauthn-es256's rows hold, but for the key and its signature
   key                     KeyRegister.public_key is the RSA modulus alone, big-endian with no zero in front, 2,048
@@ -26477,7 +26479,7 @@ disclosed   script running in https://ur.io (served code, Cloudflare's altered p
             as the member while a page is open (§2.8's EX7; owner decision 794)
 ```
 
-**The key origin's own sheets (owner decisions 794 and 1437; DESIGN-UI.md D-UI-59 and D-UI-60).** What ur.io's page must not have, or must not put its own words on, the key origin's document shows and takes itself: a sheet that the page asks for by its name and with ids alone (`sheet_show`; loader.js's `guardedSheets`), and of whose end it hears one word. The sheet's view controller is `frame_only` in sdk's js/page_views.json: the page can neither open it nor read it, and its passkey, its snapshots and its id stay in the key origin.
+**The key origin's own sheets (owner decisions 794, 1437 and 1441; DESIGN-UI.md D-UI-59 and D-UI-60).** What ur.io's page must not have, or must not put its own words on, the key origin's document shows and takes itself: a sheet that the page asks for by its name and with ids alone (`sheet_show`; loader.js's `guardedSheets`), and of whose end it hears one word. The sheet's view controller is `frame_only` in sdk's js/page_views.json: the page can neither open it nor read it, and its passkey, its snapshots and its id stay in the key origin.
 
 ```
 who frames it       https://ur.io alone (frame-ancestors, above), and the frame answers that origin alone
@@ -26488,8 +26490,20 @@ under a cover       Chromium tells a frame whether the person sees all of it (In
                     the end of the sheet was on the screen
 other browsers      Safari and Firefox don't tell a frame that, so there the sheet stands in a window of the key origin's
                     own, on which no page can draw. The press that opens it is all that a page could steal
-the passkey         asked for in the sheet, beside its words (16.6's key origin row). Where a browser doesn't let the
-                    frame ask, its words come first and ur.io's page asks after them, for a countersignature alone
+the passkey         asked for in the sheet, beside its words (16.6's key origin row), and where a browser doesn't let the
+                    frame ask, in the window of the key origin's own. ur.io's page has no part in it: its Worker takes the
+                    making, the answer and the end of a passkey, and an approval's decision, from the key origin's document
+                    alone (worker.js's documentOperations), and a page that asks for one is refused with a line in the
+                    browser's log
+an act of the page  something pressed on ur.io's own screens that needs the passkey has a sheet too, which the key origin
+                    lays by itself: what every agent of the person or the network follows from then on, or, for an act that
+                    is no save, what it signs, by kind and by the name in the signed statement. One sheet at a time; the
+                    next waits. An approval shows the card as the Worker has it, not as the page drew it. A page that
+                    doesn't show the sheet within ten seconds has the act end unsigned
+making a passkey    always in a window of the key origin's own. The new key is used once there before it counts, and a key
+                    that this browser had confirms the new one
+its own window      ends with the frame: once ur.io's page takes the frame away, leaves or reloads, what stands in the window
+                    is taken out and the window closes
 the unlock          before each look at a secret, as the apps ask for the device's: the passkey this browser holds for
                     its device, over "urnetwork-sidecar-v1/key-origin-unlock" || 0x00 || 32 random bytes of the Worker's,
                     used once (KeyOriginUnlockBytes). The Worker takes it from the key origin's document alone, ur.io's
