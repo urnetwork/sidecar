@@ -47,8 +47,10 @@ type testEnrollApi struct {
 	enrollRefusal    *testApiRefusal
 	bindRefusal      *testApiRefusal
 	// the membership the enrolled client's token names, nil for a personal network's
-	memberId      *Id
-	onBind        func()
+	memberId *Id
+	onBind   func()
+	// runs as remove-client answers a removal by id, with the client it removed
+	onRemoved     func(clientId Id)
 	generationsBy map[Id]int64
 	bindingsBy    map[Id][]byte
 	loseBindReply bool
@@ -271,6 +273,9 @@ func (self *testEnrollApi) RoundTrip(request *http.Request) (*http.Response, err
 		}
 		self.removed = append(self.removed, wire.ClientId)
 		self.removers = append(self.removers, bearer)
+		if self.onRemoved != nil {
+			self.onRemoved(wire.ClientId)
+		}
 		return testApiAnswer(http.StatusOK, map[string]any{})
 	}
 	if name, ok := strings.CutPrefix(request.URL.Path, "/sidecar/identity/"); ok && self.identities {
@@ -1378,8 +1383,9 @@ func TestLogoutGoesOnPastAReplacedClient(t *testing.T) {
 	}
 }
 
-// Two clients an enrollment here replaced, and api never answers the removal of the one that goes first: a logout removes
-// the other all the same, for the wipe takes its token.
+// Two clients an enrollment here replaced, and api leaves the removal of the one that goes first without an answer until it
+// has answered the other's: a logout removes both, for the wipe takes their tokens. One that waited for the first before it
+// asked for the other would lose the first one's time and then its removal.
 func TestLogoutRemovesAReplacedClientBesideOneThatHangs(t *testing.T) {
 	world := newTestEnrollWorld(t)
 	if err := world.enroll(t.Context()); err != nil {
@@ -1401,13 +1407,22 @@ func TestLogoutRemovesAReplacedClientBesideOneThatHangs(t *testing.T) {
 	if err != nil || len(kept) != 2 {
 		t.Fatalf("%d removals kept: %v", len(kept), err)
 	}
-	world.sidecar.settings.ReplacedRemoveTimeout = testScaled(200 * time.Millisecond)
 	world.api.hangRemovalsOf(kept[0].replacedByJwt)
+	func() {
+		world.api.stateLock.Lock()
+		defer world.api.stateLock.Unlock()
+		held := world.api.removeHeld
+		world.api.onRemoved = func(clientId Id) {
+			if clientId.String() == kept[1].id {
+				close(held)
+			}
+		}
+	}()
 	if err := world.logoutWithin(t, testScaled(20*time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	if removed := world.api.removedSoFar(); len(removed) != 1 || removed[0].String() != kept[1].id {
-		t.Errorf("removed %v, not %s", removed, kept[1].id)
+	if removed := world.api.removedSoFar(); len(removed) != 2 || removed[0].String() != kept[1].id || removed[1].String() != kept[0].id {
+		t.Errorf("removed %v, not %s and then %s", removed, kept[1].id, kept[0].id)
 	}
 	if files := networkFiles(t, world.backend, identity.NetworkId); len(files) != 0 {
 		t.Errorf("the logout left %d network files", len(files))

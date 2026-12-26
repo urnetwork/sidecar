@@ -76,9 +76,19 @@ func TestMailClientAdminInboxIsEveryAdminsOwn(t *testing.T) {
 	if inbox, err := owner.AdminInbox(t.Context()); err != nil || inbox.State != MailAdminInboxAbsent || !inbox.MayCreate || inbox.Reads {
 		t.Fatalf("before the act: %+v, %v", inbox, err)
 	}
+	changed := func() <-chan struct{} {
+		owner.stateLock.Lock()
+		defer owner.stateLock.Unlock()
+		return owner.changed
+	}()
 	lookup, err := owner.CreateAdminInbox(t.Context(), &MailCreateAdminInboxArgs{Confirmed: true}, nil)
 	if err != nil {
 		t.Fatal(err)
+	}
+	select {
+	case <-changed:
+	default:
+		t.Error("making the inbox left the component waiting for its next check")
 	}
 	inboxId := lookup.MailboxRepoId
 	name, quiet := "The office", false

@@ -9,6 +9,7 @@ package sidecar
 import (
 	"context"
 	"fmt"
+	"math"
 	"net"
 
 	"github.com/Microsoft/go-winio"
@@ -48,13 +49,18 @@ func daemonPipePath(sid string, instance string) string {
 }
 
 // Listens on the pipe, its DACL granting the user's SID alone: protected (P), so no inherited entry widens it.
-func listenDaemon(socketPath string) (net.Listener, error) {
+//
+// The pipe keeps a whole hello and request that nobody has read yet. Without room of its own a write waits for the
+// daemon's read, so a hook that leaves a daemon too busy to read within its time would take its event with it
+// (DESIGN.md 16.7); the system holds memory only for what is unread, no more than the daemon itself reads of a request.
+func listenDaemon(socketPath string, settings *SidecarLocalSettings) (net.Listener, error) {
 	sid, err := daemonUserSid()
 	if err != nil {
 		return nil, err
 	}
 	return winio.ListenPipe(socketPath, &winio.PipeConfig{
 		SecurityDescriptor: fmt.Sprintf("D:P(A;;GA;;;%s)", sid),
+		InputBufferSize:    int32(min(settings.HelloByteCount+settings.RequestByteCount, math.MaxInt32)),
 	})
 }
 

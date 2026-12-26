@@ -5,8 +5,10 @@ package sidecar_test
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -502,6 +504,88 @@ func TestSchedulerSaysWhyAStartIsRefused(t *testing.T) {
 	}
 	if r.calls.Load() != 0 {
 		t.Fatal("ran a program its person did not approve")
+	}
+}
+
+// The reason is there whichever check refuses the start: the one before the run is claimed, the one after it, and the one
+// that finds a history it cannot prove.
+func TestSchedulerSaysWhyAnyStartIsRefused(t *testing.T) {
+	untrust := func(r *testProgramRunner) {
+		r.world.edit(func(program *sidecar.Program) { program.Trusted = false })
+	}
+	for _, c := range []struct {
+		what    string
+		before  func(r *testProgramRunner)
+		refusal error
+		reason  string
+	}{
+		{what: "a program its person trusts no longer", before: untrust, refusal: sidecar.ErrProgramScheduleRefused, reason: "the program is no longer trusted"},
+		{what: "one they stopped trusting as its run was claimed", before: func(r *testProgramRunner) {
+			decide, reads := r.scheduler.Decision, 0
+			r.scheduler.Decision = func(ctx context.Context, id sidecar.Id) ([]byte, error) {
+				if reads += 1; reads == 2 {
+					untrust(r)
+				}
+				return decide(ctx, id)
+			}
+		}, refusal: sidecar.ErrProgramScheduleRefused, reason: "the program is no longer trusted"},
+		{what: "one with a change that was erased", before: func(r *testProgramRunner) {
+			original := r.world.program
+			eraser, _ := r.world.records.eraserDevice()
+			eraserRecord := eraser.open()
+			changed := *original
+			changed.Agents = slices.Clone(original.Agents)
+			changed.Agents[0].Spec.Instructions = "Review a different example.\n"
+			r.world.records.clock.Advance(time.Second)
+			changedRef := testPutVaultProgram(t, testOpenProgramStore(t, eraserRecord), &changed, &r.world.ref.EntryId, sidecar.RecordSourceApprover)
+			if err := eraserRecord.Land(t.Context(), []*sidecar.RecordEntryRef{changedRef}); err != nil {
+				t.Fatal(err)
+			}
+			r.world.put(original, &changedRef.EntryId, sidecar.RecordSourceApprover)
+			if _, err := eraserRecord.Eraser().Erase(t.Context(), &sidecar.RecordEraseArgs{
+				LogId: r.world.records.vaultId, EntryIds: []sidecar.Id{changedRef.EntryId}, Reason: sidecar.RecordErasureReasonPerson, Confirmed: true,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			r.world.open()
+			r.scheduler.Standing = r.world.standing
+		}, refusal: sidecar.ErrProgramStandingHistoryUnproved, reason: "a version after the approved one is erased or cannot be proved"},
+	} {
+		r := newTestProgramRunner(t, 30*time.Minute)
+		c.before(r)
+		r.world.records.clock.AdvanceTo(r.activated.Add(time.Hour))
+		if _, err := r.scheduler.RunDue(t.Context(), r.schedule); !errors.Is(err, c.refusal) || !strings.Contains(err.Error(), c.reason) {
+			t.Errorf("%s: %v", c.what, err)
+		}
+		if r.calls.Load() != 0 {
+			t.Errorf("%s ran", c.what)
+		}
+	}
+}
+
+// What a run found is redacted in the outcome that its schedule's entry holds, though the run's own words name a secret.
+func TestSchedulerRecordsNoSecretOfARun(t *testing.T) {
+	r := newTestProgramRunner(t, 30*time.Minute)
+	redactor, err := sidecar.NewRedactor(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.world.record.RedactForTest(redactor)
+	run := r.scheduler.Run
+	r.scheduler.Run = func(ctx context.Context, start *sidecar.ProgramScheduledStart) error {
+		sidecar.EndProgramRunForTest(start, &sidecar.ProgramTemplateRunResult{State: sidecar.ProgramTemplateRunFailed,
+			Words: "Digest: found ur_sk_" + strings.Repeat("ab", 16) + " here"})
+		return run(ctx, start)
+	}
+	if result := r.at(time.Hour); result.Outcome != sidecar.ProgramScheduleCompleted || r.calls.Load() != 1 {
+		t.Fatalf("%+v after %d runs", result, r.calls.Load())
+	}
+	kept := strings.Builder{}
+	for _, body := range r.world.schedules(r.schedule) {
+		kept.Write(body.GetLastResultJson())
+	}
+	if !strings.Contains(kept.String(), "Digest: found [REDA") || strings.Contains(kept.String(), "ur_sk_") {
+		t.Fatalf("the schedule's entries hold %s", kept.String())
 	}
 }
 

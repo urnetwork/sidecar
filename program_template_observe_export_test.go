@@ -6,6 +6,8 @@ package sidecar
 import (
 	"context"
 	"crypto/sha256"
+	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -26,6 +28,57 @@ func ObserveProgramTemplateForTest(ctx context.Context, scheduler *ProgramSchedu
 	}
 	result, err := scheduler.RunDue(ctx, schedule)
 	return result, observed, err
+}
+
+// Runs move once as a scheduler's step that saves what a run found, with the program's newest entry read, asks for the
+// writer's authorization for the at-th time: first before it proves the run's claim in the vault, and then before it signs.
+// Answers whether it did.
+func MoveWithinTemplateWriteForTest(record *SidecarRecord, at int, move func()) (moved func() bool) {
+	_, _, auth := record.writer.binding()
+	asked := 0
+	record.Bind(nil, func() RecordAuthView {
+		callers := make([]uintptr, 8)
+		frames := runtime.CallersFrames(callers[:runtime.Callers(1, callers)])
+		for {
+			frame, more := frames.Next()
+			if !more {
+				return auth()
+			}
+			if strings.HasSuffix(frame.Function, "(*recordWriter).auth") {
+				break
+			}
+		}
+		if asker, _ := frames.Next(); !strings.HasSuffix(asker.Function, "(*ProgramScheduler).appendTemplateChecks") {
+			return auth()
+		}
+		if record.programWriteLock.TryLock() {
+			// the step has read nothing yet
+			record.programWriteLock.Unlock()
+			return auth()
+		}
+		if asked += 1; asked == at {
+			move()
+		}
+		return auth()
+	})
+	return func() bool { return at <= asked }
+}
+
+// Runs the one due occurrence of schedule, which opens its delivery, runs away and asks once whether its run still stands.
+func AskProgramTemplateStandsForTest(ctx context.Context, scheduler *ProgramScheduler, schedule Id, away func()) (*ProgramScheduleResult, error) {
+	scheduler.runner = &Sidecar{identity: &SidecarIdentity{SidecarId: scheduler.RunnerId}, settings: &SidecarSettings{}}
+	scheduler.review = func(context.Context, *HarnessCall) (*programStandingDecision, error) {
+		return nil, ErrProgramStandingNotCovered
+	}
+	scheduler.Run = func(ctx context.Context, start *ProgramScheduledStart) error {
+		delivery, err := scheduler.templateDelivery(ctx, start, &ProgramTemplateRepository{Base: "base"})
+		if err != nil {
+			return err
+		}
+		away()
+		return delivery.current(ctx)
+	}
+	return scheduler.RunDue(ctx, schedule)
 }
 
 // What a person's tap writes who marks the first finding of the program's entry as not useful, as reviewed now.

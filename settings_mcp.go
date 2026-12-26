@@ -185,6 +185,19 @@ type SidecarIngestSettings struct {
 	// The most of those threads and open pull requests a session's start gets: 10,000 bytes, the most text Claude Code
 	// adds to a session from one hook.
 	HookContextByteCount int
+	// A hook whose event reaches no daemon leaves a note of it, from which the daemon counts the gap (§16.7). It writes
+	// the note this long before its own end while its event is still not handed over: 100 ms, a reading, so the call keeps
+	// its whole time and the harness waits for nothing more.
+	HookNoteTimeout time.Duration
+	// The most notes that wait for the daemon: 256, and 16 of one session, so no session takes the others' room. Two hooks
+	// that count at once may pass it by one. Past it a missed event is said on stderr alone.
+	HookNoteCount        int
+	HookNoteSessionCount int
+	// The largest note: 4 KiB, which the session's id and 64 ancestors fit in.
+	HookNoteByteCount int64
+	// How long a note waits for a network that takes it, past which the daemon removes it: 30 days, as long as a run's
+	// file stands after its coverage.
+	HookNoteKeepTimeout time.Duration
 	// A hook coverage lapse: a tool call of a bound session with no hook event of its run within this either side
 	// of it taints the run and counts a missed_event gap (§16.6's taint row): 60 s.
 	HookLapseTimeout time.Duration
@@ -482,6 +495,11 @@ func defaultSidecarIngestSettings() *SidecarIngestSettings {
 		HookTaskAskTimeout:     150 * time.Millisecond,
 		HookContextTimeout:     8 * time.Second,
 		HookContextByteCount:   10000,
+		HookNoteTimeout:        100 * time.Millisecond,
+		HookNoteCount:          256,
+		HookNoteSessionCount:   16,
+		HookNoteByteCount:      4 * 1024,
+		HookNoteKeepTimeout:    30 * 24 * time.Hour,
 		HookLapseTimeout:       60 * time.Second,
 		ConfigCheckInterval:    5 * time.Minute,
 		WebToolNames:           []string{"WebFetch", "WebSearch", "web_search", "web_fetch", "curl", "wget"},

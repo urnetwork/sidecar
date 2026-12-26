@@ -176,9 +176,15 @@ func TestStartedEnclaveChildOutlivesALaterConfiguration(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer detach()
+	fields := testEnclaveBootstrapVectorFields()[0].args(t)
+	fields.EnclaveId, fields.NetworkId, fields.SidecarId, fields.Incarnation = enclaveId, net.networkId, incarnation.sidecarId, 1
+	bootstrap, err := NewEnclaveBootstrap(fields, DefaultEnclaveFormatSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
 	data, err := MarshalEnclaveSettingsFile(&EnclaveSettingsFile{
 		Version: 1, EnclaveId: enclaveId, Name: "studio", Shape: "cpu-4", Role: "agents", Provider: "reference", Label: "AP", Egress: string(EnclaveEgressNone),
-		Incarnations: []*EnclaveProvisionState{{Incarnation: 1, Step: EnclaveStepRunning, SidecarId: &incarnation.sidecarId}},
+		Incarnations: []*EnclaveProvisionState{{Incarnation: 1, Step: EnclaveStepRunning, Tries: 1, Bootstrap: bootstrap, SidecarId: &incarnation.sidecarId}},
 	}, DefaultEnclaveSettings())
 	if err != nil {
 		t.Fatal(err)
