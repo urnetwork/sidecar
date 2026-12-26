@@ -718,6 +718,9 @@ type IndexerDesignation struct {
 
 	// DesignateIndexer's: the caller's host is an app's, where search is refused.
 	appHost bool
+	// DesignateStoreHolder's, while nothing brings what the network's devices hold into another one's store: a first store
+	// designation may name this device alone.
+	thisDeviceAlone bool
 }
 
 // A store designation the signer refuses before anything is signed (STORAGE_REFUSED at storage.designate): the
@@ -744,8 +747,13 @@ const (
 	indexerStoreRefusedServices = "the standing designation's services do not open here, so they cannot be kept"
 	indexerStoreRefusedState    = "no verified config state"
 	indexerStoreRefusedOthers   = "other devices have storage of their own that the question didn't name"
-	indexerStoreRefusedPaired   = "this device is paired with others that have storage of their own, and their files can't move here yet. " +
+	// storage.designate's, which asks the person no question
+	indexerStoreRefusedUnasked = "other devices have storage of their own, and their files can't move here yet. To make this computer the network's " +
+		"storage all the same, run ur indexer add --store on it: it names them and asks first"
+	indexerStoreRefusedPaired = "this device is paired with others that have storage of their own, and their files can't move here yet. " +
 		"End those pairs first (ur pair rm), and each device goes on with its own files"
+	indexerStoreRefusedElsewhere = "what this network's devices have saved can't move into another device's storage yet, so no device can make another one " +
+		"the network's. A computer makes itself that: ur indexer add --store, run there"
 )
 
 // A refusal for reason.
@@ -771,10 +779,15 @@ type IndexerStoreElsewhereError struct {
 
 func (self *IndexerStoreElsewhereError) Error() string {
 	reason := indexerStoreRefusedOthers
-	if slices.ContainsFunc(self.Stores, func(store *StoreElsewhere) bool { return store.Paired }) {
+	if self.paired() {
 		reason = indexerStoreRefusedPaired
 	}
 	return indexerStoreRefused(reason).Error()
+}
+
+// Whether one of them is paired with this device: the person ends that pair first, whatever they were shown.
+func (self *IndexerStoreElsewhereError) paired() bool {
+	return slices.ContainsFunc(self.Stores, func(store *StoreElsewhere) bool { return store.Paired })
 }
 
 func (self *IndexerStoreElsewhereError) Unwrap() error {
@@ -926,7 +939,8 @@ func (self *Sidecar) indexerStandingServices(state *ConfigState, sidecarId Id, s
 // decision 816; CO-125), and an Owner's act: on a compute plan or a Team, with the tier not known yet, on an app's or a
 // browser's role naming itself, and wherever CheckStoreDesignation refuses, nothing is signed and the answer wraps
 // ErrIndexerStoreRefused. So is this device's own while it's paired with one that has a store of its own, or while there is
-// another such device that the person wasn't shown (IndexerStoreElsewhereError). A re-designation of the store indexer at
+// another such device that the person wasn't shown (IndexerStoreElsewhereError). storage.designate names no other holder at
+// all while nothing brings the devices' content over (DesignateStoreHolder). A re-designation of the store indexer at
 // network scope that drops store keeps it: the store moves or goes only by a migration, which signs the new and old
 // designations itself (storage-moves).
 func (self *Sidecar) DesignateIndexerSidecar(ctx context.Context, designation *IndexerDesignation, origin SidecarActOrigin, check SidecarPresenceCheck) error {
@@ -963,7 +977,11 @@ func (self *Sidecar) DesignateIndexerSidecar(ctx context.Context, designation *I
 			return err
 		}
 		// the one that is the store indexer already is only confirmed
-		if _, stands := state.StoreIndexer(); !stands && subjectId == identity.SidecarId && storesElsewhere != nil {
+		_, stands := state.StoreIndexer()
+		if !stands && designation.thisDeviceAlone && subjectId != identity.SidecarId {
+			return indexerStoreRefused(indexerStoreRefusedElsewhere)
+		}
+		if !stands && subjectId == identity.SidecarId && storesElsewhere != nil {
 			stores := slices.DeleteFunc(storesElsewhere(self, ctx), func(store *StoreElsewhere) bool {
 				return !store.Paired && slices.Contains(designation.BesideIds, store.SidecarId)
 			})

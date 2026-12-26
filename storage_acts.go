@@ -199,7 +199,9 @@ func (self *Sidecar) setStorageBackup(enabled bool, origin SidecarActOrigin, pho
 // enclaveId the network's indexer enclave, or neither for this device itself, which only a daemon may be. check is the
 // person's presence check where the log covers the act; nil where none is at hand. Refused, as a *StorageRefusalError
 // with STORAGE_REFUSED, where the signer refuses the designation before anything is signed (config_indexer.go's
-// ErrIndexerStoreRefused); both ids set is ErrStorageChoice. Nothing here moves content.
+// ErrIndexerStoreRefused); both ids set is ErrStorageChoice. Nothing here moves content, so while this device's migrations
+// can't bring one device's store into another's (bringsIslands) any holder but this device is refused too: a pair would
+// end by it, and each device that holds something would stay with its own store (owner decision 1473).
 func (self *Sidecar) DesignateStoreHolder(ctx context.Context, subjectId *Id, enclaveId *Id, origin SidecarActOrigin, check SidecarPresenceCheck) error {
 	if origin != SidecarActConfirmed {
 		return ErrSidecarActRefused
@@ -207,7 +209,9 @@ func (self *Sidecar) DesignateStoreHolder(ctx context.Context, subjectId *Id, en
 	if subjectId != nil && enclaveId != nil {
 		return ErrStorageChoice
 	}
-	designation := &IndexerDesignation{Scope: protocol.IndexerScope_INDEXER_SCOPE_NETWORK, Store: true}
+	designation := &IndexerDesignation{
+		Scope: protocol.IndexerScope_INDEXER_SCOPE_NETWORK, Store: true, thisDeviceAlone: !self.StorageMigrations().bringsIslands(),
+	}
 	if subjectId != nil {
 		designation.SidecarId = *subjectId
 	}
@@ -231,6 +235,10 @@ func (self *Sidecar) DesignateStoreHolder(ctx context.Context, subjectId *Id, en
 func storageDesignateRefusal(err error) *StorageRefusalError {
 	if !errors.Is(err, ErrIndexerStoreRefused) {
 		return nil
+	}
+	if elsewhere := (*IndexerStoreElsewhereError)(nil); errors.As(err, &elsewhere) && !elsewhere.paired() {
+		// nobody was shown those devices here, so the answer says where the person is
+		return &StorageRefusalError{Code: StorageRefusalRefused, Message: indexerStoreRefusedUnasked}
 	}
 	message := err.Error()
 	if prefix := ErrIndexerStoreRefused.Error() + ": "; len(prefix) < len(message) && strings.HasPrefix(message, prefix) {
