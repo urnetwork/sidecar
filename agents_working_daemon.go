@@ -1,7 +1,7 @@
 //go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
 
-// agents.working: whether an agent is at work on any of the member's devices (agents_working.go), which an app over this
-// daemon asks once a second while it shows Bot's icon. One watch a network answers from memory: it starts at the first
+// agents.working: whether an agent is at work on any of the member's devices, and whether one waits for the person
+// (agents_working.go), which an app over this daemon asks once a second while it shows Bot's icon. One watch a network answers from memory: it starts at the first
 // ask and ends once nobody has asked for agentsWorkingKeepInterval. The answer holds nothing an agent wrote, so it
 // taints no run.
 
@@ -27,12 +27,14 @@ type DaemonAgentsWorkingParams struct {
 // agents.working's answer: false until the watch's first read, which the next ask finds done.
 type DaemonAgentsWorkingReply struct {
 	Working bool `json:"working"`
+	// An agent waits for the person: the dot on Bot's icon.
+	NeedsYou bool `json:"needs_you,omitempty"`
 }
 
 // The watches agents.working asks, one a Sidecar. Safe for concurrent use.
 type daemonAgentsWorkingHub struct {
 	// starts a watch of the Sidecar's agents
-	watch func(sidecar *Sidecar, changed func(working bool)) (stop func())
+	watch func(sidecar *Sidecar, changed func(now AgentsWorking)) (stop func())
 	clock func(sidecar *Sidecar) Clock
 
 	stateLock sync.Mutex
@@ -41,7 +43,7 @@ type daemonAgentsWorkingHub struct {
 
 // One watch and what it said last.
 type daemonAgentsWorking struct {
-	working bool
+	now     AgentsWorking
 	stop    func()
 	askedAt time.Time
 	// drops the check that ends it
@@ -69,13 +71,14 @@ func (self *daemonAgentsWorkingHub) method() *DaemonMethod {
 			if call.Sidecar == nil {
 				return nil, fmt.Errorf("%w: no network's sidecar", ErrDaemonAgentsParams)
 			}
-			return &DaemonAgentsWorkingReply{Working: self.ask(call.Sidecar)}, nil
+			now := self.ask(call.Sidecar)
+			return &DaemonAgentsWorkingReply{Working: now.Working, NeedsYou: now.NeedsYou}, nil
 		},
 	}
 }
 
 // What the Sidecar's watch said last, which this ask keeps going.
-func (self *daemonAgentsWorkingHub) ask(sidecar *Sidecar) bool {
+func (self *daemonAgentsWorkingHub) ask(sidecar *Sidecar) AgentsWorking {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	clock := self.clock(sidecar)
@@ -83,17 +86,17 @@ func (self *daemonAgentsWorkingHub) ask(sidecar *Sidecar) bool {
 	if kept == nil {
 		kept = &daemonAgentsWorking{}
 		self.kept[sidecar] = kept
-		kept.stop = self.watch(sidecar, func(working bool) {
+		kept.stop = self.watch(sidecar, func(now AgentsWorking) {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
-			kept.working = working
+			kept.now = now
 		})
 	} else {
 		kept.stopKeep()
 	}
 	kept.askedAt = clock.Now()
 	kept.stopKeep = clock.AfterFunc(agentsWorkingKeepInterval, func() { self.end(sidecar, kept) })
-	return kept.working
+	return kept.now
 }
 
 // Ends a watch that nobody asked. An ask that came meanwhile keeps it.
