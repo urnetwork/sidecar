@@ -479,7 +479,8 @@ func (self *Daemon) serve(conn net.Conn) {
 		handler = self.Sockets().serveSession
 	}
 	encoded, _ := json.Marshal(answer)
-	if _, err := conn.Write(append(encoded, '\n')); err != nil || answer.Error != "" {
+	// a hook sends its event with the hello and may have left by now (§16.7): the event counts all the same
+	if _, err := conn.Write(append(encoded, '\n')); err != nil && (hello == nil || hello.Mode != DaemonModeHook) || answer.Error != "" {
 		if answer.Error != "" && self.log.V(1).Enabled() {
 			self.log.Infof("[daemon]refused a hello: %s", answer.Error)
 		}

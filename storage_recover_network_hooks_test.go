@@ -76,6 +76,7 @@ func NewReseedNetworkTestDevice(t *testing.T, client *ConfigClient, sidecarId Id
 		clock: client.clock, log: NewNoopLogger(), settings: validSidecarSettings(), sidecarApi: api,
 		identity: &SidecarIdentity{NetworkId: client.State().NetworkId(), SidecarId: sidecarId, ClientId: evsTestId("client")},
 	}
+	device.Sidecar.authorities.authority = &ConfigAuthority{client: client}
 	device.Sidecar.configFollower.Store(&SidecarConfigFollower{client: client, state: NewMonitorValue(SidecarConfigFollowerStanding)})
 	return device
 }

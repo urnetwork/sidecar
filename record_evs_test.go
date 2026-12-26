@@ -99,6 +99,8 @@ type recordEvsWorld struct {
 	ownerId sidecar.Id
 	// run before a filed statement lands, nil for none
 	beforeLand func(signerId sidecar.Id, signedType bridge.SignedType, body proto.Message)
+	// what evs refuses a request with in place of serving it, unspecified to serve it, nil for every one
+	refuse func(request *http.Request, body []byte) protocol.EvsRefusalCode
 	// called after a request is served, before its answer goes back: an error loses the answer, as a crash would
 	afterServe func(request *http.Request) error
 	// every request a device sent, its route alone
@@ -446,6 +448,27 @@ func (self *recordEvsWorld) RoundTrip(request *http.Request) (*http.Response, er
 		defer self.stateLock.Unlock()
 		self.requests = append(self.requests, request.Method+" "+request.URL.Path)
 	}()
+	refuse := func() func(request *http.Request, body []byte) protocol.EvsRefusalCode {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.refuse
+	}()
+	if refuse != nil && request.Body != nil {
+		body, err := io.ReadAll(request.Body)
+		if err != nil {
+			return nil, err
+		}
+		request.Body = io.NopCloser(bytes.NewReader(body))
+		if code := refuse(request, body); code != protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED {
+			answer, err := proto.Marshal(&protocol.EvsRefusalReply{Code: code})
+			if err != nil {
+				return nil, err
+			}
+			return &http.Response{
+				StatusCode: http.StatusConflict, Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(answer)), Request: request,
+			}, nil
+		}
+	}
 	recorder := httptest.NewRecorder()
 	self.engine.Handler().ServeHTTP(recorder, request)
 	if strings.HasSuffix(request.URL.Path, "/read") {
@@ -1283,6 +1306,60 @@ func TestRecordEvsStreamsRetryAfterALostAnswerSendsTheSameStatement(t *testing.T
 	_, err = restarted.Append(t.Context(), repoId, &other)
 	if code, ok := sidecar.RecordStreamRefusalCode(err); !ok || code != protocol.EvsRefusalCode_EVS_REFUSAL_PUSH_ID_REUSED {
 		t.Fatalf("another statement under the push id: %v", err)
+	}
+}
+
+// A push that the store refused as it moves, which is no refusal of the push: it is built anew for the store that
+// answers next, on the head that one has, and commits there once under its push id (HOME-4).
+func TestRecordEvsStreamsBuildsAnewWhatAMovingStoreRefused(t *testing.T) {
+	world := newRecordEvsWorld(t)
+	repoId, err := world.NewRepo(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	writerId := sidecar.NewId()
+	if err := world.Grant(repoId, writerId, sidecartest.RecordStreamsScope{Read: true, Write: true}); err != nil {
+		t.Fatal(err)
+	}
+	streams := world.streamsOn(writerId, world.newClient(writerId, sidecartest.NewFakeStore().Root()), sidecartest.NewFakeStore().Root())
+	push := recordEvsWorldPush(world, writerId, "e/0/0/1", "e/0/0/2")
+	moving := true
+	statements := map[bool][][]byte{}
+	func() {
+		world.stateLock.Lock()
+		defer world.stateLock.Unlock()
+		world.refuse = func(request *http.Request, body []byte) protocol.EvsRefusalCode {
+			if !strings.HasSuffix(request.URL.Path, "/push") {
+				return protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED
+			}
+			sent := &protocol.EvsPushRequest{}
+			if err := proto.Unmarshal(body, sent); err != nil {
+				t.Error(err)
+			}
+			statements[moving] = append(statements[moving], sent.GetStatement())
+			if moving {
+				return protocol.EvsRefusalCode_EVS_REFUSAL_MOVING
+			}
+			return protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED
+		}
+	}()
+	if _, err := streams.Append(t.Context(), repoId, push); err == nil || len(statements[true]) == 0 {
+		t.Fatalf("the moving store took the push: %v, %d posts", err, len(statements[true]))
+	}
+	moving = false
+	commit, err := streams.Append(t.Context(), repoId, push)
+	if err != nil || len(statements[false]) != 1 {
+		t.Fatalf("the push at the next store: %v, %d posts", err, len(statements[false]))
+	}
+	if slices.ContainsFunc(statements[true], func(old []byte) bool { return bytes.Equal(old, statements[false][0]) }) {
+		t.Fatal("a push that no store took went as it was built for the store that moved")
+	}
+	versions, err := streams.ReadStream(t.Context(), repoId, writerId, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(versions) != 1 || versions[0].PushId != push.PushId || versions[0].Version != commit.Version {
+		t.Fatalf("the stream reads %+v", versions)
 	}
 }
 

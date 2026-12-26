@@ -96,6 +96,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sync"
 
 	"github.com/urnetwork/sidecar"
@@ -455,9 +456,9 @@ func (self *readAttempt) readEntries() error {
 	return firstErr
 }
 
-// The places of the window versions after folded_through whose digest may touch a path or a prefix holding it, and
-// of those after a pin below it, where a removal whose marker a collection took may sit (NewestWalked): records the
-// statements after the pin read in round 2 either way.
+// The places of the window versions after folded_through that may touch a path or a prefix holding it, by their digest
+// and the paths they are known to change, and of those after a pin below it, where a removal whose marker a collection
+// took may sit (NewestWalked), by their digest alone: records the statements after the pin read in round 2 either way.
 func (self *readAttempt) windowPlacesTouching() []*protocol.EvsPlace {
 	head := self.head.Head
 	window, err := EvsHeadWindow(head)
@@ -465,17 +466,28 @@ func (self *readAttempt) windowPlacesTouching() []*protocol.EvsPlace {
 		return nil
 	}
 	first := EvsHeadWindowFirstVersion(head)
-	after := min(head.GetFoldedThrough(), self.body.GetPinVersion())
+	pin := self.body.GetPinVersion()
+	after := min(head.GetFoldedThrough(), pin)
+	tokenPaths := []sidecar.EvsTokenPath{}
+	for _, path := range self.paths {
+		if !path.stale {
+			tokenPaths = append(tokenPaths, path.tokens.Current)
+		}
+	}
 	places := []*protocol.EvsPlace{}
 	for i, entry := range window {
-		if first+uint64(i) <= after {
+		version := first + uint64(i)
+		if version <= after {
 			continue
 		}
-		for _, path := range self.paths {
-			if !path.stale && entry.PathsDigest.MayChange(path.tokens.Current) {
-				places = append(places, entry.Place)
-				break
-			}
+		touches := false
+		if pin < version {
+			touches = slices.ContainsFunc(tokenPaths, entry.PathsDigest.MayChange)
+		} else {
+			touches = self.engine.records.mayTouchAny(self.cluster.ClusterId(), entry, self.repoId, self.refId, tokenPaths)
+		}
+		if touches {
+			places = append(places, entry.Place)
 		}
 	}
 	return places

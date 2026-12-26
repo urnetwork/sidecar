@@ -67,7 +67,7 @@ func (self *sessionClaimVault) putEnclaveRun(ctx context.Context, held *sessionE
 		return 0, ErrSessionClaimUnavailable
 	}
 	ctx, _ = self.repo.Client().http.withQueueEndpoint(ctx)
-	result, _, err := self.writePath(ctx, sessionEnclaveDirectory+"/"+held.Run.String(), data, expected)
+	result, _, err := self.writePath(ctx, sessionEnclaveDirectory+"/"+held.Run.String(), data, &expected)
 	if err != nil || result == nil || len(result.PathVersions) != 1 || result.PathVersions[0] <= expected ||
 		ctx.Err() != nil || !self.current(true) {
 		return 0, ErrSessionClaimUnavailable
