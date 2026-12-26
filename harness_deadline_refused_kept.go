@@ -127,9 +127,34 @@ func (self *harnessAgent) noteRefused(file string) {
 	}
 }
 
+// Keeps which file stood there as the change of it was refused, over, empty where none did. One that this prompt wrote
+// before is the step's own, whose later change was refused: it is judged as it stands.
+func (self *harnessAgent) keepUntouched(file string, over string) {
+	for name := range self.amplifier.files {
+		if held, err := harnessWorkspacePath(name); err == nil && held == file {
+			over = ""
+		}
+	}
+	if over == "" {
+		delete(self.amplifier.unparsedOver, file)
+		return
+	}
+	if self.amplifier.unparsedOver == nil {
+		self.amplifier.unparsedOver = map[string]string{}
+	}
+	self.amplifier.unparsedOver[file] = over
+}
+
+// Whether data, which file holds, is what stood there as this agent's change of it was refused.
+func (self *harnessAgent) untouched(file string, data []byte) bool {
+	over := self.amplifier.unparsedOver[file]
+	return over != "" && over == harnessRefusedDigest(data)
+}
+
 // Ends this agent's refusals of a file that was written after all, and those under it, where it works.
 func (self *harnessAgent) keepWritten(file string) {
 	delete(self.amplifier.unparsed, file)
+	delete(self.amplifier.unparsedOver, file)
 	self.childRefusals.forget(file)
 }
 
@@ -148,7 +173,7 @@ func (self *harnessAgent) noteWritten(file string) {
 
 // Ends all refusals with the request they came in.
 func (self *harnessAgent) forgetRefusals() {
-	self.amplifier.unparsed = nil
+	self.amplifier.unparsed, self.amplifier.unparsedOver = nil, nil
 	self.childRefusals.clear()
 }
 

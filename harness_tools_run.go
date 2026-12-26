@@ -41,8 +41,10 @@ type harnessCallResult struct {
 	resumeError error
 	readback    harnessReadback
 	writtenPath string
-	// The file a refused write or edit would have left unparseable, empty for any other result.
+	// The file a refused write or edit would have left unparseable, empty for any other result, and the digest of the one
+	// that stands there instead, empty for none.
 	unparsedPath string
+	unparsedOver string
 	// Typed invocation that produced the completed result, absent on a job receipt.
 	executed *HarnessPiToolCall
 	// A command of the bash tool's started, though the call failed or was stopped after that.

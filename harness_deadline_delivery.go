@@ -215,9 +215,9 @@ func (self *harnessAgent) checkStepOutputs(steps []AgentWorkStep) bool {
 			data, held, err := self.workspace.ReadFile(name, self.workspace.CapByteCount())
 			if err != nil || !self.amplifier.files[name] {
 				ok = false
-				// A strong harness refuses what doesn't parse (§31.9), so such a file may not be there at all. One that a
-				// command made since stands.
-				if errors.Is(err, fs.ErrNotExist) && refused[held] {
+				// A strong harness refuses what doesn't parse (§31.9), so such a file may not be there at all, or be the one
+				// that stood there before the step. One that a command made or changed since stands.
+				if refused[held] && (errors.Is(err, fs.ErrNotExist) || err == nil && self.untouched(held, data)) {
 					failed[step.Id] = true
 				}
 				continue

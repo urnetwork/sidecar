@@ -58,6 +58,7 @@ func (self *harnessAgent) recordOutcome(result *harnessCallResult) {
 		}
 		if result.unparsedPath != "" {
 			self.noteRefused(result.unparsedPath)
+			self.keepUntouched(result.unparsedPath, result.unparsedOver)
 			self.recordRefusals()
 		}
 		return

@@ -13892,13 +13892,14 @@ partial   within the first pass, in a strong harness or where the bench turns st
           passes is checkpointed, the skeleton's first (35.11), so what works can always be delivered
 checks    when the last pass-1 step ends, the run's outcome checks (§31.7) run on the first pass, all at once
           (§34.10); a failed check means the first pass isn't done, and fixing it stays pass-1 work: a step
-          whose own check failed, or whose file isn't there since a parse gate refused it (§31.9), keeps its
-          estimate in the time left, holds back later work by its name, and stays in the plan until the check
-          passes; while such a refused file is missing no first pass is delivered as ready: the check at the end
-          of the agent's turn fails and names the open step, and at the deadline 35.9's partial delivery names
-          it as missing. A file refused to a child counts for the agent whose plan makes it, and after a restart
-          of the daemon the run's journal still tells what was refused to the agent, at once or after a wait for
-          the person, and to its children, closed ones too
+          whose own check failed, or whose file isn't there or stands as before the run's work on it since a
+          parse gate refused the change (§31.9), keeps its estimate in the time left, holds back later work
+          by its name, and stays in the plan until the check passes; while such a refused file is missing no
+          first pass is delivered as ready: the check at the end of the agent's turn fails and names the
+          open step, and at the deadline 35.9's partial delivery names it as missing. A file refused to a
+          child counts for the agent whose plan makes it, and after a restart of the daemon the run's
+          journal still tells what was refused to the agent, at once or after a wait for the person, and to
+          its children, closed ones too
 green     the first green run of those checks is the first pass's checkpoint: a commit on the run's branch,
           or, for outputs outside a repository, an EVS snapshot of what the plan's makes name, which the record
           names (§24.4); the first pass isn't edited after it but by a later item, since runs that kept editing
@@ -13972,7 +13973,7 @@ The clock's effect varies by model (Inverse Scaling; Discrete Minds), so the ben
 ```
 
 - `12 of 30 min` takes the place of the time elapsed: the time used of the run's, counted from the person's request. Past the deadline it reads "Overdue 3 min"; with no deadline, the time used alone.
-- `first pass 3 of 5 · about 9 min for it` names the phase, with the first-pass items whose checks pass, of all of them, and the corrected estimate for the rest (35.10), in which a step the agent calls done stays while a file it made doesn't parse, or isn't there since a parse gate refused it (§31.9); behind its target it adds "6 min behind". Once the first pass is delivered it reads "later 2 of 5 · first pass ready at 14 min", then "finalize", and in the window "wrap-up".
+- `first pass 3 of 5 · about 9 min for it` names the phase, with the first-pass items whose checks pass, of all of them, and the corrected estimate for the rest (35.10), in which a step the agent calls done stays while a file it made doesn't parse, or isn't there or stands as before since a parse gate refused the change (§31.9); behind its target it adds "6 min behind". Once the first pass is delivered it reads "later 2 of 5 · first pass ready at 14 min", then "finalize", and in the window "wrap-up".
 - A report counts only once its own result is on the record, so the line under a `work_plan` result still carries the clock from before that plan. The person's screens show the new clock at once, and the agent's next line carries it.
 - The countdown is the default; the bench may set a model to see the phase alone, "first pass 3 of 5", where it takes shortcuts under a countdown.
 - `CPU 96% on 3 hosts` is 35.21's.

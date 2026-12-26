@@ -1,7 +1,7 @@
 //go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
 
-// The refused files (§35.7) that no recorded call of the agent's own tells of: a child's that was closed since, and one of
-// a write that waited for the person.
+// The refused files (§35.7) that no recorded call of the agent's own tells of: a child's that was closed since, one of a
+// write that waited for the person, and a change of a file that stood there before.
 package sidecar
 
 import (
@@ -217,6 +217,57 @@ func TestHarnessDeadlineHoldsAFileRefusedAfterAWait(t *testing.T) {
 			if held := again.refusedFiles(); !maps.Equal(held, each.want) {
 				t.Fatalf("edited %t: after %q the agent opened again is held to %v, not %v", edited, each.call, held, each.want)
 			}
+		}
+	}
+}
+
+// DUE-6. The step's file stood there before the run, and the agent's one change of it was refused. The file parses, but
+// it is not the step's work: the minutes stay in the clock the agent reads next, until a change of the file lands, the
+// agent's or a command's.
+func TestHarnessDeadlineKeepsAStepWhoseEditWasRefused(t *testing.T) {
+	plan := func(a, b string) string {
+		return `{"goal":"Work out the figures","done":"Every part parses","first_pass":["a","b"],"estimate":10,"deadline":"60 minutes","steps":[{"id":"a","title":"Totals","state":"` + a +
+			`","makes":["a.json"],"estimate":7},{"id":"b","title":"Charts","state":"` + b + `","after":["a"],"makes":["b.json"],"estimate":3}]}`
+	}
+	for _, command := range []bool{false, true} {
+		world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{
+			"write": harnessToolSpecs["write"], "edit": harnessToolSpecs["edit"], AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan],
+		}, nil)
+		t.Cleanup(func() { world.clock.Advance(time.Second) })
+		agent := world.agent(t, nil).(*harnessAgent)
+		if _, err := agent.workspace.WriteFile("a.json", []byte(`{"totals":[]}`)); err != nil {
+			t.Fatal(err)
+		}
+		world.router.script(
+			harnessToolsCall([3]string{"plan", AgentToolWorkPlan, plan("doing", "todo")}),
+			harnessToolsCall([3]string{"broken", "edit", `{"path":"./a.json","edits":[{"oldText":"[]","newText":"["}]}`}),
+			harnessToolsCall([3]string{"claim", AgentToolWorkPlan, plan("done", "doing")}),
+			harnessTextCall("The charts come next."),
+		)
+		harnessPromptIdle(t, agent, "Work out the figures in 60 minutes")
+		if err := agent.WaitForIdle(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if failed := agent.failedSteps(); !maps.Equal(failed, map[string]bool{"a": true}) {
+			t.Fatalf("the steps still to make are %v, not a", failed)
+		}
+		if meter := agent.deadlineMeter(world.clock.Now()).text(); meter != "0 of 60 min · first pass 0 of 2 · about 10 min for it" {
+			t.Fatalf("the clock reads %q", meter)
+		}
+		if command {
+			if _, err := agent.workspace.WriteFile("a.json", []byte(`{"totals":[7]}`)); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			agent.recordOutcome(&harnessCallResult{writtenPath: "a.json"})
+		}
+		steps, _ := agent.run.work.deadlinePlan()
+		agent.checkStepOutputs(steps.Steps)
+		if failed := agent.failedSteps(); len(failed) != 0 {
+			t.Fatalf("command %t: once the file changed the steps still to make are %v", command, failed)
+		}
+		if remaining := agent.remainingPass().Steps; len(remaining) != 1 || remaining[0].Id != "b" {
+			t.Fatalf("command %t: once the file changed the pass still holds %+v", command, remaining)
 		}
 	}
 }
