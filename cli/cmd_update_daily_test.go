@@ -574,6 +574,8 @@ func TestUpdateStatusNamesADaemonOfAnotherRelease(t *testing.T) {
 	cli, stdout, stderr := newTestUrCli(socketPath)
 	cli.settings.Update = world.settings
 	cli.updateHost = world.host
+	// no host is out of reach, so nothing but the daemon's release is the matter
+	cli.hostList = func() (*sidecar.SidecarHostList, error) { return &sidecar.SidecarHostList{}, nil }
 	if code := cli.main(context.Background(), []string{"ur", "status"}); code != urExitOk {
 		t.Fatalf("status exits %d: %q", code, stderr.String())
 	}

@@ -331,6 +331,51 @@ func TestHarnessRecordCallTimeOutlastsAClockSetBack(t *testing.T) {
 	}
 }
 
+// A recorder's clock that a test sets by itself. The times carry both of the process's clocks, as time.Now's do.
+type harnessRecordTestSetClock struct {
+	RealClock
+	now atomic.Pointer[time.Time]
+}
+
+func (self *harnessRecordTestSetClock) Now() time.Time {
+	return *self.now.Load()
+}
+
+// PAR-5. The wall clock is set back by 25 ms while a tool runs for 30 s. The run's record holds the 30 s, at which the
+// call becomes a job, and the call's end by the wall clock. It held 29.975 s, both times being the wall clock's.
+func TestHarnessRunRecordsAToolCallOverAClockSetBack(t *testing.T) {
+	const took, setBack = 30 * time.Second, 25 * time.Millisecond
+	started := time.Now()
+	ended := testClockSlept(t, started, took, -setBack)
+	clock := &harnessRecordTestSetClock{}
+	clock.now.Store(&started)
+	router := newHarnessScriptedRouter(t, testInferRemoteEntry("engy", "glm-5.2", ComputeLabelNone, InferEffortHigh))
+	tools := map[string]*HarnessToolSpec{"lookup": harnessLoopTool("lookup", "", HarnessToolTierRead,
+		func(ctx context.Context, args []byte) (*HarnessToolResult, error) {
+			// the recorder has the call's start: the loop emits it, and the recorder reads it there, before the tool runs
+			clock.now.Store(&ended)
+			return &HarnessToolResult{Text: "42", Trust: HarnessToolTrusted}, nil
+		})}
+	world := newHarnessRecordTestWorld(t, router, tools)
+	world.recorder.args.Clock = clock
+	router.script(harnessToolsCall([3]string{"call_1", "lookup", `{}`}), harnessTextCall("It is 42."))
+	agent := world.agent(t, &HarnessAgentSpec{Name: "researcher"})
+	if err := agent.Prompt(t.Context(), "What is the answer?", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	calls, _ := world.record.ofKind(RecordKindToolCall)
+	if len(calls) != 1 {
+		t.Fatalf("%d tool calls are recorded, not one", len(calls))
+	}
+	body := harnessRecordBody(t, calls[0], &protocol.ToolCallBody{})
+	if recorded := body.GetEndedMillis() - body.GetStartedMillis(); recorded != took.Milliseconds() || body.GetEndedMillis() != ended.UnixMilli() {
+		t.Fatalf("a call of %v, over a clock set back by %v, is recorded with %d ms, ended at %d, not %d", took, setBack, recorded, body.GetEndedMillis(), ended.UnixMilli())
+	}
+}
+
 // A compaction's summary call is the run's own model_call (§24.4): its context is the path its instruction closes, as it
 // was sent, it names no output, and the run's cost counts it.
 func TestHarnessCompactionRecordsSummaryCall(t *testing.T) {

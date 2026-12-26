@@ -149,6 +149,19 @@ func TestHarnessWriterWithoutCopy(t *testing.T) {
 	}
 }
 
+// With nothing to copy the launch asks the host for no room either, so a lead without a repository starts a child on a
+// host that can take no work now. It was refused there, or waited for room that it would not have used.
+func TestHarnessWriterWithoutCopyAsksForNoRoom(t *testing.T) {
+	parent, launch, writers := harnessTestWriterHost(t)
+	pool := parent.harness.hosts
+	source := pool.sources[Id{1}]
+	source.Allowed = func(context.Context) bool { return false }
+	pool.sources[Id{1}], pool.hosts[Id{1}].source = source, source
+	if child := launch("writer"); child.workspace == parent.workspace || writers() != 0 {
+		t.Fatalf("the child shares its lead's workspace or holds one of %d copies", writers())
+	}
+}
+
 // The copy of a small repository holds more than the repository, by the name
 // of the child's branch. It starts all the same, and holds a writer's place
 // until the child closes.

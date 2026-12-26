@@ -70,6 +70,28 @@ func TestPromptsWrittenAsTheyArrive(t *testing.T) {
 	}
 }
 
+// A busy daemon reads a hook's event once the hook has left (§16.7; REC-6), so nothing names its process any more: the
+// prompt is in its session's run all the same, which is neither tainted nor short of an event for it.
+func TestPromptOfAHookThatLeft(t *testing.T) {
+	env := newIngestTestEnv(t)
+	harness := env.harnessIn(sidecartest.FakeHarnessClaudeCode)
+	if err := harness.SessionStart("s1", "startup"); err != nil {
+		t.Fatal(err)
+	}
+	left := harness.ShellChild("ur")
+	env.table.Exit(left.Identity.Pid)
+	if err := harness.HookFrom(left, harness.Payload("s1", "UserPromptSubmit", map[string]any{"prompt": "Split the parser"})); err != nil {
+		t.Fatal(err)
+	}
+	prompted := testPromptedContexts(env)
+	if len(prompted) != 1 || !slices.Equal(prompted[0].Prompts, []string{"Split the parser"}) || !slices.Equal(prompted[0].SessionIds, []string{"s1"}) {
+		t.Fatalf("the prompted entries %+v", prompted)
+	}
+	if file := env.runFile(env.runOf("claude", "s1")); file.Tainted || len(file.Gaps) != 0 {
+		t.Errorf("the run is tainted %t with the gaps %v", file.Tainted, file.Gaps)
+	}
+}
+
 // Claude Code's session_title, set by --name or /rename, is the run's title, and a prompt's entry carries it rather
 // than the prompt's own first line (§16.7's title row).
 func TestPromptEntriesCarryTheSessionTitle(t *testing.T) {

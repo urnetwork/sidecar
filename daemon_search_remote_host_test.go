@@ -7,6 +7,7 @@ import (
 	"context"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -277,13 +278,26 @@ func TestRemoteServingFollowsAnAuthorityInstalledLater(t *testing.T) {
 	world.clock.awaitPending(t, 1)
 	first, next := newSearchServeTestAuthority(), newSearchServeTestAuthority()
 	remove := world.sidecar.setAuthority(first)
-	<-first.callbacks
+	followedBy := func(name string, authority *searchServeTestAuthority) SidecarAuthorityEntryFunction {
+		select {
+		case callback := <-authority.callbacks:
+			return callback
+		case <-time.After(sidecarTestTimeout):
+			t.Fatalf("the serving does not follow the %s authority", name)
+			return nil
+		}
+	}
+	followedBy("first", first)
 	remove()
 	world.sidecar.setAuthority(next)
-	entry := <-next.callbacks
+	entry := followedBy("next", next)
 	designated.Store(true)
 	entry(&SidecarAuthorityEntry{})
-	<-dispatcher.changes
+	select {
+	case <-dispatcher.changes:
+	case <-time.After(sidecarTestTimeout):
+		t.Fatal("the designation changed no registration")
+	}
 	if registered, _ := dispatcher.state(); !registered {
 		t.Fatal("the designation did not start serving")
 	}

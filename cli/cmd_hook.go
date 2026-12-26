@@ -5,8 +5,10 @@
 // start of a session whose harness takes context from a hook, once the daemon answers with the open threads of its
 // folder, within Ingest.HookContextTimeout. It fails open: with no daemon it starts one for the next event and exits
 // at once, and a daemon that does not answer in time is passed over, since a lapse taints the run (hook_coverage.go)
-// where a failed hook would stop the person's work. After `ur update` it is the new release's hook that calls the old
-// daemon, until that restarts: the daemon takes the event all the same, and hands it no task (daemon_hello.go).
+// where a failed hook would stop the person's work. The event goes with the hello, in one write, so a daemon that is
+// passed over while it is busy still records it once it comes to it. After `ur update` it is the new release's hook that
+// calls the old daemon, until that restarts: the daemon takes the event all the same, and hands it no task
+// (daemon_hello.go).
 //
 // Claude Code and Codex may print a verified save summary on UserPromptSubmit, one admitted task reply, or at
 // SessionStart the open threads of the session's folder as added context.
@@ -137,12 +139,22 @@ func runUrHook(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	}
 	hello := cli.hello(sidecar.DaemonModeHook)
 	hello.Harness = harness
+	// the event goes with the hello: a daemon too busy to answer the hello within the hook's time has it all the same
+	hello.First = &sidecar.DaemonFirstCall{Method: mcp.McpHookMethod, Params: params}
 	client, err := cli.dialDaemon(callCtx, socketPath, hello)
 	if err != nil {
+		if errors.Is(err, sidecar.ErrDaemonFirstCallSent) {
+			// the daemon is there and takes the event once it comes to it, without the hook
+			return blocked("the daemon gave no answer in time")
+		}
 		var refusal *sidecar.DaemonHelloRefusal
 		if errors.As(err, &refusal) {
 			fmt.Fprintf(cli.stderr, "ur hook: the daemon refused the hook: %s\n", refusal.Code)
 			return blocked("the daemon refused the hook")
+		}
+		if callCtx.Err() != nil {
+			// the event is lost, which no record can say of a hook that did not reach the daemon
+			fmt.Fprintf(cli.stderr, "ur hook: the daemon did not take the event: %s\n", urHookCallError(callCtx.Err()))
 		}
 		// none answers: one starts for the next event, and this one fails open, or, required, stops the harness
 		if err := cli.spawnDaemon([]string{"--instance", cli.instance, "--auto-spawned"}); err != nil {
@@ -156,7 +168,7 @@ func runUrHook(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	if reply != nil || params.Attached != nil {
 		result = &raw
 	}
-	if err := client.Call(callCtx, mcp.McpHookMethod, params, false, result); err != nil {
+	if err := client.Answer(callCtx, result); err != nil {
 		fmt.Fprintf(cli.stderr, "ur hook: the daemon did not take the event: %s\n", urHookCallError(err))
 		return blocked("the daemon did not take the event")
 	}
