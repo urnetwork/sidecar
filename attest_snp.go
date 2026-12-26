@@ -67,6 +67,19 @@ import (
 	sevtrust "github.com/google/go-sev-guest/verify/trust"
 )
 
+// The MEASUREMENT report names, unverified: it only picks the document that vouches for the firmware, whose signature
+// and pin decide. Bytes that are no report refuse by their format.
+func attestSnpLaunchMeasurement(report []byte) ([]byte, error) {
+	if len(report) != sevabi.ReportSize {
+		return nil, attestTeeRefusal(ComputePolicyCpuSnp, AttestTeeCheckFormat, "a report of %d bytes, where the ABI's is %d", len(report), sevabi.ReportSize)
+	}
+	parsed, err := sevabi.ReportToProto(report)
+	if err != nil {
+		return nil, attestTeeRefusal(ComputePolicyCpuSnp, AttestTeeCheckFormat, "not an attestation report: %w", err)
+	}
+	return parsed.GetMeasurement(), nil
+}
+
 // Verifies args.Report as §5.3's SEV-SNP block says (the file header): the claims of a report that passes every check,
 // or an *AttestTeeError naming the first that refused.
 func attestVerifySnp(ctx context.Context, args *attestSnpArgs) (*AttestSnpClaims, error) {

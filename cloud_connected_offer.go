@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // T3, QD-2195. A connected account's eligible price alongside a
 // brokered offer. Nothing here chooses the account or authorizes it.

@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The kept credential (D-ENC-21; DESIGN-COMPUTE §11.3; FS-144): one per device and stack, in that device's keychain,
 // scoped to the stack the wizard made. What is kept here is the stack's identifiers in the cloud (the project, pool,
@@ -53,6 +53,9 @@ type cloudSignInScope struct {
 	// look, and the sign-in adds nothing to the stack.
 	claimed        bool
 	claimedAccount string
+	// The stack's making was cut off, and nothing says how much of it stands. The sign-in only lets a delete, or its
+	// creator's next run, act there.
+	planned bool
 }
 
 // Whether an open sign-in for self is still one for what current reads now.
