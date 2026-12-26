@@ -23,7 +23,7 @@ import (
 func init() {
 	registerUrCommand(&urCommand{
 		name:    "login",
-		usage:   "  ur login [--invite=<link>] [--replace] [--network=<name>] [--device]\n  ur login --recover",
+		usage:   "  ur login [--invite=<link>] [--replace] [--network=<name>] [--device]\n  ur login --recover [--network=<name>]",
 		summary: "log in with URnetwork and enroll this device's sidecar",
 		run:     runUrLogin,
 	})
