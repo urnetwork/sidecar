@@ -17,13 +17,19 @@ import (
 // A phone whose network stands, with the agents named, as the first start of the app leaves it.
 func newTestAgentsPhone(t *testing.T, names ...string) (*testPhoneIsland, *sidecar.Sidecar) {
 	t.Helper()
+	return newTestAgentsPhoneWith(t, func(settings *sidecar.SidecarSettings) {}, names...)
+}
+
+// newTestAgentsPhone with the app's settings changed.
+func newTestAgentsPhoneWith(t *testing.T, change func(settings *sidecar.SidecarSettings), names ...string) (*testPhoneIsland, *sidecar.Sidecar) {
+	t.Helper()
 	isStarting := true
 	phone := newTestPhoneIsland(t, func(running *sidecar.Sidecar) error {
 		if isStarting {
 			startUrConfigFollower(running, sidecar.NewNoopLogger())
 		}
 		return nil
-	})
+	}, change)
 	running, err := phone.instance.AddSidecarIn(phone.networkId, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -228,12 +234,20 @@ func TestAnEndedAgentLeavesTheListAndSendsNothingMore(t *testing.T) {
 
 // An agent nobody heard from for a month leaves the list by itself, while the app stays open.
 func TestASilentAgentLeavesTheListAfterAMonth(t *testing.T) {
-	phone, running := newTestAgentsPhone(t, "fix")
+	settings := sidecar.DefaultSkillSettings()
+	if settings.RetireAfterIdle != 30*24*time.Hour || settings.RetirePassInterval != 24*time.Hour {
+		t.Fatalf("an agent leaves the list after %s, looked for each %s", settings.RetireAfterIdle, settings.RetirePassInterval)
+	}
+	// a month's days as hours: every timer of the app runs through them, which takes minutes for the month itself
+	settings.RetireAfterIdle /= 24
+	settings.RetirePassInterval /= 24
+	phone, running := newTestAgentsPhoneWith(t, func(changed *sidecar.SidecarSettings) {
+		changed.Skill.RetireAfterIdle, changed.Skill.RetirePassInterval = settings.RetireAfterIdle, settings.RetirePassInterval
+	}, "fix")
 	client, err := running.AgentsClient()
 	if err != nil {
 		t.Fatal(err)
 	}
-	settings := sidecar.DefaultSkillSettings()
 	registered := phone.net.Clock().Now()
 	// whether the card, once it can be read, says so
 	retired := func() bool {
