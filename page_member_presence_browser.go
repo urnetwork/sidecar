@@ -12,9 +12,10 @@
 //	         is staged before anything is signed, so a KeyRegister that lands has its credential, and one that signs
 //	         nothing has it removed again (RegisterPresenceKey removes the key)
 //	assert   the challenge is SHA-256 of the native bytes given, the credential the one stored for the key_id; the
-//	         answer must name that credential and carry a get of that challenge, same-origin, bounded fields. The
-//	         evidence is then verified by the native checks (origin, RP, UP and UV, the signature against the key
-//	         row) before anything is signed
+//	         answer must name that credential and carry a get of that challenge, bounded fields: same-origin for a new
+//	         key's proof, and for a decision also from the key origin's own document (owner decision 1437), which the
+//	         native check alone tells. The evidence is then verified by the native checks (origin, RP, UP and UV, the
+//	         signature against the key row) before anything is signed
 //
 // A new key's proof and a countersignature are separate ceremonies, each its own click. Safe for concurrent use.
 
@@ -180,7 +181,7 @@ func (self *pagePresenceProvider) Register(ctx context.Context) (*PresenceKeyHan
 	if len(answer.CredentialId) == 0 || settings.CredentialIdMaxByteCount < len(answer.CredentialId) ||
 		len(answer.PublicKeySpki) == 0 || settings.PublicKeySpkiMaxByteCount < len(answer.PublicKeySpki) ||
 		len(answer.AuthenticatorData) != 0 || len(answer.Signature) != 0 ||
-		!self.browser.clientDataMatches(answer.ClientDataJson, "webauthn.create", challenge) {
+		!self.browser.clientDataMatches(answer.ClientDataJson, PagePresenceCreate, challenge) {
 		return nil, ErrPagePresenceAnswer
 	}
 	if err := bridge.CheckWebAuthnRegistrationClientData(answer.ClientDataJson); err != nil {
@@ -252,7 +253,7 @@ func (self *pagePresenceProvider) Assert(ctx context.Context, keyId []byte, mess
 	if !bytes.Equal(answer.CredentialId, credentialId) || len(answer.PublicKeySpki) != 0 ||
 		len(answer.AuthenticatorData) < 37 || settings.AuthenticatorDataMaxByteCount < len(answer.AuthenticatorData) ||
 		len(answer.Signature) < settings.SignatureMinByteCount || settings.SignatureMaxByteCount < len(answer.Signature) ||
-		!self.browser.clientDataMatches(answer.ClientDataJson, "webauthn.get", challenge[:]) {
+		!self.browser.clientDataMatches(answer.ClientDataJson, operation, challenge[:]) {
 		return nil, ErrPagePresenceAnswer
 	}
 	return &bridge.WebAuthnEvidence{
@@ -272,9 +273,13 @@ func (self *pagePresenceProvider) Remove(keyId []byte) error {
 	return store.Remove(hex.EncodeToString(keyId))
 }
 
-// Whether data is client data of kind over challenge from a same-origin, top-level ceremony, within its bound. The
-// origin itself is the native verifiers' to check, from the origin field alone.
-func (self *pagePresenceBrowser) clientDataMatches(data []byte, kind string, challenge []byte) bool {
+// Whether data is operation's client data over challenge, within its bound, and from a same-origin, top-level ceremony
+// where a key is made. Which origins a decision may come from, framed or not, is the native verifiers' to check.
+func (self *pagePresenceBrowser) clientDataMatches(data []byte, operation string, challenge []byte) bool {
+	kind := "webauthn.get"
+	if operation == PagePresenceCreate {
+		kind = "webauthn.create"
+	}
 	if len(data) == 0 || self.settings.ClientDataMaxByteCount < len(data) {
 		return false
 	}
@@ -286,5 +291,5 @@ func (self *pagePresenceBrowser) clientDataMatches(data []byte, kind string, cha
 	}
 	return json.Unmarshal(data, &clientData) == nil && clientData.Type == kind &&
 		clientData.Challenge == base64.RawURLEncoding.EncodeToString(challenge) &&
-		!clientData.CrossOrigin && clientData.TopOrigin == ""
+		(operation == PagePresenceDecide || !clientData.CrossOrigin && clientData.TopOrigin == "")
 }

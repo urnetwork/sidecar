@@ -276,7 +276,9 @@ func verifySignedMessage(
 
 		// The challenge is the SHA-256 of the signed bytes, so it covers the type.
 		signedBytes := SignedBytes(purpose, expectedType, signed.GetBody())
-		if err := checkWebAuthnAssertion(evidence, signedBytes, origins); err != nil {
+		if err := checkWebAuthnAssertion(evidence, signedBytes, func(clientData *webAuthnClientData) bool {
+			return clientData.asTopDocument(origins)
+		}); err != nil {
 			return err
 		}
 		return verifyWebAuthnSignature(evidence, signed.GetSignature(), keyAlg, publicKey)
