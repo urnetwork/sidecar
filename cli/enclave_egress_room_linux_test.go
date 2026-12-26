@@ -270,7 +270,11 @@ func TestUrEnclaveEgressInTheRoom(t *testing.T) {
 	} {
 		at := fmt.Sprintf("step %d, %s", i, step.mode)
 		applyCtx, cancel := context.WithTimeout(ctx, time.Minute)
-		err := plan.Apply(applyCtx, &sidecar.EnclaveEgressState{Mode: step.mode})
+		state := &sidecar.EnclaveEgressState{Mode: step.mode}
+		if step.mode == sidecar.EnclaveEgressExits {
+			state.Exit = "exit-a"
+		}
+		err := plan.Apply(applyCtx, state)
 		cancel()
 		if err != nil {
 			t.Fatalf("%s: %v", at, err)

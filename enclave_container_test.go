@@ -697,6 +697,34 @@ func TestEnclaveContainerStartsAndStopsInOrder(t *testing.T) {
 	}
 }
 
+// A stop that took all of its caller's time still withdraws the container's rules, and the firewall takes the next start.
+func TestEnclaveContainerStopOutlivesItsCaller(t *testing.T) {
+	firewall := NewEnclaveHostFirewall(&EnclaveHostFirewallArgs{System: &testEnclaveFirewallSystem{}})
+	if err := firewall.Install(t.Context(), &EnclaveFirewallPlan{TunInterface: "ur-ur", Mode: EnclaveEgressNone}); err != nil {
+		t.Fatal(err)
+	}
+	settings := DefaultEnclaveContainerSettings()
+	container, err := NewEnclaveContainer(&EnclaveContainerArgs{
+		Settings: settings, Role: EnclaveContainerRoleAgents, Firewall: firewall,
+		System: &enclaveContainerTestSystem{t: t, leaderPolls: 2, terminates: true},
+		Clock:  &enclaveContainerTestClock{firing: map[time.Duration]bool{settings.StartPollInterval: true}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := container.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	ended, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := container.Stop(ended); err != nil {
+		t.Fatal(err)
+	}
+	if installed, err := firewall.Installed(); err != nil || len(installed.Containers) != 0 {
+		t.Errorf("the firewall after the stop: %+v, %v", installed, err)
+	}
+}
+
 // Every way a start fails leaves nothing up: no firewall starts nothing at all; a kernel without the boundary, a
 // firewall that refuses, a leader that never comes and a network that cannot be set each undo what started.
 func TestEnclaveContainerStartFailsClosed(t *testing.T) {

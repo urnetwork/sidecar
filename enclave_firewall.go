@@ -483,10 +483,10 @@ func (self *EnclaveHostFirewall) rewrite(ctx context.Context, next func(installe
 		return nil
 	}
 	if installed != nil {
-		// the closed table: no direct, no container
+		// the closed table: no direct, no container. Its caller's end is no reason to leave the table before it in force
 		closed := &EnclaveFirewallPlan{TunInterface: installed.TunInterface, Mode: EnclaveEgressNone}
 		if closedRuleset, renderErr := EnclaveFirewallRuleset(closed, self.settings); renderErr == nil {
-			if closedErr := self.applyAndReadBack(ctx, closedRuleset); closedErr != nil {
+			if closedErr := self.applyAndReadBack(context.WithoutCancel(ctx), closedRuleset); closedErr != nil {
 				err = errors.Join(err, fmt.Errorf("the closed table: %w", closedErr))
 			}
 		}
