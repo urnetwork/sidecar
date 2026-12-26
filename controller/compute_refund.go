@@ -13,7 +13,8 @@
 //	                     a promotion, an operator's credit, a pay-as-you-go block, whose invoice may not be paid yet, a
 //	                     reversed lot and one past 30 days are refused not_refundable: a store's refunds are the
 //	                     store's, which reverse the lot (§9.12). ComputeLotsRefundableInTx says it ahead, for the
-//	                     statement
+//	                     statement, and a caller who names the amount its person confirmed is refused refund_changed
+//	                     where another would go back, since a lot is returned once
 //	ComputeRefundSend    asks the host once more for a self-serve refund that the ledger holds: owed in the refund's own
 //	                     transaction (ComputeStripeRefunds.OweInTx), so a refund whose Stripe call failed, or whose
 //	                     process ended before it, still reaches the card
@@ -55,6 +56,8 @@ const (
 	// Not a Stripe purchase or subscription grant, a promotion, reversed, past its window, another network's, or with
 	// nothing unspent.
 	ComputeRefundRefusalNotRefundable ComputeRefundRefusal = "not_refundable"
+	// Not the amount that was confirmed: nothing went back.
+	ComputeRefundRefusalChanged ComputeRefundRefusal = "refund_changed"
 )
 
 // Why the ledger asks a refund of the host: identifiers its metadata carries.
@@ -175,6 +178,8 @@ func ComputeLotsRefundableInTx(env operator.Env, ctx context.Context, tx operato
 type ComputeRefundLotRequest struct {
 	NetworkId operator.Id
 	LotId     operator.Id
+	// What the person confirmed; nil for whatever can go back. A lot refunded before answers that refund, whatever this is.
+	AmountNanoUsd *int64
 }
 
 // What a self-serve refund came to.
@@ -240,6 +245,10 @@ func ComputeRefundLot(env operator.Env, ctx context.Context, settings *model.Com
 			return nil
 		}
 		amount := refundable.AmountNanoUsd
+		if request.AmountNanoUsd != nil && *request.AmountNanoUsd != amount {
+			answer.Refusal = ComputeRefundRefusalChanged
+			return nil
+		}
 		refunded, moved, err := model.ComputeLotRefundInTx(env, ctx, tx, lot.LotId, amount)
 		if err != nil {
 			return err
