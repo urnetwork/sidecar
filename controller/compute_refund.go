@@ -9,15 +9,18 @@
 //	                     idempotent by the lot, so a retry answers its first result and refunds nothing twice. Whole
 //	                     cents go back; a part of a cent stays in the lot to spend. Never more goes back than is
 //	                     available: what open calls hold, charges not booked yet and the months and storage set aside
-//	                     stay, since a month's money returns to the balance and never to a card (§9.12). A store's lot,
-//	                     a promotion, an operator's credit, a pay-as-you-go block, whose invoice may not be paid yet, a
-//	                     reversed lot and one past 30 days are refused not_refundable: a store's refunds are the
-//	                     store's, which reverse the lot (§9.12). ComputeLotsRefundableInTx says it ahead, for the
-//	                     statement, and a caller who names the amount its person confirmed is refused refund_changed
-//	                     where another would go back, since a lot is returned once
+//	                     stay, since a month's money returns to the balance and never to a card (§9.12). A plan's
+//	                     monthly grant is kept while the plan stands or runs out, and goes back at closing alone (§9.12,
+//	                     DESIGN.md owner decision 1459). A store's lot, a promotion, an operator's credit, a
+//	                     pay-as-you-go block, whose invoice may not be paid yet, a reversed lot and one past 30 days are
+//	                     refused not_refundable as well: a store's refunds are the store's, which reverse the lot
+//	                     (§9.12). ComputeLotsRefundableInTx says it ahead, for the statement, and a caller who names the
+//	                     amount its person confirmed is refused refund_changed where another would go back, since a lot
+//	                     is returned once
 //	ComputeRefundSend    asks the host once more for a self-serve refund that the ledger holds: owed in the refund's own
 //	                     transaction (ComputeStripeRefunds.OweInTx), so a refund whose Stripe call failed, or whose
-//	                     process ended before it, still reaches the card
+//	                     process ended before it, still reaches the card, and is answered as made all the same: an
+//	                     error means that nothing was refunded
 //	ComputeRefundCharge  a charge's credit back (§9.6): `sidecarctl compute adjust --refund` and an upheld dispute write
 //	                     a negative charge of the refunded kind, its subject the refunded charge, carrying its member,
 //	                     agent, model, provider and enclave, under the refunded charge's UUIDv5 key and its first
@@ -88,7 +91,8 @@ type ComputeStripeRefunds interface {
 	// Owes lotId's self-serve refund in tx: exactly when tx commits, ComputeRefundSend runs for it at runAt, and again
 	// after a failure until it answers none. An error refuses the refund, so no lot is lowered with nothing owed.
 	OweInTx(env operator.Env, ctx context.Context, tx operator.DbTx, lotId operator.Id, runAt time.Time) error
-	// Refunds request on its PaymentIntent, once a lot: a lot refunded before is no second refund.
+	// Refunds request on its PaymentIntent, once a lot: a lot refunded before is no second refund. It logs a failure,
+	// which a self-serve refund's caller is not told of.
 	RefundLot(ctx context.Context, request *ComputeStripeLotRefund) error
 }
 
@@ -136,10 +140,11 @@ type ComputeLotRefundable struct {
 	UntilTime time.Time
 }
 
-// What of lot can go back to its card at now, of a network with availableNanoUsd to spend; nil for nothing.
+// What of lot can go back to its card at now, of a network with availableNanoUsd to spend; nil for nothing. Only a
+// purchase: a plan's grant is kept with the plan.
 func computeLotRefundableOf(settings *model.ComputeLedgerSettings, lot *model.ComputeLot, availableNanoUsd int64, now time.Time) *ComputeLotRefundable {
 	until := lot.CreateTime.Add(settings.RefundWindow)
-	if !computeLotStripePaid(lot) || lot.RefundedNanoUsd != nil || !now.Before(until) {
+	if lot.Kind != model.ComputeLotKindPurchase || !computeLotStripePaid(lot) || lot.RefundedNanoUsd != nil || !now.Before(until) {
 		return nil
 	}
 	amount := computeWholeCents(min(lot.RemainingNanoUsd, availableNanoUsd)) * (model.ComputeCreditNanoUsd / 100)
@@ -275,11 +280,9 @@ func ComputeRefundLot(env operator.Env, ctx context.Context, settings *model.Com
 		computeProjectionRefresh(env, ctx, settings, request.NetworkId, now, true)
 		computeStateReview(env, ctx, settings, request.NetworkId)
 	}
-	// the money back to the card, after the ledger holds it: a failure is answered, and a retry, or what the ledger
-	// owes, asks again
-	if err := computeRefundSelfServe(refunds, ctx, answer.Lot); err != nil {
-		return nil, err
-	}
+	// the money back to the card, now that the ledger holds it. The refund is made whether or not Stripe takes this
+	// call, since what the ledger owes asks again; the host logs a failure
+	_ = computeRefundSelfServe(refunds, ctx, answer.Lot)
 	return answer, nil
 }
 
