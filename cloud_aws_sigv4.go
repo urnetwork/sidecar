@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // AWS Signature Version 4, the adapter's own, so it links no AWS SDK (§4.7). Two algorithms sign one canonical
 // request:
@@ -223,8 +223,9 @@ func cloudAwsSignX509(request *http.Request, payload []byte, signer crypto.Signe
 		return err
 	}
 	scope := cloudAwsScope(signedAt, region, cloudAwsServiceRolesAnywhere)
-	digest := sha256.Sum256([]byte(cloudAwsStringToSign(cloudAwsAlgorithmX509, signedAt, scope, canonical)))
-	signature, err := signer.Sign(cryptorand.Reader, digest[:], crypto.SHA256)
+	// the message whole, since a browser's key signs no digest (crypto.MessageSigner)
+	message := cloudAwsStringToSign(cloudAwsAlgorithmX509, signedAt, scope, canonical)
+	signature, err := crypto.SignMessage(signer, cryptorand.Reader, []byte(message), crypto.SHA256)
 	if err != nil {
 		return fmt.Errorf("%w: %w", errCloudAwsSign, err)
 	}

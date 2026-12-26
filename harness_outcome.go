@@ -35,6 +35,7 @@ func (self *harnessAgent) recordOutcome(result *harnessCallResult) {
 	if result == nil || result.isError {
 		return
 	}
+	self.keepSummaryFacts(result)
 	self.amplifier.readback.add(result.readback)
 	if result.writtenPath != "" {
 		if self.amplifier.files == nil {

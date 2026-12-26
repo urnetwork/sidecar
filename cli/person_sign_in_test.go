@@ -190,7 +190,8 @@ func TestUrPersonSignIn(t *testing.T) {
 func TestUrPersonSignInIsThePersonsAlone(t *testing.T) {
 	for _, args := range [][]string{
 		{"account", "name"}, {"account", "name", "other-net"}, {"account", "delete"}, {"admin", "team", "create"}, {"admin", "domain-mail", "dana.example"},
-		{"approve", "login", "BCDF-GHJK"},
+		{"approve", "login", "BCDF-GHJK"}, {"pro"}, {"pro", "buy", "monthly"}, {"pro", "end"}, {"pro", "resume"},
+		{"compute", "paygo", "on"}, {"compute", "paygo", "off"}, {"compute", "billing"},
 	} {
 		for _, way := range []string{"an agent", "a caller that isn't known", "no terminal"} {
 			api := newTestUrPersonApi(nil)

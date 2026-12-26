@@ -56,10 +56,13 @@ var (
 // Opens a stream to the other program. Its error says why there is none.
 type StorageProgramDial func(ctx context.Context) (net.Conn, error)
 
-// A stream's first message: a peer's stream to a store, or neither for HTTP.
+// A stream's first message: a peer's stream to a store, a connection to an address for one of the page's Sidecars
+// (cloud_program.go), or neither for HTTP.
 type storageProgramOpen struct {
 	StoreId *Id          `json:"store_id,omitempty"`
 	Peer    *StoragePeer `json:"peer,omitempty"`
+	HostId  *Id          `json:"host_id,omitempty"`
+	Address string       `json:"address,omitempty"`
 }
 
 // One line of a call's answer.
@@ -84,6 +87,7 @@ var storageProgramErrors = []error{
 	ErrConfigReplay, ErrConfigHeadUnavailable, ErrConfigRunRefused, ErrConfigRefused, ErrConfigSequencerGenesisMissing,
 	ErrConfigFork, ErrConfigHandoffNotStarted, ErrConfigHandoffLog, ErrConfigHostedLog, ErrConfigNotYetHosted, ErrConfigHostedNotConnected,
 	errStorageGateBehind, errIslandPairingUnpairExpired, ErrSidecarActState, ErrSidecarApiNoToken, ErrMailRemoteWakeNoIsland, errInvalidSettings,
+	ErrCloud, ErrSidecarNoIdentity,
 }
 
 // An error as it crosses: its text, and which of storageProgramErrors it is.
@@ -92,6 +96,8 @@ type storageProgramError struct {
 	Is   []int                  `json:"is,omitempty"`
 	Api  *SidecarApiError       `json:"api,omitempty"`
 	Fork *ConfigHostedForkError `json:"fork,omitempty"`
+	// a refusal of a cloud's adapter (cloud_program.go)
+	Cloud *CloudError `json:"cloud,omitempty"`
 }
 
 // The error as it crosses between the programs, nil for none.
@@ -107,6 +113,7 @@ func newStorageProgramError(err error) *storageProgramError {
 	}
 	errors.As(err, &crossing.Api)
 	errors.As(err, &crossing.Fork)
+	errors.As(err, &crossing.Cloud)
 	return crossing
 }
 
@@ -126,6 +133,9 @@ func (self *storageProgramError) err() error {
 	}
 	if self.Fork != nil {
 		failure.is = append(failure.is, self.Fork)
+	}
+	if self.Cloud != nil {
+		failure.is = append(failure.is, self.Cloud)
 	}
 	return failure
 }
@@ -172,7 +182,7 @@ type storageProgramSide struct {
 	transport *http.Transport
 	listener  *storageStreamListener
 	calls     map[string]storageProgramCall
-	// a peer's stream to a store, nil on the page's side
+	// a stream that isn't HTTP, nil where the other side opens none
 	serveStream func(conn net.Conn, open *storageProgramOpen)
 	// everything but the calls
 	serveOther http.Handler
@@ -219,9 +229,9 @@ func (self *storageProgramSide) open(ctx context.Context, open *storageProgramOp
 func (self *storageProgramSide) serveConn(conn net.Conn) {
 	open, err := readStorageProgramOpen(conn)
 	switch {
-	case err != nil, open.StoreId != nil && self.serveStream == nil:
+	case err != nil, (open.StoreId != nil || open.HostId != nil) && self.serveStream == nil:
 		conn.Close()
-	case open.StoreId != nil:
+	case open.StoreId != nil, open.HostId != nil:
 		self.serveStream(conn, open)
 	default:
 		if self.listener.handoff(conn) != nil {

@@ -11,7 +11,7 @@
 //	           (gateway_translate.go); the routed body is what the model receives and what the call records
 //	translate  one InferRequest (§6.4)
 //	grant      a grant with a model list admits only the canonical names its globs match (§16.4), else 403
-//	           model_not_in_grant; the grant is the router's budget (InferBudgetRef)
+//	           model_not_in_grant; a grant's own budget holds the call before it is recorded (gateway_budget.go)
 //	front      a front that checks a call itself does here, before anything binds (the Messages front's window,
 //	           gateway_messages.go), and words the router's failures of its calls itself where its API needs other
 //	           words than the shared ones (Messages' overflow)
@@ -598,6 +598,10 @@ func (self *GatewayFronts) dispatch(ctx context.Context, prepared *gatewayPrepar
 		return nil, gatewayUnavailable(GatewayErrorCodeRouterUnavailable, "no id could be drawn")
 	}
 	caller := prepared.caller
+	budget, short := self.holdGrantBudget(ctx, prepared)
+	if short != nil {
+		return nil, self.callError(ctx, prepared, short)
+	}
 	record, err := recorder.Begin(ctx, &GatewayRecordBegin{
 		NetworkId:  caller.NetworkId,
 		Network:    caller.Network,
@@ -611,6 +615,7 @@ func (self *GatewayFronts) dispatch(ctx context.Context, prepared *gatewayPrepar
 		Reasoning:  prepared.request.Reasoning,
 	})
 	if err != nil {
+		budget.release()
 		return nil, gatewayUnavailable(GatewayErrorCodeRecordUnavailable, "the call's context could not be recorded, so it is not sent (IC-19)")
 	}
 	// a call a run handle binds may be joined by its retry, so it runs on when its caller leaves (§8.5)
@@ -624,6 +629,7 @@ func (self *GatewayFronts) dispatch(ctx context.Context, prepared *gatewayPrepar
 	if err != nil {
 		cancelCall()
 		inferError := inferErrorOf(err)
+		budget.end(nil, inferError, false)
 		record.End(ctx, &GatewayRecordEnd{Outcome: GatewayRecordFailed, Error: inferError})
 		return nil, self.callError(ctx, prepared, inferError)
 	}
@@ -633,6 +639,7 @@ func (self *GatewayFronts) dispatch(ctx context.Context, prepared *gatewayPrepar
 		prepared:   prepared,
 		record:     journaled,
 		journaled:  journaled,
+		budget:     budget,
 		responseId: responseId,
 		createdAt:  self.clock.Now(),
 		ctx:        callCtx,
@@ -672,8 +679,11 @@ type gatewayCallRun struct {
 	fronts   *GatewayFronts
 	prepared *gatewayPreparedCall
 	// the recorder's call, through journaled, which keeps each item's node for the kept file
-	record     GatewayRecordCall
-	journaled  *gatewayJournaledRecord
+	record    GatewayRecordCall
+	journaled *gatewayJournaledRecord
+	// what the call holds of its grant's own budget, nil for none, and whether the model's stream started
+	budget     *harnessRunBudgetHold
+	started    bool
 	answer     *gatewayAnswer
 	entry      *gatewayCallEntry
 	responseId string
@@ -724,6 +734,7 @@ func (self *gatewayCallRun) run(events <-chan *InferEvent, producer gatewayProdu
 				self.publishLast(frames, http.StatusOK)
 				return
 			}
+			self.started = true
 			if stream {
 				self.open(producer)
 			}
@@ -797,9 +808,10 @@ func (self *gatewayJournaledRecord) End(ctx context.Context, end *GatewayRecordE
 	return self.inner.End(ctx, end)
 }
 
-// Ends the call's record: its model_call's outcome and usage.
+// Ends the call's record, its model_call's outcome and usage, and what it held of its grant's own budget.
 func (self *gatewayCallRun) end(producer gatewayProducer, outcome GatewayRecordOutcome, failure *InferError) {
 	usage, attestations := producer.usage()
+	self.budget.end(usage, failure, self.started)
 	err := self.record.End(self.ctx, &GatewayRecordEnd{Outcome: outcome, Usage: usage, Attestations: attestations, Error: failure})
 	if err != nil {
 		self.fronts.log.Warningf("[gateway]a call's model_call was not written: %s", err)

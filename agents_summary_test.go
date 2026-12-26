@@ -7,7 +7,11 @@
 package sidecar
 
 import (
+	"crypto/rand"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -107,9 +111,56 @@ func TestMechanicalSummaryAfterTwoReminders(t *testing.T) {
 	if !strings.HasPrefix(string(data), "---\nsource: harness\n---\n") {
 		t.Fatalf("the summary's bytes: %q", data)
 	}
-	// with no facts registered, a mechanical summary says so rather than inventing any
+	// with no facts kept, a mechanical summary says so rather than inventing any
 	if empty := clock.MechanicalSummary(nil); !strings.Contains(empty.Text, "kept no facts") {
 		t.Fatalf("a summary with no facts: %q", empty.Text)
+	}
+}
+
+// A run keeps the files its calls changed and the commands that worked, each once and the newest last, and the person's
+// last request; a secret in one is covered before a summary can hold it.
+func TestARunKeepsItsFactsForASummary(t *testing.T) {
+	redactor, err := NewRedactor(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret, _, _ := expandRedactTestText(t, "deploy --token ghp_{alnum:36}", 7)
+	agent := &harnessAgent{personMessages: []harnessPersonMessage{{id: "a", text: "fix the limiter"}, {id: "b", text: "then " + secret}}}
+	ran := func(command string, isError bool) {
+		t.Helper()
+		arguments, err := json.Marshal(map[string]string{"command": command})
+		if err != nil {
+			t.Fatal(err)
+		}
+		call := &HarnessPiToolCall{Name: harnessToolBash, Arguments: arguments}
+		agent.recordOutcome(&harnessCallResult{toolCall: call, executed: call, isError: isError})
+	}
+	wrote := func(path string) {
+		agent.recordOutcome(&harnessCallResult{toolCall: &HarnessPiToolCall{Name: "write"}, writtenPath: path})
+	}
+	wrote("limiter.go")
+	wrote("limiter_test.go")
+	wrote("limiter.go")
+	ran("go vet ./limiter", true)
+	ran("go test ./limiter", false)
+	ran(secret, false)
+
+	facts := agent.summaryFactsBy(redactor)
+	if !slices.Equal(facts.FilesTouched, []string{"limiter_test.go", "limiter.go"}) || len(facts.CommandsRun) != 2 || facts.CommandsRun[0] != "go test ./limiter" {
+		t.Fatalf("the facts: %+v", facts)
+	}
+	text := NewAgentSummaryClock(DefaultSkillSettings(), 0).MechanicalSummary(facts).Text
+	if token := strings.TrimPrefix(secret, "deploy --token "); strings.Contains(text, token[:12]) {
+		t.Fatal("the summary holds a secret")
+	}
+	if !strings.Contains(text, "ran deploy --token") || !strings.Contains(text, "the last request: then deploy") {
+		t.Fatalf("the summary: %q", text)
+	}
+	for index := range 2 * DefaultSkillSettings().SummaryFactCount {
+		wrote(fmt.Sprintf("file-%d.go", index))
+	}
+	if kept := agent.summaryFactsBy(redactor).FilesTouched; len(kept) != DefaultSkillSettings().SummaryFactCount || slices.Contains(kept, "limiter.go") {
+		t.Fatalf("the files kept: %v", kept)
 	}
 }
 

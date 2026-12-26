@@ -44,6 +44,8 @@ type testApprovalLog struct {
 	// the requests their requester took back, in order, and what FileWithdrawal answers, nil to take one
 	withdrawn        []Id
 	refuseWithdrawal error
+	// the requests their device no longer waits for, in order
+	retired []Id
 }
 
 func newTestApprovalLog() *testApprovalLog {
@@ -98,6 +100,22 @@ func (self *testApprovalLog) FileWithdrawal(request *StoredApprovalRequest, stor
 	}
 	self.withdrawn = append(self.withdrawn, request.ApprovalId())
 	return &RecordEntryRef{LogId: testApprovalLogId, EntryId: NewId()}, nil
+}
+
+func (self *testApprovalLog) FileRetired(request *StoredApprovalRequest) (*RecordEntryRef, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.refuseWithdrawal != nil {
+		return nil, self.refuseWithdrawal
+	}
+	self.retired = append(self.retired, request.ApprovalId())
+	return &RecordEntryRef{LogId: testApprovalLogId, EntryId: NewId()}, nil
+}
+
+func (self *testApprovalLog) retiredIds() []Id {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.Clone(self.retired)
 }
 
 func (self *testApprovalLog) withdrawnIds() []Id {

@@ -19,9 +19,10 @@
 //	         the verifier's rule (config_authority.go), which then judges the admission whole by the enclave rule, and
 //	         this device does not judge it a second way
 //
-// ur approve, the daemon's approval methods and the apps' approval screens reach these through wiring of their own,
-// which is not built yet. Nothing here creates, derives or unwraps a key, and nothing linearizes but the act's own
-// signing. Safe for concurrent use: everything is read per call.
+// A person reads the waiting admission among the changes that wait for signatures (TeamAccessProposal, the change
+// TeamAccessChangeEnclaveAdmit) and signs it there: CosignTeamProposal holds the signature to what they read and comes
+// here, for ur, the daemon's callers, the page and the phones alike. Nothing here creates, derives or unwraps a key, and
+// nothing linearizes but the act's own signing. Safe for concurrent use: everything is read per call.
 
 package sidecar
 
@@ -149,9 +150,50 @@ func deriveEnclaveAdmitProposal(authority SidecarAuthority, identity *SidecarIde
 // ErrEnclaveAdmitCosigner for a device that may not cosign it; ErrSidecarActPending means the cosign is signed and its
 // post goes again.
 func (self *Sidecar) CosignEnclaveAdmitProposal(ctx context.Context, proposalId []byte, origin SidecarActOrigin, check SidecarPresenceCheck) (*bridge.AuthPin, error) {
+	result, err := self.cosignEnclaveAdmit(ctx, proposalId, origin, check, nil)
+	if err != nil {
+		return nil, err
+	}
+	if result.Pending {
+		return nil, ErrSidecarActPending
+	}
+	return result.Entry, nil
+}
+
+// CosignEnclaveAdmitProposal's act. ready is the caller's own check, nil for none, read once more with the proposal's
+// after the presence check: what a person was shown may have changed while they were asked.
+func (self *Sidecar) cosignEnclaveAdmit(ctx context.Context, proposalId []byte, origin SidecarActOrigin, check SidecarPresenceCheck, ready func() error) (*SidecarRoleResult, error) {
 	if origin != SidecarActConfirmed {
 		return nil, ErrSidecarActMode
 	}
+	card, err := self.enclaveAdmitToCosign(proposalId)
+	if err != nil {
+		return nil, err
+	}
+	act, err := self.newAct(origin)
+	if err != nil {
+		return nil, err
+	}
+	act.ready = func() error {
+		if _, err := self.enclaveAdmitToCosign(proposalId); err != nil {
+			return err
+		}
+		if ready == nil {
+			return nil
+		}
+		return ready()
+	}
+	if err := act.Add(bridge.SignedType_SIGNED_AUTHORITY_COSIGN, &protocol.AuthorityCosign{ProposalId: bytes.Clone(card.ProposalId)}); err != nil {
+		return nil, err
+	}
+	testHookBarrier("enclave.admit.cosign.before", card.SidecarId.String())
+	result, err := self.runRoleAct(ctx, act, check)
+	testHookBarrier("enclave.admit.cosign.after", card.SidecarId.String())
+	return result, err
+}
+
+// The open proposal proposalId names, where this device may cosign it. ErrEnclaveAdmitCosigner where it may not.
+func (self *Sidecar) enclaveAdmitToCosign(proposalId []byte) (*EnclaveAdmitProposal, error) {
 	identity, err := self.devicesReady()
 	if err != nil {
 		return nil, err
@@ -168,21 +210,5 @@ func (self *Sidecar) CosignEnclaveAdmitProposal(ctx context.Context, proposalId 
 		slices.ContainsFunc(card.Signers, func(signer []byte) bool { return bytes.Equal(signer, identity.SidecarId.Bytes()) }) {
 		return nil, ErrEnclaveAdmitCosigner
 	}
-	act, err := self.newAct(origin)
-	if err != nil {
-		return nil, err
-	}
-	if err := act.Add(bridge.SignedType_SIGNED_AUTHORITY_COSIGN, &protocol.AuthorityCosign{ProposalId: bytes.Clone(card.ProposalId)}); err != nil {
-		return nil, err
-	}
-	testHookBarrier("enclave.admit.cosign.before", card.SidecarId.String())
-	pins, err := act.Run(ctx, check)
-	testHookBarrier("enclave.admit.cosign.after", card.SidecarId.String())
-	if err != nil {
-		return nil, err
-	}
-	if len(pins) == 0 || pins[0] == nil {
-		return nil, nil
-	}
-	return pins[0], nil
+	return card, nil
 }

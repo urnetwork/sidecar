@@ -4,15 +4,21 @@
 // sells to be usable in it (CO-41). The ledger and its products ship closed and open the day a gate passes.
 //
 // Each such service registers what it answers for a network from its own file at init: INFER whether the network may
-// use a remote model (C§6.3), SRCH whether it may search (C§21.9), ENC whether it may run an enclave shape (C§11.5).
-// With none registered, sales are closed for every network; one service whose answer fails counts as closed for it,
-// and sales open on any other that says yes.
+// use a remote model (C§6.3), SRCH whether it may search (C§21.9), ENC whether it may run an enclave shape (C§11.5):
+// computeservice's inference_sales.go, search_sales.go and enclave_sales.go, whose broker answers and which a program
+// that sells links. With none registered, sales are closed for every network; one service whose answer fails counts as
+// closed for it, and sales open on any other that says yes.
+//
+// Two questions, and no other way to ask: ComputeSalesOpen before anything that starts a payment, and ComputeSalesShown
+// for a page that shows prices. Closed stops what is new. What was paid, or was opened while sales stood open, is
+// credited whatever the answer is when its payment arrives, so nothing that books a payment asks here.
 
 package controller
 
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"sync"
 
@@ -23,6 +29,29 @@ import (
 type ComputeSpendableService interface {
 	// Whether networkId may use the service now, so that credit bought for it can be spent.
 	Spendable(env operator.Env, ctx context.Context, networkId operator.Id) (bool, error)
+}
+
+// What an answer is for, which says how old it may be.
+type ComputeSalesUse int
+
+const (
+	// A payment that starts now: an answer under a minute old.
+	ComputeSalesPay ComputeSalesUse = 0
+	// A price page: an older answer too, while a newer one is asked for.
+	ComputeSalesShow ComputeSalesUse = 1
+)
+
+// Where several services' answers stand together, read once for a question.
+type ComputeSpendableSource interface {
+	// The names of the services networkId may spend credit on now, as far as use allows.
+	Spendable(env operator.Env, ctx context.Context, networkId operator.Id, use ComputeSalesUse) (map[string]bool, error)
+}
+
+// A service whose answer is read with others' from one source.
+type ComputeSpendableSourced interface {
+	ComputeSpendableService
+	// The source, a pointer all of its services share, and the service's name there.
+	Source() (source ComputeSpendableSource, name string)
 }
 
 var (
@@ -44,6 +73,14 @@ func RegisterComputeSpendableService(name string, service ComputeSpendableServic
 	computeSpendableServices[name] = service
 }
 
+// The names of the registered services in name order, which a program that sells holds to the three of this file's
+// header.
+func ComputeSpendableServiceNames() []string {
+	computeSpendableServicesLock.Lock()
+	defer computeSpendableServicesLock.Unlock()
+	return slices.Sorted(maps.Keys(computeSpendableServices))
+}
+
 // The registered services, by name in name order.
 func computeSpendableServicesRegistered() []ComputeSpendableService {
 	computeSpendableServicesLock.Lock()
@@ -60,10 +97,56 @@ func computeSpendableServicesRegistered() []ComputeSpendableService {
 	return services
 }
 
-// Whether credits are on sale for networkId (Q-BAL-13): open once any registered service says the network may use it,
-// closed while none is registered or none says yes. A service whose answer fails counts as no.
+// Whether credits are on sale for networkId (Q-BAL-13), for a payment that starts now: open once any registered service
+// says the network may use it, closed while none is registered or none says yes. A service whose answer fails counts as
+// no.
 func ComputeSalesOpen(env operator.Env, ctx context.Context, networkId operator.Id) bool {
+	return computeSales(env, ctx, networkId, ComputeSalesPay)
+}
+
+// Whether a price page shows networkId credits on sale: as ComputeSalesOpen, but a source may answer with what it
+// last knew while it asks again. Never a payment's question.
+func ComputeSalesShown(env operator.Env, ctx context.Context, networkId operator.Id) bool {
+	return computeSales(env, ctx, networkId, ComputeSalesShow)
+}
+
+// The network nobody has: the id under which the services are asked about a network that isn't made yet. One for all of
+// them, so whoever asks without an account asks one question.
+var ComputeSalesNewNetworkId = operator.Id{0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff}
+
+// ComputeSalesOpen for a payment that makes its network, an agent's without an account: whether a personal network with
+// nothing yet could spend credit now. A service that can't say it of such a network says no.
+func ComputeSalesOpenForNew(env operator.Env, ctx context.Context) bool {
+	return ComputeSalesOpen(env, ctx, ComputeSalesNewNetworkId)
+}
+
+// ComputeSalesShown for a page that offers it.
+func ComputeSalesShownForNew(env operator.Env, ctx context.Context) bool {
+	return ComputeSalesShown(env, ctx, ComputeSalesNewNetworkId)
+}
+
+// See ComputeSalesOpen and ComputeSalesShown. Each source is read once, and no network is none's.
+func computeSales(env operator.Env, ctx context.Context, networkId operator.Id, use ComputeSalesUse) bool {
+	if networkId == (operator.Id{}) {
+		return false
+	}
+	sourceSpendables := map[ComputeSpendableSource]map[string]bool{}
 	for _, service := range computeSpendableServicesRegistered() {
+		if sourced, ok := service.(ComputeSpendableSourced); ok {
+			source, name := sourced.Source()
+			spendables, read := sourceSpendables[source]
+			if !read {
+				var err error
+				if spendables, err = source.Spendable(env, ctx, networkId, use); err != nil {
+					spendables = nil
+				}
+				sourceSpendables[source] = spendables
+			}
+			if spendables[name] {
+				return true
+			}
+			continue
+		}
 		spendable, err := service.Spendable(env, ctx, networkId)
 		if err == nil && spendable {
 			return true

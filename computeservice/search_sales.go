@@ -1,0 +1,69 @@
+// Whether a network can spend credit on web search now (C§21.9; DESIGN-COMPUTE §9.5, Q-BAL-13), by the checks an
+// authorization passes before its claim (search_admit.go): the admissions' store, the signer, the signed policy's search
+// line, the catalog's price, and what the network's rules, its accepted clause and one of its devices' allow.
+
+package computeservice
+
+import (
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// The service's name among those that can spend credit.
+const ComputeSalesWebSearch = "web_search"
+
+func init() {
+	registerComputeSales(ComputeSalesWebSearch, computeSearchSales)
+}
+
+// See the file header.
+func computeSearchSales(question *computeSalesQuestion) computeSalesVerdict {
+	engine := question.engine
+	admission := engine.search
+	caller := question.caller()
+	if caller == nil {
+		return computeSalesClosed("no_device")
+	}
+	if reason := question.guarded(ComputeRouteSearchAuthorize, caller); reason != "" {
+		return computeSalesClosed(reason)
+	}
+	if refusal := engine.paymentPause(question.ctx); refusal != nil {
+		return computeSalesRefused(refusal)
+	}
+	if !admission.admissionsSafe(question.ctx) {
+		return computeSalesRefused(admission.capacity(ComputeSearchCapacityReasonAdmissions))
+	}
+	if admission.signer == nil {
+		return computeSalesRefused(admission.capacity(ComputeSearchCapacityReasonSigner))
+	}
+	line, until, refusal := admission.policyLine()
+	if refusal != nil {
+		return computeSalesRefused(refusal)
+	}
+	versions, err := engine.catalog.newest(question.ctx, 0)
+	if err != nil {
+		return computeSalesClosed("catalog_unread")
+	}
+	if len(versions) == 0 {
+		return computeSalesClosed("no_catalog")
+	}
+	// the offer a device makes from that policy and that catalog at the gateway's price
+	offer := &protocol.ComputeSearchAuthorizeRequest{Asset: line.Asset[:], Network: line.Network}
+	parsed := &computeSearchParsed{amount: admission.settings.GatewayAmount, catalogVersion: versions[0].Version}
+	if refusal := admission.checkOffer(question.ctx, offer, parsed); refusal != nil {
+		return computeSalesRefused(refusal)
+	}
+	for caller := range question.callers {
+		_, _, refusal = admission.checkCaller(question.ctx, caller, engine.clock.Now())
+		if refusal == nil {
+			return computeSalesOpenUntil(until)
+		}
+		if refusal.Reason != ComputeSearchOffReasonQuery {
+			// the network's, whichever device asks
+			break
+		}
+	}
+	if refusal == nil {
+		return computeSalesClosed("no_device")
+	}
+	return computeSalesRefused(refusal)
+}

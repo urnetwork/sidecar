@@ -589,3 +589,20 @@ func (self *Sidecar) DecideApproval(ctx context.Context, approvalId Id, decision
 	}
 	return decideErr
 }
+
+// Marks an item decided, as DecideApproval does once its decision's statement is signed.
+func (self *Sidecar) closeApprovalItem(approvalId Id, decision string) error {
+	self.alarms.stateLock.Lock()
+	defer self.alarms.stateLock.Unlock()
+	record, err := self.loadAlarmRecord()
+	if err != nil {
+		return err
+	}
+	for _, held := range record.Items {
+		if held.ItemId == approvalId {
+			held.Decided = true
+			held.Decision = decision
+		}
+	}
+	return self.persistAlarmRecord(record)
+}

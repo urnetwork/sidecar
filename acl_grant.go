@@ -106,7 +106,7 @@ const aclDecisionSkewMs = int64(60 * 1000)
 const aclGrantIdDomain = "urnetwork-sidecar-v1/grant"
 
 // The spend check is not installed, so no decision spends (MCP-M3-03).
-var ErrAclSpendCheckUnbuilt = fmt.Errorf("%w: §16.6's spend check is not installed", ErrConfigRuleMissing)
+var ErrAclSpendCheckUnbuilt = fmt.Errorf("%w: the check of a spent approval is not installed", ErrConfigRuleMissing)
 
 // grant_id = SHA-256("urnetwork-sidecar-v1/grant" || approval_id || payload_sha256), which an approval fixes, so one
 // approval activates at most one grant (§8.8, D-MCP-12's AD2).
@@ -495,7 +495,7 @@ func (self *AclState) grantTouches(ask *AclGrantAsk, action *protocol.CanonicalA
 			socket := aclSocketTarget{tokenPaths: target.GetSocketTokens()}
 			for i := range self.sidecars {
 				listener := &self.sidecars[i]
-				if listener.hardDeny(nowMs) == 0 && self.sidecarListensOnTarget(listener, &socket, nowMs) {
+				if self.logDeny(listener, nowMs) == 0 && self.sidecarListensOnTarget(listener, &socket, nowMs) {
 					touch(listener)
 				}
 			}

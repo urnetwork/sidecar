@@ -109,7 +109,7 @@ func TestMailConfigWritesPassTheirBarriers(t *testing.T) {
 	})
 	ctx := context.Background()
 	phone.createId(t, "ada")
-	if _, err := phone.config.CreateBurnerRecord(ctx, &MailCreateBurnerArgs{Alias: "shop", MailboxRepoId: testMailConfigMailboxId}); err != nil {
+	if _, err := phone.config.CreateBurnerRecord(ctx, &MailCreateBurnerArgs{Alias: "shop", Site: "shop.example", MailboxRepoId: testMailConfigMailboxId}); err != nil {
 		t.Fatal(err)
 	}
 	if err := phone.config.SetBurnerState(ctx, "otter-4821", protocol.MailBurnerState_MAIL_BURNER_BURNED); err != nil {

@@ -24,6 +24,15 @@ type testRepoAccess struct {
 	writer    Id
 }
 
+// The act authority as a config follower's, whose verified state the access is read from.
+type testRepoAccessAuthority struct {
+	*testMemberRemoveAuthority
+}
+
+func (self *testRepoAccessAuthority) configVerifiedState() *ConfigState {
+	return self.State()
+}
+
 func newTestRepoAccess(t *testing.T) *testRepoAccess {
 	t.Helper()
 	net := newTestConfigNet(t)
@@ -38,6 +47,7 @@ func newTestRepoAccess(t *testing.T) *testRepoAccess {
 		net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_GRANT, grant)
 	}
 	test.sidecar, test.authority, test.deltaApi, _ = newTestMemberRemoveSidecar(t, net)
+	t.Cleanup(test.sidecar.InstallAuthority(&testRepoAccessAuthority{testMemberRemoveAuthority: test.authority}))
 	test.sidecar.identity.SidecarId = net.owner.sidecarId
 	return test
 }

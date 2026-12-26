@@ -43,7 +43,7 @@ const (
 )
 
 // What support.logs refuses to a caller under a harness: a bundle is the person's to read, never an agent's (§28.7).
-var errUrSupportUnderHarness = errors.New("the support log's bundle is shown to a person at a terminal, never under a harness (§28.7)")
+var errUrSupportUnderHarness = errors.New("only a person sees the logs for support, at their own terminal, not a program that an agent started")
 
 // Registers ur support.
 func init() {

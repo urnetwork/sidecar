@@ -83,7 +83,7 @@ func TestUrDaemonAnswersTheNetworksPrivateNames(t *testing.T) {
 		}),
 	})
 	t.Cleanup(bridges.close)
-	control, err = newUrDaemonBridges(bridges, nil)
+	control, err = newUrDaemonBridges(bridges, sidecar.DaemonLocalListen)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -211,7 +211,7 @@ func TestUrServiceOverlayDialsThroughTheNetworksBridge(t *testing.T) {
 	}()
 	previous := urBridgeConfigOf
 	urBridgeConfigOf = func(ctx context.Context, network *urBridgeNetwork, running *sidecar.Sidecar) (*urBridgeConfig, error) {
-		return &urBridgeConfig{SidecarId: sidecar.NewId()}, nil
+		return &urBridgeConfig{SidecarId: sidecar.NewId(), Filer: (*sidecar.BridgeFiler)(nil)}, nil
 	}
 	defer func() { urBridgeConfigOf = previous }()
 	backends := &urBridgeBackends{bridges: bridges, networkIdBackends: map[sidecar.Id]*urBridgeBackend{}}

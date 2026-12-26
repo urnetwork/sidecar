@@ -48,7 +48,9 @@ import (
 // How many writers a merge entry vouches for at most. What others wrote stays on the device, and the page says so.
 const ConfigHostedMergeWriterMaxCount = 256
 
-// How many repos a merge entry names at most: with as many writers as it may name, it stays under 256 KiB, in base64 too.
+// How many repos a merge entry names at most: with as many writers as it may name, it has 193 KiB, as its row then has in
+// every later base, whose rows hold 4 MiB (configRowsMaxByteCount). In base64 it has 257 KiB on a page of
+// configProjectionReplyMaxByteCount.
 const ConfigHostedMergeRepoMaxCount = 2048
 
 // A sidecar that the device vouches for: this log never admitted it.
@@ -209,7 +211,7 @@ func (self *ConfigState) ownersOwnDevice(sidecarId Id, timeMs int64) bool {
 		return false
 	}
 	memberId, _ := configRowMember(row)
-	if self.members[memberId].GetRole() != bridge.MemberRole_MEMBER_ROLE_OWNER || self.Suspended(sidecarId) || self.Suspended(memberId) {
+	if self.members[memberId].GetRole() != bridge.MemberRole_MEMBER_ROLE_OWNER || self.suspendNames(sidecarId) || self.suspendNames(memberId) {
 		return false
 	}
 	acl, err := self.aclOf([]ConfigSigner{{Kind: ConfigSignerSidecar, SidecarId: sidecarId}})

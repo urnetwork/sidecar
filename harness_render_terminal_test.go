@@ -311,6 +311,32 @@ func TestHarnessRendererDialogsAnswerFromTheLine(t *testing.T) {
 	}
 }
 
+// A failed call's question says in the terminal what it says in the apps, before its options: that the call may have been
+// charged, and who may add credit. Without a message there is no empty line.
+func TestHarnessRendererSelectSaysWhyItAsks(t *testing.T) {
+	renderer, out := newTestHarnessRenderer(false, nil)
+	renderer.Render(context.Background(), NewHarnessUiRequestEvent(&HarnessUiRequest{Id: "s", Method: HarnessUiSelect, Title: "a-model failed: capacity",
+		Message: "The provider is busy.\n" + HarnessUiMaybeChargedText, Options: []string{HarnessFailureRetry, HarnessFailureLocal}, Purpose: HarnessUiPurposeModelFailure,
+		Facts: &HarnessUiFacts{MaybeCharged: true}}))
+	shown := out.String()
+	said, option := strings.Index(shown, HarnessUiMaybeChargedText), strings.Index(shown, "1. "+HarnessFailureRetry)
+	if said < 0 || option < said || !strings.Contains(shown, "The provider is busy.") {
+		t.Fatalf("the question doesn't say before its options that the call may have been charged:\n%s", shown)
+	}
+	// what another device relays has the sentence too
+	relayed := harnessRelayedDialog(&HarnessUiRequest{Id: "r", Method: HarnessUiSelect, Options: []string{HarnessFailureRetry}, Facts: &HarnessUiFacts{MaybeCharged: true}})
+	renderer, out = newTestHarnessRenderer(false, nil)
+	renderer.Render(context.Background(), NewHarnessUiRequestEvent(relayed))
+	if !strings.Contains(out.String(), HarnessUiMaybeChargedText) {
+		t.Fatalf("a question from another device:\n%s", out.String())
+	}
+	renderer, out = newTestHarnessRenderer(false, nil)
+	renderer.Render(context.Background(), NewHarnessUiRequestEvent(&HarnessUiRequest{Id: "p", Method: HarnessUiSelect, Title: "Pick", Options: []string{"a"}}))
+	if want := "? Pick\n  1. a\n"; !strings.HasPrefix(out.String(), want) {
+		t.Fatalf("a question without a message shows %q, not %q first", out.String(), want)
+	}
+}
+
 // Markdown streams a line at a time with its styles, thinking shows its first lines dimmed and folds the rest, and
 // message_end completes what a dropped update left out.
 func TestHarnessRendererStreamsMarkdownAndFoldsThinking(t *testing.T) {

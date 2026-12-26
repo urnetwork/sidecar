@@ -332,7 +332,8 @@ func TestMigrateMergeOpensOnlyWhatItsEntryNames(t *testing.T) {
 		"no repo": {}, "another repo": {otherRepo}, "other refs": {otherRefs}, "another form": {otherForm},
 	} {
 		world.entry.Repos = repos
-		requireRefusal(t, world.activate(), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_STATEMENT_MISSING)
+		// the entry stands and never changes: STATEMENT_MISSING would have whoever opens it wait for ever
+		requireRefusal(t, world.activate(), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE)
 		if state := world.repoObject().GetState(); state != protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING {
 			t.Fatalf("an entry of %s moved the arrival to %s", name, state)
 		}
@@ -398,11 +399,16 @@ func TestMigrateMergeOpensAsItsOwnDeviceFiledIt(t *testing.T) {
 		t.Fatalf("filed before the entry: %d", response.Code)
 	}
 	requireRefusal(t, world.openHeld(other, world.migrationId), http.StatusConflict, missing)
+	filed := world.brought()
 
 	// the change-over was cut, and the store at home took another write
 	world.requireCommitted(world.take(world.sourceOnlyPush(refId, 1, [sha256.Size]byte(world.head().Head.GetChain()))), 2)
 	world.entry = entry
-	requireRefusal(t, world.openHeld(other, world.migrationId), http.StatusConflict, stale)
+	// whether the entry names what was filed or what stands now
+	for _, repos := range [][]sidecar.ConfigHostedMergeRepo{{filed}, nil} {
+		world.entry.Repos = repos
+		requireRefusal(t, world.openHeld(other, world.migrationId), http.StatusConflict, stale)
+	}
 	world.designated = nil
 	requireRefusal(t, world.take(&protocol.EvsMigrateRequest{Moved: world.fileBoundary(world.genesis[:])}), http.StatusConflict, stale)
 	world.designated = []sidecar.Id{world.adminId}
@@ -443,6 +449,8 @@ func TestMigrateActivationDoesNotAcknowledgeASmallerCopyOfTheSameArrival(t *test
 	world.requireCommitted(world.take(world.sourceOnlyPush(refId, 0, sidecar.EvsChainStart(repoId, refId))), 1)
 	world.requireCommitted(world.take(&protocol.EvsMigrateRequest{Moved: world.fileBoundary(world.genesis[:])}), 1)
 	fullPath := world.activationPath(world.activationDigest())
+	// the entry names the whole copy, and goes on naming it whatever becomes of the copy
+	world.entry.Repos = []sidecar.ConfigHostedMergeRepo{world.brought()}
 	requireRefusal(t, world.call(world.token, http.MethodPost, fullPath, nil), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE)
 	if response := world.call(world.token, http.MethodPut, fullPath, nil); response.Code != http.StatusOK {
 		t.Fatalf("filing the expectation: %d", response.Code)
@@ -461,6 +469,9 @@ func TestMigrateActivationDoesNotAcknowledgeASmallerCopyOfTheSameArrival(t *test
 	if response := world.call(world.token, http.MethodPut, emptyPath, nil); response.Code != http.StatusOK {
 		t.Fatalf("filing the empty inventory: %d", response.Code)
 	}
+	// its own device may file less, but nothing opens as less than the entry names
+	requireRefusal(t, world.call(world.token, http.MethodPost, emptyPath, nil), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE)
+	world.entry.Repos = []sidecar.ConfigHostedMergeRepo{world.brought()}
 	if response := world.call(world.token, http.MethodPost, emptyPath, nil); response.Code != http.StatusOK {
 		t.Fatalf("activation of an explicitly empty inventory: %d", response.Code)
 	}

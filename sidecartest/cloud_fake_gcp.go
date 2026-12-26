@@ -11,11 +11,13 @@
 //	           one label, start, stop, setMachineType (stopped alone), setMetadata (the fingerprint read), resize
 //	           (never smaller), delete, setIamPolicy on an instance or disk, and the serial port read from an offset,
 //	           paged and keeping only the latest bytes as Compute Engine does; operations answer DONE, or RUNNING for
-//	           as many reads as SetOperationReads says
+//	           as many reads as SetOperationReads says; an insert's names the id of what it made, and a disk says which
+//	           VMs it is attached to and when it was last attached and taken off, or what SetDiskField says in its place
 //	project    Resource Manager's get, search and the project's IAM policy (version 3, its etag checked); Service
 //	           Usage's batchEnable; Cloud Billing's billingInfo
 //	sign-in    Google's authorize step as Approve or Deny stand for the person, and its token endpoint checking the
-//	           code once, the PKCE S256 verifier, the redirect and the client
+//	           code once, the PKCE S256 verifier, the redirect and the client; a token revoked there ends every token
+//	           that the person's sign-ins gave, as Google does for all clients of a project
 //
 // The IAM half is cloud_fake_gcp_iam.go: service accounts, custom roles, the pool and its X.509 providers, the STS
 // exchange, impersonation, and the check that refuses every call a token's principal holds no permission for. Every
@@ -25,6 +27,7 @@ package sidecartest
 
 import (
 	"bytes"
+	"context"
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/rand"
@@ -32,11 +35,13 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -60,7 +65,11 @@ type FakeGcpArgs struct {
 	Project       string
 	ProjectNumber string
 	OauthClientId string
-	Clock         sidecar.Clock
+	// The client of the type for web applications and its one redirect, "" for none. Its code is asked for with its secret,
+	// which no page has, so only response_type token works for one.
+	OauthBrowserClientId string
+	BrowserRedirectUri   string
+	Clock                sidecar.Clock
 	// The most serial port bytes one read answers, and the most the port keeps, the older dropped. Zero is 1 MiB, as
 	// Compute Engine's.
 	SerialPageByteCount int
@@ -86,6 +95,7 @@ type fakeGcpPrincipal struct {
 	pool      string
 	subject   string
 	expiresAt time.Time
+	revoked   bool
 }
 
 // The principal's name in a call record.
@@ -117,10 +127,22 @@ type fakeGcpInstance struct {
 
 // One disk the fake holds.
 type fakeGcpDisk struct {
+	id     string
 	zone   string
 	sizeGb int64
 	labels map[string]string
 	policy []fakeGcpBinding
+	// when it was last attached to a VM and taken off one, zero for never
+	attachedAt time.Time
+	detachedAt time.Time
+	// what its answer says beside or in place of all this
+	fields map[string]any
+}
+
+// What an operation says of the resource it works on.
+type fakeGcpTarget struct {
+	operationType string
+	id            string
 }
 
 // One authorization code the fake issued: what the token endpoint checks it against.
@@ -147,6 +169,7 @@ type FakeGcp struct {
 	instances      map[string]*fakeGcpInstance
 	operationReads int
 	operations     map[string]int
+	targets        map[string]fakeGcpTarget
 	projectPolicy  []fakeGcpBinding
 	policyEtag     int
 	billing        bool
@@ -154,6 +177,14 @@ type FakeGcp struct {
 	iam            *fakeGcpIam
 	// what each VM inserted writes to its serial port as it boots, "" for nothing
 	bootSerial string
+	// how many more changes the project takes before it answers none, where cutsOff
+	cutsOff     bool
+	changesLeft int
+	// whether Compute Engine and IAM answer only once they are enabled
+	needsServices bool
+	// the revocations answered 200, and closed at the next one
+	revocations int
+	revoked     chan struct{}
 }
 
 // A project per args, on its clock.
@@ -168,6 +199,7 @@ func NewFakeGcp(args *FakeGcpArgs) *FakeGcp {
 	return &FakeGcp{
 		args:         &copied,
 		tokens:       map[string]*fakeGcpPrincipal{},
+		revoked:      make(chan struct{}),
 		codes:        map[string]*fakeGcpCode{},
 		grantedScope: fakeGcpCloudPlatformScope,
 		services:     map[string]bool{},
@@ -177,6 +209,7 @@ func NewFakeGcp(args *FakeGcpArgs) *FakeGcp {
 		disks:        map[string]*fakeGcpDisk{},
 		instances:    map[string]*fakeGcpInstance{},
 		operations:   map[string]int{},
+		targets:      map[string]fakeGcpTarget{},
 		billing:      true,
 		iam:          newFakeGcpIam(),
 	}
@@ -221,6 +254,27 @@ func (self *FakeGcp) MtlsTransport(certificate *tls.Certificate) http.RoundTripp
 		}
 		return self.roundTrip(request, chain)
 	})
+}
+
+// The fake behind a TLS server, which has a client's certificate as its handshake proved it.
+func (self *FakeGcp) ServeHTTP(w http.ResponseWriter, request *http.Request) {
+	asked := request.Clone(request.Context())
+	asked.URL.Scheme, asked.URL.Host = "https", request.Host
+	var chain [][]byte
+	if request.TLS != nil {
+		for _, certificate := range request.TLS.PeerCertificates {
+			chain = append(chain, certificate.Raw)
+		}
+	}
+	response, err := self.roundTrip(asked, chain)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	defer response.Body.Close()
+	maps.Copy(w.Header(), response.Header)
+	w.WriteHeader(response.StatusCode)
+	_, _ = io.Copy(w, response.Body)
 }
 
 // A RoundTripper of a function.
@@ -273,11 +327,87 @@ func (self *FakeGcp) SetOperationReads(reads int) {
 	self.operationReads = reads
 }
 
+// A disk of name in zone with nothing on it, as one that was there before the stack is.
+func (self *FakeGcp) AddDisk(zone string, name string, sizeGb int64, labels map[string]string) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.disks[name] = &fakeGcpDisk{id: fakeGcpResourceId(), zone: zone, sizeGb: sizeGb, labels: labels}
+}
+
+// The disk's own id, "" where the fake holds none of the name.
+func (self *FakeGcp) DiskId(name string) string {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if disk := self.disks[name]; disk != nil {
+		return disk.id
+	}
+	return ""
+}
+
+// The disk answers value for field from now on, nil to answer the fake's own again.
+func (self *FakeGcp) SetDiskField(name string, field string, value any) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	disk := self.disks[name]
+	if disk == nil {
+		return fmt.Errorf("fake gcp holds no disk %s", name)
+	}
+	if disk.fields == nil {
+		disk.fields = map[string]any{}
+	}
+	disk.fields[field] = value
+	if value == nil {
+		delete(disk.fields, field)
+	}
+	return nil
+}
+
+// A resource's id as Compute Engine gives one: a decimal number, never given twice.
+func fakeGcpResourceId() string {
+	value := make([]byte, 8)
+	rand.Read(value)
+	return strconv.FormatUint(binary.BigEndian.Uint64(value)|1<<62, 10)
+}
+
 // The scope the token endpoint grants, as granular consent would narrow it.
 func (self *FakeGcp) SetGrantedScope(scope string) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.grantedScope = scope
+}
+
+// The project takes changes more changes and refuses every later one as unavailable, as for a device that is cut off in
+// the middle of its work. Below zero it takes them all again.
+func (self *FakeGcp) CutOffAfter(changes int) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.cutsOff, self.changesLeft = 0 <= changes, changes
+}
+
+// Compute Engine and IAM refuse every call until batchEnable turned them on, as in a new project.
+func (self *FakeGcp) NeedServices() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.needsServices = true
+}
+
+// Whether the call is to a service that isn't turned on.
+func (self *FakeGcp) isOffWithLock(call *fakeGcpRequest) bool {
+	return self.needsServices && (call.service == sidecar.CloudGcpServiceCompute || call.service == sidecar.CloudGcpServiceIam) &&
+		!self.services[call.service+".googleapis.com"]
+}
+
+// Whether the call is a change that the cut-off keeps from the project.
+func (self *FakeGcp) cutWithLock(call *fakeGcpRequest) bool {
+	switch call.service {
+	case sidecar.CloudGcpServiceOauthToken, sidecar.CloudGcpServiceSts, sidecar.CloudGcpServiceIamCredentials:
+		return false
+	}
+	if !self.cutsOff || call.method == http.MethodGet || strings.HasSuffix(call.path, ":getIamPolicy") {
+		return false
+	}
+	self.changesLeft -= 1
+	return self.changesLeft < 0
 }
 
 // Whether billing is on for the project.
@@ -414,6 +544,8 @@ func (self *FakeGcp) Approve(authorizationUrl string) (string, error) {
 	switch {
 	case parsed.Host != "accounts.gcp.example" || parsed.Path != "/o/oauth2/v2/auth":
 		return "", errors.New("not the fake's authorize endpoint")
+	case query.Get("response_type") == "token":
+		return self.approveToken(query)
 	case query.Get("client_id") != self.args.OauthClientId:
 		return "", errors.New("not the fake's client")
 	case query.Get("response_type") != "code" || query.Get("code_challenge_method") != "S256" ||
@@ -445,6 +577,29 @@ func (self *FakeGcp) Approve(authorizationUrl string) (string, error) {
 	return redirect.String(), nil
 }
 
+// A web application's sign-in without a server: the token itself comes in the redirect's fragment.
+func (self *FakeGcp) approveToken(query url.Values) (string, error) {
+	switch {
+	case self.args.OauthBrowserClientId == "" || query.Get("client_id") != self.args.OauthBrowserClientId:
+		return "", errors.New("not the fake's client for a web application")
+	case query.Get("redirect_uri") != self.args.BrowserRedirectUri:
+		return "", errors.New("redirect_uri_mismatch")
+	case query.Get("state") == "" || query.Has("access_type") || query.Has("code_challenge"):
+		return "", errors.New("not a token request")
+	case query.Get("scope") != fakeGcpCloudPlatformScope:
+		return "", errors.New("not the cloud-platform scope")
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	answer := url.Values{}
+	answer.Set("state", query.Get("state"))
+	answer.Set("access_token", self.issueWithLock(&fakeGcpPrincipal{kind: "owner", expiresAt: self.args.Clock.Now().Add(time.Hour)}))
+	answer.Set("token_type", "Bearer")
+	answer.Set("expires_in", "3599")
+	answer.Set("scope", self.grantedScope)
+	return self.args.BrowserRedirectUri + "#" + answer.Encode(), nil
+}
+
 // The person declines: the redirect carries access_denied.
 func (self *FakeGcp) Deny(authorizationUrl string) (string, error) {
 	parsed, err := url.Parse(authorizationUrl)
@@ -459,6 +614,9 @@ func (self *FakeGcp) Deny(authorizationUrl string) (string, error) {
 	answer := url.Values{}
 	answer.Set("state", query.Get("state"))
 	answer.Set("error", "access_denied")
+	if query.Get("response_type") == "token" {
+		return query.Get("redirect_uri") + "#" + answer.Encode(), nil
+	}
 	answer.Set("iss", FakeGcpOauthIssuer)
 	redirect.RawQuery = answer.Encode()
 	return redirect.String(), nil
@@ -514,7 +672,7 @@ func (self *FakeGcp) roundTrip(request *http.Request, chain [][]byte) (*http.Res
 	}
 	if bearer, ok := strings.CutPrefix(request.Header.Get("Authorization"), "Bearer "); ok {
 		principal = self.tokens[bearer]
-		if principal == nil || !self.args.Clock.Now().Before(principal.expiresAt) {
+		if principal == nil || principal.revoked || !self.args.Clock.Now().Before(principal.expiresAt) {
 			self.calls = append(self.calls, FakeGcpCall{Service: service, Method: request.Method, Path: request.URL.Path,
 				Principal: "unknown", Status: http.StatusUnauthorized})
 			return fakeGcpError(request, http.StatusUnauthorized, "UNAUTHENTICATED"), nil
@@ -525,7 +683,14 @@ func (self *FakeGcp) roundTrip(request *http.Request, chain [][]byte) (*http.Res
 		request: request, service: service, method: request.Method, path: request.URL.Path, query: request.URL.Query(),
 		body: body, principal: principal, chain: chain,
 	}
-	response := self.handleWithLock(call)
+	var response *http.Response
+	if self.cutWithLock(call) {
+		response = fakeGcpError(request, http.StatusServiceUnavailable, "UNAVAILABLE")
+	} else if self.isOffWithLock(call) {
+		response = fakeGcpError(request, http.StatusForbidden, "PERMISSION_DENIED")
+	} else {
+		response = self.handleWithLock(call)
+	}
 	self.calls = append(self.calls, FakeGcpCall{Service: service, Method: request.Method, Path: request.URL.Path,
 		Principal: principalName, Status: response.StatusCode})
 	return response, nil
@@ -581,6 +746,16 @@ func (self *FakeGcp) operationWithLock(request *http.Request, scope string, targ
 	return fakeGcpAnswer(request, http.StatusOK, self.operationBodyWithLock(scope, name, target))
 }
 
+// The operation of an insert that made name, whose resource has id.
+func (self *FakeGcp) insertOperationWithLock(request *http.Request, scope string, name string, id string) *http.Response {
+	value := make([]byte, 8)
+	rand.Read(value)
+	operation := "operation-" + hex.EncodeToString(value)
+	self.operations[operation] = self.operationReads
+	self.targets[operation] = fakeGcpTarget{operationType: "insert", id: id}
+	return fakeGcpAnswer(request, http.StatusOK, self.operationBodyWithLock(scope, operation, name))
+}
+
 // An operation's body, RUNNING while it has reads left.
 func (self *FakeGcp) operationBodyWithLock(scope string, name string, target string) map[string]any {
 	status := "DONE"
@@ -588,6 +763,9 @@ func (self *FakeGcp) operationBodyWithLock(scope string, name string, target str
 		status = "RUNNING"
 	}
 	body := map[string]any{"kind": "compute#operation", "name": name, "status": status, "targetLink": target}
+	if target, ok := self.targets[name]; ok {
+		body["operationType"], body["targetId"] = target.operationType, target.id
+	}
 	switch {
 	case strings.HasPrefix(scope, "zones/"):
 		body["zone"] = "https://compute.gcp.example/compute/v1/projects/" + self.args.Project + "/" + scope
@@ -673,7 +851,7 @@ func (self *FakeGcp) computeWithLock(call *fakeGcpRequest) *http.Response {
 					labels[key] = fmt.Sprint(value)
 				}
 			}
-			self.disks[name] = &fakeGcpDisk{zone: parts[1], sizeGb: size, labels: labels}
+			self.disks[name] = &fakeGcpDisk{id: fakeGcpResourceId(), zone: parts[1], sizeGb: size, labels: labels}
 			return nil
 		})
 	case len(parts) == 3 && parts[0] == "zones" && parts[2] == "instances" && call.method == http.MethodPost:
@@ -731,7 +909,11 @@ func (self *FakeGcp) insertWithLock(call *fakeGcpRequest, permission string, sco
 	if refused := insert(body, name); refused != nil {
 		return refused
 	}
-	return self.operationWithLock(call.request, scope, name)
+	id := fakeGcpResourceId()
+	if permission == "compute.disks.create" {
+		id = self.disks[name].id
+	}
+	return self.insertOperationWithLock(call.request, scope, name, id)
 }
 
 // The last segment of a resource url.
@@ -782,10 +964,52 @@ func (self *FakeGcp) insertInstanceWithLock(request *http.Request, zone string, 
 		labels: labels, metadata: metadata, fingerprint: fakeGcpFingerprint(metadata),
 	}
 	self.instances[name] = vm
+	for _, disk := range self.attachedWithLock(vm) {
+		disk.attachedAt = self.args.Clock.Now()
+	}
 	if self.bootSerial != "" {
 		vm.serial = []byte(self.bootSerial)
 	}
 	return nil
+}
+
+// The disks of the fake's that vm has attached.
+func (self *FakeGcp) attachedWithLock(vm *fakeGcpInstance) []*fakeGcpDisk {
+	attached := []*fakeGcpDisk{}
+	disks, _ := vm.body["disks"].([]any)
+	for _, raw := range disks {
+		entry, _ := raw.(map[string]any)
+		if source, _ := entry["source"].(string); source != "" {
+			if disk := self.disks[fakeGcpLast(source)]; disk != nil {
+				attached = append(attached, disk)
+			}
+		}
+	}
+	return attached
+}
+
+// A disk as disks.get answers it.
+func (self *FakeGcp) diskBodyWithLock(name string, disk *fakeGcpDisk) map[string]any {
+	body := map[string]any{"id": disk.id, "name": name, "sizeGb": strconv.FormatInt(disk.sizeGb, 10), "labels": disk.labels}
+	users := []string{}
+	for instance, vm := range self.instances {
+		if slices.Contains(self.attachedWithLock(vm), disk) {
+			users = append(users, "https://compute.gcp.example/compute/v1/projects/"+self.args.Project+"/zones/"+vm.zone+"/instances/"+instance)
+		}
+	}
+	if 0 < len(users) {
+		body["users"] = users
+	}
+	if !disk.attachedAt.IsZero() {
+		body["lastAttachTimestamp"] = disk.attachedAt.Format(time.RFC3339Nano)
+	}
+	if !disk.detachedAt.IsZero() {
+		body["lastDetachTimestamp"] = disk.detachedAt.Format(time.RFC3339Nano)
+	}
+	for field, value := range disk.fields {
+		body[field] = value
+	}
+	return body
 }
 
 // A metadata fingerprint: a digest of the items.
@@ -891,6 +1115,9 @@ func (self *FakeGcp) instanceWithLock(call *fakeGcpRequest, zone string, name st
 	switch verb {
 	case "":
 		if call.method == http.MethodDelete {
+			for _, disk := range self.attachedWithLock(vm) {
+				disk.detachedAt = self.args.Clock.Now()
+			}
 			delete(self.instances, name)
 			return self.operationWithLock(request, scope, name)
 		}
@@ -989,20 +1216,14 @@ func (self *FakeGcp) diskWithLock(call *fakeGcpRequest, zone string, name string
 	case "":
 		if call.method == http.MethodDelete {
 			for _, vm := range self.instances {
-				disks, _ := vm.body["disks"].([]any)
-				for _, raw := range disks {
-					attached, _ := raw.(map[string]any)
-					if source, _ := attached["source"].(string); fakeGcpLast(source) == name {
-						return fakeGcpError(request, http.StatusBadRequest, "RESOURCE_IN_USE_BY_ANOTHER_RESOURCE")
-					}
+				if slices.Contains(self.attachedWithLock(vm), disk) {
+					return fakeGcpError(request, http.StatusBadRequest, "RESOURCE_IN_USE_BY_ANOTHER_RESOURCE")
 				}
 			}
 			delete(self.disks, name)
 			return self.operationWithLock(request, "zones/"+zone, name)
 		}
-		return fakeGcpAnswer(request, http.StatusOK, map[string]any{
-			"name": name, "sizeGb": strconv.FormatInt(disk.sizeGb, 10), "labels": disk.labels,
-		})
+		return fakeGcpAnswer(request, http.StatusOK, self.diskBodyWithLock(name, disk))
 	case "resize":
 		read := struct {
 			SizeGb string `json:"sizeGb"`
@@ -1175,9 +1396,60 @@ func (self *FakeGcp) billingWithLock(call *fakeGcpRequest) *http.Response {
 	return fakeGcpError(request, http.StatusNotFound, "NOT_FOUND")
 }
 
+// Google's revocation: the one token ends all that the person's sign-ins gave.
+func (self *FakeGcp) revokeWithLock(call *fakeGcpRequest) *http.Response {
+	form, err := url.ParseQuery(string(call.body))
+	if err != nil || call.method != http.MethodPost || len(call.query) != 0 ||
+		call.request.Header.Get("Content-Type") != "application/x-www-form-urlencoded" {
+		return fakeGcpAnswer(call.request, http.StatusBadRequest, map[string]any{"error": "invalid_request"})
+	}
+	principal := self.tokens[form.Get("token")]
+	if principal == nil || principal.revoked || !self.args.Clock.Now().Before(principal.expiresAt) {
+		return fakeGcpAnswer(call.request, http.StatusBadRequest, map[string]any{"error": "invalid_token"})
+	}
+	for _, other := range self.tokens {
+		if other.kind == principal.kind {
+			other.revoked = true
+		}
+	}
+	self.revocations += 1
+	close(self.revoked)
+	self.revoked = make(chan struct{})
+	return fakeGcpAnswer(call.request, http.StatusOK, map[string]any{})
+}
+
+// How many revocations ended a token that lived.
+func (self *FakeGcp) Revocations() int {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.revocations
+}
+
+// Waits until count revocations ended a token that lived.
+func (self *FakeGcp) AwaitRevocations(ctx context.Context, count int) error {
+	for {
+		revocations, revoked := func() (int, chan struct{}) {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			return self.revocations, self.revoked
+		}()
+		if count <= revocations {
+			return nil
+		}
+		select {
+		case <-revoked:
+		case <-ctx.Done():
+			return fmt.Errorf("%d of %d revocations: %w", revocations, count, ctx.Err())
+		}
+	}
+}
+
 // Google's token endpoint for the authorization code grant (the file's comment).
 func (self *FakeGcp) oauthTokenWithLock(call *fakeGcpRequest) *http.Response {
 	request := call.request
+	if call.path == "/revoke" {
+		return self.revokeWithLock(call)
+	}
 	if call.path != "/token" || call.method != http.MethodPost ||
 		request.Header.Get("Content-Type") != "application/x-www-form-urlencoded" {
 		return fakeGcpError(request, http.StatusNotFound, "NOT_FOUND")

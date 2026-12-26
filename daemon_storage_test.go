@@ -101,6 +101,9 @@ func TestDaemonStorageStatusCacheAndCap(t *testing.T) {
 	if reply.Storage == nil || reply.Storage.Mode != "island" || !reply.Storage.HolderThis || reply.Storage.HolderId == nil || *reply.Storage.HolderId != thisId {
 		t.Fatalf("status %+v", reply.Storage)
 	}
+	if reply.NotOpen != "" {
+		t.Fatalf("a store whose opening nobody tried is not open: %q", reply.NotOpen)
+	}
 
 	// storage.cache at once, with no confirmation
 	reply, err = callDaemonStorage(t, methods[DaemonMethodStorageCache], sidecar, &DaemonStorageCacheParams{Cache: "bytes", ByteCount: 1 << 30}, false)

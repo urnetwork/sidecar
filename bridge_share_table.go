@@ -92,6 +92,8 @@ const (
 	BridgeSharePauseNone BridgeSharePause = ""
 	// this network's plan has no sharing with other networks now
 	BridgeSharePauseOwnPlan BridgeSharePause = "own_plan"
+	// this network's own devices hold its settings, so our servers can't let a share through
+	BridgeSharePauseOwnStorage BridgeSharePause = "own_storage"
 	// this network may not share outward now
 	BridgeSharePauseOwnStanding BridgeSharePause = "own_standing"
 	// something on the other network's side, which is not told

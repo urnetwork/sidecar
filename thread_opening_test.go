@@ -259,3 +259,37 @@ func TestThreadDigestAfterWeeksClosed(t *testing.T) {
 		t.Fatalf("told twice %#v %v, %d wakes", review, err, wakes)
 	}
 }
+
+// A timer doesn't run while the computer sleeps, so the weekly check is not left to one that is set for days: a laptop
+// that slept over the chosen time tells soon after it wakes.
+func TestThreadDigestIsLookedAtBetween(t *testing.T) {
+	clock := newHarnessTestClock()
+	store, _ := newThreadTestStore(clock)
+	monitor := &ThreadMonitor{store: store, clock: clock, sessions: map[string]*threadSessionPending{}}
+	interval := store.Settings().FolderInterval
+	now := clock.Now()
+	in := func(by time.Duration) time.Time { return now.Add(by) }
+	for _, one := range []struct {
+		name                    string
+		folder, digest, cleanup time.Time
+		next                    time.Time
+	}{
+		{name: "nothing is due"},
+		{name: "a digest in days", digest: in(6 * 24 * time.Hour), next: in(interval)},
+		{name: "a digest soon", digest: in(time.Minute), next: in(time.Minute)},
+		{name: "a digest that is due", digest: now, next: now},
+		{name: "a folder before it", folder: in(time.Minute), digest: in(6 * 24 * time.Hour), next: in(time.Minute)},
+		{name: "a cleanup before it", digest: in(6 * 24 * time.Hour), cleanup: in(time.Minute), next: in(time.Minute)},
+		{name: "a cleanup alone", cleanup: in(6 * 24 * time.Hour), next: in(6 * 24 * time.Hour)},
+	} {
+		monitor.nextFolder = one.folder
+		if next := monitor.nextLook(one.digest, one.cleanup); !next.Equal(one.next) {
+			t.Errorf("%s: looked at %v, not %v", one.name, next, one.next)
+		}
+	}
+	monitor.nextFolder = time.Time{}
+	monitor.sessions["s"] = &threadSessionPending{due: in(time.Second)}
+	if next := monitor.nextLook(in(6*24*time.Hour), time.Time{}); !next.Equal(in(time.Second)) {
+		t.Errorf("a session's check waits until %v", next)
+	}
+}

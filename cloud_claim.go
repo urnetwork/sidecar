@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // A server in the person's cloud whose only record a device wrote that counts no longer, a phone that was removed, say
 // (owner decision 1125). Nobody has judged that record since, and a thief who held the phone may have written it. The
@@ -25,6 +25,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -182,9 +183,10 @@ func (self *CloudWizard) claimPage(cloud string, stackId Id, region string) (str
 	return page, err == nil
 }
 
-// The rows of the vault's stacks only a claim names, this device's own left out. A listing that fails is an error: its
+// The rows of the vault's stacks that this device keeps no credential for: those being made or never finished, and those
+// only a claim names. No cloud is asked, since none would answer this device. A listing that fails is an error: its
 // servers must not look as if there were none.
-func (self *CloudWizard) claimStatuses(ctx context.Context, ownIds []Id) ([]*CloudStackStatus, error) {
+func (self *CloudWizard) otherStatuses(ctx context.Context, ownIds []Id) ([]*CloudStackStatus, error) {
 	listing, ok := self.args.Stacks.(cloudStackListing)
 	if !ok {
 		return nil, nil
@@ -205,13 +207,32 @@ func (self *CloudWizard) claimStatuses(ctx context.Context, ownIds []Id) ([]*Clo
 			statuses = append(statuses, status)
 		} else if claim != nil {
 			statuses = append(statuses, self.claimStatus(stackId, claim))
+		} else if status := self.otherStatus(ctx, stackId); status != nil {
+			statuses = append(statuses, status)
 		}
 	}
 	if 0 < moreCount && 0 < len(statuses) {
 		last := statuses[len(statuses)-1]
-		last.Message = fmt.Sprintf("%s. Not listed: %d more", last.Message, moreCount)
+		last.Message = strings.TrimPrefix(fmt.Sprintf("%s. Not listed: %d more", last.Message, moreCount), ". ")
 	}
 	return statuses, nil
+}
+
+// The row of a stack with a record that counts and no credential here, whose making is under way on this device or was cut
+// off on any: nil for one that was finished, which is listed where a credential is kept for it.
+func (self *CloudWizard) otherStatus(ctx context.Context, stackId Id) *CloudStackStatus {
+	status, _, err := self.recordStatus(ctx, stackId)
+	if err != nil {
+		status.Code, status.Message = cloudProgressError(err)
+		return status
+	}
+	if status.Record == nil || status.Record.Resources != nil {
+		return nil
+	}
+	if selfId, err := self.network.cloudWizardSidecarId(); !status.Unfinished && (err != nil || status.Record.CreatorSidecarId != selfId) {
+		return nil
+	}
+	return status
 }
 
 // Refuses a sign-in that could end in nothing: a cloud that answers only the device that made the stack.

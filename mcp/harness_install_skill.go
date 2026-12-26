@@ -18,7 +18,7 @@
 //	profile    the installed profile, which manages no Harness, and for a harness installed in an enclave the
 //	           installed-enclave one, with the being-managed lines (HarnessInstallArgs.Enclave)
 //	support    support's SKILL.md only where the release's support switch is on (HarnessInstallArgs.SupportSkill,
-//	           SupportSettings.ServiceEnabled, off until G-SUP-service passes, §28.21), a template input too
+//	           SupportSettings.ServiceEnabled, §28.21), a template input too
 //	selection  SkillSet applies release, tier and Support service switches to the same inventory the core lists
 //	whole      the install writes the rendering's bytes as a plain file. Edits to the file do not affect the harness's
 //	           config hash or taint (QD-1643)

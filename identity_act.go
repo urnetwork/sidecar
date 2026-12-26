@@ -148,6 +148,9 @@ type sidecarAct struct {
 	// set by CountersignedBytes and Countersign
 	countersigned []byte
 	presence      bool
+	// the person's key confirms the act though the log asks none of it, which it then carries as it carries one the log
+	// asks for; never the other way round
+	keyed bool
 	// asked once the check passed and right before the first signature, nil for nothing to ask: what the person confirmed
 	// may no longer hold by then, and an error signs nothing
 	ready func() error
@@ -368,12 +371,12 @@ func (self *sidecarAct) digests() [][sha256.Size]byte {
 
 // The act's countersigned bytes, and whether the log requires a presence check over them: true when §7.9's presence
 // row covers any of its statements as this sidecar signs them (SidecarAuthority.PresenceRequired), read here, never
-// from a caller. A remote-mode app's first call (CORE-M8-03).
+// from a caller, or the act is keyed. A remote-mode app's first call (CORE-M8-03).
 func (self *sidecarAct) CountersignedBytes() ([]byte, bool, error) {
 	if len(self.statements) == 0 || self.ran {
 		return nil, false, ErrSidecarActState
 	}
-	presence := false
+	presence := self.keyed
 	for _, statement := range self.statements {
 		if self.authority.PresenceRequired(&SidecarStatement{SignerId: self.identity.SidecarId, Type: statement.signedType, Body: statement.body}) {
 			presence = true

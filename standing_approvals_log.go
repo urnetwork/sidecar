@@ -232,7 +232,7 @@ func (self *RecordApprovals) standingFactsIn(logIds []Id, states SpendState) []*
 	}
 	for _, entry := range uses {
 		use := &protocol.ApprovalUseBody{}
-		if entry.Body == nil || proto.Unmarshal(entry.Body, use) != nil {
+		if entry.Body == nil || proto.Unmarshal(entry.Body, use) != nil || !approvalUseTaken(use) {
 			continue
 		}
 		for _, fact := range approvalIdFacts[recordIdOf(use.GetApprovalId())] {

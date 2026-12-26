@@ -224,8 +224,16 @@ func TestGkmMovedKeysOutliveTheDeviceThatBroughtThem(t *testing.T) {
 	joined.restart()
 	destination.grant(false, joined.gkmWorldDevice)
 	destination.log.Retain(destination.stateFor().Pin().GetVersion())
+	// the pass that the hint about the new device starts: generation 2 stands since before it joined, so there is nothing to
+	// rotate, and the sync before the pending work hands it on
+	if pending, _, err := writer.client.KeyDeliveryPending(destination.ctx, repoId); err != nil || !pending {
+		t.Fatalf("nothing is pending for the new device: %t %v", pending, err)
+	}
+	if err := writer.client.SyncRepo(destination.ctx, repoId); err != nil {
+		t.Fatalf("the writer's sync: %v", err)
+	}
 	if err := writer.client.RunPending(destination.ctx, repoId); err != nil {
-		t.Fatalf("the writer's pass: %v", err)
+		t.Fatalf("the writer's pending work: %v", err)
 	}
 	if err := joined.client.SyncRepo(destination.ctx, repoId); err != nil {
 		t.Fatalf("the new device's sync: %v", err)

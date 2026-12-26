@@ -49,6 +49,9 @@ type enclaveBrokerInstallation struct {
 	formats             *sidecar.EnclaveFormatSettings
 	// A test's price list over synthetic reads, in place of the engine's database.
 	testPrices *ComputePriceListSource
+	// A test's answer for a hosted caller's own rows, in place of hostedPermission, which a test of the root's rules
+	// holds (config_enclave_test.go).
+	testPermission func(caller *ComputeCaller, check EnclaveBrokerCheck) bool
 }
 
 // The C3 group never gates unrelated services. Independent link checks

@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page && !js
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // Verifies the public identities already named by a stack. Neither provider needs listing permissions.
 package sidecar

@@ -221,9 +221,10 @@ func (self *testTlsRefileAuto) AutoDecision(ctx context.Context, args *ApprovalA
 
 func (self *testTlsRefileAuto) Declined(ctx context.Context, request *StoredApprovalRequest) {}
 
-// Who said yes to a name for members said nothing of strangers. A change to public that asks a person waits for them,
+// Who said yes to a name for members said nothing of another audience. A change that asks a person waits for them,
 // whatever else would say yes: the evidence that decides the same change where nobody is to be asked, a classifier, and
-// a rule of the network by which the name may be public.
+// a rule of the network by which the name may have that audience. To strangers no member's own yes opens a name at all:
+// what anyone may reach is an admin's to approve (QD-1506).
 func TestTlsRefileThatAsksAPersonIsAnsweredByNoRule(t *testing.T) {
 	world, publisher, _, _, target := newTlsPublishGateTest(t)
 	gate, err := world.sidecar.ApprovalGate()
@@ -242,6 +243,7 @@ func TestTlsRefileThatAsksAPersonIsAnsweredByNoRule(t *testing.T) {
 		}
 		return published
 	}
+	publish("strangers")
 	publish("open")
 	published := publish("blog")
 	auto := &testTlsRefileAuto{world: world}
@@ -251,12 +253,21 @@ func TestTlsRefileThatAsksAPersonIsAnsweredByNoRule(t *testing.T) {
 		evidence += 1
 		return proto.Marshal(world.decision(request))
 	})
-	// where nobody is to be asked, that evidence is a yes
-	if opened, err := publisher.refile(t.Context(), &TlsRefileSettings{Host: "open", Audience: TlsPublishAudiencePublic}); err != nil || opened.Publish.Audience != TlsPublishAudiencePublic || evidence != 1 {
+	refusal := &SpendRefusal{}
+	if _, err := publisher.refile(t.Context(), &TlsRefileSettings{Host: "strangers", Audience: TlsPublishAudiencePublic}); !errors.As(err, &refusal) || refusal.Code != SpendRefusalQuorum || evidence != 1 {
+		t.Fatalf("a member's own yes to strangers: %v, %d", err, evidence)
+	}
+	for _, listed := range publisher.list() {
+		if listed.Audience != TlsPublishAudienceMembers {
+			t.Fatalf("a refused change opened a name: %+v", listed)
+		}
+	}
+	// where nobody is to be asked, that evidence is a yes to what a member may approve
+	if opened, err := publisher.refile(t.Context(), &TlsRefileSettings{Host: "open", Audience: TlsPublishAudienceMembersDevice}); err != nil || opened.Publish.Audience != TlsPublishAudienceMembersDevice || evidence != 2 {
 		t.Fatalf("%+v, %v, %d", opened, err, evidence)
 	}
 
-	asked := &TlsRefileSettings{Host: "blog", Audience: TlsPublishAudiencePublic, asksPerson: true,
+	asked := &TlsRefileSettings{Host: "blog", Audience: TlsPublishAudienceMembersDevice, asksPerson: true,
 		said: &approvalName{host: "blog.acme.example.net", port: 8080, service: "vite"}}
 	postCount := world.api.postCount()
 	members := func(what string) {
@@ -264,7 +275,7 @@ func TestTlsRefileThatAsksAPersonIsAnsweredByNoRule(t *testing.T) {
 		listed := publisher.list()
 		index := slices.IndexFunc(listed, func(result *TlsPublishResult) bool { return bytes.Equal(result.GrantId, published.GrantId) })
 		if index < 0 || listed[index].Audience != TlsPublishAudienceMembers || world.engine.State().grantRule(published.GrantId) == nil ||
-			world.api.postCount() != postCount || evidence != 1 || auto.asked != 0 {
+			world.api.postCount() != postCount || evidence != 2 || auto.asked != 0 {
 			t.Fatalf("%s: %+v, %d posted, evidence %d, classifier %d", what, listed, world.api.postCount()-postCount, evidence, auto.asked)
 		}
 	}
@@ -274,7 +285,7 @@ func TestTlsRefileThatAsksAPersonIsAnsweredByNoRule(t *testing.T) {
 		t.Fatalf("the request says %q", request.Request.GetSummary())
 	}
 	members("the evidence and the classifier")
-	world.publishStanding("blog", protocol.AclAudience_ACL_AUDIENCE_PUBLIC)
+	world.publishStanding("blog", protocol.AclAudience_ACL_AUDIENCE_MEMBERS_DEVICE)
 	if result, err := publisher.refile(t.Context(), asked); err == nil {
 		t.Fatalf("a rule opened the name: %+v", result.Publish)
 	}
@@ -322,7 +333,8 @@ func TestTlsRefileThatAsksAPersonTakesTheirYes(t *testing.T) {
 		t.Fatal(err)
 	}
 	again("one that was approved", "caddy")
-	world.clock.advance(time.UnixMilli(request.Request.GetNotAfterMillis()).Sub(world.clock.Now()) + time.Second)
+	// the log's time goes with the device's, or it refuses the grant as one of the future
+	world.advance(time.UnixMilli(request.Request.GetNotAfterMillis()).Sub(world.clock.Now()) + time.Second)
 	again("one that is over", "vite")
 	filed := world.approvals.filedCount()
 	asked.Decision = world.decision(request)

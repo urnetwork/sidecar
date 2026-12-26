@@ -288,7 +288,7 @@ func TestMailBurnerReplyFromADeviceNoSendGrantMarksIsRefusedAtAnotherMembersMail
 	if err != nil {
 		t.Fatal(err)
 	}
-	burner, err := config.CreateBurnerRecord(ctx, &MailCreateBurnerArgs{Alias: "shop", MailboxRepoId: world.annMailbox})
+	burner, err := config.CreateBurnerRecord(ctx, &MailCreateBurnerArgs{Alias: "shop", Site: "shop.example", MailboxRepoId: world.annMailbox})
 	if err != nil {
 		t.Fatal(err)
 	}

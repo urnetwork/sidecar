@@ -125,6 +125,7 @@ func (self *Sidecar) endNetwork(ctx context.Context, networkId Id, keepStores bo
 		self.identity = nil
 		self.coreSecrets = nil
 		self.endedGeneration = 0
+		self.endedReason = sidecarEndedReason{}
 	}()
 	// what writes files of its own for the network stops before they are erased
 	ends := func() []func() {

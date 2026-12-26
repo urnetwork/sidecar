@@ -61,7 +61,7 @@ func computePaygoHandler(env operator.Env, ctx context.Context, caller *ComputeA
 		return &computePaygoWebBody{
 			ComputePaygoBody:      answer,
 			MayManage:             computeApiMayRefund(caller) == nil,
-			SalesOpen:             controller.ComputeRegisteredPaygoStripe() != nil && controller.ComputeSalesOpen(env, ctx, caller.NetworkId),
+			SalesOpen:             controller.ComputeRegisteredPaygoStripe() != nil && controller.ComputeSalesShown(env, ctx, caller.NetworkId),
 			FirstBillAtMaxNanoUsd: settings.PaygoFirstBillAtMaxNanoUsd,
 			ThresholdMaxNanoUsd:   settings.BalanceCapNanoUsd,
 		}, nil

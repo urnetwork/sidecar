@@ -4,6 +4,8 @@
 //	ur record log off --log=<log>
 //	ur record log checkpoint [--log=<log>]
 //	ur record log status [--log=<log>]
+//	ur record log refused [<entry>] [--log=<log>]
+//	ur record log forget <device> [--log=<log>]
 //
 // on and off are a log admin's, confirmed on /dev/tty, and their daemon methods are Confirm ones, so nothing but a
 // confirmed control call reaches them (D-CORE-13). on names this device as the log's checkpointer, with a log key the
@@ -42,6 +44,8 @@ func init() {
 			"  ur record log off --log=<log>",
 			"  ur record log checkpoint [--log=<log>]",
 			"  ur record log status [--log=<log>]",
+			"  ur record log refused [<entry>] [--log=<log>]",
+			"  ur record log forget <device> [--log=<log>]",
 		},
 		run: runUrRecordLog,
 	})
@@ -387,8 +391,12 @@ func runUrRecordLog(ctx context.Context, cli *urCli, options docopt.Opts) error 
 		}
 		printUrRecordLogStatus(cli, reply)
 		return nil
+	case urOptionBool(options, "refused"):
+		return runUrRecordLogRefused(ctx, cli, log, urOptionString(options, "<entry>"))
+	case urOptionBool(options, "forget"):
+		return runUrRecordLogForget(ctx, cli, log, urOptionString(options, "<device>"))
 	}
-	return errors.New("ur record log takes on, off, checkpoint or status")
+	return errors.New("ur record log takes on, off, checkpoint, status, refused or forget")
 }
 
 // The status, a line a fact.
@@ -456,5 +464,8 @@ func printUrRecordLogStatus(cli *urCli, reply *urRecordLogStatusReply) {
 	}
 	for _, refused := range reply.Refused {
 		cli.printf("%d entries from %s were refused and are not in the record: this device keeps them for 30 days\n", refused.EntryCount, refused.DepositorSidecarId)
+	}
+	if 0 < len(reply.Refused) {
+		cli.printf("  read them with ur record log refused, or delete a device's with ur record log forget <device>\n")
 	}
 }

@@ -722,7 +722,7 @@ func (self *Sidecar) BudgetLedger() (*BudgetLedger, error) {
 }
 
 // What a call from this sidecar is, for its budgets at now: its identity, its admission's tags and member, the
-// compute block's budgets that bind it, and the agent the call names. ErrComputePolicyUnread where the device has
+// compute block's budgets that bind it, and the agent the call names with the raises its person approved. ErrComputePolicyUnread where the device has
 // read no head, so no call passes a budget it has not read.
 func (self *Sidecar) computeBudgetCall(agentId *Id, now time.Time) (*ComputeBudgetCall, error) {
 	identity := self.currentIdentity()
@@ -750,6 +750,9 @@ func (self *Sidecar) computeBudgetCall(agentId *Id, now time.Time) (*ComputeBudg
 		}
 	}
 	call.Policy = ComputePolicyBudgetsBinding(aclState, AclSidecarSubject(identity.SidecarId), now)
+	if agentId != nil {
+		call.Raises = self.computeBudgetRaises(*agentId, now)
+	}
 	return call, nil
 }
 

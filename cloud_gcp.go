@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The Google Cloud half of the cloud wizard (owner decision 817; STORAGE-814 T66; DESIGN-COMPUTE.md §11.3, §11.7,
 // D-ENC-20 to D-ENC-22, D-SOCK-20; FS-143, FS-144). It reaches Google Cloud through its documented REST APIs over
@@ -45,6 +45,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -138,6 +139,13 @@ type CloudGcpSettings struct {
 	// The desktop client's secret, which Google's installed-app clients carry and which keeps nothing secret (RFC 8252
 	// section 8.5); empty sends none.
 	OauthClientSecret string
+	// The client that ur.io's page signs in with, of Google's type for web applications, its one redirect
+	// CloudSettings.BrowserReturnUrl. A page can keep no client's secret, so it has none and exchanges no code
+	// (cloudGcpSignIn's browser). No default, as OauthClientId.
+	OauthBrowserClientId string
+	// How long a page's sign-in is held without an act before Google is asked to end it (cloud_gcp_revoke.go): 15
+	// minutes, time to choose a machine and read its price.
+	OauthBrowserTokenIdle time.Duration
 	// The issuer RFC 9207's iss must name on the sign-in's redirect: Google's, which sends it.
 	OauthIssuer string
 	// The image each kind boots, projects/<project>/global/images/family/<family>, the release manifest's public image
@@ -207,11 +215,21 @@ type CloudGcpSettings struct {
 	Price *CloudGcpPriceSettings
 }
 
+// The image the release names for kind, refused where it names none.
+func (self *CloudGcpSettings) kindImage(kind string) (string, error) {
+	image := self.KindImages[kind]
+	if image == "" || !strings.HasPrefix(image, "projects/") {
+		return "", fmt.Errorf("%w: the release names no image for %s", errCloudGcpSettings, kind)
+	}
+	return image, nil
+}
+
 // A new instance on every call, so no caller shares another's maps or lists.
 func DefaultCloudGcpSettings() *CloudGcpSettings {
 	return &CloudGcpSettings{
-		OauthIssuer: "https://accounts.google.com",
-		KindImages:  map[string]string{},
+		OauthIssuer:           "https://accounts.google.com",
+		OauthBrowserTokenIdle: 15 * time.Minute,
+		KindImages:            map[string]string{},
 		RegionZones: map[string][]string{
 			"us-central1":     {"us-central1-a", "us-central1-b", "us-central1-c"},
 			"europe-west3":    {"europe-west3-a", "europe-west3-b", "europe-west3-c"},
@@ -307,8 +325,8 @@ const (
 	cloudGcpNameZone           = "zone"
 	cloudGcpNameNetwork        = "network"
 	cloudGcpNameSubnetwork     = "subnetwork"
-	cloudGcpNameInstance       = "instance"
-	cloudGcpNameDisk           = "disk"
+	cloudGcpNameInstance       = CloudNameInstance
+	cloudGcpNameDisk           = CloudNameDisk
 	cloudGcpNameServiceAccount = "service_account"
 	cloudGcpNamePool           = "pool"
 	cloudGcpNameInstanceRole   = "instance_role"
@@ -594,7 +612,10 @@ type cloudGcpComputeOperation struct {
 	Status string `json:"status"`
 	Zone   string `json:"zone"`
 	Region string `json:"region"`
-	Error  *struct {
+	// insert, delete and the like, and the unique id of the very resource it works on.
+	Type     string `json:"operationType"`
+	TargetId string `json:"targetId"`
+	Error    *struct {
 		Errors []struct {
 			Code string `json:"code"`
 		} `json:"errors"`
@@ -705,6 +726,8 @@ type CloudGcpAdapterArgs struct {
 	Oauth *OauthSettings
 	// The app's sign-in callback; "" listens on the desktop's loopback on 127.0.0.1.
 	RedirectUri string
+	// The sign-in is a page's: it comes back to Settings.BrowserReturnUrl, whatever RedirectUri is.
+	Browser bool
 	// Nil is DefaultCloudSettings: its Gcp, and its Clouds[CloudGcp] offer.
 	Settings *CloudSettings
 }
@@ -724,6 +747,10 @@ type CloudGcpAdapter struct {
 	kept map[Id]*cloudGcpKept
 	// the sign-ins begun and not yet ended or lapsed, by the key their CloudSignInStart holds
 	openSignIns map[Id]*cloudGcpOpenSignIn
+	// the acts under way with a sign-in's token
+	useCount int
+	// a page's tokens that Google is still to end (cloud_gcp_revoke.go)
+	ended []*cloudGcpSetupToken
 }
 
 // A completed sign-in's setup: its token, in memory alone, and the project the person picked.
@@ -777,6 +804,9 @@ func NewCloudGcpAdapter(args *CloudGcpAdapterArgs) (*CloudGcpAdapter, error) {
 	if copied.Oauth == nil {
 		copied.Oauth = DefaultOauthSettings()
 	}
+	if copied.Browser {
+		copied.RedirectUri = copied.Settings.BrowserReturnUrl
+	}
 	offer := copied.Settings.Clouds[CloudGcp]
 	settings := copied.Settings.Gcp
 	if offer == nil || settings == nil {
@@ -799,36 +829,6 @@ func NewCloudGcpAdapter(args *CloudGcpAdapterArgs) (*CloudGcpAdapter, error) {
 		kept:        map[Id]*cloudGcpKept{},
 		openSignIns: map[Id]*cloudGcpOpenSignIn{},
 	}, nil
-}
-
-// The GCP adapter on this Sidecar: its keys and credentials in the core keychain namespace, as the wizard's
-// (NewCloudWizardOn), hardware the host's signer where it has one, the Sidecar's cloud and OAuth settings, and the
-// desktop's loopback for the sign-in.
-func (self *Sidecar) NewCloudGcpAdapterOn(hardware CloudSigningKeyStore) (CloudAdapter, error) {
-	secrets := self.currentCoreSecrets()
-	if secrets == nil {
-		return nil, ErrSidecarNoIdentity
-	}
-	settings := self.settings.Cloud
-	keyring, err := NewCloudKeyring(&CloudKeyringArgs{Secrets: secrets, Hardware: hardware, Now: self.clock.Now, Settings: settings})
-	if err != nil {
-		return nil, err
-	}
-	sidecarId := func() (Id, error) {
-		identity := self.currentIdentity()
-		if identity == nil {
-			return Id{}, ErrSidecarNoIdentity
-		}
-		return identity.SidecarId, nil
-	}
-	adapter, err := NewCloudGcpAdapter(&CloudGcpAdapterArgs{
-		Keyring: keyring, Credentials: NewCloudCredentialStore(secrets), SidecarId: sidecarId, Clock: self.clock,
-		Oauth: self.settings.Oauth, Settings: settings,
-	})
-	if err != nil {
-		return nil, err
-	}
-	return adapter, nil
 }
 
 // The wizard's refusal for a GCP failure (cloud_codes.go): the device's access removed, a sign-in missing, lapsed or
@@ -926,35 +926,44 @@ func (self *CloudGcpAdapter) setupFor(stackId Id, newStack bool) (*cloudGcpSetup
 
 // Keeps setup for stackId, erasing the token of the one it replaces.
 func (self *CloudGcpAdapter) keepSetup(stackId Id, setup *cloudGcpSetup) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	if replaced := self.setups[stackId]; replaced != nil && replaced.token != setup.token {
-		replaced.token.erase()
+	replaced := func() *cloudGcpSetup {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		replaced := self.setups[stackId]
+		self.setups[stackId] = setup
+		return replaced
+	}()
+	if replaced != nil && replaced.token != setup.token {
+		self.endToken(replaced.token)
 	}
-	self.setups[stackId] = setup
 }
 
 // Erases setup's token and takes it from stackId's place where it is still there.
 func (self *CloudGcpAdapter) endSetup(stackId Id, setup *cloudGcpSetup) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	if self.setups[stackId] == setup {
-		delete(self.setups, stackId)
-	}
-	setup.token.erase()
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.setups[stackId] == setup {
+			delete(self.setups, stackId)
+		}
+	}()
+	self.endToken(setup.token)
 }
 
-// A copy of setup's token, refused once it lapsed or was erased.
-func (self *CloudGcpAdapter) setupToken(setup *cloudGcpSetup) ([]byte, error) {
-	token, err := setup.token.use(self.api.clock.Now())
-	if err != nil {
-		return nil, cloudGcpEngineError(err)
-	}
-	return token, nil
+// See useToken.
+func (self *CloudGcpAdapter) setupToken(setup *cloudGcpSetup) ([]byte, func(), error) {
+	token, done, err := self.useToken(setup.token)
+	return token, done, cloudGcpEngineError(err)
+}
+
+// See cloudStackNames.
+func (self *CloudGcpAdapter) checkStack(resources *CloudStackResources) error {
+	_, err := cloudGcpStackOf(resources)
+	return err
 }
 
 // The stack resources name, refused unless each name is the one its id derives and its zone lies in its region.
-func (self *CloudGcpAdapter) stackOf(resources *CloudStackResources) (*cloudGcpStack, error) {
+func cloudGcpStackOf(resources *CloudStackResources) (*cloudGcpStack, error) {
 	if resources == nil || resources.Cloud != CloudGcp || resources.StackId == (Id{}) {
 		return nil, cloudRefusal(CloudCodeInvalid, "not a Google Cloud stack")
 	}
@@ -1064,7 +1073,7 @@ func (self *CloudGcpAdapter) withKeptStack(ctx context.Context, stack *cloudGcpS
 
 // Runs act on the stack resources name under its kept credential.
 func (self *CloudGcpAdapter) withKept(ctx context.Context, resources *CloudStackResources, act func(stack *cloudGcpStack, token []byte) error) error {
-	stack, err := self.stackOf(resources)
+	stack, err := cloudGcpStackOf(resources)
 	if err != nil {
 		return err
 	}
@@ -1073,9 +1082,36 @@ func (self *CloudGcpAdapter) withKept(ctx context.Context, resources *CloudStack
 	})
 }
 
-// Makes the stack under the setup sign-in kept for args.StackId, else the new stack's (QD-1857), in the project the
-// person picked and the region's first zone; CLOUD_SIGN_IN without a live one. Once made, the device's credential for
-// the stack is kept, and a new stack's setup is spent and erased: the kept credential acts on the stack from here.
+// The project the person picked and the region's first zone, from the setup sign-in kept for args.StackId, else from the
+// new stack's (QD-1857), else from this device's credential for the stack.
+func (self *CloudGcpAdapter) PlanStack(ctx context.Context, args *CloudCreateArgs) (*CloudStackResources, error) {
+	if args == nil || args.StackId == (Id{}) || args.Plan == nil || args.Plan.Cloud != CloudGcp {
+		return nil, cloudRefusal(CloudCodeInvalid, "no Google Cloud stack to plan")
+	}
+	if setup, _ := self.setupFor(args.StackId, true); setup != nil {
+		zones := self.settings.RegionZones[args.Plan.Region]
+		if len(zones) == 0 {
+			return nil, cloudGcpEngineError(errCloudGcpNotOffered)
+		}
+		return self.resourcesOf(newCloudGcpStack(args.StackId, setup.project, setup.projectNumber, args.Plan.Region, zones[0])), nil
+	}
+	credential, err := self.args.Credentials.Get(args.StackId)
+	if err != nil {
+		return nil, err
+	}
+	if credential == nil || credential.Cloud != CloudGcp || len(credential.Identifiers) == 0 {
+		return nil, cloudRefusal(CloudCodeSignIn, "sign in to Google Cloud on this device and pick the project first")
+	}
+	stack, err := cloudGcpStackFromNames(args.StackId, credential.Account, credential.Region, credential.Identifiers)
+	if err != nil {
+		return nil, cloudRefusal(CloudCodeInvalid, "the kept credential's names are not the ones the stack's id derives")
+	}
+	return self.resourcesOf(stack), nil
+}
+
+// Makes the stack under the setup sign-in kept for args.StackId, else the new stack's (QD-1857), where PlanStack put it
+// and in no other project; CLOUD_SIGN_IN without a live one. Once made, the device's credential for the stack is kept,
+// and a new stack's setup is spent and erased: the kept credential acts on the stack from here.
 func (self *CloudGcpAdapter) CreateStack(ctx context.Context, args *CloudCreateArgs) (*CloudStackResources, error) {
 	if args == nil || args.StackId == (Id{}) || args.Plan == nil || args.Plan.Cloud != CloudGcp || args.Identity == nil {
 		return nil, cloudRefusal(CloudCodeInvalid, "no Google Cloud stack to create")
@@ -1084,16 +1120,29 @@ func (self *CloudGcpAdapter) CreateStack(ctx context.Context, args *CloudCreateA
 	if setup == nil {
 		return nil, cloudRefusal(CloudCodeSignIn, "sign in to Google Cloud on this device and pick the project first")
 	}
-	zones := self.settings.RegionZones[args.Plan.Region]
-	if len(zones) == 0 {
-		return nil, cloudGcpEngineError(errCloudGcpNotOffered)
+	planned := args.Planned
+	if planned == nil {
+		var err error
+		if planned, err = self.PlanStack(ctx, args); err != nil {
+			return nil, err
+		}
 	}
-	token, err := self.setupToken(setup)
+	stack, err := cloudGcpStackOf(planned)
 	if err != nil {
 		return nil, err
 	}
-	defer clear(token)
-	stack := newCloudGcpStack(args.StackId, setup.project, setup.projectNumber, args.Plan.Region, zones[0])
+	if stack.StackId != args.StackId || stack.Region != args.Plan.Region {
+		return nil, cloudRefusal(CloudCodeInvalid, "another stack's place")
+	}
+	if stack.Project != setup.project {
+		// a sign-in to another project came meanwhile
+		return nil, cloudOtherAccount()
+	}
+	token, done, err := self.setupToken(setup)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
 	create := &cloudGcpCreateArgs{
 		Stack: stack, Kind: args.Plan.Kind, MachineType: args.Plan.MachineType, DataDiskGiB: args.Plan.DataDiskGiB,
 		Invite: args.Invite,
@@ -1115,12 +1164,17 @@ func (self *CloudGcpAdapter) CreateStack(ctx context.Context, args *CloudCreateA
 	if !own {
 		self.endSetup(Id{}, setup)
 	}
-	return self.resourcesOf(stack), nil
+	resources := self.resourcesOf(stack)
+	if create.madeDiskId != "" && cloudGcpKindIsEnclave(create.Kind) {
+		resources.Names[CloudNameMadeDisk] = create.madeDiskId
+	}
+	return resources, nil
 }
 
 // The stack labelled with stackId, nil where its project holds none: read under the device's kept credential where it
 // keeps one naming the stack, else by label under the setup sign-in kept for it or a new stack's. CLOUD_SIGN_IN where
-// neither can look, since nothing found is not nothing there.
+// neither can look, since nothing found is not nothing there. A VM found under a sign-in is one whose making was cut off
+// before this device kept its credential: it is finished here.
 func (self *CloudGcpAdapter) FindStack(ctx context.Context, stackId Id) (*CloudStackResources, error) {
 	credential, err := self.args.Credentials.Get(stackId)
 	if err != nil {
@@ -1142,15 +1196,15 @@ func (self *CloudGcpAdapter) FindStack(ctx context.Context, stackId Id) (*CloudS
 		}
 		return self.resourcesOf(stack), nil
 	}
-	setup, _ := self.setupFor(stackId, true)
+	setup, own := self.setupFor(stackId, true)
 	if setup == nil {
 		return nil, cloudRefusal(CloudCodeSignIn, "sign in to Google Cloud on this device to find the stack")
 	}
-	token, err := self.setupToken(setup)
+	token, done, err := self.setupToken(setup)
 	if err != nil {
 		return nil, err
 	}
-	defer clear(token)
+	defer done()
 	instance, err := self.api.findInstance(ctx, token, setup.project, stackId)
 	if err != nil || instance == nil {
 		return nil, cloudGcpEngineError(err)
@@ -1158,6 +1212,16 @@ func (self *CloudGcpAdapter) FindStack(ctx context.Context, stackId Id) (*CloudS
 	stack, err := self.stackOfInstance(stackId, setup, instance)
 	if err != nil {
 		return nil, err
+	}
+	// the VM comes after all but these two
+	if err := self.api.bindCompute(ctx, token, stack); err != nil {
+		return nil, cloudGcpEngineError(err)
+	}
+	if err := self.args.Credentials.Put(self.credentialOf(stack)); err != nil {
+		return nil, err
+	}
+	if !own {
+		self.endSetup(Id{}, setup)
 	}
 	return self.resourcesOf(stack), nil
 }
@@ -1169,11 +1233,11 @@ func (self *CloudGcpAdapter) StackFacts(ctx context.Context, stackId Id, claimed
 	if setup == nil {
 		return nil, cloudRefusal(CloudCodeSignIn, "sign in to Google Cloud on this device to see the server")
 	}
-	token, err := self.setupToken(setup)
+	token, done, err := self.setupToken(setup)
 	if err != nil {
 		return nil, err
 	}
-	defer clear(token)
+	defer done()
 	instance, err := self.api.findInstance(ctx, token, setup.project, stackId)
 	isLabelled := instance != nil
 	if err == nil && instance == nil {
@@ -1287,42 +1351,102 @@ func (self *CloudGcpAdapter) RemoveIdentity(ctx context.Context, resources *Clou
 }
 
 // Deletes the stack's VM alone under the kept credential, its data disk and the stack's identities kept: what an
-// enclave whose evidence was refused loses (D-ENC-19).
+// enclave whose evidence was refused loses first (D-ENC-19). Run again after an answer that was lost, Google refuses the
+// credential the VM that is gone, which its disk, still read, tells from an access taken away.
 func (self *CloudGcpAdapter) DeleteVm(ctx context.Context, resources *CloudStackResources) error {
 	return self.withKept(ctx, resources, func(stack *cloudGcpStack, token []byte) error {
-		return self.api.deleteInstance(ctx, token, stack)
+		err := self.api.deleteInstance(ctx, token, stack)
+		if errors.Is(err, errCloudGcpDenied) {
+			if instance, readErr := self.api.instance(ctx, token, stack); readErr == nil && instance == nil {
+				return nil
+			}
+		}
+		return err
+	})
+}
+
+// What Google says of the stack's data disk under the kept credential.
+func (self *CloudGcpAdapter) DataDisk(ctx context.Context, resources *CloudStackResources) (*CloudDataDisk, error) {
+	var disk *CloudDataDisk
+	err := self.withKept(ctx, resources, func(stack *cloudGcpStack, token []byte) error {
+		read, err := self.api.disk(ctx, token, stack)
+		if err == nil && read != nil {
+			disk = read.facts(stack)
+		}
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return disk, nil
+}
+
+// Deletes the stack's data disk under the kept credential, read again first: only the disk of id diskId, attached to
+// nothing.
+func (self *CloudGcpAdapter) DeleteDataDisk(ctx context.Context, resources *CloudStackResources, diskId string) error {
+	return self.withKept(ctx, resources, func(stack *cloudGcpStack, token []byte) error {
+		read, err := self.api.disk(ctx, token, stack)
+		if err != nil {
+			return err
+		}
+		if read == nil || diskId == "" || read.Id != diskId || len(read.Users) != 0 {
+			return cloudRefusal(CloudCodeConflict, "the stack's data disk is another one or in use")
+		}
+		return self.api.deleteDisk(ctx, token, stack)
 	})
 }
 
 // Deletes the stack. Under a setup sign-in kept for it, everything: the VM and its disk, then the project's bindings,
 // the pool with every device's provider in it, the account, the roles, the subnetwork and the network, and the setup is
-// spent. Without one the kept credential deletes the VM and its disk, which its role allows and which the person pays
+// spent. So too under the new stack's setup, which stays, where that is what the stack was being made with and this
+// device never came to keep a credential. Each part goes by its name, and only Google's answer that there is none counts
+// as gone. Without a setup the kept credential deletes the VM and its disk, which its role allows and which the person pays
 // for, and the rest needs the person's Google sign-in: CLOUD_SIGN_IN, so the wizard keeps the stack's record and key,
-// and the delete run again after a sign-in for the stack removes what is left.
+// and the delete run again after a sign-in for the stack removes what is left. Of a refused enclave the VM, and perhaps
+// the disk, went before (CloudNameLeft), and Google refuses the kept credential what is gone: that is no refusal here.
 func (self *CloudGcpAdapter) Delete(ctx context.Context, resources *CloudStackResources) error {
-	stack, err := self.stackOf(resources)
+	stack, err := cloudGcpStackOf(resources)
 	if err != nil {
 		return err
 	}
-	if setup, _ := self.setupFor(stack.StackId, false); setup != nil && setup.project == stack.Project {
-		token, err := self.setupToken(setup)
+	credential, err := self.args.Credentials.Get(stack.StackId)
+	if err != nil {
+		return err
+	}
+	if setup, own := self.setupFor(stack.StackId, credential == nil); setup != nil && setup.project == stack.Project {
+		token, done, err := self.setupToken(setup)
 		if err != nil {
 			return err
 		}
-		defer clear(token)
+		defer done()
+		if credential == nil {
+			// a making cut off before its first act left these off, and Google then refuses the look instead of answering it
+			if err := self.api.enableServices(ctx, token, stack.Project); err != nil {
+				return cloudGcpEngineError(err)
+			}
+		}
 		if err := self.api.deleteCompute(ctx, token, stack); err != nil {
 			return cloudGcpEngineError(err)
 		}
 		if err := self.api.deleteSetup(ctx, token, stack); err != nil {
 			return cloudGcpEngineError(err)
 		}
-		self.endSetup(stack.StackId, setup)
+		if own {
+			self.endSetup(stack.StackId, setup)
+		}
 		self.forgetKept(stack.StackId, nil)
 		return nil
 	}
-	if err := self.withKeptStack(ctx, stack, func(token []byte) error {
+	left := resources.Names[CloudNameLeft]
+	err = self.withKeptStack(ctx, stack, func(token []byte) error {
+		if left != "" {
+			if instance, err := self.api.instance(ctx, token, stack); err == nil && instance == nil {
+				return self.api.deleteDisk(ctx, token, stack)
+			}
+		}
 		return self.api.deleteCompute(ctx, token, stack)
-	}); err != nil {
+	})
+	if err != nil && !(left == CloudLeftNothing && CloudErrorCode(err) == CloudCodeAccessRemoved) {
 		return err
 	}
 	return cloudRefusal(CloudCodeSignIn, "the VM and its disk are deleted; sign in to Google Cloud on this device to remove the stack's network, service account, roles and pool")
@@ -1334,7 +1458,7 @@ func (self *CloudGcpAdapter) BeginSignIn(ctx context.Context, args *CloudSignInB
 	if args == nil || args.Cloud != CloudGcp {
 		return nil, cloudRefusal(CloudCodeInvalid, "not a Google sign-in")
 	}
-	signIn, err := newCloudGcpSignIn(self.api, self.args.Oauth, self.args.RedirectUri)
+	signIn, err := newCloudGcpSignIn(self.api, self.args.Oauth, self.args.RedirectUri, self.args.Browser)
 	if err != nil {
 		return nil, cloudGcpEngineError(err)
 	}
@@ -1386,9 +1510,38 @@ func (self *CloudGcpAdapter) openSignInOf(start *CloudSignInStart) (*cloudGcpOpe
 	return open, Id(key), nil
 }
 
+// See CloudGcpSettings.missingToMake.
+func (self *CloudGcpAdapter) MissingToMake(kind string) string {
+	return self.settings.missingToMake(kind, self.args.Browser)
+}
+
+// The build's sign-in client, a browser's its own, and the kind's image.
+func (self *CloudGcpSettings) missingToMake(kind string, browser bool) string {
+	if !self.signsIn(browser) {
+		return "no Google sign-in client is named"
+	}
+	if _, err := self.kindImage(kind); err != nil {
+		return "no Google Cloud image is named for it"
+	}
+	return ""
+}
+
 // See CloudSignInNamed.
 func (self *CloudGcpAdapter) SignsIn() bool {
-	return self.api.settings.OauthClientId != ""
+	return self.settings.signsIn(self.args.Browser)
+}
+
+// Whether this build names the client that a sign-in needs, a page's or an app's.
+func (self *CloudGcpSettings) signsIn(browser bool) bool {
+	return self.oauthClientId(browser) != ""
+}
+
+// The client of a page's sign-in or an app's, "" where the release names none.
+func (self *CloudGcpSettings) oauthClientId(browser bool) string {
+	if browser {
+		return self.OauthBrowserClientId
+	}
+	return self.OauthClientId
 }
 
 // See CloudSignInLeaver.
@@ -1398,6 +1551,26 @@ func (self *CloudGcpAdapter) LeaveSignIn(start *CloudSignInStart) {
 	}
 	if key, ok := start.AdapterState().(cloudGcpSignInKey); ok {
 		self.endOpenSignIn(Id(key), nil)
+	}
+}
+
+// Forgets what the adapter holds in memory, every sign-in's token erased: its Sidecar is gone.
+func (self *CloudGcpAdapter) forget() {
+	signIns, setups, kept := func() ([]Id, map[Id]*cloudGcpSetup, map[Id]*cloudGcpKept) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		signIns, setups, kept := slices.Collect(maps.Keys(self.openSignIns)), self.setups, self.kept
+		self.setups, self.kept = map[Id]*cloudGcpSetup{}, map[Id]*cloudGcpKept{}
+		return signIns, setups, kept
+	}()
+	for _, setup := range setups {
+		self.endToken(setup.token)
+	}
+	for _, held := range kept {
+		held.credential.drop()
+	}
+	for _, key := range signIns {
+		self.endOpenSignIn(key, nil)
 	}
 }
 
@@ -1422,14 +1595,17 @@ func (self *CloudGcpAdapter) endOpenSignIn(key Id, kept *cloudGcpSetupToken) {
 		open.stop()
 	}
 	if open.token != nil && open.token != kept {
-		open.token.erase()
+		self.endToken(open.token)
+	} else {
+		self.revokeEnded()
 	}
 }
 
 // The open sign-in's setup token, its code exchanged once: from redirectUrl, or, where it is "", from the redirect the
 // device's loopback takes, waited for until lapse or ctx's end. The sign-in is spent and its loopback closed by the
 // exchange, whatever it answers.
-func (self *cloudGcpOpenSignIn) setupToken(ctx context.Context, clock Clock, redirectUrl string, lapse time.Time) (*cloudGcpSetupToken, error) {
+func (self *cloudGcpOpenSignIn) setupToken(ctx context.Context, adapter *CloudGcpAdapter, redirectUrl string, lapse time.Time) (*cloudGcpSetupToken, error) {
+	clock := adapter.api.clock
 	self.exchangeLock.Lock()
 	defer self.exchangeLock.Unlock()
 	if !clock.Now().Before(lapse) {
@@ -1472,7 +1648,7 @@ func (self *cloudGcpOpenSignIn) setupToken(ctx context.Context, clock Clock, red
 		return nil, err
 	}
 	if !clock.Now().Before(lapse) {
-		token.erase()
+		adapter.endToken(token)
 		return nil, fmt.Errorf("%w: the sign-in lapsed", errCloudGcpSignIn)
 	}
 	self.token = token
@@ -1487,15 +1663,15 @@ func (self *CloudGcpAdapter) SignInProjects(ctx context.Context, start *CloudSig
 	if err != nil {
 		return nil, err
 	}
-	setupToken, err := open.setupToken(ctx, self.api.clock, redirectUrl, time.UnixMilli(start.ExpiresMs))
+	setupToken, err := open.setupToken(ctx, self, redirectUrl, time.UnixMilli(start.ExpiresMs))
 	if err != nil {
 		return nil, cloudGcpEngineError(err)
 	}
-	token, err := setupToken.use(self.api.clock.Now())
+	token, done, err := self.useToken(setupToken)
 	if err != nil {
 		return nil, cloudGcpEngineError(err)
 	}
-	defer clear(token)
+	defer done()
 	projects, err := self.api.projects(ctx, token)
 	if err != nil {
 		return nil, cloudGcpEngineError(err)
@@ -1541,28 +1717,32 @@ func (self *CloudGcpAdapter) EndSignIn(ctx context.Context, start *CloudSignInSt
 	existingResource := read.Project == ""
 	if scope := start.scope; scope != nil && scope.account != "" {
 		if read.Project != "" && read.Project != scope.account {
-			return nil, cloudRefusal(CloudCodeSignIn, "the project is not this stack's")
+			return nil, cloudOtherAccount()
 		}
 		read.Project = scope.account
 	}
 	claimed := start.scope != nil && start.scope.claimed
+	planned := start.scope != nil && start.scope.planned
 	if claimed && read.Project == "" {
 		read.Project = start.scope.claimedAccount
 	}
 	if !cloudGcpIsProjectId(read.Project) {
 		return nil, cloudRefusal(CloudCodeInvalid, "no Google Cloud project was picked")
 	}
-	setupToken, err := open.setupToken(ctx, self.api.clock, read.RedirectUrl, time.UnixMilli(start.ExpiresMs))
+	setupToken, err := open.setupToken(ctx, self, read.RedirectUrl, time.UnixMilli(start.ExpiresMs))
 	if err != nil {
 		return nil, cloudGcpEngineError(err)
 	}
-	token, err := setupToken.use(self.api.clock.Now())
+	token, done, err := self.useToken(setupToken)
 	if err != nil {
 		return nil, cloudGcpEngineError(err)
 	}
-	defer clear(token)
+	defer done()
 	number, err := self.api.projectNumber(ctx, token, read.Project)
 	if err != nil {
+		if scope := start.scope; scope != nil && scope.account != "" && (errors.Is(err, errCloudGcpNotFound) || errors.Is(err, errCloudGcpDenied)) {
+			return nil, cloudOtherAccount()
+		}
 		if errors.Is(err, errCloudGcpNotFound) {
 			return nil, cloudRefusal(CloudCodeInvalid, "the Google account reaches no such project")
 		}
@@ -1571,8 +1751,9 @@ func (self *CloudGcpAdapter) EndSignIn(ctx context.Context, start *CloudSignInSt
 	setup := &cloudGcpSetup{token: setupToken, project: read.Project, projectNumber: number}
 	stackId := start.StackId()
 	credential := &CloudCredential{Cloud: CloudGcp, Account: read.Project}
-	if claimed {
-		// the sign-in alone tells and deletes: no identity of this device goes into a stack nobody has checked
+	if claimed || planned {
+		// the sign-in alone tells, deletes, and finishes what this device began: no identity of this device goes into a stack
+		// nobody has checked
 		credential.StackId = stackId
 	} else if stackId != (Id{}) {
 		if credential, err = self.joinStack(ctx, stackId, setup, token, start, existingResource); err != nil {

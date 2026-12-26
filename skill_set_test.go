@@ -88,9 +88,10 @@ func TestSkillSetFollowsItsSwitches(t *testing.T) {
 	switchedOff := append(slices.Clone(beforeSupport), SkillEnclavesName)
 	expect(t, nil, switchedOff...)
 	settings := DefaultSidecarSettings()
+	expect(t, settings, append(slices.Clone(beforeSupport), SupportSkillName, SkillEnclavesName)...)
+	settings.Support.ServiceEnabled = false
 	expect(t, settings, switchedOff...)
 	settings.Support.ServiceEnabled = true
-	expect(t, settings, append(slices.Clone(beforeSupport), SupportSkillName, SkillEnclavesName)...)
 	settings.Skill.Installed = []string{SupportSkillName, SkillGitName, "sidecar-future", SkillName}
 	for _, tier := range []string{"free", "pro", "team"} {
 		settings.Skill.NetworkTiers = []string{tier}
@@ -126,7 +127,7 @@ func TestSkillSetLegacySettings(t *testing.T) {
 	if err := settings.validate(); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := testSkillNames(SkillSet(settings)), testSkillNames(SkillSet(nil)); !slices.Equal(got, want) {
+	if got, want := testSkillNames(SkillSet(settings)), testSkillNames(SkillSet(DefaultSidecarSettings())); !slices.Equal(got, want) {
 		t.Fatalf("skills %v for settings predating the skill set, want the release's %v", got, want)
 	}
 	settings.Skill.Tiers = map[string][]string{}

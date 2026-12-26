@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // The kept credential on Google Cloud (DESIGN-COMPUTE.md §11.3, D-ENC-21; FS-144; STORAGE-814 T66): X.509 workload
 // identity federation. The device presents its leaf, issued by its own stack CA (cloud_ca.go), over mTLS to the STS's
