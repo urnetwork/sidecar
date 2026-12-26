@@ -58,6 +58,9 @@ func (self *testUrComputeStand) methods() []*sidecar.DaemonMethod {
 				if 1 < len(replies) {
 					self.replies[name] = replies[1:]
 				}
+				if err, refused := reply.(error); refused {
+					return nil, err
+				}
 				return reply, nil
 			},
 		})
@@ -268,6 +271,19 @@ func TestUrComputeStatusBeginsWithTheIncludedStorage(t *testing.T) {
 		}
 		if printed := output.stdout.String()[before:]; !strings.HasPrefix(printed, r.want) {
 			t.Errorf("want %q first, printed:\n%s", r.want, printed)
+		}
+	}
+}
+
+// Where the network has no Sidecar, and api lets none in outside the preview (TestConnectSaysThatANetworkIsNotInThePreviewYet),
+// status prints nothing of a balance or a storage.
+func TestUrComputeStatusSaysNothingWithoutASidecar(t *testing.T) {
+	stand := newTestUrComputeStand()
+	stand.replies[sidecar.DaemonMethodComputeBalance] = []any{sidecar.ErrSidecarNoIdentity}
+	cli, output := testUrComputeCli(t, stand)
+	for _, args := range [][]string{{"ur", "compute", "status"}, {"ur", "compute", "status", "--json"}} {
+		if code := cli.main(context.Background(), args); code == urExitOk || output.stdout.String() != "" {
+			t.Errorf("%v ended with %d and printed %q", args, code, output.stdout.String())
 		}
 	}
 }
