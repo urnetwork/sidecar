@@ -14,6 +14,16 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
+// The broker answered that it holds no such incarnation: the start that saved it never reached it.
+var errEnclaveUnplaced = errors.New("the broker holds no such incarnation")
+
+// Shows a start that this member saved and the broker never took as failed, once it is too old to be under way still.
+func (self *EnclaveSummary) giveUp(nowMs int64, settings *EnclaveSettings) {
+	if self.unplacedMs != 0 && self.unplacedMs+settings.AttestingTimeout.Milliseconds() <= nowMs {
+		self.State = "failed"
+	}
+}
+
 // Whether state's incarnation never held an admission.
 func enclaveUnadmitted(state *EnclaveProvisionState) bool {
 	return state != nil && state.Step < EnclaveStepAdmitted && state.SidecarId == nil

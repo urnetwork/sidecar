@@ -236,7 +236,7 @@ func urEnclaveLaunchTerms(spec sidecar.EnclaveLaunchSpec, review *sidecar.Enclav
 		return sidecar.ErrEnclaveLaunchChanged
 	}
 	if spec.StartId != (sidecar.Id{}) {
-		if review.EnclaveId != spec.StartId || review.Incarnation < 2 {
+		if review.EnclaveId != spec.StartId || review.Incarnation == 0 {
 			return sidecar.ErrEnclaveLaunchChanged
 		}
 	} else if review.Shape != spec.Shape || review.Store != spec.Store || review.Incarnation != 1 ||
