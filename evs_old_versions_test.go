@@ -192,6 +192,15 @@ func TestOldVersionsDeleteFacts(t *testing.T) {
 		if got := testOldVersionsLines(now); nowErr != nil || !slices.Equal(got, append(slices.Clone(want), "runs_at: at_once")) {
 			t.Errorf("%s now: %q, %v", name, got, nowErr)
 		}
+		// what only this device has and that goes too is said before the time
+		preview.UnsentCount = 2
+		alone, err := oldVersionsDeleteFacts(preview, place, 0, 0)
+		if got := testOldVersionsLines(alone); err != nil || !slices.Equal(got, append(slices.Clone(want), "unsent: count 2", "runs_at: at_once")) {
+			t.Errorf("%s with changes that never got into the storage: %q, %v", name, got, err)
+		}
+		if check := oldVersionsCheckOf(preview); check.UnsentCount != 2 {
+			t.Errorf("%s: the check has %d of them", name, check.UnsentCount)
+		}
 	}
 }
 

@@ -79,6 +79,8 @@ const (
 	HarnessSaveFactOldVersions = "old_versions"
 	HarnessSaveFactMoreFiles   = "more_files"
 	HarnessSaveFactStopUntil   = "stop_until"
+	// What this device alone has of the files, and never stored, that goes too.
+	HarnessSaveFactUnsent = "unsent"
 	// How many characters of the value before it aren't there.
 	HarnessSaveFactCut = "characters_cut"
 )

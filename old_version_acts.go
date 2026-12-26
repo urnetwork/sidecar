@@ -139,6 +139,8 @@ type OldVersionsCheck struct {
 	PackedByteCount uint64 `json:"packed_byte_count,omitempty"`
 	// Content that a version that is kept has too.
 	SharedByteCount uint64 `json:"shared_byte_count,omitempty"`
+	// Changes that this device made to the deleted files among them and never stored: they go too, and nobody else has them.
+	UnsentCount int `json:"unsent_count,omitempty"`
 	// The signed times of the oldest and the newest version it takes, 0 for not known.
 	OldestMs int64 `json:"oldest_ms,omitempty"`
 	NewestMs int64 `json:"newest_ms,omitempty"`
@@ -468,7 +470,7 @@ func oldVersionsCheckOf(preview *EvsDropPreview) *OldVersionsCheck {
 	check := &OldVersionsCheck{
 		CheckId: hex.EncodeToString(preview.PreviewId), Confirm: EvsDropConfirmText(preview), VersionCount: preview.VersionCount,
 		FreedByteCount: preview.FreedBytes, YoungByteCount: preview.YoungBytes, SmallByteCount: preview.InlineBytes,
-		PackedByteCount: preview.PackedBytes, SharedByteCount: preview.SharedBytes, Stays: []string{},
+		PackedByteCount: preview.PackedBytes, SharedByteCount: preview.SharedBytes, UnsentCount: preview.UnsentCount, Stays: []string{},
 	}
 	for _, lineage := range preview.Lineages {
 		file := &OldVersionsCheckedFile{

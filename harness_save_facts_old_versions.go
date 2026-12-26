@@ -4,8 +4,8 @@
 // from the core's own check and from the deletions that evs shows. A page that showed something else than it sends is found
 // out there.
 //
-//	delete   the file or folder of the check, the place it is in, how many versions, and when it runs and until when it
-//	         can be stopped, or that it runs at once
+//	delete   the file or folder of the check, the place it is in, how many versions, what goes with them that only this
+//	         device has, and when it runs and until when it can be stopped, or that it runs at once
 //	stop     the first file that the deletion takes and how many more, the place, and when it was to run
 
 package sidecar
@@ -36,6 +36,9 @@ func oldVersionsDeleteFacts(preview *EvsDropPreview, place *oldVersionsNamedPlac
 		}
 		facts.oldVersionsPlace(place)
 		facts.number(HarnessSaveFactOldVersions, HarnessSaveFactOldVersions, int64(preview.VersionCount))
+		if 0 < preview.UnsentCount {
+			facts.number(HarnessSaveFactUnsent, HarnessSaveFactUnsent, int64(preview.UnsentCount))
+		}
 		if runsAtMs == 0 {
 			facts.word(ApprovalLineRunsAt, ApprovalLineRunsAt, HarnessSaveWordAtOnce, "at once, and it can't be stopped")
 			return
