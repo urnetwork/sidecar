@@ -113,9 +113,11 @@ type testSocketBackend struct {
 	settingsValue *SidecarSocketSettings
 	ring          *SocketKeyRing
 	labelValue    string
-	sidecar       *Id
-	store         SidecarStore
-	offlineValue  atomic.Bool
+	// the sockets hold no label until something reads it, as a new device's do
+	labelUnread  atomic.Bool
+	sidecar      *Id
+	store        SidecarStore
+	offlineValue atomic.Bool
 
 	stateLock sync.Mutex
 	pages     map[string]*SocketListResult
@@ -267,6 +269,9 @@ func (self *testSocketBackend) keyRing() *SocketKeyRing {
 }
 
 func (self *testSocketBackend) label() string {
+	if self.labelUnread.Load() {
+		return ""
+	}
 	return self.labelValue
 }
 
@@ -280,6 +285,7 @@ func (self *testSocketBackend) readLabel(ctx context.Context) (string, error) {
 	if self.labelValue == "" {
 		return "", &SocketCodeError{Err: ErrSocketUnavailable}
 	}
+	self.labelUnread.Store(false)
 	return self.labelValue, nil
 }
 
