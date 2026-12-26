@@ -164,6 +164,12 @@ func TestUrMailTlsAllowsNothingWithoutAPersonAndAnEnd(t *testing.T) {
 	if asked := client.calls(); len(asked) != 0 {
 		t.Errorf("the core was asked %q", asked)
 	}
+	// a used approval is said with the core's own text, which an app goes by
+	client.err = sidecar.ErrSmtpTlsAllowanceNotKept
+	if err := cli.callDaemon(t.Context(), urMethodMailTlsAllow, &urMailTlsParams{Domain: "outside.example", UntilMillis: 4073587200000}, true, nil); err == nil ||
+		!strings.Contains(err.Error(), sidecar.ErrSmtpTlsAllowanceNotKept.Error()) || !strings.Contains(err.Error(), "name another --until") {
+		t.Errorf("a used approval: %v", err)
+	}
 }
 
 // A caller with no pid, one under a hosted network's Harness run, and one that no person confirmed reach no method,

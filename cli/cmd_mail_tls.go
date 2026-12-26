@@ -55,7 +55,8 @@ var (
 	errUrMailTlsPersonOnly = errors.New("only a person allows a domain whose mail server can't be authenticated, never a program under a harness")
 	errUrMailTlsUntil      = errors.New("--until takes a date to come, as 2027-02-01, or an RFC 3339 time")
 	errUrMailTlsDomain     = errors.New("not a domain that mail goes to")
-	errUrMailTlsUsed       = errors.New("the approval for this domain and this time was used already, and the choice was ended since: name another --until")
+	// with the core's own text, which an app reads
+	errUrMailTlsUsed = fmt.Errorf("%w: the approval for this domain and this time was used already, and the choice was ended since: name another --until", sidecar.ErrSmtpTlsAllowanceNotKept)
 )
 
 // mail.tls.allow's params, mail.tls.end's, which names no time, and mail.tls.allowed's, which names the network alone.
