@@ -65,19 +65,42 @@ func init() {
 	recoveryImportedStore = (*Sidecar).recoverImported
 }
 
-// Whether an export's repos move into the store this device uses: the network's, at any device, as storage.state keeps
-// it until this run's first read of it.
+// Whether an export's repos move into the store this device uses (storageImportsInto).
 func (self *Sidecar) storageImportsIntoUse() bool {
+	_, into := self.storageImportsInto()
+	return into
+}
+
+// The store this device uses, and whether an export's repos move into it: the network's, at any device, as storage.state
+// keeps it until this run's first read of it.
+func (self *Sidecar) storageImportsInto() (StorageStoreRef, bool) {
 	component, identity := self.storageComponent(), self.currentIdentity()
 	if component == nil || !component.holdsStores() || identity == nil {
-		return false
+		return StorageStoreRef{}, false
 	}
 	record, err := self.storageStateRecord()
 	if err != nil {
-		return false
+		return StorageStoreRef{}, false
 	}
 	inUse := self.storageKeptInUse(record)
-	return inUse.Mode == StorageModeNetwork && inUse.HolderId != nil
+	return inUse, inUse.Mode == StorageModeNetwork && inUse.HolderId != nil
+}
+
+// Where an opened import's repos move: the store in use, under the Genesis of its log here. The same read names it and
+// judges it: right after a restart the config follower can read the store in use for the first time, and stand, between
+// any two steps here, and a ref from before that names no holder, which is the hosted store.
+// ErrStorageRestoreElsewhere where the store in use changed since the import, or its log is not read yet.
+func (self *Sidecar) importDestination() (StorageStoreRef, error) {
+	destination, into := self.storageImportsInto()
+	config, err := self.verifiedConfigState()
+	if err != nil {
+		return StorageStoreRef{}, err
+	}
+	if !into || !storageJoinStateOf(config, destination) {
+		return StorageStoreRef{}, ErrStorageRestoreElsewhere
+	}
+	destination.GenesisSha256 = bytes.Clone(config.genesisChain[:])
+	return destination, nil
 }
 
 // Whether the store of genesisSha256 may come in beside this device's recorded moves, restored naming it once it has.
@@ -249,16 +272,10 @@ func (self *Sidecar) openImported(ctx context.Context, identity *SidecarIdentity
 	if err != nil {
 		return err
 	}
-	destination, _ := self.storageJoinInUse()
-	config, err := self.verifiedConfigState()
+	destination, err := self.importDestination()
 	if err != nil {
 		return err
 	}
-	if !self.storageImportsIntoUse() || !storageJoinStateOf(config, destination) {
-		// the store in use changed since the import, or its log is not read yet
-		return ErrStorageRestoreElsewhere
-	}
-	destination.GenesisSha256 = bytes.Clone(config.genesisChain[:])
 	migration, err := storageMoveProposeOnce(ctx, self.StorageMigrations(), &StorageMigrationProposal{
 		Reason: SidecarMigrationImport, Source: *source, Destinations: []StorageStoreRef{destination}, Repos: repos,
 		SourceExportMillis: restored.ExportTimeMs, Count: true, LeaveEmptyVaults: true,
