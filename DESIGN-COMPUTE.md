@@ -22486,7 +22486,8 @@ full disk  a clone or fetch that finds no room says "the disk is full: nothing w
 packing    our own writer packs a fetch, trying 4 earlier objects for each on every device, in chains of at most 50.
            It uses up to 4 processors, and 1 on a phone and in a container. Its search for deltas holds at most
            64 MiB for all of them together, 16 MiB on a phone. A file past 16 MiB, 4 MiB on a phone, is stored
-           whole. A page has the phone's values, for when it has a store
+           whole. A page has the phone's values. It has a store for a repository of an outside host alone, one in
+           each worktree's own .git, in memory (§57.7), and spools 8 MiB there
 repacking  the store's upkeep packs loose objects at 2,000 or at 64 MiB, whichever is first, and joins packs past 50
            by git's geometric rule. Packs of 4 MiB or more, 1 MiB on a phone, which a large clone leaves, it joins
            by that rule however few they are. Where the device has git, its pack-objects packs a list we give it.
@@ -24050,7 +24051,8 @@ A key added to an account opens every repository of that person. An agent that w
 - **Kept** as a person's provider key is (§56.4): one owner-bound `secret` repo for each, sealed to each of their own devices. It is never shown again and can't be exported.
 - **Opened for one handshake** in the process that holds it, and in the secret matcher (§37) while it is.
 - **A device that is removed** had the key, and only the host can end that. The key stays in use on the others, and the page says "{device} had this key. Make a new one and remove the old one at {host}." until a new one stands in its place. What the removed device wrote, a repository on the list, a host's confirmed key or the name, doesn't count any more.
-- **Cloud computers and ur.io** hold no copy in the first version, so an outside repository opens only on the person's own phones and computers (57.9). ur.io shows the hosts, the repositories, the name and each key's public half. It offers no Add, and says "Add keys in the app on a phone or computer." So a person who uses ur.io alone can't use an outside host yet, which is a limit of the first version.
+- **A browser** that is one of the person's own devices holds a copy too, in the key origin's Worker and for git hosts alone (owner decision 1449; DESIGN.md 18.8; written 2026-12-26, in no release). A key is made or brought in there in the key origin's own sheet, so no script of ur.io's page ever has one. Clearing the browser's data loses that copy; another device seals a new one once the browser is let in again, and where there is no other device the key is gone. A page that isn't the person's device holds none: it shows the hosts, the repositories, the name and each key's public half.
+- **Cloud computers** hold no copy in the first version (57.9).
 
 ### 57.5 Hosts, ports and the way out
 
@@ -24074,6 +24076,8 @@ A key added to an account opens every repository of that person. An agent that w
 ### 57.7 Size
 
 A clone takes one branch with its history, without the old versions of files, which are read when a command needs them. The transfer is counted as it arrives and ends at the limit, and what came is removed. There is no shallow clone.
+
+**In a browser** there is no directory for a store that worktrees share. Each worktree of an outside repository keeps its own inside its `.git`, in the memory of its agent's workspace and under that one cap (64 MiB), where no file tool of the agent reaches. No other session reads it, it is neither packed again nor pruned, and it goes with the workspace. A host with nothing but port 22 can't be reached from a browser, which has no connection of its own: the page says so at the repository.
 
 **What stays on the device.** A repository's history is kept once for all its worktrees on a device, apart from every other repository's. It goes with the last worktree: as the app starts and every few minutes while it's connected, a store that no worktree stands on is emptied, without the 30 days that the network's own repositories stay (Q-JJ-10). What is left is an empty folder under a hash of the name. An agent's worktree goes when its session is closed.
 
@@ -24136,8 +24140,9 @@ An SSH client asks for a signature over the session, the user and the key. It na
 
 1. The address, the list, `gitHostOpen`, the key's record, the way out, the push and its approval, and port 22. In the core (2026-12-24).
 2. The repositories a person names at a session's start or a program's schedule. In the core (2026-12-24).
-3. The daemon's methods, `git_hosts.*`, are in. The sdk's controller, the screens and a command of `ur`, for the name, keys, hosts and repositories, are not.
-4. Cloud computers and ur.io. Not built.
+3. The daemon's methods, `git_hosts.*`, the sdk's controller and the screens of the apps for the name, keys, hosts and repositories (2026-12-25).
+4. ur.io: a browser's copy of the key, the sheet that makes one or takes one, and agents of the page that clone and push. Written (2026-12-26).
+5. Cloud computers. Not built.
 
 ## 58. Go apps: built and run on every app
 

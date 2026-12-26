@@ -1689,8 +1689,17 @@ a save in a sheet   what a sheet saves is confirmed apart: the core's own lines 
                     press on them opens the prompt. Leaving them saves nothing, and the sheet goes on with what it had.
                     A key with its models and its limit takes the passkey once, as does a change that lets agents do
                     more with one; a lower limit or fewer models take none
+an SSH key          the person's key for git hosts (DESIGN-COMPUTE.md §57) is made in the sheet, which stands first, or
+                    picked as a file or pasted there with its passphrase, under the rule of a typed secret. A file of
+                    more than 64 KiB is not read at all. The key's kind and strength are checked before it is sealed; a
+                    key without a passphrase is taken, with one sentence of advice. After a wrong passphrase the picked
+                    key stays for another try; the passphrase is never kept. The host that the sheet names is a hint of
+                    the page's, and the sheet says so. Where no other device of the person's has the key, the sheet says
+                    before it saves that clearing this browser's data loses it
 left alone          it goes after two minutes, and what it shows as soon as its tab is hidden
 ```
+
+*Known limit: what script in ur.io's page can still do.* It can draw a sheet of its own that looks like the key origin's and ask for a password, a provider's key or an SSH key; what a person types or picks there it has, and no frame can prevent that. So "Make a key" stands first and larger than bringing one's own, and nothing of ours on ur.io asks for a secret without the person's press. It can also ask for sheets again and again, close them, name a wrong host or a wrong login, and keep a sheet from showing. It can't read a real sheet, press in it, take what is typed there or its passkey's proof, make it save something other than its lines say, or get back a key, a password or a code that was saved: no reply to the page has a field for one, and the page's program checks that when it is built (`frame_only`, sdk's js/gen_views.go).
 
 Known limits. No frame can stop a page of ur.io's that somebody else has changed from drawing a sheet of its own that looks like this one: it can ask the person to type or paste a secret there, a password they just copied included, open a real sheet for another login than the one pressed (the sheet names the site and the name itself), or open none. So a sheet makes a key before it asks for one, and the page never asks for a secret itself. What such a page still can't get: what a sheet shows or takes, the unlock or an approval without the person's passkey beside the key origin's own words, or a press on a sheet it covers. A fault of the browser that lets a page read its whole process is §2.10's row on the renderer, not this one's.
 
