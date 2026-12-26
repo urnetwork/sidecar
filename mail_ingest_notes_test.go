@@ -1,7 +1,7 @@
 //go:build !sidecar_http && !js && !ios_extension
 
 // What the mail component's own ingest notes of a message from the internet, with the arguments it makes for itself: its
-// line in the record.
+// line in the record, and a burner's Used at in the owner's vault.
 
 package sidecar
 
@@ -96,5 +96,43 @@ func TestReceivedInternetMailLeavesItsLineInTheRecord(t *testing.T) {
 		if !proto.Equal(receipts[0], want) {
 			t.Errorf("the receipt\n%v\nwant\n%v", receipts[0], want)
 		}
+	}
+}
+
+// Mail for a burner shows in its vault entry which site used the address and when, once the component that a host attaches
+// took the mail in.
+func TestReceivedMailIsNotedAtItsBurnersVaultEntry(t *testing.T) {
+	world := newMailBurnerTestWorld(t)
+	world.client.clock = clockOrReal(nil)
+	world.client.setNetworkRow(testMailIngestNetwork())
+	const burner = "shop@otter-4821.acme.root.example"
+	entry, err := world.client.PutVaultEntry(t.Context(), &protocol.VaultEntry{Title: "shop.example", Address: burner})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entryId, err := IdFromBytes(entry.GetEntryId())
+	if err != nil {
+		t.Fatal(err)
+	}
+	receiverId := world.ingest.receiverId
+	message := testMailIngestMessage("Welcome", "body")
+	trailer := testMailIngestTrailer(receiverId, message)
+	trailer.Recipients = []string{burner}
+	world.ingest.repo.deposit(receiverId, receiverId, testMailIngestPlaintext(t, message, trailer))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	if err := world.client.Attach(&SidecarEnv{Ctx: ctx, Identity: &SidecarIdentity{NetworkId: world.client.networkId}}); err != nil {
+		t.Fatal(err)
+	}
+	var uses []*protocol.VaultUsedAt
+	awaitTestMailNote(t, "use of the burner", func() bool {
+		if uses, err = world.client.UsedAt(t.Context(), entryId); err != nil {
+			t.Fatal(err)
+		}
+		return 0 < len(uses)
+	})
+	if len(uses) != 1 || uses[0].GetRegistrableDomain() != "sender.example" || uses[0].GetLast() != testMailIngestReceiveMillis {
+		t.Errorf("used at %v", uses)
 	}
 }

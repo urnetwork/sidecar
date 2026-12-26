@@ -856,6 +856,8 @@ func (self *MailClient) passIngest(run *mailComponentRun, binding *MailBinding) 
 	}
 	args := self.ingestArgs(run, binding, mailboxId)
 	args.ResumeDeletions = self.resumeVaultDeletions
+	// Used at (§15.8) is the member's own entries', so a group's inbox notes none
+	args.UsedAt = self.noteVaultUsedAt
 	ingestor, err := parts.ingestor(mailboxId, args)
 	if err != nil {
 		self.log.Warningf("[mail]no ingestor for the mailbox: %v", err)
