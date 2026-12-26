@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -455,6 +456,59 @@ func TestAPreApprovedKeysAdmissionLandsOnceApiAnswers(t *testing.T) {
 	}
 	if pendings, err := world.sidecar.pendingStatements(); err != nil || len(pendings) != 0 {
 		t.Errorf("%d pending: %v", len(pendings), err)
+	}
+}
+
+// Marks an enrollment's context, and so each request the enrollment itself makes.
+type testEnrollmentRequestKey struct{}
+
+// A transport that never answers a post of an admission by the enrollment, and says whether one could wait past limit. The
+// generation's own posts go through.
+type testUnansweredAdmissionTransport struct {
+	http.RoundTripper
+	limit     time.Duration
+	unbounded atomic.Bool
+}
+
+// Holds an enrollment's post until its context ends. One that would wait longer than limit fails at once, for the test to
+// say so without the wait.
+func (self *testUnansweredAdmissionTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	if request.URL.Path != "/network/config/delta" || request.Context().Value(testEnrollmentRequestKey{}) == nil {
+		return self.RoundTripper.RoundTrip(request)
+	}
+	if deadline, ok := request.Context().Deadline(); !ok || self.limit < time.Until(deadline) {
+		self.unbounded.Store(true)
+		return nil, errors.New("synthetic: the post waits past the enrollment's bound")
+	}
+	<-request.Context().Done()
+	return nil, request.Context().Err()
+}
+
+// An admission's post that nobody answers, on a connection that stays open, ends the enrollment's wait at PostTimeout like
+// a lost one: the device is enrolled, and its generation posts the admission.
+func TestAPreApprovedKeysHangingPostEndsWithItsTimeout(t *testing.T) {
+	world := newTestBundleWorld(t)
+	world.sidecar.settings.Bundle.PostTimeout = 100 * time.Millisecond
+	transport := &testUnansweredAdmissionTransport{RoundTripper: world.api, limit: world.sidecar.settings.Bundle.PostTimeout}
+	world.sidecar.sidecarApi.setTransport(transport)
+	log := world.api.log
+	delegation, bundle := log.preApproved(t, "ci", 1)
+	ctx := context.WithValue(t.Context(), testEnrollmentRequestKey{}, true)
+	if err := world.sidecar.Enroll(ctx, &SidecarEnrollCredential{AuthKey: testBundleKey(t, bundle)}); err != nil {
+		t.Fatal(err)
+	}
+	if transport.unbounded.Load() {
+		t.Error("the enrollment waits past its PostTimeout for one post")
+	}
+	awaitTestBundleRepost(t, world)
+	select {
+	case <-world.sidecar.runningGeneration().admissionDone:
+	case <-time.After(sidecarTestTimeout):
+		t.Fatal("the admission is still posted")
+	}
+	state := log.net.log.State()
+	if state.Delegation(delegation.id).GetAdmissions() != 1 || state.SidecarRow(world.sidecar.currentIdentity().SidecarId) == nil {
+		t.Error("the device is not admitted once")
 	}
 }
 
