@@ -15,7 +15,9 @@
 //
 // --store (owner decision 816; STORAGE-814 T44) designates this host from its island, Community's alone and an
 // Owner's device's: the island becomes the network store in place, and every other device finds it by the listeners
-// list and joins it after the person compares the safety number. Without --services it keeps the services a standing
+// list. A device whose own store holds anything keeps that one, since nothing moves its files yet (decision 1460), so
+// the command is refused, by the devices' names, while others are known to have a store of their own, and says before its
+// question that it can't see every such device. Without --services it keeps the services a standing
 // network designation of this device runs, else holds the store alone. Pro and Team, a tier not known yet, an app or a
 // browser, and a store indexer already standing, whose store moves only by `ur storage migrate`, are refused before
 // anything is signed; rm refuses the store indexer's network designation for the same reason. The daemon also serves
@@ -85,6 +87,15 @@ type urIndexerItem struct {
 
 type urIndexersReply struct {
 	Items []*urIndexerItem `json:"items"`
+	// The other devices known to have a store of their own, where they were asked for.
+	Stores []*sidecar.StoreElsewhere `json:"stores,omitempty"`
+}
+
+// indexer.list's params. An older daemon doesn't know Stores and answers none; the act itself refuses.
+type urIndexerListParams struct {
+	Network string `json:"network,omitempty"`
+	// also the devices with a store of their own, for `ur indexer add --store`
+	Stores bool `json:"stores,omitempty"`
 }
 
 // Designations belong to the network selected by the control request or its project.
@@ -94,6 +105,10 @@ func urIndexerDesignationMethods(_ urDaemonTarget) []*sidecar.DaemonMethod {
 			Name:    urMethodIndexerList,
 			Network: true,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				params := &urIndexerListParams{}
+				if err := decodeUrParams(call, params); err != nil {
+					return nil, err
+				}
 				list, err := call.Sidecar.Indexers()
 				if err != nil {
 					return nil, err
@@ -107,6 +122,9 @@ func urIndexerDesignationMethods(_ urDaemonTarget) []*sidecar.DaemonMethod {
 						At:        indexer.At,
 						Store:     store && indexer.SidecarId == storeId && indexer.Scope == protocol.IndexerScope_INDEXER_SCOPE_NETWORK,
 					})
+				}
+				if params.Stores && !store {
+					reply.Stores = call.Sidecar.StoresElsewhere(ctx)
 				}
 				return reply, nil
 			},
@@ -200,6 +218,19 @@ func urIndexerServices(options docopt.Opts) ([]protocol.IndexerService, error) {
 	return services, nil
 }
 
+// Why this device can't hold the network's store: stores are the other devices' that have their own. Nothing was changed.
+func urIndexerStoreElsewhere(stores []*sidecar.StoreElsewhere) error {
+	names := []string{}
+	for _, store := range stores {
+		names = append(names, urLastingDevice(store.Name, &store.SidecarId))
+	}
+	have := "these devices have storage of their own, and their files can't move to this one yet"
+	if len(names) == 1 {
+		have = "another device has storage of its own, and its files can't move to this one yet"
+	}
+	return fmt.Errorf("%s: %s. Nothing was changed", have, strings.Join(names, ", "))
+}
+
 // ur indexer: the list, or a designation or retirement confirmed on the terminal.
 func runUrIndexer(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	network := urOptionString(options, "--network")
@@ -251,6 +282,16 @@ func runUrIndexer(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		params.Services = append(params.Services, int32(service))
 		names = append(names, strings.ToLower(strings.TrimPrefix(service.String(), "INDEXER_SERVICE_")))
 	}
+	if store {
+		// refused before the question; the act looks again
+		reply := &urIndexersReply{}
+		if err := cli.callDaemon(ctx, urMethodIndexerList, &urIndexerListParams{Network: network, Stores: true}, false, reply); err != nil {
+			return err
+		}
+		if 0 < len(reply.Stores) {
+			return urIndexerStoreElsewhere(reply.Stores)
+		}
+	}
 	question := fmt.Sprintf("designate this device as the %s indexer for %s?", urIndexerScopeName(scope), strings.Join(names, ", "))
 	if store {
 		question = "designate this device as the network's store indexer, holding the network store on this host's disk " +
@@ -260,7 +301,8 @@ func runUrIndexer(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		} else {
 			question += ", keeping the services it indexes now, if any"
 		}
-		question += "?"
+		question += ". This computer can't see every device that has storage of its own: such a device keeps it and doesn't " +
+			"use this store yet. Go on?"
 	}
 	confirmed, err := confirmOnTty(cli, question)
 	if err != nil {
@@ -278,7 +320,7 @@ func runUrIndexer(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return fmt.Errorf("designated, and the daemon's unit did not install: %w", err)
 	}
 	if store {
-		cli.printf("this device is the network's store indexer: each other device joins its store once its person compares the safety number\n")
+		cli.printf("this device is the network's store indexer. A device that has storage of its own keeps it for now: ur status says so there\n")
 		return nil
 	}
 	cli.printf("this device is the %s indexer\n", urIndexerScopeName(scope))
