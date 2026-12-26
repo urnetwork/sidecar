@@ -739,7 +739,8 @@ func (self *SidecarConfigFollower) RepoKeyAt(generation uint64) *EvsRepoKey {
 	if err != nil {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(self.ctx, self.settings.RepoKeyTimeout)
+	// what an entry's callbacks look up runs inside the follow that a later key would wait for
+	ctx, cancel := context.WithTimeout(withoutGkmPinWait(self.ctx), self.settings.RepoKeyTimeout)
 	defer cancel()
 	key, err := self.args.Gkm.RepoKey(ctx, configRepoId, generation)
 	if err != nil {

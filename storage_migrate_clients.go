@@ -251,7 +251,21 @@ func (self *Sidecar) openStorageMigrationClients(
 	if err != nil {
 		return nil, err
 	}
-	gkm, err := self.storageMigrationGroupClient(handle.Gkm(), driver, genesis, configRepoId, scope, recovery)
+	var follower atomic.Pointer[ConfigClient]
+	projection := &storageMigrationProjection{reader: log, genesis: genesis, first: initial}
+	// a key made at an entry this device has yet to read in the selected store's log, not in the running network's
+	awaitPin := func(ctx context.Context, n uint64) error {
+		client := follower.Load()
+		if client == nil || client.ctx.Err() != nil {
+			return ErrEvsNoConfig
+		}
+		state, err := projection.refresh(ctx, client, driver)
+		if err == nil && state.Pin().GetVersion() < n {
+			err = fmt.Errorf("%w: the selected store's log ends at %d", ErrConfigClientWithheld, state.Pin().GetVersion())
+		}
+		return err
+	}
+	gkm, err := self.storageMigrationGroupClient(handle.Gkm(), driver, genesis, configRepoId, scope, awaitPin, recovery)
 	if err != nil {
 		return nil, err
 	}
@@ -271,8 +285,6 @@ func (self *Sidecar) openStorageMigrationClients(
 	if err := configKeys.copyRepos(ctx, []Id{configRepoId}); err != nil {
 		return nil, err
 	}
-	var follower atomic.Pointer[ConfigClient]
-	projection := &storageMigrationProjection{reader: log, genesis: genesis, first: initial}
 	endpoint := handle.Evs()
 	evsArgs := &EvsClientArgs{
 		NetworkId: identity.NetworkId, EvsUrl: endpoint.Url, Transport: endpoint.Transport,
@@ -356,6 +368,7 @@ func (self *Sidecar) storageMigrationGroupClient(
 	genesis [sha256.Size]byte,
 	configRepoId Id,
 	scope [sha256.Size]byte,
+	awaitPin func(ctx context.Context, n uint64) error,
 	recovery *storageImportRecovery,
 ) (*storageMigrationGkm, error) {
 	identity := driver.identity()
@@ -384,6 +397,7 @@ func (self *Sidecar) storageMigrationGroupClient(
 	groupArgs.Secrets = self.storageMigrationSecrets(identity.NetworkId, scope)
 	groupArgs.RecoveryKeyAt = storageMigrationRecoveryKey(groupArgs.Secrets, configRepoId, genesis)
 	groupArgs.OwnRecoveryKey = nil
+	groupArgs.AwaitPin = awaitPin
 	holdsState := groupArgs.HoldsState
 	groupArgs.HoldsState = func() bool { return driver.identity() != nil && (holdsState == nil || holdsState()) }
 	if recovery != nil {

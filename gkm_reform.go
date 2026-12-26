@@ -455,7 +455,8 @@ func (self *GkmGroupClient) verifyServedForm(ctx context.Context, state GkmAuthV
 // gen/<k> as groupId serves it, verified under its signer's admitted key: the group's own statement, or, in a
 // re-formed group at or below its form's generation, the statement the ladder carried, which names the group it was
 // claimed in (plan-KEYS-reform-ladder rule 3). The statement of another group is taken only under a form this device
-// verified, and still names the repo. What ParseGenRotate refuses is refused.
+// verified, and still names the repo. What ParseGenRotate refuses is refused, but a signer this state does not know
+// under a statement pinned above it is ErrGkmAuthAhead: it is judged once the log reaches the pin (§10.9).
 func (self *GkmGroupClient) parseServedGeneration(ctx context.Context, state GkmAuthView, repoId Id, groupId Id, generation uint64, signedBytes []byte) (*GkmGeneration, error) {
 	signed := &bridge.Signed{}
 	rotate := &protocol.GenRotate{}
@@ -473,7 +474,12 @@ func (self *GkmGroupClient) parseServedGeneration(ctx context.Context, state Gkm
 		return self.parseMovedGeneration(ctx, repoId, form, generation, signedBytes, signed)
 	}
 	if bytes.Equal(rotate.GetGroupId(), groupId.Bytes()) {
-		return ParseGenRotate(signedBytes, groupId, generation, GkmIdentityKeys(state))
+		parsed, err := ParseGenRotate(signedBytes, groupId, generation, GkmIdentityKeys(state))
+		if pin := rotate.GetAuth().GetVersion(); errors.Is(err, ErrGkmAuthentication) && state.Pin().GetVersion() < pin {
+			// its signer may be admitted, or have its key, only at an entry this device has yet to read
+			return nil, gkmPinAhead(pin, "gen/%d's signer at pin %d, above the state's %d", generation, pin, state.Pin().GetVersion())
+		}
+		return parsed, err
 	}
 	namedGroupId, err := IdFromBytes(rotate.GetGroupId())
 	if err != nil {

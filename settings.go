@@ -1053,6 +1053,10 @@ type GkmSettings struct {
 	// a claim gkm refused, or one a kill cut short, tried again later would be refused at every try: 5 min, so a device
 	// clock a few minutes off still lands the claim. Non-positive resumes no draft.
 	RotateDraftMaxAge time.Duration
+	// How long a key call waits for this device's authorization log to reach the entry a key was made at, before it ends
+	// with GkmLogBehindError (gkm_pin_wait.go; §10.9's judged row): one follow's bound, 60 s, as a reader's wait for a
+	// statement's pin has it (EvsSettings.AuthPinWaitTimeout). Non-positive waits for nothing.
+	AuthPinWaitTimeout time.Duration
 	// §8.12: the most leaves a committer seats in a data repo's tree: 1,000, never past MLS's bound
 	// (GkmSeatCount), which every member holds alike.
 	SeatCount int
@@ -1147,6 +1151,7 @@ func DefaultGkmSettings() *GkmSettings {
 		RotateClaimSendCount:         3,
 		RotatePassCount:              4,
 		RotateDraftMaxAge:            5 * time.Minute,
+		AuthPinWaitTimeout:           DefaultConfigClientSettings().FollowTimeout,
 		SeatCount:                    1000,
 		PendingPassCount:             4,
 		CommitSendCount:              3,

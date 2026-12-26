@@ -83,15 +83,16 @@ func gkmKeyOnItsWay(err error) bool {
 // (§10.9's late row), and this sidecar's own state never stands in for that one.
 type GkmClient interface {
 	// The newest generation of the repo this sidecar holds, checked against gen/<g>'s C_g (§10.5), for reads. It
-	// commits and rotates nothing. ErrGkmAuthAhead when every delivery it holds waits for the log.
+	// commits and rotates nothing. ErrGkmAuthAhead when every delivery it holds waits for a log that did not come.
 	CurrentRepoKey(ctx context.Context, repoId Id) (*EvsRepoKey, error)
 	// Generation g of the repo, reached through the ladder from one this sidecar holds. ErrGkmKeyMissing when it
-	// holds none at or above g: never defaulted (§10.5). ErrGkmAuthAhead when the one it holds waits for the log.
+	// holds none at or above g: never defaulted (§10.5). ErrGkmAuthAhead when the one it holds waits for a log that
+	// did not come.
 	RepoKey(ctx context.Context, repoId Id, generation uint64) (*EvsRepoKey, error)
 	// The generation new content seals to, §8.12's primary control: it first commits the pending changes this
 	// device may, then rotates when the newest generation does not cover the repo's holders_shrunk_at or an expiry,
 	// or is over 30 days old, and refuses to return a key any non-reader holds, a live Delegation's key aside. It
-	// acts only on the newest generation, never an older one: ErrGkmAuthAhead while this sidecar's state is below
+	// acts only on the newest generation, never an older one: ErrGkmAuthAhead where this sidecar's log did not reach
 	// that generation's pin, and ErrGkmKeyMissing while it holds no delivery of it.
 	EnsureWritable(ctx context.Context, repoId Id) (*EvsRepoKey, error)
 	// The newest generation's drop key, under §10.5's depositor rule: its GenRotate verifies, it is gkm's newest,

@@ -34,6 +34,8 @@
 //	                The writers that wait while another flow of the group runs take one turn after it: the first of
 //	                them runs the steps and the others get its answer, read after each of them asked. Many agents
 //	                write one repo at once, and gkm is asked once for them, not once for each in a row
+//	                The first three wait for this device's log where a generation was made at an entry it has yet to
+//	                read, and go again (gkm_pin_wait.go)
 //	ForgetRepo      §11.12's shred: every record of the repo in the keychain, its RK_g, GenRotates, draft, pins,
 //	                pending and sync records, and its group's MLS state
 //
@@ -57,6 +59,11 @@ import (
 
 // The newest generation of the repo this sidecar holds a key of. See the file header.
 func (self *GkmGroupClient) CurrentRepoKey(ctx context.Context, repoId Id) (*EvsRepoKey, error) {
+	return gkmThroughPins(ctx, self, func() (*EvsRepoKey, error) { return self.currentRepoKey(ctx, repoId) })
+}
+
+// CurrentRepoKey at the state this client holds now.
+func (self *GkmGroupClient) currentRepoKey(ctx context.Context, repoId Id) (*EvsRepoKey, error) {
 	manager := self.manager(repoId)
 	if key, err := manager.readHeldRepoKey(0); !errors.Is(err, ErrGkmKeyMissing) {
 		return key, err
@@ -89,6 +96,11 @@ func (self *GkmGroupClient) CurrentRepoKey(ctx context.Context, repoId Id) (*Evs
 
 // Generation g of the repo. See the file header.
 func (self *GkmGroupClient) RepoKey(ctx context.Context, repoId Id, generation uint64) (*EvsRepoKey, error) {
+	return gkmThroughPins(ctx, self, func() (*EvsRepoKey, error) { return self.repoKey(ctx, repoId, generation) })
+}
+
+// RepoKey at the state this client holds now.
+func (self *GkmGroupClient) repoKey(ctx context.Context, repoId Id, generation uint64) (*EvsRepoKey, error) {
 	if generation == 0 {
 		return nil, fmt.Errorf("%w: generation 0", ErrGkmKeyMissing)
 	}
@@ -210,7 +222,7 @@ func (self *GkmGroupClient) EnsureWritable(ctx context.Context, repoId Id) (*Evs
 	if err := manager.directoryRotateWait(ctx); err != nil {
 		return nil, err
 	}
-	return manager.ensureWritable(ctx)
+	return gkmThroughPins(ctx, self, func() (*EvsRepoKey, error) { return manager.ensureWritable(ctx) })
 }
 
 // The writers of a repo that wait for its group's flow lock together. The flow that takes it next answers them all.

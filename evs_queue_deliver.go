@@ -536,9 +536,16 @@ func evsQueueLogHeld(err error) bool {
 	return errors.Is(err, ErrConfigUpgradeRequired) || errors.Is(err, ErrConfigRederiving) || errors.Is(err, errHeadCheckStoreSeal)
 }
 
+// Whether err says this device's log has yet to come as far as a write needs: to its end since the start, or to the entry
+// that a key or a statement the write rests on was made at (gkm_pin_wait.go). Nothing is wrong with the change, which
+// goes once the log is read, however long that takes.
+func evsQueueLogUnread(err error) bool {
+	return errors.Is(err, ErrConfigStartUnread) || errors.Is(err, ErrGkmAuthAhead)
+}
+
 // A change that met err with no conflict: it ends refused where evs answered for good or the write is refused on its
 // inputs; else it stays, the round stopping, counted where nothing says the failure is the holder's absence, that other
-// writers overtook it, or that this device has yet to read its log since it started or is held at it. The
+// writers overtook it, or that this device has yet to read its log or is held at it. The
 // attempts this delivery kept SENT stay open only where err leaves their outcome unknown: the holder or the link gone
 // mid-request, evs's unknown outcome, the round's ctx ending. An answer evs gave closes them (I-EVS-3: no push id a
 // refusal answered commits), and an error of the write's own inputs comes before anything is sent or after evs
@@ -553,7 +560,7 @@ func (self *evsQueue) failed(ctx context.Context, record *evsQueueRecord, err er
 		record.Attempts = nil
 		return errors.Join(err, self.keep(record))
 	}
-	if _, offline := EvsHolderOfflineOf(err); offline || ctx.Err() != nil || errors.Is(err, ErrConfigStartUnread) ||
+	if _, offline := EvsHolderOfflineOf(err); offline || ctx.Err() != nil || evsQueueLogUnread(err) ||
 		evsQueueLogHeld(err) || errors.Is(err, errEvsQueueStoreChanged) || errors.Is(err, errEvsQueueFirst) {
 		if evsQueueFileUnapplied(record, err) {
 			return errors.Join(err, self.keep(record))

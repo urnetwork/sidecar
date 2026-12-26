@@ -172,6 +172,10 @@ type GkmGroupClientArgs struct {
 	// Waits, before EnsureWritable's flow, until this device has read the authorization log to its end since it started
 	// (config_client_start_read.go). Nil waits for nothing.
 	AwaitStartRead func(ctx context.Context) error
+	// Waits until this device's authorization log has applied entry n, asking for it, for a key made at an entry this
+	// client's state is still below (gkm_pin_wait.go); the state reaches this client by AuthAdvanced. The caller bounds
+	// it. Nil waits for nothing: such a key answers ErrGkmAuthAhead at once.
+	AwaitPin func(ctx context.Context, n uint64) error
 	// HeadStopState.ReportFork: a pin this client refuses stops sealing there as a fork HeadCheck finds does
 	// (§6.4). It must not block. Nil reports none.
 	ReportFork func(fork HeadFork)
@@ -208,6 +212,8 @@ type GkmGroupClient struct {
 	stateLock sync.Mutex
 	// the newest verified state the log applier gave
 	state GkmAuthView
+	// state's position, 0 before the first, for the calls that wait for it
+	statePosition *MonitorValue[uint64]
 	// the newest state the config follower verified rows-only before it stands, no config head checked, and the config
 	// repo its genesis names (AuthUnconfirmed; QD-817): what joining the config group and opening the config repo's keys
 	// run at while no verified state is held, nothing else; nil once one is
@@ -290,6 +296,7 @@ func NewGkmGroupClient(args *GkmGroupClientArgs) (*GkmGroupClient, error) {
 		rebindWake:         make(chan struct{}, 1),
 		repoIdHeads:        map[Id]*gkmRepoHead{},
 		repoIdWantAskedAt:  map[Id]time.Time{},
+		statePosition:      NewMonitorValue(uint64(0)),
 	}, nil
 }
 
@@ -309,6 +316,7 @@ func (self *GkmGroupClient) AuthAdvanced(state GkmAuthView) {
 		return
 	}
 	self.state = state
+	self.statePosition.Set(state.Pin().GetVersion())
 	// A verified state supersedes the unconfirmed one it reaches.
 	if self.unconfirmedState != nil && self.unconfirmedState.Pin().GetVersion() <= state.Pin().GetVersion() {
 		self.unconfirmedState, self.unconfirmedConfigRepoId = nil, Id{}
