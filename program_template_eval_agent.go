@@ -176,9 +176,9 @@ func (self *programTemplateEvalAgents) child(ctx context.Context, spec *HarnessA
 			// a claim that was stopped says only that the store gave no answer
 			return nil, context.Cause(ctx)
 		}
-		// a store that is behind for a moment ends no evaluation of hours, nor does a read that the batch's other agents
-		// overtook as they claimed their sessions and wrote their cards
-		again := errors.Is(err, ErrSessionClaimUnavailable) || evsReadOvertaken(err)
+		// a store that is behind for a moment ends no evaluation of hours, nor does a read or a write that the batch's
+		// other agents overtook as they claimed their sessions and wrote their cards
+		again := errors.Is(err, ErrSessionClaimUnavailable) || evsReadOvertaken(err) || evsWriteOvertaken(err)
 		if !again || self.settings.templateEval().RunStartMaxCount <= count {
 			return agent, err
 		}

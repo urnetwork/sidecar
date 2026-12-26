@@ -336,3 +336,39 @@ func TestRegisterFilesAgentRepoLabel(t *testing.T) {
 		t.Fatalf("a check while agent_repos is off: %v", err)
 	}
 }
+
+// PROG-3. Many agents that start at once write their cards beside each other, and one's writes can move the repo's index
+// under every plan of another's. Nothing was refused then, and nothing stands at the name, so the card is written again.
+// It ended the start. A repo that stays so answers what was met, and leaves no card and no other name.
+func TestRegisterOutlastsTheReposOtherWriters(t *testing.T) {
+	world := newTestAgentCardsWorld(t)
+	laptop := world.client(world.laptop)
+	if _, err := laptop.Register(world.ctx, &AgentRegisterArgs{Name: "setup", Harness: "ur 1.0"}); err != nil {
+		t.Fatal(err)
+	}
+	overtake := func(writeCount int) {
+		world.stateLock.Lock()
+		defer world.stateLock.Unlock()
+		world.nextWriteErrs = slices.Repeat([]error{errEvsIndexMoved}, writeCount)
+	}
+	most := world.settings.CardWriteAttemptCount
+
+	overtake(most - 1)
+	registration, err := laptop.Register(world.ctx, &AgentRegisterArgs{Name: "fix", Harness: "ur 1.0"})
+	if err != nil || registration.Name != "fix" || !registration.Created {
+		t.Fatalf("a card whose first %d writes were overtaken: %+v, %v", most-1, registration, err)
+	}
+	if view, err := laptop.Card(world.ctx, "fix"); err != nil || view.Card.AgentId != registration.AgentId {
+		t.Fatalf("its card: %+v, %v", view, err)
+	}
+
+	overtake(most)
+	if registration, err := laptop.Register(world.ctx, &AgentRegisterArgs{Name: "late", Harness: "ur 1.0"}); !errors.Is(err, errEvsIndexMoved) {
+		t.Fatalf("a card overtaken at each of its %d writes: %+v, %v", most, registration, err)
+	}
+	for _, name := range []AgentName{"late", "late-2"} {
+		if view, err := laptop.Card(world.ctx, name); !errors.Is(err, ErrAgentCardAbsent) {
+			t.Fatalf("%s's card after a refused start: %+v, %v", name, view, err)
+		}
+	}
+}
