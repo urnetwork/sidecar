@@ -133,3 +133,23 @@ func TestClaimsNameAnEvsTreeByItsRepo(t *testing.T) {
 		}
 	}
 }
+
+// A file url puts a slash before a Windows drive's letter, which no folder there is named with. Elsewhere the slash is the
+// root, and a folder may be named as a drive is.
+func TestDaemonFileUrlPathDropsTheSlashBeforeADrive(t *testing.T) {
+	for _, one := range []struct {
+		path    string
+		windows bool
+		want    string
+	}{
+		{"/C:/work/notes", true, "C:/work/notes"},
+		{"/d:/notes", true, "d:/notes"},
+		{"/work/notes", true, "/work/notes"},
+		{"/C:/work/notes", false, "/C:/work/notes"},
+		{"/work/notes", false, "/work/notes"},
+	} {
+		if path := daemonFileUrlPath(one.path, one.windows); path != one.want {
+			t.Errorf("%s, windows %t: %s, want %s", one.path, one.windows, path, one.want)
+		}
+	}
+}

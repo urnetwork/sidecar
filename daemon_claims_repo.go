@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -50,7 +51,7 @@ func (self *Daemon) sessionEvsRepo(networkId Id, tree *SidecarProjectTree) (repo
 func daemonRemoteTree(remote string, settings *SidecarProjectSettings) *SidecarProjectTree {
 	folder := strings.TrimSpace(remote)
 	if parsed, err := url.Parse(folder); err == nil && parsed.Scheme == "file" {
-		folder = filepath.FromSlash(parsed.Path)
+		folder = filepath.FromSlash(daemonFileUrlPath(parsed.Path, runtime.GOOS == "windows"))
 	}
 	if !filepath.IsAbs(folder) {
 		return nil
@@ -65,6 +66,14 @@ func daemonRemoteTree(remote string, settings *SidecarProjectSettings) *SidecarP
 		return nil
 	}
 	return tree
+}
+
+// The path of a file url as the device names it: on Windows a drive's letter stands behind a slash there, file:///C:/notes.
+func daemonFileUrlPath(path string, windows bool) string {
+	if drive, ok := strings.CutPrefix(path, "/"); ok && windows && gitDrivePrefix(drive) {
+		return drive
+	}
+	return path
 }
 
 // sessionEvsRepo of the very tree.
