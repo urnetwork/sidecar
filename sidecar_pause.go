@@ -164,6 +164,16 @@ func (self *Sidecar) appInFront() bool {
 	return foreground != nil && foreground.inFront()
 }
 
+// Whether this app role runs for a wake alone (§18.7): the person doesn't have it in front, and wakes are all that let it
+// run. It then reads, receives and shows; what a person or this device left to do waits for them.
+func (self *Sidecar) onlyWoken() bool {
+	if !self.foregroundOnly() {
+		return false
+	}
+	foreground := self.foregroundOf()
+	return foreground != nil && foreground.onlyWoken()
+}
+
 // Whether the app role admits new work. An item already admitted may still be finishing.
 func (self *Sidecar) ForegroundPaused() bool {
 	if foreground := self.foregroundOf(); foreground != nil {
@@ -311,6 +321,22 @@ func (self *sidecarForeground) inFront() bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.foreground && !self.closed
+}
+
+// See Sidecar.onlyWoken. True with no grant left too, so work that a wake let begin doesn't take its end for a return.
+func (self *sidecarForeground) onlyWoken() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.foreground {
+		return false
+	}
+	now := self.core.clock.Now()
+	for window := range self.windows {
+		if window.kind != SidecarWindowWake && now.Before(window.until) {
+			return false
+		}
+	}
+	return true
 }
 
 // Whether a component can offer another queue item.

@@ -54,7 +54,7 @@ func (self *mailComponentRun) wakeIndexBuild() {
 // One look at each repo that is due one, building the index of those that need it. lookTimes holds each repo's last.
 func (self *MailClient) passIndexBuild(ctx context.Context, lookTimes map[Id]time.Time) {
 	binding, _, state, err := self.state()
-	if err != nil || binding.Evs == nil || !binding.Evs.Format2Admitted() || self.mailWaits() ||
+	if err != nil || binding.Evs == nil || !binding.Evs.Format2Admitted() || self.mailWaits() || self.onlyWoken() ||
 		(self.sidecar != nil && !self.sidecar.mayWorkOnIndex()) {
 		return
 	}

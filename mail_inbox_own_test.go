@@ -314,3 +314,62 @@ func TestMailInboxSettingsRejectUnknownAndUnconsented(t *testing.T) {
 		t.Fatal("a refused action wrote preferences")
 	}
 }
+
+// A member is told of their mail until the notifications of every address of theirs are off. A burner's names have no
+// switch, so a live one keeps them on, and a paused one, which takes no mail, doesn't.
+func TestMailNotifiesUntilEveryAddressIsOff(t *testing.T) {
+	ctx := t.Context()
+	world := newMailBurnerTestWorld(t)
+	mailboxId, err := world.client.mailboxId()
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireNotifies := func(want bool) {
+		t.Helper()
+		if notifies, err := world.client.notifies(ctx, mailboxId); err != nil || notifies != want {
+			t.Fatalf("the member is told of mail: %t, %v; want %t", notifies, err, want)
+		}
+	}
+	setNotify := func(address string, notify bool) {
+		t.Helper()
+		if err := world.client.SetInboxSettings(ctx, &MailInboxPreferenceUpdate{Address: address, Notify: &notify}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	requireNotifies(true)
+	for _, localPart := range []string{"cleo", "dora"} {
+		if _, err := world.client.CreateAlias(ctx, &MailAliasCreateArgs{LocalPart: localPart}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	config, err := world.client.syncedConfig(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	addresses, err := config.Addresses()
+	if err != nil {
+		t.Fatal(err)
+	}
+	own := ""
+	for _, address := range addresses {
+		if address.Known && address.MailboxRepoId == mailboxId {
+			requireNotifies(true)
+			own = address.Address
+			setNotify(own, false)
+		}
+	}
+	requireNotifies(false)
+	setNotify(own, true)
+	requireNotifies(true)
+	setNotify(own, false)
+
+	created, err := world.client.CreateBurner(ctx, &MailBurnerCreateArgs{Site: "https://shop.example.org/signup"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireNotifies(true)
+	if err := world.client.PauseBurner(ctx, created.Label, true); err != nil {
+		t.Fatal(err)
+	}
+	requireNotifies(false)
+}

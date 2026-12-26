@@ -33,6 +33,8 @@
 //	          (mail_component_trash.go)
 //	index     on a goroutine of its own, the one whole build of each mail repo's search index that mail from before it
 //	          needs (mail_component_index.go)
+//	woken     on a phone that a wake alone lets run (Sidecar.onlyWoken; §18.7, owner decision 88), ingest, groups and
+//	          receive alone: nothing is sent, published, burned or erased until the person has the app in front
 //	idle      Active while mail is on, so a daemon with mail on never idles out (§5.8); `ur status` says so and
 //	          prompts for a mail indexer until one stands (§15.6)
 //
@@ -504,15 +506,24 @@ func (self *MailClient) runGeneration(run *mailComponentRun) {
 			_, sidecarChanged = self.sidecar.WatchMemberReplica()
 		}
 		wait := self.settings.CheckInterval
+		// a wake's pass receives and leaves the rest: the next one comes as the person does
+		woken := self.onlyWoken()
+		var wokenChanged <-chan struct{}
+		if woken {
+			_, wokenChanged = self.sidecar.wakes.Get()
+		}
 		if verifyServer && run.env != nil && run.env.SidecarApi != nil {
 			verifyServer = false
 			_, _ = run.env.SidecarApi.CheckMailRecords(run.ctx)
 		}
-		if !self.pass(run) {
+		bound := self.pass(run)
+		if !bound {
 			wait = self.settings.UnboundCheckInterval
 		} else {
 			// bound: what it works on tells of itself from here
 			sidecarChanged = nil
+		}
+		if bound && !woken {
 			run.wakeTrash()
 			run.wakeIndexBuild()
 			run.wakeListRules()
@@ -537,6 +548,7 @@ func (self *MailClient) runGeneration(run *mailComponentRun) {
 		case <-changed:
 		case <-policyChanged:
 		case <-sidecarChanged:
+		case <-wokenChanged:
 		case <-run.receiverWake:
 		case <-run.verifyRecords:
 			verifyServer = true
@@ -595,10 +607,13 @@ func (self *MailClient) pass(run *mailComponentRun) bool {
 	self.passSmtp(run, binding)
 	self.passIngest(run, binding)
 	self.passReceive(run, binding)
+	self.passGroupInboxes(run, binding)
+	if self.onlyWoken() {
+		return true
+	}
 	self.passMtaSts(run, binding)
 	self.passOutcomes(run)
 	self.passRepoAdmin(run)
-	self.passGroupInboxes(run, binding)
 	if err := self.giveBackReceiving(ctx); err != nil && ctx.Err() == nil {
 		self.log.Warningf("[mail]mail is off, but the permission to receive still stands in the log: %v", err)
 	}
@@ -626,6 +641,11 @@ func (self *MailClient) pass(run *mailComponentRun) bool {
 	return true
 }
 
+// Whether the phone's app runs for a wake alone, which receives mail, and sends, deletes and publishes nothing.
+func (self *MailClient) onlyWoken() bool {
+	return self.sidecar != nil && self.sidecar.onlyWoken()
+}
+
 // Whether this device explicitly enabled mail, and it is on for the network. Only such a device may fetch proof
 // transcripts.
 func (self *MailClient) smtpEnabledLocally() bool {
@@ -641,6 +661,11 @@ func (self *MailClient) smtpEnabledLocally() bool {
 func (self *MailClient) passSmtp(run *mailComponentRun, binding *MailBinding) {
 	if self.sidecar == nil || self.sidecar.settings == nil || self.sidecar.settings.Connect == nil || mailSidecarSenderFactory == nil {
 		self.setSenderStatus(run, MailClientSenderStatus{Problem: "this host composes no sender"})
+		return
+	}
+	if self.onlyWoken() {
+		self.replaceSmtp(run, nil)
+		self.setSenderStatus(run, MailClientSenderStatus{Problem: "the app was woken: mail is sent once the person opens it"})
 		return
 	}
 	if self.sidecar.settings.Connect.SmtpProver == nil {

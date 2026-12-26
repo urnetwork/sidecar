@@ -119,7 +119,7 @@ func (self *mailComponentRun) wakeTrash() {
 // due again, 0 for none: the component's passes bring the rest.
 func (self *MailClient) passTrash(ctx context.Context, retryTimes map[Id]time.Time) time.Duration {
 	binding, parts, state, err := self.state()
-	if err != nil || self.mailWaits() {
+	if err != nil || self.mailWaits() || self.onlyWoken() {
 		return 0
 	}
 	authority := &MailEraseAclAuthority{Engine: binding.Engine, Clock: self.clock}
