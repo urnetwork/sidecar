@@ -420,6 +420,7 @@ var daemonMethodRules = map[string]DaemonMethodRule{
 	"directory.deny":                    methodConfirm,
 	"directory.erase":                   methodConfirm,
 	"directory.list":                    methodContent | methodTaints,
+	"directory.projects":                methodContent | methodTaints,
 	"directory.request":                 methodAsksAncestry | methodConfirm,
 	"directory.requests":                methodContent | methodTaints,
 	"directory.revoke":                  methodConfirm,

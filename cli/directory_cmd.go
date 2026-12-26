@@ -65,6 +65,7 @@ const (
 	urMethodDirectoryCancel   = "directory.cancel"
 	urMethodDirectoryAccess   = "directory.access"
 	urMethodDirectoryEnd      = "directory.access.end"
+	urMethodDirectoryProjects = "directory.projects"
 )
 
 // The usage lines, each also taking --network.
@@ -188,6 +189,21 @@ type urDirectoryRequestItem struct {
 	Notes  []string `json:"notes,omitempty"`
 	// The request and its decisions as an app reads them, with their prose under the same condition.
 	Stub *sidecar.DirectoryRequestStub `json:"stub,omitempty"`
+	// Who asks and for what, by name, under the same condition.
+	Names *sidecar.DirectoryRequestNames `json:"names,omitempty"`
+}
+
+// directory.projects's params and reply: the team's projects as an app draws them, which a member or a repo narrows.
+// Their names are untrusted text, so they are answered to a caller that asks for it, after the taint.
+type urDirectoryProjectsParams struct {
+	Network   string      `json:"network,omitempty"`
+	MemberId  *sidecar.Id `json:"member_id,omitempty"`
+	RepoId    *sidecar.Id `json:"repo_id,omitempty"`
+	Untrusted string      `json:"untrusted,omitempty"`
+}
+
+type urDirectoryProjectsReply struct {
+	Projects []*sidecar.TeamProject `json:"projects"`
 }
 
 // directory.access's and directory.access.end's params; the reply of the first is a sidecar.RepoAccess.
@@ -397,8 +413,15 @@ func urDirectoryCommandMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				for _, view := range views {
+				var names []*sidecar.DirectoryRequestNames
+				if reply.Untrusted {
+					names = call.Sidecar.DirectoryRequestNames(ctx, views)
+				}
+				for index, view := range views {
 					item := urDirectoryRequestItemOf(view)
+					if reply.Untrusted {
+						item.Names = names[index]
+					}
 					if item.Stub, err = sidecar.DirectoryRequestStubOf(view, reply.Untrusted); err != nil {
 						return nil, err
 					}
@@ -443,6 +466,31 @@ func urDirectoryCommandMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 					return nil, err
 				}
 				return map[string]bool{"cancelled": true}, nil
+			},
+		},
+		{
+			Name:    urMethodDirectoryProjects,
+			Network: true,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				params := &urDirectoryProjectsParams{}
+				if err := decodeUrParams(call, params); err != nil {
+					return nil, err
+				}
+				if params.Untrusted != sidecar.DaemonDirectoryUntrustedInclude {
+					return nil, errors.New("a project is known by its name, which is untrusted text: ask for it")
+				}
+				pid := urCallPid(call)
+				if pid <= 0 {
+					return nil, errors.New("the caller's process cannot be read, so no untrusted text is returned")
+				}
+				if err := call.Sidecar.TaintAncestorRuns(ctx, pid); err != nil {
+					return nil, fmt.Errorf("the caller's runs were not tainted, so no untrusted text is returned: %w", err)
+				}
+				projects, err := call.Sidecar.TeamProjects(ctx, &sidecar.TeamProjectsArgs{MemberId: params.MemberId, RepoId: params.RepoId})
+				if err != nil {
+					return nil, err
+				}
+				return &urDirectoryProjectsReply{Projects: projects}, nil
 			},
 		},
 		{

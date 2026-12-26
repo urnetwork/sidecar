@@ -60,7 +60,7 @@ var daemonMethodsWithoutConfirm = map[string][]string{
 		"connections.connect.check", "connections.disconnect.plan", "connections.ls", "connections.services",
 		"connections.services.shown", "connections.show", "connections.statuses", "daemon.background",
 		"devices.list", "devices.preview", "devices.proposal", "devices.waiting", "directory.access", "directory.claims",
-		"directory.list",
+		"directory.list", "directory.projects",
 		"directory.requests", "directory.runs.show",
 		"enclave.indexer_shape", "enclave.list", "enclave.machines",
 		"enclave.provider",
