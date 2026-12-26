@@ -111,7 +111,7 @@ func TestUrThreadsSaysTheWeeklySummaryOnce(t *testing.T) {
 	cli, out, errs := newTestUrCli(started.socketPath)
 	terminal := false
 	cli.stdoutIsTerminal = func() bool { return terminal }
-	const line = "Since the last weekly summary: 2 new, 1 open for more than 7 days now\n"
+	const line = "Since the last weekly summary: 2 new, 1 waiting for over a week\n"
 	for _, step := range []struct {
 		terminal bool
 		said     bool

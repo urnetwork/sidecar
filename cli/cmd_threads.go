@@ -91,7 +91,7 @@ func urThreadsWeeklyLine(review *sidecar.ThreadReview) string {
 		parts = append(parts, fmt.Sprintf("%d new", fresh))
 	}
 	if amber := count(review.Digest.Amber); 0 < amber {
-		parts = append(parts, fmt.Sprintf("%d open for more than 7 days now", amber))
+		parts = append(parts, fmt.Sprintf("%d waiting for over a week", amber))
 	}
 	if len(parts) == 0 {
 		return ""
