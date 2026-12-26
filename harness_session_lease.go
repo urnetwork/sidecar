@@ -134,6 +134,10 @@ func (self *harnessSessionClaims) acquireVersion(ctx context.Context, runId Id, 
 		if winner, _, readErr := self.observe(attempt, vault, runId); readErr == nil && winner != (Id{}) {
 			return nil, &SessionClaimHeldError{Holder: winner}
 		}
+		if errors.Is(err, errSessionClaimStoreReadOnly) {
+			// the session's holder can't renew there either, so its unchanged claim shows no lapse
+			self.forget(runId)
+		}
 		return nil, err
 	}
 	lease.claim = claim

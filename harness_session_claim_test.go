@@ -446,6 +446,47 @@ func TestSessionClaimOutlivesAReadOnlyStore(t *testing.T) {
 	}
 }
 
+// A run that goes on in a read-only store can't renew its claim, so the claim another device saw unchanged for a full term
+// there shows no lapse. Refused there itself, that device watches for a full term anew once the store takes writes, and
+// does not take the session from a run that goes on (QD-2094).
+func TestSessionClaimReadOnlyTimeShowsNoLapse(t *testing.T) {
+	runId := NewId()
+	writer, claims, second := testSessionClaimPair(t, runId)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	lease, err := claims.acquire(ctx, runId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.release()
+	lift := testSessionClaimRefusals(writer, http.StatusPaymentRequired, protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_PAYMENT)
+	held := func(when string) {
+		t.Helper()
+		var holder *SessionClaimHeldError
+		if taken, err := second.acquire(ctx, runId); taken != nil || !errors.As(err, &holder) || holder.Holder != writer.world.signer.sidecarId {
+			t.Fatalf("%s the session was not its holder's: %v, %v", when, taken, err)
+		}
+	}
+	held("in the read-only store")
+	clock := second.clock.(*harnessTestClock)
+	clock.Advance(second.settings.SessionClaimDuration)
+	if taken, err := second.acquire(ctx, runId); taken != nil || !errors.Is(err, errSessionClaimStoreReadOnly) {
+		t.Fatalf("another device took the session in a read-only store: %v, %v", taken, err)
+	}
+	lift()
+	held("once the store took writes")
+	if !lease.verify(ctx) {
+		t.Fatal("the run that went on lost its session")
+	}
+	// its holder never renewed the claim, for a full term in which it could
+	clock.Advance(second.settings.SessionClaimDuration)
+	taken, err := second.acquire(ctx, runId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	taken.release()
+}
+
 // A store that was read-only and then gives no answer at all may have been paid for since, and another device may hold the
 // session. So a claimed session's term runs again from the last refusal and ends the run, as it does where a store
 // URnetwork hosts is out of reach. A session with no claim in the store is one that no other device can know of: its run
