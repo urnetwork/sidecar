@@ -38,6 +38,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -112,6 +113,15 @@ func (self *CloudWizard) checkEnclaveAdapter(kind string, adapter CloudAdapter) 
 	}
 	if _, ok := adapter.(CloudVmDeleter); !ok {
 		return cloudRefusal(CloudCodeNotOffered, "the cloud's adapter cannot delete an enclave's VM alone")
+	}
+	return nil
+}
+
+// Refuses, before anything is made, an enclave that would get the network's mail while none may (ErrIndexerEnclaveMail).
+// The network's search and its mirror need no more than what the wizard checks.
+func (self *CloudWizard) checkEnclaveMail(kind string, services []string) error {
+	if cloudEnclaveKind(kind) && slices.Contains(services, "mail") && (self.args.Sidecar == nil || !self.args.Sidecar.enclaveMailOpen()) {
+		return cloudRefusal(CloudCodeNotReleased, ErrIndexerEnclaveMail.Error())
 	}
 	return nil
 }

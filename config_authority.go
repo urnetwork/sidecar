@@ -154,11 +154,8 @@ func (self *ConfigState) signingSidecar(sidecarId Id, timeMs int64) (*bridge.Sid
 
 // Whether an active Suspend names the sidecar or its member, read from the rows, which a replay holds too.
 func (self *ConfigState) suspendedSidecar(sidecarId Id, row *bridge.SidecarRow) bool {
-	if aclRowsSuspends(self.aclRows, sidecarId) {
-		return true
-	}
-	memberId, untagged := configRowMember(row)
-	return untagged && aclRowsSuspends(self.aclRows, memberId)
+	itself, person := configRowSuspended(sidecarId, row, func(subjectId Id) bool { return aclRowsSuspends(self.aclRows, subjectId) })
+	return itself || person
 }
 
 // A statement's targets, by its type's rule, or for an acl statement by ACL's rules.
@@ -321,7 +318,7 @@ func (self *ConfigState) checkEnclaveProposal(statement *configStatement, propos
 		return fmt.Errorf("%w: %w", ErrConfigRule, err)
 	}
 	if _, ok := self.anyMemberDevice(statement.signers, statement.timeMs, func(signerId Id, memberId Id, role bridge.MemberRole) bool {
-		return signerId != admission.sidecarId && memberId == enclave.MemberId && acl.ConfigSigner(signerId, enclave.MemberId)
+		return signerId != admission.sidecarId && memberId == enclave.MemberId && acl.logSigner(signerId, enclave.MemberId)
 	}); !ok {
 		return fmt.Errorf("%w: an enclave's admission is proposed by a config_signer device of the member it names", ErrConfigAuthority)
 	}

@@ -69,6 +69,10 @@ type EnclaveSettings struct {
 	// §11.10, Appendix D's §3.6 row: in a Team, an IndexerSet naming an enclave takes effect for reception this long
 	// after its signing, readers keeping the receivers before it until then. 24 hours.
 	IndexerTeamReceptionDelay time.Duration
+	// §11.10: whether an enclave may be given the network's mail. Off until each app and `ur` shows every member
+	// ConfigState.IndexerNotice at once and installs the member's own check of the reader
+	// (InstallEnclaveIndexerVerification), without which it stays closed whatever this says.
+	IndexerMail bool
 	// §11.7, §11.13: new machines the keeper takes alone in a week, the next one paging a person. 2.
 	KeeperNewMachineMaxPerWeek int
 	// §11.6, step 9: how often the device asks a joining incarnation whether its role is ready, and how long each ask
