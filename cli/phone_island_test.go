@@ -155,7 +155,11 @@ func TestAPhoneAloneHoldsItsNetworksFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, evs := phone.open()
+	running, evs := phone.open()
+	// its own storage's log is one that it compares with other devices, of which there is none yet
+	if compared := running.Status(); !compared.Witnesses || !compared.WitnessedAt.IsZero() || len(compared.Unverified) != 0 {
+		t.Errorf("the comparison with other devices: %t, at %s, %d unverified", compared.Witnesses, compared.WitnessedAt, len(compared.Unverified))
+	}
 	before := phone.net.Clock().Now()
 	created, err := evs.CreateRepo(phone.ctx, &sidecar.EvsCreateRepoArgs{Kind: protocol.RepoKind_REPO_KIND_GENERAL})
 	if err != nil {

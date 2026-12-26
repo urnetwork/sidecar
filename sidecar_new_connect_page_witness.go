@@ -861,6 +861,13 @@ func (self *pageWitness) currentStop() (stop *HeadStopState, pending bool) {
 	return stop, self.sources.storeRef != nil && !ready
 }
 
+// Whether this witness checks the selected store's log: a daemon's checks none on hosted storage (localOnly). One whose
+// connection is away still does, once it is back.
+func (self *pageWitness) runsHeadCheck() bool {
+	stop, pending := self.currentStop()
+	return stop != nil || pending
+}
+
 // The newest consistent witness for the selected store.
 func (self *pageWitness) WitnessedAt() time.Time {
 	if stop, _ := self.currentStop(); stop != nil {

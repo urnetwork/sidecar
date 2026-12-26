@@ -875,6 +875,9 @@ type SidecarStatus struct {
 	// The bound client generation (§5.5): Offline and Online name the generation whose client is in that state, and
 	// every other state the one the keychain binds.
 	Generation int64
+	// Whether this device compares its copy of the network's log with other devices' (HeadCheck, §6.4). False: nothing
+	// here does, and the two below say nothing.
+	Witnesses bool
 	// The newest consistent HeadCheck witness (§6.4). Zero: none yet.
 	WitnessedAt time.Time
 	// The open UNVERIFIED auth pins (§6.4), as AuthPin bytes. Empty: none.

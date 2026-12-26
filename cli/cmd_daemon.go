@@ -173,6 +173,8 @@ type urNetworkStatus struct {
 	Config       string `json:"config,omitempty"`
 	ConfigReason string `json:"config_reason,omitempty"`
 	ConfigPin    uint64 `json:"config_pin,omitempty"`
+	// What other devices say of this one's copy of the network's log (status_witness.go), nil where nothing compares it.
+	Witness *urNetworkWitness `json:"witness,omitempty"`
 	// How far a new device's check of the network's log is, nil outside one.
 	ConfigChecking *urConfigChecking `json:"config_checking,omitempty"`
 	// Where this device stands with the network's log (cmd_status_standing.go). Nil until it was read to its end.
@@ -446,6 +448,7 @@ func (self *urDaemonNetwork) networkStatuses() []urNetworkStatus {
 			StorageStart:   string(network.Sidecar.StorageStart()),
 			UpdateRequired: network.Sidecar.UpdateRequired(),
 		}
+		networkStatus.Witness = newUrNetworkWitness(&status)
 		networkStatus.setNetworkStart(network.Sidecar)
 		if identity := network.Sidecar.Identity(); identity != nil {
 			networkStatus.SidecarId = &identity.SidecarId
