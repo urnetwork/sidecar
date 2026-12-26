@@ -36,6 +36,11 @@
 // re-sign comes at once even where no other save follows, as in ur daemon, whose one writer saves only what a person
 // confirmed (ConfigClient.ConfirmedWriter).
 //
+// The network's K_sock goes the same way, through SocketKey (config_socket_key.go; §9.4): made in this writer's next
+// head where the network has none, drawn again once somebody who held it has left, and its previous key cleared once
+// the overlap is over. SaveBridgeBlock's head carries that too, so a member's or a member device's removal rotates it
+// at once.
+//
 // It signs heads, bases and that block only; statements are CORE's acts (C-01). The clock, the delay's randomness and
 // the block's draw come through ConfigWriterSettings, so a test steers all three. Every leg, no connect type. Safe for
 // concurrent use; one publish runs at a time.
@@ -196,6 +201,9 @@ type ConfigWriterSettings struct {
 	// evs) or gkm's wait: 2 s, the time a gate takes to load the revocation its hint names. Non-positive tries again at
 	// once.
 	BridgeBlockRetryWait time.Duration
+	// How long a revocation's answer waits for its own SaveBridgeBlock (Sidecar.saveBridgeBlockAfter), which goes on
+	// after that: 10 s, past the time a save takes with its gates a hint behind. Non-positive waits for none of it.
+	RevocationAnswerWait time.Duration
 	// The fold delay's randomness, a fraction in [0, 1). Nil is crypto/rand.
 	Random func() float64
 	// The first bridge block's draw (ConfigWriterArgs.BridgeBlock). Nil is crypto/rand's reader.
@@ -218,6 +226,7 @@ func DefaultConfigWriterSettings() *ConfigWriterSettings {
 		PublishTimeout:          60 * time.Second,
 		BridgeBlockAttemptCount: 4,
 		BridgeBlockRetryWait:    2 * time.Second,
+		RevocationAnswerWait:    10 * time.Second,
 	}
 }
 
@@ -232,6 +241,11 @@ type ConfigBridgeFold func(previous *ConfigHead, state *ConfigState, foldedThrou
 // base holds signed again where head carries its record and that record's signer no longer stands, each signed by sign
 // and only where readers at state take sign's block; head itself otherwise. WithBridgeBlock is one.
 type ConfigBridgeBlock func(state *ConfigState, head *ConfigHead, sign ConfigSignFunction, random io.Reader) (*ConfigHead, error)
+
+// The network's K_sock on a head a writer's plan is about to save (§9.4): head with the file made, rotated or settled as
+// the log at state asks at now, where sidecarId's member may change the access policy's files; head itself otherwise.
+// WithSocketKey is one.
+type ConfigSocketKey func(state *ConfigState, head *ConfigHead, sidecarId Id, now time.Time) (*ConfigHead, error)
 
 // What a ConfigWriter runs on.
 type ConfigWriterArgs struct {
@@ -250,6 +264,9 @@ type ConfigWriterArgs struct {
 	// stands, which the follower's writers take (WithBridgeBlock). Nil does neither: no writer runs on the ios_extension
 	// legs, which link no block draw, and a network's block then waits for a writer that has one.
 	BridgeBlock ConfigBridgeBlock
+	// The K_sock this writer's next head makes, rotates or settles, which the follower's writers take (WithSocketKey).
+	// Nil leaves the file as the head holds it.
+	SocketKey ConfigSocketKey
 }
 
 // One device's config writer.
@@ -371,10 +388,11 @@ func (self *ConfigWriter) PublishBase(ctx context.Context, fold bool) (*bridge.A
 	return self.publish(ctx, fold, nil, nil)
 }
 
-// Saves a head only for the network's bridge block, and publishes its base: its first drawn where the head holds none,
-// or the block every reader holds signed again where its signer no longer stands (ConfigWriterArgs.BridgeBlock;
-// QD-1205), as a revocation this device made needs at once (Sidecar.saveBridgeBlockAfter). Nil, with nothing saved,
-// where the block needs neither, so it publishes no fold of its own, and where no BridgeBlock is installed. Up to
+// Saves a head only for the network's bridge block and its K_sock, and publishes its base: the block's first drawn where
+// the head holds none, or the block every reader holds signed again where its signer no longer stands
+// (ConfigWriterArgs.BridgeBlock; QD-1205), and K_sock as ConfigWriterArgs.SocketKey has it, rotated at a member's or a
+// member device's removal, both as a revocation this device made needs at once (Sidecar.saveBridgeBlockAfter). Nil, with
+// nothing saved, where neither needs a head, so it publishes no fold of its own, and where neither is installed. Up to
 // BridgeBlockAttemptCount tries, each bounded by PublishTimeout: another writer's head landing at the ref first is read
 // and planned on again at once, and an answer that refuses nothing, gkm's or evs's 429 or 503, or gkm's wait for a
 // covering generation or for the log, is tried again after BridgeBlockRetryWait, since right after a revocation their
@@ -449,8 +467,8 @@ type configWriterRequest struct {
 	edit func(head *ConfigHead) (*ConfigHead, error)
 	// the head a confirmed save previewed, which the plan must stand on; nil for whichever is current
 	expected *ConfigHeadTip
-	// the first plan saves a head only where the bridge block step changes it (SaveBridgeBlock), answering
-	// ErrConfigWriterNothing otherwise, whatever the fold would do
+	// the first plan saves a head only where the bridge block's step or K_sock's changes it (SaveBridgeBlock),
+	// answering ErrConfigWriterNothing otherwise, whatever the fold would do
 	blockOnly bool
 	// the first plan folds through the tip where a member or a role changed since the previous fold (AclSave)
 	members bool
@@ -676,7 +694,8 @@ func (self *ConfigWriter) plan(ctx context.Context, previous *configWriterPlan, 
 	}
 
 	// the head: the current one, its records those in force, with the edit, the network's bridge block where it holds
-	// none or its signer no longer stands, the bridge ledger and the fold, saved when any changes it
+	// none or its signer no longer stands, K_sock as the log asks, the bridge ledger and the fold, saved when any
+	// changes it
 	inForce, err := newConfigHeadsInForce(ctx, self.args.Client.args.Heads, self.args.Heads, state, self.args.SidecarId, head, version, self.recordsRefused)
 	if err != nil {
 		return nil, err
@@ -708,16 +727,21 @@ func (self *ConfigWriter) plan(ctx context.Context, previous *configWriterPlan, 
 			return self.plan(ctx, previous, &folding)
 		}
 	}
+	edited := next
 	if self.args.BridgeBlock != nil {
-		edited := next
 		if next, err = self.args.BridgeBlock(state, next, self.args.Sign, self.settings.BridgeBlockRandom); err != nil {
 			return nil, err
 		}
-		if request.blockOnly && configHeadsEqual(next, edited) {
-			// the block needs no head: the save asked for one only for it
-			return nil, ErrConfigWriterNothing
+	}
+	if self.args.SocketKey != nil && (previous == nil || expected == nil) {
+		// a confirmed save whose push landed is only signed again at a new tip, on the head the person approved: what
+		// fell due for K_sock meanwhile waits for the next head
+		if next, err = self.args.SocketKey(state, next, self.args.SidecarId, self.clock.Now()); err != nil {
+			return nil, err
 		}
-	} else if request.blockOnly {
+	}
+	if request.blockOnly && configHeadsEqual(next, edited) {
+		// neither needs a head: the save asked for one only for them
 		return nil, ErrConfigWriterNothing
 	}
 	if ledgerFold != nil {
