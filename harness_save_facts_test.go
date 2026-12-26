@@ -2,11 +2,12 @@
 
 package sidecar
 
-// What a browser's sheet says of a save (harness_save_facts.go; owner decision 1463): the values that are written, whatever
+// What a browser's sheet says of a save (harness_save_facts.go; decision 1463): the values that are written, whatever
 // the page showed, and no question without them. Synthetic values only.
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -84,6 +85,10 @@ func TestHarnessSaveFactsAreWhatIsWritten(t *testing.T) {
 		"another cache": {save: func(core *Sidecar, vaultId Id) error {
 			return core.SetHarnessCacheLonger(t.Context(), longer, testMemberConfigConfirmed)
 		}, want: []string{"setting: " + harnessCacheLongerKey + ` | "` + longer + `"`}},
+		"a setting left open": {save: func(core *Sidecar, vaultId Id) error {
+			_, err := core.ConfirmMemberSettings(t.Context(), testMemberConfigConfirmed, []MemberSettingAnswer{{Name: "models.tee_only", Value: json.RawMessage(`true`)}})
+			return err
+		}, want: []string{"setting: models.tee_only | true"}},
 	} {
 		world, _, saver := newTestHarnessSaver(t, `{"version":1}`)
 		if err := current.save(world.core, world.vault.repoId); err != nil {
@@ -97,6 +102,25 @@ func TestHarnessSaveFactsAreWhatIsWritten(t *testing.T) {
 	if got := testFactTexts(inferModelsFacts(&InferModelsChange{Default: &model, Alternates: map[string][]string{model: {}}})); !slices.Equal(got,
 		[]string{`setting: alternates | {"deepseek-r2":[]}`, `setting: default | "deepseek-r2"`}) {
 		t.Errorf("the models: %q", got)
+	}
+}
+
+// The settings that a person keeps are named each with what counts from now on: a default as one, the text that agents
+// follow as a text, and automatic approvals by what they are.
+func TestMemberSettingsFactsNameEachSetting(t *testing.T) {
+	got := testFactTexts(memberSettingsFacts([]MemberSettingAnswer{
+		{Name: harnessApprovalsKey, Value: json.RawMessage(` {"mode":"auto"}`)}, {Name: harnessDeadlineDefaultsKey}, {Name: "models.allow", Value: json.RawMessage(`null`)},
+		{Name: harnessInstructionsKey, Value: json.RawMessage(`"Ask first.\nThen go."`)},
+	}))
+	want := []string{`setting: approvals | {"mode":"auto"}`, "setting: " + harnessDeadlineDefaultsKey + " | none", "setting: models.allow | none",
+		"instructions: Ask first.\nThen go.", "1 act: automatic_approvals", "1 agent: all_agents"}
+	if !slices.Equal(got, want) {
+		t.Errorf("the settings say %q, not %q", got, want)
+	}
+	for _, still := range []string{`{"mode":"ask"}`, `null`, `7`} {
+		if got := testFactTexts(memberSettingsFacts([]MemberSettingAnswer{{Name: harnessApprovalsKey, Value: json.RawMessage(still)}})); len(got) != 1 {
+			t.Errorf("%s: %q", still, got)
+		}
 	}
 }
 

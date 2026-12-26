@@ -95,6 +95,9 @@ func (self *CloudWizard) create(ctx context.Context, params *CloudCreateParams, 
 	progress, signIn := self.createProgress(stackId)
 	if launch == nil || (params.NewStackId == nil && (params.StackId == nil || progress.direct)) {
 		result, err := self.runCreate(ctx, read)
+		if err != nil {
+			self.dropConfirmed(stackId)
+		}
 		stopped := cloudCreateProgress{direct: launch != nil && (err != nil || result != nil && result.Pending != "")}
 		if err == nil && result != nil && result.SignIn != nil {
 			stopped.signInId = result.SignIn.SignInId
@@ -113,6 +116,9 @@ func (self *CloudWizard) create(ctx context.Context, params *CloudCreateParams, 
 	handedOff = launch(func(owner context.Context) {
 		defer func() { <-self.createGate }()
 		result, err := self.runCreate(owner, read)
+		if err != nil {
+			self.dropConfirmed(stackId)
+		}
 		stopped := cloudCreateProgress{}
 		if err != nil {
 			stopped.code, stopped.message = cloudProgressError(err)

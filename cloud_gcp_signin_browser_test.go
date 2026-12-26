@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !sidecar_page
+//go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // ur.io's sign-in at Google against FakeGcp: the token comes in the fragment of the page that Google goes back to, with no
 // code and no client's secret, and nothing in the redirect but this sign-in's own answer is taken.
@@ -37,7 +37,7 @@ func TestCloudGcpBrowserSignIn(t *testing.T) {
 		t.Fatal(err)
 	}
 	query := authorization.Query()
-	if query.Get("response_type") != "token" || query.Get("redirect_uri") != returnUrl || query.Get("scope") != sidecar.CloudGcpScopeCloudPlatformForTest ||
+	if query.Get("response_type") != "token" || query.Get("redirect_uri") != returnUrl || query.Get("scope") != sidecar.CloudGcpBrowserScopesForTest ||
 		query.Get("client_id") != testCloudGcpBrowserClientId || query.Has("access_type") || query.Has("code_challenge") || query.Has("include_granted_scopes") {
 		t.Errorf("authorization %v", query)
 	}

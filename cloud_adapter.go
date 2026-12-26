@@ -201,6 +201,13 @@ type CloudProjectLister interface {
 	SignInProjects(ctx context.Context, start *CloudSignInStart, redirectUrl string) ([]*CloudProject, error)
 }
 
+// An adapter that can say whose sign-in it would make a stack under, as the cloud names the person: in a browser the page
+// around the sign-in is no witness of that, so the person reads it before the making (cloud_confirm.go).
+type CloudPersonNamer interface {
+	// The address of the account that is signed in for stackId, else for a new stack. CLOUD_SIGN_IN without a live sign-in.
+	SignedInAs(ctx context.Context, stackId Id) (string, error)
+}
+
 // An adapter that lets go of a sign-in nobody ends: what it holds for start, its loopback's port and its token, goes at
 // once instead of at its lapse. One that was ended, or lapsed, has nothing left to let go of.
 type CloudSignInLeaver interface {

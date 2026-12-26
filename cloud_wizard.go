@@ -45,6 +45,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"sync"
 	"time"
@@ -68,6 +69,10 @@ type cloudWizardNetwork interface {
 	cloudDesignate(ctx context.Context, record *CloudStackRecord) error
 	// The network store's holder, false where none is designated.
 	cloudStoreHolder() (Id, bool, error)
+	// Whether this device asks the person itself before an act in their cloud, as a browser does, and the question: nil
+	// once they said yes, or where an app has asked them (cloud_confirm.go).
+	cloudConfirms() bool
+	cloudConfirm(ctx context.Context, act *cloudAct) error
 }
 
 // What a wizard runs on.
@@ -110,6 +115,8 @@ type CloudWizard struct {
 	stateLock sync.Mutex
 	// Progress between the confirmed call and status reads, never a second inventory.
 	creates map[Id]cloudCreateProgress
+	// where the person said yes to a stack's making in this process, until it fails (cloud_confirm.go)
+	confirmedCreates map[Id]cloudConfirmed
 	// the setup sign-ins open, by id
 	signIns map[Id]*CloudSignInStart
 	// the ended sign-in for a new stack whose making has not begun, zero for none
@@ -158,7 +165,7 @@ func newCloudWizard(args *CloudWizardArgs, network cloudWizardNetwork) (*CloudWi
 	}
 	return &CloudWizard{
 		args: &copied, settings: settings, network: network, createGate: make(chan struct{}, 1),
-		creates: map[Id]cloudCreateProgress{}, signIns: map[Id]*CloudSignInStart{}, begunDeletes: map[Id]*CloudStackFacts{}, enclaveRuns: map[Id]*cloudEnclaveRun{},
+		creates: map[Id]cloudCreateProgress{}, confirmedCreates: map[Id]cloudConfirmed{}, signIns: map[Id]*CloudSignInStart{}, begunDeletes: map[Id]*CloudStackFacts{}, enclaveRuns: map[Id]*cloudEnclaveRun{},
 		enclaveDisclosure: func(ctx context.Context, id string) (*ComputeDisclosureVerdict, error) {
 			check, err := copied.Sidecar.ComputeDisclosureCheck()
 			if err != nil {
@@ -421,9 +428,14 @@ func (self *CloudWizard) prepareCreate(ctx context.Context, params *CloudCreateP
 			Region: plan.Region, MachineType: plan.MachineType, DataDiskGiB: plan.DataDiskGiB, Services: slices.Clone(services),
 			Store: params.Store, Step: CloudStepNone, CreatorSidecarId: selfId, Devices: []CloudStackDevice{},
 		}
+		confirmed, err := self.confirmMaking(ctx, adapter, record, plan)
+		if err != nil {
+			return nil, err
+		}
 		if read, err = self.args.Stacks.Write(ctx, read, record); err != nil {
 			return nil, err
 		}
+		self.setConfirmed(stackId, confirmed)
 	} else {
 		if read, err = self.args.Stacks.Read(ctx, *params.StackId); err != nil {
 			return nil, err
@@ -453,6 +465,15 @@ func (self *CloudWizard) prepareCreate(ctx context.Context, params *CloudCreateP
 		}
 		if read.Record.Step == CloudStepEvidence && cloudEnclaveKind(read.Record.Kind) {
 			if _, err := self.verifiedEnclaveRun(read.Record); err != nil {
+				return nil, err
+			}
+		}
+		if read.Record.Step != CloudStepDesignate {
+			adapter, _, err := self.adapter(read.Record.Cloud)
+			if err != nil {
+				return nil, err
+			}
+			if err := self.confirmGoingOn(ctx, adapter, read.Record); err != nil {
 				return nil, err
 			}
 		}
@@ -707,6 +728,9 @@ func (self *cloudCreateRun) createStack(ctx context.Context, record *CloudStackR
 		}
 		planned = begun
 	}
+	if err := self.wizard.checkConfirmed(ctx, self.adapter, record.StackId, planned); err != nil {
+		return "", err
+	}
 	args.Planned = planned
 	var found *CloudStackResources
 	if err := self.try(ctx, func() error {
@@ -757,6 +781,9 @@ func (self *cloudCreateRun) createStack(ctx context.Context, record *CloudStackR
 	if found == nil || found.StackId != record.StackId || found.Cloud != record.Cloud ||
 		(cloudEnclaveKind(record.Kind) && found.Region != record.Region) {
 		return "", fmt.Errorf("%w: the adapter answered another stack", ErrCloud)
+	}
+	if err := self.wizard.checkConfirmed(ctx, nil, record.StackId, found); err != nil {
+		return "", err
 	}
 	record.Resources, record.Planned, record.MakingUntilMs = found, nil, 0
 	if !slices.ContainsFunc(record.Devices, func(device CloudStackDevice) bool { return device.SidecarId == selfId }) {
@@ -934,6 +961,9 @@ func (self *CloudWizard) Start(ctx context.Context, stackId Id) error {
 	if err := self.checkEnclaveTier(ctx, read.Record.Kind, read.Record.Cloud, read.Record.MachineType); err != nil {
 		return err
 	}
+	if err := self.confirm(ctx, &cloudAct{word: HarnessSaveWordCloudStarted, record: read.Record}); err != nil {
+		return err
+	}
 	return adapter.Start(ctx, read.Record.Resources)
 }
 
@@ -941,6 +971,9 @@ func (self *CloudWizard) Start(ctx context.Context, stackId Id) error {
 func (self *CloudWizard) Stop(ctx context.Context, stackId Id) error {
 	read, adapter, err := self.resources(ctx, stackId)
 	if err != nil {
+		return err
+	}
+	if err := self.confirm(ctx, &cloudAct{word: HarnessSaveWordCloudStopped, record: read.Record, isPress: true}); err != nil {
 		return err
 	}
 	return adapter.Stop(ctx, read.Record.Resources)
@@ -964,10 +997,13 @@ func (self *CloudWizard) Resize(ctx context.Context, stackId Id, shape string, d
 	if err != nil {
 		return nil, err
 	}
+	record.Shape, record.MachineType, record.DataDiskGiB = plan.Shape, plan.MachineType, plan.DataDiskGiB
+	if err := self.confirm(ctx, &cloudAct{word: HarnessSaveWordCloudResized, record: record, was: read.Record, price: plan.Price, isPriced: true}); err != nil {
+		return nil, err
+	}
 	if err := adapter.Resize(ctx, record.Resources, plan.MachineType, plan.DataDiskGiB); err != nil {
 		return nil, err
 	}
-	record.Shape, record.MachineType, record.DataDiskGiB = plan.Shape, plan.MachineType, plan.DataDiskGiB
 	written, err := self.args.Stacks.Write(ctx, read, record)
 	if err != nil {
 		return nil, err
@@ -990,35 +1026,69 @@ func (self *CloudWizard) DeleteRemoved(ctx context.Context, stackId Id, deleteSt
 	return self.deleteStack(ctx, stackId, deleteStore, true)
 }
 
-// Delete and DeleteRemoved.
-func (self *CloudWizard) deleteStack(ctx context.Context, stackId Id, deleteStore bool, removed bool) error {
-	read, adapter, err := self.readStack(ctx, stackId)
+// The stack as it may be deleted now, and whether its machine holds the network's store.
+func (self *CloudWizard) deletable(ctx context.Context, stackId Id, deleteStore bool) (read *CloudStackRead, adapter CloudAdapter, isStoreHolder bool, err error) {
+	read, adapter, err = self.readStack(ctx, stackId)
 	if err != nil {
-		return err
+		return nil, nil, false, err
 	}
 	record := read.Record
 	if record.SidecarId != nil {
 		holder, held, err := self.network.cloudStoreHolder()
 		if err != nil {
-			return err
+			return nil, nil, false, err
 		}
-		if held && holder == *record.SidecarId && !deleteStore {
-			return cloudRefusal(CloudCodeHoldsStore, "the VM's sidecar holds the network's store: move it first, or confirm deleting it")
+		isStoreHolder = held && holder == *record.SidecarId
+		if isStoreHolder && !deleteStore {
+			return nil, nil, false, cloudRefusal(CloudCodeHoldsStore, "the VM's sidecar holds the network's store: move it first, or confirm deleting it")
 		}
 		if self.network.cloudAdmitted(*record.SidecarId) {
-			return cloudRefusal(CloudCodeRevokeFirst, "revoke the VM's device before its VM and disk are deleted")
+			return nil, nil, false, cloudRefusal(CloudCodeRevokeFirst, "revoke the VM's device before its VM and disk are deleted")
 		}
 	}
 	if self.isMaking(record) {
-		return cloudRefusal(CloudCodeConflict, "it is still being made: delete it once that has ended, in some minutes at most")
+		return nil, nil, false, cloudRefusal(CloudCodeConflict, "it is still being made: delete it once that has ended, in some minutes at most")
 	}
+	return read, adapter, isStoreHolder, nil
+}
+
+// Delete and DeleteRemoved.
+func (self *CloudWizard) deleteStack(ctx context.Context, stackId Id, deleteStore bool, removed bool) error {
+	read, adapter, isStoreHolder, err := self.deletable(ctx, stackId, deleteStore)
+	if err != nil {
+		return err
+	}
+	record := read.Record
 	key := hex.EncodeToString(stackId[:])
-	testHookBarrier("cloud.delete.vm", key)
 	// with neither, no making came to the cloud, and there is only the record to take away
-	if resources := cmp.Or(record.Resources, record.Planned); resources != nil {
+	resources := cmp.Or(record.Resources, record.Planned)
+	isShutOut := false
+	if removed && resources != nil && self.network.cloudConfirms() {
+		// where the cloud lets this browser in, this deletes: more than the person's press for "it is gone" is for
+		_, err := adapter.Status(ctx, resources)
+		isShutOut = cloudShutsOut(record, err)
+	}
+	act := &cloudAct{word: HarnessSaveWordCloudDeleted, record: record, loses: cloudLoses(isStoreHolder)}
+	if resources == nil || isShutOut {
+		act = &cloudAct{word: HarnessSaveWordCloudDropped, record: record, isPress: true}
+	}
+	if err := self.confirm(ctx, act); err != nil {
+		return err
+	}
+	if self.network.cloudConfirms() {
+		// the question may have stood for minutes: what it said holds still, or nothing goes
+		again, _, isStoreHolderNow, err := self.deletable(ctx, stackId, deleteStore)
+		if err != nil {
+			return err
+		}
+		if isStoreHolderNow != isStoreHolder || !reflect.DeepEqual(again.Record, record) {
+			return cloudRefusal(CloudCodeFactsChanged, "the server isn't the one that was shown")
+		}
+	}
+	testHookBarrier("cloud.delete.vm", key)
+	if resources != nil && !isShutOut {
 		if err := adapter.Delete(ctx, resources); err != nil {
-			code := CloudErrorCode(err)
-			if gone := code == CloudCodeAccessRemoved || record.Planned != nil && code == CloudCodeSignIn; !removed || !gone {
+			if !removed || !cloudShutsOut(record, err) {
 				if record.Planned != nil {
 					return cloudCutOffError(record.Planned, err)
 				}
@@ -1076,6 +1146,7 @@ func (self *CloudWizard) dropStack(ctx context.Context, read *CloudStackRead) er
 	}
 	self.dropEnclaveRun(read.StackId)
 	self.setCreateProgress(read.StackId, cloudCreateProgress{})
+	self.dropConfirmed(read.StackId)
 	return nil
 }
 

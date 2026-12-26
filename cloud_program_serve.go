@@ -276,6 +276,11 @@ func (self *CloudProgram) act(ctx context.Context, ask *cloudProgramAsk, tell *s
 			}
 			return err
 		})
+	case cloudProgramSignedInAs:
+		err = cloudProgramCan(adapter, func(can CloudPersonNamer) (err error) {
+			answer.Text, err = can.SignedInAs(ctx, ask.StackId)
+			return err
+		})
 	case cloudProgramEndSignIn:
 		err = cloudProgramCan(adapter, func(can CloudSignInAdapter) error {
 			start, err := served.startOf(ask.SignIn, true)

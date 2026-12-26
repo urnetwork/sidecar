@@ -561,6 +561,15 @@ func (self *cloudProgramGcp) SignInProjects(ctx context.Context, start *CloudSig
 	return answer.Projects, nil
 }
 
+// See CloudPersonNamer.
+func (self *cloudProgramGcp) SignedInAs(ctx context.Context, stackId Id) (string, error) {
+	answer, err := self.act(ctx, cloudProgramSignedInAs, &cloudProgramAsk{StackId: stackId})
+	if err != nil {
+		return "", err
+	}
+	return answer.Text, nil
+}
+
 // See CloudSignInLeaver.
 func (self *cloudProgramGcp) LeaveSignIn(start *CloudSignInStart) {
 	signIn, err := newCloudProgramSignIn(start)

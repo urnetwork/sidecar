@@ -30,6 +30,9 @@
 // identity_team_deletion.go). The network's log asks a countersignature for most of those, but only of a device that has
 // a presence key, and a browser without one would sign with nobody asked.
 //
+// What a person does in their own cloud from a browser is asked for here too: with the key where it costs money or loses
+// data, and by a press in the key origin's sheet where it does neither (press; cloud_confirm.go).
+//
 // An app and ur ask for none here: their own confirmation stands before the save. They are asked once a host sets who
 // asks the person (SetHarnessSavePresence).
 
@@ -91,6 +94,8 @@ const (
 	HarnessSaveGoAppPublish HarnessSave = "go_app_publish"
 	// More money that a Go app may spend in a day.
 	HarnessSaveGoAppBudget HarnessSave = "go_app_budget"
+	// A machine in the person's own cloud: made, started, stopped, resized or deleted.
+	HarnessSaveOwnCloud HarnessSave = "own_cloud"
 	// Automatic approvals turned on, whose confirmation every other device checks (safety_modes_proof.go). Turning them to
 	// ask takes no presence.
 	HarnessSaveApprovals HarnessSave = "approvals"
@@ -146,6 +151,21 @@ func (self *Sidecar) SetHarnessSavePresence(presence func(ctx context.Context, s
 	self.savePresence.Store(&presence)
 }
 
+// Asks for the person's press in the key origin's own sheet, nil once it came, ending with ctx. ur.io's page Worker sets it
+// beside SetHarnessSavePresence.
+func (self *Sidecar) SetHarnessSavePress(press func(ctx context.Context, step *HarnessSaveStep) error) {
+	if press == nil {
+		self.savePress.Store(nil)
+		return
+	}
+	self.savePress.Store(&press)
+}
+
+// Whether this device is a browser's, where the page may say anything: only the key origin's sheet and the passkey count.
+func (self *Sidecar) asksInBrowser() bool {
+	return harnessSavesInBrowser || self != nil && self.savePresence.Load() != nil
+}
+
 // One save from its first check to its write. A lost race has the writer start over, and the person isn't asked again.
 type harnessSaveGate struct {
 	sidecar   *Sidecar
@@ -157,7 +177,7 @@ type harnessSaveGate struct {
 // one for each save, so what nobody declared is refused in a browser wherever it comes from. An app and ur have the
 // person confirm a save before it reaches the core, and are asked nothing. A nil Sidecar has nobody to ask.
 func (self *Sidecar) openHarnessSave(saving *harnessSaving) (*harnessSaveGate, error) {
-	asks := harnessSavesInBrowser || self != nil && self.savePresence.Load() != nil
+	asks := self.asksInBrowser()
 	if asks && saving == nil {
 		return nil, fmt.Errorf("%w: a browser saves only what the person confirmed", ErrHarnessConfigRefused)
 	}
@@ -184,6 +204,41 @@ func (self *harnessSaveGate) confirm(ctx context.Context, vaultId Id) error {
 	}
 	if err := self.sidecar.checkHarnessSavePresence(ctx, vaultId, self.saving); err != nil {
 		return err
+	}
+	self.confirmed = true
+	return nil
+}
+
+// Has the person press for the save in the key origin's own sheet, once: for one that costs nobody money and loses nothing.
+// ErrSidecarActPresence for everything else, and ErrHarnessConfigRefused, with nobody asked, where nothing says what it does.
+func (self *harnessSaveGate) press(ctx context.Context) error {
+	if self.confirmed {
+		return nil
+	}
+	if self.sidecar == nil {
+		return fmt.Errorf("%w: nobody to ask", ErrSidecarActPresence)
+	}
+	step := &HarnessSaveStep{Save: self.saving.save, Accepts: self.saving.accepts, Facts: self.saving.facts}
+	if err := checkHarnessSaveFacts(step.Save, step.Facts); err != nil {
+		return err
+	}
+	press := self.sidecar.savePress.Load()
+	if press == nil {
+		return fmt.Errorf("%w: nobody to ask", ErrSidecarActPresence)
+	}
+	pressCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := self.sidecar.clock.AfterFunc(harnessSaveWait, cancel)
+	defer stop()
+	err := (*press)(pressCtx, step)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err == nil {
+		err = pressCtx.Err()
+	}
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrSidecarActPresence, err)
 	}
 	self.confirmed = true
 	return nil

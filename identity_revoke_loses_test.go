@@ -7,7 +7,9 @@ package sidecar
 
 import (
 	"bytes"
+	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -161,6 +163,49 @@ func TestDeviceRevokeThatLosesFilesNeedsItsOwnDigest(t *testing.T) {
 	postedBody(t, posts[0], revoke)
 	if revoke.GetSinceN() != at {
 		t.Fatalf("signed from %d", revoke.GetSinceN())
+	}
+}
+
+// In a browser the page's word is no proof that anybody was shown it: the passkey is asked for where the log wants none, and
+// its sheet names the device and counts what is lost as the log has it, whatever the page showed. Nothing is signed without.
+func TestDeviceRevokeThatLosesFilesAsksInABrowser(t *testing.T) {
+	world := newRevokeTestWorld(t)
+	general, vault := protocol.RepoKind_REPO_KIND_GENERAL, protocol.RepoKind_REPO_KIND_VAULT
+	at, _ := world.bringIn(world.otherId, general, general, vault, protocol.RepoKind_REPO_KIND_AGENT)
+	world.apply(nil)
+	if plan := world.mustPreview(t, world.otherId, time.Time{}, at); plan.Presence {
+		t.Fatal("an app that asked the person itself asks for a key that the log doesn't want")
+	}
+	world.sidecar.SetHarnessSavePresence(func(ctx context.Context, step *HarnessSaveStep) SidecarPresenceCheck { return nil })
+	if plan := world.mustPreview(t, world.otherId, time.Time{}, at+1); plan.Presence || plan.Loses != nil {
+		t.Fatalf("a removal that loses nothing: %+v", plan)
+	}
+	plan := world.mustPreview(t, world.otherId, time.Time{}, at)
+	if !plan.Presence {
+		t.Fatal("the plan asks for no passkey")
+	}
+	said := [][]string{}
+	refuses := func(message []byte) (*bridge.WebAuthnEvidence, error) {
+		said = append(said, testFactTexts(world.sidecar.presenceSigns.factsOf(message)))
+		return nil, errors.New("the person refused")
+	}
+	for name, check := range map[string]SidecarPresenceCheck{"nobody to ask": nil, "the person's no": refuses} {
+		_, err := world.sidecar.RevokeDeviceChosen(t.Context(), plan.PlanId, &DeviceRevokeChoice{Loses: plan.Loses.Digest[:]}, SidecarActConfirmed, check)
+		if revokeCode(err) != DeviceRevokeCodeCancelled || len(world.posted(t)) != 0 {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	want := []string{"act: device_revoked", "device: " + world.otherId.String(), "files_lost: files_lost", "lost_projects: 2", "lost_vaults: 1", "lost_others: 1"}
+	if len(said) != 1 || !slices.Equal(said[0], want) {
+		t.Fatalf("the sheet said %q, not %q", said, want)
+	}
+
+	// one that another admin has to sign too can't be said without the network's policy, so nobody is asked
+	world.authority.edit(func() { world.authority.signatures[world.otherId] = 2 })
+	plan = world.mustPreview(t, world.otherId, time.Time{}, at)
+	_, err := world.sidecar.RevokeDeviceChosen(t.Context(), plan.PlanId, &DeviceRevokeChoice{Loses: plan.Loses.Digest[:]}, SidecarActConfirmed, refuses)
+	if revokeCode(err) != DeviceRevokeCodeCancelled || len(said) != 1 || len(world.posted(t)) != 0 {
+		t.Fatalf("a removal that can't be said: %v, asked %d times", err, len(said))
 	}
 }
 
