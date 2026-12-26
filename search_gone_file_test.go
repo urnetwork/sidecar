@@ -39,6 +39,13 @@ func TestASearchGoesOnWithoutAnIndexFileAnErasureTook(t *testing.T) {
 		if len(result.Hits) != len(paths) || len(result.Coverage) != 1 || result.Coverage[0].Uncovered != uncovered {
 			t.Fatalf("%s: an agent's search shows %d hits over %+v", when, len(result.Hits), result.Coverage)
 		}
+		agents, err := tools.Agents(t.Context(), &SearchToolEnv{Session: NewId()}, &SearchAgentsToolArgs{Task: "harbor"})
+		if err != nil {
+			t.Fatalf("%s: the search for agents: %v", when, err)
+		}
+		if len(agents.Coverage) != 1 || agents.Coverage[0].Uncovered != uncovered {
+			t.Fatalf("%s: the search for agents names %d groups, complete %v, over %+v", when, len(agents.Groups), agents.Complete, agents.Coverage)
+		}
 	}
 	expect("with the whole index", 0, "notes/ferry.md", "notes/harbor.md")
 
