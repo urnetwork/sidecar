@@ -190,6 +190,10 @@ type Sidecar struct {
 	// The newest generation a confirmed rejection ended. It does not start again: a re-enrollment binds
 	// the next one (D-CORE-8).
 	endedGeneration int64
+	// Why it ended, which outlasts a lock of the keychain (identity_deleted_question.go).
+	endedReason sidecarEndedReason
+	// How often the connection came back, as the host heard of it (ConnectionReturned).
+	connectionReturns *MonitorValue[uint64]
 	// The instance state the run loop last acted on, so Failed alarms once each time it is entered.
 	instanceState SidecarInstanceState
 	// Closing seals admission. Closed also revokes the enrollment used

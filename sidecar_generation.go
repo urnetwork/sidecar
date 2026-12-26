@@ -254,6 +254,7 @@ func (self *Sidecar) startGeneration(args *sidecarGenerationArgs) {
 			self.tokenRefused(refusedGeneration, reason)
 			self.generationRefused(refusedGeneration)
 		},
+		Deleted: self.expiredQuestion(generationNumber),
 		Restore: func(ctx context.Context) error {
 			var restorers []SidecarRestorer
 			if self.leg != nil {

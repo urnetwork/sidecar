@@ -125,6 +125,7 @@ func (self *Sidecar) endNetwork(ctx context.Context, networkId Id, keepStores bo
 		self.identity = nil
 		self.coreSecrets = nil
 		self.endedGeneration = 0
+		self.endedReason = sidecarEndedReason{}
 	}()
 	// a pass of the run loop that saw no network has closed the store this device serves and ended the generation
 	self.wake()
