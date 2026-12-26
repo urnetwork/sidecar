@@ -266,7 +266,7 @@ func (self *keyFetch) fetchFile(ctx context.Context, keySetId []byte, file *keyS
 	if err := partial.Close(); err != nil {
 		return err
 	}
-	testHookBarrier("setup_fetch.rename.before", file.Name)
+	testHookBarrier("setup_fetch.rename.before", file.Sha256)
 	if err := os.Rename(partialPath, path); err != nil {
 		return err
 	}

@@ -18,10 +18,13 @@ func TestDaemonTakesItsLockAgainPastAPurge(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	path, openCount := filepath.Join(directory, daemonLockFileName), 0
+	openCount := 0
 	SetTestHooks(&TestHooks{Barrier: func(name string, key string) {
-		if name != "daemon_lock.opened" || key != path {
+		if name != "daemon_lock.opened" {
 			return
+		}
+		if key != "" {
+			t.Errorf("the barrier names %q, and a barrier's key holds no path (I-13)", key)
 		}
 		openCount += 1
 		if openCount == 1 {
