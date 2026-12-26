@@ -484,6 +484,18 @@ func (self *jjCommand) update(ctx context.Context) error {
 			heads[next] = true
 		}
 	}
+	// what a replaced commit stood on stays, though all that came after it went elsewhere
+	for oid := range self.replaced {
+		commit, err := self.commit(ctx, oid)
+		if err != nil {
+			return err
+		}
+		for _, parent := range commit.parents {
+			for _, next := range self.now(parent) {
+				heads[next] = true
+			}
+		}
+	}
 	self.made = nil
 	return self.settleHeads(ctx, heads)
 }
