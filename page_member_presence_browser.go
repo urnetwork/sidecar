@@ -6,16 +6,16 @@
 // private key, so nothing here holds one, and the id is all that is stored:
 //
 //	create   a fresh challenge and user handle go to the page, and the answer's client data must be a create of that
-//	         challenge, same-origin (no crossOrigin, no topOrigin) and from an origin of §16.6's list
-//	         (CheckWebAuthnRegistrationClientData); its key must be an ECDSA P-256 SubjectPublicKeyInfo. The key_id is
-//	         the first KeyIdByteCount bytes of the credential id's SHA-256, as the FIDO provider's, and the mapping
-//	         is staged before anything is signed, so a KeyRegister that lands has its credential, and one that signs
+//	         challenge from the key origin's own document (bridge.CheckKeyOriginRegistrationClientData): ur.io's page
+//	         makes no key, since a script there could answer with one of its own; its key must be an ECDSA P-256
+//	         SubjectPublicKeyInfo. The key_id is the first KeyIdByteCount bytes of the credential id's SHA-256, as the
+//	         FIDO provider's, and the mapping is staged before anything is signed, so a KeyRegister that lands has its credential, and one that signs
 //	         nothing has it removed again (RegisterPresenceKey removes the key)
 //	assert   the challenge is SHA-256 of the native bytes given, the credential the one stored for the key_id; the
-//	         answer must name that credential and carry a get of that challenge, bounded fields: same-origin for a new
-//	         key's proof, and for a decision also from the key origin's own document (owner decision 1437), which the
-//	         native check alone tells. The evidence is then verified by the native checks (origin, RP, UP and UV, the
-//	         signature against the key row) before anything is signed
+//	         answer must name that credential and carry a get of that challenge, bounded fields, from the key origin's
+//	         own document too (owner decision 1441), which says beside it what is approved. The evidence is then
+//	         verified by the native checks (origin, RP, UP and UV, the signature against the key row) before anything
+//	         is signed
 //
 // A new key's proof and a countersignature are separate ceremonies, each its own click. Safe for concurrent use.
 
@@ -184,9 +184,6 @@ func (self *pagePresenceProvider) Register(ctx context.Context) (*PresenceKeyHan
 		!self.browser.clientDataMatches(answer.ClientDataJson, PagePresenceCreate, challenge) {
 		return nil, ErrPagePresenceAnswer
 	}
-	if err := bridge.CheckWebAuthnRegistrationClientData(answer.ClientDataJson); err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrPagePresenceAnswer, err)
-	}
 	parsed, err := x509.ParsePKIXPublicKey(answer.PublicKeySpki)
 	if err != nil {
 		return nil, ErrPagePresenceAnswer
@@ -273,23 +270,19 @@ func (self *pagePresenceProvider) Remove(keyId []byte) error {
 	return store.Remove(hex.EncodeToString(keyId))
 }
 
-// Whether data is operation's client data over challenge, within its bound, and from a same-origin, top-level ceremony
-// where a key is made. Which origins a decision may come from, framed or not, is the native verifiers' to check.
+// Whether data is operation's client data over challenge, within its bound, from a ceremony of the key origin's own
+// document.
 func (self *pagePresenceBrowser) clientDataMatches(data []byte, operation string, challenge []byte) bool {
-	kind := "webauthn.get"
-	if operation == PagePresenceCreate {
-		kind = "webauthn.create"
-	}
 	if len(data) == 0 || self.settings.ClientDataMaxByteCount < len(data) {
 		return false
 	}
-	var clientData struct {
-		Type        string `json:"type"`
-		Challenge   string `json:"challenge"`
-		CrossOrigin bool   `json:"crossOrigin"`
-		TopOrigin   string `json:"topOrigin"`
+	checkOrigin := bridge.CheckKeyOriginAssertionClientData
+	if operation == PagePresenceCreate {
+		checkOrigin = bridge.CheckKeyOriginRegistrationClientData
 	}
-	return json.Unmarshal(data, &clientData) == nil && clientData.Type == kind &&
-		clientData.Challenge == base64.RawURLEncoding.EncodeToString(challenge) &&
-		(operation == PagePresenceDecide || !clientData.CrossOrigin && clientData.TopOrigin == "")
+	var clientData struct {
+		Challenge string `json:"challenge"`
+	}
+	return checkOrigin(data) == nil && json.Unmarshal(data, &clientData) == nil &&
+		clientData.Challenge == base64.RawURLEncoding.EncodeToString(challenge)
 }

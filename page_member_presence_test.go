@@ -62,7 +62,7 @@ type testPageBrowser struct {
 }
 
 func newTestPageBrowser(t *testing.T) *testPageBrowser {
-	return &testPageBrowser{t: t, origin: testPresenceOrigin, credentials: map[string]*ecdsa.PrivateKey{}}
+	return &testPageBrowser{t: t, origin: testPresenceKeyOrigin, credentials: map[string]*ecdsa.PrivateKey{}}
 }
 
 func (self *testPageBrowser) clientData(kind string, origin string, challenge []byte) []byte {
@@ -148,9 +148,12 @@ func newTestPagePresenceStore(t *testing.T) SidecarStore {
 	return instance.Store(&networkId)
 }
 
-// The approver world's page channel with the browser's presence on.
+// The approver world's page channel with the browser's presence on, its device admitted as the browser it is.
 func newTestPresencePageChannel(t *testing.T, world *testApproverWorld) *PageApprovalChannel {
 	t.Helper()
+	world.authority.stateLock.Lock()
+	world.authority.sidecars[world.sidecar.currentIdentity().SidecarId].Row.Capabilities = configCapabilityBrowser
+	world.authority.stateLock.Unlock()
 	channel, err := newPageApprovalChannel(t.Context(), world.sidecar, func() error { return nil }, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -201,7 +204,7 @@ func enrollTestPageKey(t *testing.T, world *testApproverWorld, channel *PageAppr
 	if err := proto.Unmarshal(posted[0].GetBody(), register); err != nil {
 		t.Fatal(err)
 	}
-	if err := VerifyPresenceRegistration(register, posted[0]); err != nil {
+	if err := VerifyBrowserPresenceRegistration(register, posted[0]); err != nil {
 		t.Fatalf("the key's own proof: %v", err)
 	}
 	row := &bridge.KeyRow{KeyId: register.GetKeyId(), MemberId: register.GetMemberId(), Alg: register.GetAlg(),
@@ -277,7 +280,7 @@ func TestPageWorkerApprovesItsOwnRequestWithTheBrowsersKey(t *testing.T) {
 	if err := VerifyPresenceSigned(signed.Signed, ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, identity.IdentityPublicKey, row); err != nil {
 		t.Fatalf("the presence decision does not verify: %v", err)
 	}
-	if !bytes.Contains(signed.Signed.GetWebauthn().GetClientDataJson(), fmt.Appendf(nil, `"origin":%q`, testPresenceOrigin)) {
+	if !bytes.Contains(signed.Signed.GetWebauthn().GetClientDataJson(), fmt.Appendf(nil, `"origin":%q`, testPresenceKeyOrigin)) {
 		t.Fatalf("the countersignature's client data: %s", signed.Signed.GetWebauthn().GetClientDataJson())
 	}
 	if _, err := channel.AnswerPresence(t.Context(), sessionId, PagePresenceAnswer{}); !errors.Is(err, ErrPagePresenceSession) {
@@ -288,15 +291,19 @@ func TestPageWorkerApprovesItsOwnRequestWithTheBrowsersKey(t *testing.T) {
 	}
 }
 
-// Owner decision 1437: the key origin's frame answers a decision's ceremony with the key ur.io's page enrolled, and
-// Safari's names no page above it. Under another page, or from ur.io's own document in a frame, nothing is signed.
+// Owner decision 1441: the key origin's own document answers a decision's ceremony, in its frame on ur.io's page, where
+// Safari names no page above it, or in a window of its own. Under another page, and from ur.io's own document wherever that
+// stands, nothing is signed.
 func TestPageWorkerDecidesFromTheKeyOriginsFrame(t *testing.T) {
 	keyOrigin := testPresenceSubdomainOrigin("sidecar")
 	for _, c := range []struct {
 		origin    string
 		topOrigin string
+		isTop     bool
 		decides   bool
 	}{
+		{origin: keyOrigin, isTop: true, decides: true},
+		{origin: testPresenceOrigin, isTop: true},
 		{origin: keyOrigin, topOrigin: testPresenceOrigin, decides: true},
 		{origin: keyOrigin, decides: true},
 		{origin: keyOrigin, topOrigin: "https://phish.example"},
@@ -310,7 +317,7 @@ func TestPageWorkerDecidesFromTheKeyOriginsFrame(t *testing.T) {
 		browser := newTestPageBrowser(t)
 		row := enrollTestPageKey(t, world, channel, browser)
 		card := testPageCard(t, channel, request.ApprovalId())
-		browser.getOrigin, browser.crossOrigin, browser.topOrigin = c.origin, true, c.topOrigin
+		browser.getOrigin, browser.crossOrigin, browser.topOrigin = c.origin, !c.isTop, c.topOrigin
 		step, err := channel.DecideWithPresence(t.Context(),
 			PageApprovalDecision{ApprovalId: request.ApprovalId(), Decision: SidecarDecisionApprove, Confirmation: card.Confirmation})
 		if err != nil {
@@ -446,21 +453,23 @@ func TestPageWithoutPresenceShowsItsOwnRequestUnavailable(t *testing.T) {
 	}
 }
 
-// A create from a frame, of another challenge, or a proof another origin asserted, signs nothing; a staged credential
-// is removed again.
+// A create from ur.io's page or under another site, of another challenge, or a proof another origin asserted, signs
+// nothing; a staged credential is removed again.
 func TestPageEnrollmentRefusesAnotherOriginOrChallenge(t *testing.T) {
 	for _, change := range []struct {
 		name   string
 		browse func(browser *testPageBrowser)
 	}{
-		{name: "frame", browse: func(browser *testPageBrowser) {
-			browser.origin, browser.crossOrigin, browser.topOrigin = testPresenceSubdomainOrigin("sidecar"), true, testPresenceOrigin
+		// ur.io's page makes no key, since a script there can answer with one of its own
+		{name: "ur.io's page", browse: func(browser *testPageBrowser) { browser.origin = testPresenceOrigin }},
+		{name: "another site's frame", browse: func(browser *testPageBrowser) {
+			browser.crossOrigin, browser.topOrigin = true, "https://phish.example"
 		}},
 		{name: "same-site page", browse: func(browser *testPageBrowser) { browser.origin = testPresenceSubdomainOrigin("preview") }},
 		{name: "challenge", browse: func(browser *testPageBrowser) { browser.challenge = make([]byte, 32) }},
 		{name: "P-384 key", browse: func(browser *testPageBrowser) { browser.curve = elliptic.P384() }},
 		{name: "proof's origin", browse: func(browser *testPageBrowser) { browser.getOrigin = testPresenceSubdomainOrigin("preview") }},
-		{name: "proof from the key origin", browse: func(browser *testPageBrowser) { browser.getOrigin = testPresenceSubdomainOrigin("sidecar") }},
+		{name: "proof from ur.io's page", browse: func(browser *testPageBrowser) { browser.getOrigin = testPresenceOrigin }},
 	} {
 		world := newTestApproverWorld(t)
 		t.Cleanup(world.sidecar.InstallApproverLog(world.log))
