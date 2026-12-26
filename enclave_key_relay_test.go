@@ -159,3 +159,26 @@ func TestEnclaveKeyRelayWaitsOnlyItsBounds(t *testing.T) {
 		t.Errorf("a launch nobody stands by: %v", err)
 	}
 }
+
+// A relay made with no clock waits by the machine's own: the daemon makes it so, and a wait asks the clock before it
+// looks for who stands.
+func TestEnclaveKeyRelayWithNoClockWaitsByTheMachines(t *testing.T) {
+	relay := NewEnclaveKeyRelay(nil, nil)
+	enclaveId := testConfigId("relay enclave")
+	command, err := EnclaveIndexerKeyCommand(enclaveId, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	commands := standTestEnclaveKey(t, t.Context(), relay, enclaveId)
+	done := startTestEnclaveKeyRun(t.Context(), relay, command)
+	if handed := <-commands; handed == nil {
+		t.Fatal("the process that stands got no command")
+	}
+	key := testAuthKeyBearer()
+	if err := relay.Answer(enclaveId, key); err != nil {
+		t.Fatal(err)
+	}
+	if run := <-done; run.err != nil || len(run.answer) == 0 {
+		t.Fatalf("the launch got %q, %v", run.answer, run.err)
+	}
+}

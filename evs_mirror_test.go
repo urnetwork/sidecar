@@ -10,6 +10,7 @@ package sidecar
 import (
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -374,6 +375,14 @@ func TestEvsMirrorKeepsWhatAnImportTook(t *testing.T) {
 			}
 			if held, ok, err := mirror.Store().Ref(world.refId); err != nil || !ok || held.Version != version || held.Chain != chain {
 				t.Errorf("what the mirror holds %d pushes past the import: %+v %v", laterPushes, held, err)
+			}
+			// what the store in use lacks is told by its head: below what is held, or gone on from the export
+			reason := fmt.Sprintf("ref %s: evs answers a head below the mirror's version %d", world.refId, version)
+			if 0 < laterPushes {
+				reason = fmt.Sprintf("ref %s: evs answers another history than the mirror's version %d", world.refId, version)
+			}
+			if coverage, err := mirror.Coverage(t.Context()); err != nil || coverage.Full || !slices.Contains(coverage.Reasons, reason) {
+				t.Errorf("the coverage %d pushes past the import: %+v %v, want %q", laterPushes, coverage, err, reason)
 			}
 		}
 		if alarms := evsImportedTestAlarms(device); (alarms == 0) != signed {
