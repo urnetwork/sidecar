@@ -1066,8 +1066,6 @@ type sidecarTlsPublishBackend struct {
 // A listener and the front on it.
 type sidecarTlsPublishEndpoint struct {
 	front *TlsFront
-	// Sidecar.Sign, for the links (tls_publish_link.go)
-	sign TlsKeyAttestationSignFunction
 }
 
 // Closes the front, which closes its listener.
@@ -1288,7 +1286,7 @@ func (self *sidecarTlsPublishBackend) serve(ctx context.Context, target *TlsFron
 		listener.Close()
 		return nil, err
 	}
-	return &sidecarTlsPublishEndpoint{front: front, sign: sidecar.Sign}, nil
+	return &sidecarTlsPublishEndpoint{front: front}, nil
 }
 
 // See tlsPublishBackend. Refused with no grant filer.
