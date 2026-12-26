@@ -62,6 +62,11 @@ func TestTeamProjectsAsEachReadsThem(t *testing.T) {
 	if named != 1 {
 		t.Errorf("the access given: %+v", own.Access)
 	}
+	asAgent := test.view(owner, test.net.ownerMemberId)
+	asAgent.forAgent = true
+	if seen := asAgent.projects(items, &TeamProjectsArgs{RepoId: &test.repoId}); len(seen) != 1 || len(seen[0].Access) != 0 {
+		t.Errorf("an agent on its admin's device reads %+v", seen[0])
+	}
 	if other := test.view(readerDevice, test.reader).projects(items, &TeamProjectsArgs{MemberId: &test.writer}); len(other) != 0 {
 		t.Errorf("another member's projects: %+v", other)
 	}

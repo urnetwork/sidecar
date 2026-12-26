@@ -2657,7 +2657,8 @@ ur directory request <repo|worker|sock:name> [--role reader|writer|deposit] [--p
 ur directory requests [--mine | --incoming] [--state pending|decided|expired]
 ur directory approve <request> [--for d] [--role r] [--subject member|sidecar]
 ur directory deny <request> [--note t]                   ur directory cancel <request>
-ur directory access <repo> [--end member]                (whom its admins gave access by name; --end takes one's back)
+ur directory access <repo> [--end member]                (whom its admins gave access by name, on an admin's device; elsewhere
+                     the person's own; --end takes one's back. A person's alone: no agent and no program is answered)
 ur admin directory [--runs auto|prompt|off] [--workers on|off] [--window d] [--keep d] [--searchable d]
 --private     on every repo-creating command (ur mount add, ur id group-create, the SDK's CreateRepo, the apps)
 signing       announce, revoke, approve, deny, erase, access --end, a runs value wider than .ur's and ur admin directory sign

@@ -55,7 +55,7 @@ func TestRepoAccessListsWhatStands(t *testing.T) {
 	test := newTestRepoAccess(t)
 	state := test.net.log.State()
 	now := time.UnixMilli(state.TimeMs())
-	access, err := state.repoAccess(test.repoId, test.net.owner.sidecarId, now)
+	access, err := state.repoAccess(test.repoId, test.net.owner.sidecarId, test.net.ownerMemberId, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,21 +69,50 @@ func TestRepoAccessListsWhatStands(t *testing.T) {
 			t.Errorf("row %+v", row)
 		}
 	}
-	later, err := state.repoAccess(test.repoId, test.net.owner.sidecarId, now.Add(2*time.Hour))
+	later, err := state.repoAccess(test.repoId, test.net.owner.sidecarId, test.net.ownerMemberId, now.Add(2*time.Hour))
 	if err != nil || len(later.Rows) != 1 || later.Rows[0].Subject != test.writer {
 		t.Errorf("once the reader's hour is over: %+v, %v", later, err)
 	}
-	if other, err := state.repoAccess(test.repoId, NewId(), now); err != nil || other.Admin || other.Read || other.Write {
+	if other, err := state.repoAccess(test.repoId, NewId(), Id{}, now); err != nil || other.Admin || other.Read || other.Write || len(other.Rows) != 0 {
 		t.Errorf("a stranger's device: %+v, %v", other, err)
 	}
-	if _, err := state.repoAccess(NewId(), test.net.owner.sidecarId, now); !errors.Is(err, ErrRepoAccessUnknown) {
+	if _, err := state.repoAccess(NewId(), test.net.owner.sidecarId, test.net.ownerMemberId, now); !errors.Is(err, ErrRepoAccessUnknown) {
 		t.Errorf("a repo of no such id: %v", err)
 	}
 }
 
-// Taking access back signs one RepoRevoke, of that person's alone.
+// Another member's device reads its person's own access, and neither that others have some nor whose.
+func TestRepoAccessIsThePersonsOwnElsewhere(t *testing.T) {
+	test := newTestRepoAccess(t)
+	state := test.net.log.State()
+	now := time.UnixMilli(state.TimeMs())
+	access, err := state.repoAccess(test.repoId, NewId(), test.reader, now)
+	if err != nil || access.Admin || len(access.Rows) != 1 || access.Rows[0].Subject != test.reader {
+		t.Fatalf("a member with access reads %+v, %v", access, err)
+	}
+	owner := test.net.owner.sidecarId
+	if stands := state.repoAccessOf(test.repoId, test.writer, owner, now); stands == nil || stands.ExpiresMillis != 0 {
+		t.Errorf("the writer's access that an approval would replace: %+v", stands)
+	}
+	if stands := state.repoAccessOf(test.repoId, NewId(), owner, now); stands != nil {
+		t.Errorf("nobody's access: %+v", stands)
+	}
+	stranger, _ := test.net.consentedMember("nobody yet")
+	if access, err := test.net.log.State().repoAccess(test.repoId, NewId(), stranger, now); err != nil || len(access.Rows) != 0 {
+		t.Fatalf("a member without access reads %+v, %v", access, err)
+	}
+	test.sidecar.identity.SidecarId = NewId()
+	if access, err := test.sidecar.RepoAccess(test.repoId); err != nil || access.Admin || len(access.Rows) != 0 {
+		t.Fatalf("a device that is no admin reads %+v, %v", access, err)
+	}
+}
+
+// Taking access back signs one RepoRevoke, of that person's alone. It works while asking and deciding are off.
 func TestEndRepoAccessSignsOneRevoke(t *testing.T) {
 	test := newTestRepoAccess(t)
+	if DefaultSidecarSettings().Directory.AccessRequests || test.sidecar.Directory() != nil {
+		t.Fatal("asking is on")
+	}
 	if err := test.sidecar.EndRepoAccess(t.Context(), &RepoAccessEndArgs{RepoId: test.repoId, Subject: test.writer, Confirmed: true}); err != nil {
 		t.Fatal(err)
 	}

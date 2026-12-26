@@ -29,6 +29,8 @@ type TeamProjectsArgs struct {
 	MemberId *Id
 	// This repo alone.
 	RepoId *Id
+	// An agent asks: whom a repo's admins gave access is for a person.
+	ForAgent bool
 }
 
 // One project.
@@ -108,26 +110,32 @@ type DirectoryRequestNames struct {
 	MemberName  string `json:"member_name,omitempty"`
 	DeviceName  string `json:"device_name,omitempty"`
 	ProjectName string `json:"project_name,omitempty"`
+	// The access by name that whoever the request is for has already, nil for none. One stands for each, so an approval
+	// replaces it: a question says so, and until when, where what stands lasts longer or allows more.
+	Stands *RepoAccessRow `json:"stands,omitempty"`
 }
 
 // The names of each of requests, which GetRequests answered, in its order.
 func (self *Sidecar) DirectoryRequestNames(ctx context.Context, requests []*DirectoryRequestView) []*DirectoryRequestNames {
 	names := self.teamProjectNames(ctx)
-	client := self.Directory()
+	client, identity := self.Directory(), self.Identity()
 	state, _ := self.verifiedConfigState()
 	named := make([]*DirectoryRequestNames, 0, len(requests))
 	for _, request := range requests {
 		row := &DirectoryRequestNames{DeviceName: names.devices[request.RequesterSidecarId]}
 		if state != nil {
-			if device := state.SidecarRow(request.RequesterSidecarId); device != nil {
-				if memberId, untagged := configRowMember(device); untagged {
-					row.MemberId, row.MemberName = memberId, names.members[memberId]
+			row.MemberId = state.memberIdOf(request.RequesterSidecarId)
+			row.MemberName = names.members[row.MemberId]
+		}
+		if request.TargetKind == DirectoryTargetKindRepo {
+			repoId := recordIdOf(request.Request.GetTarget().GetRepoId())
+			if client != nil {
+				if item, shown := client.RepoItem(repoId); shown {
+					row.ProjectName = item.Announcement.GetWhat().GetTitle()
 				}
 			}
-		}
-		if client != nil && request.TargetKind == DirectoryTargetKindRepo {
-			if item, shown := client.RepoItem(recordIdOf(request.Request.GetTarget().GetRepoId())); shown {
-				row.ProjectName = item.Announcement.GetWhat().GetTitle()
+			if state != nil && identity != nil {
+				row.Stands = state.repoAccessOf(repoId, recordIdOf(request.Request.GetSubject()), identity.SidecarId, clockOrReal(self.clock).Now())
 			}
 		}
 		named = append(named, row)
@@ -162,11 +170,8 @@ func (self *Sidecar) TeamProjects(ctx context.Context, args *TeamProjectsArgs) (
 		return nil, err
 	}
 	view := &teamProjectsView{
-		state: state, sidecarId: identity.SidecarId, now: clockOrReal(self.clock).Now().UnixMilli(), requests: requests,
-		names: self.teamProjectNames(ctx),
-	}
-	if row := state.SidecarRow(identity.SidecarId); row != nil {
-		view.memberId, _ = configRowMember(row)
+		state: state, sidecarId: identity.SidecarId, memberId: state.memberIdOf(identity.SidecarId),
+		now: clockOrReal(self.clock).Now().UnixMilli(), requests: requests, names: self.teamProjectNames(ctx), forAgent: args.ForAgent,
 	}
 	return view.projects(items, args), nil
 }
@@ -180,6 +185,7 @@ type teamProjectsView struct {
 	now      int64
 	requests []*DirectoryRequestView
 	names    *teamProjectNames
+	forAgent bool
 }
 
 func (self *teamProjectsView) projects(items []*DirectoryItem, args *TeamProjectsArgs) []*TeamProject {
@@ -207,7 +213,7 @@ func (self *teamProjectsView) projects(items []*DirectoryItem, args *TeamProject
 
 // The project of a repo and its item, nil for none; nil for a repo that takes no access by name, an inbox among them.
 func (self *teamProjectsView) project(repoId Id, item *DirectoryItem) *TeamProject {
-	access, err := self.state.repoAccess(repoId, self.sidecarId, time.UnixMilli(self.now))
+	access, err := self.state.repoAccess(repoId, self.sidecarId, self.memberId, time.UnixMilli(self.now))
 	if err != nil || self.state.Repo(repoId).GetInbox() != protocol.RepoInbox_REPO_INBOX_NONE {
 		return nil
 	}
@@ -225,11 +231,10 @@ func (self *teamProjectsView) project(repoId Id, item *DirectoryItem) *TeamProje
 		}
 	}
 	for _, row := range access.Rows {
-		if row.Subject == self.sidecarId || self.memberId != (Id{}) && row.Subject == self.memberId {
+		if row.isOf(self.sidecarId, self.memberId) {
 			project.UntilMillis = row.ExpiresMillis
 		}
-		if !access.Admin {
-			// who else has access is for the repo's admins to see here
+		if !access.Admin || self.forAgent {
 			continue
 		}
 		given := &TeamProjectAccess{RepoAccessRow: *row, MemberName: self.names.members[row.MemberId]}

@@ -486,7 +486,9 @@ func urDirectoryCommandMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err := call.Sidecar.TaintAncestorRuns(ctx, pid); err != nil {
 					return nil, fmt.Errorf("the caller's runs were not tainted, so no untrusted text is returned: %w", err)
 				}
-				projects, err := call.Sidecar.TeamProjects(ctx, &sidecar.TeamProjectsArgs{MemberId: params.MemberId, RepoId: params.RepoId})
+				projects, err := call.Sidecar.TeamProjects(ctx, &sidecar.TeamProjectsArgs{
+					MemberId: params.MemberId, RepoId: params.RepoId, ForAgent: call.UnderHarness(ctx),
+				})
 				if err != nil {
 					return nil, err
 				}

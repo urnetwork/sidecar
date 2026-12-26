@@ -39,7 +39,12 @@ type RepoAccessRow struct {
 	ExpiresMillis int64 `json:"expires_millis,omitempty"`
 }
 
-// A repo's access by name at one state.
+// Whether the access is the device's of sidecarId, by its own id or by its member's, zero for none.
+func (self *RepoAccessRow) isOf(sidecarId Id, memberId Id) bool {
+	return self.Subject == sidecarId || memberId != (Id{}) && self.Subject == memberId
+}
+
+// A repo's access by name at one state, as one device may read it.
 type RepoAccess struct {
 	RepoId Id `json:"repo_id"`
 	// This device is one of the repo's admins: it decides on requests, and takes access back.
@@ -47,12 +52,13 @@ type RepoAccess struct {
 	// What this device may do there now, by any rule or grant.
 	Read  bool `json:"read,omitempty"`
 	Write bool `json:"write,omitempty"`
-	// Standing access alone, by member and subject.
+	// Standing access alone, by member and subject: everyone's for an admin device, and for any other its person's own.
 	Rows []*RepoAccessRow `json:"rows,omitempty"`
 }
 
-// A repo's access by name at this state: ErrRepoAccessUnknown for a repo that takes none.
-func (self *ConfigState) repoAccess(repoId Id, sidecarId Id, now time.Time) (*RepoAccess, error) {
+// A repo's access by name at this state, as the device sidecarId of the member memberId, zero for none, may read it:
+// ErrRepoAccessUnknown for a repo that takes none.
+func (self *ConfigState) repoAccess(repoId Id, sidecarId Id, memberId Id, now time.Time) (*RepoAccess, error) {
 	acl, err := self.Acl()
 	if err != nil {
 		return nil, err
@@ -85,6 +91,10 @@ func (self *ConfigState) repoAccess(repoId Id, sidecarId Id, now time.Time) (*Re
 		} else {
 			continue
 		}
+		if !access.Admin && !row.isOf(sidecarId, memberId) {
+			// who else has access is for the repo's admins
+			continue
+		}
 		access.Rows = append(access.Rows, row)
 	}
 	slices.SortFunc(access.Rows, func(a *RepoAccessRow, b *RepoAccessRow) int {
@@ -93,7 +103,20 @@ func (self *ConfigState) repoAccess(repoId Id, sidecarId Id, now time.Time) (*Re
 	return access, nil
 }
 
-// Who has access to a general repo by name, at this device's newest verified state.
+// One subject's access by name that stands, as the device sidecarId may read it; nil for none.
+func (self *ConfigState) repoAccessOf(repoId Id, subject Id, sidecarId Id, now time.Time) *RepoAccessRow {
+	access, err := self.repoAccess(repoId, sidecarId, self.memberIdOf(sidecarId), now)
+	if err != nil {
+		return nil
+	}
+	i := slices.IndexFunc(access.Rows, func(row *RepoAccessRow) bool { return row.Subject == subject })
+	if i < 0 {
+		return nil
+	}
+	return access.Rows[i]
+}
+
+// Who has access to a general repo by name, at this device's newest verified state, as far as this device may read it.
 func (self *Sidecar) RepoAccess(repoId Id) (*RepoAccess, error) {
 	identity := self.Identity()
 	if identity == nil {
@@ -103,7 +126,17 @@ func (self *Sidecar) RepoAccess(repoId Id) (*RepoAccess, error) {
 	if err != nil {
 		return nil, err
 	}
-	return state.repoAccess(repoId, identity.SidecarId, clockOrReal(self.clock).Now())
+	return state.repoAccess(repoId, identity.SidecarId, state.memberIdOf(identity.SidecarId), clockOrReal(self.clock).Now())
+}
+
+// The member whose untagged device sidecarId is, zero for none.
+func (self *ConfigState) memberIdOf(sidecarId Id) Id {
+	if row := self.SidecarRow(sidecarId); row != nil {
+		if memberId, untagged := configRowMember(row); untagged {
+			return memberId
+		}
+	}
+	return Id{}
 }
 
 // One subject's access to take back.
