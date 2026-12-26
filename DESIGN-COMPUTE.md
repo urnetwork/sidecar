@@ -23442,7 +23442,7 @@ tuned.<model>   model      the exact model measured: its name without the effort
 - **Size:** 82 KB for 288 runs in a scripted tuning, so about 150 KB for 528. More than 1 MB is refused.
 - **The preview** is the file: the result in words, then "Everything that is sent", which opens all of it. What is sent is byte for byte what was shown.
 - **The way out** is the Support conversation, as the person's own message with this file. Every check that message has applies: the secret scan, the network's support setting, the notice, the confirmation. Nothing in tuning sends by itself, and an agent can't send one.
-- **Paid runs aren't thrown away** (the lead, 2026-12-26). A tuning whose model, settings or tasks changed can't go on, since its runs and new ones would measure two things. The person sends what it measured as an unfinished file, or starts a new one with its whole cost said. Another version of the program alone changes nothing that a run measures: the model, the release's settings for it, the revision of each field and the tasks are compared, and while all of them are the same the runs count. The person goes on with it themselves, with the cost of what is left, and it never goes on by itself.
+- **Paid runs aren't thrown away** (decision 1445, the lead's). A tuning whose model, settings or tasks changed can't go on, since its runs and new ones would measure two things. The person sends what it measured as an unfinished file, or starts a new one with its whole cost said. Another version of the program alone changes nothing that a run measures: the model, the release's settings for it, the revision of each field and the tasks are compared, and while all of them are the same the runs count. The person goes on with it themselves, with the cost of what is left, and it never goes on by itself.
 - **Transcripts** aren't kept, so there is none to add. A person who wants to tell us something writes it in the message.
 
 ### 55.8 What URnetwork does with it
@@ -23630,7 +23630,7 @@ ur tune forget <id>                     removes a tuning and its ledger from thi
 - **What the second program can't do.** It gets no key, has no network, and reaches no file in the person's store but the tunings' own, by name. What a provider said in an error stays in the page's Worker. Only an id crosses.
 - **The limit holds between the two** (55.5). A call is made only once the second program has admitted it, which it does after the call's most is reserved in the page's store. If either ends in between, the reservation counts as spent.
 - **While the page is open.** A tab behind others goes on. Closing or reloading the page pauses the tuning, and the person goes on with it: "It runs while this page is open. If you close it, the tuning pauses and nothing paid is lost." That stands under the cost before Start.
-- **A new ur.io release** keeps what was measured (55.7). A page that is older than the site can't load the second program and asks to be reloaded.
+- **A new ur.io release** keeps what was measured (55.7; decision 1445). A page that is older than the site can't load the second program and asks to be reloaded.
 - **It serves no other device.** A page takes no link, so a tuning in it is seen and stopped only there.
 
 ## 56. A person's own provider keys
