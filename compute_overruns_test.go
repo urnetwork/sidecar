@@ -184,6 +184,27 @@ func TestComputeOverrunAnswerLiftsThePauseHere(t *testing.T) {
 	}
 }
 
+// An answer the broker took lifts the pause as it returns, with no read in between; one it refused lifts nothing.
+func TestComputeOverrunAnswerTakenLiftsThePauseAtOnce(t *testing.T) {
+	status := http.StatusBadGateway
+	host := newTestComputeHost(t, testComputeApi(map[string]func(*http.Request, []byte) (int, string){
+		"POST /compute/overruns": func(*http.Request, []byte) (int, string) { return status, `{"revision":3}` },
+	}))
+	client := newTestComputeClient(t, host, nil)
+	paused := func(provider string) *ComputeProviderStatus {
+		return &ComputeProviderStatus{Provider: provider, State: "paused", Open: true, Revision: 2}
+	}
+	client.observeOverruns(&ComputeOverrunsView{CanAnswer: true, Providers: []*ComputeProviderStatus{paused("engy"), paused("saygm")}}, host.networkId)
+	decision := ComputeProviderDecision{Provider: "saygm", Answer: "keep", Revision: 2}
+	if err := client.postOverrun(t.Context(), decision); err == nil || !slices.Equal(client.pausedProviders, []string{"engy", "saygm"}) {
+		t.Fatalf("an answer the broker did not take left %v paused: %v", client.pausedProviders, err)
+	}
+	status = http.StatusOK
+	if err := client.postOverrun(t.Context(), decision); err != nil || !slices.Equal(client.pausedProviders, []string{"engy"}) {
+		t.Fatalf("the answered provider still waits here: %v, %v", client.pausedProviders, err)
+	}
+}
+
 // A device that starts again holds no cursor. Its first read says nothing of a kept provider's overrun on an earlier day,
 // tells of one from today, and the next overrun notifies as before.
 func TestComputeOverrunKeptIsNotToldAgainAfterAStart(t *testing.T) {
