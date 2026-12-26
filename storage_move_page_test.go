@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && !sidecar_page && !js
 
 package sidecar
 
@@ -24,6 +24,10 @@ func TestAPageNeedsItsMoverUntilTheMoveIsDone(t *testing.T) {
 		t.Fatal("the mode is known before our servers said it")
 	}
 	require("before the mode is known", false, false)
+	mode(true, true)
+	require("before the device's storage is up, which may hold a store of its own", false, false)
+	running := moves.sidecar
+	running.leg = &sidecarConnectLeg{sidecar: running, components: []SidecarComponent{newTestStorageComponent(t, running, false)}}
 	mode(false, true)
 	require("a network that stays at home, on a device that holds nothing of it", false, false)
 	mode(true, true)
