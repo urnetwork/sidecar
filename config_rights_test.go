@@ -117,76 +117,76 @@ func TestAnOwnRolesRightDoesWhatItSays(t *testing.T) {
 		by   MemberRights
 		act  func(net *testRoleRights, label string) (bridge.SignedType, proto.Message)
 	}{
-		{"a person's second device", MemberRightDevices, func(net *testRoleRights, label string) (bridge.SignedType, proto.Message) {
+		{name: "a person's second device", by: MemberRightDevices, act: func(net *testRoleRights, label string) (bridge.SignedType, proto.Message) {
 			memberId, _ := net.person(label)
 			return bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.admission(net.device(label+" second", memberId), nil, false, 0, 0)
 		}},
-		{"a new person's first device", MemberRightDevices | MemberRightPeople, func(net *testRoleRights, label string) (bridge.SignedType, proto.Message) {
+		{name: "a new person's first device", by: MemberRightDevices | MemberRightPeople, act: func(net *testRoleRights, label string) (bridge.SignedType, proto.Message) {
 			net.admitMember(net.owner, testConfigId(label), member)
 			return bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.admission(net.device(label+" first", testConfigId(label)), nil, false, 0, 0)
 		}},
-		{"an auditor's first device", MemberRightDevices, func(net *testRoleRights, label string) (bridge.SignedType, proto.Message) {
+		{name: "an auditor's first device", by: MemberRightDevices, act: func(net *testRoleRights, label string) (bridge.SignedType, proto.Message) {
 			net.admitMember(net.owner, testConfigId(label), auditor)
 			return bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.admission(net.device(label+" first", testConfigId(label)), nil, false, 0, 0)
 		}},
-		{"a device in place of a removed one", MemberRightDevices, func(net *testRoleRights, label string) (bridge.SignedType, proto.Message) {
+		{name: "a device in place of a removed one", by: MemberRightDevices, act: func(net *testRoleRights, label string) (bridge.SignedType, proto.Message) {
 			memberId, first := net.person(label)
 			net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(first, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
 			return bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.admission(net.device(label+" next", memberId), nil, false, 0, 0)
 		}},
-		{"an Admin's device", 0, func(net *testRoleRights, label string) (bridge.SignedType, proto.Message) {
+		{name: "an Admin's device", by: 0, act: func(net *testRoleRights, label string) (bridge.SignedType, proto.Message) {
 			return bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.admission(net.device(label, net.adminC.memberId), nil, false, 0, 0)
 		}},
-		{"the device of one who may read", 0, func(net *testRoleRights, label string) (bridge.SignedType, proto.Message) {
+		{name: "the device of one who may read", by: 0, act: func(net *testRoleRights, label string) (bridge.SignedType, proto.Message) {
 			memberId, _ := net.person(label)
 			net.give(testConfigId(label+" role"), MemberRightRead, memberId)
 			return bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.admission(net.device(label+" second", memberId), nil, false, 0, 0)
 		}},
-		{"the device of one with billing", 0, func(net *testRoleRights, label string) (bridge.SignedType, proto.Message) {
+		{name: "the device of one with billing", by: 0, act: func(net *testRoleRights, label string) (bridge.SignedType, proto.Message) {
 			memberId, _ := net.person(label)
 			net.give(testConfigId(label+" role"), MemberRightRead|MemberRightBilling, memberId)
 			return bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.admission(net.device(label+" second", memberId), nil, false, 0, 0)
 		}},
-		{"a new person", MemberRightPeople, func(net *testRoleRights, label string) (bridge.SignedType, proto.Message) {
+		{name: "a new person", by: MemberRightPeople, act: func(net *testRoleRights, label string) (bridge.SignedType, proto.Message) {
 			return admit(net, testConfigId(label), member)
 		}},
-		{"a new auditor", 0, func(net *testRoleRights, label string) (bridge.SignedType, proto.Message) {
+		{name: "a new auditor", by: 0, act: func(net *testRoleRights, label string) (bridge.SignedType, proto.Message) {
 			return admit(net, testConfigId(label), auditor)
 		}},
-		{"a new billing admin", 0, func(net *testRoleRights, label string) (bridge.SignedType, proto.Message) {
+		{name: "a new billing admin", by: 0, act: func(net *testRoleRights, label string) (bridge.SignedType, proto.Message) {
 			return admit(net, testConfigId(label), billingAdmin)
 		}},
-		{"another role for a person", 0, func(net *testRoleRights, label string) (bridge.SignedType, proto.Message) {
+		{name: "another role for a person", by: 0, act: func(net *testRoleRights, label string) (bridge.SignedType, proto.Message) {
 			memberId, _ := net.person(label)
 			return admit(net, memberId, auditor)
 		}},
-		{"another role for themself", 0, func(net *testRoleRights, label string) (bridge.SignedType, proto.Message) {
+		{name: "another role for themself", by: 0, act: func(net *testRoleRights, label string) (bridge.SignedType, proto.Message) {
 			return admit(net, net.holder.memberId, auditor)
 		}},
-		{"a person's removal", MemberRightPeople, func(net *testRoleRights, label string) (bridge.SignedType, proto.Message) {
+		{name: "a person's removal", by: MemberRightPeople, act: func(net *testRoleRights, label string) (bridge.SignedType, proto.Message) {
 			memberId, _ := net.person(label)
 			return bridge.SignedType_SIGNED_MEMBER_REVOKE, &bridge.MemberRevoke{Header: net.header(), MemberId: memberId.Bytes()}
 		}},
-		{"the removal of one with keys", 0, func(net *testRoleRights, label string) (bridge.SignedType, proto.Message) {
+		{name: "the removal of one with keys", by: 0, act: func(net *testRoleRights, label string) (bridge.SignedType, proto.Message) {
 			memberId, _ := net.person(label)
 			net.give(testConfigId(label+" role"), MemberRightRead|MemberRightKeys, memberId)
 			return bridge.SignedType_SIGNED_MEMBER_REVOKE, &bridge.MemberRevoke{Header: net.header(), MemberId: memberId.Bytes()}
 		}},
-		{"an Admin's removal", 0, func(net *testRoleRights, label string) (bridge.SignedType, proto.Message) {
+		{name: "an Admin's removal", by: 0, act: func(net *testRoleRights, label string) (bridge.SignedType, proto.Message) {
 			return bridge.SignedType_SIGNED_MEMBER_REVOKE, &bridge.MemberRevoke{Header: net.header(), MemberId: net.adminC.memberId.Bytes()}
 		}},
-		{"a removal of a person's device", MemberRightDevices, func(net *testRoleRights, label string) (bridge.SignedType, proto.Message) {
+		{name: "a removal of a person's device", by: MemberRightDevices, act: func(net *testRoleRights, label string) (bridge.SignedType, proto.Message) {
 			_, first := net.person(label)
 			return bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(first, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED)
 		}},
-		{"a removal of an Admin's device", 0, func(net *testRoleRights, label string) (bridge.SignedType, proto.Message) {
+		{name: "a removal of an Admin's device", by: 0, act: func(net *testRoleRights, label string) (bridge.SignedType, proto.Message) {
 			return bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(net.adminC, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED)
 		}},
-		{"a right for another", 0, func(net *testRoleRights, label string) (bridge.SignedType, proto.Message) {
+		{name: "a right for another", by: 0, act: func(net *testRoleRights, label string) (bridge.SignedType, proto.Message) {
 			memberId, _ := net.person(label)
 			return bridge.SignedType_SIGNED_ROLE_RIGHTS, net.roleRights(testConfigId(label+" role"), MemberRightRead, memberId)
 		}},
-		{"the network's admins", 0, func(net *testRoleRights, label string) (bridge.SignedType, proto.Message) {
+		{name: "the network's admins", by: 0, act: func(net *testRoleRights, label string) (bridge.SignedType, proto.Message) {
 			return bridge.SignedType_SIGNED_ADMIN_SET, net.adminSet(0, net.holder.memberId)
 		}},
 	}
@@ -253,11 +253,11 @@ func TestAnOldRoleRightsGivesNothing(t *testing.T) {
 		rights    MemberRights
 		memberIds []Id
 	}{
-		{"an unknown right", MemberRightRead | 64, []Id{other}},
-		{"no read beside it", MemberRightDevices, []Id{other}},
-		{"rights of nobody", MemberRightRead, nil},
-		{"nothing to change", 0, nil},
-		{"one who isn't here", MemberRightRead, []Id{testConfigId("nobody")}},
+		{label: "an unknown right", rights: MemberRightRead | 64, memberIds: []Id{other}},
+		{label: "no read beside it", rights: MemberRightDevices, memberIds: []Id{other}},
+		{label: "rights of nobody", rights: MemberRightRead, memberIds: nil},
+		{label: "nothing to change", rights: 0, memberIds: nil},
+		{label: "one who isn't here", rights: MemberRightRead, memberIds: []Id{testConfigId("nobody")}},
 	} {
 		verdict, proposalId := net.propose(net.owner, bridge.SignedType_SIGNED_ROLE_RIGHTS, net.roleRights(net.roleId, change.rights, change.memberIds...))
 		if verdict.Accepted() {

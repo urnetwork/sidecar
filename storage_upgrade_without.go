@@ -46,6 +46,7 @@ const storageWithoutFileName = "storage.without"
 // on.
 const storageWithoutHeardInterval = 3 * time.Minute
 
+// Gives the config log's side the end of a removed device's turn, which a build without the storage's moves doesn't have.
 func init() {
 	endRemovedStorageTurn = func(ctx context.Context, sidecar *Sidecar, sidecarId Id, entry *bridge.AuthPin) {
 		(&storageMoveWithout{sidecar: sidecar}).endRemoved(ctx, sidecarId, entry)
