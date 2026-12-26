@@ -59,9 +59,9 @@ ur socket drain <addr>                  drain the daemon's sockets on <addr>
 - `<addr>` is `[<net>:]<name>` (§9.4). With no `<net>` it is the call's network: `.ur`'s, else the only one hosted.
 - `listen`'s `<target>` is `[<ip>:]<port>`, 127.0.0.1 unless an address is given. While the target refuses, the listen
   keeps its lease and takes no tickets (`serving=false`), and the daemon dials the target again until it answers.
-- An outward name, `tls/` or `smtp/`, passes §5.4's gate first. While a person's decision is awaited, `listen` prints
-  `ur approve <id>` for another approval-capable device and exits 1; the listen runs once it is run again after the
-  approval.
+- An outward name, `tls/` or `smtp/`, passes §5.4's gate first. While a person's decision is awaited, `listen` asks for
+  it on its own terminal, as `ur approve <id>` would, and goes on. Where this computer can't ask, it prints that command
+  with where to run it and exits 1; the listen runs once it is run again after the approval.
 - `--expires` is how long an outward name's grant lasts, a duration such as `36h` or whole days as `7d`, held to the
   requests rule's `maxExpiry`, which refuses a longer one, as `ur bridge public-tls --expires` is; omitted, the rule's
   `expiresDefault`, 1 h unless the document says otherwise (owner decision 687). Run the listen again after the
@@ -339,9 +339,9 @@ ur id ls [--network=<net>]                             every address mailcfg hol
 ur id rm <name> [--network=<net>]
 ```
 
-- `create` and `rm` are outward actions (I-8): each passes §5.4's gate first. While a person's decision is awaited the
-  command prints `ur approve <id>` for another approval-capable device and exits 1; it runs once it is run again
-  after the approval.
+- `create`, `rm` and the groups' commands are outward actions (I-8): each passes §5.4's gate first. While a person's
+  decision is awaited the command asks for it on its own terminal and goes on. Where this computer can't ask, it prints
+  `ur approve <id>` with where to run it and exits 1; it runs once it is run again after the approval.
 - `group-create`, `group-add` and `group-rm` ask on /dev/tty first. A group's repo stores each message once. The
   signed creation marks the inbox and grants deposit to the devices that may run the network's receiver: a Team's
   mail indexers, or on a personal network the member's devices (QD-1177). Members join with `group-add` (§16.11), and
@@ -366,14 +366,25 @@ ur memory (on | off) [--network=<net>]         whether agents may write new ones
   weren't read yet: ur memory ls --older shows them.", and `--older` reads on until it finds them. No agent is given
   them, and `delete` and `clear` don't reach them.
 
-## ur account
+## ur account (DESIGN-UI.md D-UI-141; owner decision 1430)
 
 ```
-ur account                                     the ur.io pages for what only ur.io does
+ur account                                     the ur.io pages for the rest of the account
+ur account name [<name>]                       the account's name, or a new one after a yes on /dev/tty
+ur account delete                              the account goes for good
 ```
 
-- `ur account` prints addresses and opens nothing: profile, sessions, API keys, the sites that charge you, and deleting
-  the account. The server takes these only from a person's own sign-in, which `ur` never holds.
+- `ur account` prints addresses and opens nothing: profile, sessions, API keys and the sites that charge you.
+- The server takes a change of the name and the deletion only from a person's own sign-in. `ur` asks for it on /dev/tty,
+  for that one command: an email address or phone number and its password, with the code the server sends where it wants
+  one; or, after Enter alone, a sign-in code from an app or ur.io, for who signs in with Google, Apple or a wallet, or a
+  seed phrase. What is typed is sent to the api alone, kept in memory alone, and the session ends with the command.
+  `UR_API_URL` changes nothing here. An agent's program is refused before anything is asked, and there is no `--yes`.
+- `delete` says what the apps say: what is lost and where it is kept, what isn't saved on this computer, which
+  subscriptions the deletion ends and which it doesn't. What couldn't be read is said too. Then the person types the
+  account's name; anything else keeps the account. The last Owner of a Team is told which Team needs another one first.
+- Once the server said that the account is gone, `ur` erases what this computer keeps of that network, as `ur erase`
+  does. Other networks here stay. An answer that was lost is called that, and nothing is sent again by itself.
 
 ## ur mail (§15.6, §15.15)
 
@@ -391,6 +402,8 @@ ur mail cancel <send_id> [--network=<net>]
 ur mail recipients rm <alias> <recipient> [--network=<net>]
                                     removes an approved recipient of a sending alias (§15.10)
 ur mail place [--network=<net>]     where this device's mail is on a Community network (§15.4)
+ur mail records [--check] [--network=<net>]
+                                    the DNS records that the mail needs, a line for each value: name, type, state, value
 ur mail address add <name> [--json] [--network=<net>]
                                     <name>@<net>.<root>, with mail turned on first where it is off; the person then
                                     also says whether this computer receives the network's mail
@@ -521,6 +534,25 @@ ur burner put-back <login> [--network=<net>]
   put the login in Trash. It is done after the computer's unlock. A step that failed makes the command exit 1, and running
   it again goes on with it. The account at the site stays, which `ur` says.
 - `put-back` takes a login out of Trash by its id, name or address. An address that was burned stays burned.
+
+`ur burner create` asks for an approval that it waits for on its own terminal, as `ur id create` does.
+
+## ur go run (DESIGN-THIRD-PASS CO-180)
+
+- The folder's repo is found in the clone's own files, a linked work tree's too, so no git is needed on the computer.
+
+## ur harness settings (DESIGN-UI.md A1; owner decision 1430)
+
+```text
+ur harness settings [--when-busy=<choice>] [--hedge=<choice>] [--deadline-minutes=<n>] [--proposal-minutes=<n>]
+                    [--first-pass=<on_or_off>] [--digest=<day_and_time>] [--network=<net>]
+```
+
+- With no option it shows how the person's agents run: what a new one does while another is busy, whether models hedge,
+  the minutes, the first pass, the weekly digest and the default mentor, with the command for the mentor and for the
+  instructions.
+- A change is shown as before and after and asked on /dev/tty. A setting that changed on another device meanwhile is
+  refused, and what was already saved is said.
 
 ## ur uninstall (§16.7; DESIGN-COMPUTE §8.8)
 
@@ -776,7 +808,9 @@ ur admin changes sign <change> [--network=<name>] [--device]
 
 ```text
 ur admin team [--device]                the plan, its seats and how many wait for one, or what a plan costs
-ur admin team create                    says where a team is made: signed in, by the network's Owner
+ur admin team create [--year] [--seats=<seats>]
+                                        makes this network a team: sign-in, price, a yes, the payment page, and on once
+                                        it is paid
 ur admin team buy [--year] [--seats=<seats>] [--device]
                                         the price, then the payment page's link
 ur admin team seats <seats> [--device]  what the change costs, a question on /dev/tty, then the change
@@ -784,8 +818,11 @@ ur admin team seats <seats> [--device]  what the change costs, a question on /de
 
 - Each server command takes its own agreement in the browser, so `seats` asks for two: one to read the price, one to
   change the seats. `<seats>` is all that the team is to have, not how many to add.
-- `create` runs nothing. The server takes that act from a signed-in Owner alone, never from an admin token, since it is
-  made once and for good.
+- `create` signs the network's owner in on /dev/tty for this command, as `ur account` does: the server takes that act
+  from a signed-in Owner alone, never from an admin token, since it is made once and for good. The person reads the price,
+  what becomes of their Pro and that the network stays a team, says yes, and the network is a team. `ur` prints and opens
+  the payment page, takes no card itself, and goes on once the plan is on. Ctrl-C ends the wait alone. Run again, it goes
+  on with a team that has no plan yet. A network that can't buy a plan is not made a team.
 - `ur admin team` says how much storage with URnetwork the paid seats include, and `seats` with fewer seats from when on it
   is less (owner decision 1341).
 - `buy` charges nothing: a person pays on the payment page. An answer that names no price gives no link.
@@ -828,6 +865,27 @@ ur import pull <import> [--branch=<branch>] [--json] [--network=<net>]
   first shows the whole request: where it goes, its title, text, commits and files.
 - A raise that waits for approval changes nothing yet. The same command raises the limit once it is approved.
 
+## ur team leave (§7.5; owner decisions 1431, 1435)
+
+```text
+ur team leave <team> [--network=<net>] [--device]
+```
+
+- `<team>` is the Team's exact name. The person reads on /dev/tty what ends and what stays, says yes, and agrees once more
+  in the browser, or with `--device` by its code. Every role may leave; the server refuses the last Owner, and an Owner or
+  Admin without whom too few are left to sign.
+- `ur` says neither that keys changed nor that files are gone: an admin's device confirms the end later.
+
+## ur admin domain-mail (§15.9.1, §12.8; owner decision 1430)
+
+```text
+ur admin domain-mail <domain>           a verified domain takes the network's mail
+```
+
+- An Owner or Admin signs in on /dev/tty for this command. They read what the host `mta-sts.<domain>` allows URnetwork and
+  say yes once. Then `ur` opens the DNS host's own page of consent where it has one, or prints the records to set, a line
+  for each value. It changes nothing at the DNS host; `ur mail records --check` looks whether they arrived.
+
 ## ur support (DESIGN-COMPUTE §28.4)
 
 URnetwork's support conversation, the one the app's support tab shows, and the support log. The commands take FB's
@@ -851,6 +909,9 @@ ur support export [<id>] [--out=<file>] [--network=<net>]
 ur support delete <id> [--network=<net>]
                                         the item's bodies and attachments removed at the service, after a yes on
                                         /dev/tty
+ur support erase <id> [--network=<net>]
+                                        the network's own copy too, for good, once the service deleted the item; after a
+                                        yes on /dev/tty
 ur support settings [--network=<net>]   the person's support key: whether agents write to support, and attach logs
 ur support set [--agents=on|off] [--agent-logs=on|off] [--network=<net>]
                                         the person's support key, after a yes on /dev/tty
