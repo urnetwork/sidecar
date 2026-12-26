@@ -636,15 +636,23 @@ func (self *evsShredRun) deleteFamilies(ctx context.Context) error {
 		if _, err := self.holdsAtDelete(ctx); err != nil {
 			return err
 		}
-		// one hash tag a call (§11.10's slots row)
-		for _, keys := range [][]string{
-			{PushSequenceKey(self.repoId)}, {LeaseKey(self.repoId), LeaseVersionKey(self.repoId)}, {HeadCacheKey(self.repoId)},
+		// one hash tag a call (§11.10's slots row), each naming its keys where the CROSSSLOT lint reads them
+		for _, deleteKeys := range []func(ctx context.Context) error{
+			func(ctx context.Context) error {
+				return self.host.Redis.Delete(ctx, []string{PushSequenceKey(self.repoId)})
+			},
+			func(ctx context.Context) error {
+				return self.host.Redis.Delete(ctx, []string{LeaseKey(self.repoId), LeaseVersionKey(self.repoId)})
+			},
+			func(ctx context.Context) error {
+				return self.host.Redis.Delete(ctx, []string{HeadCacheKey(self.repoId)})
+			},
 		} {
 			deleteCtx, err := sidecar.EvsRemovalDeleteContext(ctx)
 			if err != nil {
 				return err
 			}
-			if err := self.host.Redis.Delete(deleteCtx, keys); err != nil {
+			if err := deleteKeys(deleteCtx); err != nil {
 				return err
 			}
 		}
