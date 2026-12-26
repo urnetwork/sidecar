@@ -228,6 +228,11 @@ func TestEvsImportAfterAnotherSendsTheErasuresItPredates(t *testing.T) {
 	device := evsTestReaderThrough(t, check.world, check.site, newEvsTestStore(t), newEvsTestWriteGkm(), check.admin.sidecarId)
 	device.client.args.Sign = check.admin.sign
 	pins := device.client.pins
+	// a read before anything opened the pins finds no erasure due, and leaves them to the first that needs them
+	reapplyEvsErasures(t.Context(), device.client, repoId)
+	if pins.bound.Load() {
+		t.Fatal("a look for due erasures opened the pins")
+	}
 	erased := &EvsErasedKey{SlotId: evsTestId("slot"), KeyIndex: 1}
 	device.client.Repo(repoId).holdErasures(&EvsErasure{Version: 5, ErasureId: evsTestId("erasure"), Keys: []*EvsErasedKey{erased}, Complete: true})
 	bringIn := func(export string) {

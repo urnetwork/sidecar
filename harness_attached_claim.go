@@ -123,22 +123,38 @@ func (self *AttachedHarnessHost) claimSession(ctx context.Context, vault *attach
 // Use the observed registration and a fresh signed version even if a
 // sleep kept the local renewal timer from advancing.
 func (self *AttachedHarnessHost) holdsRegistration(ctx context.Context, vault *attachedVault, row *attachedHostSession) bool {
-	if row == nil || row.session == nil || vault == nil || ctx.Err() != nil {
-		return false
+	held, _ := self.checkRegistration(ctx, vault, row)
+	return held
+}
+
+// Whether the row's registration is over.
+func (self *AttachedHarnessHost) lostRegistration(ctx context.Context, vault *attachedVault, row *attachedHostSession) bool {
+	_, over := self.checkRegistration(ctx, vault, row)
+	return over
+}
+
+// Whether the row's registration stands, and whether it is over. Neither is
+// known where the check ended with its caller, at a hook's deadline or a
+// closing pipe, or the store did not answer for the claim: that proves nothing
+// about the session, whose lease goes on until its renewals or its term end it.
+func (self *AttachedHarnessHost) checkRegistration(ctx context.Context, vault *attachedVault, row *attachedHostSession) (held bool, over bool) {
+	if ctx.Err() != nil {
+		return false, false
+	}
+	if row == nil || row.session == nil || vault == nil {
+		return false, true
 	}
 	claim := row.claim
 	if claim == nil {
-		return self.claims == nil && vault.vaultId == (Id{})
+		held = self.claims == nil && vault.vaultId == (Id{})
+		return held, !held
 	}
-	return row.registration == claim.registration && row.session.Session == claim.session &&
-		row.session.Harness == claim.harness && row.session.Version == claim.version &&
-		claim.matches(vault, row.relay) && claim.lease.verify(ctx)
-}
-
-// Whether the row's registration is over. A check that ended with its caller,
-// at a hook's deadline or a closing pipe, proves nothing about the session.
-func (self *AttachedHarnessHost) lostRegistration(ctx context.Context, vault *attachedVault, row *attachedHostSession) bool {
-	return !self.holdsRegistration(ctx, vault, row) && ctx.Err() == nil
+	if row.registration != claim.registration || row.session.Session != claim.session ||
+		row.session.Harness != claim.harness || row.session.Version != claim.version || !claim.matches(vault, row.relay) {
+		return false, true
+	}
+	held = claim.lease.verify(ctx)
+	return held, !held && ctx.Err() == nil && !claim.lease.live()
 }
 
 // Whether this device was the last to hold the session. Unlike a lease's own

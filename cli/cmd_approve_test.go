@@ -166,3 +166,38 @@ func TestUrTellsWhomAnActWaitsFor(t *testing.T) {
 		t.Fatalf("the end: exit %d, %v: %q", code, target.decisions, stdout.String())
 	}
 }
+
+// A listed act that no proposal stands for, whose post's answer was lost until its time ended, waits for nobody's
+// signature: after a revocation of the same device was signed, it is not what this device says it waits for.
+func TestUrTellsNoWaitOfAnActWithoutAProposal(t *testing.T) {
+	subject, alarmId := sidecar.NewId(), sidecar.NewId()
+	lost := "The revocation of device phone was signed, and its time ended before the network's answer came."
+	waits := "The revocation of device phone has not taken effect: it waits for one more Owner's or Admin's signature."
+	act := func(proposalId []byte, text string) *sidecar.SidecarApprovalItem {
+		return &sidecar.SidecarApprovalItem{
+			ApprovalId: sidecar.NewId(), Kind: sidecar.SidecarApprovalProposal, SidecarId: &subject, ProposalId: proposalId, Decisions: []string{},
+			Proposal: &sidecar.SidecarProposalStanding{Outcome: sidecar.SidecarProposalWaiting, Text: text},
+		}
+	}
+	alarm := &sidecar.SidecarApprovalItem{
+		ApprovalId: alarmId, Kind: sidecar.SidecarApprovalAdmissionAlarm, SidecarId: &subject, Decisions: []string{sidecar.SidecarDecisionRevoke},
+	}
+	for _, row := range []struct {
+		name  string
+		items []*sidecar.SidecarApprovalItem
+		waits bool
+	}{
+		{name: "the lost act alone", items: []*sidecar.SidecarApprovalItem{act(nil, lost), alarm}},
+		{name: "a proposal behind it", items: []*sidecar.SidecarApprovalItem{act(nil, lost), act(bytes.Repeat([]byte{0x9a}, 32), waits), alarm}, waits: true},
+	} {
+		target := &testUrApprovalsTarget{items: row.items, revokePlan: &sidecar.DeviceRevokePlan{SidecarId: subject, Reason: sidecar.DeviceRevokeCompromise, Signatures: 2}}
+		cli, stdout, stderr := newTestUrCli(startTestControlDaemon(t, target, nil).socketPath)
+		cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"yes"}}, nil }
+		if code := cli.main(t.Context(), []string{"ur", "approve", alarmId.String(), "--revoke"}); code != urExitOk || !strings.Contains(stdout.String(), "is suspended until another Owner or Admin signs too") {
+			t.Fatalf("%s: exit %d: %q %q", row.name, code, stdout.String(), stderr.String())
+		}
+		if strings.Contains(stdout.String(), lost) || strings.Contains(stdout.String(), waits) != row.waits {
+			t.Errorf("%s: the revocation waits for %q", row.name, stdout.String())
+		}
+	}
+}

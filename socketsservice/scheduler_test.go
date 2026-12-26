@@ -275,6 +275,62 @@ func TestPickTakesTheLowerLoadPerWeight(t *testing.T) {
 	}
 }
 
+// Three new visitors, a server that reports none and another of its weight that holds six (WEB-3). With all six in the
+// other's lease, as its count or as tickets since, each visitor goes to the empty one. Where one does not, the lease held
+// less, or the empty server was excluded, and §9.7's estimate allows each of these: a count that was on its way as
+// visitors came has them neither in it nor as tickets since, until the next one, at most a heartbeat later; tickets run
+// out where no new count comes; and an exclusion stands where an open timed out. A count that stays older than the
+// streams is the listener's fault and not the pick's (TestSocketListenReportsTheNewestCountOfItsStreams).
+func TestPickSendsNewVisitorsToTheServerThatReportsNone(t *testing.T) {
+	settings := DefaultSocketSchedulerSettings()
+	for _, c := range []struct {
+		name string
+		// the other server's lease: its last count, how long ago that came, and its tickets, by how long ago each was given
+		inflight    int
+		reportedAgo int64
+		ticketsAgo  []int64
+		// the empty server is excluded for the edge that asks
+		excluded bool
+		// where each visitor is sent, and whether with no backup
+		want      [3]int
+		wantAlone bool
+	}{
+		{name: "six reported", inflight: 6, reportedAgo: 100, want: [3]int{1, 1, 1}},
+		{name: "six tickets since its first report", reportedAgo: 15_000, ticketsAgo: []int64{14_900, 14_800, 14_700, 14_600, 14_500, 14_400}, want: [3]int{1, 1, 1}},
+		{name: "two reported, four since", inflight: 2, reportedAgo: 14_700, ticketsAgo: []int64{14_600, 14_500, 14_400, 14_300}, want: [3]int{1, 1, 1}},
+		// a tie goes to the one drawn first, here the other server
+		{name: "a count of two, the last four coming on its way", inflight: 2, reportedAgo: 14_000, ticketsAgo: []int64{14_600, 14_500, 14_400, 14_300}, want: [3]int{1, 1, 2}},
+		{name: "a count of none, all six coming on its way", reportedAgo: 14_000, ticketsAgo: []int64{14_900, 14_800, 14_700, 14_600, 14_500, 14_400}, want: [3]int{2, 1, 2}},
+		{name: "tickets that ran out with no new count", reportedAgo: 31_000, ticketsAgo: []int64{30_900, 30_800, 30_700, 30_600, 30_500, 30_400}, want: [3]int{2, 1, 2}},
+		{name: "the empty server excluded", inflight: 6, reportedAgo: 100, excluded: true, want: [3]int{2, 2, 2}, wantAlone: true},
+	} {
+		empty, other := testCandidate(1), testLoad(testCandidate(2), c.inflight)
+		empty.ReportMillis = testNowMillis
+		other.ReportMillis = testNowMillis - c.reportedAgo
+		for _, ago := range c.ticketsAgo {
+			testIssue(other, testDialerId, testNowMillis-ago)
+		}
+		if c.excluded {
+			empty.DialerClientIdShares[testDialerId] = &SocketDialerShare{Exclusion: SocketEjectionState{ConsecutiveCount: 1, StartMillis: testNowMillis}}
+		}
+		for index, want := range c.want {
+			request := testRequest()
+			// the draw that samples the other server first
+			request.FirstDraw = 100
+			result := PickSocketListeners([]*SocketCandidate{empty, other}, request, settings)
+			backup := 3 - want
+			if c.wantAlone {
+				backup = -1
+			}
+			testWantPick(t, c.name, result, SocketPickFound, want, backup)
+			if t.Failed() {
+				t.Fatalf("%s: visitor %d", c.name, index+1)
+			}
+			testIssue(result.Primary, testDialerId, testNowMillis)
+		}
+	}
+}
+
 // Each candidate takes exactly its weight's part of the draws, with or without one skipped.
 func TestDrawsFollowWeightExactly(t *testing.T) {
 	pool := []*SocketCandidate{testCandidate(1), testCandidate(2), testCandidate(3), testCandidate(4)}

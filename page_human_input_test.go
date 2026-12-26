@@ -359,8 +359,13 @@ func TestPageHumanInputEndsWithItsDevice(t *testing.T) {
 			t.Fatalf("%s: an offline page closed the dialog", name)
 		}
 		end(world)
-		if result := <-results; result.err == nil || result.values != nil {
-			t.Fatalf("%s: %+v", name, result)
+		select {
+		case result := <-results:
+			if result.err == nil || result.values != nil {
+				t.Fatalf("%s: %+v", name, result)
+			}
+		case <-time.After(testScaled(30 * time.Second)):
+			t.Fatalf("%s: the call still waits for its person", name)
 		}
 		if record := <-world.records; record.State != HarnessHumanInputDeclined || record.Why != harnessHumanWhyEnded {
 			t.Fatalf("%s: the record says %s, %q", name, record.State, record.Why)
@@ -368,38 +373,53 @@ func TestPageHumanInputEndsWithItsDevice(t *testing.T) {
 		world.await(t, func(view *PageHumanInputView) bool { return view.Dialog == nil && view.Waiting == 0 })
 	}
 
-	world := newTestPageHumanWorld(t, true)
-	runId := NewId()
-	results := world.resolve(t, t.Context(), runId, false, field)
-	dialog := world.await(t, testPageHumanAsking).Dialog
-	submitted := world.call(t, map[string]any{"op": PageHumanInputOpAnswer, "request": dialog.Request,
-		"answers": []map[string]any{{"value": []byte("synthetic-page-secret"), "use": HumanInputUseRun}}})
-	if step, err := world.browser.complete(world.channel, submitted.PresenceStep); err != nil || !step.Done {
-		t.Fatalf("the ceremony: %+v %v", step, err)
-	}
-	result := <-results
-	if result.err != nil {
-		t.Fatal(result.err)
-	}
-	result.values.close()
-	held := func() []*humanInputHeld {
-		world.input.stateLock.Lock()
-		defer world.input.stateLock.Unlock()
-		kept := []*humanInputHeld{}
-		for _, run := range world.input.runs {
-			for _, value := range run.held {
-				kept = append(kept, value)
+	for name, end := range map[string]func(world *testPageHumanWorld){
+		"the page closed": func(world *testPageHumanWorld) { world.page.Close() },
+		"the device enrolled anew": func(world *testPageHumanWorld) {
+			func() {
+				world.sidecar.stateLock.Lock()
+				defer world.sidecar.stateLock.Unlock()
+				world.sidecar.identity = world.sidecar.identity.clone()
+				world.sidecar.identity.Generation += 1
+			}()
+			if input := world.page.HumanInputFor(world.sidecar); input == nil || input == world.input {
+				t.Fatal("a new enrollment took over the last one's broker")
 			}
+		},
+	} {
+		world := newTestPageHumanWorld(t, true)
+		runId := NewId()
+		results := world.resolve(t, t.Context(), runId, false, field)
+		dialog := world.await(t, testPageHumanAsking).Dialog
+		submitted := world.call(t, map[string]any{"op": PageHumanInputOpAnswer, "request": dialog.Request,
+			"answers": []map[string]any{{"value": []byte("synthetic-page-secret"), "use": HumanInputUseRun}}})
+		if step, err := world.browser.complete(world.channel, submitted.PresenceStep); err != nil || !step.Done {
+			t.Fatalf("the ceremony: %+v %v", step, err)
 		}
-		return kept
-	}
-	kept := held()
-	if len(kept) != 1 {
-		t.Fatalf("the run holds %d values", len(kept))
-	}
-	world.page.Close()
-	if len(held()) != 0 || slices.ContainsFunc(kept[0].sealed, func(value byte) bool { return value != 0 }) {
-		t.Fatal("a closed page still holds the run's value")
+		result := <-results
+		if result.err != nil {
+			t.Fatal(result.err)
+		}
+		result.values.close()
+		held := func() []*humanInputHeld {
+			world.input.stateLock.Lock()
+			defer world.input.stateLock.Unlock()
+			kept := []*humanInputHeld{}
+			for _, run := range world.input.runs {
+				for _, value := range run.held {
+					kept = append(kept, value)
+				}
+			}
+			return kept
+		}
+		kept := held()
+		if len(kept) != 1 {
+			t.Fatalf("the run holds %d values", len(kept))
+		}
+		end(world)
+		if len(held()) != 0 || slices.ContainsFunc(kept[0].sealed, func(value byte) bool { return value != 0 }) {
+			t.Fatalf("%s: the run's value is still held", name)
+		}
 	}
 }
 

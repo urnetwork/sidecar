@@ -454,20 +454,23 @@ func (self *Harness) Reopen(ctx context.Context) ([]HarnessAgent, error) {
 	return reopened, err
 }
 
-// Takes up the registered runs, and again while a run may yet be taken up: after each term of a session claim where this
-// device's own earlier claim holds one, and sooner where a claim could not be read (the file header's claim row). That
-// is a first pass before the device has read its network's log, as a page's is as it opens, or a lost connection, so
-// each such pass waits twice as long as the last, up to a claim's term. The error is the last pass's, or ctx's.
+// Takes up the registered runs, and again while a run may yet be taken up: once this device's own earlier claims of them
+// can have lapsed, a term after it first saw them or later where the store was read-only since, and sooner where a claim
+// could not be read (the file header's claim row). That is a first pass before the device has read its network's log, as
+// a page's is as it opens, or a lost connection, so each such pass waits twice as long as the last, up to a claim's term.
+// The error is the last pass's, or ctx's.
 func (self *Harness) reopenAsClaimsLapse(ctx context.Context) error {
 	unreadWait := self.settings.SessionClaimTimeout
 	for {
-		_, claimed, unread, err := self.reopenRegistered(ctx)
-		wait := self.settings.SessionClaimDuration
-		if unread {
-			wait = min(unreadWait, wait)
-			unreadWait = 2 * wait
-		} else if !claimed {
+		_, claimedRunIds, unread, err := self.reopenRegistered(ctx)
+		if !unread && len(claimedRunIds) == 0 {
 			return err
+		}
+		wait := min(unreadWait, self.settings.SessionClaimDuration)
+		if unread {
+			unreadWait = 2 * wait
+		} else {
+			wait = self.sessionClaims.waitsLeft(claimedRunIds...)
 		}
 		select {
 		case <-self.clock.After(wait):
@@ -477,18 +480,17 @@ func (self *Harness) reopenAsClaimsLapse(ctx context.Context) error {
 	}
 }
 
-// One pass of Reopen, whether a run was refused for this device's own earlier claim, and whether one's claim could not be
-// read.
-func (self *Harness) reopenRegistered(ctx context.Context) ([]HarnessAgent, bool, bool, error) {
+// One pass of Reopen, the runs refused for this device's own earlier claim, and whether one's claim could not be read.
+func (self *Harness) reopenRegistered(ctx context.Context) ([]HarnessAgent, []Id, bool, error) {
 	if self.openRuns == nil || self.runReader == nil {
-		return nil, false, false, nil
+		return nil, nil, false, nil
 	}
 	runs, err := self.openRuns.List()
 	if err != nil {
-		return nil, false, false, err
+		return nil, nil, false, err
 	}
-	reopened := []HarnessAgent{}
-	claimed, unread := false, false
+	reopened, claimedRunIds := []HarnessAgent{}, []Id{}
+	unread := false
 	var firstErr error
 	for _, run := range runs {
 		agent, err := func() (*harnessAgent, error) {
@@ -501,7 +503,7 @@ func (self *Harness) reopenRegistered(ctx context.Context) ([]HarnessAgent, bool
 		}()
 		if err != nil {
 			if self.sessionClaims.heldByThisDevice(err) {
-				claimed = true
+				claimedRunIds = append(claimedRunIds, run.RunId)
 				self.log.Infof("[harness]a run is reopened once its session's claim lapses")
 			} else if errors.Is(err, ErrSessionClaimUnavailable) {
 				unread = true
@@ -525,7 +527,7 @@ func (self *Harness) reopenRegistered(ctx context.Context) ([]HarnessAgent, bool
 			}
 		}
 	}
-	return reopened, claimed, unread, firstErr
+	return reopened, claimedRunIds, unread, firstErr
 }
 
 // One run reopened under its agent and run: its nodes read back and restored, its downtime counted.

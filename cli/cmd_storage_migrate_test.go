@@ -298,6 +298,41 @@ func TestUrStorageLinesCarryNoTerminalControlOfAName(t *testing.T) {
 	}
 }
 
+// What the wizard says of a stopped move, and the settings it lists for review, are another device's words too: they
+// reach the terminal with no control of theirs.
+func TestUrStorageMigrateWizardCarriesNoTerminalControl(t *testing.T) {
+	const hostile, shown = "disk\x1b[2K\r\nsafe\u202etxt\u009b1m", "disk[2Ksafetxt1m"
+	scene := newTestUrMigrationScene()
+	stopped := scene.migration(sidecar.SidecarMigrationRunning, false, "copied", "")
+	stopped.JobError = hostile
+	failed := scene.migration(sidecar.SidecarMigrationFailed, false, "copied", "")
+	failed.Error = hostile
+	reviewed := scene.migration(sidecar.SidecarMigrationClashed, false, "freed", "review", &sidecar.DaemonStorageMigrationClash{
+		Clash: scene.vaultClash.String(), Detected: true, RepoId: scene.vaultId, Reason: sidecar.SidecarMigrationClashSingleton,
+		Kind: "REPO_KIND_CONFIG", Order: 1, Choice: "merge", Review: true, Open: true,
+		ReviewItems: []*sidecar.StorageConfigReviewItem{{Id: "a", Kind: "name", Label: hostile}},
+	})
+	for name, c := range map[string]struct {
+		lists []*sidecar.DaemonStorageMigration
+		want  string
+	}{
+		"a move that stops": {lists: []*sidecar.DaemonStorageMigration{scene.migration(sidecar.SidecarMigrationRunning, true, "copied", ""), stopped}, want: "the migration stopped: " + shown + ";"},
+		"a failed move":     {lists: []*sidecar.DaemonStorageMigration{failed}, want: "The move stopped: " + shown + ". Try it again"},
+		"a review":          {lists: []*sidecar.DaemonStorageMigration{reviewed}, want: "  1) " + shown + "\n"},
+	} {
+		migrations := &testUrMigrations{}
+		for _, migration := range c.lists {
+			migrations.lists = append(migrations.lists, []*sidecar.DaemonStorageMigration{migration})
+		}
+		cli, stdout, tty, stderr := newTestMigrateUrCli(startTestMigrationsDaemon(t, migrations).socketPath, "")
+		cli.main(t.Context(), []string{"ur", "storage", "migrate"})
+		said := stdout.String() + tty.written.String() + stderr.String()
+		if !strings.Contains(said, c.want) || strings.ContainsAny(said, "\x1b\r\u202e\u009b") {
+			t.Errorf("%s says %q, want %q", name, said, c.want)
+		}
+	}
+}
+
 // The wizard on the terminal: what moves, the destination chosen by its number, Continue; the first clash by its
 // number in D-UI-5's order with only its choices, answered by its word; the second with its one choice; moving
 // followed through the events; done with what each clash became, what stayed and the readmit list. Each act is a
@@ -422,6 +457,38 @@ func TestUrStorageMigrateStopsWithNothingSent(t *testing.T) {
 	cli, stdout, tty, _ := newTestMigrateUrCli(daemon.socketPath)
 	if code := cli.main(context.Background(), []string{"ur", "storage", "migrate"}); code != urExitOk || !strings.Contains(stdout.String(), "no migration waits") || tty.written.Len() != 0 {
 		t.Fatalf("nothing waits: exit %d, %q", code, stdout.String())
+	}
+}
+
+// Where the store to be left was removed, the person is asked what the move does: the storage stays on the one device they
+// chose, alone, moved there or kept where it is. Every other move asks as before.
+func TestUrStorageMigrateAsksWhetherTheStorageStaysAlone(t *testing.T) {
+	scene := newTestUrMigrationScene()
+	phoneId := sidecar.NewId()
+	phone := sidecar.DaemonStorageStore{Mode: string(sidecar.StorageModeIsland), HolderId: &phoneId, Name: "sam-phone"}
+	for _, c := range []struct {
+		name     string
+		reason   sidecar.SidecarMigrationReason
+		choice   string
+		question string
+	}{
+		{name: "to the other device", reason: sidecar.SidecarMigrationStoreRemoved, choice: "1", question: "to nas, and keep it there alone? Nothing is freed until"},
+		{name: "where it is", reason: sidecar.SidecarMigrationStoreRemoved, choice: "2", question: "Keep it on sam-phone alone?"},
+		{name: "an upgrade", reason: sidecar.SidecarMigrationUpgrade, choice: "1", question: "to nas? Nothing is freed until"},
+	} {
+		migration := scene.migration(sidecar.SidecarMigrationPending, false, "", "")
+		migration.Reason, migration.Source, migration.Choices = string(c.reason), phone, []sidecar.DaemonStorageStore{migration.Choices[0], phone}
+		migrations := &testUrMigrations{lists: [][]*sidecar.DaemonStorageMigration{{migration}}}
+		cli, _, tty, stderr := newTestMigrateUrCli(startTestMigrationsDaemon(t, migrations).socketPath, c.choice, "n")
+		if code := cli.main(t.Context(), []string{"ur", "storage", "migrate"}); code != urExitOk {
+			t.Errorf("%s: exit %d, %s", c.name, code, stderr.String())
+		}
+		if acts := migrations.actsTaken(); len(acts) != 0 {
+			t.Errorf("%s: sent %d acts on a no", c.name, len(acts))
+		}
+		if asked := tty.written.String(); !strings.Contains(asked, c.question) || (c.reason == sidecar.SidecarMigrationStoreRemoved) != strings.Contains(asked, "alone?") {
+			t.Errorf("%s asks %q", c.name, asked)
+		}
 	}
 }
 
