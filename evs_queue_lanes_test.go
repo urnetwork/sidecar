@@ -7,6 +7,8 @@
 //	         message land meanwhile, a new write elsewhere goes to the store at once, and once the cause is gone the held
 //	         ones land once each, in the order made, over a restart too
 //	stops    what every change would meet ends the round: nothing of another repo is sent
+//	first    a revocation this device signed goes before every repo's changes, held ones and others: while it is pending
+//	         nothing is sent, and one that comes during a round ends it, however many repos are held
 //	pauses   each held repo is tried again after a pause of its own that grows; a round for a new change elsewhere asks
 //	         nothing for them
 //	records  a log's durable answer is acknowledged past a held repo, over a restart that forgot what was held
@@ -206,6 +208,98 @@ func TestEvsQueueStopsAtWhatEveryChangeWouldMeet(t *testing.T) {
 			further.requireCommittedOnceInOrder(t, furtherId)
 		})
 	}
+}
+
+// §7.10's queued revocation goes before every repo's changes, also while a repo is held.
+func TestEvsQueueRevocationGoesBeforeEveryLane(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	client := writer.test.client
+	queue := client.writeQueue()
+	gkm := &evsQueueTestRepoGkm{GkmClient: client.args.Gkm}
+	client.args.Gkm = gkm
+	held, requests := writer.other(t, "held repo")
+	held.commit(t, "seed.txt", []byte("seed"))
+	stateLock := sync.Mutex{}
+	order, pending, comesAfterPush := []string{}, false, false
+	sees := func(step string) {
+		stateLock.Lock()
+		defer stateLock.Unlock()
+		order = append(order, step)
+		pending = pending || step == "free" && comesAfterPush
+	}
+	set := func(change func()) {
+		stateLock.Lock()
+		defer stateLock.Unlock()
+		change()
+	}
+	for step, server := range map[string]*evsTestPushServer{"free": writer.server, "held": held.server} {
+		server.stateLock.Lock()
+		server.onPush = func(statement *EvsStatement) { sees(step) }
+		server.stateLock.Unlock()
+	}
+	client.args.QueueFirst = func(context.Context) error {
+		stateLock.Lock()
+		defer stateLock.Unlock()
+		if pending {
+			return fmt.Errorf("%w: a revocation is still pending", ErrSidecarActPending)
+		}
+		if step := "revocation"; len(order) == 0 || order[len(order)-1] != step {
+			order = append(order, step)
+		}
+		return nil
+	}
+
+	// one repo is held already, and the revocation comes then: a round for every lane asks nothing of the store
+	gkm.refuse(held.world.repoId, ErrGkmKeyMissing)
+	writer.holder.goAway()
+	heldId := held.queue(t, "a.txt", []byte("held"), 1, nil)
+	writer.holder.comeBack()
+	if stopped, heldBy := queue.deliverRound(t.Context(), true); stopped != nil || !errors.Is(heldBy, ErrGkmKeyMissing) {
+		t.Fatalf("the round that holds it: stopped by %v, held by %v", stopped, heldBy)
+	}
+	writer.holder.goAway()
+	firstId := writer.queue(t, "a.txt", []byte("first"), 2, nil)
+	secondId := writer.queue(t, "b.txt", []byte("second"), 3, nil)
+	writer.holder.comeBack()
+	gkm.refuse(held.world.repoId, nil)
+	set(func() { order, pending = nil, true })
+	pushes, asked := writer.holder.pushCount(), requests()
+	for _, all := range []bool{false, true} {
+		stopped, heldBy := queue.deliverRound(t.Context(), all)
+		if !errors.Is(stopped, errEvsQueueFirst) || !errors.Is(stopped, ErrSidecarActPending) || heldBy != nil {
+			t.Fatalf("every lane %v: stopped by %v, held by %v", all, stopped, heldBy)
+		}
+	}
+	if status, err := client.QueueStatus(); err != nil || status.Count != 3 || writer.holder.pushCount() != pushes || requests() != asked {
+		t.Fatalf("with the revocation pending: %+v, %v, %d pushes, %d requests of the held repo", status, err, writer.holder.pushCount()-pushes, requests()-asked)
+	}
+
+	// filed, it goes before the first change; another comes while that one is on its way, and ends the round before the
+	// next, in whichever repo that is, with a repo held beside it
+	gkm.refuse(held.world.repoId, ErrGkmKeyMissing)
+	set(func() { order, pending, comesAfterPush = nil, false, true })
+	stopped, _ := queue.deliverRound(t.Context(), true)
+	if !errors.Is(stopped, errEvsQueueFirst) {
+		t.Fatalf("the round that a revocation came into: %v", stopped)
+	}
+	stateLock.Lock()
+	if len(order) != 2 || order[0] != "revocation" || order[1] != "free" {
+		t.Errorf("the order: %v", order)
+	}
+	stateLock.Unlock()
+	writer.requireCommitted(t, firstId)
+	if entry := writer.entry(t, secondId); entry.State != EvsQueueWaiting {
+		t.Fatalf("the change behind the revocation: %+v", entry)
+	}
+
+	// once all of it passes, everything lands, once each
+	gkm.refuse(held.world.repoId, nil)
+	set(func() { pending, comesAfterPush = false, false })
+	if err := client.DeliverQueue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	writer.requireCommittedOnceInOrder(t, firstId, secondId)
+	held.requireCommittedOnceInOrder(t, heldId)
 }
 
 func TestEvsQueueTriesEachHeldRepoAfterItsOwnPause(t *testing.T) {
