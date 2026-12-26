@@ -241,6 +241,11 @@ func (self *mailConfigRotateBurnerEffect) rotatedBy(replay *mailConfigReplay, na
 	return record != nil && record.burner != nil && record.burner.GetPredecessor() == self.old.key
 }
 
+// See SidecarEffectStanding.
+func (self *mailConfigRotateBurnerEffect) Stands(ctx context.Context, effectKey []byte, effectRef []byte) (bool, error) {
+	return self.config.burnerStands(ctx, effectRef)
+}
+
 // Takes the first of the key's labels whose path never stood, or the one an earlier run under the key took.
 func (self *mailConfigRotateBurnerEffect) Run(ctx context.Context, effectKey []byte) ([]byte, error) {
 	config := self.config

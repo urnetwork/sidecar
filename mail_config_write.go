@@ -274,6 +274,41 @@ func (self *mailConfigCreateAddressEffect) Run(ctx context.Context, effectKey []
 	return mailConfigEffectRef(version, ""), nil
 }
 
+var (
+	_ SidecarEffectStanding = (*mailConfigCreateAddressEffect)(nil)
+	_ SidecarEffectStanding = (*mailConfigCreateBurnerEffect)(nil)
+	_ SidecarEffectStanding = (*mailConfigRotateBurnerEffect)(nil)
+)
+
+// See SidecarEffectStanding: the address the use created is still that record, not removed or created again since.
+func (self *mailConfigCreateAddressEffect) Stands(ctx context.Context, effectKey []byte, effectRef []byte) (bool, error) {
+	replay, err := self.config.refresh(ctx, self.name)
+	if err != nil {
+		return false, err
+	}
+	return replay.madeBy(effectRef, ""), nil
+}
+
+// Whether the label a category's use made, which effectRef names, is still that burner and was not burned.
+func (self *MailConfig) burnerStands(ctx context.Context, effectRef []byte) (bool, error) {
+	_, label, ok := parseMailConfigEffectRef(effectRef)
+	name, nameOk := mailConfigBurnerName(label)
+	if !ok || !nameOk {
+		return false, nil
+	}
+	replay, err := self.refresh(ctx, name)
+	if err != nil {
+		return false, err
+	}
+	return replay.madeBy(effectRef, label) && replay.record.burner != nil && !replay.record.removedForever &&
+		replay.record.burner.GetState() != protocol.MailBurnerState_MAIL_BURNER_BURNED, nil
+}
+
+// See SidecarEffectStanding.
+func (self *mailConfigCreateBurnerEffect) Stands(ctx context.Context, effectKey []byte, effectRef []byte) (bool, error) {
+	return self.config.burnerStands(ctx, effectRef)
+}
+
 // Creates an address (§15.8): an outward action, so the record is written only once Authorize passes, created only
 // if absent. *ApprovalPendingError while a person's decision is awaited; ErrMailConfigAddressTaken where another
 // record holds the address, the winner then in the table; ErrMailConfigUncertain where the write's answer was lost,
