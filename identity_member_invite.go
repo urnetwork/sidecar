@@ -169,12 +169,12 @@ func (self *Sidecar) Inviter() (*SidecarInviter, error) {
 	if identity == nil || !self.memberAdmitSigning(authority, Id{}, bridge.MemberRole_MEMBER_ROLE_MEMBER).Counts {
 		return nil, ErrSidecarApprovalAuthority
 	}
-	anchor, err := self.Anchor()
+	genesisSha256, err := self.followedGenesis()
 	if err != nil {
 		return nil, err
 	}
 	return &SidecarInviter{
-		GenesisSha256: anchor.GenesisSha256, Pin: authority.Pin(), SidecarId: identity.SidecarId, IdentityPublicKey: identity.IdentityPublicKey,
+		GenesisSha256: genesisSha256, Pin: authority.Pin(), SidecarId: identity.SidecarId, IdentityPublicKey: identity.IdentityPublicKey,
 	}, nil
 }
 
