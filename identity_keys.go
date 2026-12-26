@@ -69,6 +69,8 @@ type SidecarIdentity struct {
 	IdentityPublicKey []byte
 	// The current ClientKey's Ed25519 public half.
 	ClientPublicKey []byte
+	// This device runs in a browser, as its binding says (owner decision 1436).
+	Browser bool
 }
 
 // A copy sharing no slice.
@@ -83,7 +85,7 @@ func (self *SidecarIdentity) clone() *SidecarIdentity {
 func (self *SidecarIdentity) equal(other *SidecarIdentity) bool {
 	return self.NetworkId == other.NetworkId && self.SidecarId == other.SidecarId && self.ClientId == other.ClientId &&
 		self.Generation == other.Generation && bytes.Equal(self.IdentityPublicKey, other.IdentityPublicKey) &&
-		bytes.Equal(self.ClientPublicKey, other.ClientPublicKey)
+		bytes.Equal(self.ClientPublicKey, other.ClientPublicKey) && self.Browser == other.Browser
 }
 
 // The identity key and the ClientKey of one client generation, as seeds, in memory: the identity key's one seed holds
@@ -217,6 +219,7 @@ func decodeSidecarIdentityRecord(encoded []byte) (*sidecarIdentityRecord, error)
 			Generation:        int64(generation),
 			IdentityPublicKey: keys.identityPublicKey(),
 			ClientPublicKey:   keys.clientPublicKey(),
+			Browser:           sidecarKeptBindingBrowser(binding),
 		},
 		keys:    keys,
 		binding: bytes.Clone(binding),
@@ -244,6 +247,7 @@ func persistSidecarIdentity(secrets SidecarSecrets, keys *sidecarIdentityKeys, s
 			Generation:        binding.Generation,
 			IdentityPublicKey: binding.IdentityPublicKey,
 			ClientPublicKey:   binding.ClientPublicKey,
+			Browser:           binding.Browser,
 		},
 		keys:    keys,
 		binding: signedBinding,

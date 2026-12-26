@@ -1,17 +1,20 @@
-// Asking for a recovery code (DESIGN §7.5, §7.9; owner decision 1406). Somebody who holds rights by one of the network's own
-// roles and is no Owner or Admin is protected as an AdminSet member is and counts toward no k, so their device alone can't
-// bind their recovery code. They ask: their consented device proposes their own RecoveryBind or RecoveryRebind, and it takes
-// effect once the k that memberProtected asks for have signed it (config_recovery.go's rule, unchanged). Somebody who
-// doesn't count proposes nothing else.
+// Asking for a recovery code (DESIGN §7.5, §7.9; owner decisions 1406 and 1411). An IT admin, a Network admin and whoever
+// holds rights by one of the network's own roles without being an Owner or Admin is protected as every AdminSet member is and
+// counts toward no k, so their device alone can't bind their recovery code. They ask: their consented device proposes their
+// own RecoveryBind or RecoveryRebind, and it takes effect once the k that memberProtected asks for have signed it
+// (config_recovery.go's rule, unchanged). Somebody who doesn't count proposes nothing else. A Billing admin, an Auditor and a
+// Member aren't protected: their device binds their code alone, and asks nobody.
 //
 //	until then  the binding in effect stays, and the one that waits admits nothing and opens nothing
 //	one waits   a newer one closes the older, so what an admin signs is the last code that the person made
 //	it closes   when their built-in role or their rights by own roles change, they are removed or suspended, the device
 //	            that asked is revoked, parked or suspended, or another binding of theirs takes effect or is voided
 //
-// It stands where a right by an own role does, so from the team_roles feature on, and reads the rows for that and never the
-// feature (config_rights.go). What closes is judged by what an entry changed and never by the time, so the log, a base's
-// re-application, a state built again and a replay of the records come to the same.
+// It stands from the team_roles feature on. For a right by an own role the rows say so (config_rights.go); for the two
+// built-in roles the newest base's feature does, which is the same at every reader: a base that turns team_roles on has no
+// tail (turnsTeamRolesOn), so no entry is judged once without the feature and once with it. What closes is judged by what an
+// entry changed and never by the time, so the log, a base's re-application, a state built again and a replay of the records
+// come to the same.
 //
 // On every leg.
 
@@ -25,9 +28,22 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// Whether the member asks for their recovery code: they hold a right by an own role and count toward no k themself.
+// Whether the member asks for their recovery code: it takes the signatures of others (memberProtected), and they count toward
+// no k themself. An IT admin and a Network admin do from the team_roles feature on, before which no reader takes such a
+// proposal.
 func (self *ConfigState) asksForCode(memberId Id) bool {
-	return self.GivenRights(memberId) != 0 && !configRoleAdmitsMembers(self.members[memberId].GetRole())
+	role := self.members[memberId].GetRole()
+	if configRoleAdmitsMembers(role) {
+		return false
+	}
+	return self.GivenRights(memberId) != 0 || configRoleInAdminSet(role) && self.recordedFeatureOn(AuthFeatureTeamRoles)
+}
+
+// Whether the member can't ask for their recovery code before the network turns the team_roles feature on: an IT admin and a
+// Network admin of a network without it.
+func (self *ConfigState) codeNeedsTeamRoles(memberId Id) bool {
+	role := self.members[memberId].GetRole()
+	return configRoleInAdminSet(role) && !configRoleAdmitsMembers(role) && !self.asksForCode(memberId)
 }
 
 // Refuses the proposal of a device that doesn't count, but the one by which its person asks for their own code: the
@@ -51,6 +67,7 @@ type configWaitingCode struct {
 	keySha256  []byte
 	role       bridge.MemberRole
 	rights     MemberRights
+	asks       bool
 }
 
 // Every such code of this state, in no order. An entry's effect may write into the state it started from
@@ -70,13 +87,14 @@ func (self *ConfigState) waitingCodes() []configWaitingCode {
 			continue
 		}
 		codes = append(codes, configWaitingCode{proposalId: proposalId, proposedAt: proposal.row.GetProposedAt(), memberId: memberId,
-			sidecarId: proposer.SidecarId, prevSha256: prevSha256, keySha256: keySha256, role: self.members[memberId].GetRole(), rights: self.GivenRights(memberId)})
+			sidecarId: proposer.SidecarId, prevSha256: prevSha256, keySha256: keySha256, role: self.members[memberId].GetRole(), rights: self.GivenRights(memberId),
+			asks: self.asksForCode(memberId)})
 	}
 	return codes
 }
 
 // Closes, as voided, each code of before that the entry built on next ends by the file header's rules. A code of somebody who
-// held no right by an own role, and holds none now, stays as it always did.
+// neither asked nor asks for it, and holds no right by an own role before or after, stays as it always did.
 func configCloseWaitingCodes(next *configStateBuilder, before []configWaitingCode) {
 	if len(before) == 0 {
 		return
@@ -87,7 +105,7 @@ func configCloseWaitingCodes(next *configStateBuilder, before []configWaitingCod
 	}
 	for _, code := range before {
 		rights := next.state.GivenRights(code.memberId)
-		if code.rights|rights == 0 {
+		if code.rights|rights == 0 && !code.asks && !next.state.asksForCode(code.memberId) {
 			continue
 		}
 		member, row := next.member(code.memberId), next.sidecar(code.sidecarId)

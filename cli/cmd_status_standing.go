@@ -107,7 +107,8 @@ func printUrNetworkStanding(out io.Writer, network *urNetworkStatus) {
 	}
 }
 
-// ur status's lines for a person without a recovery code, or with one that doesn't count yet, nothing for any other.
+// ur status's lines for a person without a recovery code, or with one that doesn't count yet, and when the one that counts
+// was made, where that is known.
 func printUrNoRecoveryCode(out io.Writer, network *urNetworkStatus) {
 	switch standing := network.Standing; {
 	case standing == nil:
@@ -118,6 +119,9 @@ func printUrNoRecoveryCode(out io.Writer, network *urNetworkStatus) {
 			return
 		}
 	case !standing.NoCode:
+		if network.RecoveryKeyMadeMs != 0 {
+			fmt.Fprintf(out, "  words:    you have your 12 words, made %s\n", time.UnixMilli(network.RecoveryKeyMadeMs).Format(time.DateOnly))
+		}
 		return
 	default:
 		fmt.Fprintf(out, "  words:    %s: ur keychain recovery-rotate\n", urNoRecoveryCodeWords)
@@ -130,9 +134,9 @@ func printUrNoRecoveryCode(out io.Writer, network *urNetworkStatus) {
 // What a person reads whose new code others still have to sign, with whether an older one counts until then.
 func urWaitingRecoveryCodeWords(replaces bool) string {
 	if replaces {
-		return "your new 12 words don't count yet: an Owner or another admin has to approve them. Your old ones work until then, so keep them"
+		return "your new 12 words don't count yet: an Owner or Admin other than you has to approve them. Your old ones work until then, so keep them"
 	}
-	return "your 12 words don't count yet: an Owner or another admin has to approve them. Until then you have none that work"
+	return "your 12 words don't count yet: an Owner or Admin other than you has to approve them. Until then you have none that work"
 }
 
 const (

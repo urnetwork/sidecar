@@ -10,6 +10,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -23,60 +24,12 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// The person at the passkey window of a page that saves.
-type testHarnessSaver struct {
-	t *testing.T
-	// the browser's key, nil for none
-	key *testPresenceKey
-	// what happens while the window is open, before the answer
-	open func(ctx context.Context)
-	// what the key signs in place of what it was asked, nil for that
-	message []byte
-	// the person's answer in place of the key's, nil for that
-	answer SidecarPresenceCheck
-	// the saves asked for, by name, and the providers accepted with them
-	asked   []HarnessSave
-	accepts []string
-	seen    [][]byte
-}
-
-func (self *testHarnessSaver) on(core *Sidecar) {
-	core.SetHarnessSavePresence(func(ctx context.Context, step *HarnessSaveStep) SidecarPresenceCheck {
-		if self.key == nil {
-			return nil
-		}
-		return func(message []byte) (*bridge.WebAuthnEvidence, error) {
-			self.asked = append(self.asked, step.Save)
-			self.accepts = append(self.accepts, step.Accepts)
-			self.seen = append(self.seen, message)
-			if self.open != nil {
-				self.open(ctx)
-			}
-			if self.answer != nil {
-				return self.answer(message)
-			}
-			if self.message != nil {
-				message = self.message
-			}
-			digest := sha256.Sum256(message)
-			return &bridge.WebAuthnEvidence{KeyId: self.key.keyId, Signature: self.key.signDigest(self.t, digest[:])}, nil
-		}
-	})
-}
-
 // A member device that writes its vault, and whose member holds a live presence key of it.
 func newTestHarnessSaver(t *testing.T, config string) (*testSafetyApprovalWorld, *evsTestPushServer, *testHarnessSaver) {
 	t.Helper()
 	world, server := newTestSafetyApprovalWriter(t, config)
-	key := newTestPresenceKey(t, "harness saves", bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256)
-	world.config.registerPresenceKey(world.config.owner, key)
-	// another device's push stands on the log as it is now too, or its pin would fall behind this device's own pushes
-	pin := world.config.log.Pin()
-	world.vault.authVersion, world.vault.authChain = pin.GetVersion(), pin.GetChain()
 	server.know(harnessMemoryPath)
-	saver := &testHarnessSaver{t: t, key: key}
-	saver.on(world.core)
-	return world, server, saver
+	return world, server, world.saver(t)
 }
 
 // The stored preferences as another reader of the vault has them.
@@ -579,6 +532,10 @@ func TestHarnessSaveOfChoicesTakesPresence(t *testing.T) {
 	approvals := func(core *Sidecar) error {
 		return core.SetSafetyApprovalSettings(t.Context(), testMemberConfigConfirmed, `{"mode":"ask"}`)
 	}
+	answered := func(core *Sidecar) error {
+		_, err := core.ConfirmMemberSettings(t.Context(), testMemberConfigConfirmed, []MemberSettingAnswer{{Name: "models.tee_only", Value: json.RawMessage(`true`)}})
+		return err
+	}
 	tuned := func(row *HarnessTunedRow) func(*Sidecar) error {
 		return func(core *Sidecar) error {
 			store, err := core.MemberHarnessConfig()
@@ -604,9 +561,10 @@ func TestHarnessSaveOfChoicesTakesPresence(t *testing.T) {
 		"no longer cache": {save: func(core *Sidecar) error {
 			return core.SetHarnessCacheLonger(t.Context(), longer, testMemberConfigConfirmed)
 		}, asked: []HarnessSave{HarnessSaveModels}},
-		"a provider's new text":      {save: accept(2), asked: []HarnessSave{HarnessSaveDisclosure}, accepts: "example"},
-		"a provider's accepted text": {save: accept(1), still: true},
-		"every approval asked for":   {save: approvals},
+		"a provider's new text":        {save: accept(2), asked: []HarnessSave{HarnessSaveDisclosure}, accepts: "example"},
+		"a provider's accepted text":   {save: accept(1), still: true},
+		"every approval asked for":     {save: approvals},
+		"a setting that was left open": {save: answered, asked: []HarnessSave{HarnessSaveSettings}},
 		"a tuning's settings": {save: tuned(testTunedRow(&InferCatalogEntry{Provider: "local", Model: "test"}, HarnessTunedSettings{Guards: HarnessSwitchOn})),
 			asked: []HarnessSave{HarnessSaveModels}},
 		"the release's settings again": {save: tuned(nil)},
@@ -654,11 +612,12 @@ func TestHarnessSaveNamesEveryWriter(t *testing.T) {
 		"harness_tuned_settings.go":      {"saving"},
 		"infer_cache_longer.go":          {"saving"},
 		"safety_modes.go":                {"saving"},
+		// the answers to the settings that a removed device left open
+		"models_member_unconfirmed.go": {"HarnessSaveSettings"},
 		// no browser has these
 		"disclosure_personal_review.go": {""},
 		"enclave_indexer_grant.go":      {"", ""},
 		"harness_hosts_member.go":       {""},
-		"models_member_unconfirmed.go":  {""},
 		"program_refine_owner.go":       {""},
 		// the versions of programs
 		"program_editor_review.go":         {"HarnessSaveProgram"},

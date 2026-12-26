@@ -78,6 +78,9 @@ type DirectoryClientArgs struct {
 	// (§16.11's default row): "" for none, and nil knows none, so the item names the repo by its kind and id until an
 	// admin announces it at a higher version.
 	RepoDisplayName func(repoId Id) string
+	// Announces nothing that no person chose to show: no run, and no repo for predating the directory
+	// (SidecarDirectorySettings.AnnounceUnasked, which Sidecar.DirectoryClient reads).
+	HoldUnasked bool
 	// Each run's taint, which a run's item carries as written (directory_run.go, RECORD-M6-16); nil reads every run
 	// tainted.
 	Runs RecordRunView
@@ -109,6 +112,7 @@ type DirectoryClient struct {
 	repoLabeled   func(repoId Id) bool
 	// what a repo predating the directory is announced under (DirectoryClientArgs.RepoDisplayName), nil for none
 	repoDisplayName func(repoId Id) string
+	holdUnasked     bool
 	// each run's taint, for a run's item (DirectoryClientArgs.Runs)
 	runView RecordRunView
 	// the network every card and repo file names, and the signer of this sidecar's (DirectoryClientArgs)
@@ -204,6 +208,7 @@ func NewDirectoryClient(args *DirectoryClientArgs) (*DirectoryClient, error) {
 		authFunc:      args.Auth,
 
 		repoDisplayName: args.RepoDisplayName,
+		holdUnasked:     args.HoldUnasked,
 		runView:         runView,
 		networkId:       args.NetworkId,
 		sign:            args.Sign,
@@ -625,6 +630,7 @@ func (self *Sidecar) DirectoryClient() (*DirectoryClient, error) {
 		Alarm:          record.writer.alarm,
 		Clock:          self.settings.ClockOrReal(),
 		Settings:       self.settings.Directory,
+		HoldUnasked:    !self.settings.Directory.AnnounceUnasked,
 		RecordSettings: self.settings.Record,
 		Log:            self.log,
 		Writer:         record.Writer(),

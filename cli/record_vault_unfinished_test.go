@@ -154,98 +154,117 @@ func (self *testMemberVaultWorld) awaitVaultAfter(begun sidecar.Id, devices ...*
 
 // A member's first device is lost between filing their vault and anybody having its key, however far it got. The next
 // device of theirs has a vault that takes writes without a person doing anything, and a third reads what it holds.
-func TestVaultOfALostMakerIsFinishedByTheNextDevice(t *testing.T) {
-	for _, stands := range []string{testVaultFiled, testVaultPlaced, testVaultFormed} {
-		t.Run(stands, func(t *testing.T) {
-			world, begun, devices := newTestUnfinishedVaultWorld(t, stands, "second")
-			second := devices[0]
-			world.open(second)
-			// written while there is no key
-			run := &sidecar.SessionRun{RunId: sidecar.NewId()}
-			world.say(second, run, "0000000a", "", "the delivery comes on Tuesday")
-			vaultId := world.awaitVaultAfter(begun, second)
-			world.await("the chat in the vault", func() (bool, string) { return 0 < world.vaultRefCount(second, vaultId), "no ref" })
+func TestVaultOfALostMakerIsFinishedByTheNextDeviceFiled(t *testing.T) {
+	testVaultOfALostMakerIsFinished(t, testVaultFiled)
+}
 
-			third := world.join("third", second, 0)
-			if again := world.awaitVault(second, third); again != vaultId {
-				t.Fatalf("the member's vault was %s and is %s", vaultId, again)
-			}
-			world.awaitChat(third, run.RunId, "the delivery comes on Tuesday")
-		})
+func TestVaultOfALostMakerIsFinishedByTheNextDevicePlaced(t *testing.T) {
+	testVaultOfALostMakerIsFinished(t, testVaultPlaced)
+}
+
+func TestVaultOfALostMakerIsFinishedByTheNextDeviceFormed(t *testing.T) {
+	testVaultOfALostMakerIsFinished(t, testVaultFormed)
+}
+
+func testVaultOfALostMakerIsFinished(t *testing.T, stands string) {
+	t.Helper()
+	world, begun, devices := newTestUnfinishedVaultWorld(t, stands, "second")
+	second := devices[0]
+	world.open(second)
+	// written while there is no key
+	run := &sidecar.SessionRun{RunId: sidecar.NewId()}
+	world.say(second, run, "0000000a", "", "the delivery comes on Tuesday")
+	vaultId := world.awaitVaultAfter(begun, second)
+	world.await("the chat in the vault", func() (bool, string) { return 0 < world.vaultRefCount(second, vaultId), "no ref" })
+
+	third := world.join("third", second, 0)
+	if again := world.awaitVault(second, third); again != vaultId {
+		t.Fatalf("the member's vault was %s and is %s", vaultId, again)
 	}
+	world.awaitChat(third, run.RunId, "the delivery comes on Tuesday")
 }
 
 // Two devices of the member meet the unfinished vault at the same time, each with a chat waiting. One vault with one key
 // is left, each reads the other's chat in it, and it stays the member's.
-func TestVaultOfALostMakerReplacedByTwoDevicesAtOnceIsOne(t *testing.T) {
-	for _, stands := range []string{testVaultFiled, testVaultFormed} {
-		t.Run(stands, func(t *testing.T) {
-			world, begun, devices := newTestUnfinishedVaultWorld(t, stands, "second", "third")
-			second, third := devices[0], devices[1]
-			for _, running := range devices {
-				if _, err := running.OpenMemberReplica(world.ctx); err != nil {
-					t.Fatal(err)
-				}
-			}
-			world.await("both devices stand", func() (bool, string) {
-				return !slices.ContainsFunc(devices, func(running *sidecar.Sidecar) bool { return running.MemberReplica().Config() == nil }), ""
-			})
-			run, reply := &sidecar.SessionRun{RunId: sidecar.NewId()}, &sidecar.SessionRun{RunId: sidecar.NewId()}
-			world.say(second, run, "0000000a", "", "the delivery comes on Tuesday")
-			world.say(third, reply, "0000000b", "", "I will be home on Tuesday")
-			vaultId := world.awaitVaultAfter(begun, devices...)
-			world.awaitChat(third, run.RunId, "the delivery comes on Tuesday")
-			world.awaitChat(second, reply.RunId, "I will be home on Tuesday")
-			if again := world.awaitVaultAfter(begun, devices...); again != vaultId {
-				t.Fatalf("the member's vault was %s and is %s", vaultId, again)
-			}
-		})
+func TestVaultOfALostMakerReplacedByTwoDevicesAtOnceIsOneFiled(t *testing.T) {
+	testVaultOfALostMakerReplacedByTwo(t, testVaultFiled)
+}
+
+func TestVaultOfALostMakerReplacedByTwoDevicesAtOnceIsOneFormed(t *testing.T) {
+	testVaultOfALostMakerReplacedByTwo(t, testVaultFormed)
+}
+
+func testVaultOfALostMakerReplacedByTwo(t *testing.T, stands string) {
+	t.Helper()
+	world, begun, devices := newTestUnfinishedVaultWorld(t, stands, "second", "third")
+	second, third := devices[0], devices[1]
+	for _, running := range devices {
+		if _, err := running.OpenMemberReplica(world.ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	world.await("both devices stand", func() (bool, string) {
+		return !slices.ContainsFunc(devices, func(running *sidecar.Sidecar) bool { return running.MemberReplica().Config() == nil }), ""
+	})
+	run, reply := &sidecar.SessionRun{RunId: sidecar.NewId()}, &sidecar.SessionRun{RunId: sidecar.NewId()}
+	world.say(second, run, "0000000a", "", "the delivery comes on Tuesday")
+	world.say(third, reply, "0000000b", "", "I will be home on Tuesday")
+	vaultId := world.awaitVaultAfter(begun, devices...)
+	world.awaitChat(third, run.RunId, "the delivery comes on Tuesday")
+	world.awaitChat(second, reply.RunId, "I will be home on Tuesday")
+	if again := world.awaitVaultAfter(begun, devices...); again != vaultId {
+		t.Fatalf("the member's vault was %s and is %s", vaultId, again)
 	}
 }
 
 // The device making the vault stops in between and starts again: it finishes the vault it began, and what was written
 // meanwhile is in it.
-func TestVaultOfARestartedMakerIsFinishedByIt(t *testing.T) {
-	for _, c := range testVaultMakerStops {
-		t.Run(c.name, func(t *testing.T) {
-			world, first := newTestMemberVaultNetwork(t)
-			begun := world.stopMaker(first, c.plan)
-			run := &sidecar.SessionRun{RunId: sidecar.NewId()}
-			world.say(first, run, "0000000a", "", "the delivery comes on Tuesday")
-			if err := world.instances["first"].Restart(); err != nil {
-				t.Fatal(err)
-			}
-			world.net.Faults().Clear()
-			first = world.instances["first"].Sidecar(world.networkId)
-			world.open(first)
-			if vaultId := world.awaitVault(first); vaultId != begun {
-				t.Fatalf("the vault begun was %s and is %s", begun, vaultId)
-			}
-			second := world.join("second", first, 0)
-			if again := world.awaitVault(first, second); again != begun {
-				t.Fatalf("the member's vault was %s and is %s", begun, again)
-			}
-			world.awaitChat(second, run.RunId, "the delivery comes on Tuesday")
-		})
+func TestVaultOfARestartedMakerIsFinishedByItNotPlaced(t *testing.T) {
+	testVaultOfARestartedMaker(t, testVaultStopNotPlaced)
+}
+
+func TestVaultOfARestartedMakerIsFinishedByItPlacedAlone(t *testing.T) {
+	testVaultOfARestartedMaker(t, testVaultStopPlacedAlone)
+}
+
+func TestVaultOfARestartedMakerIsFinishedByItNoKey(t *testing.T) {
+	testVaultOfARestartedMaker(t, testVaultStopNoKey)
+}
+
+func TestVaultOfARestartedMakerIsFinishedByItKeyed(t *testing.T) {
+	testVaultOfARestartedMaker(t, testVaultStopKeyed)
+}
+
+func testVaultOfARestartedMaker(t *testing.T, plan sidecartest.FaultPlan) {
+	t.Helper()
+	world, first := newTestMemberVaultNetwork(t)
+	begun := world.stopMaker(first, plan)
+	run := &sidecar.SessionRun{RunId: sidecar.NewId()}
+	world.say(first, run, "0000000a", "", "the delivery comes on Tuesday")
+	if err := world.instances["first"].Restart(); err != nil {
+		t.Fatal(err)
 	}
+	world.net.Faults().Clear()
+	first = world.instances["first"].Sidecar(world.networkId)
+	world.open(first)
+	if vaultId := world.awaitVault(first); vaultId != begun {
+		t.Fatalf("the vault begun was %s and is %s", begun, vaultId)
+	}
+	second := world.join("second", first, 0)
+	if again := world.awaitVault(first, second); again != begun {
+		t.Fatalf("the member's vault was %s and is %s", begun, again)
+	}
+	world.awaitChat(second, run.RunId, "the delivery comes on Tuesday")
 }
 
-// Where the making of a vault stops for as long as the store refuses a write.
-var testVaultMakerStops = []struct {
-	name string
-	plan sidecartest.FaultPlan
-}{
-	{name: "not placed", plan: sidecartest.FaultPlan{KeyPrefix: sidecar.EvsPlaceKeyPrefix}},
-	{name: "placed alone", plan: sidecartest.FaultPlan{KeyPrefix: "repo/"}},
-	{name: "no key", plan: sidecartest.FaultPlan{KeyPrefix: "gkm/repo/"}},
-	testVaultStopKeyed,
-}
-
-// The vault's second write of repo/, by which evs takes it as active, once it has its key.
-var testVaultStopKeyed = struct {
-	name string
-	plan sidecartest.FaultPlan
-}{name: "keyed", plan: sidecartest.FaultPlan{KeyPrefix: "repo/", Nth: 2}}
+// Where the making of a vault stops for as long as the store refuses a write: not placed, placed alone, with no key, and with one, at
+// the vault's second write of repo/, by which evs takes it as active.
+var (
+	testVaultStopNotPlaced   = sidecartest.FaultPlan{KeyPrefix: sidecar.EvsPlaceKeyPrefix}
+	testVaultStopPlacedAlone = sidecartest.FaultPlan{KeyPrefix: "repo/"}
+	testVaultStopNoKey       = sidecartest.FaultPlan{KeyPrefix: "gkm/repo/"}
+	testVaultStopKeyed       = sidecartest.FaultPlan{KeyPrefix: "repo/", Nth: 2}
+)
 
 // Opens first, whose store refuses the write plan names, and waits until its vault is filed and stuck there; that vault.
 func (self *testMemberVaultWorld) stopMaker(first *sidecar.Sidecar, plan sidecartest.FaultPlan) sidecar.Id {
@@ -269,83 +288,107 @@ func (self *testMemberVaultWorld) stopMaker(first *sidecar.Sidecar, plan sidecar
 
 // The device that began the vault comes back after another put a new one in its place: it takes that one, and what it
 // had written before it went is read on the other.
-func TestVaultMakerBackAfterAnotherDeviceReplacedItsVault(t *testing.T) {
-	for _, c := range testVaultMakerStops {
-		t.Run(c.name, func(t *testing.T) {
-			world, maker := newTestMemberVaultNetwork(t)
-			first, second := world.admitStandingBy("second", maker)
-			begun := world.stopMaker(first, c.plan)
-			run := &sidecar.SessionRun{RunId: sidecar.NewId()}
-			world.say(first, run, "0000000a", "", "the delivery comes on Tuesday")
-			if err := first.CloseAndWait(world.ctx); err != nil {
-				t.Fatal(err)
-			}
-			world.net.Faults().Clear()
-			world.open(second)
-			made := world.awaitVaultAfter(begun, second)
+func TestVaultMakerBackAfterAnotherDeviceReplacedItsVaultNotPlaced(t *testing.T) {
+	testVaultMakerBackAfterAnotherDevice(t, testVaultStopNotPlaced)
+}
 
-			if err := world.instances["first"].Restart(); err != nil {
-				t.Fatal(err)
-			}
-			first = world.instances["first"].Sidecar(world.networkId)
-			world.open(first)
-			if again := world.awaitVaultAfter(begun, first, second); again != made {
-				t.Fatalf("the member's vault was %s and is %s", made, again)
-			}
-			world.awaitChat(second, run.RunId, "the delivery comes on Tuesday")
-		})
+func TestVaultMakerBackAfterAnotherDeviceReplacedItsVaultPlacedAlone(t *testing.T) {
+	testVaultMakerBackAfterAnotherDevice(t, testVaultStopPlacedAlone)
+}
+
+func TestVaultMakerBackAfterAnotherDeviceReplacedItsVaultNoKey(t *testing.T) {
+	testVaultMakerBackAfterAnotherDevice(t, testVaultStopNoKey)
+}
+
+func TestVaultMakerBackAfterAnotherDeviceReplacedItsVaultKeyed(t *testing.T) {
+	testVaultMakerBackAfterAnotherDevice(t, testVaultStopKeyed)
+}
+
+func testVaultMakerBackAfterAnotherDevice(t *testing.T, plan sidecartest.FaultPlan) {
+	t.Helper()
+	world, maker := newTestMemberVaultNetwork(t)
+	first, second := world.admitStandingBy("second", maker)
+	begun := world.stopMaker(first, plan)
+	run := &sidecar.SessionRun{RunId: sidecar.NewId()}
+	world.say(first, run, "0000000a", "", "the delivery comes on Tuesday")
+	if err := first.CloseAndWait(world.ctx); err != nil {
+		t.Fatal(err)
 	}
+	world.net.Faults().Clear()
+	world.open(second)
+	made := world.awaitVaultAfter(begun, second)
+	// put in its place: filed, and finished too. While a test waits, 2 minutes of the network's clock pass in 0.6 s, so
+	// a vault the machine takes longer to finish would be one more that nobody finished to the device coming back
+	world.await("the new vault takes writes", func() (bool, string) {
+		active, err := second.MemberReplica().Evs().Repo(made).Activated(world.ctx)
+		return err == nil && active, fmt.Sprint(err)
+	})
+
+	if err := world.instances["first"].Restart(); err != nil {
+		t.Fatal(err)
+	}
+	first = world.instances["first"].Sidecar(world.networkId)
+	world.open(first)
+	if again := world.awaitVaultAfter(begun, first, second); again != made {
+		t.Fatalf("the member's vault was %s and is %s", made, again)
+	}
+	world.awaitChat(second, run.RunId, "the delivery comes on Tuesday")
 }
 
 // The device that began the vault comes back and finishes it, with a chat in it, just as another one's RepoDelete of it
 // lands. The vault is restored with what it holds, and stays the member's one vault: also where the other device stops
 // before it hears what it deleted, and goes on at its next start.
 func TestVaultFinishedAsAnotherDevicePutsItAwayIsRestored(t *testing.T) {
-	for _, stops := range []bool{false, true} {
-		t.Run(fmt.Sprintf("stops %v", stops), func(t *testing.T) {
-			world, maker := newTestMemberVaultNetwork(t)
-			first, second := world.admitStandingBy("second", maker)
-			begun := world.stopMaker(first, testVaultStopKeyed.plan)
-			if err := first.CloseAndWait(world.ctx); err != nil {
-				t.Fatal(err)
-			}
-			world.net.Faults().Clear()
+	testVaultFinishedAsAnotherDevicePutsItAway(t, false)
+}
 
-			held, release, landed := world.holdDeletion(!stops)
-			world.open(second)
-			world.awaitClosed("the other device's RepoDelete", held)
+func TestVaultFinishedAsAnotherDevicePutsItAwayIsRestoredAfterAStop(t *testing.T) {
+	testVaultFinishedAsAnotherDevicePutsItAway(t, true)
+}
 
-			if err := world.instances["first"].Restart(); err != nil {
-				t.Fatal(err)
-			}
-			first = world.instances["first"].Sidecar(world.networkId)
-			world.open(first)
-			run := &sidecar.SessionRun{RunId: sidecar.NewId()}
-			world.say(first, run, "0000000a", "", "the delivery comes on Tuesday")
-			world.await("the chat in the vault", func() (bool, string) {
-				vaults := world.vaults(first)
-				if _, stands := vaults[begun]; !stands {
-					t.Fatalf("the member's vault was %s and is %v", begun, vaults)
-				}
-				active, err := first.MemberReplica().Evs().Repo(begun).Activated(world.ctx)
-				if err != nil || !active {
-					return false, fmt.Sprintf("%v", err)
-				}
-				return 0 < world.vaultRefCount(first, begun), "no ref"
-			})
-			release()
-			world.awaitClosed("the RepoDelete in the log", landed)
-			if stops {
-				if err := world.instances["second"].Restart(); err != nil {
-					t.Fatal(err)
-				}
-				second = world.instances["second"].Sidecar(world.networkId)
-				world.open(second)
-			}
-			world.awaitRestored(begun, first, second)
-			world.awaitChat(second, run.RunId, "the delivery comes on Tuesday")
-		})
+func testVaultFinishedAsAnotherDevicePutsItAway(t *testing.T, stops bool) {
+	t.Helper()
+	world, maker := newTestMemberVaultNetwork(t)
+	first, second := world.admitStandingBy("second", maker)
+	begun := world.stopMaker(first, testVaultStopKeyed)
+	if err := first.CloseAndWait(world.ctx); err != nil {
+		t.Fatal(err)
 	}
+	world.net.Faults().Clear()
+
+	held, release, landed := world.holdDeletion(!stops)
+	world.open(second)
+	world.awaitClosed("the other device's RepoDelete", held)
+
+	if err := world.instances["first"].Restart(); err != nil {
+		t.Fatal(err)
+	}
+	first = world.instances["first"].Sidecar(world.networkId)
+	world.open(first)
+	run := &sidecar.SessionRun{RunId: sidecar.NewId()}
+	world.say(first, run, "0000000a", "", "the delivery comes on Tuesday")
+	world.await("the chat in the vault", func() (bool, string) {
+		vaults := world.vaults(first)
+		if _, stands := vaults[begun]; !stands {
+			t.Fatalf("the member's vault was %s and is %v", begun, vaults)
+		}
+		active, err := first.MemberReplica().Evs().Repo(begun).Activated(world.ctx)
+		if err != nil || !active {
+			return false, fmt.Sprintf("%v", err)
+		}
+		return 0 < world.vaultRefCount(first, begun), "no ref"
+	})
+	release()
+	world.awaitClosed("the RepoDelete in the log", landed)
+	if stops {
+		if err := world.instances["second"].Restart(); err != nil {
+			t.Fatal(err)
+		}
+		second = world.instances["second"].Sidecar(world.networkId)
+		world.open(second)
+	}
+	world.awaitRestored(begun, first, second)
+	world.awaitChat(second, run.RunId, "the delivery comes on Tuesday")
 }
 
 // evs says that the vault another device deletes was never active, and only then the device that began it finishes it,
@@ -354,7 +397,7 @@ func TestVaultFinishedAsAnotherDevicePutsItAwayIsRestored(t *testing.T) {
 func TestVaultFinishedBetweenTheTwoLooksIsRestored(t *testing.T) {
 	world, maker := newTestMemberVaultNetwork(t)
 	first, second := world.admitStandingBy("second", maker)
-	begun := world.stopMaker(first, testVaultStopKeyed.plan)
+	begun := world.stopMaker(first, testVaultStopKeyed)
 	run := &sidecar.SessionRun{RunId: sidecar.NewId()}
 	world.say(first, run, "0000000a", "", "the delivery comes on Tuesday")
 	if err := first.CloseAndWait(world.ctx); err != nil {
@@ -461,42 +504,55 @@ func (self *testMemberVaultWorld) awaitRestored(begun sidecar.Id, devices ...*si
 // Until a vault is finished another device may put it away, and an entry sealed for it could go to no other. So the
 // device making it seals nothing for it, however long that takes, and what it wrote is in the vault once that is
 // finished, in order.
-func TestNothingIsSealedForAVaultNobodyFinished(t *testing.T) {
-	for _, c := range testVaultMakerStops {
-		t.Run(c.name, func(t *testing.T) {
-			world, first := newTestMemberVaultNetwork(t)
-			begun := world.stopMaker(first, c.plan)
-			record, err := first.Record()
-			if err != nil {
-				t.Fatal(err)
-			}
-			run := &sidecar.SessionRun{RunId: sidecar.NewId()}
-			world.say(first, run, "0000000a", "", "the delivery comes on Tuesday")
-			world.awaitNothingSealed(record)
-			if err := record.VaultReady(); sidecar.RecordVaultWaitingReason(err) != sidecar.RecordVaultWaitingNotReady {
-				t.Fatalf("an unfinished vault takes captures: %v", err)
-			}
-			world.say(first, run, "0000000b", "0000000a", "and somebody has to be there")
-			// a thread can't wait in the spool, and says why
-			_, err = record.Writer().Append(&sidecar.RecordDraft{Kind: sidecar.RecordKindThread, Source: sidecar.RecordSourceObserved, NoSession: true, LogId: &begun,
-				Body: &protocol.ThreadBody{}})
-			if reason := sidecar.RecordVaultWaitingReason(err); reason != sidecar.RecordVaultWaitingNotReady {
-				t.Fatalf("a thread while the vault is unfinished: %q, %v", reason, err)
-			}
-			world.net.Faults().Clear()
-			if vaultId := world.awaitVault(first); vaultId != begun {
-				t.Fatalf("the vault begun was %s and is %s", begun, vaultId)
-			}
-			world.awaitChat(first, run.RunId, "the delivery comes on Tuesday", "and somebody has to be there")
-			if err := record.VaultReady(); err != nil {
-				t.Fatalf("a finished vault takes no captures: %v", err)
-			}
-			refs, err := record.Writer().Append(&sidecar.RecordDraft{Kind: sidecar.RecordKindNote, Source: sidecar.RecordSourceAgent, NoSession: true,
-				Body: &protocol.CoordinationBody{Text: "the last note"}})
-			if err != nil || len(refs) != 1 || refs[0].Spooled || refs[0].LogId != begun {
-				t.Fatalf("a note once the vault is finished: %+v %v", refs, err)
-			}
-		})
+func TestNothingIsSealedForAVaultNobodyFinishedNotPlaced(t *testing.T) {
+	testNothingIsSealedForAVaultNobodyFinished(t, testVaultStopNotPlaced)
+}
+
+func TestNothingIsSealedForAVaultNobodyFinishedPlacedAlone(t *testing.T) {
+	testNothingIsSealedForAVaultNobodyFinished(t, testVaultStopPlacedAlone)
+}
+
+func TestNothingIsSealedForAVaultNobodyFinishedNoKey(t *testing.T) {
+	testNothingIsSealedForAVaultNobodyFinished(t, testVaultStopNoKey)
+}
+
+func TestNothingIsSealedForAVaultNobodyFinishedKeyed(t *testing.T) {
+	testNothingIsSealedForAVaultNobodyFinished(t, testVaultStopKeyed)
+}
+
+func testNothingIsSealedForAVaultNobodyFinished(t *testing.T, plan sidecartest.FaultPlan) {
+	t.Helper()
+	world, first := newTestMemberVaultNetwork(t)
+	begun := world.stopMaker(first, plan)
+	record, err := first.Record()
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := &sidecar.SessionRun{RunId: sidecar.NewId()}
+	world.say(first, run, "0000000a", "", "the delivery comes on Tuesday")
+	world.awaitNothingSealed(record)
+	if err := record.VaultReady(); sidecar.RecordVaultWaitingReason(err) != sidecar.RecordVaultWaitingNotReady {
+		t.Fatalf("an unfinished vault takes captures: %v", err)
+	}
+	world.say(first, run, "0000000b", "0000000a", "and somebody has to be there")
+	// a thread can't wait in the spool, and says why
+	_, err = record.Writer().Append(&sidecar.RecordDraft{Kind: sidecar.RecordKindThread, Source: sidecar.RecordSourceObserved, NoSession: true, LogId: &begun,
+		Body: &protocol.ThreadBody{}})
+	if reason := sidecar.RecordVaultWaitingReason(err); reason != sidecar.RecordVaultWaitingNotReady {
+		t.Fatalf("a thread while the vault is unfinished: %q, %v", reason, err)
+	}
+	world.net.Faults().Clear()
+	if vaultId := world.awaitVault(first); vaultId != begun {
+		t.Fatalf("the vault begun was %s and is %s", begun, vaultId)
+	}
+	world.awaitChat(first, run.RunId, "the delivery comes on Tuesday", "and somebody has to be there")
+	if err := record.VaultReady(); err != nil {
+		t.Fatalf("a finished vault takes no captures: %v", err)
+	}
+	refs, err := record.Writer().Append(&sidecar.RecordDraft{Kind: sidecar.RecordKindNote, Source: sidecar.RecordSourceAgent, NoSession: true,
+		Body: &protocol.CoordinationBody{Text: "the last note"}})
+	if err != nil || len(refs) != 1 || refs[0].Spooled || refs[0].LogId != begun {
+		t.Fatalf("a note once the vault is finished: %+v %v", refs, err)
 	}
 }
 
@@ -526,7 +582,7 @@ func testVaultNote(count int) *sidecar.RecordDraft {
 // moment of the start.
 func TestNothingIsSealedAsTheMakerOfAnUnfinishedVaultStartsAgain(t *testing.T) {
 	world, first := newTestMemberVaultNetwork(t)
-	world.stopMaker(first, testVaultStopKeyed.plan)
+	world.stopMaker(first, testVaultStopKeyed)
 	if err := world.instances["first"].Restart(); err != nil {
 		t.Fatal(err)
 	}
@@ -590,7 +646,7 @@ func TestNothingIsSealedForAVaultDeletedJustNow(t *testing.T) {
 func TestVaultPutAwayWhileItsMakerIsAtItLosesNothing(t *testing.T) {
 	world, maker := newTestMemberVaultNetwork(t)
 	first, second := world.admitStandingBy("second", maker)
-	begun := world.stopMaker(first, testVaultStopKeyed.plan)
+	begun := world.stopMaker(first, testVaultStopKeyed)
 	run := &sidecar.SessionRun{RunId: sidecar.NewId()}
 	world.say(first, run, "0000000a", "", "the delivery comes on Tuesday")
 	world.open(second)

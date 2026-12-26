@@ -392,7 +392,11 @@ func (self *Sidecar) registerPresenceKey(
 	if err := proto.Unmarshal(body, parsed); err != nil {
 		return nil, err
 	}
-	if err := VerifyPresenceRegistration(parsed, &bridge.Signed{Body: body, Type: uint32(bridge.SignedType_SIGNED_KEY_REGISTER)}); err != nil {
+	verify := VerifyPresenceRegistration
+	if own.Row.GetCapabilities()&configCapabilityBrowser != 0 {
+		verify = VerifyBrowserPresenceRegistration
+	}
+	if err := verify(parsed, &bridge.Signed{Body: body, Type: uint32(bridge.SignedType_SIGNED_KEY_REGISTER)}); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrSidecarActPresence, err)
 	}
 	pins, err := act.Run(ctx, check)

@@ -521,6 +521,7 @@ func (self *GoApps) Answer(ctx context.Context, key string, questionKey string, 
 		deviceId := question.DeviceId
 		permission.DeviceId, permission.Audience = &deviceId, answer.Audience
 		permission.ExpiresMillis = now.Add(time.Duration(answer.DurationMillis) * time.Millisecond).UnixMilli()
+		permission.Started = run.ThisDevice && personStartsKind(ctx, SidecarActionPublish)
 	} else if !slices.Contains(question.Accesses, answer.Access) {
 		return goAppRefusal(GoAppRefusedFailed, "that is no answer to this question", nil)
 	}

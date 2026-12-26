@@ -331,7 +331,7 @@ message SupportFields {
   BundleManifest bundle = 5;                // the support log's bundle's, where the message carries one
   repeated FileFields files = 6;            // at most 3, each shown whole on the card
   bytes client_ref = 7;                     // 16 bytes (§28.6)
-  uint32 readers = 8;                       // floor only: 1 a person, 2 a person and authorized AI triage
+  uint32 readers = 8;                       // floor only: 1 a person, 2 a person and authorized AI triage, 3 a person and URnetwork's own AI
   bytes reader_scope = 9;                   // floor only: 32 bytes binding readers, route and disclosure (QD-2129)
 }
 // A support log bundle's manifest (§28.7): what an agent and a card learn of it, never an event's fields.
@@ -653,7 +653,7 @@ message PermissionBody {                    // permission: a harness's own step,
 }
 message ApprovalUseBody {                   // approval_use: §16.6's "an approval entry per use"
   bytes approval_id = 1; uint32 use_index = 2; bytes payload_sha256 = 3; bytes effect_key = 4;
-  uint32 state = 5;                         // §16.6's Outcome: 1 done, 2 not_done, 3 uncertain
+  uint32 state = 5;                         // §16.6's Outcome: 1 done, 2 not_done, 3 uncertain; 4 retired: no use
   bytes effect_ref = 6; int64 reserved_millis = 7; int64 outcome_millis = 8;
 }
 message RouteBody {                         // route (M4)

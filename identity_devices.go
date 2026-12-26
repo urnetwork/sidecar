@@ -46,7 +46,7 @@ type SidecarRevokeAuthority interface {
 	// §16.6's approval-capable device at the newest state: consented, untagged, not ephemeral, not read_only and not
 	// suspended (AclState.ApprovalCapable).
 	ApprovalCapable(sidecarId Id) bool
-	// Whether an active Suspend names the sidecar (ConfigState.Suspended).
+	// Whether an active Suspend stops the sidecar: its own, or its person's for an untagged one (ConfigState.Suspended).
 	Suspended(sidecarId Id) bool
 	// The counted signatures a SidecarRevoke of targetId needs: 1, or k for an AdminSet member's device (§7.9's
 	// authority and counted rows).
@@ -170,6 +170,7 @@ func (self *Sidecar) Devices() ([]MemberDevice, error) {
 				memberDevice.AdmittedAt = admittedAt
 			}
 		}
+		memberDevice.KeepsFilesFrom = deviceKeepsFromTime(authority, sidecarId)
 		return memberDevice
 	}
 	if 0 < len(own.TagIds) {
@@ -286,6 +287,11 @@ func (self *ConfigAuthority) RegisteredKeys(sidecarId Id) []*bridge.KeyRow {
 func (self *ConfigAuthority) EntryTime(n uint64) (time.Time, bool) {
 	self.client.followLock.Lock()
 	defer self.client.followLock.Unlock()
+	return self.entryTimeWithLock(n)
+}
+
+// Runs under client.followLock.
+func (self *ConfigAuthority) entryTimeWithLock(n uint64) (time.Time, bool) {
 	log := self.client.configLog.Load()
 	if log == nil {
 		return time.Time{}, false

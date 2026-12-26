@@ -39,6 +39,11 @@ type evsTestLeases struct {
 	failPosts int
 	// write the next n POSTs' leases, then answer 503: a crash after the Redis write and before the 200
 	writeThenFailPosts int
+	// answer every DELETE so and delete nothing, 0 for none
+	deleteStatus int
+	deleteCode   protocol.EvsRefusalCode
+	// called with each request to the lease routes before it is served, outside stateLock, nil for none
+	arrived func(method string)
 	// GET .../refs is served (M6's listing), else 404 as before EVS1-M6-01
 	serveRefs  bool
 	refsListed int
@@ -61,6 +66,9 @@ func (self *evsTestLeases) ServeHTTP(writer http.ResponseWriter, request *http.R
 	}
 	switch {
 	case request.URL.Path == "/evs/v1/subscriptions":
+		if self.arrived != nil {
+			self.arrived(request.Method)
+		}
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		if request.Method == http.MethodGet {
@@ -86,6 +94,10 @@ func (self *evsTestLeases) ServeHTTP(writer http.ResponseWriter, request *http.R
 		}
 		if request.Method == http.MethodDelete {
 			self.deletes = append(self.deletes, lease)
+			if self.deleteStatus != 0 {
+				refuse(self.deleteStatus, self.deleteCode)
+				return
+			}
 			for _, prefix := range prefixes {
 				delete(self.leases, evsTestLeaseField(lease.GetRefId(), lease.GetPathEpoch(), bytesOfTokens(prefix)))
 			}

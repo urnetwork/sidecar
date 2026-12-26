@@ -6,13 +6,13 @@
 //
 //	the ask      Ask(purpose, name, detail) on the system bus. purpose is one of actions: a saved login's password,
 //	             code, notes, passkey (a sign-in with it), passkey_new, or the login's own end, login_end with its
-//	             address and login_trash without, whose name is the site and detail the
-//	             account, or device_link, whose name is the device's and detail its short id or empty, or a request's:
-//	             approve, approve_outside or mail_receive, whose name is what the request does and detail its code, a
-//	             space and the agent's name or nothing, or one of ur's keys': first_pass, which takes neither, or
-//	             recovery_code, whose name is the network's. The caller is who the bus says it is, never who the message
-//	             says, and polkit asks that caller's own user for that user's own password (auth_self, kept for no later
-//	             ask)
+//	             address and login_trash without, whose name is the site and detail the account, or device_link,
+//	             whose name is the device's and detail its short id or empty, or a request's: approve, approve_lasting,
+//	             approve_key, approve_start, each also with _outside, or mail_receive, whose name is what the request
+//	             does and detail its code, a space and the agent's name or nothing, or one of ur's keys': first_pass,
+//	             which takes neither, or recovery_code, whose name is the network's. The caller is who the bus says it
+//	             is, never who the message says, and polkit asks that caller's own user for that user's own password
+//	             (auth_self, kept for no later ask)
 //	the text     name and detail alone, cleaned and cut (clean), and a short id or a code only as one: the words around
 //	             them are the policy file's
 //	an end       a caller that leaves the bus takes its prompt with it, which polkit sees to, and AskTimeout ends any
@@ -110,6 +110,8 @@ var actions = map[string]string{
 	"approve_lasting_outside": "network.ur.unlock.approve-lasting-outside",
 	"approve_key":             "network.ur.unlock.approve-key",
 	"approve_key_outside":     "network.ur.unlock.approve-key-outside",
+	"approve_start":           "network.ur.unlock.approve-start",
+	"approve_start_outside":   "network.ur.unlock.approve-start-outside",
 
 	purposeFirstPass:    "network.ur.unlock.first-pass",
 	purposeRecoveryCode: "network.ur.unlock.recovery-code",
@@ -122,7 +124,8 @@ var actions = map[string]string{
 
 // The purposes that are a request's.
 var requestPurposes = map[string]bool{
-	"approve": true, "approve_outside": true, "approve_lasting": true, "approve_lasting_outside": true, "approve_key": true, "approve_key_outside": true, "mail_receive": true,
+	"approve": true, "approve_outside": true, "approve_lasting": true, "approve_lasting_outside": true, "approve_key": true, "approve_key_outside": true,
+	"approve_start": true, "approve_start_outside": true, "mail_receive": true,
 }
 
 // polkit's answer (CheckAuthorization).

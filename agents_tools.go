@@ -1601,6 +1601,7 @@ func init() {
 		sources.Skill = NewAgentsHarnessSkill(&AgentsHarnessSkillArgs{
 			Client: sidecar.AgentsClient, StatusWriter: sidecar.AgentStatus, Tools: tools, Harness: agentsHarnessName(sidecar.settings.AppVersion),
 		})
+		sources.Untaken = newAgentsHarnessInbox(sidecar.AgentsClient, sidecar.builtHarness, sidecar.settings.Skill)
 		return nil
 	})
 }

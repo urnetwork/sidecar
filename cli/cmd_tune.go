@@ -344,7 +344,7 @@ var urTunePauses = map[tuning.Pause]string{
 	tuning.PauseRefused:   "The provider refused the model or the credential.",
 	tuning.PauseOutage:    "The model gives no answer.",
 	tuning.PauseComputer:  "This computer couldn't go on. Check its disk and that ur is unlocked.",
-	tuning.PauseChanged:   "The model, ur or the tasks changed. Start a new tuning.",
+	tuning.PauseChanged:   "The model, ur or the tasks changed. Start a new tuning. ur tune send still sends what was measured.",
 }
 
 // A tuning in words.
@@ -366,6 +366,9 @@ func urTuneViewText(view *tuning.View, summary string) string {
 		line := urTunePauses[view.Pause]
 		if 0 < view.UntilMs {
 			line += " Goes on at " + time.UnixMilli(view.UntilMs).Local().Format("15:04") + "."
+		}
+		if view.Updated {
+			line += " ur was updated since. The runs done still count."
 		}
 		lines = append(lines, line, fmt.Sprintf("%d runs done. %s", view.Runs, used), "Go on with ur tune go "+view.Id.String())
 	case tuning.StateEnded:

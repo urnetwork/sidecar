@@ -120,6 +120,7 @@ func rateCases() []*suiteCase {
 		{name: "day-windows-turn-at-utc-midnight", run: caseDayWindowsTurn},
 		{name: "an-erasers-allowance-is-its-own", run: caseAnErasersAllowanceIsItsOwn},
 		{name: "the-allowance-never-reads-below-the-floor", run: caseTheAllowanceReadsTheFloor},
+		{name: "a-drops-uploads-have-a-day-of-their-own", run: caseADropsUploadsHaveTheirDay},
 		{name: "an-eraser-past-its-minute-leaves-another-passing", run: caseAnEraserPastItsMinute},
 		{name: "the-erasure-rates-read-their-rows", run: caseTheErasureRatesReadTheirRows},
 		{name: "the-pacing-gives-equal-turns", run: casePacingGivesEqualTurns},
@@ -160,6 +161,7 @@ const (
 	limitKeyClosureBytesFloor    = "evs_closure_bytes_floor"
 	limitKeyErasurePushesPerMin  = "evs_erasure_pushes_per_min"
 	limitKeyDropsPerDay          = "evs_drops_per_day"
+	limitKeyDropUploadBytes      = "evs_drop_upload_bytes_per_day"
 	limitKeyReadReceipts         = "evs_read_receipts_per_repo_day"
 )
 
@@ -522,6 +524,37 @@ func caseTheAllowanceReadsTheFloor(ctx context.Context, target *Target) error {
 	}
 	if refusal.Limit != floor {
 		return fmt.Errorf("the allowance read %d, want the floor %d", refusal.Limit, floor)
+	}
+	return nil
+}
+
+// What a network's drops upload counts on its own day and spends no eraser's allowance, never under one whole segment
+// whatever is configured, and its refusal lifts at the next 00:00 UTC, no plan sold for it.
+func caseADropsUploadsHaveTheirDay(ctx context.Context, target *Target) error {
+	for _, c := range []struct{ configured, want int64 }{
+		{configured: 1, want: sidecar.QuotaDropUploadMinByteCount},
+		{configured: 1024 * 1024 * 1024, want: 1024 * 1024 * 1024},
+	} {
+		networkId, err := newNetwork(target, "free", map[string]int64{limitKeyDropUploadBytes: c.configured})
+		if err != nil {
+			return err
+		}
+		if err := expectNoRefusal("the day's bytes", answered(countOnce(ctx, target, networkId, sidecar.QuotaRateKeyDropUploadBytes, c.want))); err != nil {
+			return err
+		}
+		now := target.Clock.Now()
+		refusal, err := countOnce(ctx, target, networkId, sidecar.QuotaRateKeyDropUploadBytes, 1)
+		if err := expectRefusal("a byte more", answered(refusal, err), limitKeyDropUploadBytes); err != nil {
+			return err
+		}
+		dayEnd := sidecar.QuotaRateWindowUtcDay.End(sidecar.QuotaRateWindowUtcDay.Index(now))
+		want := sidecar.QuotaRefusal{LimitKey: limitKeyDropUploadBytes, Limit: c.want, Used: c.want, RetryAfterMs: sidecar.QuotaRetryAfterMs(now, dayEnd)}
+		if *refusal != want {
+			return fmt.Errorf("configured %d: refusal %+v, want %+v", c.configured, refusal, want)
+		}
+		if err := expectNoRefusal("an eraser's bytes", answered(countOnce(ctx, target, networkId, sidecar.QuotaRateKeyClosureBytes(connect.NewId()), 1))); err != nil {
+			return err
+		}
 	}
 	return nil
 }

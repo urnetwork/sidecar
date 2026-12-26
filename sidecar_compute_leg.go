@@ -111,6 +111,11 @@ func DefaultEnclaveSettings() *EnclaveSettings {
 	return &EnclaveSettings{}
 }
 
+// No enclave is set up from these legs (enclave_indexer_plan.go on the others).
+func (self *Sidecar) enclaveMailOpen() bool {
+	return false
+}
+
 // DESIGN-COMPUTE §12's, which these legs do not run (ssh_settings.go on the others).
 type SshSettings struct{}
 

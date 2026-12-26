@@ -104,7 +104,7 @@ revoker  the signer of a revocation shows it unwitnessed until a HeadCheck peer 
 
   - **Witnesses** (owner decision 129). Any admitted reader sidecar, agents included, witnesses, unless the counting device holds it revoked, parked (§7.9's cascade) or suspended: all read the config, so all compare auth pins, which carry revocations, and generations, on Community only those of one current store comparing auth pins (D-PROTO-26); only MLS leaves compare epochs, so agents, and the member devices past a network's first 1,000 that read the config group, or the team directory's, by wraps, compare generations there instead (owner decisions 114, 144, 182). Own devices count; peers of other members are what crosses a cohort the server draws along member lines. Sidecars show `witnessed_at`.
   - **Control contracts (D-PROTO-18, D-PROTO-21).** Witnessing and remote search need no reach grant: the contract gate issues a Network contract of class `control` only to two admitted sidecars of one network, neither revoked, parked nor suspended (§8.10, which governs), whose class C13 seals (§6.10); on Community any two of the network's clients get a Network contract of class data with no check but that, so their witnessing needs no control class (§8.10; owner decision 816). On it receivers accept only Hello, Ping, HeadCheck and HeadCheckProof exchanges and, at a sidecar that serves remote search (Hello feature bit 0), §11.14's SEARCH from an admitted member device of its network, answered with SEARCH_RESULT; they refuse other RPCs with PERMISSION_DENIED and streams with DENIED, and providers' EgressHook denies all IP.
-  - **Bound** (D-TRUST-10). `ServiceSettings.witness_bound_hours` (default 72 h, 24-168 h) is per-network config (§7.9), which §2.8 publishes as the exposure bound for a withheld Remove; across a split, §2.8's bound does not hold. From M8, `POST /sidecar/wake` summons the member's silent app hosts (owner decision 88), never a desktop.
+  - **Bound** (D-TRUST-10). `ServiceSettings.witness_bound_hours` (default 72 h, 24-168 h) is per-network config (§7.9), which §2.8 publishes as the exposure bound for a withheld Remove; across a split, §2.8's bound does not hold. From M8, `POST /sidecar/wake` summons the member's silent app hosts (owner decision 88), never a desktop: once 12 h went by with no witness, half of the time to the alarm, and each host at most once an hour. A native device asks for each silent device of its member that is no indexer, and api wakes only one that gave it a wake token.
 
 ### 6.5 Envelope, size budget, chunking
 
@@ -462,15 +462,15 @@ A woken device resyncs with its holder, never with api, and api's resets and `ve
 message Signed {
   bytes body = 1; bytes signer_id = 2; bytes key_id = 3; bytes signature = 4;
   WebAuthnEvidence webauthn = 5;   // a presence key's evidence: for Signed's own signature
-                                   //   by a webauthn-es256 key, or, key_id set, §7.9's
+                                   //   by a WebAuthn key, or, key_id set, §7.9's
                                    //   presence countersignature beside an identity key's
   uint32 type = 6;                 // SignedType (§6.11)
   bytes public_key = 7;            // the signing key (below), where a verifier may hold only its hash
 }  // signed bytes: "urnetwork-sidecar-v1/" || purpose || 0x00 || u32be(type) || body
 message WebAuthnEvidence {
-  bytes authenticator_data = 1; bytes client_data_json = 2;   // webauthn-es256 keys only
+  bytes authenticator_data = 1; bytes client_data_json = 2;   // webauthn-es256 and webauthn-rs256 keys only
   bytes key_id = 3;              // countersignature: the presence key's KeyRegister key_id
-  bytes signature = 4;           // countersignature: its DER ECDSA P-256 signature (§16.6)
+  bytes signature = 4;           // countersignature: its signature, as the key's profile has it (§16.6)
   uint32 act_size = 5;           // m, the act's statements: 1 to 65,535
   uint32 act_index = 6;          // this statement's leaf, 0 to m - 1
   repeated bytes act_path = 7;   // its RFC 9162 §2.1.3 inclusion path, at most 16 hashes

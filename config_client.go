@@ -354,6 +354,8 @@ type ConfigClient struct {
 	unconfirmedRead bool
 	// how far a start's replay of the head's records has come, nil outside one (StartProgress)
 	startProgress atomic.Pointer[ConfigStartProgress]
+	// whether the run's last follow failed
+	followFailed atomic.Bool
 	// the fork a start met, nil until one does (QD-1209): held beside the logs, since a start publishes nothing, the
 	// first only, and set by the follower alone (holdStartFork)
 	startFork atomic.Pointer[ConfigForkError]
@@ -808,6 +810,7 @@ func (self *ConfigClient) run() {
 		if self.ctx.Err() != nil {
 			return
 		}
+		self.followFailed.Store(err != nil)
 		wait := self.settings.FollowInterval
 		if err != nil {
 			if self.log.V(1).Enabled() {
@@ -1978,6 +1981,9 @@ func (self *configClientRowsSource) checkHead(check configHeadVerification) (*Co
 		}
 		self.client.keepReplay(check.records)
 	}
+	if check.Previous != nil && check.PreviousHead == nil {
+		check.PreviousHead = func() (*ConfigHead, error) { return self.client.headOfBase(self.ctx, check.Previous.Base()) }
+	}
 	facts, err := checkConfigBase(head, check, check.CompileRows)
 	if check.records != nil && (!errors.Is(err, ErrConfigHeadUnavailable) || errors.Is(err, errConfigReplaySaved)) {
 		// it came to an end, or the kept one is of no use
@@ -1994,6 +2000,17 @@ func (self *configClientRowsSource) checkHead(check configHeadVerification) (*Co
 	self.client.keepDecided(facts.decided)
 	self.client.localHead.Store(&configClientLocalHead{version: check.Header.GetConfigVersion(), chain: [sha256.Size]byte(headSha256), head: head})
 	return facts, nil
+}
+
+// The head a base names: the one this device read last where that is it, else read again.
+func (self *ConfigClient) headOfBase(ctx context.Context, base *bridge.ProjectionHeader) (*ConfigHead, error) {
+	if base == nil {
+		return nil, fmt.Errorf("%w: no base before", ErrConfigHeadUnavailable)
+	}
+	if local := self.localHead.Load(); local != nil && local.head != nil && local.version == base.GetConfigVersion() && bytes.Equal(local.chain[:], base.GetConfigHeadSha256()) {
+		return local.head, nil
+	}
+	return self.args.Heads.ReadConfigHead(ctx, base.GetConfigVersion(), base.GetConfigHeadSha256())
 }
 
 // How far a start's replay of the head's records has come, for a page that shows it.

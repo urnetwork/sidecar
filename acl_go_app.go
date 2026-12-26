@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // An AclAuthView that knows the Go apps' Delegations, as ConfigState does.
@@ -48,7 +49,13 @@ func (self *AclState) indexGoApp(sidecar *aclSidecarState) bool {
 	sidecar.valid = ok && sidecar.ephemeral && slices.Equal(sidecar.facts.TagIds, []Id{tagId})
 	sidecar.configWriter = false
 	sidecar.parked = sidecar.parked || self.view.Parked(signerId)
-	sidecar.suspended = sidecar.suspended || self.suspended[signerId]
+	device := (*bridge.SidecarRow)(nil)
+	if admitted := self.view.Sidecar(signerId); admitted != nil {
+		device = admitted.Row
+	}
+	itself, person := configRowSuspended(signerId, device, self.suspendNames)
+	itself = itself || sidecar.suspended && !sidecar.personSuspended
+	sidecar.suspended, sidecar.personSuspended = itself || person, person && !itself
 	sidecar.owner, sidecar.hasOwner = memberId, ok
 	return true
 }
@@ -78,6 +85,9 @@ func (self *AclState) goAppEvsAccess(sidecar *aclSidecarState, repoId Id, repo *
 		if device == nil || device.goApp {
 			rights = 0
 		} else {
+			if sidecar.keyHolder {
+				device = device.asKeyHolder()
+			}
 			rights &= self.sidecarEvsAccess(device, repoId, audience, nowMs).Rights
 		}
 	}

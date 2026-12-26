@@ -191,12 +191,20 @@ func (self *urFollowedParts) follow(follower *sidecar.SidecarConfigFollower) {
 
 func startUrConfigMounts(running *sidecar.Sidecar, follower *sidecar.SidecarConfigFollower, log sidecar.Logger) {
 	if evsClient := urDaemonEvsClient; evsClient != nil && urDaemonClients != nil && urDaemonClients.StateDirectory != "" && urDaemonClients.GitPath != "" {
-		// Recover persisted pushes without waiting for a git session. Closing the follower also ends the wait.
+		// Recover persisted pushes without waiting for a git session, and then try refs that wait for a rule again as
+		// the config moves. Closing the follower ends both.
 		go func() {
-			if _, err := follower.WaitStanding(context.Background()); err == nil {
-				if _, err := evsClient(running); err != nil {
-					log.Warningf("[ur]the network's git mounts could not start: %s", err)
-				}
+			config, err := follower.WaitStanding(context.Background())
+			if err != nil {
+				return
+			}
+			client, err := evsClient(running)
+			if err != nil {
+				log.Warningf("[ur]the network's git mounts could not start: %s", err)
+				return
+			}
+			if mounts, err := client.Mounts(); err == nil {
+				mounts.FollowRuleWaits(config)
 			}
 		}()
 	}
@@ -280,10 +288,19 @@ func newUrBridgeBuild(args *urBridgeBuildArgs) urBridgeBuildFunction {
 			}
 			removeSsh = func() {}
 		}
+		removeOverlay, err := args.installServiceOverlay(running, network, wire.bridge.LocalZone)
+		if err != nil {
+			// connected services and calendar links then reach public hosts alone
+			if args.Log != nil {
+				args.Log.Warningf("[bridge]%s private names serve no connected service: %v", networkId, err)
+			}
+			removeOverlay = func() {}
+		}
 		// the network's listeners beside its bridge, unbound with it (cmd_listeners_wire.go)
 		unbindListeners := startUrListeners(args.listenersArgs(wire, network, running))
 		closeNetwork := network.close
 		network.close = func() {
+			removeOverlay()
 			removeSsh()
 			unbindListeners()
 			if closeNetwork != nil {

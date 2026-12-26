@@ -292,7 +292,13 @@ func (self *SessionCaps) partCapped(proposed uint64) bool {
 	return room >= 0 && uint64(room) <= proposed
 }
 
-// The writer calls after it journals the candidates, before releasing a body in a push.
+// The writer calls after it journals the candidates, before releasing a body in a push. A body is held for one of two
+// reasons, and each ends by itself, with a signal to the writer that then sends what waits (recordWriter.holdsBodies):
+//
+//	not known   which store is in use, as at a start before the tier was read: until the tracker names it
+//	            (sidecarSession.storeKnown)
+//	no room     a cap is reached, or a Community holder is away or gives no usable status: until a check finds room.
+//	            That the store became known ends none of these
 func (self *SessionCaps) holds(logId Id) bool {
 	room, _ := self.historyAllowance(&logId)
 	return room == 0

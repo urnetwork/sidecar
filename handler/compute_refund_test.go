@@ -40,11 +40,12 @@ func TestComputeRefundRouteRefusesOtherRolesAgentsAndTaggedSidecars(t *testing.T
 	}
 }
 
-// A body that is not {"lot_id"} is refused 400, and an Owner's refund on a host with no Stripe refunds 503.
+// A body that is not {"lot_id"}, with the amount confirmed or without, is refused 400, and an Owner's refund on a host with no Stripe refunds 503.
 func TestComputeRefundRouteRefusesBadRequestsAndFailsClosed(t *testing.T) {
 	route := testComputeApiRoute(t, http.MethodPost, "/compute/refund")
 	owner := testComputeMemberDevice(bridge.MemberRole_MEMBER_ROLE_OWNER)
-	for _, body := range []string{`{}`, `{"lot_id":"x"}`, `{"lot_id":null}`, `{"lot_id":"` + sidecar.NewId().String() + `","amount":5}`} {
+	for _, body := range []string{`{}`, `{"lot_id":"x"}`, `{"lot_id":null}`, `{"lot_id":"` + sidecar.NewId().String() + `","amount":5}`,
+		`{"lot_id":"` + sidecar.NewId().String() + `","amount_nano_usd":0}`, `{"lot_id":"` + sidecar.NewId().String() + `","amount_nano_usd":"5"}`} {
 		answer := route.Serve(context.Background(), owner, nil, []byte(body))
 		if code, _ := testComputeApiCode(t, answer); answer.Status != http.StatusBadRequest || code != ComputeApiRefusalBadRequest {
 			t.Errorf("%s: %d %s", body, answer.Status, code)
@@ -53,7 +54,7 @@ func TestComputeRefundRouteRefusesBadRequestsAndFailsClosed(t *testing.T) {
 	if controller.ComputeRegisteredStripeRefunds() != nil {
 		t.Skip("this test binary registered Stripe refunds")
 	}
-	answer := route.Serve(context.Background(), owner, nil, []byte(`{"lot_id":"`+sidecar.NewId().String()+`"}`))
+	answer := route.Serve(context.Background(), owner, nil, []byte(`{"lot_id":"`+sidecar.NewId().String()+`","amount_nano_usd":5000000000}`))
 	if code, _ := testComputeApiCode(t, answer); answer.Status != http.StatusServiceUnavailable || code != ComputeApiRefusalUnavailable {
 		t.Fatalf("no Stripe refunds: %d %s", answer.Status, code)
 	}

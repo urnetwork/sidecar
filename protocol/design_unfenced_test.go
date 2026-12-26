@@ -157,6 +157,7 @@ message RoleRightsRow {
 message SidecarIdentityBinding {
   bytes network_id = 1; bytes sidecar_id = 2; bytes client_id = 3; int64 generation = 4;
   bytes client_public_key = 5; bytes identity_public_key = 6; int64 issued_at_ms = 7;
+  bool browser = 8; // owner decision 1436
 }
 message SignedSidecarIdentityBinding { bytes body = 1; bytes client_signature = 2; bytes identity_signature = 3; }
 
@@ -269,6 +270,9 @@ message GkmEpochsReply { repeated GkmEpochEntry epochs = 1; }
 // .../ladder, which a re-form's ladder needs; and POST /gkm/reader-keys, for a rotator's batches.
 message GkmGenerationsReply { repeated Signed generations = 1; }
 message GkmFormsReply { repeated Signed forms = 1; }
+// §10.14's GET /gkm/repos/<id>/holder: who else has a repo's keys, before a lost device's copy of it is given up.
+enum GkmHolder { GKM_HOLDER_UNSPECIFIED = 0; GKM_HOLDER_NONE = 1; GKM_HOLDER_FOUND = 2; }
+message GkmHolderReply { GkmHolder holder = 1; bytes sidecar_id = 2; }
 message GkmLadderRequest { repeated Signed generations = 1; }
 message GkmReaderKeysRequest { repeated bytes sidecar_ids = 1; }
 message GkmReaderKeysReply { repeated Signed reader_keys = 1; }
@@ -1269,8 +1273,6 @@ type testFenceValueAddition struct {
 var testFenceValueAdditions = []testFenceValueAddition{
 	{enum: "ApprovalChannel", name: "APPROVAL_CHANNEL_STANDING", number: 5, question: "compute-plan-prog-standing-basis (QD-1520)"},
 	{enum: "MessageType", name: "ENCLAVE_MODEL_OPEN", number: 0x140A, question: "plan-m14-01-enclave-model-stream (QD-2023)"},
-	// Windows Hello makes no other kind on many computers
-	{enum: "KeyAlg", name: "KEY_ALG_WEBAUTHN_RS256", number: 6, question: "owner decision 1272"},
 }
 
 // One value an owner's answer takes out of an enum the design fences, its number reserved.

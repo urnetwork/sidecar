@@ -528,7 +528,7 @@ func (self *ProgramStandingApproval) check(settings *ProgramActionSettings) erro
 		case 0 < i && agent.Name <= self.Agents[i-1].Name:
 			return fmt.Errorf("%w: agents not sorted by name, or one twice", ErrProgramActionInvalid)
 		case !programStandingLabelKnown(agent.Label):
-			return fmt.Errorf("%w: an agent's label is not one of §6.3's", ErrProgramActionInvalid)
+			return fmt.Errorf("%w: an agent's label has the wrong form", ErrProgramActionInvalid)
 		case (agent.Label == programStandingLabelNone) != (agent.DisclosureId != ""):
 			return fmt.Errorf("%w: a disclosure named for a model not labeled none, or none for one that is", ErrProgramActionInvalid)
 		case (agent.DisclosureId != "") != (agent.DisclosureVersion != 0):

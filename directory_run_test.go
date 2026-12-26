@@ -103,7 +103,9 @@ type testRunsEnv struct {
 	memberId  sidecar.Id
 	auth      *sidecartest.FakeDirectoryAuth
 	repoItems map[sidecar.Id]*sidecar.DirectoryItem
-	runs      *sidecar.DirectoryRuns
+	// DirectoryRunsArgs.Held, for the next open
+	held bool
+	runs *sidecar.DirectoryRuns
 }
 
 func newTestRunsEnv(t *testing.T) *testRunsEnv {
@@ -142,6 +144,7 @@ func (self *testRunsEnv) open() *sidecar.DirectoryRuns {
 			return item, ok
 		},
 		Store:  self.files.Root(),
+		Held:   self.held,
 		Clock:  self.clock,
 		Random: &testRunsRandom{},
 	})
@@ -640,5 +643,30 @@ func TestDirectoryRunResumesFailedWithdrawal(t *testing.T) {
 	}
 	if items := env.writer.items(t); len(items) != 2 || owed == nil || !proto.Equal(owed, items[1]) {
 		t.Fatalf("recovered %d items, wanted the original withdrawal", len(items))
+	}
+}
+
+// Held runs are never announced, whatever their session's claims value, and one that an earlier process announced is
+// renewed no more.
+func TestDirectoryRunsHeldAnnounceNothing(t *testing.T) {
+	env := newTestRunsEnv(t)
+	env.start(sidecar.DirectoryRunClaimsAuto)
+	env.clock.Advance(10 * time.Second)
+	if items := env.writer.items(t); len(items) != 1 {
+		t.Fatalf("%d items before runs are held", len(items))
+	}
+	env.runs.Close()
+	env.held = true
+	env.runs = env.open()
+	env.start(sidecar.DirectoryRunClaimsAuto)
+	env.start(sidecar.DirectoryRunClaimsPrompt)
+	for range 4 {
+		env.clock.Advance(time.Hour)
+		if err := env.runs.Reconcile(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if items := env.writer.items(t); len(items) != 1 {
+		t.Fatalf("%d items once runs are held", len(items))
 	}
 }

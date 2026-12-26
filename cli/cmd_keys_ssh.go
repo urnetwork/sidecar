@@ -97,7 +97,7 @@ func urSshKeyItemOf(key *sidecar.SidecarSshKey) *urSshKeyItem {
 // What a line showing an SSH key adds for one whose SSHSIG rests on a 256-bit curve alone (§2.6).
 func urSshKeyCurveNote(restsOn256BitCurve bool) string {
 	if restsOn256BitCurve {
-		return ", its SSHSIG resting on a 256-bit curve (§2.6)"
+		return ", its SSHSIG resting on a 256-bit curve"
 	}
 	return ""
 }

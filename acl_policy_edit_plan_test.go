@@ -97,7 +97,8 @@ func TestAclPolicyEditsShowWhatAPersonMayDo(t *testing.T) {
 }
 
 // Who asks may approve it too, by autogroup:self and by a rule that names no approver: everybody who asks gains that,
-// beside the approvers who lose theirs, and the other way round.
+// beside the approvers who lose theirs, and the other way round. An edit always says who approves: one that leaves it out
+// is refused, so nobody lets people approve their own requests by leaving a field empty.
 func TestAclPolicyEditsShowWhoApprovesTheirOwn(t *testing.T) {
 	world := newTestTeamAccessWorld(t)
 	world.standing(world.running, world.network)
@@ -128,15 +129,23 @@ func TestAclPolicyEditsShowWhoApprovesTheirOwn(t *testing.T) {
 		to   *sidecar.AclPolicyRuleFields
 		// whether those who ask gain it, and the leads theirs
 		own bool
+		// whether the edit is refused, for naming nobody
+		refused bool
 	}{
 		"to themselves":      {from: `, "approver": ["group:leads"]`, to: fields("autogroup:self"), own: true},
-		"to nobody named":    {from: `, "approver": ["group:leads"]`, to: fields(), own: true},
+		"to nobody named":    {from: `, "approver": ["group:leads"]`, to: fields(), refused: true},
 		"to somebody else's": {from: ``, to: fields("group:leads")},
 	} {
 		text := save(each.from)
 		plan, err := world.running.PlanAclPolicyEdits(ctx, &sidecar.AclPolicyEditing{Edits: []*sidecar.AclPolicyEdit{{
 			Act: sidecar.AclPolicyEditRuleSet, Kind: sidecar.TeamAccessRuleRequest, At: &sidecar.AclPolicyEditAt{Text: text}, Rule: each.to,
 		}}})
+		if each.refused {
+			if err != nil || plan.Digest != "" || len(plan.Refusals) != 1 || plan.Refusals[0].Field != "approver" || plan.Refusals[0].Reason != sidecar.AclPolicyRefusedEmpty {
+				t.Errorf("%s: %+v, %v", name, plan, err)
+			}
+			continue
+		}
 		if err != nil || plan.Digest == "" || len(plan.Effects) != 2 {
 			t.Errorf("%s: %+v, %v", name, plan, err)
 			continue

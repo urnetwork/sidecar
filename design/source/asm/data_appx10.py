@@ -290,6 +290,11 @@ ROUTES = _replace(ROUTES, '`GET /gkm/groups/<id>/gen?since=`, `/wraps/<g>`, `/dr
      "Generations; the caller's deliveries of g, the object at want first and its prefix on a miss, which hints "
      "wrap-pending (§10.6's late wraps); the newest GenRotate for depositors (up to 64 after since), sealed "
      'GroupInfo on demand (an older one also hints wrap-pending, KF5), pending Welcomes', '§10.14'))
+ROUTES = _insert_after(ROUTES, '`GET /gkm/groups/<id>/gen?since=`, `/wraps/<g>?recipient=&want=<k8>&since=`, '
+                               '`/drop-key?since=<g>`, `/group-info?want=<epoch>`; `GET /gkm/welcomes`',
+    ('`GET /gkm/repos/<id>/holder?without=`', "Client (gkm token), an Owner's own device",
+     "Whether another device has the repo's keys, before a lost device's copy of it is given up; nothing of a key",
+     '§10.14'))
 ROUTES = _replace(ROUTES, '`PUT\\|GET\\|DELETE /evs/v1/repos/<id>[?now=1]`; `POST /evs/v1/repos/<id>/restore`, `/reseed`',
     ('`PUT\\|GET\\|DELETE /evs/v1/repos/<id>[?now=1]`; `POST /evs/v1/repos/<id>/restore`, `/reseed`',
      'Client (evs token; DELETE, restore and reseed `admin`)',

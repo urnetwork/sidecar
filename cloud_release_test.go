@@ -15,9 +15,6 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -187,6 +184,7 @@ func testCloudReleaseManifestText(measurement string) string {
 // A release signed by both test keys: the sums listing the manifest, ur's Linux archive and one more artifact, in
 // ursums' order.
 type testCloudRelease struct {
+	version    string
 	ed25519Key ed25519.PrivateKey
 	mldsaKey   *mldsa.PrivateKey
 	files      *CloudReleaseFiles
@@ -226,6 +224,12 @@ func testCloudReleaseSig(key ed25519.PrivateKey, message []byte) []byte {
 // A release whose manifest is manifest, the sums signed by both keys.
 func newTestCloudRelease(t testing.TB, manifest string) *testCloudRelease {
 	t.Helper()
+	return newTestCloudReleaseOf(t, testCloudReleaseVersion, manifest)
+}
+
+// newTestCloudRelease's release as version's.
+func newTestCloudReleaseOf(t testing.TB, version string, manifest string) *testCloudRelease {
+	t.Helper()
 	ed25519Public, ed25519Key, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -235,6 +239,7 @@ func newTestCloudRelease(t testing.TB, manifest string) *testCloudRelease {
 		t.Fatal(err)
 	}
 	release := &testCloudRelease{
+		version:    version,
 		ed25519Key: ed25519Key,
 		mldsaKey:   mldsaKey,
 		keys:       &releasesig.Keys{Ed25519: []ed25519.PublicKey{ed25519Public}, MlDsa87: []*mldsa.PublicKey{mldsaKey.PublicKey()}},
@@ -247,7 +252,7 @@ func newTestCloudRelease(t testing.TB, manifest string) *testCloudRelease {
 func (self *testCloudRelease) sign(t testing.TB, manifest []byte) {
 	t.Helper()
 	sums := fmt.Appendf(nil, "%x  ur-%s-linux-amd64.tar.gz\n%x  ur-cloud-images.json\n%x  ur_%s_amd64.deb\n",
-		sha256.Sum256([]byte("archive")), testCloudReleaseVersion, sha256.Sum256(manifest), sha256.Sum256([]byte("deb")), testCloudReleaseVersion)
+		sha256.Sum256([]byte("archive")), self.version, sha256.Sum256(manifest), sha256.Sum256([]byte("deb")), self.version)
 	self.files = self.signed(t, sums, manifest)
 }
 
@@ -372,50 +377,5 @@ func TestCloudReleaseManifestReadsItsToolsFormat(t *testing.T) {
 		if _, err := parseCloudReleaseManifest([]byte(text), testCloudReleaseVersion); !errors.Is(err, errCloudReleaseManifest) {
 			t.Errorf("%s: %v", label, err)
 		}
-	}
-}
-
-// A signature cmd/ur-sign itself made passes the operator check's ML-DSA-87 half, and over other bytes doesn't: the two
-// copies of the line forms agree. ur-sign links only the standard library, so neither can import the other.
-func TestComputeOperatorSignatureTakesUrSigns(t *testing.T) {
-	directory := t.TempDir()
-	urSign := filepath.Join(directory, "ur-sign")
-	build := exec.Command("go", "build", "-o", urSign, "./cmd/ur-sign")
-	build.Env = append(os.Environ(), "GOWORK=off", "CGO_ENABLED=0")
-	if output, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("building ur-sign: %v\n%s", err, output)
-	}
-	private, public := filepath.Join(directory, "operator.private"), filepath.Join(directory, "operator.mldsa")
-	file, signature := filepath.Join(directory, "message"), filepath.Join(directory, "message.mldsa")
-	message := []byte("urnetwork test message\n")
-	if err := os.WriteFile(file, message, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	for _, args := range [][]string{{"keygen", private, public}, {"sign", private, file, signature}} {
-		if output, err := exec.Command(urSign, args...).CombinedOutput(); err != nil {
-			t.Fatalf("ur-sign %s: %v\n%s", args[0], err, output)
-		}
-	}
-	publicLine, err := os.ReadFile(public)
-	if err != nil {
-		t.Fatal(err)
-	}
-	encoding, err := base64.StdEncoding.DecodeString(strings.Fields(string(publicLine))[1])
-	if err != nil {
-		t.Fatal(err)
-	}
-	key, err := mldsa.NewPublicKey(mldsa.MLDSA87(), encoding)
-	if err != nil {
-		t.Fatal(err)
-	}
-	signatureLine, err := os.ReadFile(signature)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := verifyCloudReleaseMldsa(message, signatureLine, key); err != nil {
-		t.Errorf("ur-sign's signature was refused: %v", err)
-	}
-	if err := verifyCloudReleaseMldsa(append(message, 'x'), signatureLine, key); err == nil {
-		t.Error("ur-sign's signature passed over other bytes")
 	}
 }

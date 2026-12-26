@@ -161,8 +161,17 @@ func TestTheDaemonsRoleMethodsAreThePersons(t *testing.T) {
 			mode      string
 			confirmed bool
 		}{{mode: sidecar.DaemonModeControl}, {mode: sidecar.DaemonModeMcp, confirmed: true}, {mode: sidecar.DaemonModeHook, confirmed: true}} {
+			err := world.hosts["owner"].Call(c.mode, c.confirmed, method, params, nil)
+			if c.mode == sidecar.DaemonModeMcp {
+				// ur daemon hands an MCP session to its MCP server, which has no such method. This host has none, so the session
+				// itself is refused; what the methods answer to one is TestNoAgentsSessionChangesARoleOrItsRights
+				if session := (*sidecar.DaemonHelloRefusal)(nil); !errors.As(err, &session) || session.Code != sidecar.DaemonHelloErrorMode {
+					t.Errorf("%s from an MCP session: %v", method, err)
+				}
+				continue
+			}
 			refused := &sidecar.DaemonRpcError{}
-			if err := world.hosts["owner"].Call(c.mode, c.confirmed, method, params, nil); !errors.As(err, &refused) || refused.Code != sidecar.DaemonRpcConfirmationRequired {
+			if !errors.As(err, &refused) || refused.Code != sidecar.DaemonRpcConfirmationRequired {
 				t.Errorf("%s from %s, confirmed %t: %v", method, c.mode, c.confirmed, err)
 			}
 		}

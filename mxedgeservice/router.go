@@ -495,7 +495,7 @@ func (self *MxEdgeService) routeNetwork(session *mxSession, hello *MxClientHello
 	stream, grantExpireTimeMillis, err := dial(self.clock.Now().Add(self.settings.AcceptSetupTimeout))
 	if err != nil {
 		// §15.6's step 5: a miss waits for a woken receiver, when the hold is on
-		stream, grantExpireTimeMillis, err = self.holdForReceiver(route, err, dial)
+		stream, grantExpireTimeMillis, err = self.holdForReceiver(route, session.sender, err, dial)
 	}
 	if err != nil {
 		self.closeRouterHandshake(session, MxTlsAlertInternalError)

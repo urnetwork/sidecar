@@ -64,6 +64,8 @@ type DaemonApprovalsAppItem struct {
 	AgentId *Id `json:"agent_id,omitempty"`
 	// Filed in a run that read content from outside (TS1).
 	Tainted bool `json:"tainted,omitempty"`
+	// The device that asked no longer waits for it: approving it does nothing, and is refused (ErrApprovalRetired).
+	Retired bool `json:"retired,omitempty"`
 	// The action's kind as record.proto names it.
 	Kind string `json:"kind,omitempty"`
 	// A multi-use template.
@@ -190,6 +192,7 @@ func DaemonApprovalsAppMethodsWith(presence func() PresenceProvider) []*DaemonMe
 
 						UnlockRefused: item.UnlockRefused,
 						Instead:       item.Instead,
+						Retired:       item.Retired,
 					}
 					if !item.RaisedAt.IsZero() {
 						replyItem.RaisedMillis = item.RaisedAt.UnixMilli()

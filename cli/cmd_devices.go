@@ -2,6 +2,8 @@
 //
 //	ur devices                         this member's devices, this one first (5.4's Devices), then the ones that were
 //	                                   set up and wait to be let in, each for ur approve device
+//	ur devices refuse <sidecar_id>     takes a device that waits, and that the person doesn't know, off the network's
+//	                                   list, once they said so on the terminal. It signs nothing and bans nobody
 //	ur devices revoke <name|sidecar_id> [--still-have | --compromise [--since=<time|position>]]
 //	                  [--keep-key=<key_id>]...
 //	                                   revokes another of the member's devices: with --still-have the ordinary way
@@ -46,9 +48,10 @@ func init() {
 		name: "devices",
 		usage: strings.Join([]string{
 			"  ur devices [--network=<name>]",
+			"  ur devices refuse <sidecar_id> [--network=<name>]",
 			"  ur devices revoke <device> [--still-have] [--compromise] [--since=<since>] [--keep-key=<key_id>]... [--network=<name>]",
 		}, "\n"),
-		summary: "list this member's devices and those that wait to be let in, or revoke another of them, one you still have or one lost or stolen, confirmed on the terminal",
+		summary: "list this member's devices and those that wait to be let in, refuse one that waits, or revoke another of them, one you still have or one lost or stolen, confirmed on the terminal",
 		run:     runUrDevices,
 	})
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urDevicesMethods)
@@ -84,6 +87,7 @@ var urDeviceRefusalTexts = map[string]string{
 	sidecar.DeviceRevokeCodeParksSelf:  "from there the revocation would park this device too",
 	sidecar.DeviceRevokeCodeStale:      "the plan changed since it was shown: run the command again and read the new one",
 	sidecar.DeviceRevokeCodeRefused:    "the network refused the statement",
+	sidecar.DeviceRevokeCodeLosesFiles: "files that the device brought in would no longer open, and nobody was shown that: run the command again and read the plan",
 	sidecar.DeviceRevokeCodeMoving:     "your storage is still moving to URnetwork from that device. If it's lost or stolen, remove it now with --compromise. Otherwise let it finish, or continue without it: ur storage migrate",
 }
 
@@ -103,6 +107,9 @@ func urDeviceRefusalError(refusal *sidecar.DaemonDeviceRefusal) error {
 func runUrDevices(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	if urOptionBool(options, "revoke") {
 		return runUrDevicesRevoke(ctx, cli, options)
+	}
+	if urOptionBool(options, "refuse") {
+		return runUrDevicesRefuse(ctx, cli, options)
 	}
 	network, _ := options.String("--network")
 	reply := &sidecar.DaemonDevicesListReply{}
@@ -161,7 +168,43 @@ func printUrWaitingDevices(cli *urCli, devices []*sidecar.SidecarWaitingDevice) 
 	}
 	if 0 < len(devices) {
 		cli.printf("To let one in: ur approve device <sidecar_id>\n")
+		cli.printf("If you don't know one: ur devices refuse <sidecar_id>\n")
 	}
+}
+
+// Why a waiting device was not refused.
+var urDevicesRefuseTexts = map[string]string{
+	sidecar.SidecarRefuseSettled:   "the device was let in or taken out already. ur devices lists it if it is yours, and ur devices revoke takes it out",
+	sidecar.SidecarRefuseGone:      "the device waits no more",
+	sidecar.SidecarRefuseForbidden: "an Owner, Admin or IT admin has to refuse this device",
+}
+
+// ur devices refuse <sidecar_id>: a device that waits and that the person doesn't know.
+func runUrDevicesRefuse(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	sidecarId, err := sidecar.ParseId(urOptionString(options, "<sidecar_id>"))
+	if err != nil || sidecarId == (sidecar.Id{}) {
+		return errors.New("supply the sidecar ID of the device that waits")
+	}
+	if confirmed, err := confirmOnTty(cli, fmt.Sprintf("refuse device %s? It leaves the list, and nothing is let in. The same person can ask again.", sidecarId)); err != nil {
+		return err
+	} else if !confirmed {
+		return errors.New("nothing changed: the device still waits")
+	}
+	reply := &sidecar.DaemonDevicesRefuseReply{}
+	if err := cli.callDaemon(ctx, sidecar.DaemonMethodDevicesRefuse, &sidecar.DaemonDevicesRefuseParams{
+		Network: urOptionString(options, "--network"), SidecarId: sidecarId,
+	}, true, reply); err != nil {
+		return err
+	}
+	if reply.Refusal != nil {
+		text := urDevicesRefuseTexts[reply.Refusal.Code]
+		if text == "" {
+			text = "the device was not refused: " + sidecar.ApprovalPrintable(reply.Refusal.Code)
+		}
+		return errors.New(text)
+	}
+	cli.printf("device %s is refused and waits no more\n", sidecarId)
+	return nil
 }
 
 // A config device name as a line shows it, a dash for a device that carries none.
@@ -231,6 +274,40 @@ func urPrintVoidedBindingNote(tty io.Writer, items []*sidecar.DaemonDeviceRevoke
 	}
 	fmt.Fprintln(tty, "  a voided recovery code leaves its member none: ur keychain recovery-rotate on a device of theirs this revocation does not cover binds a fresh one")
 	fmt.Fprintln(tty, "  until then no code admits a device for that member: an admin admits one, which reads no owner-bound repo until its owner's consented device approves it")
+}
+
+// What stands under the files a removal loses, {since} being the first time that keeps them. An alarm's says no time: it
+// would talk the person into sparing a device that isn't theirs.
+const (
+	urRevokeLosesOwn      = "if the device was still yours then, --since={since} or later keeps them"
+	urRevokeLosesProposed = "a removal from {since} on would keep them"
+	urRevokeLosesAlarm    = "If you didn't add this device, these aren't your files."
+)
+
+// What a removal makes unreadable for good, after the plan's rows, and one of the lines above. Nothing for a plan that
+// loses nothing.
+func urPrintRevokeLoses(tty io.Writer, loses *sidecar.DaemonDeviceRevokeLoses, hint string) {
+	if loses == nil {
+		return
+	}
+	counts := []string{}
+	for _, one := range []struct {
+		count        int
+		single, many string
+	}{{loses.Projects, "project", "projects"}, {loses.Vaults, "vault", "vaults"}, {loses.Others, "store of agents, programs or mail", "stores of agents, programs or mail"}} {
+		switch {
+		case one.count == 1:
+			counts = append(counts, "1 "+one.single)
+		case 1 < one.count:
+			counts = append(counts, fmt.Sprintf("%d %s", one.count, one.many))
+		}
+	}
+	fmt.Fprintf(tty, "  NO LONGER OPEN, on any device, for good: %s that this device brought in\n", strings.Join(counts, ", "))
+	since := strconv.FormatUint(loses.KeepsFromN, 10)
+	if loses.KeepsFromMs != 0 {
+		since = time.UnixMilli(loses.KeepsFromMs).UTC().Format(time.RFC3339Nano)
+	}
+	fmt.Fprintf(tty, "  %s\n", strings.ReplaceAll(hint, "{since}", since))
 }
 
 // One row of a plan as the terminal shows it.
@@ -360,6 +437,7 @@ func runUrDevicesRevoke(ctx context.Context, cli *urCli, options docopt.Opts) er
 		fmt.Fprintln(tty, line)
 	}
 	urPrintVoidedBindingNote(tty, plan.Items)
+	urPrintRevokeLoses(tty, plan.Loses, urRevokeLosesOwn)
 	if 0 < len(planKeyIds) && !plan.Presence {
 		fmt.Fprintln(tty, "  no key is revoked: this device holds no presence key to revoke one under")
 	}
@@ -374,7 +452,11 @@ func runUrDevicesRevoke(ctx context.Context, cli *urCli, options docopt.Opts) er
 	if err != nil {
 		return err
 	}
-	confirmed, err := confirmOnTty(cli, "Revoke it?")
+	question, loses := "Revoke it?", ""
+	if plan.Loses != nil {
+		question, loses = "Revoke it, and never open these files again?", plan.Loses.Digest
+	}
+	confirmed, err := confirmOnTty(cli, question)
 	if err != nil {
 		return err
 	}
@@ -384,9 +466,20 @@ func runUrDevicesRevoke(ctx context.Context, cli *urCli, options docopt.Opts) er
 	}
 	reply := &sidecar.DaemonDevicesRevokeReply{}
 	if err := cli.callDaemonPresence(ctx, sidecar.DaemonMethodDevicesRevoke,
-		&sidecar.DaemonDevicesRevokeParams{Network: network, PlanId: plan.PlanId, RevokeKeyIds: revokeKeyIds, Keep: keep}, reply); err != nil {
+		&sidecar.DaemonDevicesRevokeParams{Network: network, PlanId: plan.PlanId, RevokeKeyIds: revokeKeyIds, Keep: keep, Loses: loses}, reply); err != nil {
 		return err
 	}
+	if err := urPrintDeviceRevoked(cli, plan, reply); err != nil {
+		return err
+	}
+	if keep {
+		urPrintRevokeKept(cli, reply.Kept)
+	}
+	return nil
+}
+
+// What came of signing a plan: the refusal's error, or what was revoked.
+func urPrintDeviceRevoked(cli *urCli, plan *sidecar.DaemonDeviceRevokePlan, reply *sidecar.DaemonDevicesRevokeReply) error {
 	for _, item := range reply.Joined {
 		cli.printf("joined since the plan was shown:%s\n", urDeviceRevokeItemLine(item))
 	}
@@ -403,12 +496,9 @@ func runUrDevicesRevoke(ctx context.Context, cli *urCli, options docopt.Opts) er
 	case reply.ProposalId != "":
 		cli.printf("authority_pending: device %s is suspended, and revoked once another admin's device runs\n  ur approve %s\n", plan.SidecarId, reply.ProposalId)
 	case reply.Pending:
-		cli.printf("signed: the network's answer was lost, so the same statements are sent again until they land\n")
+		cli.printf("signed, but the network hasn't confirmed it yet: this computer sends it again by itself until it has\n")
 	default:
 		cli.printf("device %s revoked at entry %d\n", plan.SidecarId, reply.Position)
-	}
-	if keep {
-		urPrintRevokeKept(cli, reply.Kept)
 	}
 	return nil
 }

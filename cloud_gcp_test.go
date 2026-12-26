@@ -37,8 +37,10 @@ const (
 	testCloudGcpProject       = "ur-test-project"
 	testCloudGcpProjectNumber = "123456789012"
 	testCloudGcpClientId      = "test-client.apps.gcp.example"
-	testCloudGcpRegion        = "us-central1"
-	testCloudGcpZone          = "us-central1-a"
+	// the client of the type for web applications
+	testCloudGcpBrowserClientId = "test-browser.apps.gcp.example"
+	testCloudGcpRegion          = "us-central1"
+	testCloudGcpZone            = "us-central1-a"
 )
 
 // One device's stack CA and the leaf it presents.
@@ -116,10 +118,12 @@ func newTestCloudGcpWorldOf(t *testing.T, serialPageByteCount int, serialKeepByt
 	clock := sidecartest.NewFakeClock(time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC))
 	fake := sidecartest.NewFakeGcp(&sidecartest.FakeGcpArgs{
 		Project: testCloudGcpProject, ProjectNumber: testCloudGcpProjectNumber, OauthClientId: testCloudGcpClientId,
+		OauthBrowserClientId: testCloudGcpBrowserClientId, BrowserRedirectUri: sidecar.DefaultCloudSettings().BrowserReturnUrl,
 		Clock: clock, SerialPageByteCount: serialPageByteCount, SerialKeepByteCount: serialKeepByteCount,
 	})
 	settings := sidecar.DefaultCloudGcpSettings()
 	settings.OauthClientId = testCloudGcpClientId
+	settings.OauthBrowserClientId = testCloudGcpBrowserClientId
 	settings.OauthIssuer = sidecartest.FakeGcpOauthIssuer
 	settings.KindImages = map[string]string{
 		"indexer":         "projects/ur-images-test/global/images/family/ur-indexer",
@@ -478,6 +482,12 @@ func (self *testCloudGcpWorld) cloudSettings() *sidecar.CloudSettings {
 // A new device with an empty keychain, on settings, nil for the world's.
 func (self *testCloudGcpWorld) adapterDevice(t *testing.T, settings *sidecar.CloudSettings) *testCloudGcpAdapterDevice {
 	t.Helper()
+	return self.adapterDeviceOf(t, settings, false)
+}
+
+// The same, which is ur.io's page where browser holds.
+func (self *testCloudGcpWorld) adapterDeviceOf(t *testing.T, settings *sidecar.CloudSettings, browser bool) *testCloudGcpAdapterDevice {
+	t.Helper()
 	if settings == nil {
 		settings = self.cloudSettings()
 	}
@@ -495,6 +505,7 @@ func (self *testCloudGcpWorld) adapterDevice(t *testing.T, settings *sidecar.Clo
 		HttpClient:    &http.Client{Transport: self.fake.Transport()},
 		MtlsTransport: self.fake.MtlsTransport,
 		RedirectUri:   testCloudGcpRedirectUri,
+		Browser:       browser,
 		Settings:      settings,
 	})
 	if err != nil {
@@ -873,8 +884,10 @@ func TestCloudGcpAdapterEnclaveMetadataAndVmDelete(t *testing.T) {
 		t.Fatalf("the enclave's metadata: %q", metadata)
 	}
 	var deleter sidecar.CloudVmDeleter = device.adapter
-	if err := deleter.DeleteVm(ctx, resources); err != nil {
-		t.Fatal(err)
+	for range 2 {
+		if err := deleter.DeleteVm(ctx, resources); err != nil {
+			t.Fatal(err)
+		}
 	}
 	left := world.fake.Resources()
 	if slices.Contains(left, "instance:"+instance) || !slices.Contains(left, "disk:"+disk) || !slices.Contains(left, "pool:"+pool) {
@@ -883,5 +896,118 @@ func TestCloudGcpAdapterEnclaveMetadataAndVmDelete(t *testing.T) {
 	status, err := device.adapter.Status(ctx, resources)
 	if err != nil || status.State != "gone" {
 		t.Fatalf("the status after DeleteVm: %+v, %v", status, err)
+	}
+	// the refused start's own words say that the disk alone is left: the kept credential, which Google refuses the VM by
+	// now, still deletes it, and the rest waits for a sign-in
+	resources.Names[sidecar.CloudNameLeft] = sidecar.CloudLeftDisk
+	testCloudGcpRefusedWith(t, "the delete of a stack whose disk is left", device.adapter.Delete(ctx, resources), sidecar.CloudCodeSignIn)
+	if left := world.fake.Resources(); slices.Contains(left, "disk:"+disk) {
+		t.Fatalf("after the delete: %q", left)
+	}
+}
+
+// An enclave's stack made by this device names its data disk by Google's own id, from the insert's operation, and Google
+// says of it what a refused start asks (cloud_enclave_refused.go): made from nothing, on the stack's VM alone, never taken
+// off one, and after DeleteVm on none. It is deleted by that id alone and in use by nothing, after which the kept
+// credential's delete of the stack asks for the sign-in that the rest needs.
+func TestCloudGcpAdapterDeletesTheDiskItMade(t *testing.T) {
+	world := newTestCloudGcpWorld(t)
+	device := world.adapterDevice(t, nil)
+	ctx := t.Context()
+	var disks sidecar.CloudMadeDiskDeleter = device.adapter
+	create := func(kind string) *sidecar.CloudStackResources {
+		t.Helper()
+		device.signIn(t, sidecar.Id{})
+		stackId := sidecar.NewId()
+		resources, err := device.adapter.CreateStack(ctx, &sidecar.CloudCreateArgs{
+			StackId: stackId, Plan: device.plan(t, kind, "cpu-2"), Invite: testCloudGcpInvite, Identity: device.identity(t, stackId),
+			Bootstrap: []byte("a synthetic bootstrap B"), Nonce: []byte("a synthetic 32-byte nonce for it"),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resources
+	}
+	if plain := create(sidecar.CloudKindIndexer); plain.Names[sidecar.CloudNameMadeDisk] != "" {
+		t.Error("a cloud indexer's stack names a disk to take away")
+	}
+	resources := create(sidecar.CloudKindAgentsEnclave)
+	name := resources.Names["disk"]
+	madeId := resources.Names[sidecar.CloudNameMadeDisk]
+	if madeId == "" || madeId != world.fake.DiskId(name) {
+		t.Fatalf("the stack names the disk %q as made, not %q", madeId, world.fake.DiskId(name))
+	}
+	if found, err := device.adapter.FindStack(ctx, resources.StackId); err != nil || found == nil || found.Names[sidecar.CloudNameMadeDisk] != "" {
+		t.Fatalf("a stack found by its label names a disk as made: %+v, %v", found, err)
+	}
+	disk, err := disks.DataDisk(ctx, resources)
+	if err != nil || disk == nil || disk.Id != madeId || !disk.IsLabelled || !disk.IsMadeEmpty || !disk.IsOnVm || disk.IsOnOther || disk.WasDetached || disk.AttachedAt.IsZero() {
+		t.Fatalf("the disk as made: %+v, %v", disk, err)
+	}
+	attachedAt := disk.AttachedAt
+	otherVm := "https://compute.gcp.example/compute/v1/projects/" + testCloudGcpProject + "/zones/another-zone/instances/" + resources.Names["instance"]
+	for _, c := range []struct {
+		field string
+		value any
+		holds func(disk *sidecar.CloudDataDisk) bool
+	}{
+		{field: "id", value: "42", holds: func(disk *sidecar.CloudDataDisk) bool { return disk.Id == "42" }},
+		{field: "labels", value: map[string]string{}, holds: func(disk *sidecar.CloudDataDisk) bool { return !disk.IsLabelled }},
+		{field: "sourceImage", value: "projects/synthetic/global/images/one", holds: func(disk *sidecar.CloudDataDisk) bool { return !disk.IsMadeEmpty }},
+		{field: "sourceSnapshotId", value: "7", holds: func(disk *sidecar.CloudDataDisk) bool { return !disk.IsMadeEmpty }},
+		{field: "sourceOfAnotherKind", value: "one", holds: func(disk *sidecar.CloudDataDisk) bool { return !disk.IsMadeEmpty }},
+		{field: "asyncPrimaryDisk", value: map[string]any{"disk": "one"}, holds: func(disk *sidecar.CloudDataDisk) bool { return !disk.IsMadeEmpty }},
+		{field: "sourceDisk", value: "", holds: func(disk *sidecar.CloudDataDisk) bool { return disk.IsMadeEmpty }},
+		{field: "users", value: []string{otherVm}, holds: func(disk *sidecar.CloudDataDisk) bool { return !disk.IsOnVm && disk.IsOnOther }},
+		{field: "lastDetachTimestamp", value: "2026-01-01T00:00:00.000-07:00", holds: func(disk *sidecar.CloudDataDisk) bool { return disk.WasDetached }},
+		{field: "lastAttachTimestamp", value: "yesterday", holds: func(disk *sidecar.CloudDataDisk) bool { return disk.AttachedAt.IsZero() }},
+	} {
+		if err := world.fake.SetDiskField(name, c.field, c.value); err != nil {
+			t.Fatal(err)
+		}
+		if disk, err := disks.DataDisk(ctx, resources); err != nil || disk == nil || !c.holds(disk) {
+			t.Errorf("%s %v: %+v, %v", c.field, c.value, disk, err)
+		}
+		if err := world.fake.SetDiskField(name, c.field, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	testCloudGcpRefusedWith(t, "the delete of a disk in use", disks.DeleteDataDisk(ctx, resources, madeId), sidecar.CloudCodeConflict)
+	if err := device.adapter.DeleteVm(ctx, resources); err != nil {
+		t.Fatal(err)
+	}
+	if disk, err := disks.DataDisk(ctx, resources); err != nil || disk == nil || disk.Id != madeId || disk.IsOnVm || disk.IsOnOther || !disk.WasDetached || !disk.AttachedAt.Equal(attachedAt) {
+		t.Fatalf("the disk without its VM: %+v, %v", disk, err)
+	}
+	for _, diskId := range []string{"", "42"} {
+		testCloudGcpRefusedWith(t, "the delete of the disk "+diskId, disks.DeleteDataDisk(ctx, resources, diskId), sidecar.CloudCodeConflict)
+	}
+	if err := disks.DeleteDataDisk(ctx, resources, madeId); err != nil {
+		t.Fatal(err)
+	}
+	if world.fake.DiskId(name) != "" {
+		t.Fatal("the disk stands")
+	}
+	resources.Names[sidecar.CloudNameLeft] = sidecar.CloudLeftNothing
+	testCloudGcpRefusedWith(t, "the delete of a stack with nothing left but its network", device.adapter.Delete(ctx, resources), sidecar.CloudCodeSignIn)
+}
+
+// A data disk that stood under the stack's name before its create is found, not made: the stack names no id for it.
+func TestCloudGcpAdapterNamesNoDiskItFound(t *testing.T) {
+	world := newTestCloudGcpWorld(t)
+	device := world.adapterDevice(t, nil)
+	ctx := t.Context()
+	device.signIn(t, sidecar.Id{})
+	stackId := sidecar.NewId()
+	names := sidecar.NewCloudGcpStackForTest(stackId, testCloudGcpProject, "", testCloudGcpRegion, testCloudGcpZone).NamesForTest()
+	world.fake.AddDisk(testCloudGcpZone, names["disk"], 10, map[string]string{})
+	resources, err := device.adapter.CreateStack(ctx, &sidecar.CloudCreateArgs{
+		StackId: stackId, Plan: device.plan(t, sidecar.CloudKindAgentsEnclave, "cpu-2"), Invite: testCloudGcpInvite, Identity: device.identity(t, stackId),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if madeId := resources.Names[sidecar.CloudNameMadeDisk]; madeId != "" || resources.Names["disk"] != names["disk"] {
+		t.Fatalf("a disk that stood there is named as made: %q", madeId)
 	}
 }

@@ -18,7 +18,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -77,29 +76,29 @@ func urGoIsPersonOnly(err error) bool {
 	return err != nil && strings.Contains(err.Error(), sidecar.ErrDaemonMethodPersonOnly.Error())
 }
 
-// The key of the Go app in a folder of a clone, and its network's selector where the caller names none.
-func urGoFolderKey(ctx context.Context, network string, folder string) (string, string, error) {
-	git := func(args ...string) (string, error) {
-		output, err := exec.CommandContext(ctx, "git", append([]string{"-C", folder}, args...)...).Output()
-		return strings.TrimRight(string(output), "\r\n"), err
-	}
-	prefix, err := git("rev-parse", "--show-prefix")
-	if errors.Is(err, exec.ErrNotFound) {
-		return "", "", errors.New("ur go run needs git, to tell which repository this folder is in")
-	} else if err != nil {
-		return "", "", errUrGoNotInStorage
-	}
-	lines, err := git("config", "--get-regexp", `^remote\..*\.url$`)
+// The key of the Go app in a folder of a clone, and its network's selector where the caller names none. ur reads the
+// clone's own files for it, so it needs no git on the computer and runs nothing that a repository's config names.
+func urGoFolderKey(network string, folder string) (string, string, error) {
+	folder, err := filepath.Abs(folder)
 	if err != nil {
+		return "", "", err
+	}
+	// the clone's top is found by the folder's real path, as git finds it
+	if folder, err = filepath.EvalSymlinks(folder); err != nil {
+		return "", "", err
+	}
+	tree := sidecar.FindSidecarProjectTree(folder, "", sidecar.DefaultSidecarProjectSettings())
+	if tree == nil || !tree.Git {
 		return "", "", errUrGoNotInStorage
 	}
-	remotes := map[string]string{}
-	for line := range strings.Lines(lines) {
-		if name, url, ok := strings.Cut(strings.TrimSpace(line), " "); ok {
-			remotes[strings.TrimSuffix(strings.TrimPrefix(name, "remote."), ".url")] = url
-		}
+	within, err := filepath.Rel(tree.TopLevel, folder)
+	if err != nil {
+		return "", "", err
 	}
-	remote, err := urJjRemote(remotes)
+	if within == "." {
+		within = ""
+	}
+	remote, err := urJjRemote(tree.Remotes)
 	if err != nil {
 		return "", "", err
 	}
@@ -109,7 +108,7 @@ func urGoFolderKey(ctx context.Context, network string, folder string) (string, 
 	if network == "" {
 		network = remote.Network
 	}
-	return sidecar.GoAppKey(remote.RepoId, strings.Trim(prefix, "/")), network, nil
+	return sidecar.GoAppKey(remote.RepoId, filepath.ToSlash(within)), network, nil
 }
 
 func (self *urGoDaemonHost) run(ctx context.Context, cli *urCli, args *urGoRunArgs) error {
@@ -122,7 +121,7 @@ func (self *urGoDaemonHost) run(ctx context.Context, cli *urCli, args *urGoRunAr
 	if folder == "" {
 		folder = filepath.Dir(args.filePath)
 	}
-	key, network, err := urGoFolderKey(ctx, args.network, folder)
+	key, network, err := urGoFolderKey(args.network, folder)
 	if err != nil {
 		return err
 	}

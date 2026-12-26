@@ -8,7 +8,9 @@
 //	         do not check; on a device that is no consented, approval-capable device, nothing: a read_only, ephemeral,
 //	         tagged or unconsented device gives no device evidence and shows nothing to sign (D-MCP-14)
 //	decide   after the person's confirmation alone (SidecarActConfirmed: a Confirm method answered on /dev/tty, never
-//	         mcp or hook), an ApprovalDecision under purpose approval, a denial too, so the requester stops waiting:
+//	         mcp or hook), an ApprovalDecision under purpose approval, a denial of another sidecar's request too, so the
+//	         requester stops waiting, while the no to this sidecar's own is kept in its ledger and needs no evidence
+//	         (refuseOwn):
 //	         channel device by the identity key, for another sidecar's request whose approvers name this device's
 //	         member; for this sidecar's own request channel presence, never device, since §16.6's host table gives a
 //	         daemon its own agents' requests by presence or harness alone: the identity key's double signature with
@@ -152,6 +154,9 @@ type SidecarRequestItem struct {
 	// every other.
 	UnlockRefused PersonUnlockReason
 	Instead       []string
+	// The device that asked no longer waits for it, as after its run ended: an approval does nothing, and is refused
+	// (ErrApprovalRetired). Decisions are as for any other.
+	Retired bool
 	// approve and deny where this device may answer, empty where it may not.
 	Decisions []string
 	// A calendar write's cards, one per event with its switch, and the link as this device read it (§23.9); nil for
@@ -178,6 +183,9 @@ type SidecarRequestDecision struct {
 	// approves every event as shown, every switch on; a list approves those alone, and an empty one, which approves
 	// none, is refused. Any other kind, and a denial, take none (ErrApprovalSelected).
 	Selected []uint32
+	// Decides only a request that this device filed itself: any other is refused (ErrSidecarApprovalNotEligible), as
+	// this device's own key would answer it, and the caller's page asks for the presence that an own one takes.
+	OwnRequest bool
 	// The verified request entry an open page showed, when the caller is the page.
 	pageEntry *pageApprovalEntryRef
 }
@@ -235,6 +243,9 @@ type ApprovalApprover struct {
 	// a mail receiver's socket
 	unlockStates approvalUnlockStates
 	unlockDomain approvalUnlockDomain
+	// whether this computer's person started what a request of its own asks (record_approval_start.go), nil where nobody
+	// can tell
+	startedHere func(request *StoredApprovalRequest) bool
 	// whether a presence key that this device registered for its member is held on it now, nil for a host that asks no key
 	// for its app (WithPresence, record_approval_key.go)
 	keyHeld func() bool
@@ -267,6 +278,7 @@ func NewApprovalApprover(sidecar *Sidecar, log ApproverLog) *ApprovalApprover {
 		}
 		approver.unlockStates = sidecar.approvalUnlockStates
 		approver.unlockDomain = sidecar.approvalUnlockDomain
+		approver.startedHere = sidecar.approvalStartedHere
 	}
 	return approver
 }
@@ -515,7 +527,7 @@ func (self *ApprovalApprover) Pending(ctx context.Context) ([]*SidecarRequestIte
 	}
 	apps.forgetCodes(coded, counts)
 	for _, waiting := range pending {
-		item := &SidecarRequestItem{LogId: waiting.LogId, EntryId: waiting.EntryId, RaisedAt: waiting.RaisedAt, Decisions: []string{}}
+		item := &SidecarRequestItem{LogId: waiting.LogId, EntryId: waiting.EntryId, RaisedAt: waiting.RaisedAt, Retired: waiting.Retired, Decisions: []string{}}
 		if waiting.Refused != nil || waiting.Request == nil {
 			item.Refused = "this device will not render it"
 			if waiting.Refused != nil {
@@ -618,18 +630,20 @@ func (self *ApprovalApprover) Decide(ctx context.Context, approvalId Id, decisio
 	if decision.RequestSha256 != request.Sha256Hex() {
 		return ErrApprovalNotShown
 	}
+	if decision.OwnRequest && recordIdOf(request.Request.GetRequesterSidecarId()) != identity.SidecarId {
+		return fmt.Errorf("%w: another device filed the request", ErrSidecarApprovalNotEligible)
+	}
+	if waiting.Retired && decision.Decision == SidecarDecisionApprove {
+		return ErrApprovalRetired
+	}
 	channel, decisions := self.channel(waiting, identity, own)
-	asks := channel == ApprovalChannelUnlock || self.asksKey(channel)
-	if asks || (channel == protocol.ApprovalChannel_APPROVAL_CHANNEL_UNSPECIFIED && 0 < len(decisions)) {
-		// this computer's own request, which its person withdraws with no unlock
-		switch {
-		case decision.Decision == SidecarDecisionDeny && decision.Selected == nil:
-			// in the log it was shown from, as a decision is filed
-			return self.cancelIn(ctx, approvalId, []Id{waiting.LogId})
-		case asks:
-			// also where a key does: no caller brings its signature here
-			return ErrApprovalTakesUnlock
-		}
+	if decision.Decision == SidecarDecisionDeny && decision.Selected == nil && slices.Contains(decisions, SidecarDecisionDeny) &&
+		recordIdOf(request.Request.GetRequesterSidecarId()) == identity.SidecarId {
+		return self.refuseOwn(ctx, waiting)
+	}
+	if channel == ApprovalChannelUnlock || self.asksKey(channel) {
+		// also where a key does: no caller brings its signature here
+		return ErrApprovalTakesUnlock
 	}
 	if channel == protocol.ApprovalChannel_APPROVAL_CHANNEL_UNSPECIFIED {
 		if self.host == ApprovalHostAppRemote && recordIdOf(request.Request.GetRequesterSidecarId()) == identity.SidecarId {
@@ -792,25 +806,58 @@ func (self *ApprovalApprover) Cancel(ctx context.Context, approvalId Id, origin 
 	if err != nil {
 		return err
 	}
-	return self.cancelIn(ctx, approvalId, logIds)
+	_, err = self.cancelIn(ctx, approvalId, logIds)
+	return err
 }
 
-// Signs the cancel of approvalId and files it in the first of logIds that holds its request. The caller has judged who
-// asks and this device's standing.
-func (self *ApprovalApprover) cancelIn(ctx context.Context, approvalId Id, logIds []Id) error {
-	storedSigned, err := self.sidecar.signApprovalCancel(approvalId)
-	if err != nil {
+// The person's no to what this sidecar itself asks, which opens nothing and so takes neither an unlock nor a key: its own
+// ledger keeps it as a refusal (record_approval_withdraw.go), and a cancel takes the request off every device's list.
+// Where this process holds no such request, there is nothing here that asks again, and the cancel alone is filed.
+func (self *ApprovalApprover) refuseOwn(ctx context.Context, waiting *RecordPendingApproval) error {
+	approvalId := waiting.Request.ApprovalId()
+	gate, gateErr := self.sidecar.ApprovalGate()
+	kept := false
+	if gateErr == nil {
+		var err error
+		if kept, err = gate.inbox.refuse(waiting.Request); errors.Is(err, ErrApprovalUsed) && waiting.Request.Action.Action.GetScope() {
+			// the uses that a template has left end here, as with any cancel
+			_, cancelErr := self.cancelIn(ctx, approvalId, []Id{waiting.LogId})
+			return errors.Join(err, cancelErr)
+		} else if err != nil {
+			return err
+		}
+	}
+	// in the log it was shown from, as a decision is filed
+	ref, err := self.cancelIn(ctx, approvalId, []Id{waiting.LogId})
+	if !kept {
 		return err
 	}
+	if err == nil {
+		err = gate.inbox.told(approvalId, ref)
+	}
+	if err != nil {
+		// the no stands, and the inbox's poll files its cancel until the log took it
+		self.sidecar.log.Warningf("[approval]the refusal of approval %s is kept here, and its cancel is not filed yet: %s", approvalId, err)
+	}
+	return nil
+}
+
+// Signs the cancel of approvalId and files it in the first of logIds that holds its request, and answers where. The
+// caller has judged who asks and this device's standing.
+func (self *ApprovalApprover) cancelIn(ctx context.Context, approvalId Id, logIds []Id) (*RecordEntryRef, error) {
+	storedSigned, err := self.sidecar.signApprovalCancel(approvalId)
+	if err != nil {
+		return nil, err
+	}
 	for _, logId := range logIds {
-		_, err := self.log.FileCancel(ctx, logId, storedSigned)
+		ref, err := self.log.FileCancel(ctx, logId, storedSigned)
 		switch {
 		case err == nil:
-			return nil
+			return ref, nil
 		case errors.Is(err, ErrRecordApprovalUnknown), errors.Is(err, ErrRecordApprovalTeamRoute):
 			continue
 		}
-		return err
+		return nil, err
 	}
-	return fmt.Errorf("%w: %s", ErrSidecarApprovalUnknown, approvalId)
+	return nil, fmt.Errorf("%w: %s", ErrSidecarApprovalUnknown, approvalId)
 }

@@ -47,6 +47,11 @@ type enclaveBrokerInstallation struct {
 	settings            *ComputeBrokerSettings
 	authorizeDeployment EnclaveDeploymentCheck
 	formats             *sidecar.EnclaveFormatSettings
+	// A test's price list over synthetic reads, in place of the engine's database.
+	testPrices *ComputePriceListSource
+	// A test's answer for a hosted caller's own rows, in place of hostedPermission, which a test of the root's rules
+	// holds (config_enclave_test.go).
+	testPermission func(caller *ComputeCaller, check EnclaveBrokerCheck) bool
 }
 
 // The C3 group never gates unrelated services. Independent link checks
@@ -160,9 +165,17 @@ func (self *enclaveBrokerInstallation) accepts(ctx context.Context, request *Enc
 	if self == nil {
 		return true
 	}
-	engine := self.engine
 	if request == nil || request.Shape == nil || request.recheck == nil || ctx.Err() != nil ||
-		!engine.GroupLinked(ComputeMigrationGroupC1) || !engine.GroupLinked(ComputeMigrationGroupC2) || !engine.GroupLinked(ComputeMigrationGroupC3) {
+		!self.sells(ctx, request.Spec, request.Shape, request.PricePerHourNanoUsd) {
+		return false
+	}
+	return request.recheck(ctx) == nil && ctx.Err() == nil
+}
+
+// Whether the reviewed seller makes spec's room now, on shape at rate an hour.
+func (self *enclaveBrokerInstallation) sells(ctx context.Context, spec *ComputeVmSpec, shape *ComputeProviderShape, rate int64) bool {
+	engine := self.engine
+	if !engine.GroupLinked(ComputeMigrationGroupC1) || !engine.GroupLinked(ComputeMigrationGroupC2) || !engine.GroupLinked(ComputeMigrationGroupC3) {
 		return false
 	}
 	provider, err := engine.providers.Enabled(ctx, ComputeProviderIdCathedral)
@@ -170,24 +183,27 @@ func (self *enclaveBrokerInstallation) accepts(ctx context.Context, request *Enc
 		return false
 	}
 	deployment, err := self.provider.deployment()
-	if err != nil || !enclaveImageConfigured(deployment, request.Spec) {
+	if err != nil || !enclaveImageConfigured(deployment, spec) {
 		return false
 	}
 	catalog, err := provider.Catalog(ctx)
 	if err != nil || catalog == nil || catalog.Provider != provider.Id() {
 		return false
 	}
-	db, err := engine.Env().Db()
-	if err != nil || db == nil {
-		return false
+	prices := self.testPrices
+	if prices == nil {
+		db, err := engine.Env().Db()
+		if err != nil || db == nil {
+			return false
+		}
+		prices, err = NewComputePriceListSource(&ComputePriceListSourceArgs{
+			Db: db, Registry: engine.providers, Settings: self.settings, Clock: engine.clock,
+		})
+		if err != nil {
+			return false
+		}
 	}
-	prices, err := NewComputePriceListSource(&ComputePriceListSourceArgs{
-		Db: db, Registry: engine.providers, Settings: self.settings, Clock: engine.clock,
-	})
-	if err != nil || !enclaveSellerTerms(ctx, prices, catalog, request.Shape, request.PricePerHourNanoUsd) {
-		return false
-	}
-	return request.recheck(ctx) == nil && ctx.Err() == nil
+	return enclaveSellerTerms(ctx, prices, catalog, shape, rate)
 }
 
 // Require one current CPU template and one matching unexpired stored

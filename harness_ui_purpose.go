@@ -41,7 +41,7 @@ const (
 
 // What a question's message ends with, or is, where its facts say MaybeCharged. An app that says it in the person's
 // language leaves this out of the message.
-const HarnessUiMaybeChargedText = "The first try may have been charged, so the call is only made again when you say so."
+const HarnessUiMaybeChargedText = "The first try may have been charged. Trying again may cost you a second time."
 
 // The facts of a question with a purpose: those that its purpose has.
 type HarnessUiFacts struct {
@@ -56,7 +56,7 @@ type HarnessUiFacts struct {
 	// who may add credit, where the person may not
 	Buyer string `json:"buyer,omitempty"`
 	// what the company of a provider key said: its words, never ours, and for this person's screen alone
-	ProviderText ProviderWords `json:"provider_text,omitempty"`
+	ProviderText ProviderWords `json:"provider_text,omitzero"`
 	// the plan at its limit, by its id, and when a plan's or a key's limit ends, in unix milliseconds
 	Plan      string `json:"plan,omitempty"`
 	ResetAtMs int64  `json:"reset_at_ms,omitempty"`

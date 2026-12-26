@@ -725,9 +725,9 @@ func (self *evsGitReplayRun) apply(ctx context.Context, statement *EvsVerifiedSt
 		Held: func(oid EvsGitOid) bool {
 			return self.store.heldCommit(ctx, oid)
 		},
-		Committer: engine.committer,
+		Committer: engine.committer(statement.Statement),
 		Import: func(ctx context.Context, signed []byte, push *protocol.EvsPush) (*protocol.EvsImport, error) {
-			return engine.client.verifier.verifyImport(signed, engine.mount.RepoId, push)
+			return engine.client.verifier.verifyImport(signed, engine.mount.RepoId, statement.Statement)
 		},
 		Parents: self.parents,
 		// the prefix line: "first tip" is read from what this reader applied, so a ref whose first push was refused is
@@ -1047,6 +1047,24 @@ func (self *EvsMounts) WakeRuleWaits() error {
 	return errors.Join(errs...)
 }
 
+// Wakes the mounts' refs that wait on a rule set or a source, now and each time config's log moves on, so a ref that
+// waited for a rule set applies without a restart. Returns once the log's client or the mounts have closed.
+func (self *EvsMounts) FollowRuleWaits(config *ConfigClient) {
+	for {
+		_, moved := config.position.Get()
+		if err := self.WakeRuleWaits(); err != nil && self.workerCtx.Err() == nil {
+			self.client.log.Infof("[evs]a mount's waiting refs could not be read, and are tried again as the config moves: %s", err)
+		}
+		select {
+		case <-moved:
+		case <-config.ctx.Done():
+			return
+		case <-self.workerCtx.Done():
+			return
+		}
+	}
+}
+
 // A held commit's parents, read back from the bare repository.
 func (self *evsGitReplayRun) parents(ctx context.Context, oid EvsGitOid) ([]EvsGitOid, error) {
 	kind, object, err := self.store.ReadGitObject(ctx, oid)
@@ -1061,8 +1079,16 @@ func (self *evsGitReplayRun) parents(ctx context.Context, oid EvsGitOid) ([]EvsG
 }
 
 // owner decision 81's rule for a new commit's committer: the client's check, else the push's own client alone.
-func (self *EvsGitSyncEngine) committer(ctx context.Context, committer *EvsGitIdent, push *protocol.EvsPush) error {
-	identityKey, err := self.client.verifier.signerIdentityKey(push)
+func (self *EvsGitSyncEngine) committer(statement *EvsStatement) func(ctx context.Context, committer *EvsGitIdent, push *protocol.EvsPush) error {
+	return func(ctx context.Context, committer *EvsGitIdent, push *protocol.EvsPush) error {
+		return self.checkCommitter(ctx, committer, statement)
+	}
+}
+
+// committer for one commit of the statement's.
+func (self *EvsGitSyncEngine) checkCommitter(ctx context.Context, committer *EvsGitIdent, statement *EvsStatement) error {
+	push := statement.Push
+	identityKey, err := self.client.verifier.signerIdentityKey(statement)
 	if err != nil {
 		return err
 	}

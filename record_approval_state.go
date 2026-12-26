@@ -161,6 +161,8 @@ type ApprovalLog interface {
 	FileUse(use *protocol.ApprovalUseBody, runId *Id, actionId []byte) (*RecordEntryRef, error)
 	// Files the cancel of a request filed here, its Signed as stored, where the request went (record_approval_withdraw.go).
 	FileWithdrawal(request *StoredApprovalRequest, storedSigned []byte) (*RecordEntryRef, error)
+	// Files that this device no longer waits for a request filed here (record_approval_retired.go).
+	FileRetired(request *StoredApprovalRequest) (*RecordEntryRef, error)
 }
 
 var _ ApprovalLog = (*RecordApprovals)(nil)
@@ -233,7 +235,7 @@ const (
 	ApprovalStatusPending ApprovalStatusState = "pending"
 	// An approving decision is kept, with uses left and before its not_after.
 	ApprovalStatusApproved ApprovalStatusState = "approved"
-	// An approver denied it.
+	// An approver denied it, or its person here (ApprovalCancelRow.Refused).
 	ApprovalStatusDenied ApprovalStatusState = "denied"
 	// An approver cancelled it: no new use is taken.
 	ApprovalStatusCancelled ApprovalStatusState = "cancelled"
@@ -296,6 +298,8 @@ func approvalStatusOf(state *ApprovalLedgerState, request *StoredApprovalRequest
 		status.State = ApprovalStatusUncertain
 	case 0 < len(approves) && status.Uses <= uint32(len(state.Reserves)):
 		status.State = ApprovalStatusSpent
+	case state.Cancel != nil && state.Cancel.Refused:
+		status.State = ApprovalStatusDenied
 	case state.Cancel != nil || logCancelled:
 		status.State = ApprovalStatusCancelled
 	case denied:
@@ -388,13 +392,15 @@ type approvalIndexed struct {
 	agentId Id
 	// whether the approval family's log took it
 	filed bool
-	// whether a decision is kept for it, approving or denying
+	// whether a decision is kept for it, approving or denying, the person's no on this sidecar among them
 	decided bool
 	// whether a Cancel row is kept for it
 	cancelled bool
-	// whether that Cancel is the requester's own, and whether its approvers have yet to hear of it
+	// whether that Cancel takes the request back, and whether its approvers have yet to hear of it
 	withdrawn bool
 	untold    bool
+	// where no person did it, whether the log has yet to say that nobody waits for it (record_approval_retired.go)
+	unretired bool
 }
 
 // The index entry of a stored request, filed and decided as its rows say.
@@ -407,16 +413,17 @@ func newApprovalIndexed(request *StoredApprovalRequest, state *ApprovalLedgerSta
 		indexed.agentId = recordIdOf(agentId)
 	}
 	if state != nil {
-		indexed.decided = 0 < len(state.Decisions)
 		indexed.cancelled = state.Cancel != nil
 		indexed.withdrawn = indexed.cancelled && state.Cancel.Withdrawn
-		indexed.untold = indexed.withdrawn && state.Cancel.Person
+		indexed.untold = indexed.cancelled && state.Cancel.Person
+		indexed.decided = 0 < len(state.Decisions) || indexed.cancelled && state.Cancel.Refused
+		indexed.unretired = indexed.withdrawn && !state.Cancel.Person && !indexed.decided
 		for _, row := range state.Rows {
 			switch row.Kind {
 			case ApprovalLedgerFiled:
 				indexed.filed = true
 			case ApprovalLedgerWithdrawalFiled:
-				indexed.untold = false
+				indexed.untold, indexed.unretired = false, false
 			}
 		}
 	}
@@ -697,7 +704,7 @@ func (self *ApprovalInbox) intake(decision *StoredApprovalDecision, storedSigned
 			return false, fmt.Errorf("%w: an act that may already have been done needs a person's decision", ErrApprovalRefused)
 		}
 		if approvalChannelUnlock(decision) {
-			if err := approvalUnlockTakes(request.Action, self.args.SidecarId); err != nil {
+			if err := approvalUnlockHere(request.Action, self.args.SidecarId, state.Person); err != nil {
 				return false, fmt.Errorf("%w: %w", ErrApprovalRefused, err)
 			}
 		}
@@ -899,13 +906,14 @@ func (self *ApprovalInbox) Poll(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// Asks the log for a cancel on a decided approval with a use left, keeping one that checks.
+// Asks the log for a cancel on a decided approval with a use left, or whose use still lifts a spending limit here, keeping
+// one that checks.
 func (self *ApprovalInbox) pollCancel(ctx context.Context, approvalId Id, now time.Time) error {
 	state, err := self.args.Ledger.State(approvalId)
 	if err != nil {
 		return err
 	}
-	if !approvalUsable(state, false, now) {
+	if !approvalUsable(state, false, now) && !approvalStandsAfterUse(state, now) {
 		return nil
 	}
 	storedCancels, err := self.args.Approvals.Cancels(ctx, approvalId)
@@ -925,6 +933,25 @@ func (self *ApprovalInbox) pollCancel(ctx context.Context, approvalId Id, now ti
 		return nil
 	}
 	return err
+}
+
+// Whether a use that was done still has its effect here, which a cancel then ends: a higher spending limit, until it is over
+// (computeBudgetRaisesOf).
+func approvalStandsAfterUse(state *ApprovalLedgerState, now time.Time) bool {
+	if state == nil || state.Cancel != nil {
+		return false
+	}
+	request, err := ParseStoredApprovalRequest(state.Request)
+	if err != nil || approvalStartAgent(request.Action.Action) == (Id{}) {
+		return false
+	}
+	actionId := request.Action.ActionId(state.ApprovalId)
+	outcome := state.Outcome(actionId[:])
+	if outcome == nil || outcome.State != ApprovalOutcomeDone {
+		return false
+	}
+	answer := &protocol.ComputeBudgetRaiseAnswer{}
+	return proto.Unmarshal(outcome.EffectRef, answer) == nil && !answer.GetDeviceOnly() && now.UnixMilli() < answer.GetExpireMs()
 }
 
 // Asks the log for one approval's decision, as Poll does.
@@ -1220,12 +1247,14 @@ func (self *ApprovalRouter) fileVersion(ctx context.Context, action *SidecarActi
 	if err != nil {
 		return nil, err
 	}
+	// an act that lasts and that the person starts asks anew beside a request nobody can say that of
+	starts := personStarts(ctx, action) && approvalUnlockStarts(stored, self.args.SidecarId) == nil
 	self.fileLock.Lock()
 	defer self.fileLock.Unlock()
 	if version != approvalRequestVersion3 {
 		waiting := self.inbox.waitingFor(stored, action.Detail, action.RunId, action.AgentId, tainted, uses, self.args.Clock.Now(),
 			func(request *StoredApprovalRequest) bool {
-				return approvalAnswersEarlier(action, request, self.args.SidecarId)
+				return approvalAnswersEarlier(action, request, self.args.SidecarId) && (!starts || self.inbox.startedByPerson(request))
 			})
 		if waiting != nil {
 			if _, exact := action.Effect.(approvalToolLaunch); exact {
@@ -1243,7 +1272,7 @@ func (self *ApprovalRouter) fileVersion(ctx context.Context, action *SidecarActi
 	if err != nil {
 		return nil, err
 	}
-	if err := self.args.Ledger.Append(request.ApprovalId(), &ApprovalRequestRow{Request: request.Bytes}); err != nil {
+	if err := self.args.Ledger.Append(request.ApprovalId(), &ApprovalRequestRow{Request: request.Bytes, Person: starts}); err != nil {
 		return nil, err
 	}
 	self.inbox.index(newApprovalIndexed(request, nil))

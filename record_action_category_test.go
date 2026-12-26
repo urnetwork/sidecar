@@ -1,4 +1,4 @@
-//go:build !ios_extension
+//go:build !ios_extension && !js
 
 // A mail category's address under kind 8, version 9 (§15.9): the builder picks it for an action naming the category's
 // site or the label a rotation replaces, every parser holds its shape, a reader built before it refuses it whole, the

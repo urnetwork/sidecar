@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http
 
 package sidecar
 
@@ -112,8 +112,17 @@ type testComputeToolConsentWorld struct {
 
 func newTestComputeToolConsentWorld(t *testing.T, transport *scriptedApiTransport, sources *ComputeLabelSources) *testComputeToolConsentWorld {
 	t.Helper()
+	return newTestComputeToolDeviceWorld(t, transport, sources, func(net *testConfigNet) testConfigDevice {
+		_, device := net.consentedMember("compute spender")
+		return device
+	})
+}
+
+// The same on the device that admit puts in the network's config.
+func newTestComputeToolDeviceWorld(t *testing.T, transport *scriptedApiTransport, sources *ComputeLabelSources, admit func(net *testConfigNet) testConfigDevice) *testComputeToolConsentWorld {
+	t.Helper()
 	world := newTestConfigClientWorld(t)
-	_, device := world.net.consentedMember("compute spender")
+	device := admit(world.net)
 	world.publish()
 	config := world.client(nil)
 	world.caughtUp(config)

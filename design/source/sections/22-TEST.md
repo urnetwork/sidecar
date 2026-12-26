@@ -2785,7 +2785,8 @@ FS-95  §11,8  refusals: config and mailcfg (409 DROP_KIND); git-mode and create
               deleted); a cancel after not_before less 60 s (409 DROP_STATE); a cancel
               accepted at the storage limit and after the network has spent its
               evs_drops_per_day, while its next drop gets 429; no MCP tool can drop; at the
-              storage limit an inline-head drop accepted and one needing an upload refused;
+              storage limit an inline-head drop accepted, one needing an upload accepted within the day's
+              allowance and refused past it, and an ordinary push refused all the same;
               format-1 code given flag 256 or field 33 refusing them as FORMAT_UNSUPPORTED,
               and ignoring window bit 5; from M2, format-1 evs refusing a version naming a
               slot that neither its push introduced nor a version step 4 read names (§11.8's

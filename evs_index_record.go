@@ -699,7 +699,7 @@ var (
 	indexRecordDecidedBy      = map[uint32]string{0: "unknown", 1: "user", 2: "config", 3: "hook", 4: "classifier"}
 	indexRecordEvents         = map[uint32]string{1: "opened", 2: "closed"}
 	indexRecordRouteKinds     = map[uint32]string{1: "forward", 2: "expose", 3: "route", 4: "map"}
-	indexRecordUseStates      = map[uint32]string{1: "done", 2: "not_done", 3: "uncertain"}
+	indexRecordUseStates      = map[uint32]string{1: "done", 2: "not_done", 3: "uncertain", approvalUseRetired: "retired"}
 	indexRecordDecisions      = map[uint32]string{1: "approve", 2: "deny"}
 	indexRecordChannels       = map[uint32]string{1: "device", 2: "presence", 3: "harness"}
 	indexRecordReadPurposes   = map[uint32]string{1: "read", 2: "search", 3: "export", 4: "disclosure"}

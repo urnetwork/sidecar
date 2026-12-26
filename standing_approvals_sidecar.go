@@ -81,8 +81,16 @@ func (self *Sidecar) StandingApprovals() (*StandingApprovals, error) {
 		if err != nil {
 			return err
 		}
+		// another network's way in ends with its share, on both sides (bridge_share_end.go)
+		if shares, err := self.NetworkShares(); err == nil {
+			if shareId, given := shares.shareOfGrant(ctx, grantId); given {
+				_, err := shares.EndShare(ctx, &BridgeFileOrigin{Act: SidecarActConfirmed, Check: check}, shareId)
+				return err
+			}
+		}
 		return NewAclGrantFiler(self, engine).Revoke(ctx, grantId, SidecarActConfirmed, check)
 	}))
+	self.addStandingStarts(approvals)
 	return approvals, nil
 }
 

@@ -114,8 +114,10 @@ func printUrStatus(cli *urCli, reply *urStatusReply) {
 			fmt.Fprintf(out, "  version:  %s: %s\n", urNewerVersionNeeds, cli.newerVersionWay(reply))
 		}
 		printUrNetworkConfig(cli, &network)
+		printUrNetworkWitness(out, &network)
 		printUrNetworkStanding(out, &network)
 		printUrNoRecoveryCode(out, &network)
+		printUrNetworkRemovals(out, &network)
 		if network.kept != nil {
 			if line := network.kept.line(); line != "" {
 				fmt.Fprintf(out, "  unsaved:  %s\n", line)

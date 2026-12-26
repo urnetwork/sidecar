@@ -145,7 +145,7 @@ func TestWithdrawnTemplateCoversNothing(t *testing.T) {
 }
 
 // The approvers hear of a person's withdrawal once, also where the log takes it only later or the app was started
-// again in between, and of a program's never.
+// again in between, and of a program's that nobody waits for the request.
 func TestWithdrawalIsToldOnce(t *testing.T) {
 	world := newTestApprovalWorld(t)
 	request := world.pendingRequest(world.gate.Authorize(t.Context(), world.action(world.mailAction("a@example.com")), nil))
@@ -181,6 +181,9 @@ func TestWithdrawalIsToldOnce(t *testing.T) {
 	if told := world.log.withdrawnIds(); !slices.Equal(told, []Id{request.ApprovalId()}) {
 		t.Errorf("told of %v, want %s once", told, request.ApprovalId())
 	}
+	if told := world.log.retiredIds(); !slices.Equal(told, []Id{retired.ApprovalId()}) {
+		t.Errorf("told that nobody waits for %v, want %s", told, retired.ApprovalId())
+	}
 	// a decision a person made is no longer the requester's to take back
 	denied := world.pendingRequest(world.gate.Authorize(t.Context(), world.action(world.mailAction("c@example.com")), nil))
 	if _, err := world.inbox.Receive(t.Context(), world.decision(denied, world.spend.phone, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE,
@@ -192,6 +195,42 @@ func TestWithdrawalIsToldOnce(t *testing.T) {
 	}
 	if got := world.status(denied.ApprovalId()); got != ApprovalStatusDenied {
 		t.Errorf("denied, then withdrawn, the request is %s", got)
+	}
+}
+
+// That nobody waits for a request is told once, also where the log takes it only later or the app was started again in
+// between. One that was answered before stands as it was answered: nothing is told of it.
+func TestRetiredIsToldOnceAndNotOfAnAnsweredOne(t *testing.T) {
+	world := newTestApprovalWorld(t)
+	retired := world.pendingRequest(world.gate.Authorize(t.Context(), world.action(world.mailAction("a@example.com")), nil))
+	approved := world.pendingRequest(world.gate.Authorize(t.Context(), world.action(world.mailAction("b@example.com")), nil))
+	if _, err := world.inbox.Receive(t.Context(), world.approveOn(approved, false, 1)); err != nil {
+		t.Fatal(err)
+	}
+	world.log.stateLock.Lock()
+	world.log.refuseWithdrawal = errors.New("away")
+	world.log.stateLock.Unlock()
+	if err := world.inbox.WithdrawRun(world.runId, world.agentId, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := world.inbox.Poll(t.Context()); err == nil {
+		t.Error("what the log refused went unsaid")
+	}
+	world.open()
+	world.log.stateLock.Lock()
+	world.log.refuseWithdrawal = nil
+	world.log.stateLock.Unlock()
+	for range 2 {
+		if err := world.inbox.Poll(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		world.open()
+	}
+	if told := world.log.retiredIds(); !slices.Equal(told, []Id{retired.ApprovalId()}) {
+		t.Errorf("told of %v, want %s once and not %s", told, retired.ApprovalId(), approved.ApprovalId())
+	}
+	if told := world.log.withdrawnIds(); len(told) != 0 {
+		t.Errorf("a program's end cancelled %v", told)
 	}
 }
 

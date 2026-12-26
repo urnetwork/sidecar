@@ -16,6 +16,9 @@
 //	            person's acknowledgment by CTRUST's flow (urAskDisclosureOnTty), then asks again; without a terminal
 //	            it answers disclosure_required naming `ur disclosures ack search:parallel`; with a harness process
 //	            among its ancestors the daemon never asks, so nothing is shown, and its refusal names ur disclosures
+//	terms       at a terminal no run binds, a search of a network that hasn't accepted the terms published now shows
+//	            them to an Owner or an Admin as ur compute terms accept does, and goes only once they said yes; for
+//	            anybody else, without a terminal or under a harness it answers terms_required, naming who accepts them
 //	personal    at a terminal no run binds, a search holding an email address or a phone number shows the search on
 //	            /dev/tty and leaves only on yes, sent confirmed, which the daemon honors only from a caller no harness
 //	            runs; otherwise it is refused
@@ -100,6 +103,14 @@ func runUrWebSearch(ctx context.Context, cli *urCli, options docopt.Opts) error 
 		switch reply.Ask.Code {
 		case sidecar.DaemonWebSearchAskDisclosure:
 			if err := urAskDisclosureOnTty(ctx, cli, network, reply.Ask.DisclosureId); err != nil {
+				return err
+			}
+		case sidecar.DaemonWebSearchAskTerms:
+			if _, _, err := acceptUrComputeTermsOnTty(ctx, cli, network); errors.Is(err, errUrNoTty) {
+				return fmt.Errorf("%s: this network hasn't accepted version %d of the terms for web search; an Owner or an Admin reads and "+
+					"accepts it in the app's compute settings or at a terminal with ur compute terms accept; nothing was sent",
+					sidecar.WebSearchCodeTermsRequired, reply.Ask.TermsVersion)
+			} else if err != nil {
 				return err
 			}
 		case sidecar.DaemonWebSearchAskPersonalData:

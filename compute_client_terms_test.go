@@ -76,6 +76,33 @@ func TestComputeClientTermsReadWhoAndWhen(t *testing.T) {
 	}
 }
 
+// Searches read as open only where the service says so of a network that accepted the clause published now: an answer
+// that doesn't say, one from before the field, reads as not open.
+func TestComputeClientTermsReadWhetherSearchIsOpen(t *testing.T) {
+	memberId, at := NewId(), time.Date(2026, 11, 20, 9, 30, 0, 0, time.UTC)
+	for label, test := range map[string]struct {
+		clause   string
+		accepted int64
+		says     string
+		open     bool
+	}{
+		"open":                  {clause: `{"version":3,"text":"The clause."}`, accepted: 3, says: `,"search_open":true`, open: true},
+		"not open":              {clause: `{"version":3,"text":"The clause."}`, accepted: 3, says: `,"search_open":false`},
+		"not said":              {clause: `{"version":3,"text":"The clause."}`, accepted: 3},
+		"an older one accepted": {clause: `{"version":3,"text":"The clause."}`, accepted: 2, says: `,"search_open":true`},
+		"none published":        {clause: "null", accepted: 3, says: `,"search_open":true`},
+	} {
+		answer := strings.TrimSuffix(testComputeTermsBody(test.clause, testComputeTermsAccepted("web_search", test.accepted, memberId, at)), "}") + test.says + "}"
+		host := newTestComputeHost(t, testComputeApi(map[string]func(request *http.Request, body []byte) (int, string){
+			"GET /compute/terms": func(request *http.Request, body []byte) (int, string) { return http.StatusOK, answer },
+		}))
+		terms, err := newTestComputeClient(t, host, nil).Terms(t.Context())
+		if err != nil || terms.SearchOpen != test.open {
+			t.Errorf("%s: %+v, %v, want open %t", label, terms, err, test.open)
+		}
+	}
+}
+
 // An answer out of shape is refused whole, never taken in part: no version, a clause with no text, a clause text with
 // an escape or past the settings' bound, a clause accepted twice, an acceptance naming no member or time.
 func TestComputeClientTermsRefusesAnswersOutOfShape(t *testing.T) {

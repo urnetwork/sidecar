@@ -182,7 +182,7 @@ type SearchProgress struct {
 	// Scope all: bytes still to fetch, and fetched so far.
 	FetchBytes   int64
 	FetchedBytes int64
-	// Changes not yet searchable.
+	// Changes not yet searchable. A local search doesn't count them yet: 0 is "not counted", never "all is searchable".
 	Uncovered int
 	// "", "metered", "offline", "update".
 	Waiting     string
@@ -215,7 +215,8 @@ type SearchStatus struct {
 	// Zero all cached bytes: all not cached.
 	AllCachedByteCount  int64
 	AllMissingByteCount int64
-	Uncovered           int
+	// SearchProgress.Uncovered's count, 0 where nobody counted.
+	Uncovered int
 	// Repositories and refs left out of the search index and their reasons.
 	Excluded []SearchExclusion
 }

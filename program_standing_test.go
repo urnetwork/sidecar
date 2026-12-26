@@ -158,7 +158,7 @@ func TestProgramStandingManifestCanReappearAfterErasedExecutionChange(t *testing
 	edit := sidecar.ProgramPutArgs{
 		Program: &renamed, Replaces: &revertedRef.EntryId, Source: sidecar.RecordSourceApprover, Confirmed: true,
 	}
-	if ref, err := coldStore.Put(ctx, &edit); ref != nil || !errors.Is(err, sidecar.ErrProgramVersionConflict) {
+	if ref, err := testProgramPut(ctx, coldStore, &edit); ref != nil || !errors.Is(err, sidecar.ErrProgramVersionConflict) {
 		t.Fatalf("a confirmed edit used the revert's unresolved ancestry: %+v, %v", ref, err)
 	}
 	surviving := requireCurrent(coldRecord, renamedRef, originalRef, first.sidecarId, renamed.Name, originalDigest)
@@ -166,7 +166,7 @@ func TestProgramStandingManifestCanReappearAfterErasedExecutionChange(t *testing
 		t.Fatal("the surviving signed definition differs from the one read before the execution edit")
 	}
 	edit.Replaces = &renamedRef.EntryId
-	if ref, err := coldStore.Put(ctx, &edit); err != nil || ref == nil || ref.Spooled ||
+	if ref, err := testProgramPut(ctx, coldStore, &edit); err != nil || ref == nil || ref.Spooled ||
 		ref.LogId != world.vaultId || ref.EntryId == (sidecar.Id{}) || ref.EntryId == renamedRef.EntryId {
 		t.Fatalf("the same writer could not edit the surviving proved version: %+v, %v", ref, err)
 	}

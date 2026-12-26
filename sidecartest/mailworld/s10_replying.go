@@ -578,9 +578,9 @@ func (self *s10FakeDkim) keyRdata(publicKey []byte) string {
 	return strings.Join(parts, " ")
 }
 
-// The zone's rows as they stand: every row at or under the apex.
-func (self *s10FakeDkim) zoneRows(ctx context.Context) ([]dnsservice.DnsRecordSet, error) {
-	snapshot, err := self.harness.Store().Snapshot(ctx, self.root)
+// The zone's rows as they stand in harness's store: every row of root at or under apex.
+func s10ZoneRows(ctx context.Context, harness *sidecartest.DnsHarness, root string, apex string) ([]dnsservice.DnsRecordSet, error) {
+	snapshot, err := harness.Store().Snapshot(ctx, root)
 	if err != nil {
 		return nil, err
 	}
@@ -594,26 +594,31 @@ func (self *s10FakeDkim) zoneRows(ctx context.Context) ([]dnsservice.DnsRecordSe
 		if err != nil {
 			return nil, err
 		}
-		if dns.IsSubDomain(self.apex, dns.CanonicalName(row.Owner)) {
+		if dns.IsSubDomain(apex, dns.CanonicalName(row.Owner)) {
 			rows = append(rows, row.Clone())
 		}
 	}
 }
 
-// One journal write of upserts and deletes with the copies they plan, served by every edge before it returns.
-func (self *s10FakeDkim) writeWithLock(ctx context.Context, upserts []dnsservice.DnsRecordSet, deletes []dnsservice.DnsRecordKey) error {
-	rows, err := self.zoneRows(ctx)
+// One journal write of upserts and deletes with the copies they plan, as server's writers plan them, served by every
+// edge before it returns.
+func s10WriteZone(ctx context.Context, harness *sidecartest.DnsHarness, networkId sidecar.Id, root string, apex string, upserts []dnsservice.DnsRecordSet, deletes []dnsservice.DnsRecordKey) error {
+	rows, err := s10ZoneRows(ctx, harness, root, apex)
 	if err != nil {
 		return err
 	}
-	copyUpserts, copyDeletes := dnsservice.PlanCopyRows(self.apex, dnsservice.DnsRowsAfter(rows, upserts, deletes))
-	_, err = self.harness.WriteServed(ctx, &dnsservice.DnsZoneWrite{
-		Root:      self.root,
-		NetworkId: self.networkId,
+	copyUpserts, copyDeletes := dnsservice.PlanCopyRows(apex, dnsservice.DnsRowsAfter(rows, upserts, deletes))
+	_, err = harness.WriteServed(ctx, &dnsservice.DnsZoneWrite{
+		Root:      root,
+		NetworkId: networkId,
 		Upserts:   append(slices.Clone(upserts), copyUpserts...),
 		Deletes:   append(slices.Clone(deletes), copyDeletes...),
 	})
 	return err
+}
+
+func (self *s10FakeDkim) writeWithLock(ctx context.Context, upserts []dnsservice.DnsRecordSet, deletes []dnsservice.DnsRecordKey) error {
+	return s10WriteZone(ctx, self.harness, self.networkId, self.root, self.apex, upserts, deletes)
 }
 
 func (self *s10FakeDkim) SmtpDkimKeys(ctx context.Context, args *sidecar.SmtpDkimKeysArgs) (*sidecar.SmtpDkimKeysResult, error) {

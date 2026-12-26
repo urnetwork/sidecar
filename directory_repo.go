@@ -523,7 +523,8 @@ func (self *DirectoryClient) appendRepoItem(item *protocol.Announcement, confirm
 // or record repo predating the directory and holding no item is announced (see the file's predating row), and an item
 // whose standing version's signer was revoked, reaped or its member removed, or whose newest version a compromise
 // voided, is written again at a higher version. Each repo is written at most once until the copy reads that write
-// back. Answers what it wrote; a read_only client, or one with no writer, writes nothing.
+// back. Answers what it wrote; a read_only client, or one with no writer, writes nothing, and one that holds what nobody
+// asked for (HoldUnasked) leaves a predating repo unannounced.
 func (self *DirectoryClient) MaintainRepos(ctx context.Context) ([]*DirectoryRepoWrite, error) {
 	writes := []*DirectoryRepoWrite{}
 	if self.readOnly || self.writer == nil {
@@ -572,7 +573,7 @@ func (self *DirectoryClient) MaintainRepos(ctx context.Context) ([]*DirectoryRep
 		} else if held := judge.repoHeld(versions); held != nil && auth.SignatureVoided(held.writerId, held.pushPin.GetVersion()) {
 			// the newest rightful version a compromise voided: its attested fields alone
 			args = directoryRepoArgsOf(held.item, false)
-		} else if aclRepoKindGeneral(repo.Kind) && repo.CreatedAt < directory.CreatedAt && !judge.anyPending(versions) {
+		} else if !self.holdUnasked && aclRepoKindGeneral(repo.Kind) && repo.CreatedAt < directory.CreatedAt && !judge.anyPending(versions) {
 			// a repo predating the directory, with no item: the first of its admins' devices to sync announces it
 			// (owner decision 181's every repo by default). None was marked private, since a create marked private
 			// is filed only while the directory stands (QD-748); a version this state cannot judge yet, which may be
@@ -639,6 +640,13 @@ func directoryRepoArgsOf(item *protocol.Announcement, withProse bool) *Directory
 	return args
 }
 
+// Whether the directory reads of a new repo without AnnounceUnasked: a private one's marker always, which keeps that
+// choice, and one that its person made by a name and not as private. A mail inbox and a repo that a device made on its
+// own are neither.
+func createdRepoShown(created *EvsRepoCreated) bool {
+	return created != nil && (created.Private || (created.Confirmed && created.DisplayName != "" && !created.GroupInbox))
+}
+
 // EvsClientArgs.RepoCreated for this Sidecar: its team network's directory announces the new repo, or writes its
 // private marker. With no directory shown, or a directory client not bound yet, a repo the directory would announce is
 // left to §16.11's predating rule and nothing is written; but a general or record repo marked private answers
@@ -646,6 +654,9 @@ func directoryRepoArgsOf(item *protocol.Announcement, withProse bool) *Directory
 // RepoCreate be filed only once the directory stood, so the view has not caught up yet, and a create resumed by its id
 // writes the marker once it has (QD-748).
 func (self *Sidecar) announceCreatedRepo(ctx context.Context, created *EvsRepoCreated) error {
+	if !self.settings.Directory.AnnounceUnasked && !createdRepoShown(created) {
+		return nil
+	}
 	err := ErrDirectoryNone
 	if directory := self.Directory(); directory != nil {
 		_, err = directory.AnnounceNewRepo(ctx, created)

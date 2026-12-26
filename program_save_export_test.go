@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind && !ios_extension && !sidecar_http
+//go:build !ios_extension && !sidecar_http
 
 package sidecar
 
@@ -17,9 +17,51 @@ type ProgramSaverForTest struct{ saver *testHarnessSaver }
 // a store asks its device for the answer alone.
 func NewProgramSaverForTest(t *testing.T, store *ProgramStore) *ProgramSaverForTest {
 	t.Helper()
-	world, _, saver := newTestHarnessSaver(t, `{"version":1}`)
+	world := newTestMemberConfigCore(t, `{"version":1}`, RealClock{})
 	store.saver = world.core
-	return &ProgramSaverForTest{saver: saver}
+	return &ProgramSaverForTest{saver: world.saver(t)}
+}
+
+// NewProgramSaverForTest for the versions that standing saves, a template's.
+func NewStandingSaverForTest(t *testing.T, standing *ProgramStanding) *ProgramSaverForTest {
+	t.Helper()
+	world := newTestMemberConfigCore(t, `{"version":1}`, RealClock{})
+	standing.saver = world.core
+	return &ProgramSaverForTest{saver: world.saver(t)}
+}
+
+// Leaves standing nobody to ask.
+func StandingWithoutSaverForTest(standing *ProgramStanding) { standing.saver = nil }
+
+// Has a person confirm with their key what store saves where the build saves in a browser, which writes nothing else.
+// An app and ur have the person confirm a version before it reaches the store.
+func ConfirmProgramSavesForTest(t *testing.T, store *ProgramStore) {
+	t.Helper()
+	if harnessSavesInBrowser {
+		NewProgramSaverForTest(t, store)
+	}
+}
+
+// ConfirmProgramSavesForTest for the versions that standing saves.
+func ConfirmStandingSavesForTest(t *testing.T, standing *ProgramStanding) {
+	t.Helper()
+	if harnessSavesInBrowser {
+		NewStandingSaverForTest(t, standing)
+	}
+}
+
+// args with the save declared that the version's own way to the store declares: a run's prompt, or a program that the
+// person saves.
+func (self *ProgramPutArgs) DeclaredForTest() *ProgramPutArgs {
+	if self == nil {
+		return nil
+	}
+	declared := *self
+	declared.save = HarnessSaveProgram
+	if declared.Source == RecordSourceObserved {
+		declared.save = harnessSaveRunPrompt
+	}
+	return &declared
 }
 
 func (self *ProgramSaverForTest) Asked() []HarnessSave {

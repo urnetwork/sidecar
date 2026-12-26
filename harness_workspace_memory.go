@@ -52,6 +52,10 @@ type harnessMemoryWorkspace struct {
 	heldByteCount int64
 	// the mutation queue: one write at a time per path
 	pathLocks map[string]*sync.Mutex
+	// how often the files changed or were saved, and what the last count of the unsaved said (harness_workspace_memory_unsaved.go)
+	changeCount uint64
+	saved       map[string]*harnessMemoryEntry
+	unsaved     harnessMemoryUnsaved
 }
 
 // A fresh, empty workspace using the Harness clock and memory cap.
@@ -256,6 +260,7 @@ func (self *harnessMemoryWorkspace) writeWithMutation(held string, data []byte) 
 	}
 	self.entries[held] = file
 	self.heldByteCount += added - freed
+	self.changeCount++
 	self.names.put(held, file.data, self.clock.Now())
 	return nil
 }
@@ -468,6 +473,7 @@ func (self *harnessMemoryWorkspace) undoCreatedFile(held string) error {
 	if entry := self.entries[held]; entry != nil && !entry.directory {
 		self.heldByteCount -= harnessMemoryEntryByteCount(held, entry)
 		delete(self.entries, held)
+		self.changeCount++
 	}
 	return nil
 }

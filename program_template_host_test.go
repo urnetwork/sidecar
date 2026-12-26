@@ -35,6 +35,11 @@ func (self *testTemplateProvision) TemplateInstalled(ctx context.Context, owner 
 	return &ProgramTemplateResult{Program: program, Schedule: schedule, Branch: "ur/guardrails/install"}, ctx.Err()
 }
 
+// A price for drafts, as the device's own enclaves name one.
+func (self *testTemplateProvision) TemplateQuote(ctx context.Context, owner ProgramTemplateOwner, revision Id, task string, model string) (ProgramTemplateDraftQuote, error) {
+	return ProgramTemplateDraftQuote{Model: model, Label: "none", DisclosureId: "inference:example", DisclosureVersion: 1, ExtraNanoUsd: 7}, ctx.Err()
+}
+
 func (self *testTemplateProvision) OpenTemplateInstall(context.Context, ProgramTemplateCheckout) (ProgramTemplateInstaller, error) {
 	panic("installation started during an unapproved read")
 }
@@ -104,6 +109,21 @@ func TestProgramTemplateEnrolledHost(t *testing.T) {
 				if repo.OpenChecks != nil {
 					if _, err := repo.OpenChecks(ctx, ProgramTemplateRunScope{}); err == nil {
 						t.Fatal(label, "unattributed job")
+					}
+				}
+				// no draft runs, so none has a price, whether or not there is a computer to run the checks on
+				source.offer.RunnerId = Id{}
+				bare, err := open()
+				if err != nil {
+					t.Fatal(label, err)
+				}
+				source.offer.RunnerId = runner.sidecarId
+				for _, repo := range []*ProgramTemplateRepository{repo, bare} {
+					if _, err := repo.DraftQuote("a-model"); !errors.Is(err, ErrProgramTemplateDraftsNotYet) {
+						t.Fatal(label, "a model that drafts", err)
+					}
+					if _, err := repo.TeachOffer("a-library"); !errors.Is(err, ErrProgramTemplateDraftsNotYet) {
+						t.Fatal(label, "a library to teach", err)
 					}
 				}
 				repo.Files["a.go"] = "untrusted"

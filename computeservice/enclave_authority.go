@@ -195,11 +195,18 @@ func (self *enclavePolicyAuthority) authorizeDeployment(ctx context.Context, cal
 	}
 	digest, pinned := placement.ImageSha256s[bootstrap.GetImageVersion()]
 	if !pinned || digest != hex.EncodeToString(bootstrap.GetPayloadRootSha256()) ||
-		!strings.HasSuffix(deployment.RoomImages[bootstrap.GetImageVersion()], "@sha256:"+digest) ||
-		deployment.DedicatedHotel != placement.DedicatedHotel || deployment.ChipId != placement.ChipId {
+		!enclaveDeploymentPinned(deployment, placement, bootstrap.GetImageVersion()) {
 		return errEnclaveAuthority
 	}
 	return ctx.Err()
+}
+
+// Whether the deployment makes rooms from exactly the image placement pins as imageVersion, on placement's host and
+// chip.
+func enclaveDeploymentPinned(deployment *CathedralEnclaveProviderSettings, placement *CathedralPlacement, imageVersion string) bool {
+	digest, pinned := placement.ImageSha256s[imageVersion]
+	return pinned && strings.HasSuffix(deployment.RoomImages[imageVersion], "@sha256:"+digest) &&
+		deployment.DedicatedHotel == placement.DedicatedHotel && deployment.ChipId == placement.ChipId
 }
 
 // Cathedral's offer of the shape a launch names: its own current machine, the retail price of the provider's newest
@@ -209,11 +216,70 @@ func (self *enclavePolicyAuthority) EnclaveOffer(ctx context.Context, caller *Co
 	if launch == nil || caller == nil || caller.Community {
 		return nil, errEnclaveAuthority
 	}
+	priced, err := self.priced(ctx, launch.GetShape())
+	if err != nil {
+		return nil, err
+	}
+	accountCpuMaxCount, err := self.records.AccountCpuMaxCount(ctx, caller.NetworkId)
+	if err != nil {
+		return nil, err
+	}
+	placement := priced.placement
+	offer := &EnclaveBrokerOffer{
+		Shape: priced.shape, PricePerHourNanoUsd: priced.hourNanoUsd, Tier: enclaveTierPro, AccountCpuMaxCount: accountCpuMaxCount,
+		Kept: launch.GetStartAuthority() == sidecar.EnclaveStartKeeper,
+		Terms: &EnclaveTerms{
+			MemberId: caller.MemberId, CatalogVersion: priced.catalogVersion, PriceRead: priced.priceRead,
+			CostPerHourNanoUsd: priced.costHourNanoUsd, ChipId: placement.ChipId,
+		},
+	}
+	if caller.Snapshot != nil && caller.Snapshot.Config.TeamNetwork() {
+		offer.Tier = enclaveTierTeam
+	}
+	if launch.GetStartAuthority() == sidecar.EnclaveStartApproved {
+		offer.Egress, err = enclaveActionEgress(launch.GetAction())
+		return offer, err
+	}
+	previous := check.Current
+	if previous == nil {
+		return nil, errEnclaveAuthority
+	}
+	offer.Egress = previous.Egress
+	if offer.Kept {
+		terms, err := self.records.Terms(ctx, previous.Ref)
+		if err != nil {
+			return nil, err
+		}
+		// "only on a machine whose chip identity an earlier incarnation of this enclave already used" (§11.7)
+		offer.KeeperMachineAllowed = terms != nil && terms.ChipId == placement.ChipId
+		if previous.State == enclaveStopped {
+			offer.SuspensionRecovered, err = self.records.BalanceRestart(ctx, previous.Ref)
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+	return offer, nil
+}
+
+// A shape Cathedral sells now, where the policy places it, at the retail price of the provider's newest stored read.
+type enclavePricedShape struct {
+	placement       *CathedralPlacement
+	shape           *ComputeProviderShape
+	hourNanoUsd     int64
+	costHourNanoUsd int64
+	priceRead       int64
+	catalogVersion  int64
+}
+
+// The policy's placement and shapeId's price now, for any network: an error where the policy pins none, Cathedral is
+// off, ungated or offers no such shape, no price of it was read or no catalog version is published.
+func (self *enclavePolicyAuthority) priced(ctx context.Context, shapeId string) (*enclavePricedShape, error) {
 	placement, err := self.placement()
 	if err != nil {
 		return nil, err
 	}
-	shape, err := self.shape(ctx, launch.GetShape())
+	shape, err := self.shape(ctx, shapeId)
 	if err != nil {
 		return nil, err
 	}
@@ -245,45 +311,10 @@ func (self *enclavePolicyAuthority) EnclaveOffer(ctx context.Context, caller *Co
 	if version <= 0 {
 		return nil, fmt.Errorf("%w: no catalog version is published", errEnclaveAuthority)
 	}
-	accountCpuMaxCount, err := self.records.AccountCpuMaxCount(ctx, caller.NetworkId)
-	if err != nil {
-		return nil, err
-	}
-	offer := &EnclaveBrokerOffer{
-		Shape: shape, PricePerHourNanoUsd: rows[0].HourNanoUsd, Tier: enclaveTierPro, AccountCpuMaxCount: accountCpuMaxCount,
-		Kept: launch.GetStartAuthority() == sidecar.EnclaveStartKeeper,
-		Terms: &EnclaveTerms{
-			MemberId: caller.MemberId, CatalogVersion: version, PriceRead: newest.ReadTime.UnixMilli(),
-			CostPerHourNanoUsd: cost, ChipId: placement.ChipId,
-		},
-	}
-	if caller.Snapshot != nil && caller.Snapshot.Config.TeamNetwork() {
-		offer.Tier = enclaveTierTeam
-	}
-	if launch.GetStartAuthority() == sidecar.EnclaveStartApproved {
-		offer.Egress, err = enclaveActionEgress(launch.GetAction())
-		return offer, err
-	}
-	previous := check.Current
-	if previous == nil {
-		return nil, errEnclaveAuthority
-	}
-	offer.Egress = previous.Egress
-	if offer.Kept {
-		terms, err := self.records.Terms(ctx, previous.Ref)
-		if err != nil {
-			return nil, err
-		}
-		// "only on a machine whose chip identity an earlier incarnation of this enclave already used" (§11.7)
-		offer.KeeperMachineAllowed = terms != nil && terms.ChipId == placement.ChipId
-		if previous.State == enclaveStopped {
-			offer.SuspensionRecovered, err = self.records.BalanceRestart(ctx, previous.Ref)
-			if err != nil {
-				return nil, err
-			}
-		}
-	}
-	return offer, nil
+	return &enclavePricedShape{
+		placement: placement, shape: shape, hourNanoUsd: rows[0].HourNanoUsd, costHourNanoUsd: cost,
+		priceRead: newest.ReadTime.UnixMilli(), catalogVersion: version,
+	}, nil
 }
 
 // Cathedral's machine for shapeId now, while the provider is enabled and gated here. A copy.

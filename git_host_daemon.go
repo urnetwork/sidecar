@@ -64,6 +64,8 @@ type DaemonGitHostsRepositoryParams struct {
 	Address string `json:"address,omitempty"`
 	// The key that opens it; left out for the one its host's other repositories use, else the only one.
 	KeyId *Id `json:"key_id,omitempty"`
+	// Whether the person's agents on their cloud computers may use it too; left out for as it stands.
+	CloudComputers *bool `json:"cloud_computers,omitempty"`
 	// Its name (GitHostRepositoryView), to take it off the list.
 	Repository string `json:"repository,omitempty"`
 }
