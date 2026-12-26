@@ -1383,8 +1383,11 @@ func (self *Sidecar) newEnrolledCloudWizard(host *CloudWizardHostArgs) (*CloudWi
 }
 
 // The wizard's enclave provider on this Sidecar (cloud_enclave.go): its own enclave verifier, an admitter over its
-// newest verified state that mints no auth key (a cloud enclave enrolls with its invite), and the policy the verifier
-// reads. Nil where this Sidecar has no verifier, so its wizard verifies no enclave's evidence and admits none.
+// newest verified state that mints no auth key (a cloud enclave enrolls with its invite), the policy the verifier
+// reads, and the image's release, Google's endorsements and the vendors' collateral through this Sidecar's own egress,
+// never the broker's cache (QD-1536), under the release keys built in. What that check still lacks for the machines each
+// cloud offers closes the enclaves there (canMake). Nil where this Sidecar has no verifier, so its
+// wizard verifies no enclave's evidence and admits none.
 func (self *Sidecar) newCloudEnclaveProvider(settings *CloudSettings) (*CloudEnclaveProvider, error) {
 	verifier, err := self.EnclaveVerifier()
 	if errors.Is(err, ErrComputeComponentUnavailable) {
@@ -1408,7 +1411,32 @@ func (self *Sidecar) newCloudEnclaveProvider(settings *CloudSettings) (*CloudEnc
 	if settings != nil {
 		enclaveSettings = settings.Enclave
 	}
-	return NewCloudEnclaveProvider(&CloudEnclaveProviderArgs{
-		Sidecar: self, Verifier: verifier, Admitter: admitter, Policy: policy, Settings: enclaveSettings, Clock: self.clock,
+	egress := &sidecarServiceEgressDialer{sidecar: self}
+	release, err := NewCloudEnclaveReleaseSource(&CloudEnclaveReleaseSourceArgs{Egress: egress, Settings: self.settings.Attest})
+	if err != nil {
+		return nil, err
+	}
+	collateral, err := NewCloudAttestCollateralClient(&AttestCollateralClientArgs{
+		Settings: self.settings.Attest, Egress: egress, Clock: self.clock, Log: self.log,
 	})
+	if err != nil {
+		return nil, err
+	}
+	offers := settings
+	if offers == nil {
+		offers = DefaultCloudSettings()
+	}
+	var provider *CloudEnclaveProvider
+	provider, err = NewCloudEnclaveProvider(&CloudEnclaveProviderArgs{
+		Sidecar: self, Verifier: verifier, Admitter: admitter, Policy: policy, Release: release, Collateral: collateral,
+		Settings: enclaveSettings, Clock: self.clock,
+		ReleaseMissing: func(cloud string) string {
+			offer := offers.Clouds[cloud]
+			if offer == nil {
+				return "nothing is offered there"
+			}
+			return provider.releaseMissing(cloud, offer.ShapeMachineTypes)
+		},
+	})
+	return provider, err
 }

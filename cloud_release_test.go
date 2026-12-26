@@ -184,6 +184,7 @@ func testCloudReleaseManifestText(measurement string) string {
 // A release signed by both test keys: the sums listing the manifest, ur's Linux archive and one more artifact, in
 // ursums' order.
 type testCloudRelease struct {
+	version    string
 	ed25519Key ed25519.PrivateKey
 	mldsaKey   *mldsa.PrivateKey
 	files      *CloudReleaseFiles
@@ -223,6 +224,12 @@ func testCloudReleaseSig(key ed25519.PrivateKey, message []byte) []byte {
 // A release whose manifest is manifest, the sums signed by both keys.
 func newTestCloudRelease(t testing.TB, manifest string) *testCloudRelease {
 	t.Helper()
+	return newTestCloudReleaseOf(t, testCloudReleaseVersion, manifest)
+}
+
+// newTestCloudRelease's release as version's.
+func newTestCloudReleaseOf(t testing.TB, version string, manifest string) *testCloudRelease {
+	t.Helper()
 	ed25519Public, ed25519Key, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -232,6 +239,7 @@ func newTestCloudRelease(t testing.TB, manifest string) *testCloudRelease {
 		t.Fatal(err)
 	}
 	release := &testCloudRelease{
+		version:    version,
 		ed25519Key: ed25519Key,
 		mldsaKey:   mldsaKey,
 		keys:       &releasesig.Keys{Ed25519: []ed25519.PublicKey{ed25519Public}, MlDsa87: []*mldsa.PublicKey{mldsaKey.PublicKey()}},
@@ -244,7 +252,7 @@ func newTestCloudRelease(t testing.TB, manifest string) *testCloudRelease {
 func (self *testCloudRelease) sign(t testing.TB, manifest []byte) {
 	t.Helper()
 	sums := fmt.Appendf(nil, "%x  ur-%s-linux-amd64.tar.gz\n%x  ur-cloud-images.json\n%x  ur_%s_amd64.deb\n",
-		sha256.Sum256([]byte("archive")), testCloudReleaseVersion, sha256.Sum256(manifest), sha256.Sum256([]byte("deb")), testCloudReleaseVersion)
+		sha256.Sum256([]byte("archive")), self.version, sha256.Sum256(manifest), sha256.Sum256([]byte("deb")), self.version)
 	self.files = self.signed(t, sums, manifest)
 }
 

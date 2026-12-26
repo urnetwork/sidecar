@@ -157,7 +157,7 @@ func (self *cloudCreateRun) approveEnclave(ctx context.Context, read *CloudStack
 		return read, "", cloudRefusal(CloudCodeEvidence, "this device cannot verify a cloud enclave")
 	}
 	record := cloneCloudStackRecord(read.Record)
-	if err := self.makeEnclaveBootstrap(record); err != nil {
+	if err := self.makeEnclaveBootstrap(ctx, record); err != nil {
 		return read, "", err
 	}
 	stored, err := self.reviewEnclave(ctx, record)

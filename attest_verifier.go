@@ -46,6 +46,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/urnetwork/connect/releasesig"
+
 	"github.com/urnetwork/sidecar/protocol"
 )
 
@@ -70,6 +72,9 @@ const (
 	// The GPUs: one missing, a count other than the profile's, a token that does not verify, a claim that fails,
 	// a revoked serial, or no GPU verifier on this build.
 	AttestCheckGpu = "gpu"
+	// An enclave in the person's own cloud: no release beside its evidence, a release whose files are missing or do not
+	// verify under both release keys, or one that does not hold what the evidence measured (cloud_release.go).
+	AttestCheckRelease = "release"
 )
 
 // One check that refused.
@@ -154,6 +159,34 @@ type AttestEvidence struct {
 	Chutes *AttestChutesEvidence
 	// The GPUs' evidence, where the provider gave it outside a wrapper; Chutes' comes from its signed body.
 	Gpus *AttestGpuEvidence
+	// ur-enclave-v1 of a VM in the person's own cloud (gcp, aws), which is refused without it: what its evidence is held
+	// to beside the policy. Unused for any other provider.
+	Cloud *AttestCloudEnclave
+}
+
+// What a cloud enclave's evidence is held to beside the policy (cloud_release.go's VerifyCloudEnclaveEvidence): the
+// release its image is from, and on Google Cloud the endorsement of its firmware. The person's own cloud provider fills
+// it (cloud_enclave.go).
+type AttestCloudEnclave struct {
+	// The VM's machine type and vCPU count, as the stack was made.
+	MachineType string
+	Vcpus       uint32
+	// The release's version, which is B's image version, its signed files, and the keys they are checked under.
+	ReleaseVersion string
+	Release        *CloudReleaseFiles
+	ReleaseKeys    *releasesig.Keys
+	// Google's launch endorsement of the firmware whose launch measurement the evidence names on cpu. The measurement
+	// only picks the document: its signature and the policy's pin decide. Google Cloud alone.
+	Endorsement func(ctx context.Context, cpu string, measurement []byte) ([]byte, error)
+	// Certificates the device holds for Google's roots, DER, beside those the documents carry; the policy pins which
+	// one counts.
+	GoogleRoots [][]byte
+	// The incarnation's canonical answer, and on Google's SEV-SNP the Shielded VM quote beside it.
+	Answer *protocol.EnclaveEvidenceAnswer
+	Vtpm   *AttestGceVtpmEvidence
+	// NewCloudAttestCollateralClient's client: the front door's own may ask the broker's cache, which would tell the
+	// broker that the enclave exists (QD-1536).
+	Collateral cloudAttestCollateralGetter
 }
 
 // What the device expects of one piece of evidence: the inputs the scheme binds, every one the device's own.
@@ -441,19 +474,53 @@ func (self *AttestVerifier) Verify(ctx context.Context, evidence *AttestEvidence
 	// the CPU's evidence, which every other part's pass rests on
 	pass := &AttestPass{Scheme: scheme, KeySha256: binding.keySha256, VerifiedAt: now, OneUse: binding.oneUse}
 	var profile *ComputePolicyProfile
-	tcb := ""
-	switch evidence.Cpu {
-	case ComputePolicyCpuTdx:
+	tcb, label := "", provider.Label
+	tdxBinding := func(claims *AttestTdxClaims) error {
+		if claims.ReportData != binding.reportData {
+			return fmt.Errorf("REPORTDATA is not %s's for this device's inputs", scheme)
+		}
+		return binding.launch.checkTdx(claims)
+	}
+	snpBinding := func(claims *AttestSnpClaims) error {
+		if claims.ReportData != binding.reportData {
+			return fmt.Errorf("REPORT_DATA is not %s's for this device's inputs", scheme)
+		}
+		return binding.launch.checkSnp(claims)
+	}
+	// an enclave in the person's own cloud: the release and Google's endorsement are part of the same check, so its
+	// evidence never passes by the policy alone
+	ownCloud := scheme == AttestSchemeEnclave && EnclaveCloudKnown(provider.Id)
+	switch {
+	case ownCloud && evidence.Cloud == nil && evidence.Cpu == ComputePolicyCpuSnp && provider.Id == EnclaveProviderGcp:
+		// A plain answer cannot carry the Shielded VM quote and release checked by VerifyCloudEnclaveEvidence.
+		// A format refusal still lets the caller try the image's TDX form (QD-2043).
+		refusal.add(AttestTeeCheckFormat, errors.New("Google SEV-SNP needs the Shielded VM quote alongside the report"))
+		return nil, refusal
+	case ownCloud:
+		verified, err := self.verifyCloudEnclave(ctx, evidence, expected, policy, binding, tdxBinding, snpBinding, now)
+		if err != nil {
+			if errors.Is(err, ErrCloudReleaseRefused) {
+				refusal.add(AttestCheckRelease, err)
+			} else {
+				refusal.addTee(err)
+			}
+			return nil, refusal
+		}
+		profile, label = verified.Profile, verified.Label
+		if claims := verified.Tdx; claims != nil {
+			pass.Tdx, pass.ChipKind, pass.ChipId = claims, ComputePolicyChipIntelPpid, claims.Ppid
+			tcb, evidenceSha256 = claims.TcbStatus, claims.EvidenceSha256
+		} else {
+			claims := verified.Snp
+			pass.Snp, pass.ChipKind, pass.ChipId = claims, ComputePolicyChipAmdChipId, fmt.Sprintf("%x", claims.ChipId[:])
+			tcb, evidenceSha256 = fmt.Sprintf("0x%02X", claims.Tcb.SnpSpl), claims.EvidenceSha256
+		}
+	case evidence.Cpu == ComputePolicyCpuTdx:
 		claims, err := attestVerifyTdx(ctx, &attestTdxArgs{
-			Quote:    evidence.Quote,
-			Policy:   policy,
-			Provider: provider,
-			Binding: func(claims *AttestTdxClaims) error {
-				if claims.ReportData != binding.reportData {
-					return fmt.Errorf("REPORTDATA is not %s's for this device's inputs", scheme)
-				}
-				return binding.launch.checkTdx(claims)
-			},
+			Quote:           evidence.Quote,
+			Policy:          policy,
+			Provider:        provider,
+			Binding:         tdxBinding,
 			Rtmr3TailEvents: binding.rtmr3Tail,
 			Collateral:      self.collateral,
 			Now:             now,
@@ -468,28 +535,17 @@ func (self *AttestVerifier) Verify(ctx context.Context, evidence *AttestEvidence
 		if evidenceSha256 == [sha256.Size]byte{} {
 			evidenceSha256 = claims.EvidenceSha256
 		}
-	case ComputePolicyCpuSnp:
-		if provider.Id == EnclaveProviderGcp && scheme == AttestSchemeEnclave {
-			// A plain answer cannot carry the Shielded VM quote and release checked by VerifyCloudEnclaveEvidence.
-			// A format refusal still lets the caller try the image's TDX form (QD-2043).
-			refusal.add(AttestTeeCheckFormat, errors.New("Google SEV-SNP needs the Shielded VM quote alongside the report"))
-			return nil, refusal
-		}
+	case evidence.Cpu == ComputePolicyCpuSnp:
 		claims, err := attestVerifySnp(ctx, &attestSnpArgs{
 			Enclave:          binding.oneUse,
 			Report:           evidence.Quote,
 			CertificateTable: evidence.CertificateTable,
 			Policy:           policy,
 			Provider:         provider,
-			Binding: func(claims *AttestSnpClaims) error {
-				if claims.ReportData != binding.reportData {
-					return fmt.Errorf("REPORT_DATA is not %s's for this device's inputs", scheme)
-				}
-				return binding.launch.checkSnp(claims)
-			},
-			Collateral: self.collateral,
-			Now:        now,
-			Settings:   self.settings,
+			Binding:          snpBinding,
+			Collateral:       self.collateral,
+			Now:              now,
+			Settings:         self.settings,
 		})
 		if err != nil {
 			refusal.addTee(err)
@@ -542,7 +598,7 @@ func (self *AttestVerifier) Verify(ctx context.Context, evidence *AttestEvidence
 	pass.Result = &protocol.AttestationResult{
 		Holder:          inferTeeAnonymous,
 		Provider:        provider.Id,
-		Label:           string(provider.Label),
+		Label:           string(label),
 		Scheme:          string(scheme),
 		Cpu:             evidence.Cpu,
 		ProfileId:       profile.Id,
@@ -579,6 +635,65 @@ func (self *AttestVerifier) Verify(ctx context.Context, evidence *AttestEvidence
 	}
 	self.passes.keep(pass, true)
 	return pass, nil
+}
+
+// A cloud enclave's evidence through VerifyCloudEnclaveEvidence: the release, the vendor's checks and, on Google Cloud,
+// the endorsement this device reads for the measurement the evidence names. Every refusal is ErrCloudReleaseRefused's or
+// a CPU verifier's; evidence that is no quote or report of evidence.Cpu refuses by its format, before anything is read
+// for it, so the caller may try another CPU type.
+func (self *AttestVerifier) verifyCloudEnclave(ctx context.Context, evidence *AttestEvidence, expected *AttestExpected, policy *ComputePolicy, binding *attestBinding, tdxBinding func(claims *AttestTdxClaims) error, snpBinding func(claims *AttestSnpClaims) error, now time.Time) (*CloudEnclaveEvidenceVerified, error) {
+	cloud := evidence.Cloud
+	if cloud == nil {
+		return nil, cloudReleaseRefusal(errCloudReleaseSignature, "no release beside the evidence of an enclave in the person's own cloud")
+	}
+	args := &CloudEnclaveEvidenceArgs{
+		Cloud:          evidence.Provider,
+		MachineType:    cloud.MachineType,
+		Vcpus:          cloud.Vcpus,
+		Cpu:            evidence.Cpu,
+		Answer:         cloud.Answer,
+		Vtpm:           cloud.Vtpm,
+		GoogleRoots:    cloud.GoogleRoots,
+		ReleaseVersion: cloud.ReleaseVersion,
+		Release:        cloud.Release,
+		ReleaseKeys:    cloud.ReleaseKeys,
+		Policy:         policy,
+		TdxBinding:     tdxBinding,
+		SnpBinding:     snpBinding,
+		Nonce:          expected.Nonce,
+		Collateral:     cloud.Collateral,
+		Now:            now,
+		Settings:       self.settings,
+	}
+	var measurement []byte
+	var err error
+	switch evidence.Cpu {
+	case ComputePolicyCpuTdx:
+		if measurement, err = attestTdxLaunchMeasurement(evidence.Quote, self.settings); err != nil {
+			return nil, err
+		}
+		args.Quote = evidence.Quote
+		if 0 < len(binding.rtmr3Tail) {
+			args.BootstrapSha256 = expected.BootstrapSha256
+		}
+	case ComputePolicyCpuSnp:
+		if measurement, err = attestSnpLaunchMeasurement(evidence.Quote); err != nil {
+			return nil, err
+		}
+		if 0 < len(binding.rtmr3Tail) {
+			return nil, attestTeeRefusal(evidence.Cpu, AttestTeeCheckReplay, "SEV-SNP evidence shows no RTMR3 to replay SHA-256(B) in")
+		}
+		args.Report, args.CertificateTable, args.BootstrapSha256 = evidence.Quote, evidence.CertificateTable, expected.BootstrapSha256
+	}
+	if evidence.Provider == EnclaveProviderGcp {
+		if cloud.Endorsement == nil {
+			return nil, attestTeeRefusal(evidence.Cpu, AttestTeeCheckCollateral, "nothing reads google's launch endorsement")
+		}
+		if args.Endorsement, err = cloud.Endorsement(ctx, evidence.Cpu, measurement); err != nil {
+			return nil, attestTeeRefusal(evidence.Cpu, AttestTeeCheckCollateral, "google's launch endorsement was not read: %w", err)
+		}
+	}
+	return VerifyCloudEnclaveEvidence(ctx, args)
 }
 
 // The nonce the evidence must answer: the device's own, or a verified beacon round's for chutes-e2e-v1 alone (whose

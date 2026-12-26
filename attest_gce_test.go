@@ -728,8 +728,15 @@ func TestEnclaveVerifyGcpSnpNeedsShieldedVmQuote(t *testing.T) {
 	tdx.provider.Id = EnclaveProviderGcp
 	tdx.provider.Cpus = []string{ComputePolicyCpuSnp, ComputePolicyCpuTdx}
 	tdx.provider.Profiles = []*ComputePolicyProfile{world.profile, tdx.profile}
+	release := newTestCloudEnclaveRelease(t, tdx)
 	quote := tdx.evidence(tdx.nonce, bootstrap, tdx.keys, nil)
-	verified, err = tdx.verifier.Verify(context.Background(), tdx.args(quote))
+	args := tdx.args(quote)
+	verified, err = tdx.verifier.Verify(context.Background(), args)
+	if verified != nil || !slices.Equal(AttestChecksOf(err), []string{AttestCheckRelease}) || tdx.attest.Passes().Len() != 0 {
+		t.Fatalf("Google TDX with no release beside it: admitted %t, err %v", verified != nil, err)
+	}
+	args.Cloud = release.beside()
+	verified, err = tdx.verifier.Verify(context.Background(), args)
 	if err != nil || verified == nil || verified.Result.GetCpu() != ComputePolicyCpuTdx {
 		t.Fatalf("Google TDX with SNP listed first: %v", err)
 	}

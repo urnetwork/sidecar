@@ -99,8 +99,8 @@ func (self *testCloudEnclaveVm) counts() (int, int) {
 }
 
 // One cloud incarnation of role: B naming gcp and no broker, made by the admit world's device; the TDX world whose
-// policy lists gcp with ur-enclave's profile for B; the sidecar the VM enrolled as, whose keys the evidence binds; and
-// the provider over them.
+// policy lists gcp with ur-enclave's profile for B, and the release and endorsement beside it; the sidecar the VM
+// enrolled as, whose keys the evidence binds; and the provider over them.
 type testCloudEnclaveWorld struct {
 	admit     *testEnclaveAdmitWorld
 	verify    *testEnclaveVerifyWorld
@@ -112,6 +112,8 @@ type testCloudEnclaveWorld struct {
 	clock     *testCloudEnclaveClock
 	settings  *CloudEnclaveSettings
 	provider  *CloudEnclaveProvider
+	// what the device holds the evidence to beside the policy
+	release *testCloudEnclaveRelease
 }
 
 func newTestCloudEnclaveWorld(t *testing.T, role protocol.EnclaveRole) *testCloudEnclaveWorld {
@@ -134,6 +136,7 @@ func newTestCloudEnclaveWorld(t *testing.T, role protocol.EnclaveRole) *testClou
 	world.bootstrap = bootstrap
 	world.verify = newTestEnclaveVerifyWorldOf(t, ComputePolicyCpuTdx, bootstrap)
 	world.verify.provider.Id = EnclaveProviderGcp
+	world.release = newTestCloudEnclaveRelease(t, world.verify)
 	world.expiresMs = max(world.verify.tdx.clock.Now().UnixMilli(), admit.net.timeMs) + 30*24*60*60*1000
 	world.verify.profile.ExpiresMs = world.expiresMs
 
@@ -172,7 +175,9 @@ func newTestCloudEnclaveWorld(t *testing.T, role protocol.EnclaveRole) *testClou
 		Verifier: world.verify.verifier,
 		Admitter: admit.admitter,
 		Policy:   func() (*ComputePolicy, error) { return world.verify.policy, nil },
-		// the world's verifier stands for one that judges against a release's signed image
+		Release:  world.release, ReleaseKeys: world.release.release.keys, Collateral: world.release.collateral,
+		// the world's machines are Google's n2d by name and quote as TDX, so what a device answers for n2d isn't asked here
+		// (TestCloudEnclaveReleaseMissing does)
 		ReleaseMissing: func(cloud string) string { return "" },
 		Identity: func(ctx context.Context, sidecarId Id) (*SidecarIdentityRecord, error) {
 			if sidecarId != world.record.SidecarId {

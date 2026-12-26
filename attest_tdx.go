@@ -95,6 +95,25 @@ type attestTdxQuoteBody interface {
 	GetReportData() []byte
 }
 
+// The MRTD quote names, unverified: it only picks the document that vouches for the firmware, whose signature and pin
+// decide. Bytes that are no TD quote refuse by their format.
+func attestTdxLaunchMeasurement(quote []byte, settings *AttestSettings) ([]byte, error) {
+	if len(quote) == 0 || settings.TdxQuoteMaxByteCount < len(quote) {
+		return nil, attestTeeRefusal(ComputePolicyCpuTdx, AttestTeeCheckFormat, "a quote of %d bytes, where at most %d are read", len(quote), settings.TdxQuoteMaxByteCount)
+	}
+	parsed, err := tdxabi.QuoteToProto(quote)
+	if err != nil {
+		return nil, attestTeeRefusal(ComputePolicyCpuTdx, AttestTeeCheckFormat, "not a TD quote: %w", err)
+	}
+	switch quote := parsed.(type) {
+	case *tdxpb.QuoteV4:
+		return quote.GetTdQuoteBody().GetMrTd(), nil
+	case *tdxpb.QuoteV5:
+		return quote.GetTdQuoteBodyDescriptor().GetTdQuoteBodyV5().GetMrTd(), nil
+	}
+	return nil, attestTeeRefusal(ComputePolicyCpuTdx, AttestTeeCheckFormat, "a quote of a version this build does not read")
+}
+
 // Verifies args.Quote as §5.3's TDX block says (the file header): the claims of a quote that passes every check, or
 // an *AttestTeeError naming the first that refused.
 func attestVerifyTdx(ctx context.Context, args *attestTdxArgs) (*AttestTdxClaims, error) {
