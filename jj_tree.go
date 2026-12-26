@@ -43,6 +43,11 @@ func (self jjTree) same(other jjTree) bool {
 	return slices.Equal(self.terms, other.terms)
 }
 
+// Whether its files say what other's do: the same terms, called the same.
+func (self jjTree) reads(other jjTree) bool {
+	return self.same(other) && slices.Equal(self.labels, other.labels)
+}
+
 // What each term is called: label for a resolved tree, and its own for a conflict.
 func (self jjTree) called(label string) []string {
 	if !self.conflicted() {
@@ -159,17 +164,9 @@ func jjRoots(terms []EvsGitOid) []jjValue {
 // Merges trees, each called as labels says where it is no conflict with names of its own: the first and what each
 // change from a base to the tree after it does.
 func (self *jjTrees) merge(ctx context.Context, trees []jjTree, labels []string) (jjTree, error) {
-	terms, called, whole := make([][]EvsGitOid, len(trees)), make([][]string, len(trees)), make([]string, len(trees))
+	terms, called := make([][]EvsGitOid, len(trees)), make([][]string, len(trees))
 	for i, tree := range trees {
-		terms[i], called[i], whole[i] = tree.terms, tree.called(labels[i]), fmt.Sprint(tree.terms)
-	}
-	if left, ok := jjTrivial(whole); ok {
-		// one tree is left as it is, its versions called as they were
-		for i := 0; i < len(trees); i += 2 {
-			if whole[i] == left {
-				return trees[i], nil
-			}
-		}
+		terms[i], called[i] = tree.terms, tree.called(labels[i])
 	}
 	return self.settle(ctx, jjFlatten(terms), jjFlatten(called))
 }
@@ -222,6 +219,16 @@ func (self *jjTrees) mergeFolders(ctx context.Context, tally *evsGitTreeTally, p
 			values = []jjValue{value}
 		} else if jjFolders(values) {
 			values, err = self.mergeFolders(ctx, tally, prefix+name+"/", values)
+		} else if places := jjSimplified(values); jjFolders(jjPicked(values, places)) {
+			// the files among them cancel, and what is left are folders, which merge in their terms' places
+			var merged []jjValue
+			merged, err = self.mergeFolders(ctx, tally, prefix+name+"/", jjPicked(values, places))
+			if values = merged; 1 < len(merged) {
+				values = make([]jjValue, len(folders))
+				for i, place := range places {
+					values[place] = merged[i]
+				}
+			}
 		} else {
 			values, err = self.mergeFile(ctx, values)
 		}
@@ -481,6 +488,12 @@ func (self *jjTrees) with(ctx context.Context, tree jjTree, pathValues map[strin
 			terms, labels = append(terms, EvsGitEmptyTreeOid, EvsGitEmptyTreeOid), append(labels, "", "")
 		}
 	}
+	terms, err := self.edited(ctx, terms, pathValues)
+	return jjSimplify(terms, labels), err
+}
+
+// Trees with each path of pathValues given its value in each.
+func (self *jjTrees) edited(ctx context.Context, terms []EvsGitOid, pathValues map[string][]jjValue) ([]EvsGitOid, error) {
 	for i := range terms {
 		own := map[string]jjValue{}
 		for path, values := range pathValues {
@@ -495,10 +508,17 @@ func (self *jjTrees) with(ctx context.Context, tree jjTree, pathValues map[strin
 		}
 		var err error
 		if terms[i], err = self.edit(ctx, terms[i], own); err != nil {
-			return jjTree{}, err
+			return nil, err
 		}
 	}
-	return jjSimplify(terms, labels), nil
+	return terms, nil
+}
+
+// What tree holds at the paths of pathValues and nothing else: as many versions as tree has, called as those are, though
+// they may all be one.
+func (self *jjTrees) only(ctx context.Context, tree jjTree, pathValues map[string][]jjValue) (jjTree, error) {
+	terms, err := self.edited(ctx, slices.Repeat([]EvsGitOid{EvsGitEmptyTreeOid}, len(tree.terms)), pathValues)
+	return jjTree{terms: terms, labels: tree.labels}, err
 }
 
 // A conflict of one path as a worktree's file holds it.

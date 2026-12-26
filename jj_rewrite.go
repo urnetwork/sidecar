@@ -163,6 +163,18 @@ func (self *jjCommand) label(commits ...*jjCommit) string {
 	return strings.Join(names, ", ")
 }
 
+// The same for the commits at oids.
+func (self *jjCommand) labelOf(ctx context.Context, oids []EvsGitOid) (string, error) {
+	commits := make([]*jjCommit, len(oids))
+	for i, oid := range oids {
+		var err error
+		if commits[i], err = self.commit(ctx, oid); err != nil {
+			return "", err
+		}
+	}
+	return self.label(commits...), nil
+}
+
 // The tree a commit on parents starts from: theirs merged, each over what it has in common with those before it.
 func (self *jjCommand) baseTree(ctx context.Context, parents []EvsGitOid) (jjTree, error) {
 	oids, err := self.mergeTerms(ctx, parents)
@@ -417,21 +429,11 @@ func (self *jjCommand) move(ctx context.Context, commit *jjCommit, parents []Evs
 	}
 	tree := commit.tree
 	if !before.same(after) {
-		called := func(oids []EvsGitOid) (string, error) {
-			commits := make([]*jjCommit, len(oids))
-			for i, oid := range oids {
-				var err error
-				if commits[i], err = self.commit(ctx, oid); err != nil {
-					return "", err
-				}
-			}
-			return self.label(commits...), nil
-		}
-		from, err := called(commit.parents)
+		from, err := self.labelOf(ctx, commit.parents)
 		if err != nil {
 			return err
 		}
-		to, err := called(parents)
+		to, err := self.labelOf(ctx, parents)
 		if err != nil {
 			return err
 		}

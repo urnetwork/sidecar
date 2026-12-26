@@ -243,7 +243,7 @@ func (self *jjFiles) flagged(ctx context.Context, content []byte, held *GitIndex
 
 // Refuses where writing tree would write over a file that is in no change: see the file header.
 func (self *jjFiles) check(ctx context.Context, snapshot *jjSnapshot, tree jjTree) error {
-	if tree.same(snapshot.tree) {
+	if tree.reads(snapshot.tree) {
 		return nil
 	}
 	oid, _, err := self.trees.materialize(ctx, tree)
@@ -320,7 +320,7 @@ func (self *jjFiles) checkout(ctx context.Context, snapshot *jjSnapshot, tree jj
 	}
 	defer lock.Abandon()
 	index := snapshot.index
-	if !tree.same(snapshot.tree) {
+	if !tree.reads(snapshot.tree) {
 		oid, _, err := self.trees.materialize(ctx, tree)
 		if err != nil {
 			return nil, err
