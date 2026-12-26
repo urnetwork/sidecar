@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind && !sidecar_http && !ios_extension
+//go:build !js && (!ios || macos) && !android && (!sdk_mobile_bind || macos || (darwin && !ios)) && !ios_extension && !sidecar_http
 
 // The public names a person gives to ports of this computer from an app, on the computer itself or on another device of
 // theirs (DESIGN.md, 13.10). It is what `ur bridge public-tls` does, with the app away: this computer files the request,
@@ -14,8 +14,12 @@
 //	         person was shown, and once more after the listener stands. Anything else opens nothing, takes the request
 //	         back and ends the name as changed: the person asks again
 //	open     the person approved one program. As the listeners' own poll reads another one on the port, the name ends as
-//	         changed. A port with nobody on it ends nothing, and neither does the same program started again. A change of
-//	         who may open the name is asked of a person too, in a request that says the same (asking)
+//	         changed. A port with nobody on it ends nothing, and neither does the same program started again. Where the
+//	         OS doesn't say the program, as to a Mac's app in its sandbox, the request says so, and the yes is for the
+//	         very socket: the program started again ends the name too. A change of who may open the name is asked of a
+//	         person too, in a request that says the same (asking)
+//	one      one device serves a name, also where a Mac has both ur and the app. A name that another device holds is
+//	         refused, and where two were approved at once, neither opens it or goes on with it
 //	link     where whoever has the link may open it, the publisher makes the link, and the person may ask for a new one,
 //	         which ends the one before (tls_publish_link.go). It is a secret, so it is in the answers and not in the file
 //	end      the person's stop, which needs no approval, the time, or a no. The listener goes first, then the grant
@@ -73,14 +77,16 @@ type tlsNameService struct {
 	owner ListenersOwner
 	// the OS user it runs as, where the OS says it, else -1
 	user int64
-	// ur itself
+	// ur itself, or the app
 	own     bool
 	address netip.Addr
+	// The socket itself, by the OS's identity, where the OS doesn't say the program, else 0.
+	socket uint64
 }
 
 // Whether both are the same program of the same user, so that a name given to one may stay open for the other.
 func (self *tlsNameService) is(other *tlsNameService) bool {
-	return self != nil && other != nil && self.name == other.name && self.owner == other.owner && self.user == other.user && self.own == other.own
+	return self != nil && other != nil && self.name == other.name && self.owner == other.owner && self.user == other.user && self.own == other.own && self.socket == other.socket
 }
 
 // What the names stand on beside the publisher: the Sidecar's parts, or a test's. Safe for concurrent use.
@@ -97,6 +103,8 @@ type tlsNamesBackend interface {
 	planLongest(ctx context.Context) time.Duration
 	// Whether another device of the network holds a grant for this very name.
 	heldElsewhere(plan *tlsPublishPlan, now time.Time) bool
+	// The same whatever this computer holds itself: one that a person approved for another device.
+	grantedElsewhere(plan *tlsPublishPlan, now time.Time) bool
 	// Whether a grant is known not to stand any more.
 	grantGone(grantId []byte, now time.Time) bool
 	// Whether this computer holds the network's certificate already.
@@ -748,7 +756,7 @@ func (self *tlsNames) differs(ctx context.Context, held *tlsNameHeld, rules bool
 	if err != nil {
 		return TlsNameEndFailed
 	}
-	if self.backend.heldElsewhere(plan, self.clock.Now()) {
+	if now := self.clock.Now(); self.backend.heldElsewhere(plan, now) || self.backend.grantedElsewhere(plan, now) {
 		return TlsNameEndTaken
 	}
 	ruleId, longest, err := self.longest(plan, self.backend.planLongest(ctx))
@@ -782,8 +790,15 @@ func (self *tlsNames) hold(ctx context.Context, held *tlsNameHeld, result *TlsPu
 			row.UntilMs = result.Expires.UnixMilli()
 		}
 	})
+	plan, err := newTlsPublishPlan(&TlsPublishSettings{Host: held.settings.Host, Target: held.settings.Target, Audience: held.settings.Audience})
+	if err != nil {
+		return TlsNameEndFailed
+	}
 	unnamed := false
 	for {
+		if self.backend.grantedElsewhere(plan, self.clock.Now()) {
+			return TlsNameEndTaken
+		}
 		until := held.settings.ExpiresAt
 		if live := self.publisher.lives()[tlsNameOf(held.settings.Host)]; live == nil {
 			return TlsNameEndStopped
@@ -1018,7 +1033,7 @@ func (self *tlsNames) list() *TlsNames {
 func (self *tlsNames) stop(ctx context.Context, key string) (*TlsNamePublished, error) {
 	if strings.HasPrefix(key, "tls/") {
 		// one that `ur bridge public-tls` opened
-		host, port, err := daemonTlsNameParts(key)
+		host, port, err := tlsNameParts(key)
 		if err != nil {
 			return nil, err
 		}
@@ -1097,6 +1112,14 @@ type sidecarTlsNamesBackend struct {
 	args    *TlsPublishArgs
 }
 
+// The network's verified policy now, nil for none.
+func (self *sidecarTlsNamesBackend) state() *AclState {
+	if self.args.Grants == nil {
+		return nil
+	}
+	return self.args.Grants.aclState()
+}
+
 // See tlsNamesBackend: the OS's own table, read now. A program that just came is not always named at once, so it is
 // looked up once more.
 func (self *sidecarTlsNamesBackend) service(ctx context.Context, port int) (*tlsNameService, error) {
@@ -1170,6 +1193,9 @@ func tlsNameServiceOf(sockets []*ListenersSocket, port int) *tlsNameService {
 	if found.Owner == ListenersOwnerProgram {
 		service.name = strings.TrimSpace(ListenersCleanDescription(found.Program, DefaultListenersSettings().DescriptionMaxCharCount))
 	}
+	if found.Owner == ListenersOwnerUnknown {
+		service.socket = found.Inode
+	}
 	switch best {
 	case 6, 1:
 		service.address = found.Bind.Unmap()
@@ -1183,14 +1209,15 @@ func tlsNameServiceOf(sockets []*ListenersSocket, port int) *tlsNameService {
 
 // See tlsNamesBackend, at the state the approval itself is held to.
 func (self *sidecarTlsNamesBackend) rule(plan *tlsPublishPlan, now time.Time) ([]byte, time.Duration, error) {
-	if self.args.Grants == nil || self.args.Grants.engine == nil || self.args.Grants.engine.State() == nil {
+	state := self.state()
+	if state == nil {
 		return nil, 0, ErrTlsPublishUnavailable
 	}
 	identity := self.sidecar.Identity()
 	if identity == nil {
 		return nil, 0, ErrSidecarNoIdentity
 	}
-	return tlsPublishRequestRule(self.args.Grants.engine.State(), identity.SidecarId, plan, now)
+	return tlsPublishRequestRule(state, identity.SidecarId, plan, now)
 }
 
 // See tlsNamesBackend. A plan that can't be read counts as Community, the shorter one.
@@ -1208,14 +1235,19 @@ func (self *sidecarTlsNamesBackend) planLongest(ctx context.Context) time.Durati
 
 // See tlsNamesBackend.
 func (self *sidecarTlsNamesBackend) heldElsewhere(plan *tlsPublishPlan, now time.Time) bool {
-	identity := self.sidecar.Identity()
-	return identity != nil && self.args.Grants != nil && self.args.Grants.engine != nil &&
-		self.args.Grants.engine.State().publishHeldElsewhere(identity.SidecarId, plan.name, plan.host, now)
+	identity, state := self.sidecar.Identity(), self.state()
+	return identity != nil && state != nil && state.publishHeldElsewhere(identity.SidecarId, plan.name, plan.host, now)
+}
+
+// See tlsNamesBackend.
+func (self *sidecarTlsNamesBackend) grantedElsewhere(plan *tlsPublishPlan, now time.Time) bool {
+	identity, state := self.sidecar.Identity(), self.state()
+	return identity != nil && state != nil && state.publishGrantedElsewhere(identity.SidecarId, plan.name, plan.host, now)
 }
 
 // See tlsNamesBackend. Nothing is known before the network's state is here.
 func (self *sidecarTlsNamesBackend) grantGone(grantId []byte, now time.Time) bool {
-	return self.args.Grants != nil && self.args.Grants.engine != nil && self.args.Grants.engine.State() != nil && !self.args.Grants.grantStands(grantId, now)
+	return self.state() != nil && !self.args.Grants.grantStands(grantId, now)
 }
 
 // See tlsNamesBackend.

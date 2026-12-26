@@ -511,3 +511,48 @@ func TestAclPublishedNamesCarryTheSignInFields(t *testing.T) {
 	}
 	aclPublishedNamesAgree(t, state, []Id{listener, second}, aclPublishedNamesSockets(fixture))
 }
+
+// Of two devices that each got a person's yes for one host, each sees the other's. A rule of the policy that names the
+// host for both is no such yes, nor is a grant that ended or one for another host.
+func TestAclPublishGrantedElsewhere(t *testing.T) {
+	fixture := newAclTestFixture()
+	owner := fixture.member(bridge.MemberRole_MEMBER_ROLE_OWNER)
+	app, daemon := fixture.device(owner), fixture.device(owner)
+	requestId := NewId()
+	fixture.rows.Requests = append(fixture.rows.Requests, &protocol.AclRequestRule{RuleId: requestId.Bytes()})
+	ends := aclTestNow.Add(time.Hour)
+	rule := func(sidecarId Id, host string, granted bool) {
+		row := aclPublishedNamesRule(fixture, sidecarId, []string{host, "tls/443/" + host}, protocol.AclAudience_ACL_AUDIENCE_MEMBERS,
+			protocol.AclAppMode_ACL_APP_MODE_HTTP, nil, ends)
+		if granted {
+			row.SourceRuleId = requestId.Bytes()
+		}
+	}
+	rule(app, "demo", true)
+	rule(daemon, "demo", true)
+	rule(app, "both", false)
+	rule(daemon, "both", false)
+	rule(daemon, "other", true)
+	state := fixture.state(t)
+	for _, over := range []struct {
+		sidecarId Id
+		host      string
+		now       time.Time
+		want      bool
+	}{
+		{sidecarId: app, host: "demo", now: aclTestNow, want: true},
+		{sidecarId: daemon, host: "demo", now: aclTestNow, want: true},
+		{sidecarId: app, host: "demo", now: ends, want: false},
+		{sidecarId: app, host: "both", now: aclTestNow, want: false},
+		{sidecarId: app, host: "other", now: aclTestNow, want: true},
+		{sidecarId: daemon, host: "other", now: aclTestNow, want: false},
+		{sidecarId: app, host: "none", now: aclTestNow, want: false},
+	} {
+		if got := state.publishGrantedElsewhere(over.sidecarId, "tls/443/"+over.host, over.host, over.now); got != over.want {
+			t.Errorf("%s at %s: %v", over.host, over.now, got)
+		}
+	}
+	if (*AclState)(nil).publishGrantedElsewhere(app, "tls/443/demo", "demo", aclTestNow) {
+		t.Error("no policy grants nothing")
+	}
+}
