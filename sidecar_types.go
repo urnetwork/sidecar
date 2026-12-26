@@ -39,6 +39,8 @@ type Sidecar struct {
 	followCoreGates bool
 	// Mirrors lifecycle's state for a caller waiting on a change, and is written only with it.
 	state *MonitorValue[SidecarState]
+	// The acts that wait for the person's key now (presence_act_signs.go).
+	presenceSigns presenceActSigns
 	// Under stateLock: the idle time closed the keychain, so the next use opens it, and the client that it ended is not
 	// back yet.
 	idleLocked     bool
