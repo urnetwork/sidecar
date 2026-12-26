@@ -216,6 +216,34 @@ func TestUrComputeParsesEachRow(t *testing.T) {
 	}
 }
 
+// Status says what was used since when: the plan's renewal or the last 30 days, and nothing where the server or the
+// person's role gives no period.
+func TestUrComputeStatusSaysWhatWasUsed(t *testing.T) {
+	stand := newTestUrComputeStand()
+	cli, output := testUrComputeCli(t, stand)
+	start := time.Date(2026, time.December, 14, 0, 0, 0, 0, time.UTC)
+	for _, r := range []struct {
+		period *sidecar.ComputeSpendPeriod
+		want   string
+	}{
+		{period: &sidecar.ComputeSpendPeriod{StartTime: start, Plan: true, UsedNanoUsd: 3_100_000_000, SetAsideNanoUsd: 4_320_000_000},
+			want: "used       $3.10 since the plan renewed on Dec 14, with $4.32 set aside now\n"},
+		{period: &sidecar.ComputeSpendPeriod{StartTime: start}, want: "used       $0.00 in the last 30 days, since Dec 14, with $0.00 set aside now\n"},
+		{},
+	} {
+		stand.reset()
+		output.stdout.Reset()
+		stand.replies[sidecar.DaemonMethodComputeBalance] = []any{&sidecar.ComputeBalance{State: sidecar.ComputeAccountStateActive, Period: r.period}}
+		if code := cli.main(context.Background(), []string{"ur", "compute", "status"}); code != urExitOk {
+			t.Fatalf("status ended with %d: %s", code, output.stderr.String())
+		}
+		printed := output.stdout.String()
+		if r.want == "" && strings.Contains(printed, "used  ") || !strings.Contains(printed, r.want) {
+			t.Errorf("want %q, printed:\n%s", r.want, printed)
+		}
+	}
+}
+
 // Older daemons still accept confirmed changes and renewal at checkout.
 // Every old change spelling must fail before the CLI sends any request.
 func TestUrComputeRefusesLegacyRenewalBeforeDispatch(t *testing.T) {
