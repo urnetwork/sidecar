@@ -101,6 +101,8 @@ func (self *Sidecar) RevokeDeviceKeeping(ctx context.Context, planId Id, revokeK
 	kept, _, settleErr := self.revokeAnswers().settle(settleCtx, revocation.SidecarId)
 	if settleErr != nil {
 		self.log.Warningf("[identity]what was to be kept of removed device %s: %s", revocation.SidecarId, settleErr)
+		// the loop looks at it again, and a page says that it is being saved until then
+		revocation.Kept.Saving = true
 	}
 	if kept != nil {
 		revocation.Kept = kept
