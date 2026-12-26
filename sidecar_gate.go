@@ -5,8 +5,11 @@
 // spend check passes, the use reserved durably before the effect (D-MCP-11), or writes an ApprovalRequest and answers
 // *ApprovalPendingError, which Authorize announces as approval_pending.
 //
-// Fail closed: the host installs §16's gate (Sidecar.InstallApprovalGate, record_gate.go) or supplies it
-// privately to one native SDK mail call (QD-2025). Without either, sidecarGateDeny refuses every action.
+// Fail closed: every host whose config follower stands hosts §16's gate by one path (SidecarConfigFollower's
+// HostApprovals, approval_host.go), ur daemon and an app's own core alike (owner decision 1423). A host that follows its
+// config and hosts none may supply it privately to one native SDK mail call (QD-2025). Without either, before the
+// follower stands and after it closed, sidecarGateDeny refuses every action. A refusal is logged by its kind and its
+// reason (approval_refusal.go), never by what it was to do.
 // A kind whose network policy the device reads itself
 // (sidecarGatePolicyKinds: kind 28 under the compute block's programs.share, DESIGN-COMPUTE §29.12) is held to it
 // before any gate sees it, and refused on a leg that registered no reading of it.
@@ -33,6 +36,8 @@ import (
 var (
 	// No gate has been installed, so every outward action is refused (I-8).
 	ErrSidecarGateDenied = errors.New("no outward-action gate is installed, so every outward action is refused")
+	// ErrSidecarGateDenied where that is the whole reason: other refusals answer it too.
+	errSidecarGateAbsent = fmt.Errorf("%w", ErrSidecarGateDenied)
 	// The action is not one Authorize takes: no kind, a kind §5.4 does not list, no canonical bytes, or no risk.
 	ErrSidecarActionInvalid = errors.New("the outward action is malformed")
 	// The network's policy, as this device reads it, refuses the action's kind before any gate: it is off, unread, or
@@ -85,7 +90,7 @@ type sidecarGateDeny struct{}
 
 // Refuses.
 func (self sidecarGateDeny) Authorize(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error {
-	return ErrSidecarGateDenied
+	return errSidecarGateAbsent
 }
 
 // §5.4's whole list of outward actions, in SidecarActionKind's order, DESIGN-COMPUTE.md §16.3's 19 to 29 appended: a
@@ -128,6 +133,9 @@ var sidecarGateKinds = [...]SidecarActionKind{
 	SidecarActionGitRepositoryUse,
 	SidecarActionGitPush,
 }
+
+// A refusal's reason for the log, set on every leg with a gate to refuse (approval_refusal.go), and read after init.
+var sidecarRefusalIdOf = func(err error) string { return "refused" }
 
 // Whether kind is one of §5.4's.
 func sidecarGateKindKnown(kind SidecarActionKind) bool {
@@ -255,15 +263,27 @@ func (self *Sidecar) Authorize(ctx context.Context, action *SidecarAction, decis
 		return ErrSidecarActionInvalid
 	}
 	if err := self.authorizePolicy(action.Kind); err != nil {
+		self.tellAuthorized(action.Kind, err)
 		return err
 	}
 	testHookBarrier("sidecar.authorize.before", fmt.Sprint(int(action.Kind)))
 	err := self.actionGate(ctx, action, decision).Authorize(ctx, action, decision)
 	testHookBarrier("sidecar.authorize.after", fmt.Sprint(int(action.Kind)))
+	self.tellAuthorized(action.Kind, err)
+	return err
+}
+
+// Announces a request that waits, and logs a refusal by its kind and reason alone.
+func (self *Sidecar) tellAuthorized(kind SidecarActionKind, err error) {
 	pending := &ApprovalPendingError{}
-	if errors.As(err, &pending) {
+	switch {
+	case err == nil:
+	case errors.As(err, &pending):
 		approvalId := pending.ApprovalId
 		self.emitEvent(SidecarEvent{Kind: SidecarEventApprovalPending, ApprovalId: &approvalId})
+	default:
+		if refusal := sidecarRefusalIdOf(err); refusal != "" {
+			loggerOrDefault(self.log).Infof("[approval]an action of kind %d was refused: %s", kind, refusal)
+		}
 	}
-	return err
 }
