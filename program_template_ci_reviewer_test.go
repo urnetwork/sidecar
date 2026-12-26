@@ -81,7 +81,7 @@ func TestProgramTemplateCiReviewer(t *testing.T) {
 	}
 	installed.Program.Agents[0].Spec.Reviewer = &sidecar.HarnessReviewer{Model: "auto"}
 	attempt := &sidecar.ProgramPutArgs{Source: sidecar.RecordSourceObserved, Program: installed.Program, Replaces: &installed.EntryId}
-	if _, err := world.store.Put(ctx, attempt); !errors.Is(err, sidecar.ErrProgramConfirmationRequired) {
+	if _, err := testProgramPut(ctx, world.store, attempt); !errors.Is(err, sidecar.ErrProgramConfirmationRequired) {
 		t.Fatal("an observed definition turned off the personal reviewer", err)
 	}
 	current, err := world.store.Get(ctx, result.Program)
