@@ -14,6 +14,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -192,7 +193,7 @@ func TestPreviewBindsKindAndHash(t *testing.T) {
 			Target:  restoreTestState("then"),
 		}}
 	}
-	id := restorePreviewId(runId, base())
+	id := restorePreviewId(runId, base(), 0)
 	changes := []func(entries []*RestorePreviewEntry){
 		func(entries []*RestorePreviewEntry) { entries[0].Path = "b.txt" },
 		func(entries []*RestorePreviewEntry) { entries[0].Current = restoreTestState("other") },
@@ -205,15 +206,18 @@ func TestPreviewBindsKindAndHash(t *testing.T) {
 	for index, change := range changes {
 		entries := base()
 		change(entries)
-		if bytes.Equal(restorePreviewId(runId, entries), id) {
+		if bytes.Equal(restorePreviewId(runId, entries, 0), id) {
 			t.Errorf("change %d leaves the id", index)
 		}
 	}
-	if bytes.Equal(restorePreviewId(sidecar.NewId(), base()), id) {
+	if bytes.Equal(restorePreviewId(sidecar.NewId(), base(), 0), id) {
 		t.Error("another run's preview has the same id")
 	}
-	if !bytes.Equal(restorePreviewId(runId, base()), id) {
+	if !bytes.Equal(restorePreviewId(runId, base(), 0), id) {
 		t.Error("the same entries give another id")
+	}
+	if once := restorePreviewId(runId, base(), 1); bytes.Equal(once, id) || bytes.Equal(once, restorePreviewId(runId, base(), 2)) {
+		t.Error("an ended restore of the same entries leaves the id")
 	}
 
 	env := newRestoreTestEnv(t)
@@ -233,6 +237,95 @@ func TestPreviewBindsKindAndHash(t *testing.T) {
 	kept, err := point.Preview(first.PreviewId)
 	if err != nil || len(kept.Entries) != 1 {
 		t.Errorf("the kept preview: %v", err)
+	}
+}
+
+// Decision 1467: a file changed back after its restore and planned again gets another preview_id, and its apply
+// restores; the ended one's own retry still answers its recorded result and moves nothing. An apply cut off keeps its
+// id through a new dry run, which finishes it, and the first id is the one an earlier version gave.
+func TestASecondRestoreOfTheSameChangeRestores(t *testing.T) {
+	env := newRestoreTestEnv(t)
+	point := env.open()
+	ctx := context.Background()
+	env.hookedWrite("toolu_1", "committed.txt", "edited\n")
+	plan := func() *RestorePlan {
+		t.Helper()
+		plan, err := point.Plan(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := plan.Paths(); !slices.Equal(got, []string{"committed.txt"}) {
+			t.Fatalf("restorable %v, refused %+v", got, plan.Refusals)
+		}
+		return plan
+	}
+	apply := func(previewId []byte) *RestoreApplyResult {
+		t.Helper()
+		result, err := point.Apply(ctx, previewId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	first := plan()
+	if first.Ended != 0 || !bytes.Equal(first.PreviewId, restorePreviewId(env.runId, first.Entries, 0)) {
+		t.Errorf("the first dry run's id %x after %d", first.PreviewId, first.Ended)
+	}
+	if result := apply(first.PreviewId); result.Replayed || result.RestoredCount() != 1 {
+		t.Fatalf("the first restore %+v", result)
+	}
+	previewIds := [][]byte{first.PreviewId}
+	for round := 1; round <= 2; round += 1 {
+		env.hookedWrite(fmt.Sprintf("toolu_again_%d", round), "committed.txt", "edited\n")
+		again := plan()
+		for _, previewId := range previewIds {
+			if bytes.Equal(again.PreviewId, previewId) {
+				t.Fatalf("round %d has an ended restore's id", round)
+			}
+		}
+		// the answer to an ended one was lost: its retry moves nothing
+		for _, previewId := range previewIds {
+			if result := apply(previewId); !result.Replayed || result.RestoredCount() != 1 {
+				t.Fatalf("round %d: the retry %+v", round, result)
+			}
+		}
+		if got := string(env.read("committed.txt")); got != "edited\n" {
+			t.Fatalf("round %d: a retry moved the file: %q", round, got)
+		}
+		if result := apply(again.PreviewId); result.Replayed || result.RestoredCount() != 1 {
+			t.Fatalf("round %d: the restore %+v", round, result)
+		}
+		if got := string(env.read("committed.txt")); got != "one\ntwo\nthree\n" {
+			t.Fatalf("round %d: committed.txt %q", round, got)
+		}
+		previewIds = append(previewIds, again.PreviewId)
+	}
+
+	// cut off as its bytes are about to move: the next dry run finds it open and keeps its id
+	env.hookedWrite("toolu_cut", "committed.txt", "edited\n")
+	cut := plan()
+	env.points.fs = (&restoreTestFs{beforeRename: func(from string, to string) error {
+		if from == "committed.txt" {
+			panic("killed")
+		}
+		return nil
+	}}).fs()
+	func() {
+		defer func() { recover() }()
+		point.Apply(ctx, cut.PreviewId)
+	}()
+	env.points.fs = defaultRestoreFs()
+	if begun, ended, _, err := point.ApplyState(cut.PreviewId); err != nil || !begun || ended {
+		t.Fatalf("the apply cut off: begun %t, ended %t, %v", begun, ended, err)
+	}
+	if resumed := plan(); !bytes.Equal(resumed.PreviewId, cut.PreviewId) {
+		t.Errorf("a dry run over an open apply gave another id")
+	}
+	if result := apply(cut.PreviewId); result.Replayed || result.RestoredCount() != 1 {
+		t.Errorf("the apply finished %+v", result)
+	}
+	if got := string(env.read("committed.txt")); got != "one\ntwo\nthree\n" {
+		t.Errorf("committed.txt %q", got)
 	}
 }
 
@@ -503,7 +596,7 @@ func TestExistsWhereThePreviewFoundNone(t *testing.T) {
 	}
 	// a shell path whose preview found p deleted
 	entries := []*RestorePreviewEntry{{Path: "committed.txt", Current: &RestoreFileState{Kind: RestoreKindAbsent}, Target: base.State.clone(), Shell: true}}
-	plan := &RestorePlan{Version: restorePreviewVersion, RunId: env.runId, PreviewId: restorePreviewId(env.runId, entries), Entries: entries, Refusals: []*RestoreRefusal{}}
+	plan := &RestorePlan{Version: restorePreviewVersion, RunId: env.runId, PreviewId: restorePreviewId(env.runId, entries, 0), Entries: entries, Refusals: []*RestoreRefusal{}}
 	if err := point.savePreview(plan); err != nil {
 		t.Fatal(err)
 	}
@@ -529,7 +622,7 @@ func TestExistsWhereThePreviewFoundNone(t *testing.T) {
 	fresh.remove("committed.txt")
 	freshBase, _ := freshPoint.BaseOf(context.Background(), "committed.txt")
 	freshEntries := []*RestorePreviewEntry{{Path: "committed.txt", Current: &RestoreFileState{Kind: RestoreKindAbsent}, Target: freshBase.State.clone(), Shell: true}}
-	freshPlan := &RestorePlan{Version: restorePreviewVersion, RunId: fresh.runId, PreviewId: restorePreviewId(fresh.runId, freshEntries), Entries: freshEntries, Refusals: []*RestoreRefusal{}}
+	freshPlan := &RestorePlan{Version: restorePreviewVersion, RunId: fresh.runId, PreviewId: restorePreviewId(fresh.runId, freshEntries, 0), Entries: freshEntries, Refusals: []*RestoreRefusal{}}
 	if err := freshPoint.savePreview(freshPlan); err != nil {
 		t.Fatal(err)
 	}
