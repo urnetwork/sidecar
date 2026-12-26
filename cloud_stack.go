@@ -314,9 +314,12 @@ func (self *cloudVaultStackStore) place() (*enclaveSettingsPlace, error) {
 	return &enclaveSettingsPlace{authority: authority, sidecarId: sidecarId, memberId: memberId, vaultId: vaultId, vault: vault}, nil
 }
 
-// The stack's record as this sidecar reads it now: the newest version a member's device wrote.
+// The stack's record as this sidecar reads it now: the newest version a member's device wrote. A read that the vault's
+// other writers overtook is made again (evsReadAgain): what the person does with the stack would end on it.
 func (self *cloudVaultStackStore) Read(ctx context.Context, stackId Id) (*CloudStackRead, error) {
-	return self.read(ctx, stackId, false)
+	return evsReadAgain(ctx, self.settings.StackReadAttemptCount, func() (*CloudStackRead, error) {
+		return self.read(ctx, stackId, false)
+	})
 }
 
 // For inventory confirmation only a fresh authenticated history and the selected fresh version count.

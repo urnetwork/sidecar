@@ -1014,9 +1014,10 @@ func (self *ProgramStanding) writeSchedule(ctx context.Context, approvalId Id, c
 			SupportLogFieldEntry(refs[0].EntryId.Bytes()))
 		return refs, nil
 	}
-	// another entry, such as the enclave's own for a first run that just ended, may come between the read and the write
+	// another entry, such as the enclave's own for a first run that just ended, may come between the read and the write,
+	// and other writers may overtake a read. The approval is spent by now, and a write made again finds the version of it
 	var refs []*RecordEntryRef
-	err = programScheduleSettle(ctx, func() (err error) {
+	err = self.settle(ctx, func() (err error) {
 		refs, err = write()
 		return err
 	})
