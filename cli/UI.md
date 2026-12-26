@@ -930,6 +930,9 @@ ur mount add <dir> --repo=<repo_id> [--agent=<label>] --jj
   from the daemon's store (§52.2) and keeps only what isn't pushed. `ur logout` puts it back into the clone first. A linked
   worktree and a shallow or partial clone keep their own, and `ur mount add` says so. The store knows a clone by its folder:
   after moving one, `git fetch` in it once, or `ur mount add` it again.
+- `ur mount add` prints the repository's `ur://` address, which git clones from and pushes to, and the folder the daemon
+  keeps it in, which git on this computer can read but not push to. ur runs no http or ssh server for it yet, so it
+  prints no host key, and `git-credential-ur` gives git nothing.
 
 ## ur git-host (DESIGN-THIRD-PASS entry 6; CO-191)
 
