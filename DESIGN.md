@@ -15892,7 +15892,10 @@ designate an Owner designates the store indexer from one of their devices, the d
           step (join, below), one paired with the designating device with no second comparison, its pairing's standing
           for the join's, the rest by the safety number (§7.9's retire row); each island's pairings end as it moves
           in, its merge re-admitting none of the member devices it was paired with, which join by themselves (11.12's
-          config merge), and no device pairs while the network has a network store
+          config merge), and no device pairs while the network has a network store; while no store takes in what
+          another one holds, a device designates itself alone, by `ur indexer add --store` on the computer that becomes
+          the store: storage.designate refuses any other subject before anything is signed and says why, and the mail
+          setup of §15.4 isn't offered (owner decision 1473)
 enclave   the indexer enclave (DESIGN-COMPUTE.md §11.10) may hold the store only on a persistent volume that outlives
           incarnations and is reattached to each new one, its admission carrying capability bit 4, persistent_disk,
           which the admitting device sets once the evidence verifies and without which readers refuse its designation
@@ -19522,7 +19525,7 @@ The only response fields are the echoed `nonce`, `sidecar_id` and current `free_
 
 **The setup from a desktop app ([owner decision 1101](#od-1101)).** A desktop app reaches its device's core through `ur daemon`, so the daemon makes the same checks for it. Only the person's own app may call: a control session with no agent, no container and no harness process among its ancestors.
 
-- `mail.store.allowed` answers whether this device may offer the setup: an Owner's, on a Community island with no standing store. No other device is asked.
+- `mail.store.allowed` answers whether this device may offer the setup: an Owner's, on a Community island with no standing store. No other device is asked. While no store takes in what another one holds, it answers no (owner decision 1473; §11.13.1's designate row).
 - `mail.store.receiver` asks the listed, admitted, paired receiver now, and answers its id, name and free bytes. Nothing is cached.
 - `mail.store.designate.begin {sidecar_id}` and `.finish` are §5.8's two calls. The first names the receiver the person was shown, asks it again, checks the role, the island, the pairing and the signer's rules, and answers the bytes of that one designation. The app's presence key signs them. The second carries the evidence, and refuses once this device may no longer set up a store. Nothing is signed before it.
 - An act ends unsigned with the session that began it and at its time limit. A quorum the log asks for is still asked, and a migration stays its own act.
