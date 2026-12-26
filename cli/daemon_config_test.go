@@ -667,7 +667,7 @@ func TestUrDesktopTlsInstallsTheDaemonPublisher(t *testing.T) {
 	service := &urDesktopTls{
 		running: running, follower: running.ConfigFollower(), stateDirectory: t.TempDir(), network: &urDaemonNetwork{},
 	}
-	if _, err := service.clientNames(world.ctx); err != nil {
+	if _, err := service.follower.ClientNames(world.ctx); err != nil {
 		t.Fatalf("client names from the verified config head: %v", err)
 	}
 	var publish *sidecar.DaemonMethod

@@ -1,6 +1,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	cryptorand "crypto/rand"
@@ -1019,6 +1020,33 @@ func TestAnAnswerPastItsBoundIsRefused(t *testing.T) {
 	api.SetByJwt(testByJwt)
 	if _, err := api.Bind(context.Background(), []byte("synthetic-binding")); !errors.Is(err, ErrSidecarApiReply) {
 		t.Errorf("err %v", err)
+	}
+}
+
+// The log's fullest page, one of bases with 4 MiB of rows, is read, though it passes the bound of other answers.
+func TestTheFullestPageOfTheLogIsRead(t *testing.T) {
+	settings := validSidecarSettings()
+	settings.ApiResponseByteCount = DefaultSidecarSettings().ApiResponseByteCount
+	page := func(rowsByteCount int) (*ConfigProjection, error) {
+		body, err := json.Marshal(&sidecarConfigProjectionReply{
+			Entries: [][]byte{bytes.Repeat([]byte{1}, 256<<10)}, Rows: [][]byte{bytes.Repeat([]byte{2}, rowsByteCount/2), bytes.Repeat([]byte{3}, rowsByteCount/2)}, More: true,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		api, err := newSidecarApi(settings, answerWith(200, string(body)), testApiClock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		api.SetByJwt(testByJwt)
+		return api.GetConfigProjection(t.Context(), 7)
+	}
+	full, err := page(configRowsMaxByteCount)
+	if err != nil || !full.More || len(full.Entries) != 1 || len(full.Rows) != 2 || len(full.Rows[1]) != configRowsMaxByteCount/2 {
+		t.Fatalf("the fullest page: %v", err)
+	}
+	if _, err := page(2 * configRowsMaxByteCount); !errors.Is(err, ErrSidecarApiReply) {
+		t.Fatalf("a page past the bound: %v", err)
 	}
 }
 

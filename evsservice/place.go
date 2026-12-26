@@ -480,19 +480,20 @@ type evsHostedMergeView interface {
 // Whether what came to repoId under migrationId from the log sourceGenesis begins may open here as expected, by this
 // network's state: only while the entry stands that gives that very store over in this very move (owner decision 1347), and
 // only what the entry names (decision 1439), since readers go by it later. Until then the store at home takes writes, and
-// two would. Once the entry's designation ended, what was left there is never merged.
-func mergeArrivalGivenOver(view sidecar.GkmAuthView, repoId sidecar.Id, sourceGenesis []byte, migrationId sidecar.Id, expected []byte) bool {
+// two would. Once the entry's designation ended, what was left there is never merged. given tells the two apart: without a
+// standing entry the asker waits for one, while an entry never changes what it names, so waiting for that never ends.
+func mergeArrivalGivenOver(view sidecar.GkmAuthView, repoId sidecar.Id, sourceGenesis []byte, migrationId sidecar.Id, expected []byte) (given bool, named bool) {
 	merged, ok := view.(evsHostedMergeView)
 	if !ok || len(sourceGenesis) != sha256.Size || migrationId == (sidecar.Id{}) {
-		return false
+		return false, false
 	}
-	entry, given := merged.HostedStoreMergeOf([sha256.Size]byte(sourceGenesis))
-	if !given || entry.EndedAt != 0 || !entry.Brings(migrationId) {
-		return false
+	entry, stands := merged.HostedStoreMergeOf([sha256.Size]byte(sourceGenesis))
+	if !stands || entry.EndedAt != 0 || !entry.Brings(migrationId) {
+		return false, false
 	}
 	brought, named := entry.Repo(repoId)
 	digest := sidecar.EvsMergeActivationDigest(repoId, migrationId, entry.SourceGenesisSha256, brought.RefsSha256, brought.GroupFormSha256)
-	return named && bytes.Equal(digest[:], expected)
+	return true, named && bytes.Equal(digest[:], expected)
 }
 
 // Whether what stands of a repo is this merge's hidden copy, or turned into it: the tombstone of the copy before it, once

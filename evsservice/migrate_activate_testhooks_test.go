@@ -47,6 +47,7 @@ func TestMigrateSealRechecksTheBoundaryOnResume(t *testing.T) {
 	head := world.head()
 	next := world.sourceOnlyPush(refId, 1, [32]byte(head.Head.GetChain()))
 	path := world.activationPath(world.activationDigest())
+	world.entry.Repos = []sidecar.ConfigHostedMergeRepo{world.brought()}
 	if filed := world.call(world.token, http.MethodPut, path, nil); filed.Code != http.StatusOK {
 		t.Fatalf("file what the copy opens as: %d %s", filed.Code, refusalOf(t, filed).GetCode())
 	}

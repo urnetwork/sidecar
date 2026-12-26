@@ -9,10 +9,12 @@
 //	resident   tells the topic to a sidecar's client alone: a forwarding device client is told team only (owner decision
 //	           197), and with no live resident the hint's wake goes to the app as mail's does, a topic class and a
 //	           version and nothing else (§18.7, WK4)
-//	device     each client generation's push holds the topic for the Sidecar's support client (supportHintComponent):
-//	           a hint, or a resync notice that the topic moved, wakes the client's loop, which reads the member's events
-//	           from its cursor over its own session and tells its listeners each new one's enumerated fields; a hint
-//	           naming another product's conversation, the sidecar product's dock, asks nothing of this client
+//	device     each client generation's push holds the topic for the Sidecar's support client (supportHintComponent),
+//	           from when the client asks the service for events (SupportClient.asks). Holding it is this device's own
+//	           filter of the hints that reach it, and tells no server. A hint, or a resync notice that the topic
+//	           moved, wakes the client's loop, which reads the member's events from its cursor over its own session and
+//	           tells its listeners each new one's enumerated fields; a hint naming another product's conversation, the
+//	           sidecar product's dock, asks nothing of this client
 //	listeners  a running agent's watch (ur support watch, MCP's resources/updated on ur://support/urnetwork) and the
 //	           apps' notification hook, for which SupportNotificationOf keeps support's replies and status moves, so the
 //	           app composes its own words with no reply's text (FB section 7)
@@ -89,8 +91,8 @@ func (self *SupportClient) takeHint(notice PushNotice) {
 }
 
 // The client's part of each client generation (§5.4's components): it holds the support topic on the generation's
-// push for the client's hints while the generation runs, and keeps nothing in its store. A generation without push
-// holds nothing, and the loop's interval reads meanwhile.
+// push for the client's hints while the generation runs, from when the client asks the service for events, and keeps
+// nothing in its store. A generation without push holds nothing, and the loop's interval reads meanwhile.
 type supportHintComponent struct {
 	client *SupportClient
 }
@@ -103,16 +105,28 @@ func (self *supportHintComponent) Name() string {
 	return supportHintComponentName
 }
 
-// Subscribes the client to the support topic for the generation's life.
+// Subscribes the client to the support topic for the generation's life, at once where the client asks already.
 func (self *supportHintComponent) Attach(env *SidecarEnv) error {
 	if env.Subprotocol == nil {
 		return nil
 	}
-	remove, err := env.Subprotocol.Subscribe(PushTopicSupport, self.client.takeHint)
-	if err != nil {
-		return nil
+	hold := func() {
+		if remove, err := env.Subprotocol.Subscribe(PushTopicSupport, self.client.takeHint); err == nil {
+			context.AfterFunc(env.Ctx, remove)
+		}
 	}
-	context.AfterFunc(env.Ctx, remove)
+	select {
+	case <-self.client.asking:
+		hold()
+	default:
+		go func() {
+			select {
+			case <-env.Ctx.Done():
+			case <-self.client.asking:
+				hold()
+			}
+		}()
+	}
 	return nil
 }
 

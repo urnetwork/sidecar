@@ -44,7 +44,9 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -149,6 +151,9 @@ type mailComponentRun struct {
 	ingestRepoId Id
 	ingestCancel context.CancelFunc
 	ingestor     *MailIngestor
+	// the waiting mail a list last read through it, and when (MailClient.waitingEntries)
+	waitingMail     *MailWaitingList
+	waitingMailTime time.Time
 	// each group repo's goroutine, by repo (mail_component_group.go)
 	groupInboxes map[Id]*mailGroupInbox
 	// the receiver running, what ends it, and what closes its parts after
@@ -894,6 +899,8 @@ func (self *MailClient) passIngest(run *mailComponentRun, binding *MailBinding) 
 	}
 	args := self.ingestArgs(run, binding, mailboxId)
 	args.ResumeDeletions = self.resumeVaultDeletions
+	// Used at (§15.8) is the member's own entries', so a group's inbox notes none
+	args.UsedAt = self.noteVaultUsedAt
 	ingestor, err := parts.ingestor(mailboxId, args)
 	if err != nil {
 		self.log.Warningf("[mail]no ingestor for the mailbox: %v", err)
@@ -918,10 +925,28 @@ func (self *MailClient) passIngest(run *mailComponentRun, binding *MailBinding) 
 // The passes over repoId, the personal inbox or a group repository: both judge deposits at their signed pins.
 func (self *MailClient) ingestArgs(run *mailComponentRun, binding *MailBinding, repoId Id) *MailIngestArgs {
 	root := self.networkRow().Root
+	// a message from the internet leaves its line in the record, as sent mail does (mail_component_smtp.go): a receive
+	// under the grant of the device that took it in, with that device, the count and the size, and nothing of who sent
+	// it, to which address or what it says (§16.8), but for a Team member's own mailbox, which leaves none
+	// (ingestReachGrant). A client of no Sidecar has no record.
+	var reach func(note *RecordReachNote) error
+	if sidecar := self.sidecar; sidecar != nil {
+		reach = func(note *RecordReachNote) error {
+			record, err := sidecar.Record()
+			if err != nil {
+				return err
+			}
+			return record.Reach().Note(note)
+		}
+	}
 	return &MailIngestArgs{
 		blockDelivery: self.mailBlockIngest,
-		SidecarId:     self.sidecarId,
-		Root:          root,
+		Reach:         reach,
+		ReachGrant: func(address string, depositorId Id) *MailIngestGrant {
+			return self.ingestReachGrant(repoId, address, depositorId)
+		},
+		SidecarId: self.sidecarId,
+		Root:      root,
 		Authority: &MailIngestAclAuthority{
 			Engine: binding.Engine,
 			Root:   root,
@@ -960,6 +985,44 @@ func (self *MailClient) ingestArgs(run *mailComponentRun, binding *MailBinding, 
 		Log:       self.log,
 		Settings:  self.settings.Ingest,
 	}
+}
+
+// The grant a message received into repoId came in under, at the verified policy position: what lets the depositing
+// device listen for the mail of the address's zone, the network's or a Team scope's (AclState.mayReceive), which a person
+// gave it once (§15.5). Nil where that is no filed grant, as it is under a rule of the policy document, whose id no
+// receipt takes (RecordReach.Note), or no longer stands. Nil too for a Team member's own mailbox: a Team's receives go
+// to the team record, which its admins read, and when one person gets mail is about that person, so only its group and
+// admin inboxes leave the line (owner decision 1470).
+func (self *MailClient) ingestReachGrant(repoId Id, address string, depositorId Id) *MailIngestGrant {
+	binding, _, state, err := self.state()
+	if err != nil {
+		return nil
+	}
+	if state.teamNetwork() {
+		repo := state.repos[repoId]
+		if repo == nil || !AclRepoIsInbox(repo.row) {
+			return nil
+		}
+	}
+	recipient, ok := MailReceiverRecipient(self.networkRow().Root, address)
+	if !ok {
+		return nil
+	}
+	scope := AclScope{}
+	if label := recipient.Zone.Scope; label != "" {
+		config, ok := state.View().(*ConfigState)
+		if !ok || config == nil {
+			return nil
+		}
+		if scope, ok = config.TeamScope(label); !ok {
+			return nil
+		}
+	}
+	decision := state.mayReceive(AclSidecarSubject(depositorId), scope, self.clock.Now())
+	if !decision.Allowed || state != binding.Engine.State() || len(decision.Rule.GetRuleId()) != sha256.Size {
+		return nil
+	}
+	return &MailIngestGrant{GrantId: bytes.Clone(decision.Rule.GetRuleId()), PolicyVersion: state.Pin().GetVersion()}
 }
 
 // Drops the view's kept month where the mailbox's ingest wrote, so the next list reads it afresh, and raises IDLE's

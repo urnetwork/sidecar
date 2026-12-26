@@ -70,6 +70,15 @@ func TestCloudGcpBrowserSignIn(t *testing.T) {
 			return address + "#" + values.Encode()
 		}
 	}
+	// the redirect somewhere else. One that isn't changed at all would be taken, and prove nothing
+	moved := func(from string, to string) func(redirect string) string {
+		return func(redirect string) string {
+			if strings.Count(redirect, from) != 1 {
+				t.Fatalf("the redirect has no %s", from)
+			}
+			return strings.Replace(redirect, from, to, 1)
+		}
+	}
 	taken := map[string]func(redirect string) string{
 		"no scope, as nothing else than asked": edit(func(values url.Values) { values.Del("scope") }),
 		"with Google's iss":                    edit(func(values url.Values) { values.Set("iss", world.settings.OauthIssuer) }),
@@ -95,10 +104,11 @@ func TestCloudGcpBrowserSignIn(t *testing.T) {
 			address, fragment, _ := strings.Cut(redirect, "#")
 			return address + "?" + fragment + "#" + fragment
 		},
-		"another page": func(redirect string) string { return strings.Replace(redirect, "/return#", "/other#", 1) },
-		"another origin": func(redirect string) string {
-			return strings.Replace(redirect, "https://ur.io/", "https://ur.example/", 1)
-		},
+		"another page":       moved("/cloud-return#", "/other#"),
+		"a page below it":    moved("/cloud-return#", "/cloud-return/other#"),
+		"another origin":     moved("https://sidecar.ur.io/", "https://sidecar.ur.example/"),
+		"ur.io's own origin": moved("https://sidecar.ur.io/", "https://ur.io/"),
+		"without TLS":        moved("https://sidecar.ur.io/", "http://sidecar.ur.io/"),
 	}
 	for name, change := range refused {
 		signIn := begin()
