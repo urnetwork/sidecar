@@ -430,3 +430,36 @@ func TestStorageMigrationProvesAConsumedDepositsSlot(t *testing.T) {
 		}
 	}
 }
+
+// The copy of such a mailbox passes a slot that its letter's CONSUME took, and keeps the letter's version; a slot that
+// went with no CONSUME stops it.
+func TestStorageMigrationPassesASlotItsReaderConsumed(t *testing.T) {
+	for _, consumed := range []bool{true, false} {
+		world := newEvsTestWorld(t)
+		slotId := evsTestId("a letter's slot")
+		version := world.push(&evsTestChange{path: "letter", content: []byte("read long ago"), slotId: &slotId})
+		if consumed {
+			world.nextFlags = uint32(protocol.EvsPushFlag_EVS_PUSH_CONSUME)
+		}
+		world.push(&evsTestChange{path: "letter"})
+		delete(world.slots, string(slotId.Bytes()))
+		reader := world.reader(t, evsTestId("migration reader"))
+		mirror, err := newEvsMigrationMirror(reader.client, world.repoId, evsTestId("migration"), DefaultEvsMirrorSettings())
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = mirror.syncMigration(t.Context())
+		if !consumed {
+			if !errors.Is(err, ErrEvsReseedMirrorPartial) {
+				t.Errorf("a slot that went with no CONSUME: %v", err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatalf("a slot that its reader consumed: %v", err)
+		}
+		if held, err := mirror.store.Has(EvsMirrorStatementKey(world.refId, version)); err != nil || !held {
+			t.Errorf("the letter's version is copied %t, %v", held, err)
+		}
+	}
+}

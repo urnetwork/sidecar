@@ -73,3 +73,34 @@ func TestAttachedRunStopsAtDeadline(t *testing.T) {
 		}
 	}
 }
+
+// DUE-9. The tool sets the limit itself as it answers with a later run that
+// started, so no such run goes on past the deadline for want of its stop.
+func TestAttachedLaterRunIsLimitedByItsTool(t *testing.T) {
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	agent := world.agent(t, nil).(*harnessAgent)
+	agent.startDeadline(&harnessInput{requested: world.clock.Now()})
+	thread, err := NewAgentThreadId()
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := NewHarnessCall(&HarnessCallArgs{Run: agent.run, AgentName: "fix", Profile: HarnessProfileLocal, ToolCallId: "later", ToolName: "harness_run"})
+	call.agent, call.timer = agent, agent.watchLater(func() {})
+	// the person approved the run's start, which landed
+	call.agentSend = &AgentTaintedSend{prepared: &agentPreparedSend{message: &AgentMessage{Thread: thread}}}
+	call.outcome = &SidecarOutcome{State: ApprovalOutcomeDone}
+	limits := func() int {
+		agent.deadline.lock.Lock()
+		defer agent.deadline.lock.Unlock()
+		return len(agent.deadline.actions)
+	}
+	before := limits()
+	tool := &harnessAgentsTool{spec: &AgentToolSpec{Name: "harness_run"}}
+	result, err := tool.Execute(context.WithValue(t.Context(), harnessCallContextKey{}, call), "later", nil, nil)
+	if err != nil || result.Text != "run "+thread.String() {
+		t.Fatalf("the later run answered %+v, %v", result, err)
+	}
+	if got := limits(); got != before+1 {
+		t.Fatalf("a later run that started has %d limits, not one", got-before)
+	}
+}
