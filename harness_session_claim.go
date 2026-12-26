@@ -342,6 +342,13 @@ func (self *harnessSessionClaims) stopping() bool {
 	return self.drained != nil || self.owner != nil && self.owner.Err() != nil
 }
 
+// Has the wait before the session may be taken from its holder begin anew at the next read.
+func (self *harnessSessionClaims) forget(runId Id) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	delete(self.observations, runId)
+}
+
 // Reads a fresh claim, remembering only an uninterrupted version.
 func (self *harnessSessionClaims) observe(ctx context.Context, vault *sessionClaimVault, runId Id) (Id, uint64, error) {
 	moved := vault.moved()
