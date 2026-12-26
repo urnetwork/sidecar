@@ -126,6 +126,17 @@ func (self *Sidecar) endNetwork(ctx context.Context, networkId Id, keepStores bo
 		self.coreSecrets = nil
 		self.endedGeneration = 0
 	}()
+	// what writes files of its own for the network stops before they are erased
+	ends := func() []func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		ends := self.networkEnds
+		self.networkEnds = nil
+		return ends
+	}()
+	for _, end := range ends {
+		end()
+	}
 	// a pass of the run loop that saw no network has closed the store this device serves and ended the generation
 	self.wake()
 	self.closeRecordPinSession()
@@ -154,6 +165,15 @@ func (self *Sidecar) endNetwork(ctx context.Context, networkId Id, keepStores bo
 	self.enqueueEvent(event)
 	self.log.Infof("[identity]the network ended here and is being erased")
 	return nil
+}
+
+// Has end run once, as this Sidecar's network ends here for good, before anything of it is erased: for what writes
+// files of the network outside net/ by itself, as a phone's file links do (socket_share_app.go). Nothing of it may write
+// once end returned.
+func (self *Sidecar) onNetworkEnd(end func()) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.networkEnds = append(self.networkEnds, end)
 }
 
 // Waits until the run loop has finished a pass that began at wake number or later, or has ended. False when ctx ends

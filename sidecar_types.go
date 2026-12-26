@@ -41,8 +41,10 @@ type Sidecar struct {
 	state *MonitorValue[SidecarState]
 	// Under stateLock: the idle time closed the keychain, so the next use opens it, and the client that it ended is not
 	// back yet.
-	idleLocked     bool
-	resumes        bool
+	idleLocked bool
+	resumes    bool
+	// Under stateLock: what each ends as the network ends here for good (onNetworkEnd).
+	networkEnds    []func()
 	eventCallbacks *CallbackList[func(sidecarQueuedEvent)]
 	// ServiceToken's cache, under its own lock (api_service_token.go).
 	serviceTokens sidecarServiceTokens
