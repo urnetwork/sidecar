@@ -146,7 +146,18 @@ func TestAFollowersHostLooksUpWritesToItsZone(t *testing.T) {
 func TestAFollowersHostLooksUpItsZoneOnceItsNetworkIsKnown(t *testing.T) {
 	owner, follower, engine, config := newTestApprovalHost(t)
 	owner.sidecarApi = newTestSidecarApi(t, answerWith(503, `{}`))
-	owner.settings.Mcp.ApprovalPollInterval = 10 * time.Millisecond
+	clock := &testApprovalPollClock{recordTestClock: newRecordTestClock(), armed: make(chan testApprovalPollWait, 16)}
+	owner.settings.Clock, owner.clock, follower.clock = clock, clock, clock
+	awaitArmed := func(what string) testApprovalPollWait {
+		t.Helper()
+		select {
+		case wait := <-clock.armed:
+			return wait
+		case <-time.After(30 * time.Second):
+			t.Fatalf("%s waits for nothing", what)
+			return testApprovalPollWait{}
+		}
+	}
 	networkId := owner.networkId
 	owner.networkId = nil
 	remove, serve := follower.hostApprovals(engine, config, func() {})
@@ -163,20 +174,18 @@ func TestAFollowersHostLooksUpItsZoneOnceItsNetworkIsKnown(t *testing.T) {
 		follower.cancel()
 		<-served
 	}()
+	try := awaitArmed("a host without its network")
 	func() {
 		owner.stateLock.Lock()
 		defer owner.stateLock.Unlock()
 		owner.networkId = networkId
 	}()
+	try.due <- clock.Now()
+	// once the gate stands its inbox runs, and arms its first poll
+	awaitArmed("the gate's inbox")
 	for _, kind := range []SidecarActionKind{SidecarActionDnsSet, SidecarActionDnsDelete, SidecarActionForward} {
-		for end := time.Now().Add(30 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-			err := owner.OutwardActionReady(kind)
-			if err == nil {
-				break
-			}
-			if time.Now().After(end) {
-				t.Fatalf("kind %d, its network known: %v", kind, err)
-			}
+		if err := owner.OutwardActionReady(kind); err != nil {
+			t.Fatalf("kind %d, its network known: %v", kind, err)
 		}
 	}
 }
