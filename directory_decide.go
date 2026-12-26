@@ -427,20 +427,23 @@ func (self *DirectoryAccessRequests) Decide(ctx context.Context, args *Directory
 	if journal == nil {
 		return nil, ErrDirectoryJournalUnbound
 	}
-	// a decision this device already journaled is taken up, never made again
+	// a decision this device already journaled is taken up, never made again, but for an approval of which nothing is signed
 	state, err := journal.state(args.RequestId)
 	if err != nil {
 		return nil, err
 	}
-	if state != nil && (DirectoryOutcome(state.intent.Outcome) == DirectoryOutcomeApproved) != args.Approve {
-		if state.ended != "" || state.statement != nil || state.entry != nil || args.Approve {
+	if state != nil {
+		unsigned := state.ended == "" && state.statement == nil && state.entry == nil
+		if approved := DirectoryOutcome(state.intent.Outcome) == DirectoryOutcomeApproved; approved && unsigned {
+			// an approval cut short before anything was signed: the person denies it now, or approves it as they choose now,
+			// which can be for less time
+			if err := self.withdrawDecision(journal, state); err != nil {
+				return nil, err
+			}
+			state = nil
+		} else if approved != args.Approve {
 			return nil, fmt.Errorf("%w: this device decided it otherwise", ErrDirectoryRequestDecided)
 		}
-		// an approval cut short before anything was signed, which the person now denies
-		if err := self.withdrawDecision(journal, state); err != nil {
-			return nil, err
-		}
-		state = nil
 	}
 	if state != nil {
 		return self.decideNow(ctx, journal, state)

@@ -144,6 +144,25 @@ func TestADecisionCutShortIsNotSignedBySyncWithoutTheirCheck(t *testing.T) {
 	}
 }
 
+// An approval that a lost connection cut short, approved again for less time: the person's newest choice is signed, once.
+func TestAnApprovalCutShortIsGivenAsChosenNext(t *testing.T) {
+	env := newTestDecideEnv(t)
+	filed := env.mustFile(env.requester, env.ask())
+	statements := &testCheckedStatements{testStatements: env.statements[env.approver.writer.sidecarId], offline: 1, answer: func() error { return nil }}
+	env.bindPerson(env.approver, statements, nil)
+	if _, err := env.decide(env.approver, filed.RequestId, true); !errors.Is(err, errTestOffline) {
+		t.Fatalf("an approval with no connection answered %v", err)
+	}
+	less := env.world.clock.Now().Add(time.Hour).UnixMilli()
+	if _, err := env.approver.client.Decide(t.Context(), &sidecar.DirectoryDecideArgs{RequestId: filed.RequestId, Approve: true, GrantExpiresMillis: less}); err != nil {
+		t.Fatal(err)
+	}
+	env.upkeep(env.approver)
+	if statements.signCount != 1 || statements.accesses[0].ExpiresMillis != less {
+		t.Fatalf("%d signed, the first until %d, chosen %d", statements.signCount, statements.accesses[0].ExpiresMillis, less)
+	}
+}
+
 // A request that names no access asks to look only, and an approval of it gives no more.
 func TestARequestAsksToLookOnlyUnlessItSaysMore(t *testing.T) {
 	env := newTestDecideEnv(t)
