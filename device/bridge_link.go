@@ -20,7 +20,7 @@
 //	         (bridge_refused_client.go), since the target may have paired again as another client; so does each
 //	         LinkDownTimeout in which a link still without a session was sent a packet, or one whose latest contract was
 //	         refused or whose latest session failed, and a window client's failed establishment, which alone marks
-//	         nothing down
+//	         nothing down. With no ClockCheckInterval to bring a pass, as on a phone, that packet wakes run itself
 //	close    on the manager's own goroutine, outside every lock, never inside a client's callback (CODESTYLE's
 //	         CloseAndWait rule): a client's callbacks only set flags and wake it
 //	share    a share link (§17.9, C18) reaches a host of another network: its target's binding must name that network
@@ -213,6 +213,9 @@ type bridgeLinkBuilt struct {
 	// run's own: until when the link's target is not told of again, and the route second it was last told of
 	targetToldUntil  time.Time
 	targetToldSecond uint32
+	// unix ns from which a packet wakes run, once, to tell of the target again, where no ClockCheckInterval brings a pass
+	// that sees the packet; 0 for none
+	askAtNano atomic.Int64
 	// the connect timeout was reported
 	connectTimedOut atomic.Bool
 	// the latest strict_exp a window client was signed for, unix ms, 0 for none
@@ -486,6 +489,9 @@ func (self *BridgeLinkManager) route(linkId BridgeLinkId, now time.Time) (connec
 		if built.firstRouteNano.Load() == 0 && built.firstRouteNano.CompareAndSwap(0, now.UnixNano()) {
 			self.wakeRun()
 		}
+		if askAtNano := built.askAtNano.Load(); askAtNano != 0 && askAtNano <= now.UnixNano() && built.askAtNano.CompareAndSwap(askAtNano, 0) {
+			self.wakeRun()
+		}
 		return built.client, bridgeLinkRouteClient
 	}
 	if now.UnixNano() < link.retryUntilNano.Load() {
@@ -601,6 +607,8 @@ func (self *BridgeLinkManager) maintain() time.Time {
 			if built := link.built.Load(); built != nil {
 				refused := built.refused.Swap(false)
 				unestablished := built.establishFailed.Swap(false)
+				// the link stands without a session, so a packet has its target told of again
+				asks := false
 				if first := built.firstRouteNano.Load(); first != 0 && !built.sealed.Load() {
 					deadline := time.Unix(0, first).Add(self.settings.LinkConnectTimeout)
 					if now.Before(deadline) {
@@ -612,14 +620,18 @@ func (self *BridgeLinkManager) maintain() time.Time {
 							refused = true
 						}
 						// a target that was away may come back as another client, so a packet since asks again; the
-						// passes ClockCheckInterval brings see it
+						// passes ClockCheckInterval brings see it, or the packet brings one (askAtNano)
+						asks = true
 						if built.targetToldSecond < link.lastRouteSecond.Load() {
 							unestablished = true
 						}
 					}
-				} else if built.failing.Load() && built.targetToldSecond < link.lastRouteSecond.Load() {
+				} else if built.failing.Load() {
 					// the target may have paired again since it was last told of, as a device that was removed first
-					unestablished = true
+					asks = true
+					if built.targetToldSecond < link.lastRouteSecond.Load() {
+						unestablished = true
+					}
 				}
 				if refused {
 					downs = append(downs, link.id)
@@ -629,6 +641,12 @@ func (self *BridgeLinkManager) maintain() time.Time {
 					built.targetToldSecond = self.routeSecond(now)
 					refusedTargets = append(refusedTargets, link.target)
 				}
+				askAtNano := int64(0)
+				if asks && self.settings.ClockCheckInterval <= 0 && !link.target.hostClientPinned() {
+					// what is left of the wait as the check above reads it, so a packet never brings a pass before its end
+					askAtNano = now.UnixNano() + max(0, int64(built.targetToldUntil.Sub(now)))
+				}
+				built.askAtNano.Store(askAtNano)
 			}
 			if built := link.built.Load(); built != nil {
 				active := built.builtAt
