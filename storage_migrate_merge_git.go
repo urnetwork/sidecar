@@ -129,6 +129,22 @@ func storageMergeGitMark(destinationId Id, refName []byte, tip EvsGitOid) string
 	return hex.EncodeToString(sum[:sha256.Size/2])
 }
 
+// The target of this ref's import that an earlier run of the merge left unfinished, nil for none. What stands there is
+// that import's own cut, which goes on, and no other history that the ref would meet.
+func storageMergeGitUnfinished(args *StorageMergeArgs, sourceDir string, tip EvsGitOid) ([]byte, error) {
+	records, err := evsImportRecords(args.Destination.Client().args.Store, args.Destination.RepoId())
+	if err != nil {
+		return nil, err
+	}
+	for _, record := range records {
+		// the directory is this migration's and this ref's alone
+		if record.Dir == sourceDir && record.SourceTip == tip.String() {
+			return record.Target, nil
+		}
+	}
+	return nil, nil
+}
+
 // See the file header.
 func storageMergeGit(ctx context.Context, args *StorageMergeArgs, refName []byte, result *StorageMergeResult) error {
 	if err := storageMergeGitPreflight(args); err != nil {
@@ -172,10 +188,16 @@ func storageMergeGit(ctx context.Context, args *StorageMergeArgs, refName []byte
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrStorageMergeRefused, err)
 	}
-	target := refName
-	destinationTip, err := storageMergeGitTip(ctx, args.Destination, refName, destinationDir)
+	target, err := storageMergeGitUnfinished(args, sourceDir, source.Tip)
 	if err != nil {
 		return err
+	}
+	var destinationTip *EvsGitOid
+	if target == nil {
+		target = refName
+		if destinationTip, err = storageMergeGitTip(ctx, args.Destination, refName, destinationDir); err != nil {
+			return err
+		}
 	}
 	if destinationTip != nil {
 		if *destinationTip == source.Tip {
