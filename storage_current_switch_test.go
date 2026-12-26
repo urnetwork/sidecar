@@ -623,6 +623,45 @@ func TestStorageCurrentSwitchFollowsMovedOnlyToTheNamedStore(t *testing.T) {
 	}
 }
 
+// A start in the middle of a move to the hosted store: the settings are there already, and the store at home says so to the
+// first read, before the device's follower runs. The files that are still at home stay in use there. A device that knows of
+// no move follows the answer as a whole.
+func TestStorageCurrentSwitchKeepsHomeAtAStartInTheMiddleOfAMove(t *testing.T) {
+	instance, _, _ := enrolledInstance(t)
+	deviceId := NewId()
+	sidecar := newTestStorageSidecar(t, instance, deviceId)
+	sidecar.setIdentity(nil, &SidecarIdentity{SidecarId: deviceId, NetworkId: testNetworkId})
+	sidecar.sidecarApi = newTestSidecarApi(t, answerWith(http.StatusOK, `{}`))
+	sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+	component := newTestStorageComponent(t, sidecar, false)
+	sidecar.leg = &sidecarConnectLeg{sidecar: sidecar, components: []SidecarComponent{component}}
+	component.Opened(&SidecarStoreEnv{NetworkId: testNetworkId, Log: sidecar.log})
+	if component.Service() == nil {
+		t.Fatal("the store at home is not open")
+	}
+	hosted := true
+	sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierPro, StorageHosted: &hosted})
+	moved := &EvsError{Status: http.StatusConflict, Code: protocol.EvsRefusalCode_EVS_REFUSAL_MOVED, MovedTo: protocol.EvsStoreMode_EVS_STORE_HOSTED}
+	repos := sidecar.hostedRepos()
+	repos.add(NewId())
+	handle := sidecar.CurrentStore()
+	if err := handle.Err(); err != nil || handle.evs.repoRoute == nil || !handle.evs.repoRoute.follows() || handle.evs.observeStoreMove == nil {
+		t.Fatalf("the store at home sends no call on: %v", err)
+	}
+	handle.evs.observeStoreMove(moved)
+	if _, inUse := sidecar.StorageStoreRefs(); !storageCurrentTestIs(inUse, StorageModeIsland, &deviceId) {
+		t.Fatalf("in use after one repo's answer: %+v", inUse)
+	}
+	repos.clear()
+	if handle.evs.repoRoute.follows() {
+		t.Fatal("a device with no follower and no move tells its repos apart")
+	}
+	handle.evs.observeStoreMove(moved)
+	if _, inUse := sidecar.StorageStoreRefs(); !storageCurrentTestIs(inUse, StorageModeHosted, nil) {
+		t.Fatalf("in use after the whole store's answer: %+v", inUse)
+	}
+}
+
 // A transport answering every request status with body.
 type storageCurrentTestAnswer struct {
 	status int

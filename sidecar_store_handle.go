@@ -174,7 +174,7 @@ func (self *StorageStoreHandle) LogClient() (ConfigLogClient, error) {
 	if self.logClient == nil {
 		return nil, ErrStorageStoreUnreachable
 	}
-	if self.hosted != nil && self.hosted.hasLog() {
+	if self.hosted != nil && self.hosted.follows() && self.hosted.hasLog() {
 		return &storageHostedLogClient{log: self.hostedLog, hosted: self.hosted}, nil
 	}
 	return self.logClient, nil
@@ -288,13 +288,13 @@ func (self *Sidecar) activeStoreHandle(ref StorageStoreRef) *StorageStoreHandle 
 		handle.selection = selection
 	}
 	if active && handle.Err() == nil {
-		// a device that follows no log knows no repo of the network, so it follows an answer only as a whole
-		if hosted := self.hostedStoreHandle(); !storageRefHosted(ref) && hosted.Err() == nil && self.ConfigFollower() != nil {
+		// also before the follower runs: its own first read, at a start in the middle of a move, asks for the settings
+		if hosted := self.hostedStoreHandle(); !storageRefHosted(ref) && hosted.Err() == nil {
 			handle.hosted, handle.hostedLog = self.hostedRepos(), hosted.logClient
 			handle.evs.repoRoute, handle.gkm.repoRoute = handle.hosted, handle.hosted
 		}
 		observe := func(err error) {
-			if handle.hosted != nil && handle.hosted.heard(err) {
+			if handle.hosted != nil && handle.hosted.follows() && handle.hosted.heard(err) {
 				return
 			}
 			claim, ok := StorageMoveClaimOf(err)
