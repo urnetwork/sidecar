@@ -415,6 +415,70 @@ func TestDirectoryViewGoesOnPastASignedLoss(t *testing.T) {
 	}
 }
 
+// A view left open while its directory comes back shorter reads it again from its start under a signed statement, whether
+// the view's own listing meets the loss or evs's pins had taken it before: what was lost shows no more, and nothing alarms.
+// Where evs will not show the stream's head, the stream was wound back: each listing alarms, and the view keeps what it
+// verified, as a sync does.
+func TestOpenDirectoryViewTakesASignedLoss(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		taken   bool
+		lookErr error
+		items   int
+		looks   int
+		alarms  int
+	}{
+		{name: "met by the listing", items: 1, looks: 1},
+		{name: "taken before", taken: true, items: 1},
+		{name: "not shown", lookErr: &sidecar.RecordStreamRefusal{Code: protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND}, items: 3, looks: 2, alarms: 2},
+	} {
+		world := newTestDirectoryWorld(t, nil)
+		memberId := sidecar.NewId()
+		writer := world.memberWriter(memberId)
+		world.publish()
+		for range 3 {
+			writer.announce(testRunItem(writer.sidecarId, &memberId, sidecar.NewId(), 1, world.clock.Now().UnixMilli()))
+		}
+		phone := world.reader(nil)
+		cards := &testDirectoryLossCards{DirectoryCards: world.cardsFor(world.readerId), writerId: writer.sidecarId, loss: &sidecar.RecordStreamLoss{
+			RefId: sidecartest.FakeRecordStreamRefId(world.directoryId, writer.sidecarId), IncidentId: []byte("synthetic incident"), Version: 1,
+		}}
+		phone.client.Bind(cards, nil)
+		view, err := phone.client.View(&sidecar.DirectoryViewArgs{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := view.Fetch(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if page := view.List(nil); len(page.Items) != 3 || !page.Coverage.Complete || cards.lookedCount != 0 {
+			t.Fatalf("%s: %d items before the loss, %+v, after %d looks", c.name, len(page.Items), page.Coverage, cards.lookedCount)
+		}
+
+		cards.lookErr = c.lookErr
+		if c.lookErr == nil {
+			cards.cut = 1
+		}
+		if c.taken {
+			cards.taken = []*sidecar.RecordStreamLoss{cards.loss}
+		}
+		world.windBack(writer.sidecarId, 1)
+		for range 2 {
+			if err := view.Fetch(t.Context()); err != nil {
+				t.Fatalf("%s: %v", c.name, err)
+			}
+			if page := view.List(nil); len(page.Items) != c.items || !page.Coverage.Complete {
+				t.Errorf("%s: %d items, %+v", c.name, len(page.Items), page.Coverage)
+			}
+		}
+		alarms := phone.alarmReasons()
+		if len(alarms) != c.alarms || phone.alarmsNaming(sidecar.SidecarRecordAlarmChainFork, writer.sidecarId) != c.alarms || cards.lookedCount != c.looks {
+			t.Errorf("%s: alarms %v after %d looks", c.name, alarms, cards.lookedCount)
+		}
+		view.Close()
+	}
+}
+
 // A stream listed shorter whose head evs then will not show is one wound back, as with no loss at all: it alarms
 // chain_fork, the copy keeps what it verified, though the refusal is one that ends the read of a whole directory, and the
 // other streams are read on. A look that evs could not answer for now fails the first sync alone, with no alarm. Each

@@ -82,6 +82,9 @@ var (
 	ErrRecordLogOff = errors.New("record log is off")
 	// This device does not govern the next batch, so it signs none (section 10.2's step 1).
 	ErrRecordLogNotCheckpointer = errors.New("record log is another device's to checkpoint")
+	// The settings name this device under a log key it doesn't hold: its state was lost, or On drew a key and ended before
+	// the settings with it were filed. The log goes on once it is turned on again.
+	ErrRecordLogKeyUnfiled = errors.New("record log settings name another log key than this device's: turn it on again")
 	// The reader has not read every stream to its head, so no batch is cut now.
 	ErrRecordLogBehind = errors.New("record log streams not read to their heads")
 	// The log came back without the last batches this device signed, after a site loss or an import, and its log key never
@@ -1186,7 +1189,8 @@ func (self *RecordLog) batchFiled(view *recordLogView, number uint64, note []byt
 
 // Section 10.2's steps for one batch, when one is due or force asks for it, and for a batch an earlier attempt
 // signed and did not finish, always. Answers what it filed; a nil result with a nil error means nothing was due.
-// ErrRecordLogNotCheckpointer, ErrRecordLogOff and ErrRecordLogBehind are step 1's stops, which Status names.
+// ErrRecordLogNotCheckpointer, ErrRecordLogKeyUnfiled, ErrRecordLogOff and ErrRecordLogBehind are step 1's stops, which
+// Status names.
 func (self *RecordLog) Checkpoint(ctx context.Context, logId Id, force bool) (*RecordLogCheckpointResult, error) {
 	if !recordLogVerifiable(self.record.writer.auth(), logId) {
 		return nil, fmt.Errorf("%w: %s", ErrRecordLogUnsupported, logId)
@@ -1254,6 +1258,9 @@ func (self *RecordLog) checkpoint(ctx context.Context, view *recordLogView, forc
 			return nil, ErrRecordLogOff
 		}
 		if !governs(governing) {
+			if governing.checkpointerId == sidecarId {
+				return nil, ErrRecordLogKeyUnfiled
+			}
 			return nil, ErrRecordLogNotCheckpointer
 		}
 		streams, complete := reader.Streams(logId)
