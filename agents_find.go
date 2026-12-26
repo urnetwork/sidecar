@@ -396,6 +396,12 @@ func (self *AgentsClient) rankAgents(ctx context.Context, place *agentsPlace, ar
 	return nil
 }
 
+// Whether a row of the search's coverage says that some of the directory was not looked in, so that a run nobody named
+// may still be there.
+func agentFindTeamGap(row *SearchToolCoverage) bool {
+	return row != nil && (0 < row.Uncovered || row.State == SearchExcludedUnbuilt || row.State == SearchExcludedReceipt || row.State == SearchExcludedUpdate)
+}
+
 // Extends the answer without confusing an external announcement with a local card or an address.
 func (self *AgentsClient) findTeam(ctx context.Context, memberId Id, args *AgentFindArgs, result *AgentFindResult) error {
 	untrusted := "withhold"
@@ -409,7 +415,7 @@ func (self *AgentsClient) findTeam(ctx context.Context, memberId Id, args *Agent
 	if found == nil {
 		return ErrAgentsTeamSearch
 	}
-	team := &AgentFindTeamResult{Matches: []*AgentFindTeamMatch{}, Complete: found.Complete}
+	team := &AgentFindTeamResult{Matches: []*AgentFindTeamMatch{}, Complete: found.Complete && !slices.ContainsFunc(found.Coverage, agentFindTeamGap)}
 	for _, group := range found.Groups {
 		if group == nil || len(group.Runs) == 0 || !group.Active {
 			continue
