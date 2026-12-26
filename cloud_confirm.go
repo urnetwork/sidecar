@@ -268,6 +268,15 @@ func (self *CloudWizard) confirmMaking(ctx context.Context, adapter CloudAdapter
 	return place, self.confirm(ctx, &cloudAct{word: HarnessSaveWordCloudMade, record: shown, person: place.person, price: plan.Price, isPriced: true})
 }
 
+// What the machine of record costs by its cloud's list price of today, nil where the cloud gives none for it.
+func (self *CloudWizard) priceOf(ctx context.Context, record *CloudStackRecord) *CloudPrice {
+	plan, err := self.Plan(ctx, &CloudPlanArgs{Cloud: record.Cloud, Kind: record.Kind, Shape: record.Shape, Region: record.Region, DataDiskGiB: record.DataDiskGiB})
+	if err != nil || plan.MachineType != record.MachineType {
+		return nil
+	}
+	return plan.Price
+}
+
 // Asks before the making of record goes on, unless this is the run that the person said yes to, in the place they said it
 // of. A press is enough where it can't go anywhere else than they said and the sheet names what it costs. Without that it is
 // a making like the first, and takes the passkey: into a place that no record holds yet, or at a price nobody knows.
@@ -304,11 +313,7 @@ func (self *CloudWizard) confirmGoingOn(ctx context.Context, adapter CloudAdapte
 	}
 	shown := cloneCloudStackRecord(record)
 	shown.Planned = planned
-	act.record, act.person, act.isPriced = shown, place.person, true
-	plan, err := self.Plan(ctx, &CloudPlanArgs{Cloud: record.Cloud, Kind: record.Kind, Shape: record.Shape, Region: record.Region, DataDiskGiB: record.DataDiskGiB})
-	if err == nil && plan.MachineType == record.MachineType {
-		act.price = plan.Price
-	}
+	act.record, act.person, act.price, act.isPriced = shown, place.person, self.priceOf(ctx, record), true
 	// Amazon's console, which names no account before it was answered, makes nothing without the person either
 	act.isPress = act.price != nil && (place.account == "" || record.Planned != nil && record.Planned.Account == place.account)
 	if err := self.confirm(ctx, act); err != nil {
