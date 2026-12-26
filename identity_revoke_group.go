@@ -35,11 +35,13 @@ type groupRevokeEffects struct {
 	ctx     context.Context
 	cancel  context.CancelFunc
 	workers sync.WaitGroup
+	// One run's work for the revocation at a log position: rotateKeys, or a test's.
+	rotate func(position uint64) error
 
 	stateLock sync.Mutex
 	closed    bool
 	// The newest run and the log position it was for. A member's removal asks once for each device of theirs, and one
-	// run serves them all.
+	// run serves them all, unless it failed: the next one that asks has it tried again.
 	run         *groupRevokeRun
 	runPosition uint64
 }
@@ -48,6 +50,16 @@ type groupRevokeEffects struct {
 type groupRevokeRun struct {
 	done chan struct{}
 	err  error
+}
+
+// Whether the run ended without making every key it was for.
+func (self *groupRevokeRun) failed() bool {
+	select {
+	case <-self.done:
+		return self.err != nil
+	default:
+		return false
+	}
 }
 
 // Installs a landed revocation's effects over the network's group client, until the answer is called. The answer waits for
@@ -60,6 +72,7 @@ func (self *Sidecar) InstallGroupRevokeEffects(group *GkmGroupClient) func() {
 	}
 	ctx, cancel := context.WithCancel(host)
 	effects := &groupRevokeEffects{sidecar: self, group: group, ctx: ctx, cancel: cancel}
+	effects.rotate = effects.rotateKeys
 	remove := self.InstallRevokeEffects(effects)
 	return func() {
 		remove()
@@ -95,7 +108,7 @@ func (self *groupRevokeEffects) CommitRevocation(ctx context.Context, sidecarId 
 	}
 }
 
-// The run for position, started where the newest one is for an older one.
+// The run for position: the newest one where that is for position or a later one and hasn't failed, else a new one.
 func (self *groupRevokeEffects) startRun(position uint64) (*groupRevokeRun, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -103,7 +116,11 @@ func (self *groupRevokeEffects) startRun(position uint64) (*groupRevokeRun, erro
 		return nil, ErrSidecarClosed
 	}
 	if self.run != nil && position <= self.runPosition {
-		return self.run, nil
+		if !self.run.failed() {
+			return self.run, nil
+		}
+		// still for everything that the failed one was for
+		position = self.runPosition
 	}
 	run := &groupRevokeRun{done: make(chan struct{})}
 	self.run, self.runPosition = run, position
@@ -121,7 +138,7 @@ func (self *groupRevokeEffects) startRun(position uint64) (*groupRevokeRun, erro
 }
 
 // Rotates once this device's keys are judged by a state that holds the revocation.
-func (self *groupRevokeEffects) rotate(position uint64) error {
+func (self *groupRevokeEffects) rotateKeys(position uint64) error {
 	authority, ok := self.sidecar.authority().(*ConfigAuthority)
 	if !ok {
 		return ErrGkmUnavailable
