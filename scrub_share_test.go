@@ -490,6 +490,67 @@ func TestRedactionShareReadsTheTeamsRecord(t *testing.T) {
 	reads("an interval later", 2)
 }
 
+// A first read of the Team's record that takes long holds up no decision: what the person redacts meanwhile reaches the
+// vault, where their other devices take it.
+func TestRedactionShareGoesOnWhileTheTeamsRecordIsRead(t *testing.T) {
+	world := newTestTeamWorld(t)
+	laptop := world.shareDevice(1, nil)
+	repo := world.fixture.Repos[world.teamRecordId]
+	repo.Readers = append(repo.Readers, laptop.sidecarId)
+	if err := world.streams.Grant(world.teamRecordId, laptop.sidecarId, sidecartest.RecordStreamsScope{Read: true}); err != nil {
+		t.Fatal(err)
+	}
+	world.publish()
+	if err := laptop.list.JoinKeysForTest(laptop.list); err != nil {
+		t.Fatal(err)
+	}
+	reading, release := make(chan struct{}, 1), make(chan struct{})
+	laptop.tap.setListing(func(repoId sidecar.Id) {
+		if repoId != world.teamRecordId {
+			return
+		}
+		select {
+		case reading <- struct{}{}:
+		default:
+		}
+		<-release
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ended := make(chan struct{})
+	defer func() {
+		cancel()
+		close(release)
+		<-ended
+	}()
+	laptop.redact("violet key")
+	go func() {
+		defer close(ended)
+		laptop.share.Run(ctx)
+	}()
+	select {
+	case <-reading:
+	case <-ctx.Done():
+		t.Fatal("the Team's record is not read")
+	}
+	laptop.redact("amber key")
+	passed := make(chan error, 1)
+	go func() { passed <- laptop.share.StepVault(ctx) }()
+	select {
+	case err := <-passed:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-ctx.Done():
+		t.Fatal("a decision waits until the Team's record is read")
+	}
+	if err := laptop.record.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if count := len(world.decisions(laptop.sidecarId)); count != 2 {
+		t.Fatalf("the vault holds %d of the two decisions", count)
+	}
+}
+
 // Who waits for what the person decided on another device has the vault read before its interval ends. A read of a moment
 // ago is enough, and with no pass to read it nothing is waited for.
 func TestRedactionShareIsAwaited(t *testing.T) {

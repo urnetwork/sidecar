@@ -1367,18 +1367,20 @@ func (self *BridgeComponent) loadBindings(env *SidecarEnv) {
 // (bridge_refused_client.go); and the rows of the shares a compile waits for, and each ShareTableRefreshInterval those it
 // compiled. A refresh is BindingRefreshInterval after api last answered for the binding, that it has none included, so
 // passes that come meanwhile do not put it off, and a pass nothing woke does not ask again for one api had none of within
-// it: a held binding costs one request a refresh, however many passes there are. After a pass with a read api did not
-// answer, the next comes at the retry (bindingsTimer). A change wants a compile, from the pass's reading of the clock,
-// taken before its first fetch (wantCompileAt). Off the compile's path. No pass starts once the component has closed, a
-// wake or a timer taken as it closed included, so no binding expires and no cache is saved past the end, and a closed
-// component asks the clock for nothing.
+// it: a held binding costs one request a refresh, however many passes there are. A host that follows a share has a pass
+// each ShareTableRefreshInterval too, which reads no binding before its refresh: no entry of the log tells that the
+// accepting network ended the share. After a pass with a read api did not answer, the next comes at the retry
+// (bindingsTimer). A change wants a compile, from the pass's reading of the clock, taken before its first fetch
+// (wantCompileAt). Off the compile's path. No pass starts once the component has closed, a wake or a timer taken as it
+// closed included, so no binding expires and no cache is saved past the end, and a closed component asks the clock for
+// nothing.
 func (self *BridgeComponent) fetchBindings() {
 	// a share link host's network and pinned key, by its sidecar_id, kept for its refreshes
 	shareHosts := map[Id]BridgeCompileWait{}
 	sharesRefreshedAt := time.Time{}
 	// when api last answered that it has none of a binding a compile waits for, ms since the epoch
 	noneMs := map[Id]int64{}
-	// when the first binding is to be read again, zero while no pass has read any
+	// when the first binding or the shares' rows are to be read again, zero while no pass has read any
 	refreshAt := time.Time{}
 	defer close(self.bindingsDone)
 	// select takes any of its ready cases at random: a wake or a timer taken as the component closed reads as the end
@@ -1473,6 +1475,11 @@ func (self *BridgeComponent) fetchBindings() {
 		}
 		changed = self.bindings.Expire(now) || changed
 		changed = self.refreshShareTables(compiled, now, &sharesRefreshedAt) || changed
+		// not at a whole ms, as a binding's is: the pass at this time finds the interval past
+		sharesRefreshAt := sharesRefreshedAt.Add(self.settings.ShareTableRefreshInterval)
+		if bridgeFollowsShares(compiled) && (refreshAt.IsZero() || sharesRefreshAt.Before(refreshAt)) {
+			refreshAt = sharesRefreshAt
+		}
 		if store != nil && (read || changed) {
 			if err := self.bindings.Save(store); err != nil {
 				self.log.Warningf("[bridge]%s the binding cache was not kept: %v", self.args.NetworkId, err)
@@ -1542,6 +1549,12 @@ func (self *BridgeComponent) refreshShareTables(compiled *BridgeCompiled, now ti
 		changed = changed || !bridgeShareRowEqual(before[shareId], self.shareTables.Row(shareId))
 	}
 	return changed
+}
+
+// Whether a compile compiled a share or waits for one's row: a host that serves none has no row to fetch again.
+func bridgeFollowsShares(compiled *BridgeCompiled) bool {
+	return len(compiled.State.GetShareKeys()) != 0 ||
+		slices.ContainsFunc(compiled.Waits, func(wait BridgeCompileWait) bool { return wait.Kind == BridgeCompileWaitShareTable })
 }
 
 // Whether two rows are one: both none, or the same share at the same tables, versions and status.

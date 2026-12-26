@@ -16,7 +16,7 @@
 //	          the delegation's own device, and name this client. It becomes the device's current binding, or a kept one
 //	          where a newer generation is held, and a compile follows
 //	no answer the client waits, asked for again CompileRetryInterval later, doubling to CompileRetryMaxInterval, and at
-//	          each pass a compile wakes
+//	          each pass a compile or another's first refusal wakes; its own next refusals meanwhile wake none
 //	mismatch  api names no device for the client, another device, or a binding that does not verify: principal_mismatch
 //	          is raised, once for a client while it stays refused, and nothing is kept. A later refusal asks again
 //	target    the device role hands over the device a link reaches, and GET /sidecar/identity/<sidecar_id>, the
@@ -121,16 +121,23 @@ func (self *BridgeComponent) stopRefusedClients() {
 	}
 }
 
-// Keeps a refused client or link target for its lookup and wakes the binding fetcher, never blocking. One past the bound
-// is dropped: its next refusal hands it over again.
+// Keeps a refused client or link target for its lookup and wakes the binding fetcher, never blocking. One that waits
+// already wakes nothing: its pass is to come, or api did not answer and its retry is, which no further refusal brings
+// forward, as each flow of a peer refused while api is away would. One past the bound is dropped: its next refusal hands
+// it over again.
 func (self *BridgeComponent) noteRefusedClient(refused bridgeRefusedClient) {
-	func() {
+	added := func() bool {
 		self.refusedClients.stateLock.Lock()
 		defer self.refusedClients.stateLock.Unlock()
-		if len(self.refusedClients.waiting) < self.settings.RefusedClientMaxCount && !slices.Contains(self.refusedClients.waiting, refused) {
-			self.refusedClients.waiting = append(self.refusedClients.waiting, refused)
+		if self.settings.RefusedClientMaxCount <= len(self.refusedClients.waiting) || slices.Contains(self.refusedClients.waiting, refused) {
+			return false
 		}
+		self.refusedClients.waiting = append(self.refusedClients.waiting, refused)
+		return true
 	}()
+	if !added {
+		return
+	}
 	select {
 	case self.bindingsWake <- struct{}{}:
 	default:
@@ -138,8 +145,9 @@ func (self *BridgeComponent) noteRefusedClient(refused bridgeRefusedClient) {
 }
 
 // Fires as the binding fetcher's next pass comes with nothing to wake it: at the retry of a lookup or a binding's read
-// that got no answer, else at refreshAt, when the first binding is to be read again, and never later than a whole
-// interval from now, as where the clock was set back or refreshAt is zero, no pass having read any.
+// that got no answer, whose pass reads what fell due meanwhile too, else at refreshAt, when the first binding or the
+// shares' rows are to be read again, and never later than a whole interval from now, as where the clock was set back or
+// refreshAt is zero, no pass having read any.
 func (self *BridgeComponent) bindingsTimer(refreshAt time.Time) <-chan time.Time {
 	refresh := self.settings.BindingRefreshInterval
 	if retry := self.refusedClients.retry; 0 < retry {

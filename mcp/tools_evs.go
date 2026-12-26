@@ -31,7 +31,10 @@
 //	           a conflict answering FAILED_PRECONDITION; a git-mode ref through the local tier's WriteAtTip, which rebuilds on a
 //	           newer tip while the path is unchanged, at most EvsSettings' WriteAtTipTryCount tips (owner decision
 //	           141), the tool calling it once and its tries running out answering a retryable failure; a daemon with
-//	           no local tier answers EVS_GIT_REF
+//	           no local tier answers EVS_GIT_REF. A call that names base_push_id beside base_version, the push_id that
+//	           evs_read or evs_history gave with it, is held to that push's version alone, on either ref mode and in an
+//	           outward write's effect: after an import the store may hold another device's version of the same number,
+//	           which a call that names none is taken to have read
 //	format 2   (MCP-M10-01) evs_write's versioning is on or off, the path's own when omitted, a new path's from its
 //	           rules (EvsWriteOptions, which each plan follows on its own read of the path), never retried by
 //	           rebasing; off is refused FAILED_PRECONDITION outside §19.11's format2 gate, in a locked repo and on a
@@ -243,6 +246,7 @@ var (
 	errMcpEvsInvalid     = NewMcpError(McpCodeInvalidArguments, "the repo takes no such write: content past its file bound, or a name or label it cannot carry", false)
 	errMcpEvsLimitedUse  = NewMcpError(McpCodeFailedPrecondition, "this run carries a connected service's limited_use mark, which a commit through the local tier does not carry yet: write the file to a file-mode ref", false)
 	errMcpEvsQueueBase   = NewMcpError(McpCodeInvalidArguments, "base_queue_id is a queued change's queue_id, with base_version 0", false)
+	errMcpEvsPushBase    = NewMcpError(McpCodeInvalidArguments, "base_push_id is the push_id that evs_read or evs_history gave with base_version", false)
 	errMcpEvsQueuedBase  = NewMcpError(McpCodeFailedPrecondition, "an agent-config file's write is outward and is made on a version its store holds, never on a queued change: write it again once the queued change has landed", false)
 )
 
@@ -583,9 +587,11 @@ type mcpEvsReadOut struct {
 	Path          string `json:"path"`
 	Version       uint64 `json:"version"`
 	CommitVersion uint64 `json:"commit_version"`
-	SignerId      string `json:"signer_id"`
-	TimeMillis    int64  `json:"time_millis"`
-	Size          uint64 `json:"size"`
+	// the push that made the version, which a write on it names as base_push_id; empty for a queued change
+	PushId     string `json:"push_id,omitempty"`
+	SignerId   string `json:"signer_id"`
+	TimeMillis int64  `json:"time_millis"`
+	Size       uint64 `json:"size"`
 	// utf-8, or base64 for bytes that are not
 	Encoding string `json:"encoding"`
 	// between the untrusted markers where the version reads untrusted
@@ -610,6 +616,8 @@ type mcpEvsWriteIn struct {
 	Content string `json:"content"`
 	// The path's version the content was made on, 0 for a path that does not stand.
 	BaseVersion uint64 `json:"base_version"`
+	// The push that made base_version, as evs_read or evs_history gave it: omitted, the number alone holds the write.
+	BasePushId string `json:"base_push_id,omitempty" jsonschema:"the push_id read with base_version, which tells that version from another device's of the same number"`
 	// On Community, the queue_id of this device's queued change of the path the content was made on, as evs_read or
 	// evs_write named it, base_version 0: the write waits behind it (§16.5's offline row; D-MCP-36).
 	BaseQueueId string `json:"base_queue_id,omitempty"`
@@ -624,7 +632,8 @@ type mcpEvsDeleteIn struct {
 	Repo        string `json:"repo"`
 	Path        string `json:"path"`
 	BaseVersion uint64 `json:"base_version"`
-	// As evs_write's.
+	// Both as evs_write's.
+	BasePushId  string `json:"base_push_id,omitempty" jsonschema:"the push_id read with base_version, which tells that version from another device's of the same number"`
 	BaseQueueId string `json:"base_queue_id,omitempty"`
 }
 
@@ -646,6 +655,18 @@ func mcpEvsQueueBase(text string, base uint64) (*sidecar.Id, error) {
 		return nil, errMcpEvsQueueBase
 	}
 	return &queueId, nil
+}
+
+// The push a write names as the maker of its base version, nil for none: a push_id beside a base_version that stands.
+func mcpEvsPushBase(text string, base uint64) (*sidecar.Id, error) {
+	if text == "" {
+		return nil, nil
+	}
+	pushId, err := sidecar.ParseId(text)
+	if err != nil || pushId == (sidecar.Id{}) || base == 0 {
+		return nil, errMcpEvsPushBase
+	}
+	return &pushId, nil
 }
 
 // What evs_drop_preview reaches of a repo: *sidecar.EvsRepo's dry run, or a test's. Only the dry run: no MCP path
@@ -896,6 +917,9 @@ func (self *mcpEvsReadResponses) read(ctx context.Context, call *McpCall, repo M
 		Versioning:    mcpEvsVersioningName(info.Versioning),
 		State:         "kept",
 	}
+	if info.PushId != (sidecar.Id{}) {
+		out.PushId = info.PushId.String()
+	}
 	if drop := info.Drop; drop != nil {
 		// a pending drop's version reads, with its drop named and a warning (§16.5's format-2 text)
 		out.State = sidecar.EvsVersionStateDropPending
@@ -989,10 +1013,10 @@ func mcpEvsVersioningOffAllowed(network McpEvsNetwork, repoId sidecar.Id) error 
 	return nil
 }
 
-// One write or removal of path on base, or on Community on the queued change baseQueued names, the W path or, for a
-// shared repo's agent-config file, the outward one, its version's setting versioning: "" the path's own, a new path's
-// from its rules, or "on" or "off".
-func mcpEvsWrite(ctx context.Context, call *McpCall, repoId sidecar.Id, path string, base uint64, baseQueued *sidecar.Id, content []byte, remove bool, message string, versioning string, result *McpResult) (*mcpEvsWriteOut, error) {
+// One write or removal of path on base, held to the push basePushId names as its maker unless nil, or on Community on
+// the queued change baseQueued names, the W path or, for a shared repo's agent-config file, the outward one, its
+// version's setting versioning: "" the path's own, a new path's from its rules, or "on" or "off".
+func mcpEvsWrite(ctx context.Context, call *McpCall, repoId sidecar.Id, path string, base uint64, basePushId *sidecar.Id, baseQueued *sidecar.Id, content []byte, remove bool, message string, versioning string, result *McpResult) (*mcpEvsWriteOut, error) {
 	network, repo, err := mcpEvsRepoOf(call, repoId)
 	if err != nil {
 		return nil, err
@@ -1032,7 +1056,7 @@ func mcpEvsWrite(ctx context.Context, call *McpCall, repoId sidecar.Id, path str
 			// the outward action names a version its store holds (CanonicalAction.base_version), never a queued change
 			return nil, errMcpEvsQueuedBase
 		}
-		return mcpEvsWriteOutward(ctx, call, network, repoId, path, base, content, remove, message, versioning, agentLabel, agentId, tainted, limitedUse)
+		return mcpEvsWriteOutward(ctx, call, network, repoId, path, base, basePushId, content, remove, message, versioning, agentLabel, agentId, tainted, limitedUse)
 	}
 	// through Write, which on Community the write queue holds while the holder is away or behind a change waiting
 	// (the header's community row); the plan takes the version's setting from this one on its own read of the path
@@ -1041,7 +1065,7 @@ func mcpEvsWrite(ctx context.Context, call *McpCall, repoId sidecar.Id, path str
 	if baseQueued != nil {
 		write.IfQueued = baseQueued
 	} else {
-		write.IfBaseVersion = &base
+		write.IfBaseVersion, write.IfPushId = &base, basePushId
 	}
 	var source sidecar.BlobSource
 	if !remove {
@@ -1077,8 +1101,8 @@ func mcpEvsWrite(ctx context.Context, call *McpCall, repoId sidecar.Id, path str
 	// a git-mode ref: a commit through the local tier on the current tip, while the path is unchanged, its content the
 	// same reader the file-mode write took, nil for a removal
 	committed, err := repo.WriteAtTip(ctx, &sidecar.EvsWriteAtTipArgs{
-		Path: path, BaseVersion: base, Content: source, Remove: remove, Message: message, AgentLabel: agentLabel,
-		AgentId: agentId, Tainted: tainted,
+		Path: path, BaseVersion: base, BasePushId: basePushId, Content: source, Remove: remove, Message: message,
+		AgentLabel: agentLabel, AgentId: agentId, Tainted: tainted,
 	})
 	if err != nil {
 		return nil, mcpEvsError(err)
@@ -1094,7 +1118,7 @@ func mcpEvsWrite(ctx context.Context, call *McpCall, repoId sidecar.Id, path str
 // at version 2, 0 on and 1 off, so an approver that does not know format 2 refuses it (§16.8); one that names none
 // keeps the path's own setting and stays at version 1.
 func mcpEvsWriteOutward(ctx context.Context, call *McpCall, network McpEvsNetwork, repoId sidecar.Id, path string, base uint64,
-	content []byte, remove bool, message string, versioning string, agentLabel string, agentId *sidecar.Id, tainted bool,
+	basePushId *sidecar.Id, content []byte, remove bool, message string, versioning string, agentLabel string, agentId *sidecar.Id, tainted bool,
 	limitedUse bool) (*mcpEvsWriteOut, error) {
 	authorizer, ok := call.Network.(mcpAuthorizer)
 	if !ok {
@@ -1125,8 +1149,8 @@ func mcpEvsWriteOutward(ctx context.Context, call *McpCall, network McpEvsNetwor
 		return nil, errMcpEvsOutward
 	}
 	effect := &sidecar.EvsWriteEffect{
-		Path: path, BaseVersion: base, Remove: remove, Message: message, AgentLabel: agentLabel, AgentId: agentId,
-		Tainted: tainted, LimitedUse: limitedUse, Versioning: versioning,
+		Path: path, BaseVersion: base, BasePushId: basePushId, Remove: remove, Message: message, AgentLabel: agentLabel,
+		AgentId: agentId, Tainted: tainted, LimitedUse: limitedUse, Versioning: versioning,
 	}
 	if !remove {
 		// the call's own bytes, which the gate's effect reads within Authorize
@@ -1482,8 +1506,12 @@ func (self *mcpEvsReadResponses) addTools(catalog *McpCatalog) {
 		if err != nil {
 			return nil, err
 		}
+		basePushId, err := mcpEvsPushBase(in.BasePushId, in.BaseVersion)
+		if err != nil {
+			return nil, err
+		}
 		repoId, _ := mcpEvsRepoId(in.Repo)
-		return mcpEvsWrite(ctx, call, repoId, in.Path, in.BaseVersion, baseQueued, []byte(in.Content), false, in.Message, in.Versioning, result)
+		return mcpEvsWrite(ctx, call, repoId, in.Path, in.BaseVersion, basePushId, baseQueued, []byte(in.Content), false, in.Message, in.Versioning, result)
 	})
 
 	AddTool(catalog, &McpToolSpec[mcpEvsDeleteIn]{
@@ -1501,8 +1529,12 @@ func (self *mcpEvsReadResponses) addTools(catalog *McpCatalog) {
 		if err != nil {
 			return nil, err
 		}
+		basePushId, err := mcpEvsPushBase(in.BasePushId, in.BaseVersion)
+		if err != nil {
+			return nil, err
+		}
 		repoId, _ := mcpEvsRepoId(in.Repo)
-		return mcpEvsWrite(ctx, call, repoId, in.Path, in.BaseVersion, baseQueued, nil, true, "", sidecar.EvsVersioningKeepSetting, result)
+		return mcpEvsWrite(ctx, call, repoId, in.Path, in.BaseVersion, basePushId, baseQueued, nil, true, "", sidecar.EvsVersioningKeepSetting, result)
 	})
 }
 

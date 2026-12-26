@@ -305,15 +305,21 @@ func (self *SearchRemoteServer) verdict(state *ConfigState, selfId, requesterId,
 	return searchRemoteConfigVerdictAt(state, selfId, requesterId, repoId, self.args.Services, now)
 }
 
-// A mailbox guest has no member flags table. Bind its remote view to the
-// authenticated peer, the exact config that admitted this page and the
-// held reader's own incarnation. Recheck the same grant on every use.
-func (self *SearchRemoteServer) mailboxSeat(state *ConfigState, guest, requester, mailbox Id) memberSearchMailboxSeat {
+// Whether guest is an enclave let in to search, and mailbox a mailbox, in state.
+func searchRemoteMailboxGuest(state *ConfigState, guest, mailbox Id) bool {
 	if state.Repo(mailbox).GetKind() != protocol.RepoKind_REPO_KIND_MAILBOX {
-		return nil
+		return false
 	}
 	admission, enclave := ConfigRowEnclaveAdmission(state.SidecarRow(guest))
-	if !enclave || admission.Agents {
+	return enclave && !admission.Agents
+}
+
+// A mailbox guest has no member flags table. Bind its remote view to the
+// authenticated peer, the config the held reader opened it in and that
+// reader's own incarnation. Recheck the same grant on every use, in the
+// config of now: an entry about something else ends no search (D-MCP-25).
+func (self *SearchRemoteServer) mailboxSeat(state *ConfigState, guest, requester, mailbox Id) memberSearchMailboxSeat {
+	if !searchRemoteMailboxGuest(state, guest, mailbox) {
 		return nil
 	}
 	return func(reader *ConfigState, holder, repo Id) bool {
@@ -321,7 +327,7 @@ func (self *SearchRemoteServer) mailboxSeat(state *ConfigState, guest, requester
 			return false
 		}
 		current, id, standing := self.standing(requester)
-		if !standing || current != state || id != guest {
+		if !standing || id != guest || !searchRemoteMailboxGuest(current, guest, mailbox) {
 			return false
 		}
 		_, ok := self.verdict(current, guest, requester, mailbox)

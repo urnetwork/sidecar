@@ -2,12 +2,13 @@
 // again keeps its sidecar_id and takes a new client, which no entry of the log tells a phone's VPN component. Each held
 // binding is read again BindingRefreshInterval after api last answered for it, over a restart too, and a peer's at once
 // when the device role refused what its new client would explain. A first binding whose fetch api did not answer is asked
-// for again too, over a restart as well, and one past the most a fetch asks for is asked for in its turn. All in the test
-// clock's time, which moves only here.
+// for again too, over a restart as well, and one past the most a fetch asks for is asked for in its turn. None of the
+// reads needs a source of the peer's identity key. All in the test clock's time, which moves only here.
 
 package sidecar
 
 import (
+	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -368,6 +369,61 @@ func TestTheForwarderAsksAgainForAFirstBindingApiDidNotAnswer(t *testing.T) {
 	}
 }
 
+// The key route of an api that is away.
+type testForwarderAwayKeys struct{}
+
+func (self testForwarderAwayKeys) GetSigningKey(ctx context.Context, keyHash [bridge.SigningKeyHashSize]byte) ([]byte, error) {
+	return nil, errors.New("the test's api is unreachable")
+}
+
+// A peer the last compile waited for, whose identity key no source answers for between compiles, as once the key store
+// lost it while api's key route is away, is read as any other: its binding carries the key, which the row's hash admits.
+// One whose first read api did not answer is linked at the retry, a failed compile's wait later, and one that takes its
+// first client later is linked at its first refusal. Each was dropped for want of the key and left without a link until
+// the next compile or start. A binding another device signed for the peer is refused by the same hash.
+func TestTheForwarderReadsAPeersBindingWhoseIdentityKeyNoSourceAnswersFor(t *testing.T) {
+	for _, readBy := range []string{"a retry", "a refusal"} {
+		world := newTestForwarderPairingWorld(t)
+		retry := world.settings.CompileRetryInterval
+		keys := newConfigSigningKeyStoreOn(nil, nil, testForwarderAwayKeys{})
+		world.settings.ConfigLog.SigningKeys = keys
+		peerKeyHash := bridge.SigningKeyHash(world.peer.publicKey())
+		if readBy == "a retry" {
+			world.setOutage(errors.New("the test's api is unreachable"))
+		}
+		forwarder := world.forwarder()
+		world.mark(forwarder)
+		if world.readsBefore == 0 {
+			t.Fatalf("CONTROL FAILED: %s: no compile asked for the peer's binding", readBy)
+		}
+		// the compile's judge kept the key as the peer's admission carried it
+		keys.forget(peerKeyHash)
+		if _, err := keys.Lookup(t.Context(), peerKeyHash); err == nil || errors.Is(err, ErrSigningKeyUnknown) {
+			t.Fatalf("CONTROL FAILED: %s: the peer's key read with %v, want no answer", readBy, err)
+		}
+
+		linked, reads := Id{}, 1
+		if readBy == "a retry" {
+			linked = world.pair("first", 1)
+			world.setOutage(nil)
+			world.advance(forwarder, retry-time.Millisecond)
+			world.check(readBy+", short of its wait", forwarder, 0, 0, Id{})
+			world.advance(forwarder, time.Millisecond)
+		} else {
+			world.pairBy(world.net.owner, "a client another device's key signed for", 1)
+			forwarder.ReadBindingAgain(world.peer.sidecarId)
+			world.settle(forwarder)
+			world.check(readBy+", a binding under another key", forwarder, 1, 0, Id{})
+			linked, reads = world.pair("first", 1), 2
+			forwarder.ReadBindingAgain(world.peer.sidecarId)
+			world.settle(forwarder)
+		}
+		world.check(readBy+", the peer's first binding", forwarder, reads, 1, linked, linked)
+		world.advance(forwarder, retry)
+		world.check(readBy+", a wait later", forwarder, reads, 1, linked, linked)
+	}
+}
+
 // api's answer that it holds no binding of a peer is an answer: it is not asked for again by a wait, neither where the
 // compile's own fetch had it nor where a retry did.
 func TestTheForwarderDoesNotAskAgainForABindingApiHasNone(t *testing.T) {
@@ -514,6 +570,125 @@ func TestTheForwarderComesToEveryBindingItsCompileWaitsFor(t *testing.T) {
 	world.stateLock.Unlock()
 	if status := forwarder.Status(); peerLink != first || status.CompileErrorCount != 0 {
 		t.Errorf("%d compiles after the peer enrolled the state links it by %s, want %s: %+v", rounds, peerLink, first, status)
+	}
+}
+
+// A phone out of reach of api sends one request for the bindings its compile waits for, not one for each, since any of
+// them can hold the Forwarder's loop, and the app's calls into it, for FetchTimeout: so does the compile a restart then
+// wants. Each of the others is read at the retry all the same, one api had answered it has none of included, which the
+// compile would have asked for again.
+func TestACompilesFetchEndsAtTheFirstReadThatDoesNotReachApi(t *testing.T) {
+	world := newTestForwarderPairingWorld(t)
+	for i := range 3 {
+		world.net.admitDevice(world.host, world.net.device(fmt.Sprintf("m tablet %d", i), world.peer.memberId), 0)
+	}
+	world.publish()
+	// under the world's stateLock
+	away, reads := false, map[Id]int{}
+	world.onBinding = func(sidecarId Id) error {
+		reads[sidecarId] += 1
+		if away {
+			return errors.New("the test's api is unreachable")
+		}
+		return nil
+	}
+	setAway := func(value bool) {
+		world.stateLock.Lock()
+		defer world.stateLock.Unlock()
+		away = value
+	}
+	// checks the reads since the last call: count of them, or with each, one of every binding waited for
+	waiting := []Id{}
+	check := func(what string, count int, each bool) {
+		t.Helper()
+		world.stateLock.Lock()
+		defer world.stateLock.Unlock()
+		total := 0
+		for _, sidecarCount := range reads {
+			total += sidecarCount
+		}
+		if total != count {
+			t.Fatalf("%s: %d reads, want %d: %v", what, total, count, reads)
+		}
+		for _, sidecarId := range waiting {
+			if each && reads[sidecarId] != 1 {
+				t.Fatalf("%s: the binding of %s was read %d times, want once: %v", what, sidecarId, reads[sidecarId], reads)
+			}
+		}
+		reads = map[Id]int{}
+	}
+
+	forwarder := world.forwarder()
+	for _, wait := range forwarder.Status().Waits {
+		if wait.Kind == BridgeCompileWaitBinding {
+			waiting = append(waiting, wait.SidecarId)
+		}
+	}
+	if len(waiting) < 4 {
+		t.Fatalf("CONTROL FAILED: the state waits for %v, want four bindings or more", waiting)
+	}
+	// api answered the start's reads: it has none of them
+	world.stateLock.Lock()
+	away, reads = true, map[Id]int{}
+	world.stateLock.Unlock()
+	if err := forwarder.SetNameZones([]string{"net.zone.example"}); err != nil {
+		t.Fatal(err)
+	}
+	world.settle(forwarder)
+	check("a compile with api out of reach", 1, false)
+	setAway(false)
+	world.advance(forwarder, world.settings.CompileRetryInterval-time.Millisecond)
+	check("short of the retry", 0, false)
+	world.advance(forwarder, time.Millisecond)
+	check("the retry", len(waiting), true)
+
+	setAway(true)
+	if err := forwarder.SetNameZones([]string{"net.ur.example"}); err != nil {
+		t.Fatal(err)
+	}
+	world.settle(forwarder)
+	check("one more compile with api out of reach", 1, false)
+	forwarder.Close()
+	restarted := world.forwarder()
+	if status := restarted.Status(); status.CompileCount != 1 {
+		t.Fatalf("CONTROL FAILED: the restart compiled %d states, want one", status.CompileCount)
+	}
+	check("the restart's compile with api out of reach", 1, false)
+	setAway(false)
+	world.advance(restarted, world.settings.CompileRetryInterval)
+	check("the retry after the restart", len(waiting), true)
+}
+
+// api's reply for one peer is none of the route's, however often it is asked: that ends no fetch, since api was reached,
+// and every other binding the compile waits for is read. A fetch that ended there would end there each time.
+func TestAReplyThatIsNotTheRoutesEndsNoFetch(t *testing.T) {
+	world := newTestForwarderPairingWorld(t)
+	first := world.pair("first", 1)
+	// under the world's stateLock: the first sidecar asked for, which a fetch that ends there never gets past
+	odd, reads := Id{}, map[Id]int{}
+	world.net.admitDevice(world.host, world.net.device("m tablet", world.peer.memberId), 0)
+	world.publish()
+	world.onBinding = func(sidecarId Id) error {
+		if odd == (Id{}) && sidecarId != world.peer.sidecarId {
+			odd = sidecarId
+		}
+		reads[sidecarId] += 1
+		if sidecarId == odd {
+			return fmt.Errorf("the test's api: %w", ErrSidecarApiReply)
+		}
+		return nil
+	}
+	forwarder := world.forwarder()
+	world.advance(forwarder, world.settings.CompileRetryInterval)
+	world.stateLock.Lock()
+	defer world.stateLock.Unlock()
+	if odd == (Id{}) || world.peerLink != first {
+		t.Errorf("the state links the peer by %s, want %s; the odd reply was for %s; reads %v", world.peerLink, first, odd, reads)
+	}
+	for _, wait := range forwarder.Status().Waits {
+		if wait.Kind == BridgeCompileWaitBinding && reads[wait.SidecarId] == 0 {
+			t.Errorf("the binding of %s was never read: %v", wait.SidecarId, reads)
+		}
 	}
 }
 

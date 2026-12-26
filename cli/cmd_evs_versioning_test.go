@@ -20,7 +20,7 @@ type testUrEvsTarget struct {
 	err error
 }
 
-func (self *testUrEvsTarget) evsClient() (*sidecar.EvsClient, error) {
+func (self *testUrEvsTarget) evsClientOf(network string) (*sidecar.EvsClient, error) {
 	return nil, self.err
 }
 

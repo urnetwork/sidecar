@@ -46,6 +46,9 @@ type fakeEvsFile struct {
 	signer  sidecar.Id
 	refId   sidecar.Id
 	version uint64
+	// The push that made the version, which a read and the path's history name. Where it is set, a write is held to
+	// version, and to this push where the write names one, as EvsRepo holds it.
+	pushId sidecar.Id
 	// its push's sealed provenance as a read that asks gives it, nil for a push that sealed none
 	provenance *sidecar.EvsPushProvenance
 	// format 2: its entry's versioning, and the pending drop a read names (MCP-M10-01)
@@ -58,6 +61,15 @@ type fakeEvsFile struct {
 	stream       int64
 	streamed     atomic.Int64
 	streamWrites atomic.Int64
+}
+
+// The conflict EvsRepo answers a write whose base is not the version that stands, or is another push's version of the
+// same number; nil for a file with no push set, which holds no write.
+func (self *fakeEvsFile) heldTo(base uint64, basePushId *sidecar.Id) error {
+	if self == nil || self.pushId == (sidecar.Id{}) || self.version == base && (basePushId == nil || *basePushId == self.pushId) {
+		return nil
+	}
+	return fmt.Errorf("%w: a planned conflict", sidecar.ErrEvsPathMoved)
 }
 
 // Writes the file's stream bytes to out 1,000 at a time, as a reconstruction's copy does, until out refuses one.
@@ -177,7 +189,7 @@ func (self *fakeMcpEvsRepo) History(ctx context.Context, args *sidecar.EvsReadAr
 		return nil, sidecar.ErrEvsPathAbsent
 	}
 	return &sidecar.EvsHistory{Path: args.Path, HeadVersion: 9, Versions: []*sidecar.EvsHistoryVersion{
-		{Version: file.version, CommitVersion: 9, SignerSidecarId: file.signer, Time: time.UnixMilli(1), State: "kept"},
+		{Version: file.version, CommitVersion: 9, PushId: file.pushId, SignerSidecarId: file.signer, Time: time.UnixMilli(1), State: "kept"},
 	}}, nil
 }
 
@@ -229,8 +241,8 @@ func (self *fakeMcpEvsRepo) ReadHead(ctx context.Context, args *sidecar.EvsReadA
 		}
 	}
 	info := &sidecar.EvsFileInfo{
-		RefId: file.refId, Path: args.Path, Version: file.version, CommitVersion: 9, SignerSidecarId: file.signer, Size: uint64(size),
-		Versioning: file.versioning, Drop: file.drop,
+		RefId: file.refId, Path: args.Path, Version: file.version, CommitVersion: 9, PushId: file.pushId, SignerSidecarId: file.signer,
+		Size: uint64(size), Versioning: file.versioning, Drop: file.drop,
 	}
 	if away != nil {
 		// the cache's version, as verified when it was fetched
@@ -269,6 +281,9 @@ func (self *fakeMcpEvsRepo) WritePaths(ctx context.Context, args *sidecar.EvsWri
 		return nil, self.writeErr
 	}
 	write := args.Writes[0]
+	if err := self.files[write.Path].heldTo(*write.IfBaseVersion, write.IfPushId); err != nil {
+		return nil, err
+	}
 	var content []byte
 	if write.Content != nil {
 		content, _ = io.ReadAll(io.NewSectionReader(write.Content, 0, write.Content.Size()))
@@ -336,7 +351,7 @@ func (self *fakeMcpEvsRepo) Write(ctx context.Context, args *sidecar.EvsWriteArg
 		return &sidecar.EvsWriteResult{Queued: &sidecar.EvsQueued{QueueId: queued.queueId, Count: count}}, nil
 	}
 	self.stateLock.Unlock()
-	write := &sidecar.EvsPathWrite{Path: args.Path, Mode: args.Mode, Remove: args.Remove, IfBaseVersion: args.IfBaseVersion}
+	write := &sidecar.EvsPathWrite{Path: args.Path, Mode: args.Mode, Remove: args.Remove, IfBaseVersion: args.IfBaseVersion, IfPushId: args.IfPushId}
 	if !args.Remove {
 		write.Content = bytes.NewReader(content)
 		write.Options = &sidecar.EvsWriteOptions{Versioning: args.Versioning}
@@ -357,6 +372,9 @@ func (self *fakeMcpEvsRepo) WriteAtTip(ctx context.Context, args *sidecar.EvsWri
 	self.atTips = append(self.atTips, args)
 	if self.atTipErr != nil {
 		return nil, self.atTipErr
+	}
+	if err := self.files[args.Path].heldTo(args.BaseVersion, args.BasePushId); err != nil {
+		return nil, err
 	}
 	var content []byte
 	if args.Content != nil {
@@ -913,6 +931,94 @@ func TestConflictIsFailedPrecondition(t *testing.T) {
 		McpCodeFailedPrecondition, "versioning off")
 }
 
+// An agent reads a file, and after an import another device's version stands at the number it read. A write or a removal
+// that names the push it read as base_push_id is a conflict there, on a file-mode ref and in a git-mode ref's commit, and
+// nothing of it is written; read again, the version there gives its own push, and a write on that lands. Held by the
+// number alone, the write goes over content its caller never read, which is what a call that names no push still has.
+func TestEvsWriteIsHeldToThePushItRead(t *testing.T) {
+	env := newTestEvsToolEnv(t)
+	conn := env.conn("2025-11-25")
+	repo := env.evs.repos[env.general]
+	repo.keepAs = &env.tools.identity.SidecarId
+	path := "notes/own.txt"
+	call := func(name string, arguments map[string]any) *testMcpResponse {
+		t.Helper()
+		arguments["repo"], arguments["path"] = env.general.String(), path
+		return env.callTool(conn, "2025-11-25", name, arguments)
+	}
+	// puts version 3 of the path by a push of its own, and gives the push
+	put := func(content string, signer sidecar.Id) sidecar.Id {
+		t.Helper()
+		env.putWith(env.general, path, content, signer, testEvsCleanProvenance())
+		repo.files[path].pushId = sidecar.NewId()
+		return repo.files[path].pushId
+	}
+	read := func() *mcpEvsReadOut {
+		t.Helper()
+		out := &mcpEvsReadOut{}
+		testViewData(t, call("evs_read", map[string]any{}), out)
+		return out
+	}
+	put("the version read", env.tools.identity.SidecarId)
+	taken := read()
+	history := &mcpEvsHistoryOut{}
+	testViewData(t, call("evs_history", map[string]any{}), history)
+	if taken.Version != 3 || taken.PushId != repo.files[path].pushId.String() || history.Versions[0].PushId != taken.PushId {
+		t.Fatalf("the version read names push %q, its history %q, not %s", taken.PushId, history.Versions[0].PushId, repo.files[path].pushId)
+	}
+
+	// the import: another device's version under the same number
+	otherId := put("another device's", sidecar.NewId())
+	for _, gitRef := range []bool{false, true} {
+		repo.writeErr = nil
+		if gitRef {
+			repo.writeErr = sidecar.ErrEvsGitRef
+		}
+		wantMcpError(t, call("evs_write", map[string]any{"content": "the agent's", "base_version": taken.Version, "base_push_id": taken.PushId}),
+			McpCodeFailedPrecondition, "the path moved")
+		wantMcpError(t, call("evs_delete", map[string]any{"base_version": taken.Version, "base_push_id": taken.PushId}),
+			McpCodeFailedPrecondition, "the path moved")
+		if file := repo.files[path]; file == nil || string(file.content) != "another device's" || file.pushId != otherId {
+			t.Fatalf("git ref %t: a refused write left %+v", gitRef, file)
+		}
+	}
+	if len(repo.atTips) != 2 {
+		t.Fatalf("%d of the git-mode calls reached the tip, not both", len(repo.atTips))
+	}
+	repo.writeErr = nil
+	calls := len(repo.writeCall)
+	for _, base := range []map[string]any{
+		{"base_version": taken.Version, "base_push_id": "no push"},
+		{"base_version": taken.Version, "base_push_id": sidecar.Id{}.String()},
+		{"base_version": 0, "base_push_id": taken.PushId},
+	} {
+		wantMcpError(t, call("evs_delete", base), McpCodeInvalidArguments, "base_push_id is the push_id")
+		base["content"] = "the agent's"
+		wantMcpError(t, call("evs_write", base), McpCodeInvalidArguments, "base_push_id is the push_id")
+	}
+	if len(repo.writeCall) != calls {
+		t.Fatal("a call refused as arguments reached the repo")
+	}
+
+	there := read()
+	if there.Version != taken.Version || there.PushId != otherId.String() || there.Content != "another device's" {
+		t.Fatalf("the version there reads %+v", there)
+	}
+	written := &mcpEvsWriteOut{}
+	testViewData(t, call("evs_write", map[string]any{"content": "the agent's", "base_version": there.Version, "base_push_id": there.PushId}), written)
+	if written.Status != "written" || written.Version != 4 || string(repo.files[path].content) != "the agent's" {
+		t.Fatalf("a write on the version there: %+v", written)
+	}
+
+	// a call that names no push is held by the number alone
+	put("another device's", sidecar.NewId())
+	byNumber := &mcpEvsWriteOut{}
+	testViewData(t, call("evs_write", map[string]any{"content": "over it", "base_version": taken.Version}), byNumber)
+	if byNumber.Status != "written" || byNumber.Version != 4 || string(repo.files[path].content) != "over it" {
+		t.Fatalf("a write that names no push: %+v", byNumber)
+	}
+}
+
 // A git-mode ref commits through the local tier's WriteAtTip; with no local tier the daemon answers EVS_GIT_REF.
 func TestNoLocalTierAnswersEvsGitRef(t *testing.T) {
 	env := newTestEvsToolEnv(t)
@@ -1049,6 +1155,18 @@ func TestAgentConfigWriteIsOutward(t *testing.T) {
 	testViewData(t, env.callTool(conn, "2025-11-25", "evs_delete", map[string]any{"repo": env.general.String(), "path": "AGENTS.md", "base_version": 1}), done)
 	if done.Status != "written" || done.Version != 2 || env.evs.actions[1].Kind != sidecar.SidecarActionAgentConfigDelete {
 		t.Errorf("an agent-config delete: %+v", done)
+	}
+	// the effect is held to the push the call names, and by the number where it names none
+	if first, second := env.evs.effects[0], env.evs.effects[1]; first.BasePushId != nil || second.BasePushId != nil {
+		t.Errorf("calls that name no push hold their effects to %v and %v", first.BasePushId, second.BasePushId)
+	}
+	basePushId := sidecar.NewId()
+	for name, arguments := range map[string]map[string]any{"evs_write": {"content": "rules"}, "evs_delete": {}} {
+		arguments["repo"], arguments["path"], arguments["base_version"], arguments["base_push_id"] = env.general.String(), "docs/CLAUDE.md", 1, basePushId.String()
+		testViewData(t, env.callTool(conn, "2025-11-25", name, arguments), &mcpEvsWriteOut{})
+		if last := env.evs.effects[len(env.evs.effects)-1]; last.BasePushId == nil || *last.BasePushId != basePushId {
+			t.Errorf("%s on push %s holds its effect to %v", name, basePushId, last.BasePushId)
+		}
 	}
 	// a tainted run's outward write carries the bit in its effect, which the effect's push seals
 	env.put(env.general, "inbox.md", "outside words", sidecar.NewId())

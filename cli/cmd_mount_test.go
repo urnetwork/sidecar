@@ -83,12 +83,14 @@ func TestUrMountAddResolvesOrCreatesTheRepo(t *testing.T) {
 		answer    string
 		created   []urMountRepoParams
 		repoId    string
+		network   string
 	}{
 		{name: "a new repo", answer: "yes", created: []urMountRepoParams{{Dir: dir}}, repoId: made},
 		{name: "a new private repo", arguments: []string{"--private"}, answer: "yes", created: []urMountRepoParams{{Dir: dir, Private: true}}, repoId: made},
 		{name: "the person says no", answer: "n"},
 		{name: "the directory's own repo", mounted: mounted, repoId: mounted},
 		{name: "a repo by its id", arguments: []string{"--repo=" + named}, repoId: named},
+		{name: "in a network named", arguments: []string{"--network=work"}, answer: "yes", created: []urMountRepoParams{{Network: "work", Dir: dir}}, repoId: made, network: "work"},
 	} {
 		mount := &testUrMount{mounted: c.mounted, made: made}
 		exit, screen, output := runTestUrStorageJoin(t, mount.start(t), c.answer, append([]string{"mount", "add", dir}, c.arguments...)...)
@@ -102,7 +104,7 @@ func TestUrMountAddResolvesOrCreatesTheRepo(t *testing.T) {
 			if len(mount.added) != 0 || !strings.Contains(output, "nothing changed") {
 				t.Fatalf("%s: mounted %+v: %s", c.name, mount.added, output)
 			}
-		} else if len(mount.added) != 1 || mount.added[0].RepoId != c.repoId || mount.added[0].Dir != dir || !strings.Contains(output, "repo "+c.repoId+" is mounted for "+dir) {
+		} else if len(mount.added) != 1 || mount.added[0].RepoId != c.repoId || mount.added[0].Dir != dir || mount.added[0].Network != c.network || !strings.Contains(output, "repo "+c.repoId+" is mounted for "+dir) {
 			t.Fatalf("%s: mounted %+v: %s", c.name, mount.added, output)
 		}
 	}
@@ -143,6 +145,7 @@ func TestUrMountShareAsksThenShares(t *testing.T) {
 	}{
 		{name: "to read", arguments: []string{member}, answer: "yes", asked: "Let " + member + " read the repo mounted for " + dir, shared: []urMountShareParams{{Dir: dir, MemberId: member}}},
 		{name: "to write", arguments: []string{member, "--write"}, answer: "yes", asked: "Let " + member + " read and write the repo", shared: []urMountShareParams{{Dir: dir, MemberId: member, Write: true}}},
+		{name: "in a network named", arguments: []string{member, "--network=work"}, answer: "yes", asked: "Let " + member + " read the repo", shared: []urMountShareParams{{Network: "work", Dir: dir, MemberId: member}}},
 		{name: "the person says no", arguments: []string{member}, answer: "n", asked: "Let " + member},
 		{name: "no id", arguments: []string{"erin"}, exit: urExitFailed},
 	} {
@@ -172,12 +175,12 @@ type testUrStandingMount struct {
 	refused error
 }
 
-func (self *testUrStandingMount) awaitStanding(ctx context.Context, timeout time.Duration) error {
+func (self *testUrStandingMount) awaitStanding(ctx context.Context, network string, timeout time.Duration) error {
 	self.waited = timeout
 	return nil
 }
 
-func (self *testUrStandingMount) evsClient() (*sidecar.EvsClient, error) {
+func (self *testUrStandingMount) evsClientOf(network string) (*sidecar.EvsClient, error) {
 	if self.waited == 0 {
 		return nil, errUrEvsNotFollowing
 	}
@@ -205,10 +208,10 @@ func TestUrMountAddWaitsForTheLogToStand(t *testing.T) {
 // poster, so without this `ur mount add` and `ur evs delete` would refuse every repo.
 func TestUrConfirmedCommandsHaveAStatementPoster(t *testing.T) {
 	var _ urStatementTarget = (*urDaemonNetwork)(nil)
-	if poster, err := urConfirmedStatements(&testUrStandingMount{}); poster != nil || err != nil {
+	if poster, err := urConfirmedStatements(&testUrStandingMount{}, ""); poster != nil || err != nil {
 		t.Fatalf("a target with no acts: %t, %v", poster != nil, err)
 	}
-	if _, err := urConfirmedStatements(&urDaemonNetwork{}); err == nil {
+	if _, err := urConfirmedStatements(&urDaemonNetwork{}, ""); err == nil {
 		t.Fatal("a daemon that hosts no network answered a poster")
 	}
 }

@@ -97,33 +97,41 @@ type testUrLostRecoverTarget struct {
 	words string
 }
 
-func (self *testUrLostRecoverTarget) recoverWithCode(ctx context.Context, words []byte) (*sidecar.SidecarRecovery, error) {
+func (self *testUrLostRecoverTarget) recoverWithCode(ctx context.Context, network string, words []byte) (*sidecar.SidecarRecovery, error) {
 	self.words = string(words)
-	self.calls = append(self.calls, "recover")
+	self.calls = append(self.calls, "recover "+network)
 	return &sidecar.SidecarRecovery{Phase: sidecar.SidecarRecoveryPending, Waiting: "the admission is filed and not yet landed"}, nil
 }
 
 // A person who holds only the 12 words, on a device whose keys are lost: ur login --recover starts the network over
 // before it enrolls, as ur login does, since the daemon refuses an enrollment without that and the words would then let
-// nobody in. A no signs nobody in and reads no code.
+// nobody in. A no signs nobody in and reads no code. --network names the lost one where the daemon hosts another too.
 func TestLoginRecoverStartsALostNetworkOver(t *testing.T) {
 	networkId, sidecarId := sidecar.NewId(), sidecar.NewId()
 	lost := urNetworkStatus{NetworkId: networkId, Name: "k7q2m9", SidecarId: &sidecarId, State: string(sidecar.SidecarStateUnenrolled), Reason: string(sidecar.SidecarReasonKeystoreLost)}
+	other := urNetworkStatus{NetworkId: sidecar.NewId(), Name: "p4x8ra", State: string(sidecar.SidecarStateOnline)}
+	alone := sidecar.SidecarStatus{State: sidecar.SidecarStateUnenrolled, Reason: sidecar.SidecarReasonKeystoreLost}
+	recovered := []string{"sign in", "start over " + networkId.String(), "enroll " + networkId.String(), "recover " + networkId.String()}
 	words := testUrRecoveryWords(t)
 	for _, row := range []struct {
-		name    string
-		answers []string
-		want    []string
+		name     string
+		status   sidecar.SidecarStatus
+		networks []urNetworkStatus
+		options  []string
+		answers  []string
+		want     []string
 	}{
-		{"confirmed", []string{"y", words}, []string{"sign in", "start over " + networkId.String(), "enroll " + networkId.String(), "recover"}},
-		{"declined", []string{""}, nil},
+		{"confirmed", alone, []urNetworkStatus{lost}, nil, []string{"y", words}, recovered},
+		{"declined", alone, []urNetworkStatus{lost}, nil, []string{""}, nil},
+		{"beside another network", sidecar.SidecarStatus{State: sidecar.SidecarStateOnline}, []urNetworkStatus{other, lost}, []string{"--network=" + lost.Name},
+			[]string{"y", words}, recovered},
 	} {
 		cli, tty, _, state, _ := testInstallBatch(t, row.answers...)
 		testInstallFile(t, filepath.Join(state, "sidecar.json"), "{}", 0o600)
 		target := &testUrLostRecoverTarget{testUrStartOverTarget: testUrStartOverTarget{
 			testUrSetupTarget: testUrSetupTarget{
-				testUrDaemonTarget: testUrDaemonTarget{statusValue: sidecar.SidecarStatus{State: sidecar.SidecarStateUnenrolled, Reason: sidecar.SidecarReasonKeystoreLost}},
-				networks:           []urNetworkStatus{lost},
+				testUrDaemonTarget: testUrDaemonTarget{statusValue: row.status},
+				networks:           row.networks,
 			},
 			old: sidecarId,
 		}}
@@ -133,7 +141,7 @@ func TestLoginRecoverStartsALostNetworkOver(t *testing.T) {
 			target.calls = append(target.calls, "sign in")
 			return "synthetic-key", nil, nil
 		}
-		code := cli.main(t.Context(), []string{"ur", "login", "--recover"})
+		code := cli.main(t.Context(), append([]string{"ur", "login", "--recover"}, row.options...))
 		if !slices.Equal(target.calls, row.want) || (code == urExitOk) != (row.want != nil) || (target.words == words) != (row.want != nil) {
 			t.Errorf("%s: exit %d after %q, want %q: %s%s", row.name, code, target.calls, row.want, tty.written.String(), cli.stderr)
 		}

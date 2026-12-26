@@ -24,14 +24,14 @@ type testUrRekeyTarget struct {
 	err      error
 }
 
-func (self *testUrRekeyTarget) startRekey(request *sidecar.GkmRekeyRequest) (*sidecar.GkmRekeyProgress, error) {
+func (self *testUrRekeyTarget) startRekey(network string, request *sidecar.GkmRekeyRequest) (*sidecar.GkmRekeyProgress, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.requests = append(self.requests, request)
 	return self.progress, self.err
 }
 
-func (self *testUrRekeyTarget) rekeyProgress(repoId sidecar.Id) (*sidecar.GkmRekeyProgress, bool, error) {
+func (self *testUrRekeyTarget) rekeyProgress(network string, repoId sidecar.Id) (*sidecar.GkmRekeyProgress, bool, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.progress, self.progress != nil, self.err
@@ -203,11 +203,11 @@ func TestEvsRekeyMethods(t *testing.T) {
 	}
 	// the daemon's own target, which composes the jobs, with no Sidecar to run one for
 	network := &urDaemonNetwork{noSidecar: "not enrolled"}
-	if _, err := network.startRekey(&sidecar.GkmRekeyRequest{RepoId: sidecar.NewId()}); err == nil || errors.Is(err, errUrNoRekey) ||
+	if _, err := network.startRekey("", &sidecar.GkmRekeyRequest{RepoId: sidecar.NewId()}); err == nil || errors.Is(err, errUrNoRekey) ||
 		!strings.Contains(err.Error(), "not enrolled") {
 		t.Errorf("a daemon with no Sidecar started a rekey: %v", err)
 	}
-	if _, _, err := network.rekeyProgress(sidecar.NewId()); err == nil || errors.Is(err, errUrNoRekey) ||
+	if _, _, err := network.rekeyProgress("", sidecar.NewId()); err == nil || errors.Is(err, errUrNoRekey) ||
 		!strings.Contains(err.Error(), "not enrolled") {
 		t.Errorf("a daemon with no Sidecar answered a rekey's progress: %v", err)
 	}
