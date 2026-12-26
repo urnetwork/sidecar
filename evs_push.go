@@ -14,7 +14,8 @@
 //	retry    one push id names one statement, retried one attempt at a time, the same bytes, until 200, 409 or 412:
 //	         a 429 and a 503, an unknown outcome among them, and no answer at all, the lb's 502 or 504 among them
 //	         (QD-758), go again after retry_after_ms (TIME_AHEAD's 429 included, unchanged), so a dropped answer's
-//	         retry returns the original version (FS-1)
+//	         retry returns the original version (FS-1), and a refusal of the push id that such a retry meets ends the
+//	         send with no answer too, so the push is built again or handed back as after a first send (I-EVS-3)
 //	rebuild  a new push id, sealed afresh from a fresh read, never a second statement under one push id: 409
 //	         SEGMENT_STALE, SEGMENT_GONE, SLOT_STALE, BASE_STALE and TIME_STALE, and 412 GATE_CLOSED (EnsureWritable
 //	         again, so the next seal is to the next generation)
@@ -142,6 +143,8 @@ type evsPushAttempt struct {
 	beforeSend func() error
 	// how often a guarded file write's request was handed to the store
 	sends atomic.Int64
+	// evs refused the push itself, which ends every send of it (evsRefusalEndsSends): set once sendPush returned
+	refused bool
 	// a git-mode push in parts: when it last took its seal lease, which renewLease takes again
 	leaseLock sync.Mutex
 	leaseAt   time.Time
@@ -516,7 +519,7 @@ func (self *EvsRepo) postPushBody(
 		reply = &protocol.EvsPushReply{}
 		err := self.client.http.callMessage(ctx, call, reply)
 		if err != nil && queued {
-			if evsRefusalSettlesPush(err, pushId) {
+			if evsRefusalSettlesPush(err, pushId) || scope != evsScopeDeposit && evsRefusalEndsSends(err, pushId) {
 				unsettled = false
 			} else if evsPushMayHaveCommitted(err) {
 				unsettled = true
@@ -543,6 +546,21 @@ func evsRefusalSettlesPush(err error, pushId Id) bool {
 	refusal, ok := EvsErrorOf(err)
 	return ok && !refusal.OutcomeUnknown && refusal.PushId != nil && *refusal.PushId == pushId &&
 		(refusal.Recorded || refusal.Code == protocol.EvsRefusalCode_EVS_REFUSAL_TIME_STALE)
+}
+
+// Whether err is evs's refusal of pushId itself, which ends each earlier send of it too, the one whose answer was lost
+// among them (I-EVS-3): evs looks for the push in its ref's log before it refuses it, and the head settles that refusal
+// for good or records it before this answer, which says recorded only from the second time on. A code that refuses nothing
+// ends none. Nor does what evs says of a repo between two stores, whose statement goes on to the next holder.
+// A depositor reads no history, and holds a lost deposit to evsRefusalSettlesPush alone.
+func evsRefusalEndsSends(err error, pushId Id) bool {
+	refusal, ok := EvsErrorOf(err)
+	if !ok || refusal.OutcomeUnknown || refusal.PushId == nil || *refusal.PushId != pushId || EvsRefusalRefusesNothing(refusal.Code) ||
+		evsQueueStoreCutover(err) || refusal.Code == protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING {
+		return false
+	}
+	_, known := EvsRefusalStatus(refusal.Code)
+	return known
 }
 
 // Whether err says that nothing of the attempt landed or will: evs refused the one request it went out in, or its push id
@@ -659,6 +677,7 @@ func (self *EvsRepo) sendSealedChecked(ctx context.Context, sealed *EvsSealedWri
 		// the parts' blobs go once it is sent, whatever evs answered: a rebuild builds them again
 		attempt.built.Close()
 		guard.ended(attempt, err)
+		attempt.refused = evsRefusalEndsSends(err, pushId)
 		exact := sealed.Plan.Flags&uint32(protocol.EvsPushFlag_EVS_PUSH_EXACT_HEAD) != 0
 		if exact && err == nil && (reply.GetVersion() == 0 || reply.GetVersion()-1 != sealed.Plan.BaseVersion) {
 			return pushId, nil, fmt.Errorf("%w: an exact-head commit did not land directly on its base", ErrEvsReplyInvalid)

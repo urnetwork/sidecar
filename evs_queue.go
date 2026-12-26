@@ -312,6 +312,19 @@ type evsQueueAttempt struct {
 	ReplayUnapplied bool   `json:"replay_unapplied,omitempty"`
 	// each write's path version, should the attempt be found in the history
 	PathVersions []uint64 `json:"path_versions,omitempty"`
+
+	// the push this process sends for it, nil for one read back from the store
+	push *evsPushAttempt
+}
+
+// Closes the attempt whose push evs refused (evsPushAttempt.refused), answering whether there was one: the write failed
+// after that, as it was built again, and the attempt has no outcome left that the history could show.
+func (self *evsQueueRecord) closeRefused() bool {
+	count := len(self.Attempts)
+	self.Attempts = slices.DeleteFunc(self.Attempts, func(attempt *evsQueueAttempt) bool {
+		return attempt.push != nil && attempt.push.refused
+	})
+	return len(self.Attempts) < count
 }
 
 // An attempt as the queue keeps it, from its plan and its built push: its path versions are the plan's, a removal's
@@ -327,7 +340,7 @@ func evsQueueAttemptOf(plan *EvsWritePlan, attempt *evsPushAttempt, writes []*Ev
 	}
 	queued := &evsQueueAttempt{
 		PushId: attempt.pushId, RefId: plan.RefId, BaseVersion: plan.BaseVersion, BaseChain: bytes.Clone(plan.BaseChain[:]),
-		Parts: 0 < len(attempt.built.Parts),
+		Parts: 0 < len(attempt.built.Parts), push: attempt,
 	}
 	if statement := attempt.built.Statement; statement != nil {
 		queued.StatementSha256 = bytes.Clone(statement.Sha256[:])

@@ -14,7 +14,8 @@
 //	          statement's own bound and JournalResolveMargin passed, dead, and the change is planned again under a new
 //	          push id. A proven uncommitted attempt, as one whose push never reached the holder, can resume the exact
 //	          same request at the original store. An ambiguous attempt waits for verified history, so a lost answer
-//	          does not send the statement again. One whose base a verified EvsReseed took (§11.13) is dead at once: evs
+//	          does not send the statement again; one whose push id evs refused at any send is not ambiguous (I-EVS-3),
+//	          and is closed, the change planned again. One whose base a verified EvsReseed took (§11.13) is dead at once: evs
 //	          takes no statement whose base its history does not hold
 //	file      planned, sealed and sent as an online write is (WritePaths), on the generation then current, each attempt
 //	          kept SENT before its statement's first POST; held to its base: its IfVersion or IfBaseVersion, or for a
@@ -509,9 +510,9 @@ func evsQueueRecordedRefusal(attempt *evsQueueAttempt, err error) bool {
 	return ok && refusal.Recorded && !refusal.OutcomeUnknown && (refusal.PushId == nil || *refusal.PushId == attempt.PushId)
 }
 
-// Whether attempt's recorded refusal asks for the change to be planned again rather than replayed.
+// Whether evs's refusal of attempt's push asks for the change to be planned again rather than replayed.
 func evsQueueReplayRebuild(attempt *evsQueueAttempt, err error) bool {
-	return evsQueueRecordedRefusal(attempt, err) &&
+	return (evsQueueRecordedRefusal(attempt, err) || evsRefusalEndsSends(err, attempt.PushId)) &&
 		(evsNeedsRebuild(err) || IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_PATH_EPOCH))
 }
 
@@ -528,6 +529,14 @@ func (self *evsQueue) fileReplayFailure(ctx context.Context, repo *EvsRepo, reco
 			return self.conflict(ctx, repo, record, strings.TrimPrefix(protocol.EvsRefusalCode_EVS_REFUSAL_PATH_CONFLICT.String(), "EVS_REFUSAL_"))
 		}
 		return self.failed(ctx, record, err)
+	}
+	if evsRefusalEndsSends(err, attempt.PushId) {
+		// the push can no longer land, and says nothing of the change planned afresh: another round plans it at once
+		record.Attempts = nil
+		if keepErr := self.keep(record); keepErr != nil {
+			return errors.Join(err, keepErr)
+		}
+		self.wakeDelivery()
 	}
 	return err
 }
@@ -556,6 +565,12 @@ func (self *evsQueue) failed(ctx context.Context, record *evsQueueRecord, err er
 	var unsettled *evsUnsettledPushError
 	if errors.As(err, &unsettled) {
 		return err
+	}
+	if record.closeRefused() {
+		// the write failed as it was built again after evs refused its push, whatever that failure is
+		if keepErr := self.keep(record); keepErr != nil {
+			return errors.Join(err, keepErr)
+		}
 	}
 	if evsQueueOvertaken(err) {
 		// evs answered each push of it, and nothing refused the change
