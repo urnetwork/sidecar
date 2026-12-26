@@ -617,7 +617,7 @@ and not that it passed. [DESIGN-E2E-COVERAGE.md](DESIGN-E2E-COVERAGE.md) keeps t
   ../sidecar/local/stack.sh minio                 # MinIO alone, all the script asks of the local stack; pulls nothing
   source ROOT/.stack/env.sh                       # in the shell that runs the script
   export GO=ROOT/.stack/tools/lowgo SIDECAR_T3_STATE_DIR=<a folder that stays>
-  KEEP_GOING=1 ROWS_PARTS=55 ROWS_JOBS=6 CLAUSES_PARTS=44 CLAUSES_JOBS=4 ./sidecar-t3.sh suites
+  KEEP_GOING=1 ROWS_PARTS=55 ROWS_JOBS=6 CLAUSES_PARTS=46 CLAUSES_JOBS=4 ./sidecar-t3.sh suites
   local/file-cluster-t3/t3.sh up                  # the 4-host layouts, for the phases from card_commits on
   ./sidecar-t3.sh nightly packages                # that phase and every one after it
   ./sidecar-t3.sh nightly rows clauses            # from one phase to another
@@ -639,9 +639,12 @@ and not that it passed. [DESIGN-E2E-COVERAGE.md](DESIGN-E2E-COVERAGE.md) keeps t
     remaining steps, names every step that failed and still ends with the first one's status. Give it for the suites,
     rows and clauses alone: after a failed cluster fault the layouts have to go down and up before the next phase.
   - *Parts.* The rows took 10 to 11 hours one after another on 2026-12-22, FS-1 alone 2 h 40 min. `ROWS_PARTS` and
-    `CLAUSES_PARTS` split them, at most into as many parts as there are rows (55) or clauses (44), and `ROWS_JOBS` and
+    `CLAUSES_PARTS` split them, at most into as many parts as there are rows (55) or clauses (46), and `ROWS_JOBS` and
     `CLAUSES_JOBS` run that many parts at once. Every part runs, whichever fails. `PARTS_RESUME=1` leaves out the
     parts that passed before on the same build with the same number of parts.
+  - *`packages`* has no parts: its 140 tests took 2 h 16 min on 2026-12-25 on a busy machine, `evshost`'s sweep of
+    format 2 alone 56 min. All passed but `TestFs143WizardOnT3`, whose schedule was then brought to the
+    invite rule of 2026-12-24 and passed, with FS-143's row, on both tiers.
   - *Limits.* `TEST_TIMEOUT` (90m) bounds a step, `ROWS_TIMEOUT` (16h) the rows, `CLAUSE_TIMEOUT` (6h) each clause and
     `CARD_COMMITS_TIMEOUT` (90m) the card commits past their hour.
   - *The last line.* `[sidecar-t3.sh] cadence <suites|nightly>: every phase ok` is a pass of everything.
