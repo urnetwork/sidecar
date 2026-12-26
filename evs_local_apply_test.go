@@ -87,6 +87,24 @@ func (self *evsTestDevice) journal(name string, updates ...*EvsJournalUpdate) {
 	}
 }
 
+// git answers the refs below a name too, as work/a for work. They are no ref of that name: a mount holds none of it.
+func TestEvsLocalRefTakesNoRefBelowTheName(t *testing.T) {
+	publisher := newEvsTestPublisher(t)
+	below := publisher.commit(map[string]string{"a.txt": "below\n"})
+	if _, err := publisher.publish("main", &below); err != nil {
+		t.Fatal(err)
+	}
+	device := newEvsTestDevice(t, publisher, "device b")
+	device.replay("main")
+	device.moveLocal("refs/heads/work/a", &below)
+	if local := device.local("refs/heads/work"); local != nil {
+		t.Errorf("work is read at %v, where only work/a stands", local)
+	}
+	if local := device.local("refs/heads/work/a"); local == nil || *local != below {
+		t.Errorf("work/a is read at %v, want %v", local, below)
+	}
+}
+
 // Settle's follow rows: the local ref at the applied tip follows evs, and so does one a client moved to an ancestor of
 // evs's new tip; a SENT update evs's tip now covers is deleted, and no conflict branch is made (8.1's E).
 func TestEvsLocalSettleFollows(t *testing.T) {

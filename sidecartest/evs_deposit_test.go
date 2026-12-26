@@ -568,6 +568,52 @@ func TestEvsReadDepositsPassesOneConsumedMeanwhile(t *testing.T) {
 	}
 }
 
+// The same where the other device consumes a deposit after this one read its entry, and before it asks for its slot: the
+// slot is gone, and evs proves that the deposit is too, so nobody tampered with it.
+func TestEvsReadDepositsPassesOneConsumedAsItOpens(t *testing.T) {
+	world := newDepositWorld(t)
+	depositor := world.device(world.depositor, true, NewFakeStore().Root()).Repo(world.repoId)
+	owner := world.device(world.owner, false, NewFakeStore().Root()).Repo(world.repoId)
+	other := world.device(world.owner, false, NewFakeStore().Root()).Repo(world.repoId)
+	entryIds := []sidecar.EvsToken{}
+	for index := range 3 {
+		body := fmt.Sprintf("message %d", index)
+		result, err := depositor.Deposit(world.ctx, &sidecar.EvsDepositArgs{Body: strings.NewReader(body), Size: int64(len(body))})
+		if err != nil {
+			t.Fatal(err)
+		}
+		entryIds = append(entryIds, result.EntryId)
+	}
+	if stand := world.standing(owner); !slices.Equal(stand, entryIds) {
+		t.Fatalf("%d deposits stand for the owner", len(stand))
+	}
+	read, consumed := []sidecar.EvsToken{}, 0
+	if err := other.ReadDeposits(world.ctx, world.depositor.SidecarId, 0, func(deposit *sidecar.EvsDeposit, body io.Reader) error {
+		read = append(read, deposit.EntryId)
+		if _, err := io.Copy(io.Discard, body); err != nil || 1 < len(read) {
+			return err
+		}
+		// the next read answers the second deposit's entry, and names no slot yet
+		world.afterServe = func(request *http.Request) error {
+			if !strings.HasSuffix(request.URL.Path, "/read") {
+				return nil
+			}
+			world.afterServe = nil
+			consumed += 1
+			_, err := owner.Consume(world.ctx, &sidecar.EvsConsumeArgs{
+				DepositRefId: sidecar.EvsDepositRefId(world.repoId, world.depositor.SidecarId), EntryIds: entryIds[:2], ConsumedThrough: 2,
+			})
+			return err
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if want := []sidecar.EvsToken{entryIds[0], entryIds[2]}; consumed != 1 || !slices.Equal(read, want) {
+		t.Fatalf("the other device read %d deposits, not the first and the last, after %d consumes", len(read), consumed)
+	}
+}
+
 // A CONSUME evs commits whose answer a crash loses: the device kept its statement in its journal, and the same device
 // restarted sends it again unchanged at its next read, which evs answers as the commit it made; the deposits it named
 // stand no more and the journal is gone.
