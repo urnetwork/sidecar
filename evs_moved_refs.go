@@ -126,6 +126,7 @@ func (self *EvsMovedRefs) Add(refId Id, version uint64, chain [sha256.Size]byte)
 	}
 }
 
+// The tree over the refs added so far.
 func (self *EvsMovedRefs) merkleTree() *EvsMerkleTree {
 	if self.tree == nil {
 		self.tree = &EvsMerkleTree{leafHashes: self.leafHashes, nodeHashes: map[[2]int][sha256.Size]byte{}}

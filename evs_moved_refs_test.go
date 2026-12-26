@@ -29,7 +29,7 @@ func TestEvsMovedRefsProveThemselvesOneByOne(t *testing.T) {
 	for count := range 20 {
 		refs := []ref{}
 		for i := range count {
-			refs = append(refs, ref{evsTestId(fmt.Sprintf("ref %d", i)), uint64(i%4 + 1), sha256.Sum256([]byte{byte(i)})})
+			refs = append(refs, ref{refId: evsTestId(fmt.Sprintf("ref %d", i)), version: uint64(i%4 + 1), chain: sha256.Sum256([]byte{byte(i)})})
 		}
 		slices.SortFunc(refs, func(a ref, b ref) int { return a.refId.Cmp(b.refId) })
 		fold, moved := NewEvsMigrationRefsFold(repoId), NewEvsMovedRefs(repoId)
