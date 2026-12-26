@@ -58,6 +58,7 @@ func newTestNetworkEraseWorldOn(t *testing.T, wrap func(backend *osStoreBackend)
 			"store/" + StorageStoreDirectoryName(networkId, make([]byte, 32)) + "/seg/object",
 			"tls/" + networkId.String() + "/client.pem",
 			"bridge/" + networkId.String() + "/posture",
+			"shared/" + networkId.String() + "/token/a file.pdf",
 		}
 	}
 	world.own, world.other = paths(world.networkId), paths(otherNetworkId)
