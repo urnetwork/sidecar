@@ -12,6 +12,10 @@ Everything binds to loopback above port 50000, and `sidecartest/localstack`'s cl
 anything else. The containers are `sidecar-test-redis-cluster-0` to `-2` and `sidecar-test-minio`. The
 MinIO root user in `docker-compose.yml` is synthetic and reaches nothing but this stack.
 
+`up` pulls an image this machine does not have. Where nothing may be fetched, `SIDECAR_LOCAL_REDIS_IMAGE` and
+`SIDECAR_LOCAL_MINIO_IMAGE` name images it has: `SIDECAR_LOCAL_REDIS_IMAGE=redis:8-alpine` runs the cluster on the image
+the private test Redis runs on.
+
 ```sh
 local/stack.sh up       # starts the stores and forms the cluster
 local/stack.sh minio    # starts MinIO alone and pulls nothing: what server/sidecar-t3.sh needs of the stack
