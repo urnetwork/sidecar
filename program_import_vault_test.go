@@ -44,3 +44,41 @@ func TestProgramImportVault(t *testing.T) {
 		t.Fatalf("bypassed installation gate %v", err)
 	}
 }
+
+// A Get's last step proves the import from the person's record while their other devices write to it. A record that moved
+// between two looks is looked at again, as often as the settings let it, and is never answered as another import (§43.13).
+func TestProgramImportBindReadsAMovedRecordAgain(t *testing.T) {
+	world := newTestRecordWorld(t)
+	first, second := world.device(true), world.device(true)
+	writer, reader := first.open(), second.open()
+	store, other := testOpenProgramStore(t, writer), testOpenProgramStore(t, reader)
+	_, reference := sidecar.InstallImportFixture(t, store)
+	if err := writer.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for name, test := range map[string]struct {
+		moves, rereads int
+		err            error
+	}{
+		"still":        {err: sidecar.ErrProgramImportUnavailable},
+		"moves once":   {moves: 1, rereads: 1, err: sidecar.ErrProgramImportUnavailable},
+		"always moves": {moves: 99, rereads: 3, err: sidecar.ErrProgramImportChanged},
+	} {
+		rereads, err := sidecar.BindImportFixture(t, store, reference, test.moves, func() {
+			testPutVaultProgram(t, other, testVaultProgram(), nil, sidecar.RecordSourceApprover)
+			if err := reader.Flush(t.Context()); err != nil {
+				t.Error(err)
+			}
+		})
+		if rereads != test.rereads || !errors.Is(err, test.err) {
+			t.Errorf("%s: %d looks began again, not %d: %v", name, rereads, test.rereads, err)
+		}
+	}
+}
+
+// What a change to an import left when this device went away is taken up for every room whose record reads. One that does
+// not is told of, and holds back no other.
+func TestProgramImportRecoveryPassesAnUnreadRoom(t *testing.T) {
+	world := newTestRecordWorld(t)
+	sidecar.CheckImportRecoveryFixture(t, testOpenProgramStore(t, world.device(true).open()))
+}
